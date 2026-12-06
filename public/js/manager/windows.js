@@ -292,46 +292,13 @@ function taskbarDisplayer(destination) {
 	appointment_chron();
 }
 
-function startMenuDisplayer(destination) {
-	if (!destination) {
-		// the open windows live in the taskbar now, and its own displayer is the
-		// one that knows their look; a named destination (the app switcher) keeps
-		// the table below
-		return taskbarDisplayer();
-	}
-	$(destination).html('');
-	var html = '';
-	$('.wind').sort(function(a, b) {
-    var valueA = numeral($(a).css('z-index')).value();
-    var valueB = numeral($(b).css('z-index')).value();
-
-    return valueA - valueB; }).each(function(i,v) {
-		if (typeof jawnosWorkspaceWindowHere == 'function' && !jawnosWorkspaceWindowHere(this)) { return; }
-		var icon = $(v).find('.window_icon');
-		var formatted_name = $(v).find('.name_text').text();
-		var new_icon = icon.clone();
-
-		new_icon.attr('formatted_name', formatted_name);
-		if (!new_icon.attr('src')) {
-			new_icon.css({ 'font-size': '30px', 'height': '60px' });
-		}
-		new_icon.removeClass('window_icon');
-		new_icon.addClass('window_toggle large_thumb');
-		html += '<td class="app">' + new_icon.wrap('<span/>').parent().html(); + '</td>';
-
-		new_icon.show();
-	});
-	$(destination).html('<table style="text-align:center;"><tbody><tr>' + html + '</tr></tbody></table>');
-	$(destination).find('.window_toggle_name').remove();
-	$('.window_toggle').each(function(i,v) {
-		var app = $(v).attr('app');
-		var label = $('<span class="hover window_toggle_name" style="vertical-align:top;text-align:center;"></span>')
-			.attr('app', app)
-			.append($('<b></b>').text($(v).attr('formatted_name') || ''))
-			.append('<br>');
-		$(v).before(label);
-	});
-	appointment_chron();
+// The open windows live in the taskbar, and its own displayer is the one that
+// knows their look. The app switcher used to borrow this function's table; it
+// now builds its own picture cells (appSwitcherBuild in
+// keyboard/03_editor_switcher.js), so the old destination branch is gone - it
+// added a label to every .window_toggle on the page, not only the ones it drew.
+function startMenuDisplayer() {
+	return taskbarDisplayer();
 }
 
 

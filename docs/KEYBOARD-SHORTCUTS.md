@@ -15,7 +15,7 @@ Windows move with **Super** - the Windows key on a PC, Command on a Mac. An app'
 | `Super+Down` | Minimise the front window |
 | `Super+Q` | Close the front window |
 | `Super+Ctrl+Left / Right / Up / Down` | Nudge the front window a little in that direction |
-| `Super+Shift` | Open the app switcher; keep Super held, press Left or Right to choose, then release Super |
+| `Super+Shift` | Open the app switcher, which shows a picture of each open window; keep Super held, press Left or Right to choose, then release Super |
 | `Ctrl+Alt` | Open or close the start menu |
 | `F1` | Open Help for the window in focus, or for the control under the pointer |
 | `Enter` | Press the highlighted button in a dialog box |

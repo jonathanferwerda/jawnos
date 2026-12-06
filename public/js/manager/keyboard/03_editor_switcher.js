@@ -314,6 +314,12 @@ $(document).on('keydown', function(e) {
 			open_dialogs.last().find('.cancel').trigger('click');
 		}
 		else {
+			// Escape puts the app switcher away without choosing: the person
+			// changed their mind, and the window they were on stays on top.
+			if ($('#app_switcher').is(':visible')) {
+				e.preventDefault();
+				appSwitcherDismiss();
+			}
 			// Escape leaves a fullscreen picture. The browser's own handling
 			// never runs here: the Music window's shortcut block calls
 			// preventDefault for every key, so the page has to leave fullscreen
@@ -500,39 +506,181 @@ $(document).on('keyup', function(e) {
 	}
 });
 
-function appSwitcher(duty) {
-	var as = $('#app_switcher');
-	as.find('.app').css({ 'border':'none', 'background-color': 'transparent' });
-	if (duty == 'chose') {
-		if (as.is(':visible')) {
-			as.hide();
-			var s = $(as.find('.app')[appSwitcherSelected]);
-			var app = s.find('.window_toggle_name').attr('app');
-			topLevelNow($('.wind[app="' + app + '"]'));
-			$('.wind[app="' + app + '"]').show();
-			appSwitcherSelected = 0;
-		}
-	}
-	else {
-		if (!as.is(':visible')) {
-			startMenuDisplayer('#app_switcher');
-		}
-		var count = as.find('.app').length;
-		if (duty == 'subtract') {
-			appSwitcherSelected--;
-			if (appSwitcherSelected < 0) {
-				appSwitcherSelected = count - 1;
-			}
-		} else {
-			appSwitcherSelected++;
-			if (appSwitcherSelected >= count) {
-				appSwitcherSelected = 0;
-			}
-		}
-		$(as.find('.app')[appSwitcherSelected]).css({ 'border':'solid', 'border-width': '5px', 'background-color': 'yellow', 'border-radius': '5%' });
-		as.css({'display': 'flex' }).show();
+// One cell per open window, in z-order, each a picture of the window's own
+// contents over its icon and name. The panel and the cells take the window
+// frame's border and corner (--window_border / --window_radius), so the
+// switcher reads as part of the Manager rather than a separate widget.
+var APP_SWITCHER_SHOT_W = 260;
+var APP_SWITCHER_SHOT_H = 170;
+
+// A clone copies a canvas element but not the pixels painted in it. Copy every
+// canvas's bitmap across so a map, a timeline or a drawing still reads in the
+// picture; a WebGL canvas that does not preserve its buffer may stay blank, and
+// that is left to the source to answer.
+function appSwitcherCopyCanvases(win, node) {
+	if (!win || !node || !win.querySelectorAll || !node.querySelectorAll) { return; }
+	var from = win.querySelectorAll('canvas');
+	var to = node.querySelectorAll('canvas');
+	var count = Math.min(from.length, to.length);
+	for (var i = 0; i < count; i++) {
+		try {
+			var src = from[i];
+			var dst = to[i];
+			if (!src || !dst) { continue; }
+			if (src.width && src.height) { dst.width = src.width; dst.height = src.height; }
+			var ctx = dst.getContext('2d');
+			if (ctx) { ctx.drawImage(src, 0, 0); }
+		} catch (e) {}
 	}
 }
+
+// A small picture of a window's contents. The window is cloned and dressed by
+// the same scoped stylesheet the press preview uses (jawnosEmergePreviewMount),
+// rendered at the window's own size and then scaled down as a whole. Scaling
+// the finished layout rather than the clone's box keeps a narrow thumbnail from
+// reflowing a sidebar into a strip. Answers null when the window has no box or
+// no shadow support; the caller then draws the app's icon instead.
+function appSwitcherShot(win) {
+	if (!win || win.nodeType !== 1 || typeof win.cloneNode !== 'function') { return null; }
+	// what the press preview refuses to copy, the switcher does not show either
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(win, { allow_private_place: true })) { return null; }
+	var w = win.offsetWidth || parseFloat(win.style && win.style.width) || 0;
+	var h = win.offsetHeight || parseFloat(win.style && win.style.height) || 0;
+	if (!(w > 0) || !(h > 0)) { return null; }
+	var scale = Math.min(APP_SWITCHER_SHOT_W / w, APP_SWITCHER_SHOT_H / h, 1);
+	if (!(scale > 0)) { return null; }
+	var node = null;
+	try { node = win.cloneNode(true); } catch (e) { return null; }
+	if (!node || !node.style) { return null; }
+	// A minimised window keeps display:none inline; the copy is drawn in its own
+	// stage, so it has to stand up again.
+	node.style.display = 'block';
+	node.style.visibility = 'visible';
+	node.style.opacity = '1';
+	node.removeAttribute('hidden');
+	try { if (typeof jawnosEmergePreviewSanitize == 'function') { jawnosEmergePreviewSanitize(node); } } catch (e) {}
+	appSwitcherCopyCanvases(win, node);
+	var host = document.createElement('div');
+	host.className = 'app_switcher_shot_host';
+	host.style.position = 'relative';
+	host.style.width = w + 'px';
+	host.style.height = h + 'px';
+	host.style.overflow = 'hidden';
+	var mounted = false;
+	try {
+		mounted = (typeof jawnosEmergePreviewMount == 'function') ? !!jawnosEmergePreviewMount(node, host) : false;
+	} catch (e) { mounted = false; }
+	if (!mounted) { return null; }
+	var stage = document.createElement('div');
+	stage.className = 'app_switcher_shot_stage';
+	stage.style.width = w + 'px';
+	stage.style.height = h + 'px';
+	stage.style.transform = 'scale(' + scale + ')';
+	stage.appendChild(host);
+	var shot = document.createElement('div');
+	shot.className = 'app_switcher_shot';
+	shot.style.width = Math.max(1, Math.round(w * scale)) + 'px';
+	shot.style.height = Math.max(1, Math.round(h * scale)) + 'px';
+	shot.appendChild(stage);
+	return shot;
+}
+
+function appSwitcherBuild() {
+	var as = $('#app_switcher');
+	as.empty();
+	var cells = $('<div class="app_switcher_cells"></div>');
+	var windows = $('.wind').filter(function () {
+		if (typeof jawnosWorkspaceWindowHere == 'function' && !jawnosWorkspaceWindowHere(this)) { return false; }
+		return true;
+	}).sort(function (a, b) {
+		return (parseFloat($(a).css('z-index')) || 0) - (parseFloat($(b).css('z-index')) || 0);
+	});
+	windows.each(function () {
+		var win = this;
+		var app = $(win).attr('app') || '';
+		var name = $.trim($(win).find('.name_text').first().text()) || app;
+		var icon = $(win).find('.window_icon').first().clone();
+		if (!icon.length) { icon = $('<span class="app_switcher_icon"></span>').text((name || '?').charAt(0)); }
+		icon.removeClass('window_icon').addClass('app_switcher_icon');
+		icon.removeAttr('id onclick style');
+		var cell = $('<div class="app" role="option"></div>').attr('app', app).attr('formatted_name', name);
+		var shot = appSwitcherShot(win);
+		if (shot) { cell.append(shot); }
+		else {
+			cell.addClass('app_switcher_no_shot');
+			cell.append($('<div class="app_switcher_shot app_switcher_shot_icon"></div>').append(icon.clone()));
+		}
+		var caption = $('<div class="app_switcher_caption"></div>');
+		caption.append($('<span class="app_switcher_caption_icon"></span>').append(icon));
+		caption.append($('<span class="window_toggle_name"></span>').attr('app', app).text(name));
+		cell.append(caption);
+		cells.append(cell);
+	});
+	if (!windows.length) {
+		as.append($('<div class="app_switcher_empty"></div>').text('No open windows'));
+	}
+	as.append(cells);
+}
+
+function appSwitcherPaint() {
+	var cells = $('#app_switcher .app').removeClass('selected').attr('aria-selected', 'false');
+	if (!cells.length) { return; }
+	if (appSwitcherSelected < 0) { appSwitcherSelected = 0; }
+	if (appSwitcherSelected >= cells.length) { appSwitcherSelected = cells.length - 1; }
+	cells.eq(appSwitcherSelected).addClass('selected').attr('aria-selected', 'true');
+}
+
+function appSwitcherDismiss() {
+	var as = $('#app_switcher');
+	if (as.length) { as.hide().empty(); }
+	appSwitcherSelected = 0;
+}
+
+function appSwitcher(duty) {
+	var as = $('#app_switcher');
+	var open = as.is(':visible');
+	if (duty == 'chose') {
+		if (open) {
+			var chosen = as.find('.app').eq(appSwitcherSelected);
+			var app = chosen.attr('app') || chosen.find('.window_toggle_name').attr('app') || '';
+			as.hide().empty();
+			if (app) {
+				topLevelNow($('.wind[app="' + app + '"]'));
+				$('.wind[app="' + app + '"]').show();
+			}
+		}
+		appSwitcherSelected = 0;
+		return;
+	}
+	if (!open) {
+		// the first press opens on the window nearest the back, the way the
+		// list is drawn; the arrows then walk it
+		appSwitcherBuild();
+		as.css('display', 'flex');
+		appSwitcherSelected = 0;
+	}
+	else {
+		var count = as.find('.app').length;
+		if (count > 0) {
+			if (duty == 'subtract') {
+				appSwitcherSelected--;
+				if (appSwitcherSelected < 0) { appSwitcherSelected = count - 1; }
+			} else {
+				appSwitcherSelected++;
+				if (appSwitcherSelected >= count) { appSwitcherSelected = 0; }
+			}
+		}
+	}
+	appSwitcherPaint();
+}
+
+// A press on a cell chooses it, the way the taskbar's tiles answer for their
+// windows. The switcher is closed by the same path the Super release uses.
+$(document).on('click', '#app_switcher .app', function() {
+	if (!$('#app_switcher').is(':visible')) { return; }
+	appSwitcherSelected = $(this).index();
+	appSwitcher('chose');
+});
 
 // The remote_control panel's command box: tell the selected machine what to do.
 // The command is sent as plain words and read by that machine's own guide, so it

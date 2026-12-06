@@ -1895,6 +1895,49 @@ function jawnosEmergePreviewThemeReset() {
 	if (typeof jawnosEmergePreviewLoad == 'function') { jawnosEmergePreviewLoad(); }
 }
 
+// Mount a captured window node into a host as a picture. The scope carries the
+// desk's live classes and state attributes so the copied stylesheet's body
+// rules match, and the cached sheet dresses the node. The ghost build and the
+// app switcher's thumbnails both come through here, so a preview and a picture
+// cannot drift apart. Answers the scope, or null when the host cannot take a
+// shadow tree.
+function jawnosEmergePreviewMount(node, host) {
+	if (!node || !host || !host.attachShadow) { return null; }
+	if (typeof document == 'undefined' || !document.createElement) { return null; }
+	var built = null;
+	try { built = jawnosEmergePreviewSheet(); } catch (e) { return null; }
+	if (!built) { return null; }
+	var scope = document.createElement('div');
+	var classes = JAWNOS_EMERGE_PREVIEW_SCOPE;
+	if (document.body && document.body.className) { classes += ' ' + document.body.className; }
+	if (document.documentElement && document.documentElement.className) { classes += ' ' + document.documentElement.className; }
+	scope.className = classes;
+	// the body's state attributes as well (data-appt-theme, data-window-effects,
+	// data-icon-set): the rules answer to them, and the desk's state is live
+	var body_attrs = (document.body && document.body.getAttributeNames) ? document.body.getAttributeNames() : [];
+	for (var b = 0; b < body_attrs.length; b++) {
+		var body_attr = body_attrs[b];
+		if (body_attr == 'class' || body_attr == 'style' || body_attr == 'id') { continue; }
+		if (scope.setAttribute) { scope.setAttribute(body_attr, document.body.getAttribute(body_attr)); }
+	}
+	scope.appendChild(node);
+	var shadow = null;
+	try { shadow = host.attachShadow({ mode: 'closed' }); } catch (e) { return null; }
+	if (!shadow) { return null; }
+	var adopted = false;
+	if (built.sheet && 'adoptedStyleSheets' in shadow) {
+		try { shadow.adoptedStyleSheets = [built.sheet]; adopted = shadow.adoptedStyleSheets && shadow.adoptedStyleSheets.length > 0; }
+		catch (e) { adopted = false; }
+	}
+	if (!adopted && built.css) {
+		var style = document.createElement('style');
+		style.textContent = built.css;
+		shadow.appendChild(style);
+	}
+	shadow.appendChild(scope);
+	return scope;
+}
+
 // Draw the app's last window into the ghost. Answers false when there is no
 // snapshot, so the caller falls back to the drawn chrome and skeleton. Nothing
 // is created after the shadow is attached: a failure there would leave the host
@@ -1915,9 +1958,6 @@ function jawnosEmergePreviewBuild(origin, host) {
 	// is the one the desk has not looked at in the longest time
 	snapshot.at = Date.now();
 	var node = null;
-	var scope = null;
-	var built = null;
-	var style = null;
 	try {
 		node = snapshot.node.cloneNode(true);
 		// the prediction is drawn from what was stored; if that picture has no
@@ -1925,25 +1965,11 @@ function jawnosEmergePreviewBuild(origin, host) {
 		// supplies it, and the strip's reserved height holds the transport row
 		// still even when there is nothing to supply yet
 		try { jawnosEmergePreviewHeaderApply(node, snapshot.header); } catch (header_error) {}
-		scope = document.createElement('div');
-		style = document.createElement('style');
-		built = jawnosEmergePreviewSheet();
 	}
 	catch (e) { return false; }
-	if (!node || !scope || !built) { return false; }
-	var classes = JAWNOS_EMERGE_PREVIEW_SCOPE;
-	if (document.body && document.body.className) { classes += ' ' + document.body.className; }
-	if (document.documentElement && document.documentElement.className) { classes += ' ' + document.documentElement.className; }
-	scope.className = classes;
-	// the body's state attributes as well (data-appt-theme, data-window-effects,
-	// data-icon-set): the rules answer to them, and the desk's state is live
-	var body_attrs = (document.body && document.body.getAttributeNames) ? document.body.getAttributeNames() : [];
-	for (var b = 0; b < body_attrs.length; b++) {
-		var body_attr = body_attrs[b];
-		if (body_attr == 'class' || body_attr == 'style' || body_attr == 'id') { continue; }
-		if (scope.setAttribute) { scope.setAttribute(body_attr, document.body.getAttribute(body_attr)); }
-	}
-	scope.appendChild(node);
+	if (!node) { return false; }
+	var scope = jawnosEmergePreviewMount(node, host);
+	if (!scope) { return false; }
 	// The bar wears the app's own colour and the appointment tint, re-read now:
 	// the captured copy could be from before either of them changed.
 	var bar = scope.querySelector ? scope.querySelector('.top_navbar') : null;
@@ -1956,25 +1982,12 @@ function jawnosEmergePreviewBuild(origin, host) {
 			bar.style.setProperty('--appt-dark-ink', app_colour.dark_ink || '');
 		}
 	}
-	if (style) { style.textContent = built.css; }
-	var shadow = null;
-	try { shadow = host.attachShadow({ mode: 'closed' }); } catch (e) { return false; }
-	if (!shadow) { return false; }
-	var adopted = false;
-	if (built.sheet && 'adoptedStyleSheets' in shadow) {
-		try { shadow.adoptedStyleSheets = [built.sheet]; adopted = shadow.adoptedStyleSheets && shadow.adoptedStyleSheets.length > 0; }
-		catch (e) { adopted = false; }
-	}
-	if (!adopted && style) { shadow.appendChild(style); }
-	shadow.appendChild(scope);
 	// The picture is a closed shadow tree: keep the scope and mark its controls
 	// so a press on one can be resolved by geometry and replayed when the real
 	// control lands (jawnosPredictionPressResolve). Only a picture that actually
 	// reached the desk is pressable.
-	if (host) {
-		host.jawnosEmergeScope = scope;
-		host.jawnosEmergePressables = jawnosPredictionPressMark(scope);
-	}
+	host.jawnosEmergeScope = scope;
+	host.jawnosEmergePressables = jawnosPredictionPressMark(scope);
 	return true;
 }
 
@@ -2773,6 +2786,9 @@ function jawnosWindowEmergePressStart(origin, e) {
 		if (!e || (e.button != null && e.button !== 0)) { return; }
 		var el = e.target;
 		if (!el || el.nodeType !== 1) { return; }
+		// The app switcher chooses among windows already on the desk; a press on a
+		// cell is not an open, so it records no origin and starts no preview.
+		if (el.closest && el.closest('#app_switcher')) { return; }
 		jawnosWindowEmergePointerDown = true;
 		// where the press landed, so a scroll is told from a tap
 		jawnosWindowEmergePressAt = jawnosWindowEmergePoint(e);

@@ -140,4 +140,4 @@
 </div>
 <div id="temporary_workspace"></div>
 <div id="dialog_boxes"></div>
-<div id="app_switcher" style="z-index:50000;display:none;background-color:lightblue;border:4px;border-radius:3%;padding:20px;position:fixed;top: 50%;left: 50%; transform: translate(-50%, -50%);">I am the app switcher</div>
+<div id="app_switcher" style="display:none;"></div>

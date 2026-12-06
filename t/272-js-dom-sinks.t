@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/windows.js public/js/manager/budget.js public/js/manager/configure/02_remote_devices.js lib/JawnOS/Controller/manager_ws.pm
+# tests-for: public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/windows.js public/js/manager/keyboard/03_editor_switcher.js public/js/manager/budget.js public/js/manager/configure/02_remote_devices.js lib/JawnOS/Controller/manager_ws.pm
 # covers:    The controller, the taskbar and a budget tooltip paint text the
 #           client chose: a heartbeat's pathname/room/user agent and the names
 #           of its windows, a window's label, an account name and a pseudonym.
@@ -24,6 +24,7 @@ sub source {
 
 my $heartbeat = source('public/js/manager/websocket/02_heartbeat_and_reload.js');
 my $windows   = source('public/js/manager/windows.js');
+my $switcher  = source('public/js/manager/keyboard/03_editor_switcher.js');
 my $budget    = source('public/js/manager/budget.js');
 my $remote    = source('public/js/manager/configure/02_remote_devices.js');
 my $ws        = source('lib/JawnOS/Controller/manager_ws.pm');
@@ -84,8 +85,9 @@ like($windows, qr{\.attr\('formatted_name', named\)},
 like($windows, qr{\.text\(named\)}, 'and paints its label as text');
 like($windows, qr{\.text\(shorthand_name\(named, 5\)\)},
 	'and its shorthand as text');
-like($windows, qr{\.text\(\$\(v\)\.attr\('formatted_name'\) \|\| ''\)},
-	'the start menu label is text too');
+like($switcher, qr{\.text\(name\)}, 'the app switcher label is text too');
+like($switcher, qr{\.attr\('formatted_name', name\)},
+	'and its cell takes the name as an attribute');
 
 unlike($windows, qr{formatted_name="' \+ named}, 'no name is concatenated into an attribute');
 unlike($windows, qr{window_toggle_name_text">' \+ named}, 'no name is concatenated into a label');
