@@ -149,7 +149,7 @@ like($mse, qr/musicVideoMseResetSource\(\)/, 'the source buffer is rebuilt on th
 like($mse, qr/if \(ws\) \{ try \{ ws\.close\(\); \} catch \(e\) \{\} \}/,
 	'a missing socket still takes the full reconnect');
 like($mse, qr/musicVideoMseConnect\(\)/, 'the fallback reconnects');
-like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseStop\(\); \}/, 'a server error falls back');
+like($mse, qr/if \(d\.type == 'error'\) \{ musicVideoMseReconnect\(\); \}/, 'a server error reconnects');
 like($js, qr/var plan = \(typeof musicVideoFxPlan == 'function'\) \? musicVideoFxPlan\(\) : null;/,
 	'an fx change on a live run builds the plan object');
 like($js, qr/plan\.time = at;/,
@@ -857,13 +857,23 @@ ok(/box-sizing:border-box/.test(geoStyle), 'the measured box includes the copied
 ok(/object-fit:contain/.test(geoStyle), 'and the original computed object-fit');
 v._rect = null; container._rect = null; geo._rect = null;
 
-// --- a server error falls back to the original ----------------------------
+// --- a server error: reconnect while playing, fall back when stopped ------
+music_video_want_play = 1;
+v.paused = false;
+v.ended = false;
 var live = music_video_mse.ws;
 live.message(JSON.stringify({ type: 'error', error: 'engine unavailable' }));
-is(document.getElementById('music_video_mse'), null, 'a server error removes the overlay');
+ok(document.getElementById('music_video_mse'), 'a server error while playing keeps the overlay to reconnect');
+ok(music_video_mse.active, 'the overlay stays active across the error');
+ok(music_video_mse.reconnect_timer != null, 'and a reconnect is scheduled');
+if (music_video_mse.reconnect_timer != null) { clearTimeout(music_video_mse.reconnect_timer); music_video_mse.reconnect_timer = null; }
+// A stopped player falls back at once instead of retrying.
+music_video_want_play = 0;
+v.paused = true;
+musicVideoMseStop();
+is(document.getElementById('music_video_mse'), null, 'a stopped player removes the overlay');
 is(document.getElementById('video'), v, 'the original #video is left as the fallback');
-ok(!music_video_mse.active, 'the overlay state is cleared');
-is(live.readyState, 3, 'the socket is closed');
+v.paused = false;
 
 // --- unsupported and audio songs start nothing ----------------------------
 var before = sockets.length;

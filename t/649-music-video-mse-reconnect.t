@@ -24,7 +24,8 @@ like($js, qr/ws\.onerror = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; 
 	'an error reconnects instead of stopping');
 like($js, qr/ws\.onclose = function\(\) \{ if \(m\.ws === ws\) \{ m\.ws = null; musicVideoMseReconnect\(\); \}/,
 	'a close reconnects instead of stopping');
-like($js, qr/if \(m\.reconnect_attempts > 8\) \{ musicVideoMseStop\(\); return; \}/,
+like($js, qr/if \(d\.type == 'error'\) \{ musicVideoMseReconnect\(\); \}/, 'a stream error reconnects instead of stopping');
+like($js, qr/if \(m\.reconnect_attempts > 12\) \{ musicVideoMseStop\(\); return; \}/,
 	'the retry budget is bounded');
 like($js, qr/m\.reconnect_attempts = 0;/, 'a successful stream resets the budget');
 like($js, qr/if \(v\.paused && !music_video_want_play\) \{ musicVideoMseStop\(\); return; \}/,

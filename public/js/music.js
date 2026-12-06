@@ -9583,7 +9583,7 @@ function musicVideoMseMessage(raw) {
 		musicVideoMseSync(true);
 		return;
 	}
-	if (d.type == 'error') { musicVideoMseStop(); }
+	if (d.type == 'error') { musicVideoMseReconnect(); }
 }
 
 // A Hypnotoad worker recycle (the manager restarts its workers every few
@@ -9599,7 +9599,7 @@ function musicVideoMseReconnect() {
 		|| (music_video.local_engine || 'compat') == 'browser') { musicVideoMseStop(); return; }
 	if (v.paused && !music_video_want_play) { musicVideoMseStop(); return; }
 	m.reconnect_attempts = (m.reconnect_attempts || 0) + 1;
-	if (m.reconnect_attempts > 8) { musicVideoMseStop(); return; }
+	if (m.reconnect_attempts > 12) { musicVideoMseStop(); return; }
 	if (m.reconnect_timer) { return; }
 	// The fresh hello must name the sound's present second, not a stale seek.
 	m.seek_target = null;
@@ -9612,7 +9612,7 @@ function musicVideoMseReconnect() {
 		m.reconnect_timer = null;
 		if (!m.active) { return; }
 		musicVideoMseConnect();
-	}, Math.min(4000, 250 * m.reconnect_attempts));
+	}, Math.min(3000, 300 * m.reconnect_attempts));
 }
 
 function musicVideoMseConnect() {
