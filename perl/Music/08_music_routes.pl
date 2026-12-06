@@ -1,4 +1,5 @@
 package Manager;
+
 use strict;
 use warnings;
 no warnings 'uninitialized';
@@ -392,6 +393,54 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		return;
 	}
 	$c->render(json => { ok => 0, error => 'unknown intro action' });
+});
+
+# The subtitle controls and the season generator. `status` is the player's
+# read-only poll (the folder's sidecar counts, this file's readiness, and any
+# running job); `prepare` is Always mode asking for this episode now; and
+# `generate` starts, or reports, a run over the folder the playing episode is
+# in. A file loose in a media root may still be prepared - a film deserves
+# subtitles too - but only a show folder gets the season run.
+Manager::app->routes->post('/music/subtitle' => sub ($c) {
+	my $settings = &subs::settings_grabber({ app => 'music' });
+	return if &music_window_relay($c, $settings);
+	my $action = lc($c->param('action') // '');
+	my $file = $c->param('file') // '';
+	my $unlocked = &Manager::media_unlock_open($c, 'music') ? 1 : 0;
+	unless (length $file && &music_queue_file_visible($file, $unlocked)) {
+		$c->render(json => { ok => 0, error => 'that file is not in this library' });
+		return;
+	}
+	my $folder = dirname($file);
+	if ($action eq 'status') {
+		my $status = &subs::music_subtitle_scan_status($folder, $file);
+		$c->render(json => { %{$status}, ok => 1, folder => $folder });
+		return;
+	}
+	if ($action eq 'prepare') {
+		my $status = &subs::music_subtitle_prepare($file);
+		$c->render(json => { %{$status}, folder => $folder });
+		return;
+	}
+	if ($action eq 'generate') {
+		# The season button belongs to a show folder, not to the root that holds
+		# every unrelated video. Always mode still prepares one film in a root.
+		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
+		if ($root{$folder}) {
+			$c->render(json => {
+				ok => 1, queued => 0, scanning => 0, done => 0,
+				season_total => 0, season_ready => 0, season_missing => 0,
+				whisper => &subs::whisper_available() ? 1 : 0,
+				reason => 'the file is not in a show folder', folder => $folder,
+			});
+			return;
+		}
+		my $force = $c->param('force') ? 1 : 0;
+		my $status = &subs::music_subtitle_generate_status($folder, $file, $force);
+		$c->render(json => { %{$status}, folder => $folder });
+		return;
+	}
+	$c->render(json => { ok => 0, error => 'unknown subtitle action' });
 });
 
 Manager::app->routes->post('/music/folder_toggle' => sub($c) {

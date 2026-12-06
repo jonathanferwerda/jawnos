@@ -710,23 +710,18 @@ sub rock_and_roll($c) {
 			if (-e $file) {
 				&file_response_headers($c, $file, $wants_thumb ? 'private, max-age=3600' : 'private, no-cache');
 				if ($c->param('subtitle')) {
-					my $sub_file = $file . '.vtt';
-					if (-e $sub_file) {
-						my $data = read_file($sub_file);
-						$sub_file ? $c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline') : $c->render(text => 'WEBVTT');
+					# Existing sidecars are read as they are; a container that carries a
+					# text subtitle stream is extracted once, beside the file. The helper
+					# picks a text stream, so an image subtitle (PGS, VobSub) is never
+					# written out as a webvtt the browser cannot read.
+					my $sub_file = &subs::music_subtitle_sidecar($file);
+					&subs::music_subtitle_extract($file, $sub_file)
+						unless &subs::music_subtitle_ready($file);
+					if (&subs::music_subtitle_ready($file)) {
+						$c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
-					else {
-						system('timeout', '25', 'ffmpeg', '-nostdin', '-i', $file, '-map', '0:s:0', $sub_file);
-						if (-e $sub_file) {
-							my $data = read_file($sub_file);
-							$data ? $c->render_file(data => $data, content_type => 'text/vtt', content_disposition => 'inline') : $c->render(text => 'WEBVTT');
-							return;
-						}
-						else {
-							return $c->reply->not_found;
-						}
-					}
+					return $c->reply->not_found;
 				}
 				if ($c->param('thumb')) {
 					my $data;
@@ -775,23 +770,18 @@ sub rock_and_roll($c) {
 			if (-e $file) {
 				&file_response_headers($c, $file, $wants_thumb ? 'private, max-age=3600' : 'private, no-cache');
 				if ($c->param('subtitle')) {
-					my $sub_file = $file . '.vtt';
-					if (-e $sub_file) {
-						my $data = read_file($sub_file);
-						$sub_file ? $c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline') : $c->render(text => 'WEBVTT');
+					# Existing sidecars are read as they are; a container that carries a
+					# text subtitle stream is extracted once, beside the file. The helper
+					# picks a text stream, so an image subtitle (PGS, VobSub) is never
+					# written out as a webvtt the browser cannot read.
+					my $sub_file = &subs::music_subtitle_sidecar($file);
+					&subs::music_subtitle_extract($file, $sub_file)
+						unless &subs::music_subtitle_ready($file);
+					if (&subs::music_subtitle_ready($file)) {
+						$c->render_file(filepath => $sub_file, content_type => 'text/vtt', content_disposition => 'inline');
 						return;
 					}
-					else {
-						system('timeout', '25', 'ffmpeg', '-nostdin', '-i', $file, '-map', '0:s:0', $sub_file);
-						if (-e $sub_file) {
-							my $data = read_file($sub_file);
-							$data ? $c->render_file(data => $data, content_type => 'text/vtt', content_disposition => 'inline') : $c->render(text => 'WEBVTT');
-							return;
-						}
-						else {
-							return $c->reply->not_found;
-						}
-					}
+					return $c->reply->not_found;
 				}
 				if ($c->param('thumb')) {
 					my $data;

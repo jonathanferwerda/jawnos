@@ -5,14 +5,16 @@ The pip wheel ships libwhisper but not the whisper-cli or whisper-server
 programs. This file is both, so scripts/jawnos_deps.pl can install the engine
 from a wheel with no cmake and no sudo:
 
-    whisper_tool.py cli    -m MODEL -f FILE [-l LANG] [--output-txt]
+    whisper_tool.py cli    -m MODEL -f FILE [-l LANG] [--output-txt] [-ovtt -of BASE]
     whisper_tool.py server -m MODEL [--host H] [--port N]
 
 `cli` prints the transcript on stdout and takes the flags JawnOS already used
-(-m, -f/--file - for stdin, -l, --output-txt). `server` speaks the whisper.cpp
-HTTP shape on /inference: a multipart `file`, an optional `language` and
-`response_format`, and {"text": ...} back. ffmpeg decodes and resamples to the
-16 kHz the model wants, so any container a call or a microphone produces works.
+(-m, -f/--file - for stdin, -l, --output-txt). -ovtt writes a WebVTT sidecar to
+BASE.vtt, with the segment times pywhispercpp reports. `server` speaks the
+whisper.cpp HTTP shape on /inference: a multipart `file`, an optional `language`
+and `response_format`, and {"text": ...} back. ffmpeg decodes and resamples to
+the 16 kHz the model wants, so any container a call or a microphone produces
+works.
 """
 
 import argparse
@@ -88,10 +90,34 @@ def clean(text):
     return " ".join((text or "").replace("\r", " ").replace("\n", " ").split())
 
 
-def transcribe(model, audio, language=None):
+def transcribe_segments(model, audio, language=None):
     # whisper.cpp treats 'auto' as detect; that is the house default for a call.
-    segments = model.transcribe(audio, language=language or "auto")
+    return model.transcribe(audio, language=language or "auto")
+
+
+def transcribe(model, audio, language=None):
+    segments = transcribe_segments(model, audio, language)
     return clean(" ".join(getattr(segment, "text", "") for segment in segments))
+
+
+def vtt_stamp(centiseconds):
+    """pywhispercpp reports a segment's t0/t1 in 10 ms units."""
+    ms = int(round(float(centiseconds) * 10))
+    hours, ms = divmod(ms, 3600000)
+    minutes, ms = divmod(ms, 60000)
+    seconds, ms = divmod(ms, 1000)
+    return "%02d:%02d:%02d.%03d" % (hours, minutes, seconds, ms)
+
+
+def write_vtt(path, segments):
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write("WEBVTT\n")
+        for segment in segments:
+            text = clean(getattr(segment, "text", ""))
+            if not text:
+                continue
+            handle.write("\n%s --> %s\n%s\n" % (
+                vtt_stamp(segment.t0), vtt_stamp(segment.t1), text))
 
 
 def main_cli(argv):
@@ -105,13 +131,21 @@ def main_cli(argv):
     parser.add_argument("-otxt", action="store_true", dest="output_txt_short")
     parser.add_argument("-nt", "--no-timestamps", action="store_true")
     parser.add_argument("--no-prints", action="store_true")
+    parser.add_argument("-ovtt", "--output-vtt", action="store_true")
+    parser.add_argument("-of", "--output-file")
+    parser.add_argument("-pp", "--print-progress", action="store_true")
     args, _unknown = parser.parse_known_args(argv)
     model = load_model(resolve_model(args.model), args.threads)
     if args.file == "-":
         audio = decode_audio(None, sys.stdin.buffer.read())
     else:
         audio = decode_audio(args.file)
-    print(transcribe(model, audio, args.language))
+    segments = transcribe_segments(model, audio, args.language)
+    if args.output_vtt:
+        base = args.output_file or ("output" if args.file == "-" else os.path.splitext(args.file)[0])
+        write_vtt(base + ".vtt", segments)
+        return 0
+    print(clean(" ".join(getattr(segment, "text", "") for segment in segments)))
     return 0
 
 

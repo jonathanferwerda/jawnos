@@ -1,0 +1,214 @@
+# tests-for: lib/JawnOS/Domain/Subtitle.pm lib/JawnOS/Domain/Loader.pm perl/Music/08_music_routes.pl scripts/subtitle_generate.pl scripts/subtitle_generate_runner.pl scripts/whisper_tool.py templates/apps/video/markup.html.ep templates/apps/music/music.html.ep public/js/music.js perl/help/topics_apps.pl lib/JawnOS/Manager/Part04.pm
+# covers:    Subtitles are a sidecar WebVTT beside the video, made from a text
+#            subtitle stream the container carries or from whisper.cpp when it
+#            carries none. The player's None / Existing / Always choice, the
+#            season's Generate subtitles button, the detached runner and its
+#            progress row, the shared extraction the /play route uses, and the
+#            help that explains them.
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use RepoSource;
+
+my $root = repo_root();
+require "$root/lib/JawnOS/Domain/Intro.pm";   # music_intro_key, the shared key
+require "$root/lib/JawnOS/Domain/Subtitle.pm";
+
+# --- the source contract -----------------------------------------------------
+my $markup = read_file("$root/templates/apps/video/markup.html.ep");
+like($markup, qr/id="<%= \$miss %>_subtitle_mode"/, 'the tools panel has the subtitle dropdown');
+like($markup, qr/<option value="none"/, 'None is an option');
+like($markup, qr/<option value="existing"/, 'Existing is an option');
+like($markup, qr/<option value="always"/, 'Always is an option');
+like($markup, qr/&subs::ui\('Existing'\)/, 'Existing is translated');
+like($markup, qr/&subs::ui\('Always'\)/, 'Always is translated');
+like($markup, qr/id="<%= \$miss %>_learn_subtitles"/, 'the season button exists');
+like($markup, qr/&subs::ui\('Generate subtitles'\)/, 'and its label is translated');
+like($markup, qr/id="<%= \$miss %>_subtitle_status"/, 'the status line exists');
+like($markup, qr/id="<%= \$miss %>_subtitle_progress"/, 'and the progress bar');
+my @toggles = ($markup =~ /id="<%= \$id %>_subtitle_toggle"/g);
+is(scalar @toggles, 1, 'only the generic Video page keeps the old toggle');
+
+my $music_page = read_file("$root/templates/apps/music/music.html.ep");
+like($music_page, qr/subtitle_mode="<%= \$crate->\{'settings'\}->\{'subtitles'\} \|\| 'none' %>"/,
+	'the player element carries the mode as a re-render fallback');
+
+my $js = read_file("$root/public/js/music.js");
+like($js, qr/function musicSubtitleModeNormalise\(mode\)/, 'the stored mode is normalised');
+like($js, qr/\$\(document\)\.on\('change', '\.music_subtitle_mode'/, 'the dropdown change is handled');
+like($js, qr/musicSettingSave\(\{ app: 'music', setting: 'subtitles', value: mode \}\)/,
+	'the choice is saved as the music subtitles setting');
+like($js, qr/musicSubtitlePost\('prepare'/, 'Always prepares the episode');
+like($js, qr/musicSubtitlePost\('status'/, 'the player polls the status');
+like($js, qr/musicSubtitlePost\('generate'/, 'the season button starts a run');
+like($js, qr/function musicSubtitleSeasonCheck\(entry\)/, 'the season status is read once per row');
+like($js, qr/musicSubtitleTrackStart\(url, tree\.songs\[0\]\);/, 'a new film starts its track through the mode');
+
+my $routes = read_file("$root/perl/Music/08_music_routes.pl");
+like($routes, qr{Manager::app->routes->post\('/music/subtitle'}, 'the subtitle route exists');
+like($routes, qr/action eq 'prepare'/, 'it prepares one episode');
+like($routes, qr/action eq 'generate'/, 'it generates a season');
+like($routes, qr/music_subtitle_scan_status/, 'and reports the read-only status');
+
+my $manager = read_file("$root/lib/JawnOS/Manager/Part04.pm");
+like($manager, qr/music_subtitle_extract\(\$file, \$sub_file\)/, 'the media route extracts through the shared helper');
+like($manager, qr/music_subtitle_ready\(\$file\)/, 'and never serves a headerless file');
+
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+for my $name (qw(music_subtitle_ready music_subtitle_extract music_subtitle_whisper music_subtitle_prepare music_subtitle_scan_status music_subtitle_generate_status music_subtitle_runner_start)) {
+	like($loader, qr/\b\Q$name\E\b/, "$name is in the domain loader");
+}
+
+my $runner = read_file("$root/scripts/subtitle_generate_runner.pl");
+like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
+like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
+like($runner, qr/music_subtitle_run\(\$folder, \$file, \$\$\)/, 'it runs the shared body with its pid');
+
+my $script = read_file("$root/scripts/subtitle_generate.pl");
+my $whisper_tool = read_file("$root/scripts/whisper_tool.py");
+like($whisper_tool, qr/def write_vtt\(/, 'the pip wrapper can write a WebVTT sidecar');
+like($whisper_tool, qr/def vtt_stamp\(centiseconds\)/, 'and stamps a segment\'s centiseconds');
+like($whisper_tool, qr/-ovtt/, 'and accepts the compiled binary\'s -ovtt flag');
+
+like($script, qr/music_subtitle_episodes\(\$folder\)/, 'the generator lists the season');
+like($script, qr/music_subtitle_extract\(\$file\)/, 'it extracts an existing text stream');
+like($script, qr/music_subtitle_whisper\(\$file, undef, \$callback\)/, 'and transcribes the rest');
+
+my $help = read_file("$root/perl/help/topics_apps.pl");
+like($help, qr/Subtitles in More tools is a choice/, 'the help explains the choice');
+like($help, qr/'Generate subtitles'/, 'the help names the season button');
+like($help, qr/'Existing'/, 'and Existing');
+like($help, qr/'Always'/, 'and Always');
+
+# --- the sidecar and the folder walk ----------------------------------------
+my $dir = tempdir(CLEANUP => 1);
+my @files = (
+	"$dir/Show S01E01.mp4",
+	"$dir/Show S01E02.mkv",
+	"$dir/notes.txt",
+	"$dir/Show S01E01.mp4.vtt",
+	"$dir/.hidden.mp4",
+	"$dir/Sealed S01E03.mp4.enc",
+);
+for my $f (@files) {
+	open(my $fh, '>', $f) or die "$f: $!";
+	print {$fh} "x" x 40;
+	close $fh;
+}
+is_deeply([ subs::music_subtitle_episodes($dir) ],
+	[ "$dir/Show S01E01.mp4", "$dir/Show S01E02.mkv" ],
+	'only the direct video episodes of the show folder are listed');
+
+my $side = "$dir/Show S01E01.mp4.vtt";
+open(my $vtt, '>', $side) or die $!;
+print {$vtt} "\x{feff}WEBVTT\n\n00:01.000 --> 00:02.000\nHello\n";
+close $vtt;
+ok(subs::music_subtitle_ready("$dir/Show S01E01.mp4"), 'a WEBVTT sidecar is ready');
+open(my $bad, '>', "$dir/Show S01E02.mkv.vtt") or die $!;
+print {$bad} "1\n00:00:01,000 --> 00:00:02,000\nHello\n";
+close $bad;
+ok(!subs::music_subtitle_ready("$dir/Show S01E02.mkv"), 'an SRT renamed to .vtt is not ready');
+unlink("$dir/Show S01E02.mkv.vtt");
+
+my $counts = subs::music_subtitle_counts($dir);
+is($counts->{'total'}, 2, 'the folder has two episodes');
+is($counts->{'ready'}, 1, 'one has a sidecar');
+is($counts->{'missing'}, 1, 'one is missing');
+
+is(subs::music_subtitle_sidecar("$dir/Show S01E01.mp4"), $side, 'the sidecar is the file plus .vtt');
+is(subs::music_subtitle_text_stream("$dir/not-here.mp4"), undef, 'a missing file has no subtitle stream');
+
+# --- prepare decides without starting whisper on a machine that has none -----
+my $pdir = tempdir(CLEANUP => 1);
+my @prepare_files = map { "$pdir/$_.mp4" } qw(Ready Embedded Missing Queued Scanning);
+for my $f (@prepare_files) {
+	open(my $fh, '>', $f) or die $!;
+	print {$fh} "x";
+	close $fh;
+}
+our %T665_CACHE;
+our $T665_QUEUE;
+our $T665_WHISPER;
+my $real_ready = \&subs::music_subtitle_ready;
+*subs::music_subtitle_ready = sub { return $_[0] =~ m{/Ready\.mp4\z} ? 1 : $real_ready->($_[0]) };
+*subs::music_subtitle_text_stream = sub { return $_[0] =~ m{/Embedded\.mp4\z} ? 3 : undef };
+*subs::whisper_available = sub { return $T665_WHISPER ? 1 : 0 };
+*subs::music_subtitle_generate_enqueue = sub { return $T665_QUEUE ? 1 : 0 };
+*subs::cache_get = sub {
+	my $args = shift;
+	return $T665_CACHE{($args->{'context'} // '')};
+};
+*subs::cache_delete = sub { return 1 };
+*subs::cache_set = sub { return 1 };
+
+my $r = subs::music_subtitle_prepare("$pdir/Ready.mp4");
+is($r->{'ready'}, 1, 'a sidecar is ready');
+is($r->{'source'}, 'sidecar', 'and is named as the sidecar');
+
+$r = subs::music_subtitle_prepare("$pdir/Embedded.mp4");
+is($r->{'ready'}, 1, 'a text subtitle stream is ready');
+is($r->{'source'}, 'embedded', 'and is named as embedded');
+
+$T665_WHISPER = 0;
+$r = subs::music_subtitle_prepare("$pdir/Missing.mp4");
+is($r->{'ready'}, 0, 'a missing subtitle is not ready');
+is($r->{'unavailable'}, 1, 'and says whisper is not installed');
+
+$T665_WHISPER = 1;
+$T665_QUEUE = 1;
+$r = subs::music_subtitle_prepare("$pdir/Queued.mp4");
+is($r->{'queued'}, 1, 'a missing subtitle is queued when whisper is available');
+
+$T665_QUEUE = 0;
+%T665_CACHE = ('subtitle_job' => { runner => 1, pid => $$, at => time, start => time, phase => 'whisper', done => 1, total => 2, percent => 50 });
+$r = subs::music_subtitle_prepare("$pdir/Scanning.mp4");
+is($r->{'scanning'}, 1, 'an already running folder job answers scanning');
+
+# --- the status, progress and liveness --------------------------------------
+my $st = subs::music_subtitle_scan_status($dir, "$pdir/Ready.mp4");
+is($st->{'state'}, 'scanning', 'a live job row is scanning');
+is($st->{'season_total'}, 2, 'the status counts the episodes');
+is($st->{'season_ready'}, 1, 'and the sidecars');
+is($st->{'file_ready'}, 1, 'and this file');
+is($st->{'phase'}, 'whisper', 'the phase rides the row');
+is($st->{'percent'}, 50, 'and so does the percent');
+
+$T665_CACHE{'subtitle_job'} = { runner => 1, pid => 99_999_999, at => time, start => time };
+$st = subs::music_subtitle_scan_status($dir, "$pdir/Ready.mp4");
+is($st->{'state'}, 'idle', 'a dead runner is cleared and reads idle');
+
+is(subs::music_subtitle_runner_alive({ runner => 1, pid => $$, at => time }), 1,
+	'a runner with this pid is alive');
+is(subs::music_subtitle_runner_alive({ runner => 1, pid => 99_999_999, at => time }), 0,
+	'a runner whose pid is gone is not');
+is(subs::music_subtitle_runner_alive({ at => time }), 1,
+	'a Minion fallback row keeps the fresh/stale rule');
+
+my @progress = subs::music_subtitle_progress_fields({
+	phase => 'whisper', done => 3, total => 6, percent => 50, start => time - 30, at => time,
+});
+is($progress[0], 'state', 'the progress fields start with the state');
+is($progress[1], 'scanning', 'and it is scanning');
+my %pf = @progress;
+is($pf{'done'}, 3, 'done rides along');
+is($pf{'percent'}, 50, 'the supplied percent is not recomputed');
+
+# --- the season status ------------------------------------------------------
+$T665_CACHE{'subtitle_job'} = undef;
+my $gen = subs::music_subtitle_generate_status($dir, "$pdir/Ready.mp4", 0);
+is($gen->{'done'}, 0, 'a folder with a missing sidecar is not done');
+is($gen->{'season_missing'}, 1, 'and names the gap');
+
+my $empty = tempdir(CLEANUP => 1);
+$gen = subs::music_subtitle_generate_status($empty, "$pdir/Ready.mp4", 0);
+like($gen->{'reason'} // '', qr/no episodes/, 'an empty folder says so');
+
+done_testing();

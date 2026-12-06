@@ -1,0 +1,591 @@
+package subs;
+
+# Subtitles for a Music video: a WebVTT sidecar beside the file, made from a
+# subtitle stream the container already carries or from whisper.cpp when it
+# carries none. The sidecar is what the player's <track> and the media route
+# read, so the same bytes serve this machine, a peer and the archive.
+#
+# One season runner writes a folder's missing sidecars outside the tree, in its
+# own session, the same way the intro detector runs. That matters for two
+# reasons: a transcription takes minutes per episode (far past an HTTP request)
+# and an update restart must not kill a half-done season. The runner writes its
+# progress and its answer to the cache; the player polls the read-only status.
+
+use strict;
+use warnings;
+use feature 'signatures';
+
+use File::Basename qw(basename dirname);
+use IO::Select;
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use POSIX ();
+use Symbol qw(gensym);
+use Time::HiRes ();
+
+# Text subtitle codecs ffmpeg can turn into WebVTT. The image kinds (PGS, VobSub,
+# DVB, XSUB) are deliberately absent: they carry pixels, not text, and mapping
+# one to webvtt produces a broken file that the browser then ignores. A show
+# whose only subtitle stream is image-based reaches whisper instead.
+our %music_subtitle_text_codec = map { $_ => 1 } qw(
+	subrip srt ass ssa mov_text webvtt text microdvd sami realtext mpl2
+	pjs subviewer subviewer1 vplayer jacosub lrc
+);
+
+# The containers the Music library plays and the intro detector reads. A
+# sidecar is looked for beside one of these; no other file is ever transcribed.
+our %music_subtitle_video_ext = map { $_ => 1 } qw(
+	mp4 mkv webm m4v avi mov mpg mpeg ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob
+);
+
+sub music_subtitle_sidecar($file) {
+	return '' unless defined $file && length $file && !ref $file;
+	return $file . '.vtt';
+}
+
+# A sidecar is ready when it is a WebVTT file with something in it. The size
+# floor rejects the empty file a killed ffmpeg leaves behind; the header check
+# rejects an .srt that was renamed or a garbage write.
+sub music_subtitle_ready($file) {
+	my $side = &music_subtitle_sidecar($file);
+	return 0 unless length $side && -e $side && -s _ > 20;
+	open(my $fh, '<', $side) or return 0;
+	my $first = <$fh>;
+	close($fh);
+	$first = '' unless defined $first;
+	$first =~ s/\A(?:\x{feff}|\xEF\xBB\xBF)//;
+	return $first =~ /\AWEBVTT\b/ ? 1 : 0;
+}
+
+# The episodes of one show folder: the files directly inside it, in name order.
+# A show is a folder of episodes, so a subfolder is not walked; that keeps a
+# season sheet's Generate button from transcribing a whole library by accident.
+sub music_subtitle_episodes($folder) {
+	return () unless defined $folder && length $folder && -d $folder;
+	opendir(my $dh, $folder) or return ();
+	my @found;
+	while (defined(my $name = readdir($dh))) {
+		next if $name eq '.' || $name eq '..';
+		next if $name =~ /\A\./;
+		next if $name =~ /\.enc\z/i;
+		my ($ext) = $name =~ /\.([^.]+)\z/;
+		next unless defined $ext && $music_subtitle_video_ext{lc $ext};
+		my $path = $folder . '/' . $name;
+		next unless -f $path;
+		push @found, $path;
+	}
+	closedir($dh);
+	return sort @found;
+}
+
+sub music_subtitle_counts($folder) {
+	my @episodes = &music_subtitle_episodes($folder);
+	my $ready = 0;
+	$ready++ for grep { &music_subtitle_ready($_) } @episodes;
+	return {
+		total   => scalar(@episodes),
+		ready   => $ready,
+		missing => scalar(@episodes) - $ready,
+	};
+}
+
+# The global stream index of the first text subtitle stream, or undef. The
+# index is global (not the subtitle ordinal) because the extraction maps it as
+# `-map 0:<index>`, which cannot pick the wrong stream.
+sub music_subtitle_text_stream($file) {
+	return undef unless defined $file && length $file && -f $file;
+	my $err = gensym;
+	my ($in, $out, $pid);
+	my $opened = eval {
+		$pid = open3($in, $out, $err, 'ffprobe',
+			'-v', 'error',
+			'-select_streams', 's',
+			'-show_entries', 'stream=index,codec_name',
+			'-of', 'json',
+			$file,
+		);
+		1;
+	};
+	return undef unless $opened && $pid;
+	close($in);
+	my $json = do { local $/; <$out> // '' };
+	close($out);
+	close($err);
+	waitpid($pid, 0);
+	return undef unless ($? >> 8) == 0 && length $json;
+	my $data = eval { JSON::PP->new->decode($json) };
+	return undef unless ref $data eq 'HASH' && ref $data->{'streams'} eq 'ARRAY';
+	for my $stream ( @{ $data->{'streams'} } ) {
+		next unless ref $stream eq 'HASH';
+		my $codec = lc($stream->{'codec_name'} // '');
+		next unless length $codec && $music_subtitle_text_codec{$codec};
+		my $index = $stream->{'index'};
+		return $index + 0 if defined $index && $index =~ /^\d+$/;
+	}
+	return undef;
+}
+
+# Extract the first text subtitle stream to a sidecar. The write lands on a
+# temporary name and is renamed only after the header validates, so a reader
+# never sees a half-written file and a killed run leaves no sidecar that looks
+# ready.
+sub music_subtitle_extract($file, $out = undef) {
+	return 0 unless defined $file && length $file && -f $file;
+	my $stream = &music_subtitle_text_stream($file);
+	return 0 unless defined $stream;
+	my $side = ($out && length $out) ? $out : &music_subtitle_sidecar($file);
+	return 0 unless length $side;
+	my $tmp = $side . '.tmp' . &random_string_creator(8);
+	my $ok = system('timeout', '60', 'ffmpeg',
+		'-nostdin', '-loglevel', 'error', '-y',
+		'-i', $file,
+		'-map', '0:' . $stream,
+		'-c:s', 'webvtt',
+		'-f', 'webvtt',
+		$tmp,
+	) == 0;
+	unless ($ok && -e $tmp && -s _ > 20) {
+		unlink($tmp) if -e $tmp;
+		return 0;
+	}
+	open(my $fh, '<', $tmp) or do { unlink($tmp); return 0; };
+	my $first = <$fh> // '';
+	close($fh);
+	$first =~ s/\A(?:\x{feff}|\xEF\xBB\xBF)//;
+	unless ($first =~ /\AWEBVTT\b/) {
+		unlink($tmp);
+		return 0;
+	}
+	unless (rename($tmp, $side)) {
+		unlink($tmp);
+		return 0;
+	}
+	return 1;
+}
+
+# Transcribe one video with whisper.cpp into a WebVTT sidecar. ffmpeg decodes
+# the sound to 16 kHz mono and whisper-cli reads it from stdin, the same
+# pipeline the one-shot transcriber uses. `-pp` prints a percentage on stderr;
+# the callback is handed the newest one, so a long episode has moving progress
+# instead of one long silence. base is the default; tiny is the fallback, and
+# either may be missing, in which case the caller reports whisper unavailable.
+sub music_subtitle_whisper($file, $out, $progress = undef) {
+	return (0, 'no file') unless defined $file && length $file && -f $file;
+	my $bin = &whisper_cli_bin();
+	return (0, 'whisper.cpp is not installed') unless length $bin && -x $bin;
+	my $model = &whisper_model_file('base');
+	$model = &whisper_model_file('tiny') unless length $model && -e $model;
+	return (0, 'whisper.cpp has no model installed') unless length $model && -e $model;
+	my $side = ($out && length $out) ? $out : &music_subtitle_sidecar($file);
+	return (0, 'no sidecar path') unless length $side;
+	my $tmpbase = $file . '.subtitle' . &random_string_creator(8);
+	my $tmpvtt = $tmpbase . '.vtt';
+	my $runner = join(' ', map { &shell_quote($_) } &whisper_launch_argv($bin));
+	my $cmd = sprintf(
+		'nice -n 19 ffmpeg -nostdin -loglevel error -i %s -vn -f wav -ar 16000 -ac 1 -acodec pcm_s16le - | nice -n 19 %s -m %s -f - -ovtt -of %s -t 4 -l auto -pp -np',
+		&shell_quote($file), $runner, &shell_quote($model), &shell_quote($tmpbase)
+	);
+	my $err = gensym;
+	my ($in, $stdout, $pid);
+	my $opened = eval { $pid = open3($in, $stdout, $err, 'sh', '-c', $cmd); 1; };
+	unless ($opened && $pid) {
+		unlink($tmpvtt) if -e $tmpvtt;
+		return (0, 'could not start whisper.cpp');
+	}
+	close($in);
+	binmode($stdout);
+	binmode($err);
+	my $select = IO::Select->new($stdout, $err);
+	my $out_fd = fileno($stdout);
+	my $buf = '';
+	my $last = -1;
+	while ($select->count) {
+		my @ready = $select->can_read(5);
+		next unless @ready;
+		for my $fh (@ready) {
+			my $chunk = '';
+			my $n = sysread($fh, $chunk, 8192);
+			if (defined $n && $n == 0) {
+				$select->remove($fh);
+				next;
+			}
+			next unless defined $n && $n > 0;
+			next if fileno($fh) == $out_fd;   # the transcript text, not wanted
+			$buf .= $chunk;
+			while ($buf =~ /progress\s*=\s*(\d+)%/g) {
+				my $pct = $1 + 0;
+				next if $pct <= $last;
+				$last = $pct;
+				$progress->($pct) if ref $progress eq 'CODE';
+			}
+			# The callback line is short and repeats; keep only a tail so a long
+			# episode's stderr cannot grow without bound.
+			$buf = substr($buf, -4096) if length($buf) > 8192;
+		}
+	}
+	waitpid($pid, 0);
+	my $status = $? >> 8;
+	unless ($status == 0 && -e $tmpvtt && -s _ > 20) {
+		unlink($tmpvtt) if -e $tmpvtt;
+		return (0, 'whisper.cpp did not write a subtitle file');
+	}
+	open(my $fh, '<', $tmpvtt) or do { unlink($tmpvtt); return (0, 'the subtitle file could not be read'); };
+	my $first = <$fh> // '';
+	close($fh);
+	$first =~ s/\A(?:\x{feff}|\xEF\xBB\xBF)//;
+	unless ($first =~ /\AWEBVTT\b/) {
+		unlink($tmpvtt);
+		return (0, 'whisper.cpp wrote something that is not WebVTT');
+	}
+	unless (rename($tmpvtt, $side)) {
+		unlink($tmpvtt);
+		return (0, 'the subtitle file could not be saved');
+	}
+	return (1, '');
+}
+
+# The job body the detached runner and the Minion fallback share. It starts
+# scripts/subtitle_generate.pl once, reads its JSON progress lines from stderr
+# and its final report from stdout, and keeps the cache row the player polls.
+sub music_subtitle_run($folder, $file, $pid) {
+	my $key = &music_subtitle_key($folder);
+	unless (defined $folder && length $folder && -d $folder) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
+		return { ok => 0, error => 'the show folder is not here' };
+	}
+	$pid = 0 unless defined $pid && $pid =~ /^\d+$/;
+	my $seed = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
+	my $start = (ref $seed eq 'HASH' && $seed->{'start'}) ? $seed->{'start'} : Time::HiRes::time();
+	my $output = '';
+	my $err = gensym;
+	my ($in, $out, $child);
+	my @args = ($^X, 'scripts/subtitle_generate.pl', '--json', '--progress');
+	push @args, '--file', $file if defined $file && length $file;
+	push @args, $folder;
+	my $opened = eval { $child = open3($in, $out, $err, @args); 1; };
+	unless ($opened && $child) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
+		return { ok => 0, error => 'could not start the subtitle generator' };
+	}
+	close($in);
+	binmode($out);
+	binmode($err);
+
+	my $select = IO::Select->new($out, $err);
+	my $out_fd = fileno($out);
+	my $errbuf = '';
+	my $last_write = 0;
+	my $last_phase = '';
+
+	# Same shape as the intro scan's row: about one write a second within a
+	# phase, and one on every phase change. A supplied percent is honoured, so
+	# whisper's own progress moves the bar between episodes instead of only at
+	# each boundary.
+	my $write_progress = sub {
+		my ($p) = @_;
+		return unless length $key && ref $p eq 'HASH';
+		my $phase = $p->{'phase'} // '';
+		my $done = $p->{'done'} // 0;
+		my $total = $p->{'total'} // 0;
+		my $now = Time::HiRes::time();
+		my $phase_changed = $phase ne $last_phase;
+		return if !$phase_changed && ($now - $last_write) < 1;
+		my $percent = defined $p->{'percent'}
+			? $p->{'percent'} + 0
+			: ($total > 0 ? int($done / $total * 1000) / 10 : 0);
+		$percent = 0 if $percent < 0;
+		$percent = 100 if $percent > 100;
+		my $ok = eval {
+			&cache_set(
+				{ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' },
+				{
+					at      => int($now),
+					start   => int($start),
+					pid     => $pid + 0,
+					runner  => ($pid ? 1 : 0),
+					phase   => $phase,
+					done    => $done + 0,
+					total   => $total + 0,
+					percent => $percent,
+					label   => ($p->{'label'} // ''),
+				},
+			);
+			1;
+		};
+		if ($ok) {
+			$last_write = $now;
+			$last_phase = $phase;
+		}
+		return;
+	};
+
+	while ($select->count) {
+		my @ready = $select->can_read(5);
+		next unless @ready;
+		for my $fh (@ready) {
+			my $buf = '';
+			my $n = sysread($fh, $buf, 8192);
+			if (defined $n && $n == 0) {
+				$select->remove($fh);
+				next;
+			}
+			next unless defined $n && $n > 0;
+			if (fileno($fh) == $out_fd) {
+				$output .= $buf;
+				next;
+			}
+			$errbuf .= $buf;
+			while ($errbuf =~ s/\A([^\n]*)\n//) {
+				my $line = $1;
+				next unless length $line;
+				my $p = eval { JSON::PP->new->decode($line) };
+				$write_progress->($p) if ref $p eq 'HASH';
+			}
+		}
+	}
+	if (length $errbuf) {
+		my $p = eval { JSON::PP->new->decode($errbuf) };
+		$write_progress->($p) if ref $p eq 'HASH';
+	}
+	waitpid($child, 0);
+	my $status = $? >> 8;
+
+	my $result = eval { JSON::PP->new->decode($output || '') };
+	unless ($status == 0 && ref $result eq 'HASH' && $result->{'ok'}) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
+		my $error = (ref $result eq 'HASH' && $result->{'error'}) ? $result->{'error'} : 'the subtitle generator failed';
+		return { ok => 0, error => $error };
+	}
+	&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key }) if length $key;
+	return {
+		ok        => 1,
+		total     => ($result->{'total'} // 0) + 0,
+		present   => ($result->{'present'} // 0) + 0,
+		extracted => ($result->{'extracted'} // 0) + 0,
+		generated => ($result->{'generated'} // 0) + 0,
+		failed    => (ref $result->{'failed'} eq 'ARRAY' ? $result->{'failed'} : []),
+		whisper   => ($result->{'whisper'} ? 1 : 0),
+	};
+}
+
+# The Minion fallback, for a platform without fork (Windows).
+sub music_subtitle_job($job, $args) {
+	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
+	my $file = ref $args eq 'HASH' ? ($args->{'file'} || '') : '';
+	$job->finish(&music_subtitle_run($folder, $file, 0));
+}
+
+sub music_subtitle_key($folder) {
+	return &music_intro_key($folder);
+}
+
+# Start the season runner outside the tree. Its own session and its own log,
+# and a double fork so the Manager worker never reaps it. It is not one of the
+# programs manager_killer matches, so an update that restarts the tree leaves a
+# long transcription running.
+sub music_subtitle_runner_start($folder, $file) {
+	return 0 unless defined $folder && length $folder && -d $folder;
+	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
+	my $key = &music_subtitle_key($folder);
+	return 0 unless length $key;
+	my $log = &home('~/.president/subtitle_generate.log');
+	&cache_set(
+		{ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' },
+		{
+			at => time, start => time, phase => 'starting',
+			done => 0, total => 0, percent => 0, label => '',
+			pid => 0, runner => 1,
+		},
+	);
+	my $pid = fork();
+	unless (defined $pid) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		return 0;
+	}
+	if ($pid == 0) {
+		POSIX::setsid();
+		my $grandchild = fork();
+		POSIX::_exit(0) unless defined $grandchild && $grandchild > 0;
+		open(STDIN, '<', '/dev/null');
+		open(STDOUT, '>>', $log);
+		open(STDERR, '>>', $log);
+		my @args = ($^X, 'scripts/subtitle_generate_runner.pl', '--folder', $folder);
+		push @args, '--file', $file if defined $file && length $file;
+		exec(@args) or POSIX::_exit(1);
+	}
+	waitpid($pid, 0);
+	return 1;
+}
+
+# A runner row is checked by its pid. A Minion row (runner false) keeps the
+# old fresh/stalled rule; a "starting" row with no pid yet is given a moment to
+# exec.
+sub music_subtitle_runner_alive($running) {
+	return 0 unless ref $running eq 'HASH';
+	return 1 unless $running->{'runner'};
+	my $pid = $running->{'pid'};
+	return 0 unless defined $pid && $pid =~ /^\d+$/;
+	if ($pid > 0) {
+		my $ok = eval { require JawnOS::Platform::Process; 1 };
+		return 1 unless $ok;
+		return JawnOS::Platform::Process::running($pid) ? 1 : 0;
+	}
+	my $at = $running->{'at'} || 0;
+	return ($at && $at > time - 30) ? 1 : 0;
+}
+
+sub music_subtitle_progress_fields($running) {
+	return () unless ref $running eq 'HASH';
+	my $now = time;
+	my $start = $running->{'start'} || $running->{'at'} || $now;
+	my $at = $running->{'at'} || $start;
+	my $done = $running->{'done'} || 0;
+	my $total = $running->{'total'} || 0;
+	my $percent = $running->{'percent'};
+	$percent = $total > 0 ? int($done / $total * 1000) / 10 : 0 unless defined $percent;
+	return (
+		state   => 'scanning',
+		phase   => ($running->{'phase'} // ''),
+		done    => $done + 0,
+		total   => $total + 0,
+		percent => $percent + 0,
+		label   => ($running->{'label'} // ''),
+		start   => $start + 0,
+		elapsed => ($now - $start > 0 ? $now - $start : 0),
+		stalled => (($now - $at) > 180 ? 1 : 0),
+	);
+}
+
+# A read-only look for the player's poll: the folder's episode counts from the
+# sidecars on disk, whether this file has one, whether whisper is installed,
+# and a running job's progress. It never queues anything.
+sub music_subtitle_scan_status($folder, $file) {
+	my $idle = {
+		ok => 1, state => 'idle',
+		season_total => 0, season_ready => 0, season_missing => 0,
+		file_ready => 0, whisper => 0,
+	};
+	$idle->{'whisper'} = &whisper_available() ? 1 : 0;
+	return $idle unless defined $folder && length $folder && -d $folder;
+	my $counts = &music_subtitle_counts($folder);
+	my $flags = {
+		season_total   => $counts->{'total'} + 0,
+		season_ready   => $counts->{'ready'} + 0,
+		season_missing => $counts->{'missing'} + 0,
+		file_ready     => (defined $file && length $file && &music_subtitle_ready($file)) ? 1 : 0,
+		whisper        => $idle->{'whisper'},
+	};
+	my $key = &music_subtitle_key($folder);
+	return { %{$idle}, %{$flags} } unless length $key;
+	my $running = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
+	return { %{$idle}, %{$flags} } unless ref $running eq 'HASH';
+	unless (&music_subtitle_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		return { %{$idle}, %{$flags} };
+	}
+	my $at = $running->{'at'} || 0;
+	return { %{$idle}, %{$flags} } unless $at && $at > time - 7200;
+	return { ok => 1, &music_subtitle_progress_fields($running), %{$flags} };
+}
+
+# Queue one file or a whole folder. A fresh, live job or a folder that already
+# has every sidecar answers 0; nothing else is started twice.
+sub music_subtitle_generate_enqueue($folder, $file, $force) {
+	return 0 unless defined $folder && length $folder && -d $folder;
+	my $key = &music_subtitle_key($folder);
+	return 0 unless length $key;
+	unless ($force) {
+		if (defined $file && length $file) {
+			return 0 if &music_subtitle_ready($file);
+		}
+		else {
+			my $counts = &music_subtitle_counts($folder);
+			return 0 unless $counts->{'missing'} > 0;
+		}
+	}
+	my $running = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
+	if (ref $running eq 'HASH' && !&music_subtitle_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		$running = undef;
+	}
+	if (ref $running eq 'HASH' && &music_subtitle_runner_alive($running)) {
+		return 0;
+	}
+	if (&music_subtitle_runner_start($folder, $file)) { return 1; }
+	&cache_set({ app => 'music', context => 'subtitle_job', subcontext => $key, warranty => '-2h' }, { at => time, runner => 0 });
+	my $id = eval { &minion_grabber()->enqueue('music_subtitle_generate' => [ { folder => $folder, file => ($file // '') } ] => { attempts => 2 }) };
+	unless ($id) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		return 0;
+	}
+	return 1;
+}
+
+# What the Generate subtitles button reads. Done means every episode in the
+# folder already has a sidecar; a forced press ignores that and runs again.
+sub music_subtitle_generate_status($folder, $file, $force) {
+	my $not_show = {
+		ok => 1, queued => 0, scanning => 0, done => 0,
+		season_total => 0, season_ready => 0, season_missing => 0,
+		whisper => &whisper_available() ? 1 : 0,
+		reason => 'the file is not in a show folder',
+	};
+	return $not_show unless defined $folder && length $folder && -d $folder;
+	my $counts = &music_subtitle_counts($folder);
+	my $flags = {
+		season_total   => $counts->{'total'} + 0,
+		season_ready   => $counts->{'ready'} + 0,
+		season_missing => $counts->{'missing'} + 0,
+		whisper        => &whisper_available() ? 1 : 0,
+	};
+	return { %{$not_show}, %{$flags}, reason => 'there are no episodes in this folder' } if $counts->{'total'} < 1;
+	if (!$force && $counts->{'missing'} < 1) {
+		return { ok => 1, queued => 0, scanning => 0, done => 1, %{$flags} };
+	}
+	my $key = &music_subtitle_key($folder);
+	my $running = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
+	if (ref $running eq 'HASH' && !&music_subtitle_runner_alive($running)) {
+		&cache_delete({ app => 'music', context => 'subtitle_job', subcontext => $key });
+		$running = undef;
+	}
+	if (ref $running eq 'HASH' && &music_subtitle_runner_alive($running)) {
+		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags}, &music_subtitle_progress_fields($running) };
+	}
+	my $queued = &music_subtitle_generate_enqueue($folder, undef, $force);
+	if ($queued) {
+		return {
+			ok => 1, queued => 1, scanning => 0, done => 0, %{$flags},
+			state => 'scanning', phase => '', done => 0, total => $counts->{'total'},
+			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
+		};
+	}
+	return { ok => 1, queued => 0, scanning => 0, done => 0, %{$flags} };
+}
+
+# What the player asks before it sets a track's source in Always mode. A sidecar
+# or a text stream in the container answers ready; otherwise whisper is queued
+# for this file (or the folder's running job already covers it).
+sub music_subtitle_prepare($file) {
+	return { ok => 0, ready => 0, error => 'no file' }
+		unless defined $file && length $file && -f $file;
+	return { ok => 1, ready => 1, source => 'sidecar' } if &music_subtitle_ready($file);
+	my $stream = &music_subtitle_text_stream($file);
+	return { ok => 1, ready => 1, source => 'embedded' } if defined $stream;
+	my $folder = dirname($file);
+	unless (&whisper_available()) {
+		return { ok => 1, ready => 0, queued => 0, scanning => 0, unavailable => 1, error => 'whisper.cpp is not installed on this machine' };
+	}
+	my $queued = &music_subtitle_generate_enqueue($folder, $file, 0);
+	my $scanning = 0;
+	if (!$queued) {
+		my $key = &music_subtitle_key($folder);
+		my $running = length $key ? &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key }) : undef;
+		$scanning = (&music_subtitle_runner_alive($running)) ? 1 : 0;
+	}
+	return {
+		ok => 1, ready => 0, queued => ($queued ? 1 : 0), scanning => $scanning,
+		reason => ($queued || $scanning) ? '' : 'the subtitle could not be queued',
+	};
+}
+
+1;

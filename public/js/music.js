@@ -3491,12 +3491,11 @@ function musicSettingApply(setting, value) {
 		return;
 	}
 	if (setting == 'subtitles') {
-		try {
-			if (tree && tree.sound && tree.sound.textTracks && tree.sound.textTracks[0]) {
-				tree.sound.textTracks[0].mode = (String(value) == 'showing') ? 'showing' : 'hidden';
-				$('#video_subtitle_toggle').attr('status', tree.sound.textTracks[0].mode);
-			}
-		} catch (e) {}
+		var subtitle_mode = musicSubtitleModeNormalise(value);
+		musicSubtitlePaintSelect(subtitle_mode);
+		$('#music').attr('subtitle_mode', subtitle_mode);
+		musicSubtitleApplyMode(subtitle_mode);
+		return;
 	}
 }
 
@@ -3681,7 +3680,6 @@ async function musicInit(method) {
 		}
 		$('#music_player_data').text(jpd);
 
-		tree.sound.textTracks[0].mode = $('#video_subtitle_toggle').attr('status');
 
 		if ($('#video').attr('type') == 'audio') {
 			$('#video').hide();
@@ -3873,7 +3871,7 @@ function playerCacheSaver(type, force) {
 			visualization: musicVisual.mode,
 			normalize: music_normalize,
 			method: 'playerCache',
-			subtitle_mode: (tree.sound.textTracks && tree.sound.textTracks[0]) ? tree.sound.textTracks[0].mode : 'hidden'
+			subtitle_mode: musicSubtitleMode()
 		};
 		jpd = JSON.stringify(playerData);
 
@@ -4652,6 +4650,7 @@ function musicNativeVideoElement() {
 // cue survives the load of the next film.
 function musicSubtitleHide() {
 	var track = document.getElementById('video_subtitles');
+	musicSubtitleStopPoll();
 	if (track && track.track) {
 		try { track.track.mode = 'hidden'; } catch (e) {}
 	}
@@ -4659,12 +4658,484 @@ function musicSubtitleHide() {
 
 function musicSubtitleReset() {
 	var track = document.getElementById('video_subtitles');
+	musicSubtitleStopPoll();
 	if (!track) { return; }
 	musicSubtitleHide();
 	track.removeAttribute('src');
 }
 
+// The subtitle choice and the season's generation. The dropdown is None,
+// Existing or Always: None never loads a track, Existing uses a sidecar or the
+// container's own text stream, and Always asks the server to transcribe an
+// episode that has neither. The setting is the one the old toggle wrote, so a
+// stored 'showing' reads as Existing and a stored 'hidden' as None.
+var musicSubtitle = {
+	url: '', file: '', key: '', poll: 0,
+	season: {}, seasonChecked: {}, scan: {}, pending: {},
+	armed: { key: '', el: null, timer: 0 },
+	statusTimer: 0
+};
+
+function musicSubtitleModeNormalise(mode) {
+	mode = (mode === undefined || mode === null) ? '' : String(mode);
+	if (mode === 'showing') { return 'existing'; }
+	if (mode === 'hidden') { return 'none'; }
+	return (mode === 'existing' || mode === 'always') ? mode : 'none';
+}
+
+function musicSubtitleSelect() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? document.getElementById(miss + '_subtitle_mode') : null;
+}
+
+// The dropdown is the truth while the window is open; a re-render hands back a
+// fresh one at its default, so the player element's attribute is the fallback.
+function musicSubtitleMode() {
+	var select = musicSubtitleSelect();
+	var mode = select ? select.value : ($('#music').attr('subtitle_mode') || '');
+	return musicSubtitleModeNormalise(mode);
+}
+
+function musicSubtitlePaintSelect(mode) {
+	var select = musicSubtitleSelect();
+	if (!select) { return; }
+	mode = musicSubtitleModeNormalise(mode);
+	if (select.value !== mode) { select.value = mode; }
+}
+
+function musicSubtitleUrl(url) {
+	if (!url) { return ''; }
+	return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'subtitle=yes';
+}
+
+function musicSubtitleSetSrc(url) {
+	var track = document.getElementById('video_subtitles');
+	var src = musicSubtitleUrl(url);
+	if (!track || !src) { return; }
+	if (track.getAttribute('src') === src) { return; }
+	track.src = src;
+	track.onerror = function () { this.removeAttribute('src'); };
+}
+
+function musicSubtitleStopPoll() {
+	if (musicSubtitle.poll) { clearTimeout(musicSubtitle.poll); musicSubtitle.poll = 0; }
+}
+
+function musicSubtitlePost(action, entry, data, done, fail) {
+	entry = entry || {};
+	return $.post('/music/subtitle', $.extend({
+		action: action,
+		file: entry.file || musicSubtitle.file || '',
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid == 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab == 'function') ? jawnosMediaTab() : ''
+	}, data || {}), done, 'json').fail(fail || function () {});
+}
+
+function musicSubtitleStatus(text, hold) {
+	var miss = $('#video').attr('miss') || '';
+	var line = miss ? $('#' + miss + '_subtitle_status') : $();
+	if (!line.length) { return; }
+	clearTimeout(musicSubtitle.statusTimer);
+	line.text(text ? ((typeof jawnosT == 'function') ? jawnosT(text) : text) : '');
+	if (hold) {
+		musicSubtitle.statusTimer = setTimeout(function () { line.text(''); }, hold);
+	}
+}
+
+// A progress line is stitched from parts that are already translated, so it is
+// set directly rather than sent through the exact-match translator.
+function musicSubtitleStatusRaw(text) {
+	var miss = $('#video').attr('miss') || '';
+	var line = miss ? $('#' + miss + '_subtitle_status') : $();
+	if (!line.length) { return; }
+	clearTimeout(musicSubtitle.statusTimer);
+	line.text(text || '');
+}
+
+function musicSubtitleProgressEl() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_subtitle_progress') : $();
+}
+
+function musicSubtitleProgressHide() {
+	musicSubtitleProgressEl().removeClass('shown unknown').find('.bar').css('width', '0%');
+}
+
+function musicSubtitleEta(st) {
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var percent = parseFloat(st.percent);
+	var elapsed = parseFloat(st.elapsed);
+	if (!isFinite(percent) || percent <= 0 || !isFinite(elapsed) || elapsed <= 0) {
+		return T('Estimating…');
+	}
+	var remain = elapsed * (100 - percent) / percent;
+	if (remain < 60) { return T('less than a minute'); }
+	return '~' + Math.max(1, Math.round(remain / 60)) + ' ' + T('min left');
+}
+
+function musicSubtitleProgressPaint(st) {
+	st = st || {};
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var percent = parseFloat(st.percent);
+	if (!isFinite(percent) || percent < 0) { percent = 0; }
+	if (percent > 100) { percent = 100; }
+	var bar = musicSubtitleProgressEl();
+	if (bar.length) {
+		bar.addClass('shown');
+		bar.toggleClass('unknown', percent <= 0);
+		bar.find('.bar').css('width', percent + '%');
+	}
+	if (st.stalled) {
+		musicSubtitleStatusRaw(T('This is taking longer than usual…'));
+		return;
+	}
+	var phase = st.phase || '';
+	var label = st.label || '';
+	var done = parseInt(st.done, 10) || 0;
+	var total = parseInt(st.total, 10) || 0;
+	var text;
+	if (phase === 'probe') {
+		text = T('Checking') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'extract') {
+		text = T('Extracting') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'whisper') {
+		text = T('Transcribing') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'save') {
+		text = T('Saving the subtitles…');
+	} else if (phase === 'done') {
+		text = T('Finishing up…');
+	} else {
+		text = T('Generating subtitles…');
+	}
+	if (phase !== 'save' && phase !== 'done') {
+		text += ' · ' + musicSubtitleEta(st);
+	}
+	musicSubtitleStatusRaw(text);
+}
+
+// Start a video's subtitle track. The mode decides whether a source is set at
+// once, kept out, or prepared in the background first.
+function musicSubtitleTrackStart(url, entry) {
+	entry = entry || {};
+	musicSubtitleStopPoll();
+	musicSubtitle.url = url || '';
+	musicSubtitle.file = entry.file || '';
+	musicSubtitle.key = entry.key || entry.file_uuid || entry.file || '';
+	var mode = musicSubtitleMode();
+	musicSubtitlePaintSelect(mode);
+	musicSubtitleApplyMode(mode, entry);
+}
+
+function musicSubtitleApplyMode(mode, entry) {
+	mode = musicSubtitleModeNormalise(mode);
+	musicSubtitleStopPoll();
+	if (mode === 'none') { musicSubtitleReset(); musicSubtitleStatus(''); return; }
+	if (!musicSubtitle.file) { return; }
+	if (typeof musicEngineOnlyFile == 'function' && musicEngineOnlyFile(musicSubtitle.file)) {
+		musicSubtitleReset();
+		return;
+	}
+	if (mode === 'existing') {
+		musicSubtitleSetSrc(musicSubtitle.url);
+		musicSubtitleStatus('');
+		return;
+	}
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry.file) { entry = { file: musicSubtitle.file, key: musicSubtitle.key }; }
+	musicSubtitlePrepare(entry, musicSubtitle.url, 0);
+}
+
+// Always mode asks the server about this episode. A sidecar or a text stream in
+// the container answers ready at once; otherwise whisper is queued and the
+// source is set when the sidecar appears.
+function musicSubtitlePrepare(entry, url, retry) {
+	entry = entry || {};
+	if (!entry.file) { return; }
+	var file = entry.file;
+	musicSubtitlePost('prepare', entry, {}, function (r) {
+		if (musicSubtitle.file !== file || musicSubtitleMode() !== 'always') { return; }
+		r = r || {};
+		if (r.ready) {
+			musicSubtitleSetSrc(url);
+			musicSubtitleStatus('');
+			return;
+		}
+		if (r.queued || r.scanning) {
+			musicSubtitleStatus('Generating subtitles…');
+			musicSubtitlePoll(entry, url, (retry || 0));
+			return;
+		}
+		if (r.unavailable) {
+			musicSubtitleStatus('Subtitles unavailable');
+			musicSubtitleHide();
+			return;
+		}
+		if ((retry || 0) < 1) {
+			setTimeout(function () {
+				if (musicSubtitle.file === file && musicSubtitleMode() === 'always') {
+					musicSubtitlePrepare(entry, url, (retry || 0) + 1);
+				}
+			}, 5000);
+		}
+		else { musicSubtitleStatus('Subtitles unavailable'); }
+	}, function () {
+		if (musicSubtitle.file === file) { musicSubtitleStatus('Subtitles unavailable', 5000); }
+	});
+}
+
+function musicSubtitlePoll(entry, url, tries) {
+	if (!entry || !entry.file || musicSubtitle.file !== entry.file) { return; }
+	var file = entry.file;
+	tries = tries || 0;
+	if (tries > 1200) { musicSubtitleStatus('Subtitles did not arrive', 8000); return; }
+	musicSubtitle.poll = setTimeout(function () {
+		musicSubtitlePost('status', entry, {}, function (r) {
+			if (musicSubtitle.file !== file || musicSubtitleMode() !== 'always') { return; }
+			r = r || {};
+			if (r.file_ready) {
+				musicSubtitleSetSrc(url);
+				musicSubtitleStatus('Subtitles ready', 4000);
+				musicSubtitleStopPoll();
+				return;
+			}
+			if (r.state === 'scanning') {
+				musicSubtitleStatus('Generating subtitles…');
+				musicSubtitlePoll(entry, url, tries + 1);
+				return;
+			}
+			if (tries > 0) { musicSubtitleStatus('Subtitles unavailable', 8000); return; }
+			musicSubtitlePrepare(entry, url, 1);
+		}, function () {
+			if (musicSubtitle.file === file) { musicSubtitlePoll(entry, url, tries + 1); }
+		});
+	}, 3000);
+}
+
+function musicSubtitleSeasonButton() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_learn_subtitles') : $();
+}
+
+function musicSubtitleSeasonKey(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	return musicIntroEntryKey(entry);
+}
+
+function musicSubtitleSeasonFolder(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	return musicIntroFolder(entry);
+}
+
+function musicSubtitleSeasonState(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	var folder = musicSubtitleSeasonFolder(entry);
+	var key = musicSubtitleSeasonKey(entry);
+	var st = musicSubtitle.season[folder] || musicSubtitle.season[key] || {};
+	var total = parseInt(st.total, 10) || 0;
+	var ready = parseInt(st.ready, 10) || 0;
+	return {
+		folder: folder,
+		total: total,
+		ready: ready,
+		done: total > 0 && ready >= total,
+		whisper: st.whisper === undefined ? true : !!st.whisper
+	};
+}
+
+function musicSubtitleSeasonLabel(button, name, fallback) {
+	var fixed = button.attr('data-' + name + '-label');
+	return fixed || ((typeof jawnosT == 'function') ? jawnosT(fallback) : fallback);
+}
+
+function musicSubtitleArmedClear() {
+	if (musicSubtitle.armed.timer) { clearTimeout(musicSubtitle.armed.timer); }
+	musicSubtitle.armed.key = '';
+	musicSubtitle.armed.el = null;
+	musicSubtitle.armed.timer = 0;
+}
+
+function musicSubtitleArm(entry) {
+	musicSubtitleArmedClear();
+	var key = musicSubtitleSeasonKey(entry);
+	if (!key) { return; }
+	musicSubtitle.armed.key = key;
+	musicSubtitle.armed.el = musicSubtitleSeasonButton()[0] || null;
+	musicSubtitleSeasonPaint(entry);
+	musicSubtitle.armed.timer = setTimeout(function () {
+		musicSubtitle.armed.key = '';
+		musicSubtitle.armed.el = null;
+		musicSubtitle.armed.timer = 0;
+		musicSubtitleSeasonPaint();
+	}, 3000);
+}
+
+function musicSubtitleSeasonPaint(entry) {
+	var button = musicSubtitleSeasonButton();
+	if (!button.length) { return; }
+	entry = entry || musicCurrentEntry() || {};
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var key = musicSubtitleSeasonKey(entry);
+	if (musicSubtitle.armed.key && (musicSubtitle.armed.key !== key || musicSubtitle.armed.el !== button[0])) {
+		musicSubtitleArmedClear();
+	}
+	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) {
+		button.prop('disabled', true);
+		var working = musicSubtitleSeasonLabel(button, 'working', 'Generating…');
+		if (button.text() !== working) { button.text(working); }
+		return;
+	}
+	button.prop('disabled', false);
+	var state = musicSubtitleSeasonState(entry);
+	var text, hint;
+	if (musicSubtitle.armed.key) {
+		text = musicSubtitleSeasonLabel(button, 'armed', 'Click again to check');
+		hint = T('Click twice to check the season again');
+	}
+	else if (state.done) {
+		text = musicSubtitleSeasonLabel(button, 'learned', 'Season Subtitled');
+		hint = T('Click twice to check the season again');
+	}
+	else {
+		text = musicSubtitleSeasonLabel(button, 'learn', 'Generate subtitles');
+		if (state.total > 0) { text += ' (' + state.ready + '/' + state.total + ')'; }
+		hint = T("Generate this season's subtitles");
+		if (!state.whisper) { hint = T('whisper.cpp is not installed on this machine'); }
+	}
+	if (button.text() !== text) { button.text(text); }
+	button.attr('hint', hint).attr('title', hint);
+}
+
+// One read-only status ask per playing row, repeated after half a minute so a
+// run started in another window (or on another machine) shows up here too.
+function musicSubtitleSeasonCheck(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry || entry.type != 'video' || !entry.file) { return; }
+	var key = musicSubtitleSeasonKey(entry);
+	if (!key) { return; }
+	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) { return; }
+	var checked = musicSubtitle.seasonChecked[key] || 0;
+	if (checked && (Date.now() - checked) < 30000) { return; }
+	musicSubtitle.seasonChecked[key] = Date.now();
+	musicSubtitlePost('status', entry, {}, function (r) {
+		r = r || {};
+		if (!r.ok) { return; }
+		var folder = r.folder || musicSubtitleSeasonFolder(entry) || key;
+		musicSubtitle.season[folder] = {
+			total: parseInt(r.season_total, 10) || 0,
+			ready: parseInt(r.season_ready, 10) || 0,
+			whisper: r.whisper ? 1 : 0
+		};
+		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		musicSubtitleSeasonPaint(entry);
+	});
+}
+
+var musicSubtitleScanMax = 3 * 60 * 60 * 1000;
+
+function musicSubtitleScanStop(key) {
+	var state = key ? musicSubtitle.scan[key] : null;
+	if (state && state.timer) { clearTimeout(state.timer); }
+	if (key) { delete musicSubtitle.scan[key]; }
+}
+
+function musicSubtitleScanShown(key) {
+	var current = musicCurrentEntry() || {};
+	return !current.key || current.key === key;
+}
+
+function musicSubtitleScanTick(entry, key) {
+	var state = musicSubtitle.scan[key];
+	if (!state) { return; }
+	if (Date.now() - state.started > musicSubtitleScanMax) {
+		musicSubtitleScanStop(key);
+		musicSubtitleProgressHide();
+		musicSubtitleStatus('Subtitles did not finish', 8000);
+		return;
+	}
+	musicSubtitlePost('status', entry, {}, function (r) {
+		if (!musicSubtitle.scan[key]) { return; }
+		r = r || {};
+		var folder = r.folder || musicSubtitleSeasonFolder(entry) || key;
+		musicSubtitle.season[folder] = {
+			total: parseInt(r.season_total, 10) || 0,
+			ready: parseInt(r.season_ready, 10) || 0,
+			whisper: r.whisper ? 1 : 0
+		};
+		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		if (r.state === 'scanning' || r.phase) {
+			if (musicSubtitleScanShown(key)) { musicSubtitleProgressPaint(r); }
+			musicSubtitle.scan[key].timer = setTimeout(function () { musicSubtitleScanTick(entry, key); }, 3000);
+			return;
+		}
+		musicSubtitleScanStop(key);
+		musicSubtitleProgressHide();
+		musicSubtitleSeasonPaint(entry);
+		var state = musicSubtitleSeasonState(entry);
+		if (state.total > 0 && state.ready >= state.total) { musicSubtitleStatus('Subtitles ready', 5000); }
+		else { musicSubtitleStatus('Some subtitles could not be generated', 8000); }
+	}, function () {
+		if (!musicSubtitle.scan[key]) { return; }
+		musicSubtitle.scan[key].timer = setTimeout(function () { musicSubtitleScanTick(entry, key); }, 3000);
+	});
+}
+
+function musicSubtitleScanBegin(entry) {
+	if (!entry || !entry.file) { return; }
+	var key = musicSubtitleSeasonKey(entry);
+	if (!key || musicSubtitle.scan[key]) { return; }
+	musicSubtitle.scan[key] = { timer: 0, started: Date.now() };
+	delete musicSubtitle.seasonChecked[key];
+	musicSubtitleProgressPaint({ state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
+	musicSubtitle.scan[key].timer = setTimeout(function () { musicSubtitleScanTick(entry, key); }, 3000);
+}
+
+function musicSubtitleDetect(entry, force) {
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry || entry.type != 'video' || !entry.file) { return; }
+	var key = musicSubtitleSeasonKey(entry);
+	if (!key) { return; }
+	musicSubtitleArmedClear();
+	musicSubtitlePending[key] = 1;
+	musicSubtitleSeasonPaint(entry);
+	musicSubtitleStatus('Generating subtitles…');
+	musicSubtitlePost('generate', entry, { force: force ? 1 : 0 }, function (r) {
+		delete musicSubtitlePending[key];
+		r = r || {};
+		var folder = r.folder || musicSubtitleSeasonFolder(entry) || key;
+		musicSubtitle.season[folder] = {
+			total: parseInt(r.season_total, 10) || 0,
+			ready: parseInt(r.season_ready, 10) || 0,
+			whisper: r.whisper ? 1 : 0
+		};
+		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		if (r.reason) {
+			musicSubtitleStatus(r.reason, 6000);
+			musicSubtitleSeasonPaint(entry);
+			return;
+		}
+		if (r.done) {
+			musicSubtitleStatus('Subtitles ready', 5000);
+			musicSubtitleSeasonPaint(entry);
+			return;
+		}
+		if (r.queued || r.scanning) {
+			if (r.state === 'scanning' || r.phase) { musicSubtitleProgressPaint(r); }
+			else { musicSubtitleStatus('Generating subtitles…'); }
+			musicSubtitleScanBegin(entry);
+			musicSubtitleSeasonPaint(entry);
+			return;
+		}
+		musicSubtitleSeasonPaint(entry);
+	}, function () {
+		delete musicSubtitlePending[key];
+		musicSubtitleSeasonPaint(entry);
+		musicSubtitleStatus('Subtitles unavailable', 8000);
+	});
+}
+
 var interval;
+
 function mediaMaker(data) {
 	if (typeof data != 'object') { data = {}; }
 	var time = data['time'];
@@ -4788,9 +5259,7 @@ function mediaMaker(data) {
 				musicSubtitleReset();
 				if (tree.songs[0] && tree.songs[0].type == 'video') {
 					if (!musicEngineOnlyFile(tree.songs[0].file)) {
-						var subtitle_track = document.getElementById('video_subtitles');
-						subtitle_track.src = url + '&subtitle=yes';
-						subtitle_track.onerror = function() { this.removeAttribute('src'); };
+						musicSubtitleTrackStart(url, tree.songs[0]);
 					}
 				}
 				tree.sound.video = true;
@@ -4959,7 +5428,7 @@ function mediaMaker(data) {
 						// The native child is positioned in widget coordinates; a layout
 						// change the window listeners did not see still gets corrected here.
 						try { musicVideoEmbedRectSync(); } catch (e) {}
-						// The subtitles button is a preference, so it lives in the More
+						// The subtitle choice is a preference, so it lives in the More
 						// tools panel and is always there - hiding it until a track
 						// happened to parse made it impossible to find. Only the
 						// overlay follows what is really there. TextTrack.readyState
@@ -4971,7 +5440,7 @@ function mediaMaker(data) {
 						var subtitle_cues = subtitle_text && subtitle_text.cues;
 						var subtitle_parsed = !!(subtitle_cues && subtitle_cues.length);
 						if (subtitle_text) {
-							var subtitle_showing = $('#video_subtitle_toggle').attr('status') == 'showing';
+							var subtitle_showing = musicSubtitleMode() !== 'none';
 							subtitle_text.mode = (subtitle_parsed && !tree.sound.ended && subtitle_showing) ? 'showing' : 'hidden';
 						}
 						// A seek is where the media clock and the wall clock disagree: the
@@ -5676,6 +6145,8 @@ function musicIntroRefresh(now) {
 	// asked once even in None mode, where no window is drawn at all.
 	musicIntroSeasonCheck();
 	musicIntroSeasonPaint();
+	musicSubtitleSeasonCheck();
+	musicSubtitleSeasonPaint();
 }
 
 // Up is Next chapter. In Prompt Skip it lands at the end of the intro while
@@ -6164,7 +6635,7 @@ $(document).on('click', '.music_learn_intro', function(e) {
 $(document).on('click', '.media_tools_toggle', function () {
 	// The Learn button lives in this panel; opening it is the natural moment
 	// to re-read the season, so a seed or a scan elsewhere is reflected.
-	setTimeout(function () { musicIntroSeasonCheck(); musicIntroSeasonPaint(); }, 0);
+	setTimeout(function () { musicIntroSeasonCheck(); musicIntroSeasonPaint(); musicSubtitleSeasonCheck(); musicSubtitleSeasonPaint(); }, 0);
 });
 
 $(document).on('change', '.music_intro_mode', function() {
@@ -6451,19 +6922,14 @@ function theatreModeOff() {
 	musicChaptersRefresh();
 }
 
-$(document).on('click', '#video_subtitle_toggle', function() {
-	var mode = v.textTracks[0].mode;
-	var vst = $(this);
-	if (mode == 'showing') {
-		v.textTracks[0].mode = 'hidden';
-		vst.attr('status', 'hidden');
-	}
-	else {
-		v.textTracks[0].mode = 'showing';
-		vst.attr('status', 'showing');
-	}
-	musicSettingSave({ 'app': 'music', 'setting': 'subtitles', 'value': v.textTracks[0].mode });
+$(document).on('change', '.music_subtitle_mode', function () {
+	var mode = musicSubtitleModeNormalise(this.value);
+	this.value = mode;
+	$('#music').attr('subtitle_mode', mode);
+	musicSettingSave({ app: 'music', setting: 'subtitles', value: mode });
+	musicSubtitleApplyMode(mode, musicCurrentEntry() || {});
 });
+
 
 function musicAppointmentWriter(type,mute) {
 	// the appointment names the queue's track, mounted or not

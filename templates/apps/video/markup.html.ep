@@ -81,7 +81,24 @@
 				<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introduction" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
 				<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
 				<span id="<%= $miss %>_intro_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
-				<img id="<%= $id %>_subtitle_toggle" hint="Subtitles" style="" status="<%= ((eval { $crate->{'settings'}->{'subtitles'} } || '') eq 'showing') ? 'showing' : 'hidden' %>" class="little_thumb hover" src="<%= &subs::icon_for('/images/decipherable/love letter.png') %>">
+				<% my $subtitle_mode = $crate->{'settings'}->{'subtitles'} || 'none'; %>
+				<% $subtitle_mode = 'existing' if $subtitle_mode eq 'showing'; %>
+				<% $subtitle_mode = 'none' if $subtitle_mode ne 'existing' && $subtitle_mode ne 'always'; %>
+				<%# The subtitle choice is a preference, not a toggle: None never loads a
+				    track, Existing uses a sidecar or the container's own text stream,
+				    and Always asks the library to transcribe an episode that has
+				    neither. The same choice is in the player window and the theatre. %>
+				<span class="media_visualization_label" hint="Subtitles"><%= &subs::ui('Subtitles') %></span>
+				<select id="<%= $miss %>_subtitle_mode" hint="Subtitles" class="music_subtitle_mode hover">
+					<option value="none"<% if ($subtitle_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
+					<option value="existing"<% if ($subtitle_mode eq 'existing') { %> selected<% } %>><%= &subs::ui('Existing') %></option>
+					<option value="always"<% if ($subtitle_mode eq 'always') { %> selected<% } %>><%= &subs::ui('Always') %></option>
+				</select>
+				<%# The season's missing subtitles, generated outside the window like the
+				    intro scan; the status line and bar are the same shape. %>
+				<button id="<%= $miss %>_learn_subtitles" class="music_intro_teach music_learn_subtitles hover" hint="Generate this season's subtitles" data-learn-label="<%= &subs::ui('Generate subtitles') %>" data-learned-label="<%= &subs::ui('Season Subtitled') %>" data-armed-label="<%= &subs::ui('Click again to check') %>" data-working-label="<%= &subs::ui('Generating…') %>"><%= &subs::ui('Generate subtitles') %></button>
+				<span id="<%= $miss %>_subtitle_status" class="music_intro_status" role="status" aria-live="polite"></span>
+				<span id="<%= $miss %>_subtitle_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
 				<span id="<%= $miss %>_jog_wheel_frame" class=" hover">
 					<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">
 					<span id="<%= $miss %>_jog_wheel_centre" style="width:1px; height: 1px;" ></span>
