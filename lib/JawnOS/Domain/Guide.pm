@@ -873,6 +873,32 @@ sub guide_rule_forget {
 	return { ok => 1, text => 'Forgot the rule: ' . $removed->{'rule'} };
 }
 
+# Whether a remembered rule waives the Confirmation Requirement for one app.
+# The executor asks this by app slug. A rule scopes to an app through its own
+# `app` field (matched case-insensitively); an empty field is inferred from the
+# rule's words, so the app slug must appear in its sentence or trigger words as a
+# whole word ("Music" waives music, never market). The rule must also say, in
+# words, to go without asking - a rule that merely names the app or its volume
+# does not turn the tick off. Bounded and never evals the rule text.
+sub guide_rule_confirmation_waived($app) {
+	my $want = defined $app ? lc "$app" : '';
+	$want =~ s/^\s+|\s+$//g;
+	return 0 unless length $want;
+	my $quoted = quotemeta $want;
+	my $word = qr/(?<![a-z0-9_])$quoted(?![a-z0-9_])/i;
+	my $waives = qr/(?:\b(?:without|no|don'?t|do\s+not|never)\b[^.]{0,80}\bconfirm|\bconfirm\b[^.]{0,40}\b(?:off|no|never)\b)/i;
+	foreach my $r ( @{ &guide_rules_read() } ) {
+		my $name = defined $r->{'app'} ? lc "$r->{'app'}" : '';
+		$name =~ s/^\s+|\s+$//g;
+		next if length $name && $name ne $want;
+		my $text = defined $r->{'rule'} ? $r->{'rule'} : '';
+		my @match = ref $r->{'match'} eq 'ARRAY' ? @{ $r->{'match'} } : ();
+		next unless join(' ', $text, @match) =~ $word;
+		return 1 if $text =~ $waives;
+	}
+	return 0;
+}
+
 sub guide_resolve_when($when) {
 	my $now = &subs::rightNow();
 	return $now unless defined $when && length $when;

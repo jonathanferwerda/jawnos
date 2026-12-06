@@ -105,6 +105,10 @@ Full rules: `docs/AGENTS-agent-work.md`.
 - **The learned day can be read.** `perl scripts/clothesline_audit.pl --days 7` prints each learned day's
   rest, close, waves and profile, then the head and the selected profile — read-only, and the same model the
   rail runs. Reach for it when the anticipatory line looks wrong, before changing the model.
+- **The Guide's turn ledger can be read.** `perl scripts/guide_audit.pl --days 7` reports volume, speed
+  and misses; `perl scripts/guide_completion_audit.pl --days 7` is the completion/loop audit — repeated
+  failed actions, the six-step cap, a staged write re-staged on its confirmation, and a staged action
+  whose app has a remembered no-confirmation rule. Both are read-only (`--json` for the machine form).
 - **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
   `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
   `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.

@@ -185,8 +185,34 @@ $calls = 0;
 $write = Manager::app_action_execute($c,
 	{ action => 'app', app => 'market', do => 'add_item', params => { text => 'eggs' } },
 	{ voice => 1, scope_app => 'market' });
-ok($write->{'ok'}, 'with the requirement off a voice write runs');
-is($calls, 1, 'the route runs without a separate confirmation');
+	ok($write->{'ok'}, 'with the requirement off a voice write runs');
+	is($calls, 1, 'the route runs without a separate confirmation');
+
+# A remembered rule that names an app and says to go without asking waives the
+# tick for that app's writes, and only that app's. The screen proposal above is
+# still held when no rule names the app.
+{
+	$confirm_setting = 'on';
+	local *subs::guide_rule_confirmation_waived = sub { $_[0] eq 'market' ? 1 : 0 };
+	$calls = 0;
+	my $waived = Manager::app_action_execute($c,
+		{ action => 'app', app => 'market', do => 'add_item', params => { text => 'honey' } },
+		{ scope_app => 'market' });
+	ok($waived->{'ok'}, 'a rule waives the tick for its own app');
+	ok(!$waived->{'confirm'}, 'and the write is not staged');
+	is($calls, 1, 'the route runs once without a separate confirmation');
+	is($last_text, 'honey', 'the write reaches the route');
+
+	$calls = 0;
+	my $other = Manager::app_action_execute($c,
+		{ action => 'app', app => 'email', do => 'send',
+			params => { to => 'testing', subject => 'Hello', body => 'Body' } },
+		{ scope_app => 'email' });
+	ok($other->{'confirm'}, 'a non-waived app still stages its write');
+	ok($other->{'staged'}, 'and holds the proposal for a yes');
+	is($calls, 0, 'the non-waived route does not run');
+	ok(Manager::app_action_pending_take({}), 'and the held proposal can be cleared');
+}
 
 # ------------------------------------------------------------ the gates
 $confirm_setting = 'on';

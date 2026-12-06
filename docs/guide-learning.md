@@ -51,6 +51,18 @@ repeats and the rule candidates. It now tallies `verified` and `unverified`
 outcomes beside the other outcome states, so a write the executor read back is
 visible even without a thumbs-up.
 
+## Completion audit
+
+The ledger also answers the harder question: did the Guide finish?
+`perl scripts/guide_completion_audit.pl --days 7` is the read-only completion
+and loop audit. It flags a run that spent the six-action cap, repeated the same
+failed action shape, retried after a success, staged the same write again on
+the confirmation that should have run it, has no terminal `say`/`ask`/`done`,
+or staged a write for an app with a remembered no-confirmation rule. `--json`
+is the machine form and `--strict` exits 1 when a finding is present. The
+flags, the JSON shape and the `action_args` redaction limit are
+`docs/guide-completion-audit.md`.
+
 ## The step budget
 
 The Guide's acting loop stops after six browser steps
@@ -98,6 +110,16 @@ the app's saved scope and `time_when`, which can be stale on the laptop and end
 before the anchor, so the window reports 0.00; the 0.00 was the stale period,
 not the anchor or the ledger. `net worth` passes the same instant so the
 balance sheet's equity is read at now.
+
+## Per-app confirmation
+
+A remembered rule that names an app and says "without asking for
+confirmation" waives the Confirmation Requirement for that app. The executor
+checks `guide_rule_confirmation_waived` for the app action; for a program it
+lifts the whole-list tick only when every write step is an app step whose own
+app is waived, and a mixed or non-app step keeps it. Forgetting the rule
+restores the tick. The completion audit above reads the same rules to flag a
+write that was staged anyway (`waived_but_staged`).
 
 ## When the Guide needs a tool
 

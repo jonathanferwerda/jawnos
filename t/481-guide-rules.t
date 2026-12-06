@@ -136,6 +136,54 @@ my $stored;
 		qr/use recall\s+with mode time/, 'the prompt sends a time-spent question to recall');
 }
 
+# --- a remembered rule can waive the Confirmation Requirement ---------------
+# The executor asks this by app slug. A rule scopes to an app through its own
+# `app` field, or - when that is empty - by naming the app as a whole word in
+# its sentence or trigger words, and it must also say to go without asking.
+{
+	$stored = undef;
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		my ($s) = @_;
+		return undef unless (($s->{'setting'} // '') eq 'guide_rules');
+		return $stored;
+	};
+	local *subs::setting_setter = sub { my ($s) = @_; $stored = $s->{'value'}; return 1; };
+
+	subs::guide_rule_remember([ 'music', 'play' ],
+		'Run Music transport commands without asking for confirmation first', 'music');
+	ok(subs::guide_rule_confirmation_waived('music'),
+		'a rule scoped to an app and worded without asking waives its tick');
+	ok(!subs::guide_rule_confirmation_waived('market'),
+		'and does not waive another app');
+
+	# The live empty-app shape: the app is inferred from the rule's own words.
+	$stored = undef;
+	subs::guide_rule_remember([ 'music commands', 'play', 'pause', 'stop' ],
+		'Run Music transport commands without asking for confirmation first');
+	ok(subs::guide_rule_confirmation_waived('music'),
+		'the live empty-app shape infers the app from its words');
+	ok(!subs::guide_rule_confirmation_waived('market'),
+		'and the whole-word match does not waive market');
+	ok(!subs::guide_rule_confirmation_waived('sound'),
+		'and does not waive an app the rule does not name');
+
+	# Naming the app is not enough: the rule must say to go without asking.
+	$stored = undef;
+	subs::guide_rule_remember([ 'music', 'volume' ],
+		'Turning up the volume raises it by 10 percent.');
+	ok(!subs::guide_rule_confirmation_waived('music'),
+		'a rule with no no-confirmation phrase does not waive the tick');
+
+	$stored = undef;
+	subs::guide_rule_remember([ 'music', 'play' ],
+		'Run Music transport commands without asking for confirmation first');
+	ok(subs::guide_rule_confirmation_waived('music'), 'the rule still holds before it is forgotten');
+	subs::guide_rule_forget('music');
+	ok(!subs::guide_rule_confirmation_waived('music'),
+		'forgetting the rule brings the tick back');
+}
+
 # --- the Rules editor, in Intelligence --------------------------------------
 {
 	my $plat = do { local (@ARGV, $/) = ("$root/templates/configure/plat_setting_list.html.ep"); <> };

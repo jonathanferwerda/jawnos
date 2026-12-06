@@ -588,6 +588,22 @@ sub _guide_program_execute($c, $action, $opts) {
 	my $writes = grep { &_guide_program_step_writes($_) } @$steps;
 	my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 	my $auto = (defined $confirm && $confirm eq 'off');
+	# A remembered rule waives the tick for one app, not for a mixed list. The
+	# whole-list confirmation lifts only when every write step is an app step
+	# whose own app is waived; any other write keeps it.
+	if (!$auto && $writes) {
+		$auto = 1;
+		foreach my $s (@$steps) {
+			next unless &_guide_program_step_writes($s);
+			my $entry = ($s->{'action'} // '') eq 'app'
+				? eval { &help::app_action_find($s->{'app'} // '', lc($s->{'do'} // '')) }
+				: undef;
+			if (!$entry || !eval { &subs::guide_rule_confirmation_waived($entry->{'app'}) }) {
+				$auto = 0;
+				last;
+			}
+		}
+	}
 	if ($writes && ($opts->{'voice'} || $opts->{'hold'}) && !$opts->{'resume'} && !$auto) {
 		my $question = 'I can ' . &_guide_program_say($steps) . '. Confirm that and I will run them in order.';
 		$question =~ s/\s+/ /g;
@@ -2116,6 +2132,10 @@ sub app_action_execute($c, $action, $opts) {
 	# With the requirement off, it runs at once.
 	my $confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' });
 	my $auto = (defined $confirm && $confirm eq 'off');
+	# A remembered rule scoped to this app and worded to go without asking
+	# waives the tick for its own writes, so the next Music transport action runs
+	# instead of staging a confirmation. It never turns the house setting off.
+	$auto = 1 if !$auto && eval { &subs::guide_rule_confirmation_waived($entry->{'app'}) };
 	my $confirmed = 0;
 	if (!$opts->{'voice'} && defined $action->{'confirmed'}) {
 		my $flag = $action->{'confirmed'};
