@@ -363,13 +363,7 @@ sub continent_record($c) {
 		# the receiving machine records its own place, without running the
 		# home-plate automation that would duplicate this machine's start.
 		&subs::navigation_share_fix($returner) if $returner->{'latitude'};
-		if ($purpose eq 'proxy_load' && $scope) {
-			&Websocket::send('server', { console => &Websocket::console_command('listProxy', $timestamp, $uuid)});
-		}
-		elsif ($purpose eq 'proxy_set' && $scope) {
-			&Websocket::send('server', { console => &Websocket::console_command('setProxy', $timestamp, $uuid)});
-		}
-		elsif ($purpose eq 'travel_viewer' && $scope) {
+		if ($purpose eq 'travel_viewer' && $scope) {
 			&Websocket::send('server', { console => &Websocket::console_command('travelViewer', $timestamp, $uuid)});
 		}
 		elsif ($purpose eq 'home_plate') {
@@ -378,6 +372,8 @@ sub continent_record($c) {
 		}
 		&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $pre_uuid)}) unless $purpose eq 'navigation';
 		&subs::navigation_automation($returner, $provider) if $returner->{'latitude'};
+		# A place can also change which controls a watch or deck wears.
+		eval { &subs::proxy_automation($returner, $provider) } if $returner->{'latitude'};
 		# a manual navigation answers with the place it has just settled on, so
 		# the start menu's site-type picture follows the fresh fix at once
 		if ($purpose eq 'navigation') {

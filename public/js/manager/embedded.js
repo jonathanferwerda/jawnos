@@ -4,6 +4,7 @@
      02_board_pins.js - reading a board's wired pins, then attaching a discovered one
      03_remotes.js - learned IR remotes: learn, name, send, delete
      04_pills.js - the section pills: one section at a time, remembered here
+     05_proxies.js - the place proxies: list, load, here, edit and the follow toggle
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 var edt = 'watch';
@@ -118,7 +119,7 @@ $(document).on('click', '#embedded_toggle', function() {
 	embeddedDevicesOpener();
 });
 
-function embeddedDevicesOpener() {
+function embeddedDevicesOpener(done) {
 	var timestamp = Date.now();
 	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
 	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
@@ -140,6 +141,8 @@ function embeddedDevicesOpener() {
 			embeddedWifiScan();
 			embeddedRememberRenderedChip();
 			embeddedPillRestore();
+			if (typeof done === 'function') { done(response); }
+			else if (typeof embeddedPillActive === 'function' && embeddedPillActive() === 'proxies' && typeof embeddedProxyRefresh === 'function') { embeddedProxyRefresh(); }
 		}
 	});
 }
@@ -264,148 +267,6 @@ $(document).on('click', '.watch_component', function() {
 	}
 });
 
-$(document).on('click', '#watch_set_proxy', function() {
-	var timestamp = Date.now();
-	var scope = $('#watch_scope').val();
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	var continent = continent_record({app:edt,timestamp:timestamp,purpose:'proxy_set',scope:scope,chip_id:chip_id});
-	var scope = $('#watch_scope').val();
-
-});
-
-function setProxy(timestamp,uuid) {
-	var scope = $('#watch_scope').val();
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	$.ajax({
-		url: '/manager/watch/set_proxy',
-		data: { timestamp: timestamp, uuid: uuid, scope: scope, edt: edt, chip_id: chip_id },
-		success: function(response) {
-			mapCampus(timestamp,response,'embedded_campus');
-			var w = $('#watch_set_proxy');
-			w.addClass('active');
-			setTimeout(function() {
-				w.removeClass('active');
-			},1000);
-		}
-	});
-}
-
-$(document).on('change', '#watch_scope', function() {
-	var scope = $(this).val();
-	var timestamp = Date.now();
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	$.ajax({
-		url: '/manager/setting_setter',
-		type: 'POST',
-		data: { app: 'watch', setting: 'watch_scope', value: scope, timestamp: timestamp, edt: edt, chip_id: chip_id },
-		success:function(response) {
-		}
-	});
-});
-
-
-$(document).on('click', '#watch_list_proxy', function() {
-	var timestamp = Date.now();
-	var scope = $('#watch_scope').val();
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	if ($('#watch_proxy_view').html() != '') {
-		$('#watch_proxy_view').html('');
-		$('#embedded_campus').hide()
-	}
-	else {
-		var continent = continent_record({app:edt,timestamp:timestamp,purpose:'proxy_load',scope:scope, chip_id:chip_id});
-		$('#embedded_campus').show();
-	}
-});
-
-var campusProxy = {};
-function listProxy(timestamp,uuid) {
-	var scope = $('#watch_scope').val();
-	var window_width = $('#watch_scope').closest('.wind').width();
-	var window_height = $('#watch_scope').closest('.wind').width();
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	$.ajax({
-		url: '/manager/watch/list_proxy',
-		data: { timestamp: timestamp, uuid: uuid, scope: scope, width: window_width, height: window_height, edt: edt, chip_id: chip_id },
-		success: function(response) {
-			$('#watch_proxy_view').html(response['html']);
-
-			mapCampus(timestamp,response,'embedded_campus');
-		}
-	});
-}
-
-
-
-$(document).on('click', '.watch_proxy_load', function() {
-	var proxy = $(this).closest('.proxy');
-	var uuid = proxy.attr('uuid');
-	var timestamp = $(this).closest('.wind').attr('timestamp');
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	$.ajax({
-		url: '/manager/watch/proxy_load',
-		type: 'POST',
-		data: { timestamp: timestamp, uuid: uuid, edt: edt, chip_id: chip_id },
-		success: function(response) {
-			var h = $(response).find('#watch_buttons').html();
-			$('#watch_buttons').html(h);
-		}
-	});
-});
-
-$(document).on('click', '.watch_proxy_here', function() {
-	var proxy = $(this).closest('.proxy');
-	var uuid = proxy.attr('uuid');
-	var timestamp = Date.now();
-	var continent = continent_record({app:'watch',timestamp:timestamp});
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	setTimeout(function() {
-		$.ajax({
-			url: '/manager/watch/proxy_here',
-			type: 'POST',
-			data: { timestamp: timestamp, uuid: uuid, edt: edt, chip_id: chip_id },
-			success: function(response) {
-			}
-		});
-	}, 5000);
-});
-
-$(document).on('click', '.watch_proxy_delete', function() {
-	var proxy = $(this).closest('.proxy');
-	var uuid = proxy.attr('uuid');
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	$.ajax({
-		url: '/manager/watch/delete_proxy',
-		type: 'POST',
-		data: { uuid: uuid, edt: edt, chip_id: chip_id },
-		success: function(response) {
-			$('.proxy[uuid="' + response + '"]').remove();
-		}
-	});
-});
-
-$(document).on('click', '.watch_proxy_save', function() {
-	var proxy = $(this).closest('.proxy');
-	var uuid = proxy.attr('uuid');
-	var chip_id = (typeof embeddedChipId === 'function') ? embeddedChipId() : (localStorage.getItem('embedded_chip_id') || '');
-	var edt = ((jQuery('#embedded_device_picker').val() || '') + '').trim() || localStorage.getItem('embedded_device_type') || 'watch';
-	var timestamp = Date.now();
-	$.ajax({
-		url: '/manager/watch/proxy_save',
-		type: 'POST',
-		data: { uuid: uuid, timestamp: timestamp, edt: edt, chip_id: chip_id },
-		success: function(response) {
-		}
-	});
-});
 
 $(document).on('click', '.embedded_usb_provision', function() {
 	// A board that is on the desk in its provisioning AP cannot be reached over

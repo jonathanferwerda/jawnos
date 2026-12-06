@@ -1,0 +1,9 @@
+<%# The proxy's ground, drawn with the same editor Configure uses for home
+    plates. The base is the proxy's areas; it has no flags, and the save goes
+    to the proxy route instead of the home-plate one. %>
+<%= include 'configure/home_plate_map',
+	app => 'embedded_proxy',
+	device => $proxy->{'uuid'},
+	base => { kind => 'area', areas => $proxy->{'areas'} || [] },
+	flags => [],
+	save_url => $save_url %>

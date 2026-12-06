@@ -180,7 +180,9 @@ my $controls_pill_at = index($body, 'id="embedded_pill_controls"');
 my $buttons_at = index($body, 'id="watch_buttons"');
 ok($controls_pill_at >= 0 && $buttons_at > $controls_pill_at, 'the room buttons live in the Controls pill');
 like($body, qr/id="embedded_pill_proxies"[^>]*data-pill="proxies"/, 'the proxy controls have their own section');
-like($body, qr/id="watch_scope"/, 'and keep the place input');
+like($body, qr/id="embedded_proxy_follow"/, 'and carry the follow toggle');
+like($body, qr/id="embedded_proxy_list"/, 'and a list for the saved places');
+like($body, qr/id="embedded_proxy_editor"/, 'and a mount for the map editor');
 
 my $pills = $read->('public/js/manager/embedded/04_pills.js');
 like($pills, qr/var embeddedPillKey = 'embedded_pill'/, 'the open pill is kept under its own key');

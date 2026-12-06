@@ -439,7 +439,7 @@ sub now_me($data) {
 				if (eval { decode_json $res->result->body }) {
 					my $rb = decode_json $res->result->body;
 					foreach my $info ( keys %{$rb} ) {
-						$op_d->{'__specs'}->{$info} = $res->{$info};
+						$op_d->{'__specs'}->{$info} = $rb->{$info};
 					}
 				}
 			}

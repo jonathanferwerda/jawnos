@@ -232,6 +232,7 @@ function homePlateState($editor) {
 			device: data.device || $editor.attr('device') || '',
 			base: (data.base && typeof data.base === 'object') ? data.base : {},
 			flags: (data.flags && data.flags.length) ? data.flags : [],
+			saveUrl: data.save_url || '/manager/configure/home_plate/shape',
 			selected: '', area: null, tool: '', pending: null, trace: null,
 			flagArmed: false, branchArmed: false, map: null, width: 200, dirty: false,
 			ground: null, branchResults: null, basemapAsked: false, basemapPending: false
@@ -946,7 +947,7 @@ function homePlateSave(st) {
 	homePlateMirror(plate);
 	homePlateStatus(st, homePlateT('Saving...'));
 	$.ajax({
-		url: '/manager/configure/home_plate/shape',
+		url: st.saveUrl || '/manager/configure/home_plate/shape',
 		type: 'POST',
 		data: { app: st.app, device: st.device || '', uuid: st.selected || '', plate: JSON.stringify(plate) },
 		dataType: 'json',

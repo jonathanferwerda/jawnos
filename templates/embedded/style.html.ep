@@ -19,7 +19,42 @@
 	#embedded .embedded_pill_section { display: none; }
 	#embedded .embedded_pill_section[hidden] { display: none !important; }
 	#embedded .embedded_pill_section.is-active { display: block; width: 100%; }
-	#embedded .teletype_card, #embedded #teletype_homebase, #embedded #teletype_wifi, #embedded #teletype_router, #embedded #teletype_appearance { display: inline-block; text-align: left; vertical-align: top; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); padding: 6px 10px; margin: 8px; }
+	/* A settings card is one subject, not a dump: a small heading, then a grid
+	   that stacks on a narrow window and keeps label above control. The identity,
+	   screen, voice, radio, appearance and diagnostics each get a card. */
+	#embedded .embedded_settings { width: 96%; max-width: 820px; margin: 8px auto 0; text-align: left; }
+	#embedded .embedded_settings_card { border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); padding: 12px 14px; margin: 0 0 10px; }
+	#embedded .embedded_settings_card > h4 { margin: 0 0 10px; font-size: 13px; letter-spacing: .06em; text-transform: uppercase; opacity: .65; }
+	#embedded .embedded_subhead { font-size: 13px; font-weight: 700; opacity: .85; margin: 14px 0 6px; }
+	#embedded .embedded_settings_card > .embedded_subhead:first-of-type { margin-top: 0; }
+	#embedded .embedded_settings_grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px 16px; align-items: start; }
+	#embedded .embedded_field { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+	#embedded .embedded_field > label { font-size: 12px; opacity: .7; }
+	#embedded .embedded_field > input, #embedded .embedded_field > select { width: 100%; box-sizing: border-box; margin: 0; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--panel); color: var(--ink); font: inherit; }
+	#embedded .embedded_field > button { align-self: flex-start; margin: 0; }
+	#embedded .embedded_field_inline { flex-direction: row; align-items: center; gap: 8px; }
+	#embedded .embedded_field_inline > label { display: flex; align-items: center; gap: 6px; font-size: 14px; opacity: 1; }
+	#embedded .embedded_actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+	#embedded .embedded_actions > button { margin: 0; }
+	#embedded .embedded_checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 5px 14px; }
+	#embedded .embedded_checks label { display: flex; align-items: center; gap: 7px; font-size: 14px; }
+	#embedded .embedded_note { font-size: 12.5px; opacity: .68; margin: 8px 0 0; line-height: 1.35; }
+	#embedded .home_plate_editor .home_plate_flag_select,
+	#embedded .home_plate_editor .home_plate_add_flag,
+	#embedded .home_plate_editor .home_plate_add_pattern,
+	#embedded .home_plate_editor .home_plate_pattern_panel { display: none !important; }
+	#embedded .home_plate_editor .home_plate_map_wrap { height: 300px; }
+	#embedded .embedded_proxy_head { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; margin-bottom: 6px; }
+	#embedded .embedded_proxy_head b { font-size: 15px; }
+	#embedded .embedded_proxy_badge { font-size: 11.5px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); opacity: .85; }
+	#embedded .embedded_proxy_badge.is-inside { background: var(--accent, #3b7ddd); border-color: var(--accent, #3b7ddd); color: var(--accent-ink, #fff); opacity: 1; }
+	#embedded .embedded_proxy_actions { display: flex; flex-wrap: wrap; gap: 6px; }
+	#embedded .embedded_proxy_actions button { margin: 0; }
+	#embedded .embedded_proxy_group { margin: 10px 0 0; }
+	#embedded .embedded_proxy_group > h4 { font-size: 12.5px; letter-spacing: .05em; text-transform: uppercase; opacity: .6; margin: 0 0 6px; }
+	#embedded .embedded_proxy_editor_wrap { margin: 10px 0 0; }
+	#embedded .embedded_settings_card .embedded_device_info { margin: 8px 0 0; max-width: none; }
+	#embedded .teletype_card, #embedded #teletype_wifi, #embedded #teletype_router, #embedded #teletype_appearance { display: inline-block; text-align: left; vertical-align: top; border: 1px solid var(--line); border-radius: 8px; background: var(--panel-2); color: var(--ink); padding: 6px 10px; margin: 8px; }
 	#embedded .teletype_card b, #embedded #teletype_wifi b, #embedded #teletype_router b { color: var(--ink); }
 	#embedded .teletype_wifi_config, #embedded .teletype_appearance, #embedded .embedded_setting { margin: 2px; }
 	#embedded .embedded_detail { display: inline-block; margin: 1px; padding: 1px 4px; border: 1px solid var(--line); border-radius: 4px; font-size: 90%; cursor: var(--jawnos-cursor-pointer, pointer); }
@@ -36,7 +71,7 @@
 	#embedded .component_name { font-weight: 700; }
 	#embedded .component_type { opacity: .7; font-size: 85%; }
 	#embedded #embedded_diagrams table { margin: 0 auto; }
-	#embedded #teletype_homebase, #embedded .embedded_device_info, #embedded #teletype, #embedded #watch_buttons { width: 96%; margin-left: auto; margin-right: auto; }
+	#embedded .embedded_device_info, #embedded #teletype, #embedded #watch_buttons { width: 96%; margin-left: auto; margin-right: auto; }
 	#embedded table { border-collapse: collapse; }
-	@media (max-width: 640px) { #embedded .teletype_card, #embedded #teletype_homebase, #embedded #teletype_wifi, #embedded #teletype_router, #embedded #teletype_appearance { display: block; margin: 8px 0; } }
+	@media (max-width: 640px) { #embedded .teletype_card, #embedded #teletype_wifi, #embedded #teletype_router, #embedded #teletype_appearance { display: block; margin: 8px 0; } #embedded .embedded_settings { width: 100%; } }
 	</style>

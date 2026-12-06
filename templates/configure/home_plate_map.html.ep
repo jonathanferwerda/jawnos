@@ -4,7 +4,7 @@
 <% my $editor_device = defined $device ? $device : ''; %>
 <% my $editor_key = &subs::html_name($editor_app) . '_' . &subs::html_name(length $editor_device ? $editor_device : 'app'); %>
 <% my $canvas_id = 'home_plate_map_' . $editor_key; %>
-<% my $payload = encode_json({ app => $editor_app, device => $editor_device, base => (ref $base eq 'HASH' ? $base : {}), flags => (ref $flags eq 'ARRAY' ? $flags : []) }); %>
+<% my $payload = encode_json({ app => $editor_app, device => $editor_device, base => (ref $base eq 'HASH' ? $base : {}), flags => (ref $flags eq 'ARRAY' ? $flags : []), save_url => (defined $save_url ? $save_url : '') }); %>
 <% $payload =~ s{</}{<\\/}g; %>
 <style>
 /* The home-plate editor: one map for the selected flag, a flag on the toolbar

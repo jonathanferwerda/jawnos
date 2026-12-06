@@ -558,13 +558,7 @@ sub action_15618 {
 			}
 		}
 
-		if ($purpose eq 'proxy_load' && $scope) {
-			&Websocket::send('server', { console => &Websocket::console_command('listProxy', $timestamp, $uuid)});
-		}
-		elsif ($purpose eq 'proxy_set' && $scope) {
-			&Websocket::send('server', { console => &Websocket::console_command('setProxy', $timestamp, $uuid)});
-		}
-		elsif ($purpose eq 'travel_viewer' && $scope) {
+		if ($purpose eq 'travel_viewer' && $scope) {
 			&Websocket::send('server', { console => &Websocket::console_command('travelViewer', $timestamp, $uuid)});
 		}
 		elsif ($purpose eq 'home_plate') {

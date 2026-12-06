@@ -15,8 +15,6 @@ const cases = [
  ["if (!document.hidden) { appointmentGrabber('house','123','ws'); }", 'appointmentGrabberIfVisible', ['house','123','ws']],
  ["jpStop('house','rec','u1');", 'jpStop', ['house','rec','u1']],
  ["configurationReloader('house');", 'configurationReloader', ['house']],
- ['listProxy(123,"u1");', 'listProxy', [123,'u1']],
- ['setProxy(123,"u1");', 'setProxy', [123,'u1']],
  ['travelViewer(123,"u1");', 'travelViewer', [123,'u1']],
  ["continent_record({'uuid':'u1', 'app':'house','purpose':'app','timestamp':'123','navigation':\"once\" });", 'continentRecord', [{uuid:'u1',app:'house',purpose:'app',timestamp:'123',navigation:'once'}]],
  ["$('.assistant_content[uuid=\"u1\"]').html('hi');", 'setHtml', ['u1','hi']],

@@ -60,9 +60,9 @@ like($eval, qr/return 0 if \$private->\(\$ip\);/, 'and a private answer refuses 
 like($eval, qr/unless \$ai_media_url_ok->\(\$video_uri\)/, 'the video URL gets the same check');
 
 # --- a reflected read is text, not a page -----------------------------------
-like(source('lib/JawnOS/Controller/manager_watch.pm'),
-	qr/content_type\('text\/plain'\).*render\(text => \$c->param\('uuid'\)/s,
-	'the watch id is echoed as text');
+like(source('lib/JawnOS/Controller/manager_proxy.pm'),
+	qr/render\(json => \{ ok => 1, uuid => \$uuid \}\)/,
+	'a proxy delete answers JSON, not a page');
 like(source('lib/JawnOS/Controller/manager_misc8.pm'),
 	qr/content_type\('text\/plain'\).*render\(text => \$clipboard\)/s,
 	'and so is the clipboard');

@@ -103,9 +103,9 @@ like($say, qr/&subs::html_text\(encode_json\(\$unformatted_name\)\)/,
 my $part22 = source('lib/JawnOS/Manager/Part22.pm');
 like($part22, qr/m\{\\Ahttps\?:\/\/\}i/, 'an iframe source must be http(s)');
 like($part22, qr/&subs::html_text\(\$type->\{'iframe'\}\)/, 'and is escaped into its attribute');
-like(source('lib/JawnOS/Controller/manager_watch.pm'),
-	qr/content_type\('text\/plain'\);\n\s+\$c->render\(text => \$uuid\)/,
-	'the watch save echoes an id as text');
+like(source('lib/JawnOS/Controller/manager_proxy.pm'),
+	qr/render\(json => \{ ok => 1, proxy => proxy_public\(\$proxy\) \}\)/,
+	'the proxy save answers JSON, not a page');
 like(source('templates/store/item.html.ep'), qr/article_html_clean/,
 	'a shop description is sanitized HTML');
 my $printer_header = source('templates/store/printer/header.html.ep');

@@ -153,7 +153,7 @@ my %NONCODE = (
 	# the boot splash theme (its .script is not a shell script)
 	plymouth => 'theme', script => 'theme',
 	# data the app reads, not code it runs
-	csv => 'data', jawn => 'data', enc => 'data',
+	csv => 'data', jawn => 'data', enc => 'data', jawncode => 'data',
 	# no extension at all: licences, VERSION, PKGBUILD, debian/rules
 	none => 'extensionless',
 );

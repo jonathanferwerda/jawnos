@@ -179,12 +179,6 @@ var jawnosConsoleCommands = {
 	notesCategoriesReload: function () {
 		if (typeof notesCategoriesReload === 'function') { notesCategoriesReload(); }
 	},
-	listProxy: function (a) {
-		if (typeof listProxy === 'function') { listProxy(a[0], a[1]); }
-	},
-	setProxy: function (a) {
-		if (typeof setProxy === 'function') { setProxy(a[0], a[1]); }
-	},
 	travelViewer: function (a) {
 		if (typeof travelViewer === 'function') { travelViewer(a[0], a[1]); }
 	},

@@ -99,7 +99,7 @@ like(source('lib/JawnOS/Manager/Core2_worker_boot.pm'), qr/app->sessions->secure
 # --- a websocket upgrade checks Origin, and GET mutations are covered -------
 my $hooks = source('perl/hooks.pl');
 like($hooks, qr/%csrf_get = map \{ \$_ => 1 \} qw\(/, 'the mutating GET routes are named');
-for my $path (qw(/manager/delete_ticket /manager/suspend_ticket /manager/renew_ticket /manager/reinstate_ticket /manager/watch/set_proxy /manager/say_it)) {
+for my $path (qw(/manager/delete_ticket /manager/suspend_ticket /manager/renew_ticket /manager/reinstate_ticket /manager/say_it)) {
 	like($hooks, qr/\Q$path\E/, "$path is in the GET mutation list");
 }
 like($hooks, qr{header\('Upgrade'\)}, 'the hook looks at the Upgrade header');

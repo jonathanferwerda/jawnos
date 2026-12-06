@@ -51,6 +51,7 @@ like($body, $shared_gate, 'the Embedded row gates the LoRa controls on teletype 
 like($body, $teletype_gate, 'the Embedded row still gates the GPS controls on teletype alone');
 
 my $gps_gate_end = -1;
+pos($body) = undef;
 $gps_gate_end = $+[0] if $body =~ /$teletype_gate/g;
 my $gps_at = index($body, 'setting="gps_enabled"');
 ok($gps_gate_end >= 0 && $gps_at > $gps_gate_end, 'gps_enabled sits inside the teletype gate');
@@ -60,6 +61,7 @@ my $gps_between = $gps_gate_end >= 0 && $gps_at > $gps_gate_end
 unlike($gps_between, qr/<%\s*\}\s*%>/, 'no teletype gate closes before the GPS control');
 
 my $body_sh_end = -1;
+pos($body) = undef;
 $body_sh_end = $+[0] if $body =~ /$shared_gate/g;
 my $lora_at = index($body, 'setting="lora_frequency"');
 ok($body_sh_end >= 0 && $lora_at > $body_sh_end, 'lora_frequency sits inside the shared gate');

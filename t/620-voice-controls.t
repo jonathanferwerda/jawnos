@@ -84,7 +84,7 @@ ok(subs::voice_verb_allowed($full, 'my_learned_verb'),
 
 # ---- the two surfaces -----------------------------------------------------
 my $body = read_file('templates/embedded/body.html.ep');
-like($body, qr/Voice controls/, 'the embedded panel names the Voice controls block');
+like($body, qr/&subs::ui\('Voice'\)/, 'the embedded panel names the Voice card');
 like($body, qr/setting="voice_level"/, 'it carries the level select');
 for my $type (qw(records apps media comms house system generate remote)) {
 	like($body, qr/setting="voice_type_\Q$type\E"/, "and the $type type checkbox");

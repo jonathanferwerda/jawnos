@@ -121,7 +121,7 @@ Manager::app->hook(before_dispatch => sub {
 	my %csrf_get = map { $_ => 1 } qw(
 		/manager/delete_ticket /manager/suspend_ticket
 		/manager/renew_ticket /manager/reinstate_ticket
-		/manager/watch/set_proxy /manager/say_it
+		/manager/say_it
 		/manager/budget /manager/qrcode_generator
 		/manager/volume_control /manager/torch
 	);

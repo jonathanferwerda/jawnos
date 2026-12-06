@@ -32,6 +32,9 @@ my $misc         = read_file("$root/lib/JawnOS/Controller/manager_misc10.pm");
 # --------------------------------------------------------------- the map partial
 like( $map_partial, qr/class="home_plate_editor"/, 'the partial renders the editor' );
 like( $map_partial, qr/class="home_plate_map"/, 'with the jawnosMap canvas' );
+like( $map_partial, qr/save_url => \(defined \$save_url/, 'the editor payload carries an optional save target' );
+like( $editor, qr/saveUrl: data\.save_url \|\| '\/manager\/configure\/home_plate\/shape'/, 'defaulting to the Configure route' );
+like( $editor, qr/url: st\.saveUrl \|\|/, 'so another app can save the same shapes elsewhere' );
 like( $map_partial, qr/class="home_plate_flag_tool"[^>]*draggable="true"/, 'the flag can be dragged onto the map' );
 like( $map_partial, qr/data-shape="circle"/, 'the circle tool is on the toolbar' );
 like( $map_partial, qr/data-shape="box"/, 'the box tool is on the toolbar' );
