@@ -3239,6 +3239,10 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 
 .marker_colour[status=active] {
 	background-color: yellow;
+	/* the swatch now fills the input, so the yellow behind it cannot show;
+	   the outline is what marks the brush that is in use */
+	outline: 2px solid var(--accent, #e6b800);
+	outline-offset: 1px;
 }
 
 .number_badge {

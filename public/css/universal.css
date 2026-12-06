@@ -233,6 +233,26 @@ body.dark_theme textarea { background-color: var(--panel-2); color: var(--ink); 
 body.dark_theme input[type=color],
 body.dark_theme input[type=radio],
 body.dark_theme input[type=range] { background-color: transparent; }
+/* A colour input is its own swatch. Without these rules the native face is a
+   tiny inset chip inside the generic input border, so the chosen colour is only
+   visible after the picker opens. Qt WebEngine is Chromium, so the -webkit-
+   swatch is the one that paints; the -moz- rule is harmless there. App rules
+   keep their own control size; only the swatch inside is filled. */
+input[type="color"] {
+	-webkit-appearance: none;
+	appearance: none;
+	padding: 1px;
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+input[type="color"]::-webkit-color-swatch {
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .35);
+}
+input[type="color"]::-moz-color-swatch {
+	border: 1px solid var(--line);
+	border-radius: calc(var(--jawnos-corner, 12px) * .35);
+}
 /* WebKit paints its own pale face over an autofilled field */
 body.dark_theme input:-webkit-autofill,
 body.dark_theme input:-webkit-autofill:hover,
