@@ -2931,14 +2931,8 @@ fn listen(&mut self, object: &Object) -> String {
             Ok(values) => values.unwrap_or_default(),
             Err(error) => return error_line(&error),
         };
-        // The rack is one bus after the sum, so it has no place in a listen
-        // that sums several strips; refusing is honest, applying it per strip
-        // would run it once per strip.
-        if (strip_plans.len() > 1 || (strip_plans.is_empty() && channels.len() > 1))
-            && !master.is_empty()
-        {
-            return error_line("a master rack needs one input: monitor one channel to hear it");
-        }
+        // The rack is one bus after the sum, so a multi-strip listen runs it
+        // once on the summed stereo block, not once per strip.
         // A monitor that folds the machine's system mix into its output can hear
         // the page that is monitoring it, which is a feedback loop on one card.
         // `system` lets Studio's input monitor carry only its own capture; the
@@ -14021,7 +14015,6 @@ break"}"#).is_err());
             (r#"{"cmd":"listen","strips":[{"inserts":[]}]}"#, "needs \\\"channel\\\""),
             (r#"{"cmd":"listen","channel":0,"strips":[{"channel":0}]}"#, "not several"),
             (r#"{"cmd":"listen","inserts":[],"strips":[{"channel":0}]}"#, "not both"),
-            (r#"{"cmd":"listen","strips":[{"channel":0},{"channel":1}],"master":["master_limiter"]}"#, "master rack"),
         ] {
             let refused = reply(server.handle(request));
             assert!(refused.contains("\"ok\":false"), "{request}: {refused}");
@@ -14030,7 +14023,7 @@ break"}"#).is_err());
     }
 
     #[test]
-    fn a_listen_arms_the_master_rack_and_refuses_it_with_several_inputs() {
+    fn a_listen_arms_the_master_rack_on_one_input_and_after_a_multi_sum() {
         let mut server = socket_server();
 
         // One input: the rack rides the same values the transport uses, so a
@@ -14042,13 +14035,24 @@ break"}"#).is_err());
         assert!(started.contains("\"state\":\"listening\""), "{started}");
         let _ = server.handle(r#"{"cmd":"stop"}"#);
 
-        // Several inputs sum before the rack, so it has no one bus to run on.
+        // Several strips sum before the rack: it is one bus after the sum and
+        // is accepted for both the legacy channel list and the per-track plan.
         server.config.channels = 2;
-        let refused = reply(
+        let started = reply(
             server.handle(r#"{"cmd":"listen","channels":[0,1],"master":["master_limiter"]}"#),
         );
-        assert!(refused.contains("\"ok\":false"), "{refused}");
-        assert!(refused.contains("one input"), "{refused}");
+        assert!(started.contains("\"ok\":true"), "{started}");
+        assert!(started.contains("\"channels\":[0,1]"), "{started}");
+        let _ = server.handle(r#"{"cmd":"stop"}"#);
+
+        let started = reply(server.handle(
+            r#"{"cmd":"listen","strips":[{"channel":0},{"channel":0}],"master":["master_limiter"]}"#,
+        ));
+        assert!(started.contains("\"ok\":true"), "{started}");
+        assert!(started.contains("\"channels\":[0,0]"), "{started}");
+        let status = reply(server.handle(r#"{"cmd":"status"}"#));
+        assert!(status.contains("\"strips\":["), "{status}");
+        let _ = server.handle(r#"{"cmd":"stop"}"#);
     }
 
     /// Poll until the bus take has written its first block, so the test never

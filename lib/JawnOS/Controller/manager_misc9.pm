@@ -3795,7 +3795,7 @@ sub studio_listen_clamp {
 # `{"channel":0,"gain":1,"pan":0,"inserts":["tone"]}`. Duplicate channels are
 # allowed because two tracks can share one input; each keeps its own chain.
 sub studio_listen_strips_start {
-	my ($raw, $system) = @_;
+	my ($raw, $system, $master, $master_values) = @_;
 
 	my $decoded = eval { decode_json $raw };
 	return ('strips must be a JSON array of strip objects', undef)
@@ -3855,7 +3855,9 @@ sub studio_listen_strips_start {
 	}
 
 	require JawnOS::Audio::Engine;
-	my $answer = &JawnOS::Audio::Engine::audio_engine_listen_strips(\@strips, $system_value);
+	my $answer = &JawnOS::Audio::Engine::audio_engine_listen_strips(
+		\@strips, $system_value, $master, $master_values,
+	);
 	$answer = { ok => 0, error => 'the audio engine did not answer' }
 		unless ref $answer eq 'HASH';
 	return (undef, $answer);
@@ -3873,10 +3875,17 @@ sub studio_listen_start {
 			if (defined $channel && length $channel)
 				|| (defined $channels && length $channels)
 				|| (defined $inserts && length $inserts);
-		return (400, { ok => 0, error => 'a master rack needs one input; strips carry their own chains' })
-			if (defined $master_json && length $master_json)
-				|| (defined $master_values_json && length $master_values_json);
-		my ($error, $answer) = &studio_listen_strips_start($strips_json, $system);
+		my ($master_error, $master) = &studio_master_plan($master_json);
+		return (400, { ok => 0, error => $master_error }) if defined $master_error;
+		my $master_values;
+		if (defined $master_values_json && length $master_values_json) {
+			my ($values_error, $values) = &studio_master_values($master_values_json);
+			return (400, { ok => 0, error => $values_error }) if defined $values_error;
+			$master_values = $values;
+		}
+		my ($error, $answer) = &studio_listen_strips_start(
+			$strips_json, $system, $master, $master_values,
+		);
 		return (400, { ok => 0, error => $error }) if defined $error;
 		return (200, $answer);
 	}

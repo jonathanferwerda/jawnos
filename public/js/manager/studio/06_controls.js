@@ -2071,22 +2071,22 @@ function studioListenStart(quiet, channel, ch, fallback, channels) {
 		gain: listen_gain,
 		inserts: studioListenInserts(ch)
 	};
+	// The song's rack, in the same shape the transport sends. The engine runs it
+	// after one strip's pan, or once after a multi-strip sum; either way each
+	// footswitch is a bypass, so the monitor sounds like the playback.
+	var master = (typeof studioEngineMasterList === 'function') ? studioEngineMasterList() : [];
+	if (master.length) { request.master_json = JSON.stringify(master); }
+	var values = (typeof studioEngineMasterValues === 'function') ? studioEngineMasterValues() : [];
+	if (values.length) { request.master_values_json = JSON.stringify(values); }
 	if (strips.length > 1) {
 		// A per-track Listen: one strip each, so duplicate inputs and different
-		// chains are both expressible. The rack is one bus after the sum, so a
-		// multi listen carries none.
+		// chains are both expressible. The rack rides the plan and runs after
+		// the sum.
 		request.strips_json = JSON.stringify(strips);
 		delete request.inserts;
 	}
 	else {
 		request.channel = listen_channel;
-		// The song's rack after the strip's pan, in the same shape the transport
-		// sends: the engine builds it once and hears each footswitch as a bypass,
-		// so the monitor sounds like the playback.
-		var master = (typeof studioEngineMasterList === 'function') ? studioEngineMasterList() : [];
-		if (master.length) { request.master_json = JSON.stringify(master); }
-		var values = (typeof studioEngineMasterValues === 'function') ? studioEngineMasterValues() : [];
-		if (values.length) { request.master_values_json = JSON.stringify(values); }
 	}
 	// Monitor wants its input alone; the standalone Listen keeps the house mix.
 	if (fallback) { request.system = 0; }

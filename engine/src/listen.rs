@@ -115,6 +115,26 @@ pub struct ListenStrip {
     master: Option<Mixer>,
 }
 
+/// Build the house mastering rack a plan names. An empty plan is no rack.
+/// The same builder serves a single strip (after its pan) and the multi bus
+/// (after the sum), so both run exactly the transport's one mastering pass.
+fn build_master(plan: &[PlanInsert], rate: u32, period: usize) -> Option<Mixer> {
+    if plan.is_empty() {
+        return None;
+    }
+    let kinds: Vec<InsertKind> = plan.iter().map(|insert| insert.kind).collect();
+    let mut rack = Mixer::new(&[], &[]);
+    rack.set_master_chain(&kinds, rate, period);
+    for insert in plan {
+        let prefix = insert.kind.master_prefix().unwrap_or(insert.kind.name());
+        for (knob, value) in &insert.knobs {
+            rack.set_master(&format!("{prefix}.{knob}"), *value);
+        }
+    }
+    rack.prepare(rate, period);
+    Some(rack)
+}
+
 impl ListenStrip {
     pub fn new(
         input: usize,
@@ -197,27 +217,9 @@ impl ListenStrip {
         self.channel.prepare(rate, period);
         self.mono = vec![0.0; period];
         self.stereo = vec![0.0; period * 2];
-        if !self.master_plan.is_empty() {
-            // An empty mixer is the house's mastering pass: `run_master` is the
-            // one bus shared by a transport, a playback and this listener.
-            let kinds: Vec<InsertKind> = self
-                .master_plan
-                .iter()
-                .map(|insert| insert.kind)
-                .collect();
-            let mut rack = Mixer::new(&[], &[]);
-            rack.set_master_chain(&kinds, rate, period);
-            for insert in &self.master_plan {
-                let prefix = insert.kind.master_prefix().unwrap_or(insert.kind.name());
-                for (knob, value) in &insert.knobs {
-                    rack.set_master(&format!("{prefix}.{knob}"), *value);
-                }
-            }
-            rack.prepare(rate, period);
-            self.master = Some(rack);
-        } else {
-            self.master = None;
-        }
+        // An empty mixer is the house's mastering pass: `run_master` is the
+        // one bus shared by a transport, a playback and this listener.
+        self.master = build_master(&self.master_plan, rate, period);
     }
 
     /// Arm the master rack that runs after the strip's pan. `prepare` builds
@@ -351,6 +353,13 @@ pub struct MultiListenStrip {
     /// that moves the monitor's gain expects every input to move, exactly as
     /// the one-input listen does.
     params: Option<Arc<ParamQueue>>,
+    /// The house mastering rack after the sum. One bus for every strip, so a
+    /// multi-track monitor hears the limiter/compressor once, not once per
+    /// input.
+    master_plan: Vec<PlanInsert>,
+    master: Option<Mixer>,
+    /// The f32 bus the i16 hardware path sums into before the rack.
+    master_bus: Vec<f32>,
 }
 
 impl MultiListenStrip {
@@ -368,14 +377,31 @@ impl MultiListenStrip {
                 ListenStrip::new(*input, gain, pan, inserts, None).at_index(index + 1)
             })
             .collect();
-        MultiListenStrip { strips, params }
+        MultiListenStrip {
+            strips,
+            params,
+            master_plan: Vec::new(),
+            master: None,
+            master_bus: Vec::new(),
+        }
     }
 
     /// One strip per monitored track, each already carrying its own chain and
     /// 1-based `param_index`. Two strips may read the same input; the capture
     /// is shared, the chains are not.
     pub fn from_strips(strips: Vec<ListenStrip>, params: Option<Arc<ParamQueue>>) -> Self {
-        MultiListenStrip { strips, params }
+        MultiListenStrip {
+            strips,
+            params,
+            master_plan: Vec::new(),
+            master: None,
+            master_bus: Vec::new(),
+        }
+    }
+
+    /// Arm the rack that runs once after every strip has been summed.
+    pub fn set_master(&mut self, plan: Vec<PlanInsert>) {
+        self.master_plan = plan;
     }
 
     pub fn inputs(&self) -> Vec<usize> {
@@ -386,6 +412,8 @@ impl MultiListenStrip {
         for strip in &mut self.strips {
             strip.prepare(rate, period);
         }
+        self.master = build_master(&self.master_plan, rate, period);
+        self.master_bus = vec![0.0; period * 2];
     }
 
     fn apply_pending(&mut self) {
@@ -460,6 +488,10 @@ impl MultiListenStrip {
                 *target += sample;
             }
         }
+        if let Some(rack) = self.master.as_mut() {
+            rack.run_master(&mut out[..stereo])
+                .map_err(|error| format!("listen master: {error}"))?;
+        }
         Ok(frames)
     }
 
@@ -479,14 +511,24 @@ impl MultiListenStrip {
             ));
         }
         self.apply_pending();
-        out[..stereo].fill(0);
+        self.master_bus[..stereo].fill(0.0);
         for strip in &mut self.strips {
             strip.select_i16(input, channels)?;
             let out_len = strip.stereo.len();
             strip.render(frames, out_len)?;
-            for (target, sample) in out[..stereo].iter_mut().zip(&strip.stereo[..stereo]) {
-                *target = target.saturating_add(crate::to_i16(*sample));
+            for (target, sample) in self.master_bus[..stereo]
+                .iter_mut()
+                .zip(&strip.stereo[..stereo])
+            {
+                *target += sample;
             }
+        }
+        if let Some(rack) = self.master.as_mut() {
+            rack.run_master(&mut self.master_bus[..stereo])
+                .map_err(|error| format!("listen master: {error}"))?;
+        }
+        for (target, sample) in out[..stereo].iter_mut().zip(&self.master_bus[..stereo]) {
+            *target = crate::to_i16(*sample);
         }
         Ok(frames)
     }
@@ -506,8 +548,8 @@ impl ListenUnit {
     /// of `channels`, so a caller that only filled the old field still works.
     pub fn new(plan: &ListenPlan, params: Option<Arc<ParamQueue>>) -> Self {
         // Per-track strips: one strip per monitored track, even when two name
-        // the same input. The first strip keeps the plan's master rack when
-        // there is only one; a multi listen has no rack.
+        // the same input. One strip keeps the plan's rack on its own strip; a
+        // multi listen runs it once, after the sum.
         if !plan.strips.is_empty() {
             if plan.strips.len() == 1 {
                 let entry = &plan.strips[0];
@@ -539,16 +581,24 @@ impl ListenUnit {
                     .at_index(index + 1)
                 })
                 .collect();
-            return ListenUnit::Many(MultiListenStrip::from_strips(strips, params));
+            let mut unit = MultiListenStrip::from_strips(strips, params);
+            if !plan.master.is_empty() {
+                unit.set_master(plan.master.clone());
+            }
+            return ListenUnit::Many(unit);
         }
         if plan.channels.len() > 1 {
-            ListenUnit::Many(MultiListenStrip::new(
+            let mut unit = MultiListenStrip::new(
                 &plan.channels,
                 plan.gain,
                 plan.pan,
                 &plan.inserts,
                 params,
-            ))
+            );
+            if !plan.master.is_empty() {
+                unit.set_master(plan.master.clone());
+            }
+            ListenUnit::Many(unit)
         } else {
             let channel = plan.channels.first().copied().unwrap_or(plan.channel);
             let mut strip = ListenStrip::new(
@@ -1317,6 +1367,82 @@ mod tests {
         let expected = 0.75f32 / std::f32::consts::SQRT_2;
         assert!(out[0] > quiet, "{} -> {}", quiet, out[0]);
         assert!((out[0] - expected).abs() < 1e-5, "{} != {}", out[0], expected);
+    }
+
+    #[test]
+    fn a_multi_strip_master_runs_once_after_the_sum() {
+        // Two strips read the same loud input; the limiter is one bus after
+        // their sum, so its ceiling caps the combined signal rather than each
+        // strip separately.
+        let mut limiter = PlanInsert::new(InsertKind::Limiter);
+        limiter.knobs.push(("ceiling".to_string(), -24.0));
+        let plan = ListenPlan {
+            channel: 0,
+            channels: vec![0, 0],
+            gain: 1.0,
+            pan: 0.0,
+            inserts: Vec::new(),
+            strips: vec![
+                ListenStripPlan {
+                    channel: 0,
+                    gain: 4.0,
+                    pan: 0.0,
+                    inserts: Vec::new(),
+                },
+                ListenStripPlan {
+                    channel: 0,
+                    gain: 4.0,
+                    pan: 0.0,
+                    inserts: Vec::new(),
+                },
+            ],
+            master: vec![limiter],
+        };
+        let mut unit = ListenUnit::new(&plan, None);
+        match &mut unit {
+            ListenUnit::Many(strip) => strip.prepare(RATE, 64),
+            ListenUnit::One(_) => panic!("two strips did not build a multi unit"),
+        }
+        let mut input = vec![0.0f32; 128];
+        for frame in 0..64 {
+            input[frame * 2] = 0.8;
+        }
+        let mut out = vec![0.0f32; 128];
+        let mut peak = 0.0f32;
+        match &mut unit {
+            ListenUnit::Many(strip) => {
+                for _ in 0..8 {
+                    strip.process_f32(&input, 2, &mut out).expect("render");
+                    peak = peak.max(out.iter().cloned().fold(0.0, f32::max));
+                }
+            }
+            ListenUnit::One(_) => unreachable!(),
+        }
+        assert!(peak < 0.5, "the summed monitor was not limited: {peak}");
+
+        // The hardware path sums in f32, runs the same rack, then converts.
+        let mut i16_in = vec![0i16; 128];
+        for frame in 0..64 {
+            i16_in[frame * 2] = crate::to_i16(0.8);
+        }
+        let mut i16_out = vec![0i16; 128];
+        match &mut unit {
+            ListenUnit::Many(strip) => {
+                strip
+                    .process_i16(&i16_in, 2, &mut i16_out)
+                    .expect("i16 render");
+            }
+            ListenUnit::One(_) => unreachable!(),
+        }
+        let i16_peak = i16_out
+            .iter()
+            .map(|value| value.unsigned_abs())
+            .max()
+            .unwrap_or(0);
+        assert!(
+            i16_peak < crate::to_i16(0.5) as u16,
+            "the i16 sum was not limited: {i16_peak}"
+        );
     }
 
     #[test]

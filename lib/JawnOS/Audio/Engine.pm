@@ -318,10 +318,13 @@ sub audio_engine_listen {
 # and several inputs may each keep their own pedals. The route validates every
 # strip; the engine refuses an input the device does not have.
 sub audio_engine_listen_strips {
-	my ($strips, $system) = @_;
+	my ($strips, $system, $master, $master_values) = @_;
 	my $request = { cmd => 'listen' };
 	$request->{'strips'} = $strips if ref $strips eq 'ARRAY';
 	$request->{'system'} = $system ? true : false if defined $system;
+	$request->{'master'} = $master if ref $master eq 'ARRAY' && @$master;
+	$request->{'master_values'} = $master_values
+		if ref $master_values eq 'ARRAY' && @$master_values;
 	return audio_engine_command($request);
 }
 

@@ -4,8 +4,9 @@
 #            summed. Studio sends `strips` when more than one track is
 #            monitored, the route validates each strip, the engine arms one
 #            `ListenStrip` each, and a knob or loop is addressed to its own
-#            strip. A single track keeps the historical channel + one chain
-#            shape and its master rack.
+#            strip. The master rack runs after one strip's pan or once after
+#            the multi sum; a single track keeps the historical channel +
+#            one chain shape.
 
 use strict;
 use warnings;
@@ -42,6 +43,8 @@ like($controller, qr/\$c->param\('strips_json'\) \/\/ \$c->param\('strips'\)/,
 	'the listen_start route takes the strips plan');
 like($controller, qr/undef, \$name, \$value, 'listen', \$strip,/,
 	'a listen knob passes its strip through');
+like($controller, qr/my \(\$master_error, \$master\) = &studio_master_plan\(\$master_json\);\n\t\treturn \(400, \{ ok => 0, error => \$master_error \}\) if defined \$master_error;\n\t\tmy \$master_values;/, 'the strips plan parses the same master rack as one input');
+like($engine, qr/\$request->\{'master'\} = \$master if ref \$master eq 'ARRAY' && \@\$master;/, 'and sends it with the strips');
 like($controller, qr/\(\$target eq 'listen' \? 'listen' : ''\), \$strip,/,
 	'and so does a loop command');
 
@@ -80,6 +83,8 @@ like($studio, qr/String\(studioListenTracksSig\) !== studioMonitorListenSig\(lis
 	my ($error, $answer) = Manager::studio_listen_strips_start(
 		'[{"channel":0,"inserts":["tone"]},{"channel":0,"inserts":["delay"]},{"channel":1,"inserts":[]}]',
 		'0',
+		['master_limiter'],
+		[{ name => 'master_limiter.bypass', value => 1 }],
 	);
 	is($error, undef, 'the route accepts two strips on one input and a third on the other');
 	is(scalar @sent, 1, 'and calls the engine client once');
@@ -88,6 +93,8 @@ like($studio, qr/String\(studioListenTracksSig\) !== studioMonitorListenSig\(lis
 	is_deeply($sent[0][0][0]{'inserts'}, ['tone'], 'and its chain');
 	is_deeply($sent[0][0][1]{'inserts'}, ['delay'], 'the second keeps a different chain on the same input');
 	is($sent[0][1], 0, 'and Monitor\'s system mix stays off');
+	is_deeply($sent[0][2], ['master_limiter'], 'the master rack rides the multi plan');
+	is($sent[0][3][0]{'name'}, 'master_limiter.bypass', 'with its footswitch values');
 	is($answer->{'ok'}, 1, 'the engine answer is handed back');
 
 	my ($bad, undef) = Manager::studio_listen_strips_start('{"channel":0}', undef);
@@ -176,7 +183,7 @@ var request = captured[0];
 ok(request.strips_json, 'the request carries strips');
 ok(!request.channel, 'and not the single channel field');
 ok(!request.inserts, 'and not the one-chain inserts field');
-ok(!request.master_json, 'a multi listen carries no master rack');
+ok(request.master_json === '["master_comp"]', 'a multi listen carries the master rack after the sum');
 var strips = JSON.parse(request.strips_json);
 ok(strips.length === 2, 'one strip per monitored track');
 ok(strips[0].channel === 0 && strips[1].channel === 0, 'both strips read the same input');
