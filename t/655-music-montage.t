@@ -188,7 +188,7 @@ like($music, qr/exists \$JawnOS::Manager::Index::SUB\{'music_montage_row'\}/,
 	'the row gate asks the Manager index, which names the lazy helper');
 unlike($music, qr/defined &music_montage_row/,
 	'a forward declaration does not define the sub, so defined() never opens the gate');
-like($part38, qr/log_writer\(.*music montage/, 'a build that does not finish leaves a reason in the log');
+like($part38, qr/\$log->error\('music montage: '/, 'a build that does not finish leaves a reason in the manager log');
 like($music, qr/music_montage_row\(\$f\)/, 'a probed video row asks for its tile');
 like($music, qr/\$entry->\{'montage'\} = \$f->\{'montage'\}/,
 	'the manifest entry carries the layout');

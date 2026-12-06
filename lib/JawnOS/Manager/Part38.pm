@@ -32,6 +32,9 @@ our $music_montage_cols = 6;
 our $music_montage_tile = 200;
 our $music_montage_lock_stale = 900;
 
+# Manager.pm owns the worker's one Mojo::Log; a part reaches it by name.
+our $log;
+
 # The listing and the manifest are read once per request per folder. The keys
 # carry the directory inode/mtime and the manifest inode/size/mtime, so a
 # rebuilt sheet is seen on the next request without a cache flush.
@@ -244,7 +247,7 @@ sub music_montage_spawn($folder) {
 		my $error = $@;
 		unless ($result) {
 			my $why = $error ? ($error =~ s/\s+/ /gr) : 'the build did not finish';
-			eval { &subs::log_writer('music montage: ' . $root . ' - ' . $why) };
+			eval { $log->error('music montage: ' . $root . ' - ' . $why) } if $log;
 		}
 		unlink $lock;
 	}, { name => 'music montage', fork => 1 });
@@ -341,6 +344,7 @@ sub music_montage_build($folder, $lock) {
 	}
 	else {
 		unlink $tmp_png;
+		eval { $log->error('music montage: the sheet command failed for ' . $folder) } if $log;
 	}
 	return unless -e "$thumbs/.montage.png" && (-s "$thumbs/.montage.png") > 0;
 
