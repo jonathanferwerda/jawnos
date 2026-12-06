@@ -245,6 +245,52 @@ build(
 	is($doc->{skipped}, 'ffmpeg and fpcalc are not installed', 'and the reason is reported');
 }
 
+# --- one episode against the season's consensus ------------------------------
+# Three references each flip a different set of bits, so their majority is the
+# clean pattern. This unit test feeds the reference pass an episode the pairwise
+# run left unplaced, then checks the consensus builder and the fill. The all-pairs
+# search is exhaustive; the reference pass is a second vote for an episode whose
+# pair runs could not be placed (a noisy encode, a split passage).
+{
+	local $ENV{INTRO_DETECT_LIB} = 1;
+	my $loaded;
+	{
+		package IntroDetectLib;
+		$loaded = do $script;
+	}
+	is($@, '', 'the detector loads as a library');
+	ok($loaded, 'and stops before scanning');
+	my @masks = (0x00001FFF, 0x03FFE000, 0xFC000000);
+	# A varying pattern, so a match has one alignment; constant frames would
+	# match at every offset and make the window test meaningless.
+	my @base = map { (0xAAAAAAAA ^ ($_ * 0x9E3779B9)) & 0xFFFFFFFF } 1 .. 60;
+	my @refs = map {
+		my $mask = $_;
+		[ map { $_ ^ $mask } @base ]
+	} @masks;
+	my $target = [ @base ];
+	my @episodes = (
+		(map { { file => 'ref' . $_, fp => $refs[$_] } } 0 .. 2),
+		{ file => 'target', fp => $target },
+	);
+	my $window_end = 60 / 8.08;
+	my @windows = (
+		(map { { start => 0, end => $window_end, confidence => 1 } } 0 .. 2),
+		undef,
+	);
+	my $consensus = IntroDetectLib::consensus_frames(\@episodes, [0, 1, 2], \@windows, { max => 120 });
+	ok($consensus && @$consensus, 'a consensus is built from the placed episodes');
+	is_deeply($consensus, $target, 'the consensus is the majority, not one noisy reference');
+	my $filled = IntroDetectLib::apply_reference_pass(\@episodes, \@windows, { min => 5, max => 120 });
+	is($filled, 1, 'the season consensus places the unmatched episode');
+	ok(defined $windows[3], 'and gives it a window');
+	if (defined $windows[3]) {
+		cmp_ok(abs($windows[3]{start}), '<=', 0.5, 'at the intro start');
+		cmp_ok(abs($windows[3]{end} - $window_end), '<=', 1, 'and the intro end');
+		is($windows[3]{source}, 'reference', 'the window names the reference pass');
+	}
+}
+
 # --- a short run is repaired only against its own intro length -------------
 # TNG S7E1's window stopped about 15 s before the intro ended while S7E3's was
 # right. The same form shares a length, so a short run is repaired to that
@@ -260,23 +306,30 @@ build(
 
 	my @required = (
 		[q{sub window_duration_groups}, 'the duration groups have a helper'],
-		[q{for my $group (window_duration_groups(\@windows))}, 'detect repairs each group'],
+		[q{sub repair_window_groups}, 'the per-group repair has a helper'],
+		[q{sub apply_reference_pass}, 'the season reference pass exists'],
+		[q{sub consensus_frames}, 'a consensus is built per intro length'],
+		[q{for my $group (window_duration_groups($windows))}, 'the repair groups the windows'],
 		[q{next unless scalar @$group >= 2;}, 'a group needs two episodes to set a length'],
 		[q{next unless ($w->{'end'} - $w->{'start'}) < $median - 2;},
 			'only a window more than 2 s shorter than its group median is extended'],
 		[q{my $end = $w->{'start'} + $median;},
 			'a short window is extended to its own group median'],
-		[q{$end = $opt{max} if $end > $opt{max};},
+		[q{$end = $opt->{'max'} if $end > $opt->{'max'};},
 			'the extension is capped at --max'],
+		[q{$reference_filled = apply_reference_pass}, 'the unmatched episodes get the reference pass'],
+		[q{reference_filled => $reference_filled}, 'the report says how many the reference placed'],
 		[q{variants => }, 'the report carries the season\'s lengths'],
 	);
 	for my $r (@required) {
 		ok(index($src, $r->[0]) >= 0, $r->[1]) or diag("missing: $r->[0]");
 	}
 
-	my $ext = index($src, 'for my $group (window_duration_groups');
+	my $repair = index($src, 'repair_window_groups(\@windows, \%opt);');
+	my $ref = index($src, '$reference_filled = apply_reference_pass');
 	my $cov = index($src, 'my $detected = scalar grep');
-	ok($ext >= 0 && $cov > $ext, 'the repair runs before the coverage check');
+	ok($repair >= 0 && $ref > $repair && $cov > $ref,
+		'pairwise repair, reference pass, then coverage');
 }
 
 done_testing();

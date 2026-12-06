@@ -50,6 +50,10 @@ my @POP = map {
 } 0 .. 65535;
 
 my %opt = (json => 0, progress => 0, limit => 420, min => 15, max => 120, coverage => 0.6);
+my $reference_filled = 0;
+# The test suite loads this file with INTRO_DETECT_LIB=1 to exercise the pure
+# helpers without parsing a command line or scanning. It is not a user option.
+return 1 if $ENV{INTRO_DETECT_LIB};
 my @args = @ARGV;
 my $parsed = GetOptionsFromArray(
 	\@args, \%opt,
@@ -125,6 +129,9 @@ if (!$opt{json}) {
 					($_->{'episodes'} == 1 ? '' : 's');
 			} @variants), "\n";
 		}
+		if ($reference_filled) {
+			print "  filled $reference_filled episode" . ($reference_filled == 1 ? '' : 's') . " from the season reference\n";
+		}
 	} else {
 		print "no intro found\n";
 	}
@@ -132,10 +139,10 @@ if (!$opt{json}) {
 	exit 0;
 }
 
-	if (!@found) {
-		progress(phase => 'done', done => 1, total => 1);
-		emit({ ok => 1, scanned => $scanned, episodes => [], series => undef, variants => [] });
-	}
+if (!@found) {
+	progress(phase => 'done', done => 1, total => 1);
+	emit({ ok => 1, scanned => $scanned, episodes => [], series => undef, variants => [], reference_filled => 0 });
+}
 
 my @out;
 for my $i (0 .. $#episodes) {
@@ -149,13 +156,14 @@ for my $i (0 .. $#episodes) {
 	};
 }
 progress(phase => 'done', done => 1, total => 1);
-	emit({
-		ok       => 1,
-		scanned  => $scanned,
-		episodes => \@out,
-		series   => series(\@windows, \@episodes),
-		variants => [ variant_summary(\@windows) ],
-	});
+emit({
+	ok       => 1,
+	scanned  => $scanned,
+	episodes => \@out,
+	series   => series(\@windows, \@episodes),
+	variants => [ variant_summary(\@windows) ],
+	reference_filled => $reference_filled,
+});
 
 # --- helpers ----------------------------------------------------------------
 
@@ -500,20 +508,12 @@ sub detect {
 	# A show can have more than one opening: a long form and a short form (The
 	# Simpsons), or a one-off longer premiere. A run that stopped early is still
 	# the same intro cut short, but it may only be repaired against episodes of
-	# its own length. Group by duration and repair each group against its own
-	# median; leave a group of one alone, because a global median would stretch a
-	# short-form episode to the long form.
-	for my $group (window_duration_groups(\@windows)) {
-		next unless scalar @$group >= 2;
-		my @durations = map { $_->{'end'} - $_->{'start'} } @$group;
-		my $median = &median(@durations);
-		for my $w (@$group) {
-			next unless ($w->{'end'} - $w->{'start'}) < $median - 2;
-			my $end = $w->{'start'} + $median;
-			$end = $opt{max} if $end > $opt{max};
-			$w->{'end'} = $end;
-		}
-	}
+	# its own length. Repair the pairwise windows first, so the season reference
+	# is built from full-length segments; then let an episode no pair could place
+	# match the season's consensus; then repair the newly found windows too.
+	repair_window_groups(\@windows, \%opt);
+	$reference_filled = apply_reference_pass(\@episodes, \@windows, \%opt);
+	repair_window_groups(\@windows, \%opt);
 
 	# The theme has to recur across the season, not just in one lucky pair.
 	my $detected = scalar grep { defined } @windows;
@@ -555,6 +555,152 @@ sub variant_summary {
 		push @out, { episodes => scalar @durations, duration => num2(&median(@durations)) };
 	}
 	return @out;
+}
+
+# Repair each duration group against its own median. A group of one is left as
+# detected: there is no consensus for what its full length should be.
+sub repair_window_groups {
+	my ($windows, $opt) = @_;
+	$opt ||= \%opt;
+	for my $group (window_duration_groups($windows)) {
+		next unless scalar @$group >= 2;
+		my @durations = map { $_->{'end'} - $_->{'start'} } @$group;
+		my $median = &median(@durations);
+		for my $w (@$group) {
+			next unless ($w->{'end'} - $w->{'start'}) < $median - 2;
+			my $end = $w->{'start'} + $median;
+			$end = $opt->{'max'} if $end > $opt->{'max'};
+			$w->{'end'} = $end;
+		}
+	}
+}
+
+# A season's consensus fingerprint for one intro length: the bitwise majority of
+# every placed episode's frames across the same stretch of its intro. A
+# single pair has to agree frame for frame; a majority vote can still recognize
+# the common opening when each encode is noisy in a different place.
+sub consensus_frames {
+	my ($episodes, $indexes, $windows, $opt) = @_;
+	$opt ||= \%opt;
+	my @segs;
+	for my $i ( @{$indexes || []} ) {
+		my $w = $windows->[$i];
+		next unless ref $w eq 'HASH';
+		my $fp = $episodes->[$i]{'fp'};
+		next unless ref $fp eq 'ARRAY' && @$fp;
+		my $start = int($w->{'start'} * $RATE + 0.5);
+		my $end = int($w->{'end'} * $RATE + 0.5);
+		my $len = $end - $start;
+		next if $len <= 0;
+		push @segs, { start => $start, len => $len, fp => $fp };
+	}
+	return undef unless scalar @segs >= 2;
+	my @lengths = sort { $a <=> $b } map { $_->{'len'} } @segs;
+	my $len = int(&median(@lengths));
+	my $cap = int(($opt->{'max'} || 120) * $RATE);
+	$len = $cap if $len > $cap;
+	return undef if $len <= 0;
+	my @frames;
+	for my $k (0 .. $len - 1) {
+		my @values;
+		for my $seg (@segs) {
+			next if $k >= $seg->{'len'};
+			my $idx = $seg->{'start'} + $k;
+			next if $idx < 0 || $idx > $#{ $seg->{'fp'} };
+			push @values, $seg->{'fp'}[$idx];
+		}
+		last unless @values;
+		my $major = 0;
+		for my $bit (0 .. 31) {
+			my $ones = 0;
+			for my $v (@values) { $ones++ if ($v >> $bit) & 1; }
+			$major |= (1 << $bit) if $ones * 2 > scalar(@values);
+		}
+		push @frames, $major;
+	}
+	return \@frames;
+}
+
+# Match one episode against a consensus segment with the same coarse window,
+# refinement and run rules the pairwise pass uses.
+sub match_reference {
+	my ($ep_fp, $consensus, $opt) = @_;
+	$opt ||= \%opt;
+	return undef unless ref $ep_fp eq 'ARRAY' && @$ep_fp;
+	return undef unless ref $consensus eq 'ARRAY' && @$consensus;
+	my ($frac, $w, $bi, $bj, $bs) = best_window($ep_fp, $consensus);
+	return undef if $frac <= 0;
+	my $d = refine_offset($ep_fp, $consensus, $bi, $w, $bj + $bs - $bi);
+	my $run = run_at($ep_fp, $consensus, $d, $bi, $bi + $w - 1);
+	return undef unless $run;
+	my ($cs) = strong_core($ep_fp, $consensus, $d, $run->{s}, $run->{e});
+	my ($ts, $te) = trim_run($ep_fp, $consensus, $d, $cs, $run->{e});
+	my $m = 0;
+	for my $t ($ts .. $te) {
+		$m++ if matches($ep_fp->[$t], $consensus->[$t + $d]);
+	}
+	my $span = $te - $ts + 1;
+	return undef if $span <= 0;
+	my $secs = $span / $RATE;
+	my $density = $m / $span;
+	my $min = $opt->{'min'} || 15;
+	my $max = $opt->{'max'} || 120;
+	return undef if $secs < $min || $secs > $max || $density < $DENSITY;
+	return {
+		start      => $ts / $RATE,
+		end        => ($te + 1) / $RATE,
+		confidence => $density,
+		source     => 'reference',
+	};
+}
+
+# The episodes the all-pairs pass could not place still have the season itself
+# as a reference. Build one consensus per intro length from the episodes that
+# were placed, then match the unplaced episodes against those segments. The
+# pairwise search is already exhaustive, so this adds only the majority vote an
+# individual encode cannot carry; a genuinely unique opening has no consensus
+# to match, which is why the loop-point teaching remains.
+sub apply_reference_pass {
+	my ($episodes, $windows, $opt) = @_;
+	$opt ||= \%opt;
+	return 0 unless ref $episodes eq 'ARRAY' && @$episodes;
+	return 0 unless ref $windows eq 'ARRAY' && @$windows;
+	my @unmatched = grep { !defined $windows->[$_] } 0 .. $#$episodes;
+	return 0 unless @unmatched;
+	my %index_of;
+	for my $i (0 .. $#$windows) {
+		$index_of{ $windows->[$i] } = $i if defined $windows->[$i];
+	}
+	my @consensuses;
+	for my $group (window_duration_groups($windows)) {
+		my @indexes = grep { defined } map { $index_of{$_} } @$group;
+		next unless scalar @indexes >= 2;
+		my $consensus = consensus_frames($episodes, \@indexes, $windows, $opt);
+		push @consensuses, $consensus if $consensus && @$consensus;
+	}
+	return 0 unless @consensuses;
+	my $filled = 0;
+	my $done = 0;
+	for my $e (@unmatched) {
+		$done++;
+		progress(phase => 'reference', done => $done, total => scalar(@unmatched), label => basename($episodes->[$e]{'file'}));
+		my $best;
+		for my $consensus (@consensuses) {
+			my $win = match_reference($episodes->[$e]{'fp'}, $consensus, $opt);
+			next unless $win;
+			if (!$best
+				|| $win->{'confidence'} > $best->{'confidence'}
+				|| ($win->{'confidence'} == $best->{'confidence'}
+					&& ($win->{'end'} - $win->{'start'}) > ($best->{'end'} - $best->{'start'}))) {
+				$best = $win;
+			}
+		}
+		if ($best) {
+			$windows->[$e] = $best;
+			$filled++;
+		}
+	}
+	return $filled;
 }
 
 sub series {

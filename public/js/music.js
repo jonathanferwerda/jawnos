@@ -5937,6 +5937,8 @@ function musicIntroProgressPaint(st) {
 		text = T('Reading') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'match') {
 		text = (label || T('Comparing episodes')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'reference') {
+		text = T('Matching the season reference') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'save') {
 		text = T('Saving the intro windows…');
 	} else if (phase === 'done') {
