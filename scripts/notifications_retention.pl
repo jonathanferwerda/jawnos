@@ -101,7 +101,7 @@ sub selection_sql {
 	return '(' . join(' or ', @parts) . ')';
 }
 
-sub now_ms {
+sub _notify_now_ms {
 	require Time::HiRes;
 	return int(Time::HiRes::time() * 1000);
 }
@@ -148,7 +148,7 @@ sub free_bytes {
 # then may the delete run. A failure unlinks the copy and names the reason.
 sub make_verified_backup {
 	my ($dbh, $db_path, $backup, $expect_rows) = @_;
-	$backup = $db_path . '.retention-' . &now_ms() . '.db'
+	$backup = $db_path . '.retention-' . &_notify_now_ms() . '.db'
 		unless defined $backup && length $backup;
 	return (undef, "backup path already exists: $backup") if -e $backup;
 	my $ok = eval { $dbh->do('VACUUM INTO ' . $dbh->quote($backup)); 1 };
@@ -303,7 +303,7 @@ sub main {
 			$sel{'age'} = 1 if $opt{'keep_days'} > 0;
 		}
 	}
-	$sel{'cutoff'} = &now_ms() - $opt{'keep_days'} * $DAY_MS if $sel{'age'};
+	$sel{'cutoff'} = &_notify_now_ms() - $opt{'keep_days'} * $DAY_MS if $sel{'age'};
 
 	my $sel_sql = &selection_sql(\%sel);
 	my $selectors = $sel{'all'}
@@ -339,7 +339,7 @@ sub main {
 
 	# The report's blank/old/recent split is always against the requested
 	# keep-days window, even when a selector narrows what the run deletes.
-	my $report_cutoff = &now_ms() - $opt{'keep_days'} * $DAY_MS;
+	my $report_cutoff = &_notify_now_ms() - $opt{'keep_days'} * $DAY_MS;
 	my $before = &table_snapshot($dbh);
 	my $blank = &table_snapshot($dbh, &blank_timestamp_sql());
 	my $old = &table_snapshot($dbh, &old_timestamp_sql($report_cutoff));
