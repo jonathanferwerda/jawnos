@@ -132,7 +132,8 @@ like($js, qr/musicVisual\.retireSource\) \{ try \{ musicVisual\.retireSource\.di
 # paused, before mediaMaker plays it, so the new source is connected before its
 # first sample and the old source (moved to retireSource/retireGain) keeps
 # playing under the fade. The onplaying capture then finds the source in place.
-like($js, qr/if \(over && typeof musicAudioGraph == 'function' && musicGraphWanted\(\)\s*&& typeof musicVisual != 'undefined' && musicVisual\s*&& musicVisual\.el === old && musicVisual\.source\) \{\s*try \{ musicAudioGraph\(\); \} catch \(e\) \{\}/s,
+# (The buffer crossfade supersedes this fallback when a decoded buffer is ready.)
+like($js, qr/if \(!buffer_cross && over && typeof musicAudioGraph == 'function' && musicGraphWanted\(\)\s*&& typeof musicVisual != 'undefined' && musicVisual\s*&& musicVisual\.el === old && musicVisual\.source\) \{\s*try \{ musicAudioGraph\(\); \} catch \(e\) \{\}/s,
 	'the promoted element is captured while it is still paused');
 
 like($js, qr/if \(over\) \{ musicGapless\.retiring = old; \}[\s\S]*?typeof musicAudioGraph == 'function'[\s\S]*?musicAudioGraph\(\); \} catch[\s\S]*?musicVolumeApply\(\);\s*mediaMaker\(\{ method: 'gapless' \}\);[\s\S]*?musicGaplessFade\(old, over\)/,

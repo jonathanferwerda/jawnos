@@ -3475,6 +3475,7 @@ function musicSettingApply(setting, value) {
 		$('#music').attr('crossfade', music_crossfade);
 		$('#music_crossfade').val(music_crossfade);
 		$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+		try { if (music_crossfade > 0) { musicGaplessArm(); } else { musicBufferPrefetchDispose(); } } catch (e) {}
 		return;
 	}
 	if (setting == 'video') {
@@ -5374,6 +5375,301 @@ function musicSubtitleDetect(entry, force) {
 // file early. The seam is a few frames before the reported end, so the change
 // happens before the element goes silent; a file that ends in encoder padding
 // loses only that padding.
+
+// ---- buffer-scheduled crossfade --------------------------------------------
+//
+// The element crossfade below starts the successor element and fades the old
+// one with a JS interval, which is neither sample-accurate nor cheap: a seam
+// measured ~185 ms of dropout. When a crossfade is wanted and the shared
+// AudioContext graph already carries the playing element, the successor's file
+// is fetched and decoded into an AudioBuffer and started on the context's own
+// clock. A ramp on the buffer's gain against a ramp on the current element's
+// source gain makes the overlap sample-scheduled, and after it the element (now
+// at the overlap position) takes the sound back over ~50 ms. The element is
+// still the transport: it is promoted at the cross start and plays silently in
+// parallel, so its handlers, clock, UI, remote and normalization run as usual.
+// Anything that cannot be decoded - no graph, an unknown format, a failed or
+// slow fetch - falls back to the element crossfade in musicGaplessCrossStart.
+//
+// Prefetch state is kept apart from the active source so that re-arming the
+// preload (which happens as soon as the successor is promoted) never tears
+// down a crossfade that is already sounding.
+var musicBufferCross = {
+	key: '', url: '', buffer: null, loading: false, failed: false, token: 0,
+	active: false, skipRetire: 0, source: null, gain: null,
+	el: null, elGain: null, elGainBase: 1, until: 0, timer: 0, handoff: 0.05
+};
+
+function musicBufferPrefetchDispose() {
+	musicBufferCross.token++;
+	musicBufferCross.key = '';
+	musicBufferCross.url = '';
+	musicBufferCross.buffer = null;
+	musicBufferCross.loading = false;
+	musicBufferCross.failed = false;
+}
+
+// decodeAudioData answers through a promise in Chromium and through callbacks
+// in older engines; resolve once whichever shape the context uses answers.
+function musicBufferDecode(ctx, bytes) {
+	return new Promise(function (resolve, reject) {
+		var settled = false;
+		var ok = function (buffer) { if (!settled) { settled = true; resolve(buffer); } };
+		var bad = function () { if (!settled) { settled = true; reject(new Error('decode')); } };
+		var p;
+		try { p = ctx.decodeAudioData(bytes, ok, bad); }
+		catch (e) { bad(); return; }
+		if (p && p.then) { p.then(ok, bad); }
+	});
+}
+
+// Fetch the successor's audio and decode it while the current track plays. The
+// `ahead=1` URL is the same fixed-length response the preload element reads, so
+// the two share the browser cache and neither starts the server-side player.
+// A failure is remembered for this key so a seam does not hammer a dead file.
+function musicBufferPrefetch(song) {
+	if (!(music_crossfade > 0)) { musicBufferPrefetchDispose(); return; }
+	if (!song || song.type != 'audio' || !song.file) { musicBufferPrefetchDispose(); return; }
+	var key = musicGaplessKey(song);
+	if (!key) { musicBufferPrefetchDispose(); return; }
+	if (musicBufferCross.key === key
+		&& (musicBufferCross.buffer || musicBufferCross.loading || musicBufferCross.failed)) { return; }
+	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
+	if (!ctx || ctx.state == 'closed' || typeof ctx.decodeAudioData != 'function') {
+		musicBufferPrefetchDispose();
+		return;
+	}
+	musicBufferPrefetchDispose();
+	var url = musicGaplessUrl(song);
+	if (!url || typeof fetch != 'function') { return; }
+	musicBufferCross.key = key;
+	musicBufferCross.url = url;
+	musicBufferCross.loading = true;
+	var token = musicBufferCross.token;
+	var settle = function (buffer) {
+		if (token !== musicBufferCross.token) { return; }
+		musicBufferCross.loading = false;
+		if (buffer) { musicBufferCross.buffer = buffer; }
+		else { musicBufferCross.failed = true; }
+	};
+	try {
+		fetch(url, { credentials: 'same-origin' })
+			.then(function (res) {
+				if (!res || !res.ok) { throw new Error('prefetch ' + (res ? res.status : 'failed')); }
+				return res.arrayBuffer();
+			})
+			.then(function (bytes) {
+				if (token !== musicBufferCross.token) { return null; }
+				return musicBufferDecode(ctx, bytes);
+			})
+			.then(function (buffer) { if (buffer) { settle(buffer); } })
+			.catch(function () { settle(null); });
+	}
+	catch (e) { settle(null); }
+}
+
+// The running graph must carry the outgoing element by its own source gain for
+// the sample-scheduled fade; without it the element crossfade stays in charge.
+function musicBufferCrossWanted() {
+	if (!(music_crossfade > 0)) { return false; }
+	if (typeof musicVisual == 'undefined' || !musicVisual) { return false; }
+	var ctx = musicVisual.ctx;
+	if (!ctx || ctx.state == 'closed' || ctx.state != 'running') { return false; }
+	if (!musicVisual.compressor) { return false; }
+	if (!tree || !tree.sound || !tree.songs || !tree.songs.length) { return false; }
+	if (!tree.songs[0] || tree.songs[0].type != 'audio') { return false; }
+	if (musicVisual.el !== tree.sound || !musicVisual.sourceGain) { return false; }
+	return true;
+}
+
+// The promoted element is captured at zero and ramped up when the buffer hands
+// the sound over. If it joined the graph after the handoff time it goes straight
+// to full gain.
+function musicBufferCrossElementGain(el, gain) {
+	if (!musicBufferCross.active || musicBufferCross.el !== el || !gain) { return; }
+	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
+	if (!ctx) { try { gain.gain.value = 1; } catch (e) {} return; }
+	var now = ctx.currentTime;
+	var until = musicBufferCross.until;
+	var hand = musicBufferCross.handoff;
+	try {
+		gain.gain.cancelScheduledValues(now);
+		if (until <= now) {
+			gain.gain.setValueAtTime(1, now);
+		}
+		else {
+			gain.gain.setValueAtTime(0, now);
+			gain.gain.setValueAtTime(0, until);
+			gain.gain.linearRampToValueAtTime(1, until + hand);
+		}
+	}
+	catch (e) { try { gain.gain.value = (until <= now) ? 1 : 0; } catch (e2) {} }
+}
+
+function musicBufferCrossPromote(el) {
+	if (!musicBufferCross.active || musicBufferCross.el !== el) { return; }
+	var gain = (typeof musicVisual != 'undefined' && musicVisual && musicVisual.el === el)
+		? musicVisual.sourceGain : null;
+	musicBufferCrossElementGain(el, gain);
+}
+
+function musicBufferCrossStop() {
+	if (musicBufferCross.timer) { clearTimeout(musicBufferCross.timer); musicBufferCross.timer = 0; }
+	var src = musicBufferCross.source;
+	var gain = musicBufferCross.gain;
+	musicBufferCross.source = null;
+	musicBufferCross.gain = null;
+	musicBufferCross.elGain = null;
+	musicBufferCross.elGainBase = 1;
+	musicBufferCross.until = 0;
+	musicBufferCross.active = false;
+	if (src) {
+		try { src.onended = null; } catch (e) {}
+		try { src.stop(); } catch (e) {}
+		try { src.buffer = null; } catch (e) {}
+		try { src.disconnect(); } catch (e) {}
+	}
+	if (gain) { try { gain.disconnect(); } catch (e) {} }
+	musicBufferCross.el = null;
+}
+
+// A pause, seek, Next/Prev or a new load cancels the buffer. The promoted
+// element (if any) becomes audible again and the outgoing element's fade stops
+// where it is, so the ordinary transport takes over cleanly.
+function musicBufferCrossAbort() {
+	if (!musicBufferCross.active) { return; }
+	if (musicBufferCross.timer) { clearTimeout(musicBufferCross.timer); musicBufferCross.timer = 0; }
+	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
+	var now = ctx ? ctx.currentTime : 0;
+	var el = musicBufferCross.el;
+	if (el && typeof musicVisual != 'undefined' && musicVisual
+		&& musicVisual.el === el && musicVisual.sourceGain) {
+		try {
+			musicVisual.sourceGain.gain.cancelScheduledValues(now);
+			musicVisual.sourceGain.gain.setValueAtTime(1, now);
+		}
+		catch (e) { try { musicVisual.sourceGain.gain.value = 1; } catch (e2) {} }
+	}
+	var old_gain = musicBufferCross.elGain;
+	if (old_gain) {
+		try {
+			old_gain.gain.cancelScheduledValues(now);
+			old_gain.gain.setValueAtTime(musicBufferCross.elGainBase, now);
+		}
+		catch (e) { try { old_gain.gain.value = musicBufferCross.elGainBase; } catch (e2) {} }
+	}
+	musicBufferCrossStop();
+}
+
+// The buffer has played the overlap; the element is already at that position.
+function musicBufferCrossHandoff() {
+	if (musicBufferCross.timer) { clearTimeout(musicBufferCross.timer); musicBufferCross.timer = 0; }
+	var el = musicBufferCross.el;
+	musicBufferCrossStop();
+	if (el && typeof musicVisual != 'undefined' && musicVisual
+		&& musicVisual.el === el && musicVisual.sourceGain && musicVisual.ctx) {
+		try {
+			musicVisual.sourceGain.gain.cancelScheduledValues(musicVisual.ctx.currentTime);
+			musicVisual.sourceGain.gain.setValueAtTime(1, musicVisual.ctx.currentTime);
+		}
+		catch (e) {}
+	}
+	// the old element's tail is over; stop it and drop its graph source
+	musicGaplessRetireStop();
+}
+
+function musicBufferCrossArmHandoff() {
+	if (!musicBufferCross.active) { return; }
+	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
+	if (!ctx) { musicBufferCrossHandoff(); return; }
+	var left = musicBufferCross.until + musicBufferCross.handoff - ctx.currentTime;
+	musicBufferCross.timer = setTimeout(musicBufferCrossHandoff, Math.max(0, left * 1000) + 40);
+}
+
+// Schedule the seam on the AudioContext clock. Returns false (and leaves the
+// element path untouched) when the graph, the decoded buffer or the successor
+// is not ready.
+function musicBufferCrossStart(seconds) {
+	if (!musicBufferCrossWanted()) { return false; }
+	var next = musicGaplessNext();
+	if (!next || next.type != 'audio') { return false; }
+	var key = musicGaplessKey(next);
+	if (!key || musicBufferCross.key !== key || !musicBufferCross.buffer) { return false; }
+	// the promoted element must be the same successor and already buffered, or
+	// musicGaplessTake would fall back after this cross was scheduled
+	if (!musicGapless.el || musicGapless.failed) { return false; }
+	if (musicGapless.url !== musicGaplessUrl(next) || !musicGaplessReady()) { return false; }
+	var ctx = musicVisual.ctx;
+	var old_gain = musicVisual.sourceGain;
+	if (!old_gain) { return false; }
+	var over = Math.max(musicGapless.overlap, seconds || 0);
+	var hand = musicBufferCross.handoff;
+	// A small lead lets the graph schedule both ramps before they begin.
+	var at = ctx.currentTime + 0.02;
+	var until = at + over;
+	var src = null;
+	var gain = null;
+	try {
+		src = ctx.createBufferSource();
+		gain = ctx.createGain();
+		var base = old_gain.gain.value;
+		src.buffer = musicBufferCross.buffer;
+		// buffer in: 0 -> 1 across the overlap, then 1 -> 0 across the handoff
+		gain.gain.setValueAtTime(0, at);
+		gain.gain.linearRampToValueAtTime(1, at + over);
+		gain.gain.setValueAtTime(1, until);
+		gain.gain.linearRampToValueAtTime(0, until + hand);
+		src.connect(gain);
+		gain.connect(musicVisual.compressor);
+		// element out: 1 -> 0 across the same overlap, on the same clock
+		try { old_gain.gain.cancelScheduledValues(at); } catch (e) {}
+		old_gain.gain.setValueAtTime(base, at);
+		old_gain.gain.linearRampToValueAtTime(0, until);
+		src.start(at);
+		try { src.stop(until + hand + 0.02); } catch (e) {}
+		musicBufferCross.source = src;
+		musicBufferCross.gain = gain;
+		musicBufferCross.elGain = old_gain;
+		musicBufferCross.elGainBase = base;
+		musicBufferCross.until = until;
+		musicBufferCross.active = true;
+		// the source node now holds the decoded audio; the cache can let go
+		musicBufferCross.buffer = null;
+		musicBufferCross.key = '';
+		musicBufferCross.url = '';
+		musicBufferCross.loading = false;
+	}
+	catch (e) {
+		try { if (src) { src.disconnect(); } } catch (e2) {}
+		try { if (gain) { gain.disconnect(); } } catch (e2) {}
+		musicBufferCross.active = false;
+		musicBufferCross.source = null;
+		musicBufferCross.gain = null;
+		musicBufferCross.elGain = null;
+		musicBufferCross.buffer = null;
+		return false;
+	}
+	musicGapless.crossWant = over;
+	// nextTrack's own first line stops a previous tail; that call must not
+	// abort this cross, which has only just been scheduled
+	musicBufferCross.skipRetire = 1;
+	try { nextTrack(); }
+	finally { musicBufferCross.skipRetire = 0; }
+	musicBufferCrossArmHandoff();
+	return true;
+}
+
+// Build the graph and start the successor's prefetch. Called wherever the
+// preload is armed; a crossfade is the one automatic reason to want the graph
+// for an audio track.
+function musicGaplessPrepareBuffer(next) {
+	if (!(music_crossfade > 0)) { musicBufferPrefetchDispose(); return; }
+	if (typeof musicAudioGraph == 'function') {
+		try { musicAudioGraph(); } catch (e) {}
+	}
+	musicBufferPrefetch(next);
+}
+
 var musicGapless = {
 	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40,
 	crossWant: 0, overlap: 0.15, retiring: null, retireVol: 0, fadeTimer: 0,
@@ -5405,6 +5701,7 @@ function musicGaplessNext() {
 function musicGaplessDispose() {
 	clearInterval(musicGapless.timer);
 	musicGapless.timer = 0;
+	musicBufferPrefetchDispose();
 	if (musicGapless.el) {
 		try { musicGapless.el.onerror = null; } catch (e) {}
 		try { musicGapless.el.removeAttribute('src'); musicGapless.el.load(); } catch (e) {}
@@ -5442,6 +5739,7 @@ function musicGaplessArm() {
 	if (!key) { musicGaplessDispose(); return; }
 	// an unchanged preload keeps loading; a changed successor replaces it
 	if (musicGapless.el && musicGapless.key === key && !musicGapless.failed) {
+		musicGaplessPrepareBuffer(next);
 		musicGaplessWatch();
 		return;
 	}
@@ -5471,6 +5769,7 @@ function musicGaplessArm() {
 	if (host && el.parentNode !== host) { try { host.appendChild(el); } catch (e) {} }
 	try { el.src = musicGapless.url; el.load(); }
 	catch (e) { musicGaplessDispose(); return; }
+	musicGaplessPrepareBuffer(next);
 	musicGaplessWatch();
 }
 
@@ -5512,6 +5811,9 @@ function musicGaplessTick() {
 // queue and `musicGaplessTake` reads the overlap length from crossWant.
 function musicGaplessCrossStart(seconds) {
 	if (musicGapless.retiring) { return; }
+	// a decoded successor is scheduled on the AudioContext clock; without one
+	// the ordinary element overlap below stays in charge
+	if (music_crossfade > 0 && musicBufferCrossStart(Math.max(musicGapless.overlap, seconds || 0))) { return; }
 	musicGapless.crossWant = Math.max(musicGapless.overlap, seconds || 0);
 	nextTrack();
 }
@@ -5519,6 +5821,10 @@ function musicGaplessCrossStart(seconds) {
 function musicGaplessRetireStop() {
 	clearInterval(musicGapless.fadeTimer);
 	musicGapless.fadeTimer = 0;
+	// the first retire of a buffer cross is nextTrack's own, which must leave
+	// the cross it is about to start alone; any later one cancels it
+	if (musicBufferCross.skipRetire > 0) { musicBufferCross.skipRetire--; }
+	else if (musicBufferCross.active) { musicBufferCrossAbort(); }
 	var old = musicGapless.retiring;
 	musicGapless.retiring = null;
 	musicGapless.fadeGain = null;
@@ -5644,20 +5950,32 @@ function musicGaplessTake(head) {
 	// The old is marked as retiring before the new plays, so its onplaying can
 	// put the new source beside the old one in the graph instead of replacing it.
 	if (over) { musicGapless.retiring = old; }
-	// Capture the promoted element into the shared graph while it is still
-	// paused. Taking an element that is already playing into the graph moves
-	// its audio mid-stream and leaves a gap; capturing it here connects the new
-	// source before it makes a sound, and the old source stays connected (moved
-	// to retireSource/retireGain) so the fade has something to fade. The
-	// onplaying capture then finds the source already in place.
-	if (over && typeof musicAudioGraph == 'function' && musicGraphWanted()
+	// A buffer cross holds the promoted element silent until the buffer hands
+	// the sound over, so the element must join the graph before it can make a
+	// native sound. A failed capture falls back to the element fade.
+	var buffer_cross = false;
+	if (over && musicBufferCross.active) {
+		musicBufferCross.el = el;
+		if (typeof musicAudioGraph == 'function') { try { musicAudioGraph(); } catch (e) {} }
+		buffer_cross = !!(typeof musicVisual != 'undefined' && musicVisual
+			&& musicVisual.el === el && musicVisual.sourceGain);
+		if (!buffer_cross) { musicBufferCrossAbort(); }
+	}
+	// Without a buffer, capture the promoted element into the shared graph while
+	// it is still paused. Taking an element that is already playing into the graph
+	// moves its audio mid-stream and leaves a gap; capturing it here connects the
+	// new source before it makes a sound, and the old source stays connected
+	// (moved to retireSource/retireGain) so the element fade has something to
+	// fade. The onplaying capture then finds the source already in place.
+	if (!buffer_cross && over && typeof musicAudioGraph == 'function' && musicGraphWanted()
 		&& typeof musicVisual != 'undefined' && musicVisual
 		&& musicVisual.el === old && musicVisual.source) {
 		try { musicAudioGraph(); } catch (e) {}
 	}
 	musicVolumeApply();
 	mediaMaker({ method: 'gapless' });
-	if (over) { musicGaplessFade(old, over); }
+	if (buffer_cross) { musicBufferCrossPromote(el); }
+	else if (over) { musicGaplessFade(old, over); }
 	return true;
 }
 
@@ -9129,6 +9447,8 @@ $(document).on('input', '#music_crossfade', function() {
 	if (isFinite(v)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, v)); }
 	musicCrossfadeRead();
 	musicCrossfadeSave();
+	// choosing a crossfade arms the decoded successor and the shared graph now
+	try { if (music_crossfade > 0) { musicGaplessArm(); } else { musicBufferPrefetchDispose(); } } catch (e) {}
 });
 
 // ---- video enhancement and the remote picture ------------------------------
@@ -13087,6 +13407,10 @@ function musicStreamTapForget() {
 // real unload.
 function musicAudioDetach() {
 	if (typeof musicVisual == 'undefined' || !musicVisual) { return; }
+	if (typeof musicBufferCross != 'undefined' && musicBufferCross) {
+		musicBufferCrossStop();
+		musicBufferPrefetchDispose();
+	}
 	if (musicVisual.sourceGain) {
 		try { musicVisual.sourceGain.disconnect(); } catch (e) {}
 		musicVisual.sourceGain = null;
@@ -13298,11 +13622,16 @@ function musicAudioGraph() {
 		try {
 			var node = musicVisual.ctx.createMediaElementSource(el);
 			var gain = musicVisual.ctx.createGain();
-			gain.gain.value = 1;
+			// A buffer cross keeps the promoted element silent until the decoded
+			// buffer hands the sound over; its gain is ramped up at the handoff.
+			var hold_for_buffer = !!(typeof musicBufferCross != 'undefined'
+				&& musicBufferCross.active && musicBufferCross.el === el);
+			gain.gain.value = hold_for_buffer ? 0 : 1;
 			node.connect(gain);
 			gain.connect(musicVisual.compressor);
 			musicVisual.source = node;
 			musicVisual.sourceGain = gain;
+			if (hold_for_buffer) { musicBufferCrossElementGain(el, gain); }
 		}
 		catch (e) {
 			musicVisual.source = null;
