@@ -311,4 +311,33 @@ package main;
 	like($tool->{'desc'}, qr/legacy rolling year/i, 'and says the bare year stays rolling');
 }
 
+# ------------------------------------------------------- the spoken label
+# The route returns the canonical period; the speech must name it rather than
+# falling back to the month label it used for every window.
+{
+	my ($spend) = grep {
+		($_->{'app'} // '') eq 'budget' && ($_->{'do'} // '') eq 'spend_summary'
+	} @gb::app_actions;
+	ok($spend, 'the spend_summary app action is registered');
+	ok(ref $spend->{'speech'} eq 'CODE', 'and carries a real speech');
+	my $say = sub {
+		return $spend->{'speech'}->({ period => $_[0], total => 7638.71 }, {});
+	};
+	is($say->('this_year'), 'You spent 7638.71 this year.',
+		'this_year is spoken as this year');
+	is($say->('last_year'), 'You spent 7638.71 last year.',
+		'last_year is spoken as last year');
+	is($say->('trailing_year'), 'You spent 7638.71 the last 12 months.',
+		'trailing_year is spoken as the last 12 months');
+	is($say->('year'), 'You spent 7638.71 the last year.',
+		'the legacy year is spoken as the last year');
+	is($say->('month'), 'You spent 7638.71 this month.',
+		'month is still spoken as this month');
+	is($say->('day'), 'You spent 7638.71 today.', 'day is still today');
+	is($say->('week'), 'You spent 7638.71 this week.', 'week is still this week');
+	my $at = $spend->{'speech'}->({ period => 'trailing_year', total => 7968.50, vendor => 'cigarettes' }, {});
+	is($at, 'You spent 7968.50 at cigarettes the last 12 months.',
+		'the vendor and the trailing window both read');
+}
+
 done_testing();

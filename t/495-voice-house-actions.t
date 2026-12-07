@@ -314,7 +314,7 @@ is($biggest->{'speech'}->({ period => 'month', amount => 123.45, vendor => 'wal-
 	'Your biggest expense this month was 123.45 at wal-mart.',
 	'the biggest expense names the amount, vendor and period');
 is($biggest->{'speech'}->({ period => 'year', amount => 0, has => 0 }, {}),
-	'You had no expenses this year.', 'an empty period says there was no expense');
+	'You had no expenses the last year.', 'an empty rolling year says there was no expense');
 is($crate->{'speech'}->({ coin => 'BTC', base => 'CAD', rate => 60000, snapshot => 1 }, {}),
 	'BTC is 60000.00 CAD.', 'a coin rate speaks the coin, figure and currency');
 is($crate->{'speech'}->({ coin => 'BTC', base => 'CAD', snapshot => 0 }, {}),

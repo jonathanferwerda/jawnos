@@ -180,4 +180,17 @@ my @calls;
 	unlike($out, qr/^I could not read the accounts\.$/, 'not the bare generic failure');
 }
 
+# The real app-action speech names the window the route actually used; it used
+# to say "this month" for every period.
+{
+	my ($spend) = grep {
+		($_->{'app'} // '') eq 'budget' && ($_->{'do'} // '') eq 'spend_summary'
+	} @gb::app_actions;
+	ok($spend && ref $spend->{'speech'} eq 'CODE', 'the spend action carries its speech');
+	is($spend->{'speech'}->({ period => 'this_year', total => 42.50, vendor => 'cigarettes' }, {}),
+		'You spent 42.50 at cigarettes this year.', 'the speech names this year');
+	is($spend->{'speech'}->({ period => 'month', total => 42.50 }, {}),
+		'You spent 42.50 this month.', 'and still names this month');
+}
+
 done_testing();

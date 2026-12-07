@@ -21,6 +21,24 @@ no warnings 'once';
 # deliberately absent; the runway and account views below read the same main
 # route, which answers JSON.
 
+# How a money read says the window it actually used. The routes canonicalize the
+# period (this_year, last_year, trailing_year, day, week, month, year); the bare
+# year is the legacy rolling window. An unknown value keeps the old "this month".
+sub _gb_money_when {
+	my ($period) = @_;
+	my $name = lc(defined $period ? "$period" : '');
+	$name =~ s/^\s+|\s+$//g;
+	return 'today' if $name eq 'day';
+	return 'this week' if $name eq 'week';
+	return 'this month' if $name eq 'month';
+	return 'this year' if $name eq 'this_year' || $name eq 'calendar_year' || $name eq 'current_year';
+	return 'last year' if $name eq 'last_year' || $name eq 'previous_year';
+	return 'the last 12 months' if $name eq 'trailing_year' || $name eq 'past_year'
+		|| $name eq 'last_12_months' || $name eq 'last_twelve_months';
+	return 'the last year' if $name eq 'year';
+	return 'this month';
+}
+
 # A spoken temperature: a whole number reads plainly and a fractional reading
 # keeps one decimal. The Weather app draws a bare degree sign, so the sentence
 # says "degrees" rather than inventing a unit the provider did not name.
@@ -552,17 +570,14 @@ push @gb::app_actions_fallback, (
 			$d = {} unless ref $d eq 'HASH';
 			$p = {} unless ref $p eq 'HASH';
 			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
-			my %when = (
-				day => 'today', week => 'this week',
-				month => 'this month', year => 'this year',
-			);
+			my $when = _gb_money_when($period);
 			my $total = ($d->{'total'} // 0) + 0;
 			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
 			my $app = $d->{'app'} // $p->{'app'} // '';
 			my $say = 'You spent ' . sprintf('%.2f', $total);
 			$say .= ' at ' . $vendor if length $vendor;
 			$say .= ' on ' . $app if !length $vendor && length $app;
-			return $say . ' ' . ($when{$period} || 'this month') . '.';
+			return $say . ' ' . $when . '.';
 		},
 	},
 	{
@@ -579,11 +594,7 @@ push @gb::app_actions_fallback, (
 			$d = {} unless ref $d eq 'HASH';
 			$p = {} unless ref $p eq 'HASH';
 			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
-			my %when = (
-				day => 'today', week => 'this week',
-				month => 'this month', year => 'this year',
-			);
-			my $when = $when{$period} || 'this month';
+			my $when = _gb_money_when($period);
 			my $total = ($d->{'total'} // 0) + 0;
 			my $count = ($d->{'count'} // 0) + 0;
 			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
@@ -640,11 +651,7 @@ push @gb::app_actions_fallback, (
 			$d = {} unless ref $d eq 'HASH';
 			$p = {} unless ref $p eq 'HASH';
 			my $period = lc($d->{'period'} // $p->{'period'} // 'month');
-			my %when = (
-				day => 'today', week => 'this week',
-				month => 'this month', year => 'this year',
-			);
-			my $when = $when{$period} || 'this month';
+			my $when = _gb_money_when($period);
 			my $amount = ($d->{'amount'} // 0) + 0;
 			return 'You had no expenses ' . $when . '.' unless $amount > 0;
 			my $vendor = $d->{'vendor'} // $p->{'vendor'} // '';
