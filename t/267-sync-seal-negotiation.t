@@ -33,7 +33,11 @@ like($part08, qr/&band=' \. int\(\$band\) \. '&seal=js1/, 'a bucket map asks for
 # 15s whole-request timeout aborted every batch and a peer's whole-table read
 # never finished (the Table's pull from the hub, 2026-11-23). The inactivity
 # timeout still bounds a dead route; the whole-request one must fit the batch.
-like($part08, qr/request_timeout\(180\)->get\(\$url\)/, 'a row batch allows a slow multi-megabyte transfer');
+# Both requests now ride the shared route walk, so each caller names its bound
+# and sync_peer_fetch applies it to the route it dials.
+like($part08, qr/request => 180/, 'a row batch allows a slow multi-megabyte transfer');
+like($part08, qr/request => 15\b/, 'and a bucket map keeps a short whole-request bound');
+like($part08, qr/request_timeout\(\$request\)/, 'the route walk applies the caller\'s bound');
 
 # --- the donor seals to what the puller names -------------------------------
 my $misc3 = source('lib/JawnOS/Controller/manager_misc3.pm');

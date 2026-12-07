@@ -185,6 +185,7 @@ sub vacuum_app_records;
 sub voice_lister;
 sub sync_rows_batch;
 sub sync_buckets_batch;
+sub sync_peer_fetch;
 sub sync_rows_pull;
 sub remote_upgrade;
 sub remote_upgrade_plan;

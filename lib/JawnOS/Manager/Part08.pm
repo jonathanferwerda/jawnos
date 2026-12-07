@@ -1126,6 +1126,89 @@ sub voice_lister {
 	return \@out;
 }
 
+# One peer route per request, walking every address the row advertises when the
+# chosen manager does not answer. The relay already survives a moved peer this
+# way: the stored manager can be a dead tailnet node or a LAN this machine has
+# left, while another literal the row knows about still answers. The row stream
+# dialled only the resolved manager, so one dead address failed every table (the
+# phone's tailnet, 2026-12-07). One request per route - the route list is the
+# retry - and the answering route is written back so the next batch starts where
+# the peer actually is. A 200 that is a gate or login page is a dead route, not
+# an answer; a sealed batch is octet-stream, so only a body that is not one is
+# inspected for a refusal page.
+#
+# Returns ($response, $route, $failure). No response means every route failed and
+# $failure says why; the caller turns that into the table's failure note.
+sub sync_peer_fetch {
+	my ($remote, $path, $opts) = @_;
+	$opts ||= {};
+	# Without an agent there is no route to walk: say so instead of letting the
+	# first method call die inside the loop and reporting a method-name error.
+	return (undef, '', 'no peer agent') unless ref $remote->{'ua'};
+	my @routes = eval { &subs::remote_relay_routes($remote) };
+	@routes = ($remote->{'manager'}) unless grep { defined $_ && length $_ } @routes;
+	my $inactivity = defined $opts->{'inactivity'} ? $opts->{'inactivity'} : 10;
+	my $request = defined $opts->{'request'} ? $opts->{'request'} : 180;
+	my ($failure, $attempt, $response, $answered) = ('no route', 0, undef, '');
+	foreach my $route (@routes) {
+		next unless defined $route && length $route;
+		$attempt++;
+		my $error;
+		$response = eval {
+			$remote->{'ua'}
+				->connect_timeout(3)
+				->inactivity_timeout($inactivity)
+				->request_timeout($request)
+				->get($route . $path)->result;
+		};
+		$error = $@;
+		if (length $error) {
+			$failure = 'transport: ' . ($error =~ s/\s+/ /gr);
+			next;
+		}
+		if (!$response) {
+			$failure = 'the peer did not answer';
+			next;
+		}
+		if (!eval { $response->is_success }) {
+			$failure = 'HTTP ' . ($response->code || '?');
+			next;
+		}
+		my $type = eval { $response->headers->content_type } || '';
+		my $refused = ($type =~ m{octet-stream}) ? '' : (eval { &subs::relay_refused($response) } || '');
+		if (length $refused) {
+			$failure = $refused;
+			next;
+		}
+		$answered = $route;
+		last;
+	}
+	unless (length $answered) {
+		$failure .= ' (all ' . $attempt . ' routes)' if $attempt > 1;
+		return (undef, '', $failure);
+	}
+	# The route that answered is where the peer is now. Remember it *before*
+	# rewriting the in-memory manager: peer_manager_remember no-ops when the row
+	# already names the route, so mutating first would silently skip the write and
+	# the next pull would start from the dead address again. The job note names the
+	# route the rows actually came over - even when the manager was swapped to a
+	# working address before the first batch - so the panel never says "pulling
+	# via" a dead tailnet while the LAN answers.
+	if ($answered ne ($remote->{'manager'} || '')) {
+		eval { &subs::peer_manager_remember($remote, $answered) };
+		$remote->{'manager'} = $answered;
+	}
+	if ($remote->{'sync_job'}) {
+		my ($host) = $answered =~ m{^https?://([^/:]+)};
+		$host = $answered unless defined $host && length $host;
+		if ($host ne ($remote->{'sync_note_host'} // '')) {
+			$remote->{'sync_note_host'} = $host;
+			eval { &subs::sync_job_update($remote->{'sync_job'}, { note => 'pulling via ' . $host }) };
+		}
+	}
+	return ($response, $answered, '');
+}
+
 # One encrypted batch of a table's rows: the wire unit of the v3 sync rail. The
 # cursor is the last rowid the caller already has, so a dropped tunnel costs the
 # batch, not the pull; the total is sent with the first batch for progress.
@@ -1137,34 +1220,26 @@ sub voice_lister {
 # the whole read finish and the baseline move on.
 sub sync_rows_batch {
 	my ($remote, $signatorial, $secret, $table, $cut, $after, $range) = @_;
-	my $url = $remote->{'manager'} . '/manager/sync_rows?signatorial=' . $signatorial
+	my $path = '/manager/sync_rows?signatorial=' . $signatorial
 		. '&table=' . Mojo::Util::url_escape($table)
 		. '&limit=2000&seal=js1';
 	if (ref $range eq 'HASH' && defined $range->{'from'} && defined $range->{'to'}) {
-		$url .= '&from=' . int($range->{'from'}) . '&to=' . int($range->{'to'});
+		$path .= '&from=' . int($range->{'from'}) . '&to=' . int($range->{'to'});
 	}
 	else {
-		$url .= '&cut=' . int($cut);
+		$path .= '&cut=' . int($cut);
 	}
-	$url .= '&after=' . Mojo::Util::url_escape($after) if defined $after && $after ne '';
-	my $res;
+	$path .= '&after=' . Mojo::Util::url_escape($after) if defined $after && $after ne '';
 	# A batch is 2,000 rows, not 2,000 bytes: a settings batch carries a few
 	# multi-megabyte values and can be ~5 MB, about half a minute over a WAN
 	# route (the Table's pull from the hub, 2026-11-23). The whole-request
 	# timeout must fit that, or every batch is aborted before the first byte and
 	# the whole-table read never finishes. The inactivity timeout is what bounds
 	# a dead route (an offline tailnet node, a peer that left the network), and
-	# it stays short, so a route that answers nothing still falls back promptly.
-	for my $attempt (1 .. 3) {
-		$res = eval { $remote->{'ua'}->connect_timeout(3)->inactivity_timeout(10)->request_timeout(180)->get($url)->result };
-		last if $res && $res->is_success;
-		# A 4xx is the peer's answer (auth, an unknown table); retrying it only
-		# delays the fallback. A dropped link or a 5xx is worth another try.
-		last if $res && $res->code < 500;
-		sleep 1 if $attempt < 3;
-	}
-	return (undef, 'the peer did not answer') unless $res;
-	return (undef, 'HTTP ' . $res->code) unless $res->is_success;
+	# it stays short, so a route that answers nothing falls back promptly to the
+	# next address the row advertises.
+	my ($res, $route, $failure) = &sync_peer_fetch($remote, $path, { inactivity => 10, request => 180 });
+	return (undef, $failure || 'the peer did not answer') unless $res;
 	my $type = $res->headers->content_type || '';
 	if ($type !~ m{octet-stream}) {
 		# An unsealed reply is the producer refusing the request (auth, an unknown
@@ -1190,20 +1265,15 @@ sub sync_rows_batch {
 # is a plain failure and the caller falls back to the whole-table read.
 sub sync_buckets_batch {
 	my ($remote, $signatorial, $secret, $table, $band) = @_;
-	my $url = $remote->{'manager'} . '/manager/sync_buckets?signatorial=' . $signatorial
+	my $path = '/manager/sync_buckets?signatorial=' . $signatorial
 		. '&table=' . Mojo::Util::url_escape($table)
 		. '&band=' . int($band) . '&seal=js1';
-	my $res;
 	# Same bound as a row batch: the map is a few integers, so a live peer is
-	# instant and a dead route must not stall the tick for minutes.
-	for my $attempt (1 .. 3) {
-		$res = eval { $remote->{'ua'}->connect_timeout(3)->inactivity_timeout(10)->request_timeout(15)->get($url)->result };
-		last if $res && $res->is_success;
-		last if $res && $res->code < 500;
-		sleep 1 if $attempt < 3;
-	}
-	return (undef, 'the peer did not answer') unless $res;
-	return (undef, 'HTTP ' . $res->code) unless $res->is_success;
+	# instant and a dead route must not stall the tick for minutes. The route
+	# walk is shared with the row batch, so a dead tailnet falls through to the
+	# peer's LAN literal here too.
+	my ($res, $route, $failure) = &sync_peer_fetch($remote, $path, { inactivity => 10, request => 15 });
+	return (undef, $failure || 'the peer did not answer') unless $res;
 	my $type = $res->headers->content_type || '';
 	unless ($type =~ m{octet-stream}) {
 		my $err = eval { decode_json($res->body) } || {};

@@ -88,6 +88,14 @@ sub sync_rows_pull {
 			$remote->{'manager'} = $resolved->{'manager'};
 		}
 	}
+	# The route walk updates this job's note when a fallback route answers, so the
+	# panel says which address the rows actually came over (a dead tailnet gives way
+	# to the peer's LAN literal). Seed the note's host from the same route
+	# remote_upgrade wrote into the job, so a healthy peer's note is left alone and
+	# only a fallback rewrites it.
+	$remote->{'sync_job'} = $job;
+	my ($seed_host) = (($params->{'manager'} || '') =~ m{^https?://([^/:]+)});
+	$remote->{'sync_note_host'} = $seed_host || $params->{'peer_address'} || $params->{'ip'} || '';
 	# The yellow panel names the job's phase, and this path has no export to wait
 	# on: it is reading and merging rows. Say so instead of leaving it at the
 	# snapshot phase the job was created with.

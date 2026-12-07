@@ -675,6 +675,7 @@ our %SUB = (
 	'sync_buckets_batch'                     => 'JawnOS/Manager/Part08.pm',
 	'sync_hub_pick'                          => 'JawnOS/Manager/Part35.pm',
 	'sync_hub_status'                        => 'JawnOS/Manager/Part35.pm',
+	'sync_peer_fetch'                        => 'JawnOS/Manager/Part08.pm',
 	'sync_rows_batch'                        => 'JawnOS/Manager/Part08.pm',
 	'sync_rows_pull'                         => 'JawnOS/Manager/Part09.pm',
 	'sync_topology_get'                      => 'JawnOS/Manager/Part35.pm',
