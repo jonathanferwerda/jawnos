@@ -2169,8 +2169,8 @@ sub _voice_brain_turn {
 	$meta->{'voice_model'} = $fast || $model;
 	my $brain_started = &subs::rightNow();
 	my ($out) = $fast
-		? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant')
-		: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'));
+		? &subs::evaluation_model_call_with_fallback($fast, $model, $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), 'help_assistant', { json => 1 })
+		: &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
 	$log->info('voice: brain call ' . (&subs::rightNow() - $brain_started) . 'ms on ' . ($fast || $model)
 		. ' raw ' . (defined $out ? substr($out, 0, 240) : 'undef'));
 	my $action = &json_from_model($out);

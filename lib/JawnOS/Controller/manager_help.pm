@@ -987,7 +987,7 @@ sub action_34818 {
 			$model, $fallback,
 			[ { role => 'system', content => $system },
 			  { role => 'user', content => join("\n", @lines) } ],
-			$thinking, 'help_assistant'
+			$thinking, 'help_assistant', { json => 1 }
 		);
 		my $text = &subs::ai_parts_text($parts, 'text');
 		my $reason = &subs::ai_parts_text($parts, 'reasoning');

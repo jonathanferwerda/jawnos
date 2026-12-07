@@ -916,6 +916,22 @@ sub ai_ollama_options {
 	return { num_thread => &ai_ollama_threads($nproc), num_ctx => &ai_ollama_num_ctx($model, $avail) };
 }
 
+# The body a local Ollama daemon is handed. `format: json` constrains the reply
+# to one valid JSON value, for a caller whose prompt asks for exactly one action
+# object; it is opt-in because most callers want prose. A peer and the cloud API
+# build their own bodies, so this changes the local daemon only.
+sub ai_ollama_payload {
+	my ($model, $system, $wire, $nproc, $avail, $opt) = @_;
+	my $payload = {
+		model => $model,
+		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
+		stream => \0,
+		options => &ai_ollama_options($model, $nproc, $avail),
+	};
+	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
+	return $payload;
+}
+
 # What an Ollama call is told about thinking: the level when one is set, an
 # explicit no when none is and the model thinks, and nothing at all for a model
 # that does not think. Undefined means say nothing; 0 means say no.
@@ -1075,7 +1091,7 @@ sub ai_chat_raw {
 		$headers = { 'Authorization' => 'Bearer ' . $secret->($settings->{'ollama_key'}), 'Content-Type' => 'application/json' };
 		my $nproc = 4;
 		if (open(my $fh, "-|", "nproc")) { $nproc = <$fh>; chomp($nproc); close($fh); }
-		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => &ai_ollama_options($real, $nproc, &ai_mem_available()) };
+		$payload = &ai_ollama_payload($real, $system, \@wire, $nproc, &ai_mem_available(), $opt);
 	}
 	elsif ($provider eq 'ollama_cloud') {
 		# Ollama's cloud API takes the same body as the local daemon but the
@@ -1377,8 +1393,8 @@ sub ai_chat_parts {
 }
 
 sub ai_chat {
-	my ($model, $messages, $thinking, $role) = @_;
-	my ($parts, $err) = &ai_chat_parts($model, $messages, $thinking, $role);
+	my ($model, $messages, $thinking, $role, $opt) = @_;
+	my ($parts, $err) = &ai_chat_parts($model, $messages, $thinking, $role, $opt);
 	return (undef, $err) if $err;
 	my $text = join '', map { $_->{'text'} } grep { ($_->{'type'} || '') eq 'text' } @{$parts || []};
 	return ($text, ($text && length $text) ? undef : 'the model returned nothing readable');
@@ -1769,21 +1785,21 @@ sub ai_chat_parts_with_fallback {
 }
 
 sub evaluation_model_call_with_fallback {
-	my ($primary, $fallback, $system, $user, $thinking, $role) = @_;
-	return &ai_chat_with_fallback($primary, $fallback, [ { role => 'system', content => $system }, { role => 'user', content => $user } ], $thinking, $role);
+	my ($primary, $fallback, $system, $user, $thinking, $role, $opt) = @_;
+	return &ai_chat_with_fallback($primary, $fallback, [ { role => 'system', content => $system }, { role => 'user', content => $user } ], $thinking, $role, $opt);
 }
 
 sub ai_chat_with_fallback {
-	my ($primary, $fallback, $messages, $thinking, $role) = @_;
-	my ($parts, $err) = &ai_chat_parts_with_fallback($primary, $fallback, $messages, $thinking, $role);
+	my ($primary, $fallback, $messages, $thinking, $role, $opt) = @_;
+	my ($parts, $err) = &ai_chat_parts_with_fallback($primary, $fallback, $messages, $thinking, $role, $opt);
 	return (undef, $err) if $err;
 	my $text = join '', map { $_->{'text'} } grep { ($_->{'type'} || '') eq 'text' } @{$parts || []};
 	return ($text, ($text && length $text) ? undef : 'the model returned nothing readable');
 }
 
 sub evaluation_model_call {
-	my ($model, $system, $user, $thinking, $role) = @_;
-	return &subs::ai_chat($model, [ { role => 'system', content => $system }, { role => 'user', content => $user } ], $thinking, $role);
+	my ($model, $system, $user, $thinking, $role, $opt) = @_;
+	return &subs::ai_chat($model, [ { role => 'system', content => $system }, { role => 'user', content => $user } ], $thinking, $role, $opt);
 }
 
 # Whether this machine can actually run the evaluation right now. The wish to

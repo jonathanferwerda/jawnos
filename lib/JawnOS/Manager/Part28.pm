@@ -702,7 +702,7 @@ sub remote_command_run($c, $data) {
 		# runs, plus the compiled definitions that declare `peer` and the learned
 		# verbs. The prompt cannot name an action whose effect has nowhere to go.
 		my $system = &help::actions_prompt($remote_peer_verbs->(), undef, '', 1, 'peer') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
-		my ($out) = &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'));
+		my ($out) = &subs::evaluation_model_call_role('help_assistant', $system, 'USER: ' . $text . "\n\nReply with the single JSON action.", &subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
 		$action = $out ? &subs::json_from_model($out) : undef;
 		return { ok => 0, error => 'the guide returned nothing readable' } unless $action && $action->{'action'};
 	}
