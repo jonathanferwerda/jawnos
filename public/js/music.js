@@ -132,6 +132,22 @@ function musicVolumeApply() {
 		try { musicVideoMseLevel(); } catch (e) {}
 		return;
 	}
+	// At crossfade 0 a decoded buffer carries the sound and the element is only a
+	// silent transport clock. Keep the level on the buffer's path (localGain and
+	// remoteGain after the limiter) and never let the clock element sound: when
+	// it is captured into the graph, musicAudioGraph gives its source gain 0.
+	if (typeof musicZero != 'undefined' && musicZero.clockEl && musicZero.clockEl === tree.sound) {
+		if (musicVisual && musicVisual.el === tree.sound) {
+			try { tree.sound.volume = 1; tree.sound.muted = false; } catch (e) {}
+			try { if (musicVisual.localGain) { musicVisual.localGain.gain.value = musicLocalVolume(); } } catch (e) {}
+			try { if (musicVisual.remoteGain) { musicVisual.remoteGain.gain.value = musicRemoteVolume(); } } catch (e) {}
+		}
+		else {
+			try { tree.sound.muted = true; tree.sound.volume = 0; } catch (e) {}
+		}
+		try { if (typeof musicAhead != 'undefined' && musicAhead.chain) { musicAhead.chain.out.gain.value = musicRemoteVolume(); } } catch (e) {}
+		return;
+	}
 	// Silence the local output with a gain, not with a 0 volume on the element:
 	// WebKit carries the element's volume onto its Pulse stream and remembers it
 	// for the role, so a track played with `me` off came back muted (or at 1%)
@@ -3475,7 +3491,12 @@ function musicSettingApply(setting, value) {
 		$('#music').attr('crossfade', music_crossfade);
 		$('#music_crossfade').val(music_crossfade);
 		$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
-		try { if (music_crossfade > 0) { musicGaplessArm(); } else { musicBufferPrefetchDispose(); } } catch (e) {}
+		try {
+			// leaving 0 hands the sound back to the element; 0 and a positive
+			// crossfade both arm the decoded successor and the shared graph
+			if (music_crossfade > 0 && typeof musicZero != 'undefined' && musicZero.on) { musicZeroStop(); }
+			musicGaplessArm();
+		} catch (e) {}
 		return;
 	}
 	if (setting == 'video') {
@@ -5391,6 +5412,10 @@ function musicSubtitleDetect(entry, force) {
 // Anything that cannot be decoded - no graph, an unknown format, a failed or
 // slow fetch - falls back to the element crossfade in musicGaplessCrossStart.
 //
+// The same prefetch and decode also run at crossfade 0, where they feed the
+// true-gapless splice in musicZero (below): the successor's whole buffer is
+// started at the exact end of the current track instead of overlapping it.
+//
 // Prefetch state is kept apart from the active source so that re-arming the
 // preload (which happens as soon as the successor is promoted) never tears
 // down a crossfade that is already sounding.
@@ -5428,7 +5453,6 @@ function musicBufferDecode(ctx, bytes) {
 // the two share the browser cache and neither starts the server-side player.
 // A failure is remembered for this key so a seam does not hammer a dead file.
 function musicBufferPrefetch(song) {
-	if (!(music_crossfade > 0)) { musicBufferPrefetchDispose(); return; }
 	if (!song || song.type != 'audio' || !song.file) { musicBufferPrefetchDispose(); return; }
 	var key = musicGaplessKey(song);
 	if (!key) { musicBufferPrefetchDispose(); return; }
@@ -5661,9 +5685,9 @@ function musicBufferCrossStart(seconds) {
 
 // Build the graph and start the successor's prefetch. Called wherever the
 // preload is armed; a crossfade is the one automatic reason to want the graph
-// for an audio track.
+// for an audio track, and crossfade 0 needs the same decoded buffer for its
+// sample-accurate splice, so the graph and the decode are built for both.
 function musicGaplessPrepareBuffer(next) {
-	if (!(music_crossfade > 0)) { musicBufferPrefetchDispose(); return; }
 	if (typeof musicAudioGraph == 'function') {
 		try { musicAudioGraph(); } catch (e) {}
 	}
@@ -5674,6 +5698,41 @@ var musicGapless = {
 	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40,
 	crossWant: 0, overlap: 0.15, retiring: null, retireVol: 0, fadeTimer: 0,
 	fadeGain: null, fadeGainBase: 0
+};
+
+// ---- true gapless at crossfade 0 -------------------------------------------
+//
+// At 0 the join must be a sample-accurate butt joint, not the 150 ms element
+// overlap that used to cover the next element's start latency. The successor's
+// whole file is decoded into an AudioBuffer and scheduled on the AudioContext
+// clock at the exact end of the current track: the first join from the element
+// clock (ctx.currentTime + remaining), every later one from the previous
+// buffer's own context start plus its buffer.duration, so a little element-
+// clock drift can never shift the beat. The promoted element is a silent
+// transport clock (captured at gain 0, its currentTime at 0); the buffer is the
+// sound for the whole track and feeds the shared compressor, so normalization,
+// the equalizer, the visualizer and the remote tap keep working. A 1.5 ms ramp
+// is the allowed de-click at the seam. A fetch or decode failure - or a graph
+// that is not carrying the element - falls back to the element overlap.
+var musicZero = {
+	on: false,            // a decoded buffer owns the sound for tree.sound
+	clockEl: null,        // the promoted, silent transport element
+	start: 0,             // ctx time where the current buffer position 0 is
+	duration: 0,          // the current buffer's duration (authoritative)
+	buffer: null,         // the current track's decoded buffer (resume/seek)
+	source: null,         // the current AudioBufferSourceNode
+	gain: null,           // its de-click gain
+	armed: false,         // a successor splice is scheduled
+	spliceAt: 0,          // ctx time of the pending splice
+	pendingSource: null,  // the scheduled successor source
+	pendingGain: null,
+	pendingBuffer: null,
+	pendingKey: '',
+	pendingEl: null,
+	timer: 0,             // promotion timer for the pending splice
+	promoting: false,     // a splice is handing the queue to the successor
+	lead: 0.45,           // schedule this far before the reported end
+	declick: 0.0015       // the allowed de-click ramp, in seconds
 };
 
 function musicGaplessKey(song) {
@@ -5701,6 +5760,9 @@ function musicGaplessNext() {
 function musicGaplessDispose() {
 	clearInterval(musicGapless.timer);
 	musicGapless.timer = 0;
+	// a splice scheduled from this preload has lost its successor; drop it so the
+	// ordinary end can advance. The current zero buffer keeps playing.
+	if (typeof musicZero != 'undefined') { musicZeroCancelPending(); }
 	musicBufferPrefetchDispose();
 	if (musicGapless.el) {
 		try { musicGapless.el.onerror = null; } catch (e) {}
@@ -5786,7 +5848,12 @@ function musicGaplessReady() {
 }
 
 function musicGaplessTick() {
-	if (!$('#music').length) { musicGaplessRetireStop(); musicGaplessDispose(); return; }
+	if (!$('#music').length) {
+		musicGaplessRetireStop();
+		if (typeof musicZero != 'undefined') { musicZeroStop(); }
+		musicGaplessDispose();
+		return;
+	}
 	if (!musicGapless.el || !tree || !tree.sound || tree.sound.paused || tree.sound.ended) { return; }
 	// a crossfade already owns the change until its old tail is stopped
 	if (musicGapless.retiring) { return; }
@@ -5798,8 +5865,25 @@ function musicGaplessTick() {
 		if (remaining <= musicGapless.seam) { nextTrack(); }
 		return;
 	}
-	// 0 is a gapless join, not a hard cut: the shortest overlap covers the time
-	// the next element needs to start its own output
+	if (!(music_crossfade > 0)) {
+		// 0 is a true gapless join: schedule the decoded successor at the exact
+		// end on the context clock. Only a missing or failed buffer falls back to
+		// the short element overlap that covers an element's own start latency.
+		if (musicZero.armed) { return; }
+		// Once a buffer owns the track, its own duration is the authority for when
+		// the next one starts, so a clock that disagrees cannot open a gap.
+		var zero_left = remaining;
+		if (musicZero.on && musicZero.clockEl === tree.sound
+			&& isFinite(musicZero.start) && isFinite(musicZero.duration) && musicZero.duration > 0
+			&& musicVisual && musicVisual.ctx) {
+			zero_left = (musicZero.start + musicZero.duration) - musicVisual.ctx.currentTime;
+		}
+		if (musicZeroSchedule(zero_left)) { return; }
+		if (zero_left > musicGapless.overlap + 0.03) { return; }
+		musicZeroFallback();
+		musicGaplessCrossStart(musicGapless.overlap);
+		return;
+	}
 	var over = Math.max(musicGapless.overlap, music_crossfade || 0);
 	if (remaining > over + 0.03) { return; }
 	musicGaplessCrossStart(Math.max(musicGapless.overlap, Math.min(over, remaining)));
@@ -5872,6 +5956,276 @@ function musicGaplessFade(old, seconds) {
 		}
 		if (p >= 1) { musicGaplessRetireStop(); }
 	}, 25);
+}
+
+// Stop a source and its gain without touching the transport.
+function musicZeroStopNode(src, gain) {
+	if (src) {
+		try { src.onended = null; } catch (e) {}
+		try { src.stop(); } catch (e) {}
+		try { src.disconnect(); } catch (e) {}
+	}
+	if (gain) { try { gain.disconnect(); } catch (e) {} }
+}
+
+// Drop the scheduled successor splice. The prefetched buffer stays in
+// musicBufferCross so the tick can schedule it again after a pause or a seek.
+function musicZeroCancelPending() {
+	if (musicZero.timer) { clearTimeout(musicZero.timer); musicZero.timer = 0; }
+	var src = musicZero.pendingSource, gain = musicZero.pendingGain;
+	musicZero.pendingSource = null;
+	musicZero.pendingGain = null;
+	musicZero.pendingBuffer = null;
+	musicZero.pendingKey = '';
+	musicZero.pendingEl = null;
+	musicZero.armed = false;
+	musicZeroStopNode(src, gain);
+}
+
+// The zero splice is only available when the running graph carries the playing
+// element (so the buffer feeds the same compressor and the clock element can be
+// captured silent) and the current row is an audio track.
+function musicZeroWanted() {
+	if (music_crossfade > 0) { return false; }
+	if (typeof musicVisual == 'undefined' || !musicVisual) { return false; }
+	var ctx = musicVisual.ctx;
+	if (!ctx || ctx.state == 'closed' || ctx.state != 'running') { return false; }
+	if (!musicVisual.compressor) { return false; }
+	if (!tree || !tree.sound || !tree.songs || !tree.songs.length) { return false; }
+	if (!tree.songs[0] || tree.songs[0].type != 'audio') { return false; }
+	if (musicVisual.el !== tree.sound) { return false; }
+	return true;
+}
+
+// Schedule the decoded successor on the context clock at the exact end of the
+// current track. The first join reads the element clock; every later one reads
+// the buffer chain's own start + duration. Returns false when there is no
+// decoded successor yet (so the caller may wait or fall back).
+function musicZeroSchedule(remaining) {
+	if (musicZero.armed) { return true; }
+	if (!(remaining <= musicZero.lead)) { return false; }
+	if (!musicZeroWanted()) { return false; }
+	var next = musicGaplessNext();
+	if (!next || next.type != 'audio') { return false; }
+	var key = musicGaplessKey(next);
+	if (!key || musicBufferCross.key !== key || !musicBufferCross.buffer) { return false; }
+	var ctx = musicVisual.ctx;
+	var buffer = musicBufferCross.buffer;
+	if (!buffer || !isFinite(buffer.duration) || buffer.duration <= 0) { return false; }
+	var at;
+	if (musicZero.on && musicZero.clockEl === tree.sound
+		&& isFinite(musicZero.start) && isFinite(musicZero.duration) && musicZero.duration > 0) {
+		at = musicZero.start + musicZero.duration;
+	}
+	else {
+		var dur = tree.sound.duration;
+		if (!isFinite(dur) || dur <= 0) { return false; }
+		at = ctx.currentTime + (dur - tree.sound.currentTime);
+	}
+	if (!isFinite(at) || at < ctx.currentTime + 0.005) { return false; }
+	var src = null, gain = null;
+	try {
+		src = ctx.createBufferSource();
+		gain = ctx.createGain();
+		src.buffer = buffer;
+		// the de-click: a 1.5 ms ramp into the successor's first sample
+		gain.gain.setValueAtTime(0, at);
+		gain.gain.linearRampToValueAtTime(1, at + musicZero.declick);
+		src.connect(gain);
+		gain.connect(musicVisual.compressor);
+		src.start(at);
+	}
+	catch (e) {
+		musicZeroStopNode(src, gain);
+		return false;
+	}
+	musicZero.pendingSource = src;
+	musicZero.pendingGain = gain;
+	musicZero.pendingBuffer = buffer;
+	musicZero.pendingKey = key;
+	musicZero.pendingEl = musicGapless.el;
+	musicZero.spliceAt = at;
+	musicZero.armed = true;
+	// promote the successor exactly when the buffer sounds; a few ms after the
+	// seam so the outgoing element's own final samples are never cut short
+	var delay = Math.max(0, (at - ctx.currentTime) * 1000 + 8);
+	musicZero.timer = setTimeout(musicZeroPromote, delay);
+	return true;
+}
+
+// At the splice the buffer is already sounding. Promote the successor element
+// as a silent clock, advance the queue, and stop the outgoing source. The
+// element never makes a sound: it is captured at gain 0 (musicAudioGraph).
+function musicZeroPromote() {
+	musicZero.timer = 0;
+	if (!musicZero.armed) { return; }
+	var el = musicZero.pendingEl;
+	var old = tree ? tree.sound : null;
+	// the successor is still the row Next will promote (tree.songs[1], or the
+	// repeat wrap); a search that moved the queue must not splice the wrong file
+	var next = musicGaplessNext();
+	if (!el || !old || !next || musicGaplessKey(next) !== musicZero.pendingKey
+		|| musicGapless.el !== el || musicGapless.key !== musicZero.pendingKey) {
+		// the queue moved under the splice: stop it and leave the element path
+		musicZeroCancelPending();
+		return;
+	}
+	var prevsrc = musicZero.source, prevgain = musicZero.gain;
+	var src = musicZero.pendingSource, gain = musicZero.pendingGain;
+	var buffer = musicZero.pendingBuffer;
+	musicZero.armed = false;
+	musicZero.pendingSource = null;
+	musicZero.pendingGain = null;
+	musicZero.pendingBuffer = null;
+	musicZero.pendingKey = '';
+	musicZero.pendingEl = null;
+	musicZero.on = true;
+	musicZero.clockEl = el;
+	musicZero.source = src;
+	musicZero.gain = gain;
+	musicZero.buffer = buffer;
+	musicZero.start = musicZero.spliceAt;
+	musicZero.duration = (buffer && isFinite(buffer.duration) && buffer.duration > 0) ? buffer.duration : 0;
+	musicZeroStopNode(prevsrc, prevgain);
+	// advance the queue through the ordinary next track; the take promotes the
+	// preload with crossWant 0 (no overlap) and mediaMaker plays the muted clock
+	musicGapless.crossWant = 0;
+	musicZero.promoting = true;
+	try { nextTrack(); }
+	catch (e) {}
+	finally { musicZero.promoting = false; }
+	if (!tree || tree.sound !== el) {
+		// the preload was not ready: stop the buffer and let the ordinary load
+		// carry the track rather than doubling it with a silent element
+		musicZeroStop();
+	}
+}
+
+// Start the current track's buffer at `offset` seconds, with its position 0
+// anchored so the next splice is scheduled from the buffer itself.
+function musicZeroPlayFrom(offset) {
+	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
+	var buffer = musicZero.buffer;
+	if (!ctx || !buffer || !isFinite(buffer.duration) || buffer.duration <= 0) { return false; }
+	offset = Math.max(0, Math.min(offset || 0, buffer.duration));
+	if (offset >= buffer.duration - 0.001) { return false; }
+	musicZeroStopNode(musicZero.source, musicZero.gain);
+	musicZero.source = null;
+	musicZero.gain = null;
+	var now = ctx.currentTime;
+	var src = null, gain = null;
+	try {
+		src = ctx.createBufferSource();
+		gain = ctx.createGain();
+		src.buffer = buffer;
+		// resuming mid-sample: a 1.5 ms ramp in, the same allowed de-click
+		gain.gain.setValueAtTime(0, now);
+		gain.gain.linearRampToValueAtTime(1, now + musicZero.declick);
+		src.connect(gain);
+		gain.connect(musicVisual.compressor);
+		src.start(now, offset);
+	}
+	catch (e) { musicZeroStopNode(src, gain); return false; }
+	musicZero.source = src;
+	musicZero.gain = gain;
+	musicZero.start = now - offset;
+	musicZero.duration = buffer.duration;
+	return true;
+}
+
+// A pause stops the buffer; the element freeze is the position to resume from.
+function musicZeroPause() {
+	// a splice may already be scheduled before the first buffer has played
+	musicZeroCancelPending();
+	if (!musicZero.on) { return; }
+	musicZeroStopNode(musicZero.source, musicZero.gain);
+	musicZero.source = null;
+	musicZero.gain = null;
+}
+
+// A resume restarts the buffer at the element's frozen currentTime.
+function musicZeroResume() {
+	if (!musicZero.on || musicZero.clockEl !== tree.sound) { return false; }
+	if (musicZero.source) { return false; }
+	return musicZeroPlayFrom(tree.sound.currentTime);
+}
+
+// A seek stops the old buffer and re-anchors a fresh one at the new position.
+function musicZeroSeek() {
+	if (!musicZero.on || musicZero.clockEl !== tree.sound) {
+		// a seek in the first-transition window still cancels a scheduled splice;
+		// the tick will schedule a fresh one at the new position
+		if (musicZero.armed) { musicZeroCancelPending(); }
+		return;
+	}
+	musicZeroCancelPending();
+	musicZeroStopNode(musicZero.source, musicZero.gain);
+	musicZero.source = null;
+	musicZero.gain = null;
+	if (!tree.sound.paused && tree.sound.state != 0) { musicZeroPlayFrom(tree.sound.currentTime); }
+}
+
+// Stop the zero chain entirely (Next, Previous, a new load, or leaving 0). The
+// clock element may still be the live one; hand its own sound back if so.
+function musicZeroStop() {
+	musicZeroCancelPending();
+	var src = musicZero.source, gain = musicZero.gain;
+	musicZero.source = null;
+	musicZero.gain = null;
+	musicZeroStopNode(src, gain);
+	var clock = musicZero.clockEl;
+	musicZero.on = false;
+	musicZero.clockEl = null;
+	musicZero.buffer = null;
+	musicZero.start = 0;
+	musicZero.duration = 0;
+	if (clock && typeof musicVisual != 'undefined' && musicVisual && tree && tree.sound === clock) {
+		if (musicVisual.el === clock && musicVisual.sourceGain) {
+			try {
+				var now = musicVisual.ctx ? musicVisual.ctx.currentTime : 0;
+				musicVisual.sourceGain.gain.cancelScheduledValues(now);
+				musicVisual.sourceGain.gain.setValueAtTime(1, now);
+			}
+			catch (e) { try { musicVisual.sourceGain.gain.value = 1; } catch (e2) {} }
+		}
+		try { if (typeof musicVolumeApply == 'function') { musicVolumeApply(); } } catch (e) {}
+	}
+}
+
+// The successor could not be decoded in time: hand the current track's tail
+// back to its element and let the short element overlap own the change.
+function musicZeroFallback() {
+	var was = musicZero.on && musicZero.clockEl === tree.sound;
+	var el = musicZero.clockEl;
+	musicZeroCancelPending();
+	if (!was) { return; }
+	musicZeroStopNode(musicZero.source, musicZero.gain);
+	musicZero.source = null;
+	musicZero.gain = null;
+	musicZero.on = false;
+	musicZero.clockEl = null;
+	musicZero.buffer = null;
+	musicZero.start = 0;
+	musicZero.duration = 0;
+	if (el && typeof musicVisual != 'undefined' && musicVisual
+		&& musicVisual.el === el && musicVisual.sourceGain) {
+		try {
+			var now = musicVisual.ctx ? musicVisual.ctx.currentTime : 0;
+			musicVisual.sourceGain.gain.cancelScheduledValues(now);
+			musicVisual.sourceGain.gain.setValueAtTime(1, now);
+		}
+		catch (e) { try { musicVisual.sourceGain.gain.value = 1; } catch (e2) {} }
+	}
+	try { if (typeof musicVolumeApply == 'function') { musicVolumeApply(); } } catch (e) {}
+}
+
+// The element's onended must not advance while the buffer chain owns the change.
+// At the very end of the queue (no successor), it must, so the player can stop.
+function musicZeroSuppressEnd(el) {
+	if (!musicZero) { return false; }
+	if (musicZero.armed) { return true; }
+	if (musicZero.clockEl === el && musicGapless.el && isFinite(el.duration) && el.duration > 0 && musicGaplessNext()) { return true; }
+	return false;
 }
 
 // Take the preloaded element as #video. `head` is the row that was playing
@@ -5986,8 +6340,12 @@ function mediaMaker(data) {
 	var time = data['time'];
 	var timestamp = data['timestamp'] || Date.now();
 	var method = data['method'];
-	// a new load owns the player; a crossfade's old tail must stop with it
-	if (method != 'gapless') { musicGaplessRetireStop(); }
+	// a new load owns the player; a crossfade's old tail and any crossfade-0
+	// buffer splice must stop with it
+	if (method != 'gapless') {
+		if (typeof musicZero != 'undefined') { musicZeroStop(); }
+		musicGaplessRetireStop();
+	}
 	var file = data['file'] || (tree.songs[0] ? tree.songs[0].file : undefined);
 	// a restore hands its position over as `currentTime` (a chapter seek hands
 	// it over as `time`); the element is told where to start either way, so it
@@ -6152,6 +6510,7 @@ function mediaMaker(data) {
 					tree.sound._lead_seek = 1;
 					tree.sound.addEventListener('seeked', function() {
 						musicGaplessRetireStop();
+						if (typeof musicZero != 'undefined') { musicZeroSeek(); }
 						if (musicVisual && musicVisual.localDelay) { try { musicVisual.localDelay.delayTime.value = 0; } catch (e) {} }
 						musicPictureWatch();
 						musicLocalDelayApply();
@@ -6197,6 +6556,14 @@ function mediaMaker(data) {
 				tree.sound.sync_wall = 0;
 				musicKeepalive(true);
 				musicVolumeApply();
+				// At crossfade 0 the buffer is the sound and the element a silent clock;
+				// make sure the clock is captured (at gain 0) even when no other feature
+				// wanted the graph.
+				if (typeof musicZero != 'undefined' && musicZero.clockEl === tree.sound
+					&& typeof musicAudioGraph == 'function') { try { musicAudioGraph(); } catch (e) {} }
+				// A resume in zero mode restarts the decoded buffer at the element's
+				// frozen position; a fresh promotion already has its source playing.
+				if (typeof musicZero != 'undefined') { musicZeroResume(); }
 				// a stream left at a remembered low/muted level by Pulse is put right
 				// once the browser has actually created this start's sink input
 				musicStreamHealthPing();
@@ -6358,6 +6725,8 @@ function mediaMaker(data) {
 				tree.sound.onpause = function() {
 					// a crossfade's old tail is no longer wanted once the new track pauses
 					musicGaplessRetireStop();
+					// a zero-mode pause stops the buffer; the element holds the position
+					if (typeof musicZero != 'undefined') { musicZeroPause(); }
 					// The display interval is deliberately left running across a pause. It
 					// is only ever started again when a track is loaded, so clearing it
 					// here meant that resuming the same track played on with the title
@@ -6400,6 +6769,13 @@ function mediaMaker(data) {
 					nextTrack();
 				};
 				tree.sound.onended = function() {
+					// The buffer chain owns automatic changes at crossfade 0; the element
+					// would otherwise advance the queue a second time (or hang at the end
+					// of the queue with its buffer still sounding).
+					if (typeof musicZero != 'undefined') {
+						if (musicZeroSuppressEnd(tree.sound)) { return; }
+						if (musicZero.clockEl === tree.sound) { musicZeroStop(); }
+					}
 					clearInterval(interval);
 					musicVideoStop();
 					musicSubtitleHide();
@@ -8135,6 +8511,8 @@ $(document).on('click', '#prev', function() {
 });
 
 function prevTrack() {
+	// a manual Previous leaves any crossfade-0 buffer chain to the ordinary load
+	if (typeof musicZero != 'undefined') { musicZeroStop(); }
 	musicGaplessRetireStop();
 	if (tree.past_songs.length > 0) {
 		tree.songs.unshift(tree.past_songs.pop());
@@ -8143,6 +8521,9 @@ function prevTrack() {
 }
 
 function nextTrack() {
+	// The zero splice calls nextTrack itself to hand the queue over; only a
+	// person's Next stops the buffer first. `musicZero.promoting` tells it apart.
+	if (typeof musicZero != 'undefined' && !musicZero.promoting) { musicZeroStop(); }
 	musicGaplessRetireStop();
 	var head = tree.songs[0] || null;
 	if (tree.songs.length == 0) {
@@ -9447,8 +9828,12 @@ $(document).on('input', '#music_crossfade', function() {
 	if (isFinite(v)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, v)); }
 	musicCrossfadeRead();
 	musicCrossfadeSave();
-	// choosing a crossfade arms the decoded successor and the shared graph now
-	try { if (music_crossfade > 0) { musicGaplessArm(); } else { musicBufferPrefetchDispose(); } } catch (e) {}
+	// choosing a crossfade arms the decoded successor and the shared graph now;
+	// leaving 0 hands the sound from the buffer back to the element
+	try {
+		if (music_crossfade > 0 && typeof musicZero != 'undefined' && musicZero.on) { musicZeroStop(); }
+		musicGaplessArm();
+	} catch (e) {}
 });
 
 // ---- video enhancement and the remote picture ------------------------------
@@ -13407,6 +13792,7 @@ function musicStreamTapForget() {
 // real unload.
 function musicAudioDetach() {
 	if (typeof musicVisual == 'undefined' || !musicVisual) { return; }
+	if (typeof musicZero != 'undefined') { musicZeroStop(); }
 	if (typeof musicBufferCross != 'undefined' && musicBufferCross) {
 		musicBufferCrossStop();
 		musicBufferPrefetchDispose();
@@ -13626,7 +14012,10 @@ function musicAudioGraph() {
 			// buffer hands the sound over; its gain is ramped up at the handoff.
 			var hold_for_buffer = !!(typeof musicBufferCross != 'undefined'
 				&& musicBufferCross.active && musicBufferCross.el === el);
-			gain.gain.value = hold_for_buffer ? 0 : 1;
+			// A true-gapless clock element stays silent for the whole track: the
+			// decoded buffer is the sound (crossfade 0, musicZero).
+			var zero_clock = !!(typeof musicZero != 'undefined' && musicZero.clockEl === el);
+			gain.gain.value = (hold_for_buffer || zero_clock) ? 0 : 1;
 			node.connect(gain);
 			gain.connect(musicVisual.compressor);
 			musicVisual.source = node;

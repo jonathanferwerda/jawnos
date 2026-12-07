@@ -176,7 +176,7 @@
 		<div class="music_cfg_field music_cfg_field_wide">
 			<label class="music_cfg_label" for="music_crossfade" hint="Crossfade"><%= &subs::lang('music.crossfade') %></label>
 			<div class="music_sync_row">
-				<input type="range" id="music_crossfade" min="0" max="12" step="0.5" value="<%= $crossfade %>" hint="<%= &subs::ui('How long one track overlaps the next; 0 keeps a short overlap so there is no gap') %>">
+				<input type="range" id="music_crossfade" min="0" max="12" step="0.5" value="<%= $crossfade %>" hint="<%= &subs::ui('How long one track overlaps the next; 0 joins the tracks with no overlap at all for a true gapless change') %>">
 				<span id="music_crossfade_value"><%= $crossfade %> s</span>
 			</div>
 		</div>

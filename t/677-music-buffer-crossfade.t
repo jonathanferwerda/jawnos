@@ -5,7 +5,9 @@
 #            against the outgoing element's 1 -> 0 on the same clock, and the
 #            promoted element (captured silent) takes the sound back over a
 #            ~50 ms handoff. A failed fetch or decode falls back to the element
-#            crossfade, and crossfade 0 keeps the existing gapless behavior.
+#            crossfade. At crossfade 0 the decoded buffer instead feeds the true
+#            gapless splice (see t/678), while this file still covers the
+#            positive-crossfade ramp.
 
 use strict;
 use warnings;
@@ -60,8 +62,8 @@ like($js, qr/gain\.gain\.setValueAtTime\(1, until\);\s*gain\.gain\.linearRampToV
 like($js, qr/gain\.connect\(musicVisual\.compressor\);/,
 	'the buffer feeds the same compressor the elements feed');
 
-like($js, qr/var hold_for_buffer = !!\(typeof musicBufferCross != 'undefined'[\s\S]*?gain\.gain\.value = hold_for_buffer \? 0 : 1;/,
-	'the promoted element is captured muted while the buffer sounds');
+like($js, qr/var hold_for_buffer = !!\(typeof musicBufferCross != 'undefined'[\s\S]*?var zero_clock = !!\(typeof musicZero != 'undefined' && musicZero\.clockEl === el\);[\s\S]*?gain\.gain\.value = \(hold_for_buffer \|\| zero_clock\) \? 0 : 1;/,
+	'the promoted element (or a crossfade-0 silent clock) is captured silent while the buffer sounds');
 
 like($js, qr/gain\.gain\.setValueAtTime\(0, until\);\s*gain\.gain\.linearRampToValueAtTime\(1, until \+ hand\);/,
 	'the promoted element gain ramps 0 -> 1 across the handoff');
