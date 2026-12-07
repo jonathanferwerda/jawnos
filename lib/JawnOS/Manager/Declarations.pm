@@ -265,6 +265,7 @@ sub next_local_midnight;
 sub allocation_duration_add;
 sub inventory_window_value;
 sub inventory_details;
+sub inventory_measure_series;
 sub inventory_allocation;
 sub database_vacuum_bag;
 sub merge_table_rows;

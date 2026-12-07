@@ -307,6 +307,7 @@ our %SUB = (
 	'inventory_allocation'                   => 'JawnOS/Manager/Part16.pm',
 	'inventory_cell_summary'                 => 'JawnOS/Manager/Part15.pm',
 	'inventory_details'                      => 'JawnOS/Manager/Part16.pm',
+	'inventory_measure_series'               => 'JawnOS/Manager/Part16.pm',
 	'inventory_window_value'                 => 'JawnOS/Manager/Part15.pm',
 	'invoice_payment_deleter'                => 'JawnOS/Manager/Part32.pm',
 	'is_folder_empty'                        => 'JawnOS/Manager/Part32.pm',

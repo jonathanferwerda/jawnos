@@ -28,6 +28,7 @@ use Mojo::URL;
 use Mojo::JSON qw(decode_json encode_json);
 use URI::Encode qw(uri_encode uri_decode);
 use List::Util qw(shuffle);
+use Time::HiRes ();
 use Data::Dumper;
 use Mojo::Util qw/md5_sum html_unescape xml_escape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use File::Find;
@@ -58,6 +59,18 @@ use Minion;
 use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+
+# The inventory measure fast path pulls the displayed reading out of every
+# measures batch with SQLite's JSON1 functions instead of decoding each row's
+# whole batch with JSON::PP. The extracted series is cached per worker: the
+# key is the app and display, the version is the app's row count and newest
+# write stamps, so a write - which always stamps a fresh server_time - makes
+# the next request miss instead of serving a stale historical period. The
+# hash is bounded by a small entry cap; the oldest entry is dropped first.
+our %inventory_measure_series_cache;
+our %inventory_measure_series_stats;
+our $inventory_measure_series_seq = 0;
+our $inventory_json1_ok = 1;
 
 sub inventory_details($c,$settings) {
 	my $app = $c->param('app');
@@ -239,7 +252,36 @@ sub inventory_details($c,$settings) {
 	# be skipped entirely for the budget-mode displays
 	my $measures_required = ($settings->{'s_visual'} eq 'allocation') || ($bmt == 0);
 
+	# "$a" => the extracted (timestamp, displayed value) list for a row that
+	# is taking the SQL fast path. Keyed by the row's address so no extra field
+	# rides out on the appointment hash the returner hands the client.
+	my %measure_fast;
+	my %measure_pending;
+	my %measure_fast_bucket;
+	my %measure_mutate;
+	my $measure_series;
+	my $measure_text = 0;
+
 	if ( scalar @{$appts} > 0 ) {
+		# The whole app's readings in the displayed measure, pulled out once with
+		# SQLite's JSON1 functions and cached per worker. Rows whose readings do
+		# not all sit inside every window they would be tested against fall back
+		# to the decoder below, so the promote-to-own-row path is untouched.
+		if ($measures_required && ($settings->{'s_visual'} eq 'historical' || $settings->{'s_visual'} eq '')) {
+			my $measure_info = inventory_measure_series($app, $s_display);
+			if ($measure_info) {
+				$measure_series = $measure_info->{'series'};
+				$measure_text = 1 if ($measure_info->{'type'} || '') eq 'text';
+				# A high/low bucket holds the winning reading itself, so a display
+				# that mixes text and numeric readings would make the bucket's
+				# scalar type depend on the winner. Leave that shape to the decoder;
+				# sum and average numify and do not care.
+				if (($measure_info->{'type'} || '') eq 'mixed'
+					&& ($settings->{'s_calc'} eq 'high' || $settings->{'s_calc'} eq 'low')) {
+					$measure_series = undef;
+				}
+			}
+		}
 		# the time windows only depend on the request timestamp, so they are computed
 		# once here instead of calling father_time for every appointment
 		my @time_windows;
@@ -339,7 +381,15 @@ sub inventory_details($c,$settings) {
 		$appt_uuids{$_->{'uuid'}} = 1 for @{$appts};
 		foreach my $a ( @{$appts} ) {
 			if ($measures_required && $a->{'measures'} && !$a->{'measure_dejsonified'}) {
-				$a->{'measures'} = $measure_readings->($a->{'measures'}, $s_display);
+				# A row whose extracted series is known is decoded only if one of
+				# its readings needs the promote path; that decision waits until the
+				# row's candidate windows are known. Everything else decodes now.
+				if ($measure_series && defined $a->{'uuid'} && exists $measure_series->{$a->{'uuid'}}) {
+					$measure_pending{"$a"} = $measure_series->{$a->{'uuid'}};
+				}
+				else {
+					$a->{'measures'} = $measure_readings->($a->{'measures'}, $s_display);
+				}
 				$a->{'measure_dejsonified'} = 1;
 			}
 			if (($a->{'type'} eq 'start' || $a->{'type'} eq 'record')) {
@@ -409,6 +459,35 @@ sub inventory_details($c,$settings) {
 				# sort's $a/$b would be this row's own lexical $a, so name the
 				# package globals the sort actually sets.
 				@candidate_windows = sort { $Manager::a->[4] <=> $Manager::b->[4] } @candidate_windows if scalar @candidate_windows > 1;
+				# A row takes the extracted-series fast path only when every reading
+				# already sits inside every window the row touches. If one is outside,
+				# the old decoder is used for the whole row: that is the code that
+				# promotes a reading to its own appointment, and it is kept byte for
+				# byte rather than re-derived here.
+				if ($bmt == 0 && $measure_pending{"$a"}) {
+					my $series = $measure_pending{"$a"};
+					my $all_inside = 1;
+					foreach my $reading (@{$series}) {
+						my $rts = $reading->{'ts'};
+						foreach my $w (@candidate_windows) {
+							if (!defined $rts || $rts < $w->[2] || $rts >= $w->[3]) { $all_inside = 0; last }
+						}
+						last unless $all_inside;
+					}
+					if ($all_inside) {
+						$measure_fast{"$a"} = $series;
+						# With no candidate window the decoded walk never ran, so it never
+						# moved a reading's ts to timestamp; remember that for the
+						# metadata rows decoded after the walk.
+						$measure_mutate{$a->{'uuid'}} = @candidate_windows ? 1 : 0;
+						$inventory_measure_series_stats{'fast_rows'}++;
+					}
+					else {
+						$a->{'measures'} = $measure_readings->($a->{'measures'}, $s_display);
+						$inventory_measure_series_stats{'fallback_rows'}++;
+					}
+					delete $measure_pending{"$a"};
+				}
 				foreach my $window (@candidate_windows) {
 					# half open [bt, tt): an instant on an edge belongs to the window
 					# it opens, so the windows never overlap and never leave a gap
@@ -428,7 +507,40 @@ sub inventory_details($c,$settings) {
 						my ($ts, $scope, $bt, $temp_timestamp) = @{$window};
 						# ||= creates the bucket: a plain read of the chain would leave it undef
 						my $bucket = $returner->{$ts}->{$scope} ||= {};
-						if ($a->{'measures'} && $bmt == 0 ) {
+						if ($bmt == 0 && $measure_fast{"$a"}) {
+							# The extracted series already carries only readings in the
+							# displayed measure, and every one of them is inside every
+							# window this row touches, so each aggregates here exactly as
+							# the decoded walk's display-key branch would.
+							my $mk = $s_display;
+							$measure_fast_bucket{"$ts\x1f$scope"} = 1 if @{$measure_fast{"$a"}};
+							foreach my $reading (@{$measure_fast{"$a"}}) {
+								my $value = $reading->{$mk};
+								next unless defined $value;
+								$bucket->{$mk . '_occurences'} += 1;
+								if ($settings->{'s_calc'} eq 'average') {
+									$bucket->{'t_' . $mk} += $value;
+									my $sprinter = ($value < 1 && $value > -1) ? "%.4f" : "%.2f";
+									$bucket->{$mk} = sprintf($sprinter, $bucket->{'t_' . $mk} / $bucket->{$mk . '_occurences'});
+									$bucket->{$mk} = 0 unless defined $bucket->{$mk};
+								}
+								elsif ($settings->{'s_calc'} eq 'high') {
+									$bucket->{$mk} = $value unless $bucket->{$mk};
+									my $current = $bucket->{$mk};
+									if ($value > 0 + $current) { $bucket->{$mk} = $value; }
+								}
+								elsif ($settings->{'s_calc'} eq 'low') {
+									$bucket->{$mk} = $value unless $bucket->{$mk};
+									my $current = $bucket->{$mk};
+									if ($value < 0 + $current) { $bucket->{$mk} = $value; }
+								}
+								else {
+									$bucket->{$mk} += $value;
+								}
+								$returner->{'total'}->{$scope}->{$mk} += 1;
+							}
+						}
+						elsif ($a->{'measures'} && $bmt == 0 ) {
 
 							foreach my $measure ( @{$a->{'measures'}} ) {
 								# A reading that does not carry the chosen measure is skipped;
@@ -803,6 +915,46 @@ sub inventory_details($c,$settings) {
 				$returner->{'budget_status'}->{$b_scope}->{$b_display} = &budget_status_maker($returner->{'budget_status'}->{$b_scope}->{$b_display});
 			}
 		}
+		# The high/low bucket is the winning reading itself. The decoder returns a
+		# text reading as a string, while a value that has been through numeric
+		# comparisons can end up flagged as a number; put the text form back so
+		# the JSON the client receives is the same either way.
+		if ($measure_text && %measure_fast_bucket && ($settings->{'s_calc'} eq 'high' || $settings->{'s_calc'} eq 'low')) {
+			my %seen_scope;
+			foreach my $bkey (keys %measure_fast_bucket) {
+				my ($b_ts, $b_scope) = split /\x1f/, $bkey, 2;
+				my $bucket = $returner->{$b_ts}->{$b_scope} or next;
+				$bucket->{$s_display} = "$bucket->{$s_display}" if defined $bucket->{$s_display};
+				next if $seen_scope{$b_scope}++;
+				foreach my $edge (qw/highest lowest/) {
+					$returner->{$edge}->{$b_scope}->{$s_display} = "$returner->{$edge}->{$b_scope}->{$s_display}"
+						if defined $returner->{$edge}->{$b_scope}->{$s_display};
+				}
+			}
+		}
+		# The returner points at a handful of appointment hashes. A fast-path row
+		# keeps its measures as the raw batch until here; decode those few - and
+		# apply the same ts -> timestamp move the decoded walk makes - so the
+		# metadata the client receives is identical to the slow path.
+		if (%measure_fast) {
+			my $materialize = sub {
+				my ($row) = @_;
+				return unless ref $row eq 'HASH';
+				return if ref $row->{'measures'} eq 'ARRAY';
+				return unless defined $row->{'measures'} && length $row->{'measures'};
+				my $decoded = $measure_readings->($row->{'measures'}, $s_display);
+				my $mutate = !defined $row->{'uuid'} ? 1 : ($measure_mutate{$row->{'uuid'}} // 1);
+				foreach my $measure (@{$decoded}) {
+					next unless ref $measure eq 'HASH' && defined $measure->{$s_display};
+					if ($mutate && $measure->{'ts'} && $measure->{'ts'} ne '') {
+						$measure->{'timestamp'} = $measure->{'ts'};
+						delete $measure->{'ts'};
+					}
+				}
+				$row->{'measures'} = $decoded;
+			};
+			$materialize->($returner->{$_}) for qw(longest shortest first_seen last_seen first_recorded last_recorded longest_between shortest_between);
+		}
 
 	}
 	# The share wheel is one scope's own parts rather than the page of periods
@@ -817,7 +969,7 @@ sub inventory_details($c,$settings) {
 			lock => $settings->{'s_lock'},
 			timestamp => $view_now
 		});
-		$allocation->{$scope} = &inventory_allocation($appts, $s_display, $scope, $bt, $tt);
+		$allocation->{$scope} = &inventory_allocation($appts, $s_display, $scope, $bt, $tt, \%measure_fast);
 	}
 	$returner->{'allocation'} = $allocation;
 	# A row stays only if it holds something for what is on screen. A period that
@@ -875,7 +1027,7 @@ sub inventory_details($c,$settings) {
 # spent - rather than the grid's averaged statistic, which has no share to
 # give. Percentages are whole numbers handed out by largest remainder, so the
 # wheel's labels always add up to 100 instead of to 99 or 101.
-sub inventory_allocation($appts, $display, $scope, $start, $end) {
+sub inventory_allocation($appts, $display, $scope, $start, $end, $fast_series = undef) {
 	my $empty = {
 		scope => $scope,
 		start => $start,
@@ -996,9 +1148,11 @@ sub inventory_allocation($appts, $display, $scope, $start, $end) {
 		}
 
 		# a measure's readings live on the appointment, each stamped with its own
-		# moment rather than the appointment's
-		next if $display eq 'occurences' || !$a->{'measures'};
-		my $measures = $a->{'measures'};
+		# moment rather than the appointment's. A row taking the extracted-series
+		# fast path carries that projected list out of band, so its raw batch is
+		# never decoded just for the wheel.
+		my $measures = ($fast_series && $fast_series->{"$a"}) ? $fast_series->{"$a"} : $a->{'measures'};
+		next if $display eq 'occurences' || !$measures;
 		$measures = eval { decode_json $measures } unless ref $measures;
 		next unless ref $measures eq 'ARRAY';
 		foreach my $m ( @{$measures} ) {
@@ -1063,6 +1217,200 @@ sub inventory_allocation($appts, $display, $scope, $start, $end) {
 		empty => 0,
 		slices => \@rows
 	};
+}
+
+# The inventory panel's measure fast path. One pass of json_each/json_extract
+# pulls the displayed reading out of every appointment's measures batch; the
+# caller aggregates those (timestamp, value) pairs in its existing window loop.
+# Falls back to the JSON::PP decoder for the whole request when JSON1 is not
+# available or the data has a shape this pass cannot reproduce exactly. The
+# result is cached per worker under app + display, keyed by a cheap data
+# version (row count and newest write stamps) so a write invalidates it.
+sub inventory_measure_series($app, $display) {
+	$inventory_measure_series_stats{'calls'}++;
+	return undef unless $inventory_json1_ok;
+	# A measure named like a reading's own bookkeeping key would collide with
+	# the projection this builds, so that shape stays with the decoder.
+	return undef if !defined $display || $display =~ /^(?:ts|uuid|timestamp)$/;
+
+	my $key = $app . "\x1f" . $display;
+
+	# The version is the cheapest thing that changes on a write: the row count,
+	# the newest server_time (the writer stamps it on every insert and update),
+	# the newest appointment timestamp, and the total size of the batches.
+	my $version;
+	{
+		my $res = eval {
+			&subs::db_query(
+				'select count(*) as n, coalesce(max(server_time), \'\') as newest, '
+				. 'coalesce(max(timestamp), \'\') as latest, '
+				. 'coalesce(sum(length(coalesce(measures, \'\'))), 0) as mlen '
+				. 'from appointments where app = ? or model = ?',
+				$app, $app);
+		};
+		return undef if $@ || !$res;
+		my $rows = eval { $res->hashes } || [];
+		my $row = $rows->[0];
+		return undef unless $row && defined $row->{'n'};
+		$version = join('|', $row->{'n'}, $row->{'newest'}, $row->{'latest'}, $row->{'mlen'});
+	}
+
+	my $cached = $inventory_measure_series_cache{$key};
+	if ($cached && $cached->{'version'} eq $version) {
+		$inventory_measure_series_stats{'hits'}++;
+		return { series => $cached->{'series'}, type => $cached->{'type'} };
+	}
+
+	$inventory_measure_series_stats{'misses'}++;
+	my $started = Time::HiRes::time();
+
+	# Every non-empty batch must be a JSON array, or the decoder's per-row
+	# treatment (which turns a broken batch into no readings) is what runs.
+	{
+		my $res = eval {
+			&subs::db_query(
+				'select count(*) as bad from appointments '
+				. 'where (app = ? or model = ?) and measures is not null and length(measures) > 0 '
+				. 'and (case when json_valid(measures) then (json_type(measures) <> \'array\') else 1 end)',
+				$app, $app);
+		};
+		if ($@) {
+			$inventory_json1_ok = 0 if $@ =~ /no such function|json_/i;
+			return undef;
+		}
+		return undef if !$res;
+		my $rows = eval { $res->hashes } || [];
+		return undef if !$rows->[0] || !defined $rows->[0]->{'bad'};
+		return undef if $rows->[0]->{'bad'} > 0;
+	}
+
+	# Every array element must be an object. A scalar element is skipped by the
+	# decoder, but reproducing that here would mean re-parsing its unquoted text;
+	# fall back instead. j.type is the element's JSON type, so no reparse happens.
+	{
+		my $res = eval {
+			&subs::db_query(
+				'select count(*) as bad from appointments a, json_each(a.measures) j '
+				. 'where (a.app = ? or a.model = ?) and a.measures is not null and length(a.measures) > 0 '
+				. 'and j.type <> \'object\'',
+				$app, $app);
+		};
+		return undef if $@ || !$res;
+		my $rows = eval { $res->hashes } || [];
+		return undef if !$rows->[0] || !defined $rows->[0]->{'bad'};
+		return undef if $rows->[0]->{'bad'} > 0;
+	}
+
+	# One pass: the object elements are materialized, then each one's own keys
+	# are read in a scalar subquery for the nested-value and equal-value guards.
+	# A correlated json_each in the select list of the outer query (rather than
+	# over a materialized CTE) is mis-planned by SQLite under the OR predicate.
+	$inventory_measure_series_stats{'validate_seconds'} += Time::HiRes::time() - $started;
+	$started = Time::HiRes::time();
+	my $path = '$.' . encode_json($display);
+	my $res = eval {
+		&subs::db_query(
+			'with elements as materialized ('
+			. '  select a.uuid as appt_uuid, j.key as ridx, j.value as raw '
+			. '  from appointments a, json_each(a.measures) j '
+			. '  where (a.app = ? or a.model = ?) and a.measures is not null and length(a.measures) > 0 '
+			. '    and j.type = \'object\') '
+			. 'select e.appt_uuid, e.ridx, json_type(e.raw, ?) as vtype, '
+			. '  json_extract(e.raw, ?) as val, json_extract(e.raw, \'$.ts\') as ts, '
+			. '  (select max(case when v.type in (\'object\',\'array\') then 1 else 0 end) '
+			. '     from json_each(e.raw) v) as nested, '
+			. '  (select max(case when (json_type(e.raw, ?) in (\'integer\',\'real\',\'text\') '
+			. '                        and v.key not in (\'uuid\',\'ts\') and v.key <> ? '
+			. '                        and v.type in (\'integer\',\'real\',\'text\') '
+			. '                        and cast(v.value as text) = cast(json_extract(e.raw, ?) as text)) '
+			. '                   then 1 else 0 end) '
+			. '     from json_each(e.raw) v) as coincident '
+			. 'from elements e',
+			$app, $app, $path, $path, $path, $display, $path);
+	};
+	if ($@) {
+		$inventory_json1_ok = 0 if $@ =~ /no such function|json_/i;
+		return undef;
+	}
+	return undef if !$res;
+
+	my $rows = eval { $res->hashes } || [];
+	my %series;
+	my %row_bad;
+	my $bad = 0;
+	my ($saw_text, $saw_number) = (0, 0);
+	foreach my $row (@{$rows}) {
+		my $uuid = $row->{'appt_uuid'};
+		if (!defined $uuid || !length $uuid) {
+			$bad = 1;
+			last;
+		}
+		# A nested container, an equal-valued other key, a non-scalar reading or
+		# an empty-string reading is a shape whose decoder behaviour this pass
+		# does not reproduce; that row alone goes back to the decoder.
+		if ($row->{'nested'} || $row->{'coincident'}) {
+			$row_bad{$uuid} = 1;
+			next;
+		}
+		# Register the row even if no element carries the display: the decoder
+		# would decode it and find nothing, so the fast path may skip it entirely.
+		my $list = ($series{$uuid} ||= []);
+		my $vtype = $row->{'vtype'};
+		if (defined $vtype) {
+			next if $vtype eq 'null';
+			if ($vtype ne 'integer' && $vtype ne 'real' && $vtype ne 'text') {
+				$row_bad{$uuid} = 1;
+				next;
+			}
+		}
+		else {
+			next;
+		}
+		# Keep the decoder's flag: a JSON string reading stays a string in the
+		# bucket and in the JSON the client receives; only numbers stay numeric.
+		my $val = $row->{'val'};
+		if ($vtype eq 'text') {
+			$saw_text = 1;
+			$val = "$val";
+			# The decoder's key walk compares the display value to the (deleted)
+			# ts key, and an empty reading matches it; leave those rows to it.
+			$row_bad{$uuid} = 1 if $val eq '';
+		}
+		else {
+			$saw_number = 1;
+		}
+		next if $row_bad{$uuid};
+		push @{$list}, [ $row->{'ridx'} + 0, { $display => $val, 'ts' => $row->{'ts'} } ];
+	}
+	return undef if $bad;
+	delete @series{grep { $row_bad{$_} } keys %series};
+	# A display can mix text and numeric readings (the weather station has a few
+	# of each). That only changes the raw winning value's scalar type, which the
+	# high/low path handles by refusing mixed data; sum and average numify.
+	my $type = $saw_text && $saw_number ? 'mixed' : $saw_text ? 'text' : 'number';
+	foreach my $uuid (keys %series) {
+		$series{$uuid} = [ map { $_->[1] } sort { $a->[0] <=> $b->[0] } @{$series{$uuid}} ];
+	}
+
+	$inventory_measure_series_stats{'extract_seconds'} += Time::HiRes::time() - $started;
+	my $reading_count = 0;
+	$reading_count += scalar @{$_} for values %series;
+	$inventory_measure_series_stats{'readings'} += $reading_count;
+
+	$inventory_measure_series_cache{$key} = {
+		version => $version,
+		series => \%series,
+		type => $type,
+		seq => ++$inventory_measure_series_seq,
+	};
+	# Bounded per worker: drop the oldest entries first.
+	if (scalar keys %inventory_measure_series_cache > 8) {
+		my @old = sort { $inventory_measure_series_cache{$a}->{'seq'} <=> $inventory_measure_series_cache{$b}->{'seq'} }
+			keys %inventory_measure_series_cache;
+		my $drop = scalar(@old) - 8;
+		delete @inventory_measure_series_cache{@old[0 .. $drop - 1]} if $drop > 0;
+	}
+	return { series => \%series, type => $type };
 }
 
 1;
