@@ -5904,12 +5904,17 @@ function musicGaplessTick() {
 		return;
 	}
 	if (!(music_crossfade > 0)) {
-		// 0 is a true gapless join: the successor's decoded buffer is scheduled
-		// on the context clock at the outgoing track's last 2 ms, which is the
-		// only overlap (a de-click). The element takes the sound back after a
-		// 250 ms same-track handoff, so an element start latency cannot gap it.
-		if (remaining <= 0.08 && musicBufferCrossStart(musicZero.declick)) { return; }
-		if (remaining > musicGapless.overlap + 0.03) { return; }
+		// 0 is a true gapless join: the successor's whole decoded buffer is the
+		// sound and is scheduled on the context clock at the exact audible end.
+		if (musicZero.armed) { return; }
+		var zero_left = remaining;
+		if (musicZero.on && musicZero.clockEl === tree.sound
+			&& isFinite(musicZero.start) && isFinite(musicZero.duration) && musicZero.duration > 0
+			&& musicVisual && musicVisual.ctx) {
+			zero_left = (musicZero.start + musicZero.duration) - musicVisual.ctx.currentTime;
+		}
+		if (musicZeroSchedule(zero_left)) { return; }
+		if (zero_left > musicGapless.overlap + 0.03) { return; }
 		musicZeroFallback();
 		musicGaplessCrossStart(musicGapless.overlap);
 		return;
@@ -6139,6 +6144,16 @@ function musicZeroPromote() {
 	try { nextTrack(); }
 	catch (e) {}
 	finally { musicZero.promoting = false; }
+	// The outgoing element was left hidden and unpaused by the take; remove it
+	// once its own media has ended, so its final samples are never cut.
+	if (old && old !== tree.sound) {
+		var drop = function () {
+			try { if (old.parentNode) { old.parentNode.removeChild(old); } } catch (e) {}
+		};
+		try { old.onended = drop; } catch (e) {}
+		try { if (old.ended) { drop(); } } catch (e) {}
+		setTimeout(drop, 1500);
+	}
 	if (!tree || tree.sound !== el) {
 		// the preload was not ready: stop the buffer and let the ordinary load
 		// carry the track rather than doubling it with a silent element
@@ -6300,9 +6315,10 @@ function musicGaplessTake(head) {
 	} catch (e) {}
 	// A crossfade keeps the old element playing under the new one; the ordinary
 	// path stops it here, because the next begins at the seam.
-	if (!over) { try { old.pause(); } catch (e) {} }
+	var zero_promote = !!(typeof musicZero != 'undefined' && musicZero.promoting);
+	if (!over && !zero_promote) { try { old.pause(); } catch (e) {} }
 	if (musicStream.active) { musicStreamStop(); }
-	if (!over) { musicKeepalive(false); }
+	if (!over && !zero_promote) { musicKeepalive(false); }
 	// the promoted element inherits the window's own attributes (miss, type,
 	// theatre_mode and the inline styles); only its identity and source differ
 	try {
@@ -6321,7 +6337,7 @@ function musicGaplessTake(head) {
 	old.id = '';
 	el.id = 'video';
 	try {
-		if (over) {
+		if (over || zero_promote) {
 			// Removing a playing element from the document pauses it, so the old one
 			// stays where it is, hidden, until the fade ends; the new element goes in
 			// front of it and takes the player's id.

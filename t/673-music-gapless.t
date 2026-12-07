@@ -56,8 +56,8 @@ like($js, qr/function musicGaplessCrossStart\(seconds\) \{[\s\S]*?musicGapless\.
 like($js, qr/function musicGaplessFade\(old, seconds\) \{[\s\S]*?old\.volume = musicGapless\.retireVol \* \(1 - p\);/,
 	'the old element fades under the new one');
 
-like($js, qr/if \(!over\) \{ try \{ old\.pause\(\); \} catch \(e\) \{\} \}/,
-	'a crossfade leaves the old element playing');
+like($js, qr/if \(!over && !zero_promote\) \{ try \{ old\.pause\(\); \} catch \(e\) \{\} \}/,
+	'the ordinary path pauses the old element, but a gapless promotion does not');
 
 like($js, qr/old\.parentNode\.insertBefore\(el, old\);/,
 	'a crossfade keeps the old element in front of the new one');

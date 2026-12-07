@@ -46,8 +46,8 @@ like($js, qr/at = ctx\.currentTime \+ Math\.max\(0, \(dur - tree\.sound\.current
 like($js, qr/latency = \(isFinite\(ctx\.outputLatency\) && ctx\.outputLatency > 0\)\s*\? ctx\.outputLatency : \(isFinite\(ctx\.baseLatency\) \? ctx\.baseLatency : 0\);/,
 	'the first join subtracts the sink output latency');
 
-like($js, qr/if \(remaining <= 0\.08 && musicBufferCrossStart\(musicZero\.declick\)\) \{ return; \}/,
-	'the 0 tick schedules the decoded buffer at the outgoing track\'s last 2 ms');
+like($js, qr/zero_left = \(musicZero\.start \+ musicZero\.duration\) - musicVisual\.ctx\.currentTime;/,
+	'the poll measures the time left from the buffer chain, not the element clock');
 
 like($js, qr/if \(!buffer \|\| !isFinite\(buffer\.duration\) \|\| buffer\.duration <= 0\) \{ return false; \}/,
 	'a missing or infinite buffer duration falls back rather than scheduling');
