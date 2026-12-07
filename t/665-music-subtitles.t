@@ -368,6 +368,14 @@ our %T665_SETTINGS;
 my $options_for = $subs::music_subtitle_options;
 ok(ref $options_for eq 'CODE', 'the recogniser options are reachable');
 
+# The glossary module is now on the trunk, so a folder with no file would
+# generate a prompt-only glossary. The default-options case wants no prompt, so
+# stub the lookup until the glossary assertions below replace it.
+{
+	no warnings 'redefine';
+	*subs::subtitle_glossary_for = sub { return { prompt => '', replacements => {} } };
+}
+
 my $opts = $options_for->($dir, {});
 is($opts->{'model'}, 'base', 'the default model is base');
 is($opts->{'language'}, 'auto', 'the default language is auto-detect');
