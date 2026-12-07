@@ -308,18 +308,41 @@ sub action_22542 {
 # counted here.
 sub action_22561 {
 	my $c = shift;
-	my $period = lc($c->param('period') // 'month');
-	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $raw_period = lc($c->param('period') // '');
+	$raw_period =~ s/^\s+|\s+$//g;
+	$raw_period = 'month' unless length $raw_period;
+	# A period this route cannot measure is refused by name, not silently
+	# treated as a month: "this month" was a wrong total for "last year".
+	unless ($raw_period =~ /^(?:day|week|month|year)$/) {
+		$c->render(json => {
+			ok => 0,
+			error => 'I do not know the period "' . $raw_period
+				. '"; use day, week, month or year',
+		});
+		return;
+	}
+	my $period = $raw_period;
 	my $now = $c->param('timestamp') || &subs::rightNow();
 	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
 	my $vendor = $c->param('vendor') // '';
+	$vendor =~ s/^\s+|\s+$//g;
 	# The ledger files each money row under the app that carries its category, so
 	# "groceries" is an app filter, not a vendor one.
 	my $app = &subs::unformat_name($c->param('app') // '');
 	# A vendor is stored in its key form, so "Walmart" and "wal-mart" are one
-	# shop: compare the letters and numbers only.
+	# shop: compare the letters and numbers only. A vendor with neither would
+	# empty its key and match every row, so it is refused by name instead of
+	# silently totalling the whole ledger.
 	my $vendor_key = lc $vendor;
 	$vendor_key =~ s/[^[:alnum:]]//g;
+	if (length $vendor && !length $vendor_key) {
+		$c->render(json => {
+			ok => 0,
+			error => 'I cannot tell which vendor "' . $vendor
+				. '" names; give its letters or numbers',
+		});
+		return;
+	}
 	my $sql = "select coalesce(sum(abs(cast(total as real))),0) as total, count(*) as count from warehouse where kind='money' and type='transaction' and movement='expense' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer)";
 	my @binds = ($start, $end);
 	if (length $vendor_key) {

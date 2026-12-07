@@ -1013,10 +1013,19 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 				$params{'coin'} = $action->{'coin'};
 			}
 		}
+		# Money is independent of the window the person is looking at: the ledger
+		# read must not be refused as "a different app" when a turn is scoped to,
+		# say, Configure. The same clear-the-scope the app primitive and program
+		# steps use keeps the action's own app in charge.
 		my $r = &app_action_execute($c, {
 			action => 'app', app => $app, do => $do, params => \%params,
-		}, $opts);
-		return $r->{'speech'} || 'I could not read the accounts.';
+		}, { %$opts, scope_app => '' });
+		# Speak the real refusal rather than a generic accounts failure, so a
+		# malformed period or an unreadable ledger is named and can be acted on.
+		return $r->{'speech'} if defined $r->{'speech'} && length $r->{'speech'};
+		return 'I could not read the accounts: ' . $r->{'error'}
+			if defined $r->{'error'} && length $r->{'error'};
+		return 'I could not read the accounts.';
 	}
 	# Discovering what the house can do is a read over the same registries the
 	# executor itself accepts: the declared app actions, the approved bindings and
