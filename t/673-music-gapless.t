@@ -125,4 +125,26 @@ like($js, qr/if \(musicGapless\.fadeGain\) \{[\s\S]*?musicGapless\.fadeGain\.gai
 like($js, qr/musicVisual\.retireSource\) \{ try \{ musicVisual\.retireSource\.disconnect\(\); \}/,
 	'the retired source leaves the graph when the fade ends');
 
+# The crossfade used to promote the next element and then capture it into the
+# shared graph on its onplaying, i.e. while it was already playing. Taking a
+# playing element into Web Audio moves its audio mid-stream and left a measured
+# gap at the junction. The promoted element is now captured while it is still
+# paused, before mediaMaker plays it, so the new source is connected before its
+# first sample and the old source (moved to retireSource/retireGain) keeps
+# playing under the fade. The onplaying capture then finds the source in place.
+like($js, qr/if \(over && typeof musicAudioGraph == 'function' && musicGraphWanted\(\)\s*&& typeof musicVisual != 'undefined' && musicVisual\s*&& musicVisual\.el === old && musicVisual\.source\) \{\s*try \{ musicAudioGraph\(\); \} catch \(e\) \{\}/s,
+	'the promoted element is captured while it is still paused');
+
+like($js, qr/if \(over\) \{ musicGapless\.retiring = old; \}[\s\S]*?typeof musicAudioGraph == 'function'[\s\S]*?musicAudioGraph\(\); \} catch[\s\S]*?musicVolumeApply\(\);\s*mediaMaker\(\{ method: 'gapless' \}\);[\s\S]*?musicGaplessFade\(old, over\)/,
+	'the capture happens before the new element plays and the fade starts');
+
+like($js, qr/musicVisual\.el === old && musicVisual\.sourceGain\)\s*\? musicVisual\.sourceGain\s*:\s*\(\(typeof musicVisual != 'undefined' && musicVisual && musicVisual\.retireGain\) \? musicVisual\.retireGain : null\)/,
+	'the fade uses the retired source gain once the new one carries the graph');
+
+like($js, qr/if \(!musicNativeVideoWanted\(\) && \(musicVisual\.el !== el \|\| !musicVisual\.source\)\)/,
+	'an element already carrying the graph is not captured a second time');
+
+like($js, qr/if \(musicGraphWanted\(\)\) \{ musicAudioGraph\(\); \}/,
+	'onplaying still finishes a graph that was not captured early');
+
 done_testing();

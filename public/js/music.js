@@ -5644,6 +5644,17 @@ function musicGaplessTake(head) {
 	// The old is marked as retiring before the new plays, so its onplaying can
 	// put the new source beside the old one in the graph instead of replacing it.
 	if (over) { musicGapless.retiring = old; }
+	// Capture the promoted element into the shared graph while it is still
+	// paused. Taking an element that is already playing into the graph moves
+	// its audio mid-stream and leaves a gap; capturing it here connects the new
+	// source before it makes a sound, and the old source stays connected (moved
+	// to retireSource/retireGain) so the fade has something to fade. The
+	// onplaying capture then finds the source already in place.
+	if (over && typeof musicAudioGraph == 'function' && musicGraphWanted()
+		&& typeof musicVisual != 'undefined' && musicVisual
+		&& musicVisual.el === old && musicVisual.source) {
+		try { musicAudioGraph(); } catch (e) {}
+	}
 	musicVolumeApply();
 	mediaMaker({ method: 'gapless' });
 	if (over) { musicGaplessFade(old, over); }
