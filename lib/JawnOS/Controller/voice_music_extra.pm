@@ -15,15 +15,47 @@ sub action_99710 {
 	my $c = shift;
 	my $action = lc($c->param('action') // '');
 	$action = 'prev' if $action eq 'previous';
-	my %known = map { $_ => 1 } qw(play pause next prev stop seek_percent);
+	my %known = map { $_ => 1 } qw(play pause next prev stop seek_percent seek_delta);
 	unless ($known{$action}) {
-		$c->render(json => { ok => 0, error => 'Choose play, pause, next, previous, stop or seek_percent.' });
+		$c->render(json => { ok => 0, error => 'Choose play, pause, next, previous, stop, seek_percent or seek_delta.' });
 		return;
 	}
 	# A time-seek is a position in the current track, not a relative jump. There is
 	# no relative seek ("+30 seconds") yet: the browser's seek_percent is the only
 	# primitive, so a caller must name the target percentage. The route owns the
 	# range check and sends the player the number.
+	# A relative seek reads the player's own clock, clamps the target into the
+	# track, and sends the browser the absolute time it already accepts
+	# (musicTransportLocal's seek_time). The position/duration come from the same
+	# player cache the controller shows.
+	if ($action eq 'seek_delta') {
+		my $raw = $c->param('delta');
+		my $delta = (defined $raw && !ref $raw && $raw =~ /^-?\d+(?:\.\d+)?$/)
+			? 0 + $raw : undef;
+		unless (defined $delta && $delta != 0 && abs($delta) <= 3600) {
+			$c->render(json => { ok => 0, error => 'Give a delta in seconds from -3600 to 3600.' });
+			return;
+		}
+		my $state = &music_transport_state();
+		my $current = (ref $state eq 'HASH' && defined $state->{'currentTime'}
+			&& $state->{'currentTime'} =~ /^-?\d+(?:\.\d+)?$/)
+			? 0 + $state->{'currentTime'} : 0;
+		my $duration = (ref $state eq 'HASH' && defined $state->{'duration'}
+			&& $state->{'duration'} =~ /^\d+(?:\.\d+)?$/)
+			? 0 + $state->{'duration'} : 0;
+		unless ($duration > 0) {
+			$c->render(json => { ok => 0, error => 'The track length is not known yet, so I cannot move within it.' });
+			return;
+		}
+		my $target = $current + $delta;
+		$target = 0 if $target < 0;
+		$target = $duration if $target > $duration;
+		my $ok = &music_transport_local('seek_time', { time => $target });
+		my %json = (ok => ($ok ? 1 : 0), action => 'seek_delta', delta => $delta, target => $target);
+		$json{'error'} = 'The player did not accept that.' unless $ok;
+		$c->render(json => \%json);
+		return;
+	}
 	if ($action eq 'seek_percent') {
 		my $raw = $c->param('percent');
 		my $percent = (defined $raw && !ref $raw && $raw =~ /^-?\d+(?:\.\d+)?$/)

@@ -272,6 +272,12 @@ rule's `words` joined with spaces in the row's `words` column.
   shows them as "Plan rules to review" and the audit reports `review_soon` and
   `expired`. There is no automatic extension: a person extends the date or
   disables the rule.
+- A thumbs-down on a model-path turn is correction evidence:
+  `DataPlanRegistry::data_plan_propose_from_turn` asks the deterministic planner
+  for the plan and, when it can read the question, files a `proposed` rule whose
+  pattern is the exact phrase, with a 30-day review date. The Guide files it; a
+  person still approves and merges. A deterministic-path turn, an existing rule
+  or a question the planner cannot read files nothing.
 
 ### Training (Watch me)
 

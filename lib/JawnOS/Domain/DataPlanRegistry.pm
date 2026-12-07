@@ -984,6 +984,88 @@ sub data_plan_rules_review {
 	return \@out;
 }
 
+# A person's thumbs-down on a turn is evidence for a new plan rule when the
+# deterministic planner can already read the question: the plan is the house's
+# own safe answer (no model, no SQL), and the rule pins this phrasing so the
+# next turn stays out of the model. The Guide files it as proposed; a person
+# still approves and merges it. A deterministic-path turn or an already-matching
+# rule is a miss/quality problem, not a missing rule, and is left to the audit.
+sub data_plan_propose_from_turn {
+	my ($uuid) = @_;
+	return { ok => 0, error => 'no_turn' } unless defined $uuid && length $uuid;
+	my $res = eval { &subs::db_select('guide_turn', undef, { uuid => $uuid }) };
+	my $rows = eval { $res ? $res->hashes : [] } || [];
+	my ($turn) = grep { ref $_ eq 'HASH' } @{$rows};
+	return { ok => 0, error => 'not_found' } unless $turn;
+	my $question = $turn->{'question'} // '';
+	return { ok => 0, error => 'no_question' } unless length $question;
+	my $path = lc($turn->{'path'} // '');
+	return { ok => 0, error => 'already_planned' }
+		if $path =~ /^(?:data|fast|intent|cache)$/;
+	my $norm = &_data_plan_rule_normalize_text($question);
+	return { ok => 0, error => 'bad_question' }
+		unless length $norm && length($norm) <= 200 && length($question) <= 200;
+	my $match = eval { &data_plan_rule_match($question) };
+	return { ok => 0, error => 'rule_exists' }
+		if ref $match eq 'HASH'
+			&& (ref $match->{'rule'} eq 'HASH' || ref $match->{'conflict'} eq 'ARRAY');
+
+	my ($kind, $data, $action, $format, $expect);
+	my $planned = eval { &help::data_plan_question($question) };
+	if (ref $planned eq 'HASH' && ref $planned->{'plan'} eq 'HASH') {
+		$kind = 'data';
+		$data = { %{ $planned->{'plan'} } };
+		my $metric = $data->{'metric'} // '';
+		$format = $metric eq 'count' ? 'count'
+			: $metric eq 'duration' ? 'duration' : 'rows';
+		$expect = { table => $data->{'table'} // '', metric => $metric };
+	}
+	else {
+		my $money = eval { &help::money_spend_plan($question) };
+		if (ref $money eq 'HASH' && ($money->{'action'} // '') eq 'money') {
+			my $p = ref $money->{'params'} eq 'HASH' ? $money->{'params'} : {};
+			$kind = 'action';
+			$action = {
+				action => 'money',
+				mode   => $p->{'mode'} // 'spend',
+				period => $p->{'period'} // '',
+				(defined $p->{'vendor'} && length $p->{'vendor'} ? (vendor => $p->{'vendor'}) : ()),
+			};
+			return { ok => 0, error => 'bad_action' }
+				unless $DATA_PLAN_RULE_PERIOD{ $action->{'period'} // '' };
+			$format = 'money_speech';
+			$expect = { action => 'money', period => $action->{'period'} };
+		}
+	}
+	return { ok => 0, error => 'no_plan' } unless defined $kind;
+
+	my $name = 'learned_' . substr(&data_plan_rule_hash({
+		question => $norm, kind => $kind, data => $data, action => $action,
+	}), 0, 8);
+	my %rule = (
+		name       => $name,
+		words      => [ $question ],
+		pattern    => { all => [ $norm ] },
+		kind       => $kind,
+		($kind eq 'data' ? (data => $data) : (action => $action)),
+		format     => $format,
+		examples   => [ { question => $question, expect => $expect } ],
+		priority   => 80,
+		confidence => 0.9,
+		read_only  => 1,
+		review_after => &_data_plan_rule_now() + 30 * 86400000,
+		source     => 'thumbs',
+		requested_turn => $uuid,
+		notes      => "learned from a thumbs-down on turn $uuid; review after 30 days",
+	);
+	my $created = eval { &subs::agent_tool_create({ requested_by => 'guide', kind => 'plan', spec => \%rule }) };
+	return { ok => 0, error => 'create_failed' } unless ref $created eq 'HASH';
+	return { ok => 1, name => $name, skipped => 'exists' }
+		if !$created->{'ok'} && ($created->{'error'} // '') eq 'name_taken';
+	return { ok => 0, error => $created->{'error'} // 'create_failed' } unless $created->{'ok'};
+	return { ok => 1, name => $name, uuid => $created->{'uuid'} };
+}
+
 # Format a resolved value for speech. Returns { say => <text>, final => 1 } or
 # undef for an unknown format. A duration is milliseconds, the unit a DataQuery
 # duration plan returns; a date/time is epoch milliseconds.

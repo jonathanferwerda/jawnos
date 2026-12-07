@@ -86,6 +86,35 @@ subs::db_query('delete from guide_turn');
 		'previous without chapter/episode/track is not the transport');
 }
 
+# ---- media: relative seek --------------------------------------------------
+{
+	for my $case (
+		[ 'fast forward 2 minutes', 120 ],
+		[ 'fast forward by 90 seconds', 90 ],
+		[ 'skip ahead 1 minute', 60 ],
+		[ 'jump forward 30 seconds', 30 ],
+		[ 'rewind 30 seconds', -30 ],
+		[ 'skip back 2 minutes', -120 ],
+		[ 'jump back 10 seconds', -10 ],
+		[ 'fast forward', 30 ],
+		[ 'rewind', -30 ],
+	) {
+		my ($question, $delta) = @{$case};
+		is_deeply(
+			help::media_intent_plan($question),
+			{
+				action => 'app', app => 'music', do => 'transport',
+				params => { action => 'seek_delta', delta => $delta }, final => 1,
+			},
+			"$question seeks by $delta seconds",
+		);
+	}
+	is(help::media_intent_plan('forward 2 hours'), undef,
+		'an unsupported unit is left to the model');
+	is(help::media_intent_plan('go back a track'), undef,
+		'a track step is not a time seek');
+}
+
 # ---- completion acknowledgments --------------------------------------------
 {
 	foreach my $line (

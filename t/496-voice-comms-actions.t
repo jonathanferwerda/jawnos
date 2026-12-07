@@ -274,9 +274,10 @@ is_deeply([ sort keys %{ $voicemail->{'params'} } ], [], 'phone voicemail takes 
 
 # Music transport reaches the new route module.
 my $music = entry_is('music/transport', 'write', 'post', '/manager/music/transport', 'music transport');
-is_deeply([ sort keys %{ $music->{'params'} } ], [ 'action', 'percent' ], 'music transport declares action and percent');
+is_deeply([ sort keys %{ $music->{'params'} } ], [ 'action', 'delta', 'percent' ], 'music transport declares action, percent and delta');
 ok($music->{'required'}->{'action'}, 'music transport requires the action');
 ok(!$music->{'required'}->{'percent'}, 'percent is only required for a seek');
+ok(!$music->{'required'}->{'delta'}, 'delta is only required for a relative seek');
 
 require 'JawnOS/Controller/voice_music_extra.pm';
 ok(defined &main::Manager::action_99710, 'the music transport route has a handler');

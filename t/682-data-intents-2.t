@@ -99,7 +99,9 @@ sub fake_query {
 	if ($table eq 'appointments' && $metric eq 'rows') {
 		my ($app) = map { $_->{'value'} } grep { ($_->{'column'} // '') eq 'app' } @{ $plan->{'filters'} || [] };
 		my $stamp = ($app // '') eq 'dinner' ? ts(2026, 12, 5, 18, 0, 0) : ts(2026, 12, 3, 9, 0, 0);
-		return { ok => 1, columns => [ 'app', 'timestamp' ], rows => [ { app => $app, timestamp => $stamp } ], row_count => 1 };
+		my %row = (app => $app, timestamp => $stamp);
+		$row{'stop_timestamp'} = ts(2026, 12, 5, 18, 30, 0) if ($app // '') eq 'dinner';
+		return { ok => 1, columns => [ 'app', 'timestamp', 'stop_timestamp' ], rows => [ \%row ], row_count => 1 };
 	}
 	if ($table eq 'appointments' && $metric eq 'duration') {
 		return { ok => 1, columns => ['duration_ms'], rows => [ { duration_ms => 7_200_000 } ], row_count => 1 };
@@ -139,7 +141,7 @@ sub plan {
 		return { %$col, table => $table };
 	};
 	local *subs::appointment_names = sub {
-		return { music => 1, programming => 1, cigarette => 1, vape => 1, dinner => 1 };
+		return { music => 1, programming => 1, cigarette => 1, vape => 1, dinner => 1, walk => 1 };
 	};
 	local *subs::guide_aka_read = sub { {} };
 	local *subs::guide_aliases_read = sub { {} };
@@ -285,6 +287,23 @@ is(plan('when did I last use a thingamajig?'), undef,
 is(plan('how long have I been programming since laundry?'), undef,
 	'a since-event naming no known app stays with the model');
 
+{
+	my $got = plan('how long have I been programming since dinner ended?');
+	is($got->{'action'}, 'say', 'a since-an-event-ended span is a said answer');
+	is($got->{'text'}, 'You spent 2h 0m on programming since dinner ended.',
+		'the span is spoken from the dinner stop');
+	is($LAST_QUERY_PLAN->{'range'}{'from'}, ts(2026, 12, 5, 18, 30, 0),
+		'the range opens at the latest dinner stop, not its start');
+}
+{
+	my $got = plan('just since dinner ended please',
+		previous_question => 'how long have I spent programming this year?');
+	is($got->{'text'}, 'You spent 2h 0m on programming since dinner ended.',
+		'a just-since-ended follow-up reuses the previous app and the stop anchor');
+	is($LAST_QUERY_PLAN->{'range'}{'from'}, ts(2026, 12, 5, 18, 30, 0),
+		'and opens at the dinner stop');
+}
+
 # ---- a bare follow-up reuses the previous question -------------------------
 {
 	my $got = plan('since dinner?',
@@ -296,6 +315,33 @@ is(plan('how long have I been programming since laundry?'), undef,
 		'and measures that app from the event');
 }
 is(plan('since dinner?'), undef, 'a follow-up with no previous question is not planned');
+
+# ---- "how much time was that?" repeats the previous span -----------------
+{
+	my $got = plan('how much time was that?',
+		previous_question => 'how much time did I spend on a walk this month?');
+	is($got->{'action'}, 'say', 'a bare duration follow-up is a said answer');
+	is($got->{'text'}, 'You spent 1h 30m on walk this month.',
+		'it reuses the previous app and period');
+	is_deeply($LAST_QUERY_PLAN->{'filters'}, [ { column => 'app', op => '=', value => 'walk' } ],
+		'the walk app filters the read');
+}
+{
+	my $got = plan('how long was that?',
+		previous_question => 'how long have I been programming since dinner?');
+	is($got->{'text'}, 'You spent 2h 0m on programming since dinner.',
+		'a duration follow-up after a since-span repeats the since answer');
+}
+{
+	my $got = plan('what was the duration?',
+		previous_question => 'how much time did I spend on a walk this month?');
+	is($got->{'text'}, 'You spent 1h 30m on walk this month.',
+		'the duration question is the same follow-up');
+}
+is(plan('how much time was that?'), undef,
+	'a duration follow-up with no previous question is not planned');
+is(plan('how much time was that?', previous_question => 'hello there'), undef,
+	'a previous question with no app or period is not planned');
 
 # ---- the span formatter ----------------------------------------------------
 is(help::_data_plan_duration_text(0), '0h 0m', 'zero is 0h 0m');

@@ -2257,6 +2257,30 @@ sub _data_plan_latest_app_ts {
 	return $ts;
 }
 
+sub _data_plan_latest_app_stop {
+	my ($app) = @_;
+	return undef unless defined $app && length $app;
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'app'} && $cols->{'timestamp'} && $cols->{'stop_timestamp'};
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'rows',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', to => $now },
+		order   => { column => 'timestamp', dir => 'desc' },
+		limit   => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return undef unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $stop = $rows->[0]{'stop_timestamp'};
+	return undef unless defined $stop && $stop =~ /^\d+$/ && $stop > 0 && $stop <= $now;
+	return $stop;
+}
+
 # "how long have I spent <with/on/doing> <app> since <event>" - the event names
 # an app whose latest row is the anchor, and the raw log's own spans (timestamp
 # to stop_timestamp) sum from that instant to now for the target app.
@@ -2277,7 +2301,7 @@ sub _data_plan_duration_since_say {
 sub _data_plan_duration_app_before_since {
 	my ($norm) = @_;
 	my $t = $norm;
-	$t =~ s/(?<![a-z0-9])since\s+(?:last\s+)?[a-z][a-z0-9_-]*\s*\z/ /;
+	$t =~ s/(?<![a-z0-9])since\s+(?:last\s+)?[a-z][a-z0-9_-]*(?:\s+(?:ended|stopped|finished))?\s*\z/ /;
 	my ($word, $ambiguous) = _data_plan_duration_app($t);
 	return undef if $ambiguous || !defined $word;
 	return _data_plan_app_resolve_word($word);
@@ -2290,17 +2314,29 @@ sub _data_plan_duration_app_before_since {
 sub _data_plan_duration_since {
 	my ($norm, $window_app) = @_;
 	return undef unless _data_plan_time_question($norm);
-	return undef unless $norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/;
-	my $event_word = $1;
+	my $event_word;
+	my $ended = 0;
+	if ($norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s+(?:ended|stopped|finished)\s*\z/) {
+		$event_word = $1;
+		$ended = 1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/) {
+		$event_word = $1;
+	}
+	else {
+		return undef;
+	}
 	return undef if $event_word eq 'christmas' || $event_word eq 'xmas';
 	my $event_app = _data_plan_app_resolve_word($event_word);
 	return undef unless defined $event_app && length $event_app;
 	my $app = _data_plan_duration_app_before_since($norm);
 	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($norm);
 	return undef unless defined $app && length $app;
-	my $since = _data_plan_latest_app_ts($event_app);
+	my $since = $ended
+		? _data_plan_latest_app_stop($event_app)
+		: _data_plan_latest_app_ts($event_app);
 	return undef unless defined $since;
-	return _data_plan_duration_since_say($app, $since, $event_word);
+	return _data_plan_duration_since_say($app, $since, $ended ? "$event_word ended" : $event_word);
 }
 
 # A bare follow-up ("since dinner?", "and since dinner?") reuses the app of the
@@ -2310,8 +2346,9 @@ sub _data_plan_followup {
 	my ($norm, %opts) = @_;
 	my $prev = $opts{'previous_question'};
 	return undef unless defined $prev && length "$prev";
-	return undef unless $norm =~ /\A(?:and\s+)?since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/;
+	return undef unless $norm =~ /\A(?:and\s+)?(?:just\s+)?since\s+(?:last\s+)?([a-z][a-z0-9_-]*)(?:\s+(ended|stopped|finished))?(?:\s+please)?\s*\z/;
 	my $event_word = $1;
+	my $ended = defined $2 ? 1 : 0;
 	my $prev_norm = _data_plan_normal($prev);
 	return undef unless length $prev_norm;
 	my $app = _data_plan_app_from_text($prev_norm);
@@ -2333,9 +2370,43 @@ sub _data_plan_followup {
 	}
 	my $event_app = _data_plan_app_resolve_word($event_word);
 	return undef unless defined $event_app && length $event_app;
-	my $since = _data_plan_latest_app_ts($event_app);
+	my $since = $ended
+		? _data_plan_latest_app_stop($event_app)
+		: _data_plan_latest_app_ts($event_app);
 	return undef unless defined $since;
-	return _data_plan_duration_since_say($app, $since, $event_word);
+	return _data_plan_duration_since_say($app, $since, $ended ? "$event_word ended" : $event_word);
+}
+
+# "how much time was that?" after a whole-period or since-event span repeats
+# the previous question's answer. The previous line names the app and the
+# period (or the since anchor); this line has no content of its own.
+sub _data_plan_duration_followup {
+	my ($norm, %opts) = @_;
+	my $prev = $opts{'previous_question'};
+	return undef unless defined $prev && length "$prev";
+	my $is_followup = $norm =~ /\A(?:and\s+)?(?:how\s+much\s+time|how\s+long)(?:\s+(?:was|is))?\s+(?:that|it|this)\s*\z/
+		|| $norm =~ /\A(?:and\s+)?what\s+(?:was|is)\s+the\s+duration\s*\z/
+		|| $norm =~ /\A(?:and\s+)?the\s+duration\s*\z/;
+	return undef unless $is_followup;
+	my $prev_norm = _data_plan_normal($prev);
+	return undef unless length $prev_norm;
+	# A previous since-span is the same answer.
+	my $since = _data_plan_duration_since($prev_norm, $opts{'app'});
+	return $since if ref $since eq 'HASH';
+	# A previous whole-period span: reuse its app and period.
+	my $period = _data_plan_period($prev_norm, $prev);
+	return undef unless $period;
+	my ($from, $to) = _data_plan_period_dates($period);
+	return undef unless defined $from && defined $to && $from le $to;
+	my $text = $prev_norm;
+	$text =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	my $plan = _data_plan_duration($text, $from, $to, undef);
+	return undef unless $plan;
+	my $display = defined $period->{'display'} && length $period->{'display'}
+		? $period->{'display'} : $period->{'phrase'};
+	return _data_plan_duration_say($plan, $display);
 }
 
 # "when is/was the last time I <verb> <app>" and "when did I last <verb> <app>".
@@ -2457,6 +2528,8 @@ sub media_intent_plan {
 	# "volume". Answer the clear shapes here instead.
 	my $volume = _volume_intent_plan($norm);
 	return $volume if $volume;
+	my $seek = _media_seek_intent($norm);
+	return $seek if $seek;
 
 	if ($norm =~ /(?<![a-z0-9])(?:go\s+to\s+|skip\s+to\s+|play\s+(?:the\s+)?)?(?:the\s+)?(next|previous|prev)\s+(?:chapter|episode|track)(?![a-z0-9])/) {
 		my $dir = $1 eq 'prev' ? 'previous' : $1;
@@ -2514,6 +2587,41 @@ sub _volume_intent_plan {
 		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
 	}
 	return undef;
+}
+
+# ---- relative seek ---------------------------------------------------------
+# "fast forward 2 minutes", "rewind 30 seconds", "skip ahead 1 minute". The
+# music transport's seek_delta reads the player's current time and turns the
+# signed seconds into an absolute seek; a bare fast-forward/rewind is 30s.
+sub _media_seek_intent {
+	my ($norm) = @_;
+	return undef unless defined $norm && length $norm;
+	my ($dir, $n, $unit);
+	if ($norm =~ /(?<![a-z0-9])(?:fast[- ]?forward|skip\s+ahead|jump\s+forward|go\s+forward|forward)\s+(?:by\s+)?(\d+)\s*(seconds?|secs?|minutes?|mins?)(?![a-z0-9])/) {
+		($dir, $n, $unit) = ('f', $1, $2);
+	}
+	elsif ($norm =~ /(?<![a-z0-9])(?:rewind|skip\s+back|jump\s+back|go\s+back|back)\s+(?:by\s+)?(\d+)\s*(seconds?|secs?|minutes?|mins?)(?![a-z0-9])/) {
+		($dir, $n, $unit) = ('b', $1, $2);
+	}
+	elsif ($norm =~ /(?<![a-z0-9])(fast[- ]?forward|rewind|skip\s+ahead|skip\s+back)(?![a-z0-9])/) {
+		my $word = $1;
+		($dir, $n, $unit) = ('f', 30, 'seconds');
+		$dir = 'b' if $word =~ /^(?:rewind|skip\s+back)$/;
+	}
+	else {
+		return undef;
+	}
+	$n = 0 + $n;
+	$n *= 60 if $unit =~ /^min/;
+	return undef unless $n >= 1 && $n <= 3600;
+	my $delta = $dir eq 'b' ? -$n : $n;
+	return {
+		action => 'app',
+		app    => 'music',
+		do     => 'transport',
+		params => { action => 'seek_delta', delta => $delta },
+		final  => 1,
+	};
 }
 
 # ---- completion acknowledgments --------------------------------------------
@@ -2632,6 +2740,8 @@ sub data_plan_question {
 	# start point.
 	my $followup = _data_plan_followup($norm, %opts);
 	return $followup if ref $followup eq 'HASH';
+	my $duration_follow = _data_plan_duration_followup($norm, %opts);
+	return $duration_follow if ref $duration_follow eq 'HASH';
 
 	my $period = _data_plan_period($norm, $question);
 	return undef unless $period;

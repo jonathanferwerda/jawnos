@@ -1,4 +1,4 @@
-# tests-for: perl/gb/10_voice_actions_comms.pl lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Routes/voice_music_extra.pm perl/Music/09_remote_control.pl
+# tests-for: perl/gb/10_voice_actions_comms.pl lib/JawnOS/Controller/voice_music_extra.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm lib/JawnOS/Routes/voice_music_extra.pm perl/Music/09_remote_control.pl public/js/manager/websocket/00_console_router.js
 # covers:    The Music transport can seek inside the current track. The app
 #            action declares `percent` beside `action` and accepts seek_percent;
 #            the controller validates 0..100 and calls the browser's existing
@@ -14,6 +14,7 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JawnOSTest;
 
 require './perl/gb/03_engines_and_tools.pl';
@@ -56,8 +57,11 @@ my ($transport) = grep {
 } @gb::app_actions;
 ok($transport, 'the music transport app action is declared');
 ok(exists $transport->{'params'}{'percent'}, 'it declares a percent parameter');
+ok(exists $transport->{'params'}{'delta'}, 'it declares a delta parameter');
 like($transport->{'params'}{'action'} // '', qr/seek_percent/,
 	'its action description names seek_percent');
+like($transport->{'params'}{'action'} // '', qr/seek_delta/,
+	'its action description names seek_delta');
 like($transport->{'params'}{'percent'} // '', qr/0.*100/,
 	'its percent description gives the range');
 like($transport->{'desc'} // '', qr/seek/i, 'its description mentions seeking');
@@ -101,6 +105,48 @@ my (@transport_calls, @calls, @DEFS);
 		is($bc->{'rendered'}{'ok'}, 0,
 			'a bad percent is refused (' . (defined $bad ? $bad : 'missing') . ')');
 		like($bc->{'rendered'}{'error'} // '', qr/0 to 100/,
+			'and the refusal names the range');
+		is(scalar @transport_calls, 0, 'and nothing reaches the player');
+	}
+
+	# ---- a relative seek reads the player clock and sends an absolute time ---
+	{
+		local *Manager::music_transport_state = sub {
+			return { ok => 1, currentTime => 60, duration => 180 };
+		};
+		for my $case ( [ 30, 90 ], [ -30, 30 ], [ 300, 180 ], [ -300, 0 ] ) {
+			my ($delta, $target) = @{$case};
+			@transport_calls = ();
+			my $dc = MusicTransportTestController->new(action => 'seek_delta', delta => "$delta");
+			Manager::action_99710($dc);
+			is($dc->{'rendered'}{'ok'}, 1, "a ${delta}s seek is accepted");
+			is($dc->{'rendered'}{'action'}, 'seek_delta', 'the answer names seek_delta');
+			is($dc->{'rendered'}{'target'}, $target, "it clamps to $target");
+			is(scalar @transport_calls, 1, 'the player is asked once');
+			is($transport_calls[0]{'action'}, 'seek_time', 'with seek_time');
+			is($transport_calls[0]{'opts'}{'time'}, $target, 'and the absolute target');
+		}
+	}
+	{
+		local *Manager::music_transport_state = sub {
+			return { ok => 1, currentTime => 0, duration => 0 };
+		};
+		@transport_calls = ();
+		my $nc = MusicTransportTestController->new(action => 'seek_delta', delta => '30');
+		Manager::action_99710($nc);
+		is($nc->{'rendered'}{'ok'}, 0, 'an unknown track length is refused');
+		like($nc->{'rendered'}{'error'} // '', qr/track length/i, 'and the refusal says why');
+		is(scalar @transport_calls, 0, 'nothing reaches the player');
+	}
+	for my $bad (undef, 'nope', '0', '4000') {
+		@transport_calls = ();
+		my %params = (action => 'seek_delta');
+		$params{'delta'} = $bad if defined $bad;
+		my $bc = MusicTransportTestController->new(%params);
+		Manager::action_99710($bc);
+		is($bc->{'rendered'}{'ok'}, 0,
+			'a bad seek delta is refused (' . (defined $bad ? $bad : 'missing') . ')');
+		like($bc->{'rendered'}{'error'} // '', qr/-3600 to 3600/,
 			'and the refusal names the range');
 		is(scalar @transport_calls, 0, 'and nothing reaches the player');
 	}
@@ -165,6 +211,24 @@ my (@transport_calls, @calls, @DEFS);
 	is(scalar @transport_calls, 1, 'the step reached the transport primitive');
 	is($transport_calls[0]{'action'}, 'seek_percent', 'with a seek');
 	is($transport_calls[0]{'opts'}{'percent'}, 50, 'to 50 percent');
+}
+
+# ---- the helper accepts and forwards seek_time ---------------------------
+# The Music part registers routes when it loads, so it is read as source here;
+# the controller path above already proves the seek_delta call.
+{
+	my $remote = read_file(root() . '/perl/Music/09_remote_control.pl');
+	like($remote, qr/seek_time/, 'the local transport accepts seek_time');
+	like($remote, qr/console_command\('musicTransportLocal', 'seek_time', \$time \+ 0\)/,
+		'and sends the browser the absolute time');
+	like($remote, qr/\$time >= 0/, 'and refuses a negative time');
+}
+
+# ---- the console router passes seek_time its time -------------------------
+{
+	my $router = read_file(root() . '/public/js/manager/websocket/00_console_router.js');
+	like($router, qr/action === 'seek_time'[\s\S]*?time: a\[1\]/,
+		'the console router builds { time } for seek_time');
 }
 
 done_testing();

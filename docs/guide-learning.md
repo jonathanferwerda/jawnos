@@ -317,5 +317,10 @@ train on. The gate is labelled turns, not the toolchain.
    closes two live-history gaps: a model's symbolic bounds (`now`, `this year`,
    `since last christmas`) are resolved before the typed engine runs, and the
    clear volume shapes ("turn the volume up", "set the volume to 20%") are a
-   deterministic intent rather than a guess at an app named volume. An automatic
-   proposal from a thumbs-down remains future work.
+   deterministic intent rather than a guess at an app named volume. A
+   thumbs-down on a model-path turn now files a proposed rule from the
+   deterministic plan (`data_plan_propose_from_turn`, 30-day review), so the
+   person's correction becomes a rule they can approve. The follow-up gaps are
+   closed too: "how much time was that?" repeats the previous span,
+   "since dinner ended" anchors to the appointment's stop, and relative seeks
+   ("fast forward 2 minutes") use the player's own clock.

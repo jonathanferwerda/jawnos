@@ -258,6 +258,18 @@ sub action_34799 {
 				return;
 			}
 		}
+		# A thumbs-down is the correction signal: when the deterministic planner
+		# can read the question, offer the person a plan rule pinning this
+		# phrasing. The Guide files it proposed; the person still approves it.
+		if (!$good) {
+			my $proposed = eval { &subs::data_plan_propose_from_turn($turn) };
+			if (ref $proposed eq 'HASH' && defined $proposed->{'name'}) {
+				$c->render(json => {
+					ok => $ok ? 1 : 0, turn => $turn, plan => $proposed->{'name'},
+				});
+				return;
+			}
+		}
 		$c->render(json => { ok => $ok ? 1 : 0, turn => $turn });
 		return;
 	}

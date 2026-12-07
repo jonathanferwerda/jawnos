@@ -45,7 +45,9 @@ TTL window (the Agent Tools card shows them, the audit reports `review_soon`/`ex
 executor (`action_36856`) passes `visible_app => \&Manager::help_app_visible` (private app/lockdown
 rows dropped) and resolves a model's symbolic bounds (`now`, `this year`, `{ period => ... }`) with
 `data_plan_resolve_bounds` before the typed engine runs. A rule-driven turn records `rule:<name>` in
-`guide_turn.model`, which `scripts/data_plan_audit.pl` counts as a hit. The Guide may propose one
+`guide_turn.model`, which `scripts/data_plan_audit.pl` counts as a hit. A thumbs-down on a
+model-path turn files a proposed rule (`data_plan_propose_from_turn`) when the deterministic
+planner can read the question, with a 30-day review date; a person still approves it. The Guide may propose one
 (`request_tool kind=plan`), a person approves then merges it. Golden set:
 `scripts/data_questions_eval.pl` (fixture and `--live`); read-only audit:
 `scripts/data_plan_audit.pl --days 7` (rule/example/conflict/expiry, hits/misses and recent

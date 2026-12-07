@@ -315,7 +315,9 @@ $(document).on('click', '.help_chat_log span[verdict]', function () {
 	}, function (r) {
 		bar.html(v && r && r.gesture
 			? '<span style="font-size:12px;opacity:.6;">Thanks — I noted that control as a gesture to approve.</span>'
-			: '<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
+			: (r && r.plan
+				? '<span style="font-size:12px;opacity:.6;">Thanks — I noted a plan rule for you to review.</span>'
+				: '<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>'));
 	}).fail(function () {
 		bar.html('<span style="font-size:12px;opacity:.6;">Thanks — noted.</span>');
 	});

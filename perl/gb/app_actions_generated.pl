@@ -1017,9 +1017,10 @@ our @app_actions_generated = (
 		kind => 'write',
 		method => 'post',
 		route => '/manager/music/transport',
-		desc => 'play, pause, skip, stop or seek within the current track',
+		desc => 'play, pause, skip, stop or seek within the current track (a percent or a signed delta)',
 		params => {
-			'action' => 'play, pause, next, previous, stop or seek_percent (required)',
+			'action' => 'play, pause, next, previous, stop, seek_percent or seek_delta (required)',
+			'delta' => 'for seek_delta, seconds to move, positive forward or negative back',
 			'percent' => 'for seek_percent, the position in the current track, 0 to 100',
 		},
 		required => {

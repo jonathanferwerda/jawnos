@@ -89,7 +89,11 @@ var jawnosConsoleCommands = {
 		if (typeof musicToggle === 'function') { musicToggle(a[0], a[1] ? 1 : 0); }
 	},
 	musicTransportLocal: function (a) {
-		if (typeof musicTransportLocal === 'function') { musicTransportLocal(String(a[0]), { percent: a[1] }); }
+		if (typeof musicTransportLocal === 'function') {
+			var action = String(a[0]);
+			var opts = (action === 'seek_time') ? { time: a[1] } : { percent: a[1] };
+			musicTransportLocal(action, opts);
+		}
 	},
 	musicPlayFiles: function (a) {
 		if (typeof musicPlayFiles === 'function') { musicPlayFiles(a[0], a[1] ? 1 : 0, String(a[2] || ''), String(a[3] || '')); }

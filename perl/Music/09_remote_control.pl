@@ -114,7 +114,7 @@ sub music_transport_state {
 sub music_transport_local($action, $opts = {}) {
 	$action = '' unless defined $action;
 	$action = lc $action;
-	return 0 unless $action =~ /^(?:play|pause|toggle|next|prev|stop|open|seek_percent|play_files|play_track|volume|mute|fullscreen)$/;
+	return 0 unless $action =~ /^(?:play|pause|toggle|next|prev|stop|open|seek_percent|seek_time|play_files|play_track|volume|mute|fullscreen)$/;
 	if ($action eq 'play_files') {
 		my $files = $opts->{'files'};
 		return 0 unless ref $files eq 'ARRAY' && scalar @{$files};
@@ -177,6 +177,16 @@ sub music_transport_local($action, $opts = {}) {
 		return 0 unless defined $on && $on =~ /^(?:0|1|on|off|true|false)$/i;
 		my $want = ($on =~ /^(?:1|on|true)$/i) ? 1 : 0;
 		&Websocket::send('server', { console => &Websocket::console_command('musicFullscreenSet', $want) });
+		return 1;
+	}
+	# An absolute time seek is the browser's own clock, the same one its seek
+	# press writes. A negative or non-numeric time never crosses.
+	if ($action eq 'seek_time') {
+		my $time = $opts->{'time'};
+		return 0 unless defined $time && $time =~ /^-?\d+(?:\.\d+)?$/ && $time >= 0;
+		&Websocket::send('server', {
+			console => &Websocket::console_command('musicTransportLocal', 'seek_time', $time + 0)
+		});
 		return 1;
 	}
 	my @args = ($action);
