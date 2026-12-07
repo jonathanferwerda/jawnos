@@ -288,7 +288,7 @@ my $seq = 0;
 	my $plan = subs::data_plan_rule_plan('how much did I spend on cigarettes in the last year');
 	is_deeply(
 		$plan,
-		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' }, confidence => 0.92 },
+		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' }, confidence => 0.92, rule => 'spend_trailing_year' },
 		'the vendor slot is extracted after the period phrase is stripped',
 	);
 
@@ -296,7 +296,7 @@ my $seq = 0;
 	my $money = help::money_spend_plan('how much did I spend on cigarettes in the last year');
 	is_deeply(
 		$money,
-		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' } },
+		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' }, rule => 'spend_trailing_year' },
 		'money_spend_plan returns the approved action with no model',
 	);
 
@@ -304,7 +304,7 @@ my $seq = 0;
 	my $new = help::money_spend_plan('how much did I spend on cigarettes over the past twelve months');
 	is_deeply(
 		$new,
-		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' } },
+		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' }, rule => 'spend_trailing_year' },
 		'a new phrase over known data answers from the rule',
 	);
 
@@ -513,6 +513,52 @@ my $seq = 0;
 	ok( ref $spoken_duration eq 'HASH' && defined $spoken_duration->{'say'}
 		&& length $spoken_duration->{'say'} && $spoken_duration->{'final'},
 		'duration uses the house sayer when it is available' );
+
+	# ---- symbolic bounds ----------------------------------------------------
+	{
+		my $plan = {
+			table => 'appointments', metric => 'count',
+			range => { column => 'timestamp', from => 'this year', to => 'now' },
+		};
+		my $resolved = subs::data_plan_resolve_bounds($plan);
+		is($resolved->{'range'}{'to'}, $NOW, 'now resolves to the current instant');
+		is($resolved->{'range'}{'from'}, ts(2026, 1, 1, 0, 0, 0),
+			'a this-year phrase resolves to its opening instant');
+		is($plan->{'range'}{'to'}, 'now', 'the caller\'s plan is not mutated');
+
+		my $period = subs::data_plan_resolve_bounds({
+			range => { column => 'timestamp', from => { period => 'this_year' }, to => 'now' },
+		});
+		is($period->{'range'}{'from'}, ts(2026, 1, 1, 0, 0, 0),
+			'a { period } bound resolves');
+		my $iso = subs::data_plan_resolve_bounds({
+			range => { column => 'timestamp', from => '2026-01-01', to => '2026-02-01' },
+		});
+		is($iso->{'range'}{'from'}, '2026-01-01', 'an ISO date passes through');
+		my $christmas = subs::data_plan_resolve_bounds({
+			range => { column => 'timestamp', from => 'since last christmas', to => 'now' },
+		});
+		ok(defined $christmas->{'range'}{'from'}
+			&& $christmas->{'range'}{'from'} =~ /^(?:\d{10,}|\d{4}-\d{2}-\d{2})$/,
+			'a since-anchor phrase resolves to a date or instant');
+	}
+
+	# ---- review TTL ---------------------------------------------------------
+	{
+		my $soon = build_spec(%data_base,
+			name => 'soon_rule', review_after => $NOW + 3 * 86_400_000);
+		my $expired = build_spec(%data_base,
+			name => 'expired_rule', review_after => $NOW - 3 * 86_400_000);
+		my $later = build_spec(%data_base,
+			name => 'later_rule', review_after => $NOW + 90 * 86_400_000);
+		set_specs($soon, $expired, $later);
+		my $review = subs::data_plan_rules_review(14);
+		my %by_name = map { ($_->{'name'} // '') => $_ } @{$review};
+		ok($by_name{'soon_rule'}, 'a rule due within 14 days is in the review list');
+		ok($by_name{'expired_rule'} && $by_name{'expired_rule'}{'expired'},
+			'an expired rule is listed as expired');
+		ok(!$by_name{'later_rule'}, 'a rule due later is not prompted yet');
+	}
 
 	# ---- no rule: the built-in is byte-for-byte unchanged ------------------
 	clear_rules();

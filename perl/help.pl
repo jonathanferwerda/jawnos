@@ -2452,6 +2452,12 @@ sub media_intent_plan {
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
 
+	# Volume is a house read/write, not media, but the deterministic intent
+	# hook is the same one and the model kept confusing it with an app named
+	# "volume". Answer the clear shapes here instead.
+	my $volume = _volume_intent_plan($norm);
+	return $volume if $volume;
+
 	if ($norm =~ /(?<![a-z0-9])(?:go\s+to\s+|skip\s+to\s+|play\s+(?:the\s+)?)?(?:the\s+)?(next|previous|prev)\s+(?:chapter|episode|track)(?![a-z0-9])/) {
 		my $dir = $1 eq 'prev' ? 'previous' : $1;
 		return {
@@ -2469,6 +2475,44 @@ sub media_intent_plan {
 		return { action => 'play_music', query => _media_intent_query($rest), final => 1 };
 	}
 
+	return undef;
+}
+
+# ---- volume ---------------------------------------------------------------
+# "turn the volume up", "turn up the volume by 5", "set the volume to 20%" and
+# "volume down" are a closed shape over the sound app's declared set_volume
+# action. A number outside 5..100 is left to the model/action so it can say the
+# range rather than silently clamp.
+sub _volume_intent_plan {
+	my ($norm) = @_;
+	return undef unless defined $norm && length $norm;
+	my $sound = { action => 'app', app => 'sound', do => 'set_volume', final => 1 };
+	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(?:the\s+)?(?:house\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:percent|%)?(?![a-z0-9])/) {
+		my $level = 0 + $1;
+		return undef unless $level >= 5 && $level <= 100;
+		return { %{$sound}, params => { volume => "$level" } };
+	}
+	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(?:the\s+)?(?:house\s+)?volume\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+		my ($dir, $step) = ($1, $2);
+		$step = 10 unless defined $step && length $step;
+		$step = 0 + $step;
+		return undef unless $step > 0 && $step <= 100;
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+	}
+	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(up|down)\s+(?:the\s+)?(?:house\s+)?volume(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+		my ($dir, $step) = ($1, $2);
+		$step = 10 unless defined $step && length $step;
+		$step = 0 + $step;
+		return undef unless $step > 0 && $step <= 100;
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+	}
+	if ($norm =~ /(?<![a-z0-9])volume\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+		my ($dir, $step) = ($1, $2);
+		$step = 10 unless defined $step && length $step;
+		$step = 0 + $step;
+		return undef unless $step > 0 && $step <= 100;
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+	}
 	return undef;
 }
 

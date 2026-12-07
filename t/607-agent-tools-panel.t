@@ -31,6 +31,7 @@ like $partial, qr/&subs::ui\('Agent tools'\)/, 'the card is headed Agent tools';
 like $partial, qr/&subs::ui\('The Guide may propose a capability/, 'the card explains the Guide proposes and the Coding agent builds';
 like $partial, qr/id="agent_tools_filter"/, 'the card has a status filter';
 like $partial, qr/id="agent_tools_rows"/, 'the card has the rows container';
+like $partial, qr/id="agent_tools_review"/, 'the card has a plan review note';
 like $partial, qr/id="agent_tools_merge_device"/, 'the card has a merge device picker';
 like $partial, qr/&subs::ui\('Build and merge on'\)/, 'the picker names the build and merge machine';
 like $partial, qr/qa_nightly_device/, 'the picker defaults to the QA machine when one is chosen';
@@ -53,6 +54,8 @@ foreach my $route (@routes) {
 	like $js, qr/\Q$route->[1]\E/, "the JS names the $route->[0] route";
 }
 like $js, qr/agent_tools_rows/, 'the JS fills the rows container';
+like $js, qr/agentToolsPaintReview/, 'the JS paints the plan review note';
+like $js, qr/plans_review/, 'the JS reads the review list from the list answer';
 foreach my $label (qw(Build Approve Reject Merge Disable)) {
 	like $js, qr/agentToolsT\('\Q$label\E'\)/, "the $label button label is translated on demand";
 }

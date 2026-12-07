@@ -310,6 +310,12 @@ train on. The gate is labelled turns, not the toolchain.
    the read-only money action is a person-approved data change rather than a
    deploy. `scripts/data_questions_eval.pl` proves the two rules answer with no
    model; `scripts/data_plan_audit.pl --days 7` is the read-only ledger of
-   broken examples, conflicts, expiry and recent misses. Hit/miss telemetry per
-   rule, review TTL prompts and an automatic proposal from a thumbs-down remain
-   future work; v1 records the proposal and the audit, not a per-turn write.
+   broken examples, conflicts, expiry, hits/misses and recent misses. A
+   rule-driven turn records `rule:<name>` in `guide_turn.model`, so the ledger is
+   the telemetry with no per-turn counter write; the Agent Tools card prompts
+   when a rule's review date is due, and the audit reports it. The same change
+   closes two live-history gaps: a model's symbolic bounds (`now`, `this year`,
+   `since last christmas`) are resolved before the typed engine runs, and the
+   clear volume shapes ("turn the volume up", "set the volume to 20%") are a
+   deterministic intent rather than a guess at an app named volume. An automatic
+   proposal from a thumbs-down remains future work.

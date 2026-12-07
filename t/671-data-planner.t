@@ -399,6 +399,20 @@ my $confident_plan = {
 	is($args->{'metric'}, 'count', 'and keeps its metric');
 }
 
+# A plan that came from an approved rule records the rule in the turn model, so
+# the audit can count a hit from the ledger without a second write.
+{
+	my ($out, $calls) = act(
+		'how many cigarettes this year',
+		{ plan => $confident_plan, confidence => 0.9, rule => 'count_cigarettes' },
+		'{"action":"say","text":"the model answered"}',
+	);
+	is($calls, 0, 'a rule-driven plan needs no model');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'model'}, 'rule:count_cigarettes', 'the turn model names the rule');
+	is($row->{'path'}, 'data', 'the rule turn still names path data');
+}
+
 {
 	my ($out, $calls) = act(
 		'how many appointments did I have last week',

@@ -35,7 +35,7 @@ my $db = $sql->db;
 
 $db->query('create table settings (setting text, app text, value text, device text)');
 $db->query('create table agent_tools (uuid text, updated_at text, kind text, status text, spec text, spec_hash text, note text)');
-$db->query('create table guide_turn (uuid text, timestamp text, question text, path text, outcome text, action_ok text)');
+$db->query('create table guide_turn (uuid text, timestamp text, question text, path text, model text, outcome text, action_ok text)');
 
 my $now = int(time() * 1000);
 
@@ -121,21 +121,21 @@ $db->query(
 
 # A turn that the rule should have answered, but went to the model.
 $db->query(
-	'insert into guide_turn (uuid, timestamp, question, path, outcome, action_ok) values (?, ?, ?, ?, ?, ?)',
+	'insert into guide_turn (uuid, timestamp, question, path, model, outcome, action_ok) values (?, ?, ?, ?, ?, ?, ?)',
 	'turn-miss', $now - 3600 * 1000,
-	'how much did I spend on coffee in the last year', 'model', '', '1',
+	'how much did I spend on coffee in the last year', 'model', 'deepseek', '', '1',
 );
 # A failed turn close to the same example: correction evidence.
 $db->query(
-	'insert into guide_turn (uuid, timestamp, question, path, outcome, action_ok) values (?, ?, ?, ?, ?, ?)',
+	'insert into guide_turn (uuid, timestamp, question, path, model, outcome, action_ok) values (?, ?, ?, ?, ?, ?, ?)',
 	'turn-correct', $now - 1800 * 1000,
-	'how much did I spend on coffee in the last year please', 'model', 'failed', '0',
+	'how much did I spend on coffee in the last year please', 'model', 'deepseek', 'failed', '0',
 );
-# A turn the deterministic path did answer: not a miss.
+# A turn the deterministic path did answer: not a miss, and a rule hit.
 $db->query(
-	'insert into guide_turn (uuid, timestamp, question, path, outcome, action_ok) values (?, ?, ?, ?, ?, ?)',
+	'insert into guide_turn (uuid, timestamp, question, path, model, outcome, action_ok) values (?, ?, ?, ?, ?, ?, ?)',
 	'turn-data', $now - 900 * 1000,
-	'how much did I spend on coffee in the last year', 'data', 'ran', '1',
+	'how much did I spend on coffee in the last year', 'data', 'rule:valid_spend', 'ran', '1',
 );
 
 # --------------------------------------------------------------- run it
@@ -168,6 +168,8 @@ my %rule = map { ($_->{'name'} // '') => $_ } @{ $report->{'rules'} || [] };
 ok($rule{'valid_spend'}, 'the valid rule is reported');
 is($rule{'valid_spend'}{'valid'}, 1, 'the valid rule still validates');
 is($rule{'valid_spend'}{'hash_ok'}, 1, 'and its hash is not reported as drifted');
+is($rule{'valid_spend'}{'hits'}, 1, 'a rule:<name> turn counts as a hit');
+is($rule{'valid_spend'}{'misses'}, 2, 'the model-path matches count as misses');
 
 my @findings = @{ $report->{'findings'} || [] };
 sub findings_of {

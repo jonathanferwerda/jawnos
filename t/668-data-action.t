@@ -46,6 +46,7 @@ require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 }
 
 # Run one data plan through the route with the typed engine stubbed.
+my @DATA_CALLS;
 sub run_data {
 	my ($action, $reply) = @_;
 	my $c = DataActionTestController->new(param => {
@@ -53,7 +54,11 @@ sub run_data {
 		turn   => '',
 		app    => '',
 	});
-	local *subs::data_query_run = sub { return $reply };
+	local *subs::data_query_run = sub {
+		my ($plan, $opts) = @_;
+		push @DATA_CALLS, { plan => { %{ $plan || {} } }, opts => $opts || {} };
+		return $reply;
+	};
 	Manager::action_36856($c);
 	return $c->{'rendered'} || {};
 }
@@ -147,6 +152,66 @@ sub run_data {
 	is($out->{'ok'}, 0, 'a failed data read fails');
 	like($out->{'error'}, qr/unknown_column:x/, 'the failure carries the named error');
 	ok(!exists $out->{'terminal'}, 'a failed data read carries no terminal marker');
+}
+
+# ---- a symbolic bound is resolved before the engine sees it ----------------
+{
+	@DATA_CALLS = ();
+	my $out = run_data(
+		{
+			action => 'data', table => 'appointments', metric => 'count',
+			range => { column => 'timestamp', from => 'this year', to => 'now' },
+		},
+		{ ok => 1, columns => ['count'], rows => [ { count => 1 } ], row_count => 1 },
+	);
+	is($out->{'ok'}, 1, 'a symbolic data plan runs');
+	my $range = ($DATA_CALLS[0] || {})->{'plan'}{'range'} || {};
+	like($range->{'to'} // '', qr/^\d{10,}$/, 'now reaches the engine as an instant');
+	like($range->{'from'} // '', qr/^(?:\d{10,}|\d{4}-\d{2}-\d{2})$/,
+		'this year reaches the engine as a date or instant');
+}
+
+# ---- the executor passes the app visibility gate --------------------------
+{
+	local *Manager::help_app_visible = sub {
+		my ($app, $device) = @_;
+		return $app eq 'private_app' ? 0 : 1;
+	};
+	@DATA_CALLS = ();
+	run_data(
+		{ action => 'data', table => 'appointments', metric => 'count' },
+		{ ok => 1, columns => ['count'], rows => [ { count => 0 } ], row_count => 0 },
+	);
+	my $opts = ($DATA_CALLS[0] || {})->{'opts'} || {};
+	is(ref $opts->{'visible_app'}, 'CODE', 'the executor passes visible_app');
+	is($opts->{'visible_app'}->('music'), 1, 'a visible app is kept');
+	is($opts->{'visible_app'}->('private_app'), 0, 'a private app is dropped');
+}
+
+# ---- volume is a deterministic intent, not a guess at an app named volume --
+{
+	is_deeply(
+		help::media_intent_plan('turn the volume up'),
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '10' }, final => 1 },
+		'turn the volume up sets a positive delta',
+	);
+	is_deeply(
+		help::media_intent_plan('turn up the volume by 5'),
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '5' }, final => 1 },
+		'turn up the volume by N is the step the person said',
+	);
+	is_deeply(
+		help::media_intent_plan('set the volume to 20%'),
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => '20' }, final => 1 },
+		'set the volume to N percent sets the level',
+	);
+	is_deeply(
+		help::media_intent_plan('volume down'),
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '-10' }, final => 1 },
+		'volume down is a negative delta',
+	);
+	ok(!defined help::media_intent_plan('set the volume to 200%'),
+		'an out-of-range level is left to the model/action');
 }
 
 # ---- prompt_tool_set: analytical earns data, music does not ----------------

@@ -194,6 +194,22 @@ function agentToolsPaint(rows) {
 	shown.forEach(function(row) { box.append(agentToolsRow(row)); });
 }
 
+// A plan rule carries a review date. The panel says which rules are due or
+// overdue beside the list, so a rule that no longer matches the house is seen
+// and disabled rather than quietly trusted.
+function agentToolsPaintReview(list) {
+	var box = $('#agent_tools_review');
+	if (!box.length) { return; }
+	if (!Array.isArray(list) || !list.length) { box.text(''); return; }
+	var parts = list.map(function(item) {
+		var ms = Number(item && item.review_after);
+		var day = (isFinite(ms) && ms > 0) ? new Date(ms).toLocaleDateString() : '';
+		var when = item && item.expired ? agentToolsT('overdue') : agentToolsT('review by');
+		return (item && item.name ? item.name : '') + (day ? ' (' + when + ' ' + day + ')' : '');
+	});
+	box.text(agentToolsT('Plan rules to review') + ': ' + parts.join('; '));
+}
+
 function agentToolsRender(r) {
 	var box = $('#agent_tools_rows');
 	if (!box.length) { return; }
@@ -203,6 +219,7 @@ function agentToolsRender(r) {
 		return;
 	}
 	agentToolsCache = agentToolsRows(r);
+	agentToolsPaintReview(r && r.plans_review);
 	agentToolsPaint(agentToolsCache);
 }
 

@@ -255,10 +255,23 @@ rule's `words` joined with spaces in the row's `words` column.
   built-in or model answers), and `scripts/data_plan_audit.pl` reports it. The
   review row shows the rule's words, pattern and example questions.
 - A plan runs through the same `action_36856` executor as a model or built-in
-  plan, so it adds no gate of its own. `DataQuery` enforces `app_allow` and
-  `visible_app` when the caller supplies them; the executor currently supplies
-  none, which is the pre-existing boundary for every data read (built-in, model
-  or plan), unchanged here and tracked separately.
+  plan. That executor passes `visible_app => \&Manager::help_app_visible`, so a
+  private app, an enemy's app in a lockdown, or a private app outside a
+  revealed place never reaches the answer (the same gate the recall/records
+  reads use). `app_allow` remains available to a caller that has an explicit
+  allowlist. The executor also resolves a model's symbolic bounds (`now`,
+  `this year`, `since last christmas`, `{ period => ... }`) with
+  `DataPlanRegistry::data_plan_resolve_bounds` before the typed engine sees
+  them, so a correct plan is not refused as "not an epoch time or date".
+- A rule-driven turn records `rule:<name>` in its `guide_turn.model`; the path
+  stays `data`/`fast`. `scripts/data_plan_audit.pl` counts those rows as hits
+  and a question whose words reach a rule but whose turn did not run it as a
+  miss, so the ledger is the telemetry without a second write per turn.
+- A rule's `review_after` is a TTL. `DataPlanRegistry::data_plan_rules_review`
+  returns the active and expired rules due within 14 days; the Agent Tools card
+  shows them as "Plan rules to review" and the audit reports `review_soon` and
+  `expired`. There is no automatic extension: a person extends the date or
+  disables the rule.
 
 ### Training (Watch me)
 

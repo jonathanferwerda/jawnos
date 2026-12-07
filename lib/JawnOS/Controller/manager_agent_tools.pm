@@ -32,8 +32,14 @@ sub action_86200 {
 	}
 	my $tools = eval { &subs::agent_tool_list(\%opts) };
 	$tools = [] unless ref $tools eq 'ARRAY';
+	my $review = eval { &subs::data_plan_rules_review(14) };
+	$review = [] unless ref $review eq 'ARRAY';
 
-	$c->render(json => { tools => $tools, devices => &agent_tools_devices() });
+	$c->render(json => {
+		tools => $tools,
+		devices => &agent_tools_devices(),
+		plans_review => $review,
+	});
 }
 
 # The device picker's choices: the machine that builds a proposal and merges a

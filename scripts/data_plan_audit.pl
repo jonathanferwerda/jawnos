@@ -14,15 +14,16 @@
 #      resolve the fields the example expects (a broken example is reported);
 #   c. conflicts: two rules that tie on an example;
 #   d. expired rules and rules whose review_after is within seven days;
-#   e. correction evidence from the recent guide_turn ledger: a question that
-#      matches a rule's words/pattern but was answered off the deterministic
-#      paths is a rule_miss candidate; a failed turn close to an example is a
-#      correction_candidate. Only the person's question text is printed, capped.
+#   e. hits and misses from the recent guide_turn ledger: a turn whose model is
+#      `rule:<name>` is a hit; a question that matches a rule's words/pattern but
+#      was answered off the deterministic paths is a rule_miss candidate; a
+#      failed turn close to an example is a correction_candidate. Only the
+#      person's question text is printed, capped.
 #
 # Strictly read-only: the database is opened with PRAGMA query_only = 1 and the
-# script never writes a row, a setting or a file. There is deliberately no
-# per-turn hit/miss write yet - the audit is the telemetry; a per-turn counter is
-# future work (see the plan's "Planner integration" / Phase 4).
+# script never writes a row, a setting or a file. A rule-driven turn records
+# `rule:<name>` in its model, so the ledger is the hit/miss telemetry and no
+# per-turn counter write is needed.
 #
 # Exit 0 when the audit ran (findings are not failures), 2 on usage/setup errors.
 use strict;
@@ -346,14 +347,14 @@ sub audit {
 	my %failed_outcome = map { $_ => 1 } qw(failed undone ignored repeated unverified);
 	my $turns = eval {
 		subs::db_query(
-			q{select uuid, timestamp, question, path, outcome, action_ok from guide_turn
+			q{select uuid, timestamp, question, path, model, outcome, action_ok from guide_turn
 			  where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ?
 			  order by cast(timestamp as integer) desc limit 200},
 			$SINCE, $NOW,
 		)->hashes->to_array;
 	};
 	$turns = [] unless ref $turns eq 'ARRAY';
-	my (%miss_seen, %correction_seen);
+	my (%miss_seen, %correction_seen, %rule_hits, %rule_misses);
 	for my $row (@{$turns}) {
 		next unless ref $row eq 'HASH';
 		my $question = $row->{'question'} // '';
@@ -361,6 +362,10 @@ sub audit {
 		my $norm = normalize_question($question);
 		my $path = lc($row->{'path'} // '');
 		my $on_data_path = $allowed{$path} ? 1 : 0;
+		# A rule-driven turn records `rule:<name>` in the turn's model, so the
+		# audit can count hits from the ledger without a second write per turn.
+		my $model = $row->{'model'} // '';
+		$rule_hits{$1}++ if $model =~ /^rule:(.+)$/;
 
 		my $match = eval { subs::data_plan_rule_match($question) };
 		my $winner = (ref $match eq 'HASH' && ref $match->{'rule'} eq 'HASH')
@@ -390,6 +395,7 @@ sub audit {
 
 			my $excerpt = audit_excerpt($question);
 			if (!$on_data_path) {
+				$rule_misses{$name}++;
 				my $key = join("\0", $name, $norm);
 				unless ($miss_seen{$key}++) {
 					push @findings, {
@@ -420,6 +426,13 @@ sub audit {
 		}
 	}
 
+	# Hits and misses are the ledger's own count; a miss is a question whose
+	# words reach the rule but whose turn did not run it.
+	for my $info (@active) {
+		$info->{'hits'}   = $rule_hits{ $info->{'name'} } // 0;
+		$info->{'misses'} = $rule_misses{ $info->{'name'} } // 0;
+	}
+
 	my %count;
 	$count{ $_->{'type'} }++ for @findings;
 	return {
@@ -444,7 +457,8 @@ sub audit {
 			examples             => $checked,
 			example_mismatch     => ($count{'example_mismatch'} || 0),
 			conflict             => ($count{'conflict'} || 0),
-			rule_miss            => ($count{'rule_miss'} || 0),
+			rule_hits            => scalar(grep { ($_->{'hits'} // 0) > 0 } @active),
+			rule_misses          => ($count{'rule_miss'} || 0),
 			correction_candidate => ($count{'correction_candidate'} || 0),
 		},
 	};
@@ -535,6 +549,8 @@ sub print_report {
 			if defined $rule->{'format'} && length $rule->{'format'};
 		print '      review: ', ($rule->{'review_date'} // $rule->{'review_after'} // 'none'),
 			"\n" if defined $rule->{'review_after'};
+		print '      hits: ', ($rule->{'hits'} // 0), ', misses: ', ($rule->{'misses'} // 0), "\n"
+			if defined $rule->{'hits'} || defined $rule->{'misses'};
 		for my $example (@{ ref $rule->{'examples'} eq 'ARRAY' ? $rule->{'examples'} : [] }) {
 			next unless ref $example eq 'HASH';
 			print '      example: ', audit_excerpt($example->{'question'}, 100), "\n";
@@ -575,9 +591,9 @@ sub print_report {
 	print "\nsummary: ", join(', ',
 		map { $_ . '=' . $summary->{$_} }
 		grep { $summary->{$_} }
-		qw(invalid hash_mismatch expired review_soon example_mismatch conflict rule_miss correction_candidate)
+		qw(invalid hash_mismatch expired review_soon example_mismatch conflict rule_misses correction_candidate)
 	), "\n" if grep { $summary->{$_} }
-		qw(invalid hash_mismatch expired review_soon example_mismatch conflict rule_miss correction_candidate);
+		qw(invalid hash_mismatch expired review_soon example_mismatch conflict rule_misses correction_candidate);
 	print "done - nothing written.\n";
 	return;
 }

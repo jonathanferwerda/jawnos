@@ -673,7 +673,8 @@ sub action_34818 {
 				window_app => $window_app,
 				question => $question,
 				answer => $answer,
-				model => 'learned',
+				model => (defined $fast->{'rule'} && length $fast->{'rule'})
+					? 'rule:' . $fast->{'rule'} : 'learned',
 				latency_ms => &subs::rightNow() - $started,
 				action => $verb,
 				action_args => $fast->{'params'},
@@ -709,7 +710,8 @@ sub action_34818 {
 				window_app => $window_app,
 				question => $question,
 				answer => '',
-				model => 'planner',
+				model => (defined $auto->{'rule'} && length $auto->{'rule'})
+					? 'rule:' . $auto->{'rule'} : 'planner',
 				latency_ms => &subs::rightNow() - $started,
 				action => 'data',
 				action_args => { %{ $auto->{'plan'} } },
@@ -1375,12 +1377,23 @@ sub action_36856 {
 		# a missing or failing engine is a named error the model can correct.
 		my %plan = %{$action};
 		delete $plan{'action'};
+		# A model may write a symbolic bound (`now`, `this year`); resolve it with
+		# the same reader the rule planner uses so the typed engine sees an instant.
+		my $resolved = eval { &subs::data_plan_resolve_bounds(\%plan) };
+		%plan = %{$resolved} if ref $resolved eq 'HASH';
 		# The typed engine lands as its own change; build the name so t/49's
 		# static check does not read it as a call to a sub that is not here yet.
 		my $engine = 'subs::' . 'data_query_run';
+		my $device = &subs::device_setter();
 		my $r = eval {
 			no strict 'refs';
-			&{$engine}(\%plan, { device => &subs::device_setter() });
+			&{$engine}(\%plan, {
+				device => $device,
+				# The same app gate the recall/records reads use: a private app,
+				# an enemy's app in a lockdown, or a private app outside a revealed
+				# place never reaches the answer.
+				visible_app => sub { &Manager::help_app_visible($_[0], $device) ? 1 : 0 },
+			});
 		};
 		my $died = $@;
 		if (ref $r eq 'HASH' && $r->{'ok'}) {

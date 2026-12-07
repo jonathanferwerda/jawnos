@@ -829,9 +829,28 @@ sub _data_plan_rule_resolve_slots {
 	return $value;
 }
 
-# Turn `{ period => 'this_year' }` and `now` in a range into epoch-ms bounds.
-# The help planner is the authority; when it is absent a running window ends at
-# now and begins a year back (the one case a unit test can still check).
+# The bounds a named period covers: the help planner is the authority; when it
+# is absent a running window ends at now and begins a year back.
+sub _data_plan_rule_period_range_named {
+	my ($name) = @_;
+	return undef unless defined $name && length $name;
+	my $now = &_data_plan_rule_now();
+	my ($begin, $end) = eval { &help::_data_plan_period_range($name) };
+	# since_christmas is an anchor, not a calendar unit; the help planner's
+	# period_dates is the reader for it (and for a since_date).
+	if (!defined $begin || !defined $end) {
+		($begin, $end) = eval { &help::_data_plan_period_dates({ name => $name }) };
+	}
+	if (!defined $begin || !defined $end) {
+		($begin, $end) = ($now - 365 * 86400000, $now) if $name eq 'trailing_year';
+		($begin, $end) = ($now, $now) unless defined $begin && defined $end;
+	}
+	return [ $begin, $end ];
+}
+
+# Turn `{ period => 'this_year' }`, `now`, or a period phrase a model wrote as
+# the bound (`this year`, `last christmas`) into epoch-ms bounds. The help
+# planner is the authority; a literal ISO date or epoch passes through.
 sub _data_plan_rule_resolve_range {
 	my ($range) = @_;
 	return undef unless ref $range eq 'HASH';
@@ -843,26 +862,63 @@ sub _data_plan_rule_resolve_range {
 			$range->{$side} = $now;
 			next;
 		}
+		if (defined $value && !ref $value && length $value && $value !~ /^\d{10,}$/) {
+			my $bounds = &_data_plan_rule_period_bounds($value);
+			if ($bounds) {
+				$range->{$side} = $bounds->[ $side eq 'from' ? 0 : 1 ];
+				next;
+			}
+		}
 		next unless ref $value eq 'HASH' && exists $value->{'period'};
-		my $name = $value->{'period'} // '';
-		my ($begin, $end) = eval { &help::_data_plan_period_range($name) };
-		# since_christmas is an anchor, not a calendar unit; the help planner's
-		# period_dates is the reader for it (and for a since_date).
-		if (!defined $begin || !defined $end) {
-			($begin, $end) = eval { &help::_data_plan_period_dates({ name => $name }) };
-		}
-		if (!defined $begin || !defined $end) {
-			($begin, $end) = ($now - 365 * 86400000, $now) if $name eq 'trailing_year';
-			($begin, $end) = ($now, $now) unless defined $begin && defined $end;
-		}
-		$range->{$side} = ($side eq 'from') ? $begin : $end;
+		my $bounds = &_data_plan_rule_period_range_named($value->{'period'} // '');
+		$range->{$side} = $bounds ? $bounds->[ $side eq 'from' ? 0 : 1 ] : $now;
 	}
 	return $range;
 }
 
+# A period phrase a person or model wrote in a range, resolved through the same
+# phrase table the planner uses. undef when the text names no period.
+sub _data_plan_rule_period_bounds {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text && length $text;
+	my $norm = &_data_plan_rule_normalize_text($text);
+	return undef unless length $norm;
+	my $period = eval { &help::_data_plan_period($norm, $text) };
+	return undef unless ref $period eq 'HASH' && length($period->{'name'} // '');
+	return &_data_plan_rule_period_range_named($period->{'name'});
+}
+
+sub _data_plan_rule_deep_copy {
+	my ($value) = @_;
+	if (ref $value eq 'ARRAY') {
+		return [ map { &_data_plan_rule_deep_copy($_) } @{$value} ];
+	}
+	if (ref $value eq 'HASH') {
+		my %copy;
+		$copy{$_} = &_data_plan_rule_deep_copy($value->{$_}) for keys %{$value};
+		return \%copy;
+	}
+	return $value;
+}
+
+# Normalize the symbolic bounds a model may hand the `data` action. The rule
+# planner already resolves its own; this is the same reader for a raw plan, so
+# a model that writes `to: "now"` or `from: "this year"` answers instead of
+# failing `appointments.timestamp is not an epoch time or date`. The caller's
+# plan is never mutated.
+sub data_plan_resolve_bounds {
+	my ($plan) = @_;
+	return undef unless ref $plan eq 'HASH';
+	my $copy = &_data_plan_rule_deep_copy($plan);
+	&_data_plan_rule_resolve_range($copy->{'range'})
+		if ref $copy->{'range'} eq 'HASH';
+	return $copy;
+}
+
 # The planner entry point: match a rule, resolve its slots and return the same
 # shape a built-in returns (a data plan with confidence, or an action). undef
-# when no rule applies.
+# when no rule applies. `rule` names the rule so the turn ledger can count a
+# hit without a second write.
 sub data_plan_rule_plan {
 	my ($question, %opts) = @_;
 	my $match = &data_plan_rule_match($question, %opts);
@@ -873,6 +929,7 @@ sub data_plan_rule_plan {
 	return undef unless $eval;
 	my $values = $eval->{'slots'} || {};
 	my $confidence = 0 + ($rule->{'confidence'} // 0.9);
+	my $name = $rule->{'name'} // '';
 	if (($rule->{'kind'} // '') eq 'data') {
 		my $missing = 0;
 		my $resolved = &_data_plan_rule_resolve_slots($rule->{'data'}, $values, \$missing);
@@ -881,7 +938,7 @@ sub data_plan_rule_plan {
 			$resolved->{'range'} = &_data_plan_rule_resolve_range($resolved->{'range'});
 			return undef unless ref $resolved->{'range'} eq 'HASH';
 		}
-		return { plan => $resolved, confidence => $confidence };
+		return { plan => $resolved, confidence => $confidence, rule => $name };
 	}
 	if (($rule->{'kind'} // '') eq 'action' && ref $rule->{'action'} eq 'HASH') {
 		my $action = $rule->{'action'};
@@ -898,9 +955,33 @@ sub data_plan_rule_plan {
 		elsif (defined $vendor && !ref $vendor && length $vendor) {
 			$params{'vendor'} = $vendor;
 		}
-		return { action => 'money', params => \%params, confidence => $confidence };
+		return { action => 'money', params => \%params, confidence => $confidence, rule => $name };
 	}
 	return undef;
+}
+
+# Rules whose review date is within $days (default 14) or already past. The
+# live reader skips an expired rule, so this asks for expired entries too: it is
+# the panel's and the audit's review prompt.
+sub data_plan_rules_review {
+	my ($days) = @_;
+	$days = 14 unless defined $days && !ref $days && $days =~ /^\d+$/;
+	my $now = &_data_plan_rule_now();
+	my $until = $now + $days * 86400000;
+	my $rules = &data_plan_rules_active(include_expired => 1);
+	my @out;
+	for my $rule ( @{ ref $rules eq 'ARRAY' ? $rules : [] } ) {
+		next unless ref $rule eq 'HASH';
+		my $after = $rule->{'review_after'};
+		next unless defined $after && $after =~ /^\d+$/ && $after <= $until;
+		push @out, {
+			name         => $rule->{'name'} // '',
+			review_after => 0 + $after,
+			expired      => $after < $now ? 1 : 0,
+		};
+	}
+	@out = sort { $a->{'review_after'} <=> $b->{'review_after'} } @out;
+	return \@out;
 }
 
 # Format a resolved value for speech. Returns { say => <text>, final => 1 } or

@@ -40,10 +40,16 @@ phrases. A rule is closed JSON (`pattern` of `all`/`any`/`none` plus `slots`, a 
 read-only `money` action, a `format` and 1..5 examples), validated against `DataCatalog` and
 `DataQuery::data_query_sql`, stored as `agent_tools.kind = 'plan'` and merged into the synced
 `__president/data_plan_rules` setting. `data_plan_rules_active()` is the live list; a disabled,
-expired or hash-drifted rule is skipped. The Guide may propose one (`request_tool kind=plan`), a
-person approves then merges it. Golden set: `scripts/data_questions_eval.pl` (fixture and
-`--live`); read-only audit: `scripts/data_plan_audit.pl --days 7` (rule/example/conflict/expiry
-and recent `guide_turn` misses). V1 is read-only: no new primitive, table, column or raw SQL.
+expired or hash-drifted rule is skipped. `data_plan_rules_review()` returns the rules due within a
+TTL window (the Agent Tools card shows them, the audit reports `review_soon`/`expired`). The data
+executor (`action_36856`) passes `visible_app => \&Manager::help_app_visible` (private app/lockdown
+rows dropped) and resolves a model's symbolic bounds (`now`, `this year`, `{ period => ... }`) with
+`data_plan_resolve_bounds` before the typed engine runs. A rule-driven turn records `rule:<name>` in
+`guide_turn.model`, which `scripts/data_plan_audit.pl` counts as a hit. The Guide may propose one
+(`request_tool kind=plan`), a person approves then merges it. Golden set:
+`scripts/data_questions_eval.pl` (fixture and `--live`); read-only audit:
+`scripts/data_plan_audit.pl --days 7` (rule/example/conflict/expiry, hits/misses and recent
+`guide_turn` misses). V1 is read-only: no new primitive, table, column or raw SQL.
 
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name
 must not be asked to trust a private CA); the peer listener on **main port + 6** carries a leaf from
