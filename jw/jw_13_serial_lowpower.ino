@@ -21,55 +21,54 @@ static void tilt_serial_command(String line) {
   }
   else if (line == "tiltsim") {
     // feed the machine raises without moving the watch, using the poses the
-    // 2026-10-09 captures actually held; the real sensor samples are ignored
-    // while this runs. If a raise is said while dozing, the doze should end
-    // and the screen sit for a short look.
+    // 2026-12-07 field capture actually held (rest z ~9-10, look z ~0-2); the
+    // real sensor samples are ignored while this runs. If a raise is said while
+    // dozing, the doze should end and the screen sit for a short look.
     wrist_sim = true;
-    // those captures turned z UP toward the face; the runtime sign may be the
-    // field default (-1), so pin +1 for the replay and put it back afterwards
+    // the field watch turns z DOWN toward the face; pin that sign for the
+    // replay and put the runtime value back afterwards
     float saved_sign = wrist_raise_sign;
-    wrist_raise_sign = 1.0f;
-    // phase 1: the worn raise -- arm hanging at the side, then a fast turn up
-    // to the face (the real dwell settled at z 7.4). Must detect.
+    wrist_raise_sign = -1.0f;
+    // phase 1: the worn raise -- resting screen tilted up/away, then a fast
+    // turn to the reading pose (z ~1.5). Must detect.
     wristPollReset();
-    for (int i = 0; i < 40; i++) { wristPollStep(-0.6f, 9.6f, -1.1f, millis()); delay(30); }
+    for (int i = 0; i < 40; i++) { wristPollStep(-2.8f, -1.0f, 9.5f, millis()); delay(30); }
     for (int i = 0; i <= 8; i++) {
       float t = i / 8.0f;
-      wristPollStep(-0.6f - 5.6f * t, 9.6f - 8.0f * t, -1.1f + 8.5f * t, millis());
+      wristPollStep(-2.8f + 2.2f * t, -1.0f + 10.6f * t, 9.5f - 8.0f * t, millis());
       delay(30);
     }
     bool look = false;
     for (int i = 0; i < 20; i++) {
-      if (wristPollStep(-6.2f, 1.6f, 7.4f, millis())) { look = true; }
+      if (wristPollStep(-0.6f, 9.6f, 1.5f, millis())) { look = true; }
       delay(30);
     }
-    // phase 2: the walk -- the arm swinging (the pose it holds while walking)
-    // turning up to a reading look (z 7.0, the worn pose on the user's right
-    // arm). Must detect even though the arm was moving.
+    // phase 2: the walk -- the arm swinging at the resting pose, turning up to a
+    // reading look (z ~1.8). Must detect even though the arm was moving.
     wristPollReset();
-    for (int i = 0; i < 40; i++) { wristPollStep(8.0f, -3.0f, 1.0f, millis()); delay(30); }
+    for (int i = 0; i < 40; i++) { wristPollStep(-3.0f, -1.0f, 9.4f, millis()); delay(30); }
     for (int i = 0; i <= 8; i++) {
       float t = i / 8.0f;
-      wristPollStep(8.0f - 7.5f * t, -3.0f + 9.5f * t, 1.0f + 6.0f * t, millis());
+      wristPollStep(-3.0f + 2.4f * t, -1.0f + 10.6f * t, 9.4f - 7.6f * t, millis());
       delay(30);
     }
     bool pickup = false;
     for (int i = 0; i < 20; i++) {
-      if (wristPollStep(0.5f, 6.5f, 7.0f, millis())) { pickup = true; }
+      if (wristPollStep(-0.6f, 9.6f, 1.8f, millis())) { pickup = true; }
       delay(30);
     }
-    // phase 3: the reading look coming back down to the arm-at-side (the
-    // walking swing). Must stay quiet: it settles outside the look window.
+    // phase 3: the reading look coming back down to the resting pose. Must stay
+    // quiet: it turns away from the face and settles out of the band.
     wristPollReset();
-    for (int i = 0; i < 40; i++) { wristPollStep(0.5f, 6.5f, 7.0f, millis()); delay(30); }
+    for (int i = 0; i < 40; i++) { wristPollStep(-0.6f, 9.6f, 1.5f, millis()); delay(30); }
     for (int i = 0; i <= 8; i++) {
       float t = i / 8.0f;
-      wristPollStep(0.5f + 7.5f * t, 6.5f - 9.5f * t, 7.0f - 6.0f * t, millis());
+      wristPollStep(-0.6f - 2.2f * t, 9.6f - 10.6f * t, 1.5f + 8.0f * t, millis());
       delay(30);
     }
     bool set_down = false;
     for (int i = 0; i < 20; i++) {
-      if (wristPollStep(8.0f, -3.0f, 1.0f, millis())) { set_down = true; }
+      if (wristPollStep(-2.8f, -1.0f, 9.5f, millis())) { set_down = true; }
       delay(30);
     }
     wrist_sim = false;

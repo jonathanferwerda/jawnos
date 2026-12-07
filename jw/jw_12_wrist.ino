@@ -72,8 +72,8 @@ static bool accel_sample(float &x, float &y, float &z) {
 // sensor's interrupt line cannot announce this (any-motion detection crashed
 // the radio, see settingSensor) and a blocking check would hold the crown for
 // its whole window; a sample every 100 ms rides along the loop instead (40 ms
-// while the arm is doing something). Rules, replayed against the 2026-10-09
-// captures:
+// while the arm is doing something). Rules, replayed against the 2026-10 and
+// 2026-12 captures:
 //   * movement is the change *between samples* -- never the distance from the
 //     settled pose, which stranded on a fast move and then read every still
 //     sample as movement, so the machine could not arm again until the pose
@@ -83,8 +83,8 @@ static bool accel_sample(float &x, float &y, float &z) {
 //     more out of it that then settles for 200 ms is considered, but it may
 //     fire only if it turned TOWARD the face (the z delta has the sign in
 //     WRIST_RAISE_Z_SIGN) and settled inside the look band
-//     (WRIST_LOOK_ZLOW..ZHIGH, tuned from a capture) -- a turn away, a desk, or
-//     the arm dropping is not a look;
+//     (WRIST_LOOK_ZLOW..ZHIGH, set from the 2026-12-07 field capture) -- a turn
+//     away, a desk, or the arm dropping is not a look;
 //   * after a look the arm must swing WRIST_REARM_DEG off the read pose before
 //     another turn can fire, or the hand dropping back to the side counts as a
 //     look and lit the screen on the way down (2026-10-10);
@@ -98,28 +98,19 @@ static bool accel_sample(float &x, float &y, float &z) {
 #define WRIST_ARM_MS     500    // still this long: a turn out of it can be a look
 #define WRIST_TURN_DEG   35.0f
 // The turn out of the settled pose that counts as a look. 50 was just above
-// the real arm-at-side -> reading turn: the worn capture read the rest at
-// (y 9.4, z 1.6) and the look at (z 7.4), only ~40 deg apart, so at 50 the
-// light-sleep machine (and the doze one in that pose) never saw a turn and the
-// screen stayed off (2026-10-10). 35 catches it; the look band still keeps the
-// swing and the rest quiet.
-// --- TUNABLE FROM A LIVE CAPTURE ---------------------------------------------
-// The look band and the raise direction are the two knobs a capture sets. They
-// come from the 2026-10 captures, whose worn watch turned z UP toward the face
-// (rest <= 4.6, read >= 5.7). The field watch the user reports reads the other
-// way, so these are provisional: capture with "tiltdbg on" (the settle log
-// prints the pre-pose z, the look z and the delta) and set them to what the
-// watch actually does. Do not invert the band blind - a wrong band is why the
-// raise was missed.
+// the real arm-at-side -> reading turn in the 2026-10 captures, so 35 catches
+// it; the band below is what keeps the swing, the desk and the return quiet.
 //
-// The look band. The lower bound has to sit ABOVE the "turned away" pose and the
-// upper just under a flat desk (the 2026-10 desk poses read 9.2+).
-#define WRIST_LOOK_ZLOW  5.0f
-#define WRIST_LOOK_ZHIGH 9.0f
+// --- FIELD CAPTURE (2026-12-07, the worn watch) -------------------------------
+// "tiltdbg on" over the worn watch: the resting pose (screen tilted up/away)
+// settles at z +8.9..+10.7, and the reading pose (screen turned toward the
+// face) at z -0.6..+2.2. So on this watch the raise turns z DOWN (dz ~ -8): the
+// opposite of the 2026-10 captures, whose watch turned z up. These are the
+// values baked below; "tilt sign"/"tilt band" can still override them live.
+#define WRIST_LOOK_ZLOW  (-3.0f)
+#define WRIST_LOOK_ZHIGH 5.0f
 // The sign of (look z - settled z) for a genuine turn toward the face. The
-// 2026-10 captures turned z up (+1); the user's watch turns it down, so -1 is
-// the field default. Flip this ONE constant if a capture shows raises missed and
-// the return to rest firing.
+// 2026-10 captures turned z up (+1); the worn watch turns it down, so -1.
 #define WRIST_RAISE_Z_SIGN (-1.0f)
 #define WRIST_REARM_DEG  30.0f  // after a look, swing this far off it to re-arm
 // Runtime copies of the two field-specific knobs. A live capture can set them

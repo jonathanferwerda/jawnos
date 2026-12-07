@@ -65,8 +65,8 @@ like( $jw_wrist, qr/if \(toward_face && in_band\) \{/,
 	'acceptance requires both the direction and the band' );
 
 # --- the band stays present and tunable -------------------------------------
-like( $jw_wrist, qr/#define WRIST_LOOK_ZLOW\s+[\d.]+f/, 'the band lower bound is still a constant' );
-like( $jw_wrist, qr/#define WRIST_LOOK_ZHIGH\s+[\d.]+f/, 'and so is the upper bound' );
+like( $jw_wrist, qr/#define WRIST_LOOK_ZLOW\s+\(-3\.0f\)/, 'the field-capture band lower bound is baked in' );
+like( $jw_wrist, qr/#define WRIST_LOOK_ZHIGH\s+5\.0f/, 'and so is the upper bound' );
 like( $jw_wrist, qr/static float wrist_look_zlow = WRIST_LOOK_ZLOW;/,
 	'with a runtime copy for a capture' );
 like( $jw_wrist, qr/static float wrist_look_zhigh = WRIST_LOOK_ZHIGH;/,
@@ -83,8 +83,8 @@ like( $jw_sleep, qr/line\.startsWith\("tilt sign"\)/, 'the console sets the rais
 like( $jw_sleep, qr/wrist_raise_sign = s;/, 'which writes the runtime copy' );
 like( $jw_sleep, qr/line\.startsWith\("tilt band"\)/, 'and the look band' );
 like( $jw_sleep, qr/wrist_look_zlow = lo;\s*wrist_look_zhigh = hi;/, 'which writes both bounds' );
-like( $jw_sleep, qr/float saved_sign = wrist_raise_sign;\s*wrist_raise_sign = 1\.0f;/,
-	'tiltsim pins its capture sign so the replay stays meaningful' );
+like( $jw_sleep, qr/float saved_sign = wrist_raise_sign;\s*wrist_raise_sign = -1\.0f;/,
+	'tiltsim pins its field capture sign so the replay stays meaningful' );
 like( $jw_sleep, qr/sign=%\+\.0f band=%.1f\.\.%.1f/, 'tilt status reports the current knobs' );
 
 # --- a live capture can read the decision -----------------------------------
