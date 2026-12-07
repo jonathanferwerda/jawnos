@@ -303,12 +303,13 @@ void jawn_loop() {
     apply_president_payload();
   }
   if (ble_now_me_ready) {
-    // the bridge pushed new params: land on the buttons room; remote_room()
-    // asks for the buttons over BLE (see below)
+    // the bridge pushed new params: keep whatever page the person was reading.
+    // The push brought a homebase, clock and room shape, not a screen, so
+    // remember the page before the params' screen effects and put it back after
     ble_now_me_ready = false;
+    now_me_page_remember();
     clock_apply_to_face();   // the pushed params set rtc/offset; sync the chip
-    room = 1;
-    remote_room();
+    now_me_page_restore();
   }
   // a press's relay outcome (or a toggle result) paints its button for two
   // seconds; the BLE task only leaves the key, the paint happens here

@@ -511,6 +511,9 @@ void jawn_setup() {
       server.send(403, "text/plain", "no");
       return;
     }
+    // an authenticated push may change the room shape but must not yank the
+    // person off their page: remember it now, restore it once the params land
+    now_me_page_remember();
     homebaseIP = server.arg("homebase");
     homebase = server.arg("ip");
     // This is the machine the person paired us to; a fallback House machine is
@@ -583,7 +586,7 @@ void jawn_setup() {
     // Serial.println("now me in room " + room);
     b1_toggle, b2_toggle, b3_toggle, b4_toggle, b5_toggle, b6_toggle = 0;
      //call_the_president();
-    remote_room();
+    now_me_page_restore();
     buttonMillis = millis();
     lastMillis = millis();
     setSportsFlag();

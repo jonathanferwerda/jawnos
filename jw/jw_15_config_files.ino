@@ -241,6 +241,84 @@ void configRestore() {
   radio_follow_receive();
 }
 
+// ---- the page a Now Me push must not yank away ------------------------------
+// A push brings a new homebase, clock and room shape; the screen is not part of
+// it. Remember whatever page the person was reading before the params land and
+// draw that same page again once they have, instead of landing on the buttons
+// room. The remembered values are plain copies: the push's params never touch
+// jw_room/room/notification_viewing, so this only has to survive the redraw.
+static String now_me_page;
+static int    now_me_room = 0;
+static int    now_me_notification = 0;
+static bool   now_me_page_saved = false;
+
+void now_me_page_remember() {
+  now_me_page = jw_room;
+  now_me_room = room;
+  now_me_notification = notification_viewing;
+  now_me_page_saved = true;
+}
+
+// Put the remembered page back. A dark screen (dozing) is left exactly as it
+// is: redrawing would light it for a push the person did not ask to see. Only
+// the state variables come back, and the next wake draws the same page it does
+// anyway. remote_room() keeps its meaning for ordinary navigation: this only
+// decides which page a push returns to.
+void now_me_page_restore() {
+  if (!now_me_page_saved) {
+    // nothing was on screen when the push landed: the clock is the safe floor
+    if (!dozing) {
+      jw_room = "watch";
+      clock_writer();
+    }
+    return;
+  }
+  if (dozing) {
+    // the panel is dark: restore the page in state only, draw nothing
+    jw_room = now_me_page;
+    room = now_me_room;
+    notification_viewing = now_me_notification;
+    return;
+  }
+  notification_viewing = now_me_notification;
+  if (now_me_page == "room") {
+    // the push may have shrunk the room shape; clamp the page we were on. With
+    // no homebase or room_count, stay on the clock, exactly as the boot rule
+    // above decides for a first contact.
+    if (homebaseIP.length() == 0 || authorization.length() == 0 || room_count <= 0) {
+      jw_room = "watch";
+      notification_viewing = 0;
+      clock_writer();
+    }
+    else {
+      if (room < 1) { room = 1; }
+      if (room > room_count) { room = room_count; }
+      remote_room();
+    }
+  }
+  else if (now_me_page == "watch") {
+    clock_writer();
+  }
+  else if (now_me_page == "net") {
+    net_room();
+  }
+  else if (now_me_page == "configure") {
+    setting_room();
+  }
+  else if (now_me_page == "message") {
+    // the message overlay is not rebuilt from here; keep its notification on
+    // the clock rather than dropping it
+    jw_room = "watch";
+    notification_viewing = now_me_notification;
+    clock_writer();
+  }
+  else {
+    // an unknown/empty page: fall back to the clock rather than a blank screen
+    jw_room = "watch";
+    clock_writer();
+  }
+}
+
 
 void writeFile(fs::FS &fs, const char * path, const char *  message){
     Serial.printf("Writing file: %s\r\n", path);
