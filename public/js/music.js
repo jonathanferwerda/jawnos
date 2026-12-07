@@ -3772,6 +3772,9 @@ async function musicInit(method) {
 	music_player_loading = false;
 	clearTimeout(music_player_loading_timer);
 	music_player_loading_timer = 0;
+	// a search or a fresh open can leave a different queue on screen; prepare
+	// the row that now follows the one playing
+	try { musicGaplessArm(); } catch (e) {}
 	playerCacheSaver();
 	musicTransportFlush();
 	musicPlayTrackFlush();
@@ -5331,6 +5334,200 @@ function musicSubtitleDetect(entry, force) {
 	});
 }
 
+// ---- the next track, loaded ahead -------------------------------------------
+//
+// A track change used to be: the element ends, its src is replaced and play is
+// called. The new file then has to be opened and decoded, which is the silence
+// between two tracks, and a Next press paid the same cost even though the next
+// row was already known. While an audio track plays, its successor is fetched
+// into a detached element with preload=auto. At the seam the detached element
+// takes #video's id and its place in the DOM (the same swap
+// musicNativeVideoElement makes), so the next track starts on an element that
+// is already buffered.
+//
+// Only audio-to-audio is handled: a film needs #video for its picture, and the
+// queue's rows carry the type. `ahead=1` is the /play spelling that asks for a
+// fixed Range and keeps the server-side player (Srv) from starting the next
+// file early. The seam is a few frames before the reported end, so the change
+// happens before the element goes silent; a file that ends in encoder padding
+// loses only that padding.
+var musicGapless = {
+	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40
+};
+
+function musicGaplessKey(song) {
+	return song ? musicSongKey(song) : '';
+}
+
+function musicGaplessUrl(song) {
+	if (!song || !song.file) { return ''; }
+	var url = '/play?track=' + encodeURIComponent(song.file);
+	if (song.remote_uuid) { url += '&remote_uuid=' + encodeURIComponent(song.remote_uuid); }
+	return url + '&ahead=1';
+}
+
+// The row that will follow the one now playing, including Repeat wrapping back
+// to the top of the queue. Null when there is no next track to prepare.
+function musicGaplessNext() {
+	if (!tree || !tree.songs || !tree.songs.length) { return null; }
+	if (tree.songs[1]) { return tree.songs[1]; }
+	if ($('.music_repeat').attr('enabled') == 'on' && tree.all_songs && tree.all_songs.length) {
+		return tree.all_songs[0];
+	}
+	return null;
+}
+
+function musicGaplessDispose() {
+	clearInterval(musicGapless.timer);
+	musicGapless.timer = 0;
+	if (musicGapless.el) {
+		try { musicGapless.el.onerror = null; } catch (e) {}
+		try { musicGapless.el.removeAttribute('src'); musicGapless.el.load(); } catch (e) {}
+	}
+	musicGapless.el = null;
+	musicGapless.key = '';
+	musicGapless.url = '';
+	musicGapless.failed = 0;
+}
+
+// Load the successor into a hidden element. Called after every load, so a
+// search or a jump to another row prepares the right next track.
+function musicGaplessArm() {
+	if (!tree || !tree.sound || !tree.sound.src || !tree.songs || !tree.songs.length) {
+		musicGaplessDispose();
+		return;
+	}
+	var current = tree.songs[0];
+	var next = musicGaplessNext();
+	if (!current || current.type != 'audio' || !next || next.type != 'audio') {
+		musicGaplessDispose();
+		return;
+	}
+	// A search can leave a list whose first row is not the file playing. The
+	// ordinary end path advances that list; a preload in front of it would skip
+	// a row, so only prepare a successor for the track the element really holds.
+	var playing = tree.current_track || playerCacheTrackFromSrc(tree.sound.src);
+	if (playing && musicGaplessKey(current) !== playing && current.file !== playing) {
+		musicGaplessDispose();
+		return;
+	}
+	var key = musicGaplessKey(next);
+	if (!key) { musicGaplessDispose(); return; }
+	// an unchanged preload keeps loading; a changed successor replaces it
+	if (musicGapless.el && musicGapless.key === key && !musicGapless.failed) {
+		musicGaplessWatch();
+		return;
+	}
+	musicGaplessDispose();
+	var source = document.getElementById('video');
+	var el;
+	try { el = source ? source.cloneNode(false) : document.createElement('video'); }
+	catch (e) { el = document.createElement('video'); }
+	// a detached preload must not autoplay, inherit the current src or wear the
+	// element's mute/level; it only fills its buffer until it is promoted
+	el.removeAttribute('id');
+	el.removeAttribute('src');
+	el.removeAttribute('autoplay');
+	el.removeAttribute('muted');
+	el.preload = 'auto';
+	try { el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', ''); } catch (e) {}
+	// a video element's <track> is a child, and the promoted element must keep
+	// one so a later film still finds its subtitle track
+	var track = source ? source.querySelector('track') : null;
+	if (track && el.appendChild) { try { el.appendChild(track.cloneNode(false)); } catch (e) {} }
+	musicGapless.el = el;
+	musicGapless.key = key;
+	musicGapless.url = musicGaplessUrl(next);
+	musicGapless.failed = 0;
+	el.onerror = function () { musicGapless.failed = 1; };
+	try { el.src = musicGapless.url; el.load(); }
+	catch (e) { musicGaplessDispose(); return; }
+	musicGaplessWatch();
+}
+
+// The seam poll. A one-second progress tick is too coarse to catch the end, so
+// this runs while a preload exists and stops with it.
+function musicGaplessWatch() {
+	clearInterval(musicGapless.timer);
+	musicGapless.timer = setInterval(musicGaplessTick, musicGapless.poll);
+}
+
+function musicGaplessReady() {
+	var el = musicGapless.el;
+	return !!(el && !musicGapless.failed && !el.error && el.readyState >= 3);
+}
+
+function musicGaplessTick() {
+	if (!$('#music').length) { musicGaplessDispose(); return; }
+	if (!musicGapless.el || !tree || !tree.sound || tree.sound.paused || tree.sound.ended) { return; }
+	if (!musicGaplessReady()) { return; }
+	var duration = tree.sound.duration;
+	if (!isFinite(duration) || duration <= 0) { return; }
+	// the poll is cheap; only the last second needs the end comparison
+	if (duration - tree.sound.currentTime > 1) { return; }
+	if (duration - tree.sound.currentTime > musicGapless.seam) { return; }
+	nextTrack();
+}
+
+// Take the preloaded element as #video. `head` is the row that was playing
+// before the queue advanced; when the list had already moved on under the
+// element (a search that excluded the current track), the ordinary path owns
+// the change. Returns false when the row it holds is not the one now at the
+// head of the queue or it is not buffered enough to start; the caller then
+// falls back to the ordinary load.
+function musicGaplessTake(head) {
+	var playing = tree && (tree.current_track || playerCacheTrackFromSrc(tree.sound ? tree.sound.src : ''));
+	if (head && playing && musicGaplessKey(head) !== playing && head.file !== playing) { return false; }
+	var song = tree && tree.songs ? tree.songs[0] : null;
+	if (!song || !musicGapless.el || musicGapless.failed) { return false; }
+	if (!musicGapless.url || musicGapless.url !== musicGaplessUrl(song)) { return false; }
+	if (!musicGaplessReady()) { return false; }
+	var old = tree.sound;
+	var el = musicGapless.el;
+	clearInterval(musicGapless.timer);
+	musicGapless.timer = 0;
+	// the old element is about to lose #video; drop the handlers that would
+	// advance the queue or stop the stream a second time
+	try {
+		old.onended = null; old.onpause = null; old.onplaying = null;
+		old.onerror = null; old.onloadedmetadata = null;
+	} catch (e) {}
+	try { old.pause(); } catch (e) {}
+	if (musicStream.active) { musicStreamStop(); }
+	musicKeepalive(false);
+	// the promoted element inherits the window's own attributes (miss, type,
+	// theatre_mode and the inline styles); only its identity and source differ
+	try {
+		for (var i = 0; i < old.attributes.length; i++) {
+			var a = old.attributes[i];
+			if (a.name == 'id' || a.name == 'src') { continue; }
+			el.setAttribute(a.name, a.value);
+		}
+	} catch (e) {}
+	el.removeAttribute('autoplay');
+	old.id = '';
+	el.id = 'video';
+	try {
+		if (old.parentNode) { old.parentNode.replaceChild(el, old); }
+		else {
+			// a re-render can leave the playing element detached; put the promoted
+			// element where the window's own #video is rather than growing a second one
+			var live = document.getElementById('video');
+			if (live && live !== el && live.parentNode) { live.parentNode.replaceChild(el, live); }
+			else if ($('#music_theatre').length) { $('#music_theatre').append(el); }
+		}
+	}
+	catch (e) {}
+	tree.sound = el;
+	musicGapless.el = null;
+	musicGapless.key = '';
+	musicGapless.url = '';
+	// the new element is loaded and at 0: mediaMaker adopts it without touching
+	// its src or its buffered range
+	mediaMaker({ method: 'gapless' });
+	return true;
+}
+
 var interval;
 
 function mediaMaker(data) {
@@ -5439,7 +5636,7 @@ function mediaMaker(data) {
 					try { tree.sound.removeAttribute('src'); } catch (e) {}
 					try { tree.sound.load(); } catch (e) {}
 				}
-				else {
+				else if (method != 'gapless') {
 					tree.sound.src = url
 				}
 				musicVideoStop();
@@ -5460,7 +5657,9 @@ function mediaMaker(data) {
 				tree.sound.video = true;
 				tree.sound.html5 = true;
 				tree.sound.playbackRate = 1;
-				tree.sound.currentTime = time || 0;
+				// a gapless adoption is already at the head of a buffered file; a seek
+				// back to 0 would only make the browser re-arm the pipeline
+				if (method != 'gapless') { tree.sound.currentTime = time || 0; }
 				tree.sound.start_at = (time || 0);
 				tree.sound.queued = 0;
 				// a new track, so the saved position must be rewritten at once rather
@@ -5754,6 +5953,7 @@ function mediaMaker(data) {
 					$('#elapsed_progress').text(0);
 					$('#' + id).hide();
 		
+					var ended_head = tree.songs[0] || null;
 					tree.past_songs.push(tree.songs.shift());
 					if (tree.songs.length == 0 ) {
 						if ($('.music_repeat').attr('enabled') == 'on') {
@@ -5767,13 +5967,15 @@ function mediaMaker(data) {
 							$('.playing').removeClass('playing');
 							musicAppointmentWriter('stop','no');
 							musicKeepalive(false);
+							musicGaplessDispose();
 							return;
 						}
 					}
-					mediaMaker();
+					if (!musicGaplessTake(ended_head)) { musicGaplessDispose(); mediaMaker(); }
 				};
 		}
 	}
+	musicGaplessArm();
 	playerCacheSaver();
 	var html = $('#music').parent().html();
 	musicContentCache(html);
@@ -7479,6 +7681,7 @@ function prevTrack() {
 }
 
 function nextTrack() {
+	var head = tree.songs[0] || null;
 	if (tree.songs.length == 0) {
 		if ($('.music_repeat').attr('enabled') == 'on') {
 			for (var n = 0; n < tree.all_songs.length; n++ ) {
@@ -7498,9 +7701,10 @@ function nextTrack() {
 		tree.sound.pause();
 		$('.playing').removeClass('playing');
 		musicKeepalive(false);
+		musicGaplessDispose();
 		return;
 	}
-	mediaMaker();
+	if (!musicGaplessTake(head)) { musicGaplessDispose(); mediaMaker(); }
 }
 
 $(document).on('click', '#next', function() {
