@@ -67,6 +67,11 @@ my %CATALOG_TABLE = (
 	},
 );
 
+# The duration branch now runs its own query and says the span, so the stub in
+# plan() returns whatever the current test sets here.
+our $DATA_QUERY_REPLY = { ok => 0, error => 'no query reply set' };
+our $LAST_QUERY_PLAN;
+
 # A fixed, UTC calendar for the stubbed period_bounds: 2026-12-06 is a Sunday,
 # so "this week" (Monday start) opens on 2026-11-30 and "last week" on
 # 2026-11-23.
@@ -101,6 +106,11 @@ sub plan {
 		my ($ms) = @_;
 		my @t = gmtime(int($ms / 1000));
 		return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+	};
+	local *subs::data_query_run = sub {
+		my ($plan) = @_;
+		$LAST_QUERY_PLAN = $plan;
+		return $DATA_QUERY_REPLY;
 	};
 	local *subs::data_catalog_search = sub {
 		my ($word) = @_;
@@ -191,10 +201,13 @@ is(plan('how much time laundry this week'), undef,
 
 # ---- an aka resolves to the app it names -----------------------------------
 {
+	$DATA_QUERY_REPLY = {
+		ok => 1, columns => ['sum_total_ms'],
+		rows => [ { sum_total_ms => 3_600_000 } ], row_count => 1,
+	};
 	my $got = plan('how much time code this week');
-	ok($got, 'an aka for a real app plans');
-	is_deeply($got->{'plan'}{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
-		'code resolves to programming');
+	ok($got, 'an aka for a real app is answered');
+	like($got->{'text'}, qr/\bon programming\b/, 'code resolves to programming');
 }
 
 # ---- per app asks for the app grouping -------------------------------------
@@ -215,16 +228,23 @@ is(plan('how much time laundry this week'), undef,
 # ---- a duration question maps to the daily rollup --------------------------
 {
 	$DAILY_PRESENT = 1;
+	$DATA_QUERY_REPLY = {
+		ok => 1, columns => ['sum_total_ms'],
+		rows => [ { sum_total_ms => 5_400_000 } ], row_count => 1,
+	};
+	$LAST_QUERY_PLAN = undef;
 	my $got = plan('how much time programming this week');
-	ok($got, 'a duration question plans when the rollup exists');
-	is($got->{'confidence'}, 0.85, 'a summed rollup is high confidence');
-	my $p = $got->{'plan'} || {};
-	is($p->{'table'}, 'appointments_daily', 'the table is the daily rollup');
-	is($p->{'metric'}, 'sum', 'the metric is sum');
-	is($p->{'column'}, 'total_ms', 'the column is total_ms');
-	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-07' },
+	ok($got, 'a duration question is answered when the rollup exists');
+	is($got->{'action'}, 'say', 'a duration answer is a said line, not a plan');
+	is($got->{'text'}, 'You spent 1h 30m on programming this week.',
+		'the summed span is formatted as Xh Ym');
+	my $plan = $LAST_QUERY_PLAN || {};
+	is($plan->{'table'}, 'appointments_daily', 'the table is the daily rollup');
+	is($plan->{'metric'}, 'sum', 'the metric is sum');
+	is($plan->{'column'}, 'total_ms', 'the column is total_ms');
+	is_deeply($plan->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-07' },
 		'this week is a day range on the rollup');
-	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
+	is_deeply($plan->{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
 		'programming filters the rollup app');
 }
 

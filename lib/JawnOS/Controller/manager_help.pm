@@ -329,6 +329,19 @@ sub _guide_answer_subcontext {
 	return sha256_hex($bytes);
 }
 
+# A read can return ok and still have failed: the money read reports
+# "I could not read the accounts." as its speech. Such a line is not an answer,
+# so it must not become terminal and must never be cached as one. The words are
+# the negative a read uses when it has nothing to give, never a positive value
+# (a count of zero still reads as a row, not as "no records").
+my $GUIDE_READ_FAILURE = qr/(?:could not|cannot|can'?t|no records|don't show|not found|failed|unable|error|nothing found|no such|no app named)/i;
+
+sub _guide_observation_failed {
+	my ($observation) = @_;
+	return 0 unless defined $observation && length "$observation";
+	return ("$observation" =~ $GUIDE_READ_FAILURE) ? 1 : 0;
+}
+
 # One turn of the acting guide: the model picks the next action, the browser runs
 # it. The vocabulary is closed - anything the model returns outside it becomes a
 # plain reply, so a model can never reach past the client's fixed verbs.
@@ -384,6 +397,19 @@ sub action_34818 {
 		$rule_text = defined $m->{'content'} ? "$m->{'content'}" : '';
 		$question = $rule_text;
 		last;
+	}
+	# The user line before the newest one, for a follow-up that drops its own
+	# subject ("since dinner?"). The transcript also holds assistant and tool
+	# lines, so take the second user line, not the second message.
+	my $previous_question = '';
+	{
+		my @user_lines;
+		foreach my $m ( @{ $transcript } ) {
+			next unless ref $m eq 'HASH' && (($m->{'role'} // '') eq 'user');
+			my $line = defined $m->{'content'} ? "$m->{'content'}" : '';
+			push @user_lines, $line if length $line;
+		}
+		$previous_question = $user_lines[-2] if @user_lines >= 2;
 	}
 	$rule_text .= ' ' . join(' ', grep { defined && length } map { $context->{$_} } qw/title view appointment/);
 	$rule_text .= ' ' . ($t->{'title'} // '') if $t;
@@ -531,6 +557,44 @@ sub action_34818 {
 			});
 			return;
 		}
+		# A last-time or a span read runs its own query and answers with a said
+		# line. It sits before the cache and the learned fast path so a stale
+		# cached failure or a learned recall cannot preempt the deterministic read.
+		if ($allowed->{'data'}) {
+			my $said = eval {
+				&help::data_plan_question(
+					$question,
+					app => $window_app,
+					previous_question => $previous_question,
+				)
+			};
+			if (ref $said eq 'HASH' && ($said->{'action'} // '') eq 'say'
+				&& length($said->{'text'} // '')) {
+				my $text = $said->{'text'};
+				my $turn = &subs::guide_turn_open({
+					surface => 'act',
+					path => 'intent',
+					device => $device,
+					conversation => $conversation,
+					topic => $topic,
+					window_app => $window_app,
+					question => $question,
+					answer => $text,
+					model => 'planner',
+					latency_ms => &subs::rightNow() - $started,
+					action => 'say',
+					action_ok => 1,
+					outcome => 'ran',
+				});
+				&subs::guide_turn_prune() if int(rand(25)) == 0;
+				$c->render(json => {
+					action => { action => 'say', text => $text },
+					turn => $turn,
+					final => 1,
+				});
+				return;
+			}
+		}
 	}
 	# A repeated read question answers from the short-TTL cache the verb route
 	# fills after a terminal read, so the same question does not pay a model turn
@@ -622,11 +686,17 @@ sub action_34818 {
 	# The deterministic data planner: a high-confidence analytical question - a
 	# count, a total or a per-app breakdown over a named period - becomes the
 	# `data` action with a plan built from the live catalog, so it never costs a
-	# model turn. It is conservative: an unclear table, metric or period, and
-	# every write, stays with the model below. `data` is a terminal read, so the
-	# browser stops after its observation.
+	# model turn. A last-time or a span read was already said above, before the
+	# cache. It is conservative: an unclear table, metric or period, and every
+	# write, stays with the model below.
 	if (length $question && $allowed->{'data'}) {
-		my $auto = eval { &help::data_plan_question($question, app => $window_app) };
+		my $auto = eval {
+			&help::data_plan_question(
+				$question,
+				app => $window_app,
+				previous_question => $previous_question,
+			)
+		};
 		if (ref $auto eq 'HASH' && ref $auto->{'plan'} eq 'HASH'
 			&& (0 + ($auto->{'confidence'} // 0)) >= $help::DATA_PLAN_CONFIDENCE_MIN) {
 			my $turn = &subs::guide_turn_open({
@@ -1455,39 +1525,62 @@ sub action_36856 {
 				if $ok && $outcome eq 'ran' && $guide_terminal_read{$action->{'action'} // ''};
 		}
 	}
+	# A read that reports a failure in its own words was never an answer. Force
+	# the turn to a failure before it is recorded, so the ledger, the client and
+	# the answer cache all see the same thing.
+	if ($ok && _guide_observation_failed($observation)) {
+		$ok = 0;
+		$outcome = 'failed';
+		$terminal = 0;
+	}
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
 		if defined $turn && length $turn;
+	# The turn's own question, surface, window and device name the cache key. It
+	# is computed once so a failed read can clear the entry a previous success
+	# left, and a terminal read can store the new answer under the same key.
+	my ($cache_key, $cache_question) = ('', '');
+	if (defined $turn && length $turn) {
+		my $found = &subs::db_select_simple('guide_turn',
+			['question', 'surface', 'window_app', 'device'], { uuid => $turn });
+		my $t = $found ? $found->hashes->[0] : undef;
+		if (ref $t eq 'HASH' && defined $t->{'question'} && length $t->{'question'}) {
+			$cache_question = $t->{'question'};
+			$cache_key = &_guide_answer_key(
+				$cache_question,
+				(defined $t->{'surface'} && length $t->{'surface'}) ? $t->{'surface'} : 'act',
+				$t->{'window_app'},
+				$t->{'device'},
+			);
+			$cache_key = '' unless length $cache_key;
+		}
+	}
+	# A failed or negative read must not leave a cached answer behind; the same
+	# question asked again reaches the model (or the planner) fresh.
+	if (!$ok && length $cache_key) {
+		&subs::cache_delete({
+			app => $GUIDE_ANSWER_APP,
+			context => $GUIDE_ANSWER_CONTEXT,
+			subcontext => &_guide_answer_subcontext($cache_key),
+		});
+	}
 	# A successful terminal read is the answer: keep it for a few seconds, keyed
 	# by the turn's own question, surface, window and device, so the same read
 	# question answers without another model turn. A failed, staged or
 	# non-terminal action never lands here, and the expiry is checked on read.
 	if ($ok && $terminal && defined $observation && length $observation
-		&& defined $turn && length $turn) {
-		my $found = &subs::db_select_simple('guide_turn',
-			['question', 'surface', 'window_app', 'device'], { uuid => $turn });
-		my $t = $found ? $found->hashes->[0] : undef;
-		if (ref $t eq 'HASH' && defined $t->{'question'} && length $t->{'question'}) {
-			my $ckey = &_guide_answer_key(
-				$t->{'question'},
-				(defined $t->{'surface'} && length $t->{'surface'}) ? $t->{'surface'} : 'act',
-				$t->{'window_app'},
-				$t->{'device'},
-			);
-			if (length $ckey) {
-				&subs::cache_set(
-					{
-						app => $GUIDE_ANSWER_APP,
-						context => $GUIDE_ANSWER_CONTEXT,
-						subcontext => &_guide_answer_subcontext($ckey),
-					},
-					{
-						answer => $observation,
-						question => $t->{'question'},
-						expires => &subs::rightNow() + $GUIDE_ANSWER_TTL_MS,
-					}
-				);
+		&& length $cache_key) {
+		&subs::cache_set(
+			{
+				app => $GUIDE_ANSWER_APP,
+				context => $GUIDE_ANSWER_CONTEXT,
+				subcontext => &_guide_answer_subcontext($cache_key),
+			},
+			{
+				answer => $observation,
+				question => $cache_question,
+				expires => &subs::rightNow() + $GUIDE_ANSWER_TTL_MS,
 			}
-		}
+		);
 	}
 	# A successful write moved the house, so every cached read answer is stale.
 	# The 30s expiry would retire them anyway; this drops them at once.

@@ -102,6 +102,27 @@ sub run_data {
 	like($out->{'observation'}, qr/appointments_daily/, 'the observation still names the table');
 }
 
+# ---- the duration metric alias is spoken as a span -------------------------
+{
+	my $out = run_data(
+		{
+			action => 'data',
+			table  => 'appointments',
+			metric => 'duration',
+			range  => { column => 'timestamp', from => '2026-11-30', to => '2026-12-07' },
+		},
+		{
+			ok => 1,
+			columns => ['duration_ms'],
+			rows => [ { duration_ms => 7_200_000 } ],
+			row_count => 1,
+		},
+	);
+	is($out->{'ok'}, 1, 'the duration metric read succeeds');
+	like($out->{'observation'}, qr/2h 0m/, 'duration_ms is spoken as 2h 0m');
+	unlike($out->{'observation'}, qr/7200000/, 'the raw millisecond value is not shown');
+}
+
 # ---- a money column carries a dollar sign ---------------------------------
 {
 	my $out = run_data(

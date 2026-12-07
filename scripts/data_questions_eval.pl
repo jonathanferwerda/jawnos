@@ -147,7 +147,7 @@ sub build_fixture {
 	my $db = $sql->db;
 
 	$db->query('create table settings (setting text, app text, value text, device text)');
-	for my $app (qw(music programming)) {
+	for my $app (qw(music programming cigarette vape dinner)) {
 		$db->query(
 			"insert into settings (setting, app, value) values ('pos', ?, '1')",
 			$app
@@ -155,16 +155,23 @@ sub build_fixture {
 	}
 
 	if ($want{'appointments'}) {
-		$db->query('create table appointments (app text, timestamp text, duration text)');
+		$db->query('create table appointments (app text, timestamp text, stop_timestamp text, duration text)');
 		my @rows = (
-			[ 'music',       $TS->(2026, 11, 25, 10) ],   # last week
-			[ 'music',       $TS->(2026, 12, 2, 9) ],     # this week / this month
-			[ 'music',       $TS->(2026, 12, 3, 9) ],     # this week / this month
-			[ 'programming', $TS->(2026, 12, 4, 9) ],     # this week / this month
+			[ 'music',       $TS->(2026, 11, 25, 10), undef ],                    # last week
+			[ 'music',       $TS->(2026, 12, 2, 9),   undef ],                    # this week / this month
+			[ 'music',       $TS->(2026, 12, 3, 9),   undef ],                    # this week / this month
+			[ 'programming', $TS->(2026, 12, 4, 9),   $TS->(2026, 12, 4, 11) ],   # 2h, before dinner
+			[ 'cigarette',   $TS->(2026, 12, 3, 9),   $TS->(2026, 12, 3, 9, 5) ], # this year, since christmas
+			[ 'cigarette',   $TS->(2025, 12, 26, 9),  $TS->(2025, 12, 26, 9, 10) ], # since christmas, last year
+			[ 'cigarette',   $TS->(2025, 12, 20, 9),  $TS->(2025, 12, 20, 9, 10) ], # before last christmas
+			[ 'vape',        $TS->(2026, 12, 2, 10),  $TS->(2026, 12, 2, 11) ],   # 1h
+			[ 'vape',        $TS->(2026, 12, 4, 10),  $TS->(2026, 12, 4, 10, 30) ], # 30m
+			[ 'dinner',      $TS->(2026, 12, 5, 18),  $TS->(2026, 12, 5, 19) ],   # anchor for "since dinner"
+			[ 'programming', $TS->(2026, 12, 5, 19),  $TS->(2026, 12, 5, 21) ],   # 2h, since dinner
 		);
 		for my $row (@rows) {
-			$db->query('insert into appointments (app, timestamp) values (?, ?)',
-				$row->[0], $row->[1]);
+			$db->query('insert into appointments (app, timestamp, stop_timestamp) values (?, ?, ?)',
+				$row->[0], $row->[1], $row->[2]);
 		}
 	}
 
@@ -180,6 +187,8 @@ SQL
 			[ '2026-12-02', 'music',       1,   3_600_000 ],
 			[ '2026-12-03', 'music',       1,   1_800_000 ],
 			[ '2026-12-04', 'programming', 1,   7_200_000 ],
+			[ '2026-12-02', 'vape',        1,   3_600_000 ],
+			[ '2026-12-04', 'vape',        1,   1_800_000 ],
 		);
 		for my $row (@rows) {
 			$db->query(
@@ -207,10 +216,12 @@ SQL
 
 # ---- the golden set ---------------------------------------------------------
 # Each entry is a question, the tables its fixture needs, the plan shape the
-# planner must produce, and the rows the fixture must return. `gap => 1` is a
-# question the deterministic planner is deliberately not allowed to answer yet:
-# it must stay undef so the model takes the turn, and the report names it instead
-# of failing.
+# planner must produce, and the rows the fixture must return. A `say` entry is a
+# question the planner answers itself (a last time or a span) and is compared as
+# the exact words. `opts` are extra planner options, such as the earlier user
+# line a bare "since dinner?" follows. `gap => 1` is a question the
+# deterministic planner is deliberately not allowed to answer yet: it must stay
+# undef so the model takes the turn, and the report names it instead of failing.
 sub golden_questions {
 	return [
 		{
@@ -252,14 +263,72 @@ sub golden_questions {
 			id       => 'duration-this-week',
 			question => 'how much time music this week',
 			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			say      => 'You spent 1h 30m on music this week.',
+		},
+		# The live transcript: "how many cigarettes have I had since last
+		# christmas", "... this year", "when is the last time I had a
+		# cigarette", "how long ... vape since christmas" and "how long ...
+		# programming since dinner" (plus its follow-up "since dinner?").
+		{
+			id       => 'count-cigarettes-since-christmas',
+			question => 'how many cigarettes have I had since last christmas?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
-				table   => 'appointments_daily',
-				metric  => 'sum',
-				column  => 'total_ms',
-				range   => { column => 'day', from => '2026-11-30', to => '2026-12-07' },
-				filters => [ { column => 'app', op => '=', value => 'music' } ],
+				table   => 'appointments',
+				metric  => 'count',
+				range   => { column => 'timestamp', from => '2025-12-25', to => '2026-12-07' },
+				filters => [ { column => 'app', op => '=', value => 'cigarette' } ],
 			},
-			rows => [ { sum_total_ms => 5_400_000 } ],
+			rows => [ { count => 2 } ],
+		},
+		{
+			id       => 'count-cigarettes-this-year',
+			question => 'how many cigarettes have I had this year?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			plan     => {
+				table   => 'appointments',
+				metric  => 'count',
+				range   => { column => 'timestamp', from => '2026-01-01', to => '2027-01-01' },
+				filters => [ { column => 'app', op => '=', value => 'cigarette' } ],
+			},
+			rows => [ { count => 1 } ],
+		},
+		{
+			id       => 'zero-vapes-yesterday',
+			question => 'how many vapes did I have yesterday?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			plan     => {
+				table   => 'appointments',
+				metric  => 'count',
+				range   => { column => 'timestamp', from => '2026-12-05', to => '2026-12-06' },
+				filters => [ { column => 'app', op => '=', value => 'vape' } ],
+			},
+			rows => [ { count => 0 } ],
+		},
+		{
+			id       => 'last-cigarette',
+			question => 'when is the last time I had a cigarette?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			say      => 'You last had cigarette on December 03, 2026.',
+		},
+		{
+			id       => 'vape-since-christmas',
+			question => 'how long have I vaped since christmas?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			say      => 'You spent 1h 30m on vape since christmas.',
+		},
+		{
+			id       => 'programming-since-dinner',
+			question => 'how long have I been programming for since dinner?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			say      => 'You spent 2h 0m on programming since dinner.',
+		},
+		{
+			id       => 'followup-since-dinner',
+			question => 'since dinner?',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			opts     => { previous_question => 'how long have I spent programming this year?' },
+			say      => 'You spent 2h 0m on programming since dinner.',
 		},
 		{
 			id       => 'gap-start-dinner',
@@ -289,11 +358,18 @@ sub run_one {
 	my ($planned, $plan_error);
 	{
 		local $@;
-		$planned = eval { help::data_plan_question($entry->{'question'}) };
+		$planned = eval {
+			help::data_plan_question(
+				$entry->{'question'},
+				%{ ref $entry->{'opts'} eq 'HASH' ? $entry->{'opts'} : {} },
+			)
+		};
 		$plan_error = $@ if $@;
 	}
 	my $plan = (ref $planned eq 'HASH' && ref $planned->{'plan'} eq 'HASH')
 		? $planned->{'plan'} : undef;
+	my $said = (ref $planned eq 'HASH' && ($planned->{'action'} // '') eq 'say')
+		? $planned->{'text'} : undef;
 
 	my ($result, $run_error);
 	if ($plan) {
@@ -305,6 +381,7 @@ sub run_one {
 	my $actual = {
 		plan       => $plan,
 		confidence => (ref $planned eq 'HASH' ? $planned->{'confidence'} : undef),
+		say        => $said,
 		rows       => ($result && ref $result->{'rows'} eq 'ARRAY' ? $result->{'rows'} : undef),
 		ok         => ($result ? 0 + ($result->{'ok'} ? 1 : 0) : undef),
 		error      => ($run_error || ($result ? $result->{'error'} : $plan_error)),
@@ -312,7 +389,11 @@ sub run_one {
 
 	my ($status, $detail);
 	if ($LIVE) {
-		if (!$plan) {
+		if (defined $said) {
+			$status = 'reported';
+			$detail = 'said from the live house; words not asserted';
+		}
+		elsif (!$plan) {
 			$status = 'gap';
 			$detail = 'no plan: left to the model';
 		}
@@ -326,7 +407,7 @@ sub run_one {
 		}
 	}
 	elsif ($entry->{'gap'}) {
-		if ($plan) {
+		if ($plan || defined $said) {
 			# The gap closed: not a regression, but the report should say so.
 			$status = 'gap-closed';
 			$detail = 'the planner now answers a question that used to be left to the model';
@@ -334,6 +415,20 @@ sub run_one {
 		else {
 			$status = 'gap';
 			$detail = 'no plan: left to the model (known gap)';
+		}
+	}
+	elsif (defined $entry->{'say'}) {
+		if (!defined $said) {
+			$status = 'fail';
+			$detail = $plan_error ? "planner died: $plan_error" : 'no answer';
+		}
+		elsif ($said ne $entry->{'say'}) {
+			$status = 'fail';
+			$detail = "answer mismatch: got '$said'";
+		}
+		else {
+			$status = 'pass';
+			$detail = 'the said answer matches';
 		}
 	}
 	elsif (!$plan) {
@@ -372,6 +467,7 @@ sub run_one {
 		slow     => ($ms > $BUDGET_MS ? 1 : 0),
 		expected => {
 			plan   => $entry->{'plan'},
+			say    => $entry->{'say'},
 			rows   => $entry->{'rows'},
 			gap    => ($entry->{'gap'} ? 1 : 0),
 			tables => $entry->{'tables'},
@@ -496,12 +592,14 @@ sub answer_text {
 	if (($entry->{'status'} eq 'gap') || ($entry->{'status'} eq 'gap-closed')) {
 		return plan_text($actual->{'plan'});
 	}
+	return 'say: ' . $actual->{'say'} if defined $actual->{'say'};
 	return plan_text($actual->{'plan'}) . ' -> ' . rows_text($actual->{'rows'});
 }
 
 sub expected_text {
 	my ($entry) = @_;
 	return 'gap (undef)' if $entry->{'gap'};
+	return 'say: ' . $entry->{'expected'}{'say'} if defined $entry->{'expected'}{'say'};
 	return plan_text($entry->{'expected'}{'plan'}) . ' -> '
 		. rows_text($entry->{'expected'}{'rows'});
 }

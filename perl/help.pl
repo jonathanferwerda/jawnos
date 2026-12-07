@@ -1601,8 +1601,13 @@ my %DATA_PLAN_WRITE = map { $_ => 1 } qw(
 );
 
 # Period phrases, longest first. A question naming two different periods is
-# ambiguous and is left to the model.
+# ambiguous and is left to the model. The `since …` phrases are open at the
+# top: they run from their anchor through the end of today, not to a calendar
+# boundary. "since christmas" is the most recent past 25 December in the house
+# zone, so a question asked on 6 December 2026 counts from 25 December 2025.
 my @DATA_PLAN_PERIOD = (
+	[ 'since last christmas' => 'since_christmas' ],
+	[ 'since christmas'      => 'since_christmas' ],
 	[ 'last week'  => 'last_week' ],
 	[ 'last month' => 'last_month' ],
 	[ 'last year'  => 'last_year' ],
@@ -1654,17 +1659,41 @@ sub _data_plan_write_intent {
 }
 
 sub _data_plan_period {
-	my ($norm) = @_;
-	my %found;
-	my @names;
+	my ($norm, $question) = @_;
+	# One name can have more than one phrase ("since christmas" and "since last
+	# christmas"); keep the phrase that actually matched, so the later strip
+	# removes the person's own words, not the longer synonym.
+	my %phrase_for;
 	foreach my $pair (@DATA_PLAN_PERIOD) {
 		my ($phrase, $name) = @{$pair};
 		next unless $norm =~ /(?<![a-z0-9])\Q$phrase\E(?![a-z0-9])/;
-		push @names, $name unless $found{$name}++;
+		next if exists $phrase_for{$name} && length($phrase_for{$name}) >= length($phrase);
+		$phrase_for{$name} = $phrase;
 	}
-	return undef unless @names == 1;
-	my ($phrase) = map { $_->[0] } grep { $_->[1] eq $names[0] } @DATA_PLAN_PERIOD;
-	return { name => $names[0], phrase => $phrase };
+	# A bare ISO date after "since" is the person's own start point. The
+	# normalised text has lost the hyphens, so read the raw question. It is a
+	# period only when no calendar phrase matched, so "since 2025-12-25" and
+	# "this week" together stay ambiguous.
+	if (!keys %phrase_for && defined $question
+		&& $question =~ /(?<![A-Za-z0-9])since\s+(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})(?![0-9])/) {
+		my ($ys, $mos, $ds) = ($1, $2, $3);
+		my ($y, $mo, $d) = (0 + $ys, 0 + $mos, 0 + $ds);
+		if ($mo >= 1 && $mo <= 12 && $d >= 1 && $d <= 31) {
+			my $date = sprintf('%04d-%02d-%02d', $y, $mo, $d);
+			return {
+				name    => 'since_date',
+				# keep the digits as the person wrote them so the strip below
+				# removes the same words the normaliser produced
+				phrase  => 'since ' . join(' ', $ys, $mos, $ds),
+				display => 'since ' . $date,
+				from    => $date,
+			};
+		}
+	}
+	return undef unless keys %phrase_for == 1;
+	my ($name) = keys %phrase_for;
+	my $phrase = $phrase_for{$name};
+	return { name => $name, phrase => $phrase, display => $phrase };
 }
 
 sub _data_plan_bounds {
@@ -1699,6 +1728,55 @@ sub _data_plan_date {
 	$zone = 'America/New_York' unless defined $zone && length $zone;
 	my $text = eval { &subs::clock_zone_text($ms, $zone, '%Y-%m-%d') };
 	return (defined $text && $text =~ /^\d{4}-\d{2}-\d{2}$/) ? $text : undef;
+}
+
+# The closing date of an open "since …" period: the start of tomorrow in the
+# house zone, so the whole of today is inside the range.
+sub _data_plan_today_end {
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my (undef, $end) = _data_plan_bounds('day', $now);
+	$end = $now + 86_400_000 unless defined $end;
+	return _data_plan_date($end);
+}
+
+# 25 December of the most recent Christmas that has already started, in the
+# house zone. Asked on 2026-12-06 this is 2025-12-25; asked on 2026-12-26 it is
+# 2026-12-25. ISO date strings compare correctly as strings.
+sub _data_plan_christmas_from {
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $today = _data_plan_date($now) or return undef;
+	my ($year) = $today =~ /^(\d{4})-/ or return undef;
+	my $this = sprintf('%04d-12-25', $year);
+	$year-- if $this gt $today;
+	return sprintf('%04d-12-25', $year);
+}
+
+# A period's start and end as ISO dates the plan carries. The calendar
+# periods keep their period_bounds arithmetic; the open "since …" periods end
+# at the end of today.
+sub _data_plan_period_dates {
+	my ($period) = @_;
+	return () unless ref $period eq 'HASH';
+	my $name = $period->{'name'} // '';
+	if ($name eq 'since_date') {
+		my $to = _data_plan_today_end();
+		return () unless defined $period->{'from'} && defined $to;
+		return ($period->{'from'}, $to);
+	}
+	if ($name eq 'since_christmas') {
+		my $from = _data_plan_christmas_from();
+		my $to = _data_plan_today_end();
+		return () unless defined $from && defined $to;
+		return ($from, $to);
+	}
+	my ($begin, $end) = _data_plan_period_range($name);
+	return () unless defined $begin && defined $end;
+	my $from = _data_plan_date($begin);
+	my $to = _data_plan_date($end);
+	return () unless defined $from && defined $to;
+	return ($from, $to);
 }
 
 # One DataCatalog call per name; a column hit does not name an entity, and the
@@ -1840,6 +1918,52 @@ sub _data_plan_app_resolve {
 	return undef;
 }
 
+# A real app named by an inflected word: the noun may be plural ("cigarettes"),
+# a gerund ("vaping") or a past tense ("programmed"). Only a candidate that the
+# appointment layer already knows is returned, so a guess never invents an app.
+sub _data_plan_app_resolve_word {
+	my ($word) = @_;
+	return undef unless defined $word && !ref $word && length $word;
+	my @cand = ($word);
+	push @cand, $1 . 'y' if $word =~ /(.+)ies\z/;
+	push @cand, $1      if $word =~ /(.+)es\z/;
+	push @cand, $1      if $word =~ /(.+)s\z/;
+	if ($word =~ /(.+)ing\z/) {
+		my $base = $1;
+		push @cand, $base, $base . 'e';
+		push @cand, $1 if $base =~ /(.+)(.)\2\z/;
+	}
+	if ($word =~ /(.+)ed\z/) {
+		my $base = $1;
+		push @cand, $base, $base . 'e', $base . 'ing';
+		push @cand, $1 if $base =~ /(.+)(.)\2\z/;
+	}
+	my %seen;
+	foreach my $cand (@cand) {
+		next unless defined $cand && length $cand;
+		next if $seen{$cand}++;
+		my $app = _data_plan_app_resolve($cand);
+		return $app if defined $app && length $app;
+	}
+	return undef;
+}
+
+# The first content word in a phrase that names a real app, or undef. Used for
+# the tail of a "last time …" question and for the earlier line of a follow-up,
+# where the app is an ordinary noun rather than the word before "appointments".
+sub _data_plan_app_from_text {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my %skip = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL, %DATA_PLAN_WRITE);
+	$skip{$_} = 1 for qw(long been doing did spend spent for);
+	my @tokens = grep { length($_) > 1 && !$skip{$_} && $_ !~ /^\d+$/ } split ' ', $text;
+	foreach my $token (@tokens) {
+		my $app = _data_plan_app_resolve_word($token);
+		return $app if defined $app && length $app;
+	}
+	return undef;
+}
+
 sub _data_plan_countish {
 	my ($text) = @_;
 	return 1 if $text =~ /(?<![a-z0-9])how\s+many(?![a-z0-9])/;
@@ -1850,6 +1974,7 @@ sub _data_plan_countish {
 
 sub _data_plan_time_question {
 	my ($text) = @_;
+	return 1 if $text =~ /(?<![a-z0-9])how\s+long(?![a-z0-9])/;
 	return 1 if $text =~ /(?<![a-z0-9])how\s+much\s+time(?![a-z0-9])/;
 	return 1 if $text =~ /(?<![a-z0-9])total\s+time(?![a-z0-9])/;
 	return 1 if $text =~ /(?<![a-z0-9])time\s+spent(?![a-z0-9])/;
@@ -1884,17 +2009,20 @@ sub _data_plan_appointments {
 }
 
 # The app a duration question names, if any. The shape is "how much time
-# <app>", "total time <app>" or "time spent <app>"; one content word is the
-# app, two are ambiguous and leave the question to the model.
+# <app>", "how long <app>", "total time <app>" or "time spent <app>"; one
+# content word is the app, two are ambiguous and leave the question to the
+# model.
 sub _data_plan_duration_app {
 	my ($text) = @_;
 	my $t = $text;
+	$t =~ s/(?<![a-z0-9])how\s+long(?![a-z0-9])/ /;
 	$t =~ s/(?<![a-z0-9])how\s+much\s+time(?![a-z0-9])/ /;
 	$t =~ s/(?<![a-z0-9])total\s+time(?![a-z0-9])/ /;
 	$t =~ s/(?<![a-z0-9])time\s+spent(?![a-z0-9])/ /;
 	$t =~ s/(?<![a-z0-9])time(?![a-z0-9])/ /;
 	my %skip = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL);
 	$skip{'spend'} = $skip{'spent'} = $skip{'doing'} = $skip{'did'} = 1;
+	$skip{'been'} = $skip{'long'} = 1;
 	my @tokens = grep { length($_) > 1 && !$skip{$_} && $_ !~ /^\d+$/ }
 		split ' ', $t;
 	return (undef, 1) if @tokens > 1;
@@ -1911,7 +2039,7 @@ sub _data_plan_duration {
 	$word = $window_app if !defined $word && defined $window_app && _data_plan_this_app($text);
 	my $app;
 	if (defined $word && length $word) {
-		$app = _data_plan_app_resolve($word);
+		$app = _data_plan_app_resolve_word($word);
 		return undef unless defined $app && length $app;
 		return undef unless $cols->{'app'};
 	}
@@ -1924,6 +2052,229 @@ sub _data_plan_duration {
 	$plan{'filters'} = [ { column => 'app', op => '=', value => $app } ]
 		if defined $app && length $app;
 	return \%plan;
+}
+
+# The app filter a plan carries, if any.
+sub _data_plan_plan_app {
+	my ($plan) = @_;
+	return undef unless ref $plan eq 'HASH' && ref $plan->{'filters'} eq 'ARRAY';
+	foreach my $filter ( @{ $plan->{'filters'} } ) {
+		next unless ref $filter eq 'HASH';
+		return $filter->{'value'} if ($filter->{'column'} // '') eq 'app';
+	}
+	return undef;
+}
+
+# Milliseconds as the house says a span: "Xh Ym" (a whole number of hours
+# always shows, so "1h 0m" is honest about the unit).
+sub _data_plan_duration_text {
+	my ($ms) = @_;
+	return '0h 0m' unless defined $ms && $ms =~ /^-?\d+(?:\.\d+)?$/;
+	my $secs = int(abs($ms) / 1000);
+	my $h = int($secs / 3600);
+	my $m = int(($secs % 3600) / 60);
+	return ($ms < 0 ? '-' : '') . $h . 'h ' . $m . 'm';
+}
+
+# Run a summed-duration plan and say the span. The whole-day path reads the
+# daily rollup; the since-event path reads the raw log. A missing table, an
+# unknown app or a failed read returns undef so the model takes the turn.
+sub _data_plan_duration_say {
+	my ($plan, $phrase) = @_;
+	return undef unless ref $plan eq 'HASH';
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return undef unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $column = ($plan->{'metric'} // '') eq 'duration' ? 'duration_ms' : 'sum_total_ms';
+	my $ms = $rows->[0]{$column};
+	return undef unless defined $ms && $ms =~ /^-?\d+(?:\.\d+)?$/;
+	my $app = _data_plan_plan_app($plan);
+	my $span = _data_plan_duration_text($ms);
+	my $tail = (defined $phrase && length $phrase) ? " $phrase" : '';
+	my $text = (defined $app && length $app)
+		? "You spent $span on $app$tail."
+		: "You spent $span$tail.";
+	return { action => 'say', text => $text, final => 1 };
+}
+
+# The latest raw appointment for an app at or before now. It anchors a "since
+# dinner" span; an app with no past row has no anchor and the question is left
+# to the model.
+sub _data_plan_latest_app_ts {
+	my ($app) = @_;
+	return undef unless defined $app && length $app;
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'app'} && $cols->{'timestamp'};
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'rows',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', to => $now },
+		order   => { column => 'timestamp', dir => 'desc' },
+		limit   => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return undef unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $ts = $rows->[0]{'timestamp'};
+	return undef unless defined $ts && $ts =~ /^\d+$/;
+	return $ts;
+}
+
+# "how long have I spent <with/on/doing> <app> since <event>" - the event names
+# an app whose latest row is the anchor, and the raw log's own spans (timestamp
+# to stop_timestamp) sum from that instant to now for the target app.
+sub _data_plan_duration_since_say {
+	my ($app, $since, $event) = @_;
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'duration',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', from => $since, to => $now },
+	};
+	return _data_plan_duration_say($plan, "since $event");
+}
+
+# The app on the left of a "… since <event>" duration question.
+sub _data_plan_duration_app_before_since {
+	my ($norm) = @_;
+	my $t = $norm;
+	$t =~ s/(?<![a-z0-9])since\s+(?:last\s+)?[a-z][a-z0-9_-]*\s*\z/ /;
+	my ($word, $ambiguous) = _data_plan_duration_app($t);
+	return undef if $ambiguous || !defined $word;
+	return _data_plan_app_resolve_word($word);
+}
+
+# A "since <event>" duration. Only a word the appointment layer knows is an
+# event; "christmas" is deliberately excluded because it is the calendar
+# period the caller already reads, even though the house also has an app by
+# that name.
+sub _data_plan_duration_since {
+	my ($norm, $window_app) = @_;
+	return undef unless _data_plan_time_question($norm);
+	return undef unless $norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/;
+	my $event_word = $1;
+	return undef if $event_word eq 'christmas' || $event_word eq 'xmas';
+	my $event_app = _data_plan_app_resolve_word($event_word);
+	return undef unless defined $event_app && length $event_app;
+	my $app = _data_plan_duration_app_before_since($norm);
+	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($norm);
+	return undef unless defined $app && length $app;
+	my $since = _data_plan_latest_app_ts($event_app);
+	return undef unless defined $since;
+	return _data_plan_duration_since_say($app, $since, $event_word);
+}
+
+# A bare follow-up ("since dinner?", "and since dinner?") reuses the app of the
+# line before it and measures from that event to now. A calendar word reuses
+# the previous app with that period instead.
+sub _data_plan_followup {
+	my ($norm, %opts) = @_;
+	my $prev = $opts{'previous_question'};
+	return undef unless defined $prev && length "$prev";
+	return undef unless $norm =~ /\A(?:and\s+)?since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/;
+	my $event_word = $1;
+	my $prev_norm = _data_plan_normal($prev);
+	return undef unless length $prev_norm;
+	my $app = _data_plan_app_from_text($prev_norm);
+	return undef unless defined $app && length $app;
+	if ($event_word eq 'christmas') {
+		my $from = _data_plan_christmas_from();
+		my $to = _data_plan_today_end();
+		return undef unless defined $from && defined $to;
+		my $plan = {
+			table   => 'appointments_daily',
+			metric  => 'sum',
+			column  => 'total_ms',
+			filters => [ { column => 'app', op => '=', value => $app } ],
+			range   => { column => 'day', from => $from, to => $to },
+		};
+		my $cols = _data_plan_columns('appointments_daily');
+		return undef unless $cols->{'day'} && $cols->{'total_ms'} && $cols->{'app'};
+		return _data_plan_duration_say($plan, 'since christmas');
+	}
+	my $event_app = _data_plan_app_resolve_word($event_word);
+	return undef unless defined $event_app && length $event_app;
+	my $since = _data_plan_latest_app_ts($event_app);
+	return undef unless defined $since;
+	return _data_plan_duration_since_say($app, $since, $event_word);
+}
+
+# "when is/was the last time I <verb> <app>" and "when did I last <verb> <app>".
+# The latest past row is the answer; the timestamp is read in the house zone. An
+# app the house does not know is left to the model.
+sub _data_plan_last_time {
+	my ($norm) = @_;
+	my $tail;
+	if ($norm =~ /(?<![a-z0-9])when\s+(?:is|was)\s+(?:the\s+)?last\s+time\s+(?:that\s+)?(?:i\s+)?(.+)\z/) {
+		$tail = $1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])when\s+did\s+i\s+last\s+(.+)\z/) {
+		$tail = $1;
+	}
+	else {
+		return undef;
+	}
+	$tail =~ s/\s+\z//g;
+	return undef unless length $tail;
+	my $app = _data_plan_app_from_text($tail);
+	return undef unless defined $app && length $app;
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'app'} && $cols->{'timestamp'};
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'rows',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', to => $now },
+		order   => { column => 'timestamp', dir => 'desc' },
+		limit   => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return { action => 'say', text => "I don't have a record of $app.", final => 1 }
+		unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $ts = $rows->[0]{'timestamp'};
+	return undef unless defined $ts && $ts =~ /^\d+$/;
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	my $date = eval { &subs::clock_zone_text($ts, $zone, '%B %d, %Y') };
+	return undef unless defined $date && length $date;
+	return { action => 'say', text => "You last had $app on $date.", final => 1 };
+}
+
+# "how many <noun> <period>" where the noun is an appointment app (singular,
+# plural, gerund or past tense). It only runs after the entity lookup found no
+# table, so a word that also names a table ("notes") keeps the table path.
+sub _data_plan_app_noun_count {
+	my ($text, $from, $to) = @_;
+	return undef unless defined $text && length $text;
+	my $t = $text;
+	$t =~ s/^.*?\bhow\s+many\b/ /;
+	$t =~ s/\b(?:did|do|does|have|has|had)\b/ /g;
+	$t =~ s/\b(?:i|we|you|they|he|she)\b/ /g;
+	my %skip = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL, %DATA_PLAN_WRITE);
+	my @tokens = grep { length($_) > 1 && !$skip{$_} && $_ !~ /^\d+$/ } split ' ', $t;
+	return undef unless @tokens == 1;
+	return undef if $tokens[0] =~ /\Aappointments?\z/;
+	my $app = _data_plan_app_resolve_word($tokens[0]);
+	return undef unless defined $app && length $app;
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'app'} && $cols->{'timestamp'};
+	return {
+		table   => 'appointments',
+		metric  => 'count',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', from => $from, to => $to },
+	};
 }
 
 sub _data_plan_table_count {
@@ -2068,12 +2419,13 @@ sub _data_plan_timeofday {
 	};
 }
 
-# A plan for a high-confidence analytical question, or undef. Conservative by
-# construction: a write, a missing or tied entity, an app name the house does
-# not know, a question naming no period or two periods, and a duration question
-# whose rollup is not in the catalog all return undef so the model takes the
-# turn. The learned start time is the one read that carries its own answer
-# rather than a plan; `only => 'timeofday'` asks for just that branch.
+# A plan or a said answer for a high-confidence analytical question, or undef.
+# Conservative by construction: a write, a missing or tied entity, an app name
+# the house does not know, a question naming no period or two periods, and a
+# duration question whose rollup is not in the catalog all return undef so the
+# model takes the turn. Three reads carry their own answer instead of a plan and
+# return `{ action => 'say', ... }`: the learned start time, the last time an app
+# ran, and a span. `only => 'timeofday'` asks for just the start-time branch.
 sub data_plan_question {
 	my ($question, %opts) = @_;
 	return undef unless defined $question && length "$question";
@@ -2085,37 +2437,59 @@ sub data_plan_question {
 	return $tod if ref $tod eq 'HASH';
 	return undef if ($opts{'only'} // '') eq 'timeofday';
 	return undef if _data_plan_write_intent($question);
-	my $period = _data_plan_period($norm);
+
+	my $window_app = _data_plan_app_token($opts{'app'});
+
+	# The two shapes with no calendar period of their own. "when did I last …"
+	# reads one row; a since-an-event span reads the raw log from that instant.
+	my $last = _data_plan_last_time($norm);
+	return $last if ref $last eq 'HASH';
+	my $since = _data_plan_duration_since($norm, $window_app);
+	return $since if ref $since eq 'HASH';
+	# A bare "since <event>?" is the previous line's app asked again with a new
+	# start point.
+	my $followup = _data_plan_followup($norm, %opts);
+	return $followup if ref $followup eq 'HASH';
+
+	my $period = _data_plan_period($norm, $question);
 	return undef unless $period;
-	my ($begin, $end) = _data_plan_period_range($period->{'name'});
-	return undef unless defined $begin && defined $end;
-	my $from = _data_plan_date($begin);
-	my $to = _data_plan_date($end);
+	my ($from, $to) = _data_plan_period_dates($period);
 	return undef unless defined $from && defined $to && $from le $to;
 
 	my $text = $norm;
 	$text =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;
 	$text =~ s/\s+/ /g;
 	$text =~ s/^\s+|\s+$//g;
-	my $window_app = _data_plan_app_token($opts{'app'});
 
 	if (_data_plan_time_question($text)) {
 		my $plan = _data_plan_duration($text, $from, $to, $window_app);
 		return undef unless $plan;
-		return { plan => $plan, confidence => 0.85 };
+		my $display = defined $period->{'display'} && length $period->{'display'}
+			? $period->{'display'} : $period->{'phrase'};
+		my $said = _data_plan_duration_say($plan, $display);
+		return undef unless ref $said eq 'HASH';
+		return $said;
 	}
 
 	return undef unless _data_plan_countish($text);
 	my ($table) = _data_plan_entity($text);
-	return undef unless defined $table && length $table;
-	if ($table eq 'appointments') {
-		my $plan = _data_plan_appointments($text, $from, $to, $window_app);
+	if (defined $table && length $table) {
+		if ($table eq 'appointments') {
+			my $plan = _data_plan_appointments($text, $from, $to, $window_app);
+			return undef unless $plan;
+			return { plan => $plan, confidence => 0.9 };
+		}
+		my $plan = _data_plan_table_count($table, $from, $to);
 		return undef unless $plan;
-		return { plan => $plan, confidence => 0.9 };
+		return { plan => $plan, confidence => 0.8 };
 	}
-	my $plan = _data_plan_table_count($table, $from, $to);
-	return undef unless $plan;
-	return { plan => $plan, confidence => 0.8 };
+	# A noun that names an appointment app counts appointments, never an
+	# invented table: "how many cigarettes since last christmas". It runs only
+	# after the entity lookup found nothing, so a word that also names a real
+	# table keeps that table's count.
+	my $app_plan = _data_plan_app_noun_count($text, $from, $to);
+	return undef unless $app_plan;
+	return { plan => $app_plan, confidence => 0.85 };
 }
 
 sub actions_prompt {

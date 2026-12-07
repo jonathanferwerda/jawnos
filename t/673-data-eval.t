@@ -49,23 +49,56 @@ is($report->{'read_only'}, 1, 'the report says it was read-only');
 
 my %by_id = map { $_->{'id'} => $_ } @{ $report->{'results'} || [] };
 
-# ---- the duration question: the daily rollup, summed ------------------------
+# ---- the duration question: the daily rollup, summed and spoken ------------
 my $duration = $by_id{'duration-this-week'};
 ok($duration, 'the duration question is in the report');
 is($duration->{'status'}, 'pass', 'the duration question passes');
-is_deeply(
-	$duration->{'actual'}{'plan'},
-	{
-		table   => 'appointments_daily',
-		metric  => 'sum',
-		column  => 'total_ms',
-		range   => { column => 'day', from => '2026-11-30', to => '2026-12-07' },
-		filters => [ { column => 'app', op => '=', value => 'music' } ],
-	},
-	'it plans a summed total_ms over appointments_daily for the week'
-);
-is_deeply($duration->{'actual'}{'rows'}, [ { sum_total_ms => 5_400_000 } ],
-	'the summed answer is the fixture total');
+ok(!$duration->{'actual'}{'plan'}, 'a duration answer is said, not sent as a plan');
+is($duration->{'actual'}{'say'}, 'You spent 1h 30m on music this week.',
+	'it sums the daily rollup and says the span');
+
+# ---- the live transcript's cigarette and vape questions --------------------
+my $since = $by_id{'count-cigarettes-since-christmas'};
+ok($since, 'the since-christmas count is in the report');
+is($since->{'status'}, 'pass', 'a cigarette count since last christmas passes');
+is_deeply($since->{'actual'}{'plan'}{'range'},
+	{ column => 'timestamp', from => '2025-12-25', to => '2026-12-07' },
+	'since last christmas starts on 25 December of the most recent past Christmas');
+is_deeply($since->{'actual'}{'plan'}{'filters'},
+	[ { column => 'app', op => '=', value => 'cigarette' } ],
+	'cigarettes plural resolves to the cigarette app');
+is_deeply($since->{'actual'}{'rows'}, [ { count => 2 } ],
+	'two cigarettes fall between last christmas and today');
+
+my $this_year = $by_id{'count-cigarettes-this-year'};
+is($this_year->{'status'}, 'pass', 'a cigarette count this year passes');
+is_deeply($this_year->{'actual'}{'rows'}, [ { count => 1 } ],
+	'only the 2026 cigarette falls in this year');
+
+my $zero = $by_id{'zero-vapes-yesterday'};
+is($zero->{'status'}, 'pass', 'a zero-count vape question passes');
+is_deeply($zero->{'actual'}{'rows'}, [ { count => 0 } ],
+	'a fixture day with no vape answers zero, not a failure');
+
+my $last = $by_id{'last-cigarette'};
+is($last->{'status'}, 'pass', 'the last cigarette question passes');
+is($last->{'actual'}{'say'}, 'You last had cigarette on December 03, 2026.',
+	'the latest past cigarette is spoken in the house zone');
+
+my $vape = $by_id{'vape-since-christmas'};
+is($vape->{'status'}, 'pass', 'the vape since christmas span passes');
+is($vape->{'actual'}{'say'}, 'You spent 1h 30m on vape since christmas.',
+	'the daily rollup total is spoken as Xh Ym');
+
+my $dinner = $by_id{'programming-since-dinner'};
+is($dinner->{'status'}, 'pass', 'the programming since dinner span passes');
+is($dinner->{'actual'}{'say'}, 'You spent 2h 0m on programming since dinner.',
+	'the raw-log duration from dinner to now is spoken');
+
+my $followup = $by_id{'followup-since-dinner'};
+is($followup->{'status'}, 'pass', 'a bare since-dinner follow-up passes');
+is($followup->{'actual'}{'say'}, 'You spent 2h 0m on programming since dinner.',
+	'it reuses the previous question\'s app');
 
 # ---- a count, an app filter and a per-app group -----------------------------
 is($by_id{'count-last-week'}{'status'}, 'pass', 'a plain appointment count passes');
@@ -102,6 +135,6 @@ ok(!$planned{'appointments_fts'}, 'an FTS shadow name is never chosen');
 
 is($report->{'summary'}{'failed'}, 0, 'no question is a real failure');
 is($report->{'summary'}{'gaps'}, 2, 'exactly the two expected gaps remain');
-is($report->{'summary'}{'passed'}, 4, 'the four planned questions pass');
+is($report->{'summary'}{'passed'}, 11, 'the eleven planned and said questions pass');
 
 done_testing();

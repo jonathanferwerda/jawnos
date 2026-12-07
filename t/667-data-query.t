@@ -26,6 +26,7 @@ create table dq_appointments (
 	id integer primary key autoincrement,
 	app text,
 	timestamp text,
+	stop_timestamp text,
 	duration text,
 	total text,
 	type text,
@@ -36,15 +37,16 @@ SQL
 my $day_ms = 86_400_000;
 my $t0     = ts(2026, 1, 5, 12, 0, 0);
 my @fixture = (
-	{ app => 'alpha',  timestamp => $t0,             duration => 1000, total => 10, type => 'walk', name => 'a1' },
-	{ app => 'alpha',  timestamp => $t0 + $day_ms,   duration => 2000, total => 20, type => 'walk', name => 'a2' },
-	{ app => 'beta',   timestamp => $t0 + 2*$day_ms, duration => 3000, total => 30, type => 'run',  name => 'b1' },
-	{ app => 'secret', timestamp => $t0 + 3*$day_ms, duration => 4000, total => 40, type => 'walk', name => 's1' },
+	{ app => 'alpha',  timestamp => $t0,             stop_timestamp => $t0 + 1000,         duration => 1000, total => 10, type => 'walk', name => 'a1' },
+	{ app => 'alpha',  timestamp => $t0 + $day_ms,   stop_timestamp => $t0 + $day_ms + 2000, duration => 2000, total => 20, type => 'walk', name => 'a2' },
+	{ app => 'beta',   timestamp => $t0 + 2*$day_ms, stop_timestamp => $t0 + 2*$day_ms + 3000, duration => 3000, total => 30, type => 'run',  name => 'b1' },
+	# A stop before the start must clamp to zero, not subtract a negative span.
+	{ app => 'secret', timestamp => $t0 + 3*$day_ms, stop_timestamp => $t0 + 3*$day_ms - 5000, duration => 4000, total => 40, type => 'walk', name => 's1' },
 );
 for my $row (@fixture) {
 	&subs::db_query(
-		'insert into dq_appointments (app, timestamp, duration, total, type, name) values (?, ?, ?, ?, ?, ?)',
-		@{$row}{qw(app timestamp duration total type name)}
+		'insert into dq_appointments (app, timestamp, stop_timestamp, duration, total, type, name) values (?, ?, ?, ?, ?, ?, ?)',
+		@{$row}{qw(app timestamp stop_timestamp duration total type name)}
 	);
 }
 
@@ -100,6 +102,42 @@ $res = &subs::data_query_run({
 });
 is( $res->{'row_count'}, 2, 'a sum can group' );
 is_deeply( $res->{'columns'}, [ 'type', 'sum_duration' ], 'the grouped sum names its alias' );
+
+# --------------------------------------------------------------- duration metric
+# The elapsed span is SUM(MAX(0, stop_timestamp - timestamp)), clamped at zero,
+# and takes no column of its own.
+$res = &subs::data_query_run({ table => 'dq_appointments', metric => 'duration' });
+is( $res->{'ok'}, 1, 'the duration metric runs on a table with both stamps' );
+is_deeply( $res->{'columns'}, ['duration_ms'], 'the duration alias is duration_ms' );
+is( $res->{'rows'}[0]{'duration_ms'}, 6_000, 'the spans add up and a reversed pair clamps to zero' );
+
+$res = &subs::data_query_run({
+	table   => 'dq_appointments', metric => 'duration',
+	filters => [ { column => 'app', op => '=', value => 'alpha' } ],
+});
+is( $res->{'rows'}[0]{'duration_ms'}, 3_000, 'duration honours an app filter' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'duration',
+	range => { column => 'timestamp', from => '2026-01-07', to => '2026-01-08' },
+});
+is( $res->{'rows'}[0]{'duration_ms'}, 3_000, 'duration honours a timestamp range' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'duration', group => ['app'],
+});
+is( $res->{'row_count'}, 3, 'duration can group by app' );
+is_deeply( $res->{'columns'}, [ 'app', 'duration_ms' ], 'a grouped duration names its alias after the group' );
+
+$res = &subs::data_query_run({ table => 'dq_appointments', metric => 'duration', column => 'duration' });
+ok( !$res->{'ok'}, 'duration refuses a column' );
+like( $res->{'error'}, qr/duration.*column/, 'the refusal says duration takes no column' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'duration',
+	filters => [ { column => 'stop_timestamp', op => '>', value => '2026-01-01' } ],
+});
+ok( $res->{'ok'}, 'a stop_timestamp filter is accepted as an epoch value' );
 
 # --------------------------------------------------------------- filters
 my $count = sub {

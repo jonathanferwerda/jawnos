@@ -241,4 +241,55 @@ sub run_verb {
 	isnt($second->{'cached'}, 1, 'and is not marked cached');
 }
 
+# ---- a read that says it could not answer is a failure --------------------
+# The money read can return ok while its speech is "I could not read the
+# accounts." That line is not an answer: it must not be terminal, must not be
+# cached, and must clear any answer an earlier success left under the key.
+{
+	clear_cache();
+	my $question = 'how much did I spend on cigarettes in 2026?';
+	my ($first, $calls) = run_act($question,
+		'{"action":"money","mode":"spend","period":"year","vendor":"cigarettes"}');
+	is($calls, 1, 'the spend question reaches the model');
+	my $turn = $first->{'turn'};
+	ok(defined $turn && length $turn, 'the spend turn is written');
+
+	# Seed a cached answer as an earlier terminal read would have left one.
+	{
+		local $subs::device = $DEVICE;
+		local *subs::rightNow = sub { $CLOCK };
+		my $ckey = Manager::_guide_answer_key($question, 'act', '', $DEVICE);
+		subs::cache_set(
+			{
+				app => '__president',
+				context => 'guide_answer',
+				subcontext => Manager::_guide_answer_subcontext($ckey),
+			},
+			{
+				answer => 'You spent $99.00 on cigarettes in 2026.',
+				question => $question,
+				expires => $CLOCK + 30_000,
+			}
+		);
+	}
+
+	my $verb = run_verb(
+		{ action => 'money', mode => 'spend', period => 'year', vendor => 'cigarettes' },
+		$turn,
+		{ ok => 1, speech => 'I could not read the accounts.' },
+	);
+	is($verb->{'ok'}, 0, 'a read whose speech says it could not answer is a failure');
+	ok(!$verb->{'terminal'}, 'a negative read is not terminal');
+	is($verb->{'error'}, 'I could not read the accounts.', 'the failure carries its speech');
+
+	my $row = turn_by_uuid($turn);
+	is($row->{'action_ok'}, '0', 'the ledger records the negative read as failed');
+	is($row->{'outcome'}, 'failed', 'the ledger outcome is failed');
+
+	my ($second, $calls2) = run_act($question,
+		'{"action":"money","mode":"spend","period":"year","vendor":"cigarettes"}');
+	is($calls2, 1, 'a negative read clears the cached answer, so the model runs again');
+	isnt($second->{'cached'}, 1, 'and the next ask is not a cache hit');
+}
+
 done_testing();

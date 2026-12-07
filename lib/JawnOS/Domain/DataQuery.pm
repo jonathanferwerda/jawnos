@@ -18,13 +18,19 @@ package subs;
 #
 # Plan:
 #   { table => 'appointments',
-#     metric => 'count'|'rows'|'sum'|'avg'|'min'|'max',
+#     metric => 'count'|'rows'|'sum'|'avg'|'min'|'max'|'duration',
 #     column => 'duration',
 #     filters => [ { column => 'app', op => '=', value => 'x' } ],
 #     range => { column => 'timestamp', from => ..., to => ... },
 #     group => [ 'app' ],
 #     order => { column => 'timestamp', dir => 'desc' },
 #     limit => 50 }
+#
+# `duration` is the elapsed span of a table that carries both `timestamp` and
+# `stop_timestamp`: SUM(MAX(0, stop_timestamp - timestamp)) in milliseconds.
+# It takes no column (the two columns are named by the metric) and honours the
+# same filters, range, group, order and limit as every other metric. A table
+# missing either column is refused by name.
 #
 # Allowed filter ops: = != < <= > >= in like not_like. `in` takes an arrayref;
 # `like`/`not_like` take a string. The default limit is 50 and the hard cap is
@@ -49,7 +55,7 @@ use Time::Local qw(timegm);
 
 our $DATA_QUERY_PROMPT_FACTS;
 
-my %DATA_QUERY_METRIC = map { $_ => 1 } qw(count rows sum avg min max);
+my %DATA_QUERY_METRIC = map { $_ => 1 } qw(count rows sum avg min max duration);
 my %DATA_QUERY_OP = map { $_ => 1 } qw(= != < <= > >= in like not_like);
 my %DATA_QUERY_PLAN_KEY = map { $_ => 1 } qw(table metric column filters range group order limit);
 my %DATA_QUERY_FILTER_KEY = map { $_ => 1 } qw(column op value);
@@ -168,9 +174,10 @@ sub data_query_prompt_facts() {
 		$synonym{$word} = $table if defined $table && length $table;
 	}
 
-	my $text = 'Data query plan: {table, metric: count|rows|sum|avg|min|max, column, '
+	my $text = 'Data query plan: {table, metric: count|rows|sum|avg|min|max|duration, column, '
 		. 'filters:[{column,op,value}], range:{column,from,to}, group:[column], '
 		. 'order:{column,dir}, limit}. '
+		. 'duration sums MAX(0, stop_timestamp - timestamp) in ms and needs both columns. '
 		. 'Ops: = != < <= > >= in like not_like; in takes an array. '
 		. 'limit defaults to 50, max 200. '
 		. 'Tables: ' . join(' ', @tables) . '. '
@@ -216,6 +223,14 @@ sub _data_query_build($plan, $opts) {
 	}
 	if ($metric =~ /\A(?:sum|avg|min|max)\z/ && !$column_spec) {
 		return _data_query_fail("metric '$metric' needs a column");
+	}
+	if ($metric eq 'duration') {
+		return _data_query_fail("metric 'duration' does not take a column")
+			if defined $column && length $column;
+		_data_query_column($table, 'timestamp')
+			or return _data_query_fail("metric 'duration' needs a timestamp column on table '$table'");
+		_data_query_column($table, 'stop_timestamp')
+			or return _data_query_fail("metric 'duration' needs a stop_timestamp column on table '$table'");
 	}
 
 	my @where;
@@ -307,6 +322,15 @@ sub _data_query_build($plan, $opts) {
 	elsif ($metric eq 'count') {
 		$alias = 'count';
 		push @select, 'count(*) AS ' . _data_query_quote($alias);
+		push @columns, $alias;
+	}
+	elsif ($metric eq 'duration') {
+		# The one metric whose two columns are named by the metric itself. The
+		# clamp keeps a reversed or equal pair at zero instead of subtracting a
+		# negative span; SUM skips a row whose stop is NULL (never stopped).
+		$alias = 'duration_ms';
+		push @select, 'SUM(MAX(0, ' . _data_query_quote('stop_timestamp') . ' - '
+			. _data_query_quote('timestamp') . ')) AS ' . _data_query_quote($alias);
 		push @columns, $alias;
 	}
 	else {
