@@ -583,11 +583,6 @@ sub music_intro_detect_job($job, $args) {
 	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only));
 }
 
-# Start the detector outside the tree. It takes its own session and is not one
-# of the programs manager_killer matches, so an update that restarts the tree
-# does not stop a long scan. The double fork leaves the runner reparented to
-# init, so the Manager worker never has to reap it. Returns 1 when the launch
-# was made, and 0 when this platform has no fork (the Minion fallback runs).
 # Stop this folder's intro scan. The cache row is the fast path; the process
 # scan finds a runner started outside the app (or one a worker's read view does
 # not include). The windows already learned stay; only the job row goes.
@@ -605,6 +600,21 @@ sub music_intro_cancel($folder, $file) {
 	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
 }
 
+# The role of a fork() result in the runner's detach: 0 is the grandchild that
+# execs the runner, a positive pid is the intermediate child that must exit, and
+# undef is a failed fork. Inverting this is easy (it left the Manager worker
+# waiting on the whole scan), so the decision is a pure function the test pins.
+sub _music_intro_fork_action($pid) {
+	return 'fail' unless defined $pid;
+	return 'exit' if $pid > 0;
+	return 'run';
+}
+
+# Start the detector outside the tree. It takes its own session and is not one
+# of the programs manager_killer matches, so an update that restarts the tree
+# does not stop a long scan. The double fork leaves the runner reparented to
+# init, so the Manager worker never has to reap it. Returns 1 when the launch
+# was made, and 0 when this platform has no fork (the Minion fallback runs).
 sub music_intro_runner_start($folder, $file = '', $credits_only = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
@@ -629,7 +639,12 @@ sub music_intro_runner_start($folder, $file = '', $credits_only = 0) {
 		# this pid can exit and the runner is reparented to init.
 		POSIX::setsid();
 		my $grandchild = fork();
-		POSIX::_exit(0) unless defined $grandchild && $grandchild > 0;
+		my $role = &_music_intro_fork_action($grandchild);
+		POSIX::_exit(1) if $role eq 'fail';
+		# The launcher exits so the caller's waitpid returns at once; the
+		# grandchild, reparented to init, is the only process that runs the
+		# scan.
+		POSIX::_exit(0) if $role eq 'exit';
 		open(STDIN, '<', '/dev/null');
 		open(STDOUT, '>>', $log);
 		open(STDERR, '>>', $log);

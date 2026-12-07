@@ -5355,11 +5355,11 @@ function musicSubtitleDetect(entry, force) {
 	if (!key) { return; }
 	delete musicSubtitle.cancelled[key];
 	musicSubtitleArmedClear();
-	musicSubtitlePending[key] = 1;
+	musicSubtitle.pending[key] = 1;
 	musicSubtitleSeasonPaint(entry);
 	musicSubtitleStatus(force ? 'Checking the season…' : 'Generating subtitles…');
 	musicSubtitlePost('generate', entry, { force: force ? 1 : 0 }, function (r) {
-		delete musicSubtitlePending[key];
+		delete musicSubtitle.pending[key];
 		delete musicSubtitle.generateRetry[key];
 		r = r || {};
 		var folder = r.folder || musicSubtitleSeasonFolder(entry) || key;
@@ -5388,7 +5388,7 @@ function musicSubtitleDetect(entry, force) {
 		}
 		musicSubtitleSeasonPaint(entry);
 	}, function () {
-		delete musicSubtitlePending[key];
+		delete musicSubtitle.pending[key];
 		// A tree restart can drop the reply after the server has already started
 		// the runner. Ask once more; the second answer is either the running job
 		// or a real refusal. The 30 s status check also picks up a run that
@@ -8665,7 +8665,7 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 	}, function (r) {
 		musicSubtitleScanStop(key);
 		musicSubtitleStopPoll();
-		delete musicSubtitlePending[key];
+		delete musicSubtitle.pending[key];
 		delete musicSubtitle.scan[key];
 		musicSubtitleProgressHide();
 		musicSubtitleStatus((r && r.cancelled) ? 'Cancelled' : 'Nothing to cancel', 5000);

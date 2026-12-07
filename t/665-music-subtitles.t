@@ -296,6 +296,12 @@ ok(subs::music_subtitle_cli_writes_vtt($native), 'a native binary is VTT-capable
 
 
 like($js, qr/generateRetry/, 'a dropped generate request is retried once');
+unlike($js, qr/\bmusicSubtitlePending\b/,
+	'the pending flag lives on the musicSubtitle state, not an undefined name');
+like($js, qr/musicSubtitle\.pending\[key\] = 1;/,
+	'a generate press marks the season pending');
+like($js, qr/delete musicSubtitle\.pending\[key\];/,
+	'and the reply and the cancel clear it');
 like($subtitle_src, qr/sub music_subtitle_root\(/, 'the script paths come from the module root');
 like($runner, qr/subtitle runner: started/, 'the runner logs its start and finish');
 
