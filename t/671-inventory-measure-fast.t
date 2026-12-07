@@ -371,6 +371,98 @@ subtest 'JSON1 unavailable falls back to the decoder' => sub {
 	is(canonical($fast), canonical($legacy), 'the decoder returner is unchanged');
 };
 
+# One row carrying $n readings spread across this minute, this hour, this day
+# and older days, so most of them sit outside the parent's candidate windows and
+# the decoder promotes each to its own row. Values cycle through zero and the
+# 10..16 range; every reading has a uuid and a ts.
+sub span_readings {
+	my ($t, $n) = @_;
+	my @r;
+	for my $i (0 .. $n - 1) {
+		my $b = $i % 10;
+		my $off = $b < 1 ? (($i * 137) % 50_000)
+			: $b < 3 ? 60_000 + (($i * 997) % 50) * 60_000
+			: $b < 6 ? 3_600_000 + (($i * 31) % 20) * 3_600_000
+			: 86_400_000 + (($i * 7) % 80) * 86_400_000;
+		my $v = ($i % 11 == 0) ? 0 : 10 + ($i % 7);
+		push @r, '{"temperature":"' . $v . '","ts":"' . ($t - $off) . '","uuid":"sr' . $i . '"}';
+	}
+	return '[' . join(',', @r) . ']';
+}
+
+subtest 'a single row whose readings span many windows matches the decoder' => sub {
+	reset_db();
+	add_row('span1', 'span_ws', $NOW - 1000, 0, span_readings($NOW - 1000, 400));
+	for my $calc (qw(average sum high low)) {
+		clear_cache();
+		my $fast = run_panel('span_ws', 'temperature', $calc);
+		my $stats = { %Manager::inventory_measure_series_stats };
+		clear_cache();
+		my $legacy = run_legacy('span_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "single-row span $calc matches the decoder");
+		cmp_ok($stats->{'fallback_rows'}, '>', 0, "$calc falls back because readings leave the parent window");
+	}
+};
+
+subtest 'the promoted readings are decoded measure rows with a moved timestamp' => sub {
+	reset_db();
+	add_row('span1', 'span_ws', $NOW - 1000, 0, span_readings($NOW - 1000, 120));
+	clear_cache();
+	my $returner = run_panel('span_ws', 'temperature', 'average');
+	my $last = $returner->{'last_seen'};
+	is($last->{'type'}, 'measure', 'the last promoted reading is its own measure row');
+	is(ref $last->{'measures'}, 'ARRAY', 'its measures already ride as a decoded array, not a re-parsed string');
+	my $reading = $last->{'measures'}->[0];
+	ok(defined $reading->{'temperature'}, 'the reading keeps its display value');
+	ok(defined $reading->{'timestamp'} && !defined $reading->{'ts'}, 'the decoder moved ts to timestamp');
+	cmp_ok($returner->{'total_occurences'}, '>', 1, 'the promoted readings add occurrences');
+};
+
+subtest 'a single row with a zero, text, a null and an empty reading matches the decoder' => sub {
+	reset_db();
+	my $t = $NOW;
+	add_row('odd1', 'odd_ws', $t - 1000, 0, '[' . join(',',
+		'{"temperature":"10","ts":"' . ($t - 100) . '","uuid":"o1"}',
+		'{"temperature":"0","ts":"' . ($t - 200) . '","uuid":"o2"}',
+		'{"temperature":"12.5","ts":"' . ($t - 300) . '","uuid":"o3"}',
+		'{"temperature":"7","ts":"' . ($t - 120000) . '","uuid":"o4"}',
+		'{"temperature":"-3","ts":"' . ($t - 4000000) . '","uuid":"o5"}',
+		'{"temperature":"9","ts":"' . ($t - 90000000) . '","uuid":"o6"}',
+		'{"temperature":null,"ts":"' . ($t - 350) . '","uuid":"o7"}',
+		'{"temperature":"","ts":"' . ($t - 120) . '","uuid":"o8"}',
+		'{"condition":"clear","ts":"' . ($t - 100) . '","uuid":"o9"}',
+	) . ']');
+	for my $calc (qw(average high low sum)) {
+		clear_cache();
+		my $fast = run_panel('odd_ws', 'temperature', $calc);
+		clear_cache();
+		my $legacy = run_legacy('odd_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "odd single-row $calc matches the decoder");
+	}
+};
+
+subtest 'a few rows with promotions across row boundaries match the decoder' => sub {
+	reset_db();
+	my $t = $NOW;
+	add_row('g1', 'few_ws', $t - 1000, 0, '[' . join(',',
+		'{"temperature":"10","ts":"' . ($t - 1000) . '","uuid":"g1a"}',
+		'{"temperature":"11","ts":"' . ($t - 90000) . '","uuid":"g1b"}',
+		'{"temperature":"12","ts":"' . ($t - 9000000) . '","uuid":"g1c"}',
+	) . ']');
+	add_row('g2', 'few_ws', $t - 50000, 0, '[' . join(',',
+		'{"temperature":"20","ts":"' . ($t - 50000) . '","uuid":"g2a"}',
+		'{"temperature":"21","ts":"' . ($t - 5000000) . '","uuid":"g2b"}',
+	) . ']');
+	add_row('g3', 'few_ws', $t - 400, 0, '');
+	for my $calc (qw(average high low sum)) {
+		clear_cache();
+		my $fast = run_panel('few_ws', 'temperature', $calc);
+		clear_cache();
+		my $legacy = run_legacy('few_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "few-row $calc matches the decoder");
+	}
+};
+
 $DBH->disconnect if $DBH;
 unlink $DBFILE if -e $DBFILE;
 

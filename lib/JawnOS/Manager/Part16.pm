@@ -380,10 +380,12 @@ sub inventory_details($c,$settings) {
 		my %appt_uuids;
 		$appt_uuids{$_->{'uuid'}} = 1 for @{$appts};
 		foreach my $a ( @{$appts} ) {
-			if ($measures_required && $a->{'measures'} && !$a->{'measure_dejsonified'}) {
+			if ($measures_required && $a->{'measures'} && !$a->{'measure_dejsonified'} && !ref $a->{'measures'}) {
 				# A row whose extracted series is known is decoded only if one of
 				# its readings needs the promote path; that decision waits until the
 				# row's candidate windows are known. Everything else decodes now.
+				# A synthetic row pushed below already carries its decoded reading
+				# as an array, so the ref test keeps it from being decoded again.
 				if ($measure_series && defined $a->{'uuid'} && exists $measure_series->{$a->{'uuid'}}) {
 					$measure_pending{"$a"} = $measure_series->{$a->{'uuid'}};
 				}
@@ -569,7 +571,10 @@ sub inventory_details($c,$settings) {
 												timestamp => $measure->{'timestamp'} || $measure->{'ts'},
 												type => 'measure',
 												uuid => $measure->{'uuid'},
-												measures => encode_json [ $measure ],
+												measures => [ $measure ],
+												# The decoder sets this when it decodes the synthetic's batch; the
+												# row is handed out as part of the returner, so keep the field.
+												measure_dejsonified => 1,
 											};
 											push @{$appts}, $new_measure;
 											$appt_uuids{$new_measure->{'uuid'}} = 1;
@@ -702,25 +707,22 @@ sub inventory_details($c,$settings) {
 						# that reading's lowest and highest. Walking every display option
 						# here cost one hash pass per option for every row in every window
 						# (nineteen options on the weather station).
-						foreach my $d ( { name => $s_display } ) {
-							my $name = $d->{'name'};
-							my $value = $bucket->{$name};
-							if ($value > $returner->{'highest'}->{$scope}->{$name}) {
-								$returner->{'highest'}->{$scope}->{$name} = $value;
-							}
-							elsif ($returner->{'highest'}->{$scope}->{$name} == undef) {
-								$returner->{'highest'}->{$scope}->{$name} = $value;
-							}
-							if ($value < $returner->{'lowest'}->{$scope}->{$name}) {
-								$returner->{'lowest'}->{$scope}->{$name} = $value;
-							}
-							elsif ($returner->{'lowest'}->{$scope}->{$name} == undef) {
-								$returner->{'lowest'}->{$scope}->{$name} = $value;
-							}
-							$bucket->{'start_timestamp'} = $bt;
-							$bucket->{'end_timestamp'} = $temp_timestamp;
-
+						my $name = $s_display;
+						my $value = $bucket->{$name};
+						if ($value > $returner->{'highest'}->{$scope}->{$name}) {
+							$returner->{'highest'}->{$scope}->{$name} = $value;
 						}
+						elsif ($returner->{'highest'}->{$scope}->{$name} == undef) {
+							$returner->{'highest'}->{$scope}->{$name} = $value;
+						}
+						if ($value < $returner->{'lowest'}->{$scope}->{$name}) {
+							$returner->{'lowest'}->{$scope}->{$name} = $value;
+						}
+						elsif ($returner->{'lowest'}->{$scope}->{$name} == undef) {
+							$returner->{'lowest'}->{$scope}->{$name} = $value;
+						}
+						$bucket->{'start_timestamp'} = $bt;
+						$bucket->{'end_timestamp'} = $temp_timestamp;
 					}
 				}
 			}
