@@ -31,9 +31,15 @@ my $schema = do {
 };
 
 my $path = "$dir/rename.db";
-my $pipe = open(my $fh, '|-', 'sqlite3', $path) or die "sqlite3: $!";
-print {$fh} $schema;
-close $fh;
+{
+	# Build with the app's engine (DBD::SQLite): the shipped schema carries an
+	# FTS5 index, and a bare `sqlite3` on PATH may lack FTS5.
+	require DBI;
+	my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
+	$dbh->{'sqlite_allow_multiple_statements'} = 1;
+	$dbh->do($schema);
+	$dbh->disconnect;
+}
 die "no database at $path" unless -e $path && -s $path > 5000;
 
 my $sql = Mojo::SQLite->new('sqlite:' . $path, sqlite_use_immediate_transaction => 0);

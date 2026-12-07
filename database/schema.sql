@@ -387,6 +387,17 @@ CREATE INDEX idx9_appts on appointments (stop_timestamp,stop_seen);
 CREATE INDEX idx10_appts on appointments (duties,next_duty);
 CREATE INDEX idx11_appts on appointments (app,server_time,status);
 CREATE INDEX IF NOT EXISTS idx15_appts on appointments (account);
+-- The Guide's find reads the appointments log by app, file and notes. A LIKE
+-- '%word%' over the whole 100k-row table is a scan; this external-content FTS5
+-- table indexes those three columns against appointments.rowid, so a search is
+-- a MATCH ... bm25. The triggers keep the index in step with every write; the
+-- migration builds it once for a database that predates it, and
+-- scripts/find_fts_backfill.pl can check or force the build. Each trigger is on
+-- one line because the schema reader splits statements on ";" + newline.
+CREATE VIRTUAL TABLE IF NOT EXISTS appointments_fts USING fts5(app, file, notes, content='appointments', content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS appointments_fts_ai AFTER INSERT ON appointments BEGIN INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END;
+CREATE TRIGGER IF NOT EXISTS appointments_fts_ad AFTER DELETE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); END;
+CREATE TRIGGER IF NOT EXISTS appointments_fts_au AFTER UPDATE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END;
 CREATE INDEX idx1_ws on websockets (app,browser_tab_id);
 CREATE INDEX idx3_ws on websockets (app,browser_tab_id,remote_address);
 CREATE INDEX idx2_ws on websockets (browser_tab_id);

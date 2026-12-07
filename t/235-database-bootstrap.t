@@ -60,6 +60,10 @@ SKIP: {
 		my %cols;
 		for my $t ( map { $_->[0] } $handle->selectall_array(
 			"select name from sqlite_master where type='table' and name not like 'sqlite_%' order by name") ) {
+			# The FTS index and its shadow tables are not data columns: a seed
+			# built before the index existed is still provisioned, and the
+			# migration builds the index on first boot.
+			next if $t =~ /_fts(?:_|$)/;
 			$cols{$t} = [ sort map { $_->[1] } $handle->selectall_array("pragma table_info($t)") ];
 		}
 		return \%cols;

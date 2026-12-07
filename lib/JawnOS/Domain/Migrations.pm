@@ -1069,6 +1069,48 @@ sub update_database($data) {
 		# the same pair, for installs that have that utility switched on.
 		eval { $db->query('PRAGMA analysis_limit=400;'); };
 		eval { $db->query('PRAGMA optimize;'); };
+		# The Guide's find over appointments (app, file, notes): an external-content
+		# FTS5 table with triggers that keep it in step with every write. This is a
+		# separate, ordered step rather than a row in the command list above: an
+		# engine built without FTS5 must not create the triggers, or the first
+		# appointment write would fail on a missing index table. When the virtual
+		# table cannot be created, the find keeps its LIKE scan and the rest of the
+		# schema pass (and the version record) is untouched. The index itself is
+		# filled once, guarded by a marker in this machine's own settings, so a
+		# later release never rebuilds 100k rows; a failed rebuild leaves the
+		# marker unset for the next pass, and scripts/find_fts_backfill.pl can
+		# force it.
+		if ($local && !$failed) {
+			my $fts_table = q{CREATE VIRTUAL TABLE IF NOT EXISTS appointments_fts USING fts5(app, file, notes, content='appointments', content_rowid='rowid')};
+			my @fts_trigger = (
+				q{CREATE TRIGGER IF NOT EXISTS appointments_fts_ai AFTER INSERT ON appointments BEGIN INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END},
+				q{CREATE TRIGGER IF NOT EXISTS appointments_fts_ad AFTER DELETE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); END},
+				q{CREATE TRIGGER IF NOT EXISTS appointments_fts_au AFTER UPDATE ON appointments BEGIN INSERT INTO appointments_fts(appointments_fts, rowid, app, file, notes) VALUES ('delete', old.rowid, old.app, old.file, old.notes); INSERT INTO appointments_fts(rowid, app, file, notes) VALUES (new.rowid, new.app, new.file, new.notes); END},
+			);
+			my $fts_ready = eval {
+				&subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'appointments_fts'")->hashes->[0];
+			};
+			unless ($fts_ready) {
+				$fts_ready = eval { &subs::db_query($fts_table); 1 };
+				&subs::say_it('find_fts unavailable, staying on the LIKE scan: ' . ($@ || 'unknown error')) unless $fts_ready;
+			}
+			if ($fts_ready) {
+				foreach my $trigger (@fts_trigger) {
+					eval { &subs::db_query($trigger); 1 }
+						or &subs::say_it('find_fts trigger failed: ' . ($@ || 'unknown error'));
+				}
+				my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'find_fts_ready' }) };
+				unless ($built) {
+					my $ok = eval { &subs::db_query(q{insert into appointments_fts(appointments_fts) values('rebuild')}); 1 };
+					if ($ok) {
+						&subs::setting_setter({ app => '__president', setting => 'find_fts_ready', value => '1' });
+					}
+					else {
+						&subs::say_it('find_fts backfill failed: ' . ($@ || 'unknown error'));
+					}
+				}
+			}
+		}
 		# data backfills ride the schema migration: any machine that receives the
 		# new code runs the ones it has not recorded, at its next login / merge.
 		&subs::run_backfills();

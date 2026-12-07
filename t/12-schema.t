@@ -22,9 +22,9 @@ my $sql = do {
 };
 ok(defined $sql && length $sql, 'schema.sql is readable');
 
-# The file separates statements with ";\n"; there are no triggers or literals
-# holding a semicolon, so a split is exact (the app's own bootstrap reads it the
-# same way).
+# The file separates statements with ";\n". The FTS triggers keep every inner
+# semicolon on the same line and end with "END;\n", so a split is still exact
+# (the app's own bootstrap reads the whole file the same way).
 my @statements = grep { /\S/ } split /;[ \t]*\n/, $sql;
 cmp_ok(scalar(@statements), '>', 50, 'the schema is a set of statements');
 
@@ -59,6 +59,9 @@ for my $table (qw(
 my @missing;
 for my $row (@$tables) {
 	my $table = $row->[0];
+	# The FTS virtual table and its shadow tables are an index, not house data:
+	# they carry no ost/server_time by design and are never synced.
+	next if $table =~ /_fts(?:_|$)/;
 	my $columns = $dbh->selectall_arrayref(qq{PRAGMA table_info("$table")});
 	my %column = map { $_->[1] => 1 } @$columns;
 	push @missing, $table unless $column{ost} && $column{server_time};

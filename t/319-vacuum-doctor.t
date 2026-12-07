@@ -31,9 +31,15 @@ sub build_database {
 	my ($path, $schema) = @_;
 	if (defined $schema) {
 		unlink $path if -e $path;
-		my $pipe = open(my $fh, '|-', 'sqlite3', $path) or die "sqlite3: $!";
-		print {$fh} $schema;
-		close $fh;
+		# Build with the engine the app uses (DBD::SQLite), not the `sqlite3`
+		# on PATH: the schema now carries an FTS5 index, and a bare CLI may be
+		# compiled without FTS5. The corruption fixtures below still use the
+		# installed binary on purpose - they are not built from this schema.
+		require DBI;
+		my $dbh = DBI->connect("dbi:SQLite:dbname=$path", '', '', { RaiseError => 1, PrintError => 0 });
+		$dbh->{'sqlite_allow_multiple_statements'} = 1;
+		$dbh->do($schema);
+		$dbh->disconnect;
 		die "could not build $path" unless -e $path && -s $path > 5000;
 	}
 	die "no database at $path" unless -e $path && -s $path > 0;

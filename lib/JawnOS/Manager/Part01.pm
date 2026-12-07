@@ -460,6 +460,34 @@ my %help_search_table_app = (
 	option_category => 'app',
 );
 
+# The Guide's find asks appointments_fts (app, file, notes) first: a MATCH over
+# the FTS5 index answers in milliseconds where LIKE '%...%' walked every row of
+# the 100k-row log. Each word is quoted, so the person's text is a search term
+# and never FTS syntax. AND keeps a phrase precise; an empty AND answer is
+# retried with OR so a broad word still finds a row that has the others apart.
+# undef means "no usable index" - a database that predates the migration, or an
+# engine without FTS5 - and the caller keeps its full LIKE scan. [] means the
+# index answered with nothing.
+my $find_fts_rows = sub {
+	my ($q) = @_;
+	my @token = grep { length } split /\s+/, $q;
+	return undef unless @token;
+	my $has = eval {
+		&subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'appointments_fts'")->hashes->[0];
+	};
+	return undef unless $has;
+	my @quoted = map { (my $t = $_) =~ s/"/""/g; '"' . $t . '"' } @token;
+	my $sql = 'select a.app, a.uuid, a.file, a.notes, a.timestamp, a.project, a.club, a.account, a.vendor'
+		. ' from appointments_fts f join appointments a on a.rowid = f.rowid'
+		. ' where appointments_fts match ? order by bm25(appointments_fts) limit 80';
+	my $rows = eval { &subs::db_query($sql, join(' AND ', @quoted))->hashes };
+	return undef unless $rows;
+	return $rows if @{$rows};
+	my $broad = eval { &subs::db_query($sql, join(' OR ', @quoted))->hashes };
+	return $broad if $broad;
+	return undef;
+};
+
 sub help_search($q, $device = undef) {
 	$q = '' unless defined $q;
 	my $like = '%' . join('%', split /\s+/, $q) . '%';
@@ -474,7 +502,10 @@ sub help_search($q, $device = undef) {
 	my $private_open = $private_reachable && &subs::private_revealed($device) ? 1 : 0;
 	my $private_locked = 0;
 	if (length $q) {
-		my $rows = &subs::db_query('select app, uuid, file, notes, timestamp, project, club, account, vendor from appointments where (app like ? or file like ? or notes like ?) limit 80', $like, $like, $like)->hashes;
+		# The FTS index when it answers; the LIKE scan when it is absent or the
+		# MATCH itself fails, so an unmigrated database keeps working.
+		my $rows = $find_fts_rows->($q);
+		$rows = &subs::db_query('select app, uuid, file, notes, timestamp, project, club, account, vendor from appointments where (app like ? or file like ? or notes like ?) limit 80', $like, $like, $like)->hashes unless defined $rows;
 		foreach my $r ( @{$rows} ) {
 			unless (help_app_visible($r->{'app'}, $device)) {
 				$private_locked++ if !$private_open && $r->{'app'} && eval { &subs::app_private_now($r->{'app'}) };

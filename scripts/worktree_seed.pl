@@ -92,9 +92,11 @@ if (!-e 'config.json') {
 }
 
 # --- database/jawnos.db ----------------------------------------------------
-# Built from the shipped schema, which carries every table (a fixture seed can
-# predate one). Never the live database: that is the primary's, and a scratch
-# copy would let a test write to it.
+# Built from the shipped schema with the app's own engine (DBD::SQLite), not
+# the `sqlite3` on PATH: the schema carries an FTS5 index, and a bare CLI may
+# be compiled without FTS5 (the Android platform-tools one is). Building with
+# the wrong engine leaves the triggers without their index table and every
+# appointment write fails.
 my $db      = 'database/jawnos.db';
 my $schema  = 'database/schema.sql';
 my $have_db = -e $db && -s $db > 5000;    # database_grabber's own threshold
@@ -111,18 +113,28 @@ if (!$have_db) {
 		my $sql_text = <$in>;
 		close $in;
 		unlink $db if -e $db;    # too small to be a database; database_grabber ignores it
-		if (open(my $pipe, '|-', 'sqlite3', $db)) {
-			print {$pipe} $sql_text;
-			close $pipe;
-			if ($? == 0 && -s $db > 5000) {
+		require DBI;
+		my $dbh = eval {
+			DBI->connect("dbi:SQLite:dbname=$db", '', '', { RaiseError => 1, PrintError => 0 });
+		};
+		if (!$dbh) {
+			say_line('DBD::SQLite is not installed; tests that read the database will fail');
+		}
+		else {
+			my $ok = eval {
+				$dbh->{'sqlite_allow_multiple_statements'} = 1;
+				$dbh->do($sql_text);
+				1;
+			};
+			my $error = $@ || '';
+			eval { $dbh->disconnect };
+			if ($ok && -s $db > 5000) {
 				say_line('built database/jawnos.db from database/schema.sql');
 			}
 			else {
-				say_line('sqlite3 could not build database/jawnos.db; tests that read it will fail');
+				unlink $db if -e $db;
+				say_line('could not build database/jawnos.db: ' . ($error =~ s/\s+/ /gr || 'the schema produced no database'));
 			}
-		}
-		else {
-			say_line('sqlite3 is not installed; tests that read the database will fail');
 		}
 	}
 }
