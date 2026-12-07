@@ -105,6 +105,25 @@ sub plan {
 		my $spec = $CATALOG_TABLE{$table} or return undef;
 		return $spec;
 	};
+	# The appointment layer's own membership and the Guide's name comparison,
+	# stubbed so the planner test does not read the live settings table.
+	local *subs::appointment_names = sub { { music => 1, programming => 1 } };
+	local *subs::guide_aka_read = sub { { programming => [ 'code', 'prog' ] } };
+	local *subs::guide_aliases_read = sub { {} };
+	local *subs::guide_name_normalize = sub {
+		my ($text) = @_;
+		my $s = lc(defined $text ? "$text" : '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	local *subs::unformat_name = sub {
+		my ($name) = @_;
+		my $s = lc(defined $name ? "$name" : '');
+		$s =~ s/\s+/_/g;
+		$s =~ s/_+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
 	return help::data_plan_question($question, %opts);
 }
 
@@ -132,6 +151,22 @@ sub plan {
 		'music filters the app column');
 	is_deeply($p->{'range'}, { column => 'timestamp', from => '2026-12-01', to => '2027-01-01' },
 		'this month range reaches the next month');
+}
+
+# ---- an unknown app is left to the model -----------------------------------
+# A filter naming no appointment/app the house knows can only read zero rows,
+# so the planner refuses the whole question rather than answer it confidently.
+is(plan('how many laundry appointments this month'), undef,
+	'an app the house does not know is not planned');
+is(plan('how much time laundry this week'), undef,
+	'an unknown duration app is not planned');
+
+# ---- an aka resolves to the app it names -----------------------------------
+{
+	my $got = plan('how much time code this week');
+	ok($got, 'an aka for a real app plans');
+	is_deeply($got->{'plan'}{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
+		'code resolves to programming');
 }
 
 # ---- per app asks for the app grouping -------------------------------------

@@ -1775,6 +1775,58 @@ sub _data_plan_app_token {
 	return length $t ? $t : undef;
 }
 
+# The Guide's own name comparison: lowercase, articles dropped, every
+# non-letter/number removed. The appointment layer's aka rows are matched this
+# way, so a taught word and the app's key compare as the same name.
+sub _data_plan_name_norm {
+	my ($text) = @_;
+	return '' unless defined $text && !ref $text && length $text;
+	my $norm = eval { &subs::guide_name_normalize($text) };
+	return $norm if defined $norm && length $norm;
+	my $s = lc "$text";
+	$s =~ s/^\s*(?:the|my|a|an)\s+//;
+	$s =~ s/[^\p{L}\p{N}]+//g;
+	return $s;
+}
+
+# A real appointment/app name, in the house's own spelling, or undef. Membership
+# is the appointment layer's `pos` setting (subs::appointment_names), so an app
+# the house knows is one the timeline can hold; a word the Guide taught as its
+# aka (or a taught alias) names the same app. An unknown word returns undef, so
+# the caller leaves the question to the model instead of planning a filter that
+# can only read zero rows.
+sub _data_plan_app_resolve {
+	my ($word) = @_;
+	return undef unless defined $word && !ref $word && length $word;
+	my $names = eval { &subs::appointment_names() };
+	return undef unless ref $names eq 'HASH' && %{$names};
+	my $key = eval { &subs::unformat_name($word) };
+	$key = lc $word unless defined $key && length $key;
+	return $key if $key && $names->{$key};
+	my $norm = _data_plan_name_norm($word);
+	return undef unless length $norm;
+	foreach my $app ( sort keys %{$names} ) {
+		next unless length $app;
+		return $app if _data_plan_name_norm($app) eq $norm;
+	}
+	my $aka = eval { &subs::guide_aka_read() };
+	if (ref $aka eq 'HASH') {
+		foreach my $app ( sort keys %{$aka} ) {
+			next unless $names->{$app};
+			foreach my $token ( @{ $aka->{$app} || [] } ) {
+				next unless defined $token && !ref $token && length $token;
+				return $app if _data_plan_name_norm($token) eq $norm;
+			}
+		}
+	}
+	my $aliases = eval { &subs::guide_aliases_read() };
+	if (ref $aliases eq 'HASH' && ref $aliases->{$norm} eq 'HASH') {
+		my $app = $aliases->{$norm}{'app'} // '';
+		return $app if length $app && $names->{$app};
+	}
+	return undef;
+}
+
 sub _data_plan_countish {
 	my ($text) = @_;
 	return 1 if $text =~ /(?<![a-z0-9])how\s+many(?![a-z0-9])/;
@@ -1795,8 +1847,13 @@ sub _data_plan_appointments {
 	my ($text, $from, $to, $window_app) = @_;
 	my $cols = _data_plan_columns('appointments');
 	return undef unless $cols->{'timestamp'};
-	my $app = _data_plan_app_word($text);
-	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($text);
+	my $word = _data_plan_app_word($text);
+	$word = $window_app if !defined $word && defined $window_app && _data_plan_this_app($text);
+	my $app;
+	if (defined $word && length $word) {
+		$app = _data_plan_app_resolve($word);
+		return undef unless defined $app && length $app;
+	}
 	my @filters;
 	push @filters, { column => 'app', op => '=', value => $app }
 		if defined $app && length $app && $cols->{'app'};
@@ -1836,10 +1893,15 @@ sub _data_plan_duration {
 	my ($text, $from, $to, $window_app) = @_;
 	my $cols = _data_plan_columns('appointments_daily');
 	return undef unless $cols->{'day'} && $cols->{'total_ms'};
-	my ($app, $ambiguous) = _data_plan_duration_app($text);
+	my ($word, $ambiguous) = _data_plan_duration_app($text);
 	return undef if $ambiguous;
-	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($text);
-	return undef if defined $app && length $app && !$cols->{'app'};
+	$word = $window_app if !defined $word && defined $window_app && _data_plan_this_app($text);
+	my $app;
+	if (defined $word && length $word) {
+		$app = _data_plan_app_resolve($word);
+		return undef unless defined $app && length $app;
+		return undef unless $cols->{'app'};
+	}
 	my %plan = (
 		table  => 'appointments_daily',
 		metric => 'sum',
@@ -1865,9 +1927,10 @@ sub _data_plan_table_count {
 }
 
 # A plan for a high-confidence analytical question, or undef. Conservative by
-# construction: a write, a missing or tied entity, a question naming no period
-# or two periods, and a duration question whose rollup is not in the catalog
-# all return undef so the model takes the turn.
+# construction: a write, a missing or tied entity, an app name the house does
+# not know, a question naming no period or two periods, and a duration question
+# whose rollup is not in the catalog all return undef so the model takes the
+# turn.
 sub data_plan_question {
 	my ($question, %opts) = @_;
 	return undef unless defined $question && length "$question";
