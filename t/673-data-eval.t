@@ -1,0 +1,96 @@
+# tests-for: scripts/data_questions_eval.pl perl/help.pl lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm
+# covers:    the golden data-question eval harness. Its fixture mode builds an
+#           in-memory SQLite database with known rows, runs the deterministic
+#           planner (help::data_plan_question) and the typed executor
+#           (subs::data_query_run), and asserts the plan shape, the answer and
+#           the latency. A count, an app filter, a `per app` group and a summed
+#           total_ms over the daily rollup pass; the two deliberate gaps (a start
+#           time question and a write) are reported as gaps and exit zero. The
+#           test drives the real script so the harness itself stays honest.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use FindBin;
+use lib "$FindBin::Bin/lib", "$FindBin::Bin/../lib";
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Symbol qw(gensym);
+use Test::More;
+
+my $root = abs_path("$FindBin::Bin/..");
+
+sub run_eval {
+	my (@args) = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err,
+		$^X, "$root/scripts/data_questions_eval.pl", @args);
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	return (($? >> 8), $stdout, $stderr);
+}
+
+my ($exit, $stdout, $stderr) = run_eval('--json');
+is($exit, 0, 'the fixture eval exits zero (only known gaps remain)')
+	or diag("stderr:\n$stderr\nstdout:\n$stdout");
+
+my $report = eval { JSON::PP->new->decode($stdout) };
+ok(ref $report eq 'HASH', 'the eval prints one JSON report')
+	or diag("stdout:\n$stdout\nstderr:\n$stderr");
+is($report->{'mode'}, 'fixture', 'it ran the fixture mode');
+is($report->{'read_only'}, 1, 'the report says it was read-only');
+
+my %by_id = map { $_->{'id'} => $_ } @{ $report->{'results'} || [] };
+
+# ---- the duration question: the daily rollup, summed ------------------------
+my $duration = $by_id{'duration-this-week'};
+ok($duration, 'the duration question is in the report');
+is($duration->{'status'}, 'pass', 'the duration question passes');
+is_deeply(
+	$duration->{'actual'}{'plan'},
+	{
+		table   => 'appointments_daily',
+		metric  => 'sum',
+		column  => 'total_ms',
+		range   => { column => 'day', from => '2026-11-30', to => '2026-12-07' },
+		filters => [ { column => 'app', op => '=', value => 'music' } ],
+	},
+	'it plans a summed total_ms over appointments_daily for the week'
+);
+is_deeply($duration->{'actual'}{'rows'}, [ { sum_total_ms => 5_400_000 } ],
+	'the summed answer is the fixture total');
+
+# ---- a count, an app filter and a per-app group -----------------------------
+is($by_id{'count-last-week'}{'status'}, 'pass', 'a plain appointment count passes');
+is_deeply($by_id{'count-last-week'}{'actual'}{'rows'}, [ { count => 1 } ],
+	'the count is the fixture row');
+is($by_id{'app-filter-this-month'}{'status'}, 'pass', 'an app-filtered count passes');
+is_deeply($by_id{'app-filter-this-month'}{'actual'}{'plan'}{'filters'},
+	[ { column => 'app', op => '=', value => 'music' } ],
+	'music filters the app column');
+is($by_id{'group-per-app-last-week'}{'status'}, 'pass', 'a per-app group passes');
+is_deeply($by_id{'group-per-app-last-week'}{'actual'}{'plan'}{'group'}, ['app'],
+	'per app groups by app');
+
+# ---- the two deliberate gaps are named, not failed --------------------------
+my $start = $by_id{'gap-start-dinner'};
+ok($start, 'the start-time question is in the report');
+is($start->{'status'}, 'gap', 'a known gap is reported as a gap, not a hard failure');
+is($start->{'actual'}{'plan'}, undef, 'the start-time gap really has no plan');
+
+my $write = $by_id{'gap-write'};
+ok($write, 'the write question is in the report');
+is($write->{'status'}, 'gap', 'a write stays a known gap');
+
+is($report->{'summary'}{'failed'}, 0, 'no question is a real failure');
+is($report->{'summary'}{'gaps'}, 2, 'exactly the two expected gaps remain');
+is($report->{'summary'}{'passed'}, 4, 'the four planned questions pass');
+
+done_testing();
