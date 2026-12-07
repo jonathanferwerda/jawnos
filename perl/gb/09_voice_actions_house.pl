@@ -547,11 +547,42 @@ push @gb::app_actions_fallback, (
 			$d = {} unless ref $d eq 'HASH';
 			my $run = (ref $d->{'runway'} eq 'HASH') ? $d->{'runway'} : {};
 			return 'I could not read the runway.' unless %{$run};
-			my $say = defined $run->{'held'}
-				? 'You hold ' . sprintf('%.2f', $run->{'held'} + 0)
-				: 'The runway is ready';
-			$say .= ', with ' . sprintf('%.2f', $run->{'available'} + 0) . ' available'
-				if defined $run->{'available'};
+			# Available is the figure above the floor, the one a person can spend;
+			# held is the closing balance. Lead with available and keep held only
+			# as the context it came from.
+			my $say;
+			if (defined $run->{'available'}) {
+				$say = 'You have ' . sprintf('%.2f', $run->{'available'} + 0) . ' available';
+				$say .= ' of ' . sprintf('%.2f', $run->{'held'} + 0) . ' held'
+					if defined $run->{'held'};
+			}
+			elsif (defined $run->{'held'}) {
+				$say = 'You hold ' . sprintf('%.2f', $run->{'held'} + 0);
+			}
+			else {
+				$say = 'The runway is ready';
+			}
+			# The projection already knows the day the balance crosses the floor.
+			# Say how far away it is, and name the day when it is at least a day out.
+			if (defined $run->{'runway_at'} && defined $run->{'runway_days'}) {
+				my $now = (defined $run->{'now'} && $run->{'now'} =~ /^\d+$/)
+					? $run->{'now'} + 0 : &subs::rightNow();
+				if ($run->{'runway_at'} <= $now) {
+					$say .= '; you are already under your floor';
+				}
+				else {
+					my $days = int($run->{'runway_days'} + 0.5);
+					if ($days < 1) {
+						$say .= '; it runs out later today';
+					}
+					else {
+						my @mon = qw(January February March April May June July August September October November December);
+						my @lt = localtime(int($run->{'runway_at'} / 1000));
+						$say .= '; about ' . $days . ($days == 1 ? ' day' : ' days')
+							. ', runs out ' . $mon[$lt[4]] . ' ' . $lt[3];
+					}
+				}
+			}
 			return ucfirst($say) . '.';
 		},
 	},

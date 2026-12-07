@@ -23,6 +23,7 @@ require './perl/gb/03_engines_and_tools.pl';
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
 require 'JawnOS/Controller/manager_budget2.pm';
+require 'JawnOS/Domain/VoiceFunnel.pm';
 
 # A UTC instant, so the fixtures and the stubbed calendar share one coordinate
 # space whatever zone the test box runs in.
@@ -338,6 +339,45 @@ package main;
 	my $at = $spend->{'speech'}->({ period => 'trailing_year', total => 7968.50, vendor => 'cigarettes' }, {});
 	is($at, 'You spent 7968.50 at cigarettes the last 12 months.',
 		'the vendor and the trailing window both read');
+}
+
+# --------------------------------------------------------- the agenda follow-up
+# "What's after that?" carries the row just spoken as `after`; the next read
+# starts strictly past it instead of answering with the same appointment again.
+{
+	my @appts = (
+		{ uuid => 'a', app => 'work', type => 'start', timestamp => $NOW + 3_600_000, duration => 1_800_000, notes => '' },
+		{ uuid => 'b', app => 'work', type => 'start', timestamp => $NOW + 7_200_000, duration => 1_800_000, notes => '' },
+		{ uuid => 'c', app => 'work', type => 'start', timestamp => $NOW + 10_800_000, duration => 1_800_000, notes => '' },
+	);
+	no warnings 'redefine';
+	local *subs::rightNow = sub { $NOW };
+	local *subs::setting_grabber = sub { return undef };
+	local *Manager::help_app_visible = sub { return 1 };
+	local *subs::db_query = sub {
+		my ($sql, @binds) = @_;
+		# Name lookups and settings reads still pass through this seam; only the
+		# agenda's own appointments query is answered from the fixture.
+		return FakeRows->new([]) unless $sql =~ /\bfrom appointments\b/;
+		my $bound = (defined $binds[0] && $binds[0] =~ /^\d+$/) ? $binds[0] + 0 : 0;
+		my $strict = $sql =~ /cast\(timestamp as integer\) > \?/ ? 1 : 0;
+		my @out = grep {
+			$strict ? $_->{'timestamp'} > $bound : $_->{'timestamp'} >= $bound
+		} @appts;
+		return FakeRows->new(\@out);
+	};
+	my $first = &subs::voice_funnel_agenda_answer("what's my next appointment", {});
+	ok($first && $first->{'handled'}, 'the next appointment is answered');
+	is($first->{'timestamp'}, $NOW + 3_600_000, 'and it is the first row');
+
+	my $after = &subs::voice_funnel_agenda_answer("what's after that?", { after => $first->{'timestamp'} });
+	ok($after && $after->{'handled'}, 'a follow-up is answered from the anchor');
+	is($after->{'timestamp'}, $NOW + 7_200_000, 'with the row after it, not the same one');
+	like($after->{'speech'}, qr/2pm/, 'and its own clock is spoken');
+	unlike($after->{'speech'}, qr/1pm/, 'not the anchor\'s clock again');
+
+	my $skip = &subs::voice_funnel_agenda_answer("what's after that?", { after => $first->{'timestamp'}, skip => 1 });
+	is($skip->{'timestamp'}, $NOW + 10_800_000, 'skip steps one further past the anchor');
 }
 
 done_testing();

@@ -195,9 +195,11 @@ sub _rollup_count {
 
 # Rebuild the time-of-day table from the plausible PAST starts. Future
 # appointments are a plan, not a habit, so they never contribute; an implausible
-# instant is already outside the window. Three kinds are written per app (all,
-# weekday, weekend) with the rounded mean local start minute. The caller owns the
-# transaction when one is open; this only clears the table and inserts.
+# instant is already outside the window. Ten kinds are written per app (all,
+# weekday, weekend, and one per named day) with the rounded mean local start
+# minute, so "what time do I usually start dinner on Saturday" has its own row.
+# The caller owns the transaction when one is open; this only clears the table
+# and inserts.
 sub _rollup_tod_into_db($now) {
 	my $cleared = eval { &subs::db_query('delete from appointments_timeofday') };
 	my $built = eval {
@@ -208,10 +210,20 @@ sub _rollup_tod_into_db($now) {
 			. &_rollup_tod_minute() . " as start_min, "
 			. "cast(strftime('%w', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) as dow "
 			. "from appointments where cast(timestamp as integer) between $MIN_TS and $now ) a "
-			. "join (select 'all' as kind union all select 'weekday' union all select 'weekend') k "
+			. "join (select 'all' as kind union all select 'weekday' union all select 'weekend' "
+			. "union all select 'sunday' union all select 'monday' union all select 'tuesday' "
+			. "union all select 'wednesday' union all select 'thursday' union all select 'friday' "
+			. "union all select 'saturday') k "
 			. "on k.kind = 'all' "
 			. "or (k.kind = 'weekday' and a.dow not in (0, 6)) "
 			. "or (k.kind = 'weekend' and a.dow in (0, 6)) "
+			. "or (k.kind = 'sunday' and a.dow = 0) "
+			. "or (k.kind = 'monday' and a.dow = 1) "
+			. "or (k.kind = 'tuesday' and a.dow = 2) "
+			. "or (k.kind = 'wednesday' and a.dow = 3) "
+			. "or (k.kind = 'thursday' and a.dow = 4) "
+			. "or (k.kind = 'friday' and a.dow = 5) "
+			. "or (k.kind = 'saturday' and a.dow = 6) "
 			. "where a.start_min between 0 and 1439 "
 			. "group by app, kind"
 		);

@@ -205,7 +205,8 @@ my $tod_rows = &subs::db_query(
 	. q{ where app = 'rollup_fixture'}
 )->hashes;
 my %tod = map { $_->{'kind'} => $_ } @{$tod_rows};
-is(scalar @{$tod_rows}, 3, 'the time-of-day rollup writes all, weekday and weekend');
+is(scalar @{$tod_rows}, 5,
+	'the rollup writes all, weekday, weekend and the two days that have starts');
 is(0 + $tod{'all'}{'avg_start_min'}, 500,
 	'the all-kinds mean start minute is the house-zone start, rounded');
 is(0 + $tod{'all'}{'count'}, 6, 'six past starts contribute to all');
@@ -213,6 +214,11 @@ is(0 + $tod{'weekday'}{'avg_start_min'}, 83, 'the weekday mean is the Monday sta
 is(0 + $tod{'weekday'}{'count'}, 4, 'four weekday starts');
 is(0 + $tod{'weekend'}{'avg_start_min'}, 1335, 'the weekend mean is the Sunday starts');
 is(0 + $tod{'weekend'}{'count'}, 2, 'two weekend starts');
+is(0 + $tod{'monday'}{'avg_start_min'}, 83, 'monday carries the Monday starts');
+is(0 + $tod{'monday'}{'count'}, 4, 'four Monday starts');
+is(0 + $tod{'sunday'}{'avg_start_min'}, 1335, 'sunday carries the Sunday starts');
+is(0 + $tod{'sunday'}{'count'}, 2, 'two Sunday starts');
+ok(!exists $tod{'saturday'}, 'a day with no starts has no row of its own');
 
 # A dinner at a known local minute, split by day kind.
 my $din_rows = &subs::db_query(
@@ -224,6 +230,8 @@ is(0 + $din{'all'}{'avg_start_min'}, 1100,
 is(0 + $din{'all'}{'count'}, 3, 'all three dinners are past starts');
 is(0 + $din{'weekday'}{'avg_start_min'}, 1110, 'Friday dinner is 18:30 (minute 1110)');
 is(0 + $din{'weekday'}{'count'}, 1, 'one weekday dinner');
+is(0 + $din{'friday'}{'avg_start_min'}, 1110, 'friday carries its own dinner row');
+is(0 + $din{'friday'}{'count'}, 1, 'with the one Friday dinner');
 is(0 + $din{'weekend'}{'avg_start_min'}, 1095, 'the weekend dinners average 18:15 (minute 1095)');
 is(0 + $din{'weekend'}{'count'}, 2, 'two weekend dinners');
 

@@ -1,4 +1,4 @@
-# tests-for: scripts/data_questions_eval.pl perl/help.pl lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/DataPlanRegistry.pm
+# tests-for: scripts/data_questions_eval.pl perl/help.pl lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/DataPlanRegistry.pm lib/JawnOS/Domain/Rollup.pm
 # covers:    the golden data-question eval harness. Its fixture mode builds an
 #           in-memory SQLite database with known rows, seeds the two approved
 #           plan rules into the settings table, runs the deterministic planner
@@ -20,8 +20,11 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "$FindBin::Bin/../lib";
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use Mojo::SQLite;
 use Symbol qw(gensym);
 use Test::More;
+use Time::Local qw(timelocal);
+use JawnOSTest;
 
 my $root = abs_path("$FindBin::Bin/..");
 
@@ -158,5 +161,71 @@ ok(!$planned{'appointments_fts'}, 'an FTS shadow name is never chosen');
 is($report->{'summary'}{'failed'}, 0, 'no question is a real failure');
 is($report->{'summary'}{'gaps'}, 2, 'exactly the two expected gaps remain');
 is($report->{'summary'}{'passed'}, 13, 'the thirteen planned, said and rule-answered questions pass');
+
+# ---- the time-of-day rollup carries each named weekday ----------------------
+# "What time do I usually start dinner on Saturday?" needs a row of its own, not
+# only all/weekday/weekend. The data-plan parser that words the question (perl/
+# help.pl, the guide-brain change) reads these kinds; this pins the rows it gets.
+{
+	my $dbfile = "$JawnOSTest::SANDBOX/knowledge-rollup.sqlite";
+	unlink $dbfile if -e $dbfile;
+	my $sql = Mojo::SQLite->new('sqlite:' . $dbfile);
+	my $db = $sql->db;
+	my @st = stat($dbfile);
+	$gb::database_holder = {
+		server_time => &subs::rightNow(),
+		database    => $dbfile,
+		db          => $db,
+		dbh         => $db->dbh,
+		sql         => $sql,
+		pid         => $$,
+		dev         => $st[0],
+		ino         => $st[1],
+	};
+	&subs::_rollup_ensure();
+	$db->query('create table if not exists appointments (app text, timestamp text, stop_timestamp text)');
+
+	my $now = &subs::rightNow();
+	my $at_dow = sub {
+		my ($wday, $hour, $minute) = @_;
+		my @lt = localtime(int($now / 1000));
+		my $back = ($lt[6] - $wday + 7) % 7;
+		$back = 7 if $back == 0;   # always a past day
+		my @d = localtime(int($now / 1000) - $back * 86400);
+		return timelocal(0, $minute, $hour, $d[3], $d[4], $d[5]) * 1000;
+	};
+	my @rows = (
+		[ 'dinner', $at_dow->(6, 18, 30) ],   # Saturday 18:30
+		[ 'dinner', $at_dow->(6, 19, 0) ],    # Saturday 19:00
+		[ 'dinner', $at_dow->(3, 12, 0) ],    # Wednesday noon
+		[ 'dinner', $at_dow->(0, 9, 0) ],     # Sunday 09:00
+	);
+	$db->query('insert into appointments (app, timestamp) values (?, ?)', @{$_}) for @rows;
+
+	my $res = &subs::_rollup_tod_into_db($now);
+	is($res->{'ok'}, 1, 'the time-of-day rollup rebuilds');
+	my $tod = $db->query(
+		"select kind, avg_start_min, count from appointments_timeofday where app = 'dinner'"
+	)->hashes;
+	my %kind = map { $_->{'kind'} => $_ } @{$tod};
+	ok($kind{'saturday'}, 'a saturday kind is written');
+	is($kind{'saturday'}{'avg_start_min'}, 18 * 60 + 45,
+		'saturday averages its own 18:30 and 19:00 starts');
+	is($kind{'saturday'}{'count'}, 2, 'over the two Saturday rows');
+	ok($kind{'wednesday'}, 'a wednesday kind is written');
+	is($kind{'wednesday'}{'avg_start_min'}, 12 * 60, 'wednesday is the noon row');
+	ok($kind{'sunday'}, 'a sunday kind is written');
+	is($kind{'sunday'}{'avg_start_min'}, 9 * 60, 'sunday is the nine oclock row');
+	ok(!exists $kind{'monday'}, 'a weekday with no row is absent, not zero');
+	ok($kind{'all'} && $kind{'weekend'}, 'the old all and weekend kinds are still written');
+}
+
+# TODO: "since waking" is a period word the data-plan parser must learn in
+# perl/help.pl (_data_plan_period, around line 1769); that parser belongs to the
+# guide-brain change. The weekday rows above are what this branch can pin.
+TODO: {
+	local $TODO = 'since-waking is perl/help.pl _data_plan_period (guide-brain change)';
+	ok(0, 'the data planner has a since-waking period');
+}
 
 done_testing();

@@ -335,6 +335,96 @@ sub series_correlation {
 	return { r => sprintf('%.2f', $best), lag_days => $best_lag };
 }
 
+# The Guide's correlation read: do two apps move together over recent history?
+# `$target` and `$vs` are the app keys the guide resolved from the person's
+# words ("cigarette", "eczema"). Returns { ok, text } - ok is false only when it
+# cannot speak a finding, and the text always says why. The daily counts carry a
+# Pearson correlation at the best small lag; when the series is too sparse for
+# that, the episode scan asks instead whether the second app tends to sit near
+# the first's own occurrences. A private app is a lock, not a missing record:
+# the refusal names it as private rather than claiming the house has no data.
+sub guide_correlation {
+	my ($target, $vs, $days) = @_;
+	$days = 180 unless defined $days && !ref $days && "$days" =~ /^\d+$/ && $days > 0;
+	my $clean = sub {
+		my ($name) = @_;
+		my $app = &subs::unformat_name(defined $name ? $name : '');
+		$app =~ s/^\s+|\s+$//g;
+		return $app;
+	};
+	my $a = $clean->($target);
+	my $b = $clean->($vs);
+	return { ok => 0, text => 'Name two apps to compare.' }
+		unless length $a && length $b;
+	my $private = sub {
+		my ($app) = @_;
+		return 0 unless &subs::app_private_now($app);
+		return 1 unless &subs::private_reachable_now();
+		return &subs::private_revealed() ? 0 : 1;
+	};
+	foreach my $app ($a, $b) {
+		next unless $private->($app);
+		return {
+			ok => 0,
+			text => 'The ' . &subs::format_name($app) . ' app is private; '
+				. 'I can compare it only in a private place with the fingerprint revealed.',
+		};
+	}
+	# A name in the person's plural ("cigarettes") may not be the stored app key.
+	my $resolve = sub {
+		my ($app) = @_;
+		my @cand = ($app);
+		push @cand, $app =~ s/s$//r if $app =~ /s$/;
+		push @cand, $app . 's';
+		foreach my $c ( @cand ) {
+			next unless length $c;
+			my $n = eval { &subs::db_query('select count(*) as n from appointments where app = ?', $c)->hashes->[0]->{'n'} };
+			return $c if $n && $n > 0;
+		}
+		return $app;
+	};
+	$a = $resolve->($a);
+	$b = $resolve->($b);
+	my $name_a = &subs::format_name($a);
+	my $name_b = &subs::format_name($b);
+	my $since = &subs::rightNow() - $days * 86400000;
+	my $ra = &subs::appointment_rollup($a, $since);
+	my $rb = &subs::appointment_rollup($b, $since);
+	my ($xs, $ys) = &subs::day_pair_series($ra->{'daily'}->{$a} || {}, $rb->{'daily'}->{$b} || {});
+	my $corr = &subs::series_correlation($xs, $ys);
+	if ($corr && defined $corr->{'r'}) {
+		my $r = $corr->{'r'} + 0;
+		my $direction = $r >= 0 ? 'rise and fall together' : 'move in opposite directions';
+		my $strength = abs($r) >= 0.7 ? 'strongly'
+			: abs($r) >= 0.4 ? 'moderately' : 'only weakly';
+		my $lag = ($corr->{'lag_days'} // 0) + 0;
+		my $lag_text = $lag > 0 ? ', with ' . $name_b . ' trailing by ' . $lag . ' day' . ($lag == 1 ? '' : 's')
+			: $lag < 0 ? ', with ' . $name_b . ' leading by ' . abs($lag) . ' day' . (abs($lag) == 1 ? '' : 's')
+			: '';
+		return {
+			ok => 1,
+			text => ucfirst($name_a) . ' and ' . $name_b . ' ' . $direction . ' ' . $strength
+				. ' over the last ' . $days . ' days (r = ' . sprintf('%.2f', $r) . $lag_text . ').',
+		};
+	}
+	my $around = eval { &subs::evaluation_context_scan($a, $since, 30 * 60000, 8) } || [];
+	my ($hit) = grep { ($_->{'app'} // '') eq $b } @$around;
+	if ($hit) {
+		return {
+			ok => 1,
+			text => ucfirst($name_a) . ' and ' . $name_b . ' tend to happen close together: '
+				. $name_b . ' was nearby for ' . ($hit->{'hits'} || 0) . ' of ' . ($hit->{'of'} || 0)
+				. ' ' . $name_a . ' occurrences, ' . ($hit->{'lift'} || '?')
+				. ' times more often than chance.',
+		};
+	}
+	return {
+		ok => 0,
+		text => 'I do not have enough shared history to compare ' . lc($name_a)
+			. ' and ' . lc($name_b) . '.',
+	};
+}
+
 # every numeric measure the window's appointments logged, averaged per day:
 # { app => { measure => { day => average } } }. A condition word is skipped;
 # the measure's own reading time wins over the appointment's, so a humidity

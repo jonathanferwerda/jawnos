@@ -5,7 +5,8 @@
 #           own routes, and crypto to the wallets or a named coin. The prompt
 #           offers the tool and tells the model never to use find for money, so a
 #           question such as "how much money do I have available" answers from the
-#           ledger instead of falling to the record search.
+#           ledger instead of falling to the record search. A provider balance
+#           reads the synced AI report, and available/runway accept one account.
 
 use strict;
 use warnings;
@@ -115,6 +116,52 @@ sub run_money {
 {
 	my ($out, $call) = run_money(mode => 'nonsense');
 	is($call->{'do'}, 'runway', 'an unknown mode falls back to available');
+}
+{
+	my ($out, $call) = run_money(mode => 'available', account => 'libro chequing');
+	is($call->{'do'}, 'runway', 'available with an account still reads the runway');
+	is($call->{'params'}{'accounts'}, '["libro_chequing"]',
+		'and narrows the cash to that one account');
+}
+{
+	my ($out, $call) = run_money(mode => 'available');
+	is($call->{'params'}{'accounts'}, '["all"]',
+		'a bare available reads every account, not the app\'s saved scope');
+}
+{
+	my ($out, $call) = run_money(mode => 'spend', period => 'this_year', app => 'cigarette');
+	is($call->{'do'}, 'spend_summary', 'a category spend reads the summary');
+	is($call->{'params'}{'app'}, 'cigarette', 'the category is carried as the app filter');
+	ok(!exists $call->{'params'}{'vendor'}, 'and never as a vendor');
+}
+{
+	# Provider balances are the AI accounts' own money, read from the synced
+	# balance report rather than the Accounting ledger. Load Ai3 first so the
+	# local stub is not replaced by the module's own definition on first use.
+	&subs::preload('ai_balance_report');
+	&subs::preload('currency_money');
+	local *subs::ai_balance_report = sub {
+		return {
+			at => 1,
+			rows => [
+				{ provider => 'deepseek', label => 'DeepSeek', available => 12.5, currency => 'USD' },
+				{ provider => 'opencode', label => 'OpenCode', available => undef, note => 'no Go allowance reported' },
+			],
+			history => {},
+		};
+	};
+	@calls = ();
+	my $out = Manager::guide_verb_execute(FakeMoneyController->new,
+		{ action => 'money', mode => 'provider', account => 'DeepSeek' });
+	like($out, qr/12\.50 USD/, 'provider speaks the deepseek balance');
+	is(scalar @calls, 0, 'and never reaches the Accounting routes');
+	my $noc = Manager::guide_verb_execute(FakeMoneyController->new,
+		{ action => 'money', mode => 'provider', account => 'opencode' });
+	like($noc, qr/not readable: no Go allowance reported/i,
+		'a provider with no money balance says why');
+	my $missing = Manager::guide_verb_execute(FakeMoneyController->new,
+		{ action => 'money', mode => 'provider', account => 'nope' });
+	like($missing, qr/no nope provider balance/i, 'an unknown provider is named');
 }
 
 done_testing();

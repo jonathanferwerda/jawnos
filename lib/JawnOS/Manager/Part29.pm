@@ -949,9 +949,55 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		$mode =~ s/[\s-]+/_/g;
 		$mode =~ s/^_+|_+$//g;
 		$mode = 'available'
-			unless $mode =~ /^(?:available|balance|net_worth|spend|paid|runway|bills|biggest|crypto)$/;
+			unless $mode =~ /^(?:available|balance|net_worth|spend|paid|runway|bills|biggest|crypto|provider)$/;
+		# A provider balance is the AI account's own money, not the house ledger:
+		# ollama, deepseek, openrouter and opencode each publish (or refuse) a
+		# balance, and the synced reading is already captured elsewhere. Speak the
+		# one requested; never fall through to the Accounting routes for it.
+		if ($mode eq 'provider') {
+			my $want = (defined $action->{'account'} && $action->{'account'} =~ /\S/)
+				? &subs::unformat_name($action->{'account'}) : '';
+			$want =~ s/^\s+|\s+$//g;
+			my $report = eval { &subs::ai_balance_report() } || {};
+			my @rows = grep { ref $_ eq 'HASH' } @{ $report->{'rows'} || [] };
+			my ($row);
+			if (length $want) {
+				($row) = grep {
+					lc($_->{'provider'} // '') eq $want
+						|| lc($_->{'label'} // '') eq $want
+				} @rows;
+			}
+			else {
+				($row) = grep { defined $_->{'available'} } @rows;
+				$row ||= $rows[0] if @rows;
+			}
+			return 'I have no ' . (length $want ? $want . ' ' : '') . 'provider balance on file.'
+				unless $row;
+			my $label = $row->{'label'} // $row->{'provider'} // $want;
+			$label =~ s/^\s+|\s+$//g;
+			if (defined $row->{'available'}) {
+				my $currency = $row->{'currency'} // '';
+				return 'Your ' . $label . ' balance is '
+					. &subs::currency_money($row->{'available'})
+					. (length $currency ? ' ' . $currency : '') . '.';
+			}
+			my $note = $row->{'note'} // '';
+			$note =~ s/\s+$//g;
+			return 'The ' . $label . ' balance is not readable: ' . $note . '.'
+				if length $note;
+			return 'The ' . $label . ' provider reports no balance.';
+		}
 		my ($app, $do) = ('budget', 'runway');
 		my %params = (display => 'runway');
+		# Available and runway read the same cash view. A named account narrows it
+		# to that one; a bare request reads every account, independent of whatever
+		# scope the Budget app happens to be saved on.
+		if ($mode eq 'available' || $mode eq 'runway') {
+			my $acct = (defined $action->{'account'} && $action->{'account'} =~ /\S/)
+				? &subs::unformat_name($action->{'account'}) : '';
+			$acct =~ s/^\s+|\s+$//g;
+			$params{'accounts'} = length $acct ? encode_json([ $acct ]) : '["all"]';
+		}
 		if ($mode eq 'balance') {
 			$do = 'account_balance';
 			# A named account reads just that one; without it every account. The
@@ -986,7 +1032,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
 			$params{'vendor'} = $action->{'vendor'}
 				if defined $action->{'vendor'} && $action->{'vendor'} =~ /\S/;
-			$params{'app'} = $action->{'app'}
+			# The ledger files a row under the app that carries its category, so
+			# the category is an app filter, never a vendor one. Normalize the
+			# resolved noun the same way the route stores the app key.
+			$params{'app'} = &subs::unformat_name($action->{'app'})
 				if defined $action->{'app'} && $action->{'app'} =~ /\S/;
 		}
 		elsif ($mode eq 'paid') {

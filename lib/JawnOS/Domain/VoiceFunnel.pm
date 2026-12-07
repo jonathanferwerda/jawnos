@@ -1680,7 +1680,25 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 	$low =~ s/[\x{2018}\x{2019}]/'/g;
 	$low =~ s/\s+/ /g;
 	my ($period, $which);
-	if ($low =~ /\bnext\s+(?:appointment|event|meeting)\b/
+	# A follow-up ("what's after that?") carries the previous appointment's own
+	# instant as `after`; read past it instead of returning the same next row
+	# again. `skip` may step further still. A ten-digit figure is Unix seconds;
+	# the ledger keeps milliseconds.
+	my $after_raw = $meta->{'after'};
+	my $after_ts;
+	if (defined $after_raw && !ref $after_raw && "$after_raw" =~ /^\d+$/) {
+		$after_ts = 0 + $after_raw;
+		$after_ts *= 1000 if $after_ts > 0 && $after_ts < 100000000000;
+	}
+	my $skip = (defined $meta->{'skip'} && !ref $meta->{'skip'} && "$meta->{'skip'}" =~ /^\d+$/)
+		? 0 + $meta->{'skip'} : 0;
+	if (defined $after_ts
+		|| $low =~ /\b(?:what(?:'s|s| is)?\s+)?after\s+that\b/
+		|| $low =~ /\bnext\s+one\b/
+		|| $low =~ /\bwhat(?:'s|s| is)?\s+next\b/) {
+		$which = 'next';
+	}
+	elsif ($low =~ /\bnext\s+(?:appointment|event|meeting)\b/
 		&& $low =~ /\b(?:my|our|calendar|agenda|schedule)\b/) {
 		$which = 'next';
 	}
@@ -1720,16 +1738,23 @@ sub voice_funnel_agenda_answer($text, $meta = {}) {
 	# the next appointment read only the rows the calendar draws as events.
 	my $event_sql = join ',', map { '?' } @event_types;
 	if (defined $which && $which eq 'next') {
+		# The anchor is the later of now and the row just spoken, so a follow-up
+		# starts strictly after it. Without `after` the old "next from now" read
+		# is unchanged.
+		my $next_after = (defined $after_ts && $after_ts > $now) ? $after_ts : $now;
+		my $bound = defined $after_ts ? '>' : '>=';
 		my $rows = eval {
 			&subs::db_query(
-				"select uuid, app, type, timestamp, duration, notes from appointments where cast(timestamp as integer) >= ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
-				$now, @event_types)->hashes;
+				"select uuid, app, type, timestamp, duration, notes from appointments where cast(timestamp as integer) $bound ? and type in ($event_sql) order by cast(timestamp as integer) asc limit 100",
+				$next_after, @event_types)->hashes;
 		} || [];
+		my $left = $skip;
 		foreach my $row ( @{$rows} ) {
 			my $ts = $row->{'timestamp'};
 			next unless defined $ts && $ts =~ /^\d+$/;
-			next unless $ts > $now;
+			next unless $ts > $next_after;
 			next unless $gate->($row);
+			if ($left > 0) { $left--; next; }
 			my $label = &_voice_funnel_agenda_label($row);
 			my $clock = &_voice_funnel_agenda_clock($ts);
 			my $day = localtime(int($ts / 1000))->strftime('%A, %B %d');
@@ -1894,6 +1919,10 @@ sub _voice_funnel_weather_location($text) {
 	my $where = '';
 	$where = $1 if $text =~ /(?:in|at|near)\s+([a-z][a-z\s'\-]{2,40})\s*$/;
 	$where =~ s/^\s+|\s+$//g;
+	# The weather tool's schema shows "Demo City" as its example place. A model
+	# that echoes the example has not named a place, so do not move the forecast
+	# onto it; the house's own ground is read instead.
+	$where = '' if lc($where) eq 'demo city';
 	if (length $where) {
 		my $locs = eval { &subs::weather_locations() } || [];
 		my @locs = ref $locs eq 'ARRAY' ? @$locs : ();
@@ -1905,10 +1934,13 @@ sub _voice_funnel_weather_location($text) {
 			return ($loc->{'lat'}, $loc->{'lon'}, ($loc->{'name'} // $where));
 		}
 	}
+	# No real place was named: the home plate is the ground the forecast is
+	# read on. A house that has not set one yet falls back to this device's fix.
+	my $home = eval { &subs::weather_home_place() };
+	return ($home->{'lat'}, $home->{'lon'}, ($home->{'name'} // 'home'))
+		if $home && defined $home->{'lat'} && defined $home->{'lon'};
 	my $fix = eval { &subs::weather_device_fix(&subs::signatorial_designer()) };
 	return ($fix->{'lat'}, $fix->{'lon'}, 'here') if $fix;
-	my $home = eval { &subs::weather_home_place() };
-	return ($home->{'lat'}, $home->{'lon'}, ($home->{'name'} // 'home')) if $home;
 	return;
 }
 
@@ -2043,6 +2075,20 @@ sub _vf_avg {
 	my $sum = 0;
 	$sum += $_ for @v;
 	return $sum / @v;
+}
+
+# The part of the day a weather question names, as a local-hour half-open window
+# [start, end). The words are the person's own: morning, afternoon, evening and
+# tonight. Returns undef when no part is named, so a plain "will it rain" reads
+# the whole next twelve hours.
+sub _vf_daypart($s) {
+	$s = lc(defined $s ? "$s" : '');
+	$s =~ s/[^a-z0-9\s]+/ /g;
+	return { start => 5,  end => 12, label => 'this morning' }   if $s =~ /\bmorning\b/;
+	return { start => 12, end => 18, label => 'this afternoon' } if $s =~ /\bafternoon\b/;
+	return { start => 18, end => 22, label => 'this evening' }   if $s =~ /\bevening\b/;
+	return { start => 18, end => 24, label => 'tonight' }        if $s =~ /\btonight\b/;
+	return undef;
 }
 
 # The day or stretch a weather question names. Returns
@@ -2435,6 +2481,53 @@ sub voice_funnel_weather_answer($when, $what, $text = '') {
 		}
 		return { handled => 1, kind => 'weather', what => 'sun', speech => $speech };
 	}
+	# Rain today is a time, not a daily percentage: read the hourly forecast and
+	# say the first slot above the threshold, or say plainly that none is coming
+	# in the next twelve hours. A day further out keeps the daily range, whose
+	# own speech carries that day's chance.
+	if (($what // '') eq 'precip') {
+		my $today = &subs::weather_day_key(&subs::rightNow());
+		my $from = ($target && length($target->{'from'} // '')) ? $target->{'from'} : $today;
+		if ($from eq $today) {
+			my $daypart = &_vf_daypart(join(' ',
+				defined $when ? $when : '', defined $text ? $text : ''));
+			my $w = eval { &subs::weather_fetch($lat, $lon, {}) };
+			unless ($w && ref $w eq 'HASH' && !$w->{'error'}) {
+				return { handled => 1, kind => 'weather', speech => 'Weather is unavailable right now.' };
+			}
+			my $now = &subs::rightNow();
+			my $threshold = 40;
+			my @slots = grep {
+				my $t = $_->{'time'} || 0;
+				$t >= $now && $t <= $now + 12 * 3600000;
+			} @{ $w->{'hourly'} || [] };
+			my $hit;
+			foreach my $h ( @slots ) {
+				my $p = $h->{'precip_prob'};
+				next unless defined $p && $p >= $threshold;
+				if ($daypart) {
+					my @lt = localtime(int(($h->{'time'} || 0) / 1000));
+					# localtime wraps midnight to 0; a "tonight" window ends at 24.
+					my $hour = $lt[2] == 0 ? 24 : $lt[2];
+					next unless $hour >= $daypart->{'start'} && $hour < $daypart->{'end'};
+				}
+				$hit = $h;
+				last;
+			}
+			my $place = (length($location_label // '') && $location_label !~ /^(?:here|home)$/i)
+				? ' in ' . $location_label : '';
+			if ($hit) {
+				my @lt = localtime(int(($hit->{'time'} || 0) / 1000));
+				my $hour = $lt[2];
+				my $h12 = $hour % 12;
+				$h12 = 12 if $h12 == 0;
+				return { handled => 1, kind => 'weather',
+					speech => 'Rain from about ' . $h12 . ($hour >= 12 ? 'pm' : 'am') . $place . '.' };
+			}
+			return { handled => 1, kind => 'weather',
+				speech => 'No rain ' . ($daypart ? $daypart->{'label'} : 'in the next 12 hours') . $place . '.' };
+		}
+	}
 	if ($target && length($target->{'from'} // '')) {
 		my $place = (length($location_label // '') && $location_label ne 'here') ? ' in ' . $location_label : '';
 		my $days = &_voice_funnel_weather_range_days($lat, $lon, $target->{'from'}, $target->{'to'});
@@ -2477,13 +2570,6 @@ sub voice_funnel_weather_answer($when, $what, $text = '') {
 		push @bits, 'low ' . $day->{'low'} if defined $day->{'low'} && $day->{'low'} ne '';
 		push @bits, ($day->{'precip_prob'} // 0) . '% chance of precipitation' if defined $day->{'precip_prob'};
 		return { handled => 1, kind => 'weather', speech => join(', ', @bits) . '.' };
-	}
-	if (($what // '') eq 'precip') {
-		my $now = &subs::rightNow();
-		my @next = grep { ($_->{'time'} || 0) >= $now && ($_->{'time'} || 0) <= $now + 12 * 3600000 } @{ $w->{'hourly'} || [] };
-		my $max = 0;
-		foreach my $h (@next) { $max = $h->{'precip_prob'} if defined $h->{'precip_prob'} && $h->{'precip_prob'} > $max; }
-		return { handled => 1, kind => 'weather', speech => 'There is about a ' . int($max) . '% chance of precipitation in the next 12 hours' . $place . '.' };
 	}
 	if (($what // '') eq 'highlow') {
 		my ($day) = @{ $w->{'daily'} || [] };

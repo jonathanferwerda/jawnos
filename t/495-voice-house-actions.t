@@ -299,7 +299,7 @@ like($payable->{'speech'}->({ ok => 1, scheduled => 1 }, {}), qr/repeating bill/
 	'a repeating bill says it was scheduled');
 
 like($runway->{'speech'}->({ runway => { held => 500, available => 300 } }, {}),
-	qr/hold 500\.00, with 300\.00 available/, 'the runway speaks the held and available money');
+	qr/300\.00 available of 500\.00 held/, 'the runway leads with the available money');
 
 is($spendsum->{'speech'}->({ period => 'month', total => 123.45, count => 2 }, {}),
 	'You spent 123.45 this month.', 'the spend summary speaks the total and the period');

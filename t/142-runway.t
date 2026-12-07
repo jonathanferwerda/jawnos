@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Manager/Part19.pm lib/JawnOS/Controller/manager_budget.pm templates/budget/runway.html.ep public/js/manager/budget/02_runway.js public/js/manager/budget.js public/css/manager.css public/css/universal.css perl/help/topics_people.pl
+# tests-for: lib/JawnOS/Manager/Part19.pm lib/JawnOS/Controller/manager_budget.pm templates/budget/runway.html.ep public/js/manager/budget/02_runway.js public/js/manager/budget.js public/css/manager.css public/css/universal.css perl/help/topics_people.pl perl/gb/09_voice_actions_house.pl
 # covers:    the Runway view: its calendar buckets, the projection that adds promised money to the trailing pace, the date the balance crosses the floor, and the chart a click opens a period from.
 
 use strict;
@@ -306,5 +306,42 @@ like($css, qr/#budget_account_information, #budget_runway_tip \{/,
 
 like($help, qr/Runway is the cash reading/,
 	'the Accounting topic explains the Runway view');
+
+# --- the spoken line carries the runway, not only the balance --------------
+require "$ROOT/perl/gb/09_voice_actions_house.pl" unless defined &gb::_gb_money_when;
+my ($runway_action) = grep {
+	($_->{'app'} // '') eq 'budget' && ($_->{'do'} // '') eq 'runway'
+} @gb::app_actions_fallback;
+ok($runway_action && ref $runway_action->{'speech'} eq 'CODE',
+	'the runway action carries a speech');
+{
+	my $now = ts(2026, 11, 15);
+	my $say = $runway_action->{'speech'}->({
+		runway => {
+			held => 900, available => 600, reserve => 300, now => $now,
+			runway_at => $now + 12.4 * 86400000, runway_days => 12.4,
+		},
+	}, {});
+	like($say, qr/600\.00 available/, 'the speech leads with the available figure');
+	like($say, qr/about 12 days/, 'and says how long the money lasts');
+	like($say, qr/runs out [A-Z][a-z]+ \d+/, 'with the date it runs out');
+
+	my $under = $runway_action->{'speech'}->({
+		runway => {
+			held => 200, available => 0, reserve => 200, now => $now,
+			runway_at => $now - 1000, runway_days => -0.000001,
+		},
+	}, {});
+	like($under, qr/already under your floor/,
+		'a balance at or below the floor says so instead of naming a day');
+
+	my $later = $runway_action->{'speech'}->({
+		runway => {
+			held => 800, available => 500, reserve => 300, now => $now,
+			runway_at => $now + 6 * 3600000, runway_days => 0.25,
+		},
+	}, {});
+	like($later, qr/runs out later today/, 'a runway under a day says today');
+}
 
 done_testing();
