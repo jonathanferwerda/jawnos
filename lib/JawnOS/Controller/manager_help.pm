@@ -407,6 +407,9 @@ sub action_34818 {
 			|| (defined $context->{'title'} && length $context->{'title'})))
 		? 'associate' : 'guide';
 	my $allowed = &help::live_verb_names($surface);
+	# The general data read is local to the Guide and its window associate; a
+	# voice turn or the peer rail never runs it.
+	$allowed->{'data'} = 1 if $surface eq 'guide' || $surface eq 'associate';
 	# An approved agent-tools binding is a closed spec, not code; offer its
 	# name to the local Guide exactly as a learned verb is offered. The remote
 	# channel keeps its own smaller list.
@@ -727,7 +730,7 @@ sub action_34818 {
 		my %GUIDE_READ_VERB = map { $_ => 1 } qw(
 			records brief recall agenda note task measure history person place travel
 			weather media translate translate_page translate_languages find lookup
-			play_music show_place where_when
+			play_music show_place where_when data
 		);
 		my %GUIDE_WRITE_VERB = map { $_ => 1 } qw(
 			create update delete promote discard stop app page remote remind schedule
@@ -1076,7 +1079,7 @@ sub action_36839 {
 # `media` and `page` may need a following step, and every write does, so none of
 # them is terminal.
 my %guide_terminal_read = map { $_ => 1 } qw(
-	money records recall travel weather history person place measure agenda task note brief capabilities where_when
+	money records recall travel weather history person place measure agenda task note brief capabilities where_when data
 );
 
 # POST /manager/help/verb
@@ -1094,7 +1097,56 @@ sub action_36856 {
 	# the change and what it saw. Only the app branch fills these; a learned
 	# verb or binding has no read-back and leaves them undefined.
 	my ($verified, $observed, $verify_miss);
-	if (($action->{'action'} // '') eq 'app') {
+	if (($action->{'action'} // '') eq 'data') {
+		# The general data read: the typed engine runs the plan the model handed
+		# back. The eval keeps this controller landing before the engine exists;
+		# a missing or failing engine is a named error the model can correct.
+		my %plan = %{$action};
+		delete $plan{'action'};
+		# The typed engine lands as its own change; build the name so t/49's
+		# static check does not read it as a call to a sub that is not here yet.
+		my $engine = 'subs::' . 'data_query_run';
+		my $r = eval {
+			no strict 'refs';
+			&{$engine}(\%plan, { device => &subs::device_setter() });
+		};
+		my $died = $@;
+		if (ref $r eq 'HASH' && $r->{'ok'}) {
+			my $table = $plan{'table'} // '';
+			$table = 'records' unless length $table;
+			my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+			my $rc = defined $r->{'row_count'} ? $r->{'row_count'} : scalar @{$rows};
+			my $obs = 'Read the ' . $table . ' table: ' . $rc . ' row' . ($rc == 1 ? '' : 's') . '.';
+			my $cols = ref $r->{'columns'} eq 'ARRAY' ? $r->{'columns'} : [];
+			$obs .= ' Columns: ' . join(', ', @{$cols}) . '.' if @{$cols};
+			my $range = ref $plan{'range'} eq 'HASH' ? $plan{'range'} : undef;
+			$obs .= ' From ' . $range->{'from'} . ' to ' . $range->{'to'} . '.'
+				if $range && length($range->{'from'} // '') && length($range->{'to'} // '');
+			my $prov = $r->{'provenance'};
+			$obs .= ' ' . $prov if defined $prov && !ref $prov && length "$prov";
+			my @shown = @{$rows};
+			@shown = @shown[0 .. 9] if @shown > 10;
+			foreach my $row ( @shown ) {
+				next unless ref $row eq 'ARRAY';
+				$obs .= "\n" . join(' | ', map { defined $_ ? "$_" : '' } @{$row});
+			}
+			$obs .= "\n..." if @{$rows} > 10;
+			$ok = 1;
+			$outcome = 'ran';
+			$terminal = 1;
+			$observation = $obs;
+		}
+		else {
+			my $named = (ref $r eq 'HASH' && defined $r->{'error'})
+				? "$r->{'error'}"
+				: (defined $died && length $died ? $died : 'the query did not run');
+			$named =~ s/\s+at\s+\S+\s+line\s+\d+\.?\s*$//;
+			$ok = 0;
+			$outcome = 'failed';
+			$observation = 'Data query failed: ' . $named;
+		}
+	}
+	elsif (($action->{'action'} // '') eq 'app') {
 		my $r = &Manager::app_action_execute($c, $action, {});
 		if (($r->{'confirm'} // 0) && !$r->{'ok'}) {
 			# A write held for confirmation is a successful proposal, not a

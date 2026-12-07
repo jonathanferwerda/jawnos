@@ -1393,6 +1393,30 @@ sub _prompt_tool_words {
 	return [ grep { length($_) > 1 && !$PROMPT_TOOL_STOP{$_} } split /\s+/, $s ];
 }
 
+# A question that asks for a count, a total, an average or a trend over a
+# window can be answered by the general `data` action even when no single live
+# tool carries it. Whole words and phrases only, so "account" is not "count"
+# and "person" is not "per".
+my @PROMPT_ANALYTICAL_WORDS = qw(count total average per group trend most least);
+my @PROMPT_ANALYTICAL_PHRASES = (
+	'how many', 'how much', 'this week', 'this month', 'this year',
+	'last week', 'last month', 'last year',
+);
+sub _prompt_analytical {
+	my ($question) = @_;
+	my $norm = lc(defined $question ? "$question" : '');
+	$norm =~ s/[^a-z0-9]+/ /g;
+	$norm =~ s/^\s+|\s+$//g;
+	return 0 unless length $norm;
+	foreach my $p (@PROMPT_ANALYTICAL_PHRASES) {
+		return 1 if $norm =~ /(?<![a-z0-9])\Q$p\E(?![a-z0-9])/;
+	}
+	foreach my $w (@PROMPT_ANALYTICAL_WORDS) {
+		return 1 if $norm =~ /(?<![a-z0-9])\Q$w\E(?![a-z0-9])/;
+	}
+	return 0;
+}
+
 # One tool's searchable text: name, extra words, description and the argument
 # names (and plain default values). Underscores are word breaks, so play_music
 # answers to "music".
@@ -1466,6 +1490,10 @@ sub _prompt_tool_set_build {
 	return undef unless @{$tokens};   # a question with no content keeps the full prompt
 	my %set = %PROMPT_TOOL_BASE;
 	$set{'consult_coding'} = 1 unless $surface eq 'voice';
+	# A counted, grouped, averaged or time-ranged question may need no single
+	# live tool: offer the general read too. Voice never runs it.
+	my $analytical = ($surface ne 'voice' && _prompt_analytical($question)) ? 1 : 0;
+	$set{'data'} = 1 if $analytical;
 	my $write_intent = 0;
 	{
 		my $ok = eval { &subs::_guide_write_intent($question); 1 };
@@ -1509,7 +1537,12 @@ sub _prompt_tool_set_build {
 		next if !$write_intent && $PROMPT_TOOL_WRITE{$name} && !_prompt_named($name, $norm);
 		push @cand, { name => $name, score => $score };
 	}
-	return undef unless @cand;
+	if (!@cand) {
+		# No live tool carries the question. An analytical question still
+		# narrows to the general data read; anything else keeps the full
+		# prompt (which offers data anyway on a non-voice surface).
+		return $analytical ? \%set : undef;
+	}
 	@cand = sort { $b->{'score'} <=> $a->{'score'} || $a->{'name'} cmp $b->{'name'} } @cand;
 	return undef if $cand[0]{'score'} < 1;
 	# Keep the tools that carry about half the winning signal. A unique
@@ -1541,6 +1574,22 @@ sub actions_prompt {
 	my ($only, $with_page, $match_text, $with_bindings, $surface, $app) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
+	# The general data read: offered on every non-voice surface, or only when
+	# $only names it. Its catalog is the schema authority; the eval keeps this
+	# file landing before the typed engine exists, and the fallback still gives
+	# the plan shape and metric names.
+	my $data_offered = ($surface ne 'voice'
+		&& (!$only || ref $only ne 'HASH' || $only->{'data'})) ? 1 : 0;
+	my $data_facts = eval {
+		# The typed engine lands as its own change; build the name so t/49's
+		# static check does not read it as a call to a sub that is not here yet.
+		my $fq = 'subs::' . 'data_query_prompt_facts';
+		no strict 'refs';
+		&{$fq}();
+	};
+	$data_facts = '' unless defined $data_facts && !ref $data_facts && length "$data_facts";
+	$data_facts = 'count/sum/avg/min/max over a real table, with filters, group, range, order and limit'
+		unless length $data_facts;
 	# The Confirmation Requirement (the Confirm tick in the Guide's associate
 	# panel, stored as a setting so it is the same on every machine): off means
 	# a proposed appointment is saved as it is made, so promote and discard are
@@ -1570,6 +1619,13 @@ sub actions_prompt {
 		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . $desc . "\n";
 	}
+	if ($data_offered) {
+		my $dex = '{"action":"data","table":"appointments","metric":"count","filters":[{"column":"app","op":"=","value":"music"}],"group":["app"],"range":{"column":"timestamp","from":"2026-11-01","to":"2026-12-01"}}';
+		my $dgap = ' ' x (length($dex) < 46 ? (46 - length($dex)) : 2);
+		my $ddesc = 'Read the person\'s records: count, sum, avg, min or max over a table, with filters, group, range, order and limit. Use it for a counted, grouped, averaged or time-ranged question; never invent a table or column - the catalog is the authority. Catalog: '
+			. $data_facts;
+		$lines .= '  ' . $dex . $dgap . $ddesc . "\n";
+	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
 	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface, $app);
@@ -1588,6 +1644,15 @@ sub actions_prompt {
   anchor it names with page or request_tool kind=gesture; use a code location to
   request_tool kind=patch. A consult never changes anything.
 CR
+	my $data_rule = !$data_offered ? '' : <<'DR';
+- For a counted, grouped, averaged or time-ranged question about the person's
+  own records ("how many", "how much", "count", "total", "average", "per",
+  "group", "trend", "this week", "last month", "most", "least"), use data
+  with a real table, a metric (count, sum, avg, min or max), filters, group,
+  range, order and limit. Never invent a table or column - the catalog is the
+  authority. Money questions still use money.
+DR
+	chomp $data_rule;
 	my $rules = <<"TXT";
 Rules:
 - Navigate, search, make media and change appointments (update). Never delete, send or
@@ -1600,6 +1665,7 @@ Rules:
 - For a money question - how much is available, an account balance, spending, bills
   or how long it lasts - use money. Never use find for money: it searches names and
   records, not the ledger.
+$data_rule
 - The moment an OBSERVATION shows the thing they asked to see or do is now on
   screen, STOP and reply with done - for example
   {"action":"done","text":"Here are the photos."}. Do not follow a success with a

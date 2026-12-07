@@ -355,6 +355,7 @@ function helpActionLabel(a) {
 	if (a.action === 'task') { return (String(a.mode || '').toLowerCase() === 'due') ? 'Checking what is due…' : 'Reading your tasks…'; }
 	if (a.action === 'agenda') { return (String(a.which || '').toLowerCase() === 'next') ? 'Checking your next appointment…' : 'Reading your calendar…'; }
 	if (a.action === 'recall') { return 'Looking back through your records…'; }
+	if (a.action === 'data') { return 'Reading your records…'; }
 	if (a.action === 'media') {
 		if (String(a.mode || '').toLowerCase() === 'drawing') { return 'Finding your last drawing…'; }
 		if (String(a.mode || '').toLowerCase() === 'next') { return 'Finding the next episode…'; }
