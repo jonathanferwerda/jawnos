@@ -57,7 +57,7 @@ my $DEFAULT_WHERE_DAYS  = 90;
 my $DEFAULT_WINDOW_DAYS = 60;
 my $DAY_MS              = 86_400_000;
 
-sub now_ms {
+sub _ledger_now_ms {
 	return int(Time::HiRes::time() * 1000);
 }
 
@@ -131,16 +131,16 @@ sub window_age_sql {
 # A window row is expired when it carries a usable warranty before now, even if
 # its timestamp is recent. A blank warranty casts to 0 and is left alone.
 sub window_warranty_sql {
-	my ($now_ms) = @_;
-	$now_ms = 0 unless defined $now_ms && $now_ms =~ /^\d+$/;
+	my ($_ledger_now_ms) = @_;
+	$_ledger_now_ms = 0 unless defined $_ledger_now_ms && $_ledger_now_ms =~ /^\d+$/;
 	return "(warranty is not null and trim(warranty) != ''"
-		. " and cast(warranty as integer) > 0 and cast(warranty as integer) < $now_ms)";
+		. " and cast(warranty as integer) > 0 and cast(warranty as integer) < $_ledger_now_ms)";
 }
 
 # The one clause both the window_events report and its delete use.
 sub window_selection_sql {
-	my ($cutoff_ms, $now_ms) = @_;
-	return '(' . &window_age_sql($cutoff_ms) . ' or ' . &window_warranty_sql($now_ms) . ')';
+	my ($cutoff_ms, $_ledger_now_ms) = @_;
+	return '(' . &window_age_sql($cutoff_ms) . ' or ' . &window_warranty_sql($_ledger_now_ms) . ')';
 }
 
 sub file_bytes {
@@ -247,7 +247,7 @@ sub main {
 	}
 	$dbh->do('PRAGMA busy_timeout = 30000');
 
-	my $now = &now_ms();
+	my $now = &_ledger_now_ms();
 	my $where_cutoff = &where_minute_key($now - $opt{'where_days'} * $DAY_MS);
 	my $window_cutoff = $now - $opt{'window_days'} * $DAY_MS;
 	my $where_where = &where_selection_sql($dbh, $where_cutoff);
