@@ -190,7 +190,7 @@ sub music_transport_local($action, $opts = {}) {
 # or to an active peer (the controlled player then relays that remoted
 # library), while `remote_target` is left out so a host cannot be made to
 # control a third machine.
-my %music_remote_setting = map { $_ => 1 } qw(normalize video equalizer subtitles library);
+my %music_remote_setting = map { $_ => 1 } qw(normalize video equalizer subtitles library crossfade);
 
 sub music_remote_setting_write($setting, $value) {
 	return 0 unless defined $setting && $music_remote_setting{$setting};
@@ -201,6 +201,12 @@ sub music_remote_setting_write($setting, $value) {
 	if ($setting eq 'library') {
 		$clean = 'local' unless length $clean;
 		return 0 unless $clean =~ /^(?:local|none)$/ || &music_remote_row($clean);
+	}
+	# the audio overlap is a number of seconds, and a controller cannot hand
+	# the player a wild one
+	if ($setting eq 'crossfade') {
+		return 0 unless $clean =~ /^\d+(?:\.\d+)?$/;
+		$clean = 12 if $clean > 12;
 	}
 	&subs::setting_setter({ app => 'music', setting => $setting, value => $clean });
 	&Websocket::send('server', {

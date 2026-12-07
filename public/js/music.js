@@ -3563,7 +3563,8 @@ async function musicInit(method) {
 		var codec_attr = $('#music').attr('stream_codec');
 		if (codec_attr) { music_stream_codec = codec_attr; }
 		var cross_attr = parseFloat($('#music').attr('crossfade'));
-		if (isFinite(cross_attr)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_attr)); }
+		var cross_from_window = isFinite(cross_attr);
+		if (cross_from_window) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_attr)); }
 		// not a silent start: restore the machine's own output level, or a track
 		// that is already loaded plays back at the audio-handshake volume when the
 		// app is re-opened
@@ -3606,7 +3607,7 @@ async function musicInit(method) {
 		// the player cache is live; the window shell can be a cached copy with an
 		// older setting in its crossfade attribute
 		var cross_pd = parseFloat(pd.crossfade);
-		if (isFinite(cross_pd)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_pd)); }
+		if (!cross_from_window && isFinite(cross_pd)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_pd)); }
 		music_muted = !!pd.muted;
 		$('#music_volume').val(musicVolumeLevel());
 		updateMusicMuteIcon();
@@ -9103,6 +9104,8 @@ function musicCrossfadeRead() {
 		el.val(music_crossfade);
 	}
 	$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+	// the window attribute is what a reload and the cached shell read
+	$('#music').attr('crossfade', music_crossfade);
 }
 function musicCrossfadeSave() {
 	clearTimeout(music_crossfade_save_timer);

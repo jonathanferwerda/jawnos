@@ -1,4 +1,4 @@
-# tests-for: perl/Music/09_remote_control.pl perl/Music.pl perl/Music/05_library_and_queue.pl perl/Music/08_music_routes.pl public/js/music.js public/js/manager/jp/01_watcher_webrtc.js public/js/manager/taskbar_sound.js public/js/manager/websocket/00_console_router.js templates/apps/music/music.html.ep templates/apps/music/remote.html.ep templates/apps/sound.html.ep templates/apps/video/script.html.ep public/css/music.css public/css/manager.css perl/help/topics_apps.pl
+# tests-for: perl/Music/09_remote_control.pl perl/Music.pl perl/Music/05_library_and_queue.pl perl/Music/08_music_routes.pl lib/JawnOS/Controller/voice_music_extra.pm public/js/music.js public/js/manager/jp/01_watcher_webrtc.js public/js/manager/taskbar_sound.js public/js/manager/websocket/00_console_router.js templates/apps/music/music.html.ep templates/apps/music/remote.html.ep templates/apps/sound.html.ep templates/apps/video/script.html.ep public/css/music.css public/css/manager.css perl/help/topics_apps.pl
 # covers:    A Music window can become another machine's Music app, and the Sound
 #            taskbar widget can start and drive Music (locally or on a peer).
 #            The command crosses as a named console instruction, never as source;
@@ -16,6 +16,7 @@ use Mojo::JSON ();
 
 my $root = "$FindBin::Bin/..";
 my $remote = read_file("$root/perl/Music/09_remote_control.pl");
+my $remote_controller = read_file("$root/lib/JawnOS/Controller/voice_music_extra.pm");
 my $search_routes = read_file("$root/perl/Music/08_music_routes.pl");
 my $queue_src = read_file("$root/perl/Music/05_library_and_queue.pl");
 my $music = read_file("$root/public/js/music.js");
@@ -93,11 +94,18 @@ like($video_tpl, qr/typeof musicBarLevel == 'function'\) \{ return musicBarLevel
 	'the player gesture asks the bar, not this machine');
 
 # --- only playback settings travel -----------------------------------------
-like($remote, qr/my %music_remote_setting = map \{ \$_ => 1 \} qw\(normalize video equalizer subtitles library\);/,
+like($remote, qr/my %music_remote_setting = map \{ \$_ => 1 \} qw\(normalize video equalizer subtitles library crossfade\);/,
 	'the remote-setting whitelist is the playback settings and the library');
 like($remote, qr/return 0 unless \$clean =~ \/\^\(\?:local\|none\)\$\//,
 	'the library must be this machine or a reachable peer');
 unlike($remote, qr/%music_remote_setting.*\bremote_target\b/, 'a controller cannot nest another controller');
+ok(index($remote, 'qw(normalize video equalizer subtitles library crossfade)') >= 0,
+	'the remote-setting whitelist carries the crossfade');
+ok(index($remote, "if (\$setting eq 'crossfade')") >= 0,
+	'the crossfade is checked as a setting');
+ok(index($remote, '$clean = 12 if $clean > 12;') >= 0, 'and it is capped at twelve seconds');
+ok(index($remote_controller, 'qw(normalize video equalizer subtitles library crossfade)') >= 0,
+	'the controller route accepts the crossfade too');
 
 # --- the two pickers keep their own memories --------------------------------
 like($remote, qr/setting => 'remote_target'/, 'the Music window remembers its target');

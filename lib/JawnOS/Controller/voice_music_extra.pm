@@ -60,7 +60,7 @@ sub action_99742 {
 	my $c = shift;
 	my $setting = $c->param('setting') || '';
 	my $value = $c->param('value');
-	my %known = map { $_ => 1 } qw(normalize video equalizer subtitles library);
+	my %known = map { $_ => 1 } qw(normalize video equalizer subtitles library crossfade);
 	unless ($known{$setting}) {
 		$c->render(json => { ok => 0, error => 'That setting cannot be changed there.' });
 		return;
