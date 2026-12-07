@@ -108,13 +108,28 @@ for (my $i = 0; $i < @files; $i += $workers) {
 	my @jobs;
 	for my $j ($i .. $last) {
 		my $file = $files[$j];
-		progress(phase => 'credits', done => $done, total => $scanned, label => basename($file));
+		my $label = basename($file);
+		# The batch runs side by side, so each file's own share is reported
+		# from its place in the batch; the parent's completed count still fills
+		# the "done of total" text.
+		my $rank = $j - $i;
+		# Each file reports its own read fraction as a percent, so a one-file
+		# run (a movie in a library root, or the playing file's priority pass)
+		# moves the bar within the file instead of standing at zero until the
+		# pass ends. The children inherit this tick and write the same lines.
+		my $tick = sub {
+			progress(
+				phase => 'credits', done => $done, total => $scanned, label => $label,
+				percent => credits_percent($done + $rank, $scanned, $_[0]),
+			);
+		};
+		$tick->(0);
 		my $out = $tmpdir . '/' . $j . '.json';
 		my $pid;
 		if ($workers > 1) {
 			$pid = fork();
 			if (defined $pid && $pid == 0) {
-				my $window = detect_file($file, \%opt, undef);
+				my $window = detect_file($file, \%opt, $tick);
 				if (open(my $fh, '>', $out)) {
 					print {$fh} JSON::PP->new->canonical->encode({ window => $window });
 					close $fh;
@@ -123,9 +138,6 @@ for (my $i = 0; $i < @files; $i += $workers) {
 			}
 		}
 		unless (defined $pid) {
-			my $tick = $workers > 1 ? undef : sub {
-				progress(phase => 'credits', done => $done, total => $scanned, label => basename($file));
-			};
 			my $window = detect_file($file, \%opt, $tick);
 			if (open(my $fh, '>', $out)) {
 				print {$fh} JSON::PP->new->canonical->encode({ window => $window });
@@ -147,10 +159,13 @@ for (my $i = 0; $i < @files; $i += $workers) {
 		}
 		$results[$job->{idx}] = $window if $window;
 		$done++;
+		progress(phase => 'credits', done => $done, total => $scanned, label => '',
+			percent => credits_percent($done, $scanned, 0));
 	}
 }
 @found = grep { defined } @results;
-progress(phase => 'credits', done => $scanned, total => $scanned, label => '');
+progress(phase => 'credits', done => $scanned, total => $scanned, label => '',
+	percent => credits_percent($scanned, $scanned, 0));
 
 my @out = map {
 	{
@@ -182,6 +197,17 @@ sub progress {
 }
 
 sub num2 { return 0 + sprintf '%.2f', $_[0] }
+
+# The share of the season's bar a file has earned: the files already finished
+# plus this file's own read fraction. A one-file run moves from 0 to 100 within
+# that file instead of standing still until the whole pass ends.
+sub credits_percent {
+	my ($done, $scanned, $fraction) = @_;
+	return 0 unless $scanned > 0;
+	$fraction = 0 unless defined $fraction && $fraction > 0;
+	$fraction = 1 if $fraction > 1;
+	return num2((($done + $fraction) / $scanned) * 100);
+}
 
 sub has_cmd {
 	my $name = shift;
@@ -389,6 +415,10 @@ sub detect_file {
 	$step = 15 if $step > 15;
 	my $from = $duration - $tail;
 	$from = 0 if $from < 0;
+	# How many samples this file will read, so the tick can report the file's
+	# own share instead of the season's completed-file count.
+	my $sample_total = 0;
+	for (my $t = $duration - 2; $t >= $from; $t -= $step) { $sample_total++ }
 
 	# Read backwards from the end: production and network logos sit after the
 	# credits and carry little or no text, so the first sustained text run going
@@ -404,7 +434,8 @@ sub detect_file {
 		my $score = ocr_frame($file, $t);
 		unshift @samples, { t => $t, %$score };
 		$sample_done++;
-		$tick->() if $tick && $sample_done % 10 == 0;
+		$tick->($sample_total > 0 ? $sample_done / $sample_total : 0)
+			if $tick && $sample_done % 10 == 0;
 		if (($score->{letters} // 0) >= 25 && ($score->{lines} // 0) >= $min_lines) {
 			$text_seen = 1;
 			$miss = 0;

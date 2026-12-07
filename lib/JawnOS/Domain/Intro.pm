@@ -591,6 +591,8 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 
 	my $last_write = 0;
 	my $last_phase = '';
+	my $last_percent;
+	my $last_total = -1;
 
 	# The cache row the status route reads. A write is throttled to about once a
 	# second within a phase, plus every phase change (the first line of each
@@ -605,7 +607,20 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 		my $now = Time::HiRes::time();
 		my $phase_changed = $phase ne $last_phase;
 		return if !$phase_changed && ($now - $last_write) < 1;
-		my $percent = $total > 0 ? int($done / $total * 1000) / 10 : 0;
+		# A detector that knows the file's own share supplies a percent; the
+		# done/total count is only the fallback, as in the subtitle job.
+		my $percent = defined $p->{'percent'}
+			? $p->{'percent'} + 0
+			: ($total > 0 ? int($done / $total * 1000) / 10 : 0);
+		$percent = 0 if $percent < 0;
+		$percent = 100 if $percent > 100;
+		# Files in a credits batch report side by side, so a later line can carry
+		# a smaller share than one that already arrived; within one phase of one
+		# pass the bar only moves forward. A new phase or total resets it, which
+		# is what a second pass over the same folder needs.
+		$percent = $last_percent
+			if $phase eq $last_phase && $total == $last_total
+				&& defined $last_percent && $percent < $last_percent;
 		my $ok = eval {
 			&cache_set(
 				{ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' },
@@ -626,6 +641,8 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 		if ($ok) {
 			$last_write = $now;
 			$last_phase = $phase;
+			$last_percent = $percent;
+			$last_total = $total;
 		}
 		return;
 	};

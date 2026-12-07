@@ -47,6 +47,9 @@ like($script, qr/sub scene_times/, 'a scene cut refines the start');
 like($script, qr/sub detect_file/, 'one file is read on its own');
 like($script, qr/--file/, 'a movie in a root is passed as one file');
 like($script, qr/scale=1280/, 'the frame is normalized before OCR');
+like($script, qr/sub credits_percent/, 'the file share is its own helper');
+like($script, qr/percent => credits_percent\(/, 'each progress line carries a percent');
+like($script, qr/\$tick->\(\$sample_total/, 'the file tick reports its own read share');
 
 my $intro = read_file("$root/lib/JawnOS/Domain/Intro.pm");
 like($intro, qr/sub music_window_detector_capture/, 'one capture serves both detectors');
@@ -56,6 +59,7 @@ like($intro, qr/'ocr'/, 'the detector source is named');
 like($intro, qr/music_window_set\('intro', \$f, \$learned->\{'start'\}/,
 	'a cache-only intro window is published to the portable keys');
 like($intro, qr/\$credits_only/, 'the job knows a credits-only run');
+like($intro, qr/defined \$p->\{'percent'\}/, 'the job honours a detector-supplied percent');
 
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
 like($routes, qr/my \$credits_only = \$root\{\$folder\} \? 1 : 0/,
@@ -136,6 +140,24 @@ is($run->{start}, 100, 'a shorter text run earlier does not replace the credits'
 my @weak = map { { %$_, letters => 2, lines => 1 } } @samples;
 is(main::credits_find_run(\@weak, { step => 10, min => 20 }), undef,
 	'no text run is no window');
+
+is(main::credits_percent(0, 1, 0.5), 50, 'half of a one-file run is half the bar');
+is(main::credits_percent(1, 4, 0.5), 37.5, 'and half a file is a quarter of four');
+is(main::credits_percent(4, 4, 0), 100, 'a finished last file is the whole bar');
+
+# Within one file the tick reports the samples read, so a movie in a root and
+# the playing file's priority pass move instead of standing at zero.
+{
+	local *main::duration = sub { return 300 };
+	local *main::ocr_frame = sub { return { letters => 0, lines => 0 } };
+	local *main::credits_find_run = sub { return undef };
+	my @ticks;
+	main::detect_file('/no/such/movie.mp4', { step => 10, tail => 600, snap => 0 },
+		sub { push @ticks, $_[0] });
+	cmp_ok(scalar @ticks, '>', 0, 'a long file reports progress as it reads');
+	cmp_ok($ticks[0], '>', 0, 'the first tick is past zero');
+	cmp_ok($ticks[-1], '>', $ticks[0], 'and the file share grows');
+}
 
 # --- the credits lookup and the portable publish ----------------------------
 {

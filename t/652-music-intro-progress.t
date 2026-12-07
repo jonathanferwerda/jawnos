@@ -5,7 +5,9 @@
 #            and it is silent on STDERR without --progress. The Minion job reads
 #            both pipes at once and writes the intro_job progress row; the route
 #            has a read-only action=status; the player draws and paints the bar
-#            with a phase estimate every two seconds.
+#            with a phase estimate every two seconds. A detector that knows the
+#            file's own share sends a percent, and the job stores that instead of
+#            recomputing from done/total.
 
 use strict;
 use warnings;
@@ -70,6 +72,7 @@ like($intro, qr/sub music_intro_runner_start/, 'a detached runner can be started
 like($intro, qr/sub music_intro_runner_alive/, 'a dead runner is recognized');
 like($intro, qr/pid     => \$pid \+ 0/, 'the progress row carries the runner pid');
 like($intro, qr/runner  => \(\$pid \? 1 : 0\)/, 'and says it is a runner');
+like($intro, qr/\$percent = \$last_percent/, 'the bar never moves backwards within a phase');
 
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'the runner locks one folder at a time');
@@ -132,6 +135,34 @@ require "$root/lib/JawnOS/Domain/Intro.pm";
 	my %stale = subs::music_intro_progress_fields({ at => time - 200, start => time - 300 });
 	is($stale{'stalled'}, 1, 'a row quiet for over two minutes is stalled');
 	is($stale{'percent'}, 0, 'and an unstarted phase reports zero');
+}
+
+# --- an explicit percent moves the bar within one file ----------------------
+{
+	no warnings 'once';
+	my %seen;
+	local *subs::cache_get = sub { return undef };
+	local *subs::cache_set = sub {
+		my ($args, $value) = @_;
+		$seen{$args->{'context'}} = $value;
+		return 1;
+	};
+	local *subs::cache_delete = sub { return 1 };
+	local *subs::music_credits_tools = sub { return 0 };
+	local *subs::music_credits_detector_run = sub {
+		my ($folder, $file, $progress) = @_;
+		$progress->({ phase => 'credits', done => 0, total => 1, percent => 42.5, label => 'movie.mp4' });
+		select(undef, undef, undef, 1.1);
+		# A lower share from a later line must not pull the bar back.
+		$progress->({ phase => 'credits', done => 0, total => 1, percent => 20, label => 'movie.mp4' });
+		return { ok => 1, episodes => 0, skipped => '' };
+	};
+	local *subs::music_intro_cache_write = sub { return 0 };
+	local *subs::log_writer = sub { return 1 };
+	my $dir = tempdir(CLEANUP => 1);
+	subs::music_intro_detector_run($dir, 12345, '', 1, '');
+	is($seen{'intro_job'}{'percent'}, 42.5, 'a supplied percent is stored, and a lower later share is ignored');
+	is($seen{'intro_job'}{'phase'}, 'credits', 'with the detector phase');
 }
 
 # --- scan status reads the cache and queues nothing --------------------------
