@@ -36,6 +36,11 @@
 			<img src="<%= &subs::icon_for('/images/studio/shuffle.png') %>" hint="Shuffle" enabled="<%= $crate->{'settings'}->{'shuffle'} %>" id="music_shuffle" class="little_thumb music_shuffle shuffle hover">
 			<img src="<%= &subs::icon_for('/images/studio/repeat.png') %>" hint="Repeat" enabled="<%= $crate->{'settings'}->{'repeat'} %>" id="music_repeat" class="little_thumb music_repeat repeat hover">
 			<img id="<%= $miss %>_tools_toggle" hint="More tools" class="little_thumb hover media_tools_toggle" src="<%= &subs::icon_path('wrench', '/images/decipherable/gear.png') %>">
+			<%# every season job running on this machine now: the count on the pill,
+			    the rows on the pop-out. music.js fills both; the panel floats above
+			    the bar like the tools panel and its own reset keeps its placement. %>
+			<button type="button" id="<%= $miss %>_jobs_pill" class="music_jobs_pill hover" hint="Running jobs" aria-label="Running jobs" aria-expanded="false" style="display:none;"><span class="music_jobs_count">0</span><span class="music_jobs_text"><%= &subs::ui('Jobs') %></span></button>
+			<span id="<%= $miss %>_jobs_panel" class="music_jobs_panel" role="region" aria-label="Running jobs"></span>
 			<%# the film's chapters: music.js builds this strip and shows it in the
 			    theatre or a fullscreen, just above this bar - and above the tools
 			    panel while that is open. It scrolls sideways when they do not all fit. %>
@@ -46,101 +51,117 @@
 			    snapshot, mark and loop controls %>
 			<img id="<%= $miss %>_full_screen" hint="Fullscreen" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
 			<span id="<%= $miss %>_tools_panel" class="media_tools_panel">
-				<input id="<%= $miss %>_speed" hint="Playback speed" class="<%= $miss %> speed hover" type="range" step=".1" min="0.1" max="4" value="1">
-				<img id="<%= $miss %>_snapshot" hint="Save a snapshot" src="<%= &subs::icon_for('/images/decipherable/gallery.png') %>" class="little_thumb <%= $miss %> hover">
-				<img id="<%= $miss %>_add" hint="Drop a mark" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover" src="<%= &subs::icon_for('/images/studio/plus.png') %>">
-				<img id="<%= $miss %>_loop_start" hint="Set loop start" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover"  loop_control="start" src="<%= &subs::icon_for('/images/make believe/start.png') %>">
-				<img id="<%= $miss %>_loop_end" hint="Set loop end" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover" loop_control="end" src="<%= &subs::icon_for('/images/make believe/end.png') %>">
-				<img id="<%= $miss %>_back" hint="Previous chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover last_chapter" src="<%= &subs::icon_for('/images/studio/back.png') %>">
-				<img id="<%= $miss %>_forward" hint="Next chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover next_chapter" src="<%= &subs::icon_for('/images/studio/forward.png') %>">
-				<%# teach or forget the intro: the loop markers already say "this part",
-				    so these turn them into the window for this file. %>
-				<button id="<%= $miss %>_use_intro" class="music_intro_teach music_use_intro hover" hint="Use the loop points as this episode's intro"><%= &subs::ui('Use loop as intro') %></button>
-				<button id="<%= $miss %>_forget_intro" class="music_intro_teach music_forget_intro hover" hint="Forget this episode's intro"><%= &subs::ui('Forget intro') %></button>
-				<%# the same two controls for the end credits: the loop markers say
-				    "this part", and these store or forget that window for this file %>
-				<button id="<%= $miss %>_use_credits" class="music_intro_teach music_use_credits hover" hint="Use the loop points as this episode's credits"><%= &subs::ui('Use loop as credits') %></button>
-				<button id="<%= $miss %>_forget_credits" class="music_intro_teach music_forget_credits hover" hint="Forget this episode's credits"><%= &subs::ui('Forget credits') %></button>
-				<%# the sound's own picture, for the tracks that have none: the
-				    visualiser's four drawings, plus None for the plain black one %>
-				<span class="media_visualization_label">Visualizer</span>
-				<select id="<%= $miss %>_visualization" hint="Visualization" class="media_visualization hover">
-					<option value="none">None</option>
-					<option value="equalizer">Equalizer</option>
-					<option value="dots">Dots</option>
-					<option value="psychedelic">Psychedelic</option>
-					<option value="modern_art">Modern Art</option>
-				</select>
-				<%# how this show's introduction is handled: None draws no button,
-				    AutoSkip seeks past it, and Prompt Skip (the default) draws the
-				    Skip Intro pill and lets Up reach the end of the intro. %>
-				<% my $intro_mode = $crate->{'settings'}->{'intro_mode'} || 'prompt'; %>
-				<span class="media_visualization_label" hint="Intros"><%= &subs::ui('Intros') %></span>
-				<select id="<%= $miss %>_intro_mode" hint="Intros" class="music_intro_mode hover">
-					<option value="none"<% if ($intro_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
-					<option value="auto"<% if ($intro_mode eq 'auto') { %> selected<% } %>><%= &subs::ui('AutoSkip') %></option>
-					<option value="prompt"<% if ($intro_mode ne 'none' && $intro_mode ne 'auto') { %> selected<% } %>><%= &subs::ui('Prompt Skip') %></option>
-				</select>
-				<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introductions and end credits" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
-				<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
-				<span id="<%= $miss %>_intro_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
-				<button id="<%= $miss %>_cancel_intro" class="music_intro_teach music_cancel_intro hover" hint="Cancel this season's scan"><%= &subs::ui('Cancel') %></button>
-				<% my $subtitle_mode = $crate->{'settings'}->{'subtitles'} || 'none'; %>
-				<% $subtitle_mode = 'existing' if $subtitle_mode eq 'showing'; %>
-				<% $subtitle_mode = 'none' if $subtitle_mode ne 'existing' && $subtitle_mode ne 'always'; %>
-				<%# The subtitle choice is a preference, not a toggle: None never loads a
-				    track, Existing uses a sidecar or the container's own text stream,
-				    and Always asks the library to transcribe an episode that has
-				    neither. The same choice is in the player window and the theatre. %>
-				<span class="media_visualization_label" hint="Subtitles"><%= &subs::ui('Subtitles') %></span>
-				<select id="<%= $miss %>_subtitle_mode" hint="Subtitles" class="music_subtitle_mode hover">
-					<option value="none"<% if ($subtitle_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
-					<option value="existing"<% if ($subtitle_mode eq 'existing') { %> selected<% } %>><%= &subs::ui('Existing') %></option>
-					<option value="always"<% if ($subtitle_mode eq 'always') { %> selected<% } %>><%= &subs::ui('Always') %></option>
-				</select>
-				<%# The season's missing subtitles, generated outside the window like the
-				    intro scan; the status line and bar are the same shape. %>
-				<button id="<%= $miss %>_learn_subtitles" class="music_intro_teach music_learn_subtitles hover" hint="Generate this season's subtitles" data-learn-label="<%= &subs::ui('Generate subtitles') %>" data-learned-label="<%= &subs::ui('Season Subtitled') %>" data-armed-label="<%= &subs::ui('Click again to check') %>" data-working-label="<%= &subs::ui('Generating…') %>"><%= &subs::ui('Generate subtitles') %></button>
-				<span id="<%= $miss %>_subtitle_status" class="music_intro_status" role="status" aria-live="polite"></span>
-				<span id="<%= $miss %>_subtitle_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
-				<button id="<%= $miss %>_cancel_subtitles" class="music_intro_teach music_cancel_subtitles hover" hint="Cancel generating subtitles"><%= &subs::ui('Cancel') %></button>
-				<%# the engine's own choice: how much work the transcription does and
-				    which language it expects. Both are music settings, so every
-				    window and every later run on this machine agree. %>
-				<% my $subtitle_model = $crate->{'settings'}->{'subtitles_model'} || 'base'; %>
-				<% my $subtitle_language = $crate->{'settings'}->{'subtitles_language'} || 'auto'; %>
-				<span class="media_visualization_label" hint="Subtitle quality"><%= &subs::ui('Quality') %></span>
-				<select id="<%= $miss %>_subtitle_model" class="music_subtitle_model hover" hint="Subtitle quality" data-current="<%= $subtitle_model %>" aria-label="<%= &subs::ui('Subtitle quality') %>">
-					<option value="base"<% if ($subtitle_model eq 'base') { %> selected<% } %>><%= &subs::ui('Fast') %></option>
-					<option value="base.en-q5_1"<% if ($subtitle_model eq 'base.en-q5_1') { %> selected<% } %>><%= &subs::ui('Fast English') %></option>
-					<option value="small.en-q5_1"<% if ($subtitle_model eq 'small.en-q5_1') { %> selected<% } %>><%= &subs::ui('Balanced English') %></option>
-					<option value="medium.en-q5_1"<% if ($subtitle_model eq 'medium.en-q5_1') { %> selected<% } %>><%= &subs::ui('Accurate English') %></option>
-					<option value="small"<% if ($subtitle_model eq 'small') { %> selected<% } %>><%= &subs::ui('Multilingual') %></option>
-				</select>
-				<span class="media_visualization_label" hint="Subtitle language"><%= &subs::ui('Language') %></span>
-				<select id="<%= $miss %>_subtitle_language" class="music_subtitle_language hover" hint="Subtitle language" aria-label="<%= &subs::ui('Subtitle language') %>">
-					<option value="auto"<% if ($subtitle_language eq 'auto') { %> selected<% } %>><%= &subs::ui('Auto') %></option>
-					<option value="en"<% if ($subtitle_language eq 'en') { %> selected<% } %>><%= &subs::ui('English') %></option>
-					<option value="es"<% if ($subtitle_language eq 'es') { %> selected<% } %>><%= &subs::ui('Spanish') %></option>
-					<option value="fr"<% if ($subtitle_language eq 'fr') { %> selected<% } %>><%= &subs::ui('French') %></option>
-					<option value="de"<% if ($subtitle_language eq 'de') { %> selected<% } %>><%= &subs::ui('German') %></option>
-					<option value="it"<% if ($subtitle_language eq 'it') { %> selected<% } %>><%= &subs::ui('Italian') %></option>
-					<option value="pt"<% if ($subtitle_language eq 'pt') { %> selected<% } %>><%= &subs::ui('Portuguese') %></option>
-					<option value="ja"<% if ($subtitle_language eq 'ja') { %> selected<% } %>><%= &subs::ui('Japanese') %></option>
-					<option value="ko"<% if ($subtitle_language eq 'ko') { %> selected<% } %>><%= &subs::ui('Korean') %></option>
-					<option value="zh"<% if ($subtitle_language eq 'zh') { %> selected<% } %>><%= &subs::ui('Chinese') %></option>
-				</select>
-				<%# Ask the configured model for the show's canonical names and keep
-				    them in subtitles.glossary beside the episodes. A second press
-				    inside the arm window asks again, replacing that glossary. %>
-				<button id="<%= $miss %>_learn_names" class="music_intro_teach music_learn_subtitles_names hover" hint="Learn this show's names for the subtitles" data-learn-label="<%= &subs::ui('Learn names') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn names') %></button>
-				<%# Re-transcribe the season even where sidecars already exist, so a
-				    better model or a learned glossary can replace them; a single
-				    press only arms it, like the season button above. %>
-				<button id="<%= $miss %>_regenerate_subtitles" class="music_intro_teach music_regenerate_subtitles hover" hint="Transcribe this season again, replacing existing subtitles" data-base-label="<%= &subs::ui('Replace subtitles') %>" data-armed-label="<%= &subs::ui('Click again to replace') %>"><%= &subs::ui('Replace subtitles') %></button>
-				<span id="<%= $miss %>_jog_wheel_frame" class=" hover">
-					<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">
-					<span id="<%= $miss %>_jog_wheel_centre" style="width:1px; height: 1px;" ></span>
+				<%# the tools, grouped by what they act on: each group is a pill with a
+				    title, and a season job keeps its status line and bar in a full-width
+				    row beneath the group's controls %>
+				<span class="media_tool_group" data-group="intros">
+					<span class="media_tool_group_title"><%= &subs::ui('Intros') %></span>
+					<%# how this show's introduction is handled: None draws no button,
+					    AutoSkip seeks past it, and Prompt Skip (the default) draws the
+					    Skip Intro pill and lets Up reach the end of the intro. %>
+					<% my $intro_mode = $crate->{'settings'}->{'intro_mode'} || 'prompt'; %>
+					<select id="<%= $miss %>_intro_mode" hint="Intros" class="music_intro_mode hover">
+						<option value="none"<% if ($intro_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
+						<option value="auto"<% if ($intro_mode eq 'auto') { %> selected<% } %>><%= &subs::ui('AutoSkip') %></option>
+						<option value="prompt"<% if ($intro_mode ne 'none' && $intro_mode ne 'auto') { %> selected<% } %>><%= &subs::ui('Prompt Skip') %></option>
+					</select>
+					<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introductions and end credits" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
+					<span class="media_tool_job">
+						<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
+						<span id="<%= $miss %>_intro_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
+						<button id="<%= $miss %>_cancel_intro" class="music_intro_teach music_cancel_intro hover" hint="Cancel this season's scan"><%= &subs::ui('Cancel') %></button>
+					</span>
+					<%# teach or forget the intro: the loop markers already say "this part",
+					    so these turn them into the window for this file. %>
+					<button id="<%= $miss %>_use_intro" class="music_intro_teach music_use_intro hover" hint="Use the loop points as this episode's intro"><%= &subs::ui('Use loop as intro') %></button>
+					<button id="<%= $miss %>_forget_intro" class="music_intro_teach music_forget_intro hover" hint="Forget this episode's intro"><%= &subs::ui('Forget intro') %></button>
+					<%# the same two controls for the end credits: the loop markers say
+					    "this part", and these store or forget that window for this file %>
+					<button id="<%= $miss %>_use_credits" class="music_intro_teach music_use_credits hover" hint="Use the loop points as this episode's credits"><%= &subs::ui('Use loop as credits') %></button>
+					<button id="<%= $miss %>_forget_credits" class="music_intro_teach music_forget_credits hover" hint="Forget this episode's credits"><%= &subs::ui('Forget credits') %></button>
+				</span>
+				<span class="media_tool_group" data-group="subtitles">
+					<span class="media_tool_group_title"><%= &subs::ui('Subtitles') %></span>
+					<% my $subtitle_mode = $crate->{'settings'}->{'subtitles'} || 'none'; %>
+					<% $subtitle_mode = 'existing' if $subtitle_mode eq 'showing'; %>
+					<% $subtitle_mode = 'none' if $subtitle_mode ne 'existing' && $subtitle_mode ne 'always'; %>
+					<%# The subtitle choice is a preference, not a toggle: None never loads a
+					    track, Existing uses a sidecar or the container's own text stream,
+					    and Always asks the library to transcribe an episode that has
+					    neither. The same choice is in the player window and the theatre. %>
+					<select id="<%= $miss %>_subtitle_mode" hint="Subtitles" class="music_subtitle_mode hover">
+						<option value="none"<% if ($subtitle_mode eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
+						<option value="existing"<% if ($subtitle_mode eq 'existing') { %> selected<% } %>><%= &subs::ui('Existing') %></option>
+						<option value="always"<% if ($subtitle_mode eq 'always') { %> selected<% } %>><%= &subs::ui('Always') %></option>
+					</select>
+					<%# The season's missing subtitles, generated outside the window like the
+					    intro scan; the status line and bar are the same shape. %>
+					<button id="<%= $miss %>_learn_subtitles" class="music_intro_teach music_learn_subtitles hover" hint="Generate this season's subtitles" data-learn-label="<%= &subs::ui('Generate subtitles') %>" data-learned-label="<%= &subs::ui('Season Subtitled') %>" data-armed-label="<%= &subs::ui('Click again to check') %>" data-working-label="<%= &subs::ui('Generating…') %>"><%= &subs::ui('Generate subtitles') %></button>
+					<span class="media_tool_job">
+						<span id="<%= $miss %>_subtitle_status" class="music_intro_status music_subtitle_status" role="status" aria-live="polite"></span>
+						<span id="<%= $miss %>_subtitle_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
+						<button id="<%= $miss %>_cancel_subtitles" class="music_intro_teach music_cancel_subtitles hover" hint="Cancel generating subtitles"><%= &subs::ui('Cancel') %></button>
+					</span>
+					<%# the engine's own choice: how much work the transcription does and
+					    which language it expects. Both are music settings, so every
+					    window and every later run on this machine agree. %>
+					<% my $subtitle_model = $crate->{'settings'}->{'subtitles_model'} || 'base'; %>
+					<% my $subtitle_language = $crate->{'settings'}->{'subtitles_language'} || 'auto'; %>
+					<span class="media_visualization_label" hint="Subtitle quality"><%= &subs::ui('Quality') %></span>
+					<select id="<%= $miss %>_subtitle_model" class="music_subtitle_model hover" hint="Subtitle quality" data-current="<%= $subtitle_model %>" aria-label="<%= &subs::ui('Subtitle quality') %>">
+						<option value="base"<% if ($subtitle_model eq 'base') { %> selected<% } %>><%= &subs::ui('Fast') %></option>
+						<option value="base.en-q5_1"<% if ($subtitle_model eq 'base.en-q5_1') { %> selected<% } %>><%= &subs::ui('Fast English') %></option>
+						<option value="small.en-q5_1"<% if ($subtitle_model eq 'small.en-q5_1') { %> selected<% } %>><%= &subs::ui('Balanced English') %></option>
+						<option value="medium.en-q5_1"<% if ($subtitle_model eq 'medium.en-q5_1') { %> selected<% } %>><%= &subs::ui('Accurate English') %></option>
+						<option value="small"<% if ($subtitle_model eq 'small') { %> selected<% } %>><%= &subs::ui('Multilingual') %></option>
+					</select>
+					<span class="media_visualization_label" hint="Subtitle language"><%= &subs::ui('Language') %></span>
+					<select id="<%= $miss %>_subtitle_language" class="music_subtitle_language hover" hint="Subtitle language" aria-label="<%= &subs::ui('Subtitle language') %>">
+						<option value="auto"<% if ($subtitle_language eq 'auto') { %> selected<% } %>><%= &subs::ui('Auto') %></option>
+						<option value="en"<% if ($subtitle_language eq 'en') { %> selected<% } %>><%= &subs::ui('English') %></option>
+						<option value="es"<% if ($subtitle_language eq 'es') { %> selected<% } %>><%= &subs::ui('Spanish') %></option>
+						<option value="fr"<% if ($subtitle_language eq 'fr') { %> selected<% } %>><%= &subs::ui('French') %></option>
+						<option value="de"<% if ($subtitle_language eq 'de') { %> selected<% } %>><%= &subs::ui('German') %></option>
+						<option value="it"<% if ($subtitle_language eq 'it') { %> selected<% } %>><%= &subs::ui('Italian') %></option>
+						<option value="pt"<% if ($subtitle_language eq 'pt') { %> selected<% } %>><%= &subs::ui('Portuguese') %></option>
+						<option value="ja"<% if ($subtitle_language eq 'ja') { %> selected<% } %>><%= &subs::ui('Japanese') %></option>
+						<option value="ko"<% if ($subtitle_language eq 'ko') { %> selected<% } %>><%= &subs::ui('Korean') %></option>
+						<option value="zh"<% if ($subtitle_language eq 'zh') { %> selected<% } %>><%= &subs::ui('Chinese') %></option>
+					</select>
+					<%# Ask the configured model for the show's canonical names and keep
+					    them in subtitles.glossary beside the episodes. A second press
+					    inside the arm window asks again, replacing that glossary. %>
+					<button id="<%= $miss %>_learn_names" class="music_intro_teach music_learn_subtitles_names hover" hint="Learn this show's names for the subtitles" data-learn-label="<%= &subs::ui('Learn names') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn names') %></button>
+					<%# Re-transcribe the season even where sidecars already exist, so a
+					    better model or a learned glossary can replace them; a single
+					    press only arms it, like the season button above. %>
+					<button id="<%= $miss %>_regenerate_subtitles" class="music_intro_teach music_regenerate_subtitles hover" hint="Transcribe this season again, replacing existing subtitles" data-base-label="<%= &subs::ui('Replace subtitles') %>" data-armed-label="<%= &subs::ui('Click again to replace') %>"><%= &subs::ui('Replace subtitles') %></button>
+				</span>
+				<span class="media_tool_group" data-group="visualizer">
+					<span class="media_tool_group_title"><%= &subs::ui('Visualizer') %></span>
+					<%# the sound's own picture, for the tracks that have none: the
+					    visualiser's four drawings, plus None for the plain black one %>
+					<select id="<%= $miss %>_visualization" hint="Visualization" class="media_visualization hover">
+						<option value="none">None</option>
+						<option value="equalizer">Equalizer</option>
+						<option value="dots">Dots</option>
+						<option value="psychedelic">Psychedelic</option>
+						<option value="modern_art">Modern Art</option>
+					</select>
+				</span>
+				<span class="media_tool_group" data-group="tools">
+					<span class="media_tool_group_title"><%= &subs::ui('Tools') %></span>
+					<input id="<%= $miss %>_speed" hint="Playback speed" class="<%= $miss %> speed hover" type="range" step=".1" min="0.1" max="4" value="1">
+					<img id="<%= $miss %>_snapshot" hint="Save a snapshot" src="<%= &subs::icon_for('/images/decipherable/gallery.png') %>" class="little_thumb <%= $miss %> hover">
+					<img id="<%= $miss %>_add" hint="Drop a mark" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover" src="<%= &subs::icon_for('/images/studio/plus.png') %>">
+					<img id="<%= $miss %>_loop_start" hint="Set loop start" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover"  loop_control="start" src="<%= &subs::icon_for('/images/make believe/start.png') %>">
+					<img id="<%= $miss %>_loop_end" hint="Set loop end" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover" loop_control="end" src="<%= &subs::icon_for('/images/make believe/end.png') %>">
+					<img id="<%= $miss %>_back" hint="Previous chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover last_chapter" src="<%= &subs::icon_for('/images/studio/back.png') %>">
+					<img id="<%= $miss %>_forward" hint="Next chapter" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover next_chapter" src="<%= &subs::icon_for('/images/studio/forward.png') %>">
+					<span id="<%= $miss %>_jog_wheel_frame" class=" hover">
+						<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">
+						<span id="<%= $miss %>_jog_wheel_centre" style="width:1px; height: 1px;" ></span>
+					</span>
 				</span>
 			</span>
 			<span id="<%= $id %>_time_display" style="display:none;">0:00</span>

@@ -1,0 +1,102 @@
+# tests-for: templates/apps/music/configuration.html.ep templates/apps/music/music.html.ep templates/apps/video/markup.html.ep templates/apps/video/style.html.ep public/js/music.js perl/help/topics_apps.pl perl/Music/08_music_routes.pl
+# covers:    Music's automatic intro/credits detection, the More tools pill
+#           groups, and the player bar's Running jobs pill and panel. The
+#           help topic that explains them is checked here too.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource;
+
+my $root = repo_root();
+
+sub source { read_file($root . '/' . $_[0]) }
+
+my $config   = source('templates/apps/music/configuration.html.ep');
+my $music    = source('templates/apps/music/music.html.ep');
+my $markup   = source('templates/apps/video/markup.html.ep');
+my $style    = source('templates/apps/video/style.html.ep');
+my $js       = source('public/js/music.js');
+my $routes   = source('perl/Music/08_music_routes.pl');
+my $help     = source('perl/help/topics_apps.pl');
+
+# --- Feature 1: auto-detect ------------------------------------------------
+like($config, qr/id="music_auto_detect"/,
+	'the Configuration drawer has an auto-detect checkbox');
+like($config, qr/\bauto_detect\b/,
+	'the checkbox reads the auto_detect setting');
+like($config, qr/(?:id="music_auto_detect"[\s\S]{0,800}&subs::ui\(|&subs::ui\([\s\S]{0,800}id="music_auto_detect")/,
+	'the checkbox label is translated through subs::ui');
+
+like($music, qr/auto_detect=/,
+	'the #music element carries the auto_detect value');
+
+like($js, qr/function musicAutoDetect\(\)/,
+	'musicAutoDetect() is defined');
+like($js, qr/setting: 'auto_detect'/,
+	'musicAutoDetect() saves the auto_detect setting');
+like($js, qr/(?<!function )musicAutoDetect\(\)/,
+	'musicAutoDetect() is called by the automatic-detection trigger');
+
+# --- Feature 2: pill groups in More tools ----------------------------------
+like($markup, qr/class="media_tool_group"/,
+	'the More tools controls are wrapped in a media_tool_group');
+like($markup, qr/data-group="intros"/,
+	'the Intros controls are their own group');
+like($markup, qr/data-group="subtitles"/,
+	'the Subtitles controls are their own group');
+like($markup, qr/class="media_tool_job"/,
+	'each group keeps its status and progress in a media_tool_job');
+
+like($style, qr/\.media_tool_group \{/,
+	'.media_tool_group is styled');
+like($style, qr/\.media_tool_job \{/,
+	'.media_tool_job is styled');
+
+# --- Feature 3: running jobs pill ------------------------------------------
+like($markup, qr/id="<%= \$miss %>_jobs_pill"/,
+	'the player bar has a jobs pill');
+like($markup, qr/id="<%= \$miss %>_jobs_panel"/,
+	'the jobs pill has a panel');
+like($markup, qr/class="music_jobs_pill(?:"|\s)/,
+	'the jobs pill uses music_jobs_pill');
+like($markup, qr/class="music_jobs_panel(?:"|\s)/,
+	'the jobs panel uses music_jobs_panel');
+
+like($style, qr/\.music_jobs_pill/,
+	'.music_jobs_pill is styled');
+like($style, qr/\.music_jobs_panel/,
+	'.music_jobs_panel is styled');
+like($style, qr/\.music_job_row/,
+	'a job row is styled');
+
+like($js, qr/function musicJobsRegister/,
+	'musicJobsRegister() is defined');
+like($js, qr/function musicJobsPaint/,
+	'musicJobsPaint() is defined');
+like($js, qr/_jobs_pill/,
+	'the script drives the jobs pill');
+like($js, qr/_jobs_panel/,
+	'the script drives the jobs panel');
+like($js, qr{/music/intro[\s\S]{0,800}?action:\s*'cancel'},
+	'a cancel posts to /music/intro');
+like($js, qr{/music/subtitle[\s\S]{0,800}?action:\s*'cancel'},
+	'a cancel posts to /music/subtitle');
+
+my $cancel_routes = () = $routes =~ /action eq 'cancel'/g;
+cmp_ok($cancel_routes, '>=', 2,
+	'the intro and subtitle routes still accept a cancel action');
+
+# --- the help topic --------------------------------------------------------
+like($help, qr/Auto-detect/,
+	'the Music topic names auto-detect');
+like($help, qr/Running jobs/,
+	'the Music topic names the Running jobs pill');
+like($help, qr/More tools[\s\S]{0,300}?pills/i,
+	'the Music topic describes the More tools pills');
+
+done_testing();

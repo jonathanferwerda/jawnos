@@ -5093,11 +5093,13 @@ function musicSubtitlePrepare(entry, url, retry) {
 			return;
 		}
 		if (r.queued || r.scanning) {
+			musicJobsRegister('subtitle', entry, r);
 			musicSubtitleStatus('Generating subtitles…');
 			musicSubtitlePoll(entry, url, (retry || 0));
 			return;
 		}
 		if (r.unavailable) {
+			musicJobsFinish('subtitle', musicSubtitleSeasonKey(entry));
 			musicSubtitleStatus('Subtitles unavailable');
 			musicSubtitleHide();
 			return;
@@ -5126,6 +5128,7 @@ function musicSubtitlePoll(entry, url, tries) {
 			if (musicSubtitle.file !== file || musicSubtitleMode() !== 'always') { return; }
 			r = r || {};
 			if (r.file_ready) {
+				musicJobsFinish('subtitle', musicSubtitleSeasonKey(entry));
 				musicSubtitleProgressHide();
 				musicSubtitleSetSrc(url);
 				musicSubtitleStatus('Subtitles ready', 4000);
@@ -5135,11 +5138,12 @@ function musicSubtitlePoll(entry, url, tries) {
 			if (r.state === 'scanning' || r.phase) {
 				// The same row the season button reads carries this episode's phase,
 				// count and estimate, so Always shows a moving bar too.
+				musicJobsUpdate('subtitle', musicSubtitleSeasonKey(entry), r);
 				musicSubtitleProgressPaint(r);
 				musicSubtitlePoll(entry, url, tries + 1);
 				return;
 			}
-			if (tries > 0) { musicSubtitleProgressHide(); musicSubtitleStatus('Subtitles unavailable', 8000); return; }
+			if (tries > 0) { musicJobsFinish('subtitle', musicSubtitleSeasonKey(entry)); musicSubtitleProgressHide(); musicSubtitleStatus('Subtitles unavailable', 8000); return; }
 			musicSubtitlePrepare(entry, url, 1);
 		}, function () {
 			if (musicSubtitle.file === file) { musicSubtitlePoll(entry, url, tries + 1); }
@@ -5275,6 +5279,7 @@ function musicSubtitleSeasonCheck(entry) {
 		if (r.state === 'scanning' || r.phase) {
 			// A run started in another window, or before a reload, is picked up
 			// here: start the poll the button would have started.
+			musicJobsRegister('subtitle', entry, r);
 			musicSubtitleScanBegin(entry, r);
 			if (musicSubtitleScanShown(key)) { musicSubtitleProgressPaint(r); }
 			musicSubtitleSeasonPaint(entry);
@@ -5293,7 +5298,7 @@ var musicSubtitleScanMax = 3 * 60 * 60 * 1000;
 function musicSubtitleScanStop(key) {
 	var state = key ? musicSubtitle.scan[key] : null;
 	if (state && state.timer) { clearTimeout(state.timer); }
-	if (key) { delete musicSubtitle.scan[key]; }
+	if (key) { delete musicSubtitle.scan[key]; musicJobsFinish('subtitle', key); }
 }
 
 function musicSubtitleScanShown(key) {
@@ -5320,6 +5325,7 @@ function musicSubtitleScanTick(entry, key) {
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		musicJobsUpdate('subtitle', key, r);
 		if (r.state === 'scanning' || r.phase) {
 			if (musicSubtitleScanShown(key)) {
 				musicSubtitleProgressPaint(r);
@@ -5385,6 +5391,7 @@ function musicSubtitleDetect(entry, force) {
 			return;
 		}
 		if (r.queued || r.scanning) {
+			musicJobsRegister('subtitle', entry, r);
 			if (r.state === 'scanning' || r.phase) { musicSubtitleProgressPaint(r); }
 			else { musicSubtitleStatus('Generating subtitles…'); }
 			musicSubtitleScanBegin(entry, r);
@@ -7225,10 +7232,10 @@ function musicRepaintCurrent() {
 	// theatre or a fullscreen is waiting for them
 	musicChaptersRefresh();
 	musicIntroRefresh();
-	// A show with no known introduction asks the library to learn one, unless
-	// the person chose None; the answer is polled back into this entry, then
-	// the button appears.
-	if (musicIntroMode() !== 'none' && musicPictureBig() && entry.type == 'video' && !musicIntroFor(entry)) { musicIntroDetect(entry); }
+	// A show with no known introduction or credits asks the library to learn
+	// them, unless the person chose None or turned Auto-detect off; the answer
+	// is polled back into this entry, then the button appears.
+	if (musicIntroMode() !== 'none' && musicAutoDetect() && entry.type == 'video' && !musicIntroFor(entry) && !musicCreditsFor(entry)) { musicIntroDetect(entry); }
 }
 
 // The player bar's title takes the row's slack. When it is too long for the
@@ -7430,8 +7437,15 @@ function musicChaptersPlace() {
 	// the bar's own height is the floor; while the window is hidden it may not
 	// measure, so the bar's 110px fallback keeps the strip in the right place
 	var bottom = (controls.outerHeight() || 110) + 2;
+	// an open panel takes the strip's place. The jobs panel may be open too; the
+	// strip clears whichever is taller, so the jobs panel adds only the height
+	// it exceeds the tools panel by.
 	var panel = controls.find('.media_tools_panel');
 	if (panel.hasClass('shown')) { bottom += panel.outerHeight() + 8; }
+	var tools_h = panel.hasClass('shown') ? panel.outerHeight() + 8 : 0;
+	var jobs = controls.find('.music_jobs_panel');
+	var jobs_h = jobs.hasClass('shown') ? jobs.outerHeight() + 8 : 0;
+	if (jobs_h > tools_h) { bottom += jobs_h - tools_h; }
 	strip.css('bottom', bottom + 'px');
 }
 
@@ -7522,6 +7536,209 @@ function musicChaptersRefresh() {
 	musicChaptersPlace();
 }
 
+// ---- running jobs: the intro and subtitle scans -----------------------------
+// A scan started by the Learn button, by Auto-detect or by another window is a
+// job the person can watch and cancel. The pill in the player bar counts them
+// and opens the pop-out panel; the rows are built here from the registry, so a
+// scan for a show that is not on screen still reports its progress. The keys
+// are kind + '|' + the queue entry's key, so an intro and a subtitle run for the
+// same file are two rows.
+var musicJobs = {};
+
+function musicJobsEl() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_jobs_pill') : $();
+}
+
+function musicJobsPanelEl() {
+	var miss = $('#video').attr('miss') || '';
+	var panel = miss ? $('#' + miss + '_jobs_panel') : $();
+	if (panel.length) { return panel; }
+	return musicJobsEl().closest('.media_controls').find('.music_jobs_panel');
+}
+
+function musicJobsRegister(kind, entry, st) {
+	if (!kind || !entry) { return; }
+	var key = musicIntroEntryKey(entry);
+	if (!key) { return; }
+	var id = kind + '|' + key;
+	var name = entry.display_album || entry.album || entry.display_artist
+		|| entry.artist || entry.file || '';
+	var job = musicJobs[id];
+	if (job) {
+		if (name) { job.name = name; }
+		job.file = entry.file || job.file;
+		job.folder = musicIntroFolder(entry) || job.folder;
+		if (st) { job.status = st; }
+	}
+	else {
+		musicJobs[id] = {
+			kind: kind,
+			key: key,
+			file: entry.file || '',
+			folder: musicIntroFolder(entry),
+			name: name,
+			status: st || {},
+			started: Date.now()
+		};
+	}
+	musicJobsPaint();
+}
+
+function musicJobsUpdate(kind, key, st) {
+	var job = musicJobs[kind + '|' + key];
+	if (!job) { return; }
+	if (st) { job.status = st; }
+	musicJobsPaint();
+}
+
+function musicJobsFinish(kind, key) {
+	var id = kind + '|' + key;
+	if (!(id in musicJobs)) { return; }
+	delete musicJobs[id];
+	musicJobsPaint();
+}
+
+// A short phase line for one row. The words are the ones the bottom status line
+// uses, so the panel and the player never name the same work differently.
+function musicJobStatusText(kind, st) {
+	st = st || {};
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	if (st.stalled) { return T('This is taking longer than usual…'); }
+	var phase = st.phase || '';
+	var label = st.label || '';
+	var done = parseInt(st.done, 10) || 0;
+	var total = parseInt(st.total, 10) || parseInt(st.season_total, 10) || 0;
+	var count = total > 0 ? '(' + done + ' of ' + total + ')' : '';
+	var text;
+	if (kind === 'subtitle') {
+		if (phase === 'probe') { text = T('Checking') + ' ' + (label || T('this episode')); }
+		else if (phase === 'extract') { text = T('Extracting') + ' ' + (label || T('this episode')); }
+		else if (phase === 'whisper') { text = T('Transcribing') + ' ' + (label || T('this episode')); }
+		else if (phase === 'save') { text = T('Saving the subtitles…'); }
+		else if (phase === 'done') { text = T('Finishing up…'); }
+		else { text = T('Generating subtitles…'); }
+	}
+	else if (phase === 'fingerprint') { text = T('Reading') + ' ' + (label || T('this episode')); }
+	else if (phase === 'match') { text = label || T('Comparing episodes'); }
+	else if (phase === 'reference') { text = T('Matching the season reference') + ' ' + (label || T('this episode')); }
+	else if (phase === 'credits') { text = T('Reading the end credits') + ' ' + (label || T('this file')); }
+	else if (phase === 'save') { text = T('Saving the intro windows…'); }
+	else if (phase === 'done') { text = T('Finishing up…'); }
+	else { text = T('Scanning this season…'); }
+	return count ? text + ' ' + count : text;
+}
+
+function musicJobsCount() {
+	var count = 0;
+	$.each(musicJobs, function (id, job) { if (job) { count++; } });
+	return count;
+}
+
+function musicJobsPaint() {
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var pill = musicJobsEl();
+	var panel = musicJobsPanelEl();
+	var count = musicJobsCount();
+	var open = panel.length > 0 && panel.hasClass('shown');
+	// The pill belongs to the player bar and follows the job count, not the track:
+	// a scan for the show played a minute ago still counts while another plays.
+	if (pill.length) {
+		// The markup hides the pill with an inline display:none, so the class
+		// alone cannot reveal it: clear the inline display to let the CSS style
+		// it, and set it again to hide. The text label is the markup's own
+		// translated word; only the count changes.
+		pill.toggleClass('shown', count > 0);
+		pill.css('display', count > 0 ? '' : 'none');
+		pill.attr('aria-expanded', open ? 'true' : 'false');
+		pill.find('.music_jobs_count').text(String(count));
+	}
+	if (!panel.length) { return; }
+	if (!count) {
+		// Nothing to list: an open panel is closed and emptied rather than left
+		// as a blank card over the chapter strip.
+		panel.removeClass('shown').empty();
+		if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+		return;
+	}
+	if (!panel.hasClass('shown')) { return; }
+	panel.empty();
+	$.each(musicJobs, function (id, job) {
+		if (!job) { return; }
+		var row = $('<div class="music_job_row"></div>').attr('data-job', id);
+		$('<span class="music_job_kind"></span>')
+			.text(job.kind === 'subtitle' ? T('Subtitles') : T('Intros'))
+			.appendTo(row);
+		$('<span class="music_job_text"></span>')
+			.text((job.name || '') + (job.name ? ' · ' : '') + musicJobStatusText(job.kind, job.status))
+			.appendTo(row);
+		var percent = parseFloat(job.status && job.status.percent);
+		if (!isFinite(percent) || percent < 0) { percent = 0; }
+		if (percent > 100) { percent = 100; }
+		$('<span class="music_job_bar"></span>')
+			.append($('<span class="bar"></span>').css('width', percent + '%'))
+			.appendTo(row);
+		$('<button type="button" class="music_job_cancel hover"></button>')
+			.attr('data-kind', job.kind)
+			.attr('data-key', job.key)
+			.text(T('Cancel'))
+			.appendTo(row);
+		row.appendTo(panel);
+	});
+	if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+}
+
+// The pill opens the pop-out. The panel is the one beside this pill's player
+// bar, so a taskbar widget and a Music window each open their own.
+$(document).on('click', '.music_jobs_pill', function (e) {
+	e.preventDefault();
+	var pill = $(this);
+	var panel = pill.closest('.media_controls').find('.music_jobs_panel');
+	var show = !panel.hasClass('shown');
+	panel.toggleClass('shown', show);
+	pill.attr('aria-expanded', show ? 'true' : 'false');
+	musicJobsPaint();
+});
+
+// Cancel one row. The server stops the row; the poll for it is stopped here so
+// no later tick paints it again, and the asked gate is cleared so a fresh Learn
+// press can start the season once more.
+$(document).on('click', '.music_job_cancel', function (e) {
+	e.preventDefault();
+	var kind = $(this).attr('data-kind') || '';
+	var key = $(this).attr('data-key') || '';
+	var job = musicJobs[kind + '|' + key];
+	if (!job) { return; }
+	var url = (kind === 'subtitle') ? '/music/subtitle' : '/music/intro';
+	$.post(url, {
+		action: 'cancel',
+		file: job.file,
+		unlock: $('#music').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	}, function () {
+		musicJobsFinish(kind, key);
+		delete musicIntroAsked[key];
+		if (kind === 'subtitle') {
+			musicSubtitleScanStop(key);
+			musicSubtitleStopPoll();
+			delete musicSubtitle.pending[key];
+			delete musicSubtitle.generateRetry[key];
+			delete musicSubtitle.seasonChecked[key];
+			musicSubtitleProgressHide();
+		}
+		else {
+			musicIntroScanStop(key);
+			delete musicIntroPending[key];
+			delete musicIntroSeasonChecked[key];
+			musicIntroArmedClear();
+			musicIntroProgressHide();
+		}
+	}, 'json').fail(function () {
+		// A dropped cancel is not a verdict: leave the row for a retry.
+	});
+});
+
 // ---- the show's introduction in the theatre and in fullscreen ---------------
 // The queue entry may carry an intro window: a chapter that names it, what the
 // person taught for this file, or the season's shared audio the detector
@@ -7575,6 +7792,17 @@ function musicIntroMode() {
 	var mode = select ? select.value : ($('#music').attr('intro_mode') || '');
 	if (mode !== 'none' && mode !== 'auto' && mode !== 'prompt') { mode = 'prompt'; }
 	return mode;
+}
+
+// Auto-detect is the switch that decides whether a show with no learned
+// introduction is scanned at all. The tools panel's checkbox is the truth while
+// it is mounted; the player element's attribute is the fallback, and a missing
+// value is on, the same default as the markup.
+function musicAutoDetect() {
+	var box = document.getElementById('music_auto_detect');
+	if (box) { return !!box.checked; }
+	var value = $('#music').attr('auto_detect');
+	return !(value === 'off');
 }
 
 function musicIntroNow() {
@@ -7687,6 +7915,16 @@ function musicIntroRefresh(now) {
 	musicIntroSeasonPaint();
 	musicSubtitleSeasonCheck();
 	musicSubtitleSeasonPaint();
+	// The first second of playback outside the theatre should start the same
+	// automatic learn the bigger picture does. The asked/scan/pending guards
+	// keep a tick from posting twice: detect sets asked before it returns.
+	var auto_entry = musicCurrentEntry() || {};
+	var auto_key = musicIntroEntryKey(auto_entry);
+	if (musicIntroMode() !== 'none' && musicAutoDetect() && auto_entry.type == 'video' && auto_key
+		&& !musicIntroFor(auto_entry) && !musicCreditsFor(auto_entry)
+		&& !musicIntroAsked[auto_key] && !musicIntroScan[auto_key] && !musicIntroPending[auto_key]) {
+		musicIntroDetect(auto_entry);
+	}
 }
 
 // Up is Next chapter. In Prompt Skip it lands at the end of the intro while
@@ -7866,6 +8104,7 @@ function musicIntroSeasonCheck(entry) {
 		if (r.state === 'scanning' || r.phase) {
 			// A scan started before this page loaded (or before a tree restart)
 			// is adopted here: the same poll and bar the Learn button starts.
+			musicJobsRegister('intro', entry, r);
 			musicIntroScanBegin(entry);
 			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
 			musicIntroSeasonPaint(entry);
@@ -7998,7 +8237,7 @@ function musicIntroProgressPaint(st) {
 function musicIntroScanStop(key) {
 	var state = key ? musicIntroScan[key] : null;
 	if (state && state.timer) { clearTimeout(state.timer); }
-	if (key) { delete musicIntroScan[key]; }
+	if (key) { delete musicIntroScan[key]; musicJobsFinish('intro', key); }
 }
 
 // The status line and the bar belong to whatever is on screen, so a scan for a
@@ -8013,6 +8252,7 @@ function musicIntroScanShown(key) {
 // leave the last phase and its bar on screen: finish it the same way.
 function musicIntroScanFinish(entry, key) {
 	if (!key) { return; }
+	musicJobsFinish('intro', key);
 	musicIntroScanStop(key);
 	musicTrackEnrich(key, function () {
 		if (!musicIntroScanShown(key)) { return; }
@@ -8043,6 +8283,7 @@ function musicIntroScanTick(entry, key) {
 	}, function (r) {
 		if (!musicIntroScan[key]) { return; }
 		r = r || {};
+		musicJobsUpdate('intro', key, r);
 		if (r.state === 'scanning' || r.phase) {
 			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
 			musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
@@ -8075,6 +8316,7 @@ function musicIntroLearnEnable() {
 function musicIntroFound() {
 	var entry = musicCurrentEntry() || {};
 	var folder = musicIntroFolder(entry);
+	musicJobsFinish('intro', musicIntroEntryKey(entry));
 	if (folder) { musicIntroLearned[folder] = 1; }
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	delete musicIntroRefetched[musicIntroEntryKey(entry)];
@@ -8088,6 +8330,7 @@ function musicIntroFound() {
 function musicIntroCreditsFound() {
 	var entry = musicCurrentEntry() || {};
 	var folder = musicIntroFolder(entry);
+	musicJobsFinish('intro', musicIntroEntryKey(entry));
 	if (folder) { musicIntroLearned[folder] = 1; }
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	delete musicIntroRefetched[musicIntroEntryKey(entry)];
@@ -8102,6 +8345,7 @@ function musicIntroNoIntro() {
 	// The old windows are kept by the server when a re-scan finds nothing, so
 	// the season flag is re-read rather than cleared here.
 	var entry = musicCurrentEntry() || {};
+	musicJobsFinish('intro', musicIntroEntryKey(entry));
 	delete musicIntroSeasonChecked[musicIntroEntryKey(entry)];
 	delete musicIntroRefetched[musicIntroEntryKey(entry)];
 	musicIntroLearnEnable();
@@ -8156,6 +8400,7 @@ function musicIntroDetect(entry, manual, force) {
 			return;
 		}
 		if (r.queued || r.scanning) {
+			musicJobsRegister('intro', entry, r);
 			if (r.state === 'scanning' || r.phase) { musicIntroProgressPaint(r); }
 			else { musicIntroStatus(manual ? 'Scanning this season…' : 'Learning this season…'); }
 			musicIntroPoll(entry, 0);
@@ -8255,6 +8500,14 @@ $(document).on('change', '.music_intro_mode', function() {
 	$('#music').attr('intro_mode', mode);
 	settingSetter({ app: 'music', setting: 'intro_mode', value: mode });
 	musicIntroRefresh();
+});
+
+// The Auto-detect switch. It is a music setting, so the controlled machine when
+// this window is remote writes its own copy, exactly as the transport does.
+$(document).on('change', '#music_auto_detect', function() {
+	var value = this.checked ? 'on' : 'off';
+	$('#music').attr('auto_detect', value);
+	musicSettingSave({ app: 'music', setting: 'auto_detect', value: value });
 });
 
 // The loop markers are already the person's way of saying "this part"; the

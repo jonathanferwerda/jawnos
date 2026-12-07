@@ -126,8 +126,8 @@
 			display: none;
 			flex-wrap: wrap;
 			max-width: calc(100% - 12px);
-			align-items: center;
-			gap: 8px;
+			align-items: flex-start;
+			gap: 10px;
 			padding: 8px 10px;
 			background-color: rgba(20,20,20,.94);
 			border: 1px solid #777;
@@ -137,6 +137,104 @@
 		}
 		.media_tools_panel.shown { display: flex; }
 		.media_tools_panel > * { position: static !important; left: auto !important; right: auto !important; top: auto !important; bottom: auto !important; margin: 0; }
+		/* The grouped tools: each group is a pill with a title. The controls that
+		   were absolutely placed for the old flat panel are reset again here -
+		   the rule above only reaches the panel's direct children, and the
+		   controls now sit one level deeper inside their group. */
+		.media_tools_panel .media_tool_group > *,
+		.media_tools_panel .media_tool_job > * { position: static !important; left: auto !important; right: auto !important; top: auto !important; bottom: auto !important; margin: 0; }
+		.media_tool_group {
+			position: relative;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px;
+			padding: 6px 10px 8px;
+			border: 1px solid #5a5a5a;
+			border-radius: 14px;
+			background-color: rgba(255,255,255,.05);
+		}
+		.media_tool_group_title {
+			flex: 0 0 auto;
+			font-size: 11px;
+			letter-spacing: .5px;
+			text-transform: uppercase;
+			color: #9fd;
+			padding: 2px 9px;
+			border: 1px solid #466;
+			border-radius: 999px;
+			background-color: rgba(0,0,0,.35);
+		}
+		/* a season job's status line and bar get their own full-width row while
+		   they have something to say, so they never push the group's controls
+		   onto another line when the group is idle */
+		.media_tool_job {
+			display: none;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px;
+			min-width: 0;
+		}
+		.media_tool_job:has(.shown),
+		.media_tool_job:has(.music_intro_status:not(:empty)),
+		.media_tool_job:has(.music_subtitle_status:not(:empty)) {
+			display: flex;
+			flex: 1 1 100%;
+		}
+		.music_intro_status:empty, .music_subtitle_status:empty { display: none; }
+		/* the season jobs running on this machine: a counted pill and the pop-out
+		   it opens. The pill stays in the bar's flow; the panel floats above it,
+		   and the bar's static reset leaves it alone (see the :not list below). */
+		.music_jobs_pill {
+			position: static;
+			display: inline-flex;
+			align-items: center;
+			gap: 5px;
+			padding: 3px 9px;
+			border: 1px solid #6cf;
+			border-radius: 999px;
+			background-color: rgba(0,0,0,.55);
+			color: #cfefff;
+			font-family: inherit;
+			font-size: 12px;
+			line-height: 1.1;
+			cursor: var(--jawnos-cursor-pointer, pointer);
+		}
+		.music_jobs_pill[aria-expanded="true"] { background-color: rgba(108,204,255,.25); }
+		.music_jobs_count { font-weight: 700; min-width: 1ch; text-align: center; }
+		.music_jobs_panel {
+			position: absolute;
+			bottom: 112px;
+			right: 8px;
+			display: none;
+			flex-direction: column;
+			gap: 6px;
+			min-width: 220px;
+			max-width: min(420px, calc(100% - 16px));
+			max-height: 40vh;
+			overflow: auto;
+			padding: 8px 10px;
+			background-color: rgba(20,20,20,.94);
+			border: 1px solid #777;
+			border-radius: 10px;
+			box-shadow: 0 6px 20px rgba(0,0,0,.5);
+			z-index: 20;
+		}
+		.music_jobs_panel.shown { display: flex; }
+		.music_job_row {
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px;
+			padding: 4px 0;
+			border-top: 1px solid rgba(255,255,255,.12);
+		}
+		.music_job_row:first-child { border-top: 0; }
+		.music_job_kind { font-size: 11px; text-transform: uppercase; letter-spacing: .4px; color: #9fd; }
+		.music_job_text { flex: 1 1 100%; font-size: 12px; color: #ddd; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.music_job_bar { flex: 1 1 120px; height: 3px; border-radius: 2px; background-color: rgba(255,255,255,.15); overflow: hidden; }
+		.music_job_bar .bar { display: block; height: 100%; width: 0%; background-color: var(--jawnos-accent, #6cf); transition: width .4s ease; }
+		.music_job_cancel { padding: 2px 8px; border: 1px solid #777; border-radius: 6px; background-color: #222; color: #eee; font-family: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
 		/* The film's chapters, in the theatre or a fullscreen: a row of cards
 		   just above the player bar, each as big as the seek preview thumb.
 		   music.js fills it from the queue entry and sets the bottom offset so
@@ -401,7 +499,7 @@
 			padding: 0 4px;
 			box-sizing: border-box;
 		}
-		.music_player_bar > *:not(.media_tools_panel):not(#<%= $miss %>_position_preview):not(#<%= $miss %>_position_preview_info):not(.music_chapters) {
+		.music_player_bar > *:not(.media_tools_panel):not(#<%= $miss %>_jobs_panel):not(#<%= $miss %>_position_preview):not(#<%= $miss %>_position_preview_info):not(.music_chapters) {
 			position: static !important;
 			left: auto !important;
 			right: auto !important;

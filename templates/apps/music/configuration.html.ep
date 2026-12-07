@@ -38,6 +38,14 @@
 	</div>
 </div>
 <div class="music_cfg_section">
+	<h4 class="music_cfg_heading"><%= &subs::ui('Detection') %></h4>
+	<label class="music_cfg_check">
+		<input type="checkbox" id="music_auto_detect" <%= (defined $crate->{'settings'}->{'auto_detect'} && $crate->{'settings'}->{'auto_detect'} eq 'off') ? '' : 'checked' %>>
+		<span class="music_cfg_check_label"><%= &subs::ui('Auto-detect') %></span>
+		<span class="music_cfg_check_hint"><%= &subs::ui('Find intros and end credits the first time a show or film is played') %></span>
+	</label>
+</div>
+<div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::lang('music.playback') %></h4>
 	<div class="music_cfg_fields">
 		<div class="music_cfg_field">

@@ -197,7 +197,7 @@
 					var el = document.elementsFromPoint(mouse.x,mouse.y);	
 					var seen = 0;
 					$.each(el, function(i,v) {
-						if (<% if ($id eq 'video') { %> $(v).attr('id') == 'interface' || <% } %> $(v).attr('id') == '<%= $miss %>_controls' || $(v).attr('id') == '<%= $miss %>_tools_panel' || $(v).attr('id') == '<%= $miss %>_chapters') {
+						if (<% if ($id eq 'video') { %> $(v).attr('id') == 'interface' || <% } %> $(v).attr('id') == '<%= $miss %>_controls' || $(v).attr('id') == '<%= $miss %>_tools_panel' || $(v).attr('id') == '<%= $miss %>_jobs_panel' || $(v).attr('id') == '<%= $miss %>_chapters') {
 							// the chrome itself: the interface, the player bar, the tools panel
 							// and the chapter strip. The last two float above the bar's own box,
 							// so they are matched by their own id - the bar is not in the hit

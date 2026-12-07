@@ -1036,6 +1036,31 @@ body.dark_theme .music_cfg_drawer {
 	font-size: 12px;
 	color: var(--ink-muted);
 }
+.music_cfg_drawer .music_cfg_check {
+	display: grid;
+	grid-template-columns: 18px 1fr;
+	column-gap: 8px;
+	row-gap: 2px;
+	align-items: start;
+	font-size: 13px;
+	color: var(--ink);
+	cursor: var(--jawnos-cursor-pointer, pointer);
+}
+.music_cfg_drawer .music_cfg_check input[type="checkbox"] {
+	grid-row: 1 / span 2;
+	width: 18px;
+	height: 18px;
+	margin: 1px 0 0;
+	accent-color: var(--music-accent);
+}
+.music_cfg_drawer .music_cfg_check_label {
+	font-size: 13px;
+}
+.music_cfg_drawer .music_cfg_check_hint {
+	font-size: 11px;
+	line-height: 1.3;
+	color: var(--ink-muted);
+}
 .music_cfg_drawer select {
 	width: 100%;
 	height: 34px;
