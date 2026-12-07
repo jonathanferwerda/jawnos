@@ -1,0 +1,13 @@
+[Unit]
+Description=JawnOS database maintenance daily at 04:00
+
+[Timer]
+# A stopped-tree window: the service skips (exit 0) whenever the house is up,
+# so a missed 04:00 is just a later night. Persistent catches a missed run up
+# after a boot.
+OnCalendar=*-*-* 04:00:00
+Persistent=true
+Unit=jawnos-db-maintenance.service
+
+[Install]
+WantedBy=timers.target

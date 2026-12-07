@@ -1,0 +1,23 @@
+[Unit]
+Description=JawnOS database maintenance (settings prune, notification retention, VACUUM)
+Documentation=file:/home/jawn/jawnos/scripts/systemd/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=jawn
+WorkingDirectory=/home/jawn/jawnos
+Environment=HOME=/home/jawn
+# A VACUUM wants the file to itself, so the script skips while the master's
+# control socket (~/.president/control) is live. It exits 0 on a skip: a busy
+# house is not a failed timer. The script does the VACUUM on DBD::SQLite, whose
+# build carries FTS5; the system sqlite3 may not and is never used here.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/db_maintenance.pl --apply
+Nice=10
+IOSchedulingClass=idle
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
