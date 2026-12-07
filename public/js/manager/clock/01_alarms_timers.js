@@ -87,6 +87,7 @@ function jawnosClockTimerHtml(timer) {
 	html += '<span class="clock_timer_label_text">' + jawnosClockEsc(timer.label);
 	if (timer.app) { html += '<span class="clock_timer_app_text">' + jawnosClockEsc(jawnosT('link_appointment')) + ': ' + jawnosClockEsc(timer.app.replace(/_/g, ' ')) + '</span>'; }
 	if (timer.silent) { html += '<span class="clock_timer_silent_text">' + jawnosClockEsc(jawnosT('Mute')) + '</span>'; }
+	if (timer.kind == 'notification') { html += '<span class="clock_timer_notification_text">' + jawnosClockEsc(jawnosT('Reminder')) + '</span>'; }
 	html += '</span>';
 	if (state == 'running') {
 		html += '<button type="button" class="clock_timer_action clock_timer_stop" hint="' + jawnosClockEsc(jawnosT('stop')) + '">' + jawnosClockEsc(jawnosT('stop')) + '</button>';
@@ -136,6 +137,20 @@ $(document).on('click', '.clock_preset', function () {
 	panel.find('.clock_timer_seconds').val(seconds % 60);
 });
 
+// A Reminder is a notification rather than a running countdown, so a linked
+// appointment waits for the notice to fire instead of running during it. Keep
+// the picker's words and the Add button in step with the checkbox.
+function jawnosClockTimerReminderLabels(panel, reminder) {
+	var input = panel.find('.clock_timer_app');
+	var phrase = reminder ? jawnosT('Start this appointment when it fires') : jawnosT('link_appointment');
+	input.attr('placeholder', phrase).attr('aria-label', phrase);
+	panel.find('.clock_add_timer').text(reminder ? jawnosT('Add reminder') : jawnosT('Add timer'));
+}
+
+$(document).on('change', '.clock_timer_notification', function () {
+	jawnosClockTimerReminderLabels($(this).closest('.clock_panel'), $(this).is(':checked'));
+});
+
 $(document).on('click', '.clock_add_timer', function () {
 	var panel = $(this).closest('.clock_panel');
 	var hours = parseInt(panel.find('.clock_timer_hours').val() || 0, 10) || 0;
@@ -150,13 +165,18 @@ $(document).on('click', '.clock_add_timer', function () {
 	var app = app_input.attr('data-app') || app_input.val() || '';
 	var volume = parseInt(panel.find('.clock_timer_volume').val() || 70, 10);
 	var silent = panel.find('.clock_timer_silent').is(':checked') ? 1 : 0;
-	jawnosClockPost('/manager/clock/timer', {
+	var kind = panel.find('.clock_timer_notification').is(':checked') ? 'notification' : 'timer';
+	var params = {
 		action: 'start', kind: 'timer', hours: hours, minutes: minutes, seconds: seconds, label: label, app: app, volume: volume, silent: silent
-	}, function (state) {
+	};
+	if (kind == 'notification') { params.kind = 'notification'; }
+	jawnosClockPost('/manager/clock/timer', params, function (state) {
 		if (state && state.ok !== 0) {
 			panel.find('.clock_timer_hours, .clock_timer_minutes, .clock_timer_seconds, .clock_timer_label, .clock_timer_app').val('');
 			panel.find('.clock_timer_app').attr('data-app', '');
 			panel.find('.clock_timer_silent').prop('checked', false);
+			panel.find('.clock_timer_notification').prop('checked', false);
+			jawnosClockTimerReminderLabels(panel, false);
 			jawnosClockRefresh(true);
 		}
 	});

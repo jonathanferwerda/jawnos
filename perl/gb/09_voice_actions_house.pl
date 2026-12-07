@@ -107,7 +107,7 @@ push @gb::app_actions_fallback, (
 			minutes => 'the timer minutes (start)',
 			seconds => 'the timer seconds (start)',
 			label => 'what the timer is for (start)',
-			app => 'the app to start or stop with the timer, optional',
+			app => 'the appointment to start when the notification fires (kind=notification) or to run during the timer (kind=timer)',
 			silent => 'start a silent notification instead of a ringing timer (start, 1)',
 			at => 'the moment the notification should fire, in epoch milliseconds (start)',
 			kind => 'notification for a future notification with no appointment, or timer for a countdown (start)',

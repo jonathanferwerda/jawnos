@@ -184,7 +184,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 46 | "What's due today?" | Tasks | Runs | Task resolver; "due today" is a task's renewal anchor + frequency inside today. Payables are `budget`/`bills_due`. |
 | 47 | "Mark 'take out the garbage' done." | Tasks | Runs/Confirm | `tasks`/`tick` app action. |
 | 48 | "Add 'buy milk' to my tasks." | Tasks | Runs/Confirm | `tasks`/`add` app action. |
-| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | With no app, `remind` sets a Clock notification at the moment with no appointment (silent when asked); with an app named, it stages a start appointment plus a same-day Clock alarm. The stage response carries the server's full alarm object and the next yes saves it. |
+| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` sets a Clock notification at the moment (silent when asked); a named app is attached and starts when the notification fires. Use `kind: "appointment"` to stage a start appointment plus a same-day Clock alarm instead. The stage response carries the server's full alarm object and the next yes saves it. |
 | 50 | "What did I miss?" | Notifications | Runs | `notifications`/`list` app action. |
 
 ### 6. Health and measures (51-60)
@@ -338,7 +338,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 | 4 | `person` | **Done** - who/contact/relationship/birthday; last-seen is the history resolver. |
 | 5 | `place` | **Done** for where am I / where did I go / most visited, plus the travel resolver's distance, nearest place, named moment and last departure from home. |
 | 6 | `note` / `task` | **Done** - note add/read/search and task list/add/tick; open and due rules documented. |
-| 7 | `remind` | **Done** - no app sets a Clock notification (silent when asked); a named app stages a start appointment and its Clock alarm. |
+| 7 | `remind` | **Done** - a Clock notification (silent when asked), with a named app started when it fires; `kind: "appointment"` stages a start appointment and its Clock alarm. |
 | 8 | `measure` | **Done** - walk, weight (last/trend), steps and goal, sleep, today, and a named reading. |
 | 9 | `money` | **Done** - spend, balance, net worth, runway, bills, pay, paid, biggest expense, crypto rate and holdings. |
 | 10 | `stock` | **Done** - on-hand, stock-in, low sweep, moves, ring-up and sale. |

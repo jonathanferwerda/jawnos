@@ -236,7 +236,7 @@ $confirm_setting = 'on';
 # ------------------------------------------------------------ remind
 # A reminder is a start appointment plus the clock alarm that makes it fire. A
 # reminder later today sets both.
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
 @stage_calls = ();
 @alarms = ();
 @promoted = ();
@@ -273,7 +273,7 @@ like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
 
 # no discards the reminder without setting its alarm
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
 turn('remind me to call Jordan Blake in three hours');
 @promoted = ();
 @alarms = ();
@@ -286,7 +286,7 @@ is(scalar @discarded, 1, 'the staged row is marked discarded');
 
 # The Confirmation Requirement off saves the reminder and its alarm at once.
 $confirm_setting = 'off';
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people"}';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
 @promoted = ();
 @alarms = ();
 $v = turn('remind me to call Jordan Blake in three hours');
@@ -301,7 +301,7 @@ $confirm_setting = 'on';
 # appointment, so a later reminder rings like a real alarm on its own day.
 $stage_ts = $now + 86_400_000;
 $stage_day = '2027-01-16';
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people"}';
+$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people","kind":"appointment"}';
 @stage_calls = ();
 @alarms = ();
 @promoted = ();
@@ -352,8 +352,8 @@ unlike($help_js, qr/toLocaleDateString\('en-CA', \{ timeZone/,
 # The Guide offers the verb, and the funnel offers it to the clock family only.
 my ($remind_tool) = grep { ($_->{'name'} // '') eq 'remind' } @gb::guide_tools;
 ok($remind_tool, 'the Guide declares a remind tool');
-is_deeply([ sort keys %{ $remind_tool->{'args'} // {} } ], [ 'app', 'silent', 'text', 'when' ],
-	'the remind tool takes text, when, app and silent');
+is_deeply([ sort keys %{ $remind_tool->{'args'} // {} } ], [ 'app', 'kind', 'silent', 'text', 'when' ],
+	'the remind tool takes text, when, app, silent and kind');
 like(&help::actions_prompt({ remind => 1 }, 0, ''), qr/"action":"remind"/,
 	'the scoped prompt offers remind');
 ok(subs::voice_funnel_verbs({ app => 'clock', id => 'clock' })->{'remind'},

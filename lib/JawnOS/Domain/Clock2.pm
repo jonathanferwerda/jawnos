@@ -144,12 +144,32 @@ sub clock_timer_finish {
 	# every machine takes the row in the usual order.
 	my $ended = $timer->{'ends_at'} || $now;
 
+	# Only a regular timer started its appointment when it was created, so only it
+	# has an appt_uuid to stop here. A notification never started one at creation;
+	# its app starts at this very fire moment, just below.
 	if ($app && $timer->{'appt_uuid'}) {
 		eval {
 			&Manager::appointment_writer(undef, {
 				app => $app,
 				type => 'stop',
 				uuid => $timer->{'appt_uuid'},
+				timestamp => $ended,
+				server_time => $now,
+			});
+		};
+	}
+
+	# A notification turns its linked appointment on now, at the fire, not when
+	# it was created. A session already running is the same activity and is left
+	# alone. The uuid is derived from the timer and the end minute so a retry on
+	# another machine writes the one start row instead of two, like the alarm.
+	if (($timer->{'kind'} || '') eq 'notification' && $app && !&open_session_uuid($app)) {
+		my $start_uuid = 'clocknotify' . ($timer->{'uuid'} || '') . int($ended / 60000);
+		eval {
+			&Manager::appointment_writer(undef, {
+				app => $app,
+				type => 'start',
+				uuid => $start_uuid,
 				timestamp => $ended,
 				server_time => $now,
 			});

@@ -551,7 +551,10 @@ sub action_23058 {
 				kind => $c->param('kind'),
 				created => $now,
 			});
-			if ($app) {
+			# A regular timer starts its linked appointment with the countdown. A
+			# notification only carries the app and starts it when the notice fires
+			# (clock_timer_finish), so it stores no appt_uuid here.
+			if ($app && ($timer->{'kind'} || '') ne 'notification') {
 				my $open = &subs::open_session_uuid($app);
 				if ($open) {
 					$timer->{'appt_uuid'} = $open;
@@ -579,6 +582,8 @@ sub action_23058 {
 		elsif (($timer->{'state'} || '') eq 'running') {
 			$timer->{'state'} = 'cancelled';
 			$timer->{'ended_at'} = $now;
+			# Only a regular timer started an appointment to stop. A notification
+			# never did, so its empty appt_uuid skips this and no stop is invented.
 			if ($timer->{'app'} && $timer->{'appt_uuid'}) {
 				&appointment_writer($c, {
 					app => $timer->{'app'},
@@ -617,7 +622,9 @@ sub action_23058 {
 			$timer->{'ends_at'} = $now + (($timer->{'seconds'} || 1) * 1000);
 			$timer->{'ended_at'} = 0;
 			$timer->{'appt_uuid'} = '';
-			if ($timer->{'app'}) {
+			# A restored notification waits for its own fire, so it does not
+			# start the app here either.
+			if ($timer->{'app'} && ($timer->{'kind'} || '') ne 'notification') {
 				my $open = &subs::open_session_uuid($timer->{'app'});
 				if ($open) {
 					$timer->{'appt_uuid'} = $open;

@@ -136,7 +136,7 @@ our @app_actions_generated = (
 		desc => 'start a timer, start a silent notification at a moment, or stop one; a reminder with no app is a silent notification here',
 		params => {
 			'action' => 'start a timer, or stop, delete, restore or clear_finished (start unless set)',
-			'app' => 'the app to start or stop with the timer, optional',
+			'app' => 'the appointment to start when the notification fires (kind=notification) or to run during the timer (kind=timer)',
 			'at' => 'the moment the notification should fire, in epoch milliseconds (start)',
 			'hours' => 'the timer hours (start)',
 			'kind' => 'notification for a future notification with no appointment, or timer for a countdown (start)',

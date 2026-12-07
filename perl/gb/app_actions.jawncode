@@ -175,7 +175,7 @@
   (speech builtin)
   (slots
     (action string "start a timer, or stop, delete, restore or clear_finished (start unless set)")
-    (app string "the app to start or stop with the timer, optional")
+    (app string "the appointment to start when the notification fires (kind=notification) or to run during the timer (kind=timer)")
     (at string "the moment the notification should fire, in epoch milliseconds (start)")
     (hours string "the timer hours (start)")
     (kind string "notification for a future notification with no appointment, or timer for a countdown (start)")

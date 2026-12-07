@@ -176,6 +176,12 @@
 						<input type="checkbox" class="clock_timer_silent" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Mute') %>">
 					</div>
 				</label>
+				<label class="clock_field clock_timer_notification_field">
+					<span><%= &subs::ui('Reminder') %></span>
+					<div class="clock_timer_notification_row">
+						<input type="checkbox" class="clock_timer_notification" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Reminder') %>">
+					</div>
+				</label>
 				<button type="button" class="clock_add clock_add_timer" hint="<%= &subs::ui('Add this countdown') %>"<%= $running_timers >= $max ? ' disabled' : '' %>><%= &subs::lang('add_timer') %></button>
 			</div>
 			<div class="clock_presets">
@@ -197,6 +203,7 @@
 								<%= $timer->{'label'} %>
 								<% if ($timer->{'app'}) { %><span class="clock_timer_app_text"><%= &subs::lang('link_appointment') %>: <%= &subs::format_name($timer->{'app'}) %></span><% } %>
 								<% if ($timer->{'silent'}) { %><span class="clock_timer_silent_text"><%= &subs::ui('Mute') %></span><% } %>
+								<% if (($timer->{'kind'} || '') eq 'notification') { %><span class="clock_timer_notification_text"><%= &subs::ui('Reminder') %></span><% } %>
 							</span>
 							<% if ($state eq 'running') { %>
 								<button type="button" class="clock_timer_action clock_timer_stop" hint="<%= &subs::lang('stop') %>"><%= &subs::lang('stop') %></button>
