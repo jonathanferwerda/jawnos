@@ -6025,6 +6025,18 @@ function musicZeroSchedule(remaining) {
 	var ctx = musicVisual.ctx;
 	var buffer = musicBufferCross.buffer;
 	if (!buffer || !isFinite(buffer.duration) || buffer.duration <= 0) { return false; }
+	// The element's currentTime is the position being heard; a buffer started at
+	// ctx time T is heard at T + outputLatency. Subtract that latency from the
+	// first element->buffer join so the successor's first sample lands on the
+	// outgoing element's last one instead of a sink-buffer behind it. A later
+	// buffer->buffer join is already in context time and needs no offset.
+	var latency = 0;
+	try {
+		latency = (isFinite(ctx.outputLatency) && ctx.outputLatency > 0)
+			? ctx.outputLatency : (isFinite(ctx.baseLatency) ? ctx.baseLatency : 0);
+	}
+	catch (e) { latency = 0; }
+	if (!(latency >= 0 && latency < 0.25)) { latency = 0; }
 	var at;
 	if (musicZero.on && musicZero.clockEl === tree.sound
 		&& isFinite(musicZero.start) && isFinite(musicZero.duration) && musicZero.duration > 0) {
@@ -6033,7 +6045,7 @@ function musicZeroSchedule(remaining) {
 	else {
 		var dur = tree.sound.duration;
 		if (!isFinite(dur) || dur <= 0) { return false; }
-		at = ctx.currentTime + (dur - tree.sound.currentTime);
+		at = ctx.currentTime + Math.max(0, (dur - tree.sound.currentTime) - latency);
 	}
 	if (!isFinite(at) || at < ctx.currentTime + 0.005) { return false; }
 	var src = null, gain = null;
@@ -6062,7 +6074,8 @@ function musicZeroSchedule(remaining) {
 	try { playerCacheSaver(undefined, true); } catch (e) {}
 	// promote the successor exactly when the buffer sounds; a few ms after the
 	// seam so the outgoing element's own final samples are never cut short
-	var delay = Math.max(0, (at - ctx.currentTime) * 1000 + 8);
+	// promote at the splice's audible moment, not its context schedule time
+	var delay = Math.max(0, (at + latency - ctx.currentTime) * 1000 + 8);
 	musicZero.timer = setTimeout(musicZeroPromote, delay);
 	return true;
 }

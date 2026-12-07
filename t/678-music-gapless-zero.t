@@ -40,8 +40,11 @@ like($js, qr/function musicGaplessPrepareBuffer\(next\) \{\s*if \(typeof musicAu
 like($js, qr/at = musicZero\.start \+ musicZero\.duration;/,
 	'the next splice is scheduled from the previous buffer start plus its duration');
 
-like($js, qr/at = ctx\.currentTime \+ \(dur - tree\.sound\.currentTime\);/,
-	'the first join from the element clock lands on the exact end, not a short lead');
+like($js, qr/at = ctx\.currentTime \+ Math\.max\(0, \(dur - tree\.sound\.currentTime\) - latency\);/,
+	'the first join from the element clock lands on the exact end');
+
+like($js, qr/latency = \(isFinite\(ctx\.outputLatency\) && ctx\.outputLatency > 0\)\s*\? ctx\.outputLatency : \(isFinite\(ctx\.baseLatency\) \? ctx\.baseLatency : 0\);/,
+	'the first join subtracts the sink output latency');
 
 like($js, qr/zero_left = \(musicZero\.start \+ musicZero\.duration\) - musicVisual\.ctx\.currentTime;/,
 	'the poll measures the time left from the buffer chain, not the element clock');
@@ -76,8 +79,8 @@ like($js, qr/else \{\s*try \{ tree\.sound\.muted = true; tree\.sound\.volume = 0
 
 # ---- promotion hands the queue over exactly once --------------------------
 
-like($js, qr/musicZero\.timer = setTimeout\(musicZeroPromote, delay\);/,
-	'the promotion is timed to the scheduled splice');
+like($js, qr/var delay = Math\.max\(0, \(at \+ latency - ctx\.currentTime\) \* 1000 \+ 8\);/,
+	'the promotion is timed to the audible splice');
 
 like($js, qr/var next = musicGaplessNext\(\);\s*if \(!el \|\| !old \|\| !next \|\| musicGaplessKey\(next\) !== musicZero\.pendingKey/,
 	'the splice checks the successor is still the row Next will promote');
