@@ -19,12 +19,15 @@ use Test::More;
 use JSON::PP ();
 use DBI;
 use RepoSource qw(repo_root);
+use File::Spec ();
 
 # The promote path leaves a decoded measure's hash iteration order in play, so
 # pin the seed for a reproducible test run. Re-exec once before Test::More has
-# printed anything; the child is the process that runs the plan.
+# printed anything; the child is the process that runs the plan. A `perl -c`
+# (the restart guard's check) must not re-exec into the whole suite: it only
+# compiles, and on a machine without /tmp that run failed the guard.
 BEGIN {
-	if (!$ENV{'INVENTORY_MEASURE_TEST_PINNED'}) {
+	if (!$^C && !$ENV{'INVENTORY_MEASURE_TEST_PINNED'}) {
 		$ENV{'INVENTORY_MEASURE_TEST_PINNED'} = 1;
 		$ENV{'PERL_HASH_SEED'} = '0';
 		$ENV{'PERL_PERTURB_KEYS'} = '0';
@@ -40,7 +43,7 @@ $gb::budget_modes = { duration => {}, occurences => {}, total => {}, quantity =>
 our $NOW = 1800000000000;
 our @SCOPES = qw(this last 2last 3last 4last);
 our $DBH;
-our $DBFILE = "/tmp/inventory-measure-test-$$.db";
+our $DBFILE = File::Spec->catfile(File::Spec->tmpdir, "inventory-measure-test-$$.db");
 
 package FakeResult;
 sub new { my ($class, $rows) = @_; return bless { rows => $rows }, $class }

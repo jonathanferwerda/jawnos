@@ -17,11 +17,14 @@ use Test::More;
 use JSON::PP ();
 use DBI;
 use RepoSource qw(repo_root);
+use File::Spec ();
 
 # The wheel's raw reading sums floats in row order; pin the seed so a measure
-# hash's iteration order cannot move a sum between runs.
+# hash's iteration order cannot move a sum between runs. A `perl -c` (the
+# restart guard's check) must not re-exec into the whole suite: it only compiles,
+# and on a machine without /tmp that run failed the guard.
 BEGIN {
-	if (!$ENV{'INVENTORY_WHEEL_TEST_PINNED'}) {
+	if (!$^C && !$ENV{'INVENTORY_WHEEL_TEST_PINNED'}) {
 		$ENV{'INVENTORY_WHEEL_TEST_PINNED'} = 1;
 		$ENV{'PERL_HASH_SEED'} = '0';
 		$ENV{'PERL_PERTURB_KEYS'} = '0';
@@ -37,7 +40,7 @@ $gb::budget_modes = { duration => {}, occurences => {}, total => {}, quantity =>
 our $NOW = 1800000000000;
 our @SCOPES = qw(this last);
 our $DBH;
-our $DBFILE = "/tmp/inventory-wheel-test-$$.db";
+our $DBFILE = File::Spec->catfile(File::Spec->tmpdir, "inventory-wheel-test-$$.db");
 our @QUERIES;
 
 package FakeResult;
