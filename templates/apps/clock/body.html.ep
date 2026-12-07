@@ -170,6 +170,12 @@
 					<span><%= &subs::lang('volume') %> · 70%</span>
 					<input type="range" min="5" max="100" step="5" class="clock_timer_volume" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::lang('volume') %>" value="70">
 				</label>
+				<label class="clock_field clock_timer_silent_field">
+					<span><%= &subs::ui('Mute') %></span>
+					<div class="clock_timer_silent_row">
+						<input type="checkbox" class="clock_timer_silent" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Mute') %>">
+					</div>
+				</label>
 				<button type="button" class="clock_add clock_add_timer" hint="<%= &subs::ui('Add this countdown') %>"<%= $running_timers >= $max ? ' disabled' : '' %>><%= &subs::lang('add_timer') %></button>
 			</div>
 			<div class="clock_presets">
@@ -190,6 +196,7 @@
 							<span class="clock_timer_label_text">
 								<%= $timer->{'label'} %>
 								<% if ($timer->{'app'}) { %><span class="clock_timer_app_text"><%= &subs::lang('link_appointment') %>: <%= &subs::format_name($timer->{'app'}) %></span><% } %>
+								<% if ($timer->{'silent'}) { %><span class="clock_timer_silent_text"><%= &subs::ui('Mute') %></span><% } %>
 							</span>
 							<% if ($state eq 'running') { %>
 								<button type="button" class="clock_timer_action clock_timer_stop" hint="<%= &subs::lang('stop') %>"><%= &subs::lang('stop') %></button>

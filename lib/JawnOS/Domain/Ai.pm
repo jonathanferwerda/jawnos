@@ -2330,18 +2330,62 @@ sub _voice_brain_turn {
 		$log->info('voice: brain staged "' . $detail . '"');
 		return { handled => 1, action => 'create', staged => $staged->{'staged'}, said => $speech };
 	}
-	# A reminder is the Guide's write path with a start appointment, plus the
-	# clock alarm that makes it fire. It stages exactly like create and holds the
-	# uuid for the wrist's next "yes"; the alarm rides on the same held row, so a
-	# voice turn still cannot certify its own write.
+	# A reminder inside the Clock timer's own length with no app named is a Clock
+	# notification: the timer route records the countdown and fires it with no
+	# appointment behind it. With an app named, or a moment beyond the timer's
+	# length, it is the Guide's write path with a start appointment, plus the
+	# clock alarm that makes it fire. That path stages exactly like create and
+	# holds the uuid for the wrist's next "yes"; the alarm rides on the same
+	# held row, so a voice turn still cannot certify its own write.
 	if ($a eq 'remind') {
 		my $text = $action->{'text'} // $action->{'title'} // '';
 		my $when = $action->{'when'};
 		my $timestamp = (defined $when && length $when)
 			? &subs::guide_resolve_when($when)
 			: ($meta->{'ts'} || &subs::rightNow());
+		# Only an app the person actually named makes this an appointment. The turn's
+		# scope is not an app naming: with no appointment requested, a reminder is the
+		# Clock's own notification, even while an associate is scoped to some app.
 		my $app = &subs::unformat_name($action->{'app'} // '');
-		$app = ($scope->{'app'} // '') if !length $app && $scope && $scope->{'ok'};
+		my $silent = (($action->{'silent'} // '') =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+		my $ahead_ms = ($timestamp // 0) - &subs::rightNow();
+		# The timer route owns a notification with no appointment, so an empty app
+		# inside its length becomes one. app_action_execute stages the write (or
+		# runs it when the Confirmation Requirement is off), and the wrist's next
+		# "yes" resumes it like any other held app write - this block stores no
+		# second pending row.
+		if (!length $app && $ahead_ms >= 1 && $ahead_ms <= 359_999_000) {
+			my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), {
+				app => 'clock', do => 'timer', params => {
+					action => 'start', at => int($timestamp), label => $text,
+					silent => $silent, kind => 'notification',
+				},
+			}, {
+				voice => 1, chip_id => ($meta->{'chip_id'} // ''), scope_app => '',
+			}) };
+			$r = {} unless ref $r eq 'HASH';
+			my $clock = &subs::clock_zone_text($timestamp, undef, '%I:%M%P');
+			$clock =~ s/^0//;
+			$clock =~ s/:00(?=[ap]m\z)//;
+			$clock = lc $clock;
+			$clock = 'that time' unless length $clock;
+			my $what = $silent ? 'a silent notification' : 'a reminder';
+			my $speech;
+			if (length($r->{'error'} // '')) {
+				$speech = 'I could not set that: ' . $r->{'error'} . '.';
+			}
+			elsif ($r->{'staged'}) {
+				$speech = 'Staging ' . $what . ' for ' . $clock . '. Say yes to confirm.';
+			}
+			else {
+				$speech = 'Set ' . $what . ' for ' . $clock . '.';
+			}
+			$reply->($speech);
+			$log->info('voice: brain ' . ($r->{'staged'} ? 'staged' : 'set') . ' a '
+				. ($silent ? 'silent notification' : 'reminder') . ' for ' . $clock);
+			return { handled => 1, action => 'remind', said => $speech,
+				staged => $r->{'staged'}, timer => $r };
+		}
 		$app = 'reminders' unless length $app;
 		my $staged = eval { &Manager::guide_stage_appointment(&subs::controller_builder(), {
 			app => $app, type => 'start', timestamp => $timestamp,

@@ -57,7 +57,7 @@ $topic{'folders'} = {
 $topic{'clock'} = {
 		title => 'Clock', category => 'apps', app => 'clock',
 		templates => [ 'templates/apps/clock.html.ep', 'templates/apps/clock/body.html.ep', 'public/js/manager/clock.js', 'templates/manager.html.ep' ],
-		controls => [ 'Show the alarms', 'Add an alarm to the list', 'Start counting up', 'Add this countdown', 'Add a city or time zone' ],
+		controls => [ 'Show the alarms', 'Add an alarm to the list', 'Start counting up', 'Add this countdown', 'Mute', 'Add a city or time zone' ],
 		verified => '2026-12-07',
 		summary => 'Alarms, a stopwatch, timers, world clocks, the time machine and sessions, with alarms and timers that can start and stop appointments.',
 		body => [
@@ -89,8 +89,8 @@ $topic{'clock'} = {
 			'Press Me, or any other machine, under Shared with to say where the alarm should ring.',
 			'To start an activity with the alarm, type its name in Linked appointment and pick it from the list.',
 			'To have the phone read a tag, link the alarm to an app whose start control has an NFC tag, switch on Use NFC to snooze and choose the NFC action - Snooze or Dismiss; the phone then scans that tag to quiet the alarm and refuses any other tag, while the Clock window\'s ring card still answers it.',
-			'On Timer, type a length (hours, minutes and seconds) or press a preset, name it, choose a Volume, and link an appointment if the timer should run that activity.',
-			'Press Add timer. Several timers can run at once; Stop ends one, Restore runs a finished one again, and Clear finished tidies the list. A timer\'s Volume is the level its chime uses on the phone\'s alarm channel, and the phone\'s previous alarm volume comes back when the chime finishes.',
+			'On Timer, type a length (hours, minutes and seconds) or press a preset, name it, choose a Volume, link an appointment if the timer should run that activity, and tick Mute to make the timer or its notification silent.',
+			'Press Add timer. Several timers can run at once; Stop ends one, Restore runs a finished one again, and Clear finished tidies the list. A muted timer shows a Mute marker in its row. A timer\'s Volume is the level its chime uses on the phone\'s alarm channel, and the phone\'s previous alarm volume comes back when the chime finishes.',
 			'On Stopwatch, press Start to count up, Lap to record a split, and Reset to clear it.',
 			'On World Clock, type a city or time zone and press Add; the cross removes one.',
 			'When an alarm rings, press Dismiss to stop it or Snooze to hear it again after the alarm\'s Snooze length. While it sleeps, the row shows Snoozed, the next chime and its own Dismiss.',

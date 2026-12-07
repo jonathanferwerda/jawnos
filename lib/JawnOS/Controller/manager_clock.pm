@@ -504,10 +504,26 @@ sub action_23058 {
 
 	if ($action eq 'start') {
 		my $running = scalar grep { ($_->{'state'} || '') eq 'running' } @{$timers};
-		my $hours = ($c->param('hours') || 0) =~ /^\d+$/ ? int($c->param('hours') || 0) : 0;
-		my $minutes = ($c->param('minutes') || 0) =~ /^\d+$/ ? int($c->param('minutes') || 0) : 0;
-		my $seconds = ($c->param('seconds') || 0) =~ /^\d+$/ ? int($c->param('seconds') || 0) : 0;
-		my $length = ($hours * 3600) + ($minutes * 60) + $seconds;
+		# An absolute fire moment (epoch milliseconds) wins over hours/minutes/
+		# seconds. It must still be a countdown the clock can arm: at least one
+		# second away and no further than the usual timer cap.
+		my $at = $c->param('at');
+		$at = (defined $at && "$at" =~ /^\d{13}$/) ? int($at) : 0;
+		my ($length, $ends_at) = (0, 0);
+		if ($at) {
+			my $delta = $at - $now;
+			if ($delta >= 1000 && $delta <= 359999000) {
+				$length = int(($delta + 999) / 1000);
+				$ends_at = $at;
+			}
+		}
+		else {
+			my $hours = ($c->param('hours') || 0) =~ /^\d+$/ ? int($c->param('hours') || 0) : 0;
+			my $minutes = ($c->param('minutes') || 0) =~ /^\d+$/ ? int($c->param('minutes') || 0) : 0;
+			my $seconds = ($c->param('seconds') || 0) =~ /^\d+$/ ? int($c->param('seconds') || 0) : 0;
+			$length = ($hours * 3600) + ($minutes * 60) + $seconds;
+			$ends_at = $now + ($length * 1000);
+		}
 		if ($running >= 10) {
 			$error = 'full';
 		}
@@ -526,11 +542,13 @@ sub action_23058 {
 				label => $label,
 				seconds => $length,
 				started_at => $now,
-				ends_at => $now + ($length * 1000),
+				ends_at => $ends_at,
 				state => 'running',
 				app => $app,
 				sound => $sound,
 				volume => $c->param('volume'),
+				silent => $c->param('silent'),
+				kind => $c->param('kind'),
 				created => $now,
 			});
 			if ($app) {

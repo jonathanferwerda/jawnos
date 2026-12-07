@@ -133,7 +133,10 @@ sub clock_alarm_ring {
 sub clock_timer_finish {
 	my ($timer, $now) = @_;
 	$now = &rightNow() unless defined $now;
-	my $silenced = eval { &subs::silence_active() } || 0;
+	# A timer's own silence or a silenced house both make it quiet: no sound, no
+	# synth and no phone alarm channel, but the notice still arrives.
+	my $silenced = (eval { &subs::silence_active() } || 0) ? 1 : 0;
+	$silenced = 1 if $timer->{'silent'};
 	my $label = $timer->{'label'} || 'Timer';
 	my $app = $timer->{'app'} || '';
 	# The countdown's own end is when the activity ended, even when the alarm
@@ -172,12 +175,15 @@ sub clock_timer_finish {
 	my $mobile = (&device_setter() eq 'mobile') ? 1 : 0;
 	&clock_device_timer($timer) if $mobile && !$silenced;
 	eval {
+		my $reminder = (($timer->{'kind'} || '') eq 'notification');
 		my %note = (
 			app => 'clock',
 			role => 'all',
 			type => 'clock',
-			title => &lang('timer'),
-			message => $label . ($app ? ' - ' . &format_name($app) : '') . ' finished',
+			title => $reminder ? &subs::ui('Reminder') : &lang('timer'),
+			message => $reminder
+				? $label
+				: $label . ($app ? ' - ' . &format_name($app) : '') . ' finished',
 			image => '/icons/timer.svg',
 			words => ' ',
 			# A shared timer can end on more than one machine at once; the timer's

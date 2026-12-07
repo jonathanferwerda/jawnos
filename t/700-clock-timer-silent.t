@@ -1,0 +1,182 @@
+# tests-for: lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Controller/manager_clock.pm
+# covers:    A Clock timer can be silent, can fire at an absolute moment, and can
+#            arrive as a reminder-style notification. The normalizer keeps those
+#            fields, the start route turns an `at` into seconds/ends_at and
+#            rejects an impossible one, restore keeps them, and a finished silent
+#            or notification timer still sends one quiet notice.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JawnOSTest;
+
+require(root() . '/lib/JawnOS/Controller/manager_clock.pm');
+
+# --- the normalizer keeps silent and kind -------------------------------------
+my $timer = subs::clock_normalize_timer({ seconds => 60 });
+is($timer->{'silent'}, 0, 'a timer is not silent by default');
+is($timer->{'kind'}, 'timer', 'a timer is a timer by default');
+
+$timer = subs::clock_normalize_timer({ seconds => 60, silent => '1', kind => 'notification' });
+is($timer->{'silent'}, 1, 'silent "1" is kept as 1');
+is($timer->{'kind'}, 'notification', 'a notification kind is kept');
+
+$timer = subs::clock_normalize_timer({ silent => 5, kind => 'bogus' });
+is($timer->{'silent'}, 1, 'any truthy silent becomes 1');
+is($timer->{'kind'}, 'timer', 'an unknown kind falls back to timer');
+
+$timer = subs::clock_normalize_timer({ silent => 0, kind => 'timer' });
+is($timer->{'silent'}, 0, 'an explicit 0 silent stays 0');
+is($timer->{'kind'}, 'timer', 'an explicit timer kind stays timer');
+
+# --- the start route: `at`, `silent` and `kind` ------------------------------
+my $NOW = 1_700_000_000_000;   # epoch milliseconds (13 digits)
+
+{
+	package ClockTimerTestController;
+	sub new {
+		my ($class, %args) = @_;
+		return bless { param => $args{'param'} || {}, rendered => undef }, $class;
+	}
+	sub param {
+		my ($self, $key) = @_;
+		return $self->{'param'}->{$key};
+	}
+	sub render {
+		my ($self, @args) = @_;
+		my %args = @args;
+		$self->{'rendered'} = $args{'json'};
+		return 1;
+	}
+}
+
+my (@written, $wrote);
+
+sub run_route {
+	my ($params, $timers_in) = @_;
+	@written = ();
+	$wrote = 0;
+	my $c = ClockTimerTestController->new(param => { action => 'start', label => 'Tea', %{ $params || {} } });
+	{
+		no warnings 'redefine';
+		no warnings 'once';
+		local *subs::rightNow = sub { $NOW };
+		local *subs::clock_lock_take = sub { 1 };
+		local *subs::clock_timers_read = sub { $timers_in || [] };
+		local *subs::clock_timers_write = sub { $wrote = 1; @written = @{ $_[0] || [] }; 1 };
+		local *subs::clock_lock_drop = sub { 1 };
+		local *subs::clock_poke = sub { 1 };
+		local *subs::clock_state = sub { {} };
+		local *subs::lang = sub { 'Timer' };
+		Manager::action_23058($c);
+	}
+	return ($c->{'rendered'} || {}, \@written);
+}
+
+my ($state, $out) = run_route({ at => $NOW + 90_000 });
+is($state->{'ok'}, 1, 'a future at is accepted');
+is(scalar @{$out}, 1, 'one timer is written');
+is($out->[0]{'seconds'}, 90, 'seconds is the ceiling of the delta');
+is($out->[0]{'ends_at'}, $NOW + 90_000, 'ends_at is the exact at moment');
+
+($state, $out) = run_route({ at => $NOW + 60_000, hours => 2, minutes => 30, seconds => 15 });
+is($out->[0]{'seconds'}, 60, 'at overrides hours/minutes/seconds');
+is($out->[0]{'ends_at'}, $NOW + 60_000, 'and names the moment');
+
+($state, $out) = run_route({ at => $NOW + 1500 });
+is($out->[0]{'seconds'}, 2, 'a fractional second rounds up');
+
+($state, $out) = run_route({ at => $NOW + 999 });
+is($state->{'ok'}, 0, 'under one second is refused');
+is($state->{'error'}, 'time', 'with the time error');
+is(scalar @{$out}, 0, 'and nothing is written');
+
+($state, $out) = run_route({ at => $NOW - 5_000 });
+is($state->{'error'}, 'time', 'a past moment is refused');
+
+($state, $out) = run_route({ at => $NOW + 359_999_001 });
+is($state->{'error'}, 'time', 'past 359999 seconds is refused');
+
+($state, $out) = run_route({ at => $NOW + 359_999_000 });
+is($state->{'ok'}, 1, 'exactly 359999 seconds is allowed');
+is($out->[0]{'seconds'}, 359999, 'at the cap');
+
+($state, $out) = run_route({ seconds => 120 });
+is($out->[0]{'seconds'}, 120, 'no at still counts hours/minutes/seconds');
+is($out->[0]{'ends_at'}, $NOW + 120_000, 'from now');
+
+($state, $out) = run_route({ seconds => 30, silent => '1', kind => 'notification' });
+is($out->[0]{'silent'}, 1, 'the start route keeps silent');
+is($out->[0]{'kind'}, 'notification', 'and keeps the notification kind');
+
+# --- restore recomputes ends_at but keeps silent and kind --------------------
+my $done = subs::clock_normalize_timer({
+	uuid => 'restore-me', label => 'Stretch', seconds => 120, state => 'done',
+	silent => 1, kind => 'notification',
+});
+($state, $out) = run_route({ action => 'restore', uuid => 'restore-me' }, [ $done ]);
+is($state->{'ok'}, 1, 'a finished timer can be restored');
+is($out->[0]{'state'}, 'running', 'it is running again');
+is($out->[0]{'ends_at'}, $NOW + 120_000, 'ends_at is recomputed from seconds');
+is($out->[0]{'silent'}, 1, 'silent survives the restore');
+is($out->[0]{'kind'}, 'notification', 'kind survives the restore');
+
+# --- a finished timer's notice ------------------------------------------------
+my (@notes, @console, @device, @ui);
+
+sub run_finish {
+	my ($timer, %opt) = @_;
+	@notes = ();
+	@console = ();
+	@device = ();
+	@ui = ();
+	{
+		no warnings 'redefine';
+		no warnings 'once';
+		local *subs::silence_active = sub { $opt{'house_silenced'} ? 1 : 0 };
+		local *subs::device_setter = sub { $opt{'device'} || 'computer' };
+		local *subs::clock_send_console = sub { push @console, $_[0]; 1 };
+		local *subs::clock_device_timer = sub { push @device, $_[0]; 1 };
+		local *subs::notification_sender = sub { push @notes, $_[0]; 1 };
+		local *subs::lang = sub { 'TIMER' };
+		local *subs::ui = sub { push @ui, $_[0]; return 'REMINDER'; };
+		subs::clock_timer_finish($timer, $NOW);
+	}
+}
+
+my $base = {
+	uuid => 't1', label => 'Tea', seconds => 60, ends_at => $NOW,
+	sound => 'notifications/chime.mp3', volume => 70,
+};
+
+run_finish({ %$base, silent => 0, kind => 'timer' });
+is(scalar @notes, 1, 'a sounding timer sends one notice');
+ok(!$notes[0]{'silent'}, 'and is not silent');
+ok(defined $notes[0]{'sound'}, 'it carries its sound');
+is($notes[0]{'title'}, 'TIMER', 'the timer title comes from the timer label');
+like($notes[0]{'message'}, qr/Tea finished/, 'the message says it finished');
+is($notes[0]{'dedupe'}, "clocktimer|t1|$NOW", 'the dedupe uuid is unchanged');
+
+run_finish({ %$base, silent => 1, kind => 'timer' });
+is($notes[0]{'silent'}, 1, 'a silent timer still sends the notice, silent');
+ok(!defined $notes[0]{'sound'}, 'with no sound');
+ok(!defined $notes[0]{'synth'}, 'and no synth');
+like($notes[0]{'message'}, qr/Tea finished/, 'the timer still says it finished');
+
+run_finish({ %$base, silent => 1, kind => 'timer' }, device => 'mobile');
+is(scalar @device, 0, 'a silent timer never rings the phone alarm channel');
+is($notes[0]{'silent'}, 1, 'but its notice still arrives');
+
+run_finish({ %$base, silent => 0, kind => 'timer' }, device => 'mobile');
+is(scalar @device, 1, 'a sounding timer uses the phone alarm channel');
+
+run_finish({ %$base, label => 'Stretch', silent => 0, kind => 'notification' });
+is($notes[0]{'title'}, 'REMINDER', 'a notification uses the reminder title');
+is($notes[0]{'message'}, 'Stretch', 'and the label as its message');
+is_deeply(\@ui, ['Reminder'], 'through subs::ui("Reminder")');
+is($notes[0]{'dedupe'}, "clocktimer|t1|$NOW", 'with the same dedupe uuid');
+
+done_testing();

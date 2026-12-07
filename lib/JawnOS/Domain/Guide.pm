@@ -920,8 +920,13 @@ sub guide_resolve_when($when) {
 	# the box's UTC: parse them in the configured house zone, as the clock and the
 	# day-bounds helper do.
 	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	# Date::Parse reads a written date but not "tomorrow at 9am"; the shared
+	# resolver reads the day-words, so let it answer those in the same house zone.
+	my $dayword = ($s =~ /^(?:yesterday|today|tonight|tomorrow|tom)\b/)
+		? eval { &subs::resolve_when($when, $now) } : undef;
 	my $t = eval { str2time($when) };
 	$restore_zone->() if ref $restore_zone eq 'CODE';
+	return $dayword if defined $dayword;
 	return $t ? $t * 1000 : $now;
 }
 

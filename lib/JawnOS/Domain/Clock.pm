@@ -299,6 +299,10 @@ sub clock_normalize_timer {
 	my $volume = (defined $t->{'volume'} && "$t->{'volume'}" =~ /^\d+$/) ? int($t->{'volume'}) : 70;
 	$volume = 5 if $volume < 5;
 	$volume = 100 if $volume > 100;
+	# A silent timer still notices, it just makes no sound; a notification is a
+	# reminder-style notice rather than a finished countdown.
+	my $silent = $t->{'silent'} ? 1 : 0;
+	my $kind = (defined $t->{'kind'} && "$t->{'kind'}" eq 'notification') ? 'notification' : 'timer';
 	return {
 		uuid => ($t->{'uuid'} // ''),
 		label => $label,
@@ -311,6 +315,8 @@ sub clock_normalize_timer {
 		appt_uuid => ($t->{'appt_uuid'} // ''),
 		sound => &clock_valid_timer_sound($t->{'sound'}),
 		volume => $volume,
+		silent => $silent,
+		kind => $kind,
 		created => int($t->{'created'} || 0),
 	};
 }

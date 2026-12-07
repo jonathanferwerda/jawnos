@@ -352,8 +352,8 @@ unlike($help_js, qr/toLocaleDateString\('en-CA', \{ timeZone/,
 # The Guide offers the verb, and the funnel offers it to the clock family only.
 my ($remind_tool) = grep { ($_->{'name'} // '') eq 'remind' } @gb::guide_tools;
 ok($remind_tool, 'the Guide declares a remind tool');
-is_deeply([ sort keys %{ $remind_tool->{'args'} // {} } ], [ 'app', 'text', 'when' ],
-	'the remind tool takes text, when and app');
+is_deeply([ sort keys %{ $remind_tool->{'args'} // {} } ], [ 'app', 'silent', 'text', 'when' ],
+	'the remind tool takes text, when, app and silent');
 like(&help::actions_prompt({ remind => 1 }, 0, ''), qr/"action":"remind"/,
 	'the scoped prompt offers remind');
 ok(subs::voice_funnel_verbs({ app => 'clock', id => 'clock' })->{'remind'},

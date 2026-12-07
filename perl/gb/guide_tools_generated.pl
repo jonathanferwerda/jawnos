@@ -357,10 +357,11 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'remind',
-		desc => 'make a reminder: stage a start appointment to "text" at "when" and set the clock alarm for that moment, held for the person to confirm. Set "app" to the person or app the reminder belongs to when it is known',
+		desc => 'make a reminder: with no "app", it sets a Clock notification at "when" (silent when "silent" is 1) and leaves no appointment behind; when "app" names the person or app the reminder belongs to, it stages a start appointment and sets the clock alarm instead. Use it for "remind me in 20 minutes" or "remind me tomorrow at 9am"',
 		example => '{"action":"remind","text":"call Jordan","when":"tomorrow at nine"}',
 		args => {
 			'app' => 'people',
+			'silent' => 1,
 			'text' => 'call Jordan',
 			'when' => 'tomorrow at nine',
 		},
