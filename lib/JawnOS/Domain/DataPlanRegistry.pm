@@ -730,27 +730,23 @@ sub _data_plan_rule_evaluate {
 	return { specificity => $specificity, slots => \%values };
 }
 
-# The live list, cached by the raw setting and the merged rows' signature so a
-# changed setting re-reads. The cache holds only the reader's answer.
+# The live list, cached by the raw setting. A hit returns without touching the
+# table, so a turn that asks twice (money, then data) pays one read at most; the
+# entry expires after 30s so a merged row whose settings pull is held still
+# arrives without a restart. The cache holds only the reader's answer.
 sub _data_plan_rules_cached {
 	my (%opts) = @_;
 	my $raw = eval {
 		&subs::setting_grabber({ app => '__president', setting => 'data_plan_rules', device => 'all' })
 	};
 	$raw = '' unless defined $raw;
-	my $rows = eval { &subs::db_select('agent_tools', undef, { kind => 'plan', status => 'merged' }) };
-	my $all = eval { $rows ? $rows->hashes : [] } || [];
-	my $sig = scalar @{$all};
-	for my $row ( @{$all} ) {
-		next unless ref $row eq 'HASH';
-		$sig .= '|' . ($row->{'uuid'} // '') . ':' . ($row->{'updated_at'} // '')
-			. ':' . ($row->{'spec_hash'} // '') . ':' . ($row->{'note'} // '');
-	}
-	my $key = join("\0", $opts{'include_expired'} ? '1' : '0', $raw, $sig);
-	return $DATA_PLAN_RULE_CACHE{$key} if exists $DATA_PLAN_RULE_CACHE{$key};
+	my $key = join("\0", $opts{'include_expired'} ? '1' : '0', $raw);
+	my $hit = $DATA_PLAN_RULE_CACHE{$key};
+	return $hit->{'rules'} if ref $hit eq 'HASH'
+		&& ($hit->{'at'} // 0) > 0 && (time - $hit->{'at'}) < 30;
 	my $rules = &data_plan_rules_active(%opts);
 	%DATA_PLAN_RULE_CACHE = () if keys %DATA_PLAN_RULE_CACHE >= $DATA_PLAN_RULE_CACHE_MAX;
-	$DATA_PLAN_RULE_CACHE{$key} = $rules;
+	$DATA_PLAN_RULE_CACHE{$key} = { at => time, rules => $rules };
 	return $rules;
 }
 
@@ -902,7 +898,7 @@ sub data_plan_rule_plan {
 		elsif (defined $vendor && !ref $vendor && length $vendor) {
 			$params{'vendor'} = $vendor;
 		}
-		return { action => 'money', params => \%params };
+		return { action => 'money', params => \%params, confidence => $confidence };
 	}
 	return undef;
 }

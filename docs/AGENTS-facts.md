@@ -34,6 +34,17 @@ question checks first, never rows or counts: `data_catalog_tables()`, `data_cata
 (house words like person, money or calendar to ranked tables/columns) and
 `data_catalog_column($t,$c)` (privacy `private`/`house`/`public` plus `time`/`unit` hints).
 
+**Data plan registry.** `lib/JawnOS/Domain/DataPlanRegistry.pm` holds the phrase -> typed plan
+rules that `perl/help.pl` (`data_plan_question`, `money_spend_plan`) consults before its hard-coded
+phrases. A rule is closed JSON (`pattern` of `all`/`any`/`none` plus `slots`, a `data` plan or the
+read-only `money` action, a `format` and 1..5 examples), validated against `DataCatalog` and
+`DataQuery::data_query_sql`, stored as `agent_tools.kind = 'plan'` and merged into the synced
+`__president/data_plan_rules` setting. `data_plan_rules_active()` is the live list; a disabled,
+expired or hash-drifted rule is skipped. The Guide may propose one (`request_tool kind=plan`), a
+person approves then merges it. Golden set: `scripts/data_questions_eval.pl` (fixture and
+`--live`); read-only audit: `scripts/data_plan_audit.pl --days 7` (rule/example/conflict/expiry
+and recent `guide_turn` misses). V1 is read-only: no new primitive, table, column or raw SQL.
+
 **Peers have two TLS listeners.** The main port keeps the public wildcard (a browser by name
 must not be asked to trust a private CA); the peer listener on **main port + 6** carries a leaf from
 the house CA (`scripts/house_ca.pl`), with every IP and name that machine may be dialled by in its

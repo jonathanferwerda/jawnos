@@ -48,6 +48,10 @@ use Mojo::JSON ();
 # files: anything that changed since is reported as possibly stale.
 our $verified_default = '2026-10-12';
 
+# The planner's confidence floor; declared here so money_spend_plan (above the
+# data planner's own section) can share the one value.
+our $DATA_PLAN_CONFIDENCE_MIN;
+
 # ---- topics: the registry itself lives in parts under perl/help/ ------------
 # One assignment per topic, required in reading order. %topic is an ordinary
 # hash, so the order here changes nothing but how the source reads: catalogue()
@@ -1241,12 +1245,6 @@ sub live_verb_names {
 sub money_spend_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length $question;
-	# An approved action rule is read_only by validation, so it may answer before
-	# the built-in shape and correct a stale phrase without a deploy.
-	my $rule = eval { &subs::data_plan_rule_plan($question) };
-	if (ref $rule eq 'HASH' && ($rule->{'action'} // '') eq 'money') {
-		return $rule;
-	}
 	my $flat = lc "$question";
 	$flat =~ s/[\x{2018}\x{2019}]/'/g;
 	$flat =~ s/[^a-z0-9\s']+/ /g;
@@ -1254,6 +1252,17 @@ sub money_spend_plan {
 	$flat =~ s/^\s+|\s+$//g;
 	return undef unless $flat =~ /\b(?:spend|spends|spent|spending)\b/;
 	return undef if _data_plan_write_intent($flat);
+	# An approved action rule is read_only by validation and answers with no
+	# model. It is consulted after the write guard, like the data planner, so a
+	# write-intent sentence is never preempted; the confidence floor is the same
+	# one the data planner uses.
+	my $rule = eval { &subs::data_plan_rule_plan($question) };
+	if (ref $rule eq 'HASH' && ($rule->{'action'} // '') eq 'money'
+		&& (0 + ($rule->{'confidence'} // 0)) >= $DATA_PLAN_CONFIDENCE_MIN) {
+		my %answer = %{$rule};
+		delete $answer{'confidence'};
+		return \%answer;
+	}
 	my $now = eval { &subs::rightNow() };
 	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
 	my $zone = eval { &subs::clock_zone_house() };

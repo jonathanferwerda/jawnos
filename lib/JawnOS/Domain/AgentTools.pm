@@ -1683,6 +1683,12 @@ sub agent_tool_merge {
 		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'data_plan_rules', device => 'all' }) };
 		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 		$list = [] unless ref $list eq 'ARRAY';
+		# The planner's live-list reader caps at 200. Refuse a merge that would
+		# exceed it (replacing an existing name is still allowed) instead of
+		# silently dropping the 201st rule on read.
+		my @existing = grep { ref $_ eq 'HASH' } @{$list};
+		return { ok => 0, error => 'rule_cap' }
+			if @existing >= 200 && !grep { ($_->{'name'} // '') eq $name } @existing;
 		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
 		push @keep, { %{$spec}, spec_hash => $hash };
 		&subs::setting_setter({

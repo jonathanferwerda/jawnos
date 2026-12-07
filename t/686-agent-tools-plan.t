@@ -374,6 +374,24 @@ sub fake_rows {
 		'the binding is active' );
 	my $patch_disable = subs::agent_tool_disable($binding->{'uuid'});
 	ok( $patch_disable->{'ok'}, 'a binding is still disabled' );
+
+	# ---- the 200-rule cap ------------------------------------------------
+	# The reader caps the live list at 200; a merge that would add the 201st
+	# distinct rule is refused by name rather than silently dropped on read.
+	my $cap = subs::agent_tool_create({
+		requested_by => 'guide', kind => 'plan',
+		spec => { %$action_plan, name => 'cap_plan', words => ['cap this list'] },
+	});
+	ok( $cap->{'ok'}, 'a plan is created for the cap check' );
+	subs::agent_tool_transition($cap->{'uuid'}, 'approved', 'person');
+	my $saved = $SETTINGS{$setting_key};
+	$SETTINGS{$setting_key} = encode_json(
+		[ map { { name => 'rule_' . $_, spec_hash => 'x' } } 1 .. 200 ]
+	);
+	my $capped = subs::agent_tool_merge($cap->{'uuid'});
+	ok( !$capped->{'ok'}, 'a merge past the 200-rule cap is refused' );
+	is( $capped->{'error'}, 'rule_cap', 'the refusal names the cap' );
+	$SETTINGS{$setting_key} = $saved;
 }
 
 done_testing();

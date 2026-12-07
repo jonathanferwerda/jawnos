@@ -260,7 +260,12 @@ my $seq = 0;
 		words   => [ 'in the last year', 'over the past twelve months' ],
 		pattern => {
 			all   => ['spend'],
-			any   => [ 'last year', 'past year', 'past twelve months', 'twelve months', '12 months' ],
+			any   => [
+				'in the last year', 'over the last year', 'in the past year',
+				'over the past year', 'in the last 12 months', 'last 12 months',
+				'the past year', 'past year', 'trailing year',
+				'over the past twelve months',
+			],
 			none  => ['not'],
 			slots => { vendor => { type => 'string', required => 0, from => 'vendor' } },
 		},
@@ -283,7 +288,7 @@ my $seq = 0;
 	my $plan = subs::data_plan_rule_plan('how much did I spend on cigarettes in the last year');
 	is_deeply(
 		$plan,
-		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' } },
+		{ action => 'money', params => { mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' }, confidence => 0.92 },
 		'the vendor slot is extracted after the period phrase is stripped',
 	);
 
@@ -306,6 +311,18 @@ my $seq = 0;
 	# none vetoes
 	ok( !defined subs::data_plan_rule_match('I did not spend on tea last year'),
 		'a none phrase vetoes the rule even when all/any hit' );
+
+	# A trailing-year rule must not fire on a bare "last year": that phrase is
+	# the calendar year, and the rule's `any` must carry the full disambiguating
+	# words ("in the last year", not "last year").
+	ok( !defined subs::data_plan_rule_match('how much did I spend on cigarettes last year'),
+		'a trailing-year rule does not fire on a bare last year' );
+	my $calendar = help::money_spend_plan('how much did I spend on cigarettes last year');
+	is(
+		(ref $calendar eq 'HASH' ? $calendar->{'params'}{'period'} : undef),
+		'last_year',
+		'the built-in calendar year still answers a bare last year',
+	);
 
 	# data rule, app slot, period range
 	my $data_spec = build_spec(%data_base);

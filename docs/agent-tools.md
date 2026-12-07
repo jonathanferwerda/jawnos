@@ -245,6 +245,20 @@ rule's `words` joined with spaces in the row's `words` column.
 - Disable removes the name from `data_plan_rules` and keeps the row with a
   `disabled <time>` note. V1 cannot write, run a command, use raw SQL, add a new
   primitive or table, or bypass the privacy gates.
+- `format` is review metadata in v1: the live path returns the typed plan or the
+  money action and the existing executor (`action_36856`) formats the answer.
+  `DataPlanRegistry::data_plan_format` is the tested helper a future formatter
+  uses; `examples.expect` is the review evidence the audit checks, not a live
+  assertion.
+- Two rules that tie on specificity, priority and confidence are a conflict: the
+  matcher returns `{ conflict => [...] }`, the planner returns `undef` (the
+  built-in or model answers), and `scripts/data_plan_audit.pl` reports it. The
+  review row shows the rule's words, pattern and example questions.
+- A plan runs through the same `action_36856` executor as a model or built-in
+  plan, so it adds no gate of its own. `DataQuery` enforces `app_allow` and
+  `visible_app` when the caller supplies them; the executor currently supplies
+  none, which is the pre-existing boundary for every data read (built-in, model
+  or plan), unchanged here and tracked separately.
 
 ### Training (Watch me)
 

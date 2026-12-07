@@ -143,6 +143,18 @@ only starts it:
   **proposal** - the words the person used, the app, the expected effect, the
   parameters and why - and says it has asked the Coding agent. It never claims
   the ability exists and never runs the request itself.
+- **A plan is data, not code.** When the gap is only a phrasing over known
+  tables, columns and the read-only money action - a correction such as "no, I
+  meant in the last year" - the Guide proposes a **plan rule**
+  (`request_tool kind=plan`): a closed word pattern (`all`/`any`/`none` plus
+  slots), a typed `data` plan or `money` action, a `format` and example
+  questions. A person approves then merges it into
+  `__president/data_plan_rules`; `help::data_plan_question` and
+  `help::money_spend_plan` consult the approved rules before their hard-coded
+  phrases, so the new phrasing answers on the next turn with no deploy and no
+  model retraining. A new primitive, table, column or write is refused as a plan
+  and keeps the binding/definition/patch path. The Guide never approves, merges
+  or runs a plan itself.
 - **The Coding agent builds.** A person presses Build; the Coding agent writes
   the change and its test in a sandbox - a worktree, a fixture database, no live
   `database/jawnos.db`, no network and no secrets - under the existing step and
@@ -287,8 +299,17 @@ train on. The gate is labelled turns, not the toolchain.
    `start`) - and carries the person's own remaining words as `query`, never an
    earlier answer. It strips trailing politeness, refuses an empty or
    meaningless query (`play music`, `play something`, `play it`), a
-   transport/control (`pause`, `stop`, `next`, `volume`, ...) or a second write
+   transport/control (`pause`, `stop`, `next`, `volume`), or a second write
    intent (`... and remind me`), and the empty-query/control checks keep a real
    name intact. `play` stays a write-intent word for every other fast path, and
    the action still needs a similar labelled turn; semantic retrieval and PDL
    remain the next experiment when the ledger has enough rows.
+5. **A plan registry for phrasing - built.** The two data planners now consult
+   approved plan rules (`lib/JawnOS/Domain/DataPlanRegistry.pm`) before their
+   hard-coded phrases, so a corrected phrasing over known tables, columns and
+   the read-only money action is a person-approved data change rather than a
+   deploy. `scripts/data_questions_eval.pl` proves the two rules answer with no
+   model; `scripts/data_plan_audit.pl --days 7` is the read-only ledger of
+   broken examples, conflicts, expiry and recent misses. Hit/miss telemetry per
+   rule, review TTL prompts and an automatic proposal from a thumbs-down remain
+   future work; v1 records the proposal and the audit, not a per-turn write.
