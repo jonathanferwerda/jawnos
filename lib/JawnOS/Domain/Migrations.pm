@@ -748,6 +748,19 @@ sub update_database($data) {
 			last_ts VARCHAR(25)
 		)',
 		'create unique index if not exists idx1_appointments_daily on appointments_daily (day, app, type)',
+		# The time-of-day rollup (lib/JawnOS/Domain/Rollup.pm): one row per app and
+		# kind (all/weekday/weekend), the rounded local start minute over the
+		# plausible past starts. `if not exists` keeps it a no-op on a database
+		# built from database/schema.sql.
+		'create table if not exists appointments_timeofday (
+			app VARCHAR(500),
+			kind VARCHAR(10),
+			avg_start_min INTEGER DEFAULT 0,
+			count INTEGER DEFAULT 0,
+			first_ts VARCHAR(25),
+			last_ts VARCHAR(25)
+		)',
+		'create unique index if not exists idx1_appointments_timeofday on appointments_timeofday (app, kind)',
 		'CREATE INDEX idx1_ws on websockets (app,browser_tab_id)',
 		'CREATE INDEX idx3_ws on websockets (app,browser_tab_id,remote_address)',
 		'CREATE INDEX idx2_ws on websockets (browser_tab_id)',

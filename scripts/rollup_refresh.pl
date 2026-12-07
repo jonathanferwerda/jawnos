@@ -76,6 +76,8 @@ if ($opt{'check'}) {
 		: 'ready';
 	printf "appointments_daily: %s\n", $state;
 	printf "  rows: %d across %d day(s)\n", ($result->{'rows'} // 0), ($result->{'days'} // 0);
+	printf "appointments_timeofday: %s, %d row(s)\n",
+		($result->{'tod_table'} ? 'present' : 'missing'), ($result->{'tod_rows'} // 0);
 	printf "  marker: %s\n", $result->{'marker'} ? 'set' : 'missing';
 	printf "  latest appointment day: %s\n",
 		(defined $result->{'latest'} && length $result->{'latest'} ? $result->{'latest'} : 'none');
@@ -87,8 +89,9 @@ if ($opt{'check'}) {
 		if defined $result->{'error'} && length $result->{'error'};
 }
 else {
-	printf "rolled up %d day(s), %d row(s), %d skipped\n",
-		($result->{'days'} // 0), ($result->{'rows'} // 0), ($result->{'skipped'} // 0);
+	printf "rolled up %d day(s), %d row(s), %d time-of-day row(s), %d skipped\n",
+		($result->{'days'} // 0), ($result->{'rows'} // 0),
+		($result->{'tod_rows'} // 0), ($result->{'skipped'} // 0);
 	printf STDERR "rollup_refresh: %s\n", $result->{'error'}
 		if defined $result->{'error'} && length $result->{'error'};
 }
@@ -105,9 +108,10 @@ usage: rollup_refresh.pl [--full] [--days N] [--check] [--json]
   --json      print the result as JSON
   -h          this text
 
-One pass over appointments_daily: the jawncode tick already refreshes the last
-two days, and this backfills, widens the window, or checks the result. An
-instant outside 2000-01-01..now+1day is skipped and reported.
+One pass over appointments_daily and appointments_timeofday: the jawncode tick
+already refreshes the last two days, and this backfills, widens the window, or
+checks the result. An instant outside 2000-01-01..now+365days is skipped and
+reported; the time-of-day rollup counts only past starts.
 USAGE
 	print { $code ? *STDERR : *STDOUT } $text;
 	exit $code;

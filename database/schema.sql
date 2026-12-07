@@ -404,6 +404,22 @@ CREATE TABLE IF NOT EXISTS appointments_daily (
 	last_ts VARCHAR(25)
 );
 CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily (day, app, type);
+-- The time-of-day rollup answers "what time do I usually start dinner/lunch":
+-- one row per app and kind, where kind is all, weekday or weekend. avg_start_min
+-- is the mean local house-zone start minute of day (0..1439, rounded) over the
+-- plausible PAST starts that contributed; count is how many did; first_ts/last_ts
+-- are the earliest/latest raw epoch-ms timestamps. Future appointments are left
+-- out (a plan is not a habit). Rollup.pm rebuilds it alongside appointments_daily
+-- and the unique index makes that an INSERT OR REPLACE.
+CREATE TABLE IF NOT EXISTS appointments_timeofday (
+	app VARCHAR(500),
+	kind VARCHAR(10),
+	avg_start_min INTEGER DEFAULT 0,
+	count INTEGER DEFAULT 0,
+	first_ts VARCHAR(25),
+	last_ts VARCHAR(25)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_timeofday on appointments_timeofday (app, kind);
 -- The Guide's find reads the appointments log by app, file and notes. A LIKE
 -- '%word%' over the whole 100k-row table is a scan; this external-content FTS5
 -- table indexes those three columns against appointments.rowid, so a search is

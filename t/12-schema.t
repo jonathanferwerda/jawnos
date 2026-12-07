@@ -56,8 +56,9 @@ for my $table (qw(
 
 # AGENTS.md: every synced table carries ost and server_time, or the rail skips
 # it. The two pieces of local sync bookkeeping are the old exception;
-# appointments_daily is derived from appointments and is deliberately not synced,
-# so it also has neither column (a table with server_time would join the rail).
+# appointments_daily and appointments_timeofday are derived from appointments and
+# are deliberately not synced, so they also have neither column (a table with
+# server_time would join the rail).
 my @missing;
 for my $row (@$tables) {
 	my $table = $row->[0];
@@ -68,8 +69,8 @@ for my $row (@$tables) {
 	my %column = map { $_->[1] => 1 } @$columns;
 	push @missing, $table unless $column{ost} && $column{server_time};
 }
-is_deeply(\@missing, [ 'appointments_daily', 'sync_cursors', 'sync_jobs' ],
-	'only the sync bookkeeping and the derived rollup lack ost/server_time')
+is_deeply(\@missing, [ 'appointments_daily', 'appointments_timeofday', 'sync_cursors', 'sync_jobs' ],
+	'only the sync bookkeeping and the derived rollups lack ost/server_time')
 	or diag('tables without both columns: ' . join(', ', @missing));
 
 my $indexes = $dbh->selectall_arrayref(

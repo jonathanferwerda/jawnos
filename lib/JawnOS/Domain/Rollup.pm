@@ -22,11 +22,19 @@ package subs;
 #   first_ts   the earliest and latest raw epoch-ms timestamps in the group
 #   last_ts    (min/max over plausible rows).
 #
-# An instant is plausible only between 2000-01-01 and one day past the clock.
+# `appointments_timeofday` answers "what time do I usually start dinner/lunch?":
+# one row per app and kind (all, weekday or weekend). avg_start_min is the mean
+# local start minute of day (0..1439, rounded) over the plausible PAST starts,
+# count is how many contributed, and first_ts/last_ts are the earliest/latest
+# raw timestamps. A future appointment is a plan, not a habit, so only rows at
+# or before the clock count here.
+#
+# An instant is plausible only between 2000-01-01 and 365 days past the clock.
 # The log keeps a storage-audit handful years in the future and a couple of
 # negatives; a rollup must not mint a 3024 day from them. Rows outside the
 # window are ignored and counted as `skipped`; an implausible stop contributes
-# no duration but does not remove the row from its day.
+# no duration but does not remove the row from its day. The future edge is wide
+# on purpose: next month's appointments belong in the daily aggregate.
 #
 # Nothing here is synced: the table is derived from `appointments`, so every
 # machine builds its own. A refresh re-aggregates from the source, so a row
@@ -51,10 +59,12 @@ my $ROLLUP_APP   = '__president';
 my $ROLLUP_READY = 'rollup_ready';
 my $ROLLUP_DAYS  = 2;
 
-# 2000-01-01T00:00:00Z, and the width of a day. `now + $DAY_MS` is the other
-# edge of an instant the log may legitimately hold.
-my $MIN_TS = 946_684_800_000;
-my $DAY_MS = 86_400_000;
+# 2000-01-01T00:00:00Z, the width of a day, and how far ahead of the clock an
+# appointment may sit and still count. The future edge includes next month's
+# plan; a 3024 audit instant is still far outside it.
+my $MIN_TS      = 946_684_800_000;
+my $DAY_MS      = 86_400_000;
+my $FUTURE_DAYS = 365;
 
 my $CREATE_TABLE = q{
 	create table if not exists appointments_daily (
@@ -73,6 +83,22 @@ my $CREATE_INDEX = q{
 		on appointments_daily (day, app, type)
 };
 
+my $CREATE_TOD_TABLE = q{
+	create table if not exists appointments_timeofday (
+		app VARCHAR(500),
+		kind VARCHAR(10),
+		avg_start_min INTEGER DEFAULT 0,
+		count INTEGER DEFAULT 0,
+		first_ts VARCHAR(25),
+		last_ts VARCHAR(25)
+	)
+};
+
+my $CREATE_TOD_INDEX = q{
+	create unique index if not exists idx1_appointments_timeofday
+		on appointments_timeofday (app, kind)
+};
+
 # The house-zone day a row-time belongs to, as SQL. The zone is adopted for the
 # whole refresh (clock_zone_adopt), so SQLite's localtime reads the house clock
 # rather than the worker's TZ.
@@ -81,7 +107,7 @@ my $ROW_DAY = q{date(cast(timestamp as integer) / 1000, 'unixepoch', 'localtime'
 sub _rollup_max_ts {
 	my ($now) = @_;
 	$now = (defined $now && $now =~ /^\d+$/) ? 0 + $now : 0;
-	return $now + $DAY_MS;
+	return $now + $FUTURE_DAYS * $DAY_MS;
 }
 
 # The WHERE fragment that keeps only plausible instants. `between` excludes a
@@ -108,6 +134,14 @@ sub _rollup_duration {
 		. "else 0 end";
 }
 
+# The local house-zone start minute of day, 0..1439, as SQL. The zone is adopted
+# for the whole refresh, so SQLite's localtime reads the house clock.
+sub _rollup_tod_minute {
+	my $secs = "cast(timestamp as integer) / 1000";
+	return "cast(strftime('%H', $secs, 'unixepoch', 'localtime') as integer) * 60"
+		. " + cast(strftime('%M', $secs, 'unixepoch', 'localtime') as integer)";
+}
+
 sub _rollup_ready {
 	my $value = eval {
 		&subs::setting_grabber({ app => $ROLLUP_APP, setting => $ROLLUP_READY });
@@ -132,7 +166,9 @@ sub _rollup_mark_ready {
 sub _rollup_ensure {
 	my $table = eval { &subs::db_query($CREATE_TABLE) };
 	my $index = eval { &subs::db_query($CREATE_INDEX) };
-	return 0 unless $table && $index;
+	my $tod_table = eval { &subs::db_query($CREATE_TOD_TABLE) };
+	my $tod_index = eval { &subs::db_query($CREATE_TOD_INDEX) };
+	return 0 unless $table && $index && $tod_table && $tod_index;
 	return 1;
 }
 
@@ -157,12 +193,47 @@ sub _rollup_count {
 	return 0 + ($row && defined $row->{'n'} ? $row->{'n'} : 0);
 }
 
-# Re-aggregate the named house-zone days. Returns { ok, days, rows, skipped,
-# error }; `skipped` is the implausible rows this pass ignored.
+# Rebuild the time-of-day table from the plausible PAST starts. Future
+# appointments are a plan, not a habit, so they never contribute; an implausible
+# instant is already outside the window. Three kinds are written per app (all,
+# weekday, weekend) with the rounded mean local start minute. The caller owns the
+# transaction when one is open; this only clears the table and inserts.
+sub _rollup_tod_into_db($now) {
+	my $cleared = eval { &subs::db_query('delete from appointments_timeofday') };
+	my $built = eval {
+		&subs::db_query(
+			"insert or replace into appointments_timeofday (app, kind, avg_start_min, count, first_ts, last_ts) "
+			. "select app, kind, cast(round(avg(start_min)) as integer), count(*), min(ts), max(ts) "
+			. "from ( select ifnull(app, '') as app, cast(timestamp as integer) as ts, "
+			. &_rollup_tod_minute() . " as start_min, "
+			. "cast(strftime('%w', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) as dow "
+			. "from appointments where cast(timestamp as integer) between $MIN_TS and $now ) a "
+			. "join (select 'all' as kind union all select 'weekday' union all select 'weekend') k "
+			. "on k.kind = 'all' "
+			. "or (k.kind = 'weekday' and a.dow not in (0, 6)) "
+			. "or (k.kind = 'weekend' and a.dow in (0, 6)) "
+			. "where a.start_min between 0 and 1439 "
+			. "group by app, kind"
+		);
+	};
+
+	my $error;
+	unless ($cleared && $built) {
+		$error = 'could not refresh appointments_timeofday';
+		$error .= ': ' . $@ if $@;
+	}
+	my $rows = defined $error ? 0
+		: &_rollup_count('select count(*) as n from appointments_timeofday');
+	return { ok => defined $error ? 0 : 1, rows => $rows, error => $error };
+}
+
+# Re-aggregate the named house-zone days. Returns { ok, days, rows, tod_rows,
+# skipped, error }; `skipped` is the implausible rows this pass ignored. The
+# time-of-day table is global, so every pass rebuilds it too.
 sub _rollup_days_into_db($day_list, $now) {
 	my @day = @{$day_list};
 	my $max = &_rollup_max_ts($now);
-	return { ok => 1, days => 0, rows => 0, skipped => 0, error => undef } unless @day;
+	return { ok => 1, days => 0, rows => 0, tod_rows => 0, skipped => 0, error => undef } unless @day;
 
 	my ($db) = &subs::database_grabber();
 	my $tx = 0;
@@ -182,11 +253,16 @@ sub _rollup_days_into_db($day_list, $now) {
 			@day,
 		);
 	};
+	my $tod = &_rollup_tod_into_db($now);
 
 	my $error;
-	unless ($deleted && $inserted) {
+	if (!($deleted && $inserted)) {
 		$error = 'could not refresh appointments_daily';
 		$error .= ': ' . $@ if $@;
+	}
+	elsif (!($tod && $tod->{'ok'})) {
+		$error = ($tod && defined $tod->{'error'}) ? $tod->{'error'}
+			: 'could not refresh appointments_timeofday';
 	}
 	if ($tx) {
 		if (defined $error) { eval { $db->dbh->rollback } }
@@ -195,6 +271,7 @@ sub _rollup_days_into_db($day_list, $now) {
 
 	my $rows = defined $error ? 0
 		: &_rollup_count("select count(*) as n from appointments_daily where day in ($marks)", @day);
+	my $tod_rows = defined $error ? 0 : ($tod ? $tod->{'rows'} : 0);
 	my $skipped = defined $error ? 0
 		: &_rollup_count(
 			"select count(*) as n from appointments where " . &_rollup_invalid_ts($max)
@@ -202,17 +279,18 @@ sub _rollup_days_into_db($day_list, $now) {
 			@day,
 		);
 	return {
-		ok      => defined $error ? 0 : 1,
-		days    => scalar @day,
-		rows    => $rows,
-		skipped => $skipped,
-		error   => $error,
+		ok       => defined $error ? 0 : 1,
+		days     => scalar @day,
+		rows     => $rows,
+		tod_rows => $tod_rows,
+		skipped  => $skipped,
+		error    => $error,
 	};
 }
 
 # A full backfill: drop the derived rows and rebuild every plausible day the log
-# holds. Clearing the table first is also what removes a bogus day an older
-# build minted from a bad timestamp.
+# holds, then rebuild the time-of-day table. Clearing first is also what removes
+# a bogus day an older build minted from a bad timestamp.
 sub _rollup_full_into_db($now) {
 	my $max = &_rollup_max_ts($now);
 	my ($db) = &subs::database_grabber();
@@ -231,11 +309,16 @@ sub _rollup_full_into_db($now) {
 			. "group by day, app, type"
 		);
 	};
+	my $tod = &_rollup_tod_into_db($now);
 
 	my $error;
-	unless ($cleared && $built) {
+	if (!($cleared && $built)) {
 		$error = 'could not rebuild appointments_daily';
 		$error .= ': ' . $@ if $@;
+	}
+	elsif (!($tod && $tod->{'ok'})) {
+		$error = ($tod && defined $tod->{'error'}) ? $tod->{'error'}
+			: 'could not rebuild appointments_timeofday';
 	}
 	if ($tx) {
 		if (defined $error) { eval { $db->dbh->rollback } }
@@ -246,14 +329,16 @@ sub _rollup_full_into_db($now) {
 		: &_rollup_count('select count(*) as n from appointments_daily');
 	my $days = defined $error ? 0
 		: &_rollup_count('select count(distinct day) as n from appointments_daily');
+	my $tod_rows = defined $error ? 0 : ($tod ? $tod->{'rows'} : 0);
 	my $skipped = defined $error ? 0
 		: &_rollup_count('select count(*) as n from appointments where ' . &_rollup_invalid_ts($max));
 	return {
-		ok      => defined $error ? 0 : 1,
-		days    => $days,
-		rows    => $rows,
-		skipped => $skipped,
-		error   => $error,
+		ok       => defined $error ? 0 : 1,
+		days     => $days,
+		rows     => $rows,
+		tod_rows => $tod_rows,
+		skipped  => $skipped,
+		error    => $error,
 	};
 }
 
@@ -339,6 +424,7 @@ sub rollup_check(%opts) {
 	my %out = (
 		ok => 1, ready => 0, table => 0, marker => 0, stale => 0,
 		rows => 0, days => 0, latest => undef, rollup_latest => undef,
+		tod_table => 0, tod_rows => 0,
 		bogus_days => 0, implausible => 0, error => undef,
 	);
 	my $exists = eval {
@@ -351,6 +437,15 @@ sub rollup_check(%opts) {
 		return \%out;
 	}
 	$out{'table'} = 1;
+	# The time-of-day rollup lands beside the daily one; report its presence and
+	# size, but let the daily table's freshness drive `stale` (an older database
+	# that has not run the migration yet is not a reason to fail a cron check).
+	my $tod_exists = eval {
+		&subs::db_query(
+			q{select 1 from sqlite_master where type = 'table' and name = 'appointments_timeofday'}
+		)->hashes->[0];
+	};
+	$out{'tod_table'} = $tod_exists ? 1 : 0;
 	$out{'ready'} = $out{'marker'} = &_rollup_ready();
 	$out{'stale'} = 1 unless $out{'marker'};
 
@@ -359,9 +454,12 @@ sub rollup_check(%opts) {
 	my $result = _rollup_in_zone(sub {
 		my $rows = eval { &subs::db_query('select count(*) as n from appointments_daily')->hashes->[0] };
 		my $days = eval { &subs::db_query('select count(distinct day) as n from appointments_daily')->hashes->[0] };
+		my $tod_rows = $out{'tod_table'}
+			? eval { &subs::db_query('select count(*) as n from appointments_timeofday')->hashes->[0] }
+			: { n => 0 };
 		my $appt = eval { &subs::db_query("select count(*) as n from appointments where $valid")->hashes->[0] };
 		my $implausible = eval { &subs::db_query("select count(*) as n from appointments where $invalid")->hashes->[0] };
-		unless ($rows && $days && $appt && $implausible) {
+		unless ($rows && $days && $tod_rows && $appt && $implausible) {
 			return { ok => 0, error => 'could not read the appointment rollup' };
 		}
 		my $latest = eval {
@@ -386,6 +484,7 @@ sub rollup_check(%opts) {
 		};
 		$out{'rows'} = 0 + ($rows->{'n'} // 0);
 		$out{'days'} = 0 + ($days->{'n'} // 0);
+		$out{'tod_rows'} = 0 + ($tod_rows->{'n'} // 0);
 		$out{'implausible'} = 0 + ($implausible->{'n'} // 0);
 		my $appt_rows = 0 + ($appt->{'n'} // 0);
 		$out{'latest'} = $latest ? $latest->{'day'} : undef;
