@@ -100,11 +100,11 @@ $topic{'pen'} = {
 		title => 'Pen', category => 'apps', app => 'pen',
 		templates => [ 'templates/apps/pen.html.ep', 'public/js/manager/pen.js' ],
 		controls => [ 'Menu' ],
-		verified => '2026-12-04',
+		verified => '2026-12-07',
 		summary => 'A conversation that remembers, and can make pictures, sounds and videos.',
 		body => [
 			'Pen is the house\'s general chat, kept apart from the mailbox: the window it opens is the mailbox\'s pen section drawn on its own, so the conversation picker, the thread and the live socket are the same ones, but it carries no section switcher - the pen is the only section it owns. Each conversation keeps its own thread, so a new chat starts clean and an old one carries on where it stopped.',
-			'It remembers: earlier lines and a running account of the conversation are read back when you write again, which is what lets a later question refer to something said earlier without repeating it. Ask it for a picture, a sound or a video and the request is turned into that file rather than described in words; the result is filed into Studio, Marker or Music, ready to edit or play. Which model answers is the one chosen for the Assistant under Configure → Plat, so a local model keeps the conversation on this machine.',
+			'It remembers the current subject and a running account of the conversation, so a later question can refer to something said earlier without repeating it. Ask about something from earlier ("what did I say about the trip?") and it recalls the line instead of resending the whole thread. Ask it for a picture, a sound or a video and the request is turned into that file rather than described in words; the result is filed into Studio, Marker or Music, ready to edit or play. Which model answers is the one chosen for the Assistant under Configure → Plat, so a local model keeps the conversation on this machine.',
 			'The T-Deck\'s Pen page can talk to the Guide instead of a conversation: its target dropdown switches between Guide and Pen, and when it is Pen a second dropdown picks which conversation the next line joins.',
 		],
 		related => [ 'assistant', 'mailbox', 'studio', 'music' ]

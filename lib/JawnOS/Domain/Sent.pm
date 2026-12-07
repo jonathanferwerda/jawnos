@@ -318,6 +318,161 @@ sub ai_extract_generation_action {
 	return ();
 }
 
+# ---- Pen conversation memory --------------------------------------------
+# The Pen keeps the same compact memory the Guide does. The mailbox rows are
+# the archive; this little setting is the prompt's view of them. It lives as
+# the `mail` setting `pen_memory_<conversation>` beside the `chatbot_*`
+# settings, because the conversation it describes is a mail setting too, and it
+# is sealed with the same note cipher as the message bodies it summarises: a
+# settings row must not be the one place a conversation sits in the clear. The
+# T-Deck Pen target passes the conversation uuid, so the desktop and the wrist
+# share one memory for a thread.
+#
+# These are lexical adapters, not package subs: pen_message is their only
+# caller, so they need no entry in the domain loader's name map.
+my $PEN_MEMORY_PREFIX = 'pen_memory_';
+my $PEN_MEMORY_KEY_CAP = 80;
+my $PEN_MEMORY_RECENT = 10;         # messages kept verbatim in RECENT
+my $PEN_MEMORY_ARCHIVE_SCAN = 200;  # rows read on a recall turn, never on a normal one
+
+my $_pen_memory_key = sub {
+	my ($conversation) = @_;
+	$conversation = defined $conversation ? "$conversation" : '';
+	$conversation =~ s/^\s+|\s+$//g;
+	return substr($conversation, 0, $PEN_MEMORY_KEY_CAP);
+};
+
+my $_pen_memory_load = sub {
+	my ($conversation, $suds) = @_;
+	my $key = $_pen_memory_key->($conversation);
+	my $memory = &subs::memory_new('pen', $key, &subs::rightNow());
+	return $memory unless length $key;
+	$suds ||= &subs::suds_grabber();
+	my $raw = eval { &subs::setting_grabber({ app => 'mail', setting => $PEN_MEMORY_PREFIX . $key }) };
+	my $json = (defined $raw && length $raw) ? eval { &subs::note_decrypter($suds, $raw) } : undef;
+	my $stored = (defined $json && length $json) ? eval { decode_json $json } : undef;
+	$memory = $stored if ref $stored eq 'HASH';
+	$memory = &subs::memory_normalize($memory);
+	$memory->{'conversation'} = $key unless length($memory->{'conversation'} // '');
+	return $memory;
+};
+
+my $_pen_memory_save = sub {
+	my ($conversation, $memory, $suds) = @_;
+	return 0 unless ref $memory eq 'HASH';
+	my $key = $_pen_memory_key->($conversation);
+	return 0 unless length $key;
+	$suds ||= &subs::suds_grabber();
+	my $sealed = eval {
+		&subs::note_encrypter($suds, encode_json(&subs::memory_storage_form($memory)))
+	};
+	return 0 unless defined $sealed && length $sealed;
+	return eval {
+		&subs::setting_setter({
+			app => 'mail',
+			setting => $PEN_MEMORY_PREFIX . $key,
+			value => $sealed,
+		});
+		1;
+	} ? 1 : 0;
+};
+
+# A segment that has grown or closed gets its cheap first/last-line summary
+# refreshed. Deterministic; it never calls a model, so a turn cannot stall on a
+# summary.
+my $_pen_memory_refresh = sub {
+	my ($memory) = @_;
+	return unless ref $memory eq 'HASH' && ref $memory->{'segments'} eq 'ARRAY';
+	foreach my $seg ( @{ $memory->{'segments'} } ) {
+		next unless ref $seg eq 'HASH';
+		next unless &subs::memory_summary_should_refresh($seg);
+		my $previous = $seg->{'summary'};
+		$seg->{'summary'} = '';
+		my $summary = &subs::memory_segment_summary($seg);
+		$seg->{'summary'} = length $summary ? $summary : $previous;
+	}
+};
+
+# Older turns the newest line asks for. Only an explicit recall phrase or a
+# named entity gets here, so a normal turn never reads past its window. The
+# working window is already verbatim in the prompt and its rows are skipped
+# before decryption; the scan is bounded, and its rows are decrypted only to be
+# ranked.
+my $_pen_memory_recall = sub {
+	my ($conversation, $query, $exclude, $suds) = @_;
+	return [] unless defined $conversation && length $conversation;
+	return [] unless ref $query eq 'HASH';
+	return [] unless $query->{'explicit'} || @{ $query->{'entities'} || [] };
+	$exclude ||= {};
+	my $rows = eval {
+		&subs::db_query(
+			'select uuid, body, manager_file, timestamp from mailbox '
+			. 'where contact = ? and conversation_uuid = ? '
+			. 'order by cast(timestamp as integer) desc, rowid desc limit ' . $PEN_MEMORY_ARCHIVE_SCAN,
+			'pen', $conversation,
+		)->hashes;
+	} || [];
+	my @older;
+	foreach my $st ( @{ $rows || [] } ) {
+		my $uuid = $st->{'uuid'} // '';
+		next if length $uuid && $exclude->{$uuid};
+		my $text = &subs::note_decrypter($suds, $st->{'body'});
+		next unless defined $text && $text =~ /[A-Z0-9\[\]().!?,a-z]/i;
+		my $role = (($st->{'manager_file'} // '') eq &subs::manager_file_maker('pen')) ? 'assistant' : 'user';
+		push @older, { role => $role, content => $text, uuid => $uuid, timestamp => $st->{'timestamp'} };
+	}
+	# Pair each user line with the answer that followed it. @older is newest
+	# first, so reverse to chronological, then take user -> next assistant.
+	@older = reverse @older;
+	my (@pairs, $pending);
+	foreach my $m (@older) {
+		if ($m->{'role'} eq 'user') {
+			$pending = $m;
+		}
+		elsif ($pending) {
+			push @pairs, {
+				uuid => $pending->{'uuid'},
+				timestamp => $pending->{'timestamp'},
+				question => $pending->{'content'},
+				answer => $m->{'content'},
+			};
+			$pending = undef;
+		}
+	}
+	return [] unless @pairs;
+	return &subs::memory_rank(\@pairs, $query, {
+		now => &subs::rightNow(),
+		limit => 5,
+	});
+};
+
+# Fold one answered turn into its conversation's memory. Pen has no action, so
+# LAST ACTION stays empty; the subject is the named thing in the newest line,
+# then the conversation's own name, then the open focus.
+my $_pen_memory_note = sub {
+	my ($conversation, $question, $answer, $uuid, $suds, $label) = @_;
+	return 0 unless defined $conversation && length $conversation;
+	my $memory = $_pen_memory_load->($conversation, $suds);
+	my $subject = '';
+	my $query = &subs::memory_recall_query($question);
+	if (@{ $query->{'entities'} || [] }) {
+		$subject = $query->{'entities'}[0];
+	}
+	elsif (ref $memory->{'focus'} ne 'HASH') {
+		$subject = defined $label ? $label : '';
+	}
+	my %turn = (
+		timestamp => &subs::rightNow(),
+		question => $question,
+		answer => $answer,
+		uuid => $uuid,
+	);
+	$turn{'topic'} = $subject if length $subject;
+	$memory = &subs::memory_focus_update($memory, \%turn);
+	$_pen_memory_refresh->($memory);
+	return $_pen_memory_save->($conversation, $memory, $suds);
+};
+
 sub pen_message {
 	my $data = shift;
 	my $msg = $data->{'msg'};
@@ -336,22 +491,71 @@ sub pen_message {
 		model => $model
 	});
 
-	my $tally;
-
+	# The mailbox is the archive; the prompt is a view of it. A normal turn reads
+	# only the tail of the thread and decrypts only those rows; the full
+	# conversation is scanned only when the newest line asks to recall one.
 	my $history = [];
-	unless ($data->{'type'} eq 'assistant') {
-		$tally  = eval { return decode_json &subs::note_decrypter($suds,read_file(&subs::home('~/.president/pen'))) } || { '__lexicon' => [], '__statement' => [] };
-		my $statements = &subs::db_query('select * from mailbox where contact=? and conversation_uuid=? limit 500', 'pen', $conversation_uuid)->hashes;
-		foreach my $st ( @{$statements} ) {
+	my $memory_block = '';
+	my $memory_question = $msg;
+	unless (($data->{'type'} // '') eq 'assistant') {
+		my $rows = eval {
+			&subs::db_query(
+				'select uuid, body, manager_file, timestamp from mailbox '
+				. 'where contact = ? and conversation_uuid = ? '
+				. 'order by cast(timestamp as integer) desc, rowid desc limit ' . ($PEN_MEMORY_RECENT + 2),
+				'pen', $conversation_uuid,
+			)->hashes;
+		} || [];
+		my @tail;
+		foreach my $st ( @{ $rows || [] } ) {
 			my $old_message = &subs::note_decrypter($suds, $st->{'body'});
-			next unless $old_message =~ /[A-Z0-9\[\]().!?,a-z]/gi;
-			if ( $data->{'contextual'} eq 'yes' ) {
-				$tally = &statement_preparer($old_message,$tally);
-				push @{$tally->{'__statements'}}, $old_message;
-			}
-			my $role = $st->{'manager_file'} eq &subs::manager_file_maker('pen') ? 'assistant' : 'user';
-			push @{$history}, {role => $role, content => $old_message };
+			next unless defined $old_message && $old_message =~ /[A-Z0-9\[\]().!?,a-z]/i;
+			my $role = (($st->{'manager_file'} // '') eq &subs::manager_file_maker('pen')) ? 'assistant' : 'user';
+			push @tail, {
+				role    => $role,
+				content => $old_message,
+				uuid    => $st->{'uuid'},
+				ts      => $st->{'timestamp'},
+			};
 		}
+		# @tail is newest first; the newest USER line is this turn's request. It
+		# rides as the user message, so the window does not repeat it.
+		my $at = -1;
+		for my $i (0 .. $#tail) {
+			next unless $tail[$i]{'role'} eq 'user';
+			$at = $i;
+			last;
+		}
+		my ($current, @prior);
+		if ($at >= 0) {
+			$current = $tail[$at];
+			@prior = @tail[ $at + 1 .. $#tail ] if $at < $#tail;
+		}
+		else {
+			@prior = @tail;
+		}
+		$memory_question = $current->{'content'}
+			if $current && length($current->{'content'} // '');
+		my @recent = reverse @prior;
+		splice @recent, 0, @recent - $PEN_MEMORY_RECENT if @recent > $PEN_MEMORY_RECENT;
+
+		my $memory = $_pen_memory_load->($conversation_uuid, $suds);
+		my $query = &subs::memory_recall_query($memory_question);
+		my $recalled = [];
+		if ($query->{'explicit'} || @{ $query->{'entities'} || [] }) {
+			my %exclude = map { (defined $_->{'uuid'} ? ($_->{'uuid'} => 1) : ()) }
+				grep { ref $_ eq 'HASH' } (@recent, $current);
+			$recalled = eval { $_pen_memory_recall->($conversation_uuid, $query, \%exclude, $suds) } || [];
+		}
+		my $block = eval {
+			&subs::memory_prompt_block($memory, \@recent, $recalled, { now => &subs::rightNow() })
+		};
+		$memory_block = defined $block ? $block : '';
+
+		$history = [ {
+			role => 'user',
+			content => ($current && length($current->{'content'} // '') ? $current->{'content'} : $msg),
+		} ];
 	}
 	else {
 		push @{$history}, {role => 'user', content => $msg, images => $data->{'images'} };
@@ -360,67 +564,12 @@ sub pen_message {
 		}
 	}
 
-	#$tally = &statement_preparer($msg, $tally);
+	# The global ~/.president/pen word tally is retired. These two names stay
+	# defined only because the domain loader's map still lists them; nothing
+	# calls them and they do no work.
+	sub statement_preparer() { return $_[1] }
+	sub word_reader() { return $_[1] }
 
-	sub statement_preparer() {
-		my $msg = shift;
-		my $tally = shift;
-		my @msg = split ' ', $msg;
-		my @lexicon = @{$tally->{'__lexicon'}};
-		for (my $w = 0; $w <= scalar @msg; $w++) {
-			my $ms = $msg[$w];
-			$tally = &word_reader($ms, $tally);
-
-			for (my $n = 0; $n <= scalar @msg; $n++ ) {
-				my $word;
-				foreach my $wor ( $n .. scalar @msg ) {
-					$word .= '_' . $msg[$wor];
-					unless ( grep { $_ eq $word } @lexicon ) {
-						push @lexicon, $word;
-						&word_reader($word, $tally);
-					}
-				}
-			}
-		}
-		@{$tally->{'__lexicon'}} = @lexicon;
-		return $tally;
-	}
-
-	sub word_reader() {
-		my $m = shift;
-		my $tally = shift;
-		$m =~ s/^_//gi;
-		$m =~ s/_$//gi;
-		$m = &subs::unformat_name($m);
-		my $ms = &subs::settings_grabber({ app => $m, benign => 1 });
-		if (scalar keys %{$ms} > 0 ) { #$log->info('settings for ' . $m . ' ' . scalar keys %{$ms} );
-	}
-		$tally->{$ms->{'app'}}->{'setting'} = $ms if scalar keys %{$ms} > 2;
-		foreach my $mk ( keys %{$ms} ) {
-			if ($mk =~ /^sc_/gi) {
-				my $mak = $mk;
-				$mak =~ s/^sc_//gi;
-				$tally->{$ms->{'app'}}->{'sc'}->{$mak} = decode_json $ms->{$mk};
-			}
-		}
-		foreach my $mo ( qw/model option option_category subcategory/ ) {
-		#	my $mos = &subs::db_select($mo, undef, { name => $mo })->hashes;
-		#	$tally->{$ms->{'app'}}->{$mo} = $mos if scalar @{$mos} > 0;
-		}
-		return $tally;
-	}
-
-	push @{$tally->{'__statements'}}, $data->{'msg'};
-
-	my $jtally = encode_json $tally;
-	write_file(&subs::home('~/.president/pen'),&subs::note_encrypter($suds,$jtally));
-
-
-	my $return_msg = join ' ', grep { $_ !~ /^__/gi } keys %{$tally};
-	my $SYSTEM_PROMPT = {
-		role    => 'system',
-		content => 'be philosophical'
-	};
 	my $response_text = '';
 
 
@@ -428,9 +577,16 @@ sub pen_message {
 	# Tell the model, in code, how to ask for media: an explicit JSON action,
 	# rather than a magic marker it may or may not emit. Only added when a
 	# generation agent is configured.
+	# The system message is the conversation's persona plus the memory block:
+	# CURRENT FOCUS, the bounded RECENT window, EARLIER and any RECALLED turns.
+	# The newest user line is the user message after it, so nothing is sent
+	# twice.
 	my $system_message = $data->{'system_msg'} || $conversation->{'chatbot_system_message'} || '';
 	if (my $gen_hint = &ai_generation_instruction($settings)) {
 		$system_message .= $gen_hint;
+	}
+	if (length $memory_block) {
+		$system_message = length $system_message ? $system_message . "\n\n" . $memory_block : $memory_block;
 	}
 
 	# The wire is the shared AI layer, so a conversation may name any model the
@@ -579,6 +735,21 @@ sub pen_message {
 				}
 	    }
 		}
+	}
+	# Fold the answered turn into the conversation's memory now that the reply is
+	# known. An image turn has no conversation and is not folded.
+	if (($data->{'type'} // '') ne 'assistant' && defined $conversation_uuid && length $conversation_uuid) {
+		my $answer = length $accumulated_text ? $accumulated_text : $response_text;
+		$answer =~ s/<[^>]+>//g if length $answer;
+		my $label = (ref $conversation eq 'HASH') ? ($conversation->{'chatbot_conversation_name'} // '') : '';
+		$_pen_memory_note->(
+			$conversation_uuid,
+			$memory_question,
+			$answer,
+			$data->{'uuid'} || ($msg_data->{'uuid'} // ''),
+			$suds,
+			$label,
+		);
 	}
 	return ($response_text,$attachments);
 
