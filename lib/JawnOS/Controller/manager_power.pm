@@ -44,6 +44,7 @@ sub action_53012 {
 			$c->param('source'),
 			$c->param('plan'),
 			$c->param('limit'),
+			$c->param('boost'),
 		);
 	};
 	$c->render(json => $result || { ok => 0, error => 'the plan could not be saved' });

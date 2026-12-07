@@ -528,6 +528,21 @@ sub power_cpu_policies {
 	return @out;
 }
 
+# The RAPL package domain, picked by name so a machine whose intel-rapl:0 is
+# psys still finds the CPU's own limit.
+sub power_rapl_package {
+	my $root = &power_sysfs_root();
+	for my $dir (sort glob("$root/class/powercap/intel-rapl:*")) {
+		next unless -d $dir;
+		return $dir if &power_read("$dir/name") eq 'package-0';
+	}
+	for my $dir (sort glob("$root/class/powercap/intel-rapl:*")) {
+		next unless -d $dir;
+		return $dir if &power_read("$dir/name") =~ /^package-/;
+	}
+	return undef;
+}
+
 sub power_cpu_read {
 	my @policy = &power_cpu_policies();
 	my $root = &power_sysfs_root();
@@ -551,7 +566,18 @@ sub power_cpu_read {
 		# report one, and a plan still sets it when it exists.
 		firmware_profile => &power_read("$root/firmware/acpi/platform_profile"),
 		firmware_profiles => [ grep { length } split /\s+/, &power_read("$root/firmware/acpi/platform_profile_choices") ],
+		power_limit_supported => 0,
+		power_limit_pl1 => undef,
+		power_limit_pl2 => undef,
+		power_limit_peak => undef,
 	};
+	my $rapl = &power_rapl_package();
+	if ($rapl && -e "$rapl/constraint_0_power_limit_uw" && -e "$rapl/constraint_1_power_limit_uw") {
+		$cpu->{'power_limit_supported'} = 1;
+		$cpu->{'power_limit_pl1'} = &power_number("$rapl/constraint_0_power_limit_uw");
+		$cpu->{'power_limit_pl2'} = &power_number("$rapl/constraint_1_power_limit_uw");
+		$cpu->{'power_limit_peak'} = &power_number("$rapl/constraint_2_power_limit_uw");
+	}
 	return $cpu unless @policy;
 	my $first = $policy[0];
 	$cpu->{'governor'} = &power_read("$first/scaling_governor");
@@ -605,8 +631,8 @@ sub power_default_config {
 	return {
 		auto => 1,
 		manage => 1,
-		ac => { plan => 'balanced', limit => 100 },
-		battery => { plan => 'saver', limit => 70 },
+		ac => { plan => 'balanced', limit => 100, boost => 0 },
+		battery => { plan => 'saver', limit => 70, boost => 0 },
 		# On a computer or a controller the low-battery guard warns at ten percent
 		# and shuts down cleanly at five. A phone keeps Android's own handling, so
 		# the toggle is not drawn there; the stored switch is harmless either way.
@@ -619,6 +645,9 @@ sub power_default_config {
 		},
 		# end is 0 until the person chooses a ceiling; the pack is left alone.
 		charge => { end => 0 },
+		# The OEM package power limit, captured the first time the app touches it
+		# so the boost switch can put the machine back where it booted.
+		power_limit => {},
 		profiles => {},
 	};
 }
@@ -655,6 +684,14 @@ sub power_config_clean {
 		next unless ref $entry eq 'HASH';
 		$clean->{$source}->{'plan'} = $entry->{'plan'} if &power_plan_valid($entry->{'plan'});
 		$clean->{$source}->{'limit'} = &power_limit_round($entry->{'limit'}) if exists $entry->{'limit'};
+		$clean->{$source}->{'boost'} = $entry->{'boost'} ? 1 : 0 if exists $entry->{'boost'};
+	}
+	my $power_limit = $config->{'power_limit'};
+	if (ref $power_limit eq 'HASH') {
+		for my $key (qw(pl1 pl2)) {
+			next unless defined $power_limit->{$key} && $power_limit->{$key} =~ /^\d+$/ && $power_limit->{$key} > 0;
+			$clean->{'power_limit'}->{$key} = $power_limit->{$key} + 0;
+		}
 	}
 	# The ceiling is a choice, not a reading. Storing it is what lets a boot - or
 	# a competing daemon that restores the firmware's 100% - be put back.
@@ -866,14 +903,17 @@ sub power_plans_for_source {
 	return {
 		plan => &power_plan_valid($entry->{'plan'}) ? $entry->{'plan'} : 'balanced',
 		limit => &power_limit_round($entry->{'limit'}),
+		boost => $entry->{'boost'} ? 1 : 0,
 	};
 }
 
 sub power_apply_plan {
-	my ($source, $plan, $limit) = @_;
+	my ($source, $plan, $limit, $boost) = @_;
 	$source = 'battery' unless defined $source && $source eq 'ac';
 	$plan = 'auto' unless &power_plan_valid($plan);
 	$limit = &power_limit_round($limit);
+	$boost = &power_plans_for_source(&power_config(), $source)->{'boost'} unless defined $boost;
+	$boost = $boost ? 1 : 0;
 	my $answer;
 	my @policy = &power_cpu_policies();
 	my $writable = scalar grep { -w "$_/scaling_governor" } @policy;
@@ -892,6 +932,7 @@ sub power_apply_plan {
 		source => $source,
 		plan => $plan,
 		limit => $limit,
+		boost => $boost,
 		boot => &power_boot_id(),
 		ok => $answer->{'ok'} ? 1 : 0,
 		error => $answer->{'error'} || '',
@@ -911,8 +952,9 @@ sub power_apply_plan {
 		$result{'sleep'} = { %{$sleep_answer}, plan => $plan, sleep_ignored => $ignored };
 		$result{'takeover'} = &power_takeover();
 	}
-	# The ceiling belongs to the pack, not to a plan, and the master switch is
-	# already on for every caller of this sub - so Auto restores it too.
+	# The power limit and the ceiling belong to the machine, not to a plan, and
+	# the master switch is already on for every caller - so Auto restores them too.
+	$result{'boost'} = &power_boost_apply($boost);
 	$result{'charge'} = &power_charge_apply($config);
 	return \%result;
 }
@@ -923,7 +965,7 @@ sub power_apply_plan {
 # (the taskbar panel sets the plan and the limit with separate presses); the
 # other is kept as that source has it.
 sub power_plan_set {
-	my ($source, $plan, $limit) = @_;
+	my ($source, $plan, $limit, $boost) = @_;
 	if (!defined $source || !length $source || $source eq 'live') {
 		my $battery = &power_battery_read();
 		$source = (!$battery->{'present'} || $battery->{'ac'}) ? 'ac' : 'battery';
@@ -936,7 +978,9 @@ sub power_plan_set {
 	return { ok => 0, error => 'unknown plan' } unless &power_plan_valid($plan);
 	$limit = $entry->{'limit'} unless defined $limit && length $limit;
 	$limit = &power_limit_round($limit);
-	$config->{$source} = { plan => $plan, limit => $limit };
+	my $keep_boost = $entry->{'boost'} ? 1 : 0;
+	$keep_boost = ($boost ? 1 : 0) if defined $boost && length $boost;
+	$config->{$source} = { plan => $plan, limit => $limit, boost => $keep_boost };
 	$config = &power_config_save($config);
 	my $status = &power_status();
 	my $applied;
@@ -1234,8 +1278,34 @@ sub power_plan_tick {
 	return { ok => 1, skipped => 'already applied' }
 		if $last->{'ok'} && ($last->{'source'} || '') eq $source
 			&& ($last->{'plan'} || '') eq $wanted->{'plan'}
-			&& ($last->{'limit'} || 0) == $wanted->{'limit'};
+			&& ($last->{'limit'} || 0) == $wanted->{'limit'}
+			&& ($last->{'boost'} || 0) == $wanted->{'boost'};
 	return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
+}
+
+# The package power limit: the switch's write, and the OEM pair kept so off can
+# put the machine back. The first call captures the pair the firmware booted
+# with; a machine without intel-rapl is told by its reading and left alone.
+sub power_boost_apply {
+	my ($on) = @_;
+	$on = $on ? 1 : 0;
+	my $cpu = &power_cpu_read();
+	return { ok => 1, applied => 0, supported => 0 } unless $cpu->{'power_limit_supported'};
+	my $config = &power_config();
+	my $oem = ref $config->{'power_limit'} eq 'HASH' ? { %{ $config->{'power_limit'} } } : {};
+	if (!defined $oem->{'pl1'} || !defined $oem->{'pl2'}) {
+		return { ok => 1, applied => 0, supported => 1, error => 'the power limit could not be read' }
+			unless defined $cpu->{'power_limit_pl1'} && defined $cpu->{'power_limit_pl2'};
+		$oem = { pl1 => $cpu->{'power_limit_pl1'}, pl2 => $cpu->{'power_limit_pl2'} };
+		$config->{'power_limit'} = $oem;
+		$config = &power_config_save($config);
+	}
+	my $answer = &power_helper('boost', $on, $oem->{'pl1'}, $oem->{'pl2'});
+	return {
+		%{ ref $answer eq 'HASH' ? $answer : { ok => 0, error => 'the boost helper failed' } },
+		applied => (ref $answer eq 'HASH' && $answer->{'ok'} && !$answer->{'dry_run'}) ? 1 : 0,
+		on => $on,
+	};
 }
 
 # The laptop battery's own charge ceiling. Not every pack exposes one, so a

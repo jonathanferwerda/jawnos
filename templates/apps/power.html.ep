@@ -82,6 +82,7 @@
 		<% } %>
 		<div id="power_manager_note" class="power_muted"></div>
 	</div>
+	<% my $pl_ok = ref $status eq 'HASH' && ref $status->{'cpu'} eq 'HASH' && $status->{'cpu'}{'power_limit_supported'}; %>
 	<div class="power_plans">
 		<section class="power_plan_card" id="power_source_ac" active="no">
 			<h4><%= &subs::lang('power_ac') %></h4>
@@ -97,6 +98,9 @@
 				<input type="range" id="power_limit_ac" class="power_limit" data-source="ac" min="25" max="100" step="5" value="100">
 				<span id="power_limit_value_ac">100%</span>
 			</label>
+			% if ($pl_ok) {
+				<label class="power_boost_row"><input type="checkbox" id="power_boost_ac" class="power_boost" data-source="ac" hint="<%= &subs::ui('Raise the CPU power limit to the hardware peak while this plan is on') %>"> <%= &subs::ui('Raise the CPU power limit') %></label>
+			% }
 			<button type="button" class="power_save" id="power_save_ac" hint="<%= &subs::ui('Store the plan for mains power') %>" data-source="ac"><%= &subs::ui('Save') %></button>
 		</section>
 		<section class="power_plan_card" id="power_source_battery" active="no">
@@ -113,9 +117,15 @@
 				<input type="range" id="power_limit_battery" class="power_limit" data-source="battery" min="25" max="100" step="5" value="70">
 				<span id="power_limit_value_battery">70%</span>
 			</label>
+			% if ($pl_ok) {
+				<label class="power_boost_row"><input type="checkbox" id="power_boost_battery" class="power_boost" data-source="battery" hint="<%= &subs::ui('Raise the CPU power limit to the hardware peak while this plan is on') %>"> <%= &subs::ui('Raise the CPU power limit') %></label>
+			% }
 			<button type="button" class="power_save" id="power_save_battery" data-source="battery"><%= &subs::ui('Save') %></button>
 		</section>
 	</div>
+	% if ($pl_ok) {
+	<div id="power_boost_note" class="power_muted"><%= &subs::ui('Raising the CPU power limit lets short bursts run faster, at the cost of more heat and power. Off restores the limit the machine booted with.') %></div>
+	% }
 	<div class="power_auto_row">
 		<label><input type="checkbox" id="power_auto" hint="<%= &subs::ui('Apply the matching plan when the cable changes') %>" checked> <%= &subs::ui('Switch plans automatically when the power source changes') %></label>
 		<button type="button" id="power_apply" hint="<%= &subs::ui('Use the saved plan for the current source now') %>"><%= &subs::ui('Apply now') %></button>

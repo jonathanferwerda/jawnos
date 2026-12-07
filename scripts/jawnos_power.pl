@@ -200,6 +200,21 @@ sub policies {
 	return @out;
 }
 
+# The RAPL package domain: the one whose PL1/PL2 are the CPU's own. On a laptop
+# it is intel-rapl:0; on a machine with several domains, pick the one the kernel
+# names package-0 (psys and the core/uncore sub-domains are not it).
+sub rapl_package {
+	for my $dir (sort glob("$ROOT/class/powercap/intel-rapl:*")) {
+		next unless -d $dir;
+		return $dir if trim(slurp("$dir/name")) eq 'package-0';
+	}
+	for my $dir (sort glob("$ROOT/class/powercap/intel-rapl:*")) {
+		next unless -d $dir;
+		return $dir if trim(slurp("$dir/name")) =~ /^package-/;
+	}
+	return undef;
+}
+
 sub cpu_snapshot {
 	my @policy = policies();
 	my $first = $policy[0];
@@ -220,12 +235,23 @@ sub cpu_snapshot {
 		hardware_max_mhz => undef,
 		firmware_profile => '',
 		firmware_profiles => [],
+		power_limit_supported => 0,
+		power_limit_pl1 => undef,
+		power_limit_pl2 => undef,
+		power_limit_peak => undef,
 	};
 	# The firmware's answer is independent of cpufreq: read it before the policy
 	# check so a machine without a governor still reports its platform profile.
 	my $firmware = firmware_path();
 	$snapshot->{'firmware_profile'} = trim(slurp($firmware)) if $firmware;
 	$snapshot->{'firmware_profiles'} = firmware_choices();
+	my $rapl = rapl_package();
+	if ($rapl && -e "$rapl/constraint_0_power_limit_uw" && -e "$rapl/constraint_1_power_limit_uw") {
+		$snapshot->{'power_limit_supported'} = 1;
+		$snapshot->{'power_limit_pl1'} = number("$rapl/constraint_0_power_limit_uw");
+		$snapshot->{'power_limit_pl2'} = number("$rapl/constraint_1_power_limit_uw");
+		$snapshot->{'power_limit_peak'} = number("$rapl/constraint_2_power_limit_uw");
+	}
 	return $snapshot unless @policy;
 	$snapshot->{'governor'} = trim(slurp("$first/scaling_governor"));
 	$snapshot->{'governors'} = [ grep { length } split /\s+/, trim(slurp("$first/scaling_available_governors")) ];
@@ -493,6 +519,67 @@ sub status {
 	emit({
 		ok => 1,
 		%{$snapshot},
+	});
+}
+
+# The package power limit (PL1/PL2) is the one CPU lever a laptop's firmware
+# often leaves writable even when the vendor's own interface does not bind. On
+# raises both to the platform's declared peak, capped at Intel's 55 W maximum
+# turbo power for the U-series; off restores the pair the domain captured. A
+# machine without intel-rapl says so instead of pretending it changed.
+sub boost {
+	my ($on, $oem1, $oem2) = @_;
+	$on = defined $on ? $on : '';
+	return failure('the boost switch must be 0 or 1') unless $on =~ /^[01]$/;
+	$on += 0;
+	my $snapshot = cpu_snapshot();
+	my $rapl = rapl_package();
+	return emit({ ok => 1, supported => 0, reason => 'this machine exposes no package power limit' })
+		unless $snapshot->{'power_limit_supported'} && $rapl;
+	my $pl1 = $snapshot->{'power_limit_pl1'};
+	my $pl2 = $snapshot->{'power_limit_pl2'};
+	return emit({ ok => 0, supported => 1, error => 'the power limit could not be read' })
+		unless defined $pl1 && defined $pl2;
+	my $oem_ok = defined $oem1 && defined $oem2
+		&& $oem1 =~ /^\d+$/ && $oem2 =~ /^\d+$/ && $oem1 > 0 && $oem2 > 0;
+	my ($target1, $target2) = ($pl1, $pl2);
+	if ($on) {
+		my $peak = $snapshot->{'power_limit_peak'};
+		$peak = 55000000 if !defined $peak || $peak <= 0;
+		$peak = 55000000 if $peak > 55000000;
+		my $base = $oem_ok ? $oem1 + 0 : $pl1;
+		$peak = $base if $peak < $base;
+		$target1 = $target2 = $peak;
+	}
+	elsif ($oem_ok) {
+		$target1 = $oem1 + 0;
+		$target2 = $oem2 + 0;
+	}
+	else {
+		return emit({ ok => 1, supported => 1, on => 0, pl1 => $pl1, pl2 => $pl2, wrote => 0 });
+	}
+	my @writes = (
+		{ path => "$rapl/constraint_0_power_limit_uw", value => int($target1), kind => 'power_limit' },
+		{ path => "$rapl/constraint_1_power_limit_uw", value => int($target2), kind => 'power_limit' },
+	);
+	return emit({ ok => 1, dry_run => 1, supported => 1, on => $on, write => \@writes }) if $DRY;
+	my @unwritable = grep { !-w $_->{'path'} } @writes;
+	if (@unwritable) {
+		return emit({ ok => 0, error => 'permission', needs_sudo => 1, targets => [ map { $_->{'path'} } @unwritable ] });
+	}
+	my @failed;
+	for my $write (@writes) {
+		push @failed, $write->{'path'} unless write_value($write->{'path'}, $write->{'value'});
+	}
+	return failure('could not write the power limit') if @failed;
+	my $after = cpu_snapshot();
+	emit({
+		ok => 1,
+		supported => 1,
+		on => $on,
+		pl1 => $after->{'power_limit_pl1'},
+		pl2 => $after->{'power_limit_pl2'},
+		peak => $after->{'power_limit_peak'},
 	});
 }
 
@@ -782,6 +869,9 @@ elsif ($command eq 'sleep') {
 }
 elsif ($command eq 'charge') {
 	charge(shift @ARGV);
+}
+elsif ($command eq 'boost') {
+	boost(shift @ARGV, shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'takeover') {
 	takeover();

@@ -75,6 +75,9 @@ function powerBind() {
 	window_box.on('change', '.power_limit', function() {
 		powerDirty($(this).attr('data-source'));
 	});
+	window_box.on('change', '.power_boost', function() {
+		powerDirty($(this).attr('data-source'));
+	});
 	if (powerTimer) { clearInterval(powerTimer); }
 	powerTimer = setInterval(function() {
 		if (!window_box.length || !window_box.is(':visible')) {
@@ -158,6 +161,7 @@ function powerRender(status) {
 		$('#power_plan_' + source).val(entry.plan || 'balanced');
 		$('#power_limit_' + source).val(entry.limit || (source == 'battery' ? 70 : 100));
 		$('#power_limit_value_' + source).text((entry.limit || (source == 'battery' ? 70 : 100)) + '%');
+		$('#power_boost_' + source).prop('checked', !!entry.boost);
 		$('#power_source_' + source).attr('active', (status.source || '') == source ? 'yes' : 'no');
 		$('#power_save_' + source).removeClass('power_dirty');
 	});
@@ -406,8 +410,9 @@ function powerLoad() {
 function powerSave(source) {
 	var plan = $('#power_plan_' + source).val();
 	var limit = $('#power_limit_' + source).val();
+	var boost = $('#power_boost_' + source).prop('checked') ? 1 : 0;
 	$('#power_status').text(jawnosT('Saving…'));
-	$.post('/manager/power/plan', { source: source, plan: plan, limit: limit }, function(result) {
+	$.post('/manager/power/plan', { source: source, plan: plan, limit: limit, boost: boost }, function(result) {
 		if (!result || !result.ok) {
 			$('#power_status').text(jawnosT('The plan could not be saved.'));
 			return;

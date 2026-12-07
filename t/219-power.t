@@ -30,6 +30,7 @@ make_path(
 	"$sys/class/power_supply/AC",
 	"$sys/devices/system/cpu/cpufreq/policy0",
 	"$sys/devices/system/cpu/intel_pstate",
+	"$sys/class/powercap/intel-rapl:0",
 	"$sys/firmware/acpi",
 );
 write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
@@ -54,6 +55,10 @@ write_file("$policy/energy_performance_preference", "balance_performance\n");
 write_file("$policy/energy_performance_available_preferences", "power balance_power balance_performance performance\n");
 write_file("$sys/devices/system/cpu/cpufreq/boost", "1\n");
 write_file("$sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost", "0\n");
+write_file("$sys/class/powercap/intel-rapl:0/name", "package-0\n");
+write_file("$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "39000000\n");
+write_file("$sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "39000000\n");
+write_file("$sys/class/powercap/intel-rapl:0/constraint_2_power_limit_uw", "60000000\n");
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/config.json";
@@ -88,6 +93,9 @@ no warnings 'redefine';
 	is($status->{'cpu'}{'cur_mhz'}, 2000, 'the current clock is read in MHz');
 	is($status->{'cpu'}{'max_mhz'}, 4000, 'the ceiling is read in MHz');
 	is($status->{'cpu'}{'turbo'}, 1, 'turbo is reported on');
+	is($status->{'cpu'}{'power_limit_supported'}, 1, 'the package power limit is readable');
+	is($status->{'cpu'}{'power_limit_pl1'}, 39000000, 'the firmware long-term limit is read');
+	is($status->{'cpu'}{'power_limit_peak'}, 60000000, 'and the platform peak');
 	is($status->{'config'}{'battery'}{'plan'}, 'saver', 'the default battery plan is the saver');
 	is($status->{'config'}{'battery'}{'limit'}, 70, 'the default battery speed limit is 70%');
 	is($status->{'config'}{'ac'}{'plan'}, 'balanced', 'the default mains plan is balanced');
@@ -96,6 +104,18 @@ no warnings 'redefine';
 	is($status->{'charge'}{'end'}, 100, 'at the percentage it currently stops at');
 	ok(exists $status->{'manager'}, 'the status names who manages power');
 	ok(exists $status->{'takeover'}, 'the status carries the takeover ledger');
+}
+
+# --- the power-limit switch is stored like the plan -------------------------
+{
+	is(subs::power_config_clean({ ac => { boost => 1 }, power_limit => { pl1 => 39000000, pl2 => 39000000 } })->{'ac'}{'boost'}, 1,
+		'the power-limit switch survives the config cleaner');
+	my $saved = subs::power_plan_set('ac', 'balanced', 100, 1);
+	is($saved->{'config'}{'ac'}{'boost'}, 1, 'the power-limit switch is stored with the plan');
+	my $kept = subs::power_plan_set('ac', 'balanced', 100);
+	is($kept->{'config'}{'ac'}{'boost'}, 1, 'a plan-only save keeps the switch');
+	subs::power_plan_set('ac', 'balanced', 100, 0);
+	is(subs::power_config()->{'ac'}{'boost'}, 0, 'and it can be turned off');
 }
 
 write_file("$sys/class/power_supply/AC/online", "1\n");
@@ -385,6 +405,44 @@ sub helper {
 	helper('apply', 'saver', '100');
 	is(read_file($boost), "0\n", 'the saver leaves it off');
 	write_file("$policy/scaling_driver", "amd-pstate-epp\n");
+}
+
+# --- the package power limit is the boost switch's write --------------------
+# On raises PL1/PL2 to the platform peak, capped at 55 W; off restores the OEM
+# pair the domain passes back.
+{
+	my $pl1 = "$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
+	my $pl2 = "$sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw";
+	write_file($pl1, "39000000\n");
+	write_file($pl2, "39000000\n");
+	my $boost_on = helper('boost', '1', '39000000', '39000000');
+	ok($boost_on->{'ok'}, 'the power limit can be raised');
+	is($boost_on->{'supported'}, 1, 'and reports the limit is supported');
+	is(read_file($pl1), "55000000\n", 'on raises PL1 to the 55 W cap');
+	is(read_file($pl2), "55000000\n", 'and PL2 too');
+	helper('boost', '0', '39000000', '39000000');
+	is(read_file($pl1), "39000000\n", 'off restores the OEM PL1');
+	is(read_file($pl2), "39000000\n", 'and PL2');
+}
+
+# --- the domain captures the OEM pair and applies the switch ----------------
+{
+	my $real = \&subs::power_helper;
+	no warnings 'redefine';
+	*subs::power_helper = sub {
+		my ($command, $on) = @_;
+		return { ok => 1, supported => 1, on => $on } if $command eq 'boost';
+		return { ok => 1 };
+	};
+	write_file("$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "39000000\n");
+	write_file("$sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "39000000\n");
+	my $on = subs::power_boost_apply(1);
+	ok($on->{'applied'}, 'the domain applies the boost');
+	is($on->{'on'}, 1, 'and reports it on');
+	is(subs::power_config()->{'power_limit'}{'pl1'}, 39000000, 'the OEM limit is captured');
+	my $off = subs::power_boost_apply(0);
+	is($off->{'on'}, 0, 'and turns it off');
+	*subs::power_helper = $real;
 }
 
 # --- the charge ceiling -----------------------------------------------------

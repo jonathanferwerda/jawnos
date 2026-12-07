@@ -65,12 +65,14 @@ Headscale lists `table`, `cloud`, `laptop`, `tablet`, `phone` and (since 2026-11
   `hwp_dynamic_boost` for short bursts, with turbo on and PL1 39 W. The legacy
   `performance` governor was re-measured on 2026-12-06: it cut VAAPI decode from ~430 to
   ~85 fps, while `powersave` + EPP `performance` stayed at ~400 fps. The heat is a
-  power-policy consequence, not a load one. A 2026-12-06 probe also found the EC holding
-  the CPU at ~1.7–1.8 GHz under load with every software knob at maximum (governor, EPP,
-  passive mode, turbo, PL1): the kernel advertises 4.4 GHz and asks for it, but the pack
-  only bursts to ~3 GHz and settles near 1.8 GHz, while `asus-armoury` exposes no
-  power-limit attributes - so the ceiling is firmware (an EC power/current limit), not a
-  JawnOS setting. No thermal throttle: 65–68 °C, fan 4700 RPM.
+  power-policy consequence, not a load one. A 2026-12-06 probe found the cap is the
+  firmware's power/thermal tuning (45 W is the shipped adapter, so the charger is not it):
+  `asus-armoury` exposes no power-limit attributes and the pack sits at ~2.2 GHz all-core.
+  The RAPL package limit (PL1/PL2) is unlocked, though: raising it 39 -> 55 W measured ~18%
+  faster single-thread (fixed work, best of 3), so the Power app has an opt-in per-source
+  Raise the CPU power limit switch that restores the captured OEM pair when off. It is
+  above ASUS's 39 W chassis tuning, so it is off by default. No thermal throttle:
+  65–71 °C, fan 4700 RPM.
 - The suite: 149 test files, ~12–20 s at 8 jobs. `t/README.md` is explicit that **nothing in `t/`
   writes to the live database, the repo, or a fixed port** — every test gets a temp sandbox.
 
@@ -407,8 +409,10 @@ Nothing is deleted until its replacement answers. That ordering *is* the rollbac
       `performance`; the legacy `performance` governor was the sluggishness (VAAPI decode
       430 → 85 fps, back to 400 with EPP).
 - [x] 2026-12-06: Performance also enables intel_pstate's `hwp_dynamic_boost` (short-burst
-      turbo) and the other plans turn it off. A cap that remains is the EC's firmware
-      ceiling (see the laptop section), not a JawnOS setting.
+      turbo) and the other plans turn it off.
+- [x] 2026-12-06: a per-source Raise the CPU power limit switch (off by default) writes the
+      unlocked RAPL PL1/PL2 to the platform peak (capped at 55 W) and restores the captured
+      OEM pair; measured ~18% faster fixed-work single-thread at 39 -> 55 W.
 - [ ] Do not re-litigate the fan/PL1. Other sluggishness that remains is contention, and P3 is what fixes it.
 
 ### P1 — Install the host — DONE 2026-11-02
