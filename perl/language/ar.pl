@@ -108,6 +108,7 @@ $catalog{'ar'} = {
 		'music.sync_offset' => 'إزاحة التزامن',
 				'music.remote_delay' => 'تأخير الصوت البعيد',
 		'music.me_delay' => 'تأخير الصوت المحلي',
+		'music.crossfade' => 'تلاشي متقاطع',
 		'music.remote_format' => 'تنسيق الصوت البعيد',
 		'music.preset_flat' => 'مسطّح',
 		'music.preset_rock' => 'روك',

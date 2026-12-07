@@ -108,6 +108,7 @@ $catalog{'pa'} = {
 		'music.sync_offset' => 'ਸਿੰਕ ਆਫਸੈੱਟ',
 				'music.remote_delay' => 'ਰਿਮੋਟ ਦੇਰੀ',
 		'music.me_delay' => 'ਸਥਾਨਕ ਆਡੀਓ ਦੇਰੀ',
+		'music.crossfade' => 'ਕ੍ਰਾਸਫੇਡ',
 		'music.remote_format' => 'ਰਿਮੋਟ ਆਡੀਓ ਫਾਰਮੈਟ',
 		'music.preset_flat' => 'ਫਲੈਟ',
 		'music.preset_rock' => 'ਰੌਕ',

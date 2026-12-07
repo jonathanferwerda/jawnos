@@ -108,6 +108,7 @@ $catalog{'ja'} = {
 		'music.sync_offset' => '同期オフセット',
 				'music.remote_delay' => 'リモート遅延',
 		'music.me_delay' => 'ローカル音声の遅延',
+		'music.crossfade' => 'クロスフェード',
 		'music.remote_format' => 'リモート音声形式',
 		'music.preset_flat' => 'フラット',
 		'music.preset_rock' => 'ロック',

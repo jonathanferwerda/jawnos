@@ -108,6 +108,7 @@ $catalog{'ko'} = {
 		'music.sync_offset' => '동기 오프셋',
 				'music.remote_delay' => '원격 지연',
 		'music.me_delay' => '로컬 오디오 지연',
+		'music.crossfade' => '크로스페이드',
 		'music.remote_format' => '원격 오디오 형식',
 		'music.preset_flat' => '플랫',
 		'music.preset_rock' => '록',

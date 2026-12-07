@@ -35,8 +35,29 @@ like($js, qr/source\.cloneNode\(false\)[\s\S]*?el\.removeAttribute\(\'autoplay\'
 like($js, qr/el\.src = musicGapless\.url; el\.load\(\);/,
 	'the successor fills its buffer before it is needed');
 
-like($js, qr/duration - tree\.sound\.currentTime > musicGapless\.seam\) \{ return; \}\s*nextTrack\(\);/,
-	'the seam tick hands the queue on just before the end');
+like($js, qr/if \(remaining <= musicGapless\.seam\) \{ nextTrack\(\); \}/,
+	'the unbuffered fallback still hands the queue on at the seam');
+
+like($js, qr/var over = Math\.max\(musicGapless\.overlap, music_crossfade \|\| 0\);[\s\S]*?musicGaplessCrossStart\(Math\.max\(musicGapless\.overlap, Math\.min\(over, remaining\)\)\);/,
+	'the tick starts the overlap just before the end');
+
+like($js, qr/crossWant: 0, overlap: 0\.15, retiring: null/,
+	'the player keeps the overlap state');
+
+like($js, qr/function musicGaplessCrossStart\(seconds\) \{[\s\S]*?musicGapless\.crossWant = Math\.max\(musicGapless\.overlap, seconds \|\| 0\);\s*nextTrack\(\);/,
+	'a cross start advances the queue through the ordinary next track');
+
+like($js, qr/function musicGaplessFade\(old, seconds\) \{[\s\S]*?old\.volume = musicGapless\.retireVol \* \(1 - p\);/,
+	'the old element fades under the new one');
+
+like($js, qr/if \(!over\) \{ try \{ old\.pause\(\); \} catch \(e\) \{\} \}/,
+	'a crossfade leaves the old element playing');
+
+like($js, qr/if \(over\) \{ musicGaplessFade\(old, over\); \}/,
+	'the overlap starts after the new element is adopted');
+
+like($js, qr/function musicGaplessRetireStop\(\) \{[\s\S]*?try \{ old\.pause\(\); \} catch \(e\) \{\}/,
+	'a pause, seek or new load can stop the faded tail');
 
 like($js, qr/old\.onended = null; old\.onpause = null; old\.onplaying = null;/,
 	'the retired element drops the handlers that would advance again');
@@ -61,5 +82,20 @@ like($js, qr/function musicGaplessTake[\s\S]*?var playing = tree && \(tree\.curr
 
 like($js, qr/function musicGaplessTak[\s\S]*?if \(!musicGaplessReady\(\)\) \{ return false; \}/,
 	'an unbuffered preload falls back to the ordinary load');
+
+like($js, qr/var music_crossfade = 0;/,
+	'the player holds the crossfade length');
+
+like($js, qr/function musicCrossfadeRead\(\) \{[\s\S]*?music_crossfade_max/,
+	'the slider reads back into the crossfade length');
+
+like($js, qr/setting: 'crossfade', value: music_crossfade/,
+	'the slider saves the crossfade setting');
+
+like($js, qr/var cross_attr = parseFloat\(\$\('#music'\)\.attr\('crossfade'\)\);/,
+	'a restored window takes the saved crossfade');
+
+like($js, qr/if \(setting == 'crossfade'\) \{[\s\S]*?music_crossfade_max/,
+	'a controller can set the crossfade');
 
 done_testing();

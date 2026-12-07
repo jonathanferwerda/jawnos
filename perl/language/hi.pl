@@ -108,6 +108,7 @@ $catalog{'hi'} = {
 		'music.sync_offset' => 'सिंक ऑफ़सेट',
 				'music.remote_delay' => 'रिमोट विलंब',
 		'music.me_delay' => 'स्थानीय ऑडियो विलंब',
+		'music.crossfade' => 'क्रॉसफ़ेड',
 		'music.remote_format' => 'रिमोट ऑडियो फ़ॉर्मेट',
 		'music.preset_flat' => 'फ़्लैट',
 		'music.preset_rock' => 'रॉक',

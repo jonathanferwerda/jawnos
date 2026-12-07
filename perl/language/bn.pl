@@ -108,6 +108,7 @@ $catalog{'bn'} = {
 		'music.sync_offset' => 'সিঙ্ক অফসেট',
 				'music.remote_delay' => 'রিমোট বিলম্ব',
 		'music.me_delay' => 'স্থানীয় অডিও বিলম্ব',
+		'music.crossfade' => 'ক্রসফেড',
 		'music.remote_format' => 'রিমোট অডিও ফরম্যাট',
 		'music.preset_flat' => 'ফ্ল্যাট',
 		'music.preset_rock' => 'রক',

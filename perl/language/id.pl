@@ -108,6 +108,7 @@ $catalog{'id'} = {
 		'music.sync_offset' => 'Offset sinkronisasi',
 				'music.remote_delay' => 'Tunda jarak jauh',
 		'music.me_delay' => 'Tunda audio lokal',
+		'music.crossfade' => 'Crossfade',
 		'music.remote_format' => 'Format audio jarak jauh',
 		'music.preset_flat' => 'Datar',
 		'music.preset_rock' => 'Rock',

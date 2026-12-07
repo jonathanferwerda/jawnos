@@ -108,6 +108,7 @@ $catalog{'it'} = {
 		'music.sync_offset' => 'Scostamento di sincronizzazione',
 				'music.remote_delay' => 'Ritardo remoto',
 		'music.me_delay' => 'Ritardo audio locale',
+		'music.crossfade' => 'Dissolvenza incrociata',
 		'music.remote_format' => 'Formato audio remoto',
 		'music.preset_flat' => 'Piatto',
 		'music.preset_rock' => 'Rock',

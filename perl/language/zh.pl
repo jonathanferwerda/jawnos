@@ -108,6 +108,7 @@ $catalog{'zh'} = {
 		'music.sync_offset' => '同步偏移',
 				'music.remote_delay' => '远程延迟',
 		'music.me_delay' => '本机音频延迟',
+		'music.crossfade' => '交叉淡入淡出',
 		'music.remote_format' => '远程音频格式',
 		'music.preset_flat' => '平直',
 		'music.preset_rock' => '摇滚',

@@ -37,6 +37,10 @@
 	$local_delay = 0 if $local_delay < 0;
 	$local_delay = 400 if $local_delay > 400;
 %>
+<% my $crossfade = $crate->{'settings'}->{'crossfade'} || 0;
+	$crossfade = 0 unless $crossfade =~ /^\d+(?:\.\d+)?$/;
+	$crossfade = 12 if $crossfade > 12;
+%>
 <% my $video = eval { decode_json($crate->{'settings'}->{'video'} // '') } || {};
 	my $video_preset = $video->{'preset'} || 'off';
 	$video_preset = 'off' unless $video_preset =~ /^(off|clean|hd|cinema|custom)$/;
@@ -167,6 +171,13 @@
 			<div class="music_sync_row">
 				<input type="range" id="music_local_delay" min="0" max="400" step="10" value="<%= $local_delay %>" hint="Me audio delay">
 				<span id="music_local_delay_value"><%= $local_delay %> ms</span>
+			</div>
+		</div>
+		<div class="music_cfg_field music_cfg_field_wide">
+			<label class="music_cfg_label" for="music_crossfade" hint="Crossfade"><%= &subs::lang('music.crossfade') %></label>
+			<div class="music_sync_row">
+				<input type="range" id="music_crossfade" min="0" max="12" step="0.5" value="<%= $crossfade %>" hint="<%= &subs::ui('How long one track overlaps the next; 0 keeps a short overlap so there is no gap') %>">
+				<span id="music_crossfade_value"><%= $crossfade %> s</span>
 			</div>
 		</div>
 	</div>

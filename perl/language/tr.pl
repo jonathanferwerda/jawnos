@@ -108,6 +108,7 @@ $catalog{'tr'} = {
 		'music.sync_offset' => 'Senkron kayması',
 				'music.remote_delay' => 'Uzak gecikme',
 		'music.me_delay' => 'Yerel ses gecikmesi',
+		'music.crossfade' => 'Çapraz geçiş',
 		'music.remote_format' => 'Uzak ses biçimi',
 		'music.preset_flat' => 'Düz',
 		'music.preset_rock' => 'Rock',

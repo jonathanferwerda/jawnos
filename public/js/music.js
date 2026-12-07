@@ -1995,6 +1995,11 @@ var music_sync_offset_max = 5000;
 var music_local_delay = 0;
 var music_local_delay_save_timer = 0;
 var music_sync_save_timer = 0;
+// Seconds one track overlaps the next. 0 is a gapless join: a short overlap
+// still runs so the next element's own start cannot leave a silence.
+var music_crossfade = 0;
+var music_crossfade_save_timer = 0;
+var music_crossfade_max = 12;
 
 function musicEqualizerClampBand(v) {
 	v = parseFloat(v);
@@ -3464,6 +3469,14 @@ function musicSettingApply(setting, value) {
 		musicNormalizeApply();
 		return;
 	}
+	if (setting == 'crossfade') {
+		var cf = parseFloat(value);
+		if (isFinite(cf)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cf)); }
+		$('#music').attr('crossfade', music_crossfade);
+		$('#music_crossfade').val(music_crossfade);
+		$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+		return;
+	}
 	if (setting == 'video') {
 		var v = value;
 		if (typeof v == 'string') { v = isJson(v) ? JSON.parse(v) : {}; }
@@ -3549,6 +3562,8 @@ async function musicInit(method) {
 		if (normalize_attr) { music_normalize = normalize_attr; }
 		var codec_attr = $('#music').attr('stream_codec');
 		if (codec_attr) { music_stream_codec = codec_attr; }
+		var cross_attr = parseFloat($('#music').attr('crossfade'));
+		if (isFinite(cross_attr)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_attr)); }
 		// not a silent start: restore the machine's own output level, or a track
 		// that is already loaded plays back at the audio-handshake volume when the
 		// app is re-opened
@@ -3588,6 +3603,10 @@ async function musicInit(method) {
 		if (!musicSystemWired && pd.volume && pd.volume >= 0.05) { master_volume = pd.volume; }
 		if (musicSystemWired) { master_volume = 1; }
 		if (!music_normalize && pd.normalize) { music_normalize = pd.normalize; }
+		// the player cache is live; the window shell can be a cached copy with an
+		// older setting in its crossfade attribute
+		var cross_pd = parseFloat(pd.crossfade);
+		if (isFinite(cross_pd)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_pd)); }
 		music_muted = !!pd.muted;
 		$('#music_volume').val(musicVolumeLevel());
 		updateMusicMuteIcon();
@@ -3873,6 +3892,7 @@ function playerCacheSaver(type, force) {
 			type: $('#video').attr('type'),
 			visualization: musicVisual.mode,
 			normalize: music_normalize,
+			crossfade: music_crossfade,
 			method: 'playerCache',
 			subtitle_mode: musicSubtitleMode()
 		};
@@ -5352,7 +5372,8 @@ function musicSubtitleDetect(entry, force) {
 // happens before the element goes silent; a file that ends in encoder padding
 // loses only that padding.
 var musicGapless = {
-	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40
+	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40,
+	crossWant: 0, overlap: 0.15, retiring: null, retireVol: 0, fadeTimer: 0
 };
 
 function musicGaplessKey(song) {
@@ -5388,6 +5409,7 @@ function musicGaplessDispose() {
 	musicGapless.key = '';
 	musicGapless.url = '';
 	musicGapless.failed = 0;
+	musicGapless.crossWant = 0;
 }
 
 // Load the successor into a hidden element. Called after every load, so a
@@ -5401,6 +5423,7 @@ function musicGaplessArm() {
 	var next = musicGaplessNext();
 	if (!current || current.type != 'audio' || !next || next.type != 'audio') {
 		musicGaplessDispose();
+		musicGaplessRetireStop();
 		return;
 	}
 	// A search can leave a list whose first row is not the file playing. The
@@ -5458,15 +5481,61 @@ function musicGaplessReady() {
 }
 
 function musicGaplessTick() {
-	if (!$('#music').length) { musicGaplessDispose(); return; }
+	if (!$('#music').length) { musicGaplessRetireStop(); musicGaplessDispose(); return; }
 	if (!musicGapless.el || !tree || !tree.sound || tree.sound.paused || tree.sound.ended) { return; }
-	if (!musicGaplessReady()) { return; }
+	// a crossfade already owns the change until its old tail is stopped
+	if (musicGapless.retiring) { return; }
 	var duration = tree.sound.duration;
 	if (!isFinite(duration) || duration <= 0) { return; }
-	// the poll is cheap; only the last second needs the end comparison
-	if (duration - tree.sound.currentTime > 1) { return; }
-	if (duration - tree.sound.currentTime > musicGapless.seam) { return; }
+	var remaining = duration - tree.sound.currentTime;
+	if (!musicGaplessReady()) {
+		// the file never buffered; fall back to the ordinary end
+		if (remaining <= musicGapless.seam) { nextTrack(); }
+		return;
+	}
+	// 0 is a gapless join, not a hard cut: the shortest overlap covers the time
+	// the next element needs to start its own output
+	var over = Math.max(musicGapless.overlap, music_crossfade || 0);
+	if (remaining > over + 0.03) { return; }
+	musicGaplessCrossStart(Math.max(musicGapless.overlap, Math.min(over, remaining)));
+}
+
+// Begin the overlap a little before the current track ends. The next element
+// is promoted while the old one is still playing and its handlers are dropped,
+// so the old element can only be faded and stopped; `nextTrack` advances the
+// queue and `musicGaplessTake` reads the overlap length from crossWant.
+function musicGaplessCrossStart(seconds) {
+	if (musicGapless.retiring) { return; }
+	musicGapless.crossWant = Math.max(musicGapless.overlap, seconds || 0);
 	nextTrack();
+}
+
+function musicGaplessRetireStop() {
+	clearInterval(musicGapless.fadeTimer);
+	musicGapless.fadeTimer = 0;
+	var old = musicGapless.retiring;
+	musicGapless.retiring = null;
+	if (old) {
+		try { old.volume = 0; } catch (e) {}
+		try { old.pause(); } catch (e) {}
+	}
+}
+
+// Fade the old element out under the already-playing next one. The new track
+// starts at the player's own level, so a graph capture in its onplaying cannot
+// find it at zero and leave the room silent.
+function musicGaplessFade(old, seconds) {
+	musicGaplessRetireStop();
+	musicGapless.retiring = old;
+	musicGapless.retireVol = (typeof old.volume == 'number' && old.volume > 0) ? old.volume : musicLocalVolume();
+	var len = Math.max(musicGapless.overlap, seconds || 0);
+	var start = Date.now();
+	musicGapless.fadeTimer = setInterval(function () {
+		if (musicGapless.retiring !== old) { return; }
+		var p = Math.min(1, (Date.now() - start) / (len * 1000));
+		try { old.volume = musicGapless.retireVol * (1 - p); } catch (e) {}
+		if (p >= 1) { musicGaplessRetireStop(); }
+	}, 25);
 }
 
 // Take the preloaded element as #video. `head` is the row that was playing
@@ -5476,6 +5545,8 @@ function musicGaplessTick() {
 // head of the queue or it is not buffered enough to start; the caller then
 // falls back to the ordinary load.
 function musicGaplessTake(head) {
+	var over = musicGapless.crossWant || 0;
+	musicGapless.crossWant = 0;
 	var playing = tree && (tree.current_track || playerCacheTrackFromSrc(tree.sound ? tree.sound.src : ''));
 	if (head && playing && musicGaplessKey(head) !== playing && head.file !== playing) { return false; }
 	var song = tree && tree.songs ? tree.songs[0] : null;
@@ -5492,9 +5563,11 @@ function musicGaplessTake(head) {
 		old.onended = null; old.onpause = null; old.onplaying = null;
 		old.onerror = null; old.onloadedmetadata = null;
 	} catch (e) {}
-	try { old.pause(); } catch (e) {}
+	// A crossfade keeps the old element playing under the new one; the ordinary
+	// path stops it here, because the next begins at the seam.
+	if (!over) { try { old.pause(); } catch (e) {} }
 	if (musicStream.active) { musicStreamStop(); }
-	musicKeepalive(false);
+	if (!over) { musicKeepalive(false); }
 	// the promoted element inherits the window's own attributes (miss, type,
 	// theatre_mode and the inline styles); only its identity and source differ
 	try {
@@ -5523,8 +5596,11 @@ function musicGaplessTake(head) {
 	musicGapless.key = '';
 	musicGapless.url = '';
 	// the new element is loaded and at 0: mediaMaker adopts it without touching
-	// its src or its buffered range
+	// its src or its buffered range. Its level is set before the graph can
+	// capture it, so a crossfade never starts from silence.
+	musicVolumeApply();
 	mediaMaker({ method: 'gapless' });
+	if (over) { musicGaplessFade(old, over); }
 	return true;
 }
 
@@ -5535,6 +5611,8 @@ function mediaMaker(data) {
 	var time = data['time'];
 	var timestamp = data['timestamp'] || Date.now();
 	var method = data['method'];
+	// a new load owns the player; a crossfade's old tail must stop with it
+	if (method != 'gapless') { musicGaplessRetireStop(); }
 	var file = data['file'] || (tree.songs[0] ? tree.songs[0].file : undefined);
 	// a restore hands its position over as `currentTime` (a chapter seek hands
 	// it over as `time`); the element is told where to start either way, so it
@@ -5698,6 +5776,7 @@ function mediaMaker(data) {
 				if (!tree.sound._lead_seek) {
 					tree.sound._lead_seek = 1;
 					tree.sound.addEventListener('seeked', function() {
+						musicGaplessRetireStop();
 						if (musicVisual && musicVisual.localDelay) { try { musicVisual.localDelay.delayTime.value = 0; } catch (e) {} }
 						musicPictureWatch();
 						musicLocalDelayApply();
@@ -5902,6 +5981,8 @@ function mediaMaker(data) {
 					
 				};
 				tree.sound.onpause = function() {
+					// a crossfade's old tail is no longer wanted once the new track pauses
+					musicGaplessRetireStop();
 					// The display interval is deliberately left running across a pause. It
 					// is only ever started again when a track is loaded, so clearing it
 					// here meant that resuming the same track played on with the title
@@ -7674,6 +7755,7 @@ $(document).on('click', '#prev', function() {
 });
 
 function prevTrack() {
+	musicGaplessRetireStop();
 	if (tree.past_songs.length > 0) {
 		tree.songs.unshift(tree.past_songs.pop());
 	}
@@ -7681,6 +7763,7 @@ function prevTrack() {
 }
 
 function nextTrack() {
+	musicGaplessRetireStop();
 	var head = tree.songs[0] || null;
 	if (tree.songs.length == 0) {
 		if ($('.music_repeat').attr('enabled') == 'on') {
@@ -7701,6 +7784,7 @@ function nextTrack() {
 		tree.sound.pause();
 		$('.playing').removeClass('playing');
 		musicKeepalive(false);
+		musicGapless.crossWant = 0;
 		musicGaplessDispose();
 		return;
 	}
@@ -8959,6 +9043,28 @@ $(document).on('input', '#music_local_delay', function() {
 	if (isFinite(v)) { music_local_delay = Math.max(0, Math.min(400, v)); }
 	musicLocalDelayRead();
 	musicLocalDelaySave();
+});
+
+function musicCrossfadeRead() {
+	var el = $('#music_crossfade');
+	if (el.length) {
+		var v = parseFloat(el.val());
+		if (isFinite(v)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, v)); }
+		el.val(music_crossfade);
+	}
+	$('#music_crossfade_value').text((Math.round(music_crossfade * 10) / 10) + ' s');
+}
+function musicCrossfadeSave() {
+	clearTimeout(music_crossfade_save_timer);
+	music_crossfade_save_timer = setTimeout(function() {
+		settingSetter({ app: 'music', setting: 'crossfade', value: music_crossfade });
+	}, 250);
+}
+$(document).on('input', '#music_crossfade', function() {
+	var v = parseFloat(this.value);
+	if (isFinite(v)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, v)); }
+	musicCrossfadeRead();
+	musicCrossfadeSave();
 });
 
 // ---- video enhancement and the remote picture ------------------------------
@@ -12533,6 +12639,7 @@ function musicAudioPanelLoad(show) {
 			if (!musicEqualizerFromEqualizer(r.equalizer)) { musicEqualizerLoad(); }
 			musicSyncOffsetRead();
 			musicLocalDelayRead();
+			musicCrossfadeRead();
 			musicRemoteDelayShow();
 			if (r.video) { musicVideoSet(r.video); }
 			musicVideoPaint();

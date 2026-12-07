@@ -108,6 +108,7 @@ $catalog{'ru'} = {
 		'music.sync_offset' => 'Смещение синхронизации',
 				'music.remote_delay' => 'Задержка удалённого звука',
 		'music.me_delay' => 'Задержка местного звука',
+		'music.crossfade' => 'Кроссфейд',
 		'music.remote_format' => 'Формат удалённого звука',
 		'music.preset_flat' => 'Плоский',
 		'music.preset_rock' => 'Рок',

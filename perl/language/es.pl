@@ -108,6 +108,7 @@ $catalog{'es'} = {
 		'music.sync_offset' => 'Desfase de sincronización',
 				'music.remote_delay' => 'Retardo remoto',
 		'music.me_delay' => 'Retardo de audio local',
+		'music.crossfade' => 'Fundido cruzado',
 		'music.remote_format' => 'Formato de audio remoto',
 		'music.preset_flat' => 'Plano',
 		'music.preset_rock' => 'Rock',

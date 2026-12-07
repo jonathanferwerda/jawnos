@@ -108,6 +108,7 @@ $catalog{'en'} = {
 		'music.sync_offset' => 'Sync offset',
 				'music.remote_delay' => 'Remote delay',
 		'music.me_delay' => 'Me audio delay',
+		'music.crossfade' => 'Crossfade',
 		'music.remote_format' => 'Remote audio format',
 		'music.preset_flat' => 'Flat',
 		'music.preset_rock' => 'Rock',
