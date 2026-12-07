@@ -1323,7 +1323,17 @@ sub money_spend_plan {
 		$vendor = undef unless length $vendor;
 	}
 	my %params = (mode => 'spend', period => $period);
-	$params{'vendor'} = $vendor if defined $vendor;
+	if (defined $vendor) {
+		# A noun the appointment layer knows is a spending category (an app), not
+		# a shop; "vendor" stays for a real shop name the ledger would match.
+		my $app = _data_plan_app_from_text($vendor);
+		if (defined $app && length $app) {
+			$params{'app'} = $app;
+		}
+		else {
+			$params{'vendor'} = $vendor;
+		}
+	}
 	return { action => 'money', params => \%params };
 }
 
@@ -2281,6 +2291,35 @@ sub _data_plan_latest_app_stop {
 	return $stop;
 }
 
+# The instant the person got up: the latest stop of the sleep or laydown app
+# when the house records one, otherwise the first activity today. It anchors
+# "since waking up" / "since I got up", which name no single app.
+sub _data_plan_wake_anchor {
+	foreach my $word (qw(sleep laydown)) {
+		my $app = _data_plan_app_resolve_word($word);
+		next unless defined $app && length $app;
+		my $stop = _data_plan_latest_app_stop($app);
+		return $stop if defined $stop;
+	}
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'timestamp'};
+	my ($from) = _data_plan_period_range('today');
+	return undef unless defined $from;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'rows',
+		range   => { column => 'timestamp', from => $from },
+		order   => { column => 'timestamp', dir => 'asc' },
+		limit   => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return undef unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $ts = $rows->[0]{'timestamp'};
+	return (defined $ts && $ts =~ /^\d+$/) ? $ts : undef;
+}
+
 # "how long have I spent <with/on/doing> <app> since <event>" - the event names
 # an app whose latest row is the anchor, and the raw log's own spans (timestamp
 # to stop_timestamp) sum from that instant to now for the target app.
@@ -2297,11 +2336,14 @@ sub _data_plan_duration_since_say {
 	return _data_plan_duration_say($plan, "since $event");
 }
 
-# The app on the left of a "… since <event>" duration question.
+# The app on the left of a "… since <event>" duration question. The whole
+# "since …" tail comes off, including the wake phrases and an explicit
+# start/stop verb, so only the app's own word is left.
 sub _data_plan_duration_app_before_since {
 	my ($norm) = @_;
 	my $t = $norm;
-	$t =~ s/(?<![a-z0-9])since\s+(?:last\s+)?[a-z][a-z0-9_-]*(?:\s+(?:ended|stopped|finished))?\s*\z/ /;
+	$t =~ s/(?<![a-z0-9])since\s+(?:i\s+)?(?:woke\s+up|waking\s+up|got\s+up|getting\s+up)\s*\z/ /;
+	$t =~ s/(?<![a-z0-9])since\s+(?:the\s+)?(?:start\s+of\s+)?(?:last\s+)?[a-z][a-z0-9_-]*(?:\s+(?:ended|stopped|finished|started|began|begun))?\s*\z/ /;
 	my ($word, $ambiguous) = _data_plan_duration_app($t);
 	return undef if $ambiguous || !defined $word;
 	return _data_plan_app_resolve_word($word);
@@ -2314,27 +2356,51 @@ sub _data_plan_duration_app_before_since {
 sub _data_plan_duration_since {
 	my ($norm, $window_app) = @_;
 	return undef unless _data_plan_time_question($norm);
+	my $wake = 0;
 	my $event_word;
 	my $ended = 0;
-	if ($norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s+(?:ended|stopped|finished)\s*\z/) {
+	my $explicit_start = 0;
+	if ($norm =~ /(?<![a-z0-9])since\s+(?:i\s+)?(?:woke\s+up|waking\s+up|got\s+up|getting\s+up)\s*\z/) {
+		$wake = 1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s+(?:ended|stopped|finished)\s*\z/) {
 		$event_word = $1;
 		$ended = 1;
 	}
-	elsif ($norm =~ /(?<![a-z0-9])since\s+(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/) {
+	elsif ($norm =~ /(?<![a-z0-9])since\s+(?:the\s+)?(?:start\s+of\s+)?(?:last\s+)?([a-z][a-z0-9_-]*)\s+(?:started|began|begun)\s*\z/) {
+		$event_word = $1;
+		$explicit_start = 1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])since\s+(?:the\s+)?(?:start\s+of\s+)?(?:last\s+)?([a-z][a-z0-9_-]*)\s*\z/) {
 		$event_word = $1;
 	}
 	else {
 		return undef;
 	}
-	return undef if $event_word eq 'christmas' || $event_word eq 'xmas';
-	my $event_app = _data_plan_app_resolve_word($event_word);
-	return undef unless defined $event_app && length $event_app;
 	my $app = _data_plan_duration_app_before_since($norm);
 	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($norm);
 	return undef unless defined $app && length $app;
-	my $since = $ended
-		? _data_plan_latest_app_stop($event_app)
-		: _data_plan_latest_app_ts($event_app);
+	if ($wake) {
+		my $since = _data_plan_wake_anchor();
+		return undef unless defined $since;
+		return _data_plan_duration_since_say($app, $since, 'since waking up');
+	}
+	return undef if $event_word eq 'christmas' || $event_word eq 'xmas';
+	my $event_app = _data_plan_app_resolve_word($event_word);
+	return undef unless defined $event_app && length $event_app;
+	my $since;
+	if ($ended) {
+		$since = _data_plan_latest_app_stop($event_app);
+	}
+	elsif ($explicit_start) {
+		$since = _data_plan_latest_app_ts($event_app);
+	}
+	else {
+		# A closed event anchors at its stop; an event still running, or one the
+		# house never closed, falls back to its latest start.
+		$since = _data_plan_latest_app_stop($event_app);
+		$since = _data_plan_latest_app_ts($event_app) unless defined $since;
+	}
 	return undef unless defined $since;
 	return _data_plan_duration_since_say($app, $since, $ended ? "$event_word ended" : $event_word);
 }
@@ -2346,13 +2412,26 @@ sub _data_plan_followup {
 	my ($norm, %opts) = @_;
 	my $prev = $opts{'previous_question'};
 	return undef unless defined $prev && length "$prev";
-	return undef unless $norm =~ /\A(?:and\s+)?(?:just\s+)?since\s+(?:last\s+)?([a-z][a-z0-9_-]*)(?:\s+(ended|stopped|finished))?(?:\s+please)?\s*\z/;
-	my $event_word = $1;
-	my $ended = defined $2 ? 1 : 0;
+	# "and since I woke up?" reuses the previous app with the wake anchor.
+	my $wake = $norm =~ /\A(?:and\s+)?(?:just\s+)?since\s+(?:i\s+)?(?:woke\s+up|waking\s+up|got\s+up|getting\s+up)(?:\s+please)?\s*\z/;
+	my $event_word = '';
+	my $verb = '';
+	unless ($wake) {
+		return undef unless $norm =~ /\A(?:and\s+)?(?:just\s+)?since\s+(?:the\s+)?(?:start\s+of\s+)?(?:last\s+)?([a-z][a-z0-9_-]*)(?:\s+(ended|stopped|finished|started|began|begun))?(?:\s+please)?\s*\z/;
+		$event_word = $1;
+		$verb = defined $2 ? lc $2 : '';
+	}
+	my $ended = $verb =~ /^(?:ended|stopped|finished)$/ ? 1 : 0;
+	my $explicit_start = $verb =~ /^(?:started|began|begun)$/ ? 1 : 0;
 	my $prev_norm = _data_plan_normal($prev);
 	return undef unless length $prev_norm;
 	my $app = _data_plan_app_from_text($prev_norm);
 	return undef unless defined $app && length $app;
+	if ($wake) {
+		my $since = _data_plan_wake_anchor();
+		return undef unless defined $since;
+		return _data_plan_duration_since_say($app, $since, 'since waking up');
+	}
 	if ($event_word eq 'christmas') {
 		my $from = _data_plan_christmas_from();
 		my $to = _data_plan_today_end();
@@ -2370,9 +2449,17 @@ sub _data_plan_followup {
 	}
 	my $event_app = _data_plan_app_resolve_word($event_word);
 	return undef unless defined $event_app && length $event_app;
-	my $since = $ended
-		? _data_plan_latest_app_stop($event_app)
-		: _data_plan_latest_app_ts($event_app);
+	my $since;
+	if ($ended) {
+		$since = _data_plan_latest_app_stop($event_app);
+	}
+	elsif ($explicit_start) {
+		$since = _data_plan_latest_app_ts($event_app);
+	}
+	else {
+		$since = _data_plan_latest_app_stop($event_app);
+		$since = _data_plan_latest_app_ts($event_app) unless defined $since;
+	}
 	return undef unless defined $since;
 	return _data_plan_duration_since_say($app, $since, $ended ? "$event_word ended" : $event_word);
 }
@@ -2528,11 +2615,15 @@ sub media_intent_plan {
 	# "volume". Answer the clear shapes here instead.
 	my $volume = _volume_intent_plan($norm);
 	return $volume if $volume;
-	my $seek = _media_seek_intent($norm);
+	my $transport = _media_transport_intent($norm);
+	return $transport if $transport;
+	my $seek = _media_seek_intent($norm, $question);
 	return $seek if $seek;
 
-	if ($norm =~ /(?<![a-z0-9])(?:go\s+to\s+|skip\s+to\s+|play\s+(?:the\s+)?)?(?:the\s+)?(next|previous|prev)\s+(?:chapter|episode|track)(?![a-z0-9])/) {
-		my $dir = $1 eq 'prev' ? 'previous' : $1;
+	# A chapter step is its own transport action; an episode stays with the
+	# media tool ("next episode"), which reads the queue.
+	if ($norm =~ /(?<![a-z0-9])(?:go\s+to\s+|skip\s+to\s+|play\s+(?:the\s+)?)?(?:the\s+)?(next|previous|prev)\s+chapter(?![a-z0-9])/) {
+		my $dir = $1 eq 'next' ? 'chapter_next' : 'chapter_prev';
 		return {
 			action => 'app',
 			app    => 'music',
@@ -2555,64 +2646,132 @@ sub media_intent_plan {
 # "turn the volume up", "turn up the volume by 5", "set the volume to 20%" and
 # "volume down" are a closed shape over the sound app's declared set_volume
 # action. A number outside 5..100 is left to the model/action so it can say the
-# range rather than silently clamp.
+# range rather than silently clamp. The target is this machine unless the person
+# says "house" or "whole house": a bare "turn it up" must not move every room.
 sub _volume_intent_plan {
 	my ($norm) = @_;
 	return undef unless defined $norm && length $norm;
+	my $target = ($norm =~ /(?<![a-z0-9])(?:house|whole\s+house)(?![a-z0-9])/) ? 'all' : 'self';
 	my $sound = { action => 'app', app => 'sound', do => 'set_volume', final => 1 };
-	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(?:the\s+)?(?:house\s+)?volume\s+(?:to\s+)?(\d{1,3})\s*(?:percent|%)?(?![a-z0-9])/) {
+	# Absolute levels come first so "up to 43%" is not read as "up by 10". Each
+	# regex is checked in order; the first that names a level wins.
+	foreach my $re (
+		qr/(?<![a-z0-9])(?:turn|put|set|make)\s+(?:the\s+)?(?:(?:whole\s+)?house\s+)?volume\s+(?:(?:up|down)\s+)?to\s+(\d{1,3})(?![a-z0-9])/,
+		qr/(?<![a-z0-9])(?:turn|put|set|make)\s+(?:up|down)\s+(?:the\s+)?(?:(?:whole\s+)?house\s+)?volume\s+to\s+(\d{1,3})(?![a-z0-9])/,
+		qr/(?<![a-z0-9])(?:turn|put|set|make)\s+(?:the\s+)?(?:(?:whole\s+)?house\s+)?volume\s+(\d{1,3})(?![a-z0-9])/,
+		qr/(?<![a-z0-9])volume\s+(\d{1,3})(?![a-z0-9])/,
+	) {
+		next unless $norm =~ $re;
 		my $level = 0 + $1;
 		return undef unless $level >= 5 && $level <= 100;
-		return { %{$sound}, params => { volume => "$level" } };
+		return { %{$sound}, params => { volume => "$level", target => $target } };
 	}
-	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(?:the\s+)?(?:house\s+)?volume\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+	# A relative step. The (?!\s+to\b) guard keeps "up to 43" from falling here
+	# when an absolute form did not match.
+	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set|make)\s+(?:the\s+)?(?:(?:whole\s+)?house\s+)?volume\s+(up|down)(?!\s+to\b)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
 		my ($dir, $step) = ($1, $2);
 		$step = 10 unless defined $step && length $step;
 		$step = 0 + $step;
 		return undef unless $step > 0 && $step <= 100;
-		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step, target => $target } };
 	}
-	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set)\s+(up|down)\s+(?:the\s+)?(?:house\s+)?volume(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+	if ($norm =~ /(?<![a-z0-9])(?:turn|put|set|make)\s+(up|down)\s+(?:the\s+)?(?:(?:whole\s+)?house\s+)?volume(?!\s+to\b)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
 		my ($dir, $step) = ($1, $2);
 		$step = 10 unless defined $step && length $step;
 		$step = 0 + $step;
 		return undef unless $step > 0 && $step <= 100;
-		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step, target => $target } };
 	}
-	if ($norm =~ /(?<![a-z0-9])volume\s+(up|down)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
+	if ($norm =~ /(?<![a-z0-9])volume\s+(up|down)(?!\s+to\b)(?:\s+(?:by\s+)?(\d{1,3}))?(?![a-z0-9])/) {
 		my ($dir, $step) = ($1, $2);
 		$step = 10 unless defined $step && length $step;
 		$step = 0 + $step;
 		return undef unless $step > 0 && $step <= 100;
-		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step } };
+		return { %{$sound}, params => { delta => ($dir eq 'down' ? '-' : '') . $step, target => $target } };
 	}
 	return undef;
 }
 
-# ---- relative seek ---------------------------------------------------------
-# "fast forward 2 minutes", "rewind 30 seconds", "skip ahead 1 minute". The
-# music transport's seek_delta reads the player's current time and turns the
-# signed seconds into an absolute seek; a bare fast-forward/rewind is 30s.
-sub _media_seek_intent {
+# ---- transport -------------------------------------------------------------
+# A bare control ("play", "pause", "resume"/"unpause", "stop", "next",
+# "previous") is the player's transport step, not a search. "next/previous
+# track" (with or without "skip to"/"go to") is the same step; a named track
+# stays with play_music and "next episode" stays with the media tool.
+sub _media_transport_intent {
 	my ($norm) = @_;
 	return undef unless defined $norm && length $norm;
+	my $t = $norm;
+	$t =~ s/^\s*(?:please\s+|can\s+you\s+|could\s+you\s+)//;
+	$t =~ s/\s+(?:please|now)$//;
+	my $noun = qr/(?:the\s+)?(?:music|track|song|video|player)/;
+	my $step;
+	if ($t =~ /\A(?:play)(?:\s+$noun)?\z/) { $step = 'play'; }
+	elsif ($t =~ /\A(?:pause|hold)(?:\s+$noun)?\z/) { $step = 'pause'; }
+	elsif ($t =~ /\A(?:resume|unpause)(?:\s+$noun)?\z/) { $step = 'resume'; }
+	elsif ($t =~ /\A(?:stop|halt)(?:\s+$noun)?\z/) { $step = 'stop'; }
+	elsif ($t =~ /\Anext(?:\s+(?:track|song))?\z/) { $step = 'next'; }
+	elsif ($t =~ /\A(?:previous|prev)(?:\s+(?:track|song))?\z/) { $step = 'prev'; }
+	elsif ($t =~ /\A(?:go\s+to|skip\s+to|play)\s+(?:the\s+)?(next|previous|prev)\s+(?:track|song)\z/) {
+		$step = ($1 eq 'next') ? 'next' : 'prev';
+	}
+	return undef unless defined $step;
+	return {
+		action => 'app',
+		app    => 'music',
+		do     => 'transport',
+		params => { action => $step },
+		final  => 1,
+	};
+}
+
+# ---- seek ----------------------------------------------------------------
+# "fast forward 2 minutes", "seek back 30s", "rewind" (30s). The music
+# transport's seek_delta reads the player's current time and turns the signed
+# seconds into an absolute move. "seek to 2:30" and "jump to 90 seconds" are
+# absolute positions instead (seek_time, in seconds). An optional app noun may
+# sit before the number ("fast forward the song by 30 seconds").
+sub _media_seek_intent {
+	my ($norm, $question) = @_;
+	return undef unless defined $norm && length $norm;
+	# An absolute m:ss position reads from the raw line, because the normal form
+	# has already split the colon into a space.
+	if (defined $question && length "$question") {
+		my $raw = lc "$question";
+		if ($raw =~ /(?<![a-z0-9])(?:seek|jump|go|skip)\s+(?:to\s+)?(?:(?:the\s+)?(?:music|track|song|video|player)\s+)?(?:to\s+)?(\d{1,3}):([0-5]\d)(?![0-9])/) {
+			my $secs = $1 * 60 + $2;
+			return {
+				action => 'app', app => 'music', do => 'transport',
+				params => { action => 'seek_time', time => $secs }, final => 1,
+			} if $secs >= 1 && $secs <= 3600;
+		}
+	}
+	# An absolute count of seconds after "seek to ...".
+	if ($norm =~ /(?<![a-z0-9])(?:seek|jump|go|skip)\s+(?:(?:the\s+)?(?:music|track|song|video|player)\s+)?to\s+(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)(?![a-z0-9])/) {
+		my ($n, $unit) = (0 + $1, $2);
+		$n *= 60 if $unit =~ /^m/;
+		return {
+			action => 'app', app => 'music', do => 'transport',
+			params => { action => 'seek_time', time => $n }, final => 1,
+		} if $n >= 1 && $n <= 3600;
+	}
+	my $noun = qr/(?:(?:the\s+)?(?:music|track|song|video|player)\s+)?/;
 	my ($dir, $n, $unit);
-	if ($norm =~ /(?<![a-z0-9])(?:fast[- ]?forward|skip\s+ahead|jump\s+forward|go\s+forward|forward)\s+(?:by\s+)?(\d+)\s*(seconds?|secs?|minutes?|mins?)(?![a-z0-9])/) {
+	if ($norm =~ /(?<![a-z0-9])(?:fast[- ]?forward|skip\s+ahead|jump\s+forward|go\s+forward|seek\s+forward|forward)\s+$noun(?:by\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)(?![a-z0-9])/) {
 		($dir, $n, $unit) = ('f', $1, $2);
 	}
-	elsif ($norm =~ /(?<![a-z0-9])(?:rewind|skip\s+back|jump\s+back|go\s+back|back)\s+(?:by\s+)?(\d+)\s*(seconds?|secs?|minutes?|mins?)(?![a-z0-9])/) {
+	elsif ($norm =~ /(?<![a-z0-9])(?:rewind|seek\s+back|skip\s+back|jump\s+back|go\s+back|back)\s+$noun(?:by\s+)?(\d+)\s*(seconds?|secs?|s|minutes?|mins?|m)(?![a-z0-9])/) {
 		($dir, $n, $unit) = ('b', $1, $2);
 	}
-	elsif ($norm =~ /(?<![a-z0-9])(fast[- ]?forward|rewind|skip\s+ahead|skip\s+back)(?![a-z0-9])/) {
+	elsif ($norm =~ /(?<![a-z0-9])(fast[- ]?forward|rewind|seek\s+ahead|seek\s+forward|seek\s+back|skip\s+ahead|skip\s+back)(?![a-z0-9])/) {
 		my $word = $1;
 		($dir, $n, $unit) = ('f', 30, 'seconds');
-		$dir = 'b' if $word =~ /^(?:rewind|skip\s+back)$/;
+		$dir = 'b' if $word =~ /(?:rewind|back)$/;
 	}
 	else {
 		return undef;
 	}
 	$n = 0 + $n;
-	$n *= 60 if $unit =~ /^min/;
+	$n *= 60 if $unit =~ /^m/;
 	return undef unless $n >= 1 && $n <= 3600;
 	my $delta = $dir eq 'b' ? -$n : $n;
 	return {
@@ -2653,6 +2812,53 @@ sub quick_reply_plan {
 	return undef;
 }
 
+# ---- learning a rule by asking ---------------------------------------------
+# "When I say X, Y", "make a rule to Y when I ask X" and "you don't need my
+# confirmation for <app>" are writes to the shared rule list, not client
+# actions. The model used to answer "Remembered:" without calling remember_rule,
+# so recognise the clear shapes here and let the controller write the rule. The
+# magnitude the person said ("up by 10") stays in the sentence verbatim.
+sub _rule_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+
+	# A confirmation waiver names the app it is about; the rule wording must
+	# carry a no-ask phrase, which is what guide_rule_confirmation_waived looks
+	# for.
+	if ($norm =~ /(?<![a-z0-9])you\s+(?:do\s+not|don\s*t)\s+need\s+(?:my\s+)?(?:confirmation|to\s+confirm|confirm)\s+(?:for|on|with|from)\s+(.+)$/) {
+		my $app_text = $1;
+		$app_text =~ s/\s+$//g;
+		my $app = _data_plan_app_from_text($app_text);
+		$app = $app_text unless defined $app && length $app;
+		return undef unless defined $app && length $app;
+		return {
+			action => 'remember_rule',
+			match  => [ 'confirmation', $app ],
+			rule   => "For $app, go without asking for confirmation; do not confirm.",
+			app    => $app,
+		};
+	}
+
+	my ($match, $rule);
+	if ($norm =~ /\Awhen\s+i\s+(?:say|ask|tell\s+you)\s+(.+?)\s+(?:then\s+)?(.+)$/) {
+		($match, $rule) = ($1, $2);
+	}
+	elsif ($norm =~ /\A(?:make|set|create|add)\s+(?:a|the)\s+rule\s+to\s+(.+?)\s+when\s+i\s+(?:say|ask|tell\s+you)\s+(.+)$/) {
+		($rule, $match) = ($1, $2);
+	}
+	else {
+		return undef;
+	}
+	$match =~ s/^\s+|\s+$//g;
+	$rule =~ s/^\s+|\s+$//g;
+	$match =~ s/^["']|["']$//g;
+	return undef unless length $match && length $rule;
+	return undef if $match =~ /\A(?:a|an|the)\z/;
+	return { action => 'remember_rule', match => [ $match ], rule => $rule };
+}
+
 # ---- the learned start time ------------------------------------------------
 # "what time do I usually start <app>" reads the time-of-day rollup another
 # change adds. The mean is a value to say, not a plan the browser runs, so the
@@ -2663,15 +2869,22 @@ sub _data_plan_timeofday {
 	my ($norm, %opts) = @_;
 	return undef unless defined $norm && length $norm;
 	my $app_text;
-	if ($norm =~ /(?<![a-z0-9])what time do i (?:usually |normally )?(?:start|begin|have)\s+(.+)$/) {
+	if ($norm =~ /(?<![a-z0-9])what time do i (?:usually |normally )?(?:start|begin|have|eat)\s+(.+)$/) {
 		$app_text = $1;
 	}
-	elsif ($norm =~ /(?<![a-z0-9])when do i (?:usually |normally )(?:start|begin|have)\s+(.+)$/) {
+	elsif ($norm =~ /(?<![a-z0-9])when do i (?:usually |normally )(?:start|begin|have|eat)\s+(.+)$/) {
 		$app_text = $1;
 	}
 	else {
 		return undef;
 	}
+	# "on Monday" narrows the read to that weekday's rollup row; without it the
+	# all-rows mean is used.
+	my $kind = 'all';
+	if ($norm =~ /(?<![a-z0-9])on\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![a-z0-9])/) {
+		$kind = $1;
+	}
+	$app_text =~ s/(?<![a-z0-9])on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*$//;
 	$app_text =~ s/\s+$//g;
 	return undef unless length $app_text;
 	my $cols = _data_plan_columns('appointments_timeofday');
@@ -2683,7 +2896,7 @@ sub _data_plan_timeofday {
 		metric  => 'rows',
 		filters => [
 			{ column => 'app',  op => '=', value => $app },
-			{ column => 'kind', op => '=', value => 'all' },
+			{ column => 'kind', op => '=', value => $kind },
 		],
 		limit => 1,
 	};
@@ -2852,6 +3065,21 @@ sub actions_prompt {
 		my $ddesc = 'Read the person\'s records: count, sum, avg, min or max over a table, with filters, group, range, order and limit. Use it for a counted, grouped, averaged or time-ranged question; never invent a table or column - the catalog is the authority. Catalog: '
 			. $data_facts;
 		$lines .= '  ' . $dex . $dgap . $ddesc . "\n";
+	}
+	# Two verbs the controller handles itself (a rule write, and closing
+	# windows) are not in the app-bridge table; offer their exact shapes here so
+	# the model names a real action rather than narrating one.
+	if (!$only || ref $only ne 'HASH' || $only->{'remember_rule'}) {
+		my $rex = '{"action":"remember_rule","match":["lights"],"rule":"turn them down"}';
+		$lines .= '  ' . $rex . '  ' . "remember a behavioural rule: \"match\" is the words that call it up, \"rule\" is one short sentence; keep any magnitude in the sentence\n";
+	}
+	if (!$only || ref $only ne 'HASH' || $only->{'forget_rule'}) {
+		my $fex = '{"action":"forget_rule","match":"lights"}';
+		$lines .= '  ' . $fex . '  ' . "forget a remembered rule, by its words or its position\n";
+	}
+	if (!$only || ref $only ne 'HASH' || $only->{'close_windows'}) {
+		my $cex = '{"action":"close_windows","app":"mail","all":0}';
+		$lines .= '  ' . $cex . '  ' . "close one app's window (\"app\") or every open window (\"all\":1)\n";
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine

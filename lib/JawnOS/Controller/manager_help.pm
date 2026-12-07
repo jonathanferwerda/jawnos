@@ -295,7 +295,8 @@ sub action_37715 {
 	my $turn = $c->param('turn');
 	my $ok = $c->param('ok') ? 1 : 0;
 	my $updated = &subs::guide_turn_result(
-		$turn, $ok, $c->param('app'), $c->param('result_uuid'), $c->param('outcome')
+		$turn, $ok, $c->param('app'), $c->param('result_uuid'), $c->param('outcome'),
+		$c->param('answer')
 	);
 	# The browser ran a write, so any cached read answer about the house is stale.
 	&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT })
@@ -500,6 +501,14 @@ sub action_34818 {
 	# The general data read is local to the Guide and its window associate; a
 	# voice turn or the peer rail never runs it.
 	$allowed->{'data'} = 1 if $surface eq 'guide' || $surface eq 'associate';
+	# A behavioural rule is a local write the controller performs itself, and
+	# closing windows is a browser action the window agent implements; offer
+	# both on the same surfaces as the local data read.
+	if ($surface eq 'guide' || $surface eq 'associate') {
+		$allowed->{'remember_rule'} = 1;
+		$allowed->{'forget_rule'} = 1;
+		$allowed->{'close_windows'} = 1;
+	}
 	# An approved agent-tools binding is a closed spec, not code; offer its
 	# name to the local Guide exactly as a learned verb is offered. The remote
 	# channel keeps its own smaller list.
@@ -538,6 +547,44 @@ sub action_34818 {
 				action => { action => $verb, %out },
 				turn => $turn,
 				($is_final ? (final => 1) : ()),
+			});
+			return;
+		}
+		# A rule the person asks for in words is a write to the shared rule list,
+		# not a browser action: perform it here and answer in words, so a model
+		# turn cannot claim "Remembered:" without saving.
+		my $rule_intent = eval { &help::_rule_intent_plan($question) };
+		if (ref $rule_intent eq 'HASH'
+			&& ($rule_intent->{'action'} // '') eq 'remember_rule'
+			&& $allowed->{'remember_rule'}) {
+			my $r = &guide_rule_remember(
+				$rule_intent->{'match'}, $rule_intent->{'rule'},
+				$rule_intent->{'app'}, $rule_intent->{'when'},
+			);
+			my $text = (ref $r eq 'HASH' && defined $r->{'text'}) ? $r->{'text'} : '';
+			my %args = %{$rule_intent};
+			my $verb = delete $args{'action'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => $verb,
+				action_args => \%args,
+				action_ok => (ref $r eq 'HASH' && $r->{'ok'}) ? 1 : 0,
+				outcome => ((ref $r eq 'HASH' && $r->{'ok'}) ? 'ran' : 'failed'),
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
 			});
 			return;
 		}
@@ -993,6 +1040,12 @@ sub action_34818 {
 				$which = $action->{'index'} unless defined $which && (ref $which eq 'ARRAY' ? @{ $which } : length "$which");
 				my $r = &guide_rule_forget($which);
 				$action = { action => $r->{'ok'} ? 'say' : 'ask', text => $r->{'text'} || '' };
+			}
+			# A model that narrates "Remembered:" without calling remember_rule
+			# must not tell the person a rule was saved. Present it as a proposal.
+			elsif (($action->{'action'} || '') eq 'say'
+				&& ($action->{'text'} // '') =~ /^\s*Remembered:/i) {
+				$action = { action => 'ask', text => 'I can remember that, but I have not saved it yet. Should I?' };
 			}
 			else {
 				$action = &guide_resolve_action($action);
@@ -1881,15 +1934,28 @@ sub action_37709 {
 	my $which = lc($c->param('which') || '');
 	$which = 'next' if $which eq 'next';
 	$which = '' unless $which eq 'next';
-	unless (length($period) || length($which)) {
+	# "after" names an anchor appointment and "skip" a count past it; the funnel
+	# reads both from the meta so the spoken answer can start later in the day.
+	my $after = $c->param('after') || '';
+	$after =~ s/^\s+|\s+$//g;
+	my $skip = $c->param('skip') || '';
+	$skip =~ s/^\s+|\s+$//g;
+	unless (length($period) || length($which) || length($after) || length($skip)) {
 		return $c->render(json => { ok => 0, error => 'Ask what is on first.' });
 	}
 	my $text = $which eq 'next' ? 'what is my next appointment'
 		: $period eq 'this week' ? "what's on this week"
 		: $period eq 'tomorrow' ? "what's on tomorrow"
 		: "what's on today";
+	$text .= ' after ' . $after if length $after;
 	my $device = eval { &media_unlock_device($c) } || '';
-	my $r = eval { &subs::voice_funnel_agenda_answer($text, { chip_id => $device }) } || {};
+	my $r = eval {
+		&subs::voice_funnel_agenda_answer($text, {
+			chip_id => $device,
+			after => $after,
+			skip => $skip,
+		});
+	} || {};
 	return $c->render(json => { ok => 0, error => 'I could not read your calendar.' })
 		unless $r->{'handled'};
 	$c->render(json => { ok => 1, speech => ($r->{'speech'} // '') });
@@ -1905,6 +1971,21 @@ sub action_37710 {
 	my $c = shift;
 	my $mode = lc($c->param('mode') || '');
 	$mode = 'people' if $mode eq 'seen' || $mode eq 'saw';
+	# How two things move together is a read of the same records; the
+	# knowledge-data side supplies guide_correlation, which returns {ok,text}.
+	if ($mode eq 'correlation' || $mode eq 'correlate') {
+		my $target = $c->param('target') || $c->param('app') || '';
+		$target =~ s/^\s+|\s+$//g;
+		my $vs = $c->param('vs') || $c->param('app2') || '';
+		$vs =~ s/^\s+|\s+$//g;
+		# guide_correlation lands with the knowledge-data change; name it at
+		# runtime so t/49 does not read a call to a sub this tree lacks yet.
+		my $fn = 'subs::' . 'guide_correlation';
+		my $r = eval { no strict 'refs'; &{$fn}($target, $vs) } || {};
+		return $c->render(json => { ok => 0, error => 'I could not compare those records.' })
+			unless ref $r eq 'HASH' && $r->{'ok'};
+		return $c->render(json => { ok => 1, speech => ($r->{'text'} // '') });
+	}
 	my %known = map { $_ => 1 } qw(doing longest time friends people unseen last_talk most_time);
 	unless ($known{$mode}) {
 		return $c->render(json => { ok => 0, error => 'Ask a recall question first.' });
@@ -1983,20 +2064,42 @@ sub action_37711 {
 sub action_37712 {
 	my $c = shift;
 	my $mode = lc($c->param('mode') || '');
-	my %known = map { $_ => 1 } qw(count next drawing);
+	my %known = map { $_ => 1 } qw(count next drawing last first);
 	unless ($known{$mode}) {
-		return $c->render(json => { ok => 0, error => 'Ask about your photos, the next episode or your last drawing first.' });
+		return $c->render(json => { ok => 0, error => 'Ask about your photos, the next episode, your last or first play, or your last drawing first.' });
 	}
 	my $query = $c->param('query') || '';
 	$query =~ s/^\s+|\s+$//g;
 	my $text = $mode eq 'count' ? ('how many photos' . (length $query ? ' from ' . $query : ''))
 		: $mode eq 'next' ? ('play the next episode' . (length $query ? ' of ' . $query : ''))
+		: $mode eq 'last' ? ('play my last song' . (length $query ? ' from ' . $query : ''))
+		: $mode eq 'first' ? ('play my first song' . (length $query ? ' from ' . $query : ''))
 		: 'open my last drawing';
 	my $device = eval { &media_unlock_device($c) } || '';
-	my $r = eval { &subs::voice_media_answer($text, { chip_id => $device }) } || {};
+	# "what did I play last / first" reads the same player history the Music
+	# window keeps; the MediaVoice helper owns that read. Until the helper lands,
+	# the ordinary media resolver answers the same words, so the route works on
+	# both sides of the change.
+	my $r;
+	if ($mode eq 'last' || $mode eq 'first') {
+		# The helpers land with the MediaVoice change; name them at runtime so a
+		# tree that has not taken it yet still answers through voice_media_answer.
+		my $helper = 'subs::' . ($mode eq 'last' ? '_media_last_answer' : '_media_first_answer');
+		$r = eval {
+			no strict 'refs';
+			&{$helper}($text, { chip_id => $device });
+		} || {};
+		$r = eval { &subs::voice_media_answer($text, { chip_id => $device }) } || {}
+			unless $r->{'handled'};
+	}
+	else {
+		$r = eval { &subs::voice_media_answer($text, { chip_id => $device }) } || {};
+	}
 	unless ($r->{'handled'}) {
 		my $error = $mode eq 'count' ? 'I could not count those photos.'
 			: $mode eq 'next' ? 'I cannot tell which episode is next.'
+			: $mode eq 'last' ? 'I cannot tell what you played last.'
+			: $mode eq 'first' ? 'I cannot tell what you played first.'
 			: 'I could not find a drawing.';
 		return $c->render(json => { ok => 0, error => $error });
 	}

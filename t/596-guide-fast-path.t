@@ -358,4 +358,31 @@ is($r->{'action'}{'action'}, 'say', 'a learned read answers with no model select
 is($r->{'learned'}, 1, 'and is still marked learned');
 is(turn_by_uuid($r->{'turn'})->{'path'}, 'fast', 'and writes a path fast turn');
 
+# ------------------------------------------------------------ money accounts
+# The clear-intent rule and the fast path both choose a money mode from the
+# words. "Available" wins over a word that only looked like an account, a
+# provider name selects the provider mode, and an account the ledger does not
+# keep is dropped rather than read as zero.
+is_deeply(subs::guide_turn_action_rule({ question => 'the available balance' }),
+	{ action => 'money', params => { mode => 'available' } },
+	'the available balance selects the available figure');
+is_deeply(subs::guide_turn_action_rule({ question => 'the balance of ollama' }),
+	{ action => 'money', params => { mode => 'provider', account => 'ollama' } },
+	'a provider balance selects the provider mode');
+is_deeply(subs::guide_turn_action_rule({ question => 'the balance of nowhere' }),
+	{ action => 'money', params => { mode => 'balance' } },
+	'an account the ledger does not keep is dropped');
+
+reset_turns();
+add_turn(question => 'the balance of ollama', action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'the balance of ollama' })->{'params'},
+	{ mode => 'provider', account => 'ollama' },
+	'the fast path maps a provider too');
+
+reset_turns();
+add_turn(question => 'the available balance', action => 'money', verdict => 1);
+is_deeply(subs::guide_turn_action_fast({ question => 'the available balance' })->{'params'},
+	{ mode => 'available' },
+	'the fast path reads the available balance as available');
+
 done_testing();

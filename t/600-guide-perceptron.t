@@ -32,6 +32,17 @@ subs::preload($_) for qw(
 subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'guide-perceptron-test' });
 subs::update_database({});
 
+# The money rule validates a named account against the ledger; seed the two
+# accounts these cases name so the read reaches them.
+subs::db_query('delete from ledger_accounts');
+subs::db_insert('ledger_accounts', {
+	uuid => 'fixture-koho', code => '9001', name => 'Koho', app => 'koho', type => 'asset',
+});
+subs::db_insert('ledger_accounts', {
+	uuid => 'fixture-libro', code => '9002', name => 'Libro Chequing',
+	app => 'libro_chequing', type => 'asset',
+});
+
 sub reset_turns { subs::db_query('delete from guide_turn') }
 sub add_turn {
 	my (%over) = @_;

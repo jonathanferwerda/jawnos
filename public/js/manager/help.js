@@ -344,6 +344,7 @@ function helpActionLabel(a) {
 	if (a.action === 'find') { return 'Searching for “' + (a.query || '') + '”…'; }
 	if (a.action === 'lookup') { return 'Looking up “' + (a.query || '') + '” in your records…'; }
 	if (a.action === 'open_app') { return 'Opening ' + (a.app || 'the app') + '…'; }
+	if (a.action === 'close_windows') { return 'Closing ' + (a.all ? 'the windows' : (a.app || 'the window')) + '…'; }
 	if (a.action === 'play_music') { return 'Looking for “' + (a.query || '') + '” to play…'; }
 	if (a.action === 'show_place') { return 'Finding ' + (a.place || 'the place') + ' on the map…'; }
 	if (a.action === 'where_when') { return 'Looking up where you were…'; }
@@ -449,6 +450,13 @@ function helpStagedAlarmSet(panel, alarm) {
 function helpDoAction(a, cb, turn, panel) {
 	a = a || {};
 	if (a.action === 'open_app') {
+		// The start menu is not a window; open it with its own toggle instead of
+		// asking appWindowOpener for a window that does not exist.
+		if (a.app && /^(?:start[\s_-]*menu|start)$/i.test(a.app) && typeof startMenuToggle === 'function') {
+			if ($('#start_menu').attr('toggled') !== 'open') { startMenuToggle({ source: 'guide' }); }
+			cb('Opened the start menu.', 'Done — I opened the start menu.', { ok: true });
+			return;
+		}
 		var open = function () {
 			if (a.app && typeof appWindowOpener === 'function') { appWindowOpener(a.app, Date.now(), { visible: 'yes' }); }
 			cb('Opened the ' + (a.app || '') + ' window.', 'Done — I opened ' + (a.app || 'the app') + '.', { ok: true });
@@ -459,6 +467,20 @@ function helpDoAction(a, cb, turn, panel) {
 			if (r && r.permitted === 0) { cb('That app is hidden here, so I left it shut.', 'That one is hidden here — I left it shut.', { ok: false }); return; }
 			open();
 		}).fail(open);
+		return;
+	}
+	if (a.action === 'close_windows') {
+		// The window agent implements appWindowsCloseAll; a build without it
+		// declines rather than pretending a window was shut.
+		if (typeof appWindowsCloseAll === 'function') {
+			var closed = a.all ? 'the open windows' : (a.app ? ('the ' + a.app + ' window') : 'the window');
+			try {
+				appWindowsCloseAll(a.app || '', !!a.all);
+				cb('Closed ' + closed + '.', 'Done — I closed ' + closed + '.', { ok: true });
+			} catch (e) { cb('I could not close that window.', '', { ok: false }); }
+			return;
+		}
+		cb('I cannot close windows from here yet.', '', { ok: false });
 		return;
 	}
 	if (a.action === 'open_gallery') {

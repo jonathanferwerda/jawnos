@@ -565,8 +565,8 @@ my $seq = 0;
 	my $builtin = help::money_spend_plan('how much did I spend on cigarettes this year');
 	is_deeply(
 		$builtin,
-		{ action => 'money', params => { mode => 'spend', period => 'this_year', vendor => 'cigarettes' } },
-		'with no rule the built-in money planner still answers',
+		{ action => 'money', params => { mode => 'spend', period => 'this_year', app => 'cigarettes' } },
+		'with no rule the built-in money planner still answers, resolving the noun as an app',
 	);
 	ok( !defined help::data_plan_question('what time is it'),
 		'with no rule a question the planner cannot read still returns undef' );

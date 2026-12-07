@@ -274,8 +274,8 @@ is(plan('when did I last use a thingamajig?'), undef,
 	is($LAST_QUERY_PLAN->{'metric'}, 'duration', 'it uses the duration metric');
 	is_deeply($LAST_QUERY_PLAN->{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
 		'the target app filters the raw read');
-	is($LAST_QUERY_PLAN->{'range'}{'from'}, ts(2026, 12, 5, 18, 0, 0),
-		'the range opens at the latest dinner');
+	is($LAST_QUERY_PLAN->{'range'}{'from'}, ts(2026, 12, 5, 18, 30, 0),
+		'a closed dinner anchors at its stop');
 	is($LAST_QUERY_PLAN->{'range'}{'to'}, ts(2026, 12, 6, 12, 0, 0),
 		'and closes at now');
 }

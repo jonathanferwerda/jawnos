@@ -1037,7 +1037,7 @@ sub guide_turn_outcome {
 # change landed. An omitted outcome defaults to worked/failed; a supplied empty
 # one is refused, as guide_turn_outcome refuses one.
 sub guide_turn_result {
-	my ($uuid, $ok, $app, $result_uuid, $outcome) = @_;
+	my ($uuid, $ok, $app, $result_uuid, $outcome, $answer) = @_;
 	return 0 unless defined $uuid && length $uuid;
 	if (defined $outcome && length $outcome) {
 		$outcome = substr("$outcome", 0, 25);
@@ -1055,6 +1055,9 @@ sub guide_turn_result {
 	);
 	$set{'action_app'} = substr("$app", 0, 255) if defined $app && length $app;
 	$set{'action_result_uuid'} = substr("$result_uuid", 0, 255) if defined $result_uuid && length $result_uuid;
+	# A terminal read answers in its observation; the browser reports it here so
+	# the turn (and the lessons built from it) carries what the person was told.
+	$set{'answer'} = substr("$answer", 0, 8000) if defined $answer && length $answer;
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
 	return ($res && $res->rows) ? 1 : 0;
 }
@@ -1466,6 +1469,54 @@ sub _guide_money_account {
 	return $name;
 }
 
+# The provider accounts the money tool can read a balance from even when the
+# ledger has no such account. The knowledge-data side adds the provider mode;
+# naming the provider here is enough for the rule to choose it.
+my %GUIDE_MONEY_PROVIDER = map { $_ => 1 } qw(ollama deepseek openrouter opencode);
+
+# Whether a name is a real ledger account, compared as the slug the ledger keys
+# it by ("libro chequing" -> "libro_chequing"). The account rows are the
+# authority; an unknown name is not passed as an account, so the read falls back
+# to its all-accounts shape instead of answering 0.00 for a name nobody keeps.
+sub _guide_money_account_valid {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name && length "$name";
+	my $slug = lc "$name";
+	$slug =~ s/[^a-z0-9]+/_/g;
+	$slug =~ s/^_+|_+$//g;
+	return 0 unless length $slug;
+	my $rows = eval { &subs::db_query('select distinct app from ledger_accounts')->hashes } || [];
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		return 1 if lc($row->{'app'} // '') eq $slug;
+	}
+	return 0;
+}
+
+# The money parameters a clear balance/available question selects, or undef.
+# "available" wins over a word that only looked like an account ("the available
+# balance"), a provider name selects the provider mode, and an account that
+# names no ledger row is dropped rather than read as zero. The remaining words
+# pick the default figure.
+sub _guide_money_params {
+	my ($flat, $has) = @_;
+	$has = {} unless ref $has eq 'HASH';
+	my $account = &_guide_money_account($flat);
+	if (defined $account && length $account) {
+		my $name = lc $account;
+		return { mode => 'available' } if $name =~ /^(?:available|available balance|the available balance)$/;
+		my $slug = $name;
+		$slug =~ s/[^a-z0-9]+/_/g;
+		$slug =~ s/^_+|_+$//g;
+		return { mode => 'provider', account => $slug } if $GUIDE_MONEY_PROVIDER{$slug};
+		return { mode => 'balance', account => $account } if &_guide_money_account_valid($account);
+	}
+	return { mode => 'available' } if $has->{'available'};
+	return { mode => 'balance', account => 'cash' } if $has->{'cash'};
+	return { mode => 'balance' } if $has->{'balance'};
+	return undef;
+}
+
 # The clear-intent money rule: no ledger, no labels. A question that plainly
 # asks for available cash or a balance is a safe read, so the Guide answers it
 # in one turn even when the ledger has no labelled successes. A named account
@@ -1486,15 +1537,8 @@ sub guide_turn_action_rule {
 	foreach my $word (qw(spend spending spent paid pay paying payment payments bill bills owe owed owes worth net runway biggest crypto coin coins holdings)) {
 		return undef if $has{$word};
 	}
-	my $account = &_guide_money_account($flat);
-	return { action => 'money', params => { mode => 'balance', account => $account } }
-		if defined $account && length $account;
-	return { action => 'money', params => { mode => 'balance' } }
-		if $has{'balance'};
-	return { action => 'money', params => { mode => 'available' } }
-		if $has{'available'};
-	return { action => 'money', params => { mode => 'balance', account => 'cash' } }
-		if $has{'cash'};
+	my $money = &_guide_money_params($flat, \%has);
+	return { action => 'money', params => $money } if $money;
 	return { action => 'money', params => { mode => 'available' } }
 		if $flat =~ /\bhow\s+much\s+money\b/;
 	return undef;
@@ -1792,13 +1836,7 @@ sub _guide_fast_params {
 		return undef if $has{$word};
 	}
 	if ($action eq 'money') {
-		my $account = &_guide_money_account($legacy);
-		return { mode => 'balance', account => $account }
-			if defined $account && length $account;
-		return { mode => 'available' } if $has{'available'};
-		return { mode => 'balance', account => 'cash' } if $has{'cash'};
-		return { mode => 'balance' } if $has{'balance'};
-		return undef;
+		return &_guide_money_params($legacy, \%has);
 	}
 	foreach my $word ( @{ $rule->{'any'} || [] } ) {
 		return { %{ $GUIDE_FAST_PARAMS{$action} } } if $has{$word};

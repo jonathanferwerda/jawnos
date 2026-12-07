@@ -62,28 +62,48 @@ subs::db_query('delete from guide_turn');
 		'opening music alone is not the play intent');
 }
 
-# ---- media: next / previous transport --------------------------------------
+# ---- media: transport and chapters -----------------------------------------
 {
 	my $got = help::media_intent_plan('next chapter');
 	is_deeply($got, {
 		action => 'app', app => 'music', do => 'transport',
-		params => { action => 'next' }, final => 1,
-	}, 'next chapter is the Music transport step');
+		params => { action => 'chapter_next' }, final => 1,
+	}, 'next chapter steps a chapter, not the episode queue');
 
-	$got = help::media_intent_plan('go to the previous episode');
-	is_deeply($got, {
-		action => 'app', app => 'music', do => 'transport',
-		params => { action => 'previous' }, final => 1,
-	}, 'go to the previous episode steps back');
+	$got = help::media_intent_plan('go to the previous chapter');
+	is_deeply($got->{'params'}, { action => 'chapter_prev' },
+		'previous chapter steps back a chapter');
+
+	is(help::media_intent_plan('go to the previous episode'), undef,
+		'an episode step stays with the media tool');
 
 	$got = help::media_intent_plan('skip to the next track');
 	is_deeply($got->{'params'}, { action => 'next' },
 		'skip to the next track steps forward');
 
+	for my $case (
+		[ 'play', 'play' ],
+		[ 'pause', 'pause' ],
+		[ 'pause the music', 'pause' ],
+		[ 'resume', 'resume' ],
+		[ 'unpause', 'resume' ],
+		[ 'stop', 'stop' ],
+		[ 'next', 'next' ],
+		[ 'previous', 'prev' ],
+		[ 'previous track', 'prev' ],
+	) {
+		my ($question, $action) = @{$case};
+		my $intent = help::media_intent_plan($question);
+		is($intent && $intent->{'params'}{'action'}, $action,
+			"\"$question\" is the $action transport step");
+	}
+
 	is(help::media_intent_plan('what is next'), undef,
 		'next without a media word is not the transport');
 	is(help::media_intent_plan('previous appointments this week'), undef,
 		'previous without chapter/episode/track is not the transport');
+	is(help::media_intent_plan('play jazz'), undef,
+		'a named play is not the bare transport');
 }
 
 # ---- media: relative seek --------------------------------------------------
@@ -98,6 +118,10 @@ subs::db_query('delete from guide_turn');
 		[ 'jump back 10 seconds', -10 ],
 		[ 'fast forward', 30 ],
 		[ 'rewind', -30 ],
+		[ 'seek forward 30 seconds', 30 ],
+		[ 'seek back 45s', -45 ],
+		[ 'fast forward the music by 30 seconds', 30 ],
+		[ 'rewind the song 20 seconds', -20 ],
 	) {
 		my ($question, $delta) = @{$case};
 		is_deeply(
@@ -113,6 +137,48 @@ subs::db_query('delete from guide_turn');
 		'an unsupported unit is left to the model');
 	is(help::media_intent_plan('go back a track'), undef,
 		'a track step is not a time seek');
+
+	# An absolute position: m:ss reads from the raw line, and "seek to N seconds"
+	# is the same kind of move.
+	for my $case (
+		[ 'seek to 2:30', 150 ],
+		[ 'jump to 1:05', 65 ],
+		[ 'seek to 90 seconds', 90 ],
+	) {
+		my ($question, $time) = @{$case};
+		is_deeply(help::media_intent_plan($question), {
+			action => 'app', app => 'music', do => 'transport',
+			params => { action => 'seek_time', time => $time }, final => 1,
+		}, "$question seeks to $time seconds");
+	}
+}
+
+# ---- volume: this machine unless the whole house ---------------------------
+{
+	my $self = sub {
+		my ($params) = @_;
+		return { action => 'app', app => 'sound', do => 'set_volume', final => 1, params => $params };
+	};
+	is_deeply(help::media_intent_plan('turn the volume up to 43'),
+		$self->({ volume => '43', target => 'self' }),
+		'"up to 43" is an absolute level on this machine');
+	is_deeply(help::media_intent_plan('set the volume to 20'),
+		$self->({ volume => '20', target => 'self' }),
+		'a named level is absolute');
+	is_deeply(help::media_intent_plan('volume 30'),
+		$self->({ volume => '30', target => 'self' }),
+		'a bare percentage is a level');
+	is_deeply(help::media_intent_plan('turn up the volume'),
+		$self->({ delta => '10', target => 'self' }),
+		'a bare turn up is a +10 step');
+	is_deeply(help::media_intent_plan('turn down the volume by 5'),
+		$self->({ delta => '-5', target => 'self' }),
+		'a named step goes down');
+	is_deeply(help::media_intent_plan('turn the whole house volume up to 60'),
+		$self->({ volume => '60', target => 'all' }),
+		'"whole house" moves every room');
+	is(help::media_intent_plan('set the volume to 3'), undef,
+		'an out-of-range level stays with the model');
 }
 
 # ---- completion acknowledgments --------------------------------------------
@@ -288,7 +354,7 @@ sub act {
 	is($out->{'action'}{'action'}, 'app', 'next chapter answers with the app action');
 	is($out->{'action'}{'app'}, 'music', 'against music');
 	is($out->{'action'}{'do'}, 'transport', 'through its transport');
-	is_deeply($out->{'action'}{'params'}, { action => 'next' }, 'stepping next');
+	is_deeply($out->{'action'}{'params'}, { action => 'chapter_next' }, 'stepping a chapter');
 	is($out->{'final'}, 1, 'the transport reply is final');
 	is($calls, 0, 'the model is not called');
 }

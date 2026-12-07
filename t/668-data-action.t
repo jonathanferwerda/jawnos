@@ -192,22 +192,22 @@ sub run_data {
 {
 	is_deeply(
 		help::media_intent_plan('turn the volume up'),
-		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '10' }, final => 1 },
-		'turn the volume up sets a positive delta',
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '10', target => 'self' }, final => 1 },
+		'turn the volume up sets a positive delta on this machine',
 	);
 	is_deeply(
 		help::media_intent_plan('turn up the volume by 5'),
-		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '5' }, final => 1 },
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '5', target => 'self' }, final => 1 },
 		'turn up the volume by N is the step the person said',
 	);
 	is_deeply(
 		help::media_intent_plan('set the volume to 20%'),
-		{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => '20' }, final => 1 },
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => '20', target => 'self' }, final => 1 },
 		'set the volume to N percent sets the level',
 	);
 	is_deeply(
 		help::media_intent_plan('volume down'),
-		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '-10' }, final => 1 },
+		{ action => 'app', app => 'sound', do => 'set_volume', params => { delta => '-10', target => 'self' }, final => 1 },
 		'volume down is a negative delta',
 	);
 	ok(!defined help::media_intent_plan('set the volume to 200%'),

@@ -259,6 +259,12 @@ function helpActionSig(a) {
 function helpAgentAnswer(obs, turn) {
 	jawnos_help_chat.push({ role: 'assistant', content: obs });
 	helpGuideAnswer(obs, turn);
+	// A terminal read's observation is the answer the person asked for; report
+	// it back so the turn ledger (and the lessons built from it) keeps what was
+	// said instead of an empty answer.
+	if (turn && obs) {
+		$.post('/manager/help/outcome', { turn: turn, ok: 1, answer: obs, outcome: 'ran' });
+	}
 }
 
 function helpAgentStep(n, run) {

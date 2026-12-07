@@ -128,6 +128,20 @@ is($row->{'outcome'}, 'worked', 'the outcome is stored');
 ok(length($row->{'outcome_at'} // ''), 'the outcome time is stored');
 is(subs::guide_turn_outcome($uuid, ''), 0, 'an empty outcome is refused');
 
+# A terminal read reports its observation back through guide_turn_result, so an
+# act turn written with an empty answer learns the words the person saw.
+my $read_uuid = subs::guide_turn_open({
+	surface => 'act', path => 'model', question => 'how many photos', answer => '',
+});
+is(subs::guide_turn_result($read_uuid, 1, '', '', 'ran', 'You have 12 photos.'), 1,
+	'a read result can carry its answer');
+is(turn_by_uuid($read_uuid)->{'answer'}, 'You have 12 photos.',
+	'the observation is stored as the answer');
+is(subs::guide_turn_result($read_uuid, 1, '', '', 'ran', ''), 1,
+	'an empty answer still updates the outcome');
+is(turn_by_uuid($read_uuid)->{'answer'}, 'You have 12 photos.',
+	'the stored answer survives an empty report');
+
 # --------------------------------------------------------------- acting turn
 my $act_uuid = subs::guide_turn_open({
 	surface => 'act',
