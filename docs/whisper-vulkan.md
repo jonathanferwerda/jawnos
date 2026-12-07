@@ -12,7 +12,8 @@ existing `~/whisper.cpp/build/bin/whisper-cli` is never configured or written.
   script prints the source commit/version and stops; it does not patch the tree
   or guess.
 - Checks CMake, a C and C++ compiler, `glslc`/shaderc, the Vulkan headers,
-  `vulkaninfo`, and a Vulkan device from `vulkaninfo --summary`.
+  the SPIR-V headers, `vulkaninfo`, and a Vulkan device from
+  `vulkaninfo --summary`.
 - Configures a separate directory (default `<source>/build-vulkan`) with
   `-DGGML_VULKAN=ON -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=ON
   -DCMAKE_BUILD_TYPE=Release`, then compiles with at most four jobs, under
@@ -30,11 +31,16 @@ The script names these when something is missing and exits non-zero; it never
 installs packages:
 
 ```
-sudo pacman -S --needed vulkan-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools
+sudo pacman -S --needed vulkan-headers spirv-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools
 ```
 
 `vulkan-tools` supplies `vulkaninfo`; `vulkan-intel` supplies the Intel ICD
-(`vulkan-radeon` is the AMD equivalent). `--bench` also needs `ffmpeg`.
+(`vulkan-radeon` is the AMD equivalent). `spirv-headers` supplies
+`/usr/include/spirv/unified1/spirv.h` and the `SPIRV-Headers` CMake config that
+ggml's Vulkan build asks for; without it CMake stops with `Could not find a
+package configuration file provided by "SPIRV-Headers"`. The preflight check
+now looks for that header or config and exits before configure, with the same
+`pacman` line. `--bench` also needs `ffmpeg`.
 
 ## On the laptop
 
@@ -57,7 +63,13 @@ Options:
 --build-dir DIR   another build directory (build/ is refused)
 --jobs N          parallelism, default 4, capped at 4
 --bench FILE      build, then measure CPU and Vulkan on 60 s of the file
+--threads N       benchmark threads, default 4, capped at 4
+--model PATH      benchmark model, default a discovered ggml-base.bin
 ```
+
+The CPU and Vulkan benchmarks each run with `--threads`, not `--jobs`; the
+two are separate knobs. `--model` takes any `ggml-*.bin`, so a larger model
+can be measured without moving it into the source tree.
 
 ## The marker (runtime contract)
 
@@ -67,7 +79,7 @@ The build writes:
 ~/.local/share/jawnos/whisper/whisper-vulkan.json
 ```
 
-with exactly these fields:
+with these fields:
 
 ```json
 {
@@ -86,6 +98,26 @@ with exactly these fields:
 | `gpu` | lowercase `vendorID:deviceID` |
 | `built_at` | UTC ISO-8601 timestamp |
 | `commit` | source short commit, or the CMake version when it is not a git tree |
+
+After a successful `--bench`, the marker is rewritten atomically with one more
+field:
+
+```json
+"bench": {
+   "model": "/home/<you>/.local/share/jawnos/whisper/models/ggml-small.en-q5_1.bin",
+   "threads": 4,
+   "cpu_seconds": 112.16,
+   "vulkan_seconds": 47.39,
+   "ratio": 2.37,
+   "faster": "vulkan"
+}
+```
+
+`cpu_seconds` and `vulkan_seconds` are the measured wall time of that run;
+`ratio` is CPU / Vulkan; `faster` names the backend with the lower measured
+time (a tie reads as `cpu`). Nothing is pre-filled: a failed benchmark writes
+no `bench` object. The runtime currently prefers the marker's `path`; `faster`
+is informative, not a backend switch.
 
 Runtime integration is owned by the engine agent: it will add
 `~/whisper.cpp/build-vulkan/bin/whisper-cli` to the `whisper_cli_bin`
@@ -120,6 +152,11 @@ on the CPU: the script reports that and exits without writing a marker.
   look better than a long subtitle job; measure with the real file.
 - **The CPU still helps.** The Vulkan backend uses the CPU for parts of the
   graph. The thread count passed to the benchmark still matters.
+- **Larger models favour the iGPU.** On the Iris Xe, `small.en-q5_1` with 4
+  threads measured 112.16 s on the CPU and 47.39 s on Vulkan for 60 s of audio,
+  a 2.37× Vulkan win. The iGPU can be slightly slower on `base`: the CPU is
+  already fast there. Measure the model you will use before choosing a backend;
+  do not carry the larger-model result down to `base`.
 - **One device is chosen.** The script prefers an integrated or discrete GPU
   over a CPU/software Vulkan device (llvmpipe). If only llvmpipe is present, it
   treats the machine as having no Vulkan device.
@@ -129,21 +166,26 @@ on the CPU: the script reports that and exits without writing a marker.
 ## Measuring
 
 ```
-perl scripts/whisper_build.pl --bench /path/to/episode.mkv
+perl scripts/whisper_build.pl --jobs 2 --bench /path/episode.mkv --threads 4 --model "$HOME/.local/share/jawnos/whisper/models/ggml-small.en-q5_1.bin"
 ```
 
 The command builds (incrementally) first, then:
 
 1. uses `ffmpeg` to extract 60 seconds as 16 kHz mono PCM;
-2. finds the base model (`ggml-base.bin` under the source or the installed
-   whisper tree, or `JAWNOS_WHISPER_MODEL`);
+2. uses `--model`, or finds `ggml-base.bin` under the source or the installed
+   whisper tree (`JAWNOS_WHISPER_MODEL` also works);
 3. runs the existing CPU `build/bin/whisper-cli` and the new
-   `build-vulkan/bin/whisper-cli` with the same model and thread count;
-4. prints the measured wall seconds for each and the measured ratio.
+   `build-vulkan/bin/whisper-cli` with the same model and `--threads`;
+4. prints the measured wall seconds for each and the measured ratio, then adds
+   the `bench` object to the marker.
 
 It prints only what that one run measured. That is one sample on the current
 machine, not a benchmark suite, and the ratio moves with thermals, the running
 job and the file. Do not quote a speedup you have not measured with `--bench`.
+
+On the laptop, `ggml-small.en-q5_1.bin` with 4 threads measured CPU 112.16 s
+against Vulkan 47.39 s for 60 s of audio, a 2.37× Vulkan win. Measure with the
+model you will actually use: the iGPU's advantage grows with model size.
 
 ## Troubleshooting
 

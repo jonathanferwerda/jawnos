@@ -103,6 +103,24 @@ sub parse_quiet {
 	( $opt, $err ) = parse_quiet( '--bench', 'clip.mkv' );
 	is( $err, '', '--bench is accepted' );
 	is( $opt->{bench}, 'clip.mkv', 'and takes the file' );
+	is( $opt->{threads}, 4, 'the benchmark thread count defaults to four' );
+
+	( $opt, $err ) = parse_quiet( '--threads', '3' );
+	is( $err, '', '--threads 3 is accepted' );
+	is( $opt->{threads}, 3, 'and honoured' );
+
+	( $opt, $err ) = parse_quiet( '--threads', '8' );
+	is( $err, '', 'a large --threads is accepted' );
+	is( $opt->{threads}, 4, 'and capped at four (house rule)' );
+	ok( $opt->{threads_capped}, 'and says it was capped' );
+
+	( $opt, $err ) = parse_quiet( '--threads', '0' );
+	ok( !$opt, '--threads 0 is refused' );
+	like( $err, qr/positive integer/, 'with an actionable error' );
+
+	( $opt, $err ) = parse_quiet( '--model', '/models/ggml-small.en-q5_1.bin' );
+	is( $err, '', '--model is accepted' );
+	is( $opt->{model}, '/models/ggml-small.en-q5_1.bin', 'and takes the path' );
 
 	( $opt, $err ) = parse_quiet( '--help' );
 	is( $err, '', '--help is accepted' );
@@ -194,21 +212,38 @@ sub parse_quiet {
 	ok( !exists $missing{'a C++ compiler (c++/g++/clang++)'}, 'the C++ compiler is found' );
 	ok( exists $missing{'glslc or shaderc (glslc/shaderc)'}, 'glslc/shaderc is missing' );
 	ok( exists $missing{'Vulkan headers (vulkan-headers)'}, 'the Vulkan headers are missing' );
+	ok( exists $missing{'SPIR-V headers (spirv-headers)'}, 'the SPIR-V headers are missing' );
 	ok( exists $missing{'vulkaninfo (vulkan-tools)'}, 'vulkaninfo is missing' );
 
 	my $line = WhisperBuild::missing_dependency_report( $deps->{missing} );
 	unlike( $line, qr/\n/, 'the report is one actionable line' );
 	like( $line, qr/pacman -S --needed/, 'with an install command' );
-	for my $package (qw(vulkan-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools)) {
+	for my $package (qw(vulkan-headers spirv-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools)) {
 		like( $line, qr/\b\Q$package\E\b/, "and names $package" );
 	}
+}
+
+# --- missing SPIR-V headers stop before configure ---------------------------
+{
+	my $dir = fixture();
+	unlink("$dir/sdk/include/spirv/unified1/spirv.h") or die "unlink: $!";
+	local $ENV{'HOME'}               = "$dir/home";
+	local $ENV{'JAWNOS_WHISPER_SRC'} = "$dir/src";
+	local $ENV{'VULKAN_SDK'}         = "$dir/sdk";
+	local $ENV{'PATH'}               = "$dir/bin";
+	my ( $status, $out, $err ) = capture( $perl, "$dir/scripts/whisper_build.pl" );
+	isnt( $status, 0, 'missing SPIR-V headers fail' );
+	like( $out . $err, qr/SPIR-V headers \(spirv-headers\)/, 'and are named' );
+	like( $out . $err, qr/pacman -S --needed .*spirv-headers/,
+		'with an install line that names the package' );
+	ok( !-e "$dir/src/build-vulkan", 'and configure never starts' );
 }
 
 # --- a complete dependency set and a device ---------------------------------
 {
 	my $dir = tempdir( CLEANUP => 1 );
 	my $bin = "$dir/bin";
-	make_path( $bin, "$dir/sdk/include/vulkan" );
+	make_path( $bin, "$dir/sdk/include/vulkan", "$dir/sdk/include/spirv/unified1" );
 	write_fake( "$bin/cmake", "exit 0;\n" );
 	write_fake( "$bin/cc",    "exit 0;\n" );
 	write_fake( "$bin/c++",   "exit 0;\n" );
@@ -227,6 +262,9 @@ OUT
 	open( my $fh, '>', "$dir/sdk/include/vulkan/vulkan.h" ) or die $!;
 	print {$fh} "/* fixture */\n";
 	close $fh;
+	open( my $sp, '>', "$dir/sdk/include/spirv/unified1/spirv.h" ) or die $!;
+	print {$sp} "/* fixture */\n";
+	close $sp;
 
 	local $ENV{'PATH'}       = $bin;
 	local $ENV{'VULKAN_SDK'} = "$dir/sdk";
@@ -302,13 +340,69 @@ OUT
 	is_deeply( $decoded, $payload, 'and round-trips' );
 }
 
+# --- bench controls: threads and model reach the command --------------------
+{
+	my $dir = tempdir( CLEANUP => 1 );
+	my $log = "$dir/args.log";
+	my $fake = write_fake( "$dir/whisper-cli", <<"BODY" );
+open(my \$fh, '>>', '$log') or exit 1;
+print {\$fh} join(' ', \@ARGV), "\\n";
+close \$fh;
+exit 0;
+BODY
+	my ( $seconds, $error ) = WhisperBuild::bench_one(
+		$fake, '/models/ggml-small.en-q5_1.bin', '/tmp/sample.wav', 4
+	);
+	is( $error, '', 'bench_one runs the binary' );
+	ok( defined $seconds, 'and measures wall time' );
+	open( my $fh, '<', $log ) or die $!;
+	my $argv = do { local $/; <$fh> };
+	close $fh;
+	like( $argv, qr/-m \/models\/ggml-small\.en-q5_1\.bin/, 'the model is passed as -m' );
+	like( $argv, qr/-t 4\b/, 'the thread count is passed as -t' );
+}
+
+# --- the bench object records only measured values --------------------------
+{
+	my $bench = WhisperBuild::bench_payload(
+		model          => '/models/ggml-small.en-q5_1.bin',
+		threads        => 4,
+		cpu_seconds    => 112.16,
+		vulkan_seconds => 47.39,
+	);
+	is_deeply(
+		[ sort keys %$bench ],
+		[ sort qw(model threads cpu_seconds vulkan_seconds ratio faster) ],
+		'the bench object has the documented fields'
+	);
+	is( $bench->{model}, '/models/ggml-small.en-q5_1.bin', 'the model is recorded' );
+	is( $bench->{threads}, 4, 'the thread count is recorded' );
+	is( $bench->{cpu_seconds}, 112.16, 'the CPU wall time is recorded' );
+	is( $bench->{vulkan_seconds}, 47.39, 'the Vulkan wall time is recorded' );
+	is( $bench->{ratio}, 2.37, 'the ratio is CPU / Vulkan' );
+	is( $bench->{faster}, 'vulkan', 'the faster backend is named' );
+
+	my $dir = tempdir( CLEANUP => 1 );
+	my $marker = WhisperBuild::marker_path( home => $dir );
+	my $payload = WhisperBuild::marker_payload( path => '/opt/whisper-cli' );
+	$payload->{bench} = $bench;
+	my ( $ok, $err ) = WhisperBuild::write_marker( $payload, $marker );
+	ok( $ok, 'a marker with a bench object is written' ) or diag($err);
+	open( my $fh, '<', $marker ) or die $!;
+	my $json = do { local $/; <$fh> };
+	close $fh;
+	my $decoded = eval { JSON::PP->new->decode($json) };
+	is( $@, '', 'the marker with bench is valid JSON' );
+	is_deeply( $decoded->{bench}, $bench, 'and the bench object round-trips' );
+}
+
 # --- a whole fake-toolchain build -------------------------------------------
 sub fixture {
 	my $dir = tempdir( CLEANUP => 1 );
 	make_path(
 		"$dir/scripts", "$dir/bin", "$dir/home",
 		"$dir/src/ggml", "$dir/src/build/bin", "$dir/src/.git",
-		"$dir/sdk/include/vulkan",
+		"$dir/sdk/include/vulkan", "$dir/sdk/include/spirv/unified1",
 	);
 	copy( $script, "$dir/scripts/whisper_build.pl" ) or die "copy: $!";
 
@@ -330,6 +424,9 @@ sub fixture {
 	open( my $vh, '>', "$dir/sdk/include/vulkan/vulkan.h" ) or die $!;
 	print {$vh} "/* fixture */\n";
 	close $vh;
+	open( my $sp, '>', "$dir/sdk/include/spirv/unified1/spirv.h" ) or die $!;
+	print {$sp} "/* fixture */\n";
+	close $sp;
 
 	my $cmake = <<'PERL';
 use File::Path qw(make_path);
@@ -401,6 +498,54 @@ OUT
 	is( $cpu_text, "#!/bin/sh\necho cpu-sentinel\n", 'the CPU build is untouched' );
 }
 
+# --- a bench run records threads, model and measured times in the marker ----
+{
+	my $dir = fixture();
+	write_fake( "$dir/bin/ffmpeg", <<'BODY' );
+my $out = $ARGV[-1];
+open(my $fh, '>', $out) or exit 1;
+print {$fh} "\0" x 3200;
+close $fh;
+exit 0;
+BODY
+	make_path("$dir/models");
+	my $model = "$dir/models/ggml-small.en-q5_1.bin";
+	open( my $mf, '>', $model ) or die $!;
+	print {$mf} "model fixture\n";
+	close $mf;
+	my $media = "$dir/episode.mkv";
+	open( my $ef, '>', $media ) or die $!;
+	print {$ef} "media fixture\n";
+	close $ef;
+
+	local $ENV{'HOME'}               = "$dir/home";
+	local $ENV{'JAWNOS_WHISPER_SRC'} = "$dir/src";
+	local $ENV{'VULKAN_SDK'}         = "$dir/sdk";
+	local $ENV{'PATH'}               = "$dir/bin";
+	my ( $status, $out, $err ) = capture(
+		$perl, "$dir/scripts/whisper_build.pl",
+		'--bench', $media, '--threads', '3', '--model', $model,
+	);
+	is( $status, 0, 'a bench run with --threads and --model succeeds' ) or diag( $out . $err );
+	like( $out, qr/threads 3/, 'the run reports the chosen thread count' );
+	like( $out, qr/measured wall time/, 'and the measured wall times' );
+
+	my $marker = "$dir/home/.local/share/jawnos/whisper/whisper-vulkan.json";
+	my $doc = {};
+	if ( open( my $fh, '<', $marker ) ) {
+		my $json = do { local $/; <$fh> };
+		close $fh;
+		$doc = eval { JSON::PP->new->decode($json) } || {};
+	}
+	ok( $doc->{bench}, 'the marker carries a bench object' );
+	is( $doc->{bench}{threads}, 3, 'with the requested threads' );
+	is( $doc->{bench}{model}, abs_path($model), 'and the requested model' );
+	like( $doc->{bench}{cpu_seconds}, qr/^\d+(?:\.\d+)?$/, 'and measured CPU seconds' );
+	like( $doc->{bench}{vulkan_seconds}, qr/^\d+(?:\.\d+)?$/, 'and measured Vulkan seconds' );
+	ok( defined $doc->{bench}{ratio}, 'and a measured ratio' );
+	like( $doc->{bench}{faster}, qr/^(?:cpu|vulkan)$/, 'and the faster backend' );
+}
+
 # --- a missing dependency fails before a build ------------------------------
 {
 	my $dir = fixture();
@@ -413,7 +558,7 @@ OUT
 	isnt( $status, 0, 'a missing glslc fails' );
 	like( $out . $err, qr/missing dependencies:/, 'with a missing-dependency line' );
 	like( $out . $err,
-		qr/pacman -S --needed vulkan-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools/,
+		qr/pacman -S --needed vulkan-headers spirv-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools/,
 		'and the Arch packages' );
 	ok( !-e "$dir/src/build-vulkan", 'and starts no build' );
 }

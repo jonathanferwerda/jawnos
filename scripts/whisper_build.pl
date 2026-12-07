@@ -3,7 +3,7 @@
 # Intel/AMD iGPU on Linux, beside (never over) the CPU build.
 #
 #   perl scripts/whisper_build.pl [--jobs N] [--source DIR] [--build-dir DIR]
-#   perl scripts/whisper_build.pl --bench /path/to/episode.mkv
+#   perl scripts/whisper_build.pl --bench /path/to/episode.mkv [--threads N] [--model PATH]
 #
 # The source is $ENV{JAWNOS_WHISPER_SRC} when set, else ~/whisper.cpp. The build
 # goes to <source>/build-vulkan by default; the CPU tree under <source>/build is
@@ -23,6 +23,11 @@
 #   gpu       lowercase vendorID:deviceID, e.g. 8086:46a8
 #   built_at  UTC ISO-8601 timestamp
 #   commit    source short commit, or the CMake version when it is not a git tree
+#
+# After a successful --bench the marker is rewritten atomically with a bench
+# object: { model, threads, cpu_seconds, vulkan_seconds, ratio, faster }. Every
+# number is that run's measured wall time; nothing is assumed. The runtime still
+# selects the marker's path; `faster` is informative only.
 #
 # See docs/whisper-vulkan.md for the laptop run, selection, fallback, iGPU and
 # measurement notes.
@@ -47,17 +52,19 @@ STDOUT->autoflush(1);
 STDERR->autoflush(1);
 
 my $PROG         = 'whisper-vulkan';
-my $MAX_JOBS     = 4;
-my $DEFAULT_JOBS = 4;
-my $MARKER       = 'whisper-vulkan.json';
+my $MAX_JOBS        = 4;
+my $DEFAULT_JOBS    = 4;
+my $MAX_THREADS     = 4;
+my $DEFAULT_THREADS = 4;
+my $MARKER          = 'whisper-vulkan.json';
 my @ARCH_PACKAGES = qw(
-	vulkan-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools
+	vulkan-headers spirv-headers shaderc glslc vulkan-icd-loader vulkan-intel vulkan-tools
 );
 
 sub usage_text {
 	return <<"USAGE";
 usage: perl scripts/whisper_build.pl [--jobs N] [--source DIR] [--build-dir DIR]
-       perl scripts/whisper_build.pl --bench FILE
+       perl scripts/whisper_build.pl --bench FILE [--threads N] [--model PATH]
 
 Build whisper.cpp with the Vulkan (iGPU) backend into a separate directory.
 
@@ -65,10 +72,13 @@ Build whisper.cpp with the Vulkan (iGPU) backend into a separate directory.
   --source DIR    whisper.cpp checkout; default \$JAWNOS_WHISPER_SRC or ~/whisper.cpp
   --build-dir DIR build directory; default <source>/build-vulkan, never build/
   --bench FILE    build, then time the CPU and Vulkan binaries on 60 s of audio
+  --threads N     benchmark threads; default $DEFAULT_THREADS, capped at $MAX_THREADS
+  --model PATH    benchmark model; default a discovered ggml-base.bin
   --help          this text
 
-The CPU build under <source>/build is never touched. A missing dependency, a
-source without GGML_VULKAN, or a failed compile is reported and exits non-zero.
+The CPU build under <source>/build is never touched. A missing dependency
+(including spirv-headers), a source without GGML_VULKAN, or a failed compile is
+reported and exits non-zero.
 USAGE
 }
 
@@ -79,9 +89,11 @@ sub parse_args {
 	my %opt = (
 		jobs           => $DEFAULT_JOBS,
 		jobs_requested => $DEFAULT_JOBS,
+		threads        => $DEFAULT_THREADS,
 		source         => undef,
 		build_dir      => undef,
 		bench          => undef,
+		model          => undef,
 		help           => 0,
 	);
 
@@ -90,9 +102,11 @@ sub parse_args {
 		GetOptionsFromArray(
 			\@args, \%opt,
 			'jobs|j=i'     => \$opt{jobs},
+			'threads|t=i'  => \$opt{threads},
 			'source|s=s'   => \$opt{source},
 			'build-dir|b=s' => \$opt{build_dir},
 			'bench=s'      => \$opt{bench},
+			'model|m=s'    => \$opt{model},
 			'help|h'       => \$opt{help},
 		);
 	};
@@ -107,6 +121,14 @@ sub parse_args {
 	if ($opt{jobs} > $MAX_JOBS) {
 		$opt{jobs}        = $MAX_JOBS;
 		$opt{jobs_capped} = 1;
+	}
+
+	unless (defined $opt{threads} && $opt{threads} =~ /\A\d+\z/ && $opt{threads} >= 1) {
+		return (undef, '--threads wants a positive integer');
+	}
+	if ($opt{threads} > $MAX_THREADS) {
+		$opt{threads}        = $MAX_THREADS;
+		$opt{threads_capped} = 1;
 	}
 	return (\%opt, '');
 }
@@ -327,6 +349,38 @@ sub find_vulkan_header {
 	return undef;
 }
 
+# SPIRV-Headers ships /usr/include/spirv/unified1/spirv.h and the
+# SPIRV-HeadersConfig.cmake that ggml's Vulkan build asks for. Like the Vulkan
+# header check, an explicit VULKAN_SDK narrows the search to that tree.
+sub find_spirv_header {
+	my (%opt) = @_;
+	my $sdk = defined $opt{vulkan_sdk} ? $opt{vulkan_sdk} : $ENV{VULKAN_SDK};
+	if (defined $sdk && length $sdk) {
+		my $header = File::Spec->catfile($sdk, 'include', 'spirv', 'unified1', 'spirv.h');
+		return $header if -f $header;
+		for my $cfg (
+			File::Spec->catfile($sdk, 'lib', 'cmake', 'SPIRV-Headers', 'SPIRV-HeadersConfig.cmake'),
+			File::Spec->catfile($sdk, 'share', 'cmake', 'SPIRV-Headers', 'SPIRV-HeadersConfig.cmake'),
+		) {
+			return $cfg if -f $cfg;
+		}
+		return undef;
+	}
+	for my $dir ('/usr/include', '/usr/local/include', '/opt/vulkan/include') {
+		my $header = File::Spec->catfile($dir, 'spirv', 'unified1', 'spirv.h');
+		return $header if -f $header;
+	}
+	for my $root ('/usr', '/usr/local', '/opt/vulkan') {
+		for my $cfg (
+			File::Spec->catfile($root, 'lib', 'cmake', 'SPIRV-Headers', 'SPIRV-HeadersConfig.cmake'),
+			File::Spec->catfile($root, 'share', 'cmake', 'SPIRV-Headers', 'SPIRV-HeadersConfig.cmake'),
+		) {
+			return $cfg if -f $cfg;
+		}
+	}
+	return undef;
+}
+
 sub parse_vulkaninfo_summary {
 	my ($text) = @_;
 	my @devices;
@@ -430,6 +484,7 @@ sub inspect_dependencies {
 		$shaderc = 1 if $status == 0;
 	}
 	my $header     = find_vulkan_header(%opt);
+	my $spirv      = find_spirv_header(%opt);
 	my $vulkaninfo = $find->('vulkaninfo');
 
 	my @missing;
@@ -438,6 +493,7 @@ sub inspect_dependencies {
 	push @missing, 'a C++ compiler (c++/g++/clang++)' unless $cxx;
 	push @missing, 'glslc or shaderc (glslc/shaderc)' unless $glslc || $shaderc;
 	push @missing, 'Vulkan headers (vulkan-headers)' unless $header;
+	push @missing, 'SPIR-V headers (spirv-headers)' unless $spirv;
 	push @missing, 'vulkaninfo (vulkan-tools)' unless $vulkaninfo;
 
 	my $device;
@@ -459,6 +515,7 @@ sub inspect_dependencies {
 		pkg_config  => $pkg_config,
 		shaderc     => $shaderc,
 		header      => $header,
+		spirv       => $spirv,
 		vulkaninfo  => $vulkaninfo,
 		device      => $device,
 		missing     => \@missing,
@@ -712,9 +769,42 @@ sub extract_wav {
 	return (1, '');
 }
 
+sub resolve_bench_model {
+	my (%args) = @_;
+	my $explicit = $args{model};
+	if (defined $explicit && length $explicit) {
+		my $path = normalize_path(expand_tilde($explicit));
+		return ($path, '') if -f $path;
+		return (undef, "--model $explicit does not exist; pass a ggml-*.bin file");
+	}
+	my $model = find_model(source => $args{source});
+	return ($model, '') if $model;
+	return (undef, 'no benchmark model found; pass --model /path/ggml-*.bin, put ggml-base.bin in '
+		. File::Spec->catdir($args{source}, 'models') . ', or set JAWNOS_WHISPER_MODEL');
+}
+
+# The bench object records only what the run measured. `faster` names the
+# backend with the lower measured wall time (a tie reads as cpu).
+sub bench_payload {
+	my (%args) = @_;
+	my $cpu = $args{cpu_seconds};
+	my $gpu = $args{vulkan_seconds};
+	my $ratio = (defined $cpu && defined $gpu && $gpu > 0) ? $cpu / $gpu : undef;
+	return {
+		model          => defined $args{model} ? $args{model} : '',
+		threads        => 0 + ($args{threads} // 0),
+		cpu_seconds    => defined $cpu ? 0 + sprintf('%.2f', $cpu) : undef,
+		vulkan_seconds => defined $gpu ? 0 + sprintf('%.2f', $gpu) : undef,
+		ratio          => defined $ratio ? 0 + sprintf('%.2f', $ratio) : undef,
+		faster         => (defined $cpu && defined $gpu)
+			? ($gpu < $cpu ? 'vulkan' : 'cpu')
+			: undef,
+	};
+}
+
 sub bench_one {
-	my ($bin, $model, $wav, $jobs) = @_;
-	my @cmd = ($bin, '-m', $model, '-f', $wav, '-t', $jobs);
+	my ($bin, $model, $wav, $threads) = @_;
+	my @cmd = ($bin, '-m', $model, '-f', $wav, '-t', $threads);
 	my $start = time;
 	my ($status, $out, $err) = run_quiet(@cmd);
 	my $seconds = time - $start;
@@ -725,27 +815,33 @@ sub bench_one {
 sub run_bench {
 	my (%args) = @_;
 	my ($src, $build, $media) = @args{qw(source build bench)};
+	my $threads = $args{threads};
+	$threads = $DEFAULT_THREADS
+		unless defined $threads && $threads =~ /\A\d+\z/ && $threads >= 1;
+	$threads = $MAX_THREADS if $threads > $MAX_THREADS;
 
 	my $ffmpeg = find_in_path(['ffmpeg']);
 	unless ($ffmpeg) {
 		print STDERR "$PROG: --bench needs ffmpeg; install: sudo pacman -S --needed ffmpeg\n";
-		return 3;
+		return (3, undef);
 	}
 	my $cpu = File::Spec->catfile($src, 'build', 'bin', 'whisper-cli');
 	unless (-x $cpu) {
 		print STDERR "$PROG: --bench needs the CPU build at $cpu; build it first or omit --bench\n";
-		return 3;
+		return (3, undef);
 	}
 	my $vulkan = whisper_binary($build);
 	unless ($vulkan) {
 		print STDERR "$PROG: --bench needs " . File::Spec->catfile($build, 'bin', 'whisper-cli') . "\n";
-		return 4;
+		return (4, undef);
 	}
-	my $model = find_model(source => $src);
+	my ($model, $model_error) = resolve_bench_model(
+		source => $src,
+		model  => $args{model},
+	);
 	unless ($model) {
-		print STDERR "$PROG: --bench found no base model; put ggml-base.bin in "
-			. File::Spec->catdir($src, 'models') . " or set JAWNOS_WHISPER_MODEL\n";
-		return 3;
+		print STDERR "$PROG: $model_error\n";
+		return (3, undef);
 	}
 
 	my $tmp = tempdir('whisper-bench-XXXXXX', TMPDIR => 1, CLEANUP => 1);
@@ -754,19 +850,19 @@ sub run_bench {
 	my ($ok, $why) = extract_wav($ffmpeg, $media, $wav);
 	unless ($ok) {
 		print STDERR "$PROG: ffmpeg could not make the sample: $why\n";
-		return 3;
+		return (3, undef);
 	}
 
-	print "$PROG: bench: model $model (threads $args{jobs})\n";
-	my ($cpu_seconds, $cpu_error) = bench_one($cpu, $model, $wav, $args{jobs});
+	print "$PROG: bench: model $model (threads $threads)\n";
+	my ($cpu_seconds, $cpu_error) = bench_one($cpu, $model, $wav, $threads);
 	unless (defined $cpu_seconds) {
 		print STDERR "$PROG: CPU run failed: $cpu_error\n";
-		return 4;
+		return (4, undef);
 	}
-	my ($gpu_seconds, $gpu_error) = bench_one($vulkan, $model, $wav, $args{jobs});
+	my ($gpu_seconds, $gpu_error) = bench_one($vulkan, $model, $wav, $threads);
 	unless (defined $gpu_seconds) {
 		print STDERR "$PROG: Vulkan run failed: $gpu_error\n";
-		return 4;
+		return (4, undef);
 	}
 
 	printf "$PROG: measured wall time: CPU %.2f s, Vulkan %.2f s\n",
@@ -775,7 +871,12 @@ sub run_bench {
 		printf "$PROG: measured ratio (CPU / Vulkan): %.2fx\n",
 			$cpu_seconds / $gpu_seconds;
 	}
-	return 0;
+	return (0, bench_payload(
+		model          => $model,
+		threads        => $threads,
+		cpu_seconds    => $cpu_seconds,
+		vulkan_seconds => $gpu_seconds,
+	));
 }
 
 # --- main --------------------------------------------------------------------
@@ -792,6 +893,7 @@ sub main {
 		return 0;
 	}
 	print "$PROG: --jobs capped at $MAX_JOBS (house rule)\n" if $opt->{jobs_capped};
+	print "$PROG: --threads capped at $MAX_THREADS (house rule)\n" if $opt->{threads_capped};
 
 	my ($src, $src_error) = resolve_source_root(source => $opt->{source});
 	unless ($src) {
@@ -859,12 +961,23 @@ sub main {
 	print "$PROG: select it with JAWNOS_WHISPER_CLI=$bin (or let the marker be read)\n";
 
 	if (defined $opt->{bench}) {
-		return run_bench(
-			source => $src,
-			build  => $build,
-			bench  => $opt->{bench},
-			jobs   => $opt->{jobs},
+		my ($status, $bench) = run_bench(
+			source  => $src,
+			build   => $build,
+			bench   => $opt->{bench},
+			threads => $opt->{threads},
+			model   => $opt->{model},
 		);
+		if ($status == 0 && $bench) {
+			$payload->{bench} = $bench;
+			my ($updated, $update_error) = write_marker($payload, $marker);
+			unless ($updated) {
+				print STDERR "$PROG: the bench ran, but the marker could not be updated: $update_error\n";
+				return 4;
+			}
+			print "$PROG: marker: bench recorded in $marker\n";
+		}
+		return $status;
 	}
 	return 0;
 }
