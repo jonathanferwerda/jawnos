@@ -51,11 +51,13 @@ function jawnClipSend(blob, opts) {
 	});
 }
 
-function helpListenToggle(onText) {
+function helpListenToggle(onText, el) {
+	var win = helpWindowFor(el);
+	if (win.length) { helpActiveWindow = win; }
 	if (jawnClipListening()) { jawnClipStop(); return; }
 	if (typeof jawnSpeechOemListening === 'function' && jawnSpeechOemListening()) { jawnSpeechOemStop(); return; }
-	helpShowChat(true);
-	var fill = onText || function (text) { $('#help_question').val(text); };
+	helpShowChat(true, win);
+	var fill = onText || function (text) { win.find('.help_question').val(text); };
 	var self_words = jawnos_help_talking ? helpLastWords() : '';
 	// The recorder path, unchanged: used when the Guide's role is not the
 	// phone's recogniser, and whenever that recogniser cannot start.
@@ -68,11 +70,11 @@ function helpListenToggle(onText) {
 			onText: fill,
 			status: function (msg) { helpChatAdd('step', msg); },
 			onFail: function (reason) { if (jawnos_help_talking && reason !== 'microphone' && reason !== 'no microphone') { helpConversationListen(); } },
-			onstart: function () { $('#help_ask').text('Stop'); },
-			onend: function () { $('#help_ask').text('Send'); }
+			onstart: function () { win.find('.help_ask').text('Stop'); },
+			onend: function () { win.find('.help_ask').text('Send'); }
 		});
 	};
-	var service = $('#help_question').attr('data-transcribe-service') || '';
+	var service = win.find('.help_question').attr('data-transcribe-service') || '';
 	if (typeof jawnSpeechOemReady === 'function' && jawnSpeechOemReady(service)) {
 		// The phone's recogniser returns text, not audio: no audio clip for Plat, no
 		// punctuation pass and no clip kept. The final phrase reaches the same
@@ -80,13 +82,13 @@ function helpListenToggle(onText) {
 		var owner = {
 			lang: String(window.jawnos_lang_code || 'en-US'),
 			restart: false,
-			onListening: function () { $('#help_ask').text('Stop'); },
-			onStopped: function () { $('#help_ask').text('Send'); },
+			onListening: function () { win.find('.help_ask').text('Stop'); },
+			onStopped: function () { win.find('.help_ask').text('Send'); },
 			onPartial: function (text) {
 				// while the Guide is answering, the mic would only show its own
 				// voice; the final has the echo check, the interim words do not
 				if (self_words || !text) { return; }
-				$('#help_question').val(text);
+				win.find('.help_question').val(text);
 			},
 			onFinal: function (text) {
 				jawnSpeechOemStop(owner);
@@ -96,12 +98,12 @@ function helpListenToggle(onText) {
 			},
 			onError: function () {
 				// the phone could not hear: finish this press with the recorder
-				$('#help_ask').text('Send');
+				win.find('.help_ask').text('Send');
 				listen_browser();
 			}
 		};
-		if (jawnSpeechOemStart(owner)) { $('#help_ask').text('Stop'); return; }
-		$('#help_ask').text('Send');
+		if (jawnSpeechOemStart(owner)) { win.find('.help_ask').text('Stop'); return; }
+		win.find('.help_ask').text('Send');
 	}
 	listen_browser();
 }
@@ -191,10 +193,12 @@ function helpConversationId(el) {
 	var win = el ? $(el) : $();
 	if (win.length) { win = win.closest('.wind[app="help"]'); }
 	if (!win.length) {
-		// No element was handed in: the Help window with focus, else the newest
-		// one on the desk.
-		var active = $(document.activeElement).closest('.wind[app="help"]');
-		win = active.length ? active : $('.wind[app="help"]').last();
+		// No element was handed in: the Help window in use, else the one with
+		// focus, else the first on the desk.
+		var active = (helpActiveWindow && helpActiveWindow.length)
+			? helpActiveWindow
+			: $(document.activeElement).closest('.wind[app="help"]');
+		win = active.length ? active : $('.wind[app="help"]').first();
 	}
 	if (!win.length) { return 'help'; }
 	win = win.first();
@@ -349,7 +353,7 @@ function helpAgentStep(n, run) {
 			context: JSON.stringify(helpContextNow()),
 			topic: jawnos_help_topic_current || '',
 			conversation: helpConversationId(),
-			model: $('#help_model').val()
+			model: helpWindowFor().find('#help_model').val()
 		},
 		success: function (r) {
 			if (r && r.error) { helpChatAdd('step', r.error); return; }
@@ -449,8 +453,8 @@ $(document).on('click', '.help_button', function (e) {
 });
 
 $(document).on('click', '.help_topic_link', function () {
-	helpShowChat(false);
-	helpBody($(this).attr('topic'));
+	helpShowChat(false, this);
+	helpBody($(this).attr('topic'), null, this);
 });
 
 $(document).on('click', '.help_open_app', function () {
@@ -483,11 +487,11 @@ $(document).on('click', '.help_example_configure', function () {
 	}, 125);
 });
 
-$(document).on('click', '#help_ask', function () { helpAsk(); });
-$(document).on('click', '#help_topics_back', function () { helpTopicsBack(); });
+$(document).on('click', '#help_ask', function () { helpAsk(this); });
+$(document).on('click', '#help_topics_back', function () { helpTopicsBack(this); });
 
 $(document).on('keydown', '#help_question', function (e) {
-	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); helpAsk(); }
+	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); helpAsk(this); }
 });
 
 $(document).on('change', '#help_model', function () {
@@ -497,7 +501,7 @@ $(document).on('change', '#help_model', function () {
 
 $(document).on('change', '#help_coding', function () {
 	jawnos_help_coding = $(this).is(':checked');
-	$('#help_question').attr('placeholder', jawnos_help_coding
+	helpWindowFor(this).find('.help_question').attr('placeholder', jawnos_help_coding
 		? 'Tell the Coding agent what to change or fix…'
 		: 'Ask the guide — or tell it what you want to do…');
 });
@@ -505,8 +509,9 @@ $(document).on('change', '#help_coding', function () {
 var help_search_timer = null;
 $(document).on('input', '#help_search', function () {
 	var q = $(this).val();
+	var source = this;
 	clearTimeout(help_search_timer);
-	help_search_timer = setTimeout(function () { helpBody(null, q); }, 250);
+	help_search_timer = setTimeout(function () { helpBody(null, q, source); }, 250);
 });
 
 $(document).on('mouseenter', '[help]', function () {

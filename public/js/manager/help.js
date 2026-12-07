@@ -68,23 +68,49 @@ function helpContextNow() {
 	return src || {};
 }
 
-function helpRefreshContext() {
-	var el = $('#help_context');
-	if (!el.length) { return; }
+function helpRefreshContext(el) {
+	var box = helpWindowFor(el).find('#help_context');
+	if (!box.length) { return; }
 	var src = helpContextNow();
 	if (src && src.title) {
-		el.text('— looking at ' + src.title + (src.view ? (' · ' + src.view) : ''));
+		box.text('— looking at ' + src.title + (src.view ? (' · ' + src.view) : ''));
 	} else {
-		el.text('');
+		box.text('');
 	}
 }
+
+// ---- which Help window ----------------------------------------------------
+// Every Help window owns a composer of its own. A callback handed no element
+// (a transcription, the music push, a timer) works on the window the person is
+// in; the first Help window is the fallback when none has been touched.
+var helpActiveWindow = null;
+
+function helpWindowFor(el) {
+	var win = el ? $(el) : $();
+	if (win.length) { win = win.closest('.wind[app="help"]'); }
+	if (!win.length && helpActiveWindow && helpActiveWindow.length
+		&& $.contains(document.documentElement, helpActiveWindow[0])) {
+		win = helpActiveWindow;
+	}
+	if (!win.length) {
+		var focused = $(document.activeElement).closest('.wind[app="help"]');
+		win = focused.length ? focused : $('.wind[app="help"]').first();
+	}
+	return win.first();
+}
+
+// Clicking or focusing a Help window makes it the one a no-element callback
+// (speech, music) fills.
+$(document).on('focusin click', '.wind[app="help"]', function () {
+	helpActiveWindow = $(this).closest('.wind[app="help"]');
+});
 
 // ---- the browse view ------------------------------------------------------
 
 // Swap the rail list and the topic pane in place, keeping the search box, the
 // composer and the scroll position.
-function helpBody(topic, search) {
-	var win = $('.wind[app="help"]');
+function helpBody(topic, search, el) {
+	var win = helpWindowFor(el);
 	if (!win.length) { return; }
 	var rail = win.find('.help_rail_list');
 	var body = win.find('.help_body');
@@ -100,8 +126,8 @@ function helpBody(topic, search) {
 		body.scrollTop(search ? 0 : body_scroll);
 		jawnos_help_topic_current = topic || null;
 		var def = $r.find('#help_question').attr('data-default') || '';
-		if (def) { $('#help_question').attr('placeholder', 'Ask the guide — or tell it what you want to do…').val(def); }
-		helpRefreshContext();
+		if (def) { win.find('.help_question').attr('placeholder', 'Ask the guide — or tell it what you want to do…').val(def); }
+		helpRefreshContext(win);
 	});
 }
 
@@ -115,13 +141,13 @@ var jawnos_help_last_alarm = null;
 
 function helpChatLog() { return $('.wind[app="help"] .help_chat_log'); }
 
-function helpShowChat(on) {
-	var win = $('.wind[app="help"]');
+function helpShowChat(on, el) {
+	var win = helpWindowFor(el);
 	win.find('.help_shell').toggle(!on);
 	win.find('.help_chat_log').toggle(!!on);
 	win.find('.help_lessons_panel').hide();
 	win.find('#help_topics_back').toggle(!!on);
-	win.find('#help_ask').text(on ? 'Send' : 'Guide me');
+	win.find('.help_ask').text(on ? 'Send' : 'Guide me');
 }
 
 // One chat bubble. role: 'user' (right, green), 'guide' (left, blue) or 'step'
@@ -144,9 +170,9 @@ function helpChatAdd(role, text) {
 
 function helpChatEnter() { helpShowChat(true); }
 
-function helpTopicsBack() {
-	helpShowChat(false);
-	helpBody(jawnos_help_topic_current);
+function helpTopicsBack(el) {
+	helpShowChat(false, el);
+	helpBody(jawnos_help_topic_current, null, el);
 }
 
 // ---- the welcome tour ------------------------------------------------------

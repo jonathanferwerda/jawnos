@@ -163,13 +163,13 @@ unlike($help_js, qr/\}, 350\);/, 'and no longer waits 350 ms before listening');
 
 # The Guide: same decision, and the recorder stays the fallback.
 like($help_js, qr/jawnSpeechOemReady\(service\)/, 'the Guide decides from its rendered service');
-like($help_js, qr/if \(jawnSpeechOemStart\(owner\)\) \{ \$\('#help_ask'\)\.text\('Stop'\); return; \}/,
+like($help_js, qr/if \(jawnSpeechOemStart\(owner\)\) \{ win\.find\('\.help_ask'\)\.text\('Stop'\); return; \}/,
 	'the Guide uses the bridge when it starts');
 like($help_js, qr/onError: function \(\) \{[\s\S]*?listen_browser\(\);/,
 	'a bridge error finishes the press with the recorder');
 like($help_js, qr/onFinal: function \(text\) \{[\s\S]*?jawnEchoCheck\(text, self_words\)[\s\S]*?fill\(verdict\.text\);/,
 	'the final phrase reaches the callback the recorder would fill');
-like($help_js, qr/onPartial: function \(text\) \{[\s\S]*?\$\('#help_question'\)\.val\(text\)/,
+like($help_js, qr/onPartial: function \(text\) \{[\s\S]*?win\.find\('\.help_question'\)\.val\(text\)/,
 	'the Guide fills the box as the words arrive');
 like($help_js, qr/jawnClipListen\(\{/, 'the record-and-POST listener is still there');
 

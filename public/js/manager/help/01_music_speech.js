@@ -89,30 +89,33 @@ function helpMusicResume(q, cb) {
 function helpChatIngest(text) {
 	var q = $.trim(text == null ? '' : String(text));
 	if (!q) { return; }
-	if (!$('.wind[app="help"] #help_question').length) { return; }	// no Guide window open
-	$('#help_question').val(q);
-	helpAsk();
+	var win = helpWindowFor();
+	if (!win.length || !win.find('.help_question').length) { return; }	// no Guide window open
+	win.find('.help_question').val(q);
+	helpAsk(win);
 }
 
-function helpAsk() {
-	var model = $('#help_model').val();
-	var q = $.trim($('#help_question').val() || '');
+function helpAsk(el) {
+	var win = helpWindowFor(el);
+	if (win.length) { helpActiveWindow = win; }
+	var model = win.find('#help_model').val();
+	var q = $.trim(win.find('.help_question').val() || '');
 	if (!model) {
-		helpShowChat(true);
+		helpShowChat(true, win);
 		helpChatAdd('step', 'Choose a model in the row above first — the guide needs one to think with.');
 		return;
 	}
 	if (!q) {
 		// an empty Send means "listen": record a clip, transcribe it, then ask
-		helpListenToggle(function (text) { $('#help_question').val(text); helpAsk(); });
+		helpListenToggle(function (text) { win.find('.help_question').val(text); helpAsk(win); }, win);
 		return;
 	}
 	// the farewell is read first: "bye jawn" (or the End button) closes a
 	// conversation. No wake phrase is needed to speak - opening the mic is the
 	// whole of it.
-	if (helpConversationBye(q)) { $('#help_question').val(''); if (jawnos_help_talking) { helpConversationEnd(); } return; }
-	$('#help_question').val('');
-	helpShowChat(true);
+	if (helpConversationBye(q)) { win.find('.help_question').val(''); if (jawnos_help_talking) { helpConversationEnd(); } return; }
+	win.find('.help_question').val('');
+	helpShowChat(true, win);
 	jawnos_help_chat.push({ role: 'user', content: q });
 	helpChatAdd('user', q);
 	if (jawnos_help_coding) { helpCodingRun(q); return; }
