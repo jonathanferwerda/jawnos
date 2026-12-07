@@ -3896,6 +3896,19 @@ function playerCacheSaver(type, force) {
 			volume: musicVolumeLevel(), 
 			muted: music_muted, 
 			state: state, 
+			// temporary diagnostic for the true-gapless splice; read from the
+			// player cache by the listening harness
+			zero: (typeof musicZero != 'undefined') ? {
+				on: musicZero.on ? 1 : 0, armed: musicZero.armed ? 1 : 0,
+				at: Math.round((musicZero.spliceAt || 0) * 1000) / 1000,
+				st: Math.round((musicZero.start || 0) * 1000) / 1000,
+				dur: Math.round((musicZero.duration || 0) * 100) / 100,
+				ctx: (typeof musicVisual != 'undefined' && musicVisual && musicVisual.ctx) ? Math.round(musicVisual.ctx.currentTime * 1000) / 1000 : 0,
+				ct: Math.round(((tree && tree.sound) ? tree.sound.currentTime : 0) * 1000) / 1000,
+				d: Math.round(((tree && tree.sound) ? tree.sound.duration : 0) * 1000) / 1000,
+				buf: (typeof musicBufferCross != 'undefined' && musicBufferCross.buffer) ? 1 : 0,
+				load: (typeof musicBufferCross != 'undefined' && musicBufferCross.loading) ? 1 : 0
+			} : null,
 			theatre_mode: $('#video').attr('theatre_mode'), 
 			// the person's full-screen choice, carried across a reload; see
 			// musicFullscreenIntent. The live element is not the answer here: a
@@ -6046,6 +6059,7 @@ function musicZeroSchedule(remaining) {
 	musicZero.pendingEl = musicGapless.el;
 	musicZero.spliceAt = at;
 	musicZero.armed = true;
+	try { playerCacheSaver(undefined, true); } catch (e) {}
 	// promote the successor exactly when the buffer sounds; a few ms after the
 	// seam so the outgoing element's own final samples are never cut short
 	var delay = Math.max(0, (at - ctx.currentTime) * 1000 + 8);
@@ -6086,6 +6100,7 @@ function musicZeroPromote() {
 	musicZero.buffer = buffer;
 	musicZero.start = musicZero.spliceAt;
 	musicZero.duration = (buffer && isFinite(buffer.duration) && buffer.duration > 0) ? buffer.duration : 0;
+	try { playerCacheSaver(undefined, true); } catch (e) {}
 	musicZeroStopNode(prevsrc, prevgain);
 	// advance the queue through the ordinary next track; the take promotes the
 	// preload with crossWant 0 (no overlap) and mediaMaker plays the muted clock
