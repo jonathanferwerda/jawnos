@@ -388,6 +388,26 @@ function assistantThread(panel) {
 	if (!panel.data('thread')) { panel.data('thread', []); }
 	return panel.data('thread');
 }
+// The server gets a bounded working window, not the whole thread: the last
+// twelve USER exchanges and everything after them, grouped so a user turn is
+// never split from the assistant/tool lines that answered it. Older turns stay
+// in the server's guide_turn archive and are recalled only when the newest line
+// asks for them. The UI keeps (and saves) the full thread.
+function assistantTranscriptWindow(panel, n) {
+	n = n || 12;
+	var thread = assistantThread(panel) || [];
+	var out = [];
+	var users = 0;
+	for (var i = thread.length - 1; i >= 0; i--) {
+		var m = thread[i] || {};
+		if ((m.role || '') === 'user') {
+			users++;
+			if (users > n) { break; }
+		}
+		out.unshift(m);
+	}
+	return out;
+}
 function assistantLog(panel) { return panel.find('.assistant_chat_log'); }
 
 // Every turn meant to be remembered goes through here, so the thread is saved
@@ -806,7 +826,7 @@ function assistantGuideStep(panel, n, run) {
 	}
 	var ctx = assistantContext(panel);
 	var data = {
-		transcript: JSON.stringify(assistantThread(panel)),
+		transcript: JSON.stringify(assistantTranscriptWindow(panel, 12)),
 		context: JSON.stringify(ctx),
 		topic: panel.data('topic') || '',
 		conversation: assistantConversation(panel),
