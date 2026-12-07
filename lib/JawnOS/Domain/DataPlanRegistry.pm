@@ -54,6 +54,55 @@ my $DATA_PLAN_RULE_EXAMPLES_MAX = 5;
 my $DATA_PLAN_RULE_WORDS_MAX = 12;
 my $DATA_PLAN_RULE_PHRASES_MAX = 20;
 
+# A rule's phrase list is normalized, so the matcher and the author agree on
+# what "in the last year" looks like. The period phrases mirror perl/help.pl's
+# @DATA_PLAN_PERIOD, used only when that module is not loaded (the app loads
+# it; a matcher unit test may not).
+my %DATA_PLAN_RULE_PERIOD_PHRASE = (
+	'since last christmas'      => 'since_christmas',
+	'since christmas'           => 'since_christmas',
+	'in the last year'          => 'trailing_year',
+	'over the last year'        => 'trailing_year',
+	'in the past year'          => 'trailing_year',
+	'over the past year'        => 'trailing_year',
+	'in the last 12 months'     => 'trailing_year',
+	'in the last twelve months' => 'trailing_year',
+	'over the last 12 months'   => 'trailing_year',
+	'last twelve months'        => 'trailing_year',
+	'last 12 months'            => 'trailing_year',
+	'trailing year'             => 'trailing_year',
+	'the past year'             => 'trailing_year',
+	'past year'                 => 'trailing_year',
+	'last week'                 => 'last_week',
+	'last month'                => 'last_month',
+	'last year'                 => 'last_year',
+	'this week'                 => 'this_week',
+	'this month'                => 'this_month',
+	'this year'                 => 'this_year',
+	'yesterday'                 => 'yesterday',
+	'today'                     => 'today',
+);
+
+# A small stop-word set for an `after:<word>` slot: the tail is trimmed of
+# these at both ends so "on the cigarettes please" is "cigarettes". Words that
+# can be a real name ("home", "store") are deliberately absent.
+my %DATA_PLAN_RULE_STOP = map { $_ => 1 } qw(
+	a an the this that these those it its my our your their his her
+	all any some every each how what when where which who why many much
+	time total altogether overall so far please now
+	spend spends spent spending on at for from in of to and or
+	did do does have has had was were is are been being
+	i me we us you he she they them
+	last past next year month week day since over
+);
+
+# A tiny process cache for the live list. The key is the raw synced setting
+# plus the merged rows' signature, so a changed setting or a newly merged row
+# re-reads; nothing here writes. Eight keys is plenty: a turn asks once, and a
+# test that changes the setting gets a fresh entry, not a stale one.
+my %DATA_PLAN_RULE_CACHE;
+my $DATA_PLAN_RULE_CACHE_MAX = 8;
+
 # --- canonical form ----------------------------------------------------------
 
 # Canonical JSON (sorted keys, no whitespace) -> lowercase hex SHA-256. The
@@ -339,7 +388,12 @@ sub _data_plan_rule_data_check {
 	return { ok => 0, error => 'data_build_failed' } unless ref $built eq 'HASH';
 	return { ok => 0, error => 'data_build_failed: ' . ($built->{'error'} // 'unknown') }
 		unless $built->{'ok'};
-	return { ok => 1, plan => $probe };
+	# The probe is what the engine checked; the rule keeps the caller's own
+	# references so the matcher can resolve `{ slot => ... }` and `{ period =>
+	# ... }` later. Storing the probe would erase both.
+	my %stored = %{$plan};
+	$stored{'metric'} = $metric;
+	return { ok => 1, plan => \%stored };
 }
 
 sub _data_plan_rule_action_check {
@@ -462,7 +516,243 @@ sub _data_plan_rule_live {
 	return $spec;
 }
 
-# --- matcher / planner / formatter (filled by the registry change) -----------
+# --- matcher / planner / formatter ------------------------------------------
+
+sub _data_plan_rule_now {
+	my $now = eval { &subs::rightNow() };
+	return (defined $now && $now =~ /^\d+$/) ? $now : time * 1000;
+}
+
+# A phrase stands on its own: "year" does not fire inside "yearly".
+sub _data_plan_rule_match_text {
+	my ($text, $phrase) = @_;
+	return 0 unless defined $text && defined $phrase && length $phrase;
+	return $text =~ /(?<![a-z0-9])\Q$phrase\E(?![a-z0-9])/ ? 1 : 0;
+}
+
+# Remove the phrases the question actually used, longest first, then drop a
+# dangling connector so "last 12 months" does not leave an "in the" that the
+# vendor reader takes for a second preposition. This mirrors money_spend_plan.
+sub _data_plan_rule_strip {
+	my ($text, @phrases) = @_;
+	return '' unless defined $text && length $text;
+	my %seen;
+	my @long = sort { length($b) <=> length($a) || $a cmp $b }
+		grep { defined $_ && length $_ && !$seen{$_}++ } @phrases;
+	for my $phrase (@long) {
+		$text =~ s/(?<![a-z0-9])\Q$phrase\E(?![a-z0-9])/ /g;
+	}
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	1 while $text =~ s/\s+(?:in|the|over|of|for)\s*$//;
+	return $text;
+}
+
+# The period the question names, as the help planner reads it. Falls back to
+# the closed local table when perl/help.pl is not loaded.
+sub _data_plan_rule_period {
+	my ($norm, $question) = @_;
+	my $period = eval { &help::_data_plan_period($norm, $question) };
+	if (ref $period eq 'HASH' && defined $period->{'name'} && length $period->{'name'}) {
+		return { name => $period->{'name'}, phrase => $period->{'phrase'} // '' };
+	}
+	my @hit = grep { &_data_plan_rule_match_text($norm, $_) } keys %DATA_PLAN_RULE_PERIOD_PHRASE;
+	return undef unless @hit;
+	my $name;
+	my @trailing = grep { $DATA_PLAN_RULE_PERIOD_PHRASE{$_} eq 'trailing_year' } @hit;
+	if (@trailing) {
+		$name = 'trailing_year';
+		@hit = @trailing;
+	}
+	my ($phrase) = sort { length($b) <=> length($a) || $a cmp $b } @hit;
+	$name //= $DATA_PLAN_RULE_PERIOD_PHRASE{$phrase};
+	return { name => $name, phrase => $phrase };
+}
+
+# A quoted span in the raw question, if any.
+sub _data_plan_rule_quoted {
+	my ($question) = @_;
+	return undef unless defined $question && length $question;
+	for my $pattern (
+		'"([^"]{1,200})"',
+		"'([^']{1,200})'",
+		"\x{201c}([^\x{201d}]{1,200})\x{201d}",
+		"\x{2018}([^\x{2019}]{1,200})\x{2019}",
+	) {
+		next unless $question =~ /$pattern/;
+		my $value = $1;
+		$value =~ s/^\s+|\s+$//g;
+		return length $value ? $value : undef;
+	}
+	return undef;
+}
+
+# The app the residual text names. The help planner's own resolver is the
+# authority; a single-token residual gets one direct try first.
+sub _data_plan_rule_app {
+	my ($text, %opts) = @_;
+	return undef unless defined $text && length $text;
+	my $app = eval { &help::_data_plan_app_from_text($text) };
+	return $app if defined $app && length $app;
+	if ($text =~ /^[a-z0-9'_-]+$/) {
+		my $one = eval { &help::_data_plan_app_resolve($text) };
+		return $one if defined $one && length $one;
+	}
+	my $window = $opts{'app'} // $opts{'window_app'};
+	if (defined $window && length $window
+		&& (&_data_plan_rule_match_text($text, 'this app')
+			|| &_data_plan_rule_match_text($text, 'here'))) {
+		return $window;
+	}
+	return undef;
+}
+
+# The vendor cleanup money_spend_plan uses: articles and totals words dropped,
+# a second preposition means the vendor is not one clear name.
+sub _data_plan_rule_vendor_clean {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my $v = $text;
+	$v =~ s/\b(?:the|my|our|a|an)\b//g;
+	$v =~ s/\b(?:total|altogether|all together|overall|in total|so far)\b//g;
+	$v =~ s/\s+(?:please|now|right now)$//;
+	$v =~ s/\s+/ /g;
+	$v =~ s/^\s+|\s+$//g;
+	return undef if $v =~ /\b(?:on|at|for|from|in)\b/;
+	my @words = grep { length } split /\s+/, $v;
+	my %junk = map { $_ => 1 } qw(this that these those it all everything anything stuff things);
+	@words = grep { !$junk{$_} } @words;
+	$v = join(' ', @words);
+	return length $v ? $v : undef;
+}
+
+# The text after a closed word, trimmed of stop words at both ends.
+sub _data_plan_rule_after {
+	my ($text, $word) = @_;
+	return undef unless defined $text && defined $word && length $word;
+	$word = &_data_plan_rule_normalize_text($word);
+	return undef unless length $word;
+	my ($tail) = $text =~ /(?<![a-z0-9])\Q$word\E(?![a-z0-9])(.*)$/;
+	return undef unless defined $tail;
+	my @tokens = split ' ', $tail;
+	splice(@tokens, 0, 1) while @tokens && $DATA_PLAN_RULE_STOP{$tokens[0]};
+	pop @tokens while @tokens && $DATA_PLAN_RULE_STOP{$tokens[-1]};
+	return undef unless @tokens;
+	return join(' ', @tokens);
+}
+
+# One slot's value, or undef. A required slot that is undef makes its rule
+# ineligible; `_data_plan_rule_evaluate` decides that.
+sub _data_plan_rule_slot_value {
+	my ($name, $spec, $norm, $question, $matched, %opts) = @_;
+	my $from = $spec->{'from'} // 'quoted';
+	my $value;
+	if ($from eq 'quoted') {
+		$value = &_data_plan_rule_quoted($question);
+	}
+	elsif ($from eq 'app') {
+		my $residual = &_data_plan_rule_strip($norm, @{$matched});
+		$value = &_data_plan_rule_app($residual, %opts);
+	}
+	elsif ($from eq 'period') {
+		my $period = &_data_plan_rule_period($norm, $question);
+		$value = $period->{'name'} if $period;
+	}
+	elsif ($from eq 'vendor') {
+		my $residual = &_data_plan_rule_strip($norm, @{$matched});
+		if ($residual =~ /(?<![a-z0-9])(?:on|at|for|from)\s+(.+)$/) {
+			$value = &_data_plan_rule_vendor_clean($1);
+		}
+	}
+	elsif ($from =~ /^after:(.+)$/) {
+		my $word = $1;
+		my $residual = &_data_plan_rule_strip($norm, @{$matched});
+		$value = &_data_plan_rule_after($residual, $word);
+		$value = &_data_plan_rule_vendor_clean($value)
+			if defined $value && $name eq 'vendor';
+	}
+	return undef unless defined $value;
+	my $type = $spec->{'type'} // 'string';
+	if ($type eq 'number') {
+		return undef unless $value =~ /(-?\d+(?:\.\d+)?)/;
+		$value = 0 + $1;
+	}
+	return $value;
+}
+
+# Score a rule against the normalized question and extract its slots. Returns
+# { specificity, slots } when it matches, undef otherwise. `none` vetoes; a
+# required slot that cannot be extracted makes the rule ineligible.
+sub _data_plan_rule_evaluate {
+	my ($rule, $norm, $question, %opts) = @_;
+	return undef unless ref $rule eq 'HASH';
+	my $pattern = $rule->{'pattern'};
+	return undef unless ref $pattern eq 'HASH';
+	my @matched;
+	my $specificity = 0;
+	for my $phrase ( @{ $pattern->{'all'} || [] } ) {
+		return undef unless &_data_plan_rule_match_text($norm, $phrase);
+		push @matched, $phrase;
+		$specificity++;
+	}
+	my $any = $pattern->{'any'} || [];
+	if (@{$any}) {
+		my $hit = 0;
+		for my $phrase ( @{$any} ) {
+			next unless &_data_plan_rule_match_text($norm, $phrase);
+			push @matched, $phrase;
+			$specificity++;
+			$hit = 1;
+		}
+		return undef unless $hit;
+	}
+	for my $phrase ( @{ $pattern->{'none'} || [] } ) {
+		return undef if &_data_plan_rule_match_text($norm, $phrase);
+	}
+	# The question's period words are the person's own; strip them too so a
+	# vendor or app slot does not inherit "in the".
+	my $period = &_data_plan_rule_period($norm, $question);
+	push @matched, $period->{'phrase'}
+		if $period && defined $period->{'phrase'} && length $period->{'phrase'};
+	my $slots_spec = $pattern->{'slots'} || {};
+	my %values;
+	for my $name ( sort keys %{$slots_spec} ) {
+		my $spec = $slots_spec->{$name};
+		next unless ref $spec eq 'HASH';
+		my $value = &_data_plan_rule_slot_value($name, $spec, $norm, $question, \@matched, %opts);
+		if (defined $value && length "$value") {
+			$values{$name} = $value;
+		}
+		elsif ($spec->{'required'}) {
+			return undef;
+		}
+	}
+	return { specificity => $specificity, slots => \%values };
+}
+
+# The live list, cached by the raw setting and the merged rows' signature so a
+# changed setting re-reads. The cache holds only the reader's answer.
+sub _data_plan_rules_cached {
+	my (%opts) = @_;
+	my $raw = eval {
+		&subs::setting_grabber({ app => '__president', setting => 'data_plan_rules', device => 'all' })
+	};
+	$raw = '' unless defined $raw;
+	my $rows = eval { &subs::db_select('agent_tools', undef, { kind => 'plan', status => 'merged' }) };
+	my $all = eval { $rows ? $rows->hashes : [] } || [];
+	my $sig = scalar @{$all};
+	for my $row ( @{$all} ) {
+		next unless ref $row eq 'HASH';
+		$sig .= '|' . ($row->{'uuid'} // '') . ':' . ($row->{'updated_at'} // '')
+			. ':' . ($row->{'spec_hash'} // '') . ':' . ($row->{'note'} // '');
+	}
+	my $key = join("\0", $opts{'include_expired'} ? '1' : '0', $raw, $sig);
+	return $DATA_PLAN_RULE_CACHE{$key} if exists $DATA_PLAN_RULE_CACHE{$key};
+	my $rules = &data_plan_rules_active(%opts);
+	%DATA_PLAN_RULE_CACHE = () if keys %DATA_PLAN_RULE_CACHE >= $DATA_PLAN_RULE_CACHE_MAX;
+	$DATA_PLAN_RULE_CACHE{$key} = $rules;
+	return $rules;
+}
 
 # Match a normalized question against the live rules. Returns:
 #   { rule => <spec>, specificity => N, priority => P }  on a single winner
@@ -473,23 +763,235 @@ sub _data_plan_rule_live {
 # planner decides that ordering. `%opts` carries `app`, `surface`, `window_app`.
 sub data_plan_rule_match {
 	my ($question, %opts) = @_;
-	# Implemented with the planner half; the scaffold returns no match so the
-	# tree stays safe while the registry lands.
-	return undef;
+	return undef unless defined $question && length "$question";
+	my $norm = &_data_plan_rule_normalize_text($question);
+	return undef unless length $norm;
+	my $now = &_data_plan_rule_now();
+	my $rules = &_data_plan_rules_cached(%opts);
+	$rules = [] unless ref $rules eq 'ARRAY';
+	my @cand;
+	for my $rule ( @{$rules} ) {
+		next unless ref $rule eq 'HASH';
+		next if defined $rule->{'review_after'} && $rule->{'review_after'} =~ /^\d+$/
+			&& $rule->{'review_after'} < $now;
+		my $eval = &_data_plan_rule_evaluate($rule, $norm, $question, %opts);
+		next unless $eval;
+		push @cand, {
+			rule        => $rule,
+			specificity => 0 + $eval->{'specificity'},
+			priority    => 0 + ($rule->{'priority'} // 0),
+			confidence  => 0 + ($rule->{'confidence'} // 0),
+			name        => $rule->{'name'} // '',
+		};
+	}
+	return undef unless @cand;
+	@cand = sort {
+		$b->{'specificity'} <=> $a->{'specificity'}
+			|| $b->{'priority'} <=> $a->{'priority'}
+			|| $b->{'confidence'} <=> $a->{'confidence'}
+			|| $a->{'name'} cmp $b->{'name'}
+	} @cand;
+	my $top = $cand[0];
+	my @tie = grep {
+		$_->{'specificity'} == $top->{'specificity'}
+			&& $_->{'priority'} == $top->{'priority'}
+			&& $_->{'confidence'} == $top->{'confidence'}
+	} @cand;
+	return { conflict => [ map { $_->{'rule'} } @tie ] } if @tie > 1;
+	return {
+		rule        => $top->{'rule'},
+		specificity => 0 + $top->{'specificity'},
+		priority    => 0 + $top->{'priority'},
+	};
+}
+
+# Deep-copy a plan/action value, replacing { slot => 'name' } with the extracted
+# value. A missing slot sets $$missing and leaves a partial copy the caller
+# discards.
+sub _data_plan_rule_resolve_slots {
+	my ($value, $values, $missing) = @_;
+	if (ref $value eq 'ARRAY') {
+		return [ map { &_data_plan_rule_resolve_slots($_, $values, $missing) } @{$value} ];
+	}
+	if (ref $value eq 'HASH') {
+		my @keys = sort keys %{$value};
+		if (@keys == 1 && $keys[0] eq 'slot') {
+			my $name = $value->{'slot'};
+			my $found = $values->{$name};
+			unless (defined $found && length "$found") {
+				$$missing = 1;
+				return undef;
+			}
+			return $found;
+		}
+		my %copy;
+		for my $key (@keys) {
+			$copy{$key} = &_data_plan_rule_resolve_slots($value->{$key}, $values, $missing);
+		}
+		return \%copy;
+	}
+	return $value;
+}
+
+# Turn `{ period => 'this_year' }` and `now` in a range into epoch-ms bounds.
+# The help planner is the authority; when it is absent a running window ends at
+# now and begins a year back (the one case a unit test can still check).
+sub _data_plan_rule_resolve_range {
+	my ($range) = @_;
+	return undef unless ref $range eq 'HASH';
+	my $now = &_data_plan_rule_now();
+	for my $side (qw(from to)) {
+		next unless exists $range->{$side};
+		my $value = $range->{$side};
+		if (defined $value && !ref $value && $value eq 'now') {
+			$range->{$side} = $now;
+			next;
+		}
+		next unless ref $value eq 'HASH' && exists $value->{'period'};
+		my $name = $value->{'period'} // '';
+		my ($begin, $end) = eval { &help::_data_plan_period_range($name) };
+		# since_christmas is an anchor, not a calendar unit; the help planner's
+		# period_dates is the reader for it (and for a since_date).
+		if (!defined $begin || !defined $end) {
+			($begin, $end) = eval { &help::_data_plan_period_dates({ name => $name }) };
+		}
+		if (!defined $begin || !defined $end) {
+			($begin, $end) = ($now - 365 * 86400000, $now) if $name eq 'trailing_year';
+			($begin, $end) = ($now, $now) unless defined $begin && defined $end;
+		}
+		$range->{$side} = ($side eq 'from') ? $begin : $end;
+	}
+	return $range;
 }
 
 # The planner entry point: match a rule, resolve its slots and return the same
-# shape a built-in returns (a data plan with confidence, or an action plus a
-# final `say`). undef when no rule applies.
+# shape a built-in returns (a data plan with confidence, or an action). undef
+# when no rule applies.
 sub data_plan_rule_plan {
 	my ($question, %opts) = @_;
+	my $match = &data_plan_rule_match($question, %opts);
+	return undef unless ref $match eq 'HASH' && ref $match->{'rule'} eq 'HASH';
+	my $rule = $match->{'rule'};
+	my $norm = &_data_plan_rule_normalize_text($question);
+	my $eval = &_data_plan_rule_evaluate($rule, $norm, $question, %opts);
+	return undef unless $eval;
+	my $values = $eval->{'slots'} || {};
+	my $confidence = 0 + ($rule->{'confidence'} // 0.9);
+	if (($rule->{'kind'} // '') eq 'data') {
+		my $missing = 0;
+		my $resolved = &_data_plan_rule_resolve_slots($rule->{'data'}, $values, \$missing);
+		return undef if $missing || ref $resolved ne 'HASH';
+		if (ref $resolved->{'range'} eq 'HASH') {
+			$resolved->{'range'} = &_data_plan_rule_resolve_range($resolved->{'range'});
+			return undef unless ref $resolved->{'range'} eq 'HASH';
+		}
+		return { plan => $resolved, confidence => $confidence };
+	}
+	if (($rule->{'kind'} // '') eq 'action' && ref $rule->{'action'} eq 'HASH') {
+		my $action = $rule->{'action'};
+		my %params = (
+			mode   => $action->{'mode'},
+			period => $action->{'period'},
+		);
+		my $vendor = $action->{'vendor'};
+		if (ref $vendor eq 'HASH' && exists $vendor->{'slot'}) {
+			my $value = $values->{ $vendor->{'slot'} };
+			return undef unless defined $value && length "$value";
+			$params{'vendor'} = $value;
+		}
+		elsif (defined $vendor && !ref $vendor && length $vendor) {
+			$params{'vendor'} = $vendor;
+		}
+		return { action => 'money', params => \%params };
+	}
 	return undef;
 }
 
 # Format a resolved value for speech. Returns { say => <text>, final => 1 } or
-# undef for an unknown format.
+# undef for an unknown format. A duration is milliseconds, the unit a DataQuery
+# duration plan returns; a date/time is epoch milliseconds.
 sub data_plan_format {
 	my ($format, $value, %opts) = @_;
+	return undef unless defined $format && !ref $format && length $format;
+	if ($format eq 'count') {
+		my $text = (defined $value && !ref $value && length "$value") ? "$value" : '0';
+		return { say => $text, final => 1 };
+	}
+	if ($format eq 'duration') {
+		return undef unless defined $value && !ref $value && $value =~ /^-?\d+(?:\.\d+)?$/;
+		my $text = eval { &subs::duration_sayer($value / 1000) };
+		if (!defined $text || !length "$text") {
+			my $secs = int(abs($value) / 1000);
+			my $h = int($secs / 3600);
+			my $m = int(($secs % 3600) / 60);
+			$text = ($value < 0 ? '-' : '') . $h . 'h ' . $m . 'm';
+		}
+		return { say => "$text", final => 1 };
+	}
+	if ($format eq 'date') {
+		return undef unless defined $value && !ref $value && length $value;
+		my $text;
+		if ($value =~ /^\d{10,}$/) {
+			$text = eval { &help::_data_plan_date($value) };
+			unless (defined $text && length $text) {
+				my $zone = eval { &subs::clock_zone_house() } // 'America/New_York';
+				$text = eval { &subs::clock_zone_text($value, $zone, '%Y-%m-%d') };
+			}
+		}
+		else {
+			$text = "$value";
+		}
+		return undef unless defined $text && length $text;
+		return { say => $text, final => 1 };
+	}
+	if ($format eq 'time_of_day') {
+		return undef unless defined $value && !ref $value && length $value;
+		my $text;
+		if ($value =~ /^\d{10,}$/) {
+			my $zone = eval { &subs::clock_zone_house() } // 'America/New_York';
+			$text = eval { &subs::clock_zone_text($value, $zone, '%I:%M %p') };
+			$text =~ s/^0// if defined $text;
+		}
+		else {
+			$text = "$value";
+		}
+		return undef unless defined $text && length $text;
+		return { say => $text, final => 1 };
+	}
+	if ($format eq 'money_speech') {
+		return undef unless defined $value && !ref $value && $value =~ /^-?\d+(?:\.\d+)?$/;
+		my $n = 0 + $value;
+		my $sign = $n < 0 ? '-' : '';
+		$n = abs($n);
+		my $whole = int($n);
+		my $cents = int(($n - $whole) * 100 + 0.5);
+		if ($cents >= 100) {
+			$whole++;
+			$cents -= 100;
+		}
+		$whole =~ s/(\d)(?=(\d{3})+$)/$1,/g;
+		return { say => $sign . '$' . $whole . '.' . sprintf('%02d', $cents), final => 1 };
+	}
+	if ($format eq 'rows') {
+		my @take = ref $value eq 'ARRAY' ? @{$value} : (defined $value && !ref $value ? $value : ());
+		return undef unless @take;
+		@take = @take[ 0 .. 4 ] if @take > 5;
+		my @lines;
+		for my $row (@take) {
+			next unless defined $row;
+			if (ref $row eq 'HASH') {
+				push @lines, join(' ', map { defined $row->{$_} ? $row->{$_} : '' } sort keys %{$row});
+			}
+			elsif (ref $row eq 'ARRAY') {
+				push @lines, join(' ', map { defined $_ ? $_ : '' } @{$row});
+			}
+			else {
+				push @lines, "$row";
+			}
+		}
+		return undef unless @lines;
+		return { say => join(', ', @lines), final => 1 };
+	}
 	return undef;
 }
 

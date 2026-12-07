@@ -1241,6 +1241,12 @@ sub live_verb_names {
 sub money_spend_plan {
 	my ($question) = @_;
 	return undef unless defined $question && length $question;
+	# An approved action rule is read_only by validation, so it may answer before
+	# the built-in shape and correct a stale phrase without a deploy.
+	my $rule = eval { &subs::data_plan_rule_plan($question) };
+	if (ref $rule eq 'HASH' && ($rule->{'action'} // '') eq 'money') {
+		return $rule;
+	}
 	my $flat = lc "$question";
 	$flat =~ s/[\x{2018}\x{2019}]/'/g;
 	$flat =~ s/[^a-z0-9\s']+/ /g;
@@ -2556,6 +2562,12 @@ sub data_plan_question {
 	return undef if _data_plan_write_intent($question);
 
 	my $window_app = _data_plan_app_token($opts{'app'});
+
+	# An approved data rule is house data, not code, and may correct a built-in
+	# phrase; consult it before the hard-coded patterns. Its result is the same
+	# shape a built-in returns, so a caller cannot tell them apart.
+	my $rule = eval { &subs::data_plan_rule_plan($question, %opts) };
+	return $rule if ref $rule eq 'HASH' && ref $rule->{'plan'} eq 'HASH';
 
 	# The two shapes with no calendar period of their own. "when did I last …"
 	# reads one row; a since-an-event span reads the raw log from that instant.

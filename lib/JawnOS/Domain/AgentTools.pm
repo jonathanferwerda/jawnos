@@ -108,7 +108,7 @@ sub _agent_tool_is_this_machine {
 
 # The kinds of request the holding table accepts.
 sub agent_tool_kinds {
-	return qw(binding definition gesture patch);
+	return qw(binding definition gesture patch plan);
 }
 
 # The statuses a row may hold. `terminal` is the absence of a move, not a status.
@@ -1148,6 +1148,41 @@ sub agent_tool_create {
 		$row{'scope'} = 'house';
 		$row{'device'} = 'all';
 	}
+	elsif ($kind eq 'plan') {
+		# A plan is a phrase -> typed read/action rule, checked by the same seam
+		# the planner uses. The row stores the canonical spec and its hash; a
+		# merge appends the rule to __president/data_plan_rules.
+		my $spec = $req->{'spec'};
+		if (ref $spec ne 'HASH') {
+			my $rule_kind = $req->{'rule_kind'};
+			$rule_kind = $req->{'kind'}
+				if !defined $rule_kind && defined $req->{'kind'} && $req->{'kind'} ne 'plan';
+			my %built;
+			for my $field (qw(name words pattern data action format examples
+				priority confidence read_only review_after source requested_turn notes)) {
+				$built{$field} = $req->{$field} if defined $req->{$field};
+			}
+			$built{'kind'} = $rule_kind if defined $rule_kind;
+			$built{'words'} = [ $built{'words'} ]
+				if defined $built{'words'} && ref $built{'words'} ne 'ARRAY';
+			$spec = \%built;
+		}
+		elsif (!defined $spec->{'name'} && defined $req->{'name'}) {
+			$spec = { %{$spec}, name => $req->{'name'} };
+		}
+		my $name = ref $spec eq 'HASH' ? ($spec->{'name'} // '') : '';
+		return { ok => 0, error => 'name_taken' }
+			if defined $name && length $name && &_agent_tool_name_taken($name);
+		my $valid = &data_plan_rule_validate($spec);
+		return { ok => 0, error => $valid->{'error'} // 'bad_plan' } unless $valid->{'ok'};
+		my $clean = $valid->{'spec'};
+		$row{'name'} = $clean->{'name'};
+		$row{'words'} = &_agent_tool_clip(join(' ', @{ $clean->{'words'} }), 500);
+		$row{'spec'} = $valid->{'json'};
+		$row{'spec_hash'} = $valid->{'hash'};
+		$row{'scope'} = 'house';
+		$row{'device'} = 'all';
+	}
 	elsif ($kind eq 'patch') {
 		my $name = $req->{'name'} // '';
 		return { ok => 0, error => 'bad_name' } unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
@@ -1222,11 +1257,13 @@ sub agent_tool_transition {
 	);
 	my $need;
 	if ($from eq 'proposed' && $to eq 'approved') {
-		# A binding and a definition are data, not code: a person may approve one
-		# from proposed. A patch still has to be built and tested first.
+		# A binding, a definition, a gesture and a plan are data, not code: a
+		# person may approve one from proposed. A patch still has to be built and
+		# tested first.
 		my $kind = $row->{'kind'} // '';
 		return { ok => 0, error => 'unknown_transition' }
-			unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture';
+			unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture'
+				|| $kind eq 'plan';
 		$need = 'person';
 	}
 	else {
@@ -1631,6 +1668,38 @@ sub agent_tool_merge {
 		}, { uuid => $uuid });
 		return { ok => 1, version => $version, device => 'all' };
 	}
+	if ($kind eq 'plan') {
+		# A plan is data like a binding: two presses, and the rule joins the live
+		# list in the synced __president/data_plan_rules setting. The merged row
+		# stays the review record.
+		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
+		my $spec = $row->{'spec'};
+		return { ok => 0, error => 'spec_missing' } unless ref $spec eq 'HASH';
+		my $hash = &data_plan_rule_hash($spec);
+		return { ok => 0, error => 'spec_drift' }
+			if defined $row->{'spec_hash'} && length $row->{'spec_hash'} && $hash ne $row->{'spec_hash'};
+		my $name = $spec->{'name'} // '';
+		return { ok => 0, error => 'spec_missing' } unless length $name;
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'data_plan_rules', device => 'all' }) };
+		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+		$list = [] unless ref $list eq 'ARRAY';
+		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
+		push @keep, { %{$spec}, spec_hash => $hash };
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'data_plan_rules',
+			device => 'all',
+			value => JSON::PP->new->canonical->encode(\@keep),
+		});
+		&subs::db_update('agent_tools', {
+			status => 'merged',
+			updated_at => $now,
+			merged_at => $now,
+			merged_device => 'all',
+			merged_version => $version,
+		}, { uuid => $uuid });
+		return { ok => 1, version => $version, device => 'all' };
+	}
 	if ($kind eq 'definition') {
 		# Like a binding, a definition is data and takes two presses. It is
 		# appended to its own setting so the current executor never mistakes it
@@ -1771,10 +1840,10 @@ sub agent_tool_merge {
 	};
 }
 
-# Disable a merged binding or definition by a person's press. The name leaves the
-# synced setting so the executor stops offering it; the row keeps its history and
-# a disabled flag in note (no new column). A patch is disabled by a revert, not
-# here.
+# Disable a merged binding, definition, gesture or plan by a person's press. The
+# name leaves the synced setting so the executor or planner stops offering it; the
+# row keeps its history and a disabled flag in note (no new column). A patch is
+# disabled by a revert, not here.
 sub agent_tool_disable {
 	my ($uuid, $actor) = @_;
 	$actor = 'person' unless defined $actor && length $actor;
@@ -1783,25 +1852,42 @@ sub agent_tool_disable {
 	return { ok => 0, error => 'not_found' } unless $row;
 	my $kind = $row->{'kind'} // '';
 	return { ok => 0, error => 'not_a_binding' }
-		unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture';
+		unless $kind eq 'binding' || $kind eq 'definition' || $kind eq 'gesture'
+			|| $kind eq 'plan';
 	return { ok => 0, error => 'bad_status' } unless ($row->{'status'} // '') eq 'merged';
 	my $spec = $row->{'spec'};
 	my $name = $kind eq 'definition'
 		? &_agent_tool_definition_name(ref $spec eq 'HASH' ? $spec->{'compiled'} : undef)
 		: (ref $spec eq 'HASH' ? ($spec->{'name'} // '') : '');
 	return { ok => 0, error => 'spec_missing' } unless length $name;
-	my ($setting, $active) = $kind eq 'definition'
-		? ('agent_definitions', &agent_tool_active_definitions())
-		: $kind eq 'gesture'
-		? ('agent_gestures', &agent_tool_active_gestures())
-		: ('agent_bindings', &agent_tool_active_bindings());
-	my @keep = grep { ($_->{'name'} // '') ne $name } @{$active};
-	&subs::setting_setter({
-		app => '__president',
-		setting => $setting,
-		device => 'all',
-		value => JSON::PP->new->canonical->encode(\@keep),
-	});
+	if ($kind eq 'plan') {
+		# Filter the raw list, not the active view: the active view drops each
+		# rule's spec_hash, and the other plans must keep their pins.
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'data_plan_rules', device => 'all' }) };
+		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+		$list = [] unless ref $list eq 'ARRAY';
+		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'data_plan_rules',
+			device => 'all',
+			value => JSON::PP->new->canonical->encode(\@keep),
+		});
+	}
+	else {
+		my ($setting, $active) = $kind eq 'definition'
+			? ('agent_definitions', &agent_tool_active_definitions())
+			: $kind eq 'gesture'
+			? ('agent_gestures', &agent_tool_active_gestures())
+			: ('agent_bindings', &agent_tool_active_bindings());
+		my @keep = grep { ($_->{'name'} // '') ne $name } @{$active};
+		&subs::setting_setter({
+			app => '__president',
+			setting => $setting,
+			device => 'all',
+			value => JSON::PP->new->canonical->encode(\@keep),
+		});
+	}
 	my $note = $row->{'note'} // '';
 	$note .= ($note ? "\n" : '') . 'disabled ' . &subs::rightNow();
 	&subs::db_update('agent_tools', { note => $note, updated_at => &subs::rightNow() }, { uuid => $uuid });

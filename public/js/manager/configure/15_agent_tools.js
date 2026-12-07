@@ -41,6 +41,7 @@ function agentToolsKindWord(kind) {
 	if (kind === 'binding') { return agentToolsT('Binding'); }
 	if (kind === 'definition') { return agentToolsT('Definition'); }
 	if (kind === 'gesture') { return agentToolsT('Gesture'); }
+	if (kind === 'plan') { return agentToolsT('Plan'); }
 	if (kind === 'patch') { return agentToolsT('Patch'); }
 	return kind || '';
 }
@@ -108,7 +109,7 @@ function agentToolsRow(row) {
 		// A binding is data: a person reviews the canonical spec and approves it.
 		// A definition is compiled data too: a person reviews its source and
 		// approves it. A patch is built by the Coding agent on the chosen machine.
-		if (row.kind === 'binding' || row.kind === 'definition' || row.kind === 'gesture') {
+		if (row.kind === 'binding' || row.kind === 'definition' || row.kind === 'gesture' || row.kind === 'plan') {
 			if (row.status === 'proposed') {
 				actions.append(agentToolsButton(agentToolsT('Approve'), 'agent_tools_approve'));
 			}
@@ -126,7 +127,7 @@ function agentToolsRow(row) {
 	if (row.status === 'approved') {
 		actions.append(agentToolsButton(agentToolsT('Merge'), 'agent_tools_merge'));
 	}
-	if (row.status === 'merged' && (row.kind === 'binding' || row.kind === 'definition' || row.kind === 'gesture')) {
+	if (row.status === 'merged' && (row.kind === 'binding' || row.kind === 'definition' || row.kind === 'gesture' || row.kind === 'plan')) {
 		actions.append(agentToolsButton(agentToolsT('Disable'), 'agent_tools_disable'));
 	}
 	head.append(actions);
@@ -134,7 +135,7 @@ function agentToolsRow(row) {
 
 	var details = $('<div>').addClass('agent_tools_details')
 		.css({ display: 'none', marginTop: '6px' });
-	if (row.kind === 'binding') {
+	if (row.kind === 'binding' || row.kind === 'plan') {
 		$('<pre>').addClass('agent_tools_spec')
 			.css({ 'white-space': 'pre-wrap', margin: 0 })
 			.text(agentToolsSpecText(row.spec)).appendTo(details);
@@ -240,13 +241,13 @@ function agentToolsAsk(action, name, device) {
 		case 'build':
 			return agentToolsT('Ask the Coding agent on the chosen machine to build this tool?') + ' ' + name + ' — ' + device;
 		case 'approve':
-			return agentToolsT('Approve this tool? A patch has passed its test; a binding or definition is the spec the Guide will run, and a gesture is the action it runs on the screen. It still waits for Merge.') + ' ' + name;
+			return agentToolsT('Approve this tool? A patch has passed its test; a binding or definition is the spec the Guide will run, a gesture is the action it runs on the screen, and a plan is a rule the Guide will use for data questions. It still waits for Merge.') + ' ' + name;
 		case 'reject':
 			return agentToolsT('Reject this tool? It will not be built or merged.') + ' ' + name;
 		case 'merge':
-			return agentToolsT('Merge this tool on the chosen device?') + ' ' + name + ' — ' + device;
+			return agentToolsT('Merge this tool on the chosen device? A binding or plan becomes house data at once; a patch is built and merged on that machine.') + ' ' + name + ' — ' + device;
 		case 'disable':
-			return agentToolsT('Disable this binding? The Guide will stop using it.') + ' ' + name;
+			return agentToolsT('Disable this tool? The Guide will stop using it, including a plan it answers data questions with.') + ' ' + name;
 	}
 	return agentToolsT('Do this?') + ' ' + name;
 }

@@ -19,6 +19,7 @@ scoped picker green over 285 tests.
 | Tests | `t/604` to `t/608`, `t/631` | present |
 | Definition kind | `AgentTools.pm`, `Part29.pm`, the panel | present: classification, storage, validation, approve/merge; execution is the named follow-up |
 | Gesture kind | `AgentTools.pm`, `page_agent.js`, the panel | present: validation, approve/merge into `__president/agent_gestures`, the browser executor and the `pageAgentRun` voice bridge |
+| Plan kind | `AgentTools.pm`, `DataPlanRegistry.pm`, the panel | present: validated create, approve/merge into `__president/data_plan_rules`, disable, and the active list |
 | Help paragraph | `perl/help/topics_configure.pl` | present |
 
 Validated: `t/604`-`t/608`, `t/58`, `t/91`, `t/11`, `t/96`, `t/99`, `t/235`
@@ -30,20 +31,23 @@ merged in `t/610-agent-tools-volume-binding.t`; the action, its routes and its
 tests are `t/609-sound-volume-targets.t`. The live house records its own row
 when the Guide asks on a device running this code.
 
-## The four kinds
+## The five kinds
 
 | Kind | Stored as | Runs when | Scope |
 |---|---|---|---|
 | `binding` | closed JSON: one allowed primitive, or `app` + `do`, with declared args | a person approves; synced | house, or one device |
 | `definition` | the jawncode source plus its canonical compiled bundle and hash | a person approves and merges; synced as data, not run yet | house |
 | `gesture` | closed JSON: one page action (`press`, `click`, `key`, `fill`, `type`, `select`, `focus`, `hover`, `scroll`), or an ordered `steps` list of 1..20 of them, with target, key/mods, scope, value, optional `slots` and expected state | a person approves, then merges; synced | house; runs on the screen it names, and a scoped turn lists only that app's gestures |
+| `plan` | closed JSON: a phrase `pattern`, a typed `data` plan or read-only `action`, a `format` and 1..5 examples | a person approves, then merges; synced | house; the planner reads it as the live rule list |
 | `patch` | whole files + a test, like `staged_fixes.files` | a person merges on a repo machine | trunk, then every device pulls |
 
-A binding, a definition and a gesture are data the executor interprets (a
-definition only once the executor follow-up below lands). A gesture is the Guide
-remembering one control it operated, or a task the person showed it once, not new
-code: it runs in the browser and over the voice bridge. A patch is inert text
-until merged.
+A binding, a definition, a gesture and a plan are data the executor or planner
+interprets (a definition only once the executor follow-up below lands). A
+gesture is the Guide remembering one control it operated, or a task the person
+showed it once, not new code: it runs in the browser and over the voice bridge.
+A plan is the Guide's phrase-to-plan rule: a new phrasing over known tables,
+columns and read-only actions, not a new primitive. A patch is inert text until
+merged.
 **Never `eval` or `do` a file, string or setting from this table.**
 
 ## Table `agent_tools` (synced; not in `$gb::forbidden`)
@@ -76,7 +80,7 @@ Indexes: `(status, created_at)`, `(kind, status)`, `(name)`.
 
 ```
 proposed     -> building      coding
-proposed     -> approved      person (binding, definition or gesture)
+proposed     -> approved      person (binding, definition, gesture or plan)
 proposed     -> rejected      person
 building     -> built         coding
 building     -> quarantined   coding
@@ -95,21 +99,21 @@ rejected     -> terminal
 - **Coding**: may move `proposed -> building -> built -> tested/quarantined` and
   retry a quarantine. It may never approve, reject or merge.
 - **Person** (a `/manager` route with the screen's session): may reject a
-  proposal, approve a tested row (or a proposed binding/definition/gesture),
-  merge an approved row, disable a merged binding, definition or gesture. The
+  proposal, approve a tested row (or a proposed binding/definition/gesture/plan),
+  merge an approved row, disable a merged binding, definition, gesture or plan. The
   panel is the only caller of these routes.
 - A merged row is immutable (except a person's disable flag for bindings,
-  definitions and gestures).
-- A binding, definition or gesture has no build or test step, but it still takes
-  two presses: a person approves it from `proposed`, then merges it. A patch
-  must reach `approved` through built and tested first.
+  definitions, gestures and plans).
+- A binding, definition, gesture or plan has no build or test step, but it still
+  takes two presses: a person approves it from `proposed`, then merges it. A
+  patch must reach `approved` through built and tested first.
 
 ## Domain API (`lib/JawnOS/Domain/AgentTools.pm`, package `subs`)
 
 Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 (`t/91` checks both directions).
 
-- `agent_tool_kinds()` -> `binding definition gesture patch`
+- `agent_tool_kinds()` -> `binding definition gesture patch plan`
 - `agent_tool_statuses()` -> the list above
 - `agent_tool_binding_validate($spec)` -> `{ ok, error, spec, hash }`
 - `agent_tool_gesture_validate($spec)` -> `{ ok, error, spec, hash }`
@@ -124,16 +128,18 @@ Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 - `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
 - `agent_tool_active_definitions()` -> arrayref of merged/approved definition bundles
 - `agent_tool_active_gestures()` -> arrayref of merged/approved gesture specs
+- `agent_tool_active_plans()` -> arrayref of active plan rules (the live list)
 - `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only
 - `agent_tool_merge($uuid, $opts)` -> `{ ok, error, version, commit, push, device }`
-- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only (binding, definition or gesture)
+- `agent_tool_disable($uuid)` -> `{ ok, error }`; person actor only (binding, definition, gesture or plan)
 - `agent_tool_hash($data)` -> lowercase hex SHA-256 of canonical JSON
 
 `agent_tool_create` requires `requested_by` in `guide|person`. A binding is
 validated before it is stored. A gesture's action is validated before it is
 stored. A definition's source is compiled and validated before it is stored. A
-patch may be proposed with no files yet — the Coding agent fills them at
-build — or arrive pre-built with 1..10 whole files
+plan is validated by `data_plan_rule_validate` before it is stored, and its
+canonical JSON and hash are kept. A patch may be proposed with no files yet — the
+Coding agent fills them at build — or arrive pre-built with 1..10 whole files
 and a `test_path` inside them; each path passes `agent_tool_path_ok`; each file
 is <= 200 KB and the total <= 500 KB. A build requires a test file and a passing
 verify; a merge refuses a patch without both.
@@ -209,6 +215,37 @@ verify; a merge refuses a patch without both.
   `select`, `focus`, `hover` or `scroll` proposes that same control as a gesture
   (through `agent_tool_gesture_propose`); a `fill` or `type` action is excluded.
 
+### Plan
+
+`spec = { name, words, pattern, kind, data|action, format, examples, priority?, confidence?, read_only, review_after?, source?, requested_turn?, notes? }`
+
+A plan is the phrase -> typed read the Guide's data questions use. It is
+validated by `DataPlanRegistry::data_plan_rule_validate` (the same seam the
+planner uses), which returns the clean canonical spec, its hash and its JSON.
+`agent_tool_create` stores that JSON in `spec`, the hash in `spec_hash`, and the
+rule's `words` joined with spaces in the row's `words` column.
+
+- `pattern` is closed: `all`, `any` and `none` are normalized literal phrases
+  (no regex), and `slots` declares up to 16 named values with `type`, `required`
+  and `from` (`quoted`, `app`, `vendor`, `period` or `after:<words>`).
+- `kind` is `data` or `action`. A `data` plan names a `table`, `metric`
+  (`count rows sum avg min max duration`), filters, range, group, order and
+  limit, checked against `DataCatalog` and built (never run) by
+  `DataQuery::data_query_sql`. An `action` plan is read-only `money` (`mode`,
+  `period`, optional `vendor`); no other primitive is allowed in v1.
+- `format` is `count`, `duration`, `date`, `time_of_day`, `money_speech` or
+  `rows`. `examples` is 1..5 `{ question, expect }` pairs and is the review
+  evidence.
+- `read_only` must be true. An unknown table, column, metric, period, action,
+  slot reference, primitive or key is refused by name.
+- Merge appends `{ %spec, spec_hash }` to the synced
+  `__president/data_plan_rules` setting (`device => 'all'`) and marks the row
+  merged. `DataPlanRegistry::data_plan_rules_active` is the live list (with a
+  merged-row fallback) and skips a disabled, expired or drifted rule.
+- Disable removes the name from `data_plan_rules` and keeps the row with a
+  `disabled <time>` note. V1 cannot write, run a command, use raw SQL, add a new
+  primitive or table, or bypass the privacy gates.
+
 ### Training (Watch me)
 
 When the Guide cannot do a task but the person can show it once, they press
@@ -274,6 +311,12 @@ the volume test must be allowed to declare its action there.
   not carried it yet, the merged `agent_tools` rows (a disabled row is excluded).
   Every surface lists its gestures by name in the Guide prompt; the browser and
   the voice bridge run one only on a screen it names.
+- **Plan**: append `{ %spec, spec_hash }` to the synced
+  `__president/data_plan_rules` setting (`device => 'all'`), set `status=merged`,
+  `merged_at`, `merged_device`, `merged_version`; no restart. Merge recomputes
+  `data_plan_rule_hash` from the stored spec and refuses on `spec_drift`.
+  `agent_tool_active_plans` reads the setting (and merged rows whose pull has not
+  arrived); a disabled, expired or drifted rule is skipped.
 - **Patch**: on the machine the person names. `POST /manager/agent_tools/build`
   and `/merge` relay to that peer's `/manager/agent_tools/relay` over the signed
   rail when it is not this machine. The peer proves the caller (`peer_verify`
@@ -506,6 +549,8 @@ worked example of a Guide/controller write over shared app data.
 10. Rollback: disable a binding; `git revert` + restart a patch.
 11. The relay is peer-signed and trusted; only the machine the request names
     runs the build or merge.
+12. A plan is a typed read only: `data` or read-only `money`, catalog
+    identifiers only, no raw SQL, no eval, no write and no new primitive/table.
 
 ## v1 limits (say so in the panel and the doc)
 
@@ -519,6 +564,8 @@ worked example of a Guide/controller write over shared app data.
   execution**). `compute` is refused (no executor), `run-command` needs the
   fingerprint unlock, and a definition is not offered over the peer rail unless
   its source declares `:peer`.
+- A plan is read-only: it cannot add a primitive, table or column, or use raw
+  SQL. A question that needs one is still a patch.
 
 ## Tests
 
@@ -545,6 +592,10 @@ worked example of a Guide/controller write over shared app data.
 - `t/635-jawncode-compute.t` - the closed `compute_eval` grammar and refusals,
   the fingerprint gate around a compute definition, and surface-filtered
   definition listing.
+- `t/686-agent-tools-plan.t` - the plan kind: create from a spec or top-level
+  fields, validator refusals, approve then merge into
+  `__president/data_plan_rules`, `spec_hash`/drift, disable, and
+  `agent_tool_active_plans`.
 - `t/58`, `t/91`, `t/11`, `t/99` must stay green.
 
 Run only your own test while iterating, then the scoped picker:
