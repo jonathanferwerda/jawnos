@@ -1302,6 +1302,24 @@ controlled page is a harness, not the live `musicVideoMseStart` path; a run
 through the current client is the stronger check before calling the 40 ms gate
 closed.
 
+### Phase 2 — long-watch buffer bound (2026-12-07)
+
+A long watch could still take the Qt WebEngine renderer down with an `int3`
+(SIGTRAP) after 20-30 minutes of engine-primary AVI/MSE playback. The prune was
+present, but `musicVideoMseResetSource` (a seek, a relay error, or a manager
+restart) replaced the SourceBuffer while a prune's `remove()` was in flight; the
+old buffer's `updateend` never ran, so the in-flight flag stayed set and pruning
+was disabled for the rest of the session. The buffer then grew to the browser's
+media quota and the renderer trapped (a black window that only an app restart
+cleared). The reset now clears the flag, the idle edge of `musicVideoMseFlush`
+prunes even when the append queue never empties, `MUSIC_MSE_BUFFER_MAX`
+reconnects at the picture's second if the buffered span still passes 180 s, and
+a refused append reconnects instead of tearing the overlay down. The
+engine-primary (AVI/MPG) path also gets a wall-clock stall poll: the overlay is
+its only clock, so a frozen element fires no `timeupdate`; after
+`MUSIC_MSE_STALL_MS` without movement the run reconnects at the presented
+second, and the reconnect captures that second before `ResetSource` clears it.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 **Implemented in the tree (v1); the four-peer gate below is not measured.**

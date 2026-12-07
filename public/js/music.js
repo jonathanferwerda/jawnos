@@ -11763,12 +11763,22 @@ var MUSIC_MSE_START_LIMIT_MS = 5000;
 // the rest; a frozen picture this long is reconnected to the sound.
 var MUSIC_MSE_KEEP = 60;
 var MUSIC_MSE_STALL_MS = 4000;
+// The primary path has no independent clock to fire timeupdate, so it is
+// sampled on a wall clock instead.
+var MUSIC_MSE_STALL_POLL_MS = 1000;
 
 // A slow append pipeline must not grow the queue without bound: the engine
 // streams in real time, so a queue this deep means the picture has fallen far
 // behind. Drop the run and let it reconnect at the sound instead of letting the
 // tab's memory climb until the renderer is killed (a black window).
 var MUSIC_MSE_QUEUE_MAX = 120;
+
+// The prune is the normal bound, but it must not be the only one: a seek or a
+// reconnect can replace the source while a remove is in flight, and a stalled
+// append can skip the idle edge the prune runs on. Past this much buffered
+// picture a live run is simply wrong, so reconnect at the picture's second
+// rather than let the renderer grow until Chromium traps (a black window).
+var MUSIC_MSE_BUFFER_MAX = 180;
 
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
@@ -11868,6 +11878,9 @@ var music_video_mse = {
 	hold_timer: null,
 	// The start-once grace for a live stream that never reaches HAVE_FUTURE_DATA.
 	anchor_grace: null,
+	// The wall-clock stall poll, for the engine-primary path where the overlay
+	// itself is the only clock and a frozen element fires no timeupdate.
+	stall_timer: null,
 	// A start held briefly for a cold track's whole-track normalization gain.
 	start_wait: null
 };
@@ -12604,6 +12617,12 @@ function musicVideoMseResetSource() {
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	m.queue = [];
+	// A prune's remove is in flight on the SourceBuffer that is about to be
+	// dropped, and its updateend will never run: clear the flag with the source,
+	// or pruning would stay disabled for the rest of the session.
+	m.pruning = false;
+	m.stall_at = 0;
+	m.last_ov = null;
 	m.stream = '';
 	// A replaced source has no frame yet; hide the black dress again until the
 	// next fragment decodes instead of covering the picture with it.
@@ -12674,21 +12693,31 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 
 function musicVideoMseFlush() {
 	var m = music_video_mse;
-	if (!m.active || !m.sb || m.sb.updating || !m.queue.length) { return; }
+	if (!m.active || !m.sb || m.sb.updating) { return; }
+	// The idle edge is the safest moment to prune: an updateend that starts the
+	// next append would make the prune bail on `updating`, and a stream whose
+	// queue never quite empties would otherwise never prune at all.
+	if (!m.queue.length) { musicVideoMsePrune(); return; }
 	var chunk = m.queue.shift();
 	try {
 		m.sb.appendBuffer(chunk);
 	} catch (e) {
 		if (e && (e.name == 'QuotaExceededError' || e.code == 22)) {
-			// drop what has already played, then try this chunk once more
+			// drop what has already played, then try this chunk once more; a
+			// prune left in flight must not disable the next one
+			m.pruning = false;
 			try {
 				var t = (m.overlay && m.overlay.currentTime) || 0;
-				m.sb.remove(Math.max(0, t - 30), Math.max(1, t - 1));
+				var keepFrom = Math.max(1, t - 1);
+				if (keepFrom <= 1) { musicVideoMseReconnect(); return; }
+				m.sb.remove(Math.max(0, t - 30), keepFrom);
 				m.queue.unshift(chunk);
-			} catch (e2) { musicVideoMseStop(); }
+			} catch (e2) { musicVideoMseReconnect(); }
 			return;
 		}
-		musicVideoMseStop();
+		// A fragment the browser refuses is a broken run, not the end of the
+		// picture: reconnect and re-anchor instead of showing a black #video.
+		musicVideoMseReconnect();
 	}
 }
 
@@ -12708,18 +12737,45 @@ function musicVideoMsePrune() {
 	try { m.sb.remove(start, keepFrom); } catch (e) { m.pruning = false; }
 }
 
+// The buffered span of the live picture. A working prune keeps this near
+// MUSIC_MSE_KEEP; anything much larger means the prune did not run.
+function musicVideoMseBufferedSpan() {
+	var m = music_video_mse;
+	try {
+		var b = m.overlay && m.overlay.buffered;
+		if (!b || !b.length) { return 0; }
+		return b.end(b.length - 1) - b.start(0);
+	} catch (e) { return 0; }
+}
+
+// A hard ceiling independent of the prune: a live stream that holds minutes of
+// encoded picture is the black-window path, so reconnect at the picture's own
+// second instead of waiting for the browser's media quota (or a CHECK) to fire.
+function musicVideoMseBoundCheck() {
+	var m = music_video_mse;
+	if (!m.active || m.awaiting || !m.overlay) { return; }
+	if (musicVideoMseBufferedSpan() > MUSIC_MSE_BUFFER_MAX) { musicVideoMseReconnect(); }
+}
+
 // A frozen picture must not stay frozen: if the overlay's own clock has not
 // moved while the browser's sound plays, reconnect the engine run at the
 // sound's second (the hello carries it). A live stream can wedge - a lost
 // fragment, a dropped relay write - and a silent freeze is the worst outcome.
-function musicVideoMseStallCheck() {
+function musicVideoMseStallCheck(now) {
 	var m = music_video_mse;
-	if (!m.active || m.primary || m.awaiting || !m.overlay || !m.original) { return; }
-	var v = m.original;
-	if (v.paused || v.ended) { m.stall_at = 0; m.last_ov = null; return; }
+	if (!m.active || m.awaiting || !m.overlay) { return; }
+	var playing;
+	if (m.primary) {
+		// The overlay is picture and sound: its own clock and play intent decide.
+		playing = !!music_video_want_play && !m.overlay.paused && !m.overlay.ended && !m.overlay.seeking;
+	} else {
+		var v = m.original;
+		playing = !!(v && !v.paused && !v.ended);
+	}
+	if (!playing || !m.anchored) { m.stall_at = 0; m.last_ov = null; return; }
 	var ovt = 0;
 	try { ovt = m.overlay.currentTime || 0; } catch (e) {}
-	var now = Date.now();
+	now = now || Date.now();
 	if (m.last_ov == null || Math.abs(ovt - m.last_ov) > 0.05) {
 		m.last_ov = ovt;
 		m.stall_at = now;
@@ -12727,9 +12783,28 @@ function musicVideoMseStallCheck() {
 	}
 	if (m.stall_at && now - m.stall_at > MUSIC_MSE_STALL_MS) {
 		m.stall_at = now + 2000;
-		musicVideoMseStop();
-		musicVideoMseStart(ovt);
+		// Primary has no independent sound clock to hold; reconnect the whole
+		// run at the last presented second. The muted-picture path re-anchors
+		// the picture on the browser sound, which is still running.
+		if (m.primary) { musicVideoMseReconnect(); }
+		else { musicVideoMseStop(); musicVideoMseStart(ovt); }
 	}
+}
+
+// The primary run needs its own watchdog: the overlay is the only clock, so a
+// frozen element stops firing timeupdate. A wall-clock poll notices the quiet
+// clock and reconnects; the chain stops with the run.
+function musicVideoMseStallWatch() {
+	var m = music_video_mse;
+	if (!m || !m.active) { return; }
+	m.stall_timer = setTimeout(function() {
+		m.stall_timer = null;
+		if (!m.active) { return; }
+		musicVideoMseStallCheck(Date.now());
+		musicVideoMseStallWatch();
+	}, MUSIC_MSE_STALL_POLL_MS);
+	// Node's test harness must not stay alive for a browser timer.
+	if (m.stall_timer && m.stall_timer.unref) { try { m.stall_timer.unref(); } catch (e) {} }
 }
 
 function musicVideoMseAppended() {
@@ -12747,6 +12822,7 @@ function musicVideoMseAppended() {
 	else { musicVideoMseSync(false); }
 	// Keep the buffer bounded; a live stream never ends on its own.
 	musicVideoMsePrune();
+	musicVideoMseBoundCheck();
 }
 
 function musicVideoMseBinary(data) {
@@ -12933,6 +13009,13 @@ function musicVideoMseReconnect() {
 	m.reconnect_attempts = (m.reconnect_attempts || 0) + 1;
 	if (m.reconnect_attempts > 12) { musicVideoMseStop(); return; }
 	if (m.reconnect_timer) { return; }
+	// Capture the playhead before the reset: in primary the overlay itself is
+	// the clock, and ResetSource's load() takes it back to zero. The fresh
+	// hello must resume at the second the picture was showing.
+	var clock = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
+	var at = 0;
+	try { at = (clock && isFinite(clock.currentTime)) ? clock.currentTime : 0; } catch (e) {}
+	if (at > 0.5) { m.resume_at = at; }
 	// The fresh hello must name the sound's present second, not a stale seek.
 	m.seek_target = null;
 	m.seek_pending = false;
@@ -13138,6 +13221,7 @@ function musicVideoMseStart(resume_at) {
 	musicVideoMseEnsureOverlay(v);
 	musicVideoMseListen();
 	musicVideoMseConnect();
+	musicVideoMseStallWatch();
 }
 
 function musicVideoMseStop() {
@@ -13165,6 +13249,7 @@ function musicVideoMseStop() {
 	m.seek_target = null;
 	m.seek_pending = false;
 	if (m.reconnect_timer) { try { clearTimeout(m.reconnect_timer); } catch (e) {} m.reconnect_timer = null; }
+	if (m.stall_timer != null) { try { clearTimeout(m.stall_timer); } catch (e) {} m.stall_timer = null; }
 	m.pruning = false;
 	m.stall_at = 0;
 	m.last_ov = null;

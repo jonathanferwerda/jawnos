@@ -889,6 +889,90 @@ musicVideoMseStart();
 is(sockets.length, before, 'without MediaSource nothing starts');
 window.MediaSource = realMS;
 
+// --- a source reset cannot disable the prune (the long-watch black) -------
+// A prune's remove is in flight when a seek or reconnect replaces the source.
+// The old SourceBuffer's updateend never arrives, so the flag must be cleared
+// with the source or pruning stays dead for the rest of the session.
+var resetRun = mseStartAt(5);
+mseAppend(resetRun);
+music_video_mse.pruning = true;
+musicVideoMseResetSource();
+ok(!music_video_mse.pruning, 'a source reset clears the in-flight prune');
+// Re-open a source on the same live socket without Start's own Stop.
+var resetSock = music_video_mse.ws;
+resetSock.message(JSON.stringify({
+	type: 'stream', stream: 'sr', start: 5, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var resetMs = music_video_mse.ms;
+resetMs.readyState = 'open';
+resetMs.dispatch('sourceopen');
+var resetSb = music_video_mse.sb;
+resetSock.message(new ArrayBuffer(4));
+resetSb.updating = false;
+resetSb.dispatch('updateend');
+v.currentTime = 200;
+music_video_mse.overlay.currentTime = 200;
+resetSb.updating = false;
+resetSb.dispatch('updateend');
+ok(resetSb.removed.length > 0, 'the played tail is pruned again after a reset');
+
+// --- an over-long buffer reconnects instead of growing ---------------------
+var boundRun = mseStartAt(5);
+mseAppend(boundRun);
+music_video_want_play = 1;
+music_video_mse.overlay.bufferedRanges = [[5, 5 + MUSIC_MSE_BUFFER_MAX + 10]];
+var boundSb = music_video_mse.sb;
+boundSb.updating = false;
+boundSb.dispatch('updateend');
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'a buffer past its ceiling reconnects');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
+
+// --- a refused append reconnects, it does not black the picture -----------
+var badRun = mseStartAt(5);
+mseAppend(badRun);
+var badSb = badRun.ms.sb;
+var realAppendBuffer = badSb.appendBuffer;
+badSb.appendBuffer = function() { throw new Error('refused'); };
+badRun.sock.message(new ArrayBuffer(4));
+ok(music_video_mse.active, 'a refused append keeps the overlay');
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'and schedules a reconnect');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
+badSb.appendBuffer = realAppendBuffer;
+
+// --- a frozen primary picture reconnects on its own -----------------------
+// Primary has no browser sound clock to fire timeupdate; the overlay is the
+// only clock, so the watchdog is polled on a wall clock and reconnects at the
+// second the picture was showing.
+var stallRun = mseStartAt(5);
+mseAppend(stallRun);
+music_video_mse.primary = true;
+music_video_want_play = 1;
+music_video_mse.overlay.paused = false;
+music_video_mse.overlay.seeking = false;
+music_video_mse.overlay.ended = false;
+music_video_mse.anchored = true;
+music_video_mse.last_ov = null;
+music_video_mse.stall_at = 0;
+musicVideoMseStallCheck(1000);
+musicVideoMseStallCheck(1001);
+musicVideoMseStallCheck(1002 + MUSIC_MSE_STALL_MS);
+ok(music_video_mse.awaiting || music_video_mse.reconnect_timer != null,
+	'a frozen primary picture reconnects');
+is(music_video_mse.resume_at, 5, 'and resumes at the presented second');
+if (music_video_mse.reconnect_timer != null) {
+	clearTimeout(music_video_mse.reconnect_timer);
+	music_video_mse.reconnect_timer = null;
+}
+music_video_mse.primary = false;
+
 // --- hold watchdog: a stream with no fragment falls back -------------------
 // No fragment ever arrives, so the engine's hold is never released. The
 // watchdog is a one-shot timer; fake timers let us fire it deterministically.

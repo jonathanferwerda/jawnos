@@ -527,6 +527,20 @@ is already playing is never taken over, and an engine staged without `mux_audio`
   sheet building in the background no longer competes with the rest of the UI for the browser's
   per-host connections.
 
+- **A source reset cannot disable the buffer prune.** The MSE overlay prunes its played tail on each
+  append, but a seek or a reconnect can replace the SourceBuffer while a prune's `remove()` is in
+  flight; its `updateend` never arrives, so the in-flight flag used to stay set and pruning was
+  disabled for the rest of the session. The buffer then grew to the browser's media quota and the
+  Qt WebEngine renderer trapped with `int3` (SIGTRAP) - the black window after a 20-30 minute watch.
+  `musicVideoMseResetSource` now clears the flag with the source, the idle edge of
+  `musicVideoMseFlush` prunes even when the append queue never empties, and
+  `MUSIC_MSE_BUFFER_MAX` reconnects at the picture's second if the buffered span still passes its
+  ceiling. A fragment the browser refuses reconnects too, instead of removing the overlay.
+  The primary (AVI/MPG) path is polled on a wall clock because the overlay is its only clock: a frozen
+  element fires no `timeupdate`, so `musicVideoMseStallWatch` samples it and reconnects at the
+  presented second after `MUSIC_MSE_STALL_MS` of no movement (the reconnect captures that second before
+  `ResetSource` resets the element).
+
 ## 12. The Music pedalboard, reworked
 
 - **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,

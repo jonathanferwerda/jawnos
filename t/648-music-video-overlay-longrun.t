@@ -25,7 +25,7 @@ like($js, qr/function musicVideoMsePrune\(\)/, 'there is a prune step');
 like($js, qr/m\.sb\.remove\(start, keepFrom\)/, 'it removes the played tail');
 like($js, qr/if \(keepFrom <= start \+ 1\) \{ return; \}/, 'and only once a real span is old');
 like($js, qr/musicVideoMsePrune\(\);/, 'the append path runs the prune');
-like($js, qr/function musicVideoMseStallCheck\(\)/, 'there is a stall watchdog');
+like($js, qr/function musicVideoMseStallCheck\(now\)/, 'there is a stall watchdog');
 like($js, qr/musicVideoMseStop\(\);\s*\n\s*musicVideoMseStart\(\);/, 'a frozen picture is reconnected at the sound');
 like($js, qr/h\.timeupdate = function\(\) \{ musicVideoMseSync\(false\); musicVideoMseStallCheck\(\); \};/,
 	'timeupdate runs the watchdog');
@@ -43,5 +43,24 @@ like($js, qr/m\.resume_at = resume_at;/, 'into the fresh run');
 like($js, qr/: \(m\.resume_at != null \? m\.resume_at : at\);/, 'and the hello prefers it');
 like($js, qr/musicVideoMseStart\(ovt\);/, 'a stall restart resumes at the picture');
 like($js, qr/musicVideoMseStart\(at\);/, 'a deep-queue restart resumes too');
+
+like($js, qr{var MUSIC_MSE_BUFFER_MAX = 180;}, 'a hard buffered ceiling is defined');
+like($js, qr{m\.queue = \[\];\s*\n\s*// A prune's remove is in flight[\s\S]*?m\.pruning = false;},
+	'a source reset clears an in-flight prune');
+like($js, qr{if \(!m\.queue\.length\) \{ musicVideoMsePrune\(\); return; \}}, 'the idle edge prunes');
+like($js, qr{function musicVideoMseBufferedSpan\(\)}, 'the buffered span is measured');
+like($js, qr{function musicVideoMseBoundCheck\(\)}, 'there is a hard ceiling check');
+like($js, qr{musicVideoMsePrune\(\);\s*\n\s*musicVideoMseBoundCheck\(\);}, 'the append path checks the ceiling');
+like($js, qr{catch \(e2\) \{ musicVideoMseReconnect\(\); \}}, 'a failed quota remove reconnects');
+like($js, qr{// A fragment the browser refuses is a broken run[\s\S]*?musicVideoMseReconnect\(\);},
+	'a refused append reconnects instead of blacking the picture');
+
+like($js, qr{var MUSIC_MSE_STALL_POLL_MS = 1000;}, 'the primary stall is wall-clock polled');
+like($js, qr{function musicVideoMseStallWatch\(\)}, 'there is a stall poll');
+like($js, qr{m\.stall_timer = setTimeout}, 'the poll re-arms itself');
+like($js, qr{if \(m\.primary\) \{ musicVideoMseReconnect\(\); \}}, 'a primary stall reconnects the run');
+like($js, qr{musicVideoMseStallWatch\(\);}, 'a run starts the poll');
+like($js, qr{if \(m\.stall_timer != null\) \{ try \{ clearTimeout}, 'a stop clears the poll');
+like($js, qr{m\.resume_at = at;}, 'a reconnect captures the presented second');
 
 done_testing();
