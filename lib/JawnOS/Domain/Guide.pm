@@ -1002,7 +1002,152 @@ sub guide_turn_open {
 		error => $turn->{'error'},
 	);
 	my $inserted = &subs::db_insert('guide_turn', \%row);
-	return $inserted ? $uuid : undef;
+	return undef unless $inserted;
+	# The ledger row is the archive; this little object is the prompt's view of
+	# it. Update it after the row lands, so a failed insert leaves no focus.
+	my %note = %{$turn};
+	$note{'timestamp'} = $row{'timestamp'}
+		if !defined $note{'timestamp'} || !length $note{'timestamp'};
+	eval { &guide_memory_note($uuid, \%note) };
+	return $uuid;
+}
+
+# ---- conversation memory -------------------------------------------------
+# The Guide's working memory for one conversation. The full archive stays in
+# guide_turn; this object holds only the prompt's view of it (focus, referents,
+# a bounded recent window). It is a per-device __president setting beside the
+# named conversation, so a phone and a laptop keep their own view of a thread.
+
+my $GUIDE_MEMORY_PREFIX = 'guide_memory_';
+my $GUIDE_MEMORY_MAX_KEY = 80;
+
+sub _guide_memory_conversation {
+	my ($conversation) = @_;
+	$conversation = defined $conversation ? "$conversation" : '';
+	$conversation =~ s/^\s+|\s+$//g;
+	$conversation = 'help' unless length $conversation;
+	return substr($conversation, 0, $GUIDE_MEMORY_MAX_KEY);
+}
+
+sub guide_memory_load {
+	my ($conversation) = @_;
+	my $key = _guide_memory_conversation($conversation);
+	my $raw = eval {
+		&subs::setting_grabber({ app => '__president', setting => $GUIDE_MEMORY_PREFIX . $key })
+	};
+	my $memory = (defined $raw && length $raw) ? eval { decode_json $raw } : undef;
+	$memory = &subs::memory_new('guide', $key, &subs::rightNow())
+		unless ref $memory eq 'HASH';
+	$memory = &subs::memory_normalize($memory);
+	$memory->{'conversation'} = $key unless length($memory->{'conversation'} // '');
+	return $memory;
+}
+
+sub guide_memory_save {
+	my ($conversation, $memory) = @_;
+	return 0 unless ref $memory eq 'HASH';
+	my $key = _guide_memory_conversation($conversation);
+	my $stored = &subs::memory_storage_form($memory);
+	return eval {
+		&subs::setting_setter({
+			app => '__president',
+			setting => $GUIDE_MEMORY_PREFIX . $key,
+			value => encode_json($stored),
+		});
+		1;
+	} ? 1 : 0;
+}
+
+# Fold one completed turn into its conversation's memory. The verb and app are
+# known when the ledger row is written, so the next prompt can say what the
+# Guide just did even though the assistant JSON is dropped from the transcript.
+sub guide_memory_note {
+	my ($uuid, $turn) = @_;
+	$turn = {} unless ref $turn eq 'HASH';
+	# A turn with no conversation is a one-off help answer or a legacy row, not a
+	# thread: it must not overwrite the Help window's shared 'help' memory. The
+	# acting Guide (surface 'act') is the exception, because that window has no
+	# conversation name of its own.
+	return 0 unless (defined $turn->{'conversation'} && length $turn->{'conversation'})
+		|| ($turn->{'surface'} // '') eq 'act';
+	my $key = _guide_memory_conversation($turn->{'conversation'});
+	my $memory = guide_memory_load($key);
+	my $args = $turn->{'action_args'};
+	my $action_app = $turn->{'action_app'};
+	if (!length($action_app // '') && ref $args eq 'HASH'
+		&& defined $args->{'app'} && !ref $args->{'app'}) {
+		$action_app = $args->{'app'};
+	}
+	$memory = &subs::memory_focus_update($memory, {
+		timestamp => $turn->{'timestamp'},
+		question => $turn->{'question'},
+		app => $turn->{'window_app'},
+		window_app => $turn->{'window_app'},
+		topic => $turn->{'topic'},
+		action => $turn->{'action'},
+		action_args => $args,
+		action_app => $action_app,
+		action_ok => $turn->{'action_ok'},
+		action_result_uuid => $turn->{'action_result_uuid'},
+		uuid => $uuid,
+	});
+	return guide_memory_save($key, $memory);
+}
+
+# The browser executor reports what the write it ran made. Refine the focus's
+# LAST ACTION, and when the turn opened on no subject at all, let the result's
+# app become the focus. The turn uuid names the ledger row that carries the
+# conversation, so this needs no conversation parameter.
+sub guide_memory_result {
+	my ($uuid, $ok, $app, $result_uuid) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	my $row = eval {
+		&subs::db_query(
+			'select conversation, surface, action, action_app, window_app from guide_turn where uuid = ?',
+			$uuid,
+		)->hashes->[0];
+	};
+	return 0 unless ref $row eq 'HASH';
+	return 0 unless (defined $row->{'conversation'} && length $row->{'conversation'})
+		|| ($row->{'surface'} // '') eq 'act';
+	my $key = _guide_memory_conversation($row->{'conversation'});
+	my $memory = guide_memory_load($key);
+	my $focus = $memory->{'focus'};
+	my $wanted_app = (defined $app && length $app) ? $app : ($row->{'action_app'} // '');
+	if (ref $focus eq 'HASH') {
+		my $last = ref $focus->{'last_action'} eq 'HASH' ? $focus->{'last_action'} : {};
+		my $same_action = !length($last->{'action'} // '')
+			|| !length($row->{'action'} // '')
+			|| $last->{'action'} eq $row->{'action'};
+		my $same_app = !length $wanted_app
+			|| !length($focus->{'app'} // '')
+			|| lc($focus->{'app'}) eq lc($wanted_app);
+		if ($same_action || $same_app) {
+			$last->{'ok'} = $ok ? 1 : 0;
+			$last->{'uuid'} = $result_uuid if defined $result_uuid && length $result_uuid;
+			$last->{'app'} = $wanted_app if length $wanted_app;
+			$focus->{'last_action'} = $last;
+			$focus->{'app'} = $wanted_app if length $wanted_app;
+			$focus->{'confidence'} = 0.9 if $ok;
+			$focus->{'seen'} = &subs::rightNow();
+			$memory->{'focus'} = $focus;
+			$memory->{'updated'} = &subs::rightNow();
+		}
+	}
+	elsif (length $wanted_app) {
+		# The turn opened on no app or topic; the result names the subject.
+		# Keep its ledger turn number rather than starting a second turn.
+		$memory = &subs::memory_focus_update($memory, {
+			turn => ($memory->{'archive'}{'last_turn'} || 1),
+			timestamp => &subs::rightNow(),
+			action_app => $wanted_app,
+			action => $row->{'action'},
+			action_ok => $ok,
+			action_result_uuid => $result_uuid,
+			uuid => $uuid,
+		});
+	}
+	return guide_memory_save($key, $memory);
 }
 
 # The person's thumbs on one turn: 1 is good, anything false is bad. The row's
@@ -1059,6 +1204,10 @@ sub guide_turn_result {
 	# the turn (and the lessons built from it) carries what the person was told.
 	$set{'answer'} = substr("$answer", 0, 8000) if defined $answer && length $answer;
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
+	# The executor knows what the action touched; refine the conversation's LAST
+	# ACTION so the next prompt can say what just happened.
+	eval { &guide_memory_result($uuid, $ok, $app, $result_uuid) }
+		if $res && $res->rows;
 	return ($res && $res->rows) ? 1 : 0;
 }
 

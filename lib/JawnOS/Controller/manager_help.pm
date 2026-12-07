@@ -69,6 +69,10 @@ my $GUIDE_ANSWER_CONTEXT = 'guide_answer';
 my $GUIDE_ANSWER_APP = '__president';
 my $GUIDE_ANSWER_TTL_MS = 30_000;
 
+# How many exchanges of verbatim transcript the Guide's prompt carries. The
+# archive (guide_turn) is the full history; this is only the working window.
+my $GUIDE_MEMORY_RECENT_EXCHANGES = 10;
+
 # The Help app: a window into the topic registry (help.pl). /manager/help wraps
 # the contents in a window like every other app; /manager/help/body returns just
 # the contents, so a topic click or a search swaps the pane in place without
@@ -353,6 +357,29 @@ sub _guide_observation_failed {
 	my ($observation) = @_;
 	return 0 unless defined $observation && length "$observation";
 	return ("$observation" =~ $GUIDE_READ_FAILURE) ? 1 : 0;
+}
+
+# The Guide's prompt is a compact memory view, not the whole transcript: the
+# current focus, the action it last took, and a bounded recent window. The
+# archive stays in guide_turn; subs::memory_prompt_block turns the memory object
+# into the block. Recalled turns are supplied by a later retrieval phase.
+sub _guide_memory_prompt {
+	my ($conversation, $transcript, $recalled, $now) = @_;
+	$transcript = [] unless ref $transcript eq 'ARRAY';
+	$now = &subs::rightNow()
+		unless defined $now && $now =~ /^\s*\d+(?:\.\d+)?\s*$/;
+	my $key = (defined $conversation && length $conversation) ? $conversation : 'help';
+	my $memory = eval { &subs::guide_memory_load($key) };
+	$memory = &subs::memory_new('guide', $key, $now) unless ref $memory eq 'HASH';
+	my $recent = &subs::memory_window($transcript, $GUIDE_MEMORY_RECENT_EXCHANGES);
+	my $block = eval {
+		&subs::memory_prompt_block(
+			$memory, $recent, ref $recalled eq 'ARRAY' ? $recalled : [], { now => $now }
+		)
+	};
+	$block = '' unless defined $block;
+	$block .= "\n\nReply with the single next JSON action." if length $block;
+	return $block;
 }
 
 # One turn of the acting guide: the model picks the next action, the browser runs
@@ -954,26 +981,31 @@ sub action_34818 {
 		$system .= "(no controls are visible on this page)\n" if !$seen;
 		$system .= "Use \"page\" with \"do\":\"press\" and \"target\" = the key or id; \"do\":\"key\" with key/mods/scope for the app's own shortcut; \"do\":\"read\" with target and attr to verify a state. Field values are not available unless the person attaches you to the form.\n";
 	}
-	my @lines;
-	foreach my $m ( @{$transcript} ) {
-		my $role = $m->{'role'} || 'user';
-		my $content = $m->{'content'} || '';
-		if ($role eq 'assistant') {
-			# The guide's own turns say how the turn before them ended. A JSON action is
-			# already told by the observation that follows, so it is left out; a plain
-			# answer is carried as "ANSWERED:" so the model can see that question was
-			# already dealt with, and turns to the newest one instead of answering the
-			# whole backlog. Served back as an "ASSISTANT:" turn, the model flips into
-			# chat mode and greets instead of acting.
-			next if $content =~ /^\s*\{/;
-			$content =~ s/\s+/ /g;
-			push @lines, 'ANSWERED: ' . $content;
-			next;
+	# The prompt is the memory view: CURRENT FOCUS, LAST ACTION and a bounded
+	# RECENT window. The old flattening sent every line at equal weight, so a
+	# subject from many turns ago could win; the archive is still in guide_turn.
+	my $prompt_text = &_guide_memory_prompt(
+		$conversation, $transcript, [], &subs::rightNow()
+	);
+	if (!length $prompt_text) {
+		# A memory helper that could not load must not take the Guide down. This
+		# fallback is windowed too, never the whole transcript.
+		my @lines;
+		foreach my $m ( @{ &subs::memory_window($transcript, $GUIDE_MEMORY_RECENT_EXCHANGES) } ) {
+			my $role = $m->{'role'} || 'user';
+			my $content = $m->{'content'} || '';
+			if ($role eq 'assistant') {
+				next if $content =~ /^\s*\{/;
+				$content =~ s/\s+/ /g;
+				push @lines, 'ANSWERED: ' . $content;
+				next;
+			}
+			my $label = $role eq 'tool' ? 'OBSERVATION' : 'USER';
+			push @lines, $label . ': ' . $content;
 		}
-		my $label = $role eq 'tool' ? 'OBSERVATION' : 'USER';
-		push @lines, $label . ': ' . $content;
+		push @lines, '', 'Answer only the newest USER line - the USER lines before it are history you already answered. Reply with the single next JSON action.';
+		$prompt_text = join("\n", @lines);
 	}
-	push @lines, '', 'Answer only the newest USER line - the USER lines before it are history you already answered. Reply with the single next JSON action.';
 	# The model call can take a minute; the action it names is read here, after
 	# the child returns, so every write (an alias, a staged appointment) still
 	# happens in the request worker.
@@ -986,7 +1018,7 @@ sub action_34818 {
 		my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 			$model, $fallback,
 			[ { role => 'system', content => $system },
-			  { role => 'user', content => join("\n", @lines) } ],
+			  { role => 'user', content => $prompt_text } ],
 			$thinking, 'help_assistant', { json => 1 }
 		);
 		my $text = &subs::ai_parts_text($parts, 'text');

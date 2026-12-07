@@ -267,6 +267,26 @@ function helpAgentAnswer(obs, turn) {
 	}
 }
 
+// The server gets a bounded working window, not the whole conversation: the
+// last twelve USER lines and everything after them. Older turns stay in the
+// server's guide_turn archive and are recalled only when the newest line asks
+// for them. The UI keeps the full thread.
+function helpTranscriptWindow(n) {
+	n = n || 12;
+	var chat = jawnos_help_chat || [];
+	var out = [];
+	var users = 0;
+	for (var i = chat.length - 1; i >= 0; i--) {
+		var m = chat[i] || {};
+		if ((m.role || '') === 'user') {
+			users++;
+			if (users > n) { break; }
+		}
+		out.unshift(m);
+	}
+	return out;
+}
+
 function helpAgentStep(n, run) {
 	if (n >= 6) {
 		// A failed retry must not erase an earlier success: answer with the last
@@ -287,9 +307,10 @@ function helpAgentStep(n, run) {
 		type: 'POST',
 		dataType: 'json',
 		data: {
-			transcript: JSON.stringify(jawnos_help_chat),
+			transcript: JSON.stringify(helpTranscriptWindow(12)),
 			context: JSON.stringify(helpContextNow()),
 			topic: jawnos_help_topic_current || '',
+			conversation: 'help',
 			model: $('#help_model').val()
 		},
 		success: function (r) {
