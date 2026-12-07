@@ -5152,6 +5152,11 @@ function musicSubtitleSeasonButton() {
 	return miss ? $('#' + miss + '_learn_subtitles') : $();
 }
 
+function musicSubtitleCancelButton() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? $('#' + miss + '_cancel_subtitles') : $();
+}
+
 function musicSubtitleSeasonKey(entry) {
 	entry = entry || musicCurrentEntry() || {};
 	return musicIntroEntryKey(entry);

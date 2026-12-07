@@ -300,6 +300,15 @@ unlike($js, qr/\bmusicSubtitlePending\b/,
 	'the pending flag lives on the musicSubtitle state, not an undefined name');
 like($js, qr/musicSubtitle\.pending\[key\] = 1;/,
 	'a generate press marks the season pending');
+like($js, qr/function musicSubtitleCancelButton\(\)/,
+	'the cancel button has a lookup');
+{
+	my %defined = map { $_ => 1 } ($js =~ /function\s+(music(?:Subtitle|Intro)[A-Za-z0-9_]+)\s*\(/g);
+	my %called = map { $_ => 1 } ($js =~ /\b(music(?:Subtitle|Intro)[A-Za-z0-9_]+)\s*\(/g);
+	my @missing = grep { !$defined{$_} } sort keys %called;
+	is_deeply(\@missing, [], 'every music intro/subtitle helper is defined')
+		or diag('missing: ' . join(', ', @missing));
+}
 like($js, qr/delete musicSubtitle\.pending\[key\];/,
 	'and the reply and the cancel clear it');
 like($js, qr/var arm = 15000;/, 'the replace arm lasts fifteen seconds');
