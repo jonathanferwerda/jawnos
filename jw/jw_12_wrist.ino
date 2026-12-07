@@ -79,13 +79,18 @@ static bool accel_sample(float &x, float &y, float &z) {
 //     sample as movement, so the machine could not arm again until the pose
 //     drifted back to where it had latched (raises after a pickup were
 //     invisible);
-//   * a pose held still for a moment becomes the "before"; a turn of 50 deg or
-//     more out of it that then settles for 200 ms with the screen off the desk
-//     (z between 0.5 and 9 -- worn look ~7.4, in-hand look 2-4.6, an elbow bent
-//     up to the face ~8-9, desk 9.2+, arm hanging ~-1) is a look;
-//   * after a look the arm must swing 30 deg off the read pose before another
-//     turn can fire, or the hand dropping back to the side counts as a look and
-//     lit the screen on the way down (2026-10-10).
+//   * a pose held still for a moment becomes the "before"; a turn of 35 deg or
+//     more out of it that then settles for 200 ms is considered, but it may
+//     fire only if it turned TOWARD the face (the z delta has the sign in
+//     WRIST_RAISE_Z_SIGN) and settled inside the look band
+//     (WRIST_LOOK_ZLOW..ZHIGH, tuned from a capture) -- a turn away, a desk, or
+//     the arm dropping is not a look;
+//   * after a look the arm must swing WRIST_REARM_DEG off the read pose before
+//     another turn can fire, or the hand dropping back to the side counts as a
+//     look and lit the screen on the way down (2026-10-10);
+//   * every settled turn, accepted or rejected, rebases the "before" to where
+//     the arm actually stopped, so the return from a rejected raise is not
+//     re-measured from the stale pre-raise pose.
 #define WRIST_MOVE_EPS   0.4f   // low-passed change per sample that is movement
 #define WRIST_FAST_EPS   1.5f   // a real turn: sample at 40 ms again
 #define WRIST_SETTLE_EPS 1.6f   // a held pose may still wobble this much
@@ -98,17 +103,24 @@ static bool accel_sample(float &x, float &y, float &z) {
 // light-sleep machine (and the doze one in that pose) never saw a turn and the
 // screen stayed off (2026-10-10). 35 catches it; the look band still keeps the
 // swing and the rest quiet.
-// The look band. The lower bound has to sit ABOVE the "turned away" pose. Across
-// two worn captures (2026-10-12) every turned-away/rest settle read z <= 4.6
-// (standing away ~3.2-4.6, sitting away ~-0.2) while every read settle read
-// z >= 5.7, so 5.0 splits them. Pose alone is only marginal here - the two
-// sitting reads came back with opposite y signs and z 7.6 vs 5.7 - so the floor
-// is set to clear the away pose without cutting off a genuine read.
+// --- TUNABLE FROM A LIVE CAPTURE ---------------------------------------------
+// The look band and the raise direction are the two knobs a capture sets. They
+// come from the 2026-10 captures, whose worn watch turned z UP toward the face
+// (rest <= 4.6, read >= 5.7). The field watch the user reports reads the other
+// way, so these are provisional: capture with "tiltdbg on" (the settle log
+// prints the pre-pose z, the look z and the delta) and set them to what the
+// watch actually does. Do not invert the band blind - a wrong band is why the
+// raise was missed.
+//
+// The look band. The lower bound has to sit ABOVE the "turned away" pose and the
+// upper just under a flat desk (the 2026-10 desk poses read 9.2+).
 #define WRIST_LOOK_ZLOW  5.0f
-// The upper bound admits the way the watch is read -- brought up in front of the
-// face -- which leaves the screen nearly up (measured 6.9-8.8), so it sits just
-// under a flat desk (measured desk poses read 9.2-9.9).
 #define WRIST_LOOK_ZHIGH 9.0f
+// The sign of (look z - settled z) for a genuine turn toward the face. The
+// 2026-10 captures turned z up (+1); the user's watch turns it down, so -1 is
+// the field default. Flip this ONE constant if a capture shows raises missed and
+// the return to rest firing.
+#define WRIST_RAISE_Z_SIGN (-1.0f)
 #define WRIST_REARM_DEG  30.0f  // after a look, swing this far off it to re-arm
 static bool wrist_have = false;
 static bool wrist_rose = false;
@@ -119,8 +131,8 @@ static uint32_t wrist_still_since = 0;
 static uint32_t wrist_last_sample = 0;
 static uint32_t wrist_fast_until = 0;      // a sign of movement buys quick samples
 static bool wrist_sim = false;             // tiltsim drives the machine by hand
-static bool wrist_armed = false;           // a moment of stillness arms the next turn
-static bool wrist_had_look = false;        // a look already fired this session
+static bool wrist_armed = false;           // may a turn fire? cleared after a look until re-armed
+static bool wrist_had_look = false;        // a look fired and the arm has not swung clear yet
 static float wrist_gx = 0, wrist_gy = 0, wrist_gz = 0;     // the pose that look was read at
 // While a look's screen is up the wrist is watched: the glance is held for as
 // long as the watch stays where it can be read and handed back to sleep the
@@ -207,7 +219,26 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       // settled: this pose becomes the "before" the next turn is measured from
       wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
     }
-    wrist_armed = (now - wrist_moved_at > WRIST_ARM_MS);   // reported by "tilt status"
+    if (wrist_had_look) {
+      // The arm must swing clear of the pose the look was read at before another
+      // turn can fire: otherwise the hand dropping back to the side counts as a
+      // fresh turn and lights the screen on the way down (2026-10-10).
+      float off = wrist_angle(wrist_gx, wrist_gy, wrist_gz, wrist_lx, wrist_ly, wrist_lz);
+      if (off > WRIST_REARM_DEG) {
+        wrist_had_look = false;
+        wrist_armed = true;
+        if (tiltDbg) {
+          Serial.printf("[tilt] re-armed: swung %.0f deg off the read pose\n", off);
+        }
+      } else {
+        wrist_armed = false;
+      }
+    } else if (!wrist_armed) {
+      // After a reset the first held pose arms the machine (a start on a moving
+      // arm is not a look). Once armed it stays armed through movement, so a
+      // raise while walking is still looked for.
+      wrist_armed = (now - wrist_moved_at > WRIST_ARM_MS);
+    }
   }
 
   // A look is a turn out of the settled pose that then settles in the window.
@@ -217,7 +248,7 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
   // walking it never lights", 2026-10-10). The window plus the 200 ms settle
   // keep the swing quiet, because the resting and swinging poses read outside
   // the window while the reading pose is inside it.
-  if (!wrist_rose) {
+  if (!wrist_rose && wrist_armed) {
     float angle = wrist_angle(wrist_sx, wrist_sy, wrist_sz, wrist_lx, wrist_ly, wrist_lz);
     if (angle > WRIST_TURN_DEG) {
       wrist_rose = true;
@@ -234,19 +265,27 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
     }
     if (now - wrist_still_since >= 200) {
       float angle = wrist_angle(wrist_sx, wrist_sy, wrist_sz, wrist_lx, wrist_ly, wrist_lz);
+      float pre_z = wrist_sz;
+      float dz = wrist_lz - pre_z;
+      // Only a turn toward the face qualifies: this is the guard the old z
+      // window alone could not make, because pose is marginal and the field
+      // watch reads the opposite way to the captures.
+      bool toward_face = dz * WRIST_RAISE_Z_SIGN > 0.0f;
+      bool in_band = wrist_lz > WRIST_LOOK_ZLOW && wrist_lz < WRIST_LOOK_ZHIGH;
       wrist_rose = false;
-      // The z window is what separates a look from the watch set down, the arm
-      // dropping back to the side, or a turn away from the face: the worn read
-      // settled at z ~7-8.8 while every desk pose measured z >= 9.2, a hanging
-      // arm z ~-1, and a turned-away wrist z ~3.2-4.6 (see WRIST_LOOK_ZLOW).
-      if (wrist_lz > WRIST_LOOK_ZLOW && wrist_lz < WRIST_LOOK_ZHIGH) {
+      // Rebase the settled pose on EVERY settled turn, accepted or rejected.
+      // Rejecting without moving the "before" left it at the pre-raise pose, so
+      // the arm coming back to rest was measured as another turn from that stale
+      // pose and could fire (the reported "resting lights the screen"). A reject
+      // re-arms from this new pose so the next real raise can still fire.
+      wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
+      if (toward_face && in_band) {
         // held where it can be read. The arm coming back down is not another
         // look, so the next one waits until the arm has swung off this pose
-        // (see the arm gate above).
+        // (see the re-arm gate above).
         wrist_armed = false;
         wrist_had_look = true;
         wrist_gx = wrist_lx; wrist_gy = wrist_ly; wrist_gz = wrist_lz;
-        wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
         {
           // the trail for an off-cable miss: what the settled pose read
           char b[24];
@@ -254,18 +293,23 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
           crumb(b);
         }
         if (tiltDbg) {
-          Serial.printf("[tilt] look: turn %.0f deg z=%.1f\n", angle, wrist_lz);
+          Serial.printf("[tilt] look: turn %.0f deg: pre z=%.1f look z=%.1f dz=%+.1f -> accept (toward face, in band)\n",
+                        angle, pre_z, wrist_lz, dz);
         }
         return true;
       }
+      wrist_armed = true;
+      wrist_had_look = false;
+      const char *reason = !toward_face ? "away from face" : "outside z band";
       {
         // the trail for an off-cable miss: what the settled pose actually read
-        char b[24];
+        char b[32];
         snprintf(b, sizeof(b), "rej z=%.1f", wrist_lz);
         crumb(b);
       }
       if (tiltDbg) {
-        Serial.printf("[tilt] rejected: settled turn %.0f deg z=%.1f\n", angle, wrist_lz);
+        Serial.printf("[tilt] rejected: turn %.0f deg: pre z=%.1f look z=%.1f dz=%+.1f -> reject (%s)\n",
+                      angle, pre_z, wrist_lz, dz, reason);
       }
     }
   }
