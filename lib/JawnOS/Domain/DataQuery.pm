@@ -278,11 +278,11 @@ sub _data_query_build($plan, $opts) {
 		}
 	}
 
-	# The row-level app gate: only a table that carries `app` can be narrowed.
+	# The row-level app scope: only a table that carries `app` can be narrowed.
 	my $has_app = _data_query_column($table, 'app') ? 1 : 0;
-	my $app_gate = 0;
+	my $app_scope = 0;
 	if ($has_app && ref $opts->{'app_allow'} eq 'ARRAY') {
-		$app_gate = 1;
+		$app_scope = 1;
 		my @allowed = @{ $opts->{'app_allow'} };
 		if (@allowed) {
 			push @where, _data_query_quote('app')
@@ -368,7 +368,7 @@ sub _data_query_build($plan, $opts) {
 			order   => defined $order_column
 				? { column => $order_column, dir => $order_dir } : undef,
 			limit   => $limit,
-			app_gate => $app_gate,
+			app_scope => $app_scope,
 			sql     => $sql,
 			bind    => \@all_bind,
 		},
