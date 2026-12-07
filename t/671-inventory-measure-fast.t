@@ -111,8 +111,8 @@ sub reset_db {
 	$DBH = DBI->connect("dbi:SQLite:dbname=$DBFILE", '', '', { RaiseError => 1, PrintError => 0, AutoCommit => 1 });
 	$DBH->do(q{CREATE TABLE appointments (
 		uuid VARCHAR(255), app VARCHAR(50), model VARCHAR(50), type VARCHAR(25),
-		timestamp VARCHAR(25), duration VARCHAR(25), total VARCHAR(25), unit VARCHAR(25),
-		quantity VARCHAR(25), measures LONGTEXT, server_time VARCHAR(25), source VARCHAR(50))});
+		timestamp VARCHAR(25), duration VARCHAR(25), total VARCHAR(25), amount VARCHAR(25),
+		unit VARCHAR(25), quantity VARCHAR(25), measures LONGTEXT, server_time VARCHAR(25), source VARCHAR(50))});
 	return $DBH;
 }
 

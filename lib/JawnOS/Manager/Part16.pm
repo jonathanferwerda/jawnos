@@ -103,7 +103,12 @@ sub inventory_details($c,$settings) {
 	# one numbered grid. A stored choice reads as the timeline until it is rebuilt.
 	$settings->{'s_visual'} = 'historical' if (($settings->{'s_visual'} || '') eq 'allocation');
 	$settings->{'s_movement'} = eval { decode_json $settings->{'s_movement'} } || ['all'];
-	$appts = &subs::db_query('select * from appointments where app = ? or model = ? order by timestamp', $app, $app)->hashes;
+	# Only the columns this panel reads (the row walk, the share wheel, the
+	# budget pass that is handed $appts, and the row hashes the returner points
+	# at) are fetched, rather than every column of the wide appointments table.
+	# `model` is matched in the WHERE and returned with the row: it names the
+	# app for some rows, and it keeps the row the same shape the query matched.
+	$appts = &subs::db_query('select uuid, app, model, type, timestamp, duration, total, quantity, amount, unit, measures, server_time, source from appointments where app = ? or model = ? order by timestamp', $app, $app)->hashes;
 	my $movements = [ 'all' ];
 	my %movement_seen = ( all => 1 );
 	foreach my $a ( @{$appts} ) {
@@ -962,8 +967,9 @@ sub inventory_details($c,$settings) {
 	# The share wheel is one scope's own parts rather than the page of periods
 	# beside it: this week splits into its days, this day into its hours. The
 	# readings come from the appointments already gathered above, so six shares
-	# cost a walk over that list, never a query of their own.
-	my $allocation = {};
+	# cost one shared walk over that list, never a query of their own and never
+	# a separate walk per scope.
+	my @wheel_windows;
 	foreach my $scope ( qw/minute hour day week month year/ ) {
 		my ($bt, $tt) = &father_time({
 			scope => $scope,
@@ -971,9 +977,9 @@ sub inventory_details($c,$settings) {
 			lock => $settings->{'s_lock'},
 			timestamp => $view_now
 		});
-		$allocation->{$scope} = &inventory_allocation($appts, $s_display, $scope, $bt, $tt, \%measure_fast);
+		push @wheel_windows, [ $scope, $bt, $tt ];
 	}
-	$returner->{'allocation'} = $allocation;
+	$returner->{'allocation'} = &inventory_allocation($appts, $s_display, undef, undef, undef, \%measure_fast, \@wheel_windows);
 	# A row stays only if it holds something for what is on screen. A period that
 	# reaches past now can catch a stray future-dated appointment and come back as
 	# a bucket that carries no value for the chosen display - a note dated years
@@ -1029,209 +1035,286 @@ sub inventory_details($c,$settings) {
 # spent - rather than the grid's averaged statistic, which has no share to
 # give. Percentages are whole numbers handed out by largest remainder, so the
 # wheel's labels always add up to 100 instead of to 99 or 101.
-sub inventory_allocation($appts, $display, $scope, $start, $end, $fast_series = undef) {
-	my $empty = {
-		scope => $scope,
-		start => $start,
-		end => $end,
-		total => 0,
-		empty => 1,
-		slices => []
-	};
-	return $empty unless $appts && $scope && defined $start && defined $end && $end > $start;
+#
+# The share wheel asks for the six nested "this" scopes at once. Rather than
+# walk every appointment once per scope, a single shared pass feeds all the
+# requested wheels: a row's timestamp is read, its measures decoded, and its
+# type tested once, then each window only does its own bisection and add. The
+# per-scope order of those adds is unchanged, so the totals are identical.
+# Pass $window_list (a list of [scope, start, end]) for the wheel and the
+# answer is a hash keyed by scope; the original single-window call returns its
+# one allocation exactly as before.
+sub inventory_allocation($appts, $display, $scope, $start, $end, $fast_series = undef, $window_list = undef) {
+	my $multi = defined $window_list;
+	my @specs = $multi ? map { [ @{$_} ] } @{$window_list} : ( [ $scope, $start, $end ] );
 
-	# Where one part ends and the next begins. Minutes, hours and seconds step at
-	# the clock's own pace; days and months step at local midnight, so a daylight
-	# saving change never makes a day 23.4 hours long.
-	my @edges = ($start);
-	if ($scope eq 'minute' || $scope eq 'hour' || $scope eq 'day') {
-		my $step = $scope eq 'minute' ? 1000 : $scope eq 'hour' ? 60000 : 3600000;
-		my $t = $start;
-		while (scalar @edges < 400) {
-			$t += $step;
-			last if $t >= $end;
-			push @edges, $t;
+	my $empty_for = sub {
+		my ($sc, $st, $en) = @_;
+		return {
+			scope => $sc,
+			start => $st,
+			end => $en,
+			total => 0,
+			empty => 1,
+			slices => []
+		};
+	};
+
+	# Build each scope's ordered parts once. undef means that scope answers the
+	# empty wheel: an unknown unit, or a window with no width.
+	my @state;
+	foreach my $spec ( @specs ) {
+		my ($sc, $st, $en) = @{$spec};
+		if (!$appts || !$sc || !defined $st || !defined $en || $en <= $st) {
+			push @state, undef;
+			next;
 		}
-		push @edges, $end;
-	}
-	elsif ($scope eq 'week' || $scope eq 'month') {
-		my $t = $start;
-		while (scalar @edges < 400) {
+		# Where one part ends and the next begins. Minutes, hours and seconds step
+		# at the clock's own pace; days and months step at local midnight, so a
+		# daylight saving change never makes a day 23.4 hours long.
+		my @edges = ($st);
+		if ($sc eq 'minute' || $sc eq 'hour' || $sc eq 'day') {
+			my $step = $sc eq 'minute' ? 1000 : $sc eq 'hour' ? 60000 : 3600000;
+			my $t = $st;
+			while (scalar @edges < 400) {
+				$t += $step;
+				last if $t >= $en;
+				push @edges, $t;
+			}
+			push @edges, $en;
+		}
+		elsif ($sc eq 'week' || $sc eq 'month') {
+			my $t = $st;
+			while (scalar @edges < 400) {
+				my @lt = localtime(int($t / 1000));
+				# step through noon, which no daylight saving change can push onto
+				# another calendar day, then take that day's midnight
+				my $noon = timelocal(12, 0, 0, $lt[3], $lt[4], $lt[5]);
+				my @nx = localtime($noon + 86400);
+				my $next = timelocal(0, 0, 0, $nx[3], $nx[4], $nx[5]) * 1000;
+				$next = $t + 86400000 if $next <= $t;
+				last if $next >= $en;
+				push @edges, $next;
+				$t = $next;
+			}
+			push @edges, $en;
+		}
+		elsif ($sc eq 'year') {
+			my @lt = localtime(int($st / 1000));
+			my ($year, $month) = ($lt[5] + 1900, $lt[4]);
+			while (scalar @edges < 400) {
+				$month++;
+				if ($month > 11) { $month = 0; $year++; }
+				my $next = timelocal(0, 0, 0, 1, $month, $year) * 1000;
+				last if $next >= $en;
+				push @edges, $next;
+			}
+			push @edges, $en;
+		}
+		else {
+			push @state, undef;
+			next;
+		}
+		if (scalar @edges < 2) { push @state, undef; next; }
+
+		my $label_for = sub {
+			my $t = shift;
 			my @lt = localtime(int($t / 1000));
-			# step through noon, which no daylight saving change can push onto
-			# another calendar day, then take that day's midnight
-			my $noon = timelocal(12, 0, 0, $lt[3], $lt[4], $lt[5]);
-			my @nx = localtime($noon + 86400);
-			my $next = timelocal(0, 0, 0, $nx[3], $nx[4], $nx[5]) * 1000;
-			$next = $t + 86400000 if $next <= $t;
-			last if $next >= $end;
-			push @edges, $next;
-			$t = $next;
-		}
-		push @edges, $end;
+			return sprintf('%02ds', $lt[0]) if $sc eq 'minute';
+			return sprintf('%02d:%02d', $lt[2], $lt[1]) if $sc eq 'hour' || $sc eq 'day';
+			return sprintf('%d/%d', $lt[4] + 1, $lt[3]) if $sc eq 'week' || $sc eq 'month';
+			# the month's own name where gb carries one, its number where it does not
+			my $name = eval { $gb::months->[$lt[4]]->{'name'} };
+			return (defined $name && length $name) ? $name : sprintf('%02d', $lt[4] + 1);
+		};
+
+		my $value = [ (0) x (scalar(@edges) - 1) ];
+		my $buckets = scalar @{$value};
+		# The edges are ordered, so a moment finds its part by bisection instead of
+		# scanning every bucket: the largest edge at or before the moment is the part
+		# that moment opens.
+		my $bucket_at = sub {
+			my $t = shift;
+			my ($lo, $hi) = (0, $#edges);
+			while ($lo < $hi) {
+				my $mid = int(($lo + $hi + 1) / 2);
+				if ($edges[$mid] <= $t) { $lo = $mid } else { $hi = $mid - 1 }
+			}
+			return $lo;
+		};
+		# A span is split by how much of it falls in each part, so a session that
+		# crosses midnight gives each day the time it actually spent there.
+		my $add_span = sub {
+			my ($from, $to, $amount) = @_;
+			my $span = $to - $from;
+			return unless $amount > 0 && $span > 0;
+			my $i = $bucket_at->($from);
+			while ($i < $buckets && $edges[$i] < $to) {
+				my $b_from = $edges[$i];
+				my $b_to = $edges[$i + 1];
+				my $over = ($to < $b_to ? $to : $b_to) - ($from > $b_from ? $from : $b_from);
+				$value->[$i] += $amount * ($over / $span) if $over > 0;
+				$i++;
+			}
+		};
+		# A reading that is a moment, not a span, belongs to the part it opens.
+		my $add_instant = sub {
+			my ($at, $amount) = @_;
+			return unless $amount > 0 && $at >= $st && $at < $en;
+			my $i = $bucket_at->($at);
+			$value->[$i] += $amount if $i < $buckets && $at < $edges[$i + 1];
+		};
+
+		push @state, {
+			scope => $sc,
+			start => $st,
+			end => $en,
+			edges => \@edges,
+			value => $value,
+			buckets => $buckets,
+			label_for => $label_for,
+			add_span => $add_span,
+			add_instant => $add_instant,
+		};
 	}
-	elsif ($scope eq 'year') {
-		my @lt = localtime(int($start / 1000));
-		my ($year, $month) = ($lt[5] + 1900, $lt[4]);
-		while (scalar @edges < 400) {
-			$month++;
-			if ($month > 11) { $month = 0; $year++; }
-			my $next = timelocal(0, 0, 0, 1, $month, $year) * 1000;
-			last if $next >= $end;
-			push @edges, $next;
-		}
-		push @edges, $end;
-	}
-	else {
-		return $empty;
-	}
-	return $empty if scalar @edges < 2;
 
-	my $label_for = sub {
-		my $t = shift;
-		my @lt = localtime(int($t / 1000));
-		return sprintf('%02ds', $lt[0]) if $scope eq 'minute';
-		return sprintf('%02d:%02d', $lt[2], $lt[1]) if $scope eq 'hour' || $scope eq 'day';
-		return sprintf('%d/%d', $lt[4] + 1, $lt[3]) if $scope eq 'week' || $scope eq 'month';
-		# the month's own name where gb carries one, its number where it does not
-		my $name = eval { $gb::months->[$lt[4]]->{'name'} };
-		return (defined $name && length $name) ? $name : sprintf('%02d', $lt[4] + 1);
-	};
+	my $is_duration = ($display eq 'duration');
+	my $is_occurences = ($display eq 'occurences');
 
-	my @value = (0) x (scalar(@edges) - 1);
-	my $buckets = scalar @value;
-
-	# The edges are ordered, so a moment finds its part by bisection instead of
-	# scanning every bucket: the largest edge at or before the moment is the part
-	# that moment opens. A span finds that same first part and walks only the
-	# buckets it overlaps, so the wheel is O(readings x log parts) rather than
-	# O(readings x parts).
-	my $bucket_at = sub {
-		my $t = shift;
-		my ($lo, $hi) = (0, $#edges);
-		while ($lo < $hi) {
-			my $mid = int(($lo + $hi + 1) / 2);
-			if ($edges[$mid] <= $t) { $lo = $mid } else { $hi = $mid - 1 }
-		}
-		return $lo;
-	};
-
-	# A span is split by how much of it falls in each part, so a session that
-	# crosses midnight gives each day the time it actually spent there.
-	my $add_span = sub {
-		my ($from, $to, $amount) = @_;
-		my $span = $to - $from;
-		return unless $amount > 0 && $span > 0;
-		my $i = $bucket_at->($from);
-		while ($i < $buckets && $edges[$i] < $to) {
-			my $b_from = $edges[$i];
-			my $b_to = $edges[$i + 1];
-			my $over = ($to < $b_to ? $to : $b_to) - ($from > $b_from ? $from : $b_from);
-			$value[$i] += $amount * ($over / $span) if $over > 0;
-			$i++;
-		}
-	};
-	# A reading that is a moment, not a span, belongs to the part it opens.
-	my $add_instant = sub {
-		my ($at, $amount) = @_;
-		return unless $amount > 0 && $at >= $start && $at < $end;
-		my $i = $bucket_at->($at);
-		$value[$i] += $amount if $i < $buckets && $at < $edges[$i + 1];
-	};
-
-	foreach my $a ( @{$appts} ) {
+	# One pass over the appointments, feeding every requested wheel at once.
+	foreach my $a ( @{ $appts || [] } ) {
 		# a measure promoted to its own row is the same reading its parent still
 		# carries; counting both would double its share
 		next if ($a->{'type'} || '') eq 'measure';
 		my $at = ($a->{'timestamp'} || 0) + 0;
 		next unless $at;
 
-		if ($display eq 'duration') {
-			my $to = $at + abs($a->{'duration'} || 0);
-			my $from = $at;
-			next if $to <= $start || $from >= $end;
-			$from = $start if $from < $start;
-			$to = $end if $to > $end;
-			$add_span->($from, $to, $to - $from);
-		}
-		elsif ($display eq 'occurences') {
-			$add_instant->($at, 1);
-		}
-		else {
-			my $amount = $a->{$display};
-			$add_instant->($at, abs($amount)) if defined $amount && $amount =~ /^-?[0-9.]+$/ && $amount;
-		}
-
-		# a measure's readings live on the appointment, each stamped with its own
+		# A measure's readings live on the appointment, each stamped with its own
 		# moment rather than the appointment's. A row taking the extracted-series
 		# fast path carries that projected list out of band, so its raw batch is
-		# never decoded just for the wheel.
-		my $measures = ($fast_series && $fast_series->{"$a"}) ? $fast_series->{"$a"} : $a->{'measures'};
-		next if $display eq 'occurences' || !$measures;
-		$measures = eval { decode_json $measures } unless ref $measures;
-		next unless ref $measures eq 'ARRAY';
-		foreach my $m ( @{$measures} ) {
-			next unless ref $m eq 'HASH';
-			my $amount = $m->{$display};
-			next unless defined $amount && $amount =~ /^-?[0-9.]+$/ && $amount;
-			my $when = ($m->{'timestamp'} || $m->{'ts'} || $at) + 0;
-			if ($display eq 'duration') {
-				my $to = $when + abs($amount);
-				my $from = $when;
-				next if $to <= $start || $from >= $end;
-				$from = $start if $from < $start;
-				$to = $end if $to > $end;
-				$add_span->($from, $to, $to - $from);
+		# never decoded just for the wheel. Resolved and decoded once here and
+		# shared by every wheel, where the per-scope walk decoded it once each.
+		my $measures;
+		unless ($is_occurences) {
+			$measures = ($fast_series && $fast_series->{"$a"}) ? $fast_series->{"$a"} : $a->{'measures'};
+			if ($measures) {
+				$measures = eval { decode_json $measures } unless ref $measures;
+				$measures = undef unless ref $measures eq 'ARRAY';
 			}
 			else {
-				$add_instant->($when, abs($amount));
+				$measures = undef;
+			}
+		}
+
+		foreach my $st ( @state ) {
+			next unless $st;
+			my ($w_start, $w_end) = ($st->{'start'}, $st->{'end'});
+			my $add_span = $st->{'add_span'};
+			my $add_instant = $st->{'add_instant'};
+
+			my $skip_measures = 0;
+			if ($is_duration) {
+				my $to = $at + abs($a->{'duration'} || 0);
+				my $from = $at;
+				if ($to <= $w_start || $from >= $w_end) {
+					# The per-scope walk left the whole row here, so its measures
+					# are not read for this window either.
+					$skip_measures = 1;
+				}
+				else {
+					$from = $w_start if $from < $w_start;
+					$to = $w_end if $to > $w_end;
+					$add_span->($from, $to, $to - $from);
+				}
+			}
+			elsif ($is_occurences) {
+				$add_instant->($at, 1);
+			}
+			else {
+				my $amount = $a->{$display};
+				$add_instant->($at, abs($amount)) if defined $amount && $amount =~ /^-?[0-9.]+$/ && $amount;
+			}
+
+			next if $skip_measures || !$measures;
+			foreach my $m ( @{$measures} ) {
+				next unless ref $m eq 'HASH';
+				my $amount = $m->{$display};
+				next unless defined $amount && $amount =~ /^-?[0-9.]+$/ && $amount;
+				my $when = ($m->{'timestamp'} || $m->{'ts'} || $at) + 0;
+				if ($is_duration) {
+					my $to = $when + abs($amount);
+					my $from = $when;
+					next if $to <= $w_start || $from >= $w_end;
+					$from = $w_start if $from < $w_start;
+					$to = $w_end if $to > $w_end;
+					$add_span->($from, $to, $to - $from);
+				}
+				else {
+					$add_instant->($when, abs($amount));
+				}
 			}
 		}
 	}
 
-	my $total = 0;
-	$total += $_ for @value;
-	return $empty unless $total > 0;
+	my %out;
+	foreach my $i ( 0 .. $#specs ) {
+		my ($sc, $st, $en) = @{$specs[$i]};
+		my $s = $state[$i];
+		if (!$s) {
+			$out{$sc} = $empty_for->($sc, $st, $en);
+			next;
+		}
+		my $total = 0;
+		$total += $_ for @{$s->{'value'}};
+		if (!($total > 0)) {
+			$out{$sc} = $empty_for->($sc, $st, $en);
+			next;
+		}
 
-	my @rows;
-	for my $i (0 .. $#value) {
-		next unless $value[$i] > 0;
-		my $exact = 100 * $value[$i] / $total;
-		my $percent = int($exact);
-		push @rows, {
-			start => $edges[$i],
-			end => $edges[$i + 1],
-			label => $label_for->($edges[$i]),
-			value => $value[$i],
-			percent => $percent,
-			remainder => $exact - $percent,
-			order => $i
+		my $edges = $s->{'edges'};
+		my $value = $s->{'value'};
+		my @rows;
+		for my $j ( 0 .. $#{$value} ) {
+			next unless $value->[$j] > 0;
+			my $exact = 100 * $value->[$j] / $total;
+			my $percent = int($exact);
+			push @rows, {
+				start => $edges->[$j],
+				end => $edges->[$j + 1],
+				label => $s->{'label_for'}->($edges->[$j]),
+				value => $value->[$j],
+				percent => $percent,
+				remainder => $exact - $percent,
+				order => $j
+			};
+		}
+		# The parts are rounded down and the leftover points go to the largest
+		# fractions, so the wheel's labels add up to exactly 100.
+		my $leftover = 100;
+		$leftover -= $_->{'percent'} for @rows;
+		foreach my $row ( sort { $b->{'remainder'} <=> $a->{'remainder'} || $a->{'order'} <=> $b->{'order'} } @rows ) {
+			last if $leftover <= 0;
+			$row->{'percent'}++;
+			$leftover--;
+		}
+		if ($leftover > 0) {
+			my ($biggest) = sort { $b->{'value'} <=> $a->{'value'} } @rows;
+			$biggest->{'percent'} += $leftover if $biggest;
+		}
+		delete $_->{'remainder'} for @rows;
+		delete $_->{'order'} for @rows;
+
+		$out{$sc} = {
+			scope => $sc,
+			start => $st,
+			end => $en,
+			total => $total,
+			empty => 0,
+			slices => \@rows
 		};
 	}
-	# The parts are rounded down and the leftover points go to the largest
-	# fractions, so the wheel's labels add up to exactly 100.
-	my $leftover = 100;
-	$leftover -= $_->{'percent'} for @rows;
-	foreach my $row ( sort { $b->{'remainder'} <=> $a->{'remainder'} || $a->{'order'} <=> $b->{'order'} } @rows ) {
-		last if $leftover <= 0;
-		$row->{'percent'}++;
-		$leftover--;
-	}
-	if ($leftover > 0) {
-		my ($biggest) = sort { $b->{'value'} <=> $a->{'value'} } @rows;
-		$biggest->{'percent'} += $leftover if $biggest;
-	}
-	delete $_->{'remainder'} for @rows;
-	delete $_->{'order'} for @rows;
 
-	return {
-		scope => $scope,
-		start => $start,
-		end => $end,
-		total => $total,
-		empty => 0,
-		slices => \@rows
-	};
+	return $multi ? \%out : $out{$specs[0]->[0]};
 }
 
 # The inventory panel's measure fast path. One pass of json_each/json_extract
