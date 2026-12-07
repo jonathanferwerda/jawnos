@@ -110,7 +110,7 @@
 				<% my $subtitle_model = $crate->{'settings'}->{'subtitles_model'} || 'base'; %>
 				<% my $subtitle_language = $crate->{'settings'}->{'subtitles_language'} || 'auto'; %>
 				<span class="media_visualization_label" hint="Subtitle quality"><%= &subs::ui('Quality') %></span>
-				<select id="<%= $miss %>_subtitle_model" class="music_subtitle_model hover" hint="Subtitle quality" aria-label="<%= &subs::ui('Subtitle quality') %>">
+				<select id="<%= $miss %>_subtitle_model" class="music_subtitle_model hover" hint="Subtitle quality" data-current="<%= $subtitle_model %>" aria-label="<%= &subs::ui('Subtitle quality') %>">
 					<option value="base"<% if ($subtitle_model eq 'base') { %> selected<% } %>><%= &subs::ui('Fast') %></option>
 					<option value="base.en-q5_1"<% if ($subtitle_model eq 'base.en-q5_1') { %> selected<% } %>><%= &subs::ui('Fast English') %></option>
 					<option value="small.en-q5_1"<% if ($subtitle_model eq 'small.en-q5_1') { %> selected<% } %>><%= &subs::ui('Balanced English') %></option>

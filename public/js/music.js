@@ -8543,9 +8543,100 @@ $(document).on('change', '.music_subtitle_mode', function () {
 
 // The engine's two pickers. They are music settings, so the next run - here
 // or in another window on this machine - uses the same model and language.
+// A model that is not installed is offered for download instead of silently
+// falling back to a smaller one; the download runs on the server and the
+// select stays disabled until the model is ready or the download fails.
+var musicSubtitleModelTimer = 0;
+function musicSubtitleModelLabel(select, value) {
+	var label = value;
+	select.find('option').each(function () { if (this.value === value) { label = $(this).text(); } });
+	return label;
+}
+function musicSubtitleModelPoll(select, value, previous, label) {
+	clearTimeout(musicSubtitleModelTimer);
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	musicSubtitlePost('model_status', musicCurrentEntry() || {}, { model: value }, function (r) {
+		r = r || {};
+		if (r.installed) {
+			select.attr('data-current', value).prop('disabled', false);
+			musicSettingSave({ app: 'music', setting: 'subtitles_model', value: value });
+			musicSubtitleStatus(T('Model installed'), 5000);
+			return;
+		}
+		if (r.state === 'failed') {
+			select.val(previous).prop('disabled', false);
+			musicSubtitleStatus(r.error || T('The model download failed'), 8000);
+			return;
+		}
+		var got = parseInt(r.got, 10) || 0;
+		musicSubtitleStatusRaw(T('Downloading') + ' ' + label + (got > 0 ? ' (' + Math.round(got / 1048576) + ' MB)' : '') + '…');
+		musicSubtitleModelTimer = setTimeout(function () { musicSubtitleModelPoll(select, value, previous, label); }, 3000);
+	}, function () {
+		musicSubtitleModelTimer = setTimeout(function () { musicSubtitleModelPoll(select, value, previous, label); }, 5000);
+	});
+}
 $(document).on('change', '.music_subtitle_model', function () {
+	var select = $(this);
 	var value = this.value || 'base';
-	musicSettingSave({ app: 'music', setting: 'subtitles_model', value: value });
+	var previous = select.attr('data-current') || 'base';
+	var label = musicSubtitleModelLabel(select, value);
+	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	var entry = musicCurrentEntry() || {};
+	var post = function (action, done, fail) {
+		return musicSubtitlePost(action, entry, { model: value }, done, fail);
+	};
+	var revert = function (message, hold) {
+		select.val(previous).prop('disabled', false);
+		if (message) { musicSubtitleStatus(message, hold || 5000); }
+	};
+	select.prop('disabled', true);
+	post('model', function (r) {
+		r = r || {};
+		if (r.ok === 0 || r.error) {
+			revert(r.error || T('That model is not available'), 6000);
+			return;
+		}
+		if (r.installed) {
+			select.attr('data-current', value).prop('disabled', false);
+			musicSettingSave({ app: 'music', setting: 'subtitles_model', value: value });
+			musicSubtitleStatus(T('Model selected'), 4000);
+			return;
+		}
+		var mb = parseInt(r.bytes, 10) > 0 ? Math.round(r.bytes / 1048576) : 0;
+		var message = T('The selected model is not installed')
+			+ (mb ? ' (' + T('about') + ' ' + mb + ' MB)' : '') + '. ' + T('Download it now?');
+		var ask = function (yes, no) {
+			if (typeof jawnosConfirm === 'function') {
+				jawnosConfirm(message, yes, { title: T('Download model'), on_cancel: no });
+			}
+			else if (typeof window.confirm === 'function' && window.confirm(message)) { yes(); }
+			else if (no) { no(); }
+		};
+		ask(function () {
+			select.prop('disabled', true);
+			post('model_install', function (ir) {
+				ir = ir || {};
+				if (ir.installed) {
+					select.attr('data-current', value).prop('disabled', false);
+					musicSettingSave({ app: 'music', setting: 'subtitles_model', value: value });
+					musicSubtitleStatus(T('Model installed'), 5000);
+					return;
+				}
+				if (ir.ok === 0 || ir.error) {
+					revert(ir.error || T('Could not start the download'), 8000);
+					return;
+				}
+				musicSubtitleStatusRaw(T('Downloading') + ' ' + label + '…');
+				musicSubtitleModelPoll(select, value, previous, label);
+			}, function () {
+				revert(T('Could not start the download'), 8000);
+			});
+		}, function () {
+			revert(T('Model not installed'), 5000);
+		});
+	}, function () {
+		revert(T('Could not check the model'), 6000);
+	});
 });
 
 $(document).on('change', '.music_subtitle_language', function () {

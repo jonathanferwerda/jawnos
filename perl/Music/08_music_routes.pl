@@ -411,6 +411,26 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 	return if &music_window_relay($c, $settings);
 	my $action = lc($c->param('action') // '');
 	my $file = $c->param('file') // '';
+	# The Quality picker's models are chosen before a run and are not a library
+	# file, so these answer before the visibility guard. The download runs as a
+	# Minion job; the client polls model_status while it arrives.
+	if ($action eq 'model' || $action eq 'model_install' || $action eq 'model_status') {
+		my $model = $c->param('model') // '';
+		my $spec = &subs::whisper_model_spec($model);
+		unless ($spec) {
+			$c->render(json => { ok => 0, error => 'that whisper model is not known' });
+			return;
+		}
+		delete $spec->{'file'};
+		delete $spec->{'url'};
+		if ($action eq 'model_install') {
+			my $status = &subs::whisper_model_install_start($model);
+			$c->render(json => { ok => 1, model => $model, %{$spec}, %{$status} });
+			return;
+		}
+		$c->render(json => { ok => 1, model => $model, %{$spec}, %{ &subs::whisper_model_status($model) } });
+		return;
+	}
 	my $unlocked = &Manager::media_unlock_open($c, 'music') ? 1 : 0;
 	unless (length $file && &music_queue_file_visible($file, $unlocked)) {
 		$c->render(json => { ok => 0, error => 'that file is not in this library' });

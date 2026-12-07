@@ -425,6 +425,144 @@ sub whisper_model_file {
 	return '';
 }
 
+# The subtitle Quality picker's models. The key is what music.subtitles_model
+# stores, the label is what the panel shows, and bytes is the size the download
+# dialog and the progress line name. The URL is the same ggml release
+# scripts/jawnos_deps.pl downloads.
+our %whisper_model_catalog = (
+	'base'           => { label => 'Fast',             bytes => 147_951_465 },
+	'base.en-q5_1'   => { label => 'Fast English',     bytes =>  59_700_000 },
+	'small.en-q5_1'  => { label => 'Balanced English', bytes => 190_098_681 },
+	'medium.en-q5_1' => { label => 'Accurate English', bytes => 539_000_000 },
+	'small'          => { label => 'Multilingual',     bytes => 466_000_000 },
+);
+
+sub whisper_model_catalog { return \%whisper_model_catalog; }
+
+# A known model's name, label, size, local path and download URL. An unknown
+# name answers undef: request data never becomes a path or a URL.
+sub whisper_model_spec($name) {
+	return undef unless defined $name && !ref $name && $whisper_model_catalog{$name};
+	my $spec = $whisper_model_catalog{$name};
+	my $file = &whisper_model_file($name);
+	$file = &whisper_models_dir() . "/ggml-$name.bin" unless length $file;
+	return {
+		name  => $name,
+		label => $spec->{'label'},
+		bytes => $spec->{'bytes'} + 0,
+		file  => $file,
+		url   => 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-' . $name . '.bin',
+	};
+}
+
+sub whisper_model_installed($name) {
+	my $file = &whisper_model_file($name);
+	return ($file && -s $file) ? 1 : 0;
+}
+
+# What the Quality picker asks before it uses a model: installed, or the
+# download row's state and the bytes the .part file has reached.
+sub whisper_model_status($name) {
+	my $spec = &whisper_model_spec($name);
+	return { installed => 0, state => 'unknown' } unless $spec;
+	my $installed = &whisper_model_installed($name) ? 1 : 0;
+	my $row = &cache_get({ app => 'music', context => 'whisper_model', subcontext => $name });
+	my $got = -s ($spec->{'file'} . '.part') || 0;
+	my $bytes = $spec->{'bytes'} + 0;
+	my $percent = $bytes > 0 ? int($got / $bytes * 100) : 0;
+	$percent = 100 if $percent > 100;
+	return {
+		installed => $installed,
+		state     => $installed ? 'ready' : (ref $row eq 'HASH' ? ($row->{'state'} || 'idle') : 'idle'),
+		got       => $got + 0,
+		bytes     => $bytes,
+		percent   => $percent + 0,
+		error     => (ref $row eq 'HASH' ? ($row->{'error'} || '') : ''),
+	};
+}
+
+# Queue a model download. A fresh downloading row answers at once; the Minion
+# job does the transfer, so the request never waits on the network.
+sub whisper_model_install_start($name) {
+	my $spec = &whisper_model_spec($name);
+	return { ok => 0, error => 'that whisper model is not known' } unless $spec;
+	return { ok => 1, installed => 1, state => 'ready' } if &whisper_model_installed($name);
+	my $row = &cache_get({ app => 'music', context => 'whisper_model', subcontext => $name });
+	if (ref $row eq 'HASH' && ($row->{'state'} || '') eq 'downloading'
+		&& ($row->{'at'} || 0) > time - 7200) {
+		return { ok => 1, queued => 1, state => 'downloading' };
+	}
+	&cache_set({ app => 'music', context => 'whisper_model', subcontext => $name, warranty => '-2h' },
+		{ state => 'downloading', at => time, started => time });
+	my $id = eval { &minion_grabber()->enqueue('whisper_model_install' => [ { name => $name } ] => { attempts => 1 }) };
+	unless ($id) {
+		&cache_set({ app => 'music', context => 'whisper_model', subcontext => $name, warranty => '-2h' },
+			{ state => 'failed', at => time, error => 'could not queue the download' });
+		return { ok => 0, error => 'could not queue the download' };
+	}
+	return { ok => 1, queued => 1, state => 'downloading' };
+}
+
+sub whisper_model_install_job($job, $args) {
+	my $name = ref $args eq 'HASH' ? ($args->{'name'} || '') : '';
+	$job->finish(&whisper_model_install($name));
+}
+
+# Fetch one model into the models directory. The body is written beside the
+# final name and renamed only after a plausible file arrived, so a broken
+# download never replaces a model the player could use.
+sub whisper_model_install($name) {
+	my $spec = &whisper_model_spec($name);
+	return { ok => 0, error => 'that whisper model is not known' } unless $spec;
+	return { ok => 1, installed => 1 } if &whisper_model_installed($name);
+	my $dir = &whisper_models_dir();
+	eval { &make_path($dir); } unless -d $dir;
+	unless (-d $dir) {
+		&cache_set({ app => 'music', context => 'whisper_model', subcontext => $name, warranty => '-2h' },
+			{ state => 'failed', at => time, error => 'the model directory could not be created' });
+		return { ok => 0, error => 'the model directory could not be created' };
+	}
+	my $file = $spec->{'file'};
+	my $tmp = $file . '.part';
+	open(my $lock, '>>', $file . '.lock') or do {
+		&cache_set({ app => 'music', context => 'whisper_model', subcontext => $name, warranty => '-2h' },
+			{ state => 'failed', at => time, error => 'could not open the model lock' });
+		return { ok => 0, error => 'could not open the model lock' };
+	};
+	unless (flock($lock, LOCK_EX | LOCK_NB)) {
+		close($lock);
+		return { ok => 1, queued => 1, state => 'downloading' };
+	}
+	unlink($tmp);
+	my $status;
+	eval {
+		$status = system('curl', '-L', '--fail', '--retry', '2', '--max-time', '1800', '-o', $tmp, $spec->{'url'});
+		1;
+	};
+	my $size = -s $tmp || 0;
+	my $error = '';
+	if ($@ || !defined $status || $status != 0) {
+		$error = ($status == -1) ? 'curl is not available' : 'the model download failed';
+	}
+	elsif ($size < 1_000_000) {
+		$error = 'the downloaded model was empty';
+	}
+	elsif (!rename($tmp, $file)) {
+		$error = 'the model could not be saved';
+	}
+	if (length $error) {
+		unlink($tmp);
+		close($lock);
+		&log_writer('whisper model ' . $name . ': ' . $error);
+		&cache_set({ app => 'music', context => 'whisper_model', subcontext => $name, warranty => '-2h' },
+			{ state => 'failed', at => time, error => $error });
+		return { ok => 0, error => $error };
+	}
+	close($lock);
+	&cache_delete({ app => 'music', context => 'whisper_model', subcontext => $name });
+	return { ok => 1, installed => 1 };
+}
+
 sub whisper_python {
 	my $venv = &whisper_root() . '/venv/bin/python3';
 	return $venv if -x $venv;

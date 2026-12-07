@@ -145,7 +145,8 @@ sub minion_task_list {
 		key_reseal => \&rotation_sweep_job,
 		appointment_evaluation => \&appointment_evaluation_job,
 		music_intro_detect => sub { &music_intro_detect_job(@_) },
-		music_subtitle_generate => sub { &music_subtitle_job(@_) }
+		music_subtitle_generate => sub { &music_subtitle_job(@_) },
+		whisper_model_install => sub { &whisper_model_install_job(@_) }
 	};
 }
 
