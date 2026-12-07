@@ -1358,6 +1358,13 @@ sub agent_tool_active_definitions {
 	return \@rows;
 }
 
+# The plan rules a person has activated. A plan is data like a binding: the
+# merged row is the review record and DataPlanRegistry reads the live list from
+# the synced __president/data_plan_rules setting (with merged-row fallback).
+sub agent_tool_active_plans {
+	return &data_plan_rules_active();
+}
+
 # A stored gesture entry, or undef when it is not one: a valid name and either an
 # action hash (one control) or a steps array (a multi-step task) whose shape the
 # page agent can run. Used for both the synced setting and a merged row whose pull

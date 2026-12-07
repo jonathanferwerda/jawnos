@@ -150,7 +150,7 @@ our %DOMAIN_MODULE;
 	# The Guide's tool requests: a binding (closed JSON for a declared action), a
 	# definition (jawncode source plus its compiled hash), or a patch (whole files
 	# and a test), plus the guards and the merge path.
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentTools' for qw(agent_tool_kinds agent_tool_statuses agent_tool_binding_validate agent_tool_gesture_validate agent_tool_gesture_propose agent_tool_gesture_train agent_tool_gesture_app_key agent_tool_gesture_app_matches _agent_tool_gesture_pos _agent_tool_gesture_app_pos agent_tool_definition_validate agent_tool_definition_source agent_tool_path_ok agent_tool_create agent_tool_transition agent_tool_get agent_tool_list agent_tool_active_bindings agent_tool_active_definitions agent_tool_active_gestures agent_tool_build agent_tool_merge agent_tool_disable agent_tool_hash _agent_tool_repo _agent_tool_rows _agent_tool_name_taken _agent_tool_line_ok _agent_tool_request_note _agent_tool_head _agent_tool_local_name _agent_tool_is_this_machine _agent_tool_ensure_help _agent_tool_builtin_tool _agent_tool_guide_tool_live _agent_tool_guide_tool_kind _agent_tool_definition_name _agent_tool_definition_app _agent_tool_clip _agent_tool_gesture_record _agent_tool_gesture_action _agent_tool_gesture_name_base _agent_tool_gesture_pick_name);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentTools' for qw(agent_tool_kinds agent_tool_statuses agent_tool_binding_validate agent_tool_gesture_validate agent_tool_gesture_propose agent_tool_gesture_train agent_tool_gesture_app_key agent_tool_gesture_app_matches _agent_tool_gesture_pos _agent_tool_gesture_app_pos agent_tool_definition_validate agent_tool_definition_source agent_tool_path_ok agent_tool_create agent_tool_transition agent_tool_get agent_tool_list agent_tool_active_bindings agent_tool_active_definitions agent_tool_active_gestures agent_tool_active_plans agent_tool_build agent_tool_merge agent_tool_disable agent_tool_hash _agent_tool_repo _agent_tool_rows _agent_tool_name_taken _agent_tool_line_ok _agent_tool_request_note _agent_tool_head _agent_tool_local_name _agent_tool_is_this_machine _agent_tool_ensure_help _agent_tool_builtin_tool _agent_tool_guide_tool_live _agent_tool_guide_tool_kind _agent_tool_definition_name _agent_tool_definition_app _agent_tool_clip _agent_tool_gesture_record _agent_tool_gesture_action _agent_tool_gesture_name_base _agent_tool_gesture_pick_name);
 	# The capability language: a homoiconic source that compiles to the same
 	# normalized record the Guide's registry uses. Macros expand at compile time
 	# to closed primitives; a `compute` body is marked for the fingerprint unlock.
@@ -172,6 +172,12 @@ our %DOMAIN_MODULE;
 	# as a row filter. The private helpers are mapped because AUTOLOAD is the only
 	# way a domain name is reached (t/91 pins both directions).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataQuery' for qw(data_query_run data_query_sql data_query_prompt_facts _data_query_build _data_query_filter _data_query_column _data_query_value _data_query_epoch_ms _data_query_date_ok _data_query_numeric _data_query_alias _data_query_limit _data_query_quote _data_query_fail _data_query_result_error _data_query_error_text);
+
+		# The data-plan registry: an approved phrase -> typed plan rule as data. The
+		# validator and the live-list reader are the safety seam; the matcher, planner
+		# entry point and formatters turn a rule into the same shape a built-in
+		# planner returns. Everything is closed (no regex, no SQL, no eval).
+		$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataPlanRegistry' for qw(data_plan_rule_validate data_plan_rule_hash data_plan_rules_active data_plan_rule_match data_plan_rule_plan data_plan_format _data_plan_rule_text_ok _data_plan_rule_name_ok _data_plan_rule_normalize_text _data_plan_rule_slot_from_ok _data_plan_rule_slot_ref _data_plan_rule_placeholders _data_plan_rule_data_check _data_plan_rule_action_check _data_plan_rule_slots_used _data_plan_rule_live);
 
 	# The daily appointment rollup: re-aggregate the house-zone days from the
 	# appointments log into appointments_daily, so per-day/per-app questions are
