@@ -400,7 +400,8 @@ subtest 'a single row whose readings span many windows matches the decoder' => s
 		clear_cache();
 		my $legacy = run_legacy('span_ws', 'temperature', $calc);
 		is(canonical($fast), canonical($legacy), "single-row span $calc matches the decoder");
-		cmp_ok($stats->{'fallback_rows'}, '>', 0, "$calc falls back because readings leave the parent window");
+		cmp_ok($stats->{'emulated_rows'}, '>', 0, "$calc emulates the promoted readings");
+		cmp_ok($stats->{'promoted_readings'}, '>', 0, "$calc aggregated the promoted readings");
 	}
 };
 
@@ -460,6 +461,75 @@ subtest 'a few rows with promotions across row boundaries match the decoder' => 
 		clear_cache();
 		my $legacy = run_legacy('few_ws', 'temperature', $calc);
 		is(canonical($fast), canonical($legacy), "few-row $calc matches the decoder");
+	}
+};
+
+subtest 'the promotion emulation matches the decoder on edge readings' => sub {
+	reset_db();
+	my $t = $NOW;
+	add_row('edge1', 'edge_ws', $t - 1000, 0, '[' . join(',',
+		'{"temperature":"10","humidity":"40","ts":"' . ($t - 1000) . '","uuid":"e1"}',
+		'{"temperature":"0","ts":"' . ($t - 2000) . '","uuid":"e2"}',
+		'{"temperature":"12.5","ts":"' . ($t - 1800000) . '","uuid":"e3"}',
+		'{"temperature":"-3","ts":"' . ($t - 7200000) . '","uuid":"e4"}',
+		'{"temperature":"9","ts":"' . ($t - 3 * 86400000) . '","uuid":"e5"}',
+		'{"temperature":"7","ts":"' . ($t - 120) . '","uuid":"dupA"}',
+		'{"temperature":"8","ts":"' . ($t - 120) . '","uuid":"dupB"}',
+		'{"temperature":"14","ts":"' . ($t - 130000) . '","uuid":"same"}',
+		'{"temperature":"15","ts":"' . ($t - 260000) . '","uuid":"same"}',
+		'{"humidity":"55","condition":"clear","ts":"' . ($t - 1500) . '","uuid":"n1"}',
+	) . ']');
+	for my $calc (qw(average sum high low)) {
+		clear_cache();
+		my $fast = run_panel('edge_ws', 'temperature', $calc);
+		my $stats = { %Manager::inventory_measure_series_stats };
+		clear_cache();
+		my $legacy = run_legacy('edge_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "edge $calc matches the decoder");
+		cmp_ok($stats->{'emulated_rows'}, '>', 0, "edge $calc is emulated");
+	}
+};
+
+subtest 'the promotion emulation matches on text and mixed readings' => sub {
+	reset_db();
+	my $t = $NOW;
+	add_row('txt1', 'text_ws', $t - 1000, 0, '[' . join(',',
+		'{"condition":"sunny","ts":"' . ($t - 1000) . '","uuid":"t1"}',
+		'{"condition":"rain","ts":"' . ($t - 1800000) . '","uuid":"t2"}',
+		'{"condition":"cloud","ts":"' . ($t - 7200000) . '","uuid":"t3"}',
+		'{"condition":"snow","ts":"' . ($t - 3 * 86400000) . '","uuid":"t4"}',
+	) . ']');
+	for my $calc (qw(average sum high low)) {
+		clear_cache();
+		my $fast = run_panel('text_ws', 'condition', $calc);
+		clear_cache();
+		my $legacy = run_legacy('text_ws', 'condition', $calc);
+		is(canonical($fast), canonical($legacy), "text $calc matches the decoder");
+	}
+	reset_db();
+	add_row('mix1', 'mix_ws', $t - 1000, 0, '[' . join(',',
+		'{"temperature":"10","ts":"' . ($t - 1000) . '","uuid":"m1"}',
+		'{"temperature":20,"ts":"' . ($t - 1800000) . '","uuid":"m2"}',
+		'{"temperature":"12","ts":"' . ($t - 7200000) . '","uuid":"m3"}',
+		'{"temperature":5,"ts":"' . ($t - 3 * 86400000) . '","uuid":"m4"}',
+	) . ']');
+	for my $calc (qw(average sum)) {
+		clear_cache();
+		my $fast = run_panel('mix_ws', 'temperature', $calc);
+		my $stats = { %Manager::inventory_measure_series_stats };
+		clear_cache();
+		my $legacy = run_legacy('mix_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "mixed $calc matches the decoder");
+		cmp_ok($stats->{'emulated_rows'}, '>', 0, "mixed $calc is emulated");
+	}
+	for my $calc (qw(high low)) {
+		clear_cache();
+		my $fast = run_panel('mix_ws', 'temperature', $calc);
+		my $stats = { %Manager::inventory_measure_series_stats };
+		clear_cache();
+		my $legacy = run_legacy('mix_ws', 'temperature', $calc);
+		is(canonical($fast), canonical($legacy), "mixed $calc matches the decoder");
+		ok(!$stats->{'emulated_rows'}, "mixed $calc leaves the scalar type to the decoder");
 	}
 };
 

@@ -381,6 +381,161 @@ sub inventory_details($c,$settings) {
 			return \@kept;
 		};
 
+		# The windows one moment can belong to, in the order the walk visits
+		# them. The "this" and "Nlast" windows tile the timeline and the "Nnext"
+		# windows stack; a row's candidate list is the tiled window that holds it
+		# plus the next windows that reach past it. Shared by the normal walk and
+		# the promotion emulation so both see the same windows in the same order.
+		my $candidate_for = sub {
+			my ($starts_t, $ends_at, $use_overlap) = @_;
+			my @candidate_windows;
+			foreach my $w_scope (@time_lengths) {
+				my $groups = $windows_by_length{$w_scope} or next;
+				my $tiled = $groups->{'tiled'};
+				if ($tiled && @{$tiled}) {
+					my ($lo, $hi) = (0, scalar @{$tiled});
+					while ($lo < $hi) {
+						my $mid = int(($lo + $hi) / 2);
+						if ($tiled->[$mid]->[3] <= $starts_t) { $lo = $mid + 1 }
+						else { $hi = $mid }
+					}
+					for (my $i = $lo; $i < scalar @{$tiled}; $i++) {
+						my $w = $tiled->[$i];
+						last if $use_overlap ? ($w->[2] >= $ends_at) : ($w->[2] > $starts_t);
+						next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
+						push @candidate_windows, $w;
+					}
+				}
+				my $nested = $groups->{'nested'};
+				if ($nested && @{$nested}
+					&& $groups->{'nested_max_tt'} > $starts_t
+					&& ($use_overlap ? ($groups->{'nested_min_bt'} < $ends_at) : ($groups->{'nested_min_bt'} <= $starts_t))) {
+					foreach my $w (@{$nested}) {
+						next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
+						push @candidate_windows, $w;
+					}
+				}
+			}
+			@candidate_windows = sort { $Manager::a->[4] <=> $Manager::b->[4] } @candidate_windows if scalar @candidate_windows > 1;
+			return @candidate_windows;
+		};
+
+		# One reading folded into a window's bucket, exactly as both the decoder
+		# walk and the fast path do it. An average's running value is only read
+		# after a window's readings are in, so accumulate it here and format it
+		# once in $finalize_average instead of on every reading.
+		my $add_measure_reading = sub {
+			my ($bucket, $value, $scope) = @_;
+			my $mk = $s_display;
+			$bucket->{$mk . '_occurences'} += 1;
+			if ($settings->{'s_calc'} eq 'average') {
+				$bucket->{'t_' . $mk} += $value;
+			}
+			elsif ($settings->{'s_calc'} eq 'high') {
+				$bucket->{$mk} = $value unless $bucket->{$mk};
+				my $current = $bucket->{$mk};
+				if ($value > 0 + $current) { $bucket->{$mk} = $value; }
+			}
+			elsif ($settings->{'s_calc'} eq 'low') {
+				$bucket->{$mk} = $value unless $bucket->{$mk};
+				my $current = $bucket->{$mk};
+				if ($value < 0 + $current) { $bucket->{$mk} = $value; }
+			}
+			else {
+				$bucket->{$mk} += $value;
+			}
+			$returner->{'total'}->{$scope}->{$mk} += 1;
+		};
+
+		# The average a window's bucket ends on, formatted once with the last
+		# reading's precision (the decoder formats after every reading, but only
+		# the value at the end of the window is ever read).
+		my $finalize_average = sub {
+			my ($bucket, $last_value) = @_;
+			return unless $settings->{'s_calc'} eq 'average' && defined $last_value;
+			my $mk = $s_display;
+			my $sprinter = ($last_value < 1 && $last_value > -1) ? "%.4f" : "%.2f";
+			$bucket->{$mk} = sprintf($sprinter, $bucket->{'t_' . $mk} / $bucket->{$mk . '_occurences'});
+			$bucket->{$mk} = 0 unless defined $bucket->{$mk};
+		};
+
+		# The per-row bookkeeping a window receives after its readings, for the
+		# promotion emulation (starts_here always true, no duration overlap).
+		my $bookkeep_measure = sub {
+			my ($bucket, $window, $row_ts, $row_value) = @_;
+			my ($ts, $scope, $bt, $tt) = @{$window};
+			$bucket->{'timestamp'} = $row_ts;
+			$bucket->{'occurences'} += 1;
+			if ($ts !~ /^[0-9]+next/) {
+				my $contribution = abs $row_value;
+				$returner->{'total'}->{$scope}->{$s_display} += $contribution;
+				$returner->{'count'}->{$scope}->{$s_display} += 1;
+			}
+			if ($settings->{'budget'} && $bucket->{$s_display} != 0 && ($settings->{'s_calc'} eq 'sum' || $is_measure)) {
+				my $bkey = $ts . "\x1f" . $scope;
+				my $acc = ($budget_accumulator{$bkey} ||= {
+					ts => $ts, scope => $scope, bucket => $bucket,
+					count => 0, sum => 0, last_value => 0,
+				});
+				$acc->{'count'}++;
+				$acc->{'sum'} += $bucket->{$s_display};
+				$acc->{'last_value'} = $bucket->{$s_display};
+			}
+			my $name = $s_display;
+			my $value = $bucket->{$name};
+			if ($value > $returner->{'highest'}->{$scope}->{$name}) {
+				$returner->{'highest'}->{$scope}->{$name} = $value;
+			}
+			elsif ($returner->{'highest'}->{$scope}->{$name} == undef) {
+				$returner->{'highest'}->{$scope}->{$name} = $value;
+			}
+			if ($value < $returner->{'lowest'}->{$scope}->{$name}) {
+				$returner->{'lowest'}->{$scope}->{$name} = $value;
+			}
+			elsif ($returner->{'lowest'}->{$scope}->{$name} == undef) {
+				$returner->{'lowest'}->{$scope}->{$name} = $value;
+			}
+			$bucket->{'start_timestamp'} = $bt;
+			$bucket->{'end_timestamp'} = $tt;
+		};
+
+		# When the decoder nulls an aliased reading ($measure = undef), the rest
+		# of that window's key loop still runs on the empty hash it autovivifies:
+		# every key after the display aggregates "undef", creating t_<key> and
+		# <key>_occurences in the bucket. Fold that in so a promoted shape's
+		# buckets are byte-identical.
+		my $add_null_reading = sub {
+			my ($bucket, $mk, $scope) = @_;
+			$bucket->{$mk . '_occurences'} += 1;
+			if ($settings->{'s_calc'} eq 'average') {
+				$bucket->{'t_' . $mk} += 0;
+				$bucket->{$mk} = sprintf("%.4f", $bucket->{'t_' . $mk} / $bucket->{$mk . '_occurences'});
+				$bucket->{$mk} = 0 unless defined $bucket->{$mk};
+			}
+			elsif ($settings->{'s_calc'} eq 'high' || $settings->{'s_calc'} eq 'low') {
+				$bucket->{$mk} = undef unless $bucket->{$mk};
+			}
+			else {
+				$bucket->{$mk} += 0;
+			}
+			$returner->{'total'}->{$scope}->{$mk} += 1;
+		};
+
+		# Two JSON paths can spell the same reading value (an integral real is
+		# 1.0 to JSON1 and 1 to JSON::PP); compare textually, then numerically.
+		my $same_value = sub {
+			my ($x, $y) = @_;
+			return 1 if !defined $x && !defined $y;
+			return 0 if !defined $x || !defined $y;
+			my $xs = "$x";
+			my $ys = "$y";
+			return 1 if $xs eq $ys;
+			if ($xs =~ /^-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$/ && $ys =~ /^-?[0-9]+(?:\.[0-9]+)?(?:[eE][-+]?[0-9]+)?$/) {
+				return $x == $y ? 1 : 0;
+			}
+			return 0;
+		};
+
 		# constant time membership test for measures promoted to their own appointment
 		my %appt_uuids;
 		$appt_uuids{$_->{'uuid'}} = 1 for @{$appts};
@@ -433,44 +588,13 @@ sub inventory_details($c,$settings) {
 				# Only the windows this row can touch: the one tiled window that
 				# holds its moment (and, for a duration, the few the session
 				# spans), plus any next window it reaches into.
-				my @candidate_windows;
 				my $starts_t = $a->{'timestamp'};
 				my $use_overlap = ($s_display eq 'duration' && $ends_at > $starts_t);
-				foreach my $w_scope (@time_lengths) {
-					my $groups = $windows_by_length{$w_scope} or next;
-					my $tiled = $groups->{'tiled'};
-					if ($tiled && @{$tiled}) {
-						my ($lo, $hi) = (0, scalar @{$tiled});
-						while ($lo < $hi) {
-							my $mid = int(($lo + $hi) / 2);
-							if ($tiled->[$mid]->[3] <= $starts_t) { $lo = $mid + 1 }
-							else { $hi = $mid }
-						}
-						for (my $i = $lo; $i < scalar @{$tiled}; $i++) {
-							my $w = $tiled->[$i];
-							last if $use_overlap ? ($w->[2] >= $ends_at) : ($w->[2] > $starts_t);
-							next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
-							push @candidate_windows, $w;
-						}
-					}
-					my $nested = $groups->{'nested'};
-					if ($nested && @{$nested}
-						&& $groups->{'nested_max_tt'} > $starts_t
-						&& ($use_overlap ? ($groups->{'nested_min_bt'} < $ends_at) : ($groups->{'nested_min_bt'} <= $starts_t))) {
-						foreach my $w (@{$nested}) {
-							next unless $use_overlap ? ($w->[2] < $ends_at && $w->[3] > $starts_t) : ($w->[2] <= $starts_t && $w->[3] > $starts_t);
-							push @candidate_windows, $w;
-						}
-					}
-				}
-				# sort's $a/$b would be this row's own lexical $a, so name the
-				# package globals the sort actually sets.
-				@candidate_windows = sort { $Manager::a->[4] <=> $Manager::b->[4] } @candidate_windows if scalar @candidate_windows > 1;
+				my @candidate_windows = $candidate_for->($starts_t, $ends_at, $use_overlap);
 				# A row takes the extracted-series fast path only when every reading
 				# already sits inside every window the row touches. If one is outside,
-				# the old decoder is used for the whole row: that is the code that
-				# promotes a reading to its own appointment, and it is kept byte for
-				# byte rather than re-derived here.
+				# the promote-to-own-row path runs: the decoder for a general shape, or
+				# the emulation below for a single duration-less measure row.
 				if ($bmt == 0 && $measure_pending{"$a"}) {
 					my $series = $measure_pending{"$a"};
 					my $all_inside = 1;
@@ -490,6 +614,232 @@ sub inventory_details($c,$settings) {
 						$inventory_measure_series_stats{'fast_rows'}++;
 					}
 					else {
+						# The promotion path, emulated for the single-row measure shape:
+						# decode the batch once for the few rows the returner points at,
+						# run a reading state machine over the ordered windows, and
+						# aggregate each promoted reading into its own windows instead of
+						# building a row object for every one of 20k readings.
+						my $emulated = 0;
+						my $raw = defined $a->{'measures'} ? $a->{'measures'} : '';
+						my $all = eval { decode_json($raw) };
+						my $guard = ($a->{'type'} ne 'start' && $a->{'type'} ne 'record')
+							&& (!defined $a->{'duration'} || $a->{'duration'} == 0)
+							&& @{$appts} == 1;
+						if ($guard && ref $all eq 'ARRAY') {
+							my @objs = grep { ref $_ eq 'HASH' && defined $_->{$s_display} } @{$all};
+							my $needle = encode_json($s_display) . ':';
+							# The decoder's measure_readings() takes the same objects only when
+							# the display key is a plain "name": token; otherwise it returns
+							# the whole array. Verify the extracted series lines up before
+							# trusting the decoded batch in its place.
+							if (index($raw, $needle) >= 0 && scalar(@objs) == scalar(@{$series})) {
+								my $ok = 1;
+								my @orig_keys;
+								foreach my $i (0 .. $#objs) {
+									my $o = $objs[$i];
+									# The key order the decoder's first window captured, before the
+									# ts -> timestamp move changes the hash.
+									$orig_keys[$i] = [ keys %{$o} ];
+									# The decoder moves ts to timestamp on the first window, so do it
+									# now and let every later step read the moved value.
+									if ($o->{'ts'} && $o->{'ts'} ne '') {
+										$o->{'timestamp'} = $o->{'ts'};
+										delete $o->{'ts'};
+									}
+									# The state machine takes the uuid from the extracted series; make
+									# sure the decoded object agrees before it is used in its place.
+									if ($same_value->($o->{$s_display}, $series->[$i]->{$s_display})
+										&& $same_value->($o->{'uuid'}, $series->[$i]->{'uuid'})) {
+										next;
+									}
+									$ok = 0;
+									last;
+								}
+								if ($ok) {
+									# Parent windows: aggregate the alive readings in array order,
+									# record a first-time outside reading for promotion, and kill
+									# one already promoted when it is outside again. A dead reading
+									# is skipped in every later window, exactly as the decoder's
+									# aliased $measure = undef suppresses it.
+									my $count = scalar @objs;
+									my @dead = (0) x $count;
+									my @null_slot;   # died in the last window with nothing after it to autovivify
+									my %seen = %appt_uuids;
+									my @promos;
+									my $widx = 0;
+									my $last_widx = $#candidate_windows;
+									foreach my $window (@candidate_windows) {
+										my ($ts, $scope, $bt, $tt) = @{$window};
+										my $bucket = $returner->{$ts}->{$scope} ||= {};
+										my $last_added;
+										for my $i (0 .. $count - 1) {
+											next if $dead[$i];
+											my $o = $objs[$i];
+											my $rt = $o->{'timestamp'};
+											if (defined $rt && $rt >= $bt && $rt < $tt) {
+												$last_added = $o->{$s_display};
+												$add_measure_reading->($bucket, $o->{$s_display}, $scope);
+											}
+											else {
+												my $su = $series->[$i]->{'uuid'};
+												my $ukey = defined $su ? $su : '';
+												if ($seen{$ukey}) {
+													$dead[$i] = 1;
+													# The rest of this window's key loop runs on the empty hash
+													# the alias left behind; the first window still had ts,
+													# a later one has timestamp.
+													my @keys = $widx == 0 ? @{$orig_keys[$i]} : keys %{$o};
+													my $hit = 0;
+													my $has_after = 0;
+													foreach my $mk (@keys) {
+														if (!$hit) { $hit = 1 if $mk eq $s_display; next; }
+														next if $mk eq 'uuid';
+														$has_after = 1;
+														$add_null_reading->($bucket, $mk, $scope);
+													}
+													# With no later window and no key after the display to autovivify
+													# the slot, the decoder leaves it undef (JSON null).
+													$null_slot[$i] = 1 if $widx == $last_widx && !$has_after;
+												}
+												else {
+													$seen{$ukey} = 1;
+													push @promos, [ $o->{'timestamp'} || $o->{'ts'}, $su, $i ];
+												}
+											}
+										}
+										$finalize_average->($bucket, $last_added);
+										$bookkeep_measure->($bucket, $window, $a->{'timestamp'}, $a->{$s_display});
+										$widx++;
+									}
+									$a->{'occurences'} = 1;
+									# The decoder's window test compares the appointment timestamp
+									# numerically, which makes JSON::PP encode it as a number; do the
+									# same here, and keep server_time a string until the cloned gap
+									# rows have copied it (as the decoder does).
+									$a->{'timestamp'} += 0 if defined $a->{'timestamp'};
+									# The parent's returned batch: the readings still alive (ts already
+									# moved to timestamp) and {} where the decoder's nulled slot was
+									# autovivified.
+									$a->{'measures'} = [ map { $dead[$_] ? ($null_slot[$_] ? undef : {}) : $objs[$_] } 0 .. $count - 1 ];
+									$a->{'measure_dejsonified'} = 1;
+									# Each promoted reading aggregates into the windows of its own ts,
+									# in promotion order. Readings that share an instant share their
+									# candidate windows, so compute them once per ts.
+									my @promo_had;
+									my %cand_cache;
+									foreach my $p (@promos) {
+										my ($pts, $puuid, $pidx) = @{$p};
+										my $ck = defined $pts ? $pts : '';
+										my $pw = $cand_cache{$ck} ||= [ $candidate_for->($pts, $pts, 0) ];
+										foreach my $window (@{$pw}) {
+											my ($ts, $scope) = @{$window};
+											my $bucket = $returner->{$ts}->{$scope} ||= {};
+											my $pv = $objs[$pidx]->{$s_display};
+											$add_measure_reading->($bucket, $pv, $scope);
+											$finalize_average->($bucket, $pv);
+											$bookkeep_measure->($bucket, $window, $pts, undef);
+										}
+										push @promo_had, scalar(@{$pw});
+									}
+									# The metadata the returner exposes, in processing order (parent,
+									# then promotions): betweens, last seen, the recorded extremes
+									# and the longest/shortest gap.
+									my @rows = ( [ 'parent', undef, $a->{'timestamp'}, $a->{'server_time'} ] );
+									push @rows, [ 'promo', $_, $promos[$_]->[0], undef ] for 0 .. $#promos;
+									my $last_ts = $a->{'timestamp'};
+									my ($longest_kind, $longest_id, $longest_val);
+									my ($shortest_kind, $shortest_id, $shortest_val);
+									my ($last_seen_kind, $last_seen_id) = ('parent', undef);
+									my ($first_rec_kind, $first_rec_id, $first_rec_sp);
+									my ($last_rec_kind, $last_rec_id, $last_rec_sp);
+									my $occ = 0;
+									foreach my $r (@rows) {
+										my ($kind, $id, $rts, $rsp) = @{$r};
+										$occ++;
+										my $between = $rts - $last_ts;
+										if (defined $longest_val ? ($between > $longest_val) : ($between > 0)) {
+											($longest_kind, $longest_id, $longest_val) = ($kind, $id, $between);
+										}
+										if (!defined $shortest_val || $between < $shortest_val) {
+											($shortest_kind, $shortest_id, $shortest_val) = ($kind, $id, $between);
+										}
+										push @{$returner->{'betweens'}}, $between;
+										$last_ts = $rts;
+										($last_seen_kind, $last_seen_id) = ($kind, $id);
+										my $spn = defined $rsp ? $rsp + 0 : 0;
+										if ($spn > ($last_rec_sp // 0)) {
+											($last_rec_kind, $last_rec_id, $last_rec_sp) = ($kind, $id, $spn);
+										}
+										# The decoder keeps moving first_recorded while the stored
+										# server_time is undef (numeric 0), which a promoted row always
+										# is; reproduce that test rather than a plain minimum.
+										my $fsp = $first_rec_sp // 0;
+										if ($spn < $fsp || $fsp == 0) {
+											($first_rec_kind, $first_rec_id, $first_rec_sp) = ($kind, $id, $spn);
+										}
+									}
+									$returner->{'total_occurences'} = $occ;
+									$returner->{'total_duration'} = 0;
+									# The average each scope ends on: the decoder wrote it after every
+									# row, but only the final value is read.
+									foreach my $scope (keys %{ $returner->{'count'} || {} }) {
+										next unless $returner->{'count'}->{$scope}->{$s_display};
+										$returner->{'average'}->{$scope}->{$s_display} = sprintf("%.2f", $returner->{'total'}->{$scope}->{$s_display} / $returner->{'count'}->{$scope}->{$s_display});
+									}
+									my %promo_row;
+									my $promo_row = sub {
+										my $id = shift;
+										return $promo_row{$id} if $promo_row{$id};
+										my ($pts, $puuid, $pidx) = @{$promos[$id]};
+										# Decode the reading's own raw object (as the decoder does for the
+										# promoted row) and move ts to timestamp.
+										my $pm = eval { decode_json($series->[$pidx]->{'raw'}) };
+										$pm = $objs[$pidx] unless ref $pm eq 'HASH';
+										if ($pm->{'ts'} && $pm->{'ts'} ne '') {
+											$pm->{'timestamp'} = $pm->{'ts'};
+											delete $pm->{'ts'};
+										}
+										my $row = {
+											app => $a->{'app'},
+											timestamp => $pts,
+											type => 'measure',
+											uuid => $puuid,
+											measures => [ $pm ],
+											measure_dejsonified => 1,
+											duration => 0,
+										};
+										$row->{'occurences'} = 1 if $promo_had[$id];
+										return $promo_row{$id} = $row;
+									};
+									my $row_for = sub {
+										my ($kind, $id) = @_;
+										return $a if $kind eq 'parent';
+										return $promo_row->($id);
+									};
+									$returner->{'last_seen'} = $row_for->($last_seen_kind, $last_seen_id);
+									$returner->{'first_recorded'} = $row_for->($first_rec_kind, $first_rec_id) if defined $first_rec_kind;
+									$returner->{'last_recorded'} = $row_for->($last_rec_kind, $last_rec_id) if defined $last_rec_kind;
+									if (defined $longest_kind) {
+										my $row = $longest_kind eq 'parent' ? { %$a } : { %{ $promo_row->($longest_id) } };
+										$row->{'duration'} = $longest_val;
+										$returner->{'longest_between'} = $row;
+									}
+									if (defined $shortest_kind) {
+										my $row = $shortest_kind eq 'parent' ? { %$a } : { %{ $promo_row->($shortest_id) } };
+										$row->{'duration'} = $shortest_val;
+										$returner->{'shortest_between'} = $row;
+									}
+									$a->{'server_time'} += 0 if defined $a->{'server_time'};
+									$inventory_measure_series_stats{'emulated_rows'}++;
+									$inventory_measure_series_stats{'promoted_readings'} += scalar @promos;
+									$emulated = 1;
+								}
+							}
+						}
+						if ($emulated) {
+							delete $measure_pending{"$a"};
+							next;
+						}
 						$a->{'measures'} = $measure_readings->($a->{'measures'}, $s_display);
 						$inventory_measure_series_stats{'fallback_rows'}++;
 					}
@@ -1415,6 +1765,7 @@ sub inventory_measure_series($app, $display) {
 			. '    and j.type = \'object\') '
 			. 'select e.appt_uuid, e.ridx, json_type(e.raw, ?) as vtype, '
 			. '  json_extract(e.raw, ?) as val, json_extract(e.raw, \'$.ts\') as ts, '
+			. '  json_extract(e.raw, \'$.uuid\') as ruuid, e.raw as raw, '
 			. '  (select max(case when v.type in (\'object\',\'array\') then 1 else 0 end) '
 			. '     from json_each(e.raw) v) as nested, '
 			. '  (select max(case when (json_type(e.raw, ?) in (\'integer\',\'real\',\'text\') '
@@ -1455,7 +1806,13 @@ sub inventory_measure_series($app, $display) {
 		my $list = ($series{$uuid} ||= []);
 		my $vtype = $row->{'vtype'};
 		if (defined $vtype) {
-			next if $vtype eq 'null';
+			# A JSON-null display is a reading the decoder keeps in the batch
+			# but skips; a row rebuilt from the extracted series would lose it,
+			# so that row alone goes back to the decoder.
+			if ($vtype eq 'null') {
+				$row_bad{$uuid} = 1;
+				next;
+			}
 			if ($vtype ne 'integer' && $vtype ne 'real' && $vtype ne 'text') {
 				$row_bad{$uuid} = 1;
 				next;
@@ -1478,7 +1835,10 @@ sub inventory_measure_series($app, $display) {
 			$saw_number = 1;
 		}
 		next if $row_bad{$uuid};
-		push @{$list}, [ $row->{'ridx'} + 0, { $display => $val, 'ts' => $row->{'ts'} } ];
+		# The uuid and the raw object text ride with the reading so a promoted
+		# reading can be materialised as its own row without re-encoding, and
+		# so a caller can align the series with a whole-batch decode.
+		push @{$list}, [ $row->{'ridx'} + 0, { $display => $val, 'ts' => $row->{'ts'}, 'uuid' => $row->{'ruuid'}, 'raw' => $row->{'raw'} } ];
 	}
 	return undef if $bad;
 	delete @series{grep { $row_bad{$_} } keys %series};
