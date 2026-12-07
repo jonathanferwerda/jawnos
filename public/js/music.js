@@ -7866,6 +7866,12 @@ function musicIntroSeasonCheck(entry) {
 			musicIntroSeasonPaint(entry);
 			return;
 		}
+		// The job is gone but its last phase may still be painted (the 2s tick
+		// was never armed for this entry). Finish it here with the result.
+		if (musicIntroScanShown(key) && musicIntroProgressEl().hasClass('shown')) {
+			musicIntroScanFinish(entry, key);
+			return;
+		}
 		// Set the flag both ways: a cache cleared or forgotten elsewhere must not
 		// leave this window still saying Season Learned.
 		var learned = r.season_learned ? 1 : 0;
@@ -7997,6 +8003,21 @@ function musicIntroScanShown(key) {
 	return !current.key || current.key === key;
 }
 
+// The idle answer means the job is gone. The 2s tick owns this, but a scan
+// adopted by the 30s season check (or a tick that was never armed) must not
+// leave the last phase and its bar on screen: finish it the same way.
+function musicIntroScanFinish(entry, key) {
+	if (!key) { return; }
+	musicIntroScanStop(key);
+	musicTrackEnrich(key, function () {
+		if (!musicIntroScanShown(key)) { return; }
+		var found = musicEntryByKey(key);
+		if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
+		else if (musicCreditsFor(found)) { musicRepaintCurrent(); musicIntroCreditsFound(); }
+		else { musicIntroProgressHide(); musicIntroNoIntro(); }
+	}, true);
+}
+
 // Poll the read-only status route every two seconds while a scan runs, so the
 // bar and the estimate move between the 15s details polls. The hard cap stops a
 // job row that never clears from polling forever.
@@ -8023,14 +8044,7 @@ function musicIntroScanTick(entry, key) {
 			return;
 		}
 		// Idle: the job finished. One details read fetches the window it wrote.
-		musicIntroScanStop(key);
-		musicTrackEnrich(key, function () {
-			if (!musicIntroScanShown(key)) { return; }
-			var found = musicEntryByKey(key);
-			if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
-			else if (musicCreditsFor(found)) { musicRepaintCurrent(); musicIntroCreditsFound(); }
-			else { musicIntroProgressHide(); musicIntroNoIntro(); }
-		}, true);
+		musicIntroScanFinish(entry, key);
 	}, 'json').fail(function () {
 		if (!musicIntroScan[key]) { return; }
 		// A dropped poll (a sleeping machine, a network blip) is simply retried.
@@ -8039,8 +8053,10 @@ function musicIntroScanTick(entry, key) {
 }
 
 function musicIntroScanBegin(entry) {
-	if (!entry || !entry.key || !entry.file) { return; }
-	var key = entry.key;
+	entry = entry || musicCurrentEntry() || {};
+	if (!entry || !entry.file) { return; }
+	var key = musicIntroEntryKey(entry);
+	if (!key) { return; }
 	if (musicIntroScan[key]) { return; }
 	musicIntroScan[key] = { timer: 0, started: Date.now() };
 	musicIntroProgressPaint({ state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
@@ -8096,7 +8112,7 @@ function musicIntroDetect(entry, manual, force) {
 		if (manual) { musicIntroFor(entry) ? musicIntroFound() : musicIntroCreditsFound(); }
 		return;
 	}
-	var key = entry.file_uuid || entry.file;
+	var key = musicIntroEntryKey(entry);
 	if (!key) { return; }
 	if (!manual && musicIntroAsked[key]) { return; }
 	if (!manual) { musicIntroAsked[key] = 1; }
@@ -8152,8 +8168,9 @@ function musicIntroDetect(entry, manual, force) {
 
 function musicIntroPoll(entry, tries) {
 	tries = tries || 0;
-	if (!entry || !entry.key) { return; }
-	var key = entry.key;
+	entry = entry || musicCurrentEntry() || {};
+	var key = musicIntroEntryKey(entry);
+	if (!key) { return; }
 	if (tries >= 8) {
 		delete musicIntroPolling[key];
 		// The 2s status poll owns the scan while it runs: only a scan that has
@@ -8606,8 +8623,12 @@ $(document).on('click', '.music_regenerate_subtitles', function (e) {
 	if (!entry || entry.type != 'video' || !entry.file) { return; }
 	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
 	var base = button.attr('data-base-label') || 'Replace subtitles';
+	// A deliberate confirmation can be slower than a reflexive one. Fifteen
+	// seconds leaves room to read the armed label, while a stray click still
+	// cannot start a season's work on its own.
+	var arm = 15000;
 	var now = Date.now();
-	if (musicSubtitle.replaceArmedAt && (now - musicSubtitle.replaceArmedAt) < 6000) {
+	if (musicSubtitle.replaceArmedAt && (now - musicSubtitle.replaceArmedAt) < arm) {
 		musicSubtitle.replaceArmedAt = 0;
 		button.text(base);
 		musicSubtitleDetect(entry, true);
@@ -8615,13 +8636,15 @@ $(document).on('click', '.music_regenerate_subtitles', function (e) {
 		return;
 	}
 	musicSubtitle.replaceArmedAt = now;
-	button.text(button.attr('data-armed-label') || T('Click again to replace'));
+	var armed = button.attr('data-armed-label') || T('Click again to replace');
+	button.text(armed);
+	musicSubtitleStatus(armed, arm);
 	setTimeout(function () {
 		if (musicSubtitle.replaceArmedAt === now) {
 			musicSubtitle.replaceArmedAt = 0;
 			button.text(base);
 		}
-	}, 6000);
+	}, arm);
 });
 
 // Cancel a running intro/credits season scan. The windows already saved stay;

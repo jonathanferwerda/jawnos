@@ -105,6 +105,11 @@ like($js, qr/T\('Reading'\)/, 'the fingerprint phase is labelled');
 like($js, qr/T\('Comparing episodes'\)/, 'the match phase is labelled');
 like($js, qr/T\('Saving the intro windows…'\)/, 'the save phase is labelled');
 like($js, qr/20 \* 60 \* 1000/, 'a hard cap stops a dead scan polling');
+like($js, qr/function musicIntroScanFinish/, 'an idle answer has one finish path');
+like($js, qr/function musicIntroScanBegin\(entry\) \{[\s\S]{0,160}musicIntroEntryKey\(entry\)/,
+	'the poll keys on the derived entry');
+like($js, qr/musicIntroProgressEl\(\)\.hasClass\('shown'\)[\s\S]{0,160}musicIntroScanFinish\(entry, key\)/,
+	'a stale bar is finished by the season check');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/thin progress bar/, 'the help mentions the progress bar');

@@ -73,6 +73,10 @@ like($runner, qr/--credits-only/, 'the runner takes the credits-only flag');
 like($runner, qr/--file/, 'and the one file');
 like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only\)/,
 	'the runner hands both to the job body');
+like($intro, qr/my \$scan_file = \$credits_only \? \(\$file \/\/ ''\) : '';/,
+	'a season scan names no file');
+like($intro, qr/music_intro_runner_start\(\$folder, \$scan_file, \$credits_only\)/,
+	'so its credits pass reads every episode');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_credits_detector_run/, 'the credits runner is in the domain map');

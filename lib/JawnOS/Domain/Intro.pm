@@ -770,11 +770,14 @@ sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0) {
 	}
 	# The detached runner is the normal path: it outlives an update restart and
 	# writes the progress and the answer itself. A platform without fork keeps
-	# the Minion fallback.
+	# the Minion fallback. A season scan names no file, so its credits pass reads
+	# every episode; only a credits-only run (a movie loose in a library root)
+	# narrows the pass to the one file.
 	return 0 if eval { &job_runner_pid('intro_detect_runner.pl', $folder) };
-	if (&music_intro_runner_start($folder, $file, $credits_only)) { return 1; }
+	my $scan_file = $credits_only ? ($file // '') : '';
+	if (&music_intro_runner_start($folder, $scan_file, $credits_only)) { return 1; }
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
-	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => ($file // ''), credits_only => ($credits_only ? 1 : 0) } ] => { attempts => 2 }) };
+	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => $scan_file, credits_only => ($credits_only ? 1 : 0) } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
 		return 0;

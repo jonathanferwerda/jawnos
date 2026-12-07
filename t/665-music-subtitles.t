@@ -302,6 +302,10 @@ like($js, qr/musicSubtitle\.pending\[key\] = 1;/,
 	'a generate press marks the season pending');
 like($js, qr/delete musicSubtitle\.pending\[key\];/,
 	'and the reply and the cancel clear it');
+like($js, qr/var arm = 15000;/, 'the replace arm lasts fifteen seconds');
+like($js, qr/musicSubtitleStatus\(armed, arm\)/,
+	'and the first press says so on the status line');
+like($help, qr/within fifteen seconds starts the run/, 'the help names the window');
 like($subtitle_src, qr/sub music_subtitle_root\(/, 'the script paths come from the module root');
 like($runner, qr/subtitle runner: started/, 'the runner logs its start and finish');
 
