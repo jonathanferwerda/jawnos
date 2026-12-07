@@ -285,9 +285,10 @@ sub _data_plan_rule_slot_ref {
 	return $name;
 }
 
-# Replace every slot reference with a type-appropriate placeholder so the plan can
-# be built (never run) and its identifiers checked. The placeholder is only for
-# validation; the live resolver substitutes the extracted value later.
+# Replace every slot reference and the plan's symbolic bounds with a
+# type-appropriate placeholder so the plan can be built (never run) and its
+# identifiers checked. `{ period => 'this_year' }` and `now` are resolved to real
+# instants by the matcher; the probe only needs a value the engine accepts.
 sub _data_plan_rule_placeholders {
 	my ($value, $slots, $path) = @_;
 	$path ||= '';
@@ -304,12 +305,17 @@ sub _data_plan_rule_placeholders {
 			return 'this_year' if $type eq 'period';
 			return '__slot__';
 		}
+		my @keys = sort keys %{$value};
+		if (@keys == 1 && $keys[0] eq 'period' && $DATA_PLAN_RULE_PERIOD{ $value->{'period'} // '' }) {
+			return '2026-01-01';
+		}
 		my %copy;
 		for my $key (keys %{$value}) {
 			$copy{$key} = &_data_plan_rule_placeholders($value->{$key}, $slots, $path . '/' . $key);
 		}
 		return \%copy;
 	}
+	return '2026-01-01' if defined $value && !ref $value && $value eq 'now';
 	return $value;
 }
 
