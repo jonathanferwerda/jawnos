@@ -21,6 +21,7 @@ my $root = repo_root();
 my $store = js_source('public/js/manager/windows/00_store.js');
 my $emerge = js_source('public/js/manager/windows/06_emerge.js');
 my $storage = js_source('public/js/manager/windows/01_storage.js');
+my $prefetch = js_source('public/js/manager/windows/07_prefetch.js');
 my $windows = js_source('public/js/manager/windows.js');
 my $websocket = js_source('public/js/manager/websocket/01_message_handler.js');
 my $unlock = read_file("$root/public/js/universal/03_unlock_requests_media_locks.js");
@@ -359,6 +360,21 @@ unlike($emerge, qr/var empty = !header \|\| !has_row;/,
 like($emerge, qr/header\.parentNode\.replaceChild\(incoming, header\)/,
 	'it replaces the picture\'s strip with the kept one');
 
+# --- a prefetched picture is dressed like a window --------------------------
+# The idle prefetch parses a server render, and a server render has not run its
+# own window script: .window_contents is not yet lifted clear of the title bar.
+# A picture built from that markup put the appointment header under the bar,
+# leaving the transport row as the first visible row. A captured copy already
+# wears the padding, so the fit writes the same value there.
+like($emerge, qr/function jawnosEmergePreviewWindowFit\(node\)/,
+	'a picture parsed from server markup is dressed like a window');
+like($emerge, qr/node = snapshot\.node\.cloneNode\(true\);[\s\S]{0,500}jawnosEmergePreviewWindowFit\(node\);[\s\S]{0,400}jawnosEmergePreviewHeaderApply/,
+	'the prediction lifts the contents clear of the title bar before the header is applied');
+like($emerge, qr/jawnosEmergePreviewParse\(row\.preview\);\s*\n\s*if \(node\) \{ jawnosEmergePreviewWindowFit\(node\); \}/,
+	'a picture read back from the disk is dressed the same way');
+like($prefetch, qr/if \(typeof jawnosEmergePreviewWindowFit == 'function'\) \{ jawnosEmergePreviewWindowFit\(node\); \}\s*\n\s*jawnosEmergePreviewSanitize\(node\);/,
+	'and the idle prefetch dresses the answer before it keeps it');
+
 SKIP: {
 	skip 'node is needed to play the header update', 1 unless $node && -x $node;
 
@@ -410,6 +426,13 @@ const newer = '<div class="appointment_header_background" last_update="200">H</d
 	ctx.jawnosEmergePreviews.Coffee.header = '<div class="appointment_header_background" last_update="300"></div>';
 	await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 200);
 	check('an older push does not replace the newer memory strip', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);
+	// a server render is not dressed until its window script runs; the picture
+	// must wear the same title-bar padding so the header is not hidden under it
+	let padded = '';
+	const wc = { style: { setProperty: function (n, v) { if (n === 'padding-top') { padded = v; } } } };
+	ctx.jawnosEmergePreviewWindowFit({ querySelectorAll: function (sel) { return sel === '.window_contents' ? [wc] : []; } });
+	check('the preview fit lifts the contents clear of the title bar', padded === 'calc(var(--navbar_h, 36px) - 2px)');
+	check('a node with no window contents is left alone', !!ctx.jawnosEmergePreviewWindowFit({ querySelectorAll: function () { return []; } }));
 	const before = saves.length;
 	indexed = false;
 	const off = await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 300);

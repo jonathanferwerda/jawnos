@@ -1718,6 +1718,7 @@ function jawnosEmergePreviewLoad() {
 				var html = String(row.preview || '');
 				if (held + html.length > JAWNOS_EMERGE_PREVIEW_MEMORY) { continue; }
 				var node = jawnosEmergePreviewParse(row.preview);
+				if (node) { jawnosEmergePreviewWindowFit(node); }
 				if (node) {
 					// a record written before the header was kept on its own still
 					// carries it in the markup, so read it back once here; one with no
@@ -2069,6 +2070,23 @@ function jawnosEmergePreviewMount(node, host) {
 	return scope;
 }
 
+// A server-rendered window is not dressed until its own script runs. That script
+// sets .window_contents' padding-top to the title bar's height, so the
+// appointment header sits below the bar instead of under it. A picture parsed
+// from that markup never runs the script, so it wears the padding here. The
+// captured copy already has it; setting it again writes the same value.
+function jawnosEmergePreviewWindowFit(node) {
+	if (!node || typeof node.querySelectorAll != 'function') { return node; }
+	var contents = null;
+	try { contents = node.querySelectorAll('.window_contents'); } catch (e) { contents = null; }
+	if (!contents) { return node; }
+	for (var i = 0; i < contents.length; i++) {
+		try { contents[i].style.setProperty('padding-top', 'calc(var(--navbar_h, 36px) - 2px)'); }
+		catch (e) {}
+	}
+	return node;
+}
+
 // Draw the app's last window into the ghost. Answers false when there is no
 // snapshot, so the caller falls back to the drawn chrome and skeleton. Nothing
 // is created after the shadow is attached: a failure there would leave the host
@@ -2091,6 +2109,10 @@ function jawnosEmergePreviewBuild(origin, host) {
 	var node = null;
 	try {
 		node = snapshot.node.cloneNode(true);
+		// a server render (the idle prefetch) never ran the window script that
+		// lifts the contents clear of the title bar; the header would sit under
+		// the bar and the transport row would be the first visible row
+		jawnosEmergePreviewWindowFit(node);
 		// the prediction is drawn from what was stored; if that picture has no
 		// header (a timer drew it before the appointment had one) the kept header
 		// supplies it, and the strip's reserved height holds the transport row

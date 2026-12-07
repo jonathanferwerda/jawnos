@@ -155,6 +155,9 @@ function jawnosWindowsPrefetchTake(app, response) {
 	var real_app = node.getAttribute('app') || '';
 	if (!real_app || real_app == 'Denied') { return false; }
 	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(node, { allow_private_place: true })) { return false; }
+	// the answer is the server's markup, which never ran the window script that
+	// clears the contents of the title bar; dress it as a window before it is kept
+	if (typeof jawnosEmergePreviewWindowFit == 'function') { jawnosEmergePreviewWindowFit(node); }
 	jawnosEmergePreviewSanitize(node);
 	var html = '';
 	try { html = node.outerHTML || ''; } catch (e) { return false; }
