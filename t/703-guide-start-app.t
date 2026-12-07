@@ -1,0 +1,202 @@
+# tests-for: perl/help.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_help.pm
+# covers:    Starting a named appointment app. start_intent_plan turns "start
+#           sausages" into the Guide's create with type start (the session the
+#           appointment log records) instead of a capability search; "start a
+#           timer" is the Clock's own timer start and "start music" is the
+#           player's transport play, while "start a game" and an unknown object
+#           stay with the model. The capabilities search no longer scores on the
+#           action verb: help::capabilities_query_plan drops "start"/"open"/... so
+#           "start sausages cooking" returns a short miss, never the start-shaped
+#           catalogue, while "start a timer" still finds the Clock and a plain
+#           "what can you do" still lists. The guide-answer cache key is versioned
+#           so the pre-fix "start sausages" dump can never answer the corrected
+#           turn, and the prompt hands capabilities the person's object words.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json decode_json);
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+require JawnOS::Domain::Loader;
+require "$root/perl/gb.pl";
+require "$root/perl/help.pl";
+require 'JawnOS/Manager/Part29.pm';
+require "$root/lib/JawnOS/Controller/manager_help.pm";
+
+subs::preload($_) for qw(
+	unformat_name format_name setting_grabber setting_setter
+	agent_tool_active_bindings rightNow controller_builder
+);
+
+# A small, fixed appointment layer for the intent: "sausages" and "email test"
+# are known apps, "music" is a known app too (the music branch must still win).
+# The localisations live in this block so they are still in force at every call.
+# ------------------------------------------------------------ the start intent
+{
+	local *subs::appointment_names = sub { { sausages => 1, 'email test' => 1, music => 1 } };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	local *subs::guide_name_normalize = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^\p{L}\p{N}]+//g;
+		return $s;
+	};
+	local *subs::guide_aka_read = sub { {} };
+	local *subs::guide_aliases_read = sub { {} };
+
+is_deeply(
+	help::start_intent_plan('start sausages'),
+	{ action => 'create', app => 'sausages', type => 'start', final => 1 },
+	'"start sausages" stages a start for the appointment app',
+);
+is_deeply(
+	help::start_intent_plan('begin the sausages'),
+	{ action => 'create', app => 'sausages', type => 'start', final => 1 },
+	'"begin the <app>" is the same start',
+);
+is_deeply(
+	help::start_intent_plan('start sausages cooking'),
+	{ action => 'create', app => 'sausages', type => 'start', final => 1 },
+	'a trailing activity word still finds the app',
+);
+is_deeply(
+	help::start_intent_plan('start email test'),
+	{ action => 'create', app => 'email test', type => 'start', final => 1 },
+	'a multi-word app name resolves whole',
+);
+is_deeply(
+	help::start_intent_plan('please start the sausages'),
+	{ action => 'create', app => 'sausages', type => 'start', final => 1 },
+	'a polite lead-in and article do not change the app',
+);
+
+is_deeply(
+	help::start_intent_plan('start a timer'),
+	{
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start' }, final => 1,
+	},
+	'"start a timer" is the Clock timer, never an appointment create',
+);
+is_deeply(
+	help::start_intent_plan('start music'),
+	{
+		action => 'app', app => 'music', do => 'transport',
+		params => { action => 'play' }, final => 1,
+	},
+	'"start music" is the player transport, never an appointment create',
+);
+
+is(help::start_intent_plan('start a game'), undef,
+	'a game keeps its own app action, not an appointment create');
+is(help::start_intent_plan('start frobnicate'), undef,
+	'an unknown object returns no intent so the model asks');
+is(help::start_intent_plan('started sausages'), undef,
+	'a past-tense word is not the start verb');
+is(help::start_intent_plan('start a 10 minute timer'), undef,
+	'a timer with a duration stays with the model so the length is not dropped');
+
+is_deeply(
+	help::start_intent_plan('start'),
+	{ action => 'say', text => 'What would you like me to start?', final => 1 },
+	'a bare "start" asks what to start instead of dumping the catalogue',
+);
+}
+
+# ------------------------------------------------- the capabilities word plan
+{
+	my $plan = help::capabilities_query_plan('start sausages cooking');
+	is_deeply($plan->{'terms'}, [ 'sausages', 'cooking' ],
+		'only the object words score, never the verb');
+	is_deeply($plan->{'verbs'}, [ 'start' ], 'the verb is recorded apart');
+	ok(!$plan->{'general'}, 'a specific command is not a general question');
+
+	$plan = help::capabilities_query_plan('start a timer');
+	is_deeply($plan->{'terms'}, [ 'timer' ], '"start a timer" scores on timer');
+
+	$plan = help::capabilities_query_plan('start');
+	is_deeply($plan->{'terms'}, [], 'a bare verb leaves no object term');
+	ok(!$plan->{'general'}, 'and it is not a general question either');
+
+	$plan = help::capabilities_query_plan('what can you do');
+	ok($plan->{'general'}, 'a plain "what can you do" is the catalogue question');
+	is_deeply($plan->{'terms'}, [], 'with no object words');
+
+	$plan = help::capabilities_query_plan('what can you do with music');
+	ok(!$plan->{'general'}, 'a general question with an object is a search');
+	is_deeply($plan->{'terms'}, [ 'music' ], 'and scores on the object');
+}
+
+# --------------------------------------------- the capabilities executor
+{
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	my $c = bless {}, 'FakeCapController';
+
+	my $sausages = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'start sausages cooking' });
+	like($sausages, qr/I found nothing specific for "start sausages cooking"/,
+		'the verb no longer matches; the miss names the words');
+	like($sausages, qr/I found no action for that/,
+		'and it says nothing matched, as the older test pins');
+	unlike($sausages, qr/clock timer/, 'the clock timer is not in the answer');
+	unlike($sausages, qr/games launch/, 'the games launch is not in the answer');
+	unlike($sausages, qr/network vpn/, 'the VPN action is not in the answer');
+	unlike($sausages, qr/notes dictate/, 'the notes dictate action is not in the answer');
+
+	my $timer = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'start a timer' });
+	like($timer, qr/clock timer/, 'the object word still finds the Clock timer');
+	unlike($timer, qr/games launch/, 'and does not spread to the game list');
+
+	my $general = Manager::guide_verb_execute($c,
+		{ action => 'capabilities', query => 'what can you do' });
+	like($general, qr/I can do that:/, 'a plain "what can you do" still lists');
+	like($general, qr/^  \S+ \S+/m, 'and the list carries real action lines');
+	unlike($general, qr/Tell me what you want to do/,
+		'a general question is not the empty ask');
+}
+
+# ------------------------------------------------------------- the prompt
+{
+	my $src = read_file("$root/perl/help.pl");
+	like($src, qr/give it the person's object words/,
+		'the prompt hands capabilities the object words');
+	like($src, qr/not the command verb/,
+		'the prompt keeps the command verb out of the query');
+	like($src, qr/Never read its list back as the answer to a/,
+		'the prompt forbids reading the catalogue back as an answer');
+	like($src, qr/if it returns nothing, ask one short question or say you/,
+		'the prompt asks or declines when capabilities is empty');
+}
+
+# ------------------------------------------------------ the answer cache key
+{
+	my $key = Manager::_guide_answer_key('start sausages', 'act', '', 'dev');
+	like($key, qr/\Av2\x1f/, 'the answer cache key carries the version prefix');
+	isnt($key, join("\x1f", 'start sausages', 'act', '', 'dev'),
+		'an unversioned key cannot answer the corrected turn');
+	my $sub = Manager::_guide_answer_subcontext($key);
+	like($sub, qr/\A[0-9a-f]{64}\z/, 'the subcontext is the versioned key digest');
+}
+
+done_testing();

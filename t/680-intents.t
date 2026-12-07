@@ -306,7 +306,7 @@ sub act {
 		local *subs::clock_zone_text = sub { 'Sunday, December 06 2026, 12:00pm UTC' };
 		local *help::actions_prompt = sub { '' };
 		local *help::prompt_tool_set = sub { undef };
-		local *help::live_verb_names = sub { { say => 1, play_music => 1, app => 1 } };
+		local *help::live_verb_names = sub { { say => 1, play_music => 1, app => 1, create => 1 } };
 		local *help::binding_verb_names = sub { [] };
 		local *Manager::guide_resolve_action = sub { $_[0] };
 		local *subs::render_in_subprocess = sub {
@@ -315,7 +315,7 @@ sub act {
 			$cb->($cc, { text => $model_text, thinking => '' });
 		};
 		# The start-time read needs the catalog and a row.
-		local *subs::appointment_names = sub { { dinner => 1, music => 1 } };
+		local *subs::appointment_names = sub { { dinner => 1, music => 1, sausages => 1 } };
 		local *subs::unformat_name = sub { lc $_[0] };
 		local *subs::guide_name_normalize = sub { lc $_[0] };
 		local *subs::guide_aka_read = sub { {} };
@@ -357,6 +357,18 @@ sub act {
 	is_deeply($out->{'action'}{'params'}, { action => 'chapter_next' }, 'stepping a chapter');
 	is($out->{'final'}, 1, 'the transport reply is final');
 	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($out, $calls) = act('start sausages', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'create', 'start <app> is the create action');
+	is($out->{'action'}{'app'}, 'sausages', 'against the appointment app');
+	is($out->{'action'}{'type'}, 'start', 'with type start');
+	is($out->{'final'}, 1, 'the create reply is final');
+	is($calls, 0, 'the model is not called');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'path'}, 'intent', 'the turn records path intent');
+	is($row->{'action'}, 'create', 'and the create action');
 }
 
 {

@@ -1088,23 +1088,30 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $q = $action->{'query'} // $action->{'words'} // '';
 		$q = '' if ref $q;
 		my $want_app = &subs::unformat_name($action->{'app'} // '');
-		my $flat = lc $q;
-		$flat =~ s/[^\p{L}\p{N}]+/ /g;
-		$flat =~ s/^\s+|\s+$//g;
-		# Common words carry no meaning here; "turn down the volume" must be
-		# about volume, not every description that says "the".
-		my %stop = map { $_ => 1 } qw(
-			the a an and or of to for in on at by with my your our me i you it is
-			are was were be been do does did can could would should will shall may
-			might must have has had not no yes this that these those from as if then
-			than so but what which who whom how when where why all any some more most
-			very just about over under into out off again also only own same too
-		);
-		my @terms = grep { length($_) > 1 && !$stop{$_} } split /\s+/, $flat;
+		# The action verb is not an ability. "start sausages cooking" must score
+		# on "sausages" (and "cooking"), never on "start", which every start-shaped
+		# action carries. help::capabilities_query_plan drops the filler and the
+		# verb and marks a plain "what can you do".
+		my $plan = &help::capabilities_query_plan($q);
+		my @terms = @{ $plan->{'terms'} || [] };
+		my $general = $plan->{'general'} ? 1 : 0;
+		my $list_all = ($general || (!@terms && length $want_app)) ? 1 : 0;
+		# A miss is short and specific: it names the words, says nothing matched,
+		# and never repeats the catalogue. The phrase t/611 pins stays in it.
+		my $miss = sub {
+			my $words = $q;
+			$words =~ s/^\s+|\s+$//g;
+			$words = substr($words, 0, 120) if length $words > 120;
+			my $tail = 'I found no action for that. I can ask the Coding agent to build it.';
+			return length $words ? 'I found nothing specific for "' . $words . '". ' . $tail : $tail;
+		};
 		return 'Tell me what you want to do, or name an app, and I will look it up.'
-			unless @terms || length $want_app;
-		# A match is scored by how many of the person's words it carries, so the
-		# exact action ranks above one that merely shares a word.
+			unless length($plan->{'flat'} // '') || length $want_app;
+		return $miss->() unless @terms || length $want_app || $general;
+		# A match is scored by how many of the person's object words it carries,
+		# so the exact action ranks above one that merely shares a word. With no
+		# object words, only a general question or a named app lists, and every
+		# listed line gets the same score.
 		my $score = sub {
 			my ($text) = @_;
 			$text = lc(defined $text ? $text : '');
@@ -1112,7 +1119,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			my $s = 0;
 			$s += 2 if length($want_app) && index($text, $want_app) >= 0;
 			foreach my $t (@terms) { $s++ if index($text, $t) >= 0; }
-			$s = 1 if !@terms && length($want_app);   # list the app's actions
+			$s = 1 if $list_all && !$s;
 			return $s;
 		};
 		my (@hits, %seen);
@@ -1176,7 +1183,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my @spoken = map { $_->{'say'} } grep { length($_->{'say'} // '') } @hits;
 		my $summary = @spoken
 			? ('I can do that: ' . join('; ', @spoken[0 .. ($#spoken > 7 ? 7 : $#spoken)]) . (@spoken > 8 ? '; and more' : '') . '.')
-			: 'I found no action for that. I can ask the Coding agent to build it.';
+			: $miss->();
 		my @lines = map { $_->{'line'} } @hits;
 		@lines = @lines[0 .. 11] if @lines > 12;
 		return join("\n", @lines) . "\n\n" . $summary if @lines;

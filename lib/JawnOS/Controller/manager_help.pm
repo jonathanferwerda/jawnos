@@ -329,12 +329,17 @@ sub _guide_answer_norm {
 	return substr($s, 0, 400);
 }
 
-# The key string: normalized question + surface + window app + device.
+# Bumped when a corrected turn must not be answered by an older cached read.
+# "start sausages" was cached as a capability dump before the start intent
+# existed; the version rides in the key so no pre-fix entry can answer it.
+my $GUIDE_ANSWER_VERSION = 'v2';
+
+# The key string: version + normalized question + surface + window app + device.
 sub _guide_answer_key {
 	my ($question, $surface, $window_app, $device) = @_;
 	my $q = &_guide_answer_norm($question);
 	return '' unless length $q;
-	return join("\x1f", $q, $surface // '', $window_app // '', $device // '');
+	return join("\x1f", $GUIDE_ANSWER_VERSION, $q, $surface // '', $window_app // '', $device // '');
 }
 
 # The cache column is small, so the key rides as its own sha256 hex digest.
@@ -561,6 +566,7 @@ sub action_34818 {
 	# model turn and mark the reply final so the browser stops after the action.
 	if (length $question) {
 		my $intent = &help::media_intent_plan($question, app => $window_app)
+			|| &help::start_intent_plan($question)
 			|| &help::quick_reply_plan($question);
 		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
 			&& $allowed->{ $intent->{'action'} }) {

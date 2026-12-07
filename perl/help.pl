@@ -1235,6 +1235,61 @@ sub live_verb_names {
 	return \%names;
 }
 
+# ---- the capabilities search's words ---------------------------------------
+# The Guide's `capabilities` read searches the registry for the thing the person
+# named. The action verb itself ("start", "open", "play") is not an ability:
+# scoring on it alone matched every action whose description happened to carry
+# it, so "start sausages cooking" returned the whole start-shaped catalogue
+# instead of nothing. These lists drop the filler and the verb, so the caller
+# only answers when an object word matches; only a plain "what can you do" (or a
+# named app) lists the catalogue.
+my %CAPABILITIES_FILLER = map { $_ => 1 } qw(
+	the a an and or of to for in on at by with my your our me i you it is
+	are was were be been do does did can could would should will shall may
+	might must have has had not no yes this that these those from as if then
+	than so but what which who whom how when where why all any some more most
+	very just about over under into out off up down again also only own same too
+);
+my %CAPABILITIES_VERB = map { $_ => 1 } qw(
+	start begin open play run launch show go use set turn make add stop pause
+	close end finish try let get put take give bring
+);
+
+# A plain "what can you do" names no object and asks for the catalogue. Any
+# other objectless query ("start", "open it") is not a capability question.
+sub _capabilities_general_question {
+	my ($flat) = @_;
+	return 1 if $flat =~ /\A(?:what|which)\s+(?:can|could)\s+you\s+do(?:\s+for\s+me)?\z/;
+	return 1 if $flat =~ /\Awhat\s+can\s+you\s+help\s+(?:me\s+)?with\z/;
+	return 1 if $flat =~ /\A(?:what\s+are\s+your\s+(?:abilities|capabilities)|what\s+abilities\s+do\s+you\s+have|what\s+are\s+you\s+able\s+to\s+do)\z/;
+	return 1 if $flat =~ /\A(?:what\s+do\s+you\s+do|what\s+is\s+possible|how\s+can\s+you\s+help(?:\s+me)?)\z/;
+	return 1 if $flat =~ /\A(?:your\s+)?(?:capabilities|abilities)\z/;
+	return 0;
+}
+
+# Split a capabilities query into the object words that can match a registry
+# line and the action verbs that cannot. `general` is set only for a plain
+# catalogue question that carries no object.
+sub capabilities_query_plan {
+	my ($query) = @_;
+	my $flat = lc(defined $query ? "$query" : '');
+	$flat =~ s/[^\p{L}\p{N}]+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	my (@terms, @verbs);
+	foreach my $word ( split /\s+/, $flat ) {
+		next unless length($word) > 1;
+		next if $CAPABILITIES_FILLER{$word};
+		if ($CAPABILITIES_VERB{$word}) { push @verbs, $word; next; }
+		push @terms, $word;
+	}
+	return {
+		terms   => \@terms,
+		verbs   => \@verbs,
+		flat    => $flat,
+		general => (_capabilities_general_question($flat) && !@terms) ? 1 : 0,
+	};
+}
+
 # The clear spend question, answered without a model. It is deliberately narrow:
 # a spend word plus an explicit period. "this year" or a named current year is
 # this_year; "last year" is the previous calendar year; "in the last year",
@@ -2783,6 +2838,66 @@ sub _media_seek_intent {
 	};
 }
 
+# ---- starting a named thing ------------------------------------------------
+# "start sausages" names an appointment app, not a capability. The right action
+# is create with type start, which stages the session the appointment log
+# records. The model used to hand this to capabilities, whose word score then
+# matched every action that merely said "start". Read the clear shape here; an
+# object the house does not know returns undef so the model asks, and a few
+# action nouns that are not appointments keep their own app action.
+my %START_NOT_APPOINTMENT = map { $_ => 1 } qw(
+	game games screening screen vpn recording record notification alarm
+);
+
+sub start_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = lc "$question";
+	$raw =~ s/^\s+|\s+$//g;
+	$raw =~ s/^(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+)//;
+	return undef unless $raw =~ /^(?:start|begin)(?:\s+up)?(?:\s+(.*))?$/;
+	my $object = defined $1 ? $1 : '';
+	$object =~ s/\s+$//g;
+	$object =~ s/[?!.]+$//;
+	$object =~ s/^(?:a|an|the|my|our|your)\s+//;
+	$object =~ s/\s+(?:please|now|for\s+me)$//;
+	$object =~ s/^\s+|\s+$//g;
+
+	# A bare "start" has no object to act on: ask, rather than let the model
+	# reach for the catalogue.
+	return { action => 'say', text => 'What would you like me to start?', final => 1 }
+		unless length $object;
+
+	# The Clock's timer is its own start, not an appointment start; a duration
+	# or extra words stay with the model so the length is not dropped.
+	return {
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start' }, final => 1,
+	} if $object =~ /^(?:timer|countdown)$/;
+
+	# "start music" is the player's transport play, not an appointment start.
+	return {
+		action => 'app', app => 'music', do => 'transport',
+		params => { action => 'play' }, final => 1,
+	} if $object =~ /^(?:music|some\s+music)$/;
+
+	# These name an app action, not an appointment; leave them to the model.
+	return undef if $START_NOT_APPOINTMENT{$object};
+
+	# Resolve the object against the appointment layer's own names. A trailing
+	# activity word the person spoke ("start sausages cooking") is dropped once
+	# so the app name still resolves; a word the house does not know is left to
+	# the model rather than guessed.
+	my $app = _data_plan_app_resolve($object);
+	$app = _data_plan_app_resolve_word($object) unless defined $app;
+	if (!defined $app && $object =~ /\s/ && $object =~ s/\s+(?:cooking|running|playing|working|recording|studying|reading|eating|drinking|sleeping|programming|exercising|now|please|up|for\s+me)$//) {
+		$app = _data_plan_app_resolve($object);
+		$app = _data_plan_app_resolve_word($object) unless defined $app;
+	}
+	return undef unless defined $app && length $app;
+	return { action => 'create', app => $app, type => 'start', final => 1 };
+}
+
 # ---- completion acknowledgments --------------------------------------------
 # "You did complete it successfully" is the person closing the loop on the turn
 # before, not a new request; answering it re-ran the write. These exact shapes
@@ -3094,10 +3209,14 @@ sub actions_prompt {
 		? "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. The Confirmation Requirement is off, so the change is saved the moment it is made - do not ask and do not call promote; say briefly what changed."
 		: "- To change an appointment that already exists (\"delay email test by 5 minutes\", \"make it last 10 minutes\", \"move it to tomorrow at 3pm\"), use update and name it by app. It only stages the change - tell the person what will change and call promote only once they agree; call discard if they decline. Never say it is changed before promote returns.";
 	my $consult_rule = $surface eq 'voice' ? '' : <<'CR';
-- Before you say you cannot, use capabilities. If capabilities has nothing, use
-  consult_coding to ask the Coding agent how the house does it. Use a control or
-  anchor it names with page or request_tool kind=gesture; use a code location to
-  request_tool kind=patch. A consult never changes anything.
+- Ask capabilities only for "what can you do" or an ability you do not already
+  know from the actions above, and give it the person's object words ("sausages",
+  "the roof"), not the command verb. Never read its list back as the answer to a
+  specific command; if it returns nothing, ask one short question or say you
+  cannot. If capabilities has nothing, use consult_coding to ask the Coding agent
+  how the house does it. Use a control or anchor it names with page or
+  request_tool kind=gesture; use a code location to request_tool kind=patch. A
+  consult never changes anything.
 CR
 	my $data_rule = !$data_offered ? '' : <<'DR';
 - For a counted, grouped, averaged or time-ranged question about the person's
@@ -3214,8 +3333,10 @@ $update_rule
   with no "app" the media waits in the Camera pool to be filed. It is slow, so
   say what you are making rather than making several at once.
 - Before you say you cannot do something, use capabilities with the person's own
-  words. If it lists an action, run it with app (that app and its "do"); if it
-  lists a binding, call that binding by name. Never claim an ability is missing
+  object words, not the command verb. If it lists an action, run it with app
+  (that app and its "do"); if it lists a binding, call that binding by name. If
+  it returns nothing, ask one short question or say you cannot. Never repeat its
+  list as the answer to a specific command, and never claim an ability is missing
   until capabilities has been asked and comes back with nothing.
 $consult_rule
 - When the person asks for an ability none of the actions above can do, say plainly
