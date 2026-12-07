@@ -1096,6 +1096,20 @@ sub tailnet_watch {
 	my $state = $status->{'state'} || '';
 	return { ok => 1, action => 'none', reason => 'state ' . ($state ne '' ? $state : 'unknown') }
 		unless $state eq 'connected';
+	# The app used to report a stored "connected" while the Go backend answered
+	# null and it held no key. That is a re-join, not a healthy tunnel: say so
+	# instead of trusting the stored status, or the panel shows green and the
+	# revive path never runs. A backend of Running (or its numeric 5) is the
+	# only honest "connected".
+	my $backend = $status->{'backend'} // '';
+	my $backend_running = ($backend =~ /\A(?:Running|5)\z/i) ? 1 : 0;
+	my $has_key = $status->{'has_key'} ? 1 : 0;
+	if (!$has_key || !$backend_running) {
+		my $reason = !$has_key ? 'connected but the app holds no key'
+			: 'connected but the backend is ' . ($backend ne '' ? $backend : 'not answering');
+		eval { &subs::log_writer('tailnet watch: ' . $reason . '; a re-join is needed') };
+		return { ok => 1, action => 'needs_key', reason => $reason };
+	}
 	# A tailnet address is only a live tunnel if it sits on a tun interface AND
 	# the tailnet stack accepts a connection there. A connected app can be left
 	# holding a stale TUN: the kernel drops the interface, the app still reports

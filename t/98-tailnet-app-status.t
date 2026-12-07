@@ -356,6 +356,32 @@ write_file($status, $connected);
 	like($r->{'reason'}, qr/not on a tun/, 'and the reason names the interface');
 	is scalar @sent, 1, 'with one broadcast';
 }
+{
+	# The phone, 2026-12-07: the stored status said connected while the app
+	# held no preauth key. That is a re-join, not a healthy tunnel.
+	write_file($status, '{"state":"connected","online":true,"has_key":false,"attempts":0,"at":1750000002000,"backend":"Running"}');
+	local $ENV{'HOME'} = $home;
+	local $ENV{'TAILSCALE_BIN'} = "$scratch/no-tailscale-here";
+	reset_memo();
+	my @sent;
+	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, now => 1750000280000 });
+	is $r->{'action'}, 'needs_key', 'connected with no key asks for a re-join, not a restart';
+	like($r->{'reason'}, qr/holds no key/, 'and the reason names the missing key');
+	is scalar @sent, 0, 'and nothing is broadcast';
+}
+{
+	# The same stored connected with a key, but the Go backend answered null:
+	# still a start or a re-join, never a healthy tunnel.
+	write_file($status, '{"state":"connected","online":true,"has_key":true,"attempts":0,"at":1750000003000,"backend":"null"}');
+	local $ENV{'HOME'} = $home;
+	local $ENV{'TAILSCALE_BIN'} = "$scratch/no-tailscale-here";
+	reset_memo();
+	my @sent;
+	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, now => 1750000290000 });
+	is $r->{'action'}, 'needs_key', 'connected with a null backend is not a healthy tunnel';
+	like($r->{'reason'}, qr/backend is null/, 'and the reason names the backend');
+	is scalar @sent, 0, 'and nothing is broadcast';
+}
 write_file($status, '{"state":"needs_key","online":false,"has_key":false,"attempts":2,"at":1750000001000,"backend":"NeedsLogin"}');
 {
 	local $ENV{'HOME'} = $home;
