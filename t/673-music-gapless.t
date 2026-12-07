@@ -98,4 +98,16 @@ like($js, qr/var cross_attr = parseFloat\(\$\('#music'\)\.attr\('crossfade'\)\);
 like($js, qr/if \(setting == 'crossfade'\) \{[\s\S]*?music_crossfade_max/,
 	'a controller can set the crossfade');
 
+like($js, qr/var cross = !!\(typeof musicGapless != 'undefined' && musicGapless\.retiring[\s\S]*?musicVisual\.retireSource = musicVisual\.source;/,
+	'a crossfade keeps the old graph source beside the new one');
+
+like($js, qr/node\.connect\(gain\);\s*gain\.connect\(musicVisual\.compressor\);/,
+	'each source has its own gain in front of the compressor');
+
+like($js, qr/if \(musicGapless\.fadeGain\) \{[\s\S]*?musicGapless\.fadeGain\.gain\.value = musicGapless\.fadeGainBase \* \(1 - p\);/,
+	'the old source gain fades under the new one');
+
+like($js, qr/musicVisual\.retireSource\) \{ try \{ musicVisual\.retireSource\.disconnect\(\); \}/,
+	'the retired source leaves the graph when the fade ends');
+
 done_testing();

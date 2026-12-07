@@ -4656,6 +4656,8 @@ function musicNativeVideoElement() {
 	var track = el.querySelector('track');
 	if (track) { fresh.appendChild(track.cloneNode(false)); }
 	try { el.pause(); } catch (e) {}
+	if (musicVisual.sourceGain) { try { musicVisual.sourceGain.disconnect(); } catch (e) {} }
+	musicVisual.sourceGain = null;
 	if (musicVisual.source) { try { musicVisual.source.disconnect(); } catch (e) {} }
 	musicVisual.source = null;
 	musicVisual.el = null;
@@ -5373,7 +5375,8 @@ function musicSubtitleDetect(entry, force) {
 // loses only that padding.
 var musicGapless = {
 	el: null, key: '', url: '', failed: 0, timer: 0, seam: 0.06, poll: 40,
-	crossWant: 0, overlap: 0.15, retiring: null, retireVol: 0, fadeTimer: 0
+	crossWant: 0, overlap: 0.15, retiring: null, retireVol: 0, fadeTimer: 0,
+	fadeGain: null, fadeGainBase: 0
 };
 
 function musicGaplessKey(song) {
@@ -5515,25 +5518,46 @@ function musicGaplessRetireStop() {
 	musicGapless.fadeTimer = 0;
 	var old = musicGapless.retiring;
 	musicGapless.retiring = null;
+	musicGapless.fadeGain = null;
+	musicGapless.fadeGainBase = 0;
 	if (old) {
 		try { old.volume = 0; } catch (e) {}
 		try { old.pause(); } catch (e) {}
+	}
+	// the graph may still hold the old element's source; the new one is now the
+	// active source and the old can leave the chain
+	if (typeof musicVisual != 'undefined' && musicVisual) {
+		if (musicVisual.retireSource) { try { musicVisual.retireSource.disconnect(); } catch (e) {} }
+		if (musicVisual.retireGain) { try { musicVisual.retireGain.disconnect(); } catch (e) {} }
+		musicVisual.retireSource = null;
+		musicVisual.retireGain = null;
 	}
 }
 
 // Fade the old element out under the already-playing next one. The new track
 // starts at the player's own level, so a graph capture in its onplaying cannot
-// find it at zero and leave the room silent.
+// find it at zero and leave the room silent. A graph that already carries the
+// old element fades that source's own gain, so volume normalization and the
+// equalizer keep working through a crossfade.
 function musicGaplessFade(old, seconds) {
-	musicGaplessRetireStop();
+	if (musicGapless.retiring && musicGapless.retiring !== old) { musicGaplessRetireStop(); }
 	musicGapless.retiring = old;
 	musicGapless.retireVol = (typeof old.volume == 'number' && old.volume > 0) ? old.volume : musicLocalVolume();
+	musicGapless.fadeGain = (typeof musicVisual != 'undefined' && musicVisual && musicVisual.el === old && musicVisual.sourceGain)
+		? musicVisual.sourceGain
+		: ((typeof musicVisual != 'undefined' && musicVisual && musicVisual.retireGain) ? musicVisual.retireGain : null);
+	musicGapless.fadeGainBase = musicGapless.fadeGain ? musicGapless.fadeGain.gain.value : 0;
 	var len = Math.max(musicGapless.overlap, seconds || 0);
 	var start = Date.now();
 	musicGapless.fadeTimer = setInterval(function () {
 		if (musicGapless.retiring !== old) { return; }
 		var p = Math.min(1, (Date.now() - start) / (len * 1000));
-		try { old.volume = musicGapless.retireVol * (1 - p); } catch (e) {}
+		if (musicGapless.fadeGain) {
+			try { musicGapless.fadeGain.gain.value = musicGapless.fadeGainBase * (1 - p); } catch (e) {}
+		}
+		else {
+			try { old.volume = musicGapless.retireVol * (1 - p); } catch (e) {}
+		}
 		if (p >= 1) { musicGaplessRetireStop(); }
 	}, 25);
 }
@@ -5598,6 +5622,9 @@ function musicGaplessTake(head) {
 	// the new element is loaded and at 0: mediaMaker adopts it without touching
 	// its src or its buffered range. Its level is set before the graph can
 	// capture it, so a crossfade never starts from silence.
+	// The old is marked as retiring before the new plays, so its onplaying can
+	// put the new source beside the old one in the graph instead of replacing it.
+	if (over) { musicGapless.retiring = old; }
 	musicVolumeApply();
 	mediaMaker({ method: 'gapless' });
 	if (over) { musicGaplessFade(old, over); }
@@ -13023,6 +13050,18 @@ function musicStreamTapForget() {
 // real unload.
 function musicAudioDetach() {
 	if (typeof musicVisual == 'undefined' || !musicVisual) { return; }
+	if (musicVisual.sourceGain) {
+		try { musicVisual.sourceGain.disconnect(); } catch (e) {}
+		musicVisual.sourceGain = null;
+	}
+	if (musicVisual.retireSource) {
+		try { musicVisual.retireSource.disconnect(); } catch (e) {}
+		musicVisual.retireSource = null;
+	}
+	if (musicVisual.retireGain) {
+		try { musicVisual.retireGain.disconnect(); } catch (e) {}
+		musicVisual.retireGain = null;
+	}
 	if (musicVisual.source) {
 		try { musicVisual.source.disconnect(); } catch (e) {}
 		musicVisual.source = null;
@@ -13107,6 +13146,9 @@ function musicAudioGraph() {
 		musicVisual.eqFilters = null;
 		musicVisual.eqBass = null;
 		musicVisual.source = null;
+		musicVisual.sourceGain = null;
+		musicVisual.retireSource = null;
+		musicVisual.retireGain = null;
 		musicVisual.el = null;
 		musicVisual.analyser = null;
 		musicVisual.compressor = null;
@@ -13196,14 +13238,38 @@ function musicAudioGraph() {
 	// element is not captured. Capturing it made the picture itself lag a second.
 	if (!musicNativeVideoWanted() && (musicVisual.el !== el || !musicVisual.source)) {
 		if (state != 'running') { return null; }
-		if (musicVisual.source) { try { musicVisual.source.disconnect(); } catch (e) {} }
+		// A crossfade needs the old element's source to keep playing while the new
+		// one joins the same chain, so each source has its own gain. When the old
+		// element is the one carrying the graph, move it to retireSource/retireGain
+		// and let this new source be the active one.
+		var cross = !!(typeof musicGapless != 'undefined' && musicGapless.retiring
+			&& musicVisual.el === musicGapless.retiring && musicVisual.source && musicVisual.el !== el);
+		if (cross) {
+			musicVisual.retireSource = musicVisual.source;
+			musicVisual.retireGain = musicVisual.sourceGain || null;
+		}
+		else {
+			if (musicVisual.retireSource) { try { musicVisual.retireSource.disconnect(); } catch (e) {} }
+			if (musicVisual.retireGain) { try { musicVisual.retireGain.disconnect(); } catch (e) {} }
+			musicVisual.retireSource = null;
+			musicVisual.retireGain = null;
+			if (musicVisual.source) { try { musicVisual.source.disconnect(); } catch (e) {} }
+			if (musicVisual.sourceGain) { try { musicVisual.sourceGain.disconnect(); } catch (e) {} }
+		}
 		musicVisual.source = null;
+		musicVisual.sourceGain = null;
 		try {
-			musicVisual.source = musicVisual.ctx.createMediaElementSource(el);
-			musicVisual.source.connect(musicVisual.compressor);
+			var node = musicVisual.ctx.createMediaElementSource(el);
+			var gain = musicVisual.ctx.createGain();
+			gain.gain.value = 1;
+			node.connect(gain);
+			gain.connect(musicVisual.compressor);
+			musicVisual.source = node;
+			musicVisual.sourceGain = gain;
 		}
 		catch (e) {
 			musicVisual.source = null;
+			musicVisual.sourceGain = null;
 			return null;
 		}
 		musicVisual.el = el;
