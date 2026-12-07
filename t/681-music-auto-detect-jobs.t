@@ -71,6 +71,11 @@ like($style, qr/\.music_jobs_pill/,
 	'.music_jobs_pill is styled');
 like($style, qr/\.music_jobs_panel/,
 	'.music_jobs_panel is styled');
+my ($jobs_panel_css) = $style =~ /(\.music_jobs_panel \{[^}]*\})/s;
+like($jobs_panel_css // '', qr/\bleft:\s*8px/,
+	'the jobs panel is on the left, clear of the list-mode thumbnail');
+unlike($jobs_panel_css // '', qr/\bright:\s*8px/,
+	'and no longer pinned under the thumbnail');
 like($style, qr/\.music_job_row/,
 	'a job row is styled');
 

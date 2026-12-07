@@ -221,7 +221,7 @@
 		.music_jobs_panel {
 			position: absolute;
 			bottom: 112px;
-			right: 8px;
+			left: 8px;
 			display: none;
 			flex-direction: column;
 			gap: 6px;
