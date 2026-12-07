@@ -942,19 +942,66 @@ sub action_45074 {
 # newest server_time against the watermark of our last pull from it is a cheap
 # answer; the ordinary remote_machine_sync pass then decides precisely and pulls
 # through the same path (and counts as that interval's scheduled run).
+#
+# The same announcement is the moment a priority setting can land: the peer's
+# queued items are drained at once, and the fact that it is back is handed on
+# over the signed peer rail (once per announcement) so every machine that holds
+# a queued item for it can deliver too. `signatorial` names the caller (the
+# forwarder on a relayed copy) and `peer` names the machine that woke; a direct
+# announcement carries the same value in both.
 # POST /manager/available
 sub action_45121 {
 	my $c = shift;
 	unless (&health_allowed($c)) { $c->rendered(403); return; }
 	my $body = $c->req->json;
 	$body = {} unless ref $body eq 'HASH';
-	my $sig = $c->param('signatorial') // '';
-	unless ($sig =~ /^[0-9a-f]{32}$/) { $c->render(json => { ok => 0, error => 'bad signatorial' }); return; }
+	my $caller = $c->param('signatorial') // '';
+	my $sig = $c->param('peer') || $body->{'peer'} || $caller;
+	unless ($caller =~ /^[0-9a-f]{32}$/ && $sig =~ /^[0-9a-f]{32}$/) {
+		$c->render(json => { ok => 0, error => 'bad signatorial' });
+		return;
+	}
 	# a scheduled wake says "I am here": the backoff its silence earned is over
 	&subs::levels_peer_announced($sig);
 	my $wm = &subs::db_query('select server_time from backups where reason = ? and signatorial = ? and recipient = ? order by server_time desc limit 1',
 		'remote_upgraded', $sig, &subs::signatorial_designer())->hashes->[0] || {};
-	my $newest = ($body->{'newest'} || 0) + 0;
+	my $newest = ($c->param('newest') // $body->{'newest'} // 0) + 0;
+	# Deliver what this machine held for that peer while it was away. A fork so
+	# the peer's wake answer is never held behind a slow peer route.
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_queue_run({ only_signatorial => $sig }); };
+	}, { name => 'priority relay drain', fork => 1 });
+	# Spread the fact that the peer is back, once per announcement per machine.
+	# The relay_id is claimed by before_dispatch on arrival; this cache mark is
+	# the per-machine "already forwarded" that stops a loop. A copy that names
+	# no relay_id (an older build) is not forwarded.
+	my $relay_id = $c->param('relay_id') || $body->{'relay_id'} || '';
+	if (length $relay_id) {
+		my $mark = substr($relay_id, 0, 24);
+		my $already = &subs::cache_get({ app => '__president', context => 'available_forward', subcontext => $mark });
+		unless ($already) {
+			&subs::cache_set({ app => '__president', context => 'available_forward', subcontext => $mark, warranty => '+10m' }, 1);
+			my $self = &subs::signatorial_designer() || '';
+			&subs::subprocessor(sub {
+				Mojo::IOLoop->reset;
+				eval { &subs::remote_relay_request($c, {
+					override => 'manual',
+					url => '/manager/available',
+					type => 'post',
+					dissemination => 'yes',
+					params => {
+						signatorial => $self,
+						peer => $sig,
+						newest => $newest,
+						relay_id => $relay_id,
+						source_signatorial => $self,
+						relay_from => $self,
+					},
+				}); };
+			}, { name => 'available relay', fork => 1 });
+		}
+	}
 	my $need = $newest > ($wm->{'server_time'} || 0) ? 1 : 0;
 	if ($need) {
 		my $now = &subs::rightNow();

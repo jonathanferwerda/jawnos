@@ -606,54 +606,189 @@ sub relay_headless {
 	my $c = &subs::controller_builder();
 	my $req = $c->req;
 	$req->url->path($path);
-	$req->method(uc($data->{'method'} || 'POST'));
+	my $method = uc($data->{'method'} || 'POST');
+	$req->method($method);
 	my $params = { %{ $data->{'params'} || {} } };
 	$params->{'remote_uuid'} = $data->{'remote_uuid'} if $data->{'remote_uuid'};
-	# Mojo::Message::body_params is a getter here: passing a Mojo::Parameters to
-	# it does nothing, so every headless relay POST carried an empty body. Encode
-	# the form into the request body so remote_relay_request parses it.
-	$req->headers->content_type('application/x-www-form-urlencoded');
-	$req->body(Mojo::Parameters->new(%{$params})->to_string);
+	if ($method eq 'GET') {
+		# A GET route reads its pairs from the query; posting them as a form
+		# body left a queued padlock/Go open with no target or mode.
+		$req->url->query(Mojo::Parameters->new(%{$params}));
+	}
+	else {
+		# Mojo::Message::body_params is a getter here: passing a Mojo::Parameters to
+		# it does nothing, so every headless relay POST carried an empty body. Encode
+		# the form into the request body so remote_relay_request parses it.
+		$req->headers->content_type('application/x-www-form-urlencoded');
+		$req->body(Mojo::Parameters->new(%{$params})->to_string);
+	}
 	return &subs::remote_relay_request($c, $data->{'extra'} || {});
+}
+
+# One drain at a time. The 60s utility and a reconnect-triggered drain can see
+# the same item; without a claim both would send it. Best effort: a database
+# error (a unit test with no row) lets the drain proceed, because a duplicate
+# setting write is idempotent while a missed one is not. The lock expires on its
+# own, so a process that dies mid-drain cannot wedge the queue.
+sub _relay_queue_claim {
+	my $now = &subs::rightNow();
+	my $got = eval {
+		my $q = &subs::db_query(
+			'insert or ignore into cache (uuid, context, app, device, server_time, timestamp) values (?,?,?,?,?,?)',
+			'relay_queue_lock', 'relay_queue_lock', '__president', &subs::device_setter(), $now, $now
+		);
+		my $fresh = ($q && $q->rows) ? 1 : 0;
+		unless ($fresh) {
+			my $row = &subs::db_query('select server_time from cache where uuid = ? and context = ?',
+				'relay_queue_lock', 'relay_queue_lock')->hashes->[0];
+			if (!$row || (($now - ($row->{'server_time'} || 0)) > 180000)) {
+				&subs::db_update('cache', { server_time => $now, timestamp => $now },
+					{ uuid => 'relay_queue_lock', context => 'relay_queue_lock' });
+				$fresh = 1;
+			}
+		}
+		$fresh;
+	};
+	return 1 unless defined $got;
+	return $got ? 1 : 0;
+}
+
+sub _relay_queue_release {
+	eval { &subs::db_delete('cache', { uuid => 'relay_queue_lock', context => 'relay_queue_lock' }) };
+	return 1;
 }
 
 # Leave a relay for the utility to drain. The queue is the headless rail: a
 # watch press (or any job with no browser) can hand a change on and have it
-# retried while the peer it names is away. Returns 1 when the item was queued.
+# retried while the peer it names is away. A priority item is a high-sensitivity
+# setting that must reach the peer the moment it returns, so it is held for a
+# long bound instead of the headless thirty minutes. A newer change to the same
+# setting supersedes the queued one: the peer receives the value the House holds
+# now, not the value it had when it went away. Returns 1 when the item was queued.
 sub remote_relay_queue_push {
 	my ($item) = @_;
 	return 0 unless ref $item eq 'HASH' && $item->{'path'};
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'remote_relay_queue' });
 	my $queue = eval { decode_json $raw } || [];
 	$queue = [] unless ref $queue eq 'ARRAY';
-	# A runaway producer must not grow the setting without bound.
-	return 0 if scalar @{$queue} >= 200;
+	my $now = &subs::rightNow();
 	my $copy = { %{$item} };
 	$copy->{'attempts'} = 0 + ($copy->{'attempts'} || 0);
-	$copy->{'expires'} ||= &subs::rightNow() + 30 * 60 * 1000;
-	$copy->{'queued_at'} = &subs::rightNow();
+	$copy->{'queued_at'} = $now;
+	$copy->{'queued_id'} ||= &subs::random_string_creator(20);
+	if ($copy->{'priority'}) {
+		# Thirty days: a device can be away for a weekend and still receive the
+		# change the moment it is back.
+		$copy->{'expires'} ||= $now + 30 * 24 * 60 * 60 * 1000;
+	}
+	else {
+		$copy->{'expires'} ||= $now + 30 * 60 * 1000;
+	}
+	# Overwrite detection: the key names the setting and its identity
+	# (uuid/number/app/device/target/name), so a second change to the same
+	# setting replaces the queued copy instead of stacking behind it. A change
+	# to a different setting (or a different number, session or machine) gets
+	# its own item.
+	if (defined $copy->{'key'} && length $copy->{'key'}) {
+		my @kept;
+		foreach my $old ( @{$queue} ) {
+			if (ref $old eq 'HASH'
+				&& ($old->{'key'} // '') eq $copy->{'key'}
+				&& ($old->{'remote_uuid'} // '') eq ($copy->{'remote_uuid'} // '')
+				&& ($old->{'signatorial'} // '') eq ($copy->{'signatorial'} // '')) {
+				next;
+			}
+			push @kept, $old;
+		}
+		$queue = \@kept;
+	}
+	# A runaway producer must not grow the setting without bound. A priority
+	# item is the last to go: it is the one that must survive an outage.
+	if (scalar @{$queue} >= 200) {
+		my $dropped = 0;
+		for (my $i = 0; $i < scalar @{$queue}; $i++) {
+			next if ref $queue->[$i] eq 'HASH' && $queue->[$i]->{'priority'};
+			splice(@{$queue}, $i, 1);
+			$dropped = 1;
+			last;
+		}
+		shift @{$queue} unless $dropped;
+	}
 	push @{$queue}, $copy;
 	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json($queue) });
 	return 1;
 }
 
 # Drain the headless relay queue: a JSON list of relay_headless calls left by a
-# job or a CLI with no browser to drive. The queue is cleared first, so a machine
-# that has been away does not replay a stale backlog on every tick. A targeted
-# item that did not land is put back with its attempt count: a peer that is only
-# briefly away is reached when it returns, and one that stays away expires (or
-# stops after thirty tries) instead of growing the queue forever. A broadcast is
-# never retried - replaying a flood would run the movement everywhere twice.
+# job or a CLI with no browser to drive. A targeted item that did not land is put
+# back with its attempt count: a peer that is only briefly away is reached when
+# it returns, and one that stays away expires (or stops after thirty tries for a
+# headless item; a priority item is held for thirty days) instead of growing the
+# queue forever. A broadcast is never retried - replaying a flood would run the
+# movement everywhere twice. $opts:
+#   only_uuid        drain just this peer's items (a device that just came back)
+#   only_signatorial drain just this machine's items (resolved to its uuid)
+#   priority_only    leave ordinary headless items for the 60s utility
+# Items that are not selected are left exactly as they were.
 sub remote_relay_queue_run {
+	my ($opts) = @_;
+	$opts ||= {};
+	my $only_uuid = $opts->{'only_uuid'};
+	my $only_sig = $opts->{'only_signatorial'};
+	my $priority_only = $opts->{'priority_only'};
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'remote_relay_queue' });
 	my $queue = eval { decode_json $raw } || [];
 	return 0 unless ref $queue eq 'ARRAY' && scalar @{$queue};
-	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => '[]' });
+	return 0 unless &_relay_queue_claim();
+	# Re-read under the claim: another drain may have delivered between the read
+	# and the claim.
+	$raw = &subs::setting_grabber({ app => '__president', setting => 'remote_relay_queue' });
+	$queue = eval { decode_json $raw } || [];
+	unless (ref $queue eq 'ARRAY' && scalar @{$queue}) {
+		&_relay_queue_release();
+		return 0;
+	}
 	my $now = &subs::rightNow();
-	my @keep;
-	my $n = 0;
+	my (@take, @untouched);
 	foreach my $item ( @{$queue} ) {
 		next unless ref $item eq 'HASH' && $item->{'path'};
+		my $match = 1;
+		$match = 0 if defined $only_uuid && length $only_uuid
+			&& (($item->{'remote_uuid'} // '') ne $only_uuid);
+		if (defined $only_sig && length $only_sig) {
+			my $item_sig = $item->{'signatorial'} // '';
+			if (!length $item_sig) {
+				my $row = &subs::db_query('select signatorial from remote_machines where uuid = ?',
+					$item->{'remote_uuid'} // '')->hashes->[0];
+				$item_sig = $row->{'signatorial'} // '' if $row;
+			}
+			$match = 0 if $item_sig ne $only_sig;
+		}
+		$match = 0 if $priority_only && !$item->{'priority'};
+		if ($match) { push @take, $item; }
+		else { push @untouched, $item; }
+	}
+	unless (scalar @take) {
+		&_relay_queue_release();
+		return 0;
+	}
+	# Persist the taken items (with the attempt bumped) beside the untouched ones
+	# before sending, so a crash mid-drain cannot lose a priority change. A
+	# re-delivery after such a crash is idempotent. Every item gets a stable id
+	# so the final write can remove only what this drain handled and leave a
+	# newer push that arrived while the send was in flight untouched.
+	foreach my $item ( @untouched, @take ) {
+		$item->{'queued_id'} ||= &subs::random_string_creator(20);
+	}
+	foreach my $item ( @take ) {
+		$item->{'attempts'} = 0 + ($item->{'attempts'} || 0) + 1;
+		$item->{'expires'} ||= $now + ($item->{'priority'} ? 30 * 24 * 60 * 60 * 1000 : 30 * 60 * 1000);
+	}
+	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json([ @untouched, @take ]) });
+	my (%delivered_id, %drop_id);
+	my $n = 0;
+	foreach my $item ( @take ) {
+		my $id = $item->{'queued_id'};
 		my $result;
 		my $ran = eval { $result = &subs::relay_headless($item); 1 };
 		my $delivered = 0;
@@ -663,20 +798,55 @@ sub remote_relay_queue_run {
 				# the peer did not take the request.
 				$delivered = (defined $result && $result =~ /^\s*\{/) ? 1 : 0;
 			}
+			elsif (defined $item->{'remote_uuid'} && length $item->{'remote_uuid'}) {
+				# A targeted item with no JSON contract still had to answer; an
+				# undef means no active row was found, so keep it.
+				$delivered = defined $result ? 1 : 0;
+			}
 			else {
+				# A broadcast has no per-peer answer to read; the attempt is all
+				# the drain can report, and a flood is never replayed.
 				$delivered = 1;
 			}
 		}
-		if ($delivered) { $n++; next; }
-		next unless $item->{'remote_uuid'};
-		my $attempts = ($item->{'attempts'} || 0) + 1;
-		my $expires = $item->{'expires'} || ($now + 30 * 60 * 1000);
-		next if $attempts > 30 || $expires <= $now;
-		$item->{'attempts'} = $attempts;
-		$item->{'expires'} = $expires;
-		push @keep, $item;
+		if ($delivered) { $delivered_id{$id} = 1; $n++; next; }
+		if (!$item->{'remote_uuid'}) { $drop_id{$id} = 1; next; }
+		if ($item->{'priority'}) {
+			# Held for the peer; only the long bound retires it.
+			$drop_id{$id} = 1 if $item->{'expires'} <= $now;
+		}
+		else {
+			$drop_id{$id} = 1 if $item->{'attempts'} > 30 || $item->{'expires'} <= $now;
+		}
 	}
-	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json(\@keep) }) if scalar @keep;
+	# Re-read: a new change may have been pushed while the send was in flight.
+	# That push already replaced (by key) the copy we took, so it must win; the
+	# final write removes only the ids this drain delivered or retired.
+	my $current_raw = &subs::setting_grabber({ app => '__president', setting => 'remote_relay_queue' });
+	my $current = eval { decode_json $current_raw } || [];
+	$current = [] unless ref $current eq 'ARRAY';
+	my @final = grep {
+		ref $_ eq 'HASH'
+			&& !$delivered_id{ $_->{'queued_id'} // '' }
+			&& !$drop_id{ $_->{'queued_id'} // '' }
+	} @{$current};
+	# A push that overwrote the whole queue (a rare race) must not lose an item
+	# this drain still holds, unless a newer item for the same setting replaced
+	# it.
+	my %have = map { ($_->{'queued_id'} // '') => 1 } grep { ref $_ eq 'HASH' } @final;
+	my %replaced = map {
+		(($_->{'key'} // '') . '|' . ($_->{'remote_uuid'} // '') . '|' . ($_->{'signatorial'} // '')) => 1
+	} grep { ref $_ eq 'HASH' } @final;
+	foreach my $item ( @untouched, @take ) {
+		my $id = $item->{'queued_id'};
+		next if $delivered_id{$id} || $drop_id{$id} || $have{$id};
+		my $sig = ($item->{'key'} // '') . '|' . ($item->{'remote_uuid'} // '') . '|' . ($item->{'signatorial'} // '');
+		next if $replaced{$sig};
+		push @final, $item;
+		$have{$id} = 1;
+	}
+	&subs::setting_setter({ app => '__president', setting => 'remote_relay_queue', value => encode_json(\@final) });
+	&_relay_queue_release();
 	return $n;
 }
 

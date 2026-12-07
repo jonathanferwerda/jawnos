@@ -967,6 +967,10 @@ sub action_25413 {
 	@{$tasks} = grep { $_->{'uuid'} ne $uuid } @{$tasks};
 	$tasks_json = encode_json $tasks;
 	&subs::setting_setter({ app => $app, setting => 'tasks', value => $tasks_json });
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'task delete relay' });
 	$c->render(json => &subs::task_grabber($papp));
 }
 

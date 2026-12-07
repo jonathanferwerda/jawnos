@@ -76,3 +76,39 @@ not protected, so the settings merge carries it). Values: `auto`, `mesh`, `hub`.
   30s per worker; on a 37k-row settings table a raw scan is a few tens of
   milliseconds on a phone.
 - The `sync_kick` utility is a watchdog, not a timed pull: it only acts when a pull has failed and none has completed for 30 minutes (twice the 15-minute kick interval, so the next slot cannot miss a failure), a pull marker has no live owner, a pull job is left running, or the saved hub is inactive. A pull in flight withholds only the two marker-shaped signals, so it cannot hide another peer's failed pull, and the kick does not reap a running job while a live owner holds the marker. A quiet house is left alone. `scripts/sync_kick.pl` forces an unconditional kick.
+
+## Priority relay (high-sensitivity settings)
+
+Some settings must apply at once: navigation Autostop, phone routing and IVR,
+the house home plate, silence and sound level, notification read marks, tasks,
+app measures, NFC actions, the padlock opens, the utility controller schedule,
+and alarm edits. A change to one of these is sent to every active peer now; for
+a peer that is inactive, or whose send failed, the same request is held on the
+headless relay queue (`__president/remote_relay_queue`, local to the machine
+that made the change):
+
+- The item is keyed by the setting plus its identity
+  (uuid/app/setting/number/device/target/name). A newer change to the same
+  setting replaces the queued copy, so the peer receives the value the House
+  holds now, not the one it had when it went away.
+- A priority item is held for thirty days (the ordinary headless bound stays
+  thirty minutes / thirty tries), is retried with a required JSON ack, and is
+  never replayed as a broadcast.
+- The queue drains every 60s in the `remote_relay` utility, and at once when a
+  peer is seen back: the reconnector's pass, a tunnel dial-in, a LAN beacon, an
+  address report, and `POST /manager/available`. The waking device's
+  announcement carries a relay id; each receiver drains that peer's items and
+  hands the same "back" fact on over the signed peer rail, once per
+  announcement, so every machine that holds an item for it can deliver.
+- The queue lives in `settings` but stays machine-local (`__president` is
+  protected and every `remote_*` name is in `@house_local_settings`), so it
+  survives a restart without riding the export.
+
+## House rows of protected apps
+
+`durable_settings_where` already counted a protected app's `device = 'all'`
+row as a sync trigger. `merge_table_rows` now accepts the same row (unless the
+name is in `@house_local_settings`, is a `remote_*` row, a folder location, or
+the junderground handle), so the digest and the merge agree: a house row that
+moves the digest also lands. Per-device rows of protected apps stay local as
+before.

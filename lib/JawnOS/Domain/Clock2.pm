@@ -484,6 +484,27 @@ sub clock_alarm_push {
 		@failed = @still;
 	}
 	$result->{'failed'} = [ @failed ];
+	# Hold a failed edit for each machine that did not answer: the alarm is a
+	# high-sensitivity setting, and a machine that is away must receive the edit
+	# the moment it is back, not only at the next settings merge. The item
+	# replays the same peer-apply form, keyed by the alarm so a later edit
+	# replaces the queued one.
+	foreach my $sig ( @failed ) {
+		my $row = $rows->{$sig} || {};
+		next unless ref $row eq 'HASH' && $row->{'uuid'};
+		&subs::remote_relay_queue_push({
+			path => '/manager/clock/alarm',
+			method => 'post',
+			params => { %form },
+			remote_uuid => $row->{'uuid'},
+			signatorial => $sig,
+			expect_json => 1,
+			priority => 1,
+			key => 'clock/alarm|' . $uuid,
+			server_time => $now,
+			extra => { server_time => $now },
+		});
+	}
 	return $result;
 }
 

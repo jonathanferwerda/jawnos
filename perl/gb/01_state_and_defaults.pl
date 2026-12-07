@@ -179,6 +179,41 @@ our $piano = [
 
 our @protected = qw/me misc __president music_folder_toggle __DEBRIEFING__ teletype budget ide config box_office studio synth cards terminal video gallery security/;
 
+# The high-sensitivity settings: a change here must reach a device the moment it
+# is back in the House, even if it was offline when the change was made. The key
+# is the RESOLVED relay path (the `url` a manual relay names, otherwise the
+# request's own path); the value is a stable setting key. remote_relay_request
+# appends the row's identity (uuid/app/setting/number/device/target/name) so a
+# newer change to the same setting replaces a queued one instead of stacking.
+# A path that does not relay today does nothing until its route calls
+# remote_relay_request; the list is the one place to curate the set.
+our %priority_relay_paths = (
+	'/manager/appointment/autostop'               => 'navigation/autostop',
+	'/manager/phone/ivr'                          => 'phone/ivr',
+	'/manager/phone/route'                        => 'phone/ivr_routes',
+	'/manager/silence/peer'                       => '__president/silence_state',
+	'/manager/sound/level'                        => '__president/sound_level',
+	'/manager/sound/profile'                      => 'app/sound_profile',
+	'/manager/notifications/seen'                 => 'notifications/seen',
+	'/manager/tasks'                              => 'app/tasks',
+	'/manager/tasks/delete'                       => 'app/tasks',
+	'/manager/app_measures'                       => 'app/app_measures',
+	'/manager/configuration/app_measure_configuration_matcher' => 'app/app_measures',
+	'/manager/nfc/read'                           => 'app/nfc',
+	'/manager/nfc/write'                          => 'app/nfc',
+	'/manager/lock_session'                       => '__president/pl_time',
+	'/manager/configure/utility_controller/peer'  => '__president/utility_controller',
+	'/manager/security/padlock_open_peer'         => 'security/padlock_open',
+	'/manager/security/padlock_key_show_peer'     => 'security/padlock_key',
+	'/manager/security/go_open_peer'              => 'security/go_open',
+	'/manager/security/go_clear_peer'             => 'security/go_clear',
+	'/manager/configure/me_setting'               => 'me/setting',
+	'/manager/configure/home_plate/manual'        => 'home_plate',
+	'/manager/configure/home_plate/settings'      => 'home_plate_duties',
+	'/manager/configure/home_plate/settings/delete' => 'home_plate_duties',
+	'/manager/clock/alarm'                        => 'clock/alarm',
+);
+
 # Settings that belong to the machine rather than to its device class. Two
 # computers are both 'computer', but the Music window one person left open on
 # the laptop is not the one on the table: its layout, shuffle, search, repeat

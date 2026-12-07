@@ -274,6 +274,9 @@ sub job_lan_mesh_wake {
 		next unless $wake;
 		&subs::cache_delete({ app => '__president', context => 'lan', subcontext => 'wake' });
 		eval { &subs::remote_machine_negotiator({}); };
+		# The peer that beaconed is active now; give it anything the House held
+		# while it was away instead of waiting for the relay's own minute.
+		eval { &subs::remote_relay_queue_run(); };
 	}
 }
 

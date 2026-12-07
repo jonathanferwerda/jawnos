@@ -29,6 +29,7 @@ my (undef, $protected_list) = $gb_source =~ /our \@protected = qw(.)([^\n]*?)\1/
 }
 
 require JawnOS::Domain::Backup;
+require JawnOS::Domain::Loader;
 
 my $where = subs::durable_settings_where();
 like($where, qr/device = 'all'/, 'the durable WHERE admits house-wide rows');
@@ -93,7 +94,34 @@ sub digest {
 	return join ':', map { $row->{$_} } qw(c s m);
 }
 
+# The merge and the digest must agree on the same row: a row
+# setting_house_row_shared accepts is a row the durable WHERE admits, and one it
+# refuses is not. Read the WHERE against a synthetic row, not the fixture, so a
+# candidate that is not in the table still answers.
+sub where_admits {
+	my ($app, $setting, $device) = @_;
+	my $ok = $dbh->selectrow_array(
+		"select case when ($where) then 1 else 0 end from (select ? as app, ? as setting, ? as device)",
+		undef, $app, $setting, $device);
+	return $ok ? 1 : 0;
+}
+
 is(count_where($where), 7, 'the house rows and the allowed cards rows count, the local rows do not');
+
+for my $case (
+	[ '__president', 'qa_nightly_device', 'all',   1, 'a shared house row' ],
+	[ '__president', 'open_tabs',         'all',   0, 'a named local row' ],
+	[ '__president', 'remote_backup_lock', 'all',  0, 'a remote_* row' ],
+	[ 'junderground', 'handle',           'all',   0, 'the junderground handle' ],
+	[ 'misc',        'photo_location',    'all',   0, 'a folder location' ],
+	[ '__president', 'qa_nightly_device', 'phone', 0, 'a per-device copy' ],
+) {
+	my ($app, $setting, $device, $want, $label) = @{$case};
+	is(subs::setting_house_row_shared($app, $setting, $device) ? 1 : 0, $want,
+		"the merge agrees on $label");
+	is(where_admits($app, $setting, $device), $want,
+		"and the WHERE counts $label the same way");
+}
 
 my $house = 'app = \'__president\' and setting = \'qa_nightly_device\' and device = \'all\'';
 my $local = 'app = \'__president\' and setting = \'qa_nightly_device\' and device = \'phone\'';

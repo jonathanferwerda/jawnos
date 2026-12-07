@@ -1279,6 +1279,33 @@ sub appointments_since {
 	return { count => ($row->{'c'} || 0) + 0, max_server_time => ($row->{'m'} || 0) + 0, since => $since + 0 };
 }
 
+# The settings that churn on this machine and are never house data: window
+# geometry, open tabs, per-machine timers and remote_* state. One list, so the
+# durable WHERE and the merge agree on exactly which named rows are local.
+our @house_local_settings = qw(open_tabs scrollTop jopen dimensions utility_controller remote_connect_timer remote_upgrade remote_backup_lock remote_auth_probe_timer ws_pa chip_chyea settings_sync_timer remote_sync_state log schema_version toggle ci errors email_config);
+
+# True when a setting is this machine's own churn, by name or by the remote_
+# family.
+sub setting_house_local($setting) {
+	my $name = defined $setting ? $setting : '';
+	return 1 if grep { $_ eq $name } @house_local_settings;
+	return 1 if $name =~ /^remote_/;
+	return 0;
+}
+
+# True when a settings row is a house fact even for a protected app: it names
+# the whole house (`device = 'all'`), is not local churn, is not a folder
+# location, and is not the junderground handle. The durable WHERE admits exactly
+# these rows; the merge must accept the same ones, or the digest moves while the
+# row never lands.
+sub setting_house_row_shared($app, $setting, $device) {
+	return 0 unless defined $device && $device eq 'all';
+	return 0 if &setting_house_local($setting);
+	return 0 if &subs::folder_location_setting($setting);
+	return 0 if (($app // '') eq 'junderground' && ($setting // '') eq 'handle');
+	return 1;
+}
+
 # --- the House digest -------------------------------------------------------
 # `server_time` is the write time of every replicated row, so a per-table
 # {count, sum(server_time), max} is a cheap fingerprint of the whole table. Two
@@ -1325,6 +1352,8 @@ sub durable_settings_where {
 	# the digest, so a deck whose pair had just been re-issued was denied by a
 	# peer that was otherwise live. Including it makes every Now Me rotate the
 	# digest and the peers pull the new row on the next tick.
+	# The named local rows come from the one list the merge also consults.
+	my $local_list = join ',', map { "'$_'" } @house_local_settings;
 	return "(app not in ($app_list) or device = 'all' or (app = 'cards' and setting in ('mode','variant'))"
 		. " or (app = 'studio' and setting = 'pedalboards')"
 		. " or (app = 'studio' and setting = 'master_racks'))"
@@ -1337,7 +1366,7 @@ sub durable_settings_where {
 		# start a pull toward a peer of another house (same device class, different
 		# handle); merging that row would make us sign as a handle we do not own.
 		. " and not (app = 'junderground' and setting = 'handle')"
-		. " and setting not in ('open_tabs','scrollTop','jopen','dimensions','utility_controller','remote_connect_timer','remote_upgrade','remote_backup_lock','remote_auth_probe_timer','ws_pa','chip_chyea','settings_sync_timer','remote_sync_state','log','schema_version','toggle','ci','errors','email_config')"
+		. " and setting not in ($local_list)"
 		. " and setting not like 'remote\\_%' escape '\\'";
 }
 

@@ -212,8 +212,8 @@ is(setting_rows('errand2', 'navigation')->[0]->{'value'}, 'none',
 }
 
 # The clothesline's house rows pass the protected `__president` gate: the rail
-# and the head are one line every machine reads. Every other __president row
-# stays local.
+# and the head are one line every machine reads. Named local churn still stays
+# local, even when a peer sends it as a house row.
 &subs::setting_setter({ app => '__president', setting => 'clothesline_anticipatory', value => 'local',
 	device => 'all', server_time => '1000', sync => 1 });
 &merge_settings_row({
@@ -230,13 +230,13 @@ is(setting_rows('__president', 'clothesline_anticipatory', 'all')->[0]->{'value'
 });
 is(setting_rows('__president', 'clothesline', 'all')->[0]->{'value'}, 'peer-rail',
 	'and so does the rail');
-&subs::setting_setter({ app => '__president', setting => 'agent_registry', value => 'local',
+&subs::setting_setter({ app => '__president', setting => 'remote_upgrade', value => 'local',
 	device => 'all', server_time => '1000', sync => 1 });
 &merge_settings_row({
-	app => '__president', setting => 'agent_registry', value => 'peer', device => 'all',
-	server_time => '2000', timestamp => '2000', uuid => 'peer-agent',
+	app => '__president', setting => 'remote_upgrade', value => 'peer', device => 'all',
+	server_time => '2000', timestamp => '2000', uuid => 'peer-remote',
 });
-is(setting_rows('__president', 'agent_registry', 'all')->[0]->{'value'}, 'local',
-	'the other protected __president rows stay local');
+is(setting_rows('__president', 'remote_upgrade', 'all')->[0]->{'value'}, 'local',
+	'named local churn stays local on a protected app');
 
 done_testing();

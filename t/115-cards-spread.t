@@ -259,8 +259,10 @@ merge_peer_setting({
 my $peer_variant = $cdb->query("select value from settings where app='cards' and setting='variant'")->hashes;
 is($peer_variant->[0]->{'value'}, 'solitaire', 'and so does the chosen deck');
 
-# The app's local state still never merges, even as a house row, and neither
-# does a protected app's house row.
+# The app's local state still never merges, even as a house row. A protected
+# app's house row does merge now: it is the row the durable WHERE already lets
+# start a pull, so a digest that moves must be able to land here. Named local
+# churn stays out of both.
 merge_peer_setting({
 	uuid => 'cards-errors-peer', app => 'cards', setting => 'errors', device => 'all',
 	value => 'peer errors', timestamp => $peer_time + 3, server_time => $peer_time + 3,
@@ -279,8 +281,17 @@ merge_peer_setting({
 	uuid => 'pres-qanight-peer', app => '__president', setting => 'qa_nightly_device', device => 'all',
 	value => 'peer', timestamp => $peer_time + 5, server_time => $peer_time + 5,
 });
-my $pres_row = $cdb->query("select 1 from settings where app='__president' and setting='qa_nightly_device'")->hashes;
-is(scalar @{$pres_row}, 0, "a protected app's house row still does not carry over");
+my $pres_row = $cdb->query("select value, device from settings where app='__president' and setting='qa_nightly_device'")->hashes;
+is(scalar @{$pres_row}, 1, "a protected app's shared house row now carries over");
+is($pres_row->[0]->{'device'}, 'all', 'and stays the house row, not a local device copy');
+is($pres_row->[0]->{'value'}, 'peer', 'carrying the peer choice');
+
+merge_peer_setting({
+	uuid => 'pres-remote-peer', app => '__president', setting => 'remote_upgrade', device => 'all',
+	value => 'peer', timestamp => $peer_time + 6, server_time => $peer_time + 6,
+});
+my $pres_remote = $cdb->query("select 1 from settings where app='__president' and setting='remote_upgrade'")->hashes;
+is(scalar @{$pres_remote}, 0, 'a named local row stays out even as a protected house row');
 
 # ------------------------------------------------- a deal refreshes the rail
 # The day/week/month/year writer stores the new draw itself, after the route has

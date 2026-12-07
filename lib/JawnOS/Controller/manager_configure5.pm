@@ -652,6 +652,12 @@ sub action_25711 {
 
 	my $jplate = encode_json $home_plate;
 	&subs::setting_setter({ app => $app, device => $device, setting => 'home_plate', value => $jplate });
+	# A home plate is the house's ground: hand the same write to the peers now,
+	# and hold it for one that is away.
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'home plate relay' });
 	$c->render(json => $home_plate);
 }
 
@@ -683,6 +689,10 @@ sub action_25725 {
 
 	$settings->{'home_plate_duties'} = encode_json $home_plate_duties;
 	&subs::setting_setter({ app => $app, setting => 'home_plate_duties', value => $settings->{'home_plate_duties'} });
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'home plate duties relay' });
 
 	$home_plate = eval { return decode_json $settings->{'home_plate'} } || {};
 	$home_plate = {} unless ref $home_plate eq 'HASH';
@@ -778,6 +788,10 @@ sub action_25757 {
 	#if (scalar @{$hpd} > 0) {
 		my $jhpd = encode_json $hpd;
 		&subs::setting_setter({ app => $app, setting => 'home_plate_duties', value => $jhpd });
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+		}, { name => 'home plate duties delete relay' });
 	#}
 	#else { &subs::setting_deleter({ app => $app, setting => 'home_plate_duties' }); }
 

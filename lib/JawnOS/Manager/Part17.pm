@@ -381,6 +381,11 @@ sub merge_table_rows {
 											$protected = 1;
 										}
 									}
+									# A house-wide row (`device = 'all'`) on a protected app is the row the
+									# durable WHERE lets start a pull. Merge the same one, or the digest keeps
+									# moving while the row never lands. Named local churn, a folder location
+									# and the junderground handle stay out (setting_house_row_shared).
+									my $protected_house_row = ($protected && &subs::setting_house_row_shared($r->{'app'}, $r->{'setting'}, $r->{'device'})) ? 1 : 0;
 									# `cards` is protected because its banks and file-browser state are
 									# per-device, but the tarot mode/variant and the draw lists are house
 									# facts the person expects on every device. Let only those named rows
@@ -410,10 +415,10 @@ sub merge_table_rows {
 									# machine. Preserve that row on arrival instead of flattening it
 									# onto this device's class.
 									my $notifications_shared = (($r->{'app'} // '') eq 'notifications' && ($r->{'setting'} // '') eq 'seen' && ($r->{'device'} // '') eq 'all') ? 1 : 0;
-									my $house_wide = ($notifications_shared || $clothesline_shared || $studio_shared || ($cards_shared && $cards_setting =~ /^(?:day|week|month|year|free|cycle|spread|all)$/
+									my $house_wide = ($notifications_shared || $clothesline_shared || $studio_shared || $protected_house_row || ($cards_shared && $cards_setting =~ /^(?:day|week|month|year|free|cycle|spread|all)$/
 										&& ($r->{'device'} // '') eq 'all')) ? 1 : 0;
 									#next if $protected == 1;
-									unless ($universal_settings->{$r->{'app'}}->{'unique'} eq 'checked' || ($protected == 1 && !$cards_shared && !$clothesline_shared && !$studio_shared)) {
+									unless ($universal_settings->{$r->{'app'}}->{'unique'} eq 'checked' || ($protected == 1 && !$cards_shared && !$clothesline_shared && !$studio_shared && !$protected_house_row)) {
 										# A machine that has just joined the house gives birth to
 										# setting_initializer's defaults before its first settings sync -
 										# navigation 'none', an empty duration, a fresh colour. Those rows

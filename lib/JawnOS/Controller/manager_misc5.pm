@@ -564,6 +564,16 @@ sub action_15618 {
 		elsif ($purpose eq 'home_plate') {
 			my $json = encode_json $returner;
 			&subs::setting_setter({ app => 'me', setting => 'home_plate', value => $json });
+			# The house plate is the one place every machine reads; hand the same
+			# setting row to the peers now, and hold it for a device that is away.
+			&subs::remote_relay_request($c, {
+				override => 'manual',
+				url => '/manager/configure/me_setting',
+				type => 'post',
+				dissemination => 'yes',
+				relay_key => 'home_plate',
+				params => { setting => 'home_plate', value => $json, server_time => $server_time },
+			});
 		}
 
 		&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app, $pre_uuid)});
@@ -682,6 +692,10 @@ sub action_17778 {
 	$measure->{'cm'} = $cms;
 	my $jmeasures = encode_json $measures;
 	&subs::setting_setter({ app => $app, setting => 'app_measures', value => $jmeasures });
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'app measure matcher relay' });
 
 
 	$c->render(json => $cm);

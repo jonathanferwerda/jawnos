@@ -507,6 +507,15 @@ sub remote_machine_reconnector($c) {
 			$log->warn('sync pass aborted: ' . $err);
 		}
 	}
+	# A peer that just answered is the moment a priority setting can land. The
+	# pass above pulled rows; this drains the relay queue for the peers it has
+	# just marked active, in a child so a slow route cannot hold the pass.
+	if ($pass_ok) {
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::remote_relay_queue_run(); };
+		}, { name => 'priority relay drain', fork => 1 });
+	}
 }
 
 sub device_network_updater($rm) {

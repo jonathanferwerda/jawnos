@@ -613,6 +613,11 @@ sub remote_available_announce {
 		my $max = ($table->{'max'} || 0) + 0;
 		$newest = $max if $max > $newest;
 	}
+	# One id per announcement: the receiving machine claims it, drains the queue
+	# for this peer, and hands the same id on over the signed peer rail so every
+	# machine the House can reach learns the peer is back. relay_fresh drops the
+	# copies that arrive by a second route.
+	my $announce_id = &subs::random_string_creator(30);
 	my $pulled = 0;
 	my @peers = grep {
 		my $rsig = $_->{'signatorial'} || '';
@@ -629,7 +634,7 @@ sub remote_available_announce {
 		my $res = eval {
 			$ua->connect_timeout(2)->inactivity_timeout(3)
 				->post($p->{'manager'} . '/manager/available?signatorial=' . $me
-					=> json => { signatorial => $me, newest => $newest })->result;
+					=> json => { signatorial => $me, peer => $me, newest => $newest, relay_id => $announce_id })->result;
 		};
 		next unless $res && $res->is_success;
 		my $h = eval { decode_json $res->body } || {};

@@ -100,6 +100,82 @@ sub remote_relay_request($c, $extra_params = {}) {
 			}
 
 
+			# A high-sensitivity change is not lost when the device it names is away:
+			# the same request is left on the priority queue and retried the moment
+			# the device answers again (a reconnect drain, or the 60s relay utility).
+			# Only the origin queues; a relayed copy carries the change forward and
+			# must not re-queue it. The key names the setting and its identity so a
+			# later change supersedes the queued copy instead of stacking behind it.
+			my $relay_origin = (
+				(($c->param('remoted') || '') eq 'yes')
+				|| $c->param('relay_id')
+				|| $c->param('source_signatorial')
+				|| (($c->param('dissemination') || '') eq 'yes')
+			) ? 0 : 1;
+			my $relay_path_for_queue = $extra_params->{'url'} || $path;
+			# A caller may pass relay_key => '' to opt a request out of the path
+			# list (a route that is only sometimes high-sensitivity).
+			my $priority_key = exists $extra_params->{'relay_key'}
+				? $extra_params->{'relay_key'}
+				: $gb::priority_relay_paths{$relay_path_for_queue};
+			$priority_key = '' unless defined $priority_key;
+			my %queued_params;
+			if ($priority_key && $relay_origin) {
+				if (($extra_params->{'override'} || '') eq 'manual' && ref $extra_params->{'params'} eq 'HASH') {
+					%queued_params = %{ $extra_params->{'params'} };
+				}
+				else {
+					my $bp = $c->req->body_params->to_hash;
+					%queued_params = ref $bp eq 'HASH' ? %{$bp} : ();
+					my $qp = $c->req->query_params->to_hash;
+					@queued_params{ keys %{$qp} } = values %{$qp} if ref $qp eq 'HASH';
+				}
+				delete @queued_params{qw(relayed remoted relay_id relay_from source_signatorial dissemination subprocess)};
+				$queued_params{'uuid'} = $uuid if defined $uuid && length $uuid;
+			}
+			my $priority_enqueue = sub {
+				my ($target) = @_;
+				return 0 unless $priority_key && ref $target eq 'HASH' && $target->{'uuid'};
+				my @identity = grep { defined $queued_params{$_} && length $queued_params{$_} }
+					qw(uuid app setting number device target name);
+				my $item_key = $priority_key;
+				$item_key .= '|' . join('|', map { $queued_params{$_} } @identity) if scalar @identity;
+				&subs::remote_relay_queue_push({
+					path => $relay_path_for_queue,
+					method => lc($extra_params->{'type'} || $c->req->method || 'post'),
+					params => { %queued_params },
+					remote_uuid => $target->{'uuid'},
+					signatorial => $target->{'signatorial'},
+					expect_json => 1,
+					priority => 1,
+					key => $item_key,
+					server_time => $server_time,
+					extra => { server_time => $server_time },
+				});
+				return 1;
+			};
+			if ($priority_key && $relay_origin) {
+				my @active = ref $remote_machines eq 'ARRAY' ? @{$remote_machines} : ();
+				my %active = map { ($_->{'signatorial'} || '') => 1 } @active;
+				my @rows;
+				if ($remote_uuid) {
+					my $row = &subs::db_query('select * from remote_machines where uuid = ?', $remote_uuid)->hashes->[0];
+					push @rows, $row if $row;
+				}
+				else {
+					push @rows, @{ &subs::db_query('select * from remote_machines')->hashes || [] };
+				}
+				foreach my $row ( @rows ) {
+					next unless ref $row eq 'HASH' && $row->{'uuid'};
+					my $rsig = $row->{'signatorial'} || '';
+					next if $rsig eq ($signatorial || '');
+					next if $active{$rsig};
+					next if $rsig eq ($relay_from || '') || $rsig eq ($source_signatorial || '');
+					$priority_enqueue->($row);
+				}
+			}
+
+
 			foreach my $rm ( @{$remote_machines} ) {
 				$rm = &remote_useragent_maker({ ip => $rm->{'ip'}, signatorial => $rm->{'signatorial'}, rm => $rm });
 				my $method = lc $c->req->method;
@@ -174,6 +250,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 						# fills them within minutes, so a refused relay written only there is
 						# gone before anyone looks. The manager log is the durable surface.
 						eval { $log->info($line) } if $log;
+						$priority_enqueue->($rm);
 					}
 					if (length $answered && $answered ne ($rm->{'manager'} || '')) {
 						eval { &subs::peer_manager_remember($rm, $answered) };
@@ -287,6 +364,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 							. (length $refused ? ' refused the request (' . $refused . ')' : ' failed: ' . $failure);
 						eval { &subs::log_writer($line) };
 						eval { $log->info($line) } if $log;
+						$priority_enqueue->($rm);
 					}
 					return $body if $remote_uuid;
 
@@ -350,8 +428,8 @@ sub remote_relay_request($c, $extra_params = {}) {
 					}
 					# Told apart from an empty file: rock_and_roll uses this to stop
 					# asking the same dead peer for every other picture on screen.
-					unless ($res) { $c->stash('remote_relay_error' => 1); return undef; }
-					if ($res->error) { $c->stash('remote_relay_error' => 1); }
+					unless ($res) { $c->stash('remote_relay_error' => 1); $priority_enqueue->($rm); return undef; }
+					if ($res->error) { $c->stash('remote_relay_error' => 1); $priority_enqueue->($rm); }
 
 					if ($path eq '/file_open' || $path eq '/play') {
 						my $asset = $res->res ? $res->res->content->asset : undef;
@@ -369,6 +447,7 @@ sub remote_relay_request($c, $extra_params = {}) {
 							my $line = 'relay: ' . $peer . ' ' . $path . ' refused the request (' . $refused . ')';
 							eval { &subs::log_writer($line) };
 							eval { $log->info($line) } if $log;
+							$priority_enqueue->($rm);
 						}
 						return $body if $remote_uuid && defined $body;
 					}

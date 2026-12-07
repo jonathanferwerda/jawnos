@@ -100,6 +100,9 @@ sub action_12377 {
 	&subs::subprocessor(sub {
 		sleep 1;  # let the peer's peer_session settle before we dial it
 		&subs::tunnel_peer_enrol($signatorial);
+		# The data plane is up: deliver any priority setting the House held for
+		# this peer while it was away, now rather than at the next 60s drain.
+		eval { &subs::remote_relay_queue_run({ only_signatorial => $signatorial }); };
 	}, { name => 'tunnel peer enrol ' . substr($signatorial, 0, 8) });
 }
 
@@ -372,6 +375,10 @@ sub action_12771 {
 	# the write for the panel; the row's own settings are left alone.
 	$n->{'written'} = &subs::rightNow();
 	&subs::setting_setter({ app => $app, setting => 'nfc', value => encode_json $nfc });
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'nfc write relay' });
 
 	$c->render(json => { ok => 1, tag => substr($n->{'uuid'}, 0, 12), nfc => { uuid => $n->{'uuid'} } });
 }

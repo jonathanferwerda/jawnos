@@ -1009,6 +1009,9 @@ sub route_report {
 			elsif (ref $job{'notice'} eq 'HASH' && %{$job{'notice'}}) {
 				eval { _forward_report($job{'notice'}, $job{'reason'}) };
 			}
+			# The subject just reported itself: deliver any priority setting
+			# held for it while it was away.
+			eval { &subs::remote_relay_queue_run({ only_signatorial => $job{'subject_sig'} }) };
 		}, { name => 'address report fan-out', fork => 1 });
 	}
 

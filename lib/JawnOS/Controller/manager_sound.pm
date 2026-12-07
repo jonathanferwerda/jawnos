@@ -109,6 +109,10 @@ sub action_53024 {
 sub action_53025 {
 	my $c = shift;
 	eval { &subs::sound_house_level_write($c->param('level')) };
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'sound level relay' });
 	$c->render(json => &sound_reading());
 }
 
@@ -116,6 +120,10 @@ sub action_53025 {
 sub action_53026 {
 	my $c = shift;
 	eval { &subs::sound_app_level_write($c->param('app'), $c->param('level')) };
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &subs::remote_relay_request($c, { dissemination => 'yes' }); };
+	}, { name => 'sound profile relay' });
 	$c->render(json => &sound_reading());
 }
 
