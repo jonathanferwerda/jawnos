@@ -5407,6 +5407,7 @@ function musicGaplessDispose() {
 	if (musicGapless.el) {
 		try { musicGapless.el.onerror = null; } catch (e) {}
 		try { musicGapless.el.removeAttribute('src'); musicGapless.el.load(); } catch (e) {}
+		try { if (musicGapless.el.parentNode) { musicGapless.el.parentNode.removeChild(musicGapless.el); } } catch (e) {}
 	}
 	musicGapless.el = null;
 	musicGapless.key = '';
@@ -5448,23 +5449,25 @@ function musicGaplessArm() {
 	var el;
 	try { el = source ? source.cloneNode(false) : document.createElement('video'); }
 	catch (e) { el = document.createElement('video'); }
-	// a detached preload must not autoplay, inherit the current src or wear the
+	// a hidden preload must not autoplay, inherit the current src or wear the
 	// element's mute/level; it only fills its buffer until it is promoted
 	el.removeAttribute('id');
 	el.removeAttribute('src');
 	el.removeAttribute('autoplay');
 	el.removeAttribute('muted');
+	el.id = 'music_gapless_next';
 	el.preload = 'auto';
+	el.style.display = 'none';
 	try { el.setAttribute('playsinline', ''); el.setAttribute('webkit-playsinline', ''); } catch (e) {}
-	// a video element's <track> is a child, and the promoted element must keep
-	// one so a later film still finds its subtitle track
-	var track = source ? source.querySelector('track') : null;
-	if (track && el.appendChild) { try { el.appendChild(track.cloneNode(false)); } catch (e) {} }
 	musicGapless.el = el;
 	musicGapless.key = key;
 	musicGapless.url = musicGaplessUrl(next);
 	musicGapless.failed = 0;
 	el.onerror = function () { musicGapless.failed = 1; };
+	// A detached element is not preloaded by every engine; keep it in the window
+	// hidden so the bytes and the first frames are really there before the seam.
+	var host = document.getElementById('music_theatre') || document.body;
+	if (host && el.parentNode !== host) { try { host.appendChild(el); } catch (e) {} }
 	try { el.src = musicGapless.url; el.load(); }
 	catch (e) { musicGaplessDispose(); return; }
 	musicGaplessWatch();
@@ -5601,6 +5604,11 @@ function musicGaplessTake(head) {
 		}
 	} catch (e) {}
 	el.removeAttribute('autoplay');
+	// the subtitle track is a child of the element it belongs to; move it rather
+	// than cloning it, so its id is never in the document twice and a later film
+	// still finds its cues
+	var track = old.querySelector ? old.querySelector('track') : null;
+	if (track && el.appendChild) { try { el.appendChild(track); } catch (e) {} }
 	old.id = '';
 	el.id = 'video';
 	try {

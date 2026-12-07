@@ -29,8 +29,14 @@ like($js, qr/\$\(\'\.music_repeat\'\)\.attr\(\'enabled\'\) == \'on\' && tree\.al
 like($js, qr/current\.type != 'audio' \|\| !next \|\| next\.type != 'audio'/,
 	'only an audio track preloads an audio successor');
 
-like($js, qr/source\.cloneNode\(false\)[\s\S]*?el\.removeAttribute\(\'autoplay\'\);[\s\S]*?el\.preload = \'auto\';/,
-	'the preloaded element is a detached copy that never autoplays');
+like($js, qr/source\.cloneNode\(false\)[\s\S]*?el\.removeAttribute\('autoplay'\);[\s\S]*?el\.preload = 'auto';/,
+	'the preloaded element is a hidden copy that never autoplays');
+
+like($js, qr/el\.id = 'music_gapless_next';[\s\S]*?host\.appendChild\(el\)/,
+	'the preload stays in the window so every engine buffers it');
+
+like($js, qr/var track = old\.querySelector \? old\.querySelector\('track'\) : null;[\s\S]*?el\.appendChild\(track\)/,
+	'the subtitle track moves to the promoted element');
 
 like($js, qr/el\.src = musicGapless\.url; el\.load\(\);/,
 	'the successor fills its buffer before it is needed');
