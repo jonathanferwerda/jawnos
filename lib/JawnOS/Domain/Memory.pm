@@ -800,6 +800,9 @@ sub memory_prompt_block {
 		'- If the focus is stale or two subjects tie, ask one short question.',
 		'- Answer only the newest USER line; earlier lines are history you already answered.',
 	);
+	# A voice turn carries its current request in the user message after this
+	# block, not inside it, so it skips the final "newest USER line" guard.
+	pop @rules if $opts->{'omit_final_guard'};
 	my $build = sub {
 		my @out = @core;
 		push @out, '', 'RECENT (verbatim, oldest to newest):', @rec if @rec;

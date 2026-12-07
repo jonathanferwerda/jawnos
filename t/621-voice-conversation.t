@@ -87,8 +87,8 @@ my $NOW = 1_766_000_000_000;
 	is(subs::voice_conversation_prompt(undef, 'hi'), '', 'an undef conversation is no block');
 	is(subs::voice_conversation_prompt('conv1', 'hi'), '', 'a conversation with no rows is no block');
 
-	# guide_turn_recent returns newest first; the prompt reverses so the newest
-	# USER line is last.
+	# guide_turn_recent returns newest first; the memory window reverses it so the
+	# newest USER line is last.
 	my $rows = [
 		{ question => 'and tomorrow?',        answer => 'Rain all day.' },
 		{ question => 'what is the weather?', answer => 'Cold and clear.' },
@@ -101,7 +101,7 @@ my $NOW = 1_766_000_000_000;
 	};
 
 	my $block = subs::voice_conversation_prompt('conv1', 'what is the weather?');
-	like($block, qr/CONVERSATION SO FAR/, 'the block carries a header');
+	like($block, qr/CONVERSATION MEMORY/, 'the block carries a header');
 	like($block, qr/\QUSER: what is the weather?\E/, 'the earlier user line is present');
 	like($block, qr/\QUSER: and tomorrow?\E/, 'the newest user line is present');
 	like($block, qr/\QANSWERED: Cold and clear.\E/, 'an earlier answer is present');

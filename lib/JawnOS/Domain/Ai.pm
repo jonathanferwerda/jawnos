@@ -1666,18 +1666,25 @@ sub _voice_conversation_clip($text, $cap) {
 sub voice_conversation_prompt($conversation, $text) {
 	return '' unless defined $conversation && length $conversation;
 	my $rows = eval { &subs::guide_turn_recent({ conversation => $conversation, limit => 6 }) } || [];
-	return '' unless ref $rows eq 'ARRAY' && @{$rows};
-	my @lines;
-	foreach my $row ( reverse @{$rows} ) {
-		next unless ref $row eq 'HASH';
-		my $q = &_voice_conversation_clip($row->{'question'}, 200);
-		my $a = &_voice_conversation_clip($row->{'answer'}, 300);
-		push @lines, 'USER: ' . $q if length $q;
-		push @lines, 'ANSWERED: ' . $a if length $a;
-	}
-	return '' unless @lines;
-	return "\nCONVERSATION SO FAR (newest last; the newest USER line is the current request):\n"
-		. join("\n", @lines) . "\n";
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my $memory = eval { &subs::guide_memory_load($conversation) };
+	return '' unless ref $memory eq 'HASH';
+	# A first turn has neither history nor a focus, so it carries no block.
+	return '' unless @{$rows} || $memory->{'focus'} || length($memory->{'summary'} // '');
+	my $now = &subs::rightNow();
+	# guide_turn_recent is newest first; the memory window is oldest to newest.
+	my $recent = &subs::memory_window([ reverse @{$rows} ], 6);
+	my $recalled = eval {
+		&subs::guide_memory_recall($conversation, $text,
+			{ now => $now, exclude_recent => 6, limit => 3 })
+	} || [];
+	my $block = eval {
+		&subs::memory_prompt_block($memory, $recent, $recalled,
+			{ now => $now, omit_final_guard => 1 })
+	};
+	return '' unless defined $block && length $block;
+	return "\nCONVERSATION MEMORY (current focus, last action and recent turns; the current request is the USER line after this block):\n"
+		. $block . "\n";
 }
 
 sub voice_lessons_prompt($scope, $text) {
@@ -2105,7 +2112,16 @@ sub _voice_brain_turn {
 	# clear word match is deterministic; only a weak or tied match asks the small
 	# router model to choose a topic. If neither can choose, the old unscoped
 	# vocabulary remains the fallback, so voice never becomes narrower than before.
-	my $scope = $funnel_on ? eval { &subs::voice_funnel_scope($text) } : undef;
+	# A follow-up that leans on the current subject ("pause it", "turn it up")
+	# is scoped from the conversation memory before the word matcher: the focus is
+	# the authority for an ellipsis. A line that names a new subject is refused by
+	# voice_memory_scope, so the matcher and router still see it.
+	my $scope = $funnel_on
+		? eval { &subs::voice_memory_scope($text, $meta->{'conversation'}) }
+		: undef;
+	if ($funnel_on && !($scope && $scope->{'ok'})) {
+		$scope = eval { &subs::voice_funnel_scope($text) };
+	}
 	if ($funnel_on && !($scope && $scope->{'ok'})) {
 		my $routed = eval { &subs::voice_funnel_router($text, ($fast || $model), ($fast ? $model : '')) };
 		$scope = $routed if $routed && $routed->{'ok'};

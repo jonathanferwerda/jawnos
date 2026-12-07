@@ -362,7 +362,7 @@ sub _guide_observation_failed {
 # The Guide's prompt is a compact memory view, not the whole transcript: the
 # current focus, the action it last took, and a bounded recent window. The
 # archive stays in guide_turn; subs::memory_prompt_block turns the memory object
-# into the block. Recalled turns are supplied by a later retrieval phase.
+# into the block, and a recall phrase or named entity adds RECALLED turns.
 sub _guide_memory_prompt {
 	my ($conversation, $transcript, $recalled, $now) = @_;
 	$transcript = [] unless ref $transcript eq 'ARRAY';
@@ -372,9 +372,23 @@ sub _guide_memory_prompt {
 	my $memory = eval { &subs::guide_memory_load($key) };
 	$memory = &subs::memory_new('guide', $key, $now) unless ref $memory eq 'HASH';
 	my $recent = &subs::memory_window($transcript, $GUIDE_MEMORY_RECENT_EXCHANGES);
+	# The newest user line decides whether the archive is asked for at all; a
+	# recall phrase or a named entity can carry RECALLED alongside RECENT.
+	my $newest = '';
+	foreach my $m ( reverse @{$transcript} ) {
+		next unless ref $m eq 'HASH' && (($m->{'role'} // '') eq 'user');
+		$newest = defined $m->{'content'} ? "$m->{'content'}" : '';
+		last;
+	}
+	my $recalled_turns = ref $recalled eq 'ARRAY' ? $recalled : [];
+	if (!@{$recalled_turns} && length $newest) {
+		$recalled_turns = eval {
+			&subs::guide_memory_recall($conversation, $newest, { now => $now })
+		} || [];
+	}
 	my $block = eval {
 		&subs::memory_prompt_block(
-			$memory, $recent, ref $recalled eq 'ARRAY' ? $recalled : [], { now => $now }
+			$memory, $recent, $recalled_turns, { now => $now }
 		)
 	};
 	$block = '' unless defined $block;

@@ -1091,7 +1091,87 @@ sub guide_memory_note {
 		action_result_uuid => $turn->{'action_result_uuid'},
 		uuid => $uuid,
 	});
+	&_guide_memory_refresh_summaries($memory);
 	return guide_memory_save($key, $memory);
+}
+
+# A segment that has grown about eight turns, or just closed, gets its cheap
+# first/last-line summary refreshed. This is deterministic and never calls a
+# model, so a turn path cannot stall on a summary; the prompt only reads it.
+sub _guide_memory_refresh_summaries {
+	my ($memory) = @_;
+	return unless ref $memory eq 'HASH';
+	foreach my $seg ( @{ ref $memory->{'segments'} eq 'ARRAY' ? $memory->{'segments'} : [] } ) {
+		next unless ref $seg eq 'HASH';
+		next unless &subs::memory_summary_should_refresh($seg);
+		# Regenerate from the segment's own lines: memory_segment_summary keeps a
+		# summary that is already present, and a grown segment must move on.
+		my $previous = $seg->{'summary'};
+		$seg->{'summary'} = '';
+		my $summary = &subs::memory_segment_summary($seg);
+		$seg->{'summary'} = length $summary ? $summary : $previous;
+	}
+}
+
+# The archive behind the memory: guide_turn rows for one conversation, oldest
+# first. The Help window has no conversation name, so its archive is the acting
+# Guide's rows on this device with a null conversation. Bounded, and only a
+# recall trigger reads it.
+sub _guide_memory_archive_query {
+	my ($conversation, $device) = @_;
+	if (defined $conversation && length $conversation) {
+		return ('conversation = ?', [ $conversation ]);
+	}
+	return ('conversation is null and surface = ? and device = ?', [ 'act', $device ]);
+}
+
+sub _guide_memory_archive_rows {
+	my ($conversation, $opts) = @_;
+	$opts ||= {};
+	my $device = (defined $opts->{'device'} && length $opts->{'device'})
+		? $opts->{'device'} : &subs::device_setter();
+	my ($where, $bind) = _guide_memory_archive_query($conversation, $device);
+	my $count = eval {
+		&subs::db_query("select count(*) as n from guide_turn where $where", @$bind)
+			->hashes->[0]->{'n'};
+	} || 0;
+	my @rows;
+	my $collection = eval {
+		&subs::db_query(
+			"select uuid, timestamp, question, answer, topic, window_app, action from guide_turn where $where order by cast(timestamp as integer) desc, rowid desc limit 500",
+			@$bind,
+		)->hashes;
+	};
+	@rows = @$collection if $collection;
+	return [] unless @rows;
+	my $newest_turn = $count || scalar @rows;
+	my $i = 0;
+	foreach my $row (@rows) {
+		$row->{'turn'} = $newest_turn - $i;
+		$i++;
+	}
+	return [ reverse @rows ];
+}
+
+# Turns from the archive that the newest line asks for. This fires only on an
+# explicit recall phrase or a named entity, and it skips the working window's
+# newest rows so a recalled snippet is never a duplicate of RECENT.
+sub guide_memory_recall {
+	my ($conversation, $text, $opts) = @_;
+	$opts ||= {};
+	my $query = &subs::memory_recall_query(defined $text ? $text : '');
+	return [] unless $query->{'explicit'} || @{ $query->{'entities'} || [] };
+	my $rows = _guide_memory_archive_rows($conversation, $opts);
+	return [] unless @$rows;
+	my $skip = defined $opts->{'exclude_recent'} ? $opts->{'exclude_recent'} : 10;
+	$skip = 0 if $skip < 0;
+	my @cand = @$rows;
+	splice @cand, -$skip if $skip > 0 && @cand > $skip;
+	return [] unless @cand;
+	return &subs::memory_rank(\@cand, $query, {
+		now => $opts->{'now'} || &subs::rightNow(),
+		limit => $opts->{'limit'} || 5,
+	});
 }
 
 # The browser executor reports what the write it ran made. Refine the focus's

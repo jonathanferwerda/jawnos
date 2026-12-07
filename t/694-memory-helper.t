@@ -207,6 +207,10 @@ sub tms { my ($n) = @_; return $NOW + $n * 60_000 }
 	my $empty = subs::memory_prompt_block(subs::memory_new('guide', 'e', $NOW), [], [], { now => $NOW });
 	like($empty, qr/RULES:/, 'an empty memory still carries the rules');
 	unlike($empty, qr/^CURRENT FOCUS:/m, 'and invents no focus');
+	my $voice = subs::memory_prompt_block($m, [], [], { now => $NOW, omit_final_guard => 1 });
+	like($voice, qr/Use CURRENT FOCUS/, 'a voice block keeps the focus rule');
+	unlike($voice, qr/Answer only the newest USER line/,
+		'but leaves the final guard to the voice user message');
 }
 
 done_testing();

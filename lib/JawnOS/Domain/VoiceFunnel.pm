@@ -266,6 +266,35 @@ sub voice_funnel_resolve($text, $primary = '', $fallback = '', $opts = {}) {
 	return $scope;
 }
 
+# A spoken follow-up that leans on the conversation's current subject ("pause
+# it", "turn it up", "open it", "what about that") is scoped from the memory
+# focus before the router is asked. The focus is the authority, not a guess from
+# the flat transcript: a line that names another subject is left to the normal
+# matcher, and a stale focus is never used.
+sub voice_memory_scope($text, $conversation, $opts = {}) {
+	$opts ||= {};
+	return undef unless defined $conversation && length $conversation;
+	return undef unless &_voice_funnel_help();
+	my $flat = lc(defined $text ? "$text" : '');
+	my $ellipsis = $flat =~ /\b(?:it|that|this|them|they|those|the\s+one)\b/ ? 1 : 0;
+	my $bare_control = $flat =~ /^\s*(?:pause|resume|unpause|stop|play|next|previous|skip|turn|volume|mute|unmute|open|close|show|hide|start|go)\b/ ? 1 : 0;
+	return undef unless $ellipsis || $bare_control;
+	my $memory = eval { &subs::guide_memory_load($conversation) };
+	return undef unless ref $memory eq 'HASH' && ref $memory->{'focus'} eq 'HASH';
+	my $now = $opts->{'now'} || &subs::rightNow();
+	return undef unless &subs::memory_focus_fresh($memory, { now => $now });
+	# A named new subject wins even with a fresh focus.
+	return undef if &subs::memory_switch_detected($memory, $text, { now => $now });
+	my $app = $memory->{'focus'}{'app'} || $memory->{'focus'}{'id'} || '';
+	return undef unless length $app;
+	my $topic = eval { help::get($app) } ? $app : '';
+	return undef unless length $topic;
+	my $scope = eval {
+		&voice_funnel_scope_for($topic, { why => 'memory', confidence => 'focus' })
+	};
+	return ($scope && $scope->{'ok'}) ? $scope : undef;
+}
+
 # The verbs a voice turn can actually run. Keep this list honest: a verb named
 # here must have a branch in voice_brain, or the model can pick something that
 # has nowhere to go.
