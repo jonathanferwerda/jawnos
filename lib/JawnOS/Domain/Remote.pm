@@ -228,27 +228,66 @@ sub remote_relay_request($c, $extra_params = {}) {
 #					my $form_data = {
 #					};
 #					$rm->{'ua'}->inactivity_timeout(3);
-					my $url = $rm->{'manager'} . $path;
-					my $body;
-					my $res = eval { $rm->{'ua'}->post($url => form => $extra_params)->result };
-					$body = $res->body if $res;
-					# A refusal page answers 200 and the route never runs: without this
-					# a peer that refused the change looked like one that took it, and
-					# the row waited for the next sync with nothing said.
-					my $refused = &relay_refused($res);
-					if (length $refused) {
+					# A stored route outlives the network it was learned on: a peer
+					# that was dialled over the tailnet, or a LAN this machine has
+					# since left. The browser relay used to post once to the stored
+					# manager, so one dead address (the phone's stale TUN, 2026-12-07)
+					# dropped the change with no fallback and no line to say why.
+					# Walk every route the manual relay already walks - the manager
+					# the caller proved first, then each address the peer advertises
+					# - and remember whichever one answers.
+					my @routes = &remote_relay_routes($rm);
+					@routes = ($rm->{'manager'}) unless scalar @routes;
+					my ($answered, $attempt, $failure) = ('', 0, 'no route');
+					my ($body, $refused) = (undef, '');
+					my $connect = eval { $rm->{'ua'}->connect_timeout };
+					foreach my $route ( @routes ) {
+						next unless defined $route && length $route;
+						$attempt++;
+						eval { $rm->{'ua'}->connect_timeout(4) } if $attempt > 1;
+						my ($response, $error);
+						$response = eval { $rm->{'ua'}->post($route . $path => form => $extra_params)->result };
+						$error = $@;
+						if (length $error) {
+							$failure = 'transport: ' . ($error =~ s/\s+/ /gr);
+							next;
+						}
+						if (!$response) {
+							$failure = 'no answer';
+							next;
+						}
+						if (!eval { $response->is_success }) {
+							$failure = 'HTTP ' . ($response->code || '?');
+							next;
+						}
+						# A refusal page answers 200 and the route never runs: treat
+						# it as a dead route and try the next address, not a delivery.
+						my $this_refused = &relay_refused($response);
+						if (length $this_refused) {
+							$failure = $this_refused;
+							$refused = $this_refused;
+							next;
+						}
+						$answered = $route;
+						$body = $response->body;
+						last;
+					}
+					eval { $rm->{'ua'}->connect_timeout($connect) } if defined $connect;
+					if (length $answered) {
+						eval { &subs::peer_manager_remember($rm, $answered) }
+							if $answered ne ($rm->{'manager'} || '');
+					}
+					else {
+						# A change that reaches no route is a silent loss: name the
+						# peer and the path, never the params.
 						my $peer = $rm->{'hostname'} || '';
 						$peer = substr($rm->{'signatorial'} || '', 0, 8) unless length $peer;
 						$peer = 'unknown peer' unless length $peer;
-						my $line = 'relay: ' . $peer . ' ' . $path . ' refused the request (' . $refused . ')';
+						my $line = 'relay: ' . $peer . ' ' . $path
+							. (length $refused ? ' refused the request (' . $refused . ')' : ' failed: ' . $failure);
 						eval { &subs::log_writer($line) };
 						eval { $log->info($line) } if $log;
 					}
-
-
-
-
-#					$res = $rm->{'ua'}->post($url)->result;
 					return $body if $remote_uuid;
 
 				}
