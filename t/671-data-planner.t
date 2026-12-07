@@ -187,8 +187,50 @@ sub plan {
 	is($p->{'table'}, 'appointments', 'the entity is still appointments');
 	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'music' } ],
 		'music filters the app column');
-	is_deeply($p->{'range'}, { column => 'timestamp', from => '2026-12-01', to => '2027-01-01' },
-		'this month range reaches the next month');
+	is_deeply($p->{'range'}, {
+		column => 'timestamp',
+		from   => '' . timegm(0, 0, 0, 1, 11, 2026) * 1000,
+		to     => '' . ts(2026, 12, 6, 12, 0, 0),
+	}, 'this month runs from the 1st to now, not to the next month');
+}
+
+# A future-dated appointment is not already "this year": the running period
+# ends now, while the trailing year still reaches back into December 2025.
+my @MUSIC_ROWS = (
+	{ app => 'music', date => '2025-12-15' },
+	{ app => 'music', date => '2026-06-01' },
+	{ app => 'music', date => '2026-12-20' },
+);
+# A running period's bound is an exact instant; compare on its day.
+sub bound_day {
+	my ($value) = @_;
+	return $value if $value =~ /^\d{4}-\d{2}-\d{2}$/;
+	my @t = gmtime(int($value / 1000));
+	return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+}
+sub music_rows_in_range {
+	my ($got) = @_;
+	my $range = ($got->{'plan'} || {})->{'range'} || {};
+	return 0 unless defined $range->{'from'} && defined $range->{'to'};
+	my $from = bound_day($range->{'from'});
+	my $to = bound_day($range->{'to'});
+	return scalar grep {
+		$_->{'app'} eq 'music'
+			&& $_->{'date'} ge $from
+			&& $_->{'date'} le $to
+	} @MUSIC_ROWS;
+}
+{
+	my $this = plan('how many music appointments this year');
+	ok($this, 'a this-year count plans');
+	is(music_rows_in_range($this), 1,
+		'a future appointment is excluded from this year');
+}
+{
+	my $trail = plan('how many music appointments in the last year');
+	ok($trail, 'a trailing-year count plans');
+	is(music_rows_in_range($trail), 2,
+		'the trailing year includes the December 2025 row and the past 2026 row, not the future one');
 }
 
 # ---- an unknown app is left to the model -----------------------------------
@@ -242,8 +284,8 @@ is(plan('how much time laundry this week'), undef,
 	is($plan->{'table'}, 'appointments_daily', 'the table is the daily rollup');
 	is($plan->{'metric'}, 'sum', 'the metric is sum');
 	is($plan->{'column'}, 'total_ms', 'the column is total_ms');
-	is_deeply($plan->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-07' },
-		'this week is a day range on the rollup');
+	is_deeply($plan->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-06' },
+		'this week is a day range on the rollup, ending today');
 	is_deeply($plan->{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
 		'programming filters the rollup app');
 }
@@ -263,7 +305,8 @@ is(plan('how much time laundry this week'), undef,
 	is($got->{'confidence'}, 0.8, 'a general table count is still confident');
 	is($got->{'plan'}{'table'}, 'notes', 'the table is notes');
 	is($got->{'plan'}{'range'}{'column'}, 'timestamp', 'its timestamp carries the range');
-	is($got->{'plan'}{'range'}{'from'}, '2026-11-30', 'the period opens on Monday');
+	is($got->{'plan'}{'range'}{'from'}, '' . timegm(0, 0, 0, 30, 10, 2026) * 1000,
+		'the period opens on Monday');
 }
 
 # ---- writes are never planned ----------------------------------------------

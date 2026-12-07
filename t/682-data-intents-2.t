@@ -174,8 +174,50 @@ sub plan {
 }
 {
 	my $got = plan('how many cigarettes have I had this year?');
-	is_deeply($got->{'plan'}{'range'}, { column => 'timestamp', from => '2026-01-01', to => '2027-01-01' },
-		'this year is a calendar range');
+	is_deeply($got->{'plan'}{'range'}, {
+		column => 'timestamp',
+		from   => '' . timegm(0, 0, 0, 1, 0, 2026) * 1000,
+		to     => '' . ts(2026, 12, 6, 12, 0, 0),
+	}, 'this year runs from 1 January to now, not to next January');
+}
+
+# A future-dated appointment is not already "this year": the running period
+# ends now, while the trailing year still reaches back into December 2025.
+my @CIGARETTE_ROWS = (
+	{ app => 'cigarette', date => '2025-12-15' },
+	{ app => 'cigarette', date => '2026-06-01' },
+	{ app => 'cigarette', date => '2026-12-20' },
+);
+# A plan bound is an exact instant for a running period and an ISO date for a
+# whole calendar period; compare the fixture's days against the bound's day.
+sub bound_day {
+	my ($value) = @_;
+	return $value if $value =~ /^\d{4}-\d{2}-\d{2}$/;
+	my @t = gmtime(int($value / 1000));
+	return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+}
+sub rows_in_range {
+	my ($got, $app) = @_;
+	my $range = ($got->{'plan'} || {})->{'range'} || {};
+	return 0 unless defined $range->{'from'} && defined $range->{'to'};
+	my $from = bound_day($range->{'from'});
+	my $to = bound_day($range->{'to'});
+	return scalar grep {
+		$_->{'app'} eq $app
+			&& $_->{'date'} ge $from
+			&& $_->{'date'} le $to
+	} @CIGARETTE_ROWS;
+}
+{
+	my $this = plan('how many cigarettes have I had this year?');
+	is(rows_in_range($this, 'cigarette'), 1,
+		'a future appointment is excluded from this year');
+}
+{
+	my $trail = plan('how many cigarettes have I had in the last year?');
+	ok($trail, 'the trailing-year question plans');
+	is(rows_in_range($trail, 'cigarette'), 2,
+		'the trailing year includes the December 2025 row and the past 2026 row, not the future one');
 }
 {
 	my $got = plan('how many vapes did I have this month?');

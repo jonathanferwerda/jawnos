@@ -199,9 +199,16 @@ sub run_spend {
 	is($four->{'name'}, 'this_year', '"this year" is the current calendar year');
 	no warnings 'redefine';
 	local *subs::rightNow = sub { $NOW };
+	local *subs::period_bounds = sub { return fake_bounds(@_) };
 	my ($from, $to) = help::_data_plan_period_range('trailing_year');
 	is($from, $NOW - 365 * 86_400_000, 'the data trailing year starts 365 days back');
 	is($to, $NOW, 'and ends now');
+	# A running calendar period ends now too, so a future appointment is outside it.
+	my ($this_from, $this_to) = help::_data_plan_period_range('this_year');
+	is($this_from, utc_ts(2026, 1, 1, 0, 0, 0), 'the data this_year starts on 1 January');
+	is($this_to, $NOW, 'and ends now, not at the next January');
+	my (undef, $week_to) = help::_data_plan_period_range('this_week');
+	is($week_to, $NOW, 'this_week ends now too');
 }
 
 # ------------------------------------------------------------- the planner

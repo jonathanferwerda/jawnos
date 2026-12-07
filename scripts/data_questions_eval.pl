@@ -242,7 +242,7 @@ sub golden_questions {
 			plan     => {
 				table   => 'appointments',
 				metric  => 'count',
-				range   => { column => 'timestamp', from => '2026-12-01', to => '2027-01-01' },
+				range   => { column => 'timestamp', from => $TS->(2026, 12, 1), to => $TS->(2026, 12, 6, 12) },
 				filters => [ { column => 'app', op => '=', value => 'music' } ],
 			},
 			rows => [ { count => 2 } ],
@@ -288,7 +288,7 @@ sub golden_questions {
 			plan     => {
 				table   => 'appointments',
 				metric  => 'count',
-				range   => { column => 'timestamp', from => '2026-01-01', to => '2027-01-01' },
+				range   => { column => 'timestamp', from => $TS->(2026, 1, 1), to => $TS->(2026, 12, 6, 12) },
 				filters => [ { column => 'app', op => '=', value => 'cigarette' } ],
 			},
 			rows => [ { count => 1 } ],

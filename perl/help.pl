@@ -1803,12 +1803,14 @@ sub _data_plan_bounds {
 # calendar arithmetic the reports use. The previous period is read off this
 # one's own opening instant: a second before it is inside the period that just
 # ended, so month length and daylight saving stay period_bounds' business.
+# A running period (today, this week, this month, this year) ends at now, not at
+# the next calendar boundary, so a future-dated appointment is not already "this".
 sub _data_plan_period_range {
 	my ($name) = @_;
 	my $now = eval { &subs::rightNow() };
 	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
 	# "in the last year" is a rolling window, not a calendar one: 365 days back
-	# from now. This_year and last_year stay on period_bounds' calendar arithmetic.
+	# from now to now.
 	return ($now - 365 * 86400000, $now) if $name eq 'trailing_year';
 	my $spec = $DATA_PLAN_PERIOD_UNIT{$name} or return ();
 	my ($unit, $week_start) = @{$spec};
@@ -1817,7 +1819,9 @@ sub _data_plan_period_range {
 		return () unless defined $begin;
 		return _data_plan_bounds($unit, $begin - 1000, $week_start);
 	}
-	return _data_plan_bounds($unit, $now, $week_start);
+	my ($begin) = _data_plan_bounds($unit, $now, $week_start);
+	return () unless defined $begin;
+	return ($begin, $now);
 }
 
 sub _data_plan_date {
@@ -1852,9 +1856,12 @@ sub _data_plan_christmas_from {
 	return sprintf('%04d-12-25', $year);
 }
 
-# A period's start and end as ISO dates the plan carries. The calendar
-# periods keep their period_bounds arithmetic; the open "since …" periods end
-# at the end of today.
+# A period's start and end the plan carries. The calendar periods before this
+# one keep period_bounds' ISO dates (the previous period is a whole calendar
+# period). A running period and the trailing year carry the exact instants: the
+# question is about now, so a future appointment, even later today, is outside
+# and every past one is inside, the same window the spend route reads. Only the
+# rollup's date column is converted back to a date in _data_plan_duration.
 sub _data_plan_period_dates {
 	my ($period) = @_;
 	return () unless ref $period eq 'HASH';
@@ -1872,10 +1879,13 @@ sub _data_plan_period_dates {
 	}
 	my ($begin, $end) = _data_plan_period_range($name);
 	return () unless defined $begin && defined $end;
+	# A running period ends at now. The timestamp query takes the exact
+	# milliseconds; the previous calendar periods stay on ISO dates.
+	my $open = $name eq 'trailing_year'
+		|| $name =~ /^(?:today|this_week|this_month|this_year)$/;
+	return ("$begin", "$end") if $open;
 	my $from = _data_plan_date($begin);
-	# A trailing window ends now, but the query compares dates; tomorrow's date
-	# keeps the whole of today inside it, the same way the open "since" ranges do.
-	my $to = $name eq 'trailing_year' ? _data_plan_today_end() : _data_plan_date($end);
+	my $to = _data_plan_date($end);
 	return () unless defined $from && defined $to;
 	return ($from, $to);
 }
@@ -2144,11 +2154,17 @@ sub _data_plan_duration {
 		return undef unless defined $app && length $app;
 		return undef unless $cols->{'app'};
 	}
+	# The rollup's day column is a date, not an instant: a running period's
+	# exact millisecond bounds become the house-zone date they fall on.
+	my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
+	my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
+	$day_from = $from unless defined $day_from;
+	$day_to = $to unless defined $day_to;
 	my %plan = (
 		table  => 'appointments_daily',
 		metric => 'sum',
 		column => 'total_ms',
-		range  => { column => 'day', from => $from, to => $to },
+		range  => { column => 'day', from => $day_from, to => $day_to },
 	);
 	$plan{'filters'} = [ { column => 'app', op => '=', value => $app } ]
 		if defined $app && length $app;
