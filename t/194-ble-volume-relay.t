@@ -216,13 +216,47 @@ my $set_ok = 1;
 	is_deeply(\@set, [45], 'the sink moved only once');
 
 	# --- a machine with no mixer --------------------------------------------
+	# With no peer to hand the tap to, a self target still fails.
 	$get_level = undef;
 	$set_ok = 0;
 	@set = ();
+	@roster = ();
 	$r = subs::volume_relay({ id => 'nomixer-1', to => 'self', data => { delta => 5 } }, {});
-	is($r->{'ok'}, 0, 'a delta with no mixer fails');
+	is($r->{'ok'}, 0, 'a delta with no mixer and no peer fails');
 	is($r->{'error'}, 'no mixer', 'and says why');
 	is_deeply(\@set, [], 'nothing is set');
+
+	# A self target on a machine with no mixer still has a house: it forwards the
+	# delta, unresolved, to the peers with a sink instead of failing the tap.
+	@set = ();
+	@roster = (
+		{ signatorial => 'peer-a', hostname => 'Laptop', connection => 'active',
+		  ip => '192.168.1.123', manager => 'https://192.168.1.123:45545' },
+	);
+	$ua = FakeUA->new(ok => 1);
+	$get_level = undef;
+	$set_ok = 0;
+	$r = subs::volume_relay({ id => 'nomixer-self-peer', to => 'self', data => { delta => 5 } }, {});
+	is($r->{'ok'}, 1, 'a self target with no mixer forwards to the house');
+	is_deeply($r->{'forwarded'}, ['peer-a'], 'to the machine with a sink');
+	is($r->{'fellback'}, 'all', 'and says it fell back to the house path');
+	is($ua->{'posted'}[0]->{'form'}{'delta'}, 5, 'the peer gets the unresolved delta');
+	ok(!exists $ua->{'posted'}[0]->{'form'}{'volume'}, 'and no guessed level');
+	is_deeply(\@set, [], 'the machine without a mixer moves nothing locally');
+	$get_level = 40;
+	$set_ok = 1;
+
+	# A sink that refuses the write is not "no mixer": the result says the set
+	# failed, and it still falls back to a peer when one is there.
+	@set = ();
+	@roster = ();
+	$get_level = 40;
+	$set_ok = 0;
+	$r = subs::volume_relay({ id => 'refused-1', to => 'self', data => { delta => 5 } }, {});
+	is($r->{'ok'}, 0, 'a refused local set fails when there is no peer');
+	is($r->{'error'}, 'the volume could not be set', 'and says the set failed, not "no mixer"');
+	$get_level = 40;
+	$set_ok = 1;
 
 	# A homebase with no mixer still forwards the delta to the machines that
 	# have one: the phone is the watch's homebase, the laptop has the sink.

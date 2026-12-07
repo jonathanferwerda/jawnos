@@ -714,11 +714,18 @@ sub volume_relay {
 		$applied = &clock_system_volume_set($level) ? 1 : 0;
 		$result->{'local'} = $applied;
 	}
+	# A "self" tap names this machine, but a machine whose sink did not take the
+	# level (no mixer at all, or a refused write) still has a house. Fall back to
+	# the same active peers the "all" target uses and carry the tap there, with
+	# the delta left unresolved for a peer that has a sink. A tap that did apply
+	# locally is left alone, and a relayed copy never fans out again.
+	my $fallback = ($target eq 'self' && !$applied && !$opts->{'relayed'}) ? 1 : 0;
 	my @peers;
 	unless ($opts->{'relayed'}) {
-		my $rms = $named
-			? &remote_machine_lister({ signatorial => $named })
-			: ($target eq 'all' ? &remote_machine_lister({ connection => 'active' }) : []);
+		my $rms;
+		if ($named) { $rms = &remote_machine_lister({ signatorial => $named }); }
+		elsif ($target eq 'all' || $fallback) { $rms = &remote_machine_lister({ connection => 'active' }); }
+		else { $rms = []; }
 		# remote_machine_lister hands back a Mojo::Collection when it reads the
 		# rows (db_select->hashes), not a plain arrayref. Guarding this with
 		# ref eq 'ARRAY' threw the whole roster away, so a machine with no mixer
@@ -731,6 +738,7 @@ sub volume_relay {
 			push @peers, $rm;
 		}
 	}
+	$result->{'fellback'} = 'all' if $fallback && @peers;
 	if (@peers) {
 		my %form = (
 			id => $id,
@@ -773,7 +781,15 @@ sub volume_relay {
 		}
 	}
 	$result->{'ok'} = 1 if $applied || @peers;
-	$result->{'error'} = 'no mixer' if $local && !$applied && !@peers;
+	unless ($result->{'ok'}) {
+		if ($local && defined $level) {
+			# A sink was here and refused the level; "no mixer" would be a lie.
+			$result->{'error'} = 'the volume could not be set';
+		}
+		elsif ($local) {
+			$result->{'error'} = 'no mixer';
+		}
+	}
 	return $result;
 }
 
