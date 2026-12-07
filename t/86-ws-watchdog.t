@@ -102,6 +102,8 @@ like($watch, qr/function wsResync\(\) \{.*?var chosen = '';.*?if \(!chosen \|\| 
 	'the tab socket carries the request when it is up');
 like($watch, qr/\$\('\.wind'\)\.each\(function \(\) \{.*?open_apps\.push\(a\);.*?\}\);/s,
 	'the request names the windows that are actually open');
+like($watch, qr/if \(typeof jawnosWindowsRosterNames == 'function'\) \{\s*var roster = jawnosWindowsRosterNames\(Math\.max\(0, 30 - open_apps\.length\), seen_apps\);/s,
+	'and the stored windows too, so a closed one catches up after a sleep');
 like($watch, qr/if \(open_apps\.length > 30\) \{ open_apps = open_apps\.slice\(0, 30\); \}/,
 	'the open list is bounded');
 like($watch, qr/type: 'resync',.*?apps: open_apps,\s*theme: 1/s,
@@ -122,6 +124,10 @@ like($handler, qr/last_update'\) \|\| 0/,
 	'which is the template\'s last_update, not the frame\'s arrival time');
 like($handler, qr/incoming_stamp < existing_stamp/,
 	'an older header never replaces a newer one');
+like($handler, qr/var wind = \$\('\.wind\[app="' \+ app \+ '"\]'\);\s*var header = wind\.find\('\.appointment_header_background'\);\s*if \(!wind\.length\)/s,
+	'header apply tells a closed window from one that lost its strip');
+like($handler, qr/if \(!header\.length && typeof jawnosEmergePreviewHeaderApply == 'function'\) \{[\s\S]{0,400}jawnosEmergePreviewHeaderApply\(this, html\);/s,
+	'an open window with no strip gets the incoming one inserted');
 like($handler, qr/else if \( data\['type'\] == 'header' \) \{\s*var header_stamp = jawnosHeaderApply\(data\['app'\], data\['header'\], data\['timestamp'\]\);/,
 	'the live header push uses it');
 like($handler, qr/else if \( data\['type'\] == 'resync' \) \{.*?\$\.each\(data\['headers'\] \|\| \{\}, function \(app, html\) \{\s*var caught_up_stamp = jawnosHeaderApply\(app, html, data\['timestamp'\]\);/s,
@@ -205,8 +211,10 @@ like($world, qr/if \(!\$retried && !\$rcv && \$had_cached && \$bytes_written == 
 		or diag('both var and function: ' . join(', ', @both));
 }
 
-like($ws, qr/var seen_headers = \{\};\s*\$\('\.wind'\)\.each\(function \(\) \{.*?seen_headers\[ha\] = hh\.attr\('last_updated'\) \|\| hh\.attr\('last_update'\) \|\| '';/s,
-	'the tab beat names the header version every open window wears');
+like($ws, qr/var seen_headers = \{\};\s*\$\('\.wind'\)\.each\(function \(\) \{.*?seen_headers\[ha\] = hh\.length \? \(hh\.attr\('last_updated'\) \|\| hh\.attr\('last_update'\) \|\| ''\) : '';/s,
+	'the tab beat names every open window, and a strip-less one with no stamp');
+like($ws, qr/if \(typeof jawnosWindowsRosterNames == 'function'\) \{\s*var roster = jawnosWindowsRosterNames\(Math\.max\(0, 30 - Object\.keys\(seen_headers\)\.length\), seen_headers\);/s,
+	'the tab beat also names the stored windows, so a closed one catches up');
 like($ws, qr/data\['headers_at'\] = seen_headers;/, 'and ships the map on the beat');
 like(read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js"),
 	qr/if \(data\.headers && typeof jawnosHeaderApply === 'function'\) \{.*?\$\.each\(data\.headers, function \(app, html\) \{\s*jawnosHeaderApply\(app, html, header_at\[app\] \|\| 0\);/s,
@@ -216,6 +224,10 @@ like(read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js"),
 
 like($ws_pm, qr/if \(\(\$apper \|\| ''\) eq 'tab' && ref \$data->\{'headers_at'\} eq 'HASH'\) \{/,
 	'the tab beat is answered with stale headers');
+like($ws_pm, qr/next if &subs::app_private_now\(\$wa\) && !&subs::private_revealed\(\);/,
+	'a private app is not rostered to an unrevealed screen on the beat');
+like($ws_pm, qr/next if &subs::app_private_now\(\$ra\) && !&subs::private_revealed\(\);/,
+	'and the reconnect catch-up refuses one too');
 like($ws_pm, qr/select timestamp, data from cache where app = \? and context = \? order by server_time desc limit 1/,
 	'the answer compares against the header cache a push writes');
 like($ws_pm, qr/my \$newer = 0 \+ \(\$hrow->\{'timestamp'\} \|\| 0\);\s*my \$wearing = 0 \+ \(\$data->\{'headers_at'\}->\{\$ha\} \|\| 0\);\s*next unless \$newer > \$wearing;/s,

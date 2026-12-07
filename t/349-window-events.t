@@ -224,7 +224,7 @@ like($manager_src, qr/ago_calc\('-30d', \$server_time\)/, 'the warranty is the m
 # The device action's route row pins this line (t/204, t/272); the dispatch above
 # it must not move it.
 my @ws_lines = split /\n/, $manager_src;
-like($ws_lines[765] || '', qr{^sub action_766\b},
+like($ws_lines[773] || '', qr{^sub action_774\b},
 	'the device action still sits on its route row line');
 
 # ---------------------------------------------------------------- the client transitions

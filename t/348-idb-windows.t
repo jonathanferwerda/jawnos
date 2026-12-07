@@ -95,8 +95,10 @@ like($windows, qr/jawnosWindowsShellCaptureSoon\(wind_el/, 'a re-rendered window
 like($windows, qr/jawnosWindowsShellCaptureSoon\(\$\('#' \+ window_id\), 1500\)/, 'an appended window is kept even with the motions off');
 like($emerge, qr/jawnosWindowsShellCapture\(win\)/, 'the settle/close/sweep capture also keeps the shell');
 like($emerge, qr/return jawnosWindowsSave\(jawnosWindowsIdentity\(record\.app, \{\}\)/, 'the press preview shares the one store');
-like($emerge, qr/header: \(record\.header !== undefined\) \? String\(record\.header \|\| ''\) : jawnosEmergePreviewHeaderHtml\(el\)/,
+like($emerge, qr/var header_html = \(record\.header !== undefined\) \? String\(record\.header \|\| ''\) : jawnosEmergePreviewHeaderHtml\(el\);/,
 	'the header strip is written beside the picture');
+like($emerge, qr/return jawnosWindowsSave\(jawnosWindowsIdentity\(record\.app, \{\}\), \{[\s\S]{0,220}header: header_html/s,
+	'and handed to the store with the picture');
 like($emerge, qr/function jawnosEmergePreviewHeaderApply\(node, header_html\)/,
 	'and a prediction can take the kept strip when its own picture has none');
 like($store, qr/\+ \(String\(value\.header \|\| ''\)\)\.length/,
@@ -324,8 +326,26 @@ like($emerge, qr/if \(String\(value\.header \|\| ''\) === String\(header_html\)\
 	'an unchanged strip is not written again');
 like($emerge, qr/if \(stored && at && at < stored\) \{ return false; \}/,
 	'an older header loses to the strip already on the disk');
-like($emerge, qr/value\.shell = value\.shell\.replace\([^;]*appointment_header_background[^;]*String\(header_html\)/,
+like($emerge, qr/value\.shell = jawnosWindowsShellHeaderInsert\(value\.shell, String\(header_html\)\);/,
 	'the stored shell wears the new strip too, so a reload does not paint the old one');
+like($emerge, qr/function jawnosWindowsShellHeaderInsert\(shell, header_html\)/,
+	'a strip-less legacy shell gets the strip inserted');
+like($emerge, qr/return shell\.replace\([^;]*function \(match\) \{ return header_html \+ match; \}\);/,
+	'before the transport row, as a function replacement so a literal dollar survives');
+like($emerge, qr/var jawnosWindowsStoredHeaders = Object\.create\(null\);/,
+	'the desk rosters the stored windows and the header stamp each wears');
+like($emerge, qr/function jawnosWindowsRosterNames\(limit, skip\)/,
+	'the roster names the least recently checked first');
+like($emerge, qr/jawnosWindowsMarkStored\(rec\.app, jawnosEmergeRecordHeaderStamp\(rec\)\)/,
+	'a load rosters every shell or picture under the current theme');
+like($emerge, qr/if \(\/data-private="yes"\|data-private-mode="yes"\/\.test\(String\(rec\.shell \|\| ''\) \+ String\(rec\.preview \|\| ''\)\)\) \{ continue; \}/,
+	'and never rosters a record marked private');
+like($emerge, qr/jawnosWindowsRosterForget\(app\);/,
+	'a private app is dropped from the roster when its window is captured or saved');
+like($store, qr/var keep_header = row\.header \? String\(row\.header\) : '';/,
+	'a restore paints the stored header when the shell has none or an older one');
+like($store, qr/jawnosEmergePreviewHeaderApply\(restored\[0\], keep_header\);/,
+	'using the same insert/replace the prediction uses');
 like($emerge, qr/!jawnosWindowsPublicNow\(null, \{ allow_private_place: true \}\)/,
 	'a live private grant writes no strip');
 like($windows, qr/jawnosEmergePreviewHeaderUpdate\(app, incoming_header\.outerHTML, rendered_stamp\)/,
@@ -383,6 +403,10 @@ const newer = '<div class="appointment_header_background" last_update="200">H</d
 	check('a shell-only record is patched', guard(shell_rec) === true);
 	check('and its stored strip is the new one', shell_rec.shell.indexOf('last_update="200"') >= 0 && shell_rec.shell.indexOf('old') < 0);
 	check('while the rest of the shell stays', shell_rec.shell.indexOf('walkman_controls') >= 0);
+	const bare_rec = { shell: '<div class="appointment"><span class="walkman_controls"></span></div>', header: '<div class="appointment_header_background" last_update="100"></div>' };
+	check('a strip-less legacy shell is accepted', guard(bare_rec) === true);
+	check('and the strip is inserted before the transport row', /appointment_header_background[\s\S]*walkman_controls/.test(bare_rec.shell));
+	check('a literal dollar in the header survives the insert', ctx.jawnosWindowsShellHeaderInsert('<div class="appointment"><span class="walkman_controls"></span></div>', '<div class="appointment_header_background">$1</div>').indexOf('$1') >= 0);
 	ctx.jawnosEmergePreviews.Coffee.header = '<div class="appointment_header_background" last_update="300"></div>';
 	await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 200);
 	check('an older push does not replace the newer memory strip', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);

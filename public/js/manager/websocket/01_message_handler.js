@@ -76,8 +76,9 @@ function jawnosHeaderApply(app, html, timestamp) {
 	// write that header-less window to the disk for every reload to paint.
 	if (!/(appointment_header_background)/.test(html)) { return Number(timestamp || 0); }
 	var incoming_stamp = jawnosHeaderStamp(incoming) || Number(timestamp || 0) || 0;
-	var header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
-	if (!header.length) {
+	var wind = $('.wind[app="' + app + '"]');
+	var header = wind.find('.appointment_header_background');
+	if (!wind.length) {
 		// The window is closed, so there is nothing live to replace. A relayed
 		// write or a merge still updates this header, and the app's stored shell
 		// and prediction are the only copies a reload or a press can paint, so the
@@ -86,6 +87,25 @@ function jawnosHeaderApply(app, html, timestamp) {
 			jawnosEmergePreviewHeaderUpdate(app, html, incoming_stamp);
 		}
 		return incoming_stamp;
+	}
+	if (!header.length && typeof jawnosEmergePreviewHeaderApply == 'function') {
+		// The window is open but lost its strip (a header-less capture once
+		// painted it that way); put the incoming strip back in place rather than
+		// leaving the transport row riding under the title bar.
+		wind.each(function () {
+			var appointment = $(this).find('.appointment').first();
+			if (appointment.length) {
+				jawnosEmergePreviewHeaderApply(this, html);
+			}
+		});
+		header = wind.find('.appointment_header_background');
+		if (!header.length) {
+			// Still nothing to replace, so write the record the way a closed window does.
+			if (typeof jawnosEmergePreviewHeaderUpdate == 'function') {
+				jawnosEmergePreviewHeaderUpdate(app, html, incoming_stamp);
+			}
+			return incoming_stamp;
+		}
 	}
 	var existing_stamp = jawnosHeaderStamp(header[0]);
 	// An older header must not replace a newer one. A resync or a beat reply

@@ -1423,6 +1423,81 @@ function jawnosEmergePreviewPrune() {
 	return jawnosWindowsPrune();
 }
 
+// The apps the desk can paint from the disk, and the header stamp each record
+// wears. The tab beat names them so the server can answer a header that landed
+// while the tab slept; a live grant, a private app, or a record whose own markup
+// says private is never rostered.
+var jawnosWindowsStoredHeaders = Object.create(null);
+var jawnosWindowsStoredCheckAt = Object.create(null);
+
+function jawnosWindowsRosterForget(app) {
+	app = String(app || '');
+	if (app) { delete jawnosWindowsStoredHeaders[app]; }
+}
+function jawnosWindowsMarkStored(app, stamp) {
+	app = String(app || '');
+	if (!app || app == 'Denied') { return; }
+	jawnosWindowsStoredHeaders[app] = Number(stamp || 0) || 0;
+}
+// A record is public by construction (the capture refuses a private app), and a
+// record whose markup says private is a leftover: never roster it. While a live
+// grant is open nothing is rostered at all.
+function jawnosWindowsRosterAllows(app) {
+	app = String(app || '');
+	if (!app || app == 'Denied') { return false; }
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(null, { allow_private_place: true })) { return false; }
+	if (typeof document != 'undefined' && document.querySelectorAll) {
+		var winds = document.querySelectorAll('.wind');
+		for (var i = 0; i < winds.length; i++) {
+			if (!winds[i].getAttribute || winds[i].getAttribute('app') !== app) { continue; }
+			if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(winds[i], { allow_private_place: true })) { return false; }
+		}
+	}
+	return true;
+}
+// The stored apps not already named, least recently checked first, so a large
+// store is reached across beats rather than starved by the first thirty.
+function jawnosWindowsRosterNames(limit, skip) {
+	limit = Number(limit || 0);
+	if (!(limit > 0)) { return []; }
+	skip = skip || {};
+	var app_names = [];
+	for (var key in jawnosWindowsStoredHeaders) {
+		if (Object.prototype.hasOwnProperty.call(jawnosWindowsStoredHeaders, key)
+			&& !Object.prototype.hasOwnProperty.call(skip, key)) { app_names.push(key); }
+	}
+	app_names.sort(function (a, b) { return (jawnosWindowsStoredCheckAt[a] || 0) - (jawnosWindowsStoredCheckAt[b] || 0); });
+	var out = [];
+	for (var i = 0; i < app_names.length && out.length < limit; i++) {
+		if (!jawnosWindowsRosterAllows(app_names[i])) { continue; }
+		out.push(app_names[i]);
+	}
+	return out;
+}
+function jawnosWindowsRosterCheck(app) {
+	app = String(app || '');
+	if (app) { jawnosWindowsStoredCheckAt[app] = Date.now(); }
+}
+// The stamp a record's own strip wears, from the header field when it is kept and
+// from the markup otherwise. A shell or a picture carries the strip too, so a
+// record written before the field existed is not rostered as stamp zero (and
+// asked for on every beat).
+function jawnosEmergeRecordHeaderStamp(row) {
+	if (!row || typeof row != 'object') { return 0; }
+	var best = 0;
+	var take = function (html) {
+		html = String(html || '');
+		if (!html) { return; }
+		var m = html.match(/<div class="appointment_header_background"[\s\S]*?<\/div>/);
+		var s = jawnosEmergeHeaderStamp(m ? m[0] : html);
+		if (s > best) { best = s; }
+	};
+	take(row.header);
+	if (!best) { take(row.shell); }
+	if (!best) { take(row.preview); }
+	return best;
+}
+
 // The appointment header is the strip above the transport row. It is kept with
 // the picture as its own field as well as inside the markup: a prediction a
 // timer drew can be a window whose header had no row yet, and the header the
@@ -1488,6 +1563,22 @@ function jawnosEmergePreviewHeaderApply(node, header_html) {
 	return node;
 }
 
+// Put a header into shell markup that has none: before the transport row, the
+// same place the live apply and the prediction put it. A shell already carrying
+// a strip has that strip replaced; one with no transport row is not an
+// appointment window and is left alone.
+function jawnosWindowsShellHeaderInsert(shell, header_html) {
+	shell = String(shell || '');
+	header_html = String(header_html || '');
+	if (!shell || !header_html) { return shell; }
+	if (/<div class="appointment_header_background"/.test(shell)) {
+		return shell.replace(/<div class="appointment_header_background"[\s\S]*?<\/div>/, function () { return header_html; });
+	}
+	// a function replacement, not a string: header markup can carry a literal
+	// "$1" (a price, an app name) and a string replacement would read it
+	return shell.replace(/(<span class="walkman_controls"[^>]*>)/, function (match) { return header_html + match; });
+}
+
 // The stamp a header wears, read from the markup so this needs no DOM: a live
 // push sets last_updated and the template writes last_update. The larger is the
 // header's own age, whichever door it came through.
@@ -1536,12 +1627,18 @@ function jawnosEmergePreviewHeaderUpdate(app, header_html, stamp) {
 		var stored = jawnosEmergeHeaderStamp(value.header);
 		if (stored && at && at < stored) { return false; }
 		// the shell carries the strip in its markup, not only in the header field:
-		// replace it there too, or a reload would paint the old strip for the round
-		// trip before the server's render arrives
-		if (typeof value.shell == 'string' && /<div class="appointment_header_background"/.test(value.shell)) {
-			value.shell = value.shell.replace(/<div class="appointment_header_background"[\s\S]*?<\/div>/, String(header_html));
+		// put it there too (or into a strip-less legacy shell), or a reload would
+		// paint the old strip - or no strip - for the round trip before the server's
+		// render arrives
+		if (typeof value.shell == 'string' && value.shell) {
+			value.shell = jawnosWindowsShellHeaderInsert(value.shell, String(header_html));
 		}
 		return true;
+	}).then(function (saved) {
+		// the roster names the strip this record now wears, so the next beat does not
+		// ask for it again
+		if (saved) { jawnosWindowsMarkStored(app, at || jawnosEmergeHeaderStamp(header_html)); }
+		return saved;
 	});
 }
 
@@ -1554,16 +1651,21 @@ function jawnosEmergePreviewSave(record, el) {
 	// copy of that window is written to the disk.
 	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(el, { allow_private_place: true })) {
 		if (typeof jawnosWindowsDelete == 'function') { jawnosWindowsDelete(jawnosWindowsIdentity(record.app, {})); }
+		jawnosWindowsRosterForget(record.app);
 		return Promise.resolve();
 	}
 	// a preview is per app; the empty instance suffix is also the identity every
 	// single-window app's shell uses, so the two share one record
+	var header_html = (record.header !== undefined) ? String(record.header || '') : jawnosEmergePreviewHeaderHtml(el);
 	return jawnosWindowsSave(jawnosWindowsIdentity(record.app, {}), {
 		app: record.app,
 		preview: record.html,
-		header: (record.header !== undefined) ? String(record.header || '') : jawnosEmergePreviewHeaderHtml(el),
+		header: header_html,
 		theme: (record.theme !== undefined) ? record.theme : jawnosEmergeThemeNow(),
 		at: record.at || Date.now()
+	}).then(function (saved) {
+		if (saved) { jawnosWindowsMarkStored(record.app, jawnosEmergeRecordHeaderStamp({ header: header_html, preview: record.html })); }
+		return saved;
 	});
 }
 
@@ -1592,6 +1694,17 @@ function jawnosEmergePreviewLoad() {
 			if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return; }
 			rows.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
 			if (typeof jawnosWindowsDiag == 'function') { jawnosWindowsDiag('preview-load rows=' + rows.length + ' base=' + theme); }
+			// Roster every record the desk can paint - a shell for a reload and/or a
+			// picture for a press - so the tab beat can ask for a header that landed
+			// while it slept. This is all rows, not the picture map's first thirty.
+			for (var r = 0; r < rows.length; r++) {
+				var rec = rows[r];
+				if (!rec || !rec.app || (!rec.preview && !rec.shell)) { continue; }
+				if (String(jawnosEmergeThemeBase(rec.theme)) !== String(theme)) { continue; }
+				// a record from before the lock can still carry the private mark
+				if (/data-private="yes"|data-private-mode="yes"/.test(String(rec.shell || '') + String(rec.preview || ''))) { continue; }
+				jawnosWindowsMarkStored(rec.app, jawnosEmergeRecordHeaderStamp(rec));
+			}
 			var held = 0;
 			var loaded = 0;
 			for (var i = 0; i < rows.length; i++) {
@@ -1673,6 +1786,8 @@ function jawnosEmergePreviewSanitize(node) {
 function jawnosEmergePreviewKeep(app, node, html, theme, at, header) {
 	var header_html = (header !== undefined && header !== null) ? String(header) : jawnosEmergePreviewHeaderHtml(node);
 	jawnosEmergePreviews[app] = { node: node, html: html, header: header_html, at: at, theme: theme };
+	// the record this picture belongs to now wears this strip; the roster names it
+	jawnosWindowsMarkStored(app, jawnosEmergeHeaderStamp(header_html));
 	var apps = [];
 	for (var key in jawnosEmergePreviews) {
 		if (jawnosEmergePreviews.hasOwnProperty(key)) { apps.push(key); }
@@ -1705,6 +1820,7 @@ function jawnosEmergePreviewCapture(win) {
 	if (!app || app == 'Denied') { return false; }
 	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(win, { allow_private_place: true })) {
 		delete jawnosEmergePreviews[app];
+		jawnosWindowsRosterForget(app);
 		return false;
 	}
 	var node = null;

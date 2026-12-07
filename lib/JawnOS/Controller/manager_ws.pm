@@ -468,6 +468,10 @@ sub action_47050 {
 						last if $checked++ >= 30;
 						my $wa = &subs::unformat_name($ha);
 						next if $wa eq '';
+						# Private is a lock: a header is not rostered to a screen that has
+						# not proved a live reveal. A stored record for a private app should
+						# not exist anyway; this keeps a legacy one from being refreshed.
+						next if &subs::app_private_now($wa) && !&subs::private_revealed();
 						my $hrow = &subs::db_query('select timestamp, data from cache where app = ? and context = ? order by server_time desc limit 1', $wa, 'header')->hashes->[0];
 						next unless $hrow && $hrow->{'data'};
 						my $newer = 0 + ($hrow->{'timestamp'} || 0);
@@ -685,6 +689,10 @@ sub action_47050 {
 				next if ref $resync_app || !defined $resync_app || $resync_app !~ /\S/;
 				my $ra = &subs::unformat_name($resync_app);
 				next if $ra eq '' || $resync_seen{$ra}++;
+				# Private is a lock: a header is not rostered to a screen that has
+				# not proved a live reveal. A stored record for a private app should
+				# not exist anyway; this keeps a legacy one from being refreshed.
+				next if &subs::app_private_now($ra) && !&subs::private_revealed();
 				my $cached_header = eval { &subs::cache_get({ app => $ra, context => 'header' }) } || {};
 				my $ra_html = (ref $cached_header eq 'HASH') ? ($cached_header->{'header'} // '') : '';
 				unless (length $ra_html) {
@@ -763,7 +771,7 @@ sub action_47050 {
 # the websocket worker (the ws_port), whose keep-alive worker is where
 # %DEVICE_CONN lives. Inputs (buttons, switches, pots) stay on HTTP; this
 # socket carries outputs only.
-sub action_766 {
+sub action_774 {
 	my $c = shift;
 	my $watch_settings = eval { &subs::embedded_authorizer($c) };
 	my $chip_id = $c->param('chip_id') || '';

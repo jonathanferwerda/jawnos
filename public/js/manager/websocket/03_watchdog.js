@@ -151,10 +151,23 @@ function wsResync() {
 	}
 	if (!chosen) { return; }
 	var open_apps = [];
+	var seen_apps = {};
 	$('.wind').each(function () {
 		var a = $(this).attr('app');
-		if (a && open_apps.indexOf(a) < 0) { open_apps.push(a); }
+		if (!a || seen_apps[a]) { return; }
+		seen_apps[a] = 1;
+		open_apps.push(a);
 	});
+	// A window closed or pushed off-screen when the header moved missed the push
+	// as well; name the least-recently-checked stored apps so a resync heals more
+	// than what happens to be open, up to the same cap the beat carries.
+	if (typeof jawnosWindowsRosterNames == 'function') {
+		var roster = jawnosWindowsRosterNames(Math.max(0, 30 - open_apps.length), seen_apps);
+		for (var ri = 0; ri < roster.length; ri++) {
+			open_apps.push(roster[ri]);
+			jawnosWindowsRosterCheck(roster[ri]);
+		}
+	}
 	if (open_apps.length > 30) { open_apps = open_apps.slice(0, 30); }
 	ws[chosen].send(JSON.stringify({
 		type: 'resync',

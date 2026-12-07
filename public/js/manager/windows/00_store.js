@@ -660,6 +660,7 @@ function jawnosWindowsShellCapture(win) {
 	if (!app || app == 'Denied') { return false; }
 	// Private is a lock, and this one is written to the disk: never keep it.
 	if (el.getAttribute('data-private') === 'yes') {
+		if (typeof jawnosWindowsRosterForget == 'function') { jawnosWindowsRosterForget(app); }
 		jawnosWindowsDelete(jawnosWindowsIdentityOf(el));
 		return false;
 	}
@@ -667,6 +668,7 @@ function jawnosWindowsShellCapture(win) {
 	// the record is not kept, and one from before the lock is removed. A private
 	// place itself is the safest place and is kept.
 	if (!jawnosWindowsPublicNow(el, { allow_private_place: true })) {
+		if (typeof jawnosWindowsRosterForget == 'function') { jawnosWindowsRosterForget(app); }
 		jawnosWindowsDelete(jawnosWindowsIdentityOf(el));
 		return false;
 	}
@@ -685,7 +687,12 @@ function jawnosWindowsShellCapture(win) {
 	try { html = node.outerHTML || ''; } catch (e) { return false; }
 	if (!html || html.length > JAWNOS_WINDOWS_MAX_WINDOW_BYTES) { return false; }
 	if (stripless_appointment(node)) { return false; }
-	jawnosWindowsSave(identity, { shell: html, ts: stamp, app: app, theme: jawnosWindowsThemeNow(), at: Date.now() });
+	jawnosWindowsSave(identity, { shell: html, ts: stamp, app: app, theme: jawnosWindowsThemeNow(), at: Date.now() }).then(function (saved) {
+		// the roster names this app's strip so the next beat does not ask for it
+		if (saved && typeof jawnosWindowsMarkStored == 'function' && typeof jawnosEmergeRecordHeaderStamp == 'function') {
+			jawnosWindowsMarkStored(app, jawnosEmergeRecordHeaderStamp({ shell: html }));
+		}
+	});
 	return true;
 }
 
@@ -743,7 +750,17 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 		var restored_appointment = restored.find('.appointment').first();
 		if (restored_appointment.length) {
 			var restored_strip = restored_appointment.find('.appointment_header_background').first();
-			if (restored_strip.length) { restored_strip.css('min-height', '40px'); }
+			// The record keeps the newest strip this app has, and a relay or merge
+			// can write it while the tab sleeps. Paint it when the shell has none, or
+			// has an older one; a blank reservation is the last resort.
+			var keep_header = row.header ? String(row.header) : '';
+			var keep_stamp = (keep_header && typeof jawnosEmergeHeaderStamp == 'function') ? jawnosEmergeHeaderStamp(keep_header) : 0;
+			var shell_stamp = (restored_strip.length && typeof jawnosEmergeHeaderStamp == 'function') ? jawnosEmergeHeaderStamp(restored_strip[0].outerHTML || '') : 0;
+			if (keep_header && typeof jawnosEmergePreviewHeaderApply == 'function'
+				&& (!restored_strip.length || (keep_stamp && keep_stamp > shell_stamp))) {
+				jawnosEmergePreviewHeaderApply(restored[0], keep_header);
+			}
+			else if (restored_strip.length) { restored_strip.css('min-height', '40px'); }
 			else {
 				var restored_blank = $('<div class="appointment_header_background" style="min-height:40px;"></div>');
 				var restored_walkman = restored_appointment.find('.walkman_controls').first();

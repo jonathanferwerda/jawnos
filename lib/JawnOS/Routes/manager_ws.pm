@@ -5,7 +5,7 @@ use warnings;
 
 sub routes {
 	return (
-	[766, 'websocket', '/device/ws', 'action_766'],
+	[774, 'websocket', '/device/ws', 'action_774'],
 	[47050, 'websocket', '/manager/ws', 'action_47050'],
 	[47101, 'post', '/manager/device_ws', 'action_47101'],
 	);

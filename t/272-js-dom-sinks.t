@@ -125,7 +125,7 @@ unlike($ws, qr{ws_plain_name}, 'no file-scoped sanitizer remains above the actio
 # The device action's route row pins it to a line of this file; the helper that
 # used to sit above it is what broke the push. Keep the line honest here too.
 my @ws_lines = split /\n/, $ws;
-like($ws_lines[765] || '', qr{^sub action_766\b},
+like($ws_lines[773] || '', qr{^sub action_774\b},
 	'the device action still sits on its route row line');
 
 # --- the escape helper really escapes, when node is here --------------------

@@ -658,9 +658,22 @@ function heartbeatSend(app, collect) {
 				var ha = $(this).attr('app');
 				if (!ha) { return; }
 				var hh = $(this).find('.appointment_header_background');
-				if (!hh.length) { return; }
-				seen_headers[ha] = hh.attr('last_updated') || hh.attr('last_update') || '';
+				// A window with no strip is still named, with an empty stamp, so
+				// the server answers it and the strip can be replaced in place.
+				seen_headers[ha] = hh.length ? (hh.attr('last_updated') || hh.attr('last_update') || '') : '';
 			});
+			// A window closed or pushed off-screen missed the live push too; ask
+			// the roster for the least-recently-checked stored apps, so a stale
+			// strip heals even when it is not on screen. The beat carries a
+			// bounded set, so only fill what the open windows left room for.
+			if (typeof jawnosWindowsRosterNames == 'function') {
+				var roster = jawnosWindowsRosterNames(Math.max(0, 30 - Object.keys(seen_headers).length), seen_headers);
+				for (var ri = 0; ri < roster.length; ri++) {
+					var rapp = roster[ri];
+					seen_headers[rapp] = (jawnosWindowsStoredHeaders && jawnosWindowsStoredHeaders[rapp]) || '';
+					jawnosWindowsRosterCheck(rapp);
+				}
+			}
 			data['headers_at'] = seen_headers;
 			// A running game names itself on the tab's beat. The server keeps the
 			// play appointment alive only while these beats arrive; a closed window
