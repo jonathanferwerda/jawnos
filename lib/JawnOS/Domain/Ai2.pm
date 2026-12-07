@@ -932,6 +932,33 @@ sub ai_ollama_payload {
 	return $payload;
 }
 
+# The body a peer's local daemon is handed through its manager. The peer sizes
+# its own window; `format` is the caller's request and travels with the rest.
+sub ai_ollama_remote_payload {
+	my ($model, $system, $wire, $opt) = @_;
+	my $payload = {
+		model => $model,
+		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
+		stream => \0,
+		options => { num_ctx => &ai_ollama_num_ctx($model) },
+	};
+	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
+	return $payload;
+}
+
+# The body the hosted Ollama API is handed. It runs with no daemon here, so it
+# takes no local options: a cloud model already advertises its window.
+sub ai_ollama_cloud_payload {
+	my ($model, $system, $wire, $opt) = @_;
+	my $payload = {
+		model => $model,
+		messages => [ { role => 'system', content => $system }, @{ $wire || [] } ],
+		stream => \0,
+	};
+	$payload->{'format'} = 'json' if ref $opt eq 'HASH' && $opt->{'json'};
+	return $payload;
+}
+
 # What an Ollama call is told about thinking: the level when one is set, an
 # explicit no when none is and the model thinks, and nothing at all for a model
 # that does not think. Undefined means say nothing; 0 means say no.
@@ -1018,7 +1045,7 @@ sub ai_chat_raw {
 		# The peer sizes its own window: this machine cannot know what the peer has
 		# free, and num_thread is that machine's fact, not ours. Sending ours ran
 		# the peer's daemon on this box's core count.
-		my $rp = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0, options => { num_ctx => &ai_ollama_num_ctx($real) } };
+		my $rp = &ai_ollama_remote_payload($real, $system, \@wire, $opt);
 		# The same thinking rule as a local daemon, so a peer's reasoning model is
 		# not left to its own default either. The plain body is kept for the retry:
 		# an Ollama too old to know the field refuses it.
@@ -1102,7 +1129,7 @@ sub ai_chat_raw {
 		return (undef, 'no Ollama API key is set') unless length $key;
 		$url = 'https://ollama.com/api/chat';
 		$headers = { 'Authorization' => 'Bearer ' . $key, 'Content-Type' => 'application/json' };
-		$payload = { model => $real, messages => [ { role => 'system', content => $system }, @wire ], stream => \0 };
+		$payload = &ai_ollama_cloud_payload($real, $system, \@wire, $opt);
 	}
 	else {
 		# the OpenAI-compatible crowd: openai, xai, mistral, groq, openrouter, deepseek, opencode, alibaba

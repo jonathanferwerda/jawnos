@@ -1,6 +1,7 @@
 # tests-for: lib/JawnOS/Domain/Ai2.pm
-# covers:    the local Ollama body asks for JSON only when a caller opts in, and
-#            the Guide/associate/voice opt reaches that body through the wrappers.
+# covers:    the local, peer and hosted Ollama bodies ask for JSON only when a
+#            caller opts in, and the Guide/associate/voice opt reaches the local
+#            body through the wrappers.
 
 use strict;
 use warnings;
@@ -74,5 +75,19 @@ ok !exists &subs::ai_ollama_payload('m', 's', [], 4, undef, 'not a hash')->{'for
 	ok !$err, 'ai_chat_parts_with_fallback answers through the mocked layer';
 	is_deeply $seen, { json => 1 }, 'ai_chat_parts_with_fallback carries the opt';
 }
+
+# The peer body carries the same opt-in, and sizes the peer's window here
+# because this machine cannot know what the peer has free.
+my $remote = &subs::ai_ollama_remote_payload('llama3.2', 'system text', \@wire, { json => 1 });
+is $remote->{'format'}, 'json', 'a peer body asks for JSON on opt-in';
+is $remote->{'options'}{'num_ctx'}, 32768, 'a peer body carries its window';
+ok !exists $remote->{'think'}, 'the base peer body has no thinking field to retry';
+ok !exists &subs::ai_ollama_remote_payload('llama3.2', 'system text', \@wire, undef)->{'format'}, 'a peer body is prose without the opt';
+
+# The hosted body has no local options, and carries the opt-in too.
+my $cloud = &subs::ai_ollama_cloud_payload('gemma4:cloud', 'system text', \@wire, { json => 1 });
+is $cloud->{'format'}, 'json', 'the hosted body asks for JSON on opt-in';
+ok !exists $cloud->{'options'}, 'the hosted body carries no local options';
+ok !exists &subs::ai_ollama_cloud_payload('gemma4:cloud', 'system text', \@wire, {})->{'format'}, 'the hosted body is prose without the opt';
 
 done_testing();
