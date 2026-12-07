@@ -47,10 +47,10 @@ our %power_sleep_type_words = (
 # for Performance and raises the energy preference, because the legacy
 # performance governor pins every core and starves the graphics.
 our %power_plan_defaults = (
-	auto => { id => 'auto', governors => [], epp => '', turbo => undef },
-	saver => { id => 'saver', governors => [qw(powersave conservative ondemand schedutil)], epp => 'power', turbo => 0 },
-	balanced => { id => 'balanced', governors => [qw(schedutil ondemand powersave performance)], epp => 'balance_performance', turbo => 1 },
-	performance => { id => 'performance', governors => [qw(performance schedutil ondemand powersave)], epp => 'performance', turbo => 1 },
+	auto => { id => 'auto', governors => [], epp => '', turbo => undef, dynamic_boost => undef },
+	saver => { id => 'saver', governors => [qw(powersave conservative ondemand schedutil)], epp => 'power', turbo => 0, dynamic_boost => 0 },
+	balanced => { id => 'balanced', governors => [qw(schedutil ondemand powersave performance)], epp => 'balance_performance', turbo => 1, dynamic_boost => 0 },
+	performance => { id => 'performance', governors => [qw(performance schedutil ondemand powersave)], epp => 'performance', turbo => 1, dynamic_boost => 1 },
 );
 
 sub power_sysfs_root {
@@ -541,6 +541,7 @@ sub power_cpu_read {
 		driver => '',
 		turbo => undef,
 		turbo_control => '',
+		dynamic_boost => undef,
 		cur_mhz => undef,
 		min_mhz => undef,
 		max_mhz => undef,
@@ -568,6 +569,8 @@ sub power_cpu_read {
 		$cpu->{'turbo_control'} = 'cpufreq/boost';
 		$cpu->{'turbo'} = &power_read($boost) eq '0' ? 0 : 1;
 	}
+	my $dynamic = "$root/devices/system/cpu/intel_pstate/hwp_dynamic_boost";
+	$cpu->{'dynamic_boost'} = &power_read($dynamic) eq '1' ? 1 : 0 if -e $dynamic;
 	my ($cur, $n, $min, $max, $hardware_max);
 	for my $dir (@policy) {
 		my $khz = &power_number("$dir/scaling_cur_freq");
@@ -594,6 +597,7 @@ sub power_plan_options {
 		governor => $power_plan_defaults{$_}->{'epp'} ? $power_plan_defaults{$_}->{'governors'}->[0] : '',
 		epp => $power_plan_defaults{$_}->{'epp'},
 		turbo => $power_plan_defaults{$_}->{'turbo'},
+		dynamic_boost => $power_plan_defaults{$_}->{'dynamic_boost'},
 	} } qw(auto saver balanced performance) ];
 }
 

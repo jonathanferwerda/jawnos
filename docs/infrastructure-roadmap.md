@@ -60,11 +60,17 @@ Headscale lists `table`, `cloud`, `laptop`, `tablet`, `phone` and (since 2026-11
   Zed + `perlnavigator` + `gitstatusd` ≈ 0.9 core / 2.7 GB; Chromium + WebKit ≈ 0.8 core / 3.0 GB;
   the JawnOS server (34 `President.pl` processes) ≈ 0.2 core / 4.1 GB.
 - Thermals: 65–68 °C package, fan 4700 RPM, trip point 100 °C. **No throttling observed.**
-  On HWP the Performance plan now keeps `governor = powersave` and sets
-  `energy_performance_preference = performance`, with turbo on and PL1 39 W. The legacy
+  On HWP the Performance plan now keeps `governor = powersave`, sets
+  `energy_performance_preference = performance` and enables intel_pstate's
+  `hwp_dynamic_boost` for short bursts, with turbo on and PL1 39 W. The legacy
   `performance` governor was re-measured on 2026-12-06: it cut VAAPI decode from ~430 to
   ~85 fps, while `powersave` + EPP `performance` stayed at ~400 fps. The heat is a
-  power-policy consequence, not a load one.
+  power-policy consequence, not a load one. A 2026-12-06 probe also found the EC holding
+  the CPU at ~1.7–1.8 GHz under load with every software knob at maximum (governor, EPP,
+  passive mode, turbo, PL1): the kernel advertises 4.4 GHz and asks for it, but the pack
+  only bursts to ~3 GHz and settles near 1.8 GHz, while `asus-armoury` exposes no
+  power-limit attributes - so the ceiling is firmware (an EC power/current limit), not a
+  JawnOS setting. No thermal throttle: 65–68 °C, fan 4700 RPM.
 - The suite: 149 test files, ~12–20 s at 8 jobs. `t/README.md` is explicit that **nothing in `t/`
   writes to the live database, the repo, or a fixed port** — every test gets a temp sandbox.
 
@@ -400,6 +406,9 @@ Nothing is deleted until its replacement answers. That ordering *is* the rollbac
 - [x] Corrected 2026-12-06: on HWP the Performance plan keeps `powersave` and raises EPP to
       `performance`; the legacy `performance` governor was the sluggishness (VAAPI decode
       430 → 85 fps, back to 400 with EPP).
+- [x] 2026-12-06: Performance also enables intel_pstate's `hwp_dynamic_boost` (short-burst
+      turbo) and the other plans turn it off. A cap that remains is the EC's firmware
+      ceiling (see the laptop section), not a JawnOS setting.
 - [ ] Do not re-litigate the fan/PL1. Other sluggishness that remains is contention, and P3 is what fixes it.
 
 ### P1 — Install the host — DONE 2026-11-02

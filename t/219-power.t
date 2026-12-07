@@ -29,6 +29,7 @@ make_path(
 	"$sys/class/power_supply/BAT0",
 	"$sys/class/power_supply/AC",
 	"$sys/devices/system/cpu/cpufreq/policy0",
+	"$sys/devices/system/cpu/intel_pstate",
 	"$sys/firmware/acpi",
 );
 write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
@@ -52,6 +53,7 @@ write_file("$policy/scaling_max_freq", "4000000\n");
 write_file("$policy/energy_performance_preference", "balance_performance\n");
 write_file("$policy/energy_performance_available_preferences", "power balance_power balance_performance performance\n");
 write_file("$sys/devices/system/cpu/cpufreq/boost", "1\n");
+write_file("$sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost", "0\n");
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/config.json";
@@ -366,6 +368,23 @@ sub helper {
 	my $bad = helper('apply', 'turbo', '100');
 	is($bad->{'ok'}, 0, 'an unknown plan is refused');
 	is(read_file("$policy/scaling_governor"), "schedutil\n", 'and nothing is written');
+}
+
+# --- intel_pstate's dynamic boost is the Performance burst knob --------------
+# A CPU that exposes hwp_dynamic_boost gets it turned on with Performance and
+# back off with the other plans; a kernel without the file is not a failure.
+{
+	my $boost = "$sys/devices/system/cpu/intel_pstate/hwp_dynamic_boost";
+	write_file("$policy/scaling_driver", "intel_pstate\n");
+	my $perf = helper('apply', 'performance', '100');
+	ok($perf->{'ok'}, 'an intel_pstate machine applies the performance plan');
+	is(read_file($boost), "1\n", 'performance turns dynamic boost on');
+	is($perf->{'dynamic_boost'}, 1, 'and the answer reports it on');
+	helper('apply', 'balanced', '100');
+	is(read_file($boost), "0\n", 'balanced turns dynamic boost back off');
+	helper('apply', 'saver', '100');
+	is(read_file($boost), "0\n", 'the saver leaves it off');
+	write_file("$policy/scaling_driver", "amd-pstate-epp\n");
 }
 
 # --- the charge ceiling -----------------------------------------------------

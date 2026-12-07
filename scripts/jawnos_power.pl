@@ -49,6 +49,11 @@ my $JSON = JSON::PP->new->utf8(1)->canonical(1);
 # Intel laptop (intel_pstate), an AMD one (amd-pstate) and an ARM handheld.
 # The performance entry names the legacy governor; plan_writes swaps it for
 # `powersave` plus EPP `performance` on a driver that exposes EPP.
+# `dynamic_boost` is intel_pstate's own burst knob: enabled, the hardware may
+# raise the clock above its usual ceiling for short periods, which is what makes
+# Performance feel snappy without pinning every core (the legacy governor that
+# starves the iGPU). It is written only where intel_pstate exposes it; the other
+# plans turn it off so a Performance burst mode does not leak onto them.
 # `auto` deliberately writes nothing - the kernel, or auto-cpufreq when it is
 # installed, stays in charge.
 my %PLAN = (
@@ -61,16 +66,19 @@ my %PLAN = (
 		governors => [qw(powersave conservative ondemand schedutil)],
 		epp => 'power',
 		turbo => 0,
+		dynamic_boost => 0,
 	},
 	balanced => {
 		governors => [qw(schedutil ondemand powersave performance)],
 		epp => 'balance_performance',
 		turbo => 1,
+		dynamic_boost => 0,
 	},
 	performance => {
 		governors => [qw(performance schedutil ondemand powersave)],
 		epp => 'performance',
 		turbo => 1,
+		dynamic_boost => 1,
 	},
 );
 
@@ -205,6 +213,7 @@ sub cpu_snapshot {
 		driver => '',
 		turbo => undef,
 		turbo_control => '',
+		dynamic_boost => undef,
 		cur_mhz => undef,
 		min_mhz => undef,
 		max_mhz => undef,
@@ -233,6 +242,8 @@ sub cpu_snapshot {
 		$snapshot->{'turbo_control'} = 'cpufreq/boost';
 		$snapshot->{'turbo'} = (trim(slurp($boost)) eq '0') ? 0 : 1;
 	}
+	my $dynamic = "$ROOT/devices/system/cpu/intel_pstate/hwp_dynamic_boost";
+	$snapshot->{'dynamic_boost'} = (trim(slurp($dynamic)) eq '1') ? 1 : 0 if -e $dynamic;
 	my ($cur, $n, $min, $max, $hardware_max) = (0, 0);
 	for my $dir (@policy) {
 		my $khz = number("$dir/scaling_cur_freq");
@@ -314,6 +325,21 @@ sub plan_writes {
 		else {
 			push @writes, { path => "$ROOT/devices/system/cpu/cpufreq/boost", value => ($turbo ? '1' : '0'), kind => 'turbo' };
 		}
+	}
+	# intel_pstate's dynamic boost, where the CPU exposes it, is the short-burst
+	# turbo knob: this is what lets Performance reach turbo more often without the
+	# legacy governor's per-core pin. Optional, like the firmware profile, so a
+	# CPU or kernel without the file is a machine with nothing to set.
+	my $dynamic_path = "$ROOT/devices/system/cpu/intel_pstate/hwp_dynamic_boost";
+	if (defined $plan->{'dynamic_boost'}
+		&& $snapshot->{'driver'} =~ /^intel_pstate/i
+		&& -e $dynamic_path) {
+		push @writes, {
+			path => $dynamic_path,
+			value => ($plan->{'dynamic_boost'} ? '1' : '0'),
+			kind => 'dynamic_boost',
+			optional => 1,
+		};
 	}
 	my $max_khz;
 	for my $dir (@policy) {
@@ -407,6 +433,7 @@ sub apply {
 		governor => $snapshot->{'governor'},
 		epp => $snapshot->{'epp'},
 		turbo => $snapshot->{'turbo'},
+		dynamic_boost => $snapshot->{'dynamic_boost'},
 		cur_mhz => $snapshot->{'cur_mhz'},
 		min_mhz => $snapshot->{'min_mhz'},
 		max_mhz => $snapshot->{'max_mhz'},
@@ -448,6 +475,7 @@ sub apply {
 		governor => $after->{'governor'},
 		epp => $after->{'epp'},
 		turbo => $after->{'turbo'},
+		dynamic_boost => $after->{'dynamic_boost'},
 		cur_mhz => $after->{'cur_mhz'},
 		min_mhz => $after->{'min_mhz'},
 		max_mhz => $after->{'max_mhz'},
