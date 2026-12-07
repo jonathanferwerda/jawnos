@@ -460,6 +460,39 @@ sub action_34818 {
 			return;
 		}
 	}
+	# The deterministic data planner: a high-confidence analytical question - a
+	# count, a total or a per-app breakdown over a named period - becomes the
+	# `data` action with a plan built from the live catalog, so it never costs a
+	# model turn. It is conservative: an unclear table, metric or period, and
+	# every write, stays with the model below. `data` is a terminal read, so the
+	# browser stops after its observation.
+	if (length $question && $allowed->{'data'}) {
+		my $auto = eval { &help::data_plan_question($question, app => $window_app) };
+		if (ref $auto eq 'HASH' && ref $auto->{'plan'} eq 'HASH'
+			&& (0 + ($auto->{'confidence'} // 0)) >= $help::DATA_PLAN_CONFIDENCE_MIN) {
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'data',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => '',
+				model => 'planner',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'data',
+				action_args => { %{ $auto->{'plan'} } },
+				action_ok => 1,
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'data', %{ $auto->{'plan'} } },
+				turn => $turn,
+			});
+			return;
+		}
+	}
 	# Only the model path needs a model; a learned read above answers without one.
 	if (!$model) {
 		$c->render(json => { error => 'No model is selected for the guide.' });

@@ -1,0 +1,299 @@
+# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm
+# covers:    The deterministic question->plan planner and the fast path that uses
+#           it. data_plan_question turns a clear analytical question into the
+#           plan DataQuery accepts - a count on appointments with a period range
+#           and an optional app filter or app grouping, a summed total_ms on the
+#           daily rollup when that table exists, and a plain count on another
+#           catalogued table that carries a time column. It refuses a write, an
+#           unclear or tied entity, a question with no period or two periods,
+#           and a duration question whose rollup is absent. The act controller
+#           answers a confident plan with the `data` action and writes one
+#           surface act / path data turn; a low-confidence result still reaches
+#           the model.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use Time::Local qw(timegm);
+use Mojo::JSON qw(encode_json decode_json);
+use JawnOSTest;
+
+require './perl/help.pl';
+
+subs::preload($_) for qw(
+	guide_turn_open update_database
+);
+require(root() . '/lib/JawnOS/Controller/manager_help.pm');
+
+subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'data-planner-test' });
+subs::update_database({});
+subs::db_query('delete from guide_turn');
+
+# ---- the catalog as this test knows it -------------------------------------
+# The planner only ever consumes what DataCatalog says, so a small stub is the
+# whole authority here: no database, no PRAGMA, no invented name.
+my $DAILY_PRESENT = 1;
+my %CATALOG_SEARCH = (
+	appointments => [ { table => 'appointments', column => undef, match => 'table',   score => 100 } ],
+	appointment  => [ { table => 'appointments', column => undef, match => 'synonym', score => 85 } ],
+	music        => [ { table => 'websockets',   column => undef, match => 'synonym', score => 85 } ],
+	notes        => [ { table => 'notes',        column => undef, match => 'table',   score => 100 } ],
+);
+my %CATALOG_TABLE = (
+	appointments => {
+		name => 'appointments',
+		columns => [ { name => 'app' }, { name => 'timestamp' }, { name => 'data' } ],
+	},
+	notes => {
+		name => 'notes',
+		columns => [ { name => 'timestamp' }, { name => 'text' } ],
+	},
+	appointments_daily => {
+		name => 'appointments_daily',
+		columns => [ { name => 'day' }, { name => 'app' }, { name => 'total_ms' } ],
+	},
+);
+
+# A fixed, UTC calendar for the stubbed period_bounds: 2026-12-06 is a Sunday,
+# so "this week" (Monday start) opens on 2026-11-30 and "last week" on
+# 2026-11-23.
+sub fake_bounds {
+	my ($unit, $now, $week_start) = @_;
+	$now = ts(2026, 12, 6, 12, 0, 0) unless defined $now;
+	$week_start = 0 unless defined $week_start;
+	my @t = gmtime(int($now / 1000));
+	my $day = 86400 * 1000;
+	my $base = timegm(0, 0, 0, $t[3], $t[4], $t[5]) * 1000;
+	return ($base, $base + $day, 0) if $unit eq 'day';
+	if ($unit eq 'week') {
+		my $back = ($t[6] - $week_start + 7) % 7;   # gmtime wday: 0 Sunday
+		my $begin = $base - $back * $day;
+		return ($begin, $begin + 7 * $day, 0);
+	}
+	return (timegm(0, 0, 0, 1, $t[4], $t[5]) * 1000,
+		(timegm(0, 0, 0, 1, 0, $t[5] + 1) * 1000), 0) if $unit eq 'month' && $t[4] == 11;
+	return (timegm(0, 0, 0, 1, $t[4], $t[5]) * 1000,
+		timegm(0, 0, 0, 1, $t[4] + 1, $t[5]) * 1000, 0) if $unit eq 'month';
+	return (timegm(0, 0, 0, 1, 0, $t[5]) * 1000,
+		timegm(0, 0, 0, 1, 0, $t[5] + 1) * 1000, 0) if $unit eq 'year';
+	return ($base, $base + $day, 0);
+}
+
+sub plan {
+	my ($question, %opts) = @_;
+	local *subs::rightNow = sub { ts(2026, 12, 6, 12, 0, 0) };
+	local *subs::period_bounds = sub { return fake_bounds(@_) };
+	local *subs::clock_zone_house = sub { 'UTC' };
+	local *subs::clock_zone_text = sub {
+		my ($ms) = @_;
+		my @t = gmtime(int($ms / 1000));
+		return sprintf('%04d-%02d-%02d', $t[5] + 1900, $t[4] + 1, $t[3]);
+	};
+	local *subs::data_catalog_search = sub {
+		my ($word) = @_;
+		return $CATALOG_SEARCH{ lc($word // '') } || [];
+	};
+	local *subs::data_catalog_table = sub {
+		my ($table) = @_;
+		return undef if !$DAILY_PRESENT && $table eq 'appointments_daily';
+		my $spec = $CATALOG_TABLE{$table} or return undef;
+		return $spec;
+	};
+	return help::data_plan_question($question, %opts);
+}
+
+# ---- a count on appointments over a period ---------------------------------
+{
+	my $got = plan('how many appointments did I have last week');
+	ok($got, 'a clear appointment count gets a plan');
+	is($got->{'confidence'}, 0.9, 'an exact table, count metric and period are high confidence');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'appointments', 'the table is appointments');
+	is($p->{'metric'}, 'count', 'the metric is count');
+	is_deeply($p->{'range'}, { column => 'timestamp', from => '2026-11-23', to => '2026-11-30' },
+		'last week is a timestamp range of ISO dates');
+	ok(!$p->{'filters'}, 'no app is named');
+	ok(!$p->{'group'}, 'no grouping is asked for');
+}
+
+# ---- a named app becomes a filter ------------------------------------------
+{
+	my $got = plan('how many music appointments this month');
+	ok($got, 'a named app still plans');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'appointments', 'the entity is still appointments');
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'music' } ],
+		'music filters the app column');
+	is_deeply($p->{'range'}, { column => 'timestamp', from => '2026-12-01', to => '2027-01-01' },
+		'this month range reaches the next month');
+}
+
+# ---- per app asks for the app grouping -------------------------------------
+{
+	my $got = plan('how many appointments per app last week');
+	ok($got, 'a per-app count plans');
+	is_deeply($got->{'plan'}{'group'}, ['app'], 'per app groups by app');
+}
+
+# ---- an explicit "here"/"this app" uses the window app ---------------------
+{
+	my $got = plan('how many appointments here last week', app => 'music');
+	ok($got, 'a window-scoped count plans');
+	is_deeply($got->{'plan'}{'filters'}, [ { column => 'app', op => '=', value => 'music' } ],
+		'here means the window app');
+}
+
+# ---- a duration question maps to the daily rollup --------------------------
+{
+	$DAILY_PRESENT = 1;
+	my $got = plan('how much time programming this week');
+	ok($got, 'a duration question plans when the rollup exists');
+	is($got->{'confidence'}, 0.85, 'a summed rollup is high confidence');
+	my $p = $got->{'plan'} || {};
+	is($p->{'table'}, 'appointments_daily', 'the table is the daily rollup');
+	is($p->{'metric'}, 'sum', 'the metric is sum');
+	is($p->{'column'}, 'total_ms', 'the column is total_ms');
+	is_deeply($p->{'range'}, { column => 'day', from => '2026-11-30', to => '2026-12-07' },
+		'this week is a day range on the rollup');
+	is_deeply($p->{'filters'}, [ { column => 'app', op => '=', value => 'programming' } ],
+		'programming filters the rollup app');
+}
+
+# ---- the rollup is optional: absent means the model takes the turn ---------
+{
+	$DAILY_PRESENT = 0;
+	is(plan('how much time programming this week'), undef,
+		'a duration question with no rollup table is not planned');
+	$DAILY_PRESENT = 1;
+}
+
+# ---- another catalogued table counts over its own time column --------------
+{
+	my $got = plan('how many notes this week');
+	ok($got, 'a count on another clear table plans');
+	is($got->{'confidence'}, 0.8, 'a general table count is still confident');
+	is($got->{'plan'}{'table'}, 'notes', 'the table is notes');
+	is($got->{'plan'}{'range'}{'column'}, 'timestamp', 'its timestamp carries the range');
+	is($got->{'plan'}{'range'}{'from'}, '2026-11-30', 'the period opens on Monday');
+}
+
+# ---- writes are never planned ----------------------------------------------
+is(plan('play music'), undef, 'play is a write and is not planned');
+is(plan('set the volume'), undef, 'set is a write and is not planned');
+is(plan('add coffee appointments this week'), undef,
+	'a write intent cancels a question that would otherwise plan');
+
+# ---- ambiguity is left to the model ----------------------------------------
+is(plan('how many appointments and notes last week'), undef,
+	'two equally clear tables are ambiguous');
+is(plan('how many things last week'), undef, 'an entity the catalog does not know is not guessed');
+is(plan('how many appointments'), undef, 'a count with no period is not planned');
+is(plan('how many appointments last week and last month'), undef,
+	'two periods are ambiguous');
+
+# ---- the act controller's fast path --------------------------------------
+{
+	package DataPlannerTestController;
+	sub new { my ($class, %args) = @_; return bless { %args, rendered => undef }, $class }
+	sub param { return $_[0]->{'param'}->{ $_[1] } }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'rendered'} = $args{'json'};
+		return 1;
+	}
+}
+
+sub act {
+	my ($question, $auto, $model_text) = @_;
+	my $model_calls = 0;
+	my $c = DataPlannerTestController->new(param => {
+		model => 'test-model',
+		topic => '',
+		context => '{}',
+		page => '',
+		transcript => encode_json([ { role => 'user', content => $question } ]),
+	});
+	{
+		local *subs::rightNow = sub { 1800000000000 };
+		local *subs::device_setter = sub { 'data-planner-test' };
+		local *subs::setting_grabber = sub { undef };
+		local *subs::ai_role_thinking_effective = sub { 0 };
+		local *subs::guide_turn_prune = sub { 0 };
+		local *subs::voice_funnel_resolve = sub { { ok => 0 } };
+		local *subs::clock_zone_house = sub { 'UTC' };
+		local *subs::clock_zone_text = sub { 'Sunday, December 06 2026, 12:00pm UTC' };
+		local *help::actions_prompt = sub { '' };
+		local *help::prompt_tool_set = sub { undef };
+		local *help::live_verb_names = sub { { say => 1, data => 1 } };
+		local *help::binding_verb_names = sub { [] };
+		local *help::data_plan_question = sub { $auto };
+		local *Manager::guide_resolve_action = sub { $_[0] };
+		local *subs::render_in_subprocess = sub {
+			my ($cc, $job, $cb) = @_;
+			$model_calls++;
+			$cb->($cc, { text => $model_text, thinking => '' });
+		};
+		Manager::action_34818($c);
+	}
+	return ($c->{'rendered'}, $model_calls);
+}
+
+my $confident_plan = {
+	table  => 'appointments',
+	metric => 'count',
+	range  => { column => 'timestamp', from => '2026-11-23', to => '2026-11-30' },
+};
+
+{
+	my ($out, $calls) = act(
+		'how many appointments did I have last week',
+		{ plan => $confident_plan, confidence => 0.9 },
+		'{"action":"say","text":"the model answered"}',
+	);
+	is($out->{'action'}{'action'}, 'data', 'a confident plan answers with the data action');
+	is($out->{'action'}{'table'}, 'appointments', 'the plan table reaches the browser');
+	is($out->{'action'}{'metric'}, 'count', 'the plan metric reaches the browser');
+	is_deeply($out->{'action'}{'range'}, $confident_plan->{'range'}, 'the plan range reaches the browser');
+	is($calls, 0, 'the model is not called');
+	ok($out->{'turn'}, 'the reply names its turn');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'surface'}, 'act', 'the planned turn is an act turn');
+	is($row->{'path'}, 'data', 'the planned turn names path data');
+	is($row->{'action'}, 'data', 'the planned turn records the data action');
+	is($row->{'action_ok'}, '1', 'a planned read is recorded ok');
+	is($row->{'model'}, 'planner', 'the planned turn records the planner');
+	my $args = decode_json($row->{'action_args'} || '{}');
+	is($args->{'table'}, 'appointments', 'the plan rides as action_args');
+	is($args->{'metric'}, 'count', 'and keeps its metric');
+}
+
+{
+	my ($out, $calls) = act(
+		'how many appointments did I have last week',
+		{ plan => $confident_plan, confidence => 0.5 },
+		'{"action":"say","text":"the model answered"}',
+	);
+	is($out->{'action'}{'action'}, 'say', 'a low-confidence plan still reaches the model');
+	is($out->{'action'}{'text'}, 'the model answered', 'and the model speaks');
+	is($calls, 1, 'the model is called once');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'path'}, 'model', 'the turn is a model turn');
+}
+
+{
+	my ($out, $calls) = act(
+		'how many appointments did I have last week',
+		undef,
+		'{"action":"say","text":"the model answered"}',
+	);
+	is($out->{'action'}{'action'}, 'say', 'an undecided planner leaves the model path unchanged');
+	is($calls, 1, 'the model still runs');
+}
+
+done_testing();

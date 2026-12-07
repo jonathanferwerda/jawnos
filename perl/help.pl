@@ -1557,6 +1557,356 @@ sub _prompt_tool_set_build {
 	return \%set;
 }
 
+# ---- the deterministic data planner ----------------------------------------
+# A high-confidence analytical question can be answered without a model: when
+# the table, the metric and the period are all clear, hand DataQuery a small
+# plan and let the browser run it. This is deliberately the conservative half
+# of the `data` action - an unclear entity or period, a metric that needs a
+# column the catalog has not confirmed, and every write stay with the model.
+# Every identifier in the plan is one DataCatalog returned; an app name and a
+# date are values the person already said.
+#
+# The public shape:
+#   data_plan_question($question, %opts) -> { plan => {...}, confidence => 0..1 }
+#                                        or undef.
+# The caller decides the threshold; $DATA_PLAN_CONFIDENCE_MIN is the floor the
+# Guide's fast path uses (0.75).
+our $DATA_PLAN_CONFIDENCE_MIN = 0.75;
+
+# Words that carry no entity. `time` is here because the duration shapes read
+# it themselves before the table lookup; `app` is read as a group or a filter,
+# never as a table.
+my %DATA_PLAN_STOP = map { $_ => 1 } qw(
+	a an the and or but if then so of in on at to from by for with without
+	my our their his her its your me us them we you i he she it they
+	is are was were be been being am do does did doing done have has had
+	having what which who whom whose when where why how many much
+	show tell give list read get find look
+	this that these those there here last next
+	app apps application applications
+	time times spend spent
+);
+
+my %DATA_PLAN_ANALYTICAL = map { $_ => 1 } qw(
+	count counts counted counting number total totals summed sum average avg
+	mean per each every
+);
+
+# A write intent is never planned: the Guide's own verbs own those, and a plan
+# would be the wrong shape. Whole words and the same simple inflections the
+# learned fast path recognises.
+my %DATA_PLAN_WRITE = map { $_ => 1 } qw(
+	add create set delete remove pay send remind open play stop update undo
+	buy sell confirm make schedule cancel change edit rename move save start put
+);
+
+# Period phrases, longest first. A question naming two different periods is
+# ambiguous and is left to the model.
+my @DATA_PLAN_PERIOD = (
+	[ 'last week'  => 'last_week' ],
+	[ 'last month' => 'last_month' ],
+	[ 'last year'  => 'last_year' ],
+	[ 'this week'  => 'this_week' ],
+	[ 'this month' => 'this_month' ],
+	[ 'this year'  => 'this_year' ],
+	[ 'yesterday'  => 'yesterday' ],
+	[ 'today'      => 'today' ],
+);
+my %DATA_PLAN_PERIOD_UNIT = (
+	today      => [ 'day' ],
+	yesterday  => [ 'day' ],
+	this_week  => [ 'week', 1 ],
+	last_week  => [ 'week', 1 ],
+	this_month => [ 'month' ],
+	last_month => [ 'month' ],
+	this_year  => [ 'year' ],
+	last_year  => [ 'year' ],
+);
+my %DATA_PLAN_PERIOD_PREVIOUS = map { $_ => 1 }
+	qw(last_week last_month last_year yesterday);
+
+sub _data_plan_normal {
+	my ($question) = @_;
+	my $s = lc(defined $question ? "$question" : '');
+	$s =~ s/[\x{2018}\x{2019}]/'/g;
+	$s =~ s/[^a-z0-9]+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return $s;
+}
+
+sub _data_plan_write_intent {
+	my ($text) = @_;
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/[^a-z0-9\s]//g;
+	foreach my $word ( split /\s+/, $flat ) {
+		next unless length $word;
+		return 1 if $DATA_PLAN_WRITE{$word};
+		foreach my $suffix (qw(ing ed es s)) {
+			next unless $word =~ /\Q$suffix\E$/;
+			my $base = substr($word, 0, length($word) - length($suffix));
+			return 1 if $DATA_PLAN_WRITE{$base} || $DATA_PLAN_WRITE{$base . 'e'};
+			my $doubled = $base;
+			return 1 if $doubled =~ s/(.)\1$/$1/ && $DATA_PLAN_WRITE{$doubled};
+			last;
+		}
+	}
+	return 0;
+}
+
+sub _data_plan_period {
+	my ($norm) = @_;
+	my %found;
+	my @names;
+	foreach my $pair (@DATA_PLAN_PERIOD) {
+		my ($phrase, $name) = @{$pair};
+		next unless $norm =~ /(?<![a-z0-9])\Q$phrase\E(?![a-z0-9])/;
+		push @names, $name unless $found{$name}++;
+	}
+	return undef unless @names == 1;
+	my ($phrase) = map { $_->[0] } grep { $_->[1] eq $names[0] } @DATA_PLAN_PERIOD;
+	return { name => $names[0], phrase => $phrase };
+}
+
+sub _data_plan_bounds {
+	my ($unit, $now, $week_start) = @_;
+	my @bounds = eval { &subs::period_bounds($unit, $now, $week_start) };
+	return () unless @bounds >= 2 && defined $bounds[0] && defined $bounds[1];
+	return ($bounds[0], $bounds[1]);
+}
+
+# The period's opening and closing instants, in the house zone, from the same
+# calendar arithmetic the reports use. The previous period is read off this
+# one's own opening instant: a second before it is inside the period that just
+# ended, so month length and daylight saving stay period_bounds' business.
+sub _data_plan_period_range {
+	my ($name) = @_;
+	my $spec = $DATA_PLAN_PERIOD_UNIT{$name} or return ();
+	my ($unit, $week_start) = @{$spec};
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	if ($DATA_PLAN_PERIOD_PREVIOUS{$name}) {
+		my ($begin) = _data_plan_bounds($unit, $now, $week_start);
+		return () unless defined $begin;
+		return _data_plan_bounds($unit, $begin - 1000, $week_start);
+	}
+	return _data_plan_bounds($unit, $now, $week_start);
+}
+
+sub _data_plan_date {
+	my ($ms) = @_;
+	return undef unless defined $ms && $ms =~ /^-?\d+$/;
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	my $text = eval { &subs::clock_zone_text($ms, $zone, '%Y-%m-%d') };
+	return (defined $text && $text =~ /^\d{4}-\d{2}-\d{2}$/) ? $text : undef;
+}
+
+# One DataCatalog call per name; a column hit does not name an entity, and the
+# winner must be a real table or house synonym and clearly ahead of the next
+# table. A tie is not guessed.
+sub _data_plan_entity {
+	my ($text) = @_;
+	my @tokens = grep { length($_) > 1 && !$DATA_PLAN_STOP{$_} && !$DATA_PLAN_ANALYTICAL{$_} }
+		split ' ', $text;
+	return () unless @tokens;
+	my %best;
+	foreach my $word (@tokens) {
+		next if $word =~ /^\d+$/;
+		my $hits = eval { &subs::data_catalog_search($word) };
+		next unless ref $hits eq 'ARRAY';
+		foreach my $hit (@{$hits}) {
+			next unless ref $hit eq 'HASH';
+			next if defined $hit->{'column'} && length $hit->{'column'};
+			my $table = $hit->{'table'} // '';
+			next unless length $table;
+			my $score = 0 + ($hit->{'score'} || 0);
+			$best{$table} = $score if !exists $best{$table} || $score > $best{$table};
+		}
+	}
+	return () unless %best;
+	my @ranked = sort { $best{$b} <=> $best{$a} || $a cmp $b } keys %best;
+	return () if $best{$ranked[0]} < 85;
+	return () if @ranked > 1 && $best{$ranked[1]} > $best{$ranked[0]} - 15;
+	return ($ranked[0], $best{$ranked[0]});
+}
+
+sub _data_plan_columns {
+	my ($table) = @_;
+	my $spec = eval { &subs::data_catalog_table($table) };
+	return {} unless ref $spec eq 'HASH' && ref $spec->{'columns'} eq 'ARRAY';
+	return {
+		map { ($_->{'name'} // '') => 1 }
+		grep { ref $_ eq 'HASH' && defined $_->{'name'} && length $_->{'name'} }
+		@{ $spec->{'columns'} }
+	};
+}
+
+# A named app in the question. The word before "appointments", or the word
+# after "appointments in/for/from/of", when it is a real content word. A stop
+# word or a metric word is not an app name.
+sub _data_plan_app_word {
+	my ($text) = @_;
+	my $word;
+	if ($text =~ /(?<![a-z0-9])([a-z][a-z0-9_-]{1,})\s+appointments?(?![a-z0-9])/) {
+		$word = $1;
+	}
+	elsif ($text =~ /(?<![a-z0-9])appointments?\s+(?:in|for|from|of)\s+(?:the\s+)?([a-z][a-z0-9_-]{1,})/) {
+		$word = $1;
+	}
+	return undef unless defined $word;
+	return undef if $DATA_PLAN_STOP{$word} || $DATA_PLAN_ANALYTICAL{$word};
+	return undef if $word =~ /^\d+$/;
+	return $word;
+}
+
+sub _data_plan_this_app {
+	my ($text) = @_;
+	return 1 if $text =~ /(?<![a-z0-9])(?:this|current)\s+app(?![a-z0-9])/;
+	return 1 if $text =~ /(?<![a-z0-9])here(?![a-z0-9])/;
+	return 0;
+}
+
+sub _data_plan_app_token {
+	my ($value) = @_;
+	return undef unless defined $value && !ref $value;
+	my $t = lc "$value";
+	$t =~ s/[^a-z0-9_-]+/_/g;
+	$t =~ s/^_+|_+$//g;
+	return length $t ? $t : undef;
+}
+
+sub _data_plan_countish {
+	my ($text) = @_;
+	return 1 if $text =~ /(?<![a-z0-9])how\s+many(?![a-z0-9])/;
+	return 1 if $text =~ /(?<![a-z0-9])count(?:s|ed|ing)?(?![a-z0-9])/;
+	return 1 if $text =~ /(?<![a-z0-9])number\s+of(?![a-z0-9])/;
+	return 0;
+}
+
+sub _data_plan_time_question {
+	my ($text) = @_;
+	return 1 if $text =~ /(?<![a-z0-9])how\s+much\s+time(?![a-z0-9])/;
+	return 1 if $text =~ /(?<![a-z0-9])total\s+time(?![a-z0-9])/;
+	return 1 if $text =~ /(?<![a-z0-9])time\s+spent(?![a-z0-9])/;
+	return 0;
+}
+
+sub _data_plan_appointments {
+	my ($text, $from, $to, $window_app) = @_;
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'timestamp'};
+	my $app = _data_plan_app_word($text);
+	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($text);
+	my @filters;
+	push @filters, { column => 'app', op => '=', value => $app }
+		if defined $app && length $app && $cols->{'app'};
+	my @group;
+	push @group, 'app'
+		if $cols->{'app'} && $text =~ /(?<![a-z0-9])(?:per|by|each)\s+app(?![a-z0-9])/;
+	my %plan = (
+		table  => 'appointments',
+		metric => 'count',
+		range  => { column => 'timestamp', from => $from, to => $to },
+	);
+	$plan{'filters'} = \@filters if @filters;
+	$plan{'group'} = \@group if @group;
+	return \%plan;
+}
+
+# The app a duration question names, if any. The shape is "how much time
+# <app>", "total time <app>" or "time spent <app>"; one content word is the
+# app, two are ambiguous and leave the question to the model.
+sub _data_plan_duration_app {
+	my ($text) = @_;
+	my $t = $text;
+	$t =~ s/(?<![a-z0-9])how\s+much\s+time(?![a-z0-9])/ /;
+	$t =~ s/(?<![a-z0-9])total\s+time(?![a-z0-9])/ /;
+	$t =~ s/(?<![a-z0-9])time\s+spent(?![a-z0-9])/ /;
+	$t =~ s/(?<![a-z0-9])time(?![a-z0-9])/ /;
+	my %skip = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL);
+	$skip{'spend'} = $skip{'spent'} = $skip{'doing'} = $skip{'did'} = 1;
+	my @tokens = grep { length($_) > 1 && !$skip{$_} && $_ !~ /^\d+$/ }
+		split ' ', $t;
+	return (undef, 1) if @tokens > 1;
+	return (undef, 0) unless @tokens;
+	return ($tokens[0], 0);
+}
+
+sub _data_plan_duration {
+	my ($text, $from, $to, $window_app) = @_;
+	my $cols = _data_plan_columns('appointments_daily');
+	return undef unless $cols->{'day'} && $cols->{'total_ms'};
+	my ($app, $ambiguous) = _data_plan_duration_app($text);
+	return undef if $ambiguous;
+	$app = $window_app if !defined $app && defined $window_app && _data_plan_this_app($text);
+	return undef if defined $app && length $app && !$cols->{'app'};
+	my %plan = (
+		table  => 'appointments_daily',
+		metric => 'sum',
+		column => 'total_ms',
+		range  => { column => 'day', from => $from, to => $to },
+	);
+	$plan{'filters'} = [ { column => 'app', op => '=', value => $app } ]
+		if defined $app && length $app;
+	return \%plan;
+}
+
+sub _data_plan_table_count {
+	my ($table, $from, $to) = @_;
+	my $cols = _data_plan_columns($table);
+	return undef unless %{$cols};
+	my ($range_col) = grep { $cols->{$_} } qw(timestamp created created_at server_time);
+	return undef unless defined $range_col && length $range_col;
+	return {
+		table  => $table,
+		metric => 'count',
+		range  => { column => $range_col, from => $from, to => $to },
+	};
+}
+
+# A plan for a high-confidence analytical question, or undef. Conservative by
+# construction: a write, a missing or tied entity, a question naming no period
+# or two periods, and a duration question whose rollup is not in the catalog
+# all return undef so the model takes the turn.
+sub data_plan_question {
+	my ($question, %opts) = @_;
+	return undef unless defined $question && length "$question";
+	return undef if _data_plan_write_intent($question);
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $period = _data_plan_period($norm);
+	return undef unless $period;
+	my ($begin, $end) = _data_plan_period_range($period->{'name'});
+	return undef unless defined $begin && defined $end;
+	my $from = _data_plan_date($begin);
+	my $to = _data_plan_date($end);
+	return undef unless defined $from && defined $to && $from le $to;
+
+	my $text = $norm;
+	$text =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	my $window_app = _data_plan_app_token($opts{'app'});
+
+	if (_data_plan_time_question($text)) {
+		my $plan = _data_plan_duration($text, $from, $to, $window_app);
+		return undef unless $plan;
+		return { plan => $plan, confidence => 0.85 };
+	}
+
+	return undef unless _data_plan_countish($text);
+	my ($table) = _data_plan_entity($text);
+	return undef unless defined $table && length $table;
+	if ($table eq 'appointments') {
+		my $plan = _data_plan_appointments($text, $from, $to, $window_app);
+		return undef unless $plan;
+		return { plan => $plan, confidence => 0.9 };
+	}
+	my $plan = _data_plan_table_count($table, $from, $to);
+	return undef unless $plan;
+	return { plan => $plan, confidence => 0.8 };
+}
+
 sub actions_prompt {
 	# The action lines are generated from @gb::guide_tools (see gb.pl), so a tool is
 	# declared once and offered here automatically once it is live (not `planned`).
