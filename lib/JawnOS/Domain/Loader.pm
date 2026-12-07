@@ -173,6 +173,12 @@ our %DOMAIN_MODULE;
 	# way a domain name is reached (t/91 pins both directions).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataQuery' for qw(data_query_run data_query_sql data_query_prompt_facts _data_query_build _data_query_filter _data_query_column _data_query_value _data_query_epoch_ms _data_query_date_ok _data_query_numeric _data_query_alias _data_query_limit _data_query_quote _data_query_fail _data_query_result_error _data_query_error_text);
 
+	# The daily appointment rollup: re-aggregate the house-zone days from the
+	# appointments log into appointments_daily, so per-day/per-app questions are
+	# a small indexed read. The private helpers are mapped because AUTOLOAD is
+	# the only way a domain name is reached (t/91 pins both directions).
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Rollup' for qw(rollup_refresh rollup_rebuild rollup_check _rollup_ready _rollup_mark_ready _rollup_ensure _rollup_days _rollup_count _rollup_days_into_db _rollup_full_into_db _rollup_in_zone);
+
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.
 sub provides { return exists $DOMAIN_MODULE{ $_[0] // '' } }

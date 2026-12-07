@@ -735,6 +735,19 @@ sub update_database($data) {
 		'CREATE INDEX idx9_appts on appointments (stop_timestamp,stop_seen)',
 		'CREATE INDEX idx10_appts on appointments (duties,next_duty)',
 		'CREATE INDEX idx11_appts on appointments (app,server_time,status)',
+		# The daily appointment rollup (lib/JawnOS/Domain/Rollup.pm): one row per
+		# house-zone day, app and type. `if not exists` makes this a no-op on a
+		# database built from database/schema.sql, so it never blocks the version.
+		'create table if not exists appointments_daily (
+			day VARCHAR(10),
+			app VARCHAR(500),
+			type VARCHAR(500),
+			count INTEGER DEFAULT 0,
+			total_ms INTEGER DEFAULT 0,
+			first_ts VARCHAR(25),
+			last_ts VARCHAR(25)
+		)',
+		'create unique index if not exists idx1_appointments_daily on appointments_daily (day, app, type)',
 		'CREATE INDEX idx1_ws on websockets (app,browser_tab_id)',
 		'CREATE INDEX idx3_ws on websockets (app,browser_tab_id,remote_address)',
 		'CREATE INDEX idx2_ws on websockets (browser_tab_id)',

@@ -77,10 +77,11 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-47 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+48 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_tools (30): uuid, created_at, updated_at, server_time, ost, name, words, desc, kind, status, scope, device, app, spec, files, test_path, test_status, test_log, base_version, base_commit, spec_hash, requested_by, requested_turn, model, reviewed_by, reviewed_at, merged_at, merged_device, merged_version, note
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
+- appointments_daily (7): day, app, type, count, total_ms, first_ts, last_ts
 - backups (12): timestamp, server_time, signatorial, destination, size, reason, warranty, uuid, recipient, recipient, ost, enc_file
 - cache (10): timestamp, server_time, app, context, warranty, subcontext, device, uuid, ost, data
 - clothesline_opens (12): uuid, app, timestamp, rank, wave, in_head, browser_tab_id, device_id, hostname, server_time, ost, warranty
@@ -141,7 +142,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 760 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-3722 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+3734 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

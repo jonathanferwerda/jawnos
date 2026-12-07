@@ -386,6 +386,24 @@ CREATE INDEX idx9_appts on appointments (stop_timestamp,stop_seen);
 CREATE INDEX idx10_appts on appointments (duties,next_duty);
 CREATE INDEX idx11_appts on appointments (app,server_time,status);
 CREATE INDEX IF NOT EXISTS idx15_appts on appointments (account);
+-- The daily appointment rollup: one row per house-zone day, app and type, so
+-- "how much time programming this week" or "what time do I usually start
+-- dinner" is a small indexed read instead of a scan of the whole log. total_ms
+-- is the sum of max(0, stop_timestamp - timestamp) for the rows that have both;
+-- count counts every row on that day, stopped or not. Rollup.pm refreshes it (the
+-- jawncode tick keeps the last two days current) and scripts/rollup_refresh.pl
+-- can rebuild it. The unique index makes a refresh an INSERT OR REPLACE and is
+-- also the query path for a day/app/type read.
+CREATE TABLE IF NOT EXISTS appointments_daily (
+	day VARCHAR(10),
+	app VARCHAR(500),
+	type VARCHAR(500),
+	count INTEGER DEFAULT 0,
+	total_ms INTEGER DEFAULT 0,
+	first_ts VARCHAR(25),
+	last_ts VARCHAR(25)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx1_appointments_daily on appointments_daily (day, app, type);
 -- The Guide's find reads the appointments log by app, file and notes. A LIKE
 -- '%word%' over the whole 100k-row table is a scan; this external-content FTS5
 -- table indexes those three columns against appointments.rowid, so a search is

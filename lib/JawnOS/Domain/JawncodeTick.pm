@@ -25,6 +25,20 @@ use POSIX ();
 use Time::Local ();
 use Mojo::JSON qw(decode_json encode_json);
 
+# The tick is loaded lazily, but tests replace collaborators with
+# `local *subs::name` and expect the real module to already be loaded: a module
+# loaded afterwards installs its own sub over the mock (t/636 says this too).
+# The rollup the tick now runs reaches the settings, clock and render layers, so
+# load them with this module rather than on the first tick. A bare `perl -c` has
+# no Loader to ask, hence the eval.
+eval {
+	&subs::preload($_) for qw(
+		setting_grabber setting_setter misc_setting
+		rightNow device_setter signatorial_designer
+		clock_zone_house clock_zone_adopt
+	);
+};
+
 my $LAST_RUN_APP     = '__president';
 my $LAST_RUN_SETTING = 'jawncode_last_run';
 
@@ -453,6 +467,20 @@ sub jawncode_tick_run {
 	return 0 unless &subs::ai_house_dispatcher() eq &subs::ai_house_me();
 	my $minion = eval { &subs::minion_grabber() };
 	return 0 unless $minion && $minion->lock('jawncode_tick_run', 120);
+	# The daily appointment rollup rides this tick: the scheduler is already the
+	# one machine that runs it, and a two-day house-zone refresh at the tick's
+	# cadence keeps appointments_daily current without a second loop. It is a
+	# derived read model, so a failure is logged and the tick carries on. Only
+	# when the tick already has the house database open - a unit test with every
+	# reader stubbed has nothing to aggregate and must not open one.
+	if (ref $gb::database_holder eq 'HASH' && $gb::database_holder->{'db'}) {
+		my $rollup = eval { &subs::rollup_refresh(days => 2, now => $opts{'now'}) };
+		unless (ref $rollup eq 'HASH' && $rollup->{'ok'}) {
+			my $why = $@ || (ref $rollup eq 'HASH' ? ($rollup->{'error'} // 'unknown error') : 'no result');
+			$why =~ s/\s+/ /g;
+			eval { $subs::log->error('rollup refresh failed: ' . $why) } if $subs::log;
+		}
+	}
 	# The conditions get what the active definitions actually name; a caller may
 	# still supply either (a manual run with a known place, a test).
 	my $context = &jawncode_tick_context($opts{'now'});

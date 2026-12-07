@@ -7,6 +7,14 @@ Read this when a question is about the data model, the journal, maps or chat.
 `sync_cursors`, `sync_jobs`, `sync_snapshots`, `staged_appointments`. Guide turns: `guide_turn` (one row per answer, house-wide, with verdict and outcome). Every synced table carries `ost`
 and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep notes: `docs/AGENTS-notes.md`.
 
+**Daily appointment rollup.** `appointments_daily` is one derived row per house-zone `day`
+(YYYY-MM-DD in `clock_zone_house`, not the box's UTC day), `app` and `type`: `count` counts every
+appointment row that day, and `total_ms` sums `max(0, stop_timestamp - timestamp)` over rows with
+both. It is not synced (each machine rebuilds it). `lib/JawnOS/Domain/Rollup.pm` refreshes it:
+`rollup_refresh(days => 2)` after the first full backfill (marker `__president/rollup_ready`), the
+jawncode tick calls that every tick, and `scripts/rollup_refresh.pl --full|--days N|--check` is the
+ops entry. Read it through `DataQuery` (`table => 'appointments_daily'`) for week/day/app questions.
+
 **Data catalog.** `lib/JawnOS/Domain/DataCatalog.pm` is the read-only metadata layer a data
 question checks first, never rows or counts: `data_catalog_tables()`, `data_catalog_table($t)`
 (columns/indexes/foreign keys from PRAGMA, cached per process), `data_catalog_search($text)`
