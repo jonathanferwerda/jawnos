@@ -227,6 +227,28 @@ my $caps_answer = JSON::PP->new->canonical->encode({
 	is(scalar keys %{ $capped->{'replacements'} }, 40, 'the replacements are capped at 40');
 }
 
+# --- generation: the variant instruction reaches the model -------------------
+my $variant_show = make_show($tmp, 'Variant Show', 'Pilot.mkv');
+my ($sent_system, $sent_user) = ('', '');
+{
+	local *subs::ai_chat_role = sub {
+		my ($role, $messages) = @_;
+		($sent_system, $sent_user) = map { $_->{'content'} } @{$messages};
+		return ('{"prompt":"Variant Show.","replacements":{"Wolf":"Worf"}}', undef);
+	};
+	subs::subtitle_glossary_generate($variant_show, { force => 1 });
+}
+like($sent_user, qr/1-3 likely ASR/i, 'the ask requires 1-3 likely ASR misspellings');
+like($sent_user, qr/Worf:\s*Wolf/, 'with a Worf -> Wolf example');
+like($sent_user, qr/Ryker,\s*Reiker,\s*riker/, 'and Riker variants including a lowercase one');
+like($sent_user, qr/Geordi:\s*Jordi/, 'and a Geordi -> Jordi example');
+like($sent_user, qr/lowercase/i, 'lowercase variants are called out');
+like($sent_user, qr/existing subtitle names/i, 'the existing subtitle names are evidence');
+like($sent_user, qr/1200/, 'the prompt cap is still stated');
+like($sent_user, qr/at or under 40/, 'the replacement cap is still stated');
+like($sent_user, qr/empty/i, 'an empty map is still allowed');
+like($sent_system, qr/strict JSON/i, 'the strict-JSON contract is unchanged');
+
 # --- read-or-generate: the file is the cache ---------------------------------
 my $cache = make_show($tmp, 'Cache Show', 'One.mkv');
 my $cache_calls = 0;
@@ -271,5 +293,57 @@ for my $flag (qw(--folder --force --no-ai --print --json)) {
 like($script, qr{subtitle_glossary_generate}, 'the script calls the domain generator');
 like($script, qr{require '\./perl/subroutines\.pl'}, 'the script loads the tree it sits in');
 like($script, qr/exit\(\$ready \? 0 : 1\)/, 'the script exits on whether the file is there');
+like($script, qr/binmode\(STDOUT, ':encoding\(UTF-8\)'\)/,
+	'the script gives STDOUT a UTF-8 layer before printing');
+
+# --- the script prints valid UTF-8 even for a wide prompt --------------------
+# The script requires the whole app for its helpers, which needs config.json.
+# Preload the domain layer and mark the app require satisfied so this run stays
+# hermetic; -CA makes the folder argument a decoded (wide) string, the shape a
+# model-returned prompt has, so printing it would warn without the UTF-8 layer.
+my $run_name_bytes = "Zo\x{c3}\x{ab} \x{e5}\x{a1}\x{94} Show";
+my $run_name = decode('UTF-8', $run_name_bytes);
+my $run_show = "$tmp/$run_name_bytes";
+make_path($run_show);
+write_bytes("$run_show/S01E01.mkv", 'x');
+my $preload = "$tmp/preload-stub";
+make_path($preload);
+write_bytes("$preload/Preload.pm", <<'PRELOAD');
+package Preload;
+use strict;
+use warnings;
+BEGIN {
+	require JawnOS::Domain::Loader;
+	require JawnOS::Domain::SubtitleGlossary;
+	$INC{'./perl/subroutines.pl'} = 1;
+}
+1;
+PRELOAD
+
+my $run_err = "$tmp/glossary-stderr.txt";
+open(my $err_fh, '>', $run_err) or die "$run_err: $!";
+require IPC::Open3;
+my $pid = IPC::Open3::open3(my $in, my $out, $err_fh,
+	$^X, '-CA', "-I$root/lib", "-I$preload", '-MPreload',
+	"$root/scripts/subtitle_glossary.pl", '--folder', $run_show, '--no-ai');
+close($in);
+my $stdout = do { local $/; <$out> };
+close($out);
+waitpid($pid, 0);
+my $code = $? >> 8;
+close($err_fh);
+
+is($code, 0, 'the script exits 0 for a --no-ai glossary');
+my $stderr = read_text($run_err) // '';
+unlike($stderr, qr/Wide character in print/, 'printing a wide prompt no longer warns');
+my $stdout_text = eval { decode('UTF-8', $stdout // '') };
+ok(defined $stdout_text, 'the JSON report is valid UTF-8');
+my $report = eval { JSON::PP->new->decode($stdout_text // '') };
+is(ref $report, 'HASH', 'the report is JSON with the same shape');
+is($report->{'prompt'}, $run_name, 'the wide prompt survives the JSON output');
+is($report->{'ok'}, 1, 'the report says the glossary was written');
+
+is(subs::subtitle_glossary_read($run_show)->{'prompt'}, $run_name,
+	'the written glossary holds the same wide prompt');
 
 done_testing();

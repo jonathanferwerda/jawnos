@@ -390,7 +390,7 @@ sub subtitle_glossary_generate($folder, $opts) {
 				. join(', ', @{ $seed->{'names'} }) . "\n";
 		}
 		my $system = 'You maintain a subtitle spelling glossary for one television show. '
-			. 'Whisper mishears proper names; map the likely misspelling to the canonical name. '
+			. 'Whisper mishears proper names; map each likely ASR or phonetic misspelling to the canonical spelling. '
 			. 'Use only names you are confident belong to this show. '
 			. 'Answer with strict JSON only, no prose and no markdown.';
 		my $ask = 'Show: ' . $seed->{'title'} . "\n"
@@ -398,9 +398,12 @@ sub subtitle_glossary_generate($folder, $opts) {
 			. (length $seed->{'parent'} ? 'Parent folder: ' . $seed->{'parent'} . "\n" : '')
 			. "Episodes:\n" . ($episode_list ne '' ? $episode_list : '- (none listed)') . "\n"
 			. $sample
+			. 'For each main character, give the canonical spelling and add 1-3 likely ASR or phonetic misspellings to the replacement map '
+			. '(e.g. Worf: Wolf; Riker: Ryker, Reiker, riker; Geordi: Jordi). '
+			. 'Include lowercase variants when the recogniser commonly lowercases a name, and use the existing subtitle names as evidence. '
 			. 'Return ONLY JSON: {"prompt":"one or two sentences naming the show and its main characters with their canonical spellings","replacements":{"a likely ASR misspelling":"the canonical spelling"}}. '
-			. 'Keep the prompt at or under 1200 characters and the replacements at or under 40. '
-			. 'An empty replacements object is allowed when no name is likely to be misheard.';
+			. 'Keep the prompt at or under 1200 characters and the replacements at or under 40; '
+			. 'an empty replacements object is still allowed if the model is unsure.';
 
 		$@ = '';
 		my ($reply, $chat_error) = eval {

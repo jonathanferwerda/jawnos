@@ -29,6 +29,12 @@ use warnings;
 use FindBin;
 use JSON::PP ();
 
+# A model's prompt or a show name may carry wide characters. Give both output
+# streams a UTF-8 layer so JSON::PP's character string is encoded on the way
+# out instead of warning "Wide character in print".
+binmode(STDOUT, ':encoding(UTF-8)');
+binmode(STDERR, ':encoding(UTF-8)');
+
 my %opt = (
 	folder => '', force => 0, no_ai => 0,
 	print => 0, json => 0, help => 0, bad => '',
