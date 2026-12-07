@@ -453,21 +453,29 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 		return;
 	}
 	if ($action eq 'generate') {
-		# The season button belongs to a show folder, not to the root that holds
-		# every unrelated video. Always mode still prepares one film in a root.
-		my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
-		if ($root{$folder}) {
-			$c->render(json => {
-				ok => 1, queued => 0, scanning => 0, done => 0,
-				season_total => 0, season_ready => 0, season_missing => 0,
-				whisper => &subs::whisper_available() ? 1 : 0,
-				reason => 'the file is not in a show folder', folder => $folder,
-			});
-			return;
-		}
+		# The scope says how far the press reaches: one episode, or the whole
+		# season. The season button belongs to a show folder, not to the root that
+		# holds every unrelated video, but a single episode may be transcribed
+		# wherever it sits because the run is that file alone. Always mode still
+		# prepares one film in a root too.
 		my $force = $c->param('force') ? 1 : 0;
-		my $status = &subs::music_subtitle_generate_status($folder, $file, $force);
-		$c->render(json => { %{$status}, folder => $folder });
+		my $scope = lc($c->param('scope') // '');
+		my $one = ($scope eq 'episode') ? $file : undef;
+		unless (defined $one && length $one) {
+			my %root = map { &subs::home($_) } @{($music_config->{'folders'} || [])};
+			if ($root{$folder}) {
+				$c->render(json => {
+					ok => 1, queued => 0, scanning => 0, done => 0,
+					season_total => 0, season_ready => 0, season_missing => 0,
+					file_ready => 0,
+					whisper => &subs::whisper_available() ? 1 : 0,
+					reason => 'the file is not in a show folder', folder => $folder,
+				});
+				return;
+			}
+		}
+		my $status = &subs::music_subtitle_generate_status($folder, $one, $force);
+		$c->render(json => { %{$status}, folder => $folder, scope => (defined $one && length $one) ? 'episode' : 'season' });
 		return;
 	}
 	if ($action eq 'glossary') {

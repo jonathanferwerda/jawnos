@@ -32,6 +32,12 @@ like($markup, qr/&subs::ui\('Existing'\)/, 'Existing is translated');
 like($markup, qr/&subs::ui\('Always'\)/, 'Always is translated');
 like($markup, qr/id="<%= \$miss %>_learn_subtitles"/, 'the season button exists');
 like($markup, qr/&subs::ui\('Generate subtitles'\)/, 'and its label is translated');
+like($markup, qr/id="<%= \$miss %>_subtitle_scope"/, 'the Generate for scope picker exists');
+like($markup, qr/<option value="episode"/, 'with this episode as a scope');
+like($markup, qr/<option value="season" selected>/, 'and whole season as the default');
+like($markup, qr/&subs::ui\('This episode'\)/, 'the episode scope is translated');
+like($markup, qr/&subs::ui\('Whole season'\)/, 'and the season scope');
+like($markup, qr/data-episode-label="<%= &subs::ui\('Episode Subtitled'\) %>"/, 'the button carries an episode-done label');
 like($markup, qr/id="<%= \$miss %>_subtitle_status"/, 'the status line exists');
 like($markup, qr/id="<%= \$miss %>_subtitle_progress"/, 'and the progress bar');
 my @toggles = ($markup =~ /id="<%= \$id %>_subtitle_toggle"/g);
@@ -49,6 +55,12 @@ like($js, qr/musicSettingSave\(\{ app: 'music', setting: 'subtitles', value: mod
 like($js, qr/musicSubtitlePost\('prepare'/, 'Always prepares the episode');
 like($js, qr/musicSubtitlePost\('status'/, 'the player polls the status');
 like($js, qr/musicSubtitlePost\('generate'/, 'the season button starts a run');
+like($js, qr/function musicSubtitleScope\(\)/, 'the scope is read from the picker');
+like($js, qr/\$\(document\)\.on\('change', '\.music_subtitle_scope'/, 'a scope change repaints the button');
+like($js, qr/scope: musicSubtitleScope\(\)/, 'and sent with Generate and Replace');
+like($js, qr/function musicSubtitleEpisodeState\(entry\)/, 'one episode has its own readiness');
+like($js, qr/Transcribe this episode again, replacing existing subtitles/, 'and Replace names the episode it will run');
+like($js, qr/var done = \(scope === 'episode'\) \? musicSubtitleEpisodeState\(entry\)\.file_ready : state\.done;/, 'the button asks the episode or the season by scope');
 like($js, qr/function musicSubtitleSeasonCheck\(entry\)/, 'the season status is read once per row');
 like($js, qr/musicSubtitleTrackStart\(url, tree\.songs\[0\]\);/, 'a new film starts its track through the mode');
 
@@ -56,6 +68,8 @@ my $routes = read_file("$root/perl/Music/08_music_routes.pl");
 like($routes, qr{Manager::app->routes->post\('/music/subtitle'}, 'the subtitle route exists');
 like($routes, qr/action eq 'prepare'/, 'it prepares one episode');
 like($routes, qr/action eq 'generate'/, 'it generates a season');
+like($routes, qr/\$c->param\('scope'\)/, 'and reads the Generate for scope');
+like($routes, qr/my \$one = \(\$scope eq 'episode'\) \? \$file : undef;/, 'which narrows the run to one file');
 like($routes, qr/music_subtitle_scan_status/, 'and reports the read-only status');
 
 my $manager = read_file("$root/lib/JawnOS/Manager/Part04.pm");
@@ -220,20 +234,39 @@ is($pf{'percent'}, 50, 'the supplied percent is not recomputed');
 
 # --- the season status ------------------------------------------------------
 $T665_CACHE{'subtitle_job'} = undef;
-my $gen = subs::music_subtitle_generate_status($dir, "$pdir/Ready.mp4", 0);
+my $gen = subs::music_subtitle_generate_status($dir, undef, 0);
 is($gen->{'done'}, 0, 'a folder with a missing sidecar is not done');
 is($gen->{'season_missing'}, 1, 'and names the gap');
 
 my $empty = tempdir(CLEANUP => 1);
-$gen = subs::music_subtitle_generate_status($empty, "$pdir/Ready.mp4", 0);
+$gen = subs::music_subtitle_generate_status($empty, undef, 0);
 like($gen->{'reason'} // '', qr/no episodes/, 'an empty folder says so');
+
+# --- one episode, or the whole season ---------------------------------------
+# The route hands generate_status a file only when the scope is episode; that
+# makes done mean this file's sidecar and the run cover one file.
+my $ready_ep = subs::music_subtitle_generate_status($dir, "$dir/Show S01E01.mp4", 0);
+is($ready_ep->{'done'}, 1, 'a ready episode is done on its own');
+is($ready_ep->{'file_ready'}, 1, 'and reports its own readiness');
+
+our $T665_ENQUEUE_FILE;
+*subs::music_subtitle_generate_enqueue = sub {
+	my ($folder, $file, $force) = @_;
+	$T665_ENQUEUE_FILE = $file;
+	return 1;
+};
+my $one_ep = subs::music_subtitle_generate_status($dir, "$dir/Show S01E02.mkv", 0);
+is($T665_ENQUEUE_FILE, "$dir/Show S01E02.mkv", 'a one-episode run enqueues just that file');
+is($one_ep->{'queued'}, 1, 'and starts it');
+is($one_ep->{'total'}, 1, 'with a total of one');
+is($one_ep->{'file_ready'}, 0, 'the missing episode is not ready');
 
 # --- the button is wired, and a running job is picked up ---------------------
 like($js, qr/\$\(document\)\.on\('click', '\.music_learn_subtitles'/,
 	'the season button has a click handler');
 like($js, qr/musicSubtitleScanBegin\(entry, r\);/, 'a status scan starts the progress poll with the known season');
-like($js, qr/musicSubtitleStatus\('This season already has subtitles'/,
-	'a complete season says so instead of doing nothing');
+like($js, qr/scope === 'episode' \? 'This episode already has subtitles' : 'This season already has subtitles'/,
+	'a complete season or episode says so instead of doing nothing');
 like($js, qr/force \? 'Checking the season…' : 'Generating subtitles…'/,
 	'a forced press says Checking the season');
 like($js, qr/var count = total > 0/,

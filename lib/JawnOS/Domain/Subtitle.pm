@@ -960,26 +960,35 @@ sub music_subtitle_generate_enqueue($folder, $file, $force) {
 	return 1;
 }
 
-# What the Generate subtitles button reads. Done means every episode in the
-# folder already has a sidecar; a forced press ignores that and runs again.
+# What the Generate subtitles button reads. With a file it answers for that one
+# episode (done means its sidecar exists); without one it answers for the folder
+# (done means every episode has a sidecar). A forced press ignores that and runs
+# again.
 sub music_subtitle_generate_status($folder, $file, $force) {
 	my $not_show = {
 		ok => 1, queued => 0, scanning => 0, done => 0,
 		season_total => 0, season_ready => 0, season_missing => 0,
+		file_ready => 0,
 		whisper => &whisper_available() ? 1 : 0,
 		reason => 'the file is not in a show folder',
 	};
 	return $not_show unless defined $folder && length $folder && -d $folder;
+	my $one = (defined $file && length $file) ? 1 : 0;
 	my $counts = &music_subtitle_counts($folder);
 	my $flags = {
 		season_total   => $counts->{'total'} + 0,
 		season_ready   => $counts->{'ready'} + 0,
 		season_missing => $counts->{'missing'} + 0,
+		file_ready     => ($one && &music_subtitle_ready($file)) ? 1 : 0,
 		whisper        => &whisper_available() ? 1 : 0,
 	};
-	return { %{$not_show}, %{$flags}, reason => 'there are no episodes in this folder' } if $counts->{'total'} < 1;
-	if (!$force && $counts->{'missing'} < 1) {
-		return { ok => 1, queued => 0, scanning => 0, done => 1, %{$flags} };
+	return { %{$not_show}, %{$flags}, reason => 'there are no episodes in this folder' }
+		if !$one && $counts->{'total'} < 1;
+	if (!$force) {
+		return { ok => 1, queued => 0, scanning => 0, done => 1, %{$flags} }
+			if $one && $flags->{'file_ready'};
+		return { ok => 1, queued => 0, scanning => 0, done => 1, %{$flags} }
+			if !$one && $counts->{'missing'} < 1;
 	}
 	my $key = &music_subtitle_key($folder);
 	my $running = &cache_get({ app => 'music', context => 'subtitle_job', subcontext => $key });
@@ -992,14 +1001,14 @@ sub music_subtitle_generate_status($folder, $file, $force) {
 	}
 	if (eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) }) {
 		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags},
-			state => 'scanning', phase => 'running', done => 0, total => $flags->{'season_total'},
+			state => 'scanning', phase => 'running', done => 0, total => ($one ? 1 : $flags->{'season_total'}),
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0 };
 	}
-	my $queued = &music_subtitle_generate_enqueue($folder, undef, $force);
+	my $queued = &music_subtitle_generate_enqueue($folder, $one ? $file : undef, $force);
 	if ($queued) {
 		return {
 			ok => 1, queued => 1, scanning => 0, done => 0, %{$flags},
-			state => 'scanning', phase => '', done => 0, total => $counts->{'total'},
+			state => 'scanning', phase => '', done => 0, total => ($one ? 1 : $counts->{'total'}),
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
 		};
 	}

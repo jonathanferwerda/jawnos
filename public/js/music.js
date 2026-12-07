@@ -4805,6 +4805,19 @@ function musicSubtitlePaintSelect(mode) {
 	if (select.value !== mode) { select.value = mode; }
 }
 
+function musicSubtitleScopeSelect() {
+	var miss = $('#video').attr('miss') || '';
+	return miss ? document.getElementById(miss + '_subtitle_scope') : null;
+}
+
+// How far Generate and Replace reach. Whole season is the default and the
+// panel's long-standing behaviour; the picker only narrows it to the episode
+// on screen, so a window that has never touched it still runs the season.
+function musicSubtitleScope() {
+	var select = musicSubtitleScopeSelect();
+	return (select && select.value === 'episode') ? 'episode' : 'season';
+}
+
 function musicSubtitleUrl(url) {
 	if (!url) { return ''; }
 	return url + (url.indexOf('?') >= 0 ? '&' : '?') + 'subtitle=yes';
@@ -5288,6 +5301,18 @@ function musicSubtitleSeasonLabel(button, name, fallback) {
 	return fixed || ((typeof jawnosT == 'function') ? jawnosT(fallback) : fallback);
 }
 
+// This episode's own readiness, kept under its per-file key: the folder entry is
+// replaced whenever another episode reports, so it cannot answer for this one.
+function musicSubtitleEpisodeState(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	var key = musicSubtitleSeasonKey(entry);
+	var st = musicSubtitle.season[key] || {};
+	return {
+		file_ready: st.file_ready ? 1 : 0,
+		whisper: st.whisper === undefined ? true : !!st.whisper
+	};
+}
+
 function musicSubtitleArmedClear() {
 	if (musicSubtitle.armed.timer) { clearTimeout(musicSubtitle.armed.timer); }
 	musicSubtitle.armed.key = '';
@@ -5322,12 +5347,24 @@ function musicSubtitleSeasonPaint(entry) {
 		musicSubtitleArmedClear();
 	}
 	var state = musicSubtitleSeasonState(entry);
+	var episode = musicSubtitleEpisodeState(entry);
+	var scope = musicSubtitleScope();
+	// Replace follows the same scope, so its hint names the run it will start.
+	var miss = $('#video').attr('miss') || '';
+	var replace = miss ? $('#' + miss + '_regenerate_subtitles') : $();
+	if (replace.length) {
+		var replaceHint = scope === 'episode'
+			? T('Transcribe this episode again, replacing existing subtitles')
+			: T('Transcribe this season again, replacing existing subtitles');
+		replace.attr('hint', replaceHint).attr('title', replaceHint);
+	}
 	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) {
 		button.prop('disabled', true);
 		var working = musicSubtitleSeasonLabel(button, 'working', 'Generating…');
 		// The sidecars already on disk are the person's progress; the status
-		// line names the episode in flight, this names the season's total.
-		if (state.total > 0) { working += ' (' + state.ready + '/' + state.total + ')'; }
+		// line names the episode in flight, this names the season's total. A
+		// one-episode run has no season total to show.
+		if (scope === 'season' && state.total > 0) { working += ' (' + state.ready + '/' + state.total + ')'; }
 		if (button.text() !== working) { button.text(working); }
 		return;
 	}
@@ -5335,17 +5372,27 @@ function musicSubtitleSeasonPaint(entry) {
 	var text, hint;
 	if (musicSubtitle.armed.key) {
 		text = musicSubtitleSeasonLabel(button, 'armed', 'Click again to check');
-		hint = T('Click twice to check the season again');
+		hint = scope === 'episode'
+			? T('Click twice to check this episode again')
+			: T('Click twice to check the season again');
 	}
-	else if (state.done) {
-		text = musicSubtitleSeasonLabel(button, 'learned', 'Season Subtitled');
-		hint = T('Click twice to check the season again');
+	else if (scope === 'episode' ? episode.file_ready : state.done) {
+		text = scope === 'episode'
+			? musicSubtitleSeasonLabel(button, 'episode', 'Episode Subtitled')
+			: musicSubtitleSeasonLabel(button, 'learned', 'Season Subtitled');
+		hint = scope === 'episode'
+			? T('Click twice to check this episode again')
+			: T('Click twice to check the season again');
 	}
 	else {
 		text = musicSubtitleSeasonLabel(button, 'learn', 'Generate subtitles');
-		if (state.total > 0) { text += ' (' + state.ready + '/' + state.total + ')'; }
-		hint = T("Generate this season's subtitles");
-		if (!state.whisper) { hint = T('whisper.cpp is not installed on this machine'); }
+		if (scope === 'season' && state.total > 0) { text += ' (' + state.ready + '/' + state.total + ')'; }
+		hint = scope === 'episode'
+			? T("Generate this episode's subtitles")
+			: T("Generate this season's subtitles");
+		if (!(scope === 'episode' ? episode.whisper : state.whisper)) {
+			hint = T('whisper.cpp is not installed on this machine');
+		}
 	}
 	if (button.text() !== text) { button.text(text); }
 	button.attr('hint', hint).attr('title', hint);
@@ -5369,6 +5416,7 @@ function musicSubtitleSeasonCheck(entry) {
 		musicSubtitle.season[folder] = {
 			total: parseInt(r.season_total, 10) || 0,
 			ready: parseInt(r.season_ready, 10) || 0,
+			file_ready: r.file_ready ? 1 : 0,
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
@@ -5418,6 +5466,7 @@ function musicSubtitleScanTick(entry, key) {
 		musicSubtitle.season[folder] = {
 			total: parseInt(r.season_total, 10) || 0,
 			ready: parseInt(r.season_ready, 10) || 0,
+			file_ready: r.file_ready ? 1 : 0,
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
@@ -5465,7 +5514,7 @@ function musicSubtitleDetect(entry, force) {
 	musicSubtitle.pending[key] = 1;
 	musicSubtitleSeasonPaint(entry);
 	musicSubtitleStatus(force ? 'Checking the season…' : 'Generating subtitles…');
-	musicSubtitlePost('generate', entry, { force: force ? 1 : 0 }, function (r) {
+	musicSubtitlePost('generate', entry, { force: force ? 1 : 0, scope: musicSubtitleScope() }, function (r) {
 		delete musicSubtitle.pending[key];
 		delete musicSubtitle.generateRetry[key];
 		r = r || {};
@@ -5473,6 +5522,7 @@ function musicSubtitleDetect(entry, force) {
 		musicSubtitle.season[folder] = {
 			total: parseInt(r.season_total, 10) || 0,
 			ready: parseInt(r.season_ready, 10) || 0,
+			file_ready: r.file_ready ? 1 : 0,
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
@@ -9137,16 +9187,29 @@ $(document).on('change', '.music_subtitle_language', function () {
 	musicSettingSave({ app: 'music', setting: 'subtitles_language', value: value });
 });
 
+// A change of reach repaints the button at once and reads this episode's own
+// readiness, which the season check may not have asked for yet.
+$(document).on('change', '.music_subtitle_scope', function () {
+	var entry = musicCurrentEntry() || {};
+	musicSubtitleArmedClear();
+	delete musicSubtitle.seasonChecked[musicSubtitleSeasonKey(entry)];
+	musicSubtitleSeasonCheck(entry);
+	musicSubtitleSeasonPaint(entry);
+});
+
 // The season button. A season with missing episodes starts at once. A season
 // that already has every sidecar says so on the first click and only arms a
-// recheck, so a look at the panel cannot start a run by accident.
+// recheck, so a look at the panel cannot start a run by accident. With the
+// scope on This episode it reads the episode on screen instead of the season.
 $(document).on('click', '.music_learn_subtitles', function (e) {
 	e.preventDefault();
 	if ($(this).prop('disabled')) { return; }
 	var entry = musicCurrentEntry() || {};
 	var state = musicSubtitleSeasonState(entry);
 	var key = musicSubtitleSeasonKey(entry);
-	if (!state.done) {
+	var scope = musicSubtitleScope();
+	var done = (scope === 'episode') ? musicSubtitleEpisodeState(entry).file_ready : state.done;
+	if (!done) {
 		musicSubtitleArmedClear();
 		musicSubtitleDetect(entry, false);
 		return;
@@ -9156,7 +9219,7 @@ $(document).on('click', '.music_learn_subtitles', function (e) {
 		musicSubtitleDetect(entry, true);
 		return;
 	}
-	musicSubtitleStatus('This season already has subtitles', 4000);
+	musicSubtitleStatus(scope === 'episode' ? 'This episode already has subtitles' : 'This season already has subtitles', 4000);
 	musicSubtitleArm(entry);
 });
 
@@ -9200,10 +9263,11 @@ $(document).on('click', '.music_learn_subtitles_names', function (e) {
 	});
 });
 
-// Replace subtitles re-transcribes the season even where sidecars exist, so a
-// better model or a learned glossary can replace them. A stray click must not
-// cost a season's work: the first press arms it, and a second press in the
-// same few seconds starts the forced run.
+// Replace subtitles re-transcribes the run's files even where sidecars exist, so
+// a better model or a learned glossary can replace them. It follows the same
+// Generate for scope as Generate: the whole season, or the episode on screen. A
+// stray click must not cost a season's work: the first press arms it, and a
+// second press in the same few seconds starts the forced run.
 $(document).on('click', '.music_regenerate_subtitles', function (e) {
 	e.preventDefault();
 	var button = $(this);
