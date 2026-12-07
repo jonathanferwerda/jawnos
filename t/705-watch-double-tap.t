@@ -51,6 +51,8 @@ like( $jw_sleep, qr/watch\.loopSensor\(\);\s*tapWake = false;/,
 # --- the doze beat wakes on it like the crown ---------------------------------
 like( $jw_doze, qr/if \(tapWake\) \{\s*\/\/[\s\S]{0,300}?Serial\.println\("\[tap\] double tap: lighting the screen"\);\s*tapWake = false;\s*tilt_wake_short = true;\s*pmuIrq = true;\s*break;/,
 	'the doze beat wakes on a double tap like a crown click' );
+like( $jw_doze, qr/millis\(\) - sensor_poll_at >= 100[\s\S]{0,500}?watch\.loopSensor\(\);\s*\n\s*\}\s*\n\s*if \(tapWake\)/,
+	'and polls the latched tap at the ~100 ms nap cadence, not only every 500 ms' );
 
 # --- the light-sleep nap reads it after sampling ------------------------------
 like( $jw_sleep, qr/wakeup_reason == ESP_SLEEP_WAKEUP_TIMER && tiltWake\) \{[\s\S]{0,900}?if \(tapWake\) \{/,

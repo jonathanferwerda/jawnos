@@ -122,6 +122,12 @@ static bool accel_sample(float &x, float &y, float &z) {
 // the return to rest firing.
 #define WRIST_RAISE_Z_SIGN (-1.0f)
 #define WRIST_REARM_DEG  30.0f  // after a look, swing this far off it to re-arm
+// Runtime copies of the two field-specific knobs. A live capture can set them
+// from the USB console without a rebuild ("tilt sign 1|-1", "tilt band <low>
+// <high>"), then the settled values get baked back into the macros above.
+static float wrist_look_zlow = WRIST_LOOK_ZLOW;
+static float wrist_look_zhigh = WRIST_LOOK_ZHIGH;
+static float wrist_raise_sign = WRIST_RAISE_Z_SIGN;
 static bool wrist_have = false;
 static bool wrist_rose = false;
 static float wrist_lx = 0, wrist_ly = 0, wrist_lz = 0;     // low-passed pose
@@ -270,8 +276,8 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       // Only a turn toward the face qualifies: this is the guard the old z
       // window alone could not make, because pose is marginal and the field
       // watch reads the opposite way to the captures.
-      bool toward_face = dz * WRIST_RAISE_Z_SIGN > 0.0f;
-      bool in_band = wrist_lz > WRIST_LOOK_ZLOW && wrist_lz < WRIST_LOOK_ZHIGH;
+      bool toward_face = dz * wrist_raise_sign > 0.0f;
+      bool in_band = wrist_lz > wrist_look_zlow && wrist_lz < wrist_look_zhigh;
       wrist_rose = false;
       // Rebase the settled pose on EVERY settled turn, accepted or rejected.
       // Rejecting without moving the "before" left it at the pre-raise pose, so

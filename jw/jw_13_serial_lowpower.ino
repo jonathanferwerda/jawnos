@@ -25,6 +25,10 @@ static void tilt_serial_command(String line) {
     // while this runs. If a raise is said while dozing, the doze should end
     // and the screen sit for a short look.
     wrist_sim = true;
+    // those captures turned z UP toward the face; the runtime sign may be the
+    // field default (-1), so pin +1 for the replay and put it back afterwards
+    float saved_sign = wrist_raise_sign;
+    wrist_raise_sign = 1.0f;
     // phase 1: the worn raise -- arm hanging at the side, then a fast turn up
     // to the face (the real dwell settled at z 7.4). Must detect.
     wristPollReset();
@@ -69,6 +73,7 @@ static void tilt_serial_command(String line) {
       delay(30);
     }
     wrist_sim = false;
+    wrist_raise_sign = saved_sign;
     Serial.printf("[tiltsim] worn raise=%s walk=%s back=%s\n",
                   look ? "detected" : "MISSED", pickup ? "detected" : "MISSED",
                   set_down ? "FIRED" : "quiet");
@@ -93,9 +98,30 @@ static void tilt_serial_command(String line) {
     tiltDbg = was;
   }
   else if (line == "tilt status") {
-    Serial.printf("[tilt] wake=%d dbg=%d armed=%d rose=%d have=%d lz=%.1f sz=%.1f\n",
+    Serial.printf("[tilt] wake=%d dbg=%d armed=%d rose=%d have=%d lz=%.1f sz=%.1f sign=%+.0f band=%.1f..%.1f\n",
                   (int)tiltWake, (int)tiltDbg, (int)wrist_armed, (int)wrist_rose,
-                  (int)wrist_have, wrist_lz, wrist_sz);
+                  (int)wrist_have, wrist_lz, wrist_sz, wrist_raise_sign,
+                  wrist_look_zlow, wrist_look_zhigh);
+  }
+  else if (line.startsWith("tilt sign")) {
+    // tune the raise direction from a capture: the 2026-10 poses turned z up
+    // (+1); a watch that lights on the way down usually needs -1
+    float s = 0;
+    if (sscanf(line.c_str(), "tilt sign %f", &s) == 1 && (s == 1.0f || s == -1.0f)) {
+      wrist_raise_sign = s;
+    }
+    Serial.printf("[tilt] raise sign %+.0f (toward face when dz %s 0)\n",
+                  wrist_raise_sign, wrist_raise_sign > 0 ? ">" : "<");
+  }
+  else if (line.startsWith("tilt band")) {
+    // tune the settled-pose window: the look must land above <low> and below
+    // <high>; keep the resting/away pose outside it
+    float lo = 0, hi = 0;
+    if (sscanf(line.c_str(), "tilt band %f %f", &lo, &hi) == 2 && hi > lo) {
+      wrist_look_zlow = lo;
+      wrist_look_zhigh = hi;
+    }
+    Serial.printf("[tilt] band %.1f..%.1f\n", wrist_look_zlow, wrist_look_zhigh);
   }
   else if (line == "vol+" || line == "vol up" || line == "vol-" || line == "vol down") {
     // The watch has no Vol+/- key of its own yet (the Configure slider is this

@@ -580,7 +580,15 @@ static void doze_until_crown(uint32_t until_ms = 0, bool recheck_usb = false) {
     if (until_ms && (int32_t)(until_ms - beat_end) < 0) {
       beat_end = until_ms;      // do not overshoot the deadline by a whole beat
     }
+    uint32_t sensor_poll_at = 0;
     while (!pmuIrq && (int32_t)(beat_end - millis()) > 0) {
+      if (millis() - sensor_poll_at >= 100) {
+        // the doze beat is 500 ms, but a double tap must be read at the same
+        // ~100 ms cadence the light-sleep nap uses; loopSensor() dispatches the
+        // latched sensor event without arming SENSOR_INT as a wake source
+        sensor_poll_at = millis();
+        watch.loopSensor();
+      }
       if (tapWake) {
         // a double tap wants the screen and is not an ESP wake source
         // (SENSOR_INT stays unarmed), so it is read on this next beat;
