@@ -564,12 +564,6 @@ sub pen_message {
 		}
 	}
 
-	# The global ~/.president/pen word tally is retired. These two names stay
-	# defined only because the domain loader's map still lists them; nothing
-	# calls them and they do no work.
-	sub statement_preparer() { return $_[1] }
-	sub word_reader() { return $_[1] }
-
 	my $response_text = '';
 
 

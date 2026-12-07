@@ -86,6 +86,56 @@ sub _guide_audit_avg {
 	return int($sum / scalar(@{$values}) + 0.5);
 }
 
+# A bare pronoun or ellipsis names no subject of its own: "it", "that", "do it",
+# "turn it up", "the one". A control verb or filler may surround the pronoun; any
+# other word is a real subject, so the question is not bare. The audit uses this
+# to find the turns where a person leaned on the memory to know what "it" meant.
+my %BARE_PRONOUN = map { $_ => 1 } qw(it that this them those these one);
+my %BARE_CONTROL = map { $_ => 1 } qw(
+	do turn play pause stop start open close show read delete remove mute unmute
+	set make put give get take bring send add change fix run launch call check
+	tell find move skip next previous resume replay
+);
+my %BARE_FILLER = map { $_ => 1 } qw(
+	please now again just up down on off for me to a an and the
+	can could would will you i we
+);
+sub _guide_audit_bare_pronoun {
+	my ($question) = @_;
+	return 0 unless defined $question && length $question;
+	my $q = lc "$question";
+	$q =~ s/[^a-z0-9\s]//g;
+	my @words = grep { length } split /\s+/, $q;
+	return 0 unless @words;
+	my $pronoun = 0;
+	foreach my $word ( @words ) {
+		if ($BARE_PRONOUN{$word}) { $pronoun = 1; next }
+		next if $BARE_CONTROL{$word} || $BARE_FILLER{$word};
+		return 0;
+	}
+	return $pronoun ? 1 : 0;
+}
+
+# The explicit recall phrases memory_recall_query() uses, so the audit counts a
+# recall turn the same way the memory does. The ledger has no recall column, so
+# the question is the only signal it can read.
+sub _guide_audit_recall_phrase {
+	my ($question) = @_;
+	return 0 unless defined $question && length $question;
+	my $flat = lc "$question";
+	return ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/) ? 1 : 0;
+}
+
+# The outcome labels the memory category treats as a miss. A bare pronoun that
+# failed means the focus the person leaned on was wrong or gone.
+my %MEMORY_MISS_OUTCOME = map { $_ => 1 } qw(failed ignored unverified undone);
+sub _guide_audit_memory_miss {
+	my ($outcome) = @_;
+	$outcome = defined $outcome ? lc "$outcome" : '';
+	return 1 unless length $outcome;
+	return $MEMORY_MISS_OUTCOME{$outcome} ? 1 : 0;
+}
+
 # The whole report, from rows already in memory. No database, no settings, no
 # writes - which is what lets t/591 pass fixture turns straight in. opts:
 #   days       window length (default 7)
@@ -113,6 +163,9 @@ sub guide_audit_report {
 	my ($verdict_good, $verdict_bad, $verdict_unrated) = (0, 0, 0);
 	my ($action_yes, $action_no, $action_unknown) = (0, 0, 0);
 	my (%sig_count, %sig_question, %sig_ts);
+	my (%memory_pronoun, $memory_recall_total, $memory_recall_success);
+	$memory_pronoun{$_} = 0 for qw(failed ignored unverified missing);
+	my (@memory_pronoun_items, @memory_recall_items);
 	my @items;
 
 	foreach my $row ( @{$rows} ) {
@@ -159,6 +212,35 @@ sub guide_audit_report {
 		my $topic = defined $row->{'topic'} ? "$row->{'topic'}" : '';
 		$topics{$topic}++ if length $topic;
 
+		# Memory: a bare pronoun that failed, and every explicit recall turn.
+		my $bare_pronoun = _guide_audit_bare_pronoun($row->{'question'});
+		my $recall_phrase = _guide_audit_recall_phrase($row->{'question'});
+		my $memory_miss = _guide_audit_memory_miss($outcome);
+		if ($bare_pronoun && $memory_miss) {
+			my $label = length $outcome ? $outcome : 'missing';
+			$label = 'failed' if $label eq 'undone';
+			$memory_pronoun{$label}++ if exists $memory_pronoun{$label};
+			push @memory_pronoun_items, {
+				outcome => length $outcome ? $outcome : 'missing',
+				topic => $topic,
+				path => $path,
+				question => defined $row->{'question'} ? "$row->{'question'}" : '',
+				ts => $ts,
+			};
+		}
+		if ($recall_phrase) {
+			$memory_recall_total++;
+			$memory_recall_success++ unless $memory_miss;
+			push @memory_recall_items, {
+				outcome => length $outcome ? $outcome : 'missing',
+				succeeded => $memory_miss ? 0 : 1,
+				topic => $topic,
+				path => $path,
+				question => defined $row->{'question'} ? "$row->{'question'}" : '',
+				ts => $ts,
+			};
+		}
+
 		my $verb = defined $row->{'action'} ? "$row->{'action'}" : '';
 		if (length $verb) {
 			my $entry = ($verbs{$verb} ||= { n => 0, failed => 0 });
@@ -187,6 +269,15 @@ sub guide_audit_report {
 			question => defined $row->{'question'} ? "$row->{'question'}" : '',
 		};
 	}
+
+	# Memory: the bare-pronoun misses and the explicit recall turns. The ledger
+	# has no recall flag, so the question is what the audit reads.
+	my $pronoun_total = 0;
+	$pronoun_total += $memory_pronoun{$_} for qw(failed ignored unverified missing);
+	my @pronoun_shown = sort { $b->{'ts'} <=> $a->{'ts'} } @memory_pronoun_items;
+	@pronoun_shown = @pronoun_shown[0 .. $limit - 1] if @pronoun_shown > $limit;
+	my @recall_shown = sort { $b->{'ts'} <=> $a->{'ts'} } @memory_recall_items;
+	@recall_shown = @recall_shown[0 .. $limit - 1] if @recall_shown > $limit;
 
 	# Speed. The average and the percentiles share one numeric sample; a turn
 	# with no latency is counted nowhere here rather than as zero.
@@ -340,6 +431,28 @@ sub guide_audit_report {
 				text => $pressure_text,
 			},
 		},
+		memory => {
+			pronoun_ellipsis => {
+				total => $pronoun_total,
+				failed => $memory_pronoun{'failed'},
+				ignored => $memory_pronoun{'ignored'},
+				unverified => $memory_pronoun{'unverified'},
+				missing => $memory_pronoun{'missing'},
+				items => [ map {
+					{ outcome => $_->{'outcome'}, topic => $_->{'topic'}, path => $_->{'path'},
+					  question => _guide_audit_excerpt($_->{'question'}) }
+				} @pronoun_shown ],
+			},
+			recall => {
+				total => $memory_recall_total,
+				success => $memory_recall_success,
+				failed => $memory_recall_total - $memory_recall_success,
+				items => [ map {
+					{ outcome => $_->{'outcome'}, succeeded => $_->{'succeeded'}, topic => $_->{'topic'},
+					  path => $_->{'path'}, question => _guide_audit_excerpt($_->{'question'}) }
+				} @recall_shown ],
+			},
+		},
 		candidates => \@candidates,
 	};
 	$report->{'database'} = "$opts{'database'}" if defined $opts{'database'} && length $opts{'database'};
@@ -431,6 +544,28 @@ sub guide_audit_print {
 		if $m->{'unverified'};
 	print 'semantic pressure: ', $m->{'semantic_pressure'}{'text'}, "\n";
 
+	my $mem = $r->{'memory'} || {};
+	my $pronoun = $mem->{'pronoun_ellipsis'} || {};
+	my $recall = $mem->{'recall'} || {};
+	print "\n== MEMORY / RECALL\n";
+	printf "bare pronoun misses: %d (failed %d, ignored %d, unverified %d, missing %d)\n",
+		$pronoun->{'total'} // 0, $pronoun->{'failed'} // 0, $pronoun->{'ignored'} // 0,
+		$pronoun->{'unverified'} // 0, $pronoun->{'missing'} // 0;
+	foreach my $it ( @{ $pronoun->{'items'} || [] } ) {
+		printf "  [pronoun] %s%s - %s\n",
+			(defined $it->{'topic'} && length $it->{'topic'}) ? $it->{'topic'} : '-',
+			(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
+			$it->{'question'};
+	}
+	printf "explicit recall: %d turn(s), succeeded %d, missed %d\n",
+		$recall->{'total'} // 0, $recall->{'success'} // 0, $recall->{'failed'} // 0;
+	foreach my $it ( @{ $recall->{'items'} || [] } ) {
+		printf "  [recall] %s%s - %s\n",
+			(defined $it->{'topic'} && length $it->{'topic'}) ? $it->{'topic'} : '-',
+			(defined $it->{'path'} && length $it->{'path'}) ? "/$it->{'path'}" : '',
+			$it->{'question'};
+	}
+
 	print "\n== LEARNED SIGNAL\n";
 	if (@{ $r->{'candidates'} }) {
 		foreach my $c ( @{ $r->{'candidates'} } ) {
@@ -478,8 +613,9 @@ guide_audit.pl - the Guide's turn ledger, measured over the last N days (read-on
 
 Reads guide_turn and prints volume (surface, path, cache), speed (avg/p50/p95,
 by path, fast share), quality (verdict, outcome, action_ok), what people ask
-(topics, verbs, repeated questions), the misses, a semantic-pressure verdict,
-and the rule candidates the ledger is ready to teach. Writes nothing.
+(topics, verbs, repeated questions), the misses, a memory/recall check (bare
+pronoun misses, explicit recall success), a semantic-pressure verdict, and the
+rule candidates the ledger is ready to teach. Writes nothing.
 USAGE
 		return 0;
 	}

@@ -21,7 +21,7 @@ use JSON::PP ();
 use Time::Local qw(timelocal);
 
 # The flag order is the order a report shows them and the JSON summary carries.
-my @FLAG_ORDER = qw(cap repeat_failed retry_after_success staged_loop no_terminal waived_but_staged);
+my @FLAG_ORDER = qw(cap repeat_failed retry_after_success staged_loop no_terminal waived_but_staged pronoun_failed recall_failed);
 
 # A question or answer is clipped so a long spoken sentence cannot push the
 # report apart. Nothing from action_args is ever printed.
@@ -220,6 +220,45 @@ sub _success_label {
 	return $action . (length $outcome ? ":$outcome" : '');
 }
 
+# A bare pronoun or ellipsis names no subject of its own: "it", "that", "do it",
+# "turn it up", "the one". A control verb or filler may surround the pronoun; any
+# other word is a real subject, so the question is not bare. A failed bare turn
+# means the Guide lost the thing the person meant.
+my %BARE_PRONOUN = map { $_ => 1 } qw(it that this them those these one);
+my %BARE_CONTROL = map { $_ => 1 } qw(
+	do turn play pause stop start open close show read delete remove mute unmute
+	set make put give get take bring send add change fix run launch call check
+	tell find move skip next previous resume replay
+);
+my %BARE_FILLER = map { $_ => 1 } qw(
+	please now again just up down on off for me to a an and the
+	can could would will you i we
+);
+sub _bare_pronoun {
+	my ($question) = @_;
+	return 0 unless defined $question && length $question;
+	my $q = lc "$question";
+	$q =~ s/[^a-z0-9\s]//g;
+	my @words = grep { length } split /\s+/, $q;
+	return 0 unless @words;
+	my $pronoun = 0;
+	foreach my $word ( @words ) {
+		if ($BARE_PRONOUN{$word}) { $pronoun = 1; next }
+		next if $BARE_CONTROL{$word} || $BARE_FILLER{$word};
+		return 0;
+	}
+	return $pronoun ? 1 : 0;
+}
+
+# Explicit recall phrases, mirroring memory_recall_query() in Memory.pm. The
+# ledger has no recall column, so the question is the signal it can read.
+sub _recall_phrase {
+	my ($question) = @_;
+	return 0 unless defined $question && length $question;
+	my $flat = lc "$question";
+	return ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/) ? 1 : 0;
+}
+
 # The report, from rows already in memory. opts:
 #   days          window length (default 7)
 #   since         lower bound in epoch ms (default now - days)
@@ -322,6 +361,15 @@ sub guide_completion_report {
 			$flags{'waived_but_staged'} = 1;
 			$run->{'waived_app'} = $app;
 			last;
+		}
+
+		# A bare pronoun or an explicit recall turn that did not complete is a
+		# memory miss: the person leaned on the focus or the archive and the Guide
+		# still failed the run. It sits beside the repeated-failure and loop flags.
+		my $any_action_failed = scalar grep { _is_failed($_) } @actions;
+		if ($any_action_failed || $flags{'repeat_failed'} || $flags{'cap'} || $flags{'no_terminal'}) {
+			$flags{'pronoun_failed'} = 1 if _bare_pronoun($run->{'question'});
+			$flags{'recall_failed'} = 1 if _recall_phrase($run->{'question'});
 		}
 
 		$run->{'flags'} = \%flags;
@@ -479,6 +527,8 @@ sub _cause {
 	push @cause, 'staged again after the confirmation' if $has{'staged_loop'};
 	push @cause, 'no terminal say/ask/done' if $has{'no_terminal'};
 	push @cause, 'the app has a no-confirmation rule but the write was staged' if $has{'waived_but_staged'};
+	push @cause, 'a bare pronoun/ellipsis question did not complete' if $has{'pronoun_failed'};
+	push @cause, 'an explicit recall question did not complete' if $has{'recall_failed'};
 	return join('; ', @cause) || 'completion problem';
 }
 
@@ -647,8 +697,8 @@ guide_completion_audit.pl - find Guide runs that did not complete (read-only)
 Reads guide_turn and the __president/guide_rules setting, and flags a run that
 spent the six-action cap, repeated the same failed action shape, retried after a
 success, staged the same write again on its confirmation, has no terminal
-say/ask/done, or staged a write for an app with a no-confirmation rule. Writes
-nothing.
+say/ask/done, staged a write for an app with a no-confirmation rule, or missed a
+bare-pronoun / explicit-recall question. Writes nothing.
 USAGE
 		return 0;
 	}

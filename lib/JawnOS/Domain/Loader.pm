@@ -204,10 +204,9 @@ sub preload {
 	return 1;
 }
 
-# Three subs are written one tab in at file scope in their module, so the
-# column-0 scan below misses them; the module still defines them on load.
+# A sub can be written one tab in at file scope in its module, so the column-0
+# scan below misses it; the module still defines it on load.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_source_uuid_parent);
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Sent' for qw(statement_preparer word_reader);
 
 our $AUTOLOAD;
 sub AUTOLOAD {
