@@ -28,6 +28,7 @@ use warnings;
 
 use FindBin;
 use JSON::PP ();
+use Encode qw(decode);
 
 # A model's prompt or a show name may carry wide characters. Give both output
 # streams a UTF-8 layer so JSON::PP's character string is encoded on the way
@@ -77,6 +78,13 @@ USAGE
 
 if (length $opt{'bad'}) {
 	&report({ ok => 0, error => 'unknown option: ' . $opt{'bad'} }, 1);
+}
+
+# @ARGV is bytes. Decode the folder once so a non-ASCII show name is not
+# double-encoded when the JSON report or the file path carries it; a caller
+# that already handed us characters (perl -CA) is left alone.
+if (length $opt{'folder'} && !utf8::is_utf8($opt{'folder'})) {
+	$opt{'folder'} = decode('UTF-8', $opt{'folder'});
 }
 unless (length $opt{'folder'}) {
 	&report({ ok => 0, error => 'no --folder given' }, 1);
