@@ -1,0 +1,819 @@
+package subs;
+
+# Memory: the shared context model for the Guide and Pen.
+#
+# The archive (guide_turn rows, or the mailbox's pen rows) is the source of
+# truth; a prompt is a view of it. This module holds only the pure logic: the
+# small JSON object one conversation keeps, how a turn moves its focus and
+# referent stack, how the recent window is selected, how older turns are
+# queried and ranked, and the prompt block both agents read. It touches no
+# database and no model: the thin load/save adapters live beside the archive
+# they own (Guide.pm for the Guide, Sent.pm for Pen).
+#
+# The shape is documented in docs/AGENTS-facts.md and .shots/context-framing.md.
+# Every function returns plain data and never mutates its caller's hashrefs.
+
+use strict;
+use warnings;
+use utf8;
+use feature 'signatures';
+no warnings 'experimental::signatures';
+no warnings 'uninitialized';
+use Mojo::JSON qw(decode_json encode_json);
+
+my $REFERENT_CAP = 3;
+my $SEGMENT_CAP = 12;
+my $RECENT_CAP = 6;
+my $SUMMARY_CAP = 1200;
+my $PROMPT_LINE_CAP = 400;
+my $PROMPT_CHAR_CAP = 8000;
+my $RECALL_CAP = 5;
+my $FOCUS_MAX_TURNS = 3;
+my $FOCUS_MAX_MS = 30 * 60 * 1000;
+my $FOCUS_MIN_CONFIDENCE = 0.35;
+
+my %MEMORY_STOP = map { $_ => 1 } qw(
+	a an the it its that this them they those these i you me my mine we our us
+	is are was were be been being do does did doing done to of in on at for
+	and or but if then than so as by with from about into over under again
+	what when where who whom whose why how which can could would should will
+	shall may might must have has had here there now just only also very too
+	one ones thing things say said says saying tell told talk talked about
+	earlier before previously remember recall
+);
+
+# ---------------------------------------------------------------- primitives
+
+sub _memory_now {
+	my $now = eval { &subs::rightNow() };
+	return (defined $now && $now =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $now : int(time() * 1000);
+}
+
+sub _memory_int {
+	my ($v) = @_;
+	return 0 unless defined $v && $v =~ /^-?\d+(?:\.\d+)?$/;
+	return int($v);
+}
+
+sub _memory_conf {
+	my ($v) = @_;
+	return 0.8 unless defined $v && $v =~ /^-?\d+(?:\.\d+)?$/;
+	my $n = 0 + $v;
+	return 0 if $n < 0;
+	return 1 if $n > 1;
+	return $n;
+}
+
+sub _memory_text {
+	my ($v, $cap) = @_;
+	return '' unless defined $v;
+	my $s = "$v";
+	$s =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]+/ /g;
+	$s =~ s/\s+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	$s = substr($s, 0, $cap) if defined $cap && $cap > 0 && length($s) > $cap;
+	return $s;
+}
+
+sub _memory_subject_valid {
+	my ($h) = @_;
+	return 0 unless ref $h eq 'HASH';
+	my $id = defined $h->{'id'} ? "$h->{'id'}" : '';
+	my $label = defined $h->{'label'} ? "$h->{'label'}" : '';
+	return (length($id) || length($label)) ? 1 : 0;
+}
+
+sub _memory_subject {
+	my ($h) = @_;
+	my $kind = _memory_text($h->{'kind'}, 40) || 'topic';
+	my $id = _memory_text($h->{'id'}, 255);
+	my $label = _memory_text($h->{'label'}, 160);
+	$label = $id if !length $label && length $id;
+	my $s = {
+		kind => $kind,
+		id => $id,
+		label => $label,
+		app => _memory_text($h->{'app'}, 120),
+		topic => _memory_text($h->{'topic'}, 160),
+		turn => _memory_int($h->{'turn'}),
+		seen => _memory_int($h->{'seen'}),
+		confidence => _memory_conf($h->{'confidence'}),
+	};
+	if (ref $h->{'last_action'} eq 'HASH' && %{ $h->{'last_action'} }) {
+		my $la = $h->{'last_action'};
+		my %last;
+		$last{'do'} = _memory_text($la->{'do'}, 80) if length($la->{'do'} // '');
+		$last{'action'} = _memory_text($la->{'action'}, 60) if length($la->{'action'} // '');
+		$last{'app'} = _memory_text($la->{'app'}, 120) if length($la->{'app'} // '');
+		$last{'uuid'} = _memory_text($la->{'uuid'}, 255) if length($la->{'uuid'} // '');
+		$last{'ok'} = ($la->{'ok'} ? 1 : 0) if exists $la->{'ok'};
+		$s->{'last_action'} = \%last if keys %last;
+	}
+	return $s;
+}
+
+sub _memory_subject_key {
+	my ($h) = @_;
+	return '' unless ref $h eq 'HASH';
+	my $kind = lc(_memory_text($h->{'kind'}, 40) || 'topic');
+	my $id = lc(_memory_text($h->{'id'}, 255));
+	$id = lc(_memory_text($h->{'label'}, 160)) unless length $id;
+	return $kind . '|' . $id;
+}
+
+sub _memory_words {
+	my ($text) = @_;
+	my $flat = lc(defined $text ? "$text" : '');
+	$flat =~ s/[\x{2018}\x{2019}]s\b//g;
+	$flat =~ s/[^\p{L}\p{N}'\s]+/ /g;
+	my (@w, %seen);
+	foreach my $w (split /\s+/, $flat) {
+		$w =~ s/^'+|'+$//g;
+		next if length($w) < 2;
+		next if $MEMORY_STOP{$w};
+		next if $seen{$w}++;
+		push @w, $w;
+		last if @w >= 16;
+	}
+	return @w;
+}
+
+sub _memory_count_word {
+	my ($hay, $needle) = @_;
+	return 0 unless defined $hay && defined $needle && length $needle;
+	my $n = () = lc($hay) =~ /\b\Q$needle\E\b/g;
+	return $n;
+}
+
+sub _memory_ago {
+	my ($ms, $now) = @_;
+	$ms = _memory_int($ms);
+	$now = _memory_int($now) || _memory_now();
+	return '' unless $ms > 0;
+	my $d = $now - $ms;
+	return 'just now' if $d < 60_000;
+	my $m = int($d / 60_000);
+	return $m . ($m == 1 ? ' minute ago' : ' minutes ago') if $m < 60;
+	my $h = int($m / 60);
+	return $h . ($h == 1 ? ' hour ago' : ' hours ago') if $h < 24;
+	my $days = int($h / 24);
+	return $days . ($days == 1 ? ' day ago' : ' days ago');
+}
+
+# ---------------------------------------------------------------- the shape
+
+sub memory_new {
+	my ($kind, $conversation, $now) = @_;
+	$kind = (defined $kind && length $kind) ? _memory_text($kind, 20) : 'guide';
+	$conversation = defined $conversation ? _memory_text($conversation, 255) : '';
+	$now = _memory_int($now) || _memory_now();
+	return {
+		kind => $kind,
+		conversation => $conversation,
+		updated => $now,
+		focus => undef,
+		referents => [],
+		segments => [],
+		summary => '',
+		recent => [],
+		archive => {
+			first_turn => undef,
+			last_turn => 0,
+			last_uuid => '',
+			last_timestamp => 0,
+			source => $kind eq 'pen' ? 'mailbox' : 'guide_turn',
+		},
+	};
+}
+
+# Fill in every field the rest of the module and the prompt assume, cap the
+# lists, and clone what it keeps. A string is decoded first, so a caller may
+# hand back a stored JSON value unchanged.
+sub memory_normalize {
+	my ($memory) = @_;
+	if (!ref $memory && defined $memory && length $memory) {
+		$memory = eval { decode_json $memory };
+	}
+	$memory = {} unless ref $memory eq 'HASH';
+	my $kind = _memory_text($memory->{'kind'}, 20) || 'guide';
+	my $out = {
+		kind => $kind,
+		conversation => defined $memory->{'conversation'} ? _memory_text($memory->{'conversation'}, 255) : '',
+		updated => _memory_int($memory->{'updated'}),
+		focus => undef,
+		referents => [],
+		segments => [],
+		summary => _memory_text($memory->{'summary'}, $SUMMARY_CAP),
+		recent => [],
+		archive => {
+			first_turn => undef,
+			last_turn => 0,
+			last_uuid => '',
+			last_timestamp => 0,
+			source => $kind eq 'pen' ? 'mailbox' : 'guide_turn',
+		},
+	};
+	if (ref $memory->{'focus'} eq 'HASH' && _memory_subject_valid($memory->{'focus'})) {
+		$out->{'focus'} = _memory_subject($memory->{'focus'});
+	}
+	my %seen;
+	foreach my $r (@{ ref $memory->{'referents'} eq 'ARRAY' ? $memory->{'referents'} : [] }) {
+		next unless ref $r eq 'HASH' && _memory_subject_valid($r);
+		my $s = _memory_subject($r);
+		my $key = _memory_subject_key($s);
+		next if $seen{$key}++;
+		push @{ $out->{'referents'} }, $s;
+		last if @{ $out->{'referents'} } >= $REFERENT_CAP;
+	}
+	foreach my $seg (@{ ref $memory->{'segments'} eq 'ARRAY' ? $memory->{'segments'} : [] }) {
+		next unless ref $seg eq 'HASH';
+		my $n = {
+			id => _memory_text($seg->{'id'}, 20),
+			start_turn => _memory_int($seg->{'start_turn'}),
+			end_turn => _memory_int($seg->{'end_turn'}),
+			subject => _memory_text($seg->{'subject'}, 120),
+			key => _memory_text($seg->{'key'}, 160),
+			summary => _memory_text($seg->{'summary'}, 400),
+			entities => [],
+			lines => [],
+			last => _memory_int($seg->{'last'}),
+			closed => $seg->{'closed'} ? 1 : 0,
+		};
+		foreach my $e (@{ ref $seg->{'entities'} eq 'ARRAY' ? $seg->{'entities'} : [] }) {
+			my $t = _memory_text($e, 60);
+			next unless length $t;
+			next if grep { $_ eq $t } @{ $n->{'entities'} };
+			push @{ $n->{'entities'} }, $t;
+			last if @{ $n->{'entities'} } >= 8;
+		}
+		foreach my $l (@{ ref $seg->{'lines'} eq 'ARRAY' ? $seg->{'lines'} : [] }) {
+			my $t = _memory_text($l, 200);
+			next unless length $t;
+			push @{ $n->{'lines'} }, $t;
+			last if @{ $n->{'lines'} } >= 8;
+		}
+		push @{ $out->{'segments'} }, $n;
+	}
+	if (@{ $out->{'segments'} } > $SEGMENT_CAP) {
+		splice @{ $out->{'segments'} }, 0, @{ $out->{'segments'} } - $SEGMENT_CAP;
+	}
+	foreach my $r (@{ ref $memory->{'recent'} eq 'ARRAY' ? $memory->{'recent'} : [] }) {
+		my $t = _memory_text($r, 240);
+		push @{ $out->{'recent'} }, $t if length $t;
+	}
+	splice @{ $out->{'recent'} }, 0, @{ $out->{'recent'} } - $RECENT_CAP if @{ $out->{'recent'} } > $RECENT_CAP;
+	if (ref $memory->{'archive'} eq 'HASH') {
+		my $a = $memory->{'archive'};
+		$out->{'archive'}{'first_turn'} = _memory_int($a->{'first_turn'}) if defined $a->{'first_turn'};
+		$out->{'archive'}{'last_turn'} = _memory_int($a->{'last_turn'});
+		$out->{'archive'}{'last_uuid'} = _memory_text($a->{'last_uuid'}, 255);
+		$out->{'archive'}{'last_timestamp'} = _memory_int($a->{'last_timestamp'});
+		if (defined $a->{'source'} && length $a->{'source'}) {
+			$out->{'archive'}{'source'} = _memory_text($a->{'source'}, 40);
+		}
+	}
+	$out->{'_switch'} = $memory->{'_switch'} ? 1 : 0 if exists $memory->{'_switch'};
+	$out->{'_switch_prev'} = _memory_text($memory->{'_switch_prev'}, 120) if exists $memory->{'_switch_prev'};
+	return $out;
+}
+
+# The form that is safe to store: normalized, without the per-turn transient
+# flags. Adapters call this before encoding a setting.
+sub memory_storage_form {
+	my ($memory) = @_;
+	my $m = memory_normalize($memory);
+	delete @{$m}{qw(_switch _switch_prev)};
+	return $m;
+}
+
+sub memory_referents {
+	my ($memory) = @_;
+	my $m = memory_normalize($memory);
+	return $m->{'referents'};
+}
+
+# ---------------------------------------------------------------- focus and switches
+
+sub memory_focus_update {
+	my ($memory, $turn) = @_;
+	$memory = memory_normalize($memory);
+	$turn = {} unless ref $turn eq 'HASH';
+	my $ts = _memory_int($turn->{'timestamp'}) || _memory_now();
+	my $n = _memory_int($turn->{'turn'}) || (($memory->{'archive'}{'last_turn'} || 0) + 1);
+	$n = 1 if $n < 1;
+	$memory->{'updated'} = $ts;
+
+	my %last;
+	my $verb = $turn->{'action'} // '';
+	my $args = ref $turn->{'action_args'} eq 'HASH' ? $turn->{'action_args'} : {};
+	my $do = $turn->{'do'} // $args->{'do'};
+	$last{'do'} = _memory_text($do, 80) if defined $do && length $do;
+	$last{'action'} = _memory_text($verb, 60) if length $verb;
+	$last{'ok'} = ($turn->{'action_ok'} ? 1 : 0) if defined $turn->{'action_ok'};
+	$last{'uuid'} = _memory_text($turn->{'action_result_uuid'}, 255)
+		if defined $turn->{'action_result_uuid'} && length $turn->{'action_result_uuid'};
+	$last{'app'} = _memory_text($turn->{'action_app'}, 120)
+		if defined $turn->{'action_app'} && length $turn->{'action_app'};
+
+	my %cand;
+	if (ref $turn->{'entity'} eq 'HASH') {
+		%cand = %{ $turn->{'entity'} };
+	}
+	elsif (defined $turn->{'action_app'} && length $turn->{'action_app'}) {
+		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'action_app'};
+		$cand{'label'} = $turn->{'action_app'}; $cand{'app'} = $turn->{'action_app'};
+	}
+	elsif (defined $turn->{'app'} && length $turn->{'app'}) {
+		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'app'};
+		$cand{'label'} = $turn->{'label'} || $turn->{'app'}; $cand{'app'} = $turn->{'app'};
+	}
+	elsif (defined $turn->{'window_app'} && length $turn->{'window_app'}) {
+		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'window_app'};
+		$cand{'label'} = $turn->{'window_app'}; $cand{'app'} = $turn->{'window_app'};
+	}
+	elsif (defined $turn->{'topic'} && length $turn->{'topic'}) {
+		$cand{'kind'} = 'topic'; $cand{'id'} = $turn->{'topic'}; $cand{'label'} = $turn->{'topic'};
+	}
+
+	my $question = _memory_text($turn->{'question'}, 240);
+	my @recent = @{ $memory->{'recent'} || [] };
+	if (length $question && (!@recent || $recent[-1] ne $question)) {
+		push @recent, $question;
+		splice @recent, 0, @recent - $RECENT_CAP if @recent > $RECENT_CAP;
+	}
+	$memory->{'recent'} = \@recent;
+
+	my $key = _memory_subject_key(\%cand);
+	if (length $key) {
+		$cand{'label'} = $cand{'label'} || $cand{'id'} || $cand{'kind'};
+		$cand{'turn'} = $n;
+		$cand{'seen'} = $ts;
+		$cand{'confidence'} = 0.8;
+		$cand{'topic'} = $turn->{'topic'}
+			if defined $turn->{'topic'} && length $turn->{'topic'} && !length($cand{'topic'} // '');
+		my $app_fill = $turn->{'action_app'} || $turn->{'app'} || $turn->{'window_app'};
+		$cand{'app'} = $app_fill if !length($cand{'app'} // '') && defined $app_fill && length $app_fill;
+		my $same = $memory->{'focus'} && _memory_subject_key($memory->{'focus'}) eq $key;
+		if ($same) {
+			my $prev = $memory->{'focus'};
+			$cand{'confidence'} = _memory_conf((($prev->{'confidence'} // 0.6) + 0.05));
+			$cand{'last_action'} = \%last if keys %last;
+			$memory->{'focus'} = { %$prev, %cand };
+			$memory->{'_switch'} = 0;
+		}
+		else {
+			my $old = $memory->{'focus'};
+			if ($old && _memory_subject_valid($old)) {
+				my %ref = %$old;
+				delete $ref{'last_action'};
+				my $rk = _memory_subject_key(\%ref);
+				my @refs = grep { _memory_subject_key($_) ne $rk } @{ $memory->{'referents'} };
+				unshift @refs, { %ref, turn => ($old->{'turn'} || 0) };
+				splice @refs, $REFERENT_CAP if @refs > $REFERENT_CAP;
+				$memory->{'referents'} = \@refs;
+				$memory->{'_switch'} = 1;
+				$memory->{'_switch_prev'} = $old->{'label'} || $old->{'id'} || '';
+			}
+			else {
+				$memory->{'_switch'} = 0;
+			}
+			$cand{'last_action'} = \%last if keys %last;
+			$memory->{'focus'} = { %cand };
+		}
+		_memory_segment_touch($memory, $n, $ts, $key, $cand{'label'}, $question || _memory_text($turn->{'answer'}, 200));
+	}
+	else {
+		$memory->{'_switch'} = 0 unless exists $memory->{'_switch'};
+		if ($memory->{'focus'} && keys %last) {
+			$memory->{'focus'}{'last_action'} = \%last;
+			$memory->{'focus'}{'confidence'} = _memory_conf((($memory->{'focus'}{'confidence'} // 0.8) - 0.05));
+		}
+	}
+
+	my $a = $memory->{'archive'};
+	$a->{'first_turn'} = $n if !defined $a->{'first_turn'} || $n < $a->{'first_turn'};
+	$a->{'last_turn'} = $n if $n > ($a->{'last_turn'} || 0);
+	$a->{'last_uuid'} = _memory_text($turn->{'uuid'}, 255)
+		if defined $turn->{'uuid'} && length $turn->{'uuid'};
+	$a->{'last_timestamp'} = $ts if $ts > ($a->{'last_timestamp'} || 0);
+	return $memory;
+}
+
+sub _memory_segment_touch {
+	my ($memory, $n, $ts, $key, $label, $line) = @_;
+	my $segs = ref $memory->{'segments'} eq 'ARRAY' ? $memory->{'segments'} : [];
+	my $last = @$segs ? $segs->[-1] : undef;
+	if ($last && !$last->{'closed'} && ($last->{'key'} // '') eq $key) {
+		$last->{'end_turn'} = $n if $n > ($last->{'end_turn'} || 0);
+		$last->{'last'} = $ts;
+		$last->{'subject'} = $label if length $label && !length($last->{'subject'} // '');
+		if (length $line) {
+			my $t = _memory_text($line, 200);
+			push @{ $last->{'lines'} }, $t if length $t && (!@{ $last->{'lines'} } || $last->{'lines'}[-1] ne $t);
+			splice @{ $last->{'lines'} }, 0, @{ $last->{'lines'} } - 8 if @{ $last->{'lines'} } > 8;
+		}
+		push @{ $last->{'entities'} }, $label
+			if length $label && !grep { $_ eq $label } @{ $last->{'entities'} };
+	}
+	else {
+		if ($last) {
+			$last->{'closed'} = 1;
+			$last->{'summary'} = memory_segment_summary($last) if !length($last->{'summary'} // '');
+		}
+		push @$segs, {
+			id => 's' . (scalar(@$segs) + 1),
+			start_turn => $n,
+			end_turn => $n,
+			subject => $label,
+			key => $key,
+			summary => '',
+			entities => (length $label ? [ $label ] : []),
+			lines => (length $line ? [ _memory_text($line, 200) ] : []),
+			last => $ts,
+			closed => 0,
+		};
+		if (@$segs > $SEGMENT_CAP) {
+			my @drop = splice @$segs, 0, @$segs - $SEGMENT_CAP;
+			foreach my $d (@drop) {
+				my $s = _memory_text($d->{'subject'}, 120);
+				next unless length $s;
+				$memory->{'summary'} = length($memory->{'summary'} // '')
+					? ($memory->{'summary'} . ', then ' . $s) : $s;
+			}
+			$memory->{'summary'} = substr($memory->{'summary'}, -$SUMMARY_CAP)
+				if length($memory->{'summary'} // '') > $SUMMARY_CAP;
+		}
+	}
+	$memory->{'segments'} = $segs;
+}
+
+sub memory_segment_summary {
+	my ($segment) = @_;
+	return '' unless ref $segment eq 'HASH';
+	my $s = _memory_text($segment->{'summary'}, 400);
+	return $s if length $s;
+	my @lines = grep { length } map { _memory_text($_, 200) }
+		@{ ref $segment->{'lines'} eq 'ARRAY' ? $segment->{'lines'} : [] };
+	my $subject = _memory_text($segment->{'subject'}, 120);
+	my @pick;
+	push @pick, $lines[0] if @lines;
+	push @pick, $lines[-1] if @lines > 1 && $lines[-1] ne $lines[0];
+	my $text = $subject;
+	$text .= ': ' . join(' ... ', @pick) if @pick;
+	return _memory_text($text, 400);
+}
+
+# The rolling one-liner. `stored` prefers what a caller wrote, which the prompt
+# does; otherwise the current segments are the summary and the stored text is
+# the older part that already rolled off the segment list.
+sub memory_summary_text {
+	my ($memory, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $stored = _memory_text($memory->{'summary'}, $SUMMARY_CAP);
+	return $stored if $opts->{'stored'} && length $stored;
+	my @sub = map { _memory_text($_->{'subject'}, 120) }
+		grep { ref $_ eq 'HASH' } @{ ref $memory->{'segments'} eq 'ARRAY' ? $memory->{'segments'} : [] };
+	@sub = grep { length } @sub;
+	@sub = @sub[-4 .. -1] if @sub > 4;
+	my @all = grep { length } ($stored, @sub);
+	return join(', then ', @all);
+}
+
+sub memory_focus_fresh {
+	my ($memory, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $f = ref $memory eq 'HASH' ? $memory->{'focus'} : undef;
+	return 0 unless ref $f eq 'HASH' && _memory_subject_valid($f);
+	my $now = _memory_int($opts->{'now'}) || _memory_now();
+	my $current = _memory_int($opts->{'current_turn'});
+	$current = (($memory->{'archive'}{'last_turn'} || 0) + 1) if !$current;
+	my $age = $current - _memory_int($f->{'turn'});
+	$age = 0 if $age < 0;
+	my $max_turns = _memory_int($opts->{'max_turns'}) || $FOCUS_MAX_TURNS;
+	my $max_ms = _memory_int($opts->{'max_ms'}) || $FOCUS_MAX_MS;
+	return 0 if $age > $max_turns;
+	return 0 if _memory_int($f->{'seen'}) > 0 && ($now - _memory_int($f->{'seen'})) > $max_ms;
+	return 0 if _memory_conf($f->{'confidence'}) < $FOCUS_MIN_CONFIDENCE;
+	return 1;
+}
+
+sub memory_switch_detected {
+	my ($memory, $text, $opts) = @_;
+	$memory = memory_normalize($memory);
+	$opts = {} unless ref $opts eq 'HASH';
+	my $f = $memory->{'focus'};
+	return 0 unless $f && _memory_subject_valid($f);
+	my $flat = lc(defined $text ? "$text" : '');
+	return 0 unless length $flat;
+	my $focus_label = lc($f->{'label'} // $f->{'id'} // '');
+	my $focus_hit = length($focus_label) && index($flat, $focus_label) >= 0;
+	# A named referent other than the focus wins, even when the focus is fresh.
+	foreach my $r (@{ $memory->{'referents'} || [] }) {
+		next unless ref $r eq 'HASH';
+		my $l = lc($r->{'label'} // $r->{'id'} // '');
+		next unless length $l;
+		next if $l eq $focus_label;
+		return 1 if index($flat, $l) >= 0;
+	}
+	my @words = _memory_words($text);
+	my $pronoun = $flat =~ /\b(?:it|that|this|them|they|those|the\s+one)\b/ ? 1 : 0;
+	# An ellipsis stays with the focus unless it names another subject.
+	return 0 if $pronoun && !$focus_hit;
+	return 0 unless @words >= 2;
+	my $recent = lc(join ' ', @{ $memory->{'recent'} || [] });
+	my $overlap = 0;
+	foreach my $w (@words) {
+		if ($focus_hit || index($recent, $w) >= 0) { $overlap = 1; last; }
+	}
+	return 1 unless $overlap;
+	return 1 if !memory_focus_fresh($memory, $opts);
+	return 0;
+}
+
+# ---------------------------------------------------------------- windows
+
+# A list of chat messages or of turn rows, reduced to the last $k exchanges.
+# A message exchange starts at a USER line; a turn row is one exchange.
+sub memory_window {
+	my ($items, $k) = @_;
+	$k = _memory_int($k) || 10;
+	$k = 1 if $k < 1;
+	return [] unless ref $items eq 'ARRAY' && @$items;
+	my $rows = 0;
+	foreach my $it (@$items) {
+		next unless ref $it eq 'HASH';
+		if (exists $it->{'question'} || exists $it->{'action'} || exists $it->{'conversation'}) { $rows = 1; last; }
+	}
+	if ($rows) {
+		my @rows = grep { ref $_ eq 'HASH' } @$items;
+		return [] unless @rows;
+		my $start = @rows > $k ? @rows - $k : 0;
+		return [ @rows[$start .. $#rows] ];
+	}
+	my (@groups, $current);
+	foreach my $m (@$items) {
+		next unless ref $m eq 'HASH';
+		my $role = $m->{'role'} || 'user';
+		if ($role eq 'user') {
+			push @groups, $current if $current && @$current;
+			$current = [ $m ];
+		}
+		else {
+			$current ||= [];
+			push @$current, $m;
+		}
+	}
+	push @groups, $current if $current && @$current;
+	return [] unless @groups;
+	my $start = @groups > $k ? @groups - $k : 0;
+	my @out;
+	push @out, @{ $groups[$_] } for $start .. $#groups;
+	return \@out;
+}
+
+# ---------------------------------------------------------------- recall
+
+sub memory_recall_query {
+	my ($text) = @_;
+	my $raw = defined $text ? "$text" : '';
+	my $flat = lc($raw);
+	my @terms = _memory_words($raw);
+	my $explicit = ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/) ? 1 : 0;
+	my (@entities, @run, %seen);
+	my $scan = $raw;
+	$scan =~ s/[.!?;:\n]+/ /g;
+	foreach my $t (split /\s+/, $scan) {
+		$t =~ s/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$//g;
+		next unless length $t;
+		if ($t =~ /^\p{Upper}/ && !$MEMORY_STOP{lc $t}) {
+			push @run, $t;
+		}
+		elsif (@run) {
+			my $e = join ' ', @run;
+			push @entities, $e unless $seen{lc $e}++;
+			@run = ();
+		}
+	}
+	if (@run) {
+		my $e = join ' ', @run;
+		push @entities, $e unless $seen{lc $e}++;
+	}
+	@entities = grep { !$MEMORY_STOP{lc $_} } @entities;
+	splice @entities, 8 if @entities > 8;
+	my %DATE = map { $_ => 1 } qw(
+		today yesterday tomorrow monday tuesday wednesday thursday friday saturday sunday
+		week month year earlier before previously
+	);
+	my @dates;
+	foreach my $w (split /\s+/, $flat) {
+		$w =~ s/[^a-z0-9]+//g;
+		next unless length $w;
+		push @dates, $w if $DATE{$w} && !grep { $_ eq $w } @dates;
+	}
+	return {
+		raw => $raw,
+		terms => \@terms,
+		entities => \@entities,
+		dates => \@dates,
+		explicit => $explicit,
+	};
+}
+
+sub memory_rank {
+	my ($rows, $query, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$rows = [] unless ref $rows eq 'ARRAY';
+	$query = memory_recall_query($query) if !ref $query;
+	$query = memory_recall_query('') unless ref $query eq 'HASH';
+	my @rows = grep { ref $_ eq 'HASH' } @$rows;
+	return [] unless @rows;
+	my $now = _memory_int($opts->{'now'}) || _memory_now();
+	my $limit = _memory_int($opts->{'limit'}) || $RECALL_CAP;
+	$limit = 1 if $limit < 1;
+	$limit = $RECALL_CAP if $limit > $RECALL_CAP;
+	my $exclude = $opts->{'exclude_uuid'};
+	my $conv = $opts->{'conversation'};
+	my @terms = @{ $query->{'terms'} || [] };
+	my @entities = @{ $query->{'entities'} || [] };
+	my @dates = @{ $query->{'dates'} || [] };
+	my %df;
+	foreach my $r (@rows) {
+		my $text = join ' ', map { defined $r->{$_} ? "$r->{$_}" : '' } qw(question answer topic window_app);
+		my %seen;
+		foreach my $t (@terms) {
+			next if $seen{$t}++;
+			$df{$t}++ if _memory_count_word($text, $t);
+		}
+	}
+	my $N = scalar @rows;
+	my @ranked;
+	foreach my $r (@rows) {
+		next if defined $exclude && length $exclude && ($r->{'uuid'} // '') eq $exclude;
+		next if defined $conv && length $conv && defined $r->{'conversation'} && ($r->{'conversation'} // '') ne $conv;
+		my $q = lc($r->{'question'} // '');
+		my $a = lc($r->{'answer'} // '');
+		my $t = lc(join ' ', ($r->{'topic'} // ''), ($r->{'window_app'} // ''));
+		my $score = 0;
+		foreach my $term (@terms) {
+			my $tf = 2 * _memory_count_word($q, $term) + _memory_count_word($a, $term) + _memory_count_word($t, $term);
+			next unless $tf;
+			my $idf = 1 + log(($N + 1) / (($df{$term} || 0) + 1));
+			$score += (1 + log($tf)) * $idf;
+		}
+		foreach my $e (@entities) {
+			my $all = lc(join ' ', ($r->{'question'} // ''), ($r->{'answer'} // ''), ($r->{'topic'} // ''), ($r->{'window_app'} // ''));
+			$score += 3 if index($all, lc $e) >= 0;
+		}
+		foreach my $d (@dates) {
+			$score += 1 if _memory_count_word(join(' ', $q, $a, $t), $d);
+		}
+		my $ts = _memory_int($r->{'timestamp'});
+		if ($score > 0 && $ts > 0 && $now > $ts) {
+			my $days = ($now - $ts) / 86_400_000;
+			if ($days <= 1) { $score += 1.5; }
+			elsif ($days <= 7) { $score += 1.0; }
+			elsif ($days <= 30) { $score += 0.5; }
+		}
+		next if $score <= 0 && !($query->{'explicit'} && @entities);
+		push @ranked, { %$r, score => $score };
+	}
+	@ranked = sort {
+		($b->{'score'} <=> $a->{'score'})
+			|| ((_memory_int($b->{'timestamp'}) || 0) <=> (_memory_int($a->{'timestamp'}) || 0))
+	} @ranked;
+	splice @ranked, $limit if @ranked > $limit;
+	return \@ranked;
+}
+
+sub memory_summary_should_refresh {
+	my ($segment, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return 0 unless ref $segment eq 'HASH';
+	return 1 if $opts->{'closed'} || $segment->{'closed'};
+	return 1 unless length($segment->{'summary'} // '');
+	my $span = _memory_int($segment->{'end_turn'}) - _memory_int($segment->{'start_turn'});
+	my $at = _memory_int($opts->{'span'}) || 8;
+	return $span >= $at ? 1 : 0;
+}
+
+# ---------------------------------------------------------------- the prompt block
+
+sub _memory_recent_lines {
+	my ($items) = @_;
+	my @lines;
+	foreach my $item (@{ ref $items eq 'ARRAY' ? $items : [] }) {
+		next unless ref $item eq 'HASH';
+		if (exists $item->{'question'} || exists $item->{'answer'} || exists $item->{'action'}) {
+			my $q = _memory_text($item->{'question'}, $PROMPT_LINE_CAP);
+			my $a = _memory_text($item->{'answer'}, $PROMPT_LINE_CAP);
+			push @lines, 'USER: ' . $q if length $q;
+			push @lines, 'ANSWERED: ' . $a if length $a;
+			next;
+		}
+		my $role = $item->{'role'} || 'user';
+		my $content = _memory_text($item->{'content'}, $PROMPT_LINE_CAP);
+		next unless length $content;
+		if ($role eq 'assistant') {
+			next if $content =~ /^\s*\{/;
+			push @lines, 'ANSWERED: ' . $content;
+		}
+		elsif ($role eq 'tool') {
+			push @lines, 'OBSERVATION: ' . $content;
+		}
+		else {
+			push @lines, 'USER: ' . $content;
+		}
+	}
+	return @lines;
+}
+
+sub memory_recall_lines {
+	my ($recalled, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $now = _memory_int($opts->{'now'}) || _memory_now();
+	my @out;
+	foreach my $r (@{ ref $recalled eq 'ARRAY' ? $recalled : [] }) {
+		next unless ref $r eq 'HASH';
+		my $turn = _memory_int($r->{'turn'});
+		my $ago = (defined $r->{'ago'} && length $r->{'ago'})
+			? $r->{'ago'} : _memory_ago($r->{'timestamp'}, $now);
+		my $where = join ', ', grep { length } ($turn ? "turn $turn" : (), $ago ? $ago : ());
+		my $q = _memory_text($r->{'question'}, 240);
+		my $a = _memory_text($r->{'answer'}, 320);
+		push @out, ($where ? "[$where] " : '') . 'USER: ' . $q if length $q;
+		push @out, ($where ? "[$where] " : '') . 'ANSWERED: ' . $a if length $a;
+	}
+	return @out;
+}
+
+sub memory_prompt_block {
+	my ($memory, $recent, $recalled, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$memory = memory_normalize($memory);
+	my $now = _memory_int($opts->{'now'}) || _memory_now();
+	my $current = _memory_int($opts->{'current_turn'});
+	$current = ($memory->{'archive'}{'last_turn'} || 0) + 1 if !$current;
+	my @core;
+	if (my $f = $memory->{'focus'}) {
+		my $label = _memory_text($f->{'label'} || $f->{'id'}, 160);
+		my $app = _memory_text($f->{'app'}, 60);
+		my $ago = $current - _memory_int($f->{'turn'});
+		$ago = 0 if $ago < 0;
+		my $age = $ago <= 0 ? 'this turn' : $ago == 1 ? '1 turn ago' : "$ago turns ago";
+		my $who = (length $app && length $label && lc($app) ne lc($label)) ? ucfirst($app) . ' - ' : '';
+		push @core, 'CURRENT FOCUS: ' . $who . '"' . ($label || $app || 'the last subject') . '" (' . $age . ').';
+		my (@refs, %seen);
+		foreach my $r ($f, @{ $memory->{'referents'} || [] }) {
+			my $l = _memory_text($r->{'label'} || $r->{'id'}, 120);
+			next unless length $l;
+			next if $seen{lc $l}++;
+			push @refs, $l;
+			last if @refs >= 4;
+		}
+		push @core, 'REFERENTS (newest first): ' . join('; ', @refs) . '.' if @refs;
+		if (ref $f->{'last_action'} eq 'HASH' && %{ $f->{'last_action'} }) {
+			my $la = $f->{'last_action'};
+			my @bits;
+			push @bits, 'app=' . _memory_text($la->{'app'}, 60) if length($la->{'app'} // '');
+			push @bits, 'do=' . _memory_text($la->{'do'}, 60) if length($la->{'do'} // '');
+			push @bits, 'action=' . _memory_text($la->{'action'}, 60) if length($la->{'action'} // '');
+			push @bits, 'ok=' . ($la->{'ok'} ? 1 : 0) if exists $la->{'ok'};
+			push @bits, 'uuid=' . _memory_text($la->{'uuid'}, 60) if length($la->{'uuid'} // '');
+			push @core, 'LAST ACTION: ' . join(' ', @bits) . '.' if @bits;
+		}
+	}
+	if ($opts->{'switch'} || $memory->{'_switch'}) {
+		my $prev = _memory_text($memory->{'_switch_prev'}, 120);
+		my $nowl = _memory_text(($memory->{'focus'} || {})->{'label'}, 120);
+		push @core, 'TOPIC SWITCH: ' . (length $prev ? "earlier \"$prev\"" : 'earlier subject')
+			. ' -> now ' . (length $nowl ? "\"$nowl\"" : 'a new subject') . '.';
+	}
+	my @rec = _memory_recent_lines($recent);
+	my @recall = memory_recall_lines($recalled, { now => $now });
+	my $summary = _memory_text($memory->{'summary'}, 400);
+	$summary = memory_summary_text($memory, { stored => 1 }) unless length $summary;
+	my @rules = (
+		'RULES:',
+		'- Use CURRENT FOCUS for "it/that/them" unless the newest line names another subject.',
+		'- If the newest line refers to earlier content, use RECALLED and cite the turn/time.',
+		"- Do not carry over an earlier topic's subject unless the newest line refers to it.",
+		'- If the focus is stale or two subjects tie, ask one short question.',
+		'- Answer only the newest USER line; earlier lines are history you already answered.',
+	);
+	my $build = sub {
+		my @out = @core;
+		push @out, '', 'RECENT (verbatim, oldest to newest):', @rec if @rec;
+		push @out, '', 'EARLIER (summary): ' . $summary if length $summary;
+		push @out, '', 'RECALLED (from earlier in this conversation):', @recall if @recall;
+		push @out, '', @rules;
+		return join "\n", @out;
+	};
+	my $text = $build->();
+	while (length($text) > $PROMPT_CHAR_CAP && @rec) {
+		shift @rec;
+		$text = $build->();
+	}
+	return $text;
+}
+
+1;
