@@ -52,8 +52,8 @@ like($detector, qr/phase => 'fingerprint'/, 'it reports each fingerprinted file'
 like($detector, qr/phase => 'match'/, 'it reports each compared pair');
 like($detector, qr/phase => 'save'/, 'it reports the save before the report');
 like($detector, qr/phase => 'done'/, 'and a final done line');
-like($detector, qr/\$pairs_total = \$n \* \(\$n - 1\) \/ 2/,
-	'the match total is the real unordered-pair count');
+like($detector, qr/my \$pairs_total = scalar \@queue;/, 'the match total is the anchor pair count');
+like($detector, qr/\$pairs_total \+= scalar \@more;/, 'the fallback adds the remaining pairs to the total');
 
 my $intro = read_file("$root/lib/JawnOS/Domain/Intro.pm");
 like($intro, qr/use IO::Select/, 'the job selects on both pipes');

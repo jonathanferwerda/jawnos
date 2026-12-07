@@ -315,17 +315,22 @@ build(
 			'only a window more than 2 s shorter than its group median is extended'],
 		[q{my $end = $w->{'start'} + $median;},
 			'a short window is extended to its own group median'],
-		[q{$end = $opt->{'max'} if $end > $opt->{'max'};},
-			'the extension is capped at --max'],
+		[q{my $cap = $w->{'start'} + ($opt->{'max'} || 120);},
+			'the extension is capped at --max seconds, not an absolute end'],
 		[q{$reference_filled = apply_reference_pass}, 'the unmatched episodes get the reference pass'],
 		[q{reference_filled => $reference_filled}, 'the report says how many the reference placed'],
 		[q{variants => }, 'the report carries the season\'s lengths'],
+		[q{sub anchor_indexes}, 'the season scan has an anchor set'],
+		[q{sub refresh_short_windows}, 'a short placed window is checked against the dominant form'],
+		[q{my $workers = $opt{workers};}, 'fingerprinting runs in a worker pool'],
+		[q{sub fingerprint_cache_file}, 'the fingerprints have a cache'],
+		[q{$opt->{'fallback'}}, 'the full-pair fallback exists'],
 	);
 	for my $r (@required) {
 		ok(index($src, $r->[0]) >= 0, $r->[1]) or diag("missing: $r->[0]");
 	}
 
-	my $repair = index($src, 'repair_window_groups(\@windows, \%opt);');
+	my $repair = index($src, 'repair_window_groups(\@windows, $opt);');
 	my $ref = index($src, '$reference_filled = apply_reference_pass');
 	my $cov = index($src, 'my $detected = scalar grep');
 	ok($repair >= 0 && $ref > $repair && $cov > $ref,

@@ -26,6 +26,7 @@ use warnings;
 
 use File::Basename qw(basename);
 use File::Find ();
+use File::Temp qw(tempdir);
 use Getopt::Long qw(GetOptionsFromArray);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
@@ -45,6 +46,7 @@ my %opt = (
 	min_lines  => 2,
 	strong     => 0.5,
 	snap       => 1,
+	workers    => 4,
 );
 
 # The test suite loads this file with CREDITS_DETECT_LIB=1 to exercise the pure
@@ -55,7 +57,7 @@ my @args = @ARGV;
 my $parsed = GetOptionsFromArray(
 	\@args, \%opt,
 	'json', 'progress', 'file=s', 'step=i', 'tail=i', 'min=i', 'max=i',
-	'min-lines=i', 'strong=f', 'snap!',
+	'min-lines=i', 'strong=f', 'snap!', 'workers=i',
 );
 usage_error('bad options') unless $parsed;
 usage_error('no file or directory given') unless @args || length $opt{file};
@@ -66,6 +68,8 @@ usage_error('--max must be at least --min') unless $opt{max} >= $opt{min};
 usage_error('--min-lines must be at least 1') unless $opt{min_lines} >= 1;
 usage_error('--strong must be greater than 0 and at most 1')
 	unless $opt{strong} > 0 && $opt{strong} <= 1;
+usage_error('--workers must be a positive number')
+	unless $opt{workers} > 0;
 
 if ($opt{progress}) {
 	my $old = select(STDERR);
@@ -93,14 +97,59 @@ if (!has_cmd('ffmpeg') || !has_cmd('ffprobe') || !has_cmd('tesseract')) {
 
 my @found;
 my $done = 0;
-for my $file (@files) {
-	progress(phase => 'credits', done => $done, total => $scanned, label => basename($file));
-	my $window = detect_file($file, \%opt, sub {
+my $workers = $opt{workers};
+$workers = scalar @files if $workers > scalar @files;
+$workers = 1 if $workers < 1;
+my $tmpdir = tempdir(CLEANUP => 1);
+my @results;
+for (my $i = 0; $i < @files; $i += $workers) {
+	my $last = $i + $workers - 1;
+	$last = $#files if $last > $#files;
+	my @jobs;
+	for my $j ($i .. $last) {
+		my $file = $files[$j];
 		progress(phase => 'credits', done => $done, total => $scanned, label => basename($file));
-	});
-	push @found, $window if $window;
-	$done++;
+		my $out = $tmpdir . '/' . $j . '.json';
+		my $pid;
+		if ($workers > 1) {
+			$pid = fork();
+			if (defined $pid && $pid == 0) {
+				my $window = detect_file($file, \%opt, undef);
+				if (open(my $fh, '>', $out)) {
+					print {$fh} JSON::PP->new->canonical->encode({ window => $window });
+					close $fh;
+				}
+				POSIX::_exit(0);
+			}
+		}
+		unless (defined $pid) {
+			my $tick = $workers > 1 ? undef : sub {
+				progress(phase => 'credits', done => $done, total => $scanned, label => basename($file));
+			};
+			my $window = detect_file($file, \%opt, $tick);
+			if (open(my $fh, '>', $out)) {
+				print {$fh} JSON::PP->new->canonical->encode({ window => $window });
+				close $fh;
+			}
+			$pid = 0;
+		}
+		push @jobs, { pid => $pid, out => $out, idx => $j };
+	}
+	for my $job (@jobs) {
+		waitpid($job->{pid}, 0) if $job->{pid};
+		my $window;
+		if (open(my $fh, '<', $job->{out})) {
+			local $/;
+			my $raw = <$fh> // '';
+			close $fh;
+			my $doc = eval { JSON::PP->new->decode($raw) };
+			$window = $doc->{window} if ref $doc eq 'HASH' && ref $doc->{window} eq 'HASH';
+		}
+		$results[$job->{idx}] = $window if $window;
+		$done++;
+	}
 }
+@found = grep { defined } @results;
 progress(phase => 'credits', done => $scanned, total => $scanned, label => '');
 
 my @out = map {
@@ -335,63 +384,83 @@ sub detect_file {
 	$tail = 600 if $tail < 600;
 	$tail = 1800 if $tail > 1800;
 	$tail = $duration if $tail > $duration;
-	my $step = $opt->{step} > 0 ? $opt->{step} : int($tail / 120);
-	$step = 5 if $step < 5;
+	my $step = $opt->{step} > 0 ? $opt->{step} : int($tail / 60);
+	$step = 10 if $step < 10;
 	$step = 15 if $step > 15;
 	my $from = $duration - $tail;
 	$from = 0 if $from < 0;
 
+	# Read backwards from the end: production and network logos sit after the
+	# credits and carry little or no text, so the first sustained text run going
+	# backwards is the credits. Once that run ends (three quiet samples) the scan
+	# stops, leaving the rest of the tail unread. A film with no credits reads the
+	# whole tail, exactly as the forward pass did.
 	my @samples;
 	my $sample_done = 0;
-	for (my $t = $from; $t < $duration - 1; $t += $step) {
-		push @samples, { t => $t, %{ ocr_frame($file, $t) } };
+	my $text_seen = 0;
+	my $miss = 0;
+	my $min_lines = $opt->{min_lines} // 2;
+	for (my $t = $duration - 2; $t >= $from; $t -= $step) {
+		my $score = ocr_frame($file, $t);
+		unshift @samples, { t => $t, %$score };
 		$sample_done++;
 		$tick->() if $tick && $sample_done % 10 == 0;
+		if (($score->{letters} // 0) >= 25 && ($score->{lines} // 0) >= $min_lines) {
+			$text_seen = 1;
+			$miss = 0;
+		}
+		elsif ($text_seen) {
+			last if ++$miss > 2;
+		}
 	}
-	my $last = @samples ? $samples[-1]{t} : -1;
-	if ($duration - 2 - $last > $step / 2) {
-		push @samples, { t => $duration - 2, %{ ocr_frame($file, $duration - 2) } };
-	}
+	return undef unless @samples;
 
 	my $run = credits_find_run(\@samples, { %$opt, step => $step });
 	return undef unless $run;
 
-	# The coarse pass samples every 5-15 s, so its start can be a full step late
-	# (the first card of the credits has fewer letters than the names after it).
-	# Re-read the one-step window around it at 2 s with a lower bar, so the first
-	# real credit frame is the start; the false text of a final scene is still
-	# below this bar and outside the window.
-	my $fine_strong = int($run->{reference} * 0.25);
-	$fine_strong = 20 if $fine_strong < 20;
-	my $fine_from = $run->{start} - $step;
-	$fine_from = $from if $fine_from < $from;
-	my $fine_to = $run->{start} + $step;
-	$fine_to = $duration - 1 if $fine_to > $duration - 1;
-	my $fine_step = $step >= 10 ? 2 : 1;
-	my $fine_start;
-	for (my $t = $fine_from; $t <= $fine_to; $t += $fine_step) {
-		my $score = ocr_frame($file, $t);
-		if ($score->{letters} >= $fine_strong && $score->{lines} >= ($opt->{min_lines} // 2)) {
-			$fine_start = $t;
-			last;
-		}
-	}
-	$run->{start} = $fine_start if defined $fine_start && $fine_start < $run->{start};
-
 	# Credits that reach the final card run to the end of the file; a run that
-	# stops well before the end is a credits sequence followed by a scene.
+	# stops well before the end is a credits sequence followed by a scene or a
+	# studio logo.
 	if ($run->{end} >= $duration - $step * 2 || $run->{end} > $duration) {
 		$run->{end} = $duration;
 	}
 	$run->{end} = $duration if $run->{end} > $duration;
 
+	# A cut is cheaper and usually more exact than another OCR pass: snap the
+	# sampled start to the cut when the slice has one. Only when there is no cut
+	# do we read the one-step window at 2 s for the first credit frame.
+	my $snapped = 0;
 	if ($opt->{snap}) {
-		my @cuts = scene_times($file, $run->{start} - 20, 30);
+		my $scene_from = $run->{start} - 20;
+		$scene_from = 0 if $scene_from < 0;
+		my @cuts = scene_times($file, $scene_from, 30);
 		my $cut;
 		for my $t (@cuts) {
 			$cut = $t if $t >= $run->{start} - 15 && $t <= $run->{start} + 2;
 		}
-		$run->{start} = $cut if defined $cut && $cut < $run->{start};
+		if (defined $cut && $cut < $run->{start}) {
+			$run->{start} = $cut;
+			$snapped = 1;
+		}
+	}
+	if (!$snapped) {
+		my $fine_strong = int($run->{reference} * 0.25);
+		$fine_strong = 20 if $fine_strong < 20;
+		my $fine_from = $run->{start} - $step;
+		$fine_from = $from if $fine_from < $from;
+		$fine_from = 0 if $fine_from < 0;
+		my $fine_to = $run->{start} + $step;
+		$fine_to = $duration - 1 if $fine_to > $duration - 1;
+		my $fine_step = $step >= 10 ? 2 : 1;
+		my $fine_start;
+		for (my $t = $fine_from; $t <= $fine_to; $t += $fine_step) {
+			my $score = ocr_frame($file, $t);
+			if ($score->{letters} >= $fine_strong && $score->{lines} >= $min_lines) {
+				$fine_start = $t;
+				last;
+			}
+		}
+		$run->{start} = $fine_start if defined $fine_start && $fine_start < $run->{start};
 	}
 	$run->{start} = 0 if $run->{start} < 0;
 	return undef unless $run->{end} - $run->{start} >= ($opt->{min} // 20);

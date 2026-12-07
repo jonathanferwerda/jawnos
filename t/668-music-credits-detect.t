@@ -37,6 +37,8 @@ sub has_cmd {
 my $script = read_file("$root/scripts/credits_detect.pl");
 like($script, qr/credits_detect\.pl - find the end-credits window/,
 	'the credits detector is its own script');
+like($script, qr/Read backwards from the end/, 'it reads from the end and stops at the credits');
+like($script, qr/workers    => 4,/, 'and scans files in a worker pool');
 like($script, qr/tesseract/, 'it reads the credit text with tesseract');
 like($script, qr/--psm 6/, 'with a page mode that suits a block of credits');
 like($script, qr/sub credits_text_score/, 'the text score is its own helper');

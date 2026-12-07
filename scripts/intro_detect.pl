@@ -24,11 +24,15 @@
 use strict;
 use warnings;
 
+use Digest::SHA qw(sha1_hex);
 use File::Basename qw(basename);
 use File::Find ();
+use File::Path qw(make_path);
+use File::Temp qw(tempdir);
 use Getopt::Long qw(GetOptionsFromArray);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use POSIX ();
 use Symbol qw(gensym);
 
 my $RATE   = 8.08;    # raw chromaprint frames per second
@@ -49,7 +53,17 @@ my @POP = map {
 	$c;
 } 0 .. 65535;
 
-my %opt = (json => 0, progress => 0, limit => 420, min => 15, max => 120, coverage => 0.6);
+my %opt = (
+	json => 0, progress => 0, limit => 420, min => 15, max => 120, coverage => 0.6,
+	# A season scan compares a few spread episodes first. `fast` uses a coarser
+	# window grid; it is on by default once the season has enough episodes to
+	# make the grid safe. --full is the old exhaustive, precise pass.
+	anchors => 4, fast => undef, fallback => 1, full => 0,
+	# Fingerprinting decodes the first minutes of every episode and is the
+	# largest part of a scan. Four workers (the house build cap) and a per-file
+	# cache keep a re-run from decoding the same prefix twice.
+	workers => 4, cache => 1,
+);
 my $reference_filled = 0;
 # The test suite loads this file with INTRO_DETECT_LIB=1 to exercise the pure
 # helpers without parsing a command line or scanning. It is not a user option.
@@ -58,6 +72,7 @@ my @args = @ARGV;
 my $parsed = GetOptionsFromArray(
 	\@args, \%opt,
 	'json', 'progress', 'limit=i', 'min=i', 'max=i', 'coverage=f',
+	'anchors=i', 'fast!', 'fallback!', 'full', 'workers=i', 'cache!',
 );
 
 usage_error('bad options') unless $parsed;
@@ -67,6 +82,10 @@ usage_error('--min must be positive') unless $opt{min} > 0;
 usage_error('--max must be at least --min') unless $opt{max} >= $opt{min};
 usage_error('--coverage must be greater than 0 and at most 1')
 	unless $opt{coverage} > 0 && $opt{coverage} <= 1;
+usage_error('--anchors must be a positive number')
+	unless $opt{anchors} > 0;
+usage_error('--workers must be a positive number')
+	unless $opt{workers} > 0;
 
 # Progress is one JSON object per line on STDERR, unbuffered so the job that
 # reads this pipe sees each phase as it happens. STDOUT stays the report.
@@ -89,13 +108,57 @@ if (!$fpcalc && !$ffmpeg) {
 
 my @episodes;
 my $fp_done = 0;
-for my $file (@files) {
-	my $fp = fingerprint($file, $opt{limit}, $fpcalc);
-	$fp_done++;
-	progress(phase => 'fingerprint', done => $fp_done, total => scalar(@files), label => basename($file));
-	next unless $fp && @$fp;
-	push @episodes, { file => $file, fp => $fp };
+my $workers = $opt{workers};
+$workers = 1 if $^O eq 'MSWin32';
+$workers = scalar @files if $workers > scalar @files;
+$workers = 1 if $workers < 1;
+my $tmpdir = tempdir(CLEANUP => 1);
+my @results;
+for (my $i = 0; $i < @files; $i += $workers) {
+	my $last = $i + $workers - 1;
+	$last = $#files if $last > $#files;
+	my @jobs;
+	for my $j ($i .. $last) {
+		my $file = $files[$j];
+		my $out = $tmpdir . '/' . $j . '.json';
+		my $pid;
+		if ($workers > 1) {
+			$pid = fork();
+			if (defined $pid && $pid == 0) {
+				my $fp = fingerprint($file, $opt{limit}, $fpcalc);
+				if (open(my $fh, '>', $out)) {
+					print {$fh} JSON::PP->new->encode({ fp => $fp || [] });
+					close $fh;
+				}
+				POSIX::_exit(0);
+			}
+		}
+		unless (defined $pid) {
+			my $fp = fingerprint($file, $opt{limit}, $fpcalc);
+			if (open(my $fh, '>', $out)) {
+				print {$fh} JSON::PP->new->encode({ fp => $fp || [] });
+				close $fh;
+			}
+			$pid = 0;
+		}
+		push @jobs, { pid => $pid, out => $out, file => $file, idx => $j };
+	}
+	for my $job (@jobs) {
+		waitpid($job->{pid}, 0) if $job->{pid};
+		my $fp = [];
+		if (open(my $fh, '<', $job->{out})) {
+			local $/;
+			my $raw = <$fh> // '';
+			close $fh;
+			my $doc = eval { JSON::PP->new->decode($raw) };
+			$fp = $doc->{fp} if ref $doc eq 'HASH' && ref $doc->{fp} eq 'ARRAY';
+		}
+		$fp_done++;
+		progress(phase => 'fingerprint', done => $fp_done, total => scalar(@files), label => basename($job->{file}));
+		$results[$job->{idx}] = { file => $job->{file}, fp => $fp } if @$fp;
+	}
 }
+@episodes = grep { defined } @results;
 
 my @windows = @episodes >= 2 ? detect(\@episodes) : ();
 
@@ -250,7 +313,57 @@ sub capture {
 }
 
 # Raw frames as an array ref, or undef when the file yields none.
+# A fingerprint cache beside the house state, keyed by the file's identity and
+# the prefix length. The first scan writes it; a re-learn reads it without
+# decoding the audio again. A changed file (size/mtime) misses, and an entry
+# older than six months is ignored.
+sub fingerprint_cache_file {
+	my ($file, $limit) = @_;
+	return '' unless $opt{cache};
+	my $home = $ENV{HOME} // '';
+	return '' unless length $home;
+	my @st = stat($file) or return '';
+	my $key = sha1_hex(join("\0", 'intro-fp1', $file, $st[7] + 0, $st[9] + 0, $limit));
+	return $home . '/.president/intro_fp/' . substr($key, 0, 32) . '.json';
+}
+
+sub fingerprint_cache_read {
+	my $path = shift;
+	return undef unless length $path;
+	open(my $fh, '<', $path) or return undef;
+	local $/;
+	my $raw = <$fh> // '';
+	close $fh;
+	my $doc = eval { JSON::PP->new->decode($raw) };
+	return undef unless ref $doc eq 'HASH' && ref $doc->{fp} eq 'ARRAY';
+	return undef unless ($doc->{at} || 0) > time - 6 * 30 * 24 * 3600;
+	return $doc->{fp};
+}
+
+sub fingerprint_cache_write {
+	my ($path, $fp) = @_;
+	return unless length $path && ref $fp eq 'ARRAY' && @$fp;
+	my ($dir) = $path =~ m{^(.*)/[^/]*$};
+	eval { make_path($dir) } if length $dir && !-d $dir;
+	my $tmp = $path . '.' . $$ . '.tmp';
+	open(my $fh, '>', $tmp) or return;
+	print {$fh} JSON::PP->new->encode({ at => time, fp => $fp });
+	close $fh;
+	rename($tmp, $path) or unlink($tmp);
+	return;
+}
+
 sub fingerprint {
+	my ($file, $limit, $fpcalc) = @_;
+	my $cache = &fingerprint_cache_file($file, $limit);
+	my $cached = &fingerprint_cache_read($cache);
+	return $cached if $cached;
+	my $fp = &fingerprint_raw($file, $limit, $fpcalc);
+	&fingerprint_cache_write($cache, $fp) if $fp;
+	return $fp;
+}
+
+sub fingerprint_raw {
 	my ($file, $limit, $fpcalc) = @_;
 
 	if ($fpcalc) {
@@ -283,21 +396,24 @@ sub matches { return hd($_[0], $_[1]) <= $HD }
 # window plus one hop cannot offer two offsets, so their window shrinks to half
 # the shorter file; a season's real episodes always keep the full window.
 sub best_window {
-	my ($a, $b) = @_;
+	my ($a, $b, $opt) = @_;
 	my $na = @$a;
 	my $nb = @$b;
 	my $mn = $na < $nb ? $na : $nb;
+	my $hop = ($opt && $opt->{'fast'}) ? 120 : $HOP;
+	my $shift = ($opt && $opt->{'fast'}) ? 8 : $SHIFT;
+	my $kstep = ($opt && $opt->{'fast'}) ? 4 : 2;
 	my $w = $W;
-	$w = int($mn / 2) if $mn < $W + $HOP;
+	$w = int($mn / 2) if $mn < $W + $hop;
 	$w = 40 if $w < 40;
 	return (0, $w, 0, 0, 0) if $w > $na || $w > $nb || $w < 20;
 
 	my ($best, $bi, $bj, $bs) = (-1, 0, 0, 0);
-	for (my $i = 0; $i + $w <= $na; $i += $HOP) {
-		for (my $j = 0; $j + $w <= $nb; $j += $HOP) {
-			for my $s (-$SHIFT .. $SHIFT) {
+	for (my $i = 0; $i + $w <= $na; $i += $hop) {
+		for (my $j = 0; $j + $w <= $nb; $j += $hop) {
+			for my $s (-$shift .. $shift) {
 				my ($ok, $n) = (0, 0);
-				for (my $k = 0; $k < $w; $k += 2) {
+				for (my $k = 0; $k < $w; $k += $kstep) {
 					my $jj = $j + $s + $k;
 					next if $jj < 0 || $jj >= $nb;
 					$ok++ if matches($a->[$i + $k], $b->[$jj]);
@@ -426,55 +542,57 @@ sub strong_core {
 	return ($best_s, $best_e);
 }
 
-sub detect {
-	my $episodes = shift;
-	my $n = @$episodes;
-
-	# Every unordered pair is compared once, so progress can name the real total.
-	my $pairs_total = $n * ($n - 1) / 2;
-	my $pair_done = 0;
-
-	# Pairwise runs that are long enough and dense enough to be the intro.
-	my @pairs;
-	for my $x (0 .. $n - 1) {
-		for my $y ($x + 1 .. $n - 1) {
-			$pair_done++;
-			progress(
-				phase => 'match', done => $pair_done, total => $pairs_total,
-				label => 'Comparing episodes ' . ($x + 1) . ' and ' . ($y + 1),
-			);
-			my ($frac, $w, $bi, $bj, $bs) = best_window($episodes->[$x]{fp}, $episodes->[$y]{fp});
-			next if $frac <= 0;
-			my $d = refine_offset($episodes->[$x]{fp}, $episodes->[$y]{fp}, $bi, $w, $bj + $bs - $bi);
-			my $run = run_at($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $bi, $bi + $w - 1);
-			next unless $run;
-			my ($cs) = strong_core($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $run->{s}, $run->{e});
-			my ($ts, $te) = trim_run($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $cs, $run->{e});
-			my $m = 0;
-			for my $t ($ts .. $te) {
-				$m++ if matches($episodes->[$x]{fp}[$t], $episodes->[$y]{fp}[$t + $d]);
-			}
-			$run = { s => $ts, e => $te, m => $m };
-			my $span = $run->{e} - $run->{s} + 1;
-			my $secs = $span / $RATE;
-			my $density = $run->{m} / $span;
-			next if $secs < $opt{min} || $secs > $opt{max} || $density < $DENSITY;
-			push @pairs, {
-				x => $x, y => $y, d => $d,
-				s => $run->{s}, e => $run->{e},
-				m => $run->{m}, density => $density,
-			};
-		}
+# A few episodes spread across the season stand in for the whole season. A
+# normal intro repeats, so an anchor pair places almost every episode; the
+# reference pass then fills the rest. A season whose anchors find too little
+# falls back to every pair, so the fast path never loses a season it could
+# have found.
+sub anchor_indexes {
+	my ($n, $k) = @_;
+	$k = 4 unless defined $k && $k > 0;
+	$k = $n if $k > $n;
+	return (0 .. $n - 1) if $k >= $n;
+	my (%seen, @out);
+	for my $i (0 .. $k - 1) {
+		my $idx = int($i * ($n - 1) / ($k - 1) + 0.5);
+		push @out, $idx unless $seen{$idx}++;
 	}
+	return sort { $a <=> $b } @out;
+}
 
-	# One window per episode: the union of the runs that survived, so a pair
-	# that only saw part of the theme cannot shorten the answer. A union longer
-	# than --max means unrelated regions were merged; take the longest single
-	# run instead.
+# One unordered pair, scored with the same window/refine/run rules as before.
+sub compare_pair {
+	my ($episodes, $x, $y, $opt) = @_;
+	my ($frac, $w, $bi, $bj, $bs) = best_window($episodes->[$x]{fp}, $episodes->[$y]{fp}, $opt);
+	return undef if $frac <= 0;
+	my $d = refine_offset($episodes->[$x]{fp}, $episodes->[$y]{fp}, $bi, $w, $bj + $bs - $bi);
+	my $run = run_at($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $bi, $bi + $w - 1);
+	return undef unless $run;
+	my ($cs) = strong_core($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $run->{s}, $run->{e});
+	my ($ts, $te) = trim_run($episodes->[$x]{fp}, $episodes->[$y]{fp}, $d, $cs, $run->{e});
+	my $m = 0;
+	for my $t ($ts .. $te) {
+		$m++ if matches($episodes->[$x]{fp}[$t], $episodes->[$y]{fp}[$t + $d]);
+	}
+	my $span = $te - $ts + 1;
+	my $secs = $span / $RATE;
+	my $density = $span > 0 ? $m / $span : 0;
+	return undef if $secs < $opt->{min} || $secs > $opt->{max} || $density < $DENSITY;
+	return {
+		x => $x, y => $y, d => $d,
+		s => $ts, e => $te,
+		m => $m, density => $density,
+	};
+}
+
+# The one-window-per-episode union, the per-length repair and the reference
+# fill, run once for the anchor pairs and again if the fallback adds the rest.
+sub build_windows {
+	my ($episodes, $pairs, $n, $opt) = @_;
 	my @windows;
 	for my $e (0 .. $n - 1) {
 		my @runs;
-		for my $p (@pairs) {
+		for my $p (@$pairs) {
 			my ($s, $end);
 			if ($p->{x} == $e) { ($s, $end) = ($p->{s}, $p->{e}); }
 			elsif ($p->{y} == $e) { ($s, $end) = ($p->{s} + $p->{d}, $p->{e} + $p->{d}); }
@@ -493,11 +611,11 @@ sub detect {
 			$conf = $r->{density} if $r->{density} > $conf;
 			$best = $r if ($r->{e} - $r->{s}) > ($best->{e} - $best->{s});
 		}
-		if (($hi - $lo + 1) / $RATE > $opt{max}) {
+		if (($hi - $lo + 1) / $RATE > $opt->{max}) {
 			($lo, $hi, $conf) = ($best->{s}, $best->{e}, $best->{density});
 		}
 		my $secs = ($hi - $lo + 1) / $RATE;
-		next if $secs < $opt{min} || $secs > $opt{max};
+		next if $secs < $opt->{min} || $secs > $opt->{max};
 		$windows[$e] = {
 			start      => $lo / $RATE,
 			end        => ($hi + 1) / $RATE,
@@ -511,16 +629,83 @@ sub detect {
 	# its own length. Repair the pairwise windows first, so the season reference
 	# is built from full-length segments; then let an episode no pair could place
 	# match the season's consensus; then repair the newly found windows too.
-	repair_window_groups(\@windows, \%opt);
-	$reference_filled = apply_reference_pass(\@episodes, \@windows, \%opt);
-	repair_window_groups(\@windows, \%opt);
+	repair_window_groups(\@windows, $opt);
+	$reference_filled = apply_reference_pass($episodes, \@windows, $opt);
+	# A fast anchor pair may stop at a point where two encodes diverge, leaving a
+	# placed window shorter than the season's common form. The dominant form is a
+	# real consensus; if it matches further, extend the short window. A genuine
+	# short form (The Simpsons) has different audio after its cut, so the same
+	# match cannot stretch it.
+	refresh_short_windows($episodes, \@windows, $opt);
+	repair_window_groups(\@windows, $opt);
+	return \@windows;
+}
 
-	# The theme has to recur across the season, not just in one lucky pair.
-	my $detected = scalar grep { defined } @windows;
-	if ($detected < 2 || $detected / $n < $opt{coverage}) {
-		return ();
+sub detect {
+	my ($episodes, $opt) = @_;
+	$opt ||= \%opt;
+	my $n = @$episodes;
+	$opt->{'anchors'} = $n if $opt->{'full'};
+	$opt->{'fast'} = 0 if $opt->{'full'};
+	$opt->{'fast'} = ($n >= 8 ? 1 : 0) unless defined $opt->{'fast'};
+
+	my @anchors = anchor_indexes($n, $opt->{'anchors'});
+	my (%done, @queue);
+	for my $x (@anchors) {
+		for my $y (0 .. $n - 1) {
+			next if $x == $y;
+			my ($a, $b) = $x < $y ? ($x, $y) : ($y, $x);
+			next if $done{"$a:$b"}++;
+			push @queue, [$a, $b];
+		}
 	}
-	return @windows;
+
+	my @pairs;
+	my $pairs_total = scalar @queue;
+	my $pair_done = 0;
+	for my $pair (@queue) {
+		$pair_done++;
+		progress(
+			phase => 'match', done => $pair_done, total => $pairs_total,
+			label => 'Comparing episodes ' . ($pair->[0] + 1) . ' and ' . ($pair->[1] + 1),
+		);
+		my $p = compare_pair($episodes, $pair->[0], $pair->[1], $opt);
+		push @pairs, $p if $p;
+	}
+
+	my $windows = build_windows($episodes, \@pairs, $n, $opt);
+	my $detected = scalar grep { defined } @$windows;
+	my $covered = $n > 0 ? $detected / $n : 0;
+
+	# An atypical anchor (a pilot, a special, a different cut) can leave too
+	# many episodes unplaced; the old exhaustive pass is the safety net.
+	if ($opt->{'fallback'} && ($detected < 2 || $covered < $opt->{coverage})) {
+		my @more;
+		for my $x (0 .. $n - 1) {
+			for my $y ($x + 1 .. $n - 1) {
+				next if $done{"$x:$y"}++;
+				push @more, [$x, $y];
+			}
+		}
+		if (@more) {
+			$pairs_total += scalar @more;
+			for my $pair (@more) {
+				$pair_done++;
+				progress(
+					phase => 'match', done => $pair_done, total => $pairs_total,
+					label => 'Comparing episodes ' . ($pair->[0] + 1) . ' and ' . ($pair->[1] + 1),
+				);
+				my $p = compare_pair($episodes, $pair->[0], $pair->[1], $opt);
+				push @pairs, $p if $p;
+			}
+			$windows = build_windows($episodes, \@pairs, $n, $opt);
+			$detected = scalar grep { defined } @$windows;
+			$covered = $n > 0 ? $detected / $n : 0;
+		}
+	}
+
+	return () if $detected < 2 || $covered < $opt->{coverage};
+	return @$windows;
 }
 
 # Windows whose own durations are within six seconds of each other are the
@@ -557,6 +742,83 @@ sub variant_summary {
 	return @out;
 }
 
+# A fast anchor pair can stop where two encodes diverge, leaving a placed window
+# shorter than the season's common form. The dominant form is a consensus; the
+# direct pairs with its episodes are the fallback when the majority vote is too
+# strict. A genuine short form (The Simpsons) has different audio after its cut,
+# so neither match can stretch it.
+sub refresh_short_windows {
+	my ($episodes, $windows, $opt) = @_;
+	my @groups = window_duration_groups($windows);
+	return 0 unless @groups > 1;
+	my ($dominant) = sort { scalar(@$b) <=> scalar(@$a) } @groups;
+	return 0 unless $dominant && scalar(@$dominant) >= 2;
+	my %in_dominant = map { $_ => 1 } @$dominant;
+	my @indexes;
+	for my $i (0 .. $#$windows) {
+		push @indexes, $i if defined $windows->[$i] && $in_dominant{$windows->[$i]};
+	}
+	return 0 unless scalar @indexes >= 2;
+	my $median = &median(map { $_->{'end'} - $_->{'start'} } @$dominant);
+	my @short = grep {
+		defined $windows->[$_]
+			&& !$in_dominant{$windows->[$_]}
+			&& ($windows->[$_]{'end'} - $windows->[$_]{'start'}) < $median - 10
+	} 0 .. $#$windows;
+	return 0 unless @short;
+	my $changed = 0;
+
+	my $consensus = consensus_frames($episodes, \@indexes, $windows, $opt);
+	if ($consensus && @$consensus) {
+		for my $i (@short) {
+			my $w = $windows->[$i];
+			next unless defined $w;
+			my $len = $w->{'end'} - $w->{'start'};
+			my $win = match_reference($episodes->[$i]{'fp'}, $consensus, $opt);
+			next unless $win;
+			next unless ($win->{'end'} - $win->{'start'}) > $len + 2;
+			next unless $win->{'confidence'} >= ($w->{'confidence'} - 0.05);
+			$windows->[$i] = $win;
+			$changed++;
+		}
+	}
+
+	# The majority vote can be too strict for an encode that differs after the
+	# short cut. A direct pair with a dominant episode is the second chance; a
+	# real short form still has no longer matching audio to find.
+	my $done = 0;
+	for my $i (@short) {
+		$done++;
+		progress(phase => 'reference', done => $done, total => scalar(@short), label => basename($episodes->[$i]{'file'}));
+		my $w = $windows->[$i];
+		next unless defined $w;
+		next if $in_dominant{$w};
+		my $len = $w->{'end'} - $w->{'start'};
+		next unless $len < $median - 10;
+		my $best = $w;
+		my $best_len = $len;
+		for my $j (@indexes) {
+			next if $i == $j;
+			my $p = compare_pair($episodes, $i, $j, $opt);
+			next unless $p;
+			my $plen = ($p->{'e'} - $p->{'s'} + 1) / $RATE;
+			next unless $plen > $best_len + 2;
+			next unless $p->{'density'} >= (($best->{'confidence'} // 0) - 0.05);
+			$best = {
+				start      => $p->{'s'} / $RATE,
+				end        => ($p->{'e'} + 1) / $RATE,
+				confidence => $p->{'density'},
+			};
+			$best_len = $plen;
+		}
+		if ($best != $w) {
+			$windows->[$i] = $best;
+			$changed++;
+		}
+	}
+	return $changed;
+}
+
 # Repair each duration group against its own median. A group of one is left as
 # detected: there is no consensus for what its full length should be.
 sub repair_window_groups {
@@ -569,7 +831,10 @@ sub repair_window_groups {
 		for my $w (@$group) {
 			next unless ($w->{'end'} - $w->{'start'}) < $median - 2;
 			my $end = $w->{'start'} + $median;
-			$end = $opt->{'max'} if $end > $opt->{'max'};
+			# --max is the longest window, not an absolute second: a start past
+			# --max (a late cold open) must not cap the end before the start.
+			my $cap = $w->{'start'} + ($opt->{'max'} || 120);
+			$end = $cap if $end > $cap;
 			$w->{'end'} = $end;
 		}
 	}
@@ -628,7 +893,7 @@ sub match_reference {
 	$opt ||= \%opt;
 	return undef unless ref $ep_fp eq 'ARRAY' && @$ep_fp;
 	return undef unless ref $consensus eq 'ARRAY' && @$consensus;
-	my ($frac, $w, $bi, $bj, $bs) = best_window($ep_fp, $consensus);
+	my ($frac, $w, $bi, $bj, $bs) = best_window($ep_fp, $consensus, $opt);
 	return undef if $frac <= 0;
 	my $d = refine_offset($ep_fp, $consensus, $bi, $w, $bj + $bs - $bi);
 	my $run = run_at($ep_fp, $consensus, $d, $bi, $bi + $w - 1);
