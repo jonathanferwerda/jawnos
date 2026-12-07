@@ -6,8 +6,10 @@
 #           prompt never offers it. POST /manager/help/verb runs a data plan
 #           through subs::data_query_run and answers with a terminal observation
 #           naming the table and row count; a failed plan is ok=0 with the named
-#           error and no terminal marker, so the model can correct it. The typed
-#           engine is stubbed here - it is not in this tree yet.
+#           error and no terminal marker, so the model can correct it. Before the
+#           cells are spoken, the catalog's time/unit hint (or a name suffix)
+#           turns a millisecond duration into Xh Ym and a money column into $X.XX;
+#           counts and plain values stay raw. The typed engine is stubbed here.
 
 use strict;
 use warnings;
@@ -75,6 +77,44 @@ sub run_data {
 	like($out->{'observation'}, qr/\b1 row\b/, 'and the row count');
 	like($out->{'observation'}, qr/music/, 'and shows a returned row');
 	like($out->{'observation'}, qr/2026-11-01.*2026-12-01/, 'and the time range');
+}
+
+# ---- a duration column is spoken, not a raw millisecond count --------------
+{
+	my $out = run_data(
+		{
+			action => 'data',
+			table  => 'appointments_daily',
+			metric => 'sum',
+			column => 'total_ms',
+			range  => { column => 'day', from => '2026-11-30', to => '2026-12-07' },
+		},
+		{
+			ok => 1,
+			columns => ['sum_total_ms'],
+			rows => [ { sum_total_ms => 215329444 } ],
+			row_count => 1,
+		},
+	);
+	is($out->{'ok'}, 1, 'the duration read succeeds');
+	like($out->{'observation'}, qr/59h 48m/, 'a millisecond duration is spoken as 59h 48m');
+	unlike($out->{'observation'}, qr/215329444/, 'the raw millisecond value is not shown');
+	like($out->{'observation'}, qr/appointments_daily/, 'the observation still names the table');
+}
+
+# ---- a money column carries a dollar sign ---------------------------------
+{
+	my $out = run_data(
+		{ action => 'data', table => 'appointments', metric => 'sum', column => 'total' },
+		{
+			ok => 1,
+			columns => ['sum_total'],
+			rows => [ { sum_total => 42.5 } ],
+			row_count => 1,
+		},
+	);
+	is($out->{'ok'}, 1, 'the money read succeeds');
+	like($out->{'observation'}, qr/\$42\.50/, 'a money column is formatted as $42.50');
 }
 
 # ---- a failed plan is not terminal, so the model can correct it ------------

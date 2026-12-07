@@ -1157,11 +1157,62 @@ sub action_36856 {
 				if $range && length($range->{'from'} // '') && length($range->{'to'} // '');
 			my $prov = $r->{'provenance'};
 			$obs .= ' ' . $prov if defined $prov && !ref $prov && length "$prov";
+			# A returned column means something to a person, not a raw integer.
+			# The catalog's time/unit hint decides (on the metric alias or its
+			# source column); a name suffix is the safe fallback when the catalog
+			# cannot name the alias. Counts, ids and plain values stay raw.
+			my $kind = sub {
+				my ($col) = @_;
+				(my $base = defined $col ? "$col" : '') =~ s/^(?:count|sum|avg|min|max)_//;
+				$base = $col unless length $base;
+				my $spec = eval { &subs::data_catalog_column($table, $base) };
+				if (ref $spec eq 'HASH') {
+					return 'duration' if ($spec->{'unit'} // '') eq 'ms' || ($spec->{'time'} // '') eq 'duration';
+					return 'dollars' if ($spec->{'unit'} // '') eq 'dollars';
+				}
+				return 'duration' if $base =~ /_ms\z/ || ($col // '') =~ /_ms\z/;
+				return 'cents' if $base =~ /_cents\z/ || ($col // '') =~ /_cents\z/;
+				return 'raw';
+			};
+			my $number = sub {
+				my ($v) = @_;
+				return undef unless defined $v && !ref $v
+					&& $v =~ /\A[-+]?(?:\d+(?:\.\d*)?|\.\d+)\z/;
+				return 0 + $v;
+			};
+			my $cell = sub {
+				my ($col, $value) = @_;
+				return '' unless defined $value;
+				my $type = $kind->($col);
+				if ($type eq 'duration') {
+					my $n = $number->($value);
+					return "$value" unless defined $n;
+					my $sign = $n < 0 ? '-' : '';
+					my $secs = int(abs($n) / 1000);
+					my $h = int($secs / 3600);
+					my $m = int(($secs % 3600) / 60);
+					my $s = $secs % 60;
+					return $sign . $h . 'h ' . $m . 'm' if $h > 0;
+					return $sign . $m . 'm' if $m > 0;
+					return $sign . $s . 's';
+				}
+				if ($type eq 'dollars' || $type eq 'cents') {
+					my $n = $number->($value);
+					return "$value" unless defined $n;
+					$n = $n / 100 if $type eq 'cents';
+					return sprintf('$%.2f', $n);
+				}
+				return "$value";
+			};
 			my @shown = @{$rows};
 			@shown = @shown[0 .. 9] if @shown > 10;
 			foreach my $row ( @shown ) {
-				next unless ref $row eq 'ARRAY';
-				$obs .= "\n" . join(' | ', map { defined $_ ? "$_" : '' } @{$row});
+				if (ref $row eq 'HASH') {
+					$obs .= "\n" . join(' | ', map { $cell->($_, $row->{$_}) } @{$cols});
+				}
+				elsif (ref $row eq 'ARRAY') {
+					$obs .= "\n" . join(' | ', map { $cell->($cols->[$_] // '', $row->[$_]) } 0 .. $#$row);
+				}
 			}
 			$obs .= "\n..." if @{$rows} > 10;
 			$ok = 1;
