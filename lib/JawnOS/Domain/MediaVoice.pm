@@ -27,6 +27,89 @@ use Scalar::Util qw(blessed);
 my %MEDIA_IMAGE_EXT = map { $_ => 1 } qw(jpg jpeg png gif webp avif bmp tif tiff heic heif);
 my %MEDIA_VIDEO_EXT = map { $_ => 1 } qw(mp4 m4v mkv webm mov wmv avi mpg mpeg ogv 3gp 3g2 ts m2ts mts);
 
+# The scope words that name no file: connectives and the intent verbs a
+# "last/first episode" question carries. They are dropped before a token has to
+# appear in a path, so "of the" cannot hide a show the library holds.
+my %MEDIA_SCOPE_STOP = map { $_ => 1 }
+	qw( of the a an to in on at from play start open begin please
+	    last latest final newest most recent first earliest opening beginning
+	    episode episodes track tracks song songs video videos one );
+
+# The ordered files a "last/first episode" question plays, and the show words to
+# name in the reply. The queue is the Music window's remembered one (or a
+# caller's), whose walk order is the album/episode order. No current track is
+# needed: the person named an end of the run, not a position in it, so the scope
+# is only the show or season named in the words. A scope that matches nothing is
+# a decline, never a guess.
+my $media_episode_scope = sub {
+	my ($low, $meta) = @_;
+	$meta ||= {};
+	my $queue = $meta->{'queue'};
+	if (ref $queue ne 'ARRAY') {
+		my $remembered = eval { &subs::cache_get({ app => 'music', context => 'queue' }) };
+		$queue = $remembered->{'files'} if ref $remembered eq 'HASH' && ref $remembered->{'files'} eq 'ARRAY';
+	}
+	return undef unless ref $queue eq 'ARRAY' && @{$queue};
+	my @files = grep { defined $_ && length $_ } @{$queue};
+	return undef unless @files;
+
+	# "<episode> of <scope>" names the run; otherwise the whole words are the
+	# scope. The intent is dropped so "play the last episode" scopes to all.
+	my $scope = '';
+	if ($low =~ /\b(?:episodes?|tracks?|songs?|videos?|one)\s+(?:of|from|in|at|on)\s+(?:the\s+)?(.+?)\s*[?.!]*$/) {
+		$scope = $1;
+	}
+	my $scoped_words = length $scope ? $scope : $low;
+	if (length $scope) {
+		$scoped_words =~ s/\b(?:the|a|an)\b/ /g;
+	}
+	else {
+		$scoped_words =~ s/\b(?:play|start|open|begin|please|the|a|an|last|latest|final|newest|most|recent|first|earliest|opening|beginning|episodes?|tracks?|songs?|videos?|one)\b/ /g;
+	}
+	$scoped_words =~ s/\s+/ /g;
+	$scoped_words =~ s/^\s+|\s+$//g;
+
+	# what the reply calls the run: the season and a leading article are not
+	# part of the show's name
+	my $show = $scoped_words;
+	$show =~ s/^\s*season\s+[a-z0-9]+\s*(?:of|in|from|at|on)?\s*//i;
+	$show =~ s/^\s*(?:the|my|our)\s+//i;
+	$show =~ s/\s*[?.!]+$//;
+	$show =~ s/\s+/ /g;
+	$show =~ s/^\s+|\s+$//g;
+
+	# A season is a numbered phrase, not a loose number: \"season 2\" must not
+	# match the second episode of season 1. Pull it out before tokens are
+	# matched and require the phrase itself in the path.
+	my $season = '';
+	if ($scoped_words =~ /\bseason\s+([a-z0-9]+)\b/i) {
+		$season = lc($1);
+		$scoped_words =~ s/\bseason\s+[a-z0-9]+\b/ /gi;
+	}
+
+	# every significant word must appear as a whole token in a file's path
+	my @want = grep { length && !$MEDIA_SCOPE_STOP{$_} } split ' ', &_media_name_key($scoped_words);
+	my @scoped;
+	if (@want || length $season) {
+		foreach my $file ( @files ) {
+			my $have = ' ' . &_media_name_key($file) . ' ';
+			my $all = 1;
+			if (length $season && index($have, ' season ' . $season . ' ') < 0) { $all = 0; }
+			if ($all) {
+				for my $word ( @want ) {
+					if (index($have, ' ' . $word . ' ') < 0) { $all = 0; last; }
+				}
+			}
+			push @scoped, $file if $all;
+		}
+	}
+	else {
+		@scoped = @files;
+	}
+	return undef unless @scoped;
+	return { show => $show, files => \@scoped };
+};
+
 # The spoken media resolver. Returns { handled => 1, kind => 'media', ... } for
 # a question it can answer from the person's own records, undef for everything
 # else. Its callers are voice_funnel_fast and GET /manager/help/media.
@@ -42,6 +125,16 @@ sub voice_media_answer($text, $meta = {}) {
 	return $answer if $answer;
 	$answer = &_media_next_answer($low, $meta);
 	return $answer if $answer;
+	if ($low =~ /\b(?:last|latest|final|newest|most\s+recent)\b/
+		&& $low =~ /\bepisodes?\b/) {
+		$answer = &_media_last_answer($low, $meta);
+		return $answer if $answer;
+	}
+	if ($low =~ /\b(?:first|earliest|opening|beginning)\b/
+		&& $low =~ /\bepisodes?\b/) {
+		$answer = &_media_first_answer($low, $meta);
+		return $answer if $answer;
+	}
 	$answer = &_media_drawing_answer($low, $meta);
 	return $answer if $answer;
 	# Wave 3's media rows. A read runs through the app's declared action and
@@ -187,6 +280,49 @@ sub _media_next_answer($low, $meta) {
 		handled => 1, kind => 'media', mode => 'next', media => 'video',
 		track => $next, play => [ @scoped[ $at + 1 .. $#scoped ] ],
 		speech => 'Playing the next episode' . $about . ': ' . $name . '.',
+	};
+}
+
+# ---- the last episode ------------------------------------------------------
+# "Play the last episode", "the last episode of <show>", "the final episode of
+# season 2 of <show>". The library's walk order is the episode order, so the last
+# file in the scoped run is the last episode. The answer plays just that episode;
+# no current track is required because the person named the end of the run.
+sub _media_last_answer($low, $meta) {
+	my $found = $media_episode_scope->($low, $meta);
+	return undef unless $found;
+	my $track = $found->{'files'}->[-1];
+	return undef unless defined $track && length $track;
+	my $name = $track;
+	$name =~ s/\.enc$//i;
+	$name =~ s{.*/}{};
+	$name =~ s/\.[^.]*\z//;
+	my $about = length $found->{'show'} ? ' of ' . &_media_title($found->{'show'}) : '';
+	return {
+		handled => 1, kind => 'media', mode => 'last', media => 'video',
+		track => $track, play => [ $track ],
+		speech => 'Playing the last episode' . $about . ': ' . $name . '.',
+	};
+}
+
+# ---- the first episode -----------------------------------------------------
+# "Play the first episode", "start from the first episode of <show>", "begin the
+# first episode of season 2 of <show>". The head of the scoped run is the first
+# episode, and the answer plays the whole run from it.
+sub _media_first_answer($low, $meta) {
+	my $found = $media_episode_scope->($low, $meta);
+	return undef unless $found;
+	my $track = $found->{'files'}->[0];
+	return undef unless defined $track && length $track;
+	my $name = $track;
+	$name =~ s/\.enc$//i;
+	$name =~ s{.*/}{};
+	$name =~ s/\.[^.]*\z//;
+	my $about = length $found->{'show'} ? ' of ' . &_media_title($found->{'show'}) : '';
+	return {
+		handled => 1, kind => 'media', mode => 'first', media => 'video',
+		track => $track, play => [ @{ $found->{'files'} } ],
+		speech => 'Playing the first episode' . $about . ': ' . $name . '.',
 	};
 }
 

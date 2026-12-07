@@ -281,19 +281,40 @@ function windowCloseTearDown(timestamp, win, done) {
 	if (windowPhoneChecker()) { windowStacker(); }
 }
 
-// Close the window an app has open in this tab: the same press the person makes
-// with the X, so the window's own close path (socket stop, save, the
-// window_closer POST) runs and private relock and encryption still happen. One
-// window per call - the last in the DOM, which is the one on top - so a
-// many-window app (Terminal, Folders) loses one at a time.
-function jawnAppWindowCloser(app) {
+// Close one window of an app in this tab: the same press the person makes with
+// the X, so the window's own close path (socket stop, save, the window_closer
+// POST) runs and private relock and encryption still happen. With no timestamp
+// it is the last in the DOM, which is the one on top, so a many-window app
+// (Terminal, Folders) loses one at a time; a timestamp names one exactly, which
+// is what close-all needs while a farewell still holds each window on the page.
+function jawnAppWindowCloser(app, timestamp) {
 	if (!app) { return 0; }
+	var wanted = (timestamp === undefined || timestamp === null) ? '' : String(timestamp);
 	var button = $('.close_button').filter(function () {
-		return $(this).attr('app') === app;
+		if ($(this).attr('app') !== app) { return false; }
+		if (wanted && String($(this).attr('timestamp')) !== wanted) { return false; }
+		return true;
 	}).last();
 	if (!button.length) { return 0; }
 	button.trigger('click');
 	return 1;
+}
+
+// Close every window in this tab, or every window of one app. The set is fixed
+// before the first press: a close effect keeps a window on the page for a
+// moment (and its close token refuses a second teardown), so walking `.wind`
+// while it shrinks would meet the same front window again. Naming each window by
+// its timestamp lands one press on each. Returns how many presses were made.
+function jawnAppWindowsCloseAll(app) {
+	var selector = '.wind';
+	if (app) { selector = '.wind[app="' + app + '"]'; }
+	var windows = $(selector).toArray();
+	var closed = 0;
+	// front to back: the top window goes first, the way a person would clear them
+	for (var i = windows.length - 1; i >= 0; i--) {
+		closed += jawnAppWindowCloser($(windows[i]).attr('app'), $(windows[i]).attr('timestamp'));
+	}
+	return closed;
 }
 
 // A close is a farewell and then the teardown. The motion belongs to the

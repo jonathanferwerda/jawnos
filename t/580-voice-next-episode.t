@@ -261,4 +261,61 @@ my $mixed = [
 	like($topics, qr/Play the next episode/, 'the Music topic names the spoken phrase');
 }
 
+# ------------------------------------------------------------ last and first
+{
+	my $season = [
+			'/tv/the test show/season 1/1.mp4',
+			'/tv/the test show/season 1/2.mp4',
+			'/tv/the test show/season 2/1.mp4',
+			'/tv/the test show/season 2/2.mp4',
+	];
+	local *subs::cache_get = sub {
+			my ($p) = @_;
+			return { files => $queue } if ($p->{'context'} // '') eq 'queue';
+			return undef;
+	};
+
+	my $r = &subs::_media_last_answer('play the last episode', {});
+	ok($r && $r->{'handled'}, 'the last episode answers without a current track');
+	is($r->{'track'}, '/tv/the test show/3.mp4', 'the last episode is the end of the run');
+	is_deeply($r->{'play'}, [ '/tv/the test show/3.mp4' ], 'the last episode plays only itself');
+	like($r->{'speech'}, qr/^Playing the last episode: 3\.$/, 'the speech names the last episode');
+
+	$r = &subs::_media_first_answer('play the first episode of the test show', {});
+	ok($r && $r->{'handled'}, 'the first episode answers');
+	is($r->{'track'}, '/tv/the test show/1.mp4', 'the first episode is the head of the run');
+	is_deeply($r->{'play'}, $queue, 'the first episode plays the run from the start');
+	like($r->{'speech'}, qr/^Playing the first episode of Test Show: 1\.$/, 'the speech names the show');
+
+	# A season scopes the run; both picks stay inside it.
+	local *subs::cache_get = sub {
+			my ($p) = @_;
+			return { files => $season } if ($p->{'context'} // '') eq 'queue';
+			return undef;
+	};
+	$r = &subs::_media_first_answer('play the first episode of season 2 of the test show', {});
+	is($r->{'track'}, '/tv/the test show/season 2/1.mp4', 'first stays inside the named season');
+	$r = &subs::_media_last_answer('play the last episode of season 2 of the test show', {});
+	is($r->{'track'}, '/tv/the test show/season 2/2.mp4', 'last stays inside the named season');
+	$r = &subs::_media_last_answer('season 2 of the test show', {});
+	is($r->{'track'}, '/tv/the test show/season 2/2.mp4', 'a bare show and season name the last episode');
+
+	# The natural phrasings reach the same picks through the resolver.
+	local *subs::cache_get = sub {
+			my ($p) = @_;
+			return { files => $queue } if ($p->{'context'} // '') eq 'queue';
+			return undef;
+	};
+	$r = answer('play the last episode');
+	is($r->{'mode'}, 'last', 'the resolver claims "the last episode"');
+	$r = answer('start from the first episode of the test show');
+	is($r->{'mode'}, 'first', 'the resolver claims the first episode');
+
+	# A scope that matches no file declines rather than guessing.
+	ok(!defined &subs::_media_last_answer('play the last episode of a show we do not have', {}),
+			'an unmatched show declines for last');
+	ok(!defined &subs::_media_first_answer('play the first episode of a show we do not have', {}),
+			'an unmatched show declines for first');
+}
+
 done_testing();

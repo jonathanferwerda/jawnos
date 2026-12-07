@@ -107,6 +107,9 @@ var jawnosConsoleCommands = {
 	musicFullscreenSet: function (a) {
 		if (typeof musicFullscreenSet === 'function') { musicFullscreenSet(a[0]); }
 	},
+	musicTheatre: function (a) {
+		if (typeof musicTheatreSet === 'function') { musicTheatreSet(a[0]); }
+	},
 	musicPlayTrack: function (a) {
 		if (typeof musicPlayTrack === 'function') { musicPlayTrack(String(a[0] || ''), a[1] || [], a[2] ? 1 : 0, String(a[3] || '')); }
 	},
@@ -189,6 +192,9 @@ var jawnosConsoleCommands = {
 	startMenuRefresh: function () {
 		jawnosContinentAt = 0;
 		if (typeof startMenuHtmlFlush === 'function') { startMenuHtmlFlush(); }
+	},
+	startMenuToggle: function (a) {
+		if (typeof startMenuToggle === 'function') { startMenuToggle(); }
 	},
 	continentRecord: function (a) {
 		if (typeof continent_record === 'function') { continent_record(a[0] || {}); }
@@ -305,6 +311,10 @@ var jawnosConsoleCommands = {
 		var app = String(a[0] || '');
 		if (!app || typeof jawnAppWindowCloser !== 'function') { return; }
 		jawnAppWindowCloser(app);
+	},
+	appWindowsCloseAll: function (a) {
+		if (typeof jawnAppWindowsCloseAll !== 'function') { return; }
+		jawnAppWindowsCloseAll(String(a[0] || ''));
 	},
 	voiceCard: function (a) {
 		if (typeof jawnVoiceCardShow === 'function') { jawnVoiceCardShow(a[0] || {}); }
