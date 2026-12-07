@@ -277,8 +277,12 @@ sub voice_memory_scope($text, $conversation, $opts = {}) {
 	return undef unless &_voice_funnel_help();
 	my $flat = lc(defined $text ? "$text" : '');
 	my $ellipsis = $flat =~ /\b(?:it|that|this|them|they|those|the\s+one)\b/ ? 1 : 0;
-	my $bare_control = $flat =~ /^\s*(?:pause|resume|unpause|stop|play|next|previous|skip|turn|volume|mute|unmute|open|close|show|hide|start|go)\b/ ? 1 : 0;
-	return undef unless $ellipsis || $bare_control;
+	# Only a true transport is safe to scope from the focus with no object: it
+	# acts on "what is playing". An object-taking verb ("play jazz", "open
+	# music") must reach the matcher, so it needs an explicit pronoun/ellipsis
+	# ("play it") before the focus may choose its app.
+	my $transport = $flat =~ /^\s*(?:pause|resume|unpause|stop|next|previous|volume|mute)\b/ ? 1 : 0;
+	return undef unless $ellipsis || $transport;
 	my $memory = eval { &subs::guide_memory_load($conversation) };
 	return undef unless ref $memory eq 'HASH' && ref $memory->{'focus'} eq 'HASH';
 	my $now = $opts->{'now'} || &subs::rightNow();

@@ -1224,8 +1224,23 @@ sub guide_memory_recall {
 	return [] unless @$rows;
 	my $skip = defined $opts->{'exclude_recent'} ? $opts->{'exclude_recent'} : 10;
 	$skip = 0 if $skip < 0;
-	my @cand = @$rows;
-	splice @cand, -$skip if $skip > 0 && @cand > $skip;
+	# Exclude exactly the turns the RECENT block carries, by uuid. A row count
+	# is wrong on a short thread: when fewer rows exist than the window size the
+	# old code excluded none, so a snippet duplicated a line already in RECENT.
+	my %exclude;
+	my $given = $opts->{'exclude_uuids'};
+	if (ref $given eq 'ARRAY' || ref $given eq 'HASH') {
+		my @u = ref $given eq 'ARRAY' ? @$given : keys %$given;
+		$exclude{$_} = 1 for grep { defined $_ && length $_ } @u;
+	}
+	else {
+		my $n = $skip > @$rows ? scalar @$rows : $skip;
+		for my $i (1 .. $n) {
+			my $u = $rows->[-$i]{'uuid'} // '';
+			$exclude{$u} = 1 if length $u;
+		}
+	}
+	my @cand = grep { !$exclude{$_->{'uuid'} // ''} } @$rows;
 	return [] unless @cand;
 	return &subs::memory_rank(\@cand, $query, {
 		now => $opts->{'now'} || &subs::rightNow(),

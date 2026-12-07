@@ -155,48 +155,92 @@ sub _memory_count_word {
 }
 
 # A subject the newest line names outright: a quoted phrase, a known app name
-# (case-insensitive), or a capitalised proper-noun run. It is the fallback
-# before the stale window app, so "open Voyager" cannot land on whatever was in
-# front last.
+# (case-insensitive), or a capitalised proper-noun run. A passing mention
+# ("I was watching Voyager and need money") is not the subject of the line, so a
+# candidate is accepted only in a subject position: the line start, right after
+# a control verb, or after a determiner/preposition. This keeps an object or a
+# subordinate-clause mention out of the focus, while a named subject still beats
+# a stale window app.
 my %MEMORY_NAME_SKIP = map { $_ => 1 } qw(
 	open play show tell give make add set start stop pause resume close go find
 	put take turn bring run check look search please
 );
+my %MEMORY_CONTROL_VERB = map { $_ => 1 } qw(
+	open use switch go play pause stop show start
+);
+my %MEMORY_DETERMINER = map { $_ => 1 } qw(
+	the a an this that these those my your our its their
+);
+my %MEMORY_PREPOSITION = map { $_ => 1 } qw(
+	in on about for with to at from of
+);
+my $MEMORY_SHORT_LINE = 6;
+
+# A mention is in a subject position when the word before it is absent (the
+# line start), a control verb, or a determiner/preposition.
+my $_memory_subject_position = sub {
+	my ($raw, $offset) = @_;
+	my $prefix = substr($raw, 0, $offset);
+	$prefix =~ s/[\s,;:.!?]+$//;
+	return 1 unless length $prefix;
+	my @w = split /\s+/, lc $prefix;
+	my $last = $w[-1] // '';
+	$last =~ s/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$//g;
+	return 0 unless length $last;
+	return 1 if $MEMORY_CONTROL_VERB{$last};
+	return 1 if $MEMORY_DETERMINER{$last};
+	return 1 if $MEMORY_PREPOSITION{$last};
+	return 0;
+};
+
+# A subordinator in the clause before the mention marks a passing mention. A
+# short line whose one named subject is the app still lets that subject win.
+my $_memory_subordinate = sub {
+	my ($raw, $offset) = @_;
+	my $prefix = substr($raw, 0, $offset);
+	my @clause = split /[,;:]/, $prefix;
+	my $near = $clause[-1] // '';
+	return $near =~ /\b(?:while|when|because|but)\b|\band\s+then\b/ ? 1 : 0;
+};
 
 my $_memory_named_subject = sub {
 	my ($text, $app_names) = @_;
 	return undef unless defined $text && length $text;
 	my $raw = _memory_text($text, 400);
 	return undef unless length $raw;
-	# A quoted phrase names the subject outright.
+	my $words = scalar(grep { length } split /\s+/, $raw);
+	my @cand;
+	# A quoted phrase is a candidate, but it still needs a subject position.
 	if ($raw =~ /[\x{201c}\x{201d}"']([^\x{201c}\x{201d}"']{2,80})[\x{201c}\x{201d}"']/) {
 		my $q = _memory_text($1, 80);
-		return { kind => 'entity', id => $q, label => $q } if length $q;
+		push @cand, { kind => 'entity', id => $q, label => $q, offset => $-[0], order => 0 }
+			if length $q;
 	}
-	# A known app name anywhere in the line, even in lower case.
 	my @names;
 	if (ref $app_names eq 'ARRAY') { @names = @$app_names; }
 	elsif (ref $app_names eq 'HASH') { @names = keys %$app_names; }
 	if (@names) {
-		my $flat = lc $raw;
 		foreach my $name (sort { length($b) <=> length($a) }
 			grep { defined $_ && !ref $_ && length $_ } @names) {
 			my $n = lc $name;
 			next unless length $n;
 			my $quoted = quotemeta($n);
-			if ($flat =~ /(?<![\p{L}\p{N}])${quoted}(?![\p{L}\p{N}])/) {
-				return { kind => 'app', id => $name, label => $name, app => $name };
-			}
+			next unless $raw =~ /(?<![\p{L}\p{N}])${quoted}(?![\p{L}\p{N}])/i;
+			push @cand, { kind => 'app', id => $name, label => $name, app => $name,
+				offset => $-[0], order => 1 };
 		}
 	}
 	# A capitalised proper-noun run, the way the recall extractor reads one.
-	my @run;
-	foreach my $t (split /\s+/, $raw) {
+	my (@run, $run_at);
+	while ($raw =~ /(\S+)/g) {
+		my $t = $1;
+		my $at = $-[1];
 		my $clean = $t;
 		$clean =~ s/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$//g;
 		next unless length $clean;
 		(my $lc = lc $clean) =~ s/[\x{2018}\x{2019}']s\b//g;
 		if ($clean =~ /^\p{Upper}/ && !$MEMORY_STOP{$lc} && !$MEMORY_NAME_SKIP{$lc}) {
+			$run_at = $at unless defined $run_at;
 			push @run, $clean;
 		}
 		elsif (@run) {
@@ -205,7 +249,17 @@ my $_memory_named_subject = sub {
 	}
 	if (@run) {
 		my $e = _memory_text(join(' ', @run), 80);
-		return { kind => 'entity', id => $e, label => $e } if length $e;
+		push @cand, { kind => 'entity', id => $e, label => $e, offset => $run_at, order => 2 }
+			if length $e;
+	}
+	my %label = map { lc($_->{'label'} // $_->{'id'} // '') => 1 } @cand;
+	my $distinct = scalar keys %label;
+	foreach my $c (sort { $a->{'order'} <=> $b->{'order'} || $a->{'offset'} <=> $b->{'offset'} } @cand) {
+		next unless $_memory_subject_position->($raw, $c->{'offset'});
+		next if $_memory_subordinate->($raw, $c->{'offset'})
+			&& !($words <= $MEMORY_SHORT_LINE && $distinct == 1);
+		delete @{$c}{qw(offset order)};
+		return $c;
 	}
 	return undef;
 };
@@ -372,6 +426,11 @@ sub memory_focus_update {
 	my $verb = $turn->{'action'} // '';
 	my $args = ref $turn->{'action_args'} eq 'HASH' ? $turn->{'action_args'} : {};
 	my $do = $turn->{'do'} // $args->{'do'};
+	# The resolved action app beats a stale window: a turn scoped to Music that
+	# reads "check my balance" runs a money action, and money is the subject.
+	my $action_app = (defined $turn->{'action_app'} && length $turn->{'action_app'})
+		? $turn->{'action_app'}
+		: (defined $args->{'app'} && !ref $args->{'app'} && length $args->{'app'} ? $args->{'app'} : '');
 	$last{'do'} = _memory_text($do, 80) if defined $do && length $do;
 	$last{'action'} = _memory_text($verb, 60) if length $verb;
 	$last{'ok'} = ($turn->{'action_ok'} ? 1 : 0) if defined $turn->{'action_ok'};
@@ -379,8 +438,7 @@ sub memory_focus_update {
 		if defined $turn->{'action_result_uuid'} && length $turn->{'action_result_uuid'};
 	$last{'outcome'} = _memory_text($turn->{'action_outcome'}, 25)
 		if defined $turn->{'action_outcome'} && length $turn->{'action_outcome'};
-	$last{'app'} = _memory_text($turn->{'action_app'}, 120)
-		if defined $turn->{'action_app'} && length $turn->{'action_app'};
+	$last{'app'} = _memory_text($action_app, 120) if length $action_app;
 
 	my %cand;
 	if (ref $turn->{'entity'} eq 'HASH') {
@@ -391,20 +449,20 @@ sub memory_focus_update {
 		# is what the next "it" means.
 		%cand = %{ $turn->{'result_entity'} };
 	}
-	elsif (defined $turn->{'action_app'} && length $turn->{'action_app'}) {
-		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'action_app'};
-		$cand{'label'} = $turn->{'action_app'}; $cand{'app'} = $turn->{'action_app'};
+	elsif (length $action_app) {
+		$cand{'kind'} = 'app'; $cand{'id'} = $action_app;
+		$cand{'label'} = $action_app; $cand{'app'} = $action_app;
 	}
 	elsif (defined $turn->{'action_result_uuid'} && length $turn->{'action_result_uuid'}
 		&& defined $turn->{'result_label'} && length $turn->{'result_label'}) {
 		$cand{'kind'} = $turn->{'result_kind'} || 'entity';
 		$cand{'id'} = $turn->{'action_result_uuid'};
 		$cand{'label'} = $turn->{'result_label'};
-		$cand{'app'} = $turn->{'action_app'}
-			if defined $turn->{'action_app'} && length $turn->{'action_app'};
+		$cand{'app'} = $action_app if length $action_app;
 	}
 	elsif (my $named = $_memory_named_subject->($turn->{'question'}, $turn->{'app_names'})) {
-		# The newest line named a subject; it beats a stale window app below.
+		# No resolved action named a subject; the newest line did, in a subject
+		# position. That beats a stale window app below.
 		%cand = %$named;
 	}
 	elsif (defined $turn->{'app'} && length $turn->{'app'}) {
@@ -435,7 +493,7 @@ sub memory_focus_update {
 		$cand{'confidence'} = 0.8;
 		$cand{'topic'} = $turn->{'topic'}
 			if defined $turn->{'topic'} && length $turn->{'topic'} && !length($cand{'topic'} // '');
-		my $app_fill = $turn->{'action_app'} || $turn->{'app'} || $turn->{'window_app'};
+		my $app_fill = $action_app || $turn->{'app'} || $turn->{'window_app'};
 		$cand{'app'} = $app_fill if !length($cand{'app'} // '') && defined $app_fill && length $app_fill;
 		my $same = $memory->{'focus'} && _memory_subject_key($memory->{'focus'}) eq $key;
 		if ($same) {
@@ -669,7 +727,8 @@ sub memory_recall_query {
 	my $raw = defined $text ? "$text" : '';
 	my $flat = lc($raw);
 	my @terms = _memory_words($raw);
-	my $explicit = ($flat =~ /\b(?:earlier|before|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/) ? 1 : 0;
+	my $explicit = ($flat =~ /\b(?:earlier|previously|the\s+other\s+day|remember|we\s+(?:talked|spoke)\s+about|i\s+(?:said|mentioned|asked)|what\s+did\s+i\s+say|that\s+thing|the\s+one\s+where)\b/
+		|| $flat =~ /\bbefore\s+(?:that|this|then|now)\b/) ? 1 : 0;
 	my (@entities, @run, %seen);
 	my $scan = $raw;
 	$scan =~ s/[.!?;:\n]+/ /g;
@@ -916,10 +975,19 @@ sub memory_prompt_block {
 		return join "\n", @out;
 	};
 	my $text = $build->();
+	# Drop the oldest RECENT lines first, then the least relevant RECALLED
+	# lines; the summary and the rules are not optional.
 	while (length($text) > $PROMPT_CHAR_CAP && @rec) {
 		shift @rec;
 		$text = $build->();
 	}
+	while (length($text) > $PROMPT_CHAR_CAP && @recall) {
+		pop @recall;
+		$text = $build->();
+	}
+	# The core, summary and rules that remain are fixed; hard-cap the whole
+	# block so a large summary can never push it past the limit.
+	$text = substr($text, 0, $PROMPT_CHAR_CAP) if length($text) > $PROMPT_CHAR_CAP;
 	return $text;
 }
 

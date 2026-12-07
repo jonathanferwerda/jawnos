@@ -349,4 +349,26 @@ sub run_act {
 		'the whole client thread is no longer posted');
 }
 
+# ---------------------------------------------------------------- passing vs subject
+{
+	my $m = subs::memory_new('guide', 'ctx-passing', $CLOCK);
+	$m = subs::memory_focus_update($m, {
+		turn => 1, timestamp => $CLOCK, question => 'I was watching Voyager and need money',
+		window_app => 'video', app => 'video', action => 'say',
+	});
+	isnt($m->{'focus'}{'id'}, 'Voyager', 'a passing Voyager mention does not become the focus');
+
+	my $b = subs::memory_focus_update(subs::memory_new('guide', 'ctx-balance', $CLOCK), {
+		turn => 1, timestamp => $CLOCK, question => 'check my balance',
+		window_app => 'music', app => 'music', action => 'app',
+		action_args => { app => 'money', do => 'money' },
+	});
+	is($b->{'focus'}{'id'}, 'money', 'the money action beats a Music window');
+
+	my $named = subs::memory_focus_update(subs::memory_new('guide', 'ctx-named', $CLOCK), {
+		turn => 1, timestamp => $CLOCK, question => 'open Voyager', window_app => 'music', action => 'open',
+	});
+	is($named->{'focus'}{'label'}, 'Voyager', 'a named subject is not overridden by a stale window app');
+}
+
 done_testing();

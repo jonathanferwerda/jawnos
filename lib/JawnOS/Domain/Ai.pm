@@ -1676,7 +1676,8 @@ sub voice_conversation_prompt($conversation, $text) {
 	my $recent = &subs::memory_window([ reverse @{$rows} ], 6);
 	my $recalled = eval {
 		&subs::guide_memory_recall($conversation, $text,
-			{ now => $now, exclude_recent => 6, limit => 3 })
+			{ now => $now, exclude_recent => 6, limit => 3,
+				exclude_uuids => [ map { $_->{'uuid'} } @{$rows} ] })
 	} || [];
 	my $block = eval {
 		&subs::memory_prompt_block($memory, $recent, $recalled,
@@ -1734,7 +1735,31 @@ sub voice_brain {
 		# not marked good automatically: a weather answer that worked today would
 		# otherwise be taught as a fact tomorrow. The lessons loop learns from
 		# actions that landed and from the thumbs a person gives on the screen.
-		my $app = ref $result->{'app_action'} eq 'HASH' ? ($result->{'app_action'}->{'app'} // '') : '';
+		my $app_action = ref $result->{'app_action'} eq 'HASH' ? $result->{'app_action'} : {};
+		my $app = $app_action->{'app'} // '';
+		# The executor's own result refines LAST ACTION: the uuid of the thing it
+		# made and the honest outcome (a staged proposal is not a plain run).
+		my $result_uuid;
+		my $outcome;
+		if (($app_action->{'confirm'} // 0) && !($app_action->{'ok'} // 0)) {
+			$result_uuid = $app_action->{'staged'};
+			$outcome = 'staged';
+		}
+		elsif (%$app_action) {
+			$result_uuid = $app_action->{'uuid'};
+			$result_uuid = $app_action->{'data'}{'uuid'}
+				if (!defined $result_uuid || !length $result_uuid)
+				&& ref $app_action->{'data'} eq 'HASH';
+			$outcome = $app_action->{'ok'}
+				? (defined $app_action->{'verified'}
+					? ($app_action->{'verified'} ? 'verified' : 'unverified')
+					: 'ran')
+				: 'failed';
+		}
+		elsif ($ok) {
+			# No app result (undo/stop): keep the ledger's own word.
+			$outcome = 'worked';
+		}
 		eval {
 			&subs::guide_turn_open({
 				surface => 'voice',
@@ -1749,7 +1774,8 @@ sub voice_brain {
 				action_app => $app,
 				action_ok => ($ok ? 1 : undef),
 				verdict => ($ok ? 1 : undef),
-				outcome => ($ok ? 'worked' : undef),
+				action_result_uuid => $result_uuid,
+				outcome => $outcome,
 				model => $meta->{'voice_model'},
 				latency_ms => &subs::rightNow() - $started,
 				error => $result->{'error'},

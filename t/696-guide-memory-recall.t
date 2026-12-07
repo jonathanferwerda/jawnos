@@ -33,7 +33,8 @@ subs::preload($_) for qw(
 	memory_prompt_block memory_rank memory_recall_query memory_switch_detected
 	memory_storage_form memory_focus_fresh memory_segment_summary
 	memory_summary_should_refresh memory_summary_text
-	voice_memory_scope voice_conversation_prompt
+	voice_memory_scope voice_conversation_prompt voice_brain voice_conversation_for
+	voice_controls_for _voice_brain_turn _voice_turn_ledger_ok
 	db_query db_insert update_database
 	setting_setter setting_grabber rightNow device_setter
 );
@@ -89,6 +90,19 @@ sub seed_turns {
 	my $unrelated = subs::guide_memory_recall('recall-1', 'what did I say about xylophones earlier',
 		{ now => $CLOCK });
 	is(scalar @$unrelated, 0, 'an explicit phrase with no archive overlap recalls nothing');
+	seed_turns('recall-short', 4, 1, 0);
+	my $short = subs::guide_memory_recall('recall-short',
+		'what did I say about cigarettes earlier', { now => $CLOCK, limit => 5 });
+	is(scalar @$short, 0, 'a short thread recalls nothing already in RECENT');
+
+	my $before_that = subs::guide_memory_recall('recall-1',
+		'what did I say about cigarettes before that', { now => $CLOCK, limit => 5 });
+	is(($before_that->[0] || {})->{'uuid'}, 'recall-1-u5',
+		'a "before that" phrase still recalls the old turn');
+
+	my $bare_before = subs::guide_memory_recall('recall-1',
+		'what about the weather before', { now => $CLOCK, limit => 5 });
+	is(scalar @$bare_before, 0, 'a bare "before" is not a recall trigger');
 }
 
 # ---------------------------------------------------------------- the act prompt recalls
@@ -154,6 +168,16 @@ sub seed_turns {
 	ok($scope && $scope->{'ok'}, 'a spoken ellipsis resolves a scope');
 	is($scope->{'app'}, 'music', 'to the memory focus app');
 	is($scope->{'why'}, 'memory', 'and marks that the memory chose it');
+	is(subs::voice_memory_scope('play jazz', 'voice-1', { now => $CLOCK }), undef,
+		'an object-taking "play" goes to the matcher, not the focus');
+	is(subs::voice_memory_scope('open music', 'voice-1', { now => $CLOCK }), undef,
+		'a bare "open music" is not scoped from the focus');
+	my $bare = subs::voice_memory_scope('pause', 'voice-1', { now => $CLOCK });
+	ok($bare && $bare->{'ok'}, 'a bare transport scopes from the focus');
+	my $next = subs::voice_memory_scope('next', 'voice-1', { now => $CLOCK });
+	ok($next && $next->{'ok'}, 'so does a bare "next"');
+	my $play_it = subs::voice_memory_scope('play it', 'voice-1', { now => $CLOCK });
+	ok($play_it && $play_it->{'ok'}, 'an ellipsis lets "play" use the focus');
 
 	is(subs::voice_memory_scope("what's the weather tomorrow", 'voice-1', { now => $CLOCK }),
 		undef, 'a named new subject is left to the matcher');
@@ -220,6 +244,32 @@ sub seed_turns {
 		'the voice brain asks the memory for a scope before the router');
 	like($voice, qr/memory_prompt_block\(\$memory, \$recent, \$recalled/,
 		'and the voice conversation prompt is the shared memory block');
+}
+
+# ---------------------------------------------------------------- voice ledger result
+{
+	local *subs::voice_conversation_for = sub { 'voice-ledger' };
+	local *subs::voice_controls_for = sub { { level => 'full', types => {} } };
+	local *subs::_voice_turn_ledger_ok = sub { 1 };
+	local *subs::_voice_brain_turn = sub {
+		return { handled => 1, action => 'app', said => 'Done.',
+			app_action => {
+				ok => 1, app => 'music', kind => 'write', verified => 1,
+				uuid => 'res-7', data => { uuid => 'res-7' },
+			} };
+	};
+	my @opened;
+	local *subs::guide_turn_open = sub { push @opened, $_[0]; return 'turn-1' };
+	local *subs::guide_turn_prune = sub { 0 };
+	local *subs::rightNow = sub { $CLOCK };
+
+	my $r = subs::voice_brain('play it', { chip_id => 'chip', scope_app => 'music' });
+	ok($r && $r->{'handled'}, 'the voice turn is handled');
+	is(scalar @opened, 1, 'one ledger row opens');
+	is($opened[0]{'action_result_uuid'}, 'res-7', 'the row carries the result uuid');
+	is($opened[0]{'outcome'}, 'verified', 'and the result outcome');
+	is($opened[0]{'action_app'}, 'music', 'and the app');
+	is($opened[0]{'action_ok'}, 1, 'and its success');
 }
 
 done_testing();
