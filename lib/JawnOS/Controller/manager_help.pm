@@ -31,6 +31,7 @@ use Mojo::JSON qw(decode_json encode_json);
 use URI::Encode qw(uri_encode uri_decode);
 use List::Util qw(shuffle);
 use Data::Dumper;
+use Digest::SHA qw(sha256_hex);
 use Mojo::Util qw/md5_sum html_unescape xml_escape term_escape quote unquote secure_compare url_escape url_unescape network_contains punycode_decode punycode_encode b64_decode b64_encode/;
 use File::Find;
 use File::Slurp;
@@ -61,6 +62,12 @@ use Minion;
 use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+
+# The short-TTL answer cache. Declared here so every route action below can
+# drop it on a write; the helpers that build its key live beside the act route.
+my $GUIDE_ANSWER_CONTEXT = 'guide_answer';
+my $GUIDE_ANSWER_APP = '__president';
+my $GUIDE_ANSWER_TTL_MS = 30_000;
 
 # The Help app: a window into the topic registry (help.pl). /manager/help wraps
 # the contents in a window like every other app; /manager/help/body returns just
@@ -278,7 +285,48 @@ sub action_37715 {
 	my $updated = &subs::guide_turn_result(
 		$turn, $ok, $c->param('app'), $c->param('result_uuid'), $c->param('outcome')
 	);
+	# The browser ran a write, so any cached read answer about the house is stale.
+	&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT })
+		if $ok;
 	$c->render(json => $updated ? { ok => 1, turn => $turn } : { ok => 0 });
+}
+
+# The short-TTL answer cache: a repeated read question should not pay a model
+# turn again. The key folds the question to its words and binds it to the act
+# surface, the window in front and this machine. The value is the observation a
+# terminal read just produced, kept for 30 seconds. The row is already per device
+# and the key carries the device too, so a shared row can never answer for
+# another machine.
+
+# Fold a question to the shape the cache compares: lower case, punctuation and
+# whitespace runs collapsed to one space, trimmed and bounded. Bounded so a
+# pasted wall of text cannot bloat a key.
+sub _guide_answer_norm {
+	my ($text) = @_;
+	my $s = defined $text ? "$text" : '';
+	$s = lc $s;
+	# Letters and numbers across scripts stay; a run of punctuation or space
+	# becomes one space, so case, spacing and a stray "?" do not split a key.
+	$s =~ s/[^\p{L}\p{N}]+/ /g;
+	$s =~ s/^\s+|\s+$//g;
+	return substr($s, 0, 400);
+}
+
+# The key string: normalized question + surface + window app + device.
+sub _guide_answer_key {
+	my ($question, $surface, $window_app, $device) = @_;
+	my $q = &_guide_answer_norm($question);
+	return '' unless length $q;
+	return join("\x1f", $q, $surface // '', $window_app // '', $device // '');
+}
+
+# The cache column is small, so the key rides as its own sha256 hex digest.
+sub _guide_answer_subcontext {
+	my ($key) = @_;
+	return '' unless defined $key && length $key;
+	my $bytes = $key;
+	utf8::encode($bytes) if utf8::is_utf8($bytes);
+	return sha256_hex($bytes);
 }
 
 # One turn of the acting guide: the model picks the next action, the browser runs
@@ -366,6 +414,10 @@ sub action_34818 {
 				$result_uuid = $inner->{'data'}{'uuid'}
 					if !defined $result_uuid && ref $inner->{'data'} eq 'HASH';
 			}
+			# A held write that landed moved the house, so no cached read answer
+			# may outlive it.
+			&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT })
+				if $ok;
 			my $do = $row->{'do'} // '';
 			my $turn = &subs::guide_turn_open({
 				surface => 'act',
@@ -415,6 +467,48 @@ sub action_34818 {
 	# channel keeps its own smaller list.
 	$allowed->{ $_->{'name'} } = 1 for @{ &help::binding_verb_names() };
 	delete $allowed->{'page'} unless $page_available;
+	# A repeated read question answers from the short-TTL cache the verb route
+	# fills after a terminal read, so the same question does not pay a model turn
+	# again. Only a stored answer with a future expiry is used; the key binds the
+	# words to the act surface, the window and this machine.
+	if (length $question) {
+		my $ckey = &_guide_answer_key($question, 'act', $window_app, $device);
+		if (length $ckey) {
+			my $cached = &subs::cache_get({
+				app => $GUIDE_ANSWER_APP,
+				context => $GUIDE_ANSWER_CONTEXT,
+				subcontext => &_guide_answer_subcontext($ckey),
+			});
+			if (ref $cached eq 'HASH'
+				&& defined $cached->{'answer'} && length $cached->{'answer'}
+				&& defined $cached->{'expires'}
+				&& (0 + $cached->{'expires'}) > &subs::rightNow()) {
+				my $answer = $cached->{'answer'};
+				my $turn = &subs::guide_turn_open({
+					surface => 'act',
+					path => 'cache',
+					device => $device,
+					conversation => $conversation,
+					topic => $topic,
+					window_app => $window_app,
+					question => $question,
+					answer => $answer,
+					model => 'cache',
+					cache_hit => 1,
+					latency_ms => &subs::rightNow() - $started,
+					action => 'say',
+					action_ok => 1,
+				});
+				&subs::guide_turn_prune() if int(rand(25)) == 0;
+				$c->render(json => {
+					action => { action => 'say', text => $answer },
+					turn => $turn,
+					cached => 1,
+				});
+				return;
+			}
+		}
+	}
 	# The learned fast path: when a question has clearly matched one read that
 	# worked before, answer it without the model. Only four reads with a safe
 	# default are eligible, a write-intent word cancels it, and the row is
@@ -1115,6 +1209,15 @@ my %guide_terminal_read = map { $_ => 1 } qw(
 	money records recall travel weather history person place measure agenda task note brief capabilities where_when data
 );
 
+# The verbs that change the house. A successful one drops every cached read
+# answer, since the house the answer spoke about just moved. A read is never
+# here; `app` covers a write through an app action (a read through one is rare and
+# dropping the cache for it only costs a model turn).
+my %guide_write_action = map { $_ => 1 } qw(
+	app create update delete promote discard stop page remote remind schedule
+	generate undo request_tool program
+);
+
 # POST /manager/help/verb
 sub action_36856 {
 	my $c = shift;
@@ -1289,6 +1392,43 @@ sub action_36856 {
 	}
 	&subs::guide_turn_result($turn, $ok, $app, $result_uuid, $outcome)
 		if defined $turn && length $turn;
+	# A successful terminal read is the answer: keep it for a few seconds, keyed
+	# by the turn's own question, surface, window and device, so the same read
+	# question answers without another model turn. A failed, staged or
+	# non-terminal action never lands here, and the expiry is checked on read.
+	if ($ok && $terminal && defined $observation && length $observation
+		&& defined $turn && length $turn) {
+		my $found = &subs::db_select_simple('guide_turn',
+			['question', 'surface', 'window_app', 'device'], { uuid => $turn });
+		my $t = $found ? $found->hashes->[0] : undef;
+		if (ref $t eq 'HASH' && defined $t->{'question'} && length $t->{'question'}) {
+			my $ckey = &_guide_answer_key(
+				$t->{'question'},
+				(defined $t->{'surface'} && length $t->{'surface'}) ? $t->{'surface'} : 'act',
+				$t->{'window_app'},
+				$t->{'device'},
+			);
+			if (length $ckey) {
+				&subs::cache_set(
+					{
+						app => $GUIDE_ANSWER_APP,
+						context => $GUIDE_ANSWER_CONTEXT,
+						subcontext => &_guide_answer_subcontext($ckey),
+					},
+					{
+						answer => $observation,
+						question => $t->{'question'},
+						expires => &subs::rightNow() + $GUIDE_ANSWER_TTL_MS,
+					}
+				);
+			}
+		}
+	}
+	# A successful write moved the house, so every cached read answer is stale.
+	# The 30s expiry would retire them anyway; this drops them at once.
+	if ($ok && $guide_write_action{ $action->{'action'} // '' }) {
+		&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT });
+	}
 	unless ($ok) {
 		$c->render(json => { ok => 0, error => $observation });
 		return;
@@ -1388,6 +1528,9 @@ sub action_37700 {
 sub action_37701 {
 	my $c = shift;
 	my $r = &app_action_pending_confirm($c, $c->param('id'));
+	# A confirmed write moved the house, so no cached read answer may outlive it.
+	&subs::cache_delete({ app => $GUIDE_ANSWER_APP, context => $GUIDE_ANSWER_CONTEXT })
+		if ref $r eq 'HASH' && $r->{'ok'};
 	$c->render(json => $r);
 }
 
