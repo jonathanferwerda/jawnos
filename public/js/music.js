@@ -7621,19 +7621,22 @@ function musicMarkToggle(seconds) {
 	}, 'json');
 }
 
-// The strip sits on the bar's top edge; an open tools panel takes that place,
-// so the chapters move above it once it has a height to measure.
+// The strip sits on the bar's top edge; an open pop-out (More tools or Running
+// jobs) takes that place, so the chapters move above it once it has a height to
+// measure.
 function musicChaptersPlace() {
 	var strip = musicChapterStrip();
-	if (!strip.length) { return; }
+	// nothing is on screen to place outside the theatre or a fullscreen, and a
+	// job's progress tick must not force a layout read for a hidden strip
+	if (!strip.length || !strip.hasClass('shown')) { return; }
 	var controls = strip.closest('.media_controls');
 	if (!controls.length) { return; }
 	// the bar's own height is the floor; while the window is hidden it may not
 	// measure, so the bar's 110px fallback keeps the strip in the right place
 	var bottom = (controls.outerHeight() || 110) + 2;
-	// an open panel takes the strip's place. The jobs panel may be open too; the
-	// strip clears whichever is taller, so the jobs panel adds only the height
-	// it exceeds the tools panel by.
+	// an open pop-out takes the strip's place. Only one of the tools panel and
+	// the jobs panel is shown at a time (each closes the other), but the max
+	// keeps the strip clear if both are ever open together.
 	var panel = controls.find('.media_tools_panel');
 	if (panel.hasClass('shown')) { bottom += panel.outerHeight() + 8; }
 	var tools_h = panel.hasClass('shown') ? panel.outerHeight() + 8 : 0;
@@ -7834,6 +7837,12 @@ function musicJobsCount() {
 
 function musicJobsPaint() {
 	var T = function (s) { return (typeof jawnosT == 'function') ? jawnosT(s) : s; };
+	// Every paint can move a pop-out that shares the strip's band - opening the
+	// panel, closing it, or the pill appearing as a job starts or ends - so each
+	// path repositions the strip, not only the open one.
+	var place = function () {
+		if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+	};
 	var pill = musicJobsEl();
 	var panel = musicJobsPanelEl();
 	var count = musicJobsCount();
@@ -7850,15 +7859,17 @@ function musicJobsPaint() {
 		pill.attr('aria-expanded', open ? 'true' : 'false');
 		pill.find('.music_jobs_count').text(String(count));
 	}
-	if (!panel.length) { return; }
+	if (!panel.length) { place(); return; }
 	if (!count) {
 		// Nothing to list: an open panel is closed and emptied rather than left
 		// as a blank card over the chapter strip.
 		panel.removeClass('shown').empty();
-		if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+		place();
 		return;
 	}
-	if (!panel.hasClass('shown')) { return; }
+	// Closed with jobs still running: the strip must drop back to the bar even
+	// though there are no rows to redraw.
+	if (!panel.hasClass('shown')) { place(); return; }
 	panel.empty();
 	$.each(musicJobs, function (id, job) {
 		if (!job) { return; }
@@ -7887,7 +7898,7 @@ function musicJobsPaint() {
 			.appendTo(row);
 		row.appendTo(panel);
 	});
-	if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+	place();
 }
 
 // The pill opens the pop-out. The panel is the one beside this pill's player
@@ -7895,8 +7906,15 @@ function musicJobsPaint() {
 $(document).on('click', '.music_jobs_pill', function (e) {
 	e.preventDefault();
 	var pill = $(this);
-	var panel = pill.closest('.media_controls').find('.music_jobs_panel');
+	var controls = pill.closest('.media_controls');
+	var panel = controls.find('.music_jobs_panel');
 	var show = !panel.hasClass('shown');
+	if (show) {
+		// the More tools panel occupies the same band above the bar; open one at
+		// a time so neither covers the other's controls
+		controls.find('.media_tools_panel').removeClass('shown');
+		controls.find('.media_tools_toggle').removeClass('active');
+	}
 	panel.toggleClass('shown', show);
 	pill.attr('aria-expanded', show ? 'true' : 'false');
 	musicJobsPaint();

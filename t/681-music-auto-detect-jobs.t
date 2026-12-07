@@ -1,4 +1,4 @@
-# tests-for: templates/apps/music/configuration.html.ep templates/apps/music/music.html.ep templates/apps/video/markup.html.ep templates/apps/video/style.html.ep public/js/music.js perl/help/topics_apps.pl perl/Music/08_music_routes.pl
+# tests-for: templates/apps/music/configuration.html.ep templates/apps/music/music.html.ep templates/apps/video/markup.html.ep templates/apps/video/script.html.ep templates/apps/video/style.html.ep public/js/music.js perl/help/topics_apps.pl perl/Music/08_music_routes.pl
 # covers:    Music's automatic intro/credits detection, the More tools pill
 #           groups, and the player bar's Running jobs pill and panel. The
 #           help topic that explains them is checked here too.
@@ -20,6 +20,7 @@ my $config   = source('templates/apps/music/configuration.html.ep');
 my $music    = source('templates/apps/music/music.html.ep');
 my $markup   = source('templates/apps/video/markup.html.ep');
 my $style    = source('templates/apps/video/style.html.ep');
+my $script   = source('templates/apps/video/script.html.ep');
 my $js       = source('public/js/music.js');
 my $routes   = source('perl/Music/08_music_routes.pl');
 my $help     = source('perl/help/topics_apps.pl');
@@ -136,5 +137,27 @@ like($js, qr/'Jump to show'/, 'the jump action has a label');
 like($js, qr/class="music_job_jump hover"/, 'the job row builds a jump button');
 like($style, qr/\.music_job_jump \{/, 'the jump button is styled');
 like($help, qr/Jump to show/, 'the help explains the jump action');
+
+# --- a closed pop-out puts the chapter strip back ---------------------------
+# The strip sits above whichever pop-out is open. Closing the jobs panel used
+# to leave it stranded at the panel's old height; every paint path now asks
+# musicChaptersPlace() again, including the closed one.
+my ($paint) = $js =~ /(function musicJobsPaint\(\) \{.*?\n\})/s;
+like($paint // '', qr/var place = function \(\) \{[\s\S]*?musicChaptersPlace\(\)/,
+	'musicJobsPaint has one place helper');
+like($paint // '', qr/if \(!panel\.hasClass\('shown'\)\) \{ place\(\); return; \}/,
+	'a closed jobs panel still repositions the chapter strip');
+my $place_calls = () = ($paint // '') =~ /place\(\);/g;
+cmp_ok($place_calls, '>=', 3, 'every paint path calls the place helper');
+
+# --- the two pop-outs never cover each other --------------------------------
+# Both panels are absolutely placed in the same band above the player bar, so
+# opening one closes the other.
+like($js, qr/controls\.find\('\.media_tools_panel'\)\.removeClass\('shown'\);[\s\S]{0,200}?controls\.find\('\.media_tools_toggle'\)\.removeClass\('active'\);/,
+	'opening the jobs panel closes More tools and clears its toggle');
+like($script, qr/bar_controls\.find\('\.music_jobs_panel'\)\.removeClass\('shown'\);[\s\S]{0,160}?bar_controls\.find\('\.music_jobs_pill'\)\.attr\('aria-expanded', 'false'\);/,
+	'opening More tools closes the jobs panel');
+like($help, qr/Opening the jobs list closes More tools/,
+	'the help says the two pop-outs open one at a time');
 
 done_testing();

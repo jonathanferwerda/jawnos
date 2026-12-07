@@ -322,6 +322,13 @@
 				// list, so its choices are ordinary clicks (music.js)
 				if (typeof musicVisualSelectSize == 'function') { musicVisualSelectSize(); }
 <% if ($source eq 'music') { %>
+				// the jobs pop-out and this panel share the same band above the bar;
+				// opening this one closes the other so neither covers the other's controls
+				if (panel.hasClass('shown')) {
+					var bar_controls = $(this).closest('.media_controls');
+					bar_controls.find('.music_jobs_panel').removeClass('shown');
+					bar_controls.find('.music_jobs_pill').attr('aria-expanded', 'false');
+				}
 				// the chapter strip sits above this panel while it is open, so it is
 				// moved once the panel has a height to measure
 				if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }

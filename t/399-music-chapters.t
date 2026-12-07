@@ -56,7 +56,7 @@ like($js, qr!if \(panel\.hasClass\('shown'\)\) \{ bottom \+= panel\.outerHeight\
 	'an open tools panel moves the strip above itself');
 like($script, qr!musicChaptersPlace\(\);!,
 	'the tools toggle asks the strip to move once the panel has a height');
-like($script, qr!<% if \(\$source eq 'music'\) \{ %>\s*// the chapter strip[^%]*?musicChaptersPlace\(\);!,
+like($script, qr!<% if \(\$source eq 'music'\) \{ %>[\s\S]*?// the chapter strip[^%]*?musicChaptersPlace\(\);!,
 	'and only the music player does so');
 
 # --- entering and leaving the big picture ----------------------------------
