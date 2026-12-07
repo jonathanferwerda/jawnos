@@ -1099,29 +1099,42 @@ sub inventory_allocation($appts, $display, $scope, $start, $end, $fast_series = 
 	my @value = (0) x (scalar(@edges) - 1);
 	my $buckets = scalar @value;
 
+	# The edges are ordered, so a moment finds its part by bisection instead of
+	# scanning every bucket: the largest edge at or before the moment is the part
+	# that moment opens. A span finds that same first part and walks only the
+	# buckets it overlaps, so the wheel is O(readings x log parts) rather than
+	# O(readings x parts).
+	my $bucket_at = sub {
+		my $t = shift;
+		my ($lo, $hi) = (0, $#edges);
+		while ($lo < $hi) {
+			my $mid = int(($lo + $hi + 1) / 2);
+			if ($edges[$mid] <= $t) { $lo = $mid } else { $hi = $mid - 1 }
+		}
+		return $lo;
+	};
+
 	# A span is split by how much of it falls in each part, so a session that
 	# crosses midnight gives each day the time it actually spent there.
 	my $add_span = sub {
 		my ($from, $to, $amount) = @_;
 		my $span = $to - $from;
 		return unless $amount > 0 && $span > 0;
-		for my $i (0 .. $buckets - 1) {
+		my $i = $bucket_at->($from);
+		while ($i < $buckets && $edges[$i] < $to) {
 			my $b_from = $edges[$i];
 			my $b_to = $edges[$i + 1];
-			next if $b_to <= $from;
-			last if $b_from >= $to;
 			my $over = ($to < $b_to ? $to : $b_to) - ($from > $b_from ? $from : $b_from);
 			$value[$i] += $amount * ($over / $span) if $over > 0;
+			$i++;
 		}
 	};
 	# A reading that is a moment, not a span, belongs to the part it opens.
 	my $add_instant = sub {
 		my ($at, $amount) = @_;
 		return unless $amount > 0 && $at >= $start && $at < $end;
-		for my $i (0 .. $buckets - 1) {
-			next if $at < $edges[$i];
-			if ($at < $edges[$i + 1]) { $value[$i] += $amount; last; }
-		}
+		my $i = $bucket_at->($at);
+		$value[$i] += $amount if $i < $buckets && $at < $edges[$i + 1];
 	};
 
 	foreach my $a ( @{$appts} ) {
