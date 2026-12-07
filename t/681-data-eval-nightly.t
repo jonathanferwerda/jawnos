@@ -1,5 +1,5 @@
 # suite: nightly
-# tests-for: scripts/data_questions_eval.pl
+# tests-for: scripts/data_questions_eval.pl lib/JawnOS/Domain/DataPlanRegistry.pm
 # covers:    The golden data-question eval on the nightly full profile. It drives
 #           the real script in its fixture mode (an in-memory SQLite database of
 #           known rows) and requires every known-good question to pass, so a

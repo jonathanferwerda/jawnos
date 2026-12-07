@@ -84,6 +84,9 @@ eval {
 	require JawnOS::Domain::Name;
 	require JawnOS::Domain::DataCatalog;
 	require JawnOS::Domain::DataQuery;
+	# The registry is what makes the seeded rules answer, so the eval exercises
+	# the real matcher/planner, not a stand-in.
+	require JawnOS::Domain::DataPlanRegistry;
 	require "$ROOT/perl/help.pl";
 	1;
 } or do {
@@ -141,7 +144,7 @@ my $TS = sub {
 };
 
 sub build_fixture {
-	my ($tables) = @_;
+	my ($tables, $skip_rules) = @_;
 	my %want = map { $_ => 1 } @{ $tables || [] };
 	my $sql = Mojo::SQLite->new('sqlite::memory:');
 	my $db = $sql->db;
@@ -153,6 +156,18 @@ sub build_fixture {
 			$app
 		);
 	}
+	# The approved plan rules live where the planner reads them. The throwaway
+	# fixture used once to validate them skips this seed so it cannot recurse;
+	# every real question's fixture carries the same canonical rules.
+	if (!$skip_rules) {
+		$db->query(
+			"insert into settings (setting, app, value, device) values ('data_plan_rules', '__president', ?, 'all')",
+			rule_seed_json()
+		);
+	}
+	# The matcher also reads merged plan rows. An empty table keeps that read a
+	# clean miss instead of a missing-table error in every fixture.
+	$db->query('create table agent_tools (uuid text, updated_at text, kind text, status text, spec text, spec_hash text, note text)');
 
 	if ($want{'appointments'}) {
 		$db->query('create table appointments (app text, timestamp text, stop_timestamp text, duration text)');
@@ -212,6 +227,117 @@ SQL
 	%subs::DATA_CATALOG_TABLE = ();
 
 	return ($db, $sql);
+}
+
+# ---- the seeded plan rules --------------------------------------------------
+# The fixture is the golden eval for the registry too: the settings row holds the
+# two definition-of-done rules, and each rule is validated before it is seeded,
+# so a table/column/period drift fails the eval loudly instead of quietly
+# answering nothing. `over the past twelve months` is added to the money rule's
+# phrases because the built-in planner does not read it: the golden case then
+# proves the rule is the only thing that can answer.
+sub plan_rules {
+	return [
+		{
+			name    => 'spend_trailing_year',
+			words   => [ 'in the last year', 'over the past year',
+				'over the past twelve months', 'last 12 months' ],
+			pattern => {
+				all  => ['spend'],
+				any  => [ 'in the last year', 'over the past year',
+					'over the past twelve months', 'last 12 months' ],
+				none => ['last calendar year'],
+				slots => {
+					vendor => { type => 'string', required => 0, from => 'vendor' },
+				},
+			},
+			kind    => 'action',
+			action  => {
+				action => 'money', mode => 'spend', period => 'trailing_year',
+				vendor => { slot => 'vendor' },
+			},
+			format   => 'money_speech',
+			examples => [
+				{
+					question => 'how much did I spend on cigarettes over the past twelve months',
+					expect   => {
+						action => 'money', mode => 'spend',
+						period => 'trailing_year', vendor => 'cigarettes',
+					},
+				},
+			],
+			priority   => 50,
+			confidence => 0.9,
+			read_only  => 1,
+			source     => 'fixture',
+		},
+		{
+			name    => 'app_count_this_year',
+			words   => [ 'how many', 'this year' ],
+			pattern => {
+				all => ['how many'],
+				any => ['this year'],
+				slots => {
+					app => { type => 'string', required => 1, from => 'app' },
+				},
+			},
+			kind   => 'data',
+			data   => {
+				table   => 'appointments',
+				metric  => 'count',
+				filters => [ { column => 'app', op => '=', value => { slot => 'app' } } ],
+				range   => {
+					column => 'timestamp',
+					from   => { period => 'this_year' },
+					to     => 'now',
+				},
+			},
+			format   => 'count',
+			examples => [
+				{
+					question => 'how many cigarettes did I go through this year',
+					expect   => {
+						table   => 'appointments',
+						metric  => 'count',
+						filters => [ { column => 'app', op => '=', value => 'cigarette' } ],
+					},
+				},
+			],
+			priority   => 50,
+			confidence => 0.9,
+			read_only  => 1,
+			source     => 'fixture',
+		},
+	];
+}
+
+# Validate the rules once, against a fixture that has the tables they name, and
+# return the canonical JSON the settings row stores. A failure exits 2: the
+# fixture is not a place to hide a drifted rule.
+my $RULE_SEED_JSON;
+sub rule_seed_json {
+	return $RULE_SEED_JSON if defined $RULE_SEED_JSON;
+	my ($db, $sql) = build_fixture([ 'appointments' ], 1);
+	my ($old_db, $old_sql) = ($CURRENT_DB, $CURRENT_SQL);
+	($CURRENT_DB, $CURRENT_SQL) = ($db, $sql);
+	my @specs;
+	for my $rule (@{ plan_rules() }) {
+		my $check = eval { subs::data_plan_rule_validate($rule) };
+		my $error = $@;
+		$error = $check->{'error'} // 'invalid'
+			if !$error && ref $check eq 'HASH' && !$check->{'ok'};
+		$error = 'validation_died' unless defined $error && length $error;
+		if (!ref $check || !$check->{'ok'}) {
+			($CURRENT_DB, $CURRENT_SQL) = ($old_db, $old_sql);
+			print STDERR "data eval: seeded rule '$rule->{'name'}' is invalid: "
+				. ($error // 'unknown') . "\n";
+			exit 2;
+		}
+		push @specs, $check->{'spec'};
+	}
+	($CURRENT_DB, $CURRENT_SQL) = ($old_db, $old_sql);
+	$RULE_SEED_JSON = JSON::PP->new->canonical->encode(\@specs);
+	return $RULE_SEED_JSON;
 }
 
 # ---- the golden set ---------------------------------------------------------
@@ -298,12 +424,39 @@ sub golden_questions {
 			question => 'how many vapes did I have yesterday?',
 			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
-				table   => 'appointments',
-				metric  => 'count',
-				range   => { column => 'timestamp', from => '2026-12-05', to => '2026-12-06' },
+				table  => 'appointments',
+				metric => 'count',
+				range  => { column => 'timestamp', from => '2026-12-05', to => '2026-12-06' },
 				filters => [ { column => 'app', op => '=', value => 'vape' } ],
 			},
 			rows => [ { count => 0 } ],
+		},
+		# The two seeded rules, each a phrase the built-in planner does not
+		# answer: "over the past twelve months" is outside money_spend_plan's
+		# own period list, and the two-token count leaves _data_plan_app_noun_count
+		# alone. Only the fixture's settings row can produce these answers.
+		{
+			id       => 'rule-money-trailing-year',
+			question => 'how much did I spend on cigarettes over the past twelve months',
+			tables   => [],
+			action   => 'money',
+			expect   => {
+				action => 'money',
+				params => {
+					mode => 'spend', period => 'trailing_year', vendor => 'cigarettes',
+				},
+			},
+		},
+		{
+			id       => 'rule-count-cigarettes-this-year',
+			question => 'how many cigarettes did I go through this year',
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
+			plan     => {
+				table   => 'appointments',
+				metric  => 'count',
+				filters => [ { column => 'app', op => '=', value => 'cigarette' } ],
+			},
+			rows => [ { count => 1 } ],
 		},
 		{
 			id       => 'last-cigarette',
@@ -356,13 +509,19 @@ sub run_one {
 
 	my $t0 = time;
 	my ($planned, $plan_error);
+	my $money_entry = (($entry->{'action'} // '') eq 'money') ? 1 : 0;
 	{
 		local $@;
 		$planned = eval {
-			help::data_plan_question(
-				$entry->{'question'},
-				%{ ref $entry->{'opts'} eq 'HASH' ? $entry->{'opts'} : {} },
-			)
+			if ($money_entry) {
+				help::money_spend_plan($entry->{'question'});
+			}
+			else {
+				help::data_plan_question(
+					$entry->{'question'},
+					%{ ref $entry->{'opts'} eq 'HASH' ? $entry->{'opts'} : {} },
+				);
+			}
 		};
 		$plan_error = $@ if $@;
 	}
@@ -370,6 +529,8 @@ sub run_one {
 		? $planned->{'plan'} : undef;
 	my $said = (ref $planned eq 'HASH' && ($planned->{'action'} // '') eq 'say')
 		? $planned->{'text'} : undef;
+	my $money = (ref $planned eq 'HASH' && ($planned->{'action'} // '') eq 'money')
+		? $planned : undef;
 
 	my ($result, $run_error);
 	if ($plan) {
@@ -380,6 +541,8 @@ sub run_one {
 
 	my $actual = {
 		plan       => $plan,
+		action     => ($money ? 'money' : undef),
+		params     => ($money ? $money->{'params'} : undef),
 		confidence => (ref $planned eq 'HASH' ? $planned->{'confidence'} : undef),
 		say        => $said,
 		rows       => ($result && ref $result->{'rows'} eq 'ARRAY' ? $result->{'rows'} : undef),
@@ -392,6 +555,10 @@ sub run_one {
 		if (defined $said) {
 			$status = 'reported';
 			$detail = 'said from the live house; words not asserted';
+		}
+		elsif ($money) {
+			$status = 'reported';
+			$detail = 'money action reported from the live house; params not asserted';
 		}
 		elsif (!$plan) {
 			$status = 'gap';
@@ -415,6 +582,23 @@ sub run_one {
 		else {
 			$status = 'gap';
 			$detail = 'no plan: left to the model (known gap)';
+		}
+	}
+	elsif ($money_entry) {
+		if (!$money) {
+			$status = 'fail';
+			$detail = $plan_error ? "planner died: $plan_error" : 'no money action';
+		}
+		else {
+			my ($money_ok, $money_diff) = action_matches($entry->{'expect'}, $money);
+			if (!$money_ok) {
+				$status = 'fail';
+				$detail = "money mismatch: $money_diff";
+			}
+			else {
+				$status = 'pass';
+				$detail = 'the rule action matches';
+			}
 		}
 	}
 	elsif (defined $entry->{'say'}) {
@@ -469,6 +653,8 @@ sub run_one {
 			plan   => $entry->{'plan'},
 			say    => $entry->{'say'},
 			rows   => $entry->{'rows'},
+			action => $entry->{'action'},
+			expect => $entry->{'expect'},
 			gap    => ($entry->{'gap'} ? 1 : 0),
 			tables => $entry->{'tables'},
 		},
@@ -492,6 +678,21 @@ sub plan_matches {
 		else {
 			return (0, "$key is '$have'") unless value_matches($want, $have);
 		}
+	}
+	return (1);
+}
+
+# A money action is matched on the action name and every param the entry names.
+sub action_matches {
+	my ($expected, $got) = @_;
+	return (0, 'the planner returned no money action')
+		unless ref $got eq 'HASH' && ($got->{'action'} // '') eq 'money';
+	my $want_action = $expected->{'action'} // 'money';
+	return (0, 'action differs') unless $want_action eq ($got->{'action'} // '');
+	my $want = ref $expected->{'params'} eq 'HASH' ? $expected->{'params'} : {};
+	my $have = ref $got->{'params'} eq 'HASH' ? $got->{'params'} : {};
+	for my $key (sort keys %{$want}) {
+		return (0, "$key differs") unless value_matches($want->{$key}, $have->{$key});
 	}
 	return (1);
 }
@@ -574,6 +775,16 @@ sub plan_text {
 	return $text;
 }
 
+sub action_text {
+	my ($action) = @_;
+	return 'undef' unless ref $action eq 'HASH' && ($action->{'action'} // '') eq 'money';
+	my $params = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : {};
+	my @parts = map {
+		$_ . '=' . (defined $params->{$_} ? $params->{$_} : '')
+	} sort keys %{$params};
+	return 'money' . (@parts ? '(' . join(',', @parts) . ')' : '');
+}
+
 sub row_text {
 	my ($row) = @_;
 	return 'undef' unless ref $row eq 'HASH';
@@ -593,6 +804,7 @@ sub answer_text {
 		return plan_text($actual->{'plan'});
 	}
 	return 'say: ' . $actual->{'say'} if defined $actual->{'say'};
+	return action_text($actual) if ($actual->{'action'} // '') eq 'money';
 	return plan_text($actual->{'plan'}) . ' -> ' . rows_text($actual->{'rows'});
 }
 
@@ -600,6 +812,8 @@ sub expected_text {
 	my ($entry) = @_;
 	return 'gap (undef)' if $entry->{'gap'};
 	return 'say: ' . $entry->{'expected'}{'say'} if defined $entry->{'expected'}{'say'};
+	return action_text($entry->{'expected'}{'expect'})
+		if ($entry->{'expected'}{'action'} // '') eq 'money';
 	return plan_text($entry->{'expected'}{'plan'}) . ' -> '
 		. rows_text($entry->{'expected'}{'rows'});
 }

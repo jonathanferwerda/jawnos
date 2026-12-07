@@ -1287,6 +1287,33 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			$name_for_row = 'guide_' . $name_for_row unless $name_for_row =~ /^[a-z]/;
 			$name_for_row = 'guide_tool' if length($name_for_row) < 2;
 		}
+		# A plan rule is a proposed phrase -> typed read/action mapping the Guide
+		# offers after a miss or a correction. It is filed as a `proposed` row for a
+		# person to approve and merge; the Guide never approves, merges, writes the
+		# setting or runs the plan. The rule is a closed JSON object checked by
+		# DataPlanRegistry through agent_tool_create.
+		if ($kind_given eq 'plan') {
+			my $plan = ref $action->{'plan'} eq 'HASH' ? { %{ $action->{'plan'} } }
+				: ref $action->{'spec'} eq 'HASH' ? { %{ $action->{'spec'} } }
+				: undef;
+			return 'Give me the plan rule as one JSON object and I will file it for approval; nothing has changed.'
+				unless $plan;
+			$plan->{'name'} = $name_for_row
+				unless defined $plan->{'name'} && length $plan->{'name'};
+			$plan->{'source'} //= 'guide';
+			$plan->{'notes'} //= $action->{'why'} if defined $action->{'why'};
+			$plan->{'requested_turn'} //= $action->{'requested_turn'}
+				if defined $action->{'requested_turn'};
+			$plan->{'read_only'} = 1 unless defined $plan->{'read_only'};
+			my $r = eval {
+				&subs::agent_tool_create({ requested_by => 'guide', kind => 'plan', spec => $plan })
+			};
+			if (ref $r eq 'HASH' && $r->{'ok'}) {
+				return 'I noted that as a plan rule for you to approve; nothing has changed yet - it waits in Configure → Agent Tools.';
+			}
+			my $error = ref $r eq 'HASH' ? ($r->{'error'} // 'unknown') : 'unknown';
+			return "I could not file that plan ($error); nothing has changed.";
+		}
 		# A gesture is an approved page action, not a binding or a definition:
 		# handle it before either classification, because the page action is the
 		# whole request and the row is merged only after the person approves it.

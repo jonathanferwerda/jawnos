@@ -1,12 +1,15 @@
-# tests-for: scripts/data_questions_eval.pl perl/help.pl lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm
+# tests-for: scripts/data_questions_eval.pl perl/help.pl lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/DataPlanRegistry.pm
 # covers:    the golden data-question eval harness. Its fixture mode builds an
-#           in-memory SQLite database with known rows, runs the deterministic
-#           planner (help::data_plan_question) and the typed executor
-#           (subs::data_query_run), and asserts the plan shape, the answer and
-#           the latency. A count, an app filter, a `per app` group and a summed
-#           total_ms over the daily rollup pass; the two deliberate gaps (a start
-#           time question and a write) are reported as gaps and exit zero. The
-#           test drives the real script so the harness itself stays honest.
+#           in-memory SQLite database with known rows, seeds the two approved
+#           plan rules into the settings table, runs the deterministic planner
+#           (help::data_plan_question / help::money_spend_plan) and the typed
+#           executor (subs::data_query_run), and asserts the plan shape, the
+#           answer and the latency. A count, an app filter, a `per app` group and
+#           a summed total_ms over the daily rollup pass; a money action and a
+#           data plan are answered only because the seeded rules exist; the two
+#           deliberate gaps (a start time question and a write) are reported as
+#           gaps and exit zero. The test drives the real script so the harness
+#           itself stays honest.
 
 use strict;
 use warnings;
@@ -80,6 +83,25 @@ is($zero->{'status'}, 'pass', 'a zero-count vape question passes');
 is_deeply($zero->{'actual'}{'rows'}, [ { count => 0 } ],
 	'a fixture day with no vape answers zero, not a failure');
 
+# ---- the seeded rules: phrases the built-in planner cannot answer ----------
+my $rule_money = $by_id{'rule-money-trailing-year'};
+ok($rule_money, 'the rule-derived money question is in the report');
+is($rule_money->{'status'}, 'pass', 'the seeded money rule answers the trailing-year phrase');
+is($rule_money->{'actual'}{'action'}, 'money', 'it is a money action');
+is_deeply($rule_money->{'actual'}{'params'},
+	{ mode => 'spend', period => 'trailing_year', vendor => 'cigarettes' },
+	'the rule resolved the vendor and the trailing year');
+
+my $rule_count = $by_id{'rule-count-cigarettes-this-year'};
+ok($rule_count, 'the rule-derived count question is in the report');
+is($rule_count->{'status'}, 'pass', 'the seeded data rule answers the count phrase');
+is($rule_count->{'actual'}{'plan'}{'table'}, 'appointments', 'the rule plan reads appointments');
+is_deeply($rule_count->{'actual'}{'plan'}{'filters'},
+	[ { column => 'app', op => '=', value => 'cigarette' } ],
+	'the rule resolved the app slot');
+is_deeply($rule_count->{'actual'}{'rows'}, [ { count => 1 } ],
+	'the rule plan returns the this-year count');
+
 my $last = $by_id{'last-cigarette'};
 is($last->{'status'}, 'pass', 'the last cigarette question passes');
 is($last->{'actual'}{'say'}, 'You last had cigarette on December 03, 2026.',
@@ -135,6 +157,6 @@ ok(!$planned{'appointments_fts'}, 'an FTS shadow name is never chosen');
 
 is($report->{'summary'}{'failed'}, 0, 'no question is a real failure');
 is($report->{'summary'}{'gaps'}, 2, 'exactly the two expected gaps remain');
-is($report->{'summary'}{'passed'}, 11, 'the eleven planned and said questions pass');
+is($report->{'summary'}{'passed'}, 13, 'the thirteen planned, said and rule-answered questions pass');
 
 done_testing();
