@@ -34,6 +34,8 @@ my $root = root();
 &subs::setting_setter({ app => 'mail', setting => 'transcription_assistant_fallback', value => '' });
 &subs::setting_setter({ app => 'mail', setting => 'transcription_keyboard', value => 'android:oem' });
 &subs::setting_setter({ app => 'mail', setting => 'transcription_keyboard_fallback', value => '' });
+&subs::setting_setter({ app => 'mail', setting => 'transcription_guide', value => '' });
+&subs::setting_setter({ app => 'mail', setting => 'transcription_guide_fallback', value => '' });
 
 is(&subs::transcription_service_for('keyboard'), 'android:oem',
 	'the keyboard role resolves to the concrete OEM service');
