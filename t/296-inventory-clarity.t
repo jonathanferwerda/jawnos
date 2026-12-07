@@ -147,7 +147,7 @@ my $help = read_file("$root/perl/help/topics_business.pl");
 like($help, qr/lookback matrix/i, 'the help topic explains the table');
 like($help, qr/average gap/i, 'the help topic explains the gap card');
 like($help, qr/still running/i, 'the help topic explains the running notice');
-like($help, qr/verified => '2026-11-14'/, 'the topic carries the audit date');
+like($help, qr/verified => '2026-12-07'/, 'the topic carries the audit date');
 
 # ---- the page compiles with the keys inventory_details passes ----------------
 #

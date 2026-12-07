@@ -8,7 +8,7 @@ $topic{'internet'} = {
 		title => 'Internet', category => 'apps', app => 'internet',
 		templates => [ 'templates/internet/internet.html.ep', 'templates/web/web.html.ep', 'public/js/manager/internet.js', 'public/js/manager/page_agent.js' ],
 		controls => [ 'Pages the house fetched, ready to open or measure', 'A real browser that counts site time', 'Type an address and press Enter', 'Open the address in the JawnOS browser' ],
-		verified => '2026-11-28',
+		verified => '2026-12-07',
 		summary => 'Web and Browse: saved pages with measures, and a real browser that counts site time.',
 		body => [
 			'Internet has two components. Web holds the pages the house fetched; each can be opened, or measured with the Measures tool. Browse opens a real browser in its own window on a computer (or its own screen on a phone), because a live page cannot run inside the manager window. The tab you used last is the tab Internet opens, so Web and Browse do not keep switching places.',
@@ -47,7 +47,7 @@ $topic{'terminal'} = {
 		title => 'Terminal', category => 'apps', app => 'terminal',
 		controls => [ 'Explode', 'List', 'Run command' ],
 		summary => 'A shell, in a window - on this machine or another one.',
-		verified => '2026-11-02',
+		verified => '2026-12-07',
 		body => [
 			'Terminal is a real shell attached to the machine running JawnOS. It is where you do the hands-on work: scripts, checks, and the occasional bit of archaeology.',
 			'The toolbar at the foot of the window switches views. Shell is the live session: click it and type straight into it, with colour, cursor keys, Backspace, Tab, Ctrl+C and the rest behaving as they do in a desktop terminal. Commands holds a short history of what you sent to the shell. Errors and Log are readable lists, each with its own Clear button in the header; the newest entry is always in view, and the list follows new entries while you are at the bottom.',
@@ -133,7 +133,7 @@ $topic{'scan'} = {
 		title => 'Scan', category => 'apps', app => 'scan',
 		'templates' => [ 'templates/apps/scan.html.ep', 'public/js/manager/scan.js' ],
 		controls => [ 'Scan from the feeder', 'Scan from the flatbed', 'Watch this scanner for paper', 'Where a loaded page is sent', 'Select all', 'File these pages onto the appointment' ],
-		verified => '2026-11-14',
+		verified => '2026-12-07',
 		summary => 'Paper off the scanner, held until you say where it goes.',
 		body => [
 			'The Scan app takes a page and keeps it until you file it. Feeder takes every page loaded in the printer\'s document feeder; Flatbed takes one page from the glass. The page is read for its text when the machine has an OCR engine, and its card guesses what it is - a receipt, an invoice, a letter, a form - from that text. The guess is only a label: nothing moves because of it.',
@@ -156,7 +156,7 @@ $topic{'phone'} = {
 		title => 'Phone', category => 'apps', app => 'phone',
 		templates => [ 'templates/apps/phone.html.ep', 'public/js/manager/phone.js', 'public/js/manager/screening.js' ],
 		controls => [ 'Known', 'Recent', 'Blocked', 'All', 'IVR', 'Dial', 'Ringtone', 'Lines', 'Add', 'Remove', 'Call', 'Call routing', 'Caller ID', 'Phone app', 'Block', 'Unblock', 'Save', 'Follow the person', 'Ring through', 'Receptionist', 'Voicemail', 'Reject', 'Arm the gateway', 'Hold music', 'Voicemail length', 'Record greeting', 'Stop', 'Play greeting', 'Remove greeting', 'Transcript', 'Transcription', 'Add flow', 'Edit flow', 'Rename flow', 'Delete flow', 'After', 'Hide', 'Add step', 'Remove step', 'Drag to reorder', 'Step type' ],
-		verified => '2026-12-03',
+		verified => '2026-12-07',
 		summary => 'Calls, the house\'s known contacts, and a dial pad.',
 		body => [
 			'Ask the Guide and it can work the reception: "screen my calls" arms the gateway for the next call, "what\'s the caller saying" reads the live transcript, and "let me talk to them" connects you to the screened call, asking before it arms or connects.',

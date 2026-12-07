@@ -140,7 +140,7 @@ $topic{'travel'} = {
 		title => 'Travel', category => 'apps', app => 'travel',
 		templates => [ 'templates/travel/travel.html.ep', 'public/js/manager/travel.js', 'public/js/manager/travel/03_near3d.js', 'public/js/manager/travel/04_globe.js', 'public/js/manager/travel/05_basemap.js', 'public/js/manager/travel/06_world.js', 'public/js/travel_world.js', 'public/js/manager/mapengine.js', 'public/js/manager/mapmarkers.js', 'public/js/manager/continentprinter.js' ],
 		controls => [ 'Configure', 'Now', 'Zoom in', 'Zoom out', 'Delete', 'Guess the gaps' ],
-		verified => '2026-12-05',
+		verified => '2026-12-07',
 		summary => 'A pannable map of every map you have measured, with your history on it.',
 		body => [
 			'Travel logs where you have been and turns it into history: routes, distance covered, and speed. It draws on the fixes the phone feeds in as well as anything logged by hand, and lays them on a map.',
@@ -219,7 +219,7 @@ $topic{'cards'} = {
 	};
 	$topic{'twirl'} = {
 		title => 'Twirl', category => 'apps', app => 'twirl',
-		verified => '2026-11-18',
+		verified => '2026-12-07',
 		templates => [ 'templates/twirl.html.ep', 'public/js/manager/twirl.js' ],
 		summary => 'A falling-block puzzle in a ten-by-twenty well.',
 		body => [
@@ -230,7 +230,7 @@ $topic{'cards'} = {
 	};
 $topic{'pipedream'} = {
 		title => 'Pipedream', category => 'apps', app => 'pipedream',
-		verified => '2026-11-21',
+		verified => '2026-12-07',
 		templates => [ 'templates/pipedream.html.ep', 'public/js/manager/pipedream.js', 'public/js/manager/pipedream/01_pipedream_flow.js', 'public/js/manager/pipedream/02_pipedream_ui.js' ],
 		controls => [ 'Turn the pipe under the cursor or the chosen piece', 'Lift the last pipe back into the hand', 'Start or pause the liquid', 'Deal a new board; after a win it opens the next level' ],
 		summary => 'The plumbing puzzle: lay pipes from the source to the drains before the liquid spills.',
@@ -254,7 +254,7 @@ $topic{'minesweeper'} = {
 	};
 $topic{'controller'} = {
 		title => 'Controller', category => 'apps', app => 'controller',
-		verified => '2026-11-23',
+		verified => '2026-12-07',
 		templates => [ 'templates/apps/controller.html.ep', 'templates/controller/config.html.ep', 'templates/controller/time.html.ep', 'templates/controller/retroarch.html.ep', 'templates/controller/mapping.html.ep' ],
 		controls => [ 'Check and switch Wi-Fi and Bluetooth', 'Set the master level and each channel', 'Read the battery and pick a CPU profile', 'Open the Manager desk', 'Screen off, restart or shut down' ],
 		summary => 'The handheld\'s home: eight tiles, Network, Sound, battery/CPU, Manager and a clock, and a Leave panel that puts the panel into a dark idle.',
@@ -293,7 +293,7 @@ $topic{'games'} = {
 };
 $topic{'budget'} = {
 		title => 'Accounting', category => 'apps', app => 'budget',
-		verified => '2026-12-03',
+		verified => '2026-12-07',
 		templates => [ 'templates/budget.html.ep', 'templates/budget_reconcile.html.ep', 'templates/budget/runway.html.ep', 'public/js/manager/budget.js' ],
 		controls => [ 'App', 'Configure', 'Movement' ],
 		summary => 'Accrual income statement and balance sheet, cash flow, runway, account activity, trial balance, receivables, scheduled payables, the ledger and bank reconciliation.',
