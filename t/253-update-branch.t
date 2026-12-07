@@ -103,6 +103,51 @@ is(subs::git_origin_has_tree($dev2, $working_tree, 'working'), 1,
 is(subs::git_origin_has_tree($dev2, $working_tree, 'main'), 0,
 	'and not on main');
 
+# --- a stale remote-tracking branch cannot read as current -------------------
+# The phone is a shallow single-branch clone of main (JawnFirstRun), so a bare
+# `git fetch origin` never moves origin/working. It once followed working far
+# enough that HEAD and origin/working were the same old commit; after that the
+# pull compared HEAD with that stale ref and answered "already up to date" while
+# the machine sat versions behind. The pull must fetch the branch it compares.
+my $phone = "$tmp/phone";
+run($tmp, 'clone', '-q', '--single-branch', '--branch', 'main', $origin, $phone);
+is(capture($phone, 'config', 'remote.origin.fetch'), '+refs/heads/main:refs/remotes/origin/main',
+	'the phone clone is single-branch main, like JawnFirstRun');
+# the branch the phone last followed, recorded as if it had fetched it then
+run($phone, 'update-ref', 'refs/remotes/origin/working', capture($phone, 'rev-parse', 'HEAD'));
+# working moves on upstream
+run($seed, 'checkout', '-q', 'working');
+write_file("$seed/VERSION", "0.1.3\n");
+write_file("$seed/code.txt", "three\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.3 - three');
+run($seed, 'push', '-q', 'origin', 'working');
+run($seed, 'checkout', '-q', 'main');
+is(capture($phone, 'rev-parse', 'HEAD'), capture($phone, 'rev-parse', 'origin/working'),
+	'the phone starts with HEAD equal to a stale origin/working');
+my ($stale_st, $stale_out) = subs::git_repo_update({ repo => $phone, branch => 'working' });
+is($stale_st, 'updated', 'a stale origin/working is fetched before the comparison')
+	or diag($stale_out);
+is(capture($phone, 'rev-parse', 'HEAD'), capture($seed, 'rev-parse', 'working'),
+	'and the phone reaches the new working tip');
+
+# The same stale-ref rule applies when a peer's pack is laid over the checkout:
+# the synced tree must be compared with the branch the machine follows, not with
+# a remote-tracking ref a bare fetch leaves behind.
+run($seed, 'checkout', '-q', 'working');
+write_file("$seed/VERSION", "0.1.4\n");
+write_file("$seed/code.txt", "four\n");
+run($seed, 'add', '-A');
+run($seed, 'commit', '-qm', 'v0.1.4 - four');
+run($seed, 'push', '-q', 'origin', 'working');
+run($seed, 'checkout', '-q', 'main');
+write_file("$phone/VERSION", "0.1.4\n");
+write_file("$phone/code.txt", "four\n");
+my ($norm_st, $norm_out) = subs::git_checkout_normalize({ repo => $phone, label => 'sync test', branch => 'working' });
+is($norm_st, 'reset', 'a code-synced tree is reset to the branch it follows') or diag($norm_out);
+is(capture($phone, 'rev-parse', 'HEAD'), capture($seed, 'rev-parse', 'working'),
+	'and the phone is at the new working tip');
+
 # --- a failed peer is named --------------------------------------------------
 # The watcher can only report a peer it is handed; best must return the row it
 # last tried, not undef.

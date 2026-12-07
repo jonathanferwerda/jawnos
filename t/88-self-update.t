@@ -38,8 +38,12 @@ unlike( $src, qr/'perl',\s*'-c',\s*'Manager\.pl'/,
 
 unlike( $src, qr/if\s*\(\s*&git\([^\n]*\)\s*==\s*0\s*\)/,
 	'no git() exit status is read in scalar context' );
-unlike( $src, qr/if\s*&git\([^\n]*\)\s*==\s*0\s*;/,
+unlike( $src, qr/if\s*&git\([^\n]*\)\s*==\s*0\s*;/, 
 	'no git() exit status is read in scalar context (postfix form)' );
+
+# A branch is a ref name, never a refspec: it forms the fetch destination now, so
+# an invalid value must fall back to main rather than name another ref.
+like( $src, qr/\$branch\s*=\s*'main'\s+unless\s+\$branch\s*=~/, 'the updater validates the branch as a ref name' );
 
 # The updater's own proof, run from the same directory it uses.
 my $out = `cd '$root' && perl -c perl/Manager.pl 2>&1`;
@@ -214,5 +218,35 @@ is( $code, 0, 'a failed bootstrap still exits 0' ) or diag($output);
 like( $output, qr/^JAWNOS_UPDATE_STATUS=error$/m, 'a failed bootstrap reports error' ) or diag($output);
 is( read_file("$failed/tracked.txt"), "pristine\n", 'the seed tree was restored over the checkout' );
 ok( !-d "$failed/.git", 'and the failed .git was removed for the next boot' );
+
+# 5. A single-branch clone that follows working must not mistake a stale
+#    origin/working for the current tip. JawnFirstRun clones only main, so
+#    `git fetch origin <branch>` leaves origin/working where it was and the
+#    comparison reads HEAD == origin/working - "already up to date".
+my $phone = "$tmp/phone";
+git_ok( $tmp, 'clone', '-q', '--single-branch', '--branch', 'main', $origin, $phone );
+is( git_ok($phone, 'config', 'remote.origin.fetch'), "+refs/heads/main:refs/remotes/origin/main\n",
+	'the phone clone is single-branch main, like JawnFirstRun' );
+git_ok( "$tmp/src", 'checkout', '-q', '-B', 'working' );
+write_text( "$tmp/src/VERSION", "0.1.2002\n" );
+write_text( "$tmp/src/tracked.txt", "three\n" );
+git_ok( "$tmp/src", '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'add', '-A' );
+git_ok( "$tmp/src", '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'working one' );
+git_ok( "$tmp/src", 'push', '-q', 'origin', 'working' );
+# the phone's stale remote-tracking ref equals its HEAD (the old tip)
+git_ok( $phone, 'update-ref', 'refs/remotes/origin/working', 'HEAD' );
+# working moves again
+write_text( "$tmp/src/VERSION", "0.1.2003\n" );
+write_text( "$tmp/src/tracked.txt", "four\n" );
+git_ok( "$tmp/src", '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'add', '-A' );
+git_ok( "$tmp/src", '-c', 'user.name=Test', '-c', 'user.email=test@example.test', 'commit', '-m', 'working two' );
+git_ok( "$tmp/src", 'push', '-q', 'origin', 'working' );
+write_text( "$tmp/published/VERSION", "0.1.2003\n" );
+( $code, $output ) = run_updater( %common, JAWNOS_REPO => $phone, JAWNOS_BRANCH => 'working' );
+is( $code, 0, 'the single-branch update exits 0' ) or diag($output);
+like( $output, qr/^JAWNOS_UPDATE_STATUS=updated$/m,
+	'a stale origin/working does not read as current' ) or diag($output);
+is( version_of("$phone/VERSION"), '0.1.2003', 'the phone follows the working tip' );
+is( read_file("$phone/tracked.txt"), "four\n", 'and its files moved with it' );
 
 done_testing();

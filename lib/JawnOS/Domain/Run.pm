@@ -266,8 +266,11 @@ sub git_checkout_normalize {
 	return ('no-repo', '') unless -d "$repo/.git";
 	my $dirty = `cd "$repo" && "$git" status --porcelain --untracked-files=no 2>/dev/null`;
 	return ('clean', '') unless $dirty =~ /\S/;
-	# best effort: with no route the synced tree is still worth preserving
-	`cd "$repo" && timeout 30 "$git" fetch origin --quiet 2>/dev/null`;
+	# best effort: with no route the synced tree is still worth preserving. The
+	# branch is named explicitly: a shallow single-branch clone (the phone's) has a
+	# refspec that covers only its own branch, so a bare `git fetch origin` leaves
+	# origin/<branch> stale and the comparison below sees an old tree.
+	`cd "$repo" && timeout 30 "$git" fetch origin --quiet "+refs/heads/$branch:refs/remotes/origin/$branch" 2>/dev/null`;
 	my $fetched = ($? == 0);
 	my $tree = &subs::git_worktree_tree($repo);
 	if ($fetched && $tree && &subs::git_origin_has_tree($repo, $tree, $branch)) {
@@ -323,7 +326,13 @@ sub git_repo_update {
 		# below: a tree whose content is already a shipped commit is not work
 		$dirty = $run->("\"$git\" status --porcelain --untracked-files=no");
 	}
-	my $out = $run->("timeout 30 \"$git\" fetch origin --quiet");
+	# Name the branch explicitly. A shallow single-branch clone (a phone installed
+	# by JawnFirstRun clones only main) has remote.origin.fetch set to that one
+	# branch, so a bare `git fetch origin` succeeds without moving origin/working.
+	# HEAD then equals the stale ref and the update reads as `current` while the
+	# machine sits versions behind. Fetching the chosen branch into its own
+	# remote-tracking ref makes the comparison below mean what it says.
+	my $out = $run->("timeout 30 \"$git\" fetch origin --quiet \"+refs/heads/$branch:refs/remotes/origin/$branch\"");
 	# a failed fetch must never be acted on: the remote-tracking ref may be
 	# stale, so comparing HEAD against it could read as current (or worse, a
 	# force could reset to the stale ref). error sends the watcher to its peer

@@ -26,6 +26,10 @@ my $repo        = $ENV{'JAWNOS_REPO'}        || '/home/jawn/jawnos';
 my $home        = $ENV{'JAWNOS_HOME'}        || '/home/jawn';
 my $remote      = $ENV{'JAWNOS_REMOTE'}      || 'https://github.com/jonathanferwerda/jawnos.git';
 my $branch      = $ENV{'JAWNOS_BRANCH'}      || 'main';
+# A branch is a ref name, never a refspec: it is interpolated into the fetch
+# spec below, so an invalid value falls back to main rather than naming a
+# different destination ref.
+$branch = 'main' unless $branch =~ /\A[A-Za-z0-9][A-Za-z0-9._\/-]*\z/;
 my $seed        = $ENV{'JAWNOS_SEED_TREE'}   || '/opt/jawnos/tree';
 my $version_url = $ENV{'JAWNOS_VERSION_URL'} || "https://raw.githubusercontent.com/jonathanferwerda/jawnos/$branch/VERSION";
 my $log         = $ENV{'JAWNOS_UPDATE_LOG'}  || '/var/log/jawnos-update.log';
@@ -195,7 +199,10 @@ sub bootstrap {
         ($code, $out) = &git('remote', 'add', 'origin', $remote);
         return (0, "git remote add failed: $out") if $code;
     }
-    ($code, $out) = &git('fetch', '--depth', '1', 'origin', $branch);
+    # Fetch into the remote-tracking ref as well as FETCH_HEAD: the bootstrap
+    # then leaves origin/<branch> real, so the next fast_forward compares against
+    # this branch instead of a missing or stale ref.
+    ($code, $out) = &git('fetch', '--depth', '1', 'origin', "+refs/heads/$branch:refs/remotes/origin/$branch");
     return (0, "git fetch failed: $out") if $code;
     # reset --hard, never clean: the commit supplies tracked files, and the
     # house's untracked/ignored files (database, config.json, voices, releases)
@@ -212,7 +219,12 @@ sub bootstrap {
 sub fast_forward {
     my ($code, $dirty) = &git('status', '--porcelain', '--untracked-files=no');
     return ('dirty', $dirty) if $code == 0 && $dirty =~ /\S/;
-    ($code, my $out) = &git('fetch', '--quiet', 'origin', $branch);
+    # Fetch the branch into its own remote-tracking ref. `git fetch origin $branch`
+    # only writes FETCH_HEAD, and a shallow single-branch clone's refspec does not
+    # cover a different branch at all; in both cases origin/$branch can stay at
+    # the old tip, making HEAD == origin/$branch read as 'current' while the
+    # machine is behind. Naming the refspec makes the comparison honest.
+    ($code, my $out) = &git('fetch', '--quiet', 'origin', "+refs/heads/$branch:refs/remotes/origin/$branch");
     return ('error', $out) if $code;
     my (undef, $head)   = &git_value('rev-parse', 'HEAD');
     my (undef, $origin) = &git_value('rev-parse', "origin/$branch");
