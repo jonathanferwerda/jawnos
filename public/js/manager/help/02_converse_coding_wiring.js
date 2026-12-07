@@ -290,6 +290,10 @@ function helpAgentStep(n, run) {
 			if (r && r.error) { helpChatAdd('step', r.error); return; }
 			if (r && r.thinking) { helpChatThinking(r.thinking); }
 			var a = (r && r.action) || {};
+			// The server marks a reply final when the intent it recognised is the
+			// whole turn (open+play, a transport step): after it runs, stop instead
+			// of asking for another action.
+			var final = !!(r && r.final);
 			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
 				var text = a.text || '';
 				jawnos_help_chat.push({ role: 'assistant', content: text });
@@ -330,6 +334,12 @@ function helpAgentStep(n, run) {
 				// for (money, records, recall, ...), so answer with it rather than
 				// asking the model for another action until the six-step cap.
 				if (result.terminal && result.ok) {
+					helpAgentAnswer(obs, r && r.turn);
+					return;
+				}
+				// A finalized intent is the whole turn: show what it observed and stop
+				// rather than asking the model for another step.
+				if (final && result.ok) {
 					helpAgentAnswer(obs, r && r.turn);
 					return;
 				}

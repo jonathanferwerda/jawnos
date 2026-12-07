@@ -1939,17 +1939,152 @@ sub _data_plan_table_count {
 	};
 }
 
+# ---- explicit media intents ------------------------------------------------
+# Two narrow shapes the model kept confounding in the live history: "open the
+# music and play X" (it opened the app and never played) and "next chapter" (it
+# pressed page keys instead of the transport). Both are explicit words with a
+# single right action, so read them deterministically; anything less specific
+# stays with the model.
+my %MEDIA_FILLER = map { $_ => 1 } (
+	'music', 'the music', 'some music', 'a thing', 'something',
+	'anything', 'stuff', 'it', 'that', 'this', 'more',
+);
+
+sub _media_intent_query {
+	my ($rest) = @_;
+	my $q = defined $rest ? "$rest" : '';
+	$q =~ s/^\s+|\s+$//g;
+	return 'music' unless length $q;
+	return 'music' if $MEDIA_FILLER{$q};
+	return $q;
+}
+
+# A media intent, or undef. "open <app> and play <query>" with music names one
+# play_music action (which opens and plays; never open_app alone). "next /
+# previous chapter, episode or track" is the Music transport step, which the
+# music rule waives. Only explicit media words qualify.
+sub media_intent_plan {
+	my ($question, %opts) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+
+	if ($norm =~ /(?<![a-z0-9])(?:go\s+to\s+|skip\s+to\s+|play\s+(?:the\s+)?)?(?:the\s+)?(next|previous|prev)\s+(?:chapter|episode|track)(?![a-z0-9])/) {
+		my $dir = $1 eq 'prev' ? 'previous' : $1;
+		return {
+			action => 'app',
+			app    => 'music',
+			do     => 'transport',
+			params => { action => $dir },
+			final  => 1,
+		};
+	}
+
+	if ($norm =~ /(?<![a-z0-9])(?:open(?:\s+up)?\s+)?(?:the\s+)?(music|video)(?:\s+app)?\s+and\s+(?:then\s+)?play(?![a-z0-9])(?:\s+(.*))?$/) {
+		my ($app, $rest) = ($1, $2);
+		return undef unless $app eq 'music';
+		return { action => 'play_music', query => _media_intent_query($rest), final => 1 };
+	}
+
+	return undef;
+}
+
+# ---- completion acknowledgments --------------------------------------------
+# "You did complete it successfully" is the person closing the loop on the turn
+# before, not a new request; answering it re-ran the write. These exact shapes
+# become a plain confirmation. A question ("did you complete it?") is never one.
+my @QUICK_REPLY = (
+	qr/^you did (?:complete|finish) it(?: successfully)?$/,
+	qr/^you completed it(?: successfully)?$/,
+	qr/^you did it$/,
+	qr/^(?:it|that|you) (?:completed|finished) successfully$/,
+	qr/^(?:it|that) worked$/,
+	qr/^done successfully$/,
+	qr/^yes (?:it|that) did$/,
+);
+
+sub quick_reply_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = "$question";
+	$raw =~ s/^\s+|\s+$//g;
+	return undef if $raw =~ /\?\s*$/;
+	my $norm = _data_plan_normal($raw);
+	return undef unless length $norm;
+	return undef if $norm =~ /^(?:did|do|does|have|has|can|could|will|would|should|are|is|was|were)\b/;
+	foreach my $re (@QUICK_REPLY) {
+		return { action => 'say', text => 'Done.', final => 1 } if $norm =~ $re;
+	}
+	return undef;
+}
+
+# ---- the learned start time ------------------------------------------------
+# "what time do I usually start <app>" reads the time-of-day rollup another
+# change adds. The mean is a value to say, not a plan the browser runs, so the
+# query runs here and only a formatted answer leaves. A missing table, an app
+# the house does not know and an empty read all return undef so the model takes
+# the question.
+sub _data_plan_timeofday {
+	my ($norm, %opts) = @_;
+	return undef unless defined $norm && length $norm;
+	my $app_text;
+	if ($norm =~ /(?<![a-z0-9])what time do i (?:usually |normally )?(?:start|begin|have)\s+(.+)$/) {
+		$app_text = $1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])when do i (?:usually |normally )(?:start|begin|have)\s+(.+)$/) {
+		$app_text = $1;
+	}
+	else {
+		return undef;
+	}
+	$app_text =~ s/\s+$//g;
+	return undef unless length $app_text;
+	my $cols = _data_plan_columns('appointments_timeofday');
+	return undef unless $cols->{'app'} && $cols->{'kind'} && $cols->{'avg_start_min'};
+	my $app = _data_plan_app_resolve($app_text);
+	return undef unless defined $app && length $app;
+	my $plan = {
+		table   => 'appointments_timeofday',
+		metric  => 'rows',
+		filters => [
+			{ column => 'app',  op => '=', value => $app },
+			{ column => 'kind', op => '=', value => 'all' },
+		],
+		limit => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	return undef unless @{$rows} && ref $rows->[0] eq 'HASH';
+	my $min = $rows->[0]->{'avg_start_min'};
+	return undef unless defined $min && $min =~ /^\d+(?:\.\d+)?$/;
+	my $total = int($min);
+	my $hh = int($total / 60) % 24;
+	my $mm = $total % 60;
+	return {
+		action => 'say',
+		text   => 'You usually start ' . $app . ' around ' . sprintf('%02d:%02d', $hh, $mm) . '.',
+		final  => 1,
+	};
+}
+
 # A plan for a high-confidence analytical question, or undef. Conservative by
 # construction: a write, a missing or tied entity, an app name the house does
 # not know, a question naming no period or two periods, and a duration question
 # whose rollup is not in the catalog all return undef so the model takes the
-# turn.
+# turn. The learned start time is the one read that carries its own answer
+# rather than a plan; `only => 'timeofday'` asks for just that branch.
 sub data_plan_question {
 	my ($question, %opts) = @_;
 	return undef unless defined $question && length "$question";
-	return undef if _data_plan_write_intent($question);
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
+	# Check the start-time read before the write guard: the question merely says
+	# "start", which is a write verb, but it is a request about history.
+	my $tod = _data_plan_timeofday($norm, %opts);
+	return $tod if ref $tod eq 'HASH';
+	return undef if ($opts{'only'} // '') eq 'timeofday';
+	return undef if _data_plan_write_intent($question);
 	my $period = _data_plan_period($norm);
 	return undef unless $period;
 	my ($begin, $end) = _data_plan_period_range($period->{'name'});

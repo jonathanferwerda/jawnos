@@ -467,6 +467,71 @@ sub action_34818 {
 	# channel keeps its own smaller list.
 	$allowed->{ $_->{'name'} } = 1 for @{ &help::binding_verb_names() };
 	delete $allowed->{'page'} unless $page_available;
+	# The explicit intents the model kept confounding in the live history: media
+	# (open+play, a transport step), a completion acknowledgment, and the learned
+	# start time. Each is a narrow, deterministic shape, so answer it here without a
+	# model turn and mark the reply final so the browser stops after the action.
+	if (length $question) {
+		my $intent = &help::media_intent_plan($question, app => $window_app)
+			|| &help::quick_reply_plan($question);
+		if (ref $intent eq 'HASH' && length($intent->{'action'} // '')
+			&& $allowed->{ $intent->{'action'} }) {
+			my %out = %{$intent};
+			my $is_final = $out{'final'} ? 1 : 0;
+			delete $out{'final'};
+			my $verb = delete $out{'action'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => ($verb eq 'say' ? ($out{'text'} // '') : ''),
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => $verb,
+				action_args => \%out,
+				action_ok => (($verb eq 'say' || $verb eq 'play_music') ? 1 : undef),
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => $verb, %out },
+				turn => $turn,
+				($is_final ? (final => 1) : ()),
+			});
+			return;
+		}
+		# The start-time read runs its query here, so only its formatted answer
+		# leaves; a missing table, unknown app or empty read falls through.
+		my $tod = eval { &help::data_plan_question($question, app => $window_app, only => 'timeofday') };
+		if (ref $tod eq 'HASH' && ($tod->{'action'} // '') eq 'say' && length($tod->{'text'} // '')) {
+			my $text = $tod->{'text'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'ran',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
+	}
 	# A repeated read question answers from the short-TTL cache the verb route
 	# fills after a terminal read, so the same question does not pay a model turn
 	# again. Only a stored answer with a future expiry is used; the key binds the

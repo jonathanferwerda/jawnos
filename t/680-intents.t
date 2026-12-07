@@ -1,0 +1,302 @@
+# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm public/js/manager/help/02_converse_coding_wiring.js
+# covers:    The deterministic intents that replaced the model on the confounded
+#           live turns. media_intent_plan turns "open music and play X" into one
+#           play_music action (never open_app alone) and "next/previous chapter,
+#           episode or track" into the Music transport step. quick_reply_plan
+#           closes a completion acknowledgment ("you did complete it
+#           successfully") with a plain Done and never catches a question. The
+#           time-of-day branch of data_plan_question reads the
+#           appointments_timeofday rollup when it exists and formats avg_start_min
+#           as local HH:MM; a missing table, an unknown app or an empty read stays
+#           with the model. POST /manager/help/act answers a recognised intent
+#           without calling the model and marks the reply final, and the browser
+#           wiring stops after a final action.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json decode_json);
+use JawnOSTest;
+
+require './perl/help.pl';
+
+subs::preload($_) for qw(
+	guide_turn_open update_database
+);
+require(root() . '/lib/JawnOS/Controller/manager_help.pm');
+
+subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'intents-test' });
+subs::update_database({});
+subs::db_query('delete from guide_turn');
+
+# ---- media: open <app> and play <query> ------------------------------------
+{
+	my $got = help::media_intent_plan('open music and play jazz');
+	is_deeply($got, { action => 'play_music', query => 'jazz', final => 1 },
+		'open music and play jazz is one play_music action');
+
+	$got = help::media_intent_plan('music and play jazz');
+	is_deeply($got, { action => 'play_music', query => 'jazz', final => 1 },
+		'the bare app-and-play shape also plays');
+
+	$got = help::media_intent_plan('open the music app and play some jazz');
+	is_deeply($got, { action => 'play_music', query => 'some jazz', final => 1 },
+		'the app word and the named query both read');
+
+	$got = help::media_intent_plan('open music and play');
+	is_deeply($got, { action => 'play_music', query => 'music', final => 1 },
+		'a bare play with no query resumes music');
+
+	is(help::media_intent_plan('open video and play jazz'), undef,
+		'only music takes the open-and-play intent');
+	is(help::media_intent_plan('play jazz'), undef,
+		'a play with no app and no "and" stays with the model');
+	is(help::media_intent_plan('open music'), undef,
+		'opening music alone is not the play intent');
+}
+
+# ---- media: next / previous transport --------------------------------------
+{
+	my $got = help::media_intent_plan('next chapter');
+	is_deeply($got, {
+		action => 'app', app => 'music', do => 'transport',
+		params => { action => 'next' }, final => 1,
+	}, 'next chapter is the Music transport step');
+
+	$got = help::media_intent_plan('go to the previous episode');
+	is_deeply($got, {
+		action => 'app', app => 'music', do => 'transport',
+		params => { action => 'previous' }, final => 1,
+	}, 'go to the previous episode steps back');
+
+	$got = help::media_intent_plan('skip to the next track');
+	is_deeply($got->{'params'}, { action => 'next' },
+		'skip to the next track steps forward');
+
+	is(help::media_intent_plan('what is next'), undef,
+		'next without a media word is not the transport');
+	is(help::media_intent_plan('previous appointments this week'), undef,
+		'previous without chapter/episode/track is not the transport');
+}
+
+# ---- completion acknowledgments --------------------------------------------
+{
+	foreach my $line (
+		'you did complete it successfully',
+		'it completed successfully',
+		'you completed it',
+		'it worked',
+		'that worked',
+		'done successfully',
+		'yes it did',
+		'you did it',
+	) {
+		is_deeply(help::quick_reply_plan($line), { action => 'say', text => 'Done.', final => 1 },
+			"\"$line\" is a completion acknowledgment");
+	}
+
+	is(help::quick_reply_plan('did you complete it?'), undef,
+		'a question is never an acknowledgment');
+	is(help::quick_reply_plan('did you complete it'), undef,
+		'an unpunctuated question is still a question');
+	is(help::quick_reply_plan('play music'), undef,
+		'an ordinary request is not an acknowledgment');
+	is(help::quick_reply_plan('it worked yesterday'), undef,
+		'a longer sentence is left to the model');
+}
+
+# ---- the learned start time ------------------------------------------------
+{
+	my $present = 1;
+	local *subs::appointment_names = sub { { dinner => 1, music => 1 } };
+	local *subs::unformat_name = sub { lc $_[0] };
+	local *subs::guide_name_normalize = sub { lc $_[0] };
+	local *subs::guide_aka_read = sub { {} };
+	local *subs::guide_aliases_read = sub { {} };
+	local *subs::data_catalog_table = sub {
+		my ($table) = @_;
+		return undef unless $present && $table eq 'appointments_timeofday';
+		return {
+			name => 'appointments_timeofday',
+			columns => [
+				{ name => 'app' }, { name => 'kind' }, { name => 'avg_start_min' },
+			],
+		};
+	};
+	my @seen;
+	local *subs::data_query_run = sub {
+		my ($plan) = @_;
+		push @seen, $plan;
+		return { ok => 1, rows => [ { avg_start_min => 1110 } ], row_count => 1, columns => ['app', 'kind', 'avg_start_min'] };
+	};
+
+	my $got = help::data_plan_question('what time do I usually start dinner');
+	is_deeply($got, { action => 'say', text => 'You usually start dinner around 18:30.', final => 1 },
+		'the learned start time is said as local HH:MM');
+	is($seen[0]{'table'}, 'appointments_timeofday', 'the plan reads the time-of-day table');
+	is($seen[0]{'metric'}, 'rows', 'the plan takes rows');
+	is_deeply($seen[0]{'filters'},
+		[ { column => 'app', op => '=', value => 'dinner' },
+		  { column => 'kind', op => '=', value => 'all' } ],
+		'the plan filters the app and the all-kind row');
+	is($seen[0]{'limit'}, 1, 'one row is enough');
+
+	# The "when" shape reads the same table.
+	$got = help::data_plan_question('when do I usually start music');
+	is($got->{'text'}, 'You usually start music around 18:30.', 'the when shape answers too');
+
+	is(help::data_plan_question('what time do I usually start laundry'), undef,
+		'an app the house does not know is left to the model');
+	my $only = help::data_plan_question('what time do I usually start music', only => 'timeofday');
+	is_deeply($only, { action => 'say', text => 'You usually start music around 18:30.', final => 1 },
+		'the timeofday-only branch still answers');
+
+	$present = 0;
+	is(help::data_plan_question('what time do I usually start dinner'), undef,
+		'a missing time-of-day table leaves the question to the model');
+	is(help::data_plan_question('what time do I usually start dinner', only => 'timeofday'), undef,
+		'the timeofday-only branch also refuses without the table');
+	$present = 1;
+
+	local *subs::data_query_run = sub { return { ok => 1, rows => [], row_count => 0, columns => [] } };
+	is(help::data_plan_question('what time do I usually start dinner'), undef,
+		'an empty read leaves the question to the model');
+}
+
+# A general analytical question never takes the timeofday-only branch.
+{
+	local *subs::data_catalog_table = sub { undef };
+	local *subs::data_catalog_search = sub { [] };
+	is(help::data_plan_question('how many appointments last week', only => 'timeofday'), undef,
+		'the timeofday-only branch ignores a count question');
+}
+
+# ---- the act controller: a final intent never calls the model --------------
+{
+	package IntentsTestController;
+	sub new { my ($class, %args) = @_; return bless { %args, rendered => undef }, $class }
+	sub param { return $_[0]->{'param'}->{ $_[1] } }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'rendered'} = $args{'json'};
+		return 1;
+	}
+}
+
+sub act {
+	my ($question, $model_text) = @_;
+	my $model_calls = 0;
+	my $c = IntentsTestController->new(param => {
+		model => 'test-model',
+		topic => '',
+		context => '{}',
+		page => '',
+		transcript => encode_json([ { role => 'user', content => $question } ]),
+	});
+	{
+		local *subs::rightNow = sub { 1800000000000 };
+		local *subs::device_setter = sub { 'intents-test' };
+		local *subs::setting_grabber = sub { undef };
+		local *subs::ai_role_thinking_effective = sub { 0 };
+		local *subs::guide_turn_prune = sub { 0 };
+		local *subs::voice_funnel_resolve = sub { { ok => 0 } };
+		local *subs::clock_zone_house = sub { 'UTC' };
+		local *subs::clock_zone_text = sub { 'Sunday, December 06 2026, 12:00pm UTC' };
+		local *help::actions_prompt = sub { '' };
+		local *help::prompt_tool_set = sub { undef };
+		local *help::live_verb_names = sub { { say => 1, play_music => 1, app => 1 } };
+		local *help::binding_verb_names = sub { [] };
+		local *Manager::guide_resolve_action = sub { $_[0] };
+		local *subs::render_in_subprocess = sub {
+			my ($cc, $job, $cb) = @_;
+			$model_calls++;
+			$cb->($cc, { text => $model_text, thinking => '' });
+		};
+		# The start-time read needs the catalog and a row.
+		local *subs::appointment_names = sub { { dinner => 1, music => 1 } };
+		local *subs::unformat_name = sub { lc $_[0] };
+		local *subs::guide_name_normalize = sub { lc $_[0] };
+		local *subs::guide_aka_read = sub { {} };
+		local *subs::guide_aliases_read = sub { {} };
+		local *subs::data_catalog_table = sub {
+			my ($table) = @_;
+			return undef unless $table eq 'appointments_timeofday';
+			return {
+				name => 'appointments_timeofday',
+				columns => [ { name => 'app' }, { name => 'kind' }, { name => 'avg_start_min' } ],
+			};
+		};
+		local *subs::data_catalog_search = sub { [] };
+		local *subs::data_query_run = sub {
+			return { ok => 1, rows => [ { avg_start_min => 1110 } ], row_count => 1, columns => ['app'] };
+		};
+		Manager::action_34818($c);
+	}
+	return ($c->{'rendered'}, $model_calls);
+}
+
+{
+	my ($out, $calls) = act('open music and play jazz', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'play_music', 'the open-and-play intent answers with play_music');
+	is($out->{'action'}{'query'}, 'jazz', 'its query reaches the browser');
+	is($out->{'final'}, 1, 'the reply is marked final');
+	is($calls, 0, 'the model is not called');
+	my $row = subs::db_query('select * from guide_turn where uuid = ?', $out->{'turn'})->hashes->[0];
+	is($row->{'path'}, 'intent', 'the turn records path intent');
+	is($row->{'action'}, 'play_music', 'and the action');
+	is($row->{'answer'}, '', 'a client action records no answer');
+}
+
+{
+	my ($out, $calls) = act('next chapter', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'app', 'next chapter answers with the app action');
+	is($out->{'action'}{'app'}, 'music', 'against music');
+	is($out->{'action'}{'do'}, 'transport', 'through its transport');
+	is_deeply($out->{'action'}{'params'}, { action => 'next' }, 'stepping next');
+	is($out->{'final'}, 1, 'the transport reply is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($out, $calls) = act('you did complete it successfully', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'say', 'a completion acknowledgment is a plain say');
+	is($out->{'action'}{'text'}, 'Done.', 'and says Done');
+	is($out->{'final'}, 1, 'the acknowledgment is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($out, $calls) = act('what time do I usually start dinner', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'say', 'the start time is said');
+	is($out->{'action'}{'text'}, 'You usually start dinner around 18:30.', 'with the local HH:MM answer');
+	is($out->{'final'}, 1, 'the server-side answer is final');
+	is($calls, 0, 'the model is not called');
+}
+
+{
+	my ($out, $calls) = act('tell me a story about the weather', '{"action":"say","text":"the model"}');
+	is($out->{'action'}{'action'}, 'say', 'an unrecognised question still reaches the model');
+	is($out->{'action'}{'text'}, 'the model', 'and the model answers');
+	is($calls, 1, 'the model is called once');
+	isnt($out->{'final'}, 1, 'an ordinary model turn is not final');
+}
+
+# ---- the browser wiring stops on a final action ----------------------------
+{
+	my $js = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
+	like($js, qr/var final = !!\(r && r\.final\)/,
+		'the wiring carries final from the act response');
+	like($js, qr/if \(final && result\.ok\) \{/,
+		'and stops after a successful final action');
+	like($js, qr/helpAgentAnswer\(obs, r && r\.turn\)/,
+		'answering with the final observation');
+}
+
+done_testing();
