@@ -122,8 +122,8 @@ like($js, qr/tree\.sound\.addEventListener\('seeked', function\(\) \{\s*musicGap
 
 # ---- a Next or a new load lets the ordinary path take over ----------------
 
-like($js, qr/if \(method != 'gapless'\) \{\s*if \(typeof musicZero != 'undefined'\) \{ musicZeroStop\(\); \}/,
-	'a new load stops the crossfade-0 buffer');
+like($js, qr/if \(method != 'benign' && typeof musicZero != 'undefined'\) \{ musicZeroStop\(\); \}/,
+	'a new load stops the crossfade-0 buffer, while a benign re-render leaves it');
 
 like($js, qr/function prevTrack\(\) \{\s*\/\/ a manual Previous[\s\S]*?musicZeroStop\(\);/,
 	'Previous stops the crossfade-0 buffer');
