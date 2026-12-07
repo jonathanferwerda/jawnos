@@ -2707,6 +2707,14 @@ function musicTransportRun(action, opts) {
 	var clock = (typeof musicVideoClockEl === 'function') ? (musicVideoClockEl() || sound) : sound;
 	if (action == 'next') { nextTrack(); return true; }
 	if (action == 'prev') { prevTrack(); return true; }
+	if (action == 'chapter_next' || action == 'chapter_prev') {
+		var sel = (action == 'chapter_next') ? '.next_chapter' : '.last_chapter';
+		var chapter = $(sel + ':visible').first();
+		if (!chapter.length) { chapter = $(sel).first(); }
+		if (!chapter.length) { return false; }
+		chapter.trigger('click');
+		return true;
+	}
 	if (action == 'open') { return true; }
 	if (action == 'stop') {
 		try { if (clock) { clock.pause(); } } catch (e) {}
@@ -2715,6 +2723,15 @@ function musicTransportRun(action, opts) {
 		if (typeof music_video_want_play !== 'undefined') { music_video_want_play = 0; }
 		$('#play_logo').attr('src', jawnosPlayIcon());
 		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'off', seek: (clock ? clock.currentTime : sound.currentTime) });
+		playerCacheSaver(undefined, true);
+		return true;
+	}
+	if (action == 'seek_delta') {
+		var duration = parseFloat(clock && clock.duration);
+		var delta = parseFloat((opts && opts.delta != null) ? opts.delta : (opts ? opts.percent : NaN));
+		if (!isFinite(duration) || duration <= 0 || !isFinite(delta)) { return false; }
+		clock.currentTime = Math.max(0, Math.min(duration, clock.currentTime + delta));
+		remoteTrackToggle({ file: (tree.songs[0] ? tree.songs[0].file : ''), toggle: 'seek', seek: clock.currentTime });
 		playerCacheSaver(undefined, true);
 		return true;
 	}
@@ -2745,7 +2762,7 @@ function musicTransportRun(action, opts) {
 	// overlay or #video, clears music_video_want_play, updates the icon and
 	// writes the player cache. Use it rather than pausing a parked element.
 	var playing = !!(clock && !clock.paused && !clock.ended);
-	var want_play = (action == 'play') ? true : (action == 'pause' ? false : !playing);
+	var want_play = (action == 'play' || action == 'resume') ? true : (action == 'pause' ? false : !playing);
 	if (playing === want_play) { return true; }
 	musicPlayToggleLocal();
 	return true;
@@ -3907,6 +3924,9 @@ function playerCacheSaver(type, force) {
 			// the track's own label, so a controller names it as this window does;
 			// a bare file would otherwise show its whole name
 			title: current_entry ? (current_entry.display_track || current_entry.song || '') : '',
+			// the artist and album the row shows, so a controller can name them too
+			artist: current_entry ? (current_entry.display_artist || current_entry.artist || '') : '',
+			album: current_entry ? (current_entry.display_album || current_entry.album || '') : '',
 			// a track from a remoted library lives on that peer, not on this one
 			remote_uuid: current_entry ? (current_entry.remote_uuid || '') : '',
 			volume: musicVolumeLevel(), 
@@ -7325,6 +7345,19 @@ $(document).on('click', '#music_list_view', function() {
 	}
 });
 
+// The Guide's way into the theatre. theatreModeOn/Off keep the button's own
+// behaviour; this wrapper answers whether the dress changed, and refuses while
+// this window is the face of another machine (its player has no theatre here).
+function musicTheatreSet(on) {
+	if (typeof musicRemoteTarget === 'function' && musicRemoteTarget()) { return false; }
+	var want;
+	if (on === true || on === 1 || on === '1' || on === 'on' || on === 'true') { want = true; }
+	else if (on === false || on === 0 || on === '0' || on === 'off' || on === 'false') { want = false; }
+	else { return false; }
+	if (want) { theatreModeOn(); } else { theatreModeOff(); }
+	return true;
+}
+
 // The player's full screen, in either dress. The browser's own fullscreen puts
 // #music in the top layer; a restored one wears the class instead (the same
 // picture, without the top layer) until a press asks for the real thing. Ask
@@ -10515,6 +10548,11 @@ $(document).on('click', '#music_remote_panel [data-remote-target]', function() {
 function musicEqualizerFromEqualizer(eq) {
 	if (!eq) { return false; }
 	var bands = eq.bands || [];
+	// A controller may send only the preset's name; expand it to the same curve
+	// the Audio drawer's preset button uses.
+	if (!bands.length && eq.preset && music_eq_presets[eq.preset]) {
+		bands = music_eq_presets[eq.preset];
+	}
 	for (var i = 0; i < music_eq_freqs.length; i++) {
 		music_equalizer.bands[i] = musicEqualizerClampBand(bands[i]);
 	}

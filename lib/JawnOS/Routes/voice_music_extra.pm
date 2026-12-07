@@ -22,6 +22,9 @@ sub routes {
 	[99745, 'get', '/manager/music/remote_outputs', 'action_99745'],
 	[99746, 'get', '/manager/music/remote_effects', 'action_99746'],
 	[99747, 'post', '/manager/music/remote_effect', 'action_99747'],
+	[99748, 'post', '/manager/music/theatre', 'action_99748'],
+	[99749, 'post', '/manager/music/video_enhance', 'action_99749'],
+	[99760, 'post', '/manager/music/equalizer', 'action_99760'],
 	);
 }
 

@@ -324,13 +324,14 @@ push @gb::app_actions_fallback, (
 		app => 'music', do => 'transport', kind => 'write',
 		method => 'post', route => '/manager/music/transport',
 		params => {
-			action => 'play, pause, next, previous, stop, seek_percent or seek_delta (required)',
+			action => 'play, pause, resume, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev (required)',
 			percent => 'for seek_percent, the position in the current track, 0 to 100',
 			delta => 'for seek_delta, seconds to move, positive forward or negative back',
+			time => 'for seek_time, the position to jump to, in seconds or minutes:seconds',
 		},
 		required => { action => 'what the player should do' },
 		confirm => 'I can control the music. Confirm it and I will.',
-		desc => 'play, pause, skip, stop or seek within the current track (a percent or a signed delta)',
+		desc => 'play, pause, skip, stop or seek within the current track, or move to the next or previous chapter',
 		speech => sub {
 			my ($d, $p) = @_;
 			$p = {} unless ref $p eq 'HASH';
@@ -342,9 +343,13 @@ push @gb::app_actions_fallback, (
 				pause => 'Paused',
 				next => 'Skipping to the next track',
 				prev => 'Going back a track',
+				resume => 'Playing',
 				stop => 'Stopped',
 				seek_percent => 'Seeking within the track',
 				seek_delta => 'Seeking within the track',
+				seek_time => 'Seeking within the track',
+				chapter_next => 'Moving to the next chapter',
+				chapter_prev => 'Moving to the previous chapter',
 			);
 			return ($word{$a} || 'Sent that to the player') . '.';
 		},

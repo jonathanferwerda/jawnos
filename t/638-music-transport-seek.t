@@ -54,10 +54,13 @@ package main;
 # ---- the app action declares the seek and its parameter ------------------
 my ($transport) = grep {
 	($_->{'app'} // '') eq 'music' && ($_->{'do'} // '') eq 'transport'
-} @gb::app_actions;
+} @gb::app_actions_fallback;
 ok($transport, 'the music transport app action is declared');
 ok(exists $transport->{'params'}{'percent'}, 'it declares a percent parameter');
 ok(exists $transport->{'params'}{'delta'}, 'it declares a delta parameter');
+ok(exists $transport->{'params'}{'time'}, 'it declares a time parameter for an absolute seek');
+like($transport->{'params'}{'action'} // '', qr/seek_time/, 'its action description names seek_time');
+like($transport->{'params'}{'action'} // '', qr/chapter_next/, 'its action description names chapter_next');
 like($transport->{'params'}{'action'} // '', qr/seek_percent/,
 	'its action description names seek_percent');
 like($transport->{'params'}{'action'} // '', qr/seek_delta/,
@@ -229,6 +232,72 @@ my (@transport_calls, @calls, @DEFS);
 	my $router = read_file(root() . '/public/js/manager/websocket/00_console_router.js');
 	like($router, qr/action === 'seek_time'[\s\S]*?time: a\[1\]/,
 		'the console router builds { time } for seek_time');
+}
+
+# ---- an absolute seek takes seconds or clock text ------------------------
+{
+	local *Manager::music_transport_local = sub {
+		my ($action, $opts) = @_;
+		push @transport_calls, { action => $action, opts => { %{ $opts || {} } } };
+		return 1;
+	};
+	for my $case ( [ '90', 90 ], [ '2:30', 150 ], [ '1:02:03', 3723 ], [ '0', 0 ], [ '1:02:03.5', 3723.5 ] ) {
+		my ($said, $want) = @{$case};
+		@transport_calls = ();
+		my $sc = MusicTransportTestController->new(action => 'seek_time', time => $said);
+		Manager::action_99710($sc);
+		is($sc->{'rendered'}{'ok'}, 1, "a seek to $said is accepted");
+		is($sc->{'rendered'}{'action'}, 'seek_time', 'the answer names seek_time');
+		is($sc->{'rendered'}{'time'}, $want, "it reads $said as $want seconds");
+		is(scalar @transport_calls, 1, 'the player is asked once');
+		is($transport_calls[0]{'action'}, 'seek_time', 'with seek_time');
+		is($transport_calls[0]{'opts'}{'time'}, $want, 'and the absolute time');
+	}
+	for my $bad (undef, '', 'nope', '-5', '2:75', '1:60:00') {
+		@transport_calls = ();
+		my %params = (action => 'seek_time');
+		$params{'time'} = $bad if defined $bad;
+		my $bc = MusicTransportTestController->new(%params);
+		Manager::action_99710($bc);
+		is($bc->{'rendered'}{'ok'}, 0,
+			'a bad time is refused (' . (defined $bad ? "'$bad'" : 'missing') . ')');
+		like($bc->{'rendered'}{'error'} // '', qr/seconds|minutes|hours/i,
+			'and the refusal says what a time looks like');
+		is(scalar @transport_calls, 0, 'and nothing reaches the player');
+	}
+}
+
+# ---- the chapter actions reach the player's own chapter buttons ---------
+{
+	my @sent;
+	local *Websocket::send = sub { push @sent, [ @_ ]; };
+	local *Websocket::console_command = sub {
+		my ($cmd, @args) = @_;
+		return { cmd => $cmd, args => \@args };
+	};
+	for my $chapter (qw(chapter_next chapter_prev)) {
+		@sent = ();
+		my $cc = MusicTransportTestController->new(action => $chapter);
+		Manager::action_99710($cc);
+		is($cc->{'rendered'}{'ok'}, 1, "$chapter is accepted");
+		is($cc->{'rendered'}{'action'}, $chapter, 'the answer names the chapter action');
+		is(scalar @sent, 1, 'the player is told once');
+		is($sent[0][1]{'console'}{'cmd'}, 'musicTransportLocal', 'through the transport console command');
+		is($sent[0][1]{'console'}{'args'}[0], $chapter, 'with the chapter action');
+	}
+}
+
+# ---- the browser and the helper know the same actions -------------------
+{
+	my $js = read_file(root() . '/public/js/music.js');
+	like($js, qr/action == 'seek_delta'/, 'the player accepts a signed relative seek');
+	like($js, qr/next_chapter/, 'the player can move to the next chapter');
+	like($js, qr/last_chapter/, 'the player can move to the previous chapter');
+	like($js, qr/function musicTheatreSet/, 'the player exposes the theatre interface');
+	my $remote = read_file(root() . '/perl/Music/09_remote_control.pl');
+	like($remote, qr/chapter_next\|chapter_prev/, 'the local transport accepts the chapter actions');
+	like($remote, qr/artist => \(\$player->\{'artist'\} \|\| ''\)/, 'the state read carries the artist');
+	like($remote, qr/album => \(\$player->\{'album'\} \|\| ''\)/, 'and the album');
 }
 
 done_testing();

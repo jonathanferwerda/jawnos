@@ -11,13 +11,40 @@ use strict;
 use warnings;
 no warnings 'uninitialized';
 
+# A spoken position is either seconds ("150") or clock text ("2:30", "1:02:03",
+# each with an optional fraction). A malformed time, or a seconds field of 60
+# or more, is not a position and never reaches the player.
+sub music_seek_time_seconds {
+	my $raw = shift;
+	return undef unless defined $raw && !ref $raw;
+	$raw =~ s/^\s+//;
+	$raw =~ s/\s+$//;
+	return undef unless length $raw;
+	return 0 + $raw if $raw =~ /^\d+(?:\.\d+)?$/;
+	if ($raw =~ /^(\d+):(\d{1,2})(?:\.(\d+))?$/) {
+		my ($min, $sec, $frac) = ($1, $2, $3);
+		return undef if $sec >= 60;
+		my $time = $min * 60 + $sec;
+		$time += "0.$frac" if defined $frac && length $frac;
+		return $time;
+	}
+	if ($raw =~ /^(\d+):(\d{1,2}):(\d{1,2})(?:\.(\d+))?$/) {
+		my ($hour, $min, $sec, $frac) = ($1, $2, $3, $4);
+		return undef if $min >= 60 || $sec >= 60;
+		my $time = $hour * 3600 + $min * 60 + $sec;
+		$time += "0.$frac" if defined $frac && length $frac;
+		return $time;
+	}
+	return undef;
+}
+
 sub action_99710 {
 	my $c = shift;
 	my $action = lc($c->param('action') // '');
 	$action = 'prev' if $action eq 'previous';
-	my %known = map { $_ => 1 } qw(play pause next prev stop seek_percent seek_delta);
+	my %known = map { $_ => 1 } qw(play pause resume next prev stop seek_percent seek_delta seek_time chapter_next chapter_prev);
 	unless ($known{$action}) {
-		$c->render(json => { ok => 0, error => 'Choose play, pause, next, previous, stop, seek_percent or seek_delta.' });
+		$c->render(json => { ok => 0, error => 'Choose play, pause, resume, next, previous, stop, seek_percent, seek_delta, seek_time, chapter_next or chapter_prev.' });
 		return;
 	}
 	# A time-seek is a position in the current track, not a relative jump. There is
@@ -52,6 +79,18 @@ sub action_99710 {
 		$target = $duration if $target > $duration;
 		my $ok = &music_transport_local('seek_time', { time => $target });
 		my %json = (ok => ($ok ? 1 : 0), action => 'seek_delta', delta => $delta, target => $target);
+		$json{'error'} = 'The player did not accept that.' unless $ok;
+		$c->render(json => \%json);
+		return;
+	}
+	if ($action eq 'seek_time') {
+		my $time = &music_seek_time_seconds($c->param('time'));
+		unless (defined $time) {
+			$c->render(json => { ok => 0, error => 'Give a time in seconds, as minutes:seconds, or as hours:minutes:seconds.' });
+			return;
+		}
+		my $ok = &music_transport_local('seek_time', { time => $time });
+		my %json = (ok => ($ok ? 1 : 0), action => 'seek_time', time => $time);
 		$json{'error'} = 'The player did not accept that.' unless $ok;
 		$c->render(json => \%json);
 		return;
@@ -119,6 +158,33 @@ sub action_99744 {
 	$c->render(json => { ok => ($ok ? 1 : 0), action => 'fullscreen', value => $value });
 }
 
+# The player's theatre (POST /manager/music/theatre): value on/off. Theatre is
+# this window's own dress, so a window showing another machine has none to
+# change and says so rather than acting on the wrong player.
+sub action_99748 {
+	my $c = shift;
+	my $value = $c->param('value');
+	$value = 'on' unless defined $value && length $value;
+	$value = lc $value;
+	$value =~ s/^\s+//;
+	$value =~ s/\s+$//;
+	my $want;
+	$want = 1 if $value =~ /^(?:1|on|true)$/;
+	$want = 0 if $value =~ /^(?:0|off|false)$/;
+	unless (defined $want) {
+		$c->render(json => { ok => 0, error => 'Give on or off for the theatre.' });
+		return;
+	}
+	my $target = &subs::setting_grabber({ app => 'music', setting => 'remote_target' }) || '';
+	$target = '' if $target eq 'local';
+	if (length $target) {
+		$c->render(json => { ok => 0, error => 'Theatre mode is only on this machine. This Music window is controlling another machine, so it has no theatre to change.' });
+		return;
+	}
+	&Websocket::send('server', { console => &Websocket::console_command('musicTheatre', $want) });
+	$c->render(json => { ok => 1, action => 'theatre', value => ($want ? 'on' : 'off') });
+}
+
 # The speakers and rooms the player can send its sound to
 # (GET /manager/music/remote_outputs). This is the list the Music window's
 # Output picker draws; the spoken resolver matches a room's name against it
@@ -149,6 +215,151 @@ sub action_99747 {
 		value => $c->param('value'),
 		bypass => $c->param('bypass')
 	}));
+}
+
+
+# A `music` setting read back as a hash. The value is written by this window,
+# a controller or the Guide; anything unreadable is treated as absent, so a bad
+# row cannot stop a merge.
+sub music_setting_hash {
+	my $setting = shift;
+	my $raw = &subs::setting_grabber({ app => 'music', setting => $setting });
+	my $hash = eval { Mojo::JSON::decode_json($raw // '') };
+	return ref $hash eq 'HASH' ? $hash : {};
+}
+
+# The Video section of the Audio drawer, as the Guide drives it
+# (POST /manager/music/video_enhance). A request names only the keys it wants
+# to change; the current `video` setting is read and merged, because
+# musicVideoSet takes a whole object and would otherwise reset a quality or
+# frame rate the request did not mention. The merged object goes through the
+# same remote-setting write the Audio drawer uses, so the open window applies
+# it at once.
+sub action_99749 {
+	my $c = shift;
+	my $preset = $c->param('preset');
+	my $quality = $c->param('quality');
+	$preset = (defined $preset && !ref $preset) ? lc $preset : '';
+	$quality = (defined $quality && !ref $quality) ? lc $quality : '';
+	$preset =~ s/^\s+//;
+	$preset =~ s/\s+$//;
+	$quality =~ s/^\s+//;
+	$quality =~ s/\s+$//;
+	if (length $preset && $preset !~ /^(?:off|clean|hd|cinema)$/) {
+		$c->render(json => { ok => 0, error => 'Choose Off, Clean, HD or Cinema for the picture.' });
+		return;
+	}
+	if (length $quality && $quality !~ /^(?:720p|1080p|2160p|4320p)$/) {
+		$c->render(json => { ok => 0, error => 'Choose 720p, 1080p, 2160p or 4320p for the picture quality.' });
+		return;
+	}
+	unless (length $preset || length $quality) {
+		$c->render(json => { ok => 0, error => 'Choose a picture preset or a quality.' });
+		return;
+	}
+	my $video = &music_setting_hash('video');
+	$video->{'preset'} = $preset if length $preset;
+	$video->{'quality'} = $quality if length $quality;
+	my $ok = &music_remote_setting_write('video', Mojo::JSON::encode_json($video));
+	$c->render(json => {
+		ok => ($ok ? 1 : 0),
+		setting => 'video',
+		preset => ($video->{'preset'} // ''),
+		quality => ($video->{'quality'} // '')
+	});
+}
+
+# The ten bands the player's equalizer offers, and the same preset curves the
+# Audio drawer's buttons use (public/js/music.js: music_eq_freqs and
+# music_eq_presets). A preset is expanded here so the saved setting carries its
+# bands for the audio engine and the next page load; a band edit starts from
+# the saved curve and marks the result custom.
+my @music_eq_freqs = (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000);
+my %music_eq_presets = (
+	flat      => [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+	rock      => [6, 4, 2, -1, -2, -1, 1, 3, 4, 5],
+	pop       => [-1, 1, 3, 4, 2, -1, -1, 1, 2, 2],
+	jazz      => [4, 3, 1, 2, -1, -1, 0, 1, 2, 3],
+	classical => [4, 3, 2, 1, 0, -1, -1, 0, 1, 2],
+	vocal     => [-3, -2, 0, 2, 4, 4, 3, 1, 0, -2],
+	bass      => [8, 7, 5, 3, 0, 0, 0, 0, 0, 0],
+);
+
+sub music_equalizer_clamp_band {
+	my $value = shift;
+	return 0 unless defined $value && !ref $value && $value =~ /^[+-]?\d+(?:\.\d+)?$/;
+	my $v = 0 + $value;
+	$v = int($v * 2 + ($v < 0 ? -0.5 : 0.5)) / 2;
+	$v = -12 if $v < -12;
+	$v = 12 if $v > 12;
+	return $v;
+}
+
+# The equalizer, as the Guide drives it (POST /manager/music/equalizer). A
+# preset writes a whole curve; a band names one of the ten centre frequencies
+# and a gain adds to that band (what "boost 4k by 3 dB" asks for), clamped and
+# marked custom. The merged object is written through the same setting path
+# the Audio drawer uses.
+sub action_99760 {
+	my $c = shift;
+	my $preset = $c->param('preset');
+	my $band = $c->param('band');
+	my $gain = $c->param('gain');
+	$preset = (defined $preset && !ref $preset) ? lc $preset : '';
+	$preset =~ s/^\s+//;
+	$preset =~ s/\s+$//;
+	if (length $preset && !$music_eq_presets{$preset}) {
+		$c->render(json => { ok => 0, error => 'Choose Flat, Rock, Pop, Jazz, Classical, Vocal or Bass.' });
+		return;
+	}
+	my $want_band = (defined $band && !ref $band && $band =~ /^\s*[+]?\d+(?:\.\d+)?\s*$/);
+	my $want_gain = (defined $gain && !ref $gain && $gain =~ /^\s*[+-]?\d+(?:\.\d+)?\s*$/);
+	if ($want_band != $want_gain) {
+		$c->render(json => { ok => 0, error => 'Give both a band and a gain to change one band.' });
+		return;
+	}
+	unless (length $preset || $want_band) {
+		$c->render(json => { ok => 0, error => 'Choose a preset, or a band and a gain.' });
+		return;
+	}
+	my $eq = &music_setting_hash('equalizer');
+	my @bands = @{ (ref $eq->{'bands'} eq 'ARRAY') ? $eq->{'bands'} : [] };
+	@bands = (0) x 10 unless scalar @bands == 10;
+	@bands = map { &music_equalizer_clamp_band($_) } @bands;
+	my $bass = &music_equalizer_clamp_band($eq->{'bass'});
+	$bass = 0 if $bass < 0;
+	my $saved_preset = $eq->{'preset'} // 'flat';
+	$saved_preset = 'custom' unless exists $music_eq_presets{$saved_preset} || $saved_preset eq 'custom';
+	if (length $preset) {
+		@bands = map { &music_equalizer_clamp_band($_) } @{ $music_eq_presets{$preset} };
+		$bass = 0 if $preset eq 'flat';
+		$saved_preset = $preset;
+	}
+	if ($want_band) {
+		my $hz = 0 + $band;
+		unless ($hz >= 31 && $hz <= 16000) {
+			$c->render(json => { ok => 0, error => 'Choose a band between 31 and 16000 hertz.' });
+			return;
+		}
+		my $at = 0;
+		my $near = abs($hz - $music_eq_freqs[0]);
+		for my $i (1 .. $#music_eq_freqs) {
+			my $d = abs($hz - $music_eq_freqs[$i]);
+			if ($d < $near) { $near = $d; $at = $i; }
+		}
+		$bands[$at] = &music_equalizer_clamp_band($bands[$at] + (0 + $gain));
+		$saved_preset = 'custom';
+	}
+	my $value = Mojo::JSON::encode_json({ bands => \@bands, bass => $bass, preset => $saved_preset });
+	my $ok = &music_remote_setting_write('equalizer', $value);
+	$c->render(json => {
+		ok => ($ok ? 1 : 0),
+		setting => 'equalizer',
+		preset => $saved_preset,
+		band => ($want_band ? 0 + $band : undef),
+		bands => \@bands,
+		bass => $bass
+	});
 }
 
 1;

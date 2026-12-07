@@ -32,8 +32,10 @@ push @gb::app_actions_fallback, (
 				$title = &subs::format_name($title) if length $title;
 			}
 			return 'Nothing is playing right now.' unless length $title;
+			my $artist = $d->{'artist'} // '';
 			my $album = $d->{'album'} // '';
 			my $say = ($d->{'playing'} ? 'Playing ' : 'Paused on ') . $title;
+			$say .= ' by ' . $artist if length $artist;
 			$say .= ' from ' . $album if length $album;
 			return $say . '.';
 		},
@@ -125,6 +127,72 @@ push @gb::app_actions_fallback, (
 			return length $output
 				? 'The music plays through ' . $output . ' now.'
 				: 'The music plays through the chosen output.';
+		},
+	},
+	{
+		app => 'music', do => 'theatre', kind => 'write',
+		method => 'post', route => '/manager/music/theatre',
+		params => {
+			value => 'on to enter the theatre, off to bring the picture back to its window',
+		},
+		required => { value => 'whether the theatre goes on or off' },
+		confirm => 'I can change the theatre. Confirm it and I will.',
+		desc => 'switch the Music picture to the theatre, or bring it back to its window',
+		speech => sub {
+			my ($d, $p) = @_;
+			$p = (ref $p eq 'HASH') ? $p : {};
+			return (($p->{'value'} // '') =~ /^(?:1|on|true)$/i)
+				? 'The picture fills the theatre.'
+				: 'The picture is back in its window.';
+		},
+	},
+	{
+		app => 'music', do => 'video_enhance', kind => 'write',
+		method => 'post', route => '/manager/music/video_enhance',
+		params => {
+			preset => 'off, clean, hd or cinema (optional)',
+			quality => '720p, 1080p, 2160p or 4320p (optional)',
+		},
+		required => {},
+		confirm => 'I can change the video enhancement. Confirm it and I will.',
+		desc => 'choose the video enhancement preset or the picture quality, keeping the other video settings',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $preset = $p->{'preset'} // '';
+			my $quality = $p->{'quality'} // '';
+			unless (length $preset || length $quality) {
+				$preset = $d->{'preset'} // '';
+				$quality = $d->{'quality'} // '';
+			}
+			my @said;
+			push @said, 'The picture enhancement is ' . $preset . '.' if length $preset;
+			push @said, 'The picture quality is ' . $quality . '.' if length $quality;
+			return @said ? join(' ', @said) : 'I changed the video setting.';
+		},
+	},
+	{
+		app => 'music', do => 'equalizer', kind => 'write',
+		method => 'post', route => '/manager/music/equalizer',
+		params => {
+			preset => 'flat, rock, pop, jazz, classical, vocal or bass (optional)',
+			band => 'the band to change, from 31 to 16000 hertz (optional, with gain)',
+			gain => 'the decibels to add to that band, -12 to +12 (optional, with band)',
+		},
+		required => {},
+		confirm => 'I can change the equalizer. Confirm it and I will.',
+		desc => 'choose an equalizer preset, or boost or cut one of its bands',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $preset = $d->{'preset'} // $p->{'preset'} // '';
+			my $band = $d->{'band'} // $p->{'band'} // '';
+			my $gain = $p->{'gain'} // '';
+			return 'The equalizer is ' . $preset . '.' if length $preset && $preset ne 'custom';
+			return 'I changed the ' . $band . ' hertz band by ' . $gain . ' decibels.' if length $band;
+			return 'I changed the equalizer.';
 		},
 	},
 

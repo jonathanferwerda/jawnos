@@ -249,4 +249,27 @@ sub answer { return &subs::voice_media_answer($_[0], $_[1] || {}) }
 	like($topics, qr/open my last drawing/i, 'the Marker topic names the spoken drawing');
 }
 
+# ------------------------------------------------------------ now-playing artist and album
+{
+	my ($now) = grep {
+		($_->{'app'} // '') eq 'music' && ($_->{'do'} // '') eq 'now_playing'
+	} @gb::app_actions_fallback;
+	ok($now, 'the now-playing app action is declared');
+	is($now->{'speech'}->({ playing => 1, title => 'Song', artist => 'The Test Band', album => 'First Album' }),
+		'Playing Song by The Test Band from First Album.',
+		'it names the title, artist and album');
+	is($now->{'speech'}->({ playing => 1, title => 'Song', artist => 'The Test Band' }),
+		'Playing Song by The Test Band.',
+		'it still answers when there is no album');
+	is($now->{'speech'}->({ playing => 0, title => 'Song', artist => 'The Test Band', album => 'First Album' }),
+		'Paused on Song by The Test Band from First Album.',
+		'and a paused track says so');
+	my $remote = read_file(root() . '/perl/Music/09_remote_control.pl');
+	like($remote, qr/artist => \(\$player->\{'artist'\} \|\| ''\)/, 'the transport state carries the artist');
+	like($remote, qr/album => \(\$player->\{'album'\} \|\| ''\)/, 'and the album');
+	my $js = read_file('public/js/music.js');
+	like($js, qr/artist: current_entry \? \(current_entry\.display_artist/, 'the player sends the display artist');
+	like($js, qr/album: current_entry \? \(current_entry\.display_album/, 'and the display album');
+}
+
 done_testing();

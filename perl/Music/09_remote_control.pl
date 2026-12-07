@@ -95,6 +95,8 @@ sub music_transport_state {
 		file => $file,
 		key => ($player->{'key'} || ''),
 		title => $title,
+		artist => ($player->{'artist'} || ''),
+		album => ($player->{'album'} || ''),
 		# the file's own origin: a remoted library's track is on that peer, so a
 		# controller's seek preview asks the peer that holds it
 		remote_uuid => ($player->{'remote_uuid'} || ''),
@@ -114,7 +116,7 @@ sub music_transport_state {
 sub music_transport_local($action, $opts = {}) {
 	$action = '' unless defined $action;
 	$action = lc $action;
-	return 0 unless $action =~ /^(?:play|pause|toggle|next|prev|stop|open|seek_percent|seek_time|play_files|play_track|volume|mute|fullscreen)$/;
+	return 0 unless $action =~ /^(?:play|pause|resume|toggle|next|prev|stop|open|seek_percent|seek_time|chapter_next|chapter_prev|play_files|play_track|volume|mute|fullscreen)$/;
 	if ($action eq 'play_files') {
 		my $files = $opts->{'files'};
 		return 0 unless ref $files eq 'ARRAY' && scalar @{$files};
