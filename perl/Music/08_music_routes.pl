@@ -443,7 +443,18 @@ Manager::app->routes->post('/music/subtitle' => sub ($c) {
 		return;
 	}
 	if ($action eq 'cancel') {
+		my $scope = lc($c->param('scope') // '');
+		# An episode scope can mean "take this one back off the queue" while a
+		# season run keeps going; only when there is no queued request does it
+		# cancel the run in the folder.
+		if ($scope eq 'episode' && &subs::music_subtitle_priority_drop($folder, $file)) {
+			$c->render(json => { ok => 1, cancelled => 0, dropped => 1, folder => $folder });
+			return;
+		}
 		my $result = &subs::music_subtitle_cancel($folder, $file);
+		# The run that owned any remaining queue is gone, so the queued episodes
+		# go with it instead of starting a run nothing asked for.
+		&subs::music_subtitle_priority_clear($folder);
 		$c->render(json => { %{$result}, folder => $folder });
 		return;
 	}

@@ -61,6 +61,13 @@ like($js, qr/scope: musicSubtitleScope\(\)/, 'and sent with Generate and Replace
 like($js, qr/function musicSubtitleEpisodeState\(entry\)/, 'one episode has its own readiness');
 like($js, qr/Transcribe this episode again, replacing existing subtitles/, 'and Replace names the episode it will run');
 like($js, qr/var done = \(scope === 'episode'\) \? musicSubtitleEpisodeState\(entry\)\.file_ready : state\.done;/, 'the button asks the episode or the season by scope');
+like($js, qr/deferred: \{\}/, 'the deferred queue has its own state');
+like($js, qr/musicSubtitle\.deferred\[key\] = r\.next_label/, 'a deferred episode is remembered by its label');
+like($js, qr/Queued…/, 'and the button says Queued');
+like($js, qr/scope === 'episode' && episode\.file_ready/, 'and names a finished episode while the season run carries on');
+like($js, qr/action: 'cancel', file: entry\.file, scope: musicSubtitleScope\(\)/, 'Cancel sends the scope with the file');
+like($js, qr/localStorage\.setItem\('music_tools_tab'/, 'the tools pill is remembered');
+like($js, qr/localStorage\.getItem\('music_tools_tab'\)/, 'and read back on the next open');
 like($js, qr/function musicSubtitleSeasonCheck\(entry\)/, 'the season status is read once per row');
 like($js, qr/musicSubtitleTrackStart\(url, tree\.songs\[0\]\);/, 'a new film starts its track through the mode');
 
@@ -71,13 +78,14 @@ like($routes, qr/action eq 'generate'/, 'it generates a season');
 like($routes, qr/\$c->param\('scope'\)/, 'and reads the Generate for scope');
 like($routes, qr/my \$one = \(\$scope eq 'episode'\) \? \$file : undef;/, 'which narrows the run to one file');
 like($routes, qr/music_subtitle_scan_status/, 'and reports the read-only status');
+like($routes, qr/music_subtitle_priority_drop\(\$folder, \$file\)/, 'a scoped Cancel can take a queued episode back');
 
 my $manager = read_file("$root/lib/JawnOS/Manager/Part04.pm");
 like($manager, qr/music_subtitle_extract\(\$file, \$sub_file\)/, 'the media route extracts through the shared helper');
 like($manager, qr/music_subtitle_ready\(\$file\)/, 'and never serves a headerless file');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
-for my $name (qw(music_subtitle_ready music_subtitle_extract music_subtitle_whisper music_subtitle_prepare music_subtitle_scan_status music_subtitle_generate_status music_subtitle_runner_start)) {
+for my $name (qw(music_subtitle_ready music_subtitle_extract music_subtitle_whisper music_subtitle_prepare music_subtitle_scan_status music_subtitle_generate_status music_subtitle_runner_start music_subtitle_priority_push music_subtitle_priority_drop music_subtitle_priority_clear music_subtitle_priority_take music_subtitle_queue_merge)) {
 	like($loader, qr/\b\Q$name\E\b/, "$name is in the domain loader");
 }
 
@@ -85,6 +93,7 @@ my $runner = read_file("$root/scripts/subtitle_generate_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
 like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
 like($runner, qr/music_subtitle_run\(\$folder, \$file, \$\$, \$force\)/, 'it runs the shared body with its pid and force');
+like($runner, qr/music_subtitle_priority_take\(\$folder\)/, 'the runner drains a request left after the last episode');
 
 my $script = read_file("$root/scripts/subtitle_generate.pl");
 my $whisper_tool = read_file("$root/scripts/whisper_tool.py");
@@ -97,6 +106,10 @@ like($script, qr/music_subtitle_extract\(\$file\)/, 'it extracts an existing tex
 like($script, qr/music_subtitle_whisper\(\$file, undef, \$callback\)/, 'and transcribes the rest');
 like($script, qr/'force'/, 'the generator accepts --force');
 like($script, qr/\$opt\{'force'\}/, 'and ignores an existing sidecar when forced');
+like($script, qr/music_subtitle_priority_take\(\$folder\)/, 'the generator reads the queued episode between episodes');
+like($script, qr/\$merge_priority->\(\);/, 'and merges it into the run');
+like($script, qr/music_subtitle_queue_merge\(/, 'through the shared orderer');
+like(read_file("$root/lib/JawnOS/Domain/Subtitle.pm"), qr/\$extra_now\{\$file\} = 1;/, 'a file the run passed is marked extra');
 like($runner, qr/--force/, 'the runner forwards --force');
 
 like($whisper_tool, qr/--carry-initial-prompt/, 'the wrapper carries the glossary prompt');
@@ -116,6 +129,9 @@ like($help, qr/Subtitles in More tools is a choice/, 'the help explains the choi
 like($help, qr/'Generate subtitles'/, 'the help names the season button');
 like($help, qr/'Existing'/, 'and Existing');
 like($help, qr/'Always'/, 'and Always');
+like($help, qr/added to the front of its queue/, 'the help explains the queued episode');
+like($help, qr/takes a queued episode back off the queue/, 'and the scoped Cancel');
+like($help, qr/remembered on this machine, so opening the window again returns to it/, 'and the remembered pill');
 
 # --- the sidecar and the folder walk ----------------------------------------
 my $dir = tempdir(CLEANUP => 1);
@@ -260,6 +276,61 @@ is($T665_ENQUEUE_FILE, "$dir/Show S01E02.mkv", 'a one-episode run enqueues just 
 is($one_ep->{'queued'}, 1, 'and starts it');
 is($one_ep->{'total'}, 1, 'with a total of one');
 is($one_ep->{'file_ready'}, 0, 'the missing episode is not ready');
+
+# --- a one-episode request behind a live run is queued ----------------------
+my $prio_dir = tempdir(CLEANUP => 1);
+{
+	local $subs::music_subtitle_priority_dir = $prio_dir;
+	my $a = "$dir/Show S01E01.mp4";
+	my $b = "$dir/Show S01E02.mkv";
+	ok(subs::music_subtitle_priority_push($dir, $a, 0), 'a queued episode is written');
+	ok(subs::music_subtitle_priority_push($dir, $b, 1), 'and a forced one is too');
+	my $rows = subs::music_subtitle_priority_take($dir);
+	is(scalar @{$rows}, 2, 'both requests are taken');
+	is($rows->[0]{'file'}, $a, 'the first request is first');
+	is($rows->[1]{'force'}, 1, 'the force flag rides along');
+	is(scalar @{subs::music_subtitle_priority_take($dir)}, 0, 'taking drains the queue');
+	ok(subs::music_subtitle_priority_push($dir, $a, 0), 'a request can be written again');
+	ok(subs::music_subtitle_priority_drop($dir, $a), 'drop removes one request');
+	is(scalar @{subs::music_subtitle_priority_take($dir)}, 0, 'and it is gone');
+	ok(!subs::music_subtitle_priority_drop($dir, $a), 'dropping a missing request is false');
+	subs::music_subtitle_priority_push($dir, $b, 0);
+	subs::music_subtitle_priority_clear($dir);
+	is(scalar @{subs::music_subtitle_priority_take($dir)}, 0, 'clear empties the queue');
+
+	# The pure merge moves a waiting file to the front and adds a passed file as
+	# an extra, keeping the flags already set.
+	my ($merged, $force, $extra) = subs::music_subtitle_queue_merge(
+		[ 'A', 'B', 'C' ], [ { file => 'C', force => 0 } ]);
+	is_deeply($merged, [ 'C', 'A', 'B' ], 'a waiting episode moves to the front');
+	is($force->{'C'}, 0, 'a Generate row does not force');
+	($merged, $force, $extra) = subs::music_subtitle_queue_merge(
+		[ 'A', 'B' ], [ { file => 'B', force => 1 }, { file => 'Z', force => 0 } ]);
+	is_deeply($merged, [ 'B', 'Z', 'A' ], 'a passed episode is queued as an extra');
+	is($force->{'B'}, 1, 'the forced flag is kept');
+	is($extra->{'Z'}, 1, 'and the passed one is marked extra');
+	($merged, $force, $extra) = subs::music_subtitle_queue_merge(
+		[ 'X', 'A' ], [ { file => 'A', force => 0 } ], { X => 1 }, { X => 1 });
+	is_deeply($merged, [ 'A', 'X' ], 'another request does not disturb the front');
+	is($extra->{'X'}, 1, 'an existing extra flag survives another merge');
+	is($force->{'X'}, 1, 'and so does an existing force flag');
+
+	# A live run makes an episode press a queued request, not a second run.
+	$T665_CACHE{'subtitle_job'} = {
+		runner => 1, pid => $$, at => time, start => time,
+		phase => 'whisper', done => 1, total => 5, percent => 20,
+	};
+	my $deferred = subs::music_subtitle_generate_status($dir, $b, 0);
+	is($deferred->{'deferred'}, 1, 'an episode asked during a run is deferred');
+	is($deferred->{'next_label'}, 'Show S01E02.mkv', 'and names the episode');
+	my $queued = subs::music_subtitle_priority_take($dir);
+	is($queued->[0]{'file'}, $b, 'the request waits in the queue');
+
+	my $forced = subs::music_subtitle_generate_status($dir, $a, 1);
+	is($forced->{'deferred'}, 1, 'a forced Replace is queued even when the sidecar exists');
+	is(scalar @{subs::music_subtitle_priority_take($dir)}, 1, 'and joins the queue');
+	$T665_CACHE{'subtitle_job'} = undef;
+}
 
 # --- the button is wired, and a running job is picked up ---------------------
 like($js, qr/\$\(document\)\.on\('click', '\.music_learn_subtitles'/,

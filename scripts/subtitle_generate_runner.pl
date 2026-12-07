@@ -61,5 +61,30 @@ my $failed = ref $result->{'failed'} eq 'ARRAY' ? scalar @{$result->{'failed'}} 
 if (!$result->{'ok'}) {
 	&subs::log_writer('subtitle generate runner: ' . ($result->{'error'} || 'the run failed'));
 }
+
+# A one-episode request that arrived while the run was in flight is drained
+# here. The generator reads the queue between episodes and processes one that
+# is still waiting, so only a request that landed during the last episode (or
+# during a one-file run) is left over. The lock is still held, so this stays
+# one whisper at a time.
+my $queued_ok = 1;
+my $drained = 0;
+while ($drained < 50) {
+	my $rows = &subs::music_subtitle_priority_take($folder);
+	last unless ref $rows eq 'ARRAY' && scalar @{$rows};
+	$drained++;
+	for my $row ( @{$rows} ) {
+		my $queued_file = $row->{'file'} // '';
+		next unless length $queued_file && -f $queued_file;
+		my $queued_force = $row->{'force'} ? 1 : 0;
+		&subs::log_writer('subtitle runner: queued episode ' . $queued_file . ($queued_force ? ' (forced)' : ''));
+		my $queued = &subs::music_subtitle_run($folder, $queued_file, $$, $queued_force);
+		$queued_ok = 0 unless $queued->{'ok'};
+		my $queued_failed = ref $queued->{'failed'} eq 'ARRAY' ? scalar @{$queued->{'failed'}} : 0;
+		&subs::log_writer('subtitle runner: queued done total=' . ($queued->{'total'} // 0)
+			. ' generated=' . ($queued->{'generated'} // 0)
+			. ' failed=' . $queued_failed);
+	}
+}
 close($lock);
-exit($result->{'ok'} ? 0 : 1);
+exit(($result->{'ok'} && $queued_ok) ? 0 : 1);

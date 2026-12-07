@@ -4772,6 +4772,7 @@ function musicSubtitleReset() {
 var musicSubtitle = {
 	url: '', file: '', key: '', poll: 0,
 	season: {}, seasonChecked: {}, scan: {}, pending: {}, generateRetry: {}, cancelled: {},
+	deferred: {},
 	cues: [], overlayTimer: 0, overlayLoadedFor: '', ended: 0,
 	armed: { key: '', el: null, timer: 0 },
 	namesArmedAt: 0,
@@ -5362,6 +5363,13 @@ function musicSubtitleSeasonPaint(entry) {
 	if (musicSubtitle.scan[key] || musicSubtitle.pending[key]) {
 		button.prop('disabled', true);
 		var working = musicSubtitleSeasonLabel(button, 'working', 'Generating…');
+		// A queued episode is waiting for the run in front of it, not transcribing
+		// yet; the status line still names that run's current episode. Once its
+		// sidecar is written the episode button can say so while the season goes on.
+		if (scope === 'episode' && musicSubtitle.deferred[key]) { working = T('Queued…'); }
+		else if (scope === 'episode' && episode.file_ready) {
+			working = musicSubtitleSeasonLabel(button, 'episode', 'Episode Subtitled');
+		}
 		// The sidecars already on disk are the person's progress; the status
 		// line names the episode in flight, this names the season's total. A
 		// one-episode run has no season total to show.
@@ -5421,6 +5429,7 @@ function musicSubtitleSeasonCheck(entry) {
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		if (r.file_ready) { delete musicSubtitle.deferred[key]; }
 		if (r.state === 'scanning' || r.phase) {
 			// A run started in another window, or before a reload, is picked up
 			// here: start the poll the button would have started.
@@ -5456,6 +5465,7 @@ function musicSubtitleScanTick(entry, key) {
 	if (!state) { return; }
 	if (Date.now() - state.started > musicSubtitleScanMax) {
 		musicSubtitleScanStop(key);
+		delete musicSubtitle.deferred[key];
 		musicSubtitleProgressHide();
 		musicSubtitleStatus('Subtitles did not finish', 8000);
 		return;
@@ -5471,6 +5481,12 @@ function musicSubtitleScanTick(entry, key) {
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		// The queued episode is no longer waiting once its sidecar is here or the
+		// run names it as the episode in flight.
+		var queued_next = musicSubtitle.deferred[key];
+		if (queued_next && (r.file_ready || (r.label && r.label === queued_next))) {
+			delete musicSubtitle.deferred[key];
+		}
 		musicJobsUpdate('subtitle', key, r);
 		if (r.state === 'scanning' || r.phase) {
 			if (musicSubtitleScanShown(key)) {
@@ -5482,6 +5498,7 @@ function musicSubtitleScanTick(entry, key) {
 			return;
 		}
 		musicSubtitleScanStop(key);
+		delete musicSubtitle.deferred[key];
 		musicSubtitleProgressHide();
 		musicSubtitleSeasonPaint(entry);
 		var state = musicSubtitleSeasonState(entry);
@@ -5527,6 +5544,7 @@ function musicSubtitleDetect(entry, force) {
 			whisper: r.whisper ? 1 : 0
 		};
 		musicSubtitle.season[key] = musicSubtitle.season[folder];
+		if (!r.deferred) { delete musicSubtitle.deferred[key]; }
 		if (r.reason) {
 			musicSubtitleStatus(r.reason, 6000);
 			musicSubtitleSeasonPaint(entry);
@@ -5538,6 +5556,7 @@ function musicSubtitleDetect(entry, force) {
 			return;
 		}
 		if (r.queued || r.scanning) {
+			if (r.deferred) { musicSubtitle.deferred[key] = r.next_label || ''; }
 			musicJobsRegister('subtitle', entry, r);
 			if (r.state === 'scanning' || r.phase) { musicSubtitleProgressPaint(r); }
 			else { musicSubtitleStatus('Generating subtitles…'); }
@@ -8751,10 +8770,16 @@ $(document).on('click', '.music_learn_intro', function(e) {
 
 // ---- the tools panel's pill selector ----------------------------------------
 // The panel shows one group at a time; the row of pills chooses it, and the
-// choice survives closing and reopening the panel in this window. The first
-// group is active in the markup, so a window without the script still opens
-// on something.
-var musicToolTab = 'intros';
+// choice is remembered on this machine (localStorage, like the other local view
+// choices), so opening the window again returns to that pill. The first group
+// is active in the markup, so a window without the script still opens on
+// something.
+var musicToolTab = (function () {
+	var saved = '';
+	try { saved = localStorage.getItem('music_tools_tab') || ''; } catch (e) { saved = ''; }
+	return (saved === 'intros' || saved === 'subtitles' || saved === 'visualizer' || saved === 'tools')
+		? saved : 'intros';
+})();
 
 function musicToolsPanel() {
 	var miss = $('#video').attr('miss') || '';
@@ -8785,6 +8810,7 @@ function musicToolTabApply() {
 $(document).on('click', '.media_tool_tab', function (e) {
 	e.preventDefault();
 	musicToolTab = $(this).attr('data-group-target') || 'intros';
+	try { localStorage.setItem('music_tools_tab', musicToolTab); } catch (error) {}
 	musicToolTabApply();
 	// Opening a group is the natural moment to re-read its season, so a scan
 	// started elsewhere is reflected when its pill comes into view.
@@ -8796,6 +8822,10 @@ $(document).on('click', '.media_tools_toggle', function () {
 	// to re-read the season, so a seed or a scan elsewhere is reflected.
 	setTimeout(function () { musicToolTabApply(); musicIntroSeasonCheck(); musicIntroSeasonPaint(); musicSubtitleSeasonCheck(); musicSubtitleSeasonPaint(); }, 0);
 });
+
+// Apply the remembered pill as soon as the panel exists; the markup's active
+// class is only the fallback before this runs.
+$(function () { musicToolTabApply(); });
 
 $(document).on('change', '.music_intro_mode', function() {
 	var mode = this.value;
@@ -9338,9 +9368,11 @@ $(document).on('click', '.music_cancel_intro', function (e) {
 	}, 'json').fail(function () { musicIntroStatus('Could not cancel', 6000); });
 });
 
-// Cancel a running subtitle generation. Sidecars already written stay; Always
-// mode is suppressed for this episode until the track, the mode or Generate
-// starts it again.
+// Cancel a running subtitle generation. An episode scope takes a queued
+// episode back off the queue without stopping the season it is waiting behind;
+// with no queued request it cancels the run in the folder. Sidecars already
+// written stay; Always mode is suppressed for this episode until the track, the
+// mode or Generate starts it again.
 $(document).on('click', '.music_cancel_subtitles', function (e) {
 	e.preventDefault();
 	var entry = musicCurrentEntry() || {};
@@ -9348,7 +9380,7 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 	var key = musicSubtitleSeasonKey(entry);
 	musicSubtitle.cancelled[key] = 1;
 	$.post('/music/subtitle', {
-		action: 'cancel', file: entry.file,
+		action: 'cancel', file: entry.file, scope: musicSubtitleScope(),
 		unlock: $('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
@@ -9357,8 +9389,10 @@ $(document).on('click', '.music_cancel_subtitles', function (e) {
 		musicSubtitleStopPoll();
 		delete musicSubtitle.pending[key];
 		delete musicSubtitle.scan[key];
+		delete musicSubtitle.deferred[key];
 		musicSubtitleProgressHide();
-		musicSubtitleStatus((r && r.cancelled) ? 'Cancelled' : 'Nothing to cancel', 5000);
+		musicSubtitleStatus((r && r.cancelled) ? 'Cancelled'
+			: ((r && r.dropped) ? 'Removed from the queue' : 'Nothing to cancel'), 5000);
 		delete musicSubtitle.seasonChecked[key];
 		musicSubtitleSeasonPaint(entry);
 		musicSubtitleSeasonCheck(entry);

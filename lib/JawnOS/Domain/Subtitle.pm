@@ -750,6 +750,130 @@ sub music_subtitle_key($folder) {
 	return &music_intro_key($folder);
 }
 
+# A one-episode request made while the folder already has a run in flight is
+# queued for the next episode boundary instead of starting a second whisper.
+# The request is a small JSON-lines file beside the runner locks: the generator
+# reads it between episodes, so the episode is transcribed next, and the runner
+# drains whatever is left when the run ends. A file the run has already passed
+# is processed again as an extra, so an explicit Replace is not lost.
+#
+# The directory is a package variable so a test can point it at a tempdir; the
+# runner and generator use the default, which is the same `~/.president` as the
+# lock files.
+our $music_subtitle_priority_dir;
+
+sub _music_subtitle_priority_path($folder) {
+	my $key = &music_subtitle_key($folder);
+	return '' unless length $key;
+	my $dir = (defined $music_subtitle_priority_dir && length $music_subtitle_priority_dir)
+		? $music_subtitle_priority_dir : &home('~/.president');
+	return $dir . '/subtitle_priority.' . $key;
+}
+
+sub _music_subtitle_priority_read($path) {
+	my @rows;
+	return \@rows unless defined $path && length $path && -e $path;
+	open(my $fh, '<', $path) or return \@rows;
+	while (defined(my $line = <$fh>)) {
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line;
+		my $row = eval { JSON::PP->new->decode($line) };
+		next unless ref $row eq 'HASH' && defined $row->{'file'} && !ref $row->{'file'};
+		push @rows, { file => $row->{'file'}, force => ($row->{'force'} ? 1 : 0) };
+	}
+	close($fh);
+	return \@rows;
+}
+
+sub _music_subtitle_priority_write($path, $rows) {
+	return 0 unless defined $path && length $path;
+	my $tmp = $path . '.tmp' . &random_string_creator(8);
+	open(my $fh, '>', $tmp) or return 0;
+	for my $row ( @{$rows} ) {
+		print {$fh} JSON::PP->new->canonical->encode({
+			file => $row->{'file'}, force => ($row->{'force'} ? 1 : 0),
+		}), "\n";
+	}
+	close($fh) or do { unlink($tmp); return 0; };
+	unless (rename($tmp, $path)) { unlink($tmp); return 0; }
+	return 1;
+}
+
+# Add or replace this file's request. A later press wins, so a Replace after a
+# Generate (or the reverse) is what the generator sees.
+sub music_subtitle_priority_push($folder, $file, $force = 0) {
+	return 0 unless defined $file && length $file;
+	my $path = &_music_subtitle_priority_path($folder);
+	return 0 unless length $path;
+	my $rows = &_music_subtitle_priority_read($path);
+	my @kept = grep { ($_->{'file'} // '') ne $file } @{$rows};
+	push @kept, { file => $file, force => ($force ? 1 : 0) };
+	return &_music_subtitle_priority_write($path, \@kept);
+}
+
+# Remove one file's request. True when one was there, which is how a scoped
+# Cancel tells a queued episode apart from the run it is waiting behind.
+sub music_subtitle_priority_drop($folder, $file) {
+	return 0 unless defined $file && length $file;
+	my $path = &_music_subtitle_priority_path($folder);
+	return 0 unless length $path && -e $path;
+	my $rows = &_music_subtitle_priority_read($path);
+	my @kept = grep { ($_->{'file'} // '') ne $file } @{$rows};
+	return 0 if scalar @kept == scalar @{$rows};
+	return &_music_subtitle_priority_write($path, \@kept);
+}
+
+sub music_subtitle_priority_clear($folder) {
+	my $path = &_music_subtitle_priority_path($folder);
+	return 0 unless length $path;
+	unlink($path);
+	return 1;
+}
+
+# Take everything queued so far. The file is renamed out of the way first, so a
+# request written while this reads lands in a fresh file instead of being
+# unlinked with the one just taken.
+sub music_subtitle_priority_take($folder) {
+	my $path = &_music_subtitle_priority_path($folder);
+	my $empty = [];
+	return $empty unless length $path && -e $path;
+	my $take = $path . '.take.' . $$ . '.' . &random_string_creator(6);
+	return $empty unless rename($path, $take);
+	my $rows = &_music_subtitle_priority_read($take);
+	unlink($take);
+	return $rows;
+}
+
+# Merge the queued one-episode requests into the run's remaining queue. A file
+# still waiting is moved to the front; a file the run already passed is added as
+# an extra, so an explicit Replace is not lost. The extra and force sets are
+# carried across merges, so a request already waiting keeps its flag when a
+# different one arrives. Pure so the order can be tested without a runner.
+sub music_subtitle_queue_merge($queue, $rows, $extra = undef, $force = undef) {
+	my @next = ref $queue eq 'ARRAY' ? @{$queue} : ();
+	my %extra_now = ref $extra eq 'HASH' ? %{$extra} : ();
+	my %force_now = ref $force eq 'HASH' ? %{$force} : ();
+	for my $row ( reverse @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+		next unless ref $row eq 'HASH';
+		my $file = $row->{'file'} // '';
+		next unless length $file;
+		$force_now{$file} = $row->{'force'} ? 1 : 0;
+		my $at = -1;
+		for (my $i = 0; $i < @next; $i++) {
+			if ($next[$i] eq $file) { $at = $i; last; }
+		}
+		if ($at >= 0) {
+			splice(@next, $at, 1);
+			unshift(@next, $file);
+		}
+		else {
+			unshift(@next, $file);
+			$extra_now{$file} = 1;
+		}
+	}
+	return (\@next, \%force_now, \%extra_now);
+}
+
 # Start the season runner outside the tree. Its own session and its own log,
 # and a double fork so the Manager worker never reaps it. It is not one of the
 # programs manager_killer matches, so an update that restarts the tree leaves a
@@ -997,11 +1121,32 @@ sub music_subtitle_generate_status($folder, $file, $force) {
 		$running = undef;
 	}
 	if (ref $running eq 'HASH' && &music_subtitle_runner_alive($running)) {
+		if ($one) {
+			# The folder already has a run; queue this episode for the next
+			# boundary rather than starting a second whisper beside it.
+			unless (&music_subtitle_priority_push($folder, $file, $force)) {
+				return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags},
+					reason => 'this episode could not be queued behind the running job' };
+			}
+			return { ok => 1, queued => 1, scanning => 1, deferred => 1,
+				next_label => basename($file), %{$flags},
+				&music_subtitle_progress_fields($running) };
+		}
 		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags}, &music_subtitle_progress_fields($running) };
 	}
 	if (eval { &job_runner_pid('subtitle_generate_runner.pl', $folder) }) {
+		if ($one) {
+			unless (&music_subtitle_priority_push($folder, $file, $force)) {
+				return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags},
+					reason => 'this episode could not be queued behind the running job' };
+			}
+			return { ok => 1, queued => 1, scanning => 1, deferred => 1,
+				next_label => basename($file), %{$flags},
+				state => 'scanning', phase => 'running', done => 0, total => $flags->{'season_total'},
+				percent => 0, label => '', start => time, elapsed => 0, stalled => 0 };
+		}
 		return { ok => 1, queued => 0, scanning => 1, done => 0, %{$flags},
-			state => 'scanning', phase => 'running', done => 0, total => ($one ? 1 : $flags->{'season_total'}),
+			state => 'scanning', phase => 'running', done => 0, total => $flags->{'season_total'},
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0 };
 	}
 	my $queued = &music_subtitle_generate_enqueue($folder, $one ? $file : undef, $force);

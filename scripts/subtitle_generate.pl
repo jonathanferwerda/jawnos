@@ -53,22 +53,47 @@ if ($opt{'progress'}) {
 	select($old);
 }
 
-my @files = (length $opt{'file'}) ? ( $opt{'file'} ) : &subs::music_subtitle_episodes($folder);
-my $total = scalar @files;
+my @queue = (length $opt{'file'}) ? ( $opt{'file'} ) : &subs::music_subtitle_episodes($folder);
+my $total = scalar @queue;
 my ($present, $extracted, $generated) = (0, 0, 0);
 my @failed;
 my $whisper = &subs::whisper_available() ? 1 : 0;
 
+# A request made while the run is in flight is a small file the worker writes.
+# Read it before each episode: a file still waiting is moved to the front, and a
+# file the run already passed is processed as an extra, so an explicit Replace
+# is not lost. An extra does not move the season's bar, which still counts the
+# original episodes.
+my %is_extra;
+my %force_file;
+my $merge_priority = sub {
+	my $taken = &subs::music_subtitle_priority_take($folder);
+	return unless ref $taken eq 'ARRAY' && scalar @{$taken};
+	my @rows = grep {
+		ref $_ eq 'HASH' && defined $_->{'file'} && length $_->{'file'} && -f $_->{'file'}
+	} @{$taken};
+	return unless @rows;
+	my ($next, $force_now, $extra_now) = &subs::music_subtitle_queue_merge(\@queue, \@rows, \%is_extra, \%force_file);
+	@queue = @{$next};
+	%is_extra = %{$extra_now};
+	%force_file = %{$force_now};
+};
+
 my $done = 0;
-for my $file ( @files ) {
+while (1) {
+	$merge_priority->();
+	last unless @queue;
+	my $file = shift @queue;
+	my $extra = delete $is_extra{$file} ? 1 : 0;
+	my $force_this = ($opt{'force'} || $force_file{$file}) ? 1 : 0;
 	my $label = basename($file);
 	my $before = $total > 0 ? $done / $total * 100 : 0;
-	my $after = $total > 0 ? ($done + 1) / $total * 100 : 100;
+	my $after = $extra ? $before : ($total > 0 ? ($done + 1) / $total * 100 : 100);
 
-	if (!$opt{'force'} && &subs::music_subtitle_ready($file)) {
+	if (!$force_this && &subs::music_subtitle_ready($file)) {
 		$present++;
-		&progress(phase => 'probe', done => $done + 1, total => $total, label => $label, percent => $after);
-		$done++;
+		&progress(phase => 'probe', done => ($extra ? $done : $done + 1), total => $total, label => $label, percent => $after);
+		$done++ unless $extra;
 		next;
 	}
 
@@ -88,7 +113,8 @@ for my $file ( @files ) {
 			my ($pct) = @_;
 			$pct = 0 unless defined $pct && $pct >= 0;
 			$pct = 100 if $pct > 100;
-			my $percent = $total > 0 ? (($at + ($pct / 100)) / $total) * 100 : 0;
+			my $percent = $extra ? $before
+				: ($total > 0 ? (($at + ($pct / 100)) / $total) * 100 : 0);
 			&progress(phase => 'whisper', done => $at, total => $total, label => $label, percent => $percent);
 		};
 		&progress(phase => 'whisper', done => $done, total => $total, label => $label, percent => $before);
@@ -97,8 +123,8 @@ for my $file ( @files ) {
 		else { push @failed, { file => $file, error => $error || 'the transcription failed' }; }
 	}
 
-	&progress(phase => 'probe', done => $done + 1, total => $total, label => $label, percent => $after);
-	$done++;
+	&progress(phase => 'probe', done => ($extra ? $done : $done + 1), total => $total, label => $label, percent => $after);
+	$done++ unless $extra;
 }
 
 &progress(phase => 'done', done => $total, total => $total, percent => 100);
