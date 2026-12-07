@@ -59,6 +59,12 @@ like($js, qr/function musicGaplessFade\(old, seconds\) \{[\s\S]*?old\.volume = m
 like($js, qr/if \(!over\) \{ try \{ old\.pause\(\); \} catch \(e\) \{\} \}/,
 	'a crossfade leaves the old element playing');
 
+like($js, qr/old\.parentNode\.insertBefore\(el, old\);[\s\S]*?document\.body\.appendChild\(old\)/,
+	'a crossfade keeps the old element in the document while it fades');
+
+like($js, qr/if \(old\.parentNode\) \{ old\.parentNode\.removeChild\(old\); \}/,
+	'the faded element leaves the document when the fade ends');
+
 like($js, qr/if \(over\) \{ musicGaplessFade\(old, over\); \}/,
 	'the overlap starts after the new element is adopted');
 

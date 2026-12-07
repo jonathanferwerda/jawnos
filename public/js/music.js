@@ -5525,6 +5525,7 @@ function musicGaplessRetireStop() {
 	if (old) {
 		try { old.volume = 0; } catch (e) {}
 		try { old.pause(); } catch (e) {}
+		try { if (old.parentNode) { old.parentNode.removeChild(old); } } catch (e) {}
 	}
 	// the graph may still hold the old element's source; the new one is now the
 	// active source and the old can leave the chain
@@ -5612,7 +5613,18 @@ function musicGaplessTake(head) {
 	old.id = '';
 	el.id = 'video';
 	try {
-		if (old.parentNode) { old.parentNode.replaceChild(el, old); }
+		if (over) {
+			// Removing a playing element from the document pauses it, which would
+			// cut the tail a crossfade is meant to keep. Put the new element in
+			// front of the old one, then move the old out of the Music window (but
+			// not out of the document) so the cached window does not carry it and
+			// the two never share the player's class and miss attribute.
+			if (old.parentNode) { old.parentNode.insertBefore(el, old); }
+			else if ($('#music_theatre').length) { $('#music_theatre').append(el); }
+			try { old.style.display = 'none'; } catch (e) {}
+			try { if (document.body && old.parentNode) { document.body.appendChild(old); } } catch (e) {}
+		}
+		else if (old.parentNode) { old.parentNode.replaceChild(el, old); }
 		else {
 			// a re-render can leave the playing element detached; put the promoted
 			// element where the window's own #video is rather than growing a second one
