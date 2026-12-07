@@ -5426,7 +5426,6 @@ function musicGaplessArm() {
 	var next = musicGaplessNext();
 	if (!current || current.type != 'audio' || !next || next.type != 'audio') {
 		musicGaplessDispose();
-		musicGaplessRetireStop();
 		return;
 	}
 	// A search can leave a list whose first row is not the file playing. The
