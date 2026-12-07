@@ -26,14 +26,12 @@
 # opened with query_only, and the script never calls a write path. The planner is
 # deterministic, so no model is needed.
 #
-# Why each fixture carries only the table its question names: the real house
-# schema also has `appointments_daily` and the FTS shadow tables
-# (`appointments_fts*`). The planner's conservative entity tie-break treats
-# `appointments` and `appointments_daily`/`appointments_fts*` as equally clear,
-# so a count over `appointments` is left to the model on the full schema. The
-# fixture isolates the planner's decision rules; `--live` shows the real schema's
-# behaviour without asserting a value. Both are honest, and neither hides the
-# other.
+# The full house schema also has `appointments_daily` and the FTS shadow tables
+# (`appointments_fts*`). The count fixtures include all three on purpose: the
+# planner must ignore the FTS furniture and let an exact table name
+# ("appointments") beat a longer derived name ("appointments_daily"), while a
+# duration question still selects the rollup. `--live` reports the same
+# questions against the real schema without asserting a value.
 use strict;
 use warnings;
 use utf8;
@@ -135,8 +133,8 @@ if (!$LIVE) {
 # ---- the fixture ------------------------------------------------------------
 # Rows are placed around the pinned 2026-12-06 (a Sunday). "last week" is
 # 2026-11-23..11-30 and "this month" is December, so each question reads a known
-# subset. A question names the tables it needs, so a count is not made ambiguous
-# by the rollup or the FTS shadow tables it never asked about.
+# subset. Each question names the tables it needs; the count questions name the
+# rollup and the FTS shadow table too, to prove they do not steal the entity.
 my $TS = sub {
 	my ($year, $month, $day, $hour, $minute, $second) = @_;
 	return timegm($second // 0, $minute // 0, $hour // 0, $day, $month - 1, $year) * 1000;
@@ -191,6 +189,12 @@ SQL
 		}
 	}
 
+	if ($want{'appointments_fts'}) {
+		$db->query('create table appointments_fts (app text, timestamp text, notes text)');
+		$db->query('insert into appointments_fts (app, timestamp) values (?, ?)',
+			'music', $TS->(2026, 11, 26, 10));
+	}
+
 	# DataCatalog caches the table list and column specs for the life of the
 	# process; drop the caches so each fixture is seen as it is.
 	$subs::DATA_CATALOG_TABLES = undef;
@@ -212,7 +216,7 @@ sub golden_questions {
 		{
 			id       => 'count-last-week',
 			question => 'how many appointments did I have last week',
-			tables   => ['appointments'],
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
 				table  => 'appointments',
 				metric => 'count',
@@ -223,7 +227,7 @@ sub golden_questions {
 		{
 			id       => 'app-filter-this-month',
 			question => 'how many music appointments this month',
-			tables   => ['appointments'],
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
 				table   => 'appointments',
 				metric  => 'count',
@@ -235,7 +239,7 @@ sub golden_questions {
 		{
 			id       => 'group-per-app-last-week',
 			question => 'how many appointments per app last week',
-			tables   => ['appointments'],
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
 				table  => 'appointments',
 				metric => 'count',
@@ -247,7 +251,7 @@ sub golden_questions {
 		{
 			id       => 'duration-this-week',
 			question => 'how much time music this week',
-			tables   => ['appointments_daily'],
+			tables   => ['appointments', 'appointments_daily', 'appointments_fts'],
 			plan     => {
 				table   => 'appointments_daily',
 				metric  => 'sum',
@@ -367,9 +371,10 @@ sub run_one {
 		ms       => 0 + sprintf('%.2f', $ms),
 		slow     => ($ms > $BUDGET_MS ? 1 : 0),
 		expected => {
-			plan => $entry->{'plan'},
-			rows => $entry->{'rows'},
-			gap  => ($entry->{'gap'} ? 1 : 0),
+			plan   => $entry->{'plan'},
+			rows   => $entry->{'rows'},
+			gap    => ($entry->{'gap'} ? 1 : 0),
+			tables => $entry->{'tables'},
 		},
 		actual   => $actual,
 		detail   => $detail,

@@ -1704,12 +1704,21 @@ sub _data_plan_date {
 # One DataCatalog call per name; a column hit does not name an entity, and the
 # winner must be a real table or house synonym and clearly ahead of the next
 # table. A tie is not guessed.
+#
+# Two refinements keep the common questions planning on a real schema. SQLite's
+# FTS shadow tables (`appointments_fts`, `_fts_config`, ...) are index furniture,
+# not house data, so they never compete for an entity. And a word that names a
+# table exactly ("appointments") means that table, not a longer name that merely
+# contains it ("appointments_daily"), so the rollup cannot steal a count. Two
+# exact names are still ambiguous and stay with the model, and the floor and the
+# gap below are unchanged.
 sub _data_plan_entity {
 	my ($text) = @_;
 	my @tokens = grep { length($_) > 1 && !$DATA_PLAN_STOP{$_} && !$DATA_PLAN_ANALYTICAL{$_} }
 		split ' ', $text;
 	return () unless @tokens;
 	my %best;
+	my %exact;
 	foreach my $word (@tokens) {
 		next if $word =~ /^\d+$/;
 		my $hits = eval { &subs::data_catalog_search($word) };
@@ -1719,13 +1728,17 @@ sub _data_plan_entity {
 			next if defined $hit->{'column'} && length $hit->{'column'};
 			my $table = $hit->{'table'} // '';
 			next unless length $table;
+			next if $table =~ /_fts/i || $table =~ /^sqlite_/i;
 			my $score = 0 + ($hit->{'score'} || 0);
 			$best{$table} = $score if !exists $best{$table} || $score > $best{$table};
+			$exact{$table} = 1 if lc($table) eq $word;
 		}
 	}
 	return () unless %best;
 	my @ranked = sort { $best{$b} <=> $best{$a} || $a cmp $b } keys %best;
 	return () if $best{$ranked[0]} < 85;
+	my @exact = grep { $exact{$_} } @ranked;
+	return ($exact[0], $best{$exact[0]}) if @exact == 1 && $exact[0] eq $ranked[0];
 	return () if @ranked > 1 && $best{$ranked[1]} > $best{$ranked[0]} - 15;
 	return ($ranked[0], $best{$ranked[0]});
 }

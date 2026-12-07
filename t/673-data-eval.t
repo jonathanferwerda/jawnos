@@ -71,6 +71,13 @@ is_deeply($duration->{'actual'}{'rows'}, [ { sum_total_ms => 5_400_000 } ],
 is($by_id{'count-last-week'}{'status'}, 'pass', 'a plain appointment count passes');
 is_deeply($by_id{'count-last-week'}{'actual'}{'rows'}, [ { count => 1 } ],
 	'the count is the fixture row');
+is($by_id{'count-last-week'}{'actual'}{'plan'}{'table'}, 'appointments',
+	'the count picks the exact table, not the rollup or the FTS shadow table');
+is_deeply(
+	[ sort @{ $by_id{'count-last-week'}{'expected'}{'tables'} || [] } ],
+	[ sort qw(appointments appointments_daily appointments_fts) ],
+	'the count fixture carries the rollup and the FTS shadow table together'
+);
 is($by_id{'app-filter-this-month'}{'status'}, 'pass', 'an app-filtered count passes');
 is_deeply($by_id{'app-filter-this-month'}{'actual'}{'plan'}{'filters'},
 	[ { column => 'app', op => '=', value => 'music' } ],
@@ -88,6 +95,10 @@ is($start->{'actual'}{'plan'}, undef, 'the start-time gap really has no plan');
 my $write = $by_id{'gap-write'};
 ok($write, 'the write question is in the report');
 is($write->{'status'}, 'gap', 'a write stays a known gap');
+
+my %planned = map { ($_->{'actual'}{'plan'}{'table'} // '') => 1 }
+	grep { $_->{'actual'}{'plan'} } values %by_id;
+ok(!$planned{'appointments_fts'}, 'an FTS shadow name is never chosen');
 
 is($report->{'summary'}{'failed'}, 0, 'no question is a real failure');
 is($report->{'summary'}{'gaps'}, 2, 'exactly the two expected gaps remain');

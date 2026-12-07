@@ -40,10 +40,17 @@ subs::db_query('delete from guide_turn');
 # whole authority here: no database, no PRAGMA, no invented name.
 my $DAILY_PRESENT = 1;
 my %CATALOG_SEARCH = (
-	appointments => [ { table => 'appointments', column => undef, match => 'table',   score => 100 } ],
+	# The live schema has the rollup and the FTS shadow tables, so a search for
+	# "appointments" returns them too. The planner must still pick the exact name.
+	appointments => [
+		{ table => 'appointments',       column => undef, match => 'table', score => 100 },
+		{ table => 'appointments_daily', column => undef, match => 'table', score => 90 },
+		{ table => 'appointments_fts',   column => undef, match => 'table', score => 90 },
+	],
 	appointment  => [ { table => 'appointments', column => undef, match => 'synonym', score => 85 } ],
 	music        => [ { table => 'websockets',   column => undef, match => 'synonym', score => 85 } ],
 	notes        => [ { table => 'notes',        column => undef, match => 'table',   score => 100 } ],
+	fts          => [ { table => 'appointments_fts', column => undef, match => 'table', score => 90 } ],
 );
 my %CATALOG_TABLE = (
 	appointments => {
@@ -139,6 +146,27 @@ sub plan {
 		'last week is a timestamp range of ISO dates');
 	ok(!$p->{'filters'}, 'no app is named');
 	ok(!$p->{'group'}, 'no grouping is asked for');
+}
+
+# ---- the rollup and FTS furniture do not steal an exact table name ---------
+# The live schema has appointments_daily and the appointments_fts shadow tables,
+# so the search for "appointments" returns all three. The exact name must win,
+# the FTS names must be ignored, and a duration question must still read the
+# rollup (the duration block below).
+{
+	my $got = plan('how many appointments did I have last week');
+	is($got->{'plan'}{'table'}, 'appointments',
+		'an exact table name beats the rollup and the FTS shadow tables');
+	isnt($got->{'plan'}{'table'}, 'appointments_fts',
+		'an FTS shadow name is never chosen');
+}
+{
+	local *subs::data_catalog_search = sub {
+		my ($word) = @_;
+		return $CATALOG_SEARCH{ lc($word // '') } || [];
+	};
+	is_deeply([ help::_data_plan_entity('fts') ], [],
+		'an FTS-only token names no entity');
 }
 
 # ---- a named app becomes a filter ------------------------------------------
