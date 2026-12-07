@@ -179,6 +179,44 @@ $(document).on('click', '#help_converse', function () {
 	else { helpConversationOn(); helpConversationListen(); }
 });
 
+// ---- the Help window's own conversation ----------------------------------
+// Each Help window keeps its own memory and thread, so two Guide surfaces can
+// never read each other's turns. The first Help window keeps the name 'help'
+// (the memory and thread an install already has carries on); every additional
+// window is named 'help_<instance>' from the window identity it already wears.
+// The name is written onto the window root, so a re-render of the window's
+// contents (windowMaker replaces only .window_contents) cannot renumber the
+// conversation mid-sitting.
+function helpConversationId(el) {
+	var win = el ? $(el) : $();
+	if (win.length) { win = win.closest('.wind[app="help"]'); }
+	if (!win.length) {
+		// No element was handed in: the Help window with focus, else the newest
+		// one on the desk.
+		var active = $(document.activeElement).closest('.wind[app="help"]');
+		win = active.length ? active : $('.wind[app="help"]').last();
+	}
+	if (!win.length) { return 'help'; }
+	win = win.first();
+	var existing = win.attr('data-guide-conversation');
+	if (existing) { return existing; }
+	// A window already carrying the name is this conversation's first: keep it
+	// on the original thread rather than inventing a second name.
+	var taken = $('.wind[app="help"]').filter(function () {
+		return !!$(this).attr('data-guide-conversation');
+	}).length;
+	var id = 'help';
+	if (taken) {
+		var instance = win.attr('data-window-id') || win.attr('timestamp') || win.attr('id') || '';
+		if (!instance) {
+			instance = 'w' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+		}
+		id = 'help_' + instance;
+	}
+	win.attr('data-guide-conversation', id);
+	return id;
+}
+
 // ---- the coding agent ----------------------------------------------------
 // When the Coding box is ticked the composer drives the self-healing agent
 // behind /manager/coding/heal instead of the screen guide: one bounded run that
@@ -191,7 +229,7 @@ function helpCodingRun(task) {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: 'help' },
+		data: { task: task, conversation: helpConversationId() },
 		success: function (r) {
 			if (!r || r.error) { helpChatAdd('guide', (r && r.error) || 'The coding agent failed.'); return; }
 			(r.steps || []).forEach(function (s) {
@@ -310,7 +348,7 @@ function helpAgentStep(n, run) {
 			transcript: JSON.stringify(helpTranscriptWindow(12)),
 			context: JSON.stringify(helpContextNow()),
 			topic: jawnos_help_topic_current || '',
-			conversation: 'help',
+			conversation: helpConversationId(),
 			model: $('#help_model').val()
 		},
 		success: function (r) {
