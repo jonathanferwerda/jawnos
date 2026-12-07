@@ -7569,6 +7569,7 @@ function musicJobsRegister(kind, entry, st) {
 		if (name) { job.name = name; }
 		job.file = entry.file || job.file;
 		job.folder = musicIntroFolder(entry) || job.folder;
+		job.entry = entry;
 		if (st) { job.status = st; }
 	}
 	else {
@@ -7579,6 +7580,7 @@ function musicJobsRegister(kind, entry, st) {
 			folder: musicIntroFolder(entry),
 			name: name,
 			status: st || {},
+			entry: entry,
 			started: Date.now()
 		};
 	}
@@ -7678,6 +7680,11 @@ function musicJobsPaint() {
 		$('<span class="music_job_bar"></span>')
 			.append($('<span class="bar"></span>').css('width', percent + '%'))
 			.appendTo(row);
+		$('<button type="button" class="music_job_jump hover"></button>')
+			.attr('data-kind', job.kind)
+			.attr('data-key', job.key)
+			.text((typeof jawnosT == 'function') ? jawnosT('Jump to show') : 'Jump to show')
+			.appendTo(row);
 		$('<button type="button" class="music_job_cancel hover"></button>')
 			.attr('data-kind', job.kind)
 			.attr('data-key', job.key)
@@ -7737,6 +7744,54 @@ $(document).on('click', '.music_job_cancel', function (e) {
 	}, 'json').fail(function () {
 		// A dropped cancel is not a verdict: leave the row for a retry.
 	});
+});
+
+// Bring the library to the job's show: select its artist and album shelves the
+// way a press on them would, run the shelves' own search, and start the job's
+// episode unless it is already the one playing. The job keeps running; jumping
+// only changes what the library and player are showing.
+function musicJobsJump(kind, key) {
+	var job = musicJobs[kind + '|' + key];
+	if (!job) { return; }
+	var entry = job.entry || {};
+	var panel = musicJobsPanelEl();
+	if (panel.length) { panel.removeClass('shown'); }
+	var pill = musicJobsEl();
+	if (pill.length) { pill.attr('aria-expanded', 'false'); }
+	var have_artist = false, have_album = false;
+	if (entry.artist) {
+		$('.music_artist').each(function () {
+			var match = ($(this).attr('artist') === entry.artist)
+				&& (!entry.artist_folder || $(this).attr('path') === entry.artist_folder);
+			$(this).attr('active', match ? 'yes' : 'no');
+			if (match) { have_artist = true; }
+		});
+	}
+	if (entry.album) {
+		$('.music_album').each(function () {
+			var match = ($(this).attr('album') === entry.album)
+				&& (!entry.album_folder || $(this).attr('path') === entry.album_folder);
+			$(this).attr('active', match ? 'yes' : 'no');
+			if (match) { have_album = true; }
+		});
+	}
+	// A stale search word would hide the show the job belongs to, so the jump
+	// clears it once it has a shelf to select. The shelves' own search rebuilds
+	// the list, and the episode is started unless it is already the one playing.
+	var current = musicCurrentEntry() || {};
+	if (have_artist || have_album) {
+		$('#music_search').val('');
+		searchMusic({ source: 'job', search: '' });
+	}
+	if (job.file && current.file !== job.file) {
+		musicPlayTrack(job.file, null, 0, entry.remote_uuid || '');
+	}
+	musicJobsPaint();
+}
+
+$(document).on('click', '.music_job_jump', function (e) {
+	e.preventDefault();
+	musicJobsJump($(this).attr('data-kind') || '', $(this).attr('data-key') || '');
 });
 
 // ---- the show's introduction in the theatre and in fullscreen ---------------
@@ -8487,10 +8542,52 @@ $(document).on('click', '.music_learn_intro', function(e) {
 	musicIntroArm(entry);
 });
 
+// ---- the tools panel's pill selector ----------------------------------------
+// The panel shows one group at a time; the row of pills chooses it, and the
+// choice survives closing and reopening the panel in this window. The first
+// group is active in the markup, so a window without the script still opens
+// on something.
+var musicToolTab = 'intros';
+
+function musicToolsPanel() {
+	var miss = $('#video').attr('miss') || '';
+	var panel = miss ? document.getElementById(miss + '_tools_panel') : null;
+	return panel ? $(panel) : $('.media_controls .media_tools_panel').first();
+}
+
+function musicToolTabApply() {
+	var panel = musicToolsPanel();
+	if (!panel.length) { return; }
+	var wanted = musicToolTab || 'intros';
+	var found = false;
+	panel.find('.media_tool_tab').each(function () {
+		var on = ($(this).attr('data-group-target') || '') === wanted;
+		$(this).toggleClass('active', on).attr('aria-selected', on ? 'true' : 'false');
+		if (on) { found = true; }
+	});
+	if (!found) {
+		wanted = 'intros';
+		panel.find('.media_tool_tab').first().addClass('active').attr('aria-selected', 'true');
+	}
+	panel.find('.media_tool_group').each(function () {
+		$(this).toggleClass('active', ($(this).attr('data-group') || '') === wanted);
+	});
+	if (typeof musicChaptersPlace == 'function') { musicChaptersPlace(); }
+}
+
+$(document).on('click', '.media_tool_tab', function (e) {
+	e.preventDefault();
+	musicToolTab = $(this).attr('data-group-target') || 'intros';
+	musicToolTabApply();
+	// Opening a group is the natural moment to re-read its season, so a scan
+	// started elsewhere is reflected when its pill comes into view.
+	setTimeout(function () { musicIntroSeasonCheck(); musicIntroSeasonPaint(); musicSubtitleSeasonCheck(); musicSubtitleSeasonPaint(); }, 0);
+});
+
 $(document).on('click', '.media_tools_toggle', function () {
 	// The Learn button lives in this panel; opening it is the natural moment
 	// to re-read the season, so a seed or a scan elsewhere is reflected.
-	setTimeout(function () { musicIntroSeasonCheck(); musicIntroSeasonPaint(); musicSubtitleSeasonCheck(); musicSubtitleSeasonPaint(); }, 0);
+	setTimeout(function () { musicToolTabApply(); musicIntroSeasonCheck(); musicIntroSeasonPaint(); musicSubtitleSeasonCheck(); musicSubtitleSeasonPaint(); }, 0);
 });
 
 $(document).on('change', '.music_intro_mode', function() {

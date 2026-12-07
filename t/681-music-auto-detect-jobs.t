@@ -99,4 +99,37 @@ like($help, qr/Running jobs/,
 like($help, qr/More tools[\s\S]{0,300}?pills/i,
 	'the Music topic describes the More tools pills');
 
+# --- Feature 2: the pill selector row --------------------------------------
+like($markup, qr/class="media_tool_tabs"/,
+	'the groups are chosen from a row of pills');
+like($markup, qr/role="tablist"/,
+	'that row is a tablist');
+like($markup, qr/class="media_tool_tab active" data-group-target="intros"/,
+	'Intros is the opening pill');
+like($markup, qr/data-group-target="subtitles"/,
+	'Subtitles is a pill');
+like($markup, qr/data-group-target="visualizer"/,
+	'Visualizer is a pill');
+like($markup, qr/data-group-target="tools"/,
+	'Tools is a pill');
+like($markup, qr/class="media_tool_group active" data-group="intros"/,
+	'only the opening group is active');
+like($style, qr/\.media_tool_tabs \{/,
+	'the pill row is styled');
+like($style, qr/\.media_tool_tab\.active \{/,
+	'the chosen pill is styled');
+like($style, qr/\.media_tool_group\.active \{/,
+	'only the active group is shown');
+like($js, qr/function musicToolTabApply\(\)/,
+	'the chosen group is applied');
+like($js, qr/data-group-target/,
+	'a pill press reads its group');
+
+# --- Feature 3: jump to the job's show --------------------------------------
+like($js, qr/function musicJobsJump\(/, 'the job row can jump to its show');
+like($js, qr/'Jump to show'/, 'the jump action has a label');
+like($js, qr/class="music_job_jump hover"/, 'the job row builds a jump button');
+like($style, qr/\.music_job_jump \{/, 'the jump button is styled');
+like($help, qr/Jump to show/, 'the help explains the jump action');
+
 done_testing();

@@ -137,15 +137,41 @@
 		}
 		.media_tools_panel.shown { display: flex; }
 		.media_tools_panel > * { position: static !important; left: auto !important; right: auto !important; top: auto !important; bottom: auto !important; margin: 0; }
-		/* The grouped tools: each group is a pill with a title. The controls that
-		   were absolutely placed for the old flat panel are reset again here -
-		   the rule above only reaches the panel's direct children, and the
-		   controls now sit one level deeper inside their group. */
+		/* The grouped tools: a row of pills along the top chooses one group at a
+		   time. The controls that were absolutely placed for the old flat panel
+		   are reset again here - the rule above only reaches the panel's direct
+		   children, and the controls now sit one level deeper inside their group. */
 		.media_tools_panel .media_tool_group > *,
 		.media_tools_panel .media_tool_job > * { position: static !important; left: auto !important; right: auto !important; top: auto !important; bottom: auto !important; margin: 0; }
+		.media_tool_tabs {
+			flex: 1 1 100%;
+			display: flex;
+			flex-wrap: wrap;
+			align-items: center;
+			gap: 6px;
+		}
+		.media_tool_tab {
+			padding: 4px 12px;
+			border: 1px solid #555;
+			border-radius: 999px;
+			background-color: rgba(255,255,255,.06);
+			color: #ddd;
+			font-family: inherit;
+			font-size: 12px;
+			line-height: 1.1;
+			cursor: var(--jawnos-cursor-pointer, pointer);
+		}
+		.media_tool_tab:hover { background-color: rgba(255,255,255,.14); }
+		.media_tool_tab.active {
+			background-color: var(--jawnos-accent, #6cf);
+			border-color: var(--jawnos-accent, #6cf);
+			color: #111;
+		}
+		.media_tool_tab:focus-visible { outline: 2px solid #fff; outline-offset: 1px; }
 		.media_tool_group {
 			position: relative;
-			display: flex;
+			display: none;
+			flex: 1 1 100%;
 			flex-wrap: wrap;
 			align-items: center;
 			gap: 6px;
@@ -154,17 +180,7 @@
 			border-radius: 14px;
 			background-color: rgba(255,255,255,.05);
 		}
-		.media_tool_group_title {
-			flex: 0 0 auto;
-			font-size: 11px;
-			letter-spacing: .5px;
-			text-transform: uppercase;
-			color: #9fd;
-			padding: 2px 9px;
-			border: 1px solid #466;
-			border-radius: 999px;
-			background-color: rgba(0,0,0,.35);
-		}
+		.media_tool_group.active { display: flex; }
 		/* a season job's status line and bar get their own full-width row while
 		   they have something to say, so they never push the group's controls
 		   onto another line when the group is idle */
@@ -235,6 +251,8 @@
 		.music_job_bar { flex: 1 1 120px; height: 3px; border-radius: 2px; background-color: rgba(255,255,255,.15); overflow: hidden; }
 		.music_job_bar .bar { display: block; height: 100%; width: 0%; background-color: var(--jawnos-accent, #6cf); transition: width .4s ease; }
 		.music_job_cancel { padding: 2px 8px; border: 1px solid #777; border-radius: 6px; background-color: #222; color: #eee; font-family: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
+		.music_job_jump { padding: 2px 8px; border: 1px solid #6cf; border-radius: 6px; background-color: rgba(108,204,255,.14); color: #cfefff; font-family: inherit; font-size: 11px; cursor: var(--jawnos-cursor-pointer, pointer); }
+		.music_job_jump:hover { background-color: rgba(108,204,255,.3); }
 		/* The film's chapters, in the theatre or a fullscreen: a row of cards
 		   just above the player bar, each as big as the seek preview thumb.
 		   music.js fills it from the queue entry and sets the bottom offset so

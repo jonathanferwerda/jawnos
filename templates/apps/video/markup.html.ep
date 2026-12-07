@@ -51,10 +51,16 @@
 			    snapshot, mark and loop controls %>
 			<img id="<%= $miss %>_full_screen" hint="Fullscreen" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover" src="<%= &subs::icon_for('/images/studio/green screen.png') %>">
 			<span id="<%= $miss %>_tools_panel" class="media_tools_panel">
-				<%# the tools, grouped by what they act on: each group is a pill with a
-				    title, and a season job keeps its status line and bar in a full-width
-				    row beneath the group's controls %>
-				<span class="media_tool_group" data-group="intros">
+				<%# the tools, grouped by what they act on: a row of pills chooses the
+				    group, one at a time, and a season job keeps its status line and bar
+				    in a full-width row beneath the group's controls %>
+				<span class="media_tool_tabs" role="tablist" aria-label="<%= &subs::ui('More tools') %>">
+					<button type="button" class="media_tool_tab active" data-group-target="intros" role="tab" aria-selected="true"><%= &subs::ui('Intros') %></button>
+					<button type="button" class="media_tool_tab" data-group-target="subtitles" role="tab" aria-selected="false"><%= &subs::ui('Subtitles') %></button>
+					<button type="button" class="media_tool_tab" data-group-target="visualizer" role="tab" aria-selected="false"><%= &subs::ui('Visualizer') %></button>
+					<button type="button" class="media_tool_tab" data-group-target="tools" role="tab" aria-selected="false"><%= &subs::ui('Tools') %></button>
+				</span>
+				<span class="media_tool_group active" data-group="intros" role="tabpanel">
 					<span class="media_tool_group_title"><%= &subs::ui('Intros') %></span>
 					<%# how this show's introduction is handled: None draws no button,
 					    AutoSkip seeks past it, and Prompt Skip (the default) draws the
@@ -80,8 +86,7 @@
 					<button id="<%= $miss %>_use_credits" class="music_intro_teach music_use_credits hover" hint="Use the loop points as this episode's credits"><%= &subs::ui('Use loop as credits') %></button>
 					<button id="<%= $miss %>_forget_credits" class="music_intro_teach music_forget_credits hover" hint="Forget this episode's credits"><%= &subs::ui('Forget credits') %></button>
 				</span>
-				<span class="media_tool_group" data-group="subtitles">
-					<span class="media_tool_group_title"><%= &subs::ui('Subtitles') %></span>
+				<span class="media_tool_group" data-group="subtitles" role="tabpanel">
 					<% my $subtitle_mode = $crate->{'settings'}->{'subtitles'} || 'none'; %>
 					<% $subtitle_mode = 'existing' if $subtitle_mode eq 'showing'; %>
 					<% $subtitle_mode = 'none' if $subtitle_mode ne 'existing' && $subtitle_mode ne 'always'; %>
@@ -137,8 +142,7 @@
 					    press only arms it, like the season button above. %>
 					<button id="<%= $miss %>_regenerate_subtitles" class="music_intro_teach music_regenerate_subtitles hover" hint="Transcribe this season again, replacing existing subtitles" data-base-label="<%= &subs::ui('Replace subtitles') %>" data-armed-label="<%= &subs::ui('Click again to replace') %>"><%= &subs::ui('Replace subtitles') %></button>
 				</span>
-				<span class="media_tool_group" data-group="visualizer">
-					<span class="media_tool_group_title"><%= &subs::ui('Visualizer') %></span>
+				<span class="media_tool_group" data-group="visualizer" role="tabpanel">
 					<%# the sound's own picture, for the tracks that have none: the
 					    visualiser's four drawings, plus None for the plain black one %>
 					<select id="<%= $miss %>_visualization" hint="Visualization" class="media_visualization hover">
@@ -149,8 +153,7 @@
 						<option value="modern_art">Modern Art</option>
 					</select>
 				</span>
-				<span class="media_tool_group" data-group="tools">
-					<span class="media_tool_group_title"><%= &subs::ui('Tools') %></span>
+				<span class="media_tool_group" data-group="tools" role="tabpanel">
 					<input id="<%= $miss %>_speed" hint="Playback speed" class="<%= $miss %> speed hover" type="range" step=".1" min="0.1" max="4" value="1">
 					<img id="<%= $miss %>_snapshot" hint="Save a snapshot" src="<%= &subs::icon_for('/images/decipherable/gallery.png') %>" class="little_thumb <%= $miss %> hover">
 					<img id="<%= $miss %>_add" hint="Drop a mark" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb hover" src="<%= &subs::icon_for('/images/studio/plus.png') %>">
