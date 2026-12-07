@@ -8160,6 +8160,7 @@ function musicIntroSeasonCheck(entry) {
 	}, function (r) {
 		r = r || {};
 		if (!r.ok) { return; }
+		musicIntroApplyStatusWindows(key, r);
 		if (r.state === 'scanning' || r.phase) {
 			// A scan started before this page loaded (or before a tree restart)
 			// is adopted here: the same poll and bar the Learn button starts.
@@ -8306,6 +8307,35 @@ function musicIntroScanShown(key) {
 	return !current.key || current.key === key;
 }
 
+// The status route carries the file's own windows. The priority pass files the
+// playing file's window while the season scan is still running, so this merges
+// it into the queue entry the player reads and redraws the pills at once,
+// instead of waiting for the 15-second details poll or the scan's end.
+function musicIntroApplyStatusWindows(key, r) {
+	if (!key || !r) { return false; }
+	var entry = musicEntryByKey(key);
+	if (!entry) { return false; }
+	var changed = false;
+	$.each(['intro', 'credits'], function (i, kind) {
+		var win = r[kind];
+		if (!win || typeof win !== 'object') { return; }
+		var start = parseFloat(win.start != null ? win.start : win.start_time);
+		var end = parseFloat(win.end != null ? win.end : win.end_time);
+		if (!isFinite(start) || !isFinite(end) || end <= start) { return; }
+		var have = entry[kind] || (entry.info && entry.info[kind]) || null;
+		if (have && parseFloat(have.start) === start && parseFloat(have.end) === end) { return; }
+		var value = { start: start, end: end, source: win.source || 'audio' };
+		entry[kind] = value;
+		if (entry.info) { entry.info[kind] = value; }
+		changed = true;
+	});
+	if (!changed) { return false; }
+	var current = musicCurrentEntry();
+	if (current && musicIntroEntryKey(current) === key) { musicIntroRefresh(); }
+	else if (musicIntroScanShown(key)) { musicRepaintCurrent(); }
+	return true;
+}
+
 // The idle answer means the job is gone. The 2s tick owns this, but a scan
 // adopted by the 30s season check (or a tick that was never armed) must not
 // leave the last phase and its bar on screen: finish it the same way.
@@ -8343,6 +8373,7 @@ function musicIntroScanTick(entry, key) {
 		if (!musicIntroScan[key]) { return; }
 		r = r || {};
 		musicJobsUpdate('intro', key, r);
+		musicIntroApplyStatusWindows(key, r);
 		if (r.state === 'scanning' || r.phase) {
 			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
 			musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);

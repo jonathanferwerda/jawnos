@@ -5,6 +5,8 @@
 #            and calls the shared detector body, and the domain loader names the
 #            helpers. The double fork hands the scan to a grandchild and the
 #            launcher exits, so the caller returns instead of waiting for it.
+#            The playing file rides along as the priority read, so the first
+#            playback can skip before the season's full pass finishes.
 
 use strict;
 use warnings;
@@ -38,6 +40,10 @@ is(subs::_music_intro_fork_action(undef), 'fail', 'a failed fork is fatal');
 # --- the source contract ------------------------------------------------------
 my $intro = read_file("$root/lib/JawnOS/Domain/Intro.pm");
 like($intro, qr/sub music_intro_detector_run/, 'the detector body is shared');
+like($intro, qr/sub music_intro_priority_detect/, 'a quick pass reads the playing file first');
+like($intro, qr/sub music_intro_episode_files/, 'the quick pass lists the season folder itself');
+like($intro, qr/--priority/, 'the runner start passes the playing file');
+like($intro, qr/priority => \$priority/, 'the Minion fallback carries the playing file');
 like($intro, qr/sub music_intro_runner_start/, 'a detached runner can be started');
 like($intro, qr/POSIX::setsid/, 'the start takes its own session');
 like($intro, qr/pid     => \$pid \+ 0/, 'the progress row carries the pid');
@@ -50,15 +56,20 @@ like($intro, qr/sub _music_intro_fork_action\(/, 'the fork role is a named helpe
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
 like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only\)/, 'it runs the shared detector with its pid');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority\)/,
+	'it runs the shared detector with its pid and the playing file');
+like($runner, qr/'--priority'/, 'the runner accepts the playing file');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_intro_detector_run/, 'the shared body is in the domain map');
+like($loader, qr/music_intro_priority_detect/, 'the quick pass is in the domain map');
+like($loader, qr/music_intro_episode_files/, 'the folder lister is in the domain map');
 like($loader, qr/music_intro_runner_start/, 'the runner start is in the domain map');
 like($loader, qr/music_intro_runner_alive/, 'and the liveness check');
 like($loader, qr/_music_intro_fork_action/, 'the fork role helper is in the domain map');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/does not stop it/, 'the help says a restart does not stop the scan');
+like($help, qr/first playback can draw Skip Intro/, 'the help promises the first playback can skip');
 
 done_testing();

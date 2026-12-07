@@ -391,12 +391,21 @@ sub music_intro_cache_write($folder, $episodes) {
 # handed to $progress as they arrive; STDOUT carries the report. Shared by the
 # intro pass and the credits pass, so both write the same job row and follow
 # the same detached-runner rules.
-sub music_window_detector_capture($script, $folder, $file, $progress) {
+sub music_window_detector_capture($script, $folder, $file, $progress, $paths, $extra) {
 	my $err = gensym;
 	my ($in, $out, $child);
 	my @args = ($^X, $script, '--json', '--progress');
-	push @args, '--file', $file if defined $file && length $file;
-	push @args, $folder if defined $folder && length $folder;
+	push @args, @{$extra} if ref $extra eq 'ARRAY';
+	# An explicit file list is the quick priority pass: the detector reads only
+	# those files, so the folder and the single-file flag are left off.
+	my @paths = (ref $paths eq 'ARRAY') ? grep { defined $_ && length $_ } @{$paths} : ();
+	if (@paths) {
+		push @args, @paths;
+	}
+	else {
+		push @args, '--file', $file if defined $file && length $file;
+		push @args, $folder if defined $folder && length $folder;
+	}
 	my $opened = eval { $child = open3($in, $out, $err, @args); 1; };
 	unless ($opened && $child) {
 		return { ok => 0, error => 'could not start the ' . $script . ' detector' };
@@ -475,13 +484,89 @@ sub music_credits_detector_run($folder, $file, $progress) {
 	};
 }
 
+# The video containers the intro detector reads (mirrors intro_detect.pl's
+# @EXTS). The priority pass lists a folder itself so it does not have to load
+# the subtitle domain for this.
+sub music_intro_episode_files($folder) {
+	my %ext = map { $_ => 1 } qw(mp4 mkv webm m4v avi mov mpg mpeg ts);
+	return () unless defined $folder && length $folder && -d $folder;
+	opendir(my $dh, $folder) or return ();
+	my @found;
+	while (defined(my $name = readdir($dh))) {
+		next if $name eq '.' || $name eq '..';
+		next if $name =~ /\A\./;
+		next if $name =~ /\.enc\z/i;
+		my ($extension) = $name =~ /\.([^.]+)\z/;
+		next unless defined $extension && $ext{lc $extension};
+		my $path = $folder . '/' . $name;
+		push @found, $path if -f $path;
+	}
+	closedir($dh);
+	return sort @found;
+}
+
+# One quick pass over the playing file and its nearest episodes, run before the
+# season's full scan. The detector's own fingerprint cache makes the full pass
+# reuse these reads, so the extra work is the comparison. The window is filed as
+# soon as it is found, and the status route carries it to the open player on its
+# next poll, so the first playback can draw its Skip Intro pill.
+sub music_intro_priority_detect($folder, $file, $progress) {
+	return 0 unless defined $folder && length $folder && -d $folder;
+	return 0 unless defined $file && length $file && -f $file;
+	my @episodes = &music_intro_episode_files($folder);
+	return 0 unless grep { $_ eq $file } @episodes;
+	# The episode beside the playing one shares its opening; take up to three,
+	# from either side, so a pilot or a mid-season file has neighbours.
+	my $at = 0;
+	for my $i (0 .. $#episodes) { $at = $i if $episodes[$i] eq $file; }
+	my @near;
+	for my $d (1 .. scalar @episodes) {
+		push @near, $episodes[$at - $d] if $at - $d >= 0;
+		push @near, $episodes[$at + $d] if $at + $d <= $#episodes;
+		last if @near >= 3;
+	}
+	my @files = ($file, @near);
+	splice(@files, 4) if @files > 4;
+	return 0 unless @files >= 2;
+	# A lower coverage keeps the pair's answer when only the playing file and
+	# one neighbour match, which is all the first playback needs.
+	my $report = &music_window_detector_capture(
+		'scripts/intro_detect.pl', '', '', $progress, \@files, [ '--coverage', '0.5' ],
+	);
+	return 0 unless ref $report eq 'HASH' && $report->{'ok'};
+	my $episodes = (ref $report->{'episodes'} eq 'ARRAY') ? $report->{'episodes'} : [];
+	for my $episode (@{$episodes}) {
+		next unless ref $episode eq 'HASH';
+		next unless ($episode->{'file'} // '') eq $file;
+		my $start = $episode->{'start'};
+		my $end = $episode->{'end'};
+		return 0 unless defined $start && defined $end && $end > $start + 5;
+		&music_window_set('intro', { filename => $file }, $start, $end, 'audio');
+		# Seed the folder cache so the Learn button already reads a learned
+		# season while the full pass runs; the full write replaces it later.
+		my $key = &music_intro_key($folder);
+		if (length $key) {
+			my $data = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
+			$data = {} unless ref $data eq 'HASH';
+			$data->{$file} = {
+				start      => $start + 0,
+				end        => $end + 0,
+				confidence => (defined $episode->{'confidence'} ? $episode->{'confidence'} : 0) + 0,
+			};
+			&cache_set({ app => 'music', context => 'intro', subcontext => $key, warranty => '-6M' }, $data);
+		}
+		return 1;
+	}
+	return 0;
+}
+
 # The Minion job body. The detector is a script so it can be run by hand on a
 # laptop too; this is the same command the worker runs, once per folder. The
 # intro pass is skipped for a file loose in a library root (a movie), because
 # the folder there is every unrelated video; the credits pass runs on that file
 # alone. STDERR carries one JSON progress object per line while STDOUT carries
 # the final report, so both are read at once rather than risking a full pipe.
-sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0) {
+sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $priority = '') {
 	my $key = &music_intro_key($folder);
 	unless (length $folder && -d $folder) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
@@ -545,6 +630,15 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0) {
 		return;
 	};
 
+	# Read the playing file first: its windows are filed at once and the status
+	# route carries them to the open player, so the first playback can skip even
+	# while the rest of the season is still being read. The credits pass for that
+	# file runs here too, before the season's full passes.
+	if (!$credits_only && length $priority) {
+		&music_intro_priority_detect($folder, $priority, $write_progress);
+		eval { &music_credits_detector_run($folder, $priority, $write_progress) } if &music_credits_tools();
+	}
+
 	my $intro;
 	unless ($credits_only) {
 		$intro = &music_window_detector_capture('scripts/intro_detect.pl', $folder, '', $write_progress);
@@ -580,7 +674,8 @@ sub music_intro_detect_job($job, $args) {
 	my $folder = ref $args eq 'HASH' ? ($args->{'folder'} || '') : '';
 	my $file = ref $args eq 'HASH' ? ($args->{'file'} || '') : '';
 	my $credits_only = ref $args eq 'HASH' ? ($args->{'credits_only'} ? 1 : 0) : 0;
-	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only));
+	my $priority = ref $args eq 'HASH' ? ($args->{'priority'} || '') : '';
+	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only, $priority));
 }
 
 # Stop this folder's intro scan. The cache row is the fast path; the process
@@ -615,7 +710,7 @@ sub _music_intro_fork_action($pid) {
 # does not stop a long scan. The double fork leaves the runner reparented to
 # init, so the Manager worker never has to reap it. Returns 1 when the launch
 # was made, and 0 when this platform has no fork (the Minion fallback runs).
-sub music_intro_runner_start($folder, $file = '', $credits_only = 0) {
+sub music_intro_runner_start($folder, $file = '', $credits_only = 0, $priority = '') {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
 	my $key = &music_intro_key($folder);
@@ -650,6 +745,7 @@ sub music_intro_runner_start($folder, $file = '', $credits_only = 0) {
 		open(STDERR, '>>', $log);
 		my @args = ($^X, 'scripts/intro_detect_runner.pl', '--folder', $folder);
 		push @args, '--file', $file if defined $file && length $file;
+		push @args, '--priority', $priority if defined $priority && length $priority;
 		push @args, '--credits-only' if $credits_only;
 		exec(@args) or POSIX::_exit(1);
 	}
@@ -704,17 +800,26 @@ sub music_intro_progress_fields($running) {
 # fresh, whether the season is scanned, scanning or untouched. `season_learned`
 # is the folder's flag; `cached`/`file_cached` is this episode's own window.
 sub music_intro_scan_status($folder, $file, $credits_only = 0) {
-	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0, credits_cached => 0 };
+	# The file's own windows travel with the poll: the priority pass files one
+	# while the season scan is still running, so the open player can draw its
+	# Skip pills on the same playback instead of waiting for the details poll.
+	my %windows;
+	if (defined $file && length $file) {
+		$windows{'intro'} = &music_window_get('intro', { filename => $file }) || undef;
+		$windows{'credits'} = &music_window_get('credits', { filename => $file }) || undef;
+	}
+	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0, credits_cached => 0, %windows };
 	return $idle unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return $idle unless length $key;
 	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
-	my $credits_cached = &music_window_get('credits', { filename => $file }) ? 1 : 0;
+	my $credits_cached = $windows{'credits'} ? 1 : 0;
 	my $flags = {
 		season_learned => $credits_only ? $credits_cached : &music_intro_season_learned($folder),
 		cached         => $file_cached,
 		file_cached    => $file_cached,
 		credits_cached => $credits_cached,
+		%windows,
 	};
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
 	if (ref $running eq 'HASH') {
@@ -770,14 +875,16 @@ sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0) {
 	}
 	# The detached runner is the normal path: it outlives an update restart and
 	# writes the progress and the answer itself. A platform without fork keeps
-	# the Minion fallback. A season scan names no file, so its credits pass reads
-	# every episode; only a credits-only run (a movie loose in a library root)
-	# narrows the pass to the one file.
+	# the Minion fallback. A season scan names no credits file, so its credits
+	# pass reads every episode; a credits-only run (a movie loose in a library
+	# root) narrows that pass to the one file. Both carry the playing file as the
+	# priority read, so the open player gets that episode's windows first.
 	return 0 if eval { &job_runner_pid('intro_detect_runner.pl', $folder) };
 	my $scan_file = $credits_only ? ($file // '') : '';
-	if (&music_intro_runner_start($folder, $scan_file, $credits_only)) { return 1; }
+	my $priority = $file // '';
+	if (&music_intro_runner_start($folder, $scan_file, $credits_only, $priority)) { return 1; }
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
-	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => $scan_file, credits_only => ($credits_only ? 1 : 0) } ] => { attempts => 2 }) };
+	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => $scan_file, credits_only => ($credits_only ? 1 : 0), priority => $priority } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
 		return 0;
