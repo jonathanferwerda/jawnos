@@ -9,11 +9,15 @@ and `server_time` or the rail skips it. Schema: `database/schema.sql`; deep note
 
 **Daily appointment rollup.** `appointments_daily` is one derived row per house-zone `day`
 (YYYY-MM-DD in `clock_zone_house`, not the box's UTC day), `app` and `type`: `count` counts every
-appointment row that day, and `total_ms` sums `max(0, stop_timestamp - timestamp)` over rows with
-both. It is not synced (each machine rebuilds it). `lib/JawnOS/Domain/Rollup.pm` refreshes it:
-`rollup_refresh(days => 2)` after the first full backfill (marker `__president/rollup_ready`), the
-jawncode tick calls that every tick, and `scripts/rollup_refresh.pl --full|--days N|--check` is the
-ops entry. Read it through `DataQuery` (`table => 'appointments_daily'`) for week/day/app questions.
+plausible appointment row that day, and `total_ms` sums `max(0, stop_timestamp - timestamp)` over
+rows with both. An instant outside 2000-01-01..now+1day is ignored and reported as `skipped` (the
+log carries a few audit rows years ahead and a couple of negatives); an implausible stop adds 0 but
+keeps the row's count. It is not synced (each machine rebuilds it). `lib/JawnOS/Domain/Rollup.pm`
+refreshes it: `rollup_refresh(days => 2)` after the first full backfill (marker
+`__president/rollup_ready`), the jawncode tick calls that every tick, and
+`scripts/rollup_refresh.pl --full|--days N|--check` is the ops entry (`--full` also clears a bogus
+day an older build minted). Read it through `DataQuery` (`table => 'appointments_daily'`) for
+week/day/app questions.
 
 **Data catalog.** `lib/JawnOS/Domain/DataCatalog.pm` is the read-only metadata layer a data
 question checks first, never rows or counts: `data_catalog_tables()`, `data_catalog_table($t)`

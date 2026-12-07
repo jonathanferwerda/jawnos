@@ -15,11 +15,18 @@ package subs;
 #              keeps UTC on purpose.
 #   app, type  the row's own values, with NULL folded to '' so the unique index
 #              (day, app, type) can replace a group instead of duplicating it.
-#   count      every appointment row on that day, stopped or still open.
+#   count      every plausible appointment row on that day, stopped or open.
 #   total_ms   the sum of max(0, stop_timestamp - timestamp) for the rows that
-#              have both. A row with no stop, or a stop before its start, adds 0.
+#              have both. A row with no stop, a stop before its start, or an
+#              implausible stop adds 0.
 #   first_ts   the earliest and latest raw epoch-ms timestamps in the group
-#   last_ts    (min/max over rows that carry a timestamp).
+#   last_ts    (min/max over plausible rows).
+#
+# An instant is plausible only between 2000-01-01 and one day past the clock.
+# The log keeps a storage-audit handful years in the future and a couple of
+# negatives; a rollup must not mint a 3024 day from them. Rows outside the
+# window are ignored and counted as `skipped`; an implausible stop contributes
+# no duration but does not remove the row from its day.
 #
 # Nothing here is synced: the table is derived from `appointments`, so every
 # machine builds its own. A refresh re-aggregates from the source, so a row
@@ -44,6 +51,11 @@ my $ROLLUP_APP   = '__president';
 my $ROLLUP_READY = 'rollup_ready';
 my $ROLLUP_DAYS  = 2;
 
+# 2000-01-01T00:00:00Z, and the width of a day. `now + $DAY_MS` is the other
+# edge of an instant the log may legitimately hold.
+my $MIN_TS = 946_684_800_000;
+my $DAY_MS = 86_400_000;
+
 my $CREATE_TABLE = q{
 	create table if not exists appointments_daily (
 		day VARCHAR(10),
@@ -66,11 +78,35 @@ my $CREATE_INDEX = q{
 # rather than the worker's TZ.
 my $ROW_DAY = q{date(cast(timestamp as integer) / 1000, 'unixepoch', 'localtime')};
 
-my $DURATION = q{case
-	when stop_timestamp is not null and stop_timestamp <> ''
-		then max(0, cast(stop_timestamp as integer) - cast(timestamp as integer))
-	else 0
-end};
+sub _rollup_max_ts {
+	my ($now) = @_;
+	$now = (defined $now && $now =~ /^\d+$/) ? 0 + $now : 0;
+	return $now + $DAY_MS;
+}
+
+# The WHERE fragment that keeps only plausible instants. `between` excludes a
+# NULL timestamp, which has no day to bucket into.
+sub _rollup_valid_ts {
+	my ($max) = @_;
+	return "cast(timestamp as integer) between $MIN_TS and $max";
+}
+
+sub _rollup_invalid_ts {
+	my ($max) = @_;
+	return "(cast(timestamp as integer) <= 0"
+		. " or cast(timestamp as integer) < $MIN_TS"
+		. " or cast(timestamp as integer) > $max)";
+}
+
+# Duration is read only from a plausible stop. A 3024 stop is not a duration of
+# a thousand years; it is a bad row, so it adds zero and the row keeps its count.
+sub _rollup_duration {
+	my ($max) = @_;
+	return "case when stop_timestamp is not null and stop_timestamp <> '' "
+		. "and cast(stop_timestamp as integer) between $MIN_TS and $max "
+		. "then max(0, cast(stop_timestamp as integer) - cast(timestamp as integer)) "
+		. "else 0 end";
+}
 
 sub _rollup_ready {
 	my $value = eval {
@@ -121,10 +157,12 @@ sub _rollup_count {
 	return 0 + ($row && defined $row->{'n'} ? $row->{'n'} : 0);
 }
 
-# Re-aggregate the named house-zone days. Returns { ok, days, rows, error }.
-sub _rollup_days_into_db($day_list) {
+# Re-aggregate the named house-zone days. Returns { ok, days, rows, skipped,
+# error }; `skipped` is the implausible rows this pass ignored.
+sub _rollup_days_into_db($day_list, $now) {
 	my @day = @{$day_list};
-	return { ok => 1, days => 0, rows => 0, error => undef } unless @day;
+	my $max = &_rollup_max_ts($now);
+	return { ok => 1, days => 0, rows => 0, skipped => 0, error => undef } unless @day;
 
 	my ($db) = &subs::database_grabber();
 	my $tx = 0;
@@ -136,9 +174,10 @@ sub _rollup_days_into_db($day_list) {
 		&subs::db_query(
 			"insert or replace into appointments_daily (day, app, type, count, total_ms, first_ts, last_ts) "
 			. "select $ROW_DAY as day, ifnull(app, '') as app, ifnull(type, '') as type, "
-			. "count(*), sum($DURATION), min(cast(timestamp as integer)), max(cast(timestamp as integer)) "
+			. "count(*), sum(" . &_rollup_duration($max) . "), "
+			. "min(cast(timestamp as integer)), max(cast(timestamp as integer)) "
 			. "from appointments "
-			. "where cast(timestamp as integer) > 0 and $ROW_DAY in ($marks) "
+			. "where " . &_rollup_valid_ts($max) . " and $ROW_DAY in ($marks) "
 			. "group by day, app, type",
 			@day,
 		);
@@ -156,16 +195,26 @@ sub _rollup_days_into_db($day_list) {
 
 	my $rows = defined $error ? 0
 		: &_rollup_count("select count(*) as n from appointments_daily where day in ($marks)", @day);
+	my $skipped = defined $error ? 0
+		: &_rollup_count(
+			"select count(*) as n from appointments where " . &_rollup_invalid_ts($max)
+			. " and $ROW_DAY in ($marks)",
+			@day,
+		);
 	return {
-		ok    => defined $error ? 0 : 1,
-		days  => scalar @day,
-		rows  => $rows,
-		error => $error,
+		ok      => defined $error ? 0 : 1,
+		days    => scalar @day,
+		rows    => $rows,
+		skipped => $skipped,
+		error   => $error,
 	};
 }
 
-# A full backfill: drop the derived rows and rebuild every day the log holds.
-sub _rollup_full_into_db() {
+# A full backfill: drop the derived rows and rebuild every plausible day the log
+# holds. Clearing the table first is also what removes a bogus day an older
+# build minted from a bad timestamp.
+sub _rollup_full_into_db($now) {
+	my $max = &_rollup_max_ts($now);
 	my ($db) = &subs::database_grabber();
 	my $tx = 0;
 	$tx = eval { $db->dbh->begin_work; 1 } if $db && $db->dbh->{AutoCommit};
@@ -175,9 +224,10 @@ sub _rollup_full_into_db() {
 		&subs::db_query(
 			"insert or replace into appointments_daily (day, app, type, count, total_ms, first_ts, last_ts) "
 			. "select $ROW_DAY as day, ifnull(app, '') as app, ifnull(type, '') as type, "
-			. "count(*), sum($DURATION), min(cast(timestamp as integer)), max(cast(timestamp as integer)) "
+			. "count(*), sum(" . &_rollup_duration($max) . "), "
+			. "min(cast(timestamp as integer)), max(cast(timestamp as integer)) "
 			. "from appointments "
-			. "where cast(timestamp as integer) > 0 "
+			. "where " . &_rollup_valid_ts($max) . " "
 			. "group by day, app, type"
 		);
 	};
@@ -196,11 +246,14 @@ sub _rollup_full_into_db() {
 		: &_rollup_count('select count(*) as n from appointments_daily');
 	my $days = defined $error ? 0
 		: &_rollup_count('select count(distinct day) as n from appointments_daily');
+	my $skipped = defined $error ? 0
+		: &_rollup_count('select count(*) as n from appointments where ' . &_rollup_invalid_ts($max));
 	return {
-		ok    => defined $error ? 0 : 1,
-		days  => $days,
-		rows  => $rows,
-		error => $error,
+		ok      => defined $error ? 0 : 1,
+		days    => $days,
+		rows    => $rows,
+		skipped => $skipped,
+		error   => $error,
 	};
 }
 
@@ -221,20 +274,23 @@ sub _rollup_in_zone($work) {
 	}
 	if (defined $error && length $error) {
 		return {
-			ok => 0, days => 0, rows => 0,
+			ok => 0, days => 0, rows => 0, skipped => 0,
 			error => ($error =~ s/\s+/ /gr),
 		};
 	}
 	return $result if ref $result eq 'HASH';
-	return { ok => 0, days => 0, rows => 0, error => 'the rollup returned no result' };
+	return { ok => 0, days => 0, rows => 0, skipped => 0, error => 'the rollup returned no result' };
 }
 
 # Rebuild everything and record that the first full pass has happened.
 sub rollup_rebuild(%opts) {
+	my $now = $opts{'now'};
+	$now = eval { &subs::rightNow() } unless defined $now && $now =~ /^\d+$/;
+	$now = 0 unless defined $now;
 	my $result = _rollup_in_zone(sub {
-		return { ok => 0, days => 0, rows => 0, error => 'the rollup table could not be created' }
+		return { ok => 0, days => 0, rows => 0, skipped => 0, error => 'the rollup table could not be created' }
 			unless &_rollup_ensure();
-		return &_rollup_full_into_db();
+		return &_rollup_full_into_db($now);
 	});
 	&_rollup_mark_ready() if $result && $result->{'ok'};
 	return $result;
@@ -259,22 +315,31 @@ sub rollup_refresh(%opts) {
 	$now = 0 unless defined $now;
 
 	return _rollup_in_zone(sub {
-		return { ok => 0, days => 0, rows => 0, error => 'the rollup table could not be created' }
+		return { ok => 0, days => 0, rows => 0, skipped => 0, error => 'the rollup table could not be created' }
 			unless &_rollup_ensure();
 		my @day = &_rollup_days($now, $days);
-		return { ok => 0, days => 0, rows => 0, error => 'the house clock could not be read' }
+		return { ok => 0, days => 0, rows => 0, skipped => 0, error => 'the house clock could not be read' }
 			unless @day;
-		return &_rollup_days_into_db(\@day);
+		return &_rollup_days_into_db(\@day, $now);
 	});
 }
 
-# The ops summary: is the table there, is it marked ready, and does its newest
-# day cover the newest appointment? `stale` is the one a cron check keys on.
-sub rollup_check() {
+# The ops summary: is the table there, is it marked ready, does its newest
+# VALID day cover the newest valid appointment, and does it hold days a bad
+# timestamp minted? `stale` is the one a cron check keys on.
+#
+# The latest query is bounded to the same plausible window as the aggregation.
+# An unbounded MAX once let a 15-digit audit timestamp return a NULL day (so the
+# real latest read "none") and let a 3024 day become the rollup's latest.
+sub rollup_check(%opts) {
+	my $now = $opts{'now'};
+	$now = eval { &subs::rightNow() } unless defined $now && $now =~ /^\d+$/;
+	$now = 0 unless defined $now;
+	my $max = &_rollup_max_ts($now);
 	my %out = (
 		ok => 1, ready => 0, table => 0, marker => 0, stale => 0,
 		rows => 0, days => 0, latest => undef, rollup_latest => undef,
-		error => undef,
+		bogus_days => 0, implausible => 0, error => undef,
 	);
 	my $exists = eval {
 		&subs::db_query(
@@ -289,37 +354,51 @@ sub rollup_check() {
 	$out{'ready'} = $out{'marker'} = &_rollup_ready();
 	$out{'stale'} = 1 unless $out{'marker'};
 
+	my $valid = &_rollup_valid_ts($max);
+	my $invalid = &_rollup_invalid_ts($max);
 	my $result = _rollup_in_zone(sub {
 		my $rows = eval { &subs::db_query('select count(*) as n from appointments_daily')->hashes->[0] };
 		my $days = eval { &subs::db_query('select count(distinct day) as n from appointments_daily')->hashes->[0] };
-		my $appt = eval { &subs::db_query('select count(*) as n from appointments where cast(timestamp as integer) > 0')->hashes->[0] };
-		unless ($rows && $days && $appt) {
-			$out{'ok'} = 0;
-			$out{'error'} = 'could not read appointments_daily';
-			$out{'stale'} = 1;
-			return undef;
+		my $appt = eval { &subs::db_query("select count(*) as n from appointments where $valid")->hashes->[0] };
+		my $implausible = eval { &subs::db_query("select count(*) as n from appointments where $invalid")->hashes->[0] };
+		unless ($rows && $days && $appt && $implausible) {
+			return { ok => 0, error => 'could not read the appointment rollup' };
 		}
 		my $latest = eval {
 			&subs::db_query(
-				"select $ROW_DAY as day from appointments where cast(timestamp as integer) > 0 "
+				"select $ROW_DAY as day from appointments where $valid "
 				. "order by cast(timestamp as integer) desc limit 1"
 			)->hashes->[0];
 		};
+		my @m = localtime(int($max / 1000));
+		my $max_day = POSIX::strftime('%Y-%m-%d', @m);
 		my $rollup_latest = eval {
-			&subs::db_query('select max(day) as day from appointments_daily')->hashes->[0];
+			&subs::db_query(
+				q{select max(day) as day from appointments_daily where day >= ? and day <= ?},
+				'2000-01-01', $max_day,
+			)->hashes->[0];
+		};
+		my $bogus = eval {
+			&subs::db_query(
+				q{select count(distinct day) as n from appointments_daily where day < ? or day > ?},
+				'2000-01-01', $max_day,
+			)->hashes->[0];
 		};
 		$out{'rows'} = 0 + ($rows->{'n'} // 0);
 		$out{'days'} = 0 + ($days->{'n'} // 0);
+		$out{'implausible'} = 0 + ($implausible->{'n'} // 0);
 		my $appt_rows = 0 + ($appt->{'n'} // 0);
 		$out{'latest'} = $latest ? $latest->{'day'} : undef;
 		$out{'rollup_latest'} = $rollup_latest ? $rollup_latest->{'day'} : undef;
+		$out{'bogus_days'} = $bogus ? 0 + ($bogus->{'n'} // 0) : 0;
 		$out{'stale'} = 1 if $appt_rows > 0 && $out{'rows'} == 0;
 		if (defined $out{'latest'} && length $out{'latest'}) {
 			$out{'stale'} = 1
 				unless defined $out{'rollup_latest'} && length $out{'rollup_latest'}
 					&& $out{'rollup_latest'} ge $out{'latest'};
 		}
-		return 1;
+		$out{'stale'} = 1 if $out{'bogus_days'} > 0;
+		return { ok => 1 };
 	});
 	if (ref $result eq 'HASH' && !$result->{'ok'}) {
 		$out{'ok'} = 0;

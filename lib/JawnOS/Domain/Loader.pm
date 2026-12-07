@@ -177,7 +177,7 @@ our %DOMAIN_MODULE;
 	# appointments log into appointments_daily, so per-day/per-app questions are
 	# a small indexed read. The private helpers are mapped because AUTOLOAD is
 	# the only way a domain name is reached (t/91 pins both directions).
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Rollup' for qw(rollup_refresh rollup_rebuild rollup_check _rollup_ready _rollup_mark_ready _rollup_ensure _rollup_days _rollup_count _rollup_days_into_db _rollup_full_into_db _rollup_in_zone);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Rollup' for qw(rollup_refresh rollup_rebuild rollup_check _rollup_ready _rollup_mark_ready _rollup_ensure _rollup_days _rollup_count _rollup_max_ts _rollup_valid_ts _rollup_invalid_ts _rollup_duration _rollup_days_into_db _rollup_full_into_db _rollup_in_zone);
 
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.

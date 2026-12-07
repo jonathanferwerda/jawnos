@@ -2,11 +2,15 @@
 # covers:    the daily appointment rollup: an existing database gets the table
 #            and its unique index from update_database, a full refresh buckets
 #            appointments by the HOUSE zone day (not the box's UTC day), count
-#            includes every row while total_ms sums only max(0, stop - start), a
-#            second pass replaces rather than duplicates, a deleted row drops out
-#            on the next refresh, DataQuery reads the aggregate by day, and the
-#            jawncode tick calls the refresh once without letting a failure fail
-#            the tick. Also pins the schema file and the script's usage exit.
+#            includes every plausible row while total_ms sums only
+#            max(0, stop - start) from a plausible stop, an instant outside
+#            2000-01-01..now+1day is skipped and reported (a 3024 or 1999 row
+#            never mints a day), check reports the latest valid day, --full
+#            clears a bogus day, a second pass replaces rather than duplicates,
+#            a deleted row drops out on the next refresh, DataQuery reads the
+#            aggregate by day, and the jawncode tick calls the refresh once
+#            without letting a failure fail the tick. Also pins the schema file
+#            and the script's usage exit.
 
 use strict;
 use warnings;
@@ -81,8 +85,14 @@ my $G      = $at->(6, 20);
 my $G_STOP = $G + 300_000;
 my $NOW    = $at->(12, 0);                                     # 07:00 house time
 
-&subs::db_query(q{delete from appointments where app = 'rollup_fixture'});
-&subs::db_query(q{delete from appointments_daily where app = 'rollup_fixture'});
+# An audit handful sits years in the future (one 15-digit instant has no date
+# at all) and a couple are before the epoch. Neither may become a rollup day.
+my $FUTURE = timegm(0, 0, 12, 4, 11, 1124) * 1000;             # 3024-12-04Z
+my $PAST   = timegm(0, 0, 12, 31, 11, 99) * 1000;              # 1999-12-31Z
+my $BAD_STOP = $at->(6, 30);                                   # valid start
+
+&subs::db_query(q{delete from appointments where app in ('rollup_fixture', 'rollup_future', 'rollup_past', 'rollup_badstop')});
+&subs::db_query(q{delete from appointments_daily where app in ('rollup_fixture', 'rollup_future', 'rollup_past', 'rollup_badstop')});
 &subs::db_query(q{delete from settings where app = '__president' and setting = 'rollup_ready'});
 for my $row (
 	[ 'rollup_fixture', $A, 'walk', undef ],
@@ -91,6 +101,9 @@ for my $row (
 	[ 'rollup_fixture', $D, 'walk', $D_STOP ],
 	[ 'rollup_fixture', $E, 'walk', $E_STOP ],
 	[ 'rollup_fixture', $G, 'run',  $G_STOP ],
+	[ 'rollup_future',  $FUTURE, 'walk', undef ],
+	[ 'rollup_past',    $PAST,   'walk', undef ],
+	[ 'rollup_badstop', $BAD_STOP, 'walk', $FUTURE ],
 ) {
 	&subs::db_query(
 		'insert into appointments (app, timestamp, type, stop_timestamp) values (?, ?, ?, ?)',
@@ -106,6 +119,27 @@ my $first = &subs::rollup_refresh(now => $NOW);
 ok($first->{'ok'}, 'the first refresh succeeds') or diag($first->{'error'} || '');
 ok($first->{'rows'} >= 3, 'the first pass is a full backfill (the marker was absent)');
 ok($first->{'rows'} > 0 && $first->{'days'} > 0, 'it reports rows and days');
+ok($first->{'skipped'} >= 2, 'the implausible future and past rows are reported as skipped')
+	or diag('skipped=' . ($first->{'skipped'} // 'undef'));
+
+is(&subs::db_query(q{select count(*) as n from appointments_daily where day like '3024%' or day like '1999%'})->hashes->[0]->{'n'},
+	0, 'a 3024 or 1999 instant never mints a rollup day');
+is(&subs::db_query(q{select count(*) as n from appointments_daily where app in ('rollup_future', 'rollup_past')})->hashes->[0]->{'n'},
+	0, 'a future-only or past-only app has no rollup row');
+my $bad_stop = &subs::db_query(
+	q{select count, total_ms from appointments_daily where app = 'rollup_badstop'}
+)->hashes->[0];
+is(0 + ($bad_stop->{'count'} // 0), 1, 'an implausible stop still leaves the row in its day');
+is(0 + ($bad_stop->{'total_ms'} // 0), 0, 'but its duration adds nothing');
+
+my $fresh = &subs::rollup_check(now => $NOW);
+ok($fresh->{'ok'}, 'rollup_check succeeds after the full refresh');
+is($fresh->{'stale'}, 0, 'the check is fresh');
+is($fresh->{'bogus_days'}, 0, 'no bogus rollup days');
+ok($fresh->{'implausible'} >= 2, 'the check reports the implausible appointment rows');
+ok(defined $fresh->{'latest'} && $fresh->{'latest'} !~ /^3024/,
+	'the latest appointment day is the valid one, not 3024');
+is($fresh->{'rollup_latest'}, $fresh->{'latest'}, 'the rollup covers the latest valid day');
 
 my $daily = &subs::db_query(
 	q{select day, app, type, count, total_ms, first_ts, last_ts from appointments_daily}
@@ -127,6 +161,20 @@ is(0 + $by{'2026-03-02/walk'}{'last_ts'},  $E, 'and ends at its last');
 
 is(0 + $by{'2026-03-02/run'}{'count'},   1, 'a second type is its own group');
 is(0 + $by{'2026-03-02/run'}{'total_ms'}, 300_000, 'its duration is summed independently');
+
+# ---------------------------------------------------------------- a bogus day is cleared
+&subs::db_query(
+	q{insert or replace into appointments_daily (day, app, type, count, total_ms) values ('3024-12-04', 'rollup_bogus', 'x', 1, 0)}
+);
+my $bogus = &subs::rollup_check(now => $NOW);
+is($bogus->{'bogus_days'}, 1, 'check sees a bogus rollup day');
+is($bogus->{'stale'}, 1, 'and calls the rollup stale');
+my $rebuilt = &subs::rollup_refresh(full => 1, now => $NOW);
+ok($rebuilt->{'ok'}, 'the full rebuild succeeds') or diag($rebuilt->{'error'} || '');
+ok($rebuilt->{'skipped'} >= 2, 'the rebuild reports the skipped rows');
+is(&subs::db_query(q{select count(*) as n from appointments_daily where day like '3024%'})->hashes->[0]->{'n'},
+	0, '--full removes the bogus day');
+is(&subs::rollup_check(now => $NOW)->{'stale'}, 0, 'and the check is fresh again');
 
 # ---------------------------------------------------------------- idempotent re-run
 my $second = &subs::rollup_refresh(days => 2, now => $NOW);

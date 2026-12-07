@@ -81,12 +81,14 @@ if ($opt{'check'}) {
 		(defined $result->{'latest'} && length $result->{'latest'} ? $result->{'latest'} : 'none');
 	printf "  rollup latest day: %s\n",
 		(defined $result->{'rollup_latest'} && length $result->{'rollup_latest'} ? $result->{'rollup_latest'} : 'none');
+	printf "  bogus rollup days: %d\n", ($result->{'bogus_days'} // 0);
+	printf "  skipped (implausible instants): %d\n", ($result->{'implausible'} // 0);
 	printf "  error: %s\n", $result->{'error'}
 		if defined $result->{'error'} && length $result->{'error'};
 }
 else {
-	printf "rolled up %d day(s), %d row(s)\n",
-		($result->{'days'} // 0), ($result->{'rows'} // 0);
+	printf "rolled up %d day(s), %d row(s), %d skipped\n",
+		($result->{'days'} // 0), ($result->{'rows'} // 0), ($result->{'skipped'} // 0);
 	printf STDERR "rollup_refresh: %s\n", $result->{'error'}
 		if defined $result->{'error'} && length $result->{'error'};
 }
@@ -97,14 +99,15 @@ sub usage {
 	my $text = <<'USAGE';
 usage: rollup_refresh.pl [--full] [--days N] [--check] [--json]
 
-  --full      rebuild every day from the appointment log
+  --full      rebuild every day from the appointment log (and clear bogus days)
   --days N    re-aggregate the last N house-zone days (default 2)
   --check     report whether the rollup is missing, ready or stale
   --json      print the result as JSON
   -h          this text
 
 One pass over appointments_daily: the jawncode tick already refreshes the last
-two days, and this backfills, widens the window, or checks the result.
+two days, and this backfills, widens the window, or checks the result. An
+instant outside 2000-01-01..now+1day is skipped and reported.
 USAGE
 	print { $code ? *STDERR : *STDOUT } $text;
 	exit $code;
