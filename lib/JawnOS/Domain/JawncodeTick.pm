@@ -492,7 +492,57 @@ sub jawncode_tick_run {
 	return $result && ref $result eq 'HASH' && $result->{'ok'} ? 1 : 0;
 }
 
+# SQLite's own statistics refresh. The planner reads those statistics, so one
+# run a day is enough; the marker lives in a synced setting beside the tick's
+# own. It is a lexical, not a named sub, so the domain loader map (and t/91)
+# needs no entry for it.
+my $DB_OPTIMIZE_APP      = '__president';
+my $DB_OPTIMIZE_SETTING  = 'db_optimize_last';
+my $DB_OPTIMIZE_INTERVAL = 24 * 60 * 60_000;
+
+my $db_optimize_maybe = sub {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	$now = &_jawncode_tick_number($now);
+	return 0 unless defined $now;
+	my $last = &_jawncode_tick_number(
+		eval { &subs::setting_grabber({ app => $DB_OPTIMIZE_APP, setting => $DB_OPTIMIZE_SETTING }) }
+	);
+	return 0 if defined $last && ($now - $last) < $DB_OPTIMIZE_INTERVAL;
+	# Nothing to optimize without a connection. A unit test that stubs every
+	# reader has no holder and must not open one.
+	return 0 unless ref $gb::database_holder eq 'HASH' && $gb::database_holder->{'db'};
+	my ($ok, $why) = (0, undef);
+	my $ran = eval {
+		my $res = &subs::db_query('PRAGMA optimize;');
+		$ok = defined $res ? 1 : 0;
+		$why = 'no result' unless $ok;
+		1;
+	};
+	unless ($ran) {
+		$ok = 0;
+		$why = $@ || 'unknown error';
+	}
+	if ($ok) {
+		eval {
+			&subs::setting_setter({
+				app => $DB_OPTIMIZE_APP, setting => $DB_OPTIMIZE_SETTING,
+				device => 'all', value => 0 + $now,
+			});
+		};
+		return 1;
+	}
+	$why = 'unknown error' unless defined $why && length $why;
+	$why =~ s/\s+/ /g;
+	eval { $subs::log->error('db optimize failed: ' . $why) } if $subs::log;
+	return 0;
+};
+
 sub jawncode_tick_tick {
+	# The daily statistics refresh rides this tick before the due check, so it
+	# happens even when jawncode scheduling is off. It is eval'd and never fails
+	# the tick: a locked or missing database only logs, and the next tick retries.
+	eval { $db_optimize_maybe->(); 1 };
 	return 0 unless &jawncode_tick_due();
 	return &jawncode_tick_run();
 }
