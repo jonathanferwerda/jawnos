@@ -1,0 +1,277 @@
+# tests-for: lib/JawnOS/Domain/DataQuery.pm lib/JawnOS/Domain/DataCatalog.pm lib/JawnOS/Domain/Loader.pm
+# covers:    the typed read engine: a validated plan (table/metric/column/filters/
+#            range/group/order/limit) becomes a parameterized SELECT over a
+#            catalogued table, with epoch/money/duration coercion from the
+#            catalogue hints, a clamped limit, and the app_allow/visible_app row
+#            gate. Unknown tables, columns, ops, keys and values are refused by
+#            name. Also checks the prompt block is compact and cached.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JawnOSTest;
+
+# --------------------------------------------------------------- the fixture
+# A table of our own keeps the numbers independent of the house rows the
+# harness copies in. The column names carry the catalogue hints the engine is
+# meant to honour: timestamp is an epoch instant, duration is milliseconds,
+# total is money, and app is the row-level gate.
+&subs::db_query('drop table if exists dq_appointments');
+&subs::db_query(<<'SQL');
+create table dq_appointments (
+	id integer primary key autoincrement,
+	app text,
+	timestamp text,
+	duration text,
+	total text,
+	type text,
+	name text
+)
+SQL
+
+my $day_ms = 86_400_000;
+my $t0     = ts(2026, 1, 5, 12, 0, 0);
+my @fixture = (
+	{ app => 'alpha',  timestamp => $t0,             duration => 1000, total => 10, type => 'walk', name => 'a1' },
+	{ app => 'alpha',  timestamp => $t0 + $day_ms,   duration => 2000, total => 20, type => 'walk', name => 'a2' },
+	{ app => 'beta',   timestamp => $t0 + 2*$day_ms, duration => 3000, total => 30, type => 'run',  name => 'b1' },
+	{ app => 'secret', timestamp => $t0 + 3*$day_ms, duration => 4000, total => 40, type => 'walk', name => 's1' },
+);
+for my $row (@fixture) {
+	&subs::db_query(
+		'insert into dq_appointments (app, timestamp, duration, total, type, name) values (?, ?, ?, ?, ?, ?)',
+		@{$row}{qw(app timestamp duration total type name)}
+	);
+}
+
+# The catalogue caches the table list for the life of the process; drop the
+# caches so it sees the table we just created.
+{
+	no warnings 'once';
+	$subs::DATA_CATALOG_TABLES = undef;
+	%subs::DATA_CATALOG_TABLE_SET = ();
+	%subs::DATA_CATALOG_COLUMNS = ();
+	%subs::DATA_CATALOG_TABLE = ();
+}
+
+# --------------------------------------------------------------- registration
+ok( subs::provides('data_query_run'),    'data_query_run is in the domain map' );
+ok( subs::provides('data_query_sql'),    'data_query_sql is in the domain map' );
+ok( subs::provides('data_query_prompt_facts'), 'data_query_prompt_facts is in the domain map' );
+
+# --------------------------------------------------------------- count / group
+my $res = &subs::data_query_run({ table => 'dq_appointments', metric => 'count' });
+is( $res->{'ok'}, 1, 'a count plan runs' );
+is( $res->{'row_count'}, 1, 'an ungrouped count is one row' );
+is_deeply( $res->{'columns'}, ['count'], 'the count column is named count' );
+is( $res->{'rows'}[0]{'count'}, 4, 'it counts every row' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count', group => ['app'],
+});
+is( $res->{'ok'}, 1, 'a grouped count runs' );
+is( $res->{'row_count'}, 3, 'one row per app' );
+is_deeply( $res->{'columns'}, [ 'app', 'count' ], 'group columns come before the metric' );
+my %by_app = map { $_->{'app'} => $_->{'count'} } @{ $res->{'rows'} };
+is_deeply( \%by_app, { alpha => 2, beta => 1, secret => 1 }, 'the groups count correctly' );
+
+# --------------------------------------------------------------- aggregates
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'sum', column => 'duration',
+});
+is( $res->{'rows'}[0]{'sum_duration'}, 10_000, 'sum adds the duration column' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'avg', column => 'duration',
+});
+cmp_ok( $res->{'rows'}[0]{'avg_duration'}, '==', 2500, 'avg averages the duration column' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'max', column => 'total',
+});
+cmp_ok( $res->{'rows'}[0]{'max_total'}, '==', 40, 'max reads a money column' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'sum', column => 'duration', group => ['type'],
+});
+is( $res->{'row_count'}, 2, 'a sum can group' );
+is_deeply( $res->{'columns'}, [ 'type', 'sum_duration' ], 'the grouped sum names its alias' );
+
+# --------------------------------------------------------------- filters
+my $count = sub {
+	my ($filters) = @_;
+	return &subs::data_query_run({
+		table => 'dq_appointments', metric => 'count', filters => $filters,
+	});
+};
+is( $count->([ { column => 'app', op => '=', value => 'alpha' } ])->{'rows'}[0]{'count'},
+	2, '= filters a value' );
+is( $count->([ { column => 'app', op => '!=', value => 'alpha' } ])->{'rows'}[0]{'count'},
+	2, '!= filters a value' );
+is( $count->([ { column => 'duration', op => '>=', value => 2000 } ])->{'rows'}[0]{'count'},
+	3, '>= compares a duration number' );
+is( $count->([ { column => 'duration', op => '<', value => 3000 } ])->{'rows'}[0]{'count'},
+	2, '< compares a duration number' );
+is( $count->([ { column => 'app', op => 'in', value => [ 'alpha', 'beta' ] } ])->{'rows'}[0]{'count'},
+	3, 'in takes an array' );
+is( $count->([ { column => 'name', op => 'like', value => 'a%' } ])->{'rows'}[0]{'count'},
+	2, 'like matches a string' );
+is( $count->([ { column => 'name', op => 'not_like', value => 'a%' } ])->{'rows'}[0]{'count'},
+	2, 'not_like excludes a string' );
+
+# A group of conditions is ANDed.
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count',
+	filters => [
+		{ column => 'app', op => '=', value => 'alpha' },
+		{ column => 'duration', op => '>', value => 1000 },
+	],
+});
+is( $res->{'rows'}[0]{'count'}, 1, 'filters combine with AND' );
+
+# --------------------------------------------------------------- range + time
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => '2026-01-06', to => '2026-01-07' },
+});
+is( $res->{'rows'}[0]{'count'}, 1, 'a date range is compared in epoch milliseconds' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => '2026-01-06T00:00:00Z', to => '2026-01-08T00:00:00Z' },
+});
+is( $res->{'rows'}[0]{'count'}, 2, 'an ISO Z range is accepted' );
+
+my $sql = &subs::data_query_sql({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => '2026-01-06', to => '2026-01-07' },
+});
+is( $sql->{'ok'}, 1, 'data_query_sql builds a statement' );
+is( $sql->{'bind'}[0], ts(2026, 1, 6), 'a bare date becomes midnight UTC in ms' );
+is( $sql->{'bind'}[1], ts(2026, 1, 7), 'the range end is converted too' );
+
+my $seconds = int( ts(2026, 1, 6) / 1000 );
+$sql = &subs::data_query_sql({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => $seconds },
+});
+is( $sql->{'bind'}[0], ts(2026, 1, 6), 'a 10-digit epoch is read as seconds' );
+
+$sql = &subs::data_query_sql({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => ts(2026, 1, 6) },
+});
+is( $sql->{'bind'}[0], ts(2026, 1, 6), 'a 13-digit epoch is already milliseconds' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count',
+	range => { column => 'timestamp', from => 'yesterday' },
+});
+ok( !$res->{'ok'}, 'an unreadable time is refused' );
+like( $res->{'error'}, qr{dq_appointments\.timestamp .*epoch},
+	'the time error names the column' );
+
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'count',
+	filters => [ { column => 'duration', op => '=', value => 'long' } ],
+});
+ok( !$res->{'ok'}, 'a non-numeric duration is refused' );
+like( $res->{'error'}, qr{dq_appointments\.duration .*number},
+	'the number error names the column' );
+
+# --------------------------------------------------------------- order + limit
+$res = &subs::data_query_run({
+	table => 'dq_appointments', metric => 'rows',
+	order => { column => 'duration', dir => 'desc' }, limit => 2,
+});
+is( $res->{'row_count'}, 2, 'limit caps the rows returned' );
+ok( $res->{'truncated'}, 'truncated says another row existed' );
+is_deeply( [ map { $_->{'name'} } @{ $res->{'rows'} } ], [ 's1', 'b1' ],
+	'order desc sorts before the limit' );
+
+$res = &subs::data_query_run({ table => 'dq_appointments', metric => 'rows' });
+is( $res->{'row_count'}, 4, 'the default limit keeps every fixture row' );
+ok( !$res->{'truncated'}, 'nothing was truncated' );
+is( $res->{'provenance'}{'limit'}, 50, 'the provenance records the default limit' );
+
+$sql = &subs::data_query_sql({ table => 'dq_appointments', metric => 'rows', limit => 999 });
+is( $sql->{'bind'}[ -1 ], 201, 'a limit over the cap fetches the capped total plus one' );
+$res = &subs::data_query_run({ table => 'dq_appointments', metric => 'rows', limit => 999 });
+is( $res->{'provenance'}{'limit'}, 200, 'the provenance records the hard cap' );
+
+# --------------------------------------------------------------- refusals
+my @refused = (
+	[ { table => 'no_such_table', metric => 'count' }, qr/unknown table 'no_such_table'/ ],
+	[ { table => 'dq_appointments', metric => 'sum', column => 'no_such_column' },
+		qr/unknown column 'no_such_column'/ ],
+	[ { table => 'dq_appointments', metric => 'median' }, qr/unknown metric 'median'/ ],
+	[ { table => 'dq_appointments', metric => 'count',
+		filters => [ { column => 'app', op => 'regex', value => 'x' } ] },
+		qr/unknown filter operator 'regex'/ ],
+	[ { table => 'dq_appointments', metric => 'count', sql => 'drop table x' },
+		qr/unknown plan key 'sql'/ ],
+	[ { table => 'dq_appointments', metric => 'rows',
+		order => { column => 'name', dir => 'sideways' } },
+		qr/unknown order direction 'sideways'/ ],
+	[ { table => 'dq_appointments', metric => 'rows',
+		order => { column => 'no_such_column', dir => 'asc' } },
+		qr/unknown order column 'no_such_column'/ ],
+	[ { table => 'dq_appointments', metric => 'count',
+		filters => [ { column => 'app', op => 'in', value => 'alpha' } ] },
+		qr/'in' .* array/ ],
+	[ { table => 'dq_appointments', metric => 'rows', group => ['app'] },
+		qr/group needs a count/ ],
+);
+for my $case (@refused) {
+	my ($plan, $pattern) = @$case;
+	my $out = &subs::data_query_run($plan);
+	ok( !$out->{'ok'}, 'a bad plan is refused' );
+	like( $out->{'error'}, $pattern, "the refusal names the fault: $pattern" );
+}
+
+# --------------------------------------------------------------- privacy gate
+$res = &subs::data_query_run(
+	{ table => 'dq_appointments', metric => 'rows' },
+	app_allow => [ 'alpha', 'beta' ],
+);
+is( $res->{'row_count'}, 3, 'app_allow keeps only the visible apps' );
+ok( ( !grep { $_->{'app'} eq 'secret' } @{ $res->{'rows'} } ),
+	'the SQL-level app filter hides the secret app' );
+
+$res = &subs::data_query_run(
+	{ table => 'dq_appointments', metric => 'rows' },
+	visible_app => sub { $_[0] ne 'secret' },
+);
+is( $res->{'row_count'}, 3, 'visible_app drops a row after the read' );
+ok( ( !grep { $_->{'app'} eq 'secret' } @{ $res->{'rows'} } ),
+	'the post-read gate hides the secret app' );
+
+$res = &subs::data_query_run(
+	{ table => 'dq_appointments', metric => 'count', group => ['app'] },
+	visible_app => sub { $_[0] eq 'alpha' },
+);
+is( $res->{'row_count'}, 1, 'visible_app filters grouped results too' );
+is( $res->{'rows'}[0]{'app'}, 'alpha', 'only the visible group survives' );
+is( $res->{'rows'}[0]{'count'}, 2, 'the surviving count is intact' );
+is( $res->{'provenance'}{'dropped'}, 2, 'the provenance records the dropped groups' );
+
+$res = &subs::data_query_run(
+	{ table => 'dq_appointments', metric => 'count' },
+	app_allow => [],
+);
+is( $res->{'rows'}[0]{'count'}, 0, 'an empty allowlist reads nothing, not everything' );
+
+# --------------------------------------------------------------- prompt facts
+my $facts = &subs::data_query_prompt_facts();
+ok( defined $facts && length $facts, 'prompt facts are a non-empty string' );
+cmp_ok( length($facts), '<', 2048, 'prompt facts stay under 2 KB' );
+like( $facts, qr/metric/, 'the block describes the plan' );
+like( $facts, qr/appointments/, 'the block names the main tables' );
+like( $facts, qr/epoch ms/, 'the block carries the time hint' );
+is( &subs::data_query_prompt_facts(), $facts, 'the prompt facts are cached per process' );
+
+done_testing();

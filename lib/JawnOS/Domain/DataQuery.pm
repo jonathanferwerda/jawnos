@@ -1,0 +1,554 @@
+package subs;
+
+# DataQuery: the typed read engine behind a general data question.
+#
+# A caller (the Guide action, a future report) hands over a small plan, never a
+# SQL string: which catalogued table, which metric, which columns, filters, a
+# range, a grouping, an order and a limit. Every table and column is checked
+# against DataCatalog before any SQL exists; only a name the live schema already
+# returned is ever quoted, and every caller value is bound. A plan carrying an
+# unknown table, column, metric, operator, order direction or key is refused by
+# name instead of being interpreted.
+#
+# The public shape:
+#   data_query_run($plan, %opts)  -> { ok, columns, rows, row_count, truncated,
+#                                      provenance, error } (executes)
+#   data_query_sql($plan)         -> { ok, sql, bind, error } (builds only)
+#   data_query_prompt_facts()     -> compact plan/table/unit summary for a prompt
+#
+# Plan:
+#   { table => 'appointments',
+#     metric => 'count'|'rows'|'sum'|'avg'|'min'|'max',
+#     column => 'duration',
+#     filters => [ { column => 'app', op => '=', value => 'x' } ],
+#     range => { column => 'timestamp', from => ..., to => ... },
+#     group => [ 'app' ],
+#     order => { column => 'timestamp', dir => 'desc' },
+#     limit => 50 }
+#
+# Allowed filter ops: = != < <= > >= in like not_like. `in` takes an arrayref;
+# `like`/`not_like` take a string. The default limit is 50 and the hard cap is
+# 200; the executor fetches one extra row so `truncated` is honest.
+#
+# Time/unit coercion follows the hints DataCatalog already carries: an `epoch_ms`
+# column accepts epoch seconds/milliseconds, `YYYY-MM-DDTHH:MM:SSZ` or
+# `YYYY-MM-DD` and is stored as milliseconds; a `duration` (ms) or money column
+# accepts a number. A value that does not fit its column is a named error.
+#
+# Privacy is a row gate, not the model's job. `%opts` may carry `app_allow` (an
+# arrayref of app names) - an `app IN (...)` predicate is added when the table
+# has an `app` column - and `visible_app` (a coderef) which drops rows after the
+# read. A table without an `app` column has no row-level gate.
+use strict;
+use warnings;
+use utf8;
+use feature 'signatures';
+no warnings 'experimental::signatures';
+
+use Time::Local qw(timegm);
+
+our $DATA_QUERY_PROMPT_FACTS;
+
+my %DATA_QUERY_METRIC = map { $_ => 1 } qw(count rows sum avg min max);
+my %DATA_QUERY_OP = map { $_ => 1 } qw(= != < <= > >= in like not_like);
+my %DATA_QUERY_PLAN_KEY = map { $_ => 1 } qw(table metric column filters range group order limit);
+my %DATA_QUERY_FILTER_KEY = map { $_ => 1 } qw(column op value);
+my %DATA_QUERY_RANGE_KEY = map { $_ => 1 } qw(column from to);
+my %DATA_QUERY_ORDER_KEY = map { $_ => 1 } qw(column dir);
+
+my $DATA_QUERY_LIMIT_DEFAULT = 50;
+my $DATA_QUERY_LIMIT_MAX = 200;
+
+# --- the public entry points -------------------------------------------------
+
+# Execute a validated plan. The result always carries every key, so a caller can
+# read `error` without a second test; `provenance` records the SQL that ran.
+sub data_query_run($plan, %opts) {
+	my $built = _data_query_build($plan, \%opts);
+	unless ($built->{'ok'}) {
+		return {
+			ok => 0, columns => [], rows => [], row_count => 0,
+			truncated => 0, provenance => {}, error => $built->{'error'},
+		};
+	}
+
+	my ($db) = &subs::database_grabber();
+	return _data_query_result_error($built, 'the database is not available')
+		unless $db;
+
+	my $results = eval { $db->query($built->{'sql'}, @{ $built->{'bind'} }) };
+	return _data_query_result_error($built, 'query failed: ' . _data_query_error_text($@))
+		if $@ || !$results;
+
+	my $all = eval { $results->hashes };
+	return _data_query_result_error($built, 'query failed: ' . _data_query_error_text($@))
+		if $@;
+
+	# The SQL asks for limit+1 so `truncated` means "there was another row", not
+	# "the caller happened to land on the cap". `hashes` returns a Mojo::Collection
+	# (or an arrayref), both of which list-dereference.
+	my @rows = $all ? @$all : ();
+	my $truncated = 0;
+	if (@rows > $built->{'limit'}) {
+		$truncated = 1;
+		@rows = @rows[ 0 .. $built->{'limit'} - 1 ];
+	}
+
+	# The row-level visibility gate; SQL already restricted which apps could be
+	# read when app_allow was given, and this drops anything the caller's own
+	# visibility rule still refuses.
+	my $dropped = 0;
+	if (ref $opts{'visible_app'} eq 'CODE' && $built->{'has_app'}) {
+		my @kept;
+		for my $row (@rows) {
+			if (exists $row->{'app'} && !$opts{'visible_app'}->($row->{'app'})) {
+				$dropped++;
+				next;
+			}
+			push @kept, $row;
+		}
+		@rows = @kept;
+	}
+
+	my %provenance = %{ $built->{'provenance'} };
+	$provenance{'dropped'} = $dropped if $dropped;
+
+	return {
+		ok         => 1,
+		columns    => $built->{'columns'},
+		rows       => \@rows,
+		row_count  => scalar @rows,
+		truncated  => $truncated ? 1 : 0,
+		provenance => \%provenance,
+		error      => undef,
+	};
+}
+
+# Build the SQL and binds without touching the database. Tests and logs use this
+# to prove what the engine would run, and the Guide's action can show it.
+sub data_query_sql($plan) {
+	my $built = _data_query_build($plan, {});
+	return {
+		ok => 0, sql => undef, bind => [],
+		error => $built->{'error'},
+	} unless $built->{'ok'};
+	return {
+		ok => 1, sql => $built->{'sql'}, bind => $built->{'bind'},
+		error => undef,
+	};
+}
+
+# A compact block for the Guide's system prompt: the plan shape, the main tables
+# and their columns, the house words DataCatalog maps, and the unit/time hints.
+# Kept well under 2 KB and cached: the catalogue reads are PRAGMA-only and this
+# is asked once per process.
+sub data_query_prompt_facts() {
+	return $DATA_QUERY_PROMPT_FACTS if defined $DATA_QUERY_PROMPT_FACTS;
+
+	my @main = qw(
+		appointments notes people settings mailbox warehouse
+		staged_appointments continent usage_sessions store_shift tickets devices
+	);
+	my @tables;
+	for my $table (@main) {
+		my $spec = &subs::data_catalog_table($table) or next;
+		my @columns = map { $_->{'name'} } @{ $spec->{'columns'} || [] };
+		next unless @columns;
+		# Eight columns keeps the block useful without naming every LONGTEXT
+		# bookkeeping field the model never asks about.
+		@columns = @columns[ 0 .. 7 ] if @columns > 8;
+		push @tables, $table . '(' . join(',', @columns) . ')';
+	}
+
+	my %synonym;
+	for my $word (qw(person appointment calendar money place note task measure device)) {
+		my $hits = &subs::data_catalog_search($word);
+		next unless ref $hits eq 'ARRAY' && @$hits;
+		my $table = $hits->[0]->{'table'};
+		$synonym{$word} = $table if defined $table && length $table;
+	}
+
+	my $text = 'Data query plan: {table, metric: count|rows|sum|avg|min|max, column, '
+		. 'filters:[{column,op,value}], range:{column,from,to}, group:[column], '
+		. 'order:{column,dir}, limit}. '
+		. 'Ops: = != < <= > >= in like not_like; in takes an array. '
+		. 'limit defaults to 50, max 200. '
+		. 'Tables: ' . join(' ', @tables) . '. '
+		. 'House words: ' . join(', ', map { $_ . '=' . $synonym{$_} } sort keys %synonym) . '. '
+		. 'Units/time: timestamp/created/... are epoch ms; duration/idle_ms are ms; '
+		. 'total/amount/balance are dollars. A date accepts epoch ms, ISO Z, or YYYY-MM-DD. '
+		. 'Read-only: never insert, update or delete.';
+
+	$DATA_QUERY_PROMPT_FACTS = $text;
+	return $text;
+}
+
+# --- validation and SQL ------------------------------------------------------
+
+# Validate the plan and return either { ok => 0, error } or a built statement:
+# { ok, sql, bind, columns, limit, has_app, provenance }. Nothing here executes;
+# data_query_run is the only caller that does.
+sub _data_query_build($plan, $opts) {
+	$opts = {} unless ref $opts eq 'HASH';
+	return _data_query_fail('a query plan must be a hash')
+		unless ref $plan eq 'HASH';
+
+	for my $key (sort keys %$plan) {
+		return _data_query_fail("unknown plan key '$key'")
+			unless $DATA_QUERY_PLAN_KEY{$key};
+	}
+
+	my $table = $plan->{'table'};
+	return _data_query_fail('the plan needs a table')
+		unless defined $table && !ref $table && length $table;
+	my $table_spec = &subs::data_catalog_table($table)
+		or return _data_query_fail("unknown table '$table'");
+
+	my $metric = lc($plan->{'metric'} // 'rows');
+	return _data_query_fail("unknown metric '$metric'")
+		unless $DATA_QUERY_METRIC{$metric};
+
+	my $column = $plan->{'column'};
+	my $column_spec;
+	if (defined $column && length $column) {
+		$column_spec = _data_query_column($table, $column)
+			or return _data_query_fail("unknown column '$column' on table '$table'");
+	}
+	if ($metric =~ /\A(?:sum|avg|min|max)\z/ && !$column_spec) {
+		return _data_query_fail("metric '$metric' needs a column");
+	}
+
+	my @where;
+	my @bind;
+
+	# Filters
+	my $filters = $plan->{'filters'};
+	if (defined $filters) {
+		return _data_query_fail("'filters' must be an array")
+			unless ref $filters eq 'ARRAY';
+		for my $filter (@$filters) {
+			my $error = _data_query_filter($table, $filter, \@where, \@bind);
+			return _data_query_fail($error) if defined $error;
+		}
+	}
+
+	# Range
+	my $range = $plan->{'range'};
+	if (defined $range) {
+		return _data_query_fail("'range' must be a hash")
+			unless ref $range eq 'HASH';
+		for my $key (sort keys %$range) {
+			return _data_query_fail("unknown range key '$key'")
+				unless $DATA_QUERY_RANGE_KEY{$key};
+		}
+		my $range_col = $range->{'column'};
+		return _data_query_fail('the range needs a column')
+			unless defined $range_col && !ref $range_col && length $range_col;
+		my $range_spec = _data_query_column($table, $range_col)
+			or return _data_query_fail("unknown column '$range_col' on table '$table'");
+		return _data_query_fail("range on '$range_col' needs from or to")
+			unless defined $range->{'from'} || defined $range->{'to'};
+		my $quote = _data_query_quote($range_col);
+		for my $end (qw(from to)) {
+			next unless defined $range->{$end};
+			my ($ok, $value) = _data_query_value($range_spec, $range->{$end});
+			return _data_query_fail($value) unless $ok;
+			push @where, $quote . ($end eq 'from' ? ' >= ?' : ' <= ?');
+			push @bind, $value;
+		}
+	}
+
+	# Grouping
+	my @group;
+	my $group = $plan->{'group'};
+	if (defined $group) {
+		return _data_query_fail("'group' must be an array")
+			unless ref $group eq 'ARRAY';
+		my %seen;
+		for my $name (@$group) {
+			return _data_query_fail('a group column must be a name')
+				unless defined $name && !ref $name && length $name;
+			_data_query_column($table, $name)
+				or return _data_query_fail("unknown column '$name' on table '$table'");
+			next if $seen{$name}++;
+			push @group, $name;
+		}
+		if (@group && $metric eq 'rows') {
+			return _data_query_fail("group needs a count/sum/avg/min/max metric");
+		}
+	}
+
+	# The row-level app gate: only a table that carries `app` can be narrowed.
+	my $has_app = _data_query_column($table, 'app') ? 1 : 0;
+	my $app_gate = 0;
+	if ($has_app && ref $opts->{'app_allow'} eq 'ARRAY') {
+		$app_gate = 1;
+		my @allowed = @{ $opts->{'app_allow'} };
+		if (@allowed) {
+			push @where, _data_query_quote('app')
+				. ' IN (' . join(', ', ('?') x @allowed) . ')';
+			push @bind, @allowed;
+		}
+		else {
+			# An empty allowlist must read nothing, and `IN ()` is not SQL.
+			push @where, '0 = 1';
+		}
+	}
+
+	# The select list, in output order: group columns first, then the metric.
+	my @select;
+	push @select, map { _data_query_quote($_) } @group;
+	my @columns = @group;
+	my $alias;
+	if ($metric eq 'rows') {
+		push @select, '*';
+		@columns = map { $_->{'name'} } @{ $table_spec->{'columns'} || [] };
+	}
+	elsif ($metric eq 'count') {
+		$alias = 'count';
+		push @select, 'count(*) AS ' . _data_query_quote($alias);
+		push @columns, $alias;
+	}
+	else {
+		$alias = _data_query_alias($metric, $column);
+		push @select, uc($metric) . '(' . _data_query_quote($column) . ') AS '
+			. _data_query_quote($alias);
+		push @columns, $alias;
+	}
+
+	# Ordering: a catalogued column or one of the selected aggregate aliases.
+	my ($order_column, $order_dir);
+	my $order = $plan->{'order'};
+	if (defined $order) {
+		return _data_query_fail("'order' must be a hash")
+			unless ref $order eq 'HASH';
+		for my $key (sort keys %$order) {
+			return _data_query_fail("unknown order key '$key'")
+				unless $DATA_QUERY_ORDER_KEY{$key};
+		}
+		$order_column = $order->{'column'};
+		return _data_query_fail('the order needs a column')
+			unless defined $order_column && !ref $order_column && length $order_column;
+		my $known = _data_query_column($table, $order_column)
+			|| (defined $alias && $order_column eq $alias);
+		return _data_query_fail("unknown order column '$order_column' on table '$table'")
+			unless $known;
+		$order_dir = lc($order->{'dir'} // 'asc');
+		$order_dir = 'asc' if $order_dir eq '';
+		return _data_query_fail("unknown order direction '$order_dir'")
+			unless $order_dir eq 'asc' || $order_dir eq 'desc';
+	}
+
+	my $limit = _data_query_limit($plan->{'limit'});
+
+	my $sql = 'SELECT ' . join(', ', @select) . ' FROM ' . _data_query_quote($table);
+	$sql .= ' WHERE ' . join(' AND ', @where) if @where;
+	$sql .= ' GROUP BY ' . join(', ', map { _data_query_quote($_) } @group) if @group;
+	$sql .= ' ORDER BY ' . _data_query_quote($order_column) . ' ' . uc($order_dir)
+		if defined $order_column;
+	$sql .= ' LIMIT ?';
+
+	# One past the limit proves whether more rows existed.
+	my @all_bind = (@bind, $limit + 1);
+
+	return {
+		ok      => 1,
+		sql     => $sql,
+		bind    => \@all_bind,
+		columns => \@columns,
+		limit   => $limit,
+		has_app => $has_app,
+		provenance => {
+			table   => $table,
+			metric  => $metric,
+			column  => $column,
+			filters => $plan->{'filters'} || [],
+			range   => $plan->{'range'},
+			group   => \@group,
+			order   => defined $order_column
+				? { column => $order_column, dir => $order_dir } : undef,
+			limit   => $limit,
+			app_gate => $app_gate,
+			sql     => $sql,
+			bind    => \@all_bind,
+		},
+	};
+}
+
+# One filter turns into one predicate, or a named error. `in` needs an arrayref,
+# `like`/`not_like` a string, and every other op a single coerced value.
+sub _data_query_filter($table, $filter, $where, $bind) {
+	return 'each filter must be a hash' unless ref $filter eq 'HASH';
+	for my $key (sort keys %$filter) {
+		return "unknown filter key '$key'" unless $DATA_QUERY_FILTER_KEY{$key};
+	}
+	my $column = $filter->{'column'};
+	return 'a filter needs a column'
+		unless defined $column && !ref $column && length $column;
+	my $spec = _data_query_column($table, $column)
+		or return "unknown column '$column' on table '$table'";
+	my $op = lc($filter->{'op'} // '');
+	return "unknown filter operator '$op'" unless $DATA_QUERY_OP{$op};
+	return "filter on '$column' needs a value" unless exists $filter->{'value'};
+	my $value = $filter->{'value'};
+	my $quote = _data_query_quote($column);
+
+	if ($op eq 'in') {
+		return "filter 'in' on '$column' needs an array"
+			unless ref $value eq 'ARRAY';
+		my @values;
+		for my $item (@$value) {
+			my ($ok, $normal) = _data_query_value($spec, $item);
+			return $normal unless $ok;
+			push @values, $normal;
+		}
+		if (@values) {
+			push @$where, $quote . ' IN (' . join(', ', ('?') x @values) . ')';
+			push @$bind, @values;
+		}
+		else {
+			# An empty IN list matches nothing; `IN ()` is a syntax error.
+			push @$where, '0 = 1';
+		}
+		return undef;
+	}
+
+	if ($op eq 'like' || $op eq 'not_like') {
+		return "filter '$op' on '$column' needs a string value"
+			if ref $value || !defined $value;
+		push @$where, $quote . ($op eq 'like' ? ' LIKE ?' : ' NOT LIKE ?');
+		push @$bind, $value;
+		return undef;
+	}
+
+	my ($ok, $normal) = _data_query_value($spec, $value);
+	return $normal unless $ok;
+	my $sql_op = $op eq '!=' ? '<>' : $op;
+	push @$where, $quote . " $sql_op ?";
+	push @$bind, $normal;
+	return undef;
+}
+
+# A verified column spec, or undef. Every identifier passes through here first.
+sub _data_query_column($table, $column) {
+	return undef unless defined $column && !ref $column && length $column;
+	return &subs::data_catalog_column($table, $column);
+}
+
+# Coerce one value for a column. Returns (1, value) or (0, named_error). An
+# epoch-millisecond column is converted; a duration/money column must be a
+# number; anything else is passed through as text.
+sub _data_query_value($spec, $value) {
+	my $name = $spec->{'table'} . '.' . $spec->{'name'};
+	my $time = $spec->{'time'} // '';
+	my $unit = $spec->{'unit'} // '';
+
+	if ($time eq 'epoch_ms') {
+		my ($ok, $out) = _data_query_epoch_ms($value);
+		return $ok ? (1, $out) : (0, $name . ' ' . $out);
+	}
+	if ($time eq 'duration' || $unit eq 'dollars') {
+		my ($ok, $out) = _data_query_numeric($value);
+		return $ok ? (1, $out) : (0, $name . ' ' . $out);
+	}
+	return (0, $name . ' needs a value') unless defined $value && !ref $value;
+	return (1, $value);
+}
+
+# `epoch_ms` accepts a 10+ digit epoch number (seconds or milliseconds), an ISO
+# timestamp ending in Z, or a bare date. Everything becomes milliseconds. A
+# 13+ digit number is already milliseconds; a 10-12 digit one is seconds.
+sub _data_query_epoch_ms($value) {
+	return (0, 'is not an epoch time or date')
+		unless defined $value && !ref $value && length $value;
+	my $text = $value;
+	$text =~ s/\A\s+//;
+	$text =~ s/\s+\z//;
+
+	if ($text =~ /\A(\d{10,})(?:\.\d+)?\z/) {
+		my $digits = $1;
+		return (1, length($digits) >= 13 ? int($digits) : int($digits) * 1000);
+	}
+	if ($text =~ /\A(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})(?:\.\d+)?Z?\z/) {
+		my ($y, $mo, $d, $h, $mi, $s) = ($1, $2, $3, $4, $5, $6);
+		return (0, 'is not a valid date')
+			unless _data_query_date_ok($y, $mo, $d, $h, $mi, $s);
+		return (1, timegm($s, $mi, $h, $d, $mo - 1, $y) * 1000);
+	}
+	if ($text =~ /\A(\d{4})-(\d{2})-(\d{2})\z/) {
+		my ($y, $mo, $d) = ($1, $2, $3);
+		return (0, 'is not a valid date')
+			unless _data_query_date_ok($y, $mo, $d, 0, 0, 0);
+		return (1, timegm(0, 0, 0, $d, $mo - 1, $y) * 1000);
+	}
+	return (0, 'is not an epoch time or date');
+}
+
+sub _data_query_date_ok($year, $month, $day, $hour, $minute, $second) {
+	return 0 unless $month >= 1 && $month <= 12;
+	return 0 unless $day >= 1 && $day <= 31;
+	return 0 unless $hour >= 0 && $hour <= 23;
+	return 0 unless $minute >= 0 && $minute <= 59;
+	return 0 unless $second >= 0 && $second <= 60;
+	return 1;
+}
+
+sub _data_query_numeric($value) {
+	return (0, 'is not a number')
+		unless defined $value && !ref $value
+			&& $value =~ /\A[-+]?(?:\d+(?:\.\d*)?|\.\d+)\z/;
+	return (1, 0 + $value);
+}
+
+# The output name of an aggregate, e.g. sum_duration. Kept stable so an order
+# plan can name it and a reader can recognise it.
+sub _data_query_alias($metric, $column) {
+	return $metric . '_' . $column;
+}
+
+# Default 50, hard cap 200. A missing or unusable limit is the default; anything
+# over the cap is cut to it.
+sub _data_query_limit($value) {
+	return $DATA_QUERY_LIMIT_DEFAULT
+		unless defined $value && !ref $value && $value =~ /\A\d+\z/;
+	my $limit = int($value);
+	return $DATA_QUERY_LIMIT_DEFAULT if $limit < 1;
+	return $DATA_QUERY_LIMIT_MAX if $limit > $DATA_QUERY_LIMIT_MAX;
+	return $limit;
+}
+
+# A catalogued identifier, safely quoted. The name is only ever one DataCatalog
+# returned, but the quotes are escaped anyway so the helper is safe on its own.
+sub _data_query_quote($name) {
+	my $quoted = $name;
+	$quoted =~ s/"/""/g;
+	return '"' . $quoted . '"';
+}
+
+sub _data_query_fail($error) {
+	return { ok => 0, error => $error, sql => undef, bind => [] };
+}
+
+# An execution failure still returns the full result shape, with the SQL that
+# was attempted in provenance so a log can say what was refused.
+sub _data_query_result_error($built, $error) {
+	return {
+		ok         => 0,
+		columns    => $built->{'columns'} || [],
+		rows       => [],
+		row_count  => 0,
+		truncated  => 0,
+		provenance => $built->{'provenance'} || {},
+		error      => $error,
+	};
+}
+
+sub _data_query_error_text($error) {
+	my $text = defined $error ? $error : '';
+	$text =~ s/\s+/ /g;
+	$text =~ s/\A\s+|\s+\z//g;
+	$text = 'unknown database error' unless length $text;
+	return $text;
+}
+
+1;

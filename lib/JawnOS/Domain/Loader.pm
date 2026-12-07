@@ -166,6 +166,13 @@ our %DOMAIN_MODULE;
 	# the only way a domain name is reached (t/91 pins both directions).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataCatalog' for qw(data_catalog_tables data_catalog_table data_catalog_search data_catalog_column _data_catalog_table_known _data_catalog_columns _data_catalog_name_score _data_catalog_hit);
 
+	# The typed query engine: a caller's plan (table/metric/columns/filters/range)
+	# is validated against the catalogue, then built into a parameterized SELECT.
+	# Time/unit values are coerced from the same hints and the app gate is applied
+	# as a row filter. The private helpers are mapped because AUTOLOAD is the only
+	# way a domain name is reached (t/91 pins both directions).
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::DataQuery' for qw(data_query_run data_query_sql data_query_prompt_facts _data_query_build _data_query_filter _data_query_column _data_query_value _data_query_epoch_ms _data_query_date_ok _data_query_numeric _data_query_alias _data_query_limit _data_query_quote _data_query_fail _data_query_result_error _data_query_error_text);
+
 # True for a domain function this loader can provide. Tests use it instead of
 # `defined &subs::name`, which would be false until the module is loaded.
 sub provides { return exists $DOMAIN_MODULE{ $_[0] // '' } }
