@@ -128,6 +128,59 @@ copy("$tmp/pos/a/ep1.mp4", "$tmp/seal/sealed.enc");
 	}
 }
 
+# --- a short opening is found at the default minimum -------------------------
+# The Music player draws Skip Intro only for a window longer than six seconds,
+# but the old fifteen-second default dropped a ten-second title sequence
+# before the player ever saw it. These runs pass no --min, so the default is the
+# contract under test: a ten-second opening is kept, a six-second sting is not.
+make_path("$tmp/short/a", "$tmp/short/b", "$tmp/sting/a", "$tmp/sting/b");
+build(
+	'-i', $hero, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:2,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:10,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=2:18,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/short/a/ep1.mp4",
+);
+build(
+	'-i', $bros, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:8,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:10,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=8:24,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/short/b/ep2.mp4",
+);
+build(
+	'-i', $hero, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:2,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:6,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=2:20,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/sting/a/ep1.mp4",
+);
+build(
+	'-i', $bros, '-i', $gel, '-filter_complex',
+	'[0:a]atrim=0:8,asetpts=PTS-STARTPTS[p0];[1:a]atrim=0:6,asetpts=PTS-STARTPTS[p1];'
+		. '[0:a]atrim=8:24,asetpts=PTS-STARTPTS[p2];[p0][p1][p2]concat=n=3:v=0:a=1[o]',
+	'-map', '[o]', '-ac', '1', '-ar', '44100', '-c:a', 'aac', '-y', "$tmp/sting/b/ep2.mp4",
+);
+{
+	my ($rc, $out) = run_script('--json', "$tmp/short");
+	is($rc, 0, 'a short intro at the default minimum exits 0');
+	my $doc = decode($out);
+	ok($doc, 'the short-intro report is JSON') or diag($out);
+	is(scalar @{ $doc->{episodes} || [] }, 2, 'a ten-second opening is kept');
+	my ($e1) = grep { $_->{file} =~ m{/a/ep1\.mp4$} } @{ $doc->{episodes} || [] };
+	my ($e2) = grep { $_->{file} =~ m{/b/ep2\.mp4$} } @{ $doc->{episodes} || [] };
+	ok($e1 && $e2, 'both short-form clips are reported');
+	if ($e1 && $e2) {
+		cmp_ok(abs($e1->{start} - 2), '<=', 1, 'the short opening starts at its offset');
+		cmp_ok(abs(($e1->{end} - $e1->{start}) - 10), '<=', 2, 'and keeps its ten-second length');
+		cmp_ok(abs($e2->{start} - 8), '<=', 1, 'in the second episode too');
+		cmp_ok(abs(($e2->{end} - $e2->{start}) - 10), '<=', 2, 'with the same length');
+	}
+}
+{
+	my ($rc, $out) = run_script('--json', "$tmp/sting");
+	is($rc, 0, 'a six-second sting exits 0');
+	my $doc = decode($out);
+	is(scalar @{ $doc->{episodes} || [] }, 0, 'a sting below the default floor is not an intro');
+}
+
 # --- a long form and a short form are kept apart ----------------------------
 # The Simpsons has a long and a short opening. Four episodes: two share a 20 s
 # passage, two share only its first 8 s. Each episode's own window must keep its

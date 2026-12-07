@@ -43,6 +43,11 @@ my $REFINE = 40;      # +/- frames around the coarse offset, after the window
 my $HD     = 12;      # frames match when the Hamming distance is this or less
 my $STRONG = 8;       # a real repeat matches far closer than a coincidental one
 my $DENSITY = 0.55;   # a run must be this matched to count as the intro
+# The shortest opening a scan keeps, unless --min overrides it. The Music
+# player draws Skip Intro only for a window longer than six seconds, so eight
+# leaves the trim a short form can lose at either edge while still refusing a
+# one-off sting. Fifteen was the old floor and missed short title sequences.
+my $MIN = 8;
 my @EXTS   = qw(mp4 mkv webm m4v avi mov mpg mpeg ts);
 
 # popcount for every 16-bit half, so two lookups cover a 32-bit Hamming distance
@@ -54,7 +59,7 @@ my @POP = map {
 } 0 .. 65535;
 
 my %opt = (
-	json => 0, progress => 0, limit => 420, min => 15, max => 120, coverage => 0.6,
+	json => 0, progress => 0, limit => 420, min => $MIN, max => 120, coverage => 0.6,
 	# A season scan compares a few spread episodes first. `fast` uses a coarser
 	# window grid; it is on by default once the season has enough episodes to
 	# make the grid safe. --full is the old exhaustive, precise pass.
@@ -908,7 +913,7 @@ sub match_reference {
 	return undef if $span <= 0;
 	my $secs = $span / $RATE;
 	my $density = $m / $span;
-	my $min = $opt->{'min'} || 15;
+	my $min = $opt->{'min'} || $MIN;
 	my $max = $opt->{'max'} || 120;
 	return undef if $secs < $min || $secs > $max || $density < $DENSITY;
 	return {
