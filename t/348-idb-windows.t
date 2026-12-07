@@ -318,12 +318,18 @@ like($emerge, qr/function jawnosEmergePreviewHeaderUpdate\(app, header_html, sta
 	'the picture update is its own step');
 like($emerge, qr/header: String\(header_html\)/,
 	'it patches the kept strip beside the picture');
-like($emerge, qr/if \(!value \|\| !value\.preview\) \{ return false; \}/,
-	'and never invents a picture for a record that has none');
+like($emerge, qr/if \(!value \|\| \(!value\.preview && !value\.shell\)\) \{ return false; \}/,
+	'and patches every record the desk keeps - a shell or a picture - never inventing one');
 like($emerge, qr/if \(String\(value\.header \|\| ''\) === String\(header_html\)\) \{ return false; \}/,
 	'an unchanged strip is not written again');
-like($emerge, qr/return !\(stored && at && at < stored\);/,
+like($emerge, qr/if \(stored && at && at < stored\) \{ return false; \}/,
 	'an older header loses to the strip already on the disk');
+like($emerge, qr/value\.shell = value\.shell\.replace\([^;]*appointment_header_background[^;]*String\(header_html\)/,
+	'the stored shell wears the new strip too, so a reload does not paint the old one');
+like($emerge, qr/!jawnosWindowsPublicNow\(null, \{ allow_private_place: true \}\)/,
+	'a live private grant writes no strip');
+like($windows, qr/jawnosEmergePreviewHeaderUpdate\(app, incoming_header\.outerHTML, rendered_stamp\)/,
+	'an opened window writes the header it was rendered with');
 like($store, qr/function jawnosWindowsSave\(identity, patch, guard\)/,
 	'the store lets a patch refuse itself inside the write chain');
 like($store, qr/if \(typeof guard == 'function' && !guard\(value\)\) \{ return false; \}/,
@@ -371,8 +377,12 @@ const newer = '<div class="appointment_header_background" last_update="200">H</d
 	const guard = saves[0].guard;
 	check('a newer push is accepted', guard({ preview: 'x', header: '<div class="appointment_header_background" last_update="100"></div>' }) === true);
 	check('an older push is refused', guard({ preview: 'x', header: '<div class="appointment_header_background" last_update="300"></div>' }) === false);
-	check('a record with no picture is refused', guard({ header: newer }) === false);
+	check('a record with no picture or shell is refused', guard({ header: newer }) === false);
 	check('an unchanged strip is not written', guard({ preview: 'x', header: newer }) === false);
+	const shell_rec = { shell: '<div class="appointment"><div class="appointment_header_background" last_update="100">old</div><span class="walkman_controls"></span></div>' };
+	check('a shell-only record is patched', guard(shell_rec) === true);
+	check('and its stored strip is the new one', shell_rec.shell.indexOf('last_update="200"') >= 0 && shell_rec.shell.indexOf('old') < 0);
+	check('while the rest of the shell stays', shell_rec.shell.indexOf('walkman_controls') >= 0);
 	ctx.jawnosEmergePreviews.Coffee.header = '<div class="appointment_header_background" last_update="300"></div>';
 	await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 200);
 	check('an older push does not replace the newer memory strip', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);
@@ -381,6 +391,16 @@ const newer = '<div class="appointment_header_background" last_update="200">H</d
 	const off = await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 300);
 	check('the off mode writes nothing', off === false && saves.length === before);
 	check('and leaves the picture alone', ctx.jawnosEmergePreviews.Coffee.header.indexOf('300') >= 0);
+	indexed = true;
+	let public_now = true;
+	ctx.jawnosWindowsPublicNow = function () { return public_now; };
+	public_now = false;
+	const before_private = saves.length;
+	const private_off = await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 400);
+	check('a live private grant writes nothing', private_off === false && saves.length === before_private);
+	public_now = true;
+	const public_back = await ctx.jawnosEmergePreviewHeaderUpdate('Coffee', newer, 400);
+	check('and the same write lands once the grant is gone', public_back === true && saves.length === before_private + 1);
 	process.exit(failures ? 1 : 0);
 })();
 JS

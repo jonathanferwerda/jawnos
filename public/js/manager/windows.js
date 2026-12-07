@@ -627,6 +627,13 @@ function windowMaker(response, fragment) {
 		}
 		jws = undefined;
 		if (carry_on == 1) {
+			// The render is the header's newest state. Keep the app's stored picture
+			// and shell current even when the window was opened rather than pushed:
+			// the next prediction then paints what this window is showing.
+			if (incoming_header && typeof jawnosEmergePreviewHeaderUpdate == 'function') {
+				var rendered_stamp = Number(incoming_header.getAttribute('last_updated') || incoming_header.getAttribute('last_update') || 0) || 0;
+				jawnosEmergePreviewHeaderUpdate(app, incoming_header.outerHTML, rendered_stamp);
+			}
 			// A Weather window re-rendered by a background refresh lost its
 			// reading with the old markup; ask for it again. Its own opener does
 			// the same on a restore, and weatherLoad drops the duplicate.

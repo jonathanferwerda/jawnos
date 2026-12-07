@@ -78,10 +78,10 @@ function jawnosHeaderApply(app, html, timestamp) {
 	var incoming_stamp = jawnosHeaderStamp(incoming) || Number(timestamp || 0) || 0;
 	var header = $('.wind[app="' + app + '"]').find('.appointment_header_background');
 	if (!header.length) {
-		// The window is closed, but the press-time picture is still the app's
-		// record on the disk. A relayed write or a merge updates this header
-		// without re-rendering the window, so write the strip into that record
-		// too; otherwise the next press paints the state from before the write.
+		// The window is closed, so there is nothing live to replace. A relayed
+		// write or a merge still updates this header, and the app's stored shell
+		// and prediction are the only copies a reload or a press can paint, so the
+		// strip is written into the record here.
 		if (typeof jawnosEmergePreviewHeaderUpdate == 'function') {
 			jawnosEmergePreviewHeaderUpdate(app, html, incoming_stamp);
 		}

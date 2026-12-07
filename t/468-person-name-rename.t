@@ -96,6 +96,15 @@ $appointment->('new-1', 'jon_ferwerda', 'measure');
 # An unrelated app that must not move.
 $appointment->('other-1', 'breakfast', 'measure');
 
+# Each spelling has a cached wrapper and header; a merge must drop both rather
+# than relabel one onto the other (a lookup could then serve the empty view the
+# target had).
+foreach my $cached ( [ 'jonathan_ferwerda', 'old-tpl', 'template' ], [ 'jonathan_ferwerda', 'old-hdr', 'header' ],
+	[ 'jon_ferwerda', 'new-tpl', 'template' ], [ 'jon_ferwerda', 'new-hdr', 'header' ] ) {
+	$db->query('insert into cache (app, context, device, server_time, timestamp, warranty, uuid, data) values (?,?,?,?,?,?,?,?)',
+		$cached->[0], $cached->[2], 'computer', $now, $now, $now, $cached->[1], '');
+}
+
 my $count = sub {
 	my ($table, $where, @args) = @_;
 	return $db->query("select count(*) from $table where $where", @args)->arrays->[0][0];
@@ -122,6 +131,8 @@ is(scalar @{$phones}, 2, 'the contacts either spelling held are kept');
 my $marker = $db->query("select app, value from settings where setting = 'name_change'")->hashes;
 is(scalar @{$marker}, 1, 'one name_change marker records the rename for a peer');
 is($marker->[0]->{'app'}, 'jon_ferwerda', 'the marker names the app it landed on');
+is($count->('cache', "uuid in ('old-tpl','old-hdr','new-tpl','new-hdr')"), 0,
+	'both spellings\' cached wrapper and header are dropped, not relabelled onto the merged app');
 
 # --- a spelling that gives the same app key moves nothing --------------------
 &subs::setting_setter({ app => 'me', setting => 'my_name', value => 'Jon  Ferwerda',

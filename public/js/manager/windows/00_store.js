@@ -402,7 +402,10 @@ function jawnosWindowsIdentityOf(el) {
 // disk or a closed connection must never take the window down with it. A caller
 // whose patch must lose to a newer write (a header push against a preview save)
 // passes a guard: it runs inside the same turn of the chain as the read, against
-// the record as it stands, and returns false to leave the record untouched.
+// the record as it stands, and returns false to leave the record untouched. A
+// guard may also rewrite the record it is handed (a header push puts the new
+// strip into the stored shell as well as the header field); that rewrite is what
+// the write then seals.
 function jawnosWindowsSave(identity, patch, guard) {
 	var run = function () {
 		if (!identity || !patch) { return Promise.resolve(false); }

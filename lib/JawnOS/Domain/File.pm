@@ -839,7 +839,12 @@ sub cache_get {
 	my $returner;
 	my $query = &subs::db_select_simple('cache', ['data','uuid','warranty','server_time','timestamp'], $params);
 	my $results = $query ? $query->hashes : [];
-	if ($shared && scalar @{$results} > 1) {
+	# The key is not unique, so a write race - or a row a rename left behind - can
+	# leave more than one row for the same app and context. The newest write is the
+	# one the app is wearing; a cache read must never return the older copy just
+	# because the database handed it back first. This was shared-only before and a
+	# merge could keep serving a stale wrapper or an empty header.
+	if (scalar @{$results} > 1) {
 		@{$results} = sort { ($b->{'server_time'} || $b->{'timestamp'} || 0) <=> ($a->{'server_time'} || $a->{'timestamp'} || 0) } @{$results};
 	}
 	my $result = $results->[0];

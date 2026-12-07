@@ -44,6 +44,12 @@ like($grabber, qr/header_only => 1,/,
 	'an open does not re-arm the alarms the start/stop already set');
 like($grabber, qr/broadcast => 'no',/,
 	'and does not broadcast another header beside its own response');
+like($grabber, qr/my \$fresh = &subs::appt_header_printer\(\{\s*app => \$app,/s,
+	'a cached wrapper still draws the live header instead of painting the cached strip');
+like($grabber, qr/\$cached =~ s\{<div class="appointment_header_background"/,
+	'and only the strip is replaced, keeping the rest of the cached window');
+like($grabber, qr/render the whole window from the rows/,
+	'a wrapper with no strip to replace falls back to a full render');
 
 # --- the header is the fast half, with no fork of its own -------------------
 

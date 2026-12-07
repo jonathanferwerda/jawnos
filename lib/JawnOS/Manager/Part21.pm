@@ -510,8 +510,29 @@ sub centre_view_grabber($data) {
 		if (!&subs::app_hidden_now($app)) {
 			if (my $cache_data = &subs::cache_get({ context => 'template', app => $app })) {
 				if (($cache_data->{'signature'} || '') eq $signature && ($data->{'cached'} ne 'no' || $cache_data->{'timestamp'} + 200 > $server_time)) {
-					my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => $app, contents => $cache_data->{'contents'} }, $timestamp);
-					return $window;
+					# The body may be cached, but the header is a living part of the
+					# window: a relayed write or a merge changes it without touching this
+					# wrapper, and a cached empty strip is exactly what a reopened window
+					# shows. Draw the strip again and splice it into the cached view, so
+					# opening a window is always the moment the header catches up - without
+					# paying for the whole window render the cache exists to avoid.
+					my $cached_ref = $cache_data->{'contents'};
+					my $cached = ref $cached_ref ? "$cached_ref" : ($cached_ref // '');
+					my $fresh = &subs::appt_header_printer({
+						app => $app,
+						timestamp => $timestamp || &subs::rightNow(),
+						source => 'centre_view_grabber',
+						broadcast => 'no',
+						header_only => 1,
+					});
+					$fresh = "$fresh" if ref $fresh;
+					if (defined $fresh && length $fresh
+						&& $cached =~ s{<div class="appointment_header_background"[\s\S]*?</div>}{$fresh}e) {
+						my $window = &Manager::window_maker({ user_agent => $c->param('user_agent'), app => $app, contents => $cached }, $timestamp);
+						return $window;
+					}
+					# a wrapper with no strip to replace is not trusted as a shortcut:
+					# fall through and render the whole window from the rows
 				}
 			}
 		}

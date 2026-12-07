@@ -506,14 +506,32 @@ sub setting_setter {
 		my @u = sort split ' ', $tables;
 		foreach my $t ( @u ) {
 			# a rename is a fact about the app, not about history: the sync log is
-			# the record of deletions already made and must keep its own names
-			next if $t eq 'sync_log';
+			# the record of deletions already made and must keep its own names, and a
+			# cache is a rendered view of the app rather than a row about it. Moving a
+			# cached wrapper or header onto the target would leave two views beside
+			# one name - one of them the empty state the target had - and a lookup can
+			# only return one of them. Drop both below instead.
+			next if $t eq 'sync_log' || $t eq 'cache';
 			if (eval { $db->query('select app from ' . $t . ' limit 1') } ) {
 				&db_update($t, { app => $value, server_time => $server_time }, { app => $app });
 			}
 			else {
 
 			}
+		}
+		# The rows are under the new name now, and neither app's cached wrapper or
+		# header describes the merged view. Drop both, then draw the header the
+		# merge left: a peer learns the rename through sync and has no close/open
+		# frame of its own, so this is the only redraw it gets, and the origin's open
+		# window must not be served the wrapper it had before the rows moved.
+		if ($value ne $app) {
+			foreach my $cached_app ( $app, $value ) {
+				&cache_delete({ app => $cached_app, context => 'template' });
+				&cache_delete({ app => $cached_app, context => 'header' });
+			}
+			# a failed render must not lose the rename itself
+			eval { &subs::appt_header_printer({ app => $value, timestamp => &subs::rightNow() }); };
+			&Websocket::send('tab', { console => &Websocket::console_command('calculator') });
 		}
 		unless ($sync) {
 			&Websocket::send('server', { console => &Websocket::console_command('closeButton', &subs::html_name($app)), timestamp => $timestamp });

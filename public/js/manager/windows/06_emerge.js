@@ -1502,14 +1502,18 @@ function jawnosEmergeHeaderStamp(header_html) {
 // A header push names the app's newest strip. The record the next press paints
 // keeps that strip beside the picture, and a relayed write or a merge updates
 // the header without re-rendering the window - so it is written here too, or
-// the prediction shows the strip from before the write. The store's write chain
-// reads and checks the stamp in one turn, so a preview saved at the same moment
-// cannot be overwritten by an older header.
+// the prediction shows the strip from before the write. The shell a reload
+// restores keeps the same strip in its markup, so it is replaced in place as
+// well: the prediction and the restored window both read the state this write
+// left. The store's write chain reads and checks the stamp in one turn, so a
+// preview saved at the same moment cannot be overwritten by an older header.
 function jawnosEmergePreviewHeaderUpdate(app, header_html, stamp) {
 	app = String(app || '');
 	if (!app || app == 'Denied' || !header_html) { return Promise.resolve(false); }
 	if (typeof jawnosWindowsIndexOn == 'function' && !jawnosWindowsIndexOn()) { return Promise.resolve(false); }
 	if (typeof jawnosWindowsSave != 'function') { return Promise.resolve(false); }
+	// a live private grant never writes, even a strip
+	if (typeof jawnosWindowsPublicNow == 'function' && !jawnosWindowsPublicNow(null, { allow_private_place: true })) { return Promise.resolve(false); }
 	var at = Number(stamp || 0);
 	if (!(at > 0)) { at = 0; }
 	// the parsed picture is what this session's next press draws
@@ -1518,15 +1522,26 @@ function jawnosEmergePreviewHeaderUpdate(app, header_html, stamp) {
 		var held_stamp = jawnosEmergeHeaderStamp(held.header);
 		if (!at || !held_stamp || at >= held_stamp) { held.header = String(header_html); }
 	}
-	// a picture is the only thing this record can update: no picture, no press
+	// Every header change is written, not only one that arrives while the window
+	// is open. A record the desk already keeps is a shell (the window a reload
+	// paints) and/or a picture (the prediction a press paints); the strip travels
+	// with both. An app with no record has nothing to paint, and a private app is
+	// never written, so no new record is created here.
 	return jawnosWindowsSave(jawnosWindowsIdentity(app, {}), {
 		app: app,
 		header: String(header_html)
 	}, function (value) {
-		if (!value || !value.preview) { return false; }
+		if (!value || (!value.preview && !value.shell)) { return false; }
 		if (String(value.header || '') === String(header_html)) { return false; }
 		var stored = jawnosEmergeHeaderStamp(value.header);
-		return !(stored && at && at < stored);
+		if (stored && at && at < stored) { return false; }
+		// the shell carries the strip in its markup, not only in the header field:
+		// replace it there too, or a reload would paint the old strip for the round
+		// trip before the server's render arrives
+		if (typeof value.shell == 'string' && /<div class="appointment_header_background"/.test(value.shell)) {
+			value.shell = value.shell.replace(/<div class="appointment_header_background"[\s\S]*?<\/div>/, String(header_html));
+		}
+		return true;
 	});
 }
 

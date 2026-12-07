@@ -8,11 +8,13 @@ use warnings;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use Sereal::Encoder qw(encode_sereal);
 use JawnOSTest;
 
 # The domain layer is lazy: load the real definition before the local *subs::
 # stubs below, or a later module load would replace them.
 subs::preload('cache_set');
+subs::preload('cache_get');
 
 # The smallest stand-in for a Mojo::SQLite::Results: what cache_set asks of it
 # is ->hashes (a row lookup) and, for a write, ->rows.
@@ -96,5 +98,25 @@ $lookup_fails = 1;
 	_install();
 }
 is_deeply([ $printed->() ], [ 'select' ], 'an unreadable row is left alone, not overwritten or deleted');
+
+# --- a duplicated key answers with the newest row ---------------------------
+# A rename relabelled an old wrapper or header onto an app, or two workers raced
+# the insert, so one key can have two rows. The newest write is the one the app
+# is wearing; a read must not return the older copy just because it came first.
+{
+	my @seen;
+	local $subs::device = 'computer';
+	local *subs::db_select_simple = sub {
+		my ($table, $columns, $params) = @_;
+		push @seen, { %{$params} };
+		return FakeRows->new(2, [
+			{ data => encode_sereal({ contents => 'old' }), uuid => 'old-row', warranty => $NOW, server_time => 1000, timestamp => 1000 },
+			{ data => encode_sereal({ contents => 'new' }), uuid => 'new-row', warranty => $NOW, server_time => 2000, timestamp => 2000 },
+		]);
+	};
+	my $got = &subs::cache_get({ app => 'coffee', context => 'template' });
+	is($got->{'contents'}, 'new', 'a duplicated key answers with the newest row');
+	is($seen[0]->{'device'}, 'computer', 'and the read stays scoped to this device');
+}
 
 done_testing();
