@@ -40,9 +40,21 @@ like($js, qr/if \(!text && musicSubtitle\.cues && musicSubtitle\.cues\.length\)/
 	'the remote viewer falls back to the parsed cues');
 like($markup, qr/id="<%= \$miss %>_subtitle_overlay"/, 'the player markup has the overlay');
 like($markup, qr/class="media_subtitle_overlay"/, 'with its own class');
-like($style, qr/\.media_subtitle_overlay\.shown \{ display: block; \}/, 'and the style shows it');
+like($style, qr/\.media_subtitle_overlay\.shown \{ display: flex; \}/, 'and the style shows it as a flex box');
 like($style, qr/\.media_subtitle_overlay \{[^}]*z-index: 14;/s,
 	'the overlay stays under the player bar (z-index 16), so its More tools panel is never covered');
+like($js, qr/function musicSubtitleOverlayHide\(\)/, 'a new track or mode clears the line');
+like($js, qr/function musicSubtitleOverlayPlace\(\)/, 'the line is laid on the picture rectangle');
+like($js, qr/function musicSubtitlePictureEl\(\)/, 'the picture is the engine overlay or #video');
+like($js, qr/function musicSubtitleNow\(v\)/, 'cues read the presented picture time');
+like($js, qr/musicPicture\.lag/, 'the measured picture lag is the correction');
+like($js, qr/else \{\s*musicSubtitleOverlayHide\(\);/, 'a film the engine does not draw clears the line');
+like($js, qr/class="music_subtitle_line"/, 'the line has its own span');
+like($style, qr/\.media_subtitle_overlay\.music_subtitle_overlay_thumb \{ z-index: 1300; \}/,
+	'the list thumbnail does not cover the line');
+like($style, qr/\.media_subtitle_overlay \.music_subtitle_line \{/, 'the line wraps inside the picture');
+like($help, qr/presented moment/, 'the help says the line follows the picture');
+like($help, qr/old line is cleared instead of left up/, 'and that a later film clears it');
 like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
 	'the help says the engine picture draws the sidecar');
 

@@ -4757,6 +4757,7 @@ function musicSubtitleHide() {
 function musicSubtitleReset() {
 	var track = document.getElementById('video_subtitles');
 	musicSubtitleStopPoll();
+	if (typeof musicSubtitleOverlayHide === 'function') { musicSubtitleOverlayHide(); }
 	if (!track) { return; }
 	musicSubtitleHide();
 	track.removeAttribute('src');
@@ -4867,6 +4868,19 @@ function musicSubtitleCueAt(cues, now) {
 	return '';
 }
 
+// The element's clock runs ahead of the picture on screen, and the player keeps
+// the sound with the picture. The overlay must read the presented moment, or a
+// slow engine picture makes every line early; musicPicture.lag is that gap in
+// seconds. A browser film measures a frame or so, so its cues barely move.
+function musicSubtitleNow(v) {
+	var now = (v && typeof v.currentTime === 'number') ? v.currentTime
+		: ((typeof musicIntroNow === 'function') ? musicIntroNow() : 0);
+	var lag = (typeof musicPicture !== 'undefined' && musicPicture)
+		? (parseFloat(musicPicture.lag) || 0) : 0;
+	if (lag > 0) { now -= lag; }
+	return (isFinite(now) && now > 0) ? now : 0;
+}
+
 function musicSubtitleEngineOnly(file) {
 	file = file || musicSubtitle.file || '';
 	if (typeof musicEngineOnlyFile == 'function' && musicEngineOnlyFile(file)) { return true; }
@@ -4887,20 +4901,78 @@ function musicSubtitleOverlayStop() {
 	}
 }
 
+// Clear the drawn line as well as stop its timer. A new track, a mode change or
+// a film the engine does not draw must remove the last episode's line, not
+// leave it on screen with no timer left to repaint it.
+function musicSubtitleOverlayHide() {
+	if (typeof musicSubtitleOverlayStop === 'function') { musicSubtitleOverlayStop(); }
+	if (typeof musicSubtitleOverlayEl !== 'function') { return; }
+	var el = musicSubtitleOverlayEl();
+	if (!el.length) { return; }
+	el.removeClass('shown').find('.music_subtitle_line').text('');
+}
+
+// The element whose picture is on screen: the engine's overlay when it is the
+// media, otherwise #video.
+function musicSubtitlePictureEl() {
+	if (typeof musicVideoPrimary === 'function' && musicVideoPrimary()) { return music_video_mse.overlay; }
+	return document.getElementById('video');
+}
+
+// Lay the line inside the picture's own rectangle. The overlay was otherwise a
+// window-wide band: in the list it covered the track list and ran past the
+// corner thumbnail, and its viewport-sized type grew wider than the film. The
+// font follows the picture's width, so a thumbnail gets a small line and the
+// theatre gets the large one.
+function musicSubtitleOverlayPlace() {
+	var el = musicSubtitleOverlayEl();
+	if (!el.length) { return; }
+	var pic = musicSubtitlePictureEl();
+	if (!pic || typeof pic.getBoundingClientRect !== 'function') { return; }
+	var rect = pic.getBoundingClientRect();
+	if (!rect || rect.width < 1 || rect.height < 1) { return; }
+	var parent = el[0].offsetParent;
+	var base = (parent && typeof parent.getBoundingClientRect === 'function')
+		? parent.getBoundingClientRect() : { left: 0, top: 0 };
+	var big = (typeof musicPictureBig === 'function') && musicPictureBig();
+	var size = Math.max(11, Math.min(34, rect.width * 0.032));
+	el.css({
+		left: (rect.left - base.left) + 'px',
+		top: (rect.top - base.top) + 'px',
+		width: rect.width + 'px',
+		height: rect.height + 'px',
+		right: 'auto',
+		bottom: 'auto',
+		'font-size': size.toFixed(1) + 'px',
+		'padding-bottom': big ? '120px' : '6%'
+	});
+	// In the list the corner thumbnail is above the bar; the line has to be
+	// above the thumbnail too, or the picture covers it.
+	el.toggleClass('music_subtitle_overlay_thumb', !big);
+}
+
 function musicSubtitleOverlayPaint() {
 	var el = musicSubtitleOverlayEl();
 	if (!el.length) { return; }
 	var text = '';
 	if (!musicSubtitle.ended && musicSubtitle.cues && musicSubtitle.cues.length) {
-		text = musicSubtitleCueAt(musicSubtitle.cues, musicIntroNow());
+		text = musicSubtitleCueAt(musicSubtitle.cues, musicSubtitleNow());
 	}
-	if (el.text() !== text) { el.text(text); }
+	var line = el.find('.music_subtitle_line');
+	if (!line.length) {
+		el.empty();
+		line = $('<span class="music_subtitle_line"></span>').appendTo(el);
+	}
+	if (line.text() !== text) { line.text(text); }
 	el.toggleClass('shown', !!text);
+	// Place it once it is visible: a display:none overlay has no offsetParent,
+	// and its first frame would otherwise be measured against the viewport.
+	if (text) { musicSubtitleOverlayPlace(); }
 }
 
 function musicSubtitleOverlayArm() {
 	if (musicSubtitleMode() === 'none' || !musicSubtitleEngineOnly()) {
-		musicSubtitleOverlayStop();
+		musicSubtitleOverlayHide();
 		return;
 	}
 	if (musicSubtitle.overlayTimer) { return; }
@@ -4935,6 +5007,7 @@ function musicSubtitleLoadText(url) {
 
 function musicSubtitleSetSrc(url) {
 	if (musicSubtitleEngineOnly()) { musicSubtitleLoadText(url); return; }
+	musicSubtitleOverlayHide();
 	var track = document.getElementById('video_subtitles');
 	var src = musicSubtitleUrl(url);
 	if (!track || !src) { return; }
@@ -5066,7 +5139,7 @@ function musicSubtitleTrackStart(url, entry) {
 	musicSubtitle.cancelled = {};
 	musicSubtitle.cues = [];
 	musicSubtitle.ended = 0;
-	musicSubtitleOverlayStop();
+	musicSubtitleOverlayHide();
 	// A new picture starts with no generation row on screen; a season run for
 	// this folder paints its bar again on the next scan tick.
 	musicSubtitleProgressHide();
@@ -5082,8 +5155,7 @@ function musicSubtitleApplyMode(mode, entry) {
 		musicSubtitleReset();
 		musicSubtitle.cues = [];
 		musicSubtitle.ended = 0;
-		musicSubtitleOverlayStop();
-		musicSubtitleOverlayPaint();
+		musicSubtitleOverlayHide();
 		musicSubtitleStatus('');
 		return;
 	}
@@ -6985,6 +7057,9 @@ function mediaMaker(data) {
 							if (!musicSubtitle.cues.length && musicSubtitleMode() !== 'none' && musicSubtitle.url && musicSubtitle.overlayLoadedFor !== musicSubtitle.file) {
 								musicSubtitleLoadText(musicSubtitle.url);
 							}
+						}
+						else {
+							musicSubtitleOverlayHide();
 						}
 						// A seek is where the media clock and the wall clock disagree: the
 						// interval can be late without the track having jumped, and the
@@ -14044,12 +14119,16 @@ function musicVideoFrame() {
 
 function musicVideoSubtitles(v) {
 	var text = '';
+	// The engine overlay carries the picture when it is the media; the parked
+	// #video's clock is not the film's.
+	var clock = (typeof musicVideoClockEl === 'function' && musicVideoClockEl()) || v;
+	var at = musicSubtitleNow(clock);
 	try {
 		var tracks = v.textTracks || [];
 		for (var i = 0; i < tracks.length; i++) {
 			var cues = tracks[i].cues || [];
 			for (var j = 0; j < cues.length; j++) {
-				if (cues[j].startTime <= v.currentTime && cues[j].endTime >= v.currentTime) { text = cues[j].text || ''; break; }
+				if (cues[j].startTime <= at && cues[j].endTime >= at) { text = cues[j].text || ''; break; }
 			}
 			if (text) { break; }
 		}
@@ -14057,7 +14136,7 @@ function musicVideoSubtitles(v) {
 	// An engine-only film has no browser text track; the parsed sidecar cues are
 	// the same line the local overlay draws.
 	if (!text && musicSubtitle.cues && musicSubtitle.cues.length) {
-		text = musicSubtitleCueAt(musicSubtitle.cues, (v && typeof v.currentTime == 'number') ? v.currentTime : musicIntroNow());
+		text = musicSubtitleCueAt(musicSubtitle.cues, at);
 	}
 	// a WebVTT cue may carry inline markup; the native overlay draws it, the
 	// receiver's line is plain text

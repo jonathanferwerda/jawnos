@@ -487,17 +487,30 @@
 			bottom: 124px;
 			z-index: 14;
 			display: none;
+			align-items: flex-end;
+			justify-content: center;
+			box-sizing: border-box;
+			padding: 0 4% 10%;
 			text-align: center;
 			color: #fff;
 			font-family: inherit;
 			font-size: clamp(18px, 2.4vw, 34px);
 			font-weight: 600;
 			line-height: 1.28;
-			white-space: pre-line;
 			text-shadow: 0 0 3px #000, 0 0 6px #000, 0 0 10px #000;
 			pointer-events: none;
 		}
-		.media_subtitle_overlay.shown { display: block; }
+		.media_subtitle_overlay.shown { display: flex; }
+		/* music.js lays this box on the picture's rectangle and sizes the type
+		   to that width. In the list the corner thumbnail sits above the bar at
+		   z-index 1200, so the line is lifted above it; in the theatre the box
+		   stays under the bar (16) and its tools panel. */
+		.media_subtitle_overlay.music_subtitle_overlay_thumb { z-index: 1300; }
+		.media_subtitle_overlay .music_subtitle_line {
+			display: block;
+			max-width: 100%;
+			white-space: pre-line;
+		}
 		/* the music player's own bar: it wraps to two rows - the full-width seek
 		   on top, then the transport, shuffle/repeat, title, theatre and extras.
 		   The controls that were absolutely placed in the foot are reset to static
