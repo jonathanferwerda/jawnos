@@ -178,6 +178,7 @@ our @manager_bundle_files = qw(
 	/js/manager/controllers.js
 	/js/manager/travel.js
 	/js/manager/studio.js
+	/js/manager/studio/08_effects.js
 	/js/manager/synth_presets.js
 	/js/manager/synth.js
 	/js/manager/attributes.js
@@ -241,6 +242,10 @@ our @manager_bundle_files = qw(
 # in one list and the loader executes each file only once. A file named here is
 # removed from the core bundle; anything not named stays core.
 our %manager_app_scripts = (
+	# Music's Audio drawer reuses the Studio's browser effect builders, so the
+	# rack works on the browser audio path too. Only that part is loaded, and
+	# only when the rack first has an effect on (see musicRackApply).
+	music           => [qw(/js/manager/studio/08_effects.js)],
 	synth           => [qw(/js/manager/synth_presets.js /js/manager/synth.js)],
 	studio          => [qw(/js/manager/studio.js /js/manager/synth_presets.js /js/manager/synth.js)],
 	marker          => [qw(/js/manager/marker.js)],

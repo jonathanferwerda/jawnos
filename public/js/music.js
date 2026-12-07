@@ -334,7 +334,7 @@ function musicGraphWanted() {
 	if (musicNativeVideoWanted()) { return false; }
 	var side = musicOutputChannel(mao['me']);
 	return !!((music_normalize && music_normalize != 'off') || side == 'left' || side == 'right'
-		|| musicEqualizerDirty() || music_local_delay > 0);
+		|| musicEqualizerDirty() || music_local_delay > 0 || musicRackActive());
 }
 
 // Whether the engine-primary overlay must be taken into the Web Audio graph.
@@ -353,6 +353,10 @@ function musicOverlayCaptureWanted() {
 		return false;
 	}
 	if (remote) { return true; }
+	// A browser-side effect rack needs the overlay's sound in the graph. The
+	// default local picture stays native for the measured 32 ms of sync it keeps,
+	// but an enabled pedal is a reason to accept that trim.
+	if (typeof musicRackActive == 'function' && musicRackActive()) { return true; }
 	var side = musicOutputChannel(mao['me']);
 	if (side == 'left' || side == 'right') { return true; }
 	// The local primary overlay is one muxed element: capturing its sound moves
@@ -11679,6 +11683,131 @@ function musicAudioFxLoad() {
 	if (raw) { try { list = JSON.parse(raw); } catch (e) { list = []; } }
 	music_audio_fx = Array.isArray(list) ? list.filter(function(x) { return x && typeof x.name == 'string'; }) : [];
 	musicAudioFxPaint();
+	musicRackApply();
+}
+
+// ---- the browser side of the same rack -------------------------------------
+//
+// Browser mode used to store the Audio drawer's rack and discard it: only the
+// Audio engine path applied it. The Studio's insert builders (08_effects.js)
+// are the browser side of the same contract, so the Music graph builds one
+// insert per rack entry between the equalizer and the limiter. That file is a
+// lazy script chunk, loaded the first time the rack has an effect on.
+var music_rack_loading = false;
+
+function musicRackActive() {
+	if (typeof music_video !== 'undefined' && (music_video.local_audio || 'browser') == 'engine') { return false; }
+	if (typeof music_audio_fx == 'undefined' || !Array.isArray(music_audio_fx)) { return false; }
+	for (var i = 0; i < music_audio_fx.length; i++) {
+		var insert = music_audio_fx[i];
+		if (insert && typeof insert.name == 'string' && !insert.bypass) { return true; }
+	}
+	return false;
+}
+
+function musicRackShape() {
+	if (typeof music_audio_fx == 'undefined' || !Array.isArray(music_audio_fx)) { return ''; }
+	var names = [];
+	for (var i = 0; i < music_audio_fx.length; i++) {
+		var insert = music_audio_fx[i];
+		if (insert && typeof insert.name == 'string') { names.push(insert.name); }
+	}
+	return names.join('|');
+}
+
+function musicRackEnsureLoaded(callback) {
+	if (typeof studioEffectBuilder == 'function') { callback(); return; }
+	if (typeof jawnosLoadApp != 'function' || music_rack_loading) { return; }
+	music_rack_loading = true;
+	jawnosLoadApp('music', function () {
+		music_rack_loading = false;
+		callback();
+	});
+}
+
+function musicRackDispose(list) {
+	for (var i = 0; i < list.length; i++) {
+		var ins = list[i] && list[i].ins;
+		if (!ins) { continue; }
+		if (typeof ins.destroy == 'function') { try { ins.destroy(); } catch (e) {} }
+		try { ins.input.disconnect(); } catch (e) {}
+		try { ins.output.disconnect(); } catch (e) {}
+	}
+}
+
+function musicRackApply(graphOnly) {
+	var g = musicVisual;
+	if (!g || !g.ctx || !g.rackIn || !g.rackOut) {
+		if (!graphOnly && musicRackActive() && typeof musicAudioGraph == 'function') {
+			try { musicAudioGraph(); } catch (e) {}
+		}
+		return;
+	}
+	if (!musicRackActive()) {
+		if (g.rackShape !== '') {
+			try { g.rackIn.disconnect(); } catch (e) {}
+			musicRackDispose(g.rackInserts || []);
+			g.rackInserts = [];
+			g.rackShape = '';
+			try { g.rackIn.connect(g.rackOut); } catch (e) {}
+		}
+		return;
+	}
+	if (typeof studioEffectBuilder != 'function') {
+		// Pass the sound through until the shared builders arrive, then apply.
+		if (g.rackShape !== 'pass') {
+			try { g.rackIn.disconnect(); } catch (e) {}
+			musicRackDispose(g.rackInserts || []);
+			g.rackInserts = [];
+			g.rackShape = 'pass';
+			try { g.rackIn.connect(g.rackOut); } catch (e) {}
+		}
+		musicRackEnsureLoaded(function () { musicRackApply(true); });
+		return;
+	}
+	var shape = musicRackShape();
+	if (shape === g.rackShape && g.rackInserts) {
+		// Same pedals in the same order: move the knobs and footswitches in
+		// place. A slider drag must not rebuild the graph on every pixel.
+		for (var i = 0; i < g.rackInserts.length; i++) {
+			var dst = g.rackInserts[i];
+			var src = (dst && dst.index !== undefined) ? music_audio_fx[dst.index] : null;
+			if (!src || !dst || !dst.ins) { continue; }
+			if (typeof dst.ins.setBypass == 'function') { dst.ins.setBypass(!!src.bypass); }
+			var values = src.values || {};
+			for (var control in values) {
+				if (Object.prototype.hasOwnProperty.call(values, control) && typeof dst.ins.set == 'function') {
+					dst.ins.set(control, values[control]);
+				}
+			}
+		}
+		return;
+	}
+	// The rack's shape changed: rebuild the chain between the two anchors.
+	try { g.rackIn.disconnect(); } catch (e) {}
+	musicRackDispose(g.rackInserts || []);
+	var built = [];
+	var prev = g.rackIn;
+	for (var j = 0; j < music_audio_fx.length; j++) {
+		var item = music_audio_fx[j];
+		if (!item || typeof item.name != 'string') { continue; }
+		var build = studioEffectBuilder(item.name);
+		if (!build) { continue; }
+		var ins = null;
+		try { ins = build(g.ctx, item.name); } catch (e) { ins = null; }
+		if (!ins || !ins.input || !ins.output) { continue; }
+		prev.connect(ins.input);
+		prev = ins.output;
+		if (typeof ins.setBypass == 'function') { ins.setBypass(!!item.bypass); }
+		var vals = item.values || {};
+		for (var c in vals) {
+			if (Object.prototype.hasOwnProperty.call(vals, c) && typeof ins.set == 'function') { ins.set(c, vals[c]); }
+		}
+		built.push({ name: item.name, ins: ins, index: j });
+	}
+	prev.connect(g.rackOut);
+	g.rackInserts = built;
+	g.rackShape = shape;
 }
 
 function musicAudioFxPaint() {
@@ -11737,6 +11866,8 @@ $(document).on('click', '#music_audio_fx_add_go', function() {
 	music_audio_fx.push({ name: name, bypass: 0, values: {} });
 	musicAudioFxSave();
 	musicAudioFxPaint();
+	try { musicRackApply(); } catch (e) {}
+	try { if (typeof musicVideoGraphAttach == 'function') { musicVideoGraphAttach(); } } catch (e) {}
 	try { musicVideoMseAudioFx(); } catch (e) {}
 });
 
@@ -11744,6 +11875,8 @@ $(document).on('change', '#music_audio_fx_rack input[data-fx-bypass]', function(
 	var i = parseInt($(this).attr('data-fx-bypass'), 10);
 	if (music_audio_fx[i]) { music_audio_fx[i].bypass = this.checked ? 0 : 1; }
 	musicAudioFxSave();
+	try { musicRackApply(); } catch (e) {}
+	try { if (typeof musicVideoGraphAttach == 'function') { musicVideoGraphAttach(); } } catch (e) {}
 	try { musicVideoMseAudioFx(); } catch (e) {}
 });
 
@@ -11755,6 +11888,8 @@ $(document).on('input change', '#music_audio_fx_rack input[data-fx-control], #mu
 	insert.values = insert.values || {};
 	insert.values[control] = parseFloat(this.value);
 	musicAudioFxSave();
+	try { musicRackApply(); } catch (e) {}
+	try { if (typeof musicVideoGraphAttach == 'function') { musicVideoGraphAttach(); } } catch (e) {}
 	try { musicVideoMseAudioFx(); } catch (e) {}
 });
 
@@ -11764,6 +11899,8 @@ $(document).on('click', '.music_audio_fx_remove', function() {
 	music_audio_fx.splice(i, 1);
 	musicAudioFxSave();
 	musicAudioFxPaint();
+	try { musicRackApply(); } catch (e) {}
+	try { if (typeof musicVideoGraphAttach == 'function') { musicVideoGraphAttach(); } } catch (e) {}
 	try { musicVideoMseAudioFx(); } catch (e) {}
 });
 
@@ -14176,6 +14313,8 @@ $(document).on('change', '#music_video_local_audio', function() {
 	music_video.local_audio = ($(this).val() == 'engine') ? 'engine' : 'browser';
 	musicVideoPaint();
 	musicVideoSave();
+	// Engine mode owns the rack; Browser mode hands it to the Web Audio graph.
+	try { musicRackApply(); } catch (e) {}
 	if (tree && tree.sound && tree.sound.state == 1 && tree.songs && tree.songs[0] && tree.songs[0].type == 'video') {
 		musicVideoStart(true);
 	}
@@ -14756,6 +14895,10 @@ function musicAudioGraph() {
 		musicVisual.localLeft = null;
 		musicVisual.localRight = null;
 		musicVisual.localMerge = null;
+		musicVisual.rackIn = null;
+		musicVisual.rackOut = null;
+		musicVisual.rackInserts = null;
+		musicVisual.rackShape = '';
 	}
 	// A MediaElementSource takes the element's sound away from the page and into
 	// the graph. Capturing while the context is stopped is silence with no direct
@@ -14807,7 +14950,14 @@ function musicAudioGraph() {
 			musicVisual.eqBass.frequency.value = 90;
 			musicVisual.eqBass.gain.value = 0;
 			eq_prev.connect(musicVisual.eqBass);
-			musicVisual.eqBass.connect(musicVisual.limiter);
+			// The Audio drawer's effect rack sits between the equalizer and the
+			// limiter, so a boosted pedal is still peak-guarded. An empty (or
+			// bypassed) rack is a pass-through.
+			musicVisual.rackIn = musicVisual.ctx.createGain();
+			musicVisual.rackOut = musicVisual.ctx.createGain();
+			musicVisual.eqBass.connect(musicVisual.rackIn);
+			musicVisual.rackIn.connect(musicVisual.rackOut);
+			musicVisual.rackOut.connect(musicVisual.limiter);
 			musicVisual.compressor.connect(musicVisual.leveler);
 			musicVisual.leveler.connect(musicVisual.makeup);
 			musicVisual.limiter.connect(musicVisual.localGain);
@@ -14821,6 +14971,7 @@ function musicAudioGraph() {
 			musicVisual.localRight.connect(musicVisual.localMerge, 0, 1);
 			musicVisual.localMerge.connect(musicVisual.ctx.destination);
 			musicEqualizerApply();
+			musicRackApply(true);
 		}
 		catch (e) {
 			musicVisual.limiter = null;

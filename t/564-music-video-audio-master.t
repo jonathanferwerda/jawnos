@@ -51,8 +51,16 @@ like($route, qr/audio_engine_transport\('seek'/,
 	'a seek moves the sound with the picture');
 like($route, qr/audio_engine_transport\('stop'/,
 	'a pause or stop silences the transport');
-like($route, qr/\$plan->\{'mux_audio'\} = \$st->\{'audio_engine'\} \? 0 : 1;/,
-	'the stream is video-only when the engine plays the sound');
+like($route, qr/\$plan->\{'mux_audio'\} = \(\$st->\{'audio_engine'\} && \$st->\{'audio_started'\}\) \? 0 : 1;/,
+	'the stream is video-only only once the engine sound has actually started');
+like($route, qr/our \$music_video_audio_owner;/,
+	'the audio transport has an owner token like the video engine');
+like($route, qr/return if defined \$music_video_audio_owner\s*\n\s*&& \$music_video_audio_owner ne \$st->\{'token'\};/,
+	'a stale route cannot stop the transport that replaced it');
+like($route, qr/\$st->\{'audio_muxed'\} = \$plan->\{'mux_audio'\};/,
+	'the announced stream follows the plan, not the requested path');
+like($route, qr/\$st->\{'started'\} && \$st->\{'audio_muxed'\}/,
+	'a late extraction keeps the muxed sound instead of playing twice');
 like($route, qr/\$planned->\{'mux_audio'\}/,
 	'an engine that cannot leave the audio out falls back to the muxed stream');
 like($route, qr/if \(\$action eq 'level'\)/,
@@ -120,6 +128,10 @@ like($js, qr/function musicAudioFxState\(/, 'the rack becomes insert controls');
 like($js, qr/function musicAudioFxPaint\(/, 'the rack is drawn in the drawer');
 like($js, qr/musicAudioFxIndices\[key\]/, 'dropdown controls travel as whole indexes');
 like($js, qr/#music_audio_fx_rack/, 'the rack writes to its own container');
+like($js, qr/function musicRackApply\(graphOnly\)/, 'the browser audio path applies the same rack');
+like($js, qr/function musicRackActive\(\)/, 'an enabled pedal asks for the shared graph');
+like($js, qr/studioEffectBuilder/, 'and reuses the Studio browser insert builders');
+like($js, qr/musicVisual\.rackIn\.connect\(musicVisual\.rackOut\)/, 'an empty rack is a pass-through');
 like($route, qr/sub music_video_audio_fx_inserts/, 'the route builds the insert list');
 like($route, qr/sub music_video_audio_fx_controls/, 'and the natural-unit knobs');
 like($route, qr/channel => 1/, 'the clips sit on a Studio channel the knobs can address');
@@ -166,7 +178,7 @@ like($route, qr/if \(\$st->\{'audio_engine'\} && !\$audio_playing->\(\)\)/,
 	'a resume does not restart an already-playing transport');
 like($route, qr/return if \$st->\{'audio_extract_pid'\};/,
 	'a pending extraction is not started twice');
-like($route, qr/\$st->\{'audio_started'\} = 0;\s*\n\s*eval \{ &JawnOS::Audio::Engine::audio_engine_transport\('stop'/,
+like($route, qr/\$st->\{'audio_started'\} = 0;.*?audio_engine_transport\('stop'/s,
 	'a refused start stops an older transport');
 like($help, qr/It streams the track/,
 	'the help says the sound streams instead of being extracted');

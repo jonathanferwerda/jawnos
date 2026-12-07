@@ -632,8 +632,12 @@ sub music_video_audio_stream_clips {
 #
 # The engine is a singleton. `music_video_engine_owner` names the route whose
 # start currently owns it, so a stale route finishing after a newer run took
-# over cannot stop that newer run.
+# over cannot stop that newer run. The audio transport is a singleton too, and
+# `music_video_audio_owner` gives it the same fence: switching the Local audio
+# path closes the old socket, and that route's finish must not silence the run
+# that replaced it.
 our $music_video_engine_owner;
+our $music_video_audio_owner;
 
 Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
@@ -670,6 +674,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# extracted-WAV path takes over for the rest of the session.
 		audio_stream_used => 0,
 		audio_stream_off  => 0,
+		# Whether the current video plan asked the sink to mux audio. The
+		# `stream` frame and a running extraction both read it, so they agree
+		# with the plan even when the requested path changes underneath them.
+		audio_muxed => 1,
 		# This route's identity for the singleton engine; only the route whose
 		# token is the owner may stop a run it started.
 		token   => &subs::random_string_creator(20),
@@ -736,13 +744,23 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return unless $st->{'audio_started'};
 		$st->{'audio_started'} = 0;
 		$st->{'audio_clips'} = undef;
+		# Only the route whose token owns the transport may stop it. A switch
+		# closes the old socket first; its finish runs after the new route has
+		# already started the sound, and used to silence that new run.
+		return if defined $music_video_audio_owner
+			&& $music_video_audio_owner ne $st->{'token'};
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+		$music_video_audio_owner = undef
+			if defined $music_video_audio_owner
+				&& $music_video_audio_owner eq $st->{'token'};
 	};
 
 	# Send the rack's knob positions. The inserts themselves arrived with the
 	# clips; this is the live half (and the values a fresh start applies).
 	my $audio_apply_fx = sub {
 		return unless $st->{'audio_started'};
+		return if defined $music_video_audio_owner
+			&& $music_video_audio_owner ne $st->{'token'};
 		for my $control (@{ music_video_audio_fx_controls($st->{'audio_fx'}) }) {
 			eval {
 				&JawnOS::Audio::Engine::audio_engine_command({
@@ -764,6 +782,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# playing, and eval keeps a paused or failed engine out of the route.
 	my $audio_apply_level = sub {
 		return unless $st->{'audio_started'} && $st->{'audio_clips'};
+		return if defined $music_video_audio_owner
+			&& $music_video_audio_owner ne $st->{'token'};
 		eval {
 			&JawnOS::Audio::Engine::audio_engine_param(0, 'gain', $st->{'audio_level'}, 'transport');
 		};
@@ -818,14 +838,22 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			$st->{'audio_stream_off'} = 1;
 			# A refused start must not leave an older transport playing under a
-			# picture that is about to mux its own sound.
+			# picture that is about to mux its own sound - but only this route's
+			# own transport is its to stop.
 			if ($st->{'audio_started'}) {
 				$st->{'audio_started'} = 0;
-				eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+				if (!defined $music_video_audio_owner
+					|| $music_video_audio_owner eq $st->{'token'}) {
+					eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+					$music_video_audio_owner = undef
+						if defined $music_video_audio_owner
+							&& $music_video_audio_owner eq $st->{'token'};
+				}
 			}
 			return 0;
 		}
 		$st->{'audio_started'} = 1;
+		$music_video_audio_owner = $st->{'token'};
 		$st->{'audio_stream_used'} = 1;
 		$st->{'audio_clips'} = $clips;
 		$st->{'audio_time'} = 0 + $time;
@@ -857,13 +885,20 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			if ($st->{'audio_started'}) {
 				$st->{'audio_started'} = 0;
-				eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+				if (!defined $music_video_audio_owner
+					|| $music_video_audio_owner eq $st->{'token'}) {
+					eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+					$music_video_audio_owner = undef
+						if defined $music_video_audio_owner
+							&& $music_video_audio_owner eq $st->{'token'};
+				}
 			}
 			$st->{'audio_engine'} = 0;
 			$st->{'audio_clips'} = undef;
 			return 0;
 		}
 		$st->{'audio_started'} = 1;
+		$music_video_audio_owner = $st->{'token'};
 		$st->{'audio_stream_used'} = 0;
 		$st->{'audio_time'} = 0 + $time;
 		$audio_apply_fx->();
@@ -909,6 +944,15 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			delete $st->{'audio_extract_pid'};
 			my $now = $time + (time - $at);
 			if ($got == $pid && $? == 0 && -s $left && -s $right) {
+				# The picture may already be running with its muxed sound (a fresh
+				# extraction started after the plan). Starting the engine now would
+				# play a second copy under it, so this run keeps the browser's sound
+				# and the next start - where the cached WAVs start synchronously -
+				# takes the engine path again.
+				if ($st->{'started'} && $st->{'audio_muxed'}) {
+					$st->{'audio_engine'} = 0;
+					return;
+				}
 				$begin->($now + 0.02) unless $audio_start->($left, $right, $now);
 				return;
 			}
@@ -923,6 +967,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# the same second. A seek while stopped only records it.
 	my $audio_pause = sub {
 		return unless $st->{'audio_started'};
+		return if defined $music_video_audio_owner
+			&& $music_video_audio_owner ne $st->{'token'};
 		eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
 	};
 
@@ -1025,7 +1071,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# browser builds its SourceBuffer from the full MIME, so a silent source
 		# keeps the video-only type.
 		my $probe = $st->{'probe'} || {};
-		my $has_audio = !$st->{'audio_engine'} && (($probe->{'audio_codec'} // '') ne '') ? 1 : 0;
+		# The sink muxes audio exactly when the plan asked it to; the plan is
+		# the source of truth, not the requested audio path.
+		my $has_audio = $st->{'audio_muxed'} && (($probe->{'audio_codec'} // '') ne '') ? 1 : 0;
 		my $audio_codec = $has_audio ? 'mp4a.40.2' : '';
 		# A geometry plan can still change the final picture size, so the
 		# decoder reads the true level from the stream's SPS; the announced level
@@ -1235,8 +1283,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$plan->{'max_height'} = $st->{'quality'} || 720 unless $has_geometry;
 		$plan->{'max_fps'} = $st->{'fps'}
 			if !$has_geometry && !$has_timeline && $st->{'fps'};
-		# The audio engine plays the sound, so the stream carries pictures only.
-		$plan->{'mux_audio'} = $st->{'audio_engine'} ? 0 : 1;
+		# The audio engine plays the sound, so the stream carries pictures only -
+		# but only once its transport has actually started. While a start is still
+		# pending (an extraction, a refused takeover) the stream keeps the sound so
+		# the picture is never silent, and `audio_muxed` records which way it went.
+		$plan->{'mux_audio'} = ($st->{'audio_engine'} && $st->{'audio_started'}) ? 0 : 1;
+		$st->{'audio_muxed'} = $plan->{'mux_audio'};
 		# The browser-audio stream carries Music's equalizer and normalization
 		# itself, so the element stays one native pipeline and never needs a Web
 		# Audio capture (which delayed the sound behind the picture). When the
@@ -1340,6 +1392,16 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
 				my $busy = (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH'
 					&& ($status->{'transport'}{'state'} // '') eq 'playing') ? 1 : 0;
+				# A switch closes the old Music socket before this hello. If that
+				# route still owns the transport, take it over now: its own finish
+				# is fenced out by the owner token. A Studio transport (no Music
+				# owner) is never touched.
+				if ($busy && defined $music_video_audio_owner
+					&& $music_video_audio_owner ne $st->{'token'}) {
+					eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+					$music_video_audio_owner = undef;
+					$busy = 0;
+				}
 				$st->{'audio_engine'} = 1 unless $busy;
 			}
 		}
