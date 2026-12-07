@@ -788,6 +788,17 @@ sub music_subtitle_cancel($folder, $file) {
 	return { ok => 1, cancelled => ($stopped ? 1 : 0), pid => $pid };
 }
 
+# The role of a fork() result in the runner's detach: 0 is the grandchild that
+# execs the runner, a positive pid is the intermediate child that must exit,
+# undef is a failed fork. The direction is easy to invert (the tree carried the
+# inverted condition and left the starting process waiting on the runner for
+# the whole season), so the decision is a pure function the test can pin.
+sub _music_subtitle_fork_action($pid) {
+	return 'fail' unless defined $pid;
+	return 'exit' if $pid > 0;
+	return 'run';
+}
+
 sub music_subtitle_runner_start($folder, $file, $force = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
@@ -811,7 +822,12 @@ sub music_subtitle_runner_start($folder, $file, $force = 0) {
 	if ($pid == 0) {
 		POSIX::setsid();
 		my $grandchild = fork();
-		POSIX::_exit(0) unless defined $grandchild && $grandchild > 0;
+		my $role = &_music_subtitle_fork_action($grandchild);
+		POSIX::_exit(1) if $role eq 'fail';
+		# The intermediate child exits now, so the caller's waitpid returns and
+		# the Manager worker is free; the grandchild is reparented to init and is
+		# the only process that runs the season in its own session.
+		POSIX::_exit(0) if $role eq 'exit';
 		open(STDIN, '<', '/dev/null');
 		open(STDOUT, '>>', $log);
 		open(STDERR, '>>', $log);
