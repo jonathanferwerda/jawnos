@@ -722,7 +722,6 @@ sub update_database($data) {
 		'create table if not exists device_requests (uuid VARCHAR(255) unique, name VARCHAR(255), pubkey LONGTEXT, agent VARCHAR(500), code VARCHAR(25), status VARCHAR(25), device_uuid VARCHAR(255), remote_address VARCHAR(255), timestamp VARCHAR(25), server_time VARCHAR(25), ost VARCHAR(25))',
 		'CREATE INDEX IF NOT EXISTS idx6_warehouse on warehouse (kind)',
 		'CREATE INDEX idx1_tunnels on tunnels (signatorial)',
-		'CREATE INDEX idx2_settings on settings (setting,device)',
 		'CREATE INDEX idx3_settings on settings (setting,value)',
 		'CREATE INDEX idx4_settings on settings (setting,device,value)',
 		# A row born with setting_initializer's default value is marked 'yes';
@@ -793,7 +792,6 @@ sub update_database($data) {
 		'create index if not exists idx1_clothesline_opens on clothesline_opens (app, cast(timestamp as integer))',
 		'create index if not exists idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer))',
 		'create index if not exists idx3_clothesline_opens on clothesline_opens (cast(warranty as integer))',
-		'CREATE INDEX idx1_continent on continent (app)',
 		'CREATE INDEX idx2_continent on continent (app,uuid)',
 		# navigation_information asks continent for the current (type='temporary')
 		# positions on every centre-view poll; with only (app) indexed that was a
@@ -866,6 +864,12 @@ sub update_database($data) {
 		'DROP INDEX IF EXISTS idx3_continent',
 		'DROP INDEX IF EXISTS idx4_continent',
 		'DROP INDEX IF EXISTS idx5_continent',
+		# idx2_continent (app,uuid) is a prefix match for idx1_continent (app), and
+		# idx4_settings (setting,device,value) covers idx2_settings (setting,device);
+		# the planner never chose either shorter index. The matching creates above
+		# are gone so the next pass cannot bring them back.
+		'DROP INDEX IF EXISTS idx1_continent',
+		'DROP INDEX IF EXISTS idx2_settings',
 		# Document numbering: one monotonic series per kind. The hub mints from
 		# next_number; a device that is offline takes from a block the hub reserved
 		# for it (number_blocks), so a phone in a cement building can still write an

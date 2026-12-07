@@ -377,7 +377,6 @@ CREATE TABLE warehouse (
 			app_uuid VARCHAR(255)
 		, place VARCHAR(500), type VARCHAR(25), project VARCHAR(255), account VARCHAR(255), warranty VARCHAR(25));
 CREATE INDEX idx1_tunnels on tunnels (signatorial);
-CREATE INDEX idx2_settings on settings (setting,device);
 CREATE INDEX idx3_settings on settings (setting,value);
 CREATE INDEX idx4_settings on settings (setting,device,value);
 CREATE INDEX idx2_appts on appointments (app,timestamp);
@@ -431,7 +430,6 @@ warranty VARCHAR(25));
 CREATE INDEX idx1_clothesline_opens on clothesline_opens (app, cast(timestamp as integer));
 CREATE INDEX idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer));
 CREATE INDEX idx3_clothesline_opens on clothesline_opens (cast(warranty as integer));
-CREATE INDEX idx1_continent on continent (app);
 CREATE INDEX idx2_continent on continent (app,uuid);
 CREATE INDEX idx7_continent on continent (cast(timestamp as integer));
 CREATE INDEX idx8_continent on continent (cast(latitude as real), cast(longitude as real), cast(timestamp as integer));
