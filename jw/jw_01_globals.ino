@@ -68,6 +68,12 @@ static bool diagMode = false;
 double wakeup_time = 0;
 // Flag used for acceleration interrupt status
 static bool sportsIrq = false;
+// A double tap asked for the screen. The sensor library latches it on its
+// interrupt line, but SENSOR_INT is deliberately not an ESP wake source (see
+// settingSensor); the doze and nap beats read this flag on their next pass
+// (<=100 ms) and light the screen. Only SENSOR_DOUBLE_TAP_DETECTED sets it --
+// steps, tilt, activity and a single tap stay on sportsIrq.
+static bool tapWake = false;
 // Wrist-raise wake. The BMA423's interrupt line wakes the chip when it notices
 // movement even with the screen off; the doze loop then feeds each pose to the
 // gesture check below, and only a look brings the screen back -- fidgeting

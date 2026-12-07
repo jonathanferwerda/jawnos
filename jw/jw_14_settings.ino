@@ -14,9 +14,16 @@ void settingSensor()
       case SENSOR_TILT_DETECTED:
       case SENSOR_ACTIVITY_DETECTED:
       case SENSOR_ANY_MOTION_DETECTED:
-      case SENSOR_DOUBLE_TAP_DETECTED:
       case SENSOR_SINGLE_TAP_DETECTED:
         sportsIrq = true;
+        break;
+      case SENSOR_DOUBLE_TAP_DETECTED:
+        // The one sensor event that may light the screen: a single tap, steps
+        // and tilt still only feed sportsIrq. SENSOR_INT is not an ESP wake
+        // source, so the doze/nap beats poll tapWake instead (see below).
+        sportsIrq = true;
+        tapWake = true;
+        Serial.println("[tap] double tap: wake requested");
         break;
       default:
         break;

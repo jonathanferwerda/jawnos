@@ -581,6 +581,16 @@ static void doze_until_crown(uint32_t until_ms = 0, bool recheck_usb = false) {
       beat_end = until_ms;      // do not overshoot the deadline by a whole beat
     }
     while (!pmuIrq && (int32_t)(beat_end - millis()) > 0) {
+      if (tapWake) {
+        // a double tap wants the screen and is not an ESP wake source
+        // (SENSOR_INT stays unarmed), so it is read on this next beat;
+        // light the screen the way a crown click would
+        Serial.println("[tap] double tap: lighting the screen");
+        tapWake = false;
+        tilt_wake_short = true;
+        pmuIrq = true;
+        break;
+      }
       if (wristPoll()) {
         // the arm came up while dozing: end the doze the way a crown click would
         Serial.println("[tilt] wrist raise: lighting the screen");

@@ -397,6 +397,7 @@ void lowPowerEnergyHandler()
   watch.setBrightness(0);
 
   sportsIrq = false;
+  tapWake = false;          // a tap from before the screen went dark is not a wake request
   pmuIrq = false;
   // any marker from a past raise is about that wake, not this one
   tilt_wake_short = false;
@@ -490,6 +491,7 @@ void lowPowerEnergyHandler()
     // latched is drained first, so the sleep does not bounce back up on a
     // stale event.
     watch.loopSensor();
+    tapWake = false;          // drop any tap this drain just re-delivered
     crumb("ls sensor");
     // The sensor line is deliberately NOT a wake source: this board's sensor
     // interrupt pin is the one that crash-looped the radio when wired up (see
@@ -526,6 +528,7 @@ void lowPowerEnergyHandler()
     // (2026-10-10). Only a raise that passes the state machine earns the screen.
     bool wdt_here = tiltWake && (esp_task_wdt_add(NULL) == ESP_OK);
     bool wrist_wake = false;
+    bool tap_wake = false;
     bool ext1_warned = false;
     bool nap_marked = false;
     nap_phase = 0;
@@ -647,6 +650,16 @@ void lowPowerEnergyHandler()
         nap_phase = 4;
         watch.loopSensor();
         nap_phase = 5;
+        // A double tap is read here, not by an ESP wake source: SENSOR_INT stays
+        // unarmed (settingSensor), so the <=100 ms nap is what catches the
+        // latched event. Consume it so the next nap does not see it again.
+        if (tapWake) {
+          tapWake = false;
+          tap_wake = true;
+          crumb("ls tap");
+          nap_phase = 9;
+          break;
+        }
         // The nap paces the sampling here, but wristPoll's throttle is the same
         // 100 ms as the nap: a nap that returned a hair early failed `now -
         // wrist_last_sample < interval` and skipped its sample, so the arm's
@@ -695,7 +708,10 @@ void lowPowerEnergyHandler()
       ble_restore_at = millis() + 1200;
     }
 
-    if (wrist_wake) {
+    if (tap_wake) {
+      Serial.println("[tap] double tap: lighting the screen");
+      tilt_wake_short = true;
+    } else if (wrist_wake) {
       Serial.println("[tilt] wrist raise: screen up");
       tilt_wake_short = true;
     } else if (wakeup_reason == ESP_SLEEP_WAKEUP_TIMER) {
