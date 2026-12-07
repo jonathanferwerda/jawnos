@@ -43,6 +43,13 @@ like($loader, qr/music_intro_episode_files/, 'the folder lister is in the domain
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/first playback can draw Skip Intro/, 'the help promises the first playback can skip');
 
+# The capture still answers the old four-argument callers (the full intro pass
+# and the credits pass). A required parameter here killed the full pass before
+# the credits pass, so a scan never reached credits.
+my $probe = eval { subs::music_window_detector_capture('/no/such/detector.pl', '/tmp', '', undef) };
+is($@, '', 'the four-argument capture call does not die');
+is(ref $probe, 'HASH', 'and returns the detector failure shape');
+
 # --- the folder lister -------------------------------------------------------
 my $dir = tempdir(CLEANUP => 1);
 for my $name (qw(ep2.mp4 ep1.mkv note.txt .hidden.mp4 x.enc ep3.MP4)) {

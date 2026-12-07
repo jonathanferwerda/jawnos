@@ -391,7 +391,7 @@ sub music_intro_cache_write($folder, $episodes) {
 # handed to $progress as they arrive; STDOUT carries the report. Shared by the
 # intro pass and the credits pass, so both write the same job row and follow
 # the same detached-runner rules.
-sub music_window_detector_capture($script, $folder, $file, $progress, $paths, $extra) {
+sub music_window_detector_capture($script, $folder, $file, $progress, $paths = undef, $extra = undef) {
 	my $err = gensym;
 	my ($in, $out, $child);
 	my @args = ($^X, $script, '--json', '--progress');
