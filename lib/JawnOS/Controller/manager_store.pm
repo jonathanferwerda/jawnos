@@ -1497,7 +1497,7 @@ sub action_6919 {
 	if ($source ne 'transaction') {
 		if ($existing_model->{'uuid'}) {
 
-			my $del = &subs::db_select('appointments', undef, { source_uuid => $appt->{'uuid'}, app => $existing_model->{'name'} })->hashes;
+			my $del = &subs::db_select('appointments', undef, { source_uuid => $appt->{'uuid'}, app => &subs::unformat_name($existing_model->{'name'}) })->hashes;
 			foreach my $d ( @{$del} ) {
 				&delete_app($d->{'app'},$d->{'uuid'},$d->{'server_time'},'appointment_model_selector');
 			}

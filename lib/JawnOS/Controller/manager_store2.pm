@@ -99,7 +99,7 @@ sub action_6978 {
 	my @deletions = grep { $_->{'uuid'} eq $uuid } @{$options};
 	foreach my $deleters ( @deletions ) {
 		my $op = &subs::db_select('option', undef, { uuid => $deleters->{'uuid'}, app => $app })->hashes->[0];
-		my $del = &subs::db_select('appointments', undef, { source_uuid => $appt->{'uuid'}, app => $op->{'name'} })->hashes->[0];
+		my $del = &subs::db_select('appointments', undef, { source_uuid => $appt->{'uuid'}, app => &subs::unformat_name($deleters->{'name'} // $op->{'name'} // '') })->hashes->[0];
 		&delete_app($del->{'app'},$del->{'uuid'},$del->{'server_time'},'appointment_option_Selector');
 	}
 	@{$options} = grep { $_->{'uuid'} ne $uuid } @{$options};

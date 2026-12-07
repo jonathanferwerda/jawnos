@@ -357,12 +357,27 @@ sub default_attribute_time_checker {
 	return $allowed_count == 4 ? 'yes' : 'no';
 }
 
+# The apps on the default-child write in flight, nearest last. A catalogue can
+# name a cycle - app A's default model is B, and B's default is A - and every
+# level used to mint a fresh uuid, so nothing bounded the tree. The chain holds
+# the ancestry of the current write; a child whose app is already on it is left
+# to the write above, which is already making it.
+our @SOURCE_APPT_CHAIN;
+
 sub source_appt_writer {
 	my $m = shift;
 	my $data = shift;
 	my $table = shift;
 	my $returner = {};
 	my $app = $data->{'app'};
+	# A top-level call (a press, or a correction from the details list) seeds
+	# the chain with the app it is writing under. A nested call already has its
+	# ancestry. local restores the chain when this call returns, even on die,
+	# so a failed child cannot poison the next write.
+	my @chain_before = @SOURCE_APPT_CHAIN;
+	local @SOURCE_APPT_CHAIN = @chain_before
+		? @chain_before
+		: (($app // '') ne '' ? ($app) : ());
 	my $timestamp = $data->{'timestamp'} || &subs::rightNow();
 	my $uuid = $data->{'uuid'};
 	my $type = $data->{'type'};
@@ -394,6 +409,11 @@ sub source_appt_writer {
 	# child it already made (a model named `Solitaire` and the `solitaire` app
 	# are one row), so a resume does not write it a second time.
 	my $child_app = &subs::unformat_name($m->{'name'});
+	# A default that names an app already on this write's ancestry would start
+	# itself again under a new uuid, forever. Leave it to the row that is already
+	# in flight above; a sibling default on another branch is not on the chain
+	# and still writes.
+	return if grep { $_ eq $child_app } @SOURCE_APPT_CHAIN;
 	my $recursion_check = &subs::db_select('appointments', undef, { app => $child_app, source_uuid => $uuid })->hashes;
 	my $datas = {
 		app => $child_app,
@@ -429,6 +449,12 @@ sub source_appt_writer {
 
 	my $write_child = sub {
 		my ($row) = @_;
+		my $write_app = $row->{'app'} // '';
+		# A characteristic can name a cycle just as a default can. Check the row
+		# actually being written, then make its app the ancestry for anything it
+		# starts below (the closed branch now starts the child's defaults too).
+		return if grep { $_ eq $write_app } @SOURCE_APPT_CHAIN;
+		local @SOURCE_APPT_CHAIN = (@SOURCE_APPT_CHAIN, $write_app);
 		if (!$closed) {
 			my $c = &subs::controller_builder();
 			return &Manager::appointment_writer($c,$row);
@@ -485,6 +511,21 @@ sub source_appt_writer {
 			|| &Manager::warranty_resolve(($settings->{'warranty'} || '-10y'), $holder, 1)
 			|| &subs::ago_calc(($settings->{'warranty'} || '-10y'), $holder);
 		&subs::db_insert('appointments', \%done);
+		# The child is closed, but it is still the app whose own defaults would
+		# have started under it. Run the same maker the open path runs in
+		# appointment_writer, now that the child row is in place: the defaults
+		# read it as their source and are written closed over the same span, so
+		# the correction carries the tree a live start leaves. The model and
+		# options it returns belong on the child's own details list.
+		my ($c_model, $c_options, $c_jmodel, $c_joptions) = &usual_appointment_maker(\%done, $settings);
+		$c_model ||= {};
+		my %maker;
+		$maker{'model'} = $c_jmodel if defined $c_jmodel;
+		$maker{'options'} = $c_joptions if defined $c_joptions;
+		$maker{'unit'} = $c_model->{'unit'} if ($c_model->{'unit'} && !$done{'unit'});
+		$maker{'quantity'} = $c_model->{'quantity'} if ($c_model->{'quantity'} && !$done{'quantity'});
+		$maker{'server_time'} = &subs::rightNow() if keys %maker;
+		&subs::db_update('appointments', \%maker, { uuid => $done{'uuid'}, app => $done{'app'} }) if keys %maker;
 		# The past record moves the child app's budget the way a live session
 		# does, and the header is drawn after the budget so its lights read the
 		# new row.

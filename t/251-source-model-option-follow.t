@@ -1,5 +1,5 @@
-# tests-for: lib/JawnOS/Domain/Generate.pm lib/JawnOS/Manager/Part14.pm lib/JawnOS/Manager/Part32.pm templates/apps/transaction/options.html.ep
-# covers:    a model/option child started under, or deleted from, a running parent keeps that parent's model/options list in step
+# tests-for: lib/JawnOS/Domain/Generate.pm lib/JawnOS/Manager/Part14.pm lib/JawnOS/Manager/Part32.pm lib/JawnOS/Controller/manager_store.pm lib/JawnOS/Controller/manager_store2.pm templates/apps/transaction/options.html.ep
+# covers:    a model/option child started under, or deleted from, a parent keeps that parent's model/options list in step; a child added to an ended record brings its own defaults closed over the same span; a cyclic catalogue is cut at the ancestor
 
 use strict;
 use warnings;
@@ -152,6 +152,17 @@ $gb::database_holder = {
 		stop_seen      => 'yes',
 		options        => '[]',
 	});
+	# The child app owns defaults of its own. The open path starts them in
+	# appointment_writer; the closed path must write the same tree over the
+	# parent's span instead of writing only the child.
+	$db->insert('model', {
+		app => 'cream-test', name => 'sugar-test', uuid => 'model-sugar',
+		def => 'on', save_app => 'on', quantity => 2, unit => 'spoon',
+	});
+	$db->insert('option', {
+		app => 'cream-test', name => 'biscuit-test', uuid => 'option-biscuit',
+		def => 'on', save_app => '', quantity => 1, unit => 'each',
+	});
 	&subs::source_appt_writer(
 		{ name => 'cream-test', unit => 'splash', quantity => 1, characteristics => '[]' },
 		{ app => 'tea-test', uuid => $tea, type => 'stop', duration => -300_000, timestamp => $now - 600_000 },
@@ -165,6 +176,18 @@ $gb::database_holder = {
 	is(int($cream->{'duration'}), -300_000, 'over the parent duration');
 	is( $cream->{'source_uuid'}, $tea, 'linked to the parent' );
 	is( $cream->{'source'}, 'default', 'and says an option, not the person, started it' );
+
+	my $cream_model = decode_json($cream->{'model'}) || {};
+	is($cream_model->{'uuid'}, 'model-sugar', 'the child names its own default model');
+	my @cream_options = @{ decode_json($cream->{'options'}) || [] };
+	ok((grep { ($_->{'uuid'} // '') eq 'option-biscuit' } @cream_options),
+		'and carries its own default option');
+	my $sugar = $db->query('select * from appointments where app = ?', 'sugar-test')->hash;
+	ok($sugar && $sugar->{'uuid'}, 'the default model is written beneath the retroactive child');
+	is($sugar->{'source_uuid'}, $cream->{'uuid'}, 'linked to the child, not the parent');
+	is($sugar->{'type'}, 'stop', 'closed over the same span');
+	is(int($sugar->{'timestamp'}), $now - 600_000, 'beginning with the parent');
+	is(int($sugar->{'stop_timestamp'}), $now - 300_000, 'and ending with it');
 
 	# The child's app key is unformatted: an option named `Cream Test` writes the
 	# existing `cream_test` app, and the recursion check looks there too.
@@ -246,6 +269,52 @@ $gb::database_holder = {
 	is(scalar @programming, 1, 'the option lands in the running parent list');
 
 	ok(!&subs::source_parent_link('closed-only-test', $now), 'a closed parent does not take the session');
+
+	# A catalogue can name a cycle: cycle-a's default is cycle-b, whose default
+	# is cycle-a again. Every level used to mint a fresh uuid, so the writer had
+	# nothing to stop it. The ancestry guard must cut at the app already in flight.
+	$db->insert('model', {
+		app => 'cycle-a-test', name => 'cycle-b-test', uuid => 'model-cycle-b',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'x',
+	});
+	$db->insert('model', {
+		app => 'cycle-b-test', name => 'cycle-a-test', uuid => 'model-cycle-a',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'x',
+	});
+	# A second default names the root app itself. This exercises the seed: the
+	# source app is already on the chain before the first child is written.
+	$db->insert('model', {
+		app => 'cycle-a-test', name => 'root-test', uuid => 'model-cycle-root',
+		def => 'on', save_app => 'on', quantity => 1, unit => 'x',
+	});
+	my $cycle_root = 'cycle-root-uuid';
+	$db->insert('appointments', {
+		app => 'root-test', uuid => $cycle_root, type => 'stop',
+		timestamp => $now - 900_000, stop_timestamp => $now - 800_000,
+		duration => -100_000, server_time => $now - 800_000,
+		seen => 'yes', stop_seen => 'yes',
+	});
+	my $cycle_returned = 0;
+	{
+		local $SIG{ALRM} = sub { alarm 5; die "recursive child write did not stop\n" };
+		alarm 5;
+		eval {
+			&subs::source_appt_writer(
+				{ name => 'cycle-a-test', unit => 'x', quantity => 1, characteristics => '[]' },
+				{ app => 'root-test', uuid => $cycle_root, type => 'stop', duration => -100_000, timestamp => $now - 900_000 },
+				'model'
+			);
+			$cycle_returned = 1;
+		};
+		alarm 0;
+	}
+	ok($cycle_returned, 'a cyclic catalogue returns instead of writing forever');
+	is($db->query("select count(*) c from appointments where app = 'cycle-a-test'")->hash->{'c'}, 1,
+		'the guard stops at the app already in flight');
+	is($db->query("select count(*) c from appointments where app = 'cycle-b-test'")->hash->{'c'}, 1,
+		'and still writes the one child it had not made yet');
+	is($db->query("select count(*) c from appointments where app = 'root-test'")->hash->{'c'}, 1,
+		'and does not write the root app under its own descendant');
 }
 
 # The delete path detaches a child, and the start path attaches one, in the
@@ -260,6 +329,17 @@ like($part14, qr/source_model_option_add\(\$source_link->\{'parent_uuid'\}, \$so
 my $generate = read_file(root() . '/lib/JawnOS/Domain/Generate.pm');
 like($generate, qr/&Manager::budget_runner\(\$done\{'app'\}\);\s*&subs::source_header_printer\(\[\$done\{'app'\}\]/,
 	'a retroactive child refreshes the app budget and then rewrites its header');
+like($generate, qr/&usual_appointment_maker\(\\%done, \$settings\)/,
+	'a closed child starts its own defaults over the same span');
+like($generate, qr/return if grep \{ \$_ eq \$child_app \} \@SOURCE_APPT_CHAIN;/,
+	'the child write is guarded against a cyclic catalogue');
+
+my $store = read_file(root() . '/lib/JawnOS/Controller/manager_store.pm');
+like($store, qr/app => &subs::unformat_name\(\$existing_model->\{'name'\}\)/,
+	'the model selector deletes the child by its unformatted app key');
+my $store2 = read_file(root() . '/lib/JawnOS/Controller/manager_store2.pm');
+like($store2, qr/app => &subs::unformat_name\(\$deleters->\{'name'\} \/\/ \$op->\{'name'\} \/\/ ''\)/,
+	'the option selector deletes the child by the name it was written under');
 
 my $options = read_file(root() . '/templates/apps/transaction/options.html.ep');
 my ($option_cell) = $options =~ /(<td class="appointment_option_name.*?<\/td>)/s;
