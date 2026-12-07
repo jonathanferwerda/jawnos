@@ -106,9 +106,18 @@ sub _memory_subject {
 		$last{'action'} = _memory_text($la->{'action'}, 60) if length($la->{'action'} // '');
 		$last{'app'} = _memory_text($la->{'app'}, 120) if length($la->{'app'} // '');
 		$last{'uuid'} = _memory_text($la->{'uuid'}, 255) if length($la->{'uuid'} // '');
+		$last{'outcome'} = _memory_text($la->{'outcome'}, 25) if length($la->{'outcome'} // '');
 		$last{'ok'} = ($la->{'ok'} ? 1 : 0) if exists $la->{'ok'};
 		$s->{'last_action'} = \%last if keys %last;
 	}
+	# The durable switch marker: a transient `_switch` cannot survive storage,
+	# so the focus itself remembers the turn it replaced an earlier subject and
+	# what that subject was called.
+	if (defined $h->{'switch_turn'} && $h->{'switch_turn'} =~ /^-?\d+$/) {
+		$s->{'switch_turn'} = _memory_int($h->{'switch_turn'});
+	}
+	$s->{'prev_label'} = _memory_text($h->{'prev_label'}, 160)
+		if length($h->{'prev_label'} // '');
 	return $s;
 }
 
@@ -144,6 +153,62 @@ sub _memory_count_word {
 	my $n = () = lc($hay) =~ /\b\Q$needle\E\b/g;
 	return $n;
 }
+
+# A subject the newest line names outright: a quoted phrase, a known app name
+# (case-insensitive), or a capitalised proper-noun run. It is the fallback
+# before the stale window app, so "open Voyager" cannot land on whatever was in
+# front last.
+my %MEMORY_NAME_SKIP = map { $_ => 1 } qw(
+	open play show tell give make add set start stop pause resume close go find
+	put take turn bring run check look search please
+);
+
+my $_memory_named_subject = sub {
+	my ($text, $app_names) = @_;
+	return undef unless defined $text && length $text;
+	my $raw = _memory_text($text, 400);
+	return undef unless length $raw;
+	# A quoted phrase names the subject outright.
+	if ($raw =~ /[\x{201c}\x{201d}"']([^\x{201c}\x{201d}"']{2,80})[\x{201c}\x{201d}"']/) {
+		my $q = _memory_text($1, 80);
+		return { kind => 'entity', id => $q, label => $q } if length $q;
+	}
+	# A known app name anywhere in the line, even in lower case.
+	my @names;
+	if (ref $app_names eq 'ARRAY') { @names = @$app_names; }
+	elsif (ref $app_names eq 'HASH') { @names = keys %$app_names; }
+	if (@names) {
+		my $flat = lc $raw;
+		foreach my $name (sort { length($b) <=> length($a) }
+			grep { defined $_ && !ref $_ && length $_ } @names) {
+			my $n = lc $name;
+			next unless length $n;
+			my $quoted = quotemeta($n);
+			if ($flat =~ /(?<![\p{L}\p{N}])${quoted}(?![\p{L}\p{N}])/) {
+				return { kind => 'app', id => $name, label => $name, app => $name };
+			}
+		}
+	}
+	# A capitalised proper-noun run, the way the recall extractor reads one.
+	my @run;
+	foreach my $t (split /\s+/, $raw) {
+		my $clean = $t;
+		$clean =~ s/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$//g;
+		next unless length $clean;
+		(my $lc = lc $clean) =~ s/[\x{2018}\x{2019}']s\b//g;
+		if ($clean =~ /^\p{Upper}/ && !$MEMORY_STOP{$lc} && !$MEMORY_NAME_SKIP{$lc}) {
+			push @run, $clean;
+		}
+		elsif (@run) {
+			last;
+		}
+	}
+	if (@run) {
+		my $e = _memory_text(join(' ', @run), 80);
+		return { kind => 'entity', id => $e, label => $e } if length $e;
+	}
+	return undef;
+};
 
 sub _memory_ago {
 	my ($ms, $now) = @_;
@@ -312,6 +377,8 @@ sub memory_focus_update {
 	$last{'ok'} = ($turn->{'action_ok'} ? 1 : 0) if defined $turn->{'action_ok'};
 	$last{'uuid'} = _memory_text($turn->{'action_result_uuid'}, 255)
 		if defined $turn->{'action_result_uuid'} && length $turn->{'action_result_uuid'};
+	$last{'outcome'} = _memory_text($turn->{'action_outcome'}, 25)
+		if defined $turn->{'action_outcome'} && length $turn->{'action_outcome'};
 	$last{'app'} = _memory_text($turn->{'action_app'}, 120)
 		if defined $turn->{'action_app'} && length $turn->{'action_app'};
 
@@ -319,9 +386,26 @@ sub memory_focus_update {
 	if (ref $turn->{'entity'} eq 'HASH') {
 		%cand = %{ $turn->{'entity'} };
 	}
+	elsif (ref $turn->{'result_entity'} eq 'HASH') {
+		# The action made (or read) a specific thing; that object, not its app,
+		# is what the next "it" means.
+		%cand = %{ $turn->{'result_entity'} };
+	}
 	elsif (defined $turn->{'action_app'} && length $turn->{'action_app'}) {
 		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'action_app'};
 		$cand{'label'} = $turn->{'action_app'}; $cand{'app'} = $turn->{'action_app'};
+	}
+	elsif (defined $turn->{'action_result_uuid'} && length $turn->{'action_result_uuid'}
+		&& defined $turn->{'result_label'} && length $turn->{'result_label'}) {
+		$cand{'kind'} = $turn->{'result_kind'} || 'entity';
+		$cand{'id'} = $turn->{'action_result_uuid'};
+		$cand{'label'} = $turn->{'result_label'};
+		$cand{'app'} = $turn->{'action_app'}
+			if defined $turn->{'action_app'} && length $turn->{'action_app'};
+	}
+	elsif (my $named = $_memory_named_subject->($turn->{'question'}, $turn->{'app_names'})) {
+		# The newest line named a subject; it beats a stale window app below.
+		%cand = %$named;
 	}
 	elsif (defined $turn->{'app'} && length $turn->{'app'}) {
 		$cand{'kind'} = 'app'; $cand{'id'} = $turn->{'app'};
@@ -358,7 +442,9 @@ sub memory_focus_update {
 			my $prev = $memory->{'focus'};
 			$cand{'confidence'} = _memory_conf((($prev->{'confidence'} // 0.6) + 0.05));
 			$cand{'last_action'} = \%last if keys %last;
-			$memory->{'focus'} = { %$prev, %cand };
+			my %merged = %$prev;
+			delete @merged{qw(switch_turn prev_label)};
+			$memory->{'focus'} = { %merged, %cand };
 			$memory->{'_switch'} = 0;
 		}
 		else {
@@ -373,6 +459,11 @@ sub memory_focus_update {
 				$memory->{'referents'} = \@refs;
 				$memory->{'_switch'} = 1;
 				$memory->{'_switch_prev'} = $old->{'label'} || $old->{'id'} || '';
+				# Persist the switch too, because the transient flags above are
+				# dropped by memory_storage_form before the next prompt reads it.
+				$cand{'switch_turn'} = $n;
+				$cand{'prev_label'} = _memory_text($old->{'label'} || $old->{'id'}, 160)
+					if length($old->{'label'} || $old->{'id'} || '');
 			}
 			else {
 				$memory->{'_switch'} = 0;
@@ -777,14 +868,27 @@ sub memory_prompt_block {
 			push @bits, 'app=' . _memory_text($la->{'app'}, 60) if length($la->{'app'} // '');
 			push @bits, 'do=' . _memory_text($la->{'do'}, 60) if length($la->{'do'} // '');
 			push @bits, 'action=' . _memory_text($la->{'action'}, 60) if length($la->{'action'} // '');
-			push @bits, 'ok=' . ($la->{'ok'} ? 1 : 0) if exists $la->{'ok'};
+			my $outcome = _memory_text($la->{'outcome'}, 25);
+			push @bits, 'outcome=' . $outcome if length $outcome;
+			# A staged proposal has not run yet: its ok=1 means "the question was
+			# asked", not "the write landed", so the outcome is the honest line.
+			push @bits, 'ok=' . ($la->{'ok'} ? 1 : 0)
+				if exists $la->{'ok'} && $outcome ne 'staged';
 			push @bits, 'uuid=' . _memory_text($la->{'uuid'}, 60) if length($la->{'uuid'} // '');
 			push @core, 'LAST ACTION: ' . join(' ', @bits) . '.' if @bits;
 		}
 	}
-	if ($opts->{'switch'} || $memory->{'_switch'}) {
-		my $prev = _memory_text($memory->{'_switch_prev'}, 120);
-		my $nowl = _memory_text(($memory->{'focus'} || {})->{'label'}, 120);
+	my $switch_turn = _memory_int(($memory->{'focus'} || {})->{'switch_turn'});
+	my $show_switch = $opts->{'switch'} ? 1 : 0;
+	if (!$show_switch && $switch_turn) {
+		my $last_turn = _memory_int($memory->{'archive'}{'last_turn'});
+		$show_switch = 1 if $switch_turn == $last_turn || $switch_turn == $current;
+	}
+	if ($show_switch || $memory->{'_switch'}) {
+		my $f = $memory->{'focus'} || {};
+		my $prev = _memory_text($f->{'prev_label'}, 120);
+		$prev = _memory_text($memory->{'_switch_prev'}, 120) unless length $prev;
+		my $nowl = _memory_text($f->{'label'}, 120);
 		push @core, 'TOPIC SWITCH: ' . (length $prev ? "earlier \"$prev\"" : 'earlier subject')
 			. ' -> now ' . (length $nowl ? "\"$nowl\"" : 'a new subject') . '.';
 	}

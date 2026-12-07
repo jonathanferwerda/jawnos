@@ -11,6 +11,9 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 use Date::Parse qw(str2time);
+use Fcntl qw(:flock);
+use File::Path ();
+use JawnOS::Platform::Paths ();
 use Mojo::JSON qw(decode_json encode_json);
 
 # File-scope state owned by subroutines.pl, in this same package.
@@ -1058,6 +1061,39 @@ sub guide_memory_save {
 	} ? 1 : 0;
 }
 
+# One writer at a time per conversation. The memory is a load-modify-save over a
+# setting with last-writer-wins semantics, so two turns (a note and a late
+# result, or two steps of one run) could otherwise read the same object and the
+# later save would undo the other's focus. The lock is a rendezvous file under
+# ~/.president, never house data, and a failed open simply means no guard rather
+# than a stalled turn.
+my $_guide_memory_lock_path = sub {
+	my ($key) = @_;
+	my $dir = eval { JawnOS::Platform::Paths::data_dir() };
+	$dir = './.president' unless defined $dir && length $dir;
+	eval { File::Path::make_path($dir) };
+	my $name = eval { &subs::path_name('guide_memory_' . $key) };
+	$name = 'guide_memory_' . $key unless defined $name && length $name;
+	return $dir . '/' . $name . '.lock';
+};
+
+my $_guide_memory_lock = sub {
+	my ($key) = @_;
+	my $path = $_guide_memory_lock_path->($key);
+	return undef unless defined $path && length $path;
+	my $fh;
+	return undef unless open($fh, '>>', $path);
+	return undef unless flock($fh, LOCK_EX);
+	return $fh;
+};
+
+my $_guide_memory_unlock = sub {
+	my ($fh) = @_;
+	return unless defined $fh;
+	flock($fh, LOCK_UN);
+	close($fh);
+};
+
 # Fold one completed turn into its conversation's memory. The verb and app are
 # known when the ledger row is written, so the next prompt can say what the
 # Guide just did even though the assistant JSON is dropped from the transcript.
@@ -1071,28 +1107,51 @@ sub guide_memory_note {
 	return 0 unless (defined $turn->{'conversation'} && length $turn->{'conversation'})
 		|| ($turn->{'surface'} // '') eq 'act';
 	my $key = _guide_memory_conversation($turn->{'conversation'});
-	my $memory = guide_memory_load($key);
-	my $args = $turn->{'action_args'};
-	my $action_app = $turn->{'action_app'};
-	if (!length($action_app // '') && ref $args eq 'HASH'
-		&& defined $args->{'app'} && !ref $args->{'app'}) {
-		$action_app = $args->{'app'};
-	}
-	$memory = &subs::memory_focus_update($memory, {
-		timestamp => $turn->{'timestamp'},
-		question => $turn->{'question'},
-		app => $turn->{'window_app'},
-		window_app => $turn->{'window_app'},
-		topic => $turn->{'topic'},
-		action => $turn->{'action'},
-		action_args => $args,
-		action_app => $action_app,
-		action_ok => $turn->{'action_ok'},
-		action_result_uuid => $turn->{'action_result_uuid'},
-		uuid => $uuid,
-	});
-	&_guide_memory_refresh_summaries($memory);
-	return guide_memory_save($key, $memory);
+	my $lock = $_guide_memory_lock->($key);
+	my $saved = eval {
+		my $memory = guide_memory_load($key);
+		my $args = $turn->{'action_args'};
+		my $action_app = $turn->{'action_app'};
+		if (!length($action_app // '') && ref $args eq 'HASH'
+			&& defined $args->{'app'} && !ref $args->{'app'}) {
+			$action_app = $args->{'app'};
+		}
+		# The newest line may name an app in lower case ("check the market");
+		# hand the pure layer the help registry's app names so it can read one.
+		my @app_names;
+		if (%help::topic) {
+			my %seen;
+			foreach my $topic (values %help::topic) {
+				next unless ref $topic eq 'HASH';
+				my $a = $topic->{'app'};
+				next unless defined $a && !ref $a && length $a;
+				push @app_names, $a unless $seen{$a}++;
+			}
+		}
+		$memory = &subs::memory_focus_update($memory, {
+			timestamp => $turn->{'timestamp'},
+			question => $turn->{'question'},
+			app => $turn->{'window_app'},
+			window_app => $turn->{'window_app'},
+			topic => $turn->{'topic'},
+			action => $turn->{'action'},
+			action_args => $args,
+			action_app => $action_app,
+			action_ok => $turn->{'action_ok'},
+			action_result_uuid => $turn->{'action_result_uuid'},
+			action_outcome => $turn->{'outcome'},
+			result_entity => $turn->{'result_entity'},
+			result_label => $turn->{'result_label'},
+			app_names => (@app_names ? \@app_names : undef),
+			uuid => $uuid,
+		});
+		&_guide_memory_refresh_summaries($memory);
+		guide_memory_save($key, $memory);
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $saved ? 1 : 0;
 }
 
 # A segment that has grown about eight turns, or just closed, gets its cheap
@@ -1179,55 +1238,85 @@ sub guide_memory_recall {
 # app become the focus. The turn uuid names the ledger row that carries the
 # conversation, so this needs no conversation parameter.
 sub guide_memory_result {
-	my ($uuid, $ok, $app, $result_uuid) = @_;
+	my ($uuid, $ok, $app, $result_uuid, $outcome) = @_;
 	return 0 unless defined $uuid && length $uuid;
 	my $row = eval {
 		&subs::db_query(
-			'select conversation, surface, action, action_app, window_app from guide_turn where uuid = ?',
+			'select conversation, surface, action, action_app, window_app, outcome from guide_turn where uuid = ?',
 			$uuid,
 		)->hashes->[0];
 	};
 	return 0 unless ref $row eq 'HASH';
 	return 0 unless (defined $row->{'conversation'} && length $row->{'conversation'})
 		|| ($row->{'surface'} // '') eq 'act';
+	$outcome = $row->{'outcome'}
+		if (!defined $outcome || !length $outcome) && defined $row->{'outcome'};
 	my $key = _guide_memory_conversation($row->{'conversation'});
-	my $memory = guide_memory_load($key);
-	my $focus = $memory->{'focus'};
-	my $wanted_app = (defined $app && length $app) ? $app : ($row->{'action_app'} // '');
-	if (ref $focus eq 'HASH') {
-		my $last = ref $focus->{'last_action'} eq 'HASH' ? $focus->{'last_action'} : {};
-		my $same_action = !length($last->{'action'} // '')
-			|| !length($row->{'action'} // '')
-			|| $last->{'action'} eq $row->{'action'};
-		my $same_app = !length $wanted_app
-			|| !length($focus->{'app'} // '')
-			|| lc($focus->{'app'}) eq lc($wanted_app);
-		if ($same_action || $same_app) {
-			$last->{'ok'} = $ok ? 1 : 0;
-			$last->{'uuid'} = $result_uuid if defined $result_uuid && length $result_uuid;
-			$last->{'app'} = $wanted_app if length $wanted_app;
-			$focus->{'last_action'} = $last;
-			$focus->{'app'} = $wanted_app if length $wanted_app;
-			$focus->{'confidence'} = 0.9 if $ok;
-			$focus->{'seen'} = &subs::rightNow();
-			$memory->{'focus'} = $focus;
-			$memory->{'updated'} = &subs::rightNow();
+	my $lock = $_guide_memory_lock->($key);
+	my $result = eval {
+		my $memory = guide_memory_load($key);
+		my $focus = $memory->{'focus'};
+		my $last = (ref $focus eq 'HASH' && ref $focus->{'last_action'} eq 'HASH')
+			? $focus->{'last_action'} : {};
+		# Epoch guard. A multi-step run reports step N after step N+1's note has
+		# already moved the focus; that older result must update only its ledger
+		# row, never overwrite the newer turn's LAST ACTION. The newest folded
+		# turn is archive.last_uuid; focus.last_action.uuid is the same result
+		# arriving twice.
+		my $archive = ref $memory->{'archive'} eq 'HASH' ? $memory->{'archive'} : {};
+		my $last_turn_uuid = defined $archive->{'last_uuid'} ? "$archive->{'last_uuid'}" : '';
+		my $same_turn = length($last_turn_uuid) && $last_turn_uuid eq $uuid;
+		my $same_result = (defined $result_uuid && length $result_uuid
+			&& length($last->{'uuid'} // '') && $last->{'uuid'} eq $result_uuid) ? 1 : 0;
+		my $epoch_ok = !length($last_turn_uuid) || $same_turn || $same_result;
+		if (!$epoch_ok) {
+			0;
 		}
-	}
-	elsif (length $wanted_app) {
-		# The turn opened on no app or topic; the result names the subject.
-		# Keep its ledger turn number rather than starting a second turn.
-		$memory = &subs::memory_focus_update($memory, {
-			turn => ($memory->{'archive'}{'last_turn'} || 1),
-			timestamp => &subs::rightNow(),
-			action_app => $wanted_app,
-			action => $row->{'action'},
-			action_ok => $ok,
-			action_result_uuid => $result_uuid,
-			uuid => $uuid,
-		});
-	}
-	return guide_memory_save($key, $memory);
+		else {
+			my $wanted_app = (defined $app && length $app) ? $app : ($row->{'action_app'} // '');
+			if (ref $focus eq 'HASH') {
+				my $same_action = !length($last->{'action'} // '')
+					|| !length($row->{'action'} // '')
+					|| $last->{'action'} eq $row->{'action'};
+				# An empty app is not a match. Without this a failed step that names
+				# no app would relabel the previous turn's action.
+				my $same_app = length($wanted_app)
+					&& (!length($focus->{'app'} // '') || lc($focus->{'app'}) eq lc($wanted_app));
+				if ($same_action || $same_app) {
+					$last->{'ok'} = $ok ? 1 : 0;
+					$last->{'uuid'} = $result_uuid if defined $result_uuid && length $result_uuid;
+					$last->{'outcome'} = substr("$outcome", 0, 25)
+						if defined $outcome && length $outcome;
+					$last->{'app'} = $wanted_app if length $wanted_app;
+					$focus->{'last_action'} = $last;
+					$focus->{'app'} = $wanted_app if length $wanted_app;
+					$focus->{'confidence'} = 0.9 if $ok;
+					$focus->{'seen'} = &subs::rightNow();
+					$memory->{'focus'} = $focus;
+					$memory->{'updated'} = &subs::rightNow();
+				}
+			}
+			elsif (length $wanted_app) {
+				# The turn opened on no app or topic; the result names the subject.
+				# Keep its ledger turn number rather than starting a second turn.
+				$memory = &subs::memory_focus_update($memory, {
+					turn => ($memory->{'archive'}{'last_turn'} || 1),
+					timestamp => &subs::rightNow(),
+					action_app => $wanted_app,
+					action => $row->{'action'},
+					action_ok => $ok,
+					action_result_uuid => $result_uuid,
+					action_outcome => $outcome,
+					uuid => $uuid,
+				});
+			}
+			guide_memory_save($key, $memory) ? 1 : 0;
+		}
+	};
+	my $error = $@;
+	$_guide_memory_unlock->($lock);
+	die $error if $error;
+	return $result ? 1 : 0;
 }
 
 # The person's thumbs on one turn: 1 is good, anything false is bad. The row's
@@ -1286,7 +1375,7 @@ sub guide_turn_result {
 	my $res = &subs::db_update('guide_turn', \%set, { uuid => $uuid });
 	# The executor knows what the action touched; refine the conversation's LAST
 	# ACTION so the next prompt can say what just happened.
-	eval { &guide_memory_result($uuid, $ok, $app, $result_uuid) }
+	eval { &guide_memory_result($uuid, $ok, $app, $result_uuid, $outcome) }
 		if $res && $res->rows;
 	return ($res && $res->rows) ? 1 : 0;
 }

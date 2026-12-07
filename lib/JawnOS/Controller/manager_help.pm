@@ -1146,6 +1146,31 @@ sub action_34818 {
 			my $r = &Manager::guide_verb_execute($c, $action, { hold => 1 });
 			my $speech = ref $r eq 'HASH' ? ($r->{'speech'} || $r->{'error'} || '')
 				: (defined $r ? "$r" : '');
+			# This branch runs the verb here rather than in the browser, so no
+			# /manager/help/verb call follows. Record its result on the open turn
+			# exactly as that route does, or the row keeps a null action_ok.
+			my ($p_ok, $p_outcome, $p_uuid, $p_app);
+			if (ref $r eq 'HASH' && (($r->{'confirm'} // 0) || defined $r->{'staged'})) {
+				$p_ok = 1;
+				$p_outcome = 'staged';
+				$p_uuid = $r->{'staged'};
+			}
+			else {
+				$p_ok = (ref $r eq 'HASH' && defined $r->{'ok'})
+					? ($r->{'ok'} ? 1 : 0)
+					: (($speech =~ /^(?:no such command|no app named)/i
+						|| $speech eq 'That action did not run.') ? 0 : 1);
+				$p_outcome = $p_ok ? 'ran' : 'failed';
+				$p_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
+			}
+			$p_app = $r->{'app'}
+				if ref $r eq 'HASH' && defined $r->{'app'} && !ref $r->{'app'};
+			if ($p_ok && _guide_observation_failed($speech)) {
+				$p_ok = 0;
+				$p_outcome = 'failed';
+			}
+			&subs::guide_turn_result($turn, $p_ok, $p_app, $p_uuid, $p_outcome)
+				if defined $turn && length $turn;
 			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
 			$c->render(json => $out);

@@ -21,6 +21,8 @@ use Mojo::JSON qw(encode_json decode_json);
 use File::Slurp qw(read_file);
 use JawnOSTest;
 
+local $ENV{HOME} = sandbox();
+
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
 
@@ -138,9 +140,15 @@ my $DEVICE = 'context-memory-test';
 	});
 	subs::guide_memory_save('ctx-eval', $m);
 
+	my $stored = subs::guide_memory_load('ctx-eval');
+	is($stored->{'focus'}{'switch_turn'}, 3, 'the switch turn survives storage');
+	is($stored->{'focus'}{'prev_label'}, 'music', 'and the subject it left');
+
 	my $block = Manager::_guide_memory_prompt('ctx-eval', \@msgs, [], $CLOCK);
 	like($block, qr/^CURRENT FOCUS: .*weather/mi, 'the switched-to subject is the current focus');
 	unlike($block, qr/^CURRENT FOCUS: .*music/mi, 'the older Music subject does not win');
+	like($block, qr/^TOPIC SWITCH: earlier "music" -> now "weather"/m,
+		'the durable switch marker reaches the prompt');
 	like($block, qr/^LAST ACTION:/m, 'the block names the last action');
 	like($block, qr/^RECENT \(verbatim, oldest to newest\):/m, 'and carries the recent window');
 	like($block, qr/Answer only the newest USER line/, 'the final guard remains');
@@ -197,6 +205,34 @@ my $DEVICE = 'context-memory-test';
 	like($recalled, qr/\Qcigarettes\E/, 'with the turn-5 fact');
 	like($recalled, qr/turn 5/, 'citing the turn it came from');
 	unlike($recalled, qr/turn 40 about music/, 'while still not sending the archive whole');
+}
+
+# ---------------------------------------------------------------- subject ladder
+{
+	my $m = subs::memory_new('guide', 'ctx-subject', $CLOCK);
+	$m = subs::memory_focus_update($m, {
+		turn => 1, timestamp => $CLOCK, question => 'open Voyager',
+		window_app => 'music', app => 'music', action => 'open',
+	});
+	is($m->{'focus'}{'label'}, 'Voyager',
+		'a subject named in the newest line beats the stale window app');
+	is($m->{'focus'}{'id'}, 'Voyager', 'and becomes the focus itself');
+
+	$m = subs::memory_focus_update($m, {
+		turn => 2, timestamp => $CLOCK + 1_000, question => 'check the market',
+		window_app => 'weather', app => 'weather', action => 'app',
+		app_names => [ 'market', 'weather', 'music' ],
+	});
+	is($m->{'focus'}{'id'}, 'market',
+		'a lower-case app named in the line beats the window app');
+
+	$m = subs::memory_focus_update($m, {
+		turn => 3, timestamp => $CLOCK + 2_000, question => 'show it',
+		window_app => 'music', app => 'music', action => 'show', action_app => 'music',
+		result_entity => { kind => 'episode', id => 'ep-9', label => 'Voyager' },
+	});
+	is($m->{'focus'}{'id'}, 'ep-9', 'the action result entity becomes the subject');
+	is($m->{'focus'}{'label'}, 'Voyager', 'with the name the result carries');
 }
 
 # ---------------------------------------------------------------- the act route uses it

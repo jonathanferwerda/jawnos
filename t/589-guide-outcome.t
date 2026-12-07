@@ -25,6 +25,8 @@ use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json encode_json);
 use JawnOSTest;
 
+local $ENV{HOME} = sandbox();
+
 require './perl/help.pl';
 
 # The domain layer is lazy: load the real definitions before anything stubs or
@@ -187,6 +189,29 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	ok(!defined $row->{'action_ok'}, 'a write verb stays null for the executor');
 	ok(!defined $row->{'action_app'}, 'a write verb records no app yet');
 	ok(!defined $row->{'action_result_uuid'}, 'a write verb records no result yet');
+
+	# The program branch runs server-side, so it must record its own result;
+	# otherwise the write verb's null action_ok would stay null forever.
+	{
+		local *Manager::guide_verb_execute = sub {
+			return { ok => 1, speech => 'Program built.', app => 'program', uuid => 'prog-1' };
+		};
+		my ($prog_out, $prog_turn) = $act->(encode_json({ action => 'program', do => 'build' }));
+		is($prog_out->{'action'}->{'action'}, 'say', 'a program turn answers with speech');
+		$row = turn_by_uuid($prog_turn);
+		is($row->{'action'}, 'program', 'the program verb is on the turn');
+		is($row->{'action_ok'}, '1', 'a program turn records its result');
+		is($row->{'action_app'}, 'program', 'and the app it touched');
+		is($row->{'action_result_uuid'}, 'prog-1', 'and the result uuid');
+		is($row->{'outcome'}, 'ran', 'and its ran outcome');
+	}
+	{
+		local *Manager::guide_verb_execute = sub { return 'no such command: program' };
+		my ($bad_out, $bad_turn) = $act->(encode_json({ action => 'program', do => 'build' }));
+		$row = turn_by_uuid($bad_turn);
+		is($row->{'action_ok'}, '0', 'a failed program turn records a failure');
+		is($row->{'outcome'}, 'failed', 'with the failed outcome');
+	}
 }
 
 # ------------------------------------------------------------ the verb fallback

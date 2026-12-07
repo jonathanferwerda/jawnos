@@ -20,6 +20,8 @@ use Mojo::JSON qw(encode_json decode_json);
 use File::Slurp qw(read_file);
 use JawnOSTest;
 
+local $ENV{HOME} = sandbox();
+
 require './perl/help.pl';
 require 'JawnOS/Manager/Part29.pm';
 
@@ -190,6 +192,25 @@ sub seed_turns {
 		'what did I say about cigarettes earlier');
 	like($recalled, qr/RECALLED/, 'the voice prompt carries RECALLED for an old fact');
 	like($recalled, qr/\Qcigarettes\E/, 'with the fact');
+}
+
+# ---------------------------------------------------------------- switch in the voice prompt
+{
+	local *subs::rightNow = sub { $CLOCK };
+	local *subs::device_setter = sub { $DEVICE };
+	my $memory = subs::memory_new('guide', 'voice-switch', $CLOCK - 60_000);
+	$memory = subs::memory_focus_update($memory, {
+		turn => 1, timestamp => $CLOCK - 60_000, question => 'play voyager',
+		app => 'music', action => 'play_music', action_app => 'music', action_ok => 1,
+	});
+	$memory = subs::memory_focus_update($memory, {
+		turn => 2, timestamp => $CLOCK - 30_000, question => "what's the weather",
+		app => 'weather', action => 'weather', action_app => 'weather', action_ok => 1,
+	});
+	subs::guide_memory_save('voice-switch', $memory);
+	my $prompt = subs::voice_conversation_prompt('voice-switch', 'pause it');
+	like($prompt, qr/^TOPIC SWITCH: earlier "music" -> now "weather"/m,
+		'the voice prompt names the durable topic switch');
 }
 
 # ---------------------------------------------------------------- the voice path is wired
