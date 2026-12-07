@@ -464,7 +464,13 @@ sub appt_header_printer {
 		&Websocket::send('tab', { type => 'header', app => $app, timestamp => $server_time, header => $header });
 	}
 	&appt_toggle_checker($app) unless $data->{'skip_toggle'};
-	eval { &subs::cache_set({ app => $app, context => 'header', timestamp => $server_time, warranty => '-1d' }, { timestamp => $timestamp, header => $header, signature => &subs::render_signature() }) };
+	# The cached header is a drawing of the rows this screen was allowed to see.
+	# Keep the reveal state with it so a catch-up can refuse to replay a header
+	# that included a private row after the grant closed, and can redraw one that
+	# omitted it when the grant opens.
+	my $private_rows = (ref $appts eq 'HASH' && ref $appts->{'__specs'} eq 'HASH' && $appts->{'__specs'}->{'private_rows'}) ? 1 : 0;
+	my $private_open = (ref $appts eq 'HASH' && ref $appts->{'__specs'} eq 'HASH' && $appts->{'__specs'}->{'private_open'}) ? 1 : 0;
+	eval { &subs::cache_set({ app => $app, context => 'header', timestamp => $server_time, warranty => '-1d' }, { timestamp => $timestamp, header => $header, signature => &subs::render_signature(), private_rows => $private_rows, private_open => $private_open }) };
 	# Re-arming the alarms on the rows this header draws is a socket write each,
 	# not a render, so it stays here. A caller that only wants the HTML (a
 	# reconnect's resync) skips it.

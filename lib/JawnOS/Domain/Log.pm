@@ -351,9 +351,20 @@ sub log_reader {
 	if (($data->{'view'} || '') ne 'appointment_display') {
 		my $timeline = (($data->{'view'} || '') eq 'appointment_viewer');
 		my $private_open = &subs::private_reachable_now() && &subs::private_revealed();
+		my $private_rows = 0;
 		@{$appointments} = grep {
-			!&subs::appointment_private_now($_) || (!$timeline && $private_open);
+			my $private = &subs::appointment_private_now($_);
+			$private_rows = 1 if $private;
+			!$private || (!$timeline && $private_open);
 		} @{$appointments};
+		# A header drawn while a private row was shown must not be replayed after
+		# the grant closes (and one drawn without it should be redrawn when the
+		# grant opens). appt_header_printer keeps both with the strip, so the
+		# catch-up can tell whether the cached drawing belongs to this reveal state.
+		if (ref $appts->{'__specs'} eq 'HASH') {
+			$appts->{'__specs'}->{'private_rows'} = $private_rows ? 1 : 0;
+			$appts->{'__specs'}->{'private_open'} = $private_open ? 1 : 0;
+		}
 	}
 
 	# The pos/mab markers are the app's place in the world (idea, product, ...).

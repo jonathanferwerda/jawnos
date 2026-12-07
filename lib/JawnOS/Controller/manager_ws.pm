@@ -84,6 +84,12 @@ sub action_47050 {
 #	$c->render(template => 'guest_layouts/denial') unless $app eq 'music' || $app eq 'server' || $app eq 'tab';
 	my $timestamp = $c->param('timestamp');
 	my $browser_tab_id = $c->param('browser_tab_id');
+	# The reveal is per device. The socket's own record is the honest source; the
+	# request global is only a fallback (the worker handles many connections).
+	my $ws_device = ($gb::ws->{$app}->{$browser_tab_id}->{'device_uuid'} // '') || $subs::request_device_uuid || '';
+	# The same fact for both catch-up paths: a private app or row is shown only
+	# in a private place with a live grant on this device.
+	my $ws_private_open = (&subs::private_reachable_now() && &subs::private_revealed($ws_device)) ? 1 : 0;
 	my $browser_tab = $c->param('browser_tab');
 	my $me_settings = &subs::settings_grabber({ app => 'me', settings => [ 'computer_name', 'log_me' ] });
 	my $computer_name = &subs::config_reader()->{'name'} || $me_settings->{'computer_name'};
@@ -471,15 +477,30 @@ sub action_47050 {
 						# Private is a lock: a header is not rostered to a screen that has
 						# not proved a live reveal. A stored record for a private app should
 						# not exist anyway; this keeps a legacy one from being refreshed.
-						next if &subs::app_private_now($wa) && !&subs::private_revealed();
+						next if &subs::app_private_now($wa) && !$ws_private_open;
 						my $hrow = &subs::db_query('select timestamp, data from cache where app = ? and context = ? order by server_time desc limit 1', $wa, 'header')->hashes->[0];
 						next unless $hrow && $hrow->{'data'};
-						my $newer = 0 + ($hrow->{'timestamp'} || 0);
-						my $wearing = 0 + ($data->{'headers_at'}->{$ha} || 0);
-						next unless $newer > $wearing;
 						my $cached = eval { decode_sereal $hrow->{'data'} } || {};
 						my $html = (ref $cached eq 'HASH') ? ($cached->{'header'} // '') : '';
 						next unless length $html;
+						my $newer = 0 + ($hrow->{'timestamp'} || 0);
+						my $wearing = 0 + ($data->{'headers_at'}->{$ha} || 0);
+						# The cached header is a drawing, not a fact: it includes a private
+						# row only while the screen held the reveal. If the reveal state moved,
+						# or the cache predates the marker, draw it again from the rows
+						# (which also rewrites the cache) rather than replay the wrong drawing.
+						my $private_now = $ws_private_open;
+						my $reprivate = 0;
+						if (ref $cached eq 'HASH' && !exists $cached->{'private_rows'}) { $reprivate = 1; }
+						elsif (ref $cached eq 'HASH' && $cached->{'private_rows'} && (($cached->{'private_open'} || 0) ? 1 : 0) != $private_now) { $reprivate = 1; }
+						if ($reprivate) {
+							my $fresh = eval { &subs::appt_header_printer({ app => $wa, header_only => 1, broadcast => 'no' }) } || '';
+							next unless length $fresh;
+							$stale_headers{$wa} = $fresh;
+							$stale_times{$wa} = &subs::rightNow();
+							next;
+						}
+						next unless $newer > $wearing;
 						$stale_headers{$wa} = $html;
 						$stale_times{$wa} = $newer;
 					}
@@ -678,9 +699,11 @@ sub action_47050 {
 			# A socket that comes back after a sleep, a network change or a worker
 			# restart has missed every frame pushed while it was gone - above all
 			# the appointment header a start or stop sends. The client names the
-			# windows it has open; answer with the header each one is wearing now.
-			# The header cache is written by every start/stop, so the answer is a
-			# row lookup; only an app with no cached header is rendered.
+			# windows it has open and the windows it can paint from the disk; answer
+			# with the header each one is wearing now. The header cache is written by
+			# every start/stop, so the answer is a row lookup; an app with no cached
+			# header, or one whose cached drawing belongs to another reveal state, is
+			# rendered from the rows.
 			my $resync_headers = {};
 			my @resync_apps = (ref $data->{'apps'} eq 'ARRAY') ? @{ $data->{'apps'} } : ();
 			splice(@resync_apps, 30) if scalar(@resync_apps) > 30;
@@ -692,10 +715,14 @@ sub action_47050 {
 				# Private is a lock: a header is not rostered to a screen that has
 				# not proved a live reveal. A stored record for a private app should
 				# not exist anyway; this keeps a legacy one from being refreshed.
-				next if &subs::app_private_now($ra) && !&subs::private_revealed();
+				next if &subs::app_private_now($ra) && !$ws_private_open;
 				my $cached_header = eval { &subs::cache_get({ app => $ra, context => 'header' }) } || {};
 				my $ra_html = (ref $cached_header eq 'HASH') ? ($cached_header->{'header'} // '') : '';
-				unless (length $ra_html) {
+				my $private_now = $ws_private_open;
+				my $reprivate = 0;
+				if (length $ra_html && ref $cached_header eq 'HASH' && !exists $cached_header->{'private_rows'}) { $reprivate = 1; }
+				elsif (length $ra_html && ref $cached_header eq 'HASH' && $cached_header->{'private_rows'} && (($cached_header->{'private_open'} || 0) ? 1 : 0) != $private_now) { $reprivate = 1; }
+				unless (length $ra_html && !$reprivate) {
 					$ra_html = eval { &subs::appt_header_printer({ app => $ra, header_only => 1, broadcast => 'no' }) } || '';
 				}
 				$resync_headers->{$ra} = $ra_html if length $ra_html;
@@ -771,7 +798,7 @@ sub action_47050 {
 # the websocket worker (the ws_port), whose keep-alive worker is where
 # %DEVICE_CONN lives. Inputs (buttons, switches, pots) stay on HTTP; this
 # socket carries outputs only.
-sub action_774 {
+sub action_801 {
 	my $c = shift;
 	my $watch_settings = eval { &subs::embedded_authorizer($c) };
 	my $chip_id = $c->param('chip_id') || '';

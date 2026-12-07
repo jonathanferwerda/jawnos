@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/websocket.js public/js/manager/websocket/ public/js/manager/manager/09_app_back.js lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Manager/Part37.pm lib/JawnOS/Manager/Part14.pm perl/Websocket.pl
+# tests-for: public/js/manager/websocket.js public/js/manager/websocket/ public/js/manager/manager/09_app_back.js lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Manager/Part37.pm lib/JawnOS/Manager/Part14.pm perl/Websocket.pl
 # covers:    A websocket can read OPEN while the machine slept or the server went silent, and a start/stop pushed in that gap
 #
 
@@ -30,6 +30,7 @@ my $root = repo_root();
 my $ws   = js_source('public/js/manager/websocket.js');
 my $watch = read_file("$root/public/js/manager/websocket/03_watchdog.js");
 my $world = read_file("$root/lib/JawnOS/Domain/Calendar.pm");
+my $log_pm = read_file("$root/lib/JawnOS/Domain/Log.pm");
 my $ws_pm = read_file("$root/lib/JawnOS/Controller/manager_ws.pm");
 my $part37 = read_file("$root/lib/JawnOS/Manager/Part37.pm");
 my $websocket_pl = read_file("$root/perl/Websocket.pl");
@@ -224,16 +225,32 @@ like(read_file("$root/public/js/manager/websocket/02_heartbeat_and_reload.js"),
 
 like($ws_pm, qr/if \(\(\$apper \|\| ''\) eq 'tab' && ref \$data->\{'headers_at'\} eq 'HASH'\) \{/,
 	'the tab beat is answered with stale headers');
-like($ws_pm, qr/next if &subs::app_private_now\(\$wa\) && !&subs::private_revealed\(\);/,
+like($ws_pm, qr/next if &subs::app_private_now\(\$wa\) && !\$ws_private_open;/,
 	'a private app is not rostered to an unrevealed screen on the beat');
-like($ws_pm, qr/next if &subs::app_private_now\(\$ra\) && !&subs::private_revealed\(\);/,
+like($ws_pm, qr/next if &subs::app_private_now\(\$ra\) && !\$ws_private_open;/,
 	'and the reconnect catch-up refuses one too');
+like($ws_pm, qr/my \$ws_private_open = \(&subs::private_reachable_now\(\) && &subs::private_revealed\(\$ws_device\)\) \? 1 : 0;/,
+	'the reveal is read for the socket\'s own device');
 like($ws_pm, qr/select timestamp, data from cache where app = \? and context = \? order by server_time desc limit 1/,
 	'the answer compares against the header cache a push writes');
-like($ws_pm, qr/my \$newer = 0 \+ \(\$hrow->\{'timestamp'\} \|\| 0\);\s*my \$wearing = 0 \+ \(\$data->\{'headers_at'\}->\{\$ha\} \|\| 0\);\s*next unless \$newer > \$wearing;/s,
+like($ws_pm, qr/next unless \$newer > \$wearing;\s*\$stale_headers\{\$wa\} = \$html;\s*\$stale_times\{\$wa\} = \$newer;/s,
 	'only a header newer than the one on screen is sent');
+like($ws_pm, qr/my \$reprivate = 0;\s*if \(ref \$cached eq 'HASH' && !exists \$cached->\{'private_rows'\}\) \{ \$reprivate = 1; \}\s*elsif \(ref \$cached eq 'HASH' && \$cached->\{'private_rows'\} && \(\(\$cached->\{'private_open'\} \|\| 0\) \? 1 : 0\) != \$private_now\) \{ \$reprivate = 1; \}/s,
+	'a cached drawing from another reveal state is not replayed');
+like($ws_pm, qr/if \(\$reprivate\) \{[\s\S]{0,300}appt_header_printer\(\{ app => \$wa, header_only => 1, broadcast => 'no' \}\)[\s\S]{0,200}\$stale_times\{\$wa\} = &subs::rightNow\(\);/s,
+	'the header is drawn again from the rows, which rewrites the cache');
+like($ws_pm, qr/unless \(length \$ra_html && !\$reprivate\) \{[\s\S]{0,200}appt_header_printer\(\{ app => \$ra, header_only => 1, broadcast => 'no' \}\)/s,
+	'and the reconnect path redraws it for the same reason');
+like($ws_pm, qr/!exists \$cached_header->\{'private_rows'\}/,
+	'a cache written before the marker is settled once, not trusted');
 like($ws_pm, qr/\$return_data->\{'headers'\} = \\%stale_headers;\s*\$return_data->\{'header_at'\} = \\%stale_times;/s,
 	'the beat reply carries the header and its version');
+like($log_pm, qr/\$appts->\{'__specs'\}->\{'private_rows'\} = \$private_rows \? 1 : 0;/,
+	'log_reader records whether the app has a private row');
+like($log_pm, qr/\$appts->\{'__specs'\}->\{'private_open'\} = \$private_open \? 1 : 0;/,
+	'and the reveal state its drawing belongs to');
+like($world, qr/private_rows => \$private_rows, private_open => \$private_open/,
+	'appt_header_printer keeps both with the cached strip');
 
 # --- a reopened desk session is open again ----------------------------------
 
