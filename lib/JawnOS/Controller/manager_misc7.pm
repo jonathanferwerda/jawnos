@@ -323,6 +323,14 @@ sub action_25674 {
 	return $c->render(json => { error => 'not running' }) unless $open;
 
 	&subs::db_update('appointments', { autostop => $value, server_time => &subs::rightNow() }, { app => $app, uuid => $uuid });
+	# The plate that stops this session may run on another machine, and it reads
+	# only its own copy of the row. Hand the switch to the peers now rather than
+	# at the next pull: a stop written from a copy that never saw it is newer and
+	# would overwrite the switch on the way back to the machine that set it.
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		&subs::remote_relay_request($c, { dissemination => 'yes' });
+	}, { name => 'autostop relay' });
 	$c->render(json => { uuid => $uuid, autostop => $value });
 }
 

@@ -3,8 +3,10 @@
 #            column. `people` has none, and the merge used to gate the whole
 #            write path on `timestamp`: every people row was read, reported as
 #            merged, and silently dropped. A table that does have `timestamp`
-#            (notes) keeps merging as before. A refused insert is also reported
-#            apart from a short read, so a carry stream cannot call it done.
+#            (notes) keeps merging as before. An appointment's set autostop is
+#            not erased by a newer peer row that carries no value. A refused
+#            insert is also reported apart from a short read, so a carry stream
+#            cannot call it done.
 
 use strict;
 use warnings;
@@ -29,6 +31,9 @@ $db->query('create table people (uuid text, name text, privilege text, status te
 $db->query('create unique index idx_people_name on people(name)');
 $db->query('create table notes (uuid text, app text, text text, timestamp text, '
 	. 'server_time text, ost text)');
+$db->query('create table appointments (uuid text, app text, type text, subtype text, '
+	. 'timestamp text, server_time text, stop_seen text, stop_timestamp text, '
+	. 'duration text, autostop text, source_uuid text, app_uuid text, source text, ost text)');
 $db->query('create table settings (setting text, value text, timestamp text, '
 	. 'id integer primary key autoincrement, app text, server_time text, device text, '
 	. 'browser_tab_id text, uuid text, ost text, subsetting text)');
@@ -107,6 +112,35 @@ merge_row('notes', {
 });
 is(scalar @{ count_rows('notes', { uuid => 'note-1' }) }, 1,
 	'a table with a timestamp still merges');
+
+# ---- a set autostop survives a newer peer row that lacks it ----------------
+# The details bar's per-session switch is one column on a whole-row sync. A
+# machine that never saw the switch can write the same session later (a stop,
+# say) from its stale copy; that newer row must not erase the off here.
+&subs::db_insert('appointments', {
+	uuid => 'appt-off', app => 'urbaniak', type => 'start', subtype => 'navigation',
+	timestamp => '1790000000000', server_time => '1790000000000',
+	stop_seen => undef, autostop => 'off', ost => '1790000000000',
+});
+merge_row('appointments', {
+	uuid => 'appt-off', app => 'urbaniak', type => 'stop', subtype => 'navigation',
+	timestamp => '1790000000000', server_time => '1790000001000',
+	stop_seen => 'yes', stop_timestamp => '1790000001000', duration => '-1000',
+	autostop => undef, ost => '1790000001000',
+});
+my $settled = &subs::db_select('appointments', ['type', 'autostop'], { uuid => 'appt-off' })->hashes->[0];
+is($settled->{'type'}, 'stop', 'the newer peer stop lands');
+is($settled->{'autostop'}, 'off', 'but an empty value does not erase the set autostop');
+
+# A newer non-empty value is a real choice (the person ticked it again).
+merge_row('appointments', {
+	uuid => 'appt-off', app => 'urbaniak', type => 'stop', subtype => 'navigation',
+	timestamp => '1790000000000', server_time => '1790000002000',
+	stop_seen => 'yes', stop_timestamp => '1790000002000', duration => '-2000',
+	autostop => 'on', ost => '1790000002000',
+});
+my $ticked = &subs::db_select('appointments', ['autostop'], { uuid => 'appt-off' })->hashes->[0];
+is($ticked->{'autostop'}, 'on', 'and a newer non-empty autostop still wins');
 
 # ---- a v3 row stream still reports progress -------------------------------
 # sync_rows_pull passes results_size 0: a row stream has no snapshot to size.

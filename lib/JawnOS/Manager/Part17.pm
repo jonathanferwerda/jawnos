@@ -743,6 +743,16 @@ sub merge_table_rows {
 									else {
 										my $peer_time = ($r->{'server_time'} // 0) + 0;
 										my $local_time = ($h->{'server_time'} // 0) + 0;
+										# A per-session autostop off must survive a peer write made from a
+										# copy that never saw it. An empty incoming value never erases one
+										# we hold; a newer non-empty value (the person ticking it again)
+										# still wins. Without this a stop from the stale copy landed as
+										# the newest row and wiped the switch on the machine that set it.
+										if ($q eq 'appointments') {
+											my $held = $h->{'autostop'} // '';
+											my $incoming = $r->{'autostop'} // '';
+											$r->{'autostop'} = $held if length $held && !length $incoming;
+										}
 										$rows_updated++ if $local_time < $peer_time;
 										unless ($local_time >= $peer_time) {
 											if ($natural_uuid) {
