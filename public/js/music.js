@@ -5435,7 +5435,8 @@ function musicSubtitleDetect(entry, force) {
 var musicBufferCross = {
 	key: '', url: '', buffer: null, loading: false, failed: false, token: 0,
 	active: false, skipRetire: 0, source: null, gain: null,
-	el: null, elGain: null, elGainBase: 1, until: 0, timer: 0, handoff: 0.05
+	el: null, elGain: null, elGainBase: 1, until: 0, timer: 0, handoff: 0.05,
+	handoffNow: 0.05, promoteTimer: 0
 };
 
 function musicBufferPrefetchDispose() {
@@ -5508,7 +5509,6 @@ function musicBufferPrefetch(song) {
 // The running graph must carry the outgoing element by its own source gain for
 // the sample-scheduled fade; without it the element crossfade stays in charge.
 function musicBufferCrossWanted() {
-	if (!(music_crossfade > 0)) { return false; }
 	if (typeof musicVisual == 'undefined' || !musicVisual) { return false; }
 	var ctx = musicVisual.ctx;
 	if (!ctx || ctx.state == 'closed' || ctx.state != 'running') { return false; }
@@ -5528,7 +5528,7 @@ function musicBufferCrossElementGain(el, gain) {
 	if (!ctx) { try { gain.gain.value = 1; } catch (e) {} return; }
 	var now = ctx.currentTime;
 	var until = musicBufferCross.until;
-	var hand = musicBufferCross.handoff;
+	var hand = musicBufferCross.handoffNow || musicBufferCross.handoff;
 	try {
 		gain.gain.cancelScheduledValues(now);
 		if (until <= now) {
@@ -5552,6 +5552,7 @@ function musicBufferCrossPromote(el) {
 
 function musicBufferCrossStop() {
 	if (musicBufferCross.timer) { clearTimeout(musicBufferCross.timer); musicBufferCross.timer = 0; }
+	if (musicBufferCross.promoteTimer) { clearTimeout(musicBufferCross.promoteTimer); musicBufferCross.promoteTimer = 0; }
 	var src = musicBufferCross.source;
 	var gain = musicBufferCross.gain;
 	musicBufferCross.source = null;
@@ -5619,7 +5620,7 @@ function musicBufferCrossArmHandoff() {
 	if (!musicBufferCross.active) { return; }
 	var ctx = (typeof musicVisual != 'undefined' && musicVisual) ? musicVisual.ctx : null;
 	if (!ctx) { musicBufferCrossHandoff(); return; }
-	var left = musicBufferCross.until + musicBufferCross.handoff - ctx.currentTime;
+	var left = musicBufferCross.until + (musicBufferCross.handoffNow || musicBufferCross.handoff) - ctx.currentTime;
 	musicBufferCross.timer = setTimeout(musicBufferCrossHandoff, Math.max(0, left * 1000) + 40);
 }
 
@@ -5627,6 +5628,7 @@ function musicBufferCrossArmHandoff() {
 // element path untouched) when the graph, the decoded buffer or the successor
 // is not ready.
 function musicBufferCrossStart(seconds) {
+	if (musicBufferCross.promoteTimer) { clearTimeout(musicBufferCross.promoteTimer); musicBufferCross.promoteTimer = 0; }
 	if (!musicBufferCrossWanted()) { return false; }
 	var next = musicGaplessNext();
 	if (!next || next.type != 'audio') { return false; }
@@ -5639,10 +5641,21 @@ function musicBufferCrossStart(seconds) {
 	var ctx = musicVisual.ctx;
 	var old_gain = musicVisual.sourceGain;
 	if (!old_gain) { return false; }
-	var over = Math.max(musicGapless.overlap, seconds || 0);
-	var hand = musicBufferCross.handoff;
-	// A small lead lets the graph schedule both ramps before they begin.
-	var at = ctx.currentTime + 0.02;
+	var zero_mode = !(music_crossfade > 0);
+	var over = zero_mode ? Math.max(musicZero.declick, seconds || 0)
+		: Math.max(musicGapless.overlap, seconds || 0);
+	var hand = zero_mode ? 0.25 : musicBufferCross.handoff;
+	musicBufferCross.handoffNow = hand;
+	// 0 schedules at the outgoing track's last 2 ms; a positive crossfade
+	// starts now with a small lead so both ramps can be built.
+	var at;
+	if (zero_mode) {
+		var left = tree.sound.duration - tree.sound.currentTime;
+		at = ctx.currentTime + Math.max(0.01, left - over);
+	}
+	else {
+		at = ctx.currentTime + 0.02;
+	}
 	var until = at + over;
 	var src = null;
 	var gain = null;
@@ -5689,10 +5702,22 @@ function musicBufferCrossStart(seconds) {
 	musicGapless.crossWant = over;
 	// nextTrack's own first line stops a previous tail; that call must not
 	// abort this cross, which has only just been scheduled
-	musicBufferCross.skipRetire = 1;
-	try { nextTrack(); }
-	finally { musicBufferCross.skipRetire = 0; }
-	musicBufferCrossArmHandoff();
+	var promote = function () {
+		musicBufferCross.promoteTimer = 0;
+		musicBufferCross.skipRetire = 1;
+		try { nextTrack(); }
+		finally { musicBufferCross.skipRetire = 0; }
+		musicBufferCrossArmHandoff();
+	};
+	if (zero_mode) {
+		// the element and its buffer must start together; a timer promotes the
+		// queue at the buffer's scheduled start instead of before it
+		musicBufferCross.promoteTimer = setTimeout(promote,
+			Math.max(0, (at - ctx.currentTime) * 1000));
+	}
+	else {
+		promote();
+	}
 	return true;
 }
 
@@ -5879,20 +5904,12 @@ function musicGaplessTick() {
 		return;
 	}
 	if (!(music_crossfade > 0)) {
-		// 0 is a true gapless join: schedule the decoded successor at the exact
-		// end on the context clock. Only a missing or failed buffer falls back to
-		// the short element overlap that covers an element's own start latency.
-		if (musicZero.armed) { return; }
-		// Once a buffer owns the track, its own duration is the authority for when
-		// the next one starts, so a clock that disagrees cannot open a gap.
-		var zero_left = remaining;
-		if (musicZero.on && musicZero.clockEl === tree.sound
-			&& isFinite(musicZero.start) && isFinite(musicZero.duration) && musicZero.duration > 0
-			&& musicVisual && musicVisual.ctx) {
-			zero_left = (musicZero.start + musicZero.duration) - musicVisual.ctx.currentTime;
-		}
-		if (musicZeroSchedule(zero_left)) { return; }
-		if (zero_left > musicGapless.overlap + 0.03) { return; }
+		// 0 is a true gapless join: the successor's decoded buffer is scheduled
+		// on the context clock at the outgoing track's last 2 ms, which is the
+		// only overlap (a de-click). The element takes the sound back after a
+		// 250 ms same-track handoff, so an element start latency cannot gap it.
+		if (remaining <= 0.08 && musicBufferCrossStart(musicZero.declick)) { return; }
+		if (remaining > musicGapless.overlap + 0.03) { return; }
 		musicZeroFallback();
 		musicGaplessCrossStart(musicGapless.overlap);
 		return;

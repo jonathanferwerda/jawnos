@@ -47,7 +47,7 @@ like($js, qr/function musicBufferCrossWanted\(\)[\s\S]*?ctx\.state != 'running'[
 like($js, qr/function musicBufferCrossStart\(seconds\)[\s\S]*?ctx\.createBufferSource\(\)/,
 	'the cross starts an AudioBufferSourceNode');
 
-like($js, qr/var at = ctx\.currentTime \+ 0\.02;/,
+like($js, qr/at = ctx\.currentTime \+ 0\.02;/,
 	'the buffer is scheduled on the AudioContext clock with a small lead');
 
 like($js, qr/gain\.gain\.setValueAtTime\(0, at\);\s*gain\.gain\.linearRampToValueAtTime\(1, at \+ over\);/,

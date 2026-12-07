@@ -46,8 +46,8 @@ like($js, qr/at = ctx\.currentTime \+ Math\.max\(0, \(dur - tree\.sound\.current
 like($js, qr/latency = \(isFinite\(ctx\.outputLatency\) && ctx\.outputLatency > 0\)\s*\? ctx\.outputLatency : \(isFinite\(ctx\.baseLatency\) \? ctx\.baseLatency : 0\);/,
 	'the first join subtracts the sink output latency');
 
-like($js, qr/zero_left = \(musicZero\.start \+ musicZero\.duration\) - musicVisual\.ctx\.currentTime;/,
-	'the poll measures the time left from the buffer chain, not the element clock');
+like($js, qr/if \(remaining <= 0\.08 && musicBufferCrossStart\(musicZero\.declick\)\) \{ return; \}/,
+	'the 0 tick schedules the decoded buffer at the outgoing track\'s last 2 ms');
 
 like($js, qr/if \(!buffer \|\| !isFinite\(buffer\.duration\) \|\| buffer\.duration <= 0\) \{ return false; \}/,
 	'a missing or infinite buffer duration falls back rather than scheduling');
@@ -157,5 +157,20 @@ like($js, qr/if \(music_crossfade > 0 && musicBufferCrossStart\(Math\.max\(music
 
 like($js, qr/if \(music_crossfade > 0 && typeof musicZero != 'undefined' && musicZero\.on\) \{ musicZeroStop\(\); \}\s*musicGaplessArm\(\);/,
 	'leaving 0 hands the sound back to the element before arming the crossfade');
+
+like($js, qr/var zero_mode = !\(music_crossfade > 0\);/,
+	'the buffer splice is the 0 path, not the positive crossfade');
+
+like($js, qr/var hand = zero_mode \? 0\.25 : musicBufferCross\.handoff;/,
+	'0 uses a 250 ms same-track handoff');
+
+like($js, qr/at = ctx\.currentTime \+ Math\.max\(0\.01, left - over\);/,
+	'0 schedules the successor at the outgoing last 2 ms');
+
+like($js, qr/musicBufferCross\.promoteTimer = setTimeout\(promote,/,
+	'0 promotes the clock and its buffer together');
+
+like($js, qr/musicBufferCross\.handoffNow = hand;/,
+	'the same-track handoff length is used by both gains');
 
 done_testing();
