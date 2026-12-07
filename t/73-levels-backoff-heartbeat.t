@@ -74,8 +74,10 @@ like($loader, qr/levels_peer_announced/,
 
 my ($health) = $misc13 =~ /(sub action_45064 \{.*?\n\})/s;
 ok($health, 'the health route is found');
-like($health, qr/&subs::levels_peer_announced\(\$c->param\('signatorial'\)\);/,
+like($health, qr/my \$signatorial = \$c->param\('signatorial'\);\s*\n\s*&subs::levels_peer_announced\(\$signatorial\);/,
 	'GET /manager/health clears the caller\'s backoff');
+like($health, qr/probe.*reach_tailnet/s,
+	'and can prove the caller\'s tailnet is reachable from here');
 
 my ($report) = $misc13 =~ /(sub action_45074 \{.*?\n\})/s;
 ok($report, 'the health_report route is found');

@@ -195,10 +195,122 @@ write_file($status, $connected);
 	local $ENV{'HOME'} = $home;
 	reset_memo();
 	local *subs::network_interface_reporter = sub { return { tun1 => { ip => '100.64.0.8' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
 	my @sent;
-	my $r = subs::tailnet_watch({ notify => sub { push @sent, $_[0]; return 1 }, probe => sub { 1 }, now => 1750000200000 });
-	is $r->{'action'}, 'none', 'a tun address that answers is not a lost tunnel';
+	my $r = subs::tailnet_watch({
+		notify => sub { push @sent, $_[0]; return 1 },
+		probe => sub { 1 },
+		peer_reach => sub { 1 },
+		now => 1750000200000,
+	});
+	is $r->{'action'}, 'none', 'a tun address that answers, and that a peer can reach, is not a lost tunnel';
+	like $r->{'reason'}, qr/reachable from a peer/, 'the answer names the peer proof';
 	is scalar @sent, 0, 'and nothing is broadcast';
+}
+{
+	# The phone, 2026-12-07: the TUN answers the device's own connection, so the
+	# self-probe passes, but no peer can dial in. A peer's 0 is the inbound proof
+	# the self-probe cannot take, and it asks the app to start the tunnel again.
+	local $ENV{'HOME'} = $home;
+	reset_memo();
+	local *subs::network_interface_reporter = sub { return { tun1 => { ip => '100.64.0.9' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
+	my @sent;
+	my $r = subs::tailnet_watch({
+		notify => sub { push @sent, $_[0]; return 1 },
+		probe => sub { 1 },
+		peer_reach => sub { 0 },
+		now => 1750000210000,
+	});
+	is $r->{'action'}, 'revive', 'a tailnet a peer cannot reach asks for a restart';
+	like $r->{'reason'}, qr/no peer can reach/, 'and the reason names the peer check';
+	is scalar @sent, 1, 'with one broadcast';
+}
+{
+	# A peer on an older build answers without reach_tailnet. That is not a
+	# verdict, so the old self-probe answer stands and a healthy phone is left
+	# alone while the fleet catches up.
+	local $ENV{'HOME'} = $home;
+	reset_memo();
+	local *subs::network_interface_reporter = sub { return { tun1 => { ip => '100.64.0.9' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
+	my @sent;
+	my $asked = 0;
+	my $peer = sub { $asked++; return undef };
+	my $now = 1750000220000;
+	my $r = subs::tailnet_watch({
+		notify => sub { push @sent, $_[0]; return 1 },
+		probe => sub { 1 },
+		peer_reach => $peer,
+		now => $now,
+	});
+	is $r->{'action'}, 'none', 'a peer that cannot answer leaves the old answer standing';
+	is scalar @sent, 0, 'and nothing is broadcast';
+	is $asked, 1, 'the peer is asked once';
+	my $again = subs::tailnet_watch({
+		notify => sub { push @sent, $_[0]; return 1 },
+		probe => sub { 1 },
+		peer_reach => $peer,
+		now => $now + 60_000,
+	});
+	is $again->{'action'}, 'none', 'and stays quiet a minute later';
+	is $asked, 1, 'without asking the peer again';
+}
+{
+	# A healthy answer is remembered for ten minutes, so the phone asks a peer
+	# once, not on every two-minute tick.
+	local $ENV{'HOME'} = $home;
+	reset_memo();
+	local *subs::network_interface_reporter = sub { return { tun1 => { ip => '100.64.0.9' } } };
+	my %cache;
+	local *subs::cache_get = sub {
+		my ($k) = @_;
+		return $cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')};
+	};
+	local *subs::cache_set = sub {
+		my ($k, $v) = @_;
+		$cache{($k->{'context'} || '') . '|' . ($k->{'subcontext'} || '')} = $v;
+		return 1;
+	};
+	my $asked = 0;
+	my $peer = sub { $asked++; return 1 };
+	my $now = 1750000230000;
+	my $first = subs::tailnet_watch({ notify => sub { 1 }, probe => sub { 1 }, peer_reach => $peer, now => $now });
+	is $first->{'action'}, 'none', 'a reachable tailnet is healthy';
+	is $asked, 1, 'the peer is asked once';
+	my $second = subs::tailnet_watch({ notify => sub { 1 }, probe => sub { 1 }, peer_reach => $peer, now => $now + 60_000 });
+	is $second->{'action'}, 'none', 'and stays healthy a minute later';
+	is $asked, 1, 'without asking the peer again';
+	my $later = subs::tailnet_watch({ notify => sub { 1 }, probe => sub { 1 }, peer_reach => $peer, now => $now + 11 * 60_000 });
+	is $later->{'action'}, 'none', 'after ten minutes it asks again';
+	is $asked, 2, 'with a second probe';
 }
 {
 	# The stale-TUN shape (the tablet, 2026-12-04): the address is still listed

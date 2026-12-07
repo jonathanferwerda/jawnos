@@ -1075,14 +1075,15 @@ sub tailnet_set_exit {
 }
 
 # The app's embedded tailnet can lose its TUN while its status file still says
-# "connected": the VpnService keeps running, but no 100.64/10 interface exists,
-# so peers cannot reach this machine. The app's own supervisor only acts on a
-# status change (or a wake), so a lost TUN can sit for hours. This watches the
-# app's report: a connected status with no local tailnet address asks the app
-# to start the tunnel again through its exported wake receiver. On a computer
-# there is no app status file, so tailnet_status answers from the CLI and the
-# watch does nothing. A five-minute brake keeps a failed restart from hammering
-# the app; the next scheduled turn tries again.
+# "connected": the VpnService keeps running, but no 100.64/10 interface exists
+# (or the one it lists cannot be reached from a peer), so peers cannot reach
+# this machine. The app's own supervisor only acts on a status change (or a
+# wake), so a lost TUN can sit for hours. This watches the app's report: a
+# connected status with no local tailnet address - or one that a peer cannot
+# dial back - asks the app to start the tunnel again through its exported wake
+# receiver. On a computer there is no app status file, so tailnet_status
+# answers from the CLI and the watch does nothing. A five-minute brake keeps a
+# failed restart from hammering the app; the next scheduled turn tries again.
 sub tailnet_watch {
 	my ($opts) = @_;
 	$opts ||= {};
@@ -1113,6 +1114,8 @@ sub tailnet_watch {
 		last;
 	}
 	my $on_tun = (defined $tail_nic && $tail_nic =~ /^tun/) ? 1 : 0;
+	my $port = (defined $ENV{'PORT_AHOY'} && $ENV{'PORT_AHOY'} =~ /^\d+$/) ? 0 + $ENV{'PORT_AHOY'} : 45545;
+	my $now = (defined $opts->{'now'} && $opts->{'now'} =~ /^\d+$/) ? 0 + $opts->{'now'} : &rightNow();
 	my $reachable = 0;
 	if ($on_tun) {
 		my $probe = ref $opts->{'probe'} eq 'CODE' ? $opts->{'probe'} : sub {
@@ -1126,12 +1129,37 @@ sub tailnet_watch {
 			};
 			return $sock ? 1 : 0;
 		};
-		my $port = (defined $ENV{'PORT_AHOY'} && $ENV{'PORT_AHOY'} =~ /^\d+$/) ? 0 + $ENV{'PORT_AHOY'} : 45545;
 		$reachable = $probe->($tail_ip, $port) ? 1 : 0;
 	}
-	return { ok => 1, action => 'none', reason => 'tailnet address present' }
-		if $on_tun && $reachable;
-	my $now = (defined $opts->{'now'} && $opts->{'now'} =~ /^\d+$/) ? 0 + $opts->{'now'} : &rightNow();
+	# A self-connection is not proof: the app's engine can answer its own
+	# address while no peer can dial in (the phone, 2026-12-07 - after a
+	# tailscale update its TUN accepted the device's own connection but
+	# nothing arrived from a peer). When the self-probe passes, ask a peer to
+	# dial the tailnet address back. A healthy answer, or the inability of any
+	# peer to answer (an older build), is kept for ten minutes; a 0 is
+	# re-checked on the next tick so a recovered tunnel is noticed at once (the
+	# five-minute `last` brake keeps the restart itself from being asked every
+	# tick).
+	my $peer_said;
+	if ($on_tun && $reachable) {
+		my $reach = ref $opts->{'peer_reach'} eq 'CODE' ? $opts->{'peer_reach'} : \&tailnet_peer_reach;
+		my $memo = &cache_get({ app => '__president', context => 'tailnet_watch', subcontext => 'peer_reach' });
+		my $memo_reach = (ref $memo eq 'HASH' && ($memo->{'at'} || 0) > $now - 10 * 60 * 1000)
+			? ($memo->{'reach'} // '') : '';
+		if ($memo_reach eq '1') {
+			$peer_said = 1;
+		}
+		elsif ($memo_reach eq '-1') {
+			# No peer could say: keep the old answer, and do not ask again yet.
+		}
+		else {
+			$peer_said = $reach->($tail_ip, $port);
+			&cache_set({ app => '__president', context => 'tailnet_watch', subcontext => 'peer_reach', warranty => '+1d' },
+				{ reach => (defined $peer_said ? ($peer_said ? 1 : 0) : -1), at => $now });
+		}
+	}
+	return { ok => 1, action => 'none', reason => 'tailnet address reachable from a peer' }
+		if $on_tun && $reachable && (!defined $peer_said || $peer_said);
 	my $last = &cache_get({ app => '__president', context => 'tailnet_watch', subcontext => 'last' }) || 0;
 	$last = 0 unless $last =~ /^\d+$/;
 	return { ok => 1, action => 'throttled', reason => 'asked within five minutes' }
@@ -1141,7 +1169,8 @@ sub tailnet_watch {
 	my $sent = $notify->(&app_action('JAWN_TAILNET')) ? 1 : 0;
 	my $reason = !defined $tail_ip ? 'connected with no tailnet address'
 		: (!$on_tun ? 'tailnet address is not on a tun interface'
-		: 'connected but the tailnet address does not accept a connection');
+		: (defined $peer_said ? 'connected but no peer can reach the tailnet address'
+		: 'connected but the tailnet address does not accept a connection'));
 	return { ok => 1, action => 'revive', sent => $sent, reason => $reason };
 }
 
@@ -1156,6 +1185,58 @@ sub tailnet_notify_app {
 	return 0 unless -x '/system/bin/am';
 	my $rc = system('/system/bin/am', 'broadcast', '-a', $action, '-n', $component);
 	return $rc == 0 ? 1 : 0;
+}
+
+# Open a TCP connection to a tailnet address, the way a peer would. The app's
+# self-connection goes through its own engine and can succeed on a TUN that no
+# peer can reach; only a connection from outside proves the address is live.
+sub tailnet_reach_probe {
+	my ($ip, $port) = @_;
+	$port = 45545 unless defined $port && $port =~ /^\d+$/;
+	require IO::Socket::INET;
+	my $sock = eval {
+		IO::Socket::INET->new(
+			PeerAddr => $ip, PeerPort => $port,
+			Proto => 'tcp', Timeout => 2,
+		);
+	};
+	return $sock ? 1 : 0;
+}
+
+# Ask a peer to dial this machine's tailnet address back and say whether it
+# answered. A phone whose TUN is stale can still reach its peers (so its own
+# calls work) while they cannot reach it; the peer's answer is the inbound
+# proof this machine cannot take for itself. Returns 1 reachable, 0 not, or
+# undef when no peer can say (none is active, or every peer predates the probe
+# and answers without reach_tailnet). Only a 100.64/10 address is reported on,
+# so a damaged row cannot redirect the question.
+sub tailnet_peer_reach {
+	my ($ip, $port) = @_;
+	return undef unless defined $ip
+		&& $ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/;
+	$port = 45545 unless defined $port && $port =~ /^\d+$/;
+	my $me = &subs::signatorial_designer() || '';
+	return undef unless length $me;
+	my $tries = 0;
+	foreach my $rm ( @{ &subs::db_select('remote_machines')->hashes || [] } ) {
+		next unless (($rm->{'connection'} || '') eq 'active');
+		next if (($rm->{'signatorial'} || '') eq $me);
+		next unless length($rm->{'manager'} || '');
+		last if $tries >= 2;
+		$tries++;
+		my ($ua, $p) = &subs::peer_useragent($rm);
+		next unless $ua && ref $p eq 'HASH' && length($p->{'manager'} || '');
+		my $url = $p->{'manager'} . '/manager/health?signatorial=' . $me . '&probe=yes';
+		my $res = eval { $ua->connect_timeout(4)->inactivity_timeout(8)->request_timeout(10)->get($url)->result };
+		my $h = ($res && eval { $res->is_success }) ? eval { decode_json($res->body) } : undef;
+		next unless ref $h eq 'HASH' && exists $h->{'reach_tailnet'};
+		my $reach = $h->{'reach_tailnet'};
+		next unless defined $reach && !ref $reach && $reach =~ /^-?\d+$/;
+		return 1 if $reach == 1;
+		return 0 if $reach == 0;
+		# -1 (no address the peer can use) is not a verdict; keep looking.
+	}
+	return undef;
 }
 
 # The tailnet address a roster row advertises, from its own network map first

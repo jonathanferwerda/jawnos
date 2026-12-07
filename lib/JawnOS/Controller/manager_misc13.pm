@@ -851,8 +851,31 @@ sub action_45064 {
 	unless (&health_allowed($c)) { $c->rendered(403); return; }
 	# A peer asking us for a reading is alive: whatever silence earned a backoff
 	# is over, so the next levels pass asks it again.
-	&subs::levels_peer_announced($c->param('signatorial'));
-	$c->render(json => &health_report());
+	my $signatorial = $c->param('signatorial');
+	&subs::levels_peer_announced($signatorial);
+	my $report = &health_report();
+	# A connected tailnet can be one-way: the device's own engine answers its
+	# address while no peer can dial in (the phone, 2026-12-07). tailnet_watch
+	# asks a peer to settle that, and the peer answers by dialling the address
+	# the caller's roster row advertises - never one the caller hands over - so
+	# this can not become a port scanner. Only a 100.64/10 literal is probed.
+	if (($c->param('probe') // '') eq 'yes' && defined $signatorial && length $signatorial) {
+		my $rm = &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0];
+		if ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) {
+			my $ip = $rm->{'tailnet_ip'} // '';
+			$ip = $rm->{'ip'} // '' unless $ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/;
+			if ($ip =~ /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.\d{1,3}\.\d{1,3}$/) {
+				my $port = $rm->{'port'};
+				$port = 45545 unless defined $port && $port =~ /^\d+$/;
+				$report->{'reach_tailnet'} = &subs::tailnet_reach_probe($ip, $port) ? 1 : 0;
+				$report->{'reach_tailnet_ip'} = $ip;
+			}
+			else {
+				$report->{'reach_tailnet'} = -1;
+			}
+		}
+	}
+	$c->render(json => $report);
 }
 
 # A peer's scheduled wake ends by pushing the row it would show for itself, so a
