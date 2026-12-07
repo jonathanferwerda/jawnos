@@ -129,11 +129,19 @@ $(document).ready(function() {
 // ---- a video card's clip preview -------------------------------------------
 // A video card is a poster <img> and a hidden <video> that share a `brother`
 // token: the poster is what the grid lays out, and the video's `potential_src`
-// is the whole file. Hovering the poster swaps the video in and plays only the
-// slice the card stands for - a chapter's start_time..end_time, or a short
-// opening slice for a whole film - then puts the poster back on leave. The
-// video's own `loop` attribute is switched off: the clip is looped by seeking
-// back to its start, so a chapter preview never runs on into the next chapter.
+// is the whole file. Hovering the poster swaps the video in and plays a tour of
+// the card: up to ten two-second clips spread evenly across the card's span,
+// so a long chapter or film shows its shape instead of one opening slice. A
+// span shorter than ten seconds has no room to tour, so it loops whole. The
+// video's own `loop` attribute is switched off: the tour is looped by seeking
+// from one clip to the next, so a preview never runs on into the next chapter.
+
+// a tour's clip length, how many clips it samples, and the span below which a
+// card is simply looped whole instead
+var galleryPreviewClipSeconds = 2;
+var galleryPreviewTourLength = 10;
+var galleryPreviewTourFloor = 10;
+
 function galleryPreviewPartner(node, kind, brother) {
 	if (!brother) { return $(); }
 	var found = node.siblings(kind).filter('[brother="' + brother + '"]');
@@ -141,27 +149,48 @@ function galleryPreviewPartner(node, kind, brother) {
 	return found.first();
 }
 
-// The slice a card is about. A chapter plays its own start_time..end_time; one
-// without an end_time gets a short slice, and the film's own poster plays a
-// short opening rather than the whole film.
-function galleryPreviewClip(img, vid) {
+// The tour a card is about. A chapter spans its own start_time..end_time and a
+// whole film spans the file, sampled at ten points; either one shorter than ten
+// seconds loops whole. A chapter with no end_time keeps its short slice, and a
+// card with no known length gets a short opening instead.
+function galleryPreviewClips(img, vid) {
 	var start = parseFloat(img.attr('start_time'));
 	var end = parseFloat(img.attr('end_time'));
 	var duration = parseFloat(vid.attr('duration'));
 	if (!isFinite(start) || start < 0) { start = 0; }
-	if (!isFinite(duration) || duration <= 0) { duration = Infinity; }
-	if (!(isFinite(end) && end > start)) {
-		end = start + (start > 0 ? 5 : 8);
-		if (end > duration) { end = duration; }
+	if (!isFinite(end) || end <= start) {
+		// a chapter names its own start; without an end it keeps the short
+		// slice it had before, while a whole film tours to the end of the file
+		if (img.is('[start_time]')) { end = start + 5; }
+		else if (isFinite(duration) && duration > start) { end = duration; }
+		else { end = start + 8; }
 	}
-	return { start: start, end: end };
+	if (isFinite(duration) && duration > start && end > duration) { end = duration; }
+	if (end - start < galleryPreviewTourFloor) { return [{ start: start, end: end }]; }
+	var clips = [];
+	for (var i = 0; i < galleryPreviewTourLength; i++) {
+		var at = start + (end - start) * (i / galleryPreviewTourLength);
+		clips.push({ start: at, end: Math.min(at + galleryPreviewClipSeconds, end) });
+	}
+	return clips;
 }
 
 function galleryPreviewSeek(v) {
-	var clip = v._jawnosClip;
-	if (!clip) { return; }
-	// the end is compared a hair early so the jump happens before `ended`
-	if ((isFinite(clip.end) && v.currentTime >= clip.end - 0.05) || v.currentTime < clip.start - 0.4) {
+	var clips = v._jawnosClips;
+	if (!clips || !clips.length) { return; }
+	var at = v._jawnosClipAt || 0;
+	if (at >= clips.length) { at = 0; }
+	var clip = clips[at];
+	// the end is compared a hair early so the jump happens before `ended`; a
+	// time beyond the clip's own end is a seek still in flight, not playback
+	if (v.currentTime > clip.end + 0.5) {
+		try { v.currentTime = clip.start; } catch (e) {}
+	}
+	else if (v.currentTime >= clip.end - 0.05) {
+		v._jawnosClipAt = (at + 1) % clips.length;
+		try { v.currentTime = clips[v._jawnosClipAt].start; } catch (e) {}
+	}
+	else if (v.currentTime < clip.start - 0.4) {
 		try { v.currentTime = clip.start; } catch (e) {}
 	}
 }
@@ -174,10 +203,12 @@ function galleryPreviewShow(v) {
 
 function galleryPreviewHide(v) {
 	var vid = $(v);
-	var clip = v._jawnosClip;
+	var clips = v._jawnosClips;
+	v._jawnosPreviewHover = false;
 	try { v.pause(); } catch (e) {}
-	if (clip) { try { v.currentTime = clip.start; } catch (e) {} }
-	v._jawnosClip = null;
+	if (clips && clips.length) { try { v.currentTime = clips[0].start; } catch (e) {} }
+	v._jawnosClips = null;
+	v._jawnosClipAt = 0;
 	vid.hide();
 	galleryPreviewPartner(vid, 'img.video_preview_thumb', vid.attr('brother')).show();
 }
@@ -194,7 +225,13 @@ function galleryPreviewEnter(img) {
 	var src = vid.attr('potential_src');
 	if (!vid.length || !src) { return; }
 	var v = vid[0];
-	v._jawnosClip = galleryPreviewClip(img, vid);
+	// a fresh token marks this hover, so a metadata event that arrives after
+	// the pointer has left cannot start the clip
+	var token = (v._jawnosPreviewToken || 0) + 1;
+	v._jawnosPreviewToken = token;
+	v._jawnosPreviewHover = true;
+	v._jawnosClips = galleryPreviewClips(img, vid);
+	v._jawnosClipAt = 0;
 	v.muted = true;
 	v.loop = false;
 	v.autoplay = false;
@@ -202,17 +239,23 @@ function galleryPreviewEnter(img) {
 	v.setAttribute('playsinline', '');
 	if (!v._jawnosPreviewBound) {
 		v._jawnosPreviewBound = true;
-		// the loop is inside the clip itself, and the pointer leaving the video
-		// (not the poster, which is already hidden) puts the poster back
 		$(v).on('timeupdate.jawnos_preview', function() { galleryPreviewSeek(v); });
 		$(v).on('ended.jawnos_preview', function() {
-			if (!v._jawnosClip) { return; }
-			try { v.currentTime = v._jawnosClip.start; v.play(); } catch (e) {}
+			if (!v._jawnosClips || !v._jawnosClips.length) { return; }
+			v._jawnosClipAt = ((v._jawnosClipAt || 0) + 1) % v._jawnosClips.length;
+			try { v.currentTime = v._jawnosClips[v._jawnosClipAt].start; v.play(); } catch (e) {}
 		});
-		$(v).on('mouseleave.jawnos_preview', function() { galleryPreviewHide(v); });
 		$(v).on('error.jawnos_preview', function() { galleryPreviewHide(v); });
 	}
+	// The pointer is on the card even while the video is still hidden, so the
+	// card's own leave - not the hidden video's - is what ends the preview.
+	var card = img.parent();
+	card.off('mouseleave.jawnos_preview').on('mouseleave.jawnos_preview', function() {
+		if (v._jawnosPreviewToken !== token) { return; }
+		galleryPreviewHide(v);
+	});
 	function start() {
+		if (v._jawnosPreviewToken !== token || !v._jawnosPreviewHover) { return; }
 		galleryPreviewSeek(v);
 		galleryPreviewShow(v);
 		var played = v.play();

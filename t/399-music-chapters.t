@@ -3,7 +3,9 @@
 #            chapters just above the player bar - above the More tools panel
 #            while it is open - as 200x120 cards on a translucent band that
 #            scrolls sideways when they do not all fit, a card seeks, and
-#            hovering a card (or any video poster) plays its clip in place.
+#            hovering a card (or any video poster) plays a ten-clip, two-second
+#            tour of its span, or loops the whole span when it is under ten
+#            seconds; leaving the card stops it.
 
 use strict;
 use warnings;
@@ -60,7 +62,7 @@ like($script, qr!<% if \(\$source eq 'music'\) \{ %>\s*// the chapter strip[^%]*
 # --- entering and leaving the big picture ----------------------------------
 my $calls = () = $js =~ /musicChaptersRefresh\(\);/g;
 cmp_ok($calls, '>=', 4, 'the theatre, fullscreen, repaint and cache paths all refresh it');
-like($js, qr!shell\.find\('\.music_chapters'\)\.removeClass\('shown'\)\.empty\(\)\.removeAttr\('data-sig'\)!,
+like($js, qr!musicChaptersEmpty\(shell\.find\('\.music_chapters'\), null\);!,
 	'the cached shell stores no stale chapter row');
 
 # --- a reload arms the bar's idle hide --------------------------------------
@@ -75,7 +77,7 @@ cmp_ok($arm, '>=', 2, 'the theatre and fullscreen both arm it');
 like($js, qr!\$\(document\)\.on\('click', '\.music_chapter_tile'!, 'a card is clickable');
 like($js, qr!v\.currentTime = start;!, 'and seeks the picture to that chapter');
 
-# --- hovering a card plays its clip ----------------------------------------
+# --- hovering a card plays its tour ----------------------------------------
 like($js, qr!'&thumb=ya&duration='!, 'the poster still asks for the chapter frame');
 like($js, qr!var preview = '/file_open\?file=' \+ encodeURIComponent\(file\) \+ remote;!,
 	'the card also carries the full file as the clip address');
@@ -83,7 +85,7 @@ like($js, qr!\$\('<video muted playsinline preload="none" isa="video">'\)!,
 	'each card pairs its poster with a muted video');
 like($js, qr!\.attr\('potential_src', preview\)!, 'the video knows which file to play');
 like($js, qr!\.attr\('start_time', ch\.start_time \|\| 0\)!, 'the video carries the chapter start');
-like($js, qr!\.attr\('end_time', ch\.end_time \|\| ''\)!, 'and its end, so the clip stops there');
+like($js, qr!\.attr\('end_time', ch\.end_time \|\| ''\)!, 'and its end, so the tour knows the chapter');
 like($js, qr!\.attr\('brother', brother\)!, 'poster and video share the pairing token');
 like($style, qr!\.music_chapters \.music_chapter_tile video \{[^}]*display: none;!,
 	'the clip is hidden until the pointer arrives');
@@ -94,15 +96,31 @@ like($style, qr!\.music_chapters \.music_chapter_caption \{[^}]*pointer-events: 
 
 # --- the shared preview handler --------------------------------------------
 like($images, qr!\$\(document\)\.on\('mouseenter', '\.video_preview_thumb\[isa="img"\]'!,
-	'hovering any video poster starts its clip');
-like($images, qr!function galleryPreviewClip\(img, vid\)!, 'the clip is read from the card, not the film');
-like($images, qr!start_time!, 'a chapter starts at its own start_time');
-like($images, qr!end_time!, 'and stops at its end_time');
-like($images, qr!v\.currentTime >= clip\.end - 0\.05!, 'the clip loops back before the chapter ends');
-like($images, qr!v\.loop = false;!, 'the video element does not loop on past the clip');
-like($images, qr!\.on\('mouseleave\.jawnos_preview', function\(\) \{ galleryPreviewHide\(v\); \}\)!,
-	'leaving the clip puts the poster back');
+	'hovering any video poster starts its tour');
+like($images, qr!var galleryPreviewClipSeconds = 2;!, 'a tour clip is two seconds');
+like($images, qr!var galleryPreviewTourLength = 10;!, 'a tour samples ten clips');
+like($images, qr!var galleryPreviewTourFloor = 10;!, 'a span under ten seconds has no room to tour');
+like($images, qr!function galleryPreviewClips\(img, vid\)!, 'the tour is read from the card, not the film');
+like($images, qr!if \(end - start < galleryPreviewTourFloor\) \{ return \[\{ start: start, end: end \}\]; \}!,
+	'a short chapter or film loops whole');
+like($images, qr!else if \(isFinite\(duration\) && duration > start\) \{ end = duration; \}!,
+	'a whole film tours to the end of the file');
+like($images, qr!clips\.push\(\{ start: at, end: Math\.min\(at \+ galleryPreviewClipSeconds, end\) \}\)!,
+	'each sampled clip is two seconds, kept inside the span');
+like($images, qr!v\.currentTime > clip\.end \+ 0\.5!, 'a seek past the clip is put back at its start');
+like($images, qr!v\.currentTime >= clip\.end - 0\.05!, 'the tour steps on at the clip end');
+like($images, qr!v\._jawnosClipAt = \(at \+ 1\) % clips\.length;!, 'the tour steps to the next clip');
+like($images, qr!v\.loop = false;!, 'the video element does not loop on past the tour');
 like($images, qr!function galleryPreviewShow\(v\)!, 'and the video is sized into the poster\'s place');
+
+# --- leaving the card stops the preview, even before metadata arrives -------
+like($images, qr!\.off\('mouseleave\.jawnos_preview'\)\.on\('mouseleave\.jawnos_preview'!,
+	'the card - not the hidden video - ends the preview');
+like($images, qr~if \(v\._jawnosPreviewToken !== token \|\| !v\._jawnosPreviewHover\) \{ return; \}~,
+	'a late metadata event cannot start a clip after the pointer left');
+like($js, qr!function musicChaptersEmpty\(strip, sig\)!, 'emptying the strip has one helper');
+like($js, qr!this\.pause\(\);!,
+	'a playing preview is paused before its card is discarded');
 
 # --- the wheel over the row scrolls it, never the film ----------------------
 like($script, qr!\.jog_wheel, \.music_chapters'!, 'the player gesture leaves the chapter row alone');

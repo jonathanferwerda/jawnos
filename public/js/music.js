@@ -2506,7 +2506,8 @@ function musicContentCache(html) {
 	shell.find('#interface, .media_controls.music_player_bar').removeClass('music_chrome_hidden');
 	// the chapters belong to the track that was playing; the restored one draws
 	// its own, so neither a stale row nor its signature is stored
-	shell.find('.music_chapters').removeClass('shown').empty().removeAttr('data-sig');
+	shell.find('.music_chapters').removeClass('shown');
+	musicChaptersEmpty(shell.find('.music_chapters'), null);
 	// The restored full screen is runtime state as well: the next open paints it
 	// from the player cache, so a shell must not replay the dress by itself (a
 	// fullscreen that ended before the save would otherwise come back).
@@ -7531,6 +7532,18 @@ function musicChapterStrip() {
 	return $('#' + miss + '_chapters');
 }
 
+// Emptying the strip throws its cards away, so a preview playing in one must be
+// paused first rather than left decoding behind a detached element. The next
+// rebuild makes fresh videos.
+function musicChaptersEmpty(strip, sig) {
+	strip.find('video').each(function () {
+		try { this.pause(); } catch (e) {}
+	});
+	strip.empty();
+	if (sig === null) { strip.removeAttr('data-sig'); }
+	else { strip.attr('data-sig', sig); }
+}
+
 // A chapter row is the probe's chapters plus one synthetic chapter per
 // persistent mark. Marks are a point, so each spans five seconds for its card
 // and its hover clip; the mark's own start_time is what a tile seeks to. The
@@ -7618,7 +7631,8 @@ function musicChaptersRefresh() {
 	var chapters = musicChapterList(entry);
 	var wanted = musicPictureBig() && $('#video').attr('type') == 'video' && chapters.length > 0;
 	if (!wanted) {
-		strip.removeClass('shown').empty().attr('data-sig', '');
+		strip.removeClass('shown');
+		musicChaptersEmpty(strip, '');
 		return;
 	}
 	// A new track or an enrichment that filled in its chapters rebuilds the row;
@@ -7627,7 +7641,7 @@ function musicChaptersRefresh() {
 	var marks = entry.marks || (entry.info && entry.info.marks) || [];
 	var signature = musicSongKey(entry) + '|' + chapters.length + '|' + marks.length;
 	if (strip.attr('data-sig') !== signature) {
-		strip.empty().attr('data-sig', signature);
+		musicChaptersEmpty(strip, signature);
 		var file = entry.file || entry.filename || '';
 		var duration = entry.duration || (entry.info && entry.info.duration) || '';
 		var remote = entry.remote_uuid ? '&remote_uuid=' + encodeURIComponent(entry.remote_uuid) : '';
