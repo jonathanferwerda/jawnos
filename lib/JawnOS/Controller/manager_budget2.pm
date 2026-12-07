@@ -301,6 +301,28 @@ sub action_22542 {
 	$c->render(json => $returner );
 }
 
+# The period names a money read accepts, mapped to the one father_time knows.
+# day/week/month and the bare year keep their old meaning (year is a rolling
+# year). The explicit names settle what "year" never did: this_year is the
+# current calendar year to now, last_year is the previous calendar year, and
+# trailing_year is the last 365 days. An unknown name returns undef so the
+# caller can refuse it by name instead of reading the wrong window.
+my %BUDGET_PERIOD_ALIAS = (
+	day => 'day', week => 'week', month => 'month', year => 'year',
+	this_year => 'this_year', calendar_year => 'this_year', current_year => 'this_year',
+	last_year => 'last_year', previous_year => 'last_year',
+	trailing_year => 'trailing_year', past_year => 'trailing_year',
+	last_12_months => 'trailing_year', last_twelve_months => 'trailing_year',
+);
+
+sub _budget_period_name {
+	my ($period) = @_;
+	my $name = lc(defined $period ? "$period" : '');
+	$name =~ s/^\s+|\s+$//g;
+	$name =~ s/[\s-]+/_/g;
+	return $BUDGET_PERIOD_ALIAS{$name};
+}
+
 # GET /manager/budget/spend_summary
 # The spend voice was missing: a total over one period, optionally at one
 # vendor or in one app. It reads the same money ledger the spend route writes
@@ -313,15 +335,15 @@ sub action_22561 {
 	$raw_period = 'month' unless length $raw_period;
 	# A period this route cannot measure is refused by name, not silently
 	# treated as a month: "this month" was a wrong total for "last year".
-	unless ($raw_period =~ /^(?:day|week|month|year)$/) {
+	my $period = _budget_period_name($raw_period);
+	unless (defined $period) {
 		$c->render(json => {
 			ok => 0,
 			error => 'I do not know the period "' . $raw_period
-				. '"; use day, week, month or year',
+				. '"; use this_year, last_year, trailing_year, day, week, month or year',
 		});
 		return;
 	}
-	my $period = $raw_period;
 	my $now = $c->param('timestamp') || &subs::rightNow();
 	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
 	my $vendor = $c->param('vendor') // '';
@@ -372,8 +394,7 @@ sub action_22561 {
 # side, so this is the same ledger with the other movement.
 sub action_22610 {
 	my $c = shift;
-	my $period = lc($c->param('period') // 'month');
-	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $period = _budget_period_name($c->param('period') // 'month') || 'month';
 	my $now = $c->param('timestamp') || &subs::rightNow();
 	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
 	my $vendor = $c->param('vendor') // '';
@@ -405,8 +426,7 @@ sub action_22610 {
 # so a refund and a purchase are compared by what actually left.
 sub action_22592 {
 	my $c = shift;
-	my $period = lc($c->param('period') // 'month');
-	$period = 'month' unless $period =~ /^(?:day|week|month|year)$/;
+	my $period = _budget_period_name($c->param('period') // 'month') || 'month';
 	my $now = $c->param('timestamp') || &subs::rightNow();
 	my ($start, $end) = &subs::father_time({ scope => $period, ts => 'this', timestamp => $now });
 	my $row = &subs::db_query("select vendor, item, abs(cast(total as real)) as amount, timestamp from warehouse where kind='money' and type='transaction' and movement='expense' and cast(timestamp as integer) >= cast(? as integer) and cast(timestamp as integer) <= cast(? as integer) order by abs(cast(total as real)) desc, cast(timestamp as integer) desc limit 1", $start, $end)->hashes->[0];

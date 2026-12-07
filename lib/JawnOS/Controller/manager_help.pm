@@ -648,6 +648,7 @@ sub action_34818 {
 	# runs before the learned fast path, which still needs labelled successes.
 	if (length $question) {
 		my $fast = &subs::guide_turn_action_rule({ question => $question })
+			|| &help::money_spend_plan($question)
 			|| &subs::guide_turn_action_fast({
 				question => $question,
 				topic => $topic,

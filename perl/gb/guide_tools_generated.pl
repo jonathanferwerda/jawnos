@@ -152,14 +152,14 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'money',
-		desc => 'answer a money question from the Accounting ledger and payables. Set "mode" to available for how much cash is available now, balance for each account\'s closing balance, net worth for assets less liabilities, spend for what was spent in "period" (day, week, month or year; narrow with "vendor" or the "app" that carries the category), paid for what was paid out in the same period (narrow with "vendor"), runway for how long the money lasts, bills for what is owed, biggest for the largest expense in "period", or crypto for the wallets\' holdings (add "coin" for its rate). With balance, set "account" to the one account to read ("the balance of libro chequing"); leave it out for every account. It reads the same ledger and payables the Accounting app shows, and says when it has no records rather than guessing. Never use find for a money question',
+		desc => 'answer a money question from the Accounting ledger and payables. Set "mode" to available for how much cash is available now, balance for each account\'s closing balance, net worth for assets less liabilities, spend for what was spent in "period": this_year is "this year" or the current calendar year named such as "in 2026" (1 January to now); last_year is the previous calendar year ("last year", 2025); trailing_year is "in the last year", "over the past year" or "last 12 months" (the last 365 days); day, week and month are the calendar periods, and year is the legacy rolling year. Narrow with "vendor" or the "app" that carries the category. paid for what was paid out in the same period (narrow with "vendor"), runway is how long the money lasts, bills is what is owed, biggest is the largest expense in "period", and crypto is the wallets\' holdings (add "coin" for its rate). With balance, set "account" to the one account to read ("the balance of libro chequing"); leave it out for every account. It reads the same ledger and payables the Accounting app shows, and says when it has no records rather than guessing. Never use find for a money question',
 		example => '{"action":"money","mode":"available"}',
 		args => {
 			'account' => 'libro chequing',
 			'app' => 'groceries',
 			'coin' => 'Bitcoin',
 			'mode' => 'available, balance, net worth, spend, paid, runway, bills, biggest or crypto',
-			'period' => 'month',
+			'period' => 'this_year, last_year, trailing_year, month or year',
 			'vendor' => 'a shop',
 		},
 	},

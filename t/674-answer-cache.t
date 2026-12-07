@@ -96,6 +96,9 @@ sub run_act {
 		local *help::actions_prompt = sub { '' };
 		local *help::prompt_tool_set = sub { undef };
 		local *help::data_plan_question = sub { undef };
+		# The clear spend planner is the same kind of deterministic fast path;
+		# this test exercises the model path, so it is stubbed out like the rest.
+		local *help::money_spend_plan = sub { undef };
 		local *help::binding_verb_names = sub { [] };
 		local *help::live_verb_names = sub {
 			return { say => 1, money => 1, create => 1, find => 1, data => 1 };

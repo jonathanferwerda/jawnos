@@ -979,6 +979,9 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		elsif ($mode eq 'spend') {
 			$do = 'spend_summary';
 			%params = ();
+			# The period name is passed through exactly as the model or planner
+			# gave it (this_year, last_year, trailing_year, or the legacy
+			# day/week/month/year); the spend route owns what each window means.
 			$params{'period'} = $action->{'period'}
 				if defined $action->{'period'} && $action->{'period'} =~ /\S/;
 			$params{'vendor'} = $action->{'vendor'}

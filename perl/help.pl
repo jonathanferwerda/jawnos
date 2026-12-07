@@ -1231,6 +1231,87 @@ sub live_verb_names {
 	return \%names;
 }
 
+# The clear spend question, answered without a model. It is deliberately narrow:
+# a spend word plus an explicit period. "this year" or a named current year is
+# this_year; "last year" is the previous calendar year; "in the last year",
+# "over the past year" and "last 12 months" are the trailing year. The vendor is
+# the words after on/at/for/from; with none, the read totals all spending. An
+# ambiguous vendor or a period the house does not name returns undef, so an
+# unrelated "how much ..." still goes to the model.
+sub money_spend_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length $question;
+	my $flat = lc "$question";
+	$flat =~ s/[\x{2018}\x{2019}]/'/g;
+	$flat =~ s/[^a-z0-9\s']+/ /g;
+	$flat =~ s/\s+/ /g;
+	$flat =~ s/^\s+|\s+$//g;
+	return undef unless $flat =~ /\b(?:spend|spends|spent|spending)\b/;
+	return undef if _data_plan_write_intent($flat);
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	my $this_year = eval { &subs::clock_zone_text($now, $zone, '%Y') };
+	$this_year = (localtime(int($now / 1000)))[5] + 1900
+		unless defined $this_year && $this_year =~ /^\d{4}$/;
+	$this_year += 0;
+	my ($period, $matched);
+	if ($flat =~ /\b(in the last year|over the last year|in the past year|over the past year|in the last 12 months|in the last twelve months|over the last 12 months|last 12 months|last twelve months|the past year|past year|trailing year)\b/) {
+		$period = 'trailing_year';
+		$matched = $1;
+	}
+	elsif ($flat =~ /\blast year\b/) {
+		$period = 'last_year';
+		$matched = 'last year';
+	}
+	elsif ($flat =~ /\bthis year\b/) {
+		$period = 'this_year';
+		$matched = 'this year';
+	}
+	elsif ($flat =~ /\bcalendar year\b/) {
+		$period = 'this_year';
+		$matched = 'calendar year';
+	}
+	elsif ($flat =~ /\bin (?:the year )?(\d{4})\b/) {
+		my $year = $1 + 0;
+		return undef unless $year == $this_year || $year == $this_year - 1;
+		$period = ($year == $this_year) ? 'this_year' : 'last_year';
+		$matched = $&;
+	}
+	return undef unless defined $period;
+	my $rest = $flat;
+	$rest =~ s/\b\Q$matched\E\b/ /;
+	# "last 12 months" leaves the "in the" before it behind; drop a dangling
+	# connector so it is not read as part of the vendor.
+	1 while $rest =~ s/\s+(?:in|the|over|of|for)\s*$//;
+	my $vendor;
+	if ($rest =~ /\b(?:spend|spends|spent|spending)\b\s+(?:on|at|for|from)\s+(.+)$/) {
+		$vendor = $1;
+	}
+	elsif ($rest =~ /\b(?:on|at|for|from)\s+(.+)$/) {
+		$vendor = $1;
+	}
+	if (defined $vendor) {
+		$vendor =~ s/\b(?:the|my|our|a|an)\b//g;
+		$vendor =~ s/\b(?:total|altogether|all together|overall|in total|so far)\b//g;
+		$vendor =~ s/\s+(?:please|now|right now)$//;
+		$vendor =~ s/\s+/ /g;
+		$vendor =~ s/^\s+|\s+$//g;
+		# A second preposition means the vendor is not one clear name; leave the
+		# question to the model rather than reading the wrong shop.
+		return undef if $vendor =~ /\b(?:on|at|for|from|in)\b/;
+		my @words = grep { length } split /\s+/, $vendor;
+		my %junk = map { $_ => 1 } qw(this that these those it all everything anything stuff things);
+		@words = grep { !$junk{$_} } @words;
+		$vendor = join(' ', @words);
+		$vendor = undef unless length $vendor;
+	}
+	my %params = (mode => 'spend', period => $period);
+	$params{'vendor'} = $vendor if defined $vendor;
+	return { action => 'money', params => \%params };
+}
+
 # An approved binding or definition is house data the executor can already run.
 # A thread's earlier refusal is not evidence about this turn, so the live
 # abilities are named before the tool list and the model is told not to repeat
@@ -1608,6 +1689,18 @@ my %DATA_PLAN_WRITE = map { $_ => 1 } qw(
 my @DATA_PLAN_PERIOD = (
 	[ 'since last christmas' => 'since_christmas' ],
 	[ 'since christmas'      => 'since_christmas' ],
+	[ 'in the last year'     => 'trailing_year' ],
+	[ 'over the last year'   => 'trailing_year' ],
+	[ 'in the past year'     => 'trailing_year' ],
+	[ 'over the past year'   => 'trailing_year' ],
+	[ 'in the last 12 months' => 'trailing_year' ],
+	[ 'in the last twelve months' => 'trailing_year' ],
+	[ 'over the last 12 months' => 'trailing_year' ],
+	[ 'last twelve months'   => 'trailing_year' ],
+	[ 'last 12 months'       => 'trailing_year' ],
+	[ 'trailing year'        => 'trailing_year' ],
+	[ 'the past year'        => 'trailing_year' ],
+	[ 'past year'            => 'trailing_year' ],
 	[ 'last week'  => 'last_week' ],
 	[ 'last month' => 'last_month' ],
 	[ 'last year'  => 'last_year' ],
@@ -1670,6 +1763,9 @@ sub _data_plan_period {
 		next if exists $phrase_for{$name} && length($phrase_for{$name}) >= length($phrase);
 		$phrase_for{$name} = $phrase;
 	}
+	# "in the last year" also contains "last year"; the explicit trailing phrase
+	# wins, so the question is not read as two different periods.
+	delete $phrase_for{'last_year'} if $phrase_for{'trailing_year'};
 	# A bare ISO date after "since" is the person's own start point. The
 	# normalised text has lost the hyphens, so read the raw question. It is a
 	# period only when no calendar phrase matched, so "since 2025-12-25" and
@@ -1709,10 +1805,13 @@ sub _data_plan_bounds {
 # ended, so month length and daylight saving stay period_bounds' business.
 sub _data_plan_period_range {
 	my ($name) = @_;
-	my $spec = $DATA_PLAN_PERIOD_UNIT{$name} or return ();
-	my ($unit, $week_start) = @{$spec};
 	my $now = eval { &subs::rightNow() };
 	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	# "in the last year" is a rolling window, not a calendar one: 365 days back
+	# from now. This_year and last_year stay on period_bounds' calendar arithmetic.
+	return ($now - 365 * 86400000, $now) if $name eq 'trailing_year';
+	my $spec = $DATA_PLAN_PERIOD_UNIT{$name} or return ();
+	my ($unit, $week_start) = @{$spec};
 	if ($DATA_PLAN_PERIOD_PREVIOUS{$name}) {
 		my ($begin) = _data_plan_bounds($unit, $now, $week_start);
 		return () unless defined $begin;
@@ -1774,7 +1873,9 @@ sub _data_plan_period_dates {
 	my ($begin, $end) = _data_plan_period_range($name);
 	return () unless defined $begin && defined $end;
 	my $from = _data_plan_date($begin);
-	my $to = _data_plan_date($end);
+	# A trailing window ends now, but the query compares dates; tomorrow's date
+	# keeps the whole of today inside it, the same way the open "since" ranges do.
+	my $to = $name eq 'trailing_year' ? _data_plan_today_end() : _data_plan_date($end);
 	return () unless defined $from && defined $to;
 	return ($from, $to);
 }

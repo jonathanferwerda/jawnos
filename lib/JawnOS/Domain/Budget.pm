@@ -532,6 +532,31 @@ sub father_time($data) {
 	my $ts = $data->{'ts'};
 	my $lock = $data->{'lock'} || 'off';
 	my $timestamp = $data->{'timestamp'};
+	# The explicit year windows a spend question can name. The bare "year" below
+	# keeps its long-standing rolling meaning; these say which year is meant:
+	# this_year is 1 January 00:00 of the house's current year to now, last_year is
+	# the previous calendar year, and trailing_year is 365 days back from now. They
+	# are read off the house zone, the same clock the reports use.
+	if (defined $scope && $scope =~ /^(?:this_year|calendar_year|current_year|last_year|previous_year|trailing_year|past_year|last_12_months|last_twelve_months)$/) {
+		my $at = (defined $timestamp && $timestamp =~ /^-?\d+$/) ? $timestamp + 0 : &subs::rightNow();
+		if ($scope =~ /^(?:this_year|calendar_year|current_year)$/) {
+			my ($begin) = &subs::period_bounds('year', $at);
+			$begin = $at - 365 * 86400000 unless defined $begin;
+			return ($begin, $at);
+		}
+		if ($scope =~ /^(?:last_year|previous_year)$/) {
+			my ($this_begin) = &subs::period_bounds('year', $at);
+			if (defined $this_begin) {
+				my ($prev_begin, $prev_end) = &subs::period_bounds('year', $this_begin - 1000);
+				if (defined $prev_begin) {
+					$prev_end = $this_begin unless defined $prev_end && $prev_end <= $this_begin;
+					return ($prev_begin, $prev_end);
+				}
+			}
+			return ($at - 730 * 86400000, $at - 365 * 86400000);
+		}
+		return ($at - 365 * 86400000, $at);
+	}
 	my ($bt, $temp_timestamp);
 	# how many periods an "Nnext" window spans, zero for the other ts values
 	my $reach = 0;
