@@ -5535,6 +5535,8 @@ function musicGaplessRetireStop() {
 		musicVisual.retireSource = null;
 		musicVisual.retireGain = null;
 	}
+	// the retired element is gone; cache the window without it
+	try { if ($('#music').length) { musicContentCache($('#music').parent().html()); } } catch (e) {}
 }
 
 // Fade the old element out under the already-playing next one. The new track
@@ -5614,15 +5616,12 @@ function musicGaplessTake(head) {
 	el.id = 'video';
 	try {
 		if (over) {
-			// Removing a playing element from the document pauses it, which would
-			// cut the tail a crossfade is meant to keep. Put the new element in
-			// front of the old one, then move the old out of the Music window (but
-			// not out of the document) so the cached window does not carry it and
-			// the two never share the player's class and miss attribute.
+			// Removing a playing element from the document pauses it, so the old one
+			// stays where it is, hidden, until the fade ends; the new element goes in
+			// front of it and takes the player's id.
 			if (old.parentNode) { old.parentNode.insertBefore(el, old); }
 			else if ($('#music_theatre').length) { $('#music_theatre').append(el); }
 			try { old.style.display = 'none'; } catch (e) {}
-			try { if (document.body && old.parentNode) { document.body.appendChild(old); } } catch (e) {}
 		}
 		else if (old.parentNode) { old.parentNode.replaceChild(el, old); }
 		else {
@@ -6104,8 +6103,13 @@ function mediaMaker(data) {
 	}
 	musicGaplessArm();
 	playerCacheSaver();
-	var html = $('#music').parent().html();
-	musicContentCache(html);
+	// A crossfade still has the retired element in the window; caching now would
+	// freeze it into the shell, and a restored window would carry it. RetireStop
+	// caches the window once the fade has removed it.
+	if (!musicGapless.retiring) {
+		var html = $('#music').parent().html();
+		musicContentCache(html);
+	}
 }
 
 // The remote outputs follow the live stream now. `toggle` keeps its old shape
