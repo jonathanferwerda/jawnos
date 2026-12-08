@@ -28,6 +28,7 @@ sub routes {
 	[38663, 'post', '/manager/security/padlock', 'action_38663'],
 	[38698, 'post', '/manager/security/padlock/delete', 'action_38698'],
 	[38712, 'post', '/manager/security/gate/enable', 'action_38712'],
+	[38713, 'post', '/manager/security/gate_peer', 'action_38713'],
 	[38741, 'post', '/manager/security/gate/disable', 'action_38741'],
 	[38766, 'post', '/manager/security/lockdown_unlock', 'action_38766'],
 	[38787, 'post', '/manager/security/padlock_pull', 'action_38787'],

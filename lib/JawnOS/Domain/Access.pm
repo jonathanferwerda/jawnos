@@ -65,7 +65,7 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	delete_file delete_whole_app device_ws dictate download_file edit_app file
 	fuck_you home home_plates home_status icons js_error keyboard keyup_search
 	lock_session notifications ollama_chat ollama_models palette past_life_recall
-	president qrcode_generator random_word register_grabber reset resolve
+	president qrcode_generator random_word register_grabber relay reset resolve
 	rsync_pack rsync_unpack say_it search search_engine_grabber search_index
 	self_deploy setting_deleter setting_grabber setting_setter settings_grabber
 	share silence snapshot_save sound_status start_menu sync_buckets

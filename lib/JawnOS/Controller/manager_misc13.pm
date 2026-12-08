@@ -1012,6 +1012,42 @@ sub action_45121 {
 	$c->render(json => { ok => 1, pull => $need });
 }
 
+# POST /manager/relay/hold
+#
+# A spoke that cannot reach the device its high-sensitivity change names hands
+# the item to the hub, which holds it and retries until the device answers. The
+# caller is a trusted peer, verified by its pinned signature; the path must be
+# one of the curated priority relays, so a peer cannot fill the hub's queue with
+# an arbitrary route. The hub's copy is flagged `held`, so it never hands the
+# same item on again.
+sub action_45122 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial') || '';
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		return $c->rendered(403);
+	}
+	my $raw = $c->param('item') || '';
+	my $item = eval { decode_json $raw };
+	unless (ref $item eq 'HASH'
+		&& ($item->{'path'} // '') =~ m{^/manager/}
+		&& $gb::priority_relay_paths{ $item->{'path'} }
+		&& ($item->{'remote_uuid'} // '') =~ /^\S{8,}$/
+		&& ref $item->{'params'} eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'bad item' });
+		return;
+	}
+	my %keep = map { $_ => $item->{$_} } grep { defined $item->{$_} }
+		qw(path method params remote_uuid signatorial key server_time extra);
+	$keep{'expect_json'} = 1;
+	$keep{'priority'} = 1;
+	$keep{'held'} = 1;
+	$keep{'held_by'} = $signatorial;
+	$keep{'held_at'} = &subs::rightNow();
+	my $queued = &subs::remote_relay_queue_push(\%keep);
+	$c->render(json => { ok => $queued ? 1 : 0, key => ($keep{'key'} // '') });
+}
+
 # The house address book. Every machine reports its signed presence here when it
 # boots, changes network or wakes; the server merges it and pushes the address
 # directory to the other machines. A peer that cannot reach the server relays

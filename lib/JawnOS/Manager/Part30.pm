@@ -380,6 +380,12 @@ sub app_public_path {
 	return 1 if $path =~ m{^/manager/security/(?:padlock_|fingerprint_unlock|biometric_)};
 	# The silence relay authenticates itself by peer signature, like the padlock.
 	return 1 if $path eq '/manager/silence/peer';
+	# The hub-hold, gate and greeting peer halves authenticate themselves by peer
+	# signature too; without this the app gate answers them with the app-required
+	# page at 200 and the peer never applies them.
+	return 1 if $path eq '/manager/relay/hold';
+	return 1 if $path eq '/manager/security/gate_peer';
+	return 1 if $path eq '/manager/phone/greeting_peer';
 	return 1 if $path =~ m{^/manager/device(?:/|$)};
 	return 1 if $path =~ m{^/manager/app_release(?:/|$)};
 	return 1 if $path =~ m{^/manager/app_download(?:/|$)};

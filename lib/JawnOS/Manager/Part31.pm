@@ -153,6 +153,11 @@ sub padlock_gate_allows {
 	return 1 if $path eq '/manager/security/padlock_unlock';
 	return 1 if $path eq '/manager/security/padlock_open_peer';
 	return 1 if $path eq '/manager/security/padlock_key_show_peer';
+	# A priority item held for an absent device must reach a locked hub, and the
+	# gate/greeting peer halves are how a locked house still applies them.
+	return 1 if $path eq '/manager/relay/hold';
+	return 1 if $path eq '/manager/security/gate_peer';
+	return 1 if $path eq '/manager/phone/greeting_peer';
 	return 1 if $path eq '/manager/security/padlock_state';
 	return 1 if $path eq '/manager/security/media_lock';
 	return 1 if $path eq '/manager/security/padlock_key';

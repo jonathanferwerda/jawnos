@@ -728,6 +728,19 @@ sub action_38712 {
 	&subs::setting_setter({ app => '__president', setting => 'padlock_gate_initialized', value => 'yes' });
 	my $sec = &security_initializer($c);
 	&Websocket::send('server', { padlock_gate => 1, timestamp => &subs::rightNow() });
+	# The gate is one answer for the house: hand it to the peers now, and hold it
+	# for a machine that is away.
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &remote_relay_request($c, {
+			override => 'manual',
+			url => '/manager/security/gate_peer',
+			type => 'post',
+			dissemination => 'yes',
+			relay_key => 'security/gate',
+			params => { on => 1, timestamp => &subs::rightNow() },
+		}); };
+	}, { name => 'gate enable relay' });
 	$c->render(json => { ok => 1, html => $sec->{'html'}, has_padlock => 1 });
 }
 
@@ -750,8 +763,61 @@ sub action_38741 {
 	&subs::setting_setter({ app => '__president', setting => 'padlock_gate_initialized', value => 'yes' });
 	&Websocket::send('server', { padlock_open => 1, mode => 'locker', target => '', timestamp => &subs::rightNow() });
 	&Websocket::send('server', { padlock_gate => 0, timestamp => &subs::rightNow() });
+	&subs::subprocessor(sub {
+		Mojo::IOLoop->reset;
+		eval { &remote_relay_request($c, {
+			override => 'manual',
+			url => '/manager/security/gate_peer',
+			type => 'post',
+			dissemination => 'yes',
+			relay_key => 'security/gate',
+			params => { on => 0, timestamp => &subs::rightNow() },
+		}); };
+	}, { name => 'gate disable relay' });
 	my $sec = &security_initializer($c);
 	$c->render(json => { ok => 1, html => $sec->{'html'}, has_padlock => 0 });
+}
+
+# POST /manager/security/gate_peer
+#
+# The gate's peer half: a linked machine applies the same on/off without a
+# session. The caller is a trusted peer, verified by its pinned signature. It is
+# deliberately the same writes the two session actions make, so the peers hold
+# one gate state rather than only the security rows the sync carries.
+sub action_38713 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial') || '';
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		return $c->rendered(403);
+	}
+	my $on = $c->param('on') ? 1 : 0;
+	my $now = &subs::rightNow();
+	if ($on) {
+		my $padlock = &subs::db_select('security', undef, { level => 'padlock' })->hashes->[0];
+		unless ($padlock) {
+			&subs::db_insert('security', { level => 'padlock', credential => '', timestamp => $now, server_time => $now, uuid => &subs::random_string_creator(30) });
+		}
+		my $contexts = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'padlock_contexts' }) } || [];
+		&subs::setting_setter({ app => '__president', setting => 'padlock_contexts', value => '["general"]' }) unless scalar @{$contexts};
+		my $pl = &subs::db_query('select server_time from settings where app = ? and setting = ? limit 1', '__president', 'pl_time')->hashes->[0];
+		unless ($pl) {
+			my $window = &subs::setting_grabber({ app => 'me', setting => 'activity_timeout' }) || '-2h';
+			$window = abs &subs::time_abbrev_translator($window);
+			&subs::setting_setter({ app => '__president', setting => 'pl_time', value => &subs::rightNow() + $window });
+		}
+		&subs::setting_setter({ app => '__president', setting => 'padlock_gate_initialized', value => 'yes' });
+	}
+	else {
+		&subs::db_delete('security', { level => 'padlock' });
+		&subs::db_delete('security', { level => 'padlock_device' });
+		&subs::db_query('delete from settings where app = ? and setting = ?', '__president', 'padlock_device_time');
+		&subs::db_delete('settings', { app => '__president', setting => 'pl_time' });
+		&subs::db_delete('settings', { app => '__president', setting => 'padlock_pulls' });
+		&subs::setting_setter({ app => '__president', setting => 'padlock_gate_initialized', value => 'yes' });
+	}
+	&Websocket::send('server', { padlock_gate => $on ? 1 : 0, timestamp => $now });
+	$c->render(json => { ok => 1, on => $on });
 }
 
 # Lockdown's one way forward: a fresh fingerprint on this device reveals the

@@ -658,6 +658,50 @@ sub _relay_queue_release {
 	return 1;
 }
 
+# A spoke that cannot reach the device a high-sensitivity change names hands the
+# item to the hub, which holds it and retries until the device answers. The hub
+# is the saved sync hub, else an active server row, else any server row. A
+# server never hands its own queue on; the hub's copy is flagged `held` so it
+# does not hand it on again. Returns 1 when the hub took it.
+sub _relay_queue_hold_on_hub {
+	my ($item) = @_;
+	return 0 unless ref $item eq 'HASH' && $item->{'priority'} && !$item->{'held'};
+	return 0 unless defined $item->{'remote_uuid'} && length $item->{'remote_uuid'};
+	my $self = &subs::signatorial_designer() || '';
+	return 0 unless length $self;
+	# The server is the union; it never needs another machine to hold for it.
+	return 0 if &subs::device_setter() eq 'server';
+	my $rows = &subs::db_select('remote_machines')->hashes || [];
+	my $saved = &subs::setting_grabber({ app => '__president', setting => 'sync_hub' }) || '';
+	my ($hub) = length $saved
+		? grep { ($_->{'signatorial'} || '') eq $saved } @{$rows}
+		: ();
+	unless ($hub) {
+		($hub) = grep { ($_->{'device'} || '') eq 'server' && ($_->{'connection'} || '') eq 'active' } @{$rows};
+	}
+	unless ($hub) {
+		($hub) = grep { ($_->{'device'} || '') eq 'server' } @{$rows};
+	}
+	return 0 unless $hub && ($hub->{'signatorial'} || '') ne $self;
+	return 0 if ($item->{'remote_uuid'} // '') eq ($hub->{'uuid'} // '');
+	my $hop = eval { &subs::remote_useragent_maker({ rm => $hub, signatorial => $hub->{'signatorial'} }) };
+	return 0 unless ref $hop eq 'HASH' && $hop->{'ua'} && $hop->{'manager'};
+	my %held = map { $_ => $item->{$_} } grep { defined $item->{$_} }
+		qw(path method params remote_uuid signatorial key server_time extra);
+	$held{'priority'} = 1;
+	$held{'expect_json'} = 1;
+	my $res = eval {
+		$hop->{'ua'}->inactivity_timeout(6)->request_timeout(6)
+			->post($hop->{'manager'} . '/manager/relay/hold' => form => {
+				signatorial => $self,
+				item => encode_json(\%held),
+			})->result;
+	};
+	return 0 unless $res && $res->is_success;
+	my $body = eval { decode_json $res->body } || {};
+	return $body->{'ok'} ? 1 : 0;
+}
+
 # Leave a relay for the utility to drain. The queue is the headless rail: a
 # watch press (or any job with no browser) can hand a change on and have it
 # retried while the peer it names is away. A priority item is a high-sensitivity
@@ -810,6 +854,18 @@ sub remote_relay_queue_run {
 			}
 		}
 		if ($delivered) { $delivered_id{$id} = 1; $n++; next; }
+		# A spoke that cannot reach the peer hands the item to the hub, which
+		# holds it and retries. The origin drops its copy once the hub confirms,
+		# because the hub's queue is durable and is the machine that can reach
+		# the peer in a hub topology.
+		if ($item->{'priority'} && !$item->{'held'}) {
+			my $held = eval { &_relay_queue_hold_on_hub($item) };
+			if ($held) {
+				eval { &subs::log_writer('priority relay: held ' . ($item->{'key'} // '?') . ' on the hub'); };
+				$drop_id{$id} = 1;
+				next;
+			}
+		}
 		if (!$item->{'remote_uuid'}) { $drop_id{$id} = 1; next; }
 		if ($item->{'priority'}) {
 			# Held for the peer; only the long bound retires it.

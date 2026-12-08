@@ -33,6 +33,7 @@ sub routes {
 	[45064, 'get', '/manager/health', 'action_45064'],
 	[45074, 'post', '/manager/health_report', 'action_45074'],
 	[45121, 'post', '/manager/available', 'action_45121'],
+	[45122, 'post', '/manager/relay/hold', 'action_45122'],
 	[45146, 'post', '/manager/address_report', 'action_45146'],
 	[45147, 'post', '/manager/address_directory', 'action_45147'],
 	[45148, 'get', '/manager/address_lookup', 'action_45148'],

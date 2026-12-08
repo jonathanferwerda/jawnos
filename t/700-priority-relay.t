@@ -152,6 +152,122 @@ subs::preload('relay_headless');
 	is($captured->body ? $captured->body->to_string : '', '', 'and it carries no form body');
 }
 
+# --- a spoke hands an undeliverable priority item to the hub --------------
+{
+	my $hub;
+	{
+		package FakeHubUA;
+		sub new { return bless { posted => [] }, $_[0] }
+		sub inactivity_timeout { return $_[0] }
+		sub request_timeout { return $_[0] }
+		sub post {
+			my ($self, $url, $how, $form) = @_;
+			push @{$self->{'posted'}}, { url => $url, form => { %{$form || {}} } };
+			return FakeHubTx->new;
+		}
+		package FakeHubTx;
+		sub new { return bless {}, $_[0] }
+		sub result { return FakeHubRes->new }
+		package FakeHubRes;
+		sub new { return bless {}, $_[0] }
+		sub is_success { return 1 }
+		sub body { return '{"ok":1}' }
+	}
+	$hub = FakeHubUA->new;
+	{
+		no warnings 'redefine';
+		local *subs::setting_grabber = sub {
+			my ($a) = @_;
+			return $store{'remote_relay_queue'} if $a->{'setting'} eq 'remote_relay_queue';
+			return 'hub-sig' if $a->{'setting'} eq 'sync_hub';
+			return undef;
+		};
+		local *subs::setting_setter  = sub { my ($a) = @_; $store{ $a->{'setting'} } = $a->{'value'}; return 1; };
+		local *subs::rightNow        = sub { return $now; };
+		local *subs::device_setter   = sub { return 'computer'; };
+		local *subs::signatorial_designer = sub { return 'spoke-sig'; };
+		local *subs::db_select       = sub { return FakeQueueDb->new([ { signatorial => 'hub-sig', uuid => 'hub-uuid', device => 'server', connection => 'active', manager => 'https://hub:45545' } ]) };
+		local *subs::db_query        = sub { return FakeQueueDb->new([]) };
+		local *subs::db_update       = sub { return 1 };
+		local *subs::db_delete       = sub { return 1 };
+		local *subs::remote_useragent_maker = sub { return { ua => $hub, manager => 'https://hub:45545' } };
+		local *subs::relay_headless  = sub { return undef };
+		local *subs::log_writer      = sub { return 1 };
+		$store{'remote_relay_queue'} = encode_json([]);
+		subs::remote_relay_queue_push({
+			path => '/manager/silence/peer', remote_uuid => 'uuid-a', signatorial => 'sig-a',
+			key => 'silence', params => {}, expect_json => 1, priority => 1,
+		});
+		is(subs::remote_relay_queue_run(), 0, 'the spoke delivers nothing directly');
+		is(scalar @{$hub->{'posted'}}, 1, 'the hub is asked to hold the item');
+		like($hub->{'posted'}[0]->{'url'}, qr{/manager/relay/hold$}, 'on the hold route');
+		my $item = decode_json($hub->{'posted'}[0]->{'form'}->{'item'});
+		is($item->{'key'}, 'silence', 'the held item names the setting');
+		is($item->{'remote_uuid'}, 'uuid-a', 'and the device');
+		is(scalar @{queue()}, 0, 'the origin drops its copy once the hub confirms');
+	}
+}
+
+# --- the gate, greeting and hold peer routes --------------------------------
+{
+	my @seen;
+	{
+		package FakePeerController;
+		sub new { return bless { params => $_[1] || {}, out => undef, status => undef }, $_[0] }
+		sub param { return $_[0]->{'params'}->{$_[1]} }
+		sub render { my ($s, %a) = @_; $s->{'out'} = $a{'json'}; return 1 }
+		sub rendered { my ($s, $code) = @_; $s->{'status'} = $code; return 1 }
+	}
+	{
+		no warnings 'redefine';
+		local *subs::db_select = sub {
+			my ($table) = @_;
+			return FakeQueueDb->new([]) if ($table // '') eq 'security';
+			return FakeQueueDb->new([ { signatorial => 'peer-sig', pubkey => 'key' } ]);
+		};
+		local *subs::peer_verify = sub { return 1 };
+		local *subs::peer_allows = sub { return 1 };
+		local *subs::rightNow    = sub { return $now };
+		local *subs::db_insert   = sub { push @seen, [ 'insert', $_[0] ]; return 1 };
+		local *subs::db_delete   = sub { push @seen, [ 'delete', $_[0] ]; return 1 };
+		local *subs::db_query    = sub { return FakeQueueDb->new([]) };
+		local *subs::setting_grabber = sub { return undef };
+		local *subs::setting_setter  = sub { push @seen, [ 'set', $_[0]->{'setting'}, $_[0]->{'value'} ]; return 1 };
+		local *subs::random_string_creator = sub { return 'x' x 30 };
+		local *Websocket::send = sub { return 1 };
+
+		my $sec_ctl = root() . '/lib/JawnOS/Controller/manager_security.pm';
+		require $sec_ctl;
+		my $gate = FakePeerController->new({ signatorial => 'peer-sig', on => 1 });
+		Manager::action_38713($gate);
+		is($gate->{'out'}{'ok'}, 1, 'the gate peer applies on');
+		is($gate->{'out'}{'on'}, 1, 'and answers on');
+		ok(scalar(grep { $_->[0] eq 'insert' && $_->[1] eq 'security' } @seen),
+			'a fresh gate gets its padlock row');
+
+		my $phone_ctl = root() . '/lib/JawnOS/Controller/manager_phone.pm';
+		require $phone_ctl;
+		my $greet = FakePeerController->new({ signatorial => 'peer-sig', away => 1, path => '/media/greet.wav' });
+		Manager::action_24766($greet);
+		is($greet->{'out'}{'ok'}, 1, 'the greeting peer applies');
+		ok(scalar(grep { $_->[0] eq 'set' && $_->[1] eq 'ivr_away_greeting_file' && $_->[2] eq '/media/greet.wav' } @seen),
+			'and writes the away greeting path');
+
+		local *subs::remote_relay_queue_push = sub { push @seen, [ 'queue', $_[0] ]; return 1 };
+		my $misc_ctl = root() . '/lib/JawnOS/Controller/manager_misc13.pm';
+		require $misc_ctl;
+		my $hold = FakePeerController->new({
+			signatorial => 'peer-sig',
+			item => encode_json({ path => '/manager/silence/peer', remote_uuid => 'device-uuid', key => 'silence', params => {} }),
+		});
+		Manager::action_45122($hold);
+		is($hold->{'out'}{'ok'}, 1, 'the hub takes a held item');
+		my ($queued) = grep { $_->[0] eq 'queue' } @seen;
+		is($queued->[1]{'held'}, 1, 'and flags it so it is not handed on again');
+		is($queued->[1]{'held_by'}, 'peer-sig', 'naming the machine that handed it over');
+	}
+}
+
 # --- the curated list and the availability drains are wired ------------------
 my $gb = read_file(root() . '/perl/gb/01_state_and_defaults.pl');
 my ($list) = $gb =~ /our %priority_relay_paths = \((.*?)\n\);/s;
@@ -189,5 +305,24 @@ like(read_file(root() . '/lib/JawnOS/Controller/manager_configure5.pm'), qr/remo
 	'home plate settings relay to the peers');
 like(read_file(root() . '/lib/JawnOS/Controller/manager_sound.pm'), qr/remote_relay_request/,
 	'the sound level relays to the peers');
+
+like(read_file(root() . '/lib/JawnOS/Routes/manager_misc13.pm'), qr{/manager/relay/hold},
+	'the hub-hold route exists');
+like(read_file(root() . '/lib/JawnOS/Routes/manager_security.pm'), qr{/manager/security/gate_peer},
+	'the gate peer route exists');
+like(read_file(root() . '/lib/JawnOS/Routes/manager_phone.pm'), qr{/manager/phone/greeting_peer},
+	'the greeting peer route exists');
+like($list, qr{/manager/security/gate_peer}, 'the list names the gate peer');
+like($list, qr{/manager/phone/greeting_peer}, 'the list names the greeting peer');
+foreach my $file (qw(perl/hooks.pl lib/JawnOS/Manager/Part30.pm lib/JawnOS/Manager/Part31.pm)) {
+	my $src = read_file(root() . '/' . $file);
+	like($src, qr{/manager/relay/hold}, "$file admits the hold route");
+	like($src, qr{/manager/security/gate_peer}, "$file admits the gate peer");
+	like($src, qr{/manager/phone/greeting_peer}, "$file admits the greeting peer");
+}
+like(read_file(root() . '/lib/JawnOS/Controller/manager_security.pm'),
+	qr{url => '/manager/security/gate_peer'}, 'the gate actions relay the peer route');
+like(read_file(root() . '/lib/JawnOS/Controller/manager_phone.pm'),
+	qr{url => '/manager/phone/greeting_peer'}, 'the greeting action relays the peer route');
 
 done_testing();

@@ -104,6 +104,12 @@ that made the change):
   protected and every `remote_*` name is in `@house_local_settings`), so it
   survives a restart without riding the export.
 
+- A spoke that cannot reach the device hands the item to the hub over
+  `/manager/relay/hold` (a signed, trusted-peer route). The hub keeps the copy
+  with `held` set and retries until the device answers; the origin drops its
+  copy once the hub confirms, because the hub is the machine that can reach the
+  device in a hub topology.
+
 ## House rows of protected apps
 
 `durable_settings_where` already counted a protected app's `device = 'all'`

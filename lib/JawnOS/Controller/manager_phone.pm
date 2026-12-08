@@ -504,6 +504,17 @@ sub action_24763 {
 	my $remove = (($c->param('remove') || '') eq '1');
 	if ($away eq 'clear' || $remove) {
 		&subs::setting_setter({ app => 'phone', setting => 'ivr_away_greeting_file', value => '', device => 'all' });
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::remote_relay_request($c, {
+				override => 'manual',
+				url => '/manager/phone/greeting_peer',
+				type => 'post',
+				dissemination => 'yes',
+				relay_key => 'phone/greeting',
+				params => { clear => 1 },
+			}); };
+		}, { name => 'phone greeting clear relay' });
 		$c->render(json => { ok => 1, away => 'clear', cleared => 'ivr_away_greeting_file' });
 		return;
 	}
@@ -550,10 +561,41 @@ sub action_24763 {
 	}
 	if ($away_record) {
 		&subs::setting_setter({ app => 'phone', setting => 'ivr_away_greeting_file', value => $path, device => 'all' });
+		&subs::subprocessor(sub {
+			Mojo::IOLoop->reset;
+			eval { &subs::remote_relay_request($c, {
+				override => 'manual',
+				url => '/manager/phone/greeting_peer',
+				type => 'post',
+				dissemination => 'yes',
+				relay_key => 'phone/greeting',
+				params => { away => 1, path => $path, timestamp => $timestamp },
+			}); };
+		}, { name => 'phone greeting relay' });
 		$c->render(json => { ok => 1, path => $path, seconds => $seconds, away => 1 });
 		return;
 	}
 	$c->render(json => { ok => 1, path => $path, seconds => $seconds, flow => $flow });
+}
+
+# POST /manager/phone/greeting_peer
+#
+# The house's away greeting is one setting. A linked machine applies the path the
+# origin stored; the WAV lives in the origin's media folder, so a target that
+# does not share that folder plays the typed words instead (the documented
+# fallback). The caller is a trusted peer, verified by its pinned signature.
+sub action_24766 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial') || '';
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) {
+		return $c->rendered(403);
+	}
+	my $clear = $c->param('clear') ? 1 : 0;
+	my $path = $clear ? '' : ($c->param('path') || '');
+	$path = '' if length $path > 2000;
+	&subs::setting_setter({ app => 'phone', setting => 'ivr_away_greeting_file', value => $path, device => 'all' });
+	$c->render(json => { ok => 1, away => ($clear ? 0 : 1), path => $path });
 }
 
 # GET /manager/phone/greeting

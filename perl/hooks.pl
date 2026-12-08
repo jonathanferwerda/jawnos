@@ -395,6 +395,15 @@ Manager::app->hook(before_dispatch => sub {
 		# the same verified open, relayed to the machine that holds the lock;
 		# the route authenticates the caller by its pinned peer signature
 		$path eq '/manager/security/padlock_open_peer' ||
+		# A spoke hands the hub a priority item it cannot reach the device for;
+		# the hub's copy is signed and checked against the roster like the rest.
+		$path eq '/manager/relay/hold' ||
+		# The gate's peer half: the same on/off written without a session, by a
+		# trusted machine whose signature the route verifies itself.
+		$path eq '/manager/security/gate_peer' ||
+		# The away greeting's peer half: the same house setting, applied by a
+		# trusted machine without a session.
+		$path eq '/manager/phone/greeting_peer' ||
 		# the same signed rail carries "send the unlock page" to the other
 		# machines in the house, where it is broadcast to their screens
 		$path eq '/manager/security/padlock_key_show_peer' ||
