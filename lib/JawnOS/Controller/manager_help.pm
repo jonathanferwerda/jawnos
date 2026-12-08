@@ -860,6 +860,12 @@ sub action_34818 {
 		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available) };
 	}
 	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app) . "\n\n";
+	# A dropped element is one thing on the person's screen. If it is not a
+	# control the guide can name and operate, do not invent an edit: admit it
+	# and offer to learn it from a drag.
+	if ($rule_text =~ /dragged me onto this element|Help me with:/i) {
+		$system .= "When the newest line says the person dragged you onto an element, you are looking at one thing on their screen. If it is not a control you can name and operate (a table cell, a label, a figure), do not invent an edit or a menu path: say plainly that you do not know what it is, and that they can say \"let me show you where this is read\" and drag you onto it again so you can learn it.\n";
+	}
 	# the guide is given the wall clock so it can turn "last year", "yesterday" and
 	# "next Friday" into the absolute dates where_when and create need. The clock
 	# is the house's own zone, not the box's: the box runs on UTC on purpose, and a
@@ -2314,6 +2320,63 @@ sub action_37719 {
 	return $c->render(json => { ok => 0, error => ($r->{'error'} // 'I could not record that gesture.') })
 		unless $r->{'ok'};
 	$c->render(json => { ok => 1, name => ($r->{'name'} // ''), uuid => ($r->{'uuid'} // '') });
+}
+
+# POST /manager/help/learn
+#
+# The person dragged the associate onto an element and said what it is. The
+# element's stable name (data-reading, or a real id) and the words become a
+# read-only jawncode definition - one `page` read - which is approved and
+# merged now, because a read moves nothing. The value the browser already read
+# rides back so the answer can say what it saw rather than guess.
+sub action_37720 {
+	my $c = shift;
+	my $target = $c->param('target') // '';
+	my $app = $c->param('app') // '';
+	my $words = $c->param('words') // '';
+	my $desc = $c->param('desc') // '';
+	my $value = $c->param('value') // '';
+	my $asked = $c->param('name') // '';
+	my $name = &subs::agent_tool_reading_name($asked);
+	return $c->render(json => { ok => 0, error => 'I could not name that reading.' })
+		unless length $name;
+	my $source = &subs::agent_tool_reading_source({
+		name => $name, target => $target, app => $app, words => $words, desc => $desc,
+	});
+	return $c->render(json => { ok => 0, error => 'I could not write that reading.' })
+		unless length $source;
+	my $valid = eval { &subs::agent_tool_definition_validate($source) };
+	return $c->render(json => { ok => 0, error => 'That reading is not one I can store.' })
+		unless ref $valid eq 'HASH' && $valid->{'ok'};
+	return $c->render(json => { ok => 0, error => 'That reading would change something; I will not store it as a read.' })
+		unless ($valid->{'effect'} // '') eq 'read';
+	my $created = eval {
+		&subs::agent_tool_create({
+			requested_by => 'guide',
+			kind => 'definition',
+			name => $valid->{'name'},
+			source => $source,
+			words => $words,
+			desc => $desc,
+			device => 'all',
+		})
+	};
+	return $c->render(json => { ok => 0, error => 'I could not record that reading.' })
+		unless ref $created eq 'HASH' && $created->{'ok'};
+	my $uuid = $created->{'uuid'} // '';
+	# The drag is the person's demonstration, so approve and merge the read now.
+	# A write never takes this path: the effect check above refuses it.
+	my $approved = &subs::agent_tool_transition($uuid, 'approved', 'person', {});
+	my $merged = (ref $approved eq 'HASH' && $approved->{'ok'})
+		? &subs::agent_tool_merge($uuid, { actor => 'person' }) : {};
+	return $c->render(json => { ok => 0, error => 'I noted the reading but could not turn it on.' })
+		unless ref $merged eq 'HASH' && $merged->{'ok'};
+	$c->render(json => {
+		ok => 1,
+		name => ($valid->{'name'} // ''),
+		value => $value,
+		speech => 'Got it.',
+	});
 }
 
 # Is this line a bare yes, and nothing else? A confirmation only confirms when

@@ -356,14 +356,18 @@ my $pace_html = Mojo::Template->new(vars => 1, auto_escape => 1)->render(
 		},
 	},
 );
-like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td>2h<\/td>/,
+like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="time.pace.today">2h<\/td>/,
 	'the time table carries the hour to the day end');
-like($pace_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td>4\.2<\/td>/,
+like($pace_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td data-reading="time.percent.today">4\.2<\/td>/,
 	'the time table shows the hour as a share of the day');
-like($pace_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td>8\.3<\/td>/,
+like($pace_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td data-reading="time.pace_percent.today">8\.3<\/td>/,
 	'and the share the pace carries to the day end');
 like($pace_html, qr/<th>Today<br><span class="appointment_stats_calc">50% elapsed<\/span><\/th>/,
 	'the period header names the share of the span that has elapsed');
+like($pace_html, qr/data-reading="time\.duration\.today"/,
+	'the time reading carries a stable name a learned read can find');
+like($pace_html, qr/data-reading="time\.pace\.today"/,
+	'the pace cell carries its own stable name');
 my $open_html = Mojo::Template->new(vars => 1, auto_escape => 1)->render(
 	scalar $stats_template,
 	{
@@ -379,19 +383,19 @@ my $open_html = Mojo::Template->new(vars => 1, auto_escape => 1)->render(
 		},
 	},
 );
-like($open_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td>0<\/td>/,
+like($open_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td data-reading="time.percent.today">0<\/td>/,
 	'a fresh period shows no share of its length done');
-like($open_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td>-<\/td>/,
+like($open_html, qr/<tr style="opacity:\.7;font-size:90%;"><td>%<\/td><td data-reading="time.pace_percent.today">-<\/td>/,
 	'and a dash where there is no pace to carry yet');
 like($open_html, qr/<th>Today<br><span class="appointment_stats_calc">0% elapsed<\/span><\/th>/,
 	'a day at its opening instant reads no share elapsed');
-like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td>2<\/td>/,
+like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="count.pace.today">2<\/td>/,
 	'the count table carries one occurrence to two');
-like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td>\$20\.00<\/td>/,
+like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="money.pace.today">\$20\.00<\/td>/,
 	'the money table carries ten dollars to twenty');
-like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td>2000<\/td>/,
+like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="meas.steps.pace.today">2000<\/td>/,
 	'the summed measure carries its pace');
-like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td>-<\/td>/,
+like($pace_html, qr/<tr class="appointment_stats_pace"><td>Pace <span class="appointment_stats_calc">by the end<\/span><\/td><td data-reading="meas.weight.pace.today">-<\/td>/,
 	'an averaged measure has no pace to carry');
 like($pace_html, qr/<th>g<\/th>.*?<td>Today<\/td>\s*<td>10<\/td>\s*<td>4<\/td>\s*<td>8<\/td>/s,
 	'the inventory period row shows in, out and the out pace');

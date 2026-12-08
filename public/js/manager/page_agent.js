@@ -891,13 +891,41 @@ function pageAgentFindById(root, name) {
 	return el;
 }
 
-// A field first, then a real id, then a control: read and select may address
-// either a field or a control, and read may name an element that is neither.
+// A reading the page marked with data-reading is addressable by name even when it
+// is a bare table cell with no id or class. The Guide learns this name; it is the
+// app's stable handle, not the value that changes with the week.
+function pageAgentFindReading(root, name) {
+	name = $.trim(String(name == null ? '' : name));
+	if (!name) { return null; }
+	var found = null;
+	$(root || document).find('[data-reading]').each(function () {
+		if (this.getAttribute('data-reading') === name) { found = this; return false; }
+	});
+	return found;
+}
+
+// The stable name the page gives this element, for a learned read: its
+// data-reading first, then a real id. '' when it offers neither, so a drop that
+// cannot be re-found is refused rather than stored as a guess.
+function pageAgentReadingName(el) {
+	if (!el || el.nodeType !== 1) { return ''; }
+	var reading = String($(el).attr('data-reading') || '');
+	if (reading) { return reading; }
+	var id = String($(el).attr('id') || '');
+	if (id && /^[A-Za-z][\w:.-]*$/.test(id)) { return id; }
+	return '';
+}
+
+// A field first, then a reading, then a real id, then a control: read and select
+// may address either a field or a control, and read may name an element that is
+// neither.
 function pageAgentFindAny(root, a) {
 	var spec = pageAgentActionSpec(a);
 	var name = (typeof spec === 'string') ? spec : pageAgentSpecName(spec);
 	var field = pageAgentFindField(root, name);
 	if (field.length) { return field[0]; }
+	var reading = pageAgentFindReading(root, name);
+	if (reading) { return reading; }
 	var by_id = pageAgentFindById(root, name);
 	if (by_id) { return by_id; }
 	var hit = pageAgentResolve(root, spec || '');

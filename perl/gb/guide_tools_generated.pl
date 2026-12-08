@@ -99,7 +99,7 @@ our @guide_tools_generated = (
 		example => '{"action":"play_music","query":"friends"}',
 		args => {
 			'add' => 0,
-			'machine' => 'the machine to play on, in the person\'s words ("the laptop"); leave it out to play here',
+			'machine' => 'the laptop',
 			'query' => 'artist, track, show or episode',
 			'shuffle' => 0,
 		},
@@ -301,11 +301,11 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'recall',
-		desc => 'answer an analytics question from the person\'s own appointments and people: set "mode" to doing for what they were doing at "when" (a clock time on a day, like "3pm yesterday"), longest for the longest time spent on "app", time for the total time the app\'s sessions spent inside "period" (set "period" to today, yesterday, this week, last week, this month, last month or all time, and name two apps joined by "and" to sum both, as in "how much time at home and in Warwick in total"; examples: "how much programming have I done this week", "how much time have I spent drinking water this week", "how much time have I been programming this week", "how many hours have I spent vaping this week"), friends for who their relationship setting calls a friend, people for who they saw in "period", unseen for who they have not seen in a span (set "period" to "a month", "two weeks" or "a year"), last_talk for when they last called or texted "person", or most_time for who they spent the most time with in "period". It never guesses a person or a period',
+		desc => 'answer an analytics question from the person\'s own appointments and people: set "mode" to doing for what they were doing at "when" (a clock time on a day, like "3pm yesterday"), longest for the longest time spent on "app", time for the total time the app\'s sessions spent inside "period" (set "period" to today, yesterday, this week, last week, this month, last month or all time, and name two apps joined by "and" to sum both, as in "how much time at home and in Warwick in total"; examples: "how much programming have I done this week", "how much time have I spent drinking water this week", "how much time have I been programming this week", "how many hours have I spent vaping this week"), pace for the rate the app is heading for by the end of a period still running (set "app", and "period" to today, this week, this month or all time; examples: "how much programming am I on pace to do this week", "what is my drinking pace this month"), friends for who their relationship setting calls a friend, people for who they saw in "period", unseen for who they have not seen in a span (set "period" to "a month", "two weeks" or "a year"), last_talk for when they last called or texted "person", or most_time for who they spent the most time with in "period". It never guesses a person or a period',
 		example => '{"action":"recall","mode":"time","app":"programming","period":"this week"}',
 		args => {
 			'app' => 'programming or home and warwick',
-			'mode' => 'doing, longest, time, friends, people, unseen, last_talk or most_time',
+			'mode' => 'doing, longest, time, pace, friends, people, unseen, last_talk or most_time',
 			'period' => 'this week, or all time',
 			'person' => 'Brian',
 			'when' => '3pm yesterday',

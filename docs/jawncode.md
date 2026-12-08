@@ -119,6 +119,32 @@ A **slot reference** is a symbol that begins with `$`: `(app "power" "plan"
 (plan $plan))` compiles the parameter to `{ slot => "plan" }`. The validator
 refuses a reference to a slot the declaration does not name.
 
+## Learned readings
+
+A read-only `page` term lets a capability read one element the program marks with
+`data-reading` (or a real id), without the Guide scraping arbitrary DOM:
+
+```lisp
+(define-capability (programming_week_pace)
+  (words "how much programming am I on pace to do this week")
+  (desc "read the weekly pace from the appointment window")
+  (effect :read)
+  (surfaces :guide :associate :script)
+  (does (page "read" (target "time.pace.week") (app "appointment"))))
+```
+
+`(page "read" ...)` and `(page "describe" ...)` are the only verbs; a press is
+the `page` tool, a write. The primitive is offered to the Guide and its
+associate, never to the wrist. The executor does not evaluate it server-side: a
+definition whose whole body is one page read is handed to the browser as a page
+gesture, and the value comes back from the live element each time.
+
+This is the form a learned reading takes when a person drags the associate onto
+an element and says what it is. The element's name (its `data-reading`) and the
+person's words compile to the definition above, which is approved and merged at
+once because a read moves nothing. A reading is live: never a cached number, and
+a value it cannot find is reported, not guessed.
+
 ## Programs: one utterance, several intents
 
 A `program` is an ordered plan over declared capabilities, each step carrying

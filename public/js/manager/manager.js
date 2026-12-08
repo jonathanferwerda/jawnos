@@ -825,6 +825,17 @@ function assistantGuideStep(panel, n, run) {
 		return;
 	}
 	var ctx = assistantContext(panel);
+	// A person who says "let me show you where that is read" is queuing a
+	// demonstration; the next drag is a teach drop, not a help request.
+	var guide_user_line = assistantLastUserLine(panel);
+	if (typeof assistantOffersToShow === 'function' && assistantOffersToShow(guide_user_line)) {
+		panel.data('show_pending', 1);
+	}
+	else if (guide_user_line && !/^(?:yes|ok|okay|sure|go ahead)\b/i.test(guide_user_line)
+		&& !panel.data('teachable')) {
+		// a new question that is not an offer moves on from an old demonstration
+		panel.removeData('show_pending');
+	}
 	var data = {
 		transcript: JSON.stringify(assistantTranscriptWindow(panel, 12)),
 		context: JSON.stringify(ctx),
@@ -868,6 +879,12 @@ function assistantGuideStep(panel, n, run) {
 			if (r && r.error) { assistantChatAdd(panel, 'step', r.error); return; }
 			var a = (r && r.action) || {};
 			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
+				// An admission of not knowing arms the next drag as a demonstration;
+				// a normal answer clears a stale one.
+				if (typeof assistantAdmitsUnknown === 'function') {
+					if (assistantAdmitsUnknown(a.text)) { panel.data('teachable', 1); }
+					else if (!panel.data('show_pending')) { panel.removeData('teachable'); }
+				}
 				assistantRemember(panel, 'assistant', a.text || '');
 				assistantGuideAnswer(panel, a.text || '', r.turn, assistantLastUserLine(panel));
 				var spoke = assistantSpeak(a.text);

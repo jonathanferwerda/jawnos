@@ -284,4 +284,23 @@ ok($decoded && $decoded->{ok}, 'the CLI prints the compiled IR as JSON');
 my $bad_out = qx{"$^X" "$cli" --data '(define-capability () (words))' 2>&1};
 isnt($? >> 8, 0, 'the CLI exits non-zero on a bad source');
 
+# ---- the read-only page primitive (a learned reading) ----------------------
+my $reading = subs::capability_lang_compile(
+	'(define-capability (read-pace) (words "read the pace") (surfaces :guide)'
+	. ' (does (page "read" (target "time.pace.week") (app "appointment"))))');
+ok($reading->{ok}, 'a page read compiles') or diag explain $reading->{errors};
+my $rp = $reading->{capabilities}[0];
+is($rp->{effect}, 'read', 'a page read is a read');
+is_deeply($rp->{body}[0],
+	{ prim => 'page', do => 'read', target => 'time.pace.week', app => 'appointment' },
+	'the page term carries its read, target and app');
+
+my $page_press = subs::capability_lang_compile(
+	'(define-capability (p) (words "x") (surfaces :guide) (does (page "press" (target "x"))))');
+ok(!$page_press->{ok}, 'a page press is refused: a learned reading is read-only');
+
+my $page_none = subs::capability_lang_compile(
+	'(define-capability (p) (words "x") (surfaces :guide) (does (page "read")))');
+ok(!$page_none->{ok}, 'a page read with no target is refused');
+
 done_testing();

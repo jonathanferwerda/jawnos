@@ -244,6 +244,86 @@ function assistantImageIsControl(el) {
 	return /(^|\s)(jonathan|draggable|start_menu_corner|[\w-]+_icon|[\w-]+_toggle)(\s|$)/.test(cls);
 }
 
+// Words the guide uses when it has no grounded answer. A drag after one of these
+// is a demonstration, not a request to explain a control it cannot see.
+function assistantAdmitsUnknown(text) {
+	var s = String(text == null ? '' : text).toLowerCase();
+	if (!s) { return false; }
+	return /(?:i (?:do not|don't) know|i'?m not sure|i am not sure|i could not|i couldn't|i can'?t (?:tell|find|read)|not sure (?:where|what)|where (?:that|this|the) (?:figure|number) comes from|i have no way)/.test(s);
+}
+
+// The person naming the demonstration itself, before the drag.
+function assistantOffersToShow(text) {
+	var s = String(text == null ? '' : text).toLowerCase();
+	return /(?:i'?ll|i will|let me|i'?m going to|i am going to)\s+(?:show|drag|point)|(?:show|teach|tell)\s+you\s+(?:where|how)|watch where i/.test(s);
+}
+
+// The question the demonstration answers: the newest user line that is not the
+// offer to show it, so the reading is named for what the person wanted to know.
+function assistantTeachWords(panel) {
+	var thread = assistantThread(panel) || [];
+	for (var i = thread.length - 1; i >= 0; i--) {
+		var m = thread[i] || {};
+		if ((m.role || '') !== 'user') { continue; }
+		var t = $.trim(String(m.content || ''));
+		if (!t) { continue; }
+		if (assistantOffersToShow(t) || /^(?:yes|ok|okay|sure|go ahead)\b/i.test(t)) { continue; }
+		return t;
+	}
+	return '';
+}
+
+// A drag while the guide is admitting it does not know (or after the person
+// offered to show it) is a demonstration. Read the element live, say back what
+// it holds, and write the reading down as a jawncode capability so the next
+// question can read it again.
+function assistantTeachElement(panel, el, desc) {
+	var target = (typeof pageAgentReadingName === 'function') ? pageAgentReadingName(el) : '';
+	var value = '';
+	try {
+		value = (typeof pageAgentReadable === 'function')
+			? $.trim(String(pageAgentReadable(el) || ''))
+			: $.trim($(el).text());
+	} catch (e) { value = $.trim($(el).text()); }
+	if (!target) {
+		assistantChatAdd(panel, 'step', 'I cannot re-find that element: it has no stable name. Ask the app to mark it, or show me the task instead.');
+		panel.removeData('teachable');
+		return;
+	}
+	var app = assistantAppFor(el) || '';
+	var builtin = (typeof jawnos_builtin_apps !== 'undefined' && jawnos_builtin_apps) ? jawnos_builtin_apps : {};
+	// an appointment window is addressed as whichever one is in front, so the
+	// reading works for any appointment, not only the one shown.
+	var scope = (app && builtin[app]) ? app : 'appointment';
+	var words = assistantTeachWords(panel);
+	var win = $.trim($(el).closest('.wind').find('.name_text').first().text());
+	var slug = (scope + '_' + target).toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+	var reading_desc = 'read ' + (win ? ('the ' + win + ' window\'s ') : '') + 'reading "' + target + '" live';
+	panel.removeData('teachable');
+	panel.removeData('show_pending');
+	assistantChatAdd(panel, 'user', '(I showed you where ' + (words || 'that') + ' is read)');
+	assistantRemember(panel, 'user', 'The person showed me where this is read: ' + desc);
+	$.ajax({
+		url: '/manager/help/learn',
+		type: 'POST',
+		dataType: 'json',
+		data: { target: target, app: scope, name: slug, words: words, desc: reading_desc, value: value },
+		success: function (r) {
+			if (!r || !r.ok) {
+				assistantChatAdd(panel, 'step', (r && r.error) || 'I could not write that reading down.');
+				return;
+			}
+			var name = String(r.name || '').replace(/_/g, ' ');
+			var line = (value ? ('The ' + (win || 'window') + ' reading is ' + value + ' — got it. ') : 'Got it. ')
+				+ 'I will read ' + (name ? ('“' + name + '”') : 'that') + ' the same way next time.';
+			assistantChatAdd(panel, 'guide', line);
+			assistantRemember(panel, 'assistant', line);
+			assistantRemember(panel, 'tool', 'Learned a live reading: ' + (r.name || '') + ' -> ' + target);
+		},
+		error: function () { assistantChatAdd(panel, 'step', 'I could not write that reading down.'); }
+	});
+}
+
 // Dropped onto a control or a window (not a picture): ask the guide about it,
 // carrying the thread on so it remembers what came before.
 function assistantHelpFor(panel, el) {
@@ -251,6 +331,12 @@ function assistantHelpFor(panel, el) {
 	assistantOpenPanel(panel);
 	if (!desc) {
 		assistantChatAdd(panel, 'step', 'Drop me onto a control or a window and I will explain it.');
+		return;
+	}
+	// A drag after the guide admitted it did not know, or after the person said
+	// they would show it, is a demonstration: learn the element instead.
+	if (panel.data('teachable') || panel.data('show_pending')) {
+		assistantTeachElement(panel, el, desc);
 		return;
 	}
 	// the element may name a help topic; hand it over so the guide has the briefing
@@ -456,6 +542,47 @@ function assistantInitializer() {
 	assistantIconInitializer();
 }
 
+// The element under the pointer that a drop would land on, skipping the drag
+// helper, the assistant panels and the page itself. Both the live highlight and
+// the drop use this one answer, so what is outlined is exactly what is taught.
+function assistantElementAt(clientX, clientY) {
+	var stack = document.elementsFromPoint(clientX, clientY) || [];
+	for (var si = 0; si < stack.length; si++) {
+		var cand = stack[si];
+		if (cand === document.body || cand === document.documentElement) { continue; }
+		if ($(cand).closest('.assistant_view, .ui-draggable-dragging, .assistant_drop_bullseye').length) { continue; }
+		return cand;
+	}
+	return null;
+}
+
+// The bullseye that replaces the assistant's logo while it is dragged: a ring
+// with a dot, so the person sees a pointer rather than a copy of the window.
+function assistantDropBullseye() {
+	return $('<div class="assistant_drop_bullseye" aria-hidden="true">'
+		+ '<span class="assistant_drop_ring"></span><span class="assistant_drop_dot"></span></div>');
+}
+
+var jawnos_assistant_drop_el = null;
+
+// Outline the candidate under the pointer, and only it.
+function assistantDropHighlight(el) {
+	if (jawnos_assistant_drop_el && jawnos_assistant_drop_el !== el) {
+		$(jawnos_assistant_drop_el).removeClass('assistant_drop_target');
+	}
+	jawnos_assistant_drop_el = el || null;
+	if (jawnos_assistant_drop_el) { $(jawnos_assistant_drop_el).addClass('assistant_drop_target'); }
+}
+
+// Flash the border of the element the drop landed on, so the person can see the
+// guide looked at that one. Removed after the animation, leaving no class behind.
+function assistantDropFlash(el) {
+	if (!el) { return; }
+	var $e = $(el);
+	$e.addClass('assistant_drop_flash');
+	setTimeout(function () { $e.removeClass('assistant_drop_flash'); }, 1900);
+}
+
 // The assistant's own button rides in the start menu, which the socket fetches
 // anew on every open, so the drag is armed once at load for the copy the page
 // ships with and again over there after each fetch.
@@ -469,10 +596,10 @@ function assistantIconInitializer() {
 		$(this).attr('icon_armed', '1');
 		$(this).draggable({
 			appendTo: "body",
-			helper: "clone",
+			helper: assistantDropBullseye,
 			revert: "invalid",
 			zIndex: 999999,
-			cursorAt: { top: 30, left: 30 },
+			cursorAt: { top: 12, left: 12 },
 			// the button is both a tap (open the associate) and a drag (drop it on a
 			// picture): a little travel before a drag begins keeps a tap a tap (with the
 			// touch threshold in touch-threshold.js)
@@ -480,29 +607,23 @@ function assistantIconInitializer() {
 			cancel: '',
 			start: function(p,ui) {
 				jawnos_assistant_dragging = true;
+				assistantDropHighlight(null);
 			},
 			drag: function(p,ui) {
-			  ui.position.left = p.pageX - 30;
-			  ui.position.top = p.pageY - 30;
+			  ui.position.left = p.pageX - 12;
+			  ui.position.top = p.pageY - 12;
+			  // outline whatever the bullseye is over, so a drop is never a guess
+			  assistantDropHighlight(assistantElementAt(p.clientX, p.clientY));
 			},
 			stop: function(p,ui) {
 			setTimeout(function () { jawnos_assistant_dragging = false; }, 0);
 			$(this).css('opacity', '1');
 			
-			// 2. Find what the cursor is over - skipping the drag clone and the panel
-			// itself, which sit under the pointer and would otherwise answer
-			var dropX = p.clientX;
-			var dropY = p.clientY;
-			var stack = document.elementsFromPoint(dropX, dropY) || [];
-			var elementLandedOn = null;
-			for (var si = 0; si < stack.length; si++) {
-				var cand = stack[si];
-				if (cand === document.body || cand === document.documentElement) { continue; }
-				if ($(cand).closest('.assistant_view, .ui-draggable-dragging').length) { continue; }
-				elementLandedOn = cand;
-				break;
-			}
-			if (!elementLandedOn) { elementLandedOn = stack[stack.length - 1] || document.body; }
+			// 2. The same element the live highlight named, so the drop lands where
+			// the outline was. Fall back to the page when nothing else is under it.
+			var elementLandedOn = assistantElementAt(p.clientX, p.clientY) || document.body;
+			assistantDropHighlight(null);
+			if (elementLandedOn !== document.body) { assistantDropFlash(elementLandedOn); }
 			var $target = $(elementLandedOn);
 			// a picture is something to look at; an icon is a piece of the program,
 			// and both are <img> elements, so ask the markers rather than the tag

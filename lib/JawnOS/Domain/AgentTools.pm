@@ -926,6 +926,69 @@ sub agent_tool_definition_source {
 		. '  (does ' . $body . "))\n";
 }
 
+# A learned reading is a name derived from the person's words (or the element's
+# own name), lowered to a jawncode symbol. Free names get _2 .. _99 rather than
+# overwriting an earlier reading.
+sub _agent_tool_reading_slug {
+	my ($given, $words, $target) = @_;
+	my $base = (defined $given && length $given) ? $given
+		: ((defined $words && length $words) ? $words : $target);
+	$base = &subs::_cap_lang_sym($base);
+	$base = 'read_' . $base unless $base =~ /^[a-z]/;
+	$base = substr($base, 0, 40);
+	$base = 'reading' if length($base) < 2;
+	return $base;
+}
+
+sub agent_tool_reading_name {
+	my ($base) = @_;
+	my $name = &_agent_tool_reading_slug($base, '', 'reading');
+	my %live = map { ($_->{'name'} // '') => 1 } @{ &agent_tool_active_definitions() };
+	return $name unless &_agent_tool_name_taken($name) || $live{$name};
+	for my $n (2 .. 99) {
+		my $tail = '_' . $n;
+		my $candidate = substr($name, 0, 40 - length($tail)) . $tail;
+		return $candidate unless &_agent_tool_name_taken($candidate) || $live{$candidate};
+	}
+	return '';
+}
+
+# The jawncode source a learned reading compiles to: one `page` read of an element
+# the app marks with data-reading (or a real id), scoped to the appointment window
+# in front unless an app key is named. It is data, never code; the definition
+# validator judges it like any other definition, and the executor hands it to the
+# browser as a read.
+sub agent_tool_reading_source {
+	my ($req) = @_;
+	$req = {} unless ref $req eq 'HASH';
+	my $target = $req->{'target'} // '';
+	$target = '' if ref $target;
+	return '' unless length $target && &_agent_tool_line_ok($target, 200);
+	my $app = $req->{'app'} // '';
+	$app = '' if ref $app;
+	$app = '' unless &_agent_tool_line_ok($app, 100);
+	my $words = $req->{'words'} // '';
+	$words = '' if ref $words;
+	$words = 'read this' unless length $words;
+	$words = substr($words, 0, 200);
+	my $desc = $req->{'desc'} // '';
+	$desc = '' if ref $desc;
+	$desc = 'read ' . $target unless length $desc;
+	$desc = substr($desc, 0, 300);
+	my $name = $req->{'name'} // '';
+	$name = '' if ref $name;
+	$name = &_agent_tool_reading_slug($name, $words, $target);
+	my $q = sub { return &subs::_cap_lang_quote(defined $_[0] ? "$_[0]" : '') };
+	my $body = '(page "read" (target "' . $q->($target) . '")';
+	$body .= ' (app "' . $q->($app) . '")' if length $app;
+	return '(define-capability (' . $name . ")\n"
+		. '  (words "' . $q->($words) . "\")\n"
+		. '  (desc "' . $q->($desc) . "\")\n"
+		. "  (effect :read)\n"
+		. "  (surfaces :guide :associate :script)\n"
+		. '  (does ' . $body . ")))\n";
+}
+
 # Compile and judge a definition. The compiler expands the source; this refuses
 # anything the executor could not run: an app action the house does not declare,
 # a tool that is not live, a primitive outside a declared surface, a source that
@@ -987,6 +1050,16 @@ sub agent_tool_definition_validate {
 				elsif ($prim eq 'tool') {
 					my $kind = eval { $tool_kind->($p->{'tool'} // '') };
 					push @errors, 'unknown_tool:' . ($p->{'tool'} // '') unless defined $kind;
+				}
+				elsif ($prim eq 'page') {
+					# A learned reading names one marked element (or id) and reads it.
+					# Only the two read verbs are admitted; a press is the page tool.
+					my $do = $p->{'do'} // 'read';
+					push @errors, 'bad_page_do' unless $do eq 'read' || $do eq 'describe';
+					my $target = $p->{'target'} // '';
+					push @errors, 'page_needs_target'
+						unless defined $target && !ref $target && length $target
+							&& &_agent_tool_line_ok($target, 200);
 				}
 				elsif ($prim =~ /^(?:compute|run_command)$/) {
 					push @errors, 'fingerprint_required' unless $opts{'fingerprint'};

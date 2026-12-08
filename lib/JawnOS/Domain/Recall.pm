@@ -52,7 +52,7 @@ sub voice_recall_answer($text, $meta = {}) {
 	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
 	my $answer;
 	foreach my $finder (
-		\&_recall_doing, \&_recall_longest, \&_recall_time_spent,
+		\&_recall_doing, \&_recall_longest, \&_recall_pace, \&_recall_time_spent,
 		\&_recall_friends, \&_recall_count, \&_recall_seen, \&_recall_unseen,
 		\&_recall_last_talk, \&_recall_most_time,
 	) {
@@ -95,6 +95,9 @@ sub _recall_ask_text($action) {
 	}
 	if ($mode eq 'time') {
 		return (length $app && length $period) ? "how much time did i spend on $app $period" : '';
+	}
+	if ($mode eq 'pace') {
+		return (length $app && length $period) ? "how much $app am i on pace to do $period" : '';
 	}
 	if ($mode eq 'friends') {
 		return 'who are my friends';
@@ -193,6 +196,58 @@ sub _recall_longest($low, $device, $now) {
 		. &_recall_duration_words($best->{'duration'}) . ', on '
 		. &subs::_voice_funnel_when($best->{'ts'}) . '.';
 	return { handled => 1, kind => 'recall', mode => 'longest', app => $app, seconds => int($best->{'duration'} / 1000), speech => $speech };
+}
+
+# "How much programming am I on pace to do this week?" - the rate carried to the
+# end of a period still running, read from the same appointment statistics the
+# window's Time view shows. A finished period has no pace to carry, so the tool
+# only asks this for today, this week, this month or the year.
+sub _recall_pace($low, $device, $now) {
+	return undef unless $low =~ /\bpace\b/;
+	my $period = &_recall_period_word($low);
+	return undef unless length $period;
+	return undef unless $period eq 'today' || $period eq 'this week'
+		|| $period eq 'this month' || $period eq 'all';
+	my $entity = '';
+	if ($low =~ /\bhow\s+much\s+(.+?)\s+(?:am\s+i|are\s+we|have\s+i|did\s+i)\b/s) {
+		$entity = $1;
+	}
+	elsif ($low =~ /\bmy\s+(.+?)\s+pace\b/s) { $entity = $1; }
+	elsif ($low =~ /\bpace\s+for\s+(.+?)\s*$/s) { $entity = $1; }
+	return undef unless defined $entity && length $entity;
+	$entity =~ s/\s+(?:today|yesterday|this\s+week|last\s+week|this\s+month|last\s+month|all[\s-]*time|in\s+total|so\s+far)\b.*$//s;
+	$entity =~ s/^\s*(?:the|my|our|time|doing|spending|on)\s+//;
+	$entity =~ s/\s+$//;
+	return undef unless length $entity;
+	my $app = &_recall_resolve_app($entity, $device);
+	return undef unless length $app && &_recall_app_visible($app, $device);
+	my $key = $period eq 'today' ? 'today'
+		: $period eq 'this week' ? 'week'
+		: $period eq 'this month' ? 'month' : 'year';
+	my $stats = eval { &subs::appointment_statistics_for($app, $now) };
+	return undef unless ref $stats eq 'HASH';
+	my ($p) = grep { ref $_ eq 'HASH' && ($_->{'key'} // '') eq $key }
+		@{ $stats->{'periods'} || [] };
+	return undef unless $p;
+	my $label = &_recall_app_name($app);
+	my $done = int(($p->{'duration'} || 0) / 1000);
+	my $projected = ref $p->{'projected'} eq 'HASH' ? $p->{'projected'}->{'duration'} : undef;
+	my $when = $period eq 'all' ? 'this year' : $period;
+	my $speech;
+	if (defined $projected) {
+		$speech = 'You are on pace for ' . &_recall_duration_words($projected)
+			. ' of ' . $label . ' ' . $when . '.';
+		$speech .= ' You have done ' . &_recall_duration_words($done * 1000) . ' so far.' if $done > 0;
+	}
+	else {
+		$speech = 'You have done ' . &_recall_duration_words($done * 1000)
+			. ' of ' . $label . ' ' . $when
+			. '; it is too early to carry a pace yet.';
+	}
+	return { handled => 1, kind => 'recall', mode => 'pace', app => $app,
+		seconds => $done,
+		projected_seconds => (defined $projected ? int($projected / 1000) : undef),
+		speech => $speech };
 }
 
 # "How much time did I spend on <app> this week?" - the sum of the app's

@@ -26,6 +26,7 @@ require 'JawnOS/Manager/Part29.pm';
 subs::preload($_) for qw(
 	agent_tool_active_definitions agent_tool_active_bindings
 	agent_tool_definition_validate agent_tool_definition_source agent_tool_create
+	agent_tool_reading_source agent_tool_reading_name
 	capability_lang_hash
 	setting_grabber setting_setter
 	private_reachable_now private_revealed
@@ -134,6 +135,30 @@ my $clock     = 1000;
 	my $verbs = help::live_verb_names();
 	ok($verbs->{'mail_count'}, 'a definition is on the guide allow-list');
 	ok($verbs->{'both'}, 'a program definition is on the allow-list');
+
+	# ---- a single page read is handed to the browser as a gesture --------
+	my $reading_source = subs::agent_tool_reading_source({
+		name => 'programming_pace', target => 'time.pace.week', app => 'appointment',
+		words => 'how much programming am I on pace to do this week',
+		desc => 'read the Programming window reading',
+	});
+	like($reading_source, qr/\(define-capability \(programming_pace\)/,
+		'a learned reading source names its capability');
+	like($reading_source, qr/\(page "read" \(target "time\.pace\.week"\)/,
+		'and compiles to one page read');
+	my $reading_valid = subs::agent_tool_definition_validate($reading_source);
+	ok($reading_valid->{'ok'}, 'the reading source validates')
+		or diag explain $reading_valid->{'errors'};
+	is($reading_valid->{'effect'}, 'read', 'a learned reading is a read');
+
+	my $reading_def = make_def($reading_source);
+	@DEFS = ($reading_def);
+	my $gesture = Manager::guide_verb_execute($c, { action => 'programming_pace' });
+	ok(ref $gesture eq 'HASH', 'a page reading returns a result');
+	ok(ref $gesture->{'gesture'} eq 'HASH', 'a page reading is handed to the browser as a gesture');
+	is($gesture->{'gesture'}{'do'}, 'read', 'the gesture is a read');
+	is($gesture->{'gesture'}{'target'}, 'time.pace.week', 'it carries the stable target');
+	is($gesture->{'gesture'}{'app'}, 'appointment', 'and the appointment scope');
 
 	# ---- a read definition runs its terms in order; the slot binds --------
 	@DEFS = ($read_def);

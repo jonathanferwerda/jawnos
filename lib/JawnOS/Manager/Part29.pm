@@ -1933,6 +1933,18 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 				push @out, { action => 'run_command', app => 'guide',
 					command => $p->{'command'} // '' };
 			}
+			elsif ($prim eq 'page') {
+				# One learned reading: a read of a marked element handed to the
+				# browser, which owns the page. The short-circuit below returns it.
+				my %a = (action => 'page', do => ($p->{'do'} // 'read'));
+				foreach my $k (qw(target app attr expect)) {
+					next unless exists $p->{$k};
+					my $xv = $subst->($p->{$k}, $vals, $err);
+					return () if length $$err;
+					$a{$k} = $xv;
+				}
+				push @out, \%a;
+			}
 			elsif ($prim eq 'compute') {
 				push @out, { action => 'compute', expr => $p->{'expr'} // '' };
 			}
@@ -2095,6 +2107,17 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 		}
 	}
 	return { ok => 0, error => 'That ability has no steps.' } unless @steps;
+	# A learned reading is one page read and nothing else. The browser owns the
+	# page, so hand it back as a gesture for the client to run, exactly as an
+	# approved gesture returns; flattening it to a server observation would lose
+	# the value. Only the two read verbs reach here (validate refuses the rest).
+	if (@steps == 1 && ref $steps[0] eq 'HASH' && ($steps[0]{'action'} // '') eq 'page') {
+		my %gesture = %{ $steps[0] };
+		my $do = $gesture{'do'} // 'read';
+		return { ok => 0, error => 'That reading is not a read.' }
+			unless $do eq 'read' || $do eq 'describe';
+		return { ok => 1, gesture => \%gesture, speech => 'Let me read that.' };
+	}
 	# The definition's steps are one program: its order, per-step gates, single
 	# whole-list confirmation and first-failure stop are the program's own. The
 	# `hold` makes an on-screen write propose the list once too. The flag rides

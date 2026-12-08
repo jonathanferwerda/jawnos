@@ -104,4 +104,30 @@ like( $part, qr/var open = assistantOpenPanel\(existing\.first\(\)\);\s*open\.fi
 like( $page, qr/assistantOpenPanel\(panel\);\s*panel\.find\('\.assistant_question'\)\.first\(\)\.focus\(\);/,
 	'the page agent focuses the same composer' );
 
-done_testing();
+# ---------------------------------------- teaching a live reading by a drag
+like( $part, qr/function assistantAdmitsUnknown\(text\)/,
+	'the associate recognises an admission of not knowing' );
+like( $part, qr/function assistantOffersToShow\(text\)/,
+	'and a person offering to show where a thing is read' );
+like( $part, qr/function assistantTeachElement\(panel, el, desc\)/,
+	'a teach drop reads the element and writes the reading down' );
+like( $part, qr/url: '\/manager\/help\/learn'/,
+	'the reading is posted to the learn route' );
+like( $mgr, qr/panel\.data\('show_pending', 1\)/,
+	'the turn marks a queued demonstration' );
+like( $part, qr/panel\.data\('teachable'\) \|\| panel\.data\('show_pending'\)/,
+	'either an admission or an offer arms the next drag as a demonstration' );
+like( $page, qr/function pageAgentFindReading\(root, name\)/,
+	'a data-reading cell is findable by its stable name' );
+like( $page, qr/function pageAgentReadingName\(el\)/,
+	'an element names itself for a learned read, or says it cannot' );
+like( $part, qr/function assistantDropBullseye\(\)/,
+	'the drag shows a bullseye rather than a copy of the logo' );
+like( $part, qr/function assistantElementAt\(clientX, clientY\)/,
+	'one helper names the element under the pointer for both the highlight and the drop' );
+like( $part, qr/\.addClass\('assistant_drop_target'\)/,
+	'the candidate under the bullseye is outlined' );
+like( $part, qr/function assistantDropFlash\(el\)/,
+	'the element the drop landed on flashes' );
+
+ done_testing();

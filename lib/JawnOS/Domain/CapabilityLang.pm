@@ -35,6 +35,7 @@ my %CAP_EFFECT_RANK = map { $CAP_EFFECT_ORDER[$_] => $_ } 0 .. $#CAP_EFFECT_ORDE
 my %CAP_PRIM_EFFECT = (
 	say         => 'read',
 	find        => 'read',
+	page        => 'read',
 	open_app    => 'effect',
 	play_music  => 'effect',
 	app         => 'write',
@@ -53,6 +54,7 @@ my %CAP_PRIM_EFFECT = (
 my %CAP_PRIM_SURFACE = (
 	say         => { map { $_ => 1 } qw(voice guide associate peer script) },
 	find        => { map { $_ => 1 } qw(voice guide associate script) },
+	page        => { map { $_ => 1 } qw(guide associate script) },
 	open_app    => { map { $_ => 1 } qw(voice guide associate peer script) },
 	play_music  => { map { $_ => 1 } qw(voice guide associate peer script) },
 	app         => { map { $_ => 1 } qw(voice guide associate script) },
@@ -773,6 +775,26 @@ sub _cap_lang_term {
 		my $query = &$str($a[0]);
 		return { k => 'err', v => 'find_needs_query' } unless length $query;
 		return { prim => 'find', query => $query };
+	}
+	# A read of one marked element on the screen (data-reading) or one control by
+	# id. This is the primitive a learned reading compiles to: it is a read, it is
+	# not offered to the wrist, and it can only read or describe - a press is the
+	# page tool, a write.
+	if ($head eq 'page') {
+		my $do = &$str($a[0]);
+		$do = 'read' unless length $do;
+		return { k => 'err', v => 'bad_page_do' }
+			unless $do eq 'read' || $do eq 'describe';
+		my %params;
+		foreach my $p (@a[ 1 .. $#a ]) {
+			next unless &_cap_lang_is_list($p) && @{ $p->{v} };
+			my $key = &_cap_lang_head($p);
+			$params{$key} = &_cap_lang_value($p->{v}[1]) if length $key;
+		}
+		delete $params{'do'};
+		my $target = defined $params{'target'} && !ref $params{'target'} ? $params{'target'} : '';
+		return { k => 'err', v => 'page_needs_target' } unless length $target;
+		return { prim => 'page', do => $do, %params };
 	}
 	if ($head eq 'open-app') {
 		my $app = &$str($a[0]);
