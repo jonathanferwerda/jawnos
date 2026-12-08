@@ -48,6 +48,16 @@ my %HOUSE_LEVELS = map { $_ => 1 } qw(passive sound quiet mute silence);
 # are handled by the resolver and never copied straight into `values`.
 my %NOT_TONE = map { $_ => 1 } qw(layer volume volume_offset max_volume);
 
+# A stored mode row is house data, so the resolver validates it against a closed
+# vocabulary before it can change a result. `room`, `content`, `context` and
+# `picture` are the layers the roadmap names; the definition keys are the ones
+# the compiled table already uses. `name`, `version` and `updated` are store
+# metadata, not definition keys. An entry the resolver cannot read is ignored
+# (and listed in `definition_errors`) rather than allowed to crash a request.
+my %MODE_LAYERS = map { $_ => 1 } qw(room content context picture);
+my %MODE_KEYS = map { $_ => 1 } qw(layer volume volume_offset max_volume bass center drc);
+my %MODE_META = map { $_ => 1 } qw(name version updated);
+
 # Return a fresh copy so a caller cannot edit the compiled table in place.
 # Called in list context this is the definition hash itself; in scalar context
 # it is the usual hashref.
@@ -64,6 +74,58 @@ sub _tone_values {
 		$into->{$key} = $definition->{$key};
 	}
 	return;
+}
+
+# Validate one stored definition. Returns (cleaned hashref, undef) or
+# (undef, error sentence). The cleaned copy never carries store metadata.
+sub _clean_definition {
+	my ($entry) = @_;
+	return (undef, 'definition must be an object') unless ref $entry eq 'HASH';
+	my %clean;
+	for my $key (sort keys %{ $entry }) {
+		next if $MODE_META{$key};
+		return (undef, "unknown definition key '$key'") unless $MODE_KEYS{$key};
+		my $value = $entry->{$key};
+		if ($key eq 'layer') {
+			return (undef, 'layer must be a name')
+				unless defined $value && !ref $value && length $value;
+			return (undef, "unknown layer '$value'") unless $MODE_LAYERS{$value};
+			$clean{'layer'} = "$value";
+		}
+		elsif ($key eq 'drc') {
+			return (undef, 'drc must be a value')
+				unless defined $value && !ref $value && length $value;
+			$clean{'drc'} = "$value";
+		}
+		else {
+			return (undef, "$key must be a number")
+				unless defined $value && !ref $value && looks_like_number($value);
+			$clean{$key} = 0 + $value;
+		}
+	}
+	return (undef, 'layer is required') unless defined $clean{'layer'} && length $clean{'layer'};
+	return (\%clean, undef);
+}
+
+# The compiled table plus the valid stored definitions. The runner passes the
+# store's catalogue here; a stored entry overrides its compiled name, and a bad
+# entry is skipped with a reason. The compiled table fills every name the store
+# does not name.
+sub _mode_map {
+	my ($definitions) = @_;
+	my %modes = %MODE_DEFINITIONS;
+	my @errors;
+	return (\%modes, \@errors) unless ref $definitions eq 'HASH';
+	for my $name (sort keys %{ $definitions }) {
+		next if !defined $name || ref $name || !length $name;
+		my ($clean, $error) = _clean_definition($definitions->{$name});
+		if ($error) {
+			push @errors, { name => "$name", error => $error };
+			next;
+		}
+		$modes{$name} = $clean;
+	}
+	return (\%modes, \@errors);
 }
 
 sub _failure {
@@ -112,54 +174,79 @@ sub stage_mode_resolve {
 		? "$opts->{'house_level'}"
 		: 'sound';
 
+	# The compiled table plus the stored catalogue the runner passes in. A stored
+	# entry that fails validation is ignored; the errors travel with every answer.
+	my ($modes, $definition_errors) = _mode_map($opts->{'definitions'});
+
 	# `mode` is the overlay the person asked for. With no content mode the room
 	# mode is the whole answer.
 	my $mode = defined $requested ? $requested : $scene_mode;
 
+	# The live facts the gate saw, carried on every result. `silence` and
+	# `padlock_locked` are explicit flags; the rest name the level or action.
+	my %policy = (
+		silence        => $context->{'silence'}        ? 1 : 0,
+		house_level    => $house_level,
+		call_active    => $context->{'call_active'}    ? 1 : 0,
+		alarm_active   => $context->{'alarm_active'}   ? 1 : 0,
+		padlock_locked => $context->{'padlock_locked'} ? 1 : 0,
+	);
+	my $finish = sub {
+		my ($answer) = @_;
+		$answer->{'definition_errors'} = [ @{ $definition_errors } ] if @{ $definition_errors };
+		$answer->{'facts'} = { %policy };
+		return $answer;
+	};
+
 	# ---- the closed vocabulary ----------------------------------------------
 	# Validate before the policy gate so an unknown name is always an error, even
 	# when the house happens to be silent.
-	my $scene_definition = $MODE_DEFINITIONS{$scene_mode};
-	return _failure($mode, "unknown mode '$scene_mode'") unless $scene_definition;
-	return _failure($mode, "mode '$scene_mode' is not a room mode")
+	my $scene_definition = $modes->{$scene_mode};
+	return $finish->( _failure($mode, "unknown mode '$scene_mode'") ) unless $scene_definition;
+	return $finish->( _failure($mode, "mode '$scene_mode' is not a room mode") )
 		unless ($scene_definition->{'layer'} // '') eq 'room';
 
 	my $request_definition;
 	if (defined $requested) {
-		$request_definition = $MODE_DEFINITIONS{$requested};
-		return _failure($mode, "unknown mode '$requested'") unless $request_definition;
-		return _failure($mode, "mode '$requested' is not a content mode")
+		$request_definition = $modes->{$requested};
+		return $finish->( _failure($mode, "unknown mode '$requested'") ) unless $request_definition;
+		return $finish->( _failure($mode, "mode '$requested' is not a content mode") )
 			unless ($request_definition->{'layer'} // '') eq 'content';
 	}
 
-	return _failure($mode, "unknown house level '$house_level'")
+	return $finish->( _failure($mode, "unknown house level '$house_level'") )
 		unless $HOUSE_LEVELS{$house_level};
 
 	# ---- safety and policy: the highest layer -------------------------------
-	# Silence is absolute. A muted house blocks media. A call defers it. These
-	# are checked before any volume arithmetic, so a blocked request never has a
-	# number to write.
+	# Silence is absolute. A muted house blocks media. A ringing alarm blocks it
+	# too; a call defers it. These are checked before any volume arithmetic, so a
+	# blocked request never has a number to write. The padlock is carried below as
+	# a fact and a reason, but it does not stop a play or a level by itself - it
+	# vetoes door/lock steps in the driver.
 	if ($context->{'silence'} || $house_level eq 'silence') {
 		my $source = $context->{'silence'} ? 'silence' : 'house_level';
 		my $result = $source eq 'silence'
 			? 'house silenced; blocked'
 			: 'house level silence; blocked';
-		return _stop($mode, 'safety', $source, 1, 0, $result);
+		return $finish->( _stop($mode, 'safety', $source, 1, 0, $result) );
 	}
 	if ($house_level eq 'mute') {
-		return _stop($mode, 'safety', 'house_level', 1, 0, 'house level mute; media blocked');
+		return $finish->( _stop($mode, 'safety', 'house_level', 1, 0, 'house level mute; media blocked') );
+	}
+	if ($context->{'alarm_active'}) {
+		return $finish->( _stop($mode, 'safety', 'alarm_active', 1, 0, 'alarm active; media blocked') );
 	}
 	if ($context->{'call_active'}) {
-		return _stop($mode, 'policy', 'call_active', 0, 1, 'call active; deferred');
+		return $finish->( _stop($mode, 'policy', 'call_active', 0, 1, 'call active; deferred') );
 	}
 
 	# ---- room/base: the floor -----------------------------------------------
 	my $has_base_override = defined $opts->{'base_volume'};
 	my $base = $has_base_override ? $opts->{'base_volume'} : $scene_definition->{'volume'};
 	if (!defined $base || !looks_like_number($base)) {
-		return _failure($mode, $has_base_override
+		return $finish->( _failure($mode, $has_base_override
 			? 'base_volume must be a number'
-			: "mode '$scene_mode' has no base volume");
+			: "mode '$scene_mode' has no base volume") );
 	}
 
 	my $volume = $base + 0;
@@ -168,6 +255,18 @@ sub stage_mode_resolve {
 
 	my @reasons;
 	my @trace;
+	# The padlock reason is a safety-layer fact without a veto. It is recorded
+	# before the base so a reader sees why a lock-specific step will later be
+	# refused even though the media resolved.
+	if ($context->{'padlock_locked'}) {
+		push @reasons, {
+			layer  => 'safety',
+			source => 'padlock_locked',
+			value  => 1,
+			result => 'padlock locked; door/lock steps vetoed, media unaffected',
+		};
+		push @trace, 'padlock locked; media unaffected';
+	}
 	push @reasons, {
 		layer  => $has_base_override ? 'base' : ($scene_definition->{'layer'} // 'room'),
 		source => $has_base_override ? 'base_volume' : $scene_mode,
@@ -201,7 +300,7 @@ sub stage_mode_resolve {
 	# the content mode's, and its max_volume is a cap, never a floor: a quiet
 	# room stays where it is.
 	if ($context->{'late_night'}) {
-		my $night = $MODE_DEFINITIONS{'night'};
+		my $night = $modes->{'night'};
 		my $cap = $night->{'max_volume'};
 		_tone_values($night, \%values);
 
@@ -227,7 +326,8 @@ sub stage_mode_resolve {
 
 	# ---- the device's own ceiling -------------------------------------------
 	my $device_max = defined $opts->{'device_max'} ? $opts->{'device_max'} : 100;
-	return _failure($mode, 'device_max must be a number') unless looks_like_number($device_max);
+	return $finish->( _failure($mode, 'device_max must be a number') )
+		unless looks_like_number($device_max);
 	if ($volume > $device_max) {
 		$volume = $device_max + 0;
 		my $result = "device cap $device_max => $volume";
@@ -241,7 +341,7 @@ sub stage_mode_resolve {
 	}
 
 	$values{'volume'} = $volume;
-	return {
+	return $finish->({
 		ok       => 1,
 		mode     => $mode,
 		volume   => $volume,
@@ -250,7 +350,7 @@ sub stage_mode_resolve {
 		values   => \%values,
 		reasons  => \@reasons,
 		trace    => \@trace,
-	};
+	});
 }
 
 1;

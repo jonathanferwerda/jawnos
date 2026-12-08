@@ -23,10 +23,11 @@ package JawnOS::Stage::Store;
 # stays a GET. A later slice that can delete every scene will need a tombstone or
 # the real table, because an empty stored list currently reads as "seed me".
 #
-# The resolver in JawnOS::Stage::Mode remains the authority on a mode's values
-# and precedence. `stage_mode_list`/`stage_mode_save` are the stored catalogue
-# for the page and the future console; a saved mode does not change the compiled
-# resolver until the table migration makes that the single source.
+# The resolver in JawnOS::Stage::Mode remains the authority on a mode's
+# precedence and validation. `stage_mode_list`/`stage_mode_save` are the stored
+# catalogue; the runner hands that list to the resolver as `definitions`, so a
+# valid stored mode overrides its compiled names. An entry the resolver cannot
+# read is ignored and reported in `definition_errors`, never applied in part.
 
 use strict;
 use warnings;

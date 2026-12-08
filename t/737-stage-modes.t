@@ -1,8 +1,10 @@
 # tests-for: lib/JawnOS/Stage/Mode.pm
 # covers:    The compiled Stage mode/level table: the closed vocabulary and its
 #            layers, the room base plus content offset, the context night cap,
-#            the device ceiling, the safety/policy gate (silence, mute, a call),
-#            and the reasons/trace chain that answers "why is it 25?".
+#            the device ceiling, the safety/policy gate (silence, mute, an alarm,
+#            a call, the carried padlock fact), stored-mode overrides validated
+#            against a closed key vocabulary, and the reasons/trace chain that
+#            answers "why is it 25?".
 
 use strict;
 use warnings;
@@ -249,5 +251,118 @@ for my $level (qw(sound quiet passive)) {
 $result = resolve({ 'requested' => 'action', 'context' => { 'guests' => 1 } });
 is($result->{'volume'}, 38, 'a guest context is accepted and has no numeric rule yet');
 ok(!$result->{'blocked'}, 'a guest context does not block the request');
+
+# --------------------------------------------------------------- live facts
+$result = resolve({ 'requested' => 'action' });
+is_deeply(
+	$result->{'facts'},
+	{
+		silence        => 0,
+		house_level    => 'sound',
+		call_active    => 0,
+		alarm_active   => 0,
+		padlock_locked => 0,
+	},
+	'every answer carries the policy facts it saw, quiet by default',
+);
+
+$result = resolve({ 'requested' => 'action', 'context' => { 'alarm_active' => 1 } });
+ok($result->{'ok'}, 'an alarm veto is a resolved answer, not an error');
+ok($result->{'blocked'}, 'a ringing alarm blocks media');
+ok(!$result->{'deferred'}, 'an alarm blocks rather than defers');
+ok(!defined $result->{'volume'}, 'an alarm-blocked request has no volume');
+is($result->{'reasons'}[0]{'layer'}, 'safety', 'an alarm is a safety reason');
+is($result->{'reasons'}[0]{'source'}, 'alarm_active', 'the reason names the alarm');
+like(chain($result), qr/alarm active.*blocked/, 'the trace explains the alarm veto');
+is($result->{'facts'}{'alarm_active'}, 1, 'the alarm fact is carried');
+
+$result = resolve({ 'requested' => 'action', 'context' => { 'padlock_locked' => 1 } });
+ok($result->{'ok'}, 'a locked padlock still resolves media');
+ok(!$result->{'blocked'}, 'the padlock does not block media by itself');
+ok(!$result->{'deferred'}, 'the padlock does not defer media');
+is($result->{'volume'}, 38, 'the media level is unaffected by the padlock');
+is($result->{'facts'}{'padlock_locked'}, 1, 'the padlock is carried as a fact');
+my ($padlock) = grep { ($_->{'source'} // '') eq 'padlock_locked' } @{ $result->{'reasons'} };
+ok($padlock, 'and as a reason');
+like($padlock->{'result'}, qr/door\/lock steps vetoed/, 'naming what it will veto later');
+is(
+	chain($result),
+	'padlock locked; media unaffected; base 30 + action 8 = 38',
+	'the trace records the padlock before the base and keeps the media level',
+);
+
+# --------------------------------------------------------------- stored modes
+$result = resolve({
+	'definitions' => { 'movie' => { 'layer' => 'room', 'volume' => 42 } },
+});
+is($result->{'volume'}, 42, 'a stored mode overrides the compiled room base');
+ok(!$result->{'definition_errors'}, 'a valid stored mode reports no error');
+
+$result = resolve({
+	'definitions' => {
+		'movie' => {
+			'name' => 'movie', 'layer' => 'room', 'volume' => 42,
+			'version' => 3, 'updated' => 123456,
+		},
+	},
+});
+is($result->{'volume'}, 42, 'store metadata on a definition is ignored, not rejected');
+ok(!$result->{'definition_errors'}, 'and the entry is accepted');
+
+$result = resolve({
+	'scene_mode'  => 'movie',
+	'requested'   => 'action',
+	'definitions' => { 'action' => { 'layer' => 'content', 'volume_offset' => 2 } },
+});
+is($result->{'volume'}, 32, 'a stored content mode overrides the compiled offset');
+is($result->{'mode'}, 'action', 'and keeps its name as the effective mode');
+
+$result = resolve({
+	'definitions' => { 'movie' => { 'layer' => 'bogus', 'volume' => 99 } },
+});
+ok($result->{'ok'}, 'an invalid stored mode does not crash the resolver');
+is($result->{'volume'}, 30, 'and the compiled definition still answers');
+ok(ref $result->{'definition_errors'} eq 'ARRAY', 'the invalid entry is reported');
+is($result->{'definition_errors'}[0]{'name'}, 'movie', 'with the mode name');
+like($result->{'definition_errors'}[0]{'error'}, qr/unknown layer 'bogus'/, 'and the reason');
+
+$result = resolve({
+	'definitions' => { 'movie' => { 'layer' => 'room', 'volume' => 30, 'treble' => 2 } },
+});
+is($result->{'volume'}, 30, 'an unknown definition key falls back to the compiled mode');
+like($result->{'definition_errors'}[0]{'error'}, qr/unknown definition key 'treble'/,
+	'and the closed key vocabulary is why');
+
+$result = resolve({ 'definitions' => { 'movie' => 'loud' } });
+is($result->{'volume'}, 30, 'a definition that is not an object is ignored');
+like($result->{'definition_errors'}[0]{'error'}, qr/definition must be an object/, 'with a reason');
+
+$result = resolve({
+	'definitions' => { 'dinner' => { 'layer' => 'room', 'volume' => 28 } },
+	'scene_mode'  => 'dinner',
+});
+is($result->{'volume'}, 28, 'a valid new stored room mode can be the scene base');
+
+# A stored night mode keeps its cap and still yields to the safety gate.
+$result = resolve({
+	'definitions' => { 'night' => { 'layer' => 'context', 'max_volume' => 18 } },
+	'context'     => { 'late_night' => 1 },
+});
+is($result->{'volume'}, 18, 'a stored context mode can tighten the cap');
+
+$result = resolve({
+	'definitions' => { 'night' => { 'layer' => 'context', 'max_volume' => 18 } },
+	'context'     => { 'late_night' => 1, 'silence' => 1 },
+});
+ok($result->{'blocked'}, 'a stored mode never outranks the safety gate');
+ok(!defined $result->{'volume'}, 'and the blocked answer has no volume');
+
+# A definition error still travels with a policy stop.
+$result = resolve({
+	'definitions' => { 'movie' => { 'layer' => 'bogus' } },
+	'context'     => { 'silence' => 1 },
+});
+ok($result->{'blocked'}, 'the policy gate still answers');
+is($result->{'definition_errors'}[0]{'name'}, 'movie', 'with the stored-mode error attached');
 
 done_testing();

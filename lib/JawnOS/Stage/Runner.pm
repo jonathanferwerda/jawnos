@@ -4,32 +4,42 @@ package JawnOS::Stage::Runner;
 #
 # The runner is the only place that turns a stored scene into work. It merges the
 # runtime request over the scene (room, mode, requested, music_query, machine,
-# force, late_night), resolves the mode through the compiled table, and executes
-# the scene's ordered steps. A run is written to the store so "what did I just
-# do?" has an answer, newest first and capped.
+# force, late_night), reads the live facts (JawnOS::Stage::Facts), resolves the
+# mode through the compiled table plus the stored catalogue, and executes the
+# scene's ordered steps. A run is written to the store so "what did I just do?"
+# has an answer, newest first and capped.
 #
 # Step vocabulary in this slice:
 #
 #   music          the structured named-play relay; a refusal fails the step
-#   mode/volume    the resolved values are recorded, but no device driver exists
-#                  yet, so the step is ok with applied => 0 and skipped => 1
+#   mode/volume    the resolved values are recorded (applied => 0, skipped => 1
+#                  until a receiver/engine driver exists)
+#   device/ir/pin  handed to JawnOS::Stage::Driver::stage_apply_step when that
+#                  module is present and the policy gate is open; skipped when the
+#                  scene is blocked or deferred; unsupported otherwise
 #   delay/noop     ok; a delay is clamped to 50 ms so a request is never held
 #   anything else  unsupported, with the type named, and the run fails
 #
-# The policy gate is honoured before a music step runs: a blocked house (Silence
-# or Mute) or a deferring call (late context) skips the play and says why. The
-# resolver still returns ok for a blocked scene, which is the settled contract;
-# the step records the skip instead of pretending the music played. `force` is
-# carried into the result for the console, but it does not bypass the safety
-# gate yet.
+# Every step also gets a `resolved` record: its `{param}` placeholders filled
+# from the runtime opts and scene params, its resolved `{volume}`/`{mode}`
+# applied, and the reasons/trace chain that answers "why is it 25?". The run
+# record carries the same material under the top-level `resolved` key.
+#
+# The policy gate is honoured before a music or device step runs: a blocked house
+# (Silence, Mute or an alarm) or a deferring call skips the play/device action and
+# says why. The resolver still returns ok for a blocked scene, which is the
+# settled contract; the step records the skip instead of pretending the action
+# happened. `force` is carried into the result for the console, but it does not
+# bypass the safety gate yet.
 #
 # The owning app's route remains the writer for every other store: a music step
-# uses the same named-play path as the Guide, and a mode step only reports the
-# values a receiver/engine driver will apply when that driver lands.
+# uses the same named-play path as the Guide, and a device step is applied by the
+# driver that owns the device, never by this file.
 
 use strict;
 use warnings;
 
+use JawnOS::Stage::Facts ();
 use JawnOS::Stage::Mode ();
 use JawnOS::Stage::Store ();
 
@@ -71,15 +81,49 @@ sub stage_run_scene {
 	my $requested = length _text($opts->{'requested'}) ? _text($opts->{'requested'}) : undef;
 	my $late_night = _truthy($opts->{'late_night'});
 
-	my $house_level = eval { &subs::sound_house_level() };
-	$house_level = 'sound' unless defined $house_level && !ref $house_level && length $house_level;
+	# The live facts the policy gate reads. Facts fails open (quiet defaults) and
+	# marks a probe it could not read; a caller may pass `call_active`/`alarm_active`
+	# because no safe in-request call probe exists.
+	my $facts = eval { JawnOS::Stage::Facts::stage_facts($c, $opts) };
+	$facts = {
+		silence => 0, house_level => 'sound', padlock_locked => 0,
+		call_active => undef, alarm_active => undef, probes => [], unknown => [],
+	} unless ref $facts eq 'HASH';
+	my $house_level = _text($facts->{'house_level'}) || 'sound';
+
+	# The stored mode catalogue, so a saved mode overrides its compiled names. The
+	# resolver validates each entry and reports the ones it ignored.
+	my $definitions = _mode_definitions();
 
 	my $resolution = JawnOS::Stage::Mode::stage_mode_resolve({
 		scene_mode  => $mode,
 		requested   => $requested,
 		house_level => $house_level,
-		context     => { late_night => $late_night },
+		definitions => $definitions,
+		context     => {
+			late_night     => $late_night,
+			silence        => $facts->{'silence'},
+			call_active    => $facts->{'call_active'},
+			alarm_active   => $facts->{'alarm_active'},
+			padlock_locked => $facts->{'padlock_locked'},
+		},
 	});
+
+	# The values a `{param}` placeholder may draw on: every scalar runtime opt,
+	# an explicit `params` hash, and the resolved volume/mode.
+	my %params;
+	for my $key ( keys %{ $opts } ) {
+		next if ref $opts->{$key};
+		$params{$key} = $opts->{$key} if defined $opts->{$key};
+	}
+	if (ref $opts->{'params'} eq 'HASH') {
+		for my $key ( keys %{ $opts->{'params'} } ) {
+			next if ref $opts->{'params'}{$key};
+			$params{$key} = $opts->{'params'}{$key} if defined $opts->{'params'}{$key};
+		}
+	}
+	$params{'volume'} = $resolution->{'volume'} if defined $resolution->{'volume'};
+	$params{'mode'} = $resolution->{'mode'} if defined $resolution->{'mode'};
 
 	my (@steps, $music);
 	my $ok = $resolution->{'ok'} ? 1 : 0;
@@ -90,31 +134,50 @@ sub stage_run_scene {
 	if ($resolution->{'ok'}) {
 		my $scene_steps = ref $scene_def->{'steps'} eq 'ARRAY' ? $scene_def->{'steps'} : [];
 		foreach my $step ( @{ $scene_steps } ) {
-			my $result = _run_step($c, $step, $opts, $resolution, $policy_stop);
+			my $result = _run_step($c, $step, $opts, $resolution, $policy_stop, \%params);
 			push @steps, $result;
 			$ok = 0 unless $result->{'ok'};
 			$music = $result if ($result->{'type'} // '') eq 'music';
 		}
 	}
 
+	# The resolved view of the run: the effective values, the reasons and the
+	# substituted steps that were handed to the executor.
+	my $resolved = {
+		mode    => $resolution->{'mode'},
+		volume  => $resolution->{'volume'},
+		values  => ref $resolution->{'values'} eq 'HASH' ? { %{ $resolution->{'values'} } } : {},
+		reasons => ref $resolution->{'reasons'} eq 'ARRAY' ? [ @{ $resolution->{'reasons'} } ] : [],
+		trace   => ref $resolution->{'trace'} eq 'ARRAY' ? [ @{ $resolution->{'trace'} } ] : [],
+		steps   => [ map { $_->{'resolved'} } grep { ref $_->{'resolved'} eq 'HASH' } @steps ],
+	};
+	$resolved->{'definition_errors'} = [ @{ $resolution->{'definition_errors'} } ]
+		if ref $resolution->{'definition_errors'} eq 'ARRAY' && @{ $resolution->{'definition_errors'} };
+
 	my $result = {
-		ok    => $ok ? 1 : 0,
-		scene => $name,
-		room  => $room,
-		mode  => $resolution,
-		steps => \@steps,
+		ok       => $ok ? 1 : 0,
+		scene    => $name,
+		room     => $room,
+		mode     => $resolution,
+		steps    => \@steps,
+		resolved => $resolved,
+		facts    => $facts,
 	};
 	$result->{'music'} = $music if $music;
 	my $force = _text($opts->{'force'});
 	$result->{'force'} = $force if length $force;
 	$result->{'error'} = $resolution->{'error'}
 		if !$resolution->{'ok'} && length _text($resolution->{'error'});
+	$result->{'definition_errors'} = $resolution->{'definition_errors'}
+		if ref $resolution->{'definition_errors'} eq 'ARRAY' && @{ $resolution->{'definition_errors'} };
 
 	my $run = {
 		scene    => $name,
 		room     => $room,
 		mode     => $resolution,
 		steps    => \@steps,
+		resolved => $resolved,
+		facts    => $facts,
 		started  => $started,
 		finished => _now(),
 		ok       => $result->{'ok'},
@@ -122,6 +185,8 @@ sub stage_run_scene {
 	$run->{'music'} = $music if $music;
 	$run->{'requested'} = $requested if defined $requested;
 	$run->{'force'} = $force if length $force;
+	$run->{'definition_errors'} = $resolution->{'definition_errors'}
+		if ref $resolution->{'definition_errors'} eq 'ARRAY' && @{ $resolution->{'definition_errors'} };
 
 	my $saved = eval { JawnOS::Stage::Store::stage_run_save($run) };
 	$result->{'run'} = $run;
@@ -131,59 +196,230 @@ sub stage_run_scene {
 }
 
 sub _run_step {
-	my ($c, $step, $opts, $resolution, $policy_stop) = @_;
+	my ($c, $step, $opts, $resolution, $policy_stop, $params) = @_;
 	$step = {} unless ref $step eq 'HASH';
+	$params = {} unless ref $params eq 'HASH';
 	my $type = lc _text($step->{'type'} // $step->{'do'} // '');
 	$type = 'unknown' unless length $type;
 
+	# Fill the placeholders once, so the executor and the run record see the same
+	# step. `{volume}` and `{mode}` come from the resolution; the rest from opts.
+	my $resolved_step = _resolve_step($step, $params);
+
+	my $result;
 	if ($type eq 'music') {
-		return _music_step($c, $step, $opts, $resolution, $policy_stop);
+		$result = _music_step($c, $resolved_step, $opts, $resolution, $policy_stop);
 	}
-	if ($type eq 'mode' || $type eq 'volume') {
-		my $values = ref $resolution->{'values'} eq 'HASH' ? { %{ $resolution->{'values'} } } : {};
-		return {
-			type    => $type,
-			ok      => $resolution->{'ok'} ? 1 : 0,
-			applied => 0,
-			skipped => 1,
-			mode    => $resolution->{'mode'},
-			volume  => $resolution->{'volume'},
-			values  => $values,
-			reasons => ref $resolution->{'reasons'} eq 'ARRAY' ? [ @{ $resolution->{'reasons'} } ] : [],
-			trace   => ref $resolution->{'trace'} eq 'ARRAY' ? [ @{ $resolution->{'trace'} } ] : [],
-			blocked => $resolution->{'blocked'} ? 1 : 0,
-			deferred => $resolution->{'deferred'} ? 1 : 0,
-			speech  => 'the resolved mode is recorded; no device driver has applied it yet',
+	elsif ($type eq 'mode' || $type eq 'volume') {
+		$result = _mode_step($type, $resolution);
+	}
+	elsif ($type eq 'delay') {
+		$result = _delay_step($resolved_step);
+	}
+	elsif ($type eq 'noop') {
+		$result = { type => 'noop', ok => 1, applied => 1, skipped => 0 };
+	}
+	elsif (($type eq 'device' || $type eq 'ir' || $type eq 'pin') && $policy_stop) {
+		$result = _policy_skip_step($type, $resolution);
+	}
+	elsif ($type eq 'device' || $type eq 'ir' || $type eq 'pin') {
+		$result = _driver_step($c, $type, $resolved_step, $opts);
+	}
+	else {
+		$result = {
+			type        => $type,
+			ok          => 0,
+			applied     => 0,
+			skipped     => 0,
+			unsupported => 1,
+			error       => "unsupported step type '$type'",
 		};
-	}
-	if ($type eq 'delay') {
-		my $ms = _number($step->{'ms'} // $step->{'delay_ms'} // $step->{'delay'} // 0);
-		$ms = 0 if $ms < 0;
-		# A request must not wait on a scene. The first cut records the wanted
-		# delay and waits no more than 50 ms of it.
-		my $waited = $ms > 50 ? 50 : $ms;
-		select(undef, undef, undef, $waited / 1000) if $waited > 0;
-		return {
-			type    => 'delay',
-			ok      => 1,
-			applied => $waited > 0 ? 1 : 0,
-			skipped => 0,
-			ms      => $ms,
-			waited  => $waited,
-		};
-	}
-	if ($type eq 'noop') {
-		return { type => 'noop', ok => 1, applied => 1, skipped => 0 };
 	}
 
+	$result->{'resolved'} = _step_resolved($type, $resolved_step, $resolution, $result)
+		unless ref $result->{'resolved'} eq 'HASH';
+	return $result;
+}
+
+# A mode/volume step records the effective values; no receiver or engine driver
+# applies them yet, so it says so instead of claiming a change.
+sub _mode_step {
+	my ($type, $resolution) = @_;
 	return {
-		type        => $type,
-		ok          => 0,
-		applied     => 0,
-		skipped     => 0,
-		unsupported => 1,
-		error       => "unsupported step type '$type'",
+		type     => $type,
+		ok       => $resolution->{'ok'} ? 1 : 0,
+		applied  => 0,
+		skipped  => 1,
+		mode     => $resolution->{'mode'},
+		volume   => $resolution->{'volume'},
+		values   => _values_copy($resolution),
+		reasons  => _list_copy($resolution, 'reasons'),
+		trace    => _list_copy($resolution, 'trace'),
+		blocked  => $resolution->{'blocked'} ? 1 : 0,
+		deferred => $resolution->{'deferred'} ? 1 : 0,
+		speech   => 'the resolved mode is recorded; no device driver has applied it yet',
 	};
+}
+
+# A blocked or deferred scene must not reach the device driver. The step is
+# understood and recorded (with its resolved values), but nothing is applied.
+sub _policy_skip_step {
+	my ($type, $resolution) = @_;
+	my $speech = $resolution->{'blocked'}
+		? 'the house is blocking sound, so the device step did not run'
+		: 'a call is holding the sound, so the device step did not run';
+	return {
+		type     => $type,
+		ok       => 1,
+		applied  => 0,
+		skipped  => 1,
+		blocked  => $resolution->{'blocked'} ? 1 : 0,
+		deferred => $resolution->{'deferred'} ? 1 : 0,
+		speech   => $speech,
+	};
+}
+
+sub _delay_step {
+	my ($step) = @_;
+	my $ms = _number($step->{'ms'} // $step->{'delay_ms'} // $step->{'delay'} // 0);
+	$ms = 0 if $ms < 0;
+	# A request must not wait on a scene. The first cut records the wanted delay
+	# and waits no more than 50 ms of it.
+	my $waited = $ms > 50 ? 50 : $ms;
+	select(undef, undef, undef, $waited / 1000) if $waited > 0;
+	return {
+		type    => 'delay',
+		ok      => 1,
+		applied => $waited > 0 ? 1 : 0,
+		skipped => 0,
+		ms      => $ms,
+		waited  => $waited,
+	};
+}
+
+# The cross-agent seam: a device/IR/pin step belongs to the driver. When the
+# driver module is not in the tree the step is unsupported, exactly as before;
+# when it is present but fails, the step fails with the driver's reason. This
+# file never looks up a device or speaks a protocol itself.
+sub _driver_step {
+	my ($c, $type, $step, $opts) = @_;
+	my $ready = eval {
+		require JawnOS::Stage::Driver;
+		JawnOS::Stage::Driver->can('stage_apply_step') ? 1 : 0;
+	};
+	unless ($ready) {
+		return {
+			type        => $type,
+			ok          => 0,
+			applied     => 0,
+			skipped     => 0,
+			unsupported => 1,
+			error       => "unsupported step type '$type'",
+		};
+	}
+
+	my $applied = eval { JawnOS::Stage::Driver::stage_apply_step($c, $step, $opts) };
+	if (my $error = $@) {
+		$error =~ s/\s+\z//;
+		return {
+			type    => $type,
+			ok      => 0,
+			applied => 0,
+			skipped => 0,
+			error   => "stage driver failed: $error",
+		};
+	}
+	unless (ref $applied eq 'HASH') {
+		return {
+			type    => $type,
+			ok      => 0,
+			applied => 0,
+			skipped => 0,
+			error   => 'stage driver returned no step result',
+		};
+	}
+
+	my %result = %{ $applied };
+	$result{'type'} = $type unless defined $result{'type'} && length $result{'type'};
+	$result{'ok'} = $result{'ok'} ? 1 : 0;
+	return \%result;
+}
+
+# The substituted form of a step, recorded on the step and in the run.
+sub _resolve_step {
+	my ($step, $params) = @_;
+	my %copy = %{ $step };
+	for my $key ( keys %copy ) {
+		next if $key eq 'type' || $key eq 'do';
+		$copy{$key} = _resolve_value($copy{$key}, $params);
+	}
+	return \%copy;
+}
+
+sub _resolve_value {
+	my ($value, $params) = @_;
+	if (ref $value eq 'HASH') {
+		return { map { $_ => _resolve_value($value->{$_}, $params) } keys %{ $value } };
+	}
+	if (ref $value eq 'ARRAY') {
+		return [ map { _resolve_value($_, $params) } @{ $value } ];
+	}
+	return $value if !defined $value || ref $value;
+	return $value unless "$value" =~ /\{/;
+	my $text = "$value";
+	$text =~ s/\{([A-Za-z0-9_]+)\}/exists $params->{$1} ? $params->{$1} : "{$1}"/ge;
+	return $text;
+}
+
+# The per-step resolved record: the substituted step, plus the effective values
+# and the reasons/trace for a step that carries a resolution.
+sub _step_resolved {
+	my ($type, $step, $resolution, $result) = @_;
+	my %resolved = %{ $step };
+	$resolved{'type'} = $type;
+	if ($type eq 'mode' || $type eq 'volume') {
+		$resolved{'mode'} = $resolution->{'mode'};
+		$resolved{'volume'} = $resolution->{'volume'};
+		$resolved{'values'} = _values_copy($resolution);
+	}
+	if ($type eq 'mode' || $type eq 'volume'
+		|| $type eq 'device' || $type eq 'ir' || $type eq 'pin') {
+		$resolved{'reasons'} = _list_copy($resolution, 'reasons');
+		$resolved{'trace'} = _list_copy($resolution, 'trace');
+	}
+	if ($type eq 'music') {
+		$resolved{'query'} = $result->{'query'} if defined $result->{'query'};
+		$resolved{'machine'} = $result->{'machine'} if defined $result->{'machine'};
+	}
+	if ($type eq 'delay' && defined $result->{'ms'}) {
+		$resolved{'ms'} = $result->{'ms'};
+	}
+	return \%resolved;
+}
+
+sub _values_copy {
+	my ($resolution) = @_;
+	return ref $resolution->{'values'} eq 'HASH' ? { %{ $resolution->{'values'} } } : {};
+}
+
+sub _list_copy {
+	my ($resolution, $key) = @_;
+	return ref $resolution->{$key} eq 'ARRAY' ? [ @{ $resolution->{$key} } ] : [];
+}
+
+# The stored mode catalogue, keyed by name. The resolver validates it; this only
+# turns the store's list into the hash the resolver accepts.
+sub _mode_definitions {
+	my $list = eval { JawnOS::Stage::Store::stage_mode_list() };
+	return {} unless ref $list eq 'ARRAY';
+	my %definitions;
+	for my $row ( @{ $list } ) {
+		next unless ref $row eq 'HASH';
+		my $name = _text($row->{'name'});
+		next unless length $name;
+		$definitions{$name} = $row;
+	}
+	return \%definitions;
 }
 
 sub _music_step {

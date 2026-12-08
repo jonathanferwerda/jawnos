@@ -268,6 +268,14 @@ Modes are not free-form prompts. A new mode is data in the house mode table, wit
 version; a scene references it. The first modes should be `movie`, `music`, `action`, `night` and
 `dialogue`; `party` and picture modes follow with the lighting/picture decks.
 
+The landed first cut is `JawnOS::Stage::Mode`: a hand-written table with
+`stage_mode_definitions()` and `stage_mode_resolve()`. The resolver also accepts the stored
+`stage_mode` catalogue as `definitions` (the runner passes `Store::stage_mode_list()`), so a valid
+saved mode overrides its compiled names. An entry with an unknown layer, an unknown key or a
+non-numeric value is ignored and named in `definition_errors`, never applied in part. The live facts
+from `JawnOS::Stage::Facts` feed the same gate (§4.9), and the result carries `values`, `reasons`,
+`trace` and the `facts` it saw.
+
 ---
 
 ## 4. Scene semantics
@@ -320,6 +328,15 @@ owning policy:
 Every step returns the policy answer (`blocked`, `deferred`, `ok`) with a sentence. A scene has a
 `safety` level — `guest`, `home`, `trusted` — and a blackout, power-off or lock step requires the
 level the owning app demands. `run_scene` checks the scene's safety, not just the generic confirm.
+
+**Which facts are live in the first cut.** `JawnOS::Stage::Facts::stage_facts` reads Silence
+(`silence_active`), the house level (`sound_house_level`), the padlock
+(`Manager::padlock_global_locked`) and the clock's local ring file (`clock_rings_read`) for a
+ringing alarm. Silence, the Mute level and an alarm block; a call defers; the padlock is carried as
+a fact and a reason but does not stop a play or a level by itself (it vetoes door/lock steps in the
+driver). There is no safe in-request call probe: `JawnOS::Sco::Mixer::call_active` forks `pactl`, so
+a caller may pass `call_active`, and otherwise the fact is `undef` and listed in `unknown` rather
+than guessed.
 
 ---
 
@@ -700,6 +717,11 @@ The valuable part for scenes is the discipline, not the language: state the fact
 precedence explicit, let the resolver explain itself, and keep the model's job to naming a scene,
 room and mode.
 
+The specification harness for these rules is development-only, landing separately:
+`docs/stage-logic.md` and `scripts/stage_logic.pl` hold the prototype that checks the mode and
+precedence examples. It is not loaded by the manager, an engine or the light loop; the shipping
+resolver is the hand-written table in `JawnOS::Stage::Mode`.
+
 ---
 
 ## 11. What must land first
@@ -732,9 +754,21 @@ Watch Movie, Music In The Kitchen and Party. `JawnOS::Stage::Runner` resolves th
 music step through the structured relay, records mode/volume steps without a device driver, handles
 delay/noop, names an unsupported step, and writes the run newest-first (capped at 20). The page
 reads the stored list and the last run; `GET /manager/stage/scenes` and
-`POST /manager/stage/scene` are the small read/save routes. Still missing: device/light drivers, the
-real `stage_scene`/`stage_mode`/`stage_run` tables, show cues, the console's writes, and the live
-alarm/padlock inputs.
+`POST /manager/stage/scene` are the small read/save routes.
+
+The live-facts and stored-mode slice adds `JawnOS::Stage::Facts` and moves the resolver further:
+`stage_facts($c)` reads Silence, the house level, the padlock and a ringing alarm from the clock's
+local ring file, and marks a probe it cannot read (today the call) as `unknown` instead of guessing.
+The runner passes those facts into the policy gate, loads `stage_mode_list()` and passes the stored
+catalogue as `definitions`; a valid saved mode overrides its compiled name, and an invalid entry is
+ignored and reported in `definition_errors`. Every step now carries a `resolved` record — its
+`{param}` placeholders filled from the runtime opts and the resolved `{volume}`/`{mode}` applied —
+and the run record carries the resolved values, reasons, trace and step list. A `device`, `ir` or
+`pin` step is handed to `JawnOS::Stage::Driver::stage_apply_step` inside a guarded require when that
+module is present; without it the step stays unsupported instead of crashing the run. Still missing:
+the device/IR/pin driver and alias slice (landing separately), the real
+`stage_scene`/`stage_mode`/`stage_run` tables, show cues, the console's writes, and a cached live
+call fact (a caller may supply `call_active`; otherwise it is unknown).
 
 ### 11.2 The seam checklist
 
@@ -924,30 +958,39 @@ rather than a house remote.
     each host's credentials live?
 16. **Mode precedence:** is safety > context > content > room > base fixed, and can a mode lock a
     lower layer?
-17. **Mode storage:** first cut: the compiled `JawnOS::Stage::Mode` table plus a `stage_mode`
-    settings catalogue; saved modes do not override the resolver yet. Per-room/per-device modes
-    and user-defined modes are open.
-18. **Resolver:** settled for the first cut: the hand-written `JawnOS::Stage::Mode` table with
-    tests. A bounded Datalog evaluator is the fallback if the rule set outgrows it; Prolog stays a
-    prototype tool.
+17. **Mode storage:** first cut: the compiled `JawnOS::Stage::Mode` table plus the `stage_mode`
+    settings catalogue. The runner now passes the catalogue to the resolver as `definitions`; a valid
+    stored mode overrides its compiled names, and an invalid entry is ignored and listed in
+    `definition_errors`. Per-room/per-device modes, user-defined modes and the table migration are
+    open.
+18. **Resolver:** settled for the first cut: the hand-written `JawnOS::Stage::Mode` table with tests.
+    It now takes live facts (`silence`, house level, padlock, a ringing alarm) and the stored
+    catalogue. A bounded Datalog evaluator is the fallback if the rule set outgrows it; Prolog stays a
+    prototype tool (`docs/stage-logic.md`, `scripts/stage_logic.pl`, landing separately).
 19. **DSP ownership:** does `action` set the receiver's own DSP, the JawnOS engine's EQ/DRC, or
     both, and which wins when the engine owns the sound?
+20. **Live call fact:** `JawnOS::Sco::Mixer::call_active` forks `pactl`, so Stage does not call it in a
+    request. Today a caller passes `call_active` or the fact is unknown. Should the SCO gateway
+    publish a cheap cached call state (a setting or a local file) that Stage can read?
 
 ---
 
 ## 16. Next, concretely
 
-The first week's goals are now the first slice above. The remaining work, in order:
+The mode resolver, the stored catalogue and the live facts are in the tree. The remaining work, in
+order:
 
 1. Inventory the actual AV devices and their control paths — every TV, receiver, amp, board, IR
    remote, Music target and screen, with whether it can report state.
-2. Add the first real driver (IR or a network receiver) so `power`, `input`, `mode` and `volume`
-   steps apply instead of reporting `applied => 0`.
-3. Add the scene alias/referent index and the room matcher, so “the kitchen” and “watch TV” reach
-   the stored scene.
-4. Migrate the settings collections to `stage_scene`/`stage_mode`/`stage_run` when delete,
+2. Land the device/IR/pin driver, the device registry and the scene alias index (separate slice) so
+   `stage_apply_step` applies `device`, `ir` and `pin` steps instead of the runner reporting them
+   unsupported; then add the receiver/engine step that applies the resolved mode and volume.
+3. Add the room matcher, so “the kitchen” and “watch TV” reach the stored scene.
+4. Add a cheap live call fact (a cached SCO state) so a call defers without a caller-supplied
+   reading; the alarm already comes from the clock ring file and the padlock from the security row.
+5. Migrate the settings collections to `stage_scene`/`stage_mode`/`stage_run` when delete,
    tombstone or concurrency needs them.
-5. Build the Audio/Video console decks and the show cue list.
+6. Build the Audio/Video console decks and the show cue list.
 
 **Done when** the living-room TV and kitchen music scenes apply real device state, not placeholders.
 
@@ -971,10 +1014,13 @@ The first week's goals are now the first slice above. The remaining work, in ord
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (`stage` topic) |
-| Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`) |
-| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`) |
+| Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, stored `definitions` validation) |
+| Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm) |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record) |
+| Stage devices/driver/alias (landing separately) | `lib/JawnOS/Stage/Devices.pm`, `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md` |
+| Stage specification harness (development only, landing separately) | `scripts/stage_logic.pl`, `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),

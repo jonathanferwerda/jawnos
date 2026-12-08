@@ -153,6 +153,13 @@ is($runs->[0]{'scene'}, 'run_22', 'and reads newest first');
 ok(!(grep { ($_->{'scene'} // '') eq 'run_1' } @{ $runs }), 'the oldest run fell off');
 
 # ------------------------------------------------------------------- runner
+# Facts now reads the Silence setting, the clock's ring file and the padlock
+# table. Pin the first two quiet for this section so a test never depends on the
+# host; the padlock read is an empty security row in the sandbox database.
+local *subs::silence_active = sub { return 0 };
+local *subs::clock_rings_read = sub { return {} };
+local *Manager::padlock_global_locked = sub { return 0 };
+
 # A no-op scene resolves the mode and records the run.
 {
 	local *subs::sound_house_level = sub { return 'sound' };
@@ -162,12 +169,17 @@ ok(!(grep { ($_->{'scene'} // '') eq 'run_1' } @{ $runs }), 'the oldest run fell
 	ok($run->{'ok'}, 'a no-op scene runs');
 	is($run->{'scene'}, 'watch_movie', 'the scene is named');
 	is($run->{'room'}, 'living room', 'the room is named');
-	is($run->{'mode'}{'volume'}, 30, 'movie resolves to its base level');
+	is($run->{'mode'}{'volume'}, 42, 'the stored movie override now answers');
 	is_deeply($run->{'steps'}, [], 'with no steps');
 	is($run->{'run_saved'}, 1, 'the run is written');
+	ok(ref $run->{'resolved'} eq 'HASH', 'the run carries a resolved view');
+	is($run->{'resolved'}{'volume'}, 42, 'with the effective volume');
+	is_deeply($run->{'resolved'}{'steps'}, [], 'and its resolved step list');
+	is($run->{'resolved'}{'values'}{'volume'}, 42, 'and the values a driver would apply');
 	my $record = JawnOS::Stage::Store::stage_run_list()->[0];
 	is($record->{'scene'}, 'watch_movie', 'the newest run is the scene');
 	is($record->{'ok'}, 1, 'and records its success');
+	is($record->{'resolved'}{'volume'}, 42, 'the saved record keeps the resolved volume');
 	ok(defined $record->{'started'} && defined $record->{'finished'},
 		'with its start and finish');
 	cmp_ok($record->{'started'}, '<=', $record->{'finished'}, 'in the right order');
@@ -292,9 +304,13 @@ ok(!(grep { ($_->{'scene'} // '') eq 'run_1' } @{ $runs }), 'the oldest run fell
 	is($run->{'steps'}[0]{'type'}, 'mode', 'the mode step is first');
 	is($run->{'steps'}[0]{'applied'}, 0, 'with no driver to apply it');
 	is($run->{'steps'}[0]{'skipped'}, 1, 'so it is honestly skipped');
-	is($run->{'steps'}[0]{'values'}{'volume'}, 30, 'and carries the resolved values');
+	is($run->{'steps'}[0]{'values'}{'volume'}, 42, 'and carries the resolved values');
 	is($run->{'steps'}[1]{'type'}, 'volume', 'the volume step is second');
-	is($run->{'steps'}[1]{'volume'}, 30, 'and carries the resolved volume');
+	is($run->{'steps'}[1]{'volume'}, 42, 'and carries the resolved volume');
+	is($run->{'resolved'}{'steps'}[0]{'type'}, 'mode', 'the run lists the resolved mode step');
+	is($run->{'resolved'}{'steps'}[0]{'volume'}, 42, 'with its resolved volume');
+	ok(ref $run->{'resolved'}{'steps'}[0]{'reasons'} eq 'ARRAY', 'and the reasons');
+	ok(ref $run->{'resolved'}{'steps'}[0]{'trace'} eq 'ARRAY', 'and the trace');
 	is($run->{'steps'}[2]{'type'}, 'delay', 'a delay is accepted');
 	is($run->{'steps'}[2]{'waited'}, 0, 'and a zero delay does not wait');
 	is($run->{'steps'}[3]{'type'}, 'noop', 'a noop is ok');
