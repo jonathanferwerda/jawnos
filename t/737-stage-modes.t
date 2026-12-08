@@ -1,0 +1,253 @@
+# tests-for: lib/JawnOS/Stage/Mode.pm
+# covers:    The compiled Stage mode/level table: the closed vocabulary and its
+#            layers, the room base plus content offset, the context night cap,
+#            the device ceiling, the safety/policy gate (silence, mute, a call),
+#            and the reasons/trace chain that answers "why is it 25?".
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Test::More;
+
+use JawnOS::Stage::Mode ();
+
+sub resolve {
+	my ($opts) = @_;
+	return JawnOS::Stage::Mode::stage_mode_resolve($opts);
+}
+
+sub chain {
+	my ($result) = @_;
+	return join('; ', @{ $result->{'trace'} || [] });
+}
+
+# --------------------------------------------------------------- definitions
+my $definitions_ref = JawnOS::Stage::Mode::stage_mode_definitions();
+is(ref $definitions_ref, 'HASH', 'the definitions are a hash in scalar context');
+
+my %definitions = JawnOS::Stage::Mode::stage_mode_definitions();
+is_deeply(
+	[ sort keys %definitions ],
+	[ sort qw(action dialogue movie music night party) ],
+	'the vocabulary is closed to the six initial modes',
+);
+
+is($definitions{'movie'}{'layer'}, 'room', 'movie is a room mode');
+is($definitions{'movie'}{'volume'}, 30, 'movie has a base volume of 30');
+
+is($definitions{'music'}{'layer'}, 'room', 'music is a room mode');
+is($definitions{'music'}{'volume'}, 35, 'music has a base volume of 35');
+
+is($definitions{'party'}{'layer'}, 'room', 'party is a room mode');
+is($definitions{'party'}{'volume'}, 40, 'party has a base volume of 40');
+is($definitions{'party'}{'bass'}, 3, 'party asks for bass 3');
+
+is($definitions{'action'}{'layer'}, 'content', 'action is a content mode');
+is($definitions{'action'}{'volume_offset'}, 8, 'action adds 8');
+is($definitions{'action'}{'bass'}, 2, 'action asks for bass 2');
+is($definitions{'action'}{'drc'}, 'wide', 'action asks for wide dynamic range');
+
+is($definitions{'dialogue'}{'layer'}, 'content', 'dialogue is a content mode');
+is($definitions{'dialogue'}{'volume_offset'}, 4, 'dialogue adds 4');
+is($definitions{'dialogue'}{'center'}, 4, 'dialogue lifts the center by 4');
+is($definitions{'dialogue'}{'drc'}, 'compressed', 'dialogue compresses dynamics');
+
+is($definitions{'night'}{'layer'}, 'context', 'night is a context mode');
+is($definitions{'night'}{'max_volume'}, 25, 'night caps the level at 25');
+is($definitions{'night'}{'drc'}, 'compressed', 'night compresses dynamics');
+
+$definitions_ref->{'movie'}{'volume'} = 999;
+my $fresh = JawnOS::Stage::Mode::stage_mode_definitions();
+is($fresh->{'movie'}{'volume'}, 30, 'the compiled table is returned as a copy');
+
+# --------------------------------------------------------------- the default
+my $result = resolve({});
+ok($result->{'ok'}, 'an empty request resolves');
+is($result->{'mode'}, 'movie', 'the default scene mode is movie');
+is($result->{'volume'}, 30, 'movie resolves to its base volume');
+is($result->{'values'}{'volume'}, 30, 'the effective volume is in values');
+ok(!$result->{'blocked'}, 'the default is not blocked');
+ok(!$result->{'deferred'}, 'the default is not deferred');
+is(chain($result), 'base 30', 'the trace names the base');
+
+# --------------------------------------------------------------- room + content
+$result = resolve({ 'scene_mode' => 'movie', 'requested' => 'action' });
+ok($result->{'ok'}, 'movie plus action resolves');
+is($result->{'mode'}, 'action', 'mode names the requested overlay');
+is($result->{'volume'}, 38, 'base 30 + action 8 = 38');
+is($result->{'values'}{'volume'}, 38, 'values carries the effective volume');
+is($result->{'values'}{'bass'}, 2, 'values carries action bass');
+is($result->{'values'}{'drc'}, 'wide', 'values carries action dynamics');
+is(chain($result), 'base 30 + action 8 = 38', 'the trace shows the chain');
+
+my ($content) = grep { $_->{'layer'} eq 'content' } @{ $result->{'reasons'} };
+ok($content, 'there is a content reason');
+is($content->{'source'}, 'action', 'the content reason names action');
+is($content->{'value'}, 8, 'the content reason carries the offset');
+is($content->{'result'}, 'base 30 + action 8 = 38', 'the content reason is a sentence');
+
+# --------------------------------------------------------------- the night cap
+$result = resolve({
+	'scene_mode' => 'movie',
+	'requested'  => 'action',
+	'context'    => { 'late_night' => 1 },
+});
+is($result->{'volume'}, 25, 'late night caps 38 at 25');
+is($result->{'values'}{'volume'}, 25, 'values carries the capped volume');
+is($result->{'values'}{'bass'}, 2, 'action bass survives the cap');
+is($result->{'values'}{'drc'}, 'compressed', 'context dynamics outrank content dynamics');
+is(
+	chain($result),
+	'base 30 + action 8 = 38; night cap 25 => 25',
+	'the trace shows the whole reason chain',
+);
+
+my ($night) = grep { $_->{'layer'} eq 'context' && $_->{'source'} eq 'night' } @{ $result->{'reasons'} };
+ok($night, 'there is a context/night reason');
+is($night->{'value'}, 25, 'the night reason carries the cap');
+is($night->{'result'}, 'night cap 25 => 25', 'the night reason is a sentence');
+
+$result = resolve({ 'base_volume' => 10, 'context' => { 'late_night' => 1 } });
+is($result->{'volume'}, 10, 'night is a cap, not a floor');
+like(chain($result), qr/no change/, 'the trace says the cap did not change the level');
+
+# --------------------------------------------------------------- dialogue
+$result = resolve({ 'scene_mode' => 'movie', 'requested' => 'dialogue' });
+is($result->{'volume'}, 34, 'base 30 + dialogue 4 = 34');
+is($result->{'values'}{'volume'}, 34, 'values carries the dialogue level');
+is($result->{'values'}{'center'}, 4, 'values carries the dialogue center lift');
+is($result->{'values'}{'drc'}, 'compressed', 'values carries dialogue dynamics');
+is(chain($result), 'base 30 + dialogue 4 = 34', 'the trace shows the dialogue chain');
+
+# --------------------------------------------------------------- party
+$result = resolve({ 'scene_mode' => 'party', 'context' => { 'late_night' => 1 } });
+is($result->{'mode'}, 'party', 'party is the effective mode with no content overlay');
+is($result->{'volume'}, 25, 'party 40 is capped at 25 at night');
+is($result->{'values'}{'bass'}, 3, 'party bass survives the night cap');
+is($result->{'values'}{'drc'}, 'compressed', 'night adds compressed dynamics');
+is(chain($result), 'base 40; night cap 25 => 25', 'the trace names the capped base');
+
+# --------------------------------------------------------------- policy gate
+$result = resolve({
+	'scene_mode' => 'movie',
+	'requested'  => 'action',
+	'context'    => { 'silence' => 1 },
+});
+ok($result->{'ok'}, 'a silence veto is a resolved answer, not an error');
+ok($result->{'blocked'}, 'context silence blocks the request');
+ok(!$result->{'deferred'}, 'a silence veto is not a deferral');
+ok(!defined $result->{'volume'}, 'a blocked request has no volume');
+ok(!defined $result->{'values'}{'volume'}, 'values has no volume when blocked');
+is($result->{'reasons'}[0]{'layer'}, 'safety', 'silence is a safety reason');
+is($result->{'reasons'}[0]{'source'}, 'silence', 'the reason names silence');
+like(chain($result), qr/silenced.*blocked/, 'the trace explains the veto');
+
+$result = resolve({ 'house_level' => 'silence' });
+ok($result->{'blocked'}, 'the house silence level blocks media');
+ok(!defined $result->{'volume'}, 'house silence has no volume');
+is($result->{'reasons'}[0]{'source'}, 'house_level', 'the reason names the house level');
+
+$result = resolve({ 'house_level' => 'mute' });
+ok($result->{'blocked'}, 'the house mute level blocks media');
+ok(!defined $result->{'volume'}, 'house mute has no volume');
+like(chain($result), qr/mute.*media blocked/, 'the trace explains the mute');
+
+$result = resolve({ 'requested' => 'action', 'context' => { 'call_active' => 1 } });
+ok($result->{'ok'}, 'a call deferral is a resolved answer');
+ok(!$result->{'blocked'}, 'a call defers rather than blocks');
+ok($result->{'deferred'}, 'a call marks the request deferred');
+ok(!defined $result->{'volume'}, 'a deferred request writes no volume');
+ok(!defined $result->{'values'}{'volume'}, 'values has no volume when deferred');
+is($result->{'reasons'}[0]{'layer'}, 'policy', 'a call is a policy reason');
+is($result->{'reasons'}[0]{'source'}, 'call_active', 'the reason names the call');
+like(chain($result), qr/deferred/, 'the trace explains the deferral');
+
+# --------------------------------------------------------------- closed vocabulary
+$result = resolve({ 'scene_mode' => 'disco' });
+ok(!$result->{'ok'}, 'an unknown scene mode is an error');
+like($result->{'error'}, qr/unknown mode 'disco'/, 'the error names the unknown scene mode');
+ok(!defined $result->{'volume'}, 'an unknown scene mode has no volume');
+
+$result = resolve({ 'scene_mode' => 'action' });
+ok(!$result->{'ok'}, 'a content mode cannot be the scene base');
+like($result->{'error'}, qr/mode 'action' is not a room mode/, 'the action error names the layer rule');
+unlike($result->{'error'}, qr/has no base volume/, 'the action error is not the generic base-volume message');
+ok(!defined $result->{'volume'}, 'a bad action scene has no volume');
+
+$result = resolve({ 'scene_mode' => 'night' });
+ok(!$result->{'ok'}, 'a context mode cannot be the scene base');
+like($result->{'error'}, qr/mode 'night' is not a room mode/, 'the night error names the layer rule');
+unlike($result->{'error'}, qr/has no base volume/, 'the night error is not the generic base-volume message');
+ok(!defined $result->{'volume'}, 'a bad night scene has no volume');
+
+$result = resolve({ 'requested' => 'loud' });
+ok(!$result->{'ok'}, 'an unknown requested mode is an error');
+like($result->{'error'}, qr/unknown mode 'loud'/, 'the error names the unknown requested mode');
+
+$result = resolve({ 'requested' => 'night' });
+ok(!$result->{'ok'}, 'a known mode on the wrong layer is an error');
+like($result->{'error'}, qr/not a content mode/, 'the error says night is not a content mode');
+
+$result = resolve({ 'house_level' => 'loud' });
+ok(!$result->{'ok'}, 'an unknown house level is an error');
+like($result->{'error'}, qr/unknown house level/, 'the error names the house level');
+
+# --------------------------------------------------------------- the device cap
+$result = resolve({ 'scene_mode' => 'movie', 'requested' => 'action', 'device_max' => 35 });
+is($result->{'volume'}, 35, 'the device ceiling caps 38 at 35');
+is($result->{'values'}{'volume'}, 35, 'values carries the device-capped volume');
+is(chain($result), 'base 30 + action 8 = 38; device cap 35 => 35', 'the trace shows the device cap');
+
+my ($device) = grep { $_->{'layer'} eq 'device' } @{ $result->{'reasons'} };
+ok($device, 'there is a device reason');
+is($device->{'value'}, 35, 'the device reason carries the ceiling');
+
+$result = resolve({ 'scene_mode' => 'movie', 'requested' => 'action', 'device_max' => 50 });
+is($result->{'volume'}, 38, 'a ceiling above the request changes nothing');
+
+# --------------------------------------------------------------- base override
+$result = resolve({ 'scene_mode' => 'movie', 'requested' => 'action', 'base_volume' => 22 });
+is($result->{'volume'}, 30, 'base_volume 22 + action 8 = 30');
+is($result->{'values'}{'volume'}, 30, 'values carries the overridden base result');
+is(chain($result), 'base 22 + action 8 = 30', 'the trace uses the override');
+
+$result = resolve({ 'base_volume' => 12 });
+is($result->{'volume'}, 12, 'base_volume replaces the room base');
+is(chain($result), 'base 12', 'the trace names the override');
+
+# --------------------------------------------------------------- layer discipline
+for my $name (sort keys %definitions) {
+	ok(defined $definitions{$name}{'layer'}, "$name declares its layer");
+}
+
+for my $scene (qw(movie music party)) {
+	$result = resolve({ 'scene_mode' => $scene, 'requested' => 'action' });
+	cmp_ok(
+		$result->{'volume'}, '>', $definitions{'night'}{'max_volume'},
+		"$scene + action would exceed the night cap without context",
+	);
+
+	$result = resolve({
+		'scene_mode' => $scene,
+		'requested'  => 'action',
+		'context'    => { 'late_night' => 1 },
+	});
+	is($result->{'volume'}, $definitions{'night'}{'max_volume'}, "$scene + action is held to the night cap");
+	is($result->{'values'}{'volume'}, $definitions{'night'}{'max_volume'}, "$scene values are held to the night cap");
+}
+
+# --------------------------------------------------------------- allowed levels
+for my $level (qw(sound quiet passive)) {
+	$result = resolve({ 'house_level' => $level, 'requested' => 'action' });
+	ok($result->{'ok'}, "house level $level resolves");
+	ok(!$result->{'blocked'}, "house level $level does not block");
+	is($result->{'volume'}, 38, "house level $level leaves the request alone");
+}
+
+$result = resolve({ 'requested' => 'action', 'context' => { 'guests' => 1 } });
+is($result->{'volume'}, 38, 'a guest context is accepted and has no numeric rule yet');
+ok(!$result->{'blocked'}, 'a guest context does not block the request');
+
+done_testing();
