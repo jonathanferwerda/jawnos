@@ -2,22 +2,32 @@ package JawnOS::Stage::Facts;
 
 # Stage's live facts: the small, current readings the policy gate decides on.
 #
-# The resolver must never trust a cached fact for a safety decision
-# (docs/stage-roadmap.md §10.7, §4.9). This module reads what the request can
-# safely read and nothing else:
+# The resolver must not build a safety decision on a reading it could not make,
+# or on one too old to describe the house now (docs/stage-roadmap.md §10.7,
+# §4.9). Every probe below is read at request time apart from the call fact:
+# the gateway writes that one every three seconds, and only a fresh copy is
+# trusted.
 #
 #   silence        subs::silence_active()            a settings read
 #   house_level    subs::sound_house_level()         settings + appointment reads
 #   padlock_locked Manager::padlock_global_locked()  two database reads
 #   alarm_active   subs::clock_rings_read()          one local file read
+#   call_active    JawnOS::Sco::Status::sco_status_read()  one local file read
 #
-# A call is the exception. The only live call reader, `JawnOS::Sco::Mixer::
-# call_active`, shells out to `pactl` and can block on a wedged audio daemon, so
-# this module does not call it from a request path. A caller that already knows
-# (a supervisor, a test) passes `call_active`; otherwise the fact is `undef` and
-# the name is listed in `unknown` so a reader can tell "no call" from "not
-# asked". The same accepted-from-opts path covers `alarm_active` on a host whose
-# ring file cannot be read.
+# The call fact comes from the gateway's own status file (~/.president/sco.json,
+# rewritten every three seconds and on every state move) through
+# `JawnOS::Sco::Status`. That is a plain read of a small local file: it does not
+# dial the gateway and does not shell out to `pactl` (the live probe,
+# `JawnOS::Sco::Mixer::call_active`, can block on a wedged audio daemon, so it is
+# never called from a request path). A caller that already knows the answer (a
+# supervisor, a test) still passes `call_active`, and that wins over the file.
+#
+# A file that is missing, malformed or older than ten seconds (four missed
+# writes) is not proof of a quiet house: the fact is then `undef` and the name is
+# listed in `unknown`, so a reader can tell "no call" from "not known". The same
+# accepted-from-opts path covers `alarm_active` on a host whose ring file cannot
+# be read. `status_path` (or JAWNOS_SCO_STATUS_FILE) points the call probe at
+# another file, which is what a test uses.
 #
 # Every probe runs under eval and fails open: a missing setting, a fresh machine
 # or an unavailable domain sub yields the quiet default, never an exception and
@@ -87,15 +97,28 @@ sub stage_facts {
 		}
 	}
 
-	# ---- a call: no safe in-request probe, so accept a caller's reading ----
+	# ---- a call: the gateway's status file, a safe local read ----------------
+	# The file is trustworthy only when it is fresh and well formed; a missing or
+	# old one is unknown, never "no call". A caller-supplied reading still wins.
 	if (exists $opts->{'call_active'} && defined $opts->{'call_active'}
 		&& !ref $opts->{'call_active'}) {
 		$facts{'call_active'} = _truthy($opts->{'call_active'});
 		push @probes, 'call_active';
 	}
 	else {
-		$facts{'call_active'} = undef;
-		push @unknown, 'call_active';
+		my $status = eval {
+			require JawnOS::Sco::Status;
+			JawnOS::Sco::Status::sco_status_read({ status_path => $opts->{'status_path'} });
+		};
+		if (ref $status eq 'HASH' && $status->{'ok'} && !$status->{'stale'}
+			&& defined $status->{'active'}) {
+			$facts{'call_active'} = $status->{'active'} ? 1 : 0;
+			push @probes, 'call_active';
+		}
+		else {
+			$facts{'call_active'} = undef;
+			push @unknown, 'call_active';
+		}
 	}
 
 	$facts{'probes'}  = \@probes;

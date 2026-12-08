@@ -3,8 +3,9 @@
 #            Silence/house level, the padlock and the clock ring file and marks a
 #            probe it cannot read; the resolver lets a valid stored mode override
 #            a compiled one and ignores an invalid entry with definition_errors;
-#            live silence/mute/alarm block while a call defers; the padlock is
-#            carried but does not block media; a scene's mode/device step carries
+#            live silence/mute/alarm block while a call defers; a fresh gateway
+#            status file supplies the call fact without a pactl/Mixer probe; the
+#            padlock is carried but does not block media; a scene's mode/device step carries
 #            substituted resolved values and reasons; and a step whose driver
 #            module is absent is unsupported rather than a crash.
 
@@ -16,6 +17,7 @@ no warnings 'redefine';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
+use File::Temp qw(tempdir);
 use Mojo::JSON qw(encode_json);
 
 use JawnOSTest;
@@ -41,6 +43,21 @@ local *subs::silence_active = sub { return 0 };
 local *subs::sound_house_level = sub { return 'sound' };
 local *subs::clock_rings_read = sub { return {} };
 local *Manager::padlock_global_locked = sub { return 0 };
+
+# The call fact is read from the gateway's status file. Point every Facts call
+# in this file at a temp path so the machine's real ~/.president/sco.json can
+# never answer; each block writes or removes that file itself.
+my $sco_dir  = tempdir(CLEANUP => 1);
+my $sco_path = "$sco_dir/sco.json";
+local $ENV{'JAWNOS_SCO_STATUS_FILE'} = $sco_path;
+
+sub write_sco_status {
+	my ($data) = @_;
+	open(my $fh, '>', $sco_path) or die "open $sco_path: $!";
+	print {$fh} encode_json($data);
+	close $fh;
+	return $sco_path;
+}
 
 {
 	package FakeStagePolicyC;
@@ -124,6 +141,22 @@ like($bad ? $bad->{'error'} : '', qr/unknown layer 'nowhere'/, 'with the validat
 	ok(!$called->{'mode'}{'blocked'}, 'rather than blocking it');
 	is($called->{'facts'}{'call_active'}, 1, 'the call fact is carried');
 	is($called->{'mode'}{'reasons'}[0]{'source'}, 'call_active', 'the reason names the call');
+}
+
+# --------------------------------------------------- a fresh status file defers
+{
+	write_sco_status({ ok => 1, state => 'in_call', updated => time });
+	my $mixer_calls = 0;
+	local *JawnOS::Sco::Mixer::call_active = sub { $mixer_calls++; return 1 };
+	my $called = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStagePolicyC->new(), 'watch_movie', { mode => 'movie' },
+	);
+	ok($called->{'mode'}{'deferred'}, 'a live call status file defers the media');
+	ok(!$called->{'mode'}{'blocked'}, 'rather than blocking it');
+	is($called->{'facts'}{'call_active'}, 1, 'the status file supplies the call fact');
+	is($called->{'mode'}{'reasons'}[0]{'source'}, 'call_active', 'the reason names the call');
+	is($mixer_calls, 0, 'and the fact cost no pactl/Mixer probe');
+	unlink $sco_path;
 }
 
 # --------------------------------------------------- padlock is carried, not a veto

@@ -24,6 +24,41 @@ adapter.
 | `scripts/whisper_stream.py` | gateway | reads the helper's `--tee` FIFO, segments the caller's voice and asks whisper.cpp for one sentence at a time |
 | `scripts/rtc_bridge.py` | gateway | the WebRTC peer behind **Connect me**: the caller out as an Opus track, the person's microphone back into `jawn_prompt` |
 
+## The status file
+
+The gateway's state lives in **`~/.president/sco.json`**, and that file is the
+canonical, cheap answer to "is a call up right now". This is its home; anything
+else that reads call state points here.
+
+- **Writer.** `JawnOS::Sco::Gateway` rewrites it every **3 seconds** (and on
+every state move) by writing a temp file and renaming it, so a reader never sees
+a half-written document. `JAWNOS_SCO_STATUS_FILE` moves it, and a Gateway built
+with `status_path` writes wherever it is told.
+- **Fields.** `state` (`idle`, `armed`, `starting`, `waiting`, `in_call`,
+  `done`), `updated` (epoch seconds), `ok`, `peer`, `call_id`, `plan`,
+  `last_event`, `last_error`, `recordings`, `voicemail`, `transcript`, `caller`,
+  `hold`, `hold_paused`, `rtc`, and the diagnostics beside them. The call fact
+  is `state` alone: only `in_call` is an active call.
+- **Freshness.** A file older than **10 seconds** is not trusted - four missed
+  writes of the 3-second cadence. A gateway that stopped, or a machine that no
+  longer owns the line, must not look like a quiet house.
+- **Reader.** `JawnOS::Sco::Status::sco_status_read($opts)` reads it without a
+  socket, `pactl`, or a started audio process, and returns
+  `{ ok, state, active, updated, stale, error? }`. `ok` is true only for a
+  fresh, well-formed file; then `active` is `1` for `in_call` and `0`
+  otherwise. A missing, malformed, unreadable or stale file yields
+  `active => undef` and `stale => 1`, with the reason in `error`
+  (`missing`, `malformed`, `unreadable`, `stale`). A caller must treat
+  `undef` as "not known", never as "no call". `status_path` overrides the path
+  for a test or a house that keeps its state elsewhere, and
+  `JAWNOS_SCO_STATUS_FILE` does the same from the environment; an explicit
+  `status_path` wins.
+- **Stage.** `JawnOS::Stage::Facts` uses this reader for its cached
+  `call_active` fact: a fresh file gives `1`/`0`, and a stale or missing one
+  leaves the fact `undef` and lists `call_active` in `unknown`, so the policy
+  gate asks rather than guessing. This is a local file read - Stage never calls
+  `Mixer::call_active`, which shells out to `pactl`.
+
 ## Why a virtual handset
 
 The Linux Bluetooth stack offers two ways to be the other end of a phone call,
