@@ -114,6 +114,7 @@ push @gb::app_actions_fallback, (
 			uuid => 'the timer to stop, delete or restore',
 			sound => 'the timer sound (start)',
 			volume => 'the volume (start)',
+			machines => 'the machines the notification rings on - leave it out for this machine, "all" (or "every") for every machine, or name them in the person\'s words ("the phone", "the table")',
 		},
 		required => {},
 		confirm => 'I can start that timer. Confirm it and I will.',

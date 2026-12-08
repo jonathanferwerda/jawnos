@@ -70,12 +70,31 @@ $(document).on('click', '.clock_alarm_delete', function () {
 });
 
 // ------------------------------------------------------------------ timers
+// The machines a notification can be shared with, and the label each value
+// wears. RenderTimers captures them from the state so the live list can draw
+// the same "Rings: ..." line the server drew on the first paint.
+var jawnosClockMachineLabels = {};
+var jawnosClockMachineMe = '';
+
 function jawnosClockFormatSeconds(seconds) {
 	seconds = Math.max(0, Math.floor(parseInt(seconds, 10) || 0));
 	var h = Math.floor(seconds / 3600);
 	var m = Math.floor((seconds % 3600) / 60);
 	var s = seconds % 60;
 	return h > 0 ? jawnosClockPad(h) + ':' + jawnosClockPad(m) + ':' + jawnosClockPad(s) : jawnosClockPad(m) + ':' + jawnosClockPad(s);
+}
+
+function jawnosClockTimerTargets(timer) {
+	var values = timer.machines || [];
+	var names = [];
+	$.each(values, function (i, value) {
+		if (value == 'all') { names.push(jawnosT('Every machine')); }
+		else { names.push(jawnosClockMachineLabels[value] || value); }
+	});
+	if (!names.length) {
+		names.push(jawnosClockMachineLabels[jawnosClockMachineMe] || jawnosT('Me'));
+	}
+	return names.join(', ');
 }
 
 function jawnosClockTimerHtml(timer) {
@@ -88,6 +107,7 @@ function jawnosClockTimerHtml(timer) {
 	if (timer.app) { html += '<span class="clock_timer_app_text">' + jawnosClockEsc(jawnosT('link_appointment')) + ': ' + jawnosClockEsc(timer.app.replace(/_/g, ' ')) + '</span>'; }
 	if (timer.silent) { html += '<span class="clock_timer_silent_text">' + jawnosClockEsc(jawnosT('Mute')) + '</span>'; }
 	if (timer.kind == 'notification') { html += '<span class="clock_timer_notification_text">' + jawnosClockEsc(jawnosT('Reminder')) + '</span>'; }
+	if (timer.kind == 'notification') { html += '<span class="clock_timer_machines_text">' + jawnosClockEsc(jawnosT('Rings') + ': ' + jawnosClockTimerTargets(timer)) + '</span>'; }
 	html += '</span>';
 	if (state == 'running') {
 		html += '<button type="button" class="clock_timer_action clock_timer_stop" hint="' + jawnosClockEsc(jawnosT('stop')) + '">' + jawnosClockEsc(jawnosT('stop')) + '</button>';
@@ -109,6 +129,13 @@ function jawnosClockTimerHtml(timer) {
 function jawnosClockRenderTimers(state) {
 	var app = jawnosClockApp().first();
 	if (!app.length) { return; }
+	jawnosClockMachineLabels = {};
+	jawnosClockMachineMe = '';
+	$.each(state.machines || [], function (i, m) {
+		if (!m || !m.value) { return; }
+		jawnosClockMachineLabels[m.value] = m.label;
+		if (m.me) { jawnosClockMachineMe = m.value; }
+	});
 	var focused = document.activeElement && $(document.activeElement).closest('.clock_app .clock_timer_new').length;
 	if (focused) { return; }
 	var timers = state.timers || [];
@@ -148,7 +175,32 @@ function jawnosClockTimerReminderLabels(panel, reminder) {
 }
 
 $(document).on('change', '.clock_timer_notification', function () {
-	jawnosClockTimerReminderLabels($(this).closest('.clock_panel'), $(this).is(':checked'));
+	var panel = $(this).closest('.clock_panel');
+	var reminder = $(this).is(':checked');
+	jawnosClockTimerReminderLabels(panel, reminder);
+	panel.find('.clock_timer_machines_field').toggle(reminder);
+});
+
+// The global .clock_machine handler toggles a chip; Every machine is exclusive
+// and a reminder keeps at least one target, like an alarm's Shared with. Run
+// after it so the group has already changed.
+$(document).on('click', '.clock_timer_machines_field .clock_machine', function () {
+	var button = $(this);
+	var group = button.closest('.clock_timer_machines_field');
+	var every = button.attr('data-machine') == 'all';
+	setTimeout(function () {
+		if (button.hasClass('on')) {
+			if (every) {
+				group.find('.clock_machine').not(button).removeClass('on').attr('aria-pressed', 'false');
+			}
+			else {
+				group.find('.clock_machine[data-machine="all"]').removeClass('on').attr('aria-pressed', 'false');
+			}
+		}
+		if (!group.find('.clock_machine.on').length) {
+			group.find('.clock_machine').first().addClass('on').attr('aria-pressed', 'true');
+		}
+	}, 0);
 });
 
 $(document).on('click', '.clock_add_timer', function () {
@@ -170,12 +222,23 @@ $(document).on('click', '.clock_add_timer', function () {
 		action: 'start', kind: 'timer', hours: hours, minutes: minutes, seconds: seconds, label: label, app: app, volume: volume, silent: silent
 	};
 	if (kind == 'notification') { params.kind = 'notification'; }
+	if (kind == 'notification') {
+		var machines = [];
+		panel.find('.clock_timer_machines_field .clock_machine.on').each(function () {
+			machines.push($(this).attr('data-machine'));
+		});
+		params.machines = machines.join(',');
+	}
 	jawnosClockPost('/manager/clock/timer', params, function (state) {
 		if (state && state.ok !== 0) {
 			panel.find('.clock_timer_hours, .clock_timer_minutes, .clock_timer_seconds, .clock_timer_label, .clock_timer_app').val('');
 			panel.find('.clock_timer_app').attr('data-app', '');
 			panel.find('.clock_timer_silent').prop('checked', false);
 			panel.find('.clock_timer_notification').prop('checked', false);
+			var machine_field = panel.find('.clock_timer_machines_field');
+			machine_field.find('.clock_machine').removeClass('on').attr('aria-pressed', 'false');
+			machine_field.find('.clock_machine[data-me="1"]').addClass('on').attr('aria-pressed', 'true');
+			machine_field.hide();
 			jawnosClockTimerReminderLabels(panel, false);
 			jawnosClockRefresh(true);
 		}

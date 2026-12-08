@@ -2350,6 +2350,9 @@ sub _voice_brain_turn {
 		my $kind = lc($action->{'kind'} // '');
 		my $app = &subs::unformat_name($action->{'app'} // '');
 		my $silent = (($action->{'silent'} // '') =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+		# The machines the notification should ring on, in the person's words; the
+		# route resolves them. Left out or empty means this machine only.
+		my $machines = $action->{'machines'} // '';
 		my $ahead_ms = ($timestamp // 0) - &subs::rightNow();
 		my $timer_cap = 359_999_000;
 		# The timer route owns a notification, so a moment inside its length is one.
@@ -2363,6 +2366,7 @@ sub _voice_brain_turn {
 					action => 'start', at => int($timestamp), label => $text,
 					silent => $silent, kind => 'notification',
 					($app ? (app => $app) : ()),
+					((defined $machines && length $machines) ? (machines => $machines) : ()),
 				},
 			}, {
 				voice => 1, chip_id => ($meta->{'chip_id'} // ''), scope_app => '',

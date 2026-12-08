@@ -303,6 +303,25 @@ sub clock_normalize_timer {
 	# reminder-style notice rather than a finished countdown.
 	my $silent = $t->{'silent'} ? 1 : 0;
 	my $kind = (defined $t->{'kind'} && "$t->{'kind'}" eq 'notification') ? 'notification' : 'timer';
+	# A notification may be shared like an alarm: the row names the machines
+	# that should see it. A timer is a countdown in one hand, so it stays local
+	# and keeps an empty list even if an old client sends machines.
+	my @raw_machines = ref $t->{'machines'} eq 'ARRAY' ? @{ $t->{'machines'} } : split /[,;]/, ($t->{'machines'} // '');
+	my $self = ($kind eq 'notification' || grep { defined && "$_" =~ /^\s*me\s*$/ } @raw_machines)
+		? (&signatorial_designer() || '') : '';
+	my (@machines, %seen_machine);
+	if ($kind eq 'notification') {
+		foreach my $m (@raw_machines) {
+			next unless defined $m && !ref $m;
+			$m =~ s/^\s+|\s+$//g;
+			next unless length $m && $m =~ /^[A-Za-z0-9_\-]{1,64}$/;
+			$m = $self if $m eq 'me' && length $self;
+			next if $seen_machine{$m}++;
+			push @machines, $m;
+		}
+		# No machine named is this machine: a notification made here is for here.
+		@machines = ($self) if !scalar @machines && length $self;
+	}
 	return {
 		uuid => ($t->{'uuid'} // ''),
 		label => $label,
@@ -317,6 +336,7 @@ sub clock_normalize_timer {
 		volume => $volume,
 		silent => $silent,
 		kind => $kind,
+		machines => \@machines,
 		created => int($t->{'created'} || 0),
 	};
 }
@@ -376,6 +396,23 @@ sub clock_timers_write {
 	my $json = encode_json($timers || []);
 	&setting_setter({ app => 'clock', setting => 'timers', value => $json, device => &clock_device() });
 	return $timers;
+}
+
+# Notifications are the house's, like alarms: one row every machine reads, and
+# each notification names the machines that should see it. A timer still lives
+# on the machine that started it.
+sub clock_notifications_read {
+	my $raw = eval { &setting_grabber({ app => 'clock', setting => 'notifications', device => 'house' }) };
+	my $list = (defined $raw && length $raw) ? eval { decode_json($raw) } : [];
+	$list = [] unless ref $list eq 'ARRAY';
+	return [ map { &clock_normalize_timer($_) } @{$list} ];
+}
+
+sub clock_notifications_write {
+	my $notifications = shift;
+	my $json = encode_json($notifications || []);
+	&setting_setter({ app => 'clock', setting => 'notifications', value => $json, device => 'house' });
+	return $notifications;
 }
 
 # The next moment an alarm is due, strictly after $from. A dated alarm is one
@@ -452,6 +489,7 @@ sub clock_next_wake {
 		$next = $candidate if $candidate && (!$next || $candidate < $next);
 	}
 	foreach my $t (@{ $timers || [] }) {
+		next unless &clock_timer_targets_me($t);
 		next unless ($t->{'state'} || '') eq 'running';
 		my $candidate = $t->{'ends_at'};
 		$next = $candidate if $candidate && (!$next || $candidate < $next);
@@ -774,10 +812,12 @@ sub clock_state {
 		$delivered->{$me} = $now if length $me && &clock_alarm_targets_me($alarm);
 		$alarm->{'delivered'} = $delivered;
 	}
+	my $timers = &clock_timers_read();
+	my $notifications = &clock_notifications_read();
 	return {
 		now => $now,
 		alarms => $alarms,
-		timers => &clock_timers_read(),
+		timers => [ @{$timers}, @{$notifications} ],
 		apps => &clock_apps(),
 		sounds => &clock_sounds(),
 		alarm_sounds => &clock_alarm_sounds(),

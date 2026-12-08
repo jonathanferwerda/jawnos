@@ -141,6 +141,7 @@ our @app_actions_generated = (
 			'hours' => 'the timer hours (start)',
 			'kind' => 'notification for a future notification with no appointment, or timer for a countdown (start)',
 			'label' => 'what the timer is for (start)',
+			'machines' => 'the machines the notification rings on - leave it out for this machine, "all" (or "every") for every machine, or name them in the person\'s words ("the phone", "the table")',
 			'minutes' => 'the timer minutes (start)',
 			'seconds' => 'the timer seconds (start)',
 			'silent' => 'start a silent notification instead of a ringing timer (start, 1)',

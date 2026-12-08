@@ -182,6 +182,16 @@
 						<input type="checkbox" class="clock_timer_notification" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Reminder') %>">
 					</div>
 				</label>
+				<label class="clock_field clock_timer_machines_field" style="display:none;">
+					<span><%= &subs::lang('shared_with') %></span>
+					<div class="clock_machine_list" role="group" aria-label="<%= &subs::lang('shared_with') %>">
+						<% foreach my $m ( @{$machines} ) { %>
+							<% my $on = $m->{'me'} ? 1 : 0; %>
+							<button type="button" class="clock_machine<%= $on ? ' on' : '' %>" data-machine="<%= $m->{'value'} %>"<%== $m->{'me'} ? ' data-me="1"' : '' %> aria-pressed="<%= $on ? 'true' : 'false' %>"><%= $m->{'label'} %></button>
+						<% } %>
+						<button type="button" class="clock_machine" data-machine="all" aria-pressed="false"><%= &subs::ui('Every machine') %></button>
+					</div>
+				</label>
 				<button type="button" class="clock_add clock_add_timer" hint="<%= &subs::ui('Add this countdown') %>"<%= $running_timers >= $max ? ' disabled' : '' %>><%= &subs::lang('add_timer') %></button>
 			</div>
 			<div class="clock_presets">
@@ -192,6 +202,8 @@
 				<button type="button" class="clock_preset" data-preset="1500"><%= &subs::ui('25 min') %></button>
 				<button type="button" class="clock_preset" data-preset="3600"><%= &subs::ui('1 hour') %></button>
 			</div>
+			<% my %machine_label = map { $_->{'value'} => $_->{'label'} } @{ $machines || [] }; %>
+			<% my ($me_machine) = grep { $_->{'me'} } @{ $machines || [] }; %>
 			<div class="clock_timer_list">
 				<% foreach my $timer ( @{$timers} ) { %>
 					<% my $state = $timer->{'state'} || 'running'; %>
@@ -203,7 +215,12 @@
 								<%= $timer->{'label'} %>
 								<% if ($timer->{'app'}) { %><span class="clock_timer_app_text"><%= &subs::lang('link_appointment') %>: <%= &subs::format_name($timer->{'app'}) %></span><% } %>
 								<% if ($timer->{'silent'}) { %><span class="clock_timer_silent_text"><%= &subs::ui('Mute') %></span><% } %>
-								<% if (($timer->{'kind'} || '') eq 'notification') { %><span class="clock_timer_notification_text"><%= &subs::ui('Reminder') %></span><% } %>
+								<% if (($timer->{'kind'} || '') eq 'notification') { %>
+									<% my @targets = map { $_ eq 'all' ? &subs::ui('Every machine') : ($machine_label{$_} || $_) } @{ $timer->{'machines'} || [] }; %>
+									<% @targets = ($me_machine ? $me_machine->{'label'} : &subs::lang('me')) unless @targets; %>
+									<span class="clock_timer_notification_text"><%= &subs::ui('Reminder') %></span>
+									<span class="clock_timer_machines_text"><%= &subs::ui('Rings') %>: <%= join(', ', @targets) %></span>
+								<% } %>
 							</span>
 							<% if ($state eq 'running') { %>
 								<button type="button" class="clock_timer_action clock_timer_stop" hint="<%= &subs::lang('stop') %>"><%= &subs::lang('stop') %></button>

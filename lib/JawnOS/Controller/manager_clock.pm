@@ -499,11 +499,93 @@ sub action_23058 {
 	my $now = &subs::rightNow();
 	my $lock = &subs::clock_lock_take();
 	my $timers = &subs::clock_timers_read();
+	my $notifications = &subs::clock_notifications_read();
+	my ($timers_changed, $notifications_changed) = (0, 0);
 	my $error = '';
 	my $poke;
 
+	# Turn the words a person typed into signatorials. The machine picker sends
+	# its values, but the same box accepts a comma list of names. 'all' means the
+	# whole house, 'me' this machine, and anything else is matched against the
+	# clock's machine labels or the peer rail's one name resolver.
+	my $resolve_machines = sub {
+		my ($raw) = @_;
+		return [] unless defined $raw && length "$raw";
+		my @words = grep { length } split /[,;]+/, "$raw";
+		return [] unless @words;
+		my $self = &subs::signatorial_designer() || '';
+		my $known = eval { &subs::clock_machines() } || [];
+		my (@out, %seen);
+		foreach my $word (@words) {
+			my $w = lc $word;
+			$w =~ s/^\s+|\s+$//g;
+			next unless length $w;
+			if ($w =~ /^(?:all|every|everyone|house)$/) {
+				$w = 'all';
+			}
+			elsif ($w eq 'me' || $w eq 'this machine') {
+				$w = $self;
+			}
+			else {
+				my $bare = $w;
+				$bare =~ s/^(?:the|my|a|an)\s+//;
+				my $hit = '';
+				foreach my $m (@{ $known }) {
+					next unless ref $m eq 'HASH';
+					my $value = $m->{'value'} || '';
+					next unless length $value;
+					my $label = lc($m->{'label'} || '');
+					$label =~ s/^\s+|\s+$//g;
+					my $label_bare = $label;
+					$label_bare =~ s/^(?:the|my|a|an)\s+//;
+					if ($w eq lc($value) || $w eq $label || $bare eq lc($value) || $bare eq $label_bare) {
+						$hit = $value;
+						last;
+					}
+				}
+				unless (length $hit) {
+					my $uuid = eval { &remote_machine_by_words($bare) } || '';
+					if (length $uuid) {
+						my $rm = eval { &subs::db_select('remote_machines', undef, { uuid => $uuid })->hash } || {};
+						$hit = $rm->{'signatorial'} || '';
+					}
+				}
+				$w = $hit;
+			}
+			next unless length $w;
+			next if $seen{$w}++;
+			push @out, $w;
+		}
+		return \@out;
+	};
+
+	my $find_timer = sub {
+		my ($uuid) = @_;
+		foreach my $t (@{$timers}) {
+			return ($t, 'timers') if ($t->{'uuid'} || '') eq $uuid;
+		}
+		foreach my $t (@{$notifications}) {
+			return ($t, 'notifications') if ($t->{'uuid'} || '') eq $uuid;
+		}
+		return (undef, '');
+	};
+	my $list_for = sub {
+		my ($store) = @_;
+		return $store eq 'notifications' ? $notifications : $timers;
+	};
+	my $mark_changed = sub {
+		my ($store) = @_;
+		if ($store eq 'notifications') { $notifications_changed = 1 }
+		elsif ($store eq 'timers') { $timers_changed = 1 }
+	};
+	my $running_count = sub {
+		return scalar(grep { ($_->{'state'} || '') eq 'running' } @{$timers})
+			+ scalar(grep { ($_->{'state'} || '') eq 'running' } @{$notifications});
+	};
+
 	if ($action eq 'start') {
-		my $running = scalar grep { ($_->{'state'} || '') eq 'running' } @{$timers};
+		my $kind = (($c->param('kind') // '') eq 'notification') ? 'notification' : 'timer';
+		my $running = $running_count->();
 		# An absolute fire moment (epoch milliseconds) wins over hours/minutes/
 		# seconds. It must still be a countdown the clock can arm: at least one
 		# second away and no further than the usual timer cap.
@@ -537,6 +619,7 @@ sub action_23058 {
 			$app =~ s/^\s+//; $app =~ s/\s+$//;
 			$app = length $app ? &subs::unformat_name($app) : '';
 			my $sound = &subs::clock_valid_timer_sound($c->param('sound'));
+			my $machines = $kind eq 'notification' ? $resolve_machines->($c->param('machines')) : [];
 			my $timer = &subs::clock_normalize_timer({
 				uuid => &subs::random_string_creator(24),
 				label => $label,
@@ -548,7 +631,8 @@ sub action_23058 {
 				sound => $sound,
 				volume => $c->param('volume'),
 				silent => $c->param('silent'),
-				kind => $c->param('kind'),
+				kind => $kind,
+				machines => $machines,
 				created => $now,
 			});
 			# A regular timer starts its linked appointment with the countdown. A
@@ -569,13 +653,20 @@ sub action_23058 {
 					$timer->{'appt_uuid'} = $started->{'uuid'} if $started->{'uuid'};
 				}
 			}
-			push @{$timers}, $timer;
+			if (($timer->{'kind'} || '') eq 'notification') {
+				push @{$notifications}, $timer;
+				$notifications_changed = 1;
+			}
+			else {
+				push @{$timers}, $timer;
+				$timers_changed = 1;
+			}
 			$poke = $timer->{'ends_at'};
 		}
 	}
 	elsif ($action eq 'stop' || $action eq 'delete') {
 		my $uuid = $c->param('uuid') || '';
-		my ($timer) = grep { ($_->{'uuid'} || '') eq $uuid } @{$timers};
+		my ($timer, $store) = $find_timer->($uuid);
 		if (!$timer) {
 			$error = 'missing';
 		}
@@ -594,17 +685,21 @@ sub action_23058 {
 				});
 			}
 			if ($action eq 'delete') {
-				@{$timers} = grep { ($_->{'uuid'} || '') ne $uuid } @{$timers};
+				my $list = $list_for->($store);
+				@{$list} = grep { ($_->{'uuid'} || '') ne $uuid } @{$list};
 			}
+			$mark_changed->($store);
 		}
 		elsif ($action eq 'delete') {
-			@{$timers} = grep { ($_->{'uuid'} || '') ne $uuid } @{$timers};
+			my $list = $list_for->($store);
+			@{$list} = grep { ($_->{'uuid'} || '') ne $uuid } @{$list};
+			$mark_changed->($store);
 		}
 	}
 	elsif ($action eq 'restore') {
 		my $uuid = $c->param('uuid') || '';
-		my ($timer) = grep { ($_->{'uuid'} || '') eq $uuid } @{$timers};
-		my $running = scalar grep { ($_->{'state'} || '') eq 'running' } @{$timers};
+		my ($timer, $store) = $find_timer->($uuid);
+		my $running = $running_count->();
 		if (!$timer) {
 			$error = 'missing';
 		}
@@ -639,14 +734,27 @@ sub action_23058 {
 					$timer->{'appt_uuid'} = $started->{'uuid'} if $started->{'uuid'};
 				}
 			}
+			$mark_changed->($store);
 			$poke = $timer->{'ends_at'};
 		}
 	}
 	elsif ($action eq 'clear_finished') {
-		@{$timers} = grep { ($_->{'state'} || '') eq 'running' } @{$timers};
+		my @keep_timers = grep { ($_->{'state'} || '') eq 'running' } @{$timers};
+		my @keep_notifications = grep { ($_->{'state'} || '') eq 'running' } @{$notifications};
+		if (scalar(@keep_timers) != scalar(@{$timers})) {
+			@{$timers} = @keep_timers;
+			$timers_changed = 1;
+		}
+		if (scalar(@keep_notifications) != scalar(@{$notifications})) {
+			@{$notifications} = @keep_notifications;
+			$notifications_changed = 1;
+		}
 	}
 
-	&subs::clock_timers_write($timers) unless length $error;
+	unless (length $error) {
+		&subs::clock_timers_write($timers) if $timers_changed;
+		&subs::clock_notifications_write($notifications) if $notifications_changed;
+	}
 	&subs::clock_lock_drop($lock);
 	&subs::clock_poke($now);
 	my $state = &subs::clock_state();

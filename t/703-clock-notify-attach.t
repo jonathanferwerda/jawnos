@@ -48,13 +48,15 @@ my $NOW = 1_700_000_000_000;   # epoch milliseconds (13 digits)
 	}
 }
 
-my (@written, $wrote, @appts, $open_uuid);
+my (@written, @written_notifications, $wrote, $wrote_notifications, @appts, $open_uuid);
 
 sub run_route {
-	my ($params, $timers_in) = @_;
+	my ($params, $timers_in, $notifications_in) = @_;
 	@written = ();
+	@written_notifications = ();
 	@appts = ();
 	$wrote = 0;
+	$wrote_notifications = 0;
 	$open_uuid = '';
 	my $c = ClockNotifyTestController->new(param => { action => 'start', label => 'Tea', %{ $params || {} } });
 	{
@@ -64,6 +66,8 @@ sub run_route {
 		local *subs::clock_lock_take = sub { 1 };
 		local *subs::clock_timers_read = sub { $timers_in || [] };
 		local *subs::clock_timers_write = sub { $wrote = 1; @written = @{ $_[0] || [] }; 1 };
+		local *subs::clock_notifications_read = sub { $notifications_in || [] };
+		local *subs::clock_notifications_write = sub { $wrote_notifications = 1; @written_notifications = @{ $_[0] || [] }; 1 };
 		local *subs::clock_lock_drop = sub { 1 };
 		local *subs::clock_poke = sub { 1 };
 		local *subs::clock_state = sub { {} };
@@ -78,20 +82,20 @@ sub run_route {
 		};
 		Manager::action_23058($c);
 	}
-	return ($c->{'rendered'} || {}, \@written);
+	return ($c->{'rendered'} || {}, \@written, \@written_notifications);
 }
 
 # A notification stores its app but leaves appt_uuid empty and starts nothing.
-my ($state, $out) = run_route({ seconds => 60, app => 'notes', kind => 'notification' });
+my ($state, $out, $notes_out) = run_route({ seconds => 60, app => 'notes', kind => 'notification' });
 is($state->{'ok'}, 1, 'a notification timer is accepted');
-is(scalar @{$out}, 1, 'one timer is written');
-is($out->[0]{'kind'}, 'notification', 'it is kept as a notification');
-is($out->[0]{'app'}, 'notes', 'the linked app is stored on the row');
-is($out->[0]{'appt_uuid'}, '', 'and no appointment is started at creation');
+is(scalar @{$notes_out}, 1, 'one timer is written');
+is($notes_out->[0]{'kind'}, 'notification', 'it is kept as a notification');
+is($notes_out->[0]{'app'}, 'notes', 'the linked app is stored on the row');
+is($notes_out->[0]{'appt_uuid'}, '', 'and no appointment is started at creation');
 is(scalar @appts, 0, 'no start is written for a notification');
 
 # A regular timer still starts its app at creation.
-($state, $out) = run_route({ seconds => 60, app => 'notes' });
+($state, $out, $notes_out) = run_route({ seconds => 60, app => 'notes' });
 is($out->[0]{'kind'}, 'timer', 'a plain timer stays a timer');
 is(scalar @appts, 1, 'a regular timer starts its app at creation');
 is($appts[0]{'type'}, 'start', 'as a start row');
@@ -103,11 +107,11 @@ my $done = subs::clock_normalize_timer({
 	uuid => 'restore-notify', label => 'Stretch', seconds => 120, state => 'done',
 	app => 'notes', kind => 'notification',
 });
-($state, $out) = run_route({ action => 'restore', uuid => 'restore-notify' }, [ $done ]);
+($state, $out, $notes_out) = run_route({ action => 'restore', uuid => 'restore-notify' }, [], [ $done ]);
 is($state->{'ok'}, 1, 'a finished notification can be restored');
-is($out->[0]{'state'}, 'running', 'it is running again');
-is($out->[0]{'app'}, 'notes', 'the app survives the restore');
-is($out->[0]{'appt_uuid'}, '', 'and restore starts no appointment');
+is($notes_out->[0]{'state'}, 'running', 'it is running again');
+is($notes_out->[0]{'app'}, 'notes', 'the app survives the restore');
+is($notes_out->[0]{'appt_uuid'}, '', 'and restore starts no appointment');
 is(scalar @appts, 0, 'no start is written on restore');
 
 # --- firing a notification ----------------------------------------------------

@@ -43,9 +43,11 @@ sub clock_tick {
 	eval {
 		my $alarms = &clock_alarms_read();
 		my $timers = &clock_timers_read();
+		my $notifications = &clock_notifications_read();
 		my $rings = &clock_rings_read();
 		my $alarms_changed = 0;
 		my $timers_changed = 0;
+		my $notifications_changed = 0;
 		my $rings_changed = 0;
 
 		foreach my $alarm (@{ $alarms }) {
@@ -152,11 +154,26 @@ sub clock_tick {
 			push @actions, [ 'timer', $timer, $now ];
 		}
 
+		# A shared notification fires on every machine it names, like an alarm.
+		# The notice dedupe seed and the deterministic appointment-start uuid keep
+		# the several firings from adding duplicate rows.
+		foreach my $notify (@{ $notifications }) {
+			next unless &clock_timer_targets_me($notify);
+			next unless ($notify->{'state'} || '') eq 'running';
+			next unless $notify->{'ends_at'} && $notify->{'ends_at'} <= $now + 500;
+			$notify->{'state'} = 'done';
+			$notify->{'ended_at'} = $notify->{'ends_at'};
+			$notifications_changed = 1;
+			$changed = 1;
+			push @actions, [ 'timer', $notify, $now ];
+		}
+
 		&clock_alarms_write($alarms) if $alarms_changed;
 		&clock_timers_write($timers) if $timers_changed;
+		&clock_notifications_write($notifications) if $notifications_changed;
 		&clock_rings_write($rings) if $rings_changed;
 		push @actions, [ 'device_sync', $alarms, $now ];
-		$next = &clock_next_wake($alarms, $timers, $now, $rings);
+		$next = &clock_next_wake($alarms, [ @{$timers}, @{$notifications} ], $now, $rings);
 	};
 	warn 'clock tick: ' . $@ if $@;
 	&clock_lock_drop($lock);

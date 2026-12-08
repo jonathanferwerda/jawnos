@@ -537,6 +537,21 @@ sub clock_alarm_targets_me {
 	return scalar grep { defined $_ && $_ eq $self } @{$machines};
 }
 
+# Does this timer run on this machine? A plain timer is local, so always yes. A
+# notification is shared like an alarm: 'all' or this machine's signatorial
+# targets it, and an empty list is a row from before sharing (every machine that
+# held it fired it).
+sub clock_timer_targets_me {
+	my $timer = shift;
+	return 1 unless ref $timer eq 'HASH' && ($timer->{'kind'} // '') eq 'notification';
+	my $machines = $timer->{'machines'};
+	return 1 unless ref $machines eq 'ARRAY' && scalar @{$machines};
+	return 1 if grep { defined $_ && $_ eq 'all' } @{$machines};
+	my $self = &signatorial_designer() || '';
+	return 0 unless length $self;
+	return scalar grep { defined $_ && $_ eq $self } @{$machines};
+}
+
 sub clock_sounds {
 	return [ @clock_sound_files ];
 }

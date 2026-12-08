@@ -53,12 +53,14 @@ my $NOW = 1_700_000_000_000;   # epoch milliseconds (13 digits)
 	}
 }
 
-my (@written, $wrote);
+my (@written, @written_notifications, $wrote, $wrote_notifications);
 
 sub run_route {
-	my ($params, $timers_in) = @_;
+	my ($params, $timers_in, $notifications_in) = @_;
 	@written = ();
+	@written_notifications = ();
 	$wrote = 0;
+	$wrote_notifications = 0;
 	my $c = ClockTimerTestController->new(param => { action => 'start', label => 'Tea', %{ $params || {} } });
 	{
 		no warnings 'redefine';
@@ -67,16 +69,18 @@ sub run_route {
 		local *subs::clock_lock_take = sub { 1 };
 		local *subs::clock_timers_read = sub { $timers_in || [] };
 		local *subs::clock_timers_write = sub { $wrote = 1; @written = @{ $_[0] || [] }; 1 };
+		local *subs::clock_notifications_read = sub { $notifications_in || [] };
+		local *subs::clock_notifications_write = sub { $wrote_notifications = 1; @written_notifications = @{ $_[0] || [] }; 1 };
 		local *subs::clock_lock_drop = sub { 1 };
 		local *subs::clock_poke = sub { 1 };
 		local *subs::clock_state = sub { {} };
 		local *subs::lang = sub { 'Timer' };
 		Manager::action_23058($c);
 	}
-	return ($c->{'rendered'} || {}, \@written);
+	return ($c->{'rendered'} || {}, \@written, \@written_notifications);
 }
 
-my ($state, $out) = run_route({ at => $NOW + 90_000 });
+my ($state, $out, $notes_out) = run_route({ at => $NOW + 90_000 });
 is($state->{'ok'}, 1, 'a future at is accepted');
 is(scalar @{$out}, 1, 'one timer is written');
 is($out->[0]{'seconds'}, 90, 'seconds is the ceiling of the delta');
@@ -108,21 +112,21 @@ is($out->[0]{'seconds'}, 359999, 'at the cap');
 is($out->[0]{'seconds'}, 120, 'no at still counts hours/minutes/seconds');
 is($out->[0]{'ends_at'}, $NOW + 120_000, 'from now');
 
-($state, $out) = run_route({ seconds => 30, silent => '1', kind => 'notification' });
-is($out->[0]{'silent'}, 1, 'the start route keeps silent');
-is($out->[0]{'kind'}, 'notification', 'and keeps the notification kind');
+($state, $out, $notes_out) = run_route({ seconds => 30, silent => '1', kind => 'notification' });
+is($notes_out->[0]{'silent'}, 1, 'the start route keeps silent');
+is($notes_out->[0]{'kind'}, 'notification', 'and keeps the notification kind');
 
 # --- restore recomputes ends_at but keeps silent and kind --------------------
 my $done = subs::clock_normalize_timer({
 	uuid => 'restore-me', label => 'Stretch', seconds => 120, state => 'done',
 	silent => 1, kind => 'notification',
 });
-($state, $out) = run_route({ action => 'restore', uuid => 'restore-me' }, [ $done ]);
+($state, $out, $notes_out) = run_route({ action => 'restore', uuid => 'restore-me' }, [], [ $done ]);
 is($state->{'ok'}, 1, 'a finished timer can be restored');
-is($out->[0]{'state'}, 'running', 'it is running again');
-is($out->[0]{'ends_at'}, $NOW + 120_000, 'ends_at is recomputed from seconds');
-is($out->[0]{'silent'}, 1, 'silent survives the restore');
-is($out->[0]{'kind'}, 'notification', 'kind survives the restore');
+is($notes_out->[0]{'state'}, 'running', 'it is running again');
+is($notes_out->[0]{'ends_at'}, $NOW + 120_000, 'ends_at is recomputed from seconds');
+is($notes_out->[0]{'silent'}, 1, 'silent survives the restore');
+is($notes_out->[0]{'kind'}, 'notification', 'kind survives the restore');
 
 # --- a finished timer's notice ------------------------------------------------
 my (@notes, @console, @device, @ui);

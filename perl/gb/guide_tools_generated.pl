@@ -357,11 +357,12 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'remind',
-		desc => 'make a reminder: it sets a Clock notification at "when" (silent when "silent" is 1). When the person\'s words name an activity or app (dinner, garbage), set "app" to that app and it will start when the notification fires. Use "kind": "appointment" to stage a start appointment and set a Clock alarm instead. Use it for "remind me in 20 minutes" or "remind me tomorrow at 9am"',
+		desc => 'make a reminder: it sets a Clock notification at "when" (silent when "silent" is 1). When the person\'s words name an activity or app (dinner, garbage), set "app" to that app and it will start when the notification fires. Leave "machines" out for this machine; set it to "all" (or "every") for every machine, or name the machines in the person\'s words ("the phone", "the table"), and the notification will ring there. Use "kind": "appointment" to stage a start appointment and set a Clock alarm instead. Use it for "remind me in 20 minutes" or "remind me tomorrow at 9am"',
 		example => '{"action":"remind","text":"take out the trash","when":"tomorrow at nine","app":"garbage"}',
 		args => {
 			'app' => 'garbage',
 			'kind' => 'notification',
+			'machines' => 'all',
 			'silent' => 1,
 			'text' => 'call Jordan',
 			'when' => 'tomorrow at nine',
