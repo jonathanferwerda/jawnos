@@ -593,5 +593,6 @@ like($help, qr/they run at the same\s+time/, 'the coding prompt says a batch run
 like($help, qr/Prefer patch to write/, 'the coding prompt tells the agent to prefer patch');
 like($help, qr/try jawncode first/, 'the coding prompt prefers jawncode for a Guide capability');
 like($help, qr/Say\s+"jawncode: \.\.\."/, 'and tells the agent to say so in the conversation');
+like($help, qr/with --guard/, 'and to run the source guard after regenerating');
 
 done_testing();

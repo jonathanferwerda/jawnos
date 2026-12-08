@@ -3424,7 +3424,9 @@ Rules:
   "v<version> - <summary>" once bumped.
 - When a task adds or changes a Guide capability, try jawncode first: edit
   perl/gb/app_actions.jawncode or perl/gb/guide_tools.jawncode, then run
-  perl scripts/jawncode_emit_registry.pl to regenerate the data. Say
+  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json
+  --module-out --tools-module-out to regenerate the data, and run the same
+  script with --guard to prove the source, fixture and modules agree. Say
   "jawncode: ..." in your final sentence so the person knows that is what you
   did. Add Perl only for a primitive, route or UI the language cannot express.
 - To give the Guide a runtime phrase without editing jawncode, use learn: it

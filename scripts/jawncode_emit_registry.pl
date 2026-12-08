@@ -11,6 +11,7 @@
 #   perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json \
 #       --module-out perl/gb/app_actions_generated.pl
 #   perl scripts/jawncode_emit_registry.pl --check --module-check
+#   perl scripts/jawncode_emit_registry.pl --guard
 #
 # The registry and the tier-3 contract are loaded the way t/628 loads them:
 # the same gb parts, help.pl, and the domain loader. The script chdir's to the
@@ -48,6 +49,7 @@ GetOptions(
 	'tools-module-out:s', 'tools-module-check', 'tools-module=s',
 	'policy-out:s', 'policy-check', 'policy=s',
 	'policy-module-out:s', 'policy-module-check', 'policy-module=s',
+	'guard',
 	'help|h',
 ) or usage(2);
 usage(0) if $opt{help};
@@ -66,6 +68,22 @@ usage(2) if $opt{'policy-check'} && defined $opt{'policy-out'};
 usage(2) if $opt{policy} && !$opt{'policy-check'};
 usage(2) if $opt{'policy-module'} && !$opt{'policy-module-check'};
 usage(2) if defined $opt{'policy-module-out'} && $opt{'policy-module-check'};
+
+# --guard is one read-only command that proves the checked-in sources, the
+# fixture and every generated module agree. It is what the Coding agent runs
+# after regenerating a declaration, and what CI runs before a push.
+if ($opt{guard}) {
+	usage(2) if grep { defined $opt{$_} }
+		qw(out fixture module-out module source-out tools-out tools-module-out tools-module policy-out policy-module-out policy-module);
+	usage(2) if defined $opt{policy};
+	$opt{check} = 1;
+	$opt{'source-check'} = 1;
+	$opt{'module-check'} = 1;
+	$opt{'tools-check'} = 1;
+	$opt{'tools-module-check'} = 1;
+	$opt{'policy-check'} = 1;
+	$opt{'policy-module-check'} = 1;
+}
 
 chdir $ROOT or die "jawncode_emit_registry: cannot enter $ROOT: $!\n";
 
@@ -422,6 +440,18 @@ elsif (!$opt{check} && !$opt{'module-check'} && !defined $opt{'module-out'}
 	&& !$opt{'policy-module-check'} && !defined $opt{'policy-module-out'}) {
 	binmode STDOUT, ':raw';
 	print $document;
+}
+
+if ($opt{guard}) {
+	if (@failures) {
+		print STDERR "\njawncode source guard: the checked-in artifacts are stale.\n"
+			. "Regenerate them from the sources, then run the guard again:\n"
+			. "  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --policy-module-out\n"
+			. "  perl scripts/jawncode_emit_registry.pl --guard\n";
+	}
+	else {
+		print STDERR "jawncode source guard: sources, fixture and modules are current.\n";
+	}
 }
 
 exit(@failures ? 1 : 0);
@@ -872,6 +902,8 @@ usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
                                 [--tools-module-out [PATH] | --tools-module-check [--tools-module PATH]]
                                 [--policy-out [PATH] | --policy-check [--policy PATH]]
                                 [--policy-module-out [PATH] | --policy-module-check [--policy-module PATH]]
+                                [--guard]
+  --guard               check both sources, the fixture and every data module together
   --out PATH            write the canonical app-action JSON document (default stdout)
   --check               compare the app-action document to the pinned fixture
   --fixture PATH        compare against PATH instead of t/fixtures/jawncode-app-actions.json

@@ -600,6 +600,14 @@ The data modules keep each scalar's own type, so a string that merely looks
 numeric (`"180"`, `"20"`) stays a string and a number literal (`0`) stays a
 number.
 
+`--guard` is the one read-only check that catches an unregenerated source: it
+compiles both checked-in sources, compares the app document to the fixture, and
+compares the app, guide-tool and policy data modules. A stale artifact exits 1
+and prints the regenerate command
+(`--out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --policy-module-out`).
+The Coding agent runs it after editing a declaration, and `t/735` pins the guard
+and its refusal of a write option.
+
 ### The runtime flip
 
 `perl/gb/14_app_actions_registry.pl` runs after the last hand-written part. It
