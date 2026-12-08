@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4876 - stage: document delete/tombstone and the Yamaha adapter
+- Stage: add the Yamaha YXC network adapter
+- stage: delete scenes, modes and devices with durable tombstones
 - v0.1.4875 - music: end an episode from the engine's real end, and keep a post-credits tail
 - v0.1.4874 - health: let the voice greet first and lead the rail with a rest pill
 - v0.1.4873 - help: list learned jawncode abilities with their source

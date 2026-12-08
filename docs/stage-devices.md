@@ -37,7 +37,7 @@ vocabulary. The stored shape is:
 | `uuid` | Optional stable identity. It rides in the payload and is preserved. |
 | `room` | The place the device belongs to, as a key (`living_room`). |
 | `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
-| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. Only `ir` and `sound` are implemented in this slice. |
+| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. `ir`, `sound` and `network` (generic HTTP or Yamaha YXC) are implemented. |
 | `host` | The machine or board that executes the driver. |
 | `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. For the sound driver it is the Sound output id (or the input id when `sound_kind` is `input`). |
 | `sound_kind` | The sound driver's side of the machine's audio: `output` (the default, an output sink) or `input` (a source). |
@@ -237,8 +237,9 @@ The store is the table-backed `stage_device` collection; the sound driver does
 not add a table of its own.
 
 The IR, Sound and HTTP `network` drivers are implemented; the network command map is
-documented in `docs/stage-network-driver.md`. Pin/relay/PWM outputs, vendor
-network adapters, DMX and lighting deliberately return unsupported in this slice.
+documented in `docs/stage-network-driver.md`, and the Yamaha YXC adapter in
+`docs/stage-yamaha.md`. Pin/relay/PWM outputs, other vendor adapters, DMX and
+lighting deliberately return unsupported in this slice.
 
 ## The scene alias/referent index
 
@@ -304,10 +305,10 @@ access row was needed.
 ## Deliberately not built
 
 - The mode/DSP mapping for the sound driver: a mode is recorded and skipped.
-- A vendor network receiver adapter (Yamaha/Pioneer/Denon/Sonos/smart TV),
-  pairing and discovery. The generic HTTP command map has landed; its device
-  fields (`protocol`, `commands`, `headers`) are documented in
-  `docs/stage-network-driver.md`.
+- Other vendor network receiver adapters (Pioneer/Denon/Sonos/smart TV),
+  pairing and discovery. The generic HTTP command map and the Yamaha YXC
+  adapter have landed; their device fields are documented in
+  `docs/stage-network-driver.md` and `docs/stage-yamaha.md`.
 - Pin, relay and PWM output through the embedded board.
 - DMX/Art-Net/sACN and the lighting engine.
 - Credentials storage in the device record; only `credentials_ref` is kept.
@@ -318,8 +319,8 @@ access row was needed.
 ## Next step
 
 `stage_apply_step` now applies a resolved device volume and mute through Sound,
-sends a configured HTTP command through the network driver, and records a mode
-without pretending a DSP exists. The next engine-shaped change is the mode/DSP
-mapping or a vendor network adapter behind the same contract. The `stage_device`
-table and its delete/tombstone path have landed; the alias index and the IR
-driver do not need to move.
+sends a configured HTTP command or drives the Yamaha YXC adapter, and records a
+mode without pretending a DSP exists. The next engine-shaped change is the
+mode/DSP mapping or another vendor adapter behind the same contract. The
+`stage_device` table and its delete/tombstone path have landed; the alias index
+and the IR driver do not need to move.
