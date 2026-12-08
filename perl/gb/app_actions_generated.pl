@@ -247,6 +247,27 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'health',
+		do => 'feel',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/wellness/appointments',
+		desc => 'record a feeling as a feel appointment with intensity and polarity',
+		params => {
+			'feeling' => 'the feeling, in a few words (required)',
+			'intensity' => 'how strong, 0 to 100',
+			'notes' => 'the person\'s own words',
+			'person' => 'whose feeling, a person app; defaults to me',
+			'polarity' => 'how pleasant, 0 to 100',
+			'subtype' => 'physical, emotional or psychological',
+		},
+		required => {
+			'feeling' => 'what you feel',
+		},
+		confirm => 'I can record how you are feeling.',
+		speaks => 1,
+	},
+	{
 		app => 'box_office',
 		do => 'requests',
 		kind => 'read',

@@ -139,6 +139,10 @@ like($controller, qr/\$op eq 'feel'/, 'the appointment route records a feeling')
 like($controller, qr/\$op eq 'subject'/, 'the appointment route remembers the person');
 like($controller, qr/setting => 'subject'/, 'the remembered person is a setting');
 like($controller, qr/measures => encode_json/, 'a feeling carries its measures');
+like($controller, qr/^sub _health_feel_parse\b/m, 'a description is parsed into feelings');
+like($controller, qr/^sub _health_feel_clean\b/m, 'the parsed feelings are cleaned to the closed vocabulary');
+like($controller, qr/evaluation_model_call_role/, 'the parser asks the model');
+like($controller, qr/_health_feel_parse\(\$text\)/, 'a description is split before it is written');
 like($template, qr/id="health_subject"/, 'the page has a person picker');
 like($template, qr/id="health_feel_text"/, 'the page has the how-are-you-feeling prompt');
 like($template, qr/How are you feeling\?/, 'the prompt asks how you feel');

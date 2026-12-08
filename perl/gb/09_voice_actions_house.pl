@@ -291,6 +291,31 @@ push @gb::app_actions_fallback, (
 		},
 	},
 
+	# ---- Health feelings -------------------------------------------------
+	{
+		app => 'health', do => 'feel', kind => 'write',
+		method => 'post', route => '/manager/wellness/appointments',
+		params => {
+			feeling => 'the feeling, in a few words (required)',
+			person => 'whose feeling, a person app; defaults to me',
+			subtype => 'physical, emotional or psychological',
+			intensity => 'how strong, 0 to 100',
+			polarity => 'how pleasant, 0 to 100',
+			notes => 'the person\'s own words',
+		},
+		required => { feeling => 'what you feel' },
+		desc => 'record a feeling as a feel appointment with intensity and polarity',
+		confirm => 'I can record how you are feeling.',
+		speech => sub {
+			my ($d) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			my $a = (ref $d->{'appointment'} eq 'HASH') ? $d->{'appointment'} : {};
+			my $feeling = $a->{'feeling'} // '';
+			$feeling = &subs::format_name($feeling) if length $feeling;
+			return length $feeling ? 'Recording ' . $feeling . '.' : 'I recorded that feeling.';
+		},
+	},
+
 	# ---- Box office (the ticket desk) ------------------------------------
 	{
 		app => 'box_office', do => 'requests', kind => 'read',

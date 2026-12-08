@@ -320,6 +320,12 @@
       },
       {
          "app" : "health",
+         "do" : "feel",
+         "name" : "health_feel",
+         "source" : "(define-capability (health_feel)\n  (words \"record a feeling as a feel appointment with intensity and polarity\")\n  (desc \"record a feeling as a feel appointment with intensity and polarity\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/wellness/appointments\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you record a feeling as a feel appointment with intensity and polarity?\" \"please record a feeling as a feel appointment with intensity and polarity\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can record how you are feeling.\")\n  (speech builtin)\n  (slots\n    (feeling string \"the feeling, in a few words (required)\" required \"what you feel\")\n    (intensity string \"how strong, 0 to 100\")\n    (notes string \"the person's own words\")\n    (person string \"whose feeling, a person app; defaults to me\")\n    (polarity string \"how pleasant, 0 to 100\")\n    (subtype string \"physical, emotional or psychological\")\n  )\n  (does (app \"health\" \"feel\" (feeling $feeling) (intensity $intensity) (notes $notes) (person $person) (polarity $polarity) (subtype $subtype)))\n)\n"
+      },
+      {
+         "app" : "health",
          "do" : "search",
          "name" : "health_search",
          "source" : "(define-capability (health_search)\n  (words \"search the house's records, with the private ones only while the health grant is open\")\n  (desc \"search the house's records, with the private ones only while the health grant is open\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/wellness/search\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you search the house's records, with the private ones only while the health grant is open?\" \"please search the house's records, with the private ones only while the health grant is open\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (q string \"the words to look for in the house's records (required)\" required \"what to look for\")\n  )\n  (does (app \"health\" \"search\" (q $q)))\n)\n"

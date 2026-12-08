@@ -393,8 +393,33 @@ sub action_92331 {
 	# body kind and zone are named, a body-map experience too.
 	$op = 'feel' if !length $op && length($c->param('feeling') // '');
 	if ($op eq 'feel') {
+		my $text = _health_text($c->param('feeling'), 500);
+		my $structured = length($c->param('subtype') // '') || length($c->param('intensity') // '')
+			|| length($c->param('polarity') // '') || length($c->param('kind') // '');
+		# A free description ("tired and a bit anxious") is split into the feelings
+		# it names; a short single feeling, or one that already carries structure,
+		# is written as it was posted.
+		if (!$structured && ($text =~ /\s/ || length($text) > 24)) {
+			my $split = _health_feel_parse($text);
+			if (ref $split eq 'ARRAY' && @{$split}) {
+				my @written;
+				foreach my $f ( @{$split} ) {
+					my $r = _health_feel_write($c, {
+						%{$f},
+						person => $c->param('person'),
+						source => ($c->param('source') || 'self'),
+						notes => $text,
+					});
+					push @written, $r->{'appointment'} if $r->{'ok'} && ref $r->{'appointment'} eq 'HASH';
+				}
+				if (@written) {
+					$c->render(json => { ok => 1, feelings => \@written });
+					return;
+				}
+			}
+		}
 		my $r = _health_feel_write($c, {
-			feeling => $c->param('feeling'), person => $c->param('person'),
+			feeling => $text, person => $c->param('person'),
 			subtype => $c->param('subtype'), intensity => $c->param('intensity'),
 			polarity => $c->param('polarity'), source => $c->param('source'),
 			notes => $c->param('notes'), kind => $c->param('kind'),
@@ -1294,6 +1319,68 @@ sub _health_feel_write {
 			source => $source, person => $subject, timestamp => 0 + $now,
 		},
 	};
+}
+
+# Reduce the model's feelings to the closed vocabulary the write accepts: an
+# unknown kind or zone is dropped, the numbers are clamped, and each feeling is
+# slugged. The model only names what it read; this is the gate that trusts none
+# of it.
+sub _health_feel_clean {
+	my ($raw) = @_;
+	my $list = (ref $raw eq 'ARRAY') ? $raw
+		: (ref $raw eq 'HASH' && ref $raw->{'feelings'} eq 'ARRAY') ? $raw->{'feelings'}
+		: [];
+	my @out;
+	foreach my $row ( @{$list} ) {
+		next unless ref $row eq 'HASH';
+		my $feeling = lc(_health_text($row->{'feeling'} // $row->{'kind'} // '', 80));
+		$feeling =~ s/[^a-z0-9]+/_/g;
+		$feeling =~ s/^_+|_+$//g;
+		$feeling = substr($feeling, 0, 60);
+		$feeling =~ s/_+$//;
+		next unless length $feeling;
+		my $subtype = lc(_health_text($row->{'subtype'} // '', 20));
+		$subtype = '' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
+		my $kind = lc(_health_text($row->{'kind'} // '', 40));
+		$kind = '' unless $health_kind_names{$kind};
+		my $zone = $row->{'zone'} // '';
+		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
+		$zone = '' unless $health_zone_names{$zone};
+		push @out, {
+			feeling => $feeling,
+			($subtype ? (subtype => $subtype) : ()),
+			($kind ? (kind => $kind) : ()),
+			($zone ? (zone => $zone) : ()),
+			intensity => _health_clamp_number($row->{'intensity'}, 0, 100, 60),
+			polarity => _health_clamp_number($row->{'polarity'}, 0, 100, 50),
+		};
+		last if @out >= 8;
+	}
+	return \@out;
+}
+
+# Split one description into the feelings it names. The model proposes; the
+# cleaning above is what decides what is written. A failed or empty read returns
+# [], and the caller records the whole phrase as one feeling instead.
+sub _health_feel_parse {
+	my ($text) = @_;
+	$text = _health_text($text, 500);
+	return [] unless length $text;
+	my $system = 'You read one description of how a person feels and split it into separate feelings. '
+		. 'Reply with exactly one JSON object and nothing else: '
+		. '{"feelings":[{"feeling":"a short snake_case name",'
+		. '"subtype":"physical|emotional|psychological","intensity":0-100,"polarity":0-100,'
+		. '"kind":"pain|headache|sore_throat|cold|flu|fever|swelling|numbness|stiffness|fatigue|anxiety|low_mood|joy or empty",'
+		. '"zone":"a body zone or empty"}]}. '
+		. 'intensity is how strong; polarity is how pleasant (0 unpleasant, 100 pleasant). '
+		. 'Use one entry per distinct feeling. Never invent a feeling the words do not support.';
+	my ($out) = eval {
+		&subs::evaluation_model_call_role('help_assistant', $system,
+			'USER: ' . $text . "\n\nReply with the JSON object.",
+			&subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
+	};
+	my $raw = eval { &subs::json_from_model($out) } || {};
+	return _health_feel_clean($raw);
 }
 
 1;
