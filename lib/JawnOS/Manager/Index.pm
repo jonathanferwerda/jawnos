@@ -225,6 +225,7 @@ our %SUB = (
 	'guide_length_words'                     => 'JawnOS/Manager/Part29.pm',
 	'guide_message_warranty'                 => 'JawnOS/Manager/Part29.pm',
 	'guide_open_target'                      => 'JawnOS/Manager/Part29.pm',
+	'guide_play_music_machine'               => 'JawnOS/Manager/Part28.pm',
 	'guide_promote_delete'                   => 'JawnOS/Manager/Part29.pm',
 	'guide_promote_staged'                   => 'JawnOS/Manager/Part28.pm',
 	'guide_promote_update'                   => 'JawnOS/Manager/Part29.pm',

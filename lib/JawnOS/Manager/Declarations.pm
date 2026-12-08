@@ -569,6 +569,7 @@ sub guide_undo_pop;
 sub guide_refresh_app;
 sub guide_promote_update;
 sub guide_promote_delete;
+sub guide_play_music_machine;
 sub guide_apply_schedule;
 sub _guide_fill;
 sub _guide_read_route;

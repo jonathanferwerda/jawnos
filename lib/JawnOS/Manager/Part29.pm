@@ -934,7 +934,7 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 	# a binding and the voice's remote executor all share one answer.
 	if ($name eq 'play_music') {
 		my %p;
-		foreach my $k (qw(query shuffle add)) {
+		foreach my $k (qw(query machine shuffle add)) {
 			next unless defined $action->{$k} && !ref $action->{$k};
 			$p{$k} = $action->{$k};
 		}
@@ -1645,6 +1645,11 @@ sub _guide_primitive_execute($c, $prim, $p, $action, $opts) {
 		my $q = defined $p->{'query'} ? $p->{'query'} : '';
 		$q = '' if ref $q;
 		$q =~ s/^\s+|\s+$//g;
+		# A program step or learned verb can name another machine. The shared
+		# relay answers it and never falls back to a local search; no machine (or
+		# this machine) keeps the local path below.
+		my $machine_answer = &guide_play_music_machine($c, $p);
+		return $machine_answer if defined $machine_answer;
 		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
 			my $state = eval { &music_transport_state() } || {};
 			my $file = $state->{'file'} // '';
@@ -1885,7 +1890,7 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 			}
 			elsif ($prim eq 'play_music') {
 				my %a = (action => 'play_music');
-				foreach my $k (qw(query shuffle add)) {
+				foreach my $k (qw(query machine shuffle add)) {
 					next unless exists $p->{$k};
 					my $xv = $subst->($p->{$k}, $vals, $err);
 					return () if length $$err;

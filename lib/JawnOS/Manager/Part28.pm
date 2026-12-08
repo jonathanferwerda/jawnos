@@ -713,6 +713,53 @@ sub remote_command_run($c, $data) {
 	return { ok => 1, action => $action, observation => $obs };
 }
 
+# A play that names another machine is one answer for both the top-level
+# executor and a program step. Returns the spoken result when a machine was
+# named and handled; returns undef when no machine was named (or the name is
+# this machine), so the caller keeps its local play path. It never calls the
+# local primitive, so a program step cannot recurse back into itself.
+sub guide_play_music_machine($c, $action) {
+	$action = {} unless ref $action eq 'HASH';
+	my $named = $action->{'machine'} // '';
+	$named = '' if ref $named;
+	$named =~ s/^\s+|\s+$//g;
+	return undef unless length $named && $named !~ /^(?:local|me|this|here)$/i;
+	my $q = $action->{'query'} // '';
+	$q = '' if ref $q;
+	$q =~ s/^\s+|\s+$//g;
+	my $uuid = &Manager::remote_machine_by_words($named);
+	$uuid = $named unless length $uuid;
+	my $row = eval { &music_remote_row($uuid) };
+	return 'I could not find a reachable machine called "' . $named . '".'
+		unless $row && $row->{'uuid'};
+	my $label = $row->{'hostname'} || $row->{'fqdn'} || $named;
+	my $me = eval { &subs::signatorial_designer() } || '';
+	return undef if length $me && (($row->{'signatorial'} // '') eq $me);
+	if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
+		my $reply = eval { &music_remote_send($c, $uuid, '/music/transport', { action => 'play' }) }
+			|| { ok => 0, error => 'that machine did not answer' };
+		return $reply->{'ok'}
+			? ('Resumed the music on ' . $label . '.')
+			: ($reply->{'error'} || ('I could not reach ' . $label . '.'));
+	}
+	my $reply = eval {
+		&music_remote_send($c, $uuid, '/music/play_search', {
+			query => $action->{'query'},
+			shuffle => ($action->{'shuffle'} ? 1 : 0),
+			add => ($action->{'add'} ? 1 : 0),
+		})
+	} || { ok => 0, error => 'that machine did not answer' };
+	return $reply->{'error'} || ('I could not play that on ' . $label . '.')
+		unless $reply->{'ok'};
+	my $title = $reply->{'title'} // '';
+	my $count = 0 + ($reply->{'count'} // 0);
+	return $reply->{'add'}
+		? ('added ' . $title . ' to the playlist on ' . $label)
+		: ($count > 1
+			? ('now playing ' . $count . ' matches on ' . $label)
+			: ('now playing ' . $title . ' on ' . $label));
+}
+
 # Run one action here. Client effects go to our own tabs over the websocket;
 # anything that is only words is answered directly.
 sub remote_command_execute($c, $action) {
@@ -804,48 +851,11 @@ sub remote_command_execute($c, $action) {
 		my $q = $action->{'query'};
 		$q = '' if ref $q;
 		$q =~ s/^\s+|\s+$//g;
-		# A named machine moves a named play to that machine's own library: the
-		# signed music relay runs the search there, so the peer needs no model
-		# turn and this machine never plays it. A bare play with a machine is that
-		# machine's transport resume. A machine that cannot be reached is named
-		# back, never replaced with a local play.
-		my $named = $action->{'machine'} // '';
-		$named = '' if ref $named;
-		$named =~ s/^\s+|\s+$//g;
-		if (length $named && $named !~ /^(?:local|me|this|here)$/i) {
-			my $uuid = &Manager::remote_machine_by_words($named);
-			$uuid = $named unless length $uuid;
-			my $row = eval { &music_remote_row($uuid) };
-			return 'I could not find a reachable machine called "' . $named . '".'
-				unless $row && $row->{'uuid'};
-			my $label = $row->{'hostname'} || $row->{'fqdn'} || $named;
-			my $me = eval { &subs::signatorial_designer() } || '';
-			if (!(length $me && (($row->{'signatorial'} // '') eq $me))) {
-				if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
-					my $reply = eval { &music_remote_send($c, $uuid, '/music/transport', { action => 'play' }) }
-						|| { ok => 0, error => 'that machine did not answer' };
-					return $reply->{'ok'}
-						? ('Resumed the music on ' . $label . '.')
-						: ($reply->{'error'} || ('I could not reach ' . $label . '.'));
-				}
-				my $reply = eval {
-					&music_remote_send($c, $uuid, '/music/play_search', {
-						query => $action->{'query'},
-						shuffle => ($action->{'shuffle'} ? 1 : 0),
-						add => ($action->{'add'} ? 1 : 0),
-					})
-				} || { ok => 0, error => 'that machine did not answer' };
-				return $reply->{'error'} || ('I could not play that on ' . $label . '.')
-					unless $reply->{'ok'};
-				my $title = $reply->{'title'} // '';
-				my $count = 0 + ($reply->{'count'} // 0);
-				return $reply->{'add'}
-					? ('added ' . $title . ' to the playlist on ' . $label)
-					: ($count > 1
-						? ('now playing ' . $count . ' matches on ' . $label)
-						: ('now playing ' . $title . ' on ' . $label));
-			}
-		}
+		# A named machine's play is shared with a program step; it returns undef
+		# when no machine (or this machine) was named, so the local path below
+		# still answers.
+		my $machine_answer = &guide_play_music_machine($c, $action);
+		return $machine_answer if defined $machine_answer;
 		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
 			my %p = map { $_ => $action->{$_} }
 				grep { defined $action->{$_} && !ref $action->{$_} } qw(query shuffle add);
