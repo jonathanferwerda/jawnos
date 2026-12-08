@@ -62,6 +62,59 @@ use IPC::Open2 qw(open2);
 
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
+# The Display app's remote settings, one allowlist shared by the sending half
+# (set_remote refuses before anything reaches the wire) and the receiving half
+# (remote_setting is the only writer). A setting is a name, not a payload: an
+# unknown key or a value outside the shape the app renders is refused with a
+# sentence the Display page can show. Returns (ok, error, cleaned value).
+my $display_remote_validate = sub {
+	my ($setting, $value) = @_;
+	$setting = '' unless defined $setting && !ref $setting;
+	$value = '' unless defined $value && !ref $value;
+	$value =~ s/^\s+|\s+$//g;
+	my %allowed = map { $_ => 1 } qw(screensaver_style screensaver_timeout ui_zoom wallpaper wallpaper_opacity);
+	unless ($allowed{$setting}) {
+		return (0, 'unsupported display setting: ' . (length $setting ? $setting : '(none)'), undef);
+	}
+	if ($setting eq 'screensaver_style') {
+		return (0, 'screensaver_style must be cartoon, art, or slideshow', undef)
+			unless $value =~ /^(?:cartoon|art|slideshow)$/;
+		return (1, undef, $value);
+	}
+	if ($setting eq 'screensaver_timeout') {
+		return (0, 'screensaver_timeout must be a length such as 30s or 3m, or a number of minutes', undef)
+			unless length($value) <= 40
+				&& $value =~ /^[0-9]{1,4}(?:\s*(?:s|m|h|sec|secs|min|mins|hour|hours))?$/i;
+		return (1, undef, $value);
+	}
+	if ($setting eq 'ui_zoom') {
+		return (0, 'ui_zoom must be a whole number from 20 to 200', undef)
+			unless $value =~ /^[0-9]{1,3}$/ && $value >= 20 && $value <= 200;
+		return (1, undef, 0 + $value);
+	}
+	if ($setting eq 'wallpaper') {
+		return (1, undef, $value) if $value eq 'plain' || $value eq 'shuffle';
+		if ($value =~ /^landscape:(.*)$/s) {
+			my $file = $1;
+			return (1, undef, $value)
+				if length($file) <= 120 && $file =~ /^[A-Za-z0-9][A-Za-z0-9._ -]*$/;
+			return (0, 'the wallpaper picture name must be letters, numbers, dots, dashes, underscores, or spaces', undef);
+		}
+		if ($value =~ /^house:(.*)$/s) {
+			my $uuid = $1;
+			return (1, undef, $value) if length($uuid) <= 64 && $uuid =~ /^[A-Za-z0-9_-]+$/;
+			return (0, 'the house wallpaper id is not valid', undef);
+		}
+		return (0, 'wallpaper must be plain, shuffle, landscape:<picture>, or house:<id>', undef);
+	}
+	if ($setting eq 'wallpaper_opacity') {
+		return (0, 'wallpaper_opacity must be a number from 0 to 1', undef)
+			unless $value =~ /^(?:0|1|0?\.[0-9]+|1\.0+)$/ && $value >= 0 && $value <= 1;
+		return (1, undef, 0 + $value);
+	}
+	return (0, 'unsupported display setting: ' . $setting, undef);
+};
+
 # POST /manager/ide/folder_toggle
 sub action_30882 {
 	my $c = shift;
@@ -846,6 +899,109 @@ sub action_34998 {
 		});
 	} || { ok => 0, error => 'the translator did not answer' };
 	$c->render(json => $res);
+}
+
+# GET /manager/display/machines
+# The Display app's machine picker: this house's linked peers, minus this
+# machine, with only the fields a picker needs. A roster row also carries the
+# peer cookie and pubkey; neither leaves this action.
+sub action_73801 {
+	my $c = shift;
+	my $self_signatorial = &subs::signatorial_designer();
+	my @machines;
+	foreach my $rm ( @{ &subs::remote_machine_lister() || [] } ) {
+		next unless ref $rm eq 'HASH';
+		my $signatorial = defined $rm->{'signatorial'} ? $rm->{'signatorial'} : '';
+		next if length $self_signatorial && $signatorial eq $self_signatorial;
+		my $name = $rm->{'hostname'} || $rm->{'fqdn'} || $signatorial;
+		next unless defined $name && length $name;
+		push @machines, {
+			uuid        => $rm->{'uuid'} // '',
+			name        => $name,
+			signatorial => $signatorial,
+			# connection is the reconnecter's live flag; a mirror on our own
+			# network is reachable even before its own tick marks it active.
+			reachable   => ((($rm->{'connection'} // '') eq 'active') || (($rm->{'lan'} // '') eq 'yes')) ? 1 : 0,
+			privilege   => $rm->{'privilege'} // '',
+			grant_scope => $rm->{'grant_scope'} // '',
+		};
+	}
+	$c->render(json => { ok => 1, machines => \@machines });
+}
+
+# POST /manager/display/set_remote
+# The local half: this machine asks a linked peer to change one display value.
+# The request rides the signed peer rail, so the peer proves this machine by its
+# pinned key and the roster grant - never by a shared secret in the form.
+sub action_73802 {
+	my $c = shift;
+	my $machine = $c->param('machine') // '';
+	$machine =~ s/^\s+|\s+$//g;
+	return $c->render(json => { ok => 0, error => 'no machine selected' }) unless length $machine;
+	my $setting = $c->param('setting');
+	my ($valid, $why, $clean) = $display_remote_validate->($setting, $c->param('value'));
+	return $c->render(json => { ok => 0, error => $why }) unless $valid;
+	my $rm = &subs::remote_machine_lister({ uuid => $machine, limit => 1 });
+	$rm = &subs::remote_machine_lister({ signatorial => $machine, limit => 1 })
+		unless $rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'});
+	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
+		$rm = &subs::db_select('remote_machines', undef, { signatorial => $machine })->hashes->[0];
+	}
+	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
+		return $c->render(json => { ok => 0, error => 'no such machine' });
+	}
+	$rm = &remote_useragent_maker({ signatorial => $rm->{'signatorial'}, rm => $rm });
+	my $label = (ref $rm eq 'HASH' && ($rm->{'hostname'} || $rm->{'fqdn'} || $rm->{'signatorial'})) || $machine;
+	unless (ref $rm eq 'HASH' && $rm->{'ua'}) {
+		return $c->render(json => { ok => 0, error => 'that machine is not reachable' });
+	}
+	my $url = ($rm->{'manager'} || '') . '/manager/display/remote_setting';
+	# A settings write is small and interactive: never hold the worker for the
+	# snapshot agent's minute, and let a peer's refusal come back as an answer.
+	$rm->{'ua'}->inactivity_timeout(15);
+	my $res = eval {
+		$rm->{'ua'}->post($url => form => {
+			signatorial => &subs::signatorial_designer(),
+			setting     => $setting,
+			value       => $clean,
+			timestamp   => &subs::rightNow(),
+		})->result;
+	};
+	my $status = ($res && $res->code) ? $res->code : 0;
+	unless ($res && $res->is_success) {
+		my $error = $status == 403
+			? $label . ' has not granted this machine the Trusted rung (display settings need it)'
+			: 'no reply from ' . $label;
+		return $c->render(json => { ok => 0, error => $error });
+	}
+	my $parsed = eval { decode_json $res->body };
+	unless ($parsed && ref $parsed eq 'HASH') {
+		return $c->render(json => { ok => 0, error => $label . ' gave an unexpected answer' });
+	}
+	$parsed->{'machine'} = $label unless defined $parsed->{'machine'};
+	$c->render(json => $parsed);
+}
+
+# POST /manager/display/remote_setting
+# The peer half: a roster machine whose key proves it, at the Trusted rung,
+# writes one display value here. Both this device's row and its class row are
+# written, so a phone and a computer each read their own value, then the config
+# cache is dropped so the next page load picks it up.
+sub action_73803 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)) { $c->rendered(403); return; }
+	# A display write is configuration: `command` maps to the Trusted rung in
+	# subs::peer_action_scope, the same rung remote_upgrade needs.
+	unless (&subs::peer_allows($c, $rm, 'command')) { $c->rendered(403); return; }
+	my $setting = $c->param('setting');
+	my ($valid, $why, $clean) = $display_remote_validate->($setting, $c->param('value'));
+	return $c->render(json => { ok => 0, error => $why }) unless $valid;
+	&subs::setting_setter({ app => 'misc', setting => $setting, value => $clean, device => &subs::signatorial_designer() });
+	&subs::setting_setter({ app => 'misc', setting => $setting, value => $clean, device => &subs::device_setter() });
+	&subs::cache_delete({ app => '__president', context => 'config' });
+	$c->render(json => { ok => 1, setting => $setting, value => $clean, note => 'applies on the next load' });
 }
 
 1;

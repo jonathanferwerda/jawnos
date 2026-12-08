@@ -40,6 +40,9 @@ sub routes {
 	[35597, 'post', '/manager/resolve/alias/remove', 'action_35597'],
 	[35739, 'post', '/manager/remote_command', 'action_35739'],
 	[35774, 'post', '/manager/remote_command/send', 'action_35774'],
+	[73801, 'get', '/manager/display/machines', 'action_73801'],
+	[73802, 'post', '/manager/display/set_remote', 'action_73802'],
+	[73803, 'post', '/manager/display/remote_setting', 'action_73803'],
 	[92031, 'post', '/manager/activity', 'action_92031'],
 	);
 }
