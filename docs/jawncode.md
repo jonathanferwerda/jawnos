@@ -145,6 +145,17 @@ person's words compile to the definition above, which is approved and merged at
 once because a read moves nothing. A reading is live: never a cached number, and
 a value it cannot find is reported, not guessed.
 
+The Help window's **What I've learned** panel lists every active reading above
+the rule suggestions, read from `GET /manager/help/readings`. A row shows the
+name (underscores become spaces), the words that call it up, the jawncode
+`source` behind a disclosure, and a **Forget** button. Forget posts the row's
+`uuid` to `POST /manager/agent_tools/disable`: the name leaves
+`__president/agent_definitions`, the row keeps a `disabled` note, and the next
+question reads the page instead of the element. The definitions are still data,
+never eval'd; the panel only shows what the compiler already accepted. The same
+control sits on the associate's "got it" line, so a reading can be dropped right
+after the drag that taught it.
+
 ## Programs: one utterance, several intents
 
 A `program` is an ordered plan over declared capabilities, each step carrying

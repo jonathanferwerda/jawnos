@@ -2386,10 +2386,94 @@ sub action_37720 {
 		unless ref $merged eq 'HASH' && $merged->{'ok'};
 	$c->render(json => {
 		ok => 1,
+		uuid => $uuid,
 		name => ($valid->{'name'} // ''),
 		value => $value,
 		speech => 'Got it.',
 	});
+}
+
+# GET /manager/help/readings
+#
+# The learned page reads the Help window lists under "Learned readings". A
+# reading is a merged definition whose whole body is one `page` term; the
+# executor hands that term to the browser, so the panel can show the source and
+# offer a Forget button. The merged rows name the uuid, but the compiled bundle
+# and the source come from the active list: a disabled reading leaves that list
+# and a setting that has not synced still contributes its row.
+sub action_37721 {
+	my $c = shift;
+	my $rows = eval { &subs::agent_tool_list({ kind => 'definition', status => 'merged' }) };
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my $active = eval { &subs::agent_tool_active_definitions() };
+	$active = [] unless ref $active eq 'ARRAY';
+	my %active = map { ($_->{'name'} // '') => $_ }
+		grep { ref $_ eq 'HASH' && length($_->{'name'} // '') } @{$active};
+	my @readings;
+	foreach my $listed (@{$rows}) {
+		next unless ref $listed eq 'HASH';
+		my $uuid = $listed->{'uuid'} // '';
+		next unless length $uuid;
+		my $row = eval { &subs::agent_tool_get($uuid) };
+		next unless ref $row eq 'HASH' && ref $row->{'spec'} eq 'HASH';
+		my $spec = $row->{'spec'};
+		my $compiled = $spec->{'compiled'};
+		my ($name, $target, $app) = &_help_reading_page($compiled);
+		next unless defined $name && length $name;
+		my $entry = $active{$name};
+		next unless ref $entry eq 'HASH';
+		$compiled = $entry->{'compiled'}
+			if ref $entry->{'compiled'} eq 'HASH';
+		($name, $target, $app) = &_help_reading_page($compiled);
+		next unless defined $name && length $name;
+		my $source = $entry->{'source'} // $spec->{'source'} // '';
+		$source = substr($source, 0, 4000) . '...'
+			if length($source) > 4000;
+		push @readings, {
+			uuid   => $uuid,
+			name   => $name,
+			words  => &_help_reading_text($entry->{'words'} // $row->{'words'} // '', 500),
+			desc   => &_help_reading_text($entry->{'desc'} // $row->{'desc'} // '', 500),
+			source => $source,
+			target => $target,
+			app    => $app,
+		};
+	}
+	$c->render(json => { ok => 1, readings => \@readings });
+}
+
+# The name, target and app of a compiled bundle whose whole body is one `page`
+# term. Empty list when it is a program or a body with any other shape, so the
+# readings list never shows a write or a multi-step definition as a reading.
+sub _help_reading_page {
+	my ($compiled) = @_;
+	return () unless ref $compiled eq 'HASH';
+	my @caps = ($compiled->{'kind'} // '') eq 'program'
+		? (ref $compiled->{'capabilities'} eq 'ARRAY' ? @{ $compiled->{'capabilities'} } : ())
+		: ($compiled->{'capability'});
+	return () unless @caps == 1 && ref $caps[0] eq 'HASH';
+	my $cap = $caps[0];
+	my $body = $cap->{'body'};
+	return () unless ref $body eq 'ARRAY' && @{$body} == 1 && ref $body->[0] eq 'HASH';
+	my $term = $body->[0];
+	return () unless ($term->{'prim'} // '') eq 'page';
+	my $name   = $cap->{'name'} // '';
+	my $target = $term->{'target'} // '';
+	my $app    = $term->{'app'} // '';
+	$name   = '' if ref $name;
+	$target = '' if ref $target;
+	$app    = '' if ref $app;
+	return ($name, $target, $app);
+}
+
+# One bounded line for the panel. The source itself is clipped separately, so a
+# long definition cannot make the list expensive to draw.
+sub _help_reading_text {
+	my ($text, $max) = @_;
+	$text = '' unless defined $text && !ref $text;
+	$text =~ s/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]//g;
+	$text = substr($text, 0, $max) if defined $max && length($text) > $max;
+	return $text;
 }
 
 # Is this line a bare yes, and nothing else? A confirmation only confirms when

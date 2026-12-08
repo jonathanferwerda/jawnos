@@ -316,13 +316,49 @@ function assistantTeachElement(panel, el, desc) {
 			var name = String(r.name || '').replace(/_/g, ' ');
 			var line = (value ? ('The ' + (win || 'window') + ' reading is ' + value + ' — got it. ') : 'Got it. ')
 				+ 'I will read ' + (name ? ('“' + name + '”') : 'that') + ' the same way next time.';
-			assistantChatAdd(panel, 'guide', line);
+			var said = assistantChatAdd(panel, 'guide', line);
 			assistantRemember(panel, 'assistant', line);
 			assistantRemember(panel, 'tool', 'Learned a live reading: ' + (r.name || '') + ' -> ' + target);
+			// A read is merged without a second press, so the line itself carries
+			// the way back out. The uuid names the row the disable route takes.
+			if (said.length && r.uuid) {
+				var forget = (typeof jawnosT === 'function') ? jawnosT('Forget this reading') : 'Forget this reading';
+				said.append(' ');
+				said.append($('<span class="associate_forget_reading hover"></span>')
+					.attr('data-uuid', r.uuid)
+					.attr('hint', forget)
+					.attr('style', 'cursor:var(--jawnos-cursor-pointer, pointer);opacity:.6;font-size:12px;text-decoration:underline;align-self:flex-end;margin-bottom:4px;')
+					.text(forget));
+			}
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'I could not write that reading down.'); }
 	});
 }
+
+// The reading the Guide just learned can be forgotten from the same line. A
+// read moves nothing, so it was merged without a second press; this is the way
+// back out. A success rewrites the line and drops the control; a failure says
+// so and leaves the line alone.
+$(document).on('click', '.associate_forget_reading', function () {
+	var control = $(this);
+	var uuid = control.attr('data-uuid') || '';
+	if (!uuid) { return; }
+	var panel = control.closest('.assistant_view');
+	control.css('opacity', '.35');
+	$.post('/manager/agent_tools/disable', { uuid: uuid }, function (r) {
+		if (!r || !r.ok) {
+			control.css('opacity', '.6');
+			assistantChatAdd(panel, 'step', (r && r.error) || 'I could not forget that reading.');
+			return;
+		}
+		var forgotten = (typeof jawnosT === 'function') ? jawnosT('Forgotten — I will not read that again.') : 'Forgotten — I will not read that again.';
+		control.siblings('.chat_bubble').text(forgotten);
+		control.remove();
+	}).fail(function () {
+		control.css('opacity', '.6');
+		assistantChatAdd(panel, 'step', 'I could not forget that reading.');
+	});
+});
 
 // Dropped onto a control or a window (not a picture): ask the guide about it,
 // carrying the thread on so it remembers what came before.

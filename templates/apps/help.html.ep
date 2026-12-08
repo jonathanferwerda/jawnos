@@ -164,7 +164,14 @@
 				<button id="help_lessons_back" class="button hover" hint="<%= &subs::ui('Back to the topics') %>"
 					style="margin-left:auto;padding:4px 12px;border-radius:8px;border:2px solid var(--line);background:var(--panel);color:var(--ink);cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Back to the topics') %></button>
 			</div>
-			<div class="help_lessons_body"></div>
+			<div class="help_readings_section" style="margin:0 0 18px;">
+				<h3 style="margin:0 0 8px;font-size:16px;"><%= &subs::ui('Learned readings') %></h3>
+				<div class="help_readings_body"></div>
+			</div>
+			<div class="help_lessons_section">
+				<h3 style="margin:0 0 8px;font-size:16px;"><%= &subs::ui('Rule suggestions') %></h3>
+				<div class="help_lessons_body"></div>
+			</div>
 		</div>
 	</div>
 	<div id="help_pending" class="help_pending" style="display:none;flex:0 0 auto;border-top:2px solid var(--line);padding:8px 12px;box-sizing:border-box;background:var(--panel);"></div>

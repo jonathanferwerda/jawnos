@@ -18,6 +18,88 @@ function helpLessonsBody() {
 	return helpLessonsPanel().find('.help_lessons_body');
 }
 
+// ---- learned readings ------------------------------------------------------
+// The page reads a person learned by dragging the associate, read from
+// /manager/help/readings. Each row carries the name, the words, the jawncode
+// source behind a disclosure, and a Forget button that calls the same disable
+// route the QA panel uses. Nothing here reloads the window - a forgotten row
+// just leaves.
+
+function helpReadingsBody() {
+	return helpLessonsPanel().find('.help_readings_body');
+}
+
+function helpReadingsEmptyHtml() {
+	return '<p class="help_readings_empty" style="line-height:1.5;opacity:.7;">'
+		+ $('<div>').text(helpLessonText('No readings yet — show me where something is read and I will remember it.')).html()
+		+ '</p>';
+}
+
+function helpReadingsNote(text) {
+	var body = helpReadingsBody();
+	if (!body.length) { return; }
+	body.find('.help_readings_note').remove();
+	var note = $('<p class="help_readings_note" style="line-height:1.5;margin:0 0 10px;font-weight:bold;"></p>')
+		.text(helpLessonText(text));
+	body.prepend(note);
+	setTimeout(function () { note.fadeOut(300, function () { $(this).remove(); }); }, 4000);
+	if (!body.find('.help_reading_row').length && !body.find('.help_readings_empty').length) {
+		body.append(helpReadingsEmptyHtml());
+	}
+}
+
+function helpReadingsLoad() {
+	var body = helpReadingsBody();
+	if (!body.length) { return; }
+	body.html('<p style="opacity:.7;line-height:1.5;">' + helpLessonText('Reading what I can read…') + '</p>');
+	$.get('/manager/help/readings', function (r) {
+		var rows = (r && r.readings && r.readings.length) ? r.readings : [];
+		if (!rows.length) {
+			body.html(helpReadingsEmptyHtml());
+			return;
+		}
+		body.empty();
+		rows.forEach(function (x) { body.append(helpReadingRow(x)); });
+	}).fail(function () {
+		body.html('<p style="opacity:.7;line-height:1.5;">'
+			+ helpLessonText('I could not read my learned readings.') + '</p>');
+	});
+}
+
+function helpReadingRow(x) {
+	var name = String((x && x.name) || '').replace(/_/g, ' ');
+	var words = String((x && x.words) || '');
+	var source = String((x && x.source) || '');
+	var uuid = (x && x.uuid) || '';
+	var row = $('<div class="help_reading_row"></div>')
+		.attr('data-uuid', uuid)
+		.attr('data-name', name)
+		.attr('style', 'border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:0 0 10px;');
+
+	var head = $('<div style="display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin-bottom:6px;"></div>');
+	head.append($('<span style="font-weight:bold;"></span>').text(name));
+	if (words) {
+		head.append($('<span style="font-size:12px;opacity:.7;"></span>').text(words));
+	}
+	row.append(head);
+
+	var details = $('<details class="help_reading_source_details"></details>');
+	details.append($('<summary style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:13px;"></summary>')
+		.text(helpLessonText('Show its jawncode')));
+	details.append($('<pre class="help_reading_source" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px;line-height:1.4;margin:6px 0 0;padding:8px;border-radius:6px;background:var(--panel);border:1px solid var(--line);"></pre>')
+		.text(source));
+	row.append(details);
+
+	var actions = $('<div style="display:flex;justify-content:flex-end;margin-top:8px;"></div>');
+	actions.append($('<button class="button hover help_reading_forget"></button>')
+		.attr('hint', helpLessonText('Forget this reading'))
+		.attr('data-uuid', uuid)
+		.attr('style', 'padding:5px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);')
+		.text(typeof jawnosT === 'function' ? jawnosT('Forget') : 'Forget'));
+	row.append(actions);
+	return row;
+}
+
 // The empty state is written in one place, so the first draw and the moment the
 // last row leaves say the same thing.
 function helpLessonsEmptyHtml() {
@@ -46,6 +128,7 @@ function helpLessonsHide() {
 }
 
 function helpLessonsLoad() {
+	helpReadingsLoad();
 	var body = helpLessonsBody();
 	if (!body.length) { return; }
 	body.html('<p style="opacity:.7;line-height:1.5;">' + helpLessonText('Reading what I have learned…') + '</p>');
@@ -159,6 +242,28 @@ $(document).on('click', '.help_lesson_dismiss', function () {
 	}).fail(function () {
 		button.prop('disabled', false);
 		helpLessonsNote('I could not dismiss that.');
+	});
+});
+
+// Forget a reading: it leaves the active list, so the next question reads the
+// page instead of the element. The row goes; a failure leaves it and says so.
+$(document).on('click', '.help_reading_forget', function () {
+	var button = $(this);
+	var row = button.closest('.help_reading_row');
+	var uuid = button.attr('data-uuid') || row.attr('data-uuid') || '';
+	if (!uuid) { return; }
+	button.prop('disabled', true);
+	$.post('/manager/agent_tools/disable', { uuid: uuid }, function (r) {
+		if (!r || !r.ok) {
+			button.prop('disabled', false);
+			helpReadingsNote((r && r.error) || 'I could not forget that reading.');
+			return;
+		}
+		row.remove();
+		helpReadingsNote('Forgotten — I will not read that again.');
+	}).fail(function () {
+		button.prop('disabled', false);
+		helpReadingsNote('I could not forget that reading.');
 	});
 });
 
