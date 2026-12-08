@@ -6,6 +6,9 @@ package subs;
 # without loading the controller or carrying a media-padlock token.
 use strict;
 use warnings;
+use Fcntl qw(:flock O_CREAT O_RDWR);
+use File::Path qw(make_path);
+use File::Spec ();
 use JSON::PP qw(encode_json decode_json);
 
 # The body map's zones and the feelings it draws. The Health controller keeps
@@ -245,6 +248,9 @@ sub health_feel_write {
 					zcr => 0 + ($prosody->{'zcr'} || 0),
 					seconds => 0 + ($prosody->{'seconds'} || 0),
 					format => 0 + ($prosody->{'format'} || 0),
+					pitch_hz => 0 + ($prosody->{'pitch_hz'} || 0),
+					speaking_rate => 0 + ($prosody->{'speaking_rate'} || 0),
+					voiced => 0 + ($prosody->{'voiced'} || 0),
 				}) : ()),
 			}),
 		});
@@ -277,26 +283,70 @@ sub health_feel_write {
 
 my $PROSODY_LOG_MAX = 240;
 
-# Every whole-clip voice turn appends its energy here, so a mood the person did
-# not put into words still leaves a trail for the anticipatory layer to read.
-sub health_prosody_log {
-	my ($p, $meta) = @_;
+# The person a device belongs to, as the Health subject names them (the
+# people row's app slug). Guarded: a turn with no chip id, an unpaired
+# device, or a test with no database simply has no person.
+sub _prosody_log_person {
+	my ($meta) = @_;
+	my $chip = (ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
+	return '' unless length $chip;
+	my $person = eval { &subs::person_for_device($chip) };
+	return '' unless ref $person eq 'HASH';
+	my $app = $person->{'app'} // '';
+	return '' if ref $app;
+	return length "$app" ? "$app" : '';
+}
+
+# Append one reading to the log and keep the newest $PROSODY_LOG_MAX. Pure:
+# the caller reads the list and writes the result under the lock.
+sub _prosody_log_append {
+	my ($list, $p, $meta, $person, $ts) = @_;
 	$meta ||= {};
-	return 0 unless ref $p eq 'HASH' && $p->{'ok'} && defined $p->{'rms'};
-	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'voice_prosody' }) } || [];
-	$list = [] unless ref $list eq 'ARRAY';
-	push @{$list}, {
-		ts => 0 + ($meta->{'ts'} || &subs::rightNow()),
-		rms => 0 + $p->{'rms'},
+	my @rows = ref $list eq 'ARRAY' ? grep { ref $_ eq 'HASH' } @{$list} : ();
+	my %row = (
+		ts => 0 + ($ts || 0),
+		rms => 0 + ($p->{'rms'} || 0),
 		peak => 0 + ($p->{'peak'} || 0),
 		zcr => 0 + ($p->{'zcr'} || 0),
 		seconds => 0 + ($p->{'seconds'} || 0),
 		format => 0 + ($p->{'format'} || 0),
-		(($meta->{'chip_id'} // '') ne '' ? (chip => $meta->{'chip_id'}) : ()),
+		pitch_hz => 0 + ($p->{'pitch_hz'} || 0),
+		speaking_rate => 0 + ($p->{'speaking_rate'} || 0),
+		voiced => 0 + ($p->{'voiced'} || 0),
+	);
+	$row{'chip'} = $meta->{'chip_id'} if ($meta->{'chip_id'} // '') ne '';
+	$row{'person'} = $person if defined $person && !ref $person && length $person;
+	push @rows, \%row;
+	splice(@rows, 0, @rows - $PROSODY_LOG_MAX) if @rows > $PROSODY_LOG_MAX;
+	return \@rows;
+}
+
+# Every whole-clip voice turn appends its energy here, so a mood the person
+# did not put into words still leaves a trail for the anticipatory layer to
+# read. Forked voice children share this setting, so the read, append, splice
+# and write happen under one cross-process lock; otherwise two turns landing
+# together can drop an entry.
+sub health_prosody_log {
+	my ($p, $meta) = @_;
+	$meta ||= {};
+	return 0 unless ref $p eq 'HASH' && $p->{'ok'} && defined $p->{'rms'};
+	my $person = _prosody_log_person($meta);
+	my $ts = 0 + ($meta->{'ts'} || &subs::rightNow());
+	my $dir = eval { &subs::runtime_dir() };
+	$dir = File::Spec->tmpdir() unless defined $dir && length $dir;
+	unless (-d $dir) { eval { make_path($dir) } }
+	my $lock = $dir . '/health_prosody.lock';
+	my $stored = eval {
+		sysopen(my $fh, $lock, O_CREAT | O_RDWR, 0600) or die "cannot open $lock: $!";
+		flock($fh, LOCK_EX) or die "cannot lock $lock: $!";
+		my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'voice_prosody' }) } || [];
+		$list = [] unless ref $list eq 'ARRAY';
+		$list = _prosody_log_append($list, $p, $meta, $person, $ts);
+		&subs::setting_setter({ app => 'health', setting => 'voice_prosody', value => encode_json($list) });
+		close $fh;
+		1;
 	};
-	splice(@{$list}, 0, @{$list} - $PROSODY_LOG_MAX) if @{$list} > $PROSODY_LOG_MAX;
-	&subs::setting_setter({ app => 'health', setting => 'voice_prosody', value => encode_json($list) });
-	return 1;
+	return $stored ? 1 : 0;
 }
 
 # The turns since a moment, oldest first, capped to the newest $limit.
@@ -313,21 +363,39 @@ sub health_prosody_recent {
 
 # A plain summary for the anticipatory layer: how many turns, how loud and how
 # long on average. `low` is a hint, not a claim: the recent energy against the
-# house's own recent baseline before the window.
+# same person's own baseline before the window (or the house's, when no person
+# is given). The window's Mood panel asks house-wide; the Health derivation
+# asks for its subject.
 sub health_prosody_summary {
-	my ($since) = @_;
+	my ($since, $person) = @_;
 	$since = 0 + ($since || 0);
+	my $who = (defined $person && !ref $person && length $person) ? "$person" : '';
 	my $rows = health_prosody_recent($since);
+	if (length $who) {
+		# An older log row has no person: when this person has no rows of their
+		# own, keep the house-wide window rather than reading the person as silent.
+		my @mine = grep { (($_->{'person'} // '') eq $who) } @{$rows};
+		$rows = \@mine if @mine;
+	}
 	my $n = scalar @{$rows};
-	return { n => 0, mean_rms => 0, mean_zcr => 0, seconds => 0, mean_seconds => 0, low => 0 } unless $n;
-	my ($sum_rms, $sum_zcr, $sum_sec) = (0, 0, 0);
+	return { n => 0, mean_rms => 0, mean_zcr => 0, seconds => 0, mean_seconds => 0,
+		mean_pitch => 0, mean_speaking_rate => 0, low => 0 } unless $n;
+	my ($sum_rms, $sum_zcr, $sum_sec, $sum_pitch, $sum_rate, $n_pitch, $n_rate) = (0, 0, 0, 0, 0, 0, 0);
 	foreach my $r (@{$rows}) {
 		$sum_rms += 0 + ($r->{'rms'} || 0);
 		$sum_zcr += 0 + ($r->{'zcr'} || 0);
 		$sum_sec += 0 + ($r->{'seconds'} || 0);
+		my $pitch = 0 + ($r->{'pitch_hz'} || 0);
+		if ($pitch > 0) { $sum_pitch += $pitch; $n_pitch++; }
+		my $rate = 0 + ($r->{'speaking_rate'} || 0);
+		if ($rate > 0) { $sum_rate += $rate; $n_rate++; }
 	}
 	my $mean_rms = $sum_rms / $n;
 	my $prior = health_prosody_recent($since - 7 * 24 * 3600 * 1000);
+	if (length $who) {
+		my @mine = grep { (($_->{'person'} // '') eq $who) } @{$prior};
+		$prior = \@mine if @mine;
+	}
 	my @before = grep { (0 + ($_->{'ts'} || 0)) < $since } @{$prior};
 	my $baseline = 0;
 	if (@before) {
@@ -341,6 +409,8 @@ sub health_prosody_summary {
 		mean_zcr => 0 + sprintf('%.4f', $sum_zcr / $n),
 		seconds => 0 + sprintf('%.1f', $sum_sec),
 		mean_seconds => 0 + sprintf('%.3f', $sum_sec / $n),
+		mean_pitch => $n_pitch ? 0 + sprintf('%.1f', $sum_pitch / $n_pitch) : 0,
+		mean_speaking_rate => $n_rate ? 0 + sprintf('%.2f', $sum_rate / $n_rate) : 0,
 		low => ($baseline > 0 && $mean_rms < $baseline * 0.6) ? 1 : 0,
 	};
 }

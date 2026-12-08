@@ -1117,9 +1117,16 @@ sub voice_clip_shape {
 
 # The voice's own energy, read from the whole clip the watch sent. This is the
 # acoustic half of a feeling: RMS and peak say how loud the person was, the
-# zero-crossing rate a rough voicing/tension cue, and the seconds how long the
-# turn ran. No valence is claimed here - words decide that - so a caller stores
-# these as an arousal hint, never as the feeling itself.
+# zero-crossing rate a rough voicing/tension cue, the seconds how long the turn
+# ran, the pitch (F0) and speaking rate how it was said, and the voiced ratio
+# how much of the clip carried voice. No valence is claimed here - words decide
+# that - so a caller stores these as an arousal hint, never as the feeling
+# itself.
+#
+# Coverage is a whole clip from the watch or the deck. The phone's OEM speech-to-
+# text path delivers text and no audio, so a phone turn carries no prosody; that
+# is a vendor/hardware limit, not a missing branch here, and this parser does not
+# invent audio for it.
 sub voice_prosody {
 	my ($raw) = @_;
 	my $n = defined $raw ? length $raw : 0;
@@ -1172,9 +1179,11 @@ sub voice_prosody {
 		}
 	}
 	elsif ($fmt == 0x11 && ($bits || 4) == 4) {
-		# IMA ADPCM: each block is a 16-bit predictor, a step index and a
-		# reserved byte, then 4-bit samples. Mono is the watch's shape; on stereo
-		# the first channel is read and the second ignored.
+		# IMA ADPCM: each block carries one 4-byte header per channel (a
+		# 16-bit predictor, a step index and a reserved byte), then 4-bit
+		# samples. Mono is the watch's shape. A stereo block is decoded with
+		# its own predictor and step per channel, four bytes at a time per
+		# channel, and the two channels are averaged into one envelope.
 		my @idx = (-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8);
 		my @stp = (
 			7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
@@ -1200,24 +1209,68 @@ sub voice_prosody {
 			$$stepref = 88 if $$stepref > 88;
 			return $pred;
 		};
-		my $ba = ($align && $align >= 5) ? $align : ($dlen + 1);
+		my $header = 4 * $ch;
+		my $ba = ($align && $align >= $header + 1) ? $align : ($dlen + 1);
 		my $off = $doff;
 		my $end = $doff + $dlen;
-		while ($off + 4 <= $end) {
-			my $pred = unpack('s<', substr($raw, $off, 2));
-			my $step = ord(substr($raw, $off + 2, 1));
-			$step = 0 if $step > 88;
-			$off += 4;
-			my $block_end = $off + ($ba - 4);
+		while ($off + $header <= $end) {
+			my (@pred, @step);
+			for (my $c = 0; $c < $ch; $c++) {
+				$pred[$c] = unpack('s<', substr($raw, $off + $c * 4, 2));
+				my $s = ord(substr($raw, $off + $c * 4 + 2, 1));
+				$step[$c] = $s > 88 ? 0 : $s;
+			}
+			$off += $header;
+			my $block_end = $off + ($ba - $header);
 			$block_end = $end if $block_end > $end;
-			push @samples, $pred / 32768;
-			my $nib = 0;
-			for (my $b = $off; $b < $block_end; $b++) {
-				my $byte = ord(substr($raw, $b, 1));
-				for my $v ($byte & 0x0f, ($byte >> 4) & 0x0f) {
-					$pred = $next->($pred, $v, \$step);
-					push @samples, $pred / 32768 if $nib % $ch == 0;
-					$nib++;
+			my $first = 0;
+			$first += $pred[$_] for 0 .. $#pred;
+			push @samples, $first / $ch / 32768;
+			if ($ch == 1) {
+				for (my $b = $off; $b < $block_end; $b++) {
+					my $byte = ord(substr($raw, $b, 1));
+					for my $v ($byte & 0x0f, ($byte >> 4) & 0x0f) {
+						$pred[0] = $next->($pred[0], $v, \$step[0]);
+						push @samples, $pred[0] / 32768;
+					}
+				}
+			}
+			else {
+				# Four data bytes are eight samples of one channel, then the
+				# same eight for the next channel; average each frame.
+				my @held;
+				my $c = 0;
+				my $in = 0;
+				for (my $b = $off; $b < $block_end; $b++) {
+					my $byte = ord(substr($raw, $b, 1));
+					for my $v ($byte & 0x0f, ($byte >> 4) & 0x0f) {
+						$pred[$c] = $next->($pred[$c], $v, \$step[$c]);
+						push @{$held[$c]}, $pred[$c] / 32768;
+						if (++$in >= 8) {
+							$in = 0;
+							$c = ($c + 1) % $ch;
+							if ($c == 0) {
+								for my $i (0 .. 7) {
+									my $sum = 0;
+									$sum += $held[$_][$i] for 0 .. $ch - 1;
+									push @samples, $sum / $ch;
+								}
+								@held = ();
+							}
+						}
+					}
+				}
+				if (@held && $held[0]) {
+					my $len = scalar @{$held[0]};
+					for my $i (0 .. $len - 1) {
+						my ($sum, $n) = (0, 0);
+						for my $cc (0 .. $ch - 1) {
+							next unless $held[$cc] && defined $held[$cc][$i];
+							$sum += $held[$cc][$i];
+							$n++;
+						}
+						push @samples, $sum / $n if $n;
+					}
 				}
 			}
 			$off = $block_end;
@@ -1239,6 +1292,111 @@ sub voice_prosody {
 	}
 	my $rms = sqrt($sum2 / $count);
 	my $seconds = ($rate && $rate > 0) ? $count / $rate : 0;
+
+	# Pitch (F0) and speaking rate, read from the same decoded clip so a caller
+	# can store them without re-recording. F0 is the median of ~25 ms frames:
+	# the first strong autocorrelation peak in the 50-400 Hz band. The speaking
+	# rate counts energy-envelope peaks at least 100 ms apart, per second.
+	my ($pitch_hz, $rate_hz, $voiced_ratio) = (0, 0, 0);
+	if ($rate && $rate > 0 && $count >= 32) {
+		my $frame = int($rate * 0.025);
+		$frame = 32 if $frame < 32;
+		my $lag_min = int($rate / 400);
+		$lag_min = 2 if $lag_min < 2;
+		my $lag_max = int($rate / 50);
+		$lag_max = $frame - 2 if $lag_max > $frame - 2;
+		my $voiced_gate = $rms * 0.3;
+		$voiced_gate = 0.005 if $voiced_gate < 0.005;
+		my @frame_pitch;
+		for (my $start = 0; $start + $frame <= $count; $start += $frame) {
+			my $mean = 0;
+			$mean += $samples[$_] for $start .. $start + $frame - 1;
+			$mean /= $frame;
+			my $energy = 0;
+			for (my $i = $start; $i < $start + $frame; $i++) {
+				my $d = $samples[$i] - $mean;
+				$energy += $d * $d;
+			}
+			my $pitch = 0;
+			if (sqrt($energy / $frame) >= $voiced_gate && $lag_max > $lag_min) {
+				my @corr;
+				my $best = 0;
+				for (my $lag = $lag_min; $lag <= $lag_max; $lag++) {
+					my ($num, $e1, $e2) = (0, 0, 0);
+					for (my $i = $start; $i + $lag < $start + $frame; $i++) {
+						my $a = $samples[$i] - $mean;
+						my $b = $samples[$i + $lag] - $mean;
+						$num += $a * $b;
+						$e1 += $a * $a;
+						$e2 += $b * $b;
+					}
+					my $den = sqrt($e1 * $e2);
+					my $c = $den > 0 ? $num / $den : 0;
+					push @corr, [ $lag, $c ];
+					$best = $c if $c > $best;
+				}
+				if ($best >= 0.4) {
+					# The first local maximum near the best lag avoids the
+					# octave error a bare argmax makes on a clean tone.
+					my $pick = 0;
+					for (my $i = 1; $i < $#corr; $i++) {
+						my $c = $corr[$i][1];
+						next unless $c >= 0.4 && $c >= $best * 0.9;
+						next unless $c >= $corr[$i - 1][1] && $c >= $corr[$i + 1][1];
+						$pick = $corr[$i][0];
+						last;
+					}
+					$pick = $corr[-1][0] unless $pick;
+					$pitch = $rate / $pick;
+				}
+			}
+			push @frame_pitch, $pitch;
+		}
+		my @voiced = sort { $a <=> $b } grep { $_ > 0 } @frame_pitch;
+		if (@voiced && @frame_pitch) {
+			my $mid = int(@voiced / 2);
+			$pitch_hz = (@voiced % 2)
+				? $voiced[$mid]
+				: ($voiced[$mid - 1] + $voiced[$mid]) / 2;
+			$pitch_hz = 400 if $pitch_hz > 400;
+			$pitch_hz = 50 if $pitch_hz < 50;
+			$voiced_ratio = @voiced / scalar @frame_pitch;
+		}
+
+		# Speaking rate: a 10 ms hop energy envelope, its local maxima above
+		# 30% of the loudest, at least 100 ms apart.
+		my $hop = int($rate * 0.01);
+		$hop = 1 if $hop < 1;
+		my $win = int($rate * 0.02);
+		$win = $hop if $win < $hop;
+		my @env;
+		for (my $start = 0; $start + $win <= $count; $start += $hop) {
+			my $e = 0;
+			for (my $i = $start; $i < $start + $win; $i++) {
+				$e += $samples[$i] * $samples[$i];
+			}
+			push @env, sqrt($e / $win);
+		}
+		if (@env >= 3) {
+			my $top = 0;
+			foreach my $v (@env) { $top = $v if $v > $top; }
+			my $gate = $top * 0.3;
+			my $gap = int(0.1 * $rate / $hop + 0.5);
+			$gap = 1 if $gap < 1;
+			my @peaks;
+			for (my $i = 1; $i < $#env; $i++) {
+				next unless $env[$i] >= $env[$i - 1] && $env[$i] > $env[$i + 1];
+				next unless $env[$i] >= $gate;
+				if (@peaks && $i - $peaks[-1] < $gap) {
+					$peaks[-1] = $i if $env[$i] > $env[$peaks[-1]];
+					next;
+				}
+				push @peaks, $i;
+			}
+			my $env_seconds = @env * $hop / $rate;
+			$rate_hz = $env_seconds > 0 ? @peaks / $env_seconds : 0;
+		}
+	}
 	return {
 		ok => 1, format => $fmt, rate => 0 + ($rate || 0), channels => $ch,
 		bits => 0 + ($bits || 0), samples => $count,
@@ -1246,6 +1404,9 @@ sub voice_prosody {
 		rms => 0 + sprintf('%.4f', $rms),
 		peak => 0 + sprintf('%.4f', $peak),
 		zcr => 0 + sprintf('%.4f', $count > 1 ? $zc / ($count - 1) : 0),
+		pitch_hz => 0 + sprintf('%.1f', $pitch_hz),
+		speaking_rate => 0 + sprintf('%.2f', $rate_hz),
+		voiced => 0 + sprintf('%.3f', $voiced_ratio),
 	};
 }
 

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4877 - health: add the Mood axis and self-report valence, rich prosody, coverage
 - v0.1.4876 - stage: document delete/tombstone and the Yamaha adapter
 - Stage: add the Yamaha YXC network adapter
 - stage: delete scenes, modes and devices with durable tombstones

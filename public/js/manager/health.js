@@ -26,6 +26,7 @@ var healthWardrobe = { articles: [], worn: [] };
 var healthAppointmentMarkers = [];
 var healthProsody = [];
 var healthProsodySummary = {};
+var healthFeelWeek = [];
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -133,6 +134,7 @@ function healthBind() {
 	if (!root.length) { return; }
 	healthLoadExperiences();
 	healthLoadProsody();
+	healthLoadFeelWeek();
 	healthSubjectInit();
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
@@ -171,46 +173,197 @@ function healthLoadProsody() {
 	}
 }
 
+function healthLoadFeelWeek() {
+	var el = $('#health_feel_week');
+	healthFeelWeek = [];
+	if (el.length && el.text()) {
+		try { healthFeelWeek = JSON.parse(el.text()) || []; } catch (e) { healthFeelWeek = []; }
+	}
+	if (!$.isArray(healthFeelWeek)) { healthFeelWeek = []; }
+}
+
+// A calendar day key and its M/D label, in the reader's own zone. The server's
+// derivation uses UTC days; the chart labels the day the person lived, so the
+// axis and the daily means agree with each other here.
+function healthMoodDayKey(ts) {
+	var d = new Date(ts);
+	return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate();
+}
+
+function healthMoodDayLabel(ts) {
+	var d = new Date(ts);
+	return (d.getMonth() + 1) + '/' + d.getDate();
+}
+
+// Group (ts, value) pairs by day. `t` is the mean timestamp, so a day's average
+// sits beneath the turns it summarizes; `avg` is the day's mean value.
+function healthMoodDaily(ts, values) {
+	var order = [], by = {};
+	for (var i = 0; i < ts.length; i++) {
+		var key = healthMoodDayKey(ts[i]);
+		if (!by[key]) { by[key] = { n: 0, sum: 0, t: 0 }; order.push(key); }
+		by[key].n++;
+		by[key].sum += values[i];
+		by[key].t += ts[i];
+	}
+	var out = [];
+	for (var j = 0; j < order.length; j++) {
+		var g = by[order[j]];
+		out.push({ n: g.n, avg: g.sum / g.n, t: g.t / g.n });
+	}
+	out.sort(function(a, b) { return a.t - b.t; });
+	return out;
+}
+
 function healthRenderMood() {
 	var box = $('#health_mood_chart');
 	if (!box.length) { return; }
 	var note = $('#health_mood_summary');
-	var rows = healthProsody || [];
-	if (!rows.length) {
+	var voiceRows = healthProsody || [];
+	var feelRows = [];
+	for (var fi = 0; fi < (healthFeelWeek || []).length; fi++) {
+		var fact = healthFeelWeek[fi];
+		if ($.isArray(fact) && fact[0] === 'feel') { feelRows.push(fact); }
+	}
+	var vts = [], vrms = [];
+	for (var i = 0; i < voiceRows.length; i++) {
+		var voiceTs = parseFloat(voiceRows[i].ts) || 0;
+		if (voiceTs <= 0) { continue; }
+		vts.push(voiceTs);
+		vrms.push(parseFloat(voiceRows[i].rms) || 0);
+	}
+	var fts = [], fval = [];
+	for (var f = 0; f < feelRows.length; f++) {
+		var feelTs = parseFloat(feelRows[f][6]) || 0;
+		var polarity = parseFloat(feelRows[f][5]);
+		if (feelTs <= 0 || isNaN(polarity)) { continue; }
+		fts.push(feelTs);
+		// Valence is the person's own polarity, normalised to -1..1. The voice
+		// fields (rms, zcr, peak) are never read here: energy is not valence.
+		fval.push(healthClamp((polarity - 50) / 50, -1, 1));
+	}
+	var hasVoice = vts.length > 0;
+	var hasValence = fts.length > 0;
+	if (!hasVoice && !hasValence) {
 		box.html('<div class="health_note">' + healthT('No voice readings yet. Talk to the house and they will appear here.') + '</div>');
 		if (note.length) { note.text(''); }
 		return;
 	}
-	var W = 300, H = 130, pad = 10;
-	var ts = [], rms = [];
-	for (var i = 0; i < rows.length; i++) {
-		ts.push(parseFloat(rows[i].ts) || 0);
-		rms.push(parseFloat(rows[i].rms) || 0);
-	}
-	var t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
-	var maxR = Math.max.apply(null, rms);
-	maxR = Math.max(maxR, 0.4);
+	var axisTs = vts.concat(fts);
+	var t0 = Math.min.apply(null, axisTs);
+	var t1 = Math.max.apply(null, axisTs);
 	var span = Math.max(t1 - t0, 1);
+	var W = 320, H = 190, pad = 14;
+	var axisY = H - 26;
 	var x = function(t) { return pad + (t - t0) / span * (W - pad * 2); };
-	var y = function(v) { return H - pad - healthClamp(v / maxR, 0, 1) * (H - pad * 2); };
-	var pts = [];
-	for (var j = 0; j < rows.length; j++) { pts.push(x(ts[j]).toFixed(1) + ',' + y(rms[j]).toFixed(1)); }
-	var low = (healthProsodySummary && healthProsodySummary.low) ? ' health_mood_dot_low' : '';
-	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">';
-	svg += '<line class="health_mood_axis" x1="' + pad + '" y1="' + (H - pad) + '" x2="' + (W - pad) + '" y2="' + (H - pad) + '"/>';
-	if (pts.length > 1) { svg += '<polyline class="health_mood_line" points="' + pts.join(' ') + '"/>'; }
-	for (var k = 0; k < pts.length; k++) {
-		var p = pts[k].split(',');
-		svg += '<circle class="health_mood_dot' + low + '" cx="' + p[0] + '" cy="' + p[1] + '" r="2.5"/>';
+
+	var voiceTop, voiceBottom, valTop, valBottom;
+	if (hasVoice && hasValence) {
+		voiceTop = 8; voiceBottom = 86;
+		valTop = 96; valBottom = 146;
+	} else if (hasVoice) {
+		voiceTop = 10; voiceBottom = axisY - 8;
+	} else {
+		valTop = 16; valBottom = axisY - 10;
+	}
+	var maxR = hasVoice ? Math.max.apply(null, vrms) : 0;
+	maxR = Math.max(maxR, 0.4);
+	var yVoice = function(v) { return voiceBottom - healthClamp(v / maxR, 0, 1) * (voiceBottom - voiceTop); };
+	var valMid = (valTop + valBottom) / 2;
+	var yValence = function(v) { return valMid - healthClamp(v, -1, 1) * (valBottom - valTop) / 2; };
+
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none" role="img" aria-label="' + healthEsc(healthT('Mood chart')) + '">';
+
+	// The dated axis: one tick and one M/D label per local calendar day.
+	var days = [], cursor = new Date(t0), guard = 0;
+	cursor.setHours(0, 0, 0, 0);
+	while (cursor.getTime() <= t1 && guard < 40) {
+		var start = cursor.getTime();
+		var next = new Date(start);
+		next.setDate(next.getDate() + 1);
+		var lo = Math.max(start, t0), hi = Math.min(next.getTime(), t1 + 1);
+		days.push({ start: start, at: x((lo + hi) / 2) });
+		cursor = next;
+		guard++;
+	}
+	if (!days.length) { days.push({ start: t0, at: x(t0) }); }
+	for (var di = 0; di < days.length; di++) {
+		svg += '<line class="health_mood_day_tick" x1="' + days[di].at.toFixed(1) + '" y1="8" x2="' + days[di].at.toFixed(1) + '" y2="' + axisY + '"/>';
+	}
+	svg += '<line class="health_mood_axis" x1="' + pad + '" y1="' + axisY + '" x2="' + (W - pad) + '" y2="' + axisY + '"/>';
+	for (var dj = 0; dj < days.length; dj++) {
+		svg += '<text class="health_mood_day_label" x="' + days[dj].at.toFixed(1) + '" y="' + (axisY + 13) + '">' + healthEsc(healthMoodDayLabel(days[dj].start)) + '</text>';
+	}
+
+	// The voice: each turn's RMS, plus the day's mean as a heavier line and dot.
+	if (hasVoice) {
+		var voicePts = [];
+		for (var v = 0; v < vts.length; v++) { voicePts.push(x(vts[v]).toFixed(1) + ',' + yVoice(vrms[v]).toFixed(1)); }
+		if (voicePts.length > 1) { svg += '<polyline class="health_mood_line" points="' + voicePts.join(' ') + '"/>'; }
+		var low = (healthProsodySummary && healthProsodySummary.low) ? ' health_mood_dot_low' : '';
+		for (var k = 0; k < voicePts.length; k++) {
+			var p = voicePts[k].split(',');
+			svg += '<circle class="health_mood_dot' + low + '" cx="' + p[0] + '" cy="' + p[1] + '" r="2.5"/>';
+		}
+		var vDaily = healthMoodDaily(vts, vrms);
+		if (vDaily.length > 1) {
+			var avgPts = [];
+			for (var vd = 0; vd < vDaily.length; vd++) { avgPts.push(x(vDaily[vd].t).toFixed(1) + ',' + yVoice(vDaily[vd].avg).toFixed(1)); }
+			svg += '<polyline class="health_mood_day_line" points="' + avgPts.join(' ') + '"/>';
+		}
+		for (var vg = 0; vg < vDaily.length; vg++) {
+			svg += '<circle class="health_mood_day_dot" cx="' + x(vDaily[vg].t).toFixed(1) + '" cy="' + yVoice(vDaily[vg].avg).toFixed(1) + '" r="4.5"/>';
+		}
+	}
+
+	// The words: polarity normalised to -1..1, with each day's mean as a bar
+	// from the neutral line. This lane never reads an acoustic field.
+	if (hasValence) {
+		var zeroY = yValence(0);
+		svg += '<line class="health_mood_valence_zero" x1="' + pad + '" y1="' + zeroY.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + zeroY.toFixed(1) + '"/>';
+		var feelPts = [];
+		for (var fp = 0; fp < fts.length; fp++) { feelPts.push(x(fts[fp]).toFixed(1) + ',' + yValence(fval[fp]).toFixed(1)); }
+		if (feelPts.length > 1) { svg += '<polyline class="health_mood_valence_line" points="' + feelPts.join(' ') + '"/>'; }
+		for (var fd = 0; fd < feelPts.length; fd++) {
+			var q = feelPts[fd].split(',');
+			svg += '<circle class="health_mood_valence_dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2.5"/>';
+		}
+		var fDaily = healthMoodDaily(fts, fval);
+		for (var fg = 0; fg < fDaily.length; fg++) {
+			var cx = x(fDaily[fg].t), vy = yValence(fDaily[fg].avg);
+			var barY = Math.min(vy, zeroY), barH = Math.abs(vy - zeroY);
+			svg += '<rect class="health_mood_valence_bar" x="' + (cx - 6).toFixed(1) + '" y="' + barY.toFixed(1) + '" width="12" height="' + Math.max(barH, 1).toFixed(1) + '"/>';
+		}
 	}
 	svg += '</svg>';
-	box.html(svg);
+
+	var legend = '<div class="health_mood_legend">';
+	if (hasVoice) {
+		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_voice"></span>' + healthEsc(healthT('Voice energy')) + '</span>';
+		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_avg"></span>' + healthEsc(healthT('Daily energy average')) + '</span>';
+	}
+	if (hasValence) {
+		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_valence"></span>' + healthEsc(healthT("Words' valence")) + '</span>';
+	}
+	legend += '</div>';
+	box.html(svg + legend);
+
 	if (note.length) {
-		var sum = healthProsodySummary || {};
-		var said = (sum.n || rows.length) + ' ' + healthT('voice readings') + ', '
-			+ healthT('mean energy') + ' ' + Math.round((sum.mean_rms || 0) * 100) + '%';
-		if (sum.low) { said += '. ' + healthT('Lower energy lately.'); }
-		note.text(said + '.');
+		var said = [];
+		if (hasVoice) {
+			var sum = healthProsodySummary || {};
+			said.push((sum.n || vts.length) + ' ' + healthT('voice readings') + ', '
+				+ healthT('mean energy') + ' ' + Math.round((sum.mean_rms || 0) * 100) + '%');
+			if (sum.low) { said.push(healthT('Lower energy lately.')); }
+		} else {
+			said.push(healthT('No voice readings this week.'));
+		}
+		if (hasValence) {
+			said.push(hasVoice
+				? healthT("The words say what you felt; the voice says only how loud and how quick.")
+				: healthT('The words say what you felt. The voice adds how loud and how quick when there are readings.'));
+		}
+		note.text(said.join(' '));
 	}
 }
 

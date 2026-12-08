@@ -295,7 +295,7 @@ sub health_logic_facts {
 		? $opts->{experiences} : _health_logic_read_experiences($person, $since);
 	my $summary = ref $opts->{summary} eq 'HASH'
 		? $opts->{summary}
-		: (eval { &subs::health_prosody_summary($since) } || {});
+		: (eval { &subs::health_prosody_summary($since, $person) } || {});
 	my $calendar = ref $opts->{calendar} eq 'ARRAY'
 		? $opts->{calendar} : _health_logic_read_calendar($since, $now);
 

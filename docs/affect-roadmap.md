@@ -40,44 +40,45 @@ notice the day before the person has to say it. Two halves matter and are differ
 
 **Prosody (the acoustic half).**
 - `subs::voice_prosody` (`lib/JawnOS/Domain/Ai.pm`) parses a PCM (8/16/24/32-bit) or IMA ADPCM WAV
-  into RMS, peak, zero-crossing rate and seconds. It claims no valence — words decide that.
+  into RMS, peak, zero-crossing rate and seconds, plus pitch (F0), speaking rate and a voiced
+  ratio. IMA stereo is averaged across its two channels; the phone's OEM-STT path supplies no
+  audio, so a phone turn carries no prosody (a vendor/hardware limit). It claims no valence —
+  words decide that.
 - `voice_ingest` keeps it on the turn's meta; a spoken feeling carries the features in the row's
   `data`, and when the words did not state an intensity, the voice's energy fills it.
 - `health_feel_calibration` fits `intensity = a + b·rms` per person from the feel rows that carried
   both a stated intensity and the prosody of the same turn (≥4 pairs, positive slope, memoized ten
   minutes; otherwise the default `rms × 250`). `_feel_fit` is pure and tested.
-- `health_prosody_log` records every whole-clip voice turn (`health/voice_prosody`, last 240);
+- `health_prosody_log` records every whole-clip voice turn (`health/voice_prosody`, last 240) under
+  a cross-process `flock`, so two forked voice children cannot drop an entry. The rows carry the
+  pitch, speaking rate and the person (from `person_for_device`) as well as the energy;
   `health_prosody_recent` / `health_prosody_summary` read it, and the summary compares the window's
-  mean energy to the prior seven days for a `low` hint.
+  mean energy to the same person's prior seven-day baseline (house-wide when the person has no
+  rows, including a log written before the person field) for a `low` hint.
 
-**The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week, points marked red
-when the summary says the window is low, with the reading count and mean energy. It is a reading,
-not a diagnosis. The Mood panel also carries the health-logic readout described under "The Prolog /
-logic question" below: the rest suggestion and any recurrence the week's facts derive.
+**The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
+a heavier line for each day's average, and points marked red when the summary says the window is
+low. A second track is the person's own valence: polarity from the feel rows, normalised and
+averaged per day, never inferred from the voice. It is a reading, not a diagnosis. The Mood panel
+also carries the health-logic readout described under "The Prolog / logic question" below: the rest
+suggestion and any recurrence the week's facts derive.
 
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
 
-## What is not built (ordered)
+## What is still open (ordered)
 
-1. **A real axis on the Mood chart.** Time/day labels or a per-day average, so the trend has a
-   dated axis instead of a stretched line.
-2. **Wire `low` into anticipation.** Built: the derivation, the Mood readout, the voice/Guide/
-   associate/peer/wrist projection, the unprompted hint on the Handbook Today ghost line
-   ("You've sounded flat today - want to log it?"), a per-request "Rest?" pill leading the
-   clothesline rail, and the voice being primed to open with the hint when the person only greets it. Still
-   missing: the voice does not initiate without a greeting, and the rail pill is per-request (it is
-   never written into the shared clothesline cache).
-3. **Valence (polarity).** Not inferred from the voice on purpose. It needs labels (confirmed
-   self-reports) and better cues than energy; today the words carry it and the voice carries only
-   arousal.
-4. **Richer prosody.** Pitch and speaking rate, and a per-person baseline rather than one energy
-   line. The features are stored so this can be added without re-recording.
-5. **Coverage.** Prosody is watch/deck whole-clip only: the phone's OEM-STT path supplies no audio,
-   and IMA stereo reads channel 0. The log is a read-modify-write from forked voice children, so two
-   turns landing at once could drop an entry.
-6. **Free-text splitting is one model call** over a closed vocabulary; there is no multi-turn
+1. **Free-text splitting is one model call** over a closed vocabulary; there is no multi-turn
    clarification yet.
+2. **Phone audio.** The phone's OEM-STT path supplies text and no audio, so a phone turn carries no
+   prosody. That is a vendor/hardware limit, not a missing branch; nothing is invented for it.
+3. **Device to person.** The per-person baseline and the log's `person` field key on
+   `person_for_device(chip_id)`. If a real watch chip id is not the roster uuid, the row carries no
+   person and the summary falls back to the house-wide window; that mapping should be confirmed
+   against a live paired device.
+4. **The voice still does not initiate without a greeting.** It opens with the Today hint on a
+   greeting-only turn, and the clothesline pill is per-request; a truly spontaneous spoken turn is
+   not built.
 
 ## The Prolog / logic question — the resolver, first slice built
 
