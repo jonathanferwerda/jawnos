@@ -151,6 +151,54 @@ ok(Manager::music_montage_poster_ready($blankdir, 'Episode 1.mp4'),
 isnt(Manager::music_montage_signature($blankdir, ['Episode 1.mp4', 'Episode 2.mp4']), $sig_blank,
 	'and the marker changes the signature, so the sheet is rebuilt once');
 
+# --- an old /file_open thumb is adopted without decoding the video -----------
+# Populating a library left posters that predate the `.mean` sidecar. The build
+# reads the poster's own brightness and keeps a bright one, so a good thumb is
+# not decoded again; a dark one still falls through to the ffmpeg path.
+my $adoptdir = tempdir(CLEANUP => 1);
+make_path("$adoptdir/.thumbs");
+write_file("$adoptdir/Episode 1.mp4", 'x');
+write_file("$adoptdir/Episode 2.mp4", 'x');
+write_file("$adoptdir/.thumbs/Episode 1.png", 'P' x 2000);   # bright, no sidecar
+write_file("$adoptdir/.thumbs/Episode 2.png", 'B' x 2000);   # dark, no sidecar
+write_file("$adoptdir/.thumbs/.blank.png", 'X' x 2000);
+
+my @commands;
+{
+	no warnings 'redefine';
+	no warnings 'once';
+	local *Manager::thumb_generation_slot = sub {
+		open(my $fh, '<', $0) or return undef;
+		return $fh;
+	};
+	local *Manager::native_thumb_png = sub { return undef };
+	local *Manager::run_thumb_command = sub {
+		my ($command) = @_;
+		push @commands, $command;
+		if ($command =~ /magick identify/ && $command =~ /'([^']+)'\s*$/) {
+			my $image = -e $1 ? read_file($1) : '';
+			return $image =~ /P/ ? '0.2000' : '0.0100';
+		}
+		if ($command =~ /magick montage/ && $command =~ /'png:([^']+)'/) {
+			write_file($1, "\x89PNG\r\n\x1a\nsheet");
+			return '';
+		}
+		return 'F' x 1100 if $command =~ /-vframes 1/;
+		return '';
+	};
+
+	ok(Manager::music_montage_build($adoptdir, undef), 'the build finishes');
+
+	my @decode1 = grep { /Episode 1\.mp4/ && /-vframes 1/ } @commands;
+	is(scalar @decode1, 0, 'a bright old thumb is adopted, not decoded again');
+	is(read_file("$adoptdir/.thumbs/Episode 1.png.mean"), '0.2000',
+		'and its pixel brightness is recorded as the sidecar');
+	my @decode2 = grep { /Episode 2\.mp4/ && /-vframes 1/ } @commands;
+	ok(scalar @decode2 > 0, 'a dark old thumb still takes a fresh decode');
+	ok(-e "$adoptdir/.thumbs/.montage.png", 'the sheet is written from the tiles');
+	ok(-e "$adoptdir/.thumbs/.montage.json", 'and the manifest names the layout');
+}
+
 # The season's manifest is refreshed for the row test below: the changed poster
 # above left it stale on purpose.
 my $fresh_sig = Manager::music_montage_signature($dir, $names);
@@ -242,6 +290,7 @@ unlike($music, qr/defined &music_montage_row/,
 like($part38, qr/\$log->error\('music montage: '/, 'a build that does not finish leaves a reason in the manager log');
 unlike($part38, qr/&utime\b/, 'a builtin is called as a builtin, not through Manager::AUTOLOAD');
 like($part38, qr/sub music_montage_poster_ready/, 'a blank poster is recognised, not counted as done');
+like($part38, qr/read_file\(\$poster\)/, 'an old poster is read from its own pixels before the video is decoded');
 like($part38, qr/sub music_montage_duration/, 'the build probes a duration the cache lacks');
 like($part38, qr/format=duration/, 'with a cheap ffprobe');
 like($part38, qr/music_montage_signature\(\$folder, \$names\)/, 'the row checks the sheet is current');

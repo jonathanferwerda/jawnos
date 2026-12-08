@@ -98,11 +98,13 @@ sub music_montage_poster_path($folder, $name) {
 	return "$folder/.thumbs/$stem.png";
 }
 
-# A poster is only done when it is a real picture. The build records the chosen
+# A poster is done only when it is a real picture. The build records the chosen
 # frame's brightness in a `.mean` sidecar, and a frame it could not draw at all
 # gets a `.none` marker; either is a decision, not a missing poster. A poster
-# with neither predates the brightness pass (or was taken from a black leader)
-# and is rebuilt once, which is what repairs a season's dark tiles.
+# with neither is an old /file_open thumb: the build reads its mean from the
+# PNG and adopts it when it is bright, so populating the library does not
+# decode every episode again, and rebuilds only the dark or blank ones, which
+# is what repairs a season's dark tiles. This check stays cheap for requests.
 sub music_montage_poster_ready($folder, $name) {
 	my $poster = &music_montage_poster_path($folder, $name);
 	return 0 unless -e $poster;
@@ -349,10 +351,11 @@ sub music_montage_seek_list($duration) {
 	return [ grep { !$seen{$_}++ } @seeks ];
 }
 
-# The background child: make every missing poster (one ffmpeg at a time on the
-# house slot), lay the tiles out with a blank for what could not be drawn, then
-# write the sheet and the manifest. A missing poster leaves a blank tile; the
-# job still completes.
+# The background child: adopt an old poster from its own pixels when it is
+# bright, make every remaining poster (one ffmpeg at a time on the house slot),
+# lay the tiles out with a blank for what could not be drawn, then write the
+# sheet and the manifest. A missing poster leaves a blank tile; the job still
+# completes.
 sub music_montage_build($folder, $lock) {
 	return unless defined $folder && length $folder && -d $folder;
 	my $thumbs = "$folder/.thumbs";
@@ -396,6 +399,19 @@ sub music_montage_build($folder, $lock) {
 		my $poster = &music_montage_poster_path($folder, $name);
 		my $marker = $poster . '.none';
 		next if &music_montage_poster_ready($folder, $name);
+		# An old /file_open thumb has no sidecar. Read the picture it already is
+		# and adopt it when it is bright enough: the library is being populated,
+		# and a good poster must not cost another ffprobe + ffmpeg decode just to
+		# learn what the PNG already shows. A dark or blank one falls through to
+		# a fresh decode, which repairs a black leader.
+		if (-e $poster && (-s $poster) >= $music_montage_poster_min) {
+			my $raw = eval { read_file($poster) };
+			my $mean = (defined $raw && length $raw) ? &music_montage_frame_mean($folder, $raw) : undef;
+			if (defined $mean && $mean >= $music_montage_poster_bright
+				&& write_file($poster . '.mean', sprintf('%.4f', $mean))) {
+				next;
+			}
+		}
 		# A sealed file is decrypted by its own path; this job cannot open it,
 		# so it leaves the blank tile rather than a failed ffmpeg.
 		next if $name =~ /\.enc$/i;
