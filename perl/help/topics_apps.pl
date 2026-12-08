@@ -416,7 +416,7 @@ $topic{'weather'} = {
 $topic{'health'} = {
 		title => 'Health', category => 'apps', app => 'health',
 		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js', 'public/js/manager/health_history.js', 'public/js/manager/health_appointments.js', 'public/js/manager/health_wear.js', 'public/js/manager/health_profile.js', 'public/js/manager/health_wardrobe.js', 'public/js/manager/health_search.js' ],
-		controls => [ 'How are you feeling?', 'Person', 'Now', 'History', 'Designate', 'Wardrobe', 'Appointments', 'Wearing now', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear', 'Save body', 'Sex', 'Age', 'Height', 'Weight', 'Shoulders', 'Hips', 'Pant length', 'Appointment', 'Name', 'Kind', 'Bought', 'Cost', 'Add garment' ],
+		controls => [ 'How are you feeling?', 'Now', 'History', 'Designate', 'Wardrobe', 'Appointments', 'Wearing now', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear', 'Save body', 'Sex', 'Age', 'Height', 'Weight', 'Shoulders', 'Hips', 'Pant length', 'Appointment', 'Name', 'Kind', 'Bought', 'Cost', 'Add garment' ],
 		verified => '2026-12-08',
 		summary => 'A body map of what you feel and what you wear: pains glow on a zone, moods colour the scene, garments carry their wear history, and the record is read by day, week, month or year.',
 		body => [
