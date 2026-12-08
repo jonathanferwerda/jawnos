@@ -242,7 +242,7 @@ var music_video_stream = {
 };
 var music_video_receiver = {
 	stream: '', ws: null, canvas: null, ctx: null, queue: [], timer: 0,
-	lastSeq: -1, delay: 100, engine: 0
+	lastSeq: -1, delay: 100, engine: 0, arriveAt: 0, drawAt: 0
 };
 
 function musicStreamSupported() {
@@ -14436,10 +14436,55 @@ function musicVideoReceiverUrl(stream, info) {
 	}
 }
 
+// Is the receiver picture actually on screen? The overlay is fixed to the
+// viewport, so its canvas has a box unless an ancestor hides it, the window is
+// collapsed, or it is parked off the viewport. The desktop shell keeps
+// document.hidden false while a window is behind another, so measure the
+// element, not the document. This is the receiver's answer to the same question
+// the visualiser asks: no box, no drawing.
+function musicVideoReceiverShown(r) {
+	r = r || music_video_receiver;
+	if (typeof document != 'undefined' && document.hidden) { return false; }
+	var canvas = r && r.canvas;
+	if (!canvas || !canvas.getBoundingClientRect) { return false; }
+	var box = null;
+	try { box = canvas.getBoundingClientRect(); } catch (e) { box = null; }
+	if (!box || !(box.width > 0) || !(box.height > 0)) { return false; }
+	try {
+		var cs = (typeof window != 'undefined' && window.getComputedStyle) ? window.getComputedStyle(canvas) : null;
+		if (cs && (cs.display == 'none' || cs.visibility == 'hidden')) { return false; }
+	}
+	catch (e0) {}
+	var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+	if (vw && vh && (box.right <= 0 || box.bottom <= 0 || box.left >= vw || box.top >= vh)) { return false; }
+	return true;
+}
+
+// The overlay exists for a machine with no picture of its own. When this machine
+// is already showing the same film in its own player - the source made one of
+// its own outputs - that native <video> (or the engine's own MSE overlay) is the
+// picture. Drawing the same frames into a second canvas would decode them twice
+// and cover a picture that is already right.
+function musicVideoReceiverNative(info) {
+	if (!tree || !tree.songs || !tree.songs[0] || tree.songs[0].type != 'video') { return false; }
+	var name = String((info && info.title) || '').split('/').pop();
+	var file = String(tree.songs[0].file || '').split('/').pop();
+	if (!name || !file || name != file) { return false; }
+	// the picture may be the engine's overlay rather than the parked #video
+	var shown = (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) || tree.sound;
+	if (!shown) { return false; }
+	try { if (shown.paused || shown.ended) { return false; } } catch (e) { return false; }
+	var box = null;
+	try { box = shown.getBoundingClientRect ? shown.getBoundingClientRect() : null; } catch (e) { return false; }
+	return !!(box && box.width > 0 && box.height > 0);
+}
+
 function musicVideoReceiverOpen(stream, info) {
 	info = info || {};
 	// a new stream replaces any overlay already on this screen
 	musicVideoReceiverClose();
+	// a native picture on this same machine is the display; do not build a second
+	if (musicVideoReceiverNative(info)) { return; }
 	var r = music_video_receiver;
 	r.stream = stream || '';
 	r.delay = Math.max(0, Math.min(1500, parseFloat(info.delay_ms) || 100));
@@ -14495,7 +14540,9 @@ function musicVideoReceiverOpen(stream, info) {
 		}
 	};
 	if (r.timer) { clearInterval(r.timer); }
-	r.timer = setInterval(musicVideoReceiverDraw, 33);
+	// thirty a second is the most anyone can see and the pump's own ceiling;
+	// musicVideoReceiverDraw draws nothing while the canvas has no box
+	r.timer = setInterval(musicVideoReceiverDraw, 1000 / 30);
 }
 
 function musicVideoReceiverWait(text) {
@@ -14508,12 +14555,21 @@ function musicVideoReceiverWait(text) {
 function musicVideoReceiverFrame(buf) {
 	if (!buf || buf.byteLength < 4) { return; }
 	var r = music_video_receiver;
+	// no box, no drawing: frames are dropped rather than decoded into a canvas
+	// nobody can see. The draw interval's own check resumes the picture when the
+	// overlay comes back, and the next frame paints it.
+	if (!musicVideoReceiverShown(r)) { return; }
 	var magic = new Uint8Array(buf, 0, 4);
 	if (magic[0] === 0x4A && magic[1] === 0x56 && magic[2] === 0x49 && magic[3] === 0x44) {
 		// JVID: the engine's live program, a 32-byte big-endian header then
 		// tightly strided RGBA. It is drawn as it arrives and never enters the
 		// lip-sync queue, which belongs to the Music player's picture.
 		if (buf.byteLength < 32 || !r.ctx) { return; }
+		// the engine may broadcast faster than the eye; keep the picture at most
+		// one draw per 30th of a second, without touching its resolution
+		var now = Date.now();
+		if (r.drawAt && (now - r.drawAt) < 1000 / 30 - 2) { return; }
+		r.drawAt = now;
 		var jv = new DataView(buf);
 		if (jv.getUint16(4, false) != 1) { return; }
 		var w = jv.getUint32(8, false);
@@ -14539,6 +14595,11 @@ function musicVideoReceiverFrame(buf) {
 	var seq = dv.getUint32(12, true);
 	if (seq <= r.lastSeq) { return; }
 	r.lastSeq = seq;
+	// the pump may run faster than the eye; enqueue at most ~30 a second so the
+	// decode matches the display, and never lower the frames' own quality
+	var arrived = Date.now();
+	if (r.arriveAt && (arrived - r.arriveAt) < 1000 / 30 - 2) { return; }
+	r.arriveAt = arrived;
 	var blob = new Blob([new Uint8Array(buf, 16)], { type: 'image/jpeg' });
 	var item = { seq: seq, media: dv.getFloat64(4, true), due: Date.now() + r.delay, bitmap: null, img: null };
 	r.queue.push(item);
@@ -14561,6 +14622,9 @@ function musicVideoReceiverFrame(buf) {
 function musicVideoReceiverDraw() {
 	var r = music_video_receiver;
 	if (!r.ctx || !r.queue.length) { return; }
+	// the overlay may be hidden, collapsed or behind another window; draw only
+	// when its canvas has a box on screen
+	if (!musicVideoReceiverShown(r)) { return; }
 	var now = Date.now();
 	var pick = null, idx = -1;
 	for (var i = 0; i < r.queue.length; i++) {
@@ -14579,6 +14643,7 @@ function musicVideoReceiverDraw() {
 		if (pick.bitmap) { r.ctx.drawImage(pick.bitmap, 0, 0); pick.bitmap.close(); }
 		else { r.ctx.drawImage(pick.img, 0, 0); try { URL.revokeObjectURL(pick.img.src); } catch (e) {} }
 	} catch (e) {}
+	r.drawAt = Date.now();
 	musicVideoReceiverWait('');
 }
 
@@ -14934,6 +14999,8 @@ var musicVisual = {
 	last: 0,
 	lastDraw: 0,
 	waitTimer: 0,
+	io: null,
+	ioCanvas: null,
 	track: null,
 	resumeAt: 0,
 	canvas: null,
@@ -16018,11 +16085,71 @@ function musicVisualPlaying(parts) {
 	try { return !!(parts.el && !parts.el.paused && !parts.el.ended); } catch (e) { return false; }
 }
 
+// Is there a place on screen for the drawing? The drawing surface is the canvas;
+// it is always transparent (the feed video shows its stream), so opacity says
+// nothing. What matters is whether it has a layout box at all: a display:none
+// subtree, a collapsed window or a zero-size player reports no box, and an
+// element scrolled or parked off the viewport is equally unseeable. The desktop
+// shell keeps document.hidden false while the window is merely behind another,
+// so the element's own geometry is the only honest signal.
+function musicVisualShown(parts) {
+	parts = parts || musicVisualElements();
+	if (!parts.el || !parts.canvas || !parts.feed) { return false; }
+	if (musicVisual.mode == 'none') { return false; }
+	if (typeof document != 'undefined' && document.hidden) { return false; }
+	var canvas = parts.canvas;
+	var box = null;
+	try { box = canvas.getBoundingClientRect ? canvas.getBoundingClientRect() : null; } catch (e) { box = null; }
+	if (!box || !(box.width > 0) || !(box.height > 0)) { return false; }
+	// display:none on an ancestor leaves a zero rect; visibility:hidden inherits and
+	// does not, so ask the computed style as well. opacity:0 is the canvas' own
+	// dress and must not count as hidden.
+	try {
+		var cs = (typeof window != 'undefined' && window.getComputedStyle) ? window.getComputedStyle(canvas) : null;
+		if (cs && (cs.display == 'none' || cs.visibility == 'hidden')) { return false; }
+	}
+	catch (e0) {}
+	var vw = window.innerWidth || 0, vh = window.innerHeight || 0;
+	if (vw && vh && (box.right <= 0 || box.bottom <= 0 || box.left >= vw || box.top >= vh)) { return false; }
+	return true;
+}
+
+function musicVisualUnobserve() {
+	if (musicVisual.io) { try { musicVisual.io.disconnect(); } catch (e) {} }
+	musicVisual.io = null;
+	musicVisual.ioCanvas = null;
+}
+
+// The window may be collapsed, minimized or brought back without a resize or a
+// visibilitychange; an observer on the drawing surface notices the box leaving
+// and returning and parks or resumes the loop. One observer per canvas: a
+// re-render hands back a fresh one.
+function musicVisualObserve(parts) {
+	if (typeof IntersectionObserver != 'function') { return; }
+	if (musicVisual.io && musicVisual.ioCanvas === parts.canvas) { return; }
+	musicVisualUnobserve();
+	musicVisual.ioCanvas = parts.canvas;
+	try {
+		musicVisual.io = new IntersectionObserver(function(entries) {
+			var on = false;
+			for (var i = 0; i < entries.length; i++) { if (entries[i].isIntersecting) { on = true; } }
+			if (on) { musicVisual.lastDraw = 0; musicVisualApply(); }
+			else { musicVisualPark(); }
+		}, { threshold: 0 });
+		musicVisual.io.observe(parts.canvas);
+	}
+	catch (e) { musicVisual.io = null; musicVisual.ioCanvas = null; }
+}
+
 // Put the chosen drawing on the player: there is nothing to open and nothing to
 // place here - the loop's first frame feeds the video and dresses it.
 function musicVisualApply() {
 	var parts = musicVisualElements();
-	if (!parts.el || !parts.canvas || !parts.feed || musicVisual.mode == 'none') { musicVisualStop(); return; }
+	if (!parts.el || !parts.canvas || !parts.feed || musicVisual.mode == 'none') { musicVisualUnobserve(); musicVisualStop(); return; }
+	musicVisualObserve(parts);
+	// not on screen: park rather than ask for frames no one can see. The
+	// observer above, visibilitychange and focus bring the loop back.
+	if (!musicVisualShown(parts)) { musicVisualPark(); return; }
 	if (document.hidden) { musicVisualPark(); return; }
 	if (!musicVisual.raf && !musicVisual.waitTimer) { musicVisual.raf = requestAnimationFrame(musicVisualFrame); }
 }
@@ -16051,6 +16178,9 @@ function musicVisualFrame(ts) {
 	}
 	// a hidden page has no one to draw for; coming back resumes the loop
 	if (document.hidden) { musicVisualPark(); return; }
+	// a player that is display:none, collapsed or off the viewport is no
+	// different: the drawing is parked until it has a box again
+	if (!musicVisualShown(parts)) { musicVisualPark(); return; }
 	if (parts.el.getAttribute('type') != 'audio') {
 		// a video track brings its own picture: the drawing is put away and the
 		// loop looks again shortly, so it comes straight back on its own
@@ -16118,6 +16248,15 @@ $(document).on('play pause playing waiting ended seeked', 'video, audio', functi
 });
 
 $(document).on('visibilitychange', function() {
+	if (!musicVisual.mode || musicVisual.mode == 'none') { return; }
+	musicVisual.lastDraw = 0;
+	musicVisualApply();
+});
+
+// A window brought forward again is the same "there is someone to draw for" as
+// a page that comes back; the observer catches a collapsed box, this catches a
+// shell that re-focuses without a resize.
+$(window).on('focus pageshow', function() {
 	if (!musicVisual.mode || musicVisual.mode == 'none') { return; }
 	musicVisual.lastDraw = 0;
 	musicVisualApply();
