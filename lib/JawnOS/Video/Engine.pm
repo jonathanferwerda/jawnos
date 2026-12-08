@@ -171,6 +171,16 @@ sub video_engine_replan {
 	return video_engine_command({ cmd => 'video', action => 'replan', plan => $plan });
 }
 
+# Queue a program switch. `when => "end"` holds the source and cuts to it when
+# the current program ends, so an episode handoff continues the same output
+# timeline (the browser keeps its MSE). The engine inherits the current
+# program's size caps, so the next episode lands on the same frames.
+sub video_engine_switch {
+	my ($request) = @_;
+	$request = {} unless ref $request eq 'HASH';
+	return video_engine_command({ cmd => 'video', action => 'switch', %$request });
+}
+
 # The playhead a worker should begin from, in the audio master clock's samples.
 # A route sends seek before start so the first frame is the one the person
 # asked for; the default rate is the house's 48 kHz clock.

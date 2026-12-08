@@ -1368,7 +1368,12 @@ buffer. This is the episode-handoff primitive.
 The muxed stream's audio is bound to the source file when the encoder spawns, so this primitive is
 silent-seamless only on the video-only (audio-engine) path. The Music orchestration that pairs it with
 the audio engine's placed-clip timeline — B's clips placed at A's duration on the same transport, so
-the Studio mixer plays the pair gaplessly — is the next slice; it is not wired to the client yet.
+the Studio mixer plays the pair gaplessly — is wired behind the opt-in **Gapless episodes** control in the
+Music Audio drawer. When it is on and the audio engine is the master, the route places A's extracted clips
+at 0 and B's at A's duration on one transport, sends the queued `switch when:"end"`, and watches
+`status.program_generation`: when the cut lands it tells the browser, which advances its queue and reads
+file time as the stream clock minus the episode's start. The browser's MSE is never reset. A pair that is
+not both extracted yet keeps the ordinary change (and warms B's extraction for next time).
 
 ### Phase 3 — remote broadcast to `remote_machines`
 

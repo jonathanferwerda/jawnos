@@ -593,8 +593,11 @@ start takes the engine path.
   encoder spawn, so a truly seamless handoff uses the video-only engine-audio path; the route can place
   the next episode's extracted clips at the current episode's duration on the same jawnos-audio
   transport, so the Studio mixer plays the pair gaplessly. The client wiring for that pair (send the
-  next row, advance the queue at the cut) is not built yet; today the episode end is clean (above), not
-  gapless.
+  next row, advance the queue at the cut) is wired behind the opt-in Gapless episodes control: with the
+  setting on and the audio engine the master, the route places A's extracted clips at 0 and B's at A's
+  duration on one transport, queues `switch when:"end"`, and watches `program_generation`; the browser
+  advances its queue at the cut and reads file time as the clock minus the episode start, so the MSE
+  never resets. A pair that is not both extracted yet keeps the ordinary change.
 
 ## 12. The Music pedalboard, reworked
 

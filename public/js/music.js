@@ -2032,6 +2032,8 @@ var music_sync_save_timer = 0;
 var music_crossfade = 0;
 var music_crossfade_save_timer = 0;
 var music_crossfade_max = 12;
+// Opt-in episode handoff: prepare the next episode during the current one.
+var music_gapless_episodes = 0;
 
 function musicEqualizerClampBand(v) {
 	v = parseFloat(v);
@@ -3533,6 +3535,11 @@ function musicSettingApply(setting, value) {
 		} catch (e) {}
 		return;
 	}
+	if (setting == 'gapless_episodes') {
+		music_gapless_episodes = (String(value) == '1' || value === true) ? 1 : 0;
+		musicGaplessEpisodesPaint();
+		return;
+	}
 	if (setting == 'video') {
 		var v = value;
 		if (typeof v == 'string') { v = isJson(v) ? JSON.parse(v) : {}; }
@@ -3664,6 +3671,8 @@ async function musicInit(method) {
 		// older setting in its crossfade attribute
 		var cross_pd = parseFloat(pd.crossfade);
 		if (!cross_from_window && isFinite(cross_pd)) { music_crossfade = Math.max(0, Math.min(music_crossfade_max, cross_pd)); }
+		music_gapless_episodes = pd.gapless_episodes ? 1 : 0;
+		musicGaplessEpisodesPaint();
 		music_muted = !!pd.muted;
 		$('#music_volume').val(musicVolumeLevel());
 		updateMusicMuteIcon();
@@ -3966,6 +3975,7 @@ function playerCacheSaver(type, force) {
 			visualization: musicVisual.mode,
 			normalize: music_normalize,
 			crossfade: music_crossfade,
+			gapless_episodes: music_gapless_episodes,
 			method: 'playerCache',
 			subtitle_mode: musicSubtitleMode()
 		};
@@ -7139,6 +7149,7 @@ function mediaMaker(data) {
 						// #video. Its clock is what the bar and the time read.
 						var clock = musicVideoClockEl() || tree.sound;
 						var cursor = clock.currentTime;
+						var file_cursor = cursor - musicVideoProgramStart();
 						var now_ms = Date.now();
 						var last_cursor = clock.sync_cursor;
 						var last_wall = clock.sync_wall;
@@ -7159,21 +7170,21 @@ function mediaMaker(data) {
 								musicVideoControl('seek', { time: cursor });
 							}
 						}
-						$('#progress_bar').attr('value', cursor);
+						$('#progress_bar').attr('value', file_cursor);
 						// A live MSE stream's own duration is Infinity until it ends, so the
 						// engine-primary overlay must use the probe's length, not clock.duration;
 						// formatting Infinity produced the "Infinity:NaN:NaN" readout.
 						var display_duration = (typeof musicVideoDuration == 'function') ? musicVideoDuration() : 0;
 						if (!display_duration) { display_duration = (isFinite(clock.duration) && clock.duration) ? clock.duration : 0; }
 						if (display_duration > 0) { $('#progress_bar').attr('max', display_duration); }
-						$('#cursor').text(cursor);
+						$('#cursor').text(file_cursor);
 						$('#total_progress').text(numeral(display_duration).format('00:00:00'));
 						// A drag owns the readout: the seek handler paints the position the
 						// thumb is on, and the element's currentTime is still the old one
 						// until the release commits.
 						var seek_node = document.getElementById('video_position');
 						if (!(seek_node && seek_node.jawnosScrubbing)) {
-							$('#elapsed_progress').text(numeral(clock.currentTime).format('00:00:00'));
+							$('#elapsed_progress').text(numeral(file_cursor).format('00:00:00'));
 						}
 						playerCacheSaver();
 						// Re-read the intro/credits windows and any running season scan
@@ -8102,10 +8113,10 @@ function musicChaptersSeen(entry) {
 
 function musicIntroNow() {
 	if (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) {
-		return parseFloat(musicVideoClockEl().currentTime) || 0;
+		return (parseFloat(musicVideoClockEl().currentTime) || 0) - musicVideoProgramStart();
 	}
 	var v = document.getElementById('video');
-	return (v && parseFloat(v.currentTime)) || 0;
+	return ((v && parseFloat(v.currentTime)) || 0) - musicVideoProgramStart();
 }
 
 // AutoSkip remembers the track it has already skipped, so a clock that lands
@@ -9865,7 +9876,7 @@ $(document).on('click change', '#progress_bar', function(e) {
   // a touch that reports no offset (or a track whose duration is not known yet)
   // used to set currentTime to NaN, which aborts the whole handler
   if (!total_width || !isFinite(seek_to) || !tree.songs[0] || !el) { return; }
-  el.currentTime = seek_to;
+  el.currentTime = seek_to + ((typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0);
   // The engine owns the clock in primary; hand it the intended second directly,
   // since writing an unbuffered target clamps el.currentTime and reading it back
   // would seek to the old buffered position.
@@ -10953,6 +10964,23 @@ $(document).on('input', '#music_crossfade', function() {
 		if (music_crossfade > 0 && typeof musicZero != 'undefined' && musicZero.on) { musicZeroStop(); }
 		musicGaplessArm();
 	} catch (e) {}
+});
+
+// The opt-in episode handoff lives beside Crossfade. The window attribute is
+// what a reload and the cached shell read; the live player reads the player
+// cache. The handoff itself is the video engine's queued program plus the audio
+// engine's placed clip, wired where the next episode is known.
+function musicGaplessEpisodesPaint() {
+	$('#music').attr('gapless_episodes', music_gapless_episodes ? 1 : 0);
+	$('#music_gapless_episodes').prop('checked', !!music_gapless_episodes);
+}
+function musicGaplessEpisodesSave() {
+	settingSetter({ app: 'music', setting: 'gapless_episodes', value: music_gapless_episodes ? 1 : 0 });
+}
+$(document).on('change', '#music_gapless_episodes', function() {
+	music_gapless_episodes = this.checked ? 1 : 0;
+	musicGaplessEpisodesPaint();
+	musicGaplessEpisodesSave();
 });
 
 // ---- video enhancement and the remote picture ------------------------------
@@ -12646,6 +12674,30 @@ function musicVideoMseContainer(format) {
 
 // The overlay is the media element when the browser cannot play the container
 // or its audio; the engine then carries the sound into the unmuted overlay.
+function musicVideoProgramStart() {
+	// Only the engine-primary overlay runs the continuous handoff clock; the
+	// muted browser picture keeps its own file clock.
+	if (!(typeof musicVideoPrimary == 'function' && musicVideoPrimary())) { return 0; }
+	var m = (typeof music_video_mse != 'undefined') ? music_video_mse : null;
+	var s = (m && isFinite(m.program_start)) ? m.program_start : 0;
+	return s > 0 ? s : 0;
+}
+
+// The next episode to hand over to, when the person opted in and the audio
+// engine is the master (the only path whose sound can switch without a gap).
+function musicVideoGaplessNext() {
+	if (typeof music_gapless_episodes == 'undefined' || !music_gapless_episodes) { return ''; }
+	if ((music_video.local_audio || 'browser') != 'engine') { return ''; }
+	// The handoff is the engine-primary path: a container the browser cannot
+	// play, whose sound is the engine's audio stream.
+	if (typeof musicEngineOnlyFile != 'function' || !tree || !tree.songs
+		|| !tree.songs[0] || !musicEngineOnlyFile(tree.songs[0].file)) { return ''; }
+	if (!tree.songs[1]) { return ''; }
+	var next = tree.songs[1];
+	if (!next || next.type != 'video') { return ''; }
+	return String(next.file || '');
+}
+
 function musicVideoPrimary() {
 	return !!(typeof music_video_mse != 'undefined' && music_video_mse
 		&& music_video_mse.primary && music_video_mse.overlay);
@@ -12676,6 +12728,10 @@ var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
 	start: 0, file: '',
+	// The absolute stream second where the current episode begins. The MSE
+	// clock runs through an episode handoff, so the file time a control reads
+	// is the clock minus this. Zero until the engine cuts to the next episode.
+	program_start: 0,
 	// A restart (an audio-path change, a lost socket, a deep queue) carries
 	// the playhead it was watching into the fresh hello, so it resumes instead
 	// of restarting at zero. Consumed by the hello and then cleared.
@@ -12875,6 +12931,33 @@ function musicVideoMseReveal() {
 		try { m.overlay.removeAttribute('poster'); } catch (e) {}
 		musicVideoMseLayout();
 	});
+}
+
+// The engine cut to the next episode. The stream and the picture continue, so
+// only the queue and the file-relative readouts change.
+function musicVideoMseProgram(d) {
+	var m = music_video_mse;
+	if (!m.active) { return; }
+	var start = (typeof d.start === 'number' && isFinite(d.start)) ? d.start : 0;
+	m.program_start = start > 0 ? start : 0;
+	if (d.video_codec || d.duration) { m.probe = d; }
+	if (tree && tree.songs && tree.songs.length > 1) {
+		tree.past_songs = tree.past_songs || [];
+		tree.past_songs.push(tree.songs.shift());
+	}
+	if (tree) {
+		var row = (tree.songs && tree.songs[0]) ? tree.songs[0] : null;
+		tree.current_track = row
+			? ((typeof musicSongKey == 'function') ? musicSongKey(row) : String(row.file || ''))
+			: '';
+	}
+	try { if (typeof playing_now == 'function') { playing_now('update'); } } catch (e) {}
+	try {
+		if (typeof musicTrackEnrich === 'function' && typeof musicSongKey === 'function' && tree && tree.songs && tree.songs[0]) {
+			musicTrackEnrich(musicSongKey(tree.songs[0]));
+		}
+	} catch (e) {}
+	try { if (typeof musicIntroRefresh === 'function') { musicIntroRefresh(); } } catch (e) {}
 }
 
 // Grab the frame the overlay is showing, so a reset that is not a teardown
@@ -13881,6 +13964,12 @@ function musicVideoMseMessage(raw) {
 		musicVideoMseSync(true);
 		return;
 	}
+	if (d.type == 'program') {
+		// The engine cut to the next episode on the same stream. Advance the
+		// queue and follow the new file; the MSE and the picture never reset.
+		musicVideoMseProgram(d);
+		return;
+	}
 	if (d.type == 'end') {
 		// The engine produced the whole file (the read-ahead finishes it a few
 		// seconds early); the overlay buffer still holds the tail. End the source
@@ -13983,6 +14072,7 @@ function musicVideoMseConnect() {
 			var hello = {
 				type: 'hello',
 				file: String(song.file || ''),
+				next: musicVideoGaplessNext(),
 				time: reconnect_at,
 				playing: playing,
 				rate: (clock.playbackRate || 1),
@@ -14042,7 +14132,8 @@ function musicVideoMseSeek(target) {
 	// in the wrong place. Use the intended second as-is; the event-driven callers
 	// (seeking/seeked) pass none and read the clock as before.
 	if (typeof target === 'number' && isFinite(target)) {
-		target = Math.max(0, target);
+		// A control's target is file time; the stream clock is absolute.
+		target = Math.max(0, target) + musicVideoProgramStart();
 	}
 	else {
 		target = (v && v.currentTime) || 0;
@@ -14157,6 +14248,7 @@ function musicVideoMseStop() {
 	// the transport and musicVolumeApply return to #video. Release the overlay's
 	// Web Audio source first: the element is about to be removed.
 	if (typeof musicVideoGraphDetach == 'function') { try { musicVideoGraphDetach(); } catch (e) {} }
+	m.program_start = 0;
 	m.primary = false;
 	m.audio = '';
 	m.container = 'video/mp4';

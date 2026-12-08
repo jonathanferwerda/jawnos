@@ -1061,6 +1061,18 @@ ok(music_video_mse.active, 'and the overlay keeps its buffered tail');
 ok(music_video_mse.reconnect_timer == null, 'with no end-of-file reconnect');
 musicVideoMseStop();
 
+// --- the engine's program handoff advances the queue, not the MSE ----------
+var progRun = mseStartAt(5);
+mseAppend(progRun);
+tree.past_songs = [];
+tree.songs = [ { file: 'a.avi', type: 'video' }, { file: 'b.avi', type: 'video' } ];
+musicVideoMseProgram({ type: 'program', file: 'b.avi', start: 120, duration: 90, video_codec: 'h264', audio_codec: 'mp3' });
+is(music_video_mse.program_start, 120, 'the episode offset is remembered');
+is(tree.songs[0].file, 'b.avi', 'the queue advanced to the next episode');
+is(tree.past_songs.length, 1, 'and the finished episode moved to the past');
+is(music_video_mse.probe.duration, 90, 'the probe follows the new episode');
+musicVideoMseStop();
+
 // --- teardown removes the observer and the overlay -----------------------
 var finalRun = mseStartAt(3);
 mseAppend(finalRun);

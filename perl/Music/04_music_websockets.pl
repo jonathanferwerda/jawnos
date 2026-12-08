@@ -607,6 +607,27 @@ sub music_video_audio_master_clips {
 # transport position stays the master clock. Both clips still sit on Studio
 # channel 1, so the audio rack and the player's fader work exactly as they do on
 # the extracted clips.
+sub music_video_audio_episode_clips {
+	my ($a_left, $a_right, $a_duration, $b_left, $b_right, $rack) = @_;
+	my $inserts = music_video_audio_fx_inserts($rack);
+	my $a_end = (defined $a_duration && !ref $a_duration && $a_duration =~ /\A\d+(?:\.\d+)?\z/)
+		? 0 + $a_duration : 0;
+	my @clips;
+	for my $side ([ -1, $a_left ], [ 1, $a_right ]) {
+		push @clips, {
+			file => $side->[1], start => 0, offset => 0, duration => $a_end,
+			gain => 1, pan => $side->[0], inserts => $inserts, channel => 1,
+		};
+	}
+	for my $side ([ -1, $b_left ], [ 1, $b_right ]) {
+		push @clips, {
+			file => $side->[1], start => $a_end, offset => 0, duration => 0,
+			gain => 1, pan => $side->[0], inserts => $inserts, channel => 1,
+		};
+	}
+	return \@clips;
+}
+
 sub music_video_audio_stream_clips {
 	my ($path, $start, $rack) = @_;
 	my $inserts = music_video_audio_fx_inserts($rack);
@@ -706,7 +727,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 
 	# The clock clears after an in-place seek are a short burst; they are defined
 	# below, after the relay helpers that use them.
-	my ($stop_clears, $schedule_clears, $open_stream, $poll_stream, $begin);
+	my ($stop_clears, $schedule_clears, $open_stream, $poll_stream, $begin, $watch_program);
 
 	# One text frame out. Nothing is sent after a close, so a late timer or a
 	# loopback read cannot land on a socket the browser has left.
@@ -912,6 +933,51 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return 1;
 	};
 
+	# Start the transport with the current episode's and the next one's placed
+	# clips. B's clips sit at A's duration on the one timeline, so the Studio
+	# mixer plays the pair with no gap; the picture cuts at the same end.
+	my $audio_start_episode = sub {
+		my ($a_left, $a_right, $a_dur, $b_left, $b_right, $time) = @_;
+		return 0 unless $st->{'audio_engine'};
+		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		$st->{'audio_clips'} = music_video_audio_episode_clips(
+			$a_left, $a_right, $a_dur, $b_left, $b_right, $st->{'audio_fx'});
+		my ($master, $values) = music_video_audio_master_values($st->{'audio_eq'}, $st->{'audio_normalize'});
+		my $request = {
+			position => 0 + $time,
+			gain     => 0,
+			clips    => $st->{'audio_clips'},
+		};
+		$request->{'master'} = $master if @$master;
+		$request->{'master_values'} = $values if @$values;
+		my $reply = eval {
+			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
+		};
+		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
+			if ($st->{'audio_started'}) {
+				$st->{'audio_started'} = 0;
+				if (!defined $music_video_audio_owner
+					|| $music_video_audio_owner eq $st->{'token'}) {
+					eval { &JawnOS::Audio::Engine::audio_engine_transport('stop', undef, 10); };
+					$music_video_audio_owner = undef
+						if defined $music_video_audio_owner
+							&& $music_video_audio_owner eq $st->{'token'};
+				}
+			}
+			$st->{'audio_engine'} = 0;
+			$st->{'audio_clips'} = undef;
+			return 0;
+		}
+		$st->{'audio_started'} = 1;
+		$music_video_audio_owner = $st->{'token'};
+		$st->{'audio_stream_used'} = 0;
+		$st->{'audio_time'} = 0 + $time;
+		$st->{'episode_audio'} = 1;
+		$audio_apply_fx->();
+		$audio_apply_level->();
+		return 1;
+	};
+
 	# Choose the source and start the sound. The stream is tried first: it needs
 	# no extraction and joins the picture at once. A stream the engine refuses
 	# falls through to the extracted WAVs. A cached extraction starts before the
@@ -925,6 +991,21 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# a second begin (a resume, a seek) must not fork a second decoder.
 		return if $st->{'audio_extract_pid'};
 		$time = 0 unless defined $time && !ref $time && $time =~ /\A\d+(?:\.\d+)?\z/;
+		if ($st->{'next'}) {
+			# The gapless handoff needs both episodes' audio as placed clips. A
+			# cached pair starts synchronously; otherwise this run keeps the
+			# ordinary change (and warms the next episode's extraction).
+			my ($al, $ar, $awhy) = music_video_audio_master_cached($st->{'spec'}{'path'});
+			my ($bl, $br, $bwhy) = music_video_audio_master_cached($st->{'next'}{'path'});
+			if (!defined $awhy && !defined $bwhy) {
+				$st->{'audio_stream_off'} = 1;
+				return if $audio_start_episode->($al, $ar, $st->{'next'}{'start'}, $bl, $br, $time);
+				delete $st->{'next'};
+				return;
+			}
+			music_video_audio_master_extract($st->{'next'}{'path'}) if defined $bwhy;
+			delete $st->{'next'};
+		}
 		return if $audio_stream_start->($time);
 		my $spec = $st->{'spec'} || {};
 		my ($left, $right, $why, $pid) = music_video_audio_master_extract($spec->{'path'});
@@ -1337,6 +1418,31 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		return $plan;
 	};
 
+	# Watch for the queued cut to land. The engine bumps `program_generation`
+	# when a switch takes the program, so the route names the new episode and
+	# the player advances its queue without touching the MSE.
+	$watch_program = sub {
+		my ($gen) = @_;
+		return if $st->{'closed'} || $gen != $st->{'gen'} || !$st->{'next'};
+		my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+		my $now = (ref $status eq 'HASH') ? ($status->{'program_generation'} // 0) : 0;
+		if ($now > ($st->{'program_base'} // 0)) {
+			my $next = $st->{'next'};
+			$st->{'spec'} = { kind => 'ffmpeg', path => $next->{'path'} };
+			$st->{'probe'} = $next->{'probe'};
+			$reply->({
+				type     => 'program',
+				file     => $next->{'path'},
+				start    => $next->{'start'},
+				duration => $next->{'duration'},
+				%{ $next->{'probe'} },
+			});
+			delete $st->{'next'};
+			return;
+		}
+		Mojo::IOLoop->timer(1 => sub { $watch_program->($gen) });
+	};
+
 	# Plan, seek, start, in the engine's order. A seek is sent before start so
 	# the first frame is the one the browser asked for. A seek after playback
 	# already began stops this route's run first; the engine is a singleton.
@@ -1391,6 +1497,20 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$st->{'owns'} = 1;
 		$music_video_engine_owner = $st->{'token'};
 		$poll_stream->($gen, 0);
+		if ($st->{'next'} && $st->{'audio_started'}) {
+			my $sw = eval { &JawnOS::Video::Engine::video_engine_switch({
+				source => { kind => 'ffmpeg', path => $st->{'next'}{'path'} },
+				when   => 'end',
+			}) };
+			if (ref $sw eq 'HASH' && $sw->{'ok'}) {
+				my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+				$st->{'program_base'} = (ref $status eq 'HASH')
+					? ($status->{'program_generation'} // 0) : 0;
+				$watch_program->($gen);
+			}
+			else { delete $st->{'next'}; }
+		}
+		else { delete $st->{'next'}; }
 	};
 
 	# A hello carries the Music player's file and playhead. The file is resolved
@@ -1461,6 +1581,28 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			return;
 		}
 		$st->{'probe'} = $probe;
+		delete $st->{'next'};
+		my $next = $d->{'next'};
+		if ($st->{'audio_engine'} && defined $next && !ref $next && length $next) {
+			my ($nwhy, $nspec) = studio_video_source_file($next);
+			my $nprobe = defined $nwhy ? undef : &music_video_probe($nspec->{'path'});
+			if (ref $nprobe eq 'HASH') {
+				my $aw = $probe->{'width'} // 0;
+				my $ah = $probe->{'height'} // 0;
+				my $bw = $nprobe->{'width'} // 0;
+				my $bh = $nprobe->{'height'} // 0;
+				my $ar = $ah ? $aw / $ah : 0;
+				my $br = $bh ? $bw / $bh : 0;
+				if ($ar > 0 && $br > 0 && abs($ar - $br) <= $ar * 0.02) {
+					$st->{'next'} = {
+						path     => $nspec->{'path'},
+						probe    => $nprobe,
+						start    => 0 + ($probe->{'duration'} // 0),
+						duration => 0 + ($nprobe->{'duration'} // 0),
+					};
+				}
+			}
+		}
 		$reply->({ type => 'probe', audio_engine => ($st->{'audio_engine'} ? 1 : 0), %{$probe} });
 	};
 

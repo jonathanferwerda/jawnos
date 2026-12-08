@@ -180,6 +180,13 @@
 				<span id="music_crossfade_value"><%= $crossfade %> s</span>
 			</div>
 		</div>
+		<div class="music_cfg_field music_cfg_field_wide">
+			<label class="music_cfg_label" for="music_gapless_episodes" hint="<%= &subs::ui('Gapless episodes') %>"><%= &subs::ui('Gapless episodes') %></label>
+			<div class="music_sync_row">
+				<input type="checkbox" id="music_gapless_episodes" hint="<%= &subs::ui('Joins the next episode of a show to the one now playing, with no gap in the picture or the sound, when the engine draws the picture') %>">
+				<span class="music_cfg_hint"><%= &subs::ui('The next episode is prepared while the current one plays and takes over at its end') %></span>
+			</div>
+		</div>
 	</div>
 </div>
 <div class="music_cfg_section">

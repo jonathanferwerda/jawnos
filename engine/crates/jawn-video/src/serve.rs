@@ -380,6 +380,10 @@ struct SharedInner {
     readahead_ms: u64,
     /// Bumped whenever the inserts change (`plan` or `param`).
     pipeline_generation: u64,
+    /// Bumped when a switch lands (a cut, a transition finishing, or a queued
+    /// next program starting). A controller watching for an episode handoff
+    /// polls this instead of guessing from the clock.
+    program_generation: u64,
     /// Bumped only by `plan`, so a sink is not rebound for a `param`.
     sink_generation: u64,
     /// Frames written since the run started.
@@ -484,6 +488,7 @@ impl Engine {
                     mux_audio: true,
                     readahead_ms: 0,
                     pipeline_generation: 0,
+                    program_generation: 0,
                     sink_generation: 0,
                     frames: 0,
                     paused: false,
@@ -873,7 +878,12 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(source) if !source.is_null() => {}
         _ => return error_line("switch needs a \"source\" object naming what to show next"),
     }
-    let source = match parse_source(object, None, None, &engine.publish.catalog()) {
+    let source = match parse_source(
+        object,
+        engine.source.as_ref().and_then(SourceSpec::max_height),
+        engine.source.as_ref().and_then(SourceSpec::max_fps),
+        &engine.publish.catalog(),
+    ) {
         Ok(source) => source,
         Err(message) => return error_line(message),
     };
@@ -1239,6 +1249,7 @@ fn status_command(engine: &Engine) -> String {
         "overlay": overlay,
         "mux_audio": inner.mux_audio,
         "readahead_ms": inner.readahead_ms,
+        "program_generation": inner.program_generation,
         "recording": recording,
         "hwaccel": hwaccel,
         "max_height": max_height,
@@ -3579,6 +3590,10 @@ fn run_worker(
         };
         let program_info = mixer.program_info();
         if tick.program_changed {
+            {
+                let mut inner = lock(&shared);
+                inner.program_generation = inner.program_generation.saturating_add(1);
+            }
             // A queued next program is on air now; it is the decoder the worker
             // keeps alive if its own source later fails.
             if let Some(spec) = queued_spec.take() {
@@ -3903,6 +3918,11 @@ mod tests {
             thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(frames, 4, "the queued program follows the first");
+        let status = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(status["program_generation"], 1, "the cut is reported");
         let stopped = reply(&handle_line(
             &mut engine,
             r#"{"cmd":"video","action":"stop"}"#,
