@@ -3,7 +3,7 @@
 <% my $run_note = defined $note ? $note : ''; %>
 <div id="stage" app="stage">
 	<h2 class="stage_title"><%= &subs::ui('Stage') %></h2>
-	<p class="stage_note"><%= $run_note %></p>
+	<p class="stage_note" data-reading="stage.note"><%= $run_note %></p>
 	<h3 class="stage_scenes_title"><%= &subs::ui('Scenes') %></h3>
 	<ul class="stage_scenes">
 	% for my $scene (@{ $scene_list }) {

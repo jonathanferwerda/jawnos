@@ -57,9 +57,9 @@
 			<%= &subs::ui('Packages') %>
 % }
 		</span>
-		<span class="packages_manager_version" id="packages_manager_version"><%= $version %></span>
+		<span class="packages_manager_version" id="packages_manager_version" data-reading="packages.manager.version"><%= $version %></span>
 % if (length $aur) {
-		<span class="packages_manager_version" id="packages_aur"><%= &subs::ui('AUR through') %> <%= $aur %></span>
+		<span class="packages_manager_version" id="packages_aur" data-reading="packages.aur"><%= &subs::ui('AUR through') %> <%= $aur %></span>
 % }
 	</div>
 % if (@$backends > 1) {
@@ -72,7 +72,7 @@
 		</select>
 	</div>
 % }
-	<div class="packages_line" id="packages_status_line"><%= &subs::ui('Reading the machine...') %></div>
+	<div class="packages_line" id="packages_status_line" data-reading="packages.status"><%= &subs::ui('Reading the machine...') %></div>
 	<div class="packages_line packages_compat" id="packages_openssl_note" data-dir="<%= $compat_first->{'dir'} || '' %>" data-version="<%= $compat->{'system_version'} || '' %>" data-major="<%= $compat_first->{'major'} || '' %>"<%= $compat_present ? '' : ' style="display:none;"' %>>
 % if ($compat_present) {
 		<%= &subs::ui('A private OpenSSL library layer for RetroArch is installed at') %>
@@ -94,10 +94,10 @@
 	<div class="packages_readonly" id="packages_runtime_note"><%= &subs::ui('No package manager was found on this machine. This window can show what it can read, but it cannot change anything.') %></div>
 % }
 % if ($restart) {
-	<div class="packages_line packages_restart" id="packages_restart"><%= &subs::ui('A restart is needed so the running system uses the new packages.') %></div>
+	<div class="packages_line packages_restart" id="packages_restart" data-reading="packages.restart"><%= &subs::ui('A restart is needed so the running system uses the new packages.') %></div>
 % }
 % else {
-	<div class="packages_line packages_restart" id="packages_restart" style="display:none;"></div>
+	<div class="packages_line packages_restart" id="packages_restart" data-reading="packages.restart" style="display:none;"></div>
 % }
 % unless ($read_only) {
 	<div class="packages_toolbar">
@@ -118,18 +118,18 @@
 % }
 	<div class="packages_columns">
 		<section class="packages_section">
-			<h3><%= &subs::ui('Installed') %> <span id="packages_installed_count" class="packages_capped"></span></h3>
-			<div class="packages_rows" id="packages_installed"></div>
+			<h3><%= &subs::ui('Installed') %> <span id="packages_installed_count" data-reading="packages.installed.count" class="packages_capped"></span></h3>
+			<div class="packages_rows" id="packages_installed" data-reading="packages.installed"></div>
 		</section>
 		<section class="packages_section">
-			<h3><%= &subs::ui('Outdated') %> <span id="packages_outdated_count" class="packages_capped"></span></h3>
-			<div class="packages_rows" id="packages_outdated"></div>
+			<h3><%= &subs::ui('Outdated') %> <span id="packages_outdated_count" data-reading="packages.outdated.count" class="packages_capped"></span></h3>
+			<div class="packages_rows" id="packages_outdated" data-reading="packages.outdated"></div>
 		</section>
 	</div>
 % unless ($read_only) {
 	<section class="packages_section" id="packages_search_section" style="display:none;">
 		<h3><%= &subs::ui('Search results') %></h3>
-		<div class="packages_rows" id="packages_search_results"></div>
+		<div class="packages_rows" id="packages_search_results" data-reading="packages.search.results"></div>
 	</section>
 % }
 </div>

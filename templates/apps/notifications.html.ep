@@ -97,8 +97,8 @@
 			</select>
 			<button type="button" class="notification_remove notifications_app_clear" hint="<%= &subs::ui('Clear every notice the filter shows') %>" scope="all" uuid=""><%= &subs::ui('Remove all') %></button>
 		</div>
-		<div id="notifications_app_list" class="notifications_app_list"><%== $notifications->{'content'} %></div>
-		<div id="notifications_app_note" class="notifications_app_note"></div>
+		<div id="notifications_app_list" class="notifications_app_list" data-reading="notifications.list"><%== $notifications->{'content'} %></div>
+		<div id="notifications_app_note" class="notifications_app_note" data-reading="notifications.note"></div>
 	</div>
 	<div id="notifications_app_view_appointments" class="notifications_app_view notifications_app_appt_view" role="tabpanel" aria-labelledby="notifications_app_tab_appointments" data-notifications-view-panel="appointments" hidden>
 		<input type="text" id="notifications_app_appt_add" class="notifications_app_appt_add" list="notifications_app_appt_candidates" autocomplete="off" placeholder="<%= &subs::ui('Add an appointment') %>" hint="<%= &subs::ui('Type an appointment name and press Enter to let it announce notifications') %>">
@@ -108,8 +108,8 @@
 				<option value="<%= $candidate->{'formatted_name'} %>"></option>
 			<% } %>
 		</datalist>
-		<div id="notifications_app_appt_note" class="notifications_app_note"></div>
-		<div id="notifications_app_appt_list" class="notifications_app_appt_list">
+		<div id="notifications_app_appt_note" class="notifications_app_note" data-reading="notifications.appointment.note"></div>
+		<div id="notifications_app_appt_list" class="notifications_app_appt_list" data-reading="notifications.appointments">
 			<% if (!@{$appt_enabled}) { %>
 				<div class="notifications_app_appt_empty"><%= &subs::ui('No appointments are announcing notifications yet.') %></div>
 			<% } %>
@@ -120,7 +120,7 @@
 				<details class="notifications_app_appt_card" data-app="<%= $app %>">
 					<summary class="notifications_app_appt_head">
 						<b><%= defined $entry->{'formatted_name'} && $entry->{'formatted_name'} ne '' ? $entry->{'formatted_name'} : &subs::format_name($app) %></b>
-						<span class="notifications_app_appt_devices"><%= &subs::ui('Announcing on') %> <%= join ', ', map { &subs::format_name($_) } @devices %></span>
+						<span class="notifications_app_appt_devices" data-reading="notifications.appointment.<%= $app %>.devices"><%= &subs::ui('Announcing on') %> <%= join ', ', map { &subs::format_name($_) } @devices %></span>
 					</summary>
 					<div class="notifications_app_appt_body">
 						<button type="button" class="notifications_app_appt_off" data-app="<%= $app %>" data-devices="<%= join ',', @devices %>" hint="<%= &subs::ui('Stop this appointment from announcing notifications') %>"><%= &subs::ui('Turn off notifications') %></button>
@@ -134,8 +134,8 @@
 		<div class="notifications_app_toolbar">
 			<button type="button" class="notifications_app_reminders_refresh" id="notifications_app_reminders_refresh" hint="<%= &subs::ui('Reload the reminders') %>"><%= &subs::ui('Refresh') %></button>
 		</div>
-		<div id="notifications_app_reminders_list" class="notifications_app_list"></div>
-		<div id="notifications_app_reminders_note" class="notifications_app_note"></div>
+		<div id="notifications_app_reminders_list" class="notifications_app_list" data-reading="notifications.reminders"></div>
+		<div id="notifications_app_reminders_note" class="notifications_app_note" data-reading="notifications.reminders.note"></div>
 	</div>
 </div>
 <script>

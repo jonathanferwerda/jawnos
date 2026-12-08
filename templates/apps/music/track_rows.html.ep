@@ -75,17 +75,17 @@
 		</div>
 		<%# the three words: the track leads, the artist and album follow %>
 		<div class="music_track_words">
-			<span class="full_title" hint="<%= $title %>"><%= $title %></span>
+			<span class="full_title" data-reading="music.track.<%= $n %>.title" hint="<%= $title %>"><%= $title %></span>
 			<% if (length $meta) { %>
 				<span class="music_track_meta" hint="<%= $meta %>">
-					<% if (length $artist) { %><span class="music_track_artist"><%= $artist %></span><% } %>
+					<% if (length $artist) { %><span class="music_track_artist" data-reading="music.track.<%= $n %>.artist"><%= $artist %></span><% } %>
 					<% if (length $artist && length $album) { %><span class="music_track_sep">&#183;</span><% } %>
-					<% if (length $album) { %><span class="music_track_album"><%= $album %></span><% } %>
+					<% if (length $album) { %><span class="music_track_album" data-reading="music.track.<%= $n %>.album"><%= $album %></span><% } %>
 				</span>
 			<% } %>
 		</div>
 		<%# the time and the quiet buttons: fetch-home on a peer, then details %>
-		<span class="file_duration"><%= $f->{'info'}->{'duration'} %></span>
+		<span class="file_duration" data-reading="music.track.<%= $n %>.duration"><%= $f->{'info'}->{'duration'} %></span>
 		<div class="music_track_tools">
 			<% if ($f->{'remote_uuid'}) { %>
 				<img class="music_file_fetch_home little_thumb hover" src="<%= $icon_download %>" hint="<%= &subs::ui('Fetch home') %>" file="<%= $f->{'filename'} %>" remote_uuid="<%= $f->{'remote_uuid'} %>">

@@ -20,11 +20,11 @@
 </style>
 <div id="games_dos_player" data-game="<%= $game->{'id'} %>">
 	<div id="games_dos_bar">
-		<span id="games_dos_title"><%= $game->{'title'} %></span>
+		<span id="games_dos_title" data-reading="games.player.title"><%= $game->{'title'} %></span>
 		<button type="button" id="games_dos_close" hint="<%= &subs::ui('Close the game') %>"><%= &subs::ui('Close') %></button>
 	</div>
 	<div id="dos_player" aria-label="<%= $game->{'title'} %>"></div>
-	<div id="games_dos_note" aria-live="polite"></div>
+	<div id="games_dos_note" data-reading="games.player.status" aria-live="polite"></div>
 </div>
 <script>
 (function () {

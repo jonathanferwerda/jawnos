@@ -44,12 +44,12 @@
 						</div>
 					</div>
 					<% if (length $rule_text) { %>
-						<div class="intelligence_rule_text"><%= $rule_text %></div>
+						<div class="intelligence_rule_text" data-reading="intelligence.rule.<%= $i %>.text"><%= $rule_text %></div>
 					<% } else { %>
-						<div class="intelligence_rule_text intelligence_entry_raw"><%= ref $r ? encode_json($r) : (defined $r ? $r : '') %></div>
+						<div class="intelligence_rule_text intelligence_entry_raw" data-reading="intelligence.rule.<%= $i %>.text"><%= ref $r ? encode_json($r) : (defined $r ? $r : '') %></div>
 					<% } %>
 					<% if (length $app || length $when) { %>
-						<div class="intelligence_sub">
+						<div class="intelligence_sub" data-reading="intelligence.rule.<%= $i %>.scope">
 						<% if (length $app) { %><%= &subs::ui('App') %>: <%= $app %><% } %>
 						<% if (length $app && length $when) { %> · <% } %>
 						<% if (length $when) { %><%= &subs::ui('When') %>: <%= $when %><% } %>
@@ -93,17 +93,17 @@
 				<li class="intelligence_command_entry" data-kind="command" data-index="<%= $i %>" data-entry="<%= encode_json($v) %>">
 					<div class="intelligence_entry_head">
 						<div class="intelligence_command_title">
-							<b class="intelligence_command_name"><%= length $name ? $name : &subs::ui('unrecognised') %></b>
-							<% if (length $prim_name) { %><span class="intelligence_chip"><%= $prim_name %></span><% } %>
+							<b class="intelligence_command_name" data-reading="intelligence.command.<%= $i %>.name"><%= length $name ? $name : &subs::ui('unrecognised') %></b>
+							<% if (length $prim_name) { %><span class="intelligence_chip" data-reading="intelligence.command.<%= $i %>.primitive"><%= $prim_name %></span><% } %>
 						</div>
 						<div class="intelligence_entry_actions">
 							<% if ($is_hash) { %><button type="button" class="intelligence_edit" data-kind="command" data-index="<%= $i %>"><%= &subs::ui('Edit') %></button><% } %>
 							<button type="button" class="intelligence_delete" data-kind="command" data-index="<%= $i %>"><%= &subs::ui('Delete') %></button>
 						</div>
 					</div>
-					<% if (length $desc) { %><div class="intelligence_sub"><%= $desc %></div><% } %>
-					<% if (length $ps) { %><div class="intelligence_sub"><%= &subs::ui('Parameters') %>: <code><%= $ps %></code></div><% } %>
-					<% if (length $as) { %><div class="intelligence_sub"><%= &subs::ui('Arguments') %>: <code><%= $as %></code></div><% } %>
+					<% if (length $desc) { %><div class="intelligence_sub" data-reading="intelligence.command.<%= $i %>.description"><%= $desc %></div><% } %>
+					<% if (length $ps) { %><div class="intelligence_sub" data-reading="intelligence.command.<%= $i %>.parameters"><%= &subs::ui('Parameters') %>: <code><%= $ps %></code></div><% } %>
+					<% if (length $as) { %><div class="intelligence_sub" data-reading="intelligence.command.<%= $i %>.arguments"><%= &subs::ui('Arguments') %>: <code><%= $as %></code></div><% } %>
 					<% if (!$is_hash) { %><div class="intelligence_entry_raw"><%= ref $v ? encode_json($v) : (defined $v ? $v : '') %></div><% } %>
 				</li>
 			<% } %>

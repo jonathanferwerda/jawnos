@@ -108,20 +108,20 @@
 <div id="games_shell">
 	<div id="games_bar">
 		<a id="games_home" href="/manager/controller"><%= &subs::ui('Home') %></a>
-		<span id="games_count_note"><%= $count ? ($count . ' ' . &subs::ui('games ready')) : &subs::ui('None installed yet') %></span>
+		<span id="games_count_note" data-reading="games.count"><%= $count ? ($count . ' ' . &subs::ui('games ready')) : &subs::ui('None installed yet') %></span>
 		<span id="games_bar_spacer"></span>
 		<button type="button" class="games_action" id="games_install_emulators" hint="<%= &subs::ui('Fetch RetroArch and the emulator cores') %>"><%= &subs::ui('Install emulators') %></button>
 		<button type="button" class="games_action" id="games_install_roms" hint="<%= &subs::ui('Copy ROMs in from the emmc or a USB stick') %>"><%= &subs::ui('Install ROMs') %></button>
 		<button type="button" class="games_action" id="games_covers" hint="<%= &subs::ui('Look up covers for games that have none') %>"><%= &subs::ui('Fetch covers') %></button>
-		<span id="games_covers_note" aria-live="polite"></span>
-		<span id="games_install_note" aria-live="polite"></span>
+		<span id="games_covers_note" data-reading="games.covers.status" aria-live="polite"></span>
+		<span id="games_install_note" data-reading="games.install.status" aria-live="polite"></span>
 	</div>
 	<div id="games_shelf">
 		<div id="games_shelf_row">
 			<div id="games_filters" role="group" aria-label="<%= &subs::ui('Filter by system') %>">
 				<button type="button" class="games_filter is_active" data-filter="all" hint="<%= &subs::ui('Bring every game back') %>" aria-pressed="true"><%= &subs::ui('All') %></button>
 % for my $sys (@filter_systems) {
-				<button type="button" class="games_filter" data-filter="<%= $sys->{'id'} %>" data-system="<%= $sys->{'id'} %>" aria-pressed="false"><%= (defined $sys->{'label'} && length $sys->{'label'}) ? $sys->{'label'} : $sys->{'id'} %><% if (defined $sys->{'count'}) { %><span class="games_filter_count"><%= $sys->{'count'} %></span><% } %></button>
+				<button type="button" class="games_filter" data-filter="<%= $sys->{'id'} %>" data-system="<%= $sys->{'id'} %>" aria-pressed="false"><%= (defined $sys->{'label'} && length $sys->{'label'}) ? $sys->{'label'} : $sys->{'id'} %><% if (defined $sys->{'count'}) { %><span class="games_filter_count" data-reading="games.filter.<%= $sys->{'id'} %>.count"><%= $sys->{'count'} %></span><% } %></button>
 % }
 			</div>
 			<a id="games_controls" class="games_action" hint="<%= &subs::ui('Map the buttons for this system') %>" href="/manager/games/mapping"><%= &subs::ui('Controls') %></a>
@@ -137,7 +137,7 @@
 					<option value="<%= $runner->{'id'} %>"<% if (defined $sys->{'chosen'} && $sys->{'chosen'} eq $runner->{'id'}) { %> selected<% } %><% if (defined $runner->{'available'} && !$runner->{'available'}) { %> disabled<% } %>><%= (defined $runner->{'label'} && length $runner->{'label'}) ? $runner->{'label'} : $runner->{'id'} %></option>
 % }
 				</select>
-				<span class="games_emulator_note" aria-live="polite"></span>
+				<span class="games_emulator_note" data-reading="games.system.<%= $sys->{'id'} %>.status" aria-live="polite"></span>
 			</div>
 % }
 		</details>
@@ -169,8 +169,8 @@
 				<span class="game_art_blank"><%= $game->{'system_label'} %></span>
 % }
 			</span>
-			<span class="game_title"><%= $game->{'title'} %></span>
-			<span class="game_system"><%= $game->{'system_label'} %></span>
+			<span class="game_title" data-reading="games.game.<%= $game->{'id'} %>.title"><%= $game->{'title'} %></span>
+			<span class="game_system" data-reading="games.game.<%= $game->{'id'} %>.system"><%= $game->{'system_label'} %></span>
 		</button>
 % }
 		<div id="games_house" hidden>

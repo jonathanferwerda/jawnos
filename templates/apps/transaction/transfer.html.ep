@@ -22,7 +22,7 @@
 	<div class="tx_row tx_transfer_route">
 		<span class="tx_field tx_transfer_end">
 			<label><%= &subs::ui('From') %></label>
-			<span class="tx_transfer_account tx_transfer_from_name"><%= $from_name %></span>
+			<span class="tx_transfer_account tx_transfer_from_name" data-reading="transaction.transfer.from"><%= $from_name %></span>
 		</span>
 		<span class="tx_transfer_arrow" aria-hidden="true">→</span>
 		<span class="tx_field tx_transfer_end">

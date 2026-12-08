@@ -163,7 +163,7 @@
 			<option value="m"><%= &subs::lang('search.past_month') %></option>
 			<option value="y"><%= &subs::lang('search.past_year') %></option>
 		</select>
-		<span id="search_app_safe" class="search_app_safe<% if ($private_unlocked) { %> off<% } %>" hint="<%= &subs::ui('SafeSearch is on unless the window is unlocked') %>"><%= $private_unlocked ? &subs::lang('search.safesearch_off') : &subs::lang('search.safesearch_on') %></span>
+		<span id="search_app_safe" data-reading="search.safesearch" class="search_app_safe<% if ($private_unlocked) { %> off<% } %>" hint="<%= &subs::ui('SafeSearch is on unless the window is unlocked') %>"><%= $private_unlocked ? &subs::lang('search.safesearch_off') : &subs::lang('search.safesearch_on') %></span>
 	</div>
 	<div id="search_app_bar">
 		<input id="search_app_input" type="search" autocomplete="off" spellcheck="false"

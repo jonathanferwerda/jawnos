@@ -27,7 +27,7 @@
 				: $t eq 'episode' ? $f->{'display_code'}
 				: $f->{$t}; %>
 			<% if (defined $value && length $value) { %>
-				<tr><td><b><%= &subs::format_name($t) %></b>:</td> <td><%= $value %></td></tr>
+				<tr><td><b><%= &subs::format_name($t) %></b>:</td> <td data-reading="music.track.<%= $f->{'file_uuid'} %>.<%= $t %>"><%= $value %></td></tr>
 			<% } %>
 		<% } %>
 	</tbody></table>

@@ -232,9 +232,9 @@
 		<span class="phone_app_tab" pane="ringtone" hint="Ringtone"><%= &subs::ui('Ringtone') %></span>
 		<span class="phone_app_tab" pane="lines" hint="Lines"><%= &subs::ui('Lines') %></span>
 	</div>
-	<div class="phone_app_status" id="phone_app_status">Idle</div>
+	<div class="phone_app_status" id="phone_app_status" data-reading="phone.status">Idle</div>
 	<div class="phone_app_callerid_row" style="text-align:center;margin-bottom:10px;">
-		<span class="phone_app_callerid_state" style="color:var(--muted,#8e8e8e);font-size:12px;"></span>
+		<span class="phone_app_callerid_state" data-reading="phone.callerid.state" style="color:var(--muted,#8e8e8e);font-size:12px;"></span>
 		<button class="phone_app_callerid" hint="Caller ID" style="display:none;">Turn on Caller ID</button>
 		<button class="phone_app_dialer" hint="Phone app" style="display:none;">Be the phone app</button>
 	</div>
@@ -248,7 +248,7 @@
 				<div class="phone_app_row" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>">
 					<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
 					<span class="phone_app_name"><%= &subs::format_name($contact->{'app'}) %></span>
-					<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { %><%== $sep %><span class="phone_app_line" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
+					<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { %><%== $sep %><span class="phone_app_line" data-reading="phone.contact.<%= $contact->{'app'} %>.line" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
 					<img class="little_thumb phone_app_row_route" hint="Call routing" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>" route="<%= $contact->{'route'} || '' %>" src="<%= &subs::icon_path('routing', '/images/decipherable/phone.png') %>">
 				</div>
 			<% } %>
@@ -267,8 +267,8 @@
 				<div class="phone_app_row <% if (($call->{'type'} || '') eq 'cancel') { %>phone_app_missed<% } %>"
 					app="<%= $call->{'app'} %>" uuid="<%= $call->{'uuid'} %>" number="<%= defined $call->{'account'} ? $call->{'account'} : '' %>" timestamp="<%= $call->{'timestamp'} %>">
 					<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
-					<span class="phone_app_name"><%= $name %></span>
-					<span class="phone_app_sub" duration="<%= $call->{'duration'} %>"><%= &subs::formatted_time($call->{'timestamp'}) %></span>
+					<span class="phone_app_name" data-reading="phone.call.<%= $call->{'uuid'} %>.name"><%= $name %></span>
+					<span class="phone_app_sub" duration="<%= $call->{'duration'} %>" data-reading="phone.call.<%= $call->{'uuid'} %>.time"><%= &subs::formatted_time($call->{'timestamp'}) %></span>
 					<% if (defined $call->{'account'} && length $call->{'account'}) { %>
 							<img class="little_thumb phone_app_row_route" hint="Call routing" number="<%= $call->{'account'} %>" app="<%= $call->{'app'} %>" route="<%= $call->{'route'} || '' %>" src="<%= &subs::icon_path('routing', '/images/decipherable/phone.png') %>">
 					<img class="little_thumb phone_app_row_call" hint="Call" number="<%= $call->{'account'} %>" src="<%= &subs::icon_path('phone', '/images/decipherable/phone.png') %>">
@@ -355,7 +355,7 @@
 							<span class="phone_app_ivr_gateway_handle" hint="<%= &subs::ui('Drag to reorder') %>">≡</span>
 							<input type="checkbox" class="phone_app_ivr_gateway_enabled" <%= $g->{'enabled'} ? 'checked' : '' %>>
 							<span class="phone_app_ivr_gateway_name"><%= $g->{'hostname'} || $g->{'key'} %></span>
-							<span class="phone_app_ivr_gateway_status"><%= $g->{'available'} ? &subs::ui('online') : &subs::ui('offline') %> · <%= $g->{'able'} ? &subs::ui('able') : &subs::ui('not able') %><% if ($g->{'audio'}) { %> · <%= $g->{'audio'} %><% } %><% if ($g->{'armed'}) { %> · <%= &subs::ui('armed') %><% } %><% if (defined $g->{'advert_age'} && $g->{'advert_age'} > 300) { %> · <%= &subs::ui('stale') %><% } %></span>
+							<span class="phone_app_ivr_gateway_status" data-reading="phone.gateway.<%= $g->{'rank'} %>.status"><%= $g->{'available'} ? &subs::ui('online') : &subs::ui('offline') %> · <%= $g->{'able'} ? &subs::ui('able') : &subs::ui('not able') %><% if ($g->{'audio'}) { %> · <%= $g->{'audio'} %><% } %><% if ($g->{'armed'}) { %> · <%= &subs::ui('armed') %><% } %><% if (defined $g->{'advert_age'} && $g->{'advert_age'} > 300) { %> · <%= &subs::ui('stale') %><% } %></span>
 							<input type="text" class="phone_app_ivr_gateway_bluetooth" value="<%= $g->{'bluetooth'} || '' %>" placeholder="jawn-gateway">
 							<button class="phone_app_ivr_gateway_up" hint="<%= &subs::ui('Move up') %>">↑</button>
 							<button class="phone_app_ivr_gateway_down" hint="<%= &subs::ui('Move down') %>">↓</button>
@@ -392,7 +392,7 @@
 				</span>
 			</div>
 			<div class="phone_app_ivr_flow_row">
-				<span class="phone_app_ivr_flow_label" id="phone_ivr_gateway_state"><%= &subs::ui('Gateway idle') %></span>
+				<span class="phone_app_ivr_flow_label" id="phone_ivr_gateway_state" data-reading="phone.gateway.state"><%= &subs::ui('Gateway idle') %></span>
 				<button class="phone_app_ivr_save" id="phone_ivr_arm" hint="Arm the gateway"><%= &subs::ui('Arm the gateway') %></button>
 			</div>
 			<%# The caller's words while the call is up. The gateway pushes each line on
@@ -442,7 +442,7 @@
 			<%# The messages live in the Voicemail pane; this line keeps them one
 			    press away while the flows are being edited, with their count. %>
 			<div class="phone_app_ivr_status">
-				<span class="phone_app_ivr_vm_link" hint="Voicemail"><%= &subs::ui('Voicemail') %> <span id="phone_ivr_voicemail_count"></span></span>
+				<span class="phone_app_ivr_vm_link" hint="Voicemail"><%= &subs::ui('Voicemail') %> <span id="phone_ivr_voicemail_count" data-reading="phone.voicemail.count"></span></span>
 			</div>
 			<%# What each kind of caller hears. Ring through and Reject are not flows
 			    at all; the rest of the choices are the flows above. %>
@@ -468,7 +468,7 @@
 				</div>
 			</label>
 			<button class="phone_app_ivr_save" id="phone_ivr_save" hint="Save"><%= &subs::ui('Save') %></button>
-			<div class="phone_app_ivr_status" id="phone_ivr_status"></div>
+			<div class="phone_app_ivr_status" id="phone_ivr_status" data-reading="phone.ivr.status"></div>
 		</div>
 	</div>
 
@@ -481,7 +481,7 @@
 			<div class="phone_app_row" number="<%= $contact->{'value'} %>" app="<%= $contact->{'app'} %>">
 				<span class="phone_app_avatar"><img src="<%= &subs::icon_for('/images/decipherable/phone.png') %>"></span>
 				<span class="phone_app_name"><%= &subs::format_name($contact->{'app'}) %></span>
-				<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { %><%== $sep %><span class="phone_app_line" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
+				<span class="phone_app_sub"><% my $sep = ''; foreach my $l (@lines) { %><%== $sep %><span class="phone_app_line" data-reading="phone.contact.<%= $contact->{'app'} %>.line" dial="<%= $l->{'value'} %>"><%= $l->{'display'} || $l->{'value'} %></span><% $sep = ' · '; } %></span>
 			</div>
 		<% } %>
 		<% foreach my $stranger (@{$numbers}) { %>
@@ -499,7 +499,7 @@
 
 	<div class="phone_app_pane" pane="dial">
 		<div class="phone_app_dial">
-			<div class="phone_app_display" id="phone_app_display"></div>
+			<div class="phone_app_display" id="phone_app_display" data-reading="phone.dial.number"></div>
 			<div class="phone_app_keys">
 				<% foreach my $k ( (1 .. 9), '*', 0, '#' ) { %>
 					<div class="phone_app_key" key="<%= $k %>"><%= $k %></div>
@@ -526,7 +526,7 @@
 				<button type="button" id="phone_ringtone_preview" hint="Play"><%= &subs::ui('Play') %></button>
 				<button type="button" id="phone_ringtone_save" hint="Save"><%= &subs::ui('Save') %></button>
 			</div>
-			<div class="phone_app_ringtone_status" id="phone_ringtone_status"></div>
+			<div class="phone_app_ringtone_status" id="phone_ringtone_status" data-reading="phone.ringtone.status"></div>
 		</div>
 	</div>
 
@@ -542,7 +542,7 @@
 				<% foreach my $line ( @{ $own_lines || [] } ) { %>
 					<div class="phone_app_line_row" label="<%= $line->{'label'} %>">
 						<span class="phone_app_line_label"><%= $line->{'label'} %></span>
-						<span class="phone_app_line_number"><%= $line->{'number'} %></span>
+						<span class="phone_app_line_number" data-reading="phone.line.number"><%= $line->{'number'} %></span>
 						<span class="phone_app_line_remove" hint="Remove" label="<%= $line->{'label'} %>">×</span>
 					</div>
 				<% } %>
@@ -555,7 +555,7 @@
 				<input type="text" id="phone_line_number" class="phone_app_line_input" placeholder="<%= &subs::ui('Number') %>" inputmode="tel">
 				<button type="button" id="phone_line_add" hint="Add"><%= &subs::ui('Add') %></button>
 			</div>
-			<div class="phone_app_ringtone_status" id="phone_lines_status"></div>
+			<div class="phone_app_ringtone_status" id="phone_lines_status" data-reading="phone.line.status"></div>
 		</div>
 	</div>
 
@@ -572,7 +572,7 @@
 				<button class="phone_route_choice" route="voicemail" hint="Voicemail">Voicemail</button>
 				<button class="phone_route_choice" route="reject" hint="Reject">Reject</button>
 			</div>
-			<div class="phone_app_status" id="phone_route_status" style="margin-top:8px;"></div>
+			<div class="phone_app_status" id="phone_route_status" data-reading="phone.route.status" style="margin-top:8px;"></div>
 		</div>
 	</div>
 </div>

@@ -16,7 +16,7 @@
 			<tr>
 				<td><%= &subs::format_name($d->{'model'}->{'name'}) %></td>
 				<% foreach my $col ( @mcols) { %>
-					<td>
+					<td data-reading="information.model.<%= $col %>">
 						<% if ($col eq 'total' && $d->{'model'}->{$col} == 0) { %>
 							<%= &subs::price_formatter(($d->{'model'}->{'price'} + $d->{'model'}->{'tax'} + $d->{'model'}->{'aux'}) * ($d->{'model'}->{'quantity'} || 1)) %>
 						<% } else { %>
@@ -31,7 +31,7 @@
 					<% foreach my $o ( @{$d->{'options'}->{$oc}} ) { %>
 						<td><%= &subs::format_name($o->{'name'}) %></td>
 						<% foreach my $col ( @mcols ) { %>
-							<td>
+							<td data-reading="information.option.<%= $oc %>.<%= $col %>">
 								<% if ($col eq 'total' && $o->{$col} == 0) { %>
 									<%= &subs::price_formatter(($o->{'price'} + $o->{'tax'} + $o->{'aux'}) * ($o->{'quantity'} || 1)) %>
 								<% } else { %>
@@ -46,7 +46,7 @@
 			<tr>
 				<td><b><%= $d->{'id'} %></b></td>
 				<% foreach my $col ( @cols ) { %>
-					<td><u><%= &subs::price_formatter($d->{'numbers'}->{$col}) %></u></td>
+					<td data-reading="information.total.<%= $col %>"><u><%= &subs::price_formatter($d->{'numbers'}->{$col}) %></u></td>
 				<% } %>
 			</tr>
 		</tbody>
@@ -62,8 +62,8 @@
 				<% foreach my $p ( @{$d->{'payments'}} ) { %>
 					<tr>
 						<td><%= &subs::format_name($p->{'account'}) %></td>
-						<td class="time" timestamp="<%= $p->{'timestamp'} %>"></td>
-						<td><%= &subs::price_formatter($p->{'amount'}) %></td>
+						<td class="time" timestamp="<%= $p->{'timestamp'} %>" data-reading="information.payment.<%= $p->{'account'} %>.time"></td>
+						<td data-reading="information.payment.<%= $p->{'account'} %>.amount"><%= &subs::price_formatter($p->{'amount'}) %></td>
 					</tr>
 				<% } %>
 			</tbody>
