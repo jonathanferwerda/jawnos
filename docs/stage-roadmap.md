@@ -45,13 +45,13 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 |---|---|---|
 | House audio routing | `lib/JawnOS/Audio/Plan.pm` (sources, buses, sinks, routes, gain/pan/mute, peer latency, per-node `machine`); `lib/JawnOS/Domain/Audio.pm` stores one plan for the house; `engine/src/patchbay.rs` runs it; Sound's Patchbay (`templates/apps/sound.html.ep:103-157`, `public/js/manager/sound/01_patchbay.js`) and Studio's House patch (`public/js/manager/studio/15_house_patch.js`) edit it. | A scene-level audio recall; groups/solo in the model; a desk-shaped view. |
 | Production audio | Studio's channel strips, faders, mute/solo, master rack (`templates/studio/markup.html.ep:312-380`, `public/js/manager/studio/13_strip.js`); the native engine's transport, inserts, bus takes. | A shared “audio deck” component Stage can mount; scene/cue recall of a mix. |
-| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport and `play_music` both take a `machine` and relay to the named peer (see §11.1); the Stage runner's `music` step now uses that path. |
+| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:717-907`); the signed peer relay (`:425-450`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | **Landed:** the voice-facing transport and `play_music` both take a `machine` and relay to the named peer (see §11.1), and the Stage runner's `music` step uses that path. |
 | Video | `JawnOS::Video::Engine` and a plan with `preview`, `broadcast` and `peer` sinks (`docs/video-engine.md` §4.2; `lib/JawnOS/Video/Engine.pm:143-223`); Music's per-screen `mvo` map and quality caps (`perl/Music/03_remote_video.pl:21-62`); the Audio drawer's TV/L/R matrix (`templates/apps/music/audio.html.ep:90-135`); Studio's switcher and broadcast. | One program fans out to screens; independent per-screen programs are not there. A Stage video deck that reads these stores rather than adding a fourth. |
 | IR | Board-learned raw sequences: `lib/JawnOS/Domain/Remotes.pm:139-252`; `/manager/embedded/remotes`, `remote_learn`, `remote_save`, `remote_send` (`lib/JawnOS/Controller/manager_embedded.pm:817-848`); the panel (`public/js/manager/embedded/03_remotes.js`, `templates/embedded/body.html.ep:350-365`); tests `t/218`, `t/220`. | A device capability layer: “receiver power on”, “receiver input HDMI2”, not raw sequence names in a scene. |
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | A `light`/`relay` capability and a room/zone model; a cue/fade layer for PWM. |
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | A first scene store: `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` as settings collections; `JawnOS::Stage::Runner` executes the first steps. | Real `stage_scene`/`stage_mode`/`stage_run` tables, device drivers, a delete/tombstone path. |
-| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1005-1020`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. A scene alias/referent index is still open. |
+| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. A scene alias/referent index is still open. |
 | Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`; `stage/run_scene`; `JawnOS::Stage::Mode`, `Store`, `Runner`; help topic and start-menu entry. | Device/light drivers, the console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
@@ -502,6 +502,8 @@ programmes.
 
 - **Sound is the audio device/mixer surface; Studio is the production mixer.** Stage's Audio deck
   orchestrates them. It should not grow a third fader implementation.
+- The engine, zones and the `manage` switch are owned by `docs/studio-audio-roadmap.md` (§9, P5–P6).
+  Stage never opens a device; it recalls the plan and levels through Sound's routes.
 - The house plan is **one document for the house** (`lib/JawnOS/Domain/Audio.pm:30-38`), applied by
   the engine on the machine that owns the interface. A scene that changes the plan repatches the
   engine; a live fader uses the `param` path and does not repatch. Keep that distinction in the
@@ -639,6 +641,10 @@ the access audit refuses an unclassified `/manager` surface:
 
 ### 10.7 Declarative resolution: where Prolog fits
 
+> **Canonical decision:** `docs/affect-roadmap.md` §"The Prolog / logic question — evaluated, not
+> built" owns the house's answer. This section applies it to Stage's mode/level resolution and does
+> not reopen the parser-versus-resolver or runtime question.
+
 The mode/level problem is a logic and constraint problem: facts (devices, modes, policies), rules
 (base + offset, but not above a cap), unification (room/scene/mode names), backtracking
 (alternative inputs or rooms), and an explanation (“why 25?”). That is exactly Prolog's shape.
@@ -651,9 +657,8 @@ It is useful in two places, and not a third:
 - **As a compiled decision layer.** Once the rules are settled, compile them to a small Perl
   resolver or a decision table with tests, and return a resolved step list plus provenance. The
   runner executes the list; the resolver does not run per sample, per frame or per DMX packet.
-- **Not as a runtime dependency in the hot path.** Do not put SWI-Prolog in the manager, the audio
-  engine, the video engine or the light loop. Packaging it for the phone, Docker and Windows is a
-  real cost, a user-editable rule can loop, and search order is a new class of bug.
+- **Not as a runtime dependency in the hot path.** The runtime and packaging decision is settled in
+  `docs/affect-roadmap.md`; do not put SWI-Prolog in the manager, an engine or the light loop.
 
 A sketch to check the rules, not code to ship:
 
@@ -684,9 +689,9 @@ The house already has this pattern: `lib/JawnOS/Domain/CapabilityLang.pm` is a t
 resolver over levels. They are declarative, compiled, audited and tested, not ad-hoc branching. A
 Stage mode resolver should follow that shape.
 
-If the rule set later outgrows a hand-written table, choose a **bounded Datalog** evaluator
-(stratified negation, no cut, a step budget, fail closed) before full Prolog. Prolog is a good
-notebook for the rules; it is not a good new runtime dependency for a house.
+If the rule set later outgrows a hand-written table, use the bounded Datalog shape named in
+`docs/affect-roadmap.md` (stratified negation, no cut, a step budget, fail closed). Do not add a
+Prolog runtime to the manager, an engine or the light loop; that decision is settled there.
 
 The valuable part for scenes is the discipline, not the language: state the facts, make the
 precedence explicit, let the resolver explain itself, and keep the model's job to naming a scene,
@@ -744,9 +749,9 @@ Before the Stage page, land the decisions in §2.2:
 - The mode/layer precedence and the resolver contract: a named mode resolves to values and a
   reason; the first cut is a decision table with tests, with Prolog/Datalog as a prototype, not a
   runtime dependency (§3.6, §10.7).
-- The Guide's focus/referent model (`docs/context-framing.md`) should treat a room/scene as a
-  referent, so a follow-up (“make it warmer”) has a target. That is a prompt/memory change, not a
-  scene field.
+- The Guide's focus/referent model (`lib/JawnOS/Domain/Memory.pm`, `t/694`–`t/702`) should treat a
+  room/scene as a referent, so a follow-up (“make it warmer”) has a target. That is a prompt/memory
+  change, not a scene field.
 
 ---
 
@@ -962,12 +967,13 @@ The first week's goals are now the first slice above. The remaining work, in ord
 | Rule/resolution precedents | `lib/JawnOS/Domain/CapabilityLang.pm` (typed rule language), `lib/JawnOS/Domain/DataPlanRegistry.pm` (read/action rules), `lib/JawnOS/Domain/Silence.pm` (level precedence) |
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
-| Help | `perl/help/topics_apps.pl` (new `stage` topic when the app lands) |
+| Help | `perl/help/topics_apps.pl` (`stage` topic) |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`) |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
 | Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
-`docs/video-engine.md` (the picture path), `docs/reception.md` (the screened-call gateway the
-lights/sound should not duplicate), `docs/AGENTS-firmware.md` (boards, IR and OTA).
+`docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),
+`docs/reception.md` (the screened-call gateway the lights/sound should not duplicate),
+`docs/AGENTS-firmware.md` (boards, IR and OTA).

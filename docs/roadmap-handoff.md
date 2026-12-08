@@ -5,10 +5,15 @@
 > Chat/mailbox · Contacts & identity · Native Android app · Desktop · Gate/login · JawnOS as the
 > OS/session · Data & records · Devices & networks · Handheld · T-Deck · Shopping & warehouse ·
 > Platforms & multi-user · Coding nightly · Cross-cutting · OS backbones.
+>
+> **Scope (2026-12-08).** This document owns the feature plan and the multi-user/identity design.
+> Native ports and installers are `docs/platform-roadmap.md`; the hub, tailnet and containers are
+> `docs/infrastructure-roadmap.md`; ASR is `docs/transcription-roadmap.md`. The sections below that
+> touch those subjects are summaries and pointers, not a second plan.
 
-The remaining plan, audited against the tree at **v0.1.4263** (2026-12-02). Done
-work is marked so it is not redone; everything unmarked is still to do. Keep this
-in step as items land.
+The remaining plan, refreshed against the tree at **v0.1.4850** (2026-12-08). Done
+work is marked so it is not redone; everything unmarked is still to do, unless its own
+entry carries a later date.
 
 ---
 
@@ -18,18 +23,19 @@ All milestones landed. `scripts/termux_ledger.pl --check` reports **0 call
 sites / 0 commands**; `t/20-termux-ledger.t` pins that zero. The long-form
 roadmap was deleted once this summary was in place.
 
-- **Host.** The app is `com.jawnos` (build 1249 / 0.118.250), targetSdk 36, no
-  `sharedUserId` and no `termux-*` command anywhere in the tree. Every device
-  command is answered by `DeviceService` on loopback `127.0.0.1:46000` with
+- **Host.** The app is `com.jawnos` (build 1395 / 0.118.397 on 2026-12-08;
+  build 1249 / 0.118.250 at the exit), targetSdk 36, no `sharedUserId` and no
+  `termux-*` command anywhere in the tree. Every device command is answered by
+  `DeviceService` on loopback `127.0.0.1:46000` with
   `$HOME/.jawn/device.token`; the API app is retired. The first-run wizard now
   opens its browser through the same `open.url` method. The shared module is
   BSD-2; the **app and APK remain GPL-3.0-only by decision** (2026-10-31).
 - **Runtime.** A clean install unpacks a pinned core archive into `$PREFIX` — no
-  bootstrap, no `pkg`/`apt`/`dpkg`. Current pins: `jawnrt-aarch64-0.1.1750.zip`
-  (31,311,461 B, built `--no-bin`; was 69,360,792 B at `0.1.1706`) and
-  `jawnrt-x86_64-0.1.1702.zip` (unchanged). Executables ship as `jniLibs` and
-  `JawnRuntimeBins.ensure()` re-points the `$PREFIX/bin` symlinks at every app
-  start. `git` is deliberately bundled because the first run and the 30-minute
+  bootstrap, no `pkg`/`apt`/`dpkg`. At the exit the pins were
+  `jawnrt-aarch64-0.1.1750.zip` (31,311,461 B, built `--no-bin`; was
+  69,360,792 B at `0.1.1706`) and `jawnrt-x86_64-0.1.1702.zip` (unchanged).
+  Executables ship as `jniLibs` and `JawnRuntimeBins.ensure()` re-points the
+  `$PREFIX/bin` symlinks at every app start. `git` is deliberately bundled because the first run and the 30-minute
   code sync are git operations. Optional **parts** are separate, independently
   versioned archives in the same pin (`parts.aarch64`, all `min_core 0.1.1750`):
   `video` (`jawnrt-aarch64-video-0.1.1750.zip`, 38,049,353 B, ffmpeg/ffprobe +
@@ -41,15 +47,19 @@ roadmap was deleted once this summary was in place.
   core alone. Parts unpack additively into the same prefix and never carry a
   core path; schema, ownership, update/rollback and the Java contract are in
   [`docs/runtime-parts.md`](runtime-parts.md). `runtime_build.pl --part`,
-  `runtime_native_bins.pl --zip PART=FILE` and `app_publish.pl` handle them.
+  `runtime_native_bins.pl --zip PART=FILE` and `app_publish.pl` handle them. The
+  current app assets (2026-12-08) pin **0.1.4600**: `jawnrt-aarch64-0.1.4600.zip`
+  (31,337,451 B), `jawnrt-x86_64-0.1.4600.zip` (91,886,000 B), and the
+  `media`/`ocr`/`video` parts at `min_core 0.1.4600`.
 - **Distribution.** One release key (`.secrets/jawnos-release.jks`), the GitHub
   `releases` tag as the channel, and `scripts/app_build.pl --release` →
   `app_publish.pl` → `app_migrate.pl` for build, publish and device cut-over.
 - **Follow-ups, none blocking:** a Piper voice pack for one voice across
-  machines; the Java side of runtime parts (download/unpack/markers per
-  `docs/runtime-parts.md`) — the archives and pins are already built; re-proving
-  the x86_64 runtime and emulator at targetSdk 36; the in-app PackageInstaller
-  update path against Play Protect (adb path is handled by `app_migrate.pl`).
+  machines; ~~the Java side of runtime parts~~ (landed in app 0.118.253:
+  `JawnRuntime.syncPartsInBackground` downloads and unpacks them with
+  `.jawnrt-part-` markers); re-proving the x86_64 runtime and emulator at
+  targetSdk 36; the in-app PackageInstaller update path against Play Protect
+  (adb path is handled by `app_migrate.pl`).
   Play as a channel is being reconsidered separately, which supersedes the
   roadmap's "not viable" decision if it goes ahead.
 
@@ -57,13 +67,9 @@ roadmap was deleted once this summary was in place.
 
 ## House key (operational finish)
 
-Phase 2 is implemented and drilled (v0.1.940–v0.1.959): `K_house` is random,
-wrapped to each device's key, and the password no longer resolves the data key
-or seals a recovery share. Three paper or device shares recover the house; the
-detail is in [`docs/house-key-phase2.md`](house-key-phase2.md). What remains is
-operational, not code: run the lost-key drill on a physical spare with three
-shares the person actually holds, and settle the two keyless Desktop window
-rows. See [`AGENTS-roadmap.md`](AGENTS-roadmap.md).
+Phase 2 is implemented and drilled (v0.1.940–v0.1.959). The remaining items are operational, not
+code: `docs/AGENTS-roadmap.md` ("House key — operational finish") is the list, and
+`docs/house-key-phase2.md` is the detail.
 
 ## Phone — calling & messaging
 
@@ -88,22 +94,19 @@ Still to do:
   1377 / 0.118.379). **Bridge send passes:** a hand-run console command
   with a real parts array wrote a sent row (`content://mms` `_id=216`,
   thread 3) with its `image/jpeg` and `text/plain` parts, and the carrier
-  looped it back. **The relay's parts handoff is the next check:**
-  `sms_mms_command` (`lib/JawnOS/Manager/Part31.pm`) JSON-encodes `$parts`
-  with `json_chars`, and `jawnSmsMms` (`public/js/mailbox.js`) stringifies
-  it again, so `JawnSms.mms`'s `new JSONArray` would receive a quoted
-  string. Have the router `JSON.parse` a string part (or pass the array
-  unencoded), then exercise the real composer and add a test. **Inbound is blocked
-  by the manifest, not the flow:** the APK registers
-  `com.jawnos/.JawnMmsPush` and `.JawnMmsReceiver`, but those classes live
-  in `com.jawnos.app`, so a WAP push throws
-  `ClassNotFoundException: com.jawnos.JawnMmsPush`, kills the app process,
-  and the message never downloads (logcat 2026-12-02 19:29:26). Fix
-  `app/src/main/AndroidManifest.xml` to `.app.JawnMmsPush` and
-  `.app.JawnMmsReceiver`, rebuild and publish, then observe the push
-  download and the inbox row in Chat. A group MMS still needs a second
-  sanctioned test number; the group thread itself is built (`mms:<thread>`,
-  `mailws_group_addresses`), so that clause is no longer open.
+  looped it back. **The relay's parts handoff is fixed:** `sms_mms_command`
+  (`lib/JawnOS/Manager/Part31.pm`) still JSON-encodes `$parts` with
+  `json_chars`, but the console router
+  (`public/js/manager/websocket/00_console_router.js`) now `JSON.parse`s a
+  string part before `jawnSmsMms` (an array passes through), and
+  `t/185-console-router.t` pins it (v0.1.4336). **Inbound's manifest fix landed
+  in the app:** 0.118.380 / build 1378 moved `JawnMmsPush` and
+  `JawnMmsReceiver` to `com.jawnos.app`; the newest published build is
+  1395 / 0.118.397. What is left is the handset observation: send from the real
+  composer and watch a WAP push download into the inbox row in Chat. A group
+  MMS still needs a second sanctioned test number; the group thread itself is
+  built (`mms:<thread>`, `mailws_group_addresses`), so that clause is no longer
+  open.
 - **Native halves are in** — photo/video/audio (`JawnCamera`, `DeviceService`),
   contacts (`JawnContactsBridge`) and the call log (`telephony.call_log`) come
   from the app, and the phone/camera JS drives those bridges directly. Verify the
@@ -112,6 +115,8 @@ Still to do:
 - **Native contacts/calls already partly done** — finish: names/numbers of unsaved
   people arrive as their own app, then get renamed/merged (merge panel below).
 - **WebRTC as the road** (the eventual answer, replacing Bluetooth HFP):
+  - The relay/SFU half is `docs/infrastructure-roadmap.md` P7; coturn and the LiveKit SFU are live
+    there, and this section is the app side.
   - phone ↔ guests/residents through their ticket — one transport per person.
   - a `webrtc` entry in the chat transport dropdown (webrtc joins chat/sms/lora).
   - route call audio to the laptop (remote_machines).
@@ -153,26 +158,12 @@ Caveats recorded from the design pass:
 - The Guide needs a model under Configure → Plat → Agent models → Help guide;
   the mic path needs a **Transcription (speech in)** model.
 
-**Transcription: Plat, not Android `SpeechRecognizer`.** The Guide's mic posts
-raw audio to `/manager/help/listen`; `subs::whisper_transcribe` uses
-`transcription_assistant` — local whisper.cpp or the configured cloud model.
-`SpeechRecognizer` would instead use the phone's recognizer (usually Google),
-return text only (no raw audio for Plat), send audio off the phone, and need its
-own conversation/echo handling; it is not the chosen path.
-
-**Streaming (not built).** Plat is a batch transcriber; the watch's
-`voice_stream` only reassembles, then transcribes at the end. Near-streaming is
-possible without a new engine: capture PCM in the WebView, send it over an
-authenticated `/manager/help/stream` WebSocket, re-transcribe a rolling window
-with the same Plat model every ~1–1.5 s, show **provisional** partials, and make
-the final full-clip transcript authoritative. Guard one decode in flight, cap
-30 s, drop silence hallucinations, and use local tiny for partials when the
-configured model is cloud (or disable partials for cloud). This improves the
-feel, not the final answer latency; a true streaming final needs a streaming
-engine — sherpa-onnx locally or Deepgram/AssemblyAI/Google/Azure — because
-whisper.cpp has no streaming HTTP API. Repeated POSTs to
-`/manager/help/listen` were rejected as the shipping design: each blocks a
-manager worker and re-uploads the growing clip.
+**Transcription follows `docs/transcription-roadmap.md`.** The Guide's mic posts raw audio to
+`/manager/help/listen`; `subs::whisper_transcribe` uses `transcription_assistant` — local whisper.cpp
+or the configured cloud model. Android `SpeechRecognizer` is not the path: it returns text only (no
+raw audio for Plat), sends audio off the phone, and needs its own conversation/echo handling.
+Streaming and partials, the OEM/file split and the frozen engine decisions live in that roadmap; do
+not re-plan them here. This assistant plan stays press-to-talk, with no hotword.
 
 ## Chat / mailbox deconsolidation
 
@@ -233,7 +224,7 @@ Still to do:
 
 **Every APK change bumps `versionCode` and is published** (`perl scripts/app_build.pl`
 then `perl scripts/app_publish.pl`). The staged and published build here is
-**1317 / 0.118.319** (`releases/app_release.json`).
+**1395 / 0.118.397** (`releases/app_release.json`).
 
 Landed since this note: the notification badge (`JawnNotifyReceiver` posts jawn's
 notifications on the app's own channel), the status/nav-bar option
@@ -283,14 +274,17 @@ not answer within 700 ms (`JawnWebViewActivity`).
 ## JawnOS as the OS / session — the real gate
 
 The padlock is the **only** thing between a person sitting at an otherwise wide
-open desktop and every house record, so it cannot stay a browser overlay. Today
-it is one: `authentication_passer` notices that `pl_time` has expired and calls
-`lock_session`, but the request still returns its data underneath. Anything that
-can reach `/manager/...` or hold the websocket reads the house behind the lock
-screen. The old dial was 1,728 combinations and awkward with a mouse (it
-committed only once the pointer passed the digit), and the phone QR was a bearer
-token on a screen — a photo of it worked for 10–20 s. **Both are gone**
-(v0.1.804): neither was a gate, so they were removed rather than polished.
+open desktop and every house record, so it cannot stay a browser overlay. Until
+v0.1.802 it was one: `authentication_passer` noticed that `pl_time` had expired
+and called `lock_session`, but the request still returned its data underneath,
+so anything that could reach `/manager/...` or hold the websocket read the house
+behind the lock screen. **P0 closed that in v0.1.802** (deny by default, `423`
+and the locked page; the websocket drops data pushes). What remains is the
+session-level work, P1/P2 below. The old dial was 1,728 combinations and awkward
+with a mouse (it committed only once the pointer passed the digit), and the
+phone QR was a bearer token on a screen — a photo of it worked for 10–20 s.
+**Both are gone** (v0.1.804): neither was a gate, so they were removed rather
+than polished.
 
 Decision: **the session is the gate**. JawnOS boots to a greeter, then a
 **Treeland (Wayland) session** whose lock screen is `ext-session-lock-v1`; jawn
@@ -759,46 +753,23 @@ Still to do:
 The product is the **house**: a bundled app that runs the Perl tree and SQLite
 on the device. The WebView is the house's own UI, not a separate client. "No
 clients" means every supported platform needs a house app; the browser is a
-fallback, not the product. That makes the port matrix a house matrix.
+fallback, not the product. The platform matrix itself is
+`docs/platform-roadmap.md`; this section keeps the identity and tenancy half.
 
-### Port readiness
+### Ports and hosting — moved
 
-| Platform | Browser UI today | House today | Real gaps |
-| --- | --- | --- | --- |
-| **Linux** | yes | yes — reference target | none; `desktop/` is the house app |
-| **Android** | yes (WebView) | yes, via the Termux fork | Play Store policy (sideload only); the native replacement of termux APIs is already roadmap work |
-| **macOS** | yes | likely, untested | `/proc` reads, `shred`, `timeout`, `xclip`, `ip`, `systemd`; Homebrew for `ffmpeg`/`magick`/`tesseract`/`qrencode`/`nmap`/`sox`; GTK desktop shell is Linux-only |
-| **Windows** | yes | no | `fork`/PTY, AF_UNIX IPC, POSIX shell, `/proc`, signals. WSL2 sidesteps all of it; native needs a process/IPC layer |
-| **iOS** | yes (Safari) | **foreground only** | no Perl runtime, no long-lived background listener; iSH runs Perl but iOS suspends it; a true house is a Swift local-first rewrite |
+The native-port plan is `docs/platform-roadmap.md` (P0–P5, the platform seams, Windows on VM200,
+macOS deferred). The stack alternative is `docs/migration-roadmap.md`, and the metal (KS-5, VPS,
+tailnet, LXC/containers) is `docs/infrastructure-roadmap.md`. The 2026-10-18 findings that suggested
+WSL2 or Cygwin/MSYS2 for Windows, and a Homebrew/GTK shell for macOS, are superseded by
+platform-roadmap D4 (native, no WSL) and D9 (direct signed distribution); do not route a new task
+from them. Re-measure the seam from platform-roadmap if the counts are needed again.
 
-The seams are measurable, not speculative. `jawn` supervises the tree through
-`Mojo::IOLoop::ReadWriteFork` with a `bash -i` PTY (`jawn` 614-701). The core
-has roughly 60 fork/PTY references, ~350 shell-command lines, 12 `/proc` reads,
-and AF_UNIX sockets for internal IPC (`Manager.pl`, `subroutines.pl`,
-`Websocket.pl`, `Alarm.pl`). The shell surface is concrete: `shred` 54, `mkdir`
-38, `hostname` 30, `echo` 19, `sqlite3` 17, `timeout` 15, `touch` 14, `magick`
-12, `ls` 11, `pkill` 5, `openssl` 5, `ffmpeg` 4, plus `xclip`, `tesseract`,
-`qrencode`, `ip`, `ps`, `df`, `whoami`, `uname`, and the `termux-*` bridges.
-
-Practical order:
-
-1. **macOS house** — keep Perl; replace the `/proc` reads with `ps`/`sysctl`,
-   `shred` with `rm -P`, `timeout` with a Perl alarm or `gtimeout`, `xclip` with
-   `pbcopy`; package the Homebrew dependencies. Rough: 1-3 weeks with tests.
-2. **Windows house via WSL2** — days, no code change; document it as the
-   supported Windows house path. Strawberry Perl is the best native runtime but
-   does not solve `fork`/PTY/AF_UNIX/`/proc`/signals; Cygwin or MSYS2 Perl (a
-   POSIX emulation layer) is the likeliest way to run the tree unmodified, and is
-   worth a spike. A native Strawberry house is a separate 2-4 month job
-   (process/session layer, IPC, PTY, path/home handling, service wrapper).
-3. **iOS house** — iSH can run Perl and is worth a spike, but iOS suspends the
-   app, so it is a foreground house, not an always-on one. A real iOS house is a
-   Swift local-first rewrite (same schema, native UI, background sync via the
-   OS), not the Perl tree. Choose one; do not call it a client.
-4. **Desktop house apps** — the Windows/macOS supervisors are part of the house
-   app, not separate clients. `desktop/README.md` already names the Windows work
-   (`core_win`, WinRT BLE); macOS needs its own supervisor shell
-   (PyGObject/GTK via brew is not a good answer).
+What remains this document's own is the **multi-user / identity / tenancy** design below, and the
+one platform question platform-roadmap deliberately leaves open: **iOS**. iSH can run Perl, but iOS
+suspends the app, so it is a foreground house, not an always-on one. A true iOS house is a Swift
+local-first rewrite (same schema, native UI, background sync via the OS), not the Perl tree. Choose
+one; do not call it a client.
 
 ### Multi-user readiness
 
@@ -806,25 +777,27 @@ Practical order:
 
 What is already in the tree:
 
-- `$gb::social_constructs` (`gb.pl` 217) defines six dimensions — communities,
-  teams, clubs, projects, accounts, people — each with a singular name, a
-  default, and a picker order.
-- `mailbox` carries all six as columns (`database/schema.sql` 69); `appointments`
-  carries only project/club/account (line 22); `warehouse` carries
-  project/account. So **only mail is fully construct-keyed today**.
+- `$gb::social_constructs` (`perl/gb/02_labels_and_collectives.pl` 124) defines
+  six dimensions — communities, teams, clubs, projects, accounts, people — each
+  with a singular name, a default, and a picker order.
+- `mailbox` carries all of them as columns (`database/schema.sql` 76);
+  `appointments` carries project/club (line 22) and account (line 6);
+  `warehouse` carries project/account. So **only mail is fully construct-keyed
+  today**.
 - *(2026-10-21)* The tuple grew to eleven — communities, clubs, teams, people,
   projects, institutions, governments, corporations, places, vendors, events —
   and `accounts` was retired as an address coordinate (its mail column stays
   for rows already filed under one). The mailbox reader, the list, delete, the
   websocket filer, the depublicizer and `/watch/chat_received` all derive the
   tuple from the hash now, and the People app grows a tab per kind on its own.
-- `$gb::master_plan` (`gb.pl` 938) is a code-resident containment tree
-  (team → clubs → communities → projects). It is read by one template, the
-  ticket-request team dropdown (`templates/store/ticket_request_privilege.html.ep`);
-  it is not stored, editable, or linked to any row.
-- `$gb::chairs` (`gb.pl` 111) is the only role hash: guest/resident/citizen/
-  blacklisted with ranks 0-3. Routes enforce it ad hoc with
-  `if $c->session('privilege') eq 'citizen'`.
+- `$gb::master_plan` (`perl/gb/07_master_plan.pl` 8) is a code-resident
+  containment tree (team → clubs → communities → projects). It is read by one
+  template, the ticket-request team dropdown
+  (`templates/store/ticket_request_privilege.html.ep`); it is not stored,
+  editable, or linked to any row.
+- `$gb::chairs` (`perl/gb/01_state_and_defaults.pl` 154) is the only role hash:
+  guest/resident/citizen/blacklisted with ranks 0-3. Routes enforce it ad hoc
+  with `if $c->session('privilege') eq 'citizen'`.
 - `tickets` are session grants; `paired_devices` and `device_requests` are
   device identities with challenge/response login. A paired device is minted
   `citizen` (`device_store_pubkey`) and gets the same `me` settings as everyone
@@ -883,7 +856,8 @@ change.
 
 ### Deployment model (from the discussion)
 
-This is the working model:
+This is the working model. Containers and the host are `docs/infrastructure-roadmap.md`; what follows
+is the tenancy model, not the metal.
 
 - **House** = one person's machines, which is what the mesh already is:
   `signatorial` + `remote_machines` + the sync group. Give the house one owner
@@ -1007,23 +981,9 @@ appointments and refreshes the open views; it does not rewrite existing records.
 
 ### Hosting strategy
 
-"No clients" means every platform needs a **house app**, not a browser tab:
-
-- **Linux** = the reference: app + tree + LXC per club/community container.
-- **Android** = already a house app (Termux fork + dashboard); Doze/battery make
-  it a personal house, not an always-on server.
-- **macOS** = keep Perl; the house app is a supervisor + WKWebView; the remaining
-  port is `/proc`, `shred`, `timeout`, `xclip` and the Homebrew tool set.
-- **Windows** = WSL2 (supported) or Cygwin/MSYS2 (spike) until a native
-  process/IPC layer exists; LXC is not native, so containment is the VM/app
-  sandbox.
-- **iOS** = the hard one. iSH can run Perl but iOS suspends the app, so it is a
-  foreground house, not an always-on one. A true iOS house is a Swift local-first
-  rewrite (same schema, native UI, background sync via the OS), not the Perl
-  tree. Containment does not solve the OS lifecycle.
-
-Being usable on Apple devices still does not require beating Apple; it requires
-deciding whether iOS gets a foreground iSH house or a native local-first one.
+The per-platform hosting plan is `docs/platform-roadmap.md`; the containers and metal are
+`docs/infrastructure-roadmap.md`. This document keeps no second copy. The iOS decision above is the
+one platform choice those roadmaps do not own.
 
 ### Hardware classes (manufacturing)
 
@@ -1146,12 +1106,14 @@ state it is in. Handoff note written 2026-11-02 03:45.
   card; Run now is there too, and the machine picker has **Off** to stop all
   three nightly timers on every machine.
 - 06:00: reads the open JawnOS notes (`__president/qa_note_limit`, 1-25) newest
-  first, makes a worktree from `origin/main`, picks the repo or app lane, runs
-  the coding agent there (read/grep tool turns), gates on the suite (`l0,l1`,
-  plus `l2,l3` when the change touches templates, JS or routes), and on a red
-  suite gives the same worktree back to the agent with the failing lines for up
-  to two repair turns before the night counts as red. Then
-  bump/commit/push/ff main/restart/health, marks the note completed and files a
+  first, makes a worktree and branch from `origin/working`, picks the repo or
+  app lane, runs the coding agent there (read/grep tool turns), gates on the
+  suite (`l0,l1`, plus `l2,l3` when the change touches templates, JS or routes),
+  and on a red suite gives the same worktree back to the agent with the failing
+  lines for up to two repair turns before the night counts as red. A green night
+  bumps, commits and pushes the branch, then queues it with
+  `scripts/land_enqueue.pl --trunk working --wait`; it never merges or pushes
+  `main` and never restarts the house. It marks the note completed and files a
   Handbook report.
 - Safety: a `nightly-pre-<stamp>` tag, `rollback.sh` in every run, automatic
   rollback after a post-merge failure, an APK/manifest backup before publish, a
@@ -1275,6 +1237,10 @@ state it is in. Handoff note written 2026-11-02 03:45.
 
 The aim is for JawnOS to be what a machine boots into, not only the desk on top
 of a distro. mkosi builds the image; nothing here needs Yocto.
+
+**Status (2026-12-08):** the install-to-disk image is built (VM103 boots it; `docs/roadmap.md`
+Step 3). The A/B root and signed-update work below is **not this season**; `docs/roadmap.md` keeps
+that decision. This section is the OS-image design, not a second season plan.
 
 - **mkosi, Arch first, Debian second.** Arch is the small, current base the
   house's packages track; Debian follows as the conservative build for machines

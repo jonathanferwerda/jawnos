@@ -1,7 +1,8 @@
 # Studio audio engine — a native engine and the house patchbay
 
-> **Entry point:** `docs/roadmap.md`. This plan is **under way**: P0–P3 are answered and P4 is in
-> the tree with its live gate outstanding. It is not on this season's critical path.
+> **Entry point:** `docs/roadmap.md`. This plan is **under way**: P0's device half and P1–P3 are
+> answered and P4 is in the tree with its live gate outstanding. It is not on this season's critical
+> path.
 
 **Status:** measured and scaffolded, 2026-11-17. P0's device half is answered on `table` (§2): raw
 ALSA holds 64 frames for three minutes; PipeWire does not hold quantum 64. The P1 skeleton is in the
@@ -38,11 +39,13 @@ the engine on the server.
 
 **Where a guitar stands, 2026-11-17.** Everything below the browser works: capture at 2.7 ms on
 `table`, one to N tracks, the inserts, playback through the strips, overdub with a measured start
-offset, a control socket and a supervisor. What is still missing for *hearing* an input is the
-**live monitoring path** — input → its strip → the interface's outputs — and a machine with the
-engine built and running. On `table` the WirePlumber rule hands the card to the engine, so the
-browser cannot see it at all; until the engine monitors, a guitar plugged into the interface is
-silent by design, not by fault. The instrument input is **channel 1** (the mic is 0), and the
+offset, a control socket and a supervisor. The **live monitoring path** — input → its strip → the
+interface's outputs — was still missing then and has since landed: `listen` in `engine/src/socket.rs`
+runs one monitored input through one strip, `run_listen_with_system` in `engine/src/alsa_device.rs`
+plays it, and `POST /manager/sound/monitor` and Studio's Monitor expose it. On `table` the
+WirePlumber rule hands the card to the engine, so the browser cannot see it at all; before the
+engine could monitor, a guitar plugged into the interface was silent by design, not by fault. The
+instrument input is **channel 1** (the mic is 0), and the
 patch cable used for the latency measurements still occupies it unless it has been unplugged.
 
 **The panel layout, as it was meant.** The four panels should *pack*: a panel claims the span it
@@ -51,8 +54,10 @@ rather than a fixed 2×2 where the transport always owns a quarter of the desk. 
 persistence underneath already support it; what changes is how the docked cells are arranged.
 **The converter:** a **Behringer UM2** on `table.jonathanferwerda.com` — the preferred clock master.
 **Related:** `docs/reception.md` (the audio gateway the engine must not duplicate),
-`docs/platform-roadmap.md` (CoreAudio/WASAPI — the same device seam), `docs/roadmap.md` (Perl stays
-the server), `docs/docker.md` (what the container deliberately lacks).
+`docs/platform-roadmap.md` (CoreAudio/WASAPI — the same device seam), `docs/stage-roadmap.md` (the
+scene/cue console that recalls the plan), `docs/transcription-roadmap.md` (the ASR binary in the same
+`engine/` workspace, not an audio role), `docs/roadmap.md` (Perl stays the server), `docs/docker.md`
+(what the container deliberately lacks).
 
 ---
 
@@ -267,9 +272,10 @@ switch exists to make explicit.
 
 Already in the tree, and the engine composes with each rather than replacing it blind:
 
-- **`Sound`** (`templates/apps/sound.html.ep`, `public/js/manager/sound.js`, six routes under
-  `/manager/sound`) already lists outputs and inputs, sets the default, and drives volume and mute
-  through `JawnOS::Platform::Audio` — `pactl`, then `wpctl`, then `amixer`.
+- **`Sound`** (`templates/apps/sound.html.ep`, `public/js/manager/sound.js`, the `/manager/sound`
+  routes — sixteen today, the mixer included) already lists outputs and inputs, sets the default,
+  and drives volume and mute through `JawnOS::Platform::Audio` — `pactl`, then `wpctl`, then
+  `amixer`.
 - **`Power`** has the switch this plan copies: `POST /manager/power/manage`
   (`lib/JawnOS/Controller/manager_power.pm:101`) applies a saved **plan** when the house is put in
   charge. Audio needs exactly that shape, not a new one.
@@ -630,6 +636,9 @@ JSON array); the Studio listen keeps its one-input path.
 ---
 
 ## 9. Who owns the mixer
+
+Stage's Audio deck recalls this plan and its levels; Stage does not own a mixer
+(`docs/stage-roadmap.md` §2.1, §9).
 
 The Sound app grows from "default device, volume, mute" into the mixer, in the shape Power and Network already use (both carry a `manage` post):
 
@@ -1218,8 +1227,9 @@ What is deliberately not in this step: a bus take has no monitor files or master
 gate's.
 
 **Still to come:** the gate above; the tailnet's opening minute (28.7% late before the fit is
-trusted); the deck's handshake retry (a take can open with `no session` before the first WELCOME
-lands); and the phone app's own capture half.
+trusted); and the deck's handshake retry (a take can open with `no session` before the first
+WELCOME lands). The phone app's own capture half has since landed on the tablet
+(`docs/studio-mobile-audio.md` §6); feeding the master from the app is the remaining phone piece.
 
 ### P5 — Sound owns the mixer (2 weeks) — **control plane in the tree; output owned on both backends**
 
@@ -1458,7 +1468,8 @@ turning `manage` off returns the machine to today's behaviour with nothing stran
 ### P6 — Zones (2 weeks)
 
 Amp nodes (F) and the watch (E) as declared-latency sinks on their own bus, discovered over mDNS,
-with sleep and idle-to-zero.
+with sleep and idle-to-zero. Scenes that address a zone are Stage's (`docs/stage-roadmap.md`); this
+phase supplies the sinks they recall.
 
 **Gate:** one room plays the house bus from an amp node with a stable buffer and no drift, the node
 sleeps when it is unrouted, and the same bus reaches the watch without a second configuration.
@@ -1467,7 +1478,8 @@ sleeps when it is unrouted, and the same bus reaches the watch without a second 
 
 The timeline gains video: ffmpeg decodes to the engine's clock, the preview is a native surface (or
 the canvas), renders go back through ffmpeg. Also the boring wins: format conversion, normalisation,
-a render queue, a level meter that is true. No codec is written here.
+a render queue, a level meter that is true. No codec is written here. Cueing and cue-list
+orchestration stay in Stage (`docs/stage-roadmap.md`); P7 is the clock/media seam.
 
 **Gate:** a two-camera take with a clean audio master exported end-to-end, picture within one frame
 of the timeline.

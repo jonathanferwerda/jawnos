@@ -76,6 +76,9 @@ controller asks for them at the point of use (`t/738` pins this).
 
 ## The Prolog / logic question — evaluated, not built
 
+**Canonical decision.** This section owns the house's answer; `docs/stage-roadmap.md` §10.7 applies
+it to Stage's mode/level resolver and does not reopen it.
+
 This was the subject of the 2026-12-08 discussion. We are **not** adopting a Prolog-based
 natural-language parser, and no logic engine was added. The reasoning, so it is not re-litigated:
 
@@ -115,6 +118,7 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 
 ## Related
 
-`docs/roadmap.md` (entry) · `docs/jawncode.md` (the capability language and its closed-term VM) ·
+`docs/roadmap.md` (entry) · `docs/stage-roadmap.md` (the mode/level application) ·
+`docs/jawncode.md` (the capability language and its closed-term VM) ·
 `docs/AGENTS-facts.md` (data model) · `docs/AGENTS-records.md` (appointments and repairs) ·
 `docs/AGENTS-agent-work.md` (worktree, checkpoint, landing).

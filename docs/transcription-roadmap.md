@@ -5,6 +5,11 @@ picked up cold. Design rationale lives in `docs/voice-inputs.md`; this file is t
 of work. Everything below assumes the house rules in `AGENTS.md` (worktree per task,
 `tests_for.pl --staged --run` before a commit, `land_enqueue.pl --wait` to land).
 
+**Canonical home:** the ASR engine, streaming/partials and the OEM-versus-file split. The phone
+assistant's press-to-talk plan is `docs/roadmap-handoff.md`; it links here for the transcription
+half. The `engine/` workspace also builds `jawn-audio`, whose roadmap is
+`docs/studio-audio-roadmap.md`; that document owns the audio engine, this one the ASR binary.
+
 ## Status: complete — 2026-11-27
 
 The transcription engine is **whisper.cpp**: local on a laptop, tablet or phone
@@ -33,7 +38,7 @@ and base 2.5% / 5.7%; on clips under 4 s it was 64.8%. It was not faster on
 clip-length audio (RTF 0.13 on real clips, the same as tiny). The `jawn-asr` engine and
 its version/ABI gate remain in the tree for a future model, but no role offers it.
 
-What remains is operational, not transcription accuracy: R5–R8 below.
+What remains is operational, not transcription accuracy: R6–R8 below.
 
 ## Where it stands
 
@@ -168,11 +173,14 @@ future model is evaluated, this is the shape to bring back, but whisper is the e
 Caveat: a BLE-only watch at MTU 23 cannot sustain the stream (12 payload bytes per notify), so
 partials are real on WiFi and on the laptop; de-scope or wait for the MTU work.
 
-### R5 — Build and stage the watch firmware
+### R5 — Build and stage the watch firmware — **done 2026-12-08**
 
-The 16 kHz change is committed but never built. `cd jw && pio run -j 4` (cap jobs), then
-`perl scripts/stage_firmware.pl`; the manager serves `jw/build/watch/firmware.bin`, and an
-unstaged build would OTA the previous firmware. `jw/VERSION` is already 0.1.2285.
+The 16 kHz change is built and staged on the primary checkout: `jw/build/watch/firmware.bin`
+carries `jw/VERSION` 0.1.2303, and `perl scripts/stage_firmware.pl --verify` reports the watch
+image current against its sources. A fresh clone has no `jw/build/`, so it still needs the build
+step. The manager serves that path, and an unstaged build would OTA the previous firmware — so a
+later watch change still runs `cd jw && pio run -j 4` (cap jobs) then
+`perl scripts/stage_firmware.pl --target watch`.
 
 ### R6 — The claim across machines
 
@@ -181,7 +189,8 @@ would each act on it. Decide: a synced marker / DB row, or accept single-machine
 
 ### R7 — Phone verification
 
-Install 1374 and check, on the device: the IME's recogniser starts (permission already granted?),
+Install the newest published build (`releases/app_release.json` names 1395 / 0.118.397) and
+check, on the device: the IME's recogniser starts (permission already granted?),
 a silent press falls back to the recorder instead of dying, the restart-after-phrase loop, and
 that `android:oem` set in Plat actually reaches the keyboard page without a reload.
 

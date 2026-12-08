@@ -14,6 +14,10 @@ Runbook and acceptance checklist: `docs/platform-p0.md`.
 headless server), `docs/migration-roadmap.md` (the Go path, the alternative endgame),
 `docs/infrastructure-roadmap.md` (where containers still belong).
 
+**Supersedes:** the 2026-10-18 port-readiness and hosting findings in `docs/roadmap-handoff.md`.
+That document keeps the multi-user identity/tenancy plan and the iOS question; it does not carry a
+second native-port plan.
+
 ## 1. Charter
 
 Ship JawnOS as a **native, installable program** on Windows and macOS: the same house, the same
@@ -327,7 +331,7 @@ model have already landed (P3, below).
 | `Platform::Shell` | clipboard, opener, notification, terminal list | `pbcopy`/`open`/`osascript` (P2), `clip`/`ShellExecute`/toasts (P3) |
 | `Platform::Paths` | XDG install roots, `tool_path`, a temp that can fall back | Application Support (P2), `LOCALAPPDATA`/`%TEMP%` (P3) |
 | `Platform::Ports` | base-relative duty and transport tables, the configured tunnel range | none: the numbers are shared |
-| `Platform::Job`, `Server`, `TLS`, `Runner` | one job/server launcher, the local certificate, the runner seam (`ReadWriteFork` on Unix); the Windows runner (`Runner/Windows.pm`, v0.1.2508, `t/231`/`t/232`), no-fork servers (`Server.pm`, v0.1.2530) and named jobs (`Job.pm`, v0.1.2532) landed on VM200 | the Windows `Process` backend and the Job Object guard remain (P3) |
+| `Platform::Job`, `Server`, `TLS`, `Runner` | one job/server launcher, the local certificate, the runner seam (`ReadWriteFork` on Unix); the Windows runner (`Runner/Windows.pm`, v0.1.2508, `t/231`/`t/232`), no-fork servers (`Server.pm`, v0.1.2530) and named jobs (`Job.pm`, v0.1.2532) landed on VM200 | the Job Object guard remains; the Windows `Process` backend landed (v0.1.2589, `t/227`) |
 
 - [x] `Process`, `Net`, `Mdns`, `Audio`, `Serial`, `Print`, `Shell`, `Paths` and `Ports` exist, and
   each Linux implementation preserves today's behaviour: `t/227` (Process), `t/230` (Net), `t/240`
@@ -480,9 +484,8 @@ shell is still to do.
   relative).
 - The `Platform::Process` Windows backend (v0.1.2589) is exercised on VM200 by the master's
   liveness checks and `manager_killer.pl`, including the OpenProcess liveness path (v0.1.2629).
-- Windows platform modules: `Win32::Process`/`Proc::ProcessTable`/`tasklist`, `ipconfig`/`Get-Net*`
-  / `netstat -ano`, DNS-SD, `COM*`, the spooler, WinRT BLE, clipboard/toasts/`ShellExecute`;
-  `LOCALAPPDATA` and `%TEMP%` in `Paths`.
+- Windows platform modules: `ipconfig`/`Get-Net*`/`netstat -ano`, DNS-SD, `COM*`, the spooler,
+  WinRT BLE, clipboard/toasts/`ShellExecute`; `LOCALAPPDATA` and `%TEMP%` in `Paths`.
 - Wrap the tested bundle in one signed per-user `Setup.exe`: `installer/windows/jawnos.iss`
   (Inno Setup 6) installs under `%LOCALAPPDATA%`, owns the files, the shortcuts and the uninstall,
   asks for the house settings (name, email, domain, language) and writes `config.json` from them so
@@ -510,8 +513,8 @@ shell is still to do.
 
 - Reception, hardware wallet, tailnet controls, sleep/wake, crash recovery, backup/restore,
   migrations, performance/memory, and a security review of every loopback/TCP control surface.
-- The signed MSI (built, live-tested and published at 0.1.4187); until then
-  `Setup.exe` is the release artifact.
+- The MSI (built, live-tested and published at 0.1.4187; unsigned); `Setup.exe`
+  remains the release artifact.
 - Auto-update, signing renewal, clean uninstall, and data-directory migration.
 
 ### P5 — release and QA

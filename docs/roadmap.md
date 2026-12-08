@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4840 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4850 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -68,13 +68,30 @@ navigation applied at most every five seconds.
 Revisit the rewrite if: third parties install it, Windows/macOS parity stays unmaintainable even
 bundled, or one worker is a measured bottleneck. Not because the code is Perl.
 
+## Where the roadmaps meet
+
+There is one current plan per area. Where two documents touch the same subject, the **single home**
+below owns the decision; the other document links to it instead of restating or revising it.
+
+| Subject | Single home | Other documents |
+|---|---|---|
+| Audio engine, patchbay, zones, mixer | `docs/studio-audio-roadmap.md` | Stage §9/§10.4 recalls the plan; the Music app supplies playback |
+| Scenes, shows, cues, lighting, AV console | `docs/stage-roadmap.md` | Studio audio supplies the engine; Music supplies playback; Video supplies the picture |
+| Whisper, ASR, streaming and partials | `docs/transcription-roadmap.md` | handoff's phone-assistant section links here |
+| Native Windows/macOS, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
+| Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
+| Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |
+| Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 applies it to mode resolution |
+| Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
+
 ## Documents, by status
 
 | Doc | Status | Read it for |
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
-| `docs/roadmap-handoff.md` | **active** | the remaining feature plan (long; sections listed there) |
+| `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
+| `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |

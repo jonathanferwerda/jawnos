@@ -6,8 +6,9 @@ this is picked up. `scripts/verify_change.pl` already covers the compile/truncat
 golden-master harness in §6.1 remains the gap if behaviour-level verification is ever wanted.
 
 > **Entry point:** `docs/roadmap.md`. Re-decided 2026-11-09: no full rewrite; this stays the
-> per-worker port reference and the extraction recipe. **§3's baseline is stale** (2026-10-23):
-> `Manager.pl` is 24 lines, 899 routes, 335 test files, and 223k lines of client JS. Re-measure first.
+> per-worker port reference and the extraction recipe. **§3's baseline is stale** (2026-10-23);
+> on the v0.1.4850 tree `Manager.pl` is 28 lines, with 1,238 routes, 1,112 test files, and ~199k
+> lines of client JS. Re-measure first.
 **Started:** 2026-10-23
 **Related:** `docs/AGENTS-notes.md` (data model), `AGENTS.md` (run/restart, rules)
 
@@ -203,7 +204,10 @@ Delete, do not deprecate. A "temporarily kept" Perl worker is how migrations sta
 
 ### 6.1 Safety net first (0.1)
 
-`t/` is empty. Nothing may move until a golden-master harness exists. The harness must:
+`t/` was empty when this was written; it now has 1,112 test files (v0.1.4850; 335 at v0.1.2491).
+The behaviour-level golden-master harness below is still the gap, because the suite does not pin
+every rendered route.
+Nothing may move until that harness exists. The harness must:
 
 1. **Isolate.** Copy the live DB to a scratch directory (`sqlite3 ... "VACUUM INTO '<tmp>'"` for
    a WAL-safe snapshot) and run a manager instance against the copy on a throwaway port with
@@ -374,7 +378,12 @@ Tracked per wave, not per feeling:
 
 ---
 
-## 9. Next actions
+## 9. Next actions — historical, do not execute as written
+
+This plan was paused on 2026-10-23 and re-decided on 2026-11-09: Perl stays, so this is a per-worker
+port reference, not a task. Before any step below, re-measure §3, re-decide D1, and re-derive the
+route manifest; the tree has changed since (`Manager.pl` is 28 lines, 1,238 routes, 1,112 test files).
+If it is resumed, the order was:
 
 1. Answer **Q1** (isolated instance) — it gates the harness.
 2. Build the golden-master harness on the smallest family (`measures`, 4 routes).

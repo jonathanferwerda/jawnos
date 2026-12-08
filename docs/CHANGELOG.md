@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4853 - docs: audit the roadmaps and consolidate their overlaps
 - v0.1.4852 - power: raise every package power domain, not just the MSR mirror
 - v0.1.4851 - power: let the desktop act on the lid and power button again
 - v0.1.4850 - display: theme wallpapers, a larger catalog, and a selectable shuffle wait

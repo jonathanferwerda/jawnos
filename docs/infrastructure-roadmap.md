@@ -9,7 +9,8 @@ nightly off-box backups are live; what remains is rate limiting. The VPS was re-
 2026-11-13.
 **Started:** 2026-11-02 · **Baseline measured** 2026-11-02; the VPS re-checked 2026-11-13.
 **Related:** `AGENTS.md` (run/restart, the database-is-per-device rule, the mesh rules),
-`docs/AGENTS-restart.md`, `docs/AGENTS-firmware.md`, `t/README.md` (what the suite touches)
+`docs/AGENTS-restart.md`, `docs/AGENTS-firmware.md`, `t/README.md` (what the suite touches),
+`docs/roadmap-handoff.md` (the multi-user/tenancy plan; this document is the metal)
 
 The plan for taking the programming and test load off the laptop and onto a dedicated server, with
 the tailnet control plane moving to that server too, and the VPS kept as the public host for the
@@ -159,15 +160,16 @@ owns the `thejunderground.com` apex. Deploy, data and backup detail: `docs/junde
   **2026-11-11 04:44 UTC**. Code is `/opt/junderground` at **master `c68a4b2`, v0.1.13**, with the
   prod release in `_build/prod/rel`. It listens on `127.0.0.1:4100`.
 - **Data** is `/var/lib/junderground` (owner `svc`): the six DETS tables — `admission`, `houses`,
-  `lexicon`, `peers`, `rentals`, `rooms` — plus `server.key` (`0600`). **These are not backed up**
-  (P7).
+  `lexicon`, `peers`, `rentals`, `rooms` — plus `server.key` (`0600`). A nightly off-box backup
+  is live (P7).
 - **Admin access** was wired 2026-11-13 through
-  `/etc/systemd/system/junderground.service.d/admin.conf` (`JG_ADMIN_KEYS` set to the house crest
-  public key; the key itself is not recorded here). An admin key's own house auto-approves on
-  registration (`lib/junderground/admission.ex`).
-- **Public state** from `/v1/meta`: version `0.1.13`, `houses: 1`, `admins: 1`,
-  `requires_approval: true`, and `turn.urls: []` (no media plane). The house **"Jawn's Homebase"**
-  (`jawn_s_homebase`) is registered and approved.
+  `/etc/systemd/system/junderground.service.d/admin.conf` (`JG_ADMIN_KEYS` set to a dedicated admin
+  key, not the house crest; the private half is not recorded here). The house crest is not an admin
+  key, so the house no longer auto-approves its own registration (P7).
+- **Public state** at the 2026-11-13 check, from `/v1/meta`: version `0.1.13`, `houses: 1`,
+  `admins: 1`, `requires_approval: true`, and `turn.urls: []`. TURN and the SFU media plane
+  landed after it (P7). The house **"Jawn's Homebase"** (`jawn_s_homebase`) is registered and
+  approved.
 - **Caddy** terminates `:443`: `path /v1/*` proxies to `127.0.0.1:4100`, everything else serves the
   static placeholder from `/var/www/thejunderground`; `www.thejunderground.com` redirects to the
   apex. The Let's Encrypt certificate is Caddy-managed, issued **2026-11-11 04:18 UTC** and
@@ -604,7 +606,7 @@ longer the control URL; it serves the switch. The items below record the 2026-11
 - [x] **TURN:** coturn 4.6.1 is installed and wired (`/v1/meta` carries UDP and TCP TURN URLs);
       a UDP and TCP relay was proven with `turnutils_uclient`. TURN/TLS on 5349 is not set up.
 - [x] **SFU:** LiveKit 1.13.11 runs under `livekit.service`, and junderground v0.1.15 implements
-      the adapter (`docs/SFU.md` §6): `/v1/meta.sfu` is available, the `/sfu` path is proxied by
+      the adapter (`junderground` repo, `SFU.md` §6): `/v1/meta.sfu` is available, the `/sfu` path is proxied by
       Caddy, and the health-down/up transition was proved live. The mesh still works over TURN.
 - [x] **Backups:** `junderground-backup.timer` stages a tarball of `/var/lib/junderground`
       (six DETS tables plus `server.key`) at 03:20 UTC with 14-day retention; the laptop pulls it
@@ -639,7 +641,7 @@ longer the control URL; it serves the switch. The items below record the 2026-11
 
 - **`cloud` is now the switch host and apex owner** (D12), not the single point of failure it was:
   the control plane, house server and hub run on ks5. What remains there is one small public
-  service with no off-box backup (P7).
+  service, backed up nightly to one laptop (P7).
 - **The one irreversible act** is a Headscale move done without a clean copy of
   `/var/lib/headscale/`. With it, a rollback is a DNS change and a service start; without it,
   every node re-registers.
@@ -721,7 +723,7 @@ reason to look elsewhere; every alternative costs more at equal memory (§13).
 
 It stays (D12): it hosts the junderground switch and owns the apex. The control plane, the house
 server and the hub moved to ks5; the switch is the one workload that belongs on a public host. Its
-data still needs an off-box backup (P7), and the ks5 backup below does not cover it. The real
+data is backed up nightly to one laptop (P7), not by the ks5 backup below. The real
 insurance for the house remains a **restore that has been rehearsed**.
 
 ### The backup as built (2026-11-02)
@@ -742,8 +744,8 @@ insurance for the house remains a **restore that has been rehearsed**.
   `config.yaml` into `/var/lib/headscale`, chown `headscale`, start. House: copy `jawnos.db` into
   `database/`, extract `state.tgz` (`config.json` + `server/`) into the tree, chown `admin`,
   start. Apex pair: the served pair is Caddy-managed on the VPS and is not part of this backup;
-  reissue it or copy it from Caddy's storage. The switch's `/var/lib/junderground` is also not
-  covered (P7). Verify with `curl https://thejunderground.com/health`,
+  reissue it or copy it from Caddy's storage. The switch's `/var/lib/junderground` is not in this
+  backup; its own timer covers it (P7). Verify with `curl https://thejunderground.com/health`,
   `headscale nodes list`, the house manager, and `tailscale status`.
 
 ---
