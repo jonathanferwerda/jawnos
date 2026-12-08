@@ -118,21 +118,19 @@
 			}).catch(function () { finish({ ok: 0, error: 'unavailable' }); });
 		});
 	}
-	// the phone signs this machine open in the background; this page follows it.
-	// The websocket padlock_open stops this loop when it arrives first; the loop
-	// is the fallback when a handheld's worker is not listening.
-	if (typeof jawnPadlockKeyCheck === 'function') { jawnPadlockKeyCheck(true); }
+	// The locked page has no websocket, so this is its only poll. It is the
+	// page's single poller: jawnPadlockKeyCheck() returns early on a
+	// #locked_screen, so nothing else asks for padlock_state here. A manager
+	// page that the phone opens still hears the socket; this loop is the
+	// fallback for the locked page, which has none.
 	if (!window.jawnLockedPoller) {
 		window.jawnLockedPoller = setInterval(function () {
-			// a request for another screen arrives while this one is showing its
-			// own lock; the locked page has no websocket, so this is its poll
-			if (typeof jawnPadlockKeyCheck === 'function') { jawnPadlockKeyCheck(true); }
 			fetch('/manager/security/padlock_state', { cache: 'no-store' }).then(function (r) {
 				return r.json();
 			}).then(function (s) {
 				if (s && s.ok && !s.locked) { window.location.reload(); }
 			}).catch(function () {});
-		}, 2500);
+		}, 5000);
 	}
 })();
 </script>

@@ -30,10 +30,12 @@ function jawnPadlockKeyShow(mode, target, show) {
 var jawnPadlockCheckedAt = 0;
 function jawnPadlockKeyCheck(force) {
 	if ((location.pathname || '') == '/manager/security/padlock_key') { return; }
-	// the manager and the standalone locked page both carry a paired device:
-	// the locked page has no websocket, so polling is its only way to hear a
-	// request that arrived while it was asleep
-	if (!document.getElementById('taskbar') && !document.getElementById('locked_screen')) { return; }
+	// One poller per page. The standalone locked page has no websocket and owns
+	// its own 5 s poll in templates/locked_screen/script.html.ep; returning here
+	// keeps this helper from adding a second parallel padlock_state request on
+	// that page. This helper serves the manager, the only page with a taskbar.
+	if (document.getElementById('locked_screen')) { return; }
+	if (!document.getElementById('taskbar')) { return; }
 	var now = Date.now();
 	if (!force && now - jawnPadlockCheckedAt < 5000) { return; }
 	jawnPadlockCheckedAt = now;
