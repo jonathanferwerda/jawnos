@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4844 - clock: point the time-machine help at Display for the wallpaper
+- clock: theme the time machine face and retire its legacy CSS
 - v0.1.4843 - docs: add the affect/Self roadmap and record the Prolog decision
 - v0.1.4842 - display: retire the clock's wallpaper controls and bind restored Display windows
 - v0.1.4841 - guide: return a structured named-play result and fail nested steps
