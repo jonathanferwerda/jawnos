@@ -62,4 +62,11 @@ like($engine, qr/deadline = readahead_deadline\(Instant::now\(\), readahead\);/,
 	'and starts the wall clock in the past by the lead');
 like($engine, qr/"readahead_ms": inner\.readahead_ms,/, 'status reports it');
 
+# --- a clean end is not the lost-relay error --------------------------------
+like($route, qr/\$reply->\(\{ type => 'end' \}\)/, 'a finished worker sends an end frame');
+like($route, qr/!\$status->\{'running'\}\s*\n\s*&& !\(defined \$status->\{'last_error'\}/,
+	'the end is told from an error by the status');
+like($js, qr/if \(d\.type == 'end'\) \{/, 'the browser handles the end frame');
+like($js, qr/musicVideoMseEndStream\(\);/, 'and ends the source to play the tail out');
+
 done_testing();

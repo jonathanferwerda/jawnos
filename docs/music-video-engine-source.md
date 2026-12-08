@@ -581,7 +581,11 @@ start takes the engine path.
   fresh `stream` carries `flush`; the browser treats it as a seek (no sound hold) and resets its
   MSE, with the held-frame poster keeping the picture. An audio-engine run keeps `readahead_ms` at
   0, because its master clock is the sound. The lead is capped (`MAX_READAHEAD_MS`, 12 s) and is
-  not re-offset on pause/resume, so the buffer cannot accumulate.
+  not re-offset on pause/resume, so the buffer cannot accumulate. A worker that reaches the end
+  of the file runs the lead ahead of the browser, so it closes the loopback a few seconds early;
+  the route tells a finished run (not running, no error) from a lost relay and sends `end`, and
+  the browser ends its source so the buffered tail plays out and the ordinary end advances the
+  queue instead of reconnecting there.
 
 ## 12. The Music pedalboard, reworked
 

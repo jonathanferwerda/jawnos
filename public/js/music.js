@@ -13881,6 +13881,14 @@ function musicVideoMseMessage(raw) {
 		musicVideoMseSync(true);
 		return;
 	}
+	if (d.type == 'end') {
+		// The engine produced the whole file (the read-ahead finishes it a few
+		// seconds early); the overlay buffer still holds the tail. End the source
+		// so the tail plays out and the ordinary end advances the queue, never a
+		// reconnect at the end of an episode.
+		musicVideoMseEndStream();
+		return;
+	}
 	if (d.type == 'error') { musicVideoMseReconnect(); }
 }
 

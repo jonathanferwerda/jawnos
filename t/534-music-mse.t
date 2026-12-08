@@ -255,6 +255,9 @@ sub start_engine {
 		# (`rebind`), or an engine too old to know the action (anything else).
 		my $replan = $opt{'replan'} // 'unsupported';
 		my $running = ($mode eq 'busy' || $mode eq 'stale') ? 1 : 0;
+		# `ends` reports one live status (the port poll) and then a finished
+		# run, so a clean end-of-file close can be told from a lost relay.
+		my $run_until_status = ($mode eq 'ends') ? 0 : undef;
 
 		while (1) {
 			my $client = $listener->accept or next;
@@ -270,7 +273,12 @@ sub start_engine {
 			my $action = $request->{'action'} // '';
 			my $reply;
 			if ($action eq 'status') {
-				if ($running) {
+				my $live = $running;
+				if ($mode eq 'ends' && defined $run_until_status) {
+					if ($run_until_status > 0) { $run_until_status--; }
+					else { $live = 0; }
+				}
+				if ($live) {
 					my $sinks = ($mode eq 'busy')
 						? [ { name => 'preview', port => 1111 } ]
 						: [ { name => 'stream', port => $port, format => 'fmp4' } ];
@@ -283,7 +291,11 @@ sub start_engine {
 			elsif ($action eq 'plan') { $reply = { ok => 1 } }
 			elsif ($action eq 'seek')  { $reply = { ok => 1 } }
 			elsif ($action eq 'clock') { $reply = { ok => 1 } }
-			elsif ($action eq 'start') { $running = 1; $reply = { ok => 1, running => 1 } }
+			elsif ($action eq 'start') {
+				$running = 1;
+				$run_until_status = 1 if $mode eq 'ends';
+				$reply = { ok => 1, running => 1 };
+			}
 			elsif ($action eq 'stop')  { $running = 0; $reply = { ok => 1, running => 0 } }
 			elsif ($action eq 'replan') {
 				if ($replan eq 'live') { $reply = { ok => 1, rebind => 0, running => 1 } }
@@ -1023,6 +1035,63 @@ for my $case (
 	}
 
 	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- the engine's clean end closes as `end`, not an error --------------------
+# The read-ahead finishes the worker a few seconds before the browser's buffer
+# ends. A finished run (not running, no error) must end the episode; a lost
+# relay (still running) must reconnect.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'ends', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the run starts before it ends');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	close($conn) if $conn;
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'end' } sent_texts($c));
+	}), 'a finished worker sends an end frame');
+	ok(!scalar(grep { ($_->{'type'} // '') eq 'error' } sent_texts($c)),
+		'and no error');
+	ok(!$c->{'finished'}, 'the browser keeps its socket to play the tail out');
+
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a relay that closes while the run still lives reconnects ---------------
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the live run starts');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	close($conn) if $conn;
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'error' } sent_texts($c));
+	}), 'a lost relay sends an error');
+	ok($c->{'finished'}, 'and closes the browser socket to reconnect');
 }
 
 # --- a replan that reports rebind rebuilds the stream -----------------------

@@ -1205,10 +1205,27 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				return unless $st->{'stream'} && $st->{'stream'} == $stream;
 				$st->{'stream'} = undef;
 				return if $st->{'closed'};
-				$error->('the video stream stopped');
-				$st->{'closed'} = 1;
-				$stop_engine->();
-				eval { $c->finish; };
+				# A clean end of the file closes the loopback too. The read-ahead
+				# makes the worker finish a few seconds before the browser's buffered
+				# tail ends, so a finished run is an `end`, not a fault: the browser
+				# ends its source and plays the tail out. The worker publishes
+				# `running: false` just after the sink closes, so give it that instant
+				# before deciding; anything else is a lost relay and reconnects.
+				my $gen = $st->{'gen'};
+				Mojo::IOLoop->timer(0.05 => sub {
+					return if $st->{'closed'} || $gen != $st->{'gen'};
+					my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+					if (ref $status eq 'HASH' && !$status->{'running'}
+						&& !(defined $status->{'last_error'} && length $status->{'last_error'})) {
+						$reply->({ type => 'end' });
+						$stop_engine->();
+						return;
+					}
+					$error->('the video stream stopped');
+					$st->{'closed'} = 1;
+					$stop_engine->();
+					eval { $c->finish; };
+				});
 			});
 			# The plan or seek may have pinned the audio master. This stream has no
 			# transport publishing samples, so clear it now that the relay is up; a

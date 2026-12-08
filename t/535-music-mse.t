@@ -1049,6 +1049,18 @@ is(music_video_mse.awaiting, false, 'the fresh run accepts its fragments');
 music_video_want_play = 0;
 musicVideoMseStop();
 
+// --- the engine's end plays the buffered tail out, never reconnects --------
+// The read-ahead finishes the worker a few seconds before the buffer ends. The
+// route sends `end`; the browser ends the source and lets it play out, so the
+// episode advances from its real end instead of reconnecting there.
+var endRun = mseStartAt(5);
+mseAppend(endRun);
+endRun.sock.message(JSON.stringify({ type: 'end' }));
+ok(music_video_mse.ms && music_video_mse.ms.ended, 'an end frame ends the MediaSource');
+ok(music_video_mse.active, 'and the overlay keeps its buffered tail');
+ok(music_video_mse.reconnect_timer == null, 'with no end-of-file reconnect');
+musicVideoMseStop();
+
 // --- teardown removes the observer and the overlay -----------------------
 var finalRun = mseStartAt(3);
 mseAppend(finalRun);

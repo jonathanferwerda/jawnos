@@ -1351,6 +1351,12 @@ Bounds: `MAX_READAHEAD_MS` (12 s) caps the plan, the sink's pending buffer and t
 backlog bound the burst, and pause/resume does not re-offset the deadline — a paused viewer keeps the
 buffer it already had, so a burst on every resume would grow it without bound.
 
+The worker therefore reaches the end of the file a few seconds before the browser's buffered tail
+does. A finished run's loopback close is an `end`, not a lost relay: the route checks the engine's
+status and tells the browser, which calls `endOfStream` and plays the tail out, so an episode
+advances from its real end instead of reconnecting there. A relay that closes while the run still
+lives keeps the error-and-reconnect path.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 **Implemented in the tree (v1); the four-peer gate below is not measured.**
