@@ -5,12 +5,15 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4838 - docs: raise the agent-map budget and backfill the changelog
 - v0.1.4837 - voice: calibrate the energy line and log every turn's prosody
 - v0.1.4836 - guide: route a program's named play to the named machine
 - v0.1.4835 - display: keep the wallpaper through the nothing-new viewer poll
 - v0.1.4834 - help: read core subs::lang labels as controls
 - health: drop the stale Person control from the topic
 - jawncode: name the policy source in the capability prompt
+- v0.1.4833 - docs: add the install guide and record landings in the changelog
+- v0.1.4832 - voice: read a clip's prosody and let a feeling carry its energy
 - v0.1.4831 - display: make the wallpaper pick stick across polls
 - v0.1.4830 - health: keep one zone/kind vocabulary in Domain::Feel
 - v0.1.4829 - health: record a feeling from an unlocked watch without the media padlock
