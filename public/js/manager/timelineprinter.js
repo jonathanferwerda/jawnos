@@ -14,12 +14,16 @@
 // drew a hard black bar). Over a background picture that colour can vanish, so
 // the contrasting halo is laid underneath it first. The clothesline clears its
 // own band after the timeline has drawn, so it calls this too - for the band it
-// just emptied - to keep the rail running right up to the taskbar.
+// just emptied - to keep the rail running right up to the taskbar. It is a
+// background guide, so it and its halo are drawn at 30%: opaque enough to tie
+// the rows together, faint enough that a dot or a band crossing it stays the
+// loudest mark.
 function jawnosTimelineRail(ctx, fromY, toY) {
 	var ink = jawnosInk();
 	var rail = (typeof jawnosPrinterLine == 'function') ? jawnosPrinterLine() : ink;
 	var halo = typeof jawnosPrinterHalo == 'function' ? jawnosPrinterHalo() : undefined;
 	ctx.save();
+	ctx.globalAlpha = 0.3;
 	ctx.lineCap = 'round';
 	ctx.beginPath();
 	ctx.moveTo(ctx.canvas.width / 2, fromY);

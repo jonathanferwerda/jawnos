@@ -68,6 +68,12 @@ my $taskbar = read_file("$root/public/js/manager/taskbar.js");
 like($taskbar, qr/function jawnosButtonBorderRepaint\(\).*?timelinePrinter\(appts\)/s,
 	'a width change repaints the timeline');
 
+# --- the rail is a background guide -----------------------------------------
+# the vertical line the rows hang from stays faint: 30% opacity, halo included,
+# so a dot or a band crossing it remains the loudest mark.
+like($src, qr/function jawnosTimelineRail\b.*?ctx\.save\(\);\s*\n\s*ctx\.globalAlpha = 0\.3;.*?ctx\.strokeStyle = rail;/s,
+	'the timeline rail is drawn at 30% opacity');
+
 # --- the band is untouched --------------------------------------------------
 like($src, qr/jawnosTextureStroke\(ctx, colour, darkTheme, bandHeight\)/,
 	'the span still wears the appointment colour as a textured band');
