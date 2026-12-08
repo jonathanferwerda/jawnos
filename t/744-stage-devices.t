@@ -1,11 +1,12 @@
 # tests-for: lib/JawnOS/Stage/Devices.pm lib/JawnOS/Stage/Driver.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm templates/apps/stage.html.ep perl/help/topics_apps.pl
-# covers:    The first Stage device registry and the IR driver: the settings-backed
+# covers:    The first Stage device registry and the IR driver: the table-backed
 #            store (list/get/save), validation and normalization, an empty registry,
-#            a partial save, the page listing a stored device and saying "No devices
-#            yet", the three new routes and their access classification, the IR
-#            step through a localized subs::remote_send (applied + assumed, a value
-#            mapping, a default remote), and the named failures (missing device,
-#            undeclared capability, missing remote, sent=0, unsupported driver).
+#            a partial save and its version, stale-version refusal, the page listing
+#            a stored device and saying "No devices yet", the three new routes and
+#            their access classification, the IR step through a localized
+#            subs::remote_send (applied + assumed, a value mapping, a default
+#            remote), and the named failures (missing device, undeclared capability,
+#            missing remote, sent=0, unsupported driver).
 
 use strict;
 use warnings;
@@ -24,7 +25,7 @@ my $root = root();
 
 subs::preload($_) for qw(
 	ui format_name unformat_name setting_grabber setting_setter rightNow
-	signatorial_designer access_app_for_path
+	signatorial_designer access_app_for_path db_query
 );
 
 require "$root/perl/help.pl";
@@ -57,6 +58,8 @@ package main;
 subs::setting_setter({
 	app => 'stage', setting => 'stage_device', device => 'all', value => '[]',
 });
+JawnOS::Stage::Devices::stage_device_list();   # ensure the table, drain any old row
+subs::db_query('delete from stage_device');
 
 # ------------------------------------------------------------ empty registry
 is_deeply(JawnOS::Stage::Devices::stage_device_list(), [],
@@ -90,6 +93,7 @@ is($saved->{'device'}{'remotes'}{'power'}, 'TV Power',
 	'the learned remote keeps the captured spelling');
 is($saved->{'device'}{'state_scope'}, 'host', 'state scope is kept');
 is($saved->{'device'}{'position'}, 3, 'position is kept');
+is($saved->{'device'}{'version'}, 1, 'a new device starts at version 1');
 is($saved->{'count'}, 1, 'the registry has one device');
 
 is(JawnOS::Stage::Devices::stage_device_get('living_room_tv')->{'name'},
@@ -157,7 +161,29 @@ is($partial->{'device'}{'kind'}, 'tv', 'and keeps the kind it does not name');
 is_deeply($partial->{'device'}{'capabilities'}, [ 'power', 'input' ],
 	'and the capabilities');
 is($partial->{'device'}{'remotes'}{'power'}, 'TV Power', 'and the learned remotes');
+is($partial->{'device'}{'version'}, 2, 'and moves the version on');
 is($partial->{'count'}, 1, 'without duplicating the device');
+
+# A save that names a version the stored row has left must not write; one that
+# omits the version keeps the old last-writer-wins behaviour.
+my $stale_device = JawnOS::Stage::Devices::stage_device_save({
+	name => 'living_room_tv', version => 1, room => 'attic',
+});
+is($stale_device->{'ok'}, 0, 'a device save with a stale version is refused');
+is($stale_device->{'stale'}, 1, 'and marked stale');
+like($stale_device->{'error'}, qr/device 'living_room_tv'/, 'naming the device');
+is($stale_device->{'version'}, 2, 'and giving the current version');
+is($stale_device->{'device'}{'room'}, 'den', 'with the current row');
+is(JawnOS::Stage::Devices::stage_device_get('living_room_tv')->{'room'}, 'den',
+	'and the refused save wrote nothing');
+
+my $omitted_device = JawnOS::Stage::Devices::stage_device_save({
+	name => 'living_room_tv', position => 5,
+});
+ok($omitted_device->{'ok'}, 'a device save with no version still saves');
+is($omitted_device->{'device'}{'version'}, 3, 'and moves the version on');
+is($omitted_device->{'device'}{'room'}, 'den', 'keeping the fields it does not name');
+is($omitted_device->{'device'}{'position'}, 5, 'and writing the one it does');
 
 # Two more devices: one with a simple default remote, one whose driver this
 # slice does not implement.
@@ -344,6 +370,7 @@ unlike($page, qr/<script\b/, 'no JavaScript rides the page');
 	subs::setting_setter({
 		app => 'stage', setting => 'stage_device', device => 'all', value => '[]',
 	});
+	subs::db_query('delete from stage_device');
 	my $c = FakeStageDevicesC->new({ timestamp => 1, user_agent => 'test-agent' });
 	Manager::action_53100($c);
 	is_deeply($c->{'render'}{'devices'}, [], 'an empty registry gives the page no devices');

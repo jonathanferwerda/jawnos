@@ -1,9 +1,9 @@
 # Stage tables
 
-Stage's scenes, modes and runs live in three real tables. This replaced the first
-cut, which kept each collection as one JSON value on the `settings` table
-(`docs/stage-roadmap.md` §10.1 allowed that cut and named the migration). The
-public API in `lib/JawnOS/Stage/Store.pm` is unchanged, so no caller moved:
+Stage's scenes, modes, runs and devices live in four real tables. This replaced
+the first cut, which kept each collection as one JSON value on the `settings`
+table (`docs/stage-roadmap.md` §10.1 allowed that cut and named the migration).
+The public API is unchanged, so no caller moved:
 
 | Function | Meaning |
 |---|---|
@@ -11,13 +11,19 @@ public API in `lib/JawnOS/Stage/Store.pm` is unchanged, so no caller moved:
 | `stage_scene_list` / `get` / `save` | scene catalogue, lookup, create/update |
 | `stage_mode_list` / `get` / `save` | stored mode catalogue |
 | `stage_run_list` / `save` | this machine's run history |
+| `stage_device_list` / `get` / `save` | device registry, lookup, create/update |
 | `stage_store_machine` | the signatorial a run belongs to |
 
-A scene or mode is still the same hash it always was. The JSON columns are the
-authority for the parts with no column (a scene's `modes`/`params`/`steps` and any
-later field; a mode's flat definition), and the scalar columns carry the indexed
-keys and the `version`/`updated` pair. `uuid`, `server_time`, `ost`, `position` and
-`priority` are storage, not API.
+Scene, mode and device functions live in `lib/JawnOS/Stage/Store.pm`, except the
+device registry, which is `lib/JawnOS/Stage/Devices.pm`; that module owns the
+`stage_device` table and creates it lazily the same way.
+
+A scene, mode or device is still the same hash it always was. The JSON columns
+are the authority for the parts with no column (a scene's `modes`/`params`/`steps`
+and any later field; a mode's flat definition; a device's capability map and
+driver-specific fields), and the scalar columns carry the indexed keys and the
+`version`/`updated` pair. `uuid`, `server_time`, `ost`, `position` and `priority`
+are storage, not API.
 
 ## Shapes
 
@@ -28,6 +34,8 @@ stage_mode (uuid, name, layer, priority, values, constraints,
             version, updated, server_time, ost)
 stage_run  (uuid, scene, room, mode, requested, started, finished, ok,
             resolved, steps, result, machine, server_time, ost)
+stage_device(uuid, name, room, kind, driver, payload, position,
+            version, updated, server_time, ost)
 ```
 
 - `uuid` is unique. `server_time` and `ost` are on every row.
@@ -39,16 +47,23 @@ stage_run  (uuid, scene, room, mode, requested, started, finished, ok,
 - `stage_run.result` is the whole run hash, so a read returns exactly what was
   saved (the runner adds `mode`, `resolved`, `steps`, `facts`, `music`).
   `resolved`/`steps` are duplicated as typed JSON for a future query view.
+- `stage_device.payload` is the device hash minus the columns above (except
+  `uuid`, which stays in the payload when a caller supplied it). It keeps every
+  field this slice does not know, so `remotes`, `edt`, `chip_id`, `sound_kind`
+  and the network driver's `protocol`/`commands`/`headers` survive a save and a
+  read untouched. The row's own uuid is storage identity.
 
 Indexes: `idx1_stage_scene (name, room)`, `idx1_stage_mode (name)`,
-`idx1_stage_run (machine, started)`.
+`idx1_stage_run (machine, started)`, `idx1_stage_device (name, room)` and
+`idx2_stage_device (name)`.
 
 ## Scope
 
 Definitions are house-wide; a run is per machine. `stage_run_list` filters
 `machine = stage_store_machine()`, orders newest first
 (`coalesce(cast(started as integer), 0) desc, rowid desc`), and `stage_run_save`
-trims that machine's history to the newest 20, deleting older rows.
+trims that machine's history to the newest 20, deleting older rows. Devices are
+house-wide and ordered by `position, rowid`.
 
 ## Sync
 
@@ -57,11 +72,11 @@ in `lib/JawnOS/Domain/Migrations.pm`. They carry `server_time`, which is the onl
 predicate `sync_table_list` uses, so the ordinary sync rail discovers them
 automatically. There is no separate sync list to edit, and no entry in
 `$gb::forbidden`. `t/748-stage-tables.t` pins the columns, the indexes and the
-sync discovery.
+sync discovery for all four tables.
 
-`JawnOS::Stage::Store` also creates its three tables lazily (`CREATE TABLE IF NOT
-EXISTS`, same statements) so a script or a test that runs before the boot
-migration still works.
+`JawnOS::Stage::Store` and `JawnOS::Stage::Devices` also create their tables
+lazily (`CREATE TABLE IF NOT EXISTS`, same statements) so a script or a test that
+runs before the boot migration still works.
 
 ## Seed and save rules
 
@@ -72,44 +87,51 @@ migration still works.
   until a later delete/tombstone slice.
 - A save may carry the whole record or only the fields it changes. Omitted
   `steps`/`modes`/`params` are kept, `version` moves on and `updated` is stamped.
+- A save that names a `version` the stored row has left is refused without
+  writing: `{ ok => 0, stale => 1, error, version, scene|mode|device }`. A save
+  that omits `version` keeps the old last-writer-wins behaviour. A new row starts
+  at version 1. This applies to scenes, modes and devices.
 
 ## Backfill and the cross-version caveat
 
 The old settings rows are read, never deleted:
 
 ```
-app => 'stage', setting => 'stage_scene', device => 'all'
-app => 'stage', setting => 'stage_mode',  device => 'all'
-app => 'stage', setting => 'stage_run',   device => <signatorial>
+app => 'stage', setting => 'stage_scene',  device => 'all'
+app => 'stage', setting => 'stage_mode',   device => 'all'
+app => 'stage', setting => 'stage_run',    device => <signatorial>
+app => 'stage', setting => 'stage_device', device => 'all'
 ```
 
 When a table is empty and the matching old row exists, a read copies it into the
 table once (the run backfill is per machine). The copy is idempotent: it only runs
 while the table has no rows, so a second read does not duplicate anything.
 
-While a legacy row still exists, a read also adds any **name** the table does not
-already hold. The table wins for every name it contains. This keeps a peer on the
-previous build able to contribute a new mode or scene.
+While a legacy row still exists, a scene or mode read also adds any **name** the
+table does not already hold. The table wins for every name it contains. This keeps
+a peer on the previous build able to contribute a new mode or scene. The device
+read is table-only: its backfill is the one import.
 
 **Caveat.** A peer on the older build that edits a row the table already holds is
 not seen: its settings write is ignored because the table is authoritative for
-that name. A run an old peer appends to its settings row after this machine has
-backfilled its own runs is likewise not imported (the run backfill only fires
-while this machine has no run rows). Both are expected during the transition and
-need no action until the settings rows can be retired; removing them then is the
-follow-up.
+that name. This includes a device edited on a peer after this machine has
+backfilled its registry, and a run an old peer appends to its settings row after
+this machine has backfilled its own (the run backfill only fires while this machine
+has no run rows). Both are expected during the transition and need no action until
+the settings rows can be retired; removing them then is the follow-up.
 
 ## What remains settings-backed
 
-`stage_device` is still one JSON collection on `settings`
-(`app => 'stage', setting => 'stage_device', device => 'all'`,
-`lib/JawnOS/Stage/Devices.pm`). It was deliberately left out of this slice; the
-device registry moves the same way later. The three legacy Stage settings rows
-themselves also remain in the database as the compatibility source described
-above.
+The four legacy Stage settings rows themselves remain in the database as the
+compatibility source described above. No Stage collection reads or writes a
+settings row except that one-time backfill.
 
 ## Tests
 
-- `t/741-stage-store.t` — seed read, scene save/merge/version, mode save, run
-  order/cap/machine filter, and the one-time backfill from an old settings row.
+- `t/741-stage-store.t` — seed read, scene save/merge/version and stale refusal,
+  mode save/version and stale refusal, run order/cap/machine filter, and the
+  one-time backfill from an old settings row.
+- `t/744-stage-devices.t` — the table-backed device registry, validation and
+  normalization, partial save, version and stale refusal, the drivers, and the
+  page/routes.
 - `t/748-stage-tables.t` — schema shape, columns, indexes and sync discovery.

@@ -125,6 +125,26 @@ is($scene_row ? $scene_row->{'name'} : undef, 'test_scene',
 is($scene_row ? 0 + $scene_row->{'version'} : undef, 2,
 	'and carries the version column');
 
+# A save that names a version the stored row has left must not write. A save
+# without a version keeps the old last-writer-wins behaviour.
+my $stale_scene = JawnOS::Stage::Store::stage_scene_save({
+	name => 'test_scene', version => 0, room => 'attic',
+});
+is($stale_scene->{'ok'}, 0, 'a scene save with a stale version is refused');
+is($stale_scene->{'stale'}, 1, 'and marked stale');
+like($stale_scene->{'error'}, qr/scene 'test_scene'/, 'naming the scene');
+is($stale_scene->{'version'}, 2, 'and giving the current version');
+is($stale_scene->{'scene'}{'room'}, 'den', 'with the current row');
+is(JawnOS::Stage::Store::stage_scene_get('test_scene')->{'room'}, 'den',
+	'and the refused save wrote nothing');
+
+my $omitted_scene = JawnOS::Stage::Store::stage_scene_save({
+	name => 'test_scene', room => 'attic',
+});
+ok($omitted_scene->{'ok'}, 'a scene save with no version still saves');
+is($omitted_scene->{'scene'}{'version'}, 3, 'and moves the version on');
+is($omitted_scene->{'scene'}{'room'}, 'attic', 'writing the field it names');
+
 # ------------------------------------------------------------------- modes
 my $modes = JawnOS::Stage::Store::stage_mode_list();
 is(scalar @{ $modes }, 6, 'the empty mode store returns the compiled six');
@@ -147,6 +167,24 @@ is(JawnOS::Stage::Store::stage_mode_get('dinner')->{'volume'}, 28,
 	'and is part of the catalogue');
 is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 7,
 	'the catalogue carries the compiled six plus the new mode');
+
+my $stale_mode = JawnOS::Stage::Store::stage_mode_save({
+	name => 'dinner', version => 0, volume => 99,
+});
+is($stale_mode->{'ok'}, 0, 'a mode save with a stale version is refused');
+is($stale_mode->{'stale'}, 1, 'and marked stale');
+like($stale_mode->{'error'}, qr/mode 'dinner'/, 'naming the mode');
+is($stale_mode->{'version'}, 1, 'and giving the current version');
+is($stale_mode->{'mode'}{'volume'}, 28, 'with the current row');
+is(JawnOS::Stage::Store::stage_mode_get('dinner')->{'volume'}, 28,
+	'and the refused save wrote nothing');
+
+my $omitted_mode = JawnOS::Stage::Store::stage_mode_save({
+	name => 'dinner', volume => 30,
+});
+ok($omitted_mode->{'ok'}, 'a mode save with no version still saves');
+is($omitted_mode->{'mode'}{'version'}, 2, 'and moves the version on');
+is($omitted_mode->{'mode'}{'volume'}, 30, 'writing the field it names');
 
 # ------------------------------------------------------------- run collection
 for my $i (1 .. 22) {

@@ -1055,10 +1055,11 @@ sub update_database($data) {
 		'create index if not exists idx1_agent_tools on agent_tools (status, created_at)',
 		'create index if not exists idx2_agent_tools on agent_tools (kind, status)',
 		'create index if not exists idx3_agent_tools on agent_tools (name)',
-		# Stage's scene, mode and run records (JawnOS::Stage::Store). Definitions
-		# are house-wide and a run is per machine; every table carries server_time
-		# so the sync rail discovers it without a separate list. The JSON columns
-		# keep the API's hash shape, the scalar columns are the query keys.
+		# Stage's scene, mode, run and device records (JawnOS::Stage::Store and
+		# JawnOS::Stage::Devices). Definitions are house-wide and a run is per
+		# machine; every table carries server_time so the sync rail discovers it
+		# without a separate list. The JSON columns keep the API's hash shape,
+		# the scalar columns are the query keys.
 		'create table if not exists stage_scene (
 			uuid VARCHAR(255) unique,
 			name VARCHAR(255),
@@ -1102,7 +1103,22 @@ sub update_database($data) {
 			server_time VARCHAR(255),
 			ost VARCHAR(25)
 		)',
-		'create index if not exists idx1_stage_run on stage_run (machine, started)'
+		'create index if not exists idx1_stage_run on stage_run (machine, started)',
+		'create table if not exists stage_device (
+			uuid VARCHAR(255) unique,
+			name VARCHAR(255),
+			room VARCHAR(255),
+			kind VARCHAR(25),
+			driver VARCHAR(25),
+			payload LONGTEXT,
+			position INTEGER,
+			version INTEGER,
+			updated VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_stage_device on stage_device (name, room)',
+		'create index if not exists idx2_stage_device on stage_device (name)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

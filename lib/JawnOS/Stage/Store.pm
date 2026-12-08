@@ -4,11 +4,14 @@ package JawnOS::Stage::Store;
 #
 # This began as three JSON collections on the settings table (docs/stage-roadmap.md
 # §10.1 allowed that first cut) and was migrated to `stage_scene`, `stage_mode` and
-# `stage_run` without changing a single caller. The public API is still
-# `stage_scene_list/get/save`, `stage_mode_list/get/save`, `stage_run_list/save`
-# and `stage_store_machine`, and a scene/mode/run is still the same hash it always
-# was: a scene is `{ name, kind, room, mode, modes, params, steps, version, updated }`
-# and the JSON payloads are unchanged in shape.
+# `stage_run` without changing a single caller. The device registry
+# (JawnOS::Stage::Devices) owns the same-shaped `stage_device` table; its schema
+# lives here too so the lazy create covers every Stage table in one place. The
+# public API is still `stage_scene_list/get/save`, `stage_mode_list/get/save`,
+# `stage_run_list/save` and `stage_store_machine`, and a scene/mode/run is still
+# the same hash it always was: a scene is
+# `{ name, kind, room, mode, modes, params, steps, version, updated }` and the
+# JSON payloads are unchanged in shape.
 #
 # Scope follows the roadmap (§10.4): scene and mode definitions are house-wide, a
 # run belongs to the machine that ran it (`machine = stage_store_machine()`).
@@ -91,6 +94,21 @@ my @SCHEMA = (
 		ost VARCHAR(25)
 	)',
 	'CREATE INDEX IF NOT EXISTS idx1_stage_run ON stage_run (machine, started)',
+	'CREATE TABLE IF NOT EXISTS stage_device (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		room VARCHAR(255),
+		kind VARCHAR(25),
+		driver VARCHAR(25),
+		payload LONGTEXT,
+		position INTEGER,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room)',
+	'CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name)',
 );
 
 my $SCHEMA_READY = 0;
@@ -360,6 +378,20 @@ sub stage_scene_save {
 	my $saved;
 	for my $row ( @{ $list } ) {
 		next unless _scene_key($row->{'name'} // '') eq $name;
+		# Optimistic concurrency: a caller that names the version it last read
+		# is refused when the stored row has moved on. A caller that omits it
+		# keeps the old last-writer-wins behaviour.
+		if (defined $scene->{'version'} && !ref $scene->{'version'}
+			&& defined $row->{'version'} && !ref $row->{'version'}
+			&& 0 + $scene->{'version'} != 0 + $row->{'version'}) {
+			return {
+				ok      => 0,
+				stale   => 1,
+				error   => "scene '$name' is at version " . (0 + $row->{'version'}),
+				version => 0 + $row->{'version'},
+				scene   => $row,
+			};
+		}
 		# A save may carry the whole scene or only the fields it changes.
 		# Start from the stored row so an omitted `steps`/`modes`/`params`
 		# is kept rather than silently cleared.
@@ -543,6 +575,20 @@ sub stage_mode_save {
 	my $saved;
 	for my $row ( @{ $list } ) {
 		next unless _scene_key($row->{'name'} // '') eq $name;
+		# The same optimistic check the scene save uses: a named version must
+		# match the stored row, or the save is refused without writing. No
+		# version keeps last-writer-wins.
+		if (defined $mode->{'version'} && !ref $mode->{'version'}
+			&& defined $row->{'version'} && !ref $row->{'version'}
+			&& 0 + $mode->{'version'} != 0 + $row->{'version'}) {
+			return {
+				ok      => 0,
+				stale   => 1,
+				error   => "mode '$name' is at version " . (0 + $row->{'version'}),
+				version => 0 + $row->{'version'},
+				mode    => $row,
+			};
+		}
 		my %merged = (%{ $row }, %{ $mode });
 		$merged{'name'} = $name;
 		$merged{'version'} = 0 + ($row->{'version'} // 0) + 1;

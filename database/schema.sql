@@ -717,10 +717,11 @@ CREATE INDEX IF NOT EXISTS idx1_agent_tools ON agent_tools (status, created_at);
 CREATE INDEX IF NOT EXISTS idx2_agent_tools ON agent_tools (kind, status);
 CREATE INDEX IF NOT EXISTS idx3_agent_tools ON agent_tools (name);
 
--- Stage's scene, mode and run records (JawnOS::Stage::Store, docs/stage-tables.md).
--- Scene and mode definitions are house-wide; a run belongs to the machine that
--- ran it. Every table carries uuid, server_time and ost, so sync_table_list finds
--- it automatically - there is no separate sync list to edit. The JSON columns
+-- Stage's scene, mode, run and device records (JawnOS::Stage::Store and
+-- JawnOS::Stage::Devices, docs/stage-tables.md). Scene, mode and device
+-- definitions are house-wide; a run belongs to the machine that ran it. Every
+-- table carries uuid, server_time and ost, so sync_table_list finds it
+-- automatically - there is no separate sync list to edit. The JSON columns
 -- (payload/values/result) hold exactly the hash the Stage API returns, so the
 -- storage swap did not change a caller; the scalar columns are the indexed keys
 -- (name/room, mode name, machine/started) and the version/updated pair the
@@ -769,3 +770,18 @@ CREATE TABLE IF NOT EXISTS stage_run (
 	ost VARCHAR(25)
 );
 CREATE INDEX IF NOT EXISTS idx1_stage_run ON stage_run (machine, started);
+CREATE TABLE IF NOT EXISTS stage_device (
+	uuid VARCHAR(255) unique,
+	name VARCHAR(255),
+	room VARCHAR(255),
+	kind VARCHAR(25),
+	driver VARCHAR(25),
+	payload LONGTEXT,
+	position INTEGER,
+	version INTEGER,
+	updated VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room);
+CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name);

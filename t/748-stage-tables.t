@@ -1,7 +1,7 @@
-# tests-for: database/schema.sql lib/JawnOS/Stage/Store.pm
-# covers:    The Stage scene/mode/run tables: the schema shape and indexes, the
-#            server_time column the sync rail keys on, and the idempotent create
-#            the store falls back to when the boot migration has not run.
+# tests-for: database/schema.sql lib/JawnOS/Stage/Store.pm lib/JawnOS/Stage/Devices.pm
+# covers:    The Stage scene/mode/run/device tables: the schema shape and indexes,
+#            the server_time column the sync rail keys on, and the idempotent
+#            create the stores fall back to when the boot migration has not run.
 
 use strict;
 use warnings;
@@ -13,6 +13,7 @@ use Test::More;
 use DBI;
 use JawnOSTest;
 use JawnOS::Stage::Store ();
+use JawnOS::Stage::Devices ();
 
 my $root = root();
 
@@ -22,6 +23,7 @@ my %want = (
 	stage_scene => [qw(uuid name kind room mode payload position version updated server_time ost)],
 	stage_mode  => [qw(uuid name layer priority values constraints version updated server_time ost)],
 	stage_run   => [qw(uuid scene room mode requested started finished ok resolved steps result machine server_time ost)],
+	stage_device => [qw(uuid name room kind driver payload position version updated server_time ost)],
 );
 
 # ---------------------------------------------------------------- schema.sql
@@ -56,6 +58,8 @@ my %index = map { $_->[0] => 1 } @{ $dbh->selectall_arrayref(
 ok($index{'idx1_stage_scene'}, 'stage_scene has its name/room index');
 ok($index{'idx1_stage_mode'}, 'stage_mode has its name index');
 ok($index{'idx1_stage_run'}, 'stage_run has its machine/started index');
+ok($index{'idx1_stage_device'}, 'stage_device has its name/room index');
+ok($index{'idx2_stage_device'}, 'stage_device has its name index');
 
 # ------------------------------------------------- the app database and sync
 # The store creates its tables idempotently, so a script or a database that
@@ -70,6 +74,7 @@ my $table_names = sub {
 };
 
 JawnOS::Stage::Store::stage_scene_list();
+JawnOS::Stage::Devices::stage_device_list();
 my %have = $table_names->();
 for my $table ( sort keys %want ) {
 	ok($have{$table}, "$table exists in the app database");
@@ -81,7 +86,7 @@ $subs::sync_table_cache = undef;
 $gb::forbidden = {} unless ref $gb::forbidden eq 'HASH';
 $gb::forbidden->{'tables'} = [] unless ref $gb::forbidden->{'tables'} eq 'ARRAY';
 my %sync = map { $_ => 1 } @{ subs::sync_table_list() || [] };
-ok($sync{'stage_scene'} && $sync{'stage_mode'} && $sync{'stage_run'},
-	'the sync rail discovers all three stage tables through server_time');
+ok($sync{'stage_scene'} && $sync{'stage_mode'} && $sync{'stage_run'} && $sync{'stage_device'},
+	'the sync rail discovers all four stage tables through server_time');
 
 done_testing();

@@ -1,18 +1,14 @@
 package JawnOS::Stage::Devices;
 
-# Stage's first device registry: the controllable things a scene names.
+# Stage's device registry: the controllable things a scene names.
 #
-# The roadmap (3.2, 10.1) proposes a `stage_device` table. This is the first
-# cut, kept beside the scene/mode/run collections as one JSON value on the
-# settings table:
+# This began as one JSON value on the settings table (`app => 'stage',
+# setting => 'stage_device', device => 'all') and now lives in the `stage_device`
+# table. The public API is unchanged and still table-shaped:
 #
-#   app => 'stage', setting => 'stage_device', device => 'all'
+#   stage_device_list/get/save
 #
-# Definitions are house-wide, exactly like scenes and modes. The public API is
-# table-shaped (`stage_device_list/get/save`) so the later migration can replace
-# the storage under it without changing a caller.
-#
-# A device record is:
+# Definitions are house-wide, exactly like scenes and modes. A device record is:
 #
 #   { uuid, name, room, kind, driver, host, address, credentials_ref,
 #     capabilities => [ ... ], state => { ... }, state_scope, position }
@@ -23,6 +19,12 @@ package JawnOS::Stage::Devices;
 # guessed. `credentials_ref` is a reference only - the secret lives in the
 # Security app / .secrets, never in this record.
 #
+# The JSON payload is authoritative for every field without a column, so a
+# driver this slice does not know (`remotes`, `edt`, `chip_id`, `sound_kind`, and
+# the network driver's `protocol`/`commands`/`headers`) survives a save and a
+# read untouched. The scalar columns carry the indexed keys, the stored order,
+# the version and the sync pair.
+#
 # There is deliberately no seed and no fake hardware. An empty registry is a
 # valid registry; the page says "No devices yet" rather than inventing a TV.
 
@@ -32,6 +34,40 @@ use warnings;
 use Mojo::JSON qw(decode_json encode_json);
 
 my $SETTING = 'stage_device';
+
+# The table this module owns. It is created lazily and idempotently so a script
+# or a test that calls the store before the boot migration still works; the same
+# statements live in database/schema.sql and Domain::Migrations.
+my @SCHEMA = (
+	'CREATE TABLE IF NOT EXISTS stage_device (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		room VARCHAR(255),
+		kind VARCHAR(25),
+		driver VARCHAR(25),
+		payload LONGTEXT,
+		position INTEGER,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room)',
+	'CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name)',
+);
+
+my $SCHEMA_READY = 0;
+
+sub _ensure_schema {
+	return 1 if $SCHEMA_READY;
+	my $ok = 1;
+	for my $sql (@SCHEMA) {
+		my $ran = eval { &subs::db_query($sql); 1 };
+		$ok = 0 unless $ran;
+	}
+	$SCHEMA_READY = 1 if $ok;
+	return $ok;
+}
 
 # The closed vocabularies this slice understands. A device may be registered
 # with a driver that is not implemented yet (network, pin, DMX); the driver
@@ -56,39 +92,26 @@ sub _sound_kind {
 	return '';
 }
 
-sub _raw {
-	my ($device) = @_;
-	$device = 'all' unless defined $device && length $device;
-	my $raw = eval {
-		&subs::setting_grabber({
-			app     => 'stage',
-			setting => $SETTING,
-			device  => $device,
-		});
-	};
-	return (defined $raw && !ref $raw) ? "$raw" : '';
+# ---------------------------------------------------------------- small helpers
+
+sub _now {
+	my $now = eval { &subs::rightNow() };
+	return defined $now && !ref $now ? $now : time() * 1000;
 }
 
-sub _list_from_raw {
+sub _decode_hash {
 	my ($raw) = @_;
-	return [] unless defined $raw && length $raw;
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $hash = eval { decode_json($raw) };
+	return ref $hash eq 'HASH' ? $hash : {};
+}
+
+sub _decode_list {
+	my ($raw) = @_;
+	return [] unless defined $raw && !ref $raw && length $raw;
 	my $list = eval { decode_json($raw) };
 	return [] unless ref $list eq 'ARRAY';
 	return [ grep { ref $_ eq 'HASH' } @{ $list } ];
-}
-
-sub _write {
-	my ($list) = @_;
-	my $ok = eval {
-		&subs::setting_setter({
-			app     => 'stage',
-			setting => $SETTING,
-			device  => 'all',
-			value   => encode_json($list),
-		});
-		1;
-	};
-	return $ok ? 1 : 0;
 }
 
 sub _text {
@@ -97,6 +120,19 @@ sub _text {
 	$value = "$value";
 	$value =~ s/^\s+|\s+$//g;
 	return $value;
+}
+
+# The old settings collection. It is read for the one-time backfill and never
+# written or deleted, so a peer on the previous build keeps working.
+sub _legacy_list {
+	my $raw = eval {
+		&subs::setting_grabber({
+			app     => 'stage',
+			setting => $SETTING,
+			device  => 'all',
+		});
+	};
+	return _decode_list((defined $raw && !ref $raw) ? "$raw" : '');
 }
 
 # The house's name spelling, with a plain fallback so the registry still works
@@ -147,10 +183,99 @@ sub _tokens {
 	return grep { length } split /_+/, _key($value);
 }
 
+# --------------------------------------------------------------- row mapping
+
+# The stored device from a row: the JSON payload is authoritative for every
+# field without a column (remotes, edt, chip_id, a later driver's protocol and
+# commands), the scalar columns carry the indexed keys, the stored order and the
+# version. `uuid`/`server_time`/`ost` are storage, not API; a caller-supplied
+# `uuid` rides in the payload exactly as it was saved.
+sub _device_from_row {
+	my ($row) = @_;
+	my $device = _decode_hash($row->{'payload'});
+	$device->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+	$device->{'room'} = $row->{'room'} if defined $row->{'room'} && !ref $row->{'room'};
+	$device->{'kind'} = $row->{'kind'} if defined $row->{'kind'} && length $row->{'kind'};
+	$device->{'driver'} = $row->{'driver'} if defined $row->{'driver'} && length $row->{'driver'};
+	$device->{'position'} = 0 + $row->{'position'} if defined $row->{'position'} && !ref $row->{'position'};
+	$device->{'version'} = 0 + $row->{'version'} if defined $row->{'version'} && !ref $row->{'version'};
+	$device->{'updated'} = $row->{'updated'} if defined $row->{'updated'} && length $row->{'updated'};
+	return $device;
+}
+
+# The column values for a device. `position` is only set on an insert; an update
+# keeps the stored order. `uuid` stays in the payload so a caller-supplied one is
+# read back exactly; the row's own uuid is storage identity.
+sub _device_row {
+	my ($device, $position) = @_;
+	my %payload = %{ $device };
+	delete @payload{qw(name room kind driver position version updated server_time ost)};
+	my %row = (
+		name    => $device->{'name'},
+		room    => (defined $device->{'room'} && !ref $device->{'room'}) ? $device->{'room'} : '',
+		kind    => (defined $device->{'kind'} && !ref $device->{'kind'}) ? $device->{'kind'} : '',
+		driver  => (defined $device->{'driver'} && !ref $device->{'driver'}) ? $device->{'driver'} : '',
+		payload => encode_json(\%payload),
+	);
+	$row{'position'} = $position if defined $position;
+	$row{'version'} = 0 + $device->{'version'} if defined $device->{'version'} && !ref $device->{'version'};
+	$row{'updated'} = $device->{'updated'} if defined $device->{'updated'} && !ref $device->{'updated'} && length $device->{'updated'};
+	return \%row;
+}
+
+sub _device_count {
+	my $row = eval { &subs::db_query('select count(*) as c from stage_device')->hashes->[0] };
+	return $row ? 0 + ($row->{'c'} || 0) : 0;
+}
+
+sub _device_insert {
+	my ($device, $position) = @_;
+	my $row = _device_row($device, $position);
+	my $uuid = _text($device->{'uuid'});
+	$row->{'uuid'} = $uuid if length $uuid;
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_device', $row) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _device_update {
+	my ($device, $name) = @_;
+	my $row = _device_row($device, undef);
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_update('stage_device', $row, { name => $name }) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _device_rows {
+	my $rows = eval { &subs::db_query('select * from stage_device order by position, rowid')->hashes } || [];
+	return [ map { _device_from_row($_) } @{ $rows } ];
+}
+
+# Copy the old settings collection into the empty table once. It does not delete
+# the settings row; a peer on the older build keeps reading and writing it.
+sub _backfill_devices {
+	return if _device_count() > 0;
+	my $legacy = _legacy_list();
+	return unless @{ $legacy };
+	my $next = 0;
+	for my $device ( @{ $legacy } ) {
+		next unless ref $device eq 'HASH';
+		my $position = _number($device->{'position'});
+		$position = $next unless defined $position;
+		$next++;
+		_device_insert($device, $position);
+	}
+	return;
+}
+
+# ---------------------------------------------------------------- public API
+
 # The stored devices, in stored order. No seed: an absent row is an empty
 # registry, which is a real answer, not an invitation to fake hardware.
 sub stage_device_list {
-	return _list_from_raw(_raw());
+	_ensure_schema();
+	_backfill_devices();
+	return _device_rows();
 }
 
 # Find one device by its stored name, optionally narrowed by room. The room
@@ -185,6 +310,10 @@ sub stage_device_get {
 # fields it does not name, the same rule the scene store uses. An unknown field
 # is kept (remotes, edt, chip_id and later driver data live there); the known
 # fields are validated and normalized.
+#
+# A caller that names the `version` it last read is refused when the stored row
+# has moved on (`ok => 0, stale => 1`); a caller that omits it keeps the old
+# last-writer-wins behaviour. A new row starts at version 1.
 sub stage_device_save {
 	my ($device) = @_;
 	return { ok => 0, error => 'a device must be an object' }
@@ -193,9 +322,25 @@ sub stage_device_save {
 	my $name = _key($device->{'name'} // '');
 	return { ok => 0, error => 'a device needs a name' } unless length $name;
 
+	_ensure_schema();
+	_backfill_devices();
+
 	my $list = stage_device_list();
 	my ($row) = grep { _key($_->{'name'} // '') eq $name } @{ $list };
 	my $is_new = $row ? 0 : 1;
+
+	if ($row && defined $device->{'version'} && !ref $device->{'version'}
+		&& defined $row->{'version'} && !ref $row->{'version'}
+		&& 0 + $device->{'version'} != 0 + $row->{'version'}) {
+		return {
+			ok      => 0,
+			stale   => 1,
+			error   => "device '$name' is at version " . (0 + $row->{'version'}),
+			version => 0 + $row->{'version'},
+			device  => $row,
+		};
+	}
+
 	# Start from the stored row plus everything the caller named, then normalize
 	# and validate the known fields below. That keeps a field this slice does not
 	# know yet (remotes, edt, chip_id, a later driver's data) in step on both a
@@ -335,17 +480,22 @@ sub stage_device_save {
 
 	my $saved;
 	if ($row) {
+		$merged{'version'} = 0 + ($row->{'version'} // 0) + 1;
+		$merged{'updated'} = _now();
 		%{ $row } = %merged;
 		$saved = $row;
+		return { ok => 0, error => 'the device could not be saved' }
+			unless _device_update($saved, $name);
 	}
 	else {
-		push @{ $list }, \%merged;
-		$saved = $list->[-1];
+		$merged{'version'} = 1;
+		$merged{'updated'} = _now();
+		return { ok => 0, error => 'the device could not be saved' }
+			unless _device_insert(\%merged, scalar @{ $list });
+		$saved = \%merged;
 	}
 
-	return { ok => 0, error => 'the device could not be saved' }
-		unless _write($list);
-	return { ok => 1, device => $saved, count => scalar @{ $list } };
+	return { ok => 1, device => $saved, count => scalar @{ $list } + ($row ? 0 : 1) };
 }
 
 1;

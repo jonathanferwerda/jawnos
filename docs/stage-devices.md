@@ -7,7 +7,7 @@ roadmap remains the design, and this file records what is built.
 
 ## What landed
 
-- `lib/JawnOS/Stage/Devices.pm` — the settings-backed device registry.
+- `lib/JawnOS/Stage/Devices.pm` — the table-backed device registry.
 - `lib/JawnOS/Stage/Driver.pm` — the closed driver contract, the IR driver and
   the first receiver/engine driver (`sound`).
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
@@ -33,7 +33,7 @@ vocabulary. The stored shape is:
 | Field | Meaning |
 |---|---|
 | `name` | The stored key, in the house spelling (`living_room_tv`). |
-| `uuid` | Optional stable identity for a later table migration. |
+| `uuid` | Optional stable identity. It rides in the payload and is preserved. |
 | `room` | The place the device belongs to, as a key (`living_room`). |
 | `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
 | `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. Only `ir` and `sound` are implemented in this slice. |
@@ -57,20 +57,27 @@ A device may carry driver-specific fields. This slice uses:
   normalized when the device is saved.
 
 Unknown fields on a new device are kept, so a later driver or table migration
-does not need a store change.
+does not need a store change. The network driver's `protocol`, `commands` and
+`headers` are the current example: they are not validated here, and the payload
+round-trips them exactly.
 
-## The settings-backed store
+## The table-backed store
 
-Definitions are house-wide, on the same settings table the scene store uses:
+Definitions are house-wide, in the `stage_device` table:
 
 ```
-app     => 'stage'
-setting => 'stage_device'
-device  => 'all'
+stage_device(uuid, name, room, kind, driver, payload, position,
+             version, updated, server_time, ost)
 ```
 
-The public API is table-shaped so a later `stage_device` table can replace the
-storage without a caller rewrite:
+The scalar columns carry the indexed keys (`name`, `room`, `kind`, `driver`), the
+stored order, and the `version`/`updated` pair. `payload` is the device hash minus
+those columns, so every field this slice does not know — `remotes`, `edt`,
+`chip_id`, `sound_kind`, and a later driver's `protocol`/`commands`/`headers` —
+survives a save and a read untouched. `uuid`/`server_time`/`ost` are storage; a
+caller-supplied `uuid` stays in the payload exactly as it was saved.
+
+The public API is unchanged:
 
 ```perl
 my $list = JawnOS::Stage::Devices::stage_device_list();       # arrayref
@@ -91,8 +98,20 @@ my $save = JawnOS::Stage::Devices::stage_device_save($device);      # { ok, devi
 - `remotes` must be an object, and its values keep their captured spelling.
 
 A partial save keeps the fields it does not name, the same rule the scene store
-uses. There is no seed and no fake hardware: an empty registry is valid, and the
-page says `No devices yet`.
+uses. A new device starts at version 1 and each save increments it. A save that
+names a `version` the stored row has left is refused without writing
+(`{ ok => 0, stale => 1, error, version, device }`); a save that omits `version`
+keeps the old last-writer-wins behaviour. There is no seed and no fake hardware:
+an empty registry is valid, and the page says `No devices yet`.
+
+The old settings row (`app => 'stage', setting => 'stage_device', device => 'all'`)
+is read once when the table is empty and never deleted, so a peer on the previous
+build keeps working. The table is authoritative afterwards.
+
+The table is added to `database/schema.sql` and the idempotent migration list;
+it carries `server_time`, so the ordinary sync rail discovers it with no separate
+list. `JawnOS::Stage::Devices` also creates it lazily so a worker can use the
+store before the boot migration.
 
 ## The driver contract
 
@@ -187,8 +206,8 @@ A device's `volume` is that device's own level. The house level (`sound`,
 `sound_house_level_write`, never through this driver. The runner's policy gate
 still decides whether a sound step runs at all.
 
-The store remains the settings-backed `stage_device` collection; the sound
-driver does not add a table.
+The store is the table-backed `stage_device` collection; the sound driver does
+not add a table of its own.
 
 Only the IR and sound drivers are implemented. Network receivers, pin/relay/PWM
 outputs, DMX and lighting deliberately return unsupported in this slice.
@@ -257,11 +276,12 @@ access row was needed.
 
 - The mode/DSP mapping for the sound driver: a mode is recorded and skipped.
 - A network receiver driver (Yamaha/Pioneer/Denon/Sonos/smart TV), pairing and
-  discovery.
+  discovery. Its device fields (`protocol`, `commands`, `headers`) are already
+  preserved by the payload when another slice adds it.
 - Pin, relay and PWM output through the embedded board.
 - DMX/Art-Net/sACN and the lighting engine.
-- A `stage_device` table, delete/tombstone and optimistic concurrency; the
-  settings row is still the first cut.
+- Delete/tombstone; there is still no delete path for a device. Optimistic
+  concurrency is now the `version` check on save.
 - Credentials storage in the device record; only `credentials_ref` is kept.
 - Any runtime Prolog/Datalog. The alias index and the drivers are plain,
   deterministic Perl; the canonical decision is
@@ -272,5 +292,5 @@ access row was needed.
 `stage_apply_step` now applies a resolved device volume and mute through Sound,
 and records a mode without pretending a DSP exists. The next engine-shaped
 change is the mode/DSP mapping (or a network receiver driver behind the same
-sound contract), followed by the real `stage_device` table when delete and
-concurrency need it; the alias index and the IR driver do not need to move.
+sound contract). The `stage_device` table has landed, so delete/tombstone is the
+next storage slice; the alias index and the IR driver do not need to move.
