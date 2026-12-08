@@ -122,7 +122,7 @@ $topic{'measures'} = {
 		templates => [ 'templates/measures/measures.html.ep', 'templates/measures/edit.html.ep' ],
 		controls => [ 'The unit this row is kept in', 'Ranges, multiple-selects and free values', 'Attach this row to an app measure' ],
 		verified => '2026-12-03',
-		summary => 'Track a value over time.',
+		summary => 'Track a value over time, such as your weight.',
 		body => [
 			'Measures records a number against a time — weight, a reading, a score — and charts it. Ranges, multiple-selects and free values are all available, and the evaluation app can read what it finds.',
 			'Each row in the window is a unit the house knows. Attach one to a measure an app records, and the PV column shows that app\'s latest value. Currency and coin rows take their PV from the live rate snapshot the Crypto panel reads: one unit valued in the house\'s reporting currency, with the coins the Crypto panel offers getting a row of their own. The column fills when the snapshot refreshes and whenever this window opens, so a price is readable here without visiting the panel.',

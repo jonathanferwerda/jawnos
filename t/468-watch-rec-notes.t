@@ -118,10 +118,38 @@ local *subs::voice_command_apply = sub { push @applied, $_[0]; return {} };
 # watch_reply is observed here instead of being allowed to touch the bridge.
 local *subs::watch_reply = sub { push @replied, [ 'watch', $_[1] ]; return 1 };
 local *subs::say_it      = sub { push @replied, [ 'say', $_[0] ]; return 1 };
+# The house is unlocked unless a case says otherwise.
+local *Manager::padlock_global_locked = sub { 0 };
+local *subs::voice_last_reply_store = sub { 1 };
 local *Websocket::send = sub { return 1 };
 local *Websocket::console_command = sub { return '{}' };
 
 sub reset_observers { @guided = @applied = @acked = @replied = (); }
+
+# While the house is locked a clip may start nothing, file no memo and toggle no
+# app. The gate is the house-wide padlock, stubbed per case here.
+{
+	reset_observers();
+	local *Manager::padlock_global_locked = sub { 1 };
+	$main::WHISPER = 'remember to buy the milk';
+	$main::BRAIN   = undef;
+	my $locked_note = &subs::voice_ingest('raw', { voice => 'note', chip_id => 'watch-chip', ts => 1_700_000_025_000 });
+	is($locked_note->{'status'}, 'locked', 'a locked house refuses a Rec memo');
+	is_deeply(\@replied, [ [ 'watch', 'The house is locked.' ] ], 'and says the house is locked');
+	is(scalar(@acked), 1, 'the refused clip is acked so the watch stops retrying');
+	my $l = $db->query("select uuid from notes where text = ?", 'remember to buy the milk')->hash;
+	ok(!$l, 'no note is filed while the house is locked');
+}
+{
+	reset_observers();
+	local *Manager::padlock_global_locked = sub { 1 };
+	$main::WHISPER = 'start email test';
+	$main::BRAIN   = undef;
+	my $locked_cmd = &subs::voice_ingest('raw', { voice => 'hey_jawn', chip_id => 'watch-chip', ts => 1_700_000_026_000 });
+	is($locked_cmd->{'status'}, 'locked', 'a locked house refuses a command');
+	is(scalar(@applied), 0, 'nothing is toggled while the house is locked');
+	is(scalar(@guided), 0, 'and the Guide is not reached');
+}
 
 # The Rec button's mode files a note and never touches the Guide or a command.
 reset_observers();

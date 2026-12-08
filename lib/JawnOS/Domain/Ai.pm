@@ -2751,6 +2751,22 @@ sub voice_ingest {
 		. ' chip=' . ($meta->{'chip_id'} // '-')
 		. ' ts=' . ($meta->{'ts_watch'} // $meta->{'ts'} // '-')
 		. ' ' . &subs::voice_clip_shape($raw)) if $log;
+	# The house padlock is the one lock the house and its devices share. While it
+	# is locked the watch and the deck may not start a movement, file a memo or run
+	# a command: refuse the clip before whisper (no cost, no write) and answer the
+	# device. This is not the per-app media padlock - gallery, music, folders and
+	# health keep their own screen lock - and not the private place's reveal.
+	if (eval { &Manager::padlock_global_locked() }) {
+		$log->info('voice: refused, the house is locked (chip=' . ($meta->{'chip_id'} // '-')
+			. ' mode=' . (length($mode) ? $mode : '-') . ')') if $log;
+		my $speech = 'The house is locked.';
+		my $who = $meta->{'chip_id'} // '';
+		eval { &subs::voice_last_reply_store($meta, $speech) };
+		if (length $who) { &subs::watch_reply($meta, $speech); }
+		else { &subs::say_it($speech); }
+		eval { &subs::voice_clip_ack($meta) };
+		return { status => 'locked', said => $speech };
+	}
 	# One ledger line per stage, so "it took 30 s" can be answered without
 	# guessing. The watch stamps the clip when the person STARTED speaking
 	# (ts), so since_onset is the wall clock the person actually feels; the
