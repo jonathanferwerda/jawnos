@@ -10,8 +10,10 @@
 #            next fragment, the stream reply and the raw binary relay, an in-place
 #            seek that keeps the run and the relay (no re-dial), a close that stops
 #            the engine, a busy engine that is left alone, a stale stream run that
-#            is replaced, a live replan that keeps the run, relay and stream id, a
-#            replan that reports rebind (full rebuild plus a fresh stream), a
+#            is replaced, a live replan that keeps the run, relay and stream id
+#            (read-ahead off), a read-ahead replan that flushes the lead with an
+#            in-place seek and a `flush` stream frame, a replan that reports
+#            rebind (full rebuild plus a fresh stream), a
 #            replan an old engine rejects (the same fallback, no error dialog), a
 #            replan before start that only stores the rack, and a missing engine
 #            that answers with a sentence. The
@@ -906,11 +908,13 @@ for my $case (
 	$c->{'handlers'}{'finish'}->($c);
 }
 
-# --- a live replan keeps the run, relay and stream id ------------------------
+# --- a live replan keeps the run, relay and stream id (no read-ahead) --------
 # A replan while the run is up asks the engine to change the effect chain in
 # place. When it answers rebind 0 the browser keeps its MediaSource: no stop, no
-# plan, no seek, no start, and no new `stream` frame.
+# plan, no seek, no start, and no new `stream` frame. Read-ahead is off here;
+# the next block covers the flush a read-ahead run needs.
 {
+	local $Manager::music_video_readahead_ms = 0;
 	my $listener = start_stream_server();
 	my $port = $listener->sockport;
 	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'live');
@@ -957,6 +961,65 @@ for my $case (
 		print {$conn} "fmp4-after-replan";
 		ok(pump_until(sub { scalar(sent_binaries($c)) > $before }),
 			'the same relay still carries bytes after a live replan');
+	}
+
+	$c->{'handlers'}{'finish'}->($c);
+}
+
+# --- a live replan flushes the read-ahead lead ------------------------------
+# A read-ahead run has encoded picture past the live second, with the old
+# effect baked into it. The route applies the new chain and seeks in place at
+# the client's playhead; the fresh `stream` is marked `flush`, and the relay
+# stays up.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'live');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the read-ahead run starts and announces its stream');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan', time => 12,
+		inserts  => [ { name => 'sepia' } ],
+		geometry => { ops => [ { kind => 'fit' } ] },
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'replanned' } sent_texts($c));
+	}), 'a read-ahead replan answers with a replanned frame');
+	my @replanned = grep { ($_->{'type'} // '') eq 'replanned' } sent_texts($c);
+	is($replanned[-1]{'flush'}, 1, 'the reply marks the flush');
+
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	is($after[0] // '', 'replan', 'the engine gets the new rack first');
+	ok(scalar(grep { $_ eq 'seek' } @after), 'then seeks in place at the live second');
+	ok(!scalar(grep { $_ eq 'stop' || $_ eq 'plan' || $_ eq 'start' } @after),
+		'without stopping, re-planning or restarting the run');
+	my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
+	is($seeks[-1]{'master_sample'}, 12 * 48000, 'the flush seek names the live playhead');
+
+	my @streams = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	is(scalar(@streams), $streams_before + 1, 'the flush announces one fresh stream');
+	is($streams[-1]{'flush'}, 1, 'and marks it as a flush');
+	is($streams[-1]{'start'}, 12, 'at the live second');
+
+	if ($conn) {
+		my $before = scalar(sent_binaries($c));
+		print {$conn} "fmp4-after-flush";
+		ok(pump_until(sub { scalar(sent_binaries($c)) > $before }),
+			'the same relay still carries bytes after the flush');
 	}
 
 	$c->{'handlers'}{'finish'}->($c);

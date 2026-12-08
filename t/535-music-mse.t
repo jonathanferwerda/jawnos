@@ -1031,6 +1031,24 @@ ok(!v.paused, 'the original sound resumes after the watchdog');
 setTimeout = realSetTimeout;
 clearTimeout = realClearTimeout;
 
+// --- a flush replan is a seek: it does not hold the browser's sound --------
+// The route's read-ahead flush sends a fresh `stream` with `flush` because it
+// reset the source and re-encoded from the live second. Without the flag the
+// non-primary path would pause #video and hold it for the anchor.
+var flushRun = mseStartAt(5);
+mseAppend(flushRun);
+music_video_want_play = 1;
+v.paused = false;
+v.ended = false;
+flushRun.sock.message(JSON.stringify({
+	type: 'stream', stream: 'flush1', start: 5, format: 'fmp4', codec: 'avc1.42C01F', flush: 1
+}));
+ok(!music_video_mse.held, 'a flush stream does not hold the sound');
+ok(!v.paused, 'and #video keeps playing');
+is(music_video_mse.awaiting, false, 'the fresh run accepts its fragments');
+music_video_want_play = 0;
+musicVideoMseStop();
+
 // --- teardown removes the observer and the overlay -----------------------
 var finalRun = mseStartAt(3);
 mseAppend(finalRun);

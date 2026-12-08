@@ -35,8 +35,8 @@ like($js, qr/m\.pruning = false;/, 'a prune in flight is tracked');
 
 like($js, qr/var MUSIC_MSE_QUEUE_MAX = 120;/, 'the pending fragment queue is bounded');
 like($js, qr/if \(m\.queue\.length > MUSIC_MSE_QUEUE_MAX\) \{/, 'a queue that deep drops the run');
-like($js, qr/m\.queue = \[\];\s*\n\s*musicVideoMseStop\(\);\s*\n\s*musicVideoMseStart\(at\);/,
-	'and reconnects at the sound instead of growing until the renderer is killed');
+like($js, qr/m\.queue = \[\];\s*\n\s*musicVideoMseReconnect\(\);/,
+	'and reconnects (keeping the held frame) instead of growing until the renderer is killed');
 like($js, qr/var DELAY = 3000;/, 'the montage poll backs off');
 like($js, qr/if \(document\.hidden\) \{ again\(folder\); return; \}/, 'and pauses while the page is hidden');
 
@@ -44,7 +44,7 @@ like($js, qr/function musicVideoMseStart\(resume_at\)/, 'a restart carries the p
 like($js, qr/m\.resume_at = resume_at;/, 'into the fresh run');
 like($js, qr/: \(m\.resume_at != null \? m\.resume_at : at\);/, 'and the hello prefers it');
 like($js, qr/musicVideoMseStart\(ovt\);/, 'a stall restart resumes at the picture');
-like($js, qr/musicVideoMseStart\(at\);/, 'a deep-queue restart resumes too');
+like($js, qr/musicVideoMseReconnect\(\);/, 'a deep queue reconnects instead of cold-restarting');
 
 like($js, qr{var MUSIC_MSE_BUFFER_MAX = 180;}, 'a hard buffered ceiling is defined');
 like($js, qr{m\.queue = \[\];\s*\n\s*// A prune's remove is in flight[\s\S]*?m\.pruning = false;},

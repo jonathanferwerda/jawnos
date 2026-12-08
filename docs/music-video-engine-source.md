@@ -573,6 +573,16 @@ start takes the engine path.
   larger `MUSIC_MSE_KEEP` or `MUSIC_MSE_BUFFER_MAX` holds more *played* picture (memory) but creates no
   future headroom to ride out an upstream stall.
 
+- **The stream runs a few seconds ahead, and a live effect change flushes it.** A browser-audio
+  Music plan sets `readahead_ms` (5000), so the engine's wall-clock deadline starts that far in the
+  past and the viewer buffers the lead; a stall upstream then drains the buffer instead of the
+  picture. A live effect change (`replan`) applies the new chain in place and immediately seeks in
+  place at the live second, dropping the encoder so the old effect cannot play out the lead. The
+  fresh `stream` carries `flush`; the browser treats it as a seek (no sound hold) and resets its
+  MSE, with the held-frame poster keeping the picture. An audio-engine run keeps `readahead_ms` at
+  0, because its master clock is the sound. The lead is capped (`MAX_READAHEAD_MS`, 12 s) and is
+  not re-offset on pause/resume, so the buffer cannot accumulate.
+
 ## 12. The Music pedalboard, reworked
 
 - **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,

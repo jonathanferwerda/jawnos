@@ -639,6 +639,12 @@ sub music_video_audio_stream_clips {
 our $music_video_engine_owner;
 our $music_video_audio_owner;
 
+# A Music stream runs this far ahead of the wall clock so a stall upstream (a
+# busy box, a slow encode, a worker recycle) drains the viewer's buffer instead
+# of its picture. A live effect change must flush it, or the old effect would
+# play for this long; see the `replan` branch below.
+our $music_video_readahead_ms = 5000;
+
 Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	unless ($c->session('authentication') eq 'approved') { $c->rendered(403); return; }
 	require JawnOS::Video::Engine;
@@ -1065,6 +1071,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# resets its MediaSource on it, so an in-place seek sends it before the new
 	# bytes are dialled rather than after the relay is up.
 	my $announce_stream = sub {
+		my ($opts) = @_;
+		$opts = {} unless ref($opts) eq 'HASH';
 		$st->{'id'} = &subs::random_string_creator(20);
 		# The stream sink is fMP4: H.264 video, and the source file's audio muxed
 		# in as AAC when it has one (engine/crates/jawn-video/src/sink.rs). The
@@ -1091,7 +1099,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			:                   'avc1.42C01F';
 		my $mime = 'video/mp4; codecs="' . $video_codec
 			. ($audio_codec ? ', ' . $audio_codec : '') . '"';
-		$reply->({
+		my %frame = (
 			type   => 'stream',
 			stream => $st->{'id'},
 			start  => 0 + $st->{'time'},
@@ -1099,7 +1107,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			codec  => $video_codec,
 			audio_codec => $audio_codec,
 			mime   => $mime,
-		});
+		);
+		# A flush replan must not hold the browser's sound while the picture
+		# re-anchors; the browser treats this like a seek's announcement.
+		$frame{'flush'} = 1 if $opts->{'flush'};
+		$reply->(\%frame);
 	};
 
 	# Only the engine this route started, and still owns, is its to stop. A
@@ -1232,12 +1244,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# rebuild. A relay that is absent (the loopback was lost) still re-dials the
 	# remembered port with an announcement, as before.
 	my $seek_in_place = sub {
-		my ($time) = @_;
+		my ($time, $opts) = @_;
 		return 0 unless $st->{'started'} && !$st->{'closed'} && $st->{'port'};
 		my $gen = ++$st->{'gen'};
 		$st->{'time'} = $time;
 		my $kept = $st->{'stream'} ? 1 : 0;
-		$announce_stream->() if $kept;
+		$announce_stream->($opts) if $kept;
 		my $seek = &JawnOS::Video::Engine::video_engine_seek(int($time * 48000), 48000);
 		return 0 unless ref $seek eq 'HASH' && $seek->{'ok'};
 		# Clear now and keep clearing until the worker has taken the seek and the
@@ -1289,6 +1301,9 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		# the picture is never silent, and `audio_muxed` records which way it went.
 		$plan->{'mux_audio'} = ($st->{'audio_engine'} && $st->{'audio_started'}) ? 0 : 1;
 		$st->{'audio_muxed'} = $plan->{'mux_audio'};
+		# The browser-audio stream can run ahead; an audio-engine master cannot,
+		# because the picture follows the sound.
+		$plan->{'readahead_ms'} = $plan->{'mux_audio'} ? $music_video_readahead_ms : 0;
 		# The browser-audio stream carries Music's equalizer and normalization
 		# itself, so the element stays one native pipeline and never needs a Web
 		# Audio capture (which delayed the sound behind the picture). When the
@@ -1531,6 +1546,22 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# that cannot replan falls back to the full plan/seek/start rebuild,
 			# whose fresh `stream` frame resets the browser's MediaSource.
 			if (ref $planned eq 'HASH' && $planned->{'ok'} && !$planned->{'rebind'}) {
+				# A read-ahead run has encoded picture past the playhead, with the
+				# old effect baked into it. Flush the lead: seek in place at the live
+				# second with the new chain; the announcement resets the browser's
+				# MSE (the held frame keeps the picture) and the engine re-encodes
+				# from here. Without read-ahead the smooth in-place replan stands.
+				if ($st->{'audio_muxed'} && $music_video_readahead_ms > 0) {
+					if ($seek_in_place->($st->{'time'}, { flush => 1 })) {
+						$reply->({ type => 'replanned', rebind => 0, flush => 1 });
+						return;
+					}
+					# The in-place flush could not run (no relay port, or the
+					# engine refused the seek): a full rebuild flushes the lead
+					# just as surely, and its fresh stream resets the browser.
+					$begin->($st->{'time'});
+					return;
+				}
 				$reply->({ type => 'replanned', rebind => 0 });
 				return;
 			}

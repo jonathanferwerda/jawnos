@@ -228,7 +228,7 @@ my @seek_contract = (
 	[ 'in-place records the new start for the reply',
 		qr/\$st->\{'time'\} = \$time;/, $in_place ],
 	[ 'in-place announces the new start before seeking',
-		qr/\$announce_stream->\(\) if \$kept;.*?video_engine_seek/s, $in_place ],
+		qr/\$announce_stream->\(\$opts\) if \$kept;.*?video_engine_seek/s, $in_place ],
 	[ 'in-place seeks the running worker',
 		qr/video_engine_seek\(int\(\$time \* 48000\), 48000\)/, $in_place ],
 	[ 'in-place re-dials only when the relay is absent',

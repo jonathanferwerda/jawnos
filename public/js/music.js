@@ -13719,13 +13719,12 @@ function musicVideoMseBinary(data) {
 	m.queue.push(data);
 	// The engine streams in real time; if appends fall this far behind, the
 	// memory would keep climbing until the renderer is killed (a black window).
-	// Drop the run and let the player restart it at the sound.
+	// Drop the run and reconnect at the live second, holding the presented frame.
 	if (m.queue.length > MUSIC_MSE_QUEUE_MAX) {
-		var at = 0;
-		try { var live = musicVideoClockEl(); at = (live && live.currentTime) || 0; } catch (e) {}
+		// Drop the run, not the picture: a reconnect holds the presented frame
+		// as the poster while it re-anchors at the live second.
 		m.queue = [];
-		musicVideoMseStop();
-		musicVideoMseStart(at);
+		musicVideoMseReconnect();
 		return;
 	}
 	musicVideoMseFlush();
@@ -13839,7 +13838,9 @@ function musicVideoMseMessage(raw) {
 		// engine is restarting at the new second, and holding the sound there
 		// hangs the seek (and a slow anchor lets the hold watchdog tear the
 		// overlay down). The picture re-anchors to the sound's own second.
-		var was_seek = !!m.seek_pending;
+		// A flush replan is a seek in place: the route reset the source and
+		// re-encoded from the live second, so do not hold the browser's sound.
+		var was_seek = !!m.seek_pending || !!d.flush;
 		m.seek_pending = false;
 		m.reconnect_attempts = 0;
 		m.awaiting = false;
@@ -13873,6 +13874,9 @@ function musicVideoMseMessage(raw) {
 		// rebase now and again on the first rebuilt fragment. A change the route
 		// could not apply in place comes back as a fresh `stream`, which the branch
 		// above resets on.
+		// A flush replan reset the source instead; its fresh stream already
+		// rebased the run, so a second sync here would fight the anchor.
+		if (d.flush) { return; }
 		m.replan_sync = true;
 		musicVideoMseSync(true);
 		return;

@@ -1332,6 +1332,25 @@ frame instead of black; the first revealed frame clears the poster. Real read-ah
 change: it would delay a live effect change by the depth of the buffer, which is why the client bound
 was not enlarged.
 
+### Phase 2 — wall-clock read-ahead (2026-12-07)
+
+A browser-audio Music plan now carries `readahead_ms` (5000), and the worker starts its wall-clock
+deadline that far in the past: it bursts until the viewer holds the lead and then paces normally. The
+deadline is re-offset when a master-clock run returns to the wall clock, which is exactly after a
+seek, so the fresh source refills the lead. A stall upstream then drains the browser's buffer instead
+of its picture, which is what the 40-minute watch needed.
+
+A live effect change cannot leave the old effect playing out that lead, so the route applies the new
+chain in place and then seeks in place at the live second (`$seek_in_place` with `flush`): the sink
+drops its encoder and re-encodes from there. The announced `stream` carries `flush`, the browser
+treats it as a seek (no sound hold) and resets its MSE, and the held-frame poster keeps the picture
+across the reset. An audio-engine run keeps `readahead_ms` at zero because its picture follows the
+sound; an engine-audio plan cannot run ahead of its master.
+
+Bounds: `MAX_READAHEAD_MS` (12 s) caps the plan, the sink's pending buffer and the route's socket
+backlog bound the burst, and pause/resume does not re-offset the deadline — a paused viewer keeps the
+buffer it already had, so a burst on every resume would grow it without bound.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 **Implemented in the tree (v1); the four-peer gate below is not measured.**

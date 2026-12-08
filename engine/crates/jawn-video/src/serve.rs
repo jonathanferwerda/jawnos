@@ -370,6 +370,10 @@ struct SharedInner {
     /// Whether the stream sink muxes the source's audio. False when Music plays
     /// the sound through the audio engine and paces the pictures to it.
     mux_audio: bool,
+    /// How far ahead of the wall clock the worker may run, so a viewer can
+    /// buffer a stall out. Zero for every plan that does not ask; a Music plan
+    /// sets it (see `readahead_deadline`).
+    readahead_ms: u64,
     /// Bumped whenever the inserts change (`plan` or `param`).
     pipeline_generation: u64,
     /// Bumped only by `plan`, so a sink is not rebound for a `param`.
@@ -445,6 +449,8 @@ pub struct Engine {
     inserts: VideoPlan,
     /// Whether the stream sink muxes the source's audio (default true).
     mux_audio: bool,
+    /// The plan's wall-clock read-ahead, in milliseconds (0 for none).
+    readahead_ms: u64,
     /// The per-id loopback listeners for browser-published cameras.
     publish: Arc<PublishHub>,
     /// The state a worker publishes.
@@ -465,12 +471,14 @@ impl Engine {
             sinks: Vec::new(),
             inserts: VideoPlan::new(),
             mux_audio: true,
+            readahead_ms: 0,
             publish: Arc::new(PublishHub::new()),
             shared: Arc::new(Shared {
                 inner: Mutex::new(SharedInner {
                     video_plan: VideoPlan::new(),
                     sinks: Vec::new(),
                     mux_audio: true,
+                    readahead_ms: 0,
                     pipeline_generation: 0,
                     sink_generation: 0,
                     frames: 0,
@@ -536,6 +544,7 @@ impl Engine {
         sinks: Vec<SinkSpec>,
         inserts: VideoPlan,
         mux_audio: bool,
+        readahead_ms: u64,
     ) {
         self.reap_if_finished();
         {
@@ -543,6 +552,7 @@ impl Engine {
             inner.video_plan = inserts.clone();
             inner.sinks = sinks.clone();
             inner.mux_audio = mux_audio;
+            inner.readahead_ms = readahead_ms;
             inner.pipeline_generation += 1;
             inner.sink_generation += 1;
             // A new plan replaces the program intent, so a switch queued for
@@ -559,6 +569,7 @@ impl Engine {
         self.sinks = sinks;
         self.inserts = inserts;
         self.mux_audio = mux_audio;
+        self.readahead_ms = readahead_ms;
     }
 }
 
@@ -696,6 +707,12 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Some(Value::Number(value)) => value.as_f64().map(|v| v != 0.0).unwrap_or(false),
         _ => return error_line("plan \"mux_audio\" must be true or false"),
     };
+    // Music asks for a wall-clock read-ahead so a stall upstream does not drain
+    // the browser's buffer; every other plan leaves it out (0).
+    let readahead_ms = match parse_readahead_ms(plan) {
+        Ok(readahead) => readahead,
+        Err(message) => return error_line(message),
+    };
 
     // Repair is the read gate from the design: an unknown effect is dropped and
     // a known control is clamped. What repair could not fix is a real problem.
@@ -717,7 +734,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(ports) => ports,
         Err(message) => return error_line(message),
     };
-    engine.adopt_plan(source, sinks, inserts, mux_audio);
+    engine.adopt_plan(source, sinks, inserts, mux_audio, readahead_ms);
 
     json!({
         "ok": 1,
@@ -734,6 +751,7 @@ fn plan_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         "repair": repair.to_string(),
         "running": engine.is_running(),
         "mux_audio": mux_audio,
+        "readahead_ms": readahead_ms,
     })
     .to_string()
 }
@@ -1208,6 +1226,7 @@ fn status_command(engine: &Engine) -> String {
         "clock": clock,
         "overlay": overlay,
         "mux_audio": inner.mux_audio,
+        "readahead_ms": inner.readahead_ms,
         "recording": recording,
         "hwaccel": hwaccel,
         "max_height": max_height,
@@ -1745,6 +1764,27 @@ fn parse_max_fps(plan: &Map<String, Value>) -> Result<Option<u32>, String> {
         Some(0) => Err("\"max_fps\" must be a positive integer".to_string()),
         cap => Ok(cap),
     }
+}
+
+/// The plan's optional wall-clock read-ahead, in milliseconds.
+///
+/// A stream sink's viewer can only ride out an upstream stall with picture it
+/// already has, so a Music plan asks the worker to run this far ahead of the
+/// wall clock. A bounded value keeps one plan from buffering a whole film; the
+/// browser's own ceiling (`MUSIC_MSE_BUFFER_MAX`) is the other bound.
+const MAX_READAHEAD_MS: u64 = 12_000;
+
+fn parse_readahead_ms(plan: &Map<String, Value>) -> Result<u64, String> {
+    let number = match plan.get("readahead_ms") {
+        None | Some(Value::Null) => return Ok(0),
+        Some(Value::Number(number)) => number,
+        Some(_) => return Err("plan \"readahead_ms\" must be a non-negative integer".to_string()),
+    };
+    let millis = number
+        .as_f64()
+        .filter(|millis| millis.is_finite() && *millis >= 0.0)
+        .ok_or_else(|| "plan \"readahead_ms\" must be a non-negative integer".to_string())?;
+    Ok((millis.round() as u64).min(MAX_READAHEAD_MS))
 }
 
 /// Resolve a GStreamer source, or explain the missing feature.
@@ -2894,6 +2934,15 @@ fn reset_after_seek(
     *timeline = TimelineStage::new(plan_timeline);
 }
 
+/// The wall-clock deadline with the plan's read-ahead removed.
+///
+/// Starting the deadline in the past makes the worker run that far ahead of
+/// real time until the viewer has buffered it, then pace normally. A platform
+/// `Instant` that cannot represent the subtraction simply starts at `now`.
+fn readahead_deadline(now: Instant, readahead: Duration) -> Instant {
+    now.checked_sub(readahead).unwrap_or(now)
+}
+
 /// Sleep until `deadline`, in short slices, so `stop` is noticed promptly.
 ///
 /// Returns `false` when `stop` was set before the deadline arrived.
@@ -3159,7 +3208,13 @@ fn run_worker(
     let mut frames: u64 = 0;
     let mut frame_index: u64 = 0;
     let mut last_output: Option<Frame> = None;
-    let mut deadline = Instant::now();
+    // A Music plan asks for read-ahead, so the first deadline sits that far in
+    // the past: the worker bursts until the viewer holds the lead, then paces.
+    let readahead = {
+        let inner = lock(&shared);
+        Duration::from_millis(inner.readahead_ms)
+    };
+    let mut deadline = readahead_deadline(Instant::now(), readahead);
     // A frame held back by the master clock waits here across loop iterations,
     // so a hold re-evaluates the same frame instead of decoding the next one.
     let mut pending: Option<MixerFrame> = None;
@@ -3450,7 +3505,9 @@ fn run_worker(
         }
         if !paused && was_paused {
             // Leaving pause: restart pacing now and forget the last master
-            // sample so the held frame neither bursts nor looks backward.
+            // sample so the held frame neither bursts nor looks backward. No
+            // read-ahead here: a paused viewer keeps the buffer it already had,
+            // and a burst on every resume would grow it without bound.
             was_paused = false;
             deadline = Instant::now();
             last_master = None;
@@ -3588,9 +3645,10 @@ fn run_worker(
             last_master = None;
             if master_mode {
                 // Back on the wall clock: restart the deadline so the frames held
-                // behind the master do not burst out at once.
+                // behind the master do not burst out at once, but keep the plan's
+                // read-ahead so a fresh (post-seek) source refills the viewer.
                 master_mode = false;
-                deadline = Instant::now();
+                deadline = readahead_deadline(Instant::now(), readahead);
             }
         }
 
@@ -6783,5 +6841,48 @@ mod tests {
             &json!({"cmd": "video", "action": "status"}).to_string(),
         ));
         assert_eq!(status["mux_audio"], false);
+    }
+
+    #[test]
+    fn a_plan_reads_and_reports_its_readahead() {
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 4, "height": 4, "frames": 1},
+                "sinks": [{"kind": "stream", "port": 0, "format": "fmp4"}],
+                "mux_audio": true,
+                "readahead_ms": 4000
+            }
+        })
+        .to_string();
+        let replied = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(replied["ok"], 1, "{replied}");
+        assert_eq!(replied["readahead_ms"], 4000);
+        let status = reply(&handle_line(
+            &mut engine,
+            &json!({"cmd": "video", "action": "status"}).to_string(),
+        ));
+        assert_eq!(status["readahead_ms"], 4000);
+        assert_eq!(
+            parse_readahead_ms(&json!({"readahead_ms": 99_999}).as_object().cloned().unwrap()),
+            Ok(MAX_READAHEAD_MS)
+        );
+        assert_eq!(parse_readahead_ms(&Map::new()), Ok(0));
+        assert!(parse_readahead_ms(
+            &json!({"readahead_ms": -1}).as_object().cloned().unwrap()
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn a_readahead_deadline_sits_in_the_past() {
+        let now = Instant::now();
+        assert_eq!(
+            readahead_deadline(now, Duration::from_millis(4000)),
+            now - Duration::from_millis(4000)
+        );
+        assert_eq!(readahead_deadline(now, Duration::ZERO), now);
     }
 }
