@@ -61,6 +61,7 @@ local *Manager::help_music_file = sub {
 # The named-machine half lives in Part28; this test loads Part29 alone and
 # exercises the local play path, so the shared helper has no machine to handle.
 local *Manager::guide_play_music_machine = sub { return undef };
+local *Manager::guide_play_music_machine_result = sub { return undef };
 local *Websocket::console_command = sub {
 	my ($cmd, @args) = @_;
 	push @console, [ $cmd, @args ];

@@ -1648,8 +1648,8 @@ sub _guide_primitive_execute($c, $prim, $p, $action, $opts) {
 		# A program step or learned verb can name another machine. The shared
 		# relay answers it and never falls back to a local search; no machine (or
 		# this machine) keeps the local path below.
-		my $machine_answer = &guide_play_music_machine($c, $p);
-		return $machine_answer if defined $machine_answer;
+		my $machine_result = &guide_play_music_machine_result($c, $p);
+		return $machine_result if ref $machine_result eq 'HASH';
 		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
 			my $state = eval { &music_transport_state() } || {};
 			my $file = $state->{'file'} // '';

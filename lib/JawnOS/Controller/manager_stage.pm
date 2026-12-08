@@ -90,7 +90,7 @@ sub action_53101 {
 				action  => 'play_music',
 				query   => $music_query,
 				machine => $machine,
-			});
+			}, { structured => 1 });
 		};
 		my ($music_ok, $speech);
 		if (ref $reply eq 'HASH') {

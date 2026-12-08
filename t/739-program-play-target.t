@@ -30,24 +30,25 @@ sub new { return bless {}, shift }
 package main;
 
 sub run_program {
-	my ($steps) = @_;
+	my ($steps, $over) = @_;
+	$over ||= {};
 	my (@sent, @local_searches, @console);
 	local *Manager::guide_resolve_action = sub { return $_[0] };
 	local *help::learned_verbs = sub { return [] };
 	local *help::binding_verb_names = sub { return [] };
 	local *Manager::_guide_definition_lookup = sub { return undef };
 	local *subs::setting_grabber = sub { return 'on' };
-	local *Manager::remote_machine_by_words = sub {
+	local *Manager::remote_machine_by_words = $over->{'remote_machine_by_words'} || sub {
 		my $w = lc($_[0] // '');
 		$w =~ s/^\s*(?:the|my|a|an)\s+//;
 		return $w eq 'laptop' ? 'uuid-laptop' : '';
 	};
-	local *Manager::music_remote_row = sub {
+	local *Manager::music_remote_row = $over->{'music_remote_row'} || sub {
 		return { uuid => 'uuid-laptop', hostname => 'Laptop', fqdn => 'laptop.local',
 			signatorial => 'sig-laptop', connection => 'active' };
 	};
 	local *subs::signatorial_designer = sub { return 'sig-phone' };
-	local *Manager::music_remote_send = sub {
+	local *Manager::music_remote_send = $over->{'music_remote_send'} || sub {
 		my ($c, $uuid, $path, $params) = @_;
 		push @sent, { uuid => $uuid, path => $path, params => { %{ $params || {} } } };
 		return { ok => 1, title => 'Elliott Smith', count => 1, add => 0 };
@@ -111,6 +112,70 @@ sub run_program {
 	is(scalar @{$sent}, 0, 'with no relay');
 	is(scalar @{$local}, 1, 'the local library is searched');
 	is(scalar @{$console}, 1, 'and the local player is asked');
+}
+
+# ---- the shared helper returns a structured success ------------------------
+{
+	my @sent;
+	local *Manager::remote_machine_by_words = sub { return 'uuid-laptop' };
+	local *Manager::music_remote_row = sub {
+		return { uuid => 'uuid-laptop', hostname => 'Laptop', fqdn => 'laptop.local',
+			signatorial => 'sig-laptop', connection => 'active' };
+	};
+	local *subs::signatorial_designer = sub { return 'sig-phone' };
+	local *Manager::music_remote_send = sub {
+		my ($c, $uuid, $path, $params) = @_;
+		push @sent, { uuid => $uuid, path => $path, params => { %{ $params || {} } } };
+		return { ok => 1, title => 'Elliott Smith', count => 1, add => 0 };
+	};
+	my $result = Manager::guide_play_music_machine_result(ProgramPlayController->new,
+		{ query => 'elliott smith', machine => 'the laptop' });
+	is(ref $result, 'HASH', 'a named play returns a structured result');
+	is($result->{'ok'}, 1, 'marked ok');
+	is($result->{'machine'}, 'Laptop', 'names the machine');
+	is($result->{'path'}, '/music/play_search', 'names the relay path');
+	like($result->{'speech'}, qr/now playing Elliott Smith on Laptop/i, 'with the speech');
+	is(scalar @sent, 1, 'one relay');
+}
+
+# ---- the shared helper returns a structured refusal ------------------------
+{
+	local *Manager::remote_machine_by_words = sub { return '' };
+	local *Manager::music_remote_row = sub { return undef };
+	my $result = Manager::guide_play_music_machine_result(ProgramPlayController->new,
+		{ query => 'elliott smith', machine => 'the attic' });
+	is(ref $result, 'HASH', 'an unknown machine returns a structured result');
+	is($result->{'ok'}, 0, 'marked not ok');
+	is($result->{'machine'}, 'the attic', 'names the machine asked for');
+	like($result->{'speech'}, qr/could not find a reachable machine/, 'the speech says what happened');
+}
+
+# ---- a bad machine marks its program step failed ---------------------------
+{
+	my ($r, $sent, $local, $console) = run_program(
+		[ { action => 'play_music', query => 'elliott smith', machine => 'the attic' } ],
+		{
+			remote_machine_by_words => sub { return '' },
+			music_remote_row => sub { return undef },
+		},
+	);
+	is($r->{'ok'}, 0, 'the program is not ok');
+	is($r->{'failed_step'}, 1, 'the bad machine fails step 1');
+	like($r->{'error'} // '', qr/reachable machine/, 'and names the reason');
+	is(scalar @{$sent}, 0, 'nothing is relayed');
+	is(scalar @{$local}, 0, 'nothing is searched here');
+}
+
+# ---- a successful named play lets the program continue ---------------------
+{
+	my ($r, $sent, $local, $console) = run_program([
+		{ action => 'play_music', query => 'elliott smith', machine => 'the laptop' },
+		{ action => 'say', text => 'Enjoy.' },
+	]);
+	is($r->{'ok'}, 1, 'the program continues after the named play');
+	is($r->{'steps'}, 2, 'both steps ran');
+	like($r->{'speech'} // '', qr/now playing Elliott Smith on Laptop.*Enjoy\./i,
+		'both speeches are carried');
 }
 
 done_testing();

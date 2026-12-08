@@ -219,9 +219,10 @@ package main;
 	my @calls;
 	my $local_search = 0;
 	local *Manager::remote_command_execute = sub {
-		my ($c, $action) = @_;
-		push @calls, $action;
-		return 'Playing Elliott Smith on the kitchen machine.';
+		my ($c, $action, $opts) = @_;
+		push @calls, { action => $action, opts => $opts };
+		return { ok => 1, speech => 'Playing Elliott Smith on the kitchen machine.',
+			machine => 'kitchen', path => '/music/play_search' };
 	};
 	local *Manager::help_music_file = sub { $local_search++; return {}; };
 
@@ -234,9 +235,10 @@ package main;
 
 	ok($j->{'ok'}, 'the music run succeeds');
 	is(scalar @calls, 1, 'one remote command is sent');
-	is($calls[0]{'action'}, 'play_music', 'it is the named-play action');
-	is($calls[0]{'query'}, 'Elliott Smith', 'with the scene\'s query');
-	is($calls[0]{'machine'}, 'kitchen', 'and the scene\'s machine');
+	is($calls[0]{'action'}{'action'}, 'play_music', 'it is the named-play action');
+	is($calls[0]{'action'}{'query'}, 'Elliott Smith', 'with the scene\'s query');
+	is($calls[0]{'action'}{'machine'}, 'kitchen', 'and the scene\'s machine');
+	ok($calls[0]{'opts'}{'structured'}, 'the run asks for the structured result');
 	is($j->{'music'}{'ok'}, 1, 'the music result is marked ok');
 	is($j->{'music'}{'speech'}, 'Playing Elliott Smith on the kitchen machine.',
 		'its speech is carried in the result');
@@ -246,8 +248,13 @@ package main;
 # A remote failure is reported rather than claimed as a play.
 {
 	local *subs::sound_house_level = sub { return 'sound' };
+	my @opts;
 	local *Manager::remote_command_execute = sub {
-		return { ok => 0, error => 'I could not find a reachable machine called "kitchen".' };
+		my ($c, $action, $opts) = @_;
+		push @opts, $opts;
+		return { ok => 0,
+			error => 'I could not find a reachable machine called "kitchen".',
+			speech => 'I could not find a reachable machine called "kitchen".' };
 	};
 	my $c = FakeStageC->new({
 		scene => 'music_in_the_kitchen', room => 'kitchen', mode => 'music',
@@ -255,6 +262,7 @@ package main;
 	});
 	Manager::action_53101($c);
 	my $j = $c->{'json'};
+	ok($opts[0]{'structured'}, 'the refusal asks for the structured result');
 	is($j->{'ok'}, 0, 'a failed relay makes the run unsuccessful');
 	is($j->{'music'}{'ok'}, 0, 'the music result is not ok');
 	like($j->{'music'}{'speech'}, qr/reachable machine/, 'and the reason is carried');
