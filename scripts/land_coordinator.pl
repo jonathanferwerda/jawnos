@@ -466,7 +466,24 @@ sub integrate_ticket {
 	return (0, 'commit', 'the branch tip has no subject') unless length $subject;
 	$body =~ s/\s+$//;
 
+	# Record what landed here, not in each branch: every ticket edits the top of
+	# docs/CHANGELOG.md, so a changelog hunk carried by every branch would
+	# conflict on the next cherry-pick. The tip is about to take the versioned
+	# subject, so its entry is written in that form; any earlier commits in the
+	# branch keep their own subject, as they do in the trunk.
+	my @landed;
+	my (undef, $landed_log) = git_in($tmp, 'log', '--date=short',
+		'--format=%ad%x09%s', "$train_before..$train_after");
+	for my $line (split /\n/, $landed_log // '') {
+		my ($date, $entry_subject) = split /\t/, $line, 2;
+		next unless defined $entry_subject && length $entry_subject;
+		push @landed, { date => $date, subject => $entry_subject };
+	}
+	$landed[0]{'subject'} = "v$version - $subject" if @landed;
+	my $changelog_added = LandQueue::append_changelog($tmp, \@landed);
+
 	git_in($tmp, 'add', '--', 'VERSION', @fw_version_files);
+	git_in($tmp, 'add', '--', 'docs/CHANGELOG.md') if $changelog_added;
 	my ($fh, $msg) = tempfile(UNLINK => 1, SUFFIX => '.msg');
 	print $fh "v$version - $subject" . (length $body ? "\n\n$body" : '');
 	close $fh;

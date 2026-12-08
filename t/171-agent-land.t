@@ -193,7 +193,7 @@ sub fixture {
 	die "bare origin: $iout" if $ic != 0;
 	my ($pc, $pout) = sh('git', 'init', '-b', 'main', $primary);
 	die "primary: $pout" if $pc != 0;
-	make_path($primary, "$primary/scripts", $marker);
+	make_path($primary, "$primary/scripts", "$primary/docs", $marker);
 	if ($arg{'generated'}) {
 		make_path("$primary/qa/coding_night", "$primary/docs");
 		write_file("$primary/qa/coding_night/agent-index.md", "stale index\n");
@@ -210,6 +210,8 @@ die "fixture repo is not isolated: $fixture_top\n" unless $trc == 0 && defined $
 
 	write_file("$primary/VERSION",              "0.1.1\n");
 	write_file("$primary/README",               "base\n");
+	write_file("$primary/docs/CHANGELOG.md",
+		"# Changelog\n\n## 2026-01-01\n\n- v0.1.1 - base\n");
 	write_file("$primary/.gitignore",           ".shots/\n");
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
 	# The lander reads the suite's failure summary from its neighbour.
@@ -373,6 +375,9 @@ subtest 'a docs-only landing skips the suite' => sub {
 
 	my (undef, $subject) = git($f->{'primary'}, 'log', '-1', '--format=%s', 'origin/main');
 	is($subject, 'v0.1.2 - write the roadmap', 'the prose still landed and bumped');
+	my (undef, $changelog) = git($f->{'primary'}, 'show', 'origin/main:docs/CHANGELOG.md');
+	like($changelog, qr/^- v0\.1\.2 - write the roadmap$/m,
+		'and the changelog records the landing with its version');
 	like(read_file("$f->{'marker'}/hook"), qr/JAWNOS_SUITE_ALREADY_RUN=1/,
 		'and the hook was told not to repeat the skipped suite');
 };

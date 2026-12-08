@@ -104,13 +104,15 @@ sub fixture {
 	my ($pc, $pout) = sh('git', 'init', '-b', 'main', $primary);
 	die "primary: $pout" if $pc != 0;
 	make_path("$primary/scripts", "$primary/.git-hooks", "$primary/perl",
-		"$primary/lib/JawnOS/Manager", $marker);
+		"$primary/lib/JawnOS/Manager", "$primary/docs", $marker);
 
 	git($primary, 'config', 'user.email', 'land_queue@example.test');
 	git($primary, 'config', 'user.name',  'land queue test');
 
 	write_file("$primary/VERSION", "0.1.1\n");
 	write_file("$primary/README", "base\n");
+	write_file("$primary/docs/CHANGELOG.md",
+		"# Changelog\n\n## 2026-01-01\n\n- v0.1.1 - base\n");
 	write_file("$primary/.gitignore", ".shots/\nconfig.json\ndatabase/\n");
 	write_file("$primary/perl/language.pl", "# language\n");
 	write_file("$primary/lib/JawnOS/Manager/Index.pm", "# index\n");
@@ -291,6 +293,14 @@ subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	is($version, '0.1.3', 'each branch took its own patch bump');
 	my (undef, $count) = git($f->{'primary'}, 'rev-list', '--count', 'origin/main');
 	is($count, 3, 'the wave added two commits to the base');
+
+	my (undef, $changelog) = git($f->{'primary'}, 'show', 'origin/main:docs/CHANGELOG.md');
+	like($changelog, qr/^- v\d+\.\d+\.\d+ - two: add another$/m,
+		'the landed tip is recorded with its version');
+	like($changelog, qr/^- v\d+\.\d+\.\d+ - one: add a branch$/m,
+		'and the other ticket is recorded too');
+	like($changelog, qr/- two: add another\n- v[\d.]+ - one: add a branch/,
+		'newest first under the day');
 
 	my @suite = lines("$f->{'marker'}/suite");
 	is(scalar @suite, 1, 'the wave ran the suite exactly once');
@@ -1010,6 +1020,32 @@ subtest 'the suite failure summary names the test file and line' => sub {
 
 	is(LandQueue::suite_failure_summary(''),
 		'the suite failed (no output)', 'empty output says so');
+};
+
+subtest 'the changelog records landed commits, newest first and without duplicates' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $d = tempdir(CLEANUP => 1);
+	make_path("$d/docs");
+	write_file("$d/docs/CHANGELOG.md",
+		"# Changelog\n\n## 2026-12-07\n\n- v0.1.1 - base\n");
+
+	my $n = LandQueue::append_changelog($d, [
+		{ date => '2026-12-08', subject => 'v0.1.3 - third' },
+		{ date => '2026-12-08', subject => 'second' },
+		{ date => '2026-12-07', subject => 'older' },
+	]);
+	is($n, 3, 'three new lines are added');
+	my $cl = read_file("$d/docs/CHANGELOG.md");
+	like($cl, qr/## 2026-12-08\n\n- v0\.1\.3 - third\n- second\n/,
+		'a new day is created above the older one, newest first');
+	like($cl, qr/## 2026-12-07\n\n- older\n- v0\.1\.1 - base\n/,
+		'an existing day takes the new line above its old one');
+
+	my $again = LandQueue::append_changelog($d, [
+		{ date => '2026-12-08', subject => 'v0.1.3 - third' },
+		{ date => '2026-12-08', subject => 'second' },
+	]);
+	is($again, 0, 'a re-land of the same subjects adds nothing');
 };
 
 done_testing();

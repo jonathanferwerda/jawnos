@@ -22,6 +22,16 @@ every landing touches:
   150-second wait for a verdict; ten agents asking at once queue, time out and report failures for
   work that was fine. Only the lander restarts.
 
+## The changelog is written by the lander
+
+Every landing records its commits in `docs/CHANGELOG.md`: the coordinator's
+`integrate_ticket` and `agent_land.pl` both call `LandQueue::append_changelog`
+after the cherry-pick, under each commit's author date and newest first, with the
+tip's versioned subject. Agents do not edit the changelog. Every branch would
+insert at the same spot at the top of the file, so a per-branch hunk would
+conflict on the next cherry-pick. The helper is idempotent by description, so a
+re-enqueued branch does not double-record.
+
 ## Which landing method
 
 Three paths, and the condition picks one. Agents queue; a lone agent on a quiet box may land the

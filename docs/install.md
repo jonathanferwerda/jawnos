@@ -1,0 +1,260 @@
+# Installing JawnOS
+
+JawnOS installs six ways: the Linux desktop app, a headless server (Docker), the JawnOS OS image, the Windows app, the Android app/Termux build, and the Debian/Manjaro packages. The first run does most of the work; the per-platform sections here are the do-it-yourself fallback.
+
+## Requirements
+
+- Perl 5 with the CPAN modules the app uses (`Mojolicious`, `Mojo::SQLite`, `Minion`, `Sereal`, `Crypt::Simple` and friends).
+- A handful of command-line tools: `ffmpeg`, `imagemagick`, `tesseract`, `sqlite3`, `qrencode`, `zbar`, `espeak`, `curl`, `rsync`, `openssl`, `sshpass` and `autossh`.
+- Optional, for the full feature set: `ollama` (local AI models), and a `whisper.cpp` build with the base model (audio transcription).
+- Optional, for the Linux desktop app (`../desktop/`, the phone's dashboard and BLE bridge on a computer): `python3-gi`, `python3-dbus`, BlueZ, **PySide6 with Qt WebEngine** and the Qt **Wayland** platform plugin; a **colour emoji font** (Noto Color Emoji) so Chat's SMS emoji draw; and the **VA-API driver for your GPU** — without it video decodes in software (choppy, and heavy on the CPU). See [`../desktop/README.md`](../desktop/README.md#media-and-video).
+
+You do not have to install any of this by hand: the first time you run `./jawn` it checks for every dependency and offers to install whatever is missing. The per-platform sections below are the manual path.
+
+To check (and optionally install) dependencies on their own:
+
+```
+perl scripts/jawnos_deps.pl           # report, then offer to install
+perl scripts/jawnos_deps.pl --report  # report only; exits non-zero if anything is missing
+perl scripts/jawnos_deps.pl --sh      # print the install commands as a shell script
+perl scripts/jawnos_deps.pl --desktop # also check/install the desktop's Qt WebEngine view
+                                      # and the colour emoji font Chat's SMS emoji need
+```
+
+## What you can install today
+
+- **Docker (a server).** `docker compose up -d --build` builds and runs the same tree as a headless house on <https://127.0.0.1:45545/>.
+- **The Linux desktop app.** `./desktop/install.sh` installs the app, CLI and dashboard under `~/.local`; the three commands also run in place from a checkout. The tree ships no prebuilt desktop package.
+- **The JawnOS OS image.** `desktop/mkosi/` is the image seed (Arch first, Debian second): `perl scripts/mkosi_build.pl` builds one artefact that boots as a live USB and installs to disk. The built image is published from jawnos.ca (dl.jawnos.ca).
+- **Windows.** `installer/windows/` builds a per-user `JawnOS-<version>-Setup.exe` (Inno Setup 6) over a bundled Strawberry Perl runtime, and a native per-user MSI with WiX. The current build carries a **self-signed test signature** (`CN=JawnOS Test Signing`), so Windows reports an untrusted publisher; a CA-issued certificate is still to come.
+- **Android and Termux.** The Android app plus its runtime, or the Termux build below.
+
+## Docker (a server)
+
+A container image runs the same tree as a house server, with the desktop app, firmware, SSH and hardware passthrough deliberately left out:
+
+```sh
+docker compose up -d --build
+docker compose logs -f     # first boot prints the unlock code once
+```
+
+The panel answers on <https://127.0.0.1:45545/>; setup, ports, volumes, host media and the operations commands are in [`docker.md`](docker.md).
+
+## Linux desktop app
+
+```sh
+./desktop/install.sh
+```
+
+It installs the desktop app, CLI and dashboard under `~/.local`; the same commands run in place from a checkout. The app is the Qt WebEngine view, and video wants the VA-API driver named above. Details: [`../desktop/README.md`](../desktop/README.md).
+
+## JawnOS OS image
+
+```sh
+perl scripts/mkosi_build.pl
+```
+
+The seed in `desktop/mkosi/` builds one artefact that boots as a live USB and installs to disk. Arch is the primary seed, Debian the second.
+
+## Windows
+
+`installer/windows/` builds `JawnOS-<version>-Setup.exe` (Inno Setup 6) over a bundled Strawberry Perl runtime; `installer/windows/build-msi.ps1` builds a native per-user MSI from the same payload with WiX 3.14. Details and the signing note: [`../installer/windows/README.md`](../installer/windows/README.md).
+
+## Android (Termux)
+
+Install F-Droid, then install **Termux** and **Termux:api** from it.
+
+In Termux:
+
+```
+termux-setup-storage
+
+pkg install openssh termux-api espeak build-essential \
+perl tesseract imagemagick zip sqlite sshpass openssh \
+curl sox iproute2 libqrencode rsync zbar ffmpeg tmux \
+autossh android-tools ollama termux-services
+
+cpan App::cpanminus
+
+cpanm Net::SSLeay
+
+cpanm --notest --force Mojolicious::Lite \
+ Net::SSLeay CryptX \
+ WWW::Mechanize Time::Piece Time::Duration \
+ Date::Parse Hash::Merge Encode Data::Dumper \
+ File::Find File::Slurp Number::Format \
+ SQL::Abstract Mojo::SQLite Data::UUID \
+ Mojolicious::Plugin::RenderFile \
+ LWP::UserAgent Crypt::Simple File::Type \
+ HTML::Strip URI::Encode LWP::Protocol::https \
+ URI::Escape MIME::Base64 Math::Trig List::Util \
+ Net::IMAP::Client MIME::Parser \
+ Email::Stuffer Authen::SASL \
+ Minion Minion::Backend::SQLite Mojo::IOLoop::ReadWriteFork \
+ Sereal::Encoder WebService::Ollama
+
+# Piper, for the natural speech voice: glibc-repo adds the repo glibc-runner needs
+# (Termux is bionic, so the glibc Piper build runs under glibc-runner)
+pkg install -y glibc-repo && pkg install -y glibc-runner
+```
+
+`perl scripts/jawnos_deps.pl` installs Piper (engine and voices) and whisper.cpp (native on Termux, the wheel on a desktop) for you as "extras", and re-runs on every code update; the `pkg install` line above is the manual equivalent for Piper.
+
+Activate developer settings: go to **Settings → About Device → Software Information** and tap **Build Number** seven times. In **Developer options**, turn on **Wireless debugging**, tap it, then pair the device:
+
+```
+adb pair ip:port
+adb connect ip:port
+adb shell settings put global settings_enable_monitor_phantom_procs 0
+adb shell settings put global max_phantom_processes 2147483647
+```
+
+```
+cd jawnos
+
+chmod +x jawn
+
+./jawn
+```
+
+## Debian
+
+```
+sudo apt update; sudo apt upgrade;
+sudo apt install lib32z1-dev cpanminus \
+ssh espeak build-essential zip openssl libssl-dev \
+perl tesseract-ocr imagemagick sqlite3 sshpass \
+ssh curl sox iproute2 qrencode rsync ffmpeg libbarcode-zbar-perl \
+tmux autossh net-tools ollama
+
+# For the Linux desktop app (desktop/): the Qt WebEngine view (the only engine)
+# and hardware video decode. It ALSO needs the VA-API driver for your GPU (pick
+# one below), or HD video decodes in software and is choppy.
+sudo apt install python3-gi python3-dbus bluez python3-pyside6.qtwebenginewidgets \
+vainfo fonts-noto-color-emoji
+#   Intel (Gen8+):  sudo apt install intel-media-va-driver-non-free
+#   Intel (older):  sudo apt install i965-va-driver
+#   AMD / Mesa:     sudo apt install mesa-va-drivers
+#   NVIDIA:         sudo apt install nvidia-vaapi-driver
+# Confirm hardware decode with:  vainfo
+
+sudo cpanm --notest --force Mojolicious::Lite \
+ WWW::Mechanize Time::Piece Time::Duration \
+ Date::Parse  Hash::Merge Encode Data::Dumper \
+ File::Find File::Slurp Number::Format \
+ SQL::Abstract Mojo::SQLite Data::UUID \
+ Mojolicious::Plugin::RenderFile \
+ LWP::UserAgent Crypt::Simple File::Type \
+ HTML::Strip URI::Encode LWP::Protocol::https \
+ URI::Escape MIME::Base64 Math::Trig \
+ List::Util Net::SSLeay \
+ Net::IMAP::Client MIME::Parser \
+ Email::Stuffer Authen::SASL \
+ CryptX Minion Minion::Backend::SQLite
+ Mojo::IOLoop::ReadWriteFork Sereal::Encoder \
+ WebService::Ollama
+```
+
+Edit `/etc/ssh/sshd_config`:
+
+```
+MaxSessions 1000000
+```
+
+Create swap, if you have not already:
+
+```
+sudo fallocate -l 2G /swapfile
+sudo chmod 600 /swapfile
+sudo mkswap /swapfile
+sudo swapon /swapfile
+
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+```
+cd jawnos
+./jawn
+```
+
+## Manjaro
+
+```
+sudo pacman -Syu
+sudo pacman -S base-devel cpanminus sqlite3 \
+chromium xclip rsync sshpass certbot zip \
+imagemagick espeak-ng tesseract xsane sox \
+net-tools xdotool qrencode zbar fprintd \
+autossh lm_sensors ollama cmake python-pip
+
+# For the Linux desktop app (desktop/): the Qt WebEngine view (the only engine)
+# and hardware video decode. It ALSO needs the VA-API driver for your GPU (pick
+# one below), or HD video decodes in software and is choppy.
+sudo pacman -S pyside6 qt6-webengine qt6-wayland \
+python-gobject python-dbus bluez bluez-utils \
+libva-utils noto-fonts-emoji
+#   Intel Gen8+:  sudo pacman -S intel-media-driver
+#   Intel older:  sudo pacman -S libva-intel-driver
+#   AMD:          sudo pacman -S libva-mesa-driver
+# Confirm hardware decode with:  vainfo
+
+git clone https://github.com/ggml-org/whisper.cpp
+cd whisper.cpp
+make
+
+# Fetch the base model configuration
+bash ./models/download-ggml-model.sh base
+
+# Offline speech-to-text: whisper.cpp. On a desktop the installer puts the
+# pywhispercpp wheel, the base and tiny models, and the whisper-cli/
+# whisper-server wrappers under ~/.local/share/jawnos/whisper with no cmake and
+# no sudo. On Termux it builds whisper.cpp natively (static, no OpenMP) and
+# installs the same wrappers and models. The phone/tablet app runtime has no
+# compiler, so the prebuilt arm64 binaries are installed there; either way the
+# device transcribes on its own (the app runtime cannot exec its own data
+# directory, so the engine is opened by /system/bin/linker64 there). Configure ->
+# Plat offers "whisper.cpp · this machine" for Transcription; a hand-built
+# whisper.cpp in ~/whisper.cpp is still found.
+perl scripts/jawnos_deps.pl --extras-only --install
+
+sudo cpanm --notest --force Mojolicious::Lite \
+ WWW::Mechanize Time::Piece Time::Duration \
+ Date::Parse Hash::Merge Encode Data::Dumper \
+ File::Find File::Slurp Number::Format \
+ SQL::Abstract Mojo::SQLite Data::UUID \
+ Mojolicious::Plugin::RenderFile \
+ LWP::UserAgent Crypt::Simple File::Type \
+ HTML::Strip URI::Encode LWP::Protocol::https \
+ URI::Escape MIME::Base64 Math::Trig \
+ List::Util Net::SSLeay \
+ Net::IMAP::Client MIME::Parser \
+ Email::Stuffer Authen::SASL \
+ CryptX Minion Minion::Backend::SQLite \
+ Mojo::IOLoop::ReadWriteFork Sereal::Encoder \
+ WebService::Ollama
+```
+
+## First run
+
+From the `jawnos` directory:
+
+```
+chmod +x jawn
+./jawn
+```
+
+On the first run — or any time `config.json` is missing — JawnOS walks you through setup:
+
+1. **Dependencies.** `scripts/jawnos_deps.pl` checks for the required command-line tools and Perl modules and offers to install anything that is missing (using `apt`, `pacman` or Termux's `pkg`, plus `cpanm`). It also reports which key-derivation features OpenSSL offers: recovery shares use Argon2id (from OpenSSL 3.2+, or from the `argon2` tool with the same parameters where OpenSSL is older), falling back to scrypt and then PBKDF2 only when neither provider is present, and the share records the one it used. No libsodium or compiler is needed — the Ed25519 → X25519 conversion is plain Perl on top of CryptX.
+2. **`config.json`.** By default the first run **seeds it without a browser**: it writes the defaults (or the answers in `JAWNOS_NAME`, `JAWNOS_EMAIL`, `JAWNOS_DOMAIN`, `JAWNOS_LANGUAGE`, `JAWNOS_ARCHIVE_DIR`, `JAWNOS_DEVICE` and `JAWNOS_THEME`) and carries on. Set `JAWNOS_WIZARD=1` to open the web wizard at <http://127.0.0.1:3210/wizard> instead, where you can fill in your name, device, ports and media folders. Either path writes `config.json`. The `signatorial` is a file that will not change — JawnOS reads it at start-up, hashes it and uses it to encrypt cookies; leave that field blank and the wizard generates one.
+3. **Database.** There is nothing to pick or move. Setup builds the machine's one database, `database/jawnos.db`, from the shipped factory seed (`database/initial.enc`) and prints a numeric unlock code it generated. Write that code down — you type it at the gate screen to unlock JawnOS. The copy it seals into `database/backups/` is the app's own backup; `initial.enc` stays the factory template (regenerate it with `perl scripts/factory_seed.pl`).
+
+When setup finishes JawnOS boots. Open the gate at `https://127.0.0.1:<working_port>/gate` with the new database listed and enter your unlock code to get in (the wizard path opens the browser for you; the seed path prints the code and paths).
+
+To re-run setup later, start with `./jawn --setup` (it seeds again by default; `JAWNOS_WIZARD=1 ./jawn --setup` opens the wizard). To run just the wizard:
+
+```
+perl scripts/jawnos_setup.pl              # opens at http://127.0.0.1:3210/wizard
+perl scripts/jawnos_setup.pl --port 4000  # use a different port
+perl scripts/jawnos_setup.pl --no-browser # don't try to open a browser
+```

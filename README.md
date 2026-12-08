@@ -26,15 +26,7 @@ The first run of `./jawn` installs missing dependencies, seeds `config.json` and
 ./jawn
 ```
 
-Other install paths:
-
-- **Docker (server):** `docker compose up -d --build` → <https://127.0.0.1:45545/> · [`docs/docker.md`](docs/docker.md)
-- **Linux desktop app:** `./desktop/install.sh` · [`desktop/README.md`](desktop/README.md)
-- **JawnOS OS image:** `perl scripts/mkosi_build.pl` · [`desktop/mkosi/`](desktop/mkosi/)
-- **Windows:** Setup.exe or MSI from [`installer/windows/`](installer/windows/) · [`README`](installer/windows/README.md)
-- **Android:** the app and the Termux build; see [jawnos.ca](https://jawnos.ca).
-
-JawnOS needs Perl 5 and its CPAN modules, plus `ffmpeg`, `imagemagick`, `tesseract`, `sqlite3`, `qrencode`, `zbar`, `espeak`, `curl`, `rsync`, `openssl`, `sshpass` and `autossh`. Ollama and whisper.cpp are optional. To check or install dependencies on their own: `perl scripts/jawnos_deps.pl`.
+JawnOS also installs as a Docker server, a Linux desktop app, a mkosi OS image, a Windows app, and an Android/Termux build. The requirements and every per-platform command are in [`docs/install.md`](docs/install.md).
 
 ## Status
 

@@ -446,12 +446,28 @@ if (-f 'scripts/fw_bump.pl' && @fw_version_files) {
 my (undef, $subject) = git('log', '-1', '--format=%s');
 my (undef, $body)    = git('log', '-1', '--format=%b');
 $subject =~ s/^\s*v\d+\.\d+\.\d+\s+-\s+//;   # never stack two version prefixes
-$subject =~ s/\s+$//;
-refuse('the branch tip has no commit', 'no_subject') unless length $subject;
-$body =~ s/\s+$//;
-my $message = "v$new - $subject" . (length $body ? "\n\n$body" : '');
+	$subject =~ s/\s+$//;
+	refuse('the branch tip has no commit', 'no_subject') unless length $subject;
+	$body =~ s/\s+$//;
+	my $message = "v$new - $subject" . (length $body ? "\n\n$body" : '');
 
-git('add', '--', 'VERSION', @fw_version_files);
+	# Record the landing in docs/CHANGELOG.md. It is written here, after the
+	# rebase, rather than carried by the branch: every ticket edits the same spot
+	# at the top of the file, so a changelog hunk on each branch would conflict
+	# when the next one is integrated. The tip takes the versioned subject.
+	my @landed;
+	my (undef, $landed_log) = git('log', '--date=short', '--format=%ad%x09%s',
+		"origin/$opt{'trunk'}..HEAD");
+	for my $line (split /\n/, $landed_log // '') {
+		my ($date, $entry_subject) = split /\t/, $line, 2;
+		next unless defined $entry_subject && length $entry_subject;
+		push @landed, { date => $date, subject => $entry_subject };
+	}
+	$landed[0]{'subject'} = "v$new - $subject" if @landed;
+	my $changelog_added = LandQueue::append_changelog('.', \@landed);
+
+	git('add', '--', 'VERSION', @fw_version_files);
+	git('add', '--', 'docs/CHANGELOG.md') if $changelog_added;
 my ($fh, $msg_path) = tempfile(UNLINK => 1, SUFFIX => '.msg');
 print $fh $message;
 close $fh;

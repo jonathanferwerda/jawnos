@@ -498,6 +498,91 @@ sub percentile {
 	return $v[$i];
 }
 
+# Record landed commits in docs/CHANGELOG.md. Every branch would edit the same
+# spot at the top of that file, so a changelog hunk carried by each branch would
+# conflict on the next cherry-pick; it is written here, at the landing, after the
+# commits are integrated. Entries are newest first and grouped by the commit's
+# author date. A subject already present by description is skipped, so a
+# re-enqueued branch does not double-record. Returns the number of lines added
+# (0 when there is no changelog or nothing is new).
+sub append_changelog {
+	my ($dir, $entries) = @_;
+	return 0 unless defined $dir && ref $entries eq 'ARRAY' && @$entries;
+	my $path = "$dir/docs/CHANGELOG.md";
+	return 0 unless -f $path;
+	open(my $in, '<', $path) or return 0;
+	my @lines = <$in>;
+	close $in;
+	chomp @lines;
+
+	my %have;
+	for my $l (@lines) {
+		next unless $l =~ /^- (.*)$/;
+		my $d = $1;
+		$d =~ s/^v\d+\.\d+\.\d+\s+-\s+//;
+		$have{$d} = 1;
+	}
+
+	my @new;
+	my %seen;
+	for my $e (@$entries) {
+		next unless ref $e eq 'HASH';
+		my $date = $e->{'date'} // '';
+		my $subj = $e->{'subject'} // '';
+		next unless $date =~ /^\d{4}-\d{2}-\d{2}$/ && length $subj;
+		my $d = $subj;
+		$d =~ s/^v\d+\.\d+\.\d+\s+-\s+//;
+		next if $have{$d} || $seen{$d};
+		$seen{$d} = 1;
+		push @new, [ $date, $subj ];
+	}
+	return 0 unless @new;
+
+	my (@dates, %by);
+	for my $n (@new) {
+		my ($date, $subj) = @$n;
+		push @dates, $date unless exists $by{$date};
+		push @{$by{$date}}, $subj;
+	}
+
+	for my $date (@dates) {
+		my $at = -1;
+		for my $i (0 .. $#lines) {
+			if ($lines[$i] eq "## $date") { $at = $i; last }
+		}
+		if ($at >= 0) {
+			# after the header's blank line, so the newest entry stays on top
+			my $ins = $at + 1;
+			$ins++ if $ins <= $#lines && $lines[$ins] eq '';
+			splice @lines, $ins, 0, map { "- $_" } @{$by{$date}};
+			next;
+		}
+		# A date with no section: insert it before the first existing section
+		# that is older, or at the end when it is the oldest.
+		my $ins;
+		for my $i (0 .. $#lines) {
+			next unless $lines[$i] =~ /^## (\d{4}-\d{2}-\d{2})$/;
+			if ($1 lt $date) { $ins = $i; last }
+		}
+		$ins = scalar @lines unless defined $ins;
+		my @block = ("## $date", '', (map { "- $_" } @{$by{$date}}), '');
+		unshift @block, '' if $ins > 0 && $lines[$ins - 1] ne '';
+		splice @lines, $ins, 0, @block;
+	}
+
+	my @clean;
+	for my $l (@lines) {
+		next if $l eq '' && @clean && $clean[-1] eq '';
+		push @clean, $l;
+	}
+	pop @clean while @clean && $clean[-1] eq '';
+
+	open(my $out, '>', $path) or return 0;
+	print $out "$_\n" for @clean;
+	close $out;
+	return scalar @new;
+}
+
 # One argument, safe to place in a remote shell command line. Reason and agent
 # are free text; a branch is git-validated but a path in a root is not.
 sub shell_quote {

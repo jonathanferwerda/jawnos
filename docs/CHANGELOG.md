@@ -5,6 +5,13 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4831 - display: make the wallpaper pick stick across polls
+- v0.1.4830 - health: keep one zone/kind vocabulary in Domain::Feel
+- v0.1.4829 - health: record a feeling from an unlocked watch without the media padlock
+- v0.1.4828 - docs: rewrite the README and catch up the changelog
+- v0.1.4827 - Display app: per-device wallpaper, screensaver, zoom, and remote picker
+- v0.1.4826 - guide: play a named track on the named machine
+- v0.1.4825 - Display: transport for remote display settings
 - v0.1.4824 - security: gate watch voice, notes and toggles on the house padlock
 - v0.1.4823 - music: opt-in gapless episode handoff
 - v0.1.4822 - stage: add the compiled mode/level decision table
