@@ -8490,6 +8490,8 @@ function musicIntroProgressPaint(st) {
 		text = T('Matching the season reference') + ' ' + (label || T('this episode')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'credits') {
 		text = T('Reading the end credits') + ' ' + (label || T('this file')) + ' (' + done + ' of ' + total + ')…';
+	} else if (phase === 'chapters') {
+		text = T('Reading chapters') + ' ' + (label || T('this file')) + ' (' + done + ' of ' + total + ')…';
 	} else if (phase === 'save') {
 		text = T('Saving the intro windows…');
 	} else if (phase === 'done') {
@@ -8545,6 +8547,23 @@ function musicIntroApplyStatusWindows(key, r) {
 	return true;
 }
 
+// The chapter pass files a file's chapters while the scan is still running.
+// The status poll carries them so the strip can fill in without a reload. A
+// file with its own probe chapters (or marks already in place) is never
+// replaced; the detected list only fills a row that has none.
+function musicIntroApplyStatusChapters(key, r) {
+	if (!key || !r || !r.chapters || !r.chapters.length) { return false; }
+	var entry = musicEntryByKey(key);
+	if (!entry) { return false; }
+	var have = entry.chapters || (entry.info && entry.info.chapters) || [];
+	if (have.length) { return false; }
+	entry.chapters = r.chapters;
+	if (entry.info) { entry.info.chapters = r.chapters; }
+	var current = musicCurrentEntry();
+	if (current && musicIntroEntryKey(current) === key) { musicChaptersRefresh(); }
+	return true;
+}
+
 // The idle answer means the job is gone. The 2s tick owns this, but a scan
 // adopted by the 30s season check (or a tick that was never armed) must not
 // leave the last phase and its bar on screen: finish it the same way.
@@ -8583,6 +8602,7 @@ function musicIntroScanTick(entry, key) {
 		r = r || {};
 		musicJobsUpdate('intro', key, r);
 		musicIntroApplyStatusWindows(key, r);
+		musicIntroApplyStatusChapters(key, r);
 		if (r.state === 'scanning' || r.phase) {
 			if (musicIntroScanShown(key)) { musicIntroProgressPaint(r); }
 			musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
@@ -8860,6 +8880,14 @@ $(document).on('change', '#music_auto_detect', function() {
 	var value = this.checked ? 'on' : 'off';
 	$('#music').attr('auto_detect', value);
 	musicSettingSave({ app: 'music', setting: 'auto_detect', value: value });
+});
+
+// The chapter switch. Detection is folded into the intro/credits scan, so the
+// library machine reads this setting when it runs that pass; existing chapters
+// are left in place.
+$(document).on('change', '#music_chapter_detect', function() {
+	var value = this.checked ? 'on' : 'off';
+	musicSettingSave({ app: 'music', setting: 'chapter_detect', value: value });
 });
 
 // The loop markers are already the person's way of saying "this part"; the

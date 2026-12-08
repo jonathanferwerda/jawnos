@@ -1,0 +1,228 @@
+# tests-for: lib/JawnOS/Domain/Chapter.pm lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/js/music.js templates/apps/music/configuration.html.ep lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
+# covers:    chapters found from a video's subtitles and folded into the
+#            intro/credits scan. A quiet long enough between two subtitle lines
+#            marks a scene turn; boundaries aim for one every five minutes,
+#            never land mid-sentence, and the first real line of each chapter
+#            names it. The list is stored under the portable per-file keys as
+#            [start, end, title] and read back in the probe chapter's shape.
+#            Also pins: a file with its own probe chapters is left alone, the
+#            `chapter_detect` setting turns the pass off, the playing file is
+#            read first, the status poll carries the chapters to the open
+#            player, and the UI/help name the switch.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
+use RepoSource;
+
+my $root = repo_root();
+require "$root/lib/JawnOS/Domain/Chapter.pm";
+require "$root/lib/JawnOS/Domain/Subtitle.pm";
+
+sub cue {
+	my ($start, $end, $text) = @_;
+	return { start => $start, end => $end, text => $text };
+}
+
+# A twenty-minute file with three stretches of quiet long enough to be scene
+# turns (around 5, 10 and 15 minutes). The detector should put a boundary near
+# each and name the chapter after the first line that follows it.
+my @cues;
+for (my $t = 0; $t < 1200; $t += 3) {
+	next if ($t > 295 && $t < 325) || ($t > 595 && $t < 625) || ($t > 895 && $t < 925);
+	push @cues, cue($t, $t + 2.5, 'Line ' . int($t / 3) . ' in this scene');
+}
+
+my $chapters = subs::music_chapters_from_cues(\@cues, 1250);
+ok(ref $chapters eq 'ARRAY' && scalar @{$chapters} >= 3, 'a long file gets chapters');
+is($chapters->[0]->{'start_time'}, 0, 'the first chapter starts at zero');
+cmp_ok($chapters->[-1]->{'end_time'}, '>=', 1200, 'the last reaches the end of the file');
+
+my $previous = -1;
+for my $chapter ( @{$chapters} ) {
+	cmp_ok($chapter->{'end_time'}, '>', $chapter->{'start_time'}, 'a chapter ends after it starts');
+	cmp_ok($chapter->{'start_time'}, '>', $previous, 'chapters move forward');
+	$previous = $chapter->{'start_time'};
+	ok(length $chapter->{'tags'}->{'title'}, 'every chapter has a title');
+}
+
+my @starts = map { $_->{'start_time'} } @{$chapters};
+ok((grep { abs($_ - 310) <= 20 } @starts), 'the quiet near five minutes is a boundary');
+ok((grep { abs($_ - 610) <= 20 } @starts), 'and the one near ten minutes');
+ok((grep { abs($_ - 910) <= 20 } @starts), 'and the one near fifteen');
+
+# The line after a boundary names its chapter, not the interjection before it.
+my @titled = map { cue($_ * 3, $_ * 3 + 2, 'Short ' . $_) } 0 .. 130;
+push @titled, cue(400, 402, 'Oh.');
+push @titled, cue(405, 407, 'Where were you last night?');
+my $titled = subs::music_chapters_from_cues(\@titled, 900);
+ok(scalar @{$titled} >= 2, 'a file with a quiet still chapters');
+isnt($titled->[1]->{'tags'}->{'title'}, 'Oh.', 'an interjection does not become the title');
+
+# Too short, or too few lines, is not a chaptered file.
+my @short = map { cue($_ * 3, $_ * 3 + 2, 'Short line ' . $_) } 0 .. 40;
+is_deeply(subs::music_chapters_from_cues(\@short, 150), [], 'a short clip has no chapters');
+is_deeply(subs::music_chapters_from_cues([ cue(0, 2, 'one') ], 1000), [],
+	'a handful of lines is not a chaptered file');
+
+# No long quiet: boundaries snap to the nearest line so a chapter never starts
+# mid-sentence.
+my @dense;
+for my $i (0 .. 400) {
+	push @dense, cue($i * 3, $i * 3 + 2.5, 'Dense line ' . $i);
+}
+my $dense = subs::music_chapters_from_cues(\@dense, 1205);
+cmp_ok(scalar @{$dense}, '>=', 3, 'continuous dialogue still gets chapters');
+
+# The stored form is compact and comes back in the probe's shape.
+my $encoded = subs::music_chapters_encode($chapters);
+my $decoded = subs::music_chapters_decode($encoded);
+is(scalar @{$decoded}, scalar @{$chapters}, 'the round trip keeps the count');
+is($decoded->[0]->{'start_time'}, $chapters->[0]->{'start_time'}, 'and the first start');
+like($decoded->[0]->{'tags'}->{'title'}, qr/\S/, 'and a title');
+like($decoded->[0]->{'id'}, qr/^subtitle_/, 'and a chapter id');
+is_deeply(subs::music_chapters_decode('not json'), [], 'garbage decodes empty');
+is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards span is dropped');
+
+# The switch: only `off` turns the pass off.
+{
+	local *subs::setting_grabber = sub { return 'off' };
+	is(subs::music_chapters_enabled(), 0, 'the setting off turns the pass off');
+}
+{
+	local *subs::setting_grabber = sub { return undef };
+	is(subs::music_chapters_enabled(), 1, 'a missing setting leaves the pass on');
+}
+{
+	local *subs::setting_grabber = sub { return 'on' };
+	is(subs::music_chapters_enabled(), 1, 'an explicit on keeps it on');
+}
+
+# The WebVTT parser lifts timing and words, and skips the header block.
+{
+	my $vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello there friend\n\n"
+		. "00:00:05.000 --> 00:00:07.000\nSecond line\n";
+	my $parsed = subs::music_chapters_vtt_cues($vtt);
+	is(scalar @{$parsed}, 2, 'the parser reads both cues');
+	is($parsed->[0]->{'start'}, 1, 'with seconds from a VTT stamp');
+	is($parsed->[1]->{'text'}, 'Second line', 'and the words');
+	is_deeply(subs::music_chapters_vtt_cues('WEBVTT'), [], 'a header alone has no cues');
+}
+
+# A set writes every portable key and a get finds the first list.
+{
+	my %store;
+	local *subs::music_media_keys = sub { return [ 'key_one', 'key_two' ] };
+	local *subs::setting_grabber = sub {
+		my ($params) = @_;
+		return $store{ $params->{'setting'} };
+	};
+	local *subs::setting_setter = sub {
+		my ($params) = @_;
+		$store{ $params->{'setting'} } = $params->{'value'};
+		return 1;
+	};
+	my $saved = subs::music_chapters_set({ filename => 'episode.mp4' }, $chapters);
+	cmp_ok(scalar @{$saved}, '>=', 3, 'the set answers the stored list');
+	like($store{'key_one'}, qr/^\[\[/, 'the value is the compact JSON');
+	my $found = subs::music_chapters_get({ filename => 'episode.mp4' });
+	is(scalar @{$found}, scalar @{$saved}, 'a get reads it back');
+}
+
+# One file: read the cues and file the list, but never shadow a file that names
+# its own chapters, and never read a file twice.
+{
+	my %store;
+	local *subs::music_media_keys = sub { return [ 'k' ] };
+	local *subs::setting_grabber = sub { my ($p) = @_; return $store{ $p->{'setting'} } };
+	local *subs::setting_setter = sub {
+		my ($p) = @_;
+		$store{ $p->{'setting'} } = $p->{'value'};
+		return 1;
+	};
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/episode.mp4";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} 'x';
+	close $fh;
+
+	local *subs::music_chapters_probe = sub { return { duration => 1250, embedded => 0 } };
+	local *subs::music_chapters_cues = sub { return \@cues };
+	my $count = subs::music_chapters_detect_file($file);
+	cmp_ok($count, '>=', 3, 'a file with text subtitles gets chapters stored');
+	ok(length $store{'k'}, 'the list reached the storage');
+}
+
+{
+	my %store;
+	local *subs::music_media_keys = sub { return [ 'k' ] };
+	local *subs::setting_grabber = sub { my ($p) = @_; return $store{ $p->{'setting'} } };
+	local *subs::setting_setter = sub { return 1 };
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/episode.mp4";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} 'x';
+	close $fh;
+	local *subs::music_chapters_probe = sub { return { duration => 1250, embedded => 4 } };
+	local *subs::music_chapters_cues = sub { die 'the file has its own chapters' };
+	is(subs::music_chapters_detect_file($file), 0, 'a file with its own chapters is skipped');
+}
+
+# The folder report counts what it found and what it skipped.
+{
+	local *subs::music_intro_episode_files = sub { return () };
+	my $report = subs::music_chapters_detect_folder('/no/such/folder', undef);
+	is($report->{'files'}, 0, 'a missing folder is an empty pass');
+}
+
+# --- the scan folds the pass in --------------------------------------------
+my $intro = read_file("$root/lib/JawnOS/Domain/Intro.pm");
+like($intro, qr/my \$chapters_on = eval \{ &music_chapters_enabled\(\) \}/,
+	'the scan reads the chapter switch');
+like($intro, qr/&music_chapters_detect_one\(\$priority, \$write_progress\)/,
+	'the playing file is read first');
+like($intro, qr/&music_chapters_detect_folder\(\$folder, \$write_progress\)/,
+	'the season gets its own chapter pass');
+like($intro, qr/chapters => \(\$chapters->\{'chapters'\} \/\/ 0\) \+ 0/,
+	'the job reports its chapter count');
+like($intro, qr/\$windows\{'chapters'\}/, 'the status poll carries the chapters');
+
+my ($status_block) = $intro =~ /(sub music_intro_scan_status.*?\n})/s;
+like($status_block // '', qr/music_chapters_get/, 'the status reads the file\'s chapters');
+
+# --- the row draws probe chapters first, then the detected list -------------
+my $song = read_file("$root/perl/Music/07_song_maker.pl");
+like($song, qr/sub music_row_chapters/, 'the row fills chapters from the detected list');
+like($song, qr/return \$f if scalar \@\{\$probe\};/, 'a file with probe chapters wins');
+like($song, qr/&music_row_chapters\(\$f\);/, 'the probe and archive paths both merge');
+like($song, qr/chapters => \(ref \$f->\{'chapters'\} eq 'ARRAY'\)/,
+	'the manifest entry carries the merged list');
+
+# --- the domain map, the switch, the player and the help -------------------
+my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
+like($loader, qr/JawnOS::Domain::Chapter' for qw\([^)]*music_chapters_from_cues/,
+	'the domain map names the chapter helpers');
+
+my $conf = read_file("$root/templates/apps/music/configuration.html.ep");
+like($conf, qr/id="music_chapter_detect"/, 'the Detection section has the switch');
+like($conf, qr/chapter_detect.*eq 'off'/, 'the switch defaults to on');
+
+my $js = read_file("$root/public/js/music.js");
+like($js, qr/phase === 'chapters'/, 'the player paints the chapter phase');
+like($js, qr/T\('Reading chapters'\)/, 'with a chapter label');
+like($js, qr/function musicIntroApplyStatusChapters/, 'the status poll applies chapters');
+like($js, qr/#music_chapter_detect/, 'the switch saves its setting');
+like($js, qr/setting: 'chapter_detect'/, 'under the setting the scan reads');
+
+my $help = read_file("$root/perl/help/topics_apps.pl");
+like($help, qr/Detect chapters/, 'the help names the switch');
+like($help, qr/get them from its subtitles/, 'and says chapters come from subtitles');
+like($help, qr/Reading chapters/, 'and names the phase');
+
+done_testing();

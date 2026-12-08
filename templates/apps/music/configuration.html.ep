@@ -44,6 +44,11 @@
 		<span class="music_cfg_check_label"><%= &subs::ui('Auto-detect') %></span>
 		<span class="music_cfg_check_hint"><%= &subs::ui('Find intros and end credits the first time a show or film is played') %></span>
 	</label>
+	<label class="music_cfg_check">
+		<input type="checkbox" id="music_chapter_detect" <%= (defined $crate->{'settings'}->{'chapter_detect'} && $crate->{'settings'}->{'chapter_detect'} eq 'off') ? '' : 'checked' %>>
+		<span class="music_cfg_check_label"><%= &subs::ui('Detect chapters') %></span>
+		<span class="music_cfg_check_hint"><%= &subs::ui('Make chapters from the subtitles when a film has none of its own') %></span>
+	</label>
 </div>
 <div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::lang('music.playback') %></h4>

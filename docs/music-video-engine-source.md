@@ -379,6 +379,18 @@ decodes; for AVI/general MKV/MPG it cannot. Slice 2 needs either an engine/ffmpe
 `<track>` on the overlay, or the theatre leaves them out and says so. Chapters and tiles read the probe's `duration`
 (`music_video_probe`, `perl/Music/04_music_websockets.pl:1003`) and keep working; only the text track is at risk.
 
+A file with no chapters of its own gets them from its subtitles. The chapter pass
+(`lib/JawnOS/Domain/Chapter.pm`) runs inside the intro/credits scan, reads the
+file's WebVTT sidecar (or extracts the first text subtitle stream beside the
+file), and starts a chapter wherever the dialogue falls quiet long enough to be
+a scene turn, aimed at one every five minutes and never shorter than two. Each is
+named after the first real line spoken in it, cut to a label. The result is
+stored under the same portable per-file keys as an intro window, so a copy on
+another machine or an archive finds it; a file whose probe already names chapters
+is left alone. `chapter_detect` (`off` in the Music Detection settings) turns the
+pass off, and a file with no text subtitle stream at all is skipped rather than
+transcribed, so whisper stays the person's own choice.
+
 ### 10.5 Library gate
 
 Re-add `avi`, `mpg`, `mpeg`, `mkv` to `%playable_suffix` (`perl/Music.pl:63`) only when this machine serves the

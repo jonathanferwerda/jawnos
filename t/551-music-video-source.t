@@ -41,6 +41,9 @@ sub random_string_creator { return 'test' . int(rand(1_000_000)) }
 sub music_intro_lookup { return undef }
 sub music_credits_lookup { return undef }
 sub music_marks_get { return [] }
+# The chapter lookup reads the same settings store (it is folded into the
+# intro/credits scan); answer "no detected chapters" without touching it.
+sub music_chapters_get { return [] }
 # The now-playing type lookup runs one query; answer it by the file name it
 # searched for, and leave a name with no answer as no row.
 sub db_query {

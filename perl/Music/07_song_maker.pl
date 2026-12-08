@@ -78,6 +78,21 @@ sub music_song_thumb($f, $remote_uuid) {
 	return '';
 }
 
+# The chapters a card and the theatre draw. A file's own probe chapters are the
+# authority; when it has none, the chapter pass's subtitle-derived list (stored by
+# content digest under the same portable keys as a window) fills the row. Audio
+# rows never read it: the strip is a video thing.
+sub music_row_chapters($f) {
+	return $f unless ref $f eq 'HASH';
+	return $f unless (($f->{'type'} // '') eq 'video');
+	my $info = ref $f->{'info'} eq 'HASH' ? $f->{'info'} : {};
+	my $probe = ref $info->{'chapters'} eq 'ARRAY' ? $info->{'chapters'} : [];
+	return $f if scalar @{$probe};
+	my $detected = &subs::music_chapters_get($f);
+	$f->{'chapters'} = $detected if ref $detected eq 'ARRAY' && scalar @{$detected};
+	return $f;
+}
+
 # The compact description of one track. The queue is made of these, not of the
 # rendered cards: a scroll can replace every card without changing this list,
 # and the player's next/previous/restore all read it. Only the fields a card
@@ -108,7 +123,8 @@ sub music_manifest_entry($f, $remote_uuid) {
 		display_meta => $f->{'display_meta'} || '',
 		duration => defined $info->{'duration'} ? $info->{'duration'} : '',
 		thumb => &music_song_thumb($f, $remote_uuid),
-		chapters => (ref $info->{'chapters'} eq 'ARRAY') ? $info->{'chapters'} : [],
+		chapters => (ref $f->{'chapters'} eq 'ARRAY') ? $f->{'chapters'}
+			: ((ref $info->{'chapters'} eq 'ARRAY') ? $info->{'chapters'} : []),
 		archive => $f->{'archive'} ? 1 : 0,
 		probed => $f->{'probed'} ? 1 : 0,
 		# The archive's portable identity and content digest travel with the row:
@@ -294,6 +310,7 @@ sub music_song_probe($ctx, $f) {
 		if (($f->{'type'} // '') eq 'video') {
 			$f->{'intro'} = &subs::music_intro_lookup($f, $info);
 			$f->{'credits'} = &subs::music_credits_lookup($f, $info);
+			&music_row_chapters($f);
 		}
 		$f->{'marks'} = &subs::music_marks_get($f);
 		return $f;
@@ -373,6 +390,7 @@ sub music_song_probe($ctx, $f) {
 		if (($f->{'type'} // '') eq 'video');
 	$f->{'credits'} = &subs::music_credits_lookup($f, $f->{'info'})
 		if (($f->{'type'} // '') eq 'video');
+	&music_row_chapters($f);
 	# Marks are chapters the person dropped; a track's own probe never carries
 	# them, so they are read from the same shared settings as a window. An audio
 	# row off the current track is read by its path and archive place only: the

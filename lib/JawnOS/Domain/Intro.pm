@@ -650,15 +650,25 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 	# Read the playing file first: its windows are filed at once and the status
 	# route carries them to the open player, so the first playback can skip even
 	# while the rest of the season is still being read. The credits pass for that
-	# file runs here too, before the season's full passes.
+	# file runs here too, before the season's full passes. Chapters are cheap (they
+	# read the subtitles, not the picture), so they go first and the strip can fill
+	# in while the credits OCR still runs.
+	my $chapters_on = eval { &music_chapters_enabled() } ? 1 : 0;
 	if (!$credits_only && length $priority) {
 		&music_intro_priority_detect($folder, $priority, $write_progress);
+		&music_chapters_detect_one($priority, $write_progress) if $chapters_on;
 		eval { &music_credits_detector_run($folder, $priority, $write_progress) } if &music_credits_tools();
 	}
 
 	my $intro;
 	unless ($credits_only) {
 		$intro = &music_window_detector_capture('scripts/intro_detect.pl', $folder, '', $write_progress);
+	}
+	my $chapters = { ok => 1, files => 0, chapters => 0, skipped => 0 };
+	if ($chapters_on) {
+		$chapters = $credits_only
+			? &music_chapters_detect_one($file, $write_progress)
+			: &music_chapters_detect_folder($folder, $write_progress);
 	}
 	my $credits = &music_credits_detector_run($folder, $file, $write_progress);
 	&log_writer('credits detect: ' . $credits->{'skipped'}) if $credits->{'skipped'};
@@ -680,6 +690,7 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 		ok       => $ok,
 		episodes => $written + 0,
 		credits  => ($credits->{'episodes'} // 0) + 0,
+		chapters => ($chapters->{'chapters'} // 0) + 0,
 		skipped  => ($credits->{'skipped'} // ''),
 		error    => $error,
 	};
@@ -824,6 +835,11 @@ sub music_intro_scan_status($folder, $file, $credits_only = 0) {
 	if (defined $file && length $file) {
 		$windows{'intro'} = &music_window_get('intro', { filename => $file }) || undef;
 		$windows{'credits'} = &music_window_get('credits', { filename => $file }) || undef;
+		# The chapter pass files a file's chapters while the scan still runs, so the
+		# same poll lets the open player draw its strip. A file with its own probe
+		# chapters never reads this; the client only applies it to an empty row.
+		my $chapters = &music_chapters_get({ filename => $file });
+		$windows{'chapters'} = (ref $chapters eq 'ARRAY' && scalar @{$chapters}) ? $chapters : undef;
 	}
 	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0, credits_cached => 0, %windows };
 	return $idle unless defined $folder && length $folder && -d $folder;
