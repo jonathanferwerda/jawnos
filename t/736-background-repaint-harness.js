@@ -11,6 +11,7 @@ const vm = require('vm');
 const src = fs.readFileSync(process.argv[2], 'utf8');
 let clears = 0;
 let draws = 0;
+const sources = [];
 const ctx = {
 	save() {},
 	restore() {},
@@ -31,6 +32,7 @@ function ImageFake() {
 	const self = this;
 	Object.defineProperty(this, 'src', { set(value) {
 		self._src = value;
+		sources.push(value);
 		if (self.onload) { self.onload(); }
 	} });
 }
@@ -47,4 +49,13 @@ const c1 = clears, d1 = draws;
 sandbox.backgroundPrinter({ __specs: { wallpaper: picture } }, {});
 const c2 = clears, d2 = draws;
 sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'landscape', url: '/y.jpg', opacity: 1 } } }, {});
-console.log(JSON.stringify({ c1, d1, c2, d2, c3: clears, d3: draws }));
+// A press is held against an appointment poll already in flight with the old
+// picture; the painter must use the held pick, not the late answer.
+windowRef.displayWallpaperHold = {
+	value: 'landscape:held',
+	pick: { kind: 'landscape', url: '/held.jpg', opacity: 1, value: 'landscape:held' },
+	until: Date.now() + 60000
+};
+sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'landscape', url: '/old.jpg', opacity: 1, value: 'landscape:old' } } }, {});
+const held_src = sources.length ? sources[sources.length - 1] : null;
+console.log(JSON.stringify({ c1, d1, c2, d2, c3: clears, d3: draws, held_src }));

@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js perl/help/topics_apps.pl
 # covers:    The Display app: a misc setting reads the device row first, then its
 #            class, then the house row; the wallpaper catalog and pick; and the
 #            route, help, menu and script wiring.
@@ -165,5 +165,10 @@ like($misc6, qr/\$appts->\{'__specs'\}->\{'wallpaper'\} = eval \{ &subs::wallpap
 my $timeshift_js = read_file("$repo/public/js/manager/manager/07_timeshift.js");
 like($timeshift_js, qr/Object\.assign\(\{\}, response\['__specs'\] \|\| \{\}, respons\['__specs'\]\)/,
 	'the nothing-new answer merges into the last specs so a missing picture is not wiped');
+like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
+	'the nothing-new pass repaints the fresh pick instead of waiting for a full pass');
+my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
+like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an in-flight answer');
+like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
 
 done_testing();

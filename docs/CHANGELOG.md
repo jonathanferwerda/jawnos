@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4847 - display: paint a new wallpaper on the next short-circuit pass
 - v0.1.4846 - stage: add the scene store and real step runner
 - v0.1.4845 - display: stop blanking the wallpaper on every poll
 - v0.1.4844 - clock: point the time-machine help at Display for the wallpaper

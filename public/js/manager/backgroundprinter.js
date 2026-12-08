@@ -13,6 +13,15 @@ function backgroundPrinter(appts,respons) {
 	canvas = document.getElementById('background');
 	var ctx = canvas.getContext('2d');
 	var specs = appts['__specs'] || {};
+	// A press on a Display tile paints at once, but an appointment poll already
+	// in flight carries the old pick and would undo it. Hold the just-pressed
+	// value for a few seconds; clear the hold as soon as the server agrees.
+	var hold = (typeof window !== 'undefined') ? window.displayWallpaperHold : null;
+	if (hold && hold.pick && Date.now() < hold.until) {
+		var incoming = specs.wallpaper ? specs.wallpaper['value'] : '';
+		if (incoming !== hold.value) { specs = { wallpaper: hold.pick }; }
+		else { window.displayWallpaperHold = null; }
+	}
 	var source = backgroundSource(specs);
 
 	// the canvas has to be on screen before it can be measured - a hidden

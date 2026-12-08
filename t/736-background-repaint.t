@@ -29,5 +29,6 @@ is($result->{'c2'}, $result->{'c1'}, 'the same picture again does not clear the 
 is($result->{'d2'}, $result->{'d1'}, 'and does not redraw it');
 cmp_ok($result->{'c3'}, '>', $result->{'c2'}, 'a different picture clears again');
 cmp_ok($result->{'d3'}, '>', $result->{'d2'}, 'and redraws');
+is($result->{'held_src'}, '/held.jpg', 'a held pick wins over an old in-flight answer');
 
 done_testing();

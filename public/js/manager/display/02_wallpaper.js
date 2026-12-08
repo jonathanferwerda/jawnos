@@ -60,6 +60,15 @@ function displayWallpaperApply(device, value) {
 		}
 		if (on) { $('#background').show(); }
 		displayWallpaperPaint(pick);
+		// Hold the pressed pick for a few seconds: an appointment poll already in
+		// flight may carry the previous picture and would otherwise repaint it.
+		if (typeof window !== 'undefined' && pick) {
+			window.displayWallpaperHold = {
+				value: pick.value || value,
+				pick: pick,
+				until: Date.now() + 8000
+			};
+		}
 	});
 }
 

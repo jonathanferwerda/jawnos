@@ -532,6 +532,14 @@ function calculator() {
 						// last full specs so a picture/backgrounds it does not repeat is not
 						// wiped from the view.
 						response['__specs'] = Object.assign({}, response['__specs'] || {}, respons['__specs']);
+						// The short-circuit still carries the fresh Display pick; paint it now
+						// rather than waiting for the next full pass, which can be 30 s away
+						// and used to leave the old wallpaper up. The painter leaves the
+						// same picture alone, so a poll that changed nothing costs no repaint.
+						if (typeof backgroundPrinter === 'function'
+							&& localStorage.getItem('background_images') == 'on') {
+							backgroundPrinter(response, response);
+						}
 					}
 				}
 			}
