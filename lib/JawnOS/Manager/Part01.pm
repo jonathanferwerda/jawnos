@@ -218,14 +218,14 @@ sub record_audio_stop($data) {
 # phrase neither can read, or one that lands exactly on the epoch without naming
 # it - is handed to the guide to interpret, and the view travels where it says.
 sub time_machine_read {
-	my ($spec, $timestamp, $deep) = @_;
+	my ($spec, $timestamp, $deep, $time_only) = @_;
 	return undef unless defined $spec && $spec =~ /\S/;
 	$timestamp = &subs::rightNow() unless defined $timestamp;
 	my $ms = &subs::resolve_when($spec, $timestamp);
 	# a date with a name still attached ("sept 11 attacks") is an event, not that
 	# date: the guide reads it, and the plain date is kept only if it has nothing
 	if (defined $ms && &subs::date_leftover($subs::resolve_when_residual) && $deep) {
-		my $guide = &guide_time_machine($spec, $timestamp);
+		my $guide = &guide_time_machine($spec, $timestamp, $time_only);
 		$ms = $guide if defined $guide;
 	}
 	if (!defined $ms) {
@@ -279,7 +279,7 @@ sub time_machine_read {
 	# really read; that is not a moment the person named
 	$ms = undef if defined $ms && $ms == 0 && $spec !~ /\b(?:1970|epoch|unix)\b/i;
 	if (!defined $ms && $deep) {
-		my $guide = &guide_time_machine($spec, $timestamp);
+		my $guide = &guide_time_machine($spec, $timestamp, $time_only);
 		$ms = $guide if defined $guide;
 	}
 	return $ms;
@@ -697,8 +697,12 @@ sub person_birthday_of {
 # appointment_writer, so alarms, budgets and any embedded relay all fire).
 # Without a guide model the phrase is left unread (undef).
 sub guide_time_machine {
-	my ($spec, $timestamp) = @_;
-	my $key = lc $spec;
+	my ($spec, $timestamp, $time_only) = @_;
+	# A time-only read (the Guide resolving a phrase) shares the model and the
+	# cache with the full time machine but not the create half: its answer must
+	# never become an appointment, and a create cached here must never leak into
+	# the full view. The mode is part of the key so the two stay apart.
+	my $key = ($time_only ? "time\0" : '') . lc $spec;
 	return $time_machine_guide_cache{$key} if exists $time_machine_guide_cache{$key};
 	my $ms;
 	my $model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
@@ -711,20 +715,33 @@ sub guide_time_machine {
 			$dossier = 'Here is what their records show for "' . join(' ', @words) . '": ' . &help_search_summary($found) . '. ';
 		}
 		my $birthday = ($config->{'birthday'} ? ('Their birthday is ' . $config->{'birthday'} . '. ') : '');
-		my $system = 'You are the time machine inside JawnOS. The person typed a phrase that names a moment, or asks you to start or log something. '
-			. 'Right now it is ' . $now_text . ' in local time. ' . $birthday . $dossier
-			. 'If the phrase names a person or an event, past or future ("Abraham Lincoln\'s birthday", "the day the Berlin Wall fell", "when the first world war ended"), use what you know of history and give the moment it names - including the hour and minute when history records one (the moment JFK was shot, the hour the armistice took effect). For a period or an era that has no single day (the American Revolution, the Renaissance), give the moment it began. '
-			. 'If the phrase names no time of day, keep the present time of day. A bare amount of time with no direction ("6 months", "2 hours") points into the past; a leading minus points ahead. '
-			. 'Reply with ONE JSON action and nothing else: '
-			. '{"action":"time","when":"YYYY-MM-DD HH:MM:SS"} naming the moment the phrase means in local time, to travel there; '
-			. 'or {"action":"create","app":"lunch","title":"Lunch","when":"in 20 minutes","type":"start","duration":"20 minutes"} to make an appointment, when they ask you to start, begin or log something ("type" is start, record or command for something the alarm fires; "duration" is how long it lasts, only when they say it - give a plain positive length, the tree stores it as the negative accrual itself). '
-			. 'If the phrase names no moment and asks for nothing, reply {"action":"time","when":"unknown"}';
+		my $system;
+		if ($time_only) {
+			$system = 'You are the time machine inside JawnOS. The person typed a phrase that names a moment. '
+				. 'Right now it is ' . $now_text . ' in local time. ' . $birthday . $dossier
+				. 'If the phrase names a person or an event, past or future ("Abraham Lincoln\'s birthday", "the day the Berlin Wall fell", "when the first world war ended"), use what you know of history and give the moment it names - including the hour and minute when history records one (the moment JFK was shot, the hour the armistice took effect). For a period or an era that has no single day (the American Revolution, the Renaissance), give the moment it began. '
+				. 'If the phrase names no time of day, keep the present time of day. A bare amount of time with no direction ("6 months", "2 hours") points into the past; a leading minus points ahead. '
+				. 'Reply with ONE JSON action and nothing else: '
+				. '{"action":"time","when":"YYYY-MM-DD HH:MM:SS"} naming the moment the phrase means in local time. '
+				. 'Do not create, start, log, schedule or make anything; always answer with action "time". '
+				. 'If the phrase names no moment, reply {"action":"time","when":"unknown"}';
+		}
+		else {
+			$system = 'You are the time machine inside JawnOS. The person typed a phrase that names a moment, or asks you to start or log something. '
+				. 'Right now it is ' . $now_text . ' in local time. ' . $birthday . $dossier
+				. 'If the phrase names a person or an event, past or future ("Abraham Lincoln\'s birthday", "the day the Berlin Wall fell", "when the first world war ended"), use what you know of history and give the moment it names - including the hour and minute when history records one (the moment JFK was shot, the hour the armistice took effect). For a period or an era that has no single day (the American Revolution, the Renaissance), give the moment it began. '
+				. 'If the phrase names no time of day, keep the present time of day. A bare amount of time with no direction ("6 months", "2 hours") points into the past; a leading minus points ahead. '
+				. 'Reply with ONE JSON action and nothing else: '
+				. '{"action":"time","when":"YYYY-MM-DD HH:MM:SS"} naming the moment the phrase means in local time, to travel there; '
+				. 'or {"action":"create","app":"lunch","title":"Lunch","when":"in 20 minutes","type":"start","duration":"20 minutes"} to make an appointment, when they ask you to start, begin or log something ("type" is start, record or command for something the alarm fires; "duration" is how long it lasts, only when they say it - give a plain positive length, the tree stores it as the negative accrual itself). '
+				. 'If the phrase names no moment and asks for nothing, reply {"action":"time","when":"unknown"}';
+		}
 		my ($text, $err) = &subs::evaluation_model_call_role('help_assistant', $system, $spec, &subs::ai_role_thinking_effective('help_assistant'));
 		if ($text) {
 			my $action = &subs::json_from_model($text);
 			$action = { action => 'time', when => $text } unless $action && $action->{'action'};
 			my $act = $action->{'action'};
-			if ($act eq 'create' && $spec =~ /\b(?:start|begin|log|record|add|create|schedule|make|new|remind)\b/i) {
+			if ($act eq 'create' && !$time_only && $spec =~ /\b(?:start|begin|log|record|add|create|schedule|make|new|remind)\b/i) {
 				my $when_ms = &guide_when_ms($action->{'when'});
 				my $app = &subs::unformat_name($action->{'app'} || $action->{'title'} || 'appointment');
 				my $title = $action->{'title'} || '';

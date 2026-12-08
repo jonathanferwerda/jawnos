@@ -66,11 +66,25 @@
 #notifications_app .notifications_app_appt_off:hover { border-color: var(--accent-line, var(--line)); }
 #notifications_app .notifications_app_appt_off[disabled] { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
 #notifications_app .notifications_app_appt_empty { opacity: .7; padding: 14px 6px; }
+#notifications_app .notifications_app_reminders_view { overflow-y: auto; padding-right: 4px; }
+#notifications_app .notifications_app_reminder { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6); background-color: var(--panel-2, rgba(127,127,127,.06)); overflow-wrap: anywhere; }
+#notifications_app .notifications_app_reminder_head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; }
+#notifications_app .notifications_app_reminder_label { font-size: 15px; }
+#notifications_app .notifications_app_reminder_time { font-size: 12px; opacity: .65; }
+#notifications_app .notifications_app_reminder_meta { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; opacity: .78; }
+#notifications_app .notifications_app_reminder_rings { display: inline-block; }
+#notifications_app .notifications_app_reminder_app { display: inline-block; }
+#notifications_app .notifications_app_reminder_silent { opacity: .8; }
+#notifications_app .notifications_app_reminder_delete { flex: 0 0 auto; align-self: flex-start; font: inherit; font-size: 12px; padding: 4px 10px; cursor: var(--jawnos-cursor-pointer, pointer); color: inherit; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .4); background-color: var(--panel); }
+#notifications_app .notifications_app_reminder_delete:hover { border-color: var(--accent-line, var(--line)); }
+#notifications_app .notifications_app_reminder_delete[disabled] { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+#notifications_app .notifications_app_reminders_empty { opacity: .7; padding: 14px 6px; }
 </style>
 <div id="notifications_app" app="notifications">
 	<div class="notifications_app_tabs" role="tablist" aria-label="<%= &subs::ui('Notification views') %>">
 		<button type="button" class="notifications_app_tab is-active" id="notifications_app_tab_main" role="tab" aria-selected="true" aria-controls="notifications_app_view_main" data-notifications-view="main"><%= &subs::ui('Main') %></button>
 		<button type="button" class="notifications_app_tab" id="notifications_app_tab_appointments" role="tab" aria-selected="false" aria-controls="notifications_app_view_appointments" data-notifications-view="appointments"><%= &subs::ui('Appointments') %></button>
+		<button type="button" class="notifications_app_tab" id="notifications_app_tab_reminders" role="tab" aria-selected="false" aria-controls="notifications_app_view_reminders" data-notifications-view="reminders"><%= &subs::ui('Reminders') %></button>
 	</div>
 	<div id="notifications_app_view_main" class="notifications_app_view notifications_app_main_view" role="tabpanel" aria-labelledby="notifications_app_tab_main" data-notifications-view-panel="main">
 		<div class="notifications_app_toolbar">
@@ -115,6 +129,13 @@
 				</details>
 			<% } %>
 		</div>
+	</div>
+	<div id="notifications_app_view_reminders" class="notifications_app_view notifications_app_reminders_view" role="tabpanel" aria-labelledby="notifications_app_tab_reminders" data-notifications-view-panel="reminders" hidden>
+		<div class="notifications_app_toolbar">
+			<button type="button" class="notifications_app_reminders_refresh" id="notifications_app_reminders_refresh" hint="<%= &subs::ui('Reload the reminders') %>"><%= &subs::ui('Refresh') %></button>
+		</div>
+		<div id="notifications_app_reminders_list" class="notifications_app_list"></div>
+		<div id="notifications_app_reminders_note" class="notifications_app_note"></div>
 	</div>
 </div>
 <script>

@@ -913,6 +913,13 @@ my %GUIDE_WORD_NUMBER = (
 	thirty => 30, forty => 40, fifty => 50,
 );
 
+# Date::Parse reads some weekday names but not "next", and a named weekday with
+# no hour should keep the present time of day rather than a time it was not given.
+my %GUIDE_WEEKDAY = (
+	sunday => 0, monday => 1, tuesday => 2, wednesday => 3,
+	thursday => 4, friday => 5, saturday => 6,
+);
+
 sub guide_resolve_when($when) {
 	my $now = &subs::rightNow();
 	return $now unless defined $when && length $when;
@@ -933,6 +940,35 @@ sub guide_resolve_when($when) {
 	# the box's UTC: parse them in the configured house zone, as the clock and the
 	# day-bounds helper do.
 	my $restore_zone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	# "next tuesday at 3pm", "monday", "this friday around 9": the next
+	# occurrence of the weekday, at the written hour, or at the present time of
+	# day when no hour is given. Read here, in the house zone, because str2time
+	# does not read "next" and would keep a time it was not given.
+	if ($s =~ /^(next|this)?\s*(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?:\s+(?:at|around|about|by)\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?)?$/) {
+		my ($modifier, $word, $hour, $min, $ap) = ($1, $2, $3, $4, $5);
+		my @d = localtime($now / 1000);
+		my ($h, $mi, $sec) = ($d[2], $d[1], $d[0]);
+		my $has_time = 0;
+		if (defined $hour) {
+			($h, $mi, $sec) = ($hour + 0, ($min // 0) + 0, 0);
+			$h += 12 if defined $ap && lc($ap) eq 'pm' && $h < 12;
+			$h = 0   if defined $ap && lc($ap) eq 'am' && $h == 12;
+			$has_time = 1;
+		}
+		my $ahead = ($GUIDE_WEEKDAY{$word} - $d[6] + 7) % 7;
+		# A weekday named without an hour means the next one, not "now" when
+		# today already is that weekday.
+		$ahead = 7 if $ahead == 0 && !$has_time;
+		my $epoch = eval { int(POSIX::mktime($sec, $mi, $h, $d[3] + $ahead, $d[4], $d[5])) };
+		# a named hour already behind us today means the same weekday next week
+		if (defined $epoch && $has_time && $epoch * 1000 <= $now) {
+			$epoch = eval { int(POSIX::mktime($sec, $mi, $h, $d[3] + $ahead + 7, $d[4], $d[5])) };
+		}
+		if (defined $epoch) {
+			$restore_zone->() if ref $restore_zone eq 'CODE';
+			return $epoch * 1000;
+		}
+	}
 	# Date::Parse reads a written date but not "tomorrow at 9am"; the shared
 	# resolver reads the day-words, so let it answer those in the same house zone.
 	my $dayword = ($s =~ /^(?:yesterday|today|tonight|tomorrow|tom)\b/)
@@ -940,7 +976,13 @@ sub guide_resolve_when($when) {
 	my $t = eval { str2time($spoken) };
 	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return $dayword if defined $dayword;
-	return $t ? $t * 1000 : $now;
+	return $t * 1000 if $t;
+	# neither the day-words, the weekday reader nor Date::Parse could read it:
+	# ask the time machine's own resolver (the interface behind /manager/ago), in
+	# time-only mode so resolving a phrase can never write an appointment.
+	my $machine = eval { &Manager::time_machine_read($spoken, $now, 1, 1) };
+	return $machine if defined $machine && $machine > 0;
+	return $now;
 }
 
 # The Guide's `remind` tool speaks to the associate through a Clock

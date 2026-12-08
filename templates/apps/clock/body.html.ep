@@ -100,7 +100,7 @@
 							</label>
 							<label class="clock_field clock_alarm_machines">
 								<span><%= &subs::lang('shared_with') %></span>
-								<div class="clock_machine_list" role="group" aria-label="<%= &subs::lang('shared_with') %>">
+								<div class="clock_machine_list" role="group" aria-label="<%= &subs::lang('shared_with') %>" hint="Shared with">
 									<% foreach my $m ( @{$machines} ) { %>
 										<% my $on = $on_machine{$m->{'value'}} ? 1 : 0; %>
 										<button type="button" class="clock_machine<%= $on ? ' on' : '' %>" data-machine="<%= $m->{'value'} %>" aria-pressed="<%= $on ? 'true' : 'false' %>"><%= $m->{'label'} %></button>
@@ -184,7 +184,7 @@
 				</label>
 				<label class="clock_field clock_timer_machines_field" style="display:none;">
 					<span><%= &subs::lang('shared_with') %></span>
-					<div class="clock_machine_list" role="group" aria-label="<%= &subs::lang('shared_with') %>">
+					<div class="clock_machine_list" role="group" aria-label="<%= &subs::lang('shared_with') %>" hint="Shared with">
 						<% foreach my $m ( @{$machines} ) { %>
 							<% my $on = $m->{'me'} ? 1 : 0; %>
 							<button type="button" class="clock_machine<%= $on ? ' on' : '' %>" data-machine="<%= $m->{'value'} %>"<%== $m->{'me'} ? ' data-me="1"' : '' %> aria-pressed="<%= $on ? 'true' : 'false' %>"><%= $m->{'label'} %></button>

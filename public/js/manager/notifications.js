@@ -65,7 +65,7 @@ $(document).on('change', '#notifications_app_filter', function() {
 // appointments announce notifications. Switching is a class/attribute change,
 // never a page load, so an open window keeps its scroll and its search.
 function notificationsAppShowView(view) {
-	if (view !== 'appointments') { view = 'main'; }
+	if (view !== 'appointments' && view !== 'reminders') { view = 'main'; }
 	$('[data-notifications-view-panel]').each(function() {
 		var mine = $(this).attr('data-notifications-view-panel') === view;
 		$(this).prop('hidden', !mine);
@@ -74,6 +74,7 @@ function notificationsAppShowView(view) {
 		var mine = $(this).attr('data-notifications-view') === view;
 		$(this).toggleClass('is-active', mine).attr('aria-selected', mine ? 'true' : 'false');
 	});
+	if (view === 'reminders') { notificationsAppRemindersLoad(); }
 }
 
 $(document).on('click', '.notifications_app_tab', function() {
@@ -160,4 +161,112 @@ $(document).on('click', '.notifications_app_appt_off', function() {
 			button.prop('disabled', false);
 			notificationsAppApptNote(jawnosT('That could not be saved.'));
 		});
+});
+
+// --- Reminders view ------------------------------------------------------
+// The Clock's future notifications are the shared reminders: the same rows
+// its own window lists, read from the same state route. They are not notices
+// that already happened, so they get their own view and can be deleted here.
+function notificationsAppRemindersEsc(text) {
+	return $('<div>').text(text === undefined || text === null ? '' : String(text)).html();
+}
+
+function notificationsAppRemindersNote(text) {
+	$('#notifications_app_reminders_note').text(text || '');
+}
+
+function notificationsAppRemindersTime(endsAt) {
+	if (!endsAt) { return ''; }
+	var date = new Date(endsAt);
+	if (isNaN(date.getTime())) { return ''; }
+	return date.toLocaleString();
+}
+
+// A notification names the machines that should see it. 'all' is every machine,
+// a signatorial resolves through the state's own list, and a row that names none
+// is this machine (the same reading the Clock's own window uses).
+function notificationsAppRemindersMachineLabel(state, value) {
+	var machines = (state && state.machines) || [];
+	for (var i = 0; i < machines.length; i++) {
+		var machine = machines[i] || {};
+		if ((machine.value || '') === value) { return machine.label || value; }
+	}
+	return value;
+}
+
+function notificationsAppRemindersTargets(state, timer) {
+	var values = (timer && timer.machines) || [];
+	var names = [];
+	for (var i = 0; i < values.length; i++) {
+		var value = values[i];
+		if (value === 'all') { names.push(jawnosT('Every machine')); }
+		else { names.push(notificationsAppRemindersMachineLabel(state, value)); }
+	}
+	if (!names.length) { names.push(jawnosT('Me')); }
+	return names.join(', ');
+}
+
+function notificationsAppRemindersRender(state) {
+	state = state || {};
+	var timers = state.timers || [];
+	var html = '';
+	var count = 0;
+	for (var i = 0; i < timers.length; i++) {
+		var timer = timers[i] || {};
+		if (timer.kind !== 'notification') { continue; }
+		count++;
+		var uuid = timer.uuid || '';
+		html += '<div class="notifications_app_reminder" data-uuid="' + notificationsAppRemindersEsc(uuid) + '">';
+		html += '<div class="notifications_app_reminder_head">';
+		html += '<b class="notifications_app_reminder_label">' + notificationsAppRemindersEsc(timer.label || '') + '</b>';
+		html += '<span class="notifications_app_reminder_time">' + notificationsAppRemindersEsc(notificationsAppRemindersTime(timer.ends_at)) + '</span>';
+		html += '</div>';
+		html += '<div class="notifications_app_reminder_meta">';
+		html += '<span class="notifications_app_reminder_rings">' + notificationsAppRemindersEsc(jawnosT('Rings') + ': ' + notificationsAppRemindersTargets(state, timer)) + '</span>';
+		if (timer.app) {
+			html += '<span class="notifications_app_reminder_app">' + notificationsAppRemindersEsc(jawnosT('link_appointment') + ': ' + String(timer.app).replace(/_/g, ' ')) + '</span>';
+		}
+		if (timer.silent) { html += '<span class="notifications_app_reminder_silent">' + notificationsAppRemindersEsc(jawnosT('Mute')) + '</span>'; }
+		html += '</div>';
+		html += '<button type="button" class="notifications_app_reminder_delete" data-uuid="' + notificationsAppRemindersEsc(uuid) + '" hint="' + notificationsAppRemindersEsc(jawnosT('Delete this reminder')) + '">' + notificationsAppRemindersEsc(jawnosT('Delete')) + '</button>';
+		html += '</div>';
+	}
+	if (!count) {
+		html = '<div class="notifications_app_reminders_empty">' + notificationsAppRemindersEsc(jawnosT('No reminders are set.')) + '</div>';
+	}
+	notificationsAppRemindersNote('');
+	$('#notifications_app_reminders_list').html(html);
+}
+
+function notificationsAppRemindersLoad() {
+	$.ajax({
+		url: '/manager/clock/state',
+		type: 'GET',
+		dataType: 'json',
+		success: function(state) { notificationsAppRemindersRender(state); },
+		error: function() { notificationsAppRemindersNote(jawnosT('The reminders could not be loaded.')); }
+	});
+}
+
+$(document).on('click', '#notifications_app_reminders_refresh', function() {
+	notificationsAppRemindersLoad();
+});
+
+$(document).on('click', '.notifications_app_reminder_delete', function() {
+	var button = $(this);
+	var uuid = button.attr('data-uuid');
+	if (!uuid || button.prop('disabled')) { return; }
+	button.prop('disabled', true);
+	notificationsAppRemindersNote('');
+	$.ajax({
+		url: '/manager/clock/timer',
+		type: 'POST',
+		dataType: 'json',
+		data: { action: 'delete', uuid: uuid },
+		success: function() { notificationsAppRemindersLoad(); },
+		error: function() {
+			button.prop('disabled', false);
+			notificationsAppRemindersNote(jawnosT('That could not be saved.'));
+		}
+	});
 });
