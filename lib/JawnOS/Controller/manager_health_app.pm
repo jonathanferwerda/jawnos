@@ -16,22 +16,9 @@ use warnings;
 use utf8;
 use Mojo::JSON qw(decode_json encode_json);
 
-# The zones the outline exposes, and the ailments that may sit on them.
-our %health_zone_names = map { $_ => 1 } qw(
-	chest upper_back stomach lower_back abdomen buttocks
-	thigh_left thigh_right shin_left shin_right
-	upper_arm_left upper_arm_right forearm_left forearm_right
-	pelvis hip_left hip_right shoulder_left shoulder_right
-	head neck knee_left knee_right elbow_left elbow_right
-	wrist_left wrist_right ankle_left ankle_right
-	hand_left hand_right face jaw throat ear_left ear_right
-	foot_left foot_right eye_left eye_right
-	finger_left finger_right toe_left toe_right mind
-);
-our %health_kind_names = map { $_ => 1 } qw(
-	pain headache sore_throat cold flu fever swelling numbness
-	stiffness fatigue anxiety low_mood joy
-);
+# The body zones, the ailments and the old-zone aliases live in Domain::Feel
+# (subs::health_zone_names / health_kind_names / health_zone_alias), asked for
+# at the point of use so the window and the voice writer share one list.
 # The garments the outline can wear. A wardrobe article names one of these kinds;
 # the body draws one garment for the kind, however many articles share it.
 our @health_clothing_ids = qw(
@@ -39,16 +26,6 @@ our @health_clothing_ids = qw(
 	trousers jeans shorts socks boots shoes
 );
 our %health_clothing_names = map { $_ => 1 } @health_clothing_ids;
-
-# Zones the first slice used before the body was split into parts. An experience
-# saved on one of them lands on the nearest new part instead of being dropped,
-# both when it is written and when the record is read.
-our %health_zone_alias = (
-	left_arm  => 'upper_arm_left',
-	right_arm => 'upper_arm_right',
-	left_leg  => 'thigh_left',
-	right_leg => 'thigh_right',
-);
 
 # What a profile field may be called in the Me app's measurements. The first name
 # that has a value wins. A key ending _cm/_in/_kg/_lb carries its own unit.
@@ -121,8 +98,8 @@ sub action_92315 {
 		next unless ref $e eq 'HASH';
 		my $zone = $e->{'zone'} // '';
 		my $kind = $e->{'kind'} // '';
-		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
-		next unless $health_zone_names{$zone} && $health_kind_names{$kind};
+		$zone = subs::health_zone_alias()->{$zone} if exists subs::health_zone_alias()->{$zone};
+		next unless subs::health_zone_names()->{$zone} && subs::health_kind_names()->{$kind};
 		my $sev = $e->{'severity'};
 		$sev = 0.6 unless (defined $sev && $sev =~ /^[0-9]+(?:\.[0-9]+)?$/);
 		$sev = 1 if $sev > 1;
@@ -234,7 +211,7 @@ sub action_92319 {
 			$c->render(json => { ok => 0, error => 'no such appointment' });
 			return;
 		}
-		$zone = '' unless $health_zone_names{$zone};
+		$zone = '' unless subs::health_zone_names()->{$zone};
 		my $map = _health_appointment_zones();
 		if (length $zone) { $map->{$uuid} = $zone; }
 		else { delete $map->{$uuid}; }
@@ -493,7 +470,7 @@ sub action_92331 {
 
 	if ($op eq 'place') {
 		my $zone = $c->param('zone') || '';
-		$zone = '' unless $health_zone_names{$zone};
+		$zone = '' unless subs::health_zone_names()->{$zone};
 		if (length $zone) { $zones->{$uuid} = $zone; }
 		else { delete $zones->{$uuid}; }
 		&subs::setting_setter({ app => 'health', setting => 'appointment_zones', value => encode_json($zones) });
@@ -1077,8 +1054,8 @@ sub _health_experiences {
 	foreach my $e ( @{$list} ) {
 		next unless ref $e eq 'HASH';
 		my $zone = $e->{'zone'} // '';
-		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
-		next unless $health_zone_names{$zone} && $health_kind_names{ $e->{'kind'} // '' };
+		$zone = subs::health_zone_alias()->{$zone} if exists subs::health_zone_alias()->{$zone};
+		next unless subs::health_zone_names()->{$zone} && subs::health_kind_names()->{ $e->{'kind'} // '' };
 		my %row = ( %{$e}, zone => $zone );
 		$row{'uuid'} = &subs::random_string_creator(18) unless ($row{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,80}$/;
 		delete $row{'appt_uuid'} unless ($row{'appt_uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
@@ -1096,7 +1073,7 @@ sub _health_appointment_zones {
 	foreach my $uuid ( keys %{$map} ) {
 		next unless (defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/);
 		my $zone = $map->{$uuid} // '';
-		next unless $health_zone_names{$zone};
+		next unless subs::health_zone_names()->{$zone};
 		$clean{$uuid} = $zone;
 	}
 	return \%clean;
@@ -1186,7 +1163,7 @@ sub _health_safe_appointment {
 	$notes = '' if ref $notes;
 	my $zone = $zones->{$uuid} // $data->{'zone'} // '';
 	$zone = '' if ref $zone;
-	$zone = '' unless (defined $zone && $health_zone_names{$zone});
+	$zone = '' unless (defined $zone && subs::health_zone_names()->{$zone});
 	my $ts = $row->{'timestamp'} // '';
 	$ts = 0 unless $ts =~ /^[0-9]+$/;
 	return {
@@ -1281,10 +1258,10 @@ sub _health_feel_clean {
 		my $subtype = lc(_health_text($row->{'subtype'} // '', 20));
 		$subtype = '' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
 		my $kind = lc(_health_text($row->{'kind'} // '', 40));
-		$kind = '' unless $health_kind_names{$kind};
+		$kind = '' unless subs::health_kind_names()->{$kind};
 		my $zone = $row->{'zone'} // '';
-		$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
-		$zone = '' unless $health_zone_names{$zone};
+		$zone = subs::health_zone_alias()->{$zone} if exists subs::health_zone_alias()->{$zone};
+		$zone = '' unless subs::health_zone_names()->{$zone};
 		push @out, {
 			feeling => $feeling,
 			($subtype ? (subtype => $subtype) : ()),

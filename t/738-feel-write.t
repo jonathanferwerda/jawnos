@@ -59,16 +59,14 @@ my @wrote;
 	like($r->{'error'}, qr/name/, 'and says why');
 }
 
-# ------------------------------------------- the vocabulary matches the window
+# ------------------------------------------- the window uses this one copy
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
-my ($zone_src) = $controller =~ /our %health_zone_names = map \{ \$_ => 1 \} qw\((.*?)\);/s;
-my @ctrl_zones = sort grep { length } split /\s+/, ($zone_src // '');
-is_deeply([ sort keys %{ &subs::health_zone_names() } ], \@ctrl_zones,
-	'the domain and controller zone lists agree');
-my ($kind_src) = $controller =~ /our %health_kind_names = map \{ \$_ => 1 \} qw\((.*?)\);/s;
-my @ctrl_kinds = sort grep { length } split /\s+/, ($kind_src // '');
-is_deeply([ sort keys %{ &subs::health_kind_names() } ], \@ctrl_kinds,
-	'the domain and controller kind lists agree');
+unlike($controller, qr/our %health_zone_names/, 'the controller no longer keeps its own zone list');
+unlike($controller, qr/our %health_kind_names/, 'nor its own kind list');
+unlike($controller, qr/our %health_zone_alias/, 'nor its own alias map');
+like($controller, qr/subs::health_zone_names\(\)/, 'it asks the Domain for the zones');
+like($controller, qr/subs::health_kind_names\(\)/, 'and the kinds');
+like($controller, qr/subs::health_zone_alias\(\)/, 'and the aliases');
 is(&subs::health_zone_alias()->{'left_arm'}, 'upper_arm_left', 'the old arm zone maps to its part');
 
 # --------------------------------------------- the voice brain calls the writer
