@@ -221,6 +221,18 @@ write_file("$sys/class/power_supply/AC/online", "0\n");
 	subs::power_auto_set(1);
 }
 
+# --- a restart is not a boot ------------------------------------------------
+# The saved row still matches and the boot id is unchanged, so the dedupe would
+# skip the first tick. The sleep rules are not in that row, so a fresh process
+# takes the plan once and is idempotent again.
+{
+	local $subs::power_start_applied = 0;
+	my $first = subs::power_plan_tick();
+	ok($first->{'dry_run'}, 'the first tick after a start takes the saved plan again');
+	my $second = subs::power_plan_tick();
+	is($second->{'skipped'}, 'already applied', 'and the next tick is a no-op again');
+}
+
 # --- the master switch -----------------------------------------------------
 {
 	my $off = subs::power_manage_set(0);

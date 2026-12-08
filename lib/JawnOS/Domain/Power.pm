@@ -24,6 +24,11 @@ our $power_status_memo;
 # the next ten-second tick, and a daemon that started by itself within a minute.
 our $power_manager_probed_at;
 
+# A process start is not a boot: the boot id is unchanged and the applied row
+# still matches. The sleep rules are not in that row, so the first tick after a
+# start takes the plan once.
+our $power_start_applied;
+
 # The sleep and display choices. Values are stored in minutes; 0 is Never.
 # Each is a closed set, so a request value never reaches the helper unchecked.
 our @power_screen_timeouts = (0, 1, 2, 5, 10, 15, 30);
@@ -1293,14 +1298,25 @@ sub power_plan_tick {
 	my $wanted = &power_plans_for_source($config, $source);
 	my $last = &power_last_applied();
 	my $boot = &power_boot_id();
-	return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'})
-		if length $boot && (($last->{'boot'} // '') ne $boot);
+	if (length $boot && (($last->{'boot'} // '') ne $boot)) {
+		$power_start_applied = 1;
+		return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
+	}
+	# A restart is not a boot, and the saved row still matches, so the dedupe
+	# below would skip the first apply. The lid ownership and the deep-suspend
+	# write are not in that row, so take the plan once after each process start.
+	if (!$power_start_applied) {
+		$power_start_applied = 1;
+		return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
+	}
 	if (!defined $power_manager_probed_at || time - $power_manager_probed_at >= 60) {
 		$power_manager_probed_at = time;
 		my $manager = &power_manager();
 		my $active = ref $manager eq 'HASH' && ref $manager->{'units'} eq 'ARRAY' ? $manager->{'units'} : [];
-		return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'})
-			if @{$active} && $wanted->{'plan'} ne 'auto';
+		if (@{$active} && $wanted->{'plan'} ne 'auto') {
+			$power_start_applied = 1;
+			return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
+		}
 	}
 	return { ok => 1, skipped => 'auto is off' } unless $config->{'auto'};
 	return { ok => 1, skipped => 'already applied' }
