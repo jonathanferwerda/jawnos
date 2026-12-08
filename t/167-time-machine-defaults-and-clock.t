@@ -68,9 +68,9 @@ like($keyboard, qr/<option value="<%=\s*\$span\s*%>"<%=\s*\$span eq 'fifteenminu
 	'the scope select marks fifteen minutes');
 like($keyboard, qr/<select name="filter" id="filter">.*?\$m eq 'all' \? ' selected' : ''/s,
 	'the type select marks All');
-like($keyboard, qr/<select id="accounts" style="max-width: 50%;">\s*\n\s*<option value="all" selected>All<\/option>/,
+like($keyboard, qr/<select id="accounts"[^>]*>\s*\n\s*<option value="all" selected>All<\/option>/,
 	'the account select keeps All selected');
-like($keyboard, qr/<select id="projects" style="max-width: 50%">\s*\n\s*<option value="all" selected>All<\/option>/,
+like($keyboard, qr/<select id="projects"[^>]*>\s*\n\s*<option value="all" selected>All<\/option>/,
 	'the project select keeps All selected');
 
 # --- the header and taskbar clock tick every second -------------------------

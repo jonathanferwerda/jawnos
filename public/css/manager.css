@@ -1841,14 +1841,6 @@ body.full_app_mode .window_fullview_exit { display: none !important; }
 	.window_view { width: 100%; }
 }
 
-#timeshift_viewer {
-	background-color: var(--panel);
-	font-size: 26px;
-}
-#timeshift {
-	width: 100%;
-}
-
 #track_title {
 	height: 46px;
 	font-size: 32px;

@@ -183,10 +183,10 @@ $(document).on('click','#appt_view_toggle', function() {
 	if (sessionStorage.getItem('appt_view_toggle') == 'on') {
 		sessionStorage.setItem('appt_view_toggle', 'off')
 		localStorage.setItem('appt_view_toggle', 'off');
-		view.css({ 'background-color': '' });
+		view.removeClass('on');
 	}
 	else {
-		view.css({ 'background-color': 'green' });
+		view.addClass('on');
 		sessionStorage.setItem('appt_view_toggle', 'on');
 		localStorage.setItem('appt_view_toggle', 'on');
 	}

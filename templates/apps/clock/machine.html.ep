@@ -1,43 +1,53 @@
-<%# The time machine, moved here from the keyboard's delorean panel. It
-    reads the same #time_machine and #timeshift inputs the leaderboard and the
+<%# The time machine, moved here from the keyboard's delorean panel. It reads
+    the same #time_machine and #timeshift inputs the leaderboard and the
     taskbar clock use; the accounts, projects and span pickers are supplied by
-    the Clock action. %>
-    The controls are the desk's own time machine: the layout and sort pickers, the
-    shift and its scope, the movement and account/project filters. #time_machine
-    and #timeshift are read by manager.js and time_preview.js wherever they sit,
-    so the Clock tab needs no handler of its own; the accounts and projects come
-    from the Clock action. The wallpaper and its opacity live in the Display app,
-    not here.
+    the Clock action. The controls are the desk's own time machine: the layout
+    and sort pickers, the shift and its scope, the movement and account/project
+    filters. #time_machine and #timeshift are read by manager.js and
+    time_preview.js wherever they sit, so the Clock tab needs no handler of its
+    own; the accounts and projects come from the Clock action. The wallpaper and
+    its opacity live in the Display app, not here. %>
 
-			<button id="i" class="now">now</button>
-			<button id="calculate_it">M</button>
-			<button id="appt_view_toggle">V</button>
-			<input style="width:60%" class="time_machine" id="time_machine" placeholder="Time Machine"></input><br>
+<div class="clock_machine_panel">
+	<div class="clock_machine_card clock_machine_quick">
+		<button type="button" id="i" class="now clock_machine_button" hint="<%= &subs::ui('Back to the present') %>"><%= &subs::ui('Now') %></button>
+		<button type="button" id="calculate_it" class="clock_machine_button" hint="<%= &subs::ui('Refresh the view now') %>"><%= &subs::ui('Refresh') %></button>
+		<button type="button" id="appt_view_toggle" class="clock_machine_button clock_machine_toggle" hint="<%= &subs::ui('Show or hide appointments on the desk') %>"><%= &subs::ui('Appointments') %></button>
+	</div>
 
-			<!-- here, because these templates will be linked to user's keyboards which are encoded in their pictures -->
-			<script>
-				var ago_time;
-				$(document).on('change', '#time_machine', function() {
-					var time_machine = $(this).val();
-					var timestamp = Date.now();
-					clearTimeout(ago_time);
-					ago_time = setTimeout(function() {
-						var ago = $(this).val();
-						$.ajax({
-							url: '/manager/ago',
-							type: 'GET',
-							data: { time_machine: time_machine, timestamp: timestamp },
-							success: function(response) {
-								localStorage.setItem('time_machine', time_machine );
-							}
-						});
-					});
+	<div class="clock_machine_field">
+		<span><%= &subs::lang('time_machine') %></span>
+		<input type="text" class="time_machine" id="time_machine" placeholder="<%= &subs::lang('time_machine') %>">
+	</div>
+
+	<!-- here, because these templates will be linked to user's keyboards which are encoded in their pictures -->
+	<script>
+		var ago_time;
+		$(document).on('change', '#time_machine', function() {
+			var time_machine = $(this).val();
+			var timestamp = Date.now();
+			clearTimeout(ago_time);
+			ago_time = setTimeout(function() {
+				var ago = $(this).val();
+				$.ajax({
+					url: '/manager/ago',
+					type: 'GET',
+					data: { time_machine: time_machine, timestamp: timestamp },
+					success: function(response) {
+						localStorage.setItem('time_machine', time_machine );
+					}
 				});
-				var appt_view_toggle = sessionStorage.getItem('appt_view_toggle');
-				if (appt_view_toggle == 'on') { $('#appt_view_toggle').css({ 'background-color': 'green' }) }
-			</script>
+			});
+		});
+		var appt_view_toggle = sessionStorage.getItem('appt_view_toggle');
+		if (appt_view_toggle == 'on') { $('#appt_view_toggle').addClass('on'); }
+	</script>
+
+	<div class="clock_machine_grid">
+		<label class="clock_machine_field">
+			<span><%= &subs::ui('Update every') %></span>
 			<select id="update_frequency">
-				<option value="no">NOPE!</option>
+				<option value="no"><%= &subs::ui('Off') %></option>
 				<option value="1000">1s</option>
 				<option value="3000" selected>3s</option>
 				<option value="5000">5s</option>
@@ -52,7 +62,9 @@
 				<option value="600000">10m</option>
 				<option value="1200000">20m</option>
 			</select>
-
+		</label>
+		<label class="clock_machine_field">
+			<span><%= &subs::ui('Layout') %></span>
 			<select name="layout" id="layout">
 				<option value="leaderboard">Leaderboard</option>
 				<option value="clockface">Clockface</option>
@@ -62,6 +74,9 @@
 				<option value="narrator">Narrator</option>
 				<option value="desk" selected><%= &subs::lang('layout.desktop') %></option>
 			</select>
+		</label>
+		<label class="clock_machine_field">
+			<span><%= &subs::ui('Sort') %></span>
 			<select name="sorts" id="sorts">
 				<option value="alphabetical">Alphabetical</option>
 				<option value="duration">Duration</option>
@@ -70,78 +85,107 @@
 				<option value="timestamp">Timestamp</option>
 				<option value="server_time">Server Time</option>
 			</select>
-			<br>
-			<input style="max-width: 90%" type="range" id="timeshift" step=1 max=20 min=-20 /><br>
-			<span id="timeshift_viewer"></span><br>
-			<select name="scope" id="scope">
-				<% foreach my $span ( &subs::time_span_picker() ) { %>
-					<option value="<%= $span %>"<%= $span eq 'fifteenminute' ? ' selected' : '' %>><%= &subs::time_span_label($span) %></option>
-				<% } %>
-			</select>
-			<select id="timeshift_scope" name="timeshift_scope">
-				<option value="Mill">Millenium</option>
-				<option value="C">Century</option>
-				<option value="D">Decades</option>
-				<option value="y">Years</option>
-				<option value="M">Months</option>
-				<option value="w">Weeks</option>
-				<option value="d">Days</option>
-				<option value="h">Hours</option>
-				<option value="m" selected>Minutes</option>
-				<option value="s">Seconds</option>
-				<option value="0">No Shift</option>
-			</select>
-			<select name="filter" id="filter">
-				<% foreach my $m ( @gb::movements ) { %>
-					<option value="<%= $m %>"<%= $m eq 'all' ? ' selected' : '' %>><%= ucfirst($m) %></option>
-				<% } %>
-			</select>
-			<br>
-			<select id="accounts" style="max-width: 50%;">
+		</label>
+	</div>
+
+	<div class="clock_machine_card">
+		<div class="clock_machine_field">
+			<span><%= &subs::ui('Shift') %></span>
+			<div class="clock_machine_shift">
+				<input type="range" id="timeshift" step=1 max=20 min=-20 />
+				<button type="button" id="timeshift_viewer" class="clock_machine_readout" hint="<%= &subs::ui('Apply this shift to the time machine') %>"></button>
+			</div>
+		</div>
+		<div class="clock_machine_grid">
+			<label class="clock_machine_field">
+				<span><%= &subs::ui('Scope') %></span>
+				<select name="scope" id="scope">
+					<% foreach my $span ( &subs::time_span_picker() ) { %>
+						<option value="<%= $span %>"<%= $span eq 'fifteenminute' ? ' selected' : '' %>><%= &subs::time_span_label($span) %></option>
+					<% } %>
+				</select>
+			</label>
+			<label class="clock_machine_field">
+				<span><%= &subs::ui('Shift unit') %></span>
+				<select id="timeshift_scope" name="timeshift_scope">
+					<option value="Mill">Millenium</option>
+					<option value="C">Century</option>
+					<option value="D">Decades</option>
+					<option value="y">Years</option>
+					<option value="M">Months</option>
+					<option value="w">Weeks</option>
+					<option value="d">Days</option>
+					<option value="h">Hours</option>
+					<option value="m" selected>Minutes</option>
+					<option value="s">Seconds</option>
+					<option value="0">No Shift</option>
+				</select>
+			</label>
+			<label class="clock_machine_field">
+				<span><%= &subs::ui('Type') %></span>
+				<select name="filter" id="filter">
+					<% foreach my $m ( @gb::movements ) { %>
+						<option value="<%= $m %>"<%= $m eq 'all' ? ' selected' : '' %>><%= ucfirst($m) %></option>
+					<% } %>
+				</select>
+			</label>
+		</div>
+	</div>
+
+	<div class="clock_machine_grid">
+		<label class="clock_machine_field">
+			<span><%= &subs::ui('Account') %></span>
+			<select id="accounts">
 				<option value="all" selected>All</option>
 				<% foreach my $a ( @{$accounts} ) { %>
 					<option value="<%= $a->{'app'} %>"><%= $a->{'formatted_name'} %></option>
 				<% } %>
 			</select>
-			<select id="projects" style="max-width: 50%">
+		</label>
+		<label class="clock_machine_field">
+			<span><%= &subs::ui('Project') %></span>
+			<select id="projects">
 				<option value="all" selected>All</option>
 				<% foreach my $a ( @{$projects} ) { %>
 					<option value="<%= $a->{'app'} %>"><%= $a->{'formatted_name'} %></option>
 				<% } %>
 			</select>
-			<br>
-			<span timestamp="<%= $c->session('warranty') %>" class="time"></span>
+		</label>
+	</div>
 
-			<%# The delorean's own switches, moved here with the time machine: the two
-			    sensitivities, the timestamps-only view, the ghost appointments, the
-			    clothesline and the walkman's global clock. Their ids and the
-			    .keyboard_sensitivity class are what keyboard.js already reads, so a
-			    change is saved on the spot. %>
-			<%
-			    my $trackpad = &subs::setting_grabber({ app => 'keyboard', setting => 'trackpad_sensitivity' });
-			    my $clothesline_sensitivity = &subs::setting_grabber({ app => 'keyboard', setting => 'clothesline_sensitivity' });
-			    my $in_view = &subs::setting_grabber({ app => 'keyboard', setting => 'timestamp_in_view' });
-			    my $ghosts = &subs::setting_grabber({ app => 'keyboard', setting => 'ghost_appointments' });
-			    my $clothesline_on = &subs::setting_grabber({ app => 'misc', setting => 'clothesline_on' });
-			    my $walkman_global = &subs::setting_grabber({ app => 'keyboard', setting => 'appt_walkman_global' });
-			    my $ghost_claim = &subs::work_claim('ghosts');
-			    $trackpad = '.02' unless (defined $trackpad && length $trackpad);
-			    $clothesline_sensitivity = '.4' unless (defined $clothesline_sensitivity && length $clothesline_sensitivity);
-			%>
-			<div class="clock_machine_settings">
-			    <h5><%= &subs::ui('View settings') %></h5>
-			    <label class="clock_machine_slider"><%= &subs::ui('Trackpad') %>
-			        <input type="range" class="keyboard_sensitivity" setting="trackpad_sensitivity" min=".002" max=".1" step=".002" value="<%= $trackpad %>"><span class="keyboard_sensitivity_viewer" setting="trackpad_sensitivity"><%= $trackpad %></span>
-			    </label>
-			    <label class="clock_machine_slider"><%= &subs::ui('Clothesline') %>
-			        <input type="range" class="keyboard_sensitivity" setting="clothesline_sensitivity" min=".05" max="2" step=".05" value="<%= $clothesline_sensitivity %>"><span class="keyboard_sensitivity_viewer" setting="clothesline_sensitivity"><%= $clothesline_sensitivity %></span>
-			    </label>
-			    <label class="clock_machine_switch"><input type="checkbox" id="timestamp_in_view"<% if ((defined $in_view ? $in_view : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Timestamps in view only') %></label>
-			    <label class="clock_machine_switch"><input type="checkbox" id="ghost_appointments"<% if ((defined $ghosts ? $ghosts : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Ghost appointments') %></label>
-			    <label class="clock_machine_switch"><input type="checkbox" id="clothesline_on"<% unless (defined $clothesline_on && $clothesline_on eq 'off') { %> checked<% } %>> <%= &subs::ui('Show clothesline') %></label>
-			    <label class="clock_machine_switch"><input type="checkbox" id="appt_walkman_global"<% if ((defined $walkman_global ? $walkman_global : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Appt walkman controls global time') %></label>
-			    <div class="ghosts_claim"><%= &subs::ui('Ghosts being sorted out:') %>
-			        <% if ($ghost_claim) { %>by <b><%= $ghost_claim->{'machine'} || $ghost_claim->{'by'} %></b> since <%= &subs::formatted_time($ghost_claim->{'at'}) %> <a href="#" class="work_claim_release" task="ghosts"><%= &subs::ui('release') %></a>
-			        <% } else { %>nobody <a href="#" class="work_claim_take" task="ghosts"><%= &subs::ui('take it') %></a><% } %>
-			    </div>
-			</div>
+	<span timestamp="<%= $c->session('warranty') %>" class="time"></span>
+
+	<%# The delorean's own switches, moved here with the time machine: the two
+	    sensitivities, the timestamps-only view, the ghost appointments, the
+	    clothesline and the walkman's global clock. Their ids and the
+	    .keyboard_sensitivity class are what keyboard.js already reads, so a
+	    change is saved on the spot. %>
+	<%
+	    my $trackpad = &subs::setting_grabber({ app => 'keyboard', setting => 'trackpad_sensitivity' });
+	    my $clothesline_sensitivity = &subs::setting_grabber({ app => 'keyboard', setting => 'clothesline_sensitivity' });
+	    my $in_view = &subs::setting_grabber({ app => 'keyboard', setting => 'timestamp_in_view' });
+	    my $ghosts = &subs::setting_grabber({ app => 'keyboard', setting => 'ghost_appointments' });
+	    my $clothesline_on = &subs::setting_grabber({ app => 'misc', setting => 'clothesline_on' });
+	    my $walkman_global = &subs::setting_grabber({ app => 'keyboard', setting => 'appt_walkman_global' });
+	    my $ghost_claim = &subs::work_claim('ghosts');
+	    $trackpad = '.02' unless (defined $trackpad && length $trackpad);
+	    $clothesline_sensitivity = '.4' unless (defined $clothesline_sensitivity && length $clothesline_sensitivity);
+	%>
+	<div class="clock_machine_card clock_machine_settings">
+		<h5><%= &subs::ui('View settings') %></h5>
+		<label class="clock_machine_slider"><%= &subs::ui('Trackpad') %>
+			<input type="range" class="keyboard_sensitivity" setting="trackpad_sensitivity" min=".002" max=".1" step=".002" value="<%= $trackpad %>"><span class="keyboard_sensitivity_viewer" setting="trackpad_sensitivity"><%= $trackpad %></span>
+		</label>
+		<label class="clock_machine_slider"><%= &subs::ui('Clothesline') %>
+			<input type="range" class="keyboard_sensitivity" setting="clothesline_sensitivity" min=".05" max="2" step=".05" value="<%= $clothesline_sensitivity %>"><span class="keyboard_sensitivity_viewer" setting="clothesline_sensitivity"><%= $clothesline_sensitivity %></span>
+		</label>
+		<label class="clock_machine_switch"><input type="checkbox" id="timestamp_in_view"<% if ((defined $in_view ? $in_view : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Timestamps in view only') %></label>
+		<label class="clock_machine_switch"><input type="checkbox" id="ghost_appointments"<% if ((defined $ghosts ? $ghosts : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Ghost appointments') %></label>
+		<label class="clock_machine_switch"><input type="checkbox" id="clothesline_on"<% unless (defined $clothesline_on && $clothesline_on eq 'off') { %> checked<% } %>> <%= &subs::ui('Show clothesline') %></label>
+		<label class="clock_machine_switch"><input type="checkbox" id="appt_walkman_global"<% if ((defined $walkman_global ? $walkman_global : '') eq 'checked') { %> checked<% } %>> <%= &subs::ui('Appt walkman controls global time') %></label>
+		<div class="ghosts_claim"><%= &subs::ui('Ghosts being sorted out:') %>
+			<% if ($ghost_claim) { %>by <b><%= $ghost_claim->{'machine'} || $ghost_claim->{'by'} %></b> since <%= &subs::formatted_time($ghost_claim->{'at'}) %> <a href="#" class="work_claim_release" task="ghosts"><%= &subs::ui('release') %></a>
+			<% } else { %>nobody <a href="#" class="work_claim_take" task="ghosts"><%= &subs::ui('take it') %></a><% } %>
+		</div>
+	</div>
+</div>

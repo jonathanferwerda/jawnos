@@ -142,6 +142,44 @@
 	.clock_world_day { font-size:11px; opacity:.65; text-align:right; }
 	.clock_world_delete { flex:0 0 auto; width:24px; height:24px; border:none; border-radius:50%; cursor:var(--jawnos-cursor-pointer, pointer); background:transparent; color:inherit; opacity:.5; }
 	.clock_world_delete:hover { opacity:1; background:var(--line); }
+
+	/* The time machine panel: the controls moved out of the keyboard's delorean
+	   panel, so they arrive as a bare form. These card/grid/row classes give
+	   them the same surface, border and corner treatment as the other faces,
+	   and each switch gets its own full-width row. */
+	.clock_machine_panel { display:flex; flex-direction:column; gap:12px; }
+	.clock_machine_card { display:flex; flex-direction:column; gap:8px; padding:8px 10px;
+		border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .55); background:var(--panel); }
+	.clock_machine_quick { flex-direction:row; flex-wrap:wrap; align-items:center; gap:6px; }
+	.clock_machine_grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px, 1fr)); gap:8px; }
+	.clock_machine_field { display:flex; flex-direction:column; gap:3px; min-width:0; }
+	.clock_machine_field > span { font-size:11px; opacity:.65; }
+	.clock_machine_field input, .clock_machine_field select { font:inherit; font-size:12px; width:100%; min-width:0; padding:5px 7px; color:inherit;
+		border:1px solid var(--line); border-radius:6px; background:var(--window, var(--panel)); }
+	.clock_machine_field input[type=range] { width:100%; padding:0; border:0; background:transparent; accent-color:#2f8f6d; }
+	.clock_machine_button { font:inherit; font-size:12px; padding:5px 11px; color:inherit; cursor:var(--jawnos-cursor-pointer, pointer);
+		border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .45); background:var(--window, var(--panel)); }
+	.clock_machine_button:hover { background:var(--line); }
+	.clock_machine_toggle.on { color:#fff; background-color:#2f8f6d; border-color:transparent; font-weight:600; }
+	.clock_machine_shift { display:flex; align-items:center; gap:10px; }
+	.clock_machine_shift input[type=range] { flex:1 1 auto; min-width:0; padding:0; border:0; background:transparent; accent-color:#2f8f6d; }
+	.clock_machine_readout { flex:0 0 auto; min-width:4ch; padding:3px 9px; font:inherit; font-size:13px; color:inherit;
+		cursor:var(--jawnos-cursor-pointer, pointer); text-align:center; font-variant-numeric:tabular-nums;
+		border:1px solid var(--line); border-radius:999px; background:var(--window, var(--panel)); }
+	.clock_machine_readout:hover { background:var(--line); }
+	.clock_machine_switch { display:flex; align-items:center; gap:9px; width:100%; padding:8px 2px; font-size:13px;
+		border-radius:6px; cursor:var(--jawnos-cursor-pointer, pointer); }
+	.clock_machine_switch + .clock_machine_switch { border-top:1px solid var(--line); }
+	.clock_machine_slider + .clock_machine_switch { border-top:1px solid var(--line); }
+	.clock_machine_switch:hover { background:var(--line); }
+	.clock_machine_switch input[type=checkbox] { flex:0 0 auto; width:16px; height:16px; margin:0; accent-color:#2f8f6d; }
+	.clock_machine_slider { display:flex; align-items:center; gap:9px; padding:8px 2px; font-size:12px; }
+	.clock_machine_slider input[type=range] { flex:1 1 auto; min-width:0; padding:0; border:0; background:transparent; accent-color:#2f8f6d; }
+	.clock_machine_slider .keyboard_sensitivity_viewer { flex:0 0 auto; min-width:3ch; text-align:right; opacity:.7; font-variant-numeric:tabular-nums; }
+	.clock_machine_settings h5 { margin:0 0 2px; font-size:12px; font-weight:600; opacity:.8; }
+	.clock_machine_panel .time { font-size:11px; opacity:.6; font-variant-numeric:tabular-nums; }
+	.ghosts_claim { padding:8px 2px 2px; border-top:1px solid var(--line); font-size:11px; opacity:.7; }
+	.ghosts_claim a { color:inherit; }
 	@media (max-width:520px) {
 		.clock_tab span { display:none; }
 		.clock_tab img { width:24px; height:24px; }
