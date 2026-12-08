@@ -527,7 +527,11 @@ setting:
 
 Phase 0 may decide to ship the first cut as a setting (like `audio_plan`) and migrate once the
 shape is stable. The important part is that the **scene payload is data** and the **runner is the
-only writer**; a browser must not keep the authoritative scene in memory.
+only writer**; a browser must not keep the authoritative scene in memory. The first store slice
+took that route: `JawnOS::Stage::Store` keeps `stage_scene`, `stage_mode` and `stage_run` as JSON
+on the settings table (definitions on `device => 'all'`, runs on the current signatorial), seeded
+with three scenes. The API is named for the records, so the table migration is a storage swap
+rather than a caller rewrite.
 
 ### 10.2 Routes and capabilities
 
@@ -711,15 +715,15 @@ Stage's kitchen scene still needs one thing:
 That was a small, testable slice and it made the first home scenes real. It landed with the first
 Stage page:
 
-**Landed:** the first no-op Stage slice is in the tree. `GET /manager/stage` renders the sample
-scene page, and `POST /manager/stage/run` resolves a scene's room mode and content overlay through
-`JawnOS::Stage::Mode` against the house level, returning the resolver's `values`/`reasons` and an
-empty `steps` list. When the scene carries a `music_query`, the run relays `play_music` with that
-query and the scene's `machine` through `Manager::remote_command_execute`, so the named machine
-searches its own library as this section asks. The `stage/run_scene` app action is registered
-(group `house`, confirmed before it runs), and `/manager/stage` is classified under the `stage`
-permission. Still missing: scene/device/show records, a runner with real steps, the live policy
-inputs (a call, an alarm, the padlock), the video and lighting decks, and the console's writes.
+The store/runner slice has now landed. `JawnOS::Stage::Store` keeps the scenes, modes and runs as
+settings collections (`stage_scene`/`stage_mode` on `device => 'all'`, `stage_run` on the current
+signatorial) and seeds Watch Movie, Music In The Kitchen and Party. `JawnOS::Stage::Runner`
+resolves the mode, executes the music step through the structured relay, records mode/volume steps
+without a device driver, handles delay/noop, names an unsupported step, and writes the run
+newest-first (capped at 20). The page reads the stored list and the last run;
+`GET /manager/stage/scenes` and `POST /manager/stage/scene` are the small read/save routes. Still
+missing: device/light drivers, the real `stage_scene`/`stage_mode`/`stage_run` tables, show cues,
+the console's writes, and the live alarm/padlock inputs.
 
 ### 11.2 The seam checklist
 
@@ -773,7 +777,8 @@ music target in §11.1.
 
 **Done when** both scenes run from the Guide and a read-only Stage page, each step reports
 `ok`/`skipped`/`failed`/`assumed`, IR steps are idempotent/force, and the kitchen track resolves
-through the Music library (local, remote or archive).
+through the Music library (local, remote or archive). The first cut (settings store, runner, page
+and last run) is in the tree; the device drivers, IR/pin steps and show cues are still open.
 
 ### Phase 2 — Home console and rooms (2 weeks)
 
@@ -930,6 +935,7 @@ and the only missing pieces are the drivers/UI — not the model.
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (new `stage` topic when the app lands) |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`) |
+| Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`) |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),

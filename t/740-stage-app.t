@@ -1,9 +1,10 @@
 # tests-for: lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Controller/manager_stage.pm templates/apps/stage.html.ep lib/JawnOS/Routes.pm lib/JawnOS/Domain/Access.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Stage/Mode.pm perl/gb/13_voice_actions_media.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/windows/01_storage.js
-# covers:    The first Stage slice: the help topic, the two route rows, the
+# covers:    The Stage app: the help topic, the two run/page route rows, the
 #            access and voice-group classification, the stage/run_scene app
-#            action, the page, the mode resolver result, a no-op run, a late
-#            night cap, and a music run that relays the scene's query/machine
-#            through Manager::remote_command_execute without searching locally.
+#            action, the store-backed page with its stored scenes and last-run
+#            note, the mode resolver result, a no-op run, a late night cap, and a
+#            music run that relays the scene's query/machine through the
+#            structured Manager::remote_command_execute without searching locally.
 
 use strict;
 use warnings;
@@ -20,11 +21,15 @@ my $root = root();
 
 # The domain layer is lazy: load the real definitions before the local stubs
 # below, or a later module load would replace a stub mid-test.
-subs::preload($_) for qw(ui format_name sound_house_level voice_action_group access_app_for_path);
+subs::preload($_) for qw(ui format_name sound_house_level voice_action_group access_app_for_path setting_grabber setting_setter rightNow signatorial_designer);
 
 require "$root/perl/help.pl";
 require 'JawnOS/Routes.pm';
 require 'JawnOS/Controller/manager_stage.pm';
+
+# The store keys runs by the machine's signatorial. A fixed test identity keeps
+# the run collection in the test's own row and off the sandbox identity path.
+local *subs::signatorial_designer = sub { return 'test-machine' };
 
 # ------------------------------------------------------------------ help topic
 my $topic = $help::topic{'stage'};
@@ -42,7 +47,7 @@ ok(-e "$root/templates/apps/stage.html.ep", 'the page the topic names exists');
 my $page = read_file("$root/templates/apps/stage.html.ep");
 like($page, qr/<div id="stage" app="stage">/, 'the page carries the app mount');
 like($page, qr/&subs::ui\('Stage'\)/, 'and the heading');
-like($page, qr/&subs::ui\('Sample scenes'\)/, 'it lists sample scenes');
+like($page, qr/&subs::ui\('Scenes'\)/, 'it lists the stored scenes');
 like($page, qr/&subs::ui\('The first slice'\)/, 'and says this is the first slice');
 unlike($page, qr/<script\b/, 'no JavaScript rides the page');
 
@@ -148,6 +153,7 @@ like($blocked, qr/blocking sound/, 'a blocked run says the house is blocking sou
 	}
 	sub render_to_string {
 		my ($self, %args) = @_;
+		$self->{'render'} = { %args };
 		$self->{'template'} = $args{'template'};
 		return '<div id="stage" app="stage"></div>';
 	}
@@ -167,6 +173,10 @@ package main;
 	my $c = FakeStageC->new({ timestamp => 123456, user_agent => 'test-agent' });
 	Manager::action_53100($c);
 	is($c->{'template'}, 'apps/stage', 'action_53100 renders the stage page');
+	is($c->{'render'}{'scenes'}[0]{'name'}, 'watch_movie', 'the page is handed the stored scenes');
+	ok((grep { ($_->{'name'} // '') eq 'music_in_the_kitchen' } @{ $c->{'render'}{'scenes'} || [] }),
+		'including the kitchen scene');
+	like($c->{'render'}{'note'}, qr/No scene has run/, 'and the last-run note');
 	ok(!ref $spec || ($spec->{'app'} // '') eq 'stage', 'the window is the Stage app');
 	is($c->{'json'}{'window'}{'app'}, 'stage', 'the answer wraps the window');
 	is($window_timestamp, 123456, 'and carries the request timestamp');

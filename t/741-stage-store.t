@@ -1,0 +1,399 @@
+# tests-for: lib/JawnOS/Stage/Store.pm lib/JawnOS/Stage/Runner.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm templates/apps/stage.html.ep lib/JawnOS/Stage/Mode.pm
+# covers:    The first Stage store and real runner: the three seeded scenes on
+#            the settings collection, get/save with the house name spelling,
+#            the compiled mode catalogue and a saved override, the newest-first
+#            run collection capped at 20, a music scene through the structured
+#            relay and its refusal, the mode/volume, delay, noop and unsupported
+#            step vocabulary, the policy gate, the page listing stored scenes
+#            and the last run, and the scenes/save routes.
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use JawnOSTest;
+use JawnOS::Stage::Store ();
+use JawnOS::Stage::Runner ();
+
+my $root = root();
+
+subs::preload($_) for qw(
+	ui format_name unformat_name sound_house_level
+	setting_grabber setting_setter rightNow signatorial_designer access_app_for_path
+);
+
+# The store keys runs by the machine's signatorial. A fixed test identity keeps
+# the run collection in the test's own row and off the sandbox identity path.
+local *subs::signatorial_designer = sub { return 'stage-store-test-machine' };
+
+require "$root/perl/help.pl";
+require 'JawnOS/Routes.pm';
+require 'JawnOS/Controller/manager_stage.pm';
+
+{
+	package FakeStageStoreC;
+	sub new {
+		my ($class, $params) = @_;
+		return bless { params => { %{ $params || {} } }, json => undef, render => {} }, $class;
+	}
+	sub param { my ($self, $name) = @_; return $self->{'params'}{$name}; }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'json'} = $args{'json'};
+		return $self;
+	}
+	sub render_to_string {
+		my ($self, %args) = @_;
+		$self->{'render'} = { %args };
+		return '<div id="stage" app="stage"></div>';
+	}
+}
+package main;
+
+# ------------------------------------------------------- the seeded scene list
+my $seeded = JawnOS::Stage::Store::stage_scene_list();
+is(scalar @{ $seeded }, 3, 'an empty scene store returns the three seeded scenes');
+my %seed = map { ($_->{'name'} // '') => $_ } @{ $seeded };
+ok($seed{'watch_movie'}, 'watch_movie is seeded');
+is($seed{'watch_movie'}{'room'}, 'living room', 'and belongs to the living room');
+is($seed{'watch_movie'}{'mode'}, 'movie', 'with the movie mode');
+ok($seed{'music_in_the_kitchen'}, 'the kitchen scene is seeded');
+is($seed{'music_in_the_kitchen'}{'room'}, 'kitchen', 'and belongs to the kitchen');
+is($seed{'music_in_the_kitchen'}{'mode'}, 'music', 'with the music mode');
+is($seed{'music_in_the_kitchen'}{'steps'}[0]{'type'}, 'music', 'and a music step');
+is($seed{'music_in_the_kitchen'}{'steps'}[0]{'query'}, '{music_query}',
+	'fed by the runtime music query');
+is($seed{'party'}{'mode'}, 'party', 'party has the party mode');
+
+# ----------------------------------------------------------- get and save
+is(JawnOS::Stage::Store::stage_scene_get('watch_movie')->{'name'}, 'watch_movie',
+	'a scene is found by its stored name');
+is(JawnOS::Stage::Store::stage_scene_get('Watch Movie')->{'name'}, 'watch_movie',
+	'and by the name a person reads');
+is(JawnOS::Stage::Store::stage_scene_get('music in the kitchen', 'Kitchen')->{'name'},
+	'music_in_the_kitchen', 'a room narrows the lookup in either spelling');
+ok(!JawnOS::Stage::Store::stage_scene_get('no such scene'), 'an unknown scene is not found');
+
+my $saved = JawnOS::Stage::Store::stage_scene_save({
+	name  => 'Test Scene',
+	room  => 'den',
+	mode  => 'music',
+	steps => [ { type => 'noop' } ],
+});
+ok($saved->{'ok'}, 'a scene saves');
+is($saved->{'scene'}{'name'}, 'test_scene', 'the stored name is the house spelling');
+is($saved->{'scene'}{'version'}, 1, 'the first save is version 1');
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 4,
+	'the first save keeps the seed and adds the scene');
+my $got = JawnOS::Stage::Store::stage_scene_get('test_scene');
+is($got->{'room'}, 'den', 'the saved room is read back');
+is($got->{'steps'}[0]{'type'}, 'noop', 'and the steps');
+
+my $again = JawnOS::Stage::Store::stage_scene_save({
+	name => 'test_scene', room => 'den', mode => 'music', steps => [],
+});
+is($again->{'scene'}{'version'}, 2, 'a second save increments the version');
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 4, 'and does not duplicate the name');
+
+my $partial_base = JawnOS::Stage::Store::stage_scene_save({
+	name => 'partial_probe', room => 'den', mode => 'movie',
+	steps => [ { type => 'noop' } ],
+});
+ok($partial_base->{'ok'}, 'a scene with steps saves');
+my $partial = JawnOS::Stage::Store::stage_scene_save({
+	name => 'partial_probe', room => 'parlour',
+});
+is($partial->{'scene'}{'room'}, 'parlour', 'a partial save writes the field it names');
+is($partial->{'scene'}{'steps'}[0]{'type'}, 'noop',
+	'and keeps the steps it did not name');
+is($partial->{'scene'}{'version'}, 2, 'with the version moving on');
+
+my $scene_raw = subs::setting_grabber({
+	app => 'stage', setting => 'stage_scene', device => 'all',
+});
+like($scene_raw, qr/test_scene/, 'the scene collection is on its settings row');
+
+# ------------------------------------------------------------------- modes
+my $modes = JawnOS::Stage::Store::stage_mode_list();
+is(scalar @{ $modes }, 6, 'the empty mode store returns the compiled six');
+my %mode = map { ($_->{'name'} // '') => $_ } @{ $modes };
+is($mode{'movie'}{'layer'}, 'room', 'movie keeps its compiled layer');
+is($mode{'movie'}{'volume'}, 30, 'and its compiled base');
+
+my $mode_saved = JawnOS::Stage::Store::stage_mode_save({ name => 'movie', volume => 42 });
+ok($mode_saved->{'ok'}, 'a mode saves');
+my $movie = JawnOS::Stage::Store::stage_mode_get('movie');
+is($movie->{'volume'}, 42, 'the saved value is read back');
+is($movie->{'layer'}, 'room', 'the compiled layer is kept when the save omits it');
+is($movie->{'version'}, 1, 'the first mode save is version 1');
+
+my $dinner = JawnOS::Stage::Store::stage_mode_save({
+	name => 'dinner', layer => 'room', volume => 28,
+});
+ok($dinner->{'ok'}, 'a new mode saves');
+is(JawnOS::Stage::Store::stage_mode_get('dinner')->{'volume'}, 28,
+	'and is part of the catalogue');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 7,
+	'the catalogue carries the compiled six plus the new mode');
+
+# ------------------------------------------------------------- run collection
+for my $i (1 .. 22) {
+	JawnOS::Stage::Store::stage_run_save({
+		scene => "run_$i", ok => 1, started => $i, finished => $i,
+	});
+}
+my $runs = JawnOS::Stage::Store::stage_run_list();
+is(scalar @{ $runs }, 20, 'the run collection is capped at 20');
+is($runs->[0]{'scene'}, 'run_22', 'and reads newest first');
+ok(!(grep { ($_->{'scene'} // '') eq 'run_1' } @{ $runs }), 'the oldest run fell off');
+
+# ------------------------------------------------------------------- runner
+# A no-op scene resolves the mode and records the run.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'watch_movie', { room => 'living room', mode => 'movie' },
+	);
+	ok($run->{'ok'}, 'a no-op scene runs');
+	is($run->{'scene'}, 'watch_movie', 'the scene is named');
+	is($run->{'room'}, 'living room', 'the room is named');
+	is($run->{'mode'}{'volume'}, 30, 'movie resolves to its base level');
+	is_deeply($run->{'steps'}, [], 'with no steps');
+	is($run->{'run_saved'}, 1, 'the run is written');
+	my $record = JawnOS::Stage::Store::stage_run_list()->[0];
+	is($record->{'scene'}, 'watch_movie', 'the newest run is the scene');
+	is($record->{'ok'}, 1, 'and records its success');
+	ok(defined $record->{'started'} && defined $record->{'finished'},
+		'with its start and finish');
+	cmp_ok($record->{'started'}, '<=', $record->{'finished'}, 'in the right order');
+}
+
+# The late-night context still caps the resolved values.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'watch_movie',
+		{ mode => 'movie', requested => 'action', late_night => 1 },
+	);
+	is($run->{'mode'}{'volume'}, 25, 'the night cap holds action audio at 25');
+	is($run->{'mode'}{'values'}{'bass'}, 2, 'the action bass survives the cap');
+}
+
+# A music scene uses the structured relay and carries its speech.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	my @calls;
+	my $local_search = 0;
+	local *Manager::remote_command_execute = sub {
+		my ($c, $action, $opts) = @_;
+		push @calls, { action => $action, opts => $opts };
+		return {
+			ok => 1, speech => 'now playing Elliott Smith on the kitchen machine',
+			machine => 'kitchen', path => '/music/play_search', title => 'Elliott Smith',
+		};
+	};
+	local *Manager::help_music_file = sub { $local_search++; return {}; };
+
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'music_in_the_kitchen',
+		{ room => 'kitchen', music_query => 'Elliott Smith', machine => 'kitchen' },
+	);
+	ok($run->{'ok'}, 'the music scene runs');
+	is(scalar @calls, 1, 'one relay is sent');
+	is($calls[0]{'action'}{'action'}, 'play_music', 'it is the named play');
+	is($calls[0]{'action'}{'query'}, 'Elliott Smith', 'with the runtime query');
+	is($calls[0]{'action'}{'machine'}, 'kitchen', 'and the runtime machine');
+	ok($calls[0]{'opts'}{'structured'}, 'asking for the structured result');
+	is($run->{'steps'}[0]{'type'}, 'music', 'the step is the music step');
+	is($run->{'steps'}[0]{'ok'}, 1, 'the music step succeeds');
+	is($run->{'music'}{'ok'}, 1, 'the music result is ok');
+	is($run->{'music'}{'speech'}, 'now playing Elliott Smith on the kitchen machine',
+		'and its speech is carried');
+	is($local_search, 0, 'nothing searches this machine');
+	is(JawnOS::Stage::Store::stage_run_list()->[0]{'scene'}, 'music_in_the_kitchen',
+		'the music run is recorded');
+}
+
+# A refusal fails the music step and the run.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *Manager::remote_command_execute = sub {
+		return {
+			ok => 0,
+			error => 'I could not find a reachable machine called "kitchen".',
+			speech => 'I could not find a reachable machine called "kitchen".',
+		};
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'music_in_the_kitchen',
+		{ room => 'kitchen', music_query => 'Elliott Smith', machine => 'kitchen' },
+	);
+	is($run->{'ok'}, 0, 'a refused relay fails the run');
+	is($run->{'steps'}[0]{'ok'}, 0, 'and the step');
+	is($run->{'music'}{'ok'}, 0, 'the music result is not ok');
+	like($run->{'music'}{'speech'}, qr/reachable machine/, 'and carries the reason');
+	is(JawnOS::Stage::Store::stage_run_list()->[0]{'ok'}, 0, 'the failed run is recorded');
+}
+
+# A local play path has no structured result; its one known miss is not a success.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *Manager::remote_command_execute = sub {
+		return 'found nothing to play for "Elliott Smith"';
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'music_in_the_kitchen',
+		{ music_query => 'Elliott Smith' },
+	);
+	is($run->{'ok'}, 0, 'a local play miss fails the run');
+	is($run->{'steps'}[0]{'ok'}, 0, 'and the music step');
+	like($run->{'music'}{'speech'}, qr/found nothing/, 'with the reason it gives');
+}
+
+# A blocked house skips the music instead of playing it.
+{
+	local *subs::sound_house_level = sub { return 'mute' };
+	my $called = 0;
+	local *Manager::remote_command_execute = sub { $called++; return { ok => 1 }; };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageStoreC->new(), 'music_in_the_kitchen',
+		{ music_query => 'Elliott Smith', machine => 'kitchen' },
+	);
+	is($called, 0, 'the policy gate keeps the relay off');
+	ok($run->{'mode'}{'blocked'}, 'the resolver reports the block');
+	ok($run->{'ok'}, 'a blocked run is still a resolved answer');
+	is($run->{'steps'}[0]{'skipped'}, 1, 'the music step is skipped');
+	is($run->{'steps'}[0]{'applied'}, 0, 'and applies nothing');
+	like($run->{'steps'}[0]{'speech'}, qr/blocking sound/, 'and says why');
+}
+
+# The mode/volume, delay and noop step vocabulary.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	JawnOS::Stage::Store::stage_scene_save({
+		name  => 'step_probe',
+		room  => 'den',
+		mode  => 'movie',
+		steps => [
+			{ type => 'mode' },
+			{ type => 'volume' },
+			{ type => 'delay', ms => 0 },
+			{ type => 'noop' },
+		],
+	});
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'step_probe', {});
+	ok($run->{'ok'}, 'the step scene runs');
+	is(scalar @{ $run->{'steps'} }, 4, 'all four steps are reported');
+	is($run->{'steps'}[0]{'type'}, 'mode', 'the mode step is first');
+	is($run->{'steps'}[0]{'applied'}, 0, 'with no driver to apply it');
+	is($run->{'steps'}[0]{'skipped'}, 1, 'so it is honestly skipped');
+	is($run->{'steps'}[0]{'values'}{'volume'}, 30, 'and carries the resolved values');
+	is($run->{'steps'}[1]{'type'}, 'volume', 'the volume step is second');
+	is($run->{'steps'}[1]{'volume'}, 30, 'and carries the resolved volume');
+	is($run->{'steps'}[2]{'type'}, 'delay', 'a delay is accepted');
+	is($run->{'steps'}[2]{'waited'}, 0, 'and a zero delay does not wait');
+	is($run->{'steps'}[3]{'type'}, 'noop', 'a noop is ok');
+	is($run->{'steps'}[3]{'ok'}, 1, 'without a device change');
+}
+
+# Anything else is unsupported, and the run fails with the type named.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	JawnOS::Stage::Store::stage_scene_save({
+		name  => 'light_probe',
+		room  => 'den',
+		mode  => 'movie',
+		steps => [ { type => 'light', look => 'movie' } ],
+	});
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'light_probe', {});
+	is($run->{'ok'}, 0, 'an unsupported step fails the run');
+	is($run->{'steps'}[0]{'unsupported'}, 1, 'the step is marked unsupported');
+	is($run->{'steps'}[0]{'type'}, 'light', 'with the type named');
+	like($run->{'steps'}[0]{'error'}, qr/unsupported step type 'light'/, 'in the error');
+}
+
+# A missing scene is refused without writing a run.
+{
+	my $before = scalar @{ JawnOS::Stage::Store::stage_run_list() };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'no_such_scene', {});
+	is($run->{'ok'}, 0, 'a missing scene is refused');
+	like($run->{'error'}, qr/no scene named 'no_such_scene'/, 'and names the scene');
+	is_deeply($run->{'steps'}, [], 'with no steps');
+	is(scalar @{ JawnOS::Stage::Store::stage_run_list() }, $before,
+		'and writes no run record');
+}
+
+# --------------------------------------------------------- the page and routes
+# Save a distinctive scene and run it, then ask the page for its list and note.
+{
+	local *subs::sound_house_level = sub { return 'sound' };
+	JawnOS::Stage::Store::stage_scene_save({
+		name => 'page_probe', room => 'study', mode => 'movie', steps => [],
+	});
+	JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), 'page_probe', {});
+}
+{
+	local *subs::ui = sub { return $_[0] };
+	local *Manager::window_maker = sub {
+		return { app => $_[0]{'app'}, contents => $_[0]{'contents'} };
+	};
+	my $c = FakeStageStoreC->new({ timestamp => 123456, user_agent => 'test-agent' });
+	Manager::action_53100($c);
+	is($c->{'render'}{'template'}, 'apps/stage', 'the page renders the stage template');
+	ok((grep { ($_->{'name'} // '') eq 'page_probe' } @{ $c->{'render'}{'scenes'} || [] }),
+		'the page lists the stored scene');
+	like($c->{'render'}{'note'}, qr/Last run:/, 'the note names the last run');
+	like($c->{'render'}{'note'}, qr/Page Probe/, 'and the scene that ran');
+	is($c->{'json'}{'window'}{'app'}, 'stage', 'the page answers as a Stage window');
+}
+
+my %route;
+foreach my $row ( @{ JawnOS::Routes->table } ) {
+	$route{ lc($row->[1]) . ' ' . $row->[2] } = [ $row->[0], $row->[3], $row->[4] ];
+}
+my $scenes_route = $route{'get /manager/stage/scenes'};
+ok($scenes_route, 'GET /manager/stage/scenes is registered');
+is($scenes_route ? $scenes_route->[0] : undef, 53102, 'as route 53102');
+is($scenes_route ? $scenes_route->[1] : undef, 'action_53102', 'with its action');
+my $scene_route = $route{'post /manager/stage/scene'};
+ok($scene_route, 'POST /manager/stage/scene is registered');
+is($scene_route ? $scene_route->[0] : undef, 53103, 'as route 53103');
+is($scene_route ? $scene_route->[1] : undef, 'action_53103', 'with its action');
+is(subs::access_app_for_path('/manager/stage/scenes'), 'stage',
+	'the scene list is the stage permission');
+is(subs::access_app_for_path('/manager/stage/scene'), 'stage',
+	'the scene save is the stage permission');
+
+{
+	my $read = FakeStageStoreC->new();
+	Manager::action_53102($read);
+	is($read->{'json'}{'ok'}, 1, 'the scene list answers ok');
+	ok(ref $read->{'json'}{'scenes'} eq 'ARRAY' && @{ $read->{'json'}{'scenes'} },
+		'with the scenes');
+	ok(ref $read->{'json'}{'modes'} eq 'ARRAY' && @{ $read->{'json'}{'modes'} },
+		'and the modes');
+	ok(ref $read->{'json'}{'runs'} eq 'ARRAY', 'and the runs');
+}
+
+{
+	my $save = FakeStageStoreC->new({
+		scene => '{"name":"route_probe","room":"hall","mode":"music","steps":[{"type":"noop"}]}',
+	});
+	Manager::action_53103($save);
+	is($save->{'json'}{'ok'}, 1, 'the scene save route saves');
+	is($save->{'json'}{'scene'}{'name'}, 'route_probe', 'and names the scene');
+	is(JawnOS::Stage::Store::stage_scene_get('route_probe')->{'room'}, 'hall',
+		'and the scene is in the store');
+
+	my $bad = FakeStageStoreC->new({ scene => 'not json' });
+	Manager::action_53103($bad);
+	is($bad->{'json'}{'ok'}, 0, 'a scene that is not an object is refused');
+	like($bad->{'json'}{'error'}, qr/JSON object/, 'and says why');
+}
+
+done_testing();
