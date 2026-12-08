@@ -698,6 +698,16 @@ sub action_25183 {
 	$appts->{'__specs'}->{'layout'} = $layout;
 	$appts->{'__specs'}->{'time_machine_timestamp'} = $time_machine_timestamp;
 	$appts->{'__specs'}->{'time_machine_stationary'} = $time_machine_stationary;
+	# The Display pick belongs in every answer, including the nothing-new
+	# short-circuit below: that poll runs once a second and the client copies its
+	# __specs over the last full one, so a picture left out here was wiped a
+	# second after it appeared. A fixed pick is resolved here; shuffle waits for
+	# the full pass so the centre view does not turn it into a one-second
+	# slideshow.
+	my $wallpaper_setting = &subs::misc_setting('wallpaper');
+	if (defined $wallpaper_setting && length $wallpaper_setting && $wallpaper_setting ne 'shuffle') {
+		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
+	}
 	if (($appts->{'updateable'} || '') eq 'no') {
 		$c->render(json => { updateable => 'no', '__specs' => $appts->{'__specs'} });
 		$c->rendered;
@@ -800,8 +810,10 @@ sub action_25183 {
 	# background_images toggle: an explicit pick is attached on every poll, so
 	# the next viewer pass paints the same picture the Display app just saved.
 	# An unset value leaves the legacy draw (and the desk's own paint) alone.
-	my $wallpaper_setting = &subs::misc_setting('wallpaper');
-	if (defined $wallpaper_setting && length $wallpaper_setting) {
+	# Shuffle is resolved on the full pass only; a fixed pick was already
+	# attached above, before the short-circuit.
+	if (defined $wallpaper_setting && length $wallpaper_setting
+		&& !defined $appts->{'__specs'}->{'wallpaper'}) {
 		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	if (($c->param('background_images') || '') eq 'on') {

@@ -545,7 +545,10 @@ function calculator() {
 					if (clothesLineAtRest()) {
 						timestamp = respons['__specs']['timestamp'];
 						timelineScroller({ diff: (response.appts['__specs']['timestamp'] - respons['__specs']['timestamp']), source: 'slide' });
-						response['__specs'] = respons['__specs'];
+						// The short-circuit carries only the moved centre; merge it over the
+						// last full specs so a picture/backgrounds it does not repeat is not
+						// wiped from the view.
+						response['__specs'] = Object.assign({}, response['__specs'] || {}, respons['__specs']);
 					}
 				}
 			}

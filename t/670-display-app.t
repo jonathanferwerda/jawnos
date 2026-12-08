@@ -155,4 +155,10 @@ like($wallpaper_js, qr/response\.this_machine/,
 like($controller, qr/this_machine \? &subs::wallpaper_pick\(\) : &subs::wallpaper_pick\(\$device\)/,
 	'the save answers with the pick this machine will show');
 
+like($misc6, qr/\$appts->\{'__specs'\}->\{'wallpaper'\} = eval \{ &subs::wallpaper_pick\(\) \};.*?if \(\(\$appts->\{'updateable'\}/s,
+	'the viewer attaches the pick before the nothing-new short-circuit');
+my $timeshift_js = read_file("$repo/public/js/manager/manager/07_timeshift.js");
+like($timeshift_js, qr/Object\.assign\(\{\}, response\['__specs'\] \|\| \{\}, respons\['__specs'\]\)/,
+	'the nothing-new answer merges into the last specs so a missing picture is not wiped');
+
 done_testing();

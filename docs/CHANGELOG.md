@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4835 - display: keep the wallpaper through the nothing-new viewer poll
 - v0.1.4834 - help: read core subs::lang labels as controls
 - health: drop the stale Person control from the topic
 - jawncode: name the policy source in the capability prompt
