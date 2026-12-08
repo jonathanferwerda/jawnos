@@ -68,13 +68,36 @@ sub _health_logic_number {
 	return $default;
 }
 
-# A calendar event is "demanding" in a deliberately narrow first cut: its app is
-# exactly work or stage. Duration alone is not enough - a long nap or a film is
-# not a demand - so the set stays small until the calendar can mark a load.
+# A calendar event is "demanding" by a closed heuristic. Work-like apps below
+# are always a demand; the rest/leisure set below is never one, so a long nap or
+# film cannot count. Anything else is a demand only when it ran at least two
+# hours - from start/end when both are present (end >= start), else the stored
+# duration. All spans are the log's epoch milliseconds.
+my %HEALTH_LOGIC_DEMANDING_APP = map { $_ => 1 } qw(
+	work stage studio ide box_office warehouse inventory market store office
+	budget tasks travel health house scan process_monitor security agents
+);
+my %HEALTH_LOGIC_RESTING_APP = map { $_ => 1 } qw(
+	sleep nap rest eat meal breakfast lunch dinner coffee tea break presence
+	leisure music video media gallery games read browse chat help weather clock
+	notifications camera
+);
+my $HEALTH_LOGIC_DEMAND_MS = 2 * 3600 * 1000;
+
 sub _health_logic_demanding {
 	my ($row) = @_;
 	my $app = lc(_health_logic_text($row->{app}));
-	return ($app eq 'work' || $app eq 'stage') ? 1 : 0;
+	return 1 if $HEALTH_LOGIC_DEMANDING_APP{$app};
+	return 0 if $HEALTH_LOGIC_RESTING_APP{$app};
+	my $start = _health_logic_number($row->{start}, undef);
+	my $end   = _health_logic_number($row->{end}, undef);
+	my $span;
+	if (defined $start && defined $end && $end >= $start) {
+		$span = $end - $start;
+	} else {
+		$span = _health_logic_number($row->{duration}, undef);
+	}
+	return (defined $span && $span >= $HEALTH_LOGIC_DEMAND_MS) ? 1 : 0;
 }
 
 # Turn normalized inputs into ground terms. `$feel_rows` and `$experiences` carry

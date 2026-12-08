@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Domain/HealthLogic.pm lib/JawnOS/Controller/manager_health_app.pm
-# covers:    The Health derivation's pure fact builder and rule program: a low
+#            The Health derivation's pure fact builder and rule program: a low
 #            day plus a demanding day with no rest yields suggest_rest; a rest
 #            feeling suppresses it; three same-zone/kind experiences inside 72
-#            hours yield recur; the derive wrapper reads stubbed DB/summary; and
+#            hours yield recur; the demanding heuristic's closed sets and its
+#            duration fallback; the derive wrapper reads stubbed DB/summary; and
 #            the window's action passes health_logic to the page.
 
 use strict;
@@ -56,8 +57,7 @@ ok(has_term($low->{by_pred}{flat}, [ 'flat', 'jon', $day ]),
 ok(has_term($low->{by_pred}{suggest_rest}, [ 'suggest_rest', 'jon', $day ]),
 	'a flat, demanding day with no rest suggests rest');
 
-# A long nap is still not a demand: the first cut is app-based, not
-# duration-based, so a long session or a film cannot manufacture one.
+# A long nap is rest/leisure, so its length cannot manufacture a demand.
 my $long = &subs::_health_logic_facts_from(
 	[], [], {}, [ { app => 'nap', start => $now - 3 * 3600 * 1000, end => $now } ],
 	{ now => $now, since => $since, person => 'jon' },
@@ -77,6 +77,35 @@ my $short = &subs::_health_logic_facts_from(
 	{ now => $now, since => $since, person => 'jon' },
 );
 ok(!has_term($short, [ 'demanding', $day ]), 'a short ordinary event is not demanding');
+
+# Outside the two closed sets, a run of at least two hours is a demand - here
+# measured by start/end...
+my $ide = &subs::_health_logic_facts_from(
+	[], [], {}, [ { app => 'ide', start => $now - 2 * 3600 * 1000, end => $now } ],
+	{ now => $now, since => $since, person => 'jon' },
+);
+ok(has_term($ide, [ 'demanding', $day ]), 'a long ide event via start/end is demanding');
+
+# ...and here by the stored duration when no end is present.
+my $studio = &subs::_health_logic_facts_from(
+	[], [], {}, [ { app => 'studio', start => $now - 2 * 3600 * 1000, duration => 2 * 3600 * 1000 } ],
+	{ now => $now, since => $since, person => 'jon' },
+);
+ok(has_term($studio, [ 'demanding', $day ]), 'a long studio event via duration is demanding');
+
+# The rest/leisure set wins over duration even when the event is long.
+my $video = &subs::_health_logic_facts_from(
+	[], [], {}, [ { app => 'video', start => $now - 3 * 3600 * 1000, end => $now } ],
+	{ now => $now, since => $since, person => 'jon' },
+);
+ok(!has_term($video, [ 'demanding', $day ]), 'a long video is not demanding');
+
+# An app in neither set needs two hours to count; a short one does not.
+my $unknown = &subs::_health_logic_facts_from(
+	[], [], {}, [ { app => 'mystery', start => $now - 30 * 60 * 1000, end => $now } ],
+	{ now => $now, since => $since, person => 'jon' },
+);
+ok(!has_term($unknown, [ 'demanding', $day ]), 'a short unknown app is not demanding');
 
 # ----------------------------------------------- a rest feeling suppresses it
 my $with_rest = &subs::_health_logic_facts_from(

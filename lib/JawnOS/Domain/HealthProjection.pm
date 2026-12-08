@@ -132,4 +132,30 @@ sub health_logic_projection {
 	return $out;
 }
 
+# A short, clearly delimited block for a conversational surface (the voice, the
+# Guide). `$opts->{allow}` is the caller's own privacy door - the house gate for
+# the voice, the Health page's media gate for the Guide - and the block is empty
+# while that door is shut. It adds no fact and writes nothing: it only joins the
+# projection's own sentences, so the surface reads the same list the Health
+# window shows. A caller that already holds the derivation passes it as
+# `derived`; the projection then does not re-derive.
+sub health_logic_projection_block {
+	my ($surface, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return '' unless $opts->{allow};
+	my $projection = health_logic_projection($surface, $opts);
+	return '' unless ref $projection eq 'HASH' && $projection->{ok};
+	my $text = $projection->{text};
+	return '' unless ref $text eq 'ARRAY';
+	my @lines = map {
+		my $line = "$_";
+		$line =~ s/[\r\n\t]+/ /g;
+		$line;
+	} grep { defined $_ && length "$_" } @$text;
+	return '' unless @lines;
+	return 'HEALTH THIS WEEK - the same list the Health window shows: '
+		. join('; ', @lines)
+		. ". Use it only when the person asks about their health, feelings, rest or the week; do not diagnose.\n";
+}
+
 1;

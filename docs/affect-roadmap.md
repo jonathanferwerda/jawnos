@@ -65,8 +65,8 @@ controller asks for them at the point of use (`t/738` pins this).
 2. **Wire `low` into anticipation.** The derivation and the window readout are built:
    `health_prosody_summary()->{low}` plus a demanding day with no rest logged becomes
    `suggest_rest`, and the Mood panel renders it. What is missing is the initiative: the
-   clothesline/ghost line and the voice do not consume it yet, and should let the person confirm
-   ("you've sounded flat today — want to log it?").
+   clothesline/ghost line does not consume it yet, and the voice reads it only when asked, not
+   before. Either should let the person confirm ("you've sounded flat today — want to log it?").
 3. **Valence (polarity).** Not inferred from the voice on purpose. It needs labels (confirmed
    self-reports) and better cues than energy; today the words carry it and the voice carries only
    arousal.
@@ -130,9 +130,15 @@ It is the projection layer described above:
   derived IDB relations `flat`, `recur` and `suggest_rest`, and `health_logic_explain` returns
   plain sentences. The three rules are: `flat` from `mean_low`; `suggest_rest` when a flat day is
   demanding and no rest was logged; and `recur` when three `exp` facts of one person, zone and
-  kind fall within 72 hours (ordered with `lt`, bounded with `within`). "Demanding" is deliberately
-  narrow: the appointment's app is exactly `work` or `stage`, never duration alone, so a long nap
-  or a film is not a demand. The day is UTC `YYYY-MM-DD` from epoch milliseconds (overridable by
+  kind fall within 72 hours (ordered with `lt`, bounded with `within`). "Demanding" is a closed
+  heuristic: work-like apps always count (`work`, `stage`, `studio`, `ide`, `box_office`, `warehouse`,
+  `inventory`, `market`, `store`, `office`, `budget`, `tasks`, `travel`, `health`, `house`, `scan`,
+  `process_monitor`, `security`, `agents`), rest or leisure apps never do (`sleep`, `nap`, `rest`,
+  `eat`, `meal`, `breakfast`, `lunch`, `dinner`, `coffee`, `tea`, `break`, `presence`, `leisure`,
+  `music`, `video`, `media`, `gallery`, `games`, `read`, `browse`, `chat`, `help`, `weather`, `clock`,
+  `notifications`, `camera`), and anything else counts only when it ran at least two hours - from
+  start/end when both are present (`end >= start`), otherwise the stored duration, all epoch
+  milliseconds. The day is UTC `YYYY-MM-DD` from epoch milliseconds (overridable by
   `day_of`); the wrapper filters experiences to the window and caps them at 200.
 - **The shared projection** — `lib/JawnOS/Domain/HealthProjection.pm`'s
   `health_logic_projection($surface, $opts)` returns one canonical `facts` list, byte-for-byte
@@ -142,10 +148,12 @@ It is the projection layer described above:
   projection in the Mood panel (server-rendered) and emits a `health_logic` JSON block;
   `action_92311` passes `health_logic`.
 
-Still not built: the voice, Guide, associate, peer and wrist do **not** call
-`health_logic_projection` yet — only the Health window renders it — and the clothesline/ghost line
-and the voice do not speak the suggestion unprompted. The projection exists and is golden-tested so
-those surfaces can adopt one list without disagreeing.
+The voice and the Guide now read the same projection, each behind its own door: the voice only on
+a health turn while the house is unlocked, and the Guide only on a health turn while the Health
+page's media padlock is open (the panel forwards the window's own unlock token). The associate, peer
+and wrist still do not call it, and the clothesline/ghost line and the voice do not speak the
+suggestion unprompted. The projection is golden-tested so those surfaces can adopt one list without
+disagreeing.
 
 **Trigger to revisit:** the prompt can no longer carry the facts a turn needs, or the projection
 gates drift again despite jawncode, or a plan needs search we cannot express in the flat program.

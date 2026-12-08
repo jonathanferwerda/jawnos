@@ -54,6 +54,11 @@ function helpSourceFrom(app) {
 			if (view.length) { ctx.view = $.trim(view.text()); }
 			var appt = w.find('.appointment').first();
 			if (appt.length) { ctx.appointment = appt.attr('app'); }
+			// The app's own media-unlock token, when the page carries one. The Guide
+			// forwards it so the server can apply the same padlock the app page uses;
+			// a locked page has an empty attribute and sends nothing.
+			var unlock = w.find('[unlock]').first().attr('unlock');
+			if (typeof unlock === 'string' && unlock.length) { ctx.unlock = unlock; }
 		}
 	}
 	return ctx;

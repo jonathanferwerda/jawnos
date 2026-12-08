@@ -1920,6 +1920,17 @@ sub voice_brain {
 	return $result;
 }
 
+# Whether a spoken turn is about the body or the week: a health, feeling, rest
+# or energy word. Only such a turn may read the Health projection, so a general
+# command never carries a private health fact into the prompt. Whole-word
+# matched, because "rest" must not fire on "interest".
+sub _voice_health_interest {
+	my ($text) = @_;
+	return 0 unless defined $text && length $text;
+	my $words = lc "$text";
+	return $words =~ /\b(?:health|feel\w*|tired|exhaust\w*|rest|mood|energy|sleep\w*|pain\w*|hurt\w*|sore\w*|stress\w*|anxious|anxiety|low|flat)\b/ ? 1 : 0;
+}
+
 sub _voice_brain_turn {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
@@ -2342,6 +2353,17 @@ sub _voice_brain_turn {
 	$system .= &subs::voice_funnel_prompt_block($scope, $controls);
 	$system .= &subs::voice_conversation_prompt($meta->{'conversation'}, $text);
 	$system .= &subs::voice_lessons_prompt($scope, $text);
+	# The house gate is the voice's door: while the house is locked (or the
+	# padlock cannot be read) a spoken turn reads no health fact at all. The
+	# media padlock belongs to the screen - the Health window - not to a turn
+	# spoken to a watch.
+	if (&subs::_voice_health_interest($text)) {
+		my $locked = eval { &Manager::padlock_global_locked() };
+		$system .= &subs::health_logic_projection_block('voice', {
+			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
+			allow => (defined $locked && !$locked) ? 1 : 0,
+		});
+	}
 	$meta->{'voice_model'} = $fast || $model;
 	my $brain_started = &subs::rightNow();
 	my ($out) = $fast

@@ -877,6 +877,19 @@ sub action_34818 {
 	$system .= 'The reader opened help for: ' . ($t ? $t->{'title'} : 'the Help index') . ".\n";
 	$system .= &help::briefing($topic) . "\n" if $topic;
 	$system .= &help::inventory($topic) . "\n" if $topic;
+	# The Health page's own media gate is the Guide's door here: the projection
+	# is appended only while that padlock is open and only on a health turn, so a
+	# general question never reads it and a locked page never reveals it. The
+	# words are the same list the Health window shows.
+	my $health_turn = ($prompt_app eq 'health'
+		|| ($t && (($t->{'app'} // '') eq 'health'))
+		|| $question =~ /\b(?:health|feel\w*|tired|exhaust\w*|rest|mood|energy|sleep\w*|pain\w*|hurt\w*|sore\w*|stress\w*|anxious|anxiety|low|flat)\b/i);
+	if ($health_turn && &media_unlock_open($c, 'health')) {
+		$system .= &subs::health_logic_projection_block('guide', {
+			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
+			allow => 1,
+		});
+	}
 	# The app-action bridge: the same list a scoped voice turn carries, so a
 	# window opened from Market (or a Help topic for an app) can use its actions.
 	my $app_actions_for = ($t && ($t->{'app'} // '') ne '') ? $t->{'app'} : ($context->{'app'} // '');

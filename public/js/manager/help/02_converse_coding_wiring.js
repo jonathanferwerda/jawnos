@@ -353,7 +353,10 @@ function helpAgentStep(n, run) {
 			context: JSON.stringify(helpContextNow()),
 			topic: jawnos_help_topic_current || '',
 			conversation: helpConversationId(),
-			model: helpWindowFor().find('#help_model').val()
+			model: helpWindowFor().find('#help_model').val(),
+			// The front window's own media unlock, so the server can apply the
+			// same padlock to a health turn. Empty when the page is locked.
+			unlock: (helpContextNow() || {}).unlock || ''
 		},
 		success: function (r) {
 			if (r && r.error) { helpChatAdd('step', r.error); return; }
