@@ -412,7 +412,17 @@ function jawnosWindowMoveModeOff(app) {
 }
 
 function windowDraggable(win) {
-	if (!win.hasClass('ui-draggable')) {
+	// jQuery UI keeps the live widget in jQuery data, which a clone does not
+	// carry. A window painted from a stored shell is a clone of the DOM it was
+	// copied from: it wears `ui-draggable` but has no widget, so the class alone
+	// is not proof the title bar is bound on this page. Trust the instance, and
+	// rebuild it when the class is only a leftover.
+	var live = win.data('ui-draggable');
+	if (!live) {
+		if (win.hasClass('ui-draggable')) {
+			try { win.draggable('destroy'); } catch (e) {}
+			win.removeClass('ui-draggable');
+		}
 
 		// where the pointer went down and the box the window left: a click on the
 		// title bar also starts and stops a drag, and only a real move takes the

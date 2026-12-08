@@ -86,6 +86,7 @@ like($store, qr/jawnosWindowsHasWindow\(identity\)/, 'a shell never replaces a w
 like($store, qr/\.split\(from\)\.join\(to\)/, 'the stored stamp is moved to the new window');
 like($store, qr/windowMaker\(jawnosWindowsRestamp/, 'the stored shell goes through windowMaker, so piles and slots still apply');
 like($store, qr/jawnosWindowsShellSanitize\(node\);/, 'a stored shell is stripped of live sources before it is kept');
+like($store, qr/indexOf\('ui-'\) === 0/, 'a stored shell drops the jQuery UI runtime classes');
 like($store, qr/jawnosWindowsSave\(identity, \{ shell: html, ts: stamp, app: app/, 'the capture writes the shell, its stamp and its app');
 
 # --- a live update is written back ------------------------------------------

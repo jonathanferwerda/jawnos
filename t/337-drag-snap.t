@@ -59,6 +59,8 @@ unlike($fit, qr/if \(Math\.abs\(was - ok\) > 0\.5 && typeof jawnosWindowEffect =
 # --- the restored window is re-anchored on the pointer ----------------------
 like($fit, qr/var home_left = parseFloat\(win\.css\('left'\)\) \|\| 0;/, 'the old left is read before the resize');
 like($fit, qr/var inst = win\.data\('ui-draggable'\);/, 'the live draggable is in reach');
+like($fit, qr/var live = win\.data\('ui-draggable'\);/, 'the bind trusts the live widget, not the class');
+like($fit, qr/win\.draggable\('destroy'\)/, 'a leftover class is rebuilt, not trusted');
 like($fit, qr/inst\.offset\.click\.left \+= home_left - left;/, 'its grab anchor moves to the restored width');
 like($fit, qr/'left': left \}\);/, 'the window is put under the pointer at once');
 like($fit, qr/Math\.max\(0, Math\.min\(view_w - wide, left\)\)/, 'and the first frame is kept on the desk');

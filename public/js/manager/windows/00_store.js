@@ -572,6 +572,14 @@ function jawnosWindowsShellSanitize(node) {
 	if (node.classList) {
 		node.classList.remove('window_music_full');
 		node.classList.remove('music_fullscreen');
+		// jQuery UI's widget lives in jQuery data, which a clone does not carry.
+		// A stored shell would keep `ui-draggable` and lose the binding, and the
+		// restore would take the class for a live widget and skip the drag bind.
+		var ui = [];
+		for (var u = 0; u < node.classList.length; u++) {
+			if (String(node.classList[u] || '').indexOf('ui-') === 0) { ui.push(node.classList[u]); }
+		}
+		for (var r = 0; r < ui.length; r++) { node.classList.remove(ui[r]); }
 	}
 	var children = node.children || [];
 	for (var i = children.length - 1; i >= 0; i--) {
