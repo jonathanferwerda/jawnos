@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4855 - power: add a thermal guard, a package watt ceiling and heat readouts
 - v0.1.4854 - power: make the suspend depth a choice and default to s2idle
 - v0.1.4853 - docs: audit the roadmaps and consolidate their overlaps
 - v0.1.4852 - power: raise every package power domain, not just the MSR mirror

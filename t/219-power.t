@@ -32,6 +32,9 @@ make_path(
 	"$sys/devices/system/cpu/intel_pstate",
 	"$sys/class/powercap/intel-rapl:0",
 	"$sys/class/powercap/intel-rapl-mmio:0",
+	"$sys/class/hwmon/hwmon4",
+	"$sys/class/hwmon/hwmon5",
+	"$sys/devices/platform/asus-nb-wmi",
 	"$sys/firmware/acpi",
 );
 write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
@@ -64,6 +67,12 @@ write_file("$sys/class/powercap/intel-rapl-mmio:0/name", "package-0\n");
 write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw", "15000000\n");
 write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw", "25000000\n");
 write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_2_power_limit_uw", "60000000\n");
+write_file("$sys/class/hwmon/hwmon4/name", "coretemp\n");
+write_file("$sys/class/hwmon/hwmon4/temp1_input", "77000\n");
+write_file("$sys/class/hwmon/hwmon5/name", "asus\n");
+write_file("$sys/class/hwmon/hwmon5/fan1_input", "5700\n");
+write_file("$sys/class/hwmon/hwmon5/fan1_label", "cpu_fan\n");
+write_file("$sys/devices/platform/asus-nb-wmi/throttle_thermal_policy", "1\n");
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/config.json";
@@ -104,6 +113,11 @@ no warnings 'redefine';
 	is($status->{'cpu'}{'power_limit_peak'}, 60000000, 'and the platform peak');
 	is_deeply($status->{'cpu'}{'power_limit_domains'}, ['intel-rapl:0', 'intel-rapl-mmio:0'],
 		'both the MSR domain and its MMIO mirror are read');
+	is($status->{'cpu'}{'temp_c'}, 77, 'the package temperature is read');
+	is($status->{'cpu'}{'fan_rpm'}, 5700, 'the fan speed is read');
+	is($status->{'cpu'}{'fan_label'}, 'cpu_fan', 'and its label');
+	is($status->{'cpu'}{'fan_pwm'}, 0, 'a fan with no pwm1 is reported as firmware-controlled');
+	is($status->{'cpu'}{'thermal_policy'}, 1, 'and the EC thermal policy is read');
 	is($status->{'config'}{'battery'}{'plan'}, 'saver', 'the default battery plan is the saver');
 	is($status->{'config'}{'battery'}{'limit'}, 70, 'the default battery speed limit is 70%');
 	is($status->{'config'}{'ac'}{'plan'}, 'balanced', 'the default mains plan is balanced');
@@ -447,11 +461,27 @@ sub helper {
 	is(read_file($mmio1), "55000000\n", 'on raises the MMIO mirror too');
 	is(read_file($mmio2), "55000000\n", 'and its PL2');
 	is($boost_on->{'pl1'}, 55000000, 'the answer reports the effective raised limit');
+	my $capped = helper('boost', '1', '35');
+	is($capped->{'watts'}, 35, 'a watt ceiling is passed through');
+	is(read_file($pl1), "35000000\n", 'the ceiling caps the MSR PL1');
+	is(read_file($mmio1), "35000000\n", 'and the MMIO PL1');
 	helper('boost', '0');
 	is(read_file($pl1), "39000000\n", 'off restores the MSR boot PL1');
 	is(read_file($pl2), "39000000\n", 'and the MSR boot PL2');
 	is(read_file($mmio1), "15000000\n", 'off restores the MMIO boot PL1');
 	is(read_file($mmio2), "25000000\n", 'and the MMIO boot PL2');
+}
+
+# --- the thermal guard's ceiling-only write ---------------------------------
+{
+	write_file("$policy/scaling_max_freq", "4000000\n");
+	my $half = helper('limit', '50');
+	ok($half->{'ok'}, 'a ceiling-only write is accepted');
+	is(read_file("$policy/scaling_max_freq"), "2200000\n", '50% of 400 MHz to 4 GHz is 2.2 GHz');
+	is($half->{'max_mhz'}, 2200, 'and the answer reports it');
+	my $low = helper('limit', '20');
+	is($low->{'ok'}, 0, 'a ceiling below 25% is refused');
+	write_file("$policy/scaling_max_freq", "4000000\n");
 }
 
 # --- the domain asks the helper to write the switch ------------------------
@@ -470,12 +500,54 @@ sub helper {
 	my $on = subs::power_boost_apply(1);
 	ok($on->{'applied'}, 'the domain applies the boost');
 	is($on->{'on'}, 1, 'and reports it on');
-	is_deeply($calls[0], ['boost', 1], 'the helper is asked to raise every package domain');
+	is_deeply($calls[0], ['boost', 1, 0], 'the helper is asked to raise every package domain');
 	ok(!defined subs::power_config()->{'power_limit'}{'pl1'}, 'the boot pair is kept by the helper, not the config');
 	my $off = subs::power_boost_apply(0);
 	is($off->{'on'}, 0, 'and turns it off');
-	is_deeply($calls[1], ['boost', 0], 'the helper is asked to put the boot pair back');
+	is_deeply($calls[1], ['boost', 0, 0], 'the helper is asked to put the boot pair back');
 	*subs::power_helper = $real;
+}
+
+# --- the thermal guard and the power ceiling -------------------------------
+# The guard narrows the plan's ceiling above a target and restores it once the
+# machine cools; the boost switch may not ask for more watts than the adapter
+# setting allows.
+{
+	local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/thermal.json";
+	local $ENV{'JAWNOS_POWER_DRY_RUN'} = '';
+	write_file("$sys/class/power_supply/AC/online", "0\n");
+	write_file("$sys/class/hwmon/hwmon4/temp1_input", "77000\n");
+	subs::power_config_save({
+		manage => 1, auto => 1,
+		ac => { plan => 'balanced', limit => 100, boost => 1 },
+		battery => { plan => 'balanced', limit => 100, boost => 0 },
+		thermal => { enabled => 1, target_c => 70, floor_pct => 40 },
+	});
+	subs::power_thermal_state_save({});
+	my $hot = subs::power_thermal_tick();
+	ok($hot->{'active'}, 'a temperature above the target arms the guard');
+	is($hot->{'effective_limit'}, 65, 'seven degrees over target caps the ceiling at 65%');
+	is(read_file("$policy/scaling_max_freq"), "2740000\n", 'the helper writes the narrowed ceiling');
+
+	write_file("$sys/class/hwmon/hwmon4/temp1_input", "65000\n");
+	my $cool = subs::power_thermal_tick();
+	ok(!$cool->{'active'}, 'three degrees below the target drops the guard');
+	is($cool->{'effective_limit'}, 100, 'and the plan ceiling is restored');
+	is(read_file("$policy/scaling_max_freq"), "4000000\n", 'the helper writes the plan ceiling back');
+
+	my $off = subs::power_thermal_set({ enabled => 0 });
+	ok($off->{'ok'}, 'the guard can be turned off');
+	ok(!$off->{'config'}{'thermal'}{'enabled'}, 'and the switch is stored off');
+	my $bad_target = subs::power_thermal_set({ target_c => 10 });
+	is($bad_target->{'ok'}, 0, 'a target outside the useful range is refused');
+
+	write_file("$sys/class/power_supply/AC/online", "1\n");
+	my $ceiling = subs::power_boost_watts_set(35);
+	ok($ceiling->{'ok'}, 'the power ceiling is saved');
+	is($ceiling->{'config'}{'boost_watts'}, 35, 'and stored');
+	is($ceiling->{'applied'}{'watts'}, 35, 'the helper is told the ceiling');
+	my $bad_ceiling = subs::power_boost_watts_set(999);
+	is($bad_ceiling->{'ok'}, 0, 'a ceiling above the useful range is refused');
 }
 
 # --- the charge ceiling -----------------------------------------------------

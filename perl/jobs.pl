@@ -142,6 +142,9 @@ sub job_slow_loops {
 		# steady state pays a battery read and no sysfs write. The competing-daemon
 		# probe inside it rides a slower minute clock.
 		{ name => 'power watch', first => 5, every => 10, run => sub { &subs::power_plan_tick(); } },
+		# The thermal guard rides the same ten seconds: above the chosen target it
+		# narrows the plan's speed ceiling, and restores it once the machine cools.
+		{ name => 'thermal guard', first => 15, every => 10, run => sub { &subs::power_thermal_tick(); } },
 		# The network changed or a new boot reset it: keep the saved addressing
 		# profile applied. The applied row makes the minute tick a no-op while the
 		# live network already matches, and turning management off skips it.

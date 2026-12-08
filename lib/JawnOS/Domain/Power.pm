@@ -107,6 +107,26 @@ sub power_suspend_depth_valid {
 	return (defined $depth && $depth =~ /^(?:shallow|deep|auto)$/) ? 1 : 0;
 }
 
+# The thermal guard's ceiling and floor, and the boost switch's watt ceiling
+# (0 means the platform peak).
+sub power_thermal_target_valid {
+	my ($value) = @_;
+	return 0 unless defined $value && $value =~ /^\d+$/;
+	return ($value >= 60 && $value <= 100) ? 1 : 0;
+}
+
+sub power_thermal_floor_valid {
+	my ($value) = @_;
+	return 0 unless defined $value && $value =~ /^\d+$/;
+	return ($value >= 25 && $value <= 100) ? 1 : 0;
+}
+
+sub power_boost_watts_valid {
+	my ($value) = @_;
+	return 0 unless defined $value && $value =~ /^\d+$/;
+	return $value <= 100 ? 1 : 0;
+}
+
 sub power_limit_clamp {
 	my ($limit) = @_;
 	$limit = 100 unless defined $limit && $limit =~ /^\d+$/;
@@ -610,6 +630,11 @@ sub power_cpu_read {
 		power_limit_pl2 => undef,
 		power_limit_peak => undef,
 		power_limit_domains => [],
+		temp_c => undef,
+		fan_rpm => undef,
+		fan_label => '',
+		fan_pwm => 0,
+		thermal_policy => undef,
 	};
 	# The effective limit is the lowest PL1 any package domain enforces: a laptop
 	# that exposes both the MSR and MMIO domains is held by whichever is smaller.
@@ -634,6 +659,33 @@ sub power_cpu_read {
 			$cpu->{'power_limit_domains'} = \@keys;
 		}
 	}
+	# The package sensor and the EC fan are not cpufreq; read them before the
+	# policy check so a machine with no governor still reports its heat.
+	my ($temp, $fan_rpm, $fan_label, $fan_pwm);
+	for my $dir (sort glob("$root/class/hwmon/hwmon*")) {
+		my $name = &power_read("$dir/name");
+		if ($name eq 'coretemp' && !defined $temp) {
+			$temp = &power_number("$dir/temp1_input");
+		}
+		elsif ($name eq 'asus') {
+			$fan_rpm = &power_number("$dir/fan1_input");
+			$fan_label = &power_read("$dir/fan1_label");
+			$fan_pwm = -e "$dir/pwm1" ? 1 : 0;
+		}
+	}
+	if (!defined $temp) {
+		for my $zone (sort glob("$root/class/thermal/thermal_zone*")) {
+			next unless &power_read("$zone/type") eq 'x86_pkg_temp';
+			$temp = &power_number("$zone/temp");
+			last;
+		}
+	}
+	$cpu->{'temp_c'} = defined $temp ? int($temp / 1000 + 0.5) : undef;
+	$cpu->{'fan_rpm'} = $fan_rpm;
+	$cpu->{'fan_label'} = $fan_label;
+	$cpu->{'fan_pwm'} = $fan_pwm ? 1 : 0;
+	my $policy = &power_read("$root/devices/platform/asus-nb-wmi/throttle_thermal_policy");
+	$cpu->{'thermal_policy'} = $policy =~ /^\d+$/ ? $policy + 0 : undef;
 	return $cpu unless @policy;
 	my $first = $policy[0];
 	$cpu->{'governor'} = &power_read("$first/scaling_governor");
@@ -693,6 +745,11 @@ sub power_default_config {
 		# and shuts down cleanly at five. A phone keeps Android's own handling, so
 		# the toggle is not drawn there; the stored switch is harmless either way.
 		guard => { enabled => 1, warn => 10, shutdown => 5 },
+		# The thermal guard stays off until the person chooses a target: an idle
+		# laptop already runs warm, so a careless default would cap the CPU.
+		thermal => { enabled => 0, target_c => 90, floor_pct => 50 },
+		# 0 means the platform peak; a 45 W adapter can set a lower ceiling.
+		boost_watts => 0,
 		sleep => {
 			screen_timeout => 0,
 			sleep_timeout => 0,
@@ -729,6 +786,16 @@ sub power_config_clean {
 	return $clean unless ref $config eq 'HASH';
 	$clean->{'auto'} = $config->{'auto'} ? 1 : 0 if exists $config->{'auto'};
 	$clean->{'manage'} = $config->{'manage'} ? 1 : 0 if exists $config->{'manage'};
+	my $thermal = $config->{'thermal'};
+	if (ref $thermal eq 'HASH') {
+		$clean->{'thermal'}->{'enabled'} = $thermal->{'enabled'} ? 1 : 0 if exists $thermal->{'enabled'};
+		$clean->{'thermal'}->{'target_c'} = $thermal->{'target_c'} + 0
+			if &power_thermal_target_valid($thermal->{'target_c'});
+		$clean->{'thermal'}->{'floor_pct'} = $thermal->{'floor_pct'} + 0
+			if &power_thermal_floor_valid($thermal->{'floor_pct'});
+	}
+	$clean->{'boost_watts'} = $config->{'boost_watts'} + 0
+		if &power_boost_watts_valid($config->{'boost_watts'});
 	my $guard = $config->{'guard'};
 	if (ref $guard eq 'HASH') {
 		$clean->{'guard'}->{'enabled'} = $guard->{'enabled'} ? 1 : 0 if exists $guard->{'enabled'};
@@ -1030,6 +1097,9 @@ sub power_apply_plan {
 	# the master switch is already on for every caller - so Auto restores them too.
 	$result{'boost'} = &power_boost_apply($boost);
 	$result{'charge'} = &power_charge_apply($config);
+	# The plan has just written its own ceiling; the guard re-caps it on its next
+	# ten-second turn rather than leaving a stale cap in its note.
+	&power_thermal_state_save({});
 	return \%result;
 }
 
@@ -1109,8 +1179,10 @@ sub power_manage_set {
 	}
 	else {
 		$release = &power_release_takeover();
+		$config = &power_config();
 	}
-	return { ok => 1, config => $config, applied => $applied, release => $release };
+	my $thermal = $config->{'manage'} ? undef : &power_thermal_release();
+	return { ok => 1, config => $config, applied => $applied, release => $release, thermal => $thermal };
 }
 
 sub power_apply_current {
@@ -1401,6 +1473,142 @@ sub power_plan_tick {
 	return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
 }
 
+# The thermal guard. The package temperature above a target caps the CPU's
+# speed ceiling; the cap falls five points per degree over the target, never
+# below the floor, and is dropped once the machine cools three degrees below the
+# target. The plan owns the ceiling; the guard only narrows it, and every write
+# goes through the same `limit` helper command the plan uses.
+sub power_thermal_state {
+	my $state = eval { &subs::cache_get({ app => 'power', context => 'thermal' }) };
+	return ref $state eq 'HASH' ? $state : {};
+}
+
+sub power_thermal_state_save {
+	my ($state) = @_;
+	eval { &subs::cache_set({ app => 'power', context => 'thermal', warranty => '-1d' }, $state) };
+	return $state;
+}
+
+sub power_thermal_release {
+	my ($reason) = @_;
+	my $state = &power_thermal_state();
+	my $last = defined $state->{'effective'} ? $state->{'effective'} + 0 : undef;
+	my $plan = defined $state->{'plan_limit'} ? $state->{'plan_limit'} + 0 : undef;
+	return { ok => 1, skipped => $reason || 'not active' } unless defined $last;
+	my $answer;
+	if (defined $plan && $last != $plan) {
+		$answer = &power_helper('limit', $plan);
+	}
+	&power_thermal_state_save({});
+	return {
+		ok => 1,
+		skipped => $reason || 'released',
+		released => (defined $answer && ref $answer eq 'HASH' && $answer->{'ok'}) ? 1 : 0,
+		answer => $answer,
+	};
+}
+
+sub power_thermal_tick {
+	my $config = &power_config();
+	my $thermal = ref $config->{'thermal'} eq 'HASH' ? $config->{'thermal'} : {};
+	return &power_thermal_release('system managed') unless $config->{'manage'};
+	return &power_thermal_release('guard off') unless $thermal->{'enabled'};
+	my $battery = &power_battery_read();
+	my $source = (!$battery->{'present'} || $battery->{'ac'}) ? 'ac' : 'battery';
+	my $wanted = &power_plans_for_source($config, $source);
+	return &power_thermal_release('auto plan') if ($wanted->{'plan'} || '') eq 'auto';
+	my $cpu = &power_cpu_read();
+	my $temp = $cpu->{'temp_c'};
+	return { ok => 1, skipped => 'no temperature' } unless defined $temp;
+	my $target = &power_thermal_target_valid($thermal->{'target_c'}) ? $thermal->{'target_c'} + 0 : 90;
+	my $floor = &power_thermal_floor_valid($thermal->{'floor_pct'}) ? $thermal->{'floor_pct'} + 0 : 50;
+	my $hysteresis = 3;
+	my $state = &power_thermal_state();
+	my $active = $state->{'active'} ? 1 : 0;
+	$active = 1 if !$active && $temp >= $target;
+	$active = 0 if $active && $temp <= $target - $hysteresis;
+	my $cap = 100;
+	if ($active) {
+		my $over = $temp - $target;
+		$over = 0 if $over < 0;
+		$cap = 100 - $over * 5;
+		$cap = $floor if $cap < $floor;
+	}
+	my $plan_limit = &power_limit_round($wanted->{'limit'});
+	my $effective = &power_limit_round($plan_limit * $cap / 100);
+	$effective = $floor if $effective < $floor;
+	$effective = $plan_limit if $effective > $plan_limit;
+	my $last = defined $state->{'effective'} ? $state->{'effective'} + 0 : undef;
+	my $answer;
+	if (!defined $last || $last != $effective || ($state->{'plan_limit'} // -1) != $plan_limit) {
+		$answer = &power_helper('limit', $effective);
+	}
+	my $ok = $answer ? ((ref $answer eq 'HASH' && $answer->{'ok'}) ? 1 : 0) : 1;
+	&power_thermal_state_save({
+		active => $active,
+		cap => $cap,
+		effective => $effective,
+		plan_limit => $plan_limit,
+		temp_c => $temp + 0,
+		source => $source,
+		at => &subs::rightNow(),
+		ok => $ok,
+	});
+	return {
+		ok => $ok,
+		active => $active,
+		temp_c => $temp + 0,
+		target_c => $target,
+		floor_pct => $floor,
+		cap => $cap,
+		effective_limit => $effective,
+		plan_limit => $plan_limit,
+		($answer ? (
+			applied => (ref $answer eq 'HASH' && $answer->{'ok'} && !$answer->{'dry_run'}) ? 1 : 0,
+			error => (ref $answer eq 'HASH' ? ($answer->{'error'} || '') : 'the limit helper failed'),
+		) : ()),
+	};
+}
+
+sub power_thermal_set {
+	my ($params) = @_;
+	$params = {} unless ref $params eq 'HASH';
+	my $config = &power_config();
+	my $thermal = ref $config->{'thermal'} eq 'HASH' ? { %{ $config->{'thermal'} } } : {};
+	$thermal->{'enabled'} = $params->{'enabled'} ? 1 : 0 if exists $params->{'enabled'};
+	if (exists $params->{'target_c'}) {
+		return { ok => 0, error => 'unknown target temperature' }
+			unless &power_thermal_target_valid($params->{'target_c'});
+		$thermal->{'target_c'} = $params->{'target_c'} + 0;
+	}
+	if (exists $params->{'floor_pct'}) {
+		return { ok => 0, error => 'unknown floor' }
+			unless &power_thermal_floor_valid($params->{'floor_pct'});
+		$thermal->{'floor_pct'} = $params->{'floor_pct'} + 0;
+	}
+	$config->{'thermal'} = $thermal;
+	$config = &power_config_save($config);
+	return { ok => 1, config => $config, applied => &power_thermal_tick() };
+}
+
+sub power_boost_watts_set {
+	my ($watts) = @_;
+	return { ok => 0, error => 'the ceiling must be 0 to 100 watts' }
+		unless &power_boost_watts_valid($watts);
+	$watts += 0;
+	my $config = &power_config();
+	$config->{'boost_watts'} = $watts;
+	$config = &power_config_save($config);
+	my $applied;
+	if ($config->{'manage'}) {
+		my $status = &power_status();
+		my $source = ($status->{'source'} || '') eq 'ac' ? 'ac' : 'battery';
+		my $wanted = &power_plans_for_source($config, $source);
+		$applied = &power_boost_apply($wanted->{'boost'}) if ($wanted->{'plan'} || '') ne 'auto';
+	}
+	return { ok => 1, config => $config, applied => $applied };
+}
+
 # The package power limit: the switch's write. The helper records the boot pair
 # of every RAPL package domain in /run and restores it when the switch is off;
 # a machine without intel-rapl is told by its reading and left alone.
@@ -1409,7 +1617,9 @@ sub power_boost_apply {
 	$on = $on ? 1 : 0;
 	my $cpu = &power_cpu_read();
 	return { ok => 1, applied => 0, supported => 0 } unless $cpu->{'power_limit_supported'};
-	my $answer = &power_helper('boost', $on);
+	my $config = &power_config();
+	my $watts = defined $config->{'boost_watts'} ? $config->{'boost_watts'} + 0 : 0;
+	my $answer = &power_helper('boost', $on, $watts);
 	return {
 		%{ ref $answer eq 'HASH' ? $answer : { ok => 0, error => 'the boost helper failed' } },
 		applied => (ref $answer eq 'HASH' && $answer->{'ok'} && !$answer->{'dry_run'}) ? 1 : 0,

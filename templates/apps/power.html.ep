@@ -125,6 +125,19 @@
 	</div>
 	% if ($pl_ok) {
 	<div id="power_boost_note" class="power_muted"><%= &subs::ui('Raising the CPU power limit lets short bursts run faster, at the cost of more heat and power. Off restores the limit the machine booted with.') %></div>
+	<div class="power_muted" id="power_boost_watts_row">
+		<label><%= &subs::ui('CPU power ceiling') %>
+			<select id="power_boost_watts" hint="<%= &subs::ui('Keep the package below the charger rating') %>">
+				<option value="0"><%= &subs::ui('Platform peak') %></option>
+				<option value="55">55 W</option>
+				<option value="45">45 W</option>
+				<option value="35">35 W</option>
+				<option value="25">25 W</option>
+			</select>
+		</label>
+		<button type="button" id="power_boost_watts_save"><%= &subs::ui('Save') %></button>
+		<div id="power_boost_watts_status"></div>
+	</div>
 	% }
 	<div class="power_auto_row">
 		<label><input type="checkbox" id="power_auto" hint="<%= &subs::ui('Apply the matching plan when the cable changes') %>" checked> <%= &subs::ui('Switch plans automatically when the power source changes') %></label>
@@ -233,8 +246,38 @@
 			<b><%= &subs::ui('Clock domains') %></b><span id="power_cpu_policies">—</span>
 			<b><%= &subs::ui('Hardware maximum') %></b><span id="power_cpu_hardware_max">—</span>
 			<b><%= &subs::ui('Turbo') %></b><span id="power_cpu_turbo">—</span>
+			<b><%= &subs::ui('Package temperature') %></b><span id="power_cpu_temp">—</span>
+			<b><%= &subs::ui('Fan') %></b><span id="power_cpu_fan">—</span>
+			<b><%= &subs::ui('Fan curve') %></b><span id="power_cpu_curve">—</span>
 		</div>
+		<div id="power_cpu_fan_note" class="power_muted"></div>
 		<div id="power_cpu_hwp_note" class="power_muted"></div>
 	</div>
+	<section class="power_plan_card" id="power_thermal_card">
+		<h4><%= &subs::ui('Thermal guard') %></h4>
+		<label><input type="checkbox" id="power_thermal_enabled"> <%= &subs::ui('Scale the CPU down when it gets hot') %></label>
+		<div class="power_guard_limits">
+			<label><%= &subs::ui('Target') %>
+				<select id="power_thermal_target">
+					<option value="75">75 °C</option>
+					<option value="80">80 °C</option>
+					<option value="85">85 °C</option>
+					<option value="90">90 °C</option>
+					<option value="95">95 °C</option>
+				</select>
+			</label>
+			<label><%= &subs::ui('Floor') %>
+				<select id="power_thermal_floor">
+					<option value="25">25%</option>
+					<option value="40">40%</option>
+					<option value="50">50%</option>
+					<option value="75">75%</option>
+				</select>
+			</label>
+		</div>
+		<button type="button" id="power_thermal_save"><%= &subs::ui('Save') %></button>
+		<div id="power_thermal_note" class="power_muted"><%= &subs::ui('Above the target JawnOS lowers the speed limit, and restores it once the machine cools three degrees below it.') %></div>
+		<div id="power_thermal_status"></div>
+	</section>
 	<div id="power_status"></div>
 </div>

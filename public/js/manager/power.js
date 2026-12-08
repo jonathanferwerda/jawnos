@@ -55,6 +55,18 @@ function powerBind() {
 	window_box.on('change', '#power_guard_warn, #power_guard_shutdown', function() {
 		powerGuardLimits();
 	});
+	window_box.on('change', '#power_thermal_enabled, #power_thermal_target, #power_thermal_floor', function() {
+		powerThermalSave();
+	});
+	window_box.on('click', '#power_thermal_save', function() {
+		powerThermalSave();
+	});
+	window_box.on('change', '#power_boost_watts', function() {
+		powerBoostWattsSave();
+	});
+	window_box.on('click', '#power_boost_watts_save', function() {
+		powerBoostWattsSave();
+	});
 	window_box.on('change', '#power_charge', function() {
 		powerCharge($(this).val());
 	});
@@ -179,6 +191,11 @@ function powerRender(status) {
 	$('#power_guard').prop('checked', guard.enabled === undefined ? true : !!guard.enabled);
 	$('#power_guard_warn').val(guard.warn || 10);
 	$('#power_guard_shutdown').val(guard.shutdown || 5);
+	var thermal = (status.config && status.config.thermal) || {};
+	$('#power_thermal_enabled').prop('checked', !!thermal.enabled);
+	$('#power_thermal_target').val(String(thermal.target_c || 90));
+	$('#power_thermal_floor').val(String(thermal.floor_pct || 50));
+	$('#power_boost_watts').val(String((status.config && status.config.boost_watts) || 0));
 	// With the master switch off a saved plan is only stored, not applied, so
 	// the plan controls wait instead of offering a write that would go nowhere.
 	$('#power_source_ac, #power_source_battery').find('select, input, button').prop('disabled', !managing);
@@ -225,6 +242,11 @@ function powerRender(status) {
 		$('#power_cpu_hardware_max').text(powerGHz(cpu.hardware_max_mhz) == '—' ? '—' : powerGHz(cpu.hardware_max_mhz) + ' GHz');
 		$('#power_cpu_freq').text(powerGHz(cpu.cur_mhz) + ' / ' + powerGHz(cpu.max_mhz) + ' GHz');
 		$('#power_cpu_turbo').text(cpu.turbo === undefined || cpu.turbo === null ? '—' : (cpu.turbo ? jawnosT('On') : jawnosT('Off')));
+		$('#power_cpu_temp').text((cpu.temp_c === undefined || cpu.temp_c === null) ? '—' : cpu.temp_c + ' °C');
+		$('#power_cpu_fan').text((cpu.fan_rpm === undefined || cpu.fan_rpm === null) ? '—' : cpu.fan_rpm + ' RPM');
+		var curves = ['Balanced', 'Performance', 'Quiet'];
+		$('#power_cpu_curve').text((cpu.thermal_policy === undefined || cpu.thermal_policy === null) ? '—' : jawnosT(curves[cpu.thermal_policy] || '—'));
+		$('#power_cpu_fan_note').text(cpu.fan_pwm ? '' : jawnosT('The firmware owns the fan curve on this machine; the power plan chooses it.'));
 		// On an EPP driver the scaling governor stays powersave for every plan;
 		// without this note Performance looks like it changed nothing.
 		var hwp = (cpu.governor == 'powersave' && cpu.epp);
@@ -233,6 +255,7 @@ function powerRender(status) {
 	else {
 		$('#power_cpu_grid').hide();
 		$('#power_cpu_hwp_note').hide().text('');
+		$('#power_cpu_fan_note').hide().text('');
 		$('#power_cpu_note').show();
 	}
 	var applied = status.applied || {};
@@ -312,6 +335,35 @@ function powerCharge(end) {
 			$('#power_status').text((result && result.error) ? result.error : jawnosT('The charge limit could not be saved.'));
 			return;
 		}
+		powerLoad();
+	}, 'json');
+}
+
+function powerThermalSave() {
+	var data = {
+		enabled: $('#power_thermal_enabled').prop('checked') ? 1 : 0,
+		target_c: $('#power_thermal_target').val(),
+		floor_pct: $('#power_thermal_floor').val()
+	};
+	$('#power_thermal_status').text(jawnosT('Saving…'));
+	$.post('/manager/power/thermal', data, function(result) {
+		if (!result || !result.ok) {
+			$('#power_thermal_status').text((result && result.error) ? result.error : jawnosT('The thermal guard could not be saved.'));
+			return;
+		}
+		$('#power_thermal_status').text('');
+		powerLoad();
+	}, 'json');
+}
+
+function powerBoostWattsSave() {
+	$('#power_boost_watts_status').text(jawnosT('Saving…'));
+	$.post('/manager/power/boost_watts', { watts: $('#power_boost_watts').val() }, function(result) {
+		if (!result || !result.ok) {
+			$('#power_boost_watts_status').text((result && result.error) ? result.error : jawnosT('The ceiling could not be saved.'));
+			return;
+		}
+		$('#power_boost_watts_status').text('');
 		powerLoad();
 	}, 'json');
 }

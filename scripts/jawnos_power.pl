@@ -357,6 +357,30 @@ sub epp_supported {
 # Turn the plan and the speed limit into the exact set of files to write. This
 # is separated from the writes so `apply` can refuse a partly-writable machine
 # before it changes half the system.
+# The speed ceiling every policy shares: percent of each policy's own range.
+# The plan and the thermal guard both write through here, so a guard cap is
+# the same shape as the plan's own limit.
+sub limit_writes {
+	my ($limit) = @_;
+	$limit = 100 unless defined $limit && $limit =~ /^\d+$/;
+	$limit += 0;
+	my @writes;
+	my $max_khz;
+	for my $dir (policies()) {
+		my $min = number("$dir/cpuinfo_min_freq");
+		$min = number("$dir/scaling_min_freq") unless defined $min;
+		my $max = number("$dir/cpuinfo_max_freq");
+		$max = number("$dir/scaling_max_freq") unless defined $max;
+		next unless defined $min && defined $max && $max > 0;
+		my $wanted = $min + int(($max - $min) * $limit / 100);
+		$wanted = $max if $limit >= 100 || $wanted > $max;
+		$wanted = $min if $wanted < $min;
+		push @writes, { path => "$dir/scaling_max_freq", value => $wanted, kind => 'limit' };
+		$max_khz = $wanted if !defined $max_khz || $wanted > $max_khz;
+	}
+	return (\@writes, $max_khz);
+}
+
 sub plan_writes {
 	my ($plan_name, $limit, $snapshot) = @_;
 	my @policy = policies();
@@ -415,19 +439,8 @@ sub plan_writes {
 			optional => 1,
 		};
 	}
-	my $max_khz;
-	for my $dir (@policy) {
-		my $min = number("$dir/cpuinfo_min_freq");
-		$min = number("$dir/scaling_min_freq") unless defined $min;
-		my $max = number("$dir/cpuinfo_max_freq");
-		$max = number("$dir/scaling_max_freq") unless defined $max;
-		next unless defined $min && defined $max && $max > 0;
-		my $wanted = $min + int(($max - $min) * $limit / 100);
-		$wanted = $max if $limit >= 100 || $wanted > $max;
-		$wanted = $min if $wanted < $min;
-		push @writes, { path => "$dir/scaling_max_freq", value => $wanted, kind => 'limit' };
-		$max_khz = $wanted if !defined $max_khz || $wanted > $max_khz;
-	}
+	my ($limit_writes, $max_khz) = limit_writes($limit);
+	push @writes, @{$limit_writes};
 	# The firmware profile is written first, and is optional: a machine without
 	# the ACPI file (or without the wanted choice) is a machine with nothing to
 	# set, not a failed plan. The CPU writes remain the all-or-nothing set.
@@ -604,10 +617,12 @@ sub rapl_prior_clear {
 # raising only the MSR limit moves nothing. A machine without intel-rapl says
 # so instead of pretending it changed.
 sub boost {
-	my ($on) = @_;
+	my ($on, $watts) = @_;
 	$on = defined $on ? $on : '';
 	return failure('the boost switch must be 0 or 1') unless $on =~ /^[01]$/;
 	$on += 0;
+	my $ceiling = 0;
+	$ceiling = $watts + 0 if defined $watts && $watts =~ /^\d+$/ && $watts > 0 && $watts <= 100;
 	my @domains;
 	for my $dir (rapl_domains()) {
 		my $pl1 = number("$dir/constraint_0_power_limit_uw");
@@ -646,9 +661,10 @@ sub boost {
 			my $peak = $domain->{'peak'};
 			$peak = 55000000 if !defined $peak || $peak <= 0;
 			$peak = 55000000 if $peak > 55000000;
+			$peak = $ceiling * 1000000 if $ceiling && $peak > $ceiling * 1000000;
 			my $saved = $prior->{$domain->{'key'}};
 			my $base = ref $saved eq 'HASH' && defined $saved->{'pl1'} ? $saved->{'pl1'} : $domain->{'pl1'};
-			$peak = $base if $peak < $base;
+			$peak = $base if !$ceiling && $peak < $base;
 			$target1 = $target2 = $peak;
 		}
 		else {
@@ -661,9 +677,9 @@ sub boost {
 		push @writes, { path => "$dir/constraint_1_power_limit_uw", value => int($target2), kind => 'power_limit' };
 	}
 	my $keys = [ map { $_->{'key'} } @domains ];
-	return emit({ ok => 1, supported => 1, on => 0, wrote => 0, domains => $keys })
+	return emit({ ok => 1, supported => 1, on => 0, wrote => 0, domains => $keys, watts => $ceiling })
 		if !@writes;
-	return emit({ ok => 1, dry_run => 1, supported => 1, on => $on, write => \@writes, domains => $keys }) if $DRY;
+	return emit({ ok => 1, dry_run => 1, supported => 1, on => $on, write => \@writes, domains => $keys, watts => $ceiling }) if $DRY;
 	my @unwritable = grep { !-w $_->{'path'} } @writes;
 	if (@unwritable) {
 		return emit({ ok => 0, error => 'permission', needs_sudo => 1, targets => [ map { $_->{'path'} } @unwritable ] });
@@ -683,7 +699,33 @@ sub boost {
 		pl2 => $after->{'power_limit_pl2'},
 		peak => $after->{'power_limit_peak'},
 		domains => $after->{'power_limit_domains'},
+		watts => $ceiling,
 	});
+}
+
+# The thermal guard's write: only the speed ceiling, so a guard step does not
+# re-run the governor, EPP, turbo and firmware writes the plan already made.
+sub limit {
+	my ($percent) = @_;
+	return failure('the speed limit must be 25 to 100')
+		unless defined $percent && $percent =~ /^\d+$/ && $percent >= 25 && $percent <= 100;
+	$percent += 0;
+	my $snapshot = cpu_snapshot();
+	return emit({ ok => 1, supported => 0, reason => 'this machine has no cpufreq control' })
+		unless $snapshot->{'supported'};
+	my ($writes, $max_khz) = limit_writes($percent);
+	return emit({ ok => 1, supported => 1, limit => $percent, wrote => 0 }) unless @{$writes};
+	return emit({ ok => 1, dry_run => 1, supported => 1, limit => $percent, write => $writes }) if $DRY;
+	my @unwritable = grep { !-w $_->{'path'} } @{$writes};
+	if (@unwritable) {
+		return emit({ ok => 0, error => 'permission', needs_sudo => 1, targets => [ map { $_->{'path'} } @unwritable ] });
+	}
+	my $wrote = 0;
+	for my $write (@{$writes}) {
+		return failure('could not write: ' . $write->{'path'}) unless write_value($write->{'path'}, $write->{'value'});
+		$wrote++;
+	}
+	emit({ ok => 1, supported => 1, limit => $percent, max_mhz => mhz($max_khz), wrote => $wrote });
 }
 
 # An absolute executable from PATH. The name is ours, never a request value.
@@ -1244,8 +1286,11 @@ elsif ($command eq 'sleep') {
 elsif ($command eq 'charge') {
 	charge(shift @ARGV);
 }
+elsif ($command eq 'limit') {
+	limit(shift @ARGV);
+}
 elsif ($command eq 'boost') {
-	boost(shift @ARGV, shift @ARGV, shift @ARGV);
+	boost(shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'takeover') {
 	takeover();

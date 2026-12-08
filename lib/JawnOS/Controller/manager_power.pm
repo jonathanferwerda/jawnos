@@ -123,4 +123,29 @@ sub action_53019 {
 	$c->render(json => $result || { ok => 0, error => 'the guard setting could not be saved' });
 }
 
+# POST /manager/power/thermal
+#
+# The thermal guard: a target temperature and the floor the CPU may be slowed
+# to. Saving applies it at once, so the CPU panel shows the new ceiling.
+sub action_58319 {
+	my $c = shift;
+	my %params;
+	for my $key (qw(enabled target_c floor_pct)) {
+		my $value = $c->param($key);
+		$params{$key} = $value if defined $value && length $value;
+	}
+	my $result = eval { &subs::power_thermal_set(\%params) };
+	$c->render(json => $result || { ok => 0, error => 'the thermal guard could not be saved' });
+}
+
+# POST /manager/power/boost_watts
+#
+# The ceiling the Raise the CPU power limit switch may ask for. 0 means the
+# platform peak; a laptop on a 45 W adapter sets a lower number.
+sub action_58320 {
+	my $c = shift;
+	my $result = eval { &subs::power_boost_watts_set($c->param('watts')) };
+	$c->render(json => $result || { ok => 0, error => 'the ceiling could not be saved' });
+}
+
 1;
