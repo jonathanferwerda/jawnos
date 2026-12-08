@@ -327,6 +327,9 @@ function assistantTeachElement(panel, el, desc) {
 				said.append($('<span class="associate_forget_reading hover"></span>')
 					.attr('data-uuid', r.uuid)
 					.attr('hint', forget)
+					.attr('role', 'button')
+					.attr('tabindex', '0')
+					.attr('aria-label', forget)
 					.attr('style', 'cursor:var(--jawnos-cursor-pointer, pointer);opacity:.6;font-size:12px;text-decoration:underline;align-self:flex-end;margin-bottom:4px;')
 					.text(forget));
 			}
@@ -358,6 +361,15 @@ $(document).on('click', '.associate_forget_reading', function () {
 		control.css('opacity', '.6');
 		assistantChatAdd(panel, 'step', 'I could not forget that reading.');
 	});
+});
+
+// A span is not focusable on its own, so role and tabindex on the control make
+// it reachable with the keyboard; Enter or Space presses it like a button.
+$(document).on('keydown', '.associate_forget_reading', function (e) {
+	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
+		e.preventDefault();
+		$(this).trigger('click');
+	}
 });
 
 // Dropped onto a control or a window (not a picture): ask the guide about it,

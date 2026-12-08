@@ -168,6 +168,9 @@ sub respond {
 	like($part, qr/data-uuid/, 'the control carries the row uuid');
 	like($part, qr{/manager/agent_tools/disable}, 'a press posts to the disable route');
 	like($part, qr/Forgotten — I will not read that again\./, 'a success replaces the line');
+	like($part, qr/\.attr\('role', 'button'\)/, 'the forget control is announced as a button');
+	like($part, qr/\.attr\('tabindex', '0'\)/, 'the forget control can be focused from the keyboard');
+	like($part, qr/on\('keydown', '\.associate_forget_reading'/, 'a key press activates the forget control');
 
 	my $lessons = read_file(root() . '/public/js/manager/help/04_lessons.js');
 	like($lessons, qr/function helpReadingsLoad\(\)/, 'the panel has a readings loader');
