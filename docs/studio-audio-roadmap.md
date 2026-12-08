@@ -145,7 +145,8 @@ a click.
 callbacks a second instead of 750. It keeps the near-zero promise (the 128/512 run above measured
 3.79 ms) and leaves 64/256 reachable with `JAWNOS_AUDIO_PERIOD` / `JAWNOS_AUDIO_BUFFER` for a quiet
 machine. The supervisor's un-pinned pair, `plan_block()` and the test that pins both live in
-`perl/Audio.pl` and `t/337-audio-supervisor.t`.
+`perl/Audio.pl` and `t/337-audio-supervisor-backends.t`. (§2d later relaxed the default: 96/384 is now
+the explicit low-latency ask, not the pair a live plan gets by default.)
 
 ### §2c — the recovery cascade — 2026-11-24
 
@@ -166,6 +167,42 @@ no real-time priority) was the pop; the cascade was the buzz.
 holds, and the loop calls it after every recovered underrun. A stall is now one short gap and a
 resumed cushion instead of a stutter that never clears. Source: `engine/src/alsa_device.rs`
 (`run_listen_with_system`); pinned by `t/332-engine-build.t`.
+
+### §2d — the block follows the plan — 2026-12-07
+
+The block was doing one job for every plan: 96/384 whenever a plan captured, and only a plan with no
+capture got 256/1024. That was wrong in both directions. A plan with no live input — playback, `peer`,
+`player`, `device` or `handset` sources — cannot hear a 2 ms period, and 96/384 wakes the engine ~500
+times a second at 48 kHz, which keeps a loaded desktop out of deep idle for no audible gain. And a plan
+that *does* route a local `input` was sitting on the smallest pair that held, with only eight USB
+packets of slack.
+
+The supervisor now chooses the pair from the plan's mode (`SystemMix::plan_mode`, which mirrors
+`Patchbay::wants_input`):
+
+| Plan | Period / buffer | At 48 kHz |
+|---|---|---|
+| no live input (playback, peer, player, device, handset) | **256 / 1024** | 5.3 ms / 21 ms, ~188 wakeups/s |
+| a routed local `input` (duplex) | **192 / 768** | 4 ms / 16 ms, 250 wakeups/s |
+| PipeWire, whatever the plan captures | **256 / 1024** | a quantum the server keeps |
+| explicit `--period` / `--buffer` or `JAWNOS_AUDIO_*` | as named | 96/384 is the low-latency ask |
+
+192 is four whole 48-frame USB packets and 768 is sixteen, so a period still fills from packet
+boundaries; the buffer leaves twelve packets of slack, twice what 96/384 gave the same loop. A
+PipeWire engine stays on 256/1024 because a small quantum is what dies with EIO when the server
+re-links the device. 96/384 is still reachable by naming both knobs (or setting both environment
+variables); pinning one knob keeps 96 for the other so a buffer pinned below the plan's period never
+meets an invalid pair.
+
+**No real-time priority yet.** The engine's audio workers still run `SCHED_OTHER`. `SCHED_FIFO` needs
+`ulimit -r` above 0, which is 0 on a stock machine, or rtkit, which is a D-Bus service and a new
+engine dependency. That is a separate change with its own privilege and build story, so it is a
+follow-up rather than part of this one. Without it a larger buffer is still strictly safer against
+xruns (more slack for the same scheduling jitter), so the pair can move now; the jitter is unchanged,
+not hidden.
+
+Tests: `t/733-audio-period-buffer.t` (the plan → pair choice and every override) and the
+block-follows-mode section of `t/337-audio-supervisor-backends.t`.
 
 ### The round trip, with the patch cable — 2026-11-17
 
@@ -317,7 +354,7 @@ can cross in one or two frames (~3 ms).
 | D6 | **48 kHz inside, always.** 44.1 k material and 16 kHz devices are resampled at the edge, once. | The UM2 cannot do 44.1, the handset is already 48 k, and a second rate buys nothing. |
 | D7 | **Latency is compensated, never hidden.** Each node declares its buffer and rate; the engine places every take by that number. | This is what lets a 30 ms phone mic be a multitrack source. |
 | D8 | **PCM on a wired LAN, Opus for the phone and Wi-Fi.** | PCM is free on a gigabit; Opus at 10 ms frames keeps a phone's uplink honest. Chosen per peer and stream. |
-| D9 | **JawnOS owns the mixer; Sound is its control surface.** A `manage` switch in the shape of Power's plan. **The machine holding the interface uses raw ALSA at 96 frames (64 until §2b); every other machine stays a PipeWire client at 128.** The WirePlumber rule follows the engine's **mode**: `playback` disables only the playback node, leaving the microphone with PipeWire so an app can still record and the privacy indicator follows that app's own use; `duplex` disables both nodes because the plan routes a local input and the engine captures the microphone too (this is what `table`'s hand-written rule already does). | Measured on `table` (§2): raw ALSA held 64/256 for 180 s duplex with no xruns and the patch cable times its round trip at 2.7 ms, against 52 ms through PipeWire. Exclusive ownership costs that one machine its ordinary mixer, and PipeWire only frees the card when it is stopped, so `manage` needs a WirePlumber rule rather than a suspend. A playback-only plan must not disable the microphone (it would take recording from every app), while a duplex plan must, or PipeWire would fight the engine for the capture PCM. |
+| D9 | **JawnOS owns the mixer; Sound is its control surface.** A `manage` switch in the shape of Power's plan. **The machine holding the interface uses raw ALSA at 192 frames with a live input and 256 for playback-only (96 until §2d; 64 until §2b); every other machine stays a PipeWire client at 128.** The WirePlumber rule follows the engine's **mode**: `playback` disables only the playback node, leaving the microphone with PipeWire so an app can still record and the privacy indicator follows that app's own use; `duplex` disables both nodes because the plan routes a local input and the engine captures the microphone too (this is what `table`'s hand-written rule already does). | Measured on `table` (§2): raw ALSA held 64/256 for 180 s duplex with no xruns and the patch cable times its round trip at 2.7 ms, against 52 ms through PipeWire. Exclusive ownership costs that one machine its ordinary mixer, and PipeWire only frees the card when it is stopped, so `manage` needs a WirePlumber rule rather than a suspend. A playback-only plan must not disable the microphone (it would take recording from every app), while a duplex plan must, or PipeWire would fight the engine for the capture PCM. |
 | D10 | **Zones are declared-latency nodes, not promises.** An amp node is a speaker, never a booth. | Keeps the low-latency path honest; a zone with a 60 ms buffer is correct, not a failure. |
 | D11 | **Graceful fallback, always.** No engine → today's WebAudio and PipeWire paths, unchanged. | A machine that cannot build it is a machine with the audio it has now. |
 | D12 | **The engine is a node, not a silo.** The handset's `jawn_call_in` / `jawn_prompt`, the Music player and the browser's own inputs are sources. | One graph for the house, not a fourth stack beside PipeWire, WebRTC and Sco. |
@@ -816,9 +853,10 @@ probes the path first and refuses when a live engine answers there, so a second 
 steal the path nor answer the first one's manager, while a crashed one's stale file is removed and
 replaced. `--status` prints the file and `--check` is 0
 only while the supervisor and its child are alive; TERM/INT stop the child, remove the status file
-and exit 0. Config is flags, then `JAWNOS_AUDIO_*`, then defaults (alsa, `hw:1,0`, 64/256,
-`~/.president/audio.sock`). A missing binary is reported once and retried at the 30 s cap, because
-the engine stays optional.
+and exit 0. Config is flags, then `JAWNOS_AUDIO_*`, then defaults (alsa, `hw:1,0`, the plan's block —
+256/1024 playback-only or 192/768 with a live input (§2d), `~/.president/audio.sock`). A missing
+binary is reported once and retried at the 30 s cap, because the engine stays optional. The engine's
+own compiled default when hand-run without a pair is still 64/256.
 
 **Durable state (2026-11-20):** the plan, the device picker's pair beside it and the system-mix record
 are configuration, not run state, and the launcher wipes `~/.president` at every boot

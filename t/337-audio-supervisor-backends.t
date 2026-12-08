@@ -994,13 +994,19 @@ ENGINE
 }
 
 # --- the engine's block follows the plan's mode -------------------------------
-# A duplex plan is capturing a routed input, which is the armed state a
-# monitored take needs the studio block for; a playback plan cannot hear 5 ms,
-# so it runs the relaxed one and wakes a quarter as often.
+# A duplex plan routes a local input, which is the armed state a monitored take
+# needs the live block for; a playback plan cannot hear 4 ms, so it runs the
+# relaxed one and wakes about a quarter as often. The old 96/384 studio pair is
+# now explicit-only. A peer, player, device or handset source is not a live
+# input: it needs no card capture, so it takes the playback block too.
 {
 	my $playback = '{"manage":0,"plan":{"sources":[],"buses":[],"sinks":[],"routes":[]}}';
 	my $duplex = '{"manage":0,"plan":{"sources":[{"id":"gtr","kind":"input","channel":0}],'
 		. '"buses":[{"id":"house"}],"sinks":[],"routes":[{"from":"gtr","to":"house"}]}}';
+	# A peer source is another machine's input on the uplink, not this card's
+	# capture, exactly as `Patchbay::wants_input` treats it.
+	my $peer = '{"manage":0,"plan":{"sources":[{"id":"far","kind":"peer","channel":0}],'
+		. '"buses":[{"id":"house"}],"sinks":[],"routes":[{"from":"far","to":"house"}]}}';
 
 	my ( $args, $status ) = block_for_plan($playback);
 	like($args, qr/--period 256 --buffer 1024/,
@@ -1009,12 +1015,17 @@ ENGINE
 	is($status->{'period'}, 256, 'and the status reports the relaxed period') if $status;
 	is($status->{'buffer'}, 1024, 'with the relaxed buffer') if $status;
 
+	my ($peer_args) = block_for_plan($peer);
+	like($peer_args, qr/--period 256 --buffer 1024/,
+		'a peer source is not a live input and runs the relaxed block')
+		or diag("args: $peer_args");
+
 	my ($duplex_args) = block_for_plan($duplex);
-	like($duplex_args, qr/--period 96 --buffer 384/,
-		'a duplex plan keeps the studio block') or diag("args: $duplex_args");
+	like($duplex_args, qr/--period 192 --buffer 768/,
+		'a plan with a live input runs the live block') or diag("args: $duplex_args");
 
 	# A PipeWire engine writes through pipewire-alsa into the server's graph,
-	# not the card. At the studio block the graph runs a 96-frame quantum and a server
+	# not the card. At a small period the graph runs a small quantum and a server
 	# reconfiguration loses the stream with EIO; the relaxed block is stable.
 	my ($pw_duplex_args) = block_for_plan( $duplex, backend => 'pipewire' );
 	like($pw_duplex_args, qr/--period 256 --buffer 1024/,
@@ -1022,8 +1033,8 @@ ENGINE
 		or diag("args: $pw_duplex_args");
 
 	my ($alsa_duplex_args) = block_for_plan( $duplex, backend => 'alsa' );
-	like($alsa_duplex_args, qr/--period 96 --buffer 384/,
-		'while an ALSA duplex plan still keeps the studio block')
+	like($alsa_duplex_args, qr/--period 192 --buffer 768/,
+		'while an ALSA live-input plan runs the live block')
 		or diag("args: $alsa_duplex_args");
 
 	my ($pinned_args) = block_for_plan( $playback, period => 128, buffer => 512 );
@@ -1033,12 +1044,18 @@ ENGINE
 
 	my ($one_knob_args) = block_for_plan( $playback, buffer => 512 );
 	like($one_knob_args, qr/--period 96 --buffer 512/,
-		'one pinned knob keeps the studio period, so the pair stays valid')
+		'one pinned knob keeps the low-latency period, so the pair stays valid')
 		or diag("args: $one_knob_args");
 
+	# 96/384 is the documented low-latency ask: naming both pins it exactly.
+	my ($low_latency_args) = block_for_plan( $duplex, period => 96, buffer => 384 );
+	like($low_latency_args, qr/--period 96 --buffer 384/,
+		'an explicit 96/384 low-latency pair still wins')
+		or diag("args: $low_latency_args");
+
 	my ($bare_args) = block_for_plan(undef);
-	like($bare_args, qr/--period 96 --buffer 384/,
-		'with no saved plan at all the studio pair stays')
+	like($bare_args, qr/--period 256 --buffer 1024/,
+		'with no saved plan at all there is no live input: the playback block applies')
 		or diag("args: $bare_args");
 }
 
@@ -1101,7 +1118,7 @@ ENGINE
 	my $code = stop_supervisor($sup);
 	is($code, 0, 'the flipping supervisor stops cleanly');
 	like(read_text("$dir/supervisor.log"),
-		qr/the engine runs 256\/1024; the saved plan asks for 96\/384/,
+		qr/the engine runs 256\/1024; the saved plan asks for 192\/768/,
 		'and the log names the pair the plan asks for');
 }
 

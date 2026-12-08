@@ -170,11 +170,12 @@ adopted engine to quit, so no engine is left behind.
 Options:
   --backend NAME   audio backend: null, alsa, pipewire or jack (default alsa)
   --device NAME    ALSA PCM name (default hw:1,0)
-  --period N       period/block size in frames (default 96 for a duplex plan,
-                   256 when the saved plan only plays back)
-  --buffer N       buffer size in frames (default 384 for a duplex plan, 1024
-                   when the saved plan only plays back; naming either one keeps
-                   the 96/384 pair for the one you did not name)
+  --period N       period/block size in frames (default 256 when the saved plan
+                   only plays back, 192 when it routes a live input)
+  --buffer N       buffer size in frames (default 1024 when the saved plan only
+                   plays back, 768 when it routes a live input; naming either
+                   one keeps the 96/384 low-latency pair for the knob you did
+                   not name)
   --socket PATH    control socket (default ~/.president/audio.sock)
   --binary PATH    engine binary (default perl/audio/jawn-audio under this tree)
   --plan PATH      the saved-plan wrapper the engine restores from at startup
@@ -189,6 +190,15 @@ Options:
   --check          exit 0 while the supervisor and its engine are alive,
                    1 otherwise (an adopted engine counts while it answers)
   --help           this text
+
+The block follows the saved plan. A plan that only plays back (playback, peer,
+player, device or handset sources) runs 256/1024 and wakes far less often; one
+that routes a local input runs 192/768 - four and sixteen 48-frame USB packets
+at 48 kHz, about 4 ms and 16 ms - to keep a recorded or monitored take steady
+when the loop cannot ask for real-time priority. A PipeWire plan keeps
+256/1024 whatever it captures, because a PipeWire stream dies on a small
+quantum. The 96/384 pair is still reachable by naming --period/--buffer (or
+JAWNOS_AUDIO_PERIOD/JAWNOS_AUDIO_BUFFER) for a card and machine that hold it.
 
 Config, highest precedence first: these flags, then JAWNOS_AUDIO_SOCKET,
 JAWNOS_AUDIO_BINARY, JAWNOS_AUDIO_BACKEND, JAWNOS_AUDIO_DEVICE,
@@ -308,36 +318,38 @@ my $machine = pick($given{'machine'}, 'JAWNOS_AUDIO_MACHINE', host_name());
 my $system_device = pick($given{'system-device'}, 'JAWNOS_AUDIO_SYSTEM_DEVICE', '');
 my $handset_device = pick($given{'handset-device'}, 'JAWNOS_AUDIO_HANDSET_DEVICE', '');
 
-# The block is a latency choice, and only a take's monitor hears it. A studio
-# round-trip wants the smallest block that still holds under load; a plan that
-# only plays out is inaudible at 256/1024 and wakes a quarter as often. The
-# plan's own mode says which it is: a duplex plan is capturing a routed input,
-# which is the armed state a recorded or monitored take needs, and a playback
-# plan is not.
+# The block is a latency choice, and what hears it depends on the plan. A plan
+# with a live input (a local `input` source routed to a bus or an interface) is
+# the armed state a recorded or monitored take needs; one that only plays back
+# (playback, peer, player, device or handset sources) is inaudible at a larger
+# block and wakes far less often. At 48 kHz the old studio pair of 96/384 is a
+# 2 ms period and an 8 ms buffer: ~500 wakeups a second, which keeps a loaded
+# desktop out of deep idle. So the defaults are now:
 #
-# The studio pair is 96/384, not the 64/256 the first measurement liked. The
-# interface class this house targets (PCM2902 and its relatives) is a
-# full-speed USB device: one 48-frame packet per USB frame, which a 64-frame
-# period straddles and a 256-frame buffer holds only five of. That is 5.3 ms of
-# slack for a duplex loop that cannot ask for real-time priority - `ulimit -r`
-# is 0 on a stock machine, and the studio page itself runs in QtWebEngine on
-# the same cores. Measured on `table` (2026-11-24): on a loaded desktop the
-# playback PCM underran about 1.6 times a second at 64/256, heard as a digital
-# buzz; 96 is two USB frames and 384 is eight. The round trip stays near 3 ms -
-# still an order of magnitude under the PipeWire path (docs/studio-audio-roadmap.md
-# §2b). 64/256 is still reachable with JAWNOS_AUDIO_PERIOD/JAWNOS_AUDIO_BUFFER
-# for a card and a machine that hold it.
+#   no live input   256/1024   (~5.3 ms period, 21 ms buffer, ~188 wakeups/s)
+#   live input      192/768    (4 / 16 USB frames, 4 ms / 16 ms, 250 wakeups/s)
 #
-# A PipeWire engine is the exception, whatever the mode: it opens the ALSA
-# `default` PCM, which is a stream on the server's graph, not a claim on a
-# card. At 64/256 the graph runs a 64-frame quantum, and a server
-# reconfiguration (WirePlumber re-linking a device, a quantum change) loses the
-# write with EIO - the patch dies with `xruns 0` while the serve keeps
-# answering, so the supervisor never respawns it and the house goes unrouted.
-# The relaxed block is a quantum the server can keep. ALSA owns the card
-# directly and keeps the studio pair.
-my @STUDIO_BLOCK  = ( 96,  384 );
-my @RELAXED_BLOCK = ( 256, 1024 );
+# The interface class this house targets (PCM2902 and its relatives) is a
+# full-speed USB device: one 48-frame packet per USB frame. A 64-frame period
+# straddles a packet, which is why 64/256 underran on a loaded `table`
+# (2026-11-24, heard as a digital buzz). 192 is four whole packets and 768 is
+# sixteen, so a period still fills from clean packet boundaries while the
+# buffer leaves twelve packets of slack. 96/384 - two and eight packets - is
+# kept only for an explicit `--period`/`--buffer` (or JAWNOS_AUDIO_PERIOD /
+# JAWNOS_AUDIO_BUFFER) low-latency ask, and as the pairing floor for the
+# unpinned half when an operator pins one knob. See
+# docs/studio-audio-roadmap.md §2b and §2d.
+#
+# A PipeWire engine is the exception, whatever the plan captures: it opens the
+# ALSA `default` PCM, which is a stream on the server's graph, not a claim on a
+# card. A server reconfiguration (WirePlumber re-linking a device, a quantum
+# change) loses a small block with EIO - the patch dies with `xruns 0` while
+# the serve keeps answering, so the supervisor never respawns it and the house
+# goes unrouted. The relaxed playback block is a quantum the server can keep.
+# ALSA owns the card directly and follows the live/playback choice.
+my @PLAYBACK_BLOCK    = ( 256, 1024 );
+my @LIVE_BLOCK        = ( 192, 768 );
+my @LOW_LATENCY_BLOCK = ( 96,  384 );
 
 # The backend the next spawn will use, without the side effects of
 # `spawn_choice` (which may probe the machine for a fallback). A flag wins, then
@@ -353,25 +365,27 @@ sub plan_backend {
 sub plan_block {
 	my ($engine_backend) = @_;
 	my $chosen = plan_config();
-	# No plan at all is the studio default: without one the engine still
-	# patches nothing, but a take can be armed over the socket at any moment.
-	return @STUDIO_BLOCK unless load_system_mix() && $chosen;
+	# No saved plan means no live input: nothing is patched, and a take armed
+	# over the socket later runs at the same pair the supervisor records. The
+	# playback block wakes least and is still inaudible for playback.
+	return @PLAYBACK_BLOCK unless load_system_mix() && $chosen;
 	$engine_backend = plan_backend() unless defined $engine_backend;
-	return @RELAXED_BLOCK if defined $engine_backend && $engine_backend eq 'pipewire';
+	# A PipeWire stream lives in the server's graph, which keeps the relaxed
+	# quantum whatever the plan captures.
+	return @PLAYBACK_BLOCK if defined $engine_backend && $engine_backend eq 'pipewire';
 	my $mode = JawnOS::Audio::SystemMix::plan_mode( $chosen->{'plan'}, $machine );
-	return $mode eq 'duplex' ? @STUDIO_BLOCK : @RELAXED_BLOCK;
+	return $mode eq 'duplex' ? @LIVE_BLOCK : @PLAYBACK_BLOCK;
 }
 
 # A pinned period or buffer is the operator's and wins. The other knob then
-# keeps the studio default it had before this choice existed, rather than
-# following the plan: a buffer pinned below 256 must not meet a relaxed
-# period above it, because the engine refuses a pair with buffer < period
-# and the machine would be silent. The plan's pair is this supervisor's to
-# choose only when neither was named.
+# keeps the low-latency pair rather than following the plan: a buffer pinned
+# below 256 must not meet a relaxed period above it, because the engine
+# refuses a pair with buffer < period and the machine would be silent. The
+# plan's pair is this supervisor's to choose only when neither was named.
 my $pinned_period = pick( $given{'period'}, 'JAWNOS_AUDIO_PERIOD', undef );
 my $pinned_buffer = pick( $given{'buffer'}, 'JAWNOS_AUDIO_BUFFER', undef );
 my $pinned = defined $pinned_period || defined $pinned_buffer;
-my ($plan_period, $plan_buffer) = $pinned ? @STUDIO_BLOCK : plan_block();
+my ($plan_period, $plan_buffer) = $pinned ? @LOW_LATENCY_BLOCK : plan_block();
 my $period = defined $pinned_period ? $pinned_period : $plan_period;
 my $buffer = defined $pinned_buffer ? $pinned_buffer : $plan_buffer;
 
@@ -1387,8 +1401,8 @@ sub spawn_engine {
 	$device  = $choice->{'device'};
 	# A plan that moved mode or backend since the last spawn needs the right
 	# block; this is the moment to read it, now that the backend is known. A
-	# knob the operator pinned keeps the studio pair and its own value.
-	my ($plan_period, $plan_buffer) = $pinned ? @STUDIO_BLOCK : plan_block($backend);
+	# knob the operator pinned keeps the low-latency pair and its own value.
+	my ($plan_period, $plan_buffer) = $pinned ? @LOW_LATENCY_BLOCK : plan_block($backend);
 	$period = defined $pinned_period ? $pinned_period : $plan_period;
 	$buffer = defined $pinned_buffer ? $pinned_buffer : $plan_buffer;
 	my $mode = load_system_mix() && $chosen
@@ -1500,11 +1514,11 @@ sub follow_plan {
 	}
 	else {
 		# The block follows the plan's mode too, and the mode can move while
-		# the engine runs: a plan that turns duplex needs its mode's block
-		# back, and one that falls back to playback should stop waking 750
-		# times a second. Without this the pair chosen at spawn outlived the
-		# plan that asked for it. A take is never cut for it - an armed WAV
-		# waits for the next spawn rather than losing its block mid-record.
+		# the engine runs: a plan that turns duplex needs its live block back,
+		# and one that falls back to playback should stop waking 250 times a
+		# second. Without this the pair chosen at spawn outlived the plan that
+		# asked for it. A take is never cut for it - an armed WAV waits for the
+		# next spawn rather than losing its block mid-record.
 		my $state = $engine->{'state'} // '';
 		if ($state ne 'recording'
 			&& defined $engine->{'period'} && defined $engine->{'buffer'}) {
