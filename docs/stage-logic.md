@@ -1,9 +1,10 @@
 # Stage logic: a specification and proof tool
 
-`scripts/stage_logic.pl` is a small, bounded Datalog evaluator that restates Stage's
-mode/level decision table as facts and rules. It exists to **specify and prove** the
-precedence, not to run it. Nothing in JawnOS loads the script, no service calls it, and
-it needs no SWI-Prolog — only the same Perl that runs the manager.
+`scripts/stage_logic.pl` restates Stage's mode/level decision table as facts and
+rules for the house's shared bounded Datalog engine,
+`lib/JawnOS/Domain/Datalog.pm`. It exists to **specify and prove** the
+precedence, not to run it. Nothing in JawnOS loads the script, no service calls
+it, and it needs no SWI-Prolog — only the same Perl that runs the manager.
 
 The decision is owned by [the Prolog / logic question](affect-roadmap.md) in
 `docs/affect-roadmap.md`, applied to Stage in
@@ -28,36 +29,61 @@ perl scripts/stage_logic.pl --check --budget 50000
 **0** on agreement; on disagreement it prints a field-by-field diff and exits **1**.
 `--explain` prints the input facts, the outcome and the proof tree for one case; the
 case name may be given in full or as any unambiguous substring. `--budget` bounds the
-unification steps (default 20,000); exhaustion is an error, not a partial answer.
+engine's steps (default 20,000); exhaustion is an error, not a partial answer.
 
-## Fact and rule shape
+## The shared evaluator
 
-The program is a heredoc string in the script, read by a tiny reader:
+The spec is data for `JawnOS::Domain::Datalog`, the same engine the Health
+derivation uses (`lib/JawnOS/Domain/HealthLogic.pm`). The engine reads
+`(fact ...)` and `(rule ...)` with the jawncode reader, joins ground terms with a
+per-predicate index, evaluates stratified negation dependency-first, and fails
+closed on a step or fact budget. It has no function symbols, no `cut`, no
+backtracking outside a rule body and no `eval` of rule text. Builtins are filters:
+`lt le gt ge eq ne`, plus `within` as the only arithmetic-like form.
 
-```prolog
-room_mode(movie).                         % a ground fact
-room_base(movie, 30).
-summed(V) :- base(B), offset(_, O), add(B, O, V).   % a rule
-final(V) :- summed(V), not stop(_,_,_,_), not error(_,_).
-```
+## Perl holds the numbers
 
-- Terms are lowercase atoms and integers. Variables start with a capital (`V`) and
-  are local to one clause; `_` is anonymous and fresh at each occurrence.
-- `A :- B, C.` is a rule. `not p(...)` (or `\+ p(...)`) is stratified negation.
-- Builtins constrain rather than enumerate: `eq`, `ne`, `lt`, `le`, `gt`, `ge`,
-  `add`, `sub`, `min`, `max`, `isnum`. Inputs must be bound; an output may be a
-  variable.
-- Predicates are stratified before evaluation: positive cycles are allowed, a
-  negative cycle is rejected as unstratifiable. A stratum never reads a negation from
-  its own or a higher stratum, so the fixpoint is finite and order-independent.
-- Negation is **existence** over the current fact set, which is why the policy facts
-  must be fresh. In production the gate reads the live Silence/call/padlock state;
-  the spec is only as good as the facts fed to it.
+The engine cannot add, subtract or take a minimum. Following the HealthLogic
+pattern, the script computes every number in Perl and injects it as a ground fact
+for the case:
 
-The program encodes the closed vocabulary, the room base, the content offset, the
-night cap, the device ceiling, the safety/policy stops (silence, mute, call) and a
-`final`/`trace_*` derivation. The `trace_*` facts are what let `--check` compare the
-resolver's own reason chain, not just the final number.
+| Injected fact | Meaning |
+| --- | --- |
+| `(base_val 30)` | the room/base floor, or the `base_volume` override |
+| `(offset_val action 8)` | the content mode's additive offset (`zero, 0` when none) |
+| `(summed 38)` | base + offset, computed once in Perl |
+| `(night_cap 25)` | the context ceiling, when `late_night` is set |
+| `(device_cap 35)` | the device ceiling (default 100) |
+
+The program then only relates and compares them. It chooses the capped level with
+`lt`/`ge` rules, chooses the final level by comparing `capped` with `device_cap`,
+and derives `trace_*` facts from the same comparisons. `--explain` shows the
+proof: for `movie+action+night 25`, `capped(25)` is derived from `night_cap(25)`
+and `summed(38)`, and `final(25)` from `capped(25)` and `device_cap(100)`. No
+arithmetic leaves Perl, and no number is hardcoded in a rule.
+
+## The vocabulary comes from the role map
+
+The mode vocabulary is not restated in the script. Facts are generated from
+`JawnOS::Stage::Mode::stage_mode_definitions()` (plus any stored definitions the
+case supplies) and from `stage_mode_key_role()`:
+
+- `layer`, `volume`, `offset`, `cap` and `tone` are the roles the spec models.
+  Each declared key becomes a fact of the matching predicate; a `tone` key becomes
+  `(tone <mode> <key> <value>)` and its key appears in `stage_logic_outcome`'s
+  `tone_keys`.
+- `layer` facts drive the validation and precedence rules (`room`, `content`,
+  `context`), so a new mode is a new fact set, not a new rule.
+- A key with no declared role is an error. A role outside the five above fails
+  closed with `stage_logic: key '...' has role '...', which the spec cannot
+  model`, rather than being ignored.
+
+**Adding a tone key is a one-place change:** add it to `%MODE_KEY_ROLES` in
+`lib/JawnOS/Stage/Mode.pm`. It then validates as a stored definition key, is
+copied into `values`, and reaches the spec's generated facts automatically. A
+test localizes the role map to prove this (`t/737`, `t/743`); the shipped map stays
+closed. A new *semantic* role (not `layer`/`volume`/`offset`/`cap`/`tone`) requires
+a matching rule here in the same change, and the spec refuses to guess.
 
 ## Golden cases
 
@@ -83,9 +109,11 @@ answers.
 
 `JawnOS::Stage::Mode` is the **compiled, shipped decision table**. It is the source of
 truth for what a device receives; it reads no table, setting, network or engine.
-`scripts/stage_logic.pl` is a second, declarative statement of the same rules, and
-`--check` is the proof that the two agree. `t/737-stage-modes.t` tests the compiled
-resolver directly; `t/743-stage-logic.t` runs the check.
+`scripts/stage_logic.pl` is a second, declarative statement of the same rules on the
+shared evaluator, and `--check` is the proof that the two agree.
+`t/737-stage-modes.t` tests the compiled resolver, the role map and the new-tone-key
+path directly; `t/743-stage-logic.t` runs the check and drives the spec through the
+same new-key case.
 
 If they disagree, treat it as a finding about one of the two, not as permission to
 change the runtime. Fix the compiled table and its test (or the spec and its case) in
@@ -95,7 +123,8 @@ roadmap first.
 ## Boundary
 
 - No SWI-Prolog, no Prolog runtime, in the manager, an engine, Docker, Termux,
-  Android, Windows or the light loop. The evaluator is this script.
+  Android, Windows or the light loop. The evaluator is the shared
+  `JawnOS::Domain::Datalog` module, run only by this development script.
 - The script is development-only. It is not in `@manager_bundle_files`, is not loaded
   by a service, and does not read the database, the network or a config file.
 - It is not a general Prolog: no cut, no `eval`, no dynamic predicates, no arithmetic
@@ -103,13 +132,17 @@ roadmap first.
 
 ## Extending it
 
-1. Add the fact or rule to `$SPEC`, keeping one definition per line.
-2. Add a case to `@CASES`, or extend an existing input, then run `--check`.
-3. If the change is intended behaviour, make the same change in
+1. Add the fact or rule to `$RULES`, keeping one definition per line.
+2. If the change needs a number, compute it in Perl and inject it as a fact; do not
+   add arithmetic to the rules.
+3. Add a case to `@CASES`, or extend an existing input, then run `--check`.
+4. If the change is intended behaviour, make the same change in
    `lib/JawnOS/Stage/Mode.pm` and cover it in `t/737-stage-modes.t` first; the check
    will then hold the two together.
-4. Keep the vocabulary closed: a new mode is a roadmap change, not a new atom.
-5. Re-run `perl scripts/stage_logic.pl --check` and `perl t/743-stage-logic.t`.
+5. A new key goes in `%MODE_KEY_ROLES`; a new role also needs a fact shape and rule
+   here, or the spec fails closed on purpose.
+6. Keep the vocabulary closed: a new mode is a roadmap change, not a new atom.
+7. Re-run `perl scripts/stage_logic.pl --check` and `perl t/743-stage-logic.t`.
 
 ## When to revisit the decision
 

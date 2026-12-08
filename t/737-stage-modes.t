@@ -365,4 +365,50 @@ $result = resolve({
 ok($result->{'blocked'}, 'the policy gate still answers');
 is($result->{'definition_errors'}[0]{'name'}, 'movie', 'with the stored-mode error attached');
 
+# --------------------------------------------------------------- role map
+my @declared_keys = JawnOS::Stage::Mode::stage_mode_keys();
+ok(@declared_keys, 'the role map declares mode-definition keys');
+my $role_map = JawnOS::Stage::Mode::stage_mode_key_roles();
+is_deeply(
+	[ sort keys %{$role_map} ],
+	[ sort @declared_keys ],
+	'stage_mode_key_roles lists exactly stage_mode_keys',
+);
+for my $key (@declared_keys) {
+	like(
+		JawnOS::Stage::Mode::stage_mode_key_role($key) // '',
+		qr/^(?:layer|volume|offset|cap|tone)$/,
+		"declared key '$key' has a modelled role",
+	);
+}
+for my $name (sort keys %definitions) {
+	for my $key (sort keys %{ $definitions{$name} }) {
+		ok(JawnOS::Stage::Mode::stage_mode_key_role($key),
+			"$name uses a key ('$key') the role map declares");
+	}
+}
+is(JawnOS::Stage::Mode::stage_mode_key_role('treble'), undef,
+	'an undeclared key has no role');
+
+# A new tone key is one edit in the role map: it validates, reaches values and
+# reaches the Datalog spec (t/743). Localizing the map proves the single edit
+# without widening the shipped vocabulary.
+{
+	local $JawnOS::Stage::Mode::MODE_KEY_ROLES{'sparkle'} = 'tone';
+	$result = resolve({
+		'definitions' => { 'movie' => { 'layer' => 'room', 'volume' => 30, 'sparkle' => 2 } },
+	});
+	ok(!$result->{'definition_errors'}, 'a tone key declared once is accepted');
+	is($result->{'volume'}, 30, 'and the stored room base still resolves');
+	is($result->{'values'}{'sparkle'}, 2, 'and the new tone key reaches values');
+}
+$result = resolve({
+	'definitions' => { 'movie' => { 'layer' => 'room', 'volume' => 30, 'sparkle' => 2 } },
+});
+like(
+	$result->{'definition_errors'}[0]{'error'},
+	qr/unknown definition key 'sparkle'/,
+	'a tone key outside the role map stays rejected',
+);
+
 done_testing();

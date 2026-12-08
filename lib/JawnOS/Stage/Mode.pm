@@ -44,9 +44,30 @@ my %MODE_DEFINITIONS = (
 # allowed, non-blocking level.
 my %HOUSE_LEVELS = map { $_ => 1 } qw(passive sound quiet mute silence);
 
-# Keys a mode uses to describe its layer/level, not a device tone value. They
-# are handled by the resolver and never copied straight into `values`.
-my %NOT_TONE = map { $_ => 1 } qw(layer volume volume_offset max_volume);
+# The single source of truth for a mode-definition key and the role it plays.
+# The resolver validates stored rows against this map, _tone_values copies only
+# `tone` keys into `values`, and the Datalog spec in scripts/stage_logic.pl
+# builds its facts from this map. A new tone key is one edit here: it validates,
+# passes through to `values`, and reaches the spec automatically. A new role the
+# resolver and spec do not model fails closed instead of being guessed at.
+#
+#   layer  - where the mode sits in the precedence chain (required)
+#   volume - the room/base level a mode supplies
+#   offset - an additive content offset (the only addition)
+#   cap    - a context ceiling, never a floor
+#   tone   - a device tone/dynamics value copied through to `values`
+#
+# The map is package data so a test can localize one key to prove the single-edit
+# property; production callers use stage_mode_key_role()/stage_mode_key_roles().
+our %MODE_KEY_ROLES = (
+	layer         => 'layer',
+	volume        => 'volume',
+	volume_offset => 'offset',
+	max_volume    => 'cap',
+	bass          => 'tone',
+	center        => 'tone',
+	drc           => 'tone',
+);
 
 # A stored mode row is house data, so the resolver validates it against a closed
 # vocabulary before it can change a result. `room`, `content`, `context` and
@@ -55,8 +76,23 @@ my %NOT_TONE = map { $_ => 1 } qw(layer volume volume_offset max_volume);
 # metadata, not definition keys. An entry the resolver cannot read is ignored
 # (and listed in `definition_errors`) rather than allowed to crash a request.
 my %MODE_LAYERS = map { $_ => 1 } qw(room content context picture);
-my %MODE_KEYS = map { $_ => 1 } qw(layer volume volume_offset max_volume bass center drc);
 my %MODE_META = map { $_ => 1 } qw(name version updated);
+
+# The declared keys and their roles. A caller (the Datalog spec, a test) asks
+# these instead of restating the vocabulary, so the list lives in one place.
+sub stage_mode_key_role {
+	my ($key) = @_;
+	return undef unless defined $key && !ref $key;
+	return $MODE_KEY_ROLES{$key};
+}
+
+sub stage_mode_keys {
+	return sort keys %MODE_KEY_ROLES;
+}
+
+sub stage_mode_key_roles {
+	return { %MODE_KEY_ROLES };
+}
 
 # Return a fresh copy so a caller cannot edit the compiled table in place.
 # Called in list context this is the definition hash itself; in scalar context
@@ -70,7 +106,7 @@ sub _tone_values {
 	my ($definition, $into) = @_;
 	return unless ref $definition eq 'HASH';
 	for my $key (keys %{ $definition }) {
-		next if $NOT_TONE{$key};
+		next unless ($MODE_KEY_ROLES{$key} // '') eq 'tone';
 		$into->{$key} = $definition->{$key};
 	}
 	return;
@@ -84,18 +120,20 @@ sub _clean_definition {
 	my %clean;
 	for my $key (sort keys %{ $entry }) {
 		next if $MODE_META{$key};
-		return (undef, "unknown definition key '$key'") unless $MODE_KEYS{$key};
+		my $role = $MODE_KEY_ROLES{$key};
+		return (undef, "unknown definition key '$key'") unless defined $role;
 		my $value = $entry->{$key};
-		if ($key eq 'layer') {
+		if ($role eq 'layer') {
 			return (undef, 'layer must be a name')
 				unless defined $value && !ref $value && length $value;
 			return (undef, "unknown layer '$value'") unless $MODE_LAYERS{$value};
 			$clean{'layer'} = "$value";
 		}
-		elsif ($key eq 'drc') {
-			return (undef, 'drc must be a value')
+		elsif ($role eq 'tone') {
+			# A tone value is either a number (bass, center) or a name (drc).
+			return (undef, "$key must be a value")
 				unless defined $value && !ref $value && length $value;
-			$clean{'drc'} = "$value";
+			$clean{$key} = looks_like_number($value) ? 0 + $value : "$value";
 		}
 		else {
 			return (undef, "$key must be a number")

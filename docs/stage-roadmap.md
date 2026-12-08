@@ -715,19 +715,35 @@ Stage mode resolver should follow that shape.
 
 If the rule set later outgrows a hand-written table, use the bounded Datalog shape named in
 `docs/affect-roadmap.md` (stratified negation, no cut, a step budget, fail closed). That shape now
-exists as `lib/JawnOS/Domain/Datalog.pm`, with the Health derivation as its first caller; Stage still
-resolves modes with the hand-written `JawnOS::Stage::Mode` table and does not call the evaluator. Do
-not add a Prolog runtime to the manager, an engine or the light loop; that decision is settled
-there.
+exists as `lib/JawnOS/Domain/Datalog.pm`, with the Health derivation as its first caller. **The Stage
+specification now uses that same engine**: `scripts/stage_logic.pl` writes the mode/precedence rules
+in the reader's `(fact ...)`/`(rule ...)` form and calls `datalog_read`, `datalog_eval` and
+`datalog_explain`. The runtime resolution is unchanged: `JawnOS::Stage::Mode` remains the compiled
+table and nothing loads the spec in a request. The split is deliberate — the shared evaluator proves
+the rules, the compiled table ships them. Do not add a Prolog runtime to the manager, an engine or
+the light loop; that decision is settled there.
+
+The evaluator has no arithmetic beyond `within`, so the spec follows `HealthLogic.pm`: the base +
+offset sum, the night cap and the device ceiling are computed in Perl and injected as ground facts,
+while the rules relate them and encode the layer precedence. The mode vocabulary is generated from
+`JawnOS::Stage::Mode::stage_mode_definitions` and its declared role map, not restated in the script.
+That closes the vocabulary risk this section used to carry: adding a tone key is one edit in
+`%MODE_KEY_ROLES`, and a role the spec cannot model fails closed instead of being silently dropped.
+`--check` still proves the eleven golden cases against `stage_mode_resolve`.
 
 The valuable part for scenes is the discipline, not the language: state the facts, make the
 precedence explicit, let the resolver explain itself, and keep the model's job to naming a scene,
 room and mode.
 
 The specification harness for these rules is development-only and in the tree:
-`docs/stage-logic.md` and `scripts/stage_logic.pl` hold the prototype that checks the mode and
-precedence examples. It is not loaded by the manager, an engine or the light loop; the shipping
-resolver is the hand-written table in `JawnOS::Stage::Mode`.
+`docs/stage-logic.md` and `scripts/stage_logic.pl` hold the spec that checks the mode and precedence
+examples on the shared bounded Datalog engine. It is not loaded by the manager, an engine or the light
+loop; the shipping resolver is the hand-written table in `JawnOS::Stage::Mode`.
+
+The adjacent Stage surfaces are landing in the same wave from other agents: the storage/table
+migration in `docs/stage-tables.md`, the device inventory and driver seams in
+`docs/stage-devices.md`, and the screened-call gateway in `docs/reception.md`. They are named here as
+co-landing work, not as behaviour already described by this resolver.
 
 ---
 
@@ -793,8 +809,8 @@ Before the Stage page, land the decisions in §2.2:
   `stage` permission and the `house` voice group (§10.6).
 - The vocabulary rule: Stage ≠ staged, scene ≠ cue ≠ look.
 - The mode/layer precedence and the resolver contract: a named mode resolves to values and a
-  reason; the first cut is a decision table with tests, with Prolog/Datalog as a prototype, not a
-  runtime dependency (§3.6, §10.7).
+  reason; the first cut is a decision table with tests, proved by a development-time Datalog
+  specification on the shared bounded engine, never a runtime dependency (§3.6, §10.7).
 - The Guide's focus/referent model (`lib/JawnOS/Domain/Memory.pm`, `t/694`–`t/702`) should treat a
   room/scene as a referent, so a follow-up (“make it warmer”) has a target. That is a prompt/memory
   change, not a scene field.
@@ -966,16 +982,20 @@ rather than a house remote.
 15. **Step transport:** a dedicated signed `stage_execute` RPC or a per-host Stage agent, and where
     each host's credentials live?
 16. **Mode precedence:** is safety > context > content > room > base fixed, and can a mode lock a
-    lower layer?
+    lower layer? The fixed chain is now the specification's golden proof; a lower-layer lock remains
+    open and unmodelled.
 17. **Mode storage:** first cut: the compiled `JawnOS::Stage::Mode` table plus the `stage_mode`
     settings catalogue. The runner now passes the catalogue to the resolver as `definitions`; a valid
     stored mode overrides its compiled names, and an invalid entry is ignored and listed in
     `definition_errors`. Per-room/per-device modes, user-defined modes and the table migration are
     open.
 18. **Resolver:** settled for the first cut: the hand-written `JawnOS::Stage::Mode` table with tests.
-    It now takes live facts (`silence`, house level, padlock, a ringing alarm) and the stored
-    catalogue. A bounded Datalog evaluator is the fallback if the rule set outgrows it; Prolog stays a
-    prototype tool (`docs/stage-logic.md`, `scripts/stage_logic.pl`).
+    It takes live facts (`silence`, house level, padlock, a ringing alarm) and the stored catalogue.
+    The specification harness now runs on the shared `JawnOS::Domain::Datalog` engine and generates
+    its vocabulary from the resolver's role map, so the old vocabulary risk is closed: a new tone
+    key is one edit, an unmodelled role fails closed. The engine proves the rules; it does not run
+    them. Per-room modes and a runtime logic layer remain open, and Prolog is still not a runtime
+    dependency (`docs/stage-logic.md`, `scripts/stage_logic.pl`).
 19. **DSP ownership:** does `action` set the receiver's own DSP, the JawnOS engine's EQ/DRC, or
     both, and which wins when the engine owns the sound?
 20. **Live call fact:** `JawnOS::Sco::Mixer::call_active` forks `pactl`, so Stage does not call it in a
@@ -1000,6 +1020,14 @@ scene alias index are in the tree. The remaining work, in order:
 5. Migrate the settings collections to `stage_scene`/`stage_mode`/`stage_run` when delete,
    tombstone or concurrency needs them.
 6. Build the Audio/Video console decks and the show cue list.
+7. Land the adjacent same-wave work from other agents: the storage/table migration in
+   `docs/stage-tables.md`, the device inventory and driver seams in `docs/stage-devices.md`, and the
+   screened-call gateway in `docs/reception.md`. This resolver only names them; it does not implement
+   them.
+
+The mode specification now runs on the shared `JawnOS::Domain::Datalog` engine, with its vocabulary
+and role map generated from `JawnOS::Stage::Mode`; that is landed work described in
+§10.7 and `docs/stage-logic.md`, not remaining work.
 
 **Done when** the living-room TV and kitchen music scenes apply real device state, not placeholders.
 
@@ -1023,11 +1051,11 @@ scene alias index are in the tree. The remaining work, in order:
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (`stage` topic) |
-| Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, stored `definitions` validation) |
+| Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record) |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm`, `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md` |
-| Stage specification harness (development only) | `scripts/stage_logic.pl`, `docs/stage-logic.md` |
+| Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
 | Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t` |
 
@@ -1035,3 +1063,8 @@ scene alias index are in the tree. The remaining work, in order:
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),
 `docs/reception.md` (the screened-call gateway the lights/sound should not duplicate),
 `docs/AGENTS-firmware.md` (boards, IR and OTA).
+
+**Landing in the same wave from other agents** (named, not yet in this tree): `docs/stage-tables.md`
+(the storage/table migration) and `docs/stage-devices.md` (the device inventory and driver seams),
+alongside `docs/reception.md` above (the screened-call gateway). This resolver does not implement or
+describe them as landed.

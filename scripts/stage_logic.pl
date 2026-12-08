@@ -2,14 +2,22 @@
 
 # scripts/stage_logic.pl
 #
-# A bounded, dev-only Datalog specification of Stage's mode/level resolver.
-# It is a proof tool, not a runtime: nothing in JawnOS loads it, and no
-# SWI-Prolog is required. `--check` proves the specification against the
-# compiled table in lib/JawnOS/Stage/Mode.pm; `--explain` prints a derivation.
+# A bounded, dev-only specification of Stage's mode/level resolver, written for
+# the house's shared Datalog engine (lib/JawnOS/Domain/Datalog.pm) instead of a
+# private parser and evaluator. It is a proof tool, not a runtime: nothing in
+# JawnOS loads it, and no SWI-Prolog is required. `--check` proves the
+# specification against lib/JawnOS/Stage/Mode.pm; `--explain` prints a
+# derivation.
 #
-# The decision this implements is docs/affect-roadmap.md "The Prolog / logic
-# question" and docs/stage-roadmap.md 10.7: spec and proof only, never a
-# runtime dependency in the manager, an engine or the light loop.
+# The engine's only arithmetic is `within`, so - the HealthLogic pattern - the
+# numbers stay in Perl. The driver injects the base+offset sum and the cap/min
+# results the case needs as ground facts; the program relates them and encodes
+# the layer precedence (safety/policy > context > content > room/base).
+#
+# The vocabulary is not restated here: facts are generated from
+# JawnOS::Stage::Mode::stage_mode_definitions and its declared role map, so a
+# new tone key is one edit in Mode.pm and appears here automatically. A role
+# the spec cannot model fails closed.
 
 use strict;
 use warnings;
@@ -17,10 +25,15 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use Scalar::Util qw(looks_like_number);
 use JawnOS::Stage::Mode ();
+use JawnOS::Domain::Datalog ();
 
-my %BUILTIN = map { $_ => 1 } qw(eq ne lt le gt ge add sub min max isnum);
 my $DEFAULT_BUDGET = 20_000;
 
+# Roles the evaluator can express. `layer` selects precedence, `volume` is the
+# room base, `offset` an additive content offset, `cap` a context ceiling and
+# `tone` a value copied to the device. A new role must be modelled here (and in
+# the rules below) before any mode can use it.
+my %MODELLED_ROLE = map { $_ => 1 } qw(layer volume offset cap tone);
 
 sub main {
 	my @argv = @_;
@@ -55,478 +68,210 @@ END
 }
 
 # ---------------------------------------------------------------------------
-# The specification. Facts are ground; rules unify; `not` is stratified
-# negation; builtins only constrain. Input facts are appended per case.
+# The specification. These are rules over generated ground facts; every number
+# (base, offset, sum, cap, device ceiling) is computed in Perl and injected as
+# a fact, so the engine only relates and compares them.
 # ---------------------------------------------------------------------------
-my $SPEC = <<'END';
-% ---- the closed vocabulary, copied from lib/JawnOS/Stage/Mode.pm ----------
-room_mode(movie).
-room_mode(music).
-room_mode(party).
-content_mode(action).
-content_mode(dialogue).
-context_mode(night).
-house_level(passive).
-house_level(sound).
-house_level(quiet).
-house_level(mute).
-house_level(silence).
-room_base(movie, 30).
-room_base(music, 35).
-room_base(party, 40).
-mode_offset(action, 8).
-mode_offset(dialogue, 4).
-night_cap(25).
+my $RULES = <<'END';
+; Stage mode/level specification. Ground vocabulary and per-case number facts
+; are generated below; the rules encode validation, the policy gate and the
+; layer precedence.
 
-% ---- inputs, defaults and the name the request is known by ----------------
-scene(S) :- scene_in(S).
-scene(movie) :- not scene_in(_).
-house(L) :- house_in(L).
-house(sound) :- not house_in(_).
-requested(R) :- requested_in(R).
-device_limit(M) :- device_max_in(M).
-device_limit(100) :- not device_max_in(_).
-effective_mode(R) :- requested(R).
-effective_mode(S) :- not requested(_), scene(S).
+; ---- the house levels (not mode-definition keys; a fixed level set) -------
+(fact (house_level passive))
+(fact (house_level sound))
+(fact (house_level quiet))
+(fact (house_level mute))
+(fact (house_level silence))
 
-% ---- validate the closed vocabulary before applying anything --------------
-known_mode(M) :- room_mode(M).
-known_mode(M) :- content_mode(M).
-known_mode(M) :- context_mode(M).
-error(unknown_mode, S) :- scene(S), not known_mode(S).
-error(not_room_mode, S) :- scene(S), known_mode(S), not room_mode(S).
-error(unknown_mode, R) :- requested(R), not known_mode(R).
-error(not_content_mode, R) :- requested(R), known_mode(R), not content_mode(R).
-error(unknown_house, L) :- house(L), not house_level(L).
-base_number(V) :- base_volume_in(V), isnum(V).
-error(base_volume_bad, V) :- base_volume_in(V), not base_number(V).
-device_number(V) :- device_max_in(V), isnum(V).
-error(device_max_bad, V) :- device_max_in(V), not device_number(V).
+; ---- inputs, defaults and the name the request is known by -----------------
+(rule (scene ?s) (scene_in ?s))
+(rule (scene movie) (not (scene_in ?s)))
+(rule (house ?l) (house_in ?l))
+(rule (house sound) (not (house_in ?l)))
+(rule (requested ?r) (requested_in ?r))
+(rule (effective_mode ?r) (requested ?r))
+(rule (effective_mode ?s) (not (requested ?r)) (scene ?s))
 
-% ---- safety/policy is the highest layer; first match wins ----------------
-stop(blocked, safety, silence, silence_context) :- context(silence).
-stop(blocked, safety, house_level, house_silence) :-
-    not context(silence), house(silence).
-stop(blocked, safety, house_level, house_mute) :-
-    not context(silence), not house(silence), house(mute).
-stop(deferred, policy, call_active, call_deferred) :-
-    not context(silence), not house(silence), not house(mute), context(call).
+; ---- validate the closed vocabulary before applying anything --------------
+(rule (error unknown_mode ?s) (scene ?s) (not (mode ?s)))
+(rule (error not_room_mode ?s) (scene ?s) (mode ?s) (layer ?s ?l) (ne ?l room))
+(rule (error unknown_mode ?r) (requested ?r) (not (mode ?r)))
+(rule (error not_content_mode ?r) (requested ?r) (mode ?r) (layer ?r ?l) (ne ?l content))
+(rule (error unknown_house ?l) (house ?l) (not (house_level ?l)))
 
-% ---- floor, content overlay, context cap, device ceiling ------------------
-base(V) :- base_volume_in(V).
-base(V) :- not base_volume_in(_), scene(S), room_base(S, V).
-offset(R, O) :- requested(R), mode_offset(R, O).
-offset(zero, 0) :- not requested(_).
-summed(V) :- base(B), offset(_, O), add(B, O, V).
-capped(V) :- summed(V), not context(night).
-capped(C) :- summed(V), context(night), night_cap(C), gt(V, C).
-capped(V) :- summed(V), context(night), night_cap(C), le(V, C).
-final(M) :- capped(V), device_limit(M), gt(V, M), not stop(_,_,_,_), not error(_,_).
-final(V) :- capped(V), device_limit(M), le(V, M), not stop(_,_,_,_), not error(_,_).
+; ---- safety/policy is the highest layer; first match wins -----------------
+(rule (stop blocked safety silence silence_context) (context silence))
+(rule (stop blocked safety house_level house_silence)
+  (not (context silence)) (house silence))
+(rule (stop blocked safety house_level house_mute)
+  (not (context silence)) (not (house silence)) (house mute))
+(rule (stop blocked safety alarm_active alarm_blocked)
+  (not (context silence)) (not (house silence)) (not (house mute))
+  (context alarm))
+(rule (stop deferred policy call_active call_deferred)
+  (not (context silence)) (not (house silence)) (not (house mute))
+  (not (context alarm)) (context call))
 
-% ---- derivation steps, so the trace and --explain share one model ---------
-trace_base(V) :- base(V).
-trace_content(R, O, S) :- requested(R), offset(R, O), summed(S).
-trace_night_changed(C) :- summed(V), context(night), night_cap(C), gt(V, C).
-trace_night_same(C, V) :- summed(V), context(night), night_cap(C), le(V, C).
-trace_device(M) :- capped(V), device_limit(M), gt(V, M).
+; ---- context cap: a cap, never a floor -------------------------------------
+(rule (capped ?s) (summed ?s) (not (night_on)))
+(rule (capped ?s) (night_on) (summed ?s) (not (night_cap ?c)))
+(rule (capped ?c) (night_on) (night_cap ?c) (summed ?s) (lt ?c ?s))
+(rule (capped ?s) (night_on) (night_cap ?c) (summed ?s) (ge ?s ?c))
+
+; ---- device ceiling and the final level -----------------------------------
+(rule (final ?m) (capped ?v) (device_cap ?m) (gt ?v ?m)
+  (not (stop ?a ?b ?c ?d)) (not (error ?e ?f)))
+(rule (final ?v) (capped ?v) (device_cap ?m) (le ?v ?m)
+  (not (stop ?a ?b ?c ?d)) (not (error ?e ?f)))
+
+; ---- derivation steps, so the trace and --explain share one model ---------
+(rule (trace_base ?v) (base_val ?v))
+(rule (trace_content ?r ?o ?s) (requested ?r) (offset_val ?r ?o) (summed ?s))
+(rule (trace_night_changed ?c)
+  (night_on) (night_cap ?c) (summed ?s) (capped ?c) (lt ?c ?s))
+(rule (trace_night_same ?c ?v)
+  (night_on) (night_cap ?c) (summed ?v) (capped ?v) (le ?v ?c))
+(rule (trace_device ?m) (capped ?v) (device_cap ?m) (gt ?v ?m))
 END
 
 # ---------------------------------------------------------------------------
-# Reader: facts and rules, no cut, no eval, no terms beyond atoms/numbers.
-# A variable is `X` (capitalised); `_` is anonymous and fresh per occurrence.
+# Fact generation. Values are atoms or canonical numbers; a name that cannot be
+# written as an atom fails closed rather than being silently skipped.
 # ---------------------------------------------------------------------------
-my $ANON = 0;
-
-sub parse_program {
-	my ($text) = @_;
-	my $clean = join ' ', map { my $l = $_; $l =~ s/%[^\n]*//; $l } split /\n/, $text;
-	$clean =~ s/\s+/ /g;
-	my (@facts, @rules);
-	for my $clause (split /\.\s*/, $clean) {
-		next unless length $clause;
-		my ($head_text, $body_text) = split /\s*:-\s*/, $clause, 2;
-		my $head = parse_literal($head_text);
-		if (!defined $body_text) {
-			push @facts, [ $head->{'pred'}, @{ $head->{'args'} } ];
-			next;
-		}
-		my @body;
-		for my $chunk (split_top($body_text)) {
-			$chunk =~ s/^\s+|\s+$//g;
-			next unless length $chunk;
-			my $neg = 0;
-			if ($chunk =~ s/^not\s+//) { $neg = 1 }
-			elsif ($chunk =~ s/^\\\+\s*//) { $neg = 1 }
-			my $lit = parse_literal($chunk);
-			if ($BUILTIN{ $lit->{'pred'} }) {
-				die "stage_logic: builtin '$lit->{'pred'}' cannot be negated\n" if $neg;
-				push @body, {
-					'kind' => 'builtin',
-					'name' => $lit->{'pred'},
-					'args' => $lit->{'args'},
-				};
-			}
-			else {
-				push @body, {
-					'kind' => $neg ? 'neg' : 'rel',
-					'pred' => $lit->{'pred'},
-					'args' => $lit->{'args'},
-				};
-			}
-		}
-		push @rules, {
-			'text' => $clause,
-			'head' => [ $head->{'pred'}, @{ $head->{'args'} } ],
-			'body' => \@body,
-		};
-	}
-	return { 'facts' => \@facts, 'rules' => \@rules };
+sub _atom {
+	my ($value) = @_;
+	die "stage_logic: missing term\n" unless defined $value && !ref $value;
+	return (0 + $value) if $value =~ /^-?\d+(?:\.\d+)?$/;
+	die "stage_logic: cannot represent '$value' as a term\n"
+		unless $value =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+	return "$value";
 }
 
-sub parse_literal {
-	my ($text) = @_;
-	$text =~ s/^\s+|\s+$//g;
-	die "stage_logic: empty literal\n" unless length $text;
-	if ($text =~ /^([a-z][A-Za-z0-9_]*)\s*\((.*)\)$/s) {
-		my ($pred, $args) = ($1, $2);
-		return {
-			'pred' => $pred,
-			'args' => [ map { parse_term($_) } split_top($args) ],
-		};
-	}
-	die "stage_logic: bad literal '$text'\n"
-		unless $text =~ /^([a-z][A-Za-z0-9_]*)$/;
-	return { 'pred' => $1, 'args' => [] };
-}
-
-sub split_top {
-	my ($text) = @_;
-	my @parts;
-	my $depth = 0;
-	my $start = 0;
-	for my $i (0 .. length($text) - 1) {
-		my $ch = substr($text, $i, 1);
-		if    ($ch eq '(') { $depth++ }
-		elsif ($ch eq ')') { $depth-- }
-		elsif ($ch eq ',' && $depth == 0) {
-			push @parts, substr($text, $start, $i - $start);
-			$start = $i + 1;
-		}
-	}
-	push @parts, substr($text, $start);
-	return @parts;
-}
-
-sub parse_term {
-	my ($text) = @_;
-	$text =~ s/^\s+|\s+$//g;
-	return '?_' . (++$ANON) if $text eq '_';
-	return '?' . $text if $text =~ /^[A-Z][A-Za-z0-9_]*$/;
-	return 0 + $text if $text =~ /^-?\d+$/;
-	return $text if $text =~ /^[a-z][A-Za-z0-9_]*$/;
-	die "stage_logic: bad term '$text'\n";
-}
-
-sub is_var {
-	my ($term) = @_;
-	return defined $term && !ref $term && $term =~ /^\?/;
-}
-
-sub fact_key {
+sub _fact_line {
 	my ($pred, @args) = @_;
-	return $pred . '(' . join(',', @args) . ')';
+	return '(fact (' . $pred . join('', map { ' ' . _atom($_) } @args) . '))';
 }
 
-# ---------------------------------------------------------------------------
-# Engine: ground facts, unification, stratified negation, a step budget.
-# ---------------------------------------------------------------------------
-sub new_engine {
-	my ($budget) = @_;
-	return {
-		'facts'  => {},
-		'prov'   => {},
-		'budget' => $budget,
-		'steps'  => 0,
-		'rules'  => [],
-	};
+# The mode catalogue the resolver itself builds: compiled definitions plus the
+# valid stored entries. Same validator, so a stored mode the resolver ignores
+# is absent here too.
+sub _catalogue {
+	my ($definitions) = @_;
+	my ($modes) = JawnOS::Stage::Mode::_mode_map($definitions);
+	return $modes || {};
 }
 
-sub add_fact {
-	my ($engine, $pred, @args) = @_;
-	my $key = fact_key($pred, @args);
-	return 0 if exists $engine->{'prov'}{$key};
-	push @{ $engine->{'facts'}{$pred}{ scalar @args } }, [@args];
-	$engine->{'prov'}{$key} = {
-		'pred' => $pred,
-		'args' => [@args],
-		'fact' => 1,
-	};
-	return 1;
-}
-
-sub ground_eq {
-	my ($a, $b) = @_;
-	return 0 unless defined $a && defined $b;
-	return $a == $b ? 1 : 0
-		if looks_like_number($a) && looks_like_number($b);
-	return "$a" eq "$b" ? 1 : 0;
-}
-
-sub bind_value {
-	my ($term, $value, $sub) = @_;
-	return undef unless defined $value;
-	my %next = %{$sub};
-	if (is_var($term)) {
-		if (exists $next{$term}) {
-			return ground_eq($next{$term}, $value) ? \%next : undef;
-		}
-		$next{$term} = $value;
-		return \%next;
-	}
-	return ground_eq($term, $value) ? \%next : undef;
-}
-
-sub bound_value {
-	my ($term, $sub) = @_;
-	return (1, $term) unless is_var($term);
-	return (0, undef) unless exists $sub->{$term};
-	return (1, $sub->{$term});
-}
-
-sub unify_args {
-	my ($terms, $values, $sub) = @_;
-	my %next = %{$sub};
-	for my $i (0 .. $#{$terms}) {
-		my $term = $terms->[$i];
-		my $value = $values->[$i];
-		if (is_var($term)) {
-			if (exists $next{$term}) {
-				return undef unless ground_eq($next{$term}, $value);
-			}
-			else {
-				$next{$term} = $value;
-			}
-		}
-		elsif (!ground_eq($term, $value)) {
-			return undef;
+# One fact per declared key, chosen by the role map. This is the one place the
+# spec learns the vocabulary; it never names a key.
+sub _vocabulary_facts {
+	my ($modes) = @_;
+	my @lines;
+	for my $name (sort keys %{ $modes || {} }) {
+		my $definition = $modes->{$name};
+		push @lines, _fact_line('mode', $name);
+		for my $key (sort keys %{ $definition }) {
+			my $role = JawnOS::Stage::Mode::stage_mode_key_role($key);
+			die "stage_logic: key '$key' has no declared role\n" unless defined $role;
+			die "stage_logic: key '$key' has role '$role', which the spec cannot model;"
+				. " add it to the role map and these rules\n" unless $MODELLED_ROLE{$role};
+			my $value = $definition->{$key};
+			my $pred = $role eq 'offset' ? 'offset'
+				: $role eq 'volume' ? 'volume'
+				: $role eq 'cap'    ? 'cap' : $role;  # layer, tone keep their names
+			push @lines, _fact_line($pred, $name, $key, $value) if $role eq 'tone';
+			push @lines, _fact_line($pred, $name, $value)      unless $role eq 'tone';
 		}
 	}
-	return \%next;
+	return @lines;
 }
 
-sub charge {
-	my ($engine) = @_;
-	$engine->{'steps'}++;
-	die "stage_logic: step budget exhausted after $engine->{'budget'} steps\n"
-		if $engine->{'steps'} > $engine->{'budget'};
-	return;
-}
+# Turn one golden-case input into the ground facts the rules read. Arithmetic
+# and validation happen here; the program only relates the results.
+sub _case_facts {
+	my ($input, $modes) = @_;
+	$input = {} unless ref $input eq 'HASH';
+	$modes ||= {};
+	my @facts;
 
-sub eval_builtin {
-	my ($engine, $goal, $sub) = @_;
-	charge($engine);
-	my $name = $goal->{'name'};
-	my @args = @{ $goal->{'args'} };
-	my ($ok_a, $a) = bound_value($args[0], $sub);
-	my ($ok_b, $b) = bound_value($args[1], $sub);
+	my $scene = defined $input->{'scene'} && length $input->{'scene'}
+		? "$input->{'scene'}" : 'movie';
+	my $requested = defined $input->{'requested'} && length $input->{'requested'}
+		? "$input->{'requested'}" : undef;
+	my $house = defined $input->{'house'} && length $input->{'house'}
+		? "$input->{'house'}" : 'sound';
 
-	if ($name eq 'eq') {
-		return ($sub) unless $ok_a || $ok_b;
-		return ground_eq($a, $b) ? ($sub) : () if $ok_a && $ok_b;
-		my $next = bind_value($ok_a ? $args[1] : $args[0], $ok_a ? $a : $b, $sub);
-		return $next ? ($next) : ();
-	}
-	if ($name eq 'ne') {
-		return () unless $ok_a && $ok_b;
-		return ground_eq($a, $b) ? () : ($sub);
-	}
-	if ($name eq 'isnum') {
-		return () unless $ok_a;
-		return looks_like_number($a) ? ($sub) : ();
-	}
-	if ($name =~ /^(?:lt|le|gt|ge)$/) {
-		return () unless $ok_a && $ok_b;
-		return () unless looks_like_number($a) && looks_like_number($b);
-		return ($sub) if $name eq 'lt' && $a <  $b;
-		return ($sub) if $name eq 'le' && $a <= $b;
-		return ($sub) if $name eq 'gt' && $a >  $b;
-		return ($sub) if $name eq 'ge' && $a >= $b;
-		return ();
-	}
-	if ($name =~ /^(?:add|sub|min|max)$/) {
-		return () unless $ok_a && $ok_b;
-		return () unless looks_like_number($a) && looks_like_number($b);
-		my $value =
-			  $name eq 'add' ? $a + $b
-			: $name eq 'sub' ? $a - $b
-			: $name eq 'min' ? ($a < $b ? $a : $b)
-			:                  ($a > $b ? $a : $b);
-		my $next = bind_value($args[2], $value, $sub);
-		return $next ? ($next) : ();
-	}
-	die "stage_logic: unknown builtin '$name'\n";
-}
+	push @facts, [ 'scene_in', $scene ];
+	push @facts, [ 'house_in', $house ] if defined $input->{'house'};
+	push @facts, [ 'requested_in', $requested ] if defined $requested;
 
-sub solutions {
-	my ($engine, $goal, $sub) = @_;
-	if ($goal->{'kind'} eq 'rel') {
-		my @args = @{ $goal->{'args'} };
-		my $bucket = $engine->{'facts'}{ $goal->{'pred'} }{ scalar @args } || [];
-		my @out;
-		for my $fact (@{$bucket}) {
-			charge($engine);
-			my $next = unify_args(\@args, $fact, $sub);
-			push @out, $next if $next;
+	my %context = map { $_ => 1 } @{ $input->{'context'} || [] };
+	my %context_atom = (
+		'late_night'  => 'night',
+		'call_active' => 'call',
+		'silence'     => 'silence',
+		'alarm_active'=> 'alarm',
+		'guests'      => 'guests',
+		'padlock_locked' => 'padlock',
+	);
+	push @facts, [ 'context', $context_atom{$_} // $_ ] for sort keys %context;
+	push @facts, [ 'night_on' ] if $context{'late_night'};
+	push @facts, [ 'padlock' ]  if $context{'padlock_locked'};
+
+	# The room/base floor. An invalid or absent room mode leaves the base
+	# undefined; the validation rules above then name the real error.
+	my $scene_def = $modes->{$scene};
+	my $scene_room = $scene_def && ($scene_def->{'layer'} // '') eq 'room';
+	my $base;
+	if (defined $input->{'base_volume'}) {
+		if (looks_like_number($input->{'base_volume'})) {
+			$base = 0 + $input->{'base_volume'};
 		}
-		return @out;
-	}
-	if ($goal->{'kind'} eq 'neg') {
-		my @hit = solutions($engine, {
-			'kind' => 'rel',
-			'pred' => $goal->{'pred'},
-			'args' => $goal->{'args'},
-		}, $sub);
-		return @hit ? () : ($sub);
-	}
-	return eval_builtin($engine, $goal, $sub);
-}
-
-sub solve_body {
-	my ($engine, $goals, $index, $sub) = @_;
-	return ($sub) if $index >= @{$goals};
-	my @out;
-	for my $next (solutions($engine, $goals->[$index], $sub)) {
-		push @out, solve_body($engine, $goals, $index + 1, $next);
-	}
-	return @out;
-}
-
-sub instantiate {
-	my ($term, $sub) = @_;
-	if (is_var($term)) {
-		die "stage_logic: unbound variable $term in a derived head\n"
-			unless exists $sub->{$term};
-		return $sub->{$term};
-	}
-	return $term;
-}
-
-sub render_goal {
-	my ($goal, $sub) = @_;
-	my @args = map {
-		is_var($_) ? (exists $sub->{$_} ? $sub->{$_} : '_') : $_
-	} @{ $goal->{'args'} };
-	my $name = $goal->{'kind'} eq 'builtin'
-		? $goal->{'name'}
-		: $goal->{'pred'};
-	my $prefix = $goal->{'kind'} eq 'neg' ? 'not ' : '';
-	return $prefix . $name . '(' . join(',', @args) . ')';
-}
-
-# A predicate's stratum rises above every predicate it negates. A positive
-# cycle is fine; a negative one never settles, which the bounded relaxation
-# reports instead of looping.
-sub compute_strata {
-	my ($parsed) = @_;
-	my %stratum;
-	for my $rule (@{ $parsed->{'rules'} }) {
-		$stratum{ $rule->{'head'}[0] } = 0
-			unless exists $stratum{ $rule->{'head'}[0] };
-		for my $goal (@{ $rule->{'body'} }) {
-			next unless $goal->{'kind'} eq 'rel' || $goal->{'kind'} eq 'neg';
-			$stratum{ $goal->{'pred'} } = 0
-				unless exists $stratum{ $goal->{'pred'} };
+		else {
+			push @facts, [ 'error', 'base_volume_bad', 'base_volume' ];
 		}
 	}
-	for my $fact (@{ $parsed->{'facts'} }) {
-		$stratum{ $fact->[0] } = 0 unless exists $stratum{ $fact->[0] };
+	elsif ($scene_room) {
+		$base = $scene_def->{'volume'};
+		push @facts, [ 'error', 'no_base', $scene ]
+			unless defined $base && looks_like_number($base);
 	}
-	my $limit = (keys %stratum) + 2;
-	my $pass = 0;
-	while (1) {
-		my $changed = 0;
-		for my $rule (@{ $parsed->{'rules'} }) {
-			my $head = $rule->{'head'}[0];
-			my $level = $stratum{$head};
-			for my $goal (@{ $rule->{'body'} }) {
-				next unless $goal->{'kind'} eq 'rel' || $goal->{'kind'} eq 'neg';
-				my $need = $stratum{ $goal->{'pred'} }
-					+ ($goal->{'kind'} eq 'neg' ? 1 : 0);
-				if ($need > $level) { $level = $need; $changed = 1 }
-			}
-			$stratum{$head} = $level;
-		}
-		last unless $changed;
-		die "stage_logic: program is not stratifiable (negative cycle)\n"
-			if ++$pass > $limit;
-	}
-	return \%stratum;
-}
+	push @facts, [ 'base_val', 0 + $base ] if defined $base;
 
-sub evaluate {
-	my ($engine, $parsed) = @_;
-	my $strata = compute_strata($parsed);
-	my $max = 0;
-	for my $level (values %{$strata}) { $max = $level if $level > $max }
-	for my $level (0 .. $max) {
-		my @here = grep { $strata->{ $_->{'head'}[0] } == $level }
-			@{ $parsed->{'rules'} };
-		next unless @here;
-		my $changed = 1;
-		while ($changed) {
-			$changed = 0;
-			for my $rule (@here) {
-				my ($pred, @head_args) = @{ $rule->{'head'} };
-				for my $sub (solve_body($engine, $rule->{'body'}, 0, {})) {
-					my @args = map { instantiate($_, $sub) } @head_args;
-					my $key = fact_key($pred, @args);
-					next if exists $engine->{'prov'}{$key};
-					add_fact($engine, $pred, @args);
-					my (@support, @checks);
-					for my $goal (@{ $rule->{'body'} }) {
-						if ($goal->{'kind'} eq 'rel') {
-							my @a = map { instantiate($_, $sub) } @{ $goal->{'args'} };
-							push @support, fact_key($goal->{'pred'}, @a);
-						}
-						else {
-							push @checks, render_goal($goal, $sub);
-						}
-					}
-					$engine->{'prov'}{$key} = {
-						'pred'    => $pred,
-						'args'    => [@args],
-						'rule'    => $rule->{'text'},
-						'support' => \@support,
-						'checks'  => \@checks,
-					};
-					$changed = 1;
-				}
-			}
+	# The content offset. Only a known requested mode contributes one.
+	my $offset = 0;
+	if (defined $requested) {
+		my $request_def = $modes->{$requested};
+		$offset = $request_def->{'volume_offset'} // 0
+			if $request_def && looks_like_number($request_def->{'volume_offset'} // 0);
+	}
+	push @facts, [ 'offset_val', defined $requested ? $requested : 'zero', 0 + $offset ];
+	push @facts, [ 'summed', 0 + $base + $offset ] if defined $base;
+
+	# The context cap. The engine cannot add or min, so the ceiling is a fact.
+	if ($context{'late_night'}) {
+		my $night = $modes->{'night'};
+		if ($night && ($night->{'layer'} // '') eq 'context'
+			&& defined $night->{'max_volume'} && looks_like_number($night->{'max_volume'})) {
+			push @facts, [ 'night_cap', 0 + $night->{'max_volume'} ];
 		}
 	}
-	return $engine;
-}
 
-sub all_facts {
-	my ($engine, $pred, $arity) = @_;
-	return @{ $engine->{'facts'}{$pred}{$arity} || [] };
-}
+	# The device ceiling. It is always present as a fact; the final rules
+	# compare it with the capped level.
+	if (defined $input->{'device_max'}) {
+		if (looks_like_number($input->{'device_max'})) {
+			push @facts, [ 'device_cap', 0 + $input->{'device_max'} ];
+		}
+		else {
+			push @facts, [ 'error', 'device_max_bad', 'device_max' ];
+		}
+	}
+	else {
+		push @facts, [ 'device_cap', 100 ];
+	}
 
-sub explain_key {
-	my ($engine, $key, $depth, $seen) = @_;
-	return if $depth > 12;
-	my $node = $engine->{'prov'}{$key} or return;
-	print('  ' x $depth, $key, ($node->{'fact'} ? '  [input]' : ''), "\n");
-	return if $node->{'fact'};
-	return if $seen->{$key}++;
-	for my $child (@{ $node->{'support'} || [] }) {
-		explain_key($engine, $child, $depth + 1, $seen);
-	}
-	for my $check (@{ $node->{'checks'} || [] }) {
-		print('  ' x ($depth + 1), "check: $check\n");
-	}
-	return;
+	return \@facts;
 }
 
 # ---------------------------------------------------------------------------
@@ -546,13 +291,6 @@ my @CASES = (
 	{ 'name' => 'base override',          'input' => { 'requested' => 'action', 'base_volume' => 22 } },
 );
 
-my %CONTEXT_ATOM = (
-	'late_night'  => 'night',
-	'call_active' => 'call',
-	'silence'     => 'silence',
-	'guests'      => 'guests',
-);
-
 my %ERROR_TEXT = (
 	'unknown_mode'    => sub { return "unknown mode '$_[0]'" },
 	'not_room_mode'   => sub { return "mode '$_[0]' is not a room mode" },
@@ -560,84 +298,72 @@ my %ERROR_TEXT = (
 	'unknown_house'   => sub { return "unknown house level '$_[0]'" },
 	'base_volume_bad' => sub { return 'base_volume must be a number' },
 	'device_max_bad'  => sub { return 'device_max must be a number' },
+	'no_base'         => sub { return "mode '$_[0]' has no base volume" },
 );
 
 my %STOP_TEXT = (
 	'silence_context' => 'house silenced; blocked',
 	'house_silence'   => 'house level silence; blocked',
 	'house_mute'      => 'house level mute; media blocked',
+	'alarm_blocked'   => 'alarm active; media blocked',
 	'call_deferred'   => 'call active; deferred',
 );
 
-sub input_facts {
-	my ($input) = @_;
-	my @facts;
-	push @facts, [ 'scene_in',       $input->{'scene'} ]         if defined $input->{'scene'};
-	push @facts, [ 'requested_in',   $input->{'requested'} ]     if defined $input->{'requested'};
-	push @facts, [ 'house_in',       $input->{'house'} ]         if defined $input->{'house'};
-	push @facts, [ 'base_volume_in', $input->{'base_volume'} ]   if defined $input->{'base_volume'};
-	push @facts, [ 'device_max_in',  $input->{'device_max'} ]    if defined $input->{'device_max'};
-	for my $key (@{ $input->{'context'} || [] }) {
-		my $atom = $CONTEXT_ATOM{$key} // $key;
-		push @facts, [ 'context', $atom ];
-	}
-	return @facts;
+sub _fact_text {
+	my ($term) = @_;
+	return '' unless ref $term eq 'ARRAY';
+	return ($term->[0] // '') . '(' . join(',', @{$term}[ 1 .. $#$term ]) . ')';
 }
 
-sub resolve_logic {
-	my ($input, $budget) = @_;
-	my $parsed = parse_program($SPEC);
-	push @{ $parsed->{'facts'} }, input_facts($input);
-	my $engine = new_engine($budget);
-	for my $fact (@{ $parsed->{'facts'} }) {
-		add_fact($engine, @{$fact});
-	}
-	evaluate($engine, $parsed);
-	return outcome($engine);
+sub _resolve {
+	my ($input, $budget, $definitions) = @_;
+	my $modes = _catalogue($definitions);
+	my $source = $RULES . "\n" . join("\n", _vocabulary_facts($modes)) . "\n";
+	my $program = subs::datalog_read($source);
+	return { ok => 0, error => 'read_error', detail => $program->{detail}, source_error => $program->{error} }
+		unless $program->{ok};
+	my $edb = _case_facts($input, $modes);
+	my $eval = subs::datalog_eval($program, $edb, { max_steps => $budget });
+	return { ok => 0, error => $eval->{error} // 'datalog_error', detail => $eval->{detail} }
+		unless $eval->{ok};
+	return { eval => $eval, program => $program, edb => $edb };
 }
 
-sub outcome {
-	my ($engine) = @_;
-	my ($mode) = map { $_->[0] } all_facts($engine, 'effective_mode', 1);
-	my @errors = sort { $a->[0] cmp $b->[0] || $a->[1] cmp $b->[1] }
-		all_facts($engine, 'error', 2);
-	my @stops  = all_facts($engine, 'stop', 4);
-	my @finals = all_facts($engine, 'final', 1);
+sub _outcome {
+	my ($run) = @_;
+	my $by = $run->{'eval'}{'by_pred'} || {};
+	my ($mode) = map { $_->[1] } @{ $by->{'effective_mode'} || [] };
+	my @errors = sort {
+		"$a->[1]" cmp "$b->[1]" || "$a->[2]" cmp "$b->[2]"
+	} @{ $by->{'error'} || [] };
+	my @stops = @{ $by->{'stop'} || [] };
+	my @finals = @{ $by->{'final'} || [] };
 
 	my %out = (
-		'ok'       => 1,
-		'mode'     => $mode,
-		'volume'   => undef,
-		'blocked'  => 0,
-		'deferred' => 0,
-		'error'    => undef,
-		'layer'    => undef,
-		'source'   => undef,
-		'trace'    => '',
-		'engine'   => $engine,
-		'key'      => undef,
+		ok => 1, mode => $mode, volume => undef,
+		blocked => 0, deferred => 0, error => undef,
+		layer => undef, source => undef, trace => '', key => undef,
+		tone_keys => [ sort map { $_->[2] } @{ $by->{'tone'} || [] } ],
 	);
 
 	if (@errors) {
-		my ($kind, $detail) = @{ $errors[0] };
+		my ($kind, $detail) = @{ $errors[0] }[ 1, 2 ];
 		my $text = $ERROR_TEXT{$kind} ? $ERROR_TEXT{$kind}->($detail) : "$kind '$detail'";
 		@out{'ok', 'error', 'trace'} = (0, $text, $text);
-		$out{'key'} = fact_key('error', $kind, $detail);
+		$out{'key'} = $errors[0];
 	}
 	elsif (@stops) {
-		my ($status, $layer, $source, $code) = @{ $stops[0] };
+		my ($status, $layer, $source, $code) = @{ $stops[0] }[ 1 .. 4 ];
 		my $text = $STOP_TEXT{$code} // $code;
 		$out{'blocked'}  = $status eq 'blocked'  ? 1 : 0;
 		$out{'deferred'} = $status eq 'deferred' ? 1 : 0;
-		$out{'layer'} = $layer;
-		$out{'source'} = $source;
-		$out{'trace'} = $text;
-		$out{'key'} = fact_key('stop', $status, $layer, $source, $code);
+		@out{'layer', 'source', 'trace'} = ($layer, $source, $text);
+		$out{'key'} = $stops[0];
 	}
 	elsif (@finals) {
-		$out{'volume'} = $finals[0][0];
-		$out{'trace'} = render_trace($engine, $finals[0][0]);
-		$out{'key'} = fact_key('final', $finals[0][0]);
+		$out{'volume'} = $finals[0][1];
+		$out{'trace'} = _render_trace($by);
+		$out{'key'} = $finals[0];
 	}
 	else {
 		@out{'ok', 'error', 'trace'} = (0, 'no derivation', 'no derivation');
@@ -645,35 +371,38 @@ sub outcome {
 	return \%out;
 }
 
-sub render_trace {
-	my ($engine, $final) = @_;
+sub _render_trace {
+	my ($by) = @_;
 	my @trace;
-	my ($base_row) = all_facts($engine, 'base', 1);
-	my $base = $base_row ? $base_row->[0] : undef;
-	my ($content) = all_facts($engine, 'trace_content', 3);
+	push @trace, 'padlock locked; media unaffected' if @{ $by->{'padlock'} || [] };
+	my ($base) = map { $_->[1] } @{ $by->{'trace_base'} || [] };
+	my ($content) = @{ $by->{'trace_content'} || [] };
 	if ($content && defined $base) {
-		my ($mode, $offset, $sum) = @{$content};
-		push @trace, "base $base + $mode $offset = $sum";
+		push @trace, "base $base + $content->[1] $content->[2] = $content->[3]";
 	}
 	elsif (defined $base) {
 		push @trace, "base $base";
 	}
-	my ($changed) = all_facts($engine, 'trace_night_changed', 1);
-	my ($same)    = all_facts($engine, 'trace_night_same', 2);
-	if ($changed) {
-		my $cap = $changed->[0];
-		push @trace, "night cap $cap => $cap";
+	my ($changed) = map { $_->[1] } @{ $by->{'trace_night_changed'} || [] };
+	my ($same) = @{ $by->{'trace_night_same'} || [] };
+	if (defined $changed) {
+		push @trace, "night cap $changed => $changed";
 	}
 	elsif ($same) {
-		my ($cap, $volume) = @{$same};
-		push @trace, "night cap $cap (no change) => $volume";
+		push @trace, "night cap $same->[1] (no change) => $same->[2]";
 	}
-	my ($device) = all_facts($engine, 'trace_device', 1);
-	if ($device) {
-		my $cap = $device->[0];
-		push @trace, "device cap $cap => $cap";
-	}
+	my ($device) = map { $_->[1] } @{ $by->{'trace_device'} || [] };
+	push @trace, "device cap $device => $device" if defined $device;
 	return join('; ', @trace);
+}
+
+# A callable seam for the risk test: resolve one input through the spec only.
+sub stage_logic_outcome {
+	my ($input, $budget, $definitions) = @_;
+	my $run = _resolve($input, $budget, $definitions);
+	return { ok => 0, error => $run->{error}, trace => $run->{error} }
+		unless $run->{'eval'};
+	return _outcome($run);
 }
 
 sub resolver_options {
@@ -684,6 +413,7 @@ sub resolver_options {
 	$opts{'house_level'}  = $input->{'house'}        if defined $input->{'house'};
 	$opts{'base_volume'}  = $input->{'base_volume'}  if defined $input->{'base_volume'};
 	$opts{'device_max'}   = $input->{'device_max'}   if defined $input->{'device_max'};
+	$opts{'definitions'}  = $input->{'definitions'}  if ref $input->{'definitions'} eq 'HASH';
 	my %context;
 	$context{$_} = 1 for @{ $input->{'context'} || [] };
 	$opts{'context'} = \%context;
@@ -755,14 +485,8 @@ sub run_check {
 		my $resolver = JawnOS::Stage::Mode::stage_mode_resolve(
 			resolver_options($case->{'input'})
 		);
-		my $logic = eval { resolve_logic($case->{'input'}, $budget) };
-		if (!$logic) {
-			my $error = $@ || 'unknown error';
-			$error =~ s/\s+$//;
-			print "FAIL $case->{'name'}\n  logic died: $error\n";
-			$failures++;
-			next;
-		}
+		my $run = _resolve($case->{'input'}, $budget, $case->{'input'}{'definitions'});
+		my $logic = $run->{'eval'} ? _outcome($run) : $run;
 		my @diff = compare($resolver, $logic);
 		if (@diff) {
 			print "FAIL $case->{'name'}\n";
@@ -783,6 +507,21 @@ sub run_check {
 	return 0;
 }
 
+sub _render_proof {
+	my ($run, $goal, $budget) = @_;
+	my $proof = subs::datalog_explain($run->{'program'}, $run->{'edb'}, $goal, { max_steps => $budget });
+	if (!$proof->{ok} || !$proof->{proved}) {
+		print "  (no proof)\n";
+		return;
+	}
+	for my $step ( @{ $proof->{'proof'} || [] } ) {
+		my $head = _fact_text($step->{'head'});
+		my @body = map { _fact_text($_) } @{ $step->{'body'} || [] };
+		print "  $head <= " . join(', ', @body) . "\n";
+	}
+	return;
+}
+
 sub run_explain {
 	my ($name, $budget) = @_;
 	my ($case) = grep {
@@ -795,23 +534,21 @@ sub run_explain {
 		return 2;
 	}
 
-	my @facts = input_facts($case->{'input'});
-	print "case: $case->{'name'}\n";
-	print 'input: ',
-		(@facts ? join(', ', map { fact_key(@{$_}) } @facts) : '(defaults only)'),
-		"\n";
-
-	my $logic = eval { resolve_logic($case->{'input'}, $budget) };
-	if (!$logic) {
-		my $error = $@ || 'unknown error';
-		$error =~ s/\s+$//;
-		print STDERR "stage_logic: $error\n";
+	my $run = _resolve($case->{'input'}, $budget, $case->{'input'}{'definitions'});
+	if (!$run->{'eval'}) {
+		print STDERR 'stage_logic: ' . ($run->{error} // 'error')
+			. (defined $run->{detail} ? " ($run->{detail})" : '') . "\n";
 		return 2;
 	}
+	my $logic = _outcome($run);
+	print "case: $case->{'name'}\n";
+	print 'input: ',
+		(@{ $run->{'edb'} } ? join(', ', map { _fact_text($_) } @{ $run->{'edb'} }) : '(defaults only)'),
+		"\n";
 	print 'outcome: ', summarize($logic), "\n\n";
 	print "derivation:\n";
 	if (defined $logic->{'key'}) {
-		explain_key($logic->{'engine'}, $logic->{'key'}, 1, {});
+		_render_proof($run, $logic->{'key'}, $budget);
 	}
 	else {
 		print "  (no derivation)\n";
@@ -819,4 +556,4 @@ sub run_explain {
 	return 0;
 }
 
-exit main(@ARGV);
+exit main(@ARGV) unless caller;
