@@ -1,10 +1,10 @@
 <div id="weather_automations_panel" class="weather_panel" style="display:none;">
 	<div class="weather_controls">
 		<label><%= &subs::ui('Condition') %></label>
-		<span id="weather_automation_condition" class="weather_muted"></span>
+		<span id="weather_automation_condition" class="weather_muted" data-reading="weather.automation.condition"></span>
 		<button type="button" id="weather_automation_check"><%= &subs::ui('Check now') %></button>
 		<button type="button" id="weather_automation_add"><%= &subs::ui('Add automation') %></button>
-		<span id="weather_automation_status" class="weather_muted"></span>
+		<span id="weather_automation_status" class="weather_muted" data-reading="weather.automation.status"></span>
 	</div>
 	<div id="weather_automation_list"></div>
 	<div id="weather_automation_form" class="weather_controls" style="display:none;">
@@ -29,9 +29,9 @@
 		<div class="weather_controls">
 			<b><%= &subs::ui('Measurement automations') %></b>
 			<button type="button" id="weather_measure_add"><%= &subs::ui('Add measurement rule') %></button>
-			<span id="weather_measure_status" class="weather_muted"></span>
+			<span id="weather_measure_status" class="weather_muted" data-reading="weather.measure.status"></span>
 		</div>
-		<div id="weather_now_values" class="weather_muted"></div>
+		<div id="weather_now_values" class="weather_muted" data-reading="weather.now.values"></div>
 		<div id="weather_measure_list"></div>
 		<div id="weather_measure_form" style="display:none;">
 			<div class="weather_controls">

@@ -111,7 +111,7 @@
 		<div id="gallery_viewer_stage"></div>
 		<button type="button" id="gallery_viewer_next" hint="Next">›</button>
 		<div id="gallery_viewer_bar">
-			<span id="gallery_viewer_label"></span>
+			<span id="gallery_viewer_label" data-reading="gallery.viewer.label"></span>
 			<button type="button" class="gallery_viewer_action gallery_info" hint="File information"><%= &subs::ui('File information') %></button>
 			<button type="button" class="gallery_viewer_action gallery_main" hint="Set as main image"><%= &subs::ui('Set as main image') %></button>
 			<button type="button" class="gallery_viewer_action gallery_fetch" hint="Fetch home"><%= &subs::ui('Fetch home') %></button>

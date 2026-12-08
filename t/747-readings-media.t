@@ -1,4 +1,4 @@
-# tests-for: templates/apps/clock/body.html.ep templates/apps/music/music.html.ep templates/apps/video/markup.html.ep templates/apps/weather.html.ep templates/apps/weather/now.html.ep templates/apps/weather/radar.html.ep templates/apps/health.html.ep templates/apps/display.html.ep templates/apps/power.html.ep templates/apps/clothesline/schedules.html.ep templates/apps/camera.html.ep templates/apps/scan.html.ep templates/apps/sound.html.ep
+# tests-for: templates/apps/clock/body.html.ep templates/apps/clock/machine.html.ep templates/apps/music/music.html.ep templates/apps/music/audio.html.ep templates/apps/video/markup.html.ep templates/apps/weather.html.ep templates/apps/weather/now.html.ep templates/apps/weather/radar.html.ep templates/apps/weather/history.html.ep templates/apps/weather/accuracy.html.ep templates/apps/weather/map.html.ep templates/apps/weather/automations.html.ep templates/apps/health.html.ep templates/apps/display.html.ep templates/apps/power.html.ep templates/apps/clothesline.html.ep templates/apps/clothesline/schedules.html.ep templates/apps/camera.html.ep templates/apps/gallery.html.ep templates/apps/scan.html.ep templates/apps/sound.html.ep templates/apps/network.html.ep templates/apps/remote.html.ep templates/apps/image_functions/map.html.ep
 # covers:    The media and device windows name the elements that display a live
 #            value with data-reading, so a learned Guide read can find a timer,
 #            a transport clock, a weather reading, a health derivation, a
@@ -23,13 +23,24 @@ my %template = map {
 	'weather.html.ep',
 	'weather/now.html.ep',
 	'weather/radar.html.ep',
+	'weather/history.html.ep',
+	'weather/accuracy.html.ep',
+	'weather/map.html.ep',
+	'weather/automations.html.ep',
 	'health.html.ep',
 	'display.html.ep',
 	'power.html.ep',
+	'clothesline.html.ep',
 	'clothesline/schedules.html.ep',
 	'camera.html.ep',
+	'gallery.html.ep',
 	'scan.html.ep',
 	'sound.html.ep',
+	'network.html.ep',
+	'remote.html.ep',
+	'image_functions/map.html.ep',
+	'clock/machine.html.ep',
+	'music/audio.html.ep',
 );
 
 # --- the clock's live readouts --------------------------------------------
@@ -75,6 +86,36 @@ like( $template{'scan.html.ep'}, qr/data-reading="scan\.unclaimed_count"/,
 	'the unclaimed scan count is a reading' );
 like( $template{'clothesline/schedules.html.ep'}, qr/data-reading="clothesline\.schedule\.<%= \$card->\{'index'\} %>\./,
 	'a schedule reading is keyed by its own index, not its label' );
+
+# --- the remaining live readouts across the house windows -----------------
+like( $template{'clock/machine.html.ep'}, qr/data-reading="clock\.machine\.shift"/,
+	'the time machine shift readout is a reading' );
+like( $template{'music/music.html.ep'}, qr/data-reading="music\.progress"/,
+	'the player progress bar is a reading' );
+like( $template{'music/audio.html.ep'}, qr/data-reading="music\.video\.status"/,
+	'the video route status is a reading' );
+like( $template{'video/markup.html.ep'}, qr/data-reading="video\.jobs\.count"/,
+	'the running jobs count is a reading' );
+like( $template{'video/markup.html.ep'}, qr/data-reading="video\.intro\.status"/,
+	'the intro scan status is a reading' );
+like( $template{'weather/history.html.ep'}, qr/data-reading="weather\.history\.status"/,
+	'the weather history status is a reading' );
+like( $template{'weather/accuracy.html.ep'}, qr/data-reading="weather\.accuracy\.status"/,
+	'the forecast accuracy status is a reading' );
+like( $template{'weather/automations.html.ep'}, qr/data-reading="weather\.automation\.condition"/,
+	'the automation condition is a reading' );
+like( $template{'weather/automations.html.ep'}, qr/data-reading="weather\.now\.values"/,
+	'the current measurements are a reading' );
+like( $template{'clothesline.html.ep'}, qr/data-reading="clothesline\.status"/,
+	'the schedule status is a reading' );
+like( $template{'gallery.html.ep'}, qr/data-reading="gallery\.viewer\.label"/,
+	'the viewer caption is a reading' );
+like( $template{'network.html.ep'}, qr/data-reading="network\.wifi\.status"/,
+	'the wifi status line is a reading' );
+like( $template{'remote.html.ep'}, qr/data-reading="remote\.help\.status"/,
+	'the help-code status is a reading' );
+like( $template{'image_functions/map.html.ep'}, qr/data-reading="gallery\.image\.info"/,
+	'the map tool result is a reading' );
 
 # --- every literal name follows the scheme --------------------------------
 my @named;

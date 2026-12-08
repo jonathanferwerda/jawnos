@@ -20,7 +20,7 @@
 			<option value="6">6 <%= &subs::ui('days') %></option>
 			<option value="7">7 <%= &subs::ui('days') %></option>
 		</select>
-		<span id="weather_accuracy_status" class="weather_muted"></span>
+		<span id="weather_accuracy_status" class="weather_muted" data-reading="weather.accuracy.status"></span>
 	</div>
 	<div id="weather_accuracy_note" class="weather_muted"></div>
 	<div id="weather_accuracy_summary" class="weather_table_wrap"></div>

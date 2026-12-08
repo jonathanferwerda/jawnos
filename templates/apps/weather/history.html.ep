@@ -12,7 +12,7 @@
 			<option value="all"><%= &subs::ui('All') %></option>
 		</select>
 		<button type="button" id="weather_history_backfill"><%= &subs::ui('Backfill history') %></button>
-		<span id="weather_history_status" class="weather_muted"></span>
+		<span id="weather_history_status" class="weather_muted" data-reading="weather.history.status"></span>
 	</div>
 	<div id="weather_history_note" class="weather_muted"></div>
 	<div id="weather_history_chart" class="weather_card"></div>

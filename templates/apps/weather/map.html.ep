@@ -5,7 +5,7 @@
 		<label class="weather_inline"><input type="checkbox" id="weather_map_anchor"> <%= &subs::ui('Keep recording here') %></label>
 		<button type="button" id="weather_map_save" disabled><%= &subs::ui('Save') %></button>
 		<button type="button" id="weather_map_cancel"><%= &subs::ui('Cancel') %></button>
-		<span id="weather_map_status" class="weather_muted"></span>
+		<span id="weather_map_status" class="weather_muted" data-reading="weather.map.status"></span>
 	</div>
 	<canvas id="weather_map_canvas"></canvas>
 	<div class="weather_muted"><%= &subs::ui('Tap the map to place the flag; tap again to move it. Save adds it to the location list, named after the nearest place when you leave the name empty.') %></div>

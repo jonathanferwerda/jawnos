@@ -1,6 +1,6 @@
 <h3>Schedule</h3>
 <input class="clothes_schedule" app="<%= $app %>" hint="<%= &subs::ui('Say when this routine hangs, and the Guide will read it') %>" placeholder="<%= &subs::ui('every Thursday from 3pm to 6pm until July 24 2027') %>" style="width:100%" value="<%= $cl->{'schedule'} %>">
-<div class="clothes_schedule_status<% if (defined $schedule_status && length $schedule_status) { %> clothes_schedule_ok<% } %>"><%= $schedule_status %></div>
+<div class="clothes_schedule_status<% if (defined $schedule_status && length $schedule_status) { %> clothes_schedule_ok<% } %>" data-reading="clothesline.status"><%= $schedule_status %></div>
 <div class="clothes_schedule_cards"><%= include 'apps/clothesline/schedules', cards => ($schedule_cards || []), app => $app %></div>
 <h3>Anticipatory</h3>
 <select class="clothes" app="<%= $app %>" setting="anticipatory" hint="<%= &subs::ui('Choose whether this hang joins the anticipatory head') %>">

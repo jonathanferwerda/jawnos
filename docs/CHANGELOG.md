@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4868 - readings: mark media and house values for the Guide
 - v0.1.4867 - help: let the associate's forget-reading control be used from the keyboard
 - v0.1.4866 - readings: mark the records, money and system value cells
 - v0.1.4865 - readings: mark the media and device value cells

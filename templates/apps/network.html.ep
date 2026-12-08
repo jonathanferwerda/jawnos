@@ -190,7 +190,7 @@
 				<button type="button" id="network_wifi_disconnect" class="network_button" data-label="<%= $t->('network.disconnect') %>"><%= $t->('network.disconnect') %></button>
 			</div>
 			<div class="network_section_body">
-				<span id="network_wifi_hint" class="network_status"></span>
+				<span id="network_wifi_hint" class="network_status" data-reading="network.wifi.status"></span>
 				<div id="network_wifi_state" class="network_list"></div>
 				<div id="network_wifi_list" class="network_list">
 					<div class="network_empty"><%= $t->('network.no_wifi') %></div>
@@ -280,7 +280,7 @@
 		<section class="network_section" id="network_android_section" style="display:none;">
 			<div class="network_section_head"><h3><%= $t->('network.android') %></h3></div>
 			<div class="network_section_body">
-				<div id="network_android_status" class="network_list"></div>
+				<div id="network_android_status" class="network_list" data-reading="network.android.status"></div>
 				<div class="network_row" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
 					<button type="button" id="network_android_scan" class="network_button" data-label="<%= $t->('network.scan') %>"><%= $t->('network.scan') %></button>
 					<button type="button" id="network_android_disconnect" class="network_button" data-label="<%= $t->('network.disconnect') %>"><%= $t->('network.disconnect') %></button>
@@ -301,7 +301,7 @@
 				<button type="button" id="network_bluetooth_scan" class="network_button" data-label="<%= $t->('network.scan') %>"><%= $t->('network.scan') %></button>
 			</div>
 			<div class="network_section_body">
-				<div id="network_bluetooth_error" class="network_status" style="color:#a33;"></div>
+				<div id="network_bluetooth_error" class="network_status" data-reading="network.bluetooth.error" style="color:#a33;"></div>
 				<h4><%= &subs::ui('Connected') %></h4>
 				<div id="network_bluetooth_connected" class="network_list network_bluetooth_list">
 					<div class="network_empty"><%= &subs::ui('No Bluetooth device is connected.') %></div>
@@ -426,12 +426,12 @@
 						<span>
 							<button type="button" id="remote_input_take" class="network_button" hint="<%= &subs::ui('Send this machine\'s keyboard and mouse to the selected machine') %>"><%= &subs::lang('remote_control.take') %></button>
 							<button type="button" id="remote_input_return" class="network_button" style="display:none;" hint="<%= &subs::ui('Bring the keyboard and mouse back to this machine') %>"><%= &subs::lang('remote_control.release') %></button>
-							<span id="remote_input_state"></span>
+							<span id="remote_input_state" data-reading="network.remote.input_state"></span>
 						</span>
 						<div id="remote_input_type_wrap" style="display:none;">
 							<input type="text" id="remote_input_type" placeholder="<%= &subs::ui('Type to that machine...') %>" autocomplete="off" autocapitalize="off" spellcheck="false">
 						</div>
-						<span id="remote_input_probe_state" style="flex:1 1 100%;font-size:12px;opacity:.85;"></span>
+						<span id="remote_input_probe_state" data-reading="network.remote.probe" style="flex:1 1 100%;font-size:12px;opacity:.85;"></span>
 						<div id="remote_input_shortcut" style="flex:1 1 100%;font-size:12px;opacity:.8;"><%= &subs::ui('Ctrl+Super+F11 releases the pointer and the keyboard here, even while the other screen holds them.') %></div>
 						<textarea id="remote_input_clipboard" style="display:none;" placeholder="<%= &subs::ui('Clipboard from that machine') %>" spellcheck="false"></textarea>
 					</div>

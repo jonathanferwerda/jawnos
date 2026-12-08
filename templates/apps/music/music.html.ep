@@ -53,7 +53,7 @@
 				<%# the track the controlled machine is playing, when this window is a remote control %>
 				<span id="music_remote_now" data-reading="music.remote.now_playing" hint="<%= &subs::ui('The track the controlled machine is playing') %>" style="display:none;"></span>
 				<%# the live account of the remote stream; hidden until a remote output is on (musicBroadcastPaint) %>
-				<span id="music_broadcast" class="music_broadcast" state="off" style="display:none;" hint="<%= &subs::ui('The remote outputs hearing this machine now') %>">
+				<span id="music_broadcast" class="music_broadcast" state="off" data-reading="music.broadcast.state" style="display:none;" hint="<%= &subs::ui('The remote outputs hearing this machine now') %>">
 					<span class="music_broadcast_dot"></span><span class="music_broadcast_label"><%= &subs::lang('music.broadcasting') %></span><span class="music_broadcast_text"></span>
 				</span>
 			</span>
@@ -79,7 +79,7 @@
 
 			<span style="display:none;">
 				<span style="float:left;width:70%;">
-					<progress value="0" id="progress_bar" data-label="Progress"></progress>
+					<progress value="0" id="progress_bar" data-reading="music.progress" data-label="Progress"></progress>
 				</span>
 			</span>
 

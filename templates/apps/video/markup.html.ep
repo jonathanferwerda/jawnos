@@ -39,7 +39,7 @@
 			<%# every season job running on this machine now: the count on the pill,
 			    the rows on the pop-out. music.js fills both; the panel floats above
 			    the bar like the tools panel and its own reset keeps its placement. %>
-			<button type="button" id="<%= $miss %>_jobs_pill" class="music_jobs_pill hover" hint="Running jobs" aria-label="Running jobs" aria-expanded="false" style="display:none;"><span class="music_jobs_count">0</span><span class="music_jobs_text"><%= &subs::ui('Jobs') %></span></button>
+			<button type="button" id="<%= $miss %>_jobs_pill" class="music_jobs_pill hover" hint="Running jobs" aria-label="Running jobs" aria-expanded="false" style="display:none;"><span class="music_jobs_count" data-reading="video.jobs.count">0</span><span class="music_jobs_text"><%= &subs::ui('Jobs') %></span></button>
 			<span id="<%= $miss %>_jobs_panel" class="music_jobs_panel" role="region" aria-label="Running jobs"></span>
 			<%# the film's chapters: music.js builds this strip and shows it in the
 			    theatre or a fullscreen, just above this bar - and above the tools
@@ -73,7 +73,7 @@
 					</select>
 					<button id="<%= $miss %>_learn_intro" class="music_intro_teach music_learn_intro hover" hint="Learn this season's introductions and end credits" data-learn-label="<%= &subs::ui('Learn this season') %>" data-learned-label="<%= &subs::ui('Season Learned') %>" data-armed-label="<%= &subs::ui('Click again to relearn') %>"><%= &subs::ui('Learn this season') %></button>
 					<span class="media_tool_job">
-						<span id="<%= $miss %>_intro_status" class="music_intro_status" role="status" aria-live="polite"></span>
+						<span id="<%= $miss %>_intro_status" class="music_intro_status" data-reading="video.intro.status" role="status" aria-live="polite"></span>
 						<span id="<%= $miss %>_intro_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
 						<button id="<%= $miss %>_cancel_intro" class="music_intro_teach music_cancel_intro hover" hint="Cancel this season's scan"><%= &subs::ui('Cancel') %></button>
 					</span>
@@ -112,7 +112,7 @@
 					    run uses the same button and bar. %>
 					<button id="<%= $miss %>_learn_subtitles" class="music_intro_teach music_learn_subtitles hover" hint="Generate this season's subtitles" data-learn-label="<%= &subs::ui('Generate subtitles') %>" data-learned-label="<%= &subs::ui('Season Subtitled') %>" data-episode-label="<%= &subs::ui('Episode Subtitled') %>" data-armed-label="<%= &subs::ui('Click again to check') %>" data-working-label="<%= &subs::ui('Generating…') %>"><%= &subs::ui('Generate subtitles') %></button>
 					<span class="media_tool_job">
-						<span id="<%= $miss %>_subtitle_status" class="music_intro_status music_subtitle_status" role="status" aria-live="polite"></span>
+						<span id="<%= $miss %>_subtitle_status" class="music_intro_status music_subtitle_status" data-reading="video.subtitle.status" role="status" aria-live="polite"></span>
 						<span id="<%= $miss %>_subtitle_progress" class="music_intro_progress" role="progressbar" aria-hidden="true"><span class="bar"></span></span>
 						<button id="<%= $miss %>_cancel_subtitles" class="music_intro_teach music_cancel_subtitles hover" hint="Cancel generating subtitles"><%= &subs::ui('Cancel') %></button>
 					</span>
@@ -176,9 +176,9 @@
 					</span>
 				</span>
 			</span>
-			<span id="<%= $id %>_time_display" style="display:none;">0:00</span>
+			<span id="<%= $id %>_time_display" data-reading="video.transport.elapsed" style="display:none;">0:00</span>
 			<img id="<%= $miss %>_position_preview" style="display:none;" class="huge_thumb">
-			<span id="<%= $miss %>_position_preview_info" style="display:none;" class=""></span> 
+			<span id="<%= $miss %>_position_preview_info" style="display:none;" class="" data-reading="video.position.preview"></span> 
 			<span id="<%= $id %>_mark_information" style="display:none;"></span>
 			<span id="<%= $id %>_media_information" style="display:none;"></span>
 <% } else { %>
@@ -198,13 +198,13 @@
 				<img id="<%= $miss %>_loop_end" hint="Set loop end" timestamp="<%= $timestamp %>" class="<%= $miss %> little_thumb loop_control hover" loop_control="end" src="<%= &subs::icon_for('/images/make believe/end.png') %>">
 			</span>
 			<img id="<%= $miss %>_position_preview" style="display:none;" class="huge_thumb">
-			<span id="<%= $miss %>_position_preview_info" style="display:none;" class=""></span> 
+			<span id="<%= $miss %>_position_preview_info" style="display:none;" class="" data-reading="video.position.preview"></span> 
 			<span id="<%= $miss %>_jog_wheel_frame" style="" class=" hover">
 				<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">
 				<span id="<%= $miss %>_jog_wheel_centre" style="width:1px; height: 1px;" ></span>
 			</span>
 			<span id="<%= $id %>_time_display" data-reading="video.transport.elapsed" style="display:none;">
-					0:00
+				0:00
 			</span>
 			<span id="<%= $id %>_mark_information">
 

@@ -93,7 +93,7 @@
 			<span><%= &subs::ui('Shift') %></span>
 			<div class="clock_machine_shift">
 				<input type="range" id="timeshift" step=1 max=20 min=-20 />
-				<button type="button" id="timeshift_viewer" class="clock_machine_readout" hint="<%= &subs::ui('Apply this shift to the time machine') %>"></button>
+				<button type="button" id="timeshift_viewer" class="clock_machine_readout" data-reading="clock.machine.shift" hint="<%= &subs::ui('Apply this shift to the time machine') %>"></button>
 			</div>
 		</div>
 		<div class="clock_machine_grid">

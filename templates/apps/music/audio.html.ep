@@ -132,7 +132,7 @@
 		<% } %>
 	</div>
 	<div class="music_cfg_note"><%= &subs::ui('The TV box sends the picture; L and R send the sound') %></div>
-	<div id="music_video_status" class="music_video_status" hint="Video status" title="<%= &subs::ui('A machine that says failed has not picked up the video route; restart or refresh it') %>"></div>
+	<div id="music_video_status" class="music_video_status" data-reading="music.video.status" hint="Video status" title="<%= &subs::ui('A machine that says failed has not picked up the video route; restart or refresh it') %>"></div>
 </div>
 <div class="music_cfg_section">
 <h4 class="music_cfg_heading"><%= &subs::lang('music.playback') %></h4>
