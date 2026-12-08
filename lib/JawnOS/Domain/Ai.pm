@@ -2563,6 +2563,28 @@ sub _voice_brain_turn {
 		$log->info('voice: brain ' . $a . ' "' . $speech . '"');
 		return { handled => 1, action => $a, said => $speech };
 	}
+	# A feeling is a private record, so the screen keeps its media padlock. The
+	# watch records through the house lock voice_ingest already passed, not a
+	# media token it can never carry: file the appointment directly.
+	if (($a eq 'app'
+			&& &subs::unformat_name($action->{'app'} // '') eq 'health'
+			&& lc($action->{'do'} // '') eq 'feel')
+		|| $a eq 'feel') {
+		my $p = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : $action;
+		my $r = &subs::health_feel_write(&subs::controller_builder(), {
+			feeling => $p->{'feeling'}, person => $p->{'person'},
+			subtype => $p->{'subtype'}, intensity => $p->{'intensity'},
+			polarity => $p->{'polarity'}, notes => $p->{'notes'},
+			kind => $p->{'kind'}, zone => $p->{'zone'}, source => 'voice',
+		});
+		my $appt = ref $r->{'appointment'} eq 'HASH' ? $r->{'appointment'} : {};
+		my $speech = $r->{'ok'}
+			? ('Recording ' . &subs::format_name($appt->{'feeling'} // 'that feeling') . '.')
+			: ('I could not record that: ' . ($r->{'error'} // 'unknown') . '.');
+		$reply->($speech);
+		$log->info('voice: brain feel "' . $speech . '"');
+		return { handled => 1, action => 'feel', said => $speech, feeling => $r };
+	}
 	# The app-action bridge: one declared action of the app this turn was scoped
 	# to. The executor holds the closed registry and the app's own route, checks
 	# visibility, and speaks a summary. A write is only proposed here: voice has

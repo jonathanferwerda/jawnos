@@ -209,6 +209,10 @@ sub preload {
 # scan below misses it; the module still defines it on load.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_source_uuid_parent);
 
+# Feel: the shared feeling writer, so the voice brain files a feeling without
+# loading the Health controller or carrying a media-padlock token.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences);
+
 our $AUTOLOAD;
 sub AUTOLOAD {
 	my $name = $AUTOLOAD;

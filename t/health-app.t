@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js public/js/manager/health_profile.js public/js/manager/health_wardrobe.js public/js/manager/health_search.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js
+# tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js public/js/manager/health_profile.js public/js/manager/health_wardrobe.js public/js/manager/health_search.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js lib/JawnOS/Domain/Feel.pm
 # covers:    The Health app (internal id health): its routes, the padlock it joins,
 #            the parametric body and the pills, the body profile and its units,
 #            the wardrobe with wear counts, the appointment search and the
@@ -132,13 +132,15 @@ like($topics, qr/'Wardrobe'/, 'the help names the Wardrobe pill');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
 
 # --- the feeling record and the person picker --------------------------------
-like($controller, qr/^sub _health_feel_write\b/m, 'the feeling writer is defined');
+my $feel = slurp('lib/JawnOS/Domain/Feel.pm');
+like($feel, qr/^sub health_feel_write\b/m, 'the shared Domain writer is defined');
+like($controller, qr/return &subs::health_feel_write\(\@_\)/, 'the controller delegates to it');
 like($controller, qr/^sub _health_subjects\b/m, 'the person list is defined');
 like($controller, qr/^sub _health_subject\b/m, 'the remembered person is defined');
 like($controller, qr/\$op eq 'feel'/, 'the appointment route records a feeling');
 like($controller, qr/\$op eq 'subject'/, 'the appointment route remembers the person');
 like($controller, qr/setting => 'subject'/, 'the remembered person is a setting');
-like($controller, qr/measures => encode_json/, 'a feeling carries its measures');
+like($feel, qr/measures => encode_json/, 'a feeling carries its measures');
 like($controller, qr/^sub _health_feel_parse\b/m, 'a description is parsed into feelings');
 like($controller, qr/^sub _health_feel_clean\b/m, 'the parsed feelings are cleaned to the closed vocabulary');
 like($controller, qr/evaluation_model_call_role/, 'the parser asks the model');

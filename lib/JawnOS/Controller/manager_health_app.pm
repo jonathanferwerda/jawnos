@@ -1257,68 +1257,7 @@ sub _health_subjects {
 # names a real body kind and zone the feeling is also drawn on the body map, the
 # way Weather writes both the reading and the weather station appointment.
 sub _health_feel_write {
-	my ($c, $p) = @_;
-	$p ||= {};
-	my $words = _health_text($p->{'feeling'} // $p->{'kind'} // '', 80);
-	my $feeling = lc $words;
-	$feeling =~ s/[^a-z0-9]+/_/g;
-	$feeling =~ s/^_+|_+$//g;
-	$feeling = substr($feeling, 0, 60);
-	$feeling =~ s/_+$//;
-	return { ok => 0, error => 'a feeling needs a name' } unless length $feeling;
-
-	my $subtype = lc(_health_text($p->{'subtype'} // 'emotional', 20));
-	$subtype = 'emotional' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
-	my $intensity = _health_clamp_number($p->{'intensity'}, 0, 100, 60);
-	my $polarity = _health_clamp_number($p->{'polarity'}, 0, 100, 50);
-	my $source = lc(_health_text($p->{'source'} // 'self', 20));
-	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody)$/;
-	my $notes = _health_text($p->{'notes'} // $words, 500);
-	my $subject = _health_person_app(&subs::unformat_name($p->{'person'} // ''));
-	$subject = _health_subject() unless length $subject;
-	my $now = &subs::rightNow();
-
-	# Every feeling is its own app with pos=feel, the same shape the hand-recorded
-	# feelings take; the next write derives pos from that setting too.
-	eval { &subs::setting_setter({ app => $feeling, setting => 'pos', value => 'feel' }) };
-	my $measure = {
-		intensity => "$intensity", polarity => "$polarity",
-		ts => "$now", uuid => &subs::random_string_creator(11),
-	};
-	my $appt = eval {
-		&appointment_writer($c, {
-			app => $feeling, pos => 'feel', type => 'note', timestamp => $now,
-			notes => $notes, measures => encode_json([ $measure ]), source => $source,
-			data => encode_json({
-				feeling => $feeling, subtype => $subtype,
-				source => $source, person => $subject,
-			}),
-		});
-	};
-	return { ok => 0, error => 'the feeling could not be written' }
-		unless ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
-
-	my $kind = lc(_health_text($p->{'kind'} // '', 40));
-	my $zone = $p->{'zone'} // '';
-	$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
-	if ($health_kind_names{$kind} && $health_zone_names{$zone}) {
-		my $list = _health_experiences();
-		my $severity = $intensity > 0 ? $intensity / 100 : 0.6;
-		push @{$list}, {
-			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $now,
-			uuid => &subs::random_string_creator(18), appt_uuid => $appt->{'uuid'},
-		};
-		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json($list) });
-	}
-
-	return {
-		ok => 1,
-		appointment => {
-			uuid => $appt->{'uuid'}, app => $feeling, feeling => $feeling,
-			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
-			source => $source, person => $subject, timestamp => 0 + $now,
-		},
-	};
+	return &subs::health_feel_write(@_);
 }
 
 # Reduce the model's feelings to the closed vocabulary the write accepts: an
