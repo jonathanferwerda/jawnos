@@ -1931,6 +1931,17 @@ sub _voice_health_interest {
 	return $words =~ /\b(?:health|feel\w*|tired|exhaust\w*|rest|mood|energy|sleep\w*|pain\w*|hurt\w*|sore\w*|stress\w*|anxious|anxiety|low|flat)\b/ ? 1 : 0;
 }
 
+# The projection surface a spoken turn reads. A watch turn is the same brain but
+# a smaller screen, so it reads the wrist form (the compact count); any other
+# spoken turn reads the voice form. The fact list is identical either way.
+sub _voice_health_surface {
+	my ($meta) = @_;
+	$meta ||= {};
+	return 'wrist' if (defined $meta->{'chip_id'} && length $meta->{'chip_id'})
+		|| (defined $meta->{'edt'} && $meta->{'edt'} eq 'watch');
+	return 'voice';
+}
+
 sub _voice_brain_turn {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
@@ -2359,7 +2370,7 @@ sub _voice_brain_turn {
 	# spoken to a watch.
 	if (&subs::_voice_health_interest($text)) {
 		my $locked = eval { &Manager::padlock_global_locked() };
-		$system .= &subs::health_logic_projection_block('voice', {
+		$system .= &subs::health_logic_projection_block(&subs::_voice_health_surface($meta), {
 			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
 			allow => (defined $locked && !$locked) ? 1 : 0,
 		});

@@ -62,11 +62,11 @@ controller asks for them at the point of use (`t/738` pins this).
 
 1. **A real axis on the Mood chart.** Time/day labels or a per-day average, so the trend has a
    dated axis instead of a stretched line.
-2. **Wire `low` into anticipation.** The derivation and the window readout are built:
-   `health_prosody_summary()->{low}` plus a demanding day with no rest logged becomes
-   `suggest_rest`, and the Mood panel renders it. What is missing is the initiative: the
-   clothesline/ghost line does not consume it yet, and the voice reads it only when asked, not
-   before. Either should let the person confirm ("you've sounded flat today — want to log it?").
+2. **Wire `low` into anticipation.** Built: the derivation, the Mood readout, the voice/Guide/
+   associate/peer/wrist projection, and the unprompted hint on the Handbook Today ghost line
+   ("You've sounded flat today - want to log it?"), which opens Health so the person can confirm by
+   logging. Still missing: the voice does not speak first, and the clothesline rail itself carries
+   no pill for it.
 3. **Valence (polarity).** Not inferred from the voice on purpose. It needs labels (confirmed
    self-reports) and better cues than energy; today the words carry it and the voice carries only
    arousal.
@@ -150,12 +150,14 @@ It is the projection layer described above:
   projection in the Mood panel (server-rendered) and emits a `health_logic` JSON block;
   `action_92311` passes `health_logic`.
 
-The voice and the Guide now read the same projection, each behind its own door: the voice only on
-a health turn while the house is unlocked, and the Guide only on a health turn while the Health
-page's media padlock is open (the panel forwards the window's own unlock token). The associate, peer
-and wrist still do not call it, and the clothesline/ghost line and the voice do not speak the
-suggestion unprompted. The projection is golden-tested so those surfaces can adopt one list without
-disagreeing.
+The voice, the Guide, the associate, the peer rail and the wrist all read the same projection, each
+behind its own door: the voice only on a health turn while the house is unlocked (the wrist uses the
+compact form), the Guide and its associate only on a health turn while the Health page's media
+padlock is open (the panel forwards the window's own unlock token), and the peer only on a health
+turn while the house is unlocked. The Handbook Today ghost line carries the unprompted hint when
+rest is suggested, and opening it goes to Health to log the feeling. The voice does not speak first,
+and the clothesline rail itself carries no pill for it. The projection is golden-tested so those
+surfaces cannot disagree.
 
 **Trigger to revisit:** the prompt can no longer carry the facts a turn needs, or the projection
 gates drift again despite jawncode, or a plan needs search we cannot express in the flat program.

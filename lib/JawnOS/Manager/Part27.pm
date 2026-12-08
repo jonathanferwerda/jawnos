@@ -60,7 +60,8 @@ use IPC::Open2 qw(open2);
 our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
 
 sub handbook_today {
-	my ($day, $timestamp) = @_;
+	my ($day, $timestamp, $opts) = @_;
+	$opts ||= {};
 	# "today" is the server's day, not a client timestamp: the clock's time
 	# machine is not allowed to move the line that says what today is
 	my $now = &subs::rightNow();
@@ -461,6 +462,16 @@ sub handbook_today {
 	# not claim what a device is doing now.
 	my $devices = $is_today ? &subs::embedded_relay_devices() : [];
 
+	# --- the unprompted Health hint -----------------------------------------
+	# Only today, and only while the house padlock is open: the hint is a nudge
+	# toward logging how the person feels, not a read of the Health records.
+	my $health_hint = {};
+	if ($is_today && $opts->{'health_allow'}) {
+		$health_hint = eval {
+			&subs::health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key })
+		} || {};
+	}
+
 	return {
 		start => $start,
 		end => $end,
@@ -488,6 +499,7 @@ sub handbook_today {
 		projects_active => $projects_active,
 		people => \@people,
 		devices => $devices,
+		health_hint => $health_hint,
 		journal_lines => \@journal,
 	};
 }

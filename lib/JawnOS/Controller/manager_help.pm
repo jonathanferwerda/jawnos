@@ -885,7 +885,7 @@ sub action_34818 {
 		|| ($t && (($t->{'app'} // '') eq 'health'))
 		|| $question =~ /\b(?:health|feel\w*|tired|exhaust\w*|rest|mood|energy|sleep\w*|pain\w*|hurt\w*|sore\w*|stress\w*|anxious|anxiety|low|flat)\b/i);
 	if ($health_turn && &media_unlock_open($c, 'health')) {
-		$system .= &subs::health_logic_projection_block('guide', {
+		$system .= &subs::health_logic_projection_block($surface, {
 			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
 			allow => 1,
 		});

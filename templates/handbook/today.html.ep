@@ -148,6 +148,13 @@
 				</ul>
 			<% } %>
 
+			<% if (ref $t->{'health_hint'} eq 'HASH' && $t->{'health_hint'}{'ok'}) { %>
+				<div class="handbook_today_row handbook_today_health_hint handbook_today_open_app hover" app="<%= $t->{'health_hint'}{'app'} || 'health' %>" title="<%= &subs::ui('Open Health') %>">
+					<span class="handbook_today_row_name"><%= $t->{'health_hint'}{'text'} %></span>
+					<span class="handbook_today_row_note"><%= &subs::ui('Health') %></span>
+				</div>
+			<% } %>
+
 			<h4><%= &subs::ui('The day') %></h4>
 			<% if (scalar @{$t->{'appointments'}}) { %>
 				<ul class="handbook_today_timeline">

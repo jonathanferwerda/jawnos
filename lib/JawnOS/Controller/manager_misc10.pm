@@ -551,7 +551,12 @@ sub action_32830 {
 sub action_34484 {
 	my $c = shift;
 	my $timestamp = $c->param('timestamp') || &subs::rightNow();
-	my $today = &handbook_today($c->param('day'), $timestamp);
+	# The house padlock is the door for the unprompted Health hint: the Handbook
+	# request carries no Health media token, and the hint is a nudge, not the
+	# records. A locked house passes no allowance, so Today stays quiet.
+	my $today = &handbook_today($c->param('day'), $timestamp, {
+		health_allow => (eval { &padlock_global_locked($c) } ? 0 : 1),
+	});
 	my $contents = $c->render_to_string(
 		template => 'handbook/today',
 		today => $today

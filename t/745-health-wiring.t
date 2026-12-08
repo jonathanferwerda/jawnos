@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/HealthProjection.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm perl/help/topics_apps.pl public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js
+# tests-for: lib/JawnOS/Domain/HealthProjection.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Manager/Part28.pm perl/help/topics_apps.pl public/js/manager/help.js public/js/manager/help/02_converse_coding_wiring.js
 # covers:    The voice and the Guide read the one Health projection, behind
 #            their own privacy doors, and the help topic says so. The block is
 #            fed an injected derivation, so this test reads no database.
@@ -68,19 +68,43 @@ ok(!subs::_voice_health_interest('remind me at noon'), 'a reminder is not about 
 
 my $ai = read_file("$root/lib/JawnOS/Domain/Ai.pm");
 like($ai, qr/sub\s+_voice_health_interest\b/, 'the voice health-interest helper is defined');
+like($ai, qr/sub\s+_voice_health_surface\b/, 'the voice health-surface helper is defined');
 my ($voice_body) = $ai =~ /(sub _voice_brain_turn \{.*?)(?=^sub |\z)/ms;
 ok(defined $voice_body && length $voice_body, 'the voice brain body is present');
 like($voice_body // '', qr/_voice_health_interest\(\$text\)/, 'the voice brain consults the helper');
 like($voice_body // '', qr/padlock_global_locked/, 'the voice brain checks the house padlock');
-like($voice_body // '', qr/health_logic_projection_block\(\s*'voice'/, 'the voice brain reads the voice projection');
+like($voice_body // '', qr/health_logic_projection_block\(\s*&subs::_voice_health_surface\(\$meta\)/,
+	'the voice brain picks its projection surface from the turn origin');
+
+# --- the wrist is the voice's own compact form -------------------------------
+
+is(subs::_voice_health_surface({ chip_id => 'x' }), 'wrist',
+	'a watch chip turn reads the wrist projection');
+is(subs::_voice_health_surface({ edt => 'watch' }), 'wrist',
+	'an edt=watch turn reads the wrist projection');
+is(subs::_voice_health_surface({}), 'voice',
+	'any other spoken turn reads the voice projection');
+is(subs::_voice_health_surface(undef), 'voice',
+	'a turn with no metadata reads the voice projection');
 
 my $guide_src = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
 my ($guide_body) = $guide_src =~ /(sub action_34818 \{.*?)(?=^sub |\z)/ms;
 ok(defined $guide_body && length $guide_body, 'the Guide turn body is present');
 like($guide_body // '', qr/media_unlock_open\(\$c,\s*'health'\)/,
 	'the Guide gates on the Health page media padlock');
-like($guide_body // '', qr/media_unlock_open\(\$c,\s*'health'\).*?health_logic_projection_block\(\s*'guide'/s,
-	'the Guide reads the guide projection behind that gate');
+like($guide_body // '', qr/media_unlock_open\(\$c,\s*'health'\).*?health_logic_projection_block\(\s*\$surface/s,
+	'an associate reads the projection for its own surface behind that gate');
+unlike($guide_body // '', qr/health_logic_projection_block\(\s*'guide'/,
+	'the old hardcoded guide surface is gone');
+
+# --- the peer rail: its own door is the house padlock -----------------------
+
+my $peer_src = read_file("$root/lib/JawnOS/Manager/Part28.pm");
+my ($peer_body) = $peer_src =~ /(sub remote_command_run\b.*?)(?=^sub |\z)/ms;
+ok(defined $peer_body && length $peer_body, 'the peer command body is present');
+like($peer_body // '',
+	qr/_voice_health_interest\(\$text\).*?padlock_global_locked.*?health_logic_projection_block\(\s*'peer'/s,
+	'the peer block is appended only after a health turn and an unlocked house');
 
 # The panel must send the front window's token, or the server gate never opens.
 my $help_js = read_file("$root/public/js/manager/help.js");
@@ -101,5 +125,6 @@ like($help, qr/the voice and the Guide read the same list/i,
 
 ok(subs::provides('health_logic_projection_block'), 'the projection block is mapped in the domain loader');
 ok(subs::provides('_voice_health_interest'), 'the voice health-interest helper is mapped in the domain loader');
+ok(subs::provides('_voice_health_surface'), 'the voice health-surface helper is mapped in the domain loader');
 
 done_testing();

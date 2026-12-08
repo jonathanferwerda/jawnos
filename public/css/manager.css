@@ -3067,6 +3067,14 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 	opacity: .55;
 	font-style: italic;
 }
+.handbook_today_health_hint {
+	margin: 8px 0 4px;
+	padding: 6px 10px;
+	border-left: 2px solid #7a5;
+	background: var(--panel);
+	font-size: 12px;
+	opacity: .85;
+}
 @media (max-width: 760px) {
 	.handbook_today_bar { position: static; }
 	.handbook_today_grid { grid-template-columns: 1fr; }
