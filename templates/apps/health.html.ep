@@ -355,12 +355,17 @@
 	<div id="health_mood" class="health_panel" hidden>
 <% if ($logic_view && $logic_view->{ok} && @{ $logic_view->{text} || [] }) { %>
 		<div id="health_logic_readout" class="health_note">
-<% foreach my $line (@{ $logic_view->{text} }) { %>
-			<div><%= $line %></div>
+<% my $logic_line_index = 0; my $logic_suggest_count = scalar @{ $logic_view->{suggest_rest} || [] };
+   foreach my $line (@{ $logic_view->{text} }) {
+	my $logic_kind = $logic_line_index < $logic_suggest_count ? 'suggest_rest' : 'recur';
+	my $logic_ordinal = $logic_line_index < $logic_suggest_count ? $logic_line_index + 1 : $logic_line_index - $logic_suggest_count + 1;
+	$logic_line_index++;
+%>
+			<div data-reading="health.<%= $logic_kind %>.<%= $logic_ordinal %>"><%= $line %></div>
 <% } %>
 		</div>
 <% } %>
-		<div class="health_note" id="health_mood_summary"></div>
+		<div class="health_note" id="health_mood_summary" data-reading="health.mood"></div>
 		<div class="health_mood_chart" id="health_mood_chart"></div>
 		<div class="health_note"><%= &subs::ui('Your voice energy over the last week. The words say what; the voice says how loud and how quick.') %></div>
 	</div>

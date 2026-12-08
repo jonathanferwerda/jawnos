@@ -45,7 +45,7 @@
 			    theatre or a fullscreen, just above this bar - and above the tools
 			    panel while that is open. It scrolls sideways when they do not all fit. %>
 			<div id="<%= $miss %>_chapters" class="music_chapters"></div>
-			<span id="<%= $id %>_full_title"></span>
+			<span id="<%= $id %>_full_title" data-reading="music.now_playing.title"></span>
 			<%# the fullscreen toggle sits right of the title rather than inside the
 			    tools panel: it is used far more often than the panel's speed,
 			    snapshot, mark and loop controls %>
@@ -203,8 +203,8 @@
 				<img id="<%= $miss %>_jog_wheel" hint="Jog wheel" class="<%= $miss %> jog_wheel" src="<%= &subs::icon_for('/images/studio/jog wheel.png') %>">
 				<span id="<%= $miss %>_jog_wheel_centre" style="width:1px; height: 1px;" ></span>
 			</span>
-			<span id="<%= $id %>_time_display" style="display:none;">
-				0:00
+			<span id="<%= $id %>_time_display" data-reading="video.transport.elapsed" style="display:none;">
+					0:00
 			</span>
 			<span id="<%= $id %>_mark_information">
 
@@ -212,7 +212,7 @@
 			<span id="<%= $id %>_media_information">
 
 			</span>
-			<span id="<%= $id %>_full_title"></span>
+			<span id="<%= $id %>_full_title" data-reading="video.program.title"></span>
 <% } %>
 		</div>
 	</div>

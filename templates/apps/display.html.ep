@@ -228,7 +228,7 @@
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.opacity') %></b>
 			<input type="range" id="display_wallpaper_opacity" min="0" max="1" step="0.05" value="<%= defined $current_state->{'wallpaper_opacity'} && length $current_state->{'wallpaper_opacity'} ? &subs::html_text($current_state->{'wallpaper_opacity'}) : 1 %>">
-			<span class="display_slider_value" id="display_wallpaper_opacity_value"></span>
+			<span class="display_slider_value" id="display_wallpaper_opacity_value" data-reading="display.wallpaper.opacity"></span>
 		</div>
 
 		<% my $shuffle_timeout = $current_state->{'wallpaper_timeout'}; %>
@@ -267,7 +267,7 @@
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.zoom') %></b>
 			<input type="range" id="display_zoom" min="20" max="200" step="10" value="<%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>">
-			<span class="display_slider_value" id="display_zoom_value"><%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>%</span>
+			<span class="display_slider_value" id="display_zoom_value" data-reading="display.zoom"><%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>%</span>
 		</div>
 	</section>
 

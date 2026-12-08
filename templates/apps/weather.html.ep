@@ -42,7 +42,7 @@
 		<button type="button" id="weather_refresh" hint="<%= &subs::ui('Ask the provider again instead of using the ten-minute cache') %>"><%= &subs::ui('Refresh') %></button>
 		<button type="button" id="weather_browser" hint="<%= &subs::ui('Read the weather here without keeping a place') %>"><%= &subs::ui('Use browser location') %></button>
 		<button type="button" id="weather_check_here" style="display:none;"><%= &subs::ui('Check weather here') %></button>
-		<span id="weather_status"></span>
+		<span id="weather_status" data-reading="weather.status"></span>
 	</div>
 	<input type="hidden" id="weather_lat" value="">
 	<input type="hidden" id="weather_lon" value="">

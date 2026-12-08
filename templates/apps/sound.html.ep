@@ -106,7 +106,7 @@
 			<p class="sound_level_hint"><%= &subs::ui('One routing table for every input and output in the house. A source makes samples, a bus mixes them, and a sink plays them. The switch lets this machine\'s engine own the audio, so the plan is what is heard.') %></p>
 			<div class="sound_patch_manage">
 				<label><input type="checkbox" id="sound_manage" hint="<%= &subs::ui('Let the audio engine own this machine\'s inputs and outputs') %>"> <%= &subs::ui('The engine owns this machine\'s audio') %></label>
-				<span class="sound_level_now" id="sound_engine_state"></span>
+				<span class="sound_level_now" id="sound_engine_state" data-reading="sound.engine.state"></span>
 			</div>
 
 			<div class="sound_patch_device">
@@ -162,7 +162,7 @@
 			<div class="sound_columns">
 				<section class="sound_subsection" data-kind="output">
 					<h4><%= &subs::lang('sound_output') %></h4>
-					<div class="sound_browser"><%= &subs::lang('sound_speaker') %>: <span id="sound_browser_output">—</span></div>
+					<div class="sound_browser"><%= &subs::lang('sound_speaker') %>: <span id="sound_browser_output" data-reading="sound.output.device">—</span></div>
 					<div class="sound_devices" id="sound_output_list">
 % foreach my $device (@{$outputs}) {
 						<div class="sound_device" data-kind="output" data-id="<%= $device->{'id'} %>"<% if ($device->{'default'}) { %> data-default="1"<% } %>>
@@ -182,14 +182,14 @@
 					<div class="sound_control">
 						<label><%= &subs::lang('sound_volume') %>
 							<input type="range" class="sound_slider" id="sound_output_volume" hint="<%= &subs::ui('Drag or scroll to set the default speaker volume') %>" min="0" max="100" step="1" value="<%= $output_volume %>"<% if (!$output->{'id'}) { %> disabled<% } %>>
-							<span id="sound_output_volume_value"><%= $output_volume %>%</span>
+							<span id="sound_output_volume_value" data-reading="sound.output.volume"><%= $output_volume %>%</span>
 						</label>
 						<button type="button" id="sound_output_mute" hint="<%= &subs::ui('Mute the default speaker') %>" data-kind="output"<% if (!$output->{'id'}) { %> disabled<% } %>><%= &subs::lang('sound_mute') %></button>
 					</div>
 				</section>
 				<section class="sound_subsection" data-kind="input"<% if (!$input_supported) { %> data-unsupported="1"<% } %>>
 					<h4><%= &subs::lang('sound_input') %></h4>
-					<div class="sound_browser"><%= &subs::lang('sound_microphone') %>: <span id="sound_browser_input">—</span></div>
+					<div class="sound_browser"><%= &subs::lang('sound_microphone') %>: <span id="sound_browser_input" data-reading="sound.input.device">—</span></div>
 					<div class="sound_devices" id="sound_input_list">
 % foreach my $device (@{$inputs}) {
 						<div class="sound_device" data-kind="input" data-id="<%= $device->{'id'} %>"<% if ($device->{'default'}) { %> data-default="1"<% } %>>
@@ -209,7 +209,7 @@
 					<div class="sound_control">
 						<label><%= &subs::lang('sound_volume') %>
 							<input type="range" class="sound_slider" id="sound_input_volume" hint="<%= &subs::ui('Drag or scroll to set the default microphone volume, when the mixer exposes it') %>" min="0" max="100" step="1" value="<%= $input_volume %>"<% if (!$input_supported || !$input->{'id'}) { %> disabled<% } %>>
-							<span id="sound_input_volume_value"><%= $input_volume %>%</span>
+							<span id="sound_input_volume_value" data-reading="sound.input.volume"><%= $input_volume %>%</span>
 						</label>
 						<button type="button" id="sound_input_mute" hint="<%= &subs::ui('Mute the default microphone') %>" data-kind="input"<% if (!$input_supported || !$input->{'id'}) { %> disabled<% } %>><%= &subs::lang('sound_mute') %></button>
 					</div>
@@ -236,7 +236,7 @@
 						<option value="<%= $opt %>"<% if ($house_level eq $opt) { %> selected="selected"<% } %>><%= &subs::sound_level_label($opt) %></option>
 % }
 					</select>
-					<span class="sound_level_now"><%= &subs::ui('The house is at') %> <b id="sound_house_level"><%= &subs::sound_level_label($house_level) %></b>
+					<span class="sound_level_now"><%= &subs::ui('The house is at') %> <b id="sound_house_level" data-reading="sound.house.level"><%= &subs::sound_level_label($house_level) %></b>
 						<span id="sound_level_override" class="sound_level_override"<% unless ($override) { %> hidden<% } %>><%= &subs::ui('held by') %> <b id="sound_level_override_app"><%= $override ? $override->{'app'} : '' %></b></span>
 						<span id="sound_level_base" class="sound_level_base"<% unless ($level ne $house_level) { %> hidden<% } %>><%= &subs::ui('set to') %> <b id="sound_house_setting"><%= &subs::sound_level_label($level) %></b></span>
 					</span>

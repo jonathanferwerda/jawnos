@@ -43,9 +43,9 @@
 	<div class="scan_app_feeds">
 		<button class="scan_feed" feed="adf" hint="Scan from the feeder"><%= &subs::ui('Feeder') %></button>
 		<button class="scan_feed" feed="flatbed" hint="Scan from the flatbed"><%= &subs::ui('Flatbed') %></button>
-		<span class="scan_where"></span>
+		<span class="scan_where" data-reading="scan.place"></span>
 	</div>
-	<div class="scan_app_status"></div>
+	<div class="scan_app_status" data-reading="scan.status"></div>
 
 	<div class="scan_scanners">
 		<div class="scan_scanners_head"><b><%= &subs::ui('Scanners') %></b></div>
@@ -54,7 +54,7 @@
 
 	<div class="scan_pool_head">
 		<b><%= &subs::ui('Unclaimed scans') %></b>
-		<span class="scan_pool_count" style="opacity:.7;"></span>
+		<span class="scan_pool_count" data-reading="scan.unclaimed_count" style="opacity:.7;"></span>
 		<label class="scan_select_all_wrap" style="margin-left:auto;display:none;">
 			<input type="checkbox" class="scan_select_all" hint="Select all"> <%= &subs::ui('Select all') %>
 		</label>

@@ -18,7 +18,7 @@
 	<div id="weather_radar_timeline">
 		<button type="button" id="weather_radar_play" hint="<%= &subs::ui('Play the radar frames in a loop') %>" disabled><%= &subs::ui('Play') %></button>
 		<input type="range" id="weather_radar_time" min="0" max="0" value="0" step="1" disabled aria-label="<%= &subs::ui('Radar time') %>" hint="<%= &subs::ui('Drag to see the radar at another time') %>">
-		<span id="weather_radar_time_label" class="weather_muted"></span>
+		<span id="weather_radar_time_label" class="weather_muted" data-reading="weather.radar.time"></span>
 	</div>
 	<div id="weather_radar_range_note" class="weather_muted"></div>
 	<div id="weather_radar_legend" class="weather_muted"></div>

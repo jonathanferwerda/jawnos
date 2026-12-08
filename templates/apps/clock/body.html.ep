@@ -25,7 +25,7 @@
 	<div class="clock_panels">
 		<section class="clock_panel <%= $tab eq 'alarm' ? 'selected' : '' %>" data-clock-panel="alarm" role="tabpanel">
 			<div class="clock_panel_head">
-				<span class="clock_count"><%= scalar @{$alarms} %>/<%= $max %></span>
+				<span class="clock_count" data-reading="clock.alarm.count"><%= scalar @{$alarms} %>/<%= $max %></span>
 				<button type="button" class="clock_add clock_add_alarm" hint="<%= &subs::ui('Add an alarm to the list') %>"<%= scalar @{$alarms} >= $max ? ' disabled' : '' %>><%= &subs::lang('add_alarm') %></button>
 			</div>
 			<div class="clock_alarm_list">
@@ -36,7 +36,7 @@
 					<div class="clock_alarm<%= $is_on ? '' : ' off' %><%= $is_snoozed ? ' snoozed' : '' %>" data-uuid="<%= $alarm->{'uuid'} %>" data-enabled="<%= $is_on %>">
 						<div class="clock_alarm_head" role="button" tabindex="0" aria-expanded="false">
 							<button type="button" class="clock_alarm_caret" tabindex="-1" aria-hidden="true"></button>
-							<span class="clock_alarm_head_time"><%= sprintf('%02d:%02d', $alarm->{'hour'}, $alarm->{'minute'}) %></span>
+							<span class="clock_alarm_head_time" data-reading="clock.alarm.time"><%= sprintf('%02d:%02d', $alarm->{'hour'}, $alarm->{'minute'}) %></span>
 							<span class="clock_alarm_head_label"><%= $alarm->{'label'} %></span>
 							<% if ($is_snoozed) { %><span class="clock_alarm_snoozed"><%= &subs::lang('snoozed') %></span><% } %>
 							<span class="clock_alarm_head_devices">
@@ -64,7 +64,7 @@
 							<button type="button" class="clock_day clock_day_once<%= $has_days ? '' : ' on' %>" data-once="yes" aria-pressed="<%= $has_days ? 'false' : 'true' %>"><%= &subs::lang('once') %></button>
 						</div>
 						<div class="clock_alarm_when">
-							<span class="clock_alarm_next" data-next="<%= $alarm->{'next_at'} || 0 %>"></span>
+							<span class="clock_alarm_next" data-reading="clock.next_alarm" data-next="<%= $alarm->{'next_at'} || 0 %>"></span>
 							<button type="button" class="clock_alarm_skip" hint="<%= &subs::lang('skip_today') %>"><%= &subs::lang('skip_today') %></button>
 							<button type="button" class="clock_alarm_delete" hint="<%= &subs::lang('delete') %>" aria-label="<%= &subs::lang('delete') %>">✕</button>
 						</div>
@@ -142,7 +142,7 @@
 
 		<section class="clock_panel <%= $tab eq 'stopwatch' ? 'selected' : '' %>" data-clock-panel="stopwatch" role="tabpanel">
 			<div class="clock_stopwatch">
-				<div class="clock_sw_display">00:00:00.00</div>
+				<div class="clock_sw_display" data-reading="clock.stopwatch.elapsed">00:00:00.00</div>
 				<div class="clock_sw_buttons">
 					<button type="button" class="clock_sw_start" hint="<%= &subs::ui('Start counting up') %>"><%= &subs::lang('start') %></button>
 					<button type="button" class="clock_sw_lap"><%= &subs::lang('lap') %></button>
@@ -154,7 +154,7 @@
 
 		<section class="clock_panel <%= $tab eq 'timer' ? 'selected' : '' %>" data-clock-panel="timer" role="tabpanel">
 			<div class="clock_panel_head">
-				<span class="clock_count"><%= $running_timers %>/<%= $max %></span>
+				<span class="clock_count" data-reading="clock.timer.count"><%= $running_timers %>/<%= $max %></span>
 				<button type="button" class="clock_clear_finished"><%= &subs::lang('clear_finished') %></button>
 			</div>
 			<div class="clock_timer_new">
@@ -210,7 +210,7 @@
 					<% my $remaining = $state eq 'running' && $timer->{'ends_at'} > $now ? int(($timer->{'ends_at'} - $now) / 1000) : 0; %>
 					<div class="clock_timer state_<%= $state %>" data-uuid="<%= $timer->{'uuid'} %>" data-state="<%= $state %>" data-ends="<%= $timer->{'ends_at'} %>">
 						<div class="clock_timer_top">
-							<span class="clock_timer_countdown"><%= $state eq 'running' ? $fmt_seconds->($remaining) : '00:00' %></span>
+							<span class="clock_timer_countdown" data-reading="clock.timer.remaining"><%= $state eq 'running' ? $fmt_seconds->($remaining) : '00:00' %></span>
 							<span class="clock_timer_label_text">
 								<%= $timer->{'label'} %>
 								<% if ($timer->{'app'}) { %><span class="clock_timer_app_text"><%= &subs::lang('link_appointment') %>: <%= &subs::format_name($timer->{'app'}) %></span><% } %>

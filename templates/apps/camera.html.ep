@@ -78,12 +78,12 @@
 	<video class="camera_app_preview" autoplay playsinline muted></video>
 	<div class="camera_app_no_camera">No camera is reachable here.</div>
 
-	<div class="camera_app_status" style="min-height:22px;margin-top:12px;color:#8e8e8e;"></div>
+	<div class="camera_app_status" data-reading="camera.status" style="min-height:22px;margin-top:12px;color:#8e8e8e;"></div>
 
 	<div class="camera_unclaimed" style="margin-top:16px;text-align:left;border-top:1px solid var(--line);padding-top:10px;">
 		<div style="display:flex;align-items:center;gap:8px;">
 			<b hint="Unclaimed media">Unclaimed media</b>
-			<span class="camera_unclaimed_count" style="opacity:.7;"></span>
+			<span class="camera_unclaimed_count" data-reading="camera.unclaimed_count" style="opacity:.7;"></span>
 			<label class="camera_unclaimed_select_all_wrap" style="margin-left:auto;display:none;" hint="Select all">
 				<input type="checkbox" class="camera_unclaimed_select_all"> Select all
 			</label>

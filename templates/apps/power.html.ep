@@ -48,8 +48,8 @@
 		<div id="power_battery_card" class="power_battery_card">
 			<div class="power_battery_glyph"><span id="power_battery_fill"></span></div>
 			<div class="power_battery_text">
-				<div><span id="power_battery_pct">—</span> <span id="power_battery_state"></span></div>
-				<div id="power_battery_eta" class="power_muted"></div>
+				<div><span id="power_battery_pct" data-reading="power.battery.percent">—</span> <span id="power_battery_state" data-reading="power.battery.state"></span></div>
+				<div id="power_battery_eta" class="power_muted" data-reading="power.battery.eta"></div>
 				<div id="power_charge_row" class="power_charge_row" style="display:none;">
 					<label><%= &subs::ui('Charge limit') %>
 						<input type="range" id="power_charge" hint="<%= &subs::ui('Stop the pack charging at this percentage') %>" min="50" max="100" step="5" value="100">
@@ -70,8 +70,8 @@
 		</div>
 		<div class="power_cpu_summary">
 			<div><%= &subs::lang('power_cpu_speed') %></div>
-			<div id="power_cpu_freq">—</div>
-			<div id="power_cpu_governor" class="power_muted">—</div>
+			<div id="power_cpu_freq" data-reading="power.cpu.frequency">—</div>
+			<div id="power_cpu_governor" class="power_muted" data-reading="power.cpu.governor">—</div>
 		</div>
 	</div>
 	<div class="power_manager_row">
@@ -240,13 +240,13 @@
 		<div id="power_cpu_note" style="display:none;"><%= &subs::lang('power_not_available') %></div>
 		<div id="power_cpu_grid">
 			<b><%= &subs::ui('Governor') %></b><span id="power_cpu_governor_detail">—</span>
-			<b><%= &subs::ui('Energy preference') %></b><span id="power_cpu_epp">—</span>
+			<b><%= &subs::ui('Energy preference') %></b><span id="power_cpu_epp" data-reading="power.cpu.epp">—</span>
 			<b><%= &subs::ui('Driver') %></b><span id="power_cpu_driver">—</span>
 			<b><%= &subs::ui('Firmware profile') %></b><span id="power_cpu_firmware">—</span>
 			<b><%= &subs::ui('Clock domains') %></b><span id="power_cpu_policies">—</span>
 			<b><%= &subs::ui('Hardware maximum') %></b><span id="power_cpu_hardware_max">—</span>
 			<b><%= &subs::ui('Turbo') %></b><span id="power_cpu_turbo">—</span>
-			<b><%= &subs::ui('Package temperature') %></b><span id="power_cpu_temp">—</span>
+			<b><%= &subs::ui('Package temperature') %></b><span id="power_cpu_temp" data-reading="power.cpu.temperature">—</span>
 			<b><%= &subs::ui('Fan') %></b><span id="power_cpu_fan">—</span>
 			<b><%= &subs::ui('Fan curve') %></b><span id="power_cpu_curve">—</span>
 		</div>

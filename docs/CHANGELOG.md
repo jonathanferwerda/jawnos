@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4865 - readings: mark the media and device value cells
 - v0.1.4864 - help: list learned readings with their source and a forget control
 - v0.1.4863 - stage: close the call-status and spec seams, refresh the roadmap
 - stage: run the mode spec on the shared Datalog engine
