@@ -1,7 +1,7 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
-**runtime flip** and the **condition/schedule VM** have landed. All 161
+**runtime flip** and the **condition/schedule VM** have landed. All 162
 `@gb::app_actions` rows, all 47 `@gb::guide_tools` entries and the five
 hand-written policy rows are emitted as jawncode, compiled, and compared with
 the live contract (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
@@ -544,7 +544,7 @@ the Guide's additions live in the mesh without a second compiler.
 `t/628-jawncode-golden.t` emits every registry entry, compiles the whole source,
 and compares:
 
-- 161 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
+- 162 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
   **required** slots vs `required`, the parameter and required prose
   (`params`/`required` maps), write-confirm, `desc`, `route`, `method`,
   `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
@@ -620,7 +620,7 @@ reference and the fallback when the generated file is absent. Speech is code, so
 it is never serialized; the coderefs stay in `perl/gb/03` and `09..13`, so a
 checkout that has not run the emitter still boots.
 `t/631-jawncode-registry-flip.t` compares the built registry to the fallback row
-by row, pins 161 rows, and refuses a stale or mutated module; a stale fixture or
+by row, pins 162 rows, and refuses a stale or mutated module; a stale fixture or
 module fails `--check`/`--module-check`.
 
 The guide tools and the policy use the same shape. `perl/gb/03` reads
@@ -635,7 +635,7 @@ its generated source, pin the counts (47 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
 The app-action source is now the emitter's input. `perl/gb/app_actions.jawncode`
-carries all 161 forms with the real contract row, the real voice group, the
+carries all 162 forms with the real contract row, the real voice group, the
 parameter prose and the required-field prose, and the data module is compiled
 from it. `--source-out` still bootstraps from the fallback rows (a migration
 path); the hand-written rows remain the equivalence reference and the home of
@@ -717,7 +717,7 @@ only on the surfaces it declares.
   inference, the fingerprint mark, validation, hashing, both sources,
   projection, the CLI, and a stacked four-step program with its
   missing-argument and unknown-capability refusals.
-- `t/628-jawncode-golden.t` — the golden compile of all 204 registry entries,
+- `t/628-jawncode-golden.t` — the golden compile of all 209 registry entries,
   including the carried contract fields, speech presence and the real voice
   group, plus the golden policy compile of the five hand-written rows.
 - `t/629-jawncode-program-execute.t` — a program is one request with ordered
@@ -730,7 +730,7 @@ only on the surfaces it declares.
   (`--check` exits 1).
 - `t/631-jawncode-registry-flip.t` — `@gb::app_actions` is built from the
   generated module, carries the hand-written speech coderefs, and is identical
-  to the fallback in count (161), order and every field; `--module-check` passes
+  to the fallback in count (162), order and every field; `--module-check` passes
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to

@@ -446,7 +446,7 @@ if ($opt{guard}) {
 	if (@failures) {
 		print STDERR "\njawncode source guard: the checked-in artifacts are stale.\n"
 			. "Regenerate them from the sources, then run the guard again:\n"
-			. "  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --policy-module-out\n"
+			. "  perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out --tools-module-out --policy-out --policy-module-out\n"
 			. "  perl scripts/jawncode_emit_registry.pl --guard\n";
 	}
 	else {

@@ -594,5 +594,7 @@ like($help, qr/Prefer patch to write/, 'the coding prompt tells the agent to pre
 like($help, qr/try jawncode first/, 'the coding prompt prefers jawncode for a Guide capability');
 like($help, qr/Say\s+"jawncode: \.\.\."/, 'and tells the agent to say so in the conversation');
 like($help, qr/with --guard/, 'and to run the source guard after regenerating');
+like($help, qr/%CAPABILITY_POLICY/, 'and points a policy capability at help.pl');
+like($help, qr/--policy-module-out/, 'and regenerates the policy module');
 
 done_testing();

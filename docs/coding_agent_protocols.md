@@ -128,6 +128,14 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   ships no test, and a landing whose changed paths are all prose skips the suite (`agent_land.pl` and
   the queue both ask `tests_for.pl`). Any path the picker cannot map still runs the full suite (the
   landing's fail-safe).
+- **A Guide capability is declared in jawncode.** A new or changed app action or guide tool edits
+  `perl/gb/app_actions.jawncode` or `perl/gb/guide_tools.jawncode`; a cross-cutting policy capability
+  edits `%CAPABILITY_POLICY` in `perl/help.pl`, and the emitter writes its
+  `perl/gb/capability_policy.jawncode`. Keep the matching hand-written fallback row
+  (`@gb::app_actions_fallback`, `@gb::guide_tools_fallback`) in step. Regenerate in the same change:
+  `perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json --module-out
+  --tools-module-out --policy-out --policy-module-out`, prove it with `--guard`, and update the counts
+  `t/628`, `t/631` and `t/639` pin. `docs/jawncode.md` has the full form.
 - **A file no test claims is debt.** `t/99-untested.t` lists every tracked source file no `tests-for:`
   claims; a new one fails the push. Its `%owed` list may shrink — remove an entry when its test lands.
 - **A new Manager helper goes in the map in the same change** — its name in

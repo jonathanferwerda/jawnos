@@ -1,8 +1,9 @@
-# tests-for: scripts/jawncode_emit_registry.pl perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/app_actions_generated.pl perl/gb/guide_tools_generated.pl perl/gb/capability_policy_generated.pl t/fixtures/jawncode-app-actions.json
-# covers:    The source guard: --guard proves the checked-in app-action and
-#            guide-tool sources agree with the fixture and every generated data
-#            module. A changed form makes it fail and names the regenerate
-#            command, and --guard refuses a write option so it stays read-only.
+# tests-for: scripts/jawncode_emit_registry.pl perl/gb/app_actions.jawncode perl/gb/guide_tools.jawncode perl/gb/capability_policy.jawncode perl/gb/app_actions_generated.pl perl/gb/guide_tools_generated.pl perl/gb/capability_policy_generated.pl t/fixtures/jawncode-app-actions.json
+# covers:    The source guard: --guard proves the checked-in app-action,
+#            guide-tool and policy sources agree with the fixture and every
+#            generated data module. A changed form makes it fail and names the
+#            regenerate command (including --policy-out and --policy-module-out),
+#            and --guard refuses a write option so it stays read-only.
 
 use strict;
 use warnings;
@@ -65,6 +66,8 @@ sub slurp {
 	like($msg, qr/stale|drift|first difference/i, 'and reports the drift');
 	like($msg, qr/--out t\/fixtures\/jawncode-app-actions\.json/,
 		'and names the regenerate command');
+	like($msg, qr/--policy-out/, 'and the policy source in the command');
+	like($msg, qr/--policy-module-out/, 'and the policy module in the command');
 }
 
 # An edited guide-tool form is stale too.

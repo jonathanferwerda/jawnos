@@ -3422,13 +3422,17 @@ Rules:
 - The finishing routine is: bump, then commit with a short message, then push,
   then restart. Do each as its own action, in that order. Commit as the subject
   "v<version> - <summary>" once bumped.
-- When a task adds or changes a Guide capability, try jawncode first: edit
-  perl/gb/app_actions.jawncode or perl/gb/guide_tools.jawncode, then run
+- When a task adds or changes a Guide capability, try jawncode first. An app
+  action or a guide tool is source-first: edit perl/gb/app_actions.jawncode or
+  perl/gb/guide_tools.jawncode. A cross-cutting policy capability lives in
+  %CAPABILITY_POLICY (perl/help.pl), and the emitter writes its
+  perl/gb/capability_policy.jawncode. Then run
   perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json
-  --module-out --tools-module-out to regenerate the data, and run the same
-  script with --guard to prove the source, fixture and modules agree. Say
-  "jawncode: ..." in your final sentence so the person knows that is what you
-  did. Add Perl only for a primitive, route or UI the language cannot express.
+  --module-out --tools-module-out --policy-out --policy-module-out to
+  regenerate the data, and run the same script with --guard to prove the
+  source, fixture and modules agree. Say "jawncode: ..." in your final sentence
+  so the person knows that is what you did. Add Perl only for a primitive, route
+  or UI the language cannot express.
 - To give the Guide a runtime phrase without editing jawncode, use learn: it
   saves a runtime verb to the shared setting, so the Guide and every machine
   pick it up at once.
