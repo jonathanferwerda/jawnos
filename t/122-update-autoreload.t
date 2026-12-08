@@ -1,8 +1,10 @@
 # tests-for: perl/help/topics_configure.pl public/js/manager/configure/03_platform_misc.js public/js/manager/configure/01_update_controls.js public/js/manager/websocket/02_heartbeat_and_reload.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Manager/Part35.pm lib/JawnOS/Controller/manager_ws.pm lib/JawnOS/Domain/Generate.pm lib/JawnOS/Domain/Loader.pm templates/configure/device_lister/body.html.ep templates/layouts/manager.html.ep
 # covers:    Auto-reload on update is a per-device choice, off by default. Off
-#            means a page in front of the person waits for the press; a page
-#            that is hidden or does not have focus takes the update at once.
-#            On also takes a note shown in view when its tab becomes hidden.
+#            means pill only: a shipped script change waits for the press even
+#            when the window is covered or otherwise unfocused, and the waiting
+#            page drops the old build's sockets so its connection pool stays
+#            free. A hidden tab takes the update at once only when Auto-reload
+#            is on.
 
 use strict;
 use warnings;
@@ -28,11 +30,22 @@ like($reload, qr/function jawnosUpdateAutoReload\(\)/,
 like($reload, qr/localStorage\.getItem\('jawnos_update_autoreload'\) === 'on'/,
 	'it reads the namespaced per-device key and treats absent as off');
 
-# --- a page nobody is using takes it; a page in view waits -----------------
+# --- off waits for the press; hidden takes it only with Auto-reload --------
 like($reload, qr/var auto = jawnosUpdateAutoReload\(\);/,
 	'the quiet-reload path asks the reader');
-like($reload, qr/if \(document\.hidden \|\| !document\.hasFocus\(\)\) \{ jawnosReloadWhenReady\(\); return; \}/,
-	'a hidden or unfocused page takes the update without a press');
+like($reload, qr/if \(auto && document\.hidden\) \{ jawnosReloadWhenReady\(\); return; \}/,
+	'only Auto-reload plus a hidden tab takes the update without a press');
+unlike($reload, qr/!document\.hasFocus\(\)/,
+	'a covered or unfocused page is not a reason to reload on its own');
+
+# --- a waiting page does not keep the old build's sockets -------------------
+# The browser keeps the previous build's keep-alive sockets half-closed in its
+# per-origin pool, and every request behind them waits. A page that waits for
+# the press rebuilds them as the pill goes up, so it does not pay that cost.
+my $rebuild_at = index($reload, 'websocketRebuild()');
+my $pill_at = index($reload, 'id="jawnos_update_pill"');
+ok($rebuild_at >= 0 && $pill_at >= 0 && $rebuild_at < $pill_at,
+	'the waiting page rebuilds its sockets before the pill is raised');
 
 # --- one move, one reload ---------------------------------------------------
 # A tab that has not recorded a revision yet compares its own version with the
@@ -75,10 +88,13 @@ like(read_file("$root/public/js/manager/configure/01_update_controls.js"),
 # --- help matches the label -------------------------------------------------
 like($help, qr/Auto-reload on update, under the Dev panel.*Update Method card, is per screen and off by default/,
 	'the Configure help names the setting and its new home');
-like($help, qr/Off is pill only while the page is in front of you/,
-	'the help explains the off state');
-like($help, qr/A page you are not using - hidden, or its window does not have focus - takes the update at once/,
-	'and says a page nobody is using takes the update');
+like($help, qr/Off is pill only:/, 'the help explains the off state');
+like($help, qr/even when its window is covered or otherwise unfocused/,
+	'off waits even when the window is not in focus');
+like($help, qr/On makes a hidden tab take the update at once/,
+	'and says Auto-reload takes a hidden tab');
+like($tpl, qr/Off: the page always waits for the press/,
+	'the setting hint matches the help');
 
 # --- the stylesheet swap is guarded ----------------------------------------
 # A revision arrives after a reconnect, and the deploy that made it may have

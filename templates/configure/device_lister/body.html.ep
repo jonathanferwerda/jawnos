@@ -140,7 +140,7 @@
 				<span class="device_when"><%= &subs::ui('this screen only · off by default') %></span>
 			</div>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-				<label hint="<%= &subs::ui('On: a shipped script change reloads this tab when it is hidden, even after the note appears. Off: a page in front of you waits for the press, and a page you are not using updates itself. This device only.') %>"><input type="checkbox" id="update_autoreload"> <%= &subs::ui('Reload this screen by itself when a build ships') %></label>
+				<label hint="<%= &subs::ui('On: a shipped script change reloads a hidden tab by itself, even after the note appears. Off: the page always waits for the press. This device only.') %>"><input type="checkbox" id="update_autoreload"> <%= &subs::ui('Reload this screen by itself when a build ships') %></label>
 			</div>
 		</div>
 		<div class="device_card" id="printer_card"

@@ -506,24 +506,30 @@ function jawnosUpdateNote(text) {
 	window.jawnos_update_note_timer = setTimeout(function () { note.css('opacity', 0); }, 2600);
 }
 
-// Auto-reload on update is a per-device choice (Misc), default off. Off means
-// pill only for a page in front of the person: a page nobody is using - hidden,
-// or its window does not have focus - takes the update at once.
+// Auto-reload on update is a per-device choice (Dev), default off. Off is pill
+// only: the page waits for the person's press whether or not its window has
+// focus. On takes a hidden tab at once, and also takes a note already shown if
+// its tab then becomes hidden.
 function jawnosUpdateAutoReload() {
 	try { return localStorage.getItem('jawnos_update_autoreload') === 'on'; } catch (e) { return false; }
 }
 
-// A script (or the shell) changed: one reload is the only safe answer. A page
-// in front of the person waits for the press unless Auto-reload is on; a page
-// nobody is using takes it at once. Waiting leaves the previous build's
-// keep-alive sockets half-closed in the browser's pool, and every request
-// behind them waits (the laptop's "clicks held, then burst" after an update).
+// A script (or the shell) changed: one reload is the only safe answer. Off
+// waits for the press even when the window is covered or otherwise unfocused;
+// On takes a hidden tab at once. Either way a waiting page is still holding the
+// previous build's keep-alive sockets, and the browser keeps them half-closed
+// in its per-origin pool until it gives up on them (the laptop's "clicks held,
+// then burst" after an update). Rebuild the sockets before raising the pill, so
+// the waiting page is not paying for the update it has not taken.
 function jawnosUpdateQuietReload() {
 	var save = function () { if (typeof jawnosCodingChatSave === 'function') { jawnosCodingChatSave(); } };
 	save();
 	var auto = jawnosUpdateAutoReload();
-	if (document.hidden || !document.hasFocus()) { jawnosReloadWhenReady(); return; }
+	if (auto && document.hidden) { jawnosReloadWhenReady(); return; }
 	if ($('#jawnos_update_pill').length) { return; }
+	// The page is going to wait: drop the old build's sockets now, so its
+	// connection pool is free for the app while the press is pending.
+	if (typeof websocketRebuild === 'function') { websocketRebuild(); }
 	// a real button, not a text block: on a phone Chrome reads plain text as
 	// something to touch-and-search, and a tap on "update" offered a web search.
 	// A button with no selectable text is only ever a thing to press.
