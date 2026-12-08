@@ -223,7 +223,7 @@ sub _run_step {
 		$result = _policy_skip_step($type, $resolution);
 	}
 	elsif ($type eq 'device' || $type eq 'ir' || $type eq 'pin') {
-		$result = _driver_step($c, $type, $resolved_step, $opts);
+		$result = _driver_step($c, $type, $resolved_step, $opts, $resolution);
 	}
 	else {
 		$result = {
@@ -301,8 +301,13 @@ sub _delay_step {
 # driver module is not in the tree the step is unsupported, exactly as before;
 # when it is present but fails, the step fails with the driver's reason. This
 # file never looks up a device or speaks a protocol itself.
+#
+# The driver also receives the resolved `values` and the effective `mode` in
+# its `$opts`, so a sound device with `dsp => 'engine'` can map the mode's tone
+# and dynamics (including a night overlay's `drc`) to the engine's master rack.
 sub _driver_step {
-	my ($c, $type, $step, $opts) = @_;
+	my ($c, $type, $step, $opts, $resolution) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $ready = eval {
 		require JawnOS::Stage::Driver;
 		JawnOS::Stage::Driver->can('stage_apply_step') ? 1 : 0;
@@ -318,7 +323,13 @@ sub _driver_step {
 		};
 	}
 
-	my $applied = eval { JawnOS::Stage::Driver::stage_apply_step($c, $step, $opts) };
+	my %driver_opts = %{ $opts };
+	if (ref $resolution eq 'HASH') {
+		$driver_opts{'values'} = _values_copy($resolution);
+		$driver_opts{'resolved_mode'} = $resolution->{'mode'};
+	}
+
+	my $applied = eval { JawnOS::Stage::Driver::stage_apply_step($c, $step, \%driver_opts) };
 	if (my $error = $@) {
 		$error =~ s/\s+\z//;
 		return {

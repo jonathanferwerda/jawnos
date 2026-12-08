@@ -1,0 +1,158 @@
+# Stage DSP: the engine owns a mode only when the device opts in
+
+This note records the mode-to-DSP slice: `lib/JawnOS/Stage/Dsp.pm`, the sound
+driver's `mode` path, the `stage_device.dsp` field and `t/751-stage-dsp.t`. It
+is the companion to `docs/stage-roadmap.md` §3.6, §4.9, §5, §9, §15 items
+18–19 and §16, and to `docs/stage-devices.md`. The roadmap remains the design.
+
+## Ownership decision
+
+A mode can describe a tone/dynamics shape, but Stage does not assume which
+device should implement it. The rule is explicit and per device:
+
+- A sound device **opts in** with `dsp => 'engine'`. Only then does a `mode`
+  step build a master-rack plan and write it through the JawnOS audio engine.
+- A sound device with `dsp => 'none'` (the default) or no `dsp` field keeps the
+  previous behaviour: the mode is **recorded** in the step result and the scene
+  is not changed. Nothing is invented.
+- A receiver's own DSP preset (`Movie/Action`, `Night`, `Dialogue`) is a later,
+  separate per-device adapter behind the same driver contract. When it lands it
+  will be another `dsp` value, not a silent fallback inside `engine`.
+
+So the engine wins only where a person registered a device that says the engine
+owns its mode. Two devices in one room may make different choices; Stage does
+not pick a global winner.
+
+The mapping itself (`JawnOS::Stage::Dsp`) is pure, deterministic Perl — no
+Datalog/Prolog, no table read, no setting and no network. `JawnOS::Stage::Mode`
+resolves the mode to `values`; `Dsp` turns those values into controls; the
+driver decides whether to send them.
+
+## The compiled mapping
+
+The table lives in `lib/JawnOS/Stage/Dsp.pm` so a review reads the whole rule
+in one place. The resolver already supplies the mode's `bass`, `center` and
+`drc` in `values`; `Dsp` does not restate them.
+
+### Tone: the master EQ
+
+`bass` moves the 125 Hz and 250 Hz faders; `center` moves the 1 kHz and 2 kHz
+faders. Both bands are adjacent so the change reads as a shelf rather than a
+spike. Every value is clamped to the graphic EQ's travel, **-12 .. +12 dB**.
+
+| Resolved value | Controls |
+|---|---|
+| `bass => N` | `master_eq.b125 = clamp(N)`, `master_eq.b250 = clamp(N)` |
+| `center => N` | `master_eq.b1k = clamp(N)`, `master_eq.b2k = clamp(N)` |
+
+`action` (bass 2) and `party` (bass 3) move the bass bands; `dialogue`
+(center 4) moves the centre bands. `movie` and `music` carry no tone value, so
+they are neutral.
+
+### Dynamics: compressor, limiter, maximizer
+
+`drc` selects one of three profiles. The names and values are the engine's
+master-rack controls (`docs/studio-effects.md`), with the wire units the socket
+uses (attack/release in milliseconds; the engine converts them to seconds).
+
+| Control | `wide` | `compressed` | `night` |
+|---|---:|---:|---:|
+| `master_comp.thresh` (dB) | -18 | -24 | -28 |
+| `master_comp.attack` (ms) | 30 | 10 | 8 |
+| `master_comp.ratio` | 2 | 4 | 5 |
+| `master_comp.release` (ms) | 250 | 150 | 120 |
+| `master_comp.mix` | 0.25 | 0.5 | 0.6 |
+| `master_limiter.ceiling` (dB) | 0 | -3 | -9 |
+| `master_limiter.release` (ms) | 100 | 80 | 60 |
+| `master_maximizer.ceiling` (dB) | 0 | -1 | -6 |
+| `master_maximizer.loudness` | 0 | 0.35 | 0.2 |
+
+Rationale:
+
+- `wide` preserves transients: a high threshold, a low ratio and an open
+  limiter. It is the `action` profile.
+- `compressed` narrows dynamics and raises the average level. It is the
+  `dialogue` profile and the default when `night` is the mode.
+- `night` is the context overlay: it tightens the limiter ceiling and lowers
+  the maximizer loudness **further** than `compressed`, so a late-night scene
+  stays quiet without changing the content mode's intent.
+
+The ranges these values sit inside are the engine's own: threshold -60 .. 0 dB,
+attack 1 .. 200 ms, ratio 1 .. 20, release 50 .. 1000 ms, mix 0 .. 1, ceiling
+-24 .. 0 dB, limiter release 10 .. 500 ms, maximizer loudness 0 .. 1. The
+master EQ's `b32` .. `b16k` faders are -12 .. +12 dB.
+
+A mode with no tone value and no `drc` produces `ok => 1, controls => []`.
+
+### Where `night` comes from
+
+The resolver treats `night` as a context overlay, not as the scene's content
+mode. When a scene is `movie` + `action` at night, the effective mode stays
+`action` but the night overlay replaces its `drc => 'wide'` with
+`'compressed'`. The runner passes the resolved `values` and the effective
+`mode` to the driver, so the DSP plan uses the night `drc` even though the mode
+name is still `action`. `Dsp` also accepts an explicit `mode => 'night'` and
+uses the night profile directly.
+
+## The engine path
+
+For a `sound` device with `dsp => 'engine'`, the sound driver's `mode`
+capability:
+
+1. builds the plan with `JawnOS::Stage::Dsp::stage_mode_dsp` from the effective
+   mode (`set->{mode}` when present, otherwise the resolved mode) and the
+   resolved `values`;
+2. if the plan has no controls, keeps the record-only result;
+3. if `JawnOS::Audio::Engine::audio_engine_available()` is false, returns
+   `ok => 1, applied => 0, skipped => 1` and says the engine is not running —
+   an absent engine never fails a scene;
+4. otherwise writes each control with
+   `JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'master')`
+   — the master rack, never a track;
+5. if every write succeeds, returns `ok => 1, applied => 1, skipped => 0` with
+   the `controls` list and a speech line;
+6. if the engine refuses, returns `ok => 1, applied => 0, skipped => 1`, names
+   the engine's reason, carries the attempted `controls` (and any
+   `controls_applied` prefix) and never claims the DSP change.
+
+The result also carries `driver => 'sound'`, the device, the `mode` capability
+and its value, `mode`, and `dsp => 'engine'`.
+
+## Engine-control assumptions
+
+- **The master rack must already be armed by a running session.** The engine's
+  `param` command with `target: "master"` moves a knob on the take or Listen
+  that is currently running; a name whose insert is not in that rack is queued
+  and ignored, and no session is an error (`no audio session is running`). A
+  Stage recall cannot arm the rack by itself. The driver relays that refusal as
+  an honest skip.
+- **The engine clamps, and so does the plan.** The EQ is clamped by `Dsp`; every
+  dynamics value is inside the engine's published range, so a valid scene is
+  never rejected for a missing clamp.
+- **No readback.** The engine answers the write, not the resulting mix. The
+  step is `applied => 1` (the engine accepted every knob), not
+  `assumed => 0` proof that the sound is what the person heard.
+
+## What remains open
+
+- A receiver DSP adapter (`dsp => 'receiver'` or a vendor-specific field) with
+  its own preset names and per-device adapter, so a Yamaha or Denon can own the
+  mode instead of the engine.
+- Per-room and per-device DSP profiles, and whether a mode may lock a lower
+  layer (§15 item 16).
+- Arming the master rack from a Stage recall (a plan/take handoff), which would
+  make the engine path work without a separately running session.
+- A readback or confidence check for the engine's own state.
+- The roadmap's open question 19 is settled for this slice: the engine owns the
+  mode only where a sound device opts in; receiver DSP is a later adapter, and
+  the two do not silently override each other.
+
+## Files and tests
+
+| Concern | File |
+|---|---|
+| Mode → plan table | `lib/JawnOS/Stage/Dsp.pm` |
+| Mode path and engine writes | `lib/JawnOS/Stage/Driver.pm` (`_sound_step`, `_sound_dsp_result`) |
+| Passes `values`/`resolved_mode` | `lib/JawnOS/Stage/Runner.pm` (`_driver_step`) |
+| `dsp` field validation | `lib/JawnOS/Stage/Devices.pm` (`stage_device_save`) |
+| Tests | `t/751-stage-dsp.t`; the older sound tests are `t/747-stage-engine-driver.t` |

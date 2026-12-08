@@ -82,6 +82,11 @@ my %DEVICE_DRIVER = map { $_ => 1 } qw(
 	ir sound pin relay pwm network music video light cec
 );
 
+# Who owns a mode's DSP on a sound device. `none` (the default) records the
+# mode and changes no engine setting; `engine` lets the JawnOS audio engine's
+# master rack apply the mode's tone/dynamics (JawnOS::Stage::Dsp).
+my %DSP_OWNER = map { $_ => 1 } qw(none engine);
+
 # A Sound device's `sound_kind` names which side of the machine's audio it is:
 # an output sink by default, or an input source. Anything else is refused.
 sub _sound_kind {
@@ -521,6 +526,21 @@ sub stage_device_save {
 		else {
 			delete $merged{'sound_kind'};
 		}
+	}
+
+	# dsp: who owns the mode's DSP. Absent on a new device is `none`, so a plain
+	# sound device keeps the record-only behaviour. The field rides in the payload.
+	if (exists $device->{'dsp'}) {
+		return { ok => 0, error => 'dsp must be a name' }
+			if ref $device->{'dsp'};
+		my $raw = lc _text($device->{'dsp'});
+		$raw = 'none' unless length $raw;
+		return { ok => 0, error => "unknown dsp '$raw'" }
+			unless $DSP_OWNER{$raw};
+		$merged{'dsp'} = $raw;
+	}
+	elsif ($is_new) {
+		$merged{'dsp'} = 'none';
 	}
 
 	# capabilities: the closed vocabulary a scene may use

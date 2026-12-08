@@ -10,11 +10,16 @@ roadmap remains the design, and this file records what is built.
 - `lib/JawnOS/Stage/Devices.pm` — the table-backed device registry.
 - `lib/JawnOS/Stage/Driver.pm` — the closed driver contract, the IR driver and
   the first receiver/engine driver (`sound`).
+- `lib/JawnOS/Stage/Dsp.pm` — the compiled mode → engine master-rack plan.
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
 - `GET /manager/stage/devices`, `POST /manager/stage/device`,
   `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
   page listing devices.
-- `t/744-stage-devices.t`, `t/745-stage-alias.t` and `t/747-stage-engine-driver.t`.
+- `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`
+  and `t/751-stage-dsp.t`.
+
+`docs/stage-dsp.md` is the companion for the mode/DSP mapping and the ownership
+rule.
 
 ## The device record
 
@@ -25,6 +30,7 @@ vocabulary. The stored shape is:
 {
   uuid, name, room, kind, driver, host, address, credentials_ref,
   capabilities => [ ... ],
+  dsp          => 'none' | 'engine',
   state        => { ... },
   state_scope  => 'host' | 'house',
   position
@@ -41,6 +47,7 @@ vocabulary. The stored shape is:
 | `host` | The machine or board that executes the driver. |
 | `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. For the sound driver it is the Sound output id (or the input id when `sound_kind` is `input`). |
 | `sound_kind` | The sound driver's side of the machine's audio: `output` (the default, an output sink) or `input` (a source). |
+| `dsp` | Who owns a mode's DSP: `none` (the default, record-only) or `engine` (the JawnOS audio engine's master rack, through `JawnOS::Stage::Dsp`). |
 | `credentials_ref` | A reference only. The secret lives in Security/`.secrets`, never in this record. |
 | `capabilities` | The closed vocabulary a scene may use (`power`, `input`, `volume`, …). A scene that names an undeclared capability is refused by the driver. |
 | `state` | The last known live state, when a driver reports one. |
@@ -56,6 +63,9 @@ A device may carry driver-specific fields. This slice uses:
 - `chip_id` — the board chip; falls back to `address`.
 - `sound_kind` — the sound driver's `output` (default) or `input`; validated and
   normalized when the device is saved.
+- `dsp` — `none` (the default) or `engine`; validated and normalized when the
+  device is saved. `engine` opts the device into the mode/DSP mapping in
+  `docs/stage-dsp.md`.
 
 Unknown fields on a new device are kept, so a later driver or table migration
 does not need a store change. The network driver's `protocol`, `commands` and
@@ -97,6 +107,7 @@ my $gone = JawnOS::Stage::Devices::stage_device_delete({ name => $name });  # or
 - `state_scope` must be `host` or `house`;
 - `position` must be a number;
 - `sound_kind` must be `output`/`input` (its Sound spellings are normalized);
+- `dsp` must be `none` or `engine`;
 - `remotes` must be an object, and its values keep their captured spelling.
 
 A partial save keeps the fields it does not name, the same rule the scene store
@@ -211,18 +222,29 @@ not a second mixer:
 |---|---|---|
 | `volume` (0–100) | `subs::sound_set($sound_kind, $address, $volume)` | `applied => 1`, `assumed => 0` |
 | `mute` (`on`/`off`) | `subs::sound_mute($sound_kind, $address, $value)` | `applied => 1`, `assumed => 0` |
-| `mode` | recorded only | `ok => 1`, `applied => 0`, `skipped => 1` |
+| `mode`, `dsp => 'none'` | recorded only | `ok => 1`, `applied => 0`, `skipped => 1` |
+| `mode`, `dsp => 'engine'` | `JawnOS::Stage::Dsp` → `audio_engine_param(undef, $name, $value, 'master')` | `applied => 1` when every knob is accepted |
 
 A successful write returns the device, capability, value, `sound_kind`,
 `address`, the per-capability list and a speech line. It is two-way in the sense
 that Sound answered; the driver still does not read the sink back to verify the
 level.
 
-A mode is **recorded, not applied**. The DSP/engine preset mapping is still
-open, so the step is an honest skip whose speech says no DSP mapping exists yet.
-No mapping is invented. `power`, `input` and any other capability the sound
-driver does not implement return `ok => 0` with `unsupported => 1` and the
-capability named.
+A mode is **recorded by default**. A device that declares `dsp => 'engine'`
+opts into the JawnOS audio engine's master rack instead: the driver builds a plan
+with `JawnOS::Stage::Dsp::stage_mode_dsp` from the effective mode and the
+runner's resolved `values`, then writes each control through
+`audio_engine_param(undef, $name, $value, 'master')`. The mapping table, the
+night overlay and the engine availability/refusal rules are in
+`docs/stage-dsp.md`. An engine that is not running, or that refuses a knob, makes
+the step a `skipped` answer with the engine's reason — never a claimed DSP
+change. `power`, `input` and any other capability the sound driver does not
+implement return `ok => 0` with `unsupported => 1` and the capability named.
+
+The runner passes `values` and `resolved_mode` in the driver's `$opts`, so a
+night overlay's `drc => 'compressed'` reaches the plan even though the effective
+mode name is still `action`. A sound device without `dsp` (or with
+`dsp => 'none'`) is unchanged: the mode is recorded, not applied.
 
 A missing device, an undeclared capability, a `volume`/`mute` step with no
 `address`, or a Sound writer that refuses (or dies) returns `ok => 0` with the
@@ -304,7 +326,10 @@ access row was needed.
 
 ## Deliberately not built
 
-- The mode/DSP mapping for the sound driver: a mode is recorded and skipped.
+- A receiver's own DSP preset adapter. The JawnOS engine mapping is opt-in per
+  sound device (`dsp => 'engine'`); a receiver that should apply `Movie/Action`
+  or `Night` itself needs a later adapter with its own preset vocabulary
+  (`docs/stage-dsp.md`).
 - Other vendor network receiver adapters (Pioneer/Denon/Sonos/smart TV),
   pairing and discovery. The generic HTTP command map and the Yamaha YXC
   adapter have landed; their device fields are documented in
@@ -318,9 +343,11 @@ access row was needed.
 
 ## Next step
 
-`stage_apply_step` now applies a resolved device volume and mute through Sound,
-sends a configured HTTP command or drives the Yamaha YXC adapter, and records a
-mode without pretending a DSP exists. The next engine-shaped change is the
-mode/DSP mapping or another vendor adapter behind the same contract. The
-`stage_device` table and its delete/tombstone path have landed; the alias index
-and the IR driver do not need to move.
+`stage_apply_step` applies a resolved device volume and mute through Sound,
+sends a configured HTTP command or drives the Yamaha YXC adapter, and — when a
+sound device opts in with `dsp => 'engine'` — maps the mode's tone and dynamics
+to the engine's master rack. A mode on a record-only device is still recorded
+without pretending a DSP exists. The next engine-shaped change is a receiver DSP
+adapter or another vendor adapter behind the same contract. The `stage_device`
+table and its delete/tombstone path have landed; the alias index and the IR
+driver do not need to move.

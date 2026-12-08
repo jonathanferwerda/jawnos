@@ -40,6 +40,7 @@ use strict;
 use warnings;
 
 require JawnOS::Stage::Devices;
+require JawnOS::Stage::Dsp;
 
 my %STEP_TYPE = map { $_ => 1 } qw(device ir pin);
 
@@ -339,11 +340,21 @@ sub _sound_kind {
 	return '';
 }
 
+# `dsp => 'engine'` opts the device into the JawnOS audio engine's master rack;
+# every other value (including absent) keeps the mode record-only.
+sub _dsp_key {
+	my ($device) = @_;
+	return lc(_text($device->{'dsp'})) eq 'engine' ? 'engine' : 'none';
+}
+
 # One sound step. The device's `address` is the Sound output id (or input id
-# when `sound_kind` is input). Volume and mute go through Sound's own writers;
-# a mode is recorded but not mapped to a DSP preset yet.
+# when `sound_kind` is input). Volume and mute go through Sound's own writers.
+# A mode is recorded by default; a device with `dsp => 'engine'` has its mode
+# mapped to master-rack controls through JawnOS::Stage::Dsp and written with
+# audio_engine_param(undef, $name, $value, 'master').
 sub _sound_step {
-	my ($type, $device, $step) = @_;
+	my ($type, $device, $step, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
 	my $stored_name = _text($device->{'name'});
 	my $address = _text($device->{'address'});
 	my $sound_kind = _sound_kind($device);
@@ -361,7 +372,7 @@ sub _sound_step {
 		grep { !ref $_ }
 		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
 
-	my (@applied, @recorded);
+	my (@applied, @recorded, $dsp);
 	for my $raw_cap (@keys) {
 		my $capability = _key($raw_cap);
 		next unless length $capability;
@@ -375,6 +386,18 @@ sub _sound_step {
 		my $value = _text($set->{$raw_cap});
 
 		if ($capability eq 'mode') {
+			if (_dsp_key($device) eq 'engine') {
+				my $mode = length $value ? $value : _text($opts->{'resolved_mode'});
+				my $values = ref $opts->{'values'} eq 'HASH' ? $opts->{'values'} : {};
+				my $plan = eval {
+					JawnOS::Stage::Dsp::stage_mode_dsp({ mode => $mode, values => $values })
+				};
+				if (ref $plan eq 'HASH' && $plan->{'ok'}
+					&& ref $plan->{'controls'} eq 'ARRAY' && @{ $plan->{'controls'} }) {
+					$dsp = { plan => $plan, mode => $mode, value => $value };
+					next;
+				}
+			}
 			push @recorded, { capability => 'mode', value => $value };
 			next;
 		}
@@ -423,6 +446,11 @@ sub _sound_step {
 			sound_kind => $sound_kind,
 			address    => $address,
 		};
+	}
+
+	if ($dsp) {
+		return _sound_dsp_result($type, $device, $stored_name, $sound_kind, $address,
+			$dsp, \@applied, \@recorded);
 	}
 
 	my $mode_speech = @recorded
@@ -486,6 +514,91 @@ sub _sound_step {
 	);
 	$result{'recorded'} = [ @recorded ] if @recorded;
 	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+	return \%result;
+}
+
+# Apply a mode's master-rack plan. The engine's own answer is the truth: a
+# refusal, or an engine that is not running, is reported as a skip with the
+# engine's reason, never as an applied DSP change.
+sub _sound_dsp_result {
+	my ($type, $device, $stored_name, $sound_kind, $address, $dsp, $applied, $recorded) = @_;
+	my @controls = @{ $dsp->{'plan'}{'controls'} };
+	my (@attempted, @done);
+	my $engine_error = '';
+
+	my $engine_ready = eval { require JawnOS::Audio::Engine; 1 };
+	my $available = $engine_ready
+		&& eval { JawnOS::Audio::Engine::audio_engine_available() ? 1 : 0 };
+
+	if (!$available) {
+		$engine_error = 'the JawnOS audio engine is not running';
+		@attempted = map { { name => $_->{'name'}, value => $_->{'value'} } } @controls;
+	}
+	else {
+		for my $control (@controls) {
+			my $name = _text($control->{'name'});
+			my $value = $control->{'value'};
+			push @attempted, { name => $name, value => $value };
+
+			my $reply = eval {
+				JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'master')
+			};
+			if (my $error = $@) {
+				$error =~ s/\s+\z//;
+				$engine_error = "the JawnOS audio engine failed: $error";
+				last;
+			}
+			unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
+				my $reason = ref $reply eq 'HASH' ? _text($reply->{'error'}) : '';
+				$engine_error = length $reason
+					? $reason
+					: "the JawnOS audio engine refused '$name'";
+				last;
+			}
+			push @done, { name => $name, value => $value };
+		}
+	}
+
+	my $mode = defined $dsp->{'mode'} ? $dsp->{'mode'} : '';
+	my $mode_text = length $mode ? "'$mode'" : 'the mode';
+	my %result = (
+		type       => 'device',
+		step_type  => $type,
+		device     => $stored_name,
+		capability => 'mode',
+		value      => $dsp->{'value'},
+		mode       => $dsp->{'mode'},
+		sound_kind => $sound_kind,
+		dsp        => 'engine',
+		driver     => 'sound',
+		assumed    => 0,
+	);
+	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+	$result{'address'} = $address if length $address;
+	$result{'recorded'} = [ @{ $recorded } ] if @{ $recorded };
+	$result{'capabilities'} = [ @{ $applied } ] if @{ $applied };
+
+	if ($engine_error) {
+		$result{'ok'} = 1;
+		$result{'applied'} = scalar @{ $applied };
+		$result{'skipped'} = @{ $applied } ? 0 : 1;
+		$result{'controls'} = [ @attempted ];
+		$result{'controls_applied'} = [ @done ] if @done;
+		$result{'error'} = $engine_error;
+		$result{'speech'} = "recorded $mode_text for '$stored_name'; $engine_error, "
+			. 'so the DSP was not applied';
+		return \%result;
+	}
+
+	$result{'ok'} = 1;
+	$result{'applied'} = scalar @{ $applied } + 1;
+	$result{'skipped'} = 0;
+	$result{'controls'} = [ @done ];
+	my $speech = "set $mode_text DSP on '$stored_name' through the JawnOS audio engine ("
+		. scalar(@done) . ' controls)';
+	$speech .= "; " . scalar(@{ $applied }) . ' other capability applied' if @{ $applied } == 1;
+	$speech .= "; " . scalar(@{ $applied }) . ' other capabilities applied' if @{ $applied } > 1;
+	$result{'speech'} = $speech;
 	return \%result;
 }
 
@@ -1208,7 +1321,7 @@ sub stage_apply_step {
 			if lc _text($device->{'protocol'}) eq 'yamaha';
 		return _network_step($type, $device, $step);
 	}
-	return _sound_step($type, $device, $step) if $driver eq 'sound';
+	return _sound_step($type, $device, $step, $opts) if $driver eq 'sound';
 	if ($driver ne 'ir') {
 		my $error = "the '$driver' driver is not implemented";
 		return {
