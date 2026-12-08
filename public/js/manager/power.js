@@ -65,6 +65,13 @@ function powerBind() {
 		$(this).data('picked', 1);
 		powerSleepFill($(this).val());
 	});
+	// A choice in the sleep card is unsaved until Save. Mark the plan picked so
+	// the twenty-second status poll cannot refill the controls over the person's
+	// edit, and mark Save so the pending change is visible.
+	window_box.on('change', '#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type', function() {
+		$('#power_sleep_plan').data('picked', 1);
+		$('#power_sleep_save').addClass('power_dirty');
+	});
 	window_box.on('input', '.power_limit', function() {
 		var source = $(this).attr('data-source');
 		$('#power_limit_value_' + source).text($(this).val() + '%');
@@ -332,6 +339,7 @@ function powerSleepSave() {
 			return;
 		}
 		powerSleepReport(result);
+		$('#power_sleep_save').removeClass('power_dirty');
 		powerLoad();
 	}, 'json');
 }

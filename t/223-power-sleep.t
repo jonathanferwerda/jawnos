@@ -517,6 +517,9 @@ sub helper {
 	like($js, qr/powerSleepTypes\(/, 'the sleep type list is rebuilt from what the machine supports');
 	like($js, qr/sleepCaps\.lid/, 'the lid row follows the capability read');
 	like($js, qr/data\.power_action/, 'the power-button action is posted');
+	like($js, qr/#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type/,
+		'editing any sleep control holds the card against the status poll');
+	like($js, qr/removeClass\('power_dirty'\)/, 'a saved sleep block clears its dirty mark');
 	like($js, qr/screen\.supported === 0/, 'an unsupported screen timer is never claimed');
 
 	require "$root/perl/help.pl";
