@@ -1357,6 +1357,19 @@ status and tells the browser, which calls `endOfStream` and plays the tail out, 
 advances from its real end instead of reconnecting there. A relay that closes while the run still
 lives keeps the error-and-reconnect path.
 
+### Phase 2 — a queued next program (2026-12-07)
+
+`{"cmd":"video","action":"switch","when":"end","source":{...}}` builds the next source and holds it on
+the mixer. When the current program's own `next_frame` returns `None`, the queued program becomes the
+program and continues the output timeline one frame after the last presented frame; a manual cut, a
+fade or wipe, or a seek supersedes it. The output stream never restarts, so a viewer's MSE keeps its
+buffer. This is the episode-handoff primitive.
+
+The muxed stream's audio is bound to the source file when the encoder spawns, so this primitive is
+silent-seamless only on the video-only (audio-engine) path. The Music orchestration that pairs it with
+the audio engine's placed-clip timeline — B's clips placed at A's duration on the same transport, so
+the Studio mixer plays the pair gaplessly — is the next slice; it is not wired to the client yet.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 **Implemented in the tree (v1); the four-peer gate below is not measured.**

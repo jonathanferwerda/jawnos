@@ -72,6 +72,10 @@ struct SwitchRequest {
     source: SourceSpec,
     /// How to reach it.
     transition: SwitchTransition,
+    /// Hold the source and cut to it when the current program ends, instead of
+    /// applying it on the next frame. An episode list uses this so the output
+    /// timeline never breaks.
+    at_end: bool,
 }
 
 /// A parsed `transition` object, before the program's frame rate is known.
@@ -877,6 +881,12 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         Ok(transition) => transition,
         Err(message) => return error_line(message),
     };
+    let at_end = match object.get("when") {
+        None | Some(Value::Null) => false,
+        Some(Value::String(when)) if when.as_str() == "now" => false,
+        Some(Value::String(when)) if when.as_str() == "end" => true,
+        _ => return error_line("switch \"when\" must be \"now\" or \"end\""),
+    };
     let source_name = source.display_name().to_string();
 
     if !engine.is_running() {
@@ -898,12 +908,14 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
         inner.switch_request = Some(SwitchRequest {
             source,
             transition: transition.clone(),
+            at_end,
         });
     }
     json!({
         "ok": 1,
         "queued": true,
         "source": source_name,
+        "when": if at_end { "end" } else { "now" },
         "transition": {
             "kind": transition.kind.as_str(),
             "mode": transition.mode.as_str(),
@@ -3224,6 +3236,8 @@ fn run_worker(
     // The source the program is meant to show: the initial plan's source, then
     // the last switch target that built. A decoder failure rebuilds this one.
     let mut current_spec = Some(source_spec);
+    // The next program queued for the current one's end, adopted on the cut.
+    let mut queued_spec: Option<SourceSpec> = None;
     // Consecutive decoder failures; any frame that decodes resets it.
     let mut decoder_attempts: u32 = 0;
     // The previous master sample, so a backward seek can be told from jitter.
@@ -3248,6 +3262,7 @@ fn run_worker(
             let target_pts = samples_to_pts_ns(request.master_sample, request.rate);
             match mixer.seek_to(target_pts) {
                 Ok(()) => {
+                    queued_spec = None;
                     reset_after_seek(
                         &shared,
                         &mut timeline,
@@ -3466,13 +3481,21 @@ fn run_worker(
                 Ok(target) => {
                     let name = request.source.display_name().to_string();
                     let transition = request.transition.resolve(&mixer.program_info().fps);
-                    // This is now the program the worker should keep alive if
-                    // its decoder fails, whether the change is a cut or a blend.
-                    current_spec = Some(request.source.clone());
-                    if transition.kind == TransitionKind::Cut {
-                        mixer.queue_cut(target, name);
+                    if request.at_end {
+                        // The next episode: hold it and cut at A's own end. The
+                        // current program stays the one to keep alive until then.
+                        mixer.queue_next(target, name);
+                        queued_spec = Some(request.source.clone());
                     } else {
-                        mixer.begin_transition(target, name, transition);
+                        queued_spec = None;
+                        // This is now the program the worker should keep alive
+                        // if its decoder fails, whether a cut or a blend.
+                        current_spec = Some(request.source.clone());
+                        if transition.kind == TransitionKind::Cut {
+                            mixer.queue_cut(target, name);
+                        } else {
+                            mixer.begin_transition(target, name, transition);
+                        }
                     }
                     let mut inner = lock(&shared);
                     inner.last_error = None;
@@ -3556,6 +3579,11 @@ fn run_worker(
         };
         let program_info = mixer.program_info();
         if tick.program_changed {
+            // A queued next program is on air now; it is the decoder the worker
+            // keeps alive if its own source later fails.
+            if let Some(spec) = queued_spec.take() {
+                current_spec = Some(spec);
+            }
             // The one-shot timeline belongs to one program; a new program
             // starts its own freeze/crossfade/wipe run.
             let plan_timeline = {
@@ -3596,6 +3624,7 @@ fn run_worker(
                 match mixer.seek_to(seek_pts) {
                     Ok(()) => {
                         // The frame just decoded belongs to the old position.
+                        queued_spec = None;
                         reset_after_seek(
                             &shared,
                             &mut timeline,
@@ -3822,6 +3851,63 @@ mod tests {
     /// Parse a reply line; the unit tests may panic on a malformed reply.
     fn reply(line: &str) -> Value {
         serde_json::from_str(line).expect("reply is one JSON object")
+    }
+
+    #[test]
+    fn a_switch_queued_for_the_end_starts_the_next_program() {
+        let dir = temp_dir("queue");
+        let mut engine = Engine::new();
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 2},
+                "sinks": [{"kind": "png", "dir": dir.to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        let started = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"start"}"#,
+        ));
+        assert_eq!(started["ok"], 1, "start reply: {started}");
+        let queued = reply(&handle_line(
+            &mut engine,
+            &json!({
+                "cmd": "video",
+                "action": "switch",
+                "when": "end",
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 2}
+            })
+            .to_string(),
+        ));
+        assert_eq!(queued["ok"], 1, "queue reply: {queued}");
+        assert_eq!(queued["queued"], true);
+        assert_eq!(queued["when"], "end");
+
+        // Both programs' frames are written on one run: the first ends, the
+        // queued next continues the same stream two frames later.
+        let deadline = Instant::now() + Duration::from_secs(4);
+        let mut frames = 0;
+        while Instant::now() < deadline {
+            let status = reply(&handle_line(
+                &mut engine,
+                r#"{"cmd":"video","action":"status"}"#,
+            ));
+            frames = status["frames"].as_u64().unwrap_or(0);
+            if frames >= 4 {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(frames, 4, "the queued program follows the first");
+        let stopped = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"stop"}"#,
+        ));
+        assert_eq!(stopped["ok"], 1);
     }
 
     #[test]

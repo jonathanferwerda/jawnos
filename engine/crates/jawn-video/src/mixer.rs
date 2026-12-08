@@ -177,6 +177,10 @@ pub(crate) struct ProgramMixer {
     transition: Option<ActiveTransition>,
     /// The last program `pts` produced, so a cut continues from it.
     cursor: Option<i64>,
+    /// A program queued to start when the current one ends. Unlike a cut it is
+    /// not applied on the next frame: an episode list hands the next film over
+    /// at the natural end, so the output timeline never breaks.
+    next_program: Option<ProgramSource>,
 }
 
 impl ProgramMixer {
@@ -200,6 +204,7 @@ impl ProgramMixer {
             pending_cut: None,
             transition: None,
             cursor: None,
+            next_program: None,
         }
     }
 
@@ -236,6 +241,7 @@ impl ProgramMixer {
     pub(crate) fn queue_cut(&mut self, target: Box<dyn Source>, name: String) {
         let info = target.describe();
         self.transition = None;
+        self.next_program = None;
         self.pending_cut = Some(ProgramSource {
             source: target,
             name,
@@ -254,6 +260,7 @@ impl ProgramMixer {
     ) {
         let info = target.describe();
         self.pending_cut = None;
+        self.next_program = None;
         self.transition = Some(ActiveTransition {
             target: ProgramSource {
                 source: target,
@@ -265,6 +272,23 @@ impl ProgramMixer {
             transition,
             target_offset: None,
             passed: 0,
+        });
+    }
+
+    /// Queue a program to start when the current one ends.
+    ///
+    /// The queued source is held without taking over; when the program's own
+    /// `next_frame` returns `None`, the queued source becomes the program and
+    /// continues the timeline one frame after the last presented frame. A
+    /// manual cut, a transition or a seek supersedes it.
+    pub(crate) fn queue_next(&mut self, target: Box<dyn Source>, name: String) {
+        let info = target.describe();
+        self.next_program = Some(ProgramSource {
+            source: target,
+            name,
+            info,
+            offset: 0,
+            reanchor: true,
         });
     }
 
@@ -282,6 +306,7 @@ impl ProgramMixer {
         self.program.source.seek_to(pts_ns)?;
         self.pending_cut = None;
         self.transition = None;
+        self.next_program = None;
         self.program.offset = 0;
         self.program.reanchor = false;
         self.cursor = None;
@@ -304,7 +329,24 @@ impl ProgramMixer {
         }
 
         let Some(mut frame) = self.program.source.next_frame()? else {
-            return Ok(None);
+            // The program ended. A queued next program takes over on the same
+            // timeline one frame later, so an episode change never breaks the
+            // output; with none queued, the program is over.
+            let Some(mut next) = self.next_program.take() else {
+                return Ok(None);
+            };
+            next.reanchor = true;
+            self.program = next;
+            let Some(mut frame) = self.program.source.next_frame()? else {
+                return Ok(None);
+            };
+            let pts = self.map_program_pts(frame.pts());
+            frame.set_pts(pts);
+            self.cursor = Some(pts);
+            return Ok(Some(MixerFrame {
+                frame,
+                program_changed: true,
+            }));
         };
         let pts = self.map_program_pts(frame.pts());
         frame.set_pts(pts);
@@ -471,6 +513,34 @@ mod tests {
         assert_eq!(mixer.program_name(), "blue");
         // 10 fps is 100 ms a frame: the program continues, it does not reset.
         assert_eq!(switched.frame.pts(), 100_000_000);
+    }
+
+    #[test]
+    fn a_queued_next_program_continues_after_the_program_ends() {
+        let a = Box::new(TestPatternSource::solid(
+            4,
+            1,
+            FrameRate::hz(10),
+            Some(2),
+            RED,
+        ));
+        let mut mixer = ProgramMixer::with_name(a, "a".to_string());
+        let first = mixer.next_frame().expect("no error").expect("a frame");
+        assert_eq!(first.frame.pixel(0, 0), Some(RED));
+        assert_eq!(first.frame.pts(), 0);
+        let second = mixer.next_frame().expect("no error").expect("a frame");
+        assert_eq!(second.frame.pts(), 100_000_000);
+
+        // Queue the next program while A still plays; it must not take over.
+        mixer.queue_next(solid(BLUE), "b".to_string());
+        assert_eq!(mixer.program_name(), "a");
+
+        // A has no more frames: the queued B starts one frame later.
+        let next = mixer.next_frame().expect("no error").expect("a frame");
+        assert!(next.program_changed, "the queued program begins");
+        assert_eq!(next.frame.pixel(0, 0), Some(BLUE));
+        assert_eq!(mixer.program_name(), "b");
+        assert_eq!(next.frame.pts(), 200_000_000);
     }
 
     #[test]

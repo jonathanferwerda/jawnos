@@ -587,6 +587,15 @@ start takes the engine path.
   the browser ends its source so the buffered tail plays out and the ordinary end advances the
   queue instead of reconnecting there.
 
+- **An episode can be handed to a queued program at its end.** The video engine's
+  `switch` accepts `"when":"end"`, which holds the next source and cuts to it when the current program
+  ends, continuing the output timeline (the browser's MSE never restarts). The muxed sound is bound at
+  encoder spawn, so a truly seamless handoff uses the video-only engine-audio path; the route can place
+  the next episode's extracted clips at the current episode's duration on the same jawnos-audio
+  transport, so the Studio mixer plays the pair gaplessly. The client wiring for that pair (send the
+  next row, advance the queue at the cut) is not built yet; today the episode end is clean (above), not
+  gapless.
+
 ## 12. The Music pedalboard, reworked
 
 - **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,
