@@ -409,6 +409,7 @@ $catalog{'pa'} = {
 		'configure.screensaver_style' => 'ਸਕ੍ਰੀਨਸੇਵਰ ਸ਼ੈਲੀ',
 		'screensaver.cartoon' => 'ਕਾਰਟੂਨ ਸੰਸਾਰ',
 		'screensaver.art' => 'ਤੈਰਦਾ ਲੋਗੋ',
+		'screensaver.slideshow' => 'ਲੈਂਡਸਕੇਪ ਸਲਾਈਡਸ਼ੋ',
 		'remote_control.input' => 'ਰਿਮੋਟ ਕੀਬੋਰਡ ਅਤੇ ਮਾਊਸ',
 		'remote_control.that_screen' => 'ਉਹ ਸਕਰੀਨ ਹੈ',
 		'remote_control.edge_left' => 'ਖੱਬੇ',

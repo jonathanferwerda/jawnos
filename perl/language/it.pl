@@ -409,6 +409,7 @@ $catalog{'it'} = {
 		'configure.screensaver_style' => 'Stile salvaschermo',
 		'screensaver.cartoon' => 'Mondo dei cartoni',
 		'screensaver.art' => 'Logo fluttuante',
+		'screensaver.slideshow' => 'Presentazione di paesaggi',
 		'remote_control.input' => 'Tastiera e mouse remoti',
 		'remote_control.that_screen' => 'Quello schermo è',
 		'remote_control.edge_left' => 'A sinistra',

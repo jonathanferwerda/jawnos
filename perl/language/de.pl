@@ -422,6 +422,7 @@ $catalog{'de'} = {
 		'configure.screensaver_style' => 'Bildschirmschoner-Stil',
 		'screensaver.cartoon' => 'Zeichentrickwelt',
 		'screensaver.art' => 'Schwebendes Logo',
+		'screensaver.slideshow' => 'Landschafts-Diashow',
 		'remote_control.input' => 'Entfernte Tastatur und Maus',
 		'remote_control.that_screen' => 'Dieser Bildschirm ist',
 		'remote_control.edge_left' => 'Links',

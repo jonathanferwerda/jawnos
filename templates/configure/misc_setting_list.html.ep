@@ -167,8 +167,10 @@
 		<select class="misc_setting" setting="screensaver_style" device="<%= $dev %>">
 			<option value="cartoon" <% if ($screensaver_style eq 'cartoon') { %>selected="selected"<% } %>><%= &subs::lang('screensaver.cartoon') %></option>
 			<option value="art" <% if ($screensaver_style eq 'art') { %>selected="selected"<% } %>><%= &subs::lang('screensaver.art') %></option>
+			<option value="slideshow" <% if ($screensaver_style eq 'slideshow') { %>selected="selected"<% } %>><%= &subs::lang('screensaver.slideshow') %></option>
 		</select>
 	</div>
+	<p class="cfg-note"><%= &subs::ui('Cartoon world and Drifting logo animate; Landscape slideshow shows open-source landscape photographs, one at a time, with a short fade every ninety seconds.') %></p>
 	<div class="cfg-row">
 		<label><b>Font</b></label>
 		<select class="misc_setting" setting="title_font" device="<%= $dev %>">

@@ -1,12 +1,19 @@
-// The padlock screensaver. Two looks, picked in Configure -> Misc:
+// The padlock screensaver. Three looks, picked in Configure -> Misc:
 //
-//   cartoon  a side-scrolling cartoon world made from the house's own
-//            hand-drawn pictures. It visits four scenes for a minute each -
-//            outdoors, a cave, underwater and a house - bouncing along with
-//            logo2 or the doctor, zooming in and out, and every so often
-//            stepping into the logo's own eyes for a first-person look around.
-//   art      the older drifting colour-blobs with the house logo.
+//   cartoon    a side-scrolling cartoon world made from the house's own
+//              hand-drawn pictures. It visits four scenes for a minute each -
+//              outdoors, a cave, underwater and a house - bouncing along with
+//              logo2 or the doctor, zooming in and out, and every so often
+//              stepping into the logo's own eyes for a first-person look around.
+//   art        the older drifting colour-blobs with the house logo.
+//   slideshow  open-source landscape photographs, one at a time, with a short
+//              crossfade every ninety seconds. It draws only on a slide change
+//              and during the fade, not in a continuous loop.
 //
+// Chromium keeps a canvas's raster/GPU allocation alive long after the layer is
+// hidden. The animated looks are flushed on a cadence (and on every cartoon
+// scene change) so the retained memory cannot grow without bound; see
+// flushCanvas() at the bottom.
 // The timing (when it appears, how long it waits, and staying away from video)
 // lives here too, so every padlock frame behaves the same wherever it is
 // included. The server passes the delay and the look on the layer's data
@@ -20,6 +27,18 @@
 		jbutton: '/images/jbuttons/',
 		cards: '/images/cards/'
 	};
+
+	// How often the animated canvas is flushed. Sixty to a hundred and twenty
+	// seconds is often enough to bound Chromium's retained raster memory and
+	// rare enough that the one-frame rebuild is never noticed.
+	var FLUSH_MS = 90000;
+
+	// The slideshow's own timing: how long a photo holds and how long the
+	// crossfade takes. The manifest may name a different hold within 60-120s.
+	var SLIDESHOW_DIR = '/images/screensavers/landscapes/';
+	var SLIDESHOW_MANIFEST = SLIDESHOW_DIR + 'manifest.json';
+	var SLIDESHOW_SECONDS = 90;
+	var SLIDESHOW_FADE = 1;
 
 	// The props each world reaches for. Every file is a real picture in
 	// public/images; a missing one is simply skipped.
@@ -147,6 +166,7 @@
 		function resize() {
 			w = canvas.width = Math.max(1, window.innerWidth);
 			h = canvas.height = Math.max(1, window.innerHeight);
+			ctx = canvas.getContext('2d');
 		}
 
 		function newArt() {
@@ -244,7 +264,141 @@
 			nextLogoAt = 0;
 		}
 
-		return { resize: resize, reset: reset, draw: draw };
+		// A flush keeps the current blobs and logo event: only the canvas
+		// backing store is released, and the redraw lands on the same look.
+		function flush() {
+			ctx = canvas.getContext('2d');
+		}
+
+		return { resize: resize, reset: reset, draw: draw, flush: flush };
+	}
+
+	// ------------------------------------------------------------------
+	// The landscape slideshow. One photo fills the window; every slide
+	// crossfades briefly from the last. Nothing is drawn between those
+	// moments, so this look costs almost nothing while it waits.
+	// ------------------------------------------------------------------
+	function slideshowRenderer(canvas, layer) {
+		var ctx = canvas.getContext('2d');
+		var w = 1, h = 1;
+		var names = [];
+		var images = {};
+		var slide = SLIDESHOW_SECONDS;
+
+		function load(name) {
+			if (!name) { return null; }
+			if (images[name]) { return images[name]; }
+			var img = new Image();
+			img.src = SLIDESHOW_DIR + encodeURI(name);
+			images[name] = img;
+			return img;
+		}
+
+		// The manifest is the single source of the photo list. It arrives
+		// asynchronously; until then the screen waits on black and retries.
+		function readManifest(list) {
+			if (!list) { return; }
+			if (!Array.isArray(list)) { list = list.images || list.files || []; }
+			var out = [];
+			for (var i = 0; i < list.length; i++) {
+				var n = typeof list[i] === 'string' ? list[i] : (list[i] && (list[i].file || list[i].name));
+				if (n) { out.push(n); }
+			}
+			names = out;
+			if (names.length) {
+				load(names[0]);
+				if (names.length > 1) { load(names[1]); }
+			}
+		}
+		try {
+			if (typeof fetch === 'function') {
+				fetch(SLIDESHOW_MANIFEST)
+					.then(function (r) { return r.json(); })
+					.then(function (list) {
+						if (list && typeof list.seconds === 'number' && list.seconds >= 60 && list.seconds <= 120) {
+							slide = list.seconds;
+						}
+						readManifest(list);
+					})
+					.catch(function () {});
+			}
+		}
+		catch (e) { /* no fetch: leave the black fallback */ }
+
+		function resize() {
+			w = canvas.width = Math.max(1, window.innerWidth);
+			h = canvas.height = Math.max(1, window.innerHeight);
+			ctx = canvas.getContext('2d');
+		}
+
+		function reset() {
+			// Keep the manifest and the decoded photos: the flush this backs is
+			// about the canvas backing store, and dropping a photo mid-slide
+			// would blank the screen. Reacquire the context all the same.
+			ctx = canvas.getContext('2d');
+		}
+
+		// The flush only drops the canvas drawing state, never the photos.
+		function flush() {
+			ctx = canvas.getContext('2d');
+		}
+
+		function paintPhoto(img, alpha) {
+			if (!ready(img)) { return false; }
+			var iw = img.naturalWidth || img.width || 1;
+			var ih = img.naturalHeight || img.height || 1;
+			var scale = Math.max(w / iw, h / ih);
+			var dw = iw * scale, dh = ih * scale;
+			ctx.globalAlpha = alpha;
+			ctx.drawImage(img, (w - dw) / 2, (h - dh) / 2, dw, dh);
+			return true;
+		}
+
+		// Where the clock is: the absolute slide number (0 at the start),
+		// the photo in the list, and the alpha of the incoming photo.
+		function slideAt(t) {
+			if (!names.length) { return { slideNo: 0, idx: 0, pos: t, alpha: 1 }; }
+			var slideNo = Math.floor(t / slide);
+			var pos = t - slideNo * slide;
+			var alpha = (slideNo > 0 && pos < SLIDESHOW_FADE) ? pos / SLIDESHOW_FADE : 1;
+			return { slideNo: slideNo, idx: slideNo % names.length, pos: pos, alpha: alpha };
+		}
+
+		function draw(now, t) {
+			ctx.globalCompositeOperation = 'source-over';
+			ctx.globalAlpha = 1;
+			ctx.fillStyle = '#000';
+			ctx.fillRect(0, 0, w, h);
+			if (!names.length) { return false; }
+			var s = slideAt(t);
+			var curName = names[s.idx];
+			var cur = load(curName);
+			// Decode the next photo before its turn so the change never waits.
+			var nextName = names[(s.idx + 1) % names.length];
+			if (nextName && nextName !== curName) { load(nextName); }
+			if (s.slideNo > 0 && s.pos < SLIDESHOW_FADE) {
+				var prev = images[names[(s.idx - 1 + names.length) % names.length]];
+				paintPhoto(prev, 1);
+				paintPhoto(cur, s.alpha);
+			}
+			else {
+				paintPhoto(cur, 1);
+			}
+			ctx.globalAlpha = 1;
+			return false;
+		}
+
+		// The next moment this look needs to draw: 33ms through a fade, then
+		// one wake-up at the next slide. That is what keeps it off the 30fps
+		// path the animated looks use.
+		function nextDelay(t) {
+			if (!names.length) { return 1000; }
+			var s = slideAt(t);
+			if (s.slideNo > 0 && s.pos < SLIDESHOW_FADE) { return 33; }
+			return Math.max(33, Math.round((slide - s.pos) * 1000));
+		}
+
+		return { resize: resize, reset: reset, draw: draw, nextDelay: nextDelay, flush: flush };
 	}
 
 	// ------------------------------------------------------------------
@@ -267,6 +421,7 @@
 		function resize() {
 			w = canvas.width = Math.max(1, window.innerWidth);
 			h = canvas.height = Math.max(1, window.innerHeight);
+			ctx = canvas.getContext('2d');
 			scene = -1; // particles and background are sized to the window
 		}
 
@@ -990,7 +1145,8 @@
 		function draw(now, t) {
 			var sceneT = t % SCENE_LEN;
 			var idx = Math.floor(t / SCENE_LEN) % SCENES.length;
-			if (idx !== scene) { buildScene(idx); }
+			var changed = false;
+			if (idx !== scene) { buildScene(idx); changed = true; }
 			var u = threeWindow(sceneT);
 			if (u < 0) {
 				drawSide(t, sceneT);
@@ -1004,6 +1160,7 @@
 				ctx.fillStyle = 'rgba(0,0,0,' + fade.toFixed(3) + ')';
 				ctx.fillRect(0, 0, w, h);
 			}
+			return changed;
 		}
 
 		function reset() {
@@ -1011,7 +1168,45 @@
 			scene = -1;
 		}
 
-		return { resize: resize, reset: reset, draw: draw };
+		// A flush keeps the scene, its particles and the character. The leak is
+		// the retained raster/GPU backing store, which reassigning the canvas
+		// size releases; rebuilding the world mid-scene would be a visible jump.
+		function flush() {
+			ctx = canvas.getContext('2d');
+		}
+
+		return { resize: resize, reset: reset, draw: draw, flush: flush };
+	}
+
+	// ------------------------------------------------------------------
+	// Chromium keeps a canvas's raster/GPU allocation alive after the layer is
+	// hidden or its contents are stale. Reassigning width/height drops the
+	// backing store (even to the same number); the renderer then reacquires the
+	// 2d context and drops its transient drawing state, and the caller repaints
+	// in the same tick, so the flush is never a visible gap. A renderer with a
+	// flush() keeps its picture (the photos, the scene, the blobs) and only lets
+	// go of the canvas memory; resize()/reset() remain the fallback.
+	//
+	// The guard returns false for a canvas with no size, so a hidden layer is
+	// not flushed before it is ever drawn.
+	// ------------------------------------------------------------------
+	function flushCanvas(canvas, renderer) {
+		if (!canvas || !canvas.width || !canvas.height) { return false; }
+		var w = canvas.width, h = canvas.height;
+		canvas.width = w;
+		canvas.height = h;
+		if (renderer && renderer.flush) {
+			renderer.flush();
+		}
+		else {
+			if (renderer && renderer.resize) { renderer.resize(); }
+			if (renderer && renderer.reset) { renderer.reset(); }
+		}
+		return true;
+	}
+
+	function flushDue(now, lastFlush, sceneChanged) {
+		return !!sceneChanged || (now - lastFlush) >= FLUSH_MS;
 	}
 
 	// ------------------------------------------------------------------
@@ -1027,13 +1222,19 @@
 		layer.__jawnScreensaver = true;
 
 		var style = (layer.getAttribute('data-style') || 'cartoon').toLowerCase();
-		var renderer = style === 'art' ? artRenderer(canvas, layer) : cartoonRenderer(canvas);
+		var renderer;
+		if (style === 'slideshow') { renderer = slideshowRenderer(canvas, layer); }
+		else if (style === 'art') { renderer = artRenderer(canvas, layer); }
+		else { renderer = cartoonRenderer(canvas); }
+		// The slideshow draws only when its next moment arrives; the animated
+		// looks keep the 30fps animation-frame path.
+		var timed = typeof renderer.nextDelay === 'function';
 		var managerDelay = parseInt(layer.getAttribute('data-manager-delay'), 10);
 		if (!(managerDelay > 0)) { managerDelay = 120000; }
 		var LOCK_DELAY = 15000;
 
-		var timer = null, raf = null, active = false, started = 0, last = 0;
-		var shownBefore = null, videoBefore = null;
+		var timer = null, raf = null, stepTimer = null, active = false, started = 0, last = 0;
+		var lastFlush = 0, shownBefore = null, videoBefore = null, hiddenBefore = null;
 
 		function lockedContext() {
 			return !!(frame.closest('#locked_screen') || frame.closest('#padlock_frame'));
@@ -1043,6 +1244,9 @@
 		}
 		function frameShown() {
 			return !!(frame.offsetWidth || frame.offsetHeight || frame.getClientRects().length);
+		}
+		function pageHidden() {
+			return document.hidden === true || document.visibilityState === 'hidden';
 		}
 		function videoPlaying() {
 			var vids = document.querySelectorAll('video');
@@ -1056,7 +1260,7 @@
 		}
 		function show() {
 			if (active) { return; }
-			if (!document.body.contains(frame) || !frameShown() || videoPlaying()) { return; }
+			if (!document.body.contains(frame) || !frameShown() || videoPlaying() || pageHidden()) { return; }
 			active = true;
 			var oldLayers = document.querySelectorAll('body > .padlock_screensaver');
 			for (var oi = 0; oi < oldLayers.length; oi++) {
@@ -1066,52 +1270,89 @@
 			renderer.resize();
 			renderer.reset();
 			layer.style.display = 'block';
-			started = performance.now();
+			var now = performance.now();
+			started = now;
 			last = 0;
-			if (raf) { cancelAnimationFrame(raf); }
+			lastFlush = now;
+			if (raf) { cancelAnimationFrame(raf); raf = null; }
+			if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
 			// Paint the first frame now, not a frame later: the layer becomes
 			// visible in this tick and a slow device should not show a black
 			// screen while the first animation frame waits.
-			paint(performance.now(), 0);
-			raf = requestAnimationFrame(loop);
+			paint(now, 0);
+			if (timed) { scheduleStep(now); }
+			else { raf = requestAnimationFrame(loop); }
 		}
 		function hide() {
 			active = false;
 			layer.style.display = 'none';
 			if (raf) { cancelAnimationFrame(raf); raf = null; }
+			if (stepTimer) { clearTimeout(stepTimer); stepTimer = null; }
+			// Let the backing store go the moment the screensaver is dismissed;
+			// show() sizes and repaints it again from scratch.
+			flushCanvas(canvas, renderer);
 		}
 		function paint(now, t) {
-			try { renderer.draw(now, t); }
-			catch (e) { if (window.console && console.error) { console.error('screensaver:', e); } }
+			try { return renderer.draw(now, t); }
+			catch (e) {
+				if (window.console && console.error) { console.error('screensaver:', e); }
+				return false;
+			}
+		}
+		function maybeFlush(now, t, sceneChanged) {
+			if (!flushDue(now, lastFlush, sceneChanged)) { return; }
+			if (!flushCanvas(canvas, renderer)) { return; }
+			lastFlush = now;
+			paint(now, t);
 		}
 		function loop(now) {
 			if (!active) { return; }
-			if (!document.body.contains(frame) || !frameShown() || videoPlaying()) { hide(); return; }
+			if (!document.body.contains(frame) || !frameShown() || videoPlaying() || pageHidden()) { hide(); return; }
 			raf = requestAnimationFrame(loop);
 			if (now - last < 33) { return; }
 			last = now;
-			paint(now, (now - started) / 1000);
+			var t = (now - started) / 1000;
+			var changed = paint(now, t);
+			maybeFlush(now, t, changed);
+		}
+		function scheduleStep(now) {
+			if (stepTimer) { clearTimeout(stepTimer); }
+			var t = (now - started) / 1000;
+			stepTimer = setTimeout(step, Math.max(33, renderer.nextDelay(t)));
+		}
+		function step() {
+			stepTimer = null;
+			if (!active) { return; }
+			if (!document.body.contains(frame) || !frameShown() || videoPlaying() || pageHidden()) { hide(); return; }
+			var now = performance.now();
+			var t = (now - started) / 1000;
+			var changed = paint(now, t);
+			maybeFlush(now, t, changed);
+			scheduleStep(now);
 		}
 		function restart() {
 			if (timer) { clearTimeout(timer); }
 			timer = null;
-			if (!frameShown() || videoPlaying()) { return; }
+			if (!frameShown() || videoPlaying() || pageHidden()) { return; }
 			timer = setTimeout(show, delay());
 		}
 		function watch() {
 			if (!document.body.contains(frame) || !document.body.contains(layer)) {
 				if (timer) { clearTimeout(timer); }
 				if (raf) { cancelAnimationFrame(raf); }
+				if (stepTimer) { clearTimeout(stepTimer); }
 				clearInterval(watchTimer);
 				EVENTS.forEach(function (ev) { document.removeEventListener(ev, onInput, false); });
+				document.removeEventListener('visibilitychange', watch, false);
 				window.removeEventListener('resize', onResize);
 				return;
 			}
 			var shown = frameShown();
 			var playing = videoPlaying();
-			if (active && (!shown || playing)) { hide(); }
-			if (shown && !playing) {
-				if (shownBefore !== true || videoBefore === true) { restart(); }
+			var hidden = pageHidden();
+			if (active && (hidden || !shown || playing)) { hide(); }
+			if (!hidden && shown && !playing) {
+				if (shownBefore !== true || videoBefore === true || hiddenBefore === true) { restart(); }
 			}
 			else if (timer) {
 				clearTimeout(timer);
@@ -1119,6 +1360,7 @@
 			}
 			shownBefore = shown;
 			videoBefore = playing;
+			hiddenBefore = hidden;
 		}
 
 		function onInput() {
@@ -1129,7 +1371,15 @@
 		EVENTS.forEach(function (ev) {
 			document.addEventListener(ev, onInput, { passive: true });
 		});
-		function onResize() { if (active) { renderer.resize(); } }
+		document.addEventListener('visibilitychange', watch, false);
+		function onResize() {
+			if (!active) { return; }
+			renderer.resize();
+			if (timed) {
+				var now = performance.now();
+				paint(now, (now - started) / 1000);
+			}
+		}
 		window.addEventListener('resize', onResize);
 
 		var watchTimer = setInterval(watch, 500);

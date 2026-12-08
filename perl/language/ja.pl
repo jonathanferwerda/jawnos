@@ -409,6 +409,7 @@ $catalog{'ja'} = {
 		'configure.screensaver_style' => 'スクリーンセーバーのスタイル',
 		'screensaver.cartoon' => 'カートゥーンの世界',
 		'screensaver.art' => '漂うロゴ',
+		'screensaver.slideshow' => '風景のスライドショー',
 		'remote_control.input' => 'リモートのキーボードとマウス',
 		'remote_control.that_screen' => 'その画面は',
 		'remote_control.edge_left' => '左',

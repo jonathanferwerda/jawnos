@@ -409,6 +409,7 @@ $catalog{'ru'} = {
 		'configure.screensaver_style' => 'Стиль хранителя экрана',
 		'screensaver.cartoon' => 'Мультяшный мир',
 		'screensaver.art' => 'Парящий логотип',
+		'screensaver.slideshow' => 'Слайд-шоу пейзажей',
 		'remote_control.input' => 'Удалённые клавиатура и мышь',
 		'remote_control.that_screen' => 'Тот экран',
 		'remote_control.edge_left' => 'Слева',

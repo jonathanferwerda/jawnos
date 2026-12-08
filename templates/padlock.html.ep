@@ -20,7 +20,7 @@
 <% } %>
 <%# Cartoon world is the new look; art is the older drifting logo. %>
 <% my $screensaver_style = &subs::setting_grabber({ app => 'misc', setting => 'screensaver_style' }) || 'cartoon'; %>
-<% $screensaver_style = 'cartoon' unless $screensaver_style =~ /^(?:cartoon|art)$/; %>
+<% $screensaver_style = 'cartoon' unless $screensaver_style =~ /^(?:cartoon|art|slideshow)$/; %>
 <% my $open_app = $c->stash('open_app') || ''; %>
 <% my $open_timestamp = $c->stash('open_timestamp') || ''; %>
 <% my $compact = $c->stash('compact') ? 1 : 0; %>

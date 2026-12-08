@@ -423,6 +423,7 @@ $catalog{'en'} = {
 		'configure.screensaver_style' => 'Screensaver style',
 		'screensaver.cartoon' => 'Cartoon world',
 		'screensaver.art' => 'Drifting logo',
+		'screensaver.slideshow' => 'Landscape slideshow',
 		'remote_control.input' => 'Remote keyboard and mouse',
 		'remote_control.that_screen' => 'That screen is',
 		'remote_control.edge_left' => 'Left',

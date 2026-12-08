@@ -409,6 +409,7 @@ $catalog{'ar'} = {
 		'configure.screensaver_style' => 'نمط شاشة التوقف',
 		'screensaver.cartoon' => 'عالم كرتوني',
 		'screensaver.art' => 'شعار عائم',
+		'screensaver.slideshow' => 'عرض شرائح المناظر الطبيعية',
 		'remote_control.input' => 'لوحة مفاتيح وفأرة عن بُعد',
 		'remote_control.that_screen' => 'تلك الشاشة',
 		'remote_control.edge_left' => 'على اليسار',

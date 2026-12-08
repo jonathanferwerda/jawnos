@@ -422,6 +422,7 @@ $catalog{'es'} = {
 		'configure.screensaver_style' => 'Estilo de salvapantallas',
 		'screensaver.cartoon' => 'Mundo de dibujos animados',
 		'screensaver.art' => 'Logo flotante',
+		'screensaver.slideshow' => 'Presentación de paisajes',
 		'remote_control.input' => 'Teclado y ratón remotos',
 		'remote_control.that_screen' => 'Esa pantalla está',
 		'remote_control.edge_left' => 'A la izquierda',

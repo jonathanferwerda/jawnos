@@ -422,6 +422,7 @@ $catalog{'fr'} = {
 		'configure.screensaver_style' => 'Style d\'économiseur d\'écran',
 		'screensaver.cartoon' => 'Monde de dessin animé',
 		'screensaver.art' => 'Logo flottant',
+		'screensaver.slideshow' => 'Diaporama de paysages',
 		'remote_control.input' => 'Clavier et souris à distance',
 		'remote_control.that_screen' => 'Cet écran est',
 		'remote_control.edge_left' => 'À gauche',

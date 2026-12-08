@@ -1,0 +1,111 @@
+{
+  "dir": "/images/screensavers/landscapes/",
+  "seconds": 90,
+  "images": [
+    {
+      "file": "01-wilderness.jpg",
+      "title": "Alone in the unspoilt wilderness",
+      "author": "David Marcu",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Alone_in_the_unspoilt_wilderness_(Unsplash).jpg"
+    },
+    {
+      "file": "02-yosemite-valley.jpg",
+      "title": "Foggy Yosemite Valley Floor",
+      "author": "John Towner",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Foggy_Yosemite_Valley_Floor_(Unsplash).jpg"
+    },
+    {
+      "file": "04-mountain-lake.jpg",
+      "title": "Lake in a mountain valley",
+      "author": "Veri Ivanova",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Lake_in_a_mountain_valley_(Unsplash).jpg"
+    },
+    {
+      "file": "05-landscape.jpg",
+      "title": "Landscape",
+      "author": "Nick West",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Landscape_(Unsplash).jpg"
+    },
+    {
+      "file": "06-patagonia.jpg",
+      "title": "Landscape of Patagonia",
+      "author": "Wolf Schram",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Landscape_of_patagonia.jpg"
+    },
+    {
+      "file": "07-lofoten.jpg",
+      "title": "Lofoten, Norway",
+      "author": "Johannes Groll",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Lofoten,_Norway_(Unsplash).jpg"
+    },
+    {
+      "file": "08-marmolada.jpg",
+      "title": "Marmolada, Italy",
+      "author": "Marco Bonomo",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Marmolada,_Italy.jpg"
+    },
+    {
+      "file": "10-monument-valley.jpg",
+      "title": "Monument Valley during a thunderstorm",
+      "author": "Globelink Travel Insurance",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Monument_Valley_during_Thunderstorm_(Unsplash).jpg"
+    },
+    {
+      "file": "11-ocean.jpg",
+      "title": "Ocean landscape",
+      "author": "Fré Sonneveld",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Ocean_Landscape_(Unsplash).jpg"
+    },
+    {
+      "file": "12-peyto-lake.jpg",
+      "title": "Peyto Lake, Canada",
+      "author": "Rotem Avi-Tal",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Peyto_Lake,_Canada.jpg"
+    },
+    {
+      "file": "13-sicily.jpg",
+      "title": "Sicilian landscape",
+      "author": "Fré Sonneveld",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Sicilian_landscape_(Unsplash).jpg"
+    },
+    {
+      "file": "14-eigergletscher.jpg",
+      "title": "Snowy landscape in Eigergletscher, Lauterbrunnen",
+      "author": "Pascale Amez",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Snowy_landscape_in_Eigergletscher,_Lauterbrunnen.jpg"
+    },
+    {
+      "file": "15-half-dome.jpg",
+      "title": "Sunset at Half Dome Falls",
+      "author": "Tommy Lisbin",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Sunset_Half_Dome_Falls_(Unsplash).jpg"
+    },
+    {
+      "file": "16-tranquil-lake.jpg",
+      "title": "Tranquil mountain lake",
+      "author": "Andrew Spencer",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Tranquil_mountain_lake_(Unsplash).jpg"
+    },
+    {
+      "file": "17-wintry-kalavryta.jpg",
+      "title": "Wintry landscape in Kalavryta",
+      "author": "Jason Blackeye",
+      "license": "CC0",
+      "source": "https://commons.wikimedia.org/wiki/File:Wintry_landscape_in_Kalavryta_(Unsplash).jpg"
+    }
+  ]
+}
