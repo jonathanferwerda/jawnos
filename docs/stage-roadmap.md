@@ -1,9 +1,11 @@
 # Stage — the house's AV console, scenes and shows
 
-> **Entry point:** `docs/roadmap.md`. **Status:** proposed 2026-12-07; no Stage app yet.
-> This is a roadmap, not a claim that the app exists. It reuses the audio patchbay, the video
-> engine, Music's remote routes, the embedded IR/GPIO framework and Studio's console; it adds
-> the missing centre: **scenes**, a **device registry**, and a **lighting path**.
+> **Entry point:** `docs/roadmap.md`. **Status:** under way, 2026-12-08. The first Stage page,
+> `run_scene` capability, settings-backed scene/mode/run store and step runner are in the tree;
+> the device/light drivers, real record tables and show cues are still open.
+> This started as a roadmap and now has a working first slice. It reuses the audio patchbay, the
+> video engine, Music's remote routes, the embedded IR/GPIO framework and Studio's console; it
+> adds the missing centre: **scenes**, a **device registry**, and a **lighting path**.
 > **Not this season's critical path.** The season plan stays `docs/roadmap.md`.
 
 Stage is one app with three faces — **Home**, **Show** and **Party** — over one model. It is the
@@ -43,13 +45,14 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 |---|---|---|
 | House audio routing | `lib/JawnOS/Audio/Plan.pm` (sources, buses, sinks, routes, gain/pan/mute, peer latency, per-node `machine`); `lib/JawnOS/Domain/Audio.pm` stores one plan for the house; `engine/src/patchbay.rs` runs it; Sound's Patchbay (`templates/apps/sound.html.ep:103-157`, `public/js/manager/sound/01_patchbay.js`) and Studio's House patch (`public/js/manager/studio/15_house_patch.js`) edit it. | A scene-level audio recall; groups/solo in the model; a desk-shaped view. |
 | Production audio | Studio's channel strips, faders, mute/solo, master rack (`templates/studio/markup.html.ep:312-380`, `public/js/manager/studio/13_strip.js`); the native engine's transport, inserts, bus takes. | A shared “audio deck” component Stage can mount; scene/cue recall of a mix. |
-| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport and `play_music` both take a `machine` and relay to the named peer (see §11.1); the scene's own `music_query`/target is not wired yet. |
+| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport and `play_music` both take a `machine` and relay to the named peer (see §11.1); the Stage runner's `music` step now uses that path. |
 | Video | `JawnOS::Video::Engine` and a plan with `preview`, `broadcast` and `peer` sinks (`docs/video-engine.md` §4.2; `lib/JawnOS/Video/Engine.pm:143-223`); Music's per-screen `mvo` map and quality caps (`perl/Music/03_remote_video.pl:21-62`); the Audio drawer's TV/L/R matrix (`templates/apps/music/audio.html.ep:90-135`); Studio's switcher and broadcast. | One program fans out to screens; independent per-screen programs are not there. A Stage video deck that reads these stores rather than adding a fourth. |
 | IR | Board-learned raw sequences: `lib/JawnOS/Domain/Remotes.pm:139-252`; `/manager/embedded/remotes`, `remote_learn`, `remote_save`, `remote_send` (`lib/JawnOS/Controller/manager_embedded.pm:817-848`); the panel (`public/js/manager/embedded/03_remotes.js`, `templates/embedded/body.html.ep:350-365`); tests `t/218`, `t/220`. | A device capability layer: “receiver power on”, “receiver input HDMI2”, not raw sequence names in a scene. |
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | A `light`/`relay` capability and a room/zone model; a cue/fade layer for PWM. |
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
-| Scenes | **No scene model.** The closest stores are the audio plan, Music's `mao`/`mvo` maps, and embedded proxy layouts. | The central `stage_scene` record and its runner. |
-| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1005-1020`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; “play <track> in the kitchen” as one scene step (the direct named play now reaches the kitchen, but the scene model does not). |
+| Scenes | A first scene store: `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` as settings collections; `JawnOS::Stage::Runner` executes the first steps. | Real `stage_scene`/`stage_mode`/`stage_run` tables, device drivers, a delete/tombstone path. |
+| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1005-1020`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. A scene alias/referent index is still open. |
+| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`; `stage/run_scene`; `JawnOS::Stage::Mode`, `Store`, `Runner`; help topic and start-menu entry. | Device/light drivers, the console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
 
@@ -505,7 +508,7 @@ programmes.
   UI: a scene recall may be a structural change; a fader is live.
 - The engine's monitor path, inserts, bus takes and master rack are the live-sound base. A Stage
   cue can recall a plan and a set of levels; it should not try to be a second mixer.
-- The voice fix in §11.1 is a prerequisite: a scene that says “play in the kitchen” needs a
+- The voice fix in §11.1 has landed: a scene that says “play in the kitchen” now uses a
   target-aware music action and a library resolver, not a local-only transport.
 
 ---
@@ -546,6 +549,9 @@ rather than a caller rewrite.
 | `/manager/stage/show` | POST | create/update a show and its cue list |
 | `/manager/stage/show/go` | POST | GO / Back / Jump / Hold |
 | `/manager/stage/light` | POST | a live look or fixture/group write |
+
+In the tree today: `/manager/stage`, `/manager/stage/run`, `/manager/stage/scenes` and
+`/manager/stage/scene`. The state/device/show/light rows are planned.
 
 The Guide gets a small capability set: `run_scene` (write, confirm for the loud ones),
 `scene_state` (read), `devices` (read), `show_go`/`show_back` (write, confirm). It should never
@@ -707,23 +713,20 @@ where the peer searches its own library/archive and starts the match
 fast play and model path run a targeted play server-side rather than handing it to this
 browser (`lib/JawnOS/Controller/manager_help.pm:773-783,1200-1212`).
 
-Stage's kitchen scene still needs one thing:
-
-1. A scene's `music_query` and target, wired to the same relay, so “play <track> in the kitchen”
-   is one scene step rather than a local search plus a transport command.
-
-That was a small, testable slice and it made the first home scenes real. It landed with the first
-Stage page:
-
-The store/runner slice has now landed. `JawnOS::Stage::Store` keeps the scenes, modes and runs as
-settings collections (`stage_scene`/`stage_mode` on `device => 'all'`, `stage_run` on the current
-signatorial) and seeds Watch Movie, Music In The Kitchen and Party. `JawnOS::Stage::Runner`
-resolves the mode, executes the music step through the structured relay, records mode/volume steps
-without a device driver, handles delay/noop, names an unsupported step, and writes the run
-newest-first (capped at 20). The page reads the stored list and the last run;
-`GET /manager/stage/scenes` and `POST /manager/stage/scene` are the small read/save routes. Still
-missing: device/light drivers, the real `stage_scene`/`stage_mode`/`stage_run` tables, show cues,
-the console's writes, and the live alarm/padlock inputs.
+The scene's `music_query` and target are wired through the same relay, so “play <track> in the
+kitchen” is one scene step. That slice has landed. The first Stage page and `run_scene` capability
+(`v0.1.4839`) mounted the mode resolver; the structured-result slice (`v0.1.4841`) made a refused
+named play a failed step, and the store/runner slice (`v0.1.4846`) added the settings-backed store
+and the first runner.
+`JawnOS::Stage::Store` keeps the scenes, modes and runs as settings collections
+(`stage_scene`/`stage_mode` on `device => 'all'`, `stage_run` on the current signatorial) and seeds
+Watch Movie, Music In The Kitchen and Party. `JawnOS::Stage::Runner` resolves the mode, executes the
+music step through the structured relay, records mode/volume steps without a device driver, handles
+delay/noop, names an unsupported step, and writes the run newest-first (capped at 20). The page
+reads the stored list and the last run; `GET /manager/stage/scenes` and
+`POST /manager/stage/scene` are the small read/save routes. Still missing: device/light drivers, the
+real `stage_scene`/`stage_mode`/`stage_run` tables, show cues, the console's writes, and the live
+alarm/padlock inputs.
 
 ### 11.2 The seam checklist
 
@@ -749,6 +752,18 @@ Before the Stage page, land the decisions in §2.2:
 
 ## 12. Phases
 
+### Landed so far
+
+| Version | Slice |
+|---|---|
+| **v0.1.4821** | Voice transport target: `pause on laptop` relays to the named peer. |
+| **v0.1.4822** | `JawnOS::Stage::Mode`: room/content/context precedence, night cap, policy gate. |
+| **v0.1.4826** | Named playback: `play <track> on <machine>` searches that machine's library. |
+| **v0.1.4836** | Nested `program` steps carry the machine. |
+| **v0.1.4839** | Stage page, `stage/run_scene`, access/voice/help/start-menu wiring. |
+| **v0.1.4841** | Structured named-play result; a refused nested step now fails. |
+| **v0.1.4846** | `JawnOS::Stage::Store` and `Runner`: settings-backed scenes/modes/runs and real first steps. |
+
 ### Phase 0 — Inventory and contract (1 week)
 
 List the house's current AV devices and how each is controlled: TVs, receivers, amps, speakers,
@@ -757,6 +772,9 @@ write the driver contract. Draw the three modes and the first five scenes on pap
 
 **Done when** every device is in a list with a driver and a capability set, and a sample scene
 validates against the capability vocabulary — even if some steps are still manual.
+
+The contract is this document and the sample scenes are in the store. The device inventory and
+the actual driver set are still open.
 
 ### Phase 0.5 — Seams (1–2 weeks)
 
@@ -769,6 +787,10 @@ storage and the sync scope (definitions vs state) before writing a driver.
 has a help topic, staged/confirmed) and the store map has no ambiguous writer. No real device is
 required.
 
+**Landed:** `run_scene` is access-classified as `stage`, grouped as `house`, declared as an app
+action, documented and staged/confirmed; the store map is §10.4. The no-op path is now a real
+first runner.
+
 ### Phase 1 — Scene core and home scenes (2 weeks)
 
 The device/scene records, the runner, the IR/pin/Music drivers, and the voice `run_scene`
@@ -777,8 +799,9 @@ music target in §11.1.
 
 **Done when** both scenes run from the Guide and a read-only Stage page, each step reports
 `ok`/`skipped`/`failed`/`assumed`, IR steps are idempotent/force, and the kitchen track resolves
-through the Music library (local, remote or archive). The first cut (settings store, runner, page
-and last run) is in the tree; the device drivers, IR/pin steps and show cues are still open.
+through the Music library (local, remote or archive). The first cut (`v0.1.4846`) is in the tree:
+settings store, runner, page, last run and the music step. The IR/pin/receiver/light drivers, the
+real tables, the scene alias index and show cues are still open.
 
 ### Phase 2 — Home console and rooms (2 weeks)
 
@@ -839,6 +862,9 @@ rather than a house remote.
 | **Writing the wrong settings row** | Music settings are per-machine (`@gb::machine_setting_apps`); a scene without a target writes the server's row, not the kitchen's. | Require `host`/machine on every `music`/`video` step; the store map names the row; a test pins the target. |
 | **Policy bypass** | A scene unmutes during Silence or a call, or opens a lock. | Policy gate before/after each step; scene safety levels; the owning app's confirmation. |
 | **Mode precedence** | `action` +8 versus a `night` cap versus Silence; a wrong order is a comfort or safety bug. | One precedence table (safety > context > content > room > base), tests, and provenance in `stage_run`. |
+| **Settings-first scene store** | The first cut is JSON settings; an empty row seeds, there is no delete/tombstone, and sync is the settings sync. | The API is record-shaped; migrate to `stage_scene`/`stage_mode`/`stage_run` tables when delete/concurrency needs it. |
+| **Placeholder mode/volume** | `mode`/`volume` steps report `applied => 0, skipped => 1`; no receiver or engine driver applies them yet. | The run record says so; do not render them as applied until the driver lands. |
+| **Local play failure in a program** | Only the named-machine path is structured; a local `found nothing` or failed resume inside a program can still look successful. | Extend the structured failure shape to the local path. |
 | **Rule-engine overreach** | Prolog/Datalog in the request path or the audio/video/light loop. | Resolve to a step list; hand-written table or bounded Datalog; keep the engines imperative. |
 | **Video plan not persisted** | A reload loses the programme because the engine plan is live-only. | A show file pins the video plan; `stage_run` records the resolved plan. |
 | **Generated registry drift** | A capability exists but the prompt, executor or access audit does not see it. | Regenerate `app_actions_generated.pl` and `capability_policy_generated.pl`; run `t/309`, `t/312`, `t/640`, `t/641`, `t/643`. |
@@ -865,7 +891,8 @@ rather than a house remote.
 
 ## 15. Open questions
 
-1. **Storage:** `stage_scene` tables now, or a setting first and migrate?
+1. **Storage:** settled for the first cut: settings collections (`stage_scene`/`stage_mode`/`stage_run`).
+   Migrate to the real tables when delete/tombstone or concurrency need them.
 2. **Rooms:** reuse the embedded proxy/home-plate place identity, or a new Stage room record?
 3. **Receivers:** which network protocol first — Yamaha YXC, Pioneer ISCP, Denon/Marantz — or IR
    only until the second house?
@@ -877,10 +904,10 @@ rather than a house remote.
 8. **Safety default:** on controller loss, hold the last look or black out? (Blackout is safer;
    hold is less startling. Decide per venue.)
 9. **Scheduling:** Clock/appointments, or a Stage-specific schedule?
-10. **Store/state scope:** are definitions house-wide and `stage_run`/state per host? Does the first
-    cut use a setting and migrate, or a table from day one?
-11. **Voice group:** is Stage `house`, `apps` or `media`, and does each scene step carry its own
-    group (lights/power = house/system, playback = media)?
+10. **Store/state scope:** settled for the first cut: definitions house-wide, runs per signatorial.
+    The table migration and a cross-machine run view are open.
+11. **Voice group:** settled for the first cut: `stage => house`. Per-step groups (lights/power =
+    house/system, playback = media) are open.
 12. **Scene safety:** who may run a blackout, power-off or lock scene — guest, home or trusted?
 13. **Versioning:** do scenes reference a plan id, a version, or a named overlay, and who bumps it?
 14. **Video persistence:** does a show file pin `mvo` plus the engine plan, or a new stored
@@ -889,30 +916,32 @@ rather than a house remote.
     each host's credentials live?
 16. **Mode precedence:** is safety > context > content > room > base fixed, and can a mode lock a
     lower layer?
-17. **Mode storage:** a `stage_mode` table or a setting; per-room or per-device; can a person add
-    one?
-18. **Resolver:** a hand-written decision table, a bounded Datalog evaluator, or a Prolog prototype
-    only?
+17. **Mode storage:** first cut: the compiled `JawnOS::Stage::Mode` table plus a `stage_mode`
+    settings catalogue; saved modes do not override the resolver yet. Per-room/per-device modes
+    and user-defined modes are open.
+18. **Resolver:** settled for the first cut: the hand-written `JawnOS::Stage::Mode` table with
+    tests. A bounded Datalog evaluator is the fallback if the rule set outgrows it; Prolog stays a
+    prototype tool.
 19. **DSP ownership:** does `action` set the receiver's own DSP, the JawnOS engine's EQ/DRC, or
     both, and which wins when the engine owns the sound?
 
 ---
 
-## 16. First week, concretely
+## 16. Next, concretely
 
-1. Walk the house and list every AV device, its room, its current control path (IR name, pin,
-   network address, Music target, screen), and whether it can report state.
-2. Write the driver contract, the store ownership map, the execution-locality rule and the
-   policy/version rules; refuse a scene that names an unknown capability.
-3. Write the sample scenes on paper: living-room TV, kitchen music, all off, movie night, stage
-   sound check — and the first modes (`movie`, `action`, `night`) with their precedence.
-4. Fix the music target in §11.1 and add the first `run_scene` capability.
-5. Build the read-only Stage page: rooms, devices, scenes, last run. No writes yet.
-6. Run the scene data against the IR and Music paths in a dry run; record which steps are
-   `assumed`.
+The first week's goals are now the first slice above. The remaining work, in order:
 
-**Done when** the living-room TV scene and the kitchen music scene are data the house can validate,
-and the only missing pieces are the drivers/UI — not the model.
+1. Inventory the actual AV devices and their control paths — every TV, receiver, amp, board, IR
+   remote, Music target and screen, with whether it can report state.
+2. Add the first real driver (IR or a network receiver) so `power`, `input`, `mode` and `volume`
+   steps apply instead of reporting `applied => 0`.
+3. Add the scene alias/referent index and the room matcher, so “the kitchen” and “watch TV” reach
+   the stored scene.
+4. Migrate the settings collections to `stage_scene`/`stage_mode`/`stage_run` when delete,
+   tombstone or concurrency needs them.
+5. Build the Audio/Video console decks and the show cue list.
+
+**Done when** the living-room TV and kitchen music scenes apply real device state, not placeholders.
 
 ---
 
@@ -937,6 +966,7 @@ and the only missing pieces are the drivers/UI — not the model.
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`) |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/video-engine.md` (the picture path), `docs/reception.md` (the screened-call gateway the

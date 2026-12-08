@@ -79,7 +79,7 @@ bundled, or one worker is a measured bottleneck. Not because the code is Perl.
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
 | `docs/studio-audio-roadmap.md` | **under way** | the native audio engine and the house patchbay |
-| `docs/stage-roadmap.md` | **proposed** | the Stage AV console: scenes, devices, shows and lighting |
+| `docs/stage-roadmap.md` | **under way** | the Stage AV console: page, `run_scene`, scene store/runner, modes; devices/shows/lights open |
 | `docs/it-strip-roadmap.md` | **deferred** | the USB strip idea |
 | `docs/platform-p0.md`, `docs/platform-go-no-go.md` | **historical** | the measured P0 record |
 
