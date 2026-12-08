@@ -324,10 +324,13 @@ push @gb::app_actions_fallback, (
 		app => 'music', do => 'transport', kind => 'write',
 		method => 'post', route => '/manager/music/transport',
 		params => {
-			action => 'play, pause, resume, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev (required)',
+			action => 'play, pause, resume, toggle, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev; volume or mute on a named machine (required)',
 			percent => 'for seek_percent, the position in the current track, 0 to 100',
 			delta => 'for seek_delta, seconds to move, positive forward or negative back',
 			time => 'for seek_time, the position to jump to, in seconds or minutes:seconds',
+			machine => 'the machine whose music to control, in the person\'s words ("the laptop"); leave it out for this machine',
+			target => 'the machine whose music to control, by uuid; an alias for machine',
+			value => 'for volume, the level 0 to 1; for mute, 1 to mute or 0 to unmute',
 		},
 		required => { action => 'what the player should do' },
 		confirm => 'I can control the music. Confirm it and I will.',
@@ -351,6 +354,32 @@ push @gb::app_actions_fallback, (
 				chapter_next => 'Moving to the next chapter',
 				chapter_prev => 'Moving to the previous chapter',
 			);
+			# A targeted action names the machine it reached. The route returns
+			# the machine's own label; the person's words stand in when it cannot.
+			my $machine = (ref $d eq 'HASH' && defined $d->{'machine'} && length $d->{'machine'})
+				? $d->{'machine'}
+				: ($p->{'machine'} // '');
+			if (length $machine) {
+				$machine =~ s/^\s+|\s+$//g;
+				$machine = 'the ' . $machine unless $machine =~ /^(?:the|my|a|an)\b/i;
+				my %target_word = (
+					play => 'Playing ' . $machine . "'s music",
+					resume => 'Playing ' . $machine . "'s music",
+					pause => 'Paused ' . $machine . "'s music",
+					stop => 'Stopped ' . $machine . "'s music",
+					toggle => 'Toggled ' . $machine . "'s music",
+					next => 'Skipping to the next track on ' . $machine,
+					prev => 'Going back a track on ' . $machine,
+					volume => 'Changed the volume on ' . $machine,
+					mute => 'Changed the mute on ' . $machine,
+					seek_percent => 'Seeking within the track on ' . $machine,
+					seek_time => 'Seeking within the track on ' . $machine,
+					seek_delta => 'Seeking within the track on ' . $machine,
+					chapter_next => 'Moving to the next chapter on ' . $machine,
+					chapter_prev => 'Moving to the previous chapter on ' . $machine,
+				);
+				return ($target_word{$a} || ('Sent that to ' . $machine)) . '.';
+			}
 			return ($word{$a} || 'Sent that to the player') . '.';
 		},
 	},

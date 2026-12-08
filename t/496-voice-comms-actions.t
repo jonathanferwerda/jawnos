@@ -274,11 +274,13 @@ is_deeply([ sort keys %{ $voicemail->{'params'} } ], [], 'phone voicemail takes 
 
 # Music transport reaches the new route module.
 my $music = entry_is('music/transport', 'write', 'post', '/manager/music/transport', 'music transport');
-is_deeply([ sort keys %{ $music->{'params'} } ], [ 'action', 'delta', 'percent', 'time' ], 'music transport declares action, percent, delta and time');
+is_deeply([ sort keys %{ $music->{'params'} } ], [ 'action', 'delta', 'machine', 'percent', 'target', 'time', 'value' ], 'music transport declares action, percent, delta, time, machine, target and value');
 ok($music->{'required'}->{'action'}, 'music transport requires the action');
-ok(!$music->{'required'}->{'percent'}, 'percent is only required for a seek');
-ok(!$music->{'required'}->{'delta'}, 'delta is only required for a relative seek');
-ok(!$music->{'required'}->{'time'}, 'time is only required for an absolute seek');
+ok(!$music->{'required'}{'percent'}, 'percent is only required for a seek');
+ok(!$music->{'required'}{'delta'}, 'delta is only required for a relative seek');
+ok(!$music->{'required'}{'time'}, 'time is only required for an absolute seek');
+ok(!$music->{'required'}{'machine'}, 'machine is optional, so a local action stays local');
+ok(!$music->{'required'}{'target'}, 'target is optional, so a local action stays local');
 
 require 'JawnOS/Controller/voice_music_extra.pm';
 ok(defined &main::Manager::action_99710, 'the music transport route has a handler');

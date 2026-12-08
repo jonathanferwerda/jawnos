@@ -42,8 +42,96 @@ sub action_99710 {
 	my $c = shift;
 	my $action = lc($c->param('action') // '');
 	$action = 'prev' if $action eq 'previous';
-	my %known = map { $_ => 1 } qw(play pause resume next prev stop seek_percent seek_delta seek_time chapter_next chapter_prev);
-	unless ($known{$action}) {
+	my %local_known = map { $_ => 1 } qw(play pause resume next prev stop seek_percent seek_delta seek_time chapter_next chapter_prev);
+	my %remote_known = map { $_ => 1 } qw(play pause resume toggle next prev stop volume mute seek_percent seek_time chapter_next chapter_prev);
+
+	# A machine named in the person's words moves the command there. An empty
+	# name, "local", or this machine's own name keeps the console command here.
+	# A request that arrived relayed is already at its destination.
+	my $remoted = (($c->param('remoted') // '') eq 'yes') ? 1 : 0;
+	my $named = $c->param('machine');
+	$named = $c->param('target') unless defined $named && length $named;
+	my ($uuid, $label) = ('', '');
+	if (!$remoted && defined $named && !ref $named) {
+		$named =~ s/^\s+|\s+$//g;
+		if (length $named && $named !~ /^(?:local|me|this|here)$/i) {
+			# A resolved uuid is checked against the active rows, exactly as the
+			# /music/transport route checks its target.
+			$uuid = eval { &Manager::remote_machine_by_words($named) } || '';
+			$uuid = $named unless length $uuid;
+			my $row = eval { &music_remote_row($uuid) };
+			unless ($row && $row->{'uuid'}) {
+				$c->render(json => { ok => 0, error => 'I could not find a reachable machine called "' . $named . '".' });
+				return;
+			}
+			$label = $row->{'hostname'} || $row->{'fqdn'} || $named;
+			my $me = eval { &subs::signatorial_designer() } || '';
+			$uuid = '' if length $me && (($row->{'signatorial'} // '') eq $me);
+		}
+	}
+
+	if (length $uuid) {
+		unless ($remote_known{$action}) {
+			my $why = ($action eq 'seek_delta')
+				? 'A relative seek only works on this machine; give a percent or a time for ' . $label . '.'
+				: 'I cannot send "' . $action . '" to ' . $label . '. Choose play, pause, resume, toggle, next, previous, stop, volume, mute, seek_percent or seek_time.';
+			$c->render(json => { ok => 0, error => $why, machine => $label, target => $uuid });
+			return;
+		}
+		# Normalize an argument the peer's transport reads directly. A seek time
+		# is seconds there, so "2:30" is parsed exactly as it is on this machine.
+		if ($action eq 'seek_time') {
+			my $time = &music_seek_time_seconds($c->param('time'));
+			unless (defined $time) {
+				$c->render(json => { ok => 0, error => 'Give a time in seconds, as minutes:seconds, or as hours:minutes:seconds.', machine => $label, target => $uuid });
+				return;
+			}
+			$c->param('time' => $time);
+		}
+		elsif ($action eq 'seek_percent') {
+			my $raw = $c->param('percent');
+			my $percent = (defined $raw && !ref $raw && $raw =~ /^-?\d+(?:\.\d+)?$/)
+				? 0 + $raw : undef;
+			unless (defined $percent && $percent >= 0 && $percent <= 100) {
+				$c->render(json => { ok => 0, error => 'Give a percent from 0 to 100.', machine => $label, target => $uuid });
+				return;
+			}
+			$c->param('percent' => $percent);
+		}
+		elsif ($action eq 'volume') {
+			my $raw = $c->param('value');
+			my $level = (defined $raw && !ref $raw && $raw =~ /^-?\d+(?:\.\d+)?$/)
+				? 0 + $raw : undef;
+			unless (defined $level && $level >= 0 && $level <= 1) {
+				$c->render(json => { ok => 0, error => 'Give a volume from 0 to 1.', machine => $label, target => $uuid });
+				return;
+			}
+			$c->param('value' => $level);
+		}
+		elsif ($action eq 'mute') {
+			my $raw = $c->param('value');
+			unless (defined $raw && !ref $raw && $raw =~ /^(?:0|1)$/) {
+				$c->render(json => { ok => 0, error => 'Say mute for on, or unmute for off.', machine => $label, target => $uuid });
+				return;
+			}
+			$c->param('value' => 0 + $raw);
+		}
+		# Relay the same action and its arguments through the signed music relay
+		# the /music/transport route already uses. That route acts locally when
+		# the request arrives marked `remoted`, so nothing is relayed twice.
+		$c->param('remote_uuid' => $uuid);
+		$c->param('subprocess' => 'yes');
+		eval { $c->req->url->path('/music/transport') } if $c->can('req');
+		my $reply = &music_remote_relay($c);
+		$reply = { ok => 0, error => 'that machine did not answer' } unless ref $reply eq 'HASH';
+		$reply->{'action'} = $action unless defined $reply->{'action'};
+		$reply->{'machine'} = $label if length $label && !defined $reply->{'machine'};
+		$reply->{'target'} = $uuid unless defined $reply->{'target'};
+		$c->render(json => $reply);
+		return;
+	}
+
+	unless ($local_known{$action}) {
 		$c->render(json => { ok => 0, error => 'Choose play, pause, resume, next, previous, stop, seek_percent, seek_delta, seek_time, chapter_next or chapter_prev.' });
 		return;
 	}

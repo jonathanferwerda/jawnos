@@ -2431,11 +2431,23 @@ our $APP_EXPECT_MATCH = sub($spec, $data, $params = undef) {
 
 # The built-in spec for an app/do, or undef when this write has no read-back.
 our $APP_VERIFY_SPEC = sub($app, $do, $params) {
+	$params ||= {};
+	# A transport aimed at another machine is proved on that machine, not by
+	# this machine's player cache. The peer's own answer is the proof, and a
+	# local read here would report the wrong player's state.
+	if ($app eq 'music' && $do eq 'transport') {
+		my $target = (defined $params->{'machine'} && length $params->{'machine'})
+			? $params->{'machine'}
+			: ($params->{'target'} // '');
+		$target =~ s/^\s+|\s+$//g if defined $target && !ref $target;
+		return undef
+			if defined $target && length $target
+			&& $target !~ /^(?:local|me|this|here)$/i;
+	}
 	my $by_app = $APP_ACTION_VERIFY{$app};
 	return undef unless ref $by_app eq 'HASH';
 	my $spec = $by_app->{$do};
 	return undef unless ref $spec eq 'HASH';
-	$params ||= {};
 	if (defined $spec->{'_by'}) {
 		my $key = lc($params->{$spec->{'_by'}} // '');
 		$spec = $spec->{$key};

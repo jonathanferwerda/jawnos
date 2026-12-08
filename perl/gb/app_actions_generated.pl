@@ -1044,10 +1044,13 @@ our @app_actions_generated = (
 		route => '/manager/music/transport',
 		desc => 'play, pause, skip, stop or seek within the current track, or move to the next or previous chapter',
 		params => {
-			'action' => 'play, pause, resume, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev (required)',
+			'action' => 'play, pause, resume, toggle, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev; volume or mute on a named machine (required)',
 			'delta' => 'for seek_delta, seconds to move, positive forward or negative back',
+			'machine' => 'the machine whose music to control, in the person\'s words ("the laptop"); leave it out for this machine',
 			'percent' => 'for seek_percent, the position in the current track, 0 to 100',
+			'target' => 'the machine whose music to control, by uuid; an alias for machine',
 			'time' => 'for seek_time, the position to jump to, in seconds or minutes:seconds',
+			'value' => 'for volume, the level 0 to 1; for mute, 1 to mute or 0 to unmute',
 		},
 		required => {
 			'action' => 'what the player should do',

@@ -2368,6 +2368,29 @@ my $guide_play_fast_params = sub {
 	1 while $query =~ s/(?:^|\s)(?:right\s+now|for\s+me|please|now)$//;
 	$query =~ s/^\s+|\s+$//g;
 	return undef unless length $query;
+	# A trailing place phrase that names a real machine is where to play, not
+	# part of what to play: "play elliott smith on the laptop" searches for
+	# "elliott smith". A title that merely contains "on the" is kept, because
+	# the name after it does not resolve to a machine. A phrase with no title
+	# before it strips to nothing and falls through rather than playing locally.
+	{
+		my ($what, $where) = ('', '');
+		if ($query =~ /^(.*)\s+(?:on|in|at)\s+(.+)$/s) {
+			($what, $where) = ($1, $2);
+		}
+		elsif ($query =~ /^(?:on|in|at)\s+(.+)$/s) {
+			($what, $where) = ('', $1);
+		}
+		if (length $where) {
+			$where =~ s/^\s+|\s+$//g;
+			my $machine = eval { &Manager::remote_machine_by_words($where) } || '';
+			if (length $machine) {
+				$query = $what;
+				$query =~ s/^\s+|\s+$//g;
+			}
+		}
+	}
+	return undef unless length $query;
 	my @words = split /\s+/, $query;
 	my %meaningless = map { $_ => 1 }
 		qw(music something anything stuff it that this more some);

@@ -471,6 +471,7 @@ Manager::app->routes->post('/music/transport' => sub ($c) {
 		key => ($c->param('key') || ''),
 		remote_uuid => ($c->param('remote_uuid') || ''),
 		percent => $c->param('percent'),
+		time => $c->param('time'),
 		value => $c->param('value'),
 		file => $c->param('file')
 	);
