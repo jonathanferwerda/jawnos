@@ -75,7 +75,7 @@ Guide all depend on them. Each is expanded in §4.9, §5.4, §8.1, §10.4–§10
 | **Versioning** | Scenes reference plan/look versions; shows pin them; `stage_run` records the resolved payload. | Copying plans into every scene makes stale snapshots and merge conflicts. |
 | **Video source of truth** | `mvo` is the per-screen intent; the video engine plan is the live run; a `screen` step writes one, a `program` step sends the other. | The engine has no saved programme state; a show file must persist it or a reload loses the picture. |
 | **Generated registries** | `run_scene`/`scene_list` in the app-action and capability registries; `stage` in the access and voice-group maps. | The Guide cannot call what is not registered, and the access audit refuses an unclassified `/manager` surface. |
-| **Vocabulary** | Stage (app), staged (a Guide write waiting for yes), scene (saved state), cue (timed show action), look (lighting state). | “Stage” already means “hold this write” in the Guide. Overloading it makes the model choose the wrong action. |
+| **Vocabulary** | Stage (app), staged (a Guide write waiting for yes), scene (saved state), `kind` (Home/Show), `mode` (movie/action/night), cue (timed show action), look (lighting state). | “Stage” already means “hold this write” in the Guide. Overloading it makes the model choose the wrong action. |
 | **Lighting lifecycle** | `jawn-light` or an ESP32 Art-Net node, and who supervises/builds/stages it. | An unsupervised light process is a show-stopper, not a deferred detail. |
 
 #### No fourth routing model
@@ -85,8 +85,8 @@ The house already has domain graphs: `audio_plan` for samples, Music's `mao` for
 for hardware. A Stage graph that duplicates them would be a fifth store to keep in sync.
 
 What Stage adds is an **orchestration model**, not another media graph: a scene or cue names a
-device capability and, where it needs a plan, a plan/look **reference and version**. The domain
-graphs stay authoritative; Stage reads and writes them only through the owning app's route.
+device capability, a mode, and, where it needs a plan, a plan/look **reference and version**. The
+domain graphs stay authoritative; Stage reads and writes them only through the owning app's route.
 
 A unified venue graph is only worth considering if the engines consume it directly (typed audio,
 video and DMX ports). Until then it is a fourth/fifth source of truth and a guaranteed stale-copy
@@ -96,7 +96,7 @@ bug. The seam is the capability/driver contract and the store map, not a new gra
 
 ## 3. The model
 
-Five nouns. Everything else is a driver or a view.
+Five nouns. Everything else is a driver or a view; a **mode** is a named overlay on a scene.
 
 ### 3.1 Room / Zone
 
@@ -136,6 +136,7 @@ A small, named operation with a value shape. Examples:
 | `input` | `hdmi1`, `hdmi2`, `optical`, `stream`, … | Driver maps the name to IR or network. |
 | `volume` | 0–100, `up`, `down`, `mute`, `unmute` | The named device's own level; relative steps are allowed for voice. |
 | `house_level` | `sound`, `quiet`, `mute`, `silence` | Sound's policy, not a device volume; the policy gate wins. |
+| `mode` | `movie`, `music`, `action`, `dialogue`, `night`, `party`, … | A named profile the resolver or driver expands; never a raw number. |
 | `play` | `{ query, library, shuffle, add }` | Delegates to the Music resolver. |
 | `output` | a Music output key / room | Delegates to `/music/remote_output`. |
 | `screen` | a video screen key + `on`/`off` + quality cap | Delegates to `mvo` / the video engine. |
@@ -151,14 +152,16 @@ says “volume 35” means the named device's level, not the house's.
 
 ### 3.4 Scene
 
-A **desired state**, not a script of toggles. A scene has a name, a mode (`home`, `show`), a room,
-optional parameters, and an ordered list of steps. Steps may run in parallel groups, wait, fade,
-and carry a critical flag.
+A **desired state**, not a script of toggles. A scene has a name, a `kind` (`home`, `show`), a
+default `mode` (`movie`, `music`, `party`, `goodnight`), a room, optional parameters, and an
+ordered list of steps. Steps may run in parallel groups, wait, fade, and carry a critical flag.
 
 ```json
 {
   "name": "Watch TV in the living room",
-  "mode": "home",
+  "kind": "home",
+  "mode": "movie",
+  "modes": ["action", "dialogue", "night"],
   "room": "living room",
   "params": ["volume"],
   "steps": [
@@ -181,7 +184,9 @@ And the kitchen case, where the scene is a wrapper around a runtime query:
 ```json
 {
   "name": "Music in the kitchen",
-  "mode": "home",
+  "kind": "home",
+  "mode": "music",
+  "modes": ["background", "dinner", "party"],
   "room": "kitchen",
   "params": { "music_query": "" },
   "steps": [
@@ -193,9 +198,14 @@ And the kitchen case, where the scene is a wrapper around a runtime query:
 }
 ```
 
+`kind` is Home or Show; `mode` is the default audio/picture profile and `modes` are the named
+overrides a person can ask for. “Watch a movie in the living room, give me action audio” runs the
+`watch_movie` scene with `mode: action`; the scene does not need a second copy for each mode.
+
 “Play Elliott Smith in the kitchen” runs that scene with `music_query = "Elliott Smith"`. The
 player step uses the kitchen machine's own library setting, so a remote library or archive is found
-the way the Music app already finds it.
+the way the Music app already finds it. The mode definitions live in one house table (or a setting)
+and are referenced, not copied into every scene; §3.6 resolves them.
 
 ### 3.5 Show and Cue
 
@@ -207,6 +217,53 @@ A show is an ordered cue list, each cue a scene plus timing. A cue can be recall
   plan reference, room/venue. It is versioned and can be exported.
 - A show cue is **critical by default** for sound and lights; a failed critical step stops the
   cue and raises the console's attention. A home scene continues and reports.
+
+### 3.6 Modes and level resolution
+
+A mode is a **named overlay**, not a second scene. It changes the level, tone, dynamic range and
+later the picture/lights, while the scene's devices, inputs and routes stay the same. This is how
+“watch a movie in the living room” can have `action`, `dialogue` and `night` without three copies of
+the scene.
+
+- `kind` is Home or Show; `mode` is the default profile; `modes` lists the overrides.
+- A mode has a `layer` (`room`, `content`, `context`, `picture`), a `priority`, the capabilities it
+  sets, and optional constraints. A mode definition is house data, versioned and referenced.
+- Precedence, highest first: **safety/policy** (Silence, a call, an alarm, the padlock, the house
+  level) > **context** (`night`, `guests`) > **content** (`action`, `dialogue`) > **room**
+  (`movie`, `music`, `party`) > the scene's base values.
+- A mode may ask for a value, but a higher layer can cap or veto it. `action` may add +8; `night`
+  may cap at 25; Silence may veto playback entirely. The effective value is the resolved one, not
+  the requested one.
+
+The volume example:
+
+| Layer | Value | Result |
+|---|---|---|
+| scene base (`movie`) | receiver 30 | 30 |
+| content (`action`) | +8 | 38 |
+| context (`night`) | cap 25 | **25** |
+| house policy (`Silence`) | veto | no playback |
+
+“Watching a movie in the living room, give me action audio” resolves to the `watch_movie` scene,
+`mode: action`, and a target. If it is late, `night` caps it; if a call is active, the scene is
+`deferred` or `blocked`. The step result and `stage_run` carry the chain: “base 30 + action 8 = 38;
+capped at 25 by night.” That is the answer to “why is it 25?” for the person and the Guide.
+
+A mode can be:
+
+- a device's own DSP preset (`Movie/Action`, `Night`, `Dialogue`), applied through the receiver
+  driver;
+- a JawnOS audio-engine setting (EQ, compressor, limiter, loudness) when the engine owns the sound;
+- a video preset (`cinema`, `sports`, `game`) when the picture is JawnOS;
+- later, a lighting look.
+
+The Guide picks a **named** mode; it never invents a volume number. The resolver expands the mode
+and the policy into the device values, and the driver applies them. That keeps the model's job small
+and the result explainable.
+
+Modes are not free-form prompts. A new mode is data in the house mode table, with tests and a
+version; a scene references it. The first modes should be `movie`, `music`, `action`, `night` and
+`dialogue`; `party` and picture modes follow with the lighting/picture decks.
 
 ---
 
@@ -249,6 +306,8 @@ owning policy:
 - `sound_muted_for(kind, app)` and `sound_level_for(app)` (`lib/JawnOS/Domain/Silence.pm`) decide
   whether a volume or media step is heard. A scene that sets 35% during a call or a Mute level is
   `blocked`, not silently applied.
+- A mode may ask for a higher level (`action`), but a `night` cap, the house level, Silence and a
+  call win. The resolved value and its reason are part of the step result.
 - `padlock_locked_now()` and the Security app's armed state veto a door/lock step; the scene calls
   the Security route, never the table.
 - A call in progress can defer a room scene until the call ends; the result says `deferred`.
@@ -458,12 +517,13 @@ programmes.
 Scenes are named records with order, history and references. Propose tables, not one giant
 setting:
 
-- `stage_device` — uuid, name, room, kind, driver, address, credentials reference, capabilities
-  JSON, state JSON, position.
-- `stage_scene` — uuid, name, mode, room, payload JSON, position, updated.
+- `stage_device` — uuid, name, room, kind, driver, host, address, credentials reference,
+  capabilities JSON, state JSON, state_scope (host/house), position.
+- `stage_scene` — uuid, name, kind, mode, room, payload JSON, position, updated, version.
+- `stage_mode` — uuid, name, layer, priority, values JSON, constraints JSON, version.
 - `stage_show` — uuid, name, payload JSON (cue list, fixture patch, plan references), version.
-- `stage_run` — uuid, scene/show, started, finished, result JSON. This is the answer to “what did
-  I just do?” and the basis for undo.
+- `stage_run` — uuid, scene/show, started, finished, resolved payload, effective values and
+  reasons, result JSON. This is the answer to “what did I just do?” and the basis for undo.
 
 Phase 0 may decide to ship the first cut as a setting (like `audio_plan`) and migrate once the
 shape is stable. The important part is that the **scene payload is data** and the **runner is the
@@ -520,7 +580,7 @@ force.
 | Video engine plan | Video / `JawnOS::Video::Engine` | live, per-run | `video_engine_plan` / Studio switcher | No stored row; a show file must persist the plan it used. |
 | Embedded remotes/pins/proxies | Embedded | per board/chip | `/manager/embedded/remote_send`, `toggle`, `proxy/*` | The device record names `host` and the board/chip. |
 | `credentials` | Security | per host | credentials route | A `credentials_ref` only; never a secret in a scene. |
-| `stage_device`, `stage_scene`, `stage_show`, `stage_run` | Stage | definitions house-wide; state/run per host | Stage routes | One new orchestration model, not a new media graph. |
+| `stage_device`, `stage_scene`, `stage_mode`, `stage_show`, `stage_run` | Stage | definitions house-wide; state/run per host | Stage routes | One new orchestration model, not a new media graph. |
 
 Add a guard test that a Stage driver declares the owner route it uses and cannot write a settings
 row directly. That test is cheaper than finding a second writer in a live show.
@@ -567,6 +627,61 @@ the access audit refuses an unclassified `/manager` surface:
 - Add a scene catalogue/alias index (name, room, aliases) so “watch TV” matches the scene before
   the Music/Video app does.
 
+### 10.7 Declarative resolution: where Prolog fits
+
+The mode/level problem is a logic and constraint problem: facts (devices, modes, policies), rules
+(base + offset, but not above a cap), unification (room/scene/mode names), backtracking
+(alternative inputs or rooms), and an explanation (“why 25?”). That is exactly Prolog's shape.
+
+It is useful in two places, and not a third:
+
+- **As a design and specification tool.** Write the mode, precedence and policy rules as Prolog or
+  Datalog facts/rules, run the examples, and use the proof tree to check the precedence. This is
+  how to find the `action` + `night` + `Silence` conflicts before they ship.
+- **As a compiled decision layer.** Once the rules are settled, compile them to a small Perl
+  resolver or a decision table with tests, and return a resolved step list plus provenance. The
+  runner executes the list; the resolver does not run per sample, per frame or per DMX packet.
+- **Not as a runtime dependency in the hot path.** Do not put SWI-Prolog in the manager, the audio
+  engine, the video engine or the light loop. Packaging it for the phone, Docker and Windows is a
+  real cost, a user-editable rule can loop, and search order is a new class of bug.
+
+A sketch to check the rules, not code to ship:
+
+```prolog
+device(living_room, receiver, [power, input, volume, mode]).
+scene(watch_movie, living_room, movie).
+mode(action, [volume_offset(8), bass(2), drc(wide)]).
+mode(night, [max_volume(25), drc(compressed)]).
+policy(silence, [veto(playback)]).
+
+target(Scene, Room, Mode, V, Why) :-
+    scene(Scene, Room, BaseMode),
+    mode(BaseMode, Base),
+    mode(Mode, Override),
+    apply(Base, Override, V0),
+    cap(Room, Mode, Cap),
+    V is min(V0, Cap),
+    Why = why(V0, Cap, V).
+```
+
+The useful part is the shape: facts for devices/scenes/modes/policies, rules for precedence, a
+proof tree for “why 25?”. One caution: negation as failure (`\+ call_active`) is only as good as
+the fact's freshness. The policy gate must read the live call/Silence/padlock state, not a cached
+Prolog fact.
+
+The house already has this pattern: `lib/JawnOS/Domain/CapabilityLang.pm` is a typed rule language,
+`DataPlanRegistry.pm` is a read/action rule registry, and `Domain/Silence.pm` is a precedence
+resolver over levels. They are declarative, compiled, audited and tested, not ad-hoc branching. A
+Stage mode resolver should follow that shape.
+
+If the rule set later outgrows a hand-written table, choose a **bounded Datalog** evaluator
+(stratified negation, no cut, a step budget, fail closed) before full Prolog. Prolog is a good
+notebook for the rules; it is not a good new runtime dependency for a house.
+
+The valuable part for scenes is the discipline, not the language: state the facts, make the
+precedence explicit, let the resolver explain itself, and keep the model's job to naming a scene,
+room and mode.
+
 ---
 
 ## 11. What must land first
@@ -601,6 +716,9 @@ Before the Stage page, land the decisions in §2.2:
 - The video source-of-truth split (`mvo` intent vs engine plan) (§8.1).
 - The generated-registry and access gates, with a no-op `run_scene` proving the path (§10.6).
 - The vocabulary rule: Stage ≠ staged, scene ≠ cue ≠ look.
+- The mode/layer precedence and the resolver contract: a named mode resolves to values and a
+  reason; the first cut is a decision table with tests, with Prolog/Datalog as a prototype, not a
+  runtime dependency (§3.6, §10.7).
 - The Guide's focus/referent model (`docs/context-framing.md`) should treat a room/scene as a
   referent, so a follow-up (“make it warmer”) has a target. That is a prompt/memory change, not a
   scene field.
@@ -642,7 +760,9 @@ through the Music library (local, remote or archive).
 ### Phase 2 — Home console and rooms (2 weeks)
 
 Room cards, now-playing, All off, and one two-way network receiver driver (so the house can read
-the current input/volume and skip already-correct steps). Scheduled scenes through Clock.
+the current input/volume and skip already-correct steps). The first modes (`movie`, `music`,
+`action`, `night`) and the level resolver; `stage_run` records the effective value and its reasons.
+Scheduled scenes through Clock.
 
 **Done when** a room's state is read back, a recall skips correct steps, and a scheduled scene
 fires and reports.
@@ -650,7 +770,8 @@ fires and reports.
 ### Phase 3 — Stage console: audio and video decks (3 weeks)
 
 One page with Audio and Video decks, and a cue row that spans both. Reuse the Studio console and
-the existing video engine/`mvo` stores. Stage is a controller; the engines keep the outputs.
+the existing video engine/`mvo` stores. Stage is a controller; the engines keep the outputs. Add
+`dialogue` and picture modes (`cinema`, `sports`, `game`) as the video deck lands.
 
 **Done when** a live set can run audio and multi-screen video from one page, and a cue advances
 both decks together.
@@ -694,6 +815,8 @@ rather than a house remote.
 | **A fifth routing model** | A Stage graph duplicates the audio/video/light graphs; two writers mean stale copies and a UI that disagrees with the engine. | Keep the domain graphs; Stage is an orchestration overlay; scenes reference plan/look versions; guard test against direct writes. |
 | **Writing the wrong settings row** | Music settings are per-machine (`@gb::machine_setting_apps`); a scene without a target writes the server's row, not the kitchen's. | Require `host`/machine on every `music`/`video` step; the store map names the row; a test pins the target. |
 | **Policy bypass** | A scene unmutes during Silence or a call, or opens a lock. | Policy gate before/after each step; scene safety levels; the owning app's confirmation. |
+| **Mode precedence** | `action` +8 versus a `night` cap versus Silence; a wrong order is a comfort or safety bug. | One precedence table (safety > context > content > room > base), tests, and provenance in `stage_run`. |
+| **Rule-engine overreach** | Prolog/Datalog in the request path or the audio/video/light loop. | Resolve to a step list; hand-written table or bounded Datalog; keep the engines imperative. |
 | **Video plan not persisted** | A reload loses the programme because the engine plan is live-only. | A show file pins the video plan; `stage_run` records the resolved plan. |
 | **Generated registry drift** | A capability exists but the prompt, executor or access audit does not see it. | Regenerate `app_actions_generated.pl` and `capability_policy_generated.pl`; run `t/309`, `t/312`, `t/640`, `t/641`, `t/643`. |
 | **Stage vs staged** | The Guide already calls a pending write “staged”; a scene named Stage confuses the model. | Use `run_scene`/`scene_list`; help/prompt wording says “the <name> scene”; test the vocabulary. |
@@ -741,6 +864,14 @@ rather than a house remote.
     programme record?
 15. **Step transport:** a dedicated signed `stage_execute` RPC or a per-host Stage agent, and where
     each host's credentials live?
+16. **Mode precedence:** is safety > context > content > room > base fixed, and can a mode lock a
+    lower layer?
+17. **Mode storage:** a `stage_mode` table or a setting; per-room or per-device; can a person add
+    one?
+18. **Resolver:** a hand-written decision table, a bounded Datalog evaluator, or a Prolog prototype
+    only?
+19. **DSP ownership:** does `action` set the receiver's own DSP, the JawnOS engine's EQ/DRC, or
+    both, and which wins when the engine owns the sound?
 
 ---
 
@@ -751,7 +882,7 @@ rather than a house remote.
 2. Write the driver contract, the store ownership map, the execution-locality rule and the
    policy/version rules; refuse a scene that names an unknown capability.
 3. Write the sample scenes on paper: living-room TV, kitchen music, all off, movie night, stage
-   sound check.
+   sound check — and the first modes (`movie`, `action`, `night`) with their precedence.
 4. Fix the music target in §11.1 and add the first `run_scene` capability.
 5. Build the read-only Stage page: rooms, devices, scenes, last run. No writes yet.
 6. Run the scene data against the IR and Music paths in a dry run; record which steps are
@@ -776,6 +907,7 @@ and the only missing pieces are the drivers/UI — not the model.
 | Voice target | `lib/JawnOS/Manager/Part28.pm` (`remote_machine_by_words`), `lib/JawnOS/Domain/MediaVoice.pm`, `lib/JawnOS/Domain/Guide.pm` |
 | Settings scope | `lib/JawnOS/Domain/Name.pm` (`setting_app_is_machine`), `perl/gb/01_state_and_defaults.pl` (`@machine_setting_apps`) |
 | House level policy | `lib/JawnOS/Domain/Silence.pm` (`silence_active`, `sound_level_for`, `sound_muted_for`) |
+| Rule/resolution precedents | `lib/JawnOS/Domain/CapabilityLang.pm` (typed rule language), `lib/JawnOS/Domain/DataPlanRegistry.pm` (read/action rules), `lib/JawnOS/Domain/Silence.pm` (level precedence) |
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (new `stage` topic when the app lands) |
