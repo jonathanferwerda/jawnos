@@ -902,11 +902,24 @@ sub guide_rule_confirmation_waived($app) {
 	return 0;
 }
 
+# Spoken numbers in a time: the model often hands back "tomorrow at nine",
+# which Date::Parse cannot read. The words are folded to digits before the
+# day-word reader and the fallback parse see them.
+my %GUIDE_WORD_NUMBER = (
+	one => 1, two => 2, three => 3, four => 4, five => 5, six => 6,
+	seven => 7, eight => 8, nine => 9, ten => 10, eleven => 11, twelve => 12,
+	thirteen => 13, fourteen => 14, fifteen => 15, sixteen => 16,
+	seventeen => 17, eighteen => 18, nineteen => 19, twenty => 20,
+	thirty => 30, forty => 40, fifty => 50,
+);
+
 sub guide_resolve_when($when) {
 	my $now = &subs::rightNow();
 	return $now unless defined $when && length $when;
 	return $when + 0 if $when =~ /^\d{10,}$/;
-	my $s = lc $when;
+	my $spoken = $when;
+	$spoken =~ s{\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)\b}{$GUIDE_WORD_NUMBER{lc $1}}ge;
+	my $s = lc $spoken;
 	$s =~ s/^\s+|\s+$//g;
 	# the browser's helpResolveWhen takes "in 3 hours"; a spoken reminder uses
 	# the same shape, and str2time would not read it
@@ -923,11 +936,35 @@ sub guide_resolve_when($when) {
 	# Date::Parse reads a written date but not "tomorrow at 9am"; the shared
 	# resolver reads the day-words, so let it answer those in the same house zone.
 	my $dayword = ($s =~ /^(?:yesterday|today|tonight|tomorrow|tom)\b/)
-		? eval { &subs::resolve_when($when, $now) } : undef;
-	my $t = eval { str2time($when) };
+		? eval { &subs::resolve_when($spoken, $now) } : undef;
+	my $t = eval { str2time($spoken) };
 	$restore_zone->() if ref $restore_zone eq 'CODE';
 	return $dayword if defined $dayword;
 	return $t ? $t * 1000 : $now;
+}
+
+# The Guide's `remind` tool speaks to the associate through a Clock
+# notification: the browser cannot read the house zone, so the when is resolved
+# here and the client is handed the Clock timer's own action. An explicit
+# kind=appointment, or a moment the timer cannot hold, keeps the appointment +
+# Clock-alarm path.
+sub guide_remind_action($action) {
+	return $action unless ref $action eq 'HASH' && (($action->{'action'}) // '') eq 'remind';
+	return $action if lc($action->{'kind'} // '') eq 'appointment';
+	my $when = $action->{'when'} // '';
+	my $ts = length $when ? eval { &guide_resolve_when($when) } : 0;
+	my $ahead = ($ts || 0) - &subs::rightNow();
+	return $action unless $ahead >= 1000 && $ahead <= 359_999_000;
+	my $text = $action->{'text'} // $action->{'title'} // '';
+	my %params = (action => 'start', at => int($ts), label => $text, kind => 'notification');
+	my $silent = (($action->{'silent'} // '') =~ /^(?:1|true|yes)$/i) ? 1 : 0;
+	$params{'silent'} = 1 if $silent;
+	my $app = $action->{'app'};
+	$params{'app'} = $app if defined $app && !ref $app && length $app;
+	my $machines = $action->{'machines'};
+	$machines = join(',', @{$machines}) if ref $machines eq 'ARRAY';
+	$params{'machines'} = $machines if defined $machines && !ref $machines && length $machines;
+	return { action => 'app', app => 'clock', do => 'timer', params => \%params };
 }
 
 # ---- the Guide's turn ledger -------------------------------------------------
