@@ -595,30 +595,33 @@ $topic{'sound'} = {
 		related => [ 'taskbar', 'start_menu', 'clock' ]
 	};
 
-# Stage's first store-backed slice: the page lists the stored scenes and the
-# last run, the runner resolves a room/content mode, and a scene's music step
-# relays to the named machine. The device/light drivers, real tables and the
-# console are later slices, so the topic describes only what is on screen today.
+# Stage's first store-backed slice and its first device registry: the page lists
+# stored scenes and devices, the runner resolves a room/content mode, a scene's
+# music step relays to the named machine, and an IR device sends a learned
+# remote. The other drivers, real tables and the console are later slices, so the
+# topic describes only what is on screen today.
 $topic{'stage'} = {
 		title => 'Stage', category => 'apps', app => 'stage',
 		templates => [ 'templates/apps/stage.html.ep' ],
-		controls => [ 'Stage', 'Scenes', 'The first slice' ],
+		controls => [ 'Stage', 'Scenes', 'Devices', 'No devices yet', 'The first slice' ],
 		verified => '2026-12-08',
-		summary => 'Run a stored Stage scene with its room mode, play its music on the named machine, and keep the last runs.',
+		summary => 'Run a stored Stage scene with its room mode, play its music on the named machine, see the device registry, and keep the last runs.',
 		body => [
 			'Stage runs scenes. A scene names a room, a room mode such as movie, music or party, and an ordered list of steps. The scenes are kept for the whole house and this first slice starts with three samples: Watch Movie, Music In The Kitchen and Party. The page lists them; there is no run button and no editor on the page yet.',
 			'A mode is a named overlay, not a second scene. The room mode sets the base level, a content mode such as action or dialogue adds to it, and night caps it. The house level wins: Silence and Mute block the run, and a call defers it. The result says what the house would use and why, so the level is not guessed.',
-			'A music step asks the named machine to search its own library and play the match. That is the same named play the Guide and a program step use, so the music starts on the machine that holds it and this machine never searches; a refusal is reported instead of claimed as a play. A mode or volume step records the resolved values, but no receiver or engine driver applies them yet, and the step says so. A delay is recorded and waits at most a moment, never seconds. A step of any other type is reported as unsupported and names the type.',
+			'Devices are listed under the scenes. A device has a name, a room, a kind such as receiver, TV or lights, a driver and the capabilities a scene may set. The registry is kept for the whole house and starts empty; an empty list is normal and reads No devices yet. A device record carries only a reference to its credentials, never the secret itself.',
+			'A music step asks the named machine to search its own library and play the match. That is the same named play the Guide and a program step use, so the music starts on the machine that holds it and this machine never searches; a refusal is reported instead of claimed as a play. The first real device driver is IR: a device with the IR driver sends a learned remote through its board. IR is one-way, so a step that sends is reported as assumed rather than verified, and a missing device, capability or learned remote is a named error. A mode or volume step records the resolved values, but no receiver or engine driver applies them yet, and the step says so. A delay is recorded and waits at most a moment, never seconds. A step of any other type is reported as unsupported and names the type. Network receivers, pin or relay outputs, DMX and lighting are not built yet; a step that reaches one says it is unsupported.',
+			'A scene can be asked for by a name a person uses: the alias index matches the stored scene name, a scene\'s own aliases, or the words and room, so Watch TV and the kitchen reach the stored scene. When nothing matches, the name is passed through unchanged and the missing scene is reported.',
 			'The note under the heading says what ran last, and each run is kept newest first on the machine that ran it. With no run yet, the note says so.',
 		],
 		steps => [
-			'Open Stage from the start menu and read the stored scenes; each names a room and a room mode.',
-			'Ask the Guide to run a scene by name, and say the room and the mode you want.',
+			'Open Stage from the start menu and read the stored scenes and devices; each scene names a room and a room mode, and each device names its capabilities.',
+			'Ask the Guide to run a scene by name, and say the room and the mode you want; a plain name such as watch TV or the kitchen is matched to the stored scene.',
 			'When the scene has a music step, name the machine too, so it plays from that machine\'s own library.',
 			'The Guide repeats the scene back and waits for your yes before it runs it.',
-			'Read the note under the heading to see the newest run; an earlier run is kept on the same machine.',
+			'Read the note under the heading to see the newest run; an earlier run is kept on the same machine. An IR step that says assumed was sent but cannot be read back.',
 		],
-		prompt => 'The reader is using the first store-backed Stage slice: a page with a heading, the stored scene list and a last-run note. There is no run button or scene editor on the page yet; the Guide runs a scene by name. A music step plays on the named machine and a refusal is reported; a mode or volume step records the resolved values but no device has applied them; a delay is tiny; any other step type is unsupported. The mode result explains the effective level and the reason chain, and the house level can block or defer the music. Never claim a device changed or a scene was edited when this slice only resolved a mode, relayed a music step or wrote a run record.',
+		prompt => 'The reader is using the store-backed Stage slice: a page with a heading, the stored scene list, the device registry and a last-run note. There is no run button or scene editor on the page yet; the Guide runs a scene by name. The device list may be empty and then says No devices yet. A music step plays on the named machine and a refusal is reported; a device step with the IR driver sends a learned remote and is one-way, so a successful send is applied but assumed, not verified, and a missing device, capability or learned remote is an error. A mode or volume step records the resolved values but no device has applied them; a delay is tiny; any other driver or step type is unsupported. The mode result explains the effective level and the reason chain, and the house level can block or defer the music. The alias index lets watch TV and the kitchen reach the stored scene; an unmatched name is reported as a missing scene. Never claim a device reached a state, or a scene was edited, when this slice only resolved a mode, relayed a music step, sent a one-way IR remote or wrote a run record.',
 		related => [ 'sound', 'music', 'start_menu' ]
 	};
 

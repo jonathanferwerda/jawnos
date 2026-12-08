@@ -1,9 +1,12 @@
 package Manager;
 
 # manager_stage: the Stage app's first store-backed page and real scene runner.
-# Stage owns scenes, modes and runs; the store is `JawnOS::Stage::Store` and the
-# runner is `JawnOS::Stage::Runner`. A step writes through the owning app's route
-# (docs/stage-roadmap §10.4), never a table or an engine socket directly.
+# Stage owns scenes, modes, runs and the first device registry; the stores are
+# `JawnOS::Stage::Store` and `JawnOS::Stage::Devices`, the runner is
+# `JawnOS::Stage::Runner`, the driver contract is `JawnOS::Stage::Driver` and the
+# scene name index is `JawnOS::Stage::Alias`. A step writes through the owning
+# app's route (docs/stage-roadmap 10.4), never a table or an engine socket
+# directly.
 #
 # The page answers as a window JSON, like Sound: the start menu's own opener asks
 # for it. The run and the store reads answer JSON because the Guide, the
@@ -20,13 +23,16 @@ sub action_53100 {
 	my $timestamp = $c->param('timestamp');
 
 	require JawnOS::Stage::Store;
+	require JawnOS::Stage::Devices;
 	my $scenes = JawnOS::Stage::Store::stage_scene_list();
+	my $devices = JawnOS::Stage::Devices::stage_device_list();
 	my $runs = JawnOS::Stage::Store::stage_run_list();
 	my $last = ref $runs eq 'ARRAY' ? $runs->[0] : undef;
 
 	my $contents = $c->render_to_string(
 		template  => 'apps/stage',
 		scenes    => $scenes,
+		devices   => $devices,
 		last_run  => $last,
 		note      => &stage_last_run_note($last),
 	);
@@ -57,8 +63,26 @@ sub action_53101 {
 		late_night  => &stage_truthy($c->param('late_night')),
 	};
 
+	# A person and the Guide name a scene the way it is said, not the way it is
+	# stored. Resolve the alias before the runner so "watch TV" and "the
+	# kitchen" reach the stored scene; no match keeps the original name and lets
+	# the runner report a missing scene.
+	require JawnOS::Stage::Alias;
+	my $match = defined $scene && length $scene && !ref $scene
+		? JawnOS::Stage::Alias::stage_scene_resolve($scene, $opts->{'room'})
+		: undef;
+
 	require JawnOS::Stage::Runner;
-	my $result = JawnOS::Stage::Runner::stage_run_scene($c, $scene, $opts);
+	my $result = $match
+		? JawnOS::Stage::Runner::stage_run_scene($c, $match->{'scene'}, $opts)
+		: JawnOS::Stage::Runner::stage_run_scene($c, $scene, $opts);
+	if ($match && $match->{'reason'} ne 'exact') {
+		$result->{'alias'} = {
+			reason => $match->{'reason'},
+			name   => $match->{'name'},
+			room   => $match->{'room'},
+		};
+	}
 	$c->render(json => $result);
 }
 
@@ -66,18 +90,22 @@ sub action_53101 {
 #
 # The stored catalogue and the newest runs, for the page and for a test that
 # does not want to drive the whole window. Definitions are house-wide; the runs
-# are this machine's.
+# are this machine's. The alias index is exposed so a caller can see how a name
+# reaches a scene without guessing.
 sub action_53102 {
 	my $c = shift;
 	require JawnOS::Stage::Store;
+	require JawnOS::Stage::Alias;
 	my $scenes = JawnOS::Stage::Store::stage_scene_list();
 	my $modes = JawnOS::Stage::Store::stage_mode_list();
 	my $runs = JawnOS::Stage::Store::stage_run_list();
+	my $aliases = JawnOS::Stage::Alias::stage_scene_alias_list();
 	$c->render(json => {
-		ok     => 1,
-		scenes => $scenes,
-		modes  => $modes,
-		runs   => $runs,
+		ok      => 1,
+		scenes  => $scenes,
+		modes   => $modes,
+		runs    => $runs,
+		aliases => $aliases,
 	});
 }
 
@@ -95,6 +123,67 @@ sub action_53103 {
 	}
 	require JawnOS::Stage::Store;
 	$c->render(json => JawnOS::Stage::Store::stage_scene_save($scene));
+}
+
+# GET /manager/stage/devices
+#
+# The stored device registry. An empty registry is a valid answer; the page
+# says so rather than seeding fake hardware.
+sub action_53104 {
+	my $c = shift;
+	require JawnOS::Stage::Devices;
+	my $devices = JawnOS::Stage::Devices::stage_device_list();
+	$c->render(json => {
+		ok      => 1,
+		devices => $devices,
+		count   => scalar @{ $devices },
+	});
+}
+
+# POST /manager/stage/device
+#
+# Save one device as a JSON object in the `device` field. The registry validates
+# and normalizes it; a partial save keeps the fields it does not name.
+sub action_53105 {
+	my $c = shift;
+	my $raw = $c->param('device');
+	my $device = defined $raw && !ref $raw ? eval { decode_json($raw) } : undef;
+	if (ref $device ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'the device must be a JSON object' });
+		return;
+	}
+	require JawnOS::Stage::Devices;
+	$c->render(json => JawnOS::Stage::Devices::stage_device_save($device));
+}
+
+# POST /manager/stage/device/command
+#
+# One capability write through the device's driver, for Setup and the console.
+# The request names the device (and optional room), one capability and its
+# value; the driver result is returned unchanged, including the IR driver's
+# honest `assumed`.
+sub action_53106 {
+	my $c = shift;
+	my $device = &stage_param($c, 'device');
+	my $capability = &stage_param($c, 'capability');
+	if (!length $device) {
+		$c->render(json => { ok => 0, error => 'the command names no device' });
+		return;
+	}
+	if (!length $capability) {
+		$c->render(json => { ok => 0, error => 'the command names no capability' });
+		return;
+	}
+
+	my $step = {
+		type   => 'device',
+		device => $device,
+		set    => { $capability => $c->param('value') },
+	};
+	require JawnOS::Stage::Driver;
+	$c->render(json => JawnOS::Stage::Driver::stage_apply_step(
+		$c, $step, { room => &stage_param($c, 'room') },
+	));
 }
 
 # The page's one sentence about the last run. A run is the stored record the

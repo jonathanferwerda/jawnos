@@ -1,0 +1,397 @@
+# tests-for: lib/JawnOS/Stage/Devices.pm lib/JawnOS/Stage/Driver.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm templates/apps/stage.html.ep perl/help/topics_apps.pl
+# covers:    The first Stage device registry and the IR driver: the settings-backed
+#            store (list/get/save), validation and normalization, an empty registry,
+#            a partial save, the page listing a stored device and saying "No devices
+#            yet", the three new routes and their access classification, the IR
+#            step through a localized subs::remote_send (applied + assumed, a value
+#            mapping, a default remote), and the named failures (missing device,
+#            undeclared capability, missing remote, sent=0, unsupported driver).
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use JawnOSTest;
+use JawnOS::Stage::Devices ();
+use JawnOS::Stage::Driver ();
+
+my $root = root();
+
+subs::preload($_) for qw(
+	ui format_name unformat_name setting_grabber setting_setter rightNow
+	signatorial_designer access_app_for_path
+);
+
+require "$root/perl/help.pl";
+require 'JawnOS/Routes.pm';
+require 'JawnOS/Controller/manager_stage.pm';
+
+{
+	package FakeStageDevicesC;
+	sub new {
+		my ($class, $params) = @_;
+		return bless { params => { %{ $params || {} } }, json => undef, render => {}, template => undef }, $class;
+	}
+	sub param { my ($self, $name) = @_; return $self->{'params'}{$name}; }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'json'} = $args{'json'};
+		return $self;
+	}
+	sub render_to_string {
+		my ($self, %args) = @_;
+		$self->{'render'} = { %args };
+		$self->{'template'} = $args{'template'};
+		return '<div id="stage" app="stage"></div>';
+	}
+}
+package main;
+
+# Start from an empty registry so the empty-state assertions are real, not an
+# accident of the live snapshot the sandbox copies.
+subs::setting_setter({
+	app => 'stage', setting => 'stage_device', device => 'all', value => '[]',
+});
+
+# ------------------------------------------------------------ empty registry
+is_deeply(JawnOS::Stage::Devices::stage_device_list(), [],
+	'an absent/empty row is an empty registry');
+ok(!JawnOS::Stage::Devices::stage_device_get('tv'),
+	'no device is found in an empty registry');
+
+# ------------------------------------------------------------- save and read
+my $saved = JawnOS::Stage::Devices::stage_device_save({
+	name            => 'Living Room TV',
+	room            => 'Living Room',
+	kind            => 'TV',
+	driver          => 'IR',
+	host            => 'microcontroller',
+	address         => 'chip-1',
+	credentials_ref => 'credentials/living-room-tv',
+	capabilities    => [ 'Power', 'Input', 'power' ],
+	remotes         => { power => 'TV Power', input_hdmi1 => 'HDMI 1' },
+	state           => { power => 'off' },
+	state_scope     => 'host',
+	position        => 3,
+});
+ok($saved->{'ok'}, 'a device saves');
+is($saved->{'device'}{'name'}, 'living_room_tv', 'the stored name is the house spelling');
+is($saved->{'device'}{'room'}, 'living_room', 'the room is normalized');
+is($saved->{'device'}{'kind'}, 'tv', 'the kind is normalized');
+is($saved->{'device'}{'driver'}, 'ir', 'the driver is normalized');
+is_deeply($saved->{'device'}{'capabilities'}, [ 'power', 'input' ],
+	'capabilities are normalized and de-duplicated');
+is($saved->{'device'}{'remotes'}{'power'}, 'TV Power',
+	'the learned remote keeps the captured spelling');
+is($saved->{'device'}{'state_scope'}, 'host', 'state scope is kept');
+is($saved->{'device'}{'position'}, 3, 'position is kept');
+is($saved->{'count'}, 1, 'the registry has one device');
+
+is(JawnOS::Stage::Devices::stage_device_get('living_room_tv')->{'name'},
+	'living_room_tv', 'a device is found by its stored name');
+is(JawnOS::Stage::Devices::stage_device_get('Living Room TV')->{'name'},
+	'living_room_tv', 'and by the name a person reads');
+is(JawnOS::Stage::Devices::stage_device_get('living room tv', 'the living room')->{'name'},
+	'living_room_tv', 'the room matches with or without "the"');
+ok(!JawnOS::Stage::Devices::stage_device_get('living room tv', 'kitchen'),
+	'the wrong room does not find it');
+ok(!JawnOS::Stage::Devices::stage_device_get('no such device'),
+	'an unknown device is not found');
+
+# ---------------------------------------------------------------- validation
+{
+	my $no_name = JawnOS::Stage::Devices::stage_device_save({ kind => 'tv', driver => 'ir' });
+	is($no_name->{'ok'}, 0, 'a device without a name is refused');
+	like($no_name->{'error'}, qr/needs a name/, 'and says why');
+
+	my $bad_kind = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad kind', kind => 'toaster', driver => 'ir',
+	});
+	is($bad_kind->{'ok'}, 0, 'an unknown kind is refused');
+	like($bad_kind->{'error'}, qr/unknown device kind 'toaster'/, 'and names the kind');
+
+	my $bad_driver = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad driver', kind => 'tv', driver => 'telepathy',
+	});
+	is($bad_driver->{'ok'}, 0, 'an unknown driver is refused');
+	like($bad_driver->{'error'}, qr/unknown device driver 'telepathy'/, 'and names it');
+
+	my $bad_caps = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad caps', kind => 'tv', driver => 'ir', capabilities => 'power',
+	});
+	is($bad_caps->{'ok'}, 0, 'capabilities must be a list');
+	like($bad_caps->{'error'}, qr/capabilities must be a list/, 'and says so');
+
+	my $bad_state = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad state', kind => 'tv', driver => 'ir', state => 'on',
+	});
+	is($bad_state->{'ok'}, 0, 'state must be an object');
+
+	my $bad_position = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad position', kind => 'tv', driver => 'ir', position => 'first',
+	});
+	is($bad_position->{'ok'}, 0, 'position must be a number');
+
+	is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 1,
+		'none of the refused saves wrote a device');
+}
+
+# -------------------------------------------------------------- partial save
+my $partial = JawnOS::Stage::Devices::stage_device_save({
+	name => 'living_room_tv', room => 'Den',
+});
+ok($partial->{'ok'}, 'a partial save succeeds');
+is($partial->{'device'}{'room'}, 'den', 'it writes the field it names');
+is($partial->{'device'}{'kind'}, 'tv', 'and keeps the kind it does not name');
+is_deeply($partial->{'device'}{'capabilities'}, [ 'power', 'input' ],
+	'and the capabilities');
+is($partial->{'device'}{'remotes'}{'power'}, 'TV Power', 'and the learned remotes');
+is($partial->{'count'}, 1, 'without duplicating the device');
+
+# Two more devices: one with a simple default remote, one whose driver this
+# slice does not implement.
+JawnOS::Stage::Devices::stage_device_save({
+	name => 'Den Lamp', room => 'Den', kind => 'lights', driver => 'ir',
+	address => 'chip-2', capabilities => [ 'power' ], remote => 'Lamp Power',
+});
+JawnOS::Stage::Devices::stage_device_save({
+	name => 'Kitchen Receiver', room => 'Kitchen', kind => 'receiver',
+	driver => 'network', address => '192.0.2.5', capabilities => [ 'power' ],
+});
+is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 3,
+	'three devices are stored');
+
+# --------------------------------------------------------------- the IR send
+my @sent;
+{
+	local *subs::remote_send = sub {
+		my ($data) = @_;
+		push @sent, { %{ $data } };
+		return { ok => 1, sent => 1, pin => 4, name => $data->{'name'} };
+	};
+
+	my $result = JawnOS::Stage::Driver::stage_apply_step(
+		undef,
+		{ type => 'device', device => 'living_room_tv', set => { power => 'on' } },
+		{ room => 'den' },
+	);
+	ok($result->{'ok'}, 'an IR step succeeds when the board sends it');
+	is($result->{'applied'}, 1, 'it is applied');
+	is($result->{'assumed'}, 1, 'and marked assumed, because IR is one-way');
+	is($result->{'device'}, 'living_room_tv', 'the device is named');
+	is($result->{'capability'}, 'power', 'the capability is named');
+	is($result->{'value'}, 'on', 'the value is echoed');
+	is($result->{'remote'}, 'TV Power', 'the learned remote is named');
+	is(scalar @sent, 1, 'one remote is sent');
+	is($sent[0]{'edt'}, 'microcontroller', 'the default board app is used');
+	is($sent[0]{'chip_id'}, 'chip-1', 'the address is the board chip');
+	is($sent[0]{'name'}, 'TV Power', 'the learned remote name is sent');
+	like($result->{'speech'}, qr/assumed/, 'the speech says it is assumed');
+}
+
+{
+	local *subs::remote_send = sub {
+		return { ok => 1, sent => 1, name => $_[0]{'name'} };
+	};
+	my $result = JawnOS::Stage::Driver::stage_apply_step(
+		undef,
+		{ type => 'device', device => 'living_room_tv', set => { input => 'hdmi1' } },
+		{},
+	);
+	ok($result->{'ok'}, 'an input step with a value succeeds');
+	is($result->{'remote'}, 'HDMI 1', 'the capability and value pick the learned remote');
+	is($result->{'capability'}, 'input', 'the capability is named');
+	is($result->{'value'}, 'hdmi1', 'and the value');
+}
+
+{
+	local *subs::remote_send = sub {
+		return { ok => 1, sent => 1, name => $_[0]{'name'} };
+	};
+	my $result = JawnOS::Stage::Driver::stage_apply_step(
+		undef,
+		{ type => 'ir', device => 'den_lamp', set => { power => 'on' } },
+		{},
+	);
+	ok($result->{'ok'}, 'a simple default remote is used when no map entry matches');
+	is($result->{'remote'}, 'Lamp Power', 'the default remote name is sent');
+	is($result->{'step_type'}, 'ir', 'the step type is carried');
+}
+
+# ------------------------------------------------------------- named failures
+{
+	my $called = 0;
+	local *subs::remote_send = sub { $called++; return { ok => 1, sent => 1 }; };
+
+	my $missing = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'no_such_device', set => { power => 'on' } }, {},
+	);
+	is($missing->{'ok'}, 0, 'a missing device fails');
+	like($missing->{'error'}, qr/no device named 'no_such_device'/, 'and names it');
+
+	my $undeclared = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'living_room_tv', set => { volume => '30' } }, {},
+	);
+	is($undeclared->{'ok'}, 0, 'an undeclared capability fails');
+	like($undeclared->{'error'}, qr/does not declare capability 'volume'/, 'and names it');
+
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Bare Amp', kind => 'amp', driver => 'ir', address => 'chip-3',
+		capabilities => [ 'volume' ],
+	});
+	my $no_remote = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'bare_amp', set => { volume => '30' } }, {},
+	);
+	is($no_remote->{'ok'}, 0, 'a capability with no learned remote fails');
+	like($no_remote->{'error'}, qr/no learned remote for capability 'volume'/, 'and says so');
+
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'No Chip TV', kind => 'tv', driver => 'ir',
+		capabilities => [ 'power' ], remotes => { power => 'Power' },
+	});
+	my $no_chip = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'no_chip_tv', set => { power => 'on' } }, {},
+	);
+	is($no_chip->{'ok'}, 0, 'a device without a board chip fails');
+	like($no_chip->{'error'}, qr/names no board chip/, 'and says why');
+
+	my $unsupported = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'kitchen_receiver', set => { power => 'on' } }, {},
+	);
+	is($unsupported->{'ok'}, 0, 'a driver this slice does not implement is refused');
+	ok($unsupported->{'unsupported'}, 'and marked unsupported');
+	like($unsupported->{'error'}, qr/'network' driver is not implemented/, 'with the driver named');
+
+	my $wrong_type = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'music', device => 'living_room_tv', set => { power => 'on' } }, {},
+	);
+	is($wrong_type->{'ok'}, 0, 'a step type the driver does not own is refused');
+	ok($wrong_type->{'unsupported'}, 'and marked unsupported');
+	like($wrong_type->{'error'}, qr/unsupported step type 'music'/, 'with the type named');
+
+	is($called, 0, 'no refused step reaches the board');
+}
+
+{
+	local *subs::remote_send = sub {
+		return { ok => 1, sent => 0, name => $_[0]{'name'} };
+	};
+	my $result = JawnOS::Stage::Driver::stage_apply_step(
+		undef, { type => 'device', device => 'living_room_tv', set => { power => 'on' } }, {},
+	);
+	is($result->{'ok'}, 0, 'a send the board did not make is a failure');
+	is($result->{'applied'}, 0, 'and applies nothing');
+	like($result->{'error'}, qr/was not sent/, 'and names the remote');
+}
+
+# ------------------------------------------------------------------- page
+{
+	local *subs::ui = sub { return $_[0] };
+	local *Manager::window_maker = sub {
+		return { app => $_[0]{'app'}, contents => $_[0]{'contents'} };
+	};
+	my $c = FakeStageDevicesC->new({ timestamp => 123456, user_agent => 'test-agent' });
+	Manager::action_53100($c);
+	is($c->{'template'}, 'apps/stage', 'the page renders the stage template');
+	my ($device) = grep { ($_->{'name'} // '') eq 'living_room_tv' }
+		@{ $c->{'render'}{'devices'} || [] };
+	ok($device, 'the page is handed the stored device');
+	is($device->{'room'}, 'den', 'with its room');
+	is($device->{'kind'}, 'tv', 'and its kind');
+	is_deeply($device->{'capabilities'}, [ 'power', 'input' ], 'and its capabilities');
+	is($c->{'json'}{'window'}{'app'}, 'stage', 'the page answers as a Stage window');
+}
+
+my $page = read_file("$root/templates/apps/stage.html.ep");
+like($page, qr/&subs::ui\('Devices'\)/, 'the page has a Devices heading');
+like($page, qr/&subs::ui\('No devices yet'\)/, 'and says No devices yet for an empty registry');
+like($page, qr/stage_device_name/, 'it renders each device name');
+like($page, qr/stage_device_capabilities/, 'and each device\'s capabilities');
+like($page, qr/&subs::ui\('Scenes'\)/, 'it still lists the stored scenes');
+like($page, qr/&subs::ui\('The first slice'\)/, 'and still says this is the first slice');
+unlike($page, qr/<script\b/, 'no JavaScript rides the page');
+
+# A page with no devices still gets an empty list.
+{
+	local *subs::ui = sub { return $_[0] };
+	local *Manager::window_maker = sub { return { app => 'stage', contents => '' } };
+	subs::setting_setter({
+		app => 'stage', setting => 'stage_device', device => 'all', value => '[]',
+	});
+	my $c = FakeStageDevicesC->new({ timestamp => 1, user_agent => 'test-agent' });
+	Manager::action_53100($c);
+	is_deeply($c->{'render'}{'devices'}, [], 'an empty registry gives the page no devices');
+}
+
+# ------------------------------------------------------------ routes/access
+my %route;
+foreach my $row ( @{ JawnOS::Routes->table } ) {
+	$route{ lc($row->[1]) . ' ' . $row->[2] } = [ $row->[0], $row->[3], $row->[4] ];
+}
+for my $expect (
+	[ 'get',  '/manager/stage/devices',        53104, 'action_53104' ],
+	[ 'post', '/manager/stage/device',         53105, 'action_53105' ],
+	[ 'post', '/manager/stage/device/command', 53106, 'action_53106' ],
+) {
+	my ($method, $path, $id, $action) = @$expect;
+	my $row = $route{ $method . ' ' . $path };
+	ok($row, "$method $path is registered");
+	is($row ? $row->[0] : undef, $id, "as route $id");
+	is($row ? $row->[1] : undef, $action, "with $action");
+	is($row ? $row->[2] : undef, 'manager_stage', 'from the manager_stage module');
+	is(subs::access_app_for_path($path), 'stage', 'and classified under the stage permission');
+}
+
+ok(defined &Manager::action_53104, 'the device list action is defined');
+ok(defined &Manager::action_53105, 'the device save action is defined');
+ok(defined &Manager::action_53106, 'the device command action is defined');
+
+# ------------------------------------------------------- the new controllers
+{
+	my $c = FakeStageDevicesC->new();
+	Manager::action_53104($c);
+	is($c->{'json'}{'ok'}, 1, 'the device list answers ok');
+	ok(ref $c->{'json'}{'devices'} eq 'ARRAY', 'with the devices');
+}
+
+{
+	my $c = FakeStageDevicesC->new({
+		device => '{"name":"Route Probe","room":"Hall","kind":"tv","driver":"ir",'
+			. '"address":"chip-9","capabilities":["power"],'
+			. '"remotes":{"power":"Route Power"}}',
+	});
+	Manager::action_53105($c);
+	is($c->{'json'}{'ok'}, 1, 'the device save route saves');
+	is($c->{'json'}{'device'}{'name'}, 'route_probe', 'and names the device');
+	is($c->{'json'}{'device'}{'room'}, 'hall', 'and its room');
+
+	my $bad = FakeStageDevicesC->new({ device => 'not json' });
+	Manager::action_53105($bad);
+	is($bad->{'json'}{'ok'}, 0, 'a device that is not an object is refused');
+	like($bad->{'json'}{'error'}, qr/JSON object/, 'and says why');
+}
+
+{
+	local *subs::remote_send = sub {
+		return { ok => 1, sent => 1, name => $_[0]{'name'} };
+	};
+	my $c = FakeStageDevicesC->new({
+		device => 'route_probe', room => 'hall', capability => 'power', value => 'on',
+	});
+	Manager::action_53106($c);
+	is($c->{'json'}{'ok'}, 1, 'the command route sends one capability');
+	is($c->{'json'}{'remote'}, 'Route Power', 'through the learned remote');
+	is($c->{'json'}{'capability'}, 'power', 'and names the capability');
+
+	my $missing = FakeStageDevicesC->new({ device => 'route_probe', room => 'hall' });
+	Manager::action_53106($missing);
+	is($missing->{'json'}{'ok'}, 0, 'a command with no capability is refused');
+	like($missing->{'json'}{'error'}, qr/names no capability/, 'and says why');
+}
+
+done_testing();
