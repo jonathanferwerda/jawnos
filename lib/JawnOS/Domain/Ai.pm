@@ -1115,6 +1115,140 @@ sub voice_clip_shape {
 	return $shape;
 }
 
+# The voice's own energy, read from the whole clip the watch sent. This is the
+# acoustic half of a feeling: RMS and peak say how loud the person was, the
+# zero-crossing rate a rough voicing/tension cue, and the seconds how long the
+# turn ran. No valence is claimed here - words decide that - so a caller stores
+# these as an arousal hint, never as the feeling itself.
+sub voice_prosody {
+	my ($raw) = @_;
+	my $n = defined $raw ? length $raw : 0;
+	return { ok => 0, reason => 'empty' } unless $n >= 44;
+	return { ok => 0, reason => 'not wav' }
+		unless substr($raw, 0, 4) eq 'RIFF' && substr($raw, 8, 4) eq 'WAVE';
+	my ($fmt, $ch, $rate, $bits, $align, $doff, $dlen);
+	my $at = 12;
+	while ($at + 8 <= $n) {
+		my $id = substr($raw, $at, 4);
+		my $len = unpack('V', substr($raw, $at + 4, 4));
+		if ($id eq 'fmt ' && $at + 24 <= $n) {
+			($fmt, $ch, $rate, undef, $align, $bits) = unpack('vvVVvv', substr($raw, $at + 8, 16));
+		}
+		elsif ($id eq 'data') {
+			$doff = $at + 8;
+			$dlen = $len;
+			last;
+		}
+		$at += 8 + $len + ($len % 2);
+	}
+	return { ok => 0, reason => 'no fmt' } unless defined $fmt;
+	return { ok => 0, reason => 'no data' } unless defined $doff;
+	$ch = 1 unless $ch && $ch > 0;
+	$dlen = $n - $doff if !defined $dlen || $doff + $dlen > $n;
+	return { ok => 0, reason => 'no samples' } unless $dlen > 0;
+
+	my @samples;
+	if ($fmt == 1) {
+		my $bytes = int(($bits || 16) / 8);
+		$bytes = 1 if $bytes < 1;
+		my $frame = $bytes * $ch;
+		my $frames = int($dlen / $frame);
+		for (my $f = 0; $f < $frames; $f++) {
+			my $sum = 0;
+			for (my $c = 0; $c < $ch; $c++) {
+				my $off = $doff + $f * $frame + $c * $bytes;
+				my $v = 0;
+				if ($bits == 8) { $v = (ord(substr($raw, $off, 1)) - 128) / 128; }
+				elsif ($bits == 24) {
+					my $i = unpack('V', substr($raw, $off, 3) . "\0");
+					$i -= 16777216 if $i >= 8388608;
+					$v = $i / 8388608;
+				}
+				elsif ($bits == 32) { $v = unpack('l<', substr($raw, $off, 4)) / 2147483648; }
+				else { $v = unpack('s<', substr($raw, $off, 2)) / 32768; }
+				$sum += $v;
+			}
+			push @samples, $sum / $ch;
+		}
+	}
+	elsif ($fmt == 0x11 && ($bits || 4) == 4) {
+		# IMA ADPCM: each block is a 16-bit predictor, a step index and a
+		# reserved byte, then 4-bit samples. Mono is the watch's shape; on stereo
+		# the first channel is read and the second ignored.
+		my @idx = (-1,-1,-1,-1,2,4,6,8,-1,-1,-1,-1,2,4,6,8);
+		my @stp = (
+			7,8,9,10,11,12,13,14,16,17,19,21,23,25,28,31,34,37,41,45,50,55,60,66,
+			73,80,88,97,107,118,130,143,157,173,190,209,230,253,279,307,337,371,408,
+			449,494,544,598,658,724,796,876,963,1060,1166,1282,1411,1552,1707,1878,
+			2066,2272,2499,2749,3024,3327,3660,4026,4428,4871,5358,5894,6484,7132,
+			7845,8630,9493,10442,11487,12635,13899,15289,16818,18500,20350,22385,
+			24623,27086,29794,32767,
+		);
+		my $next = sub {
+			my ($pred, $nib, $stepref) = @_;
+			my $step = $stp[$$stepref] // 7;
+			my $diff = int($step / 8);
+			$diff += $step if $nib & 1;
+			$diff += int($step / 2) if $nib & 2;
+			$diff += int($step / 4) if $nib & 4;
+			$diff = -$diff if $nib & 8;
+			$pred += $diff;
+			$pred = 32767 if $pred > 32767;
+			$pred = -32768 if $pred < -32768;
+			$$stepref += $idx[$nib];
+			$$stepref = 0 if $$stepref < 0;
+			$$stepref = 88 if $$stepref > 88;
+			return $pred;
+		};
+		my $ba = ($align && $align >= 5) ? $align : ($dlen + 1);
+		my $off = $doff;
+		my $end = $doff + $dlen;
+		while ($off + 4 <= $end) {
+			my $pred = unpack('s<', substr($raw, $off, 2));
+			my $step = ord(substr($raw, $off + 2, 1));
+			$step = 0 if $step > 88;
+			$off += 4;
+			my $block_end = $off + ($ba - 4);
+			$block_end = $end if $block_end > $end;
+			push @samples, $pred / 32768;
+			my $nib = 0;
+			for (my $b = $off; $b < $block_end; $b++) {
+				my $byte = ord(substr($raw, $b, 1));
+				for my $v ($byte & 0x0f, ($byte >> 4) & 0x0f) {
+					$pred = $next->($pred, $v, \$step);
+					push @samples, $pred / 32768 if $nib % $ch == 0;
+					$nib++;
+				}
+			}
+			$off = $block_end;
+		}
+	}
+	else {
+		return { ok => 0, reason => 'unsupported format' };
+	}
+
+	my $count = scalar @samples;
+	return { ok => 0, reason => 'no samples' } unless $count;
+	my ($sum2, $peak, $zc) = (0, 0, 0);
+	for (my $i = 0; $i < $count; $i++) {
+		my $s = $samples[$i];
+		$sum2 += $s * $s;
+		my $a = $s < 0 ? -$s : $s;
+		$peak = $a if $a > $peak;
+		if ($i && (($samples[$i - 1] < 0 && $s >= 0) || ($samples[$i - 1] >= 0 && $s < 0))) { $zc++; }
+	}
+	my $rms = sqrt($sum2 / $count);
+	my $seconds = ($rate && $rate > 0) ? $count / $rate : 0;
+	return {
+		ok => 1, format => $fmt, rate => 0 + ($rate || 0), channels => $ch,
+		bits => 0 + ($bits || 0), samples => $count,
+		seconds => 0 + sprintf('%.3f', $seconds),
+		rms => 0 + sprintf('%.4f', $rms),
+		peak => 0 + sprintf('%.4f', $peak),
+		zcr => 0 + sprintf('%.4f', $count > 1 ? $zc / ($count - 1) : 0),
+	};
+}
+
 sub voice_note_store {
 	# A spoken clip with no wake word is not a failed command, it is a note: keep
 	# the transcript so it turns up in the Notes app, to be sorted out later. This
@@ -2576,6 +2710,7 @@ sub _voice_brain_turn {
 			subtype => $p->{'subtype'}, intensity => $p->{'intensity'},
 			polarity => $p->{'polarity'}, notes => $p->{'notes'},
 			kind => $p->{'kind'}, zone => $p->{'zone'}, source => 'voice',
+			prosody => $meta->{'prosody'},
 		});
 		my $appt = ref $r->{'appointment'} eq 'HASH' ? $r->{'appointment'} : {};
 		my $speech = $r->{'ok'}
@@ -2833,6 +2968,13 @@ sub voice_ingest {
 	}
 	$timing->('asr');
 	$log->info('voice: heard "' . $text . '"');
+	# The acoustic half of the turn, from the whole clip the watch sent. A stream
+	# fragment is not a complete signal, so it is skipped; a non-WAV clip has no
+	# prosody. The result rides on the turn's meta for a feeling to store.
+	if ($source ne 'stream' && defined $raw && length $raw && substr($raw, 0, 4) eq 'RIFF') {
+		my $p = eval { &subs::voice_prosody($raw) };
+		$meta->{'prosody'} = $p if ref $p eq 'HASH' && $p->{'ok'};
+	}
 	# The watch's Rec button records a memo, not a command: file it in Notes and
 	# stop. It is the one path that turns speech into a note now.
 	if ($mode eq $VOICE_NOTE_MODE) {

@@ -59,6 +59,50 @@ my @wrote;
 	like($r->{'error'}, qr/name/, 'and says why');
 }
 
+# Prosody fills the intensity when the words did not, and the features are kept.
+{
+	no warnings 'redefine';
+	my @w;
+	local *Manager::appointment_writer = sub { my ($c, $a) = @_; push @w, $a; return { uuid => 'feel-p' }; };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::rightNow = sub { 1_764_000_000_000 };
+	local *subs::random_string_creator = sub { 'r' x ($_[0] || 11) };
+	local *subs::unformat_name = sub { my $s = lc($_[0] // ''); $s =~ s/[^a-z0-9]+/_/g; $s =~ s/^_+|_+$//g; return $s; };
+	local *subs::health_person_app = sub { return '' };
+	local *subs::health_subject = sub { return '' };
+
+	my $r = &subs::health_feel_write(undef, {
+		feeling => 'tired', source => 'voice',
+		prosody => { ok => 1, rms => 0.2, peak => 0.3, zcr => 0.1, seconds => 1.2, format => 1 },
+	});
+	ok($r->{'ok'}, 'a feeling with prosody writes');
+	my $m = eval { decode_json($w[0]{'measures'}) } || [];
+	is($m->[0]{'intensity'}, '50', 'prosody fills an unstated intensity (0.2 rms * 250)');
+	my $d = eval { decode_json($w[0]{'data'}) } || {};
+	is($d->{'intensity_source'}, 'prosody', 'and the row says where the intensity came from');
+	is($d->{'prosody'}{'rms'}, 0.2, 'the features are kept on the row');
+}
+{
+	no warnings 'redefine';
+	my @w;
+	local *Manager::appointment_writer = sub { my ($c, $a) = @_; push @w, $a; return { uuid => 'feel-q' }; };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::rightNow = sub { 1_764_000_000_000 };
+	local *subs::random_string_creator = sub { 'r' x ($_[0] || 11) };
+	local *subs::unformat_name = sub { my $s = lc($_[0] // ''); $s =~ s/[^a-z0-9]+/_/g; $s =~ s/^_+|_+$//g; return $s; };
+	local *subs::health_person_app = sub { return '' };
+	local *subs::health_subject = sub { return '' };
+
+	my $r = &subs::health_feel_write(undef, {
+		feeling => 'tired', intensity => 90, source => 'voice',
+		prosody => { ok => 1, rms => 0.2 },
+	});
+	my $m = eval { decode_json($w[0]{'measures'}) } || [];
+	is($m->[0]{'intensity'}, '90', 'a stated intensity beats prosody');
+	my $d = eval { decode_json($w[0]{'data'}) } || {};
+	is($d->{'intensity_source'}, 'words', 'and the row says the words set it');
+}
+
 # ------------------------------------------- the window uses this one copy
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
 unlike($controller, qr/our %health_zone_names/, 'the controller no longer keeps its own zone list');
@@ -76,5 +120,7 @@ my $bridge_at = index($ai, '# The app-action bridge');
 ok($feel_at >= 0, 'the voice brain names the writer');
 ok($bridge_at >= 0 && $feel_at < $bridge_at,
 	'and calls it before the media-padlocked app-action bridge');
+like($ai, qr/\$meta->\{'prosody'\}\s*=\s*\$p/, 'the ingest keeps the prosody on the turn');
+like($ai, qr/prosody => \$meta->\{'prosody'\}/, 'the brain hands prosody to the writer');
 
 done_testing();

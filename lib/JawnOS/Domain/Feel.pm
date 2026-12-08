@@ -129,6 +129,19 @@ sub health_feel_write {
 	$subtype = 'emotional' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
 	my $intensity = _feel_clamp($p->{'intensity'}, 0, 100, 60);
 	my $polarity = _feel_clamp($p->{'polarity'}, 0, 100, 50);
+	# When the words did not say how strong, the voice's own energy fills the
+	# intensity (never the polarity - valence is the words' job). The features are
+	# kept on the row so the Self app can chart them and calibrate the mapping.
+	my $prosody = (ref $p->{'prosody'} eq 'HASH' && $p->{'prosody'}->{'ok'}) ? $p->{'prosody'} : undef;
+	my $intensity_stated = defined $p->{'intensity'} && "$p->{'intensity'}" =~ /\d/;
+	my $intensity_source = $intensity_stated ? 'words' : 'default';
+	if (!$intensity_stated && $prosody && defined $prosody->{'rms'}) {
+		my $hint = int(($prosody->{'rms'} || 0) * 250);
+		$hint = 0 if $hint < 0;
+		$hint = 100 if $hint > 100;
+		$intensity = $hint;
+		$intensity_source = 'prosody';
+	}
 	my $source = lc(_feel_text($p->{'source'} // 'self', 20));
 	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody)$/;
 	my $notes = _feel_text($p->{'notes'} // $words, 500);
@@ -150,6 +163,14 @@ sub health_feel_write {
 			data => encode_json({
 				feeling => $feeling, subtype => $subtype,
 				source => $source, person => $subject,
+				intensity_source => $intensity_source,
+				($prosody ? (prosody => {
+					rms => 0 + ($prosody->{'rms'} || 0),
+					peak => 0 + ($prosody->{'peak'} || 0),
+					zcr => 0 + ($prosody->{'zcr'} || 0),
+					seconds => 0 + ($prosody->{'seconds'} || 0),
+					format => 0 + ($prosody->{'format'} || 0),
+				}) : ()),
 			}),
 		});
 	};
