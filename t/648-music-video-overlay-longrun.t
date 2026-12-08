@@ -5,7 +5,9 @@
 #            black stall then freeze of a long watch), and a picture that stops
 #            moving while the sound plays is reconnected to the sound's second
 #            rather than left frozen. Static checks; the wire is exercised in
-#            t/535 and the live run in the Qt WebEngine.
+#            t/535 and the live run in the Qt WebEngine. A reset that is not a
+#            teardown holds the presented frame as a poster instead of revealing the
+#            blank #video.
 
 use strict;
 use warnings;
@@ -62,5 +64,16 @@ like($js, qr{if \(m\.primary\) \{ musicVideoMseReconnect\(\); \}}, 'a primary st
 like($js, qr{musicVideoMseStallWatch\(\);}, 'a run starts the poll');
 like($js, qr{if \(m\.stall_timer != null\) \{ try \{ clearTimeout}, 'a stop clears the poll');
 like($js, qr{m\.resume_at = at;}, 'a reconnect captures the presented second');
+
+like($js, qr/function musicVideoMseCaptureFrame\(\)/,
+	'a reset captures the presented frame');
+like($js, qr/if \(!m\.freeze && m\.revealed && m\.overlay && \(m\.overlay\.readyState \|\| 0\) >= 2\)/,
+	'only a live frame is captured');
+like($js, qr/m\.overlay\.setAttribute\('poster', m\.freeze\)/,
+	'the held frame becomes the overlay poster');
+like($js, qr/try \{ m\.overlay\.removeAttribute\('poster'\); \} catch \(e\) \{\}/,
+	'a revealed frame clears the poster');
+like($js, qr/if \(m\.revealed \|\| m\.freeze\) \{ style \+= 'background:#000;'; \}/,
+	'the overlay stays visible while the held frame shows');
 
 done_testing();

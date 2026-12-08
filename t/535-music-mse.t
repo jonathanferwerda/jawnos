@@ -7,7 +7,8 @@
 #            picture, the in-place seek control, the fallback teardown, and the
 #            untouched remote /manager/music/video?browser=1 path. The browser
 #            half runs in node when node is present; the static checks always
-#            run.
+#            run. A reset that is not a teardown holds the presented frame as the
+#            overlay's poster, so a reconnect or seek cannot reveal the blank #video.
 
 use strict;
 use warnings;
@@ -334,6 +335,10 @@ FakeEl.prototype._notify = function(attr) {
 	}
 };
 FakeEl.prototype.getBoundingClientRect = function() { return this._rect; };
+// The held-frame capture draws the overlay into a canvas; the harness returns
+// one fixed JPEG so the poster path can be asserted without a real decoder.
+FakeEl.prototype.getContext = function() { return { drawImage: function() {} }; };
+FakeEl.prototype.toDataURL = function() { return 'data:image/jpeg;base64,FRAME'; };
 FakeEl.prototype.canPlayType = function(type) {
 	var t = String(type || '');
 	for (var i = 0; i < this.playableTypes.length; i++) {
@@ -915,6 +920,37 @@ music_video_mse.overlay.currentTime = 200;
 resetSb.updating = false;
 resetSb.dispatch('updateend');
 ok(resetSb.removed.length > 0, 'the played tail is pruned again after a reset');
+
+// --- a reset keeps the last frame instead of blacking the picture ---------
+// A reconnect or a seek replaces the MSE while a frame is on screen. The frame
+// is captured as the overlay's poster and the overlay stays visible until the
+// fresh stream decodes, so the parked blank #video never shows through.
+var freezeRun = mseStartAt(5);
+mseAppend(freezeRun);
+music_video_mse.overlay.videoWidth = 640;
+music_video_mse.overlay.videoHeight = 360;
+ok(music_video_mse.revealed, 'the frame is revealed before the reset');
+musicVideoMseResetSource();
+is(music_video_mse.freeze, 'data:image/jpeg;base64,FRAME', 'the reset captures the presented frame');
+is(music_video_mse.overlay.getAttribute('poster'), 'data:image/jpeg;base64,FRAME',
+	'and sets it as the overlay poster');
+ok(!/opacity\s*:\s*0/.test(music_video_mse.overlay.getAttribute('style') || ''),
+	'the overlay stays visible while the poster shows');
+// The fresh stream decodes and reveals: the held frame is cleared.
+var freezeSock = music_video_mse.ws;
+freezeSock.message(JSON.stringify({
+	type: 'stream', stream: 'freeze2', start: 5, format: 'fmp4', codec: 'avc1.42C01F'
+}));
+var freezeMs = music_video_mse.ms;
+freezeMs.readyState = 'open';
+freezeMs.dispatch('sourceopen');
+freezeSock.message(new ArrayBuffer(4));
+freezeMs.sb.updating = false;
+freezeMs.sb.dispatch('updateend');
+flushRAF();
+ok(music_video_mse.revealed, 'the fresh frame is revealed');
+is(music_video_mse.freeze, '', 'the held frame is cleared');
+is(music_video_mse.overlay.getAttribute('poster'), null, 'and the poster is removed');
 
 // --- an over-long buffer reconnects instead of growing ---------------------
 var boundRun = mseStartAt(5);

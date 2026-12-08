@@ -12701,6 +12701,11 @@ var music_video_mse = {
 	// queued animation frame; `observer` follows every rewrite of #video's
 	// dress so the two rectangles never drift apart.
 	revealed: false, reveal_requested: false, observer: null,
+	// A source reset that is not a teardown (a reconnect, a seek, a rebind)
+	// captures the last presented frame here as a poster, so the picture stays
+	// on screen until the fresh stream decodes instead of the brief black of
+	// the parked blank #video. Cleared when a real frame is revealed again.
+	freeze: '',
 	// Anchoring state: the picture and the sound are held at `start` until the
 	// first fragment is decoded, then released together. `awaiting` drops the
 	// previous run's bytes while a seek rebuilds the source.
@@ -12774,7 +12779,10 @@ function musicVideoMseLayout() {
 	// the overlay has a frame to show; the original #video stays visible until
 	// then. `musicVideoMseReveal` lifts both once a frame is presented.
 	style += 'pointer-events:none;';
-	if (m.revealed) { style += 'background:#000;'; }
+	// A held frame is reason enough to stay on screen: the overlay is showing
+	// its poster while the fresh source decodes, and hiding it would reveal the
+	// blank parked #video behind it (the brief black flash of a long watch).
+	if (m.revealed || m.freeze) { style += 'background:#000;'; }
 	else { style += 'opacity:0;visibility:hidden;background:transparent;'; }
 	m.overlay.setAttribute('style', style);
 	musicVideoMseGeometry(style);
@@ -12863,8 +12871,37 @@ function musicVideoMseReveal() {
 			return;
 		}
 		m.revealed = true;
+		m.freeze = '';
+		try { m.overlay.removeAttribute('poster'); } catch (e) {}
 		musicVideoMseLayout();
 	});
+}
+
+// Grab the frame the overlay is showing, so a reset that is not a teardown
+// can keep it on screen: a fresh MSE has no frame yet, and revealing the
+// parked blank #video is the brief black flash a long watch used to show.
+// The canvas is same-origin (the MSE blob), so it is not tainted; a browser
+// that refuses the draw simply shows the reset as before.
+function musicVideoMseCaptureFrame() {
+	var m = music_video_mse;
+	var o = m.overlay;
+	if (!o || typeof document == 'undefined' || typeof document.createElement != 'function') { return ''; }
+	try {
+		var w = o.videoWidth || 0, h = o.videoHeight || 0;
+		if (!w || !h) { return ''; }
+		var c = document.createElement('canvas');
+		var ctx = (c && typeof c.getContext == 'function') ? c.getContext('2d') : null;
+		if (!c || !ctx || typeof ctx.drawImage != 'function') { return ''; }
+		// A poster only has to cover the element, so bound the memory a 4K frame
+		// would hold: scale the longest side down to 1280 before the JPEG.
+		var scale = Math.min(1, 1280 / Math.max(w, h));
+		var cw = Math.max(1, Math.round(w * scale));
+		var ch = Math.max(1, Math.round(h * scale));
+		c.width = cw;
+		c.height = ch;
+		ctx.drawImage(o, 0, 0, cw, ch);
+		return (typeof c.toDataURL == 'function') ? c.toDataURL('image/jpeg', 0.7) : '';
+	} catch (e) { return ''; }
 }
 
 function musicVideoMseEnsureOverlay(v) {
@@ -13453,6 +13490,11 @@ function musicVideoMseStartTimerCancel() {
 
 function musicVideoMseResetSource() {
 	var m = music_video_mse;
+	// A reset that is not a teardown keeps the picture: the frame on screen now
+	// becomes the overlay's poster until the fresh stream decodes.
+	if (!m.freeze && m.revealed && m.overlay && (m.overlay.readyState || 0) >= 2) {
+		m.freeze = musicVideoMseCaptureFrame();
+	}
 	musicVideoMseHoldCancel();
 	if (m.start_wait) { try { clearTimeout(m.start_wait); } catch (e) {} m.start_wait = null; }
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
@@ -13464,11 +13506,15 @@ function musicVideoMseResetSource() {
 	m.stall_at = 0;
 	m.last_ov = null;
 	m.stream = '';
-	// A replaced source has no frame yet; hide the black dress again until the
-	// next fragment decodes instead of covering the picture with it.
+	// The new source has no frame yet. When a reset kept the presented frame it
+	// is the poster; otherwise stay hidden until the next fragment decodes.
 	m.revealed = false;
 	m.reveal_requested = false;
-	if (m.overlay) { musicVideoMseLayout(); }
+	if (m.overlay) {
+		if (m.freeze) { try { m.overlay.setAttribute('poster', m.freeze); } catch (e) {} }
+		else { try { m.overlay.removeAttribute('poster'); } catch (e) {} }
+		musicVideoMseLayout();
+	}
 	if (m.sb) {
 		try { m.sb.removeEventListener('updateend', musicVideoMseAppended); } catch (e) {}
 		m.sb = null;
@@ -14053,6 +14099,7 @@ function musicVideoMseStart(resume_at) {
 	m.original = v;
 	m.revealed = false;
 	m.reveal_requested = false;
+	m.freeze = '';
 	m.probe = null;
 	m.started = false;
 	m.start_pending = false;
@@ -14075,6 +14122,7 @@ function musicVideoMseStop() {
 	m.start_pending = false;
 	m.revealed = false;
 	m.reveal_requested = false;
+	m.freeze = '';
 	// A stream that failed while the sound was held must not leave it paused.
 	if (m.held && m.original && m.original.paused) {
 		try { m.original.play(); } catch (e) {}

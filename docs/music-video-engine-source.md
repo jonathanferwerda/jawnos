@@ -562,6 +562,17 @@ start takes the engine path.
   presented second after `MUSIC_MSE_STALL_MS` of no movement (the reconnect captures that second before
   `ResetSource` resets the element).
 
+- **A reset that is not the end of the show keeps the picture.** A reconnect (a worker
+  recycle, a relay error, a stalled element) and a seek both replace the MSE while a frame is on
+  screen. `musicVideoMseResetSource` now captures that frame to the overlay's `poster` (a same-origin
+  canvas draw) and leaves the overlay visible until the fresh stream decodes, so the parked blank
+  `#video` never shows through - the brief black flashes the buffer bound removed the crash for but
+  did not hide. The poster is cleared on the first revealed frame, and a teardown never captures one,
+  so a new film cannot inherit the last one. The reset is still a reset: no encoded bytes survive it,
+  which is why it cannot stand in for read-ahead. The engine paces every frame to the wall clock, so a
+  larger `MUSIC_MSE_KEEP` or `MUSIC_MSE_BUFFER_MAX` holds more *played* picture (memory) but creates no
+  future headroom to ride out an upstream stall.
+
 ## 12. The Music pedalboard, reworked
 
 - **Geometry that resizes the picture now streams.** The fMP4 stream sink used to be bound at the *source* size,

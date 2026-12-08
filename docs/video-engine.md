@@ -1320,6 +1320,18 @@ its only clock, so a frozen element fires no `timeupdate`; after
 `MUSIC_MSE_STALL_MS` without movement the run reconnects at the presented
 second, and the reconnect captures that second before `ResetSource` clears it.
 
+**The black flash is the reset, not the buffer (2026-12-07).** The engine paces
+every frame to the wall clock (`sleep_until` in the serve loop), so the browser's MSE holds only the
+small encoder/fragment lead, not a buffer it could grow. A larger `MUSIC_MSE_KEEP` or
+`MUSIC_MSE_BUFFER_MAX` retains more *played* picture (memory) and adds no future headroom, so it
+cannot absorb an upstream stall. The two black flashes of a 40-minute watch were the stall watchdog's
+reconnect: it replaced the SourceBuffer and revealed the parked blank `#video` until the fresh stream
+decoded. `musicVideoMseResetSource` now captures the presented frame to the overlay's `poster` and
+keeps the overlay visible across a reconnect, a seek or an in-place rebind, so the gap holds the last
+frame instead of black; the first revealed frame clears the poster. Real read-ahead remains an engine
+change: it would delay a live effect change by the depth of the buffer, which is why the client bound
+was not enlarged.
+
 ### Phase 3 — remote broadcast to `remote_machines`
 
 **Implemented in the tree (v1); the four-peer gate below is not measured.**
