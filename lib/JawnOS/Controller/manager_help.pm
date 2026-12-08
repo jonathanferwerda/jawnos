@@ -1106,7 +1106,7 @@ sub action_34818 {
 		# The associate runs a reminder through the browser; a Clock notification
 		# is the timer's own action, with its when resolved here (the browser
 		# cannot read the house zone). An explicit appointment keeps the old path.
-		$action = &subs::guide_remind_action($action) if $action && ref $action eq 'HASH';
+		$action = &subs::guide_notification_action($action, $question) if $action && ref $action eq 'HASH';
 		my $reason = $r->{'thinking'} // '';
 		my $verb = ($action && ref $action eq 'HASH' && $action->{'action'}) ? $action->{'action'} : 'say';
 		# A read verb is run by the browser and has no result to record, so the turn

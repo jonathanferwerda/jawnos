@@ -225,6 +225,9 @@ sub run_route {
 		no warnings 'redefine';
 		no warnings 'once';
 		local *subs::rightNow = sub { $NOW };
+		local *subs::guide_resolve_when = sub {
+			return $_[0] eq 'in 10 minutes' ? $NOW + 600_000 : $NOW;
+		};
 		local *subs::clock_lock_take = sub { 1 };
 		local *subs::clock_lock_drop = sub { 1 };
 		local *subs::clock_poke = sub { 1 };
@@ -273,6 +276,22 @@ is_deeply($notifications_written[0]{'machines'}, ['all'], 'and carries "all"');
 is($timers_wrote, 1, 'a timer is written to the per-machine store');
 is($notifications_wrote, 0, 'and not to the house store');
 is_deeply($timers_written[0]{'machines'}, [], 'a timer keeps no machines');
+
+# A `when` is resolved on the server and wins over an epoch the caller sent.
+($state) = run_route(
+	{ action => 'start', when => 'in 10 minutes', at => $NOW + 4 * 3600 * 1000, kind => 'notification' },
+	[], [],
+);
+is($state->{'ok'}, 1, 'a when is accepted');
+is($notifications_written[0]{'ends_at'}, $NOW + 600_000, 'and resolved on the server');
+is($notifications_written[0]{'seconds'}, 600, 'into a countdown from now');
+
+# An unreadable `when` is refused rather than allowed to fall through to minutes.
+($state) = run_route(
+	{ action => 'start', when => 'not a time', minutes => 10, kind => 'notification' },
+	[], [],
+);
+is($state->{'error'}, 'time', 'an unreadable when is refused');
 
 # A notification with no machines defaults to this machine.
 ($state) = run_route({ action => 'start', seconds => 60, kind => 'notification' }, [], []);

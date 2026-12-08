@@ -967,6 +967,73 @@ sub guide_remind_action($action) {
 	return { action => 'app', app => 'clock', do => 'timer', params => \%params };
 }
 
+# The time expression in a sentence. A model may hand back a Clock notification
+# action with an epoch it computed; that arithmetic is not reliable, so the
+# server finds the words it was asked about and resolves them instead. The
+# longest phrase wins, and the patterns are the shapes a spoken reminder uses.
+sub guide_time_phrase($text) {
+	my $t = lc(defined $text ? $text : '');
+	$t =~ s/\s+/ /g;
+	my $num = qr/(?:\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)/;
+	my $hour = qr/(?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)/;
+	return $1 if $t =~ /\b(in\s+$num\s*(?:seconds?|secs?|minutes?|mins?|hours?|hrs?|days?|weeks?))\b/;
+	if ($t =~ /\bfor\s+($num)\s*(seconds?|secs?|minutes?|mins?|hours?|hrs?)\b/) {
+		my ($n, $u) = ($1, $2);
+		$u = $u =~ /^sec/ ? 'seconds' : $u =~ /^h/ ? 'hours' : 'minutes';
+		return "in $n $u";
+	}
+	return $1 if $t =~ /\b(in\s+an?\s+hour)\b/;
+	return 'in 1 hour' if $t =~ /\bfor\s+an?\s+hour\b/;
+	return 'in 30 minutes' if $t =~ /\bhalf\s+an\s+hour\b/;
+	return $1 if $t =~ /\b((?:today|tonight|tomorrow|tom)\b(?:\s+(?:at|around|about|by)\s+$hour(?::\d{2})?\s*(?:am|pm)?)?)/;
+	return $1 if $t =~ /\b((?:next\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b(?:\s+(?:at|around|about|by)\s+$hour(?::\d{2})?\s*(?:am|pm)?)?)/;
+	return $1 if $t =~ /\b(?:at\s+)?($hour(?::\d{2})?\s*(?:am|pm))\b/;
+	return '';
+}
+
+# A Clock notification's time comes from the server, never from the model's
+# epoch arithmetic. A `remind` becomes the timer action (guide_remind_action); an
+# app clock/timer notification keeps its when or relative length, and an epoch is
+# replaced by the words in the person's sentence. No readable time is a question,
+# not a guess.
+sub guide_notification_action($action, $text) {
+	return $action unless ref $action eq 'HASH';
+	my $verb = $action->{'action'} // '';
+	return &guide_remind_action($action) if $verb eq 'remind';
+	return $action unless $verb eq 'app'
+		&& (($action->{'app'} // '') eq 'clock')
+		&& (($action->{'do'} // '') eq 'timer');
+	my $params = ref $action->{'params'} eq 'HASH' ? { %{ $action->{'params'} } } : {};
+	my $notification = (($params->{'kind'} // '') eq 'notification')
+		|| length($params->{'silent'} // '') || length($params->{'machines'} // '');
+	my $ask = $notification ? 'When should I set that notification?' : 'When should I set that timer?';
+	my $relative = grep { defined $params->{$_} && "$params->{$_}" =~ /^[1-9]\d*$/ } qw(seconds minutes hours);
+	my $phrase;
+	my $resolves_ahead = sub {
+		$phrase = &guide_time_phrase($text);
+		my $ts = length $phrase ? eval { &guide_resolve_when($phrase) } : 0;
+		my $ahead = ($ts || 0) - &subs::rightNow();
+		return ($ahead >= 1000 && $ahead <= 359_999_000) ? 1 : 0;
+	};
+	if (defined $params->{'when'} && length "$params->{'when'}") {
+		my $ts = eval { &guide_resolve_when($params->{'when'}) } || 0;
+		my $ahead = $ts - &subs::rightNow();
+		return { action => 'ask', text => $ask } unless $ahead >= 1000 && $ahead <= 359_999_000;
+		delete $params->{'at'};
+	}
+	elsif ($relative) {
+		delete $params->{'at'};
+	}
+	elsif (exists $params->{'at'} || $notification) {
+		return { action => 'ask', text => $ask } unless $resolves_ahead->();
+		delete $params->{'at'};
+		$params->{'when'} = $phrase;
+	}
+	$params->{'kind'} = 'notification' if $notification && (($params->{'kind'} // '') ne 'notification');
+	$action->{'params'} = $params;
+	return $action;
+}
+
 # ---- the Guide's turn ledger -------------------------------------------------
 # One row per answer: the question, the answer (or the error), the model and how
 # long it took, and - for an acting turn - the verb it chose and what came back.

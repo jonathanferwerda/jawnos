@@ -591,19 +591,33 @@ sub action_23058 {
 		# second away and no further than the usual timer cap.
 		my $at = $c->param('at');
 		$at = (defined $at && "$at" =~ /^\d{13}$/) ? int($at) : 0;
+		my $hours = ($c->param('hours') || 0) =~ /^\d+$/ ? int($c->param('hours') || 0) : 0;
+		my $minutes = ($c->param('minutes') || 0) =~ /^\d+$/ ? int($c->param('minutes') || 0) : 0;
+		my $seconds = ($c->param('seconds') || 0) =~ /^\d+$/ ? int($c->param('seconds') || 0) : 0;
+		my $relative = ($hours * 3600) + ($minutes * 60) + $seconds;
 		my ($length, $ends_at) = (0, 0);
-		if ($at) {
+		# The person's words are the truth: a `when` is resolved on the server in
+		# the house zone, a relative length is counted from now, and an epoch is
+		# only the fallback for a caller that already resolved one. A model's epoch
+		# is never trusted over the words it was answering.
+		my $when = $c->param('when');
+		if (defined $when && length $when) {
+			my $ts = eval { &subs::guide_resolve_when($when) } || 0;
+			my $delta = $ts - $now;
+			if ($delta >= 1000 && $delta <= 359999000) {
+				$length = int(($delta + 999) / 1000);
+				$ends_at = $ts;
+			}
+		}
+		elsif ($at) {
 			my $delta = $at - $now;
 			if ($delta >= 1000 && $delta <= 359999000) {
 				$length = int(($delta + 999) / 1000);
 				$ends_at = $at;
 			}
 		}
-		else {
-			my $hours = ($c->param('hours') || 0) =~ /^\d+$/ ? int($c->param('hours') || 0) : 0;
-			my $minutes = ($c->param('minutes') || 0) =~ /^\d+$/ ? int($c->param('minutes') || 0) : 0;
-			my $seconds = ($c->param('seconds') || 0) =~ /^\d+$/ ? int($c->param('seconds') || 0) : 0;
-			$length = ($hours * 3600) + ($minutes * 60) + $seconds;
+		elsif ($relative > 0) {
+			$length = $relative;
 			$ends_at = $now + ($length * 1000);
 		}
 		if ($running >= 10) {

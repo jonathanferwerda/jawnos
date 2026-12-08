@@ -2569,6 +2569,15 @@ sub _voice_brain_turn {
 	# no follow-up turn, so it runs only when the house has turned the
 	# Confirmation Requirement off.
 	if ($a eq 'app') {
+		# A Clock notification's time is resolved from the words, never the
+		# model's epoch arithmetic; no readable time is a question.
+		$action = &subs::guide_notification_action($action, $text);
+		if (($action->{'action'} // '') eq 'ask') {
+			my $speech = $action->{'text'} || 'When should I set that notification?';
+			$reply->($speech);
+			$log->info('voice: brain asked "' . $speech . '"');
+			return { handled => 1, action => 'ask', said => $speech };
+		}
 		my $r = eval { &Manager::app_action_execute(&subs::controller_builder(), $action, {
 			voice => 1,
 			voice_controls => $controls,

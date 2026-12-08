@@ -18,8 +18,8 @@ use JawnOSTest;
 
 require JawnOS::Domain::Loader;
 subs::preload($_) for qw(
-	guide_resolve_when guide_remind_action resolve_when rightNow
-	clock_zone_house clock_zone_adopt clock_zone_text
+	guide_resolve_when guide_remind_action guide_time_phrase guide_notification_action
+	resolve_when rightNow clock_zone_house clock_zone_adopt clock_zone_text
 );
 
 my $now = 1_800_000_000_000;   # 2027-01-15 08:00 UTC
@@ -70,6 +70,75 @@ my $now = 1_800_000_000_000;   # 2027-01-15 08:00 UTC
 
 	my $e = subs::guide_remind_action({ action => 'say', text => 'hi' });
 	is($e->{'action'}, 'say', 'another verb is untouched');
+
+	# --- the time phrase and the server-owned notification time --------------
+	is(subs::guide_time_phrase('remind the phone to take out the trash in 10 minutes'),
+		'in 10 minutes', 'the phrase in a sentence is found');
+	is(subs::guide_time_phrase('start a silent notification to make dinner in 20 minutes'),
+		'in 20 minutes', 'and a relative length');
+	is(subs::guide_time_phrase('remind me tomorrow at 9am to take out the trash'),
+		'tomorrow at 9am', 'and a day with a time');
+	is(subs::guide_time_phrase('remind me tomorrow at nine'),
+		'tomorrow at nine', 'and a spoken hour');
+	is(subs::guide_time_phrase('remind me at 8pm'),
+		'8pm', 'and a bare clock time');
+
+	my $wrong = $now + 4 * 3600 * 1000;
+	my $app = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', kind => 'notification',
+			label => 'take out the trash', at => $wrong },
+	}, 'remind the phone to take out the trash in 10 minutes');
+	is($app->{'action'}, 'app', 'the app action stays an app action');
+	is(($app->{'params'} || {})->{'when'}, 'in 10 minutes',
+		'and takes the words from the sentence');
+	ok(!exists(($app->{'params'} || {})->{'at'}),
+		'the model-supplied epoch is dropped');
+
+	my $rel = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', kind => 'notification',
+			label => 'x', minutes => 10, at => $wrong },
+	}, 'remind me in ten minutes');
+	ok(!exists(($rel->{'params'} || {})->{'at'}), 'a relative length drops the epoch');
+	is(($rel->{'params'} || {})->{'minutes'}, 10, 'and keeps the length');
+
+	my $ask = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', kind => 'notification', label => 'x', at => $wrong },
+	}, 'remind me to take out the trash');
+	is($ask->{'action'}, 'ask', 'no readable time becomes a question');
+
+	my $kept = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', kind => 'notification',
+			label => 'x', when => 'in 5 minutes', at => $wrong },
+	}, 'whatever');
+	is(($kept->{'params'} || {})->{'when'}, 'in 5 minutes', 'a when is kept');
+	ok(!exists(($kept->{'params'} || {})->{'at'}), 'and the epoch is dropped');
+
+	my $via = subs::guide_notification_action(
+		{ action => 'remind', text => 'go', when => 'in 5 minutes' }, 'whatever');
+	is($via->{'action'}, 'app', 'a remind still becomes the timer action');
+
+	# A plain timer's model epoch is corrected from the words too.
+	is(subs::guide_time_phrase('set a timer for 10 minutes'),
+		'in 10 minutes', 'a "for N minutes" timer phrase is found');
+	my $plain = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', label => 'tea', at => $wrong },
+	}, 'set a timer for 10 minutes');
+	is(($plain->{'params'} || {})->{'when'}, 'in 10 minutes',
+		'a plain timer takes the words');
+	ok(!exists(($plain->{'params'} || {})->{'at'}), 'and drops the epoch');
+	ok(!exists(($plain->{'params'} || {})->{'kind'}),
+		'a plain timer stays a plain timer');
+
+	my $plain_ask = subs::guide_notification_action({
+		action => 'app', app => 'clock', do => 'timer',
+		params => { action => 'start', label => 'tea', at => $wrong },
+	}, 'set a timer');
+	is($plain_ask->{'action'}, 'ask', 'a timer with no readable time is a question too');
 }
 
 done_testing();

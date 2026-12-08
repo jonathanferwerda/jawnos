@@ -109,7 +109,8 @@ push @gb::app_actions_fallback, (
 			label => 'what the timer is for (start)',
 			app => 'the appointment to start when the notification fires (kind=notification) or to run during the timer (kind=timer)',
 			silent => 'start a silent notification instead of a ringing timer (start, 1)',
-			at => 'the moment the notification should fire, in epoch milliseconds (start)',
+			at => 'the exact moment in epoch milliseconds (internal; use when for a named time)',
+			when => 'a named time in the person\'s words for a notification ("in 10 minutes", "tomorrow at 9am"); the server resolves it - never compute an epoch',
 			kind => 'notification for a future notification with no appointment, or timer for a countdown (start)',
 			uuid => 'the timer to stop, delete or restore',
 			sound => 'the timer sound (start)',
@@ -118,7 +119,7 @@ push @gb::app_actions_fallback, (
 		},
 		required => {},
 		confirm => 'I can start that timer. Confirm it and I will.',
-		desc => 'start a timer, start a silent notification at a moment, or stop one; a reminder with no app is a silent notification here',
+		desc => 'start a timer, start a silent notification at a named time (use when in the person\'s words, or minutes/hours/seconds for a length; never compute an epoch), or stop one; a reminder with no app is a silent notification here',
 		speech => sub {
 			my ($d, $p) = @_;
 			$d = {} unless ref $d eq 'HASH';
@@ -136,7 +137,7 @@ push @gb::app_actions_fallback, (
 			my $action = $p->{'action'} // '';
 			return 'The timer is stopped.' if $action eq 'stop' || $action eq 'delete';
 			return 'The notification is set.' if ($p->{'kind'} // '') eq 'notification'
-				|| length($p->{'at'} // '');
+				|| length($p->{'at'} // '') || length($p->{'when'} // '');
 			return 'The timer is running.';
 		},
 	},
