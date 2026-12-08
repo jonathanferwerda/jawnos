@@ -3,6 +3,7 @@
    02_wallpaper.js
    03_screensaver.js
    04_zoom.js
+   05_restore.js
 [[/js-split]] */
 
 // The Display app. Three cards gather the per-device display choices that used
@@ -39,7 +40,9 @@ function displayOpener(timestamp) {
 		success: function(response) {
 			if (!response) { return; }
 			windowMaker(response.window || response);
-			displayBind();
+			// windowMaker may attach the window a tick later; the restore part
+			// binds it too, so this is only the fast path.
+			setTimeout(displayBind, 0);
 		}
 	});
 }
@@ -51,7 +54,8 @@ function displayBind() {
 	displayCatalog = { landscapes: [], house: [] };
 	try { displayState = JSON.parse(root.attr('data-state') || '{}') || {}; } catch (e) { displayState = {}; }
 	try { displayCatalog = JSON.parse(root.attr('data-catalog') || '{}') || {}; } catch (e) { displayCatalog = { landscapes: [], house: [] }; }
-	displaySignatorial = root.attr('data-signatorial') || '';
+	displaySignatorial = root.attr('data-signatorial')
+		|| (typeof signatorial !== 'undefined' ? signatorial : '');
 	displayMachineClass = root.attr('data-machine-class') || '';
 	displayDeviceInit();
 	displayMachinesInit();

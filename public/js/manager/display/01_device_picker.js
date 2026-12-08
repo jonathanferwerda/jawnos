@@ -11,7 +11,8 @@ var displayMachines = {};
 function displayDeviceInit() {
 	var root = $('#display');
 	if (!root.length) { return; }
-	displayCurrentDevice = root.attr('data-current') || displaySignatorial;
+	displayCurrentDevice = root.attr('data-current') || displaySignatorial
+		|| (typeof signatorial !== 'undefined' ? signatorial : '');
 	$(document).off('click', '.display_device_tab').on('click', '.display_device_tab', function() {
 		displayDeviceSelect($(this).attr('data-device'));
 	});
@@ -26,6 +27,9 @@ function displayMachinesInit() {
 	displayMachines = {};
 	var select = $('#display_machine_select');
 	if (!select.length) { return; }
+	// A rebind (a restored window, or the opener and the restore both firing)
+	// must not stack a second set of remote options.
+	select.find('option').filter(function () { return this.value !== ''; }).remove();
 	select.off('change').on('change', function() {
 		var key = $(this).val();
 		if (!key) {

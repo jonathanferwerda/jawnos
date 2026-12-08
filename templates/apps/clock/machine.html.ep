@@ -3,10 +3,11 @@
     taskbar clock use; the accounts, projects and span pickers are supplied by
     the Clock action. %>
     The controls are the desk's own time machine: the layout and sort pickers, the
-    shift and its scope, the movement and account/project filters, and the
-    background-image opacity. #time_machine and #timeshift are read by
-    manager.js and time_preview.js wherever they sit, so the Clock tab needs no
-    handler of its own; the accounts and projects come from the Clock action.
+    shift and its scope, the movement and account/project filters. #time_machine
+    and #timeshift are read by manager.js and time_preview.js wherever they sit,
+    so the Clock tab needs no handler of its own; the accounts and projects come
+    from the Clock action. The wallpaper and its opacity live in the Display app,
+    not here.
 
 			<button id="i" class="now">now</button>
 			<button id="calculate_it">M</button>
@@ -108,9 +109,6 @@
 					<option value="<%= $a->{'app'} %>"><%= $a->{'formatted_name'} %></option>
 				<% } %>
 			</select>
-			<br>
-			<input type="checkbox" id="background_images">Background
-			<input type="range" id="background_images_opacity" min="0" max="1" step=".05">Opacity
 			<br>
 			<span timestamp="<%= $c->session('warranty') %>" class="time"></span>
 

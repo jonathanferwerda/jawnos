@@ -171,23 +171,6 @@ $(document).on('change', '#accounts', function() {
 
 	debrief_setter();
 });
-$(document).on('change', '#background_images', function() {
-	var bgi = localStorage.getItem('background_images');
-	if (bgi == 'on') {
-		bgi = 'off';
-	}
-	else {
-		bgi = 'on';
-	}
-	localStorage.setItem('background_images', bgi);
-	debrief_setter();
-});
-$(document).on('change', '#background_images_opacity', function() {
-	var bgi = $(this).val();
-	localStorage.setItem('background_images_opacity', bgi);
-	$('#background').css({ 'opacity': bgi });
-	debrief_setter();
-});
 
 $(document).on('change', '#sorts', function() {
 	var sorts = $(this).val();

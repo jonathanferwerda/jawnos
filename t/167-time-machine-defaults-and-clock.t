@@ -1,4 +1,4 @@
-# tests-for: templates/apps/clock/machine.html.ep public/js/manager/keyboard/02_music_and_handlers.js public/js/manager/taskbar.js public/js/manager/printer_common.js public/js/manager/leaderboardprinter.js public/js/manager/clothesline/01_timeline.js lib/JawnOS/Controller/manager_misc6.pm
+# tests-for: templates/apps/clock/machine.html.ep public/js/manager/keyboard/02_music_and_handlers.js public/js/manager/taskbar.js public/js/manager/printer_common.js public/js/manager/leaderboardprinter.js public/js/manager/clothesline/01_timeline.js lib/JawnOS/Controller/manager_misc6.pm public/js/manager/manager/07_timeshift.js
 # covers:    A fresh browser starts on the desk with the time machine on All,
 #            15 minutes and a 3 s interval, and the header and taskbar clocks
 #            tick every second unless the view is held on one moment.
@@ -111,6 +111,15 @@ like($header, qr/typeof pseudonymHomeTapper == 'function'/,
 	'a background tap asks whether it landed on the dock');
 like($header, qr/pseudonymHomeTapper\(e\.clientX, e\.clientY\)/,
 	'and only the strip the tucked dock keeps on screen brings it back');
+
+# --- the legacy wallpaper controls are gone -------------------------------
+unlike($keyboard, qr/id="background_images"/,
+	'the clock pill no longer carries the legacy Background checkbox');
+unlike($maker, qr/background_images/,
+	'the clock bind no longer touches the legacy background toggle');
+my $timeshift = read_file("$root/public/js/manager/manager/07_timeshift.js");
+unlike($timeshift, qr/#background_images/,
+	'the legacy toggle handlers are gone from the time machine');
 
 # --- the scripts still parse ------------------------------------------------
 my $node = `command -v node 2>/dev/null`;

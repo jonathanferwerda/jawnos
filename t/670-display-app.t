@@ -130,6 +130,11 @@ like($picker_js, qr{Remote control is not available yet},
 	'a missing transport has a friendly message');
 my $display_js = read_file("$repo/public/js/manager/display.js");
 like($display_js, qr{/manager/display/save}, 'This device still saves locally');
+my $restore_js = read_file("$repo/public/js/manager/display/05_restore.js");
+like($restore_js, qr/displayBindIfPresent/, 'a restored Display window binds itself');
+like($restore_js, qr/MutationObserver/, 'a window inserted later binds when it appears');
+like($display_js, qr/typeof signatorial/, 'the bind falls back to the page signatorial');
+like($picker_js, qr/find\('option'\).*remove/, 'a rebind clears the old remote options');
 
 my $printer = read_file("$repo/public/js/manager/backgroundprinter.js");
 like($printer, qr{/file_open\?file=}, 'the backdrop painter can draw a house file');

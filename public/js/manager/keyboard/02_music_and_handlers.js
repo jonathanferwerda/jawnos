@@ -225,8 +225,6 @@ function initializer() {
 	var account = localStorage.getItem('account');
 	var room_check = localStorage.getItem('room_check');
 	var windshield_wiper = localStorage.getItem('windshield_wiper');
-	var background_images = localStorage.getItem('background_images');
-	var background_images_opacity = localStorage.getItem('background_images_opacity');
 	if (!scope) {
 		keyboard = 'none';
 		localStorage.setItem('keyboard', keyboard);
@@ -262,10 +260,6 @@ function initializer() {
 		$('#filter').val(filter);
 		$('#projects').val(project);
 		$('#accounts').val(account);
-		$('#background_images_opacity').val(background_images_opacity);
-		if (background_images == 'on') {
-			$('#background_images').prop('checked', true);
-		}
 	}
 	if ($('#layout').is(':visible')) {
 		$('#layout').val(layout);
