@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4843 - docs: add the affect/Self roadmap and record the Prolog decision
 - v0.1.4842 - display: retire the clock's wallpaper controls and bind restored Display windows
 - v0.1.4841 - guide: return a structured named-play result and fail nested steps
 - v0.1.4840 - health: add a Mood pill that charts the voice's energy over the week

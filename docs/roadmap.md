@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-02 on the tree at v0.1.4263 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4840 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -63,6 +63,7 @@ navigation applied at most every five seconds.
 | Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI | **later project**; toolkit open (platform D7 stands until a decision) |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
+| Prolog/Datalog reasoning layer | **evaluated, not built** — see `docs/affect-roadmap.md` |
 
 Revisit the rewrite if: third parties install it, Windows/macOS parity stays unmaintainable even
 bundled, or one worker is a measured bottleneck. Not because the code is Perl.
@@ -73,6 +74,7 @@ bundled, or one worker is a measured bottleneck. Not because the code is Perl.
 |---|---|---|
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan (long; sections listed there) |
+| `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |
 | `docs/infrastructure-roadmap.md` | **active but off-path** | hub/VPS/tailnet move |
