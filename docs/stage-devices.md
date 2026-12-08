@@ -209,8 +209,9 @@ still decides whether a sound step runs at all.
 The store is the table-backed `stage_device` collection; the sound driver does
 not add a table of its own.
 
-Only the IR and sound drivers are implemented. Network receivers, pin/relay/PWM
-outputs, DMX and lighting deliberately return unsupported in this slice.
+The IR, Sound and HTTP `network` drivers are implemented; the network command map is
+documented in `docs/stage-network-driver.md`. Pin/relay/PWM outputs, vendor
+network adapters, DMX and lighting deliberately return unsupported in this slice.
 
 ## The scene alias/referent index
 
@@ -275,9 +276,10 @@ access row was needed.
 ## Deliberately not built
 
 - The mode/DSP mapping for the sound driver: a mode is recorded and skipped.
-- A network receiver driver (Yamaha/Pioneer/Denon/Sonos/smart TV), pairing and
-  discovery. Its device fields (`protocol`, `commands`, `headers`) are already
-  preserved by the payload when another slice adds it.
+- A vendor network receiver adapter (Yamaha/Pioneer/Denon/Sonos/smart TV),
+  pairing and discovery. The generic HTTP command map has landed; its device
+  fields (`protocol`, `commands`, `headers`) are documented in
+  `docs/stage-network-driver.md`.
 - Pin, relay and PWM output through the embedded board.
 - DMX/Art-Net/sACN and the lighting engine.
 - Delete/tombstone; there is still no delete path for a device. Optimistic
@@ -290,7 +292,8 @@ access row was needed.
 ## Next step
 
 `stage_apply_step` now applies a resolved device volume and mute through Sound,
-and records a mode without pretending a DSP exists. The next engine-shaped
-change is the mode/DSP mapping (or a network receiver driver behind the same
-sound contract). The `stage_device` table has landed, so delete/tombstone is the
-next storage slice; the alias index and the IR driver do not need to move.
+sends a configured HTTP command through the network driver, and records a mode
+without pretending a DSP exists. The next engine-shaped change is the mode/DSP
+mapping or a vendor network adapter behind the same contract. The `stage_device`
+table has landed, so delete/tombstone is the next storage slice; the alias index
+and the IR driver do not need to move.

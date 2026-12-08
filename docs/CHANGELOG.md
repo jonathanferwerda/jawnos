@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4870 - stage: document the device table and network driver
+- Stage: add the network receiver driver behind the closed contract
+- Stage: move the device registry onto a real table
 - v0.1.4869 - health: wire the remaining surfaces and add the Today rest hint
 - v0.1.4868 - readings: mark media and house values for the Guide
 - v0.1.4867 - help: let the associate's forget-reading control be used from the keyboard

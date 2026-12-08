@@ -2,9 +2,9 @@
 
 This note records the first network receiver driver behind Stage's closed
 driver contract. It is the companion to `docs/stage-roadmap.md` sections 3.2–3.4,
-5 and 10.4. The device registry itself (the settings-backed `stage_device`
-collection, validation and the IR/sound drivers) is documented in
-`docs/stage-devices.md`; this file adds only what the network path changes.
+5 and 10.4. The device registry itself (the table-backed `stage_device` collection,
+validation and the IR/sound drivers) is documented in `docs/stage-devices.md`;
+this file adds only what the network path changes.
 
 ## What landed
 
