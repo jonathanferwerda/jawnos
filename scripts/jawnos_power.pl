@@ -17,10 +17,14 @@
 #   restore <json>             put back the daemons a takeover recorded
 #   manager                    name the power daemon still running, if any
 #
-# settings writes one logind drop-in (HandleLidSwitch*, IdleAction*) and sets the
-# screen timer through gsettings or xset. sleep runs systemctl with one fixed
-# word. Every subcommand validates its own arguments, so a request value cannot
-# become part of a command.
+# settings writes one logind drop-in (HandleLidSwitch*, LidSwitchIgnoreInhibited,
+# IdleAction*) and sets the screen timer through gsettings or xset. Its fifth
+# argument, own, makes JawnOS the lid owner: logind then acts even while a
+# desktop holds the lid inhibitor, the desktop's own lid action is set to
+# nothing (and recorded), and the kernel is asked for deep S3 instead of the
+# default s2idle. A later settings call with own=0 puts all three back. sleep
+# runs systemctl with one fixed word. Every subcommand validates its own
+# arguments, so a request value cannot become part of a command.
 #
 # Every answer is a JSON object. A machine with no cpufreq control answers
 # { ok => 1, supported => 0, reason => ... } rather than failing: "this machine
@@ -43,6 +47,15 @@ $ETC = '/' if $ETC eq '';
 my $DRY = $ENV{'JAWNOS_POWER_DRY_RUN'} ? 1 : 0;
 
 my $JSON = JSON::PP->new->utf8(1)->canonical(1);
+
+# Where the prior desktop lid action and the prior mem_sleep word are kept so a
+# release can put the machine back. The lid record belongs to the session user;
+# the depth record is written by the root pass that can open /sys.
+my $HOME = $ENV{'HOME'} || '';
+my $LID_STATE = $ENV{'JAWNOS_POWER_LID_STATE'}
+	|| (length $HOME ? "$HOME/.local/state/jawnos/power-lid.json" : '');
+my $DEPTH_STATE = $ENV{'JAWNOS_POWER_DEPTH_STATE'}
+	|| (($ENV{'JAWNOS_POWER_RUN'} || '/run') . '/jawnos-power-mem-sleep.json');
 
 # What each plan asks the machine to do. The governor list is a preference
 # order: the first one this kernel offers wins, so the same plan works on an
@@ -609,6 +622,21 @@ sub run_command {
 	return { ok => $status == 0 ? 1 : 0, command => \@args, status => $status };
 }
 
+# Run an argument list and keep its stdout. xfconf-query answers a read on
+# stdout, and the answer is the only way to learn the desktop's current lid
+# action before JawnOS changes it.
+sub capture_command {
+	my (@args) = @_;
+	return { ok => 1, command => \@args, dry_run => 1, output => '' } if $DRY;
+	my $pid = open(my $fh, '-|', @args);
+	return { ok => 0, error => 'could not start ' . $args[0], command => \@args } unless defined $pid;
+	local $/;
+	my $output = <$fh> // '';
+	close $fh;
+	my $status = $? >> 8;
+	return { ok => $status == 0 ? 1 : 0, command => \@args, status => $status, output => $output };
+}
+
 # The daemons that re-apply their own power profile. Once JawnOS writes the CPU
 # and the sleep rules, a second daemon doing the same is two writers racing, so
 # a real plan asks systemd to stop it. The unit is left enabled, so a reboot
@@ -718,26 +746,28 @@ sub manager {
 # A logind drop-in is one small file. The docked case is always ignore: the
 # lid row is about a real lid, not a dock that reports itself closed.
 sub logind_text {
-	my ($sleep, $lid, $type) = @_;
+	my ($sleep, $lid, $type, $own) = @_;
 	my $idle = $sleep > 0 ? $SLEEP_WORD{$type} : 'ignore';
 	my $sec = $sleep > 0 ? $sleep . 'min' : 'infinity';
 	my $lidword = $LID_WORD{$lid};
+	my $inhibit = $own ? 'no' : 'yes';
 	return join('',
 		"# Written by JawnOS Power. This file is replaced when the settings change.\n",
 		"[Login]\n",
 		"HandleLidSwitch=$lidword\n",
 		"HandleLidSwitchExternalPower=$lidword\n",
 		"HandleLidSwitchDocked=ignore\n",
+		"LidSwitchIgnoreInhibited=$inhibit\n",
 		"IdleAction=$idle\n",
 		"IdleActionSec=$sec\n",
 	);
 }
 
 sub write_logind {
-	my ($sleep, $lid, $type) = @_;
+	my ($sleep, $lid, $type, $own) = @_;
 	my $dir = "$ETC/systemd/logind.conf.d";
 	my $path = "$dir/jawnos-power.conf";
-	my $text = logind_text($sleep, $lid, $type);
+	my $text = logind_text($sleep, $lid, $type, $own);
 	my $changed = (slurp($path) eq $text) ? 0 : 1;
 	my $reloaded = 0;
 	if ($changed && !$DRY) {
@@ -755,6 +785,149 @@ sub write_logind {
 		}
 	}
 	return { ok => 1, path => $path, changed => $changed, reloaded => $reloaded, text => $text };
+}
+
+# The desktop's own lid handler. XFCE keeps a block inhibitor on the lid switch,
+# so logind defers to it even when HandleLidSwitch is set. When JawnOS owns the
+# lid it records the desktop's two lid actions, sets both to 0 (nothing), and the
+# drop-in's LidSwitchIgnoreInhibited=no lets logind act. A release puts the
+# recorded values back.
+sub lid_props {
+	return (
+		'/xfce4-power-manager/lid-action-on-ac',
+		'/xfce4-power-manager/lid-action-on-battery',
+	);
+}
+
+sub lid_prior_read {
+	return {} unless length $LID_STATE;
+	my $data = eval { JSON::PP::decode_json(slurp($LID_STATE)) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub lid_prior_write {
+	my ($prior) = @_;
+	return 0 unless length $LID_STATE;
+	(my $dir = $LID_STATE) =~ s{/[^/]+$}{};
+	File::Path::make_path($dir) if length $dir;
+	open my $fh, '>', $LID_STATE or return 0;
+	print {$fh} $JSON->encode($prior);
+	close $fh;
+	return 1;
+}
+
+sub xfconf_get {
+	my ($path) = @_;
+	my $xfconf = command_path('xfconf-query');
+	return undef unless $xfconf;
+	my $run = capture_command($xfconf, '-c', 'xfce4-power-manager', '-p', $path);
+	return undef unless $run->{'ok'};
+	my $value = trim($run->{'output'});
+	return $value =~ /^\d+$/ ? $value + 0 : undef;
+}
+
+sub xfconf_set {
+	my ($path, $value) = @_;
+	my $xfconf = command_path('xfconf-query');
+	return 0 unless $xfconf;
+	return run_command($xfconf, '-c', 'xfce4-power-manager', '-p', $path, '-s', $value)->{'ok'} ? 1 : 0;
+}
+
+sub own_lid {
+	return { ok => 1, skipped => 1, reason => 'the root pass leaves the desktop to the session' }
+		if $ENV{'SUDO_USER'};
+	return { ok => 1, supported => 0, reason => 'no session state path' } unless length $LID_STATE;
+	my ($ac, $battery) = lid_props();
+	my $prior_ac = xfconf_get($ac);
+	my $prior_battery = xfconf_get($battery);
+	return { ok => 1, supported => 0, reason => 'no xfconf lid handler' }
+		unless defined $prior_ac || defined $prior_battery;
+	# Keep the first record: a second own must not replace the values JawnOS
+	# found with the zero it wrote.
+	my $prior = lid_prior_read();
+	$prior->{'ac'} = $prior_ac if defined $prior_ac && !exists $prior->{'ac'};
+	$prior->{'battery'} = $prior_battery if defined $prior_battery && !exists $prior->{'battery'};
+	lid_prior_write($prior);
+	my @changed;
+	push @changed, 'ac' if defined $prior_ac && xfconf_set($ac, 0);
+	push @changed, 'battery' if defined $prior_battery && xfconf_set($battery, 0);
+	return { ok => 1, supported => 1, prior => $prior, changed => \@changed };
+}
+
+sub release_lid {
+	return { ok => 1, skipped => 1, reason => 'the root pass leaves the desktop to the session' }
+		if $ENV{'SUDO_USER'};
+	return { ok => 1, supported => 0, reason => 'no session state path' } unless length $LID_STATE;
+	my $prior = lid_prior_read();
+	return { ok => 1, supported => 0, reason => 'no lid record' } unless %{$prior};
+	my ($ac, $battery) = lid_props();
+	my @restored;
+	push @restored, 'ac' if defined $prior->{'ac'} && xfconf_set($ac, $prior->{'ac'});
+	push @restored, 'battery' if defined $prior->{'battery'} && xfconf_set($battery, $prior->{'battery'});
+	unlink $LID_STATE;
+	return { ok => 1, supported => 1, restored => \@restored };
+}
+
+# The suspend depth. /sys/power/mem_sleep offers s2idle and, on a machine whose
+# firmware has real S3, deep. The default is s2idle, which leaves the machine
+# warm and lets a controller wake it. Owning the machine means asking for deep
+# and recording the word to put back.
+sub depth_path {
+	my $path = "$ROOT/power/mem_sleep";
+	return -e $path ? $path : undef;
+}
+
+sub depth_current {
+	my $text = slurp(depth_path() // '');
+	my @words = $text =~ /([A-Za-z0-9_-]+)/g;
+	my ($current) = $text =~ /\[([A-Za-z0-9_-]+)\]/;
+	return (\@words, $current);
+}
+
+sub depth_prior_read {
+	my $data = eval { JSON::PP::decode_json(slurp($DEPTH_STATE)) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub depth_prior_write {
+	my ($prior) = @_;
+	(my $dir = $DEPTH_STATE) =~ s{/[^/]+$}{};
+	File::Path::make_path($dir) if length $dir;
+	open my $fh, '>', $DEPTH_STATE or return 0;
+	print {$fh} $JSON->encode($prior);
+	close $fh;
+	return 1;
+}
+
+sub deepen {
+	my $path = depth_path();
+	return { ok => 1, supported => 0, reason => 'this kernel has no mem_sleep' } unless $path;
+	my ($words, $current) = depth_current();
+	return { ok => 1, supported => 0, reason => 'this kernel offers no deep suspend' }
+		unless grep { $_ eq 'deep' } @{$words};
+	my $prior = depth_prior_read();
+	$prior->{'word'} = $current if defined $current && !exists $prior->{'word'};
+	depth_prior_write($prior) if defined $prior->{'word'};
+	return { ok => 1, supported => 1, word => 'deep', changed => 0 } if ($current // '') eq 'deep';
+	return { ok => 0, error => 'permission', needs_sudo => 1, path => $path }
+		unless write_value($path, 'deep');
+	return { ok => 1, supported => 1, word => 'deep', changed => 1 };
+}
+
+sub release_depth {
+	my $path = depth_path();
+	return { ok => 1, supported => 0, reason => 'this kernel has no mem_sleep' } unless $path;
+	my $prior = depth_prior_read();
+	return { ok => 1, supported => 0, reason => 'no depth record' } unless defined $prior->{'word'};
+	my (undef, $current) = depth_current();
+	if (($current // '') eq $prior->{'word'}) {
+		unlink $DEPTH_STATE;
+		return { ok => 1, supported => 1, word => $prior->{'word'}, changed => 0 };
+	}
+	return { ok => 0, error => 'permission', needs_sudo => 1, path => $path }
+		unless write_value($path, $prior->{'word'});
+	unlink $DEPTH_STATE;
+	return { ok => 1, supported => 1, word => $prior->{'word'}, changed => 1 };
 }
 
 # The screen timer is best effort and must never be claimed when neither tool
@@ -796,36 +969,45 @@ sub apply_screen {
 }
 
 sub settings {
-	my ($screen, $sleep, $lid, $type) = @_;
+	my ($screen, $sleep, $lid, $type, $own) = @_;
 	return failure('unknown screen timeout')
 		unless defined $screen && $screen =~ /^\d+$/ && (grep { $_ == $screen } @SCREEN_MINUTES);
 	return failure('unknown sleep timeout')
 		unless defined $sleep && $sleep =~ /^\d+$/ && (grep { $_ == $sleep } @SLEEP_MINUTES);
 	return failure('unknown lid action') unless defined $lid && exists $LID_WORD{$lid};
 	return failure('unknown sleep type') unless defined $type && exists $SLEEP_WORD{$type};
+	$own = $own ? 1 : 0;
 
 	# Sudo retries the whole helper for the root-owned drop-in; the screen timer
-	# belongs to the session user and was already set by the first run.
+	# and the desktop lid action belong to the session user and were already set
+	# by the first run.
 	my $screen_answer = $ENV{'SUDO_USER'}
 		? { supported => 1, skipped => 1, reason => 'the screen timer is set in the session, not as root' }
 		: apply_screen($screen);
-	my $logind = write_logind($sleep, $lid, $type);
+	my $desktop_lid = $own ? own_lid() : release_lid();
+	my $logind = write_logind($sleep, $lid, $type, $own);
+	my $depth = $own ? deepen() : release_depth();
 	my %answer = (
 		logind => $logind,
 		screen => $screen_answer,
+		desktop_lid => $desktop_lid,
+		suspend_depth => $depth,
 		sleep => {
 			timeout => $sleep + 0,
 			lid_action => $lid,
 			sleep_type => $type,
 		},
 	);
-	if ($logind->{'ok'}) {
+	my $needs_root = ref $depth eq 'HASH' && $depth->{'needs_sudo'} ? 1 : 0;
+	if ($logind->{'ok'} && !$needs_root) {
 		$answer{'ok'} = 1;
 	}
 	else {
 		$answer{'ok'} = 0;
-		$answer{'error'} = $logind->{'error'} || 'the login settings could not be written';
-		$answer{'needs_sudo'} = 1 if $logind->{'needs_sudo'};
+		$answer{'error'} = $logind->{'error'}
+			|| (ref $depth eq 'HASH' && $depth->{'error'})
+			|| 'the login settings could not be written';
+		$answer{'needs_sudo'} = 1 if $logind->{'needs_sudo'} || $needs_root;
 	}
 	emit(\%answer);
 }
@@ -862,7 +1044,7 @@ elsif ($command eq 'apply') {
 	apply(shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'settings') {
-	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
+	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'sleep') {
 	sleep_now(shift @ARGV);

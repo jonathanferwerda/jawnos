@@ -36,6 +36,7 @@ make_path(
 	"$proc/acpi/button/lid/LID0",
 );
 write_file("$sys/power/state", "freeze mem disk\n");
+write_file("$sys/power/mem_sleep", "[s2idle] deep\n");
 write_file("$sys/class/power_supply/BAT0/type", "Battery\n");
 write_file("$sys/class/power_supply/BAT0/capacity", "50\n");
 write_file("$sys/class/power_supply/BAT0/status", "Discharging\n");
@@ -51,6 +52,37 @@ sub fake_command {
 fake_command($bin, 'systemctl');
 my $systemctl = fake_command($bin_screen, 'systemctl');
 my $gsettings = fake_command($bin_screen, 'gsettings');
+
+# A fake xfconf-query: it logs the argument list and keeps one file per
+# property, so a read returns what a previous write stored.
+my $xfconf_store = tempdir(CLEANUP => 1);
+write_file("$xfconf_store/ac", "1\n");
+write_file("$xfconf_store/battery", "1\n");
+my $xfconf = "$bin_screen/xfconf-query";
+write_file($xfconf, <<'SH');
+#!/bin/sh
+printf 'xfconf-query|%s\n' "$*" >> "$FAKE_LOG"
+prop=; set=; assign=0
+while [ $# -gt 0 ]; do
+	case "$1" in
+		-p) prop=$2; shift 2 ;;
+		-s) set=$2; assign=1; shift 2 ;;
+		*) shift ;;
+	esac
+done
+case "$prop" in
+	*/lid-action-on-ac) key=ac ;;
+	*/lid-action-on-battery) key=battery ;;
+	*) key=other ;;
+esac
+if [ "$assign" = 1 ]; then
+	printf '%s\n' "$set" > "$FAKE_STORE/$key"
+elif [ -f "$FAKE_STORE/$key" ]; then
+	IFS= read -r value < "$FAKE_STORE/$key"
+	printf '%s\n' "$value"
+fi
+SH
+chmod 0755, $xfconf;
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_PROC'} = $proc;
@@ -166,8 +198,8 @@ no warnings 'redefine';
 	ok($saved->{'ok'}, 'a supported block is saved');
 	ok($saved->{'applied'}{'dry_run'}, 'the dry run does not write the machine');
 	is_deeply($saved->{'applied'}{'command'},
-		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate'],
-		'the fixed settings command carries the four values');
+		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate', 1],
+		'the fixed settings command carries the four values and ownership');
 	my $stored = decode_json(read_file("$scratch/config.json"));
 	is($stored->{'sleep'}{'screen_timeout'}, 10, 'the screen timeout is persisted');
 	is($stored->{'sleep'}{'sleep_timeout'}, 15, 'the sleep timeout is persisted');
@@ -218,8 +250,8 @@ no warnings 'redefine';
 		});
 		ok($live->{'applied'}{'dry_run'}, 'the profile in effect is written at once');
 		is_deeply($live->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend'],
-			'the fixed settings command carries the profile block');
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend', 1],
+			'the fixed settings command carries the profile block and ownership');
 	}
 
 	my $now = subs::power_sleep_now('suspend');
@@ -246,7 +278,7 @@ no warnings 'redefine';
 		ok($controller->{'ok'}, 'a controller saves its screen timeout');
 		is($controller->{'sleep_ignored'}, 1, 'and reports the sleep timeout ignored');
 		is_deeply($controller->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend'],
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend', 0],
 			'logind is told the controller has no idle sleep');
 	}
 }
@@ -278,6 +310,10 @@ sub helper {
 	local $ENV{'PATH'} = $want{'path'} || $bin;
 	local $ENV{'DISPLAY'} = $want{'display'} || '';
 	local $ENV{'SUDO_USER'} = $want{'sudo_user'} || '';
+	local $ENV{'FAKE_LOG'} = $log;
+	local $ENV{'FAKE_STORE'} = $xfconf_store;
+	local $ENV{'JAWNOS_POWER_LID_STATE'} = "$scratch/lid.json";
+	local $ENV{'JAWNOS_POWER_DEPTH_STATE'} = "$scratch/depth.json";
 	my $script = "$root/scripts/jawnos_power.pl";
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err, $^X, $script, @args);
@@ -308,6 +344,7 @@ sub helper {
 	like($bytes, qr/^HandleLidSwitchDocked=ignore$/m, 'a docked lid is ignored');
 	like($bytes, qr/^IdleAction=hibernate$/m, 'the idle action follows the sleep type');
 	like($bytes, qr/^IdleActionSec=10min$/m, 'the idle timeout is in minutes');
+	like($bytes, qr/^LidSwitchIgnoreInhibited=yes$/m, 'a plain write leaves the lid to the desktop');
 	is($settings->{'screen'}{'supported'}, 1, 'gsettings is reported supported');
 	is($settings->{'screen'}{'method'}, 'gsettings', 'and is the method used');
 	is_deeply($settings->{'screen'}{'command'},
@@ -340,6 +377,38 @@ sub helper {
 	is($bad_screen->{'ok'}, 0, 'an unknown screen timeout is refused by the helper');
 	my $bad_lid = helper(etc => "$scratch/etc_bad", args => ['settings', 5, 10, 'explode', 'suspend']);
 	is($bad_lid->{'ok'}, 0, 'an unknown lid action is refused by the helper');
+}
+
+# --- owning the lid and the suspend depth -----------------------------------
+# A plan JawnOS manages takes the lid from the desktop and asks the kernel for
+# deep S3. The release puts the desktop's action and the kernel's word back.
+{
+	write_file($log, '');
+	write_file("$sys/power/mem_sleep", "[s2idle] deep\n");
+	unlink "$scratch/lid.json";
+	unlink "$scratch/depth.json";
+	my $own = helper(path => $bin_screen, etc => "$scratch/etc_own",
+		args => ['settings', 0, 0, 'suspend', 'suspend', 1]);
+	ok($own->{'ok'}, 'owning the lid succeeds');
+	like($own->{'logind'}{'text'}, qr/^LidSwitchIgnoreInhibited=no$/m,
+		'owning asks logind to act through the desktop inhibitor');
+	is($own->{'suspend_depth'}{'word'}, 'deep', 'the suspend depth is deep');
+	is(read_file("$sys/power/mem_sleep"), "deep\n", 'the kernel is told deep');
+	is($own->{'desktop_lid'}{'prior'}{'ac'}, 1, 'the desktop lid action is recorded');
+	is(read_file("$xfconf_store/ac"), "0\n",
+		'the desktop lid action is set to nothing');
+	like(read_file($log), qr/^xfconf-query\|.* -s 0$/m, 'xfconf was asked to yield the lid');
+
+	my $release = helper(path => $bin_screen, etc => "$scratch/etc_own",
+		args => ['settings', 0, 0, 'suspend', 'suspend', 0]);
+	ok($release->{'ok'}, 'releasing the lid succeeds');
+	like($release->{'logind'}{'text'}, qr/^LidSwitchIgnoreInhibited=yes$/m,
+		'releasing lets the desktop keep the lid');
+	is(read_file("$sys/power/mem_sleep"), "s2idle\n", 'the kernel depth is put back');
+	is(read_file("$xfconf_store/ac"), "1\n",
+		'the desktop lid action is put back');
+	ok(!-e "$scratch/lid.json", 'the lid record is cleared');
+	ok(!-e "$scratch/depth.json", 'the depth record is cleared');
 }
 
 # --- the sleep command -----------------------------------------------------

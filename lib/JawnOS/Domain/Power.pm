@@ -948,9 +948,16 @@ sub power_apply_plan {
 	if ($plan ne 'auto') {
 		my ($sleep_answer, $ignored) = &power_sleep_write(
 			&power_sleep_block($config, $plan),
+			undef,
+			1,
 		);
 		$result{'sleep'} = { %{$sleep_answer}, plan => $plan, sleep_ignored => $ignored };
 		$result{'takeover'} = &power_takeover();
+	}
+	else {
+		# Auto leaves the lid and the suspend depth to the machine, exactly as it
+		# leaves the CPU and the competing daemons alone.
+		$result{'sleep'} = &power_sleep_release();
 	}
 	# The power limit and the ceiling belong to the machine, not to a plan, and
 	# the master switch is already on for every caller - so Auto restores them too.
@@ -1063,19 +1070,24 @@ sub power_sleep_block {
 # writes one either: its Leave menu does not offer Sleep (a system suspend would
 # take the radios down), and logind's own idle action must not become the timer
 # the menu refuses. That also defuses a nonzero value left in an older row.
+# `own` is set when JawnOS is the lid owner: the helper then bypasses the
+# desktop's lid inhibitor, yields the desktop's own lid action, and asks the
+# kernel for deep S3. A controller or a machine with no lid never owns one.
 sub power_sleep_write {
-	my ($block, $capabilities) = @_;
+	my ($block, $capabilities, $own) = @_;
 	$capabilities = &power_sleep_capabilities() unless ref $capabilities eq 'HASH';
 	my $types = ref $capabilities->{'types'} eq 'ARRAY' ? $capabilities->{'types'} : [];
 	my $requested = $block->{'sleep_timeout'} // 0;
 	my $controller = (&subs::device_setter() || '') eq 'controller';
 	my $effective_sleep = (!$controller && @{$types}) ? $requested : 0;
+	my $own_effective = ($own && !$controller && $capabilities->{'lid'} && @{$types}) ? 1 : 0;
 	my $answer = &power_helper(
 		'settings',
 		$block->{'screen_timeout'},
 		$effective_sleep,
 		$block->{'lid_action'},
 		$block->{'sleep_type'},
+		$own_effective,
 	);
 	return ($answer, $effective_sleep == $requested ? 0 : 1);
 }
@@ -1134,7 +1146,12 @@ sub power_sleep_set {
 		applied => undef,
 		sleep_ignored => 0,
 	} unless $in_effect;
-	my ($answer, $ignored) = &power_sleep_write($sleep, $capabilities);
+	my $last = &power_last_applied();
+	my $current_plan = $per_plan
+		? $plan
+		: (&power_plan_valid($last->{'plan'}) ? $last->{'plan'} : 'balanced');
+	my $own = ($config->{'manage'} && $current_plan ne 'auto') ? 1 : 0;
+	my ($answer, $ignored) = &power_sleep_write($sleep, $capabilities, $own);
 	return {
 		%{$answer},
 		ok => $answer->{'ok'} ? 1 : 0,
@@ -1143,6 +1160,17 @@ sub power_sleep_set {
 		capabilities => $capabilities,
 		sleep_ignored => $ignored,
 	};
+}
+
+# Put the lid and the suspend depth back in the desktop's and the kernel's
+# hands. Management off and an Auto plan both use it; the write is idempotent.
+sub power_sleep_release {
+	my $config = &power_config();
+	my $last = &power_last_applied();
+	my $source = (($last->{'source'} || '') eq 'battery') ? 'battery' : 'ac';
+	my $plan = &power_plans_for_source($config, $source)->{'plan'};
+	my ($answer, $ignored) = &power_sleep_write(&power_sleep_block($config, $plan), undef, 0);
+	return { %{$answer}, sleep_ignored => $ignored };
 }
 
 sub power_sleep_now {
@@ -1402,14 +1430,16 @@ sub power_takeover {
 # helper says they are running again; a failed restore stays for the next
 # uncheck, quit or start.
 sub power_release_takeover {
+	my $sleep = &power_sleep_release();
 	my $ledger = &power_takeover_state();
-	return { ok => 1, released => 0, units => [], restored => [] } unless @{$ledger};
+	return { ok => 1, released => 0, units => [], restored => [], sleep => $sleep } unless @{$ledger};
 	my $answer = &power_helper('restore', encode_json($ledger));
 	&power_takeover_state_save([]) if ref $answer eq 'HASH' && $answer->{'ok'};
 	return {
 		%{ ref $answer eq 'HASH' ? $answer : { ok => 0, error => 'the power daemons could not be restored' } },
 		released => scalar @{$ledger},
 		units => [ map { $_->{'unit'} } @{$ledger} ],
+		sleep => $sleep,
 	};
 }
 
