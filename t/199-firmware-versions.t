@@ -259,6 +259,34 @@ like(read_file("$root/lib/JawnOS/Domain/Loader.pm"), qr/\bfirmware_target_versio
 
 	my ($brc2) = run($bump_script, '--root', $repo, '--sync', '--house', 'banana');
 	isnt($brc2, 0, 'an unreadable house version is refused');
+
+	# The syncs above changed the VERSION files without committing them; commit
+	# that state so the only working-tree change below is the firmware edit.
+	git($repo, 'add', '.');
+	git($repo, 'commit', '-qm', 'versions synced');
+	# --- the bump can run before the commit --------------------------------
+	# An agent bumps and stages before it commits, so the working tree, not only
+	# HEAD, has to decide what changed; otherwise the pre-build bump sees nothing
+	# and the landing bumps a version the image was not built with.
+	write_file("$repo/jw/jw_01_globals.ino", "// watch, edited but not committed\n");
+	my ($dirtyrc, $dirtyout) = run($bump_script, '--root', $repo, '--sync',
+		'--from', 'HEAD', '--house', '0.3.1');
+	is($dirtyrc, 0, 'sync runs on an uncommitted edit');
+	like($dirtyout, qr/watch 0\.3\.0 -> 0\.3\.1 \(jw firmware changed\)/,
+		'an uncommitted firmware edit takes the patch bump');
+	is(read_file("$repo/jw/VERSION"), "0.3.1\n", 'and the file moves before the commit');
+	git($repo, 'add', '.');
+	git($repo, 'commit', '-qm', 'watch, bumped before the commit');
+
+	# A new source file is untracked until it is added; it changes the image
+	# too, so it must count.
+	write_file("$repo/jw/jw_99_extra.ino", "// a new watch source\n");
+	my ($newrc, $newout) = run($bump_script, '--root', $repo, '--sync',
+		'--from', 'HEAD', '--house', '0.3.2');
+	is($newrc, 0, 'sync runs on an untracked source');
+	like($newout, qr/watch 0\.3\.1 -> 0\.3\.2 \(jw firmware changed\)/,
+		'a new untracked source also takes the patch bump');
+	is(read_file("$repo/jw/VERSION"), "0.3.2\n", 'and the file moves again');
 }
 
 # --- the house can move a minor or a major ----------------------------------

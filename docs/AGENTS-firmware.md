@@ -19,7 +19,7 @@ unstaged build means an OTA sends the previous firmware.
   look stale. **A board's patch moves when its firmware changes and nothing else moves it**; the
   lander does this for you (`scripts/fw_bump.pl --sync`, run from `agent_land.pl`): a landing that
   touched a board's firmware sources bumps that board's patch, unless the branch already bumped it by
-  hand. Then build and stage. `perl scripts/fw_bump.pl deck|watch|alarmclock` bumps one by hand and
+  hand. **Bump before the build, not after the landing:** for a firmware change run `perl scripts/stage_firmware.pl --build --bump --target watch --from origin/working` (add `--target` for one board, or omit it to build and stage all). Run it before you commit so the bump rides with the change; `--bump` moves the patch before the build, and the lander's `--sync` sees the branch's bump and keeps it - so one build/stage serves both the branch and the landed tree. `perl scripts/fw_bump.pl deck|watch|alarmclock` bumps one by hand and
   `--list` shows all three.
 - **The major.minor follows the house.** The house counter is `scripts/version_bump.pl` (`--minor`,
   `--major`, patch by default; the lander runs it without arguments). A board on an older major.minor

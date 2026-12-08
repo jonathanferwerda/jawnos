@@ -109,18 +109,33 @@ if (length $common) {
 	}
 }
 
-# What the landing touched under a board's project, as repo-relative paths. A
-# missing ref (a fixture, or a tree with no git) is not an error: nobody can say
-# what changed, so only the scheme is reconciled.
+# What changed under a board's project, as repo-relative paths. The diff is
+# taken against the working tree, not HEAD: an agent bumps and stages before it
+# commits, so an uncommitted firmware edit must still move the patch. A new
+# source file is untracked until it is added, and it changes the image too, so
+# the untracked list counts. A missing ref (a fixture, or a tree with no git) is
+# not an error: nobody can say what changed, so only the scheme is reconciled.
 sub changed_paths {
 	my ($project) = @_;
 	return () unless defined $from && length $from;
-	open(my $fh, '-|', 'git', '-C', $root, 'diff', '--name-only', $from, 'HEAD', '--', $project)
+	my @paths;
+	open(my $fh, '-|', 'git', '-C', $root, 'diff', '--name-only', $from, '--', $project)
 		or return ();
-	my @paths = <$fh>;
+	while (my $line = <$fh>) {
+		chomp $line;
+		push @paths, $line if length $line;
+	}
 	close $fh;
 	return () if $? != 0;
-	chomp @paths;
+	# The lander runs on a clean train worktree, so this adds nothing there; in
+	# an agent's tree it catches a source that has not been `git add`ed yet.
+	if (open(my $uh, '-|', 'git', '-C', $root, 'ls-files', '--others', '--exclude-standard', '--', $project)) {
+		while (my $line = <$uh>) {
+			chomp $line;
+			push @paths, $line if length $line;
+		}
+		close $uh;
+	}
 	return @paths;
 }
 

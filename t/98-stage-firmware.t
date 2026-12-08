@@ -166,4 +166,28 @@ sub stage {
 	is(read_file($ota), "two\n", 'as does the image itself');
 }
 
+# --- --target stages only the board named -----------------------------------
+{
+	my $tree = tempdir(CLEANUP => 1);
+	make_path("$tree/jp/alarmclock/.pio/build/pico2w");
+	make_path("$tree/jt/.pio/build/deck");
+	make_path("$tree/jw/.pio/build/watch");
+	write_file("$tree/VERSION", "9.9.9\n");
+	write_file("$tree/jp/alarmclock/.pio/build/pico2w/firmware.bin", "pico\n");
+	write_file("$tree/jt/.pio/build/deck/firmware.bin", "deck\n");
+	write_file("$tree/jw/.pio/build/watch/firmware.bin", "watch\n");
+
+	my ($rc, $out) = stage('--root', $tree, '--target', 'watch');
+	is($rc, 0, 'a targeted stage runs');
+	like($out, qr/1 firmware target\(s\) staged/, 'one target is staged');
+	ok(-f "$tree/jw/build/watch/firmware.bin", 'the watch is staged');
+	ok(!-e "$tree/jt/build/deck/firmware.bin", 'the deck is not touched');
+	ok(!-e "$tree/jp/alarmclock/build/rp2040.rp2040.rpipico2w/alarmclock.ino.bin",
+		'nor the Pico');
+
+	my ($brc, undef, $berr) = stage('--root', $tree, '--target', 'toaster');
+	isnt($brc, 0, 'an unknown target is refused');
+	like($berr, qr/unknown target/, 'and named');
+}
+
 done_testing();

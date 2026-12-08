@@ -7,10 +7,19 @@
 #
 #   perl scripts/stage_firmware.pl            # copy the current build
 #   perl scripts/stage_firmware.pl --build    # run pio run -j 4 first
+#   perl scripts/stage_firmware.pl --build --bump --target watch --from origin/working
+#                                            # bump the board patch BEFORE the
+#                                            # build, so the landing keeps it
 #   perl scripts/stage_firmware.pl --verify   # change nothing; exit 1 if the
 #                                            # staged image is not this version
 #   perl scripts/stage_firmware.pl --root DIR # stage into another tree (a test,
 #                                             # or a copy of the checkout)
+#
+# --target NAME (repeatable, or a comma list) limits the run to one board, so a
+# watch change does not rebuild or restage the deck and the Pico. --bump runs
+# scripts/fw_bump.pl --sync --from <ref> first: the board whose firmware changed
+# takes its patch bump before the build, and the lander keeps a patch the branch
+# already bumped, so one build/stage serves both the branch and the landing.
 #
 # Each copy is accompanied by <dest>.json: the version it was built from (the
 # firmware project's own VERSION), the sha256 of the bytes, the size and when it
@@ -35,16 +44,28 @@ use File::Slurp qw(read_file);
 use JSON::PP ();
 
 my $root   = abs_path("$RealBin/..");
-my $build  = grep { $_ eq '--build' } @ARGV;
-my $verify = grep { $_ eq '--verify' } @ARGV;
+my $build  = 0;
+my $verify = 0;
+my $bump   = 0;
+my $from   = 'origin/working';
+my @wanted;
 
 # --root stages into another checkout. It exists so this can be tested (and so a
 # release tree can be staged without cd-ing into it); the default is the repo the
 # script lives in.
-for my $i (0 .. $#ARGV) {
-	next unless $ARGV[$i] eq '--root' && defined $ARGV[ $i + 1 ] && length $ARGV[ $i + 1 ];
-	$root = abs_path($ARGV[ $i + 1 ]) || $ARGV[ $i + 1 ];
-	last;
+for (my $i = 0; $i <= $#ARGV; $i++) {
+	my $arg = $ARGV[$i];
+	if ($arg eq '--build')  { $build = 1; next }
+	if ($arg eq '--verify') { $verify = 1; next }
+	if ($arg eq '--bump')   { $bump = 1; next }
+	if ($arg eq '--root' && defined $ARGV[$i + 1]) {
+		$root = abs_path($ARGV[++$i]) || $ARGV[$i];
+		next;
+	}
+	if ($arg eq '--from' && defined $ARGV[$i + 1]) { $from = $ARGV[++$i]; next }
+	if ($arg eq '--target' && defined $ARGV[$i + 1]) { push @wanted, split /,/, $ARGV[++$i]; next }
+	if ($arg =~ /^--from=(.+)$/)   { $from = $1; next }
+	if ($arg =~ /^--target=(.+)$/) { push @wanted, split /,/, $1; next }
 }
 
 my @targets = (
@@ -73,6 +94,18 @@ my @targets = (
 		dest    => 'jw/build/watch/firmware.bin',
 	},
 );
+
+# A targeted run only builds and stages the boards named; the others' staged
+# images are left exactly as they are. This is what keeps a watch change from
+# restaging a stale deck build on the same machine.
+if (@wanted) {
+	my %known = map { $_->{'board'} => 1 } @targets;
+	my @bad = grep { !$known{$_} } @wanted;
+	die "unknown target(s): " . join(', ', @bad)
+		. " (one of: " . join(', ', sort keys %known) . ")\n" if @bad;
+	my %want = map { $_ => 1 } @wanted;
+	@targets = grep { $want{$_->{'board'}} } @targets;
+}
 
 # A board carries its own version: jt/VERSION for the deck, jw/VERSION for the
 # watch, jp/alarmclock/VERSION for the Pico. It moves when that board's firmware
@@ -195,6 +228,18 @@ if ($verify) {
 	}
 	print "\n", ($bad ? "$bad firmware target(s) stale" : 'every firmware target is current'), "\n";
 	exit($bad ? 1 : 0);
+}
+
+# A firmware change has to take its patch bump before the build, not after the
+# landing: the build stamps the board's VERSION into the image and the sidecar,
+# and the lander keeps a hand bump. Doing it here means one build/stage serves
+# both the branch and the landed tree. --verify changes nothing, so it never
+# bumps.
+if ($bump && !$verify) {
+	my $bumper = "$root/scripts/fw_bump.pl";
+	die "--bump needs scripts/fw_bump.pl under $root\n" unless -f $bumper;
+	system($^X, $bumper, '--sync', '--from', $from, '--root', $root) == 0
+		or die "fw_bump.pl --sync failed\n";
 }
 
 if ($build) {

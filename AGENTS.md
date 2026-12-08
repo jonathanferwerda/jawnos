@@ -133,9 +133,12 @@ Staging names, the `GET /manager/app_release` bytes and the sync: `docs/AGENTS-a
 ## Firmware / OTA (stage every build)
 
 The manager serves firmware from **hardwired paths**, not `.pio/build/` — an unstaged build means an OTA
-sends the previous firmware. alarmclock (Pico 2 W): `pio run -j 4` in `jp/alarmclock`, then
-`perl scripts/stage_firmware.pl` (`--build` does both). ESP32 boards take the `.bin` picked from
-`.pio/build/<env>/`. Paths, the LittleFS split, `@targets` and LoRaWAN: `docs/AGENTS-firmware.md`.
+sends the previous firmware. For a firmware change, do it once:
+`perl scripts/stage_firmware.pl --build --bump --target <board> --from origin/working`, run before you commit. `--bump` takes
+the board's patch bump before the build and the lander keeps that number, so the image is built at the
+version that lands; `--target` keeps a watch change from rebuilding or restaging the deck and the Pico.
+ESP32 boards take the `.bin` picked from `.pio/build/<env>/`. Paths, the LittleFS split, `@targets`
+and LoRaWAN: `docs/AGENTS-firmware.md`.
 
 ## Phone reception (screened calls)
 
