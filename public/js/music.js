@@ -9142,8 +9142,19 @@ function musicChromeArm() {
 // hover target changes), and answering it put the bars back for ever instead
 // of letting them leave the picture.
 var musicChromeGestureAt = 0;
-$(document).on('mousemove touchstart pointerdown', '#music', function() {
+var musicChromeMoveAt = null;
+$(document).on('mousemove touchstart pointerdown', '#music', function(e) {
 	if (!musicPictureBig()) { return; }
+	// Only a real move or tap reveals. The engine can raise a mousemove of its
+	// own when the sliding bars change what is under a resting pointer; it
+	// repeats the last point (a zero movement is only a hint), so ignore an
+	// unchanged coordinate. touchstart and pointerdown stay unguarded.
+	if (e.type == 'mousemove') {
+		var move_ev = e.originalEvent || e;
+		if (musicChromeMoveAt && musicChromeMoveAt.x === move_ev.clientX
+			&& musicChromeMoveAt.y === move_ev.clientY) { return; }
+		musicChromeMoveAt = { x: move_ev.clientX, y: move_ev.clientY };
+	}
 	var now = Date.now();
 	if (now - musicChromeGestureAt < 250) { return; }
 	musicChromeGestureAt = now;
@@ -9213,18 +9224,27 @@ function theatreModeOff() {
 	else {
 		$('#video').hide();
 	}
-	musicChromeShow($('#interface'));
-	// a leave from the theatre puts the player bar back too, even if the idle
-	// timer had left it off the edge
-	musicChromeShow($('#music .media_controls.music_player_bar'));
+	// Both paths are out of the theatre now (the audio path still carried the
+	// attribute from the theatre). Only an ordinary window takes the bars back;
+	// a leave into fullscreen is still a big picture, where the pointer's own
+	// idle timer owns them.
+	$('#video').attr('theatre_mode', 'off');
+	if (!musicPictureBig()) {
+		musicChromeShow($('#interface'));
+		// a leave from the theatre puts the player bar back too, even if the idle
+		// timer had left it off the edge
+		musicChromeShow($('#music .media_controls.music_player_bar'));
+	}
 	$('#music_padlock_toggle').show();
 	$('#music_configuration_toggle').show();
-	$('#music_album_cover').hide();
-	$('#video').attr('theatre_mode', 'off'); 
+	$('#music_album_cover').hide(); 
 	// a stay in fullscreen keeps the chapters; a real leave from the big
 	// picture takes them with the rest of the theatre chrome
 	musicVisualSelectSize();
 	musicChaptersRefresh();
+	// The auto-skip seek replays the overlay, whose onplaying calls this; without
+	// an arm the bars it just showed would never have an idle timer to hide them.
+	musicChromeArm();
 }
 
 $(document).on('change', '.music_subtitle_mode', function () {
@@ -12648,6 +12668,14 @@ var MUSIC_MSE_QUEUE_MAX = 120;
 // rather than let the renderer grow until Chromium traps (a black window).
 var MUSIC_MSE_BUFFER_MAX = 180;
 
+// The engine's `end` can race the source: it may arrive before `sourceopen` has
+// made the SourceBuffer, or while that buffer is `updating` (where endOfStream()
+// throws InvalidStateError). Once the source is really ended the element should
+// fire `ended` on its own and advance the queue; if that event never comes (a
+// tail that stalls) this fallback advances it anyway so the player never sits on
+// a black frame at the end of a file.
+var MUSIC_MSE_END_FALLBACK_MS = 3000;
+
 // addSourceBuffer wants a full MIME type, not the bare codec the route names.
 // A bare avc1.42C01F is refused as unsupported even though the MIME probe says
 // the browser can decode it. When the engine stream carries sound, its audio
@@ -12783,7 +12811,13 @@ var music_video_mse = {
 	// itself is the only clock and a frozen element fires no timeupdate.
 	stall_timer: null,
 	// A start held briefly for a cold track's whole-track normalization gain.
-	start_wait: null
+	start_wait: null,
+	// The engine's `end` cannot be a one-shot: it races `sourceopen` (the source
+	// may still be closed) and a busy SourceBuffer (`updating`, where
+	// endOfStream() throws). Keep the request pending and retry it from each
+	// updateend, then arm one fallback to advance the queue if `ended` never
+	// fires. `end_advanced` is the one-shot guard both paths share.
+	end_pending: false, end_advanced: false, end_timer: null, end_last: 0
 };
 
 function musicVideoMseSupported(codec, audio, container) {
@@ -13112,8 +13146,9 @@ function musicVideoMseListen() {
 		};
 		oh.ended = function() {
 			if (!musicVideoPrimary()) { return; }
-			if (tree && tree.sound && typeof tree.sound.onended == 'function') { tree.sound.onended(); }
-			else { musicVideoMseStop(); }
+			// The one-shot guard also disarms the fallback timer, so the real end
+			// and the fallback cannot advance the queue twice.
+			musicVideoMseFinished();
 		};
 		oh.canplay = function() { musicVideoMseAnchorIfReady(); };
 		for (var k2 in oh) { m.overlay.addEventListener(k2, oh[k2]); }
@@ -13586,6 +13621,11 @@ function musicVideoMseResetSource() {
 	// dropped, and its updateend will never run: clear the flag with the source,
 	// or pruning would stay disabled for the rest of the session.
 	m.pruning = false;
+	// A fresh source has no end yet: drop any pending end and its fallback.
+	m.end_pending = false;
+	m.end_advanced = false;
+	m.end_last = 0;
+	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
 	m.stall_at = 0;
 	m.last_ov = null;
 	m.stream = '';
@@ -13612,7 +13652,84 @@ function musicVideoMseResetSource() {
 
 function musicVideoMseEndStream() {
 	var m = music_video_mse;
-	if (m.ms && m.ms.readyState == 'open') { try { m.ms.endOfStream(); } catch (e) {} }
+	// The `end` frame is not a one-shot: it can arrive before `sourceopen` has
+	// created the SourceBuffer, or while the buffer is `updating` and
+	// endOfStream() throws. Remember it and retry from those two edges instead
+	// of dropping it (a dropped end stalled the tail and never advanced).
+	m.end_pending = true;
+	musicVideoMseMaybeEnd();
+}
+
+// End the source only when it is ready for it. An end before `sourceopen` waits
+// for `m.ms`; an end while a fragment is queued flushes first; an end while the
+// SourceBuffer is `updating` waits for the next updateend (which calls this
+// again). A throw leaves the request pending rather than losing it.
+function musicVideoMseMaybeEnd() {
+	var m = music_video_mse;
+	if (!m.active || !m.end_pending) { return; }
+	// The source is made on the `stream` reply; an end that beat it just waits.
+	if (!m.ms) { return; }
+	if (m.ms.readyState == 'ended') { m.end_pending = false; return; }
+	if (m.ms.readyState != 'open') { return; }
+	if (m.queue.length) { musicVideoMseFlush(); return; }
+	// endOfStream() throws InvalidStateError while an append or remove is in
+	// flight; the updateend that follows retries this same call.
+	if (m.sb && m.sb.updating) { return; }
+	try {
+		m.ms.endOfStream();
+		m.end_pending = false;
+		musicVideoMseEndArm();
+	} catch (e) {
+		// sourceopen or an updateend is still ahead; leave it pending for them.
+	}
+}
+
+// The source is ended, so the element plays its buffered tail and should raise
+// `ended`. Arm one fallback for the case that event never arrives (a tail that
+// stalls at the very end). The read-ahead can leave a tail longer than this
+// grace, so the timer only advances a clock that has actually stopped: while
+// the overlay is still moving it re-arms, and a person who paused at the end is
+// left where they are instead of being pushed into the next episode.
+function musicVideoMseEndArm() {
+	var m = music_video_mse;
+	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
+	if (m.end_advanced) { return; }
+	// Anchor the tail test at the second the element is showing when the end is
+	// armed, so the first beat measures movement since now, not since zero.
+	if (m.overlay) { try { m.end_last = m.overlay.currentTime || 0; } catch (e) {} }
+	m.end_timer = setTimeout(function() {
+		m.end_timer = null;
+		// Only the primary overlay's end advances the queue. In the muted-picture
+		// path the browser element owns the sound and its own `ended` advances at
+		// the real end, so a fallback there would cut the read-ahead tail short.
+		if (!m.active || !m.primary || m.end_advanced) { return; }
+		if (!music_video_want_play) { return; }
+		var now = 0, ended = false;
+		try { now = m.overlay.currentTime || 0; ended = !!m.overlay.ended; } catch (e) {}
+		// Still playing the tail: let it finish and check again.
+		if (!ended && now > (m.end_last || 0) + 0.05) {
+			m.end_last = now;
+			musicVideoMseEndArm();
+			return;
+		}
+		m.end_last = now;
+		musicVideoMseFinished();
+	}, MUSIC_MSE_END_FALLBACK_MS);
+	// Node's test harness must not stay alive for a browser timer.
+	if (m.end_timer && m.end_timer.unref) { try { m.end_timer.unref(); } catch (e) {} }
+}
+
+// The one place the queue is advanced from the media's end. Both the overlay's
+// `ended` event and the fallback timer call it, so a late event after the
+// fallback (or the reverse) cannot advance twice or leave the player stopped.
+function musicVideoMseFinished() {
+	var m = music_video_mse;
+	if (m.end_advanced) { return; }
+	m.end_advanced = true;
+	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
+	m.end_pending = false;
+	if (tree && tree.sound && typeof tree.sound.onended == 'function') { tree.sound.onended(); }
+	else { musicVideoMseStop(); }
 }
 
 function musicVideoMseOpenSource(codec, audio, container, mime) {
@@ -13657,6 +13774,8 @@ function musicVideoMseOpenSource(codec, audio, container, mime) {
 			m.sb.addEventListener('updateend', musicVideoMseAppended);
 		} catch (e) { musicVideoMseStop(); return; }
 		musicVideoMseFlush();
+		// An `end` that arrived before this source existed is played now.
+		musicVideoMseMaybeEnd();
 	});
 }
 
@@ -13782,6 +13901,9 @@ function musicVideoMseAppended() {
 	// safe to touch the buffer again.
 	m.pruning = false;
 	musicVideoMseFlush();
+	// A queued end could not call endOfStream() while the buffer was updating;
+	// this idle edge is where it can finally run.
+	musicVideoMseMaybeEnd();
 	if (!m.anchored) { musicVideoMseAnchorIfReady(); }
 	// The first fragment after an in-place effect rebuild rebases the picture
 	// onto the sound, not just the `replanned` reply that preceded it. Clearing
@@ -14223,6 +14345,11 @@ function musicVideoMseStop() {
 	if (m.anchor_grace) { try { clearTimeout(m.anchor_grace); } catch (e) {} m.anchor_grace = null; }
 	musicVideoMseStartTimerCancel();
 	m.start_pending = false;
+	// A teardown forgets the engine's end: no pending retry, no fallback advance.
+	m.end_pending = false;
+	m.end_advanced = false;
+	m.end_last = 0;
+	if (m.end_timer != null) { try { clearTimeout(m.end_timer); } catch (e) {} m.end_timer = null; }
 	m.revealed = false;
 	m.reveal_requested = false;
 	m.freeze = '';

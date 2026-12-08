@@ -394,6 +394,11 @@ struct SharedInner {
     running: bool,
     /// The last source or sink failure, for a status line.
     last_error: Option<String>,
+    /// Why the last run ended: `"eof"` for a natural source end, `"error"`
+    /// for a fault. `None` until a run has finished, and cleared by a new plan
+    /// or start. A clean end clears any stale `last_error`, so a recovered
+    /// decoder restart cannot make a finished episode look like a fault.
+    end_reason: Option<String>,
     /// The running source's wire name.
     source_name: String,
     /// The live sinks and their bound ports.
@@ -494,6 +499,7 @@ impl Engine {
                     paused: false,
                     running: false,
                     last_error: None,
+                    end_reason: None,
                     source_name: String::new(),
                     sink_status: Vec::new(),
                     master_sample: None,
@@ -572,6 +578,7 @@ impl Engine {
                 inner.sink_status = sink_specs_to_status(&sinks);
                 inner.frames = 0;
                 inner.last_error = None;
+                inner.end_reason = None;
             }
         }
         self.source = Some(source);
@@ -908,6 +915,7 @@ fn switch_command(engine: &mut Engine, object: &Map<String, Value>) -> String {
                 inner.source_name = source_name.clone();
                 inner.transition = None;
                 inner.last_error = None;
+                inner.end_reason = None;
             }
         }
         return json!({ "ok": 1, "queued": false, "source": source_name }).to_string();
@@ -973,6 +981,7 @@ fn start_command(engine: &mut Engine) -> String {
         inner.sink_generation += 1;
         inner.frames = 0;
         inner.last_error = None;
+        inner.end_reason = None;
         inner.running = true;
         inner.paused = false;
         inner.switch_request = None;
@@ -1256,6 +1265,7 @@ fn status_command(engine: &Engine) -> String {
         "max_fps": max_fps,
         "fps": fps,
         "last_error": &inner.last_error,
+        "end_reason": &inner.end_reason,
     })
     .to_string()
 }
@@ -3060,12 +3070,24 @@ fn restart_source(
 }
 
 /// Publish the end of a run.
+///
+/// `end_reason` is the distinct clean-end signal: `"eof"` for a natural source
+/// end, `"error"` for a fault. A clean finish also clears `last_error`, because
+/// a recovered decoder restart leaves it set and a finished episode would
+/// otherwise look like a fault to a client watching for the end.
 fn finish_worker(shared: &Shared, frames: u64, error: Option<String>) {
     let mut inner = lock(shared);
     inner.frames = frames;
     inner.running = false;
-    if let Some(error) = error {
-        inner.last_error = Some(error);
+    match error {
+        Some(error) => {
+            inner.end_reason = Some("error".to_string());
+            inner.last_error = Some(error);
+        }
+        None => {
+            inner.end_reason = Some("eof".to_string());
+            inner.last_error = None;
+        }
     }
 }
 
@@ -3987,6 +4009,68 @@ mod tests {
         assert_eq!(value["inserts"], json!([]));
         assert_eq!(value["geometry"], json!([]));
         assert_eq!(value["timeline"], json!([]));
+        assert!(
+            value["end_reason"].is_null(),
+            "a fresh engine has no end reason: {value}"
+        );
+    }
+
+    #[test]
+    fn a_clean_finish_marks_eof_and_clears_a_recovered_restart_error() {
+        let engine = Engine::new();
+        {
+            let mut inner = lock(&engine.shared);
+            inner.running = true;
+            inner.last_error = Some("source error: restarted the decoder at 12000 ms".to_string());
+        }
+        finish_worker(&engine.shared, 7, None);
+        let status = reply(&status_command(&engine));
+        assert_eq!(status["running"], false);
+        assert_eq!(status["end_reason"], "eof");
+        assert!(
+            status["last_error"].is_null(),
+            "a clean finish clears the recovered restart error: {status}"
+        );
+        assert_eq!(status["frames"], 7);
+    }
+
+    #[test]
+    fn a_failed_finish_marks_error_and_keeps_the_message() {
+        let engine = Engine::new();
+        {
+            let mut inner = lock(&engine.shared);
+            inner.running = true;
+        }
+        finish_worker(&engine.shared, 0, Some("decoder failed".to_string()));
+        let status = reply(&status_command(&engine));
+        assert_eq!(status["running"], false);
+        assert_eq!(status["end_reason"], "error");
+        assert_eq!(status["last_error"], "decoder failed");
+    }
+
+    #[test]
+    fn a_new_plan_clears_the_previous_end_reason() {
+        let mut engine = Engine::new();
+        {
+            let mut inner = lock(&engine.shared);
+            inner.end_reason = Some("eof".to_string());
+        }
+        let plan = json!({
+            "cmd": "video",
+            "action": "plan",
+            "plan": {
+                "source": {"kind": "test", "width": 8, "height": 4, "fps": 30, "frames": 30},
+                "sinks": [{"kind": "png", "dir": temp_dir("end-reason").to_string_lossy(), "prefix": "frame"}]
+            }
+        })
+        .to_string();
+        let planned = reply(&handle_line(&mut engine, &plan));
+        assert_eq!(planned["ok"], 1, "plan reply: {planned}");
+        let status = reply(&status_command(&engine));
+        assert!(
+            status["end_reason"].is_null(),
+            "a new plan forgets the previous run's end: {status}"
+        );
     }
 
     #[test]
@@ -6972,14 +7056,18 @@ mod tests {
         ));
         assert_eq!(status["readahead_ms"], 4000);
         assert_eq!(
-            parse_readahead_ms(&json!({"readahead_ms": 99_999}).as_object().cloned().unwrap()),
+            parse_readahead_ms(
+                &json!({"readahead_ms": 99_999})
+                    .as_object()
+                    .cloned()
+                    .unwrap()
+            ),
             Ok(MAX_READAHEAD_MS)
         );
         assert_eq!(parse_readahead_ms(&Map::new()), Ok(0));
-        assert!(parse_readahead_ms(
-            &json!({"readahead_ms": -1}).as_object().cloned().unwrap()
-        )
-        .is_err());
+        assert!(
+            parse_readahead_ms(&json!({"readahead_ms": -1}).as_object().cloned().unwrap()).is_err()
+        );
     }
 
     #[test]

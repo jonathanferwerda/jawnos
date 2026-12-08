@@ -43,6 +43,7 @@ like($script, qr/tesseract/, 'it reads the credit text with tesseract');
 like($script, qr/--psm 6/, 'with a page mode that suits a block of credits');
 like($script, qr/sub credits_text_score/, 'the text score is its own helper');
 like($script, qr/sub credits_find_run/, 'the sustained run is its own helper');
+like($script, qr/ends_at_file/, 'it says whether the run reaches the file end');
 like($script, qr/sub scene_times/, 'a scene cut refines the start');
 like($script, qr/sub detect_file/, 'one file is read on its own');
 like($script, qr/--file/, 'a movie in a root is passed as one file');
@@ -126,6 +127,13 @@ my $run = main::credits_find_run(\@samples, { step => 10, min => 20, max => 1800
 ok($run, 'a sustained text run is found');
 is($run->{start}, 100, 'it starts at the first text frame');
 is($run->{end}, 190, 'and ends after the last one');
+ok(!$run->{ends_at_file}, 'a run whose last sample is quiet does not reach the file end');
+my @through_end = map {
+	my $hit = ($_->{t} >= 100);
+	+{ %$_, letters => $hit ? 300 : 2, lines => $hit ? 8 : 1 }
+} @samples;
+my $end_run = main::credits_find_run(\@through_end, { step => 10, min => 20, max => 1800 });
+ok($end_run && $end_run->{ends_at_file}, 'a run whose last sampled frame is text reaches the file end');
 
 my @false_first = @samples;
 for my $sample (@false_first) {
@@ -157,6 +165,43 @@ is(main::credits_percent(4, 4, 0), 100, 'a finished last file is the whole bar')
 	cmp_ok(scalar @ticks, '>', 0, 'a long file reports progress as it reads');
 	cmp_ok($ticks[0], '>', 0, 'the first tick is past zero');
 	cmp_ok($ticks[-1], '>', $ticks[0], 'and the file share grows');
+}
+
+# A post-credits scene is a quiet tail after the last credit frame. The window
+# must stop at that frame, not snap to the duration: a 20-30 s bonus scene (or a
+# studio logo) after the credits is content the person still wants to see.
+{
+	local *main::duration = sub { return 300 };
+	local *main::scene_times = sub { return () };
+	# Text through 280 s; 282-298 is a quiet bonus scene.
+	local *main::ocr_frame = sub {
+		my ($file, $t) = @_;
+		my $hit = ($t >= 200 && $t <= 280);
+		return { letters => $hit ? 300 : 2, lines => $hit ? 8 : 1 };
+	};
+	my $window = main::detect_file('/no/such/movie.mp4',
+		{ step => 10, tail => 600, snap => 0, min => 20, max => 1800, min_lines => 2, strong => 0.5 },
+		undef);
+	ok($window, 'a credits run with a quiet bonus tail is found');
+	cmp_ok($window->{'end'}, '>=', 279, 'the window covers the last credit frame');
+	cmp_ok($window->{'end'}, '<', 290, 'and stops before the post-credits scene');
+}
+
+# Credits that run to the final frame still take the whole file: there is no
+# quiet tail to protect.
+{
+	local *main::duration = sub { return 300 };
+	local *main::scene_times = sub { return () };
+	local *main::ocr_frame = sub {
+		my ($file, $t) = @_;
+		my $hit = ($t >= 200);
+		return { letters => $hit ? 300 : 2, lines => $hit ? 8 : 1 };
+	};
+	my $window = main::detect_file('/no/such/movie.mp4',
+		{ step => 10, tail => 600, snap => 0, min => 20, max => 1800, min_lines => 2, strong => 0.5 },
+		undef);
+	ok($window, 'a credits run to the final frame is found');
+	is($window->{'end'}, 300, 'and reaches the file end');
 }
 
 # --- the credits lookup and the portable publish ----------------------------

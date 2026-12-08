@@ -31,5 +31,9 @@ like($js, qr/m\.reconnect_attempts = 0;/, 'a successful stream resets the budget
 like($js, qr/if \(v\.paused && !music_video_want_play\) \{ musicVideoMseStop\(\); return; \}/,
 	'a paused player still releases the overlay');
 like($js, qr/m\.seek_target = null;\s*\n\s*m\.seek_pending = false;/, 'the reconnect drops a stale seek target');
+like($js, qr/function musicVideoMseMaybeEnd\(\)/, 'a reconnect keeps a pending engine end until the fresh source is ready');
+like($js, qr/m\.end_pending = false;\s*\n\s*m\.end_advanced = false;\s*\n\s*m\.end_last = 0;\s*\n\s*if \(m\.end_timer != null\) \{ try \{ clearTimeout\(m\.end_timer\); \} catch \(e\) \{\} m\.end_timer = null; \}/,
+	'a reconnect reset clears the end state and its fallback timer');
+like($js, qr/musicVideoMseEndArm\(\)/, 'and a real end still arms the fallback advance');
 
 done_testing();

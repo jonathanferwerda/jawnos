@@ -1289,24 +1289,39 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				# A clean end of the file closes the loopback too. The read-ahead
 				# makes the worker finish a few seconds before the browser's buffered
 				# tail ends, so a finished run is an `end`, not a fault: the browser
-				# ends its source and plays the tail out. The worker publishes
-				# `running: false` just after the sink closes, so give it that instant
-				# before deciding; anything else is a lost relay and reconnects.
+				# ends its source and plays the tail out. The engine publishes its
+				# finish just after the sink closes, so poll a short grace (10 ticks x
+				# 50 ms) rather than one look. `end_reason` is authoritative: a clean
+				# EOF stays clean even when a recovered decoder restart left
+				# `last_error` set, so an older engine without the field still works
+				# through the finished-and-no-error fallback. A run still going after
+				# the grace is a lost relay and reconnects.
 				my $gen = $st->{'gen'};
-				Mojo::IOLoop->timer(0.05 => sub {
+				my $tries = 10;
+				my $tick;
+				$tick = sub {
 					return if $st->{'closed'} || $gen != $st->{'gen'};
 					my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
-					if (ref $status eq 'HASH' && !$status->{'running'}
-						&& !(defined $status->{'last_error'} && length $status->{'last_error'})) {
+					my $clean =
+						ref $status eq 'HASH'
+						&& ((($status->{'end_reason'} // '') eq 'eof')
+							|| (!$status->{'running'}
+								&& !(defined $status->{'last_error'} && length $status->{'last_error'})));
+					if ($clean) {
 						$reply->({ type => 'end' });
 						$stop_engine->();
+						return;
+					}
+					if ($tries-- > 1) {
+						$st->{'end_timer'} = Mojo::IOLoop->timer(0.05 => $tick);
 						return;
 					}
 					$error->('the video stream stopped');
 					$st->{'closed'} = 1;
 					$stop_engine->();
 					eval { $c->finish; };
-				});
+				};
+				$st->{'end_timer'} = Mojo::IOLoop->timer(0.05 => $tick);
 			});
 			# The plan or seek may have pinned the audio master. This stream has no
 			# transport publishing samples, so clear it now that the relay is up; a

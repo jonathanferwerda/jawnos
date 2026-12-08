@@ -361,6 +361,9 @@ sub credits_find_run {
 		confidence => $best->{hits} / (($best->{e} - $best->{s}) + 1),
 		strong     => $strong,
 		reference  => $reference,
+		# The run that won reaches the final sampled frame: the credits themselves
+		# run to the end of the file, not a scene after them.
+		ends_at_file => ($best->{e} == $#$samples ? 1 : 0),
 	};
 }
 
@@ -449,13 +452,31 @@ sub detect_file {
 	my $run = credits_find_run(\@samples, { %$opt, step => $step });
 	return undef unless $run;
 
-	# Credits that reach the final card run to the end of the file; a run that
-	# stops well before the end is a credits sequence followed by a scene or a
-	# studio logo.
-	if ($run->{end} >= $duration - $step * 2 || $run->{end} > $duration) {
+	# The run's end is the first quiet sample after the credits, which can
+	# already be inside a post-credits scene. A run whose final sampled frame
+	# still carries text is the credits to the end of the file; a quiet final
+	# frame is a scene, a studio logo or a bonus after them, so the window stops
+	# at the last credit frame and never swallows that tail. Read the one-step
+	# gap at 2 s to find that last frame.
+	if ($run->{ends_at_file}) {
 		$run->{end} = $duration;
 	}
-	$run->{end} = $duration if $run->{end} > $duration;
+	else {
+		my $fine_strong = $run->{strong} // 25;
+		$fine_strong = 25 if $fine_strong < 25;
+		my $fine_from = $run->{end} - $step + 1;
+		$fine_from = 0 if $fine_from < 0;
+		my $fine_to = $run->{end};
+		$fine_to = $duration - 1 if $fine_to > $duration - 1;
+		my $fine_step = $step >= 10 ? 2 : 1;
+		my $fine_end;
+		for (my $t = $fine_from; $t <= $fine_to; $t += $fine_step) {
+			my $score = ocr_frame($file, $t);
+			if ($score->{letters} >= $fine_strong && $score->{lines} >= $min_lines) { $fine_end = $t; }
+		}
+		$run->{end} = defined $fine_end ? $fine_end + 1 : $fine_from;
+		$run->{end} = $duration if $run->{end} > $duration;
+	}
 
 	# A cut is cheaper and usually more exact than another OCR pass: snap the
 	# sampled start to the cut when the slice has one. Only when there is no cut

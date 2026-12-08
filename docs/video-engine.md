@@ -536,7 +536,11 @@ pacing, so no held frames burst and no seek is needed. A seek that lands while
 paused presents exactly one frame at the new position, then idles again. Both
 commands are idempotent and never stop or rebuild the run; `status.paused` is
 true only while a run is alive and paused. `status` also reports `max_height`,
-`max_fps` and the effective `fps {numerator, denominator, value}`.
+`max_fps` and the effective `fps {numerator, denominator, value}`. `status` carries
+`last_error` (the most recent source or sink failure) and `end_reason` — `"eof"` for
+a natural source end, `"error"` for a fault, `null` while a run is alive. A clean
+finish clears a stale `last_error`, so a recovered decoder restart cannot make the
+finished episode look like a fault.
 
 `param` is the same live path as the audio strip's inserts
 (`engine/src/socket.rs:1830-1850`); bypass is a parameter, not a new plan. A
@@ -1352,10 +1356,14 @@ backlog bound the burst, and pause/resume does not re-offset the deadline — a 
 buffer it already had, so a burst on every resume would grow it without bound.
 
 The worker therefore reaches the end of the file a few seconds before the browser's buffered tail
-does. A finished run's loopback close is an `end`, not a lost relay: the route checks the engine's
-status and tells the browser, which calls `endOfStream` and plays the tail out, so an episode
-advances from its real end instead of reconnecting there. A relay that closes while the run still
-lives keeps the error-and-reconnect path.
+does. A finished run's loopback close is an `end`, not a lost relay: the engine publishes
+`end_reason: "eof"` for a natural source end (and `"error"` for a fault), cleared by a new plan or
+start, and a clean finish also clears a stale `last_error` left by a recovered decoder restart. The
+route polls status over a short grace (10 ticks of 50 ms) for `eof`, or for a stopped run with no
+error as the fallback an older engine without the field still needs, then tells the browser, which
+calls `endOfStream` and plays the tail out, so an episode advances from its real end instead of
+reconnecting there. A relay that closes while the run still lives keeps the error-and-reconnect
+path.
 
 ### Phase 2 — a queued next program (2026-12-07)
 

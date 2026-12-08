@@ -73,7 +73,14 @@ like($mse, qr/attributeFilter: \['style', 'class', 'theatre_mode'\]/,
 like($mse, qr/m\.observer\.disconnect\(\)/, 'teardown disconnects the observer');
 like($mse, qr/getBoundingClientRect\(\)/, 'the layout can fall back to the measured box');
 
-# --- MediaSource and the append --------------------------------------------
+# --- the end race -------------------------------------------------------------
+like($mse, qr/m\.end_pending = true;/, 'the end is held pending rather than dropped');
+like($mse, qr/function musicVideoMseMaybeEnd\(\)/, 'a maybe-end retries it from the safe edges');
+like($mse, qr/if \(m\.sb && m\.sb\.updating\) \{ return; \}/, 'and waits while the SourceBuffer is updating');
+like($mse, qr/function musicVideoMseEndArm\(\)/, 'a fallback is armed after a successful end');
+like($mse, qr/function musicVideoMseFinished\(\)/, 'one guard advances the queue');
+like($mse, qr/if \(m\.end_advanced\) \{ return; \}/, 'and refuses a second advance');
+like($mse, qr/var MUSIC_MSE_END_FALLBACK_MS = 3000;/, 'the fallback waits a bounded three seconds');
 like($mse, qr/new window\.MediaSource\(\)/, 'a MediaSource is created');
 like($mse, qr/addEventListener\('sourceopen'/, 'the source buffer waits for sourceopen');
 like($mse, qr/ms\.addSourceBuffer\(m\.mime\)/,
@@ -461,6 +468,19 @@ FakeMediaSource.prototype.addSourceBuffer = function(codec) {
 	return this.sb;
 };
 FakeMediaSource.prototype.endOfStream = function() {
+	// Like the spec: a closed source or a busy SourceBuffer (an append or remove
+	// still in flight) throws InvalidStateError. The client must hold the end and
+	// retry from sourceopen/updateend rather than drop it.
+	if (this.readyState !== 'open') {
+		var not_open = new Error('source is not open');
+		not_open.name = 'InvalidStateError';
+		throw not_open;
+	}
+	if (this.sb && this.sb.updating) {
+		var busy = new Error('source buffer is updating');
+		busy.name = 'InvalidStateError';
+		throw busy;
+	}
 	this.ended = true;
 	this.readyState = 'ended';
 };
@@ -1060,6 +1080,133 @@ ok(music_video_mse.ms && music_video_mse.ms.ended, 'an end frame ends the MediaS
 ok(music_video_mse.active, 'and the overlay keeps its buffered tail');
 ok(music_video_mse.reconnect_timer == null, 'with no end-of-file reconnect');
 musicVideoMseStop();
+
+// --- the end race: it survives sourceopen and a busy SourceBuffer ---------
+// The route sends `end` from a short timer, so after an auto-skip seek reset it
+// can land (a) before `sourceopen` has made the SourceBuffer, or (b) while an
+// append is still `updating` - where endOfStream() throws InvalidStateError.
+// The request stays pending and is retried from those two edges; a short
+// fallback advances the queue if the element's own `ended` never arrives. Fake
+// timers keep the fallback deterministic and fast (never the real 3 s).
+var endTimers = [];
+var realEndSetTimeout = setTimeout;
+var realEndClearTimeout = clearTimeout;
+setTimeout = function(fn, ms) { endTimers.push({ fn: fn, ms: ms, cancelled: false }); return endTimers.length - 1; };
+clearTimeout = function(id) { if (id != null && endTimers[id]) { endTimers[id].cancelled = true; } };
+MUSIC_MSE_END_FALLBACK_MS = 10;
+var advances = 0;
+tree.sound.onended = function() { advances++; };
+function mseBegin(startAt, tag) {
+	musicVideoMseStop();
+	tree.songs[0].type = 'video';
+	v.currentTime = startAt;
+	v.paused = false;
+	v.ended = false;
+	music_video_want_play = 1;
+	musicVideoMseStart();
+	var sock = sockets[sockets.length - 1];
+	sock.open();
+	sock.message(JSON.stringify({
+		type: 'stream', stream: tag, start: startAt, format: 'fmp4', codec: 'avc1.42C01F'
+	}));
+	return { sock: sock, ms: music_video_mse.ms };
+}
+function mseOpen(run) {
+	run.ms.readyState = 'open';
+	run.ms.dispatch('sourceopen');
+}
+function fireEndTimer(m) {
+	if (m.end_timer != null && endTimers[m.end_timer]) { endTimers[m.end_timer].fn(); }
+}
+
+// (1) `end` before `sourceopen`: a queued chunk appends first, and the end runs
+// on the updateend that follows it.
+var race1 = mseBegin(5, 'race1');
+music_video_mse.primary = true;
+var before1 = advances;
+race1.sock.message(new ArrayBuffer(4));
+race1.sock.message(JSON.stringify({ type: 'end' }));
+ok(music_video_mse.end_pending, 'end before sourceopen is held pending');
+ok(!race1.ms.ended, 'and does not end a closed source');
+mseOpen(race1);
+ok(!race1.ms.ended, 'the queued chunk must append before the source can end');
+race1.ms.sb.updating = false;
+race1.ms.sb.dispatch('updateend');
+ok(race1.ms.ended, 'the updateend after the append ends the source');
+ok(!music_video_mse.end_pending, 'the pending end is cleared once it ran');
+ok(music_video_mse.end_timer != null, 'the fallback is armed after the source ends');
+fireEndTimer(music_video_mse);
+fireEndTimer(music_video_mse);
+is(advances - before1, 1, 'the fallback advances the queue exactly once');
+document.getElementById('music_video_mse').dispatch('ended');
+is(advances - before1, 1, 'a later ended event cannot advance twice');
+
+// (2) `end` while the SourceBuffer is updating: it ends only after updateend.
+var race2 = mseBegin(10, 'race2');
+music_video_mse.primary = true;
+var before2 = advances;
+mseOpen(race2);
+race2.sock.message(new ArrayBuffer(4));
+race2.sock.message(JSON.stringify({ type: 'end' }));
+ok(music_video_mse.end_pending, 'end while updating is held pending');
+ok(!race2.ms.ended, 'the source waits for the append to finish');
+race2.ms.sb.updating = false;
+race2.ms.sb.dispatch('updateend');
+ok(race2.ms.ended, 'the updateend edge ends the source');
+fireEndTimer(music_video_mse);
+fireEndTimer(music_video_mse);
+is(advances - before2, 1, 'the updateend end advances once');
+
+// (3) `end` behind queued chunks: every chunk is appended before ending.
+var race3 = mseBegin(15, 'race3');
+music_video_mse.primary = true;
+var before3 = advances;
+mseOpen(race3);
+race3.sock.message(new ArrayBuffer(4));
+race3.sock.message(JSON.stringify({ type: 'end' }));
+race3.sock.message(new ArrayBuffer(4));
+race3.sock.message(new ArrayBuffer(4));
+ok(!race3.ms.ended, 'an end behind queued chunks waits');
+race3.ms.sb.updating = false;
+race3.ms.sb.dispatch('updateend');
+ok(!race3.ms.ended, 'one queued chunk is still being appended');
+race3.ms.sb.updating = false;
+race3.ms.sb.dispatch('updateend');
+ok(!race3.ms.ended, 'the last queued chunk is still being appended');
+race3.ms.sb.updating = false;
+race3.ms.sb.dispatch('updateend');
+ok(race3.ms.ended, 'the source ends only after the queue drains');
+is(race3.ms.sb.appended.length, 3, 'every queued chunk was appended before ending');
+fireEndTimer(music_video_mse);
+fireEndTimer(music_video_mse);
+is(advances - before3, 1, 'the drained queue advances once');
+
+// A tail longer than the fallback grace must not be cut off at the end: while
+// the overlay clock is still moving the timer re-arms; only a stalled tail (the
+// case the fallback exists for) advances the queue.
+var race4 = mseBegin(20, 'race4');
+music_video_mse.primary = true;
+var before4 = advances;
+mseOpen(race4);
+race4.sock.message(new ArrayBuffer(4));
+race4.sock.message(JSON.stringify({ type: 'end' }));
+race4.ms.sb.updating = false;
+race4.ms.sb.dispatch('updateend');
+ok(race4.ms.ended, 'the tail run ends its source');
+var tail = document.getElementById('music_video_mse');
+tail.currentTime = 21;
+fireEndTimer(music_video_mse);
+is(advances - before4, 0, 'a tail that is still moving is not cut short');
+tail.currentTime = 21;
+fireEndTimer(music_video_mse);
+is(advances - before4, 1, 'a tail that has stalled advances once');
+
+// A stop forgets the end state, so a new run cannot inherit a pending end.
+musicVideoMseStop();
+ok(!music_video_mse.end_pending && !music_video_mse.end_advanced && music_video_mse.end_timer == null,
+	'a stop clears the pending end, the advance guard and the fallback');
+setTimeout = realEndSetTimeout;
+clearTimeout = realEndClearTimeout;
 
 // --- the engine's program handoff advances the queue, not the MSE ----------
 var progRun = mseStartAt(5);

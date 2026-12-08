@@ -583,9 +583,13 @@ start takes the engine path.
   0, because its master clock is the sound. The lead is capped (`MAX_READAHEAD_MS`, 12 s) and is
   not re-offset on pause/resume, so the buffer cannot accumulate. A worker that reaches the end
   of the file runs the lead ahead of the browser, so it closes the loopback a few seconds early;
-  the route tells a finished run (not running, no error) from a lost relay and sends `end`, and
-  the browser ends its source so the buffered tail plays out and the ordinary end advances the
-  queue instead of reconnecting there.
+  the engine publishes `end_reason: "eof"` for a natural source end (and `"error"` for a fault),
+  cleared by a new plan or start, and a clean finish also clears any stale `last_error` left by a
+  recovered decoder restart. The route polls status over a short grace (10 ticks of 50 ms) for
+  `eof`, or for a stopped run with no error as the fallback an older engine still needs, and sends
+  `end`; the browser ends its source so the buffered tail plays out and the ordinary end advances
+  the queue instead of reconnecting there. A relay that closes while the run still lives is still
+  a fault and reconnects.
 
 - **An episode can be handed to a queued program at its end.** The video engine's
   `switch` accepts `"when":"end"`, which holds the next source and cuts to it when the current program

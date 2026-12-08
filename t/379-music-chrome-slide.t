@@ -116,6 +116,38 @@ like($video, qr/\$\('#interface'\)\.fadeOut\('slow'\)/,
 unlike($markup, qr/class="media_controls[^>]*style="[^"]*opacity:1/,
 	'the player bar carries no inline opacity to fight the slide');
 
+# --- the reveal has an arm, and ignores a synthetic move --------------------
+# onplaying calls theatreModeOff whenever the theatre is not on (fullscreen is
+# not theatre). An auto-skip seek replays the overlay, so the bars it reveals
+# need the idle timer, or they appear and never leave. A leave into fullscreen
+# is still a big picture, so only the ordinary window takes both bars back.
+my ($theatre_off) = $js =~ /(function theatreModeOff\(\)\s*\{.*?\n\})/s;
+ok(defined $theatre_off, 'theatreModeOff is found');
+like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{/,
+	'theatreModeOff only brings the bars back for an ordinary picture');
+like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(\$\('#interface'\)\);/, 
+	'guarding the interface it shows');
+like($theatre_off || '', qr/if \(!musicPictureBig\(\)\) \{[\s\S]*?musicChromeShow\(\$\('#music \.media_controls\.music_player_bar'\)\);/, 
+	'and the player bar');
+like($theatre_off || '', qr/musicChromeArm\(\);/, 'and always arms the idle timer before returning');
+
+# A real move only. The engine raises its own mousemove when the sliding bars
+# change the hover target, repeating the last point; it must not reveal them.
+like($video, qr/lastClientX: null, lastClientY: null/, 'the include starts with no last pointer point');
+like($video, qr/lastClientX'\] === move_ev\.clientX/, 'the include ignores a move to the same x');
+like($video, qr/lastClientY'\] === move_ev\.clientY/, 'and the same y');
+like($js, qr/musicChromeMoveAt && musicChromeMoveAt\.x === move_ev\.clientX/,
+	'the window reveal ignores an unchanged x');
+like($js, qr/musicChromeMoveAt\.y === move_ev\.clientY/, 'and an unchanged y');
+like($js, qr/if \(e\.type == 'mousemove'\)/,
+	'only the move is guarded; touchstart and pointerdown still reveal');
+
+# A wheel over the big picture is the person reaching for it: reveal and arm
+# the same bars before scrubbing (the chapter row is excluded by GestureAllowed).
+like($video, qr/function <%=\s*\$miss\s*%>ChromeReveal\(\)/, 'the include shares one reveal helper');
+like($video, qr/if \(typeof musicPictureBig == 'function' && musicPictureBig\(\)\) \{[\s\S]*?<%=\s*\$miss\s*%>ChromeReveal\(\);\s*\n\s*<%=\s*\$miss\s*%>ChromeArm\(\);/, 
+	'a wheel over the big picture reveals and re-arms the chrome');
+
 # The chrome is kept while the pointer is over it: hovering the player bar (or
 # the interface) is a person aiming at a control, so the bars must not slide
 # away under the cursor. The chapter strip and the tools panel float above the

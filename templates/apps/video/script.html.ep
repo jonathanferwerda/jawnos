@@ -175,7 +175,7 @@
 			// restartable from outside the include.
 			window.jawnosMusicBarInterval = <%= $miss %>VideoInterval;
 			<% } %>
-			var <%= $miss %>Tools = { toolbarTimeout: 0, toolbarReset: 0, lastX: 0, lastY: 0 };
+			var <%= $miss %>Tools = { toolbarTimeout: 0, toolbarReset: 0, lastX: 0, lastY: 0, lastClientX: null, lastClientY: null };
 			window.jawnos_vid_tools = window.jawnos_vid_tools || {};
 			window.jawnos_vid_tools['<%= $id %>'] = <%= $miss %>Tools;
 			// A pointer hides the bars quickly once it leaves them; a touch screen has
@@ -250,12 +250,9 @@
 			<% if ($source eq 'music') { %>
 				window.jawnosMusicChromeArm = <%= $miss %>ChromeArm;
 			<% } %>
-			// A real pointer move, not a mouseenter. When the bars slide away they
-			// change what is under a resting pointer, and the engine answers that
-			// with a fresh mouseenter at the picture - which would show them again,
-			// so the chrome never stayed gone. Real movement always has a mousemove.
-			vidOn('mousemove', '#<%= $id %>, #music, #music_album_cover, #<%= $miss %>_container, #<%= $miss %>_controls', function() {
-
+			// Put the bars back where they belong. Shared by a real pointer move
+			// and a wheel over the picture, so both reveal the same state.
+			function <%= $miss %>ChromeReveal() {
 				var controls = $('#<%= $miss %>_controls');
 				<% if ($source eq 'music') { %>
 					// the theatre's bars slide; the class is the state (music.js)
@@ -274,6 +271,23 @@
 						musicChromeShow(music_iface);
 					}
 				<% } %>
+			}
+			// A real pointer move, not a mouseenter. When the bars slide away they
+			// change what is under a resting pointer, and the engine answers that
+			// with a fresh mouseenter at the picture - which would show them again,
+			// so the chrome never stayed gone. Real movement always has a mousemove.
+			vidOn('mousemove', '#<%= $id %>, #music, #music_album_cover, #<%= $miss %>_container, #<%= $miss %>_controls', function(e) {
+
+				// The engine can also raise a mousemove of its own when the sliding
+				// bars change the hover target; it repeats the last point. A zero
+				// movement is only a hint, so the coordinates are the guard.
+				var move_ev = e.originalEvent || e;
+				if (<%= $miss %>Tools['lastClientX'] === move_ev.clientX
+					&& <%= $miss %>Tools['lastClientY'] === move_ev.clientY) { return; }
+				<%= $miss %>Tools['lastClientX'] = move_ev.clientX;
+				<%= $miss %>Tools['lastClientY'] = move_ev.clientY;
+
+				<%= $miss %>ChromeReveal();
 
 				$('#<%= $id %>, #<%= $miss %>_container').css({'cursor': 'var(--jawnos-cursor-default, auto)'});
 				// Only rebuild the auto-hide timer a few times a second rather than
@@ -530,6 +544,16 @@
 				if (!<%= $miss %>GestureAllowed(e.target, 'wheel')) { return; }
 				var v = document.getElementById('<%= $id %>');
 				if (!v) { return; }
+				<% if ($source eq 'music') { %>
+				// A wheel over the big picture is the person reaching for it: bring the
+				// bars back and restart their idle timer before scrubbing. The chapter
+				// row and the library are excluded by GestureAllowed above, so their
+				// own wheel (the sideways chapter scroll) still works.
+				if (typeof musicPictureBig == 'function' && musicPictureBig()) {
+					<%= $miss %>ChromeReveal();
+					<%= $miss %>ChromeArm();
+				}
+				<% } %>
 				var ev = e.originalEvent || e;
 				var deltaX = ev.deltaX || 0;
 				var deltaY = ev.deltaY || 0;

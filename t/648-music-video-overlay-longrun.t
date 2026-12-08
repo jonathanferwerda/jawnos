@@ -76,4 +76,17 @@ like($js, qr/try \{ m\.overlay\.removeAttribute\('poster'\); \} catch \(e\) \{\}
 like($js, qr/if \(m\.revealed \|\| m\.freeze\) \{ style \+= 'background:#000;'; \}/,
 	'the overlay stays visible while the held frame shows');
 
+# The engine's `end` races sourceopen and an updating SourceBuffer. It is held
+# pending and retried from both edges, and a fallback advances the queue if the
+# element's own `ended` never arrives; a reset/stop clears all three.
+like($js, qr/var MUSIC_MSE_END_FALLBACK_MS = 3000;/, 'the end fallback waits a bounded three seconds');
+like($js, qr/function musicVideoMseMaybeEnd\(\)/, 'an end retries from sourceopen and updateend');
+like($js, qr/if \(m\.sb && m\.sb\.updating\) \{ return; \}/, 'it waits while the SourceBuffer is updating');
+like($js, qr/function musicVideoMseEndArm\(\)/, 'a fallback is armed after a successful end');
+like($js, qr/function musicVideoMseFinished\(\)/, 'one guard advances the queue');
+like($js, qr/if \(m\.end_advanced\) \{ return; \}/, 'and refuses a second advance');
+like($js, qr/musicVideoMseMaybeEnd\(\);/, 'sourceopen and updateend retry the end');
+like($js, qr/m\.end_pending = false;[\s\S]*?m\.end_advanced = false;[\s\S]*?m\.end_timer = null;/,
+	'a reset or stop clears the pending end, the advance guard and the fallback');
+
 done_testing();
