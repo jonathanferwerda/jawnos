@@ -3,9 +3,9 @@ package JawnOS::Routes::manager_health_app;
 use strict;
 use warnings;
 
-# The Self app. Its app name is `health`, but it cannot live at /manager/health:
+# The Health app. Its app name is `health`, but it cannot live at /manager/health:
 # that path is the supervisor's health probe (see manager_misc13). The page and
-# its write routes therefore sit under /manager/wellness. The app is named Self
+# its write routes therefore sit under /manager/wellness. The app is named Health
 # on screen and keeps the `health` id so existing records and the padlock group
 # still read.
 sub routes {

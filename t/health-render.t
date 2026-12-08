@@ -1,5 +1,5 @@
 # tests-for: templates/apps/health.html.ep
-# covers:    The Self page renders. t/297 compiles every template but never
+# covers:    The Health page renders. t/297 compiles every template but never
 #            runs one, so the first version called encode_json without importing
 #            it and the route 500ed at render time. Executing the unlocked
 #            branch catches a missing import or a bare variable.
@@ -38,6 +38,11 @@ my $body = {
 		measurement_name => 'Jonathan Ferwerda',
 	},
 	experiences => [ { zone => 'head', kind => 'headache', severity => 0.6, ts => 1764000000000 } ],
+	subjects => [
+		{ app => 'jon_ferwerda', name => 'Jonathan Ferwerda', me => 1 },
+		{ app => 'sue_bell', name => 'Sue Bell', me => 0 },
+	],
+	subject => 'jon_ferwerda',
 };
 
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
@@ -45,7 +50,7 @@ my $body = {
 my $html = eval {
 	Mojo::Template->new(vars => 1, auto_escape => 1, prepend => "sub include { return '' }\n")->render($src, $body);
 };
-is($@, '', 'the Self template renders without dying') or diag($@);
+is($@, '', 'the Health template renders without dying') or diag($@);
 like($html // '', qr/id="health"/, 'the app root is drawn');
 like($html // '', qr/data-pill="now"/, 'the Now pill is drawn');
 like($html // '', qr/data-pill="history"/, 'the History pill is drawn');
@@ -58,6 +63,9 @@ like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches 
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
 like($html // '', qr/id="health_wardrobe"/, 'the wardrobe reaches the page');
 like($html // '', qr/id="health_wardrobe_json"/, 'the wardrobe JSON is embedded');
+like($html // '', qr/id="health_subject"/, 'the person picker is drawn');
+like($html // '', qr/id="health_feel_text"/, 'the how-are-you-feeling prompt is drawn');
+like($html // '', qr/<option value="jon_ferwerda" selected/, 'the remembered person is selected');
 like($html // '', qr/id="health_wardrobe_name"/, 'a garment can be named');
 like($html // '', qr/id="health_search"/, 'the appointment search is in the page');
 like($html // '', qr/id="health_now_worn"/, 'Now lists the worn garments');

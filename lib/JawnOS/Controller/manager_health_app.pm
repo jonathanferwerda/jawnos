@@ -1,8 +1,8 @@
 package Manager;
 
-# manager_health_app: the Self app's routes. The app is filed as `health`
-# everywhere else (the start menu icon, the window, the media padlock), but it is
-# named Self on screen and its page is /manager/wellness because /manager/health
+# manager_health_app: the Health app's routes. The app is filed as `health`
+# everywhere else (the start menu icon, the window, the media padlock), and it is
+# named Health on screen; its page is /manager/wellness because /manager/health
 # is the supervisor's health probe and must keep answering that.
 #
 # The window is fingerprint-locked exactly like Gallery, Music and Folders: the
@@ -80,6 +80,8 @@ sub action_92311 {
 		profile => _health_profile(),
 		experiences => ($permissive ? _health_experiences() : []),
 		private_open => $private_open,
+		subjects => ($permissive ? _health_subjects() : []),
+		subject => ($permissive ? _health_subject() : ''),
 		appointments => ($permissive ? _health_appointments($private_open, $zones) : []),
 		appointment_zones => $zones,
 		clothing => ($permissive ? _health_worn_kinds($wardrobe) : []),
@@ -89,7 +91,7 @@ sub action_92311 {
 	my $contents = &window_maker({
 		user_agent => $c->param('user_agent'),
 		app => 'health',
-		title => &subs::ui('Self'),
+		title => &subs::ui('Health'),
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(text => $contents);
@@ -385,6 +387,31 @@ sub action_92331 {
 	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
 	my $zones = _health_appointment_zones();
 	my $sessions = _health_appointment_sessions();
+
+	# A self-report of a feeling. A voice or Guide turn posts `feeling` without an
+	# op, so infer it: the person's words become a pos=feel appointment and, when a
+	# body kind and zone are named, a body-map experience too.
+	$op = 'feel' if !length $op && length($c->param('feeling') // '');
+	if ($op eq 'feel') {
+		my $r = _health_feel_write($c, {
+			feeling => $c->param('feeling'), person => $c->param('person'),
+			subtype => $c->param('subtype'), intensity => $c->param('intensity'),
+			polarity => $c->param('polarity'), source => $c->param('source'),
+			notes => $c->param('notes'), kind => $c->param('kind'),
+			zone => $c->param('zone'),
+		});
+		$c->render(json => $r);
+		return;
+	}
+	# Remember whose feelings this window is recording. An empty value clears the
+	# choice, so the window falls back to the house's own "me" next time.
+	if ($op eq 'subject') {
+		my $person = &subs::unformat_name($c->param('person') || '');
+		$person = '' unless _health_person_app($person);
+		&subs::setting_setter({ app => 'health', setting => 'subject', value => $person });
+		$c->render(json => { ok => 1, subject => $person });
+		return;
+	}
 
 	if ($op eq 'create') {
 		my $title = _health_text($c->param('title'), 120);
@@ -1154,6 +1181,119 @@ sub _health_appointment_row {
 	return undef unless defined $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
 	my $row = eval { (&subs::db_raw('select * from appointments where uuid = ? limit 1', $uuid))->[0] };
 	return (ref $row eq 'HASH') ? $row : undef;
+}
+
+# One active person by app, or '' when the app is not a living person. The
+# feelings a window records are attributed to a person app; only a real one is
+# honoured, so a mistyped or retired name cannot own a record.
+sub _health_person_app {
+	my ($app) = @_;
+	return '' unless defined $app && $app =~ /^[a-z0-9_]{1,60}$/;
+	my $row = eval { (&subs::db_select('people', undef, { app => $app, status => 'active' }))->hashes->[0] };
+	return (ref $row eq 'HASH') ? $app : '';
+}
+
+# Whose feelings the window is recording: the remembered choice, else the house's
+# own "me", else ''. The remembered value is re-checked against the living
+# people every render, so a retired person falls back rather than sticking.
+sub _health_subject {
+	my $remembered = &subs::unformat_name(eval { &subs::setting_grabber({ app => 'health', setting => 'subject' }) } || '');
+	my $picked = _health_person_app($remembered);
+	return $picked if length $picked;
+	my $me = eval { &subs::voice_funnel_self_app() } || '';
+	return _health_person_app($me);
+}
+
+# The people a feeling may be recorded for, "me" first, then by name. A person
+# app is the only identity; a row without one cannot be chosen.
+sub _health_subjects {
+	my $rs = eval { &subs::db_select('people', undef, { status => 'active' }) };
+	my @rows = $rs ? @{ $rs->hashes } : ();
+	my $me = eval { &subs::voice_funnel_self_app() } || '';
+	my %seen;
+	my @out;
+	foreach my $row ( sort {
+		(($a->{'app'} // '') eq $me ? 0 : 1) <=> (($b->{'app'} // '') eq $me ? 0 : 1)
+			|| lc($a->{'name'} // '') cmp lc($b->{'name'} // '')
+	} @rows ) {
+		my $app = $row->{'app'} // '';
+		next unless $app =~ /^[a-z0-9_]{1,60}$/ && !$seen{$app}++;
+		push @out, {
+			app => $app,
+			name => ($row->{'name'} // &subs::format_name($app)),
+			me => ($app eq $me ? 1 : 0),
+		};
+	}
+	return \@out;
+}
+
+# Record one feeling. Its own app carries pos=feel, the measures carry intensity
+# and polarity, and the subject person rides in the row's data. When the caller
+# names a real body kind and zone the feeling is also drawn on the body map, the
+# way Weather writes both the reading and the weather station appointment.
+sub _health_feel_write {
+	my ($c, $p) = @_;
+	$p ||= {};
+	my $words = _health_text($p->{'feeling'} // $p->{'kind'} // '', 80);
+	my $feeling = lc $words;
+	$feeling =~ s/[^a-z0-9]+/_/g;
+	$feeling =~ s/^_+|_+$//g;
+	$feeling = substr($feeling, 0, 60);
+	$feeling =~ s/_+$//;
+	return { ok => 0, error => 'a feeling needs a name' } unless length $feeling;
+
+	my $subtype = lc(_health_text($p->{'subtype'} // 'emotional', 20));
+	$subtype = 'emotional' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
+	my $intensity = _health_clamp_number($p->{'intensity'}, 0, 100, 60);
+	my $polarity = _health_clamp_number($p->{'polarity'}, 0, 100, 50);
+	my $source = lc(_health_text($p->{'source'} // 'self', 20));
+	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody)$/;
+	my $notes = _health_text($p->{'notes'} // $words, 500);
+	my $subject = _health_person_app(&subs::unformat_name($p->{'person'} // ''));
+	$subject = _health_subject() unless length $subject;
+	my $now = &subs::rightNow();
+
+	# Every feeling is its own app with pos=feel, the same shape the hand-recorded
+	# feelings take; the next write derives pos from that setting too.
+	eval { &subs::setting_setter({ app => $feeling, setting => 'pos', value => 'feel' }) };
+	my $measure = {
+		intensity => "$intensity", polarity => "$polarity",
+		ts => "$now", uuid => &subs::random_string_creator(11),
+	};
+	my $appt = eval {
+		&appointment_writer($c, {
+			app => $feeling, pos => 'feel', type => 'note', timestamp => $now,
+			notes => $notes, measures => encode_json([ $measure ]), source => $source,
+			data => encode_json({
+				feeling => $feeling, subtype => $subtype,
+				source => $source, person => $subject,
+			}),
+		});
+	};
+	return { ok => 0, error => 'the feeling could not be written' }
+		unless ref $appt eq 'HASH' && ($appt->{'uuid'} || '') =~ /^[A-Za-z0-9_-]{1,90}$/;
+
+	my $kind = lc(_health_text($p->{'kind'} // '', 40));
+	my $zone = $p->{'zone'} // '';
+	$zone = $health_zone_alias{$zone} if exists $health_zone_alias{$zone};
+	if ($health_kind_names{$kind} && $health_zone_names{$zone}) {
+		my $list = _health_experiences();
+		my $severity = $intensity > 0 ? $intensity / 100 : 0.6;
+		push @{$list}, {
+			zone => $zone, kind => $kind, severity => 0 + $severity, ts => 0 + $now,
+			uuid => &subs::random_string_creator(18), appt_uuid => $appt->{'uuid'},
+		};
+		&subs::setting_setter({ app => 'health', setting => 'experiences', value => encode_json($list) });
+	}
+
+	return {
+		ok => 1,
+		appointment => {
+			uuid => $appt->{'uuid'}, app => $feeling, feeling => $feeling,
+			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
+			source => $source, person => $subject, timestamp => 0 + $now,
+		},
+	};
 }
 
 1;

@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Routes/manager_health_app.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js public/js/manager/health_history.js public/js/manager/health_appointments.js public/js/manager/health_wear.js public/js/manager/health_profile.js public/js/manager/health_wardrobe.js public/js/manager/health_search.js lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep templates/padlock.html.ep public/js/manager/windows/01_storage.js
-# covers:    The Self app (internal id health): its routes, the padlock it joins,
+# covers:    The Health app (internal id health): its routes, the padlock it joins,
 #            the parametric body and the pills, the body profile and its units,
 #            the wardrobe with wear counts, the appointment search and the
 #            start-menu icon and help topic.
@@ -22,7 +22,7 @@ sub slurp {
 # --- routes ------------------------------------------------------------------
 my $routes = slurp('lib/JawnOS/Routes/manager_health_app.pm');
 like($routes, qr{\[92311,\s*'get',\s*'/manager/wellness',\s*'action_92311'\]},
-	'the page route opens the Self window');
+	'the page route opens the Health window');
 like($routes, qr{\[92315,\s*'post',\s*'/manager/wellness/experiences',\s*'action_92315'\]},
 	'the write route saves the experience list');
 like($routes, qr{\[92319,\s*'post',\s*'/manager/wellness/appearance',\s*'action_92319'\]},
@@ -63,15 +63,15 @@ like($core, qr{/js/manager/health_wardrobe\.js}, 'the wardrobe module is in the 
 like($core, qr{/js/manager/health_search\.js}, 'the search module is in the app chunk');
 
 my $windows_js = slurp('public/js/manager/windows.js');
-like($windows_js, qr/app == 'health'/, 'a restored Self window is drawn locked');
+like($windows_js, qr/app == 'health'/, 'a restored Health window is drawn locked');
 my $stack_js = slurp('public/js/manager/windows/03_stack.js');
 like($stack_js, qr/app == 'health'/, 'closing the window locks it on the server too');
 my $ws_js = slurp('public/js/manager/websocket.js');
-like($ws_js, qr/'folders',\s*'health'/, 'a reconnect re-reads Self unlocked only');
+like($ws_js, qr/'folders',\s*'health'/, 'a reconnect re-reads Health unlocked only');
 my $unlock_js = slurp('public/js/universal/03_unlock_requests_media_locks.js');
-like($unlock_js, qr/'folders',\s*'health'/, 'the lock list includes Self');
-like($unlock_js, qr/a === 'health'/, 'lockdown has a Self branch');
-like($unlock_js, qr/healthFetch/, 'unlock refresh calls the Self fetch');
+like($unlock_js, qr/'folders',\s*'health'/, 'the lock list includes Health');
+like($unlock_js, qr/a === 'health'/, 'lockdown has a Health branch');
+like($unlock_js, qr/healthFetch/, 'unlock refresh calls the Health fetch');
 
 my $part31 = slurp('lib/JawnOS/Manager/Part31.pm');
 like($part31, qr/locker\|gallery\|music\|folders\|security\|private\|health/,
@@ -83,7 +83,7 @@ like($security, qr/gallery\|music\|folders\|private\|health/,
 
 my $padlock = slurp('templates/padlock.html.ep');
 like($padlock, qr/gallery\|music\|folders\|health/,
-	'a Self padlock says the app is locked');
+	'a Health padlock says the app is locked');
 
 # --- the page -----------------------------------------------------------------
 my $template = slurp('templates/apps/health.html.ep');
@@ -122,14 +122,30 @@ like($labels, qr/^\thealth => \{ icon =>/m, 'the app is known with an icon');
 
 my $menu = slurp('templates/start_menu/start_menu.html.ep');
 like($menu, qr/id="health_toggle"/, 'the start menu carries the icon');
-like($menu, qr/subs::ui\('Self'\)/, 'and names it Self');
+like($menu, qr/subs::ui\('Health'\)/, 'and names it Health');
 
 my $topics = slurp('perl/help/topics_apps.pl');
 like($topics, qr/\$topic\{'health'\}\s*=/, 'the help topic exists');
-like($topics, qr/title => 'Self'/, 'the help topic is named Self');
-like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Self app');
+like($topics, qr/title => 'Health'/, 'the help topic is named Health');
+like($topics, qr/category => 'apps', app => 'health'/, 'the topic is filed as the Health app');
 like($topics, qr/'Wardrobe'/, 'the help names the Wardrobe pill');
 ok(-e "$root/templates/apps/health.html.ep", 'the named template exists');
+
+# --- the feeling record and the person picker --------------------------------
+like($controller, qr/^sub _health_feel_write\b/m, 'the feeling writer is defined');
+like($controller, qr/^sub _health_subjects\b/m, 'the person list is defined');
+like($controller, qr/^sub _health_subject\b/m, 'the remembered person is defined');
+like($controller, qr/\$op eq 'feel'/, 'the appointment route records a feeling');
+like($controller, qr/\$op eq 'subject'/, 'the appointment route remembers the person');
+like($controller, qr/setting => 'subject'/, 'the remembered person is a setting');
+like($controller, qr/measures => encode_json/, 'a feeling carries its measures');
+like($template, qr/id="health_subject"/, 'the page has a person picker');
+like($template, qr/id="health_feel_text"/, 'the page has the how-are-you-feeling prompt');
+like($template, qr/How are you feeling\?/, 'the prompt asks how you feel');
+like($health_js, qr/op: 'feel'/, 'the page records a feeling');
+like($health_js, qr/op: 'subject'/, 'the page remembers the person');
+like($health_js, qr/healthWellnessPost/, 'both writes share one poster');
+like($topics, qr/How are you feeling\?/, 'the help names the prompt');
 
 # --- the body map -------------------------------------------------------------
 # The browser draws the zones and the server validates them, so the two lists

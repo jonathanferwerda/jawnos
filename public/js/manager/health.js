@@ -130,6 +130,7 @@ function healthBind() {
 	var root = $('#health');
 	if (!root.length) { return; }
 	healthLoadExperiences();
+	healthSubjectInit();
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
 	if (typeof healthAppointmentsInit === 'function') { healthAppointmentsInit(); }
@@ -605,6 +606,41 @@ function healthSave(options) {
 		}
 	}, 'json');
 }
+
+// The person picker and the "how are you feeling" prompt share the wellness
+// write route: a change of person remembers the choice, and a recorded feeling
+// becomes a pos=feel appointment for that person's window.
+function healthSubjectInit() {
+	var sel = $('#health_subject');
+	if (sel.length && !sel.val()) { sel.val(sel.find('option').first().val() || ''); }
+}
+
+function healthWellnessPost(data, done) {
+	$.extend(data, {
+		unlock: $('#health').attr('unlock') || '',
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
+		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
+	});
+	$.post('/manager/wellness/appointments', data, function(r) {
+		if (typeof done === 'function') { done(r || {}); }
+	}, 'json');
+}
+
+$(document).on('change', '#health_subject', function() {
+	healthWellnessPost({ op: 'subject', person: $(this).val() || '' });
+});
+
+$(document).on('click', '#health_feel_save', function() {
+	var box = $('#health_feel_text');
+	var text = (box.val() || '').replace(/^\s+|\s+$/g, '');
+	if (!text) { return; }
+	healthWellnessPost({
+		op: 'feel', feeling: text, notes: text, source: 'self',
+		person: $('#health_subject').val() || ''
+	}, function(r) {
+		if (r && r.ok) { box.val(''); healthFetch(); }
+	});
+});
 
 // A pill press, a kind press, a span press, a view press and a zone press are
 // all delegated from the document, so a re-render never leaves a stale handler.
