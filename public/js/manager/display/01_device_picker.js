@@ -176,7 +176,8 @@ function displayDeviceSelect(device) {
 // not resize the desk.
 function displayDeviceApply(device) {
 	var state = displaySettingsFor(device);
-	var value = state.wallpaper || '';
+	// An unset value is Follow theme, the page's default tile.
+	var value = state.wallpaper || 'theme';
 
 	$('.display_wallpaper_cell').each(function() {
 		$(this).toggleClass('selected', ($(this).attr('data-value') || '') === value);
@@ -186,6 +187,10 @@ function displayDeviceApply(device) {
 		? state.wallpaper_opacity : '';
 	$('#display_wallpaper_opacity').val(opacity === '' ? 1 : opacity);
 	displayOpacityLabel();
+
+	var timeout = (state.wallpaper_timeout != null && state.wallpaper_timeout !== '')
+		? state.wallpaper_timeout : '300';
+	$('#display_wallpaper_timeout').val(timeout);
 
 	$('#display_screensaver_style').val(state.screensaver_style || 'cartoon');
 	$('#display_screensaver_timeout').val(state.screensaver_timeout || '');

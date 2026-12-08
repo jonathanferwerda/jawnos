@@ -813,6 +813,7 @@ sub action_9480 {
 	$cursor_set = '' unless grep { $_ eq $cursor_set } @gb::cursor_sets;
 	my $texture = $c->param('texture') // '';
 	$texture = '' unless grep { $_ eq $texture } @gb::textures;
+	my $wallpaper = &subs::theme_safe_wallpaper($c->param('wallpaper'));
 	my $font = &subs::theme_safe_font($c->param('font'));
 	my $corner = &subs::theme_safe_corner($c->param('corner'));
 	my $accent = $c->param('accent') // '';
@@ -821,8 +822,8 @@ sub action_9480 {
 	my $now = &subs::rightNow();
 	my $value = encode_json({
 		name => $name, scheme => $scheme, icon_set => $icon_set,
-		cursor_set => $cursor_set, texture => $texture, font => $font,
-		corner => $corner, accent => $accent,
+		cursor_set => $cursor_set, texture => $texture, wallpaper => $wallpaper,
+		font => $font, corner => $corner, accent => $accent,
 	});
 	my $existing = &subs::db_query(
 		'select rowid from settings where app = ? and setting = ? and subsetting = ?',

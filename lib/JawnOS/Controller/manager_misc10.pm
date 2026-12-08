@@ -72,7 +72,7 @@ my $display_remote_validate = sub {
 	$setting = '' unless defined $setting && !ref $setting;
 	$value = '' unless defined $value && !ref $value;
 	$value =~ s/^\s+|\s+$//g;
-	my %allowed = map { $_ => 1 } qw(screensaver_style screensaver_timeout ui_zoom wallpaper wallpaper_opacity);
+	my %allowed = map { $_ => 1 } qw(screensaver_style screensaver_timeout ui_zoom wallpaper wallpaper_opacity wallpaper_timeout);
 	unless ($allowed{$setting}) {
 		return (0, 'unsupported display setting: ' . (length $setting ? $setting : '(none)'), undef);
 	}
@@ -94,7 +94,7 @@ my $display_remote_validate = sub {
 		return (1, undef, 0 + $value);
 	}
 	if ($setting eq 'wallpaper') {
-		return (1, undef, $value) if $value eq 'plain' || $value eq 'shuffle';
+		return (1, undef, $value) if $value eq 'plain' || $value eq 'shuffle' || $value eq 'theme';
 		if ($value =~ /^landscape:(.*)$/s) {
 			my $file = $1;
 			return (1, undef, $value)
@@ -106,11 +106,16 @@ my $display_remote_validate = sub {
 			return (1, undef, $value) if length($uuid) <= 64 && $uuid =~ /^[A-Za-z0-9_-]+$/;
 			return (0, 'the house wallpaper id is not valid', undef);
 		}
-		return (0, 'wallpaper must be plain, shuffle, landscape:<picture>, or house:<id>', undef);
+		return (0, 'wallpaper must be theme, plain, shuffle, landscape:<picture>, or house:<id>', undef);
 	}
 	if ($setting eq 'wallpaper_opacity') {
 		return (0, 'wallpaper_opacity must be a number from 0 to 1', undef)
 			unless $value =~ /^(?:0|1|0?\.[0-9]+|1\.0+)$/ && $value >= 0 && $value <= 1;
+		return (1, undef, 0 + $value);
+	}
+	if ($setting eq 'wallpaper_timeout') {
+		return (0, 'wallpaper_timeout must be a number of seconds from 30 to 604800', undef)
+			unless $value =~ /^[0-9]+$/ && $value >= 30 && $value <= 604800;
 		return (1, undef, 0 + $value);
 	}
 	return (0, 'unsupported display setting: ' . $setting, undef);

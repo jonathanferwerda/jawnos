@@ -26,6 +26,12 @@ function displayWallpaperInit() {
 			displayOpacityLabel();
 		});
 	});
+	// How long one shuffled picture stays before it changes. It is a plain row, so
+	// no repaint is needed; the next poll reads the same timeout and the stable
+	// shuffle window moves to it.
+	$(document).off('change', '#display_wallpaper_timeout').on('change', '#display_wallpaper_timeout', function() {
+		displaySave(displayCurrentDevice, { wallpaper_timeout: $(this).val() });
+	});
 }
 
 function displayOpacityLabel() {

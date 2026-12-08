@@ -194,8 +194,8 @@ like($controller, qr/my \$cursor_set = \$c->param\('cursor_set'\)/,
 like($controller, qr/cursor_set => \$cursor_set, texture => \$texture/,
 	'and writes it into the saved theme');
 my $contrast = read_file("$root/lib/JawnOS/Domain/Contrast.pm");
-like($contrast, qr/qw\/scheme background icon_set cursor_set texture font corner accent name\//,
-	'a running appointment theme overlays its cursor with the rest of the dressing');
+like($contrast, qr/qw\/scheme background icon_set cursor_set texture font corner accent wallpaper name\//,
+	'a running appointment theme overlays its wallpaper and cursor with the rest of the dressing');
 like($contrast, qr/\( \$bg, &icon_set\(\), &cursor_set\(\), &cursor_size\(\), &texture_name\(\)/,
 	'the signature carries the cursor, so the push is not filtered as unchanged');
 like($contrast, qr/cursor_set => \$cursor_set,/,

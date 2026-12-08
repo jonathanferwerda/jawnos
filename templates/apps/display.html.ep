@@ -10,7 +10,7 @@
 <% my $selected = $current_device || $me; %>
 <% my $machine = $machine_class || &subs::device_setter(); %>
 <% my $current_state = ($state || {})->{$selected} || {}; %>
-<% my $current_wallpaper = $current_state->{'wallpaper'} || ''; %>
+<% my $current_wallpaper = $current_state->{'wallpaper'} || 'theme'; %>
 <% my $state_json = encode_json($state || {}); $state_json =~ s{<}{\\u003c}g; %>
 <% my $catalog_json = encode_json({ landscapes => ($landscapes || []), house => ($house || []) }); $catalog_json =~ s{<}{\\u003c}g; %>
 <div id="display" class="display_app"
@@ -148,10 +148,15 @@
 
 	<section class="display_card" data-card="wallpaper">
 		<h3><%= &subs::lang('display.wallpaper') %></h3>
-		<p class="display_note"><%= &subs::ui('Pick the desk picture for this device. Landscapes are public-domain photographs that ship with JawnOS; House shows the pictures in your own background catalog.') %></p>
+		<p class="display_note"><%= &subs::ui('Pick the desk picture for this device. Follow theme uses the picture the active theme names (a dark theme names a dark picture); Landscapes are public-domain photographs; Wallpapers are pictures drawn by JawnOS; House shows the pictures in your own background catalog.') %></p>
 
-		<div class="display_group_label"><%= &subs::lang('display.plain') %> &amp; <%= &subs::lang('display.landscapes') %></div>
 		<div class="display_wallpaper_grid">
+			<div class="display_wallpaper_cell<%= $current_wallpaper eq 'theme' ? ' selected' : '' %>" data-value="theme">
+				<button type="button" class="display_wallpaper_pick" data-value="theme">
+					<span class="display_shuffle_glyph">&#127912;</span>
+					<span class="display_tile_label"><%= &subs::lang('configure.follow_theme') %></span>
+				</button>
+			</div>
 			<div class="display_wallpaper_cell<%= $current_wallpaper eq 'plain' ? ' selected' : '' %>" data-value="plain">
 				<button type="button" class="display_wallpaper_pick" data-value="plain">
 					<span class="display_paint_swatch"></span>
@@ -164,17 +169,41 @@
 					<span class="display_tile_label"><%= &subs::lang('display.shuffle') %></span>
 				</button>
 			</div>
-			<% foreach my $image ( @{ $landscapes || [] } ) { %>
-				<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
-				<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
-				<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
-					<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
-						<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
-						<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
-					</button>
-				</div>
-			<% } %>
 		</div>
+
+		<% my @photos = grep { ($_->{'group'} // '') eq 'landscape' } @{ $landscapes || [] }; %>
+		<% my @art = grep { ($_->{'group'} // '') eq 'art' } @{ $landscapes || [] }; %>
+		<% if (scalar @photos) { %>
+			<div class="display_group_label"><%= &subs::lang('display.landscapes') %></div>
+			<div class="display_wallpaper_grid">
+				<% foreach my $image ( @photos ) { %>
+					<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
+					<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
+					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
+							<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
+							<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
+						</button>
+					</div>
+				<% } %>
+			</div>
+		<% } %>
+
+		<% if (scalar @art) { %>
+			<div class="display_group_label"><%= &subs::ui('Wallpapers') %></div>
+			<div class="display_wallpaper_grid">
+				<% foreach my $image ( @art ) { %>
+					<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
+					<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
+					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
+							<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
+							<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
+						</button>
+					</div>
+				<% } %>
+			</div>
+		<% } %>
 
 		<div class="display_group_label"><%= &subs::lang('display.house') %></div>
 		<% if (scalar @{ $house || [] }) { %>
@@ -201,6 +230,16 @@
 			<input type="range" id="display_wallpaper_opacity" min="0" max="1" step="0.05" value="<%= defined $current_state->{'wallpaper_opacity'} && length $current_state->{'wallpaper_opacity'} ? &subs::html_text($current_state->{'wallpaper_opacity'}) : 1 %>">
 			<span class="display_slider_value" id="display_wallpaper_opacity_value"></span>
 		</div>
+
+		<% my $shuffle_timeout = $current_state->{'wallpaper_timeout'}; %>
+		<% $shuffle_timeout = 300 unless defined $shuffle_timeout && $shuffle_timeout =~ /^\d+$/; %>
+		<label><b><%= &subs::ui('Shuffle changes every') %></b>
+			<select id="display_wallpaper_timeout">
+				<% foreach my $choice ( [ 60, '1 minute' ], [ 300, '5 minutes' ], [ 900, '15 minutes' ], [ 1800, '30 minutes' ], [ 3600, '1 hour' ], [ 21600, '6 hours' ], [ 86400, '1 day' ] ) { %>
+					<option value="<%= $choice->[0] %>" <%= $shuffle_timeout == $choice->[0] ? 'selected="selected"' : '' %>><%= &subs::ui($choice->[1]) %></option>
+				<% } %>
+			</select>
+		</label>
 	</section>
 
 	<section class="display_card" data-card="screensaver">

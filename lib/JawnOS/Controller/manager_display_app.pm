@@ -40,6 +40,7 @@ sub action_99900 {
 		$state{$device} = {
 			wallpaper => &subs::misc_setting('wallpaper', $device) // '',
 			wallpaper_opacity => &subs::misc_setting('wallpaper_opacity', $device),
+			wallpaper_timeout => &subs::misc_setting('wallpaper_timeout', $device),
 			screensaver_style => &subs::misc_setting('screensaver_style', $device) || 'cartoon',
 			screensaver_timeout => &subs::misc_setting('screensaver_timeout', $device) // '',
 			ui_zoom => &subs::misc_setting('ui_zoom', $device) || 100,
@@ -94,6 +95,11 @@ sub action_99901 {
 			$value = 0 if $value < 0;
 			$value = 1 if $value > 1;
 			$save{$key} = sprintf('%.2f', $value);
+		}
+		elsif ($key eq 'wallpaper_timeout') {
+			return $c->render(json => { ok => 0, error => 'bad shuffle timeout' })
+				unless defined $value && $value =~ /^\d+$/ && $value >= 30 && $value <= 604800;
+			$save{$key} = $value + 0;
 		}
 		elsif ($key eq 'screensaver_style') {
 			return $c->render(json => { ok => 0, error => 'bad screensaver style' })

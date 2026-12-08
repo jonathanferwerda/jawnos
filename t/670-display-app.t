@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Contrast.pm perl/subroutines.pl lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js public/js/manager/manager/07_timeshift.js public/images/wallpapers/ perl/help/topics_apps.pl perl/help/topics_features.pl
 # covers:    The Display app: a misc setting reads the device row first, then its
 #            class, then the house row; the wallpaper catalog and pick; and the
 #            route, help, menu and script wiring.
@@ -40,13 +40,21 @@ is(&subs::misc_setting('display_probe', 'all'), 'house',
 ok(!defined &subs::misc_setting('display_probe_missing', $ME),
 	'an unset setting is undef, never the class value');
 
-# --- the landscape catalog --------------------------------------------------
+# --- the still catalog ------------------------------------------------------
 my $landscapes = &subs::wallpaper_landscapes();
-is(scalar @{$landscapes}, 15, 'the manifest names the fifteen CC0 stills');
+my @photos = grep { ($_->{'group'} // '') eq 'landscape' } @{$landscapes};
+my @art = grep { ($_->{'group'} // '') eq 'art' } @{$landscapes};
+is(scalar @photos, 15, 'the manifest names the fifteen CC0 photographs');
+is(scalar @art, 11, 'and the eleven JawnOS wallpapers');
+is(scalar @{$landscapes}, 26, 'the picker sees both catalogs');
 like($landscapes->[0]->{'url'}, qr{^/images/screensavers/landscapes/},
 	'a landscape carries the URL the browser opens');
 is($landscapes->[0]->{'title'}, 'Alone in the unspoilt wilderness',
 	'and its title travels with it');
+my ($aurora) = grep { $_->{'file'} eq 'aurora-dark.svg' } @{$landscapes};
+ok($aurora, 'the generated art is in the catalog');
+is($aurora->{'tone'}, 'dark', 'a dark picture says so');
+like($aurora->{'url'}, qr{^/images/wallpapers/}, 'and comes from its own directory');
 
 # --- the house catalog ------------------------------------------------------
 my $house = [
@@ -63,8 +71,11 @@ like($house_list->[0]->{'url'}, qr{^/file_open\?file=},
 # --- a stored value must still name a real picture --------------------------
 is(&subs::wallpaper_value_clean('plain'), 'plain', 'plain is kept');
 is(&subs::wallpaper_value_clean('shuffle'), 'shuffle', 'shuffle is kept');
+is(&subs::wallpaper_value_clean('theme'), 'theme', 'theme is kept');
 is(&subs::wallpaper_value_clean('landscape:01-wilderness.jpg'),
 	'landscape:01-wilderness.jpg', 'a manifest file is kept');
+is(&subs::wallpaper_value_clean('landscape:aurora-dark.svg'),
+	'landscape:aurora-dark.svg', 'a JawnOS wallpaper is kept');
 ok(!defined &subs::wallpaper_value_clean('landscape:./manifest.json'),
 	'a path that is not a plain file name is refused');
 ok(!defined &subs::wallpaper_value_clean('landscape:gone.jpg'),
@@ -101,13 +112,55 @@ $pick = &subs::wallpaper_pick($ME);
 ok($pick->{'kind'} eq 'house' || $pick->{'kind'} eq 'landscape',
 	'shuffle resolves to one real picture');
 is($pick->{'shuffle'}, 1, 'and reports that it was a shuffle');
+is($pick->{'timeout'}, 300, 'with the default five-minute timeout');
 
-# An unset value keeps the older house-only random draw.
+# --- Follow theme ----------------------------------------------------------
+# An unset value is Follow theme now: the active theme's own wallpaper, so a
+# dark theme lands on its dark picture without an explicit pick on every device.
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => 'nord', device => 'all' });
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => '', device => $ME });
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper_opacity', value => '', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
-is($pick->{'kind'}, 'house', 'an unset value draws from the house catalog');
+is($pick->{'kind'}, 'landscape', 'an unset wallpaper follows the active theme');
+is($pick->{'file'}, 'fjord-dark.svg', 'and paints the dark picture the theme names');
 is($pick->{'opacity'}, 1, 'an unset opacity is fully opaque');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'theme', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+is($pick->{'file'}, 'fjord-dark.svg', 'Follow theme resolves the same picture');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'plain', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+is($pick->{'kind'}, 'plain', 'an explicit Plain overrides the theme picture');
+&subs::setting_setter({ app => 'misc', setting => 'appearance_theme', value => '', device => 'all' });
+
+# --- every preset names a wallpaper of its own tone -------------------------
+my %still = map { ($_->{'file'} => $_) } @{$landscapes};
+foreach my $slug ( @subs::theme_preset_order ) {
+	my $bundle = &subs::theme_bundle($slug);
+	my $value = $bundle->{'wallpaper'} // '';
+	like($value, qr/^landscape:/, "$slug names a wallpaper");
+	my ($file) = $value =~ /^landscape:(.+)$/;
+	my $tone = $still{$file} ? ($still{$file}->{'tone'} // '') : '';
+	my $want = ($bundle->{'scheme'} // '') =~ /Dark$/ ? 'dark' : 'light';
+	is($tone, $want, "$slug names a $want picture");
+}
+
+# --- a shuffle is stable inside its timeout window --------------------------
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper_timeout', value => '', device => $ME });
+is(&subs::wallpaper_timeout($ME), 300, 'an unset shuffle timeout is five minutes');
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper_timeout', value => '900', device => $ME });
+is(&subs::wallpaper_timeout($ME), 900, 'a stored shuffle timeout is read');
+{
+	local *subs::rightNow = sub { 1_000_000_000 };
+	my $one = &subs::wallpaper_shuffle_index('abc', 10, 300);
+	my $again = &subs::wallpaper_shuffle_index('abc', 10, 300);
+	is($one, $again, 'the same window draws the same picture');
+	cmp_ok($one, '<', 10, 'and a real pool index');
+	local *subs::rightNow = sub { 1_000_000_000 + 300_000 };
+	my $next = &subs::wallpaper_shuffle_index('abc', 10, 300);
+	cmp_ok($next, '<', 10, 'the next window draws a real index');
+}
 
 # --- the route, help and script wiring -------------------------------------
 my $routes = read_file("$repo/lib/JawnOS/Routes/manager_display_app.pm");
@@ -170,5 +223,37 @@ like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
 my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
 like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an in-flight answer');
 like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
+
+# --- a theme carries a wallpaper, and the page can choose the shuffle wait ---
+is(&subs::theme_safe_wallpaper('landscape:aurora-dark.svg'), 'landscape:aurora-dark.svg',
+	'a theme may name a JawnOS wallpaper');
+is(&subs::theme_safe_wallpaper('house:abc12345'), 'house:abc12345',
+	'or a house picture');
+is(&subs::theme_safe_wallpaper('theme'), '', 'a theme cannot follow itself');
+is(&subs::theme_safe_wallpaper('shuffle'), '', 'nor shuffle its own dressing');
+is(&subs::theme_safe_wallpaper('landscape:../x.svg'), '',
+	'and a path outside the catalog is refused');
+
+like($controller, qr/wallpaper_timeout => &subs::misc_setting\('wallpaper_timeout'/,
+	'the page reads the shuffle timeout');
+like($controller, qr/\$key eq 'wallpaper_timeout'/,
+	'the local save validates it');
+like($wallpaper_js, qr/#display_wallpaper_timeout/,
+	'the page saves the shuffle timeout');
+like($picker_js, qr/state\.wallpaper_timeout/,
+	'a tab change shows the device timeout');
+my $display_tpl = read_file("$repo/templates/apps/display.html.ep");
+like($display_tpl, qr/data-value="theme"/, 'the page offers Follow theme');
+like($display_tpl, qr/id="display_wallpaper_timeout"/, 'and the shuffle timeout select');
+my $misc_tpl = read_file("$repo/templates/configure/misc_setting_list.html.ep");
+like($misc_tpl, qr/id="theme_wallpaper"/, 'the theme editor names a wallpaper');
+like($misc_tpl, qr/jawnosThemeWallpaperRefresh/, 'and a theme switch refreshes the desk picture');
+my $misc10 = read_file("$repo/lib/JawnOS/Controller/manager_misc10.pm");
+like($misc10, qr/\$setting eq 'wallpaper_timeout'/,
+	'the remote writer accepts the shuffle timeout');
+like($misc10, qr/\$value eq 'theme'/, 'and Follow theme');
+my $misc_controller = read_file("$repo/lib/JawnOS/Controller/manager_configure.pm");
+like($misc_controller, qr/theme_safe_wallpaper\(\$c->param\('wallpaper'\)\)/,
+	'the theme save validates its wallpaper');
 
 done_testing();

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4850 - display: theme wallpapers, a larger catalog, and a selectable shuffle wait
 - v0.1.4849 - stage: mark the roadmap under way and record the first slices
 - v0.1.4848 - land: start the first wave when a ticket is enqueued
 - v0.1.4847 - display: paint a new wallpaper on the next short-circuit pass

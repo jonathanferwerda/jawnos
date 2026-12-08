@@ -242,6 +242,21 @@ sub theme_safe_corner {
 	return $n . 'px';
 }
 
+# A wallpaper a theme may name. It is a still from one of the wallpaper
+# manifests, a house picture, or plain; a theme cannot follow another theme and
+# shuffle would make its dressing move under it, so both are refused. The shape
+# is checked here and the catalog again when the pick is resolved, so a theme
+# saved before a picture was removed falls back to its paint.
+sub theme_safe_wallpaper {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value;
+	$value =~ s/^\s+|\s+$//g;
+	return 'plain' if $value eq 'plain';
+	return $value if $value =~ /^landscape:[A-Za-z0-9._-]+$/ && $value !~ /\.\./;
+	return $value if $value =~ /^house:[A-Za-z0-9_-]{1,80}$/;
+	return '';
+}
+
 # A name -> the whole bundle. Unknown names resolve to an empty bundle, which
 # means "the Misc settings are in charge". A bare colour-scheme name resolves
 # to that scheme and nothing else, so rows written before themes existed keep
@@ -296,6 +311,7 @@ sub theme_bundle {
 		font       => &theme_safe_font($theme->{'font'}),
 		corner     => &theme_safe_corner($theme->{'corner'}),
 		accent     => $accent,
+		wallpaper  => &theme_safe_wallpaper($theme->{'wallpaper'}),
 	};
 }
 
@@ -328,7 +344,7 @@ sub active_theme_bundle {
 	if (defined $running && length $running) {
 		my $over = &theme_bundle($running);
 		my %merged = %{$system};
-		foreach my $key ( qw/scheme background icon_set cursor_set texture font corner accent name/ ) {
+		foreach my $key ( qw/scheme background icon_set cursor_set texture font corner accent wallpaper name/ ) {
 			$merged{$key} = $over->{$key} if defined $over->{$key} && length $over->{$key};
 		}
 		$merged{'slug'} = &theme_canonical($running);

@@ -364,6 +364,25 @@
 				<% foreach my $t ( @gb::textures ) { %><option value="<%= $t %>"><%= $gb::texture_labels{$t} %></option><% } %>
 			</select>
 		</label>
+		<% my $theme_wallpapers = &subs::wallpaper_landscapes(); %>
+		<% my @theme_photos = grep { ($_->{'group'} // '') eq 'landscape' } @{$theme_wallpapers}; %>
+		<% my @theme_art = grep { ($_->{'group'} // '') eq 'art' } @{$theme_wallpapers}; %>
+		<label><%= &subs::ui('Wallpaper') %>
+			<select id="theme_wallpaper">
+				<option value=""><%= &subs::ui('System') %></option>
+				<option value="plain"><%= &subs::lang('display.plain') %></option>
+				<% if (scalar @theme_photos) { %>
+					<optgroup label="<%= &subs::lang('display.landscapes') %>">
+						<% foreach my $image ( @theme_photos ) { %><option value="landscape:<%= &subs::html_text($image->{'file'} // '') %>"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></option><% } %>
+					</optgroup>
+				<% } %>
+				<% if (scalar @theme_art) { %>
+					<optgroup label="<%= &subs::ui('Wallpapers') %>">
+						<% foreach my $image ( @theme_art ) { %><option value="landscape:<%= &subs::html_text($image->{'file'} // '') %>"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></option><% } %>
+					</optgroup>
+				<% } %>
+			</select>
+		</label>
 		<label><%= &subs::ui('Font') %>
 			<select id="theme_font">
 				<option value=""><%= &subs::ui('System') %></option>
@@ -852,6 +871,7 @@
 		$('#theme_icon_set').val(t.icon_set || (slug ? '' : ($('.misc_setting[setting="icon_set"][device="' + dev + '"]').val() || '')));
 		$('#theme_cursor_set').val(t.cursor_set || (slug ? '' : ($('.misc_setting[setting="cursor_set"][device="' + dev + '"]').val() || '')));
 		$('#theme_texture').val(t.texture || (slug ? '' : ($('.misc_setting[setting="texture"][device="' + dev + '"]').val() || '')));
+		$('#theme_wallpaper').val(t.wallpaper || '');
 		$('#theme_font').val(t.font || (slug ? '' : ($('.misc_setting[setting="title_font"][device="' + dev + '"]').val() || '')));
 		$('#theme_corner').val(parseInt(t.corner, 10) || 10);
 		var accent = (t.accent || '').replace(/^#/, '');
@@ -900,6 +920,13 @@
 		if (typeof jawnosBars !== 'undefined' && jawnosBars) { jawnosBars.corner_theme = corner + 'px'; }
 		if (typeof jawnosCornerApply == 'function') { jawnosCornerApply(corner, true); }
 	}
+	// A theme carries its own wallpaper. The desk's rail route re-reads the pick,
+	// so asking it after a theme switch lands the new picture now rather than on
+	// the next minute. Other layouts poll the viewer once a second and pick it up
+	// from there.
+	function jawnosThemeWallpaperRefresh() {
+		if (typeof deskRailRefresh === 'function') { deskRailRefresh(); }
+	}
 	$(document).off('click.themeui').on('click.themeui', '.theme_card[theme_slug]', function (e) {
 		if ($(e.target).closest('.theme_edit').length) { return; }
 		var slug = $(this).attr('theme_slug') || '';
@@ -910,6 +937,7 @@
 		}, function () {
 			jawnosThemeCornerPanel(slug);
 			jawnosThemeCursorPanel(slug);
+			jawnosThemeWallpaperRefresh();
 		});
 	});
 	$(document).off('keydown.themeui').on('keydown.themeui', '.theme_card[theme_slug]', function (e) {
@@ -932,6 +960,7 @@
 			icon_set: $('#theme_icon_set').val(),
 			cursor_set: $('#theme_cursor_set').val(),
 			texture: $('#theme_texture').val(),
+			wallpaper: $('#theme_wallpaper').val(),
 			font: $('#theme_font').val(),
 			corner: $('#theme_corner').val(),
 			accent: $('#theme_accent_auto').is(':checked') ? '' : $('#theme_accent').val()
@@ -940,6 +969,7 @@
 			jawnos_themes[r.slug] = $.extend({}, jawnos_themes[r.slug] || {}, {
 				name: r.name, builtin: 0, scheme: r.bundle.scheme,
 				icon_set: r.bundle.icon_set, cursor_set: r.bundle.cursor_set, texture: r.bundle.texture,
+				wallpaper: r.bundle.wallpaper || '',
 				font: r.bundle.font, corner: ('' + (r.bundle.corner || '')).replace('px', ''),
 				accent: r.bundle.accent || ''
 			});
@@ -954,6 +984,7 @@
 			$.post('/manager/configure/misc_setting', {
 				setting: 'appearance_theme', value: r.slug, device: themePanelDevice(), timestamp: Date.now()
 			});
+			jawnosThemeWallpaperRefresh();
 			$('#theme_status').text(<%== encode_json(&subs::ui('Saved')) %>);
 			$('#theme_editor').hide();
 		}).fail(function () { $('#theme_status').text(<%== encode_json(&subs::ui('Could not save')) %>); });

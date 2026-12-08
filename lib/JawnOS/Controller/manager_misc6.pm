@@ -701,11 +701,18 @@ sub action_25183 {
 	# The Display pick belongs in every answer, including the nothing-new
 	# short-circuit below: that poll runs once a second and the client copies its
 	# __specs over the last full one, so a picture left out here was wiped a
-	# second after it appeared. A fixed pick is resolved here; shuffle waits for
-	# the full pass so the centre view does not turn it into a one-second
-	# slideshow.
+	# second after it appeared. A fixed pick and a theme's own wallpaper are
+	# resolved here; shuffle waits for the full pass so the centre view does not
+	# turn it into a one-second slideshow (its own timeout keeps it stable across
+	# those passes).
 	my $wallpaper_setting = &subs::misc_setting('wallpaper');
-	if (defined $wallpaper_setting && length $wallpaper_setting && $wallpaper_setting ne 'shuffle') {
+	my $theme_wallpaper = '';
+	eval {
+		my $bundle = &subs::active_theme_bundle();
+		$theme_wallpaper = ref $bundle eq 'HASH' ? ($bundle->{'wallpaper'} // '') : '';
+	};
+	my $attach_wallpaper = ( (defined $wallpaper_setting && length $wallpaper_setting) || length $theme_wallpaper ) ? 1 : 0;
+	if ($attach_wallpaper && (!defined $wallpaper_setting || $wallpaper_setting ne 'shuffle')) {
 		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	if (($appts->{'updateable'} || '') eq 'no') {
@@ -807,13 +814,13 @@ sub action_25183 {
 	$appts->{'__specs'}->{'pseudonyms'} = &pseudonym_maker('viewer','');
 	my $clothesline = eval { return decode_json &subs::clothesline_house_setting('__president', 'clothesline') } || [];
 	# The Display pick is authoritative and must not depend on the legacy
-	# background_images toggle: an explicit pick is attached on every poll, so
-	# the next viewer pass paints the same picture the Display app just saved.
-	# An unset value leaves the legacy draw (and the desk's own paint) alone.
-	# Shuffle is resolved on the full pass only; a fixed pick was already
-	# attached above, before the short-circuit.
-	if (defined $wallpaper_setting && length $wallpaper_setting
-		&& !defined $appts->{'__specs'}->{'wallpaper'}) {
+	# background_images toggle: an explicit pick, or the active theme's own
+	# wallpaper, is attached on every poll, so the next viewer pass paints the
+	# same picture the Display app (or a theme switch) just chose. With neither,
+	# the legacy draw and the desk's own paint are left alone. Shuffle is resolved
+	# on the full pass only; a fixed pick was already attached above, before the
+	# short-circuit.
+	if ($attach_wallpaper && !defined $appts->{'__specs'}->{'wallpaper'}) {
 		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	if (($c->param('background_images') || '') eq 'on') {
@@ -900,11 +907,16 @@ sub action_25345 {
 	$payload{'flow_spans'} = $flow_spans;
 	$payload{'flow_day'} = [ $flow_day_from, $flow_day_to ] if defined $flow_day_from && defined $flow_day_to;
 
-	# The Display pick is authoritative and is attached on every rail poll; the
-	# legacy random draw below stays behind its own toggle. An unset pick leaves
-	# the desk's own paint alone.
+	# The Display pick, or the active theme's own wallpaper, is authoritative and
+	# is attached on every rail poll; the legacy random draw below stays behind its
+	# own toggle. With neither, the desk's own paint is left alone.
 	my $wallpaper_setting = &subs::misc_setting('wallpaper');
-	if (defined $wallpaper_setting && length $wallpaper_setting) {
+	my $theme_wallpaper = '';
+	eval {
+		my $bundle = &subs::active_theme_bundle();
+		$theme_wallpaper = ref $bundle eq 'HASH' ? ($bundle->{'wallpaper'} // '') : '';
+	};
+	if ((defined $wallpaper_setting && length $wallpaper_setting) || length $theme_wallpaper) {
 		$payload{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	if (($c->param('background_images') || '') eq 'on') {

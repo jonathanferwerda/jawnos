@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#05040c"/>
+      <stop offset="0.6" stop-color="#0c0a20"/>
+      <stop offset="1" stop-color="#141033"/>
+    </linearGradient>
+    <linearGradient id="horizon" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#ff3cc7" stop-opacity="0"/>
+      <stop offset="0.5" stop-color="#ff3cc7" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#22e6ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="floor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#0e0a26"/>
+      <stop offset="1" stop-color="#03020a"/>
+    </linearGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#sky)"/>
+  <circle cx="800" cy="520" r="150" fill="#ff3cc7" opacity="0.12"/>
+  <rect x="0" y="556" width="1600" height="3" fill="url(#horizon)"/>
+  <g stroke="#22e6ff" stroke-opacity="0.35" stroke-width="2">
+    <path d="M200 1000 L 700 560"/><path d="M420 1000 L 760 560"/>
+    <path d="M1180 1000 L 840 560"/><path d="M1400 1000 L 900 560"/>
+    <path d="M0 760 L 620 560"/><path d="M1600 760 L 980 560"/>
+  </g>
+  <rect x="0" y="560" width="1600" height="440" fill="url(#floor)" opacity="0.85"/>
+  <rect x="0" y="556" width="1600" height="3" fill="url(#horizon)"/>
+  <g fill="#d9f7ff">
+    <circle cx="360" cy="150" r="1.4"/><circle cx="620" cy="90" r="1.1"/>
+    <circle cx="1040" cy="170" r="1.5"/><circle cx="1320" cy="110" r="1.2"/>
+    <circle cx="1480" cy="260" r="1.1"/><circle cx="210" cy="300" r="1.2"/>
+  </g>
+</svg>

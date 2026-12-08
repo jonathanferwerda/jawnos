@@ -981,12 +981,17 @@ sub misc_setting {
 
 # ---- wallpaper -------------------------------------------------------------
 # The desk's wallpaper is one misc setting per device:
+#   (unset) or theme      the active theme's own wallpaper (plain when it has none)
 #   plain                 the theme's own paint
-#   shuffle               a new random picture each poll
-#   landscape:<file>      one of the CC0 stills in the slideshow manifest
+#   shuffle               a picture that changes every wallpaper_timeout seconds
+#   landscape:<file>      one of the stills in the wallpaper manifests
 #   house:<uuid>          one entry of the marker/backgrounds catalog
-# The same catalog feeds the Display app's picker and the desk's painter, so a
-# tile and the picture it applies can never disagree.
+# The stills come from two manifests: the CC0 photographs that also feed the
+# screensaver's slideshow, and the house's own generated art (public/images/
+# wallpapers). Both feed the Display app's picker and the desk's painter, so a
+# tile and the picture it applies can never disagree. Each entry carries a
+# `group` (landscape or art) for the picker and a `tone` (light or dark) so a
+# theme's dark cut can name a dark picture.
 our $wallpaper_dir = '/images/screensavers/landscapes/';
 
 # The tree holding the manifest. A packaged install answers from install_dir;
@@ -1002,20 +1007,32 @@ sub wallpaper_asset_root {
 	return '.';
 }
 
-# The CC0 landscape stills, each with the URL the browser opens. A manifest
-# entry whose file name is not a plain component is skipped, so a catalog can
-# never name a path outside its directory.
+# Every still the wallpaper picker offers, each with the URL the browser opens.
+# A manifest entry whose file name is not a plain component is skipped, so a
+# catalog can never name a path outside its directory. The photographs keep
+# their own attribution; the generated art is the house's own.
 sub wallpaper_landscapes {
-	my $manifest_path = &wallpaper_asset_root() . '/public/images/screensavers/landscapes/manifest.json';
-	my $raw = eval { read_file($manifest_path) } || '';
-	my $manifest = eval { decode_json($raw) } || {};
-	my $dir = $manifest->{'dir'} // $wallpaper_dir;
+	my $root = &wallpaper_asset_root();
+	my @sheets = (
+		[ 'public/images/screensavers/landscapes/manifest.json', 'landscape' ],
+		[ 'public/images/wallpapers/manifest.json',             'art' ],
+	);
 	my @list;
-	foreach my $image ( @{ ref $manifest->{'images'} eq 'ARRAY' ? $manifest->{'images'} : [] } ) {
-		next unless ref $image eq 'HASH';
-		my $file = $image->{'file'} // '';
-		next unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
-		push @list, { %{$image}, url => $dir . $file };
+	foreach my $sheet (@sheets) {
+		my ($relative, $group) = @{$sheet};
+		my $raw = eval { read_file("$root/$relative") } || '';
+		my $manifest = eval { decode_json($raw) } || {};
+		my $dir = $manifest->{'dir'} // $wallpaper_dir;
+		foreach my $image ( @{ ref $manifest->{'images'} eq 'ARRAY' ? $manifest->{'images'} : [] } ) {
+			next unless ref $image eq 'HASH';
+			my $file = $image->{'file'} // '';
+			next unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
+			push @list, {
+				%{$image}, url => $dir . $file,
+				group => ($image->{'group'} // $group),
+				tone => ($image->{'tone'} // ($group eq 'art' ? '' : 'light')),
+			};
+		}
 	}
 	return \@list;
 }
@@ -1040,15 +1057,16 @@ sub wallpaper_house {
 }
 
 # A stored wallpaper value, or undef when it no longer names a real picture.
-# plain and shuffle always stand; a landscape must be in the manifest and a
-# house uuid still in the catalog, so a deleted file falls back to a random
-# picture instead of painting nothing.
+# plain, shuffle and theme always stand; a landscape must be in one of the
+# manifests and a house uuid still in the catalog, so a deleted file falls back
+# to the theme's paint instead of painting nothing.
 sub wallpaper_value_clean {
 	my $value = shift;
 	return undef unless defined $value && length $value;
 	$value =~ s/^\s+|\s+$//g;
 	return 'plain' if $value eq 'plain';
 	return 'shuffle' if $value eq 'shuffle';
+	return 'theme' if $value eq 'theme';
 	if ($value =~ /^landscape:(.+)$/) {
 		my $file = $1;
 		return undef unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
@@ -1064,46 +1082,91 @@ sub wallpaper_value_clean {
 	return undef;
 }
 
+# How long one shuffled picture stays before the desk changes it, in seconds.
+# A device's own value, a whole number from 30 seconds to a week; five minutes
+# when nothing is set or the stored value is outside that range.
+sub wallpaper_timeout {
+	my $device = shift;
+	my $value = &misc_setting('wallpaper_timeout', $device);
+	return 300 unless defined $value && $value =~ /^\d+$/ && $value >= 30 && $value <= 604800;
+	return $value + 0;
+}
+
+# The pool index a shuffle should draw for one device in the current timeout
+# window. A clock bucket plus a stable hash means a picture stays put for the
+# whole timeout across every poll and every process, then changes; no row has to
+# remember it, and two devices do not share a picture by luck.
+sub wallpaper_shuffle_index {
+	my ($seed_text, $count, $timeout) = @_;
+	return 0 unless $count && $count > 0;
+	$timeout = 300 unless defined $timeout && $timeout =~ /^\d+$/ && $timeout >= 1;
+	my $bucket = int( (&rightNow() // 0) / ($timeout * 1000) );
+	my $hash = 2166136261;
+	foreach my $byte ( unpack('C*', ($seed_text // '') . '|' . $bucket) ) {
+		$hash ^= $byte;
+		$hash = ($hash * 16777619) & 0xFFFFFFFF;
+	}
+	return $hash % $count;
+}
+
 # The wallpaper the desk should paint, resolved for one device. The shape is
 # what backgroundprinter.js reads: kind is plain, landscape or house; a
-# landscape carries its URL, a house pick carries the catalog entry. Shuffle
-# and an unset value pick at random - shuffle across both catalogs, an unset
-# value from the house list alone, which is the desk's older behaviour.
+# landscape carries its URL, a house pick carries the catalog entry. With no
+# explicit pick (or the theme value) the active theme's own wallpaper is used,
+# so switching to a dark theme lands on the dark picture that theme names. A
+# shuffled picture is stable for wallpaper_timeout seconds, then changes.
 sub wallpaper_pick {
 	my $device = shift;
 	my $value = &misc_setting('wallpaper', $device);
 	my $opacity = &misc_setting('wallpaper_opacity', $device);
 	$opacity = 1 unless defined $opacity && $opacity =~ /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/;
 	my $clean = &wallpaper_value_clean($value);
-	if (defined $clean && $clean eq 'plain') {
-		return { value => 'plain', kind => 'plain', opacity => $opacity + 0 };
+
+	# No explicit pick, or Follow theme: the active theme's own wallpaper. A
+	# theme with none falls back to its paint, so a desk with no picture stays
+	# plain rather than drawing an unexpected room.
+	my $following_theme = (!defined $clean || $clean eq 'theme') ? 1 : 0;
+	if ($following_theme) {
+		my $bundle = &active_theme_bundle();
+		my $theme_value = ref $bundle eq 'HASH' ? ($bundle->{'wallpaper'} // '') : '';
+		my $theme_clean = &wallpaper_value_clean($theme_value);
+		$clean = (defined $theme_clean && $theme_clean ne 'theme') ? $theme_clean : 'plain';
 	}
-	if (defined $clean && $clean =~ /^landscape:(.+)$/) {
+
+	if ($clean eq 'plain') {
+		return { value => ($following_theme ? 'theme' : 'plain'), kind => 'plain', opacity => $opacity + 0 };
+	}
+	if ($clean =~ /^landscape:(.+)$/) {
 		my $file = $1;
 		my ($landscape) = grep { ($_->{'file'} // '') eq $file } @{ &wallpaper_landscapes() };
 		return { value => $clean, kind => 'landscape', url => $landscape->{'url'},
-			title => $landscape->{'title'} // '', file => $file, opacity => $opacity + 0 } if $landscape;
+			title => $landscape->{'title'} // '', file => $file,
+			tone => $landscape->{'tone'} // '', opacity => $opacity + 0 } if $landscape;
 	}
-	if (defined $clean && $clean =~ /^house:(.+)$/) {
+	if ($clean =~ /^house:(.+)$/) {
 		my $uuid = $1;
 		my ($house) = grep { ($_->{'uuid'} // '') eq $uuid } @{ &wallpaper_house() };
 		return { value => $clean, kind => 'house', house => $house, opacity => $opacity + 0 } if $house;
 	}
-	my $shuffle = (defined $clean && $clean eq 'shuffle') ? 1 : 0;
-	my $stored = defined $clean ? $clean : '';
-	my @pool = @{ &wallpaper_house() };
-	push @pool, @{ &wallpaper_landscapes() } if $shuffle;
-	if (scalar @pool) {
-		my $picked = (shuffle(@pool))[0];
-		if (defined $picked->{'uuid'}) {
-			return { value => $stored, kind => 'house', shuffle => $shuffle,
-				house => $picked, opacity => $opacity + 0 };
+	if ($clean eq 'shuffle') {
+		my @pool = ( @{ &wallpaper_house() }, @{ &wallpaper_landscapes() } );
+		if (scalar @pool) {
+			my $timeout = &wallpaper_timeout($device);
+			# Seed with the machine, not just the clock: two desks that shuffle on the
+			# same schedule should not draw the same picture by accident.
+			my $seed = (defined $device && length $device) ? $device : &signatorial_designer();
+			my $picked = $pool[ &wallpaper_shuffle_index($seed, scalar @pool, $timeout) ];
+			if (defined $picked->{'uuid'}) {
+				return { value => 'shuffle', kind => 'house', shuffle => 1, timeout => $timeout,
+					house => $picked, opacity => $opacity + 0 };
+			}
+			return { value => 'shuffle', kind => 'landscape', shuffle => 1, timeout => $timeout,
+				url => $picked->{'url'}, title => $picked->{'title'} // '', file => $picked->{'file'},
+				tone => $picked->{'tone'} // '', opacity => $opacity + 0 };
 		}
-		return { value => $stored, kind => 'landscape', shuffle => $shuffle,
-			url => $picked->{'url'}, title => $picked->{'title'} // '',
-			file => $picked->{'file'}, opacity => $opacity + 0 };
+		return { value => 'shuffle', kind => 'plain', shuffle => 1, opacity => $opacity + 0 };
 	}
-	return { value => $stored, kind => 'plain', opacity => $opacity + 0 };
+	return { value => 'plain', kind => 'plain', opacity => $opacity + 0 };
 }
 
 # A misc setting that names a folder on this machine. The configure panel's Me

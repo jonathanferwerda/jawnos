@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1000" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#040a06"/>
+      <stop offset="0.7" stop-color="#06120a"/>
+      <stop offset="1" stop-color="#020604"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#3ee37c" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#3ee37c" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="1600" height="1000" fill="url(#bg)"/>
+  <ellipse cx="800" cy="720" rx="620" ry="260" fill="url(#glow)"/>
+  <g stroke="#1f8a4c" stroke-opacity="0.35" stroke-width="1.5">
+    <path d="M0 180 H1600"/><path d="M0 300 H1600"/><path d="M0 420 H1600"/>
+    <path d="M0 540 H1600"/><path d="M0 660 H1600"/><path d="M0 780 H1600"/>
+  </g>
+  <g stroke="#3ee37c" stroke-opacity="0.10" stroke-width="1">
+    <path d="M160 0 V1000"/><path d="M480 0 V1000"/><path d="M800 0 V1000"/>
+    <path d="M1120 0 V1000"/><path d="M1440 0 V1000"/>
+  </g>
+  <text x="120" y="480" font-family="monospace" font-size="64" fill="#3ee37c" fill-opacity="0.55">&gt;_ jawn</text>
+  <rect x="120" y="512" width="360" height="6" fill="#3ee37c" fill-opacity="0.6"/>
+</svg>

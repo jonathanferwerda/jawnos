@@ -190,6 +190,9 @@ my @BAD = (
 	[ 'wallpaper_opacity',  '2' ],
 	[ 'wallpaper_opacity',  '-0.1' ],
 	[ 'wallpaper_opacity',  'abc' ],
+	[ 'wallpaper_timeout',  '10' ],
+	[ 'wallpaper_timeout',  '999999' ],
+	[ 'wallpaper_timeout',  'abc' ],
 );
 for my $case (@BAD) {
 	my ($setting, $value) = @$case;
@@ -213,6 +216,7 @@ my @GOOD = (
 	[ 'ui_zoom',            '20',                   20 ],
 	[ 'ui_zoom',            '200',                  200 ],
 	[ 'wallpaper',          'plain',                'plain' ],
+	[ 'wallpaper',          'theme',                'theme' ],
 	[ 'wallpaper',          'shuffle',              'shuffle' ],
 	[ 'wallpaper',          'landscape:beach.jpg',  'landscape:beach.jpg' ],
 	[ 'wallpaper',          'landscape:blue sky.png', 'landscape:blue sky.png' ],
@@ -220,6 +224,8 @@ my @GOOD = (
 	[ 'wallpaper_opacity',  '0',                    0 ],
 	[ 'wallpaper_opacity',  '1',                    1 ],
 	[ 'wallpaper_opacity',  '0.5',                  0.5 ],
+	[ 'wallpaper_timeout',  '300',                  300 ],
+	[ 'wallpaper_timeout',  '86400',                86400 ],
 );
 for my $case (@GOOD) {
 	my ($setting, $value, $want) = @$case;

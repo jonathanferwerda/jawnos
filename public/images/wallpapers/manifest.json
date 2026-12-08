@@ -1,0 +1,16 @@
+{
+  "dir": "/images/wallpapers/",
+  "images": [
+    { "file": "aurora-dark.svg",   "title": "Aurora night",   "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "fjord-dark.svg",    "title": "Moonlit fjord",  "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "ember-dark.svg",    "title": "Ember hills",    "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "neon-dark.svg",     "title": "Neon horizon",   "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "noir-dark.svg",     "title": "Noir",           "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "terminal-dark.svg", "title": "Terminal glow",  "author": "JawnOS", "license": "JawnOS generated", "tone": "dark" },
+    { "file": "lagoon-light.svg",  "title": "Lagoon",         "author": "JawnOS", "license": "JawnOS generated", "tone": "light" },
+    { "file": "paper-light.svg",   "title": "Paper hills",    "author": "JawnOS", "license": "JawnOS generated", "tone": "light" },
+    { "file": "sky-light.svg",     "title": "Morning sky",    "author": "JawnOS", "license": "JawnOS generated", "tone": "light" },
+    { "file": "meadow-light.svg",  "title": "Meadow",         "author": "JawnOS", "license": "JawnOS generated", "tone": "light" },
+    { "file": "sakura-light.svg",  "title": "Sakura",         "author": "JawnOS", "license": "JawnOS generated", "tone": "light" }
+  ]
+}
