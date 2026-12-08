@@ -799,6 +799,10 @@ sub action_25183 {
 	if (($c->param('background_images') || '') eq 'on') {
 		$appts->{'__specs'}->{'backgrounds'} = eval { return decode_json &subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || [];
 		$appts->{'__specs'}->{'background'} = $appts->{'__specs'}->{'backgrounds'}->[rand(scalar @{$appts->{'__specs'}->{'backgrounds'}})];
+		# The picker's own choice wins over the random catalog draw. Shuffle is
+		# resolved to a random picture here, on the same poll the desk is painting;
+		# an unset value keeps the old random house draw the two lines above send.
+		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	$c->render(
 		json => {
@@ -884,6 +888,9 @@ sub action_25345 {
 		my $backgrounds = eval { return decode_json &subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || [];
 		$payload{'backgrounds'} = $backgrounds;
 		$payload{'background'} = $backgrounds->[ int(rand(scalar @{$backgrounds})) ] if scalar @{$backgrounds};
+		# The wallpapered pick for this device, with shuffle resolved to one
+		# picture; backgroundprinter.js prefers this over the legacy random draw.
+		$payload{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	$c->render(json => \%payload);
 }

@@ -1,0 +1,26 @@
+<%# The Display app's device selector, shared by the three cards. The tabs are
+    the existing per-device pattern - this machine (Me) plus one tab per device
+    class - and the dropdown beside them adds a remote machine. A remote pick
+    leaves the tabs alone: every change on the page is then sent to that machine
+    through /manager/display/set_remote instead of this device's own row. When
+    the server has no remote transport yet, only This device is listed. %>
+<% my $list = $devices || []; %>
+<% my $me = $signatorial || &subs::signatorial_designer(); %>
+<% my $selected = $current || $me; %>
+<div class="display_device_bar">
+	<div class="display_device_tabs cfg-actions">
+	<% foreach my $device ( @{$list} ) { %>
+		<% next unless defined $device && length $device; %>
+		<% my $name = ($device eq $me) ? &subs::ui('Me') : &subs::format_name($device); %>
+		<button type="button" class="display_device_tab<%= $device eq $selected ? ' selected' : '' %>"
+			data-device="<%= &subs::html_text($device) %>"><%= &subs::html_text($name) %></button>
+	<% } %>
+	</div>
+	<label class="display_machine_pick">
+		<span class="display_machine_label"><%= &subs::lang('display.machine') %></span>
+		<select id="display_machine_select">
+			<option value=""><%= &subs::lang('display.this_device') %></option>
+		</select>
+	</label>
+	<span id="display_device_note" class="display_device_note"></span>
+</div>

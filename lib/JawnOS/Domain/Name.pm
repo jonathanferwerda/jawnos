@@ -945,21 +945,165 @@ sub cards_list_merge {
 	return \@merged;
 }
 
-# A misc setting as this device should read it: this device's own row when it has
-# one, then the person's own ("Me"), then nothing - the caller names the
-# fallback. The configure panel's per-device blocks write the tab's row, so a
-# value chosen under Me used to be invisible to the manager, which read the
-# device's row alone and fell back to its defaults on every load. An explicit
-# device may be named, for the panel asking after a tab that is not this one.
+# A misc setting as this device should read it. The order is the machine's own
+# row (its signatorial, the panel's Me tab), then the device class it inherited
+# (computer, mobile, server ...), then the house-wide 'all' row. The class row
+# used to be read first, so a value chosen under Me could never shadow it and a
+# per-device choice did not stick. An explicit device may be named, for the
+# panel asking after a tab that is not this one; a named machine still falls
+# back to its class, while a named class only falls through to 'all'.
 sub misc_setting {
 	my $setting = shift;
-	my $device = shift || &device_setter();
-	my $value = &setting_grabber({ app => 'misc', setting => $setting, device => $device });
-	unless (defined $value && length $value) {
-		my $signatorial = &signatorial_designer();
-		$value = &setting_grabber({ app => 'misc', setting => $setting, device => $signatorial }) if ($signatorial && $signatorial ne $device);
+	my $explicit = shift;
+	return undef unless defined $setting && length $setting;
+	my (@order, %seen);
+	if (defined $explicit && length $explicit) {
+		push @order, $explicit;
+		if (&setting_device_is_signatorial($explicit)) {
+			my $class = &device_setter();
+			push @order, $class if defined $class && length $class && $class ne $explicit;
+		}
 	}
-	return $value;
+	else {
+		my $machine = &signatorial_designer();
+		my $class = &device_setter();
+		push @order, $machine if defined $machine && length $machine;
+		push @order, $class if defined $class && length $class;
+	}
+	push @order, 'all';
+	foreach my $device (@order) {
+		next if $seen{$device}++;
+		my $value = &setting_grabber({ app => 'misc', setting => $setting, device => $device });
+		return $value if defined $value && length $value;
+	}
+	return undef;
+}
+
+# ---- wallpaper -------------------------------------------------------------
+# The desk's wallpaper is one misc setting per device:
+#   plain                 the theme's own paint
+#   shuffle               a new random picture each poll
+#   landscape:<file>      one of the CC0 stills in the slideshow manifest
+#   house:<uuid>          one entry of the marker/backgrounds catalog
+# The same catalog feeds the Display app's picker and the desk's painter, so a
+# tile and the picture it applies can never disagree.
+our $wallpaper_dir = '/images/screensavers/landscapes/';
+
+# The tree holding the manifest. A packaged install answers from install_dir;
+# a checkout and the test suite run from the repo root, so '.' is tried first.
+sub wallpaper_asset_root {
+	my @roots = ('.', eval { &subs::install_dir() });
+	my %seen;
+	foreach my $root (@roots) {
+		next unless defined $root && length $root;
+		next if $seen{$root}++;
+		return $root if -e "$root/public/images/screensavers/landscapes/manifest.json";
+	}
+	return '.';
+}
+
+# The CC0 landscape stills, each with the URL the browser opens. A manifest
+# entry whose file name is not a plain component is skipped, so a catalog can
+# never name a path outside its directory.
+sub wallpaper_landscapes {
+	my $manifest_path = &wallpaper_asset_root() . '/public/images/screensavers/landscapes/manifest.json';
+	my $raw = eval { read_file($manifest_path) } || '';
+	my $manifest = eval { decode_json($raw) } || {};
+	my $dir = $manifest->{'dir'} // $wallpaper_dir;
+	my @list;
+	foreach my $image ( @{ ref $manifest->{'images'} eq 'ARRAY' ? $manifest->{'images'} : [] } ) {
+		next unless ref $image eq 'HASH';
+		my $file = $image->{'file'} // '';
+		next unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
+		push @list, { %{$image}, url => $dir . $file };
+	}
+	return \@list;
+}
+
+# The house's own backgrounds (the marker app's catalog), each with the
+# /file_open URL that draws it. Entries without a file or uuid are skipped.
+sub wallpaper_house {
+	my $raw = eval { &setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || '';
+	my $list = eval { decode_json($raw) } || [];
+	my @out;
+	foreach my $entry ( @{ ref $list eq 'ARRAY' ? $list : [] } ) {
+		next unless ref $entry eq 'HASH';
+		my $uuid = $entry->{'uuid'} // '';
+		my $file = $entry->{'f'} // '';
+		next unless $uuid =~ /^[A-Za-z0-9_-]{1,80}$/ && length $file;
+		my $url = '/file_open?file=' . url_escape($file)
+			. '&app=' . url_escape($entry->{'app'} // '')
+			. '&timestamp=' . url_escape($entry->{'server_time'} // '');
+		push @out, { %{$entry}, url => $url };
+	}
+	return \@out;
+}
+
+# A stored wallpaper value, or undef when it no longer names a real picture.
+# plain and shuffle always stand; a landscape must be in the manifest and a
+# house uuid still in the catalog, so a deleted file falls back to a random
+# picture instead of painting nothing.
+sub wallpaper_value_clean {
+	my $value = shift;
+	return undef unless defined $value && length $value;
+	$value =~ s/^\s+|\s+$//g;
+	return 'plain' if $value eq 'plain';
+	return 'shuffle' if $value eq 'shuffle';
+	if ($value =~ /^landscape:(.+)$/) {
+		my $file = $1;
+		return undef unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
+		my ($hit) = grep { ($_->{'file'} // '') eq $file } @{ &wallpaper_landscapes() };
+		return $hit ? 'landscape:' . $file : undef;
+	}
+	if ($value =~ /^house:(.+)$/) {
+		my $uuid = $1;
+		return undef unless $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+		my ($hit) = grep { ($_->{'uuid'} // '') eq $uuid } @{ &wallpaper_house() };
+		return $hit ? 'house:' . $uuid : undef;
+	}
+	return undef;
+}
+
+# The wallpaper the desk should paint, resolved for one device. The shape is
+# what backgroundprinter.js reads: kind is plain, landscape or house; a
+# landscape carries its URL, a house pick carries the catalog entry. Shuffle
+# and an unset value pick at random - shuffle across both catalogs, an unset
+# value from the house list alone, which is the desk's older behaviour.
+sub wallpaper_pick {
+	my $device = shift;
+	my $value = &misc_setting('wallpaper', $device);
+	my $opacity = &misc_setting('wallpaper_opacity', $device);
+	$opacity = 1 unless defined $opacity && $opacity =~ /^(?:0(?:\.\d+)?|1(?:\.0+)?)$/;
+	my $clean = &wallpaper_value_clean($value);
+	if (defined $clean && $clean eq 'plain') {
+		return { value => 'plain', kind => 'plain', opacity => $opacity + 0 };
+	}
+	if (defined $clean && $clean =~ /^landscape:(.+)$/) {
+		my $file = $1;
+		my ($landscape) = grep { ($_->{'file'} // '') eq $file } @{ &wallpaper_landscapes() };
+		return { value => $clean, kind => 'landscape', url => $landscape->{'url'},
+			title => $landscape->{'title'} // '', file => $file, opacity => $opacity + 0 } if $landscape;
+	}
+	if (defined $clean && $clean =~ /^house:(.+)$/) {
+		my $uuid = $1;
+		my ($house) = grep { ($_->{'uuid'} // '') eq $uuid } @{ &wallpaper_house() };
+		return { value => $clean, kind => 'house', house => $house, opacity => $opacity + 0 } if $house;
+	}
+	my $shuffle = (defined $clean && $clean eq 'shuffle') ? 1 : 0;
+	my $stored = defined $clean ? $clean : '';
+	my @pool = @{ &wallpaper_house() };
+	push @pool, @{ &wallpaper_landscapes() } if $shuffle;
+	if (scalar @pool) {
+		my $picked = (shuffle(@pool))[0];
+		if (defined $picked->{'uuid'}) {
+			return { value => $stored, kind => 'house', shuffle => $shuffle,
+				house => $picked, opacity => $opacity + 0 };
+		}
+		return { value => $stored, kind => 'landscape', shuffle => $shuffle,
+			url => $picked->{'url'}, title => $picked->{'title'} // '',
+			file => $picked->{'file'}, opacity => $opacity + 0 };
+	}
+	return { value => $stored, kind => 'plain', opacity => $opacity + 0 };
 }
 
 # A misc setting that names a folder on this machine. The configure panel's Me

@@ -640,4 +640,31 @@ $topic{'packages'} = {
 	related => [ 'start_menu', 'configure', 'terminal' ]
 	};
 
+$topic{'display'} = {
+		title => 'Display', category => 'apps', app => 'display',
+		templates => [ 'templates/apps/display.html.ep', 'templates/display/device_picker.html.ep', 'public/js/manager/display.js', 'public/js/manager/display/01_device_picker.js', 'public/js/manager/display/02_wallpaper.js', 'public/js/manager/display/03_screensaver.js', 'public/js/manager/display/04_zoom.js', 'public/js/manager/backgroundprinter.js' ],
+		controls => [ 'Me', 'Wallpaper', 'Plain', 'Shuffle', 'Landscapes', 'House', 'Opacity', 'Screensaver', 'Screensaver style', 'Screensaver in Manager', 'Preview', 'Zoom', 'This device' ],
+		verified => '2026-12-08',
+		summary => 'Choose the desk picture, the screensaver and the display zoom for this device, a device class, or a remote machine.',
+		body => [
+			'Display gathers the three per-device display choices that used to sit in Configure, Misc: the desk wallpaper, the screensaver\'s look and wait, and the whole-manager zoom. Each is a misc setting on the device\'s own row, so the tabs at the top and the desk behind the windows read the same answer.',
+			'The tabs are this machine (Me) plus one for each device class - computer, mobile and server. Choosing a tab shows and saves that row\'s values without resizing the desk you are looking at. A value set on Me shadows the class row, and the class row shadows the house-wide setting, so a choice made here can always be overridden closer to the machine.',
+			'Wallpaper offers Plain, Shuffle, the fifteen public-domain landscape photographs that ship with JawnOS, and House - the pictures in your own background catalogue. Plain returns the theme\'s own paint; Shuffle chooses a new picture at random from both catalogues each time the desk reads it. Click a tile to set it, and drag the one Opacity slider to fade the picture from invisible to full.',
+			'House tiles carry a Remove button, which unlists that picture from the shared catalogue. A device that still names it falls back to a random picture, so removing one never leaves another device with an empty desk.',
+			'The Screensaver card sets the style - Cartoon world, Drifting logo or Landscape slideshow - and how long the manager waits before it starts. Type a number of minutes (3 is three minutes) or a length such as 30s or 3m; leave it blank for two minutes. Preview plays a short full-screen sample that closes on a click or any key. The lock screen keeps its own fifteen seconds, and a playing video keeps the screensaver away.',
+			'The Zoom card scales the whole manager from 20% to 200%. Dragging previews on this screen; letting go saves the value for the selected device, and the next load draws at that scale.',
+			'The machine dropdown beside the tabs lists This device and every remote machine the house can reach. With This device chosen, a change saves on this machine as usual. With a remote machine chosen, the same choices are sent to that machine and it applies them on its next load; it reports Saved on that machine, or its own error. When no remote transport is available yet, only This device is listed and the local controls keep working.',
+			'Configure, Misc, Appearance now carries a one-line pointer to Display instead of the zoom and screensaver controls, so the two panels cannot disagree.',
+		],
+		steps => [
+			'Open Display from the start menu, or press Open Display in Configure, Misc, Appearance.',
+			'Pick Me or a device class at the top, or choose a remote machine in the dropdown beside the tabs.',
+			'On Wallpaper, click Plain, Shuffle, a landscape or a House picture to set the desk; drag Opacity to fade it.',
+			'Press Remove on a House tile to unlist that picture from the shared catalogue.',
+			'On Screensaver, choose the style and type how long to wait, then press Preview for a short sample.',
+			'On Zoom, drag the slider to preview the scale and let go to save it for the selected device.',
+		],
+		related => [ 'themes', 'configure', 'zoom', 'start_menu' ]
+	};
+
 1;

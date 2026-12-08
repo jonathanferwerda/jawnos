@@ -96,7 +96,8 @@ function deskRailRefresh() {
 					__specs: {
 						timestamp: response['timestamp'],
 						backgrounds: response['backgrounds'],
-						background: response['background']
+						background: response['background'],
+						wallpaper: response['wallpaper']
 					}
 				}, response);
 			}

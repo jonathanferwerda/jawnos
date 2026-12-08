@@ -1391,6 +1391,79 @@
 		for (var i = 0; i < layers.length; i++) { start(layers[i]); }
 	}
 
+	// A short full-screen preview of one look, for the Display app's Preview
+	// button. It mounts the same renderer the padlock uses over a temporary
+	// layer, and closes on a click, any key or the end of its run. The styles
+	// themselves are untouched: this only borrows the renderer factories.
+	function preview(style, seconds, logo_src) {
+		style = String(style || 'cartoon').toLowerCase();
+		if (style !== 'art' && style !== 'slideshow') { style = 'cartoon'; }
+		seconds = parseInt(seconds, 10);
+		if (!(seconds > 0)) { seconds = 8; }
+		var old = document.querySelectorAll('.padlock_screensaver_preview');
+		for (var oi = 0; oi < old.length; oi++) {
+			if (old[oi].parentNode) { old[oi].parentNode.removeChild(old[oi]); }
+		}
+		var layer = document.createElement('div');
+		layer.className = 'padlock_screensaver padlock_screensaver_preview';
+		layer.setAttribute('data-style', style);
+		layer.setAttribute('data-logo', logo_src || '/images/jbuttons/logo1.png');
+		layer.style.cssText = 'display:block;position:fixed;inset:0;z-index:70050;background-color:#08080d;cursor:pointer;';
+		var canvas = document.createElement('canvas');
+		canvas.className = 'padlock_screensaver_canvas';
+		canvas.style.cssText = 'width:100%;height:100%;display:block;';
+		layer.appendChild(canvas);
+		var hint = document.createElement('div');
+		hint.textContent = 'Click or press a key to close';
+		hint.style.cssText = 'position:absolute;left:0;right:0;bottom:14px;text-align:center;color:#eee;font:13px system-ui,sans-serif;opacity:.7;';
+		layer.appendChild(hint);
+		document.body.appendChild(layer);
+
+		var renderer;
+		if (style === 'slideshow') { renderer = slideshowRenderer(canvas, layer); }
+		else if (style === 'art') { renderer = artRenderer(canvas, layer); }
+		else { renderer = cartoonRenderer(canvas); }
+		var timed = typeof renderer.nextDelay === 'function';
+		renderer.resize();
+		renderer.reset();
+		var started = performance.now();
+		var raf = null, step = null, endTimer = null, closed = false;
+
+		function tick(now) {
+			if (closed) { return; }
+			try { renderer.draw(now, (now - started) / 1000); }
+			catch (e) {
+				if (window.console && console.error) { console.error('screensaver preview:', e); }
+			}
+		}
+		function loop(now) {
+			if (closed) { return; }
+			tick(now);
+			raf = requestAnimationFrame(loop);
+		}
+		function stepLoop() {
+			if (closed) { return; }
+			var now = performance.now();
+			tick(now);
+			step = setTimeout(stepLoop, Math.max(33, renderer.nextDelay((now - started) / 1000)));
+		}
+		function close() {
+			if (closed) { return; }
+			closed = true;
+			if (raf) { cancelAnimationFrame(raf); raf = null; }
+			if (step) { clearTimeout(step); step = null; }
+			if (endTimer) { clearTimeout(endTimer); endTimer = null; }
+			document.removeEventListener('keydown', close, false);
+			if (layer.parentNode) { layer.parentNode.removeChild(layer); }
+		}
+		layer.addEventListener('click', close, false);
+		document.addEventListener('keydown', close, false);
+		endTimer = setTimeout(close, seconds * 1000);
+		if (timed) { stepLoop(); }
+		else { raf = requestAnimationFrame(loop); }
+		return true;
+	}
+
 	var scheduled = null;
 	function scheduleInit() {
 		if (scheduled) { return; }
@@ -1398,6 +1471,7 @@
 	}
 
 	window.JawnoScreensaverInit = init;
+	window.JawnoScreensaverPreview = preview;
 	if (document.readyState === 'loading') {
 		document.addEventListener('DOMContentLoaded', scheduleInit);
 	}

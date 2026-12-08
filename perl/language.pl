@@ -127,6 +127,35 @@ foreach my $code ( keys %folders_sync_labels ) {
 }
 
 
+# The Display app's labels. They are core page labels, so they are written in
+# every interface language here rather than left to the English backfill; the
+# sentences around the controls go through subs::ui/jawnosT on demand.
+my @display_keys = qw( display.title display.wallpaper display.plain display.landscapes display.shuffle display.house display.remove display.opacity display.screensaver display.zoom display.preview display.machine display.this_device );
+my %display_labels = (
+	en => [ 'Display', 'Wallpaper', 'Plain', 'Landscapes', 'Shuffle', 'House', 'Remove', 'Opacity', 'Screensaver', 'Zoom', 'Preview', 'Machine', 'This device' ],
+	zh => [ '显示', '壁纸', '纯色', '风景', '随机', '家庭', '移除', '不透明度', '屏幕保护', '缩放', '预览', '设备', '本设备' ],
+	fr => [ 'Affichage', 'Fond d\'écran', 'Uni', 'Paysages', 'Aléatoire', 'Maison', 'Retirer', 'Opacité', 'Économiseur d\'écran', 'Zoom', 'Aperçu', 'Machine', 'Cet appareil' ],
+	es => [ 'Pantalla', 'Fondo de pantalla', 'Liso', 'Paisajes', 'Aleatorio', 'Casa', 'Quitar', 'Opacidad', 'Salvapantallas', 'Zoom', 'Vista previa', 'Máquina', 'Este dispositivo' ],
+	de => [ 'Anzeige', 'Hintergrundbild', 'Einfarbig', 'Landschaften', 'Zufällig', 'Haus', 'Entfernen', 'Deckkraft', 'Bildschirmschoner', 'Zoom', 'Vorschau', 'Gerät', 'Dieses Gerät' ],
+	pt => [ 'Exibição', 'Papel de parede', 'Liso', 'Paisagens', 'Aleatório', 'Casa', 'Remover', 'Opacidade', 'Protetor de tela', 'Zoom', 'Pré-visualizar', 'Máquina', 'Este dispositivo' ],
+	hi => [ 'प्रदर्शन', 'वॉलपेपर', 'सादा', 'दृश्य', 'यादृच्छिक', 'घर', 'हटाएँ', 'अस्पष्टता', 'स्क्रीनसेवर', 'ज़ूम', 'पूर्वावलोकन', 'मशीन', 'यह डिवाइस' ],
+	ar => [ 'العرض', 'خلفية', 'بسيط', 'مناظر', 'عشوائي', 'المنزل', 'إزالة', 'العتامة', 'شاشة التوقف', 'تكبير', 'معاينة', 'الجهاز', 'هذا الجهاز' ],
+	bn => [ 'প্রদর্শন', 'ওয়ালপেপার', 'সাধারণ', 'দৃশ্য', 'এলোমেলো', 'ঘর', 'সরান', 'অস্পষ্টতা', 'স্ক্রিনসেভার', 'জুম', 'প্রিভিউ', 'মেশিন', 'এই ডিভাইস' ],
+	ru => [ 'Отображение', 'Обои', 'Однотонный', 'Пейзажи', 'Случайно', 'Дом', 'Удалить', 'Непрозрачность', 'Заставка', 'Масштаб', 'Просмотр', 'Машина', 'Это устройство' ],
+	ja => [ '表示', '壁紙', '無地', '風景', 'シャッフル', '家', '削除', '不透明度', 'スクリーンセーバー', 'ズーム', 'プレビュー', 'マシン', 'このデバイス' ],
+	pa => [ 'ਡਿਸਪਲੇ', 'ਵਾਲਪੇਪਰ', 'ਸਾਦਾ', 'ਦ੍ਰਿਸ਼', 'ਸ਼ਫਲ', 'ਘਰ', 'ਹਟਾਓ', 'ਅਪਾਰਦਰਸ਼ਤਾ', 'ਸਕ੍ਰੀਨਸੇਵਰ', 'ਜ਼ੂਮ', 'ਪੂਰਵਦਰਸ਼ਨ', 'ਮਸ਼ੀਨ', 'ਇਹ ਡਿਵਾਈਸ' ],
+	id => [ 'Tampilan', 'Wallpaper', 'Polos', 'Lanskap', 'Acak', 'Rumah', 'Hapus', 'Opasitas', 'Screensaver', 'Zoom', 'Pratinjau', 'Mesin', 'Perangkat ini' ],
+	ko => [ '표시', '배경 화면', '단색', '풍경', '섞기', '집', '제거', '불투명도', '화면 보호기', '확대/축소', '미리보기', '머신', '이 기기' ],
+	it => [ 'Schermo', 'Sfondo', 'Tinta unita', 'Paesaggi', 'Casuale', 'Casa', 'Rimuovi', 'Opacità', 'Salvaschermo', 'Zoom', 'Anteprima', 'Macchina', 'Questo dispositivo' ],
+	tr => [ 'Ekran', 'Duvar kağıdı', 'Düz', 'Manzaralar', 'Karıştır', 'Ev', 'Kaldır', 'Opaklık', 'Ekran koruyucu', 'Yakınlaştırma', 'Önizleme', 'Makine', 'Bu cihaz' ],
+);
+foreach my $code ( keys %display_labels ) {
+	my %add;
+	@add{@display_keys} = @{$display_labels{$code}};
+	$catalog{$code} = { %{$catalog{$code} || {}}, %add };
+}
+
+
 # Internet's own labels. They are written in every interface language here
 # rather than left to the English backfill, because they are core labels the
 # app's toolbar and tab strip show on every machine.

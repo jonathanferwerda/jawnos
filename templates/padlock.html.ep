@@ -13,13 +13,13 @@
     padlocks (music, folders, gallery). A bare number is minutes, so "3" is
     three minutes (see subs::time_abbrev_translator). %>
 <% my $manager_screensaver_delay = 120000; %>
-<% my $manager_screensaver_setting = &subs::setting_grabber({ app => 'misc', setting => 'screensaver_timeout' }); %>
+<% my $manager_screensaver_setting = &subs::misc_setting('screensaver_timeout'); %>
 <% if (defined $manager_screensaver_setting && !ref($manager_screensaver_setting) && $manager_screensaver_setting =~ /[0-9]/) { %>
 <%   my $translated = eval { &subs::time_abbrev_translator($manager_screensaver_setting, &subs::rightNow()) }; %>
 <%   $manager_screensaver_delay = int($translated) if defined $translated && $translated =~ /^[0-9]+$/ && $translated > 0; %>
 <% } %>
 <%# Cartoon world is the new look; art is the older drifting logo. %>
-<% my $screensaver_style = &subs::setting_grabber({ app => 'misc', setting => 'screensaver_style' }) || 'cartoon'; %>
+<% my $screensaver_style = &subs::misc_setting('screensaver_style') || 'cartoon'; %>
 <% $screensaver_style = 'cartoon' unless $screensaver_style =~ /^(?:cartoon|art|slideshow)$/; %>
 <% my $open_app = $c->stash('open_app') || ''; %>
 <% my $open_timestamp = $c->stash('open_timestamp') || ''; %>

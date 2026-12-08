@@ -234,6 +234,7 @@ our @manager_bundle_files = qw(
 	/js/manager/people.js
 	/js/manager/websocket.js
 	/js/manager/jp.js
+	/js/manager/display.js
 );
 
 # Apps that load their scripts when they are first opened. The value is the
@@ -278,6 +279,7 @@ our %manager_app_scripts = (
 	email           => [qw(/js/manager/email.js)],
 	packages        => [qw(/js/manager/packages.js)],
 	health          => [qw(/js/manager/health.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js /js/manager/health_profile.js /js/manager/health_wardrobe.js /js/manager/health_search.js)],
+	display         => [qw(/js/manager/display.js)],
 );
 
 # The entry functions core code may call before the app's own script is there
@@ -311,6 +313,7 @@ our %manager_app_entry = (
 	packages        => [qw(packagesOpener)],
 	intelligence    => [qw(intelligenceOpener)],
 	health          => [qw(healthMaker healthFetch)],
+	display         => [qw(displayOpener)],
 );
 
 # The start-menu icons are drawn by the server, but each app used to register
@@ -337,6 +340,7 @@ our %manager_toggle_apps = (
 	packages_toggle => 'packages',
 	intelligence_toggle => 'intelligence',
 	health_toggle => 'health',
+	display_toggle => 'display',
 );
 
 # The canvas layouts' printers. The desk is a wallpaper plus a layer of items,

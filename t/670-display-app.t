@@ -1,0 +1,138 @@
+# tests-for: lib/JawnOS/Domain/Name.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_display_app.pm lib/JawnOS/Routes/manager_display_app.pm lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes.pm lib/JawnOS/Controller/manager_misc6.pm templates/apps/display.html.ep templates/display/device_picker.html.ep templates/configure/misc_setting_list.html.ep templates/padlock.html.ep templates/start_menu/start_menu.html.ep public/js/manager/display.js public/js/manager/display/ public/js/manager/backgroundprinter.js public/js/manager/desk.js public/js/screensaver.js perl/help/topics_apps.pl
+# covers:    The Display app: a misc setting reads the device row first, then its
+#            class, then the house row; the wallpaper catalog and pick; and the
+#            route, help, menu and script wiring.
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json decode_json);
+use JawnOSTest;
+
+my $repo = root();
+
+# A value shaped like a machine's signatorial (16 lower-case hex), so the
+# precedence test does not depend on this checkout's identity files.
+my $ME = 'aaaaaaaaaaaaaaaa';
+my $CLASS = &subs::device_setter();
+ok(defined $CLASS && length $CLASS, 'the machine reports its device class');
+
+# --- misc_setting: the device row first, then the class, then all -----------
+&subs::setting_setter({ app => 'misc', setting => 'display_probe', value => 'house', device => 'all' });
+is(&subs::misc_setting('display_probe', $ME), 'house',
+	'a machine with no row of its own reads the house row');
+
+&subs::setting_setter({ app => 'misc', setting => 'display_probe', value => 'class', device => $CLASS });
+is(&subs::misc_setting('display_probe', $ME), 'class',
+	'a machine with no row of its own reads its class');
+
+&subs::setting_setter({ app => 'misc', setting => 'display_probe', value => 'mine', device => $ME });
+is(&subs::misc_setting('display_probe', $ME), 'mine',
+	'the machine row shadows its class and the house row');
+
+is(&subs::misc_setting('display_probe', $CLASS), 'class',
+	'an explicit class ignores a machine row and falls through to all');
+is(&subs::misc_setting('display_probe', 'all'), 'house',
+	'an explicit all reads the house row');
+ok(!defined &subs::misc_setting('display_probe_missing', $ME),
+	'an unset setting is undef, never the class value');
+
+# --- the landscape catalog --------------------------------------------------
+my $landscapes = &subs::wallpaper_landscapes();
+is(scalar @{$landscapes}, 15, 'the manifest names the fifteen CC0 stills');
+like($landscapes->[0]->{'url'}, qr{^/images/screensavers/landscapes/},
+	'a landscape carries the URL the browser opens');
+is($landscapes->[0]->{'title'}, 'Alone in the unspoilt wilderness',
+	'and its title travels with it');
+
+# --- the house catalog ------------------------------------------------------
+my $house = [
+	{ uuid => 'abc12345', f => '/media/Pictures/autumn.jpg', app => 'gallery', server_time => '7' },
+	{ uuid => 'nofile99', f => '' },
+];
+&subs::setting_setter({ app => 'marker', setting => 'backgrounds', value => encode_json($house) });
+my $house_list = &subs::wallpaper_house();
+is(scalar @{$house_list}, 1, 'a catalog entry without a file is skipped');
+is($house_list->[0]->{'uuid'}, 'abc12345', 'the real entry survives');
+like($house_list->[0]->{'url'}, qr{^/file_open\?file=},
+	'a house picture is addressed by /file_open');
+
+# --- a stored value must still name a real picture --------------------------
+is(&subs::wallpaper_value_clean('plain'), 'plain', 'plain is kept');
+is(&subs::wallpaper_value_clean('shuffle'), 'shuffle', 'shuffle is kept');
+is(&subs::wallpaper_value_clean('landscape:01-wilderness.jpg'),
+	'landscape:01-wilderness.jpg', 'a manifest file is kept');
+ok(!defined &subs::wallpaper_value_clean('landscape:./manifest.json'),
+	'a path that is not a plain file name is refused');
+ok(!defined &subs::wallpaper_value_clean('landscape:gone.jpg'),
+	'a file the manifest does not hold is refused');
+is(&subs::wallpaper_value_clean('house:abc12345'), 'house:abc12345',
+	'a catalog uuid is kept');
+ok(!defined &subs::wallpaper_value_clean('house:missing'),
+	'a uuid the catalog does not hold is refused');
+ok(!defined &subs::wallpaper_value_clean('explode'), 'an unknown kind is refused');
+
+# --- the pick the desk paints ----------------------------------------------
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper_opacity', value => '0.35', device => $ME });
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'plain', device => $ME });
+my $pick = &subs::wallpaper_pick($ME);
+is($pick->{'kind'}, 'plain', 'plain resolves to the theme paint');
+is($pick->{'opacity'}, 0.35, 'the stored opacity travels with the pick');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'landscape:01-wilderness.jpg', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+is($pick->{'kind'}, 'landscape', 'a landscape resolves to its still');
+like($pick->{'url'}, qr{^/images/screensavers/landscapes/01-wilderness\.jpg$},
+	'with a static URL backgroundprinter can draw');
+is($pick->{'file'}, '01-wilderness.jpg', 'and the file name is carried');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'house:abc12345', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+is($pick->{'kind'}, 'house', 'a house pick resolves to the catalog entry');
+is($pick->{'house'}->{'uuid'}, 'abc12345', 'the entry is the one stored');
+like($pick->{'house'}->{'url'}, qr{^/file_open\?file=},
+	'and backgroundprinter gets a /file_open URL');
+
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'shuffle', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+ok($pick->{'kind'} eq 'house' || $pick->{'kind'} eq 'landscape',
+	'shuffle resolves to one real picture');
+is($pick->{'shuffle'}, 1, 'and reports that it was a shuffle');
+
+# An unset value keeps the older house-only random draw.
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => '', device => $ME });
+&subs::setting_setter({ app => 'misc', setting => 'wallpaper_opacity', value => '', device => $ME });
+$pick = &subs::wallpaper_pick($ME);
+is($pick->{'kind'}, 'house', 'an unset value draws from the house catalog');
+is($pick->{'opacity'}, 1, 'an unset opacity is fully opaque');
+
+# --- the route, help and script wiring -------------------------------------
+my $routes = read_file("$repo/lib/JawnOS/Routes/manager_display_app.pm");
+like($routes, qr{'/manager/display'}, 'the Display page route is registered');
+like($routes, qr{'/manager/display/save'}, 'the local save route is registered');
+like($routes, qr{'/manager/display/house_remove'}, 'the house remove route is registered');
+my $controller = read_file("$repo/lib/JawnOS/Controller/manager_display_app.pm");
+like($controller, qr/sub action_99900\b/, 'the page action exists');
+like($controller, qr/sub action_99901\b/, 'the save action exists');
+like($controller, qr/sub action_99902\b/, 'the remove action exists');
+
+require "$repo/perl/help.pl";
+ok(ref $help::topic{'display'} eq 'HASH', 'the help registry has a Display topic');
+is($help::topic{'display'}->{'app'}, 'display', 'the topic names the display app');
+
+my $picker_js = read_file("$repo/public/js/manager/display/01_device_picker.js");
+like($picker_js, qr{/manager/display/machines}, 'the dropdown asks for the machines');
+like($picker_js, qr{/manager/display/set_remote}, 'and sends a remote change to set_remote');
+like($picker_js, qr{Remote control is not available yet},
+	'a missing transport has a friendly message');
+my $display_js = read_file("$repo/public/js/manager/display.js");
+like($display_js, qr{/manager/display/save}, 'This device still saves locally');
+
+my $printer = read_file("$repo/public/js/manager/backgroundprinter.js");
+like($printer, qr{/file_open\?file=}, 'the backdrop painter can draw a house file');
+like($printer, qr{wallpaper\['kind'\]}, 'and reads the wallpaper pick');
+
+done_testing();

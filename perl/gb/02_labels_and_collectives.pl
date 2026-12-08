@@ -193,5 +193,6 @@ our $known_appts = {
 	search => { icon => '/images/make believe/search_button.png' },
 	help => { icon => "/images/decipherable/question mark.png" },
 	intelligence => { icon => '/icons/intelligence.svg' },
-	health => { icon => '/images/make believe/heart.png' }
+	health => { icon => '/images/make believe/heart.png' },
+	display => { icon => '/images/decipherable/palette.png' }
 };

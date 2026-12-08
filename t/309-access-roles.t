@@ -169,6 +169,8 @@ is(subs::access_app_for_path('/manager/store/register'), 'store', 'the register 
 is(subs::access_app_for_path('/manager/store'), 'store', 'the store page is store');
 is(subs::access_app_for_path('/manager/people/person?uuid=x'), 'people', 'a query string does not hide the app');
 is(subs::access_app_for_path('/manager/configure/theme_save'), 'configure', 'configure is configure');
+is(subs::access_app_for_path('/manager/display'), 'configure', 'the Display app is a configure surface');
+is(subs::access_app_for_path('/manager/display/set_remote'), 'configure', 'and so is its remote setting write');
 is(subs::access_app_for_path('/manager/webauthn/register/begin'), 'security', 'a passkey belongs to security');
 is(subs::access_app_for_path('/manager/appointment/writer'), 'records', 'an appointment write is records');
 is(subs::access_app_for_path('/manager/transaction/record'), 'accounting', 'a transaction is accounting');

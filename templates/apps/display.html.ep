@@ -1,0 +1,236 @@
+<% use Mojo::JSON qw(encode_json); %>
+<%# The Display app. Three cards gather the per-device display choices that
+    used to sit in Configure -> Misc: the desk wallpaper, the screensaver's
+    look and wait, and the global zoom. The device selector is the reusable
+    partial in templates/display/device_picker.html.ep; the wallpaper catalog
+    and the per-device settings travel as JSON so a tab change repaints without
+    asking the server again. %>
+<% my @devices = @{ $devices || [] }; %>
+<% my $me = $signatorial || &subs::signatorial_designer(); %>
+<% my $selected = $current_device || $me; %>
+<% my $machine = $machine_class || &subs::device_setter(); %>
+<% my $current_state = ($state || {})->{$selected} || {}; %>
+<% my $current_wallpaper = $current_state->{'wallpaper'} || ''; %>
+<% my $state_json = encode_json($state || {}); $state_json =~ s{<}{\\u003c}g; %>
+<% my $catalog_json = encode_json({ landscapes => ($landscapes || []), house => ($house || []) }); $catalog_json =~ s{<}{\\u003c}g; %>
+<div id="display" class="display_app"
+	data-state="<%= &subs::html_text($state_json) %>"
+	data-catalog="<%= &subs::html_text($catalog_json) %>"
+	data-signatorial="<%= &subs::html_text($me) %>"
+	data-machine-class="<%= &subs::html_text($machine) %>"
+	data-current="<%= &subs::html_text($selected) %>">
+
+<style>
+	.wind[app="display"] { background: var(--panel); }
+	.wind[app="display"] #display {
+		box-sizing: border-box;
+		width: 100%;
+		height: 100%;
+		min-height: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		padding: 10px;
+		overflow: auto;
+		color: var(--ink);
+		font-size: 14px;
+	}
+	.display_head { display: flex; flex-direction: column; gap: 2px; }
+	.display_head h2 { margin: 0; font-size: 18px; }
+	.display_device_bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+	.display_device_tabs { margin: 0; padding: 0; }
+	.display_device_tab {
+		border: 1px solid var(--line);
+		background: var(--panel-2, var(--panel));
+		color: var(--ink);
+		border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		padding: 4px 10px;
+		font: inherit;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.display_device_tab.selected { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	.display_device_note { font-size: 12px; opacity: .7; }
+	.display_machine_pick { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+	.display_machine_label { opacity: .8; }
+	.display_machine_pick select {
+		padding: 4px 8px;
+		border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--ink);
+		font: inherit;
+	}
+	.display_device_bar.display_remote .display_device_tab { opacity: .5; }
+	.display_device_bar.display_remote .display_device_note { opacity: 1; font-weight: 600; }
+	.display_cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 12px; align-items: start; }
+	.display_card {
+		border: 1px solid var(--line);
+		border-radius: var(--jawnos-corner, 14px);
+		background: var(--panel-2, var(--panel));
+		padding: 12px;
+		display: flex;
+		flex-direction: column;
+		gap: 10px;
+		min-width: 0;
+	}
+	.display_card h3 { margin: 0; font-size: 16px; }
+	.display_card .display_note { margin: 0; font-size: 12px; line-height: 1.4; opacity: .75; }
+	.display_card label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+	.display_card select, .display_card input[type=text] {
+		width: 100%;
+		box-sizing: border-box;
+		padding: 6px 8px;
+		border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		border: 1px solid var(--line);
+		background: var(--panel);
+		color: var(--ink);
+		font: inherit;
+	}
+	.display_group_label { font-size: 12px; font-weight: 600; opacity: .8; margin-top: 2px; }
+	.display_wallpaper_grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+	.display_wallpaper_cell { position: relative; min-width: 0; }
+	.display_wallpaper_cell.selected .display_wallpaper_pick { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 2px var(--accent, #3b7ddd); }
+	.display_wallpaper_pick {
+		position: relative;
+		display: flex;
+		flex-direction: column;
+		gap: 4px;
+		width: 100%;
+		padding: 0;
+		border: 1px solid var(--line);
+		border-radius: calc(var(--jawnos-corner, 12px) * .6);
+		background: var(--panel);
+		color: var(--ink);
+		overflow: hidden;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+		font: inherit;
+		text-align: left;
+	}
+	.display_wallpaper_pick img { display: block; width: 100%; aspect-ratio: 16 / 10; object-fit: cover; background: rgba(127,127,127,.15); }
+	.display_paint_swatch {
+		display: block;
+		width: 100%;
+		aspect-ratio: 16 / 10;
+		background:
+			radial-gradient(circle at 80% 15%, var(--accent, #3b7ddd), transparent 60%),
+			linear-gradient(135deg, var(--panel-2, #f0f0f0), var(--panel, #ffffff));
+	}
+	.display_shuffle_glyph { display: flex; align-items: center; justify-content: center; width: 100%; aspect-ratio: 16 / 10; font-size: 30px; background: var(--panel-2, var(--panel)); color: var(--accent, #3b7ddd); }
+	.display_tile_label { display: block; padding: 4px 6px; font-size: 12px; line-height: 1.3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	.display_house_remove {
+		position: absolute;
+		top: 3px;
+		right: 3px;
+		min-width: 0;
+		padding: 0 6px;
+		height: 20px;
+		font-size: 11px;
+		border: 1px solid var(--line);
+		border-radius: 6px;
+		background: rgba(0,0,0,.55);
+		color: #fff;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.display_slider_row { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; }
+	.display_slider_row input[type=range] { width: 100%; }
+	.display_slider_value { font-variant-numeric: tabular-nums; min-width: 44px; text-align: right; }
+	.display_empty { font-size: 12px; opacity: .65; }
+</style>
+
+<div class="display_head">
+	<h2><%= &subs::lang('display.title') %></h2>
+	<p class="display_note"><%= &subs::ui('Choose the desk picture, the screensaver and the zoom for one device. Changes save as you make them.') %></p>
+</div>
+
+<%= include 'display/device_picker', devices => \@devices, signatorial => $me, current => $selected %>
+
+<div class="display_cards">
+
+	<section class="display_card" data-card="wallpaper">
+		<h3><%= &subs::lang('display.wallpaper') %></h3>
+		<p class="display_note"><%= &subs::ui('Pick the desk picture for this device. Landscapes are public-domain photographs that ship with JawnOS; House shows the pictures in your own background catalog.') %></p>
+
+		<div class="display_group_label"><%= &subs::lang('display.plain') %> &amp; <%= &subs::lang('display.landscapes') %></div>
+		<div class="display_wallpaper_grid">
+			<div class="display_wallpaper_cell<%= $current_wallpaper eq 'plain' ? ' selected' : '' %>" data-value="plain">
+				<button type="button" class="display_wallpaper_pick" data-value="plain">
+					<span class="display_paint_swatch"></span>
+					<span class="display_tile_label"><%= &subs::lang('display.plain') %></span>
+				</button>
+			</div>
+			<div class="display_wallpaper_cell<%= $current_wallpaper eq 'shuffle' ? ' selected' : '' %>" data-value="shuffle">
+				<button type="button" class="display_wallpaper_pick" data-value="shuffle">
+					<span class="display_shuffle_glyph">&#127922;</span>
+					<span class="display_tile_label"><%= &subs::lang('display.shuffle') %></span>
+				</button>
+			</div>
+			<% foreach my $image ( @{ $landscapes || [] } ) { %>
+				<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
+				<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
+				<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+					<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
+						<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
+						<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
+					</button>
+				</div>
+			<% } %>
+		</div>
+
+		<div class="display_group_label"><%= &subs::lang('display.house') %></div>
+		<% if (scalar @{ $house || [] }) { %>
+			<div class="display_wallpaper_grid">
+				<% foreach my $entry ( @{ $house || [] } ) { %>
+					<% my $uuid = $entry->{'uuid'} // ''; next unless length $uuid; %>
+					<% my $value = 'house:' . $uuid; %>
+					<% my $label = $entry->{'name'} || $entry->{'title'} || $entry->{'f'} || $uuid; $label =~ s{.*/}{}; %>
+					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($label) %>">
+							<img src="<%= &subs::html_text($entry->{'url'}) %>" alt="<%= &subs::html_text($label) %>" loading="lazy" decoding="async">
+							<span class="display_tile_label"><%= &subs::html_text($label) %></span>
+						</button>
+						<button type="button" class="display_house_remove" data-uuid="<%= &subs::html_text($uuid) %>" title="<%= &subs::lang('display.remove') %>"><%= &subs::lang('display.remove') %></button>
+					</div>
+				<% } %>
+			</div>
+		<% } else { %>
+			<p class="display_empty"><%= &subs::ui('No house pictures yet. Add one from an appointment picture, then return here.') %></p>
+		<% } %>
+
+		<div class="display_slider_row">
+			<b><%= &subs::lang('display.opacity') %></b>
+			<input type="range" id="display_wallpaper_opacity" min="0" max="1" step="0.05" value="<%= defined $current_state->{'wallpaper_opacity'} && length $current_state->{'wallpaper_opacity'} ? &subs::html_text($current_state->{'wallpaper_opacity'}) : 1 %>">
+			<span class="display_slider_value" id="display_wallpaper_opacity_value"></span>
+		</div>
+	</section>
+
+	<section class="display_card" data-card="screensaver">
+		<h3><%= &subs::lang('display.screensaver') %></h3>
+		<p class="display_note"><%= &subs::ui('The look and the wait before the manager\'s screensaver starts. Cartoon world and Drifting logo animate; Landscape slideshow shows open-source landscape photographs with a short fade every ninety seconds.') %></p>
+		<label><b><%= &subs::lang('configure.screensaver_style') %></b>
+			<select id="display_screensaver_style">
+				<option value="cartoon" <%= ($current_state->{'screensaver_style'} || 'cartoon') eq 'cartoon' ? 'selected="selected"' : '' %>><%= &subs::lang('screensaver.cartoon') %></option>
+				<option value="art" <%= ($current_state->{'screensaver_style'} || '') eq 'art' ? 'selected="selected"' : '' %>><%= &subs::lang('screensaver.art') %></option>
+				<option value="slideshow" <%= ($current_state->{'screensaver_style'} || '') eq 'slideshow' ? 'selected="selected"' : '' %>><%= &subs::lang('screensaver.slideshow') %></option>
+			</select>
+		</label>
+		<label><b><%= &subs::lang('configure.screensaver_timeout') %></b>
+			<input type="text" id="display_screensaver_timeout" placeholder="2m" value="<%= &subs::html_text($current_state->{'screensaver_timeout'} // '') %>">
+		</label>
+		<p class="display_note"><%= &subs::ui('Type a number of minutes (3 is three minutes), or a length such as 30s or 3m. Leave it blank for two minutes. The lock screen keeps its own fifteen seconds and a playing video keeps the screensaver away.') %></p>
+		<div class="cfg-actions">
+			<button type="button" id="display_screensaver_preview"><%= &subs::lang('display.preview') %></button>
+		</div>
+	</section>
+
+	<section class="display_card" data-card="zoom">
+		<h3><%= &subs::lang('display.zoom') %></h3>
+		<p class="display_note"><%= &subs::ui('Scale the whole manager from 20% to 200%. The change previews as you drag and is saved for this device.') %></p>
+		<div class="display_slider_row">
+			<b><%= &subs::lang('display.zoom') %></b>
+			<input type="range" id="display_zoom" min="20" max="200" step="10" value="<%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>">
+			<span class="display_slider_value" id="display_zoom_value"><%= &subs::html_text($current_state->{'ui_zoom'} || 100) %>%</span>
+		</div>
+	</section>
+
+</div>
+</div>

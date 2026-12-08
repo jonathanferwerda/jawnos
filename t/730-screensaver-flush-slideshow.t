@@ -1,4 +1,4 @@
-# tests-for: public/js/screensaver.js public/images/screensavers/ t/730-screensaver-harness.js templates/padlock.html.ep templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl perl/language/
+# tests-for: public/js/screensaver.js public/images/screensavers/ t/730-screensaver-harness.js templates/padlock.html.ep templates/configure/misc_setting_list.html.ep templates/apps/display.html.ep perl/help/topics_configure.pl perl/help/topics_apps.pl perl/language/
 # covers:    The screensaver bounds Chromium's retained canvas memory with a flush (on a cadence and on a cartoon scene change), and a new slideshow look cycles CC0 landscape photos without a continuous 30fps loop.
 
 use strict;
@@ -71,9 +71,12 @@ like($js, qr/function hide\(\)[\s\S]*?flushCanvas\(canvas, renderer\)/s,
 my $padlock = read_file("$root/templates/padlock.html.ep");
 like($padlock, qr{/\^\(\?:cartoon\|art\|slideshow\)\$/}, 'the padlock accepts the slideshow style');
 like($padlock, qr/data-style="<%= \$screensaver_style %>"/, 'and passes it to the layer');
+# The screensaver picker moved from Configure, Misc to the Display app.
+my $display = read_file("$root/templates/apps/display.html.ep");
+like($display, qr/<option value="slideshow"[\s\S]*?<%= &subs::lang\('screensaver\.slideshow'\) %>/,
+	'the Display picker offers it');
 my $misc = read_file("$root/templates/configure/misc_setting_list.html.ep");
-like($misc, qr/<option value="slideshow"[\s\S]*?<%= &subs::lang\('screensaver\.slideshow'\) %>/,
-	'the Configure picker offers it');
+like($misc, qr/Open Display/, 'Configure now points at Display');
 
 # --- the help names the new look --------------------------------------------
 my $help = help_source();
