@@ -213,6 +213,19 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_sour
 # loading the Health controller or carrying a media-padlock token.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences _feel_fit health_feel_calibration health_prosody_log health_prosody_recent health_prosody_summary);
 
+# The bounded Datalog evaluator: pure join, stratified negation and fixpoint
+# over closed ground terms. It reads a source with the jawncode reader; it
+# never eval's rule text, reads no DB and keeps two hard budgets.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Datalog' for qw(datalog_read datalog_eval datalog_explain _datalog_reader _datalog_fail _datalog_scalar_node _datalog_term_node _datalog_goal_node _datalog_rule_node _datalog_skey _datalog_key _datalog_looks_number _datalog_cmp _datalog_int _datalog_is_builtin _datalog_match _datalog_instantiate _datalog_resolve _datalog_builtin_ok _datalog_scc _datalog_comp_key _datalog_proof);
+# The Health derivation on top of it: a pure fact builder plus a thin wrapper
+# over the stored feelings, experiences, prosody summary and calendar.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthLogic' for qw(health_logic_program health_logic_facts health_logic_derive health_logic_explain _health_logic_day_of _health_logic_text _health_logic_number _health_logic_demanding _health_logic_facts_from _health_logic_read_feel _health_logic_read_experiences _health_logic_read_calendar _health_logic_load_datalog);
+# The Health projection on top of that derivation: one canonical fact list for
+# every surface (Health, voice, Guide, associate, peer, wrist), with the words
+# each surface shows. The private helpers are mapped because AUTOLOAD is the
+# only way a domain name is reached (t/91 pins both directions).
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthProjection' for qw(health_logic_projection _health_projection_key _health_projection_sort _health_projection_field _health_projection_ui _health_projection_suggest_sentence _health_projection_recur_sentence _health_projection_text);
+
 our $AUTOLOAD;
 sub AUTOLOAD {
 	my $name = $AUTOLOAD;

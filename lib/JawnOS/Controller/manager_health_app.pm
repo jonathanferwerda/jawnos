@@ -68,6 +68,7 @@ sub action_92311 {
 		wardrobe => $wardrobe,
 		prosody => ($permissive ? &subs::health_prosody_recent($mood_since) : []),
 		prosody_summary => ($permissive ? &subs::health_prosody_summary($mood_since) : {}),
+		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({

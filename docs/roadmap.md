@@ -63,7 +63,7 @@ navigation applied at most every five seconds.
 | Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI | **later project**; toolkit open (platform D7 stands until a decision) |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
-| Prolog/Datalog reasoning layer | **evaluated, not built** — see `docs/affect-roadmap.md` |
+| Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; only the Health window renders it so far. See `docs/affect-roadmap.md` |
 
 Revisit the rewrite if: third parties install it, Windows/macOS parity stays unmaintainable even
 bundled, or one worker is a measured bottleneck. Not because the code is Perl.
@@ -81,7 +81,7 @@ below owns the decision; the other document links to it instead of restating or 
 | Native Windows/macOS, platform seams, installers | `docs/platform-roadmap.md` | handoff keeps only the multi-user identity/tenancy plan and iOS |
 | Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
 | Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |
-| Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 applies it to mode resolution |
+| Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 still uses the hand-written decision table; it does not call the Datalog evaluator |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
 ## Documents, by status

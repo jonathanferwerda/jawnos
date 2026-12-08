@@ -1,8 +1,9 @@
 # Affect and the Self app — roadmap
 
-**Status:** active. **Settled:** 2026-12-08 on the tree at v0.1.4840.
+**Status:** active. **Settled:** 2026-12-08 — the parser-versus-resolver decision; its first
+resolver slice (the Datalog evaluator, the Health derivation and their shared projection) is built.
 **Entry point:** `docs/roadmap.md`. Read this for the personable-machine track: what the
-Health/Self app records, how the voice's energy is read, and the open Prolog/logic question.
+Health/Self app records, how the voice's energy is read, and the Prolog/logic resolver.
 
 ## The goal
 
@@ -51,7 +52,8 @@ notice the day before the person has to say it. Two halves matter and are differ
 
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week, points marked red
 when the summary says the window is low, with the reading count and mean energy. It is a reading,
-not a diagnosis.
+not a diagnosis. The Mood panel also carries the health-logic readout described under "The Prolog /
+logic question" below: the rest suggestion and any recurrence the week's facts derive.
 
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
@@ -60,9 +62,11 @@ controller asks for them at the point of use (`t/738` pins this).
 
 1. **A real axis on the Mood chart.** Time/day labels or a per-day average, so the trend has a
    dated axis instead of a stretched line.
-2. **Wire `low` into anticipation.** `health_prosody_summary()->{low}` is the signal; the
-   clothesline/ghost line should consume it and let the person confirm ("you've sounded flat today —
-   want to log it?"). The signal exists; the initiative does not.
+2. **Wire `low` into anticipation.** The derivation and the window readout are built:
+   `health_prosody_summary()->{low}` plus a demanding day with no rest logged becomes
+   `suggest_rest`, and the Mood panel renders it. What is missing is the initiative: the
+   clothesline/ghost line and the voice do not consume it yet, and should let the person confirm
+   ("you've sounded flat today — want to log it?").
 3. **Valence (polarity).** Not inferred from the voice on purpose. It needs labels (confirmed
    self-reports) and better cues than energy; today the words carry it and the voice carries only
    arousal.
@@ -74,13 +78,14 @@ controller asks for them at the point of use (`t/738` pins this).
 6. **Free-text splitting is one model call** over a closed vocabulary; there is no multi-turn
    clarification yet.
 
-## The Prolog / logic question — evaluated, not built
+## The Prolog / logic question — the resolver, first slice built
 
 **Canonical decision.** This section owns the house's answer; `docs/stage-roadmap.md` §10.7 applies
 it to Stage's mode/level resolver and does not reopen it.
 
 This was the subject of the 2026-12-08 discussion. We are **not** adopting a Prolog-based
-natural-language parser, and no logic engine was added. The reasoning, so it is not re-litigated:
+natural-language parser, and no general logic engine or search was added. The reasoning, so it is
+not re-litigated:
 
 - **Not a parser.** Prolog/DCG grammar over raw English is brittle against the speech we actually
   get (on-device ASR mangles a lot). The LLM is the semantic parser and stays so. Ambiguity is
@@ -96,13 +101,51 @@ natural-language parser, and no logic engine was added. The reasoning, so it is 
   projection/policy consolidation (the six vocabularies jawncode exists to collapse), plan
   synthesis/verification, and contract diagnostics with an explanation — not affect sensing.
 
-**If it is pursued**, the first slice is a projection layer, not the language: a `(rule ...)` form
-in the same reader, compiled to ground-term facts, queried by a small stratified Datalog
-(no `cut`, no negation cycles, bounded, no `eval`) with a golden test that every projection (voice,
+**The shipped slice is a projection layer, not the language.** It kept the constraints the decision
+set: a `(rule ...)` form in the same reader, ground-term facts, a small stratified Datalog
+(no `cut`, no negation cycles, bounded, no `eval`), and a golden test that every projection (voice,
 Guide, associate, peer, wrist) agrees — the same golden-compare discipline as the app-action flip.
-Keep the executor imperative: Prolog backtracking does not undo side effects, and the plan executor
-holds writes for confirmation. Embed the engine in Perl; no SWI-Prolog runtime on Termux/Android/
-Windows/Docker.
+The executor stays imperative: Prolog backtracking does not undo side effects, and the plan
+executor holds writes for confirmation. The engine stays embedded in Perl; no SWI-Prolog runtime
+on Termux/Android/Windows/Docker.
+
+### What shipped — the resolver's first slice (2026-12-08)
+
+It is the projection layer described above:
+
+- **The evaluator** — `lib/JawnOS/Domain/Datalog.pm` is a pure, bounded, stratified Datalog over
+  closed terms. It reads `(fact (pred a b))` and `(rule (head ?x ?y) (body ...))` with the jawncode
+  reader (`capability_lang_read`), not a second parser. Joins use a per-predicate, per-position,
+  per-value index. Negation is stratified and may read only a lower stratum; builtins are the
+  comparisons `lt le gt ge eq ne` and `within`, the only arithmetic-like form. There are no
+  function symbols, no `cut`, no backtracking outside a rule body, and no `eval` of rule or
+  expression text. Two hard budgets — `max_steps` (50,000) and `max_facts` (20,000) — fail closed,
+  so a pathological fact set cannot spin a worker. Output is sorted deterministically, and
+  first-derivation provenance backs `datalog_explain`. The API is `datalog_read`, `datalog_eval`,
+  `datalog_explain`.
+- **The Health derivation** — `lib/JawnOS/Domain/HealthLogic.pm` is read-only and keeps the numbers
+  in Perl; Datalog only relates facts. The pure builder `_health_logic_facts_from` emits the EDB:
+  `feel/8`, `exp/7`, `rest_logged/2`, `mean_low/2`, `demanding/1`, `day/1`. `health_logic_facts` is
+  the DB/settings wrapper, `health_logic_derive` evaluates `health_logic_program` and groups the
+  derived IDB relations `flat`, `recur` and `suggest_rest`, and `health_logic_explain` returns
+  plain sentences. The three rules are: `flat` from `mean_low`; `suggest_rest` when a flat day is
+  demanding and no rest was logged; and `recur` when three `exp` facts of one person, zone and
+  kind fall within 72 hours (ordered with `lt`, bounded with `within`). "Demanding" is deliberately
+  narrow: the appointment's app is exactly `work` or `stage`, never duration alone, so a long nap
+  or a film is not a demand. The day is UTC `YYYY-MM-DD` from epoch milliseconds (overridable by
+  `day_of`); the wrapper filters experiences to the window and caps them at 200.
+- **The shared projection** — `lib/JawnOS/Domain/HealthProjection.pm`'s
+  `health_logic_projection($surface, $opts)` returns one canonical `facts` list, byte-for-byte
+  identical for `health voice guide associate peer wrist`, plus surface-specific `text`; an unknown
+  surface is refused. The golden agreement is pinned by `t/744-health-projection.t`.
+- **The window readout** — the Health window (`templates/apps/health.html.ep`) renders the
+  projection in the Mood panel (server-rendered) and emits a `health_logic` JSON block;
+  `action_92311` passes `health_logic`.
+
+Still not built: the voice, Guide, associate, peer and wrist do **not** call
+`health_logic_projection` yet — only the Health window renders it — and the clothesline/ghost line
+and the voice do not speak the suggestion unprompted. The projection exists and is golden-tested so
+those surfaces can adopt one list without disagreeing.
 
 **Trigger to revisit:** the prompt can no longer carry the facts a turn needs, or the projection
 gates drift again despite jawncode, or a plan needs search we cannot express in the flat program.

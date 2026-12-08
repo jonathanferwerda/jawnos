@@ -641,9 +641,9 @@ the access audit refuses an unclassified `/manager` surface:
 
 ### 10.7 Declarative resolution: where Prolog fits
 
-> **Canonical decision:** `docs/affect-roadmap.md` §"The Prolog / logic question — evaluated, not
-> built" owns the house's answer. This section applies it to Stage's mode/level resolution and does
-> not reopen the parser-versus-resolver or runtime question.
+> **Canonical decision:** `docs/affect-roadmap.md` §"The Prolog / logic question — the resolver,
+> first slice built" owns the house's answer. This section applies it to Stage's mode/level
+> resolution and does not reopen the parser-versus-resolver or runtime question.
 
 The mode/level problem is a logic and constraint problem: facts (devices, modes, policies), rules
 (base + offset, but not above a cap), unification (room/scene/mode names), backtracking
@@ -690,8 +690,11 @@ resolver over levels. They are declarative, compiled, audited and tested, not ad
 Stage mode resolver should follow that shape.
 
 If the rule set later outgrows a hand-written table, use the bounded Datalog shape named in
-`docs/affect-roadmap.md` (stratified negation, no cut, a step budget, fail closed). Do not add a
-Prolog runtime to the manager, an engine or the light loop; that decision is settled there.
+`docs/affect-roadmap.md` (stratified negation, no cut, a step budget, fail closed). That shape now
+exists as `lib/JawnOS/Domain/Datalog.pm`, with the Health derivation as its first caller; Stage still
+resolves modes with the hand-written `JawnOS::Stage::Mode` table and does not call the evaluator. Do
+not add a Prolog runtime to the manager, an engine or the light loop; that decision is settled
+there.
 
 The valuable part for scenes is the discipline, not the language: state the facts, make the
 precedence explicit, let the resolver explain itself, and keep the model's job to naming a scene,

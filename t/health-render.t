@@ -45,6 +45,7 @@ my $body = {
 	subject => 'jon_ferwerda',
 	prosody => [ { ts => 1764000000000, rms => 0.18 }, { ts => 1764000060000, rms => 0.12 } ],
 	prosody_summary => { n => 2, mean_rms => 0.15, low => 0 },
+	health_logic => { ok => 0, error => 'locked' },
 };
 
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;

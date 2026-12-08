@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4857 - health: add a bounded Datalog resolver and the Self derivation
 - v0.1.4856 - js: rebuild the drag widget on a window painted from a stored shell
 - v0.1.4855 - power: add a thermal guard, a package watt ceiling and heat readouts
 - v0.1.4854 - power: make the suspend depth a choice and default to s2idle

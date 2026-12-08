@@ -508,6 +508,20 @@ still hand-written is short and precise:
 reports which route it used. This is what lets the base surface live in git and
 the Guide's additions live in the mesh without a second compiler.
 
+## The Datalog forms
+
+`(fact (pred a b))` and `(rule (head ?x ?y) (body ...))` are read by the same
+`capability_lang_read` tokenizer and parser as a capability, but they are **not**
+part of the capability compiler: `capability_lang_compile` accepts only
+`define-capability` (and the program forms), so no capability or program carries
+a fact or rule. The forms feed `lib/JawnOS/Domain/Datalog.pm`, a small relational
+evaluator over closed terms. It is stratified (negation may read only a lower
+stratum), hard-bounded (`max_steps` 50,000, `max_facts` 20,000, both fail closed)
+and never `eval`s rule or expression text; there are no function symbols and no
+`cut`. The Health derivation (`lib/JawnOS/Domain/HealthLogic.pm`) is the first
+caller: it emits ground facts from stored feelings and the calendar, then derives
+`flat`, `suggest_rest` and `recur`. The reader is shared; the compilers are not.
+
 ## Compiler API (`lib/JawnOS/Domain/CapabilityLang.pm`)
 
 - `capability_lang_read($text)` → typed forms.

@@ -22,6 +22,12 @@
 <% my $zones_json = encode_json($appointment_zones); %>
 <% my $clothing_json = encode_json($clothing); %>
 <% my $wardrobe_json = encode_json($ward); $wardrobe_json =~ s{<}{\\u003c}g; %>
+<%# One canonical read of the Health logic for the window: the projection reuses
+    the derivation the route already made, so the readout and any JavaScript see
+    the same facts the voice, Guide, associate, peer and wrist read. %>
+<% my $logic_view = ref $health_logic eq 'HASH'
+	? &subs::health_logic_projection('health', { derived => $health_logic })
+	: undef; %>
 <div id="health" unlock="<%= $unlock %>" data-profile='<%= $profile_json %>' data-now="<%= $now %>" data-private-open="<%= $private_open %>" class="<%= $locked ? 'health_is_locked' : '' %>">
 <style>
 /* The window is a column: pills, then the stage, then the tab's panel. The
@@ -347,6 +353,13 @@
 		<div id="health_appointments_list" class="health_list"></div>
 	</div>
 	<div id="health_mood" class="health_panel" hidden>
+<% if ($logic_view && $logic_view->{ok} && @{ $logic_view->{text} || [] }) { %>
+		<div id="health_logic_readout" class="health_note">
+<% foreach my $line (@{ $logic_view->{text} }) { %>
+			<div><%= $line %></div>
+<% } %>
+		</div>
+<% } %>
 		<div class="health_note" id="health_mood_summary"></div>
 		<div class="health_mood_chart" id="health_mood_chart"></div>
 		<div class="health_note"><%= &subs::ui('Your voice energy over the last week. The words say what; the voice says how loud and how quick.') %></div>
@@ -358,5 +371,11 @@
 	<script type="application/json" id="health_wardrobe_json"><%== $wardrobe_json %></script>
 	<script type="application/json" id="health_prosody"><%== encode_json($prosody || []) %></script>
 	<script type="application/json" id="health_prosody_summary"><%== encode_json($prosody_summary || {}) %></script>
+<% if ($logic_view && $logic_view->{ok} && @{ $logic_view->{text} || [] }) {
+		my $logic_json = encode_json($logic_view);
+		$logic_json =~ s{<}{\\u003c}g;
+%>
+	<script type="application/json" id="health_logic"><%== $logic_json %></script>
+<% } %>
 <% } %>
 </div>
