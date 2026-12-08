@@ -50,6 +50,9 @@ sub action_92311 {
 	my $private_open = ($permissive && &subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
 	my $zones = $permissive ? _health_appointment_zones() : {};
 	my $wardrobe = $permissive ? _health_wardrobe() : { articles => [], worn => [] };
+	# The mood chart reads the voice-prosody log over the last week. It is a
+	# reading, not a diagnosis: the words say what, the voice says how loud.
+	my $mood_since = &subs::rightNow() - 7 * 24 * 60 * 60 * 1000;
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -63,6 +66,8 @@ sub action_92311 {
 		appointment_zones => $zones,
 		clothing => ($permissive ? _health_worn_kinds($wardrobe) : []),
 		wardrobe => $wardrobe,
+		prosody => ($permissive ? &subs::health_prosody_recent($mood_since) : []),
+		prosody_summary => ($permissive ? &subs::health_prosody_summary($mood_since) : {}),
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({

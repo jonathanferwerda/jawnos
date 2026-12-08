@@ -95,6 +95,9 @@ like($template, qr/data-pill="history"/, 'the History pill exists');
 like($template, qr/data-pill="designate"/, 'the Designate pill exists');
 like($template, qr/data-pill="wardrobe"/, 'the Wardrobe pill exists');
 like($template, qr/data-pill="appointments"/, 'the Appointments pill exists');
+like($template, qr/data-pill="mood"/, 'the Mood pill exists');
+like($template, qr/id="health_mood"/, 'the Mood panel exists');
+like($template, qr/id="health_prosody"/, 'the prosody log reaches the browser');
 like($template, qr/id="health_body"/, 'the body is drawn into an SVG');
 like($template, qr/id="health_experiences"/, 'the record reaches the browser');
 like($template, qr/id="health_now_worn"/, 'Now lists the worn garments');
@@ -115,6 +118,8 @@ like($health_js, qr/data-unwear/, 'Now removes one garment');
 like($health_js, qr/start_uuid/, 'adding a feeling starts its session');
 like($health_js, qr/shoulders_cm/, 'the shoulders shape the outline');
 like($health_js, qr/pant_length_cm/, 'the pant length shapes the legs');
+like($health_js, qr/function healthRenderMood\b/, 'the mood chart draws');
+like($health_js, qr/healthLoadProsody/, 'the page loads the prosody log');
 
 # --- registry, start menu and help -------------------------------------------
 my $labels = slurp('perl/gb/02_labels_and_collectives.pl');

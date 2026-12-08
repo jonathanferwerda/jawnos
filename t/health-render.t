@@ -43,6 +43,8 @@ my $body = {
 		{ app => 'sue_bell', name => 'Sue Bell', me => 0 },
 	],
 	subject => 'jon_ferwerda',
+	prosody => [ { ts => 1764000000000, rms => 0.18 }, { ts => 1764000060000, rms => 0.12 } ],
+	prosody_summary => { n => 2, mean_rms => 0.15, low => 0 },
 };
 
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
@@ -59,6 +61,9 @@ like($html // '', qr/data-pill="wardrobe"/, 'the Wardrobe pill is drawn');
 like($html // '', qr/"headache"/, 'the experience record reaches the page');
 like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn');
 like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
+like($html // '', qr/data-pill="mood"/, 'the Mood pill is drawn');
+like($html // '', qr/id="health_mood"/, 'the Mood panel is drawn');
+like($html // '', qr/id="health_prosody"/, 'the prosody log reaches the page');
 like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches the page');
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');
 like($html // '', qr/id="health_wardrobe"/, 'the wardrobe reaches the page');

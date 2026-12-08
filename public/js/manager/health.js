@@ -24,6 +24,8 @@ var healthGlowProvider = null;
 var healthClothing = [];
 var healthWardrobe = { articles: [], worn: [] };
 var healthAppointmentMarkers = [];
+var healthProsody = [];
+var healthProsodySummary = {};
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -130,6 +132,7 @@ function healthBind() {
 	var root = $('#health');
 	if (!root.length) { return; }
 	healthLoadExperiences();
+	healthLoadProsody();
 	healthSubjectInit();
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
@@ -140,6 +143,7 @@ function healthBind() {
 	healthRenderNow();
 	healthRenderHistory();
 	healthRenderDesignate();
+	healthRenderMood();
 	var on = $('#health .health_pill_on').attr('data-pill') || 'now';
 	healthShowPill(on);
 }
@@ -151,6 +155,63 @@ function healthLoadExperiences() {
 	if (!raw) { return; }
 	try { healthExperiences = JSON.parse(raw) || []; } catch (e) { healthExperiences = []; }
 	if (!$.isArray(healthExperiences)) { healthExperiences = []; }
+}
+
+function healthLoadProsody() {
+	var el = $('#health_prosody');
+	healthProsody = [];
+	if (el.length && el.text()) {
+		try { healthProsody = JSON.parse(el.text()) || []; } catch (e) { healthProsody = []; }
+	}
+	if (!$.isArray(healthProsody)) { healthProsody = []; }
+	var sum = $('#health_prosody_summary');
+	healthProsodySummary = {};
+	if (sum.length && sum.text()) {
+		try { healthProsodySummary = JSON.parse(sum.text()) || {}; } catch (e) { healthProsodySummary = {}; }
+	}
+}
+
+function healthRenderMood() {
+	var box = $('#health_mood_chart');
+	if (!box.length) { return; }
+	var note = $('#health_mood_summary');
+	var rows = healthProsody || [];
+	if (!rows.length) {
+		box.html('<div class="health_note">' + healthT('No voice readings yet. Talk to the house and they will appear here.') + '</div>');
+		if (note.length) { note.text(''); }
+		return;
+	}
+	var W = 300, H = 130, pad = 10;
+	var ts = [], rms = [];
+	for (var i = 0; i < rows.length; i++) {
+		ts.push(parseFloat(rows[i].ts) || 0);
+		rms.push(parseFloat(rows[i].rms) || 0);
+	}
+	var t0 = Math.min.apply(null, ts), t1 = Math.max.apply(null, ts);
+	var maxR = Math.max.apply(null, rms);
+	maxR = Math.max(maxR, 0.4);
+	var span = Math.max(t1 - t0, 1);
+	var x = function(t) { return pad + (t - t0) / span * (W - pad * 2); };
+	var y = function(v) { return H - pad - healthClamp(v / maxR, 0, 1) * (H - pad * 2); };
+	var pts = [];
+	for (var j = 0; j < rows.length; j++) { pts.push(x(ts[j]).toFixed(1) + ',' + y(rms[j]).toFixed(1)); }
+	var low = (healthProsodySummary && healthProsodySummary.low) ? ' health_mood_dot_low' : '';
+	var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" preserveAspectRatio="none">';
+	svg += '<line class="health_mood_axis" x1="' + pad + '" y1="' + (H - pad) + '" x2="' + (W - pad) + '" y2="' + (H - pad) + '"/>';
+	if (pts.length > 1) { svg += '<polyline class="health_mood_line" points="' + pts.join(' ') + '"/>'; }
+	for (var k = 0; k < pts.length; k++) {
+		var p = pts[k].split(',');
+		svg += '<circle class="health_mood_dot' + low + '" cx="' + p[0] + '" cy="' + p[1] + '" r="2.5"/>';
+	}
+	svg += '</svg>';
+	box.html(svg);
+	if (note.length) {
+		var sum = healthProsodySummary || {};
+		var said = (sum.n || rows.length) + ' ' + healthT('voice readings') + ', '
+			+ healthT('mean energy') + ' ' + Math.round((sum.mean_rms || 0) * 100) + '%';
+		if (sum.low) { said += '. ' + healthT('Lower energy lately.'); }
+		note.text(said + '.');
+	}
 }
 
 function healthProfile() {
@@ -574,18 +635,19 @@ function healthSyncViewChips() {
 }
 
 function healthShowPill(pill) {
-	var allowed = { now: 1, history: 1, designate: 1, wardrobe: 1, appointments: 1 };
+	var allowed = { now: 1, history: 1, designate: 1, wardrobe: 1, appointments: 1, mood: 1 };
 	if (!allowed[pill]) { pill = 'now'; }
 	healthPill = pill;
 	$('#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
-	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments').attr('hidden', 'hidden');
+	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood').attr('hidden', 'hidden');
 	$('#health_' + pill).removeAttr('hidden');
 	if (typeof healthPillChanged === 'function') { healthPillChanged(pill); }
 	if (pill === 'history') { healthRenderHistory(); }
 	if (pill === 'designate') { healthRenderDesignate(); }
 	if (pill === 'wardrobe' && typeof healthWardrobeShow === 'function') { healthWardrobeShow(); }
 	if (pill === 'appointments' && typeof healthAppointmentsShow === 'function') { healthAppointmentsShow(); }
+	if (pill === 'mood') { healthRenderMood(); }
 }
 
 function healthSave(options) {
