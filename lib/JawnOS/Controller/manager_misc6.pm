@@ -796,13 +796,17 @@ sub action_25183 {
 	}
 	$appts->{'__specs'}->{'pseudonyms'} = &pseudonym_maker('viewer','');
 	my $clothesline = eval { return decode_json &subs::clothesline_house_setting('__president', 'clothesline') } || [];
+	# The Display pick is authoritative and must not depend on the legacy
+	# background_images toggle: an explicit pick is attached on every poll, so
+	# the next viewer pass paints the same picture the Display app just saved.
+	# An unset value leaves the legacy draw (and the desk's own paint) alone.
+	my $wallpaper_setting = &subs::misc_setting('wallpaper');
+	if (defined $wallpaper_setting && length $wallpaper_setting) {
+		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
+	}
 	if (($c->param('background_images') || '') eq 'on') {
 		$appts->{'__specs'}->{'backgrounds'} = eval { return decode_json &subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || [];
 		$appts->{'__specs'}->{'background'} = $appts->{'__specs'}->{'backgrounds'}->[rand(scalar @{$appts->{'__specs'}->{'backgrounds'}})];
-		# The picker's own choice wins over the random catalog draw. Shuffle is
-		# resolved to a random picture here, on the same poll the desk is painting;
-		# an unset value keeps the old random house draw the two lines above send.
-		$appts->{'__specs'}->{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	$c->render(
 		json => {
@@ -884,13 +888,17 @@ sub action_25345 {
 	$payload{'flow_spans'} = $flow_spans;
 	$payload{'flow_day'} = [ $flow_day_from, $flow_day_to ] if defined $flow_day_from && defined $flow_day_to;
 
+	# The Display pick is authoritative and is attached on every rail poll; the
+	# legacy random draw below stays behind its own toggle. An unset pick leaves
+	# the desk's own paint alone.
+	my $wallpaper_setting = &subs::misc_setting('wallpaper');
+	if (defined $wallpaper_setting && length $wallpaper_setting) {
+		$payload{'wallpaper'} = eval { &subs::wallpaper_pick() };
+	}
 	if (($c->param('background_images') || '') eq 'on') {
 		my $backgrounds = eval { return decode_json &subs::setting_grabber({ app => 'marker', setting => 'backgrounds' }) } || [];
 		$payload{'backgrounds'} = $backgrounds;
 		$payload{'background'} = $backgrounds->[ int(rand(scalar @{$backgrounds})) ] if scalar @{$backgrounds};
-		# The wallpapered pick for this device, with shuffle resolved to one
-		# picture; backgroundprinter.js prefers this over the legacy random draw.
-		$payload{'wallpaper'} = eval { &subs::wallpaper_pick() };
 	}
 	$c->render(json => \%payload);
 }

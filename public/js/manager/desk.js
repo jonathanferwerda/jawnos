@@ -89,17 +89,33 @@ function deskRailRefresh() {
 			// Indexed Windows on Everything also reaches the appointments that
 			// only the desk's rail carries
 			if (typeof jawnosWindowsPrefetchStart == 'function') { jawnosWindowsPrefetchStart(); }
-			// a picture background lives on #background, under the desk canvas
-			if (localStorage.getItem('background_images') == 'on' && typeof response['backgrounds'] != 'undefined'
-				&& typeof backgroundPrinter == 'function') {
+			// A picture background lives on #background, under the desk canvas. The
+			// Display pick is authoritative even when the legacy toggle is off; keep
+			// that toggle in step, and clear the desk paint when it changes so the
+			// picture underneath is what shows.
+			var was_backdrop = localStorage.getItem('background_images') == 'on';
+			var wall = response['wallpaper'];
+			if (wall && wall['kind']) {
+				localStorage.setItem('background_images', wall['kind'] === 'plain' ? 'off' : 'on');
+			}
+			var show_backdrop = localStorage.getItem('background_images') == 'on'
+				|| (wall && wall['kind'] && wall['kind'] !== 'plain');
+			if (show_backdrop && typeof backgroundPrinter == 'function') {
+				$('#background').show();
+				if (!was_backdrop) { desk_paint_key = ''; deskPrinter(); }
 				backgroundPrinter({
 					__specs: {
 						timestamp: response['timestamp'],
 						backgrounds: response['backgrounds'],
 						background: response['background'],
-						wallpaper: response['wallpaper']
+						wallpaper: wall
 					}
 				}, response);
+			}
+			else if (was_backdrop) {
+				$('#background').hide();
+				desk_paint_key = '';
+				deskPrinter();
 			}
 			deskPosition();
 		}

@@ -135,4 +135,24 @@ my $printer = read_file("$repo/public/js/manager/backgroundprinter.js");
 like($printer, qr{/file_open\?file=}, 'the backdrop painter can draw a house file');
 like($printer, qr{wallpaper\['kind'\]}, 'and reads the wallpaper pick');
 
+# --- the pick is authoritative, independent of the legacy toggle -----------
+my $misc6 = read_file("$repo/lib/JawnOS/Controller/manager_misc6.pm");
+like($misc6, qr/my \$wallpaper_setting = &subs::misc_setting\('wallpaper'\);/,
+	'the viewer and the rail ask for the explicit wallpaper setting');
+like($misc6, qr/\$appts->\{'__specs'\}->\{'wallpaper'\} = eval \{ &subs::wallpaper_pick\(\) \};/,
+	'the viewer attaches the pick without the legacy background_images gate');
+like($misc6, qr/\$payload\{'wallpaper'\} = eval \{ &subs::wallpaper_pick\(\) \};/,
+	'the rail attaches the pick too');
+my $handbook_js = read_file("$repo/public/js/manager/manager/08_handbook.js");
+like($handbook_js, qr/wallpaper\['kind'\]/,
+	'the viewer paints a pick even when the legacy toggle is off');
+my $desk_js = read_file("$repo/public/js/manager/desk.js");
+like($desk_js, qr/show_backdrop/,
+	'the desk rail follows the pick and keeps the legacy toggle in step');
+my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
+like($wallpaper_js, qr/response\.this_machine/,
+	'the Display page paints the machine-effective pick');
+like($controller, qr/this_machine \? &subs::wallpaper_pick\(\) : &subs::wallpaper_pick\(\$device\)/,
+	'the save answers with the pick this machine will show');
+
 done_testing();

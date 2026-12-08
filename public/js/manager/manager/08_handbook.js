@@ -150,7 +150,15 @@ function graphicalize(respons) {
 	else if (typeof deskHide == 'function') {
 		deskHide();
 	}
-	if (background_images == 'on') {
+	var wallpaper = (appts['__specs'] && appts['__specs']['wallpaper']) ? appts['__specs']['wallpaper'] : null;
+	if (wallpaper && wallpaper['kind']) {
+		// The Display pick is authoritative: it drives the backdrop even when the
+		// legacy background_images toggle is off, and keeps that toggle in step so
+		// the next paint starts from the same answer.
+		localStorage.setItem('background_images', wallpaper['kind'] === 'plain' ? 'off' : 'on');
+		backgroundPrinter(appts,respons);
+	}
+	else if (background_images == 'on') {
 		backgroundPrinter(appts,respons);
 	}
 	else {

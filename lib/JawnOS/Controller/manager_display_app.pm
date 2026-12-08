@@ -127,11 +127,15 @@ sub action_99901 {
 			timestamp => $timestamp,
 		});
 	}
+	my $this_machine = ($device eq $signatorial || $device eq &subs::device_setter()) ? 1 : 0;
+	# A class row is this machine's own until its machine row writes a value, and
+	# a Me row resolves through the class: the page paints the pick the desk will
+	# actually show, not just the row that was written.
 	$c->render(json => {
 		ok => 1,
 		saved => [ sort keys %save ],
-		wallpaper => &subs::wallpaper_pick($device),
-		this_machine => ($device eq $signatorial || $device eq &subs::device_setter()) ? 1 : 0,
+		wallpaper => ($this_machine ? &subs::wallpaper_pick() : &subs::wallpaper_pick($device)),
+		this_machine => $this_machine,
 	});
 }
 

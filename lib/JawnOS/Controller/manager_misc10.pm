@@ -82,9 +82,10 @@ my $display_remote_validate = sub {
 		return (1, undef, $value);
 	}
 	if ($setting eq 'screensaver_timeout') {
+		# Match the local save's acceptance exactly: a short length or number the
+		# template's time parser understands (3, 30s, 3m, 2 min, 0:30, 1.5).
 		return (0, 'screensaver_timeout must be a length such as 30s or 3m, or a number of minutes', undef)
-			unless length($value) <= 40
-				&& $value =~ /^[0-9]{1,4}(?:\s*(?:s|m|h|sec|secs|min|mins|hour|hours))?$/i;
+			unless length($value) <= 24 && $value =~ /^[0-9A-Za-z .:]*$/;
 		return (1, undef, $value);
 	}
 	if ($setting eq 'ui_zoom') {
@@ -946,6 +947,15 @@ sub action_73802 {
 		unless $rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'});
 	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
 		$rm = &subs::db_select('remote_machines', undef, { signatorial => $machine })->hashes->[0];
+	}
+	# The dropdown may carry the row's display name (hostname/fqdn) when it has
+	# no uuid or signatorial to send; resolve that too rather than say "no such
+	# machine" for a row the picker just listed.
+	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
+		$rm = &subs::db_select('remote_machines', undef, { hostname => $machine })->hashes->[0];
+	}
+	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
+		$rm = &subs::db_select('remote_machines', undef, { fqdn => $machine })->hashes->[0];
 	}
 	unless ($rm && ref $rm eq 'HASH' && ($rm->{'uuid'} || $rm->{'signatorial'})) {
 		return $c->render(json => { ok => 0, error => 'no such machine' });

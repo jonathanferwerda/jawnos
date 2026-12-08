@@ -177,8 +177,8 @@ sub peer_with {
 my @BAD = (
 	[ 'evil_setting',       'x' ],
 	[ 'screensaver_style',  'video' ],
-	[ 'screensaver_timeout', 'soon' ],
-	[ 'screensaver_timeout', '1' x 41 ],
+	[ 'screensaver_timeout', '3;4' ],
+	[ 'screensaver_timeout', '1' x 25 ],
 	[ 'ui_zoom',            '10' ],
 	[ 'ui_zoom',            '500' ],
 	[ 'ui_zoom',            'abc' ],
@@ -207,6 +207,9 @@ my @GOOD = (
 	[ 'screensaver_timeout', '3',                   '3' ],
 	[ 'screensaver_timeout', '30s',                 '30s' ],
 	[ 'screensaver_timeout', '3m',                  '3m' ],
+	[ 'screensaver_timeout', '2 min',               '2 min' ],
+	[ 'screensaver_timeout', '0:30',                '0:30' ],
+	[ 'screensaver_timeout', '1.5',                 '1.5' ],
 	[ 'ui_zoom',            '20',                   20 ],
 	[ 'ui_zoom',            '200',                  200 ],
 	[ 'wallpaper',          'plain',                'plain' ],
@@ -239,8 +242,16 @@ sub remote_with {
 	local *subs::signatorial_designer = sub { return 'sig-me' };
 	local *subs::rightNow = sub { return 1234567890 };
 	local *subs::db_select = sub {
+		my ($table, $columns, $where) = @_;
 		my $row = $opt{'signatorial_row'};
-		return DisplayTestResult->new($row ? [ { %$row } ] : []);
+		return DisplayTestResult->new([]) unless $row;
+		if ($where && ref $where eq 'HASH') {
+			foreach my $key (keys %$where) {
+				return DisplayTestResult->new([])
+					if (($where->{$key} // '') ne ($row->{$key} // ''));
+			}
+		}
+		return DisplayTestResult->new([ { %$row } ]);
 	};
 	local *subs::remote_machine_lister = sub {
 		my ($data) = @_;
@@ -334,6 +345,26 @@ sub remote_with {
 			manager => 'https://table:45545', pubkey => 'x' });
 	is($c->rendered_json->{'ok'}, 1, 'a signatorial falls back to the roster row');
 	is($c->rendered_json->{'machine'}, 'Table', 'and still labels the machine');
+}
+
+{
+	# A hostname resolves through the roster row when the lister misses it and
+	# the dropdown carried the row's display name instead of its ids.
+	my $ua = DisplayFakeUA->new(200, encode_json({ ok => 1, setting => 'ui_zoom', value => 100 }));
+	my $c = remote_with(machine => 'Table', ua => $ua,
+		peer => undef,
+		signatorial_row => { uuid => 'u-table', signatorial => 'sig-table', hostname => 'Table',
+			manager => 'https://table:45545', pubkey => 'x' });
+	is($c->rendered_json->{'ok'}, 1, 'a hostname falls back to the roster row');
+	is($c->rendered_json->{'machine'}, 'Table', 'and still labels the machine');
+}
+{
+	my $ua = DisplayFakeUA->new(200, encode_json({ ok => 1, setting => 'ui_zoom', value => 100 }));
+	my $c = remote_with(machine => 'table.local', ua => $ua,
+		peer => undef,
+		signatorial_row => { uuid => 'u-table', signatorial => 'sig-table', fqdn => 'table.local',
+			manager => 'https://table:45545', pubkey => 'x' });
+	is($c->rendered_json->{'ok'}, 1, 'an fqdn falls back to the roster row');
 }
 
 done_testing();

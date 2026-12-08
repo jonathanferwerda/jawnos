@@ -47,18 +47,18 @@ function displayWallpaperApply(device, value) {
 	var opacity = $('#display_wallpaper_opacity').val();
 	var settings = { wallpaper: value };
 	if (opacity !== '' && opacity != null) { settings.wallpaper_opacity = opacity; }
-	var mine = displayDeviceIsThisMachine(device);
-	if (mine) {
-		// plain means the theme's own paint: the desk's older gate is off.
-		localStorage.setItem('background_images', value === 'plain' ? 'off' : 'on');
+	displaySave(device, settings, function(response) {
+		displayWallpaperSelect(value);
+		if (!response || !response.this_machine) { return; }
+		var pick = response.wallpaper || displayWallpaperPickFromCatalog(value);
+		// The save answers with the pick this machine will actually show; keep the
+		// legacy gate in step with it so the next viewer/rail poll agrees.
+		var on = !!(pick && pick.kind && pick.kind !== 'plain');
+		localStorage.setItem('background_images', on ? 'on' : 'off');
 		if (settings.wallpaper_opacity != null) {
 			localStorage.setItem('background_images_opacity', settings.wallpaper_opacity);
 		}
-	}
-	displaySave(device, settings, function(response) {
-		displayWallpaperSelect(value);
-		if (!mine) { return; }
-		var pick = (response && response.wallpaper) ? response.wallpaper : displayWallpaperPickFromCatalog(value);
+		if (on) { $('#background').show(); }
 		displayWallpaperPaint(pick);
 	});
 }
