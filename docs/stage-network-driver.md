@@ -11,9 +11,12 @@ this file adds only what the network path changes.
 - `lib/JawnOS/Stage/Driver.pm` — a `network` branch in `stage_apply_step`, the
   base-URL builder, command lookup, header filter and the one outbound
   `Mojo::UserAgent` request helper (connect timeout 1 s, inactivity timeout
-  3 s).
+  3 s). A device with `protocol => 'yamaha'` dispatches to the YXC vendor
+  adapter instead; see `docs/stage-yamaha.md`.
 - `t/749-stage-network-driver.t` — the driver's own tests with the request
   helper localized, so no test touches a real network.
+- `t/750-stage-yamaha.t` — the Yamaha adapter's tests, also with the request
+  helper localized.
 
 `network` was already a declared driver name in `JawnOS::Stage::Devices`
 (`ir sound pin relay pwm network music video light cec`), so the device
@@ -119,10 +122,13 @@ requests that answered 2xx.
 
 ## Assumed, not verified
 
-`applied => 1` means the device accepted the HTTP request. `assumed => 1` means
-its live state was not read back: there is no `read`/`verify` on this driver
-yet. The speech line says so. The driver never claims the receiver switched to
-HDMI 1 or reached a volume; a failed request is not silently “done”.
+`applied => 1` means the device accepted the HTTP request. For the generic
+command map `assumed => 1` means its live state was not read back: there is no
+`read`/`verify` on that path yet, and the speech line says so. The Yamaha
+adapter reads `Basic_Status` after a write and reports `assumed => 0` only when
+the readback matches; `docs/stage-yamaha.md` has those rules. Neither path ever
+claims the receiver switched to HDMI 1 or reached a volume without evidence; a
+failed request is not silently “done”.
 
 If an earlier capability in the same step already succeeded, a later failure
 keeps that partial `applied` count and is still marked `assumed`.
@@ -164,9 +170,14 @@ keeps that partial `applied` count and is still marked `assumed`.
 
 ## Vendor adapters — the next step
 
-This driver is the generic HTTP path. A real receiver adapter (Yamaha YXC/ISCP,
-Denon/Marantz, Pioneer ISCP, Sonos, a smart TV) is a closed module behind the
-same contract, not a scene convention:
+This driver is the generic HTTP path. The first vendor adapter has landed: a
+network device whose `protocol` is `yamaha` (case-insensitive) talks YXC to a
+Yamaha receiver, sends the power/input/mute/volume PUT commands and reads
+`Basic_Status` back. `docs/stage-yamaha.md` records its device fields, XML
+shapes, volume mapping and readback rules.
+
+The remaining adapters (Denon/Marantz, Pioneer ISCP, Sonos, a smart TV) are a
+closed module behind the same contract, not a scene convention:
 
 - `describe`, `read`, `write`, `verify`, `capabilities`, with state readback so
   a successful step can become `assumed => 0` and an already-correct step can be
@@ -177,15 +188,19 @@ same contract, not a scene convention:
   rule (§5.4), so the secret never travels in the scene;
 - tests against a local fake device, not live hardware.
 
-Until then, a network device is opt-in and every successful step is honest about
-being assumed.
+The Yamaha adapter already does the state readback and the local fake-device
+tests. Pairing/discovery and credential resolution are still open for every
+vendor, Yamaha included. A generic command-map device remains opt-in and every
+successful generic step is honest about being assumed.
 
 ## Tests
 
 `t/749-stage-network-driver.t` localizes
 `JawnOS::Stage::Driver::_http_request`, so it proves URL building, GET path
 substitution, POST body substitution, headers, a 500, a transport error, and
-the named failures without a listener. It saves its devices through
-`JawnOS::Stage::Devices` to show unknown fields survive, and it checks that an
-IR step and a sound step still reach their own drivers. `t/744-stage-devices.t`
-and `t/747-stage-engine-driver.t` stay green.
+the named failures without a listener. `t/750-stage-yamaha.t` does the same for
+the Yamaha adapter's XML bodies, volume mapping, readback and refusals. Both
+save their devices through `JawnOS::Stage::Devices` to show unknown fields
+survive, and `t/749` checks that an IR step and a sound step still reach their
+own drivers. `t/744-stage-devices.t` and `t/747-stage-engine-driver.t` stay
+green.

@@ -18,13 +18,17 @@ package JawnOS::Stage::Driver;
 #            app's own writers, subs::sound_set() and subs::sound_mute().
 #   network  a data-only HTTP command map (`commands`) on the device record: a
 #            short-timeout Mojo::UserAgent request against `address` (:port).
+#            When the device's `protocol` is `yamaha`, the vendor adapter talks
+#            YXC to the receiver and reads Basic_Status back after a write.
 #
 # IR is one-way: a successful send is reported as applied => 1 and assumed => 1.
 # The driver never claims the device reached the requested state. Sound is
-# two-way: a successful write is applied => 1 and assumed => 0. Network has a
-# 2xx answer but no state readback yet, so it is applied => 1 and assumed => 1.
-# A missing device, an undeclared capability, a missing address or a writer that
-# refused returns ok => 0 with a named error.
+# two-way: a successful write is applied => 1 and assumed => 0. The generic
+# network command map has a 2xx answer but no state readback, so it is
+# applied => 1 and assumed => 1; the Yamaha adapter reads Basic_Status and can
+# confirm the requested value (assumed => 0) or say why it did not. A missing
+# device, an undeclared capability, a missing address or a writer that refused
+# returns ok => 0 with a named error.
 #
 # Only the IR, sound and network drivers are implemented. A device may be
 # registered with pin, relay, PWM, music, video, light or CEC, but a step that
@@ -75,6 +79,31 @@ sub _driver_key {
 # code: the method is a closed word and the rest of the command is a path and
 # an optional body.
 my %NETWORK_METHOD = map { $_ => 1 } qw(GET POST PUT);
+
+# The Yamaha YXC input names the adapter knows how to reach without guessing.
+# The keys are the house spellings (after _key()); anything else must be named
+# in the device's `input_map`, or the step is refused as unsupported.
+my %YAMAHA_INPUT = (
+	'hdmi1'    => 'HDMI1', 'hdmi_1' => 'HDMI1',
+	'hdmi2'    => 'HDMI2', 'hdmi_2' => 'HDMI2',
+	'hdmi3'    => 'HDMI3', 'hdmi_3' => 'HDMI3',
+	'hdmi4'    => 'HDMI4', 'hdmi_4' => 'HDMI4',
+	'optical'  => 'OPTICAL1', 'optical1' => 'OPTICAL1', 'optical_1' => 'OPTICAL1',
+	'opt'      => 'OPTICAL1', 'opt1' => 'OPTICAL1',
+	'optical2' => 'OPTICAL2', 'optical_2' => 'OPTICAL2', 'opt2' => 'OPTICAL2',
+	'coaxial'  => 'COAXIAL1', 'coaxial1' => 'COAXIAL1', 'coaxial_1' => 'COAXIAL1',
+	'coax'     => 'COAXIAL1', 'coax1' => 'COAXIAL1',
+	'stream'   => 'NET', 'streaming' => 'NET', 'net' => 'NET', 'network' => 'NET',
+	'aux'      => 'AV1', 'av1' => 'AV1',
+	'usb'      => 'USB',
+	'bluetooth' => 'Bluetooth',
+	'tuner'    => 'TUNER',
+	'phono'    => 'PHONO',
+);
+
+# YXC's Val is a dB level from -80.0 to +16.0 in 0.5 dB steps.
+my $YAMAHA_DB_FLOOR = -80;
+my $YAMAHA_DB_CEIL  = 16;
 
 # A value put into a URL path is percent-encoded; a value put into a body is
 # left as the person wrote it, because the command body is a template for the
@@ -228,6 +257,10 @@ sub _http_request {
 	if (defined $code && $code) {
 		my $ok = $code >= 200 && $code <= 299;
 		my %answer = (ok => $ok ? 1 : 0, code => $code, status => $code);
+		# A vendor adapter (Yamaha YXC) reads the answer body; the generic
+		# command map ignores it.
+		my $body = eval { $res->body };
+		$answer{'body'} = $body if defined $body && !ref $body;
 		$answer{'error'} = "the network device answered $code" unless $ok;
 		return \%answer;
 	}
@@ -607,6 +640,533 @@ sub _network_step {
 	return \%result;
 }
 
+# ---------------------------------------------------------------- Yamaha YXC
+#
+# A network device whose `protocol` is `yamaha` is a Yamaha receiver or amp
+# reachable over the YXC (Yamaha Extended Control) XML-over-HTTP API. The
+# adapter keeps the driver contract: it maps the house capability to one YXC
+# command, sends it to /YamahaRemoteControl/ctrl, and reads Basic_Status back
+# so a write can be confirmed rather than assumed.
+
+sub _yamaha_base {
+	my ($device) = @_;
+	# YXC is HTTP; `yamaha` names the adapter, not a URL scheme. Let the generic
+	# base builder do the address and port work on a shallow copy.
+	my %copy = %{ $device };
+	$copy{'protocol'} = 'http';
+	return _network_base(\%copy);
+}
+
+# The YXC dB range. Defaults to -80 dB (silence) to 0 dB (reference). A range
+# outside YXC's own -80.0..+16.0 is unsafe, not clamped.
+sub _yamaha_range {
+	my ($device) = @_;
+	my $min = _text($device->{'volume_db_min'});
+	my $max = _text($device->{'volume_db_max'});
+	$min = $YAMAHA_DB_FLOOR unless length $min;
+	$max = 0 unless length $max;
+
+	for my $pair ( [ 'volume_db_min', $min ], [ 'volume_db_max', $max ] ) {
+		my ($name, $value) = @{ $pair };
+		return { error => "names an invalid $name '$value'" }
+			unless $value =~ /^-?\d+(?:\.\d+)?$/;
+	}
+
+	$min += 0;
+	$max += 0;
+	return { error => "names an unsafe volume mapping ($min dB to $max dB)" }
+		unless $max > $min;
+	return { error => "names an unsafe volume mapping ($min dB to $max dB): "
+			. "Yamaha Val is $YAMAHA_DB_FLOOR.0 to +$YAMAHA_DB_CEIL.0 dB" }
+		unless $min >= $YAMAHA_DB_FLOOR && $max <= $YAMAHA_DB_CEIL;
+
+	return { min => $min, max => $max };
+}
+
+# The house volume (0..100) mapped linearly onto the configured dB range and
+# rounded to YXC's 0.5 dB step. `Exp` is the same 0..100 position; `pct` is the
+# integer used for readback comparison.
+sub _yamaha_volume {
+	my ($value, $min, $max) = @_;
+	return { error => "volume '$value' is not a whole number from 0 to 100" }
+		unless defined $value && $value =~ /^\d+$/ && $value + 0 <= 100;
+
+	my $pct = $value + 0;
+	my $db = $min + ($max - $min) * $pct / 100;
+	$db = int($db * 2 + ($db < 0 ? -0.5 : 0.5)) / 2;
+
+	return {
+		pct   => $pct,
+		db    => $db,
+		text  => sprintf('%.1f', $db),
+		exp   => $pct,
+	};
+}
+
+sub _yamaha_volume_pct {
+	my ($db, $min, $max) = @_;
+	return undef unless defined $db && $db =~ /^-?\d+(?:\.\d+)?$/;
+	return undef unless $max > $min;
+	my $pct = ($db + 0 - $min) / ($max - $min) * 100;
+	$pct = 0   if $pct < 0;
+	$pct = 100 if $pct > 100;
+	return int($pct + 0.5);
+}
+
+# On/Standby for power, On/Off for mute, and the common house spellings a
+# person may write in a scene. Empty means the value is not understood.
+sub _yamaha_switch {
+	my ($raw) = @_;
+	my $value = lc _text($raw);
+	return '' unless length $value;
+	return 'on'  if $value =~ /^(?:on|true|yes|1)$/;
+	return 'off' if $value =~ /^(?:off|standby|stand-by|false|no|0)$/;
+	return '';
+}
+
+# The YXC input name for a house input value. A device `input_map` (keyed by the
+# house spelling) wins; otherwise only the table above is trusted. An empty
+# answer is a named unsupported error at the caller, never a guess.
+sub _yamaha_input {
+	my ($device, $value) = @_;
+	my $key = _key($value);
+	return '' unless length $key;
+
+	my $map = $device->{'input_map'};
+	if (ref $map eq 'HASH') {
+		for my $raw ( sort keys %{ $map } ) {
+			next if ref $raw;
+			next unless _key($raw) eq $key;
+			my $mapped = $map->{$raw};
+			next if ref $mapped;
+			my $name = _text($mapped);
+			return $name if length $name;
+		}
+	}
+
+	return $YAMAHA_INPUT{$key} // '';
+}
+
+sub _xml_text {
+	my ($value) = @_;
+	$value = _text($value);
+	$value =~ s/&/&amp;/g;
+	$value =~ s/</&lt;/g;
+	$value =~ s/>/&gt;/g;
+	$value =~ s/"/&quot;/g;
+	$value =~ s/'/&apos;/g;
+	return $value;
+}
+
+sub _yamaha_body {
+	my ($zone, $inner) = @_;
+	return '<?xml version="1.0" encoding="utf-8"?>' . "\n"
+		. '<YAMAHA_AV cmd="PUT"><' . $zone . '>' . $inner
+		. '</' . $zone . '></YAMAHA_AV>';
+}
+
+# Parse a Basic_Status answer with a small, closed set of element matches. A
+# missing Power value or a non-numeric Val is refused: an unreadable answer is
+# never reported as a state. Zone names and XML are not assumed beyond this.
+sub _yamaha_parse_status {
+	my ($xml, $min, $max) = @_;
+	$xml = '' if !defined $xml || ref $xml;
+	return { error => 'the Yamaha device answered no status body' }
+		unless length $xml;
+
+	my ($power_raw) = $xml =~ m{<Power>\s*([^<]*?)\s*</Power>}s;
+	return { error => 'the Yamaha status carries no Power value' }
+		unless defined $power_raw && length _text($power_raw);
+	my $power = _yamaha_switch($power_raw);
+	return { error => "the Yamaha status carries an unknown Power value '$power_raw'" }
+		unless length $power;
+
+	my %state = ( power => $power );
+
+	my ($input) = $xml =~ m{<Input_Sel>\s*([^<]*?)\s*</Input_Sel>}s;
+	$state{'input'} = _text($input) if defined $input && length _text($input);
+
+	my ($mute_raw) = $xml =~ m{<Mute>\s*([^<]*?)\s*</Mute>}s;
+	if (defined $mute_raw && length _text($mute_raw)) {
+		my $mute = _yamaha_switch($mute_raw);
+		return { error => "the Yamaha status carries an unknown Mute value '$mute_raw'" }
+			unless length $mute;
+		$state{'mute'} = $mute;
+	}
+
+	my ($val) = $xml =~ m{<Lvl>.*?<Val>\s*([^<]*?)\s*</Val>}s;
+	if (defined $val && length _text($val)) {
+		$val = _text($val);
+		return { error => "the Yamaha status carries a non-numeric volume '$val'" }
+			unless $val =~ /^-?\d+(?:\.\d+)?$/;
+		$state{'volume_db'} = $val + 0;
+		my $pct = _yamaha_volume_pct($state{'volume_db'}, $min, $max);
+		$state{'volume'} = $pct if defined $pct;
+	}
+
+	return { state => \%state };
+}
+
+# One Basic_Status GET. Returns the parsed `state` on a 2xx with a readable
+# body, or a named error. The caller decides whether that failure fails the
+# step (an explicit status read) or only keeps the write assumed.
+sub _yamaha_read {
+	my ($base, $zone, $min, $max) = @_;
+	my $path = '/YamahaRemoteControl/ctrl';
+	my $url = $base . $path;
+	my $body = '<?xml version="1.0" encoding="utf-8"?>' . "\n"
+		. '<YAMAHA_AV cmd="GET"><' . $zone
+		. '><Basic_Status>GetParam</Basic_Status></' . $zone . '></YAMAHA_AV>';
+
+	my $reply = _http_request('POST', $url, $body,
+		{ 'Content-Type' => 'text/xml; charset=utf-8' });
+	my %answer = ( method => 'POST', path => $path, url => $url );
+
+	unless (ref $reply eq 'HASH') {
+		$answer{'error'} = 'the Yamaha status request did not answer';
+		return \%answer;
+	}
+
+	my $code = $reply->{'status'};
+	$code = $reply->{'code'} unless defined $code;
+	$answer{'code'} = $code if defined $code;
+	$answer{'status'} = $code if defined $code;
+
+	unless ($reply->{'ok'}) {
+		$answer{'error'} = _text($reply->{'error'})
+			|| 'the Yamaha status request failed';
+		return \%answer;
+	}
+
+	my $parsed = _yamaha_parse_status($reply->{'body'}, $min, $max);
+	if (my $error = $parsed->{'error'}) {
+		$answer{'error'} = $error;
+		return \%answer;
+	}
+
+	$answer{'ok'} = 1;
+	$answer{'state'} = $parsed->{'state'};
+	return \%answer;
+}
+
+sub _yamaha_state_speech {
+	my ($state) = @_;
+	return 'no readable state' unless ref $state eq 'HASH';
+	my @parts;
+	push @parts, "power $state->{'power'}" if defined $state->{'power'};
+	push @parts, "input $state->{'input'}" if defined $state->{'input'};
+	push @parts, "mute $state->{'mute'}" if defined $state->{'mute'};
+	push @parts, "volume $state->{'volume'}" if defined $state->{'volume'};
+	return @parts ? join(', ', @parts) : 'no readable state';
+}
+
+# Compare each requested value with the readback. A read that failed is not a
+# confirmation. Returns ($assumed, $why).
+sub _yamaha_confirm {
+	my ($readback, $applied) = @_;
+	unless (ref $readback eq 'HASH' && $readback->{'ok'}) {
+		my $error = ref $readback eq 'HASH' ? _text($readback->{'error'}) : '';
+		$error = 'no answer' unless length $error;
+		return (1, "state not confirmed: the status read failed ($error)");
+	}
+
+	my $state = $readback->{'state'};
+	my @wrong;
+	for my $write ( @{ $applied } ) {
+		my $capability = $write->{'capability'};
+		my $yxc = $write->{'yxc'};
+
+		if ($capability eq 'power') {
+			my $expected = $yxc eq 'On' ? 'on' : 'off';
+			my $seen = defined $state->{'power'} ? $state->{'power'} : 'unknown';
+			push @wrong, "power is '$seen', not '$expected'"
+				unless defined $state->{'power'} && $state->{'power'} eq $expected;
+		}
+		elsif ($capability eq 'input') {
+			my $seen = defined $state->{'input'} ? $state->{'input'} : 'unknown';
+			push @wrong, "input is '$seen', not '$yxc'"
+				unless defined $state->{'input'} && lc $state->{'input'} eq lc $yxc;
+		}
+		elsif ($capability eq 'mute') {
+			my $expected = $yxc eq 'On' ? 'on' : 'off';
+			my $seen = defined $state->{'mute'} ? $state->{'mute'} : 'unknown';
+			push @wrong, "mute is '$seen', not '$expected'"
+				unless defined $state->{'mute'} && $state->{'mute'} eq $expected;
+		}
+		elsif ($capability eq 'volume') {
+			my $seen = defined $state->{'volume'} ? $state->{'volume'} : 'unknown';
+			push @wrong, "volume is '$seen', not '$yxc'"
+				unless defined $state->{'volume'} && abs($state->{'volume'} - $yxc) <= 1;
+		}
+	}
+
+	return (0, '') unless @wrong;
+	return (1, 'state not confirmed: ' . join('; ', @wrong));
+}
+
+sub _yamaha_fail {
+	my ($type, $stored_name, $capability, $value, $applied_count, $error) = @_;
+	my $result = _fail($type, $stored_name, $capability, $value, '',
+		$applied_count, $error, 'network');
+	$result->{'protocol'} = 'yamaha';
+	$result->{'vendor'} = 'yamaha';
+	return $result;
+}
+
+# One Yamaha YXC step. `address` is the receiver's host (or URL); `port` defaults
+# to 80 through the http scheme. `zone` defaults to Main_Zone. A state-setting
+# capability is one PUT; after the writes the adapter GETs Basic_Status and
+# compares the answer with what was asked for. An explicit `status` capability
+# reads without writing.
+sub _yamaha_step {
+	my ($type, $device, $step) = @_;
+	my $stored_name = _text($device->{'name'});
+
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my @keys = sort keys %{ $set };
+	return _yamaha_fail($type, $stored_name, '', '', undef,
+		'the step names no capability')
+		unless @keys;
+
+	my %declared = map { _key($_) => 1 }
+		grep { !ref $_ }
+		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
+
+	# The dB range matters only to a volume write or a status read, which maps
+	# Val back to 0..100. A power-only step does not fail on an unrelated typo.
+	my $needs_volume = 0;
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		$needs_volume = 1 if $capability eq 'volume' || $capability eq 'status';
+	}
+	my $range = $needs_volume
+		? _yamaha_range($device)
+		: { min => $YAMAHA_DB_FLOOR, max => 0 };
+	if (my $error = $range->{'error'}) {
+		my %result = %{ _yamaha_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' $error") };
+		$result{'unsupported'} = 1;
+		return \%result;
+	}
+	my ($min, $max) = ( $range->{'min'}, $range->{'max'} );
+
+	my $zone = _text($device->{'zone'});
+	$zone = 'Main_Zone' unless length $zone;
+	unless ($zone =~ /^[A-Za-z][A-Za-z0-9_]*$/) {
+		return _yamaha_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' names an invalid zone '$zone'");
+	}
+
+	my $built = _yamaha_base($device);
+	if (my $error = $built->{'error'}) {
+		return _yamaha_fail($type, $stored_name, '', '', undef,
+			"device '$stored_name' $error");
+	}
+	my $base = $built->{'base'};
+	$base =~ s{/+\z}{};
+
+	my @applied;
+	my $want_status = 0;
+
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		next unless length $capability;
+
+		my $value = _text($set->{$raw_cap});
+
+		unless ($declared{$capability}) {
+			return _yamaha_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				"device '$stored_name' does not declare capability '$capability'");
+		}
+
+		if ($capability eq 'status') {
+			$want_status = 1;
+			next;
+		}
+
+		my ($inner, $yxc);
+		if ($capability eq 'power') {
+			my $switch = _yamaha_switch($value);
+			unless (length $switch) {
+				return _yamaha_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Yamaha driver does not understand power '$value' on '$stored_name'");
+			}
+			$yxc = $switch eq 'on' ? 'On' : 'Standby';
+			$inner = '<Power_Control><Power>' . $yxc . '</Power></Power_Control>';
+		}
+		elsif ($capability eq 'input') {
+			$yxc = _yamaha_input($device, $value);
+			unless (length $yxc) {
+				my %result = %{ _yamaha_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Yamaha driver has no safe mapping for input '$value' on '$stored_name'; "
+						. 'name it in the device input_map') };
+				$result{'unsupported'} = 1;
+				return \%result;
+			}
+			$inner = '<Input><Input_Sel>' . _xml_text($yxc) . '</Input_Sel></Input>';
+		}
+		elsif ($capability eq 'mute') {
+			my $switch = _yamaha_switch($value);
+			unless (length $switch) {
+				return _yamaha_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Yamaha driver does not understand mute '$value' on '$stored_name'");
+			}
+			$yxc = $switch eq 'on' ? 'On' : 'Off';
+			$inner = '<Volume><Mute>' . $yxc . '</Mute></Volume>';
+		}
+		elsif ($capability eq 'volume') {
+			my $mapped = _yamaha_volume($value, $min, $max);
+			if (my $error = $mapped->{'error'}) {
+				return _yamaha_fail($type, $stored_name, $capability, $value,
+					scalar @applied, $error);
+			}
+			$yxc = $mapped->{'pct'};
+			$inner = '<Volume><Lvl><Val>' . $mapped->{'text'} . '</Val>'
+				. '<Exp>' . $mapped->{'exp'} . '</Exp><Unit>dB</Unit></Lvl></Volume>';
+		}
+		else {
+			my %result = %{ _yamaha_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				"the Yamaha driver does not implement capability '$capability' on '$stored_name'") };
+			$result{'unsupported'} = 1;
+			return \%result;
+		}
+
+		my $path = '/YamahaRemoteControl/ctrl';
+		my $url = $base . $path;
+		my $body = _yamaha_body($zone, $inner);
+		my $reply = _http_request('POST', $url, $body,
+			{ 'Content-Type' => 'text/xml; charset=utf-8' });
+		unless (ref $reply eq 'HASH') {
+			return _yamaha_fail($type, $stored_name, $capability, $value,
+				scalar @applied, 'the Yamaha request did not answer');
+		}
+
+		my $code = $reply->{'status'};
+		$code = $reply->{'code'} unless defined $code;
+		unless ($reply->{'ok'}) {
+			my %result = %{ _yamaha_fail($type, $stored_name, $capability, $value,
+				scalar @applied,
+				_text($reply->{'error'})
+					|| "the Yamaha device '$stored_name' refused to set $capability") };
+			$result{'method'} = 'POST';
+			$result{'path'} = $path;
+			$result{'url'} = $url;
+			$result{'code'} = $code if defined $code;
+			$result{'status'} = $code if defined $code;
+			return \%result;
+		}
+
+		push @applied, {
+			capability => $capability,
+			value      => $value,
+			yxc        => $yxc,
+			method     => 'POST',
+			path       => $path,
+			url        => $url,
+			code       => defined $code ? $code : 0,
+			status     => defined $code ? $code : 0,
+		};
+	}
+
+	unless (@applied || $want_status) {
+		return _yamaha_fail($type, $stored_name, '', '', undef,
+			'the step names no capability');
+	}
+
+	my $readback = _yamaha_read($base, $zone, $min, $max);
+
+	# A read-only status step reports what it read; nothing was written.
+	unless (@applied) {
+		unless ($readback->{'ok'}) {
+			my %result = %{ _yamaha_fail($type, $stored_name, 'status', '', undef,
+				$readback->{'error'}) };
+			for my $field (qw(method path url code status)) {
+				$result{$field} = $readback->{$field} if defined $readback->{$field};
+			}
+			return \%result;
+		}
+
+		my $speech = "read '$stored_name' through Yamaha YXC: "
+			. _yamaha_state_speech($readback->{'state'});
+		my %result = (
+			type       => 'device',
+			step_type  => $type,
+			ok         => 1,
+			applied    => 0,
+			assumed    => 0,
+			skipped    => 0,
+			device     => $stored_name,
+			capability => 'status',
+			value      => '',
+			driver     => 'network',
+			protocol   => 'yamaha',
+			vendor     => 'yamaha',
+			zone       => $zone,
+			read       => 1,
+			state      => $readback->{'state'},
+			readback   => { ok => 1 },
+			speech     => $speech,
+		);
+		$result{'readback'}{'code'} = $readback->{'code'} if defined $readback->{'code'};
+		$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+		return \%result;
+	}
+
+	my ($assumed, $why) = _yamaha_confirm($readback, \@applied);
+
+	my @phrase = map {
+		$_->{'capability'} eq 'input'  ? "input $_->{'value'}"
+		: $_->{'capability'} eq 'volume' ? "volume to $_->{'value'}"
+		: $_->{'capability'} eq 'mute'   ? "mute $_->{'value'}"
+		: "power $_->{'value'}"
+	} @applied;
+	my $speech = "set '$stored_name' " . join(', ', @phrase) . ' through Yamaha YXC';
+	if ($assumed) {
+		my $reason = $why;
+		$reason =~ s/^state not confirmed:\s*//;
+		$speech .= " (state not confirmed: $reason)";
+	}
+	else {
+		$speech .= ' (state read back)';
+	}
+
+	my $first = $applied[0];
+	my %result = (
+		type         => 'device',
+		step_type    => $type,
+		ok           => 1,
+		applied      => scalar @applied,
+		assumed      => $assumed,
+		skipped      => 0,
+		device       => $stored_name,
+		capability   => $first->{'capability'},
+		value        => $first->{'value'},
+		method       => 'POST',
+		path         => $first->{'path'},
+		url          => $first->{'url'},
+		code         => $first->{'code'},
+		status       => $first->{'status'},
+		driver       => 'network',
+		protocol     => 'yamaha',
+		vendor       => 'yamaha',
+		zone         => $zone,
+		capabilities => [ map { { %{ $_ } } } @applied ],
+		readback     => $readback->{'ok'}
+			? { ok => 1 }
+			: { ok => 0, error => $readback->{'error'} },
+		speech       => $speech,
+	);
+	$result{'readback'}{'code'} = $readback->{'code'} if defined $readback->{'code'};
+	$result{'state'} = $readback->{'state'} if $readback->{'ok'};
+	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+	return \%result;
+}
+
 # Apply one step. The signature is fixed for the resolver:
 #   stage_apply_step($c, $step, $opts)
 # `$opts` may carry `room` to narrow the device lookup. The return shape is the
@@ -640,10 +1200,14 @@ sub stage_apply_step {
 		return _fail($type, $name, '', '', '', undef, $error);
 	}
 
-	my $stored_name = _text($device->{'name'}) || $name;
+	my $stored_name = _text($device->{'name'});
 	my $driver = _driver_key($device->{'driver'});
 	$driver = 'ir' unless length $driver;
-	return _network_step($type, $device, $step) if $driver eq 'network';
+	if ($driver eq 'network') {
+		return _yamaha_step($type, $device, $step)
+			if lc _text($device->{'protocol'}) eq 'yamaha';
+		return _network_step($type, $device, $step);
+	}
 	return _sound_step($type, $device, $step) if $driver eq 'sound';
 	if ($driver ne 'ir') {
 		my $error = "the '$driver' driver is not implemented";
