@@ -78,6 +78,21 @@ require "$root/perl/help.pl";
 	ok($labels{"Save this drawing as an app's icon"}, 'a double-quoted hint is a control');
 }
 
+# A core page label is a language.pl key. The topic's controls are English, so
+# the key resolves against the English catalog whatever the machine's language
+# is; an unknown key is not a label.
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/core.html.ep";
+	open my $fh, '>', $file or die "$file: $!";
+	print {$fh} qq{<h3><%= &subs::lang('display.wallpaper') %></h3><b><%= &subs::lang("configure.screensaver_timeout") %></b><i><%= &subs::lang('no.such.key') %></i>\n};
+	close $fh;
+	my %labels = map { $_ => 1 } help::fixed_labels($file);
+	ok($labels{'Wallpaper'}, 'a core-label key resolves to its English control text');
+	ok($labels{'Screensaver in Manager'}, 'a double-quoted core label resolves too');
+	ok(!$labels{'no.such.key'}, 'an unknown key is not treated as a control');
+}
+
 # An app whose UI is drawn in JavaScript has no template helper: its on-screen
 # text goes through jawnosT, so a fixed jawnosT literal in a listed .js file is
 # a control too. A jawnosT stitched into a template's hint attribute is not.

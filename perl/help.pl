@@ -62,6 +62,10 @@ our %topic = ();
 my $help_parts_dir = __FILE__;
 $help_parts_dir =~ s{[/\\][^/\\]+$}{} or $help_parts_dir = '.';
 
+# help.pl calls language:: for the label accessors below; the app loads it from
+# subroutines.pl, but the auditor and a few tests require help.pl on its own.
+require "./perl/language.pl";
+
 require "$help_parts_dir/help/topics_apps.pl";
 require "$help_parts_dir/help/topics_web.pl";
 require "$help_parts_dir/help/topics_people.pl";
@@ -572,6 +576,19 @@ sub fixed_labels {
 		while ($body =~ /&subs::ui\("((?:[^"\\]|\\.)*)"\)/g) {
 			(my $v = $1) =~ s/\\"/"/g;
 			$h{$v} = 1;
+		}
+		# A core page label is a language.pl key, not an English literal. The
+		# topic's controls are English, so resolve the key against the English
+		# catalog; the check must not depend on the machine's language.
+		while ($body =~ /&subs::lang\('((?:[^'\\]|\\.)*)'\)/g) {
+			my $key = $1;
+			my $label = eval { &language::translate('en', $key) };
+			$h{$label} = 1 if defined $label && length $label && $label ne $key;
+		}
+		while ($body =~ /&subs::lang\("((?:[^"\\]|\\.)*)"\)/g) {
+			my $key = $1;
+			my $label = eval { &language::translate('en', $key) };
+			$h{$label} = 1 if defined $label && length $label && $label ne $key;
 		}
 		# A JavaScript file has no template helper: its on-screen text is
 		# written through jawnosT, so a fixed jawnosT literal counts too. Only

@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4834 - help: read core subs::lang labels as controls
+- health: drop the stale Person control from the topic
+- jawncode: name the policy source in the capability prompt
 - v0.1.4831 - display: make the wallpaper pick stick across polls
 - v0.1.4830 - health: keep one zone/kind vocabulary in Domain::Feel
 - v0.1.4829 - health: record a feeling from an unlocked watch without the media padlock
