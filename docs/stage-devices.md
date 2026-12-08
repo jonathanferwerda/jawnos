@@ -1,18 +1,19 @@
-# Stage devices, the IR driver and the scene alias index
+# Stage devices, the IR and sound drivers and the scene alias index
 
-This note documents the first Stage device registry, the one real driver in this
-slice (IR) and the scene alias/referent index. It is the companion to
+This note documents the Stage device registry, the two real drivers in this
+slice (IR and sound) and the scene alias/referent index. It is the companion to
 `docs/stage-roadmap.md` sections 3.2–3.5, 5, 10.1, 10.4, 10.6 and 16; the
 roadmap remains the design, and this file records what is built.
 
 ## What landed
 
 - `lib/JawnOS/Stage/Devices.pm` — the settings-backed device registry.
-- `lib/JawnOS/Stage/Driver.pm` — the closed driver contract and the IR driver.
+- `lib/JawnOS/Stage/Driver.pm` — the closed driver contract, the IR driver and
+  the first receiver/engine driver (`sound`).
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
 - `GET /manager/stage/devices`, `POST /manager/stage/device` and
   `POST /manager/stage/device/command`, with the page listing devices.
-- `t/744-stage-devices.t` and `t/745-stage-alias.t`.
+- `t/744-stage-devices.t`, `t/745-stage-alias.t` and `t/747-stage-engine-driver.t`.
 
 ## The device record
 
@@ -34,10 +35,11 @@ vocabulary. The stored shape is:
 | `name` | The stored key, in the house spelling (`living_room_tv`). |
 | `uuid` | Optional stable identity for a later table migration. |
 | `room` | The place the device belongs to, as a key (`living_room`). |
-| `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
-| `driver` | How to talk to it: `ir`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. Only `ir` is implemented in this slice. |
+| `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
+| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. Only `ir` and `sound` are implemented in this slice. |
 | `host` | The machine or board that executes the driver. |
-| `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. |
+| `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. For the sound driver it is the Sound output id (or the input id when `sound_kind` is `input`). |
+| `sound_kind` | The sound driver's side of the machine's audio: `output` (the default, an output sink) or `input` (a source). |
 | `credentials_ref` | A reference only. The secret lives in Security/`.secrets`, never in this record. |
 | `capabilities` | The closed vocabulary a scene may use (`power`, `input`, `volume`, …). A scene that names an undeclared capability is refused by the driver. |
 | `state` | The last known live state, when a driver reports one. |
@@ -51,6 +53,8 @@ A device may carry driver-specific fields. This slice uses:
 - `edt` — the board app that owns the learned remote; defaults to
   `microcontroller`.
 - `chip_id` — the board chip; falls back to `address`.
+- `sound_kind` — the sound driver's `output` (default) or `input`; validated and
+  normalized when the device is saved.
 
 Unknown fields on a new device are kept, so a later driver or table migration
 does not need a store change.
@@ -83,6 +87,7 @@ my $save = JawnOS::Stage::Devices::stage_device_save($device);      # { ok, devi
 - `state` must be an object;
 - `state_scope` must be `host` or `house`;
 - `position` must be a number;
+- `sound_kind` must be `output`/`input` (its Sound spellings are normalized);
 - `remotes` must be an object, and its values keep their captured spelling.
 
 A partial save keeps the fields it does not name, the same rule the scene store
@@ -109,15 +114,21 @@ The driver:
 
 1. looks the device up by name and optional room;
 2. refuses a step type it does not own;
-3. refuses a driver other than `ir` with `unsupported => 1`;
-4. verifies every named capability is declared by the device;
-5. maps the capability to a learned remote:
-   - `remotes->{capability}` first (`power`);
-   - then `remotes->{capability_value}` (`input_hdmi1`);
-   - then the `ir` capability's own value;
-   - then the device's `remote` default;
-6. sends the learned remote through
-   `subs::remote_send({ edt => ..., chip_id => ..., name => ... })`.
+3. dispatches on the device's `driver` — `ir`, `sound`, or `unsupported` for any
+   other driver;
+4. verifies every named capability is declared by the device.
+
+### The IR driver
+
+The IR path maps the capability to a learned remote:
+
+- `remotes->{capability}` first (`power`);
+- then `remotes->{capability_value}` (`input_hdmi1`);
+- then the `ir` capability's own value;
+- then the device's `remote` default;
+
+and sends it through
+`subs::remote_send({ edt => ..., chip_id => ..., name => ... })`.
 
 A successful send returns:
 
@@ -143,8 +154,44 @@ false), or an unsupported driver returns `ok => 0` with a named error. The
 result also carries the step type, the device, the capability and any remotes
 already sent.
 
-Only the IR driver is implemented. Network receivers, pin/relay/PWM outputs, DMX
-and lighting deliberately return unsupported in this slice.
+### The sound driver
+
+A `sound` device is a receiver, amp or speaker the machine's own audio stack can
+address. Its `address` is the Sound output id; `sound_kind` is `output` (the
+default) or `input`. The driver is a thin adapter over the Sound app's routes,
+not a second mixer:
+
+| Capability | Applied through | Result |
+|---|---|---|
+| `volume` (0–100) | `subs::sound_set($sound_kind, $address, $volume)` | `applied => 1`, `assumed => 0` |
+| `mute` (`on`/`off`) | `subs::sound_mute($sound_kind, $address, $value)` | `applied => 1`, `assumed => 0` |
+| `mode` | recorded only | `ok => 1`, `applied => 0`, `skipped => 1` |
+
+A successful write returns the device, capability, value, `sound_kind`,
+`address`, the per-capability list and a speech line. It is two-way in the sense
+that Sound answered; the driver still does not read the sink back to verify the
+level.
+
+A mode is **recorded, not applied**. The DSP/engine preset mapping is still
+open, so the step is an honest skip whose speech says no DSP mapping exists yet.
+No mapping is invented. `power`, `input` and any other capability the sound
+driver does not implement return `ok => 0` with `unsupported => 1` and the
+capability named.
+
+A missing device, an undeclared capability, a `volume`/`mute` step with no
+`address`, or a Sound writer that refuses (or dies) returns `ok => 0` with the
+Sound error named.
+
+A device's `volume` is that device's own level. The house level (`sound`,
+`quiet`, `mute`, `silence`) is separate: it belongs to Silence and goes through
+`sound_house_level_write`, never through this driver. The runner's policy gate
+still decides whether a sound step runs at all.
+
+The store remains the settings-backed `stage_device` collection; the sound
+driver does not add a table.
+
+Only the IR and sound drivers are implemented. Network receivers, pin/relay/PWM
+outputs, DMX and lighting deliberately return unsupported in this slice.
 
 ## The scene alias/referent index
 
@@ -208,21 +255,22 @@ access row was needed.
 
 ## Deliberately not built
 
+- The mode/DSP mapping for the sound driver: a mode is recorded and skipped.
 - A network receiver driver (Yamaha/Pioneer/Denon/Sonos/smart TV), pairing and
   discovery.
 - Pin, relay and PWM output through the embedded board.
 - DMX/Art-Net/sACN and the lighting engine.
 - A `stage_device` table, delete/tombstone and optimistic concurrency; the
-  settings row is the first cut.
+  settings row is still the first cut.
 - Credentials storage in the device record; only `credentials_ref` is kept.
-- Any runtime Prolog/Datalog. The alias index and the driver are plain,
+- Any runtime Prolog/Datalog. The alias index and the drivers are plain,
   deterministic Perl; the canonical decision is
   `docs/affect-roadmap.md` and `docs/stage-roadmap.md` 10.7.
 
 ## Next step
 
-The resolver/runner slice should call `stage_apply_step` for `device`, `ir` and
-`pin` steps instead of reporting `applied => 0`. Then a network receiver driver
-(or the real `stage_device` table, when delete and concurrency need it) is the
-next driver-shaped change; the alias index and the IR driver do not need to
-move.
+`stage_apply_step` now applies a resolved device volume and mute through Sound,
+and records a mode without pretending a DSP exists. The next engine-shaped
+change is the mode/DSP mapping (or a network receiver driver behind the same
+sound contract), followed by the real `stage_device` table when delete and
+concurrency need it; the alias index and the IR driver do not need to move.

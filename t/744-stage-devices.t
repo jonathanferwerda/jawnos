@@ -137,6 +137,12 @@ ok(!JawnOS::Stage::Devices::stage_device_get('no such device'),
 	});
 	is($bad_position->{'ok'}, 0, 'position must be a number');
 
+	my $bad_sound_kind = JawnOS::Stage::Devices::stage_device_save({
+		name => 'bad sound kind', kind => 'amp', driver => 'sound', sound_kind => 'coaxial',
+	});
+	is($bad_sound_kind->{'ok'}, 0, 'an unknown sound_kind is refused');
+	like($bad_sound_kind->{'error'}, qr/unknown sound_kind 'coaxial'/, 'and names it');
+
 	is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 1,
 		'none of the refused saves wrote a device');
 }
@@ -165,6 +171,21 @@ JawnOS::Stage::Devices::stage_device_save({
 });
 is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 3,
 	'three devices are stored');
+
+# ------------------------------------------------------------- the sound driver
+my $speaker = JawnOS::Stage::Devices::stage_device_save({
+	name => 'Kitchen Speaker', room => 'Kitchen', kind => 'Speaker', driver => 'Sound',
+	address => 'alsa_output.kitchen', sound_kind => 'Output',
+	capabilities => [ 'volume', 'mute', 'mode' ],
+});
+ok($speaker->{'ok'}, 'a device on the sound driver saves');
+is($speaker->{'device'}{'kind'}, 'speaker', 'speaker is a known kind');
+is($speaker->{'device'}{'driver'}, 'sound', 'sound is a known driver');
+is($speaker->{'device'}{'sound_kind'}, 'output', 'sound_kind is normalized');
+is($speaker->{'device'}{'address'}, 'alsa_output.kitchen',
+	'the address is the Sound output id');
+is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 4,
+	'four devices are stored');
 
 # --------------------------------------------------------------- the IR send
 my @sent;

@@ -37,11 +37,24 @@ my $SETTING = 'stage_device';
 # with a driver that is not implemented yet (network, pin, DMX); the driver
 # contract returns `unsupported` when a scene reaches it.
 my %DEVICE_KIND = map { $_ => 1 } qw(
-	receiver tv screen amp lights player ir-blaster relay dmx-node
+	receiver tv screen amp speaker lights player ir-blaster relay dmx-node
 );
 my %DEVICE_DRIVER = map { $_ => 1 } qw(
-	ir pin relay pwm network music video light cec
+	ir sound pin relay pwm network music video light cec
 );
+
+# A Sound device's `sound_kind` names which side of the machine's audio it is:
+# an output sink by default, or an input source. Anything else is refused.
+sub _sound_kind {
+	my ($kind) = @_;
+	return '' if !defined $kind || ref $kind;
+	my $norm = eval { &subs::sound_kind_normalize($kind) };
+	return $norm if defined $norm && !ref $norm && length $norm;
+	my $text = lc _text($kind);
+	return 'output' if $text =~ /^(?:output|sink|speaker|out)$/;
+	return 'input'  if $text =~ /^(?:input|source|microphone|mic|in)$/;
+	return '';
+}
 
 sub _raw {
 	my ($device) = @_;
@@ -225,6 +238,23 @@ sub stage_device_save {
 		my $value = _text($device->{$field});
 		if (length $value) { $merged{$field} = $value }
 		else               { delete $merged{$field} }
+	}
+
+	# The Sound driver's side of the machine's audio. An absent field means the
+	# output sink, so a plain amp needs no extra field.
+	if (exists $device->{'sound_kind'}) {
+		return { ok => 0, error => 'sound_kind must be a name' }
+			if ref $device->{'sound_kind'};
+		my $raw = _text($device->{'sound_kind'});
+		if (length $raw) {
+			my $sound_kind = _sound_kind($raw);
+			return { ok => 0, error => "unknown sound_kind '$raw'" }
+				unless length $sound_kind;
+			$merged{'sound_kind'} = $sound_kind;
+		}
+		else {
+			delete $merged{'sound_kind'};
+		}
 	}
 
 	# capabilities: the closed vocabulary a scene may use
