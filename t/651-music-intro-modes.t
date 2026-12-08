@@ -89,7 +89,7 @@ like($keys, qr/\$\('\.next_chapter'\)\.trigger\('click'\)/,
 
 # --- the server -------------------------------------------------------------
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
-like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only\)/,
+like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only, \$chapters\)/,
 	'detect returns the richer scan status');
 like($routes, qr/\$c->param\('force'\)/, 'the route reads the manual force');
 

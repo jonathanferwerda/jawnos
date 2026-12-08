@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Chapter.pm lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/js/music.js templates/apps/music/configuration.html.ep lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Domain/Chapter.pm lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/js/music.js templates/apps/music/configuration.html.ep templates/apps/music/music.html.ep scripts/intro_detect_runner.pl lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
 # covers:    chapters found from a video's subtitles and folded into the
 #            intro/credits scan. A quiet long enough between two subtitle lines
 #            marks a scene turn; boundaries aim for one every five minutes,
@@ -8,7 +8,8 @@
 #            Also pins: a file with its own probe chapters is left alone, the
 #            `chapter_detect` setting turns the pass off, the playing file is
 #            read first, the status poll carries the chapters to the open
-#            player, and the UI/help name the switch.
+#            player, and a season learned before chapters existed gets a
+#            chapters-only run the first time one of its videos plays.
 
 use strict;
 use warnings;
@@ -115,6 +116,10 @@ is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards 
 	is_deeply(subs::music_chapters_vtt_cues('WEBVTT'), [], 'a header alone has no cues');
 }
 
+ok(subs::music_chapters_video_file('/shows/episode.mkv'), 'a Matroska episode is a video the pass reads');
+ok(subs::music_chapters_video_file('/shows/episode.mp4.enc'), 'a sealed name still counts');
+ok(!subs::music_chapters_video_file('/music/track.mp3'), 'a song is not a video');
+
 # A set writes every portable key and a get finds the first list.
 {
 	my %store;
@@ -133,6 +138,23 @@ is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards 
 	like($store{'key_one'}, qr/^\[\[/, 'the value is the compact JSON');
 	my $found = subs::music_chapters_get({ filename => 'episode.mp4' });
 	is(scalar @{$found}, scalar @{$saved}, 'a get reads it back');
+}
+
+# An empty set is the "read, no chapters" marker: the state says scanned while
+# the display list stays empty.
+{
+	my %store;
+	local *subs::music_media_keys = sub { return [ 'k' ] };
+	local *subs::setting_grabber = sub { my ($p) = @_; return $store{ $p->{'setting'} } };
+	local *subs::setting_setter = sub { my ($p) = @_; $store{ $p->{'setting'} } = $p->{'value'}; return 1 };
+	my $saved = subs::music_chapters_set({ filename => 'x.mp4' }, []);
+	is_deeply($saved, [], 'a set of nothing answers an empty list');
+	is($store{'k'}, '[]', 'and writes the scanned marker');
+	is(subs::music_chapters_scanned({ filename => 'x.mp4' }), 1, 'the marker reads as scanned');
+	is_deeply(subs::music_chapters_get({ filename => 'x.mp4' }), [], 'with no chapters to draw');
+	my $state = subs::music_chapters_state({ filename => 'x.mp4' });
+	is($state->{'scanned'}, 1, 'the state carries the marker');
+	is_deeply($state->{'chapters'}, [], 'and no chapters');
 }
 
 # One file: read the cues and file the list, but never shadow a file that names
@@ -163,7 +185,7 @@ is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards 
 	my %store;
 	local *subs::music_media_keys = sub { return [ 'k' ] };
 	local *subs::setting_grabber = sub { my ($p) = @_; return $store{ $p->{'setting'} } };
-	local *subs::setting_setter = sub { return 1 };
+	local *subs::setting_setter = sub { my ($p) = @_; $store{ $p->{'setting'} } = $p->{'value'}; return 1 };
 	my $dir = tempdir(CLEANUP => 1);
 	my $file = "$dir/episode.mp4";
 	open(my $fh, '>', $file) or die $!;
@@ -172,6 +194,28 @@ is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards 
 	local *subs::music_chapters_probe = sub { return { duration => 1250, embedded => 4 } };
 	local *subs::music_chapters_cues = sub { die 'the file has its own chapters' };
 	is(subs::music_chapters_detect_file($file), 0, 'a file with its own chapters is skipped');
+	is($store{'k'}, '[]', 'and is marked read so it is not asked again');
+}
+
+# A file with no subtitle stream is marked read, and a later pass does not read
+# its cues again.
+{
+	my %store;
+	local *subs::music_media_keys = sub { return [ 'k' ] };
+	local *subs::setting_grabber = sub { my ($p) = @_; return $store{ $p->{'setting'} } };
+	local *subs::setting_setter = sub { my ($p) = @_; $store{ $p->{'setting'} } = $p->{'value'}; return 1 };
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/episode.mp4";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} 'x';
+	close $fh;
+	my $calls = 0;
+	local *subs::music_chapters_probe = sub { return { duration => 1250, embedded => 0 } };
+	local *subs::music_chapters_cues = sub { $calls++; return [] };
+	is(subs::music_chapters_detect_file($file), 0, 'a file with no subtitles has no chapters');
+	is($store{'k'}, '[]', 'and is marked read');
+	is(subs::music_chapters_detect_file($file), 0, 'a second ask is a no-op');
+	is($calls, 1, 'the cues are read once');
 }
 
 # The folder report counts what it found and what it skipped.
@@ -179,6 +223,88 @@ is_deeply(subs::music_chapters_decode('[[10,5,"backwards"]]'), [], 'a backwards 
 	local *subs::music_intro_episode_files = sub { return () };
 	my $report = subs::music_chapters_detect_folder('/no/such/folder', undef);
 	is($report->{'files'}, 0, 'a missing folder is an empty pass');
+}
+
+# --- the self-heal: a learned season still asks for missing chapters --------
+{
+	require "$root/lib/JawnOS/Domain/Intro.pm";
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/episode.mkv";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} 'x';
+	close $fh;
+	my %calls;
+	local *subs::music_intro_key = sub { return 'folderkey' };
+	local *subs::music_window_get = sub { return undef };
+	local *subs::music_intro_season_learned = sub { return 1 };
+	# This episode's intro is already cached: the season is learned.
+	local *subs::music_intro_learned = sub { return 1 };
+	local *subs::cache_get = sub { return undef };
+	local *subs::music_intro_runner_alive = sub { return 0 };
+	local *subs::job_runner_pid = sub { return 0 };
+	local *subs::music_intro_progress_fields = sub { return () };
+	local *subs::music_chapters_enabled = sub { return 1 };
+	local *subs::music_chapters_video_file = sub { return 1 };
+	local *subs::music_chapters_state = sub { return { chapters => [], scanned => 0 } };
+	local *subs::music_intro_detect_enqueue = sub {
+		my ($folder, $force, $f, $credits_only, $chapters_only) = @_;
+		$calls{'chapters_only'} = $chapters_only;
+		$calls{'credits_only'} = $credits_only;
+		return 1;
+	};
+	my $status = subs::music_intro_detect_status($dir, $file, 0, 0, 1);
+	is($status->{'queued'}, 1, 'a learned season with no chapters queues a run');
+	is($status->{'chapters_only'}, 1, 'and names it the chapter pass');
+	is($calls{'chapters_only'}, 1, 'the run is chapters-only');
+	is($calls{'credits_only'}, 0, 'for a season, not a movie');
+
+	# Once the marker is there, it does not ask again.
+	local *subs::music_chapters_state = sub { return { chapters => [], scanned => 1 } };
+	%calls = ();
+	$status = subs::music_intro_detect_status($dir, $file, 0, 0, 1);
+	is($status->{'cached'}, 1, 'a scanned file answers cached');
+	is($status->{'queued'}, 0, 'and queues nothing');
+	ok(!defined $calls{'chapters_only'}, 'the enqueue is not called');
+
+	# With the switch off, a learned season is left alone.
+	local *subs::music_chapters_enabled = sub { return 0 };
+	local *subs::music_chapters_state = sub { return { chapters => [], scanned => 0 } };
+	%calls = ();
+	$status = subs::music_intro_detect_status($dir, $file, 0, 0, 1);
+	is($status->{'cached'}, 1, 'the switch off leaves a learned season cached');
+	ok(!defined $calls{'chapters_only'}, 'and starts nothing');
+
+	# A movie in a library root takes the one-file credits-root path.
+	local *subs::music_chapters_enabled = sub { return 1 };
+	local *subs::music_chapters_state = sub { return { chapters => [], scanned => 0 } };
+	local *subs::music_window_get = sub { return { start => 1, end => 2 } };
+	%calls = ();
+	$status = subs::music_intro_detect_status($dir, $file, 0, 1, 1);
+	is($status->{'chapters_only'}, 1, 'a movie with credits cached also asks for chapters');
+	is($calls{'credits_only'}, 1, 'and its run is the one-file kind');
+	is($calls{'chapters_only'}, 1, 'chapters-only too');
+}
+
+# --- the enqueue's own guard and the runner flag ---------------------------
+{
+	require "$root/lib/JawnOS/Domain/Intro.pm" unless defined &subs::music_intro_detect_enqueue;
+	my $dir = tempdir(CLEANUP => 1);
+	my $file = "$dir/movie.mkv";
+	open(my $fh, '>', $file) or die $!;
+	print {$fh} 'x';
+	close $fh;
+	my @start;
+	local *subs::music_intro_key = sub { return 'k' };
+	local *subs::cache_get = sub { return undef };
+	local *subs::music_intro_runner_alive = sub { return 0 };
+	local *subs::job_runner_pid = sub { return 0 };
+	local *subs::music_intro_runner_start = sub { @start = @_; return 1; };
+	local *subs::music_chapters_scanned = sub { return 0 };
+	is(subs::music_intro_detect_enqueue($dir, 0, $file, 0, 1), 1, 'a chapters-only run starts');
+	is($start[4], 1, 'the runner is told it is chapters-only');
+
+	local *subs::music_chapters_scanned = sub { return 1 };
+	is(subs::music_intro_detect_enqueue($dir, 0, $file, 0, 1), 0, 'a scanned file starts nothing');
 }
 
 # --- the scan folds the pass in --------------------------------------------
@@ -192,9 +318,18 @@ like($intro, qr/&music_chapters_detect_folder\(\$folder, \$write_progress\)/,
 like($intro, qr/chapters => \(\$chapters->\{'chapters'\} \/\/ 0\) \+ 0/,
 	'the job reports its chapter count');
 like($intro, qr/\$windows\{'chapters'\}/, 'the status poll carries the chapters');
+like($intro, qr/sub music_intro_chapters_only_status/, 'a learned season can ask for chapters alone');
+like($intro, qr/chapters_only/, 'and the answer says so');
+like($intro, qr/push \@args, '--chapters-only' if \$chapters_only/, 'the runner is given the flag');
 
 my ($status_block) = $intro =~ /(sub music_intro_scan_status.*?\n})/s;
-like($status_block // '', qr/music_chapters_get/, 'the status reads the file\'s chapters');
+like($status_block // '', qr/music_chapters_state/, 'the status reads the file\'s chapters');
+like($status_block // '', qr/chapters_scanned/, 'and the read marker');
+
+my $runner = read_file("$root/scripts/intro_detect_runner.pl");
+like($runner, qr/--chapters-only/, 'the runner parses the chapters-only flag');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority, \$chapters_only\)/,
+	'and hands it to the job body');
 
 # --- the row draws probe chapters first, then the detected list -------------
 my $song = read_file("$root/perl/Music/07_song_maker.pl");
@@ -203,15 +338,21 @@ like($song, qr/return \$f if scalar \@\{\$probe\};/, 'a file with probe chapters
 like($song, qr/&music_row_chapters\(\$f\);/, 'the probe and archive paths both merge');
 like($song, qr/chapters => \(ref \$f->\{'chapters'\} eq 'ARRAY'\)/,
 	'the manifest entry carries the merged list');
+like($song, qr/chapters_scanned => \$f->\{'chapters_scanned'\}/,
+	'and the read marker reaches the client');
 
 # --- the domain map, the switch, the player and the help -------------------
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/JawnOS::Domain::Chapter' for qw\([^)]*music_chapters_from_cues/,
 	'the domain map names the chapter helpers');
+like($loader, qr/music_chapters_state/, 'and the scanned state helper');
 
 my $conf = read_file("$root/templates/apps/music/configuration.html.ep");
 like($conf, qr/id="music_chapter_detect"/, 'the Detection section has the switch');
 like($conf, qr/chapter_detect.*eq 'off'/, 'the switch defaults to on');
+
+my $music = read_file("$root/templates/apps/music/music.html.ep");
+like($music, qr/chapter_detect="/, 'the player carries the switch as an attribute');
 
 my $js = read_file("$root/public/js/music.js");
 like($js, qr/phase === 'chapters'/, 'the player paints the chapter phase');
@@ -219,10 +360,16 @@ like($js, qr/T\('Reading chapters'\)/, 'with a chapter label');
 like($js, qr/function musicIntroApplyStatusChapters/, 'the status poll applies chapters');
 like($js, qr/#music_chapter_detect/, 'the switch saves its setting');
 like($js, qr/setting: 'chapter_detect'/, 'under the setting the scan reads');
+like($js, qr/function musicChapterDetect/, 'the player reads the chapter switch');
+like($js, qr/function musicChaptersSeen/, 'and knows a file already read');
+like($js, qr/function musicIntroChaptersFound/, 'and has a chapters-found state');
+like($js, qr/musicChapterDetect\(\) && !musicChaptersSeen\(entry\)/,
+	'a video with no chapters still asks for the pass');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/Detect chapters/, 'the help names the switch');
 like($help, qr/get them from its subtitles/, 'and says chapters come from subtitles');
 like($help, qr/Reading chapters/, 'and names the phase');
+like($help, qr/learned before chapters existed/, 'and says a learned season fills in');
 
 done_testing();

@@ -389,7 +389,7 @@ stored under the same portable per-file keys as an intro window, so a copy on
 another machine or an archive finds it; a file whose probe already names chapters
 is left alone. `chapter_detect` (`off` in the Music Detection settings) turns the
 pass off, and a file with no text subtitle stream at all is skipped rather than
-transcribed, so whisper stays the person's own choice.
+transcribed, so whisper stays the person's own choice. A season whose windows were learned before chapters existed gets a chapters-only run the first time one of its videos without chapters plays, so the pass catches up without re-reading the introductions or credits.
 
 ### 10.5 Library gate
 

@@ -64,7 +64,7 @@ like($intro, qr/defined \$p->\{'percent'\}/, 'the job honours a detector-supplie
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
 like($routes, qr/my \$credits_only = \$root\{\$folder\} \? 1 : 0/,
 	'a file in a library root is read as credits only');
-like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only\)/,
+like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only, \$chapters\)/,
 	'detect passes the mode');
 like($routes, qr/music_intro_scan_status\(\$folder, \$file, \$credits_only\)/,
 	'and the status poll passes it too');
@@ -75,11 +75,11 @@ unlike($detect_block // '', qr/not in a show folder/,
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/--credits-only/, 'the runner takes the credits-only flag');
 like($runner, qr/--file/, 'and the one file');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority\)/,
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority, \$chapters_only\)/,
 	'the runner hands both to the job body');
 like($intro, qr/my \$scan_file = \$credits_only \? \(\$file \/\/ ''\) : '';/,
 	'a season scan names no file');
-like($intro, qr/music_intro_runner_start\(\$folder, \$scan_file, \$credits_only, \$priority\)/,
+like($intro, qr/music_intro_runner_start\(\$folder, \$scan_file, \$credits_only, \$priority, \$chapters_only\)/,
 	'so its credits pass reads every episode');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");

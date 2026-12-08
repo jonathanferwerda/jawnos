@@ -50,7 +50,7 @@ like($js, qr/Click again to relearn/, 'the armed label is used');
 like($js, qr/Season Learned/, 'the learned label is used');
 
 my $routes = read_file("$root/perl/Music/08_music_routes.pl");
-like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only\)/,
+like($routes, qr/music_intro_detect_status\(\$folder, \$file, \$force, \$credits_only, \$chapters\)/,
 	'detect reads the season-scan status');
 like($routes, qr/music_intro_scan_status\(\$folder, \$file, \$credits_only\)/,
 	'status reads the season-scan status');

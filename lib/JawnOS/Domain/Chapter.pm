@@ -39,6 +39,15 @@ sub music_chapters_enabled() {
 	return 1;
 }
 
+# The containers the chapter pass reads. Mirrors the intro detector's list; a
+# file that is not one of these never triggers a chapter run.
+sub music_chapters_video_file($file) {
+	return 0 unless defined $file && length $file && !ref $file;
+	my $name = $file;
+	$name =~ s/\.enc$//i;
+	return $name =~ /\.(?:mp4|mkv|webm|m4v|avi|mov|mpg|mpeg|ts|m2ts|mts|3gp|3g2|ogv|flv|asf|qt|m2v|vob)$/i ? 1 : 0;
+}
+
 # The word a chapter without a line gets. It is translated through the ordinary
 # helper when the tree has one; a unit test that loads only this file still gets
 # a readable label.
@@ -117,25 +126,41 @@ sub music_chapters_encode($list) {
 	return $json;
 }
 
-# The first stored list under any of this file's portable keys. A list written
-# on another machine (or for an archive copy) is found by its content digest or
-# its archive place, exactly as a window or a mark is.
-sub music_chapters_get($f, $deep = 1) {
-	return [] unless ref $f eq 'HASH';
+# The first stored list under any of this file's portable keys, plus whether the
+# file has been read at all. A list written on another machine (or for an archive
+# copy) is found by its content digest or its archive place, exactly as a window
+# or a mark is. An empty stored list is the "read, no chapters" marker, so the
+# state carries `scanned` separately from the list.
+sub music_chapters_state($f, $deep = 1) {
+	my $state = { chapters => [], scanned => 0 };
+	return $state unless ref $f eq 'HASH';
 	$deep = 1 unless defined $deep;
 	for my $key ( @{ &music_media_keys($f, $deep) } ) {
 		my $raw = &setting_grabber({ app => 'music_chapters', setting => $key });
+		next unless defined $raw && !ref $raw && length $raw;
+		$state->{'scanned'} = 1;
+		next if scalar @{ $state->{'chapters'} };
 		my $list = &music_chapters_decode($raw);
-		return $list if scalar @{$list};
+		$state->{'chapters'} = $list if scalar @{$list};
 	}
-	return [];
+	return $state;
+}
+
+sub music_chapters_get($f, $deep = 1) {
+	return ( &music_chapters_state($f, $deep) )->{'chapters'};
+}
+
+sub music_chapters_scanned($f, $deep = 1) {
+	return ( &music_chapters_state($f, $deep) )->{'scanned'} ? 1 : 0;
 }
 
 # File the list under every identity this file has, so a copy at another path
 # (or on another machine) finds it. A write that changes nothing is skipped.
 sub music_chapters_set($f, $list) {
 	my $value = &music_chapters_encode($list);
-	return [] unless length $value;
+	# An empty list is still a fact: the file was read and has no chapters. The
+	# marker stops the next playback from asking for a pass that cannot improve.
+	$value = '[]' unless length $value;
 	my @keys = @{ &music_media_keys($f) };
 	return [] unless @keys;
 	for my $key (@keys) {
@@ -371,15 +396,27 @@ sub music_chapters_detect_file($file, $force = 0) {
 	return 0 unless defined $file && length $file && -f $file;
 	my $f = { filename => $file };
 	unless ($force) {
-		my $have = &music_chapters_get($f, 0);
-		return scalar @{$have} if scalar @{$have};
+		my $state = &music_chapters_state($f, 0);
+		return scalar @{ $state->{'chapters'} } if scalar @{ $state->{'chapters'} };
+		return 0 if $state->{'scanned'};
 	}
 	my $probe = &music_chapters_probe($file);
-	return 0 if ($probe->{'embedded'} // 0) > 0;
+	# A file that names its own chapters is left alone, and marked so the next
+	# playback does not ask for a chapter pass it cannot improve.
+	if (($probe->{'embedded'} // 0) > 0) {
+		&music_chapters_set($f, []);
+		return 0;
+	}
 	my $cues = &music_chapters_cues($file);
-	return 0 unless ref $cues eq 'ARRAY' && scalar @{$cues} >= 6;
+	unless (ref $cues eq 'ARRAY' && scalar @{$cues} >= 6) {
+		&music_chapters_set($f, []);
+		return 0;
+	}
 	my $list = &music_chapters_from_cues($cues, $probe->{'duration'});
-	return 0 unless ref $list eq 'ARRAY' && scalar @{$list};
+	unless (ref $list eq 'ARRAY' && scalar @{$list}) {
+		&music_chapters_set($f, []);
+		return 0;
+	}
 	my $saved = &music_chapters_set($f, $list);
 	return scalar @{$saved || []};
 }

@@ -362,7 +362,10 @@ Manager::app->routes->post('/music/intro' => sub ($c) {
 		# tells the player whether this file is cached, a run is in flight, or
 		# this call queued one.
 		my $force = $c->param('force') ? 1 : 0;
-		my $status = &subs::music_intro_detect_status($folder, $file, $force, $credits_only);
+		# The player asks for a chapter pass when a video has none but its season
+		# already has its windows, so the library runs only the subtitle pass.
+		my $chapters = $c->param('chapters') ? 1 : 0;
+		my $status = &subs::music_intro_detect_status($folder, $file, $force, $credits_only, $chapters);
 		$c->render(json => { %{$status}, season_learned => ($status->{'season_learned'} ? 1 : 0), folder => $folder });
 		return;
 	}

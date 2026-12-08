@@ -23,16 +23,19 @@ require './perl/subroutines.pl';
 
 # --priority is the file the person is playing: it is read first so the open
 # player can skip its intro and credits. --file is the credits-only run's one
-# file (a movie loose in a library root).
+# file (a movie loose in a library root). --chapters-only is the self-heal for a
+# season whose windows are already learned: only the subtitle chapter pass runs.
 my $folder = '';
 my $file = '';
 my $priority = '';
 my $credits_only = 0;
+my $chapters_only = 0;
 for (my $i = 0; $i < @ARGV; $i++) {
 	$folder = $ARGV[$i + 1] if $ARGV[$i] eq '--folder' && defined $ARGV[$i + 1];
 	$file = $ARGV[$i + 1] if $ARGV[$i] eq '--file' && defined $ARGV[$i + 1];
 	$priority = $ARGV[$i + 1] if $ARGV[$i] eq '--priority' && defined $ARGV[$i + 1];
 	$credits_only = 1 if $ARGV[$i] eq '--credits-only';
+	$chapters_only = 1 if $ARGV[$i] eq '--chapters-only';
 }
 unless (length $folder && -d $folder) {
 	print STDERR "intro_detect_runner: --folder is not a directory\n";
@@ -50,7 +53,7 @@ unless (flock($lock, LOCK_EX | LOCK_NB)) {
 	exit 0;
 }
 
-my $result = &subs::music_intro_detector_run($folder, $$, $file, $credits_only, $priority);
+my $result = &subs::music_intro_detector_run($folder, $$, $file, $credits_only, $priority, $chapters_only);
 if (!$result->{'ok'}) {
 	&subs::log_writer('intro detect runner: ' . ($result->{'error'} || 'the scan failed'));
 }

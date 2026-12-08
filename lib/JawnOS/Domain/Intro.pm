@@ -566,7 +566,7 @@ sub music_intro_priority_detect($folder, $file, $progress) {
 # the folder there is every unrelated video; the credits pass runs on that file
 # alone. STDERR carries one JSON progress object per line while STDOUT carries
 # the final report, so both are read at once rather than risking a full pipe.
-sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $priority = '') {
+sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $priority = '', $chapters_only = 0) {
 	my $key = &music_intro_key($folder);
 	unless (length $folder && -d $folder) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
@@ -647,6 +647,28 @@ sub music_intro_detector_run($folder, $pid, $file = '', $credits_only = 0, $prio
 		return;
 	};
 
+	# A chapters-only run is the self-heal for a season whose intro and credits
+	# were learned before chapters existed: the windows are already stored, so
+	# only the subtitle pass runs. A movie in a library root reads its one file;
+	# a season reads the folder, backfilling every episode.
+	if ($chapters_only) {
+		my $report = { ok => 1, chapters => 0 };
+		if (eval { &music_chapters_enabled() }) {
+			$report = $credits_only
+				? &music_chapters_detect_one($file, $write_progress)
+				: &music_chapters_detect_folder($folder, $write_progress);
+		}
+		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key }) if length $key;
+		return {
+			ok       => 1,
+			episodes => 0,
+			credits  => 0,
+			chapters => ($report->{'chapters'} // 0) + 0,
+			skipped  => '',
+			error    => '',
+		};
+	}
+
 	# Read the playing file first: its windows are filed at once and the status
 	# route carries them to the open player, so the first playback can skip even
 	# while the rest of the season is still being read. The credits pass for that
@@ -703,7 +725,8 @@ sub music_intro_detect_job($job, $args) {
 	my $file = ref $args eq 'HASH' ? ($args->{'file'} || '') : '';
 	my $credits_only = ref $args eq 'HASH' ? ($args->{'credits_only'} ? 1 : 0) : 0;
 	my $priority = ref $args eq 'HASH' ? ($args->{'priority'} || '') : '';
-	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only, $priority));
+	my $chapters_only = ref $args eq 'HASH' ? ($args->{'chapters_only'} ? 1 : 0) : 0;
+	$job->finish(&music_intro_detector_run($folder, 0, $file, $credits_only, $priority, $chapters_only));
 }
 
 # Stop this folder's intro scan. The cache row is the fast path; the process
@@ -738,7 +761,7 @@ sub _music_intro_fork_action($pid) {
 # does not stop a long scan. The double fork leaves the runner reparented to
 # init, so the Manager worker never has to reap it. Returns 1 when the launch
 # was made, and 0 when this platform has no fork (the Minion fallback runs).
-sub music_intro_runner_start($folder, $file = '', $credits_only = 0, $priority = '') {
+sub music_intro_runner_start($folder, $file = '', $credits_only = 0, $priority = '', $chapters_only = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	return 0 if $^O eq 'MSWin32' || !defined &POSIX::setsid;
 	my $key = &music_intro_key($folder);
@@ -775,6 +798,7 @@ sub music_intro_runner_start($folder, $file = '', $credits_only = 0, $priority =
 		push @args, '--file', $file if defined $file && length $file;
 		push @args, '--priority', $priority if defined $priority && length $priority;
 		push @args, '--credits-only' if $credits_only;
+		push @args, '--chapters-only' if $chapters_only;
 		exec(@args) or POSIX::_exit(1);
 	}
 	waitpid($pid, 0);
@@ -837,9 +861,14 @@ sub music_intro_scan_status($folder, $file, $credits_only = 0) {
 		$windows{'credits'} = &music_window_get('credits', { filename => $file }) || undef;
 		# The chapter pass files a file's chapters while the scan still runs, so the
 		# same poll lets the open player draw its strip. A file with its own probe
-		# chapters never reads this; the client only applies it to an empty row.
-		my $chapters = &music_chapters_get({ filename => $file });
-		$windows{'chapters'} = (ref $chapters eq 'ARRAY' && scalar @{$chapters}) ? $chapters : undef;
+		# chapters never reads this; the client only applies it to an empty row. The
+		# scanned flag is the "read, none" marker the self-heal uses to stop asking.
+		my $chapter_state = eval { &music_chapters_state({ filename => $file }) };
+		if (ref $chapter_state eq 'HASH') {
+			$windows{'chapters'} = scalar @{ $chapter_state->{'chapters'} }
+				? $chapter_state->{'chapters'} : undef;
+			$windows{'chapters_scanned'} = $chapter_state->{'scanned'} ? 1 : 0;
+		}
 	}
 	my $idle = { ok => 1, state => 'idle', season_learned => 0, cached => 0, file_cached => 0, credits_cached => 0, %windows };
 	return $idle unless defined $folder && length $folder && -d $folder;
@@ -882,12 +911,16 @@ sub music_intro_scan_status($folder, $file, $credits_only = 0) {
 # manual force may ask again while that marker is fresh, but not more than once
 # a minute, so a held button cannot fill the queue. A forced ask also ignores
 # the folder cache: that is the re-learn, and the job overwrites the windows.
-sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0) {
+sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0, $chapters_only = 0) {
 	return 0 unless defined $folder && length $folder && -d $folder;
 	my $key = &music_intro_key($folder);
 	return 0 unless length $key;
 	unless ($force) {
-		if ($credits_only) {
+		if ($chapters_only) {
+			# The file already had its pass, or has none to do.
+			return 0 if &music_chapters_scanned({ filename => $file });
+		}
+		elsif ($credits_only) {
 			return 0 if &music_window_get('credits', { filename => $file });
 		}
 		else {
@@ -915,9 +948,9 @@ sub music_intro_detect_enqueue($folder, $force, $file = '', $credits_only = 0) {
 	return 0 if eval { &job_runner_pid('intro_detect_runner.pl', $folder) };
 	my $scan_file = $credits_only ? ($file // '') : '';
 	my $priority = $file // '';
-	if (&music_intro_runner_start($folder, $scan_file, $credits_only, $priority)) { return 1; }
+	if (&music_intro_runner_start($folder, $scan_file, $credits_only, $priority, $chapters_only)) { return 1; }
 	&cache_set({ app => 'music', context => 'intro_job', subcontext => $key, warranty => '-1h' }, { at => time, runner => 0 });
-	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => $scan_file, credits_only => ($credits_only ? 1 : 0), priority => $priority } ] => { attempts => 2 }) };
+	my $id = eval { &minion_grabber()->enqueue('music_intro_detect' => [ { folder => $folder, file => $scan_file, credits_only => ($credits_only ? 1 : 0), priority => $priority, chapters_only => ($chapters_only ? 1 : 0) } ] => { attempts => 2 }) };
 	unless ($id) {
 		&cache_delete({ app => 'music', context => 'intro_job', subcontext => $key });
 		return 0;
@@ -947,7 +980,39 @@ sub music_credits_tools() {
 	return ($found{'ffmpeg'} && $found{'ffprobe'} && $found{'tesseract'}) ? 1 : 0;
 }
 
-sub music_intro_detect_status($folder, $file, $force, $credits_only = 0) {
+# The self-heal for a season whose intro and credits are already learned: a
+# video with no chapters asks for a chapters-only run, which leaves the windows
+# alone. A movie in a library root reads its one file; a season reads the folder.
+# The answer is the shape the client already polls, with `chapters_only` added.
+sub music_intro_chapters_only_status($folder, $file, $credits_only, $base = undef) {
+	my %out = ref $base eq 'HASH' ? %{$base} : ();
+	delete $out{'reason'};
+	$out{'ok'} = 1;
+	$out{'chapters_only'} = 1;
+	$out{'queued'} = $out{'queued'} || 0;
+	$out{'scanning'} = $out{'scanning'} || 0;
+	my $key = &music_intro_key($folder);
+	my $running = length $key ? &cache_get({ app => 'music', context => 'intro_job', subcontext => $key }) : undef;
+	if (ref $running eq 'HASH' && &music_intro_runner_alive($running)) {
+		my $at = $running->{'at'} || 0;
+		if ($at && $at > time - 3600) {
+			return { %out, queued => 0, scanning => 1, &music_intro_progress_fields($running) };
+		}
+	}
+	if (length $key && eval { &job_runner_pid('intro_detect_runner.pl', $folder) }) {
+		return { %out, queued => 0, scanning => 1,
+			state => 'scanning', phase => 'running', done => 0, total => 0, percent => 0,
+			label => '', start => time, elapsed => 0, stalled => 0 };
+	}
+	if (&music_intro_detect_enqueue($folder, 0, $file, $credits_only, 1)) {
+		return { %out, queued => 1, scanning => 0,
+			state => 'scanning', phase => '', done => 0, total => 0, percent => 0,
+			label => '', start => time, elapsed => 0, stalled => 0 };
+	}
+	return { %out, queued => 0, scanning => 0 };
+}
+
+sub music_intro_detect_status($folder, $file, $force, $credits_only = 0, $chapters_wanted = 0) {
 	my $not_show = {
 		ok => 1, queued => 0, cached => 0, credits_cached => 0, scanning => 0,
 		season_learned => 0, file_cached => 0,
@@ -959,27 +1024,65 @@ sub music_intro_detect_status($folder, $file, $force, $credits_only = 0) {
 	my $credits_cached = &music_window_get('credits', { filename => $file }) ? 1 : 0;
 	my $season = $credits_only ? $credits_cached : &music_intro_season_learned($folder);
 	my $file_cached = &music_intro_learned($folder, $file) ? 1 : 0;
+	# Chapters may be the only thing missing: a season learned before this pass
+	# existed has its windows but no chapter row. Ask for a chapters-only run
+	# unless the file was already read (the empty-list marker) or the setting is
+	# off. The checks are defensive so a tree without the chapter module (a unit
+	# test that loads only Intro.pm) simply treats chapters as already done.
+	my ($chapters_needed, $chapters_scanned) = (0, 0);
+	if ($chapters_wanted && eval { &music_chapters_enabled() }) {
+		my $chapter_state = eval { &music_chapters_state({ filename => $file }) };
+		if (ref $chapter_state eq 'HASH') {
+			$chapters_scanned = $chapter_state->{'scanned'} ? 1 : 0;
+			$chapters_needed = ($chapters_scanned || !eval { &music_chapters_video_file($file) }) ? 0 : 1;
+		}
+	}
 	if ($credits_only && !$credits_cached && !&music_credits_tools()) {
+		if ($chapters_needed) {
+			return &music_intro_chapters_only_status($folder, $file, 1, {
+				ok => 1, queued => 0, cached => 0, credits_cached => 0, scanning => 0,
+				season_learned => 0, file_cached => 0, chapters_scanned => 0,
+			});
+		}
 		return {
 			ok => 1, queued => 0, cached => 0, credits_cached => 0, scanning => 0,
-			season_learned => 0, file_cached => 0,
+			season_learned => 0, file_cached => 0, chapters_scanned => 0,
 			reason => 'credits detection needs ffmpeg, ffprobe and tesseract',
 		};
 	}
 	if ($credits_only) {
 		if ($credits_cached && !$force) {
-			return { ok => 1, queued => 0, cached => 0, credits_cached => 1, scanning => 0, season_learned => 1, file_cached => 0 };
+			if ($chapters_needed) {
+				return &music_intro_chapters_only_status($folder, $file, 1, {
+					ok => 1, queued => 0, cached => 0, credits_cached => 1, scanning => 0,
+					season_learned => 1, file_cached => 0, chapters_scanned => $chapters_scanned,
+				});
+			}
+			return { ok => 1, queued => 0, cached => 0, credits_cached => 1, scanning => 0, season_learned => 1, file_cached => 0, chapters_scanned => $chapters_scanned };
 		}
 	}
 	elsif ($file_cached && !$force) {
-		return { ok => 1, queued => 0, cached => 1, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => 1 };
+		if ($chapters_needed) {
+			return &music_intro_chapters_only_status($folder, $file, 0, {
+				ok => 1, queued => 0, cached => 1, credits_cached => $credits_cached, scanning => 0,
+				season_learned => $season, file_cached => 1, chapters_scanned => $chapters_scanned,
+			});
+		}
+		return { ok => 1, queued => 0, cached => 1, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => 1, chapters_scanned => $chapters_scanned };
 	}
 	unless ($credits_only) {
 		my $cached = &cache_get({ app => 'music', context => 'intro', subcontext => $key });
 		if (!$force && ref $cached eq 'HASH' && scalar keys %{$cached}) {
 			# The folder has already been scanned; this file got no window from it.
-			# Do not queue another run, and do not claim it was found.
-			return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached, reason => 'this season has already been scanned' };
+			# Do not queue another intro run, and do not claim it was found. A
+			# missing chapter row still gets its own pass.
+			if ($chapters_needed) {
+				return &music_intro_chapters_only_status($folder, $file, 0, {
+					ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0,
+					season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned,
+				});
+			}
+			return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned, reason => 'this season has already been scanned' };
 		}
 	}
 	my $running = &cache_get({ app => 'music', context => 'intro_job', subcontext => $key });
@@ -989,10 +1092,10 @@ sub music_intro_detect_status($folder, $file, $force, $credits_only = 0) {
 	}
 	my $at = ref $running eq 'HASH' ? ($running->{'at'} || 0) : 0;
 	if ($at && $at > time - ($force ? 60 : 3600)) {
-		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached, &music_intro_progress_fields($running) };
+		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned, &music_intro_progress_fields($running) };
 	}
 	if (eval { &job_runner_pid('intro_detect_runner.pl', $folder) }) {
-		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached,
+		return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 1, season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned,
 			state => 'scanning', phase => 'running', done => 0, total => 0, percent => 0, label => '',
 			start => time, elapsed => 0, stalled => 0 };
 	}
@@ -1002,12 +1105,12 @@ sub music_intro_detect_status($folder, $file, $force, $credits_only = 0) {
 		# arrived yet; the player paints an estimating bar until it does.
 		return {
 			ok => 1, queued => 1, cached => 0, credits_cached => $credits_cached, scanning => 0,
-			season_learned => $season, file_cached => $file_cached,
+			season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned,
 			state => 'scanning', phase => '', done => 0, total => 0,
 			percent => 0, label => '', start => time, elapsed => 0, stalled => 0,
 		};
 	}
-	return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached };
+	return { ok => 1, queued => 0, cached => 0, credits_cached => $credits_cached, scanning => 0, season_learned => $season, file_cached => $file_cached, chapters_scanned => $chapters_scanned };
 }
 
 # Forget a taught or learned window for one file. The detector's row is a map

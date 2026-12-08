@@ -88,8 +88,9 @@ sub music_row_chapters($f) {
 	my $info = ref $f->{'info'} eq 'HASH' ? $f->{'info'} : {};
 	my $probe = ref $info->{'chapters'} eq 'ARRAY' ? $info->{'chapters'} : [];
 	return $f if scalar @{$probe};
-	my $detected = &subs::music_chapters_get($f);
-	$f->{'chapters'} = $detected if ref $detected eq 'ARRAY' && scalar @{$detected};
+	my $state = &subs::music_chapters_state($f);
+	$f->{'chapters'} = $state->{'chapters'} if ref $state eq 'HASH' && scalar @{ $state->{'chapters'} || [] };
+	$f->{'chapters_scanned'} = 1 if ref $state eq 'HASH' && $state->{'scanned'};
 	return $f;
 }
 
@@ -125,6 +126,7 @@ sub music_manifest_entry($f, $remote_uuid) {
 		thumb => &music_song_thumb($f, $remote_uuid),
 		chapters => (ref $f->{'chapters'} eq 'ARRAY') ? $f->{'chapters'}
 			: ((ref $info->{'chapters'} eq 'ARRAY') ? $info->{'chapters'} : []),
+		chapters_scanned => $f->{'chapters_scanned'} ? 1 : 0,
 		archive => $f->{'archive'} ? 1 : 0,
 		probed => $f->{'probed'} ? 1 : 0,
 		# The archive's portable identity and content digest travel with the row:
@@ -459,6 +461,7 @@ sub music_row_from_entry($entry) {
 		intro => (ref $entry->{'intro'} eq 'HASH' ? $entry->{'intro'} : undef),
 		credits => (ref $entry->{'credits'} eq 'HASH' ? $entry->{'credits'} : undef),
 		marks => (ref $entry->{'marks'} eq 'ARRAY' ? $entry->{'marks'} : []),
+		chapters_scanned => $entry->{'chapters_scanned'} ? 1 : 0,
 		montage => (ref $entry->{'montage'} eq 'HASH' ? $entry->{'montage'} : undef),
 	};
 }

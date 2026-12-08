@@ -76,7 +76,7 @@ like($intro, qr/\$percent = \$last_percent/, 'the bar never moves backwards with
 
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'the runner locks one folder at a time');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority\)/, 'and runs the shared detector with its pid and the playing file');
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority, \$chapters_only\)/, 'and runs the shared detector with its pid and the playing file');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/music_intro_scan_status/, 'the status helper is in the loader map');

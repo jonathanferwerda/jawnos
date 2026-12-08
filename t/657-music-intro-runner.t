@@ -56,7 +56,7 @@ like($intro, qr/sub _music_intro_fork_action\(/, 'the fork role is a named helpe
 my $runner = read_file("$root/scripts/intro_detect_runner.pl");
 like($runner, qr/flock\(\$lock, LOCK_EX \| LOCK_NB\)/, 'one runner per folder');
 like($runner, qr/manager_killer/, 'the runner explains why the killer leaves it alone');
-like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority\)/,
+like($runner, qr/music_intro_detector_run\(\$folder, \$\$, \$file, \$credits_only, \$priority, \$chapters_only\)/,
 	'it runs the shared detector with its pid and the playing file');
 like($runner, qr/'--priority'/, 'the runner accepts the playing file');
 

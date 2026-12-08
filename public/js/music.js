@@ -7403,8 +7403,12 @@ function musicRepaintCurrent() {
 	musicIntroRefresh();
 	// A show with no known introduction or credits asks the library to learn
 	// them, unless the person chose None or turned Auto-detect off; the answer
-	// is polled back into this entry, then the button appears.
-	if (musicIntroMode() !== 'none' && musicAutoDetect() && entry.type == 'video' && !musicIntroFor(entry) && !musicCreditsFor(entry)) { musicIntroDetect(entry); }
+	// is polled back into this entry, then the button appears. A video whose
+	// windows are already learned still asks for its chapter pass when it has
+	// none, so a season scanned before chapters existed fills in on first play.
+	if (musicIntroMode() !== 'none' && musicAutoDetect() && entry.type == 'video'
+		&& ((!musicIntroFor(entry) && !musicCreditsFor(entry))
+			|| (musicChapterDetect() && !musicChaptersSeen(entry)))) { musicIntroDetect(entry); }
 }
 
 // The player bar's title takes the row's slack. When it is too long for the
@@ -8073,6 +8077,29 @@ function musicAutoDetect() {
 	return !(value === 'off');
 }
 
+// Chapter detection rides the same scan, and its own switch decides whether a
+// video with no chapters asks for one. The #music attribute is the server's
+// saved setting; a missing value is on, the same default as the markup.
+function musicChapterDetect() {
+	var value = $('#music').attr('chapter_detect');
+	return !(value === 'off');
+}
+
+// The chapters the entry already carries (its own probe chapters or a detected
+// list). A file whose pass already ran carries `chapters_scanned` even when the
+// answer was none, so it is not asked again.
+function musicChaptersFor(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	var list = entry.chapters || (entry.info && entry.info.chapters) || [];
+	return list.length ? list : null;
+}
+
+function musicChaptersSeen(entry) {
+	entry = entry || musicCurrentEntry() || {};
+	if (musicChaptersFor(entry)) { return true; }
+	return !!(entry.chapters_scanned || (entry.info && entry.info.chapters_scanned));
+}
+
 function musicIntroNow() {
 	if (typeof musicVideoClockEl == 'function' && musicVideoClockEl()) {
 		return parseFloat(musicVideoClockEl().currentTime) || 0;
@@ -8569,13 +8596,20 @@ function musicIntroApplyStatusChapters(key, r) {
 // leave the last phase and its bar on screen: finish it the same way.
 function musicIntroScanFinish(entry, key) {
 	if (!key) { return; }
+	// What the entry carried when the scan began tells a chapters-only pass from
+	// an intro one: the windows were already there and only chapters were new.
+	var state = musicIntroScan[key] || {};
 	musicJobsFinish('intro', key);
 	musicIntroScanStop(key);
 	musicTrackEnrich(key, function () {
 		if (!musicIntroScanShown(key)) { return; }
 		var found = musicEntryByKey(key);
-		if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
+		var has_chapters = !!musicChaptersFor(found);
+		var new_chapters = has_chapters && !state.had_chapters;
+		if (state.had_window && new_chapters) { musicRepaintCurrent(); musicIntroChaptersFound(); }
+		else if (musicIntroFor(found)) { musicRepaintCurrent(); musicIntroFound(); }
 		else if (musicCreditsFor(found)) { musicRepaintCurrent(); musicIntroCreditsFound(); }
+		else if (new_chapters) { musicRepaintCurrent(); musicIntroChaptersFound(); }
 		else { musicIntroProgressHide(); musicIntroNoIntro(); }
 	}, true);
 }
@@ -8623,7 +8657,12 @@ function musicIntroScanBegin(entry) {
 	var key = musicIntroEntryKey(entry);
 	if (!key) { return; }
 	if (musicIntroScan[key]) { return; }
-	musicIntroScan[key] = { timer: 0, started: Date.now() };
+	musicIntroScan[key] = {
+		timer: 0,
+		started: Date.now(),
+		had_window: !!(musicIntroFor(entry) || musicCreditsFor(entry)),
+		had_chapters: !!musicChaptersFor(entry)
+	};
 	musicIntroProgressPaint({ state: 'scanning', phase: '', done: 0, total: 0, percent: 0, elapsed: 0 });
 	musicIntroScan[key].timer = setTimeout(function () { musicIntroScanTick(entry, key); }, 2000);
 }
@@ -8660,6 +8699,17 @@ function musicIntroCreditsFound() {
 	musicIntroRefresh();
 }
 
+// A chapters-only pass has no window to announce; the strip is the result.
+function musicIntroChaptersFound() {
+	var entry = musicCurrentEntry() || {};
+	musicJobsFinish('intro', musicIntroEntryKey(entry));
+	musicIntroLearnEnable();
+	musicIntroProgressHide();
+	musicIntroStatus('Chapters found', 4000);
+	musicIntroSeasonPaint(entry);
+	musicChaptersRefresh();
+}
+
 function musicIntroNoIntro() {
 	// The old windows are kept by the server when a re-scan finds nothing, so
 	// the season flag is re-read rather than cleared here.
@@ -8676,7 +8726,7 @@ function musicIntroNoIntro() {
 function musicIntroDetect(entry, manual, force) {
 	entry = entry || musicCurrentEntry() || {};
 	if (!entry || entry.type != 'video' || !entry.file) { return; }
-	if (!force && (musicIntroFor(entry) || musicCreditsFor(entry))) {
+	if (!force && (musicIntroFor(entry) || musicCreditsFor(entry)) && !(musicChapterDetect() && !musicChaptersSeen(entry))) {
 		if (manual) { musicIntroFor(entry) ? musicIntroFound() : musicIntroCreditsFound(); }
 		return;
 	}
@@ -8697,6 +8747,7 @@ function musicIntroDetect(entry, manual, force) {
 		action: 'detect',
 		file: entry.file,
 		force: manual ? 1 : 0,
+		chapters: (musicChapterDetect() && !musicChaptersSeen(entry)) ? 1 : 0,
 		unlock: $('#music').attr('unlock') || '',
 		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : '',
 		browser_tab_id: (typeof jawnosMediaTab === 'function') ? jawnosMediaTab() : ''
