@@ -3,8 +3,587 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-08
+
+- v0.1.4824 - security: gate watch voice, notes and toggles on the house padlock
+- v0.1.4823 - music: opt-in gapless episode handoff
+- v0.1.4822 - stage: add the compiled mode/level decision table
+- v0.1.4821 - guide: send the music transport to a named machine
+- v0.1.4820 - health: record feelings by voice and split a description into feelings
+- v0.1.4819 - power: hold the sleep card while it is being edited
+- v0.1.4818 - health: name the app Health again and record feelings from a prompt
+- v0.1.4817 - jawncode: add a guard for stale source artifacts
+- v0.1.4816 - help: the locked screen follows within a few seconds
+- v0.1.4815 - jawncode: make the checked-in sources the emitters input
+- v0.1.4814 - video: cut to a queued next program when the current one ends
+- v0.1.4813 - screensaver: flush canvas memory and add a landscape slideshow
+- v0.1.4812 - stage: add modes and level resolution to the roadmap
+- v0.1.4811 - music: end an episode from its real end, not an end-of-file reconnect
+- v0.1.4810 - power: offer Suspend + Lock for the lid and power button
+- v0.1.4809 - stage: add the seams and Phase 0.5 to the roadmap
+- v0.1.4808 - peer relay: back off retries to unreachable peers to minutes
+- v0.1.4807 - music: draw the visualiser and remote picture only when they are on screen
+- v0.1.4806 - audio: choose the period/buffer from the plan's live input
+- v0.1.4805 - music: adopt an old poster instead of decoding the episode again
+- v0.1.4804 - lock: one padlock_state poll on the locked page
+- v0.1.4803 - power: take the saved plan on the first tick after a restart
+- v0.1.4802 - power: own the lid and use deep suspend while managing
+- v0.1.4801 - music: run a wall-clock read-ahead and flush it on a live effect change
+- v0.1.4800 - stage: add the AV console, scenes and shows roadmap
+- v0.1.4799 - music: keep the last frame across a non-teardown source reset
+- v0.1.4798 - notifications: the Reminders view follows the Clock live
+- v0.1.4797 - notifications: add a reminders pill and the time-machine resolver fallback
+- v0.1.4796 - music: fill chapters for a season learned before chapters existed
+- v0.1.4795 - clock: resolve Guide notification times on the server
+- v0.1.4794 - music: detect chapters from subtitles in the intro/credits scan
+- v0.1.4793 - update: a covered page waits for the pill, and drops the old sockets
+- v0.1.4792 - guide: run an associate reminder as a Clock notification
+- v0.1.4791 - firmware: bump and stage in one pass
+- v0.1.4790 - priority relay: hub hold and dedicated peer routes
+- v0.1.4789 - clock: share notifications with chosen machines
+
+## 2026-12-07
+
+- v0.1.4788 - watch: bake the 2026-12-07 tilt capture
+- watch: tune tilt from the console and poll taps at the nap cadence
+- watch: double tap wakes the screen
+- jw: wrist raise fires only on a turn toward the face
+- watch: a Now Me push keeps the page the person was reading
+- v0.1.4787 - tests: make the OEM dictation switch test hermetic against a set Guide row
+- v0.1.4786 - guide: start a named appointment app and stop the capability dump
+- v0.1.4785 - priority relay: hold high-sensitivity settings for an absent device
+- v0.1.4784 - clock: attach an appointment to a notification at fire
+- v0.1.4783 - help: scope the composer and ask/listen path per window
+- v0.1.4782 - clock: silent future notifications and no-app reminders
+- v0.1.4781 - guide memory: harden focus parsing, recall triggers and prompt cap
+- v0.1.4780 - music: return the chapter row when a pop-out closes, and never stack the jobs and tools panels
+- v0.1.4779 - appointments: a retroactive child starts its defaults, and cycles stop
+- v0.1.4778 - music: show realtime progress within a credits scan
+- v0.1.4777 - music: let the intro scan keep a short opening
+- v0.1.4776 - guide: drop Pen tally stubs and measure pronoun/recall misses
+- v0.1.4775 - help: give each Help window its own Guide conversation
+- v0.1.4774 - help: re-vet the stale topics and fix the drift the triage found
+- v0.1.4773 - guide: memory outcome, locked writes, durable switch and result subject
+- v0.1.4772 - help: navigation reopens within three intervals, not fifteen minutes
+- v0.1.4771 - guide: post a bounded associate transcript window, not the whole thread
+- v0.1.4770 - pen: give the mailbox chat the Guide's conversation memory (P3)
+- v0.1.4769 - autostop: disseminate the switch at once and keep it through a merge
+- v0.1.4768 - music: queue a one-episode subtitle request behind a running season
+- v0.1.4767 - music: chapter hover tours ten clips and stops when the pointer leaves
+- v0.1.4766 - guide/voice: archive recall and focus-resolved follow-ups (P2)
+- v0.1.4765 - music: let subtitle generation target one episode or the whole season
+- v0.1.4764 - guide: wire the working memory into the act prompt (P1)
+- v0.1.4762 - guide/pen: add the shared conversation memory helper (P0)
+- v0.1.4761 - music: fit engine subtitles to the picture and clear them on the next film
+- v0.1.4760 - music: put the running-jobs panel on the left, clear of the list thumbnail
+- v0.1.4759 - ai: extend Ollama JSON mode to peer and cloud bodies
+- v0.1.4758 - knowledge: provider balances, available account, runway speech, next rain, agenda after, correlation, weekday rollup
+- v0.1.4757 - windows/voice: close all windows, expose start menu, play last/first episode
+- v0.1.4756 - ai: ask the local Ollama for JSON on the action surfaces
+- v0.1.4755 - music: spoken seek, chapters, theatre, video and equalizer
+- v0.1.4754 - music: restore the full intro/credits scan after the priority change
+- v0.1.4753 - guide: deterministic media, volume and rule-learning intents
+- v0.1.4752 - music: read the playing episode first so the first playback can skip
+- v0.1.4751 - music: run the effect rack in the browser and keep the audio-engine switch from muting
+- v0.1.4750 - music: choose a tools pill from a top row and jump to a job's show
+- v0.1.4749 - music: auto-detect intros/credits, group tools into pills, show running jobs
+- v0.1.4748 - windows: a prefetched prediction keeps its header below the title bar
+- v0.1.4747 - tests: run inventory fixtures from the platform temp dir, not /tmp
+- v0.1.4746 - update: fetch the branch an update compares into its remote-tracking ref
+- v0.1.4745 - headers: keep a private row out of a replayed appointment header
+- v0.1.4743 - windows: resync appointment headers for cached windows after a sleep
+- v0.1.4742 - music: keep the long watch's MSE buffer bounded and recover a primary stall
+- v0.1.4740 - guide: close the remaining history gaps
+- v0.1.4739 - music: offer to install a missing whisper model
+- v0.1.4738 - guide: gate the data read, resolve symbolic bounds, and close the volume gap
+- v0.1.4737 - downloads: the app release names 0.118.397 (jawnos-app-1395-0.118.397.apk)
+- v0.1.4736 - data plan registry: close the review findings
+- data plan registry: Guide proposal and the evidence audit
+- data plan registry: matcher, planner and the plan agent-tool kind
+- data plan registry: resolve symbolic period bounds for plan validation
+- data plan registry: scaffold the validator, live-list reader and loader map
+- v0.1.4735 - music: Replace subtitles posts again
+- v0.1.4733 - music: Replace's second press, intro progress, and season credits
+- v0.1.4731 - downloads: the app release names 0.118.396 (jawnos-app-1394-0.118.396.apk)
+- v0.1.4730 - music: Replace subtitles and the intro scan work again
+- v0.1.4728 - downloads: the app release names 0.118.395 (jawnos-app-1393-0.118.395.apk)
+- v0.1.4727 - money speech: name the period the read actually used
+- v0.1.4726 - data planner: end this_year/this_month/this_week at now
+- v0.1.4725 - music: every crossfade-0 track is buffer-led, including the first
+- v0.1.4724 - budget: name the year period explicitly (this_year, last_year, trailing_year)
+- v0.1.4723 - downloads: the app release names 0.118.394 (jawnos-app-1392-0.118.394.apk)
+- v0.1.4722 - music: let the outgoing element finish under a gapless zero splice
+- v0.1.4721 - music: a 2 ms buffer splice with a same-track handoff at crossfade 0
+- v0.1.4720 - downloads: the app release names 0.118.393 (jawnos-app-1391-0.118.393.apk)
+- v0.1.4719 - music: offset the first gapless splice by the sink output latency
+- v0.1.4718 - data intents: appointment-app counts, last-time and since-event spans
+- v0.1.4717 - downloads: the app release names 0.118.392 (jawnos-app-1390-0.118.392.apk)
+- v0.1.4716 - music: expose the zero splice state in the player cache for the listening harness
+- v0.1.4715 - tailnet: a stored connected is not healthy without a key or a running backend
+- v0.1.4713 - music: true gapless join at crossfade 0
+- v0.1.4712 - money spend: read the ledger when the turn is scoped elsewhere
+- v0.1.4711 - downloads: the app release names 0.118.391 (jawnos-app-1389-0.118.391.apk)
+- v0.1.4710 - appointments: add a time-of-day rollup and widen the daily future edge
+- v0.1.4709 - sync: walk every peer route on the row-stream pull
+- v0.1.4708 - guide: answer media intents and completion acks without the model
+- v0.1.4707 - db: schedule stopped-tree maintenance (prune, retention, DBI VACUUM)
+- v0.1.4706 - volume: a self tap on a machine with no working sink reaches the house
+- v0.1.4705 - music: schedule a crossfade on the AudioContext clock with a decoded buffer
+- v0.1.4704 - music: capture the promoted element before it starts playing
+- v0.1.4703 - inventory: emulate promoted readings for a single 20k-reading appointment
+- v0.1.4702 - appointments: keep implausible instants out of the daily rollup
+- v0.1.4701 - tailnet: revive a TUN no peer can reach, not just one that refuses itself
+- v0.1.4700 - windows: keep the appointment header current when a window opens or a change lands
+- v0.1.4699 - music: let a controller set the crossfade and trust the window's value
+- v0.1.4698 - ledger: rename the retention clock helper so the locator keeps the sketch body
+- v0.1.4697 - music: leave the old element in place while a crossfade fades it
+- v0.1.4696 - relay: fall back across a peer's routes, and log a lost change
+- v0.1.4695 - data planner: exact table names beat the rollup and FTS furniture
+- v0.1.4694 - music: keep the old element in the document through a crossfade
+- v0.1.4693 - data eval: a golden question harness for the planner
+- v0.1.4692 - inventory: one shared pass for the share wheel, and a lean row fetch
+- v0.1.4691 - guide: cache a terminal read's answer for 30 seconds
+- v0.1.4690 - music: keep the next track's preload in the window so it buffers
+- v0.1.4689 - db: run PRAGMA optimize once a day from the scheduler tick
+- v0.1.4688 - ledger retention: age out where_calls and window_events telemetry
+- v0.1.4687 - music: keep a crossfade's old tail when the queue has no next track
+- v0.1.4686 - guide: speak data results in the person's units
+- v0.1.4685 - notifications: rename the retention clock helper so the locator keeps the sketch body
+- v0.1.4684 - help: resolve a named app before planning a data read
+- v0.1.4683 - appointments: add a daily rollup for week/day/per-app questions
+- v0.1.4682 - inventory: carry promoted readings as decoded hashes, not re-encoded JSON
+- v0.1.4681 - inventory: bisect the share wheel's buckets instead of scanning them
+- v0.1.4680 - help: plan a clear analytical question without the model
+- v0.1.4679 - notifications: a retention script for the blank-timestamp backlog
+- v0.1.4678 - music: fade the old graph source through a crossfade
+- v0.1.4677 - power: an opt-in per-source CPU power-limit boost
+- v0.1.4676 - subtitles: detach the season runner so a start returns at once
+- v0.1.4675 - music: a crossfade setting and an overlap handoff for audio tracks
+- v0.1.4674 - data: rename the app scope key so the locator keeps the Manager phrase
+- v0.1.4673 - whisper_build: require spirv-headers, add bench --threads/--model
+- v0.1.4672 - subtitle glossary: decode a byte-string --folder before printing or writing
+- subtitle glossary: ask the model for ASR variants; UTF-8 output
+- v0.1.4671 - data query: validate and execute a typed plan over the catalogue
+- v0.1.4670 - guide: add a general data action for counted and time-ranged questions
+- v0.1.4669 - inventory: extract the displayed measure with json_each, and cache the series
+- v0.1.4668 - storage: drop two redundant indexes with a migration
+- v0.1.4667 - power: enable intel_pstate dynamic boost for Performance
+- v0.1.4666 - music: preload the next audio track and hand over at the seam
+- v0.1.4665 - find: search appointments through an FTS5 index
+- v0.1.4663 - subtitles: stub the trunk glossary in the default-options test
+- v0.1.4662 - music: make the intro and credits scans fast
+
+## 2026-12-06
+
+- v0.1.4664 - Music: a subtitle engine panel for quality, language and the show glossary
+- subtitles: use the glossary hash, apply it once, and prefer the native/GPU binary
+- music: configurable whisper subtitles, glossary, honest progress, and real regenerate
+- v0.1.4661 - subtitles: generate per-show glossaries so whisper spells names right
+- v0.1.4660 - subtitle: build whisper.cpp with Vulkan beside the CPU build
+- v0.1.4659 - app switcher: window pictures in the Manager's window frame
+- v0.1.4658 - guide: scope the prompt to the question and widen the fast path
+- v0.1.4657 - Add a read-only semantic data catalog
+- v0.1.4656 - Guide: stop after an answer-producing server read
+- v0.1.4655 - appointment stats: cache the row work and narrow the detail pickers
+- v0.1.4654 - inventory: defer per-bucket summaries to one pass after the walk
+- v0.1.4653 - maps: redraw every map canvas when its panel or window resizes
+- v0.1.4652 - music: detect end credits for movies and seasons, and publish the windows
+- v0.1.4651 - guide: show a definition's approved words and desc in the prompt
+- v0.1.4650 - docs: keep the agent map under its t/123 budget
+- v0.1.4649 - inventory/budget: redraw canvases when a panel or window resizes
+- v0.1.4648 - jawncode: prove the compiled let/fallback path end to end
+- v0.1.4647 - jawncode: register the contract helpers in the domain loader
+- v0.1.4646 - jawncode: compile let bindings and fallback/optional/retry steps
+- v0.1.4645 - jawncode: execute let bindings and fallback/optional/retry wrappers
+- v0.1.4644 - inventory: decode only the displayed measure, and one axis value per cell
+- v0.1.4643 - jawncode: a checked contract for slots and examples
+- v0.1.4642 - guide: reach say and find, and validate definition slot bounds
+- v0.1.4641 - music: send Skip Intro's target to the engine picture
+- v0.1.4640 - inventory: read the budget once per bucket, and only the windows a row can touch
+- v0.1.4639 - guide: run open_app as a program step and pin reachability
+- v0.1.4638 - compute: a total expression core with vars, let, if and work caps
+- v0.1.4637 - music video: trim a short audio start and match the browser's normalization level
+- v0.1.4636 - music: keep engine subtitles under More tools and show generation progress
+- v0.1.4635 - power: use EPP for Performance, not the legacy governor
+- v0.1.4634 - music: remove the primary pause/play prime that stopped an AVI start
+- v0.1.4632 - subtitles: clean the sidecar and split long cues; prime the primary start
+- v0.1.4631 - downloads: the app release names 0.118.390 (jawnos-app-1388-0.118.390.apk)
+- v0.1.4630 - power: set the machine's firmware profile with the plan
+- v0.1.4629 - music: draw subtitles over the engine picture for AVI/MPEG
+- v0.1.4627 - music: cancel a running intro scan or subtitle generation
+- v0.1.4625 - subtitles: share the job row across devices so the player sees the run
+- v0.1.4623 - music: reattach intro/credits and subtitle progress after a reload
+- v0.1.4621 - subtitles: claim the job row with the runner's pid at once
+- v0.1.4619 - install updates: an empty staged-glob is missing, not a crash
+- v0.1.4618 - subtitles: retry a dropped generate and run the runner from an absolute path
+- v0.1.4616 - subtitles: wire the season button, use a VTT-capable whisper, and show running progress
+- v0.1.4614 - install updates: follow the GitHub release redirect for the feed check
+- v0.1.4613 - install updates: one registry and runner for every install method
+- v0.1.4612 - search: media pills, a date filter, and Unlock-safe SafeSearch
+- v0.1.4611 - guide: filter the completion audit and bank it with the Guide audit
+- v0.1.4610 - subtitles: a None/Existing/Always choice and a season generator with whisper.cpp
+- v0.1.4609 - downloads: the app release names 0.118.389 (jawnos-app-1387-0.118.389.apk)
+- v0.1.4608 - guide: a verified finish is a completed run in the audit
+- v0.1.4607 - downloads: the app release names 0.118.388 (jawnos-app-1386-0.118.388.apk)
+- v0.1.4606 - guide: honor a per-app no-confirmation rule and audit completion
+- v0.1.4605 - downloads: the app release names 0.118.387 (jawnos-app-1385-0.118.387.apk)
+- v0.1.4604 - downloads: the app release names 0.118.386 (jawnos-app-1384-0.118.386.apk)
+- v0.1.4603 - guide: let a binding use its own app, not the window in front
+- v0.1.4602 - ui: centre text in buttons and let them grow
+- v0.1.4601 - guide: take a spoken plus and keep the last success
+- v0.1.4600 - downloads: the app release names 0.118.385 (jawnos-app-1383-0.118.385.apk)
+- v0.1.4599 - music: brighter season tiles, keep the browser for the enhancement preset, prime the start
+- v0.1.4598 - music: pause the element that owns the picture, not the parked one
+- v0.1.4597 - guide: hold the screen's write so a typed yes resumes it
+- v0.1.4596 - music: keep the season scan through a restart
+- v0.1.4595 - gou: carry Tailscale 1.106.4 in the appliance image
+- v0.1.4594 - studio: send a per-strip listen address as a number
+- v0.1.4593 - music: start the engine picture on the first video frame, and carry the EQ/normalization in the muxed sound
+- v0.1.4592 - guide: resume a held write and a bare play
+- v0.1.4591 - studio: run the master rack after a multi-track monitor's sum
+- v0.1.4590 - ai: union the shared balance history on sync
+- v0.1.4589 - search: keep private-mode searches out of the locked history
+- v0.1.4588 - music: keep engine-drawn browser sound native so picture and sound stay locked
+- v0.1.4587 - guide: learn a labelled play and tally verified outcomes
+- v0.1.4586 - search: add the window's own private padlock
+- v0.1.4585 - music: match an unmatched episode against the season consensus
+- v0.1.4584 - studio: one Listen strip per monitored track
+- v0.1.4583 - crew: keep the balance reader on a busy always-on server
+- v0.1.4582 - Intelligence Cost: keep thinned hourly readings in their own hour
+- v0.1.4581 - start menu: type to search on a desk, and focus the associate
+- v0.1.4580 - music: mux a video's audio from the frame the relay attaches at, and keep the playhead on an audio-path switch
+- v0.1.4579 - music: keep long and short intros apart
+- v0.1.4578 - guide: prove a write happened and stop the loop
+- v0.1.4577 - search: recommend while typing and search on Enter
+- v0.1.4576 - cards: keep solitaire playing for a minute of quiet, and drop ghost drags
+- v0.1.4575 - Intelligence Cost: book a reading gap where it was read, not evenly
+- v0.1.4574 - music: skip credits, persistent marks, house-wide intro windows
+- v0.1.4573 - music: repair AVI season tiles, bound probes, keep the stream timeline
+- v0.1.4572 - studio: the last Monitor press owns the Listen's rack, and the engine path recovers
+- v0.1.4571 - music: call utime as a builtin in the montage build
+- v0.1.4570 - music: put a montage build's failure in the manager log
+- v0.1.4569 - music: open the montage gate and run the build in its own process
+- v0.1.4568 - thumbs: skip AVI for the device bridge and bound its wait
+- v0.1.4567 - home plate: pass the map's optional save_url from every caller
+- v0.1.4566 - music: one cached montage sheet per season folder
+- v0.1.4565 - cache: share the intro rows across devices
+- v0.1.4564 - thumbs: batch the cached posters and generate the rest one at a time
+- v0.1.4563 - music: keep the Skip Intro pill through the intro and refresh it on seek
+- v0.1.4562 - thumbs: never sleep a request or hold a direct slot waiting
+- v0.1.4561 - docs: sketch the jawnos-webengine host seam
+- v0.1.4560 - desktop: add opt-in --power-saver for the Qt shell
+- v0.1.4559 - music: Season Learned and a two-click forced re-learn
+- v0.1.4558 - music: hand the artwork over a few at a time; reload the Manager, not the error
+- v0.1.4557 - music: show progress for the season intro scan
+- v0.1.4556 - ollama: setsid before the second fork
+- v0.1.4555 - music: choose how intros are handled and learn a season on demand
+- v0.1.4554 - ollama: reuse a live server, wait out a dying one
+- v0.1.4553 - ollama: a restart keeps the model server
+- v0.1.4552 - utility: name the master and tree on the first tick
+- v0.1.4551 - docs: refresh the agent index for the intro files
+- music: detect a show's intro from repeated audio
+- music: add a Skip Intro button with chapter, learned and taught windows
+- v0.1.4550 - peers: pin the relay agent's signature in both cookie branches
+- v0.1.4549 - colour: give the swatch a definite height
+- v0.1.4548 - master: one jawn is a flock, and the fallback names the master
+- v0.1.4547 - desktop: keep the hidden view's timers running behind Zed
+- v0.1.4546 - customs: a silent re-login is not a door reject
+- v0.1.4545 - music: reconnect the engine picture on a relay error, not only a close
+- v0.1.4544 - music: reconnect the engine picture when its socket closes mid-play
+- v0.1.4543 - git: let the watcher finish the bundle before the desktop restarts
+- v0.1.4542 - restart: one utility scheduler, one git watcher pass, one boot
+- v0.1.4541 - colour: show the chosen colour in every native picker
+- v0.1.4540 - music: hold player-cache saves until the restore finishes
+- v0.1.4539 - music: bound the engine picture buffer and recover a frozen overlay
+- v0.1.4538 - embedded: tidy the Settings card and finish place proxies
+- v0.1.4537 - music: keep the engine picture through a seek and anchor it to the sound
+- v0.1.4536 - peers: reach Go and Sound controls by tailnet or direct address
+- v0.1.4535 - update: a page nobody is using takes the new build
+- v0.1.4534 - loc: count jawncode as a language
+- v0.1.4533 - ble: restart the bridge when a pull moves its files
+- v0.1.4532 - renew: ask once and refresh once, not once per appointment
+- v0.1.4531 - bluetooth: stop the reception and bridge notification storms
+- v0.1.4530 - guide: scope a learned task by an appointment's pos and test-replay it
+- v0.1.4529 - guide: learn a task in an app or an appointment window
+- v0.1.4528 - video: keep hardware streams in A/V sync by disabling B-frames
+- v0.1.4527 - embedded: group the panel into scrollable section pills
+
+## 2026-12-05
+
+- v0.1.4526 - guide: watch the person do a task and learn it
+- v0.1.4525 - guide: scope gestures to the app, let them take values, and consult Coding
+- v0.1.4524 - guide: propose a gesture from a good page turn
+- v0.1.4523 - guide: learn a screen gesture as an approved house ability
+- v0.1.4522 - search: let the dock's app index follow the private unlock
+- v0.1.4521 - search: name a private app again after the screen unlock
+- v0.1.4520 - guide: reach an app's controls without a coding request
+- v0.1.4519 - jawncode: run approved bindings on the peer
+- v0.1.4518 - search: hide private records until the fingerprint unlock
+- v0.1.4517 - jawncode: the app-action source is a checked-in jawncode document
+- v0.1.4516 - search: read a web result in the window, fetched and cleaned
+- v0.1.4515 - jawncode: one peer surface and a documented wrist fast lane
+- v0.1.4514 - search: an All tab, measures in the records, and recent searches
+- v0.1.4513 - jawncode: generate the guide tools and policy rows
+- v0.1.4512 - jawncode: gather condition context and expose Music seek
+- v0.1.4511 - search: records under apps, house-grounded AI, and Wikipedia cards
+- v0.1.4510 - jawncode: an opt-in scheduler cadence
+- v0.1.4509 - jawncode: short-circuit compute and boolean literals
+- v0.1.4508 - jawncode: a scheduler tick for conditions and schedules
+- v0.1.4507 - ai: give the peer call the same thinking rule
+- v0.1.4506 - ai: fit a local model to the machine that runs it
+- v0.1.4505 - jawncode: surface-filtered definitions and a real compute executor
+- v0.1.4504 - jawncode: conditions and schedules in a closed term VM
+- v0.1.4503 - jawncode: execute approved definitions
+- v0.1.4502 - jawncode: request_tool emits definitions
+- v0.1.4501 - jawncode: load the app-action registry from the generated data
+- v0.1.4500 - jawncode: emit the app-action registry and pin it
+- v0.1.4499 - jawncode: speech presence and the policy rows in the golden compile
+- v0.1.4498 - jawncode: run a program in voice and the Guide
+- v0.1.4497 - jawncode: capability compiler, golden compile, stacked programs
+- v0.1.4496 - watch: keep the boot overlay on the top layer
+- v0.1.4495 - music video: a resume never restarts a playing stream
+- v0.1.4494 - deck: fix the boot logo byte order and provision WiFi over USB
+- v0.1.4493 - Seal Wi-Fi, PWS, SCO, LoRaWAN, map keys and peer cookies at rest
+- v0.1.4492 - tailnet: revive a stale TUN even while its address is still listed
+- v0.1.4491 - music video: stream the audio, do not extract a WAV
+- v0.1.4490 - firmware: glowing boot logo and progress bar for the deck and watch
+- v0.1.4489 - music: expose the audio-effects rack to the Guide and controllers
+- v0.1.4488 - music video: a silent click and the level on the channel strip
+- v0.1.4486 - music video: an audio-effects rack in the Music Audio drawer
+- v0.1.4485 - music video: map EQ and normalization to the audio engine, extract audio in the background
+- v0.1.4484 - docs: sync transport records soft short reads and peer identity
+- v0.1.4483 - sync: a short band read is soft for every band, not just the open hour
+- v0.1.4482 - video: advance the audio master between clock polls
+- v0.1.4481 - sync: reconcile live peer address from beacon; label jobs by signatorial
+- v0.1.4480 - sync: a short band read in the open hour is the hour still being written
+- v0.1.4479 - Accounting: the Available figure is added to the account minimum
+- v0.1.4478 - audio: read WAVE_FORMAT_EXTENSIBLE when its subformat is PCM
+- v0.1.4477 - voice: keep the sleep fixture in the past and refresh the agent index
+- voice: per-device controls, multi-turn, lessons, and deck Pen target
+- v0.1.4476 - Accounting: a washroom inventory stop is not a money anchor
+- v0.1.4475 - music video: play engine-primary sound in jawnos-audio, paced to it
+
+## 2026-12-04
+
+- v0.1.4474 - Dev panel: a Kick sync button that runs the real sync watchdog
+- v0.1.4473 - music video: keep the default engine picture on native A/V sync
+- v0.1.4472 - video: replace an adopted engine whose binary was replaced
+- v0.1.4471 - music video: keep engine-primary tracks in sync and titled
+- v0.1.4470 - voice: the audit's read resolvers and held writes
+- v0.1.4468 - clock: an answered alarm never starts, and 0% mutes it
+- v0.1.4467 - warranty: a warranty is always ahead, and a saved Configure input says so
+- v0.1.4466 - downloads: the app release names 0.118.383 (jawnos-app-1381-0.118.383.apk)
+- v0.1.4465 - silence: a twin is the same press, not any overlap
+- v0.1.4464 - silence: a stale open start cannot hold the house
+- v0.1.4463 - guide: open windows visibly and queue a track's album
+- v0.1.4462 - boot: keep the built bundle and asset caches across a restart
+- v0.1.4461 - test: wait for the control stand-in masters to listen, not just bind
+- v0.1.4460 - sco: one status poll at a time
+- v0.1.4459 - rotation: controller catch-up, old-key reads, progress
+- v0.1.4458 - Guide: one capability registry for the screen, associate and voice
+- v0.1.4457 - marker: cache the image-edit catalogue for six hours
+- v0.1.4456 - windows: a dropped pile snaps every card, not just the held one
+- v0.1.4455 - guide: stop at a held write and stop calling it Gallery
+- v0.1.4454 - sco: keep a dead gateway from stalling the WebUI
+- v0.1.4453 - marker: pick any image-edit model per edit
+- v0.1.4452 - guide: a merged binding is live even when the settings pull lags
+- v0.1.4451 - guide: one funnel resolver for typing and speaking
+- v0.1.4450 - marker: try only the primary image-edit model
+- v0.1.4449 - guide: use the volume control surface; prefer a binding
+- v0.1.4448 - marker: reach the AI edit from the Guide and voice
+- v0.1.4447 - marker: mask AI edits to the lasso and show the model with a cancel
+- v0.1.4446 - marker: honour the AI strength on every image-edit model
+- v0.1.4444 - agent tools: ask in the house dialog, not the browser box
+
+## 2026-12-03
+
+- v0.1.4445 - marker: AI image editing (image-to-image) with a Plat role
+- v0.1.4443 - agent tools: build and merge on the chosen machine over the signed relay
+- v0.1.4442 - guide: approved bindings are allowed and carry their confirmation
+- v0.1.4441 - volume: per-device, per-channel targets and the first agent-tools row
+- v0.1.4440 - agent tools: a holding table, guards, QA panel, and the Guide request
+- v0.1.4439 - guide: page agents follow the front window, survive reload, and reopen
+- v0.1.4438 - recall: count the part of a session inside the period, and all time
+- v0.1.4437 - guide: a reload brings an open associate back like a window
+- v0.1.4436 - Accounting: Pay Later is an Accounts Payable advance
+- v0.1.4435 - Fix Guide recall session durations: ignore a start's planned length
+- v0.1.4434 - clock: accept a standard zone where the tz database is one file
+- v0.1.4433 - tests: pin the appointment stats clock zone to UTC
+- v0.1.4431 - guide: read the balance at now, not the saved scope
+- v0.1.4430 - calendar: start the day in the house zone, not the box's UTC
+- v0.1.4429 - Guide associate: the same Guide, in its own scope
+- v0.1.4428 - guide: cash reads the cash account, and name the account
+- v0.1.4427 - ai: make the Ollama cloud list house-wide and fill it from installed models
+- v0.1.4426 - Guide associate: thumbs on its answers
+- v0.1.4425 - ai: name the peer and the reason when a peer Ollama call fails
+- v0.1.4424 - guide: label-free money rule and the pure-Perl perceptron
+- v0.1.4423 - Accounting: watch the Downloads and phone screen-recording folders
+- v0.1.4422 - docs: record the verdict on PDL, sqlite-vec and Python tools
+- v0.1.4420 - qa: measure Python ML against the Guide action predictor
+- v0.1.4419 - qa: benchmark sqlite-vec retrieval for Guide action routing
+- v0.1.4418 - docs: link the measured Guide learning benchmark
+- v0.1.4416 - guide: answer a proved read without the model
+- v0.1.4414 - guide: benchmark weighted memory vs a perceptron and PDL
+- v0.1.4413 - accounting: keep a service charge with its own e-transfer
+- v0.1.4412 - Accounting: reconcile a screen recording and book bank notifications
+- v0.1.4411 - guide: learn the action that worked from the turn ledger
+- v0.1.4409 - accounting: reconcile transfers as transfers, with both ends
+- v0.1.4408 - remote desktop: fit the whole screen, brand and hide the panel, add sound and cameras
+- v0.1.4407 - guide: total spending for one app or category
+- v0.1.4405 - guide: answer what was paid and whether a bill was paid
+- v0.1.4403 - guide: answer net worth from the balance sheet
+- v0.1.4402 - voice: the media row reader keeps a Mojo::Collection
+- v0.1.4401 - guide: answer money questions from the ledger
+- v0.1.4399 - recall: read the rows a Mojo::SQLite result really holds
+- v0.1.4398 - help: answer who is at the door
+- v0.1.4396 - help: declare the remote session action
+- v0.1.4394 - help: declare tier-3 actions for relational and folders
+- v0.1.4393 - voice: let the scope guard admit weather's own action
+- Recall answers "how much time have I been programming"
+- v0.1.4392 - help: declare tier-3 actions for health and box office
+- v0.1.4390 - help: declare tier-3 actions for weather, games and marker
+- v0.1.4388 - docs: mark the wave-3 wire rows, strongest ten and gaps as landed
+- v0.1.4387 - voice: the world resolver and its app actions (rows 202,214-217,221,223,225,229,232,228)
+- v0.1.4386 - voice: let the push guard compile the machine test from its temp copy
+- voice: refresh the Configure route pin for the landed trunk
+- voice: give the wave-3 machine routes unique action ids
+- voice: answer the wave-3 machine rows and fill the NFC, wifi OTA and dictation gaps
+- v0.1.4385 - address: answer before the peer fan-out
+- v0.1.4384 - guide: accept a learned rule from the Help window
+- v0.1.4383 - guide: schedule the turn-ledger audit in Configure
+- v0.1.4382 - guide: add a read-only audit of the turn ledger
+- v0.1.4381 - voice: give the wave-3 media routes unique action ids
+- voice: wire media rows 161-183 through the app-action bridge
+- v0.1.4380 - voice: put the reminder and free/busy actions under the Clock topic
+- voice: load the wave-3 action files when building the agent index
+- voice: answer errands, reception and the house's own state
+- v0.1.4379 - help: bind the reminders and appointments topics to their apps
+- guide: learn from the turns that worked
+- v0.1.4378 - voice: fill the wave-3 home-life resolver
+- v0.1.4377 - guide: record the executor's result on the turn
+- v0.1.4376 - guide: gate a named records sum by row visibility
+- guide: answer general time-spent questions and add records/brief reads
+- v0.1.4375 - voice: install the wave-3 resolver and app-action hooks
+- v0.1.4374 - docs: add 120 more voice-command candidates (121-240)
+- v0.1.4373 - help: derive a tier-3 operator contract for the Guide
+- v0.1.4372 - guide: keep a synced turn ledger and attach verdicts to it
+- v0.1.4371 - house advertise: beat while its publisher runs
+- v0.1.4370 - docs: close the last three voice gaps in the audit
+- v0.1.4369 - Voice: answer "what's on my screen?" from the attached page
+- v0.1.4368 - voice: answer where is my phone from its own fixes
+- v0.1.4367 - voice: play the next episode from the stored player
+- v0.1.4366 - box_office: an app-ticket relogin is silent
+- v0.1.4365 - docs: bring the customer-initiated remote-help flow current
+- v0.1.4364 - voice: accept natural phrasings in the wave-2 resolvers
+- v0.1.4363 - docs: sync the voice audit and funnel with the wave-2 resolvers
+- v0.1.4362 - voice: pin the Configure route count after the daily routes
+- voice: refresh the generated agent index for the daily routes
+- voice: index the repeat-reply helpers
+- voice: daily money, people and world-clock resolvers
+- v0.1.4361 - downloads: the app release names 0.118.382 (jawnos-app-1380-0.118.382.apk)
+- v0.1.4360 - messages: a real-time mms check for the app
+- v0.1.4359 - voice: give the media help route its own action id
+- voice: answer photo counts and the last drawing, decline the next episode
+- v0.1.4358 - voice: travel resolver for named moments, drive distance, home departures, nearest place and plate-to-plate distance
+- v0.1.4357 - session gate: log an unreadable cookie only when it will not decrypt
+- v0.1.4356 - voice: install the wave-2 resolver hooks
+- v0.1.4355 - voice: document the analytics wave and name it in the Voice topic
+- voice: offer recall in the topics that read it, and document it
+- voice: recall analytics for appointments and people
+- v0.1.4354 - voice: read the address where Configure stores it
+- voice: wire show_place, gallery, translation, address and what-can-I-say
+- v0.1.4353 - clock: snooze the alarm that is ringing by voice
+- voice: wire shopping list, till sales and shift answers
+- v0.1.4352 - remote: name the peer and HTTP verdict when the code-pull fallback fails
+- v0.1.4351 - downloads: the app release names 0.118.381 (jawnos-app-1379-0.118.381.apk)
+- v0.1.4349 - docs: publish the 0.1.4348 remote help build
+- v0.1.4348 - docs: record the published MSI release
+- v0.1.4347 - remote agent: tell the viewer the help session is waiting for consent
+- v0.1.4346 - voice: read the house's measures without a model
+- v0.1.4344 - manager: open an app's own window, not its appointment
+- v0.1.4343 - remote: wait for the customer's Allow in the House viewer
+- v0.1.4342 - stop running the cloud suite on every working push
+- v0.1.4341 - downloads: the app release names 0.118.380 (jawnos-app-1378-0.118.380.apk)
+- v0.1.4340 - clock: a one-off dated alarm, so a later reminder rings for real
+- v0.1.4339 - configure: add a Spoken agenda control for agenda_types
+- v0.1.4338 - mail: render the reader under the session key the route resolved
+- v0.1.4337 - clear the three CI failures
+- v0.1.4336 - messages: the mms console command decodes its parts before the bridge
+- v0.1.4335 - docs: sync the voice docs with the alarm object, agenda types and session mail
+- v0.1.4334 - mail: read letters under the caller's session key
+- v0.1.4333 - agenda: make the spoken event types a house setting
+- v0.1.4332 - remind: hand the screen and wrist the server's Clock alarm
+- v0.1.4331 - t/584: pin the room-count save-then-push order and refusals
+- v0.1.4330 - docs: publish the 0.1.4325 remote help build
+- v0.1.4329 - docs: record the MSI live acceptance
+- v0.1.4328 - docs: sync the voice docs with the six follow-ups
+- v0.1.4327 - docs: the MMS relay's parts handoff is the next outbound check
+- v0.1.4326 - voice: read where an item went and ring up a store sale
+- v0.1.4325 - remote agent: hold the contract hello until the customer allows
+- v0.1.4324 - docs: the MMS handset result, and the inbound receiver fix
+- v0.1.4323 - video: cut the first-fragment wait to 50 ms
+- v0.1.4322 - voice: read the biggest expense and crypto rate and holdings
+- v0.1.4321 - voice: read who called, missed calls and the latest voicemail
+- v0.1.4320 - Voice: show a room count on a watch or deck
+- v0.1.4319 - voice: narrow the agenda to calendar event rows
+- v0.1.4318 - voice: decide a reminder's same-day alarm on the server
+- v0.1.4317 - installer: add the per-user WiX MSI recipe
+- v0.1.4316 - docs: bring the video engine status up to date
+- v0.1.4315 - docs: sync the voice docs with agenda, stock, mail and device
+- v0.1.4314 - voice: read today's agenda and the next appointment
+- v0.1.4313 - voice: answer device battery, house volume, OTA and Now Me
+- v0.1.4312 - docs: record the help join retry, version and live switch 404
+
 ## 2026-12-02
 
+- v0.1.4311 - voice: read the latest email body, not just a count
+- v0.1.4310 - remote: show the help code before the join and retry a not-ready room
+- v0.1.4309 - voice: guard a reminder's clock alarm to a same-day reminder
+- v0.1.4308 - warehouse: answer what is running low across every item
+- v0.1.4307 - docs: sync the voice docs with remind, money and note/task
+- v0.1.4306 - voice: read notes and task lists without a model
+- v0.1.4305 - voice: deterministic remind verb (a start appointment plus its clock alarm)
+- v0.1.4304 - remote: customer-initiated help with a one-use code and an Allow gate
+- v0.1.4303 - voice: read spend summaries and bills due
+- v0.1.4302 - remote: customer-initiated help redeem on the House side
+- v0.1.4301 - docs: sync the voice audit with the place resolver and birthday fallback
+- v0.1.4300 - voice: deterministic place resolver (where am I, where did I go, most-visited)
+- v0.1.4299 - birthdays: read app-key underscores as spaces
+- v0.1.4298 - privacy: anonymize the voice audit document and the demotown test identifiers
+- v0.1.4297 - docs: sync the voice audit with the person resolver and find fix
+- v0.1.4296 - voice: deterministic person resolver (who, contact, relationship, birthday)
+- v0.1.4295 - find: last is the newest moment at or before now
+- v0.1.4294 - lookup: read appointment notes and contact lines, not missing columns
+- v0.1.4293 - docs: recover and refresh the voice command audit
+- v0.1.4292 - studio: a Cancel button on the selection bar for long video bounces
+- v0.1.4291 - studio: cancel a long video bounce and show the time left
+- v0.1.4290 - Intelligence: keep the Cost chart period and currency across a live redraw
+- v0.1.4289 - settings: keep the junderground handle local to this house
+- v0.1.4288 - Intelligence: push a fresh API balance reading to open Cost pills
+- v0.1.4287 - studio: include a track's audio takes in a bounce, with bounce progress
+- v0.1.4286 - studio: split mixed printed/raw video ranges into runs
+- v0.1.4285 - privacy: move the remaining home coordinates and LAN addresses out of the tree
+- v0.1.4284 - studio: a Bounce video door and a printed/raw bounce policy
+- v0.1.4283 - studio: bounce a multi-take video range as one montage
+- handbook: match the help controls to the Today and Journal labels
+- v0.1.4282 - remote-agent: ignore mDNS ICE candidates; bound the picture flush
+- v0.1.4281 - search results: one window-framed surface for every input dropdown
+- v0.1.4280 - start menu: fetch live appointment pages when the menu opens
+- v0.1.4279 - studio: bounce video takes through the track's Out audio and video board
+- v0.1.4278 - handbook: remove chapters and replace the Chapters button with Evaluate
+- v0.1.4277 - test: make the control-socket reply fixtures load-safe
+- v0.1.4276 - privacy: remove real personal data from the published tree
+- v0.1.4275 - fix: use the cursor set in the studio video monitor
+- v0.1.4274 - music: align the seek preview with the pointer, and halve trackpad scrub
+- v0.1.4273 - studio: per-track video boards and a true multi-camera mix
+- v0.1.4272 - webui: keep the prediction's header current when a relay or merge writes it
+- v0.1.4271 - ci: fix the four hosted-runner test failures
+- v0.1.4270 - studio/music: reorderable video pedalboards, working stomp, track FX audio/video switch
+- merge origin/main into working: its content is already on working in evolved form
+- v0.1.4267 - drop the spent remote-input patch script
+- v0.1.4266 - ci: run scoped tests on PRs and the full suite on main/working
+- v0.1.4265 - docs: catch the changelog up and correct the README/handoff facts
+- v0.1.4264 - docs: mark install step done, record MSI status, drop SDK roadmap
 - v0.1.4263 - clothesline: let the head show the next two routines
 - v0.1.4262 - clothesline: record pill opens, and fix the anchor and due edge cases
 - v0.1.4261 - qa: load Harness at run time so the push guard compiles the runner
@@ -48,6 +627,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-01
 
+- v0.1.4268 - webui: refuse the header-less record at its three doors
+- Delete app: confirm by typing "delete", not the app's name
+- v0.1.4197 - security: allowlist the peer reachability probe's insecure fallback
 - v0.1.4225 - remote agent: fetch the session a spent code names
 - v0.1.4224 - music video: sepia, black and white, colourize; pump fallback keeps enhancement; stomp polish
 - v0.1.4223 - remote access: the operator's generate/pending/confirm panel

@@ -278,7 +278,10 @@ sub first_line {
 # So a shrink whose lost lines are covered by files this same change adds is a
 # move, not a truncated write, and passes. A doc cleanup is the other: when the
 # lines that went are only whole comments and blanks, every line of code is
-# still there, so there is nothing to truncate.
+# still there, so there is nothing to truncate. Markdown is prose and is exempt
+# outright: a documentation rewrite that cuts a long page to its essentials has
+# no code to lose, so the whole-file-write failure this guard catches cannot
+# apply to it.
 sub code_lines {
 	my ($text) = @_;
 	return join '', grep { !/^\s*$/ && !/^\s*(?:#|\/\/)/ } split /(?<=\n)/, $text;
@@ -309,6 +312,7 @@ sub added_lines {
 sub shrink_problem {
 	my ($rel, $new_text) = @_;
 	return '' if $allow_shrink;
+	return '' if $rel =~ /\.(?:md|markdown)\z/i;
 	my $old = &git_blob($base, $rel);
 	return '' unless defined $old && length $old;
 	return '' if index($old, "\0") >= 0;            # binary

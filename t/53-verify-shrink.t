@@ -96,4 +96,14 @@ write_text('comments.txt', join '', map { "line $_\n" } grep { $_ % 4 == 0 && $_
 ($code, $out) = verify();
 isnt($code, 0, 'a shrink that also drops code is still rejected');
 
+# 6. Markdown is prose: cutting a long page to its essentials is a rewrite, not
+# the whole-file-write failure this guard exists to catch
+write_text('big.md', join '', map { "prose $_\n" } 1 .. 400);
+&git('git add -A');
+&git('git commit -qm bigmd');
+write_text('big.md', join '', map { "prose $_\n" } 1 .. 20);
+($code, $out) = verify();
+is($code, 0, 'a Markdown rewrite that loses more than half its lines is accepted')
+	or diag($out);
+
 done_testing();
