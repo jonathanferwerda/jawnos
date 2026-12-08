@@ -1931,7 +1931,7 @@
   (speech builtin)
   (slots
     (device string "the device name, such as old phone")
-    (person string "the person whose device to revoke, such as Brian")
+    (person string "the person whose device to revoke, such as Casey")
     (uuid string "the paired device's uuid, when it is known")
   )
   (does (app "security" "revoke_device" (device $device) (person $person) (uuid $uuid)))

@@ -106,10 +106,10 @@ sub add_turn {
 
 my @cases = (
 	[ 'how much cash do i have', 'money', { mode => 'balance', account => 'cash' } ],
-	[ 'when did i last see Jordan Blake', 'history',
-		{ query => 'jordan blake', which => 'last', kind => 'person' } ],
-	[ "what's Jordan Blake's phone number", 'person',
-		{ query => 'jordan blake', field => 'phone' } ],
+	[ 'when did i last see Alex Morgan', 'history',
+		{ query => 'alex morgan', which => 'last', kind => 'person' } ],
+	[ "what's Alex Morgan's phone number", 'person',
+		{ query => 'alex morgan', field => 'phone' } ],
 	[ 'where did i go yesterday', 'place', { mode => 'day', period => 'yesterday' } ],
 	[ 'how many photos from the trip', 'media', { mode => 'count', query => 'the trip' } ],
 	[ 'how many steps this week', 'measure', { measure => 'steps', period => 'week' } ],

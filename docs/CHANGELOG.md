@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4862 - docs, examples: genericize illustrative people and places
 - v0.1.4861 - health: let the voice and Guide read the shared health projection
 - v0.1.4860 - guide: learn a live reading when the associate is dropped on an element
 - v0.1.4859 - watch: wake from a standing raise, and tap at 200 Hz

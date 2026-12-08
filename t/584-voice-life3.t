@@ -372,7 +372,7 @@ sub matrix {
 		return undef;
 	};
 	local *subs::birthday_directory = sub {
-		return { dana_lee => 'December 12 1985', brian_blake => 'March 5 1990' };
+		return { dana_lee => 'December 12 1985', casey_blake => 'March 5 1990' };
 	};
 	my $r = &subs::life_birthdays(30);
 	ok($r->{'ok'}, 'the birthday window answers');
@@ -387,7 +387,7 @@ sub matrix {
 		[ 'who has a birthday soon', 'birthday', qr/Dana Lee/ ],
 		[ 'any birthdays this month', 'birthday', qr/Dana Lee/ ],
 	]);
-	local *subs::birthday_directory = sub { return { brian_blake => 'March 5 1990' } };
+	local *subs::birthday_directory = sub { return { casey_blake => 'March 5 1990' } };
 	ok(!defined answer_life('whose birthday is coming up'), 'no birthday in the window is a decline');
 	local *subs::birthday_directory = sub { return {} };
 	ok(!defined answer_life('who has a birthday soon'), 'no saved birthdays is a decline');

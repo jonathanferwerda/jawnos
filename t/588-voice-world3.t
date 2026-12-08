@@ -88,7 +88,7 @@ sub world { return &subs::voice_world_answer($_[0], { chip_id => 'device123' }) 
 # ============================================================ 202 call back
 $rows{'appointments'} = [
 	{ app => 'phone',       type => 'start',  account => '5550000', timestamp => $now - 60000 },
-	{ app => 'brian_blake', type => 'cancel', account => '5551234', timestamp => $now - 600000 },
+	{ app => 'casey_blake', type => 'cancel', account => '5551234', timestamp => $now - 600000 },
 	{ app => 'dana_lee',    type => 'cancel', account => '5559999', timestamp => $now - 1200000 },
 ];
 foreach my $text ( 'call back the last missed call', 'ring back the missed caller',
@@ -96,11 +96,11 @@ foreach my $text ( 'call back the last missed call', 'ring back the missed calle
 	my $r = world($text);
 	ok($r && $r->{'handled'}, '"' . $text . '" is answered');
 	is($r->{'mode'}, 'callback', '"' . $text . '" names the callback mode');
-	like($r->{'speech'}, qr/Brian/, '"' . $text . '" names the missed caller');
+	like($r->{'speech'}, qr/Casey/, '"' . $text . '" names the missed caller');
 	like($r->{'speech'}, qr/call them back/, '"' . $text . '" offers the return');
 }
 ok(!defined world('who called me'), 'a read of the call log is not a callback');
-ok(!defined world('call brian'), 'calling a named person is the dial action');
+ok(!defined world('call casey'), 'calling a named person is the dial action');
 
 # ============================================================ 214 branches
 {
@@ -268,24 +268,24 @@ ok(!defined world('spend money'), 'a word containing "pen" is not Pen');
 	local *subs::guide_resolve_target = sub {
 		my $key = lc(defined $_[0] ? $_[0] : '');
 		$key =~ s/^\s+|\s+$//g;
-		return { ok => 1, target => { app => 'brian_blake', name => 'Brian Blake' } }
-			if $key eq 'brian';
+		return { ok => 1, target => { app => 'casey_blake', name => 'Casey Blake' } }
+			if $key eq 'casey';
 		return { ok => 0, reason => 'none', candidates => [] };
 	};
-	foreach my $text ( 'if brian texts me, read it out loud', "read brian's texts aloud",
-		'when brian texts me read them to me' ) {
+	foreach my $text ( 'if casey texts me, read it out loud', "read casey's texts aloud",
+		'when casey texts me read them to me' ) {
 		my $r = world($text);
 		ok($r && $r->{'handled'}, '"' . $text . '" is answered');
 		is($r->{'mode'}, 'read_aloud', '"' . $text . '" names the read-aloud mode');
-		is($r->{'person'}, 'brian_blake', '"' . $text . '" names the person');
-		like($r->{'speech'}, qr/Brian/, '"' . $text . '" names them in the answer');
+		is($r->{'person'}, 'casey_blake', '"' . $text . '" names the person');
+		like($r->{'speech'}, qr/Casey/, '"' . $text . '" names them in the answer');
 	}
 	ok(!defined world('read my texts'), 'no named person is ambiguous');
-	ok(!defined world('text brian'), 'sending a text is not a read-aloud rule');
+	ok(!defined world('text casey'), 'sending a text is not a read-aloud rule');
 }
 {
 	local *subs::guide_resolve_target = sub { return { ok => 0, reason => 'ambiguous', candidates => [ {}, {} ] } };
-	ok(!defined world('if brian texts me, read it out loud'), 'an ambiguous name is no answer');
+	ok(!defined world('if casey texts me, read it out loud'), 'an ambiguous name is no answer');
 }
 
 # ============================================================ the SMS import check
@@ -293,7 +293,7 @@ ok(!defined world('spend money'), 'a word containing "pen" is not Pen');
 	my @said;
 	local *subs::setting_grabber = sub {
 		my ($h) = @_;
-		return (($h && $h->{'setting'}) // '') eq 'sms_read_aloud' ? 'brian_blake' : '';
+		return (($h && $h->{'setting'}) // '') eq 'sms_read_aloud' ? 'casey_blake' : '';
 	};
 	local *subs::format_name = sub {
 		my $n = defined $_[0] ? $_[0] : '';
@@ -303,18 +303,18 @@ ok(!defined world('spend money'), 'a word containing "pen" is not Pen');
 	local *subs::app_private_now = sub { 0 };
 	local *subs::app_hidden_now = sub { 0 };
 	local *subs::say_it = sub { push @said, $_[0]; 1 };
-	is(&subs::voice_sms_read_aloud({ app => 'brian_blake', body => 'Running late' }), 1,
+	is(&subs::voice_sms_read_aloud({ app => 'casey_blake', body => 'Running late' }), 1,
 		'the rule reads the named sender');
-	is($said[-1], 'Text from Brian Blake: Running late', 'the spoken words name the sender');
+	is($said[-1], 'Text from Casey Blake: Running late', 'the spoken words name the sender');
 	is(&subs::voice_sms_read_aloud({ app => 'dana_lee', body => 'Hello' }), 0,
 		'another sender is not read');
 	is(scalar @said, 1, 'and nothing else was spoken');
 	{
-		local *subs::app_private_now = sub { ($_[0] // '') eq 'brian_blake' ? 1 : 0 };
-		is(&subs::voice_sms_read_aloud({ app => 'brian_blake', body => 'Secret' }), 0,
+		local *subs::app_private_now = sub { ($_[0] // '') eq 'casey_blake' ? 1 : 0 };
+		is(&subs::voice_sms_read_aloud({ app => 'casey_blake', body => 'Secret' }), 0,
 			'a private sender is never read');
 	}
-	is(&subs::voice_sms_read_aloud({ app => 'brian_blake', body => '' }), 0,
+	is(&subs::voice_sms_read_aloud({ app => 'casey_blake', body => '' }), 0,
 		'an empty body is nothing to say');
 }
 
@@ -335,7 +335,7 @@ ok(!defined world('spend money'), 'a word containing "pen" is not Pen');
 	my @dialled;
 	local *Manager::_phone_recent_calls = sub {
 		return [ { app => 'phone', type => 'start', account => '5550000', timestamp => $now - 60000 },
-		         { app => 'brian_blake', type => 'cancel', account => '5551234', timestamp => $now - 600000 } ];
+		         { app => 'casey_blake', type => 'cancel', account => '5551234', timestamp => $now - 600000 } ];
 	};
 	local *subs::device_setter = sub { 'mobile' };
 	local *subs::device_call = sub { push @dialled, $_[1]; return { dialed => 1 } };
@@ -348,7 +348,7 @@ ok(!defined world('spend money'), 'a word containing "pen" is not Pen');
 	Manager::action_54033($c);
 	my $j = $c->{'json'} || {};
 	ok($j->{'ok'}, 'the callback route answers ok');
-	is($j->{'name'}, 'Brian Blake', 'the callback names the missed caller');
+	is($j->{'name'}, 'Casey Blake', 'the callback names the missed caller');
 	is($j->{'number'}, '5551234', 'the callback dials that number');
 	is($dialled[0]{'number'}, '5551234', 'the dial path receives the number');
 }

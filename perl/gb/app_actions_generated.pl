@@ -1563,7 +1563,7 @@ our @app_actions_generated = (
 		desc => 'revoke a paired device and its house-key share',
 		params => {
 			'device' => 'the device name, such as old phone',
-			'person' => 'the person whose device to revoke, such as Brian',
+			'person' => 'the person whose device to revoke, such as Casey',
 			'uuid' => 'the paired device\'s uuid, when it is known',
 		},
 		required => {},

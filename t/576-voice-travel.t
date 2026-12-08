@@ -253,23 +253,23 @@ sub answer {
 		my ($sql, @args) = @_;
 		my $rows = [];
 		if ($sql =~ /from settings/) {
-			$rows = [ { app => 'home', value => $home }, { app => 'white_pine_trail', value => $trail } ];
+			$rows = [ { app => 'home', value => $home }, { app => 'river_trail', value => $trail } ];
 		}
 		return bless { rows => $rows }, 'FakeQuery';
 	};
 
-	my $r = answer('how far is the white pine trail from home');
+	my $r = answer('how far is the river trail from home');
 	ok($r && $r->{'handled'}, 'the distance from home is answered');
 	is($r->{'mode'}, 'distance', 'the answer names the distance mode');
-	like($r->{'speech'}, qr/^White Pine Trail is about 5\.6 km from home\.$/, 'the two plate anchors are measured');
+	like($r->{'speech'}, qr/^River Trail is about 5\.6 km from home\.$/, 'the two plate anchors are measured');
 
-	my $it = answer('how far is it to the white pine trail');
+	my $it = answer('how far is it to the river trail');
 	ok($it && $it->{'handled'}, 'how far is it to a place is answered');
 	like($it->{'speech'}, qr/from where you are/, 'with no source it is measured from where you are');
 
-	my $from = answer('how far is home from the white pine trail');
+	my $from = answer('how far is home from the river trail');
 	ok($from && $from->{'handled'}, 'the order of the two places does not matter');
-	like($from->{'speech'}, qr/^Home is about 5\.6 km from White Pine Trail\.$/, 'and the names follow the order');
+	like($from->{'speech'}, qr/^Home is about 5\.6 km from River Trail\.$/, 'and the names follow the order');
 }
 
 # An unknown or ambiguous place, or a missing home plate, is a question for
@@ -287,8 +287,8 @@ sub answer {
 		if ($sql =~ /from settings/) {
 			$rows = [
 				{ app => 'home', value => $home },
-				{ app => 'white_pine_trail', value => $trail },
-				{ app => 'white_pine_trail_north', value => $north },
+				{ app => 'river_trail', value => $trail },
+				{ app => 'river_trail_north', value => $north },
 			];
 		}
 		return bless { rows => $rows }, 'FakeQuery';
@@ -301,11 +301,11 @@ sub answer {
 		my ($sql) = @_;
 		# the home-plate read filters on the app; this house has none on home/me/house
 		my $rows = $sql =~ /from settings/
-			? ($sql =~ /app in \('home'/ ? [] : [ { app => 'white_pine_trail', value => $trail } ])
+			? ($sql =~ /app in \('home'/ ? [] : [ { app => 'river_trail', value => $trail } ])
 			: [];
 		return bless { rows => $rows }, 'FakeQuery';
 	};
-	ok(!defined answer('how far is the white pine trail from home'), 'no home plate falls through');
+	ok(!defined answer('how far is the river trail from home'), 'no home plate falls through');
 }
 
 # Shapes another resolver owns are not travel questions.
@@ -316,7 +316,7 @@ sub answer {
 	local *Manager::help_where = sub { $called++; return { found => 0 }; };
 	ok(!defined answer('what is the weather tomorrow'), 'weather is not a travel question');
 	ok(!defined answer('add milk to the shopping list'), 'a non-travel request is not claimed');
-	ok(!defined answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+	ok(!defined answer('when did i last see alex morgan'), 'history keeps its when-did-i-see turn');
 	ok(!defined answer('what are my open tasks'), 'a task question is not claimed');
 	is($called, 0, 'a declined shape reads nothing');
 }
@@ -389,11 +389,11 @@ sub answer {
 	like($d->{'speech'}, qr/how far did i drive this week/, 'the period reaches the resolver');
 
 	$c = $controller->('/manager/help/travel');
-	$c->req->url->query({ mode => 'distance', place => 'the white pine trail' });
+	$c->req->url->query({ mode => 'distance', place => 'the river trail' });
 	&main::Manager::action_37711($c);
 	my $p = $c->res->json;
 	ok($p && $p->{'ok'}, 'the distance route answers');
-	like($p->{'speech'}, qr/how far is the white pine trail from home/, 'the place reaches the resolver');
+	like($p->{'speech'}, qr/how far is the river trail from home/, 'the place reaches the resolver');
 
 	$c = $controller->('/manager/help/travel');
 	$c->req->url->query({ mode => 'nearest' });

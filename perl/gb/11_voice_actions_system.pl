@@ -382,7 +382,7 @@ push @gb::app_actions_fallback, (
 		app => 'security', do => 'revoke_device', kind => 'write',
 		method => 'post', route => '/manager/security/device_revoke',
 		params => {
-			person => 'the person whose device to revoke, such as Brian',
+			person => 'the person whose device to revoke, such as Casey',
 			device => 'the device name, such as old phone',
 			uuid => 'the paired device\'s uuid, when it is known',
 		},

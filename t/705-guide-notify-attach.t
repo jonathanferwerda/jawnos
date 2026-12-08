@@ -97,8 +97,8 @@ my $next_action = '';
 	# Without an app the notification is unchanged and names nothing.
 	@timer_calls = ();
 	@replied = ();
-	$next_action = '{"action":"remind","text":"call Jordan","when":"tomorrow at 9am"}';
-	$v = &subs::voice_brain('remind me to call Jordan tomorrow at 9am',
+	$next_action = '{"action":"remind","text":"call Alex","when":"tomorrow at 9am"}';
+	$v = &subs::voice_brain('remind me to call Alex tomorrow at 9am',
 		{ chip_id => 'watch-loop', ts => $now });
 	ok($v && $v->{'handled'}, 'an app-less reminder is claimed');
 	my $plain = ($timer_calls[0]{'action'}{'params'} || {});

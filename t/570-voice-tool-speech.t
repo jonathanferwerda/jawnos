@@ -98,7 +98,7 @@ local *Manager::help_search = sub {
 	my ($q, $device) = @_;
 	return { apps => [ { app => 'cottage', count => 3 } ], named => [], count => 3 }
 		if lc($q // '') =~ /cottage/;
-	return { apps => [ { app => 'white_pine_trail', count => 1 } ], named => [], count => 1 };
+	return { apps => [ { app => 'river_trail', count => 1 } ], named => [], count => 1 };
 };
 local *Manager::help_search_summary = sub { return 'apps: cottage; newest match: Monday (cottage)' };
 local *subs::setting_setter = sub {
@@ -129,7 +129,7 @@ local *subs::translation_languages = sub {
 local *subs::db_query = sub {
 	my ($sql, @args) = @_;
 	if ($sql =~ /from settings where setting = 'home_plate'/) {
-		return bless { rows => [ { app => 'white_pine_trail', value => '{"latitude":42.5,"longitude":-82.1}' } ] }, 'FakeQuery';
+		return bless { rows => [ { app => 'river_trail', value => '{"latitude":42.5,"longitude":-82.1}' } ] }, 'FakeQuery';
 	}
 	if ($sql =~ /from continent/) {
 		return bless { rows => [] }, 'FakeQuery';
@@ -145,8 +145,8 @@ my $c = bless {}, 'TestController';
 # show_place: resolve the name, write Travel's view, open the window.
 @ws_sent = ();
 @settings_set = ();
-my $obs = Manager::remote_command_execute($c, { action => 'show_place', place => 'White Pine Trail' });
-like($obs // '', qr/White Pine Trail/, 'show_place names the measured place');
+my $obs = Manager::remote_command_execute($c, { action => 'show_place', place => 'River Trail' });
+like($obs // '', qr/River Trail/, 'show_place names the measured place');
 my ($view) = grep { ($_->{'app'} // '') eq 'travel' && ($_->{'setting'} // '') eq 'map_view' } @settings_set;
 ok($view, 'show_place writes Travel\'s saved view');
 my $v = $view ? decode_json($view->{'value'}) : {};
@@ -215,7 +215,7 @@ local *subs::voice_funnel_router = sub { return undef };
 		return 'did ' . $action->{'action'};
 	};
 	my %reply = (
-		show_place => '{"action":"show_place","place":"White Pine Trail"}',
+		show_place => '{"action":"show_place","place":"River Trail"}',
 		open_gallery => '{"action":"open_gallery","names":["cottage"]}',
 		translate => '{"action":"translate","text":"good morning","to":"French"}',
 		translate_languages => '{"action":"translate_languages"}',

@@ -112,15 +112,15 @@ like($bare->{'error'}, qr/weather/i, 'and says what to ask');
 local *Manager::media_unlock_device = sub { return 'device123' };
 local *subs::voice_funnel_history_answer = sub {
 	my ($text, $meta) = @_;
-	return { handled => 1, speech => 'You last saw Jordan Blake on Wednesday (' . $text . ').' };
+	return { handled => 1, speech => 'You last saw Alex Morgan on Wednesday (' . $text . ').' };
 };
 $c = $controller->('/manager/help/history');
-$c->req->url->query({ query => 'Jordan Blake', which => 'last', kind => 'person' });
+$c->req->url->query({ query => 'Alex Morgan', which => 'last', kind => 'person' });
 &main::Manager::action_37704($c);
 my $h = $c->res->json;
 ok($h && $h->{'ok'}, 'the history route answers');
-like($h->{'speech'}, qr/Jordan Blake/, 'the history speech names the person');
-like($h->{'speech'}, qr/when did i last see Jordan Blake/, 'the structured fields shape the resolver question');
+like($h->{'speech'}, qr/Alex Morgan/, 'the history speech names the person');
+like($h->{'speech'}, qr/when did i last see Alex Morgan/, 'the structured fields shape the resolver question');
 
 $c = $controller->('/manager/help/history');
 &main::Manager::action_37704($c);
@@ -133,11 +133,11 @@ local *subs::voice_funnel_person_answer = sub {
 	return { handled => 1, speech => 'Asked: ' . $text };
 };
 $c = $controller->('/manager/help/person');
-$c->req->url->query({ query => 'Jordan Blake', field => 'phone' });
+$c->req->url->query({ query => 'Alex Morgan', field => 'phone' });
 &main::Manager::action_37705($c);
 my $p = $c->res->json;
 ok($p && $p->{'ok'}, 'the person route answers');
-like($p->{'speech'}, qr/what's Jordan Blake's phone number/, 'the field shapes the resolver question');
+like($p->{'speech'}, qr/what's Alex Morgan's phone number/, 'the field shapes the resolver question');
 
 $c = $controller->('/manager/help/person');
 &main::Manager::action_37705($c);

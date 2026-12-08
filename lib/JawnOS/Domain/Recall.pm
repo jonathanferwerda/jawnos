@@ -295,7 +295,7 @@ sub _recall_time_spent($low, $device, $now) {
 	$entity =~ s/\s+$//;
 	return undef unless length $entity;
 	# One app, or several joined by "and"/"," for a combined total. The whole
-	# phrase is tried first, so an app whose own name carries "and" (Warwick Gas
+	# phrase is tried first, so an app whose own name carries "and" (Riverside Gas
 	# and Variety) is not split.
 	my @parts = grep { length } map { my $p = $_; $p =~ s/^\s+|\s+$//g; $p }
 		split /\s+and\s+|\s*,\s*|\s*\+\s*/i, $entity;
@@ -457,7 +457,7 @@ sub _recall_unseen($low, $device, $now) {
 	return { handled => 1, kind => 'recall', mode => 'unseen', days => $days, count => scalar @names, speech => $speech };
 }
 
-# "When did I last talk to Brian?" - the newest call or SMS row under the
+# "When did I last talk to Casey?" - the newest call or SMS row under the
 # person's own app.
 sub _recall_last_talk($low, $device, $now) {
 	my $name;

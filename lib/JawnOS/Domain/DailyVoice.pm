@@ -160,7 +160,7 @@ sub _daily_world_clock($text, $meta) {
 }
 
 # ---- 30. add a friend -------------------------------------------------------
-# "Add Brian as a friend", "make Brian my friend" and "Brian is my friend" name
+# "Add Casey as a friend", "make Casey my friend" and "Casey is my friend" name
 # one person and one relationship. The name goes through the Guide's person
 # resolver, so a shared first name or an unknown person is left to the Guide.
 sub _daily_friend($text, $meta) {

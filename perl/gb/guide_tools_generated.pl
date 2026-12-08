@@ -132,10 +132,10 @@ our @guide_tools_generated = (
 	{
 		name => 'travel',
 		desc => 'answer a travel question from the recorded fixes, the home plates and the person\'s own rows. Set "mode" to where for where they were at "when" (a named moment such as "last tuesday at 3pm" or "yesterday afternoon"), drive for how far they drove in "when" (today, yesterday, this week, last week, this month), leave for when they last left the house, nearest for the nearest measured place, or distance for how far "place" is from home. Never guess a place or a distance',
-		example => '{"action":"travel","mode":"distance","place":"the White Pine Trail"}',
+		example => '{"action":"travel","mode":"distance","place":"the River Trail"}',
 		args => {
 			'mode' => 'where, drive, leave, nearest or distance',
-			'place' => 'the White Pine Trail',
+			'place' => 'the River Trail',
 			'when' => 'last tuesday at 3pm',
 		},
 	},
@@ -237,20 +237,20 @@ our @guide_tools_generated = (
 	{
 		name => 'history',
 		desc => 'answer when the person last, first or next saw or visited the named person or place, how many times, or how long the last visit lasted. Set "which" to last, first, next, count or duration, and "kind" to person or visit. The name is the person or place in their words',
-		example => '{"action":"history","query":"Jordan Blake","which":"last","kind":"person"}',
+		example => '{"action":"history","query":"Alex Morgan","which":"last","kind":"person"}',
 		args => {
 			'kind' => 'person',
-			'query' => 'Jordan Blake',
+			'query' => 'Alex Morgan',
 			'which' => 'last',
 		},
 	},
 	{
 		name => 'person',
 		desc => 'answer what the house knows about a named person: set "field" to who for their relationship and saved contact at a glance, phone or email for that saved line, relationship for how the person knows them, or birthday for the saved birthday. The name is the person in their words',
-		example => '{"action":"person","query":"Jordan Blake","field":"phone"}',
+		example => '{"action":"person","query":"Alex Morgan","field":"phone"}',
 		args => {
 			'field' => 'who',
-			'query' => 'Jordan Blake',
+			'query' => 'Alex Morgan',
 		},
 	},
 	{
@@ -301,13 +301,13 @@ our @guide_tools_generated = (
 	},
 	{
 		name => 'recall',
-		desc => 'answer an analytics question from the person\'s own appointments and people: set "mode" to doing for what they were doing at "when" (a clock time on a day, like "3pm yesterday"), longest for the longest time spent on "app", time for the total time the app\'s sessions spent inside "period" (set "period" to today, yesterday, this week, last week, this month, last month or all time, and name two apps joined by "and" to sum both, as in "how much time at home and in Warwick in total"; examples: "how much programming have I done this week", "how much time have I spent drinking water this week", "how much time have I been programming this week", "how many hours have I spent vaping this week"), pace for the rate the app is heading for by the end of a period still running (set "app", and "period" to today, this week, this month or all time; examples: "how much programming am I on pace to do this week", "what is my drinking pace this month"), friends for who their relationship setting calls a friend, people for who they saw in "period", unseen for who they have not seen in a span (set "period" to "a month", "two weeks" or "a year"), last_talk for when they last called or texted "person", or most_time for who they spent the most time with in "period". It never guesses a person or a period',
+		desc => 'answer an analytics question from the person\'s own appointments and people: set "mode" to doing for what they were doing at "when" (a clock time on a day, like "3pm yesterday"), longest for the longest time spent on "app", time for the total time the app\'s sessions spent inside "period" (set "period" to today, yesterday, this week, last week, this month, last month or all time, and name two apps joined by "and" to sum both, as in "how much time at home and in Riverside in total"; examples: "how much programming have I done this week", "how much time have I spent drinking water this week", "how much time have I been programming this week", "how many hours have I spent vaping this week"), pace for the rate the app is heading for by the end of a period still running (set "app", and "period" to today, this week, this month or all time; examples: "how much programming am I on pace to do this week", "what is my drinking pace this month"), friends for who their relationship setting calls a friend, people for who they saw in "period", unseen for who they have not seen in a span (set "period" to "a month", "two weeks" or "a year"), last_talk for when they last called or texted "person", or most_time for who they spent the most time with in "period". It never guesses a person or a period',
 		example => '{"action":"recall","mode":"time","app":"programming","period":"this week"}',
 		args => {
-			'app' => 'programming or home and warwick',
+			'app' => 'programming or home and riverside',
 			'mode' => 'doing, longest, time, pace, friends, people, unseen, last_talk or most_time',
 			'period' => 'this week, or all time',
-			'person' => 'Brian',
+			'person' => 'Casey',
 			'when' => '3pm yesterday',
 		},
 	},
@@ -321,7 +321,7 @@ our @guide_tools_generated = (
 			'from' => 'a start time in milliseconds',
 			'kind' => 'appointment, note, person, place, measure or evaluation',
 			'limit' => '20',
-			'person' => 'Brian',
+			'person' => 'Casey',
 			'place' => 'the park',
 			'sort' => 'newest, oldest or longest',
 			'text' => 'a word to match',
@@ -365,7 +365,7 @@ our @guide_tools_generated = (
 			'kind' => 'notification',
 			'machines' => 'all',
 			'silent' => 1,
-			'text' => 'call Jordan',
+			'text' => 'call Alex',
 			'when' => 'tomorrow at nine',
 		},
 	},

@@ -115,7 +115,7 @@ local *subs::guide_resolve_target = sub {
 		programming => 'programming', water => 'water', vape => 'vape',
 		home => 'home', me => 'me',
 	);
-	my %person = (brian => 'brian_blake', 'brian blake' => 'brian_blake');
+	my %person = (casey => 'casey_blake', 'casey blake' => 'casey_blake');
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
 	return { ok => 0, reason => 'none', candidates => [] };
@@ -263,11 +263,11 @@ local *subs::period_bounds = sub {
 	$r = &subs::records_query({ kind => 'note', limit => 500 }, { chip_id => 'device123' });
 	is(scalar @{ $r->{'rows'} }, 100, 'notes are capped at 100 too');
 
-	@appts = ( { app => 'brian_blake', type => 'stop', timestamp => $now - 1000, duration => '-600000' } );
-	$r = &subs::records_query({ kind => 'person', person => 'brian' }, { chip_id => 'device123' });
+	@appts = ( { app => 'casey_blake', type => 'stop', timestamp => $now - 1000, duration => '-600000' } );
+	$r = &subs::records_query({ kind => 'person', person => 'casey' }, { chip_id => 'device123' });
 	ok($r && $r->{'ok'}, 'a person query answers');
 	is(scalar @{ $r->{'rows'} }, 1, 'through the people resolver');
-	like($r->{'speech'}, qr/Brian Blake/, 'and names the person');
+	like($r->{'speech'}, qr/Casey Blake/, 'and names the person');
 
 	@continent = ( { app => 'home', latitude => '40.1', longitude => '-75.2', timestamp => $now - 1000 } );
 	$r = &subs::records_query({ kind => 'place', place => 'home' }, { chip_id => 'device123' });

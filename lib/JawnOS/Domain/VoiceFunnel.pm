@@ -487,7 +487,7 @@ sub voice_funnel_enabled {
 
 # The words that frame a question about the person's own records. They are
 # stripped before the rest of the sentence is looked up, so "when did I last
-# see Jordan Blake" names the person, not the tense.
+# see Alex Morgan" names the person, not the tense.
 my %voice_funnel_history_strip = map { $_ => 1 } qw(
 	hey jawn please tell me when whens what whats which how long many
 	time times did was were is are am be been being do does done have has had
@@ -504,7 +504,7 @@ my %voice_funnel_history_generic = map { $_ => 1 } qw(
 	record records entry entries thing things stuff something
 );
 
-# "When did I last message Brian" names a person, but it is a mail question, not
+# "When did I last message Casey" names a person, but it is a mail question, not
 # an appointment-history one. Leave it to the Guide rather than answer from the
 # wrong table.
 my %voice_funnel_history_not = map { $_ => 1 } qw(
@@ -538,7 +538,7 @@ sub voice_funnel_history_answer($text, $meta = {}) {
 	$meta ||= {};
 	my $low = lc(defined $text ? $text : '');
 	# A history question carries a tense or a visit/see verb, and a question word.
-	# "how many times did I message Brian" is a mail question, not a history one.
+	# "how many times did I message Casey" is a mail question, not a history one.
 	return undef if grep { $voice_funnel_history_not{$_} } split /\s+/, $low;
 	my $has_tense = $low =~ /\b(?:last|first|next|previous|latest)\b/ ? 1 : 0;
 	my $has_verb = $low =~ /\b(?:see|saw|seen|visit(?:ed|ing|s)?|stay(?:ed|ing|s)?|been|go|went|going|at)\b/ ? 1 : 0;

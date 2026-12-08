@@ -49,7 +49,7 @@ my @spec = (
 	[ 'network', 'join_saved_wifi', 'post', '/manager/network/apply',
 		{ name => 'office wifi' }, { name => 1 } ],
 	[ 'phone', 'route_voicemail', 'post', '/manager/phone/route',
-		{ person => 'Brian', flow => 'voicemail' }, { flow => 1 } ],
+		{ person => 'Casey', flow => 'voicemail' }, { flow => 1 } ],
 	[ 'phone', 'start_screening', 'post', '/manager/phone/ivr',
 		{ enabled => '1' }, { enabled => 1 } ],
 	[ 'email', 'mark_all_read', 'post', '/manager/mail/email/mark_read',
@@ -61,7 +61,7 @@ my @spec = (
 	[ 'security', 'approve_device', 'post', '/manager/security/device_request_decide',
 		{ name => 'Pixel 8', decision => 'approve' }, { decision => 1 } ],
 	[ 'security', 'revoke_device', 'post', '/manager/security/device_revoke',
-		{ person => 'Brian', device => 'old phone' }, {} ],
+		{ person => 'Casey', device => 'old phone' }, {} ],
 );
 
 my %route = map { lc($_->[1]) . ' ' . $_->[2] => $_->[3] } @{ JawnOS::Routes->table };
@@ -149,11 +149,11 @@ like($by{'network/join_saved_wifi'}{'speech'}->({ ok => 0, error => 'not found' 
 
 like($by{'phone/route_voicemail'}{'speech'}->(
 	{ ok => 1, number => '5551234567', flow => 'voicemail' },
-	{ person => 'Brian', flow => 'voicemail' }),
-	qr/Calls from Brian at 5551234567 now go straight to voicemail/,
+	{ person => 'Casey', flow => 'voicemail' }),
+	qr/Calls from Casey at 5551234567 now go straight to voicemail/,
 	'the caller route names the person and the number');
 like($by{'phone/route_voicemail'}{'speech'}->(
-	{ ok => 0, error => 'I do not have a phone number for Brian.' }),
+	{ ok => 0, error => 'I do not have a phone number for Casey.' }),
 	qr/could not change that caller's route: I do not have a phone number/,
 	'the caller route reads a refusal');
 
@@ -221,14 +221,14 @@ sub fake_controller {
 	local *Manager::phone_route_for = sub { return { flow => 'voicemail' } };
 
 	my $c = fake_controller('/manager/phone/route',
-		person => 'Brian', flow => 'voicemail', remoted => 'yes');
+		person => 'Casey', flow => 'voicemail', remoted => 'yes');
 	Manager::action_24761($c);
 	my $json = $c->tx->res->json || {};
 	ok($json->{'ok'}, 'the phone route resolves a named caller');
 	is(scalar @routed, 1, 'the route sets one number');
 	is($routed[0][0], '5551234567', 'the resolved number is the one saved');
 	is($routed[0][1], 'voicemail', 'and the flow is the one spoken');
-	is($json->{'person'}, 'Brian', 'the answer names the person');
+	is($json->{'person'}, 'Casey', 'the answer names the person');
 }
 
 # Network: the saved profile's name becomes its kind and key.
@@ -317,7 +317,7 @@ sub fake_controller {
 
 	my %rows = (
 		people => [
-			{ uuid => 'p-brian', name => 'Brian' },
+			{ uuid => 'p-casey', name => 'Casey' },
 		],
 		device_requests => [
 			{ uuid => 'req-pixel', name => 'Pixel 8', status => 'pending',
@@ -326,9 +326,9 @@ sub fake_controller {
 		],
 		paired_devices => [
 			{ uuid => 'dev-pixel', name => 'Pixel 8', status => 'active',
-				person_uuid => 'p-brian' },
+				person_uuid => 'p-casey' },
 			{ uuid => 'dev-old', name => 'Old Phone', status => 'active',
-				person_uuid => 'p-brian' },
+				person_uuid => 'p-casey' },
 		],
 	);
 	local *subs::db_select = sub {
@@ -356,7 +356,7 @@ sub fake_controller {
 
 	@updates = ();
 	my $r = fake_controller('/manager/security/device_revoke',
-		person => 'Brian', device => 'old phone');
+		person => 'Casey', device => 'old phone');
 	$r->session(authentication => 'approved', privilege => 'citizen');
 	Manager::action_38137($r);
 	my $revoked = $r->tx->res->json || {};

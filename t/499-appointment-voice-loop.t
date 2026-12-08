@@ -149,7 +149,7 @@ sub turn {
 	local *subs::unformat_name = sub { return $_[0] };
 	local *subs::db_insert = sub { return 1 };
 	my $today = &Manager::guide_stage_appointment(undef, {
-		app => 'reminders', type => 'start', timestamp => $now, title => 'call Jordan Blake',
+		app => 'reminders', type => 'start', timestamp => $now, title => 'call Alex Morgan',
 	});
 	is($today->{'staged'}, 'u-real', 'the real stage helper answers');
 	is($today->{'same_day'}, 1, 'the stage response carries same_day for a reminder today');
@@ -157,13 +157,13 @@ sub turn {
 	ok(ref $today->{'alarm'} eq 'HASH', 'the stage response carries the clock alarm object');
 	is($alarm->{'hour'}, 17, 'the alarm hour is the house-zone hour');
 	is($alarm->{'minute'}, 0, 'the alarm minute is the house-zone minute');
-	is($alarm->{'label'}, 'call Jordan Blake', 'the alarm label is the reminder words');
+	is($alarm->{'label'}, 'call Alex Morgan', 'the alarm label is the reminder words');
 	is($alarm->{'same_day'}, 1, 'the alarm carries the same-day verdict');
 	is($alarm->{'at'}, $now, 'the alarm carries the moment it is for');
 	is($alarm->{'date'}, '2027-01-15', 'and the house-zone date');
 	$stage_day = '2027-01-16';
 	my $later = &Manager::guide_stage_appointment(undef, {
-		app => 'reminders', type => 'start', timestamp => $stage_ts, title => 'call Jordan Blake',
+		app => 'reminders', type => 'start', timestamp => $stage_ts, title => 'call Alex Morgan',
 	});
 	is($later->{'same_day'}, 0, 'and carries same_day 0 for a reminder tomorrow');
 	is($later->{'alarm'}{'same_day'}, 0, 'the later-day alarm says it is not today');
@@ -236,19 +236,19 @@ $confirm_setting = 'on';
 # ------------------------------------------------------------ remind
 # A reminder is a start appointment plus the clock alarm that makes it fire. A
 # reminder later today sets both.
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
+$next_action = '{"action":"remind","text":"call Alex Morgan","when":"in 3 hours","app":"people","kind":"appointment"}';
 @stage_calls = ();
 @alarms = ();
 @promoted = ();
-$v = turn('remind me to call Jordan Blake in three hours');
+$v = turn('remind me to call Alex Morgan in three hours');
 ok($v && $v->{'handled'}, 'remind is claimed');
 is($v->{'action'}, 'remind', 'the turn is a remind');
 is($v->{'staged'}, 'u-new', 'the staged id is returned');
 ok(ref $v->{'alarm'} eq 'HASH', 'a same-day reminder carries its clock alarm');
 is($stage_calls[0]{'type'}, 'start', 'the reminder is staged as a start appointment');
-is($stage_calls[0]{'title'}, 'call Jordan Blake', 'the reminder words become the title');
+is($stage_calls[0]{'title'}, 'call Alex Morgan', 'the reminder words become the title');
 is($stage_calls[0]{'app'}, 'people', 'the reminder is filed on the app the person named');
-like($replied[0] // '', qr/^Staging a reminder to call Jordan Blake at 5pm, in 3h 59m\. Say yes to save it\.$/,
+like($replied[0] // '', qr/^Staging a reminder to call Alex Morgan at 5pm, in 3h 59m\. Say yes to save it\.$/,
 	'remind repeats the words and the time');
 ok(Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the reminder is held for the speaking wrist');
 is(scalar @alarms, 0, 'no clock alarm is set before the yes');
@@ -263,18 +263,18 @@ is(scalar @alarms, 1, 'and sets the clock alarm');
 is($alarms[0]{'action'}{'app'}, 'clock', 'the alarm is the Clock app action');
 is($alarms[0]{'action'}{'do'}, 'alarm', 'the alarm is the declared alarm action');
 is($alarms[0]{'action'}{'params'}{'action'}, 'add', 'the alarm is added');
-is($alarms[0]{'action'}{'params'}{'label'}, 'call Jordan Blake', 'the alarm carries the reminder words');
+is($alarms[0]{'action'}{'params'}{'label'}, 'call Alex Morgan', 'the alarm carries the reminder words');
 is($alarms[0]{'action'}{'params'}{'hour'}, $stage_hour, 'the alarm carries the house-zone reminder hour');
 is($alarms[0]{'action'}{'params'}{'minute'}, $stage_minute, 'and its house-zone minute');
 is($alarms[0]{'action'}{'params'}{'date'}, '2027-01-15', 'and the one-off house-zone date');
 is($alarms[0]{'action'}{'params'}{'at'}, $stage_ts, 'and the exact moment it fires');
-like($replied[0] // '', qr/^Saved the reminder to call Jordan Blake at 5pm, in 3h 59m\.$/,
+like($replied[0] // '', qr/^Saved the reminder to call Alex Morgan at 5pm, in 3h 59m\.$/,
 	'and speaks the saved reminder');
 ok(!Manager::app_action_pending_peek({ chip_id => 'watch-loop' }), 'the hold is gone');
 
 # no discards the reminder without setting its alarm
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
-turn('remind me to call Jordan Blake in three hours');
+$next_action = '{"action":"remind","text":"call Alex Morgan","when":"in 3 hours","app":"people","kind":"appointment"}';
+turn('remind me to call Alex Morgan in three hours');
 @promoted = ();
 @alarms = ();
 @discarded = ();
@@ -286,10 +286,10 @@ is(scalar @discarded, 1, 'the staged row is marked discarded');
 
 # The Confirmation Requirement off saves the reminder and its alarm at once.
 $confirm_setting = 'off';
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"in 3 hours","app":"people","kind":"appointment"}';
+$next_action = '{"action":"remind","text":"call Alex Morgan","when":"in 3 hours","app":"people","kind":"appointment"}';
 @promoted = ();
 @alarms = ();
-$v = turn('remind me to call Jordan Blake in three hours');
+$v = turn('remind me to call Alex Morgan in three hours');
 ok($v && $v->{'handled'} && $v->{'saved'}, 'with the requirement off remind saves at once');
 is_deeply(\@promoted, ['u-new'], 'the staged reminder is promoted');
 ok(ref $v->{'alarm'} eq 'HASH', 'the immediate save carries the clock alarm');
@@ -301,11 +301,11 @@ $confirm_setting = 'on';
 # appointment, so a later reminder rings like a real alarm on its own day.
 $stage_ts = $now + 86_400_000;
 $stage_day = '2027-01-16';
-$next_action = '{"action":"remind","text":"call Jordan Blake","when":"tomorrow at 3","app":"people","kind":"appointment"}';
+$next_action = '{"action":"remind","text":"call Alex Morgan","when":"tomorrow at 3","app":"people","kind":"appointment"}';
 @stage_calls = ();
 @alarms = ();
 @promoted = ();
-$v = turn('remind me to call Jordan Blake tomorrow at three');
+$v = turn('remind me to call Alex Morgan tomorrow at three');
 ok($v && $v->{'handled'}, 'a later-day remind is claimed');
 is($v->{'staged'}, 'u-new', 'the later-day reminder is still staged');
 ok(ref $v->{'alarm'} eq 'HASH', 'the later-day reminder carries a dated clock alarm');

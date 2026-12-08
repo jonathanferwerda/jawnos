@@ -505,9 +505,9 @@ sub guide_learn_fixture_rows {
 			[ 'show me the place fixes from today', 'records', 'records' ],
 		],
 		person => [
-			[ 'what is jordan blake\'s phone number', 'people', 'people' ],
+			[ 'what is alex morgan\'s phone number', 'people', 'people' ],
 			[ 'when is my mom\'s birthday', 'people', '' ],
-			[ 'how do i know brian', 'people', 'people' ],
+			[ 'how do i know casey', 'people', 'people' ],
 			[ 'what is sam\'s email', '', '' ],
 			[ 'what is alex\'s relationship to me', 'people', '' ],
 			[ 'what is my sister\'s phone number', 'people', 'people' ],

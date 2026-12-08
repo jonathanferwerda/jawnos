@@ -44,7 +44,7 @@ my $DAY = 86400000;
 	local *subs::rightNow = sub { $NOW };
 	local *subs::clock_zone_house = sub { 'UTC' };
 	local *subs::clock_zone_adopt = sub { sub { } };
-	local *subs::_recall_person_apps = sub { [ 'brian', 'alice', 'hidden_person' ] };
+	local *subs::_recall_person_apps = sub { [ 'casey', 'alice', 'hidden_person' ] };
 	local *subs::_recall_app_visible = sub { ($_[0] // '') ne 'hidden_person' };
 	my $r = &subs::voice_recall_answer('How many people do I know?', { chip_id => 'dev' });
 	ok($r, 'the recall count answers how many people I know');
@@ -69,34 +69,34 @@ my $DAY = 86400000;
 	local *subs::rightNow = sub { $NOW };
 	local *subs::clock_zone_house = sub { 'UTC' };
 	local *subs::clock_zone_adopt = sub { sub { } };
-	local *subs::guide_resolve_target = sub { { ok => 1, target => { app => 'brian', name => 'Brian' } } };
+	local *subs::guide_resolve_target = sub { { ok => 1, target => { app => 'casey', name => 'Casey' } } };
 	local *Manager::help_app_visible = sub { 1 };
 	local *subs::saved_birthday_ms = sub { $BIRTH };
 	local *subs::saved_birthdays = sub { {} };
 	local *subs::setting_grabber = sub { $BIRTH_TEXT };
-	local *subs::format_name = sub { 'Brian' };
-	local *subs::unformat_name = sub { 'brian' };
+	local *subs::format_name = sub { 'Casey' };
+	local *subs::unformat_name = sub { 'casey' };
 
-	my $r = &subs::voice_funnel_person_answer('How old is Brian?', {});
+	my $r = &subs::voice_funnel_person_answer('How old is Casey?', {});
 	ok($r, 'the person resolver answers an age');
-	is($r->{'speech'}, 'Brian is 45 years old.', 'the age is whole years from the saved birthday');
+	is($r->{'speech'}, 'Casey is 45 years old.', 'the age is whole years from the saved birthday');
 
-	$r = &subs::voice_funnel_person_answer('What age is Brian?', {});
-	is($r->{'speech'}, 'Brian is 45 years old.', 'the what-age shape reads the same age');
+	$r = &subs::voice_funnel_person_answer('What age is Casey?', {});
+	is($r->{'speech'}, 'Casey is 45 years old.', 'the what-age shape reads the same age');
 
-	$r = &subs::voice_funnel_person_answer('When was Brian born?', {});
+	$r = &subs::voice_funnel_person_answer('When was Casey born?', {});
 	like($r->{'speech'}, qr/February 12, 1980/, 'the born shape names the date');
 	like($r->{'speech'}, qr/45 years old/, 'and the age it gives');
 
 	# A birthday saved as a month and day has no year to count from.
 	$BIRTH_TEXT = 'February 12';
-	$r = &subs::voice_funnel_person_answer('How old is Brian?', {});
+	$r = &subs::voice_funnel_person_answer('How old is Casey?', {});
 	ok($r, 'a birthday without a year still answers');
 	like($r->{'speech'}, qr/year is not recorded/, 'but says the year is missing');
 	unlike($r->{'speech'}, qr/\d+ years old/, 'and never invents an age');
 
 	local *subs::saved_birthday_ms = sub { undef };
-	$r = &subs::voice_funnel_person_answer('How old is Brian?', {});
+	$r = &subs::voice_funnel_person_answer('How old is Casey?', {});
 	ok(!defined $r, 'a person with no saved birthday leaves the turn');
 }
 

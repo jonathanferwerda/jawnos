@@ -50,13 +50,13 @@ my $insert = sub {
 
 # Person rows: an old start, a recent start, and a future appointment. The
 # future one must never be spoken as "last".
-$insert->('jordan_blake', 'start', $ts{'first'}, undef, 'saw Jordan Blake');
-$insert->('jordan_blake', 'start', $ts{'last'},  undef, 'saw Jordan Blake');
-$insert->('jordan_blake', 'start', $ts{'next'},  undef, 'Jordan Blake appointment');
+$insert->('alex_morgan', 'start', $ts{'first'}, undef, 'saw Alex Morgan');
+$insert->('alex_morgan', 'start', $ts{'last'},  undef, 'saw Alex Morgan');
+$insert->('alex_morgan', 'start', $ts{'next'},  undef, 'Alex Morgan appointment');
 
 # Place rows: two completed stops; the recent stop is -1076406 ms (17m 56s).
-$insert->('white_pine_trail', 'stop', $now - 9 * $day, -1200000, 'White Pine Trail');
-$insert->('white_pine_trail', 'stop', $now - 7 * $day, -1076406, 'White Pine Trail');
+$insert->('river_trail', 'stop', $now - 9 * $day, -1200000, 'River Trail');
+$insert->('river_trail', 'stop', $now - 7 * $day, -1076406, 'River Trail');
 
 my @st = stat($dbfile);
 $gb::database_holder = {
@@ -88,8 +88,8 @@ my $when = sub {
 	local *Manager::help_search = sub {
 		my ($q) = @_;
 		my %app_for = (
-			'jordan blake'   => 'jordan_blake',
-			'white pine trail' => 'white_pine_trail',
+			'alex morgan'   => 'alex_morgan',
+			'river trail' => 'river_trail',
 		);
 		my $app = $app_for{ lc(defined $q ? $q : '') };
 		return { apps => [] } unless $app;
@@ -99,72 +99,72 @@ my $when = sub {
 	local *subs::appointment_private_now = sub { return 0 };
 
 	# ------------------------------------------------------------ last
-	my $last = &subs::voice_funnel_history_answer('when did i last see jordan blake', { chip_id => 'x' });
+	my $last = &subs::voice_funnel_history_answer('when did i last see alex morgan', { chip_id => 'x' });
 	ok($last && $last->{'handled'}, 'a last-seen question is handled');
 	is($last->{'kind'}, 'history', 'the answer is a history answer');
-	is($last->{'app'}, 'jordan_blake', 'the app is the person');
+	is($last->{'app'}, 'alex_morgan', 'the app is the person');
 	is($last->{'which'}, 'last', 'the question is a last');
-	like($last->{'speech'}, qr/^You last saw Jordan Blake on /, 'the speech names the person');
+	like($last->{'speech'}, qr/^You last saw Alex Morgan on /, 'the speech names the person');
 	like($last->{'speech'}, qr/\Q@{[ $when->($ts{'last'}) ]}\E/, 'last is the most recent past row');
 	unlike($last->{'speech'}, qr/\Q@{[ $when->($ts{'next'}) ]}\E/, 'a future row is never last');
 
 	# ------------------------------------------------------------ next
-	my $next = &subs::voice_funnel_history_answer('when is the next time i see jordan blake', { chip_id => 'x' });
+	my $next = &subs::voice_funnel_history_answer('when is the next time i see alex morgan', { chip_id => 'x' });
 	ok($next, 'a next-seen question is handled');
 	is($next->{'which'}, 'next', 'the question is a next');
-	like($next->{'speech'}, qr/^You next see Jordan Blake on /, 'the speech names the next meeting');
+	like($next->{'speech'}, qr/^You next see Alex Morgan on /, 'the speech names the next meeting');
 	like($next->{'speech'}, qr/\Q@{[ $when->($ts{'next'}) ]}\E/, 'next is the first future row');
 	unlike($next->{'speech'}, qr/\Q@{[ $when->($ts{'last'}) ]}\E/, 'next is not a past row');
 
 	# ------------------------------------------------------------ first
-	my $first = &subs::voice_funnel_history_answer('when did i first see jordan blake', { chip_id => 'x' });
+	my $first = &subs::voice_funnel_history_answer('when did i first see alex morgan', { chip_id => 'x' });
 	ok($first, 'a first-seen question is handled');
 	is($first->{'which'}, 'first', 'the question is a first');
-	like($first->{'speech'}, qr/^You first saw Jordan Blake on /, 'the speech says first');
+	like($first->{'speech'}, qr/^You first saw Alex Morgan on /, 'the speech says first');
 	like($first->{'speech'}, qr/\Q@{[ $when->($ts{'first'}) ]}\E/, 'first is the oldest row');
 
 	# ------------------------------------------------------------ duration
-	my $duration = &subs::voice_funnel_history_answer('how long was my last visit to white pine trail', { chip_id => 'x' });
+	my $duration = &subs::voice_funnel_history_answer('how long was my last visit to river trail', { chip_id => 'x' });
 	ok($duration, 'a visit duration question is handled');
 	is($duration->{'which'}, 'duration', 'the question is a duration');
-	like($duration->{'speech'}, qr/^Your last visit to White Pine Trail lasted /, 'the speech names the visit');
+	like($duration->{'speech'}, qr/^Your last visit to River Trail lasted /, 'the speech names the visit');
 	like($duration->{'speech'}, qr/17 minutes 56 seconds/, 'the stop duration is read from its ms accrual');
 	like($duration->{'speech'}, qr/\Q@{[ $when->($now - 7 * $day) ]}\E/, 'the duration names the stop date');
 
 	# ------------------------------------------------------------ last at a place
-	my $at = &subs::voice_funnel_history_answer('when was i last at white pine trail', { chip_id => 'x' });
+	my $at = &subs::voice_funnel_history_answer('when was i last at river trail', { chip_id => 'x' });
 	ok($at, 'a last-at-place question is handled');
 	is($at->{'which'}, 'last', 'the question is a last');
-	like($at->{'speech'}, qr/^You were last at White Pine Trail on /, 'the speech uses the place form');
+	like($at->{'speech'}, qr/^You were last at River Trail on /, 'the speech uses the place form');
 	like($at->{'speech'}, qr/for 17 minutes 56 seconds/, 'the last place stop carries its duration');
 
 	# A future start at a place is still its next visit.
-	$insert->('white_pine_trail', 'start', $now + 5 * $day, undef, 'White Pine Trail');
-	my $next_visit = &subs::voice_funnel_history_answer('when is the next time i visit white pine trail', { chip_id => 'x' });
+	$insert->('river_trail', 'start', $now + 5 * $day, undef, 'River Trail');
+	my $next_visit = &subs::voice_funnel_history_answer('when is the next time i visit river trail', { chip_id => 'x' });
 	ok($next_visit, 'a next-visit question is handled');
 	is($next_visit->{'which'}, 'next', 'the question is a next');
-	like($next_visit->{'speech'}, qr/^Your next visit to White Pine Trail is on /,
+	like($next_visit->{'speech'}, qr/^Your next visit to River Trail is on /,
 		'a future start is the next visit');
 
 	# ------------------------------------------------------------ count
-	my $count = &subs::voice_funnel_history_answer('how many times have i been to white pine trail', { chip_id => 'x' });
+	my $count = &subs::voice_funnel_history_answer('how many times have i been to river trail', { chip_id => 'x' });
 	ok($count, 'a count question is handled');
 	is($count->{'which'}, 'count', 'the question is a count');
-	like($count->{'speech'}, qr/^You have been to White Pine Trail 2 times\.$/, 'the stop rows are counted');
+	like($count->{'speech'}, qr/^You have been to River Trail 2 times\.$/, 'the stop rows are counted');
 
 	# ------------------------------------------------------------ open start
-	$insert->('white_pine_trail', 'start', $now - 10 * 60 * 1000, undef, 'White Pine Trail');
-	my $open = &subs::voice_funnel_history_answer('how long did i stay at white pine trail', { chip_id => 'x' });
+	$insert->('river_trail', 'start', $now - 10 * 60 * 1000, undef, 'River Trail');
+	my $open = &subs::voice_funnel_history_answer('how long did i stay at river trail', { chip_id => 'x' });
 	ok($open, 'an open visit is still handled');
 	like($open->{'speech'}, qr/still open/, 'an open start reports no invented length');
 	unlike($open->{'speech'}, qr/minutes|seconds/, 'an open start invents no duration');
 
-	my $open_at = &subs::voice_funnel_history_answer('when was i last at white pine trail', { chip_id => 'x' });
+	my $open_at = &subs::voice_funnel_history_answer('when was i last at river trail', { chip_id => 'x' });
 	ok($open_at, 'a last-at question with a recent open start is handled');
-	like($open_at->{'speech'}, qr/^You are at White Pine Trail now, since /,
+	like($open_at->{'speech'}, qr/^You are at River Trail now, since /,
 		'a recent open start reads as where the person is now');
 
-	my $mail = &subs::voice_funnel_history_answer('when did i last message jordan blake', { chip_id => 'x' });
+	my $mail = &subs::voice_funnel_history_answer('when did i last message alex morgan', { chip_id => 'x' });
 	ok(!defined $mail, 'a mail question is left to the Guide, not read from appointments');
 
 	# ------------------------------------------------------------ unresolvable
@@ -183,7 +183,7 @@ my $when = sub {
 	}
 
 	# ------------------------------------------------------------ fast path
-	my $fast = &subs::voice_funnel_fast('when did i last see jordan blake', { chip_id => 'x' });
+	my $fast = &subs::voice_funnel_fast('when did i last see alex morgan', { chip_id => 'x' });
 	ok($fast && $fast->{'handled'}, 'the fast path claims a history question');
 	is($fast->{'kind'}, 'history', 'the fast path reports a history answer');
 
@@ -207,7 +207,7 @@ my $when = sub {
 	local *subs::appointment_private_now = sub { return 0 };
 	local *subs::private_reachable_now = sub { return 0 };
 
-	my $found = &Manager::help_search('jordan blake');
+	my $found = &Manager::help_search('alex morgan');
 	is($found->{'last'}->{'ts'}, $ts{'last'}, 'find last is the newest past row');
 	is($found->{'next'}->{'ts'}, $ts{'next'}, 'find next is the earliest future row');
 	is($found->{'first'}->{'ts'}, $ts{'first'}, 'find first is still the oldest row');

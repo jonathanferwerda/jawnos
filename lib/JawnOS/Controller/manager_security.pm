@@ -145,7 +145,7 @@ sub action_37842 {
 	$c->render(text => &security_initializer($c));
 }
 
-# Resolve "Brian's old phone" to one active paired device. A person name narrows
+# Resolve "Casey's old phone" to one active paired device. A person name narrows
 # the roster by that person's uuid; the device words narrow it by the device's
 # own name. No match, or more than one, is refused rather than guessed.
 sub _paired_device_named($person, $device) {

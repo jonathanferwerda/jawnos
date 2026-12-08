@@ -73,9 +73,9 @@ data work first. "Runs" means at least one surface can do it today.
 
 ## The two examples, worked exactly
 
-### "When is the last time I was at the White Pine Trail?"
+### "When is the last time I was at the River Trail?"
 
-**What the house has:** `appointments.app = white_pine_trail` has 60 rows: 45 `stop`, 11 `image`,
+**What the house has:** `appointments.app = river_trail` has 60 rows: 45 `stop`, 11 `image`,
 4 `video`. The `stop` row carries the visit length as a negative accrual in `duration`
 (`database/schema.sql:9`); `continent` has 133 place fixes for the same key, and the place has a
 `home_plate` setting.
@@ -84,9 +84,9 @@ data work first. "Runs" means at least one surface can do it today.
 place, filters `type='stop'`, and answers last/first/next/count/duration. The wrist gets this without
 a model; the Guide window and associate get the same answer through `GET /manager/help/history`.
 
-### "When is the next time I see Jordan Blake?"
+### "When is the next time I see Alex Morgan?"
 
-**What the house has:** 18 `appointments` rows under `jordan_blake`; the next is a `start` on
+**What the house has:** 18 `appointments` rows under `alex_morgan`; the next is a `start` on
 2026-12-10 15:00 EST. `settings` holds a phone value and `relationship=friend`; the `people` table has
 three duplicate rows for the name, from sync.
 
@@ -94,7 +94,7 @@ three duplicate rows for the name, from sync.
 and `find` is now on the spoken set. The name still has to survive transcription: add whisper aliases
 for "colbeck", "coldbeck" and "coalbeck", and deduplicate `people` rows before naming a card.
 
-### "When did I last see Jordan Blake?"
+### "When did I last see Alex Morgan?"
 
 **Runs** through the history resolver, and through the typed `find` tool as well: `find`'s `last` is
 now the newest moment at or before now (`lib/JawnOS/Manager/Part01.pm:484`), so a future meeting is
@@ -133,11 +133,11 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 |---|---|---|---|---|
 | 11 | "What's on my calendar today?" | Appointments | Runs | Agenda resolver `voice_funnel_agenda_answer` reads the period's appointments, gates visibility/private, and speaks each day. |
 | 12 | "What's my next appointment?" | Appointments | Runs | Agenda resolver's `which=next` reads the earliest visible future row. |
-| 13 | "When do I next see Jordan Blake?" | Appointments | Runs | History resolver, `which=next`. |
-| 14 | "When did I last see Jordan Blake?" | Appointments | Runs | History resolver and typed `find` both select past-only `last`; a future row is `next`. |
-| 15 | "When was I last at the White Pine Trail?" | Appointments | Runs | Visit resolver over `type='stop'` + `continent`. |
-| 16 | "How long was I at the White Pine Trail?" | Appointments | Runs | History resolver, `which=duration`. |
-| 17 | "How many times did I go to the White Pine Trail this month?" | Appointments | Runs | History resolver, `which=count` + period. |
+| 13 | "When do I next see Alex Morgan?" | Appointments | Runs | History resolver, `which=next`. |
+| 14 | "When did I last see Alex Morgan?" | Appointments | Runs | History resolver and typed `find` both select past-only `last`; a future row is `next`. |
+| 15 | "When was I last at the River Trail?" | Appointments | Runs | Visit resolver over `type='stop'` + `continent`. |
+| 16 | "How long was I at the River Trail?" | Appointments | Runs | History resolver, `which=duration`. |
+| 17 | "How many times did I go to the River Trail this month?" | Appointments | Runs | History resolver, `which=count` + period. |
 | 18 | "What was I doing at 3pm yesterday?" | Appointments | Runs | Recall resolver `voice_recall_answer` (`doing`): interval overlap on `timestamp` + `abs(duration)`. |
 | 19 | "What's the longest I've spent programming?" | Appointments | Runs | Recall resolver `longest`: max `abs(duration)` for one app. |
 | 20 | "How much time did I spend on <app> this week?" | Appointments | Runs | Recall resolver `time`: sums `abs(duration)` over the period for one app. |
@@ -146,16 +146,16 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 21 | "Who is Jordan Blake?" | People | Runs | Person resolver (`voice_funnel_person_answer`): relationship, contact lines and birthday. |
-| 22 | "What's Jordan Blake's phone number?" | People | Runs | Person resolver reads the primary line through `contact_lines()`; typed Guide and wrist share the answer. |
-| 23 | "How do I know Jordan Blake?" | Relational | Runs | Person resolver, `person_relationship_value` plus `relationship_label`. |
+| 21 | "Who is Alex Morgan?" | People | Runs | Person resolver (`voice_funnel_person_answer`): relationship, contact lines and birthday. |
+| 22 | "What's Alex Morgan's phone number?" | People | Runs | Person resolver reads the primary line through `contact_lines()`; typed Guide and wrist share the answer. |
+| 23 | "How do I know Alex Morgan?" | Relational | Runs | Person resolver, `person_relationship_value` plus `relationship_label`. |
 | 24 | "Who are my friends?" | People | Runs | Recall resolver `friends`: `settings relationship=friend` through `person_relationships`. |
 | 25 | "Who did I see last week?" | People | Runs | Recall resolver `seen`: person apps joined to `appointments` in the period. |
 | 26 | "Who haven't I seen in a month?" | People | Runs | Recall resolver `unseen`: newest presence row per person app against the span. |
-| 27 | "When is Brian's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; app-key/display-name matching is fixed (v0.1.4299). |
-| 28 | "When did I last talk to Brian?" | People/Phone | Runs | Recall resolver `last_talk`: newest `sms` or `subtype='phone'` row under the person app. |
+| 27 | "When is Casey's birthday?" | People | Runs | Person resolver, `saved_birthday_ms($app)`; app-key/display-name matching is fixed (v0.1.4299). |
+| 28 | "When did I last talk to Casey?" | People/Phone | Runs | Recall resolver `last_talk`: newest `sms` or `subtype='phone'` row under the person app. |
 | 29 | "Who did I spend the most time with this month?" | People | Runs | Recall resolver `most_time`: summed `abs(duration)` per person app. |
-| 30 | "Add Brian as a friend." | People | Runs/Confirm | `DailyVoice.pm` resolves the person by name, then the `people`/`friend` app action writes the relationship setting through `POST /manager/people/relationship` (`manager_people.pm:action_24706`); a voice turn stages it and the next yes runs it. |
+| 30 | "Add Casey as a friend." | People | Runs/Confirm | `DailyVoice.pm` resolves the person by name, then the `people`/`friend` app action writes the relationship setting through `POST /manager/people/relationship` (`manager_people.pm:action_24706`); a voice turn stages it and the next yes runs it. |
 
 ### 4. Places and travel (31-40)
 
@@ -168,8 +168,8 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 35 | "When did I last leave the house?" | Travel | Runs | Travel resolver `_travel_leave_answer` finds the newest inside-to-outside crossing of the `home` plate (`Plates.pm` containment) in the last thirty days; no plate or no crossing returns undef. |
 | 36 | "What's the nearest place I've measured?" | Travel | Runs | Travel resolver `_travel_nearest_answer` takes the current fix from `Manager::help_where(now)` and names the closest visible home plate at any distance, with `Manager::help_distance_km`. |
 | 37 | "Which place do I visit most?" | Travel | Runs | Place resolver `_voice_funnel_place_most` counts past `stop` rows with the history resolver's visibility and private gates; a tie returns undef. |
-| 38 | "How far is the White Pine Trail from home?" | Travel | Runs | Travel resolver `_travel_place_distance_answer` resolves the named plate and home (or where you are) through `Plates::plate_anchor`, then measures with `Manager::help_distance_km`; an unknown or ambiguous place returns undef. |
-| 39 | "Show me the White Pine Trail on the map." | Travel | Runs | Spoken `show_place` for the travel topic: the server resolves the measured place (`home_plate`, then tracked fixes), writes Travel's `map_view`, and opens Travel on it. |
+| 38 | "How far is the River Trail from home?" | Travel | Runs | Travel resolver `_travel_place_distance_answer` resolves the named plate and home (or where you are) through `Plates::plate_anchor`, then measures with `Manager::help_distance_km`; an unknown or ambiguous place returns undef. |
+| 39 | "Show me the River Trail on the map." | Travel | Runs | Spoken `show_place` for the travel topic: the server resolves the measured place (`home_plate`, then tracked fixes), writes Travel's `map_view`, and opens Travel on it. |
 | 40 | "What's my home address?" | Settings | Runs | A spoken address turn answers without a model: `lookup` reads the `me`/`address` setting (falling back to the record/contact search for other words). |
 
 ### 5. Notes, tasks, and reminders (41-50)
@@ -184,7 +184,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 | 46 | "What's due today?" | Tasks | Runs | Task resolver; "due today" is a task's renewal anchor + frequency inside today. Payables are `budget`/`bills_due`. |
 | 47 | "Mark 'take out the garbage' done." | Tasks | Runs/Confirm | `tasks`/`tick` app action. |
 | 48 | "Add 'buy milk' to my tasks." | Tasks | Runs/Confirm | `tasks`/`add` app action. |
-| 49 | "Remind me to call Brian tomorrow at nine." | Clock | Runs | `remind` sets a Clock notification at the moment (silent when asked); a named app is attached and starts when the notification fires, and machines shares it with chosen machines (all/every, or a name). Use `kind: "appointment"` to stage a start appointment plus a same-day Clock alarm instead. The stage response carries the server's full alarm object and the next yes saves it. |
+| 49 | "Remind me to call Casey tomorrow at nine." | Clock | Runs | `remind` sets a Clock notification at the moment (silent when asked); a named app is attached and starts when the notification fires, and machines shares it with chosen machines (all/every, or a name). Use `kind: "appointment"` to stage a start appointment plus a same-day Clock alarm instead. The stage response carries the server's full alarm object and the next yes saves it. |
 | 50 | "What did I miss?" | Notifications | Runs | `notifications`/`list` app action. |
 
 ### 6. Health and measures (51-60)
@@ -281,7 +281,7 @@ Celsius and km/h, and a named place or the home plate supplies the location.
 
 | # | Say | App | Status | Evidence / note |
 |---|---|---|---|---|
-| 111 | "Add lunch with Brian next Tuesday at 3." | Guide | Runs | `create` is spoken; it stages, then `promote` saves. |
+| 111 | "Add lunch with Casey next Tuesday at 3." | Guide | Runs | `create` is spoken; it stages, then `promote` saves. |
 | 112 | "Move my 3pm to 4." | Guide | Runs | `update` is spoken and staged. |
 | 113 | "Cancel my next appointment." | Guide | Runs | `delete` is spoken and staged. |
 | 114 | "Undo that." | Guide | Runs | `undo` is spoken. |
@@ -301,7 +301,7 @@ These are real, but they either duplicate a neighbour or need a gap closed first
 - "What did I do today?" / "What did I do on November 12?" - day agenda.
 - "When did I first record <thing>?" and "How many records do I have for <thing>?" - `find`'s 80-row cap (`Part01:459`) makes counts unreliable.
 - "Which apps did I use most this month?" - group by app, sum durations.
-- "What did Brian and I talk about?" - SMS bodies are sealed (`JS1:` values); needs the private/media unlock.
+- "What did Casey and I talk about?" - SMS bodies are sealed (`JS1:` values); needs the private/media unlock.
 - "Who owes me money?" - ledger/people join.
 - "How long does it take to get to <place>?" - no routing engine, only plate geometry.
 - "Where did I park?" - no data.
@@ -444,7 +444,7 @@ just ask" and the conversation reset are already handled.
   and phone/email come from the contact lines through `contact_lines()`; the `address` setting and
   other house values are still not exposed. A hidden app is never included.
 - **Birthday names now bridge app keys and display names.** `saved_birthday_ms` turns underscores
-  into spaces (v0.1.4299), so an app key like `jordan_blake` matches `Jordan Blake = …` in the
+  into spaces (v0.1.4299), so an app key like `alex_morgan` matches `Alex Morgan = …` in the
   Configure → App → Birthdays list; a saved name whose words differ still relies on the existing
   subset match.
 - **A place name round-trips through the app key.** "Where am I" maps `help_where`'s display name
@@ -491,7 +491,7 @@ just ask" and the conversation reset are already handled.
 - **Data gaps.** Birthdays are sparse; payables and recurring bills are empty live; sale rows and door
   requests are empty; SMS bodies are sealed; the open Camera window is now reachable through the app
   bridge, but the house lock still has no server path.
-- **Transcription.** Names need aliases and fuzzy matching: "Jordan Blake" -> `jordan_blake`;
+- **Transcription.** Names need aliases and fuzzy matching: "Alex Morgan" -> `alex_morgan`;
   whisper variants include colbeck/coldbeck/coalbeck. "Walmart" -> vendor `wal-mart`; "chequing" ->
   the ledger account name.
 - **Prompt size.** Prefer parameterized resolvers over 120 narrow verbs. A large tool list costs

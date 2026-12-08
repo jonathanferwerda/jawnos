@@ -31,7 +31,7 @@ require 'JawnOS/Domain/Recall.pm';
 my $now = timelocal(0, 0, 15, 2, 11, 125) * 1000;
 
 my @appts;
-my @person_apps = qw(brian_blake dana_lee);
+my @person_apps = qw(casey_blake dana_lee);
 
 local *subs::db_query = sub {
 	my ($sql, @args) = @_;
@@ -50,7 +50,7 @@ local *subs::guide_resolve_target = sub {
 	my $key = lc($text // '');
 	$key =~ s/^\s+|\s+$//g;
 	my %app = (programming => 'programming');
-	my %person = (brian => 'brian_blake');
+	my %person = (casey => 'casey_blake');
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
 	return { ok => 0, reason => 'none', candidates => [] };
@@ -154,16 +154,16 @@ sub answer {
 
 # ------------------------------------------------------------ most time reads the fix
 {
-	# Dana's running start plans two hours but has only run ~20 minutes; Brian's
+	# Dana's running start plans two hours but has only run ~20 minutes; Casey's
 	# completed hour is the real largest sum.
 	@appts = (
-		{ app => 'brian_blake', type => 'stop',  timestamp => $now - 3600000, duration => '-3600000' },
+		{ app => 'casey_blake', type => 'stop',  timestamp => $now - 3600000, duration => '-3600000' },
 		{ app => 'dana_lee',    type => 'start', timestamp => $now - 1200000, duration => '-7200000' },
 	);
 	my $r = answer('who did i spend the most time with this month');
 	ok($r && $r->{'handled'}, 'the most-time question answers');
 	is($r->{'seconds'}, 3600, 'the completed hour beats the running start planned two hours');
-	like($r->{'speech'}, qr/^You spent the most time with Brian Blake this month, 1 hour\.$/,
+	like($r->{'speech'}, qr/^You spent the most time with Casey Blake this month, 1 hour\.$/,
 		'and the speech names the person with the real largest sum');
 }
 

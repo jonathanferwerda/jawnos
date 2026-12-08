@@ -43,7 +43,7 @@ require 'JawnOS/Domain/Recall.pm';
 my $now = timelocal(0, 0, 15, 2, 11, 125) * 1000;
 
 my @appts;
-my @person_apps = qw(brian_blake dana_lee);
+my @person_apps = qw(casey_blake dana_lee);
 my @sql;
 
 local *subs::db_query = sub {
@@ -67,7 +67,7 @@ require 'JawnOS/Domain/Clock.pm';
 local *subs::clock_zone_house = sub { 'UTC' };
 local *subs::person_relationships = sub {
 	return {
-		brian_blake     => { value => 'friend',   rating => 1 },
+		casey_blake     => { value => 'friend',   rating => 1 },
 		dana_lee        => { value => 'friend',   rating => 1 },
 		stranger_person => { value => 'stranger', rating => 2 },
 	};
@@ -76,8 +76,8 @@ local *subs::guide_resolve_target = sub {
 	my ($text, %opts) = @_;
 	my $key = lc($text // '');
 	$key =~ s/^\s+|\s+$//g;
-	my %app = (programming => 'programming', water => 'water', vape => 'vape', home => 'home', warwick => 'warwick');
-	my %person = (brian => 'brian_blake', 'brian blake' => 'brian_blake');
+	my %app = (programming => 'programming', water => 'water', vape => 'vape', home => 'home', riverside => 'riverside');
+	my %person = (casey => 'casey_blake', 'casey blake' => 'casey_blake');
 	my %map = (($opts{'kind'} // '') eq 'person') ? %person : %app;
 	return { ok => 1, target => { app => $map{$key}, name => ucfirst($key) } } if $map{$key};
 	return { ok => 0, reason => 'none', candidates => [] };
@@ -197,19 +197,19 @@ sub answer {
 	my ($month_begin) = &subs::period_bounds('month', $now);
 	@appts = (
 		# opened in November, closed 2h into December
-		{ app => 'warwick', type => 'stop', timestamp => $month_begin - 10 * 3600000,
+		{ app => 'riverside', type => 'stop', timestamp => $month_begin - 10 * 3600000,
 		  stop_timestamp => $month_begin + 2 * 3600000, duration => -12 * 3600000 },
 		# a session wholly inside December
-		{ app => 'warwick', type => 'stop', timestamp => $month_begin + 5 * 3600000,
+		{ app => 'riverside', type => 'stop', timestamp => $month_begin + 5 * 3600000,
 		  stop_timestamp => $month_begin + 6 * 3600000, duration => -3600000 },
 		# still running: Dec 1 07:00 (after the stop) to now (32h)
-		{ app => 'warwick', type => 'start', timestamp => $month_begin + 7 * 3600000, duration => -1 },
+		{ app => 'riverside', type => 'start', timestamp => $month_begin + 7 * 3600000, duration => -1 },
 		# a note with a duration is not time spent
-		{ app => 'warwick', type => 'note', timestamp => $month_begin + 4 * 3600000, duration => 600000 },
+		{ app => 'riverside', type => 'note', timestamp => $month_begin + 4 * 3600000, duration => 600000 },
 	);
-	my $r = answer('how much time did i spend on warwick this month');
+	my $r = answer('how much time did i spend on riverside this month');
 	ok($r && $r->{'handled'}, 'the month time answers across a session that began in November');
-	is($r->{'speech'}, 'You spent 35 hours on Warwick this month.',
+	is($r->{'speech'}, 'You spent 35 hours on Riverside this month.',
 		'December gets the 2h tail of November plus the 1h session and the running 32h; the note is not counted');
 }
 {
@@ -217,36 +217,36 @@ sub answer {
 		{ app => 'home', type => 'stop', timestamp => $now - 12 * 3600000,
 		  stop_timestamp => $now - 11 * 3600000, duration => -3600000 },
 		{ app => 'home', type => 'start', timestamp => $now - 10 * 3600000, duration => -1 },
-		{ app => 'warwick', type => 'stop', timestamp => $now - 20 * 3600000,
+		{ app => 'riverside', type => 'stop', timestamp => $now - 20 * 3600000,
 		  stop_timestamp => $now - 19 * 3600000, duration => -3600000 },
-		{ app => 'warwick', type => 'note', timestamp => $now - 18 * 3600000, duration => 600000 },
+		{ app => 'riverside', type => 'note', timestamp => $now - 18 * 3600000, duration => 600000 },
 	);
 	my $r = subs::voice_recall_action(
-		{ mode => 'time', app => 'home and warwick', period => 'all time' },
+		{ mode => 'time', app => 'home and riverside', period => 'all time' },
 		{ chip_id => 'device123' },
 	);
 	ok($r && $r->{'handled'}, 'a two-app total for all time answers');
-	is($r->{'speech'}, 'You spent 12 hours on Home and Warwick in total.',
-		'home 1h + 10h running and warwick 1h; the note is not counted');
+	is($r->{'speech'}, 'You spent 12 hours on Home and Riverside in total.',
+		'home 1h + 10h running and riverside 1h; the note is not counted');
 }
 
 # ------------------------------------------------------------ friends
 {
 	my $r = answer('who are my friends');
 	ok($r && $r->{'handled'}, 'the friends question answers');
-	is($r->{'speech'}, 'Your friends are Brian Blake and Dana Lee.', 'only relationship=friend is named');
+	is($r->{'speech'}, 'Your friends are Casey Blake and Dana Lee.', 'only relationship=friend is named');
 }
 
 # ------------------------------------------------------------ seen last week
 {
 	my ($begin) = &subs::period_bounds('week', $now - 7 * 86400000);
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $begin + 3600000, duration => '-600000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $begin + 3600000, duration => '-600000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 60000,      duration => '-600000' },
 	);
 	my $r = answer('who did i see last week');
 	ok($r && $r->{'handled'}, 'the seen question answers');
-	is($r->{'speech'}, 'Last week you saw Brian Blake.', 'it names only the person seen in the period');
+	is($r->{'speech'}, 'Last week you saw Casey Blake.', 'it names only the person seen in the period');
 
 	@appts = ();
 	ok(!defined answer('who did i see last week'), 'a period with nobody in it falls through');
@@ -255,12 +255,12 @@ sub answer {
 # ------------------------------------------------------------ unseen
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $now - 60 * 86400000, duration => '-600000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $now - 60 * 86400000, duration => '-600000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 2 * 86400000,  duration => '-600000' },
 	);
 	my $r = answer(q{who haven't i seen in a month});
 	ok($r && $r->{'handled'}, 'the unseen question answers');
-	is($r->{'speech'}, 'You have not seen Brian Blake in a month.', 'it names only the person older than the span');
+	is($r->{'speech'}, 'You have not seen Casey Blake in a month.', 'it names only the person older than the span');
 
 	@appts = ();
 	ok(!defined answer(q{who haven't i seen in a month}), 'nobody seen at all is not the unseen answer');
@@ -269,31 +269,31 @@ sub answer {
 # ------------------------------------------------------------ last talk
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'sms',  timestamp => $now - 3 * 86400000 },
-		{ app => 'brian_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
+		{ app => 'casey_blake', type => 'sms',  timestamp => $now - 3 * 86400000 },
+		{ app => 'casey_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
 	);
-	my $r = answer('when did i last talk to brian');
+	my $r = answer('when did i last talk to casey');
 	ok($r && $r->{'handled'}, 'the last-talk question answers');
-	like($r->{'speech'}, qr/^You last talked to Brian Blake on /, 'the speech names the newest call or text');
+	like($r->{'speech'}, qr/^You last talked to Casey Blake on /, 'the speech names the newest call or text');
 	like($sql[-1]->{'sql'}, qr/type = 'sms' or subtype = 'phone'/, 'the read is calls and texts under the person app');
 
 	@appts = ();
-	ok(!defined answer('when did i last talk to brian'), 'no call or text falls through');
+	ok(!defined answer('when did i last talk to casey'), 'no call or text falls through');
 }
 
 # ------------------------------------------------------------ most time
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $now - 60000, duration => '-7200000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $now - 60000, duration => '-7200000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 60000, duration => '-3600000' },
 	);
 	my $r = answer('who did i spend the most time with this month');
 	ok($r && $r->{'handled'}, 'the most-time question answers');
-	like($r->{'speech'}, qr/^You spent the most time with Brian Blake this month, 2 hours\.$/,
+	like($r->{'speech'}, qr/^You spent the most time with Casey Blake this month, 2 hours\.$/,
 		'the speech names the person with the largest sum');
 
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $now - 60000, duration => '-3600000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $now - 60000, duration => '-3600000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 60000, duration => '-3600000' },
 	);
 	ok(!defined answer('who did i spend the most time with this month'), 'a tie is left to the Guide');
@@ -304,7 +304,7 @@ sub answer {
 	local *subs::guide_resolve_target = sub {
 		return { ok => 0, reason => 'ambiguous', candidates => [ {}, {} ] };
 	};
-	ok(!defined answer('when did i last talk to brian'), 'an ambiguous person falls through');
+	ok(!defined answer('when did i last talk to casey'), 'an ambiguous person falls through');
 	ok(!defined answer(q{what's the longest i've spent programming}), 'an ambiguous app falls through');
 }
 
@@ -332,12 +332,12 @@ sub answer {
 
 # ------------------------------------------------------------ fast-path ordering
 {
-	@appts = ( { app => 'brian_blake', type => 'sms', timestamp => $now - 86400000 } );
+	@appts = ( { app => 'casey_blake', type => 'sms', timestamp => $now - 86400000 } );
 	local *subs::voice_funnel_person_answer = sub { die 'person ran before recall' };
 	local *subs::voice_funnel_place_answer  = sub { die 'place ran before recall' };
 	local *subs::voice_funnel_agenda_answer = sub { die 'agenda ran before recall' };
 	local *subs::voice_funnel_history_answer = sub { die 'history ran before recall' };
-	my $fast = &subs::voice_funnel_fast('when did i last talk to brian', { chip_id => 'device123' });
+	my $fast = &subs::voice_funnel_fast('when did i last talk to casey', { chip_id => 'device123' });
 	ok($fast && $fast->{'kind'} eq 'recall', 'the fast path claims a recall question before person/place/agenda/history');
 }
 
@@ -346,7 +346,7 @@ sub answer {
 	local *subs::voice_funnel_place_answer  = sub { undef };
 	local *subs::voice_funnel_agenda_answer = sub { undef };
 	local *subs::voice_funnel_history_answer = sub { { handled => 1, kind => 'history', speech => 'History.' } };
-	my $fast = &subs::voice_funnel_fast('when did i last see brian', { chip_id => 'device123' });
+	my $fast = &subs::voice_funnel_fast('when did i last see casey', { chip_id => 'device123' });
 	ok($fast && $fast->{'kind'} eq 'history', 'recall leaving a question undef lets history keep its turn');
 }
 
@@ -381,7 +381,7 @@ sub answer {
 		};
 	};
 	my $c = $controller->('/manager/help/recall');
-	$c->req->url->query({ mode => 'doing', when => '3pm yesterday', period => 'this week', app => 'programming', person => 'Brian' });
+	$c->req->url->query({ mode => 'doing', when => '3pm yesterday', period => 'this week', app => 'programming', person => 'Casey' });
 	&main::Manager::action_37710($c);
 	my $r = $c->res->json;
 	ok($r && $r->{'ok'}, 'the recall route answers');
@@ -389,7 +389,7 @@ sub answer {
 	like($r->{'speech'}, qr/when=3pm yesterday/, 'the when reaches the resolver');
 	like($r->{'speech'}, qr/period=this week/, 'the period reaches the resolver');
 	like($r->{'speech'}, qr/app=programming/, 'the app reaches the resolver');
-	like($r->{'speech'}, qr/person=Brian/, 'the person reaches the resolver');
+	like($r->{'speech'}, qr/person=Casey/, 'the person reaches the resolver');
 	like($r->{'speech'}, qr/device=device123/, 'and the screen device is passed through');
 
 	$c = $controller->('/manager/help/recall');

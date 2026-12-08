@@ -85,8 +85,8 @@ local *subs::home = sub {
 
 # ------------------------------------------------------------ name resolution
 my %resolve = (
-	brian    => { ok => 1, target => { app => 'brian', name => 'Brian' } },
-	jordan   => { ok => 0, reason => 'ambiguous' },
+	casey    => { ok => 1, target => { app => 'casey', name => 'Casey' } },
+	alex   => { ok => 0, reason => 'ambiguous' },
 	calendar => { ok => 1, target => { app => 'appointments' } },
 	mail     => { ok => 1, target => { app => 'mail' } },
 	weather  => { ok => 1, target => { app => 'weather' } },
@@ -143,7 +143,7 @@ sub last_call { return $calls[-1] }
 		ok => 0, confirm => 1, staged => 'friend-1',
 		speech => 'I can make that person a friend. Say yes to confirm.',
 	};
-	foreach my $text ( 'add Brian as a friend', 'make Brian my friend', 'Brian is my friend' ) {
+	foreach my $text ( 'add Casey as a friend', 'make Casey my friend', 'Casey is my friend' ) {
 		@calls = ();
 		my $r = &subs::voice_daily_answer($text, { chip_id => 'watch-a' });
 		ok($r && $r->{'handled'}, '"' . $text . '" is answered');
@@ -152,18 +152,18 @@ sub last_call { return $calls[-1] }
 		my $call = last_call();
 		is($call->{'action'}->{'app'}, 'people', 'the people action is used');
 		is($call->{'action'}->{'do'}, 'friend', 'the friend action is used');
-		is($call->{'action'}->{'params'}->{'app'}, 'brian', 'the resolved person app is passed');
+		is($call->{'action'}->{'params'}->{'app'}, 'casey', 'the resolved person app is passed');
 		is($call->{'action'}->{'params'}->{'value'}, 'friend', 'the value is friend');
 		ok($call->{'opts'}->{'voice'}, 'the turn is marked as voice so it stages');
 	}
 
 	@calls = ();
-	ok(!&subs::voice_daily_answer('add Jordan as a friend', { chip_id => 'watch-a' }),
+	ok(!&subs::voice_daily_answer('add Alex as a friend', { chip_id => 'watch-a' }),
 		'an ambiguous name is left to the Guide');
 	is(scalar @calls, 0, 'an ambiguous name does not reach the write');
 
 	$reply_for{'people/friend'} = { ok => 0, error => 'that app is hidden here' };
-	ok(!&subs::voice_daily_answer('add Brian as a friend', { chip_id => 'watch-a' }),
+	ok(!&subs::voice_daily_answer('add Casey as a friend', { chip_id => 'watch-a' }),
 		'a refused write is left to the Guide');
 }
 
@@ -287,7 +287,7 @@ sub last_call { return $calls[-1] }
 	is($friend->{'kind'}, 'write', 'the friend action is a write');
 	is($friend->{'route'}, '/manager/people/relationship', 'the friend action uses the people route');
 	ok(length($friend->{'confirm'} // ''), 'the friend action confirms');
-	like($friend->{'speech'}->({ ok => 1, app => 'brian', relationship => 'friend' }, {}), qr/Brian is a friend now/, 'the friend speech names the person');
+	like($friend->{'speech'}->({ ok => 1, app => 'casey', relationship => 'friend' }, {}), qr/Casey is a friend now/, 'the friend speech names the person');
 
 	my $pay = help::app_action_find('budget', 'pay_bill');
 	ok($pay, 'the budget pay_bill action is declared');

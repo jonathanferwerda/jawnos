@@ -50,7 +50,7 @@ $db->query('create table settings (app text, setting text, value text, device te
 $db->query('create table notes (uuid text, timestamp text, server_time text, app text, device text, text text, ost text, category text, status text)');
 $db->query("insert into people (app, name, status) values ('jon_ferwerda', 'Jonathan Ferwerda', 'active')");
 $db->query("insert into people (app, name, status) values ('jon_ferwerda', 'Jonathan Ferwerda', 'active')");
-$db->query("insert into people (app, name, status) values ('jordan_blake', 'Jordan Blake', 'active')");
+$db->query("insert into people (app, name, status) values ('alex_morgan', 'Alex Morgan', 'active')");
 my @st = stat($dbfile);
 $gb::database_holder = {
 	server_time => &subs::rightNow(),
@@ -164,44 +164,44 @@ like($answer->{'speech'}, qr/high 6/, 'the answer carries the high');
 # question needs no model. It claims only its own shapes; history keeps
 # "when did I last see <name>".
 {
-	my $target = { ok => 1, target => { app => 'jordan_blake', name => 'Jordan Blake' } };
+	my $target = { ok => 1, target => { app => 'alex_morgan', name => 'Alex Morgan' } };
 	local *subs::guide_resolve_target = sub { return $target };
 	local *Manager::help_app_visible = sub { return 1 };
-	local *subs::format_name = sub { return 'Jordan Blake' };
+	local *subs::format_name = sub { return 'Alex Morgan' };
 	local *subs::person_relationship_value = sub { return 'friend' };
 	local *subs::relationship_label = sub { return 'Friend' };
 	local *subs::saved_birthday_ms = sub { return 1709500000000 };
 	local *subs::contact_lines = sub {
 		my ($kind) = @_;
 		return $kind eq 'phone'
-			? { jordan_blake => [ { value => '555-0100', primary => 1 } ] }
-			: { jordan_blake => [ { value => 'test@example.test', primary => 1 } ] };
+			? { alex_morgan => [ { value => '555-0100', primary => 1 } ] }
+			: { alex_morgan => [ { value => 'test@example.test', primary => 1 } ] };
 	};
-	my $who = &subs::voice_funnel_person_answer('who is jordan blake', { chip_id => 'watch-test' });
+	my $who = &subs::voice_funnel_person_answer('who is alex morgan', { chip_id => 'watch-test' });
 	ok($who && $who->{'handled'}, 'a who question is answered without a model');
 	is($who->{'kind'}, 'person', 'the person answer is kind person');
-	is($who->{'app'}, 'jordan_blake', 'the answer names the person app');
-	like($who->{'speech'}, qr/Jordan Blake is a friend/, 'who names the relationship');
+	is($who->{'app'}, 'alex_morgan', 'the answer names the person app');
+	like($who->{'speech'}, qr/Alex Morgan is a friend/, 'who names the relationship');
 	like($who->{'speech'}, qr/555-0100/, 'who carries the saved phone');
 	like($who->{'speech'}, qr/test\@example\.test/, 'who carries the saved email');
 
-	my $phone = &subs::voice_funnel_person_answer("what's jordan blake's phone number");
+	my $phone = &subs::voice_funnel_person_answer("what's alex morgan's phone number");
 	ok($phone && $phone->{'handled'}, 'a phone question is answered');
 	like($phone->{'speech'}, qr/555-0100/, 'the primary phone line is spoken');
 
-	my $email = &subs::voice_funnel_person_answer("what is jordan blake's email");
+	my $email = &subs::voice_funnel_person_answer("what is alex morgan's email");
 	ok($email && $email->{'handled'}, 'an email question is answered');
 	like($email->{'speech'}, qr/test\@example\.test/, 'the primary email line is spoken');
 
-	my $rel = &subs::voice_funnel_person_answer('how do i know jordan blake');
+	my $rel = &subs::voice_funnel_person_answer('how do i know alex morgan');
 	ok($rel && $rel->{'handled'}, 'a relationship question is answered');
 	like($rel->{'speech'}, qr/as a friend/, 'the relationship word is spoken');
 
-	my $bday = &subs::voice_funnel_person_answer("when is jordan blake's birthday");
+	my $bday = &subs::voice_funnel_person_answer("when is alex morgan's birthday");
 	ok($bday && $bday->{'handled'}, 'a birthday question is answered');
 	like($bday->{'speech'}, qr/birthday is /, 'the birthday is spoken');
 
-	ok(!&subs::voice_funnel_person_answer('when did i last see jordan blake'),
+	ok(!&subs::voice_funnel_person_answer('when did i last see alex morgan'),
 		'history keeps its when-did-i-see turn');
 	ok(!&subs::voice_funnel_person_answer("what's the weather tomorrow"),
 		'weather is not a person question');
@@ -209,12 +209,12 @@ like($answer->{'speech'}, qr/high 6/, 'the answer carries the high');
 		'a non-person request is not claimed');
 
 	$target = { ok => 0, reason => 'ambiguous', candidates => [] };
-	ok(!&subs::voice_funnel_person_answer('who is jordan'),
+	ok(!&subs::voice_funnel_person_answer('who is alex'),
 		'an ambiguous name is left to the Guide');
-	$target = { ok => 1, target => { app => 'jordan_blake', name => 'Jordan Blake' } };
+	$target = { ok => 1, target => { app => 'alex_morgan', name => 'Alex Morgan' } };
 
 	local *Manager::help_app_visible = sub { return 0 };
-	ok(!&subs::voice_funnel_person_answer('who is jordan blake'),
+	ok(!&subs::voice_funnel_person_answer('who is alex morgan'),
 		'a hidden person is left to the Guide');
 }
 
@@ -222,7 +222,7 @@ like($answer->{'speech'}, qr/high 6/, 'the answer carries the high');
 {
 	local *subs::voice_funnel_person_answer = sub { return { handled => 1, kind => 'person', speech => 'Person.' } };
 	local *subs::voice_funnel_history_answer = sub { die 'history ran after person claimed the turn' };
-	my $fast_person = &subs::voice_funnel_fast('who is jordan blake');
+	my $fast_person = &subs::voice_funnel_fast('who is alex morgan');
 	is($fast_person->{'kind'}, 'person', 'the fast path tries person before history');
 }
 
@@ -324,8 +324,8 @@ sub FakeQuery::hashes { return $_[0]->{'rows'} }
 # Shapes another resolver owns are not place questions.
 ok(!&subs::voice_funnel_place_answer("what's the weather tomorrow"), 'weather is not a place question');
 ok(!&subs::voice_funnel_place_answer('add milk to the shopping list'), 'a non-place request is not claimed');
-ok(!&subs::voice_funnel_place_answer("what's jordan blake's phone number"), 'a person question is not claimed');
-ok(!&subs::voice_funnel_place_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+ok(!&subs::voice_funnel_place_answer("what's alex morgan's phone number"), 'a person question is not claimed');
+ok(!&subs::voice_funnel_place_answer('when did i last see alex morgan'), 'history keeps its when-did-i-see turn');
 
 # The fast path reaches the place resolver before the history resolver.
 {
@@ -613,7 +613,7 @@ my $agenda_now = timelocal(0, 0, 15, 2, 11, 2026) * 1000; # Wednesday, December 
 
 	ok(!&subs::voice_funnel_agenda_answer('what are my open tasks'), 'a task question is not an agenda question');
 	ok(!&subs::voice_funnel_agenda_answer("what's due today"), 'a task due today is not an agenda question');
-	ok(!&subs::voice_funnel_agenda_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+	ok(!&subs::voice_funnel_agenda_answer('when did i last see alex morgan'), 'history keeps its when-did-i-see turn');
 	ok(!&subs::voice_funnel_agenda_answer("what's the weather tomorrow"), 'weather is not an agenda question');
 	ok(!&subs::voice_funnel_agenda_answer('where did i go today'), 'a place question is not an agenda question');
 	ok(!&subs::voice_funnel_agenda_answer('what time is it'), 'a clock question is not an agenda question');
@@ -788,7 +788,7 @@ require "$FindBin::Bin/../lib/JawnOS/Manager/Part28.pm";
 {
 	ok(!&subs::voice_funnel_measure_answer("what's the weather tomorrow"), 'weather is not a measure question');
 	ok(!&subs::voice_funnel_measure_answer('add milk to the shopping list'), 'a shopping request is not a measure');
-	ok(!&subs::voice_funnel_measure_answer('when did i last see jordan blake'), 'history keeps its when-did-i-see turn');
+	ok(!&subs::voice_funnel_measure_answer('when did i last see alex morgan'), 'history keeps its when-did-i-see turn');
 	ok(!&subs::voice_funnel_measure_answer('what do i weigh'), 'a plain weigh-in question is left to the Guide');
 }
 

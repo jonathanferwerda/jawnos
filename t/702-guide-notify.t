@@ -88,7 +88,7 @@ my $next_action = '';
 	};
 
 	# No app, a moment inside the timer's length: a Clock notification.
-	$next_action = '{"action":"remind","text":"call Jordan","when":"tomorrow at 9am"}';
+	$next_action = '{"action":"remind","text":"call Alex","when":"tomorrow at 9am"}';
 	my $v = &subs::voice_brain('remind me tomorrow at 9am',
 		{ chip_id => 'watch-loop', ts => $now });
 	ok($v && $v->{'handled'}, 'the reminder is claimed');
@@ -102,7 +102,7 @@ my $next_action = '';
 	is(($act->{'params'} || {})->{'kind'}, 'notification', 'as a notification');
 	is(($act->{'params'} || {})->{'silent'}, 0, 'and is not silent by default');
 	is(($act->{'params'} || {})->{'at'}, $expected_at, 'at the resolved moment');
-	is(($act->{'params'} || {})->{'label'}, 'call Jordan', 'carrying the reminder words');
+	is(($act->{'params'} || {})->{'label'}, 'call Alex', 'carrying the reminder words');
 	is($call->{'opts'}{'voice'}, 1, 'the bridge knows this is a voice turn');
 	is($call->{'opts'}{'chip_id'}, 'watch-loop', 'and which wrist spoke');
 	is(scalar @stage_calls, 0, 'no appointment is staged');

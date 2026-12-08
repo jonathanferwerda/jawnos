@@ -542,8 +542,8 @@ sub _world_pen($low, $clean) {
 
 # ---------------------------------------------------------------- 228 SMS rule
 
-# "If Brian texts me, read it out loud" / "read Brian's texts aloud" / "when
-# Brian texts me read them to me": a rule that reads a named person's incoming
+# "If Casey texts me, read it out loud" / "read Casey's texts aloud" / "when
+# Casey texts me read them to me": a rule that reads a named person's incoming
 # texts. The person must resolve; an unknown or ambiguous name is no answer.
 sub _world_sms_rule($low, $clean) {
 	return undef unless $low =~ /\b(?:texts?|messages?|sms)\b/;

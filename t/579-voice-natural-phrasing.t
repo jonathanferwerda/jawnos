@@ -67,16 +67,16 @@ local *subs::cache_get = sub { undef };
 local *Manager::help_search = sub { return { apps => [] } };
 local *subs::person_relationships = sub {
 	return {
-		brian_blake     => { value => 'friend',   rating => 1 },
+		casey_blake     => { value => 'friend',   rating => 1 },
 		dana_lee        => { value => 'friend',   rating => 1 },
 		stranger_person => { value => 'stranger', rating => 2 },
 	};
 };
 my %GUIDE_TARGET = (
 	programming    => { ok => 1, target => { app => 'programming',  name => 'Programming' } },
-	brian          => { ok => 1, target => { app => 'brian_blake',  name => 'Brian Blake' } },
-	'brian blake'  => { ok => 1, target => { app => 'brian_blake',  name => 'Brian Blake' } },
-	jordan         => { ok => 0, reason => 'ambiguous', candidates => [ {}, {} ] },
+	casey          => { ok => 1, target => { app => 'casey_blake',  name => 'Casey Blake' } },
+	'casey blake'  => { ok => 1, target => { app => 'casey_blake',  name => 'Casey Blake' } },
+	alex         => { ok => 0, reason => 'ambiguous', candidates => [ {}, {} ] },
 );
 local *subs::guide_resolve_target = sub {
 	my ($text, %opts) = @_;
@@ -110,7 +110,7 @@ sub answer_daily  { return &subs::voice_daily_answer($_[0], { chip_id => 'device
 
 # ============================================================ recall
 my @appts;
-my @person_apps = qw(brian_blake dana_lee);
+my @person_apps = qw(casey_blake dana_lee);
 local *subs::db_query = sub {
 	my ($sql) = @_;
 	my $rows = $sql =~ /from\s+people/ ? [ map { { app => $_ } } @person_apps ]
@@ -165,9 +165,9 @@ local *subs::db_query = sub {
 # ---- friends ---------------------------------------------------------------
 {
 	matrix('recall/friends', \&answer_recall, [
-		[ 'who are my friends', 'friends', qr/Brian Blake and Dana Lee/ ],
-		[ q{who's my friend}, 'friends', qr/Brian Blake and Dana Lee/ ],
-		[ 'who are our friends', 'friends', qr/Brian Blake and Dana Lee/ ],
+		[ 'who are my friends', 'friends', qr/Casey Blake and Dana Lee/ ],
+		[ q{who's my friend}, 'friends', qr/Casey Blake and Dana Lee/ ],
+		[ 'who are our friends', 'friends', qr/Casey Blake and Dana Lee/ ],
 		[ 'who are my neighbors', undef ],
 	]);
 }
@@ -176,13 +176,13 @@ local *subs::db_query = sub {
 {
 	my ($begin) = &subs::period_bounds('week', $now - 7 * 86400000);
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $begin + 3600000, duration => '-600000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $begin + 3600000, duration => '-600000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 60000,      duration => '-600000' },
 	);
 	matrix('recall/seen', \&answer_recall, [
-		[ 'who did i see last week', 'seen', qr/Last week you saw Brian Blake/ ],
-		[ 'who did we see last week', 'seen', qr/Brian Blake/ ],
-		[ 'who did i see last week please', 'seen', qr/Brian Blake/ ],
+		[ 'who did i see last week', 'seen', qr/Last week you saw Casey Blake/ ],
+		[ 'who did we see last week', 'seen', qr/Casey Blake/ ],
+		[ 'who did i see last week please', 'seen', qr/Casey Blake/ ],
 		[ 'who did i see', undef ],
 	]);
 }
@@ -190,13 +190,13 @@ local *subs::db_query = sub {
 # ---- unseen ----------------------------------------------------------------
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $now - 60 * 86400000, duration => '-600000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $now - 60 * 86400000, duration => '-600000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 2 * 86400000,  duration => '-600000' },
 	);
 	matrix('recall/unseen', \&answer_recall, [
-		[ q{who haven't i seen in a month}, 'unseen', qr/Brian Blake/ ],
-		[ q{who haven't we seen in a month}, 'unseen', qr/Brian Blake/ ],
-		[ q{who haven't i seen in two weeks}, 'unseen', qr/Brian Blake/ ],
+		[ q{who haven't i seen in a month}, 'unseen', qr/Casey Blake/ ],
+		[ q{who haven't we seen in a month}, 'unseen', qr/Casey Blake/ ],
+		[ q{who haven't i seen in two weeks}, 'unseen', qr/Casey Blake/ ],
 		[ q{who haven't i seen}, undef ],
 	]);
 }
@@ -204,27 +204,27 @@ local *subs::db_query = sub {
 # ---- last talk -------------------------------------------------------------
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'sms',  timestamp => $now - 3 * 86400000 },
-		{ app => 'brian_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
+		{ app => 'casey_blake', type => 'sms',  timestamp => $now - 3 * 86400000 },
+		{ app => 'casey_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
 	);
 	matrix('recall/last_talk', \&answer_recall, [
-		[ 'when did i last talk to brian', 'last_talk', qr/^You last talked to Brian Blake on / ],
-		[ 'when did i last speak with brian', 'last_talk', qr/Brian Blake/ ],
-		[ 'when did i last text brian', 'last_talk', qr/Brian Blake/ ],
-		[ 'when did i last talk to jordan', undef ],
+		[ 'when did i last talk to casey', 'last_talk', qr/^You last talked to Casey Blake on / ],
+		[ 'when did i last speak with casey', 'last_talk', qr/Casey Blake/ ],
+		[ 'when did i last text casey', 'last_talk', qr/Casey Blake/ ],
+		[ 'when did i last talk to alex', undef ],
 	]);
 }
 
 # ---- most time -------------------------------------------------------------
 {
 	@appts = (
-		{ app => 'brian_blake', type => 'stop', timestamp => $now - 60000, duration => '-7200000' },
+		{ app => 'casey_blake', type => 'stop', timestamp => $now - 60000, duration => '-7200000' },
 		{ app => 'dana_lee',    type => 'stop', timestamp => $now - 60000, duration => '-3600000' },
 	);
 	matrix('recall/most_time', \&answer_recall, [
-		[ 'who did i spend the most time with this month', 'most_time', qr/Brian Blake this month, 2 hours/ ],
-		[ 'who did we spend the most time with this month', 'most_time', qr/Brian Blake/ ],
-		[ 'please tell me who did i spend the most time with this month', 'most_time', qr/Brian Blake/ ],
+		[ 'who did i spend the most time with this month', 'most_time', qr/Casey Blake this month, 2 hours/ ],
+		[ 'who did we spend the most time with this month', 'most_time', qr/Casey Blake/ ],
+		[ 'please tell me who did i spend the most time with this month', 'most_time', qr/Casey Blake/ ],
 		[ 'who did i spend the most time with', undef ],
 	]);
 }
@@ -339,14 +339,14 @@ local *subs::db_query = sub {
 	local *subs::db_query = sub {
 		my ($sql) = @_;
 		my $rows = $sql =~ /from settings/
-			? [ { app => 'home', value => $home }, { app => 'white_pine_trail', value => $trail } ]
+			? [ { app => 'home', value => $home }, { app => 'river_trail', value => $trail } ]
 			: [];
 		return bless { rows => $rows }, 'FakeQuery';
 	};
 	matrix('travel/distance', \&answer_travel, [
-		[ 'how far is the white pine trail from home', 'distance', qr/^White Pine Trail is about 5\.6 km from home\.$/ ],
-		[ 'how far is it to the white pine trail', 'distance', qr/from where you are/ ],
-		[ 'how far is home from the white pine trail', 'distance', qr/^Home is about 5\.6 km from White Pine Trail\.$/ ],
+		[ 'how far is the river trail from home', 'distance', qr/^River Trail is about 5\.6 km from home\.$/ ],
+		[ 'how far is it to the river trail', 'distance', qr/from where you are/ ],
+		[ 'how far is home from the river trail', 'distance', qr/^Home is about 5\.6 km from River Trail\.$/ ],
 		[ 'how far is the submarine from home', undef ],
 	]);
 }
@@ -442,13 +442,13 @@ sub video_file {
 			speech => 'I can make that person a friend. Say yes to confirm.' };
 	};
 	matrix('daily/friend', \&answer_daily, [
-		[ 'add brian as a friend', 'friend', qr/Say yes to confirm/,
-			sub { is($_[0] && $calls[-1]->{'action'}->{'params'}->{'app'}, 'brian_blake', 'the person reaches the write') } ],
-		[ 'make brian my friend', 'friend', qr/Say yes to confirm/ ],
-		[ 'brian is my friend', 'friend', qr/Say yes to confirm/ ],
+		[ 'add casey as a friend', 'friend', qr/Say yes to confirm/,
+			sub { is($_[0] && $calls[-1]->{'action'}->{'params'}->{'app'}, 'casey_blake', 'the person reaches the write') } ],
+		[ 'make casey my friend', 'friend', qr/Say yes to confirm/ ],
+		[ 'casey is my friend', 'friend', qr/Say yes to confirm/ ],
 	]);
 	@calls = ();
-	ok(!defined answer_daily('add jordan as a friend'), 'an ambiguous name is left to the Guide');
+	ok(!defined answer_daily('add alex as a friend'), 'an ambiguous name is left to the Guide');
 	is(scalar @calls, 0, 'an ambiguous name does not reach the write');
 }
 
@@ -518,7 +518,7 @@ sub video_file {
 		my ($sql) = @_;
 		my $rows = $sql =~ /from\s+people/ ? [ map { { app => $_ } } @person_apps ]
 			: $sql =~ /from\s+appointments/ ? [
-				{ app => 'brian_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
+				{ app => 'casey_blake', type => 'stop', subtype => 'phone', timestamp => $now - 86400000 },
 			] : [];
 		return bless { rows => $rows }, 'FakeQuery';
 	};
@@ -533,8 +533,8 @@ sub video_file {
 	ok(!defined answer_recall('how far did i walk today'), 'walk distance is not a recall shape');
 
 	# "when did I last see" belongs to history; recall must not claim it.
-	ok(!defined answer_recall('when did i last see brian'), 'when did i last see stays with history');
-	ok(!defined answer_travel('when did i last see brian'), 'when did i last see is not a departure');
+	ok(!defined answer_recall('when did i last see casey'), 'when did i last see stays with history');
+	ok(!defined answer_travel('when did i last see casey'), 'when did i last see is not a departure');
 
 	# "where am I" belongs to place; travel's named moment must decline it.
 	ok(!defined answer_travel('where am i'), 'where am i stays with place');

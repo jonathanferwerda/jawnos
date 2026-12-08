@@ -334,7 +334,7 @@ sub _travel_nearest_plate($lat, $lon, $device) {
 
 # ---------------------------------------------------------------- place to place
 
-# "how far is the White Pine Trail from home" / "how far is it to the White
+# "how far is the River Trail from home" / "how far is it to the White
 # Pine Trail". The target is a measured place; the source is home, where the
 # person is now, or another measured place. An unknown or ambiguous place, or
 # a missing home plate, returns undef so the Guide can ask.
@@ -475,7 +475,7 @@ sub _travel_place_name($name) {
 }
 
 # The comparison key for an app name: lower case, with underscores and runs
-# of space read as one space, so white_pine_trail and "White Pine Trail" agree.
+# of space read as one space, so river_trail and "River Trail" agree.
 sub _travel_name_key($name) {
 	my $k = lc(defined $name ? $name : '');
 	$k =~ s/[\x{2018}\x{2019}]/'/g;
