@@ -25,7 +25,8 @@ my $root = root();
 
 subs::preload($_) for qw(
 	ui format_name unformat_name setting_grabber setting_setter rightNow
-	signatorial_designer access_app_for_path db_query
+	signatorial_designer access_app_for_path db_query db_delete
+	random_string_creator tombstone_writer
 );
 
 require "$root/perl/help.pl";
@@ -385,6 +386,7 @@ for my $expect (
 	[ 'get',  '/manager/stage/devices',        53104, 'action_53104' ],
 	[ 'post', '/manager/stage/device',         53105, 'action_53105' ],
 	[ 'post', '/manager/stage/device/command', 53106, 'action_53106' ],
+	[ 'post', '/manager/stage/delete',         53107, 'action_53107' ],
 ) {
 	my ($method, $path, $id, $action) = @$expect;
 	my $row = $route{ $method . ' ' . $path };
@@ -398,6 +400,7 @@ for my $expect (
 ok(defined &Manager::action_53104, 'the device list action is defined');
 ok(defined &Manager::action_53105, 'the device save action is defined');
 ok(defined &Manager::action_53106, 'the device command action is defined');
+ok(defined &Manager::action_53107, 'the delete action is defined');
 
 # ------------------------------------------------------- the new controllers
 {
@@ -440,6 +443,72 @@ ok(defined &Manager::action_53106, 'the device command action is defined');
 	Manager::action_53106($missing);
 	is($missing->{'json'}{'ok'}, 0, 'a command with no capability is refused');
 	like($missing->{'json'}{'error'}, qr/names no capability/, 'and says why');
+}
+
+# ------------------------------------------------------------------ delete
+# A device has no seed, so the row is the identity. A row saved before the uuid
+# column was written gets one at delete time, so the tombstone always names an
+# uuid the merge (and a peer) can match. The second delete is idempotent.
+my $delete_saved = JawnOS::Stage::Devices::stage_device_save({
+	name => 'Delete Probe', room => 'Hall', kind => 'tv', driver => 'ir',
+	address => 'chip-delete', capabilities => [ 'power' ],
+	remotes => { power => 'Delete Power' },
+});
+ok($delete_saved->{'ok'}, 'a device to delete saves');
+my $before_delete = scalar @{ JawnOS::Stage::Devices::stage_device_list() };
+
+my $device_gone = JawnOS::Stage::Devices::stage_device_delete({ name => 'Delete Probe' });
+ok($device_gone->{'ok'}, 'a device deletes by name');
+is($device_gone->{'deleted'}, 1, 'removing the row');
+is($device_gone->{'name'}, 'delete_probe', 'naming the device');
+ok(length($device_gone->{'uuid'} // ''), 'and tombstoning a uuid');
+ok(!JawnOS::Stage::Devices::stage_device_get('delete_probe'), 'so it is gone from the registry');
+is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, $before_delete - 1,
+	'and the list is one shorter');
+
+my @device_tomb = @{ subs::db_query(
+	q{select tbl, app, uuid, scope from sync_log where tbl = 'stage_device' and uuid = ?},
+	$device_gone->{'uuid'} // '')->hashes };
+is(scalar @device_tomb, 1, 'one durable tombstone was written');
+is($device_tomb[0]{'tbl'}, 'stage_device', 'for the device table');
+is($device_tomb[0]{'app'}, 'stage', 'under the stage app');
+is($device_tomb[0]{'scope'}, 'single', 'with the single-row scope the merge honours');
+
+my $device_again = JawnOS::Stage::Devices::stage_device_delete({ name => 'delete_probe' });
+ok($device_again->{'ok'}, 'a second delete is not an error');
+is($device_again->{'deleted'}, 0, 'it deletes nothing');
+is($device_again->{'already'}, 1, 'and says the record was already gone');
+is(scalar @{ subs::db_query(
+	q{select 1 from sync_log where tbl = 'stage_device' and uuid = ?},
+	$device_gone->{'uuid'} // '')->hashes }, 1, 'and writes no second tombstone');
+
+# A caller-supplied uuid is the identity the delete names.
+JawnOS::Stage::Devices::stage_device_save({
+	name => 'Uuid Probe', kind => 'tv', driver => 'ir', uuid => 'uuid-probe-one',
+	address => 'chip-u', capabilities => [ 'power' ], remotes => { power => 'Uuid Power' },
+});
+my $by_uuid = JawnOS::Stage::Devices::stage_device_delete({ uuid => 'uuid-probe-one' });
+ok($by_uuid->{'ok'}, 'a device deletes by uuid');
+is($by_uuid->{'deleted'}, 1, 'removing the row');
+is($by_uuid->{'uuid'}, 'uuid-probe-one', 'and echoing the uuid');
+ok(!JawnOS::Stage::Devices::stage_device_get('uuid_probe'), 'so it is gone from the registry');
+
+# The route reaches the same delete path.
+JawnOS::Stage::Devices::stage_device_save({
+	name => 'Route Delete', kind => 'tv', driver => 'ir',
+	address => 'chip-rd', capabilities => [ 'power' ], remotes => { power => 'Route Del' },
+});
+{
+	my $c = FakeStageDevicesC->new({ kind => 'device', name => 'Route Delete' });
+	Manager::action_53107($c);
+	is($c->{'json'}{'ok'}, 1, 'the delete route deletes a device');
+	is($c->{'json'}{'deleted'}, 1, 'reporting the row');
+	ok(!JawnOS::Stage::Devices::stage_device_get('route_delete'), 'and the device is gone');
+
+	my $missing = FakeStageDevicesC->new({ kind => 'device' });
+	Manager::action_53107($missing);
+	is($missing->{'json'}{'ok'}, 0, 'a delete that names nothing is refused');
+	like($missing->{'json'}{'error'}, qr/names no record/, 'and says why');
 }
 
 done_testing();

@@ -22,8 +22,9 @@ package JawnOS::Stage::Store;
 #
 #   * An empty scene/mode table reads as the seed (three scenes, the compiled
 #     mode catalogue). A read never writes the seed; the first save writes the
-#     whole seed list plus the new row, so the samples survive until a later
-#     delete/tombstone slice.
+#     whole seed list plus the new row. A delete materializes the surviving seed
+#     with stable uuids before removing the named one, and every read honours the
+#     durable `single` tombstone, so a deleted sample cannot reappear.
 #   * A save may carry the whole record or only the fields it changes; omitted
 #     `steps`/`modes`/`params` are kept, not silently cleared. `version` moves on
 #     and `updated` is stamped.
@@ -208,6 +209,72 @@ sub _scene_match {
 	return _scene_key($scene->{'room'} // '') eq $room_key ? 1 : 0;
 }
 
+# ------------------------------------------------------------- tombstones
+# A delete writes a durable `single` tombstone into sync_log before the row
+# goes, so a peer that still holds the row cannot hand it back: the merge in
+# Manager::Part17 drops any row whose uuid a `single` tombstone names. The
+# entry also carries the stored name, which is what lets a read hide a seed or
+# a legacy settings row that has no uuid of its own.
+sub _stage_tombstones {
+	my ($table) = @_;
+	my %deleted = (uuid => {}, name => {});
+	my $rows = eval {
+		&subs::db_query(
+			q{select uuid, additional from sync_log where tbl = ? and coalesce(scope, '') = 'single'},
+			$table,
+		)->hashes;
+	} || [];
+	for my $row ( @{ $rows } ) {
+		next unless ref $row eq 'HASH';
+		my $uuid = _text($row->{'uuid'});
+		$deleted{'uuid'}{$uuid} = 1 if length $uuid;
+		my $extra = eval { decode_json($row->{'additional'} // '') };
+		next unless ref $extra eq 'HASH';
+		my $name = _scene_key($extra->{'name'} // '');
+		$deleted{'name'}{$name} = 1 if length $name;
+	}
+	return \%deleted;
+}
+
+sub _stage_tombstone {
+	my ($table, $uuid, $name) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	my $ok = eval {
+		&subs::tombstone_writer({
+			table      => $table,
+			app        => 'stage',
+			uuid       => $uuid,
+			scope      => 'single',
+			additional => { name => $name },
+		});
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+# A seed scene is code, not a row. Every machine derives the same uuid for a
+# seed name, so one house's tombstone matches the row a peer materialized from
+# its own seed.
+sub _seed_uuid {
+	my ($name) = @_;
+	my $key = _scene_key($name);
+	return '' unless length $key;
+	return 'stage_scene_seed_' . $key;
+}
+
+# The stable uuid for a row that is the pristine seed (no version yet). A scene
+# the caller saved keeps its own uuid, so a deliberate re-add after a delete is
+# a new row, never the tombstoned identity.
+sub _seed_uuid_for_row {
+	my ($row) = @_;
+	return '' unless ref $row eq 'HASH';
+	return '' if defined $row->{'version'};
+	my $key = _scene_key($row->{'name'} // '');
+	return '' unless length $key;
+	my %seed = map { _scene_key($_->{'name'} // '') => 1 } @{ stage_scene_seed() };
+	return $seed{$key} ? _seed_uuid($key) : '';
+}
+
 # ------------------------------------------------------------------- scenes
 
 # Seeded scenes are data, not code: a room, a room mode and an ordered step list.
@@ -299,8 +366,12 @@ sub _scene_exists {
 }
 
 sub _scene_insert {
-	my ($scene, $position) = @_;
-	my $row = _scene_row($scene, $position, ($scene->{'uuid'} // _uuid()));
+	my ($scene, $position, $uuid) = @_;
+	my %copy = %{ $scene };
+	my $row_uuid = (defined $uuid && length $uuid) ? $uuid : ($scene->{'uuid'} // _uuid());
+	# An explicit uuid is storage, not part of the scene payload.
+	delete $copy{'uuid'} if defined $uuid && length $uuid;
+	my $row = _scene_row(\%copy, $position, $row_uuid);
 	$row->{'server_time'} = _now();
 	$row->{'ost'} = _now();
 	return eval { &subs::db_insert('stage_scene', $row) ? 1 : 0 } ? 1 : 0;
@@ -315,8 +386,15 @@ sub _scene_update {
 }
 
 sub _scene_rows {
+	my ($deleted) = @_;
+	$deleted = _stage_tombstones('stage_scene') unless ref $deleted eq 'HASH';
 	my $rows = eval { &subs::db_query('select * from stage_scene order by position, rowid')->hashes } || [];
-	return [ map { _scene_from_row($_) } @{ $rows } ];
+	my @scenes;
+	for my $row ( @{ $rows } ) {
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _text($row->{'uuid'}) };
+		push @scenes, _scene_from_row($row);
+	}
+	return \@scenes;
 }
 
 # Copy the old settings collection into the empty table once. It does not write
@@ -325,9 +403,12 @@ sub _backfill_scenes {
 	return if _scene_count() > 0;
 	my $legacy = _legacy_list('stage_scene', 'all');
 	return unless @{ $legacy };
+	my $deleted = _stage_tombstones('stage_scene');
 	my $position = 0;
 	for my $scene ( @{ $legacy } ) {
 		next unless ref $scene eq 'HASH';
+		my $key = _scene_key($scene->{'name'} // '');
+		next if length $key && $deleted->{'name'}{$key};
 		_scene_insert($scene, $position++);
 	}
 	return;
@@ -339,16 +420,28 @@ sub stage_scene_list {
 	_ensure_schema();
 	_backfill_scenes();
 
-	my $list = _scene_rows();
+	my $deleted = _stage_tombstones('stage_scene');
+	my $list = _scene_rows($deleted);
 	my %have = map { _scene_key($_->{'name'} // '') => 1 } @{ $list };
 	for my $legacy ( @{ _legacy_list('stage_scene', 'all') } ) {
 		my $key = _scene_key($legacy->{'name'} // '');
 		next unless length $key;
+		next if $deleted->{'name'}{$key};
 		next if $have{$key}++;
 		push @{ $list }, $legacy;
 	}
 	return $list if @{ $list };
-	return stage_scene_seed();
+
+	# The seed is what an empty table reads as. A seed the house deleted must
+	# stay deleted, so the fallback drops every name (or stable uuid) a
+	# tombstone holds.
+	my @seed = grep {
+		my $key = _scene_key($_->{'name'} // '');
+		length $key
+			&& !$deleted->{'name'}{$key}
+			&& !$deleted->{'uuid'}{ _seed_uuid($key) }
+	} @{ stage_scene_seed() };
+	return \@seed;
 }
 
 sub stage_scene_get {
@@ -361,9 +454,92 @@ sub stage_scene_get {
 	return $scene;
 }
 
+# A seed has no row to delete. Materialize the surviving seed with its stable
+# uuid first: the delete then has an identity to tombstone, and the other
+# samples stay rows instead of an empty-table fallback that would recreate the
+# deleted one on the next read.
+sub _scene_materialize_seed {
+	return 0 if _scene_count() > 0;
+	my $deleted = _stage_tombstones('stage_scene');
+	my $position = 0;
+	my $wrote = 0;
+	for my $seed ( @{ stage_scene_seed() } ) {
+		my $key = _scene_key($seed->{'name'} // '');
+		next if length $key && $deleted->{'name'}{$key};
+		my $uuid = _seed_uuid($key);
+		next if length $uuid && $deleted->{'uuid'}{$uuid};
+		my %row = %{ $seed };
+		$wrote++ if _scene_insert(\%row, $position++, $uuid);
+	}
+	return $wrote;
+}
+
+# Delete one stored scene by name (optionally narrowed by room) or by uuid.
+# The tombstone is written before the row is removed: a delete that only
+# touched the local table would be handed back by the next peer pull.
+# A second delete is idempotent (`deleted => 0`), not an error.
+sub stage_scene_delete {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _scene_key($spec->{'name'} // '');
+	my $uuid = _text($spec->{'uuid'});
+	my $room = _scene_key($spec->{'room'} // '');
+	return { ok => 0, error => 'a scene delete needs a name or a uuid' }
+		unless length $name || length $uuid;
+
+	_ensure_schema();
+	_backfill_scenes();
+	# A seed is not a row until this moment; give it one so it can be deleted.
+	_scene_materialize_seed();
+
+	my $deleted = _stage_tombstones('stage_scene');
+	my $rows = eval { &subs::db_query('select uuid, name, room from stage_scene order by position, rowid')->hashes } || [];
+	my $row;
+	for my $candidate ( @{ $rows } ) {
+		next unless ref $candidate eq 'HASH';
+		if (length $uuid) {
+			next unless _text($candidate->{'uuid'}) eq $uuid;
+		}
+		else {
+			next unless _scene_key($candidate->{'name'} // '') eq $name;
+			next if length $room && _scene_key($candidate->{'room'} // '') ne $room;
+		}
+		$row = $candidate;
+		last;
+	}
+
+	unless ($row) {
+		# A tombstone that already names this record is a completed delete, not
+		# a miss: the second call answers `deleted => 0`.
+		my $held = (length $uuid && $deleted->{'uuid'}{$uuid})
+			|| (length $name && $deleted->{'name'}{$name});
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_scene',
+			name => $name, uuid => $uuid, count => _scene_count(),
+		} if $held;
+		return { ok => 0, error => length $uuid
+			? 'no stored scene has that uuid'
+			: "no scene named '$name'" };
+	}
+
+	my $target_uuid = _text($row->{'uuid'});
+	my $target_name = _scene_key($row->{'name'} // '');
+	return { ok => 0, error => 'the scene has no uuid to tombstone' }
+		unless length $target_uuid;
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone('stage_scene', $target_uuid, $target_name);
+	my $removed = eval { &subs::db_delete('stage_scene', { uuid => $target_uuid }) };
+	return { ok => 0, error => 'the scene could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_scene',
+		uuid => $target_uuid, name => $target_name, count => _scene_count(),
+	};
+}
+
 # Save one scene, keyed by its name. The first save starts from the seed when the
-# table is empty, so the three sample scenes stay until a later slice can delete
-# them. A save replaces the same name in place and increments `version`.
+# table is empty, so the three sample scenes stay rows (and can be deleted like
+# any other row afterwards). A save replaces the same name in place and
+# increments `version`.
 sub stage_scene_save {
 	my ($scene) = @_;
 	return { ok => 0, error => 'a scene must be an object' } unless ref $scene eq 'HASH';
@@ -426,11 +602,13 @@ sub stage_scene_save {
 
 	my $ok;
 	if (_scene_count() == 0) {
-		# First save: the seed (or the legacy rows) plus the new scene.
+		# First save: the seed (or the legacy rows) plus the new scene. A pristine
+		# seed row gets its stable uuid, so a later delete matches on every peer.
 		my $position = 0;
 		$ok = 1;
 		for my $row ( @{ $list } ) {
-			$ok = 0 unless _scene_insert($row, $position++);
+			my $uuid = _seed_uuid_for_row($row);
+			$ok = 0 unless _scene_insert($row, $position++, $uuid);
 		}
 	}
 	elsif (_scene_exists($name)) {
@@ -453,11 +631,13 @@ sub stage_mode_list {
 	_ensure_schema();
 	_backfill_modes();
 
-	my $list = _mode_rows();
+	my $deleted = _stage_tombstones('stage_mode');
+	my $list = _mode_rows($deleted);
 	my %have = map { _scene_key($_->{'name'} // '') => 1 } @{ $list };
 	for my $legacy ( @{ _legacy_list('stage_mode', 'all') } ) {
 		my $key = _scene_key($legacy->{'name'} // '');
 		next unless length $key;
+		next if $deleted->{'name'}{$key};
 		next if $have{$key}++;
 		push @{ $list }, $legacy;
 	}
@@ -469,7 +649,7 @@ sub stage_mode_list {
 		map {
 			my %row = %{ $definitions{$_} };
 			{ name => $_, %row };
-		} sort keys %definitions
+		} grep { !$deleted->{'name'}{ _scene_key($_) } } sort keys %definitions
 	];
 }
 
@@ -479,6 +659,79 @@ sub stage_mode_get {
 	return undef unless length $key;
 	my ($mode) = grep { _scene_key($_->{'name'} // '') eq $key } @{ stage_mode_list() };
 	return $mode;
+}
+
+sub _mode_is_compiled {
+	my ($name) = @_;
+	my $key = _scene_key($name);
+	return 0 unless length $key;
+	require JawnOS::Stage::Mode;
+	my %definitions = JawnOS::Stage::Mode::stage_mode_definitions();
+	return exists $definitions{$key} ? 1 : 0;
+}
+
+# Delete one stored mode by name or uuid. A compiled mode that has no stored row
+# is refused: the catalogue is code, and removing the code's name here would only
+# make it read back from the compiled fallback. Save an override to change it, or
+# delete the stored override to drop it from the catalogue while any stored row
+# remains. Like a scene, the tombstone is written before the row goes, and a
+# second delete answers `deleted => 0`.
+sub stage_mode_delete {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _scene_key($spec->{'name'} // '');
+	my $uuid = _text($spec->{'uuid'});
+	return { ok => 0, error => 'a mode delete needs a name or a uuid' }
+		unless length $name || length $uuid;
+
+	_ensure_schema();
+	_backfill_modes();
+
+	my $deleted = _stage_tombstones('stage_mode');
+	my $rows = eval { &subs::db_query('select uuid, name from stage_mode order by priority, rowid')->hashes } || [];
+	my $row;
+	for my $candidate ( @{ $rows } ) {
+		next unless ref $candidate eq 'HASH';
+		if (length $uuid) {
+			next unless _text($candidate->{'uuid'}) eq $uuid;
+		}
+		else {
+			next unless _scene_key($candidate->{'name'} // '') eq $name;
+		}
+		$row = $candidate;
+		last;
+	}
+
+	unless ($row) {
+		my $held = (length $uuid && $deleted->{'uuid'}{$uuid})
+			|| (length $name && $deleted->{'name'}{$name});
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_mode',
+			name => $name, uuid => $uuid, count => _mode_count(),
+		} if $held;
+		if (!length $uuid && _mode_is_compiled($name)) {
+			return {
+				ok => 0, compiled => 1, table => 'stage_mode', name => $name,
+				error => "the compiled mode '$name' cannot be deleted; save an override first",
+			};
+		}
+		return { ok => 0, error => length $uuid
+			? 'no stored mode has that uuid'
+			: "no mode named '$name'" };
+	}
+
+	my $target_uuid = _text($row->{'uuid'});
+	my $target_name = _scene_key($row->{'name'} // '');
+	return { ok => 0, error => 'the mode has no uuid to tombstone' }
+		unless length $target_uuid;
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone('stage_mode', $target_uuid, $target_name);
+	my $removed = eval { &subs::db_delete('stage_mode', { uuid => $target_uuid }) };
+	return { ok => 0, error => 'the mode could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_mode',
+		uuid => $target_uuid, name => $target_name, count => _mode_count(),
+	};
 }
 
 # A mode row keeps its compiled/edited definition in `values` as one flat JSON
@@ -545,17 +798,27 @@ sub _mode_update {
 }
 
 sub _mode_rows {
+	my ($deleted) = @_;
+	$deleted = _stage_tombstones('stage_mode') unless ref $deleted eq 'HASH';
 	my $rows = eval { &subs::db_query('select * from stage_mode order by priority, rowid')->hashes } || [];
-	return [ map { _mode_from_row($_) } @{ $rows } ];
+	my @modes;
+	for my $row ( @{ $rows } ) {
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _text($row->{'uuid'}) };
+		push @modes, _mode_from_row($row);
+	}
+	return \@modes;
 }
 
 sub _backfill_modes {
 	return if _mode_count() > 0;
 	my $legacy = _legacy_list('stage_mode', 'all');
 	return unless @{ $legacy };
+	my $deleted = _stage_tombstones('stage_mode');
 	my $position = 0;
 	for my $mode ( @{ $legacy } ) {
 		next unless ref $mode eq 'HASH';
+		my $key = _scene_key($mode->{'name'} // '');
+		next if length $key && $deleted->{'name'}{$key};
 		_mode_insert($mode, $position++);
 	}
 	return;

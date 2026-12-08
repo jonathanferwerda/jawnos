@@ -8,10 +8,10 @@ The public API is unchanged, so no caller moved:
 | Function | Meaning |
 |---|---|
 | `stage_scene_seed` | the three sample scenes |
-| `stage_scene_list` / `get` / `save` | scene catalogue, lookup, create/update |
-| `stage_mode_list` / `get` / `save` | stored mode catalogue |
+| `stage_scene_list` / `get` / `save` / `delete` | scene catalogue, lookup, create/update, delete |
+| `stage_mode_list` / `get` / `save` / `delete` | stored mode catalogue |
 | `stage_run_list` / `save` | this machine's run history |
-| `stage_device_list` / `get` / `save` | device registry, lookup, create/update |
+| `stage_device_list` / `get` / `save` / `delete` | device registry, lookup, create/update, delete |
 | `stage_store_machine` | the signatorial a run belongs to |
 
 Scene, mode and device functions live in `lib/JawnOS/Stage/Store.pm`, except the
@@ -83,14 +83,72 @@ runs before the boot migration still works.
 - An empty scene table reads as the three seeded scenes; an empty mode table reads
   as the compiled `JawnOS::Stage::Mode` catalogue. **A read does not write the
   seed.**
-- The first save writes the seed list plus the new row, so the samples survive
-  until a later delete/tombstone slice.
+- The first save writes the seed list plus the new row, so the samples survive a
+  save. A delete materializes the surviving seed first (below).
 - A save may carry the whole record or only the fields it changes. Omitted
   `steps`/`modes`/`params` are kept, `version` moves on and `updated` is stamped.
 - A save that names a `version` the stored row has left is refused without
   writing: `{ ok => 0, stale => 1, error, version, scene|mode|device }`. A save
   that omits `version` keeps the old last-writer-wins behaviour. A new row starts
   at version 1. This applies to scenes, modes and devices.
+
+## Delete and tombstones
+
+Each delete sits behind the same table-backed API: `stage_scene_delete` and
+`stage_mode_delete` in `lib/JawnOS/Stage/Store.pm`, `stage_device_delete` in
+`lib/JawnOS/Stage/Devices.pm`, reached through
+`POST /manager/stage/delete` (`kind` = `scene`/`mode`/`device`, plus `name` or
+`uuid`, and an optional `room`). The page itself is unchanged.
+
+- The target is found by `uuid`, or by name; a room narrows a scene or device.
+- The delete writes a durable `single` tombstone into `sync_log`
+  (`tbl` = the Stage table, `app` = `stage`, `uuid`, `scope` = `single`, and the
+  stored name in `additional`) **before** removing the row. The merge in
+  `Manager::Part17` drops any incoming row whose uuid a `single` tombstone names,
+  which is what stops a peer handing the record back; a local-only delete would
+  not survive the next pull. The tombstone also reaches peers through
+  `/manager/sync_tombstones`.
+- The result is `{ ok => 1, deleted => 1, table, uuid, name, count }`. A second
+  delete finds no row but a matching tombstone and answers
+  `{ ok => 1, deleted => 0, already => 1, ... }`; it is not an error and writes no
+  second tombstone. An unknown record with no tombstone is an error.
+- A read honours the tombstone as well: a stored row whose uuid is tombstoned is
+  skipped, and a legacy settings row or seed whose name is tombstoned is skipped.
+
+### The seeded scene
+
+`stage_scene_list` returns the three seeded scenes when the table is empty, so a
+seed has no row to delete by name. `stage_scene_delete` first materializes the
+surviving seed as rows with stable uuids (`stage_scene_seed_<name>`, the same on
+every machine), then tombstones and removes the named one. The other samples stay
+rows, and the empty-table fallback drops every tombstoned seed name/uuid, so a
+deleted seed does not reappear on the next read. A later save under a deleted
+seed's name creates a new row with a new uuid, not the tombstoned identity.
+
+### The compiled mode
+
+The compiled catalogue in `JawnOS::Stage::Mode` is code. A compiled mode with no
+stored row has nothing to tombstone, so `stage_mode_delete` refuses it:
+`{ ok => 0, compiled => 1, error => "the compiled mode '<name>' cannot be deleted;
+save an override first" }`. Save an override to change it. Once a stored row
+exists (the first mode save writes the compiled catalogue plus the saved row),
+deleting that row removes the entry from the catalogue, because the compiled
+fallback only answers an empty table; a house with other stored modes does not
+see the compiled definition return. Hiding a compiled mode outright would need a
+suppression row, which is not built.
+
+### Tombstones and older peers
+
+The tombstone uuid matches a peer's copy only when both machines gave the record
+the same uuid. Seed scenes use a stable uuid only once a machine runs this code;
+a peer that saved a seed under the older code has a different uuid, so the name
+in `additional` is what holds back its legacy settings row, while a stored table
+row from that peer is matched by uuid alone. A deliberately re-added record is a
+new uuid and is never blocked by the old tombstone.
+
+Tombstones are kept until every known remote machine has confirmed reading past
+them (`tombstone_purge`); with no remote machines the log clears wholesale. Until
+then they are the durable record of the delete.
 
 ## Backfill and the cross-version caveat
 
@@ -105,12 +163,15 @@ app => 'stage', setting => 'stage_device', device => 'all'
 
 When a table is empty and the matching old row exists, a read copies it into the
 table once (the run backfill is per machine). The copy is idempotent: it only runs
-while the table has no rows, so a second read does not duplicate anything.
+while the table has no rows, so a second read does not duplicate anything. The
+backfill skips a name a tombstone holds, so a deleted record in an old settings
+row is not imported back.
 
 While a legacy row still exists, a scene or mode read also adds any **name** the
 table does not already hold. The table wins for every name it contains. This keeps
-a peer on the previous build able to contribute a new mode or scene. The device
-read is table-only: its backfill is the one import.
+a peer on the previous build able to contribute a new mode or scene. A tombstoned
+name is skipped here too. The device read is table-only: its backfill is the one
+import.
 
 **Caveat.** A peer on the older build that edits a row the table already holds is
 not seen: its settings write is ignored because the table is authoritative for
@@ -129,9 +190,11 @@ settings row except that one-time backfill.
 ## Tests
 
 - `t/741-stage-store.t` — seed read, scene save/merge/version and stale refusal,
-  mode save/version and stale refusal, run order/cap/machine filter, and the
-  one-time backfill from an old settings row.
+  mode save/version and stale refusal, run order/cap/machine filter, the
+  one-time backfill from an old settings row, and the delete/tombstone path: a
+  deleted seed does not reappear, a second delete is idempotent, one `single`
+  tombstone per uuid, a compiled mode is refused, and a stored override deletes.
 - `t/744-stage-devices.t` — the table-backed device registry, validation and
-  normalization, partial save, version and stale refusal, the drivers, and the
-  page/routes.
+  normalization, partial save, version and stale refusal, the drivers, the
+  page/routes, and device delete by name/uuid with an idempotent second call.
 - `t/748-stage-tables.t` — schema shape, columns, indexes and sync discovery.

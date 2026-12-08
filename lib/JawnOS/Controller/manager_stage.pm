@@ -186,6 +186,45 @@ sub action_53106 {
 	));
 }
 
+# POST /manager/stage/delete
+#
+# Delete one stored scene, mode or device. `kind` names the collection and
+# `name` (or `uuid`) the record; a room narrows a scene or device of the same
+# name. The store writes a durable `single` tombstone before it removes the row,
+# so a peer cannot hand it back. A second delete is idempotent (`deleted => 0`);
+# a compiled mode with no stored row is refused rather than hidden.
+sub action_53107 {
+	my $c = shift;
+	my $kind = lc &stage_param($c, 'kind');
+	my $name = &stage_param($c, 'name');
+	my $uuid = &stage_param($c, 'uuid');
+	my $room = &stage_param($c, 'room');
+	if (!length $name && !length $uuid) {
+		$c->render(json => { ok => 0, error => 'the delete names no record' });
+		return;
+	}
+
+	my $spec = { name => $name, uuid => $uuid, room => $room };
+	if ($kind eq 'scene') {
+		require JawnOS::Stage::Store;
+		$c->render(json => JawnOS::Stage::Store::stage_scene_delete($spec));
+	}
+	elsif ($kind eq 'mode') {
+		require JawnOS::Stage::Store;
+		$c->render(json => JawnOS::Stage::Store::stage_mode_delete($spec));
+	}
+	elsif ($kind eq 'device') {
+		require JawnOS::Stage::Devices;
+		$c->render(json => JawnOS::Stage::Devices::stage_device_delete($spec));
+	}
+	else {
+		$c->render(json => {
+			ok    => 0,
+			error => "unknown kind '$kind' (scene, mode or device)",
+		});
+	}
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {

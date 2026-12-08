@@ -6,7 +6,7 @@ package JawnOS::Stage::Devices;
 # setting => 'stage_device', device => 'all') and now lives in the `stage_device`
 # table. The public API is unchanged and still table-shaped:
 #
-#   stage_device_list/get/save
+#   stage_device_list/get/save/delete
 #
 # Definitions are house-wide, exactly like scenes and modes. A device record is:
 #
@@ -27,6 +27,9 @@ package JawnOS::Stage::Devices;
 #
 # There is deliberately no seed and no fake hardware. An empty registry is a
 # valid registry; the page says "No devices yet" rather than inventing a TV.
+#
+# A delete writes a durable `single` tombstone before the row goes (devices have
+# no seed, so the row is the only identity), and a second delete is idempotent.
 
 use strict;
 use warnings;
@@ -120,6 +123,51 @@ sub _text {
 	$value = "$value";
 	$value =~ s/^\s+|\s+$//g;
 	return $value;
+}
+
+sub _uuid {
+	my $uuid = eval { &subs::random_string_creator(15) };
+	return defined $uuid && !ref $uuid && length $uuid ? $uuid : sprintf('%015d', int(rand(1e15)));
+}
+
+# A delete writes a durable `single` tombstone before the row goes, so a peer
+# that still holds it cannot hand it back; Manager::Part17 drops any row whose
+# uuid such a tombstone names. The stored name in `additional` lets a read (and
+# the one-time backfill) hide a row that has no uuid to match.
+sub _stage_tombstones {
+	my $rows = eval {
+		&subs::db_query(
+			q{select uuid, additional from sync_log where tbl = ? and coalesce(scope, '') = 'single'},
+			'stage_device',
+		)->hashes;
+	} || [];
+	my %deleted = (uuid => {}, name => {});
+	for my $row ( @{ $rows } ) {
+		next unless ref $row eq 'HASH';
+		my $uuid = _text($row->{'uuid'});
+		$deleted{'uuid'}{$uuid} = 1 if length $uuid;
+		my $extra = eval { decode_json($row->{'additional'} // '') };
+		next unless ref $extra eq 'HASH';
+		my $name = _key($extra->{'name'} // '');
+		$deleted{'name'}{$name} = 1 if length $name;
+	}
+	return \%deleted;
+}
+
+sub _stage_tombstone {
+	my ($uuid, $name) = @_;
+	return 0 unless defined $uuid && length $uuid;
+	my $ok = eval {
+		&subs::tombstone_writer({
+			table      => 'stage_device',
+			app        => 'stage',
+			uuid       => $uuid,
+			scope      => 'single',
+			additional => { name => $name },
+		});
+		1;
+	};
+	return $ok ? 1 : 0;
 }
 
 # The old settings collection. It is read for the one-time backfill and never
@@ -247,8 +295,15 @@ sub _device_update {
 }
 
 sub _device_rows {
+	my ($deleted) = @_;
+	$deleted = _stage_tombstones() unless ref $deleted eq 'HASH';
 	my $rows = eval { &subs::db_query('select * from stage_device order by position, rowid')->hashes } || [];
-	return [ map { _device_from_row($_) } @{ $rows } ];
+	my @devices;
+	for my $row ( @{ $rows } ) {
+		next if defined $row->{'uuid'} && $deleted->{'uuid'}{ _text($row->{'uuid'}) };
+		push @devices, _device_from_row($row);
+	}
+	return \@devices;
 }
 
 # Copy the old settings collection into the empty table once. It does not delete
@@ -257,9 +312,12 @@ sub _backfill_devices {
 	return if _device_count() > 0;
 	my $legacy = _legacy_list();
 	return unless @{ $legacy };
+	my $deleted = _stage_tombstones();
 	my $next = 0;
 	for my $device ( @{ $legacy } ) {
 		next unless ref $device eq 'HASH';
+		my $key = _key($device->{'name'} // '');
+		next if length $key && $deleted->{'name'}{$key};
 		my $position = _number($device->{'position'});
 		$position = $next unless defined $position;
 		$next++;
@@ -304,6 +362,69 @@ sub stage_device_get {
 		return $row if $scene_subset || $query_subset;
 	}
 	return undef;
+}
+
+# Delete one device by name (optionally narrowed by room) or by uuid. The row
+# may predate the uuid column being written, so give it one before the tombstone
+# names it. A second delete is idempotent (`deleted => 0`), not an error.
+sub stage_device_delete {
+	my ($spec) = @_;
+	$spec = { name => $spec } unless ref $spec eq 'HASH';
+	my $name = _key($spec->{'name'} // '');
+	my $uuid = _text($spec->{'uuid'});
+	my $room = _key($spec->{'room'} // '');
+	return { ok => 0, error => 'a device delete needs a name or a uuid' }
+		unless length $name || length $uuid;
+
+	_ensure_schema();
+	_backfill_devices();
+
+	my $deleted = _stage_tombstones();
+	my $rows = eval { &subs::db_query('select uuid, name, room from stage_device order by position, rowid')->hashes } || [];
+	my $row;
+	for my $candidate ( @{ $rows } ) {
+		next unless ref $candidate eq 'HASH';
+		if (length $uuid) {
+			next unless _text($candidate->{'uuid'}) eq $uuid;
+		}
+		else {
+			next unless _key($candidate->{'name'} // '') eq $name;
+			next if length $room && _key($candidate->{'room'} // '') ne $room;
+		}
+		$row = $candidate;
+		last;
+	}
+
+	unless ($row) {
+		my $held = (length $uuid && $deleted->{'uuid'}{$uuid})
+			|| (length $name && $deleted->{'name'}{$name});
+		return {
+			ok => 1, deleted => 0, already => 1, table => 'stage_device',
+			name => $name, uuid => $uuid, count => _device_count(),
+		} if $held;
+		return { ok => 0, error => length $uuid
+			? 'no stored device has that uuid'
+			: "no device named '$name'" };
+	}
+
+	my $target_name = _key($row->{'name'} // '');
+	my $target_uuid = _text($row->{'uuid'});
+	if (!length $target_uuid) {
+		$target_uuid = _uuid();
+		my $stamped = eval {
+			&subs::db_update('stage_device', { uuid => $target_uuid }, { name => $row->{'name'} });
+		};
+		return { ok => 0, error => 'the device has no uuid to tombstone' }
+			unless $stamped;
+	}
+	return { ok => 0, error => 'the delete could not be recorded for sync' }
+		unless _stage_tombstone($target_uuid, $target_name);
+	my $removed = eval { &subs::db_delete('stage_device', { uuid => $target_uuid }) };
+	return { ok => 0, error => 'the device could not be deleted' } unless $removed;
+	return {
+		ok => 1, deleted => 1, table => 'stage_device',
+		uuid => $target_uuid, name => $target_name, count => _device_count(),
+	};
 }
 
 # Create or update one device, keyed by its name. A partial save keeps the

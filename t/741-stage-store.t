@@ -26,7 +26,7 @@ my $root = root();
 subs::preload($_) for qw(
 	ui format_name unformat_name sound_house_level
 	setting_grabber setting_setter rightNow signatorial_designer access_app_for_path
-	db_query db_insert db_update db_delete random_string_creator
+	db_query db_insert db_update db_delete random_string_creator tombstone_writer
 );
 
 # The store keys runs by the machine's signatorial. A fixed test identity keeps
@@ -505,6 +505,147 @@ is(subs::access_app_for_path('/manager/stage/scene'), 'stage',
 	is($runs->[0]{'scene'}, 'legacy_run_new', 'newest first after the backfill');
 	is(scalar @{ subs::db_query('select 1 from stage_run')->hashes }, 2,
 		'the run backfill is persisted to the table');
+}
+
+# ------------------------------------------------------------ delete/tombstone
+# Start from a clean Stage store and a clean deletion log so the seed assertions
+# are real. Every write here is in the test's own sandbox database.
+subs::db_query('delete from stage_scene');
+subs::db_query('delete from stage_mode');
+subs::db_query('delete from sync_log where tbl = ?', $_) for qw(stage_scene stage_mode stage_device);
+subs::setting_setter({ app => 'stage', setting => $_, device => 'all', value => '[]' })
+	for qw(stage_scene stage_mode);
+
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 3, 'the seed reads again after a clean store');
+
+# A seeded scene is not a row. The delete materializes the surviving seed with
+# its stable uuid, tombstones the named one and removes just that row.
+my $party_gone = JawnOS::Stage::Store::stage_scene_delete({ name => 'party' });
+ok($party_gone->{'ok'}, 'a seeded scene deletes');
+is($party_gone->{'deleted'}, 1, 'and reports the row deleted');
+is($party_gone->{'name'}, 'party', 'naming the scene');
+is($party_gone->{'uuid'}, 'stage_scene_seed_party', 'with the seed stable uuid');
+is($party_gone->{'count'}, 2, 'leaving two stored rows');
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 2, 'so the list no longer shows it');
+ok(!JawnOS::Stage::Store::stage_scene_get('party'), 'and it cannot be fetched by name');
+is(scalar @{ subs::db_query('select 1 from stage_scene')->hashes }, 2,
+	'the surviving seed was materialized as rows');
+
+my @scene_tomb = @{ subs::db_query(
+	q{select tbl, app, uuid, scope from sync_log where tbl = 'stage_scene'})->hashes };
+is(scalar @scene_tomb, 1, 'one durable tombstone was written');
+is($scene_tomb[0]{'tbl'}, 'stage_scene', 'for the scene table');
+is($scene_tomb[0]{'app'}, 'stage', 'under the stage app');
+is($scene_tomb[0]{'scope'}, 'single', 'with the single-row scope the merge honours');
+is($scene_tomb[0]{'uuid'}, 'stage_scene_seed_party', 'naming the deleted uuid');
+
+my $party_again = JawnOS::Stage::Store::stage_scene_delete({ name => 'party' });
+ok($party_again->{'ok'}, 'a second delete is not an error');
+is($party_again->{'deleted'}, 0, 'it deletes nothing');
+is($party_again->{'already'}, 1, 'and says the record was already gone');
+is(scalar @{ subs::db_query(q{select 1 from sync_log where tbl = 'stage_scene'})->hashes }, 1,
+	'and writes no second tombstone');
+
+# The empty-table fallback must not bring a deleted seed back.
+JawnOS::Stage::Store::stage_scene_delete({ name => 'watch_movie' });
+JawnOS::Stage::Store::stage_scene_delete({ name => 'music_in_the_kitchen' });
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 0,
+	'all three deleted seeds stay deleted');
+ok(!JawnOS::Stage::Store::stage_scene_get('party'), 'a deleted seed does not reappear');
+is(scalar @{ subs::db_query('select 1 from stage_scene')->hashes }, 0, 'the scene table is empty');
+
+my $missing_scene = JawnOS::Stage::Store::stage_scene_delete({ name => 'no_such_scene' });
+is($missing_scene->{'ok'}, 0, 'an unknown scene is refused');
+like($missing_scene->{'error'}, qr/no scene named 'no_such_scene'/, 'and named');
+
+# A saved scene deletes by uuid or by name, once.
+my $saved_probe = JawnOS::Stage::Store::stage_scene_save({
+	name => 'delete_probe', room => 'den', mode => 'movie', steps => [],
+});
+ok($saved_probe->{'ok'}, 'a normal scene saves after the seeds are gone');
+my $probe_uuid = subs::db_query(
+	q{select uuid from stage_scene where name = 'delete_probe'})->hashes->[0]{'uuid'};
+my $probe_gone = JawnOS::Stage::Store::stage_scene_delete({ uuid => $probe_uuid });
+ok($probe_gone->{'ok'}, 'and deletes by uuid');
+is($probe_gone->{'deleted'}, 1, 'removing the row');
+is(scalar @{ JawnOS::Stage::Store::stage_scene_list() }, 0, 'so it no longer lists');
+my $probe_again = JawnOS::Stage::Store::stage_scene_delete({ name => 'delete_probe' });
+is($probe_again->{'deleted'}, 0, 'a second delete by name is idempotent');
+
+# A compiled mode has no row, so there is nothing to tombstone. Refuse rather
+# than writing a tombstone the empty-table fallback would ignore.
+subs::db_query('delete from stage_mode');
+subs::db_query('delete from sync_log where tbl = ?', 'stage_mode');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 6, 'the compiled six read again');
+my $compiled = JawnOS::Stage::Store::stage_mode_delete({ name => 'movie' });
+is($compiled->{'ok'}, 0, 'a compiled mode with no stored row is refused');
+is($compiled->{'compiled'}, 1, 'and marked compiled');
+like($compiled->{'error'}, qr/compiled mode 'movie'/, 'naming the mode');
+like($compiled->{'error'}, qr/save an override/, 'and saying how to change it');
+
+# Save an override, then delete the stored row.
+my $dinner_saved = JawnOS::Stage::Store::stage_mode_save({
+	name => 'dinner', layer => 'room', volume => 28,
+});
+ok($dinner_saved->{'ok'}, 'a mode saves');
+my $dinner_uuid = subs::db_query(
+	q{select uuid from stage_mode where name = 'dinner'})->hashes->[0]{'uuid'};
+my $dinner_gone = JawnOS::Stage::Store::stage_mode_delete({ name => 'dinner' });
+ok($dinner_gone->{'ok'}, 'the stored mode deletes');
+is($dinner_gone->{'deleted'}, 1, 'removing the row');
+is($dinner_gone->{'uuid'}, $dinner_uuid, 'naming the tombstoned uuid');
+ok(!JawnOS::Stage::Store::stage_mode_get('dinner'), 'and it is gone from the catalogue');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 6,
+	'while the compiled catalogue remains');
+my $dinner_again = JawnOS::Stage::Store::stage_mode_delete({ name => 'dinner' });
+is($dinner_again->{'ok'}, 1, 'a second mode delete is not an error');
+is($dinner_again->{'deleted'}, 0, 'and deletes nothing');
+is($dinner_again->{'already'}, 1, 'because the tombstone already holds it');
+
+my @mode_tomb = @{ subs::db_query(
+	q{select uuid, scope, app from sync_log where tbl = 'stage_mode'})->hashes };
+is(scalar @mode_tomb, 1, 'one mode tombstone was written');
+is($mode_tomb[0]{'scope'}, 'single', 'with the single-row scope');
+is($mode_tomb[0]{'app'}, 'stage', 'under the stage app');
+is($mode_tomb[0]{'uuid'}, $dinner_uuid, 'for the deleted uuid');
+
+# Once a compiled name has a stored row, deleting that override removes it from
+# the catalogue (the compiled fallback only answers an empty table).
+my $movie_uuid = subs::db_query(
+	q{select uuid from stage_mode where name = 'movie'})->hashes->[0]{'uuid'};
+my $movie_gone = JawnOS::Stage::Store::stage_mode_delete({ name => 'movie' });
+ok($movie_gone->{'ok'}, 'a stored override of a compiled mode deletes');
+is($movie_gone->{'deleted'}, 1, 'removing the row');
+is($movie_gone->{'uuid'}, $movie_uuid, 'naming its uuid');
+ok(!JawnOS::Stage::Store::stage_mode_get('movie'), 'so the catalogue no longer holds it');
+is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 5, 'with five stored modes left');
+my $movie_again = JawnOS::Stage::Store::stage_mode_delete({ name => 'movie' });
+is($movie_again->{'deleted'}, 0, 'a second delete is idempotent, not a compiled refusal');
+is($movie_again->{'already'}, 1, 'and reports the completed deletion');
+
+my %route_after = map { lc($_->[1]) . ' ' . $_->[2] => $_ }
+	@{ JawnOS::Routes->table };
+my $delete_route = $route_after{'post /manager/stage/delete'};
+ok($delete_route, 'POST /manager/stage/delete is registered');
+is($delete_route ? $delete_route->[0] : undef, 53107, 'as route 53107');
+is($delete_route ? $delete_route->[3] : undef, 'action_53107', 'with its action');
+is(subs::access_app_for_path('/manager/stage/delete'), 'stage',
+	'and classified under the stage permission');
+{
+	my $c = FakeStageStoreC->new({ kind => 'scene', name => 'watch_movie' });
+	Manager::action_53107($c);
+	ok($c->{'json'}{'ok'}, 'the delete route answers ok');
+	is($c->{'json'}{'deleted'}, 0, 'an already deleted seed is idempotent through the route');
+
+	my $mode_c = FakeStageStoreC->new({ kind => 'mode', name => 'not_a_mode' });
+	Manager::action_53107($mode_c);
+	is($mode_c->{'json'}{'ok'}, 0, 'an unknown mode via the route is refused');
+	like($mode_c->{'json'}{'error'}, qr/no mode named/, 'and named');
+
+	my $bad = FakeStageStoreC->new({ kind => 'toaster', name => 'x' });
+	Manager::action_53107($bad);
+	is($bad->{'json'}{'ok'}, 0, 'an unknown kind is refused');
+	like($bad->{'json'}{'error'}, qr/unknown kind 'toaster'/, 'naming the kind');
 }
 
 done_testing();

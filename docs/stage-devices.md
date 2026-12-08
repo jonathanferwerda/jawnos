@@ -11,8 +11,9 @@ roadmap remains the design, and this file records what is built.
 - `lib/JawnOS/Stage/Driver.pm` — the closed driver contract, the IR driver and
   the first receiver/engine driver (`sound`).
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
-- `GET /manager/stage/devices`, `POST /manager/stage/device` and
-  `POST /manager/stage/device/command`, with the page listing devices.
+- `GET /manager/stage/devices`, `POST /manager/stage/device`,
+  `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
+  page listing devices.
 - `t/744-stage-devices.t`, `t/745-stage-alias.t` and `t/747-stage-engine-driver.t`.
 
 ## The device record
@@ -83,6 +84,7 @@ The public API is unchanged:
 my $list = JawnOS::Stage::Devices::stage_device_list();       # arrayref
 my $row  = JawnOS::Stage::Devices::stage_device_get($name, $room);  # hashref or undef
 my $save = JawnOS::Stage::Devices::stage_device_save($device);      # { ok, device, count } or { ok => 0, error }
+my $gone = JawnOS::Stage::Devices::stage_device_delete({ name => $name });  # or { uuid => ... }
 ```
 
 `stage_device_save` validates and normalizes the known fields:
@@ -106,12 +108,37 @@ an empty registry is valid, and the page says `No devices yet`.
 
 The old settings row (`app => 'stage', setting => 'stage_device', device => 'all'`)
 is read once when the table is empty and never deleted, so a peer on the previous
-build keeps working. The table is authoritative afterwards.
+build keeps working. The table is authoritative afterwards, and the backfill
+skips a name a tombstone holds, so a deleted device is not imported back.
 
 The table is added to `database/schema.sql` and the idempotent migration list;
 it carries `server_time`, so the ordinary sync rail discovers it with no separate
 list. `JawnOS::Stage::Devices` also creates it lazily so a worker can use the
 store before the boot migration.
+
+## Delete and tombstones
+
+`stage_device_delete({ name => ... , room => ... })` (or `{ uuid => ... }`) finds
+the row, writes a durable `single` tombstone into `sync_log`
+(`tbl => 'stage_device'`, `app => 'stage'`, the row uuid and the stored name in
+`additional`) and then removes the row. The merge in `Manager::Part17` drops any
+incoming row whose uuid a `single` tombstone names, so a peer cannot hand the
+device back; a local-only delete would return on the next pull. The result is
+`{ ok => 1, deleted => 1, table, uuid, name, count }`.
+
+- A second delete finds no row but the tombstone and answers
+  `{ ok => 1, deleted => 0, already => 1, ... }`; it is not an error and writes no
+  second tombstone. An unknown device with no tombstone is an error.
+- A read also skips a stored row whose uuid is tombstoned.
+- A device row saved before the uuid column was written has no identity to
+  tombstone. The delete gives it one (and persists it) before writing the
+  tombstone, so the peer's merge can match it.
+- There is no seed: the row is the only identity, so no seed rule applies.
+- `POST /manager/stage/delete` with `kind => 'device'` reaches the same function.
+
+The cross-version caveat matches `docs/stage-tables.md`: the tombstone uuid only
+matches a peer's copy when both machines hold the same uuid, and tombstones are
+kept until every known peer has confirmed reading past them.
 
 ## The driver contract
 
@@ -264,6 +291,7 @@ and runs.
 | `/manager/stage/devices` | GET | the stored device registry |
 | `/manager/stage/device` | POST | create/update one device (`device` is a JSON object) |
 | `/manager/stage/device/command` | POST | one capability write (`device`, optional `room`, `capability`, `value`) |
+| `/manager/stage/delete` | POST | delete one record (`kind` = `scene`/`mode`/`device`, `name` or `uuid`, optional `room`) |
 
 The page lists each stored device's name, room, kind and capabilities, and says
 `No devices yet` when the registry is empty. It still lists the stored scenes
@@ -282,8 +310,6 @@ access row was needed.
   `docs/stage-network-driver.md`.
 - Pin, relay and PWM output through the embedded board.
 - DMX/Art-Net/sACN and the lighting engine.
-- Delete/tombstone; there is still no delete path for a device. Optimistic
-  concurrency is now the `version` check on save.
 - Credentials storage in the device record; only `credentials_ref` is kept.
 - Any runtime Prolog/Datalog. The alias index and the drivers are plain,
   deterministic Perl; the canonical decision is
@@ -295,5 +321,5 @@ access row was needed.
 sends a configured HTTP command through the network driver, and records a mode
 without pretending a DSP exists. The next engine-shaped change is the mode/DSP
 mapping or a vendor network adapter behind the same contract. The `stage_device`
-table has landed, so delete/tombstone is the next storage slice; the alias index
-and the IR driver do not need to move.
+table and its delete/tombstone path have landed; the alias index and the IR
+driver do not need to move.

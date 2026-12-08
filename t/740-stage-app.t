@@ -68,12 +68,20 @@ is($post ? $post->[0] : undef, 53101, 'and names route 53101');
 is($post ? $post->[1] : undef, 'action_53101', 'the run action');
 is($post ? $post->[2] : undef, 'manager_stage', 'from the manager_stage module');
 
+my $delete = $route{'post /manager/stage/delete'};
+ok($delete, 'POST /manager/stage/delete is registered');
+is($delete ? $delete->[0] : undef, 53107, 'and names route 53107');
+is($delete ? $delete->[1] : undef, 'action_53107', 'the delete action');
+is($delete ? $delete->[2] : undef, 'manager_stage', 'from the manager_stage module');
+
 ok(defined &Manager::action_53100, 'the page action is defined');
 ok(defined &Manager::action_53101, 'the run action is defined');
+ok(defined &Manager::action_53107, 'the delete action is defined');
 
 # ------------------------------------------------------------- access / voice
 is(subs::access_app_for_path('/manager/stage'), 'stage', 'the page is the stage permission');
 is(subs::access_app_for_path('/manager/stage/run'), 'stage', 'the run route is the stage permission');
+is(subs::access_app_for_path('/manager/stage/delete'), 'stage', 'the delete route is the stage permission');
 is(subs::voice_action_group({ app => 'stage' }), 'house',
 	'Stage actions belong to the house voice group, not records');
 
