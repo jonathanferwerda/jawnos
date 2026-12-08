@@ -18,8 +18,14 @@ function backgroundPrinter(appts,respons) {
 	// the canvas has to be on screen before it can be measured - a hidden
 	// canvas measures 0 wide, and a 0 wide canvas never shows the picture
 	$('#background').show();
-	canvas.height = $(window).height();
-	canvas.width = $('#background').width();
+	var width = $('#background').width();
+	var height = $(window).height();
+	// Assigning width/height clears the backing store even when the number is
+	// unchanged, so only do it when the size really moved. The same-picture
+	// check below must see the previous pixels intact; resizing first blanked
+	// the backdrop and then returned without redrawing.
+	if (canvas.width != width) { canvas.width = width; }
+	if (canvas.height != height) { canvas.height = height; }
 
 	// plain: clear the backdrop so the desk's own paint (under it) shows, and
 	// forget the last picture so a switch back to one draws fresh pixels
@@ -29,7 +35,7 @@ function backgroundPrinter(appts,respons) {
 		return;
 	}
 
-	var key = source && source.url ? (source.url + ':' + canvas.width + 'x' + canvas.height) : '';
+	var key = source && source.url ? (source.url + ':' + width + 'x' + height) : '';
 	if (source && source.url) {
 		// same picture at the same size? leave the pixels alone
 		if (currentBackground == key) { return; }

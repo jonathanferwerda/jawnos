@@ -1,0 +1,33 @@
+# tests-for: public/js/manager/backgroundprinter.js
+# covers:    a same-picture poll leaves the backdrop canvas alone. The painter
+#            used to assign canvas.width/height (which clears the backing store)
+#            before its same-picture early return, so every appointment_viewer
+#            poll blanked the wallpaper and returned without redrawing.
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JSON::PP qw(decode_json);
+use JawnOSTest;
+
+my $repo = root();
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+plan skip_all => 'node is not installed' unless $node && -x $node;
+
+my $harness = "$FindBin::Bin/736-background-repaint-harness.js";
+my $out = `$node $harness $repo/public/js/manager/backgroundprinter.js 2>&1`;
+my $result = eval { decode_json($out) };
+ok(ref $result eq 'HASH', 'the harness answered JSON')
+	or diag($out);
+
+is($result->{'c1'}, 1, 'the first picture clears the canvas once');
+is($result->{'d1'}, 1, 'and draws it once');
+is($result->{'c2'}, $result->{'c1'}, 'the same picture again does not clear the canvas');
+is($result->{'d2'}, $result->{'d1'}, 'and does not redraw it');
+cmp_ok($result->{'c3'}, '>', $result->{'c2'}, 'a different picture clears again');
+cmp_ok($result->{'d3'}, '>', $result->{'d2'}, 'and redraws');
+
+done_testing();
