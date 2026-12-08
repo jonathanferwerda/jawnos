@@ -43,13 +43,13 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 |---|---|---|
 | House audio routing | `lib/JawnOS/Audio/Plan.pm` (sources, buses, sinks, routes, gain/pan/mute, peer latency, per-node `machine`); `lib/JawnOS/Domain/Audio.pm` stores one plan for the house; `engine/src/patchbay.rs` runs it; Sound's Patchbay (`templates/apps/sound.html.ep:103-157`, `public/js/manager/sound/01_patchbay.js`) and Studio's House patch (`public/js/manager/studio/15_house_patch.js`) edit it. | A scene-level audio recall; groups/solo in the model; a desk-shaped view. |
 | Production audio | Studio's channel strips, faders, mute/solo, master rack (`templates/studio/markup.html.ep:312-380`, `public/js/manager/studio/13_strip.js`); the native engine's transport, inserts, bus takes. | A shared “audio deck” component Stage can mount; scene/cue recall of a mix. |
-| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport action now takes a `machine` and relays to the named peer (see §11.1); `play_music` is still local-only. |
+| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport and `play_music` both take a `machine` and relay to the named peer (see §11.1); the scene's own `music_query`/target is not wired yet. |
 | Video | `JawnOS::Video::Engine` and a plan with `preview`, `broadcast` and `peer` sinks (`docs/video-engine.md` §4.2; `lib/JawnOS/Video/Engine.pm:143-223`); Music's per-screen `mvo` map and quality caps (`perl/Music/03_remote_video.pl:21-62`); the Audio drawer's TV/L/R matrix (`templates/apps/music/audio.html.ep:90-135`); Studio's switcher and broadcast. | One program fans out to screens; independent per-screen programs are not there. A Stage video deck that reads these stores rather than adding a fourth. |
 | IR | Board-learned raw sequences: `lib/JawnOS/Domain/Remotes.pm:139-252`; `/manager/embedded/remotes`, `remote_learn`, `remote_save`, `remote_send` (`lib/JawnOS/Controller/manager_embedded.pm:817-848`); the panel (`public/js/manager/embedded/03_remotes.js`, `templates/embedded/body.html.ep:350-365`); tests `t/218`, `t/220`. | A device capability layer: “receiver power on”, “receiver input HDMI2”, not raw sequence names in a scene. |
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | A `light`/`relay` capability and a room/zone model; a cue/fade layer for PWM. |
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | **No scene model.** The closest stores are the audio plan, Music's `mao`/`mvo` maps, and embedded proxy layouts. | The central `stage_scene` record and its runner. |
-| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1005-1020`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; “play <track> in the kitchen” as a scene with a runtime query. |
+| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1005-1020`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; “play <track> in the kitchen” as one scene step (the direct named play now reaches the kitchen, but the scene model does not). |
 
 ### 2.1 Position against the existing apps
 
@@ -690,20 +690,23 @@ room and mode.
 
 The voice history that started this is the evidence: “pause on laptop” ran
 `app=music do=transport` locally because the voice-facing transport action had no machine.
-The transport half has landed: the action declares `machine`/`target`
+The transport and named-play halves have landed: the action declares `machine`/`target`
 (`perl/gb/10_voice_actions_comms.pl:324`, `perl/gb/app_actions.jawncode:1263-1272`), the
 controller resolves the name with `Manager::remote_machine_by_words` and relays through
 `/music/transport` (`lib/JawnOS/Controller/voice_music_extra.pm:41-96`), a remote `seek_delta`
-is refused rather than acted on here, and the fast play parser strips a trailing machine phrase
-from the query (`lib/JawnOS/Domain/Guide.pm:2371-2393`). Stage's kitchen scene still needs:
+is refused rather than acted on here, and the fast play parser returns the cleaned query with
+the resolved machine (`lib/JawnOS/Domain/Guide.pm:2371-2405`). The `play_music` tool now
+declares `machine` (`perl/gb/03_engines_and_tools.pl:112-113`), and `remote_command_execute`
+relays a named play to the peer's `/music/play_search` (`lib/JawnOS/Manager/Part28.pm:807-848`),
+where the peer searches its own library/archive and starts the match
+(`perl/Music/09_remote_control.pl:511-559`). No peer model is involved. The Guide window's
+fast play and model path run a targeted play server-side rather than handing it to this
+browser (`lib/JawnOS/Controller/manager_help.pm:773-783,1200-1212`).
 
-1. A machine on `play_music`: the query is clean, but “play <track> on the laptop” still plays
-   on this machine because the primitive has no machine field. Carry the stripped name into a
-   remote play-by-name relay (or add the field) so the target is not lost.
-2. A scene's `music_query` and target, wired to the same relay, so “play <track> in the kitchen”
+Stage's kitchen scene still needs one thing:
+
+1. A scene's `music_query` and target, wired to the same relay, so “play <track> in the kitchen”
    is one scene step rather than a local search plus a transport command.
-3. A deterministic remote play-by-name path (a `music_control` peer verb or a music relay
-   route) rather than relying on the peer's model to reinterpret “pause”.
 
 That is a small, testable slice and it makes the first home scenes real. It should land before the
 Stage page exists.

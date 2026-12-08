@@ -429,10 +429,29 @@ sub music_audio_fx_apply {
 # A write handed to a peer. remote_relay_request signs the request with this
 # machine's key and returns the peer's body; a dead route is an answer of its
 # own, never this machine's result.
-sub music_remote_relay($c) {
-	my $result = &Manager::remote_relay_request($c);
+sub music_remote_relay($c, $extra = {}) {
+	my $result = &Manager::remote_relay_request($c, $extra);
 	my $reply = eval { decode_json($result || '') };
 	return ref $reply eq 'HASH' ? $reply : { ok => 0, error => 'that machine did not answer' };
+}
+
+# Relay one request to a peer's Music route over the signed rail. The caller
+# names the path and the form; an unknown or offline peer is refused here.
+sub music_remote_send($c, $uuid, $path, $params = {}) {
+	return { ok => 0, error => 'that machine is not reachable' }
+		unless &music_remote_row($uuid);
+	my %form = ref $params eq 'HASH' ? %{$params} : ();
+	my $mine = eval { &subs::signatorial_designer() } || '';
+	$form{'remoted'} = 'yes';
+	$form{'source_signatorial'} = $mine
+		if length $mine && !defined $form{'source_signatorial'};
+	return &music_remote_relay($c, {
+		override => 'manual',
+		url => $path,
+		type => 'post',
+		remote_uuid => $uuid,
+		params => \%form,
+	});
 }
 
 Manager::app->routes->get('/music/remote_machines' => sub ($c) {
@@ -488,6 +507,55 @@ Manager::app->routes->post('/music/transport' => sub ($c) {
 	}
 	my $ok = &music_transport_local($action, \%opts);
 	$c->render(json => { ok => $ok ? 1 : 0, action => $action });
+});
+
+# Search this machine's own library/archive and start the match. The local
+# Guide's named play and a relayed named play share the same browser console
+# commands, so the answer names what this machine is actually playing.
+sub music_play_search_local($c, $query, $shuffle, $add) {
+	$query = '' unless defined $query && !ref $query;
+	$query =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'no search given' } unless length $query;
+	my $r = &help_music_file($c, $query, $shuffle, $add);
+	return { ok => 0, error => 'found nothing to play', query => $query }
+		unless $r && $r->{'found'};
+	my @files = (ref $r->{'files'} eq 'ARRAY') ? @{ $r->{'files'} } : ();
+	my $list = @files ? \@files : [ $r->{'file'} ];
+	my $start = $r->{'start'} || $r->{'file'};
+	if (($r->{'kind'} // '') eq 'track') {
+		&Websocket::send('server', {
+			console => &Websocket::console_command(
+				'musicPlayTrack', $start, $list, ($r->{'same_order'} ? 1 : 0), ''),
+		});
+	}
+	else {
+		&Websocket::send('server', {
+			console => &Websocket::console_command(
+				'musicToggle', $list, ($r->{'same_order'} ? 1 : 0)),
+		});
+	}
+	return {
+		ok => 1,
+		query => $query,
+		kind => ($r->{'kind'} // ''),
+		title => ($r->{'title'} // ''),
+		found => (0 + ($r->{'found'} // 0)),
+		count => scalar @{$list},
+		add => ($r->{'add'} ? 1 : 0),
+		same_order => ($r->{'same_order'} ? 1 : 0),
+	};
+}
+
+# The peer half of a targeted named play. The signed relay carries the same
+# query the local Guide would run; this machine searches its own library and
+# starts the match, so the caller needs no model turn on the peer.
+Manager::app->routes->post('/music/play_search' => sub ($c) {
+	$c->render(json => &music_play_search_local(
+		$c,
+		$c->param('query'),
+		$c->param('shuffle'),
+		$c->param('add'),
+	));
 });
 
 # The host's own queue, compactly, for a controller that wants a short list to

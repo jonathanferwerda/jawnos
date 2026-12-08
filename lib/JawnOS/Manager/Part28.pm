@@ -804,6 +804,48 @@ sub remote_command_execute($c, $action) {
 		my $q = $action->{'query'};
 		$q = '' if ref $q;
 		$q =~ s/^\s+|\s+$//g;
+		# A named machine moves a named play to that machine's own library: the
+		# signed music relay runs the search there, so the peer needs no model
+		# turn and this machine never plays it. A bare play with a machine is that
+		# machine's transport resume. A machine that cannot be reached is named
+		# back, never replaced with a local play.
+		my $named = $action->{'machine'} // '';
+		$named = '' if ref $named;
+		$named =~ s/^\s+|\s+$//g;
+		if (length $named && $named !~ /^(?:local|me|this|here)$/i) {
+			my $uuid = &Manager::remote_machine_by_words($named);
+			$uuid = $named unless length $uuid;
+			my $row = eval { &music_remote_row($uuid) };
+			return 'I could not find a reachable machine called "' . $named . '".'
+				unless $row && $row->{'uuid'};
+			my $label = $row->{'hostname'} || $row->{'fqdn'} || $named;
+			my $me = eval { &subs::signatorial_designer() } || '';
+			if (!(length $me && (($row->{'signatorial'} // '') eq $me))) {
+				if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
+					my $reply = eval { &music_remote_send($c, $uuid, '/music/transport', { action => 'play' }) }
+						|| { ok => 0, error => 'that machine did not answer' };
+					return $reply->{'ok'}
+						? ('Resumed the music on ' . $label . '.')
+						: ($reply->{'error'} || ('I could not reach ' . $label . '.'));
+				}
+				my $reply = eval {
+					&music_remote_send($c, $uuid, '/music/play_search', {
+						query => $action->{'query'},
+						shuffle => ($action->{'shuffle'} ? 1 : 0),
+						add => ($action->{'add'} ? 1 : 0),
+					})
+				} || { ok => 0, error => 'that machine did not answer' };
+				return $reply->{'error'} || ('I could not play that on ' . $label . '.')
+					unless $reply->{'ok'};
+				my $title = $reply->{'title'} // '';
+				my $count = 0 + ($reply->{'count'} // 0);
+				return $reply->{'add'}
+					? ('added ' . $title . ' to the playlist on ' . $label)
+					: ($count > 1
+						? ('now playing ' . $count . ' matches on ' . $label)
+						: ('now playing ' . $title . ' on ' . $label));
+			}
+		}
 		if ($q =~ /^(?:the music|some music|a thing|music|something|anything|stuff|it|that|this|more)$/i) {
 			my %p = map { $_ => $action->{$_} }
 				grep { defined $action->{$_} && !ref $action->{$_} } qw(query shuffle add);

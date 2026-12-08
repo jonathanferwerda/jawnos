@@ -2370,9 +2370,11 @@ my $guide_play_fast_params = sub {
 	return undef unless length $query;
 	# A trailing place phrase that names a real machine is where to play, not
 	# part of what to play: "play elliott smith on the laptop" searches for
-	# "elliott smith". A title that merely contains "on the" is kept, because
-	# the name after it does not resolve to a machine. A phrase with no title
-	# before it strips to nothing and falls through rather than playing locally.
+	# "elliott smith" on that machine. A title that merely contains "on the" is
+	# kept, because the name after it does not resolve to a machine. A phrase
+	# with no title before it strips to nothing and falls through rather than
+	# playing locally.
+	my $machine = '';
 	{
 		my ($what, $where) = ('', '');
 		if ($query =~ /^(.*)\s+(?:on|in|at)\s+(.+)$/s) {
@@ -2383,10 +2385,11 @@ my $guide_play_fast_params = sub {
 		}
 		if (length $where) {
 			$where =~ s/^\s+|\s+$//g;
-			my $machine = eval { &Manager::remote_machine_by_words($where) } || '';
-			if (length $machine) {
+			my $resolved = eval { &Manager::remote_machine_by_words($where) } || '';
+			if (length $resolved) {
 				$query = $what;
 				$query =~ s/^\s+|\s+$//g;
+				$machine = $resolved;
 			}
 		}
 	}
@@ -2399,7 +2402,7 @@ my $guide_play_fast_params = sub {
 	return undef unless grep { !$meaningless{$_} } @words;
 	return undef if grep { $control{$_} } @words;
 	return undef if &_guide_write_intent($query);
-	return { query => $query };
+	return length $machine ? { query => $query, machine => $machine } : { query => $query };
 };
 
 # { action, params, score, margin } when one defaultable read is confidently

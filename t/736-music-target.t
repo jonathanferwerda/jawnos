@@ -292,15 +292,17 @@ subs::preload('guide_turn_action_fast');
 	};
 
 	for my $case (
-		[ 'play elliott smith on the laptop', 'elliott smith' ],
-		[ 'play elliott smith in the kitchen', 'elliott smith' ],
-		[ 'play the test band on the laptop right now', 'the test band' ],
-		[ 'play a song on the radio', 'a song on the radio' ],
-		[ 'play on the road again', 'on the road again' ],
+		[ 'play elliott smith on the laptop', 'elliott smith', 'uuid-laptop' ],
+		[ 'play elliott smith in the kitchen', 'elliott smith', 'uuid-kitchen' ],
+		[ 'play the test band on the laptop right now', 'the test band', 'uuid-laptop' ],
+		[ 'play a song on the radio', 'a song on the radio', undef ],
+		[ 'play on the road again', 'on the road again', undef ],
 	) {
-		my ($question, $want) = @{$case};
+		my ($question, $want, $machine) = @{$case};
 		my $fast = subs::guide_turn_action_fast({ question => $question });
-		is_deeply($fast && $fast->{'params'}, { query => $want },
+		my $expect = { query => $want };
+		$expect->{'machine'} = $machine if defined $machine;
+		is_deeply($fast && $fast->{'params'}, $expect,
 			qq{"$question" searches for "$want"});
 	}
 

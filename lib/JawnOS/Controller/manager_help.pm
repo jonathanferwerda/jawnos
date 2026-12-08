@@ -770,6 +770,18 @@ sub action_34818 {
 				$answer = defined $speech ? "$speech" : '';
 				$reply = { action => 'say', text => $answer };
 			}
+			elsif ($verb eq 'play_music'
+				&& defined $fast->{'params'}{'machine'} && !ref $fast->{'params'}{'machine'}
+				&& length $fast->{'params'}{'machine'}) {
+				# A named machine plays on that machine's own library. The signed
+				# relay runs it server-side, so it is never handed to this browser
+				# (which would search and play here).
+				my $speech = &Manager::remote_command_execute($c, {
+					action => 'play_music', %{ $fast->{'params'} },
+				});
+				$answer = defined $speech ? "$speech" : '';
+				$reply = { action => 'say', text => $answer };
+			}
 			my $turn = &subs::guide_turn_open({
 				surface => 'act',
 				path => 'fast',
@@ -1181,6 +1193,20 @@ sub action_34818 {
 			}
 			&subs::guide_turn_result($turn, $p_ok, $p_app, $p_uuid, $p_outcome)
 				if defined $turn && length $turn;
+			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
+			$out->{'thinking'} = $reason if length $reason;
+			$c->render(json => $out);
+		}
+		elsif ($action
+			&& ($action->{'action'} // '') eq 'play_music'
+			&& defined $action->{'machine'} && !ref $action->{'machine'}
+			&& length $action->{'machine'}
+			&& $allowed->{'play_music'}) {
+			# A named machine plays on that machine's own library. The signed relay
+			# runs it server-side, so it is never handed to this browser (whose
+			# helpPlayMusic ignores `machine` and would play here).
+			my $speech = &Manager::remote_command_execute($c, $action);
+			$speech = defined $speech ? "$speech" : '';
 			my $out = { action => { action => 'say', text => $speech }, raw => $text, turn => $turn };
 			$out->{'thinking'} = $reason if length $reason;
 			$c->render(json => $out);
