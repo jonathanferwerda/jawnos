@@ -168,6 +168,11 @@
 				<h3 style="margin:0 0 8px;font-size:16px;"><%= &subs::ui('Learned readings') %></h3>
 				<div class="help_readings_body"></div>
 			</div>
+			<div class="help_abilities_section" style="margin:0 0 18px;">
+				<h3 style="margin:0 0 8px;font-size:16px;"><%= &subs::ui('Learned abilities') %></h3>
+				<p class="help_abilities_qa" style="margin:0 0 8px;font-size:13px;opacity:.7;line-height:1.4;"><%= &subs::ui('For the whole review surface, open Configure → Plat → QA.') %></p>
+				<div class="help_abilities_body"></div>
+			</div>
 			<div class="help_lessons_section">
 				<h3 style="margin:0 0 8px;font-size:16px;"><%= &subs::ui('Rule suggestions') %></h3>
 				<div class="help_lessons_body"></div>

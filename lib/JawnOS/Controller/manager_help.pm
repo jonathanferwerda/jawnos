@@ -28,6 +28,7 @@ use Mojo::Parameters;
 use Mojo::DOM;
 use Mojo::URL;
 use Mojo::JSON qw(decode_json encode_json);
+use JSON::PP ();
 use URI::Encode qw(uri_encode uri_decode);
 use List::Util qw(shuffle);
 use Data::Dumper;
@@ -2440,6 +2441,87 @@ sub action_37721 {
 		};
 	}
 	$c->render(json => { ok => 1, readings => \@readings });
+}
+
+# GET /manager/help/abilities
+#
+# The learned abilities the Help window lists under "Learned abilities": every
+# active merged definition (the jawncode the Guide or a person wrote, carrying its
+# source) and every active merged gesture (the page action it runs on the screen).
+# The merged rows name the uuid the Disable button needs; the active lists say
+# which of them are still switched on, so a disabled row stays out of the list
+# even if a peer's setting pull still names it. Patches and plans are not listed
+# here: a patch is code with its own QA review, and a plan is a data rule, so this
+# panel stops at the two kinds a person reviews as an ability.
+sub action_37722 {
+	my $c = shift;
+	my @abilities;
+
+	# Definitions: a merged row that is still in the active list, by name.
+	my $active_defs = eval { &subs::agent_tool_active_definitions() };
+	$active_defs = [] unless ref $active_defs eq 'ARRAY';
+	my %def_active = map { ($_->{'name'} // '') => $_ }
+		grep { ref $_ eq 'HASH' && length($_->{'name'} // '') } @{$active_defs};
+	my $def_rows = eval { &subs::agent_tool_list({ kind => 'definition', status => 'merged' }) };
+	$def_rows = [] unless ref $def_rows eq 'ARRAY';
+	foreach my $listed (@{$def_rows}) {
+		next unless ref $listed eq 'HASH';
+		my $uuid = $listed->{'uuid'} // '';
+		next unless length $uuid;
+		my $row = eval { &subs::agent_tool_get($uuid) };
+		next unless ref $row eq 'HASH';
+		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $spec = $row->{'spec'};
+		next unless ref $spec eq 'HASH';
+		my $name = &subs::_agent_tool_definition_name($spec->{'compiled'});
+		next unless length $name;
+		my $entry = $def_active{$name};
+		next unless ref $entry eq 'HASH';
+		my $source = $entry->{'source'} // $spec->{'source'} // '';
+		$source = substr($source, 0, 4000) . '...' if length($source) > 4000;
+		push @abilities, {
+			uuid   => $uuid,
+			kind   => 'definition',
+			name   => $name,
+			words  => &_help_reading_text($entry->{'words'} // $row->{'words'} // '', 500),
+			desc   => &_help_reading_text($entry->{'desc'} // $row->{'desc'} // '', 500),
+			source => $source,
+		};
+	}
+
+	# Gestures: a merged row still in the active list, with its page action.
+	my $active_gestures = eval { &subs::agent_tool_active_gestures() };
+	$active_gestures = [] unless ref $active_gestures eq 'ARRAY';
+	my %gesture_active = map { ($_->{'name'} // '') => 1 }
+		grep { ref $_ eq 'HASH' && length($_->{'name'} // '') } @{$active_gestures};
+	my $gesture_rows = eval { &subs::agent_tool_list({ kind => 'gesture', status => 'merged' }) };
+	$gesture_rows = [] unless ref $gesture_rows eq 'ARRAY';
+	foreach my $listed (@{$gesture_rows}) {
+		next unless ref $listed eq 'HASH';
+		my $uuid = $listed->{'uuid'} // '';
+		next unless length $uuid;
+		my $row = eval { &subs::agent_tool_get($uuid) };
+		next unless ref $row eq 'HASH';
+		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $spec = $row->{'spec'};
+		next unless ref $spec eq 'HASH';
+		my $name = $spec->{'name'} // '';
+		next unless length $name && $gesture_active{$name};
+		my $page = ref $spec->{'action'} eq 'HASH' ? $spec->{'action'}
+			: ref $spec->{'steps'} eq 'ARRAY' ? $spec->{'steps'} : undef;
+		next unless $page;
+		my $json = eval { JSON::PP->new->canonical->pretty->encode($page) } // '';
+		push @abilities, {
+			uuid  => $uuid,
+			kind  => 'gesture',
+			name  => $name,
+			words => &_help_reading_text($spec->{'words'} // $row->{'words'} // '', 500),
+			desc  => &_help_reading_text($spec->{'desc'} // $row->{'desc'} // '', 500),
+			page  => $json,
+		};
+	}
+
+	$c->render(json => { ok => 1, abilities => \@abilities });
 }
 
 # The name, target and app of a compiled bundle whose whole body is one `page`

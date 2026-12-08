@@ -156,6 +156,15 @@ never eval'd; the panel only shows what the compiler already accepted. The same
 control sits on the associate's "got it" line, so a reading can be dropped right
 after the drag that taught it.
 
+The same **What I've learned** panel carries a **Learned abilities** section,
+read from `GET /manager/help/abilities`. It lists every active merged definition
+and gesture - not patches or plans - each with its kind and name, the words and
+description, and a disclosure holding the jawncode `source` for a definition or
+the page action JSON for a gesture. A **Disable** button posts the row's `uuid`
+to the same `POST /manager/agent_tools/disable` the QA panel uses. The two views
+are related: **Configure → Plat → QA** is the full review surface, and Help shows
+the same approved abilities where a person asks for them.
+
 ## Programs: one utterance, several intents
 
 A `program` is an ordered plan over declared capabilities, each step carrying

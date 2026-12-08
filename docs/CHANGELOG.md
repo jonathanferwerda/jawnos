@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4873 - help: list learned jawncode abilities with their source
 - v0.1.4872 - readings: mark the remaining value cells for the Guide
 - v0.1.4871 - timeline: draw the rail at 30% opacity
 - v0.1.4870 - stage: document the device table and network driver
