@@ -765,11 +765,16 @@ sub action_23058 {
 		}
 	}
 
+	my $changed = 0;
 	unless (length $error) {
 		&subs::clock_timers_write($timers) if $timers_changed;
 		&subs::clock_notifications_write($notifications) if $notifications_changed;
+		$changed = 1 if $timers_changed || $notifications_changed;
 	}
 	&subs::clock_lock_drop($lock);
+	# Every open Clock window and the Notifications app's Reminders view learns
+	# the same edit, not only the window that made it.
+	&subs::clock_send_console(&Websocket::console_command('jawnosClockRefresh')) if $changed;
 	&subs::clock_poke($now);
 	my $state = &subs::clock_state();
 	$state->{'ok'} = length $error ? 0 : 1;

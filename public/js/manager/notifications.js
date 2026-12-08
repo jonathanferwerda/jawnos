@@ -213,7 +213,7 @@ function notificationsAppRemindersRender(state) {
 	var count = 0;
 	for (var i = 0; i < timers.length; i++) {
 		var timer = timers[i] || {};
-		if (timer.kind !== 'notification') { continue; }
+		if (timer.kind !== 'notification' || timer.state !== 'running') { continue; }
 		count++;
 		var uuid = timer.uuid || '';
 		html += '<div class="notifications_app_reminder" data-uuid="' + notificationsAppRemindersEsc(uuid) + '">';
@@ -269,4 +269,12 @@ $(document).on('click', '.notifications_app_reminder_delete', function() {
 			notificationsAppRemindersNote(jawnosT('That could not be saved.'));
 		}
 	});
+});
+
+// The Clock announces every timer/notification change on its console channel.
+// The router turns that into a DOM event so this view can follow it even when
+// the Clock app is not open. Only the visible Reminders panel reloads.
+$(document).on('jawnos-clock-refresh', function () {
+	var panel = $('[data-notifications-view-panel="reminders"]');
+	if (panel.length && !panel.prop('hidden')) { notificationsAppRemindersLoad(); }
 });

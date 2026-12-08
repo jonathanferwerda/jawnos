@@ -237,6 +237,10 @@ var jawnosConsoleCommands = {
 	},
 	jawnosClockRefresh: function (a) {
 		if (typeof jawnosClockRefresh === 'function') { jawnosClockRefresh(a[0]); }
+		// A surface that is not the Clock window (the Notifications app's
+		// Reminders view) can follow the same refresh without defining the Clock
+		// function, which is only loaded when its app is open.
+		try { document.dispatchEvent(new CustomEvent('jawnos-clock-refresh')); } catch (e) {}
 	},
 	jawnosClockAlarmStop: function () {
 		if (typeof jawnosClockAlarmStop === 'function') { jawnosClockAlarmStop(); }

@@ -212,14 +212,16 @@ my $OTHER = 'sig-other';
 	sub hash { return $_[0]->{'row'} || {}; }
 }
 
-my (@timers_written, @notifications_written, $timers_wrote, $notifications_wrote);
+my (@timers_written, @notifications_written, $timers_wrote, $notifications_wrote, @console, $console_sent);
 
 sub run_route {
 	my ($params, $timers_in, $notifs_in, %opt) = @_;
 	@timers_written = ();
 	@notifications_written = ();
+	@console = ();
 	$timers_wrote = 0;
 	$notifications_wrote = 0;
+	$console_sent = 0;
 	my $c = ClockRouteTestController->new(param => { action => 'start', label => 'Note', %{ $params || {} } });
 	{
 		no warnings 'redefine';
@@ -231,6 +233,8 @@ sub run_route {
 		local *subs::clock_lock_take = sub { 1 };
 		local *subs::clock_lock_drop = sub { 1 };
 		local *subs::clock_poke = sub { 1 };
+		local *Websocket::console_command = sub { return { cmd => $_[0] }; };
+		local *subs::clock_send_console = sub { $console_sent++; push @console, $_[0]; return 1 };
 		local *subs::clock_state = sub { {} };
 		local *subs::clock_timers_read = sub { $timers_in || [] };
 		local *subs::clock_timers_write = sub {
@@ -270,6 +274,13 @@ is($notifications_wrote, 1, 'the notification is written to the house store');
 is($timers_wrote, 0, 'and not to the per-machine timer store');
 is($notifications_written[0]{'kind'}, 'notification', 'the row is a notification');
 is_deeply($notifications_written[0]{'machines'}, ['all'], 'and carries "all"');
+is($console_sent, 1, 'a notification change pushes a Clock refresh');
+is(($console[0] || {})->{'cmd'}, 'jawnosClockRefresh', 'as the Clock refresh command');
+
+# A refused change pushes nothing.
+($state) = run_route({ action => 'start', at => $NOW + 999, kind => 'notification' }, [], []);
+is($state->{'error'}, 'time', 'an impossible moment is refused');
+is($console_sent, 0, 'and pushes no refresh');
 
 # A plain timer stays per-machine and ignores a machines list.
 ($state) = run_route({ action => 'start', seconds => 60, kind => 'timer', machines => 'all' }, [], []);
