@@ -44,8 +44,8 @@
 			<tbody>
 				<tr>
 					<td><%= &subs::format_name($mt) %></td>
-					<td><%= $mtotals->{$mt} %></td>
-					<td><%= sprintf("%.2f", $maverage->{$mt}->{'av'}) %></td>
+					<td data-reading="measure.total.<%= $mt %>"><%= $mtotals->{$mt} %></td>
+					<td data-reading="measure.average.<%= $mt %>"><%= sprintf("%.2f", $maverage->{$mt}->{'av'}) %></td>
 				</tr>
 			</tbody>
 		</table>

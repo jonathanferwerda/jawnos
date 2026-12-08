@@ -48,10 +48,10 @@
 							<% if (length($last->{'model'} // '')) { %> · <%= $last->{'model'} %><% } %>
 							<% if (length($last->{'at_text'} // '')) { %> · <%= $last->{'at_text'} %><% } %>
 						</td>
-						<td class="intelligence_num" data-sort="<%= $row->{'tokens_7d'} || 0 %>"><%= $num->($row->{'tokens_7d'}) %></td>
-						<td class="intelligence_num" data-sort="<%= $row->{'tokens_30d'} || 0 %>"><%= $num->($row->{'tokens_30d'}) %></td>
-						<td class="intelligence_num" data-sort="<%= $row->{'last_run_tokens'} || 0 %>"><%= $num->($row->{'last_run_tokens'}) %></td>
-						<td class="intelligence_num" data-sort="<%= $row->{'avg_per_run'} || 0 %>"><%= $num->($row->{'avg_per_run'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.tokens_7d" data-sort="<%= $row->{'tokens_7d'} || 0 %>"><%= $num->($row->{'tokens_7d'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.tokens_30d" data-sort="<%= $row->{'tokens_30d'} || 0 %>"><%= $num->($row->{'tokens_30d'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.last_run_tokens" data-sort="<%= $row->{'last_run_tokens'} || 0 %>"><%= $num->($row->{'last_run_tokens'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.evaluation.<%= $row->{'scope'} %>.avg_per_run" data-sort="<%= $row->{'avg_per_run'} || 0 %>"><%= $num->($row->{'avg_per_run'}) %></td>
 					</tr>
 				<% } %>
 				</tbody>

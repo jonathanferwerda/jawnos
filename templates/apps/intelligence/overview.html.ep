@@ -3,24 +3,24 @@
 		<div class="intelligence_grid">
 			<div class="intelligence_card">
 				<h4><%= &subs::ui('Tokens today') %></h4>
-				<div class="intelligence_value"><%= $num->($summary->{'today'} ? $summary->{'today'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_value" data-reading="intelligence.tokens.today"><%= $num->($summary->{'today'} ? $summary->{'today'}->{'tokens'} : 0) %></div>
 				<div class="intelligence_sub"><%= $num->($summary->{'today'} ? $summary->{'today'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
 			</div>
 			<div class="intelligence_card">
 				<h4><%= &subs::ui('Tokens, 7 days') %></h4>
-				<div class="intelligence_value"><%= $num->($summary->{'week'} ? $summary->{'week'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_value" data-reading="intelligence.tokens.week"><%= $num->($summary->{'week'} ? $summary->{'week'}->{'tokens'} : 0) %></div>
 				<div class="intelligence_sub"><%= $num->($summary->{'week'} ? $summary->{'week'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
 			</div>
 			<div class="intelligence_card">
 				<h4><%= &subs::ui('Tokens, 30 days') %></h4>
-				<div class="intelligence_value"><%= $num->($summary->{'month'} ? $summary->{'month'}->{'tokens'} : 0) %></div>
+				<div class="intelligence_value" data-reading="intelligence.tokens.month"><%= $num->($summary->{'month'} ? $summary->{'month'}->{'tokens'} : 0) %></div>
 				<div class="intelligence_sub"><%= $num->($summary->{'month'} ? $summary->{'month'}->{'calls'} : 0) %> <%= &subs::ui('calls') %></div>
 			</div>
 			<div class="intelligence_card">
 				<h4><%= &subs::ui('House daily budget') %></h4>
 				<% my $budget = (ref $summary->{'budget'} eq 'HASH') ? $summary->{'budget'} : {}; %>
-				<div class="intelligence_value"><%= $num->($budget->{'spent'}) %></div>
-				<div class="intelligence_sub"><%= &subs::ui('of') %> <%= $num->($budget->{'cap'}) %> (<%= $pct->($budget->{'percent'}) %>%)</div>
+				<div class="intelligence_value" data-reading="intelligence.cost.day"><%= $num->($budget->{'spent'}) %></div>
+				<div class="intelligence_sub" data-reading="intelligence.cost.day_percent"><%= &subs::ui('of') %> <%= $num->($budget->{'cap'}) %> (<%= $pct->($budget->{'percent'}) %>%)</div>
 				<div class="intelligence_bar"><span style="width:<%= $pct->($budget->{'percent'}) %>%"></span></div>
 			</div>
 		</div>
@@ -32,7 +32,7 @@
 				<% if (@{$providers}) { %>
 					<ul class="intelligence_list">
 					<% foreach my $p ( @{$providers} ) { %>
-						<li><span class="intelligence_name"><%= $p->{'label'} || $p->{'provider'} || &subs::ui('Unknown') %></span><span><%= $num->($p->{'tokens'}) %></span></li>
+						<li><span class="intelligence_name"><%= $p->{'label'} || $p->{'provider'} || &subs::ui('Unknown') %></span><span data-reading="intelligence.provider.<%= $p->{'provider'} %>.tokens"><%= $num->($p->{'tokens'}) %></span></li>
 					<% } %>
 					</ul>
 				<% } else { %>
@@ -58,7 +58,7 @@
 				<% if (@{$top_evals}) { %>
 					<ul class="intelligence_list">
 					<% foreach my $e ( @{$top_evals} ) { %>
-						<li><span class="intelligence_name"><%= $scope_label->($e->{'scope'}) %></span><span><%= $num->($e->{'tokens'}) %></span></li>
+						<li><span class="intelligence_name"><%= $scope_label->($e->{'scope'}) %></span><span data-reading="intelligence.evaluation.<%= $e->{'scope'} %>.tokens"><%= $num->($e->{'tokens'}) %></span></li>
 					<% } %>
 					</ul>
 				<% } else { %>

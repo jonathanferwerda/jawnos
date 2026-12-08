@@ -17,11 +17,11 @@
 				<% foreach my $row ( @{$provider_rows} ) { %>
 					<tr<% if ($row->{'all'}) { %> class="intelligence_all_providers"<% } %>>
 						<td><%= $row->{'all'} ? &subs::ui('All providers') : $row->{'label'} %></td>
-						<td class="intelligence_num"><%= $num->($row->{'tokens_in'}) %></td>
-						<td class="intelligence_num"><%= $num->($row->{'tokens_out'}) %></td>
-						<td class="intelligence_num"><%= $num->($row->{'tokens'}) %></td>
-						<td class="intelligence_num"><%= $num->($row->{'calls'}) %></td>
-						<td class="intelligence_num"><%= $pct->($row->{'share'}) %>%</td>
+						<td class="intelligence_num" data-reading="intelligence.providers.<%= $row->{'provider'} %>.tokens_in"><%= $num->($row->{'tokens_in'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.providers.<%= $row->{'provider'} %>.tokens_out"><%= $num->($row->{'tokens_out'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.providers.<%= $row->{'provider'} %>.tokens"><%= $num->($row->{'tokens'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.providers.<%= $row->{'provider'} %>.calls"><%= $num->($row->{'calls'}) %></td>
+						<td class="intelligence_num" data-reading="intelligence.providers.<%= $row->{'provider'} %>.share"><%= $pct->($row->{'share'}) %>%</td>
 						<td><%= join(', ', @{ $row->{'models'} || [] }) %></td>
 						<td>
 							<% my $bal = (ref $row->{'balance'} eq 'HASH') ? $row->{'balance'} : {}; %>

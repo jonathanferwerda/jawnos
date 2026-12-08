@@ -26,9 +26,9 @@
 <div id="people_app" class="people_app">
 	<div class="people_tabs">
 		<button class="people_tab active" data-tab="me"><%= &subs::lang('people.me') %></button>
-		<button class="people_tab" data-tab="people"><%= &subs::lang('people') %> <span class="people_tab_count"><%= scalar @{$people} %></span></button>
+		<button class="people_tab" data-tab="people"><%= &subs::lang('people') %> <span class="people_tab_count" data-reading="people.count.people"><%= scalar @{$people} %></span></button>
 		<% foreach my $construct ( @{$constructs} ) { %>
-			<button class="people_tab" data-tab="<%= $construct->{'name'} %>"><%= &subs::lang('construct.' . $construct->{'name'}) %> <span class="people_tab_count"><%= scalar @{$construct->{'rows'}} %></span></button>
+			<button class="people_tab" data-tab="<%= $construct->{'name'} %>"><%= &subs::lang('construct.' . $construct->{'name'}) %> <span class="people_tab_count" data-reading="people.count.<%= $construct->{'name'} %>"><%= scalar @{$construct->{'rows'}} %></span></button>
 		<% } %>
 	</div>
 
@@ -228,7 +228,7 @@
 								<span class="people_peer_thumb people_peer_thumb_empty"><%= substr($row->{'name'} || '?', 0, 1) %></span>
 							<% } %>
 							<span class="people_row_name"><%= $row->{'name'} %><br><span class="people_fp"><%= $row->{'app'} %></span></span>
-							<span class="people_row_sub"><%= $row->{'member_count'} %></span>
+							<span class="people_row_sub" data-reading="people.construct.members.<%= $row->{'app'} %>"><%= $row->{'member_count'} %></span>
 							<% unless ($row->{'foreign'}) { %>
 								<% if ($row->{'public'}) { %>
 									<button class="people_publish_toggle on" app="<%= $row->{'app'} %>" value="off" hint="Published"><%= &subs::ui('Published') %></button>

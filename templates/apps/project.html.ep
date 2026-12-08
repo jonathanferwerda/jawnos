@@ -18,7 +18,7 @@
 			<% my $p_appts = &subs::db_select('appointments', undef, { app => $proj->{'app'} })->hashes; %>
 			<tr>
 				<td onclick="appointmentGrabber('<%= $proj->{'app'} %>');"><b><%= &subs::format_name($proj->{'app'}) %></b></td>
-				<td><%= scalar @{$p_appts} %></td>
+				<td data-reading="project.count.<%= $proj->{'app'} %>"><%= scalar @{$p_appts} %></td>
 				<td>
 					<select class="app_setting" attribute="t_project" style="max-width=50%;">
 						<option selected="selected" value="<%= $a %>"><%= $appts->{$a}->{'formatted_name'} %></option>

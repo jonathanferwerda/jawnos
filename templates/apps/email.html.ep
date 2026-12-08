@@ -33,7 +33,7 @@
 		<img src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" hint="Server settings" class="little_thumb email_config_toggle hover">
 	</div>
 	<div id="email_bulk_bar" class="email_bulk_bar" style="display:none;">
-		<span id="email_bulk_count" class="email_bulk_count"></span>
+		<span id="email_bulk_count" class="email_bulk_count" data-reading="email.selected_count"></span>
 		<select id="email_bulk_folder" class="email_bulk_folder" hint="Move the ticked letters here">
 			<option value="">Move to&hellip;</option>
 			<% foreach my $b ( qw/inbox archive drafts sent trash/, @{$email_extra_folders} ) { %>

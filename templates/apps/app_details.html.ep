@@ -97,7 +97,7 @@
 		<tbody>
 			<tr>
 				<% foreach my $td ( @th ) { %>
-					<td class="transaction_total" style="font-size:22px;" attribute="<%= $td %>"><%= &subs::price_formatter(0) %></td>
+					<td class="transaction_total" data-reading="transaction.<%= $td %>" style="font-size:22px;" attribute="<%= $td %>"><%= &subs::price_formatter(0) %></td>
 				<% } %>
 			</tr>
 		</tbody>

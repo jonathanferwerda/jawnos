@@ -88,7 +88,7 @@
 								</select>
 							</td>
 							<% foreach my $totes ( sort keys %{$totals} ) { %>
-								<td><%= $totals->{$totes} %></td>
+								<td data-reading="tasks.total.<%= $totes %>"><%= $totals->{$totes} %></td>
 							<% } %>
 						</tr>
 					</tbody>

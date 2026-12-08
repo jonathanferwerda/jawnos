@@ -429,7 +429,7 @@ my $controller_tpl = source('templates/apps/network/controller.html.ep');
 like($controller_tpl, qr/foreach my \$app \( qw\/music server tab\/ \)/,
 	'Music, Server and Tab are drawn first, in that order');
 like($controller_tpl, qr/class="network_socket_anchor"/, 'each anchor is its own row');
-like($controller_tpl, qr/<span class="neighbours" app="<%= \$app %>"><\/span>/,
+like($controller_tpl, qr/<span class="neighbours" app="<%= \$app %>".*?><\/span>/,
 	'each anchor carries the neighbour span the heartbeat fills');
 like($controller_tpl, qr/id="everything_socket"/, 'Everything is the row the beat grows');
 like($controller_tpl, qr/stayingAliveNow\('server'\)/, 'the tab asks for a beat as it opens');

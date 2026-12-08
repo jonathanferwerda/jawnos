@@ -51,7 +51,7 @@
 		<button type="button" id="remote_fullscreen" class="remote_viewer_button" disabled hint="<%= &subs::ui('Show the remote screen full screen; Escape leaves it') %>"><%= &subs::ui('Full screen') %></button>
 		<button type="button" id="remote_maximize" class="remote_viewer_button" disabled hint="<%= &subs::ui('Fill this window with the remote screen; Escape leaves it') %>"><%= &subs::ui('Maximize') %></button>
 	</div>
-	<div id="remote_status" class="remote_viewer_status" role="status" aria-live="polite"></div>
+	<div id="remote_status" class="remote_viewer_status" data-reading="remote.status" role="status" aria-live="polite"></div>
 
 	<div class="remote_viewer_field">
 		<span><%= &subs::ui('Address') %></span>
@@ -101,7 +101,7 @@
 			<span><%= &subs::ui('Start a session, then click the picture before typing. Keys and the pointer go to that machine.') %></span>
 		</div>
 	</div>
-	<div id="remote_meta" class="remote_viewer_meta"></div>
+	<div id="remote_meta" class="remote_viewer_meta" data-reading="remote.meta"></div>
 
 	<div id="remote_media_box" class="remote_viewer_box">
 		<div class="remote_viewer_bar">
@@ -121,7 +121,7 @@
 				<figcaption><%= &subs::ui('My camera') %></figcaption>
 			</figure>
 		</div>
-		<div id="remote_media_status" class="remote_viewer_note" role="status" aria-live="polite"></div>
+		<div id="remote_media_status" class="remote_viewer_note" data-reading="remote.media.status" role="status" aria-live="polite"></div>
 	</div>
 
 	<div class="remote_viewer_clip">

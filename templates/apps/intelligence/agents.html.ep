@@ -3,14 +3,15 @@
 		<div class="intelligence_agent_grid">
 		<% my $agents = (ref $d->{'agents'} eq 'ARRAY') ? $d->{'agents'} : []; %>
 		<% foreach my $g ( @{$agents} ) { %>
+			<% my $agent_key = lc($g->{'name'} || 'agent'); $agent_key =~ s/[^a-z0-9_.-]+/_/g; %>
 			<div class="intelligence_card">
 				<h4><%= $g->{'name'} %></h4>
 				<div class="intelligence_metric_row">
-					<div class="intelligence_metric"><b><%= $num->($g->{'tokens_in'}) %></b><span><%= &subs::ui('tokens in') %></span></div>
-					<div class="intelligence_metric"><b><%= $num->($g->{'tokens_out'}) %></b><span><%= &subs::ui('tokens out') %></span></div>
-					<div class="intelligence_metric"><b><%= $num->($g->{'calls'}) %></b><span><%= &subs::ui('calls') %></span></div>
-					<div class="intelligence_metric"><b><%= $num->($g->{'sessions'}) %></b><span><%= &subs::ui('sessions') %></span></div>
-					<div class="intelligence_metric"><b><%= $num->($g->{'active_minutes'}) %></b><span><%= &subs::ui('active minutes') %></span></div>
+					<div class="intelligence_metric"><b data-reading="intelligence.agent.<%= $agent_key %>.tokens_in"><%= $num->($g->{'tokens_in'}) %></b><span><%= &subs::ui('tokens in') %></span></div>
+					<div class="intelligence_metric"><b data-reading="intelligence.agent.<%= $agent_key %>.tokens_out"><%= $num->($g->{'tokens_out'}) %></b><span><%= &subs::ui('tokens out') %></span></div>
+					<div class="intelligence_metric"><b data-reading="intelligence.agent.<%= $agent_key %>.calls"><%= $num->($g->{'calls'}) %></b><span><%= &subs::ui('calls') %></span></div>
+					<div class="intelligence_metric"><b data-reading="intelligence.agent.<%= $agent_key %>.sessions"><%= $num->($g->{'sessions'}) %></b><span><%= &subs::ui('sessions') %></span></div>
+					<div class="intelligence_metric"><b data-reading="intelligence.agent.<%= $agent_key %>.active_minutes"><%= $num->($g->{'active_minutes'}) %></b><span><%= &subs::ui('active minutes') %></span></div>
 				</div>
 				<div class="intelligence_sub"><%= &subs::ui('Last used') %>: <%= length($g->{'last_used'} // '') ? $g->{'last_used'} : '—' %></div>
 				<% my @provs = sort { ($g->{'providers'}->{$b} || 0) <=> ($g->{'providers'}->{$a} || 0) } grep { length } keys %{ $g->{'providers'} || {} }; %>

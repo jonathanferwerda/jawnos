@@ -120,7 +120,7 @@
 
 	<div class="network_bar">
 		<span class="network_title"><%= $t->('network') %></span>
-		<span id="network_status_line" class="network_status"></span>
+		<span id="network_status_line" class="network_status" data-reading="network.status"></span>
 		<button type="button" id="network_refresh" class="network_button" data-label="<%= $t->('network.refresh') %>"><%= $t->('network.refresh') %></button>
 	</div>
 
@@ -296,7 +296,7 @@
 		<section class="network_section" id="network_bluetooth_section">
 			<div class="network_section_head">
 				<h3><%= &subs::ui('Bluetooth') %></h3>
-				<span id="network_bluetooth_status" class="network_status"></span>
+				<span id="network_bluetooth_status" class="network_status" data-reading="network.bluetooth.status"></span>
 				<button type="button" id="network_bluetooth_power" class="network_button" aria-pressed="false"><%= &subs::ui('Power') %></button>
 				<button type="button" id="network_bluetooth_scan" class="network_button" data-label="<%= $t->('network.scan') %>"><%= $t->('network.scan') %></button>
 			</div>
@@ -357,6 +357,7 @@
 								<% next unless ref $rm eq 'HASH'; %>
 								<% my $online = (($rm->{'connection'} || '') eq 'active') ? 1 : 0; %>
 								<% my $address = $rm->{'lan_ip'} || $rm->{'ip'} || $rm->{'fqdn'} || $rm->{'domain'} || ''; %>
+								<% my $rm_key = lc($rm->{'uuid'} || $rm->{'hostname'} || $address || 'machine'); $rm_key =~ s/[^a-z0-9_.-]+/_/g; %>
 								<tr class="network_remote_row">
 									<td>
 										<b><%= &subs::format_name($rm->{'hostname'} || $rm->{'fqdn'} || $address || '') %></b>
@@ -364,7 +365,7 @@
 									</td>
 									<td class="network_mono"><%= $address %></td>
 									<td>
-										<span class="network_pill <%= $online ? 'network_up' : 'network_down' %>"><%= $online ? &subs::ui('Online') : &subs::ui('Offline') %></span>
+										<span class="network_pill <%= $online ? 'network_up' : 'network_down' %>" data-reading="network.remote.state.<%= $rm_key %>"><%= $online ? &subs::ui('Online') : &subs::ui('Offline') %></span>
 									</td>
 									<td>
 										<% my @purposes; %>

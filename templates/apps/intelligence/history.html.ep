@@ -26,8 +26,8 @@
 						<% foreach my $row ( @{$rows} ) { %>
 							<tr>
 								<td><%= $row->{'day'} %></td>
-								<td class="intelligence_num"><%= $num->($row->{'tokens'}) %></td>
-								<td class="intelligence_num"><%= $num->($row->{'calls'}) %></td>
+								<td class="intelligence_num" data-reading="intelligence.history.<%= $range %>.<%= $row->{'day'} %>.tokens"><%= $num->($row->{'tokens'}) %></td>
+								<td class="intelligence_num" data-reading="intelligence.history.<%= $range %>.<%= $row->{'day'} %>.calls"><%= $num->($row->{'calls'}) %></td>
 								<td><%= length($row->{'top_agent'} // '') ? $row->{'top_agent'} : '—' %></td>
 								<td><%= length($row->{'top_provider'} // '') ? $row->{'top_provider'} : '—' %></td>
 							</tr>

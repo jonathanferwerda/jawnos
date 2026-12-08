@@ -27,11 +27,11 @@
 			<% my $rate_text = $rate_template; %>
 			<% $rate_text =~ s/\{0\}/$rate_money/; %>
 			<% $rate_text .= ' · ' . $span; %>
-			<p class="intelligence_sub balance_rate" data-base-per-day="<%= sprintf('%.6f', $line->{'per_day'}) %>" data-template="<%= $rate_template %>" data-span="<%= $span %>"><%= $rate_text %></p>
+			<p class="intelligence_sub balance_rate" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.rate" data-base-per-day="<%= sprintf('%.6f', $line->{'per_day'}) %>" data-template="<%= $rate_template %>" data-span="<%= $span %>"><%= $rate_text %></p>
 			<% if (defined $line->{'runway_hours'} && $line->{'runway_hours'} > 0) { %>
 				<% my $runway = &subs::ai_balance_runway_words($line->{'runway_hours'}); %>
 				<% my $until = &subs::ai_balance_runway_at_label($line->{'zero_at'}); %>
-				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
+				<p class="intelligence_sub balance_runway" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
 			<% } else { %>
 				<p class="intelligence_sub balance_spent"><%= &subs::ui('The balance is spent by this period') %></p>
 			<% } %>
@@ -55,7 +55,7 @@
 			   $rate_text =~ s/\{0\}/$rate_money/ if defined $rate_money;
 			   $rate_text .= ' · ' . $span;
 			%>
-			<p class="intelligence_sub balance_rate" data-base-per-day="<%= defined $line->{'per_day'} ? sprintf('%.6f', $line->{'per_day'}) : '' %>" data-template="<%= $rate_template %>" data-span="<%= $span %>"><%= $rate_text %></p>
+			<p class="intelligence_sub balance_rate" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.rate" data-base-per-day="<%= defined $line->{'per_day'} ? sprintf('%.6f', $line->{'per_day'}) : '' %>" data-template="<%= $rate_template %>" data-span="<%= $span %>"><%= $rate_text %></p>
 			<%# Time actually spent with the agents, and what that hour cost. The
 			   span is built from the call ledger's sessions, not the calendar, so
 			   a quiet week does not dilute the rate into a meaningless number. %>
@@ -69,16 +69,16 @@
 			<% if (defined $line->{'runway_hours'} && $line->{'runway_hours'} > 0) { %>
 				<% my $runway = &subs::ai_balance_runway_words($line->{'runway_hours'}); %>
 				<% my $until = &subs::ai_balance_runway_at_label($line->{'zero_at'}); %>
-				<p class="intelligence_sub balance_runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
+				<p class="intelligence_sub balance_runway" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.runway"><%= &subs::lang('configure.balance_runway', $runway) %><% if (length $until) { %> (<%= $until %>)<% } %></p>
 			<% } %>
 			<% if (defined $line->{'expense_day'} && $line->{'expense_day'} > 0.005) { %>
 				<% my $expense_template = &subs::lang('configure.balance_expense', '{0}', '{1}', '{2}'); %>
-				<p class="intelligence_sub balance_expense" data-base-per-day="<%= sprintf('%.6f', $line->{'expense_day'}) %>" data-template="<%= $expense_template %>"><%= &subs::lang('configure.balance_expense', &subs::currency_money($line->{'expense_day'}) . ' ' . $series_currency, &subs::currency_money($line->{'expense_week'}) . ' ' . $series_currency, &subs::currency_money($line->{'expense_month'}) . ' ' . $series_currency) %></p>
+				<p class="intelligence_sub balance_expense" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.expense" data-base-per-day="<%= sprintf('%.6f', $line->{'expense_day'}) %>" data-template="<%= $expense_template %>"><%= &subs::lang('configure.balance_expense', &subs::currency_money($line->{'expense_day'}) . ' ' . $series_currency, &subs::currency_money($line->{'expense_week'}) . ' ' . $series_currency, &subs::currency_money($line->{'expense_month'}) . ' ' . $series_currency) %></p>
 			<% } %>
 			<%# What the traffic behind that fall cost per thousand tokens,
 			   when the ledger has counted any. %>
 			<% if (defined $wd->{'per_k'} && $wd->{'per_k'} > 0) { %>
-				<p class="intelligence_sub balance_per_k" data-base-amount="<%= sprintf('%.6f', $wd->{'per_k'}) %>" data-template="<%= &subs::lang('configure.cost_per_1k', '{0}') %>"><%= &subs::lang('configure.cost_per_1k', &subs::currency_money($wd->{'per_k'}) . ' ' . $series_currency) %></p>
+				<p class="intelligence_sub balance_per_k" data-reading="intelligence.balance.<%= $series->{'provider'} %>.<%= $window %>.per_k" data-base-amount="<%= sprintf('%.6f', $wd->{'per_k'}) %>" data-template="<%= &subs::lang('configure.cost_per_1k', '{0}') %>"><%= &subs::lang('configure.cost_per_1k', &subs::currency_money($wd->{'per_k'}) . ' ' . $series_currency) %></p>
 			<% } %>
 			<% if (@{ $line->{'topups'} || [] }) { %>
 				<p class="intelligence_sub balance_topups"><% my $n = 0; %><% foreach my $topup ( @{ $line->{'topups'} } ) { %><% if ($n++) { %> · <% } %><span class="balance_topup" data-base-amount="<%= sprintf('%.6f', $topup->{'amount'}) %>" data-time="<%= $topup->{'label'} %>" data-template="<%= &subs::lang('configure.topup_marker', '{0}', '{1}') %>"><%= &subs::lang('configure.topup_marker', &subs::currency_money($topup->{'amount'}) . ' ' . $series_currency, $topup->{'label'}) %></span><% } %></p>

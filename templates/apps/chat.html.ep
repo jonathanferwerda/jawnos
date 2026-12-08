@@ -42,13 +42,13 @@
 			<div id="mail_sidebar" class="chat_rail theme_surface"<% if ($chat_sidebar != 1) { %> style="display:none;"<% } %>>
 				<div class="chat_rail_head">
 					<span><%= &subs::ui('Chats') %></span>
-					<span class="chat_rail_count"><%= scalar @{$friends || []} %></span>
+					<span class="chat_rail_count" data-reading="chat.friends_count"><%= scalar @{$friends || []} %></span>
 				</div>
 				<% if (@{ $recent_chats || [] }) { %>
 				<div class="chat_rail_group">
 					<button type="button" class="chat_rail_subhead" data-chat_group="recent" aria-expanded="true">
 						<span class="chat_rail_subhead_label"><%= &subs::lang('chat.recent') %></span>
-						<span class="chat_rail_subhead_meta"><span class="chat_rail_count"><%= scalar @{$recent_chats} %></span><span class="chat_rail_chevron" aria-hidden="true">&#9662;</span></span>
+						<span class="chat_rail_subhead_meta"><span class="chat_rail_count" data-reading="chat.recent_count"><%= scalar @{$recent_chats} %></span><span class="chat_rail_chevron" aria-hidden="true">&#9662;</span></span>
 					</button>
 					<div class="chat_rail_list" data-chat_group_body="recent" data-chat-scroll="recent">
 						<div id="chat_recent">

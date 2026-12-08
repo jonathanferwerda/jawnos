@@ -150,15 +150,15 @@
 	<div id="controller_bar">
 		<button type="button" id="controller_network" hint="<%= &subs::ui('Check and switch Wi-Fi and Bluetooth') %>" class="controller_bar_button" aria-expanded="false" aria-controls="controller_network_panel"><%= &subs::ui('Network') %></button>
 		<button type="button" id="controller_volume" hint="<%= &subs::ui('Set the master level and each channel') %>" class="controller_bar_button" aria-expanded="false" aria-controls="controller_volume_panel"><%= &subs::ui('Sound') %></button>
-		<button type="button" id="controller_battery" hint="<%= &subs::ui('Read the battery and pick a CPU profile') %>" class="controller_bar_button" aria-expanded="false" aria-controls="controller_power_panel"><span id="controller_battery_pct"><%= $battery_pct %></span></button>
+		<button type="button" id="controller_battery" hint="<%= &subs::ui('Read the battery and pick a CPU profile') %>" class="controller_bar_button" aria-expanded="false" aria-controls="controller_power_panel"><span id="controller_battery_pct" data-reading="controller.battery.percent"><%= $battery_pct %></span></button>
 		<a id="controller_manager_button" hint="<%= &subs::ui('Open the Manager desk') %>" class="controller_bar_button" href="/manager?desk=1"><%= &subs::ui('Manager') %></a>
 		<span id="controller_clock" class="controller_bar_button controller_clock" aria-label="<%= &subs::ui('Time') %>">—</span>
 	</div>
 	<div id="controller_low_battery"<%= $low_battery ? '' : ' hidden' %> aria-live="polite"><%= $low_battery_text %></div>
 	<div id="controller_power_panel" hidden>
 		<h3><%= &subs::ui('Battery and CPU') %></h3>
-		<div class="controller_power_row"><span><%= &subs::ui('Battery') %></span><strong id="controller_power_battery"><%= $battery_note %></strong></div>
-		<div class="controller_power_row"><span><%= &subs::ui('CPU') %></span><strong id="controller_power_cpu"><%= $cpu_note %></strong></div>
+		<div class="controller_power_row"><span><%= &subs::ui('Battery') %></span><strong id="controller_power_battery" data-reading="controller.battery.state"><%= $battery_note %></strong></div>
+		<div class="controller_power_row"><span><%= &subs::ui('CPU') %></span><strong id="controller_power_cpu" data-reading="controller.cpu.state"><%= $cpu_note %></strong></div>
 		<div class="controller_power_profiles" role="group" aria-label="<%= &subs::ui('Power profile') %>">
 % for my $profile (qw(auto saver balanced performance)) {
 			<button type="button" data-power-plan="<%= $profile %>" aria-pressed="<%= $profile eq $plan ? 'true' : 'false' %>"<%= $profile eq $plan ? ' class="active"' : '' %>><%= $profile_ui{$profile} %></button>
@@ -172,7 +172,7 @@
 		<div class="controller_volume_row" data-volume-channel="master">
 			<span><%= &subs::ui('Master') %></span>
 			<input type="range" min="0" max="100" step="1" value="<%= $master_volume %>" aria-label="<%= &subs::ui('Master volume') %>"<%= $master_known ? '' : ' disabled' %>>
-			<span class="controller_volume_value"><%= $master_volume %></span>
+			<span class="controller_volume_value" data-reading="controller.volume.master"><%= $master_volume %></span>
 			<button type="button" class="controller_mute_button<%= $master_known && $master->{'muted'} ? ' active' : '' %>" aria-pressed="<%= $master_known && $master->{'muted'} ? 'true' : 'false' %>"<%= $master_known ? '' : ' disabled' %>><%= $master->{'muted'} ? &subs::ui('Unmute') : &subs::ui('Mute') %></button>
 		</div>
 % for my $channel (qw(music phone alarm)) {
@@ -182,7 +182,7 @@
 		<div class="controller_volume_row" data-volume-channel="<%= $channel %>">
 			<span><%= $channel_ui{$channel} %></span>
 			<input type="range" min="0" max="100" step="1" value="<%= $volume %>" aria-label="<%= $channel_ui{$channel} %>">
-			<span class="controller_volume_value"><%= $volume %></span>
+			<span class="controller_volume_value" data-reading="controller.volume.<%= $channel %>"><%= $volume %></span>
 			<button type="button" class="controller_mute_button<%= $muted ? ' active' : '' %>" aria-pressed="<%= $muted ? 'true' : 'false' %>"><%= $muted ? &subs::ui('Unmute') : &subs::ui('Mute') %></button>
 		</div>
 % }

@@ -3,11 +3,11 @@
 	# before any scrolling. These five are all time on purpose: the table and
 	# charts follow the Measure select, the cards stay the app's whole record.
 	my @inventory_cards = (
-		[ &subs::ui('Occurrences'), $returner->{'total_occurences'}, &subs::ui('Events matching the selected movements, all time.') ],
-		[ &subs::ui('Average duration'), &subs::duration_readout($returner->{'average_duration'} || 0), &subs::ui('Total duration divided by occurrences.') ],
-		[ &subs::ui('Total duration'), &subs::duration_readout($returner->{'total_duration'} || 0), &subs::ui('All recorded time, all time.') ],
-		[ &subs::ui('Average gap'), &subs::duration_readout($returner->{'between_average'} || 0), &subs::ui('Average time between one occurrence and the next.') ],
-		[ &subs::ui('First to last'), &subs::duration_readout($returner->{'between_total'} || 0), &subs::ui('Time from the first occurrence to the last.') ],
+		[ &subs::ui('Occurrences'), $returner->{'total_occurences'}, &subs::ui('Events matching the selected movements, all time.'), 'occurrences' ],
+		[ &subs::ui('Average duration'), &subs::duration_readout($returner->{'average_duration'} || 0), &subs::ui('Total duration divided by occurrences.'), 'average_duration' ],
+		[ &subs::ui('Total duration'), &subs::duration_readout($returner->{'total_duration'} || 0), &subs::ui('All recorded time, all time.'), 'total_duration' ],
+		[ &subs::ui('Average gap'), &subs::duration_readout($returner->{'between_average'} || 0), &subs::ui('Average time between one occurrence and the next.'), 'average_gap' ],
+		[ &subs::ui('First to last'), &subs::duration_readout($returner->{'between_total'} || 0), &subs::ui('Time from the first occurrence to the last.'), 'first_to_last' ],
 	);
 	# A lookback row is only a number of periods; the column says which period.
 	my %row_label;
@@ -46,7 +46,7 @@
 	<% foreach my $card ( @inventory_cards ) { %>
 		<span class="statistic_card hover" hint="<%= $card->[2] %>" style="flex:1 1 120px;min-width:110px;border:solid 1px;border-radius:6px;padding:6px 10px;">
 			<span style="opacity:.55;font-size:85%;display:block;white-space:nowrap;"><%= $card->[0] %></span>
-			<b style="font-size:150%;"><%== $card->[1] %></b>
+			<b data-reading="inventory.<%= $card->[3] %>" style="font-size:150%;"><%== $card->[1] %></b>
 		</span>
 	<% } %>
 </div>
@@ -153,7 +153,7 @@
 				<tr>
 					<td><%= $row_label{$rw} %></td>
 					<% foreach my $ry ( @cols ) { %>
-						<td<% if ($rw ne 'average' && $rw ne 'total' && !$returner->{$rw}->{$ry}) { %> class="statistic_empty" hint="<%= &subs::ui('Nothing recorded in this window') %>"<% } %>>
+						<td data-reading="inventory.<%= $rw %>.<%= $ry %>"<% if ($rw ne 'average' && $rw ne 'total' && !$returner->{$rw}->{$ry}) { %> class="statistic_empty" hint="<%= &subs::ui('Nothing recorded in this window') %>"<% } %>>
 							<% if ($rw eq 'average' || $rw eq 'total') { %>
 								<% if ($returner->{$rw}->{$ry}) { %>
 									<% if ($s_display eq 'occurences') { %>

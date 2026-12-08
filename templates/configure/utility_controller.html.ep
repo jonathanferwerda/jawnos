@@ -141,16 +141,16 @@
 			<h4 class="utility_machine_name" hint="This machine"><%= &subs::ui('This machine') %> — <%= $crew_abilities->{'hostname'} || &subs::ui('unknown') %></h4>
 			<p class="cfg-note"><%= &subs::ui('What this machine contributes to the house. The Crew places a job on a machine that can run it, so a device never calls a model it does not hold or cannot pay for.') %></p>
 			<div class="crew_chips">
-				<span class="crew_chip" hint="Processor cores"><%= &subs::ui('Cores') %>: <%= $crew_abilities->{'cores'} || '?' %></span>
-				<span class="crew_chip" hint="One-minute load average"><%= &subs::ui('Load') %>: <%= defined $crew_abilities->{'load1'} ? sprintf('%.2f', $crew_abilities->{'load1'}) : '?' %></span>
-				<span class="crew_chip" hint="Free and total memory"><%= &subs::ui('Memory') %>: <%= $crew_abilities->{'ram_free_mb'} || 0 %> / <%= $crew_abilities->{'ram_mb'} || 0 %> MB</span>
-				<span class="crew_chip" hint="Free disk space"><%= &subs::ui('Disk') %>: <%= $crew_abilities->{'disk_free_mb'} || 0 %> MB <%= &subs::ui('free') %></span>
+				<span class="crew_chip" data-reading="crew.cores" hint="Processor cores"><%= &subs::ui('Cores') %>: <%= $crew_abilities->{'cores'} || '?' %></span>
+				<span class="crew_chip" data-reading="crew.load" hint="One-minute load average"><%= &subs::ui('Load') %>: <%= defined $crew_abilities->{'load1'} ? sprintf('%.2f', $crew_abilities->{'load1'}) : '?' %></span>
+				<span class="crew_chip" data-reading="crew.memory" hint="Free and total memory"><%= &subs::ui('Memory') %>: <%= $crew_abilities->{'ram_free_mb'} || 0 %> / <%= $crew_abilities->{'ram_mb'} || 0 %> MB</span>
+				<span class="crew_chip" data-reading="crew.disk" hint="Free disk space"><%= &subs::ui('Disk') %>: <%= $crew_abilities->{'disk_free_mb'} || 0 %> MB <%= &subs::ui('free') %></span>
 				<% if (defined $crew_abilities->{'battery_percent'}) { %>
-					<span class="crew_chip" hint="Battery"><%= &subs::ui('Battery') %>: <%= $crew_abilities->{'battery_percent'} %>%<%= $crew_abilities->{'on_ac'} ? ' · ' . &subs::ui('on AC') : '' %></span>
+					<span class="crew_chip" data-reading="crew.battery" hint="Battery"><%= &subs::ui('Battery') %>: <%= $crew_abilities->{'battery_percent'} %>%<%= $crew_abilities->{'on_ac'} ? ' · ' . &subs::ui('on AC') : '' %></span>
 				<% } %>
 				<span class="crew_chip" hint="Operating system"><%= $crew_abilities->{'os'} || '?' %> · <%= $crew_abilities->{'arch'} || '?' %></span>
 				<span class="crew_chip" hint="Device type"><%= $crew_abilities->{'device_type'} || '?' %></span>
-				<span class="crew_chip<%= $crew_abilities->{'ollama'} ? '' : ' crew_chip_dim' %>" hint="Local AI models">Ollama: <%= $crew_abilities->{'ollama'} ? scalar(@{ $crew_abilities->{'ollama_models'} || [] }) . ' ' . &subs::ui('models') : &subs::ui('none') %></span>
+				<span class="crew_chip<%= $crew_abilities->{'ollama'} ? '' : ' crew_chip_dim' %>" data-reading="crew.ollama_models" hint="Local AI models">Ollama: <%= $crew_abilities->{'ollama'} ? scalar(@{ $crew_abilities->{'ollama_models'} || [] }) . ' ' . &subs::ui('models') : &subs::ui('none') %></span>
 				<% my $crew_models = $crew_abilities->{'ollama_models'} || []; %>
 				<% foreach my $crew_model ( @{ $crew_models }[0 .. ($#{$crew_models} > 7 ? 7 : $#{$crew_models})] ) { %>
 					<% next unless defined $crew_model; %>

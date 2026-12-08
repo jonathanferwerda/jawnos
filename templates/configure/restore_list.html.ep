@@ -37,7 +37,7 @@
 		<h3 style="margin-top:0;">Storage</h3>
 		<% my $storage = &subs::backup_storage_summary(); %>
 		<% my $human = sub { &subs::backup_human_bytes($_[0]) }; %>
-		<p class="cfg-note">Local snapshots: <b><%= $human->($storage->{'local'}) %></b> in <code><%= $storage->{'local_dir'} %></code>.</p>
+		<p class="cfg-note">Local snapshots: <b data-reading="backup.storage.local"><%= $human->($storage->{'local'}) %></b> in <code><%= $storage->{'local_dir'} %></code>.</p>
 		<% if ($storage->{'card'}) { my $card = $storage->{'card'}; %>
 			<p class="cfg-note">
 				Card: <code><%= $card->{'dir'} %></code><br>
@@ -46,9 +46,9 @@
 				<% } elsif (($card->{'quota'} // 0) <= 0) { %>
 					Card backups are off. Using <b><%= $human->($card->{'usage'}) %></b>.
 				<% } else { %>
-					Using <b><%= $human->($card->{'usage'}) %></b>
+					Using <b data-reading="backup.storage.card.usage"><%= $human->($card->{'usage'}) %></b>
 					<% if (defined $card->{'cap'}) { %>
-						of <b><%= $human->($card->{'cap'}) %></b> (<%= $card->{'quota'} %>% of the <%= defined $card->{'capacity'} ? $human->($card->{'capacity'}) : 'card' %>)
+						of <b data-reading="backup.storage.card.cap"><%= $human->($card->{'cap'}) %></b> (<%= $card->{'quota'} %>% of the <%= defined $card->{'capacity'} ? $human->($card->{'capacity'}) : 'card' %>)
 					<% } else { %>
 						(the card size is unknown)
 					<% } %>.

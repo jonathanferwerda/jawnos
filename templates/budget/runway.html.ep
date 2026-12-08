@@ -34,7 +34,7 @@
 	<div class="runway_summary">
 		<div class="runway_figure runway_figure_lead">
 			<div class="runway_caption"><%= &subs::ui('Available now') %></div>
-			<div class="runway_number"><%= &subs::price_formatter($available) %></div>
+			<div class="runway_number" data-reading="budget.available"><%= &subs::price_formatter($available) %></div>
 			<div class="runway_note">
 				<%= &subs::price_formatter($held) %> <%= &subs::ui('held') %><% if ($reserve) { %> &middot; <%= &subs::price_formatter($reserve) %> <%= &subs::ui('kept as the floor') %><% } %>
 			</div>
@@ -42,20 +42,20 @@
 		<div class="runway_figure">
 			<div class="runway_caption"><%= &subs::ui('Money lasts') %></div>
 			<% if (defined $days && $days <= 0) { %>
-				<div class="runway_number runway_alert"><%= &subs::ui('Empty') %></div>
+				<div class="runway_number runway_alert" data-reading="budget.runway"><%= &subs::ui('Empty') %></div>
 				<div class="runway_note"><%= &subs::ui('The balance is already at or under the floor.') %></div>
 			<% } elsif (defined $days) { %>
-				<div class="runway_number"><% if ($days < 1) { %><%= &subs::ui('Today') %><% } elsif ($days < 60) { %><%= int($days + 0.5) %> <%= &subs::ui('days') %><% } else { %><%= &subs::duration_sayer($days * 86400) %><% } %></div>
+				<div class="runway_number" data-reading="budget.runway"><% if ($days < 1) { %><%= &subs::ui('Today') %><% } elsif ($days < 60) { %><%= int($days + 0.5) %> <%= &subs::ui('days') %><% } else { %><%= &subs::duration_sayer($days * 86400) %><% } %></div>
 				<div class="runway_note"><%= &subs::ui('to') %> <span class="time" timestamp="<%= $r->{'runway_at'} %>"></span></div>
 			<% } else { %>
-				<div class="runway_number"><%= &subs::ui('No burnout') %></div>
+				<div class="runway_number" data-reading="budget.runway"><%= &subs::ui('No burnout') %></div>
 				<div class="runway_note"><%= &subs::ui('Nothing in the next') %> <%= int(($r->{'horizon_days'} || 0) / 30) %> <%= &subs::ui('months runs the balance to the floor.') %></div>
 			<% } %>
 		</div>
 		<div class="runway_figure">
 			<div class="runway_caption"><%= &subs::ui('Pace') %></div>
 			<% if ($r->{'has_history'}) { %>
-				<div class="runway_number<% if ($pace < 0) { %> runway_alert<% } %>"><%= ($pace >= 0 ? '+' : '-') . &subs::price_formatter(abs $pace) %></div>
+				<div class="runway_number<% if ($pace < 0) { %> runway_alert<% } %>" data-reading="budget.pace"><%= ($pace >= 0 ? '+' : '-') . &subs::price_formatter(abs $pace) %></div>
 				<div class="runway_note"><%= &subs::ui('net per') %> <%= &subs::ui($unit_label) %> &middot; <%= &subs::price_formatter(abs($r->{'pace_per_day'} || 0)) %> <%= &subs::ui('a day') %> <%= $pace < 0 ? &subs::ui('out') : &subs::ui('in') %> &middot; <%= &subs::ui('from the last') %> <%= &subs::ui($lookback_label) %></div>
 			<% } else { %>
 				<div class="runway_number">&mdash;</div>
@@ -64,7 +64,7 @@
 		</div>
 		<div class="runway_figure">
 			<div class="runway_caption"><%= &subs::ui('Bills ahead') %></div>
-			<div class="runway_number"><%= &subs::price_formatter(abs($r->{'bills_total'} || 0)) %></div>
+			<div class="runway_number" data-reading="budget.bills"><%= &subs::price_formatter(abs($r->{'bills_total'} || 0)) %></div>
 			<div class="runway_note">
 				<% if ($r->{'owed'}) { %><%= &subs::price_formatter($r->{'owed'}) %> <%= &subs::ui('owed now') %> &middot; <% } %><%= &subs::ui('already in your pace, so they are not added twice') %>
 			</div>
@@ -103,11 +103,11 @@
 				<% foreach my $b ( @buckets ) { %>
 					<tr class="runway_row runway_row_<%= $b->{'kind'} %>" bucket="<%= $b->{'index'} %>">
 						<td><%= $b->{'label'} %></td>
-						<td style="text-align:right;"><%= $b->{'actual_in'} ? &subs::price_formatter($b->{'actual_in'}) : '' %></td>
-						<td style="text-align:right;"><%= $b->{'actual_out'} ? &subs::price_formatter($b->{'actual_out'}) : '' %></td>
-						<td style="text-align:right;"><%= $b->{'planned_net'} ? &subs::price_formatter($b->{'planned_net'}) : '' %></td>
-						<td style="text-align:right;"><%= $b->{'bills_net'} ? &subs::price_formatter($b->{'bills_net'}) : '' %></td>
-						<td style="text-align:right;"><%= &subs::price_formatter(defined $b->{'projected_balance'} ? $b->{'projected_balance'} : $b->{'balance'}) %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.in"><%= $b->{'actual_in'} ? &subs::price_formatter($b->{'actual_in'}) : '' %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.out"><%= $b->{'actual_out'} ? &subs::price_formatter($b->{'actual_out'}) : '' %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.planned"><%= $b->{'planned_net'} ? &subs::price_formatter($b->{'planned_net'}) : '' %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.bills"><%= $b->{'bills_net'} ? &subs::price_formatter($b->{'bills_net'}) : '' %></td>
+						<td style="text-align:right;" data-reading="budget.period.<%= $b->{'index'} %>.balance"><%= &subs::price_formatter(defined $b->{'projected_balance'} ? $b->{'projected_balance'} : $b->{'balance'}) %></td>
 					</tr>
 				<% } %>
 			</tbody>

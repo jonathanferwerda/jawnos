@@ -49,7 +49,7 @@
 						<option value="<%= $opt->{'value'} %>" data-rating="<%= $opt->{'rating'} %>" <% if ((&subs::relationship_normalize($relationship) eq $opt->{'value'})) { %>selected<% } %>><%= $opt->{'label'} %></option>
 					<% } %>
 				</select>
-				<span class="people_relationship_rating"><%= &subs::relationship_rating($relationship) %></span>
+				<span class="people_relationship_rating" data-reading="people.relationship_rating"><%= &subs::relationship_rating($relationship) %></span>
 			</div>
 		</div>
 	</div>

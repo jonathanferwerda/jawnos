@@ -34,7 +34,7 @@
 					<td><%= $app %></td>
 					<td>
 						<% if ($sock) { %><%= &subs::formatted_time($sock->{'connected'}) %><% } else { %>&mdash;<% } %>
-						<span class="neighbours" app="<%= $app %>"></span>
+						<span class="neighbours" app="<%= $app %>" data-reading="network.socket.<%= $app %>.neighbours"></span>
 					</td>
 					<td>
 						<button type="button" class="network_button heartbeating" app="<%= $app %>" onClick="websocketStop('<%= $app %>');"><%= &subs::lang('stop') %></button>

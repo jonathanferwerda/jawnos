@@ -34,11 +34,11 @@
 					<span><b>Packaging: </b> <%= &subs::format_name($ad->{'packaging'}) %></span><br>
 				<% } %>
 				<span><b>State: </b> <%= &subs::format_name($ad->{'state'}) %></span><br>
-				<span><b>Quantity:</b> <%= $ad->{'quantity'} %></span><br>
+				<span data-reading="transaction.quantity"><b>Quantity:</b> <%= $ad->{'quantity'} %></span><br>
 				<% if ($ad->{'unit'} ne $ad->{'app'}) { %>
 					<span><b>Unit:</b> <%= &subs::format_name($ad->{'unit'}) %></span><br>
 				<% } %>
-				<span><b>Tax:</b> <%= &subs::price_formatter($ad->{'tax'} || 0.00) %></span><br>
+				<span data-reading="transaction.tax"><b>Tax:</b> <%= &subs::price_formatter($ad->{'tax'} || 0.00) %></span><br>
 				<% if ($ad->{'aux'} && $ad->{'aux'} != 0) { %>
 					<span><b>Aux:</b> <%= &subs::price_formatter($ad->{'aux'} || 0.00) %></span><br>
 					<span><b>Aux Desc:</b> <%= $ad->{'aux_description'} %></span><br>
@@ -59,8 +59,8 @@
 					</span>
 				<% } %>
 
-				<span><b>Amount:</b> <%= &subs::price_formatter($ad->{'amount'}) %></span><br>
-				<span><b>Total</b> <%= &subs::price_formatter($ad->{'total'} || 0.00) %></span><br>
+				<span data-reading="transaction.amount"><b>Amount:</b> <%= &subs::price_formatter($ad->{'amount'}) %></span><br>
+				<span data-reading="transaction.total"><b>Total</b> <%= &subs::price_formatter($ad->{'total'} || 0.00) %></span><br>
 
 			</div>
 		<% } %>
