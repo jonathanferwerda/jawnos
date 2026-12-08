@@ -113,6 +113,7 @@ my @SCREEN_MINUTES = (0, 1, 2, 5, 10, 15, 30);
 my @SLEEP_MINUTES = (0, 1, 2, 5, 10, 15, 30, 60);
 my %LID_WORD = (
 	suspend => 'suspend',
+	suspend_lock => 'suspend',
 	hibernate => 'hibernate',
 	hybrid_sleep => 'hybrid-sleep',
 	poweroff => 'poweroff',
@@ -746,10 +747,11 @@ sub manager {
 # A logind drop-in is one small file. The docked case is always ignore: the
 # lid row is about a real lid, not a dock that reports itself closed.
 sub logind_text {
-	my ($sleep, $lid, $type, $own) = @_;
+	my ($sleep, $lid, $type, $own, $power) = @_;
 	my $idle = $sleep > 0 ? $SLEEP_WORD{$type} : 'ignore';
 	my $sec = $sleep > 0 ? $sleep . 'min' : 'infinity';
 	my $lidword = $LID_WORD{$lid};
+	my $powerword = $LID_WORD{$power};
 	my $inhibit = $own ? 'no' : 'yes';
 	return join('',
 		"# Written by JawnOS Power. This file is replaced when the settings change.\n",
@@ -758,16 +760,18 @@ sub logind_text {
 		"HandleLidSwitchExternalPower=$lidword\n",
 		"HandleLidSwitchDocked=ignore\n",
 		"LidSwitchIgnoreInhibited=$inhibit\n",
+		"HandlePowerKey=$powerword\n",
+		"PowerKeyIgnoreInhibited=$inhibit\n",
 		"IdleAction=$idle\n",
 		"IdleActionSec=$sec\n",
 	);
 }
 
 sub write_logind {
-	my ($sleep, $lid, $type, $own) = @_;
+	my ($sleep, $lid, $type, $own, $power) = @_;
 	my $dir = "$ETC/systemd/logind.conf.d";
 	my $path = "$dir/jawnos-power.conf";
-	my $text = logind_text($sleep, $lid, $type, $own);
+	my $text = logind_text($sleep, $lid, $type, $own, $power);
 	my $changed = (slurp($path) eq $text) ? 0 : 1;
 	my $reloaded = 0;
 	if ($changed && !$DRY) {
@@ -787,15 +791,27 @@ sub write_logind {
 	return { ok => 1, path => $path, changed => $changed, reloaded => $reloaded, text => $text };
 }
 
-# The desktop's own lid handler. XFCE keeps a block inhibitor on the lid switch,
-# so logind defers to it even when HandleLidSwitch is set. When JawnOS owns the
-# lid it records the desktop's two lid actions, sets both to 0 (nothing), and the
-# drop-in's LidSwitchIgnoreInhibited=no lets logind act. A release puts the
-# recorded values back.
-sub lid_props {
+# The desktop's own lid and power-button handlers. XFCE keeps block inhibitors
+# on both, so logind defers to it even when the drop-in is set. When JawnOS owns
+# the machine it records the desktop's lid actions and power-button action, sets
+# them all to 0 (nothing), and the drop-in's IgnoreInhibited=no lets logind act.
+# A release puts the recorded values back.
+sub key_props {
 	return (
-		'/xfce4-power-manager/lid-action-on-ac',
-		'/xfce4-power-manager/lid-action-on-battery',
+		[ 'xfce4-power-manager', '/xfce4-power-manager/lid-action-on-ac', 'ac' ],
+		[ 'xfce4-power-manager', '/xfce4-power-manager/lid-action-on-battery', 'battery' ],
+		[ 'xfce4-power-manager', '/xfce4-power-manager/power-button-action', 'power' ],
+	);
+}
+
+# The screensaver is the lock on an XFCE session. Suspend + Lock asks it to lock
+# whenever the machine sleeps; the power manager's own switch is what its suspend
+# path reads.
+sub lock_props {
+	return (
+		[ 'xfce4-screensaver', '/xfce4-screensaver/saver/enabled' ],
+		[ 'xfce4-screensaver', '/xfce4-screensaver/lock/sleep-activation' ],
+		[ 'xfce4-power-manager', '/xfce4-power-manager/lock-screen-suspend-hibernate' ],
 	);
 }
 
@@ -817,40 +833,49 @@ sub lid_prior_write {
 }
 
 sub xfconf_get {
-	my ($path) = @_;
+	my ($channel, $path) = @_;
 	my $xfconf = command_path('xfconf-query');
 	return undef unless $xfconf;
-	my $run = capture_command($xfconf, '-c', 'xfce4-power-manager', '-p', $path);
+	my $run = capture_command($xfconf, '-c', $channel, '-p', $path);
 	return undef unless $run->{'ok'};
 	my $value = trim($run->{'output'});
 	return $value =~ /^\d+$/ ? $value + 0 : undef;
 }
 
 sub xfconf_set {
-	my ($path, $value) = @_;
+	my ($channel, $path, $value) = @_;
 	my $xfconf = command_path('xfconf-query');
 	return 0 unless $xfconf;
-	return run_command($xfconf, '-c', 'xfce4-power-manager', '-p', $path, '-s', $value)->{'ok'} ? 1 : 0;
+	return run_command($xfconf, '-c', $channel, '-p', $path, '-s', $value)->{'ok'} ? 1 : 0;
 }
 
 sub own_lid {
 	return { ok => 1, skipped => 1, reason => 'the root pass leaves the desktop to the session' }
 		if $ENV{'SUDO_USER'};
 	return { ok => 1, supported => 0, reason => 'no session state path' } unless length $LID_STATE;
-	my ($ac, $battery) = lid_props();
-	my $prior_ac = xfconf_get($ac);
-	my $prior_battery = xfconf_get($battery);
-	return { ok => 1, supported => 0, reason => 'no xfconf lid handler' }
-		unless defined $prior_ac || defined $prior_battery;
+	my @props = key_props();
+	my (%current, @found);
+	for my $prop (@props) {
+		my ($channel, $path, $key) = @{$prop};
+		my $value = xfconf_get($channel, $path);
+		next unless defined $value;
+		$current{$key} = $value;
+		push @found, $key;
+	}
+	return { ok => 1, supported => 0, reason => 'no xfconf lid or power handler' } unless @found;
 	# Keep the first record: a second own must not replace the values JawnOS
 	# found with the zero it wrote.
 	my $prior = lid_prior_read();
-	$prior->{'ac'} = $prior_ac if defined $prior_ac && !exists $prior->{'ac'};
-	$prior->{'battery'} = $prior_battery if defined $prior_battery && !exists $prior->{'battery'};
+	for my $key (@found) {
+		$prior->{$key} = $current{$key} if !exists $prior->{$key};
+	}
 	lid_prior_write($prior);
 	my @changed;
-	push @changed, 'ac' if defined $prior_ac && xfconf_set($ac, 0);
-	push @changed, 'battery' if defined $prior_battery && xfconf_set($battery, 0);
+	for my $prop (@props) {
+		my ($channel, $path, $key) = @{$prop};
+		next unless defined $current{$key};
+		push @changed, $key if xfconf_set($channel, $path, 0);
+	}
 	return { ok => 1, supported => 1, prior => $prior, changed => \@changed };
 }
 
@@ -860,12 +885,25 @@ sub release_lid {
 	return { ok => 1, supported => 0, reason => 'no session state path' } unless length $LID_STATE;
 	my $prior = lid_prior_read();
 	return { ok => 1, supported => 0, reason => 'no lid record' } unless %{$prior};
-	my ($ac, $battery) = lid_props();
 	my @restored;
-	push @restored, 'ac' if defined $prior->{'ac'} && xfconf_set($ac, $prior->{'ac'});
-	push @restored, 'battery' if defined $prior->{'battery'} && xfconf_set($battery, $prior->{'battery'});
+	for my $prop (key_props()) {
+		my ($channel, $path, $key) = @{$prop};
+		next unless defined $prior->{$key};
+		push @restored, $key if xfconf_set($channel, $path, $prior->{$key});
+	}
 	unlink $LID_STATE;
 	return { ok => 1, supported => 1, restored => \@restored };
+}
+
+sub ensure_lock {
+	return { ok => 1, skipped => 1, reason => 'the root pass leaves the session settings to the user' }
+		if $ENV{'SUDO_USER'};
+	my @set;
+	for my $prop (lock_props()) {
+		my ($channel, $path) = @{$prop};
+		push @set, $path if xfconf_set($channel, $path, 'true');
+	}
+	return { ok => 1, supported => @set ? 1 : 0, set => \@set };
 }
 
 # The suspend depth. /sys/power/mem_sleep offers s2idle and, on a machine whose
@@ -969,13 +1007,15 @@ sub apply_screen {
 }
 
 sub settings {
-	my ($screen, $sleep, $lid, $type, $own) = @_;
+	my ($screen, $sleep, $lid, $type, $own, $power) = @_;
 	return failure('unknown screen timeout')
 		unless defined $screen && $screen =~ /^\d+$/ && (grep { $_ == $screen } @SCREEN_MINUTES);
 	return failure('unknown sleep timeout')
 		unless defined $sleep && $sleep =~ /^\d+$/ && (grep { $_ == $sleep } @SLEEP_MINUTES);
 	return failure('unknown lid action') unless defined $lid && exists $LID_WORD{$lid};
 	return failure('unknown sleep type') unless defined $type && exists $SLEEP_WORD{$type};
+	$power = 'poweroff' unless defined $power && length $power;
+	return failure('unknown power button action') unless exists $LID_WORD{$power};
 	$own = $own ? 1 : 0;
 
 	# Sudo retries the whole helper for the root-owned drop-in; the screen timer
@@ -985,16 +1025,21 @@ sub settings {
 		? { supported => 1, skipped => 1, reason => 'the screen timer is set in the session, not as root' }
 		: apply_screen($screen);
 	my $desktop_lid = $own ? own_lid() : release_lid();
-	my $logind = write_logind($sleep, $lid, $type, $own);
+	my $lock = ($lid eq 'suspend_lock' || $power eq 'suspend_lock')
+		? ensure_lock()
+		: { ok => 1, skipped => 1, reason => 'no lock requested' };
+	my $logind = write_logind($sleep, $lid, $type, $own, $power);
 	my $depth = $own ? deepen() : release_depth();
 	my %answer = (
 		logind => $logind,
 		screen => $screen_answer,
 		desktop_lid => $desktop_lid,
+		lock => $lock,
 		suspend_depth => $depth,
 		sleep => {
 			timeout => $sleep + 0,
 			lid_action => $lid,
+			power_action => $power,
 			sleep_type => $type,
 		},
 	);
@@ -1044,7 +1089,7 @@ elsif ($command eq 'apply') {
 	apply(shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'settings') {
-	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
+	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'sleep') {
 	sleep_now(shift @ARGV);

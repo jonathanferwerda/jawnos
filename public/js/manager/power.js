@@ -278,6 +278,7 @@ function powerSleepFill(plan) {
 	$('#power_screen_timeout').val(String(block.screen_timeout === undefined || block.screen_timeout === null ? 0 : block.screen_timeout));
 	$('#power_sleep_timeout').val(String(block.sleep_timeout === undefined || block.sleep_timeout === null ? 0 : block.sleep_timeout));
 	$('#power_lid_action').val(block.lid_action || 'suspend');
+	$('#power_button_action').val(block.power_action || 'poweroff');
 	var caps = (powerStatusData && powerStatusData.sleep) || {};
 	powerSleepTypes(caps.types || [], block.sleep_type);
 }
@@ -319,6 +320,8 @@ function powerSleepSave() {
 	if (plan) { data.plan = plan; }
 	var lid = $('#power_lid_action').val();
 	if (lid) { data.lid_action = lid; }
+	var power = $('#power_button_action').val();
+	if (power) { data.power_action = power; }
 	var type = $('#power_sleep_type').val();
 	if (type) { data.sleep_type = type; }
 	$('#power_sleep_status').text(jawnosT('Saving…'));

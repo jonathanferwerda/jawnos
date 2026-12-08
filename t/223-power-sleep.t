@@ -58,6 +58,10 @@ my $gsettings = fake_command($bin_screen, 'gsettings');
 my $xfconf_store = tempdir(CLEANUP => 1);
 write_file("$xfconf_store/ac", "1\n");
 write_file("$xfconf_store/battery", "1\n");
+write_file("$xfconf_store/power", "3\n");
+write_file("$xfconf_store/saver", "false\n");
+write_file("$xfconf_store/lock_sleep", "false\n");
+write_file("$xfconf_store/power_lock", "true\n");
 my $xfconf = "$bin_screen/xfconf-query";
 write_file($xfconf, <<'SH');
 #!/bin/sh
@@ -70,11 +74,15 @@ while [ $# -gt 0 ]; do
 		*) shift ;;
 	esac
 done
-case "$prop" in
-	*/lid-action-on-ac) key=ac ;;
-	*/lid-action-on-battery) key=battery ;;
-	*) key=other ;;
-esac
+	case "$prop" in
+		*/lid-action-on-ac) key=ac ;;
+		*/lid-action-on-battery) key=battery ;;
+		*/power-button-action) key=power ;;
+		*/saver/enabled) key=saver ;;
+		*/lock/sleep-activation) key=lock_sleep ;;
+		*/lock-screen-suspend-hibernate) key=power_lock ;;
+		*) key=other ;;
+	esac
 if [ "$assign" = 1 ]; then
 	printf '%s\n' "$set" > "$FAKE_STORE/$key"
 elif [ -f "$FAKE_STORE/$key" ]; then
@@ -107,43 +115,51 @@ no warnings 'redefine';
 	is($config->{'sleep'}{'screen_timeout'}, 0, 'the screen timer defaults to Never');
 	is($config->{'sleep'}{'sleep_timeout'}, 0, 'the sleep timer defaults to Never');
 	is($config->{'sleep'}{'lid_action'}, 'suspend', 'the lid action defaults to Suspend');
+	is($config->{'sleep'}{'power_action'}, 'poweroff', 'the power-button action defaults to Shut down');
 	is($config->{'sleep'}{'sleep_type'}, 'suspend', 'the sleep type defaults to Suspend');
 
 	my $clean = subs::power_config_clean({
 		ac => { plan => 'performance', limit => 90 },
 		battery => { plan => 'saver', limit => 60 },
-		sleep => { screen_timeout => 5, sleep_timeout => 60, lid_action => 'hibernate', sleep_type => 'hibernate' },
+		sleep => { screen_timeout => 5, sleep_timeout => 60, lid_action => 'hibernate', power_action => 'suspend_lock', sleep_type => 'hibernate' },
 	});
 	is($clean->{'sleep'}{'screen_timeout'}, 5, 'a valid screen timeout is kept');
 	is($clean->{'sleep'}{'sleep_timeout'}, 60, 'a valid sleep timeout is kept');
 	is($clean->{'sleep'}{'lid_action'}, 'hibernate', 'a valid lid action is kept');
+	is($clean->{'sleep'}{'power_action'}, 'suspend_lock', 'a valid power-button action is kept');
 	is($clean->{'sleep'}{'sleep_type'}, 'hibernate', 'a valid sleep type is kept');
 	is($clean->{'ac'}{'plan'}, 'performance', 'the mains plan survives a sleep edit');
 	is($clean->{'battery'}{'limit'}, 60, 'the battery limit survives a sleep edit');
 
 	my $bad = subs::power_config_clean({
-		sleep => { screen_timeout => 7, sleep_timeout => 3, lid_action => 'explode', sleep_type => 'teleport' },
+		sleep => { screen_timeout => 7, sleep_timeout => 3, lid_action => 'explode', power_action => 'explode', sleep_type => 'teleport' },
 	});
 	is($bad->{'sleep'}{'screen_timeout'}, 0, 'an unknown screen timeout falls back to Never');
 	is($bad->{'sleep'}{'sleep_timeout'}, 0, 'an unknown sleep timeout falls back to Never');
 	is($bad->{'sleep'}{'lid_action'}, 'suspend', 'an unknown lid action falls back');
+	is($bad->{'sleep'}{'power_action'}, 'poweroff', 'an unknown power-button action falls back');
 	is($bad->{'sleep'}{'sleep_type'}, 'suspend', 'an unknown sleep type falls back');
+
+	my $locked = subs::power_config_clean({ sleep => { lid_action => 'suspend_lock' } });
+	is($locked->{'sleep'}{'lid_action'}, 'suspend_lock', 'Suspend + Lock is a lid action');
 
 	# A profile block is the same four values, scoped to one plan. A plan the
 	# person never changed falls back to the shared block.
 	my $fallback = subs::power_sleep_block(subs::power_config(), 'performance');
 	is($fallback->{'lid_action'}, 'suspend', 'a profile without its own block falls back to the shared one');
+	is($fallback->{'power_action'}, 'poweroff', 'and the shared power-button action');
 
 	my $profiles = subs::power_config_clean({
 		sleep => { screen_timeout => 5 },
 		profiles => {
-			saver => { screen_timeout => 10, sleep_timeout => 30, lid_action => 'ignore', sleep_type => 'suspend' },
+			saver => { screen_timeout => 10, sleep_timeout => 30, lid_action => 'ignore', power_action => 'suspend_lock', sleep_type => 'suspend' },
 			turbo => { screen_timeout => 5 },
 		},
 	});
 	is($profiles->{'profiles'}{'saver'}{'screen_timeout'}, 10, 'a profile keeps its own screen timeout');
 	is($profiles->{'profiles'}{'saver'}{'sleep_timeout'}, 30, 'and its own sleep timeout');
 	is($profiles->{'profiles'}{'saver'}{'lid_action'}, 'ignore', 'and its own lid action');
+	is($profiles->{'profiles'}{'saver'}{'power_action'}, 'suspend_lock', 'and its own power-button action');
 	is($profiles->{'sleep'}{'screen_timeout'}, 5, 'the shared block still exists');
 	ok(!exists $profiles->{'profiles'}{'turbo'}, 'an unknown profile is dropped');
 
@@ -193,17 +209,19 @@ no warnings 'redefine';
 		screen_timeout => 10,
 		sleep_timeout => 15,
 		lid_action => 'hibernate',
+		power_action => 'suspend_lock',
 		sleep_type => 'hibernate',
 	});
 	ok($saved->{'ok'}, 'a supported block is saved');
 	ok($saved->{'applied'}{'dry_run'}, 'the dry run does not write the machine');
 	is_deeply($saved->{'applied'}{'command'},
-		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate', 1],
+		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate', 1, 'suspend_lock'],
 		'the fixed settings command carries the four values and ownership');
 	my $stored = decode_json(read_file("$scratch/config.json"));
 	is($stored->{'sleep'}{'screen_timeout'}, 10, 'the screen timeout is persisted');
 	is($stored->{'sleep'}{'sleep_timeout'}, 15, 'the sleep timeout is persisted');
 	is($stored->{'sleep'}{'lid_action'}, 'hibernate', 'the lid action is persisted');
+	is($stored->{'sleep'}{'power_action'}, 'suspend_lock', 'the power-button action is persisted');
 	is($stored->{'sleep'}{'sleep_type'}, 'hibernate', 'the sleep type is persisted');
 	is($stored->{'battery'}{'plan'}, 'saver', 'the old plan config is still there');
 
@@ -250,7 +268,7 @@ no warnings 'redefine';
 		});
 		ok($live->{'applied'}{'dry_run'}, 'the profile in effect is written at once');
 		is_deeply($live->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend', 1],
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend', 1, 'suspend_lock'],
 			'the fixed settings command carries the profile block and ownership');
 	}
 
@@ -278,7 +296,7 @@ no warnings 'redefine';
 		ok($controller->{'ok'}, 'a controller saves its screen timeout');
 		is($controller->{'sleep_ignored'}, 1, 'and reports the sleep timeout ignored');
 		is_deeply($controller->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend', 0],
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend', 0, 'suspend_lock'],
 			'logind is told the controller has no idle sleep');
 	}
 }
@@ -395,6 +413,7 @@ sub helper {
 	is($own->{'suspend_depth'}{'word'}, 'deep', 'the suspend depth is deep');
 	is(read_file("$sys/power/mem_sleep"), "deep\n", 'the kernel is told deep');
 	is($own->{'desktop_lid'}{'prior'}{'ac'}, 1, 'the desktop lid action is recorded');
+	is($own->{'desktop_lid'}{'prior'}{'power'}, 3, 'the desktop power-button action is recorded');
 	is(read_file("$xfconf_store/ac"), "0\n",
 		'the desktop lid action is set to nothing');
 	like(read_file($log), qr/^xfconf-query\|.* -s 0$/m, 'xfconf was asked to yield the lid');
@@ -407,8 +426,37 @@ sub helper {
 	is(read_file("$sys/power/mem_sleep"), "s2idle\n", 'the kernel depth is put back');
 	is(read_file("$xfconf_store/ac"), "1\n",
 		'the desktop lid action is put back');
+	is(read_file("$xfconf_store/power"), "3\n",
+		'the desktop power-button action is put back');
 	ok(!-e "$scratch/lid.json", 'the lid record is cleared');
 	ok(!-e "$scratch/depth.json", 'the depth record is cleared');
+}
+
+# --- Suspend + Lock ---------------------------------------------------------
+# The screensaver is the lock on this desktop; choosing Suspend + Lock asks it
+# to lock on sleep and still writes the plain suspend action to logind.
+{
+	write_file($log, '');
+	write_file("$xfconf_store/ac", "1\n");
+	write_file("$xfconf_store/battery", "1\n");
+	write_file("$xfconf_store/power", "3\n");
+	write_file("$xfconf_store/saver", "false\n");
+	write_file("$xfconf_store/lock_sleep", "false\n");
+	write_file("$xfconf_store/power_lock", "false\n");
+	unlink "$scratch/lid.json";
+	unlink "$scratch/depth.json";
+	my $lock = helper(path => $bin_screen, etc => "$scratch/etc_lock",
+		args => ['settings', 0, 0, 'suspend_lock', 'suspend', 1, 'suspend_lock']);
+	ok($lock->{'ok'}, 'Suspend + Lock is accepted');
+	like($lock->{'logind'}{'text'}, qr/^HandleLidSwitch=suspend$/m, 'the lid still suspends');
+	like($lock->{'logind'}{'text'}, qr/^HandlePowerKey=suspend$/m, 'the power button suspends');
+	like($lock->{'logind'}{'text'}, qr/^PowerKeyIgnoreInhibited=no$/m, 'logind acts through the desktop power key');
+	is(read_file("$xfconf_store/saver"), "true\n", 'the screensaver is enabled');
+	is(read_file("$xfconf_store/lock_sleep"), "true\n", 'the screensaver locks on sleep');
+	is(read_file("$xfconf_store/power_lock"), "true\n", 'the power manager locks on suspend');
+	is(read_file("$xfconf_store/power"), "0\n", 'the desktop power button yields to logind');
+	is($lock->{'desktop_lid'}{'prior'}{'power'}, 3, 'its previous action is recorded');
+	is(scalar @{ $lock->{'lock'}{'set'} || [] }, 3, 'all three lock settings are set');
 }
 
 # --- the sleep command -----------------------------------------------------
@@ -457,6 +505,8 @@ sub helper {
 	like($template, qr/id="power_sleep_timeout"/, 'the sleep timeout has its select');
 	like($template, qr/id="power_lid_row"/, 'the lid row exists');
 	like($template, qr/id="power_lid_action"/, 'the lid action has its select');
+	like($template, qr/id="power_button_action"/, 'the power-button action has its select');
+	like($template, qr/value="suspend_lock"/, 'Suspend + Lock is offered');
 	like($template, qr/id="power_sleep_type"/, 'the sleep type has its select');
 	like($template, qr/id="power_sleep_now"/, 'the Sleep now button exists');
 	like($template, qr/\$sleep_caps->\{'lid'\}/, 'the lid row is conditional on a lid');
@@ -466,6 +516,7 @@ sub helper {
 	like($js, qr{\$\.post\('/manager/power/sleep_now'}, 'Sleep now posts to the fixed route');
 	like($js, qr/powerSleepTypes\(/, 'the sleep type list is rebuilt from what the machine supports');
 	like($js, qr/sleepCaps\.lid/, 'the lid row follows the capability read');
+	like($js, qr/data\.power_action/, 'the power-button action is posted');
 	like($js, qr/screen\.supported === 0/, 'an unsupported screen timer is never claimed');
 
 	require "$root/perl/help.pl";

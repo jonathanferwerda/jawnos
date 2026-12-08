@@ -35,6 +35,15 @@ our @power_screen_timeouts = (0, 1, 2, 5, 10, 15, 30);
 our @power_sleep_timeouts = (0, 1, 2, 5, 10, 15, 30, 60);
 our %power_lid_action_words = (
 	suspend => 'suspend',
+	suspend_lock => 'suspend-lock',
+	hibernate => 'hibernate',
+	hybrid_sleep => 'hybrid-sleep',
+	poweroff => 'poweroff',
+	ignore => 'ignore',
+);
+our %power_power_action_words = (
+	suspend => 'suspend',
+	suspend_lock => 'suspend-lock',
 	hibernate => 'hibernate',
 	hybrid_sleep => 'hybrid-sleep',
 	poweroff => 'poweroff',
@@ -78,6 +87,11 @@ sub power_timeout_valid {
 sub power_lid_action_valid {
 	my ($action) = @_;
 	return (defined $action && exists $power_lid_action_words{$action}) ? 1 : 0;
+}
+
+sub power_power_action_valid {
+	my ($action) = @_;
+	return (defined $action && exists $power_power_action_words{$action}) ? 1 : 0;
 }
 
 sub power_sleep_type_valid {
@@ -646,6 +660,7 @@ sub power_default_config {
 			screen_timeout => 0,
 			sleep_timeout => 0,
 			lid_action => 'suspend',
+			power_action => 'poweroff',
 			sleep_type => 'suspend',
 		},
 		# end is 0 until the person chooses a ceiling; the pack is left alone.
@@ -711,6 +726,8 @@ sub power_config_clean {
 			if exists $sleep->{'sleep_timeout'} && &power_timeout_valid($sleep->{'sleep_timeout'}, \@power_sleep_timeouts);
 		$clean->{'sleep'}->{'lid_action'} = $sleep->{'lid_action'}
 			if &power_lid_action_valid($sleep->{'lid_action'});
+		$clean->{'sleep'}->{'power_action'} = $sleep->{'power_action'}
+			if &power_power_action_valid($sleep->{'power_action'});
 		$clean->{'sleep'}->{'sleep_type'} = $sleep->{'sleep_type'}
 			if &power_sleep_type_valid($sleep->{'sleep_type'});
 	}
@@ -729,6 +746,8 @@ sub power_config_clean {
 				if exists $entry->{'sleep_timeout'} && &power_timeout_valid($entry->{'sleep_timeout'}, \@power_sleep_timeouts);
 			$block->{'lid_action'} = $entry->{'lid_action'}
 				if &power_lid_action_valid($entry->{'lid_action'});
+			$block->{'power_action'} = $entry->{'power_action'}
+				if &power_power_action_valid($entry->{'power_action'});
 			$block->{'sleep_type'} = $entry->{'sleep_type'}
 				if &power_sleep_type_valid($entry->{'sleep_type'});
 			$clean->{'profiles'}{$plan} = $block;
@@ -1085,7 +1104,7 @@ sub power_sleep_write {
 	my $requested = $block->{'sleep_timeout'} // 0;
 	my $controller = (&subs::device_setter() || '') eq 'controller';
 	my $effective_sleep = (!$controller && @{$types}) ? $requested : 0;
-	my $own_effective = ($own && !$controller && $capabilities->{'lid'} && @{$types}) ? 1 : 0;
+	my $own_effective = ($own && !$controller && @{$types}) ? 1 : 0;
 	my $answer = &power_helper(
 		'settings',
 		$block->{'screen_timeout'},
@@ -1093,6 +1112,7 @@ sub power_sleep_write {
 		$block->{'lid_action'},
 		$block->{'sleep_type'},
 		$own_effective,
+		$block->{'power_action'} // 'poweroff',
 	);
 	return ($answer, $effective_sleep == $requested ? 0 : 1);
 }
@@ -1121,6 +1141,11 @@ sub power_sleep_set {
 	if (exists $params->{'lid_action'}) {
 		return { ok => 0, error => 'unknown lid action' } unless &power_lid_action_valid($params->{'lid_action'});
 		$sleep->{'lid_action'} = $params->{'lid_action'};
+	}
+	if (exists $params->{'power_action'}) {
+		return { ok => 0, error => 'unknown power button action' }
+			unless &power_power_action_valid($params->{'power_action'});
+		$sleep->{'power_action'} = $params->{'power_action'};
 	}
 	my $capabilities = &power_sleep_capabilities();
 	if (exists $params->{'sleep_type'}) {
