@@ -43,7 +43,7 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 |---|---|---|
 | House audio routing | `lib/JawnOS/Audio/Plan.pm` (sources, buses, sinks, routes, gain/pan/mute, peer latency, per-node `machine`); `lib/JawnOS/Domain/Audio.pm` stores one plan for the house; `engine/src/patchbay.rs` runs it; Sound's Patchbay (`templates/apps/sound.html.ep:103-157`, `public/js/manager/sound/01_patchbay.js`) and Studio's House patch (`public/js/manager/studio/15_house_patch.js`) edit it. | A scene-level audio recall; groups/solo in the model; a desk-shaped view. |
 | Production audio | Studio's channel strips, faders, mute/solo, master rack (`templates/studio/markup.html.ep:312-380`, `public/js/manager/studio/13_strip.js`); the native engine's transport, inserts, bus takes. | A shared “audio deck” component Stage can mount; scene/cue recall of a mix. |
-| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport action has no `machine` (see §11); `play_music` is local-only. |
+| Music | Target-aware remote routes: `/music/transport`, `/music/remote_output`, `/music/remote_device`, `/music/remote_setting`, `/music/remote_effect` (`perl/Music/09_remote_control.pl:459-834`); the signed peer relay (`:432-437`); the library/archive resolver (`perl/Music/05_library_and_queue.pl:400-412`). | The voice-facing transport action has no `machine` (see §11.1); `play_music` is local-only. |
 | Video | `JawnOS::Video::Engine` and a plan with `preview`, `broadcast` and `peer` sinks (`docs/video-engine.md` §4.2; `lib/JawnOS/Video/Engine.pm:143-223`); Music's per-screen `mvo` map and quality caps (`perl/Music/03_remote_video.pl:21-62`); the Audio drawer's TV/L/R matrix (`templates/apps/music/audio.html.ep:90-135`); Studio's switcher and broadcast. | One program fans out to screens; independent per-screen programs are not there. A Stage video deck that reads these stores rather than adding a fourth. |
 | IR | Board-learned raw sequences: `lib/JawnOS/Domain/Remotes.pm:139-252`; `/manager/embedded/remotes`, `remote_learn`, `remote_save`, `remote_send` (`lib/JawnOS/Controller/manager_embedded.pm:817-848`); the panel (`public/js/manager/embedded/03_remotes.js`, `templates/embedded/body.html.ep:350-365`); tests `t/218`, `t/220`. | A device capability layer: “receiver power on”, “receiver input HDMI2”, not raw sequence names in a scene. |
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | A `light`/`relay` capability and a room/zone model; a cue/fade layer for PWM. |
@@ -61,6 +61,36 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | **Video** | the native picture path and its plan | Stage reads the video engine and `mvo`; it does not add a second video engine. |
 | **Embedded** | boards, pins, IR remotes, proxy layouts | Stage's `ir`/`pin` drivers use the existing embedded routes; Embedded remains the hardware panel. |
 | **Stage** | rooms, devices, scenes, shows, cue running | the new nexus; no engine of its own. |
+
+### 2.2 The seams that should land before Stage code
+
+These are not features. They are the decisions that become expensive once drivers, scenes and the
+Guide all depend on them. Each is expanded in §4.9, §5.4, §8.1, §10.4–§10.6 and §11.
+
+| Seam | Decision to make first | Why it is first |
+|---|---|---|
+| **Store ownership and scope** | Which app owns each routing store; whether it is house-wide or per-machine; which route writes it. | Music settings are per-machine (`@gb::machine_setting_apps` is `music` and `music_folder_toggle`), while the audio plan and sound levels are house-wide. A Stage step that writes the wrong row is a silent house-wide bug. |
+| **Execution locality** | Definitions are house-wide; live state is per-host; the runner is on the manager; each step runs where the device is. | IR, pins and LAN credentials live on a board or a machine. The server cannot reach them, and the phone must not run them. |
+| **Policy gate** | Scenes are requests; house level, Silence, a call, an alarm, the padlock and Security can veto or defer. | A scene that unmutes during a call, unlocks a door or blacks out during an alarm is a safety defect, not a UI bug. |
+| **Versioning** | Scenes reference plan/look versions; shows pin them; `stage_run` records the resolved payload. | Copying plans into every scene makes stale snapshots and merge conflicts. |
+| **Video source of truth** | `mvo` is the per-screen intent; the video engine plan is the live run; a `screen` step writes one, a `program` step sends the other. | The engine has no saved programme state; a show file must persist it or a reload loses the picture. |
+| **Generated registries** | `run_scene`/`scene_list` in the app-action and capability registries; `stage` in the access and voice-group maps. | The Guide cannot call what is not registered, and the access audit refuses an unclassified `/manager` surface. |
+| **Vocabulary** | Stage (app), staged (a Guide write waiting for yes), scene (saved state), cue (timed show action), look (lighting state). | “Stage” already means “hold this write” in the Guide. Overloading it makes the model choose the wrong action. |
+| **Lighting lifecycle** | `jawn-light` or an ESP32 Art-Net node, and who supervises/builds/stages it. | An unsupervised light process is a show-stopper, not a deferred detail. |
+
+#### No fourth routing model
+
+The house already has domain graphs: `audio_plan` for samples, Music's `mao` for stream outputs,
+`mvo` for picture per screen, the video engine's live plan for frames, and the embedded pin/IR paths
+for hardware. A Stage graph that duplicates them would be a fifth store to keep in sync.
+
+What Stage adds is an **orchestration model**, not another media graph: a scene or cue names a
+device capability and, where it needs a plan, a plan/look **reference and version**. The domain
+graphs stay authoritative; Stage reads and writes them only through the owning app's route.
+
+A unified venue graph is only worth considering if the engines consume it directly (typed audio,
+video and DMX ports). Until then it is a fourth/fifth source of truth and a guaranteed stale-copy
+bug. The seam is the capability/driver contract and the store map, not a new graph.
 
 ---
 
@@ -84,12 +114,17 @@ A room is a **place** with devices and a default audio zone. It is where a scene
 One controllable thing, with a **driver** and **capabilities**, not a protocol in a scene.
 
 ```
-{ uuid, name, room, kind, driver, address, credentials_ref, capabilities, state, position }
+{ uuid, name, room, kind, driver, host, address, credentials_ref, capabilities, state, position }
 ```
 
-`kind` is a label (`receiver`, `tv`, `screen`, `amp`, `lights`, `player`, `ir-blaster`, `relay`,
+`host` is the machine or board that executes the driver — the laptop with the IR blaster, the
+board with the relay, the server with the network receiver. The definition syncs; the live `state`
+does not. `kind` is a label (`receiver`, `tv`, `screen`, `amp`, `lights`, `player`, `ir-blaster`, `relay`,
 `dmx-node`). `driver` says how to talk to it. `capabilities` is the closed vocabulary a scene may
 use; a scene that names an unknown capability is refused, not guessed.
+
+A scene never names a protocol or a store. It names a device and a capability; the driver resolves
+the protocol and calls the owning app's route.
 
 ### 3.3 Capability
 
@@ -99,7 +134,8 @@ A small, named operation with a value shape. Examples:
 |---|---|---|
 | `power` | `on`, `off`, `status` | Prefer discrete on/off over toggle. |
 | `input` | `hdmi1`, `hdmi2`, `optical`, `stream`, … | Driver maps the name to IR or network. |
-| `volume` | 0–100, `up`, `down`, `mute`, `unmute` | Relative steps are allowed for voice. |
+| `volume` | 0–100, `up`, `down`, `mute`, `unmute` | The named device's own level; relative steps are allowed for voice. |
+| `house_level` | `sound`, `quiet`, `mute`, `silence` | Sound's policy, not a device volume; the policy gate wins. |
 | `play` | `{ query, library, shuffle, add }` | Delegates to the Music resolver. |
 | `output` | a Music output key / room | Delegates to `/music/remote_output`. |
 | `screen` | a video screen key + `on`/`off` + quality cap | Delegates to `mvo` / the video engine. |
@@ -107,6 +143,11 @@ A small, named operation with a value shape. Examples:
 | `ir` | a named learned remote | Escape hatch; scenes should prefer capabilities. |
 | `pin` | pin + `on`/`off`/`pwm` | Board GPIO/relay. |
 | `fade` | target + milliseconds | Applied by the driver or the lighting engine. |
+
+`volume` is a **device's own level** — the receiver, the TV, the Music player. A house level
+(`sound`, `quiet`, `mute`, `silence`) is a separate `house_level` capability that goes through
+`sound_house_level_write` and the policy gate; it is never written as a device volume. A scene that
+says “volume 35” means the named device's level, not the house's.
 
 ### 3.4 Scene
 
@@ -193,6 +234,30 @@ These rules are what make scenes trustworthy.
    Guide's existing confirm/staged pattern.
 8. **Scheduling is a later layer.** A scene can be scheduled through Clock/appointments once the
    runner is solid. Do not couple the scene record to the calendar on day one.
+9. **Media readiness is a step result.** A media step starts the player and waits for its own
+   `playing`/ready answer before the next step switches an input; a timeout is `timeout`, not a
+   silent success.
+10. **One active scene per room.** A new recall supersedes the previous room run; a show cue owns
+    the stage, while another room can run in parallel. A superseded run reports `cancelled`.
+
+### 4.9 The policy gate
+
+A scene is a request, not an authority. Before a step runs and again after it, the runner asks the
+owning policy:
+
+- `silence_active()` is absolute; a scene may not unmute or play into a silenced house.
+- `sound_muted_for(kind, app)` and `sound_level_for(app)` (`lib/JawnOS/Domain/Silence.pm`) decide
+  whether a volume or media step is heard. A scene that sets 35% during a call or a Mute level is
+  `blocked`, not silently applied.
+- `padlock_locked_now()` and the Security app's armed state veto a door/lock step; the scene calls
+  the Security route, never the table.
+- A call in progress can defer a room scene until the call ends; the result says `deferred`.
+- A scene may not power off the manager/server, disable a safety system, or open the house. It can
+  ask the owning app, with that app's own confirmation.
+
+Every step returns the policy answer (`blocked`, `deferred`, `ok`) with a sentence. A scene has a
+`safety` level — `guest`, `home`, `trusted` — and a blackout, power-off or lock step requires the
+level the owning app demands. `run_scene` checks the scene's safety, not just the generic confirm.
 
 ---
 
@@ -220,6 +285,24 @@ Rules:
   `read`, `write`, `verify`, `capabilities`. A scene names capabilities, not shell commands.
 - **A network driver is opt-in per device.** IR is the compatibility path; network control is the
   quality path because it can read state and set an input by name.
+- **A network driver has a Setup pairing step.** SSDP/mDNS or a manual address, stored with a
+  `credentials_ref`; discovery is not a scene action and never runs on recall.
+
+### 5.4 Execution locality
+
+A scene definition is house-wide; its **state** and its **drivers** are not.
+
+- The scene runner lives on the manager that receives the request (usually the server). It resolves
+  the scene, checks policy, and dispatches each step to the device's `host`.
+- A step whose device is reachable from the server runs there; a step on another machine or board
+  is sent to a small Stage agent on that host over the signed peer rail. The agent runs the local
+  driver and returns the step result. A host that is offline makes its steps `unreachable`.
+- Do not use `remote_control` for step dispatch: it is model-mediated, Trusted, and has a narrow
+  verb set. Use a structured `stage_execute` request (scene/step id, capability, value) with a
+  closed verb set and the same per-host credentials.
+- Credentials stay on the host that owns the device; the scene carries a `credentials_ref`, never
+  a secret. A host resolves its own reference.
+- The phone or tablet is a client. It never runs a driver and never holds a credential.
 
 ---
 
@@ -298,6 +381,10 @@ The alternative is an ESP32 Art-Net/DMX node in `jw/`/`jp/` firmware. Both are v
 keeps the seam open. A house with an Art-Net node can run with no laptop; a laptop with a USB dongle
 can run a show without new firmware.
 
+A firmware change for a board (an Art-Net node, a relay map) is staged with
+`scripts/stage_firmware.pl --build --bump ... --target <board>` in the same change; an unstaged
+build sends the previous firmware.
+
 ### 7.4 Safety and timing
 
 - **Watchdog blackout.** If the controller disappears, the engine blacks out after a short timeout
@@ -332,6 +419,21 @@ programmes.
 - A cue that changes video should be able to say “programme = camera 2, screens = living room +
   stage” and let the existing engine/switcher apply it.
 
+### 8.1 Video source of truth
+
+- `mvo` is the **intent**: which screens receive the programme, and each screen's quality cap.
+- The video engine plan is the **live run**: source, effects, size and sinks. It is not stored.
+- A `screen` step writes `mvo` (through Music's setting route). A `program` step sends a video plan
+  to the engine or Studio's switcher. A show file persists both, or a reload loses the picture.
+- A `program` step names a source from a registry — a file, a camera, a test pattern, a Studio
+  take — and a preset. The registry may point at Studio's switcher for cameras; Stage does not
+  duplicate camera handling.
+- A **JawnOS screen** (the engine's programme) is not the same as an **external display input**
+  (the TV's HDMI1, the receiver's HDMI2). A “watch TV” scene may only set external inputs; a
+  “play a movie” scene starts Music/Video, waits for readiness, then switches the input.
+- Multiple screens with different programmes is not in v1. One programme, many screens with
+  per-screen caps is the honest model.
+
 ---
 
 ## 9. Audio constraints
@@ -344,7 +446,7 @@ programmes.
   UI: a scene recall may be a structural change; a fader is live.
 - The engine's monitor path, inserts, bus takes and master rack are the live-sound base. A Stage
   cue can recall a plan and a set of levels; it should not try to be a second mixer.
-- The voice fix in §11 is a prerequisite: a scene that says “play in the kitchen” needs a
+- The voice fix in §11.1 is a prerequisite: a scene that says “play in the kitchen” needs a
   target-aware music action and a library resolver, not a local-only transport.
 
 ---
@@ -386,16 +488,90 @@ The Guide gets a small capability set: `run_scene` (write, confirm for the loud 
 assemble raw IR sequences or pin writes; it picks a scene/room and, for “play X in the kitchen”,
 passes the query as a scene parameter.
 
+`run_scene` is asynchronous: it starts the run and returns a run id and the first step results;
+completion arrives through `stage_run` and a notification/voice card. It must not hold a voice turn
+for a ten-second IR/fade sequence. `show_go` is the same shape.
+
 ### 10.3 Help and app wiring
 
 A new app page needs the usual wiring: a help topic with `app => 'stage'` (`t/11`), route rows
-(`t/58`), a Manager helper map entry if new helpers appear (`t/54`), a lazy app entry and toggle
-(`t/63`), and a test that claims the new source files (`t/99`). The help topic is written in the
-on-screen words, not the implementation's.
+(`t/58`), a Manager helper map entry if new helpers appear (`t/54`), a domain-sub entry in
+`lib/JawnOS/Domain/Loader.pm` (`t/91`), a lazy app entry and toggle (`t/63`), a start-menu
+icon/entry, and a test that claims the new source files (`t/99`). New core labels go in
+`language.pl` for all sixteen languages; help text lives in the help topic. A new app icon follows
+the icon-set build/WebP mirror rule. The help topic is written in the on-screen words, not the
+implementation's.
+
+### 10.4 Store ownership and scope
+
+A Stage step must call the owning app's route. It must not write a setting, table or engine socket
+directly; that is how the house keeps one writer per store and the Guide's confirmation gate in
+force.
+
+| Store | Owner | Scope | Stage writes through | Notes |
+|---|---|---|---|---|
+| `sound/audio_plan` | Sound / `Domain::Audio` | house (`device => 'all'`) | `POST /manager/sound/plan`, live `POST /manager/sound/param` | The plan is one house document; the engine device is per-machine. |
+| `sound/audio_manage` | Sound | house today; per-machine is still owed (audio roadmap P5) | `POST /manager/sound/manage` | Do not pretend a room scene can own only one machine's engine yet. |
+| `sound/sound_level`, `sound/sound_profile` | Sound / `Domain::Silence` | house (`device => 'all'`) | `POST /manager/sound/level`, `POST /manager/sound/profile` | Read through `sound_house_level`/`sound_level_for`; the policy gate wins. |
+| `music/mao` | Music | per-machine (`signatorial`) | `POST /music/remote_output`, `/music/remote_device` | A scene must name the machine whose stream output it changes. |
+| `music/mvo` | Music | per-machine (`signatorial`) | Music setting route / `/music/remote_setting` | A screen step names the machine that owns the screen. |
+| `music/remote_target`, `widget_target` | Music | per-machine | `POST /music/remote_target` | Control targets, not routing; a scene should pass its target per call. |
+| `music/library` | Music | per-machine | `POST /music/remote_setting` | The kitchen player resolves its own library/archive. |
+| Video engine plan | Video / `JawnOS::Video::Engine` | live, per-run | `video_engine_plan` / Studio switcher | No stored row; a show file must persist the plan it used. |
+| Embedded remotes/pins/proxies | Embedded | per board/chip | `/manager/embedded/remote_send`, `toggle`, `proxy/*` | The device record names `host` and the board/chip. |
+| `credentials` | Security | per host | credentials route | A `credentials_ref` only; never a secret in a scene. |
+| `stage_device`, `stage_scene`, `stage_show`, `stage_run` | Stage | definitions house-wide; state/run per host | Stage routes | One new orchestration model, not a new media graph. |
+
+Add a guard test that a Stage driver declares the owner route it uses and cannot write a settings
+row directly. That test is cheaper than finding a second writer in a live show.
+
+### 10.5 Versioning: reference, not snapshot
+
+- A scene step names a plan/look by id and version, or a small overlay it owns. It does not copy
+  the whole audio plan, `mvo` or a fixture patch.
+- A show file pins the audio plan, video plan, fixture patch and look versions it was built with.
+  `stage_run` records the resolved payload and versions, so a replay is exact and “what did I just
+  do?” has an answer.
+- Scenes and shows carry `version`/`updated`; a stale save is refused or merged with a note, the
+  same optimistic-concurrency rule the rest of the house's records use.
+- Undo restores the previous plan/look version or the captured two-way state; for IR it says
+  “best effort”.
+
+### 10.6 Generated registries and access gates
+
+A Stage action is not reachable just because a route exists. The model reads generated tables, and
+the access audit refuses an unclassified `/manager` surface:
+
+- App actions live in `@gb::app_actions`; the executor reads `perl/gb/app_actions_generated.pl`.
+  Add `run_scene`/`scene_list` in the source part and regenerate, or the Guide cannot see them.
+- Capabilities live in `%CAPABILITY_POLICY` (`perl/help.pl`); `scripts/jawncode_emit_registry.pl`
+  writes `perl/gb/capability_policy_generated.pl`. `t/640` compares the two; regenerate in the same
+  change.
+- The peer verb set is pinned by `t/641`/`t/643`. If a `music_control` or `stage_execute` verb is
+  added for the peer rail, it belongs there too.
+- `lib/JawnOS/Domain/Access.pm` must classify every `/manager/stage/...` path under a `stage`
+  permission; `t/309` and `t/312` fail an unclassified route. A Stage scene that powers off or
+  locks is `trusted`; a guest party scene is not.
+- Voice groups are in `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`). A new
+  `stage` app defaults to `records`, which is wrong for lights and power. Map Stage to `house` (or
+  per-step groups), and let a scene step carry its own group so a media step is `media` while a
+  blackout is `house`/`system`.
+- The voice machine resolver and the IR paths are pinned by `t/587`, `t/218` and `t/220`; the
+  Stage target/machine steps must keep them green.
+- The help topic (`t/11`), route rows (`t/58`), Manager helper map (`t/54`), domain-sub loader
+  (`t/91`), lazy app maps (`t/63`) and `t/99` are the same gates as any new app.
+- A scene is data. A new driver or capability is code and follows the agent-tools proposal path
+  (`docs/agent-tools.md`); the Guide cannot add one by writing a scene.
+- The nightly agent index `qa/coding_night/agent-index.md` is pinned by `t/97`; a new app appears
+  there when the index is regenerated.
+- Add a scene catalogue/alias index (name, room, aliases) so “watch TV” matches the scene before
+  the Music/Video app does.
 
 ---
 
-## 11. The first fix is not Stage UI
+## 11. What must land first
+
+### 11.1 The voice target fix
 
 The voice history that started this is the evidence: “pause on laptop” ran
 `app=music do=transport` locally because the voice-facing transport action has no machine
@@ -413,6 +589,22 @@ Stage's kitchen scene depends on fixing that:
 That is a small, testable slice and it makes the first home scenes real. It should land before the
 Stage page exists.
 
+### 11.2 The seam checklist
+
+Before the Stage page, land the decisions in §2.2:
+
+- The store ownership map and the no-direct-writes guard (§10.4).
+- The execution-locality contract: manager runner, per-host agent, structured `stage_execute`
+  (§5.4).
+- The policy gate and scene safety levels (§4.9).
+- The reference/version rule and `stage_run` (§10.5).
+- The video source-of-truth split (`mvo` intent vs engine plan) (§8.1).
+- The generated-registry and access gates, with a no-op `run_scene` proving the path (§10.6).
+- The vocabulary rule: Stage ≠ staged, scene ≠ cue ≠ look.
+- The Guide's focus/referent model (`docs/context-framing.md`) should treat a room/scene as a
+  referent, so a follow-up (“make it warmer”) has a target. That is a prompt/memory change, not a
+  scene field.
+
 ---
 
 ## 12. Phases
@@ -426,11 +618,22 @@ write the driver contract. Draw the three modes and the first five scenes on pap
 **Done when** every device is in a list with a driver and a capability set, and a sample scene
 validates against the capability vocabulary — even if some steps are still manual.
 
+### Phase 0.5 — Seams (1–2 weeks)
+
+Write the store ownership map, the execution-locality contract, the policy gate and the
+reference/version rule. Add `stage` to the access map and the voice groups, add a help-topic stub
+and a no-op `run_scene` capability, and prove the Guide can stage and confirm it. Decide the scene
+storage and the sync scope (definitions vs state) before writing a driver.
+
+**Done when** `run_scene` exists end to end (access-classified, voice-grouped, capability-registered,
+has a help topic, staged/confirmed) and the store map has no ambiguous writer. No real device is
+required.
+
 ### Phase 1 — Scene core and home scenes (2 weeks)
 
 The device/scene records, the runner, the IR/pin/Music drivers, and the voice `run_scene`
 capability. The first two scenes: “Watch TV in the living room” and “Music in the kitchen”. Fix the
-music target in §11.
+music target in §11.1.
 
 **Done when** both scenes run from the Guide and a read-only Stage page, each step reports
 `ok`/`skipped`/`failed`/`assumed`, IR steps are idempotent/force, and the kitchen track resolves
@@ -488,6 +691,12 @@ rather than a house remote.
 |---|---|---|
 | **One-way IR drift** | The house cannot know whether an IR power command landed. | Prefer discrete on/off; mark state `assumed`; offer Force; add a network driver for the receiver when possible. |
 | **Fragmenting the stores** | Audio plan, `mao`, `mvo`, the video plan and new stage scenes are separate. A console that edits one and shows another lies. | Stage reads/writes the existing stores; scenes reference them by id; no fourth routing model. |
+| **A fifth routing model** | A Stage graph duplicates the audio/video/light graphs; two writers mean stale copies and a UI that disagrees with the engine. | Keep the domain graphs; Stage is an orchestration overlay; scenes reference plan/look versions; guard test against direct writes. |
+| **Writing the wrong settings row** | Music settings are per-machine (`@gb::machine_setting_apps`); a scene without a target writes the server's row, not the kitchen's. | Require `host`/machine on every `music`/`video` step; the store map names the row; a test pins the target. |
+| **Policy bypass** | A scene unmutes during Silence or a call, or opens a lock. | Policy gate before/after each step; scene safety levels; the owning app's confirmation. |
+| **Video plan not persisted** | A reload loses the programme because the engine plan is live-only. | A show file pins the video plan; `stage_run` records the resolved plan. |
+| **Generated registry drift** | A capability exists but the prompt, executor or access audit does not see it. | Regenerate `app_actions_generated.pl` and `capability_policy_generated.pl`; run `t/309`, `t/312`, `t/640`, `t/641`, `t/643`. |
+| **Stage vs staged** | The Guide already calls a pending write “staged”; a scene named Stage confuses the model. | Use `run_scene`/`scene_list`; help/prompt wording says “the <name> scene”; test the vocabulary. |
 | **Over-scoping the lighting engine** | A full DMX engine is a project of its own and can delay the day-to-day value. | Ship scenes + IR/Music first; lighting in Phase 4; embedded path before native engine. |
 | **Live reliability** | A browser reload, a manager restart or a network drop during a show is unacceptable. | Cues server-side; engines own outputs; show position persisted; watchdog blackout; test reload/restart. |
 | **Credentials in scene data** | A scene is portable; a password is not. | Credentials reference only; secrets in `credentials`/`.secrets`; never log them. |
@@ -522,6 +731,16 @@ rather than a house remote.
 8. **Safety default:** on controller loss, hold the last look or black out? (Blackout is safer;
    hold is less startling. Decide per venue.)
 9. **Scheduling:** Clock/appointments, or a Stage-specific schedule?
+10. **Store/state scope:** are definitions house-wide and `stage_run`/state per host? Does the first
+    cut use a setting and migrate, or a table from day one?
+11. **Voice group:** is Stage `house`, `apps` or `media`, and does each scene step carry its own
+    group (lights/power = house/system, playback = media)?
+12. **Scene safety:** who may run a blackout, power-off or lock scene — guest, home or trusted?
+13. **Versioning:** do scenes reference a plan id, a version, or a named overlay, and who bumps it?
+14. **Video persistence:** does a show file pin `mvo` plus the engine plan, or a new stored
+    programme record?
+15. **Step transport:** a dedicated signed `stage_execute` RPC or a per-host Stage agent, and where
+    each host's credentials live?
 
 ---
 
@@ -529,11 +748,11 @@ rather than a house remote.
 
 1. Walk the house and list every AV device, its room, its current control path (IR name, pin,
    network address, Music target, screen), and whether it can report state.
-2. Write the driver contract and the capability vocabulary; refuse a scene that names an unknown
-   capability.
+2. Write the driver contract, the store ownership map, the execution-locality rule and the
+   policy/version rules; refuse a scene that names an unknown capability.
 3. Write the sample scenes on paper: living-room TV, kitchen music, all off, movie night, stage
    sound check.
-4. Fix the music target in §11 and add the first `run_scene` capability.
+4. Fix the music target in §11.1 and add the first `run_scene` capability.
 5. Build the read-only Stage page: rooms, devices, scenes, last run. No writes yet.
 6. Run the scene data against the IR and Music paths in a dry run; record which steps are
    `assumed`.
@@ -555,6 +774,10 @@ and the only missing pieces are the drivers/UI — not the model.
 | IR remotes | `lib/JawnOS/Domain/Remotes.pm`, `lib/JawnOS/Controller/manager_embedded.pm`, `public/js/manager/embedded/03_remotes.js` |
 | Board pins/proxies | `lib/JawnOS/Controller/manager_proxy.pm`, `public/js/manager/embedded/02_board_pins.js`, `05_proxies.js` |
 | Voice target | `lib/JawnOS/Manager/Part28.pm` (`remote_machine_by_words`), `lib/JawnOS/Domain/MediaVoice.pm`, `lib/JawnOS/Domain/Guide.pm` |
+| Settings scope | `lib/JawnOS/Domain/Name.pm` (`setting_app_is_machine`), `perl/gb/01_state_and_defaults.pl` (`@machine_setting_apps`) |
+| House level policy | `lib/JawnOS/Domain/Silence.pm` (`silence_active`, `sound_level_for`, `sound_muted_for`) |
+| Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
+| App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (new `stage` topic when the app lands) |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
