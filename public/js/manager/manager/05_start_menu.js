@@ -172,6 +172,26 @@ $(document).on('click', '.jonathan, .start_menu_list', function() {
 	}
 });
 
+// Stage answers its window as JSON (`{ window: ... }`), like Sound, so the
+// generic app path (which expects the page's HTML) cannot open it. This opener
+// is the whole browser side of the first, server-rendered slice.
+function stageOpener(timestamp) {
+	if (!timestamp) { timestamp = Date.now(); }
+	$.ajax({
+		url: '/manager/stage',
+		type: 'GET',
+		data: { timestamp: timestamp, user_agent: navigator.userAgent },
+		success: function(response) {
+			if (!response) { return; }
+			windowMaker(response.window || response);
+		}
+	});
+}
+
+$(document).on('click', '#stage_toggle, .stage_toggle', function() {
+	stageOpener();
+});
+
 // A machine's card on the System page opens the Assistant's remote_control
 // panel on that machine: the picker's value rides the render, and the setting
 // is saved so the panel opens on the same peer next time. The card names the
@@ -344,7 +364,7 @@ var startMenuIconApps = {
 	// app key and the press-time preview cannot claim the window. stop_all and
 	// upload are actions, not apps, and are deliberately absent.
 	handbook_toggle: 'handbook', help_toggle: 'help', notifications_toggle: 'notifications', intelligence_toggle: 'intelligence',
-	power_toggle: 'power', sound_toggle: 'sound', packages_toggle: 'packages',
+	power_toggle: 'power', sound_toggle: 'sound', stage_toggle: 'stage', packages_toggle: 'packages',
 	keyboard_toggle: 'keyboard', calculator_toggle: 'calculator', weather_toggle: 'weather',
 	twirl_toggle: 'twirl', pipedream_toggle: 'pipedream', minesweeper_toggle: 'minesweeper',
 	scan_toggle: 'scan', studio_toggle: 'studio'

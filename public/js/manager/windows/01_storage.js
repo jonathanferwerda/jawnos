@@ -412,6 +412,10 @@ function appWindowOpenerNow(i,timestamp,v) {
 		else if (i == 'sound') {
 			if (typeof soundOpener === 'function') { soundOpener(timestamp); }
 		}
+		// Stage is a shell until its opener asks for the page's window JSON.
+		else if (i == 'stage') {
+			if (typeof stageOpener === 'function') { stageOpener(timestamp); }
+		}
 		// Packages is a shell until its opener asks for the manager reading.
 		else if (i == 'packages') {
 			if (typeof packagesOpener === 'function') { packagesOpener(timestamp); }

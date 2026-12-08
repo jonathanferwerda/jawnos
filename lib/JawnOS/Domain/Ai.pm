@@ -1666,7 +1666,7 @@ our %VOICE_ACTION_GROUP = (
 	email => 'comms', chat => 'comms', phone => 'comms', pen => 'comms',
 	music => 'media', studio => 'media', marker => 'media', gallery => 'media',
 	camera => 'media', scan => 'media',
-	house => 'house', clothesline => 'house', sound => 'house', notifications => 'house',
+	house => 'house', clothesline => 'house', sound => 'house', stage => 'house', notifications => 'house',
 	embedded => 'system', power => 'system', network => 'system', security => 'system',
 	packages => 'system', configure => 'system', folders => 'system', ide => 'system',
 	process_monitor => 'system', agents => 'system', remote => 'system',

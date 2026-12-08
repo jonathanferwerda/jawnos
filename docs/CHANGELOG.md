@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4839 - stage: add the first app page and scene run
 - v0.1.4838 - docs: raise the agent-map budget and backfill the changelog
 - v0.1.4837 - voice: calibrate the energy line and log every turn's prosody
 - v0.1.4836 - guide: route a program's named play to the named machine

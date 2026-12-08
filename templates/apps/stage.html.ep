@@ -1,0 +1,17 @@
+<% my $scene_list = ref $scenes eq 'ARRAY' ? $scenes : []; %>
+<% my $run_note = defined $note ? $note : ''; %>
+<div id="stage" app="stage">
+	<h2 class="stage_title"><%= &subs::ui('Stage') %></h2>
+	<p class="stage_note"><%= $run_note %></p>
+	<h3 class="stage_scenes_title"><%= &subs::ui('Sample scenes') %></h3>
+	<ul class="stage_scenes">
+	% for my $scene (@{ $scene_list }) {
+		<li class="stage_scene" data-scene="<%= $scene->{'name'} // '' %>">
+			<span class="stage_scene_name"><%= &subs::format_name($scene->{'name'} // '') %></span>
+			<span class="stage_scene_room"><%= &subs::format_name($scene->{'room'} // '') %></span>
+			<span class="stage_scene_mode"><%= $scene->{'mode'} // '' %></span>
+		</li>
+	% }
+	</ul>
+	<p class="stage_first_slice"><%= &subs::ui('The first slice') %></p>
+</div>

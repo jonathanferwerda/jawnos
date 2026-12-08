@@ -708,8 +708,18 @@ Stage's kitchen scene still needs one thing:
 1. A scene's `music_query` and target, wired to the same relay, so “play <track> in the kitchen”
    is one scene step rather than a local search plus a transport command.
 
-That is a small, testable slice and it makes the first home scenes real. It should land before the
-Stage page exists.
+That was a small, testable slice and it made the first home scenes real. It landed with the first
+Stage page:
+
+**Landed:** the first no-op Stage slice is in the tree. `GET /manager/stage` renders the sample
+scene page, and `POST /manager/stage/run` resolves a scene's room mode and content overlay through
+`JawnOS::Stage::Mode` against the house level, returning the resolver's `values`/`reasons` and an
+empty `steps` list. When the scene carries a `music_query`, the run relays `play_music` with that
+query and the scene's `machine` through `Manager::remote_command_execute`, so the named machine
+searches its own library as this section asks. The `stage/run_scene` app action is registered
+(group `house`, confirmed before it runs), and `/manager/stage` is classified under the `stage`
+permission. Still missing: scene/device/show records, a runner with real steps, the live policy
+inputs (a call, an alarm, the padlock), the video and lighting decks, and the console's writes.
 
 ### 11.2 The seam checklist
 
@@ -721,7 +731,8 @@ Before the Stage page, land the decisions in §2.2:
 - The policy gate and scene safety levels (§4.9).
 - The reference/version rule and `stage_run` (§10.5).
 - The video source-of-truth split (`mvo` intent vs engine plan) (§8.1).
-- The generated-registry and access gates, with a no-op `run_scene` proving the path (§10.6).
+- The generated-registry and access gates: the no-op `run_scene` now proves the app action, the
+  `stage` permission and the `house` voice group (§10.6).
 - The vocabulary rule: Stage ≠ staged, scene ≠ cue ≠ look.
 - The mode/layer precedence and the resolver contract: a named mode resolves to values and a
   reason; the first cut is a decision table with tests, with Prolog/Datalog as a prototype, not a
@@ -918,6 +929,8 @@ and the only missing pieces are the drivers/UI — not the model.
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (new `stage` topic when the app lands) |
+| Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`) |
+| Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/video-engine.md` (the picture path), `docs/reception.md` (the screened-call gateway the

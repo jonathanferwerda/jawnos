@@ -3,7 +3,7 @@ use strict;
 use warnings;
 no warnings 'once';
 
-# Wave 3 app actions: music/video transport, gallery and the studio. Same shape
+# Wave 3 app actions: music/video transport, gallery, the studio and Stage. Same shape
 # as the entries in perl/gb/03_engines_and_tools.pl: an app whose help topic
 # names it, a "do" the model may pick, a real route that answers JSON, the exact
 # parameters that route reads, and a speech sub that reads only that JSON. A
@@ -376,6 +376,59 @@ push @gb::app_actions_fallback, (
 				return 'I set ' . $name . (length $control ? ' ' . $control : '') . ' to ' . $value . '.';
 			}
 			return 'I changed the audio effects.';
+		},
+	},
+
+	# ---- Stage -----------------------------------------------------------
+	{
+		app => 'stage', do => 'run_scene', kind => 'write',
+		method => 'post', route => '/manager/stage/run',
+		params => {
+			scene => 'the scene to run, for example watch_movie or music_in_the_kitchen',
+			room => 'the room the scene is for, optional',
+			mode => 'the room mode: movie, music or party (optional; default movie)',
+			requested => 'the content overlay: action or dialogue (optional)',
+			music_query => 'a track, artist, album or show the scene should play (optional)',
+			machine => 'the machine whose music library to search, in the person\'s words (optional)',
+			force => '1 to run even when the house policy would defer it (optional)',
+			late_night => '1 when it is late and the night cap applies (optional)',
+		},
+		required => {},
+		confirm => 'I can run that scene. Confirm it and I will.',
+		desc => 'run a Stage scene, setting its room mode and playing the scene\'s music on the named machine',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = (ref $d eq 'HASH') ? $d : {};
+			$p = (ref $p eq 'HASH') ? $p : {};
+			my $scene = $d->{'scene'} // $p->{'scene'} // '';
+			my $room = $d->{'room'} // $p->{'room'} // '';
+			my $say = 'I ran ' . (length $scene ? &subs::format_name($scene) : 'the scene');
+			$say .= ' in the ' . &subs::format_name($room) if length $room;
+			my $mode = (ref $d->{'mode'} eq 'HASH') ? $d->{'mode'} : {};
+			if ($mode->{'blocked'}) {
+				$say .= ', but the house is blocking sound right now';
+			}
+			elsif ($mode->{'deferred'}) {
+				$say .= ', but a call is holding the sound';
+			}
+			elsif (defined $mode->{'volume'}) {
+				$say .= ' at ' . $mode->{'volume'};
+			}
+			$say .= '.';
+			if (ref $d->{'music'} eq 'HASH') {
+				my $music = $d->{'music'};
+				my $speech = $music->{'speech'} // '';
+				$speech =~ s/\s+$//g;
+				if ($music->{'ok'}) {
+					$say .= ' ' . $speech if length $speech;
+				}
+				else {
+					$say .= ' The music could not be played';
+					$say .= ': ' . $speech if length $speech;
+					$say .= '.';
+				}
+			}
+			return $say;
 		},
 	},
 

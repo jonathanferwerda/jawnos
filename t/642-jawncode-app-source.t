@@ -52,7 +52,7 @@ ok(-f $source, 'the app-action jawncode source is checked in')
 	or BAIL_OUT("missing $source");
 
 my @fallback = grep { ref $_ eq 'HASH' } @gb::app_actions_fallback;
-is(scalar @fallback, 162, 'the fallback holds 162 rows');
+is(scalar @fallback, 163, 'the fallback holds 163 rows');
 
 # ---- the source compiles to one capability per row -------------------------
 my $text = slurp($source);

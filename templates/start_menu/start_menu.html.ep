@@ -168,6 +168,7 @@
 				<img id="weather_toggle" class="jonathan weather" category="system" src="<%= &subs::icon_for($gb::known_appts->{'weather'}->{'icon'}) %>" hint="<%= &subs::ui('Weather') %>"></img>
 				<img id="health_toggle" class="jonathan health" category="system" src="<%= &subs::icon_for($gb::known_appts->{'health'}->{'icon'}) %>" hint="<%= &subs::ui('Health') %>"></img>
 				<img id="display_toggle" class="jonathan display" category="system" src="<%= &subs::icon_for('/images/decipherable/palette.png') %>" hint="<%= &subs::lang('display.title') %>"></img>
+				<img id="stage_toggle" class="jonathan stage" category="media" src="<%= &subs::icon_for('/images/decipherable/gear.png') %>" hint="Stage"></img>
 
 				<br>
 

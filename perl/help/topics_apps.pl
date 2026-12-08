@@ -587,6 +587,32 @@ $topic{'sound'} = {
 		related => [ 'taskbar', 'start_menu', 'clock' ]
 	};
 
+# Stage now has its first slice: a read-only page of sample scenes and a scene
+# run that resolves a room/content mode and relays a scene's music query to the
+# named machine. The scene and device stores, the console and the show runner
+# are the next slices, so the topic describes only what is on screen today.
+$topic{'stage'} = {
+		title => 'Stage', category => 'apps', app => 'stage',
+		templates => [ 'templates/apps/stage.html.ep' ],
+		controls => [ 'Stage', 'Sample scenes', 'The first slice' ],
+		verified => '2026-12-08',
+		summary => 'Run a Stage scene with its room mode, and play a scene\'s music on the machine that holds it.',
+		body => [
+			'Stage runs scenes. A scene names a room, a room mode such as movie, music or party, and the settings it wants. This first slice shows a short sample list and resolves the mode; it does not yet save scenes, devices or shows, and there is no console to press.',
+			'A mode is a named overlay, not a second scene. The room mode sets the base level, a content mode such as action or dialogue adds to it, and night caps it. The house level wins: Silence and Mute block the run, and a call defers it. The result says what the house would use and why, so the level is not guessed.',
+			'When a scene carries a music query, running it asks the named machine to search its own library and play the match. That is the same named play the Guide and a program step use, so the music starts on the machine that holds it and this machine never searches.',
+			'The note under the heading says what ran last. On this first slice it says that no scene has run from the page yet.',
+		],
+		steps => [
+			'Open Stage from the start menu and read the sample scenes; each names a room and a room mode.',
+			'Ask the Guide to run a scene by name, and say the room and the mode you want.',
+			'When the scene names music, name the machine too, so it plays from that machine\'s own library.',
+			'The Guide repeats the scene back and waits for your yes before it runs it.',
+		],
+		prompt => 'The reader is using the first Stage slice: a read-only page with a heading, a short note and a sample scene list. There is no run button on the page yet; the Guide runs a scene by name and a scene that carries a music query plays on the named machine. The mode result explains the effective level and the reason chain, and the house level can block or defer the run. Never claim a scene saved anything or that a device changed when this slice only resolved a mode and relayed a music query.',
+		related => [ 'sound', 'music', 'start_menu' ]
+	};
+
 # The controller roster: the window that lists the controllers allowed to talk
 # to the house, adds one and confirms its code. Storage and ROMs are named as
 # the next slice, not built here.

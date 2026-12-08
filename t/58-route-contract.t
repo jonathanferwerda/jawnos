@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Controller/ lib/JawnOS/Domain/Crest.pm lib/JawnOS/Routes.pm lib/JawnOS/Routes/ qa/lib/ qa/routes.policy.json
-# covers:    The route table is the app's whole private surface: 796 paths, one action each, registered in a fixed order.
+# covers:    The route table is the app's whole private surface: 798 paths, one action each, registered in a fixed order.
 
 use strict;
 use warnings;
@@ -11,7 +11,7 @@ use File::Slurp qw(read_file);
 use JawnOSTest;
 use Probe;
 
-# The route table is the app's whole private surface: 796 paths, one action
+# The route table is the app's whole private surface: 798 paths, one action
 # each, registered in a fixed order. The QA suite drives them over HTTP, so a
 # route that has no action, no module entry, or a tier the suite disagrees with
 # is a test failure here rather than a surprise there.

@@ -186,6 +186,7 @@ our $known_appts = {
 	clock => { icon => '/icons/clock.svg' },
 	power => { icon => '/icons/power.svg' },
 	sound => { icon => '/icons/sound.svg' },
+	stage => { icon => '/images/decipherable/gear.png' },
 	weather => { icon => "/images/make believe/new sun.png" },
 	people => { icon => '/images/make believe/people.png' },
 	email => { icon => '/images/decipherable/envelope.png' },
