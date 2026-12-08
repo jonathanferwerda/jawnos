@@ -124,6 +124,10 @@ sub remote_machine_reconnector($c) {
 			# giant data blob) before a real peer is reached.
 			next if ($rm->{'signatorial'} || '') eq $signatorial;
 			next if grep { $_ eq $rm->{'signatorial'} } @accomplished;
+			# A peer that just failed a relay or a probe has earned a rest: do not
+			# dial it again on every pass. An inbound peer frame or a targeted
+			# action clears the hold at once (see subs::peer_retry_ok).
+			next if &subs::peer_retry_blocked($rm->{'signatorial'});
 			if ($hub_mode) {
 				# The hub, and anything we can reach on our own LAN, stay in the pass;
 				# a peer whose only path is the hub is left to the hub to pull.
@@ -474,10 +478,12 @@ sub remote_machine_reconnector($c) {
 						}
 					}
 					$rm->{'connection'} = 'inactive';
+					&subs::peer_retry_failed($rm->{'signatorial'});
 				}
 				else {
 					push @accomplished, $rm->{'signatorial'};
 					$rm->{'connection'} = 'active';
+					&subs::peer_retry_ok($rm->{'signatorial'});
 				}
 				my $tuns = &subs::device_setter() eq 'server' ? &subs::tunnel_port_mapper({ ip => $rm->{'ip'} }) : {};
 
@@ -583,6 +589,9 @@ sub remote_machine_online($data) {
 		signatorial => $remote_signatorial,
 	});
 	if ($probe->{'ok'}) {
+		# Any successful probe - the pass's own or a person's Connect - proves
+		# the peer is back, so drop a relay hold it earned while away.
+		&subs::peer_retry_ok($remote_signatorial);
 		# Persist the address that actually answered, so the next pass does not
 		# start from the retired loopback or the LAN this machine has left. Keep
 		# the row's own manager port: the probe may have answered on the house-CA

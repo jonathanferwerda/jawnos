@@ -595,6 +595,10 @@ sub levels_devices {
 sub levels_peer_announced {
 	my ($sig) = @_;
 	return 0 unless defined $sig && $sig =~ /^[0-9a-f]{32}$/;
+	# A peer frame is also proof the relay can reach it, so drop any retry hold
+	# the relay earned while the peer was away. This is the immediate-recovery
+	# path for a machine that comes back before its window has elapsed.
+	&subs::peer_retry_ok($sig);
 	my $before = &cache_get({ app => '__president', context => 'levels_backoff', subcontext => $sig }) || {};
 	&cache_set({ app => '__president', context => 'levels_backoff', subcontext => $sig, warranty => '+1d' },
 		{ failures => 0, until => 0, at => &rightNow(), announced => &rightNow() });
@@ -629,6 +633,10 @@ sub remote_available_announce {
 	# says it needs the rows, not after the slowest unreachable one has timed out.
 	@peers = sort { (($b->{'connection'} || '') eq 'active') <=> (($a->{'connection'} || '') eq 'active') } @peers;
 	foreach my $rm ( @peers ) {
+		my $rsig = $rm->{'signatorial'} || '';
+		# A peer that just failed is not asked on every announce; its hold is
+		# cleared the moment it answers a relay or an inbound frame.
+		next if length $rsig && &subs::peer_retry_blocked($rsig);
 		my ($ua, $p) = &peer_useragent($rm);
 		next unless $ua;
 		my $res = eval {
@@ -636,6 +644,14 @@ sub remote_available_announce {
 				->post($p->{'manager'} . '/manager/available?signatorial=' . $me
 					=> json => { signatorial => $me, peer => $me, newest => $newest, relay_id => $announce_id })->result;
 		};
+		# Any answer proves the peer is reachable, even a bad status; only a
+		# transport miss is the peer being away.
+		if ($res) {
+			&subs::peer_retry_ok($rsig) if length $rsig;
+		}
+		else {
+			&subs::peer_retry_failed($rsig) if length $rsig;
+		}
 		next unless $res && $res->is_success;
 		my $h = eval { decode_json $res->body } || {};
 		next unless $h->{'pull'};

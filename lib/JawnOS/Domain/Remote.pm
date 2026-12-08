@@ -54,6 +54,75 @@ sub peer_candidates {
 	return \@out;
 }
 
+# ---------------------------------------------------------------------------
+# Per-peer retry backoff
+# ---------------------------------------------------------------------------
+# A peer that has just failed a relay or a probe is not dialled again for a
+# while. Before this, every appointment write and every availability forward
+# asked every stored peer - a dead tablet included - so the box spent a socket,
+# a radio wake and a "manual delivery ... failed" line on a machine that was
+# plainly away. The hold starts at five minutes and doubles while the peer
+# stays away, with a little jitter so two machines do not wake in lockstep; it
+# is capped at fifteen minutes.
+#
+# The hold is per peer and machine-local (the cache context is not shared), and
+# it is deliberately not applied to a targeted relay: a person asking for one
+# machine is an explicit action and is always tried. A real answer - a relay, a
+# probe, an inbound peer frame - clears it at once (peer_retry_ok and
+# levels_peer_announced), so a live peer never waits on a hold it did not earn
+# and one that comes back is used immediately.
+sub peer_retry_signature {
+	my ($peer) = @_;
+	$peer = $peer->{'signatorial'} if ref $peer eq 'HASH';
+	return '' unless defined $peer && $peer =~ /^[0-9a-f]{32}$/i;
+	return lc $peer;
+}
+sub peer_retry_base { return 300 }   # seconds: the first window is five minutes
+sub peer_retry_cap  { return 900 }   # seconds: it never exceeds fifteen
+
+sub peer_retry_state($peer) {
+	my $sig = &peer_retry_signature($peer);
+	return {} unless length $sig;
+	my $state = &subs::cache_get({ app => '__president', context => 'peer_retry', subcontext => $sig });
+	return ref $state eq 'HASH' ? $state : {};
+}
+
+# Is this peer in a hold right now? An unknown or malformed name is never held.
+sub peer_retry_blocked($peer) {
+	my $state = &peer_retry_state($peer);
+	return (($state->{'until'} || 0) + 0) > &subs::rightNow() ? 1 : 0;
+}
+
+# Record one failure and return the instant the peer may be tried again. The
+# delay doubles per consecutive failure and stops at the cap; the jitter moves
+# it by at most a tenth either way so machines do not converge on one moment.
+sub peer_retry_failed($peer) {
+	my $sig = &peer_retry_signature($peer);
+	return 0 unless length $sig;
+	my $state = &peer_retry_state($sig);
+	my $failures = ($state->{'failures'} || 0) + 1;
+	my $delay = &peer_retry_base() * (2 ** ($failures - 1));
+	$delay = &peer_retry_cap() if $delay > &peer_retry_cap();
+	my $jitter = int($delay * 0.1 * (rand() * 2 - 1));
+	my $now = &subs::rightNow();
+	my $until = $now + ($delay + $jitter) * 1000;
+	&subs::cache_set({ app => '__president', context => 'peer_retry', subcontext => $sig, warranty => '+1d' },
+		{ failures => $failures, until => $until, at => $now });
+	return $until;
+}
+
+# A peer answered (or an explicit action reached it): drop the hold now. Returns
+# 1 when there was one to clear, so a caller can log the recovery.
+sub peer_retry_ok($peer) {
+	my $sig = &peer_retry_signature($peer);
+	return 0 unless length $sig;
+	my $state = &peer_retry_state($sig);
+	return 0 unless ($state->{'failures'} || 0) || ($state->{'until'} || 0);
+	&subs::cache_set({ app => '__president', context => 'peer_retry', subcontext => $sig, warranty => '+1d' },
+		{ failures => 0, until => 0, at => &subs::rightNow() });
+	return 1;
+}
+
 sub remote_relay_request($c, $extra_params = {}) {
 	unless (($c->param('remoted') || '') eq 'yes') {
 		my $remote_uuid = $c->param('remote_uuid') || $extra_params->{'remote_uuid'};
@@ -177,6 +246,19 @@ sub remote_relay_request($c, $extra_params = {}) {
 
 
 			foreach my $rm ( @{$remote_machines} ) {
+				my $rsig = $rm->{'signatorial'} || '';
+				# A broadcast names no device: it is the background rail (an
+				# appointment write, an availability forward) and may pass over a
+				# peer that just failed instead of dialling a dead route again. A
+				# targeted relay is a person asking for one machine and is always
+				# tried, which is how an explicit action clears a hold.
+				if (!$remote_uuid && length $rsig && &peer_retry_blocked($rsig)) {
+					# The change must not be lost while the peer is held off: keep
+					# its priority copy on the queue, to be delivered the moment the
+					# peer answers (see remote_relay_queue_run).
+					$priority_enqueue->($rm) if $priority_key && $relay_origin;
+					next;
+				}
 				$rm = &remote_useragent_maker({ ip => $rm->{'ip'}, signatorial => $rm->{'signatorial'}, rm => $rm });
 				my $method = lc $c->req->method;
 				my $res;
@@ -250,10 +332,19 @@ sub remote_relay_request($c, $extra_params = {}) {
 						# fills them within minutes, so a refused relay written only there is
 						# gone before anyone looks. The manager log is the durable surface.
 						eval { $log->info($line) } if $log;
+						# Only a transport miss proves the peer is away. An HTTP error or a
+						# refusal page is a live peer answering badly, and holding it off for
+						# minutes would delay its normal flow; the route walk already tried
+						# every address for it.
+						&peer_retry_failed($rsig)
+							if length $rsig && ($failure =~ /^transport:/ || $failure eq 'no answer');
 						$priority_enqueue->($rm);
 					}
-					if (length $answered && $answered ne ($rm->{'manager'} || '')) {
-						eval { &subs::peer_manager_remember($rm, $answered) };
+					if (length $answered) {
+						&peer_retry_ok($rsig) if length $rsig;
+						if ($answered ne ($rm->{'manager'} || '')) {
+							eval { &subs::peer_manager_remember($rm, $answered) };
+						}
 					}
 				}
 				elsif ($method eq 'post') {

@@ -83,6 +83,10 @@ sub action_12377 {
 		return;
 	}
 	$c->rendered(101);
+	# A peer that dialled in is reachable now: drop the relay's retry hold so
+	# whatever the House held for it is delivered by the drain below, not at the
+	# end of the window.
+	&subs::peer_retry_ok($signatorial);
 	# The peer's reserved ports live in its tunnels rows: in_port is the port
 	# reserved on this hub, out_port the service on the peer. The hub listens on
 	# in_port and forwards to the peer's out_port (tunnel.pl hub_session).

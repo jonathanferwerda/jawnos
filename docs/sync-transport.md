@@ -100,6 +100,14 @@ that made the change):
   announcement carries a relay id; each receiver drains that peer's items and
   hands the same "back" fact on over the signed peer rail, once per
   announcement, so every machine that holds an item for it can deliver.
+- A peer that does not answer a relay or a probe is held off, per peer and
+  machine-locally, for minutes (five, doubling, capped at fifteen, with a little
+  jitter) instead of being dialled by every appointment write, availability
+  forward, queue drain and reconnect pass. A targeted relay is a person asking
+  for one machine and is always tried; a real answer - a relay, a probe, an
+  inbound peer frame (`/manager/available`, a health push, a tunnel dial-in) -
+  clears the hold at once. While the peer is held its priority change stays on
+  the queue, and a newer change still supersedes it by key.
 - The queue lives in `settings` but stays machine-local (`__president` is
   protected and every `remote_*` name is in `@house_local_settings`), so it
   survives a restart without riding the export.

@@ -780,6 +780,17 @@ sub remote_relay_queue_run {
 	my $only_uuid = $opts->{'only_uuid'};
 	my $only_sig = $opts->{'only_signatorial'};
 	my $priority_only = $opts->{'priority_only'};
+	# A per-peer drain is the moment the peer is known to be back (a tunnel
+	# dial-in, an availability announce, a LAN beacon): drop the retry hold so
+	# this drain can try it at once instead of waiting out the window it earned
+	# while it was away.
+	if (defined $only_sig && length $only_sig) {
+		&subs::peer_retry_ok($only_sig);
+	}
+	elsif (defined $only_uuid && length $only_uuid) {
+		my $row = &subs::db_query('select signatorial from remote_machines where uuid = ?', $only_uuid)->hashes->[0];
+		&subs::peer_retry_ok($row->{'signatorial'}) if $row && ($row->{'signatorial'} // '') =~ /^[0-9a-f]{32}$/i;
+	}
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'remote_relay_queue' });
 	my $queue = eval { decode_json $raw } || [];
 	return 0 unless ref $queue eq 'ARRAY' && scalar @{$queue};
@@ -796,19 +807,29 @@ sub remote_relay_queue_run {
 	my (@take, @untouched);
 	foreach my $item ( @{$queue} ) {
 		next unless ref $item eq 'HASH' && $item->{'path'};
+		# Resolve the peer once: the backoff below and the signatorial filter
+		# both need it, and a queued item may carry only its uuid.
+		my $item_sig = $item->{'signatorial'} // '';
+		if (!length $item_sig && defined $item->{'remote_uuid'} && length $item->{'remote_uuid'}) {
+			my $row = &subs::db_query('select signatorial from remote_machines where uuid = ?',
+				$item->{'remote_uuid'})->hashes->[0];
+			$item_sig = $row->{'signatorial'} // '' if $row;
+		}
 		my $match = 1;
 		$match = 0 if defined $only_uuid && length $only_uuid
 			&& (($item->{'remote_uuid'} // '') ne $only_uuid);
 		if (defined $only_sig && length $only_sig) {
-			my $item_sig = $item->{'signatorial'} // '';
-			if (!length $item_sig) {
-				my $row = &subs::db_query('select signatorial from remote_machines where uuid = ?',
-					$item->{'remote_uuid'} // '')->hashes->[0];
-				$item_sig = $row->{'signatorial'} // '' if $row;
-			}
 			$match = 0 if $item_sig ne $only_sig;
 		}
 		$match = 0 if $priority_only && !$item->{'priority'};
+		# A peer that failed moments ago is left for its window; the item is
+		# not consumed or dropped, and a newer change to the same setting has
+		# already replaced it by key. A targeted per-peer drain above cleared
+		# the hold, so it is never skipped here.
+		$match = 0 if length $item_sig
+			&& !(defined $only_uuid && length $only_uuid)
+			&& !(defined $only_sig && length $only_sig)
+			&& &subs::peer_retry_blocked($item_sig);
 		if ($match) { push @take, $item; }
 		else { push @untouched, $item; }
 	}
