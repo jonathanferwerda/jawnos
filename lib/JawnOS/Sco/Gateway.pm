@@ -377,6 +377,10 @@ sub status {
 		state => $state,
 		peer => $self->{'peer'},
 		since => $self->{'since'},
+		# Pipe mode says `line` the moment the caller's streams are ours, which
+		# is before the first frame moves the state to `in_call`. Publishing it
+		# lets a reader count a live line as a call without guessing.
+		line_up => $self->{'line_up'} ? 1 : 0,
 		call_id => $self->{'call_id'},
 		last_event => $self->{'last_event'},
 		last_error => $self->{'last_error'},

@@ -154,11 +154,11 @@ sub _fact_line {
 }
 
 # The mode catalogue the resolver itself builds: compiled definitions plus the
-# valid stored entries. Same validator, so a stored mode the resolver ignores
-# is absent here too.
+# valid stored entries. Same public catalogue, so a stored mode the resolver
+# ignores is absent here too.
 sub _catalogue {
 	my ($definitions) = @_;
-	my ($modes) = JawnOS::Stage::Mode::_mode_map($definitions);
+	my ($modes) = JawnOS::Stage::Mode::stage_mode_catalogue($definitions);
 	return $modes || {};
 }
 

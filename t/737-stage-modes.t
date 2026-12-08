@@ -365,6 +365,18 @@ $result = resolve({
 ok($result->{'blocked'}, 'the policy gate still answers');
 is($result->{'definition_errors'}[0]{'name'}, 'movie', 'with the stored-mode error attached');
 
+# --------------------------------------------------------------- the public catalogue
+{
+	my ($catalogue, $catalogue_errors) = JawnOS::Stage::Mode::stage_mode_catalogue({
+		'movie'  => { 'layer' => 'room', 'volume' => 31 },
+		'broken' => { 'layer' => 'nope' },
+	});
+	is($catalogue->{'movie'}{'volume'}, 31, 'the public catalogue applies a valid stored mode');
+	is($catalogue->{'music'}{'volume'}, 35, 'and keeps the compiled modes');
+	is(scalar @{ $catalogue_errors }, 1, 'an invalid stored mode is reported');
+	is($catalogue_errors->[0]{'name'}, 'broken', 'by name');
+}
+
 # --------------------------------------------------------------- role map
 my @declared_keys = JawnOS::Stage::Mode::stage_mode_keys();
 ok(@declared_keys, 'the role map declares mode-definition keys');

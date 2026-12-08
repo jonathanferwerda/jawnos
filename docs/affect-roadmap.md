@@ -144,6 +144,8 @@ It is the projection layer described above:
   `health_logic_projection($surface, $opts)` returns one canonical `facts` list, byte-for-byte
   identical for `health voice guide associate peer wrist`, plus surface-specific `text`; an unknown
   surface is refused. The golden agreement is pinned by `t/744-health-projection.t`.
+- **The Stage specification harness** — `scripts/stage_logic.pl` reuses this evaluator and the
+  jawncode reader in development to prove the Stage mode/level table; it is not a runtime use.
 - **The window readout** — the Health window (`templates/apps/health.html.ep`) renders the
   projection in the Mood panel (server-rendered) and emits a `health_logic` JSON block;
   `action_92311` passes `health_logic`.

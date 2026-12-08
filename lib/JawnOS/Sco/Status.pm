@@ -19,8 +19,9 @@ package JawnOS::Sco::Status;
 # `ok` is true only when the file was read, decoded and fresh; that is the
 # answer's trustworthiness, not the gateway's own `ok` field. `state` is
 # whatever the file said (empty when it said nothing), so a stale answer still
-# carries a diagnostic word. `active` is 1 only for `in_call`; idle, armed,
-# waiting, starting and done are not a call. When the answer is not trustworthy
+# carries a diagnostic word. `active` is 1 for `in_call` or for a pipe-mode line
+# whose streams are already ours (`line_up`); idle, armed, waiting without a
+# line, starting and done are not a call. When the answer is not trustworthy
 # `active` is undef, `stale` is 1 and `error` names why - a caller must never
 # read a missing file as "no call".
 #
@@ -65,6 +66,7 @@ sub sco_status_read {
 	}
 
 	my $state = "$data->{'state'}";
+	my $line_up = $data->{'line_up'} ? 1 : 0;
 	my $updated = $data->{'updated'};
 	my $fresh = (defined $updated && !ref $updated
 		&& "$updated" =~ /^\d+(?:\.\d+)?$/);
@@ -75,6 +77,7 @@ sub sco_status_read {
 		return {
 			ok      => 0,
 			state   => $state,
+			line_up => $line_up,
 			active  => undef,
 			updated => $fresh ? $updated + 0 : undef,
 			stale   => 1,
@@ -85,7 +88,8 @@ sub sco_status_read {
 	return {
 		ok      => 1,
 		state   => $state,
-		active  => ($state eq 'in_call') ? 1 : 0,
+		line_up => $line_up,
+		active  => ($state eq 'in_call' || $line_up) ? 1 : 0,
 		updated => $updated + 0,
 		stale   => 0,
 	};

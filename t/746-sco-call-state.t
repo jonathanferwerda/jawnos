@@ -1,6 +1,7 @@
 # tests-for: lib/JawnOS/Sco/Status.pm
-# covers:    The gateway status file as a cheap read: a fresh in_call is active,
-#            a fresh idle/armed/done is not, a stale file or one with no usable
+# covers:    The gateway status file as a cheap read: a fresh in_call or a
+#            pipe-mode line_up is active, a fresh idle/armed/waiting-without-line/
+#            done is not, a stale file or one with no usable
 #            `updated` is unknown with a named reason, a missing or malformed file
 #            is unknown too, and the path can be pointed at a temp file with
 #            `status_path` or JAWNOS_SCO_STATUS_FILE. The reader never writes the
@@ -57,6 +58,15 @@ foreach my $state (qw(idle armed waiting starting done)) {
 	ok($status->{'ok'}, "a fresh $state file is trustworthy");
 	is($status->{'active'}, 0, "$state is not an active call");
 	is($status->{'stale'}, 0, "and $state is fresh");
+}
+
+# Pipe mode reaches `line` before the state becomes in_call. The gateway
+# publishes line_up so the caller's live streams still count as a call.
+{
+	write_json({ ok => 1, state => 'waiting', line_up => 1, updated => time });
+	my $status = JawnOS::Sco::Status::sco_status_read({ status_path => $path });
+	is($status->{'active'}, 1, 'a waiting pipe-mode line is an active call');
+	is($status->{'line_up'}, 1, 'and line_up is carried');
 }
 
 # ------------------------------------------------------ just inside the window

@@ -166,6 +166,14 @@ sub _mode_map {
 	return (\%modes, \@errors);
 }
 
+# Public form of the catalogue: the compiled table plus every valid stored
+# definition. The resolver and the dev-only Datalog specification both read
+# this, so the spec cannot drift from the resolver's own validation.
+sub stage_mode_catalogue {
+	my ($definitions) = @_;
+	return _mode_map($definitions);
+}
+
 sub _failure {
 	my ($mode, $error) = @_;
 	return {

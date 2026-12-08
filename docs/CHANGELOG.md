@@ -5,6 +5,11 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4863 - stage: close the call-status and spec seams, refresh the roadmap
+- stage: run the mode spec on the shared Datalog engine
+- Stage: move the scene/mode/run store onto real tables
+- Stage: add the sound driver for a resolved device volume
+- Stage: read the live call fact from the gateway status file
 - v0.1.4862 - docs, examples: genericize illustrative people and places
 - v0.1.4861 - health: let the voice and Guide read the shared health projection
 - v0.1.4860 - guide: learn a live reading when the associate is dropped on an element

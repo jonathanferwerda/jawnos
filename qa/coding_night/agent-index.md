@@ -79,7 +79,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-49 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+52 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_tools (30): uuid, created_at, updated_at, server_time, ost, name, words, desc, kind, status, scope, device, app, spec, files, test_path, test_status, test_log, base_version, base_commit, spec_hash, requested_by, requested_turn, model, reviewed_by, reviewed_at, merged_at, merged_device, merged_version, note
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
@@ -112,6 +112,9 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - routers (11): uuid, ip, mac, nic, name, model, manager, last_seen, timestamp, server_time, ost
 - security (7): level, credential, server_time, timestamp, database, uuid, ost
 - settings (12): setting, value, timestamp, id, app, server_time, device, browser_tab_id, uuid, ost, subsetting, seed
+- stage_mode (10): uuid, name, layer, priority, values, constraints, version, updated, server_time, ost
+- stage_run (14): uuid, scene, room, mode, requested, started, finished, ok, resolved, steps, result, machine, server_time, ost
+- stage_scene (11): uuid, name, kind, room, mode, payload, position, version, updated, server_time, ost
 - staged_appointments (17): uuid, staged_time, source, app, type, timestamp, title, notes, data, device, status, server_time, ost, duration, kind, target_uuid, changes
 - store_floorplan (6): uuid, name, image, seats, server_time, ost
 - store_order (14): uuid, device, label, customer_uuid, customer_app, customer_name, tax_exemption, items, seat, status, archived_at, created, server_time, ost
