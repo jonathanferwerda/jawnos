@@ -21,15 +21,13 @@ static void tilt_serial_command(String line) {
   }
   else if (line == "tiltsim") {
     // feed the machine raises without moving the watch, using the poses the
-    // 2026-12-07 field capture actually held (rest z ~9-10, look z ~0-2); the
-    // real sensor samples are ignored while this runs. If a raise is said while
-    // dozing, the doze should end and the screen sit for a short look.
+    // 2026-12-07 field capture actually held (rest z ~9-10, look z ~0-2) and the
+    // worn standing raise (arm at the side z ~-1, worn look z ~7.4). The real
+    // sensor samples are ignored while this runs. The raise direction is auto,
+    // so both rest classes are exercised. If a raise is said while dozing, the
+    // doze should end and the screen sit for a short look.
     wrist_sim = true;
-    // the field watch turns z DOWN toward the face; pin that sign for the
-    // replay and put the runtime value back afterwards
-    float saved_sign = wrist_raise_sign;
-    wrist_raise_sign = -1.0f;
-    // phase 1: the worn raise -- resting screen tilted up/away, then a fast
+    // phase 1: the laptop/lap raise -- resting screen tilted up/away, then a fast
     // turn to the reading pose (z ~1.5). Must detect.
     wristPollReset();
     for (int i = 0; i < 40; i++) { wristPollStep(-2.8f, -1.0f, 9.5f, millis()); delay(30); }
@@ -41,6 +39,21 @@ static void tilt_serial_command(String line) {
     bool look = false;
     for (int i = 0; i < 20; i++) {
       if (wristPollStep(-0.6f, 9.6f, 1.5f, millis())) { look = true; }
+      delay(30);
+    }
+    // phase 1b: the standing raise -- arm at the side (screen vertical, z ~-1),
+    // then the turn up to the worn look (z ~7.4). Must detect; this is the pose
+    // the laptop capture did not cover.
+    wristPollReset();
+    for (int i = 0; i < 40; i++) { wristPollStep(-0.6f, 9.6f, -1.1f, millis()); delay(30); }
+    for (int i = 0; i <= 8; i++) {
+      float t = i / 8.0f;
+      wristPollStep(-0.6f - 5.6f * t, 9.6f - 8.0f * t, -1.1f + 8.5f * t, millis());
+      delay(30);
+    }
+    bool side = false;
+    for (int i = 0; i < 20; i++) {
+      if (wristPollStep(-6.2f, 1.6f, 7.4f, millis())) { side = true; }
       delay(30);
     }
     // phase 2: the walk -- the arm swinging at the resting pose, turning up to a
@@ -72,11 +85,11 @@ static void tilt_serial_command(String line) {
       delay(30);
     }
     wrist_sim = false;
-    wrist_raise_sign = saved_sign;
-    Serial.printf("[tiltsim] worn raise=%s walk=%s back=%s\n",
-                  look ? "detected" : "MISSED", pickup ? "detected" : "MISSED",
+    Serial.printf("[tiltsim] worn raise=%s side=%s walk=%s back=%s\n",
+                  look ? "detected" : "MISSED", side ? "detected" : "MISSED",
+                  pickup ? "detected" : "MISSED",
                   set_down ? "FIRED" : "quiet");
-    if ((look || pickup) && dozing) {
+    if ((look || side || pickup) && dozing) {
       Serial.println("[tilt] wrist raise: lighting the screen (sim)");
       tilt_wake_short = true;
       pmuIrq = true;
@@ -97,20 +110,25 @@ static void tilt_serial_command(String line) {
     tiltDbg = was;
   }
   else if (line == "tilt status") {
-    Serial.printf("[tilt] wake=%d dbg=%d armed=%d rose=%d have=%d lz=%.1f sz=%.1f sign=%+.0f band=%.1f..%.1f\n",
+    const char *dir = (wrist_raise_sign == 0.0f) ? "auto"
+                    : (wrist_raise_sign > 0.0f ? "up" : "down");
+    Serial.printf("[tilt] wake=%d dbg=%d armed=%d rose=%d have=%d lz=%.1f sz=%.1f sign=%s band=%.1f..%.1f\n",
                   (int)tiltWake, (int)tiltDbg, (int)wrist_armed, (int)wrist_rose,
-                  (int)wrist_have, wrist_lz, wrist_sz, wrist_raise_sign,
+                  (int)wrist_have, wrist_lz, wrist_sz, dir,
                   wrist_look_zlow, wrist_look_zhigh);
   }
   else if (line.startsWith("tilt sign")) {
-    // tune the raise direction from a capture: the 2026-10 poses turned z up
-    // (+1); a watch that lights on the way down usually needs -1
+    // tune the raise direction from a capture: 0 (the default) chooses it from
+    // the rest pose -- a face-up rest turns z down, the arm at the side turns it
+    // up; +/-1 forces one direction for a watch whose poses disagree
     float s = 0;
-    if (sscanf(line.c_str(), "tilt sign %f", &s) == 1 && (s == 1.0f || s == -1.0f)) {
+    if (sscanf(line.c_str(), "tilt sign %f", &s) == 1 &&
+        (s == 0.0f || s == 1.0f || s == -1.0f)) {
       wrist_raise_sign = s;
     }
-    Serial.printf("[tilt] raise sign %+.0f (toward face when dz %s 0)\n",
-                  wrist_raise_sign, wrist_raise_sign > 0 ? ">" : "<");
+    const char *dir = (wrist_raise_sign == 0.0f) ? "auto (face-up rest -> z down, arm at side -> z up)"
+                    : (wrist_raise_sign > 0.0f ? "up (dz > 0)" : "down (dz < 0)");
+    Serial.printf("[tilt] raise sign %s\n", dir);
   }
   else if (line.startsWith("tilt band")) {
     // tune the settled-pose window: the look must land above <low> and below

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4859 - watch: wake from a standing raise, and tap at 200 Hz
 - v0.1.4858 - stage: refresh the roadmap and agent index for the three slices
 - stage: add the Datalog mode/level spec and its check
 - Stage: add the device registry, IR driver and scene alias index

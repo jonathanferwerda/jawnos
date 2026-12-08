@@ -6,6 +6,13 @@
 // around z=7.4 and an in-hand look at z=2-4.6, while a rest on a desk reads
 // z>=9.2 and an arm hanging at the side z~-1. A look is a fast turn out of a
 // quiet pose that then settles held inside that z window (see wristPollStep).
+//
+// There are two kinds of rest, and the raise turns z in opposite directions out
+// of each (the 2026-12-07 laptop capture against the worn captures): a face-up
+// rest on a laptop/leg reads z ~+9-11 and the raise turns z DOWN to the look
+// (z ~-0.6..+2.2); the arm hanging at the side reads z ~-1 and the raise turns z
+// UP to the worn look (z ~+7.4). So the expected direction is chosen from the
+// settled pose, not baked as one sign.
 
 static void tilt_log_flush() {
   if (tilt_log_len == 0) {
@@ -101,24 +108,24 @@ static bool accel_sample(float &x, float &y, float &z) {
 // the real arm-at-side -> reading turn in the 2026-10 captures, so 35 catches
 // it; the band below is what keeps the swing, the desk and the return quiet.
 //
-// --- FIELD CAPTURE (2026-12-07, the worn watch) -------------------------------
-// "tiltdbg on" over the worn watch: the resting pose (screen tilted up/away)
-// settles at z +8.9..+10.7, and the reading pose (screen turned toward the
-// face) at z -0.6..+2.2. So on this watch the raise turns z DOWN (dz ~ -8): the
-// opposite of the 2026-10 captures, whose watch turned z up. These are the
-// values baked below; "tilt sign"/"tilt band" can still override them live.
+// The look band spans both reading poses: the lap/laptop read (z -0.6..+2.2)
+// and the worn standing read (z ~+7.4). The face-up rest sits above it at
+// z +8.9..+10.7, and "tilt band" can widen or narrow it live from a capture.
 #define WRIST_LOOK_ZLOW  (-3.0f)
-#define WRIST_LOOK_ZHIGH 5.0f
-// The sign of (look z - settled z) for a genuine turn toward the face. The
-// 2026-10 captures turned z up (+1); the worn watch turns it down, so -1.
-#define WRIST_RAISE_Z_SIGN (-1.0f)
+#define WRIST_LOOK_ZHIGH 8.5f
+// A raise turns z toward the reading pose, but which way depends on the rest it
+// started from. A face-up rest (on a laptop, leg or desk) reads z at or above
+// this and the raise turns z DOWN; the arm at the side reads below it and the
+// raise turns z UP. One global sign can only serve one of the two, which is why
+// the standing raise was missed after the laptop capture was baked.
+#define WRIST_FACEUP_Z  8.6f
 #define WRIST_REARM_DEG  30.0f  // after a look, swing this far off it to re-arm
 // Runtime copies of the two field-specific knobs. A live capture can set them
-// from the USB console without a rebuild ("tilt sign 1|-1", "tilt band <low>
-// <high>"), then the settled values get baked back into the macros above.
+// from the USB console without a rebuild ("tilt sign 0|1|-1", "tilt band <low>
+// <high>"); sign 0 keeps the automatic direction above, +/-1 forces one.
 static float wrist_look_zlow = WRIST_LOOK_ZLOW;
 static float wrist_look_zhigh = WRIST_LOOK_ZHIGH;
-static float wrist_raise_sign = WRIST_RAISE_Z_SIGN;
+static float wrist_raise_sign = 0.0f;
 static bool wrist_have = false;
 static bool wrist_rose = false;
 static float wrist_lx = 0, wrist_ly = 0, wrist_lz = 0;     // low-passed pose
@@ -217,18 +224,22 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
     }
     if (wrist_had_look) {
-      // The arm must swing clear of the pose the look was read at before another
-      // turn can fire: otherwise the hand dropping back to the side counts as a
-      // fresh turn and lights the screen on the way down (2026-10-10).
-      float off = wrist_angle(wrist_gx, wrist_gy, wrist_gz, wrist_lx, wrist_ly, wrist_lz);
-      if (off > WRIST_REARM_DEG) {
-        wrist_had_look = false;
-        wrist_armed = true;
-        if (tiltDbg) {
-          Serial.printf("[tilt] re-armed: swung %.0f deg off the read pose\n", off);
+      // After a look the machine is disarmed, so the arm coming down is never
+      // seen as a turn (wrist_rose stays false). Re-arm only once a *settled*
+      // pose is well away from the one that was read: that settle is the arm
+      // coming down, and judging it on the settled pose (not a mid-swing sample)
+      // keeps the tail of the drop from being read as a fresh look (2026-10-10).
+      wrist_armed = false;
+      if (now - wrist_moved_at > WRIST_REST_MS) {
+        float off = wrist_angle(wrist_gx, wrist_gy, wrist_gz, wrist_lx, wrist_ly, wrist_lz);
+        if (off > WRIST_REARM_DEG) {
+          wrist_had_look = false;
+          wrist_armed = true;
+          crumb("look released");
+          if (tiltDbg) {
+            Serial.printf("[tilt] release: swung %.0f deg off the read pose (z=%.1f)\n", off, wrist_lz);
+          }
         }
-      } else {
-        wrist_armed = false;
       }
     } else if (!wrist_armed) {
       // After a reset the first held pose arms the machine (a start on a moving
@@ -264,11 +275,6 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       float angle = wrist_angle(wrist_sx, wrist_sy, wrist_sz, wrist_lx, wrist_ly, wrist_lz);
       float pre_z = wrist_sz;
       float dz = wrist_lz - pre_z;
-      // Only a turn toward the face qualifies: this is the guard the old z
-      // window alone could not make, because pose is marginal and the field
-      // watch reads the opposite way to the captures.
-      bool toward_face = dz * wrist_raise_sign > 0.0f;
-      bool in_band = wrist_lz > wrist_look_zlow && wrist_lz < wrist_look_zhigh;
       wrist_rose = false;
       // Rebase the settled pose on EVERY settled turn, accepted or rejected.
       // Rejecting without moving the "before" left it at the pre-raise pose, so
@@ -276,6 +282,16 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       // pose and could fire (the reported "resting lights the screen"). A reject
       // re-arms from this new pose so the next real raise can still fire.
       wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
+      // Which way does a raise turn z? A face-up rest (on a laptop, leg or desk)
+      // reads at or above WRIST_FACEUP_Z and the raise turns z DOWN; the arm at
+      // the side reads below it and the raise turns z UP. A console "tilt sign
+      // +/-1" forces one direction; 0 (the default) picks it from the rest.
+      float expect = (pre_z >= WRIST_FACEUP_Z) ? -1.0f : 1.0f;
+      if (wrist_raise_sign != 0.0f) {
+        expect = wrist_raise_sign;
+      }
+      bool toward_face = dz * expect > 0.0f;
+      bool in_band = wrist_lz > wrist_look_zlow && wrist_lz < wrist_look_zhigh;
       if (toward_face && in_band) {
         // held where it can be read. The arm coming back down is not another
         // look, so the next one waits until the arm has swung off this pose
@@ -297,7 +313,7 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
       }
       wrist_armed = true;
       wrist_had_look = false;
-      const char *reason = !toward_face ? "away from face" : "outside z band";
+      const char *reason = !toward_face ? "wrong direction for the rest pose" : "outside z band";
       {
         // the trail for an off-cable miss: what the settled pose actually read
         char b[32];

@@ -2,12 +2,13 @@
 # covers:    A wrist raise lights the screen only when the wrist turns toward the
 #            face. The old machine fired on the return to rest too: a rejected
 #            turn never rebased the settled pose, so the arm coming down was
-#            measured as another turn from the stale pre-raise pose, and the z
-#            window alone (taken from captures that read the opposite way) let
-#            an away turn through. This pins the three structural fixes: every
-#            settled turn rebases the pose, the re-arm gate is actually read,
-#            and a direction guard (the sign of the z delta) must agree before a
-#            turn can qualify. The band and direction stay named constants so a
+#            measured as another turn from the stale pre-raise pose. Two further
+#            fixes: every settled turn rebases the pose, and the release is judged
+#            on the settled pose (away from the pose that was read), not on a
+#            mid-swing sample. The direction is chosen from the rest: a face-up
+#            rest (laptop/leg/desk, z ~+9-11) turns z DOWN into the look, the arm
+#            at the side (z ~-1) turns it UP to the worn look, so one global sign
+#            cannot serve both. The band and thresholds stay named constants so a
 #            live capture can tune them after flashing.
 
 use strict;
@@ -29,7 +30,7 @@ my $jw_sleep = read_file("$root/jw/jw_13_serial_lowpower.ino");
 # branch the "before" stayed at the pre-raise pose and the return to rest was
 # re-measured as a fresh turn (the reported "resting lights the screen").
 like( $jw_wrist,
-	qr/wrist_rose = false;[\s\S]{0,900}?wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;[\s\S]{0,300}?if \(toward_face && in_band\)/,
+	qr/wrist_rose = false;[\s\S]{0,900}?wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;[\s\S]{0,2000}?if \(toward_face && in_band\)/,
 	'a settled turn rebases the settled pose before the accept/reject branch' );
 like( $jw_wrist,
 	qr/Rebase the settled pose on EVERY settled turn, accepted or rejected\./,
@@ -52,21 +53,34 @@ like( $jw_wrist,
 	qr/off > WRIST_REARM_DEG\) \{[\s\S]{0,160}?wrist_had_look = false;[\s\S]{0,80}?wrist_armed = true;/,
 	'and swinging clear clears the wait and arms the next turn' );
 
-# --- a direction guard exists -----------------------------------------------
-like( $jw_wrist, qr/#define WRIST_RAISE_Z_SIGN\s+\([-+]?1\.0f\)/,
-	'the raise direction has one compiled default' );
-like( $jw_wrist, qr/static float wrist_raise_sign = WRIST_RAISE_Z_SIGN;/,
-	'and a runtime copy a capture can flip' );
+# --- the direction is chosen from the rest pose ------------------------------
+like( $jw_wrist, qr/#define WRIST_FACEUP_Z\s+[\d.]+f/,
+	'the face-up rest threshold is a named constant' );
+like( $jw_wrist, qr/static float wrist_raise_sign = 0\.0f;/,
+	'the runtime sign defaults to auto (0)' );
 like( $jw_wrist, qr/float pre_z = wrist_sz;/, 'the settled pre-pose z is kept' );
 like( $jw_wrist, qr/float dz = wrist_lz - pre_z;/, 'the z delta is measured from it' );
-like( $jw_wrist, qr/bool toward_face = dz \* wrist_raise_sign > 0\.0f;/,
-	'and only the matching sign counts as a turn toward the face' );
+like( $jw_wrist,
+	qr/float expect = \(pre_z >= WRIST_FACEUP_Z\) \? -1\.0f : 1\.0f;/,
+	'a face-up rest turns z down and the arm at the side turns it up' );
+like( $jw_wrist, qr/if \(wrist_raise_sign != 0\.0f\) \{\s*expect = wrist_raise_sign;/,
+	'and a console sign still overrides it' );
+like( $jw_wrist, qr/bool toward_face = dz \* expect > 0\.0f;/,
+	'only a turn in the expected direction counts as toward the face' );
 like( $jw_wrist, qr/if \(toward_face && in_band\) \{/,
 	'acceptance requires both the direction and the band' );
 
+# --- the release is judged on a settled pose ----------------------------------
+like( $jw_wrist,
+	qr/if \(wrist_had_look\) \{[\s\S]{0,600}?wrist_armed = false;[\s\S]{0,600}?if \(now - wrist_moved_at > WRIST_REST_MS\)/,
+	'the machine stays disarmed and waits for a settled pose to release the look' );
+like( $jw_wrist,
+	qr/if \(now - wrist_moved_at > WRIST_REST_MS\) \{[\s\S]{0,200}?float off = wrist_angle\(wrist_gx, wrist_gy, wrist_gz,[^\n]*\);\s*\n\s*if \(off > WRIST_REARM_DEG\)/,
+	'and the release is measured on that settled pose, not a mid-swing sample' );
+
 # --- the band stays present and tunable -------------------------------------
 like( $jw_wrist, qr/#define WRIST_LOOK_ZLOW\s+\(-3\.0f\)/, 'the field-capture band lower bound is baked in' );
-like( $jw_wrist, qr/#define WRIST_LOOK_ZHIGH\s+5\.0f/, 'and so is the upper bound' );
+like( $jw_wrist, qr/#define WRIST_LOOK_ZHIGH\s+8\.5f/, 'and so is the upper bound' );
 like( $jw_wrist, qr/static float wrist_look_zlow = WRIST_LOOK_ZLOW;/,
 	'with a runtime copy for a capture' );
 like( $jw_wrist, qr/static float wrist_look_zhigh = WRIST_LOOK_ZHIGH;/,
@@ -76,16 +90,19 @@ like( $jw_wrist, qr/bool in_band = wrist_lz > wrist_look_zlow && wrist_lz < wris
 
 # --- the two field knobs are tunable from the console -----------------------
 # No serial device was available to capture the field watch, so the lead can
-# set the sign and band live ("tilt sign 1|-1", "tilt band <low> <high>") and
-# bake the settled values into the macros afterwards. tiltsim keeps its old
-# capture poses (z up) by pinning +1 for the replay.
+# set the sign and band live ("tilt sign 0|1|-1", "tilt band <low> <high>") and
+# bake the settled values into the macros afterwards. tiltsim replays both rest
+# classes (the laptop/lap raise and the standing arm-at-side raise) with the auto
+# direction, so the regression the laptop capture introduced is caught here.
 like( $jw_sleep, qr/line\.startsWith\("tilt sign"\)/, 'the console sets the raise sign' );
 like( $jw_sleep, qr/wrist_raise_sign = s;/, 'which writes the runtime copy' );
 like( $jw_sleep, qr/line\.startsWith\("tilt band"\)/, 'and the look band' );
 like( $jw_sleep, qr/wrist_look_zlow = lo;\s*wrist_look_zhigh = hi;/, 'which writes both bounds' );
-like( $jw_sleep, qr/float saved_sign = wrist_raise_sign;\s*wrist_raise_sign = -1\.0f;/,
-	'tiltsim pins its field capture sign so the replay stays meaningful' );
-like( $jw_sleep, qr/sign=%\+\.0f band=%.1f\.\.%.1f/, 'tilt status reports the current knobs' );
+like( $jw_sleep, qr/phase 1b: the standing raise/, 'tiltsim replays the standing (arm-at-side) raise' );
+like( $jw_sleep, qr/wristPollStep\(-6\.2f, 1\.6f, 7\.4f, millis\(\)\)/,
+	'using the worn look pose the laptop capture did not cover' );
+like( $jw_sleep, qr/side=%s/, 'and the sim reports that phase' );
+like( $jw_sleep, qr/sign=%s band=%.1f\.\.%.1f/, 'tilt status reports the current knobs' );
 
 # --- a live capture can read the decision -----------------------------------
 # tiltdbg on must print the settled pre-pose z, the look z, the delta and the

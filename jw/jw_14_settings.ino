@@ -38,6 +38,24 @@ void settingSensor()
   //   watch.sensor->enableAnyMotionDetection(SensorBMA4XX::MotionAxesConfig(1, 1, 1), true, true);
   //   Serial.println("[tilt] motion wake armed");
   // }
+  // The library's BMA423 tap example requires a 200 Hz sample rate for tap
+  // detection ("A minimum sampling frequency of 200Hz is required for
+  // tapping"), but BMASensorHelper::beginSensor configures the accelerometer at
+  // 100 Hz for the step/tilt features. At 100 Hz a light double tap often falls
+  // between samples (the field watch: it wakes "about 20-30% of the time", and a
+  // long press then a quick tap catches because the longer pulse survives).
+  // Raise the ODR and re-arm the tap detector; the wrist machine keeps its own
+  // 40/100 ms polling cadence, so only the sensor's power draw changes.
+  if (watch.sensor) {
+    bool ok = watch.sensor->configAccelerometer(
+        OperationMode::NORMAL,
+        AccelFullScaleRange::FS_2G,
+        200.0f,
+        AccelBandwidth::OSR2_AVG2,
+        AccelPerfMode::CIC_AVG_MODE);
+    ok = ok && watch.sensor->enableTapDetector(true, true);
+    Serial.printf("[tap] 200 Hz accelerometer for tap detection: %s\n", ok ? "ok" : "failed");
+  }
   Serial.println("[tilt] wake on the library's sensor events");
 }
 

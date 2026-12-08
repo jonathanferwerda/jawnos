@@ -25,6 +25,17 @@ my $jw_sleep   = read_file("$root/jw/jw_13_serial_lowpower.ino");
 like( $jw_globals, qr/static bool sportsIrq = false;[\s\S]{0,400}?static bool tapWake = false;/,
 	'tapWake is declared beside sportsIrq' );
 
+# --- the tap detector runs at the 200 Hz sample rate it requires -------------
+# SensorLib's own BMA423 tap example says "A minimum sampling frequency of 200Hz
+# is required for tapping", but BMASensorHelper::beginSensor configures the
+# accelerometer at 100 Hz. At 100 Hz a light double tap most often falls between
+# samples; re-raise the ODR and re-arm the tap detector in settingSensor().
+like( $jw_save,
+	qr/configAccelerometer\(\s*OperationMode::NORMAL,\s*AccelFullScaleRange::FS_2G,\s*200\.0f,/,
+	'the accelerometer is reconfigured to 200 Hz for tap detection' );
+like( $jw_save, qr/enableTapDetector\(true, true\)/, 'and the tap detector is re-armed' );
+like( $jw_save, qr/200 Hz accelerometer for tap detection/, 'the console names the change' );
+
 # --- only a double tap sets it ------------------------------------------------
 my ($cb) = $jw_save =~ /watch\.onEvent\(SENSOR_EVENT, \[\]\(const DeviceEvent &event, void \*user_data\) \{(.*?)\n  \}\);/s;
 ok( $cb, 'the sensor-event subscription was found' );
