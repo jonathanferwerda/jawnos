@@ -199,6 +199,13 @@
 				<option value="suspend_then_hibernate"<%== $sleep_type_ok{'suspend_then_hibernate'} ? '' : ' hidden disabled' %>><%= &subs::ui('Suspend then hibernate') %></option>
 			</select>
 		</label>
+		<label id="power_sleep_depth_row"><%= &subs::ui('Suspend depth') %>
+			<select id="power_sleep_depth">
+				<option value="shallow"><%= &subs::ui('Shallow (wakes on the lid)') %></option>
+				<option value="deep"><%= &subs::ui('Deep (saves power)') %></option>
+				<option value="auto"><%= &subs::ui('Leave to the kernel') %></option>
+			</select>
+		</label>
 <% } %>
 		<button type="button" id="power_sleep_save"><%= &subs::ui('Save') %></button>
 <% if (!$controller_device) { %>

@@ -139,6 +139,10 @@ no warnings 'redefine';
 	is($bad->{'sleep'}{'lid_action'}, 'suspend', 'an unknown lid action falls back');
 	is($bad->{'sleep'}{'power_action'}, 'poweroff', 'an unknown power-button action falls back');
 	is($bad->{'sleep'}{'sleep_type'}, 'suspend', 'an unknown sleep type falls back');
+	is(subs::power_config_clean({ sleep => { suspend_depth => 'deep' } })->{'sleep'}{'suspend_depth'}, 'deep',
+		'a known suspend depth is kept');
+	is(subs::power_config_clean({ sleep => { suspend_depth => 'teleport' } })->{'sleep'}{'suspend_depth'}, 'shallow',
+		'an unknown suspend depth falls back to shallow');
 
 	my $locked = subs::power_config_clean({ sleep => { lid_action => 'suspend_lock' } });
 	is($locked->{'sleep'}{'lid_action'}, 'suspend_lock', 'Suspend + Lock is a lid action');
@@ -215,7 +219,7 @@ no warnings 'redefine';
 	ok($saved->{'ok'}, 'a supported block is saved');
 	ok($saved->{'applied'}{'dry_run'}, 'the dry run does not write the machine');
 	is_deeply($saved->{'applied'}{'command'},
-		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate', 1, 'suspend_lock'],
+		[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 15, 'hibernate', 'hibernate', 1, 'suspend_lock', 'shallow'],
 		'the fixed settings command carries the four values and ownership');
 	my $stored = decode_json(read_file("$scratch/config.json"));
 	is($stored->{'sleep'}{'screen_timeout'}, 10, 'the screen timeout is persisted');
@@ -268,7 +272,7 @@ no warnings 'redefine';
 		});
 		ok($live->{'applied'}{'dry_run'}, 'the profile in effect is written at once');
 		is_deeply($live->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend', 1, 'suspend_lock'],
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 5, 0, 'suspend', 'suspend', 1, 'suspend_lock', 'shallow'],
 			'the fixed settings command carries the profile block and ownership');
 	}
 
@@ -296,7 +300,7 @@ no warnings 'redefine';
 		ok($controller->{'ok'}, 'a controller saves its screen timeout');
 		is($controller->{'sleep_ignored'}, 1, 'and reports the sleep timeout ignored');
 		is_deeply($controller->{'applied'}{'command'},
-			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend', 0, 'suspend_lock'],
+			[$^X, "$root/scripts/jawnos_power.pl", 'settings', 10, 0, 'suspend', 'suspend', 0, 'suspend_lock', 'shallow'],
 			'logind is told the controller has no idle sleep');
 	}
 }
@@ -406,7 +410,7 @@ sub helper {
 	unlink "$scratch/lid.json";
 	unlink "$scratch/depth.json";
 	my $own = helper(path => $bin_screen, etc => "$scratch/etc_own",
-		args => ['settings', 0, 0, 'suspend', 'suspend', 1]);
+		args => ['settings', 0, 0, 'suspend', 'suspend', 1, 'poweroff', 'deep']);
 	ok($own->{'ok'}, 'owning the lid succeeds');
 	like($own->{'logind'}{'text'}, qr/^LidSwitchIgnoreInhibited=no$/m,
 		'owning keeps logind as the fallback behind a high-level sleep inhibitor');
@@ -419,7 +423,7 @@ sub helper {
 	like(read_file($log), qr/^xfconf-query\|.* -s 1$/m, 'xfconf is asked for the plan action');
 
 	my $release = helper(path => $bin_screen, etc => "$scratch/etc_own",
-		args => ['settings', 0, 0, 'suspend', 'suspend', 0]);
+		args => ['settings', 0, 0, 'suspend', 'suspend', 0, 'poweroff', 'deep']);
 	ok($release->{'ok'}, 'releasing the lid succeeds');
 	like($release->{'logind'}{'text'}, qr/^LidSwitchIgnoreInhibited=yes$/m,
 		'releasing lets the desktop keep the lid');
@@ -430,6 +434,11 @@ sub helper {
 		'the desktop power-button action is put back');
 	ok(!-e "$scratch/lid.json", 'the lid record is cleared');
 	ok(!-e "$scratch/depth.json", 'the depth record is cleared');
+	write_file("$sys/power/mem_sleep", "s2idle [deep]\n");
+	my $shallow = helper(path => $bin_screen, etc => "$scratch/etc_shallow",
+		args => ['settings', 0, 0, 'suspend', 'suspend', 1, 'poweroff', 'shallow']);
+	is($shallow->{'suspend_depth'}{'word'}, 's2idle', 'shallow asks the kernel for s2idle');
+	is(read_file("$sys/power/mem_sleep"), "s2idle\n", 'and writes it');
 }
 
 # --- Suspend + Lock ---------------------------------------------------------
@@ -446,7 +455,7 @@ sub helper {
 	unlink "$scratch/lid.json";
 	unlink "$scratch/depth.json";
 	my $lock = helper(path => $bin_screen, etc => "$scratch/etc_lock",
-		args => ['settings', 0, 0, 'suspend_lock', 'suspend', 1, 'suspend_lock']);
+		args => ['settings', 0, 0, 'suspend_lock', 'suspend', 1, 'suspend_lock', 'shallow']);
 	ok($lock->{'ok'}, 'Suspend + Lock is accepted');
 	like($lock->{'logind'}{'text'}, qr/^HandleLidSwitch=suspend$/m, 'the lid still suspends');
 	like($lock->{'logind'}{'text'}, qr/^HandlePowerKey=suspend$/m, 'the power button suspends');

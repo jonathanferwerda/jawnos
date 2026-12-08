@@ -68,7 +68,7 @@ function powerBind() {
 	// A choice in the sleep card is unsaved until Save. Mark the plan picked so
 	// the twenty-second status poll cannot refill the controls over the person's
 	// edit, and mark Save so the pending change is visible.
-	window_box.on('change', '#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type', function() {
+	window_box.on('change', '#power_screen_timeout, #power_sleep_timeout, #power_lid_action, #power_button_action, #power_sleep_type, #power_sleep_depth', function() {
 		$('#power_sleep_plan').data('picked', 1);
 		$('#power_sleep_save').addClass('power_dirty');
 	});
@@ -286,6 +286,7 @@ function powerSleepFill(plan) {
 	$('#power_sleep_timeout').val(String(block.sleep_timeout === undefined || block.sleep_timeout === null ? 0 : block.sleep_timeout));
 	$('#power_lid_action').val(block.lid_action || 'suspend');
 	$('#power_button_action').val(block.power_action || 'poweroff');
+	$('#power_sleep_depth').val(block.suspend_depth || 'shallow');
 	var caps = (powerStatusData && powerStatusData.sleep) || {};
 	powerSleepTypes(caps.types || [], block.sleep_type);
 }
@@ -331,6 +332,8 @@ function powerSleepSave() {
 	if (power) { data.power_action = power; }
 	var type = $('#power_sleep_type').val();
 	if (type) { data.sleep_type = type; }
+	var depth = $('#power_sleep_depth').val();
+	if (depth) { data.suspend_depth = depth; }
 	$('#power_sleep_status').text(jawnosT('Saving…'));
 	$.post('/manager/power/sleep', data, function(result) {
 		if (!result || !result.ok) {

@@ -70,7 +70,7 @@ sub action_53014 {
 sub action_53015 {
 	my $c = shift;
 	my %params;
-	for my $key (qw(screen_timeout sleep_timeout lid_action power_action sleep_type)) {
+	for my $key (qw(screen_timeout sleep_timeout lid_action power_action sleep_type suspend_depth)) {
 		my $value = $c->param($key);
 		$params{$key} = $value if defined $value && length $value;
 	}

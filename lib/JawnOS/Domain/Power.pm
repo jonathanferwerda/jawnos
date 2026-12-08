@@ -99,6 +99,14 @@ sub power_sleep_type_valid {
 	return (defined $type && exists $power_sleep_type_words{$type}) ? 1 : 0;
 }
 
+# shallow keeps the lid and the controller able to wake the machine (s2idle);
+# deep saves the most power but not every firmware wakes from S3 on a lid open;
+# auto leaves the kernel's own choice alone.
+sub power_suspend_depth_valid {
+	my ($depth) = @_;
+	return (defined $depth && $depth =~ /^(?:shallow|deep|auto)$/) ? 1 : 0;
+}
+
 sub power_limit_clamp {
 	my ($limit) = @_;
 	$limit = 100 unless defined $limit && $limit =~ /^\d+$/;
@@ -691,6 +699,7 @@ sub power_default_config {
 			lid_action => 'suspend',
 			power_action => 'poweroff',
 			sleep_type => 'suspend',
+			suspend_depth => 'shallow',
 		},
 		# end is 0 until the person chooses a ceiling; the pack is left alone.
 		charge => { end => 0 },
@@ -760,6 +769,8 @@ sub power_config_clean {
 			if &power_power_action_valid($sleep->{'power_action'});
 		$clean->{'sleep'}->{'sleep_type'} = $sleep->{'sleep_type'}
 			if &power_sleep_type_valid($sleep->{'sleep_type'});
+		$clean->{'sleep'}->{'suspend_depth'} = $sleep->{'suspend_depth'}
+			if &power_suspend_depth_valid($sleep->{'suspend_depth'});
 	}
 	# A profile is only present when the person changed it. Each kept block is
 	# complete: the fallback fills any key the profile did not name.
@@ -780,6 +791,8 @@ sub power_config_clean {
 				if &power_power_action_valid($entry->{'power_action'});
 			$block->{'sleep_type'} = $entry->{'sleep_type'}
 				if &power_sleep_type_valid($entry->{'sleep_type'});
+			$block->{'suspend_depth'} = $entry->{'suspend_depth'}
+				if &power_suspend_depth_valid($entry->{'suspend_depth'});
 			$clean->{'profiles'}{$plan} = $block;
 		}
 	}
@@ -1143,6 +1156,7 @@ sub power_sleep_write {
 		$block->{'sleep_type'},
 		$own_effective,
 		$block->{'power_action'} // 'poweroff',
+		$block->{'suspend_depth'} // 'shallow',
 	);
 	return ($answer, $effective_sleep == $requested ? 0 : 1);
 }
@@ -1178,6 +1192,11 @@ sub power_sleep_set {
 		$sleep->{'power_action'} = $params->{'power_action'};
 	}
 	my $capabilities = &power_sleep_capabilities();
+	if (exists $params->{'suspend_depth'}) {
+		return { ok => 0, error => 'unknown suspend depth' }
+			unless &power_suspend_depth_valid($params->{'suspend_depth'});
+		$sleep->{'suspend_depth'} = $params->{'suspend_depth'};
+	}
 	if (exists $params->{'sleep_type'}) {
 		my $type = $params->{'sleep_type'};
 		return { ok => 0, error => 'unknown sleep type' } unless &power_sleep_type_valid($type);

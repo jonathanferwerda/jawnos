@@ -21,7 +21,8 @@
 # IdleAction*) and sets the screen timer through gsettings or xset. Its fifth
 # argument, own, makes JawnOS the lid owner: the desktop's own lid and
 # power-button actions are recorded and replaced with the plan's action, and
-# the kernel is asked for deep S3 instead of the default s2idle. logind is
+# its seventh argument, depth, chooses the suspend depth (shallow/s2idle, deep
+# S3, or auto to leave the kernel's choice alone). logind is
 # written too, as the fallback when no desktop is there (a desktop's low-level
 # handle-lid-switch inhibitor is always honoured, so it is the desktop that
 # acts while it runs). A later settings call with own=0 puts all three back. sleep
@@ -1078,6 +1079,41 @@ sub release_depth {
 	return { ok => 1, supported => 1, word => $prior->{'word'}, changed => 1 };
 }
 
+sub depth_prior_clear {
+	unlink $DEPTH_STATE if length $DEPTH_STATE;
+	return 1;
+}
+
+# Shallow is the kernel's own default. It stays warmer while asleep, but some
+# firmware will not wake on a lid open from S3; keeping s2idle is what lets the
+# lid (and a controller) wake the machine. No deep takeover is left to undo.
+sub shallowen {
+	my $path = depth_path();
+	return { ok => 1, supported => 0, reason => 'this kernel has no mem_sleep' } unless $path;
+	my ($words, $current) = depth_current();
+	return { ok => 1, supported => 0, reason => 'this kernel does not offer s2idle' }
+		unless grep { $_ eq 's2idle' } @{$words};
+	depth_prior_clear();
+	return { ok => 1, supported => 1, word => 's2idle', changed => 0 } if ($current // '') eq 's2idle';
+	return { ok => 0, error => 'permission', needs_sudo => 1, path => $path }
+		unless -w $path;
+	return failure('could not write ' . $path) unless write_value($path, 's2idle');
+	return { ok => 1, supported => 1, word => 's2idle', changed => 1 };
+}
+
+# Shallow keeps the lid able to wake the machine; deep saves the most power but
+# some firmware cannot wake from S3 on a lid open. auto leaves the kernel's own
+# choice alone.
+sub depth_apply {
+	my ($depth, $own) = @_;
+	$depth = 'shallow' unless defined $depth && $depth =~ /^(?:shallow|deep|auto)$/;
+	return shallowen() if $depth eq 'shallow';
+	return $own ? deepen() : release_depth() if $depth eq 'deep';
+	return $own
+		? { ok => 1, skipped => 1, reason => 'the kernel keeps its suspend depth' }
+		: release_depth();
+}
+
 # The screen timer is best effort and must never be claimed when neither tool
 # exists. gsettings owns a GNOME session; xset owns an X display.
 sub apply_screen {
@@ -1117,7 +1153,7 @@ sub apply_screen {
 }
 
 sub settings {
-	my ($screen, $sleep, $lid, $type, $own, $power) = @_;
+	my ($screen, $sleep, $lid, $type, $own, $power, $depth) = @_;
 	return failure('unknown screen timeout')
 		unless defined $screen && $screen =~ /^\d+$/ && (grep { $_ == $screen } @SCREEN_MINUTES);
 	return failure('unknown sleep timeout')
@@ -1139,28 +1175,29 @@ sub settings {
 		? ensure_lock()
 		: { ok => 1, skipped => 1, reason => 'no lock requested' };
 	my $logind = write_logind($sleep, $lid, $type, $own, $power);
-	my $depth = $own ? deepen() : release_depth();
+	my $depth_answer = depth_apply($depth, $own);
 	my %answer = (
 		logind => $logind,
 		screen => $screen_answer,
 		desktop_lid => $desktop_lid,
 		lock => $lock,
-		suspend_depth => $depth,
+		suspend_depth => $depth_answer,
 		sleep => {
 			timeout => $sleep + 0,
 			lid_action => $lid,
 			power_action => $power,
 			sleep_type => $type,
+			suspend_depth => (defined $depth && $depth =~ /^(?:shallow|deep|auto)$/) ? $depth : 'shallow',
 		},
 	);
-	my $needs_root = ref $depth eq 'HASH' && $depth->{'needs_sudo'} ? 1 : 0;
+	my $needs_root = ref $depth_answer eq 'HASH' && $depth_answer->{'needs_sudo'} ? 1 : 0;
 	if ($logind->{'ok'} && !$needs_root) {
 		$answer{'ok'} = 1;
 	}
 	else {
 		$answer{'ok'} = 0;
 		$answer{'error'} = $logind->{'error'}
-			|| (ref $depth eq 'HASH' && $depth->{'error'})
+			|| (ref $depth_answer eq 'HASH' && $depth_answer->{'error'})
 			|| 'the login settings could not be written';
 		$answer{'needs_sudo'} = 1 if $logind->{'needs_sudo'} || $needs_root;
 	}
@@ -1199,7 +1236,7 @@ elsif ($command eq 'apply') {
 	apply(shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'settings') {
-	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
+	settings(shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV, shift @ARGV);
 }
 elsif ($command eq 'sleep') {
 	sleep_now(shift @ARGV);
