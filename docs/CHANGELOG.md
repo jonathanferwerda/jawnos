@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4837 - voice: calibrate the energy line and log every turn's prosody
 - v0.1.4836 - guide: route a program's named play to the named machine
 - v0.1.4835 - display: keep the wallpaper through the nothing-new viewer poll
 - v0.1.4834 - help: read core subs::lang labels as controls

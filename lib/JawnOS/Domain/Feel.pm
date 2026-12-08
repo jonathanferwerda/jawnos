@@ -118,6 +118,71 @@ sub _feel_experiences {
 # and polarity, and the subject person rides in the row's data. When the caller
 # names a real body kind and zone the feeling is also drawn on the body map, the
 # way Weather writes both the reading and the weather station appointment.
+# A line through the stated (rms, intensity) pairs: intensity = a + b*rms. Pure,
+# so the fit can be tested without a database; fewer than four pairs keep the
+# house default (rms * 250).
+sub _feel_fit {
+	my ($pairs) = @_;
+	my @p = grep { ref $_ eq 'ARRAY' && defined $_->[0] && defined $_->[1] } @{ $pairs || [] };
+	my $n = scalar @p;
+	return { a => 0, b => 250, n => 0, source => 'default' } if $n < 4;
+	my ($sx, $sy, $sxx, $sxy) = (0, 0, 0, 0);
+	foreach my $pair (@p) {
+		my ($x, $y) = (0 + $pair->[0], 0 + $pair->[1]);
+		$sx += $x; $sy += $y; $sxx += $x * $x; $sxy += $x * $y;
+	}
+	my $den = $n * $sxx - $sx * $sx;
+	return { a => 0, b => 250, n => $n, source => 'default' } if abs($den) < 1e-9;
+	my $b = ($n * $sxy - $sx * $sy) / $den;
+	my $a = ($sy - $b * $sx) / $n;
+	# A fit that says louder is quieter is not a calibration.
+	return { a => 0, b => 250, n => $n, source => 'default' } if $b <= 0;
+	$a = -50 if $a < -50; $a = 50 if $a > 50;
+	$b = 1 if $b < 1; $b = 1000 if $b > 1000;
+	return { a => 0 + sprintf('%.3f', $a), b => 0 + sprintf('%.3f', $b), n => $n, source => 'fit' };
+}
+
+my %FEEL_CALIB_MEMO;
+# The person's own calibration, from the feel rows that carried both a stated
+# intensity and the prosody of the same turn. Memoized for ten minutes so a run
+# of recordings is not a query each time.
+sub health_feel_calibration {
+	my ($person) = @_;
+	my $key = (defined $person && length $person) ? $person : '*';
+	my $now = &subs::rightNow();
+	if ($FEEL_CALIB_MEMO{$key} && $FEEL_CALIB_MEMO{$key}->{'at'} > $now - 600_000) {
+		return $FEEL_CALIB_MEMO{$key}->{'cal'};
+	}
+	my @args = ('%"intensity_source":"words"%', '%"prosody"%');
+	my $person_filter = '';
+	if ($key ne '*') {
+		$person_filter = " and coalesce(data, '') like ?";
+		push @args, '%"person":"' . $key . '"%';
+	}
+	my $rows = eval {
+		&subs::db_raw(
+			"select measures, data from appointments where pos = 'feel'"
+				. " and coalesce(data, '') like ? and coalesce(data, '') like ?"
+				. $person_filter
+				. " order by cast(timestamp as integer) desc limit 200",
+			@args
+		);
+	} || [];
+	my @pairs;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $data = eval { decode_json($row->{'data'} // '') } || {};
+		my $measures = eval { decode_json($row->{'measures'} // '') } || [];
+		next unless ref $data eq 'HASH' && ref $measures eq 'ARRAY' && ref $measures->[0] eq 'HASH';
+		next unless ($data->{'intensity_source'} // '') eq 'words';
+		next unless ref $data->{'prosody'} eq 'HASH' && defined $data->{'prosody'}->{'rms'};
+		push @pairs, [ 0 + $data->{'prosody'}->{'rms'}, 0 + ($measures->[0]{'intensity'} // 0) ];
+	}
+	my $cal = _feel_fit(\@pairs);
+	$FEEL_CALIB_MEMO{$key} = { at => $now, cal => $cal };
+	return $cal;
+}
+
 sub health_feel_write {
 	my ($c, $p) = @_;
 	$p ||= {};
@@ -129,24 +194,28 @@ sub health_feel_write {
 	$subtype = 'emotional' unless $subtype =~ /^(?:physical|emotional|psychological)$/;
 	my $intensity = _feel_clamp($p->{'intensity'}, 0, 100, 60);
 	my $polarity = _feel_clamp($p->{'polarity'}, 0, 100, 50);
-	# When the words did not say how strong, the voice's own energy fills the
-	# intensity (never the polarity - valence is the words' job). The features are
-	# kept on the row so the Self app can chart them and calibrate the mapping.
-	my $prosody = (ref $p->{'prosody'} eq 'HASH' && $p->{'prosody'}->{'ok'}) ? $p->{'prosody'} : undef;
-	my $intensity_stated = defined $p->{'intensity'} && "$p->{'intensity'}" =~ /\d/;
-	my $intensity_source = $intensity_stated ? 'words' : 'default';
-	if (!$intensity_stated && $prosody && defined $prosody->{'rms'}) {
-		my $hint = int(($prosody->{'rms'} || 0) * 250);
-		$hint = 0 if $hint < 0;
-		$hint = 100 if $hint > 100;
-		$intensity = $hint;
-		$intensity_source = 'prosody';
-	}
 	my $source = lc(_feel_text($p->{'source'} // 'self', 20));
 	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody)$/;
 	my $notes = _feel_text($p->{'notes'} // $words, 500);
 	my $subject = health_person_app(&subs::unformat_name($p->{'person'} // ''));
 	$subject = health_subject() unless length $subject;
+	# When the words did not say how strong, the voice's own energy fills the
+	# intensity (never the polarity - valence is the words' job), using the line
+	# the person's own stated energies taught. The features and the calibration
+	# are kept on the row so the Self app can chart and re-fit them.
+	my $prosody = (ref $p->{'prosody'} eq 'HASH' && $p->{'prosody'}->{'ok'}) ? $p->{'prosody'} : undef;
+	my $intensity_stated = defined $p->{'intensity'} && "$p->{'intensity'}" =~ /\d/;
+	my $intensity_source = $intensity_stated ? 'words' : 'default';
+	my $calibration;
+	if (!$intensity_stated && $prosody && defined $prosody->{'rms'}) {
+		$calibration = health_feel_calibration($subject);
+		my $hint = int(($calibration->{'a'} // 0)
+			+ ($calibration->{'b'} // 250) * ($prosody->{'rms'} || 0) + 0.5);
+		$hint = 0 if $hint < 0;
+		$hint = 100 if $hint > 100;
+		$intensity = $hint;
+		$intensity_source = 'prosody';
+	}
 	my $now = &subs::rightNow();
 
 	# Every feeling is its own app with pos=feel, the same shape the hand-recorded
@@ -164,6 +233,12 @@ sub health_feel_write {
 				feeling => $feeling, subtype => $subtype,
 				source => $source, person => $subject,
 				intensity_source => $intensity_source,
+				($calibration ? (intensity_calibration => {
+					a => 0 + ($calibration->{'a'} // 0),
+					b => 0 + ($calibration->{'b'} // 250),
+					n => 0 + ($calibration->{'n'} || 0),
+					source => ($calibration->{'source'} // 'default'),
+				}) : ()),
 				($prosody ? (prosody => {
 					rms => 0 + ($prosody->{'rms'} || 0),
 					peak => 0 + ($prosody->{'peak'} || 0),
@@ -197,6 +272,76 @@ sub health_feel_write {
 			subtype => $subtype, intensity => 0 + $intensity, polarity => 0 + $polarity,
 			source => $source, person => $subject, timestamp => 0 + $now,
 		},
+	};
+}
+
+my $PROSODY_LOG_MAX = 240;
+
+# Every whole-clip voice turn appends its energy here, so a mood the person did
+# not put into words still leaves a trail for the anticipatory layer to read.
+sub health_prosody_log {
+	my ($p, $meta) = @_;
+	$meta ||= {};
+	return 0 unless ref $p eq 'HASH' && $p->{'ok'} && defined $p->{'rms'};
+	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'voice_prosody' }) } || [];
+	$list = [] unless ref $list eq 'ARRAY';
+	push @{$list}, {
+		ts => 0 + ($meta->{'ts'} || &subs::rightNow()),
+		rms => 0 + $p->{'rms'},
+		peak => 0 + ($p->{'peak'} || 0),
+		zcr => 0 + ($p->{'zcr'} || 0),
+		seconds => 0 + ($p->{'seconds'} || 0),
+		format => 0 + ($p->{'format'} || 0),
+		(($meta->{'chip_id'} // '') ne '' ? (chip => $meta->{'chip_id'}) : ()),
+	};
+	splice(@{$list}, 0, @{$list} - $PROSODY_LOG_MAX) if @{$list} > $PROSODY_LOG_MAX;
+	&subs::setting_setter({ app => 'health', setting => 'voice_prosody', value => encode_json($list) });
+	return 1;
+}
+
+# The turns since a moment, oldest first, capped to the newest $limit.
+sub health_prosody_recent {
+	my ($since, $limit) = @_;
+	$since = 0 + ($since || 0);
+	$limit = 0 + ($limit || 0);
+	my $list = eval { decode_json &subs::setting_grabber({ app => 'health', setting => 'voice_prosody' }) } || [];
+	$list = [] unless ref $list eq 'ARRAY';
+	my @out = grep { ref $_ eq 'HASH' && (0 + ($_->{'ts'} || 0)) >= $since } @{$list};
+	@out = @out[-$limit .. -1] if $limit > 0 && @out > $limit;
+	return \@out;
+}
+
+# A plain summary for the anticipatory layer: how many turns, how loud and how
+# long on average. `low` is a hint, not a claim: the recent energy against the
+# house's own recent baseline before the window.
+sub health_prosody_summary {
+	my ($since) = @_;
+	$since = 0 + ($since || 0);
+	my $rows = health_prosody_recent($since);
+	my $n = scalar @{$rows};
+	return { n => 0, mean_rms => 0, mean_zcr => 0, seconds => 0, mean_seconds => 0, low => 0 } unless $n;
+	my ($sum_rms, $sum_zcr, $sum_sec) = (0, 0, 0);
+	foreach my $r (@{$rows}) {
+		$sum_rms += 0 + ($r->{'rms'} || 0);
+		$sum_zcr += 0 + ($r->{'zcr'} || 0);
+		$sum_sec += 0 + ($r->{'seconds'} || 0);
+	}
+	my $mean_rms = $sum_rms / $n;
+	my $prior = health_prosody_recent($since - 7 * 24 * 3600 * 1000);
+	my @before = grep { (0 + ($_->{'ts'} || 0)) < $since } @{$prior};
+	my $baseline = 0;
+	if (@before) {
+		my $sum = 0;
+		$sum += 0 + ($_->{'rms'} || 0) for @before;
+		$baseline = $sum / scalar @before;
+	}
+	return {
+		n => $n,
+		mean_rms => 0 + sprintf('%.4f', $mean_rms),
+		mean_zcr => 0 + sprintf('%.4f', $sum_zcr / $n),
+		seconds => 0 + sprintf('%.1f', $sum_sec),
+		mean_seconds => 0 + sprintf('%.3f', $sum_sec / $n),
+		low => ($baseline > 0 && $mean_rms < $baseline * 0.6) ? 1 : 0,
 	};
 }
 

@@ -70,7 +70,7 @@ my @wrote;
 	local *subs::unformat_name = sub { my $s = lc($_[0] // ''); $s =~ s/[^a-z0-9]+/_/g; $s =~ s/^_+|_+$//g; return $s; };
 	local *subs::health_person_app = sub { return '' };
 	local *subs::health_subject = sub { return '' };
-
+	local *subs::health_feel_calibration = sub { return { a => 0, b => 250, n => 0, source => 'default' } };
 	my $r = &subs::health_feel_write(undef, {
 		feeling => 'tired', source => 'voice',
 		prosody => { ok => 1, rms => 0.2, peak => 0.3, zcr => 0.1, seconds => 1.2, format => 1 },
@@ -101,6 +101,46 @@ my @wrote;
 	is($m->[0]{'intensity'}, '90', 'a stated intensity beats prosody');
 	my $d = eval { decode_json($w[0]{'data'}) } || {};
 	is($d->{'intensity_source'}, 'words', 'and the row says the words set it');
+}
+
+# The calibration is a line through the stated (rms, intensity) pairs.
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { 2_000_000 };
+	local *subs::db_raw = sub {
+		return [
+			{ measures => '[{"intensity":"30"}]', data => '{"intensity_source":"words","prosody":{"rms":0.1},"person":"cal_a"}' },
+			{ measures => '[{"intensity":"55"}]', data => '{"intensity_source":"words","prosody":{"rms":0.2},"person":"cal_a"}' },
+			{ measures => '[{"intensity":"80"}]', data => '{"intensity_source":"words","prosody":{"rms":0.3},"person":"cal_a"}' },
+			{ measures => '[{"intensity":"100"}]', data => '{"intensity_source":"words","prosody":{"rms":0.4},"person":"cal_a"}' },
+		];
+	};
+	my $cal = &subs::health_feel_calibration('cal_a');
+	is($cal->{'source'}, 'fit', 'four stated pairs calibrate the line');
+	cmp_ok($cal->{'b'}, '>', 0, 'the slope is positive');
+	is($cal->{'n'}, 4, 'the fit counts its pairs');
+	my $def = &subs::_feel_fit([ [ 0.1, 30 ] ]);
+	is($def->{'source'}, 'default', 'one pair keeps the default line');
+	is($def->{'b'}, 250, 'the default slope is 250');
+}
+
+# Every voice turn is logged, not only a spoken feeling.
+{
+	no warnings 'redefine';
+	my %store;
+	local *subs::setting_grabber = sub { my ($o) = @_; return $store{ $o->{'app'} . '/' . $o->{'setting'} } // '' };
+	local *subs::setting_setter = sub { my ($o) = @_; $store{ $o->{'app'} . '/' . $o->{'setting'} } = $o->{'value'}; return 1 };
+	local *subs::rightNow = sub { 2_000_000 };
+
+	&subs::health_prosody_log({ ok => 1, rms => 0.10, peak => 0.2, zcr => 0.05, seconds => 1.0, format => 1 }, { ts => 1_000_000, chip_id => 'w' });
+	&subs::health_prosody_log({ ok => 1, rms => 0.30, peak => 0.4, zcr => 0.10, seconds => 3.0, format => 1 }, { ts => 1_000_001, chip_id => 'w' });
+	is(&subs::health_prosody_log({ ok => 0 }, {}), 0, 'a clip with no reading is not logged');
+	my $recent = &subs::health_prosody_recent(0);
+	is(scalar @{$recent}, 2, 'the log keeps both turns');
+	my $sum = &subs::health_prosody_summary(0);
+	is($sum->{'n'}, 2, 'the summary counts the turns');
+	is($sum->{'mean_rms'}, 0.2, 'the mean energy is averaged');
+	cmp_ok($sum->{'mean_seconds'}, '>', 0, 'and the average length is reported');
 }
 
 # ------------------------------------------- the window uses this one copy

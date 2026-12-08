@@ -2973,7 +2973,12 @@ sub voice_ingest {
 	# prosody. The result rides on the turn's meta for a feeling to store.
 	if ($source ne 'stream' && defined $raw && length $raw && substr($raw, 0, 4) eq 'RIFF') {
 		my $p = eval { &subs::voice_prosody($raw) };
-		$meta->{'prosody'} = $p if ref $p eq 'HASH' && $p->{'ok'};
+		if (ref $p eq 'HASH' && $p->{'ok'}) {
+			$meta->{'prosody'} = $p;
+			# Every turn leaves its energy in the log, not only a spoken feeling,
+			# so an unspoken low day can be noticed later.
+			eval { &subs::health_prosody_log($p, $meta) };
+		}
 	}
 	# The watch's Rec button records a memo, not a command: file it in Notes and
 	# stop. It is the one path that turns speech into a note now.
