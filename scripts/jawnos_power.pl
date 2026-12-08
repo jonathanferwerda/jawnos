@@ -19,10 +19,12 @@
 #
 # settings writes one logind drop-in (HandleLidSwitch*, LidSwitchIgnoreInhibited,
 # IdleAction*) and sets the screen timer through gsettings or xset. Its fifth
-# argument, own, makes JawnOS the lid owner: logind then acts even while a
-# desktop holds the lid inhibitor, the desktop's own lid action is set to
-# nothing (and recorded), and the kernel is asked for deep S3 instead of the
-# default s2idle. A later settings call with own=0 puts all three back. sleep
+# argument, own, makes JawnOS the lid owner: the desktop's own lid and
+# power-button actions are recorded and replaced with the plan's action, and
+# the kernel is asked for deep S3 instead of the default s2idle. logind is
+# written too, as the fallback when no desktop is there (a desktop's low-level
+# handle-lid-switch inhibitor is always honoured, so it is the desktop that
+# acts while it runs). A later settings call with own=0 puts all three back. sleep
 # runs systemctl with one fixed word. Every subcommand validates its own
 # arguments, so a request value cannot become part of a command.
 #
@@ -791,11 +793,14 @@ sub write_logind {
 	return { ok => 1, path => $path, changed => $changed, reloaded => $reloaded, text => $text };
 }
 
-# The desktop's own lid and power-button handlers. XFCE keeps block inhibitors
-# on both, so logind defers to it even when the drop-in is set. When JawnOS owns
-# the machine it records the desktop's lid actions and power-button action, sets
-# them all to 0 (nothing), and the drop-in's IgnoreInhibited=no lets logind act.
-# A release puts the recorded values back.
+# The desktop's own lid and power-button handlers. XFCE keeps low-level block
+# inhibitors on both (handle-lid-switch, handle-power-key), and systemd-logind
+# always honours those whatever LidSwitchIgnoreInhibited says. So while the
+# desktop runs it is the only handler that can act: setting its action to 0
+# leaves the lid and the power button dead. JawnOS therefore records the
+# desktop's current values and writes the plan's own action in their place; the
+# logind drop-in is the fallback for a session with no desktop. A release puts
+# the recorded values back.
 sub key_props {
 	return (
 		[ 'xfce4-power-manager', '/xfce4-power-manager/lid-action-on-ac', 'ac' ],
@@ -849,7 +854,20 @@ sub xfconf_set {
 	return run_command($xfconf, '-c', $channel, '-p', $path, '-s', $value)->{'ok'} ? 1 : 0;
 }
 
+# xfce4-power-manager's action codes: nothing, suspend, hibernate, shut down.
+# It has no hybrid state, so a hybrid action suspends.
+my %XFCE_ACTION = (
+	ignore => 0,
+	suspend => 1,
+	suspend_lock => 1,
+	hibernate => 2,
+	hybrid_sleep => 1,
+	suspend_then_hibernate => 1,
+	poweroff => 3,
+);
+
 sub own_lid {
+	my ($lid, $power) = @_;
 	return { ok => 1, skipped => 1, reason => 'the root pass leaves the desktop to the session' }
 		if $ENV{'SUDO_USER'};
 	return { ok => 1, supported => 0, reason => 'no session state path' } unless length $LID_STATE;
@@ -870,11 +888,17 @@ sub own_lid {
 		$prior->{$key} = $current{$key} if !exists $prior->{$key};
 	}
 	lid_prior_write($prior);
+	my %wanted = (
+		ac => $XFCE_ACTION{$lid},
+		battery => $XFCE_ACTION{$lid},
+		power => $XFCE_ACTION{$power},
+	);
 	my @changed;
 	for my $prop (@props) {
 		my ($channel, $path, $key) = @{$prop};
 		next unless defined $current{$key};
-		push @changed, $key if xfconf_set($channel, $path, 0);
+		next unless defined $wanted{$key};
+		push @changed, $key if xfconf_set($channel, $path, $wanted{$key});
 	}
 	return { ok => 1, supported => 1, prior => $prior, changed => \@changed };
 }
@@ -1024,7 +1048,7 @@ sub settings {
 	my $screen_answer = $ENV{'SUDO_USER'}
 		? { supported => 1, skipped => 1, reason => 'the screen timer is set in the session, not as root' }
 		: apply_screen($screen);
-	my $desktop_lid = $own ? own_lid() : release_lid();
+	my $desktop_lid = $own ? own_lid($lid, $power) : release_lid();
 	my $lock = ($lid eq 'suspend_lock' || $power eq 'suspend_lock')
 		? ensure_lock()
 		: { ok => 1, skipped => 1, reason => 'no lock requested' };

@@ -409,14 +409,14 @@ sub helper {
 		args => ['settings', 0, 0, 'suspend', 'suspend', 1]);
 	ok($own->{'ok'}, 'owning the lid succeeds');
 	like($own->{'logind'}{'text'}, qr/^LidSwitchIgnoreInhibited=no$/m,
-		'owning asks logind to act through the desktop inhibitor');
+		'owning keeps logind as the fallback behind a high-level sleep inhibitor');
 	is($own->{'suspend_depth'}{'word'}, 'deep', 'the suspend depth is deep');
 	is(read_file("$sys/power/mem_sleep"), "deep\n", 'the kernel is told deep');
 	is($own->{'desktop_lid'}{'prior'}{'ac'}, 1, 'the desktop lid action is recorded');
 	is($own->{'desktop_lid'}{'prior'}{'power'}, 3, 'the desktop power-button action is recorded');
-	is(read_file("$xfconf_store/ac"), "0\n",
-		'the desktop lid action is set to nothing');
-	like(read_file($log), qr/^xfconf-query\|.* -s 0$/m, 'xfconf was asked to yield the lid');
+	is(read_file("$xfconf_store/ac"), "1\n",
+		'the desktop lid action is set to the plan action, not to nothing');
+	like(read_file($log), qr/^xfconf-query\|.* -s 1$/m, 'xfconf is asked for the plan action');
 
 	my $release = helper(path => $bin_screen, etc => "$scratch/etc_own",
 		args => ['settings', 0, 0, 'suspend', 'suspend', 0]);
@@ -454,7 +454,7 @@ sub helper {
 	is(read_file("$xfconf_store/saver"), "true\n", 'the screensaver is enabled');
 	is(read_file("$xfconf_store/lock_sleep"), "true\n", 'the screensaver locks on sleep');
 	is(read_file("$xfconf_store/power_lock"), "true\n", 'the power manager locks on suspend');
-	is(read_file("$xfconf_store/power"), "0\n", 'the desktop power button yields to logind');
+	is(read_file("$xfconf_store/power"), "1\n", 'the desktop power button is set to the plan action');
 	is($lock->{'desktop_lid'}{'prior'}{'power'}, 3, 'its previous action is recorded');
 	is(scalar @{ $lock->{'lock'}{'set'} || [] }, 3, 'all three lock settings are set');
 }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-08
 
+- v0.1.4851 - power: let the desktop act on the lid and power button again
 - v0.1.4850 - display: theme wallpapers, a larger catalog, and a selectable shuffle wait
 - v0.1.4849 - stage: mark the roadmap under way and record the first slices
 - v0.1.4848 - land: start the first wave when a ticket is enqueued
