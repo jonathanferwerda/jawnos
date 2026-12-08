@@ -1,11 +1,12 @@
 # tests-for: perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl scripts/jawncode_emit_registry.pl lib/JawnOS/Domain/CapabilityLang.pm perl/gb/09_voice_actions_house.pl perl/gb/10_voice_actions_comms.pl perl/gb/11_voice_actions_system.pl perl/gb/12_voice_actions_errand.pl perl/gb/13_voice_actions_media.pl
-# covers:    The app-action source migration: the checked-in
-#            perl/gb/app_actions.jawncode compiles to one capability per
-#            fallback row, carrying the real group, the parameter prose, the
-#            required-field prose and the speech marker. The emitter's
-#            --source-check is current and refuses a mutated source, --source-out
-#            reproduces the checked-in bytes, and the generated data module
-#            matches the fallback field for field.
+# covers:    The app-action source is the emitter's input: the checked-in
+#            perl/gb/app_actions.jawncode compiles to the data module and the
+#            fixture, carrying the real group, the parameter prose, the
+#            required-field prose and the speech marker. An edit to a form in a
+#            temporary source reaches a temporary module while the fallback row
+#            still carries the old text. --source-check refuses a changed form
+#            (drift from the fixture), --source-out bootstraps from the fallback,
+#            and the generated data module matches the source.
 
 use strict;
 use warnings;
@@ -151,11 +152,28 @@ diag join("\n", @data_mismatch[0 .. ($#data_mismatch > 9 ? 9 : $#data_mismatch)]
 }
 {
 	my ($fh, $tmp) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);
-	print {$fh} slurp($source) . "\n; mutation\n";
+	my $mutated = slurp($source);
+	$mutated =~ s/\(desc "read the running timers and the next alarm"\)/(desc "the edited timers")/;
+	print {$fh} $mutated;
 	close $fh;
 	my ($rc, $msg) = run_script('--source-check', '--source', $tmp);
 	is($rc, 1, '--source-check refuses a mutated source');
 	like($msg, qr/drift|first difference/, 'the source drift is reported');
+}
+{
+	# The source is the input, not just a pin: an edit reaches the generated data
+	# even though the fallback row still carries the old description.
+	my ($fh, $tmp) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);
+	my $mutated = slurp($source);
+	$mutated =~ s/\(desc "read the running timers and the next alarm"\)/(desc "the edited timers")/;
+	print {$fh} $mutated;
+	close $fh;
+	my ($mfh, $mod) = tempfile(SUFFIX => '.pl', UNLINK => 1);
+	close $mfh;
+	my ($rc, $msg) = run_script('--source', $tmp, '--module-out', $mod);
+	is($rc, 0, 'an edited app-action source compiles') or diag $msg;
+	like(slurp($mod), qr/the edited timers/,
+		'the generated app-action module follows the source, not the fallback');
 }
 {
 	my ($fh, $tmp) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);

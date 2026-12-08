@@ -31,7 +31,7 @@ subs::preload($_) for qw(
 	setting_grabber setting_setter
 	machine_hostname signatorial_designer device_setter
 	jawn_version rightNow random_string_creator
-	coding_verify_text coding_propose_fix staged_fix_apply
+	coding_verify_text coding_propose_fix coding_propose_brief staged_fix_apply
 	error_watch_path error_watch_rel
 );
 
@@ -492,9 +492,19 @@ like( $migrations, qr/create index if not exists idx3_agent_tools/, 'the migrati
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like( $loader, qr/JawnOS::Domain::AgentTools' for qw\([^)]*\bagent_tool_merge\b/, 'the loader maps the agent tools' );
 
-my $records = read_file("$root/lib/JawnOS/Domain/Records2.pm");
-like( $records, qr/source.*eq 'agent_tool'/, 'the propose prompt has an agent_tool branch' );
-like( $records, qr/# tests-for: header/, 'the prompt asks for a test header' );
+# The guide-tool brief names jawncode and the emitter pipeline, so the Coding
+# agent keeps the declaration as the source instead of hand-editing generated
+# files. The brief is pure, so this needs no model.
+my $brief = subs::coding_propose_brief('agent_tool');
+like($brief, qr/jawncode/i, 'a guide-tool request names jawncode');
+like($brief, qr/define-capability/i, 'and the declaration form');
+like($brief, qr/# tests-for: header/, 'and still asks for a test header');
+like($brief, qr/scripts\/jawncode_emit_registry\.pl/, 'and the emitter');
+like($brief, qr/perl\/gb\/09\.\.13/, 'and the app-action rows the emitter reads');
+like($brief, qr/perl\/gb\/03_engines_and_tools\.pl/, 'and the guide-tool rows');
+like($brief, qr/never edit a generated file/i, 'and forbids editing generated files');
+like(subs::coding_propose_brief('js'), qr/FATAL JAVASCRIPT/i, 'a js source keeps its brief');
+like(subs::coding_propose_brief(''), qr/AN ERROR WAS CAUGHT IN THE RUNNING SYSTEM/, 'an unknown source keeps the log brief');
 
 ok( subs::provides('agent_tool_build'), 'the loader provides agent_tool_build' );
 ok( subs::provides('_agent_tool_rows'), 'the loader provides the private helpers it defines' );

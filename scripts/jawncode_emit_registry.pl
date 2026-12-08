@@ -1,11 +1,12 @@
 #!/usr/bin/perl
 
-# Emit every @gb::app_actions_fallback row as jawncode and write two artifacts:
-# the canonical registry document, and the boot-loadable static data module the
-# runtime registry is built from. The compiler can already express the whole
-# registry (t/628); these are the reproducibility half of the flip: the emitted
-# forms are pinned to t/fixtures/jawncode-app-actions.json, and the data module is
-# loaded by perl/gb/14_app_actions_registry.pl by default.
+# Compile the checked-in jawncode source and write the canonical registry
+# document plus the boot-loadable static data module the runtime reads. The
+# source is the input: edit perl/gb/app_actions.jawncode (or guide_tools.jawncode)
+# and the next emitter run carries the change. --source-out/--tools-out bootstrap
+# a source from the hand-written rows (the migration path); the fallback rows
+# remain the home of the speech coderefs, the guide-tool `example` and `planned`
+# marker, and the non-prose example values a slot cannot carry.
 #
 #   perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json \
 #       --module-out perl/gb/app_actions_generated.pl
@@ -13,9 +14,7 @@
 #
 # The registry and the tier-3 contract are loaded the way t/628 loads them:
 # the same gb parts, help.pl, and the domain loader. The script chdir's to the
-# repo root first because those requires are cwd-relative. It emits from the
-# hand-written fallback rows (never from the generated data), so the module and
-# the fixture always describe the source a person edits.
+# repo root first because those requires are cwd-relative.
 #
 # Exit: 0 ok, 1 compile/diff failure, 2 usage.
 use strict;
@@ -58,9 +57,9 @@ usage(2) if $opt{fixture} && !$opt{check};
 usage(2) if $opt{module} && !$opt{'module-check'};
 usage(2) if defined $opt{'module-out'} && $opt{'module-check'};
 usage(2) if $opt{'source-check'} && defined $opt{'source-out'};
-usage(2) if $opt{source} && !$opt{'source-check'};
+usage(2) if defined $opt{'source-out'} && defined $opt{source};
 usage(2) if $opt{'tools-check'} && defined $opt{'tools-out'};
-usage(2) if $opt{tools} && !$opt{'tools-check'};
+usage(2) if defined $opt{'tools-out'} && defined $opt{tools};
 usage(2) if $opt{'tools-module'} && !$opt{'tools-module-check'};
 usage(2) if defined $opt{'tools-module-out'} && $opt{'tools-module-check'};
 usage(2) if $opt{'policy-check'} && defined $opt{'policy-out'};
@@ -88,7 +87,6 @@ my @source_rows = @gb::app_actions_fallback;
 @gb::app_actions = @source_rows;
 
 my %kind_by;
-my @records;
 my %seen_name;
 my $source_all = '';
 my %contract_cache;
@@ -102,6 +100,7 @@ foreach my $row (@source_rows) {
 		exit 1;
 	}
 	$kind_by{ $app . '/' . $do } = ($row->{kind} // 'read') eq 'write' ? 'write' : 'read';
+	next unless defined $opt{'source-out'} && !$opt{'source-check'};
 
 	# The real tier-3 contract row for this action, exactly as t/628 builds it.
 	my $contract = $contract_cache{$app} ||= help::capability_contract($app);
@@ -134,55 +133,82 @@ foreach my $row (@source_rows) {
 		exit 1;
 	}
 
-	push @records, {
-		app    => $app,
-		do     => $do,
-		name   => $name,
-		source => $source,
-	};
 	$source_all .= $source;
 }
 
-if (!@records) {
+if (defined $opt{'source-out'} && !$opt{'source-check'} && !length $source_all) {
 	print STDERR "jawncode_emit_registry: the app-action registry is empty\n";
 	exit 1;
 }
 
-# The checked-in source is the authority for the data module when it exists;
-# a checkout without it falls back to the source just emitted from the fallback
-# rows. When --source-out is writing, the newly emitted source is compiled (the
-# checked-in file is about to change). The compile proves the checked-in source
-# still produces a capability per row.
-my $checked_in_source;
-if (-f $SOURCE) {
-	$checked_in_source = _slurp($SOURCE);
+# The source is the input. --source-out bootstraps it from the fallback rows (a
+# migration path, not the normal loop); otherwise a checkout that has not run
+# the emitter falls back to the rows in memory.
+my $source_path = (defined $opt{source} && length $opt{source}) ? $opt{source} : $SOURCE;
+my $checked_in_source = -f $source_path ? _slurp($source_path) : undef;
+my $compile_source;
+if (defined $opt{'source-out'} && !$opt{'source-check'}) {
+	$compile_source = $source_all;
 }
-my $compile_source = (defined $checked_in_source
-	&& !(defined $opt{'source-out'} && !$opt{'source-check'}))
-	? $checked_in_source
-	: $source_all;
-my $action_kind = sub {
-	my ($app, $do) = @_;
-	return $kind_by{ $app . '/' . $do } // 'write';
-};
-my $compiled = subs::capability_lang_compile($compile_source, action_kind => $action_kind);
+elsif (defined $checked_in_source) {
+	$compile_source = $checked_in_source;
+}
+elsif (length $source_all) {
+	$compile_source = $source_all;
+}
+else {
+	print STDERR "jawncode_emit_registry: the app-action source is missing\n";
+	exit 1;
+}
+
+# The source declares every app action's effect, so compile with a read-only
+# action_kind and let the declaration stand. This is what makes a hand-edited
+# source authoritative: a capability the fallback never carried still compiles
+# and reaches the module.
+my $compiled = subs::capability_lang_compile($compile_source, action_kind => sub { 'read' });
 if (!$compiled->{ok}) {
 	print STDERR "jawncode_emit_registry: the app-action source does not compile:\n";
 	print STDERR "  - $_\n" for @{ $compiled->{errors} || [] };
 	exit 1;
 }
-# The data rows come from the compiled source, in the fallback's own order so
-# the runtime array keeps its count and position.
-my $module_document = _module_document(
-	_compiled_app_action_rows($compiled, \@source_rows),
-);
+if (!@{ $compiled->{capabilities} || [] }) {
+	print STDERR "jawncode_emit_registry: the app-action source is empty\n";
+	exit 1;
+}
+
+my @app_rows = @{ _compiled_app_action_rows($compiled, \@source_rows) };
+my $module_document = _module_document(\@app_rows);
+
+# The fixture records the declaration text too, so map each top-level form to
+# the capability it declares. A comment or blank line is not part of a form.
+my %form_by_name;
+foreach my $form ( @{ _source_forms($compile_source) } ) {
+	next unless $form =~ /^\s*\(define-capability\s+\(([^)\s]+)\)/;
+	$form_by_name{$1} = $form . "\n";
+}
+my @records;
+foreach my $row (@app_rows) {
+	my $form = $form_by_name{ $row->{name} } // '';
+	if (!length $form) {
+		print STDERR "jawncode_emit_registry: no checked-in form for $row->{name}\n";
+		exit 1;
+	}
+	push @records, {
+		app    => $row->{app},
+		do     => $row->{do},
+		name   => $row->{name},
+		source => $form,
+	};
+}
 
 # ---- guide tools -----------------------------------------------------------
-# One define-capability form per @gb::guide_tools row, in declaration order,
-# carrying the real voice group. The rows themselves are the emitter's source;
-# the runtime array is loaded from the data module built below.
+# The source is the input, as with app actions. The fallback rows are the
+# bootstrap for --tools-out and the home of the fields the language does not
+# carry (the JSON `example` and the `planned` marker).
 my @tool_rows = grep { ref $_ eq 'HASH' } @gb::guide_tools_fallback;
-my (@tool_records, $tools_source_all);
+my %tool_fallback = map { ($_->{name} // '') => $_ }
+	grep { length($_->{name} // '') } @tool_rows;
+my $tools_source_all = '';
 my %seen_tool;
 foreach my $tool (@tool_rows) {
 	my $name = $tool->{name} // '';
@@ -201,19 +227,37 @@ foreach my $tool (@tool_rows) {
 		print STDERR "jawncode_emit_registry: guide tool $name emitted nothing\n";
 		exit 1;
 	}
-	push @tool_records, { name => $name, source => $source };
 	$tools_source_all .= $source;
 }
-if (!@tool_records) {
-	print STDERR "jawncode_emit_registry: the guide-tool registry is empty\n";
+
+my $tools_source_path = (defined $opt{tools} && length $opt{tools}) ? $opt{tools} : $TOOLS_SOURCE;
+my $checked_tools_source = -f $tools_source_path ? _slurp($tools_source_path) : undef;
+my $tools_compile_source;
+if (defined $opt{'tools-out'} && !$opt{'tools-check'}) {
+	$tools_compile_source = $tools_source_all;
+}
+elsif (defined $checked_tools_source) {
+	$tools_compile_source = $checked_tools_source;
+}
+elsif (length $tools_source_all) {
+	$tools_compile_source = $tools_source_all;
+}
+else {
+	print STDERR "jawncode_emit_registry: the guide-tool source is missing\n";
 	exit 1;
 }
-my $tools_compiled = subs::capability_lang_compile($tools_source_all);
+my $tools_compiled = subs::capability_lang_compile($tools_compile_source);
 if (!$tools_compiled->{ok}) {
-	print STDERR "jawncode_emit_registry: emitted guide tools do not compile:\n";
+	print STDERR "jawncode_emit_registry: the guide-tool source does not compile:\n";
 	print STDERR "  - $_\n" for @{ $tools_compiled->{errors} || [] };
 	exit 1;
 }
+if (!@{ $tools_compiled->{capabilities} || [] }) {
+	print STDERR "jawncode_emit_registry: the guide-tool source is empty\n";
+	exit 1;
+}
+my @tool_module_rows = @{ _compiled_guide_tool_rows($tools_compiled, \%tool_fallback) };
+my $tools_module_document = _guide_tools_module_document(\@tool_module_rows);
 
 # ---- capability policy -----------------------------------------------------
 # The five cross-cutting rows, in @CAPABILITY_POLICY_ORDER, emitted as atomic
@@ -263,7 +307,7 @@ my $document = $JSON->encode({ app_actions => \@records });
 
 my @failures;
 
-if ($opt{check}) {
+if ($opt{check} || $opt{'source-check'}) {
 	my $fixture = defined $opt{fixture} && length $opt{fixture}
 		? $opt{fixture}
 		: $FIXTURE;
@@ -314,27 +358,18 @@ if (defined $opt{'module-out'} && !$opt{'module-check'}) {
 }
 
 # ---- app-action source -----------------------------------------------------
-# The checked-in jawncode the data module is compiled from. --source-out writes
-# it from the fallback rows; --source-check verifies it is current.
-my $source_document = _app_action_source_document($source_all);
-if ($opt{'source-check'}) {
-	my $path = (defined $opt{source} && length $opt{source}) ? $opt{source} : $SOURCE;
-	push @failures, 1 if _compare_file($path, $source_document, 'app-action source');
-}
+# --source-out bootstraps the checked-in source from the fallback rows; the
+# normal loop treats the checked-in file as the input. --source-check compiles
+# the source (above) and compares the resulting document to the fixture.
 if (defined $opt{'source-out'} && !$opt{'source-check'}) {
 	my $path = length $opt{'source-out'} ? $opt{'source-out'} : $SOURCE;
-	_write_file($path, $source_document, 'app-action source');
+	_write_file($path, _app_action_source_document($source_all), 'app-action source');
 }
 
 # ---- guide-tool source and data module -------------------------------------
 my $tools_source_document = _tools_source_document($tools_source_all);
-my $tools_module_document = _guide_tools_module_document(\@tool_rows);
 
-if ($opt{'tools-check'}) {
-	my $path = (defined $opt{tools} && length $opt{tools}) ? $opt{tools} : $TOOLS_SOURCE;
-	push @failures, 1 if _compare_file($path, $tools_source_document, 'guide-tool source');
-}
-if ($opt{'tools-module-check'}) {
+if ($opt{'tools-check'} || $opt{'tools-module-check'}) {
 	my $path = (defined $opt{'tools-module'} && length $opt{'tools-module'})
 		? $opt{'tools-module'} : $TOOLS_MODULE;
 	push @failures, 1 if _compare_file($path, $tools_module_document, 'guide-tool module');
@@ -427,36 +462,147 @@ sub _perl_hash {
 # every field. The hand-written row supplies only the presence of an explicitly
 # empty `required` map, which the language does not distinguish: a row with no
 # required slot and a row with `required => {}` carry the same contract.
+# Split the checked-in source into its top-level forms. The reader does not keep
+# text spans, and the fixture records the declaration text, so a small scanner is
+# the honest way to recover it. Strings and `;` comments are respected.
+sub _source_forms {
+	my ($text) = @_;
+	$text = defined $text ? $text : '';
+	my (@forms, $depth, $start, $in_string, $escape);
+	$depth = 0;
+	$in_string = 0;
+	$escape = 0;
+	my @chars = split //, $text;
+	for (my $i = 0; $i <= $#chars; $i++) {
+		my $ch = $chars[$i];
+		if ($in_string) {
+			if ($escape) { $escape = 0; next; }
+			if ($ch eq '\\') { $escape = 1; next; }
+			if ($ch eq '"') { $in_string = 0; }
+			next;
+		}
+		if ($ch eq '"') { $in_string = 1; next; }
+		if ($ch eq ';') {
+			$i++ while $i < $#chars && $chars[$i] ne "\n";
+			next;
+		}
+		if ($ch eq '(') {
+			$start = $i unless defined $start;
+			$depth++;
+			next;
+		}
+		if ($ch eq ')') {
+			$depth-- if $depth > 0;
+			if ($depth == 0 && defined $start) {
+				push @forms, substr($text, $start, $i - $start + 1);
+				undef $start;
+			}
+		}
+	}
+	return \@forms;
+}
+
+# Derive the runtime rows from the compiled source, in declaration order. The
+# fallback row supplies only the presence of an explicitly empty `required` map
+# (the language does not distinguish it from no required slot) and the speech
+# coderef the runtime loader merges. Every fallback row must still be declared,
+# so removing a capability is a deliberate edit to both files.
 sub _compiled_app_action_rows {
 	my ($compiled, $fallback_rows) = @_;
-	my %by_key;
-	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
-		next unless ref $cap eq 'HASH';
-		my ($body) = grep { ref $_ eq 'HASH' && ($_->{prim} // '') eq 'app' }
-			@{ $cap->{body} || [] };
-		next unless $body;
-		$by_key{ ($body->{app} // '') . '/' . ($body->{do} // '') } = $cap;
-	}
-	my @rows;
+	my %fallback_by_key;
 	foreach my $fb (@$fallback_rows) {
 		next unless ref $fb eq 'HASH';
-		my $key = ($fb->{app} // '') . '/' . ($fb->{do} // '');
-		my $cap = $by_key{$key};
-		die "jawncode_emit_registry: the source has no capability for $key\n"
-			unless $cap;
+		$fallback_by_key{ ($fb->{app} // '') . '/' . ($fb->{do} // '') } = $fb;
+	}
+	my (@rows, %seen);
+	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
+		next unless ref $cap eq 'HASH';
+		my @terms = @{ $cap->{body} || [] };
+		next unless @terms == 1
+			&& ref $terms[0] eq 'HASH'
+			&& ($terms[0]{prim} // '') eq 'app';
+		my $body = $terms[0];
+		my $key = ($body->{app} // '') . '/' . ($body->{do} // '');
+		die "jawncode_emit_registry: duplicate app/do $key in the source\n"
+			if $seen{$key}++;
+		my $fb = $fallback_by_key{$key};
+		my $speaks = length($cap->{speech} // '') ? 1 : 0;
+		die "jawncode_emit_registry: $key declares speech but has no hand-written coderef\n"
+			if $speaks && !(ref $fb eq 'HASH' && ref $fb->{speech} eq 'CODE');
 		my %row = (
-			app    => $fb->{app} // '',
-			do     => $fb->{do} // '',
+			name   => $cap->{name} // '',
+			app    => $body->{app} // '',
+			do     => $body->{do} // '',
 			kind   => (($cap->{effect} // 'read') eq 'write') ? 'write' : 'read',
 			method => $cap->{method} // '',
 			route  => $cap->{route} // '',
 			desc   => $cap->{desc} // '',
 			params => { %{ $cap->{params} || {} } },
-			speaks => length($cap->{speech} // '') ? 1 : 0,
+			speaks => $speaks,
 		);
-		$row{required} = { %{ $cap->{required} || {} } } if exists $fb->{required};
+		my $required = ref $cap->{required} eq 'HASH' ? $cap->{required} : {};
+		$row{required} = { %$required }
+			if ($fb && exists $fb->{required}) || keys %$required;
 		$row{confirm} = $cap->{confirm} // '' if length($cap->{confirm} // '');
 		push @rows, \%row;
+	}
+	foreach my $key (sort keys %fallback_by_key) {
+		die "jawncode_emit_registry: the source has no capability for $key\n"
+			unless $seen{$key};
+	}
+	return \@rows;
+}
+
+# Derive the runtime guide-tool rows from the compiled source. The fallback row
+# supplies only the JSON `example` and the `planned` marker, which the language
+# does not carry. Every fallback tool must still be declared.
+sub _compiled_guide_tool_rows {
+	my ($compiled, $fallback_by_name) = @_;
+	my (@rows, %seen);
+	foreach my $cap (@{ $compiled->{capabilities} || [] }) {
+		next unless ref $cap eq 'HASH';
+		my @terms = @{ $cap->{body} || [] };
+		next unless @terms == 1
+			&& ref $terms[0] eq 'HASH'
+			&& ($terms[0]{prim} // '') eq 'tool';
+		my $name = $cap->{name} // '';
+		next unless length $name;
+		my $fb = $fallback_by_name->{$name} || {};
+		# The source carries each slot's prose. A fallback arg may also be an
+		# array, hash, number or empty string (an example value), which the
+		# slot form cannot express: keep that value and let the prose win only
+		# when the source actually has one.
+		my %source_args = ref $cap->{params} eq 'HASH' ? %{ $cap->{params} } : ();
+		my %args;
+		%args = %{ $fb->{args} } if ref $fb->{args} eq 'HASH';
+		foreach my $key (keys %{ $cap->{slots} || {} }) {
+			my $prose = $source_args{$key};
+			my $fallback = $args{$key};
+			my $fallback_is_prose = exists $args{$key}
+				&& defined $fallback
+				&& !ref $fallback
+				&& length $fallback
+				&& $fallback !~ /^-?(?:\d+(?:\.\d*)?|\.\d+)$/;
+			if (defined $prose && !ref $prose && length $prose) {
+				$args{$key} = $prose if !exists $args{$key} || $fallback_is_prose;
+			}
+			elsif (!exists $args{$key}) {
+				$args{$key} = '';
+			}
+		}
+		my %row = (
+			name => $name,
+			desc => $cap->{desc} // '',
+			args => \%args,
+		);
+		$row{example} = $fb->{example} if exists $fb->{example};
+		$row{planned} = 1 if $fb->{planned};
+		push @rows, \%row;
+		$seen{$name} = 1;
+	}
+	foreach my $name (sort keys %$fallback_by_name) {
+		die "jawncode_emit_registry: the guide-tool source has no capability for $name\n"
+			unless $seen{$name};
 	}
 	return \@rows;
 }
@@ -497,11 +643,10 @@ use warnings;
 no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
-# scripts/jawncode_emit_registry.pl by compiling perl/gb/app_actions.jawncode
-# (the source emitted from @gb::app_actions_fallback). Data only: the speech
-# coderefs stay in perl/gb/03 and 09..13 and are merged by
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/app_actions.jawncode.
+# Data only: the speech coderefs stay in perl/gb/03 and 09..13 and are merged by
 # perl/gb/14_app_actions_registry.pl. Regenerate and verify with:
-#   perl scripts/jawncode_emit_registry.pl --source-out --source-check --module-out --module-check
+#   perl scripts/jawncode_emit_registry.pl --module-out --module-check
 our @app_actions_generated = (
 HEAD
 	$out .= _module_row($_) for @{$rows};
@@ -577,12 +722,12 @@ use warnings;
 no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
-# scripts/jawncode_emit_registry.pl from @gb::guide_tools_fallback. Data only:
-# name, desc, example and args (and planned when a resolver is still missing).
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/guide_tools.jawncode.
+# Data only: name, desc, args and the fallback-supplied example/planned fields.
 # The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
 # Regenerate and verify with:
 #   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
-#   perl scripts/jawncode_emit_registry.pl --tools-module-check
+#   perl scripts/jawncode_emit_registry.pl --tools-check
 our @guide_tools_generated = (
 HEAD
 	$out .= _guide_tool_module_row($_) for @{$rows};
@@ -733,12 +878,12 @@ usage: jawncode_emit_registry.pl [--out PATH | --check [--fixture PATH]]
   --module-out          write the app-action data module (default perl/gb/app_actions_generated.pl)
   --module-check        compare the app-action module to the checked-in one
   --module PATH         compare against PATH instead of perl/gb/app_actions_generated.pl
-  --source-out          write the app-action jawncode source (default perl/gb/app_actions.jawncode)
-  --source-check        compare the app-action source to the checked-in one
-  --source PATH         compare against PATH instead of perl/gb/app_actions.jawncode
-  --tools-out           write the guide-tool jawncode source (default perl/gb/guide_tools.jawncode)
-  --tools-check         compare the guide-tool source to the checked-in one
-  --tools PATH          compare against PATH instead of perl/gb/guide_tools.jawncode
+  --source-out          bootstrap the app-action source from the fallback rows (default perl/gb/app_actions.jawncode)
+  --source-check        compile the source and compare the document to the pinned fixture
+  --source PATH         compile PATH instead of the checked-in app-action source
+  --tools-out           bootstrap the guide-tool source from the fallback rows (default perl/gb/guide_tools.jawncode)
+  --tools-check         compile the source and compare its module to the checked-in one
+  --tools PATH          compile PATH instead of the checked-in guide-tool source
   --tools-module-out    write the guide-tool data module (default perl/gb/guide_tools_generated.pl)
   --tools-module-check  compare the guide-tool module to the checked-in one
   --tools-module PATH   compare against PATH instead of perl/gb/guide_tools_generated.pl

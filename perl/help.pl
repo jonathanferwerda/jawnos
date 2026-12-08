@@ -3215,8 +3215,10 @@ sub actions_prompt {
   specific command; if it returns nothing, ask one short question or say you
   cannot. If capabilities has nothing, use consult_coding to ask the Coding agent
   how the house does it. Use a control or anchor it names with page or
-  request_tool kind=gesture; use a code location to request_tool kind=patch. A
-  consult never changes anything.
+  request_tool kind=gesture. For a code location, first try to express the
+  missing ability as a jawncode "source" so the compiler can make it a definition;
+  ask for kind=patch only when that source does not compile and the language lacks
+  the primitive. A consult never changes anything.
 CR
 	my $data_rule = !$data_offered ? '' : <<'DR';
 - For a counted, grouped, averaged or time-ranged question about the person's
@@ -3340,10 +3342,15 @@ $update_rule
   until capabilities has been asked and comes back with nothing.
 $consult_rule
 - When the person asks for an ability none of the actions above can do, say plainly
-  that you cannot do it yet and offer to have the Coding agent build it. Only after
-  they agree, use request_tool with the words they used, the app, the effect, any
-  params and why. It only creates a proposal that is tested and shown to them before
-  anything changes - never claim the ability exists or that it is done.
+  that you cannot do it yet and offer to add it. Only after they agree, use
+  request_tool with the words they used, the app, the effect, any params and why.
+  When you can write the ability in the jawncode language, say in one short
+  sentence that you are trying a jawncode capability, then put the
+  define-capability form in "source": the compiler decides whether it is a
+  definition or a patch, and a definition needs no build. Ask for
+  "kind":"patch" only when no source compiles; the Coding agent then builds and
+  tests it. It only creates a proposal that is shown to them before anything
+  changes - never claim the ability exists or that it is done.
 - When an APP ACTIONS block lists an action that does what they asked, ask for a
   binding rather than a patch: use request_tool with "kind":"binding", that "app",
   its "do", and the declared argument names in "params". A patch is only for a
@@ -3415,9 +3422,14 @@ Rules:
 - The finishing routine is: bump, then commit with a short message, then push,
   then restart. Do each as its own action, in that order. Commit as the subject
   "v<version> - <summary>" once bumped.
-- To give the Guide a new command without a code change, use learn: it saves a
-  runtime verb to the shared setting, so the Guide and every machine pick it up
-  at once.
+- When a task adds or changes a Guide capability, try jawncode first: edit
+  perl/gb/app_actions.jawncode or perl/gb/guide_tools.jawncode, then run
+  perl scripts/jawncode_emit_registry.pl to regenerate the data. Say
+  "jawncode: ..." in your final sentence so the person knows that is what you
+  did. Add Perl only for a primitive, route or UI the language cannot express.
+- To give the Guide a runtime phrase without editing jawncode, use learn: it
+  saves a runtime verb to the shared setting, so the Guide and every machine
+  pick it up at once.
 - If you cannot find a file, or the right place for one, after three attempts,
   stop and say what you tried; never invent a path or keep guessing.
 - Only ever change the files the task needs. A commit stages only the files you

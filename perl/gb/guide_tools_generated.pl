@@ -4,12 +4,12 @@ use warnings;
 no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
-# scripts/jawncode_emit_registry.pl from @gb::guide_tools_fallback. Data only:
-# name, desc, example and args (and planned when a resolver is still missing).
+# scripts/jawncode_emit_registry.pl by compiling perl/gb/guide_tools.jawncode.
+# Data only: name, desc, args and the fallback-supplied example/planned fields.
 # The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
 # Regenerate and verify with:
 #   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
-#   perl scripts/jawncode_emit_registry.pl --tools-module-check
+#   perl scripts/jawncode_emit_registry.pl --tools-check
 our @guide_tools_generated = (
 	{
 		name => 'find',

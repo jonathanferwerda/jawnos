@@ -302,7 +302,7 @@ sub fake_rows {
 	my ($defrow) = grep { ($_->{'name'} // '') eq 'sound_nudge2' } @{ $TABLES{'agent_tools'} || [] };
 	ok($defrow, 'a compilable source is stored as a definition');
 	is($defrow->{'kind'}, 'definition', 'the row kind is definition');
-	like($out, qr/definition/i, 'the answer names a definition');
+	like($out, qr/jawncode capability definition/i, 'the answer names a jawncode definition');
 	like($out, qr/nothing has changed/i, 'and says nothing changed');
 	unlike($out, qr/it is done|now works|has been added|is live/i,
 		'and never claims the ability exists');

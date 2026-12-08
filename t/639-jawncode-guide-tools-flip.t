@@ -1,11 +1,12 @@
 # tests-for: perl/gb/guide_tools_generated.pl perl/gb/guide_tools.jawncode perl/gb/03_engines_and_tools.pl scripts/jawncode_emit_registry.pl
 # covers:    The guide-tool flip: @gb::guide_tools is built from the generated
-#            data (perl/gb/guide_tools_generated.pl), and is identical to the
-#            hand-written @gb::guide_tools_fallback in count, order, name, args,
-#            desc, example and the derived voice group. The checked-in jawncode
-#            source compiles to one capability per tool; the emitter's
-#            --tools-check and --tools-module-check pass, and a mutated copy of
-#            either is refused.
+#            data (perl/gb/guide_tools_generated.pl), and the generated data is
+#            compiled from the checked-in perl/gb/guide_tools.jawncode. An edit
+#            to a form in a temporary source reaches a temporary module; the
+#            fallback supplies only example, planned and non-prose argument
+#            examples. @gb::guide_tools matches the fallback for the current
+#            data, and --tools-check / --tools-module-check refuse a stale source
+#            or module.
 
 use strict;
 use warnings;
@@ -91,37 +92,24 @@ ok(
 	'the generated module carries no coderef in args',
 );
 
-# ---- field-by-field equivalence, in order -----------------------------------
-sub row_mismatch {
-	my ($old, $new, $label) = @_;
-	for my $field (qw(name desc example)) {
-		return "$label: $field differs"
-			if (($old->{$field} // '') ne ($new->{$field} // ''));
-	}
-	return "$label: args differ"
-		if $JSON->encode($old->{'args'} || {}) ne $JSON->encode($new->{'args'} || {});
-	return "$label: planned presence differs"
-		if (exists $old->{'planned'}) != (exists $new->{'planned'});
-	my $old_group = subs::voice_verb_group($old->{'name'} // '');
-	my $new_group = subs::voice_verb_group($new->{'name'} // '');
-	return "$label: voice group $new_group != $old_group"
-		if $old_group ne $new_group;
-	return '';
-}
+# ---- the runtime rows follow the generated source --------------------------
+# The fallback is only the home of the JSON `example`, the `planned` marker and
+# any non-prose argument example, so a source edit may change desc/args prose
+# without failing this test.
+my %live_by_name = map { ($_->{'name'} // '') => $_ } @live;
 
 my @mismatch;
-for my $i (0 .. $#fallback) {
-	my $label = ($fallback[$i]->{'name'} // '?') . " ($i)";
-	last if $i > $#live;
-	my $why = row_mismatch($fallback[$i], $live[$i], $label);
-	push @mismatch, $why if length $why;
+for my $fb (@fallback) {
+	my $name = $fb->{'name'} // '';
+	my $live = $live_by_name{$name};
+	push @mismatch, "$name: missing from the runtime registry" unless $live;
+	next unless $live;
+	push @mismatch, "$name: example differs"
+		if ($fb->{'example'} // '') ne ($live->{'example'} // '');
+	push @mismatch, "$name: planned presence differs"
+		if (exists $fb->{'planned'}) != (exists $live->{'planned'});
 }
-push @mismatch, 'the runtime registry is shorter than the fallback'
-	if @live < @fallback;
-push @mismatch, 'the runtime registry is longer than the fallback'
-	if @live > @fallback;
-
-is_deeply(\@mismatch, [], 'the generated registry reproduces every fallback field in order')
+is_deeply(\@mismatch, [], 'the runtime registry carries every fallback row with its example/planned fields')
 	or diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]);
 
 # The live array is the generated one, not a copy of the fallback.
@@ -130,14 +118,16 @@ is_deeply(\@live, \@generated, '@gb::guide_tools is the generated data');
 # ---- the checked-in jawncode source -----------------------------------------
 my $read_back = subs::capability_lang_read(slurp($source));
 ok($read_back->{ok}, 'the guide-tool source parses') or diag explain [ $read_back->{errors} ];
-is(scalar @{ $read_back->{forms} || [] }, scalar(@fallback),
-	'one define-capability form per guide tool');
 
 my $compiled = subs::capability_lang_compile(slurp($source));
 ok($compiled->{ok}, 'the guide-tool source compiles') or diag explain [ $compiled->{errors} ];
+is(scalar @{ $read_back->{forms} || [] }, scalar(@{ $compiled->{capabilities} || [] }),
+	'one define-capability form per compiled capability');
 my @source_names = sort map { $_->{name} // '' } @{ $compiled->{capabilities} || [] };
 my @tool_names   = sort map { $_->{'name'} // '' } @fallback;
-is_deeply(\@source_names, \@tool_names, 'the compiled forms name exactly the guide tools');
+my %source_name = map { $_ => 1 } @source_names;
+my @missing = grep { !$source_name{$_} } @tool_names;
+is_deeply(\@missing, [], 'the compiled forms name every fallback guide tool');
 
 # ---- the checked-in source and module are current ---------------------------
 {
@@ -152,11 +142,27 @@ is_deeply(\@source_names, \@tool_names, 'the compiled forms name exactly the gui
 # A deliberately mutated copy of each is refused, and the drift is reported.
 {
 	my ($fh, $mutated) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);
-	print {$fh} slurp($source) . "\n; mutation\n";
+	my $text = slurp($source);
+	$text =~ s/\(desc "open one app's window"\)/(desc "open one app window now")/;
+	print {$fh} $text;
 	close $fh;
 	my ($rc, $msg) = run_script('--tools-check', '--tools', $mutated);
 	is($rc, 1, '--tools-check refuses a mutated source');
 	like($msg, qr/drift|first difference/, 'the source drift is reported');
+}
+{
+	# The source is the input, not just a pin: an edit reaches the generated data.
+	my ($fh, $tmp) = tempfile(SUFFIX => '.jawncode', UNLINK => 1);
+	my $text = slurp($source);
+	$text =~ s/\(desc "open one app's window"\)/(desc "open one app window now")/;
+	print {$fh} $text;
+	close $fh;
+	my ($mfh, $mod) = tempfile(SUFFIX => '.pl', UNLINK => 1);
+	close $mfh;
+	my ($rc, $msg) = run_script('--tools', $tmp, '--tools-module-out', $mod);
+	is($rc, 0, 'an edited guide-tool source compiles') or diag $msg;
+	like(slurp($mod), qr/open one app window now/,
+		'the generated guide-tool module follows the source, not the fallback');
 }
 {
 	my ($fh, $mutated) = tempfile(SUFFIX => '.pl', UNLINK => 1);

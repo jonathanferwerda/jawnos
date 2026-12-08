@@ -74,60 +74,69 @@ ok(
 	'the runtime rows carry no `speaks` marker',
 );
 
-# ---- field-by-field equivalence, in order -----------------------------------
+# ---- the runtime rows follow the generated source --------------------------
 my $JSON = JSON::PP->new->canonical;
 
 sub row_mismatch {
-	my ($old, $new, $label) = @_;
+	my ($a, $b, $label) = @_;
 	for my $field (qw(app do kind method route desc)) {
 		return "$label: $field differs"
-			if (($old->{$field} // '') ne ($new->{$field} // ''));
+			if (($a->{$field} // '') ne ($b->{$field} // ''));
 	}
 	return "$label: params differs"
-		if $JSON->encode($old->{'params'} || {}) ne $JSON->encode($new->{'params'} || {});
+		if $JSON->encode($a->{'params'} || {}) ne $JSON->encode($b->{'params'} || {});
 	for my $field (qw(required confirm)) {
-		my $in_old = exists $old->{$field};
-		my $in_new = exists $new->{$field};
-		return "$label: $field presence differs" if $in_old != $in_new;
-		next unless $in_old;
-		my $a = $field eq 'confirm' ? ($old->{$field} // '') : $JSON->encode($old->{$field} || {});
-		my $b = $field eq 'confirm' ? ($new->{$field} // '') : $JSON->encode($new->{$field} || {});
-		return "$label: $field differs" if $a ne $b;
+		my $in_a = exists $a->{$field};
+		my $in_b = exists $b->{$field};
+		return "$label: $field presence differs" if $in_a != $in_b;
+		next unless $in_a;
+		my $x = $field eq 'confirm' ? ($a->{$field} // '') : $JSON->encode($a->{$field} || {});
+		my $y = $field eq 'confirm' ? ($b->{$field} // '') : $JSON->encode($b->{$field} || {});
+		return "$label: $field differs" if $x ne $y;
 	}
 	return '';
 }
 
+# The module and the live array must agree. The fallback is only the home of
+# the speech coderefs and the compatibility set, so a source edit may change a
+# field without failing this test.
 my @mismatch;
-for my $i (0 .. $#fallback) {
-	my $label = ($fallback[$i]->{'app'} // '?') . '/' . ($fallback[$i]->{'do'} // '?');
-	push @mismatch, "row $i: the arrays are out of order"
-		if ($i <= $#live) && (($live[$i]->{'app'} // '') ne ($fallback[$i]->{'app'} // '')
-			|| ($live[$i]->{'do'} // '') ne ($fallback[$i]->{'do'} // ''));
+for my $i (0 .. $#generated) {
+	my $label = ($generated[$i]->{'app'} // '?') . '/' . ($generated[$i]->{'do'} // '?');
 	last if $i > $#live;
-	my $why = row_mismatch($fallback[$i], $live[$i], $label);
+	my $why = row_mismatch($generated[$i], $live[$i], $label);
 	push @mismatch, $why if length $why;
 }
-push @mismatch, 'the runtime registry is shorter than the fallback'
-	if @live < @fallback;
-push @mismatch, 'the runtime registry is longer than the fallback'
-	if @live > @fallback;
+push @mismatch, 'the runtime registry is shorter than the generated data'
+	if @live < @generated;
+push @mismatch, 'the runtime registry is longer than the generated data'
+	if @live > @generated;
+my %live_by_key = map { (($_->{'app'} // '') . '/' . ($_->{'do'} // '')) => $_ } @live;
+for my $fb (@fallback) {
+	my $key = ($fb->{'app'} // '') . '/' . ($fb->{'do'} // '');
+	push @mismatch, "$key: missing from the runtime registry" unless $live_by_key{$key};
+}
 
-is_deeply(\@mismatch, [], 'the generated registry reproduces every fallback field in order')
+is_deeply(\@mismatch, [], 'the runtime registry follows the generated data; every fallback row is present')
 	or diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]);
 
 # ---- the speech coderefs survive the merge ---------------------------------
-is(
-	scalar(grep { ref $_->{'speech'} eq 'CODE' } @live),
-	scalar(@fallback),
-	'every runtime row keeps its speech coderef',
-);
 my $speech_mismatch = 0;
-for my $i (0 .. $#fallback) {
-	last if $i > $#live;
-	next unless ref $fallback[$i]->{'speech'} eq 'CODE';
-	$speech_mismatch++ unless ref $live[$i]->{'speech'} eq 'CODE'
-		&& $live[$i]->{'speech'} == $fallback[$i]->{'speech'};
+foreach my $g (@generated) {
+	next unless $g->{'speaks'};
+	my $key = ($g->{'app'} // '') . '/' . ($g->{'do'} // '');
+	$speech_mismatch++ unless ref $live_by_key{$key}
+		&& ref $live_by_key{$key}{'speech'} eq 'CODE';
 }
+for my $fb (@fallback) {
+	next unless ref $fb->{'speech'} eq 'CODE';
+	my $key = ($fb->{'app'} // '') . '/' . ($fb->{'do'} // '');
+	my $live = $live_by_key{$key};
+	$speech_mismatch++ unless $live
+		&& ref $live->{'speech'} eq 'CODE'
+		&& $live->{'speech'} == $fb->{'speech'};
+}
+is($speech_mismatch, 0, 'every speaking row keeps its hand-written speech coderef');
 is($speech_mismatch, 0, 'the merged speech coderefs are the hand-written ones');
 
 # ---- the checked-in module is current --------------------------------------

@@ -626,13 +626,7 @@ sub coding_propose_fix {
 	my $protocols = &coding_protocols_text();
 	$system .= "\n\nCodebase protocols (follow these):\n" . $protocols . "\n" if length $protocols;
 	$system .= "\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . '.';
-	my $where = (($row->{'source'} || '') eq 'agent_tool')
-		? 'A GUIDE TOOL REQUEST: the person asked the Guide for an ability it does not have. Propose one small capability and its test; include a test file with a # tests-for: header:'
-		: (($row->{'source'} || '') eq 'js')
-		? 'A FATAL JAVASCRIPT ERROR WAS REPORTED BY A BROWSER IN THE JAWNOS INTERFACE:'
-		: (($row->{'source'} || '') eq 'guide')
-		? "A GUIDE CONVERSATION DID NOT ACCOMPLISH WHAT THE PERSON ASKED. The transcript follows; adjust the Guide's training so this would land next time. Its rules live in help.pl (actions_prompt), its verbs and their descriptions in gb.pl (guide_tools), and the acting loop's resolvers in Manager.pl and public/js/manager/help.js. A rule or a verb's words usually beats code - change the code only when words cannot reach:"
-		: 'AN ERROR WAS CAUGHT IN THE RUNNING SYSTEM (source: ' . ($row->{'source'} || '?') . ' log):';
+	my $where = &coding_propose_brief($row->{'source'});
 	my @lines = (
 		$where,
 		'---',
@@ -684,6 +678,21 @@ sub coding_propose_fix {
 			. $run_calls . ' call(s), in ' . $run_in . ' out ' . $run_out . ' tokens, day ' . &watch_tokens_spent() . ($budget ? '/' . $budget : ' (no cap)'));
 	}
 	return $files ? 'proposed' : 'failed';
+}
+
+# The leading brief a Coding proposal gets, by source. Pure, so the guide-tool
+# brief can be checked without a model: it names jawncode as the declaration and
+# the emitter as the way a base-surface capability reaches the registry.
+sub coding_propose_brief {
+	my ($source) = @_;
+	$source = defined $source ? $source : '';
+	return 'A GUIDE TOOL REQUEST: the person asked the Guide for an ability it does not have. Propose one small capability and its test; include a test file with a # tests-for: header. The capability language is jawncode (docs/jawncode.md): a define-capability form is the source of truth, and a patch means the compiler found no source that compiles for this request, so add only the smallest primitive or route the language lacks. When you add an app action or a guide tool, edit the hand-written row set the emitter reads (perl/gb/09..13 for app actions, perl/gb/03_engines_and_tools.pl for guide tools) and let scripts/jawncode_emit_registry.pl regenerate perl/gb/*.jawncode and *_generated.pl after the change is applied; never edit a generated file by hand. Keep the declaration, the executor and the golden-compile test in one change:'
+		if $source eq 'agent_tool';
+	return 'A FATAL JAVASCRIPT ERROR WAS REPORTED BY A BROWSER IN THE JAWNOS INTERFACE:'
+		if $source eq 'js';
+	return "A GUIDE CONVERSATION DID NOT ACCOMPLISH WHAT THE PERSON ASKED. The transcript follows; adjust the Guide's training so this would land next time. Its rules live in help.pl (actions_prompt), its verbs and their descriptions in gb.pl (guide_tools), and the acting loop's resolvers in Manager.pl and public/js/manager/help.js. A rule or a verb's words usually beats code - change the code only when words cannot reach:"
+		if $source eq 'guide';
+	return 'AN ERROR WAS CAUGHT IN THE RUNNING SYSTEM (source: ' . ($source || '?') . ' log):';
 }
 
 # Where this machine takes code updates from. A house setting

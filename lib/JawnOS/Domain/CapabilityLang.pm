@@ -1735,7 +1735,13 @@ sub capability_lang_emit_guide_tool {
 	$src .= "  (surfaces :voice :guide :associate :script)\n";
 	if (@args) {
 		$src .= "  (slots\n";
-		foreach my $a (@args) { $src .= '    (' . &_cap_lang_sym($a) . " string)\n"; }
+		foreach my $a (@args) {
+			my $prose = $args->{$a};
+			$src .= '    (' . &_cap_lang_sym($a) . ' string';
+			$src .= ' "' . &_cap_lang_quote($prose) . '"'
+				if defined $prose && !ref $prose && length $prose;
+			$src .= ")\n";
+		}
 		$src .= "  )\n";
 	}
 	$src .= '  (does (tool "' . &_cap_lang_quote($name) . '"';

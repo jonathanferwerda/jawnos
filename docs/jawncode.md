@@ -1,8 +1,8 @@
 # Jawncode — the capability language
 
 **Status:** the compiler, the IR, the **golden compile**, **programs**, the
-**runtime flip** and the **condition/schedule VM** have landed. All 158
-`@gb::app_actions` rows, all 46 `@gb::guide_tools` entries and the five
+**runtime flip** and the **condition/schedule VM** have landed. All 161
+`@gb::app_actions` rows, all 47 `@gb::guide_tools` entries and the five
 hand-written policy rows are emitted as jawncode, compiled, and compared with
 the live contract (`t/628-jawncode-golden.t`). The Guide and the voice now emit a
 `program`, and the executor runs its steps in order (`t/629`). A capability or
@@ -11,7 +11,7 @@ reads them is landed and driven by an opt-in scheduler (`t/634`, `t/636`, `t/637
 `@gb::app_actions` is now built from the generated static data
 (`perl/gb/app_actions_generated.pl`), merged with the speech coderefs that stay
 in the hand-written rows (`perl/gb/14_app_actions_registry.pl`, `t/631`). The
-46 guide tools and the five policy rows are flipped the same way: the boot
+47 guide tools and the five policy rows are flipped the same way: the boot
 registry reads `perl/gb/guide_tools_generated.pl` (`t/639`) and
 `help::capability_policy` reads `perl/gb/capability_policy_generated.pl`
 (`t/640`), with their emitted jawncode checked in beside them. The app-action
@@ -544,14 +544,14 @@ the Guide's additions live in the mesh without a second compiler.
 `t/628-jawncode-golden.t` emits every registry entry, compiles the whole source,
 and compares:
 
-- 158 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
+- 161 `@gb::app_actions` rows — name, effect vs `kind`, slot names vs `params`,
   **required** slots vs `required`, the parameter and required prose
   (`params`/`required` maps), write-confirm, `desc`, `route`, `method`,
   `returns`, `answers`, `cost`, `scope`, `permission`, the real voice
   `group` (`subs::voice_action_group`), and **speech presence**. The row's
   `speech` is a Perl coderef, so only presence is carried (one `(speech builtin)`
   marker), never the code.
-- 46 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
+- 47 `@gb::guide_tools` entries — name, slot names vs `args`, `desc`, the voice
   group (`subs::voice_verb_group`, skipped when it is the gate-only `always`),
   and effect vs the controller's read/write maps
   (`lib/JawnOS/Controller/manager_help.pm`). A tool in neither map is
@@ -566,28 +566,30 @@ It also spot-checks `power/plan`, `sound/set_target` and `market/add_item`
 against `help::capability_contract`, and checks the emitted source round-trips
 through the reader (one form per entry).
 
-The same emission is pinned separately by
-`scripts/jawncode_emit_registry.pl`: it writes the canonical document
-(`app`, `do`, capability `name`, emitted `source`) and `--check` compares it to
-`t/fixtures/jawncode-app-actions.json`. The same run also writes the
-boot-loadable static data module (`--module-out perl/gb/app_actions_generated.pl`)
-and the checked-in jawncode source (`--source-out perl/gb/app_actions.jawncode`);
-`--module-check` and `--source-check` compare those to the checked-in copies. The
-source is emitted from the hand-written `@gb::app_actions_fallback` rows, and the
-module is built by **compiling that source** (not by reading the fallback
-directly), so the checked-in source really does reproduce the data module. A
-checkout whose source is absent compiles the just-emitted forms instead, so the
-emitter still runs. `t/642-jawncode-app-source.t` pins the source-to-data chain:
-the source compiles to one capability per fallback row, the prose and group
-match, and the generated data module matches the fallback field for field.
+The same pipeline is pinned separately by
+`scripts/jawncode_emit_registry.pl`: the checked-in
+`perl/gb/app_actions.jawncode` is the input. It compiles to the canonical
+document (`app`, `do`, capability `name`, the form's `source`) and the
+boot-loadable data module. `--check` compares the document to
+`t/fixtures/jawncode-app-actions.json`; `--module-out` writes
+`perl/gb/app_actions_generated.pl`; `--module-check` compares it. `--source-out`
+is the bootstrap/migration path that emits a source from
+`@gb::app_actions_fallback`; the fallback rows remain the home of the speech
+coderefs (merged at runtime) and the presence of an explicitly empty `required`
+map. `t/642-jawncode-app-source.t` pins the source-to-data chain and proves the
+authority: an edit to a form in a temporary source reaches a temporary module
+while the fallback row still carries the old text.
 
-The same run emits the guide tools and the policy rows, each as a jawncode
-source plus a data module, all generated from the hand-written rows:
+The same run emits the guide tools and the policy rows. The guide-tool source
+is the input too:
 
-- guide tools: `--tools-out`/`--tools-check` pin
-  `perl/gb/guide_tools.jawncode` (one form per tool, in declaration order, with
-  its real voice group); `--tools-module-out`/`--tools-module-check` pin
-  `perl/gb/guide_tools_generated.pl` (name, desc, example, args).
+- guide tools: `perl/gb/guide_tools.jawncode` compiles to
+  `perl/gb/guide_tools_generated.pl` (name, desc, args). `--tools-out` is the
+  bootstrap/migration path from `@gb::guide_tools_fallback`; the fallback
+  supplies the JSON `example`, the `planned` marker, and any argument example
+  that is an array, hash, number or empty string (a slot form carries prose
+  only). `--tools-check` compiles the source and compares its module to the
+  checked-in one; `--tools-module-check` does the same explicitly.
 - policy: `--policy-out`/`--policy-check` pin
   `perl/gb/capability_policy.jawncode` (the five rows in
   `@CAPABILITY_POLICY_ORDER`); `--policy-module-out`/`--policy-module-check` pin
@@ -610,25 +612,27 @@ reference and the fallback when the generated file is absent. Speech is code, so
 it is never serialized; the coderefs stay in `perl/gb/03` and `09..13`, so a
 checkout that has not run the emitter still boots.
 `t/631-jawncode-registry-flip.t` compares the built registry to the fallback row
-by row, pins 158 rows, and refuses a stale or mutated module; a stale fixture or
+by row, pins 161 rows, and refuses a stale or mutated module; a stale fixture or
 module fails `--check`/`--module-check`.
 
 The guide tools and the policy use the same shape. `perl/gb/03` reads
-`perl/gb/guide_tools_generated.pl` and assigns `@gb::guide_tools`, keeping
-`@gb::guide_tools_fallback` as the emitter's source; the voice group stays
-`subs::voice_verb_group(name)`, so it is not stored. `help::capability_policy`
-reads `perl/gb/capability_policy_generated.pl` and keeps
-`%CAPABILITY_POLICY` as the fallback and the emitter's source. `t/639` and
-`t/640` compare each flipped array to its hand-written source in count, order
-and every field, pin the counts (46 tools, five policy rows), and refuse a
+`perl/gb/guide_tools_generated.pl` and assigns `@gb::guide_tools`; the generated
+module is compiled from `perl/gb/guide_tools.jawncode`, with
+`@gb::guide_tools_fallback` as the bootstrap/merge source for `example`,
+`planned` and non-prose argument examples. The voice group stays
+`subs::voice_verb_group(name)`. `help::capability_policy` reads
+`perl/gb/capability_policy_generated.pl` and keeps `%CAPABILITY_POLICY` as the
+fallback and emitter source. `t/639` and `t/640` compare each flipped array to
+its generated source, pin the counts (47 tools, five policy rows), and refuse a
 stale or mutated source or module.
 
-The app-action source step has landed: `perl/gb/app_actions.jawncode` carries all
-158 forms with the real contract row, the real voice group, the parameter prose
-and the required-field prose, and the data module is compiled from it.
-`--source-out` writes the source from the fallback rows and `--source-check`
-verifies it; the hand-written rows remain the equivalence reference and the home
-of the speech coderefs. `t/642` pins the source-to-data chain.
+The app-action source is now the emitter's input. `perl/gb/app_actions.jawncode`
+carries all 161 forms with the real contract row, the real voice group, the
+parameter prose and the required-field prose, and the data module is compiled
+from it. `--source-out` still bootstraps from the fallback rows (a migration
+path); the hand-written rows remain the equivalence reference and the home of
+the speech coderefs. `t/642` pins the source-to-data chain and an edit reaching
+the module.
 
 The exercise found two real compiler bugs: `read` has effect rank `0`, and the
 declared-effect check used a truthiness test, so every explicit `:read` was
@@ -638,10 +642,11 @@ every required slot was silently optional. Both are fixed, with regressions in
 
 The whole registry now round-trips. A few fields still cannot be carried whole,
 and the compare is explicit about it: `speech` is code, so the IR pins that a row
-speaks, not what it says; and a policy row's boolean `confirm` is not a sentence,
-while its parameter descriptions are prose the atomic policy form does not carry,
-so that compare keeps confirm presence and the slot names only. Those are the
-exact remainder, not an unexamined gap.
+speaks, not what it says; a guide tool's JSON `example`, its `planned` marker and
+any non-prose argument example stay in the fallback; and a policy row's boolean
+`confirm` is not a sentence, while its parameter descriptions are prose the
+atomic policy form does not carry, so that compare keeps confirm presence and the
+slot names only. Those are the exact remainder, not an unexamined gap.
 
 ## How it plugs into `agent_tools`
 
@@ -683,10 +688,10 @@ only on the surfaces it declares.
 | Programs carry `let` result bindings and `fallback`/`optional`/`retry` steps, with effect and fingerprint recursing through a wrapper | **landed**: compiler/IR and prompt facts (`t/652`), the executor half (`t/653`), and the compiler-to-executor path (`t/654`) |
 | Voice/Guide emits a program; the executor runs the steps in order, holds writes once, stops at the first failure | **landed** (`t/629`) |
 | Generate one registry (`@gb::app_actions`) from jawncode, keeping `t/587`/`t/628` as the pin | **landed**: generator + fixture pin (`scripts/jawncode_emit_registry.pl`, `t/fixtures/jawncode-app-actions.json`, `t/630`) |
-| Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the fallback and the emitter's source |
-| Generate the guide tools from jawncode and read them at boot | **landed**: generated module + source (`perl/gb/guide_tools_generated.pl`, `perl/gb/guide_tools.jawncode`), flipped in `perl/gb/03`, equivalence and count pinned by `t/639`; `@gb::guide_tools_fallback` remains the source |
+| Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the equivalence reference and the home of the speech coderefs |
+| Generate the guide tools from jawncode and read them at boot | **landed**: generated module + source (`perl/gb/guide_tools_generated.pl`, `perl/gb/guide_tools.jawncode`), flipped in `perl/gb/03`, equivalence and count pinned by `t/639`; `@gb::guide_tools_fallback` remains the bootstrap/merge source |
 | Generate the five policy rows from jawncode and read them at run time | **landed**: generated module + source (`perl/gb/capability_policy_generated.pl`, `perl/gb/capability_policy.jawncode`), read by `help::capability_policy`, equivalence and order pinned by `t/640`; `%CAPABILITY_POLICY` remains the source |
-| Read `perl/gb/app_actions.jawncode` as the emitter's input, not just its pin | **remaining**: the form carries slot names and `required`/`confirm` presence, not the `params` prose or the speech coderef, so the emitter still reads `@gb::app_actions_fallback` and pins the forms to `t/fixtures/jawncode-app-actions.json` |
+| Read `perl/gb/app_actions.jawncode` (and `guide_tools.jawncode`) as the emitter's input, not just a pin | **landed**: the emitter compiles the checked-in source for the fixture and both data modules; `--source-out`/`--tools-out` are bootstrap-only, and the fallback supplies only speech, `example`/`planned` and non-prose argument examples (`t/642`, `t/639`) |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; the opt-in cadence (`jawncode_tick_tick` on the slow loop, Configure -> System switch/cadence, dispatcher + minion lock) is pinned by `t/637` |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
 | Slot schema (`range`/`one-of`/`default` and a checked type), `example` forms, and line/column diagnostics with suggestions | **landed** (`t/651`) |
@@ -717,11 +722,11 @@ only on the surfaces it declares.
   (`--check` exits 1).
 - `t/631-jawncode-registry-flip.t` — `@gb::app_actions` is built from the
   generated module, carries the hand-written speech coderefs, and is identical
-  to the fallback in count (158), order and every field; `--module-check` passes
+  to the fallback in count (161), order and every field; `--module-check` passes
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to
-  `@gb::guide_tools_fallback` in count (46), order, name, args, desc, example
+  `@gb::guide_tools_fallback` in count (47), order, name, args, desc, example
   and derived voice group; the checked-in `perl/gb/guide_tools.jawncode` parses
   and compiles to one capability per tool; `--tools-check` and
   `--tools-module-check` pass and refuse a mutated copy of either.

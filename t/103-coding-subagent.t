@@ -591,5 +591,7 @@ like($help, qr/Use agent for a self-contained investigation or a scoped edit/,
 like($help, qr/Never ask a subagent to spawn/, 'the coding prompt forbids nesting');
 like($help, qr/they run at the same\s+time/, 'the coding prompt says a batch runs at once');
 like($help, qr/Prefer patch to write/, 'the coding prompt tells the agent to prefer patch');
+like($help, qr/try jawncode first/, 'the coding prompt prefers jawncode for a Guide capability');
+like($help, qr/Say\s+"jawncode: \.\.\."/, 'and tells the agent to say so in the conversation');
 
 done_testing();

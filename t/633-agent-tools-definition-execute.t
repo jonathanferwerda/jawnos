@@ -475,7 +475,7 @@ my $clock     = 1000;
 	is(scalar @created, 1, 'request_tool files one request');
 	is($created[0]{'kind'}, 'definition', 'a supplied source compiles to a definition');
 	is($created[0]{'source'}, $tool_source, 'and the source rides on the request');
-	like($out, qr/definition/i, 'the answer names a definition');
+	like($out, qr/jawncode capability definition/i, 'the answer names a jawncode definition');
 	like($out, qr/nothing has changed/i, 'and says nothing has changed yet');
 
 	# A source supplied beside a declared app/do is still compiled, not

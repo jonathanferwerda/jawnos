@@ -40,8 +40,10 @@ is($tool->{'args'}{'words'}, 'turn down the volume', 'it takes the words the per
 ok($tool->{'args'}{'app'}, 'it takes an app');
 ok($tool->{'args'}{'effect'}, 'it takes the effect');
 ok(exists $tool->{'args'}{'params'}, 'it takes params');
+ok(exists $tool->{'args'}{'source'}, 'it takes a jawncode source');
 ok($tool->{'args'}{'why'}, 'it takes why');
 like($tool->{'desc'} // '', qr/Coding agent/i, 'its description names the Coding agent');
+like($tool->{'desc'} // '', qr/jawncode/i, 'and names jawncode');
 like($tool->{'desc'} // '', qr/only after the person agrees/i, 'and waits for agreement');
 like($tool->{'desc'} // '', qr/never grants the ability itself/i, 'and never grants the ability');
 
@@ -49,8 +51,15 @@ like($tool->{'desc'} // '', qr/never grants the ability itself/i, 'and never gra
 my $prompt = help::actions_prompt(undef, 0, '');
 like($prompt, qr/"action":"request_tool"/, 'the prompt offers request_tool');
 like($prompt, qr/cannot do it yet/s, 'the rules tell the Guide to say it cannot do it yet');
-like($prompt, qr/offer to have the Coding agent build it/s, 'and to offer the Coding agent');
-like($prompt, qr/Only after\n\s+they agree, use request_tool/s, 'and to use request_tool only after a yes');
+like($prompt, qr/offer to add it/s, 'and to offer to add the ability');
+like($prompt, qr/define-capability\s+form in "source"/s, 'the rules prefer a jawncode source');
+like($prompt, qr/say in one short\s+sentence that you are trying a jawncode capability/s,
+	'and tell the person when they are trying one');
+like($prompt, qr/a definition needs no build/s, 'and say a definition needs no build');
+like($prompt, qr/kind":"patch" only when no source compiles/s, 'and keep patch for what will not compile');
+like($prompt, qr/first try to express the\s+missing ability as a jawncode "source"/s,
+	'consult points at a source before a patch');
+like($prompt, qr/Only after they agree, use\s+request_tool/s, 'and to use request_tool only after a yes');
 like($prompt, qr/never claim the ability exists/s, 'and never claim the ability exists');
 like($prompt, qr/ask for a\s+binding rather than a patch/i, 'the rules prefer a binding for a declared action');
 
@@ -94,6 +103,7 @@ local *subs::agent_tool_create = sub {
 	is_deeply($req->{'params'}, { level => 'lower' }, 'and the declared params');
 	like($req->{'name'}, qr/^[a-z][a-z0-9_]{1,40}$/, 'the row gets a valid name');
 	like($out, qr/asked the Coding agent/i, 'the answer says it asked the Coding agent');
+	like($out, qr/jawncode capability first/i, 'and that it tried jawncode first');
 	like($out, qr/nothing has changed/i, 'and that nothing has changed');
 	unlike($out, qr/it is done|now works|has been added|is live/i,
 		'and never claims the ability exists');

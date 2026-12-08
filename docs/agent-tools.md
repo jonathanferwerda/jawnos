@@ -434,10 +434,14 @@ and `sample` = the request in words + the app + the expected effect + the
 `files`, `steps`, `summary`, `status`; copy `files` into the tool row, set
 `test_path` from the test file the Coding agent wrote, run
 `coding_verify_text` on each file, and move the tool to `built` or `quarantined`.
-`coding_propose_fix` needs a new `source eq 'agent_tool'` branch in its prompt:
-"a Guide tool request; propose one small capability and its test; the test file
-carries a `# tests-for:` header". One model run, the existing step cap and
-purse. No new shell.
+`coding_propose_fix` routes a `source eq 'agent_tool'` row through
+`coding_propose_brief` (`lib/JawnOS/Domain/Records2.pm`): the brief names
+jawncode as the declaration, says a patch means no source compiled, tells the
+agent to add only the primitive or route the language lacks, to edit the
+hand-written rows the emitter reads and regenerate after apply, and to keep the
+declaration, executor and golden-compile test in one change. The test file
+carries a `# tests-for:` header. One model run, the existing step cap and purse.
+No new shell.
 
 ## Routes (`lib/JawnOS/Routes/manager_agent_tools.pm`)
 
@@ -487,15 +491,17 @@ proposed gesture row a `request_tool` gesture would.
   carry it - it asks the Coding agent, which reads files, routes and functions
   and answers with the control/anchor or the code location. It is read-only: it
   writes no file, files no `agent_tools` row and stages nothing. The Guide then
-  uses a control on the screen (a page action or a gesture), or files a patch
-  only when the answer shows the code must change. It is offered on the screen
+  uses a control on the screen (a page action or a gesture), tries a jawncode
+  source first, and files a patch only when the language cannot express the
+  change. It is offered on the screen
   (`guide` and `associate`), not the watch.
 - Add a `request_tool` tool to `@gb::guide_tools` (`perl/gb/03_engines_and_tools.pl`)
-  with args `words`, `app`, `effect`, `params`, `why`. It is a write.
+  with args `words`, `app`, `effect`, `params`, `source`, `why`. It is a write.
 - Resolve it in `Manager::guide_verb_execute` (`lib/JawnOS/Manager/Part29.pm`):
   call `subs::agent_tool_create({ requested_by => 'guide', ... })`; answer
-  "I asked the Coding agent to build that; it will be tested and shown to you
-  before anything changes." Never claim the ability exists.
+  "I tried a jawncode capability first, but it needs code the language does not
+  have, so I asked the Coding agent to build it; it will be tested and shown to
+  you before anything changes." Never claim the ability exists.
 - Add `request_tool` to the write-verb map in
   `lib/JawnOS/Controller/manager_help.pm` and a rule in `help::actions_prompt`
   (`perl/help.pl`): when a request names an ability the Guide does not have, ask
@@ -511,9 +517,9 @@ proposed gesture row a `request_tool` gesture would.
   unchanged. A patch is also requested when the Guide says `kind=patch`. A
   binding or definition needs no build and no connected machine; a person still
   approves and merges it, and the answer never claims the ability exists.
-  The `request_tool` tool description does not yet declare a `source`/`definition`
-  argument, so a multi-term form authored by the Guide is a wording follow-up;
-  the app/do and live-tool forms are built from the declared arguments.
+  The `request_tool` tool declares a `source` argument and names jawncode in its
+  description, so the Guide can pass a multi-term form; a form that does not
+  compile still falls back to the app/do, live-tool or patch path.
 - A gesture is a control the Guide already operated, not a missing ability:
   after a page action that changed the screen, and only when the person asks to
   remember it, the Guide proposes one with `request_tool kind=gesture` (the app,
