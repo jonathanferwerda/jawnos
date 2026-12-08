@@ -63,7 +63,7 @@ navigation applied at most every five seconds.
 | Windows/macOS roadmap | **active** (`docs/platform-roadmap.md`) |
 | Native UI | **later project**; toolkit open (platform D7 stands until a decision) |
 | OS image (`desktop/mkosi`) | **built**; VM103 runs the installed image (install evidence above); further image work not this season |
-| Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, and the Handbook Today ghost line carries the unprompted rest hint. See `docs/affect-roadmap.md` |
+| Prolog/Datalog reasoning layer | **first slice built** — a bounded, stratified Datalog evaluator plus the read-only Health derivation and its shared projection; the Health window renders it, the voice, Guide, associate, peer rail and wrist read it behind their own gates, the Handbook Today ghost line carries the unprompted rest hint, the clothesline rail leads with a per-request Rest? pill, and a greeting-only voice turn carries the hint. See `docs/affect-roadmap.md` |
 
 Revisit the rewrite if: third parties install it, Windows/macOS parity stays unmaintainable even
 bundled, or one worker is a measured bottleneck. Not because the code is Perl.

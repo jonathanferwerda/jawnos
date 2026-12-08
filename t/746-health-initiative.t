@@ -64,6 +64,36 @@ my $injected = subs::health_initiative_hint({
 });
 is($injected->{day}, '2999-01-01', 'the injected derivation is trusted');
 
+# --- the memo: repeated unlocked renders do not re-derive within a minute -----
+# A unique day keeps the package memo clear of the injected cases above; those
+# bypass it entirely.
+
+my $memo_day = '2031-05-04';
+my $memo_now = 1_800_000_000_000;
+{
+	my $calls = 0;
+	no warnings 'redefine', 'once';
+	local *subs::health_logic_derive = sub {
+		$calls++;
+		return {
+			ok           => 1,
+			suggest_rest => [ [ 'suggest_rest', 'jon', $memo_day ] ],
+			recur        => [],
+		};
+	};
+
+	my $first  = subs::health_initiative_hint({ allow => 1, day => $memo_day, now => $memo_now });
+	my $second = subs::health_initiative_hint({ allow => 1, day => $memo_day, now => $memo_now + 1_000 });
+	is($calls, 1, 'the derivation runs once inside the memo window');
+	is($first->{ok}, 1, 'the first call returns the hint');
+	is($second->{day}, $memo_day, 'the second call returns the memoized hint');
+	is($second->{text}, $first->{text}, 'the memoized hint carries the same text');
+
+	my $third = subs::health_initiative_hint({ allow => 1, day => $memo_day, now => $memo_now + 61_000 });
+	is($calls, 2, 'the derivation runs again once the memo window has passed');
+	is($third->{ok}, 1, 'the refreshed call still returns the hint');
+}
+
 # --- the wiring and its gates, from the source -------------------------------
 
 my $part = read_file("$root/lib/JawnOS/Manager/Part27.pm");

@@ -63,10 +63,11 @@ controller asks for them at the point of use (`t/738` pins this).
 1. **A real axis on the Mood chart.** Time/day labels or a per-day average, so the trend has a
    dated axis instead of a stretched line.
 2. **Wire `low` into anticipation.** Built: the derivation, the Mood readout, the voice/Guide/
-   associate/peer/wrist projection, and the unprompted hint on the Handbook Today ghost line
-   ("You've sounded flat today - want to log it?"), which opens Health so the person can confirm by
-   logging. Still missing: the voice does not speak first, and the clothesline rail itself carries
-   no pill for it.
+   associate/peer/wrist projection, the unprompted hint on the Handbook Today ghost line
+   ("You've sounded flat today - want to log it?"), a per-request "Rest?" pill leading the
+   clothesline rail, and the voice being primed to open with the hint when the person only greets it. Still
+   missing: the voice does not initiate without a greeting, and the rail pill is per-request (it is
+   never written into the shared clothesline cache).
 3. **Valence (polarity).** Not inferred from the voice on purpose. It needs labels (confirmed
    self-reports) and better cues than energy; today the words carry it and the voice carries only
    arousal.
@@ -155,9 +156,11 @@ behind its own door: the voice only on a health turn while the house is unlocked
 compact form), the Guide and its associate only on a health turn while the Health page's media
 padlock is open (the panel forwards the window's own unlock token), and the peer only on a health
 turn while the house is unlocked. The Handbook Today ghost line carries the unprompted hint when
-rest is suggested, and opening it goes to Health to log the feeling. The voice does not speak first,
-and the clothesline rail itself carries no pill for it. The projection is golden-tested so those
-surfaces cannot disagree.
+rest is suggested, and opening it goes to Health to log the feeling. The clothesline rail leads with
+a per-request "Rest?" pill under the house gate; the pill is appended to the reply, never written
+into the shared clothesline cache. A greeting-only voice turn also carries the hint in its prompt, so the
+house can speak first when addressed; it does not initiate without a greeting. The projection is
+golden-tested so those surfaces cannot disagree.
 
 **Trigger to revisit:** the prompt can no longer carry the facts a turn needs, or the projection
 gates drift again despite jawncode, or a plan needs search we cannot express in the flat program.

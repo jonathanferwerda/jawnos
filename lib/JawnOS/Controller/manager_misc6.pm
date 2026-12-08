@@ -630,6 +630,30 @@ sub action_25151 {
 	$c->render(json => { ok => 1, seen => $seen + 0 });
 }
 
+# The rail's one unprompted pill: when the house gate is open and the Health
+# initiative has a hint for today, a "Rest?" pill leads this response's rail.
+# It is never written into the shared __president/clothesline cache - that is
+# house-wide - so it exists only in the reply being built from $line.
+sub _clothesline_health_line {
+	my ($c, $line) = @_;
+	$line = [] unless ref $line eq 'ARRAY';
+	my $locked = eval { &padlock_global_locked($c) };
+	return $line if !defined $locked || $locked;
+	my $hint = eval { &subs::health_initiative_hint({ allow => 1, now => &subs::rightNow() }) } || {};
+	return $line unless ref $hint eq 'HASH' && $hint->{'ok'};
+	my $health_settings = eval { &subs::settings_grabber({ app => 'health' }) } || {};
+	return [ {
+		app            => 'health',
+		name           => 'health',
+		formatted_name => &subs::ui('Rest?'),
+		title          => $hint->{'text'},
+		head           => 1,
+		health_hint    => 1,
+		colour         => $health_settings->{'colour'},
+		dark_colour    => $health_settings->{'dark_colour'},
+	}, @{$line} ];
+}
+
 # GET /manager/appointment_viewer
 sub action_25183 {
 	my $c = shift;
@@ -813,6 +837,8 @@ sub action_25183 {
 	}
 	$appts->{'__specs'}->{'pseudonyms'} = &pseudonym_maker('viewer','');
 	my $clothesline = eval { return decode_json &subs::clothesline_house_setting('__president', 'clothesline') } || [];
+	# The Health pill leads this response only; the shared cache above is untouched.
+	$clothesline = _clothesline_health_line($c, $clothesline);
 	# The Display pick is authoritative and must not depend on the legacy
 	# background_images toggle: an explicit pick, or the active theme's own
 	# wallpaper, is attached on every poll, so the next viewer pass paints the
@@ -843,6 +869,8 @@ sub action_25183 {
 sub action_25345 {
 	my $c = shift;
 	my $clothesline = eval { return decode_json &subs::clothesline_house_setting('__president', 'clothesline') } || [];
+	# The Health pill leads this response only; the shared cache above is untouched.
+	$clothesline = _clothesline_health_line($c, $clothesline);
 	my $now_ms = &subs::rightNow();
 	my %payload = ( clothesline => $clothesline, timestamp => $now_ms );
 

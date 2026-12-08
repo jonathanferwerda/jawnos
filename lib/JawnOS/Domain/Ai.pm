@@ -1931,6 +1931,21 @@ sub _voice_health_interest {
 	return $words =~ /\b(?:health|feel\w*|tired|exhaust\w*|rest|mood|energy|sleep\w*|pain\w*|hurt\w*|sore\w*|stress\w*|anxious|anxiety|low|flat)\b/ ? 1 : 0;
 }
 
+# Whether a spoken turn is only a greeting (or the wake words alone): the voice
+# may then speak first with the Handbook's Today hint. Whole-turn matched, not a
+# word inside it, so "hi, play music" is still a command and "play music" never
+# carries a health fact. The wake word "hey jawn" counts as a greeting by itself.
+sub _voice_health_greeting {
+	my ($text) = @_;
+	return 0 unless defined $text && length $text;
+	my $words = lc "$text";
+	$words =~ s/^\s+//;
+	$words =~ s/\s+$//;
+	$words =~ s/[.!?,;:]+$//;
+	return 0 unless length $words;
+	return $words =~ /\A(?:hi|hello|hey|hey jawn|good morning|good afternoon|good evening|morning|afternoon|evening)\z/ ? 1 : 0;
+}
+
 # The projection surface a spoken turn reads. A watch turn is the same brain but
 # a smaller screen, so it reads the wrist form (the compact count); any other
 # spoken turn reads the voice form. The fact list is identical either way.
@@ -2374,6 +2389,19 @@ sub _voice_brain_turn {
 			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
 			allow => (defined $locked && !$locked) ? 1 : 0,
 		});
+	}
+	# A greeting is the voice speaking first. Only a greeting-only turn (never a
+	# command) may open with the Handbook's Today hint, and only while the house
+	# gate is open; the hint writes nothing and is not re-derived here.
+	if (&subs::_voice_health_greeting($text) && !&subs::_voice_health_interest($text)) {
+		my $unlocked = eval { !&Manager::padlock_global_locked() };
+		if ($unlocked) {
+			my $hint = eval { &subs::health_initiative_hint({ allow => 1, now => &subs::rightNow() }) } || {};
+			if (ref $hint eq 'HASH' && $hint->{'ok'} && defined $hint->{'text'} && length $hint->{'text'}) {
+				$system .= "\nHEALTH NOTE - the Handbook's Today hint: " . $hint->{'text'}
+					. " If the person only greeted you, open with this and ask whether they want to log it; do not diagnose.\n";
+			}
+		}
 	}
 	$meta->{'voice_model'} = $fast || $model;
 	my $brain_started = &subs::rightNow();
