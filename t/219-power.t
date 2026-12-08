@@ -31,6 +31,7 @@ make_path(
 	"$sys/devices/system/cpu/cpufreq/policy0",
 	"$sys/devices/system/cpu/intel_pstate",
 	"$sys/class/powercap/intel-rapl:0",
+	"$sys/class/powercap/intel-rapl-mmio:0",
 	"$sys/firmware/acpi",
 );
 write_file("$sys/firmware/acpi/platform_profile", "balanced\n");
@@ -59,6 +60,10 @@ write_file("$sys/class/powercap/intel-rapl:0/name", "package-0\n");
 write_file("$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "39000000\n");
 write_file("$sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw", "39000000\n");
 write_file("$sys/class/powercap/intel-rapl:0/constraint_2_power_limit_uw", "60000000\n");
+write_file("$sys/class/powercap/intel-rapl-mmio:0/name", "package-0\n");
+write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw", "15000000\n");
+write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw", "25000000\n");
+write_file("$sys/class/powercap/intel-rapl-mmio:0/constraint_2_power_limit_uw", "60000000\n");
 
 local $ENV{'JAWNOS_POWER_SYSFS'} = $sys;
 local $ENV{'JAWNOS_POWER_CONFIG_FILE'} = "$scratch/config.json";
@@ -67,6 +72,7 @@ local $ENV{'JAWNOS_POWER_DRY_RUN'} = 1;
 local $ENV{'JAWNOS_POWER_RK818_DISABLE'} = 1;
 local $ENV{'JAWNOS_POWER_BOOT_ID'} = 'boot-one';
 local $ENV{'JAWNOS_POWER_TAKEOVER_FILE'} = "$scratch/takeover.json";
+local $ENV{'JAWNOS_POWER_RAPL_STATE'} = "$scratch/rapl.json";
 
 require "$root/lib/JawnOS/Domain/Power.pm";
 
@@ -94,8 +100,10 @@ no warnings 'redefine';
 	is($status->{'cpu'}{'max_mhz'}, 4000, 'the ceiling is read in MHz');
 	is($status->{'cpu'}{'turbo'}, 1, 'turbo is reported on');
 	is($status->{'cpu'}{'power_limit_supported'}, 1, 'the package power limit is readable');
-	is($status->{'cpu'}{'power_limit_pl1'}, 39000000, 'the firmware long-term limit is read');
+	is($status->{'cpu'}{'power_limit_pl1'}, 15000000, 'the effective long-term limit is the lowest package domain');
 	is($status->{'cpu'}{'power_limit_peak'}, 60000000, 'and the platform peak');
+	is_deeply($status->{'cpu'}{'power_limit_domains'}, ['intel-rapl:0', 'intel-rapl-mmio:0'],
+		'both the MSR domain and its MMIO mirror are read');
 	is($status->{'config'}{'battery'}{'plan'}, 'saver', 'the default battery plan is the saver');
 	is($status->{'config'}{'battery'}{'limit'}, 70, 'the default battery speed limit is 70%');
 	is($status->{'config'}{'ac'}{'plan'}, 'balanced', 'the default mains plan is balanced');
@@ -420,30 +428,41 @@ sub helper {
 }
 
 # --- the package power limit is the boost switch's write --------------------
-# On raises PL1/PL2 to the platform peak, capped at 55 W; off restores the OEM
-# pair the domain passes back.
+# On raises every package domain's PL1/PL2 to the platform peak, capped at
+# 55 W; off restores each domain's own boot pair.
 {
 	my $pl1 = "$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw";
 	my $pl2 = "$sys/class/powercap/intel-rapl:0/constraint_1_power_limit_uw";
+	my $mmio1 = "$sys/class/powercap/intel-rapl-mmio:0/constraint_0_power_limit_uw";
+	my $mmio2 = "$sys/class/powercap/intel-rapl-mmio:0/constraint_1_power_limit_uw";
 	write_file($pl1, "39000000\n");
 	write_file($pl2, "39000000\n");
-	my $boost_on = helper('boost', '1', '39000000', '39000000');
+	write_file($mmio1, "15000000\n");
+	write_file($mmio2, "25000000\n");
+	my $boost_on = helper('boost', '1');
 	ok($boost_on->{'ok'}, 'the power limit can be raised');
 	is($boost_on->{'supported'}, 1, 'and reports the limit is supported');
-	is(read_file($pl1), "55000000\n", 'on raises PL1 to the 55 W cap');
-	is(read_file($pl2), "55000000\n", 'and PL2 too');
-	helper('boost', '0', '39000000', '39000000');
-	is(read_file($pl1), "39000000\n", 'off restores the OEM PL1');
-	is(read_file($pl2), "39000000\n", 'and PL2');
+	is(read_file($pl1), "55000000\n", 'on raises the MSR PL1 to the 55 W cap');
+	is(read_file($pl2), "55000000\n", 'and the MSR PL2');
+	is(read_file($mmio1), "55000000\n", 'on raises the MMIO mirror too');
+	is(read_file($mmio2), "55000000\n", 'and its PL2');
+	is($boost_on->{'pl1'}, 55000000, 'the answer reports the effective raised limit');
+	helper('boost', '0');
+	is(read_file($pl1), "39000000\n", 'off restores the MSR boot PL1');
+	is(read_file($pl2), "39000000\n", 'and the MSR boot PL2');
+	is(read_file($mmio1), "15000000\n", 'off restores the MMIO boot PL1');
+	is(read_file($mmio2), "25000000\n", 'and the MMIO boot PL2');
 }
 
-# --- the domain captures the OEM pair and applies the switch ----------------
+# --- the domain asks the helper to write the switch ------------------------
 {
 	my $real = \&subs::power_helper;
+	my @calls;
 	no warnings 'redefine';
 	*subs::power_helper = sub {
-		my ($command, $on) = @_;
-		return { ok => 1, supported => 1, on => $on } if $command eq 'boost';
+		my ($command, @rest) = @_;
+		push @calls, [$command, @rest];
+		return { ok => 1, supported => 1, on => $rest[0] } if $command eq 'boost';
 		return { ok => 1 };
 	};
 	write_file("$sys/class/powercap/intel-rapl:0/constraint_0_power_limit_uw", "39000000\n");
@@ -451,9 +470,11 @@ sub helper {
 	my $on = subs::power_boost_apply(1);
 	ok($on->{'applied'}, 'the domain applies the boost');
 	is($on->{'on'}, 1, 'and reports it on');
-	is(subs::power_config()->{'power_limit'}{'pl1'}, 39000000, 'the OEM limit is captured');
+	is_deeply($calls[0], ['boost', 1], 'the helper is asked to raise every package domain');
+	ok(!defined subs::power_config()->{'power_limit'}{'pl1'}, 'the boot pair is kept by the helper, not the config');
 	my $off = subs::power_boost_apply(0);
 	is($off->{'on'}, 0, 'and turns it off');
+	is_deeply($calls[1], ['boost', 0], 'the helper is asked to put the boot pair back');
 	*subs::power_helper = $real;
 }
 

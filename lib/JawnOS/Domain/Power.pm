@@ -547,19 +547,31 @@ sub power_cpu_policies {
 	return @out;
 }
 
-# The RAPL package domain, picked by name so a machine whose intel-rapl:0 is
-# psys still finds the CPU's own limit.
-sub power_rapl_package {
+# The RAPL package domains, picked by name so a machine whose intel-rapl:0 is
+# psys still finds the CPU's own limit. A laptop often exposes both the MSR
+# domain (intel-rapl:0) and an MMIO mirror (intel-rapl-mmio:0); the embedded
+# controller enforces the MMIO one, so the effective limit is the lowest of the
+# domains and the boost switch has to raise all of them.
+sub power_rapl_domains {
 	my $root = &power_sysfs_root();
-	for my $dir (sort glob("$root/class/powercap/intel-rapl:*")) {
-		next unless -d $dir;
-		return $dir if &power_read("$dir/name") eq 'package-0';
+	my (%seen, @out);
+	for my $pattern ("$root/class/powercap/intel-rapl:*", "$root/class/powercap/intel-rapl-mmio:*") {
+		for my $dir (sort glob($pattern)) {
+			next unless -d $dir;
+			next unless &power_read("$dir/name") =~ /^package-/;
+			next unless -e "$dir/constraint_0_power_limit_uw" && -e "$dir/constraint_1_power_limit_uw";
+			my $real = eval { Cwd::realpath($dir) } || $dir;
+			next if $seen{$real}++;
+			push @out, $dir;
+		}
 	}
-	for my $dir (sort glob("$root/class/powercap/intel-rapl:*")) {
-		next unless -d $dir;
-		return $dir if &power_read("$dir/name") =~ /^package-/;
-	}
-	return undef;
+	return @out;
+}
+
+# The first package domain, kept for callers that only need one reading.
+sub power_rapl_package {
+	my @domains = &power_rapl_domains();
+	return @domains ? $domains[0] : undef;
 }
 
 sub power_cpu_read {
@@ -589,13 +601,30 @@ sub power_cpu_read {
 		power_limit_pl1 => undef,
 		power_limit_pl2 => undef,
 		power_limit_peak => undef,
+		power_limit_domains => [],
 	};
-	my $rapl = &power_rapl_package();
-	if ($rapl && -e "$rapl/constraint_0_power_limit_uw" && -e "$rapl/constraint_1_power_limit_uw") {
-		$cpu->{'power_limit_supported'} = 1;
-		$cpu->{'power_limit_pl1'} = &power_number("$rapl/constraint_0_power_limit_uw");
-		$cpu->{'power_limit_pl2'} = &power_number("$rapl/constraint_1_power_limit_uw");
-		$cpu->{'power_limit_peak'} = &power_number("$rapl/constraint_2_power_limit_uw");
+	# The effective limit is the lowest PL1 any package domain enforces: a laptop
+	# that exposes both the MSR and MMIO domains is held by whichever is smaller.
+	my @rapl = &power_rapl_domains();
+	if (@rapl) {
+		my (@pl1, @pl2, @peak, @keys);
+		for my $dir (@rapl) {
+			my $a = &power_number("$dir/constraint_0_power_limit_uw");
+			my $b = &power_number("$dir/constraint_1_power_limit_uw");
+			push @pl1, $a if defined $a;
+			push @pl2, $b if defined $b;
+			my $c = &power_number("$dir/constraint_2_power_limit_uw");
+			push @peak, $c if defined $c;
+			(my $key = $dir) =~ s{.*/}{};
+			push @keys, $key;
+		}
+		if (@pl1 && @pl2) {
+			$cpu->{'power_limit_supported'} = 1;
+			$cpu->{'power_limit_pl1'} = (sort { $a <=> $b } @pl1)[0];
+			$cpu->{'power_limit_pl2'} = (sort { $a <=> $b } @pl2)[0];
+			$cpu->{'power_limit_peak'} = (sort { $a <=> $b } @peak)[0] if @peak;
+			$cpu->{'power_limit_domains'} = \@keys;
+		}
 	}
 	return $cpu unless @policy;
 	my $first = $policy[0];
@@ -665,8 +694,9 @@ sub power_default_config {
 		},
 		# end is 0 until the person chooses a ceiling; the pack is left alone.
 		charge => { end => 0 },
-		# The OEM package power limit, captured the first time the app touches it
-		# so the boost switch can put the machine back where it booted.
+		# Older rows stored the OEM pair here; the helper now keeps the boot pair
+		# of every RAPL domain in /run. The field is kept so a carried config is
+		# still cleaned rather than dropped.
 		power_limit => {},
 		profiles => {},
 	};
@@ -1352,24 +1382,15 @@ sub power_plan_tick {
 	return &power_apply_plan($source, $wanted->{'plan'}, $wanted->{'limit'});
 }
 
-# The package power limit: the switch's write, and the OEM pair kept so off can
-# put the machine back. The first call captures the pair the firmware booted
-# with; a machine without intel-rapl is told by its reading and left alone.
+# The package power limit: the switch's write. The helper records the boot pair
+# of every RAPL package domain in /run and restores it when the switch is off;
+# a machine without intel-rapl is told by its reading and left alone.
 sub power_boost_apply {
 	my ($on) = @_;
 	$on = $on ? 1 : 0;
 	my $cpu = &power_cpu_read();
 	return { ok => 1, applied => 0, supported => 0 } unless $cpu->{'power_limit_supported'};
-	my $config = &power_config();
-	my $oem = ref $config->{'power_limit'} eq 'HASH' ? { %{ $config->{'power_limit'} } } : {};
-	if (!defined $oem->{'pl1'} || !defined $oem->{'pl2'}) {
-		return { ok => 1, applied => 0, supported => 1, error => 'the power limit could not be read' }
-			unless defined $cpu->{'power_limit_pl1'} && defined $cpu->{'power_limit_pl2'};
-		$oem = { pl1 => $cpu->{'power_limit_pl1'}, pl2 => $cpu->{'power_limit_pl2'} };
-		$config->{'power_limit'} = $oem;
-		$config = &power_config_save($config);
-	}
-	my $answer = &power_helper('boost', $on, $oem->{'pl1'}, $oem->{'pl2'});
+	my $answer = &power_helper('boost', $on);
 	return {
 		%{ ref $answer eq 'HASH' ? $answer : { ok => 0, error => 'the boost helper failed' } },
 		applied => (ref $answer eq 'HASH' && $answer->{'ok'} && !$answer->{'dry_run'}) ? 1 : 0,

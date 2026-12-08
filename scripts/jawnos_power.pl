@@ -58,6 +58,8 @@ my $LID_STATE = $ENV{'JAWNOS_POWER_LID_STATE'}
 	|| (length $HOME ? "$HOME/.local/state/jawnos/power-lid.json" : '');
 my $DEPTH_STATE = $ENV{'JAWNOS_POWER_DEPTH_STATE'}
 	|| (($ENV{'JAWNOS_POWER_RUN'} || '/run') . '/jawnos-power-mem-sleep.json');
+my $RAPL_STATE = $ENV{'JAWNOS_POWER_RAPL_STATE'}
+	|| (($ENV{'JAWNOS_POWER_RUN'} || '/run') . '/jawnos-power-rapl.json');
 
 # What each plan asks the machine to do. The governor list is a preference
 # order: the first one this kernel offers wins, so the same plan works on an
@@ -216,19 +218,30 @@ sub policies {
 	return @out;
 }
 
-# The RAPL package domain: the one whose PL1/PL2 are the CPU's own. On a laptop
-# it is intel-rapl:0; on a machine with several domains, pick the one the kernel
-# names package-0 (psys and the core/uncore sub-domains are not it).
+# Every RAPL package domain. A laptop often exposes both the MSR domain
+# (intel-rapl:0) and an MMIO mirror (intel-rapl-mmio:0); the embedded controller
+# enforces the MMIO one, so writing only the MSR domain can report success while
+# the EC keeps the lower limit. Collect every package domain, not just the first,
+# and let the caller write them all.
+sub rapl_domains {
+	my (%seen, @out);
+	for my $pattern ("$ROOT/class/powercap/intel-rapl:*", "$ROOT/class/powercap/intel-rapl-mmio:*") {
+		for my $dir (sort glob($pattern)) {
+			next unless -d $dir;
+			next unless trim(slurp("$dir/name")) =~ /^package-/;
+			next unless -e "$dir/constraint_0_power_limit_uw" && -e "$dir/constraint_1_power_limit_uw";
+			my $real = eval { Cwd::realpath($dir) } || $dir;
+			next if $seen{$real}++;
+			push @out, $dir;
+		}
+	}
+	return @out;
+}
+
+# The first package domain, kept for callers that only need one reading.
 sub rapl_package {
-	for my $dir (sort glob("$ROOT/class/powercap/intel-rapl:*")) {
-		next unless -d $dir;
-		return $dir if trim(slurp("$dir/name")) eq 'package-0';
-	}
-	for my $dir (sort glob("$ROOT/class/powercap/intel-rapl:*")) {
-		next unless -d $dir;
-		return $dir if trim(slurp("$dir/name")) =~ /^package-/;
-	}
-	return undef;
+	my @domains = rapl_domains();
+	return @domains ? $domains[0] : undef;
 }
 
 sub cpu_snapshot {
@@ -255,18 +268,36 @@ sub cpu_snapshot {
 		power_limit_pl1 => undef,
 		power_limit_pl2 => undef,
 		power_limit_peak => undef,
+		power_limit_domains => [],
 	};
 	# The firmware's answer is independent of cpufreq: read it before the policy
 	# check so a machine without a governor still reports its platform profile.
 	my $firmware = firmware_path();
 	$snapshot->{'firmware_profile'} = trim(slurp($firmware)) if $firmware;
 	$snapshot->{'firmware_profiles'} = firmware_choices();
-	my $rapl = rapl_package();
-	if ($rapl && -e "$rapl/constraint_0_power_limit_uw" && -e "$rapl/constraint_1_power_limit_uw") {
-		$snapshot->{'power_limit_supported'} = 1;
-		$snapshot->{'power_limit_pl1'} = number("$rapl/constraint_0_power_limit_uw");
-		$snapshot->{'power_limit_pl2'} = number("$rapl/constraint_1_power_limit_uw");
-		$snapshot->{'power_limit_peak'} = number("$rapl/constraint_2_power_limit_uw");
+	# The effective limit is the lowest PL1 any package domain enforces: a
+	# laptop that exposes both the MSR and MMIO domains is held by whichever is
+	# smaller, and the boost switch has to raise both to move it.
+	my @rapl = rapl_domains();
+	if (@rapl) {
+		my (@pl1, @pl2, @peak, @keys);
+		for my $dir (@rapl) {
+			my $a = number("$dir/constraint_0_power_limit_uw");
+			my $b = number("$dir/constraint_1_power_limit_uw");
+			push @pl1, $a if defined $a;
+			push @pl2, $b if defined $b;
+			my $c = number("$dir/constraint_2_power_limit_uw");
+			push @peak, $c if defined $c;
+			(my $key = $dir) =~ s{.*/}{};
+			push @keys, $key;
+		}
+		if (@pl1 && @pl2) {
+			$snapshot->{'power_limit_supported'} = 1;
+			$snapshot->{'power_limit_pl1'} = (sort { $a <=> $b } @pl1)[0];
+			$snapshot->{'power_limit_pl2'} = (sort { $a <=> $b } @pl2)[0];
+			$snapshot->{'power_limit_peak'} = (sort { $a <=> $b } @peak)[0] if @peak;
+			$snapshot->{'power_limit_domains'} = \@keys;
+		}
 	}
 	return $snapshot unless @policy;
 	$snapshot->{'governor'} = trim(slurp("$first/scaling_governor"));
@@ -538,47 +569,100 @@ sub status {
 	});
 }
 
+# The pair each package domain booted with, kept in /run so off can put every
+# domain back. /run is cleared on a reboot, which is exactly the lifetime of
+# "what the machine booted with".
+sub rapl_prior_read {
+	return {} unless length $RAPL_STATE;
+	my $data = eval { JSON::PP::decode_json(slurp($RAPL_STATE)) };
+	return ref $data eq 'HASH' ? $data : {};
+}
+
+sub rapl_prior_write {
+	my ($prior) = @_;
+	return 0 unless length $RAPL_STATE;
+	(my $dir = $RAPL_STATE) =~ s{/[^/]+$}{};
+	File::Path::make_path($dir) if length $dir;
+	open my $fh, '>', $RAPL_STATE or return 0;
+	print {$fh} $JSON->encode($prior);
+	close $fh;
+	return 1;
+}
+
+sub rapl_prior_clear {
+	unlink $RAPL_STATE if length $RAPL_STATE;
+	return 1;
+}
+
 # The package power limit (PL1/PL2) is the one CPU lever a laptop's firmware
 # often leaves writable even when the vendor's own interface does not bind. On
-# raises both to the platform's declared peak, capped at Intel's 55 W maximum
-# turbo power for the U-series; off restores the pair the domain captured. A
-# machine without intel-rapl says so instead of pretending it changed.
+# raises every package domain's PL1/PL2 to the platform's declared peak, capped
+# at Intel's 55 W maximum turbo power for the U-series; off restores each
+# domain's boot pair. Both the MSR domain and the MMIO mirror are written: the
+# embedded controller enforces the MMIO one on a laptop that exposes both, so
+# raising only the MSR limit moves nothing. A machine without intel-rapl says
+# so instead of pretending it changed.
 sub boost {
-	my ($on, $oem1, $oem2) = @_;
+	my ($on) = @_;
 	$on = defined $on ? $on : '';
 	return failure('the boost switch must be 0 or 1') unless $on =~ /^[01]$/;
 	$on += 0;
-	my $snapshot = cpu_snapshot();
-	my $rapl = rapl_package();
+	my @domains;
+	for my $dir (rapl_domains()) {
+		my $pl1 = number("$dir/constraint_0_power_limit_uw");
+		my $pl2 = number("$dir/constraint_1_power_limit_uw");
+		next unless defined $pl1 && defined $pl2;
+		(my $key = $dir) =~ s{.*/}{};
+		push @domains, {
+			dir => $dir,
+			key => $key,
+			pl1 => $pl1,
+			pl2 => $pl2,
+			peak => number("$dir/constraint_2_power_limit_uw"),
+		};
+	}
 	return emit({ ok => 1, supported => 0, reason => 'this machine exposes no package power limit' })
-		unless $snapshot->{'power_limit_supported'} && $rapl;
-	my $pl1 = $snapshot->{'power_limit_pl1'};
-	my $pl2 = $snapshot->{'power_limit_pl2'};
-	return emit({ ok => 0, supported => 1, error => 'the power limit could not be read' })
-		unless defined $pl1 && defined $pl2;
-	my $oem_ok = defined $oem1 && defined $oem2
-		&& $oem1 =~ /^\d+$/ && $oem2 =~ /^\d+$/ && $oem1 > 0 && $oem2 > 0;
-	my ($target1, $target2) = ($pl1, $pl2);
+		unless @domains;
+
+	my $prior = rapl_prior_read();
+	my $captured = 0;
 	if ($on) {
-		my $peak = $snapshot->{'power_limit_peak'};
-		$peak = 55000000 if !defined $peak || $peak <= 0;
-		$peak = 55000000 if $peak > 55000000;
-		my $base = $oem_ok ? $oem1 + 0 : $pl1;
-		$peak = $base if $peak < $base;
-		$target1 = $target2 = $peak;
+		for my $domain (@domains) {
+			next if ref $prior->{$domain->{'key'}} eq 'HASH';
+			$prior->{$domain->{'key'}} = { pl1 => $domain->{'pl1'}, pl2 => $domain->{'pl2'} };
+			$captured = 1;
+		}
+		my $saved = $captured && !$DRY ? rapl_prior_write($prior) : 1;
+		return emit({ ok => 0, error => 'permission', needs_sudo => 1, targets => [$RAPL_STATE] })
+			unless $saved;
 	}
-	elsif ($oem_ok) {
-		$target1 = $oem1 + 0;
-		$target2 = $oem2 + 0;
+
+	my @writes;
+	for my $domain (@domains) {
+		my $dir = $domain->{'dir'};
+		my ($target1, $target2);
+		if ($on) {
+			my $peak = $domain->{'peak'};
+			$peak = 55000000 if !defined $peak || $peak <= 0;
+			$peak = 55000000 if $peak > 55000000;
+			my $saved = $prior->{$domain->{'key'}};
+			my $base = ref $saved eq 'HASH' && defined $saved->{'pl1'} ? $saved->{'pl1'} : $domain->{'pl1'};
+			$peak = $base if $peak < $base;
+			$target1 = $target2 = $peak;
+		}
+		else {
+			my $saved = $prior->{$domain->{'key'}};
+			next unless ref $saved eq 'HASH' && defined $saved->{'pl1'} && defined $saved->{'pl2'};
+			$target1 = $saved->{'pl1'};
+			$target2 = $saved->{'pl2'};
+		}
+		push @writes, { path => "$dir/constraint_0_power_limit_uw", value => int($target1), kind => 'power_limit' };
+		push @writes, { path => "$dir/constraint_1_power_limit_uw", value => int($target2), kind => 'power_limit' };
 	}
-	else {
-		return emit({ ok => 1, supported => 1, on => 0, pl1 => $pl1, pl2 => $pl2, wrote => 0 });
-	}
-	my @writes = (
-		{ path => "$rapl/constraint_0_power_limit_uw", value => int($target1), kind => 'power_limit' },
-		{ path => "$rapl/constraint_1_power_limit_uw", value => int($target2), kind => 'power_limit' },
-	);
-	return emit({ ok => 1, dry_run => 1, supported => 1, on => $on, write => \@writes }) if $DRY;
+	my $keys = [ map { $_->{'key'} } @domains ];
+	return emit({ ok => 1, supported => 1, on => 0, wrote => 0, domains => $keys })
+		if !@writes;
+	return emit({ ok => 1, dry_run => 1, supported => 1, on => $on, write => \@writes, domains => $keys }) if $DRY;
 	my @unwritable = grep { !-w $_->{'path'} } @writes;
 	if (@unwritable) {
 		return emit({ ok => 0, error => 'permission', needs_sudo => 1, targets => [ map { $_->{'path'} } @unwritable ] });
@@ -588,6 +672,7 @@ sub boost {
 		push @failed, $write->{'path'} unless write_value($write->{'path'}, $write->{'value'});
 	}
 	return failure('could not write the power limit') if @failed;
+	rapl_prior_clear() if !$on;
 	my $after = cpu_snapshot();
 	emit({
 		ok => 1,
@@ -596,6 +681,7 @@ sub boost {
 		pl1 => $after->{'power_limit_pl1'},
 		pl2 => $after->{'power_limit_pl2'},
 		peak => $after->{'power_limit_peak'},
+		domains => $after->{'power_limit_domains'},
 	});
 }
 
