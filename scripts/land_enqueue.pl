@@ -20,6 +20,11 @@
 # keeps the queue position. A branch already running is refused, not queued
 # twice.
 #
+# After the ticket is written this nudges the installed coordinator unit
+# (sudo -n systemctl --no-block start) so the first wave starts now rather
+# than at the next timer tick; the timer stays the safety net. --no-kick (or
+# JAWNOS_LAND_NO_KICK=1) leaves it to the timer.
+#
 # Agents queue to the working branch: pass --trunk working. The default is main
 # for the owner's emergency and the tests.
 #
@@ -64,6 +69,7 @@ GetOptions(
 	'json'           => \$opt{'json'},
 	'wait'           => \$opt{'wait'},
 	'timeout=s'      => \$opt{'timeout'},
+	'no-kick'        => \$opt{'no_kick'},
 	'help'           => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
@@ -316,7 +322,8 @@ sub write_or_refresh {
 		$existing->{'not_before'} = 0;
 		LandQueue::write_ticket($dir, $existing);
 		my $pos = LandQueue::position($dir, $existing->{'id'});
-		output($existing, $pos, "refreshed $branch in ticket $existing->{'id'} (position $pos)");
+		my $kicked = kick_coordinator();
+		output($existing, $pos, "refreshed $branch in ticket $existing->{'id'} (position $pos)", $kicked);
 		return;
 	}
 
@@ -350,7 +357,22 @@ sub write_or_refresh {
 		event => 'enqueued', id => $id, branch => $branch, sha => $w->{'sha'},
 		box => $t->{'box'}, agent => $t->{'agent'}, remote => $t->{'remote'},
 	});
-	output($t, $pos, "queued $branch as ticket $id (position $pos)");
+	my $kicked = kick_coordinator();
+	output($t, $pos, "queued $branch as ticket $id (position $pos)", $kicked);
+}
+
+# The timer is the safety net; this makes the first ticket start now. systemd
+# refuses a second start of an active oneshot harmlessly, and the running drain
+# picks the new ticket up in its next pass. Only the non-interactive sudo path
+# is tried: a direct `systemctl start` of a system unit opens a polkit prompt,
+# and a password dialog on the user's screen is worse than the timer it saves.
+# A box without passwordless sudo, or without systemd, keeps the timer. A test
+# fixture sets LAND_TEST_DIR and must never reach the real unit.
+sub kick_coordinator {
+	return 0 if $opt{'no_kick'} || $ENV{'JAWNOS_LAND_NO_KICK'} || $ENV{'LAND_TEST_DIR'};
+	my ($rc) = LandQueue::run_cmd('sudo', '-n', 'systemctl', '--no-block', 'start',
+		'jawnos-land-coordinator.service');
+	return $rc == 0 ? 1 : 0;
 }
 
 sub agent_name {
@@ -360,15 +382,21 @@ sub agent_name {
 }
 
 sub output {
-	my ($t, $pos, $line) = @_;
+	my ($t, $pos, $line, $kicked) = @_;
 	# The ticket is not the landing: say where the verdict comes from, so nobody
 	# deletes the worktree while the coordinator is still working on it.
 	my $next = $opt{'wait'}
 		? "waiting up to $opt{'timeout'}s for the verdict"
-		: 'the coordinator drains it within a minute; '
-			. "`perl scripts/land_status.pl --branch $t->{'branch'}` is the verdict; "
-			. 'keep the worktree until it lands';
-	$next = 'the authority drains it; '
+		: ($kicked
+			? 'the coordinator was nudged and drains it now; '
+				. "`perl scripts/land_status.pl --branch $t->{'branch'}` is the verdict; "
+				. 'keep the worktree until it lands'
+			: 'the coordinator drains it within a minute; '
+				. "`perl scripts/land_status.pl --branch $t->{'branch'}` is the verdict; "
+				. 'keep the worktree until it lands');
+	$next = ($kicked
+			? 'the authority was nudged and drains it now; '
+			: 'the authority drains it; ')
 		. "`perl scripts/land_status.pl --authority <host> --branch $t->{'branch'}` is the verdict; "
 		. 'keep the worktree until it lands'
 		if $t->{'remote'} && !$opt{'wait'};
@@ -401,11 +429,14 @@ sub usage {
 land_enqueue.pl - put one committed branch in the landing queue
   perl scripts/land_enqueue.pl [--branch B] [--reason TEXT] [--agent NAME]
                                [--trunk main] [--max-queue 12] [--json]
-                               [--wait] [--timeout 300]
+                               [--wait] [--timeout 300] [--no-kick]
                                [--authority HOST] [--authority-root PATH]
                                [--authority-port 8022]
   --wait holds this call until the ticket lands (exit 0), is refused (exit 1)
   or --timeout seconds pass (exit 2). --json cannot be combined with --wait.
+  Writing the ticket nudges the coordinator unit to start a wave now
+  (sudo -n systemctl); --no-kick (or JAWNOS_LAND_NO_KICK=1) leaves that to
+  the timer.
   Run it from the worktree whose branch you want landed. --authority hands the
   ticket to another checkout (default root $HOME/jawnos there, ssh port 8022).
   --remote is the authority's own half and is normally not run by hand.

@@ -208,6 +208,11 @@ by the authority's copy over ssh instead, so a worker box never owns a second qu
 (`scripts/land_coordinator.pl`) drains the queue in **waves** on the box that owns the primary
 checkout and the master — the authority:
 
+- **The first ticket starts now.** After writing a ticket, `land_enqueue.pl` nudges the installed
+  `jawnos-land-coordinator.service` (`sudo -n systemctl --no-block start`), so a drain begins
+  without waiting for the timer. A wave already in flight makes the nudge a harmless no-op and the
+  running drain picks the ticket up in its next pass; the timer remains the safety net. `--no-kick`
+  (or `JAWNOS_LAND_NO_KICK=1`) leaves the timer in charge.
 - **One suite per wave.** It rebases the wave's branches onto a growing tip in a scratch worktree,
   drops each branch's `VERSION` hunk, bumps once per branch, regenerates the generated indexes at the
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes

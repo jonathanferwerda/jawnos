@@ -159,7 +159,7 @@ sub enqueue {
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	my $cwd = getcwd();
 	chdir $wt or die "chdir $wt: $!";
-	my ($rc, $out) = sh($^X, 'scripts/land_enqueue.pl', '--json', @args);
+	my ($rc, $out) = sh($^X, 'scripts/land_enqueue.pl', '--json', '--no-kick', @args);
 	chdir $cwd or die "chdir back: $!";
 	return ($rc, $out);
 }
@@ -169,7 +169,7 @@ sub enqueue_wait {
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	my $cwd = getcwd();
 	chdir $wt or die "chdir $wt: $!";
-	my ($rc, $out) = sh($^X, 'scripts/land_enqueue.pl', '--wait', @args);
+	my ($rc, $out) = sh($^X, 'scripts/land_enqueue.pl', '--wait', '--no-kick', @args);
 	chdir $cwd or die "chdir back: $!";
 	return ($rc, $out);
 }
@@ -862,6 +862,39 @@ subtest 'enqueue refuses dirty, primary, already-merged and full queues' => sub 
 	my ($full, $fout) = enqueue($f, $f->{'wt1'}, '--max-queue', '1');
 	is($full, 1, 'a full queue refuses another ticket');
 	is(ticket_json($fout)->{'reason_class'}, 'queue_full', 'and says the queue is full');
+};
+
+subtest 'enqueue nudges the coordinator so the first wave starts now' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	# The real unit must never start from a test: a fake sudo on PATH records
+	# the nudge without reaching systemctl.
+	my $bin = "$f->{'dir'}/bin";
+	make_path($bin);
+	my $log = "$f->{'dir'}/sudo.log";
+	write_file("$bin/sudo", "#!/bin/sh\nprintf '%s\\n' \"\$*\" >> '$log'\nexit 0\n");
+	chmod 0755, "$bin/sudo" or die "chmod sudo: $!";
+
+	my $cwd = getcwd();
+	# enqueue itself does not read LAND_TEST_DIR; clearing it lets this one test
+	# exercise the nudge while every other helper keeps the real unit untouched.
+	delete local $ENV{'LAND_TEST_DIR'};
+	local $ENV{'PATH'} = "$bin:$ENV{'PATH'}";
+	delete local $ENV{'JAWNOS_LAND_NO_KICK'};
+	chdir $f->{'wt1'} or die "chdir worktree: $!";
+	my ($rc, $out) = sh($^X, 'scripts/land_enqueue.pl', '--json');
+	is($rc, 0, 'the branch enqueues') or diag($out);
+	is_deeply([ lines($log) ], ['-n systemctl --no-block start jawnos-land-coordinator.service'],
+		'and nudges the coordinator without blocking');
+	like($out, qr/drains it now/, 'the ticket says the wave starts now');
+
+	unlink $log;
+	my ($nrc, $nout) = sh($^X, 'scripts/land_enqueue.pl', '--json', '--no-kick');
+	chdir $cwd or die "chdir back: $!";
+	is($nrc, 0, 're-enqueueing with --no-kick is fine') or diag($nout);
+	ok(!-e $log, '--no-kick leaves the timer as the trigger');
+	like($nout, qr/drains it within a minute/, 'and the ticket names the timer');
 };
 
 # --- a dead coordinator's running ticket is requeued ----------------------

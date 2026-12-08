@@ -26,4 +26,7 @@ The service checks `~/.president/control` first. While the tree is up it prints
 ## jawnos-land-*
 
 The landing coordinator, promotion and warden units. Their install and
-authority rules are in `docs/AGENTS-concurrency.md`.
+authority rules are in `docs/AGENTS-concurrency.md`. The coordinator is
+timer-driven, but `land_enqueue.pl` nudges it so a new ticket starts a wave
+now; the timer is the safety net and the trigger on a box that cannot start
+the unit.
