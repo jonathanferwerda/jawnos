@@ -1,27 +1,36 @@
 package JawnOS::Stage::Store;
 
-# Stage's first store: scenes, modes and runs kept as settings collections.
+# Stage's store: scenes, modes and runs kept in real tables.
 #
-# The roadmap proposes real `stage_scene`/`stage_mode`/`stage_run` tables
-# (docs/stage-roadmap.md §10.1) and allows a first cut as a setting, the way the
-# audio plan and the cards lists started. This is that first cut. Every entry is
-# a JSON value on the settings table, so the house's existing sync, backup and
-# per-device scope rules apply without a migration:
+# This began as three JSON collections on the settings table (docs/stage-roadmap.md
+# §10.1 allowed that first cut) and was migrated to `stage_scene`, `stage_mode` and
+# `stage_run` without changing a single caller. The public API is still
+# `stage_scene_list/get/save`, `stage_mode_list/get/save`, `stage_run_list/save`
+# and `stage_store_machine`, and a scene/mode/run is still the same hash it always
+# was: a scene is `{ name, kind, room, mode, modes, params, steps, version, updated }`
+# and the JSON payloads are unchanged in shape.
 #
-#   app => 'stage', setting => 'stage_scene', device => 'all'
-#   app => 'stage', setting => 'stage_mode',  device => 'all'
-#   app => 'stage', setting => 'stage_run',   device => <current signatorial>
+# Scope follows the roadmap (§10.4): scene and mode definitions are house-wide, a
+# run belongs to the machine that ran it (`machine = stage_store_machine()`).
+# Every table carries `uuid`, `server_time` and `ost`, so `sync_table_list` finds
+# it automatically - there is no separate sync list to edit.
 #
-# Definitions are house-wide; a run is the machine that ran it. The public API
-# (`stage_scene_list/get/save`, `stage_mode_list/save`, `stage_run_list/save`)
-# is deliberately table-shaped so the later migration can replace the storage
-# under it without changing a caller: a scene is already a named hash with a
-# `name`, `kind`, `room`, `mode`, `modes`, `params` and `steps` array.
+# Two behaviours are deliberately kept from the settings cut:
 #
-# The seeded scenes are returned when no scene row exists yet. They are *not*
-# written by a read; the first save writes the seed plus the new scene, so a GET
-# stays a GET. A later slice that can delete every scene will need a tombstone or
-# the real table, because an empty stored list currently reads as "seed me".
+#   * An empty scene/mode table reads as the seed (three scenes, the compiled
+#     mode catalogue). A read never writes the seed; the first save writes the
+#     whole seed list plus the new row, so the samples survive until a later
+#     delete/tombstone slice.
+#   * A save may carry the whole record or only the fields it changes; omitted
+#     `steps`/`modes`/`params` are kept, not silently cleared. `version` moves on
+#     and `updated` is stamped.
+#
+# The old settings rows are still read, never deleted: an empty table is
+# backfilled from them once, and a legacy row keeps contributing any *new* name
+# the tables do not already hold (a peer that predates the tables can still add a
+# mode). The table wins for every name it contains. The remaining cross-version
+# caveat - an old peer editing a row the table already holds is ignored - is
+# documented in docs/stage-tables.md.
 #
 # The resolver in JawnOS::Stage::Mode remains the authority on a mode's
 # precedence and validation. `stage_mode_list`/`stage_mode_save` are the stored
@@ -33,6 +42,155 @@ use strict;
 use warnings;
 
 use Mojo::JSON qw(decode_json encode_json);
+
+# The tables this module owns. They are created lazily and idempotently so a
+# script or a test that calls the store before the boot migration still works;
+# the same statements live in database/schema.sql and Domain::Migrations.
+my @SCHEMA = (
+	'CREATE TABLE IF NOT EXISTS stage_scene (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		kind VARCHAR(25),
+		room VARCHAR(255),
+		mode VARCHAR(25),
+		payload LONGTEXT,
+		position INTEGER,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_scene ON stage_scene (name, room)',
+	'CREATE TABLE IF NOT EXISTS stage_mode (
+		uuid VARCHAR(255) unique,
+		name VARCHAR(255),
+		layer VARCHAR(25),
+		priority INTEGER,
+		"values" LONGTEXT,
+		constraints LONGTEXT,
+		version INTEGER,
+		updated VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_mode ON stage_mode (name)',
+	'CREATE TABLE IF NOT EXISTS stage_run (
+		uuid VARCHAR(255) unique,
+		scene VARCHAR(255),
+		room VARCHAR(255),
+		mode VARCHAR(25),
+		requested VARCHAR(255),
+		started VARCHAR(25),
+		finished VARCHAR(25),
+		ok INTEGER,
+		resolved LONGTEXT,
+		steps LONGTEXT,
+		result LONGTEXT,
+		machine VARCHAR(255),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_stage_run ON stage_run (machine, started)',
+);
+
+my $SCHEMA_READY = 0;
+
+sub _ensure_schema {
+	return 1 if $SCHEMA_READY;
+	my $ok = 1;
+	for my $sql (@SCHEMA) {
+		my $ran = eval { &subs::db_query($sql); 1 };
+		$ok = 0 unless $ran;
+	}
+	$SCHEMA_READY = 1 if $ok;
+	return $ok;
+}
+
+# ---------------------------------------------------------------- small helpers
+
+sub _now {
+	my $now = eval { &subs::rightNow() };
+	return defined $now && !ref $now ? $now : time() * 1000;
+}
+
+sub _uuid {
+	my $uuid = eval { &subs::random_string_creator(15) };
+	return defined $uuid && !ref $uuid && length $uuid ? $uuid : sprintf('%015d', int(rand(1e15)));
+}
+
+sub _decode_hash {
+	my ($raw) = @_;
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $hash = eval { decode_json($raw) };
+	return ref $hash eq 'HASH' ? $hash : {};
+}
+
+sub _decode_list {
+	my ($raw) = @_;
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my $list = eval { decode_json($raw) };
+	return [] unless ref $list eq 'ARRAY';
+	return [ grep { ref $_ eq 'HASH' } @{ $list } ];
+}
+
+sub _text {
+	my ($value) = @_;
+	return '' if !defined $value || ref $value;
+	$value = "$value";
+	$value =~ s/^\s+|\s+$//g;
+	return $value;
+}
+
+# The identity a run belongs to. Definitions are house-wide; a run is this
+# machine's own record, so the row carries the signatorial. A house whose
+# identity is not established yet still gets a usable local key.
+sub stage_store_machine {
+	my $sign = eval { &subs::signatorial_designer() };
+	$sign = '' unless defined $sign && !ref $sign;
+	$sign =~ s/^\s+|\s+$//g;
+	return length $sign ? $sign : 'local';
+}
+
+# The legacy settings row for a collection. Never written; read for the one-time
+# backfill and the additive overlay described above.
+sub _legacy_list {
+	my ($setting, $device) = @_;
+	$device = 'all' unless defined $device && length $device;
+	my $raw = eval {
+		&subs::setting_grabber({
+			app     => 'stage',
+			setting => $setting,
+			device  => $device,
+		});
+	};
+	return _decode_list((defined $raw && !ref $raw) ? "$raw" : '');
+}
+
+# A scene key is the stored name in the house's own spelling. A person and the
+# Guide may name a scene either way ("Watch Movie" or "watch_movie").
+sub _scene_key {
+	my ($name) = @_;
+	return '' if !defined $name || ref $name;
+	my $key = eval { &subs::unformat_name($name) };
+	return $key if defined $key && !ref $key;
+	$name = "$name";
+	$name = lc $name;
+	$name =~ s/[\x00-\x1f\x7f]+//g;
+	$name =~ s/\s+/_/g;
+	$name =~ s/_+/_/g;
+	$name =~ s/^_+|_+$//g;
+	return $name;
+}
+
+sub _scene_match {
+	my ($scene, $key, $room_key) = @_;
+	return 0 unless ref $scene eq 'HASH';
+	return 0 unless _scene_key($scene->{'name'} // '') eq $key;
+	return 1 unless length $room_key;
+	return _scene_key($scene->{'room'} // '') eq $room_key ? 1 : 0;
+}
+
+# ------------------------------------------------------------------- scenes
 
 # Seeded scenes are data, not code: a room, a room mode and an ordered step list.
 # watch_movie and party are no-op step lists for now (the mode resolves at the
@@ -73,74 +231,105 @@ sub stage_scene_seed {
 	return \@scenes;
 }
 
-# The identity a run belongs to. Definitions are house-wide; a run is this
-# machine's own record, so the settings row carries the signatorial. A house
-# whose identity is not established yet still gets a usable local key.
-sub stage_store_machine {
-	my $sign = eval { &subs::signatorial_designer() };
-	$sign = '' unless defined $sign && !ref $sign;
-	$sign =~ s/^\s+|\s+$//g;
-	return length $sign ? $sign : 'local';
+# The stored scene from a row: the JSON payload is authoritative for the parts
+# with no column (modes/params/steps and any later field), the columns carry the
+# indexed keys and the version. `uuid`/`position` are storage, not API.
+sub _scene_from_row {
+	my ($row) = @_;
+	my $scene = _decode_hash($row->{'payload'});
+	$scene->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+	$scene->{'kind'} = $row->{'kind'} if defined $row->{'kind'} && length $row->{'kind'};
+	$scene->{'room'} = $row->{'room'} if defined $row->{'room'} && !ref $row->{'room'};
+	$scene->{'mode'} = $row->{'mode'} if defined $row->{'mode'} && length $row->{'mode'};
+	$scene->{'version'} = 0 + $row->{'version'} if defined $row->{'version'};
+	$scene->{'updated'} = $row->{'updated'} if defined $row->{'updated'} && length $row->{'updated'};
+	$scene->{'kind'} = 'home' unless defined $scene->{'kind'} && !ref $scene->{'kind'} && length $scene->{'kind'};
+	$scene->{'room'} = '' unless defined $scene->{'room'} && !ref $scene->{'room'};
+	$scene->{'mode'} = 'movie' unless defined $scene->{'mode'} && !ref $scene->{'mode'} && length $scene->{'mode'};
+	return $scene;
 }
 
-# ---- the raw collection ----------------------------------------------------
-
-sub _raw {
-	my ($setting, $device) = @_;
-	$device = 'all' unless defined $device && length $device;
-	my $raw = eval {
-		&subs::setting_grabber({
-			app     => 'stage',
-			setting => $setting,
-			device  => $device,
-		});
-	};
-	return (defined $raw && !ref $raw) ? "$raw" : '';
+# The column values for a scene. `position` is only set on an insert; an update
+# keeps the stored order.
+sub _scene_row {
+	my ($scene, $position, $uuid) = @_;
+	my %payload = %{ $scene };
+	delete @payload{qw(name kind room mode version updated position server_time ost)};
+	my %row = (
+		name    => $scene->{'name'},
+		kind    => (defined $scene->{'kind'} && !ref $scene->{'kind'} && length $scene->{'kind'}) ? $scene->{'kind'} : 'home',
+		room    => (defined $scene->{'room'} && !ref $scene->{'room'}) ? $scene->{'room'} : '',
+		mode    => (defined $scene->{'mode'} && !ref $scene->{'mode'} && length $scene->{'mode'}) ? $scene->{'mode'} : 'movie',
+		payload => encode_json(\%payload),
+	);
+	$row{'position'} = $position if defined $position;
+	$row{'uuid'} = $uuid if defined $uuid && length $uuid;
+	$row{'version'} = 0 + $scene->{'version'} if defined $scene->{'version'} && !ref $scene->{'version'};
+	$row{'updated'} = $scene->{'updated'} if defined $scene->{'updated'} && !ref $scene->{'updated'} && length $scene->{'updated'};
+	return \%row;
 }
 
-sub _list_from_raw {
-	my ($raw) = @_;
-	return [] unless defined $raw && length $raw;
-	my $list = eval { decode_json($raw) };
-	return [] unless ref $list eq 'ARRAY';
-	return [ grep { ref $_ eq 'HASH' } @{ $list } ];
+sub _scene_count {
+	my $row = eval { &subs::db_query('select count(*) as c from stage_scene')->hashes->[0] };
+	return $row ? 0 + ($row->{'c'} || 0) : 0;
 }
 
-sub _write {
-	my ($setting, $device, $list) = @_;
-	my $ok = eval {
-		&subs::setting_setter({
-			app     => 'stage',
-			setting => $setting,
-			device  => $device,
-			value   => encode_json($list),
-		});
-		1;
-	};
-	return $ok ? 1 : 0;
-}
-
-# A scene key is the stored name in the house's own spelling. A person and the
-# Guide may name a scene either way ("Watch Movie" or "watch_movie").
-sub _scene_key {
+sub _scene_exists {
 	my ($name) = @_;
-	$name = eval { &subs::unformat_name($name) } // '';
-	return $name;
+	my $row = eval { &subs::db_query('select 1 from stage_scene where name = ? limit 1', $name)->hashes->[0] };
+	return $row ? 1 : 0;
 }
 
-sub _scene_match {
-	my ($scene, $key, $room_key) = @_;
-	return 0 unless ref $scene eq 'HASH';
-	return 0 unless _scene_key($scene->{'name'} // '') eq $key;
-	return 1 unless length $room_key;
-	return _scene_key($scene->{'room'} // '') eq $room_key ? 1 : 0;
+sub _scene_insert {
+	my ($scene, $position) = @_;
+	my $row = _scene_row($scene, $position, ($scene->{'uuid'} // _uuid()));
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_scene', $row) ? 1 : 0 } ? 1 : 0;
 }
 
-# The stored scenes, or the seed when the row is absent. The caller gets a fresh
-# list (a decoded JSON tree or a new seed), so it can edit its copy freely.
+sub _scene_update {
+	my ($scene, $name) = @_;
+	my $row = _scene_row($scene, undef, undef);
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_update('stage_scene', $row, { name => $name }) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _scene_rows {
+	my $rows = eval { &subs::db_query('select * from stage_scene order by position, rowid')->hashes } || [];
+	return [ map { _scene_from_row($_) } @{ $rows } ];
+}
+
+# Copy the old settings collection into the empty table once. It does not write
+# the seed; a save is what creates seed rows.
+sub _backfill_scenes {
+	return if _scene_count() > 0;
+	my $legacy = _legacy_list('stage_scene', 'all');
+	return unless @{ $legacy };
+	my $position = 0;
+	for my $scene ( @{ $legacy } ) {
+		next unless ref $scene eq 'HASH';
+		_scene_insert($scene, $position++);
+	}
+	return;
+}
+
+# The stored scenes, plus any legacy-only name, or the seed when nothing exists.
+# The caller gets a fresh list, so it can edit its copy freely.
 sub stage_scene_list {
-	my @stored = @{ _list_from_raw(_raw('stage_scene')) };
-	return \@stored if @stored;
+	_ensure_schema();
+	_backfill_scenes();
+
+	my $list = _scene_rows();
+	my %have = map { _scene_key($_->{'name'} // '') => 1 } @{ $list };
+	for my $legacy ( @{ _legacy_list('stage_scene', 'all') } ) {
+		my $key = _scene_key($legacy->{'name'} // '');
+		next unless length $key;
+		next if $have{$key}++;
+		push @{ $list }, $legacy;
+	}
+	return $list if @{ $list };
 	return stage_scene_seed();
 }
 
@@ -155,7 +344,7 @@ sub stage_scene_get {
 }
 
 # Save one scene, keyed by its name. The first save starts from the seed when the
-# row is absent, so the three sample scenes stay until a later slice can delete
+# table is empty, so the three sample scenes stay until a later slice can delete
 # them. A save replaces the same name in place and increments `version`.
 sub stage_scene_save {
 	my ($scene) = @_;
@@ -163,6 +352,9 @@ sub stage_scene_save {
 
 	my $name = _scene_key($scene->{'name'} // '');
 	return { ok => 0, error => 'a scene needs a name' } unless length $name;
+
+	_ensure_schema();
+	_backfill_scenes();
 
 	my $list = stage_scene_list();
 	my $saved;
@@ -180,7 +372,7 @@ sub stage_scene_save {
 		$merged{'params'} = [] unless ref $merged{'params'} eq 'ARRAY';
 		$merged{'steps'} = [] unless ref $merged{'steps'} eq 'ARRAY';
 		$merged{'version'} = 0 + ($row->{'version'} // 0) + 1;
-		$merged{'updated'} = &subs::rightNow();
+		$merged{'updated'} = _now();
 		%{ $row } = %merged;
 		$saved = $row;
 		last;
@@ -195,24 +387,50 @@ sub stage_scene_save {
 		$fresh{'params'} = [] unless ref $fresh{'params'} eq 'ARRAY';
 		$fresh{'steps'} = [] unless ref $fresh{'steps'} eq 'ARRAY';
 		$fresh{'version'} = 1;
-		$fresh{'updated'} = &subs::rightNow();
+		$fresh{'updated'} = _now();
 		push @{ $list }, \%fresh;
 		$saved = $list->[-1];
 	}
 
-	return { ok => 0, error => 'the scene could not be saved' }
-		unless _write('stage_scene', 'all', $list);
+	my $ok;
+	if (_scene_count() == 0) {
+		# First save: the seed (or the legacy rows) plus the new scene.
+		my $position = 0;
+		$ok = 1;
+		for my $row ( @{ $list } ) {
+			$ok = 0 unless _scene_insert($row, $position++);
+		}
+	}
+	elsif (_scene_exists($name)) {
+		$ok = _scene_update($saved, $name);
+	}
+	else {
+		$ok = _scene_insert($saved, _scene_count());
+	}
+
+	return { ok => 0, error => 'the scene could not be saved' } unless $ok;
 	return { ok => 1, scene => $saved, count => scalar @{ $list } };
 }
 
-# ---- modes ----------------------------------------------------------------
+# -------------------------------------------------------------------- modes
 
 # The compiled table is the first catalogue, the same way the seed is the first
 # scene list. A stored mode overrides its compiled names for the page and the
 # future console; the resolver still owns the effective values.
 sub stage_mode_list {
-	my @stored = @{ _list_from_raw(_raw('stage_mode')) };
-	return \@stored if @stored;
+	_ensure_schema();
+	_backfill_modes();
+
+	my $list = _mode_rows();
+	my %have = map { _scene_key($_->{'name'} // '') => 1 } @{ $list };
+	for my $legacy ( @{ _legacy_list('stage_mode', 'all') } ) {
+		my $key = _scene_key($legacy->{'name'} // '');
+		next unless length $key;
+		next if $have{$key}++;
+		push @{ $list }, $legacy;
+	}
+	return $list if @{ $list };
+
 	require JawnOS::Stage::Mode;
 	my %definitions = JawnOS::Stage::Mode::stage_mode_definitions();
 	return [
@@ -231,6 +449,86 @@ sub stage_mode_get {
 	return $mode;
 }
 
+# A mode row keeps its compiled/edited definition in `values` as one flat JSON
+# object, so the read rebuilds exactly the keys the caller saved. `layer` is the
+# indexed key; `priority` is storage order and is never exposed (the resolver
+# rejects an unknown definition key). `constraints` is reserved for a later split
+# of the constraint vocabulary and is only restored when the caller set it.
+sub _mode_from_row {
+	my ($row) = @_;
+	my $mode = _decode_hash($row->{'values'});
+	my $constraints = _decode_hash($row->{'constraints'});
+	$mode->{'constraints'} = $constraints if %{ $constraints };
+	$mode->{'name'} = $row->{'name'} if defined $row->{'name'} && length $row->{'name'};
+	$mode->{'layer'} = $row->{'layer'} if defined $row->{'layer'} && length $row->{'layer'};
+	$mode->{'version'} = 0 + $row->{'version'} if defined $row->{'version'};
+	$mode->{'updated'} = $row->{'updated'} if defined $row->{'updated'} && length $row->{'updated'};
+	$mode->{'layer'} = 'room' unless defined $mode->{'layer'} && !ref $mode->{'layer'} && length $mode->{'layer'};
+	return $mode;
+}
+
+sub _mode_row {
+	my ($mode, $position, $uuid) = @_;
+	my %values = %{ $mode };
+	my $constraints = ref $values{'constraints'} eq 'HASH' ? delete $values{'constraints'} : undef;
+	delete @values{qw(name layer version updated server_time ost uuid)};
+	my %row = (
+		name   => $mode->{'name'},
+		layer  => (defined $mode->{'layer'} && !ref $mode->{'layer'} && length $mode->{'layer'}) ? $mode->{'layer'} : 'room',
+		values => encode_json(\%values),
+	);
+	$row{'priority'} = $position if defined $position;
+	$row{'constraints'} = encode_json($constraints) if $constraints;
+	$row{'uuid'} = $uuid if defined $uuid && length $uuid;
+	$row{'version'} = 0 + $mode->{'version'} if defined $mode->{'version'} && !ref $mode->{'version'};
+	$row{'updated'} = $mode->{'updated'} if defined $mode->{'updated'} && !ref $mode->{'updated'} && length $mode->{'updated'};
+	return \%row;
+}
+
+sub _mode_count {
+	my $row = eval { &subs::db_query('select count(*) as c from stage_mode')->hashes->[0] };
+	return $row ? 0 + ($row->{'c'} || 0) : 0;
+}
+
+sub _mode_exists {
+	my ($name) = @_;
+	my $row = eval { &subs::db_query('select 1 from stage_mode where name = ? limit 1', $name)->hashes->[0] };
+	return $row ? 1 : 0;
+}
+
+sub _mode_insert {
+	my ($mode, $position) = @_;
+	my $row = _mode_row($mode, $position, ($mode->{'uuid'} // _uuid()));
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_mode', $row) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _mode_update {
+	my ($mode, $name) = @_;
+	my $row = _mode_row($mode, undef, undef);
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_update('stage_mode', $row, { name => $name }) ? 1 : 0 } ? 1 : 0;
+}
+
+sub _mode_rows {
+	my $rows = eval { &subs::db_query('select * from stage_mode order by priority, rowid')->hashes } || [];
+	return [ map { _mode_from_row($_) } @{ $rows } ];
+}
+
+sub _backfill_modes {
+	return if _mode_count() > 0;
+	my $legacy = _legacy_list('stage_mode', 'all');
+	return unless @{ $legacy };
+	my $position = 0;
+	for my $mode ( @{ $legacy } ) {
+		next unless ref $mode eq 'HASH';
+		_mode_insert($mode, $position++);
+	}
+	return;
+}
+
 sub stage_mode_save {
 	my ($mode) = @_;
 	return { ok => 0, error => 'a mode must be an object' } unless ref $mode eq 'HASH';
@@ -238,55 +536,172 @@ sub stage_mode_save {
 	my $name = _scene_key($mode->{'name'} // '');
 	return { ok => 0, error => 'a mode needs a name' } unless length $name;
 
+	_ensure_schema();
+	_backfill_modes();
+
 	my $list = stage_mode_list();
-	my $found;
+	my $saved;
 	for my $row ( @{ $list } ) {
 		next unless _scene_key($row->{'name'} // '') eq $name;
 		my %merged = (%{ $row }, %{ $mode });
 		$merged{'name'} = $name;
 		$merged{'version'} = 0 + ($row->{'version'} // 0) + 1;
-		$merged{'updated'} = &subs::rightNow();
+		$merged{'updated'} = _now();
 		%{ $row } = %merged;
-		$found = 1;
+		$saved = $row;
 		last;
 	}
-	unless ($found) {
-		my %saved = %{ $mode };
-		$saved{'name'} = $name;
-		$saved{'layer'} = 'room' unless defined $saved{'layer'} && length $saved{'layer'};
-		$saved{'version'} = 1;
-		$saved{'updated'} = &subs::rightNow();
-		push @{ $list }, \%saved;
+	unless ($saved) {
+		my %fresh = %{ $mode };
+		$fresh{'name'} = $name;
+		$fresh{'layer'} = 'room' unless defined $fresh{'layer'} && length $fresh{'layer'};
+		$fresh{'version'} = 1;
+		$fresh{'updated'} = _now();
+		push @{ $list }, \%fresh;
+		$saved = $list->[-1];
 	}
 
-	return { ok => 0, error => 'the mode could not be saved' }
-		unless _write('stage_mode', 'all', $list);
+	my $ok;
+	if (_mode_count() == 0) {
+		my $position = 0;
+		$ok = 1;
+		for my $row ( @{ $list } ) {
+			$ok = 0 unless _mode_insert($row, $position++);
+		}
+	}
+	elsif (_mode_exists($name)) {
+		$ok = _mode_update($saved, $name);
+	}
+	else {
+		$ok = _mode_insert($saved, _mode_count());
+	}
+
+	return { ok => 0, error => 'the mode could not be saved' } unless $ok;
 	return { ok => 1, mode => (stage_mode_get($name) // {}), count => scalar @{ $list } };
 }
 
-# ---- runs -----------------------------------------------------------------
+# --------------------------------------------------------------------- runs
 
-# Newest first. A run is this machine's record, so the settings row is keyed by
-# the signatorial, not 'all'.
+# A run hash has many shapes (the runner adds `mode`, `resolved`, `steps`,
+# `facts`, `music`). The whole hash is kept in `result` so the read gives back
+# exactly what was saved; the scalar columns are the indexed keys and the pieces
+# a later view may query. `uuid`/`server_time`/`ost` are storage only.
+sub _run_mode_name {
+	my ($mode) = @_;
+	return _text($mode) if defined $mode && !ref $mode;
+	return _text($mode->{'mode'}) if ref $mode eq 'HASH';
+	return '';
+}
+
+sub _run_from_row {
+	my ($row) = @_;
+	my $run = _decode_hash($row->{'result'});
+	$run->{'scene'} = $row->{'scene'} if !defined $run->{'scene'} && defined $row->{'scene'};
+	$run->{'room'} = $row->{'room'} if !defined $run->{'room'} && defined $row->{'room'};
+	$run->{'requested'} = $row->{'requested'} if !defined $run->{'requested'} && defined $row->{'requested'} && length $row->{'requested'};
+	$run->{'started'} = $row->{'started'} if !defined $run->{'started'} && defined $row->{'started'};
+	$run->{'finished'} = $row->{'finished'} if !defined $run->{'finished'} && defined $row->{'finished'};
+	$run->{'ok'} = 0 + $row->{'ok'} if !defined $run->{'ok'} && defined $row->{'ok'};
+	$run->{'machine'} = $row->{'machine'} if !defined $run->{'machine'} && defined $row->{'machine'} && length $row->{'machine'};
+	$run->{'resolved'} = _decode_hash($row->{'resolved'}) if !ref $run->{'resolved'} && defined $row->{'resolved'};
+	$run->{'steps'} = _decode_list($row->{'steps'}) if !ref $run->{'steps'} && defined $row->{'steps'};
+	return $run;
+}
+
+sub _run_row {
+	my ($run, $machine) = @_;
+	my %result = %{ $run };
+	delete @result{qw(uuid server_time ost)};
+	my %row = (
+		scene    => _text($run->{'scene'}),
+		room     => _text($run->{'room'}),
+		mode     => _run_mode_name($run->{'mode'}),
+		requested => _text($run->{'requested'}),
+		started  => (defined $run->{'started'} && !ref $run->{'started'}) ? "$run->{'started'}" : '',
+		finished => (defined $run->{'finished'} && !ref $run->{'finished'}) ? "$run->{'finished'}" : '',
+		ok       => $run->{'ok'} ? 1 : 0,
+		result   => encode_json(\%result),
+		machine  => $machine,
+	);
+	$row{'resolved'} = encode_json($run->{'resolved'}) if ref $run->{'resolved'} eq 'HASH';
+	$row{'steps'} = encode_json($run->{'steps'}) if ref $run->{'steps'} eq 'ARRAY';
+	$row{'uuid'} = $run->{'uuid'} if defined $run->{'uuid'} && !ref $run->{'uuid'} && length $run->{'uuid'};
+	return \%row;
+}
+
+sub _run_insert {
+	my ($run, $machine) = @_;
+	my $row = _run_row($run, $machine);
+	$row->{'uuid'} = _uuid() unless $row->{'uuid'};
+	$row->{'server_time'} = _now();
+	$row->{'ost'} = _now();
+	return eval { &subs::db_insert('stage_run', $row) ? 1 : 0 } ? 1 : 0;
+}
+
+# A run collection is this machine's own, so the empty-table backfill is per
+# machine: a house with runs for another host still imports its own old row.
+sub _backfill_runs {
+	my ($machine) = @_;
+	my $row = eval { &subs::db_query('select 1 from stage_run where machine = ? limit 1', $machine)->hashes->[0] };
+	return if $row;
+	my $legacy = _legacy_list('stage_run', $machine);
+	return unless @{ $legacy };
+	# The old list was newest first; insert it oldest first so a rowid tiebreak
+	# keeps the same order for rows with no `started`.
+	for my $run ( reverse @{ $legacy } ) {
+		next unless ref $run eq 'HASH';
+		_run_insert($run, $machine);
+	}
+	return;
+}
+
+# Newest first. A run is this machine's record, so the rows are filtered by the
+# signatorial. The cast keeps numeric epoch-ms text in numeric order.
 sub stage_run_list {
-	return _list_from_raw(_raw('stage_run', stage_store_machine()));
+	_ensure_schema();
+	my $machine = stage_store_machine();
+	_backfill_runs($machine);
+	my $rows = eval {
+		&subs::db_query(
+			'select * from stage_run where machine = ? '
+			. 'order by coalesce(cast(started as integer), 0) desc, rowid desc',
+			$machine,
+		)->hashes;
+	} || [];
+	return [ map { _run_from_row($_) } @{ $rows } ];
 }
 
 sub stage_run_save {
 	my ($run) = @_;
 	return { ok => 0, error => 'a run must be an object' } unless ref $run eq 'HASH';
 
+	_ensure_schema();
 	my $machine = stage_store_machine();
 	my %saved = %{ $run };
 	$saved{'machine'} = $machine unless defined $saved{'machine'} && length $saved{'machine'};
 
-	my $list = stage_run_list();
-	unshift @{ $list }, \%saved;
-	splice @{ $list }, 20 if scalar @{ $list } > 20;
-
 	return { ok => 0, error => 'the run could not be saved' }
-		unless _write('stage_run', $machine, $list);
-	return { ok => 1, run => $list->[0], count => scalar @{ $list } };
+		unless _run_insert(\%saved, $machine);
+
+	# Keep the newest 20 for this machine, drop the rest. The same order the read
+	# uses decides which is oldest.
+	my $rows = eval {
+		&subs::db_query(
+			'select uuid from stage_run where machine = ? '
+			. 'order by coalesce(cast(started as integer), 0) desc, rowid desc',
+			$machine,
+		)->hashes;
+	} || [];
+	my $count = scalar @{ $rows };
+	if ($count > 20) {
+		for my $old ( @{ $rows }[20 .. $#{ $rows }] ) {
+			next unless ref $old eq 'HASH' && defined $old->{'uuid'};
+			eval { &subs::db_delete('stage_run', { uuid => $old->{'uuid'} }) };
+		}
+		$count = 20;
+	}
+
+	return { ok => 1, run => \%saved, count => $count };
 }
 
 1;

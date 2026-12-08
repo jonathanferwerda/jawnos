@@ -16,6 +16,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use Mojo::JSON qw(encode_json decode_json);
 use JawnOSTest;
 use JawnOS::Stage::Store ();
 use JawnOS::Stage::Runner ();
@@ -25,6 +26,7 @@ my $root = root();
 subs::preload($_) for qw(
 	ui format_name unformat_name sound_house_level
 	setting_grabber setting_setter rightNow signatorial_designer access_app_for_path
+	db_query db_insert db_update db_delete random_string_creator
 );
 
 # The store keys runs by the machine's signatorial. A fixed test identity keeps
@@ -69,6 +71,8 @@ is($seed{'music_in_the_kitchen'}{'steps'}[0]{'type'}, 'music', 'and a music step
 is($seed{'music_in_the_kitchen'}{'steps'}[0]{'query'}, '{music_query}',
 	'fed by the runtime music query');
 is($seed{'party'}{'mode'}, 'party', 'party has the party mode');
+is(scalar @{ subs::db_query('select 1 from stage_scene')->hashes }, 0,
+	'a read does not write the seed to the table');
 
 # ----------------------------------------------------------- get and save
 is(JawnOS::Stage::Store::stage_scene_get('watch_movie')->{'name'}, 'watch_movie',
@@ -113,10 +117,13 @@ is($partial->{'scene'}{'steps'}[0]{'type'}, 'noop',
 	'and keeps the steps it did not name');
 is($partial->{'scene'}{'version'}, 2, 'with the version moving on');
 
-my $scene_raw = subs::setting_grabber({
-	app => 'stage', setting => 'stage_scene', device => 'all',
-});
-like($scene_raw, qr/test_scene/, 'the scene collection is on its settings row');
+my $scene_row = subs::db_query(
+	'select name, version from stage_scene where name = ?', 'test_scene',
+)->hashes->[0];
+is($scene_row ? $scene_row->{'name'} : undef, 'test_scene',
+	'the scene collection lives in the stage_scene table');
+is($scene_row ? 0 + $scene_row->{'version'} : undef, 2,
+	'and carries the version column');
 
 # ------------------------------------------------------------------- modes
 my $modes = JawnOS::Stage::Store::stage_mode_list();
@@ -410,6 +417,56 @@ is(subs::access_app_for_path('/manager/stage/scene'), 'stage',
 	Manager::action_53103($bad);
 	is($bad->{'json'}{'ok'}, 0, 'a scene that is not an object is refused');
 	like($bad->{'json'}{'error'}, qr/JSON object/, 'and says why');
+}
+
+# ------------------------------------------------------- backfill from settings
+# Older peers still write the three settings collections. When the table for a
+# collection is empty and the old row exists, a read copies it in once. The old
+# settings row is never deleted (a peer on the older build keeps working).
+{
+	subs::db_query('delete from stage_scene');
+	subs::db_query('delete from stage_mode');
+	subs::db_query('delete from stage_run');
+	subs::setting_setter({
+		app => 'stage', setting => 'stage_scene', device => 'all',
+		value => encode_json([
+			{ name => 'legacy_scene', kind => 'home', room => 'attic', mode => 'movie',
+			  modes => [], params => [], steps => [] },
+		]),
+	});
+	subs::setting_setter({
+		app => 'stage', setting => 'stage_mode', device => 'all',
+		value => encode_json([ { name => 'legacy_mode', layer => 'room', volume => 12 } ]),
+	});
+	subs::setting_setter({
+		app => 'stage', setting => 'stage_run', device => 'stage-store-test-machine',
+		value => encode_json([
+			{ scene => 'legacy_run_new', ok => 1, started => 2, finished => 2 },
+			{ scene => 'legacy_run_old', ok => 1, started => 1, finished => 1 },
+		]),
+	});
+
+	my $scenes = JawnOS::Stage::Store::stage_scene_list();
+	is(scalar @{ $scenes }, 1, 'an empty scene table reads the old settings row');
+	is($scenes->[0]{'name'}, 'legacy_scene', 'and the legacy scene is copied');
+	is(scalar @{ subs::db_query('select 1 from stage_scene')->hashes }, 1,
+		'the scene backfill is persisted to the table');
+	JawnOS::Stage::Store::stage_scene_list();
+	is(scalar @{ subs::db_query('select 1 from stage_scene')->hashes }, 1,
+		'a second read does not duplicate the backfill');
+	ok(subs::setting_grabber({ app => 'stage', setting => 'stage_scene', device => 'all' }),
+		'the old settings row is kept for older peers');
+
+	is(scalar @{ JawnOS::Stage::Store::stage_mode_list() }, 1,
+		'an empty mode table reads the old settings row');
+	is(JawnOS::Stage::Store::stage_mode_get('legacy_mode')->{'volume'}, 12,
+		'and the legacy mode is copied');
+
+	my $runs = JawnOS::Stage::Store::stage_run_list();
+	is(scalar @{ $runs }, 2, "an empty run table reads this machine's old row");
+	is($runs->[0]{'scene'}, 'legacy_run_new', 'newest first after the backfill');
+	is(scalar @{ subs::db_query('select 1 from stage_run')->hashes }, 2,
+		'the run backfill is persisted to the table');
 }
 
 done_testing();
