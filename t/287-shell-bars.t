@@ -1,4 +1,5 @@
 # tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/01_storage.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl
+# suite: exclusive
 # covers:    More than one workspace, taskbar and dock. A bar added in edit mode
 #            takes the next free edge; every bar can be dragged by the grip on
 #            its left side to an edge (locked) or into the open (floating), and
