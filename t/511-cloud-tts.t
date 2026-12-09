@@ -1,0 +1,157 @@
+# tests-for: lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Domain/Device2.pm
+# covers:    The pure text-to-speech registry and request builder - which models
+#           each provider offers, the OpenAI-compatible and Cloudflare payload
+#           shapes, the base64 audio decode, and the audio-gen task mapping.
+#           No network and no real secrets: the settings reader is stubbed.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use Test::More;
+use MIME::Base64 qw(encode_base64);
+
+require JawnOS::Domain::Device2;
+require JawnOS::Domain::Evaluation;
+
+my %fixture = (
+	openai_key         => 'sk-fixture-openai',
+	groq_key           => 'gsk-fixture-groq',
+	cloudflare_account => 'acct-fixture',
+	cloudflare_token   => 'cf-fixture-token',
+);
+
+{
+	no warnings 'redefine';
+	local *subs::suds_grabber    = sub { return {} };
+	local *subs::note_decrypter  = sub { return $_[1] };
+	local *subs::settings_grabber = sub { return { %fixture } };
+
+	# --- the registry lists every known model, keyed by provider ---------------
+	is( scalar @{ $subs::ai_tts_models{'openai'} }, 3, 'OpenAI offers three speech models' );
+	is( scalar @{ $subs::ai_tts_models{'groq'} },   1, 'Groq offers Orpheus' );
+	is( scalar @{ $subs::ai_tts_models{'cloudflare'} }, 4, 'Cloudflare offers four speech models' );
+
+	# --- an OpenAI-compatible request looks like /audio/speech -----------------
+	{
+		my $req = subs::ai_text_to_speech_request('openai:tts-1', 'hello there');
+		isa_ok($req, 'HASH');
+		is( $req->{'provider'}, 'openai', 'a prefixed model names OpenAI' );
+		is( $req->{'model'}, 'tts-1', 'and carries the real model' );
+		like( $req->{'url'}, qr{api\.openai\.com/v1/audio/speech\z}, 'at the speech endpoint' );
+		is( $req->{'headers'}{'Authorization'}, 'Bearer sk-fixture-openai', 'with the OpenAI key' );
+		is( $req->{'decode'}, 'raw', 'the body is the audio itself' );
+		is( $req->{'payload'}{'model'}, 'tts-1', 'the payload names the model' );
+		is( $req->{'payload'}{'input'}, 'hello there', 'and carries the words unchanged' );
+		is( $req->{'payload'}{'voice'}, 'alloy', 'with the OpenAI default voice' );
+		is( $req->{'payload'}{'response_format'}, 'wav', 'and asks for a WAV' );
+	}
+
+	# --- a bare model is still OpenAI ------------------------------------------
+	{
+		my $req = subs::ai_text_to_speech_request('gpt-4o-mini-tts', 'hi');
+		is( $req->{'provider'}, 'openai', 'a bare model is OpenAI' );
+		is( $req->{'payload'}{'model'}, 'gpt-4o-mini-tts', 'and keeps its name' );
+	}
+
+	# --- Groq Orpheus ----------------------------------------------------------
+	{
+		my $req = subs::ai_text_to_speech_request('groq:canopylabs/orpheus-v1-english', 'hi');
+		is( $req->{'provider'}, 'groq', 'a prefixed model names Groq' );
+		like( $req->{'url'}, qr{api\.groq\.com/openai/v1/audio/speech\z}, 'at Groq\'s speech endpoint' );
+		is( $req->{'headers'}{'Authorization'}, 'Bearer gsk-fixture-groq', 'with the Groq key' );
+		is( $req->{'payload'}{'model'}, 'canopylabs/orpheus-v1-english', 'the payload names Orpheus' );
+		is( $req->{'payload'}{'voice'}, 'hannah', 'with an Orpheus voice' );
+	}
+
+	# --- the retired PlayAI name still resolves --------------------------------
+	{
+		my ($provider, $real) = subs::ai_tts_provider('groq:playai-tts');
+		is( $provider, 'groq', 'PlayAI is a Groq model' );
+		is( $real, 'canopylabs/orpheus-v1-english', 'mapped to its replacement' );
+	}
+
+	# --- Cloudflare Workers AI ------------------------------------------------
+	{
+		my $req = subs::ai_text_to_speech_request('cloudflare:@cf/myshell-ai/melotts', 'hello');
+		isa_ok($req, 'HASH');
+		is( $req->{'provider'}, 'cloudflare', 'the model names Cloudflare' );
+		like( $req->{'url'}, qr{api\.cloudflare\.com/client/v4/accounts/acct-fixture/ai/run/\@cf/myshell-ai/melotts\z},
+			'at the account\'s ai/run path' );
+		is( $req->{'headers'}{'Authorization'}, 'Bearer cf-fixture-token', 'with the Cloudflare token' );
+		is( $req->{'headers'}{'Content-Type'}, 'application/json', 'and a JSON content type' );
+		is( $req->{'decode'}, 'json_audio', 'the body is JSON holding audio' );
+		is( $req->{'payload'}{'prompt'}, 'hello', 'MeloTTS takes a prompt' );
+		is( $req->{'payload'}{'lang'}, 'en', 'and an English language' );
+
+		my $aura = subs::ai_text_to_speech_request('cloudflare:@cf/deepgram/aura-2-es', 'hola');
+		is( $aura->{'payload'}{'text'}, 'hola', 'an Aura model takes text' );
+		ok( !exists $aura->{'payload'}{'prompt'}, 'and not a prompt' );
+		like( $aura->{'url'}, qr{/ai/run/\@cf/deepgram/aura-2-es\z}, 'at the Aura model path' );
+	}
+
+	# --- a missing key forms no request ---------------------------------------
+	{
+		local *subs::settings_grabber = sub { return { cloudflare_account => 'acct-fixture' } };
+		my @none = subs::ai_text_to_speech_request('cloudflare:@cf/myshell-ai/melotts', 'hi');
+		is( scalar @none, 0, 'a Cloudflare account without a token makes no request' );
+	}
+
+	# --- the options list offers only populated providers ---------------------
+	{
+		my $options = subs::ai_tts_options();
+		isa_ok($options, 'ARRAY');
+		my %value = map { $_->{'value'} => $_ } @$options;
+		ok( $value{'openai:tts-1'},                'OpenAI speech is offered' );
+		ok( $value{'openai:gpt-4o-mini-tts'},      'including the mini model' );
+		ok( $value{'groq:canopylabs/orpheus-v1-english'}, 'Groq speech is offered' );
+		ok( $value{'cloudflare:@cf/myshell-ai/melotts'},  'Cloudflare speech is offered' );
+		like( $value{'openai:tts-1'}{'label'}, qr/^OpenAI · /, 'the label names the provider' );
+
+		local *subs::settings_grabber = sub { return {} };
+		is_deeply( subs::ai_tts_options(), [], 'no keys means no speech options' );
+	}
+}
+
+# --- decoding the response body ---------------------------------------------
+{
+	my $raw = "ID3\x00\x01raw-audio-bytes";
+	my $b64 = encode_base64($raw, '');
+
+	my ($bytes, $mime, $err) = subs::ai_tts_decode_body('audio/mpeg', $raw);
+	is( $bytes, $raw, 'a body the provider labels audio survives unchanged' );
+	is( $mime, 'audio/mpeg', 'with its own mime type' );
+	is( $err, undef, 'and no error' );
+
+	($bytes, $mime, $err) = subs::ai_tts_decode_body('application/octet-stream', $raw);
+	is( $bytes, $raw, 'a non-JSON body is already audio' );
+
+	($bytes, $mime, $err) = subs::ai_tts_decode_body('application/json', '{"result":{"audio":"' . $b64 . '"}}');
+	is( $bytes, $raw, 'JSON result.audio decodes to the raw bytes' );
+	is( $mime, 'audio/wav', 'with a WAV default' );
+
+	($bytes) = subs::ai_tts_decode_body('application/json', '{"result":"' . $b64 . '"}');
+	is( $bytes, $raw, 'a bare result string decodes too' );
+
+	($bytes) = subs::ai_tts_decode_body('application/json', '{"audio":"' . $b64 . '"}');
+	is( $bytes, $raw, 'and a top-level audio field' );
+
+	($bytes, $mime, $err) = subs::ai_tts_decode_body('application/json', '{"success":true}');
+	is( $bytes, undef, 'a JSON answer without audio has no bytes' );
+	like( $err, qr/no audio/, 'and says so' );
+}
+
+# --- TTS is audio generation, not speech-in --------------------------------
+is( join('+', subs::ai_model_caps_by_task('text-to-speech')), 'audio-gen',
+	'the text-to-speech task is audio-gen' );
+is( join('+', subs::ai_model_caps_by_task('Text-to-Speech')), 'audio-gen',
+	'even in title case' );
+is( join('+', subs::ai_model_caps_by_task('tts')), 'audio-gen',
+	'and the short tts task' );
+is( join('+', subs::ai_model_caps_by_task('speech recognition')), 'audio',
+	'plain speech recognition is still speech-in' );
+
+done_testing();

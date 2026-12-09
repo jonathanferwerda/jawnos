@@ -521,6 +521,23 @@
 					<% foreach my $v ( &subs::say_voices() ) { %>
 						<option value="<%= $v->{'value'} %>" <% if ($say_chosen eq $v->{'value'}) { %>selected="selected"<% } %>><%= $v->{'label'} %></option>
 					<% } %>
+					<% my $cloud_voices = eval { &subs::ai_tts_options() } || []; %>
+					<% if (@{$cloud_voices}) { %>
+						<optgroup label="Cloud">
+						<% foreach my $cv (@{$cloud_voices}) { %>
+							<option value="cloud:<%= $cv->{'value'} %>" <% if ($say_chosen eq 'cloud:' . $cv->{'value'}) { %>selected="selected"<% } %>><%= $cv->{'label'} %></option>
+						<% } %>
+						</optgroup>
+					<% } %>
+				</select>
+			</label>
+			<% my $prosody_chosen = &subs::misc_setting('say_prosody', $dt) || 'off'; %>
+			<label>
+				<b>Voice mood</b>
+				<select id="say_prosody" data-reading="configure.misc.<%= &subs::html_name($dt) %>.say_prosody" class="misc_setting" device="<%= $dt %>" setting="say_prosody">
+					<% foreach my $mood (qw(off natural warm calm excited sad)) { %>
+						<option value="<%= $mood %>" <% if ($prosody_chosen eq $mood) { %>selected="selected"<% } %>><%= ucfirst $mood %></option>
+					<% } %>
 				</select>
 			</label>
 			<label style="align-items:center;">

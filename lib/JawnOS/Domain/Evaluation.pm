@@ -970,6 +970,97 @@ sub ai_text_to_media {
 	return (undef, undef, "the model answered without $kind");
 }
 
+# The text-to-speech models the house knows, by provider. A pure map so the Plat
+# role, the options list and the request builder agree on one shelf; a provider
+# only offers these when its key is set.
+our %ai_tts_models = (
+	openai => [
+		{ model => 'tts-1',           label => 'TTS 1' },
+		{ model => 'tts-1-hd',        label => 'TTS 1 HD' },
+		{ model => 'gpt-4o-mini-tts', label => 'GPT-4o mini TTS' },
+	],
+	groq => [
+		{ model => 'canopylabs/orpheus-v1-english', label => 'Orpheus v1 English' },
+	],
+	cloudflare => [
+		{ model => '@cf/myshell-ai/melotts', label => 'MyShell MeloTTS' },
+		{ model => '@cf/deepgram/aura-1',    label => 'Deepgram Aura 1' },
+		{ model => '@cf/deepgram/aura-2-en', label => 'Deepgram Aura 2 English' },
+		{ model => '@cf/deepgram/aura-2-es', label => 'Deepgram Aura 2 Spanish' },
+	],
+);
+
+# Which provider a speech model id names. A bare name is OpenAI, @cf/... is
+# Cloudflare, and a "provider:model" prefix wins over both. Groq's retired
+# PlayAI name is mapped to the model that replaced it, as the spec always did.
+sub ai_tts_provider {
+	my ($model) = @_;
+	return () unless defined $model && length $model;
+	return ('cloudflare', $model) if $model =~ /^\@cf/;
+	my ($provider, $real) = ('openai', $model);
+	if ($model =~ /^([a-z]+):(.+)$/) { ($provider, $real) = ($1, $2); }
+	return () unless $provider eq 'openai' || $provider eq 'groq' || $provider eq 'cloudflare';
+	# Groq retired the PlayAI speech model in favour of Orpheus. A house that
+	# still carries text_to_audio_assistant = groq:playai-tts (the value the Plat
+	# page wrote) keeps its spoken replies by asking for the current model; the
+	# log names the model that actually spoke.
+	$real = 'canopylabs/orpheus-v1-english'
+		if $provider eq 'groq' && $real eq 'playai-tts';
+	return ($provider, $real);
+}
+
+# The OpenAI-compatible /audio/speech payload: the model, the words, a voice the
+# provider names, and the format the caller asked for.
+sub ai_tts_openai_payload {
+	my ($provider, $real, $text, $opts) = @_;
+	$opts ||= {};
+	my $voice = $opts->{'voice'} || (($provider eq 'groq') ? 'hannah' : 'alloy');
+	return {
+		model           => $real,
+		input           => $text,
+		voice           => $voice,
+		response_format => ($opts->{'format'} || 'wav'),
+	};
+}
+
+# The Cloudflare Workers AI speech payload. MeloTTS takes prompt + lang; the
+# Deepgram Aura models take text; anything else gets the common prompt field.
+sub ai_tts_cloudflare_payload {
+	my ($model, $text) = @_;
+	my $m = lc($model || '');
+	return { prompt => $text, lang => 'en' } if $m =~ /melotts/;
+	return { text => $text } if $m =~ /(?:deepgram|aura)/;
+	return { prompt => $text };
+}
+
+# The speech models a house can pick right now: "provider:model" values for
+# every provider whose key is populated. Cheap and offline - the Plat page calls
+# it while painting. Any failure leaves an empty list, never a dead page.
+sub ai_tts_options {
+	my $options = eval {
+		my @keys = &subs::ai_key_settings();
+		my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', @keys ] }) || {};
+		my %has = (
+			openai     => (defined $settings->{'openai_key'} && length $settings->{'openai_key'}) ? 1 : 0,
+			groq       => (defined $settings->{'groq_key'} && length $settings->{'groq_key'}) ? 1 : 0,
+			cloudflare => ($settings->{'cloudflare_account'} && $settings->{'cloudflare_token'}) ? 1 : 0,
+		);
+		my %label = ( openai => 'OpenAI', groq => 'Groq', cloudflare => 'Cloudflare' );
+		my @out;
+		foreach my $provider (qw(openai groq cloudflare)) {
+			next unless $has{$provider};
+			foreach my $m ( @{ $ai_tts_models{$provider} || [] } ) {
+				push @out, {
+					value => $provider . ':' . $m->{'model'},
+					label => $label{$provider} . ' · ' . $m->{'label'},
+				};
+			}
+		}
+		\@out;
+	};
+	return ref $options eq 'ARRAY' ? $options : [];
+}
+
 # The request an OpenAI-compatible /audio/speech endpoint expects. Kept apart
 # from the call so the shape can be tested without a provider or a key: the
 # voice reply asks for a WAV, but the transcode accepts whatever it sends.
@@ -979,32 +1070,99 @@ sub ai_text_to_speech_spec {
 	$opts ||= {};
 	return () unless defined $model && length $model;
 	return () unless defined $text && length $text;
-	my ($provider, $real) = ('openai', $model);
-	if ($model =~ /^([a-z]+):(.+)$/) { ($provider, $real) = ($1, $2); }
+	my ($provider, $real) = &ai_tts_provider($model);
+	# The spec stays the OpenAI-compatible shape; Cloudflare builds its own
+	# request in ai_text_to_speech_request below.
+	return () unless $provider && ($provider eq 'openai' || $provider eq 'groq');
+	my %endpoint = (
+		openai => 'https://api.openai.com/v1/audio/speech',
+		groq   => 'https://api.groq.com/openai/v1/audio/speech',
+	);
+	my %key = ( openai => 'openai_key', groq => 'groq_key' );
+	return ($provider, $real, $endpoint{$provider}, $key{$provider}, &ai_tts_openai_payload($provider, $real, $text, $opts));
+}
+
+# One speech request as data: where to POST, the headers, the payload and how
+# the body must be read. Covers the OpenAI-compatible providers and Cloudflare
+# Workers AI. Returns () when the model is unknown or its key is missing.
+sub ai_text_to_speech_request {
+	my ($model, $text, $opts) = @_;
+	$opts ||= {};
+	return () unless defined $model && length $model;
+	return () unless defined $text && length $text;
+	my ($provider, $real) = &ai_tts_provider($model);
+	return () unless $provider;
+	my $suds = eval { &subs::suds_grabber() };
+	my $secret = sub {
+		my $v = shift;
+		return '' unless defined $v && length $v;
+		my $d = eval { &subs::note_decrypter($suds, $v) };
+		return (defined $d && length $d) ? $d : $v;
+	};
+	if ($provider eq 'cloudflare') {
+		my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token' ] }) } || {};
+		my $account = $settings->{'cloudflare_account'};
+		my $token = $secret->($settings->{'cloudflare_token'});
+		return () unless defined $account && length $account && defined $token && length $token;
+		return {
+			provider => 'cloudflare',
+			model    => $real,
+			url      => 'https://api.cloudflare.com/client/v4/accounts/' . $account . '/ai/run/' . $real,
+			headers  => { 'Authorization' => 'Bearer ' . $token, 'Content-Type' => 'application/json' },
+			payload  => &ai_tts_cloudflare_payload($real, $text),
+			decode   => 'json_audio',
+		};
+	}
 	my %endpoint = (
 		openai => 'https://api.openai.com/v1/audio/speech',
 		groq   => 'https://api.groq.com/openai/v1/audio/speech',
 	);
 	return () unless $endpoint{$provider};
 	my %key = ( openai => 'openai_key', groq => 'groq_key' );
-	# Groq retired the PlayAI speech model in favour of Orpheus. A house that
-	# still carries text_to_audio_assistant = groq:playai-tts (the value the Plat
-	# page wrote) keeps its spoken replies by asking for the current model; the
-	# log names the model that actually spoke.
-	my $voice_default = ($provider eq 'groq') ? 'hannah' : 'alloy';
-	if ($provider eq 'groq' && $real eq 'playai-tts') {
-		$real = 'canopylabs/orpheus-v1-english';
-		$voice_default = 'hannah';
-	}
-	# a provider names its own voices; the caller may override for one reply
-	my $voice = $opts->{'voice'} || $voice_default;
-	my $payload = {
-		model           => $real,
-		input           => $text,
-		voice           => $voice,
-		response_format => ($opts->{'format'} || 'wav'),
+	my $settings = eval { &subs::settings_grabber({ app => 'mail', settings => [ $key{$provider} ] }) } || {};
+	my $token = $secret->($settings->{ $key{$provider} });
+	return () unless defined $token && length $token;
+	return {
+		provider => $provider,
+		model    => $real,
+		url      => $endpoint{$provider},
+		headers  => { 'Authorization' => 'Bearer ' . $token },
+		payload  => &ai_tts_openai_payload($provider, $real, $text, $opts),
+		decode   => 'raw',
 	};
-	return ($provider, $real, $endpoint{$provider}, $key{$provider}, $payload);
+}
+
+# Read a speech response into bytes. A body the provider labels audio, or one
+# that is not JSON at all, is already the audio. A JSON answer carries base64 in
+# result.audio (or result itself, or a top-level audio), which is decoded here.
+# Returns (bytes, mime, error) and never dies.
+sub ai_tts_decode_body {
+	my ($content_type, $body) = @_;
+	$content_type = '' unless defined $content_type;
+	return (undef, undef, 'the speech model returned nothing') unless defined $body && length $body;
+	return ($body, $content_type, undef) if $content_type =~ m{^audio/}i;
+	my $data = eval { decode_json($body) };
+	return ($body, 'audio/wav', undef) unless ref $data;
+	my $b64;
+	if (ref $data eq 'HASH') {
+		my $r = $data->{'result'};
+		if (ref $r eq 'HASH') {
+			$b64 = $r->{'audio'};
+			$b64 = $r->{'audio_base64'} unless defined $b64 && length $b64;
+		}
+		elsif (defined $r && !ref $r && length $r) {
+			# Cloudflare sometimes hands back the base64 string as result itself.
+			$b64 = $r;
+		}
+		unless (defined $b64 && length $b64) {
+			my $a = $data->{'audio'};
+			$b64 = $a if defined $a && !ref $a && length $a;
+		}
+	}
+	return (undef, undef, 'the speech model returned no audio') unless defined $b64 && length $b64;
+	my $bytes = eval { decode_base64($b64) };
+	return (undef, undef, 'the speech model returned unreadable audio') unless defined $bytes && length $bytes;
+	return ($bytes, 'audio/wav', undef);
 }
 
 # Text -> spoken audio through that endpoint. Returns (bytes, mime, error) so a
@@ -1015,20 +1173,19 @@ sub ai_text_to_speech_spec {
 sub ai_text_to_speech_result {
 	my ($text, $model, $opts) = @_;
 	$opts ||= {};
-	my ($provider, $real, $url, $key_setting, $payload) = &ai_text_to_speech_spec($model, $text, $opts);
-	return (undef, undef, 'no speech model is set (Configure, Plat, Audio)') unless $url;
-	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ $key_setting ] });
-	my $key = eval { &subs::note_decrypter(&subs::suds_grabber(), $settings->{$key_setting}) } || $settings->{$key_setting};
-	return (undef, undef, "no $provider key is set (Configure, Plat, Provider access)") unless defined $key && length $key;
+	my ($provider) = &ai_tts_provider($model);
+	return (undef, undef, 'no speech model is set (Configure, Plat, Audio)') unless $provider && defined $text && length $text;
+	my $req = eval { &ai_text_to_speech_request($model, $text, $opts) };
+	return (undef, undef, "no $provider key is set (Configure, Plat, Provider access)") unless ref $req eq 'HASH';
 	my $ua = Mojo::UserAgent->new(connect_timeout => 6, inactivity_timeout => 20, request_timeout => 25);
-	my $tx = $ua->post($url => { 'Authorization' => 'Bearer ' . $key } => json => $payload);
-	return (undef, undef, 'could not reach ' . $provider . ': ' . $tx->error->{'message'}) if $tx->error;
+	my $tx = $ua->post($req->{'url'} => $req->{'headers'} => json => $req->{'payload'});
+	return (undef, undef, 'could not reach ' . $req->{'provider'} . ': ' . $tx->error->{'message'}) if $tx->error;
 	my $res = $tx->res;
 	return (undef, undef, 'the speech model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
 		unless $res->is_success;
-	my $bytes = $res->body;
-	return (undef, undef, 'the speech model returned nothing') unless defined $bytes && length $bytes;
-	return ($bytes, $res->headers->content_type || 'audio/wav', undef);
+	my ($bytes, $mime, $err) = &ai_tts_decode_body($res->headers->content_type, $res->body);
+	return (undef, undef, $err || 'the speech model returned nothing') unless defined $bytes && length $bytes;
+	return ($bytes, $mime || 'audio/wav', undef);
 }
 
 # Google Veo, the video-generation job: submit a prompt, poll the long-running

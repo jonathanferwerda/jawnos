@@ -904,7 +904,7 @@ sub ai_model_caps_by_task {
 	return ('image-edit') if $t =~ /image-to-image|img2img|inpaint|image editing|image edit/;
 	return ('image') if $t =~ /text-to-image|image generation/;
 	return ('video-gen') if $t =~ /text-to-video|video generation|image-to-video/;
-	return ('audio-gen') if $t =~ /audio generation|text-to-audio|music/;
+	return ('audio-gen') if $t =~ /audio generation|text-to-audio|music|text-to-speech|\btts\b/;
 	return ('vision') if $t =~ /image-to-text|visual question|image classification|object detection|vision/;
 	return ('audio') if $t =~ /speech|audio|asr|text-to-speech|tts/;
 	return ('chat') if $t =~ /text generation|conversational|summariz|chat/;

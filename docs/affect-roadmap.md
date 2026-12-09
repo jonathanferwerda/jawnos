@@ -84,6 +84,20 @@ notice the day before the person has to say it. Two halves matter and are differ
   staked and re-read after a half-second settle before the words are spoken, so two speaker
   machines no longer both speak.
 
+**Voice delivery (the output half).** `say_prosody` (Configure, Misc, Speech) picks Piper's delivery —
+Off, Natural, Warm, Calm, Excited or Sad — without changing the voice: `say_prosody_flags` sets its
+pace, cadence variation and pauses from `%say_prosody_profiles`, and `say_shape_text` keeps markdown,
+dashes and ellipses from being read literally (`lib/JawnOS/Domain/Say.pm`). The full-band desktop clip
+also takes `say_post_filter_chain`, a light ffmpeg level-and-tone pass; the 8 kHz stream keeps the raw
+clip, a mood bypasses the warm daemon (it renders at model defaults), and the post pass is ffmpeg
+rather than the audio engine, which is a live mixer with no offline render. Off by default. When a mood
+is on, a multi-sentence reply is rendered sentence by sentence (`say_render_wav_phrased`) with a
+synthesized breath between (`say_breath_wav`), and the desktop clip gets the post chain. The voice picker
+also lists the text-to-speech models of every provider whose key is set (`ai_tts_options`,
+`lib/JawnOS/Domain/Evaluation.pm`), so a cloud voice (`say_voice_spec` engine `cloud`, routed in
+`say_speak` and `reply_pcm_8k`) can stand in for Piper; the engine stays a live mixer, so the post pass
+is ffmpeg.
+
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
 a heavier line for each day's average, and points marked red when the summary says the window is
 low. A second track is the person's own valence: polarity from the feel rows, normalised and

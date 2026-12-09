@@ -55,6 +55,12 @@ sub say_voice_spec {
 	foreach my $v ( &subs::say_voices() ) {
 		return $v if $v->{'value'} eq $pick;
 	}
+	# A cloud voice chosen from the TTS options (ai_tts_options):
+	# "cloud:provider:model". The picker lists the label; the synth path needs
+	# only the embedded provider:model.
+	if (defined $pick && $pick =~ /^cloud:(.+)$/ && length $1) {
+		return { value => $pick, label => $1, engine => 'cloud', model => $1 };
+	}
 	return undef;
 }
 
@@ -75,6 +81,94 @@ sub say_piper_binary {
 	my $bundled = &subs::voices_dir() . '/piper/piper';
 	return $bundled if -x $bundled;
 	return '';
+}
+
+# Piper has no emotion model; these are its only delivery levers, chosen by a
+# named mood. A person sets `say_prosody` (Configure, Misc, Speech); empty means
+# off, so nothing changes until someone turns it on. Keep the numbers close to
+# neutral - the point is a little life, and a high noise_scale or a very slow
+# length_scale trades naturalness for artifacts.
+our %say_prosody_profiles = (
+	natural => { length_scale => 1.00, noise_scale => 0.70, noise_w => 0.82, sentence_silence => 0.20 },
+	warm    => { length_scale => 1.03, noise_scale => 0.72, noise_w => 0.84, sentence_silence => 0.30 },
+	calm    => { length_scale => 1.08, noise_scale => 0.66, noise_w => 0.78, sentence_silence => 0.42 },
+	excited => { length_scale => 0.96, noise_scale => 0.76, noise_w => 0.86, sentence_silence => 0.14 },
+	sad     => { length_scale => 1.10, noise_scale => 0.64, noise_w => 0.76, sentence_silence => 0.46 },
+);
+
+# The mood this machine speaks with, or '' for off. Read through an eval because
+# a render can run where no database answers (a unit test, a boot-time chime),
+# and the voice must still speak there - just at Piper's own defaults.
+sub say_prosody_profile {
+	my $value = eval { &subs::misc_setting('say_prosody') };
+	return '' unless defined $value && length $value;
+	$value = lc $value;
+	return '' if $value eq 'off' || $value eq 'none';
+	return exists $say_prosody_profiles{$value} ? $value : '';
+}
+
+# The Piper CLI arguments for a mood, in the C++ build's own spelling
+# (--length_scale, not --length-scale). Empty for '' or an unknown name.
+sub say_prosody_flags {
+	my ($profile) = @_;
+	return () unless defined $profile && length $profile;
+	my $p = $say_prosody_profiles{ lc $profile };
+	return () unless $p;
+	return (
+		'--length_scale',     $p->{'length_scale'},
+		'--noise_scale',      $p->{'noise_scale'},
+		'--noise_w',          $p->{'noise_w'},
+		'--sentence_silence', $p->{'sentence_silence'},
+	);
+}
+
+# How a mood is dressed once rendered, as one ffmpeg -af chain: trim rumble and
+# fizz, even the level, and warm the low mids a little. '' when the mood is off,
+# so the caller keeps the raw Piper clip. Offline only: the audio engine is a
+# live mixer (record/play/listen/patch), not a file transformer.
+sub say_post_filter_chain {
+	my ($profile) = @_;
+	return '' unless defined $profile && length $profile;
+	return '' unless $say_prosody_profiles{ lc $profile };
+	return 'highpass=f=85,lowpass=f=11000,acompressor=threshold=-20dB:ratio=2.5:attack=8:release=180:makeup=1.5,equalizer=f=220:t=q:w=1.0:g=0.8';
+}
+
+# What espeak will read, made friendlier for a voice than a screen: no markdown
+# markers read aloud, dashes and ellipses as the pauses they are, and a sentence
+# that ended without punctuation given one so the last word lands. Empty input
+# stays empty; the caller falls back to the raw text when this is ''.
+sub say_shape_text {
+	my ($text) = @_;
+	return '' unless defined $text && length $text;
+	my $t = $text;
+	$t =~ s/\r\n?/\n/g;
+	$t =~ s/\s+/ /g;
+	$t =~ s/\*\*([^*]+)\*\*/$1/g;
+	$t =~ s/(?<!\*)\*([^*\n]+)\*(?!\*)/$1/g;
+	$t =~ s/`([^`]+)`/$1/g;
+	$t =~ s/\s*[\x{2014}\x{2013}]\s*/, /g;
+	$t =~ s/(?:\.{3,}|\x{2026})/,/g;
+	$t =~ s/\s+([,.;:!?])/$1/g;
+	$t =~ s/^\s+|\s+$//g;
+	$t =~ s/[\s,;:]+$//;
+	$t .= '.' if length $t && $t !~ /[.!?]$/;
+	return $t;
+}
+
+# A reply split into the sentences Piper will read. A mood paces a multi-
+# sentence reply one sentence at a time, so this is the seam. Pure: no shaping,
+# no trimming beyond whitespace. Fewer than two sentences returns an empty list,
+# which tells the caller to keep the whole reply in one render.
+sub say_split_sentences {
+	my ($text) = @_;
+	return () unless defined $text && length $text;
+	my @out;
+	foreach my $part (split /(?<=[.!?])\s+/, $text) {
+		$part =~ s/^\s+|\s+$//g;
+		push @out, $part if length $part;
+	}
+	return () unless scalar @out >= 2;
+	return @out;
 }
 
 # The command that runs piper here, engine only (say_it appends the model and
@@ -143,23 +237,142 @@ sub pipeline_quote {
 	} @_;
 }
 
+# A synthesized inhale for the gap between sentences, so a paced reply sounds
+# breathed rather than stitched. Pink noise through a narrow band is close
+# enough at this level, and nothing is sampled or shipped. Returns a WAV path
+# the caller unlinks, or '' when ffmpeg cannot build it - the join then runs
+# without breaths.
+sub say_breath_wav {
+	my ($rate, $tmp_dir) = @_;
+	$rate = 22050 unless defined $rate && $rate;
+	$rate = int $rate;
+	my $wav = $tmp_dir . '/jawn_say_breath_' . &subs::random_string_creator(10) . '.wav';
+	my $src = "anoisesrc=d=0.12:c=pink:a=0.06:r=$rate";
+	my $fx = 'bandpass=f=650:t=q:w=1.2,volume=-3dB,afade=t=in:st=0:d=0.04,afade=t=out:st=0.06:d=0.06';
+	my $rc = system('ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
+		'-f', 'lavfi', '-i', $src, '-af', $fx,
+		'-ar', $rate, '-ac', '1', '-c:a', 'pcm_s16le', $wav);
+	return ($rc == 0 && -s $wav) ? $wav : '';
+}
+
+# The mood's phrased render: each sentence on its own, a breath between them,
+# then the mood's post chain once over the join. Returns 1 when $wav is written,
+# 0 when the caller should speak the whole reply in one piper run instead (one
+# sentence, or any step failing). The reply must never be lost, so every
+# failure here is fail-open; only the temp files it owns are touched, and they
+# are always unlinked.
+sub say_render_wav_phrased {
+	my ($spoken, $argv, $espeak, $model, $rate, $profile, $wav, $tmp_dir) = @_;
+	my @sentences = &subs::say_split_sentences($spoken);
+	return 0 unless scalar @sentences >= 2;
+	my $p = $say_prosody_profiles{ lc $profile } or return 0;
+	my @temps;
+	my @parts;
+	my $i = 0;
+	foreach my $sentence (@sentences) {
+		my $part = $tmp_dir . '/jawn_say_se_' . &subs::random_string_creator(10) . '.wav';
+		push @temps, $part;
+		# A small deterministic sway in pace: the same words always land the same
+		# way, but the line stops sounding metronomic. sentence_silence is 0
+		# because the breaths below are the pauses.
+		my $length = sprintf('%.4f', $p->{'length_scale'} * (1 + 0.03 * (($i % 3) - 1)));
+		my @flags = (
+			'--length_scale',     $length,
+			'--noise_scale',      $p->{'noise_scale'},
+			'--noise_w',          $p->{'noise_w'},
+			'--sentence_silence', 0,
+		);
+		my $made = 0;
+		if (my $pid = open(my $piper_in, '|-', @{$argv}, @{$espeak}, @flags, '-m', $model, '-f', $part)) {
+			print {$piper_in} $sentence;
+			close $piper_in;
+			$made = 1 if -s $part;
+		}
+		unless ($made) {
+			unlink @temps;
+			return 0;
+		}
+		push @parts, $part;
+		$i++;
+	}
+	# One breath file, listed after every sentence but the last.
+	my $breath = &subs::say_breath_wav($rate, $tmp_dir);
+	push @temps, $breath if length $breath;
+	my @files;
+	for (my $j = 0; $j <= $#parts; $j++) {
+		push @files, $parts[$j];
+		push @files, $breath if length $breath && $j < $#parts;
+	}
+	my $list = $tmp_dir . '/jawn_say_list_' . &subs::random_string_creator(10) . '.txt';
+	push @temps, $list;
+	my $body = '';
+	foreach my $file (@files) {
+		(my $q = $file) =~ s/'/'\\''/g;
+		$body .= "file '$q'\n";
+	}
+	my $made = 0;
+	if (open(my $list_out, '>', $list)) {
+		print {$list_out} $body;
+		$made = 1 if close $list_out;
+	}
+	if ($made) {
+		my @cmd = ('ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
+			'-f', 'concat', '-safe', '0', '-i', $list);
+		my $fx = &subs::say_post_filter_chain($profile);
+		if (length $fx) { push @cmd, '-af', $fx; }
+		else { push @cmd, '-c', 'copy'; }
+		push @cmd, $wav;
+		my $rc = system(@cmd);
+		$made = ($rc == 0 && -s $wav) ? 1 : 0;
+	}
+	unlink @temps;
+	unlink $wav if !$made && -e $wav;
+	return $made;
+}
+
 # Piper render to a file (the local player's path). Returns the path of a fresh
 # WAV, or '' when no piper render is possible. The caller owns (and unlinks) it.
 sub say_render_wav {
 	my ($text, $pick_hint) = @_;
 	return '' unless defined $text && length $text;
-	my ($argv, $espeak, $model) = &subs::say_piper_parts($pick_hint);
+	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts($pick_hint);
 	return '' unless $argv && $model;
 	my $tmp_dir = $gb::tmp_dir || JawnOS::Platform::Paths::tmp_dir();
 	my $wav = $tmp_dir . '/jawn_say_' . &subs::random_string_creator(10) . '.wav';
+	my $profile = &subs::say_prosody_profile();
+	my @prosody = &subs::say_prosody_flags($profile);
+	my $spoken = $text;
+	if (length $profile) {
+		my $shaped = &subs::say_shape_text($text);
+		$spoken = $shaped if defined $shaped && length $shaped;
+	}
+	# A mood over a multi-sentence reply is phrased: per-sentence pacing and a
+	# breath between. If that path cannot finish, the whole reply is rendered
+	# below exactly as it always was.
+	if (length $profile
+		&& &subs::say_render_wav_phrased($spoken, $argv, $espeak, $model, $rate, $profile, $wav, $tmp_dir)) {
+		return $wav;
+	}
 	my $made = 0;
 	# the words go to piper on stdin, so nothing has to be quoted for a shell.
 	# no -q: the flag exists in the 1.2.0 build but not in the newer CLI, and
 	# an unknown flag is a hard argparse error there.
-	if (my $pid = open(my $piper_in, '|-', @{$argv}, @{$espeak}, '-m', $model, '-f', $wav)) {
-		print {$piper_in} $text;
+	if (my $pid = open(my $piper_in, '|-', @{$argv}, @{$espeak}, @prosody, '-m', $model, '-f', $wav)) {
+		print {$piper_in} $spoken;
 		close $piper_in;
 		$made = 1 if -s $wav;
+	}
+	if ($made) {
+		# A mood is dressed here, where the clip is full-band (the streaming
+		# path is 8 kHz and loses it). ffmpeg fails soft: a machine without it,
+		# or a bad chain, keeps the raw Piper clip rather than losing the reply.
+		my $fx = &subs::say_post_filter_chain($profile);
+		if (length $fx) {
+			my $fxwav = $tmp_dir . '/jawn_say_fx_' . &subs::random_string_creator(10) . '.wav';
+			my $ok = system('ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', $wav, '-af', $fx, $fxwav);
+			if ($ok == 0 && -s $fxwav) { rename $fxwav, $wav; }
+			else { unlink $fxwav; }
+		}
 	}
 	unlink $wav if -e $wav && !$made;
 	return $made ? $wav : '';
@@ -207,6 +420,37 @@ sub say_speak {
 	return if eval { &subs::sound_muted_for('speech') };
 	my $pick = $voice_override || &subs::misc_setting('say_voice') || &subs::say_default_voice();
 	my $spec = &subs::say_voice_spec($pick) || &subs::say_voice_spec(&subs::say_default_voice());
+	# A cloud voice (Configure, Misc, Speech: the TTS options) synthesizes through
+	# the provider. On any failure the reply falls through to the house piper.
+	if (($spec->{'engine'} || '') eq 'cloud') {
+		my ($bytes, $mime, $err) = &subs::ai_text_to_speech_result($text, $spec->{'model'});
+		if (defined $bytes && length $bytes) {
+			my $tmp_dir = $gb::tmp_dir || JawnOS::Platform::Paths::tmp_dir();
+			my $in = $tmp_dir . '/jawn_say_cin_' . &subs::random_string_creator(10);
+			my $wav = $tmp_dir . '/jawn_say_cw_' . &subs::random_string_creator(10) . '.wav';
+			my $wrote = eval { write_file($in, { binmode => ':raw' }, $bytes); 1 };
+			my $ok = $wrote ? system('ffmpeg', '-nostdin', '-loglevel', 'error', '-y', '-i', $in, '-ar', '22050', '-ac', '1', $wav) : 1;
+			unlink $in;
+			if ($wrote && $ok == 0 && -s $wav) {
+				if ($device ne 'mobile' && !JawnOS::Platform::Audio::player_available()) {
+					&subs::say_broadcast_wav($wav);
+					return;
+				}
+				my $player = &subs::say_player_command();
+				my $played = $device eq 'mobile'
+					? &subs::device_call('media.player', { action => 'play', path => $wav })
+					: 0;
+				`$player "$wav" 2>/dev/null` if !$played && length $player;
+				unlink $wav;
+				return;
+			}
+			unlink $wav if -e $wav;
+		}
+		# the cloud voice failed (no key, no credit, provider down): speak with
+		# the house's local voice instead of going silent.
+		$pick = &subs::say_default_voice();
+		$spec = &subs::say_voice_spec($pick) || $spec;
+	}
 	# Piper first, on every device, so the voice is uniform wherever it can
 	# run: the models are shared (voice_sync), only the binary is per-device.
 	if (($spec->{'engine'} || '') eq 'piper') {
@@ -335,14 +579,21 @@ sub piper_pcm_8k {
 	return undef unless $argv && $model;
 	require IPC::Open3;
 	require Symbol;
-	my @piper = (@{$argv}, @{$espeak}, '--output_raw', '-m', $model);
+	my $profile = &subs::say_prosody_profile();
+	my @prosody = &subs::say_prosody_flags($profile);
+	my $spoken = $text;
+	if (length $profile) {
+		my $shaped = &subs::say_shape_text($text);
+		$spoken = $shaped if defined $shaped && length $shaped;
+	}
+	my @piper = (@{$argv}, @{$espeak}, @prosody, '--output_raw', '-m', $model);
 	my $pipeline = join(' | ', &subs::pipeline_quote(@piper),
 		"ffmpeg -nostdin -loglevel error -f s16le -ar $rate -ac 1 -i - -f s16le -ar 8000 -ac 1 -");
 	my $err = Symbol::gensym();
 	my ($pin, $pout);
 	my $pid = eval { IPC::Open3::open3($pin, $pout, $err, 'sh', '-c', $pipeline) };
 	return undef unless $pid;
-	print {$pin} $text;
+	print {$pin} $spoken;
 	close $pin;
 	binmode($pout);
 	my $pcm = do { local $/; <$pout> // '' };
@@ -774,12 +1025,31 @@ sub crew_say_render {
 sub reply_pcm_8k {
 	my ($text) = @_;
 	return (undef, undef, 'nothing to say') unless defined $text && length $text;
+	# A cloud voice chosen in Configure speaks here first; the local piper below
+	# is the fallback when the provider cannot answer.
+	my $pick = &subs::misc_setting('say_voice') || &subs::say_default_voice();
+	my $chosen = &subs::say_voice_spec($pick);
+	if ($chosen && (($chosen->{'engine'} || '') eq 'cloud')) {
+		my ($bytes, undef, $err) = &subs::ai_text_to_speech_result($text, $chosen->{'model'});
+		if (defined $bytes && length $bytes) {
+			my $pcm = &transcode_pcm_8k($bytes);
+			return ($pcm, 'cloud:' . $chosen->{'model'}, undef) if defined $pcm && length $pcm;
+		}
+	}
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
+	# A cloud (or unset) voice leaves no piper spec; still speak locally with the
+	# house's default voice rather than falling all the way to the cloud again.
+	unless ($argv && $model) {
+		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_default_voice());
+	}
 	if ($argv && $model) {
 		# Warm first: it skips the model load the one-shot pays on every call.
 		# A repeat reply is then fast; when the daemon is not up yet this is a
 		# refused loopback connect, and the one-shot below renders the reply.
-		my $warm = &piper_server_render($text, $model);
+		# A mood is carried only by the one-shot path (the warm daemon renders
+		# at the model's defaults), so ask it only when no mood is set.
+		my $profile = &subs::say_prosody_profile();
+		my $warm = length $profile ? undef : &piper_server_render($text, $model);
 		return ($warm, 'piper-warm', undef) if defined $warm && length $warm;
 		my $pcm = &piper_pcm_8k($text, $argv, $espeak, $model, $rate);
 		return ($pcm, 'piper', undef) if defined $pcm && length $pcm;

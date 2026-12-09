@@ -1895,12 +1895,16 @@ sub _job_say_render {
 	# the job reply into megabytes of base64 on the wire and in the job cache.
 	die "say.render text is too long\n" if length($text) > 2000;
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
+	unless ($argv && $model) {
+		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_default_voice());
+	}
 	die "piper is not ready here\n" unless $argv && $model;
 	# The resident voice this machine warmed for the clip, then the one-shot.
 	# A peer asked to render usually has the model up (say.warm ran while the
 	# clip's whisper and Guide were still thinking), which is the difference
 	# between ~3 s and under a second on a small homebase.
-	my $pcm = &subs::piper_server_render($text, $model);
+	my $profile = eval { &subs::say_prosody_profile() } // q{};
+	my $pcm = length $profile ? undef : &subs::piper_server_render($text, $model);
 	$pcm = &subs::piper_pcm_8k($text, $argv, $espeak, $model, $rate)
 		unless defined $pcm && length $pcm;
 	die "piper rendered nothing\n" unless defined $pcm && length $pcm;
