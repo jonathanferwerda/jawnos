@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4931 - readings: let the time zone and home plate tests see the new attribute
+- readings: qualify the per-device configure keys
+- readings: mark the configure and settings values for the Guide
 - v0.1.4930 - runner: kill and report a test that runs past a limit
 - v0.1.4929 - docs(office): mark phase 0 landed as v0.1.4926
 - v0.1.4928 - docs: record the TV rows, watch_tv scene and watch IR firmware

@@ -96,7 +96,7 @@ like($configure, qr/timezones => &subs::clock_zone_list\(\)/, 'the Me panel offe
 unlike($configure, qr/timezone => /, 'the Me panel no longer passes one shared zone');
 
 my $me = read_file("$root/templates/configure/me_setting_list.html.ep");
-like($me, qr/class="me_timezone" device="<%= \$d %>"/, 'each device card has its own time-zone picker');
+like($me, qr/class="me_timezone".*?device="<%= \$d %>"/, 'each device card has its own time-zone picker');
 like($me, qr/misc_setting\('clock_timezone', \$d\)/, 'each card reads its own device row');
 like($me, qr/class="me_timezone_note"/, 'the picker has a place to report the OS result');
 like($me, qr/\@\{ \$timezones/, 'the picker renders the list');

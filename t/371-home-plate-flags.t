@@ -54,9 +54,9 @@ unlike( $panel, qr/class="manual_home_plate"/, 'the manual latitude input is gon
 unlike( $panel, qr/setting="latitude"/, 'and the per-flag latitude input is gone' );
 unlike( $panel, qr/setting="longitude"/, 'and the per-flag longitude input is gone' );
 unlike( $panel, qr/setting="distance"/, 'and the per-flag radius input is gone' );
-like( $panel, qr/class="home_plate_setting" setting="placement"/, 'placement stays on the card' );
-like( $panel, qr/class="home_plate_setting" setting="action"/, 'action stays on the card' );
-like( $panel, qr/class="home_plate_setting" setting="device"/, 'device stays on the card' );
+like( $panel, qr/class="home_plate_setting".*?setting="placement"/, 'placement stays on the card' );
+like( $panel, qr/class="home_plate_setting".*?setting="action"/, 'action stays on the card' );
+like( $panel, qr/class="home_plate_setting".*?setting="device"/, 'device stays on the card' );
 like( $panel, qr/class="home_plate_edit"/, 'each flag can be opened on the map' );
 
 # -------------------------------------------------------------- the Me panel
