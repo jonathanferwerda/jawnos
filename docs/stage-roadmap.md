@@ -101,20 +101,18 @@ bug. The seam is the capability/driver contract and the store map, not a new gra
 
 ### 2.3 Device inventory (started 2026-12-08)
 
-`stage_device` is still empty. This is the house's actual inventory, not yet a set of device
-records; the two TVs and the watch are the only standalone devices, and every other endpoint
-attaches to one of the six peers in `remote_machines`.
+The store now has the first two rows — `polaroid_tv` and `toshiba_tv` — and a `watch_tv` scene. They are data written through the Stage routes, not source constants. The two TVs and the watch are the only standalone devices; every other endpoint attaches to one of the six peers in `remote_machines`.
 
 | Device | Where it lives | Control path today | Reports state? | Next |
 |---|---|---|---|---|
-| T-Watch S3 (LilyGo) | Standalone wearable remote | Candidate: its own IR blaster; the `jw` firmware has no IR send yet | Unknown | Use it as a Stage remote deck and, once the firmware can blast IR, as the IR endpoint for the two TVs. Add it as a `stage_device` (`kind => 'ir-blaster'`, `driver => 'ir'`) only when a command path exists. |
-| Polaroid TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; prefer `network` when the set answers HTTP, `ir` otherwise. |
-| Toshiba TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; same driver choice as the Polaroid. |
+| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware (`v0.1.4925`): GPIO 2, NEC or learned raw over the BLE `ir` message; Stage has no relay to it yet | Unknown | Flash the watch, wire the BLE `ir` message into the Stage/remote path, then add it as an `ir-blaster` device. |
+| Polaroid TV | Connected to the `Table` machine | Row `polaroid_tv`: `kind => 'screen'`, `driver => 'video'`, capability `screen`; the video driver is not implemented | Unknown | Build the `video` driver; add power/input through IR as a separate device only if the set needs it. |
+| Toshiba TV | Standalone, house | Row `toshiba_tv`: `kind => 'tv'`, `driver => 'ir'`, `host => 'T-Watch S3'`, capabilities `power`/`input`/`volume`; no learned `remotes` or watch chip id yet | Unknown | Add the learned remotes and the watch chip id, then relay the BLE `ir` message. |
 | Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
 
 Read the table this way: the watch is a remote deck, and its IR blaster is the intended endpoint for
-the TVs, but the watch firmware does not send IR yet; the TVs are the first real IR/LAN devices and
-should become the first scene that changes a physical output; the rest is not a device to invent
+the TVs; the firmware can now send, but Stage cannot reach it until the relay lands. The TVs are the
+first real IR/video devices and the `watch_tv` scene is stored; the rest is not a device to invent
 but a host to name. That is why execution locality (§5.4) and the per-machine write rule (§10.4)
 stay ahead of the console.
 
@@ -873,6 +871,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4841** | Structured named-play result; a refused nested step now fails. |
 | **v0.1.4846** | `JawnOS::Stage::Store` and `Runner`: settings-backed scenes/modes/runs and real first steps. |
 | **v0.1.4913** | Stage page GUI: Run/Edit/Delete, a scene editor with ordered steps, and a device editor with driver fields. |
+| **v0.1.4925** | Watch IR send: GPIO 2, NEC or learned raw over the BLE `ir` message. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -1086,13 +1085,18 @@ The remaining work, in order (check an item when it lands):
 
 - [x] **0. Stage page GUI.** Run/Edit/Delete on scenes and devices, the scene editor with its
   ordered steps, the device editor with driver fields, and the run/command result panel.
-- [ ] **1. Device inventory and records.** The list is started in §2.3; the records are not.
+- [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
+  live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
-  - [ ] Add IR send to the `jw` watch firmware and the relay path that reaches it. The watch has
-        no IR code today, so a `driver => 'ir'` row cannot drive it yet.
-  - [ ] Add `stage_device` rows for the Polaroid and Toshiba TVs with `power`/`input`/`volume`,
-        `kind => 'tv'`, and `ir` first, `network` when the set answers HTTP (through
-        `POST /manager/stage/device`).
+  - [x] Add IR send to the `jw` watch firmware (`v0.1.4925`): GPIO 2, NEC or learned raw over the
+        BLE `ir` message.
+  - [ ] Wire that BLE `ir` message into the Stage/remote path and add the Toshiba's learned remotes
+        and watch chip id, so a scene or the phone/laptop can blast it.
+  - [x] Add the first `stage_device` rows: `polaroid_tv` (`screen` on `Table`, `video`) and
+        `toshiba_tv` (`power`/`input`/`volume`, `ir`, host `T-Watch S3`), through
+        `POST /manager/stage/device`.
+  - [ ] Complete the control data: the Polaroid's `video` driver (or a separate IR device), and the
+        Toshiba's learned remotes and watch chip id.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
   - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
