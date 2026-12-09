@@ -37,6 +37,11 @@
 # (t/43 runs this runner) sees JAWNOS_IN_SUITE and skips the pool, so nested runs
 # cannot deadlock on slots the outer suite is holding. `--no-pool` turns it off.
 #
+# `--nice N` (default 10, `--nice 0` disables) lowers each child's CPU priority
+# by N, so the editor, the manager and the websocket win while a suite runs. It
+# changes nothing on an idle box; it only decides who goes first when the box is
+# busy. POSIX::nice is additive, so the child ends up N below the runner.
+#
 # Each child gets `$0` and `$FindBin::Bin` pointed at its own test file, so the
 # `use lib "$FindBin::Bin/lib"` line every test opens with still resolves.
 # Nothing is shared after the fork: a test that chdirs, localises %ENV, or opens
@@ -76,10 +81,11 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 # child is reaped, and say so when the two disagree.
 my $head_before = head_commit();
 
-my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool);
+my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool, $nice);
 GetOptions(
 	'jobs=s'    => \$jobs,
 	'slots=s'   => \$slots,
+	'nice=s'    => \$nice,
 	'no-pool'   => \$no_pool,
 	'serial'    => sub { $serial = 1 },
 	'nightly'   => \$nightly,
@@ -102,6 +108,11 @@ if (defined $slots && $slots !~ /^\d+$/) {
 }
 if (defined $slots && $slots < 1) {
 	print STDERR "run_tests_fork: --slots needs a positive number\n";
+	exit 2;
+}
+$nice = 10 unless defined $nice;
+if ($nice !~ /^\d+$/ || $nice > 20) {
+	print STDERR "run_tests_fork: --nice needs a number from 0 to 20\n";
 	exit 2;
 }
 $serial = 1 if defined $jobs && $jobs == 1;
@@ -298,6 +309,10 @@ sub start_test {
 		close($_) for grep { defined } @slot_fh;
 		# A suite started from inside this test is nested; it must not pool.
 		$ENV{'JAWNOS_IN_SUITE'} = 1;
+		# Give the editor, manager and websocket the CPU first when the box is
+		# busy; on an idle box this changes nothing. nice() only lowers priority
+		# and never needs privilege; a platform without it just leaves this alone.
+		eval { POSIX::nice($nice) } if $nice > 0;
 		open(STDOUT, '>', $tap) or POSIX::_exit(127);
 		open(STDERR, '>&', \*STDOUT) or POSIX::_exit(127);
 		# Test::Builder finalises in END; an unflushed STDERR would be lost if
@@ -542,6 +557,7 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
              scripts/run_tests.pl; this script honours what it is given)
   --slots N  the shared pool's capacity (default min(8, cores))
   --no-pool  run without the shared pool (a nested or single-purpose run)
+  --nice N   lower test children's priority by N (default 10; 0 disables)
   --serial   run one file at a time
   --nightly  include `# suite: nightly` tests when expanding a directory
   -v         print each test's TAP

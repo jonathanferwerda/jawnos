@@ -185,4 +185,23 @@ subtest 'a claimed app file is matched directly' => sub {
 		'because it belongs to no app');
 };
 
+subtest 'the picker forwards runner switches' => sub {
+	my ($out, $rc) = run_tests_for('--files', 't/10-language.t',
+		'--jobs', '2', '--slots', '3', '--nice', '4', '--no-pool', '--quiet');
+	is($rc, 0, 'the picker exits cleanly');
+	like($out, qr/--jobs 2/, '--jobs is forwarded');
+	like($out, qr/--slots 3/, '--slots is forwarded');
+	like($out, qr/--nice 4/, '--nice is forwarded');
+	like($out, qr/--no-pool/, '--no-pool is forwarded');
+	like($out, qr/--quiet/, '--quiet is forwarded');
+	like($out, qr/t\/10-language\.t/, 'and the selected test rides with them');
+};
+
+subtest 'the picker runs the selection through the pooled runner' => sub {
+	my ($out, $rc) = run_tests_for('--files', 't/10-language.t',
+		'--run', '--jobs', '1', '--nice', '0');
+	is($rc, 0, 'the selected test passes through --run');
+	like($out, qr/Result: PASS/, 'and the runner reports the pass');
+};
+
 done_testing();

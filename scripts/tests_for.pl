@@ -10,6 +10,9 @@
 #   perl scripts/tests_for.pl --range A..B      a commit range
 #   perl scripts/tests_for.pl --files a b       explicit paths
 #   perl scripts/tests_for.pl --run             run the selection (parallel)
+#   perl scripts/tests_for.pl --run --jobs 4    the run, with runner switches
+#                                               (--jobs, --serial, --slots, --no-pool,
+#                                                --nice, --quiet)
 #   perl scripts/tests_for.pl --all             every test
 #   perl scripts/tests_for.pl --list-for PATH   tests that claim PATH
 #   perl scripts/tests_for.pl --json            machine-readable
@@ -40,6 +43,7 @@ use Getopt::Long qw(GetOptions);
 my $root = abs_path("$FindBin::Bin/..");
 
 my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag);
+my ($jobs, $serial, $slots, $no_pool, $nice, $quiet);
 GetOptions(
 	'staged'     => \$staged,
 	'range=s'    => \$range,
@@ -49,8 +53,35 @@ GetOptions(
 	'strict'     => \$strict,
 	'list-for=s' => \$list_for,
 	'files'      => \$files_flag,
+	'jobs=s'     => \$jobs,
+	'serial'     => \$serial,
+	'slots=s'    => \$slots,
+	'no-pool'    => \$no_pool,
+	'nice=s'     => \$nice,
+	'quiet'      => \$quiet,
 	'help|h'     => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
+
+if (defined $jobs && ($jobs !~ /^\d+$/ || $jobs < 1)) {
+	die "tests_for: --jobs needs a positive number\n";
+}
+if (defined $slots && ($slots !~ /^\d+$/ || $slots < 1)) {
+	die "tests_for: --slots needs a positive number\n";
+}
+if (defined $nice && ($nice !~ /^\d+$/ || $nice > 20)) {
+	die "tests_for: --nice needs a number from 0 to 20\n";
+}
+
+# Runner switches this picker forwards with --run. They are what make the
+# selected tests share the box's slot pool and yield to the house, exactly as a
+# direct scripts/run_tests.pl call does.
+my @runner;
+push @runner, '--jobs', $jobs if defined $jobs;
+push @runner, '--serial' if $serial;
+push @runner, '--slots', $slots if defined $slots;
+push @runner, '--no-pool' if $no_pool;
+push @runner, '--nice', $nice if defined $nice;
+push @runner, '--quiet' if $quiet;
 
 # Leftover arguments are paths, so `tests_for.pl lib/Foo.pm` works.
 my @given = @ARGV;
@@ -269,7 +300,7 @@ my $full  = $all ? 1 : (@unmapped ? 1 : 0);
 
 # --- say it ------------------------------------------------------------------
 
-my $command = join(' ', $^X, 'scripts/run_tests.pl', @tests);
+my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
 
 	if ($json) {
 		my $q = sub { join(',', map { qq{"$_"} } @_) };
@@ -310,7 +341,7 @@ else {
 }
 
 if ($run) {
-	exec($^X, "$root/scripts/run_tests.pl", @tests)
+	exec($^X, "$root/scripts/run_tests.pl", @runner, @tests)
 		or die "tests_for: cannot run run_tests.pl: $!\n";
 }
 exit 0;
@@ -324,6 +355,12 @@ Usage: perl scripts/tests_for.pl [options] [path...]
   --files a b      map explicit paths
   --all            every test (no mapping)
   --run            run the selection with scripts/run_tests.pl
+  --jobs N         run N test files at once (forwarded with --run)
+  --serial         run one file at a time (forwarded with --run)
+  --slots N        the shared test pool's capacity (forwarded with --run)
+  --no-pool        run without the shared pool (forwarded with --run)
+  --nice N         lower test children's priority by N (default 10)
+  --quiet          only print the runner's failures (forwarded with --run)
   --list-for PATH  print the tests that claim PATH
   --json           one machine-readable line
   --strict         exit 2 rather than falling back to the full suite

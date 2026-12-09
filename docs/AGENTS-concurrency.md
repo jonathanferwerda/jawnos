@@ -279,6 +279,10 @@ runner cannot leak one.
 - `perl scripts/run_tests.pl --slots N` sets the pool's capacity (also `JAWNOS_TEST_SLOTS`).
 - `--no-pool` runs without it; a suite started from inside a test (`JAWNOS_IN_SUITE`) bypasses it
 automatically, so the nested run `t/43` makes cannot deadlock on the outer suite's slots.
+- `--nice N` (default 10, `0` disables) runs test children below the house, so the editor, the
+manager and the websocket win on a busy box. `scripts/tests_for.pl --run` forwards `--jobs`,
+`--serial`, `--slots`, `--no-pool`, `--nice` and `--quiet` to the runner, so the picker is a
+first-class client of the same pool.
 - The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else
 `~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
 - A lander still asks for its own `--jobs` (the units use six); the pool only bounds the total. To

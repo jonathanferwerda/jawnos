@@ -148,6 +148,10 @@ like($out, qr/--no-pool/, '--no-pool reaches the fork engine');
 isnt($rc, 0, '--slots=0 is refused');
 ($rc, $out) = dry('--slots');
 isnt($rc, 0, '--slots with no value is refused');
+($rc, $out) = dry('--nice', '5');
+like($out, qr/--nice 5/, '--nice reaches the fork engine');
+($rc, $out) = dry('--nice=abc');
+isnt($rc, 0, 'a non-numeric --nice is refused');
 
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {
@@ -419,6 +423,48 @@ subtest 'a nested run bypasses the pool' => sub {
 	my ($rc, $out) = run_engine(write_pass($dir, 'pass.t'));
 	is($rc, 0, 'the nested run passes');
 	ok(!-e $slots, 'and does not create or touch the shared pool');
+};
+
+# 17. test children yield to the house at the requested nice level
+subtest 'test children run at the requested nice level' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $log = "$dir/nice.log";
+	my $t   = "$dir/priority.t";
+	open(my $fh, '>', $t) or die "$t: $!";
+	print $fh <<'PERL';
+use Test::More;
+my $nice = 'none';
+if (open(my $s, '<', '/proc/self/stat')) {
+	my $line = <$s>;
+	close $s;
+	$line =~ s/^.*\)\s+//;   # drop pid and (comm), which may contain spaces
+	my @f = split ' ', ($line // '');
+	$nice = $f[16] if defined $f[16];
+}
+open(my $f, '>', $ENV{NICE_LOG}) or die $!;
+print $f "$nice\n";
+close $f;
+ok(1, 'fine');
+done_testing;
+PERL
+	close $fh;
+
+	local $ENV{NICE_LOG} = $log;
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = tempdir(CLEANUP => 1);
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	my ($rc, $out) = run_engine('--nice', 15, $t);
+	is($rc, 0, 'the run passes');
+
+	my $n = '';
+	if (open(my $fh, '<', $log)) {
+		$n = <$fh> // '';
+		chomp $n;
+		close $fh;
+	}
+	SKIP: {
+		skip 'getpriority is not available here', 1 if $n eq 'none';
+		cmp_ok($n, '>=', 15, 'the child runs at nice 15 or lower priority');
+	}
 };
 
 done_testing();

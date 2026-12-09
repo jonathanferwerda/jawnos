@@ -10,6 +10,7 @@
 #   perl scripts/run_tests.pl --nightly        include `# suite: nightly` tests
 #   perl scripts/run_tests.pl --slots 6        the shared pool's capacity
 #   perl scripts/run_tests.pl --no-pool        run without the shared pool
+#   perl scripts/run_tests.pl --nice 15        run tests below the house
 #   perl scripts/run_tests.pl --dry-run        print the command, run nothing
 #
 # A test whose first 40 lines carry `# suite: nightly` is not part of the
@@ -28,8 +29,10 @@
 # All suites on the box draw from one shared pool of slots, so two agents
 # iterating at once share min(8, cores) children instead of each starting that
 # many. A lone run is unchanged; `--slots N` sizes the pool, `--no-pool` turns
-# it off, and a nested run (a test starting this script) bypasses it. See
-# scripts/run_tests_fork.pl and docs/AGENTS-concurrency.md.
+# it off, and a nested run (a test starting this script) bypasses it. Test
+# children run at nice 10 by default so the editor and the app win on a busy
+# box; `--nice 0` restores the caller's priority. See scripts/run_tests_fork.pl
+# and docs/AGENTS-concurrency.md.
 #
 # Measured on the 12-core house box: the whole suite is ~12-20s with the fork
 # engine. `prove -l t` is serial (~46s) and `prove -l -j8 t` is ~15s on an idle
@@ -53,7 +56,7 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 
 my $MAX_JOBS = 8;
 
-my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool);
+my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given);
 my @pass;
 while (@ARGV) {
 	my $arg = shift @ARGV;
@@ -67,11 +70,17 @@ while (@ARGV) {
 	elsif ($arg =~ /^--jobs=(.*)$/) { $jobs_given = 1; $jobs = $1 }
 	elsif ($arg eq '--slots')   { $slots_given = 1; $slots = shift @ARGV }
 	elsif ($arg =~ /^--slots=(.*)$/) { $slots_given = 1; $slots = $1 }
+	elsif ($arg eq '--nice')    { $nice_given = 1; $nice = shift @ARGV }
+	elsif ($arg =~ /^--nice=(.*)$/) { $nice_given = 1; $nice = $1 }
 	else                        { push @pass, $arg }
 }
 if ($slots_given) {
 	die "run_tests: --slots needs a positive number\n"
 		unless defined $slots && $slots =~ /^\d+$/ && $slots > 0;
+}
+if ($nice_given) {
+	die "run_tests: --nice needs a number from 0 to 20\n"
+		unless defined $nice && $nice =~ /^\d+$/ && $nice <= 20;
 }
 if ($jobs_given) {
 	die "run_tests: --jobs needs a positive number\n" unless defined $jobs && $jobs =~ /^\d+$/ && $jobs > 0;
@@ -97,6 +106,7 @@ if ($engine eq 'fork') {
 	@cmd = ($^X, 'scripts/run_tests_fork.pl');
 	push @cmd, $serial ? '--serial' : ('--jobs', $jobs);
 	push @cmd, '--slots', $slots if defined $slots;
+	push @cmd, '--nice', $nice if defined $nice;
 	push @cmd, '--no-pool' if $no_pool;
 	push @cmd, grep { $_ eq '--quiet' } @switches;
 	push @cmd, '-v' if grep { $_ eq '-v' || $_ eq '--verbose' } @switches;
@@ -156,6 +166,7 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --serial   run one file at a time
   --slots N  the shared pool's capacity (default min(8, cores))
   --no-pool  run without the shared pool (a nested or single-purpose run)
+  --nice N   lower test children's priority by N (default 10; 0 disables)
   --prove    use prove instead of the forking engine
   --nightly  include `# suite: nightly` tests (skipped by default)
   --dry-run  print the command and exit
@@ -164,7 +175,7 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
 With no paths this runs the whole non-nightly suite with min(8, cores) jobs.
 All suites on the box share one pool of slots, so overlapping runs wait for
 each other instead of each starting min(8, cores) children. A lone run is
-unchanged. A test marked `# suite: nightly` runs when the file is named
+unchanged, and its children run at nice 10 so the house wins on a busy box. A test marked `# suite: nightly` runs when the file is named
 explicitly. A prove switch the fork engine does not recognise falls back to
 prove.
 USAGE
