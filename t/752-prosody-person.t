@@ -3,7 +3,10 @@
 #            uuid, a chip sighted inside a machine's devices.chip_ids (through
 #            the row's uuid, hostname or name), and a paired_devices row whose
 #            uuid/agent/name names the chip. An unknown chip has no person and
-#            the summary keeps the house-wide window. Reads no live database.
+#            the summary keeps the house-wide window. The chip -> person memo
+#            is short enough that a re-pairing to a new person is picked up
+#            within a minute, and a miss expires just as fast. Reads no live
+#            database.
 
 use strict;
 use warnings;
@@ -163,6 +166,58 @@ is(
 	is(scalar @{$rows}, 1, 'one row lands');
 	is($rows->[0]{'person'}, 'bob', 'the logged row carries the person resolved from devices.chip_ids');
 	is($rows->[0]{'chip'}, 'watch-chip', 'and keeps the chip');
+}
+
+# ----------------------------- a re-pairing lands after the short memo window
+{
+	my $now = 2_000_000;
+	my %lookup = ('repair-chip' => 'alice');
+	no warnings 'redefine';
+	local *subs::person_for_device = sub {
+		my ($id) = @_;
+		return exists $lookup{$id} ? { app => $lookup{$id} } : undef;
+	};
+	local *subs::db_select = sub { return FakeResults->new([]) };
+	%subs::PROSODY_PERSON_MEMO = ();
+
+	is(&subs::_prosody_log_person({ chip_id => 'repair-chip' }, $now), 'alice',
+		'the chip resolves to the person it was paired with');
+
+	# Someone hands the chip to a different person.
+	$lookup{'repair-chip'} = 'bob';
+	$now += 30;
+	is(&subs::_prosody_log_person({ chip_id => 'repair-chip' }, $now), 'alice',
+		'inside the one-minute window the memo still answers with the old person');
+
+	$now += 31;
+	is(&subs::_prosody_log_person({ chip_id => 'repair-chip' }, $now), 'bob',
+		'after the window a re-paired chip resolves to the new person');
+}
+
+# ------------------------------------ and an unknown chip is forgotten as fast
+{
+	my $now = 3_000_000;
+	my %lookup;
+	no warnings 'redefine';
+	local *subs::person_for_device = sub {
+		my ($id) = @_;
+		return exists $lookup{$id} ? { app => $lookup{$id} } : undef;
+	};
+	local *subs::db_select = sub { return FakeResults->new([]) };
+	%subs::PROSODY_PERSON_MEMO = ();
+
+	is(&subs::_prosody_log_person({ chip_id => 'late-chip' }, $now), '',
+		'an unknown chip has no person');
+
+	# The device is paired a moment later.
+	$lookup{'late-chip'} = 'carol';
+	$now += 30;
+	is(&subs::_prosody_log_person({ chip_id => 'late-chip' }, $now), '',
+		'inside the window the miss is remembered, not rescanned');
+
+	$now += 31;
+	is(&subs::_prosody_log_person({ chip_id => 'late-chip' }, $now), 'carol',
+		'after the window the newly paired chip resolves');
 }
 
 done_testing();

@@ -314,11 +314,13 @@ my $PROSODY_LOG_MAX = 240;
 
 # Resolving a chip id reads the devices and paired_devices tables. A watch sends
 # many clips from the same chip, so a resolved chip -> person is remembered for
-# ten minutes; a miss is remembered only briefly, so a pairing made after the
-# first unknown clip still lands. The memo is a process cache, not a record.
+# one minute; a miss is remembered for the same short span, so a pairing made
+# after the first unknown clip still lands. The minute is deliberately short: a
+# re-pairing that hands the chip to a different person is picked up within it,
+# while a burst of clips from the old pairing still collapses to one lookup. The
+# memo is a process cache, not a record.
 our %PROSODY_PERSON_MEMO;
-my $PROSODY_PERSON_TTL = 600;
-my $PROSODY_PERSON_MISS_TTL = 60;
+my $PROSODY_PERSON_TTL = 60;
 
 # The person a device belongs to, as the Health subject names them (the
 # people row's app slug). A voice frame carries a chip id, not necessarily the
@@ -326,7 +328,7 @@ my $PROSODY_PERSON_MISS_TTL = 60;
 # turn with no chip id, an unknown device, or a test with no database simply
 # has no person.
 sub _prosody_log_person {
-	my ($meta) = @_;
+	my ($meta, $now) = @_;
 	# A screened call has no chip: its clip already matched a living person by
 	# name, so that direct person is trusted before any device lookup.
 	my $direct = (ref $meta eq 'HASH') ? ($meta->{'person'} // '') : '';
@@ -338,10 +340,11 @@ sub _prosody_log_person {
 	my $chip = (ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
 	return '' unless length $chip;
 
-	my $now = time();
+	# The clock is injectable so a test can watch the memo expire without
+	# waiting a minute.
+	$now = time() unless defined $now;
 	if (my $memo = $PROSODY_PERSON_MEMO{$chip}) {
-		my $ttl = length($memo->{'person'} // '') ? $PROSODY_PERSON_TTL : $PROSODY_PERSON_MISS_TTL;
-		return $memo->{'person'} // '' if ($now - ($memo->{'at'} // 0)) < $ttl;
+		return $memo->{'person'} // '' if ($now - ($memo->{'at'} // 0)) < $PROSODY_PERSON_TTL;
 	}
 	my $remember = sub {
 		my ($value) = @_;
