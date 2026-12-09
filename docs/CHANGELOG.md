@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4896 - stage: refresh the phase notes to match the landed drivers
 - v0.1.4895 - t: share one test-slot pool across every suite on the box
 - v0.1.4894 - docs: point agents at the Help labels shortcut
 - v0.1.4893 - stage: let a receiver own its mode and a board own the light

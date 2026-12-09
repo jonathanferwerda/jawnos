@@ -55,7 +55,7 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | **Landed:** the `pin`/`relay`/`light` digital driver sends a declared capability to a board pin through `subs::embedded_toggle`. A room/zone model and the PWM/cue/fade layer remain open. |
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The lighting engine, PWM cues and a room/zone model. |
-| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. A scene alias/referent index is still open. |
+| Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. The scene alias index is in; room and device aliases still need the inventory. |
 | Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry. | PWM/light cues, the console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
@@ -858,8 +858,9 @@ write the driver contract. Draw the three modes and the first five scenes on pap
 **Done when** every device is in a list with a driver and a capability set, and a sample scene
 validates against the capability vocabulary — even if some steps are still manual.
 
-The contract is this document and the sample scenes are in the store. The device inventory and
-the actual driver set are still open.
+The contract is this document and the sample scenes are in the store. The device
+inventory is still open; the IR, Sound, network/Yamaha, receiver-preset and
+pin/relay/light drivers are in the tree.
 
 ### Phase 0.5 — Seams (1–2 weeks)
 
@@ -885,8 +886,8 @@ music target in §11.1.
 **Done when** both scenes run from the Guide and a read-only Stage page, each step reports
 `ok`/`skipped`/`failed`/`assumed`, IR steps are idempotent/force, and the kitchen track resolves
 through the Music library (local, remote or archive). The first cut (`v0.1.4846`) is in the tree:
-settings store, runner, page, last run and the music step. The IR/pin/receiver/light drivers, the
-real tables, the scene alias index and show cues are still open.
+settings store, runner, page, last run and the music step. The real tables, the scene alias index
+and the IR/pin/receiver/light drivers are in the tree; show cues remain open.
 
 ### Phase 2 — Home console and rooms (2 weeks)
 
