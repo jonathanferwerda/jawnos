@@ -211,7 +211,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_sour
 
 # Feel: the shared feeling writer, so the voice brain files a feeling without
 # loading the Health controller or carrying a media-padlock token.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences _feel_fit health_feel_calibration health_prosody_log health_call_prosody health_call_person_from_index health_prosody_recent health_prosody_summary _prosody_log_append _prosody_log_person);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences _feel_fit health_feel_calibration health_prosody_log health_call_prosody health_call_person_from_index health_dictate_mic health_prosody_recent health_prosody_summary _prosody_log_append _prosody_log_person);
 
 # The bounded Datalog evaluator: pure join, stratified negation and fixpoint
 # over closed ground terms. It reads a source with the jawncode reader; it

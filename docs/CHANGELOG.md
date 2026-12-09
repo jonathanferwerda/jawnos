@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4922 - feat(dictate): let the person choose the keyboard microphone
 - v0.1.4921 - screensaver: cycle the staged photo groups too
 - v0.1.4920 - readings: mark the list and remaining media values for the Guide
 - v0.1.4919 - readings: mark the form and editor values for the Guide

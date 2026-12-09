@@ -929,6 +929,16 @@ $(document).on('change', '#health_initiative_machine', function() {
 	});
 });
 
+// The soft keyboard's microphone choice. The server normalises it and stores it
+// house-wide; the keyboard page reads it on its next render, so only the
+// returned value is echoed back here.
+$(document).on('change', '#health_dictate_mic', function() {
+	var el = this;
+	healthWellnessPost({ op: 'dictate_mic', value: $(this).val() || 'auto' }, function(r) {
+		if (r && r.ok) { $(el).val(r.value || 'auto'); }
+	});
+});
+
 $(document).on('click', '#health_feel_save', function() {
 	var box = $('#health_feel_text');
 	var note = $('#health_feel_note');

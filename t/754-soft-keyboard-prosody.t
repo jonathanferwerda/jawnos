@@ -32,8 +32,13 @@ like(
 );
 like(
 	$dict,
-	qr/if \(softKbDictateRecorderReady\(\)\) \{ jawnDictate\.recorder_tried = true; softKbDictateBrowserStart\(\); return; \}\s*if \(softKbDictateNativeReady\(\)\) \{ softKbDictateNativeStart\(\); return; \}\s*if \(jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ softKbDictateOemStart\(\); return; \}/,
-	'the recorder is preferred, then the APK recorder, then the phone recogniser'
+	qr/var mode = softKbDictateMicMode\(\);\s*if \(mode === 'native'\) \{\s*if \(softKbDictateNativeReady\(\)\) \{ softKbDictateNativeStart\(\); return; \}\s*if \(softKbDictateRecorderReady\(\)\) \{ jawnDictate\.recorder_tried = true; softKbDictateBrowserStart\(\); return; \}\s*\}\s*else \{\s*if \(softKbDictateRecorderReady\(\)\) \{ jawnDictate\.recorder_tried = true; softKbDictateBrowserStart\(\); return; \}\s*if \(mode !== 'webview' && softKbDictateNativeReady\(\)\) \{ softKbDictateNativeStart\(\); return; \}\s*\}\s*if \(jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ softKbDictateOemStart\(\); return; \}/,
+	'the microphone choice orders native-first, browser-first, then the phone recogniser'
+);
+like(
+	$dict,
+	qr/function softKbDictateMicMode\(\) \{[\s\S]*?getAttribute\('data-dictate-mic'\)[\s\S]*?mode === 'webview' \|\| mode === 'native'/,
+	'the keyboard reads the microphone choice from its template'
 );
 like(
 	$dict,
@@ -65,8 +70,8 @@ like(
 # --- the phone recogniser is the fallback, guarded against a loop ------------
 like(
 	$dict,
-	qr/function softKbDictateFallbackOem\(\) \{\s*if \(!jawnDictate\.native_tried && softKbDictateNativeReady\(\)\) \{\s*softKbDictateNativeStart\(\);\s*return true;\s*\}\s*if \(jawnDictate\.oem_tried\) \{ return false; \}\s*if \(!jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ return false; \}\s*softKbDictateOemStart\(\);\s*return true;/,
-	'a failed recorder tries the APK recorder, then the recogniser once'
+	qr/function softKbDictateFallbackOem\(\) \{\s*if \(softKbDictateMicMode\(\) !== 'webview' && !jawnDictate\.native_tried && softKbDictateNativeReady\(\)\) \{\s*softKbDictateNativeStart\(\);\s*return true;\s*\}\s*if \(jawnDictate\.oem_tried\) \{ return false; \}\s*if \(!jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ return false; \}\s*softKbDictateOemStart\(\);\s*return true;/,
+	'a failed recorder tries the bridge unless the choice is the keyboard window, then the recogniser once'
 );
 like(
 	$dict,

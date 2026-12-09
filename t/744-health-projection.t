@@ -146,6 +146,7 @@ my %body = (
 	initiative_voice => 1,
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',
+	dictate_mic => 'auto',
 	health_logic => $logic,
 );
 

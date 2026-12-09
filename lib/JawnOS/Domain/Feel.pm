@@ -68,6 +68,26 @@ my $prosody_source_allowed = sub {
 	return scalar(grep { !ref $_ && $_ eq $source } @{$list}) ? 1 : 0;
 };
 
+# The soft keyboard's microphone choice: `auto` (the browser recorder, then the
+# APK's AudioRecord bridge, then the recogniser), `webview` (the browser recorder
+# only, then the recogniser), or `native` (the AudioRecord bridge first). The
+# setting is house data; an absent or unknown value is `auto`, so an older page
+# keeps the old order. The controller saves it and the soft keyboard template
+# renders it as data-dictate-mic.
+sub health_dictate_mic {
+	my ($value) = @_;
+	if (!defined $value) {
+		$value = eval { &subs::setting_grabber({ app => 'health', setting => 'dictate_mic', device => 'all' }) };
+		$value = eval { &subs::setting_grabber({ app => 'health', setting => 'dictate_mic' }) }
+			unless defined $value && !ref $value && length $value;
+	}
+	return 'auto' if !defined $value || ref $value;
+	$value = lc "$value";
+	return 'webview' if $value eq 'webview';
+	return 'native' if $value eq 'native';
+	return 'auto';
+}
+
 sub _feel_text {
 	my ($value, $max) = @_;
 	return '' if !defined $value || ref $value;

@@ -49,6 +49,7 @@ my $body = {
 	initiative_voice => 1,
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',
+	dictate_mic => 'native',
 	health_logic => { ok => 0, error => 'locked' },
 };
 
@@ -78,6 +79,8 @@ like($html // '', qr/id="health_feel_text"/, 'the how-are-you-feeling prompt is 
 like($html // '', qr/<option value="jon_ferwerda" selected/, 'the remembered person is selected');
 like($html // '', qr/id="health_initiative_machine"/, 'the hint machine picker is drawn');
 like($html // '', qr/<option value="Kitchen" selected/, 'the chosen speaker machine is selected');
+like($html // '', qr/id="health_dictate_mic"/, 'the microphone selector is drawn');
+like($html // '', qr/<option value="native" selected/, 'the stored microphone choice is selected');
 like($html // '', qr/id="health_wardrobe_name"/, 'a garment can be named');
 like($html // '', qr/id="health_search"/, 'the appointment search is in the page');
 like($html // '', qr/id="health_now_worn"/, 'Now lists the worn garments');

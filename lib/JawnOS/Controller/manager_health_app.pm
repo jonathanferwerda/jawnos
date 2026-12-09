@@ -171,6 +171,7 @@ sub action_92311 {
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
+		dictate_mic => ($permissive ? &subs::health_dictate_mic() : 'auto'),
 		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
 		now => &subs::rightNow(),
 	);
@@ -501,6 +502,12 @@ sub action_92331 {
 		else { delete $map->{$person}; }
 		&subs::setting_setter({ app => 'health', setting => 'initiative_voice_machines', value => encode_json($map), device => 'all' });
 		$c->render(json => { ok => 1, person => $person, machine => $machine, machines => $map });
+		return;
+	}
+	if ($op eq 'dictate_mic') {
+		my $value = &subs::health_dictate_mic($c->param('value') || '');
+		&subs::setting_setter({ app => 'health', setting => 'dictate_mic', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
 	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;

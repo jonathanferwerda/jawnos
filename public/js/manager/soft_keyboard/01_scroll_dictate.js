@@ -391,6 +391,16 @@ function softKbDictateRecorderReady() {
 	return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
 }
 
+// The microphone the person chose: auto (the order the keyboard has always
+// used), webview (the browser recorder only), or native (the APK's AudioRecord
+// bridge first). The template renders it as data-dictate-mic; an absent value
+// is auto, so an older page keeps its order.
+function softKbDictateMicMode() {
+	var el = document.getElementById('jawn_soft_keyboard');
+	var mode = String((el && el.getAttribute('data-dictate-mic')) || 'auto').toLowerCase();
+	return (mode === 'webview' || mode === 'native') ? mode : 'auto';
+}
+
 // ---- the APK's AudioRecord bridge -----------------------------------------
 // A newer APK gives this WebView window.JawnRecorder: available(), start(language),
 // stop() and cancel(). Unlike the text-only recogniser it records the real clip,
@@ -514,11 +524,12 @@ function softKbDictateNativeStop() {
 
 // The recorder could not start (no getUserMedia/MediaRecorder, a refused
 // microphone, or a recorder that throws). Hand the press once to the APK's
-// AudioRecord bridge when it is there, and only then to the phone's recogniser,
-// which returns words and no clip. The *_tried guards stop the paths from
-// handing a press back and forth.
+// AudioRecord bridge when the microphone choice allows it, and only then to the
+// phone's recogniser, which returns words and no clip. The *_tried guards stop
+// the paths from handing a press back and forth. The keyboard window choice
+// skips the bridge entirely.
 function softKbDictateFallbackOem() {
-	if (!jawnDictate.native_tried && softKbDictateNativeReady()) {
+	if (softKbDictateMicMode() !== 'webview' && !jawnDictate.native_tried && softKbDictateNativeReady()) {
 		softKbDictateNativeStart();
 		return true;
 	}
@@ -953,11 +964,20 @@ function softKbDictateToggle() {
 	jawnDictate.oem_tried = false;
 	jawnDictate.recorder_tried = false;
 	jawnDictate.native_tried = false;
-	// The browser recorder is preferred: its clip carries the audio (and so
-	// prosody). The APK's AudioRecord bridge is the next fallback and carries
-	// audio too; the text-only recogniser is the last resort.
-	if (softKbDictateRecorderReady()) { jawnDictate.recorder_tried = true; softKbDictateBrowserStart(); return; }
-	if (softKbDictateNativeReady()) { softKbDictateNativeStart(); return; }
+	// The microphone choice orders the three paths. Auto prefers the browser
+	// recorder, then the APK's AudioRecord bridge, then the recogniser; The
+	// keyboard window uses only the browser recorder; This device's own recorder
+	// asks the bridge first and keeps the browser recorder as its fallback. Both
+	// recorders carry the audio (and so prosody); the recogniser is text only.
+	var mode = softKbDictateMicMode();
+	if (mode === 'native') {
+		if (softKbDictateNativeReady()) { softKbDictateNativeStart(); return; }
+		if (softKbDictateRecorderReady()) { jawnDictate.recorder_tried = true; softKbDictateBrowserStart(); return; }
+	}
+	else {
+		if (softKbDictateRecorderReady()) { jawnDictate.recorder_tried = true; softKbDictateBrowserStart(); return; }
+		if (mode !== 'webview' && softKbDictateNativeReady()) { softKbDictateNativeStart(); return; }
+	}
 	if (jawnSpeechOemReady(softKbTranscriptionService())) { softKbDictateOemStart(); return; }
 	jawnDictate.recorder_tried = true;
 	softKbDictateBrowserStart();

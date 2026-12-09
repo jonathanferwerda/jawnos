@@ -414,6 +414,14 @@
 <% } %>
 			</select>
 		</div>
+		<div class="health_source_pick">
+			<label for="health_dictate_mic"><%= &subs::ui('Microphone for dictation') %></label>
+			<select id="health_dictate_mic" class="health_input">
+				<option value="auto"<%= (($dictate_mic || 'auto') eq 'auto') ? ' selected' : '' %>><%= &subs::ui('Auto') %></option>
+				<option value="webview"<%= (($dictate_mic || '') eq 'webview') ? ' selected' : '' %>><%= &subs::ui('The keyboard window') %></option>
+				<option value="native"<%= (($dictate_mic || '') eq 'native') ? ' selected' : '' %>><%= &subs::ui('This device\'s own recorder') %></option>
+			</select>
+		</div>
 	</div>
 	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
