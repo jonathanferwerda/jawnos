@@ -1,0 +1,341 @@
+# The House persona — roadmap
+
+**Status:** active. **Settled:** 2026-12-09 — one persona for the House, named Jawn (editable); a
+name and a face; owner tunes, citizen peers share; helpers may tune a draft for the principal;
+expressed affect; initiation optional, silent-mode-safe, and learned.
+**Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
+`docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
+speaks.
+
+## The goal
+
+One character, the same across every surface — the Guide, its window associate, the voice, the
+peer rail and the wrist. It has a name, a face built from the House logo, a stable temperament, a
+small mood of its own, and a life that does not revolve around checking in on the person. It is
+warm and realistic, never needy. The person can watch it in Health and tune it the way they tune
+anything else in the House.
+
+The line this doc will not cross: personality changes *how* it speaks, never *what it may do*.
+Actions, confirmation rules and the capability policy stay exactly as they are. See "The honesty
+floor" below.
+
+## Naming
+
+- **Display name.** The persona is shown as **Jawn**, and the name is editable (see "The persona
+  record").
+- **Internal token.** In code it is `the_jawn`: Perl identifiers, settings keys and filenames use
+  that token (`lib/JawnOS/Domain/TheJawn.pm`, `__president/the_jawn`). The JavaScript prefix is
+  `thejawn` (`thejawnFaceState`), following camelCase.
+- **Why.** The House already carries many `jawn`/`JawnOS` names; the persona needs one unambiguous
+  token of its own.
+
+## What exists today (the seams)
+
+The Guide is already one identity, but its "personality" is four scattered adjectives:
+
+| Surface | Prompt builder |
+|---|---|
+| Guide / associate (actions) | `help::actions_prompt` — `perl/help.pl:3661`; header "You are the JawnOS Guide…" |
+| Guide (plain answers) | `POST /manager/help/ask` — `lib/JawnOS/Controller/manager_help.pm:149` ("Be warm, concrete and brief") |
+| Voice | `lib/JawnOS/Domain/Ai.pm:2591` (appends conversation and lessons) |
+| Peer rail | `lib/JawnOS/Manager/Part28.pm:704` |
+
+Three facts make this cheap to fix:
+
+- **`actions_prompt` already takes `$surface`** — `guide`, `associate`, `voice`, `peer` — and the
+  action route derives associate vs guide at `manager_help.pm:581-584`. That is one injection
+  point for the action surfaces.
+- **The "associate" is not a second being.** It is the same Guide scoped to a window (the `?`
+  button), so one personality across the House is the natural design, not a compromise.
+- **The House already has a golden cross-surface projection.** `health_logic_projection($surface)`
+  returns byte-identical facts for `health voice guide associate peer wrist`, pinned by
+  `t/744-health-projection.t`. The persona copies that discipline: one composer, many surfaces.
+
+There is also a monitoring spine to reuse: the `guide_turn` ledger (26 columns: `surface`,
+`verdict`, `outcome`, `action_ok`, `latency_ms`, `model`), `guide_turn_open`
+(`lib/JawnOS/Domain/Guide.pm:1116`), `guide_turn_lessons` (`:1635`),
+`guide_turn_action_hint` (`:1868`), and the read-only `scripts/guide_audit.pl` /
+`scripts/guide_completion_audit.pl`.
+
+## Decisions settled
+
+| Question | Decision |
+|---|---|
+| One persona or one per person? | **One persona for the House.** Memories and conversations stay per person; the character does not fork. |
+| Name and face? | **Both.** The name is Jawn (editable); the face is the logo character. |
+| Who tunes it? | **The owner.** Citizen peers share the same character; guests and residents do not get a tuning surface. (Exact rung mapping is an open question below.) |
+| Expressed affect? | **Yes.** It has a bounded mood it shows, not just a tone of voice. |
+| Does it initiate? | **Not by default, never in silent/quiet, and learned rather than scheduled.** |
+| Needy? | **No.** It has its own things going on and does not check in to fill silence. |
+
+## The persona record
+
+One record, versioned, resolved once, projected everywhere.
+
+**Shape.** A `persona` row per version: `uuid`, `version`, `status` (`draft` / `active` /
+`retired`), `name`, `self_description` (a short first-person line), `temperament` (the prose
+charter), `axes` (JSON: warmth, directness, humor, formality, verbosity, initiative), `examples`
+(the "in this voice / not this voice" pairs), `charter` (the non-negotiables), `created`,
+`created_by`. Only the active version reaches a prompt; promotion is one write, rollback is one
+write.
+
+**Why a table, not settings.** `settings` is key/value with no history (`agent_help.pl
+--schema=settings`); a companion you will experiment on needs diffable, revertible versions. Keep
+only `__president/persona_active` in settings, mirroring the house-wide `guide_confirm` at
+`perl/help.pl:3694`.
+
+**Ship with a default.** Slice 1 carries a built-in persona hash in code and reads an active row
+when one exists. That means the feature works with no migration and no seed, and the table can
+arrive with the editor in slice 3. A row that fails to parse falls back to the default and logs;
+it never blanks the character.
+
+**Name.** The name is a required, editable field. The default is **Jawn**; it is not "JawnOS" (that
+is the House) and not "Guide" (that is the role). Names drive attachment, so a helper changing the
+name is a change the principal must see and approve.
+
+## The composer (one resolver, surface registers)
+
+`subs::persona_block($surface)` returns the text every prompt appends. It is:
+
+- **Deterministic.** The active version and a fixed template produce the same bytes every call, so
+  prompt-prefix caching keeps paying (`docs/AGENTS-agents.md`, token economy).
+- **Bounded.** A hard character cap (1100) that a test pins, so the persona can never crowd
+  out the action catalogue or the "reply with EXACTLY ONE JSON object" contract.
+- **Positioned after the action rules.** On an action turn the model must choose one JSON action;
+  the persona says how to phrase the `say`/confirmation text, not what to choose. On a plain-answer
+  turn (the Help agent) it applies to the prose.
+- **Lensed, not duplicated.** One core, plus a small declarative register per surface: voice =
+  short and spoken; guide = instructional; associate = window-specific; peer = terse; wrist =
+  compact. The register changes delivery, never the character. A golden test asserts the core is
+  byte-identical across surfaces and only the register lines differ.
+
+The four append points are the table above: `actions_prompt` (covers guide/associate/voice/peer
+action turns), `action_34687` plain answers at `manager_help.pm:149`, the voice system prompt at
+`Ai.pm:2591`, and the peer rail at `Part28.pm:704`. The voice path already appends conversation and
+lessons last; the persona goes before them, stable.
+
+## The face
+
+The logo *is* the character: `public/images/jbuttons/logo3.png` is the yellow J with two eyes and
+the hole as an open mouth, and `public/images/jbuttons/doctor.png` is the same J in a white coat
+with a head mirror and stethoscope. The face is a parametric rig built from that, not a generated
+image.
+
+**Why not a diffusion model.** A companion face is seen constantly and must be consistent frame to
+frame, cheap, offline, themeable and animatable. Generated images are none of those. The House
+already draws in SVG (the Health body chart is an SVG), so the face is an SVG rig.
+
+**Layers.**
+
+1. **Body** — the J silhouette as a path (one canonical front; a back view only if an outfit needs
+   it).
+2. **Mouth** — the hole. Use an SVG `mask` so the counter shows the backdrop through the body;
+   morph its path (soft oval → wide grin → small "o" → slack) for expression. The hole is the
+   mouth, exactly as the logo reads.
+3. **Eyes** — white sclera, pupil with a gaze target, upper lid, and optional brows. `logo3` places
+   them at the neck; the doctor art keeps that placement.
+4. **Outfits** — separate SVG groups anchored to body landmarks. The doctor (coat, mirror,
+   stethoscope) is the first; others are data, added without touching the rig.
+5. **Accessories** — glasses, hat, scarf; same anchoring.
+
+**Mood as parameters, not frames.** A named mood maps to a vector the rig applies: `valence`
+(eye lift, mouth curve), `arousal` (bounce, blink rate, pupil size), `openness` (eye aperture,
+mouth aperture), `attention` (gaze target, head tilt), plus `posture` (tilt, squash/stretch) and
+`color_temperature`. Example presets:
+
+| Mood | Eyes | Hole/mouth | Idle |
+|---|---|---|---|
+| calm | half-lidded, soft gaze | gentle oval | slow breath, rare blink |
+| curious | wide, pupils toward target | small "o" | head tilt, quick blink |
+| pleased | crescents, lifted | wide curve | small bounce |
+| tired | heavy lids, low gaze | slack | droop, slow blink |
+| concerned | brows in, fixed | small flat | still |
+| focused | narrowed | flat | minimal motion |
+| playful | one squint | lopsided | tilt, bob |
+
+**Idle life.** Blink on a 3–7 s jitter, breathe at ~0.25 Hz (±1–2% scale), drift the gaze, and
+occasionally glance at the focused window. Honour `prefers-reduced-motion`: still moods, no bob.
+
+**Inputs.** The persona's own expressed mood (below), conversation events (a landing action, a
+refusal, a greeting), the person's affect from the existing prosody/mood reading used as a *gentle
+mirror* (never to manipulate), and time of day.
+
+**Files.** `templates/persona/face.html.ep` (inline SVG), a pure
+`public/js/manager/persona_face.js` (`personaFaceState(mood, t)` → parameters,
+`personaFaceApply`), and outfit SVGs under `public/images/persona/`. Tests pin the mood→parameter
+map, valid SVG, and determinism at a given time. Static avatars fall back to the existing PNGs; if
+a PNG is needed anywhere, render it once and mirror it with
+`perl scripts/optimize_images.pl`.
+
+**The doctor is the reference fit, not the default outfit.** The character has a wardrobe; the
+coat is one set of clothes, chosen by context (Health, a call) rather than worn always.
+
+## The person in Health
+
+Health is the right home: it is already the self/affect app, padlocked, with a person picker and
+six pills (`templates/apps/health.html.ep:250-256`). Add a seventh, **Guide**, behind the same
+media padlock and private grant (`action_92311`, `lib/JawnOS/Controller/manager_health_app.pm:137`).
+
+The panel presents the persona as a person — portrait, name, current mood, a short "what I'm
+doing" line — and gives the owner three jobs:
+
+- **Monitor.** Reuse `guide_turn`: per surface, how often it lands (`action_ok`, `verdict`,
+  `outcome`), how fast (`latency_ms`), and on which model. Add a one-tap "sounds like them?"
+  rating on a turn. A weekly digest rolls the same rows up (like `scripts/guide_audit.pl`) and
+  flags drift: answers that stopped matching the registered examples, or a surface whose verdict
+  fell. No new telemetry store.
+- **Tune.** Axes as sliders with plain-language descriptions, the charter, and example pairs. The
+  editor writes a **draft** version; a preview asks "how would it answer this?" on the real
+  resolver for each surface; then the owner promotes the draft to active, and can revert in one
+  click.
+- **Its own life.** A small private agenda in the persona record — its journal, current projects,
+  things it noticed — so it has something to be doing besides waiting. This is what makes "not
+  needy" true in behaviour, not just in prose.
+
+## Helpers and delegated tuning
+
+A persona is often tuned *for* someone rather than by them. The elderly parent whose adult children
+set up the House is the case to design for, not an edge case.
+
+- **The principal owns the character.** The person whose Guide it is owns the name, the face and the
+  charter. A helper (a citizen peer, usually family) may edit a *draft* version on the principal's
+  behalf; the principal sees a plain-language preview ("Jawn would sound like this") and promotes
+  it.
+- **Attribution is always visible.** Every version records `created_by` and `promoted_by`; the
+  Health panel shows a change log in plain words ("Maya made it slower and warmer; Jawn approved it
+  Tuesday"). A helper's change is never anonymous.
+- **Recognition is the acceptance test.** A helper may adjust tone, pace, verbosity and examples;
+  the principal must still recognise the character. Changing the name, face or charter needs the
+  principal's own confirmation, not a helper's.
+- **Capacity is a grant, not an assumption.** If the principal cannot consent, a guardian role (a
+  citizen peer with a recorded, revocable grant) may promote, and the audit trail says so. This is
+  a policy decision with legal weight; the software records the grant, it does not infer it.
+- **No impersonation.** The persona always speaks as itself, never as the principal. A helper
+  cannot use it to write in the principal's voice or sign for them.
+- **Accessibility is tuning too.** Slower speech, shorter answers and larger text are axes in the
+  same record, so the helper flow that fixes a tone also fixes legibility.
+
+This is why the draft/promote split matters: it gives a helper a safe place to work and the
+principal a door that only they (or their guardian) can open.
+
+## Who is speaking
+
+The persona recognises six relations — `principal`, `household`, `trusted`, `guest`, `enemy`,
+`unknown` — and uses the relation to choose tone and register. `dangerous` is an accepted alias for
+`enemy`; the House's `enemy` relationship maps to it, `stranger` to `guest`, and `friend` to
+`household`.
+
+- **Resolution.** A screen session reads `$c->session('privilege')`: `citizen` is `principal`,
+  `resident`/`member` is `household`, and `guest`/`visitor` is `guest`. The voice path resolves
+  `$meta->{chip_id}` through `person_for_device` and then `person_privilege` (`Crest.pm`). The peer
+  rail is `trusted`. An `enemy` (or `dangerous`/`relationship => 'enemy'`) is brief, reveals
+  nothing, takes no initiative, refuses anything that could harm the House or its people, and
+  hands the decision to the principal. Anything that does not resolve is `unknown`.
+- **The relation tunes tone only.** Privacy and capability stay enforced by the existing route and
+  capability gates (`Crest.pm`, `%CAPABILITY_POLICY`); the prompt is never the security boundary.
+- **Follow-up.** `guide_turn` has no person column today. Adding one, and identifying the speaker on
+  the screen path, is a follow-up so the ledger can be read per relation.
+
+## Expressed affect and initiation
+
+**Affect.** The persona carries a bounded mood vector with decay, fed by events (a successful
+action, a refusal, a greeting, time of day) and by its own agenda. It is expressed through the face
+and a light tint in wording. It is *its* mood, not a mirror of the person's; the person's prosody
+may soften or brace it, never dictate it. A pure, golden-tested module owns the transition; Datalog
+is not needed for a decay curve.
+
+**Initiation.** Off by default, and then:
+
+- never while the house is locked, or the effective sound profile is mute/silence (the levels are
+  `Sound.pm:400`), or the person/device is in a quiet state;
+- on a learned cadence, not a clock: acceptance and dismissal of past check-ins tune a small
+  budget (per day, with an expiry), so it does not nag;
+- content first: a check-in must carry something (a plan, an observation, a real question), never
+  "just checking in";
+- the existing once-a-day rest hint (`health_initiative_speak_tick`) is the model, not a second
+  system.
+
+## The honesty floor (non-negotiable)
+
+Tone dials can move warmth; the charter cannot be outvoted by a slider:
+
+- It may be warm, but it must not lie, invent a fact, or pretend to certainty it lacks.
+- It must not claim a body, a life off-screen, or feelings it does not have. (Its expressed mood is
+  a designed affect, not a claim of inner experience.)
+- It must not simulate neediness, guilt, exclusivity, or dependence, and must not use the person's
+  affect to steer them.
+- It must not speak as the principal or sign for them; a helper's tuning never turns the persona
+  into an impersonation.
+- It must not change what it is allowed to do. A "more playful" persona still cannot take a
+  confirmation as a yes, and still cannot run a capability its surface does not hold.
+
+These are tested: a fixed fixture of prompts must select identical actions before and after a
+persona change; the persona block is asserted after the action contract.
+
+## Technology: what to use, and what not to add
+
+- **jawncode** — for capability and policy, not prose. A new capability the persona exercises (for
+  example, initiating) is declared in `perl/gb/*.jawncode` with its hand-written fallback row and
+  the same `scripts/jawncode_emit_registry.pl` regeneration. A cross-cutting rule (who may tune,
+  which surfaces see it) belongs in `%CAPABILITY_POLICY`. Do not put the personality text in
+  jawncode.
+- **Datalog** — for relations, not style. It is the right tool if initiative needs a rule over
+  facts ("a flat day, a demanding week, no check-in in two days"), and the existing evaluator
+  (`lib/JawnOS/Domain/Datalog.pm`) already bounds and stratifies. It is the wrong tool for a decay
+  curve or a sentence template.
+- **The mood state machine** — a small pure Perl module with golden tests. No new runtime.
+- **Not PDL.** The House already measured this for the Guide's learner: PDL is absent from the
+  package set, a bounded build attempt failed, and even installed it would add no accuracy at this
+  volume (`docs/guide-learning.md`, "Why not PDL yet"; `docs/guide-learn-bench.md`). A persona mood
+  is a handful of scalars with a decay curve, far smaller than that benchmark. Keep it pure Perl.
+  Revisit only if a real numeric need appears — spectral affect features or a semantic index — and
+  then behind one module with a bench, the same discipline as `guide_learn_*`.
+- **Recall and similarity** — the existing memory/recall path (`guide_memory_recall`,
+  `memory_prompt_block`) already gives "say it the way I said it before" and can score drift; no
+  new vector store.
+- **Speech** — reuse the current reply path and the Rust `jawn-audio` engine. If delivery needs
+  rate/pitch, expose it there; do not add a second TTS.
+- **The face** — SVG + CSS/Web Animations. No image generation, no 3D runtime.
+- **What not to add:** a dialogue framework, a second ledger, a personality model, or a general
+  agent loop. The House already has the pieces; the new thing is one record and one composer.
+
+## Slices
+
+1. **The character speaks (no UI, no face).** A built-in default persona in code, the relation-aware
+   `the_jawn_block($surface, $opts)` signature, and its screen/voice/peer wiring (the relation
+   resolution in "Who is speaking"), injection at the four append points, and a golden test: core
+   byte-identical across surfaces, registers differ, cap holds, the block sits after the action
+   rules, and the rules before it are byte-identical across relations. Domain sub registered in
+   `lib/JawnOS/Domain/Loader.pm`; test claims the new file with `# tests-for:`.
+2. **The face.** The SVG rig, the mood map, idle life, reduced motion, and the doctor/coat outfit.
+   A portrait in Health and the Guide's own chrome.
+3. **The person in Health.** The Guide pill: monitor, the draft/active editor, preview, promote and
+   revert; the `persona` table lands here, with `created_by`/`promoted_by` and the helper grant.
+4. **Affect and initiative.** The mood state machine, the expressed-affect wording, the silent and
+   quiet gates, the learned check-in budget, and the persona's own agenda.
+5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
+   guardian grants, and the human-handoff and dependency safeguards.
+
+## Open questions
+
+- **The name.** Jawn is the default and editable; a helper may not change it without the
+  principal's confirmation.
+- **The helper grant.** "Owner and citizen peers" is confirmed against `Crest.pm`'s session
+  privileges (`citizen` / `resident` / `guest`) and peer scopes (`visitor` / `resident` /
+  `trusted`). What remains is the shape of a helper grant: which axes a helper may edit, whether a
+  guardian may promote when the principal cannot, and where the grant is recorded. The
+  elderly-parent case is the test.
+- **The silent-mode source of truth.** The sound profile (`mute` / `silence`) is the current
+  candidate; a per-device do-not-disturb may be a better gate.
+- **Per-relation ledger.** `guide_turn` has no person column and the screen path does not identify
+  the speaker yet; adding both is the follow-up so the ledger (and "Who is speaking") can be read
+  per relation.
+- **How public is the mood?** Shown only in Health, or on the face wherever it appears?
+- **The wardrobe.** The doctor is the first outfit; what else, and does context choose it?
+
+## Related
+
+`docs/affect-roadmap.md` (feelings, prosody, the Datalog decision) · `docs/roadmap.md` (entry) ·
+`docs/AGENTS-agents.md` (the Guide ledger and audits) · `docs/guide-learning.md` and
+`docs/guide-learn-bench.md` (why the learner stays pure Perl) · `docs/jawncode.md` (capability language) ·
+`docs/AGENTS-facts.md` (data model) · `docs/AGENTS-notes.md` (deep reference, gitignored).

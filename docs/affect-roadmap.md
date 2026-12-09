@@ -221,4 +221,5 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 `docs/roadmap.md` (entry) · `docs/stage-roadmap.md` (the mode/level application) ·
 `docs/jawncode.md` (the capability language and its closed-term VM) ·
 `docs/AGENTS-facts.md` (data model) · `docs/AGENTS-records.md` (appointments and repairs) ·
-`docs/AGENTS-agent-work.md` (worktree, checkpoint, landing).
+`docs/AGENTS-agent-work.md` (worktree, checkpoint, landing) ·
+`docs/personality-roadmap.md` (the character layer: one persona, its face, the Health panel).

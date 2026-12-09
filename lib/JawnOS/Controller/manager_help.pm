@@ -164,6 +164,9 @@ sub action_34687 {
 		$system .= ' (appointment: ' . $context->{'appointment'} . ')' if $context->{'appointment'};
 		$system .= ".\n";
 	}
+	# The House persona, in its guide register: it applies to the prose answer and
+	# goes before the lessons so the learned material stays last.
+	$system .= &subs::the_jawn_block('guide', { relation => &subs::the_jawn_relation_for({ privilege => eval { $c->session('privilege') } || '' }) }) . "\n";
 	# The learning loop: earlier answers that worked for this topic or question are
 	# appended last and bounded, so they teach style and facts without crowding out
 	# the topic material above them.
@@ -898,7 +901,8 @@ sub action_34818 {
 	if (my $narrow = help->can('prompt_tool_set')) {
 		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available) };
 	}
-	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app) . "\n\n";
+	my $relation = &subs::the_jawn_relation_for({ privilege => eval { $c->session('privilege') } || '' });
+	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation) . "\n\n";
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
 	# and offer to learn it from a drag.

@@ -42,7 +42,7 @@
 	gap: 6px;
 	padding: 6px;
 	background-color: var(--panel);
-	color: var(--text, #111);
+	color: var(--ink, #111);
 }
 #health.health_is_locked { display: block; padding: 0; }
 #health .health_bar {
@@ -58,7 +58,7 @@
 #health .health_subject_label { font-size: 13px; opacity: 0.85; white-space: nowrap; }
 #health .health_input {
 	font: inherit; font-size: 14px; padding: 4px 8px; border-radius: 8px;
-	border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.7); color: inherit;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit;
 }
 #health .health_feel_input { flex: 1 1 auto; min-width: 80px; }
 #health .health_pill {
@@ -68,8 +68,8 @@
 	font-size: 15px;
 	padding: 6px 18px;
 	border-radius: 999px;
-	border: 1px solid rgba(0,0,0,0.35);
-	background: rgba(255,255,255,0.55);
+	border: 1px solid var(--line, rgba(0,0,0,0.35));
+	background: var(--panel-2);
 	color: inherit;
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
@@ -167,7 +167,7 @@
 #health .health_mood_swatch_avg { background: #2b6; opacity: 0.6; border-radius: 50%; }
 #health .health_mood_swatch_valence { background: #7a4bd0; }
 #health .health_source_pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin: 8px 0 4px; }
-#health .health_source_pick select { min-height: 96px; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; }
+#health .health_source_pick select { min-height: 96px; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
 #health .health_source_toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
 #health .health_chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #health .health_chip {
@@ -175,8 +175,8 @@
 	font-size: 14px;
 	padding: 5px 12px;
 	border-radius: 999px;
-	border: 1px solid rgba(0,0,0,0.3);
-	background: rgba(255,255,255,0.6);
+	border: 1px solid var(--line, rgba(0,0,0,0.3));
+	background: var(--panel-2);
 	color: inherit;
 	cursor: var(--jawnos-cursor-pointer, pointer);
 }
@@ -189,7 +189,7 @@
 #health .health_marker { fill: none; stroke: #1f5f8b; stroke-width: 2; stroke-dasharray: 4 3; pointer-events: none; }
 #health .health_marker_count { fill: #1f5f8b; font-size: 9px; font-weight: bold; text-anchor: middle; pointer-events: none; }
 #health .health_row_on { background: rgba(43,102,102,0.14); border-radius: 6px; }
-#health .health_place { font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.6); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+#health .health_place { font: inherit; font-size: 12px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 #health .health_place_on { background: #2b6; color: #08110a; border-color: #1d5c46; }
 #health .health_dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; }
 #health .health_time { opacity: 0.7; font-size: 12px; }
@@ -198,22 +198,22 @@
 	font: inherit; font-size: 14px; padding: 6px 14px; border-radius: 8px;
 	border: 1px solid #2b6; background: #2b6; color: #08110a; cursor: var(--jawnos-cursor-pointer, pointer);
 }
-#health .health_action.health_clear { background: transparent; color: inherit; border-color: rgba(0,0,0,0.35); }
+#health .health_action.health_clear { background: transparent; color: inherit; border-color: var(--line, rgba(0,0,0,0.35)); }
 #health .health_remove {
 	font: inherit; font-size: 12px; line-height: 1; padding: 3px 7px; border-radius: 999px;
-	border: 1px solid rgba(0,0,0,0.3); background: transparent; color: inherit;
+	border: 1px solid var(--line, rgba(0,0,0,0.3)); background: transparent; color: inherit;
 	cursor: var(--jawnos-cursor-pointer, pointer); margin-left: auto;
 }
 #health .health_remove:hover { background: rgba(0,0,0,0.12); }
-#health .health_search { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; width: 100%; box-sizing: border-box; }
+#health .health_search { font: inherit; font-size: 14px; padding: 6px 10px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; width: 100%; box-sizing: border-box; }
 #health .health_search_results { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 #health .health_search_results:empty { display: none; }
 #health .health_search_result { font-size: 14px; }
 #health .health_wardrobe_new { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 8px 0; }
 #health .health_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 #health .health_field span { opacity: 0.75; }
-#health .health_field input, #health .health_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; box-sizing: border-box; }
-#health .health_wardrobe_row { display: flex; flex-direction: column; gap: 2px; padding: 5px 6px; border-radius: 8px; background: rgba(255,255,255,0.35); }
+#health .health_field input, #health .health_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; box-sizing: border-box; }
+#health .health_wardrobe_row { display: flex; flex-direction: column; gap: 2px; padding: 5px 6px; border-radius: 8px; background: var(--panel-2); }
 #health .health_wardrobe_line { display: flex; gap: 8px; align-items: baseline; font-size: 14px; }
 #health .health_wardrobe_stats { font-size: 12px; opacity: 0.75; }
 #health .health_wardrobe_actions { display: flex; gap: 6px; margin-left: auto; }
@@ -234,11 +234,11 @@
 #health .health_feature_line { fill: none; stroke: #2a3a33; stroke-width: 1.4; opacity: 0.7; }
 #health .health_view_chips { position: absolute; top: 6px; right: 6px; z-index: 3; display: flex; gap: 4px; }
 #health .health_view_chips .health_chip { font-size: 12px; padding: 3px 9px; }
-#health .health_zone_hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 12px; color: #1c2b25; pointer-events: none; z-index: 2; opacity: 0.85; }
+#health .health_zone_hint { position: absolute; left: 0; right: 0; bottom: 4px; text-align: center; font-size: 12px; color: var(--ink); pointer-events: none; z-index: 2; opacity: 0.85; }
 #health .health_profile { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; align-items: end; margin: 4px 0 2px 0; }
 #health .health_profile_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
 #health .health_profile_field span { opacity: 0.75; }
-#health .health_profile_field input, #health .health_profile_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; }
+#health .health_profile_field input, #health .health_profile_field select { font: inherit; font-size: 14px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
 #health .health_profile #health_profile_save { grid-column: 1 / -1; justify-self: start; margin-top: 2px; }
 #health .health_profile_source { grid-column: 1 / -1; font-size: 12px; opacity: 0.7; }
 </style>

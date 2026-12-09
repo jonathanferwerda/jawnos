@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4908 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-09 on the tree at v0.1.4931 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -82,6 +82,7 @@ below owns the decision; the other document links to it instead of restating or 
 | Hub, tailnet, VPS, containers | `docs/infrastructure-roadmap.md` | handoff's tenancy/deployment model links here for the metal |
 | Perl vs Go, per-worker port reference | `docs/migration-roadmap.md` (paused) | this file keeps the active decision: Perl stays |
 | Prolog/logic engine | `docs/affect-roadmap.md` | Stage §10.7 still uses the hand-written decision table; it does not call the Datalog evaluator |
+| Persona, temperament and the Guide's character | `docs/personality-roadmap.md` | `docs/affect-roadmap.md` supplies feelings and prosody; this doc owns the character and its face |
 | Deferred operational items | `docs/AGENTS-roadmap.md` | handoff links here for the house key |
 
 ## Documents, by status
@@ -91,6 +92,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
+| `docs/personality-roadmap.md` | **active** | the House persona: one character across Guide/associate/voice, its name and face, the Health tuning panel |
 | `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1's read-only Office window previews DOCX/XLSX/PDF (PPTX is Phase 4); house-native documents with import/export are next |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |

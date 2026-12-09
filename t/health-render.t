@@ -18,6 +18,12 @@ use JawnOSTest;
 my $root = JawnOSTest::root();
 my $src = read_file("$root/templates/apps/health.html.ep");
 
+# Dark mode: the theme's text token is --ink (universal.css), never --text.
+# --text is undefined, so color: var(--text, #111) painted near-black text on
+# the dark panel. Guard the template against that regressing.
+like($src, qr/var\(--ink/, 'the Health styles read the theme ink variable');
+unlike($src, qr/var\(--text/, 'no stale --text theme variable remains');
+
 my $body = {
 	locked => 0,
 	unlock => '',

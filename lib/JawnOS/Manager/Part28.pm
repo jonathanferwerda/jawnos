@@ -701,7 +701,7 @@ sub remote_command_run($c, $data) {
 		# The same peer set the verb gate uses: the built-in verbs this executor
 		# runs, plus the compiled definitions that declare `peer` and the learned
 		# verbs. The prompt cannot name an action whose effect has nowhere to go.
-		my $system = &help::actions_prompt($remote_peer_verbs->(), undef, '', 1, 'peer') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+		my $system = &help::actions_prompt($remote_peer_verbs->(), undef, '', 1, 'peer', undef, 'trusted') . "\n\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
 		# The peer rail is a trusted house rail; the house padlock is its door.
 		# Only a health turn reads the projection, and only while the house is
 		# unlocked - an unrelated command or a locked house reads no health fact.

@@ -3672,9 +3672,13 @@ sub actions_prompt {
 	# smaller list. $surface (guide by default) picks the definitions a caller may
 	# run: a voice turn never sees a guide-only definition, and the peer rail never
 	# sees one that does not declare `peer`.
-	my ($only, $with_page, $match_text, $with_bindings, $surface, $app) = @_;
+	# $relation is who this turn is speaking with (principal, household, trusted,
+	# guest, unknown). It reaches only the persona block, never the action rules,
+	# so a more familiar voice cannot widen what the model may do.
+	my ($only, $with_page, $match_text, $with_bindings, $surface, $app, $relation) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' unless defined $app;
+	$relation = 'unknown' unless defined $relation && length $relation;
 	# The general data read: offered on every non-voice surface, or only when
 	# $only names it. Its catalog is the schema authority; the eval keeps this
 	# file landing before the typed engine exists, and the fallback still gives
@@ -3926,6 +3930,10 @@ TXT
 		my $lessons = &subs::guide_turn_lessons({ keywords => $match_text, limit => 3 });
 		$prompt .= "\n" . $lessons if defined $lessons && length $lessons;
 	}
+	# The House persona goes last, after the action rules and the EXACTLY ONE JSON
+	# contract: it shapes how a chosen action is phrased, never which action is
+	# chosen. The block is bounded and the core is the same on every surface.
+	$prompt .= "\n" . &subs::the_jawn_block($surface, { relation => $relation });
 	return $prompt;
 }
 

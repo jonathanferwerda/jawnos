@@ -2588,8 +2588,12 @@ sub _voice_brain_turn {
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
+	# The House persona needs to know who is speaking: the watch's own person
+	# (with their privilege) or unknown when the device has nobody assigned.
+	my $jawn_person = eval { &subs::person_for_device($meta->{'chip_id'}) };
+	my $jawn_relation = &subs::the_jawn_relation_for({ person => $jawn_person, privilege => ($jawn_person ? &subs::person_privilege($jawn_person) : '') });
 	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
-		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '') . "\n\n";
+		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $jawn_relation) . "\n\n";
 	$system .= "Only the actions listed above exist on this turn; ignore any rule that names an action not listed.\n";
 	$system .= "This is a spoken conversation to the person's watch or deck, transcribed on-device: "
 		. "words may be misheard. Use the conversation so far to resolve a follow-up or an answer "

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4950 - persona: one House character behind the Guide; Health dark-mode tokens
 - v0.1.4949 - voice: mood prosody, breaths, and cloud TTS options
 - v0.1.4948 - t: run the load smoke test exclusively
 - v0.1.4947 - t: serialise the SCO RTC test
