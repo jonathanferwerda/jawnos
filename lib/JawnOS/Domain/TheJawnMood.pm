@@ -169,6 +169,28 @@ sub the_jawn_mood_voice_for {
 	return 'natural';
 }
 
+# The wording half of expressed affect: the same named mood tinting how the
+# Guide phrases a reply. Each hint is a delivery instruction, never a claim of
+# inner experience, and the line says so, so the honesty floor holds on every
+# surface. Fixed strings keep it bounded and deterministic.
+my %the_jawn_mood_delivery = (
+	pleased   => 'Let a little warmth and ease show; do not gush.',
+	playful   => 'A light, dry touch is welcome; stay on the task.',
+	curious   => 'Be alert and interested; one real question is fine.',
+	calm      => 'Keep the tone even and unhurried.',
+	focused   => 'Be spare and precise; skip the flourishes.',
+	tired     => 'Keep it soft and brief; do not perform cheer.',
+	concerned => 'Be gentle and careful; take it seriously without alarm.',
+);
+
+sub the_jawn_mood_words_for {
+	my ($state) = @_;
+	my $name = the_jawn_mood_name($state);
+	my $hint = $the_jawn_mood_delivery{$name} // $the_jawn_mood_delivery{'calm'};
+	return 'Delivery - your mood is ' . $name . '. ' . $hint
+		. ' Let it tint the wording only; never announce the mood or claim a feeling.';
+}
+
 sub the_jawn_mood_read {
 	my ($now, $hour) = @_;
 	my $moment = $number->($now);
@@ -245,6 +267,22 @@ sub the_jawn_mood_voice {
 		the_jawn_mood_voice_for($state);
 	};
 	return (defined $voice && length $voice) ? $voice : 'natural';
+}
+
+# The production read of the wording line: the same clock-and-hour read the
+# voice uses, so the mood heard and the mood read in the prompt agree. A read
+# that dies yields the empty string, and the caller appends nothing.
+sub the_jawn_mood_words {
+	my $words = eval {
+		my $ms = eval { &subs::rightNow() };
+		my $moment = defined $ms ? $ms / 1000 : time();
+		$moment = $number->($moment);
+		$moment = 0 unless defined $moment;
+		my $hour = (localtime(int($moment)))[2];
+		my $state = the_jawn_mood_read($moment, $hour);
+		the_jawn_mood_words_for($state);
+	};
+	return (defined $words && length $words) ? $words : '';
 }
 
 1;

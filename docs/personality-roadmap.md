@@ -6,8 +6,8 @@ expressed affect; initiation optional, silent-mode-safe, and learned.
 **Built:** slice 1 — the `TheJawn` composer and its four injection points (`t/763`) — slice 2's
 face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's versioned persona
 record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
-time-of-day feeds, and first initiative (`TheJawnMood`, `t/768`–`t/771`). Still ahead:
-expressed-affect wording, the learned check-in budget, helper/guardian grants, and the audits.
+time-of-day feeds, the expressed-affect wording, and first initiative (`TheJawnMood`,
+`t/768`–`t/771`). Still ahead: the learned check-in budget, helper/guardian grants, and the audits.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -255,6 +255,13 @@ and a light tint in wording. It is *its* mood, not a mirror of the person's; the
 may soften or brace it, never dictate it. A pure, golden-tested module owns the transition; Datalog
 is not needed for a decay curve.
 
+**Built (wording).** `the_jawn_mood_words_for($state)` is the pure map from the named mood to a
+short delivery instruction, and `the_jawn_mood_words()` is the clock-and-hour read the prose seams
+call. The line says its mood is a designed affect and forbids announcing it or claiming a feeling,
+so the honesty floor holds. It is appended *after* `the_jawn_block`, on both the action prompt
+(`help::actions_prompt`, which also covers voice and peer) and the plain-answer prompt, so the
+block itself stays deterministic and cacheable while the wording tints each reply.
+
 **Voice delivery.** The mood is heard as well as seen. `lib/JawnOS/Domain/TheJawnMood.pm` keeps a
 bounded valence/arousal state with a 45-minute half-life; Guide verdicts and action results feed it
 (`praise`/`dislike`, `success`/`failure`), and `the_jawn_mood_voice()` maps it onto the existing
@@ -282,8 +289,8 @@ wording and the face, not a prosody parameter.
 
 **Built (first cut).** The existing tick now speaks one content line from the active persona's
 agenda when the rest hint is silent, behind the same padlock, mute/silence and waking-window gates,
-one line per day, and the same cross-machine claim. The learned acceptance/dismissal budget and the
-expressed-affect wording are still open.
+one line per day, and the same cross-machine claim. The expressed-affect wording is built too (see
+"Affect" above). The learned acceptance/dismissal budget is still open.
 
 ## The honesty floor (non-negotiable)
 
@@ -353,9 +360,9 @@ persona change; the persona block is asserted after the action contract.
    flow; the `persona` table and `created_by`/`promoted_by` are in place (`t/772`). The helper and
    guardian grants are still open.
 4. **Affect and initiative. — built (first cut).** The mood state machine, the greeting and
-   time-of-day feeds, the locked/mute/silence gates, the Persona voice, the cloud mood options, and
-   the once-a-day agenda line are built (`TheJawnMood`, `t/768`–`t/771`). Still open:
-   expressed-affect wording and the learned acceptance/dismissal budget.
+   time-of-day feeds, the locked/mute/silence gates, the Persona voice, the cloud mood options, the
+   expressed-affect wording, and the once-a-day agenda line are built (`TheJawnMood`,
+   `t/768`–`t/771`). Still open: the learned acceptance/dismissal budget.
 5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
    guardian grants, and the human-handoff and dependency safeguards.
 

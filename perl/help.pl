@@ -4046,6 +4046,11 @@ TXT
 	# contract: it shapes how a chosen action is phrased, never which action is
 	# chosen. The block is bounded and the core is the same on every surface.
 	$prompt .= "\n" . &subs::the_jawn_block($surface, { relation => $relation });
+	# Expressed affect rides after the persona block, so the block stays
+	# deterministic and cacheable: the current mood tints the wording only, and an
+	# unreadable mood simply adds nothing.
+	my $affect = eval { &subs::the_jawn_mood_words() };
+	$prompt .= "\n" . $affect if defined $affect && length $affect;
 	return $prompt;
 }
 

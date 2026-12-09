@@ -185,6 +185,59 @@ is(subs::the_jawn_mood_name($input), subs::the_jawn_mood_name($input),
 	'the name is deterministic');
 is(subs::the_jawn_mood_voice_for($input), subs::the_jawn_mood_voice_for($input),
 	'the voice is deterministic');
+is(subs::the_jawn_mood_words_for($input), subs::the_jawn_mood_words_for($input),
+	'the words are deterministic');
+
+# -------------------------------------------------------------- wording per mood
+
+# One state per named mood, and the delivery hint each must carry.
+my %wording_state = (
+	concerned => state(-0.50, 0.90, 0),
+	tired     => state(-0.50, 0.10, 0),
+	playful   => state(0.50, 0.70, 0),
+	pleased   => state(0.50, 0.30, 0),
+	curious   => state(0.0, 0.70, 0),
+	focused   => state(0.0, 0.10, 0),
+	calm      => state(0.0, 0.30, 0),
+);
+my %wording_hint = (
+	concerned => qr/gentle and careful/,
+	tired     => qr/soft and brief/,
+	playful   => qr/light, dry touch/,
+	pleased   => qr/warmth and ease/,
+	curious   => qr/one real question/,
+	focused   => qr/spare and precise/,
+	calm      => qr/even and unhurried/,
+);
+for my $name (sort keys %wording_state) {
+	my $words = subs::the_jawn_mood_words_for($wording_state{$name});
+	is(subs::the_jawn_mood_name($wording_state{$name}), $name, "the state maps to $name");
+	like($words, qr/your mood is \Q$name\E/, "$name words name the mood");
+	like($words, $wording_hint{$name}, "$name words carry their delivery hint");
+	like($words, qr/never announce the mood/, "$name words keep the honesty floor");
+}
+
+# A missing state is the neutral calm line, and no words claim a feeling.
+my $neutral_words = subs::the_jawn_mood_words_for(undef);
+like($neutral_words, qr/your mood is calm/, 'a missing state reads as calm');
+unlike($neutral_words, qr/\bI feel\b/i, 'the words never claim a feeling');
+
+# ------------------------------------------------------------- wording wrapper
+
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { 0 };
+	local *subs::the_jawn_mood_read = sub { state(0.50, 0.70, 0) };
+	like(subs::the_jawn_mood_words(), qr/your mood is playful/,
+		'the wrapper reads the mood and names it');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::rightNow = sub { 0 };
+	local *subs::the_jawn_mood_read = sub { die "no mood\n" };
+	is(subs::the_jawn_mood_words(), '', 'a dying read adds no words');
+}
 
 # ------------------------------------------------------------- database wrappers
 
@@ -294,8 +347,8 @@ is(subs::the_jawn_mood_voice_for($input), subs::the_jawn_mood_voice_for($input),
 my @mood_subs = qw(
 	the_jawn_mood_neutral the_jawn_mood_normalize the_jawn_mood_decay
 	the_jawn_mood_step the_jawn_mood_name the_jawn_mood_voice_for
-	the_jawn_mood_read the_jawn_mood_write the_jawn_mood_event
-	the_jawn_mood_voice
+	the_jawn_mood_words_for the_jawn_mood_read the_jawn_mood_write
+	the_jawn_mood_event the_jawn_mood_voice the_jawn_mood_words
 );
 
 unless (subs->can('provides')) {

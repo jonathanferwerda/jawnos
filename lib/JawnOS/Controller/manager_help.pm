@@ -179,6 +179,10 @@ sub action_34687 {
 	# The House persona, in its guide register: it applies to the prose answer and
 	# goes before the lessons so the learned material stays last.
 	$system .= &subs::the_jawn_block('guide', { relation => &subs::the_jawn_relation_for({ privilege => eval { $c->session('privilege') } || '' }) }) . "\n";
+	# The persona's mood tints the prose, after the block so the block stays
+	# deterministic; a plain-answer turn is where wording shows most.
+	my $affect = eval { &subs::the_jawn_mood_words() };
+	$system .= $affect . "\n" if defined $affect && length $affect;
 	# The learning loop: earlier answers that worked for this topic or question are
 	# appended last and bounded, so they teach style and facts without crowding out
 	# the topic material above them.

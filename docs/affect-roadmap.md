@@ -129,8 +129,9 @@ controller asks for them at the point of use (`t/738` pins this).
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The day marker is the final per-day guard.
 3. **The persona's initiative is not yet learned.** The first cut speaks one agenda line a day
-   behind the existing gates, but acceptance and dismissal do not tune a daily budget, and the mood
-   is still shown only in Health and on the face. See `docs/personality-roadmap.md` slice 4.
+   behind the existing gates, but acceptance and dismissal do not tune a daily budget. The mood now
+   reaches Health, the face, the voice and the reply wording; the learned budget is the remaining
+   feed. See `docs/personality-roadmap.md` slice 4.
 
 ## The Prolog / logic question — the resolver, first slice built
 

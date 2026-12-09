@@ -13,11 +13,13 @@ use utf8;
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JSON::PP ();
 use JawnOSTest;
 
 my $root = JawnOSTest::root();
 require "$root/lib/JawnOS/Domain/TheJawn.pm";
+require "$root/lib/JawnOS/Domain/TheJawnMood.pm";
 require "$root/perl/help.pl";
 
 # ---------------------------------------------------------------- the defaults
@@ -145,6 +147,36 @@ isnt($principal, $unknown, 'the relation changes the block');
 	};
 	is($cut->($p1), $cut->($p2), 'the relation changes only the persona tail, never the action rules');
 	ok($contract < $persona, 'the persona lands after the action contract and rules');
+}
+
+# --------------------------------------------- expressed affect on the prose seams
+
+# The mood words must ride after the persona block on both prose seams, so the
+# block itself stays deterministic and the tint is a separate line. An
+# unreadable mood adds nothing.
+my $help_src = read_file("$root/perl/help.pl");
+my ($actions_tail) = $help_src =~ /(the_jawn_block\(\$surface.*?return \$prompt;)/s;
+ok(defined $actions_tail, 'the action prompt tail was found');
+my $action_block = index($actions_tail // '', 'the_jawn_block');
+my $action_words = index($actions_tail // '', 'the_jawn_mood_words');
+ok($action_words >= 0, 'the action prompt appends the mood words');
+ok($action_block >= 0 && $action_words > $action_block,
+	'the action mood words land after the persona block');
+
+my $controller_src = read_file("$root/lib/JawnOS/Controller/manager_help.pm");
+my ($answer_tail) = $controller_src =~ /(the_jawn_block\('guide'.*?guide_turn_lessons)/s;
+ok(defined $answer_tail, 'the plain-answer tail was found');
+my $answer_block = index($answer_tail // '', 'the_jawn_block');
+my $answer_words = index($answer_tail // '', 'the_jawn_mood_words');
+ok($answer_words >= 0, 'the plain-answer prompt appends the mood words');
+ok($answer_block >= 0 && $answer_words > $answer_block,
+	'the plain-answer mood words land after the persona block');
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::the_jawn_mood_words = sub { return '' };
+	my $prompt = help::actions_prompt(undef, 0, '');
+	unlike($prompt, qr/Delivery - your mood/, 'an empty mood line is not appended');
 }
 
 done_testing();
