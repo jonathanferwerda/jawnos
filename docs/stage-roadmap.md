@@ -99,6 +99,29 @@ A unified venue graph is only worth considering if the engines consume it direct
 video and DMX ports). Until then it is a fourth/fifth source of truth and a guaranteed stale-copy
 bug. The seam is the capability/driver contract and the store map, not a new graph.
 
+### 2.3 Device inventory (started 2026-12-08)
+
+`stage_device` is still empty. This is the house's actual inventory, not yet a set of device
+records; the two TVs and the watch are the only standalone devices, and every other endpoint
+attaches to one of the six peers in `remote_machines`.
+
+| Device | Where it lives | Control path today | Reports state? | Next |
+|---|---|---|---|---|
+| Watch | Standalone; role not characterised | Not yet known | Unknown | Decide whether it is a controller (a Stage remote deck) or an AV endpoint, then give it the matching role. |
+| Polaroid TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; prefer `network` when the set answers HTTP, `ir` otherwise. |
+| Toshiba TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; same driver choice as the Polaroid. |
+| Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
+
+Read the table this way: the watch is the one unresolved role; the TVs are the first real
+IR/LAN devices and should become the first scene that changes a physical output; the rest is
+not a device to invent but a host to name. That is why execution locality (§5.4) and the
+per-machine write rule (§10.4) stay ahead of the console.
+
+**Still to inventory:** each device's address (IR blob/chip id or LAN host), its capability
+set, and whether it can report its own state. The room/device aliases in §3.1 and the room
+matcher in §16 need this before “watch TV” can resolve to a stored scene. Device rows are
+written through `POST /manager/stage/device`, not by a direct table write.
+
 ---
 
 ## 3. The model
@@ -858,9 +881,12 @@ write the driver contract. Draw the three modes and the first five scenes on pap
 **Done when** every device is in a list with a driver and a capability set, and a sample scene
 validates against the capability vocabulary — even if some steps are still manual.
 
-The contract is this document and the sample scenes are in the store. The device
-inventory is still open; the IR, Sound, network/Yamaha, receiver-preset and
-pin/relay/light drivers are in the tree.
+The contract is this document and the sample scenes are in the store; the IR, Sound,
+network/Yamaha, receiver-preset and pin/relay/light drivers are in the tree. The
+inventory has started from the live store (§2.3): a watch, a Polaroid TV and a Toshiba
+TV are the standalone devices; every other endpoint attaches to a peer in
+`remote_machines`. Still open: each device's control path, capability set and whether
+it reports state.
 
 ### Phase 0.5 — Seams (1–2 weeks)
 
@@ -899,6 +925,9 @@ Scheduled scenes through Clock.
 **Done when** a room's state is read back, a recall skips correct steps, and a scheduled scene
 fires and reports.
 
+**Status:** open. The input is §2.3: room cards and All off wait on the two TVs becoming real
+`stage_device` rows and on the peer-hosted endpoints being named by host.
+
 ### Phase 3 — Stage console: audio and video decks (3 weeks)
 
 One page with Audio and Video decks, and a cue row that spans both. Reuse the Studio console and
@@ -907,6 +936,9 @@ the existing video engine/`mvo` stores. Stage is a controller; the engines keep 
 
 **Done when** a live set can run audio and multi-screen video from one page, and a cue advances
 both decks together.
+
+**Status:** open. The first decks address the two TVs and peer-hosted playback; the console
+still has no device graph of its own (§2.2, “No fourth routing model”).
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -985,11 +1017,14 @@ rather than a house remote.
 2. **Rooms:** reuse the embedded proxy/home-plate place identity, or a new Stage room record?
 3. **Receivers:** a generic HTTP command map and the Yamaha YXC adapter have landed; which vendor
    gets the next adapter — Pioneer ISCP, Denon/Marantz, Sonos — or IR only until the second house?
+   Deferred: the current inventory (§2.3) has no receiver, so the two TVs are the first network/IR
+   targets.
 4. **Lighting:** native `jawn-light` first, an ESP32 Art-Net node first, or both behind one seam?
 5. **Video:** one programme for v1, or aux buses earlier for “multiple screens playing different
-   things”?
+   things”? The Polaroid and Toshiba TVs are the first two screens.
 6. **Show control:** timecode, MIDI, OSC — which one is the first external input?
-7. **Operators:** one console, or remote decks for sound/lights on separate tablets?
+7. **Operators:** one console, or remote decks for sound/lights on separate tablets? The watch in
+   §2.3 is a candidate for the smallest remote deck, if that is its role.
 8. **Safety default:** on controller loss, hold the last look or black out? (Blackout is safer;
    hold is less startling. Decide per venue.)
 9. **Scheduling:** Clock/appointments, or a Stage-specific schedule?
@@ -1035,28 +1070,42 @@ rather than a house remote.
 The mode resolver, the stored catalogue, the live facts, the table-backed scene/mode/run/device
 stores with delete/tombstone, the IR, Sound, HTTP network, Yamaha YXC and pin/relay/light drivers,
 the receiver preset adapter, the opt-in engine DSP mapping with the native patchbay master rack, and
-the scene alias index are in the tree. The remaining work, in order:
+the scene alias index are in the tree.
 
-1. Inventory the actual AV devices and their control paths — every TV, receiver, amp, board, IR
-   remote, Music target and screen, with whether it can report state.
-2. Add the PWM/light cue layer and the lighting engine (DMX/Art-Net/sACN), and the next vendor
-   network adapter (Pioneer, Denon/Marantz or Sonos).
-3. Finish the room matcher (the alias index is in; room and device aliases still need the inventory),
-   so “the kitchen” and “watch TV” reach the stored scene.
-4. Add a cross-machine call fact: the local gateway status file is landed, but a gateway on another
-   machine needs a peer or TCP read. The alarm comes from the clock ring file and the padlock from
-   the security row.
-5. Add a run delete/retention rule if the console needs it; scenes, modes and devices already
-   delete with a tombstone.
-6. Build the Audio/Video console decks and the show cue list.
-7. Retire the legacy Stage settings rows once no peer carries the pre-table build; the
-   cross-version window is in `docs/stage-tables.md`.
+**Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs,
+the watch, and everything hosted on a `remote_machines` peer. Receivers, lighting and other
+vendor adapters wait until a scene changes one of those real outputs.
+
+The remaining work, in order (check an item when it lands):
+
+- [ ] **1. Device inventory and records.** The list is started in §2.3; the records are not.
+  - [ ] Characterise the watch: controller (a Stage remote deck, Phase 5) or AV endpoint?
+  - [ ] Add `stage_device` rows for the Polaroid and Toshiba TVs with `power`/`input`/`volume`,
+        `kind => 'tv'`, and `ir` first, `network` when the set answers HTTP (through
+        `POST /manager/stage/device`).
+  - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
+        it reports state.
+  - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
+        manager-local device for hardware that lives on a peer.
+- [ ] **2. Lighting.** Add the PWM/light cue layer and the lighting engine (DMX/Art-Net/sACN),
+  and the next vendor network adapter (Pioneer, Denon/Marantz or Sonos).
+- [ ] **3. Room matcher.** The alias index is in; room and device aliases still need the
+  inventory from §2.3, so “the kitchen” and “watch TV” reach the stored scene.
+- [ ] **4. Cross-machine call fact.** The local gateway status file is landed, but a gateway on
+  another machine needs a peer or TCP read. The alarm comes from the clock ring file and the
+  padlock from the security row.
+- [ ] **5. Run delete/retention.** Add it if the console needs it; scenes, modes and devices
+  already delete with a tombstone.
+- [ ] **6. Audio/Video console decks and the show cue list.**
+- [ ] **7. Retire the legacy Stage settings rows** once no peer carries the pre-table build; the
+  cross-version window is in `docs/stage-tables.md`.
 
 The mode specification now runs on the shared `JawnOS::Domain::Datalog` engine, with its vocabulary
 and role map generated from `JawnOS::Stage::Mode`; that is landed work described in
 §10.7 and `docs/stage-logic.md`, not remaining work.
 
-**Done when** the living-room TV and kitchen music scenes apply real device state, not placeholders.
+**Done when** the Polaroid or Toshiba TV turns on and switches input from a scene, and the
+kitchen music scene plays on its named peer — real device state, not placeholders.
 
 ---
 

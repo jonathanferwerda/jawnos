@@ -395,6 +395,9 @@ digital pin/relay/light path is in the tree.
 sends a configured HTTP command or drives the Yamaha YXC adapter, switches a
 board pin or relay, and maps a mode either to the engine's master rack
 (`dsp => 'engine'`) or to the receiver's own preset (`dsp => 'receiver'`). The
-next engine-shaped changes are PWM/light cues and another vendor adapter behind
-the same contract. The `stage_device` table and its delete/tombstone path have
-landed; the alias index and the IR driver do not need to move.
+first device records are the Polaroid and Toshiba TVs (IR first, the generic HTTP
+network driver when a set answers), then the peer-hosted endpoints named by host
+(`docs/stage-roadmap.md` §2.3). The next engine-shaped changes are PWM/light cues
+and another vendor adapter behind the same contract. The `stage_device` table and
+its delete/tombstone path have landed; the alias index and the IR driver do not
+need to move.
