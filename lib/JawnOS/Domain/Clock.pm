@@ -107,10 +107,15 @@ sub clock_write_device_alarm {
 }
 
 sub clock_device_ring {
-	my ($alarm, $fire_at) = @_;
+	my ($alarm, $fire_at, %opts) = @_;
 	return 0 unless $alarm;
 	return 0 if eval { &subs::silence_active() };
 	my $sound = &clock_valid_alarm_sound($alarm->{'sound'}) || 'notifications/ring.mp3';
+	# A caller may send the ring's own file instead of the alarm's chime: a
+	# voice-only alarm renders its words and plays them on this same channel.
+	my $file = $opts{'file'} || 'public/sounds/' . $sound;
+	my $volume = defined $opts{'volume'} ? int($opts{'volume'}) : (defined $alarm->{'volume'} ? int($alarm->{'volume'}) : 70);
+	my $loop = defined $opts{'loop'} ? ($opts{'loop'} ? 1 : 0) : 1;
 	# The phone plays this itself, on the alarm channel: the chosen sound loops
 	# until Dismiss, Snooze or the five-minute guard, so a ring that nobody
 	# answers still falls silent rather than sounding all day.
@@ -119,10 +124,10 @@ sub clock_device_ring {
 		label => ($alarm->{'label'} || ''),
 		app => ($alarm->{'app'} || ''),
 		at => ($fire_at || &rightNow()),
-		file => 'public/sounds/' . $sound,
-		volume => (defined $alarm->{'volume'} ? int($alarm->{'volume'}) : 70),
+		file => $file,
+		volume => $volume,
 		ramp => int($alarm->{'ramp'} || 0),
-		loop => 1,
+		loop => $loop,
 		snooze => int($alarm->{'snooze'} || 5),
 		play => ($alarm->{'play'} || ''),
 		nfc => (($alarm->{'nfc'} || 0) && &clock_app_has_nfc_start($alarm->{'app'})) ? 1 : 0,
@@ -135,19 +140,24 @@ sub clock_device_ring {
 # A timer's chime is the same promise as an alarm's; it goes through the same
 # alarm channel on a phone rather than the notification stream.
 sub clock_device_timer {
-	my $timer = shift;
+	my ($timer, %opts) = @_;
 	return 0 unless $timer;
 	return 0 if eval { &subs::silence_active() };
 	my $sound = &clock_valid_timer_sound($timer->{'sound'});
+	# A caller may send its own file (a rendered voice) and a level; the
+	# defaults are the timer's chime and volume.
+	my $file = $opts{'file'} || 'public/sounds/' . $sound;
+	my $volume = defined $opts{'volume'} ? int($opts{'volume'}) : int($timer->{'volume'} || 70);
+	my $loop = defined $opts{'loop'} ? ($opts{'loop'} ? 1 : 0) : 0;
 	&clock_device_broadcast(&app_action('JAWN_CLOCK_TIMER'),
 		uuid => ($timer->{'uuid'} || ''),
 		label => ($timer->{'label'} || ''),
 		app => ($timer->{'app'} || ''),
 		at => ($timer->{'ends_at'} || &rightNow()),
-		file => 'public/sounds/' . $sound,
-		volume => int($timer->{'volume'} || 70),
+		file => $file,
+		volume => $volume,
 		ramp => 0,
-		loop => 0,
+		loop => $loop,
 		guard => 60000,
 	);
 	return 1;

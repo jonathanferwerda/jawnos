@@ -38,6 +38,9 @@ use Unicode::Normalize qw(NFC);
 
 our $device;
 our %m;
+# Where a reminder's rendered voice waits for the phone's alarm channel. The
+# app reads a relative path below the jawn folder, so this stays inside it.
+our $clock_voice_dir = 'public/sounds/voice';
 
 sub clock_alarm_cmd {
 	my ($alarm, $fire_at, $now) = @_;
@@ -60,6 +63,36 @@ sub clock_alarm_cmd {
 	return $payload;
 }
 
+# Render a reminder's words to a WAV the phone's alarm channel can play. The
+# app reads a path below the jawn folder, so the clip is copied there; a
+# machine without piper answers '' and the caller keeps the ordinary voice
+# bridge. Old clips are pruned on the next render, so a voice reminder does
+# not leave a growing folder behind.
+sub clock_voice_file {
+	my ($uuid, $text) = @_;
+	return '' unless defined $text && length $text;
+	my $pick = eval { &subs::misc_setting('say_voice') } || '';
+	my $wav = eval { &subs::say_render_wav($text, $pick) };
+	return '' unless defined $wav && length $wav && -f $wav;
+	my $dir = $clock_voice_dir;
+	eval { File::Path::make_path($dir) } unless -d $dir;
+	if (opendir(my $dh, $dir)) {
+		my $now = time();
+		foreach my $name (readdir $dh) {
+			next unless $name =~ /^jawn-voice-.*\.wav$/;
+			my $path = "$dir/$name";
+			my $mtime = (stat($path))[9];
+			unlink $path if defined $mtime && $now - $mtime > 3600;
+		}
+		closedir $dh;
+	}
+	(my $name = 'jawn-voice-' . ($uuid || &subs::random_string_creator(12)) . '.wav') =~ s/[^A-Za-z0-9_.-]//g;
+	my $path = "$dir/$name";
+	my $ok = eval { File::Copy::copy($wav, $path); 1 };
+	unlink $wav;
+	return ($ok && -f $path) ? $path : '';
+}
+
 sub clock_alarm_ring {
 	my ($alarm, $fire_at, $now) = @_;
 	$now = &rightNow() unless defined $now;
@@ -76,9 +109,7 @@ sub clock_alarm_ring {
 	$alarm->{'ring_started'} = $now;
 	$alarm->{'ring_last'} = $now;
 	&clock_alarm_cmd($alarm, $fire_at, $now);
-	# The phone's alarm channel is the phone's chime, so it obeys the same
-	# switch the Perl player does: a voice-only alarm must not ring the channel.
-	&clock_device_ring($alarm, $fire_at) if $chime && !$silenced;
+	# The phone's alarm channel is sent below, where the voice file is known.
 	# The ring is local to the machines that carry the alarm, but the answer is
 	# not. Tell every peer now, so a Manager window open anywhere can draw the
 	# ring card and dismiss the sound everywhere. The push above only reaches
@@ -100,6 +131,25 @@ sub clock_alarm_ring {
 	my $mobile = (&device_setter() eq 'mobile') ? 1 : 0;
 	my $system_volume = ($mobile || $silenced) ? 0 : &clock_alarm_volume_raise($alarm);
 	my $play = ($mobile || $silenced) ? '' : &clock_alarm_play_command($alarm, 0, $system_volume);
+	# A voice-only alarm still needs the alarm channel: it is what wakes a
+	# locked phone, and the app can play the rendered words there. Without
+	# piper the ordinary voice bridge speaks instead.
+	my $voice_file = '';
+	if ($mobile && !$silenced && $speak && !$chime) {
+		$voice_file = &clock_voice_file($alarm->{'uuid'}, $label);
+	}
+	if (!$silenced) {
+		if ($chime) {
+			&clock_device_ring($alarm, $fire_at);
+		}
+		elsif ($voice_file) {
+			&clock_device_ring($alarm, $fire_at, file => $voice_file, volume => int($alarm->{'volume'} // 70), loop => 1);
+		}
+		elsif (!$speak) {
+			# A silent alarm still shows its face and buzzes; volume 0 is the mute.
+			&clock_device_ring($alarm, $fire_at, volume => 0);
+		}
+	}
 
 	# The alarm turns its linked appointment on. A session already running is the
 	# same activity and is left alone, so a late tick cannot open a second one.
@@ -140,9 +190,11 @@ sub clock_alarm_ring {
 		}
 		elsif ($mobile) {
 			# The phone's app owns the alarm-channel chime; the flags ride along so
-			# it can still speak the alarm.
+			# it can still speak the alarm. When the app is already playing the
+			# rendered words there, the note must not speak them a second time.
 			$note{'silent'} = 1;
 			$note{'chime'} = 0;
+			$note{'speak'} = 0 if $voice_file;
 		}
 		else {
 			$note{'sound'} = $sound if $chime;
@@ -222,9 +274,21 @@ sub clock_timer_finish {
 	my $play = join ' ', JawnOS::Platform::Audio::player_argv($file, $timer_volume);
 	# A phone sounds the timer on the alarm channel through the app.
 	my $mobile = (&device_setter() eq 'mobile') ? 1 : 0;
-	# The phone's alarm channel is the chime path on a phone, so a
-	# chime-off reminder must not ring it even when it will speak.
-	&clock_device_timer($timer) if $mobile && $chime && !$silenced;
+	# A voice-only reminder still needs the alarm channel: it wakes a locked
+	# phone, and the app plays the rendered words there. Without piper the
+	# ordinary voice bridge speaks instead.
+	my $voice_file = '';
+	if ($mobile && !$silenced && $speak && !$chime) {
+		$voice_file = &clock_voice_file($timer->{'uuid'}, $label);
+	}
+	if ($mobile && !$silenced) {
+		if ($chime) {
+			&clock_device_timer($timer);
+		}
+		elsif ($voice_file) {
+			&clock_device_timer($timer, file => $voice_file, volume => int($timer->{'volume'} || 70), loop => 0);
+		}
+	}
 	eval {
 		my $reminder = (($timer->{'kind'} || '') eq 'notification');
 		my %note = (
@@ -250,9 +314,11 @@ sub clock_timer_finish {
 		}
 		elsif ($mobile) {
 			# The phone's app owns the alarm-channel chime; the reminder can still
-			# be spoken.
+			# be spoken. When the app is already playing the rendered words there,
+			# the note must not speak them a second time.
 			$note{'silent'} = 1;
 			$note{'chime'} = 0;
+			$note{'speak'} = 0 if $voice_file;
 		}
 		else {
 			$note{'sound'} = $sound if $chime;
