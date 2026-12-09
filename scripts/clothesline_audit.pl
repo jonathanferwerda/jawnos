@@ -18,22 +18,27 @@ use strict;
 use warnings;
 use FindBin;
 
-my ($days, $json, $help, $replay, $replay_step) = (7, 0, 0, 0, 5);
+my ($days, $json, $help, $replay, $replay_step, $show_hangs, $hangs_limit) = (7, 0, 0, 0, 5, 0, 20);
 for (my $i = 0; $i < @ARGV; $i++) {
 	$days = $ARGV[$i + 1] if $ARGV[$i] eq '--days' && defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[0-9]+$/;
 	$json = 1 if $ARGV[$i] eq '--json';
 	$replay = 1 if $ARGV[$i] eq '--replay';
 	$replay_step = $ARGV[$i + 1] if $ARGV[$i] eq '--replay-step' && defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[1-9][0-9]*$/;
+	if ($ARGV[$i] eq '--hangs') {
+		$show_hangs = 1;
+		$hangs_limit = 0 + $ARGV[$i + 1] if defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[1-9][0-9]*$/;
+	}
 	$help = 1 if $ARGV[$i] eq '--help' || $ARGV[$i] eq '-h';
 }
 if ($help) {
 	print <<'USAGE';
 clothesline_audit.pl - the learned day, over the last N days (read-only)
 
-  perl scripts/clothesline_audit.pl [--days N] [--json]
+  perl scripts/clothesline_audit.pl [--days N] [--json] [--hangs [N]]
 
   --days N        how many calendar days back to report (default 7)
   --json          print the same report as a JSON structure
+  --hangs [N]     print the newest N hung heads (default 20)
   --replay        replay the head over each day's steps and report its lead
   --replay-step N replay every Nth step (default 5; a smaller number is slower)
   --help          this text
@@ -304,7 +309,7 @@ my $hangs_known = defined $hang_raw ? 1 : 0;
 my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
 my ($hang_total, $hang_pills, $hang_pill_taken) = (0, 0, 0);
 my ($hang_top1, $hang_top3, $hang_next, $hang_next_top1, $hang_next_top3) = (0, 0, 0, 0, 0);
-my %hang_source;
+my (%hang_source, @hang_history);
 foreach my $h ( @{$hangs} ) {
 	next unless ref $h eq 'HASH';
 	my $t = $h->{'timestamp'};
@@ -315,6 +320,14 @@ foreach my $h ( @{$hangs} ) {
 	$hang_source{ $h->{'source'} }++ if defined $h->{'source'} && length $h->{'source'};
 	my @items = grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} } @{$head};
 	next unless @items;
+	push @hang_history, {
+		timestamp => 0 + $t,
+		at => &subs::clock_zone_text($t, $zone, '%Y-%m-%d %H:%M'),
+		source => (defined $h->{'source'} && length $h->{'source'} ? $h->{'source'} : ''),
+		current_wave => (defined $h->{'current_wave'} && $h->{'current_wave'} =~ /^\d+$/ ? 0 + $h->{'current_wave'} : undef),
+		wave_count => (defined $h->{'wave_count'} && $h->{'wave_count'} =~ /^\d+$/ ? 0 + $h->{'wave_count'} : undef),
+		apps => [ map { $_->{'app'} } @items ],
+	};
 	my ($top1, $top3) = (0, 0);
 	for my $i ( 0 .. $#items ) {
 		my $app = $items[$i]{'app'};
@@ -343,6 +356,8 @@ foreach my $h ( @{$hangs} ) {
 	$hang_next_top3++ if grep { $_->{'app'} eq $next_app } @items[0 .. ($#items > 2 ? 2 : $#items)];
 }
 my @hang_sources = map { { source => $_, n => $hang_source{$_} } } sort keys %hang_source;
+my @history_out = reverse @hang_history;
+@history_out = @history_out[0 .. $hangs_limit - 1] if $hangs_limit > 0 && @history_out > $hangs_limit;
 my $hangs_out = {
 	known => $hangs_known,
 	total => $hang_total,
@@ -359,6 +374,7 @@ my $hangs_out = {
 	next_top3 => $hang_next_top3,
 	next_top3_rate => $rate->($hang_next, $hang_next_top3),
 	sources => \@hang_sources,
+	history => ($show_hangs ? \@history_out : undef),
 };
 
 # ---- the head replayed over each day's steps -------------------------------
@@ -583,10 +599,30 @@ if ($hangs_out->{'next'}) {
 	printf "  next action came from the head: top-1 %d%%, top-3 %d%% (%d sample(s))\n",
 		$hangs_out->{'next_top1_rate'}, $hangs_out->{'next_top3_rate'}, $hangs_out->{'next'};
 }
-my @src = @{ $hangs_out->{'sources'} || [] };
-if (@src) {
-	print "  sources: " . join(', ', map { $_->{'source'} . ' ' . $_->{'n'} } @src) . "\n";
+	my @src = @{ $hangs_out->{'sources'} || [] };
+	if (@src) {
+		print "  sources: " . join(', ', map { $_->{'source'} . ' ' . $_->{'n'} } @src) . "\n";
+	}
 }
+
+if ($show_hangs && $hangs_out->{'known'}) {
+	print "\n== HEAD HISTORY (newest first)\n";
+	if (!@history_out) {
+		print "no heads hung in this window\n";
+	}
+	else {
+		foreach my $h ( @history_out ) {
+			my @apps = @{ $h->{'apps'} || [] };
+			my $more = '';
+			if (@apps > 12) {
+				$more = ' ... (+' . (scalar(@apps) - 12) . ')';
+				@apps = @apps[0 .. 11];
+			}
+			printf "%s  %-7s wave %-2s  %s%s\n", $h->{'at'},
+				($h->{'source'} || '-'), (defined $h->{'current_wave'} ? $h->{'current_wave'} : '-'),
+				join(' -> ', @apps), $more;
+		}
+	}
 }
 
 if ($replay_out) {

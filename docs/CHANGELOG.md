@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4974 - clothesline: show the newest hung heads in the audit
+- clothesline: keep the heads the rail actually hung
+- clothesline: place the wave by the clock, not the walk
 - v0.1.4973 - transaction: the model/option partials read an optional row key from the stash
 - v0.1.4972 - stage: use the cursor set for the disabled mixer knob
 - guide: answer the usual time for more verbs and phrasings

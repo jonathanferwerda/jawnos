@@ -164,6 +164,12 @@ like($out, qr/first pill was the next press: 100% \(1\/1\)/, 'and the first pill
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
 
+($rc, $out, $err) = run_script('--days', 4, '--hangs');
+is($rc, 0, 'the hangs run exits 0') or diag("stderr: $err");
+like($out, qr/^== HEAD HISTORY \(newest first\)$/m, 'the head history section is printed');
+like($out, qr/learned\s+wave 0\s+wake_up -> coffee/, 'with the hung head in its own order');
+is(db_hash(), $before, 'the hangs run writes nothing either');
+
 # The lead column arrived after the table did. An older table still reports its
 # opens (no by-lead cut); once the column is there the audit cuts the takes by
 # how far ahead of the head's first pill the clicked one sat.
@@ -188,7 +194,7 @@ is(db_hash(), $before, 'the replay run writes nothing either');
 
 # --- --json is the same data, and still writes nothing ------------------------
 
-($rc, $out, $err) = run_script('--days', 4, '--json', '--replay', '--replay-step', 40);
+($rc, $out, $err) = run_script('--days', 4, '--json', '--replay', '--replay-step', 40, '--hangs');
 is($rc, 0, '--json exits 0') or diag("stderr: $err");
 my $j = eval { JSON::PP::decode_json($out) };
 ok(ref $j eq 'HASH', '--json emits a structure') or diag("stdout: $out");
@@ -207,6 +213,8 @@ is($j->{'opens'}{'taken'}, 1, 'one became a press');
 is($j->{'hangs'}{'known'}, 1, 'the hangs table is known');
 is($j->{'hangs'}{'total'}, 1, 'the hung head is in the structure');
 is($j->{'hangs'}{'pill_taken'}, 2, 'and both of its pills were taken');
+ok(ref $j->{'hangs'}{'history'} eq 'ARRAY' && @{ $j->{'hangs'}{'history'} }, 'the head history is in the structure');
+is_deeply($j->{'hangs'}{'history'}[0]{'apps'}, ['wake_up', 'coffee'], 'with the head order');
 my @by_lead = @{ $j->{'opens'}{'by_lead'} || [] };
 ok((grep { $_->{'key'} eq '0' && $_->{'n'} == 1 } @by_lead), 'the by-lead cut is in the structure');
 ok($j->{'replay'} && $j->{'replay'}{'samples'} > 0, 'and the replay summary is too');
