@@ -24,7 +24,9 @@ notice the day before the person has to say it. Two halves matter and are differ
 - "How are you feeling?" plus a person picker that remembers the last person
   (`templates/apps/health.html.ep`, `public/js/manager/health.js`,
   `lib/JawnOS/Controller/manager_health_app.pm`). A description is split into the feelings it
-  names by the model and cleaned to the closed kind/zone vocabulary.
+  names by the model and cleaned to the closed kind/zone vocabulary. When the words are too vague
+  to name a feeling (or the body part they point at), the window asks one short follow-up and
+  records the answer with the first words (`_health_feel_parse`/`_health_feel_merge`).
 - `lib/JawnOS/Domain/Feel.pm` holds `health_feel_write`, the one writer the window and the voice
   share. It files a `pos=feel` appointment with `measures {intensity, polarity}`, a `subtype`,
   a `source`, the subject person, and — when a body kind and zone are named — a body-map
@@ -41,9 +43,10 @@ notice the day before the person has to say it. Two halves matter and are differ
 **Prosody (the acoustic half).**
 - `subs::voice_prosody` (`lib/JawnOS/Domain/Ai.pm`) parses a PCM (8/16/24/32-bit) or IMA ADPCM WAV
   into RMS, peak, zero-crossing rate and seconds, plus pitch (F0), speaking rate and a voiced
-  ratio. IMA stereo is averaged across its two channels; the phone's OEM-STT path supplies no
-  audio, so a phone turn carries no prosody (a vendor/hardware limit). It claims no valence —
-  words decide that.
+  ratio. IMA stereo is averaged across its two channels. The Guide's browser microphone clip is
+  converted from webm/ogg/mp4 to a mono 8 kHz WAV (`voice_prosody_wav`, ffmpeg) and analyzed too;
+  the phone's OEM-STT keyboard path still supplies no audio (a vendor/APK limit). It claims no
+  valence — words decide that.
 - `voice_ingest` keeps it on the turn's meta; a spoken feeling carries the features in the row's
   `data`, and when the words did not state an intensity, the voice's energy fills it.
 - `health_feel_calibration` fits `intensity = a + b·rms` per person from the feel rows that carried
@@ -51,7 +54,8 @@ notice the day before the person has to say it. Two halves matter and are differ
   minutes; otherwise the default `rms × 250`). `_feel_fit` is pure and tested.
 - `health_prosody_log` records every whole-clip voice turn (`health/voice_prosody`, last 240) under
   a cross-process `flock`, so two forked voice children cannot drop an entry. The rows carry the
-  pitch, speaking rate and the person (from `person_for_device`) as well as the energy;
+  pitch, speaking rate and the person as well as the energy; a chip is resolved through
+  `person_for_device`, a `devices.chip_ids` sighting, or a matching `paired_devices` row.
   `health_prosody_recent` / `health_prosody_summary` read it, and the summary compares the window's
   mean energy to the same person's prior seven-day baseline (house-wide when the person has no
   rows, including a log written before the person field) for a `low` hint.
@@ -68,17 +72,15 @@ controller asks for them at the point of use (`t/738` pins this).
 
 ## What is still open (ordered)
 
-1. **Free-text splitting is one model call** over a closed vocabulary; there is no multi-turn
-   clarification yet.
-2. **Phone audio.** The phone's OEM-STT path supplies text and no audio, so a phone turn carries no
-   prosody. That is a vendor/hardware limit, not a missing branch; nothing is invented for it.
-3. **Device to person.** The per-person baseline and the log's `person` field key on
-   `person_for_device(chip_id)`. If a real watch chip id is not the roster uuid, the row carries no
-   person and the summary falls back to the house-wide window; that mapping should be confirmed
-   against a live paired device.
-4. **The voice still does not initiate without a greeting.** It opens with the Today hint on a
+1. **The phone's OEM-STT keyboard path still supplies no audio.** The Guide's browser microphone
+   is converted and analyzed, but `JawnSpeech` keyboard dictation would need `EXTRA_GET_AUDIO` or
+   an `AudioRecord` tap in the app plus an APK release. Nothing is invented for it.
+2. **The voice still does not initiate without a greeting.** It opens with the Today hint on a
    greeting-only turn, and the clothesline pill is per-request; a truly spontaneous spoken turn is
    not built.
+3. **A chip that is not directly paired costs a `devices` scan.** The person resolver reads every
+   `devices` row to find a chip in `chip_ids`; on a large fleet that is extra work per clip. A
+   narrower index is the next optimization.
 
 ## The Prolog / logic question — the resolver, first slice built
 

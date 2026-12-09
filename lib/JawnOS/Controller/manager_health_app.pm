@@ -377,13 +377,29 @@ sub action_92331 {
 	$op = 'feel' if !length $op && length($c->param('feeling') // '');
 	if ($op eq 'feel') {
 		my $text = _health_text($c->param('feeling'), 500);
+		# A follow-up answer arrives with the earlier description in `context`.
+		# The words the person actually said are the two together, with the answer
+		# not repeated when it is already part of the earlier description.
+		my $context = _health_text($c->param('context'), 500);
+		my $notes = _health_feel_merge($context, $text);
 		my $structured = length($c->param('subtype') // '') || length($c->param('intensity') // '')
 			|| length($c->param('polarity') // '') || length($c->param('kind') // '');
 		# A free description ("tired and a bit anxious") is split into the feelings
 		# it names; a short single feeling, or one that already carries structure,
-		# is written as it was posted.
-		if (!$structured && ($text =~ /\s/ || length($text) > 24)) {
-			my $split = _health_feel_parse($text);
+		# is written as it was posted. A follow-up is always read with the model,
+		# because the answer only means something against the earlier words.
+		if (!$structured && (length $context || $text =~ /\s/ || length($text) > 24)) {
+			my $split = length $context
+				? _health_feel_parse($text, $context)
+				: _health_feel_parse($text);
+			# The words were too vague to name a feeling (or the body part they
+			# point at): ask one short question and write nothing yet. The combined
+			# words go back as the context for the answer.
+			if (ref $split eq 'HASH' && length($split->{'ask'} // '')
+				&& !(ref $split->{'feelings'} eq 'ARRAY' && @{$split->{'feelings'}})) {
+				$c->render(json => { ok => 0, ask => $split->{'ask'}, context => $notes });
+				return;
+			}
 			if (ref $split eq 'ARRAY' && @{$split}) {
 				my @written;
 				foreach my $f ( @{$split} ) {
@@ -391,7 +407,7 @@ sub action_92331 {
 						%{$f},
 						person => $c->param('person'),
 						source => ($c->param('source') || 'self'),
-						notes => $text,
+						notes => $notes,
 					});
 					push @written, $r->{'appointment'} if $r->{'ok'} && ref $r->{'appointment'} eq 'HASH';
 				}
@@ -405,7 +421,7 @@ sub action_92331 {
 			feeling => $text, person => $c->param('person'),
 			subtype => $c->param('subtype'), intensity => $c->param('intensity'),
 			polarity => $c->param('polarity'), source => $c->param('source'),
-			notes => $c->param('notes'), kind => $c->param('kind'),
+			notes => (length $context ? $notes : $c->param('notes')), kind => $c->param('kind'),
 			zone => $c->param('zone'),
 		});
 		$c->render(json => $r);
@@ -1281,28 +1297,58 @@ sub _health_feel_clean {
 	return \@out;
 }
 
-# Split one description into the feelings it names. The model proposes; the
-# cleaning above is what decides what is written. A failed or empty read returns
-# [], and the caller records the whole phrase as one feeling instead.
-sub _health_feel_parse {
-	my ($text) = @_;
+# Put the earlier description and a follow-up answer into the one string the
+# window keeps as the person's words. An answer that is already part of the
+# earlier description is not repeated.
+sub _health_feel_merge {
+	my ($context, $text) = @_;
+	$context = _health_text($context, 500);
 	$text = _health_text($text, 500);
-	return [] unless length $text;
+	return $text unless length $context;
+	return $context unless length $text;
+	my $lc_context = lc $context;
+	my $lc_text = lc $text;
+	return $context if index($lc_context, $lc_text) >= 0;
+	return $text if index($lc_text, $lc_context) >= 0;
+	return $context . ' ' . $text;
+}
+
+# Split one description into the feelings it names. The model proposes; the
+# cleaning above is what decides what is written. The words may be too vague to
+# name a feeling (or the body part they point at), so the model may ask one short
+# follow-up instead; `$context` carries the earlier description into that turn.
+# A failed or empty read returns [], and the caller records the whole phrase as
+# one feeling instead.
+sub _health_feel_parse {
+	my ($text, $context) = @_;
+	$text = _health_text($text, 500);
+	$context = _health_text($context, 500);
+	return [] unless length $text || length $context;
 	my $system = 'You read one description of how a person feels and split it into separate feelings. '
-		. 'Reply with exactly one JSON object and nothing else: '
+		. 'Reply with exactly one JSON object and nothing else. '
+		. 'When the words name one or more feelings, reply '
 		. '{"feelings":[{"feeling":"a short snake_case name",'
 		. '"subtype":"physical|emotional|psychological","intensity":0-100,"polarity":0-100,'
 		. '"kind":"pain|headache|sore_throat|cold|flu|fever|swelling|numbness|stiffness|fatigue|anxiety|low_mood|joy or empty",'
 		. '"zone":"a body zone or empty"}]}. '
+		. 'When the words cannot name a feeling - or they clearly point at a body part but do not name which part - '
+		. 'reply {"ask":"one short question","feelings":[]} and nothing else. '
 		. 'intensity is how strong; polarity is how pleasant (0 unpleasant, 100 pleasant). '
 		. 'Use one entry per distinct feeling. Never invent a feeling the words do not support.';
+	my $user = '';
+	$user .= 'EARLIER: ' . $context . "\n\n" if length $context;
+	$user .= 'USER: ' . $text . "\n\nReply with the JSON object.";
 	my ($out) = eval {
 		&subs::evaluation_model_call_role('help_assistant', $system,
-			'USER: ' . $text . "\n\nReply with the JSON object.",
+			$user,
 			&subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
 	};
 	my $raw = eval { &subs::json_from_model($out) } || {};
-	return _health_feel_clean($raw);
+	my $clean = _health_feel_clean($raw);
+	return $clean if ref $clean eq 'ARRAY' && @{$clean};
+	my $ask = _health_text((ref $raw eq 'HASH' ? $raw->{'ask'} : ''), 160);
+	return { ask => $ask } if length $ask;
+	return $clean;
 }
 
 1;

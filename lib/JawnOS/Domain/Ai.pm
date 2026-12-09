@@ -1115,6 +1115,62 @@ sub voice_clip_shape {
 	return $shape;
 }
 
+# A phone clip is usually the browser's webm/ogg/mp4, not a WAV, and
+# voice_prosody reads PCM/ADPCM WAV only. Whisper already depends on ffmpeg, so
+# decode the clip once here into a mono 8 kHz WAV. The conversion is bounded
+# (timeout, and twenty seconds of audio) and lands in a temp file so a long clip
+# is not held twice in memory; '' means the caller keeps its transcript and
+# writes no prosody. A RIFF WAVE clip is returned untouched.
+sub voice_prosody_wav {
+	my ($raw) = @_;
+	return '' unless defined $raw && length $raw;
+	return $raw
+		if length($raw) >= 12 && substr($raw, 0, 4) eq 'RIFF' && substr($raw, 8, 4) eq 'WAVE';
+	# ffmpeg can refuse a clip and close its stdin before the upload is written;
+	# the write must then fail quietly instead of killing this child on SIGPIPE
+	# and taking the transcript with it.
+	local $SIG{'PIPE'} = 'IGNORE';
+	require File::Temp;
+	require File::Spec;
+	require IPC::Open3;
+	require Symbol;
+	my ($fh, $tmp) = eval {
+		File::Temp::tempfile('jawn-prosody-XXXXXX', TMPDIR => 1, SUFFIX => '.wav', UNLINK => 1);
+	};
+	return '' unless defined $tmp && length $tmp;
+	close $fh;
+	my $devnull = File::Spec->devnull();
+	open(my $err, '>', $devnull) or return '';
+	my ($in, $out);
+	my $pid = eval {
+		IPC::Open3::open3($in, $out, $err, 'timeout', '10', 'ffmpeg',
+			'-nostdin', '-loglevel', 'error', '-y',
+			'-i', '-', '-t', '20',
+			'-f', 'wav', '-ar', '8000', '-ac', '1', '-acodec', 'pcm_s16le', $tmp);
+	};
+	return '' unless $pid;
+	binmode($in);
+	binmode($out);
+	eval {
+		print {$in} $raw;
+		close($in);
+		my $sink = do { local $/; <$out> // '' };  # the WAV is in $tmp, not on stdout
+		close($out);
+		close($err);
+		1;
+	};
+	waitpid($pid, 0);
+	return '' unless ($? >> 8) == 0;
+	my $wav = eval {
+		open(my $rfh, '<', $tmp) or die "cannot read $tmp: $!";
+		binmode($rfh);
+		my $bytes = do { local $/; <$rfh> // '' };
+		close($rfh);
+		$bytes;
+	};
+	return defined $wav ? $wav : '';
+}
+
 # The voice's own energy, read from the whole clip the watch sent. This is the
 # acoustic half of a feeling: RMS and peak say how loud the person was, the
 # zero-crossing rate a rough voicing/tension cue, the seconds how long the turn
@@ -1123,10 +1179,13 @@ sub voice_clip_shape {
 # that - so a caller stores these as an arousal hint, never as the feeling
 # itself.
 #
-# Coverage is a whole clip from the watch or the deck. The phone's OEM speech-to-
-# text path delivers text and no audio, so a phone turn carries no prosody; that
-# is a vendor/hardware limit, not a missing branch here, and this parser does not
-# invent audio for it.
+# Coverage is a whole clip from the watch, the deck, or the Guide's own browser
+# microphone. The phone's OEM speech-to-text keyboard path delivers text and no
+# audio, so a dictated keyboard turn still carries no prosody: JawnSpeech would
+# need EXTRA_GET_AUDIO (or an AudioRecord tap) and an APK release. That is an
+# app/vendor limit, not a missing branch here, and this parser does not invent
+# audio for it. The Guide's own getUserMedia clip is converted by
+# voice_prosody_wav above.
 sub voice_prosody {
 	my ($raw) = @_;
 	my $n = defined $raw ? length $raw : 0;

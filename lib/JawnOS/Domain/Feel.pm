@@ -284,17 +284,69 @@ sub health_feel_write {
 my $PROSODY_LOG_MAX = 240;
 
 # The person a device belongs to, as the Health subject names them (the
-# people row's app slug). Guarded: a turn with no chip id, an unpaired
-# device, or a test with no database simply has no person.
+# people row's app slug). A voice frame carries a chip id, not necessarily the
+# roster uuid, so resolve it against what the house already knows. Guarded: a
+# turn with no chip id, an unknown device, or a test with no database simply
+# has no person.
 sub _prosody_log_person {
 	my ($meta) = @_;
 	my $chip = (ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
 	return '' unless length $chip;
-	my $person = eval { &subs::person_for_device($chip) };
-	return '' unless ref $person eq 'HASH';
-	my $app = $person->{'app'} // '';
-	return '' if ref $app;
-	return length "$app" ? "$app" : '';
+
+	my $app_from = sub {
+		my ($person) = @_;
+		return '' unless ref $person eq 'HASH';
+		my $app = $person->{'app'} // '';
+		return '' if ref $app;
+		return length "$app" ? "$app" : '';
+	};
+
+	# 1. The common case: the chip id is the paired device's own uuid.
+	my $app = $app_from->(eval { &subs::person_for_device($chip) });
+	return $app if length $app;
+
+	# 2. A real watch chip id is a sighting inside a machine's devices row;
+	#    that row's uuid (then hostname/name) may be what the roster paired.
+	my @keys;
+	eval {
+		my $result = &subs::db_select('devices');
+		my $rows = $result ? eval { $result->hashes } : [];
+		foreach my $row ( ref $rows eq 'ARRAY' ? @{$rows} : () ) {
+			next unless ref $row eq 'HASH' && defined $row->{'chip_ids'} && length $row->{'chip_ids'};
+			my $chips = eval { decode_json $row->{'chip_ids'} } || [];
+			next unless ref $chips eq 'ARRAY';
+			next unless grep { ref $_ eq 'HASH' && (($_->{'id'} // '') eq $chip) } @{$chips};
+			push @keys, grep { defined $_ && !ref $_ && length $_ } map { $row->{$_} } qw(uuid hostname name);
+			last;
+		}
+	};
+	foreach my $key ( @keys ) {
+		next if $key eq $chip;
+		$app = $app_from->(eval { &subs::person_for_device($key) });
+		return $app if length $app;
+	}
+
+	# 3. A paired_devices row may name the chip in its uuid, agent or name;
+	#    its person_uuid then looks up the living person.
+	my $person_uuid = eval {
+		my $result = &subs::db_select(
+			'paired_devices',
+			['person_uuid'],
+			{ -or => [ { uuid => $chip }, { agent => $chip }, { name => $chip } ] },
+		);
+		my $row = $result ? eval { $result->hash } : undef;
+		(ref $row eq 'HASH') ? ($row->{'person_uuid'} // '') : '';
+	} || '';
+	if (length $person_uuid && !ref $person_uuid) {
+		my $person = eval {
+			my $result = &subs::db_select('people', undef, { uuid => $person_uuid, status => 'active' });
+			$result ? $result->hash : undef;
+		};
+		$app = $app_from->($person);
+		return $app if length $app;
+	}
+
+	return '';
 }
 
 # Append one reading to the log and keep the newest $PROSODY_LOG_MAX. Pure:

@@ -27,6 +27,9 @@ var healthAppointmentMarkers = [];
 var healthProsody = [];
 var healthProsodySummary = {};
 var healthFeelWeek = [];
+// The earlier words of a feeling the window asked a follow-up about, so the
+// answer is read together with what the person first said.
+var healthFeelContext = '';
 
 var healthKind = {
 	pain:        { label: 'Pain',        color: '#e23b3b' },
@@ -842,18 +845,37 @@ function healthWellnessPost(data, done) {
 }
 
 $(document).on('change', '#health_subject', function() {
+	healthFeelContext = '';
+	$('#health_feel_note').text('');
 	healthWellnessPost({ op: 'subject', person: $(this).val() || '' });
 });
 
 $(document).on('click', '#health_feel_save', function() {
 	var box = $('#health_feel_text');
+	var note = $('#health_feel_note');
 	var text = (box.val() || '').replace(/^\s+|\s+$/g, '');
 	if (!text) { return; }
-	healthWellnessPost({
+	var data = {
 		op: 'feel', feeling: text, notes: text, source: 'self',
 		person: $('#health_subject').val() || ''
-	}, function(r) {
-		if (r && r.ok) { box.val(''); healthFetch(); }
+	};
+	if (healthFeelContext) { data.context = healthFeelContext; }
+	healthWellnessPost(data, function(r) {
+		if (r && r.ask) {
+			// The words were too vague to name a feeling: keep them, remember
+			// what was said, and show the one question. The next Record posts
+			// the answer with these earlier words as its context.
+			healthFeelContext = r.context || healthFeelContext || text;
+			note.text(r.ask);
+			box.focus().select();
+			return;
+		}
+		if (r && r.ok) {
+			healthFeelContext = '';
+			note.text('');
+			box.val('');
+			healthFetch();
+		}
 	});
 });
 

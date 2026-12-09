@@ -216,12 +216,43 @@ sub action_34775 {
 		$c->render(json => { error => 'I did not catch any audio.' });
 		return;
 	}
+	# The Guide's own recorder is a real clip, so this turn can carry the
+	# acoustic half too. The OEM-STT keyboard path (JawnSpeech) still delivers
+	# text and no audio: that would need EXTRA_GET_AUDIO or an AudioRecord tap in
+	# the app plus an APK release, so a dictated keyboard turn stays text-only.
+	# The session's paired device uuid is what person_for_device maps a reading
+	# to, when the browser has one.
+	my $device = '';
+	eval { $device = $c->session('app_device') || $c->session('device_uuid') || ''; };
+	$device = '' unless defined $device && !ref $device;
 	# Whisper runs locally and is bounded, but a clip still takes seconds; the
-	# worker is free while the child transcribes it.
+	# worker is free while the child transcribes it. Prosody is analyzed in the
+	# same child as the transcript; the parent files the reading, since a forked
+	# child takes no database handle. A slow or failed conversion never costs
+	# the words or fails the listen request.
 	&subs::render_in_subprocess($c, sub {
-		return &subs::whisper_transcribe($raw, undef, 'guide');
+		my $text = &subs::whisper_transcribe($raw, undef, 'guide');
+		# Only analyze here; the forked child takes no database handle. The
+		# reading goes back to the parent callback, which files it under the lock.
+		my $prosody;
+		eval {
+			my $wav = &subs::voice_prosody_wav($raw);
+			if (defined $wav && length $wav) {
+				my $p = &subs::voice_prosody($wav);
+				$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
+			}
+			1;
+		};
+		return { text => $text, prosody => $prosody, chip => $device };
 	}, sub {
-		my ($c, $text) = @_;
+		my ($c, $r) = @_;
+		my $text = (ref $r eq 'HASH') ? $r->{'text'} : $r;
+		# The child did no database work; file the acoustic half here.
+		if (ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
+			eval { &subs::health_prosody_log($r->{'prosody'}, {
+				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
+			}) };
+		}
 		if (!defined $text || !length $text) {
 			$c->render(json => { error => 'I could not make out any words.' });
 			return;

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4879 - health: clarify vague feelings, add phone mic prosody, resolve chips to people
 - v0.1.4878 - stage: document the opt-in engine DSP mapping
 
 ## 2026-12-08

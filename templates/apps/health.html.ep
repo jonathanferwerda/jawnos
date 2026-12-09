@@ -262,6 +262,7 @@
 		<input id="health_feel_text" class="health_input health_feel_input" type="text" placeholder="<%= &subs::ui('tired, anxious, sore back...') %>">
 		<button type="button" id="health_feel_save" class="health_action"><%= &subs::ui('Record') %></button>
 	</div>
+	<div class="health_note" id="health_feel_note" role="status" aria-live="polite"></div>
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
