@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4920 - readings: mark the list and remaining media values for the Guide
 - v0.1.4919 - readings: mark the form and editor values for the Guide
 - v0.1.4918 - tests: keep the retrieval fallback block on the no-index state
 - v0.1.4917 - guide: report the value a missed read-back saw

@@ -14,14 +14,14 @@
 				<img class="past_life medium_thumb" direction="ff" src="<%= &subs::icon_for('/icons/next.jpg') %>" hint="Next"></img>&nbsp;
 				<img type="button" id="new_room" class="medium_thumb" src="<%= &subs::icon_for('/icons/lymeboard/add.png') %>" hint="Add">
 				<img class="life_direction medium_thumb" style="font-size:10px;" src="<%= &subs::icon_for('/icons/lymeboard/backspace.png') %>" hint="Backspace" direction="forget">
-				<span id="life" height="56px" style="font-size:26px;" width="56px"></span>
+				<span id="life" data-reading="clock.sessions.life" height="56px" style="font-size:26px;" width="56px"></span>
 				<br>
 				Draw <input type="checkbox" class="" id="drawings_check">
 				Named <input type="checkbox" class="" id="room_check">
 				Wiper <input type="checkbox" class="" id="windshield_wiper">
 				<br>
 				<input type="text" class="timed_input add_something" type="room" style="width:300px;" placeholder="Room Name" id="room_name"><br>
-				<span id="playbook"></span><br>
+				<span id="playbook" data-reading="clock.sessions.playbook"></span><br>
 				<b>Marker Sessions</b><br>
 				<span id="marker_sessions"></span>
 			</span>

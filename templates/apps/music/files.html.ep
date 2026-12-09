@@ -23,7 +23,7 @@
 <% $queue_json =~ s{</}{<\\/}g; %>
 <div id="files" style="background-color:var(--panel); width:100%; max-width:100%; text-align:left;<% if ($phone_layout) { %> overflow:visible; border:none; border-radius:0;<% } else { %> overflow:auto;<% } %>">
 	<% if (scalar @{$songs} > 0) { %>
-		<div id="music_window" class="<%= ($layout eq 'icons') ? 'music_grid' : 'music_list' %>" data-total="<%= $total %>" data-offset="<%= $offset %>" data-limit="<%= $limit %>">
+		<div id="music_window" class="<%= ($layout eq 'icons') ? 'music_grid' : 'music_list' %>" data-reading="music.files.track_count" data-total="<%= $total %>" data-offset="<%= $offset %>" data-limit="<%= $limit %>">
 			<%= include 'apps/music/track_rows', songs => $songs, crate => $crate, offset => $offset %>
 		</div>
 	<% } %>
