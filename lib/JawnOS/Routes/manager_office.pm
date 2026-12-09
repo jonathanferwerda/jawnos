@@ -8,8 +8,8 @@ use warnings;
 # the browser parses locally, so nothing here writes a document.
 sub routes {
 	return (
-	[99960, 'get', '/manager/office', 'action_99960'],
-	[99961, 'get', '/manager/office/file', 'action_99961'],
+	[99960, 'get', '/manager/office_app', 'action_99960'],
+	[99961, 'get', '/manager/office_app/file', 'action_99961'],
 	);
 }
 

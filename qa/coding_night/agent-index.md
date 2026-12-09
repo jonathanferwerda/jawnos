@@ -49,7 +49,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - network (topic network): 7 file(s), 20 route(s)
 - notes (topic notes): 5 file(s), 3 route(s)
 - notifications (topic notifications): 6 file(s), 8 route(s)
-- office (topic office): 2 file(s), 2 route(s)
+- office_app (topic office_app): 2 file(s), 2 route(s)
 - packages (topic packages): 2 file(s), 11 route(s)
 - pen (topic pen): 2 file(s), 3 route(s)
 - people (topic people): 6 file(s), 26 route(s)

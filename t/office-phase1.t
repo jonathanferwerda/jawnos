@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
+# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office_app.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
 # covers:    Office phase 1 - the read-only window, its file list and the
 #            preview route. The route serves only real office/PDF bytes inside
 #            the house roots, refuses sealed and non-office paths, and the
@@ -130,7 +130,7 @@ is( $outside_r->{'status'}, 404, 'a path outside the roots is refused' );
 }
 
 # --- the window is a read-only shell with a list and a preview --------------
-my $template = read_file("$root/templates/apps/office.html.ep");
+my $template = read_file("$root/templates/apps/office_app.html.ep");
 like( $template, qr/id="office"/, 'the window has the Office root' );
 like( $template, qr/Read-only preview/, 'the window says it is read-only' );
 like( $template, qr/class="office_tab[^"]*" data-surface="writer"/, 'there is a Writer tab' );
@@ -155,7 +155,7 @@ like( $js, qr/function officeEnsurePdf\(/, 'PDF.js loads on demand' );
 like( $js, qr{/js/office/vendor/jszip\.min\.js}, 'JSZip loads on demand' );
 like( $js, qr{/js/office/vendor/docx-preview\.min\.js}, 'docx-preview loads on demand' );
 like( $js, qr{/js/office/vendor/xlsx\.full\.min\.js}, 'SheetJS loads on demand' );
-like( $js, qr{/manager/office/file}, 'the preview reads through the guarded route' );
+like( $js, qr{/manager/office_app/file}, 'the preview reads through the guarded route' );
 like( $js, qr/setAttribute\('sandbox', ''\)/, 'the Word preview is moved into a sandboxed frame' );
 like( $js, qr/Content-Security-Policy/, 'the Word frame carries a restrictive CSP' );
 like( $js, qr/useBase64URL: true/, 'Word pictures are data URLs, not external fetches' );
@@ -168,22 +168,22 @@ like( read_file("$root/public/js/manager/folders/01_view_and_commands.js"), qr/o
 
 # --- the app is registered in the lazy maps and the start menu --------------
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
-like( $core, qr/office\s+=> \[qw\(\/js\/manager\/office\.js\)\]/, 'the app script is mapped' );
-like( $core, qr/office\s+=> \[qw\(officeOpenFile officeOpener\)\]/, 'the entry functions are mapped' );
-like( $core, qr/office_toggle => 'office'/, 'the start-menu toggle is mapped' );
+like( $core, qr/office_app\s+=> \[qw\(\/js\/manager\/office\.js\)\]/, 'the app script is mapped' );
+like( $core, qr/office_app\s+=> \[qw\(officeOpenFile officeOpener\)\]/, 'the entry functions are mapped' );
+like( $core, qr/office_toggle => 'office_app'/, 'the start-menu toggle is mapped' );
 like( $core, qr{\t/js/manager/office\.js\n}, 'the script is a bundle entry' );
 
 my $menu = read_file("$root/templates/start_menu/start_menu.html.ep");
 like( $menu, qr/id="office_toggle"/, 'the start menu carries the Office icon' );
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
-like( $help, qr/\$topic\{'office'\} = \{/, 'there is an Office help topic' );
-like( $help, qr/app => 'office'/, 'the topic names the Office app' );
+like( $help, qr/\$topic\{'office_app'\} = \{/, 'there is an Office help topic' );
+like( $help, qr/app => 'office_app'/, 'the topic names the Office app' );
 like( $help, qr/Read-only previews of Word, spreadsheet, slide and PDF files/, 'the topic says what it is' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-like( $routes, qr/\[99960, 'get', '\/manager\/office', 'action_99960'\]/, 'the window route is registered' );
-like( $routes, qr/\[99961, 'get', '\/manager\/office\/file', 'action_99961'\]/, 'the file route is registered' );
+like( $routes, qr/\[99960, 'get', '\/manager\/office_app', 'action_99960'\]/, 'the window route is registered' );
+like( $routes, qr/\[99961, 'get', '\/manager\/office_app\/file', 'action_99961'\]/, 'the file route is registered' );
 like( read_file("$root/lib/JawnOS/Routes.pm"), qr/manager_office/, 'the route module is named in Routes.pm' );
 
 # --- the vendored parsers are the pinned builds -----------------------------

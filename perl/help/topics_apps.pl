@@ -381,9 +381,9 @@ $topic{'ide'} = {
 		related => [ 'editor', 'terminal' ]
 	};
 
-$topic{'office'} = {
-		title => 'Office', category => 'apps', app => 'office',
-		templates => [ 'templates/apps/office.html.ep', 'public/js/manager/office.js' ],
+$topic{'office_app'} = {
+		title => 'Office', category => 'apps', app => 'office_app',
+		templates => [ 'templates/apps/office_app.html.ep', 'public/js/manager/office.js' ],
 		controls => [ 'Writer', 'Spreadsheet', 'Presentation', 'Download', 'Open with' ],
 		verified => '2026-12-09',
 		summary => 'Read-only previews of Word, spreadsheet, slide and PDF files.',

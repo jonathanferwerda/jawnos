@@ -17,7 +17,7 @@ $(document).on('click', '#office_toggle, .office_toggle', function() {
 function officeOpener(timestamp) {
 	if (!timestamp) { timestamp = Date.now(); }
 	$.ajax({
-		url: '/manager/office',
+		url: '/manager/office_app',
 		type: 'GET',
 		dataType: 'json',
 		data: {
@@ -47,7 +47,7 @@ function officeOpenFile(file, type, surface) {
 		return;
 	}
 	$.ajax({
-		url: '/manager/office',
+		url: '/manager/office_app',
 		type: 'GET',
 		dataType: 'json',
 		data: {
@@ -319,7 +319,7 @@ function officeEnsurePdf(ok, fail) {
 
 function officeFetch(file, ok, fail) {
 	var request = new XMLHttpRequest();
-	request.open('GET', '/manager/office/file?file=' + encodeURIComponent(file) + '&timestamp=' + Date.now(), true);
+	request.open('GET', '/manager/office_app/file?file=' + encodeURIComponent(file) + '&timestamp=' + Date.now(), true);
 	request.responseType = 'arraybuffer';
 	request.onload = function() {
 		if (request.status === 200 && request.response) { ok(request.response); }

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4955 - office: keep the preview app off the office inventory id
 - v0.1.4954 - guide_turn: record the speaker's person id
 - v0.1.4953 - theme: finish the --ink sweep and guard the template tree
 - v0.1.4952 - face: trace the logo silhouette and fit the eyes/mouth

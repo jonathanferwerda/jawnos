@@ -14,7 +14,7 @@ use utf8;
 use Cwd qw(abs_path);
 use File::Slurp qw(read_file);
 
-# GET /manager/office
+# GET /manager/office_app
 sub action_99960 {
 	my $c = shift;
 	my $settings = &subs::setting_grabber({ app => 'ide' });
@@ -28,7 +28,7 @@ sub action_99960 {
 	my $given = $c->param('file') // '';
 	my $file = $given;
 	unless (length $file) {
-		my $last = &subs::setting_grabber({ app => 'office', setting => 'last_file' });
+		my $last = &subs::setting_grabber({ app => 'office_app', setting => 'last_file' });
 		$file = $last if defined $last && length $last && -f $last && &subs::media_path_allowed($last);
 	}
 
@@ -53,7 +53,7 @@ sub action_99960 {
 					surface => $info->{'surface'} || '',
 					size => (-s $file || 0)
 				};
-				&subs::setting_setter({ app => 'office', setting => 'last_file', value => $file });
+				&subs::setting_setter({ app => 'office_app', setting => 'last_file', value => $file });
 				my @parts = split '/', $file;
 				pop @parts;
 				my $dir = join '/', @parts;
@@ -88,7 +88,7 @@ sub action_99960 {
 	my $folder_label = &folders_display_name($folder);
 	$folder_label = $folder unless defined $folder_label && length $folder_label;
 	my $contents = $c->render_to_string(
-		template => 'apps/office',
+		template => 'apps/office_app',
 		selected => $selected,
 		files => \@files,
 		folder => $folder,
@@ -97,14 +97,14 @@ sub action_99960 {
 	);
 	my $window = &window_maker({
 		user_agent => $c->param('user_agent'),
-		app => 'office',
+		app => 'office_app',
 		title => &subs::ui('Office'),
 		contents => $contents,
 	}, $c->param('timestamp'));
 	$c->render(json => { window => $window });
 }
 
-# GET /manager/office/file
+# GET /manager/office_app/file
 #
 # The preview's only read. The file must be a real office/PDF file inside the
 # house's own roots, no symlink out and no sealed name; the preview cap keeps a

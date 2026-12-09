@@ -53,7 +53,8 @@ binary save path, the trust gate, and a phone layout.
 
 ### 3.1 One app, three surfaces
 
-The app id is `office`, the visible name is **Office**. It opens one window with three surfaces:
+The internal app id is `office_app`; the visible name is **Office**. `office` is already the
+house's office-inventory appointment app, so the two ids must differ. It opens one window with three surfaces:
 
 - **Writer** — pages and blocks.
 - **Spreadsheet** — workbooks and cells.
@@ -396,23 +397,23 @@ optional:
 - `%manager_app_scripts`, `%manager_app_entry` and `%manager_toggle_apps` in
   `lib/JawnOS/Manager/Core1_tables_hooks.pm:280-344` gain `office` and its entry functions.
 - A start-menu entry in `templates/start_menu/start_menu.html.ep`, beside IDE and Editor.
-- A Help topic in `perl/help/topics_apps.pl` with `app => 'office'`, covering the three surfaces,
+- A Help topic in `perl/help/topics_apps.pl` with `app => 'office_app'`, covering the three surfaces,
   the trust rules, the fidelity contract and the phone limits (`t/11`).
 - A `t/30` app-identity row and a `t/72` app-section row if the app registers there.
 
 ### 9.3 Routes (proposed)
 
 ```
-GET  /manager/office                       the window
-GET  /manager/office/document              read a house document + revision list
-POST /manager/office/document              create or save a house document (version-checked)
-POST /manager/office/import                file -> house document (sandboxed)
-POST /manager/office/export                house document -> file
-GET  /manager/office/preview               raw file bytes for the read-only renderer
-POST /manager/office/attach                link a document to an appointment
-GET  /manager/office/revision              one revision
-POST /manager/office/restore               restore a revision as a new version
-POST /manager/office/replace_attachment    explicit, confirmed replacement
+GET  /manager/office_app                   the window
+GET  /manager/office_app/document              read a house document + revision list
+POST /manager/office_app/document              create or save a house document (version-checked)
+POST /manager/office_app/import                file -> house document (sandboxed)
+POST /manager/office_app/export                house document -> file
+GET  /manager/office_app/preview               raw file bytes for the read-only renderer
+POST /manager/office_app/attach                link a document to an appointment
+GET  /manager/office_app/revision              one revision
+POST /manager/office_app/restore               restore a revision as a new version
+POST /manager/office_app/replace_attachment    explicit, confirmed replacement
 ```
 
 Every row goes in `lib/JawnOS/Routes/manager_office.pm` and `@NAMES` in
@@ -479,7 +480,7 @@ ordinary editable text in the IDE.
 
 ### Phase 1 — Office shell and read-only previews (**first slice in the tree**)
 
-- The `office` app: window, three surface tabs, document list, trust banner, start-menu entry and
+- The `office_app` app (visible **Office**): window, three surface tabs, document list, trust banner, start-menu entry and
   Help topic.
 - Read-only renderers for `.docx` (docx-preview + JSZip, moved into a sandboxed frame with a
   restrictive CSP and `useBase64URL`), `.xlsx`/`.xls`/`.ods` (SheetJS into a text table, first 200
@@ -497,7 +498,11 @@ and the full offline/security pass.
 
 **Table note (2026-12-09).** The real Qt WebEngine check rendered the DOCX and XLSX fixtures
 correctly but showed a native PDF iframe as raw bytes. PDF.js is now vendored and draws the pages
-to canvases; the guarded `/manager/office/file` route still supplies the bytes.
+to canvases; the guarded `/manager/office_app/file` route still supplies the bytes.
+
+**App-id note (2026-12-09).** The table's house already has an `office` appointment app for its
+office inventory, so the new app is internally `office_app` and visibly **Office**; the route is
+`/manager/office_app`. The collision was what made the first table open the wrong window.
 
 ### Phase 2 — Document core and Spreadsheet
 
@@ -591,12 +596,12 @@ writing a loose file.
 ## 14. File map (planned)
 
 ```
-templates/office.html.ep                 the window and surface tabs
-templates/office/writer.html.ep          Writer chrome and page
-templates/office/sheet.html.ep           grid chrome
-templates/office/presentation.html.ep    deck chrome and present mode
-templates/office/preview.html.ep         sandboxed read-only frame
-templates/office/import_report.html.ep   preserved / converted / dropped
+templates/apps/office_app.html.ep        the window and surface tabs
+templates/apps/office/writer.html.ep     Writer chrome and page
+templates/apps/office/sheet.html.ep      grid chrome
+templates/apps/office/presentation.html.ep  deck chrome and present mode
+templates/apps/office/preview.html.ep    sandboxed read-only frame
+templates/apps/office/import_report.html.ep  preserved / converted / dropped
 
 public/js/manager/office.js              shell (index + parts)
 public/js/manager/office/01_shell.js
