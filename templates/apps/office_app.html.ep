@@ -121,6 +121,7 @@
 	#office .office_grid_gutter_cell { position: absolute; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-align: center; color: var(--ink); opacity: .75; font-size: 11px; line-height: 32px; border-bottom: 1px solid var(--line); }
 	#office .office_grid_cell { position: absolute; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 5px 6px; box-sizing: border-box; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; background: var(--panel); color: var(--ink); cursor: var(--jawnos-cursor-text, text); touch-action: manipulation; }
 	#office .office_grid_cell.selected { outline: 2px solid var(--accent, #3b7ddd); outline-offset: -2px; background: var(--panel-2, var(--panel)); }
+	#office .office_grid_cell.office_grid_cycle { background: var(--danger, #a33); }
 	#office .office_grid_editor { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--accent, #3b7ddd); background: var(--panel); color: var(--ink); padding: 4px 5px; font: inherit; font-size: 14px; }
 	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
 	#office .office_side {

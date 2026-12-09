@@ -135,8 +135,23 @@ ok( !exists $read->{'json'}->{'document'}->{'model'}, 'the document envelope car
 my $bad_kind = office_call(99964, { uuid => '', kind => 'banana', title => 'x', model => office_model([]) });
 is( $bad_kind->{'status'}, 400, 'an unknown kind is refused' );
 is( $bad_kind->{'json'}->{'status'}, 'invalid', 'with the invalid shape' );
-my $bad_schema = office_call(99964, { uuid => '', kind => 'sheet', title => 'x', model => encode_json({ schema => 2, sheets => [] }) });
-is( $bad_schema->{'status'}, 400, 'a model from another schema is refused' );
+my $bad_schema = office_call(99964, { uuid => '', kind => 'sheet', title => 'x', model => encode_json({ schema => 3, sheets => [] }) });
+is( $bad_schema->{'status'}, 400, 'a model from an unknown schema is refused' );
+my $formula_create = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Calc',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 3, f => '=SUM(A1:A2)' }, 'x' ], [ '1', '2' ] ] } ] }),
+});
+is( $formula_create->{'json'}->{'status'}, 'ok', 'a schema 2 model with a formula cell is accepted' );
+my $bad_formula = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'x',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 1, f => 'SUM(A1)' } ] ] } ] }),
+});
+is( $bad_formula->{'status'}, 400, 'a formula without = is refused' );
+my $extra_key = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'x',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 1, f => '=1', style => 'red' } ] ] } ] }),
+});
+is( $extra_key->{'status'}, 400, 'a formula cell with an unknown key is refused' );
 
 my $saved = office_call(99964, {
 	uuid => $uuid, version => 1, title => 'Budget 2',

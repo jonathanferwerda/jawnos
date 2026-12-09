@@ -5,6 +5,7 @@
    04_sheet.js
    05_events.js
    06_grid.js
+   07_formula.js
 [[/js-split]] */
 // The Office app. Phase 1 previews Word and spreadsheet files read-only. A PDF
 // is drawn by PDF.js and can be marked up, have its form fields filled, and have

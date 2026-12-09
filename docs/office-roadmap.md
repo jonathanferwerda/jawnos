@@ -4,7 +4,8 @@
 Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
 forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
 version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
-virtualised grid has landed on top; the formula engine follows. The PPTX preview is Phase 4.
+virtualised grid has landed on top, and its Group A formula engine (with SUMIF/SUMIFS) on
+top of that. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -561,6 +562,20 @@ formats/merged cells/freeze/resize, paste-distribution, `.xlsx` import into the 
 exports, and the import/export reports. The grid maths and save flow are pinned in
 `t/office-phase2.t`; scroll feel on phone WebView still wants a real-device glance.
 
+**Formula slice in the tree (2026-12-09): Group A functions.** A pure, DOM-free engine
+(`public/js/manager/office/07_formula.js`) parses a closed grammar to an AST — never
+`eval` — and recalculates through a workbook dependency graph (rect-node ranges, SCC order,
+incremental dependant recalc on commit, background recalc on open, Recalculate press).
+Functions: `SUM AVERAGE MIN MAX COUNT COUNTA IF AND OR NOT ROUND ABS INT MOD POWER SQRT
+SUMIF SUMIFS`, with Excel error values (`#DIV/0! #VALUE! #REF! #NAME? #N/A #NUM!`) and
+`#CYCLE!` for dependency cycles and their dependants. Formula cells are schema-2 `{f, v}`
+objects with typed `v`; the model stays schema 1 until the first formula cell appears, and
+the server only shape-checks cells (keys `v`/`f`, `f` starting `=`, length-capped) — it never
+evaluates. Golden semantics live in `t/office-formula.t` as a node-vm harness with
+hand-computed Excel expectations. Still open: text/date functions (`LEN LEFT RIGHT MID
+CONCAT UPPER LOWER TRIM DATE TODAY NOW`, with Excel serials and a workbook date-system
+field), lookups (`VLOOKUP INDEX MATCH`), number formats, and the rest of the grid list above.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -701,9 +716,9 @@ t/office-revisions.t                     version checks and conflicts
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
-3. **Phase 2's document core, CSV round-trip and editable grid are in the tree** (see the
-   Phase 2 slice notes). Next in Phase 2: the formula engine and `.xlsx` import/export;
-   Writer follows with the fidelity contract.
+3. **Phase 2's document core, CSV round-trip, editable grid and Group A formula engine are
+   in the tree** (see the Phase 2 slice notes). Next in Phase 2: text/date functions,
+   lookups, and `.xlsx` import/export; Writer follows with the fidelity contract.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

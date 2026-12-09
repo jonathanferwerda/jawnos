@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4994 - office: the Group A formula engine with SUMIF/SUMIFS
 - v0.1.4993 - docs(stage): add the v0.1.4992 row to the landed table
 - v0.1.4992 - stage: make every start-menu app searchable and fit the mixer in its window
 - v0.1.4991 - office: the editable virtualised spreadsheet grid

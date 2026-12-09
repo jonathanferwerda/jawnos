@@ -142,6 +142,10 @@ function officeSheetPreview(file) {
 					.text(jawnosT('Save'))
 					.prop('disabled', true)
 					.appendTo(tabs);
+				var recalculateButton = $('<button class="hover office_sheet_recalculate"></button>')
+					.text(jawnosT('Recalculate'))
+					.prop('disabled', true)
+					.appendTo(tabs);
 				var reloadButton = $('<button class="hover office_sheet_reload"></button>')
 					.text(jawnosT('Reload'))
 					.hide()
@@ -184,6 +188,7 @@ function officeSheetPreview(file) {
 					editButton.removeClass('active');
 					editButton.prop('disabled', !officeSheetEdit);
 					saveButton.prop('disabled', true);
+					recalculateButton.prop('disabled', true);
 					if (officeSheetEdit && officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					officePreviewBody().empty().append(tabs).append(scroll);
 					show(currentSheet);
@@ -195,6 +200,7 @@ function officeSheetPreview(file) {
 					editButton.addClass('active').prop('disabled', false);
 					previewButton.removeClass('active');
 					saveButton.prop('disabled', false);
+					recalculateButton.prop('disabled', false);
 					if (officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					var mount = $('<div id="office_grid_mount"></div>');
 					officePreviewBody().empty().append(tabs).append(mount);
@@ -207,6 +213,7 @@ function officeSheetPreview(file) {
 					editButton.addClass('active').prop('disabled', false);
 					previewButton.removeClass('active');
 					saveButton.prop('disabled', false);
+					recalculateButton.prop('disabled', false);
 					renderEdit();
 				};
 				previewButton.on('click', function() {
@@ -220,6 +227,10 @@ function officeSheetPreview(file) {
 				});
 				saveButton.on('click', function() {
 					if (typeof officeGridSave == 'function') { officeGridSave(true); }
+				});
+				recalculateButton.on('click', function() {
+					if (typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+					if (typeof officeGridRecalculate == 'function') { officeGridRecalculate(); }
 				});
 				reloadButton.on('click', function() {
 					if (typeof officeGridReload == 'function') { officeGridReload(); }

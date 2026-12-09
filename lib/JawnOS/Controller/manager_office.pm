@@ -350,8 +350,8 @@ sub action_99964 {
 		$office_fail->($c, 400, 'invalid', 'the model must be a JSON object');
 		return;
 	}
-	unless (defined $model->{'schema'} && !ref $model->{'schema'} && $model->{'schema'} =~ /^\d+$/ && 0 + $model->{'schema'} == 1) {
-		$office_fail->($c, 400, 'invalid', 'the model schema must be 1');
+	unless (defined $model->{'schema'} && !ref $model->{'schema'} && $model->{'schema'} =~ /^\d+$/ && (0 + $model->{'schema'} == 1 || 0 + $model->{'schema'} == 2)) {
+		$office_fail->($c, 400, 'invalid', 'the model schema must be 1 or 2');
 		return;
 	}
 	my %kinds = map { $_ => 1 } qw(writer sheet slides);
@@ -397,6 +397,34 @@ sub action_99964 {
 				}
 				if (scalar @{ $row } > 500) {
 					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				# A cell is text, a number/bool, or a schema-2 formula object
+				# {v,f} and nothing else (docs/office-roadmap.md §6.4): f is
+				# the formula text starting '=', v its cached scalar value.
+				# The server stores both verbatim and never evaluates f.
+				for my $cell (@{ $row }) {
+					next unless ref $cell;
+					if (ref $cell eq 'HASH') {
+						my $bad = 0;
+						for my $key (keys %{ $cell }) {
+							$bad = 1 unless $key eq 'v' || $key eq 'f';
+						}
+						if (!$bad && exists $cell->{'f'}) {
+							my $f = $cell->{'f'};
+							$bad = 1 unless defined $f && !ref $f && substr($f, 0, 1) eq '=' && length $f <= 2048;
+						}
+						if (!$bad && exists $cell->{'v'} && defined $cell->{'v'} && ref $cell->{'v'} && ref $cell->{'v'} !~ /Boolean/) {
+							$bad = 1;
+						}
+						unless (!$bad) {
+							$office_fail->($c, 400, 'invalid', 'a formula cell needs only a value and a formula starting with =');
+							return;
+						}
+						next;
+					}
+					next if ref $cell =~ /Boolean/;
+					$office_fail->($c, 400, 'invalid', 'a cell must be text or a formula object');
 					return;
 				}
 				$total_cells += scalar @{ $row };
