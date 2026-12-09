@@ -1,10 +1,12 @@
-# tests-for: lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Controller/manager_stage.pm templates/apps/stage.html.ep lib/JawnOS/Routes.pm lib/JawnOS/Domain/Access.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Stage/Mode.pm perl/gb/13_voice_actions_media.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/windows/01_storage.js
-# covers:    The Stage app: the help topic, the two run/page route rows, the
-#            access and voice-group classification, the stage/run_scene app
-#            action, the store-backed page with its stored scenes and last-run
-#            note, the mode resolver result, a no-op run, a late night cap, and a
-#            music run that relays the scene's query/machine through the
-#            structured Manager::remote_command_execute without searching locally.
+# tests-for: lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Controller/manager_stage.pm templates/apps/stage.html.ep lib/JawnOS/Routes.pm lib/JawnOS/Domain/Access.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Stage/Mode.pm perl/gb/13_voice_actions_media.pl perl/gb/app_actions.jawncode perl/gb/app_actions_generated.pl perl/help/topics_apps.pl templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/windows/01_storage.js public/js/manager/stage.js public/js/manager/stage/01_results.js public/js/manager/stage/02_scene_editor.js public/js/manager/stage/03_device_editor.js public/js/manager/stage/04_wiring.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# covers:    The Stage app: the help topic, the page GUI (run/edit/delete and the
+#            two editors), the bundle entry that loads stage.js, the run/page
+#            route rows, the access and voice-group classification, the
+#            stage/run_scene app action, the store-backed page with its stored
+#            scenes and last-run note, the mode resolver result, a no-op run, a
+#            late night cap, and a music run that relays the scene's query/machine
+#            through the structured Manager::remote_command_execute without
+#            searching locally.
 
 use strict;
 use warnings;
@@ -16,6 +18,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
+use RepoSource qw(js_source);
 
 my $root = root();
 
@@ -50,6 +53,24 @@ like($page, qr/&subs::ui\('Stage'\)/, 'and the heading');
 like($page, qr/&subs::ui\('Scenes'\)/, 'it lists the stored scenes');
 like($page, qr/&subs::ui\('The first slice'\)/, 'and says this is the first slice');
 unlike($page, qr/<script\b/, 'no JavaScript rides the page');
+like($page, qr/class="stage_new_scene"/, 'the page offers a new-scene control');
+like($page, qr/class="stage_scene_run"/, 'a run control on each scene');
+like($page, qr/class="stage_scene_edit"/, 'an edit control on each scene');
+like($page, qr/class="stage_device_edit"/, 'an edit control on each device');
+like($page, qr/class="stage_scene_editor"/, 'a scene editor');
+like($page, qr/class="stage_device_editor"/, 'a device editor');
+
+ok(-e "$root/public/js/manager/stage.js", 'the Stage app script exists');
+my $stage_js = js_source('public/js/manager/stage.js');
+like($stage_js, qr/function stageInit\b/, 'the script has the init hook');
+like($stage_js, qr{url: '/manager/stage/scene'}, 'and saves a scene through its route');
+like($stage_js, qr{url: '/manager/stage/device'}, 'and saves a device through its route');
+like($stage_js, qr{url: '/manager/stage/run'}, 'and runs a scene through its route');
+
+my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
+like($core, qr{/js/manager/stage\.js}, 'the manager bundle loads the Stage script');
+my $menu = read_file("$root/public/js/manager/manager/05_start_menu.js");
+like($menu, qr/stageInit\(\)/, 'the Stage opener starts the editor after the window is made');
 
 # --------------------------------------------------------------- routes/actions
 my %route;

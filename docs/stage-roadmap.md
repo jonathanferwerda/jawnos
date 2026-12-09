@@ -56,7 +56,7 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The lighting engine, PWM cues and a room/zone model. |
 | Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. The scene alias index is in; room and device aliases still need the inventory. |
-| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry. | PWM/light cues, the console decks, show cues, scheduled scenes. |
+| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry; the page GUI (Run/Edit/Delete on scenes and devices, a scene editor with steps, and a device editor). | PWM/light cues, the console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
 
@@ -107,15 +107,16 @@ attaches to one of the six peers in `remote_machines`.
 
 | Device | Where it lives | Control path today | Reports state? | Next |
 |---|---|---|---|---|
-| Watch | Standalone; role not characterised | Not yet known | Unknown | Decide whether it is a controller (a Stage remote deck) or an AV endpoint, then give it the matching role. |
+| T-Watch S3 (LilyGo) | Standalone wearable remote | Candidate: its own IR blaster; the `jw` firmware has no IR send yet | Unknown | Use it as a Stage remote deck and, once the firmware can blast IR, as the IR endpoint for the two TVs. Add it as a `stage_device` (`kind => 'ir-blaster'`, `driver => 'ir'`) only when a command path exists. |
 | Polaroid TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; prefer `network` when the set answers HTTP, `ir` otherwise. |
 | Toshiba TV | Standalone, house | Candidate: IR through an embedded board, or LAN/HTTP if the set answers | Unknown | A `stage_device` row (`kind => 'tv'`) with `power`/`input`/`volume`; same driver choice as the Polaroid. |
 | Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
 
-Read the table this way: the watch is the one unresolved role; the TVs are the first real
-IR/LAN devices and should become the first scene that changes a physical output; the rest is
-not a device to invent but a host to name. That is why execution locality (§5.4) and the
-per-machine write rule (§10.4) stay ahead of the console.
+Read the table this way: the watch is a remote deck, and its IR blaster is the intended endpoint for
+the TVs, but the watch firmware does not send IR yet; the TVs are the first real IR/LAN devices and
+should become the first scene that changes a physical output; the rest is not a device to invent
+but a host to name. That is why execution locality (§5.4) and the per-machine write rule (§10.4)
+stay ahead of the console.
 
 **Still to inventory:** each device's address (IR blob/chip id or LAN host), its capability
 set, and whether it can report its own state. The room/device aliases in §3.1 and the room
@@ -883,7 +884,7 @@ validates against the capability vocabulary — even if some steps are still man
 
 The contract is this document and the sample scenes are in the store; the IR, Sound,
 network/Yamaha, receiver-preset and pin/relay/light drivers are in the tree. The
-inventory has started from the live store (§2.3): a watch, a Polaroid TV and a Toshiba
+inventory has started from the live store (§2.3): a T-Watch S3, a Polaroid TV and a Toshiba
 TV are the standalone devices; every other endpoint attaches to a peer in
 `remote_machines`. Still open: each device's control path, capability set and whether
 it reports state.
@@ -913,7 +914,10 @@ music target in §11.1.
 `ok`/`skipped`/`failed`/`assumed`, IR steps are idempotent/force, and the kitchen track resolves
 through the Music library (local, remote or archive). The first cut (`v0.1.4846`) is in the tree:
 settings store, runner, page, last run and the music step. The real tables, the scene alias index
-and the IR/pin/receiver/light drivers are in the tree; show cues remain open.
+and the IR/pin/receiver/light drivers are in the tree; show cues remain open. The page is no longer
+read-only: it has Run/Edit/Delete on each scene and device, a scene editor with ordered steps, and
+a device editor with driver fields; the next first-slice work is the two TV device rows and the
+T-Watch IR path.
 
 ### Phase 2 — Home console and rooms (2 weeks)
 
@@ -1073,13 +1077,18 @@ the receiver preset adapter, the opt-in engine DSP mapping with the native patch
 the scene alias index are in the tree.
 
 **Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs,
-the watch, and everything hosted on a `remote_machines` peer. Receivers, lighting and other
-vendor adapters wait until a scene changes one of those real outputs.
+the T-Watch, and everything hosted on a `remote_machines` peer. The page GUI (Run/Edit/Delete,
+scene editor, device editor) is in the tree; receivers, lighting and other vendor adapters wait
+until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
+- [x] **0. Stage page GUI.** Run/Edit/Delete on scenes and devices, the scene editor with its
+  ordered steps, the device editor with driver fields, and the run/command result panel.
 - [ ] **1. Device inventory and records.** The list is started in §2.3; the records are not.
-  - [ ] Characterise the watch: controller (a Stage remote deck, Phase 5) or AV endpoint?
+  - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
+  - [ ] Add IR send to the `jw` watch firmware and the relay path that reaches it. The watch has
+        no IR code today, so a `driver => 'ir'` row cannot drive it yet.
   - [ ] Add `stage_device` rows for the Polaroid and Toshiba TVs with `power`/`input`/`volume`,
         `kind => 'tv'`, and `ir` first, `network` when the set answers HTTP (through
         `POST /manager/stage/device`).

@@ -366,9 +366,13 @@ and runs.
 | `/manager/stage/device/command` | POST | one capability write (`device`, optional `room`, `capability`, `value`) |
 | `/manager/stage/delete` | POST | delete one record (`kind` = `scene`/`mode`/`device`, `name` or `uuid`, optional `room`) |
 
-The page lists each stored device's name, room, kind and capabilities, and says
-`No devices yet` when the registry is empty. It still lists the stored scenes
-and the last-run note.
+The page lists each stored device's name, room, kind and capabilities, with
+Edit, Command and Delete controls, and says `No devices yet` when the registry is
+empty. It also lists the stored scenes with Run, Edit and Delete. The scene
+editor builds a scene from a name, room, kind, mode, modes, params and ordered
+steps; the device editor writes the basic fields and puts driver-specific data
+(IR `remotes`/`edt`/`chip_id`, network `protocol`/`commands`, DSP fields) in a
+JSON object. Saves post to the routes above; Command posts one capability.
 
 Every `/manager/stage/...` path is classified under the existing `stage`
 permission by the first-segment map in `lib/JawnOS/Domain/Access.pm`, so no new

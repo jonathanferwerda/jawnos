@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4913 - stage: add the page GUI for running and editing scenes and devices
 - v0.1.4912 - feat(dictate): try the APK AudioRecord bridge before the text recogniser
 - v0.1.4911 - downloads: the app release names 0.118.398 (jawnos-app-1396-0.118.398.apk)
 - v0.1.4910 - jawncode: measure both retrieval paths and enforce the 100k prompt budget

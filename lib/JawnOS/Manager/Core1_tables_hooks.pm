@@ -199,6 +199,7 @@ our @manager_bundle_files = qw(
 	/js/manager/monitor.js
 	/js/manager/power.js
 	/js/manager/sound.js
+	/js/manager/stage.js
 	/js/manager/packages.js
 	/js/manager/silence.js
 	/js/manager/folders.js

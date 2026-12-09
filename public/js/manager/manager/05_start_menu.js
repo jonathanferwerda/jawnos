@@ -173,8 +173,8 @@ $(document).on('click', '.jonathan, .start_menu_list', function() {
 });
 
 // Stage answers its window as JSON (`{ window: ... }`), like Sound, so the
-// generic app path (which expects the page's HTML) cannot open it. This opener
-// is the whole browser side of the first, server-rendered slice.
+// generic app path (which expects the page's HTML) cannot open it. The page
+// markup arrives here; stage.js fills the editor and the run results.
 function stageOpener(timestamp) {
 	if (!timestamp) { timestamp = Date.now(); }
 	$.ajax({
@@ -184,6 +184,7 @@ function stageOpener(timestamp) {
 		success: function(response) {
 			if (!response) { return; }
 			windowMaker(response.window || response);
+			if (typeof stageInit === 'function') { stageInit(); }
 		}
 	});
 }
