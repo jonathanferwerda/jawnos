@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5002 - docs(stage): add the v0.1.4999 row to the landed table
 - v0.1.5001 - office: text/date functions, number formats, cell menu and variables
 - v0.1.5000 - music: show the chrome clock after a pause, wake a black engine picture, and sink subtitles to the picture's foot
 - v0.1.4999 - stage: the remote code library, a right-hand handset and the Pico learn bench

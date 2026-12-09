@@ -879,6 +879,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4966** | Mixer strips drawn as the Studio console channel (knob artwork, console fader, scale, LED meter); the IR driver passes a watch's address/port and defaults its `edt`. |
 | **v0.1.4970** | Remote pill saves a NEC address/command (or a pasted raw sequence) as a named IR remote. |
 | **v0.1.4992** | Search index names every start-menu app (Stage included) and the Mixer page fits its window (checklist 0b). |
+| **v0.1.4999** | Remote pill: right-hand handset sending through the watch, online Toshiba/Polaroid code library, and the Pico learn capture flow (checklist 0c). |
 
 ### Phase 0 — Inventory and contract (1 week)
 
