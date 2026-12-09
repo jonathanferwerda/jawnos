@@ -389,7 +389,7 @@ $topic{'office'} = {
 		summary => 'Read-only previews of Word, spreadsheet, slide and PDF files.',
 		body => [
 			'Office opens the Word, spreadsheet, slide and PDF files in the folder the IDE was last left in and shows them read-only. The list at the side is that folder\'s office files; a file chosen in the IDE or in Folders opens here, and the last one is remembered for the next open.',
-			'The Writer, Spreadsheet and Presentation tabs narrow the list to one surface. A Word document is drawn by a local parser inside a sandboxed frame; a spreadsheet is drawn as a table of text, with a tab for each sheet and the first 200 rows and 50 columns shown; a PDF uses the browser\'s own PDF surface. A presentation shows a read-only placeholder until the Presentation surface lands.',
+			'The Writer, Spreadsheet and Presentation tabs narrow the list to one surface. A Word document is drawn by a local parser inside a sandboxed frame; a spreadsheet is drawn as a table of text, with a tab for each sheet and the first 200 rows and 50 columns shown; a PDF is drawn locally by the PDF.js viewer. A presentation shows a read-only placeholder until the Presentation surface lands.',
 			'Nothing on this page writes a file. Download writes a copy through the house download route, and Open with hands the path to this machine\'s opener. A sealed name is not listed or previewed: unseal it in Folders first. A file over 20 MB is not previewed; Download it instead.',
 		],
 		steps => [

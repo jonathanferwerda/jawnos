@@ -483,7 +483,7 @@ ordinary editable text in the IDE.
   Help topic.
 - Read-only renderers for `.docx` (docx-preview + JSZip, moved into a sandboxed frame with a
   restrictive CSP and `useBase64URL`), `.xlsx`/`.xls`/`.ods` (SheetJS into a text table, first 200
-  rows and 50 columns) and `.pdf` (the browser's PDF surface), all loaded on demand.
+  rows and 50 columns) and `.pdf` (PDF.js drawing the pages to canvases), all loaded on demand.
 - `.pptx`/`.ppt`/`.odp` show a read-only placeholder until the Presentation surface (Phase 4).
 - The preview route serves only real office/PDF bytes inside the house roots, refuses sealed names
   and symlinks out, caps at 20 MB, and sets `nosniff`; the window has no write path.
@@ -494,6 +494,10 @@ ordinary editable text in the IDE.
 the fixtures read-only; the preview route refuses text, sealed and outside paths. Still open for
 Phase 1 completion: the PPTX renderer (moved to Phase 4), a browser-side zip-bomb/size-cap fixture,
 and the full offline/security pass.
+
+**Table note (2026-12-09).** The real Qt WebEngine check rendered the DOCX and XLSX fixtures
+correctly but showed a native PDF iframe as raw bytes. PDF.js is now vendored and draws the pages
+to canvases; the guarded `/manager/office/file` route still supplies the bytes.
 
 ### Phase 2 — Document core and Spreadsheet
 

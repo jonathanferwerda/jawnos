@@ -149,6 +149,9 @@ like( $js, qr/function officeOpenFile\(/, 'the app has the lazy file entry' );
 like( $js, qr/function officePreviewLoad\(/, 'the app has one preview switch' );
 like( $js, qr/docx\.renderAsync\(/, 'Word previews use docx-preview' );
 like( $js, qr/XLSX\.read\(/, 'spreadsheet previews use SheetJS' );
+like( $js, qr/pdfjsLib\.getDocument\(/, 'PDF previews use PDF.js' );
+like( $js, qr{/js/office/vendor/pdf\.worker\.min\.js}, 'PDF.js uses the local worker' );
+like( $js, qr/function officeEnsurePdf\(/, 'PDF.js loads on demand' );
 like( $js, qr{/js/office/vendor/jszip\.min\.js}, 'JSZip loads on demand' );
 like( $js, qr{/js/office/vendor/docx-preview\.min\.js}, 'docx-preview loads on demand' );
 like( $js, qr{/js/office/vendor/xlsx\.full\.min\.js}, 'SheetJS loads on demand' );
@@ -184,7 +187,7 @@ like( $routes, qr/\[99961, 'get', '\/manager\/office\/file', 'action_99961'\]/, 
 like( read_file("$root/lib/JawnOS/Routes.pm"), qr/manager_office/, 'the route module is named in Routes.pm' );
 
 # --- the vendored parsers are the pinned builds -----------------------------
-for my $vendor (qw(jszip.min.js docx-preview.min.js xlsx.full.min.js)) {
+for my $vendor (qw(jszip.min.js docx-preview.min.js xlsx.full.min.js pdf.min.js pdf.worker.min.js)) {
 	my $path = "$root/public/js/office/vendor/$vendor";
 	ok( -f $path, "$vendor is vendored" );
 	ok( (-s $path || 0) > 50_000, "$vendor is the real build" );
@@ -192,8 +195,10 @@ for my $vendor (qw(jszip.min.js docx-preview.min.js xlsx.full.min.js)) {
 like( read_file("$root/public/js/office/vendor/jszip.min.js"), qr/JSZip v3\.10\.1/, 'JSZip 3.10.1' );
 like( read_file("$root/public/js/office/vendor/docx-preview.min.js"), qr/docx-preview/, 'docx-preview 0.4.1' );
 like( read_file("$root/public/js/office/vendor/xlsx.full.min.js"), qr/xlsx\.js/, 'SheetJS CE 0.18.5' );
+like( read_file("$root/public/js/office/vendor/pdf.min.js"), qr/pdfjs|PDF\.js/i, 'PDF.js is vendored' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/JSZip 3\.10\.1/, 'JSZip is noticed' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/docx-preview 0\.4\.1/, 'docx-preview is noticed' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/SheetJS Community Edition 0\.18\.5/, 'SheetJS is noticed' );
+like( read_file("$root/docs/THIRD-PARTY.md"), qr/PDF\.js 3\.11\.174/, 'PDF.js is noticed' );
 
 done_testing();

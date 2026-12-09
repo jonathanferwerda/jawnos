@@ -55,6 +55,7 @@ runtime archives carry their own licences (see 2.15).
 | 2.20 | JSZip 3.10.1 | https://github.com/Stuk/jszip | **MIT** | `public/js/office/vendor/jszip.min.js` (bundled, unmodified) |
 | 2.21 | docx-preview 0.4.1 | https://github.com/VolodymyrBaydalka/docxjs | **Apache-2.0** | `public/js/office/vendor/docx-preview.min.js` (bundled, unmodified) |
 | 2.22 | SheetJS Community Edition 0.18.5 | https://github.com/SheetJS/sheetjs | **Apache-2.0** | `public/js/office/vendor/xlsx.full.min.js` (bundled, unmodified) |
+| 2.23 | PDF.js 3.11.174 | https://github.com/mozilla/pdf.js | **Apache-2.0** | `public/js/office/vendor/pdf.min.js`, `pdf.worker.min.js` (bundled, unmodified) |
 
 ### 2.1 Piper TTS engine
 
@@ -148,7 +149,7 @@ never part of the bundle.
   not edited. `t/233-games-library.t` pins their names and the player's
   options, and `t/99-untested.t` treats the folder as vendored code.
 
-### 2.20–2.22 Office preview libraries
+### 2.20–2.23 Office preview libraries
 
 `public/js/office/vendor/` carries the read-only parsers the Office app loads on
 demand. The files are the unmodified npm distribution builds; the app fetches
@@ -160,6 +161,9 @@ nothing else for them.
   **Apache-2.0** — `docx-preview.min.js`. The `.docx` renderer.
 - **SheetJS Community Edition 0.18.5** — https://github.com/SheetJS/sheetjs —
   **Apache-2.0** — `xlsx.full.min.js`. The workbook reader.
+- **PDF.js 3.11.174** — https://github.com/mozilla/pdf.js — **Apache-2.0** —
+  `pdf.min.js` and `pdf.worker.min.js`. The PDF canvas viewer; the worker parses
+  the file and the pages are drawn to canvases, not a native PDF plugin.
 - The Office app loads each file only when a preview of that kind opens, and
   `t/99-untested.t` treats the folder as vendored code.
 

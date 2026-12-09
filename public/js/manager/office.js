@@ -5,8 +5,8 @@
 // browser's PDF surface; a presentation shows a read-only placeholder until the
 // Presentation surface lands.
 
-var officeVendor = { writer: '', sheet: '' };
-var officeVendorWait = { writer: [], sheet: [] };
+var officeVendor = { writer: '', sheet: '', pdf: '' };
+var officeVendorWait = { writer: [], sheet: [], pdf: [] };
 var officeSelected = null;
 var officeSurfaceFilter = '';
 
@@ -185,12 +185,54 @@ function officePreviewLoad(file, type, surface, name, size) {
 }
 
 function officePdfPreview(file) {
-	officeStatus('');
-	var frame = $('<iframe class="office_pdf_frame"></iframe>')
-		.attr('title', officeSelected.name || 'PDF')
-		.attr('referrerpolicy', 'no-referrer')
-		.attr('src', '/manager/office/file?file=' + encodeURIComponent(file) + '&timestamp=' + Date.now());
-	officePreviewBody().append(frame);
+	officeStatus(jawnosT('Loading preview...'));
+	officeEnsurePdf(function() {
+		officeFetch(file, function(buffer) {
+			var task;
+			try {
+				task = pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false });
+			}
+			catch (e) {
+				officeStatus(jawnosT('The PDF preview could not be drawn; download it instead.'), true);
+				return;
+			}
+			task.promise.then(function(pdf) {
+				var body = officePreviewBody().empty();
+				var pages = Math.min(pdf.numPages, 30);
+				var chain = Promise.resolve();
+				for (var n = 1; n <= pages; n++) {
+					(function(pageNo) {
+						chain = chain.then(function() {
+							return pdf.getPage(pageNo).then(function(page) {
+								var base = page.getViewport({ scale: 1 });
+								var width = body.width() || 800;
+								width = Math.max(320, Math.min(900, width - 24));
+								var viewport = page.getViewport({ scale: width / base.width });
+								var canvas = document.createElement('canvas');
+								canvas.className = 'office_pdf_page';
+								canvas.width = Math.floor(viewport.width);
+								canvas.height = Math.floor(viewport.height);
+								body.append(canvas);
+								return page.render({ canvasContext: canvas.getContext('2d'), viewport: viewport }).promise;
+							});
+						});
+					})(n);
+				}
+				return chain.then(function() {
+					if (pdf.numPages > 30) {
+						body.append($('<div class="office_note"></div>').text(jawnosT('Showing the first') + ' 30 ' + jawnosT('pages.')));
+					}
+					officeStatus('');
+				});
+			}).catch(function() {
+				officeStatus(jawnosT('The PDF preview could not be drawn; download it instead.'), true);
+			});
+		}, function() {
+			officeStatus(jawnosT('The file could not be read.'), true);
+		});
+	}, function() {
+		officeStatus(jawnosT('The PDF preview library did not load.'), true);
+	});
 }
 
 function officeUnavailable(message) {
@@ -246,6 +288,31 @@ function officeEnsureSheet(ok, fail) {
 		officeVendor.sheet = '';
 		var wait = officeVendorWait.sheet;
 		officeVendorWait.sheet = [];
+		wait.forEach(function(entry) { entry.fail(); });
+	});
+}
+
+function officeEnsurePdf(ok, fail) {
+	if (window.pdfjsLib) {
+		window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/js/office/vendor/pdf.worker.min.js';
+		ok();
+		return;
+	}
+	officeVendorWait.pdf.push({ ok: ok, fail: fail });
+	if (officeVendor.pdf === 'loading') { return; }
+	officeVendor.pdf = 'loading';
+	officeLoadScript('/js/office/vendor/pdf.min.js', function() {
+		officeVendor.pdf = 'ready';
+		if (window.pdfjsLib) {
+			window.pdfjsLib.GlobalWorkerOptions.workerSrc = '/js/office/vendor/pdf.worker.min.js';
+		}
+		var wait = officeVendorWait.pdf;
+		officeVendorWait.pdf = [];
+		wait.forEach(function(entry) { entry.ok(); });
+	}, function() {
+		officeVendor.pdf = '';
+		var wait = officeVendorWait.pdf;
+		officeVendorWait.pdf = [];
 		wait.forEach(function(entry) { entry.fail(); });
 	});
 }
