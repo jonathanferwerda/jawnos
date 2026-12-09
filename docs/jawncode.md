@@ -519,8 +519,9 @@ needs is named below.
 **The peer rail** (`lib/JawnOS/Manager/Part28.pm`). The `$remote_peer_verbs`
 helper builds one hash from:
 
-- `@REMOTE_PEER_GUIDE_VERBS`, the eight guide tools `remote_command_execute`
-runs directly (`open_app close_app play_music measure where_when say ask done`);
+- `@REMOTE_PEER_GUIDE_VERBS`, the guide tools whose registry row carries the
+`peer` flag: the eight `remote_command_execute` runs directly (`open_app
+close_app play_music measure where_when say ask done`);
 - every approved definition whose compiled capabilities all declare `peer`
 (`help::definition_verb_names('peer')`);
 - every approved binding (`help::binding_verb_names()`), the same active set the
@@ -540,12 +541,15 @@ refused (`unknown verb`); `qa_install`/`qa_retime`/`qa_run_now` and
 `release_probe`/`release_now` stay beside it as machine actions that are never
 offered to the model.
 
-The eight remain declared because the compiler cannot yet put a guide tool on
-`peer`: `capability_lang_emit_guide_tool` writes the generic `tool` primitive and
-`%CAP_PRIM_SURFACE` keeps `tool` off the peer surface, so a compiled guide tool
-always carries `voice guide associate script` and never `peer`. `t/641` pins
-both facts; when the registry carries a peer surface per guide tool, delete the
-declaration and let the compiled records supply the whole set.
+The eight come from the registry, not a second declaration. Their
+`@gb::guide_tools_fallback` row carries `peer => 1`, and the emitter copies that
+flag into `perl/gb/guide_tools_generated.pl`; `@REMOTE_PEER_GUIDE_VERBS` is
+`grep { $_->{'peer'} } @gb::guide_tools`. The flag stays registry data because
+the compiler cannot put a guide tool on `peer`: `capability_lang_emit_guide_tool`
+writes the generic `tool` primitive and `%CAP_PRIM_SURFACE` keeps `tool` off the
+peer surface, so a compiled guide tool always carries `voice guide associate
+script` and never `peer`. `t/641` pins the derivation, the exact eight, and that
+the compiled record still carries no `peer` surface.
 
 **The wrist fast lane** (`lib/JawnOS/Domain/Ai.pm` `voice_command_parse`). This
 is a generic start/stop lane, not a surface. Its `on`/`off` words are English
@@ -563,7 +567,7 @@ still hand-written is short and precise:
 
 | Where | What it is | Why it is not compiled |
 |---|---|---|
-| `Part28.pm` `@REMOTE_PEER_GUIDE_VERBS` | the peer's built-in guide tools | the compiler keeps `tool` off `peer` (above) |
+| `03_engines_and_tools.pl` guide-tool `peer` flag | the peer's built-in guide tools | the compiler keeps `tool` off `peer`, so the flag is registry data the emitter carries (above) |
 | `Part28.pm` `remote_command_run` | the `qa_*` / `release_*` branches | machine actions, not Guide verbs; never offered |
 | `Ai.pm` `%voice_unhandled` | verbs the voice has no branch for (`page`, `translate_page`, `schedule`, `discard`, `learn`) | a presentation exclusion, not a vocabulary |
 | `Ai.pm` `%phrase` / `@order` | the "what can I say" suggestions | prose, filtered by the allow-list |
@@ -789,13 +793,13 @@ only on the surfaces it declares.
 | Runtime reads the registry from jawncode (the flip), keeping the emitted forms identical | **landed**: generated module + loader (`perl/gb/app_actions_generated.pl`, `perl/gb/14_app_actions_registry.pl`), equivalence and count pinned by `t/631`; the hand-written rows remain the equivalence reference and the home of the speech coderefs |
 | Generate the guide tools from jawncode and read them at boot | **landed**: generated module + source (`perl/gb/guide_tools_generated.pl`, `perl/gb/guide_tools.jawncode`), flipped in `perl/gb/03`, equivalence and count pinned by `t/639`; `@gb::guide_tools_fallback` remains the bootstrap/merge source |
 | Generate the five policy rows from jawncode and read them at run time | **landed**: generated module + source (`perl/gb/capability_policy_generated.pl`, `perl/gb/capability_policy.jawncode`), read by `help::capability_policy`, equivalence and order pinned by `t/640`; `%CAPABILITY_POLICY` remains the source |
-| Read `perl/gb/app_actions.jawncode` (and `guide_tools.jawncode`) as the emitter's input, not just a pin | **landed**: the emitter compiles the checked-in source for the fixture and both data modules; `--source-out`/`--tools-out` are bootstrap-only, and the fallback supplies only speech, `example`/`planned` and non-prose argument examples (`t/642`, `t/639`) |
+| Read `perl/gb/app_actions.jawncode` (and `guide_tools.jawncode`) as the emitter's input, not just a pin | **landed**: the emitter compiles the checked-in source for the fixture and both data modules; `--source-out`/`--tools-out` are bootstrap-only, and the fallback supplies only speech, `example`/`planned`/`peer` and non-prose argument examples (`t/642`, `t/639`) |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; the opt-in cadence (`jawncode_tick_tick` on the slow loop, Configure -> System switch/cadence, dispatcher + minion lock) is pinned by `t/637` |
 | `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); a source may instantiate the checked-in house macros (`perl/gb/macros.jawncode`) and the Guide's prompt lists them; a source that declares its own macro is refused as `macro_authoring_requires_fingerprint` without the unlock and takes the patch path (`t/627`, `t/632`) |
 | Slot schema (`range`/`one-of`/`default` and a checked type), `example` forms, and line/column diagnostics with suggestions | **landed** (`t/651`) |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
-| Peer allow-list derives from the compiled `peer` surface; the eight built-in guide tools are one declared projection until the registry carries a peer surface of its own | **landed** (`t/641`) |
+| Peer allow-list derives from the compiled `peer` surface, and the eight built-in guide tools from a per-row `peer` registry flag the emitter carries (the compiler still keeps `tool` off `peer`) | **landed** (`t/641`) |
 | The peer rail runs an approved binding by name through the same closed executor as the Guide, so the prompt's binding list and the verb gate agree | **landed** (`t/643`) |
 
 ## Tests
@@ -826,9 +830,9 @@ only on the surfaces it declares.
   on the checked-in module and refuses a mutated copy.
 - `t/639-jawncode-guide-tools-flip.t` — `@gb::guide_tools` is built from
   `perl/gb/guide_tools_generated.pl` and is identical to
-  `@gb::guide_tools_fallback` in count (47), order, name, args, desc, example
-  and derived voice group; the checked-in `perl/gb/guide_tools.jawncode` parses
-  and compiles to one capability per tool; `--tools-check` and
+  `@gb::guide_tools_fallback` in count (47), order, name, args, desc, example,
+  planned and the `peer` flag; the checked-in `perl/gb/guide_tools.jawncode`
+  parses and compiles to one capability per tool; `--tools-check` and
   `--tools-module-check` pass and refuse a mutated copy of either.
 - `t/640-jawncode-policy-flip.t` — `help::capability_policy` reads
   `perl/gb/capability_policy_generated.pl` and every row matches
@@ -864,12 +868,13 @@ only on the surfaces it declares.
 - `t/637-jawncode-tick-cadence.t` — the opt-in cadence: off by default, the
   interval/due/next logic, dispatcher-only, the minion lock, the slow-loop hook,
   the Configure switch/cadence and JS, and the help-topic line.
-- `t/641-peer-surface.t` — the peer allow-list is the declared built-in guide
-  verbs plus the compiled definitions that declare `peer` plus learned verbs;
-  the prompt offers exactly that set and the verb gate accepts exactly it (a
-  guide-only definition and an unlisted guide tool are refused); the declared
-  verbs are live guide tools, and the compiler still emits guide tools without a
-  `peer` surface (the reason the projection remains). It also pins
+- `t/641-peer-surface.t` — the peer allow-list is the guide tools whose registry
+  row carries `peer` (exactly the eight `remote_command_execute` runs) plus the
+  compiled definitions that declare `peer` plus approved bindings plus learned
+  verbs; the prompt offers exactly that set and the verb gate accepts exactly it
+  (a guide tool without the flag, a guide-only definition and a voice-only
+  definition are refused). The projection reads the registry flag because the
+  compiler still emits guide tools without a `peer` surface. It also pins
   `voice_command_parse` as a free-target on/off fast lane and checks the voice
   allow-list keeps no second literal.
 - `t/643-peer-binding.t` — an approved binding is part of the peer surface: the

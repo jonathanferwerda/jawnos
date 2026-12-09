@@ -89,6 +89,12 @@ our @search_engines = (
 # scripts/jawncode_emit_registry.pl produces from these rows; the block after the
 # array loads it. t/639 compares the loaded array to these rows in count, order
 # and every field, and pins the generated file.
+#
+# `peer` marks a tool the peer rail runs directly (remote_command_execute). It is
+# registry data the jawncode language does not carry, so the emitter copies it
+# from these rows into the generated module; the compiler still emits a guide
+# tool through the generic `tool` primitive and keeps `tool` off `peer`, so the
+# compiled record never carries the surface. The peer projection reads this flag.
 our @guide_tools_fallback = (
 	{ name => 'find', args => { query => 'a name' }, example => '{"action":"find","query":"a name"}',
 	  desc => 'search their records by name; returns matching apps and files, the named things in the other tables, and first, last and next (the dates of the oldest, newest and next such matches - use these to answer "when did I last/first ...")' },
@@ -96,30 +102,30 @@ our @guide_tools_fallback = (
 	  desc => 'read the person\'s own value for a field you are about to fill: searches the appointments log, notes and mail for the words and returns the matching rows\' own phone, email, note, subject and body text. Use it to take a value from this house (never a password or a credential), then fill the page with it' },
 	{ name => 'open_gallery', args => { names => [ 'a', 'b' ], app => 'x', search => 'x' }, example => '{"action":"open_gallery","names":["a","b"]}',
 	  desc => 'open the photo browser to one or more named things, each resolved to the app that holds it ("app":"x" scopes to one; "search":"x" filters by text)' },
-	{ name => 'open_app', args => { app => 'gallery' }, example => '{"action":"open_app","app":"gallery"}',
+	{ name => 'open_app', peer => 1, args => { app => 'gallery' }, example => '{"action":"open_app","app":"gallery"}',
 	  desc => "open one app's window" },
-	{ name => 'close_app', args => { app => 'camera' }, example => '{"action":"close_app","app":"camera"}',
+	{ name => 'close_app', peer => 1, args => { app => 'camera' }, example => '{"action":"close_app","app":"camera"}',
 	  desc => "close one app's window" },
-	{ name => 'say', args => { text => '...' }, example => '{"action":"say","text":"..."}',
+	{ name => 'say', peer => 1, args => { text => '...' }, example => '{"action":"say","text":"..."}',
 	  desc => 'answer in words, then stop' },
-	{ name => 'ask', args => { text => '...' }, example => '{"action":"ask","text":"..."}',
+	{ name => 'ask', peer => 1, args => { text => '...' }, example => '{"action":"ask","text":"..."}',
 	  desc => 'ask the person a question, then stop' },
-	{ name => 'done', args => { text => '...' }, example => '{"action":"done","text":"..."}',
+	{ name => 'done', peer => 1, args => { text => '...' }, example => '{"action":"done","text":"..."}',
 	  desc => 'you have finished; say briefly what you did' },
 	{ name => 'program', args => { steps => [ { action => 'play_music', query => '...' } ] },
 	  example => '{"action":"program","steps":[{"action":"play_music","query":"star trek voyager"},{"action":"say","text":"Enjoy."}]}',
 	  desc => 'run several actions from one request, in order. Set "steps" to the ordered list of action objects, each exactly as you would reply on its own (app, play_music, create, remind, say, ...). Use it when one sentence asks for more than one thing, in the person\'s order. A program with a write is proposed once for the whole list; after the person\'s yes every step runs in order and it stops at the first step that fails. Never nest a program inside a program.' },
-	{ name => 'play_music', args => { query => 'artist, track, show or episode', shuffle => 0, add => 0, machine => 'the laptop' }, example => '{"action":"play_music","query":"friends"}',
+	{ name => 'play_music', peer => 1, args => { query => 'artist, track, show or episode', shuffle => 0, add => 0, machine => 'the laptop' }, example => '{"action":"play_music","query":"friends"}',
 		desc => 'search the music and video library for the track, artist, album, show or episode the person named, and play every match as a list of episodes or songs. Use it only for a named thing: a bare "play music", "resume" or "unpause" means the Music app\'s transport play when a track is loaded, and a bare "pause" or "stop" means the transport, using {"action":"app","app":"music","do":"transport","params":{"action":"play"}} with play, pause or stop. If nothing is loaded and nothing is named, ask what to play. A track already in the queue is jumped to; otherwise its album is queued so the next track follows. Set "shuffle" to 1 when they ask for a shuffle. Set "add" to 1 only when they say to add that track to the playlist or queue, which keeps the list already playing. Set "machine" to a machine named in their words ("the laptop") to search and play on that machine\'s own library; leave it out to play here' },
 	{ name => 'remote', args => { machine => 'the table', text => 'play The Test Band Mess' }, example => '{"action":"remote","machine":"the table","text":"play ..."}',
 	  desc => "send a command to one of the person's other machines, named in their words (\"the table\", \"the phone\"); that machine's own guide reads it, so it runs there" },
 	{ name => 'show_place', args => { place => 'a place name' }, example => '{"action":"show_place","place":"Demo City"}',
 	  desc => 'open the travel map and centre it on a place, deduced from the home plates of the things named for it (offline; no geocoder)' },
-	{ name => 'where_when', args => { when => 'a date or time' }, example => '{"action":"where_when","when":"2025-09-18"}',
+	{ name => 'where_when', peer => 1, args => { when => 'a date or time' }, example => '{"action":"where_when","when":"2025-09-18"}',
 	  desc => 'say where the person was at a time, read from the recorded place fixes; give when as an absolute date (YYYY-MM-DD) or a timestamp, never a relative phrase' },
 	{ name => 'travel', args => { mode => 'where, drive, leave, nearest or distance', when => 'last tuesday at 3pm', place => 'the River Trail' }, example => '{"action":"travel","mode":"distance","place":"the River Trail"}',
 	  desc => 'answer a travel question from the recorded fixes, the home plates and the person\'s own rows. Set "mode" to where for where they were at "when" (a named moment such as "last tuesday at 3pm" or "yesterday afternoon"), drive for how far they drove in "when" (today, yesterday, this week, last week, this month), leave for when they last left the house, nearest for the nearest measured place, or distance for how far "place" is from home. Never guess a place or a distance' },
-	{ name => 'measure', args => { measure => 'walk, weight, steps, sleep, today or reading', period => 'month', target => '180', when => 'last, trend, goal or last night', reading => 'a measure name' }, example => '{"action":"measure","measure":"weight","when":"last"}',
+	{ name => 'measure', peer => 1, args => { measure => 'walk, weight, steps, sleep, today or reading', period => 'month', target => '180', when => 'last, trend, goal or last night', reading => 'a measure name' }, example => '{"action":"measure","measure":"weight","when":"last"}',
 	  desc => 'answer a measured question: "walk" sums the distance walked over the period (day, week, month, year); "weight" reads the person\'s latest weight and projects when the target (their set budget) is reached - add "when":"last" for the last weigh-in and its date, or "when":"trend" for the recent pace; "steps" sums the steps over the period, or with "when":"goal" reads the step budget against the count; "sleep" reads last night; "today" lists what was measured today; "reading" with "reading":"a measure name" reads that measure\'s latest value' },
 	{ name => 'money', args => { mode => 'available, balance, net worth, spend, paid, runway, bills, biggest or crypto', account => 'libro chequing', period => 'this_year, last_year, trailing_year, month or year', vendor => 'a shop', app => 'groceries', coin => 'Bitcoin' }, example => '{"action":"money","mode":"available"}',
 	  desc => 'answer a money question from the Accounting ledger and payables. Set "mode" to available for how much cash is available now, balance for each account\'s closing balance, net worth for assets less liabilities, spend for what was spent in "period": this_year is "this year" or the current calendar year named such as "in 2026" (1 January to now); last_year is the previous calendar year ("last year", 2025); trailing_year is "in the last year", "over the past year" or "last 12 months" (the last 365 days); day, week and month are the calendar periods, and year is the legacy rolling year. Narrow with "vendor" or the "app" that carries the category. paid for what was paid out in the same period (narrow with "vendor"), runway is how long the money lasts, bills is what is owed, biggest is the largest expense in "period", and crypto is the wallets\' holdings (add "coin" for its rate). With balance, set "account" to the one account to read ("the balance of libro chequing"); leave it out for every account. It reads the same ledger and payables the Accounting app shows, and says when it has no records rather than guessing. Never use find for a money question' },
@@ -190,8 +196,9 @@ our @guide_tools_fallback = (
 # Build @guide_tools from the generated data module when it is present, keeping
 # the hand-written rows as the fallback so a checkout that has not run the
 # emitter still boots. Data only: a row is name, desc, example and args (and
-# `planned` when a resolver is still missing). The voice group stays derived
-# from the name (subs::voice_verb_group), so it is not stored here.
+# `planned` when a resolver is still missing, `peer` when the peer rail runs it).
+# The voice group stays derived from the name (subs::voice_verb_group), so it is
+# not stored here.
 our @guide_tools_generated;
 our @guide_tools;
 our $guide_tools_source = 'fallback';

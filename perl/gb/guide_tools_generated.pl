@@ -5,9 +5,9 @@ no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
 # scripts/jawncode_emit_registry.pl by compiling perl/gb/guide_tools.jawncode.
-# Data only: name, desc, args and the fallback-supplied example/planned fields.
-# The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
-# Regenerate and verify with:
+# Data only: name, desc, args and the fallback-supplied example/planned/peer
+# fields. The voice group stays derived from the name. Loaded by perl/gb/03 at
+# boot. Regenerate and verify with:
 #   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
 #   perl scripts/jawncode_emit_registry.pl --tools-check
 our @guide_tools_generated = (
@@ -47,6 +47,7 @@ our @guide_tools_generated = (
 		args => {
 			'app' => 'gallery',
 		},
+		peer => 1,
 	},
 	{
 		name => 'close_app',
@@ -55,6 +56,7 @@ our @guide_tools_generated = (
 		args => {
 			'app' => 'camera',
 		},
+		peer => 1,
 	},
 	{
 		name => 'say',
@@ -63,6 +65,7 @@ our @guide_tools_generated = (
 		args => {
 			'text' => '...',
 		},
+		peer => 1,
 	},
 	{
 		name => 'ask',
@@ -71,6 +74,7 @@ our @guide_tools_generated = (
 		args => {
 			'text' => '...',
 		},
+		peer => 1,
 	},
 	{
 		name => 'done',
@@ -79,6 +83,7 @@ our @guide_tools_generated = (
 		args => {
 			'text' => '...',
 		},
+		peer => 1,
 	},
 	{
 		name => 'program',
@@ -103,6 +108,7 @@ our @guide_tools_generated = (
 			'query' => 'artist, track, show or episode',
 			'shuffle' => 0,
 		},
+		peer => 1,
 	},
 	{
 		name => 'remote',
@@ -128,6 +134,7 @@ our @guide_tools_generated = (
 		args => {
 			'when' => 'a date or time',
 		},
+		peer => 1,
 	},
 	{
 		name => 'travel',
@@ -150,6 +157,7 @@ our @guide_tools_generated = (
 			'target' => '180',
 			'when' => 'last, trend, goal or last night',
 		},
+		peer => 1,
 	},
 	{
 		name => 'money',

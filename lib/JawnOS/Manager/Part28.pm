@@ -623,9 +623,11 @@ sub guide_request_app {
 }
 
 # The peer's built-in surface: the guide tools remote_command_execute runs
-# directly. One declaration feeds both the prompt and the verb gate, so a verb
-# cannot be offered without somewhere to run, and cannot be run without being
-# offered. A cross-machine guide tool is added here and given a branch in
+# directly. The registry row's `peer` flag names them (open_app, close_app,
+# play_music, measure, where_when, say, ask, done), so one list feeds both the
+# prompt and the verb gate: a verb cannot be offered without somewhere to run,
+# and cannot be run without being offered. A cross-machine guide tool is flagged
+# `peer` in perl/gb/03_engines_and_tools.pl and given a branch in
 # remote_command_execute (docs/voice-funnel.md).
 #
 # The rest of the peer surface is compiled and needs no change here:
@@ -635,17 +637,21 @@ sub guide_request_app {
 # as the Guide and voice allow-lists read them. A binding is a closed primitive
 # the peer executor can run through guide_verb_execute, so it belongs here too:
 # the prompt already offers it, and without this hash the gate refused the same
-# name. The compiler cannot yet put a guide tool on `peer`:
-# capability_lang_emit_guide_tool writes the generic `tool` primitive and
-# %CAP_PRIM_SURFACE keeps `tool` off the peer surface. So this declared set is
-# the peer projection of @gb::guide_tools until the registry carries a peer
-# surface of its own; t/641 and t/643 pin it.
-our @REMOTE_PEER_GUIDE_VERBS = qw/open_app close_app play_music measure where_when say ask done/;
+# name.
+#
+# `peer` is registry data, not a compiled surface: capability_lang_emit_guide_tool
+# writes the generic `tool` primitive and %CAP_PRIM_SURFACE keeps `tool` off the
+# peer surface, so a compiled guide tool still carries `voice guide associate
+# script` and never `peer`. The emitter copies the flag from the fallback rows
+# into the generated module, and this projection reads it; t/641 pins the set.
+our @REMOTE_PEER_GUIDE_VERBS = map { $_->{'name'} }
+	grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
 
 # The peer allow-list at runtime, from the same records the other surfaces read:
-# the declared built-ins, the compiled definitions that declare `peer`, the
-# approved bindings, and the learned verbs this executor runs. Both the prompt
-# and the gate take this hash, so neither can offer a verb the other refuses.
+# the registry-flagged guide tools, the compiled definitions that declare
+# `peer`, the approved bindings, and the learned verbs this executor runs. Both
+# the prompt and the gate take this hash, so neither can offer a verb the other
+# refuses.
 my $remote_peer_verbs = sub {
 	my %verbs = map { $_ => 1 } @REMOTE_PEER_GUIDE_VERBS;
 	my @defs = @{ (eval { &help::definition_verb_names('peer') }) || [] };

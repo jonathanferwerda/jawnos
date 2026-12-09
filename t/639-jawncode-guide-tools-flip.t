@@ -3,7 +3,7 @@
 #            data (perl/gb/guide_tools_generated.pl), and the generated data is
 #            compiled from the checked-in perl/gb/guide_tools.jawncode. An edit
 #            to a form in a temporary source reaches a temporary module; the
-#            fallback supplies only example, planned and non-prose argument
+#            fallback supplies only example, planned, peer and non-prose argument
 #            examples. @gb::guide_tools matches the fallback for the current
 #            data, and --tools-check / --tools-module-check refuse a stale source
 #            or module.
@@ -93,9 +93,9 @@ ok(
 );
 
 # ---- the runtime rows follow the generated source --------------------------
-# The fallback is only the home of the JSON `example`, the `planned` marker and
-# any non-prose argument example, so a source edit may change desc/args prose
-# without failing this test.
+# The fallback is only the home of the JSON `example`, the `planned` marker, the
+# `peer` flag and any non-prose argument example, so a source edit may change
+# desc/args prose without failing this test.
 my %live_by_name = map { ($_->{'name'} // '') => $_ } @live;
 
 my @mismatch;
@@ -108,8 +108,10 @@ for my $fb (@fallback) {
 		if ($fb->{'example'} // '') ne ($live->{'example'} // '');
 	push @mismatch, "$name: planned presence differs"
 		if (exists $fb->{'planned'}) != (exists $live->{'planned'});
+	push @mismatch, "$name: peer presence differs"
+		if (exists $fb->{'peer'}) != (exists $live->{'peer'});
 }
-is_deeply(\@mismatch, [], 'the runtime registry carries every fallback row with its example/planned fields')
+is_deeply(\@mismatch, [], 'the runtime registry carries every fallback row with its example/planned/peer fields')
 	or diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]);
 
 # The live array is the generated one, not a copy of the fallback.

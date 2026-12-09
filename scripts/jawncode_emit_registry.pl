@@ -5,8 +5,8 @@
 # source is the input: edit perl/gb/app_actions.jawncode (or guide_tools.jawncode)
 # and the next emitter run carries the change. --source-out/--tools-out bootstrap
 # a source from the hand-written rows (the migration path); the fallback rows
-# remain the home of the speech coderefs, the guide-tool `example` and `planned`
-# marker, and the non-prose example values a slot cannot carry.
+# remain the home of the speech coderefs, the guide-tool `example`, `planned` and
+# `peer` markers, and the non-prose example values a slot cannot carry.
 #
 #   perl scripts/jawncode_emit_registry.pl --out t/fixtures/jawncode-app-actions.json \
 #       --module-out perl/gb/app_actions_generated.pl
@@ -222,7 +222,7 @@ foreach my $row (@app_rows) {
 # ---- guide tools -----------------------------------------------------------
 # The source is the input, as with app actions. The fallback rows are the
 # bootstrap for --tools-out and the home of the fields the language does not
-# carry (the JSON `example` and the `planned` marker).
+# carry (the JSON `example`, the `planned` marker and the `peer` flag).
 my @tool_rows = grep { ref $_ eq 'HASH' } @gb::guide_tools_fallback;
 my %tool_fallback = map { ($_->{name} // '') => $_ }
 	grep { length($_->{name} // '') } @tool_rows;
@@ -585,8 +585,9 @@ sub _compiled_app_action_rows {
 }
 
 # Derive the runtime guide-tool rows from the compiled source. The fallback row
-# supplies only the JSON `example` and the `planned` marker, which the language
-# does not carry. Every fallback tool must still be declared.
+# supplies the fields the language does not carry: the JSON `example`, the
+# `planned` marker, and the `peer` flag that puts a tool on the peer rail. Every
+# fallback tool must still be declared.
 sub _compiled_guide_tool_rows {
 	my ($compiled, $fallback_by_name) = @_;
 	my (@rows, %seen);
@@ -629,6 +630,7 @@ sub _compiled_guide_tool_rows {
 		);
 		$row{example} = $fb->{example} if exists $fb->{example};
 		$row{planned} = 1 if $fb->{planned};
+		$row{peer} = 1 if $fb->{peer};
 		push @rows, \%row;
 		$seen{$name} = 1;
 	}
@@ -744,6 +746,7 @@ sub _guide_tool_module_row {
 	if (ref $tool->{'applies'} eq 'ARRAY' && @{ $tool->{'applies'} }) {
 		$out .= "\t\tapplies => [qw(" . join(' ', @{ $tool->{'applies'} }) . ")],\n";
 	}
+	$out .= "\t\tpeer => 1,\n" if $tool->{'peer'};
 	$out .= "\t\tplanned => 1,\n" if $tool->{'planned'};
 	$out .= "\t},\n";
 	return $out;
@@ -761,9 +764,9 @@ no warnings 'once';
 
 # GENERATED FILE - do not edit by hand. Written by
 # scripts/jawncode_emit_registry.pl by compiling perl/gb/guide_tools.jawncode.
-# Data only: name, desc, args and the fallback-supplied example/planned fields.
-# The voice group stays derived from the name. Loaded by perl/gb/03 at boot.
-# Regenerate and verify with:
+# Data only: name, desc, args and the fallback-supplied example/planned/peer
+# fields. The voice group stays derived from the name. Loaded by perl/gb/03 at
+# boot. Regenerate and verify with:
 #   perl scripts/jawncode_emit_registry.pl --tools-module-out perl/gb/guide_tools_generated.pl
 #   perl scripts/jawncode_emit_registry.pl --tools-check
 our @guide_tools_generated = (

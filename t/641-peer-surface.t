@@ -1,11 +1,14 @@
 # tests-for: lib/JawnOS/Manager/Part28.pm lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/CapabilityLang.pm perl/help.pl perl/gb/03_engines_and_tools.pl
 # covers:    The peer rail has one control surface. Its allow-list is the
-#            declared built-in verbs plus every compiled definition whose
-#            capabilities declare `peer` plus the learned verbs; the same hash
-#            feeds the prompt and the verb gate, so neither offers a verb the
-#            other refuses. The wrist's voice_command_parse is pinned as a
-#            generic on/off fast lane with no app vocabulary, and the voice
-#            allow-list keeps no second literal.
+#            registry-flagged guide tools plus every compiled definition whose
+#            capabilities declare `peer` plus the approved bindings plus the
+#            learned verbs; the same hash feeds the prompt and the verb gate, so
+#            neither offers a verb the other refuses. The eight built-ins are the
+#            guide-tool rows that carry the registry `peer` flag (the compiler
+#            still keeps `tool` off `peer`, so it is data, not a compiled
+#            surface). The wrist's voice_command_parse is pinned as a generic
+#            on/off fast lane with no app vocabulary, and the voice allow-list
+#            keeps no second literal.
 
 use strict;
 use warnings;
@@ -61,24 +64,34 @@ is($wake->{'target'}, 'zorblax', 'and still treats the rest as a free target');
 # ------------------------------------------------------------ the peer surface
 my %tool = map { ($_->{'name'} // '') => $_ } @gb::guide_tools;
 my @declared = @Manager::REMOTE_PEER_GUIDE_VERBS;
-ok(scalar @declared, 'the peer built-in surface is declared');
+ok(scalar @declared, 'the peer built-in surface is derived from the registry');
+
+# Exactly the eight tools remote_command_execute runs, and exactly the registry
+# rows that carry `peer` - the projection never widens the set.
+my @flagged = sort map { $_->{'name'} // '' }
+	grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
+is_deeply([ sort @declared ], \@flagged,
+	'the declared peer verbs are the registry-flagged guide tools');
+is_deeply([ sort @declared ],
+	[ sort qw(open_app close_app play_music measure where_when say ask done) ],
+	'the peer built-in surface is exactly the eight tools remote_command_execute runs');
 foreach my $name (@declared) {
 	ok($tool{$name} && !$tool{$name}{'planned'}, "$name is a live guide tool");
 }
 
-# The reason the built-ins are still declared here: the compiler emits a guide
-# tool through the generic `tool` primitive, which the surface map keeps off
-# `peer`. If this ever changes, drop the declaration and let the compiled
-# records carry the whole peer surface.
-my $peerless = 0;
-foreach my $name (@declared) {
-	my $source = subs::capability_lang_emit_guide_tool($tool{$name});
+# The peer flag is registry data. The compiler still emits a guide tool through
+# the generic `tool` primitive, and %CAP_PRIM_SURFACE keeps `tool` off `peer`, so
+# a compiled guide tool carries no peer surface. The projection remains because
+# the compiled record cannot carry it; the emitter copies the flag into the
+# generated module instead.
+{
+	my $source = subs::capability_lang_emit_guide_tool($tool{'open_app'});
 	my $compiled = subs::capability_lang_compile($source);
 	my ($cap) = @{ $compiled->{'capabilities'} || [] };
-	$peerless++ unless grep { $_ eq 'peer' } @{ $cap->{'surfaces'} || [] };
+	ok($compiled->{'ok'}, 'a peer-flagged guide tool still compiles');
+	ok(!grep({ $_ eq 'peer' } @{ $cap->{'surfaces'} || [] }),
+		'the compiled guide tool carries no peer surface; the registry flag is the projection');
 }
-is($peerless, scalar @declared,
-	'guide tools still compile without a peer surface, so the projection is needed');
 
 # A compiled cap bundle: `definition_visible_on` reads the capability's own
 # surfaces, so these three exercise the real filter, not a stub of it.
@@ -104,11 +117,13 @@ my @DEFS = (
 	$definition->('voice_note', [ 'voice', 'guide' ], 'voice note'),
 );
 my $LEARNED = { name => 'my_learned', primitive => 'say', params => { text => 'hi' }, desc => 'a learned verb' };
+my $BINDING = { name => 'my_binding', words => 'do the bound thing', desc => 'a bound ability',
+	primitive => 'say', params => { text => 'bound says hi' } };
 
 my (@prompts, @ran);
 {
 	local *subs::agent_tool_active_definitions = sub { return [ @DEFS ] };
-	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::agent_tool_active_bindings = sub { return [$BINDING] };
 	local *subs::setting_grabber = sub { return '' };
 	local *subs::guide_rules_read = sub { return [] };
 	local *subs::rightNow = sub { return 1766000000000 };
@@ -128,10 +143,10 @@ my (@prompts, @ran);
 
 	my $c = TestController->new;
 
-	# ---- the allow-list: declared + compiled peer definitions + learned -----
+	# ---- the allow-list: flagged guide tools + peer definitions + binding + learned
 	# Probe the verb gate itself so the assertion is about what the rail
 	# accepts, not a copy of the helper's own logic.
-	my @probe = (@declared, 'peer_note', 'guide_only', 'voice_note', 'my_learned',
+	my @probe = (@declared, 'peer_note', 'guide_only', 'voice_note', 'my_learned', 'my_binding',
 		'find', 'create', 'money', 'weather');
 	my %accepted;
 	foreach my $verb (@probe) {
@@ -140,9 +155,12 @@ my (@prompts, @ran);
 	}
 	is_deeply(
 		[ sort keys %accepted ],
-		[ sort(@declared, 'peer_note', 'my_learned') ],
-		'the peer set is the compiled peer surface plus the declared built-ins',
+		[ sort(@declared, 'peer_note', 'my_learned', 'my_binding') ],
+		'the peer set is the flagged guide tools, compiled peer definitions, bindings and learned verbs',
 	);
+	ok(!$accepted{'find'}, 'a guide tool without the peer flag is refused by the gate');
+	ok(!$accepted{'guide_only'}, 'a guide-only definition is refused by the gate');
+	ok(!$accepted{'voice_note'}, 'a voice-only definition is refused by the gate');
 
 	foreach my $verb (qw(qa_install qa_retime qa_run_now release_probe release_now)) {
 		ok(Manager::remote_command_run($c, { verb => $verb })->{'ok'},
@@ -154,6 +172,17 @@ my (@prompts, @ran);
 	my $turn = Manager::remote_command_run($c, { text => 'do the thing', model => 'test-model' });
 	ok($turn->{'ok'}, 'a text command is read by the peer guide');
 	my $prompt = $prompts[0] // '';
+	# The action-example lines are the two-space tool/ability lines; the rules
+	# below them mention actions in prose but never at that indent.
+	my %offered;
+	while ($prompt =~ /^  \{"action":"([^"]+)"/mg) {
+		$offered{$1} = 1;
+	}
+	is_deeply(
+		[ sort keys %offered ],
+		[ sort keys %accepted ],
+		'the set the prompt offers is exactly the set the gate accepts',
+	);
 	foreach my $verb (@declared) {
 		like($prompt, qr/\{"action":"\Q$verb\E"/, "the prompt offers $verb");
 	}
@@ -164,6 +193,7 @@ my (@prompts, @ran);
 	unlike($prompt, qr/\{"action":"guide_only"/, 'a guide-only definition is not offered');
 	unlike($prompt, qr/\{"action":"voice_note"/, 'a voice-only definition is not offered');
 	like($prompt, qr/\{"action":"my_learned"/, 'a learned verb is offered');
+	like($prompt, qr/\{"action":"my_binding"/, 'an approved binding is offered');
 }
 
 
