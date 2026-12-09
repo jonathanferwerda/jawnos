@@ -18,8 +18,11 @@
 #            in-place seek and a `flush` stream frame, a replan that reports
 #            rebind (full rebuild plus a fresh stream), a
 #            replan an old engine rejects (the same fallback, no error dialog), a
-#            replan before start that only stores the rack, and a missing engine
-#            that answers with a sentence. The
+#            rebind replan whose client reports a parked zero (the stored
+#            playhead survives, so the rebuild resumes there), the singleton
+#            claimed before start (a stale finish cannot stop the fresh run; a
+#            refused start releases it), a replan before start that only stores
+#            the rack, and a missing engine that answers with a sentence. The
 #            engine is a fake Unix socket and the sink is a fake TCP listener; no
 #            jawn-video binary is required.
 
@@ -1199,6 +1202,54 @@ for my $case (
 	$c->{'handlers'}{'finish'}->($c);
 }
 
+# --- a rebind replan ignores a parked overlay's zero -----------------------
+# A reset parks the overlay's clock at zero; the client's replan then carries
+# that zero. The route keeps the playhead it already has, so the fallback
+# rebuild resumes there instead of rewinding the film to its start.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port, replan => 'rebind');
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+
+	my $c = MseFakeController->new(auth => 'approved');
+	$route->($c);
+	$c->{'handlers'}{'text'}->($c, hello_json());
+	$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	}), 'the run is up before a parked replan');
+	my $conn = accept_stream($listener);
+	if ($conn) { binmode $conn; $conn->autoflush(1); }
+
+	my $streams_before = scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c));
+	my $actions_before = scalar(engine_actions($log));
+	$c->{'handlers'}{'text'}->($c, encode_json({
+		type => 'control', action => 'replan',
+		inserts  => [ { name => 'sepia' } ],
+		geometry => { ops => [ { kind => 'resize', width => 640, height => 360 } ] },
+		time     => 0,
+	}));
+	ok(pump_until(sub {
+		return scalar(grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c)) > $streams_before;
+	}), 'the rebind announces a fresh stream');
+
+	my @all = engine_actions($log);
+	my @after = @all[$actions_before .. $#all];
+	ok(scalar(grep { $_ eq 'seek' } @after),
+		'a parked zero does not drop the fallback seek');
+	my @seeks = grep { ($_->{'action'} // '') eq 'seek' } engine_requests($log);
+	is($seeks[-1]{'master_sample'}, 240000,
+		'and resumes at the hello second (5 s), not zero');
+	my @stream_frames = grep { ($_->{'type'} // '') eq 'stream' } sent_texts($c);
+	is($stream_frames[-1]{'start'}, 5, 'the fresh stream starts at the stored playhead');
+
+	my $conn2 = accept_stream($listener);
+	if ($conn2) { binmode $conn2; $conn2->autoflush(1); }
+	$c->{'handlers'}{'finish'}->($c);
+}
+
 # --- an engine without replan falls back, without an error dialog ----------
 {
 	my $listener = start_stream_server();
@@ -1382,6 +1433,41 @@ for my $case (
 
 	$b->{'handlers'}{'finish'}->($b);
 	is((engine_actions($log))[-1], 'stop', 'the owning route still stops the engine');
+}
+
+# --- the singleton is claimed before the start command ---------------------
+# A stale finish that lands between the engine's start reply and the ownership
+# write would stop the run this route just began. The fence must therefore be
+# in place before start is sent, and released again if start fails.
+{
+	my $listener = start_stream_server();
+	my $port = $listener->sockport;
+	my ($path, $log) = start_engine(mode => 'fresh', port => $port);
+	local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+	local *subs::media_path_allowed = sub { 1 };
+	local $Manager::music_video_engine_owner = undef;
+
+	require JawnOS::Video::Engine;
+	my $owner_at_start;
+	{
+		no warnings 'redefine';
+		local *JawnOS::Video::Engine::video_engine_start = sub {
+			$owner_at_start = $Manager::music_video_engine_owner;
+			return { ok => 1, running => 1 };
+		};
+		my $c = MseFakeController->new(auth => 'approved');
+		$route->($c);
+		$c->{'handlers'}{'text'}->($c, hello_json());
+		$c->{'handlers'}{'text'}->($c, encode_json({ type => 'control', action => 'start' }));
+		ok(defined $owner_at_start && length $owner_at_start,
+			'the singleton is claimed before start is sent');
+		# The stub never makes the fake engine running, so the stream poll
+		# refuses; the claim must not outlive that failure.
+		ok(pump_until(sub { $c->{'finished'} }, 4),
+			'the unbacked start is refused');
+		ok(!defined $Manager::music_video_engine_owner,
+			'and the refused start releases the claim');
+	}
 }
 
 # --- a missing engine is one sentence, not a hung socket ---------------------

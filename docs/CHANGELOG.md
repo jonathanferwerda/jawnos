@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4988 - music video: claim the engine before start and keep a parked replan's playhead
 - v0.1.4987 - music: resume an engine picture after a reload and a pause
 - v0.1.4986 - docs(office): record the Qt-verified Office title
 - v0.1.4985 - office: name the window Office through window_maker

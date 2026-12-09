@@ -679,8 +679,10 @@ sub music_video_audio_stream_clips {
 # leaving never leaves a detached run behind.
 #
 # The engine is a singleton. `music_video_engine_owner` names the route whose
-# start currently owns it, so a stale route finishing after a newer run took
-# over cannot stop that newer run. The audio transport is a singleton too, and
+# start currently owns it; the claim is written before the start command, so a
+# stale route finishing after a newer run took over cannot stop that newer run
+# even in the gap before the engine answers. The audio transport is a singleton
+# too, and
 # `music_video_audio_owner` gives it the same fence: switching the Local audio
 # path closes the old socket, and that route's finish must not silence the run
 # that replaced it.
@@ -1529,15 +1531,32 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				unless ref $seek eq 'HASH' && $seek->{'ok'};
 			return if $st->{'closed'} || $gen != $st->{'gen'};
 		}
-		my $started = &JawnOS::Video::Engine::video_engine_start();
-		$fail->($started->{'error'})
-			unless ref $started eq 'HASH' && $started->{'ok'};
-		return if $st->{'closed'} || $gen != $st->{'gen'};
-		$st->{'started'} = 1;
-		# This route's successful start now owns the singleton engine, so only
-		# this route (or a newer one) may stop it.
-		$st->{'owns'} = 1;
+		# Claim the singleton before the worker exists. A stale route's finish
+		# that lands between the engine's reply and the ownership write would
+		# otherwise stop the run this route just began; the fence must exist
+		# before the start command, not after it.
 		$music_video_engine_owner = $st->{'token'};
+		my $started = &JawnOS::Video::Engine::video_engine_start();
+		unless (ref $started eq 'HASH' && $started->{'ok'}) {
+			$music_video_engine_owner = undef
+				if defined $music_video_engine_owner
+					&& $music_video_engine_owner eq $st->{'token'};
+			$fail->($started->{'error'});
+		}
+		if ($st->{'closed'} || $gen != $st->{'gen'}) {
+			# A newer run may own the engine now; only stop the one this route
+			# claimed, and never take the fence from it.
+			if (defined $music_video_engine_owner
+				&& $music_video_engine_owner eq $st->{'token'}) {
+				eval { &JawnOS::Video::Engine::video_engine_stop(); };
+				$music_video_engine_owner = undef;
+			}
+			return;
+		}
+		$st->{'started'} = 1;
+		# This route's successful start owns the singleton engine, so only this
+		# route (or a newer one) may stop it. The claim above is already in place.
+		$st->{'owns'} = 1;
 		$poll_stream->($gen, 0);
 		if ($st->{'next'} && $st->{'audio_started'}) {
 			my $sw = eval { &JawnOS::Video::Engine::video_engine_switch({
@@ -1732,9 +1751,13 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			$take_fx->($d);
 			# The client sends the live playhead with the change; a rebind below
 			# must resume there, not at the second the run originally started.
+			# A parked overlay reports zero while its source is reset, so only a
+			# positive second replaces the stored playhead: adopting that zero
+			# would rewind a rebind/rebuild to the start. Zero is already the
+			# floor, so a real rewind there loses nothing.
 			my $live = $d->{'time'};
 			$st->{'time'} = 0 + $live
-				if defined $live && !ref $live && $live =~ /\A\d+(?:\.\d+)?\z/;
+				if defined $live && !ref $live && $live =~ /\A\d+(?:\.\d+)?\z/ && $live > 0;
 			# Before the run starts the merged rack is enough: the next start
 			# plans with it, so nothing is sent to the engine here.
 			unless ($st->{'started'}) {

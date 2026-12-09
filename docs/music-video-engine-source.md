@@ -532,6 +532,15 @@ start takes the engine path.
   play now starts the engine again at the paused second instead of leaving the
   blank parked `#video` as the only media. (`public/js/music.js`)
 
+- **The engine claim is written before `start`, and a parked replan keeps its
+  playhead.** A stale music socket's finish can arrive as a new one is starting;
+  the route now claims `music_video_engine_owner` before it sends `start` (and
+  releases the claim if the start fails), so the old finish can never stop the
+  run the new route just began. A rebind replan carries the live second, but a
+  reset parks the overlay at zero; the route now ignores a zero live time and
+  keeps the stored playhead, so rebuilding the stream cannot rewind the film.
+  (`perl/Music/04_music_websockets.pl`, `t/534`)
+
 - **A short start is trimmed, never input-seeked.** The picture can begin a
   frame or two into the file (0.04 s at 25 fps), and the sink used to pass that
   as an audio input `-ss`. An AVI's demuxer lands a small seek on the next
