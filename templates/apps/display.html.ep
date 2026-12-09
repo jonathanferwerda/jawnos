@@ -250,7 +250,7 @@
 
 	<section class="display_card" data-card="screensaver">
 		<h3><%= &subs::lang('display.screensaver') %></h3>
-		<p class="display_note"><%= &subs::ui('The look and the wait before the manager\'s screensaver starts. Cartoon world and Drifting logo animate; Landscape slideshow shows open-source landscape photographs with a short fade every ninety seconds.') %></p>
+		<p class="display_note"><%= &subs::ui('The look and the wait before the manager\'s screensaver starts. Cartoon world and Drifting logo animate; Photo slideshow shows free-licensed photographs from every wallpaper group with a short fade every ninety seconds.') %></p>
 		<label><b><%= &subs::lang('configure.screensaver_style') %></b>
 			<select id="display_screensaver_style">
 				<option value="cartoon" <%= ($current_state->{'screensaver_style'} || 'cartoon') eq 'cartoon' ? 'selected="selected"' : '' %>><%= &subs::lang('screensaver.cartoon') %></option>

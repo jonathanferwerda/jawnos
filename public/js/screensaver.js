@@ -6,9 +6,9 @@
 //              logo2 or the doctor, zooming in and out, and every so often
 //              stepping into the logo's own eyes for a first-person look around.
 //   art        the older drifting colour-blobs with the house logo.
-//   slideshow  open-source landscape photographs, one at a time, with a short
-//              crossfade every ninety seconds. It draws only on a slide change
-//              and during the fade, not in a continuous loop.
+//   slideshow  free-licensed photographs from every wallpaper group, one at a
+//              time, with a short crossfade every ninety seconds. It draws only
+//              on a slide change and during the fade, not in a continuous loop.
 //
 // Chromium keeps a canvas's raster/GPU allocation alive long after the layer is
 // hidden. The animated looks are flushed on a cadence (and on every cartoon
@@ -35,8 +35,13 @@
 
 	// The slideshow's own timing: how long a photo holds and how long the
 	// crossfade takes. The manifest may name a different hold within 60-120s.
-	var SLIDESHOW_DIR = '/images/screensavers/landscapes/';
-	var SLIDESHOW_MANIFEST = SLIDESHOW_DIR + 'manifest.json';
+	// The slideshow draws every free-licensed photograph the wallpaper picker
+	// offers: the original landscapes and the staged photo groups. Each source
+	// carries its own directory; an entry may also carry a full URL.
+	var SLIDESHOW_SOURCES = [
+		{ dir: '/images/screensavers/landscapes/', manifest: '/images/screensavers/landscapes/manifest.json' },
+		{ dir: '/images/wallpapers/photos/', manifest: '/images/wallpapers/photos/manifest.json' }
+	];
 	var SLIDESHOW_SECONDS = 90;
 	var SLIDESHOW_FADE = 1;
 
@@ -285,42 +290,69 @@
 		var images = {};
 		var slide = SLIDESHOW_SECONDS;
 
-		function load(name) {
-			if (!name) { return null; }
-			if (images[name]) { return images[name]; }
+		// A photo is cached by its full URL, so a source that names an entry by
+		// file, or by an already-built URL, lands on the same image.
+		function load(src) {
+			if (!src) { return null; }
+			if (images[src]) { return images[src]; }
 			var img = new Image();
-			img.src = SLIDESHOW_DIR + encodeURI(name);
-			images[name] = img;
+			img.src = encodeURI(src);
+			images[src] = img;
 			return img;
 		}
 
-		// The manifest is the single source of the photo list. It arrives
-		// asynchronously; until then the screen waits on black and retries.
-		function readManifest(list) {
-			if (!list) { return; }
+		// One manifest's entries as full URLs. A string is a file in the
+		// source's directory; an object may carry a URL already, or a file that
+		// joins the manifest's own `dir`.
+		function readManifest(list, fallbackDir) {
+			if (!list) { return []; }
+			var dir = (typeof list === 'object' && list.dir) ? list.dir : fallbackDir;
 			if (!Array.isArray(list)) { list = list.images || list.files || []; }
 			var out = [];
 			for (var i = 0; i < list.length; i++) {
-				var n = typeof list[i] === 'string' ? list[i] : (list[i] && (list[i].file || list[i].name));
-				if (n) { out.push(n); }
+				var entry = list[i];
+				var url = '';
+				if (typeof entry === 'string') {
+					url = dir + entry;
+				}
+				else if (entry) {
+					if (entry.url) { url = entry.url; }
+					else if (entry.src) { url = entry.src; }
+					else {
+						var name = entry.file || entry.name;
+						if (name) { url = dir + name; }
+					}
+				}
+				if (url) { out.push(url); }
 			}
-			names = out;
-			if (names.length) {
-				load(names[0]);
-				if (names.length > 1) { load(names[1]); }
-			}
+			return out;
+		}
+
+		// Each manifest arrives asynchronously and is merged as it lands, so a
+		// slow or missing source never holds the first photo on the black
+		// fallback. Until one arrives the screen waits on black and retries.
+		function merge(list, fallbackDir) {
+			var more = readManifest(list, fallbackDir);
+			if (!more.length) { return; }
+			names = names.concat(more);
+			load(names[0]);
+			if (names.length > 1) { load(names[1]); }
 		}
 		try {
 			if (typeof fetch === 'function') {
-				fetch(SLIDESHOW_MANIFEST)
-					.then(function (r) { return r.json(); })
-					.then(function (list) {
-						if (list && typeof list.seconds === 'number' && list.seconds >= 60 && list.seconds <= 120) {
-							slide = list.seconds;
-						}
-						readManifest(list);
-					})
-					.catch(function () {});
+				for (var si = 0; si < SLIDESHOW_SOURCES.length; si++) {
+					(function (source) {
+						fetch(source.manifest)
+							.then(function (r) { return r.json(); })
+							.then(function (list) {
+								if (list && typeof list.seconds === 'number' && list.seconds >= 60 && list.seconds <= 120) {
+									slide = list.seconds;
+								}
+								merge(list, source.dir);
+							})
+							.catch(function () {});
+					})(SLIDESHOW_SOURCES[si]);
+				}
 			}
 		}
 		catch (e) { /* no fetch: leave the black fallback */ }

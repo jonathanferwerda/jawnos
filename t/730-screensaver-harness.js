@@ -13,6 +13,7 @@ const vm = require('vm');
 
 const source = fs.readFileSync(process.argv[2], 'utf8');
 const manifestPath = process.argv[3];
+const photoManifestPath = process.argv[4];
 
 function extract(re) {
 	const m = source.match(re);
@@ -36,6 +37,7 @@ if (!readySrc || !slideshowSrc || !flushSrc || !dueSrc) {
 }
 
 const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+const photoManifest = photoManifestPath ? JSON.parse(fs.readFileSync(photoManifestPath, 'utf8')) : { images: [] };
 
 // --- fake canvas ------------------------------------------------------------
 function FakeCtx() {
@@ -96,8 +98,9 @@ function thenable(value) {
 		catch: function () { return this; },
 	};
 }
-function fakeFetch() {
-	const res = { json: function () { return thenable(manifest); } };
+function fakeFetch(url) {
+	const list = (url && url.indexOf('/images/wallpapers/photos/') >= 0) ? photoManifest : manifest;
+	const res = { json: function () { return thenable(list); } };
 	return thenable(res);
 }
 
@@ -108,8 +111,10 @@ const sandbox = {
 	Image: FakeImage,
 	fetch: fakeFetch,
 	window: { innerWidth: 800, innerHeight: 600 },
-	SLIDESHOW_DIR: '/images/screensavers/landscapes/',
-	SLIDESHOW_MANIFEST: '/images/screensavers/landscapes/manifest.json',
+	SLIDESHOW_SOURCES: [
+		{ dir: '/images/screensavers/landscapes/', manifest: '/images/screensavers/landscapes/manifest.json' },
+		{ dir: '/images/wallpapers/photos/', manifest: '/images/wallpapers/photos/manifest.json' }
+	],
 	SLIDESHOW_SECONDS: 90,
 	SLIDESHOW_FADE: 1,
 	FLUSH_MS: 90000,
@@ -125,6 +130,8 @@ check(Array.isArray(manifest.images) && manifest.images.length >= 12 && manifest
 	'the manifest lists twelve to sixteen photos');
 check(typeof manifest.seconds === 'number' && manifest.seconds >= 60 && manifest.seconds <= 120,
 	'the manifest holds a slide length between a minute and two');
+check(Array.isArray(photoManifest.images) && photoManifest.images.length === 54,
+	'the photo groups add fifty-four staged photographs');
 
 // --- the slideshow cycle ----------------------------------------------------
 const canvas = new FakeCanvas();
@@ -140,6 +147,8 @@ let changed = renderer.draw(1000, 0);
 check(changed === false, 'the slideshow never asks for a scene-change flush');
 check(ctx.drawImages.length === 1, 'the first slide draws one photo');
 check(ctx.drawImages[0] && ctx.drawImages[0].alpha === 1, 'the first photo is fully opaque');
+check(ctx.drawImages[0] && ctx.drawImages[0].src.indexOf('/images/screensavers/landscapes/') === 0,
+	'the first slide comes from the landscape manifest');
 check(imagesMade >= 2, 'the first and next photos are decoded up front');
 check(renderer.nextDelay(0) === 90000, 'the first slide waits the whole interval');
 
@@ -165,10 +174,16 @@ check(ctx.drawImages.length === 1, 'after the fade one photo is drawn');
 check(renderer.nextDelay(91) === 89000, 'then the loop waits for the next slide again');
 check(imagesMade >= 3, 'the photo after next is decoded before its turn');
 
-// the cycle wraps (step through so every photo has been decoded once)
-for (let i = 2; i < manifest.images.length; i++) { renderer.draw(3500 + i, i * 90); }
+// the cycle continues into the staged photo groups
 ctx.drawImages.length = 0;
-renderer.draw(4000, 90 * manifest.images.length);
+renderer.draw(5000, 90 * manifest.images.length);
+check(ctx.drawImages.length >= 1 && ctx.drawImages[ctx.drawImages.length - 1].src.indexOf('/images/wallpapers/photos/') === 0,
+	'the cycle continues into the photo groups');
+
+// the cycle wraps (step through so every photo has been decoded once)
+for (let i = 2; i < manifest.images.length + photoManifest.images.length; i++) { renderer.draw(3500 + i, i * 90); }
+ctx.drawImages.length = 0;
+renderer.draw(4000, 90 * (manifest.images.length + photoManifest.images.length));
 check(ctx.drawImages.length === 2, 'the last slide crossfades back to the first');
 
 // --- the flush guard --------------------------------------------------------

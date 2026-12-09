@@ -1,5 +1,5 @@
 # tests-for: public/js/screensaver.js public/images/screensavers/ t/730-screensaver-harness.js templates/padlock.html.ep templates/configure/misc_setting_list.html.ep templates/apps/display.html.ep perl/help/topics_configure.pl perl/help/topics_apps.pl perl/language/
-# covers:    The screensaver bounds Chromium's retained canvas memory with a flush (on a cadence and on a cartoon scene change), and a new slideshow look cycles CC0 landscape photos without a continuous 30fps loop.
+# covers:    The screensaver bounds Chromium's retained canvas memory with a flush (on a cadence and on a cartoon scene change), and the slideshow cycles every free-licensed photograph - the original landscapes and the staged photo groups - without a continuous 30fps loop.
 
 use strict;
 use warnings;
@@ -43,7 +43,9 @@ like($js, qr/ctx = canvas\.getContext\('2d'\);/, 'a resize reacquires the 2d con
 
 # --- the slideshow look -----------------------------------------------------
 like($js, qr/function slideshowRenderer\(canvas, layer\)/, 'the slideshow renderer exists');
-like($js, qr/SLIDESHOW_MANIFEST = SLIDESHOW_DIR \+ 'manifest\.json'/, 'it reads the photo manifest');
+like($js, qr{'/images/screensavers/landscapes/manifest\.json'}, 'it reads the landscape manifest');
+like($js, qr{'/images/wallpapers/photos/manifest\.json'}, 'and the staged photo manifest');
+like($js, qr/names = names\.concat\(more\)/, 'merging later sources instead of replacing the list');
 like($js, qr/function nextDelay\(t\)/, 'it exposes the next moment it needs to draw');
 like($js, qr/if \(s\.slideNo > 0 && s\.pos < SLIDESHOW_FADE\) \{ return 33; \}/,
 	'a fade asks for frames, and nothing else does');
@@ -80,8 +82,8 @@ like($misc, qr/Open Display/, 'Configure now points at Display');
 
 # --- the help names the new look --------------------------------------------
 my $help = help_source();
-like($help, qr/Landscape slideshow/, 'the Configure help names Landscape slideshow');
-like($help, qr/open-source landscape photographs/, 'and says what it shows');
+like($help, qr/Photo slideshow/, 'the help names the Photo slideshow');
+like($help, qr/free-licensed photographs/, 'and says what it shows');
 
 # --- every interface language carries the label ----------------------------
 for my $lang (qw(ar bn de en es fr hi id it ja ko pa pt ru tr zh)) {
@@ -138,7 +140,8 @@ my $node = `command -v node 2>/dev/null`;
 chomp $node if defined $node;
 if ($node && -x $node) {
 	my $harness = "$FindBin::Bin/730-screensaver-harness.js";
-	my $out = `$node "$harness" "$root/public/js/screensaver.js" "$manifest_path" 2>&1`;
+	my $photo_manifest = "$root/public/images/wallpapers/photos/manifest.json";
+	my $out = `$node "$harness" "$root/public/js/screensaver.js" "$manifest_path" "$photo_manifest" 2>&1`;
 	my $status = $? >> 8;
 	my @lines = grep { /^(?:not )?ok / } split /\n/, $out;
 	ok(scalar @lines >= 20, 'the screensaver harness ran');
