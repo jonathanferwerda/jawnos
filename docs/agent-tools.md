@@ -128,10 +128,11 @@ Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 - `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
 - `agent_tool_active_definitions()` -> arrayref of merged/approved definition bundles (`{ name, source, compiled, spec_hash, words, desc }`)
 - `jawncode_index_snapshot()` -> `{ version, rows, by_name, by_term }`; compact definition rows from the local index (with a table/manifest fallback), no source or compiled bundle
-- `jawncode_index_search($terms, $opts)` -> arrayref of compact rows, best first; `$opts` is `{ surface, app, limit }`
+- `jawncode_index_search($terms, $opts)` -> arrayref of compact rows, best first; `$opts` is `{ surface, app, limit }`. The optional FTS5 mirror narrows the candidates; the in-memory term map is the fallback.
+- `jawncode_index_fts_available()` -> whether the machine-local FTS5 mirror is present and usable (a test hook forces it)
 - `jawncode_index_get($name)` -> the full definition (`source`, `compiled`, `slots`, ...) or `undef`
 - `jawncode_index_refresh(%opts)` -> `{ ok, schema_version, scanned, changed, removed, count, watermark, ms }`; incremental, or `full => 1`
-- `jawncode_index_status(%opts)` -> `{ ok, schema_version, manifest_rows, table_rows, indexed_rows, stale, watermark, table_watermark, built_at, build_ms }`
+- `jawncode_index_status(%opts)` -> `{ ok, schema_version, manifest_rows, table_rows, indexed_rows, fts_present, fts_rows, fts_in_sync, stale, watermark, table_watermark, built_at, build_ms }`
 - `agent_tool_active_gestures()` -> arrayref of merged/approved gesture specs
 - `agent_tool_active_plans()` -> arrayref of active plan rules (the live list)
 - `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only

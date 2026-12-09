@@ -43,7 +43,7 @@ our $last_updater = sub {
 	return $last_update ||= &subs::jawn_version();
 };
 our $forbidden = {
-	tables => ['cache', 'magazine', 'devices', 'remote_machines', 'neighbour_link', 'websocket_messages', 'websockets', 'security', 'tickets', 'tunnels', 'backfills', 'sync_cursors', 'sync_log', 'sync_jobs', 'sync_snapshots', 'migrations', 'staged_fixes', 'staged_records', 'backups', 'journal', 'ledger_accounts', 'jawncode_index', 'jawncode_index_meta' ]
+	tables => ['cache', 'magazine', 'devices', 'remote_machines', 'neighbour_link', 'websocket_messages', 'websockets', 'security', 'tickets', 'tunnels', 'backfills', 'sync_cursors', 'sync_log', 'sync_jobs', 'sync_snapshots', 'migrations', 'staged_fixes', 'staged_records', 'backups', 'journal', 'ledger_accounts', 'jawncode_index', 'jawncode_index_meta', 'jawncode_index_fts', 'jawncode_index_fts_data', 'jawncode_index_fts_idx', 'jawncode_index_fts_content', 'jawncode_index_fts_docsize', 'jawncode_index_fts_config' ]
 };
 
 our $capabilities = {

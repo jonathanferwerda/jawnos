@@ -34,6 +34,10 @@ subs::preload($_) for qw(
 	sync_table_list
 );
 
+# This file's world is in memory: the FTS mirror has its own test (t/765), so
+# force the term-map path rather than let detection reach a real database.
+local $subs::JAWNCODE_INDEX_FTS = 0;
+
 # ---- in-memory tables and settings -----------------------------------------
 my (@ROWS, @INDEX, @META);
 my %SETTINGS;

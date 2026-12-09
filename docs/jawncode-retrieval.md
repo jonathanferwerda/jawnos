@@ -75,6 +75,13 @@ Two implementations produce the same compact row shape:
 | Index (Stage 1) | `subs::jawncode_index_snapshot()` and `subs::jawncode_index_search($terms, { surface, app, limit })` | present and already loaded |
 | Fallback | `subs::agent_tool_active_definitions()` (Stage 0 memoized) compacted by `help::_definition_row_compact` | no index, or the snapshot has no rows |
 
+Inside the index path, `jawncode_index_search` prefers the machine-local FTS5
+mirror when it answers and otherwise uses the in-memory term map; both narrow to
+the same compact rows and the same scorer ranks them, so the result does not
+depend on the path (docs/jawncode-index.md). A missing or broken mirror just
+means the term map, which is also the fallback when no `jawncode_index_*`
+function exists.
+
 `help::_jawncode_index_call` checks `defined &subs::<name>` before calling, so
 an index that has not loaded is the fallback rather than an error; forcing the
 module to load here would overwrite a caller that supplied its own

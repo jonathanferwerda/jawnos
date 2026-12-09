@@ -1994,6 +1994,85 @@ sub _jawncode_index_meta_put {
 	return 1;
 }
 
+# The optional FTS5 mirror of the compact index. It is machine-local, like
+# jawncode_index itself, and both the table and its shadow tables are named in
+# $gb::forbidden. The mirror is contentful (fts5 stores its own copy), so an
+# explicit delete by name is exact and no triggers are needed: every index write
+# calls the helpers below. When the table is absent, or the engine has no FTS5,
+# availability is false and search keeps the in-memory term map. Test hook: a
+# defined $JAWNCODE_INDEX_FTS forces the path (0 off, 1 on) so the parity and
+# fallback tests can exercise both.
+our $JAWNCODE_INDEX_FTS;
+
+sub jawncode_index_fts_available {
+	return $JAWNCODE_INDEX_FTS ? 1 : 0 if defined $JAWNCODE_INDEX_FTS;
+	my $ok = eval {
+		my $q = &subs::db_query(
+			"select 1 from sqlite_master where type = 'table' and name = 'jawncode_index_fts'");
+		my $row = $q ? eval { $q->hash } : undef;
+		ref $row eq 'HASH' ? 1 : 0;
+	};
+	return $ok ? 1 : 0;
+}
+
+# Copy one compact row into the mirror from jawncode_index, so the two cannot
+# disagree about a column. Delete first: an fts5 row has no unique key, and a
+# name is unique in the index. A missing or broken mirror is a no-op, never an
+# error on the write path.
+sub _jawncode_index_fts_put {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name && length $name;
+	return 0 unless &jawncode_index_fts_available();
+	my $ok = eval {
+		&subs::db_query('delete from jawncode_index_fts where name = ?', $name);
+		&subs::db_query(
+			'insert into jawncode_index_fts(rowid, name, words, "desc", app, grp, surfaces) '
+			. 'select rowid, name, words, "desc", app, grp, surfaces from jawncode_index where name = ?',
+			$name);
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+sub _jawncode_index_fts_delete {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name && length $name;
+	return 0 unless &jawncode_index_fts_available();
+	my $ok = eval { &subs::db_query('delete from jawncode_index_fts where name = ?', $name); 1 };
+	return $ok ? 1 : 0;
+}
+
+sub _jawncode_index_fts_clear {
+	return 0 unless &jawncode_index_fts_available();
+	my $ok = eval { &subs::db_query('delete from jawncode_index_fts'); 1 };
+	return $ok ? 1 : 0;
+}
+
+# The names the mirror matches for these terms, or undef when there is no usable
+# mirror (absent, broken, or no term). Each term is quoted, so a person's words
+# are search terms and never fts5 syntax. An empty array means the mirror
+# answered with nothing; the caller then takes the term-map path so a tokenizer
+# difference cannot hide a row the map would have found.
+sub _jawncode_index_fts_candidates {
+	my ($terms) = @_;
+	return undef unless ref $terms eq 'ARRAY' && @{$terms};
+	return undef unless &jawncode_index_fts_available();
+	my @quoted;
+	foreach my $term (@{$terms}) {
+		next unless defined $term && !ref $term && length $term;
+		(my $q = $term) =~ s/"/""/g;
+		push @quoted, '"' . $q . '"';
+	}
+	return undef unless @quoted;
+	my $rows = eval {
+		&subs::db_query(
+			'select name from jawncode_index_fts where jawncode_index_fts match ? limit 500',
+			join(' OR ', @quoted))->hashes;
+	};
+	return undef unless ref $rows;
+	return [ grep { defined $_ && !ref $_ && length $_ } map { $_->{'name'} } @{$rows} ];
+}
+
 sub _jawncode_index_row_put {
 	my ($row) = @_;
 	return 0 unless ref $row eq 'HASH';
@@ -2006,6 +2085,7 @@ sub _jawncode_index_row_put {
 	else {
 		&subs::db_insert('jawncode_index', $row);
 	}
+	&_jawncode_index_fts_put($name);
 	return 1;
 }
 
@@ -2013,12 +2093,16 @@ sub _jawncode_index_row_delete {
 	my ($name) = @_;
 	return 0 unless defined $name && !ref $name && length $name;
 	eval { &subs::db_delete('jawncode_index', { name => $name }); 1 };
+	&_jawncode_index_fts_delete($name);
 	return 1;
 }
 
 sub _jawncode_index_clear {
+	&_jawncode_index_fts_clear();
 	foreach my $row ( @{ &_jawncode_index_db_rows({}) } ) {
-		&_jawncode_index_row_delete($row->{'name'} // '');
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name;
+		eval { &subs::db_delete('jawncode_index', { name => $name }); 1 };
 	}
 	return 1;
 }
@@ -2187,7 +2271,8 @@ sub jawncode_index_refresh {
 
 # What the panel and the CLI report: the index's schema, the manifest's row
 # count (a marker has none), the table's active-definition count, how many
-# compact rows the local index holds, and whether the index is behind the table.
+# compact rows the local index holds, whether the index is behind the table, and
+# whether the optional FTS mirror is present and matches the index.
 sub jawncode_index_status {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -2209,6 +2294,13 @@ sub jawncode_index_status {
 
 	my $meta = &_jawncode_index_meta_row();
 	my $indexed = scalar @{ &_jawncode_index_db_rows({}) };
+	my $fts_present = &jawncode_index_fts_available() ? 1 : 0;
+	my $fts_rows = 0;
+	if ($fts_present) {
+		my $q = eval { &subs::db_query('select count(*) as n from jawncode_index_fts') };
+		my $h = $q ? eval { $q->hash } : undef;
+		$fts_rows = (ref $h eq 'HASH' && defined $h->{'n'} && !ref $h->{'n'}) ? $h->{'n'} + 0 : 0;
+	}
 	my $schema = $meta ? ($meta->{'schema_version'} // 0) : 0;
 	my $watermark = $meta ? ($meta->{'watermark'} // '') : '';
 	my $stale = (!$meta
@@ -2222,6 +2314,9 @@ sub jawncode_index_status {
 		manifest_rows   => $manifest_rows,
 		table_rows      => $table_rows,
 		indexed_rows    => $indexed,
+		fts_present     => $fts_present,
+		fts_rows        => $fts_rows,
+		fts_in_sync     => ($fts_present && $fts_rows == $indexed) ? 1 : 0,
 		stale           => $stale,
 		watermark       => $watermark,
 		table_watermark => $table_max,
@@ -2321,8 +2416,10 @@ sub jawncode_index_snapshot {
 
 # Search the snapshot. Terms are lowercase words; a surface and an app narrow the
 # rows before scoring. Best match first, at most limit (default 20, max 50). The
-# inverted term map narrows the candidates; a term it cannot find falls back to a
-# linear scan so a partial word can still match a description.
+# FTS5 mirror narrows the candidates when it is present and answers; otherwise
+# the inverted term map does, and a term the map cannot find falls back to a
+# linear scan so a partial word can still match a description. Either candidate
+# set is ranked by the same score, so the result does not depend on the path.
 sub jawncode_index_search {
 	my ($terms, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -2347,15 +2444,30 @@ sub jawncode_index_search {
 	my $snapshot = &jawncode_index_snapshot();
 	my $rows = $snapshot->{'rows'} || [];
 	my $by_term = ref $snapshot->{'by_term'} eq 'HASH' ? $snapshot->{'by_term'} : {};
-	my (@candidates, %seen);
+	my @candidates;
 	if (@terms) {
-		foreach my $term (@terms) {
-			foreach my $i ( @{ $by_term->{$term} || [] } ) {
-				next if $seen{$i}++;
-				push @candidates, $rows->[$i];
+		# The FTS5 mirror when it answers; the term map when it is absent, broken,
+		# or matched nothing, so the two paths cannot disagree about a row.
+		my $names = &_jawncode_index_fts_candidates(\@terms);
+		if (defined $names && @{$names}) {
+			my $by_name = ref $snapshot->{'by_name'} eq 'HASH' ? $snapshot->{'by_name'} : {};
+			my %seen_name;
+			foreach my $name (@{$names}) {
+				next if $seen_name{$name}++;
+				my $row = $by_name->{$name};
+				push @candidates, $row if ref $row eq 'HASH';
 			}
 		}
-		@candidates = @{$rows} unless @candidates;
+		if (!@candidates) {
+			my %seen;
+			foreach my $term (@terms) {
+				foreach my $i ( @{ $by_term->{$term} || [] } ) {
+					next if $seen{$i}++;
+					push @candidates, $rows->[$i];
+				}
+			}
+			@candidates = @{$rows} unless @candidates;
+		}
 	}
 	else {
 		@candidates = @{$rows};

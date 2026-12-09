@@ -56,11 +56,12 @@ setting as a marker, so the upgrade needs no separate step.
 
 ## The local index
 
-`jawncode_index` and `jawncode_index_meta` are created by `database/schema.sql`
-and the boot migration. Both are **machine-local**: they are named in
-`$gb::forbidden->{tables}`, so `sync_table_list` never offers them, the backup
-export drops them, and no peer ever sees them. Each machine derives its own copy
-from its own synchronized `agent_tools` table.
+`jawncode_index`, `jawncode_index_meta` and the optional `jawncode_index_fts`
+are created by `database/schema.sql` and the boot migration. All are
+**machine-local**: they are named in `$gb::forbidden->{tables}`, so
+`sync_table_list` never offers them, the backup export drops them, and no peer
+ever sees them. Each machine derives its own copy from its own synchronized
+`agent_tools` table.
 
 `jawncode_index` (one compact row per active definition):
 
@@ -78,11 +79,46 @@ from its own synchronized `agent_tools` table.
 `jawncode_index_meta` holds one row: `schema_version`, `watermark` (the newest
 source `updated_at` the index has seen), `built_at`, `count`, and `build_ms`.
 
-There is deliberately **no FTS5 mirror**. The snapshot already builds an
-in-memory inverted term map over a few hundred compact rows, which is cheap and
-needs no triggers, no shadow tables to exclude from sync, and no rebuild after a
-bulk insert. Persistence is the win Stage 3A wanted; FTS5 can follow if search
-outgrows the term map.
+### The FTS5 mirror
+
+`jawncode_index_fts` is an optional FTS5 table over the same searchable text
+(`name`, `words`, `"desc"`, `app`, `grp`, and the declared `surfaces`). It is
+contentful, so it stores its own copy and a delete by name is exact; the
+`unicode61` tokenizer matches the words and tokens the term map already uses.
+The table and every shadow table it creates (`jawncode_index_fts_data`,
+`_idx`, `_content`, `_docsize`, `_config`) are named in `$gb::forbidden`,
+so the sync and backup rail never sees them.
+
+`database/schema.sql` creates it; the boot migration does the same behind an
+eval, fills a fresh mirror from an index that already has rows, and logs a miss
+instead of failing the schema pass. An engine without FTS5 therefore simply has
+no mirror.
+
+The index code keeps it in step **explicitly**, not with triggers:
+
+- `_jawncode_index_row_put` copies the compact row into the mirror after the
+  index write,
+- `_jawncode_index_row_delete` removes the name,
+- `_jawncode_index_clear` empties the whole mirror, and
+- a full `jawncode_index_refresh(full => 1)` is that clear followed by the active
+  rows.
+
+A missing or broken mirror is a no-op on every write, never an error.
+
+`jawncode_index_search` uses the mirror when it answers: each term is quoted and
+OR'd into one `MATCH`, the matching names map back to the snapshot's compact
+rows, and the existing surface/app filters, score and limit run unchanged. When
+the mirror is absent, the term list is empty, or a MATCH errors or returns
+nothing, search takes the in-memory term map. `jawncode_index_fts_available`
+reports the path; `$JAWNCODE_INDEX_FTS` (a test hook) forces it on or off.
+
+The mirror narrows candidates; it never changes the compact row shape or the
+ranking. `jawncode_index_status` reports `fts_present`, `fts_rows` and
+`fts_in_sync`, and `scripts/jawncode_index_status.pl` prints them. The term map is
+still the fallback, so a few hundred compact rows need no index at all. Benchmark
+note: the mirror's win is a narrowed candidate set from one `MATCH` that survives
+a restart, not a change to the prompt budget; `scripts/jawncode_bench.pl` still
+measures the prompt paths, and t/761 remains the line/char contract.
 
 ### `jawncode_index_refresh(%opts)`
 
@@ -152,8 +188,10 @@ my $hits = subs::jawncode_index_search(['mail', 'folder'],
   ties sort by name.
 - Returns an arrayref of compact rows, best first, at most `limit` (default 20,
   capped at 50). An empty term list returns the filtered rows in name order.
-- It never decodes a compiled bundle. The inverted map narrows the candidates;
-  a term the map cannot find falls back to a linear scan.
+- It never decodes a compiled bundle. The FTS5 mirror (when present) or the
+  inverted term map narrows the candidates; a mirror that is absent or answers
+  nothing falls back to the map, and a term the map cannot find falls back to a
+  linear scan.
 
 ### `jawncode_index_get($name)`
 
@@ -173,13 +211,16 @@ lookup when the index row predates `uuid`) and returns the full `source` and
 my $s = subs::jawncode_index_status();
 my $t = subs::jawncode_index_status({ refresh => 1 });
 # { ok, schema_version, manifest_rows, table_rows, indexed_rows, stale,
+#   fts_present, fts_rows, fts_in_sync,
 #   watermark, table_watermark, built_at, build_ms }
 ```
 
 `manifest_rows` counts the setting's rows (zero for a marker), `table_rows` the
 active merged definitions, `indexed_rows` the local index. `stale` is true when
 the meta is missing, from another schema, behind the table's watermark, or the
-indexed count differs from the table's. `scripts/jawncode_index_status.pl`
+indexed count differs from the table's. `fts_present` is true when the optional
+mirror exists, `fts_rows` its row count, and `fts_in_sync` when that count
+matches `indexed_rows`. `scripts/jawncode_index_status.pl`
 prints it (`--json`, `--refresh`); it exits 1 when the index is stale.
 
 ### `agent_tool_active_definitions()`

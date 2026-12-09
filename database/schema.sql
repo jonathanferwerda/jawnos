@@ -773,6 +773,15 @@ CREATE TABLE IF NOT EXISTS jawncode_index_meta (
 	server_time VARCHAR(255),
 	ost VARCHAR(25)
 );
+-- The optional FTS5 mirror of the compact index (docs/jawncode-index.md). It is
+-- machine-local like jawncode_index: the table and its shadow tables are named
+-- in $gb::forbidden, so the sync and backup rail never see them. The index code
+-- keeps it in step explicitly, so no triggers are needed. An engine without
+-- FTS5 simply has no table and search keeps the in-memory term map.
+CREATE VIRTUAL TABLE IF NOT EXISTS jawncode_index_fts USING fts5(
+	name, words, "desc", app, grp, surfaces,
+	tokenize = 'unicode61'
+);
 
 -- Stage's scene, mode, run and device records (JawnOS::Stage::Store and
 -- JawnOS::Stage::Devices, docs/stage-tables.md). Scene, mode and device

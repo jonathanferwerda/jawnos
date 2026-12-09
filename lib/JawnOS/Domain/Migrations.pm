@@ -1268,6 +1268,31 @@ sub update_database($data) {
 				}
 			}
 		}
+		# The jawncode index's optional FTS5 mirror (docs/jawncode-index.md). Like the
+		# find index, an engine without FTS5 must not fail the schema pass: no table
+		# means search keeps the in-memory term map, and the rest of the pass (and
+		# the version record) is untouched. The index code keeps the mirror in step
+		# after this first fill.
+		if ($local && !$failed) {
+			my $jfts = eval {
+				&subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'jawncode_index_fts'")->hashes->[0];
+			};
+			unless ($jfts) {
+				my $made = eval {
+					&subs::db_query(q{CREATE VIRTUAL TABLE IF NOT EXISTS jawncode_index_fts USING fts5(name, words, "desc", app, grp, surfaces, tokenize = 'unicode61')});
+					1;
+				};
+				if ($made) {
+					eval {
+						&subs::db_query(q{insert into jawncode_index_fts(rowid, name, words, "desc", app, grp, surfaces) select rowid, name, words, "desc", app, grp, surfaces from jawncode_index});
+						1;
+					} or &subs::say_it('jawncode_index_fts backfill failed: ' . ($@ || 'unknown error'));
+				}
+				else {
+					&subs::say_it('jawncode_index_fts unavailable, search stays on the term map: ' . ($@ || 'unknown error'));
+				}
+			}
+		}
 		# data backfills ride the schema migration: any machine that receives the
 		# new code runs the ones it has not recorded, at its next login / merge.
 		&subs::run_backfills();

@@ -37,5 +37,9 @@ printf "jawncode index: schema %s, %d active definition(s), %d indexed\n",
 printf "  manifest rows %d, watermark %s, built %s (%sms)\n",
 	$status->{'manifest_rows'}, ($status->{'watermark'} || '-'),
 	($status->{'built_at'} || '-'), ($status->{'build_ms'} || 0);
+printf "  FTS mirror %s (%d row(s)%s)\n",
+	$status->{'fts_present'} ? 'present' : 'absent',
+	($status->{'fts_rows'} || 0),
+	$status->{'fts_present'} ? ($status->{'fts_in_sync'} ? ', in sync' : ', OUT OF SYNC') : '';
 printf "  status: %s\n", $status->{'stale'} ? 'STALE - run with --refresh' : 'current';
 exit($status->{'stale'} ? 1 : 0);
