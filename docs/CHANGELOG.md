@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4996 - notes: index free-text search with an external-content FTS5 table
 - v0.1.4995 - jawncode: harden the FTS5 mirror and heal drift
 - v0.1.4994 - office: the Group A formula engine with SUMIF/SUMIFS
 - v0.1.4993 - docs(stage): add the v0.1.4992 row to the landed table

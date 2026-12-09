@@ -1338,6 +1338,42 @@ sub update_database($data) {
 				}
 			}
 		}
+		# The notes app's free-text search (text, app). Same shape as the find index:
+		# an external-content FTS5 table with the three triggers, guarded so an engine
+		# without FTS5 keeps the LIKE scan and the schema pass still records its
+		# version. `notes` has a uuid but no INTEGER PRIMARY KEY, so the triggers key on
+		# rowid exactly as appointments' do. The first fill is guarded by its own marker.
+		if ($local && !$failed) {
+			my $notes_table = q{CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, app, content='notes', content_rowid='rowid')};
+			my @notes_trigger = (
+				q{CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END},
+				q{CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); END},
+				q{CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END},
+			);
+			my $notes_ready = eval {
+				&subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'notes_fts'")->hashes->[0];
+			};
+			unless ($notes_ready) {
+				$notes_ready = eval { &subs::db_query($notes_table); 1 };
+				&subs::say_it('notes_fts unavailable, staying on the LIKE scan: ' . ($@ || 'unknown error')) unless $notes_ready;
+			}
+			if ($notes_ready) {
+				foreach my $trigger (@notes_trigger) {
+					eval { &subs::db_query($trigger); 1 }
+					or &subs::say_it('notes_fts trigger failed: ' . ($@ || 'unknown error'));
+				}
+				my $built = eval { &subs::setting_grabber({ app => '__president', setting => 'notes_fts_ready' }) };
+				unless ($built) {
+					my $ok = eval { &subs::db_query(q{insert into notes_fts(notes_fts) values('rebuild')}); 1 };
+					if ($ok) {
+						&subs::setting_setter({ app => '__president', setting => 'notes_fts_ready', value => '1' });
+					}
+					else {
+						&subs::say_it('notes_fts backfill failed: ' . ($@ || 'unknown error'));
+					}
+				}
+			}
+		}
 		# The jawncode index's optional FTS5 mirror (docs/jawncode-index.md). Like the
 		# find index, an engine without FTS5 must not fail the schema pass: no table
 		# means search keeps the in-memory term map, and the rest of the pass (and

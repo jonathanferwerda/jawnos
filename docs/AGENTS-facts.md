@@ -67,6 +67,18 @@ impersonate the whole domain. Give each machine its own with `scripts/tls_issue.
 `remote_machines` row, with its IPs, tailnet address and fqdn in the SAN.
 
 **Journal is a use case, not a table** — `notes` plus the Handbook, no `journal` table or template.
+**Notes free-text index.** `notes_fts` is an optional external-content FTS5 table over `notes`
+(`text`, `app`; `content='notes', content_rowid='rowid'`), with three triggers (`notes_fts_ai/ad/au`)
+that keep it in step with insert, update and delete. `database/schema.sql` carries it for a fresh house
+and `Domain::Migrations` creates it (with a one-time `notes_fts_ready` rebuild marker) for an existing
+one; an engine without FTS5 has no table. `Domain::Notes` exposes `notes_fts_available()` and
+`notes_fts_search($terms, $opts)` (each term quoted and joined with AND, retried with OR when AND finds
+nothing; returns note `uuid`s best first, `undef` for "no index", `[]` for "no match"). The Guide's
+records reader (`Domain::Query` `_records_note`) and the Help notes search (`manager_help`
+`action_35025`) try it first and fall back to the `text LIKE '%word%'` scan when it is absent or answers
+nothing; both keep their own app/time/visibility/tombstone (`ost`) filters. Sealed mailbox and
+appointments notes are ciphertext, so they are deliberately out of scope.
+
 **Maps are measured images** — `public/js/manager/mapengine.js` places a scan by a `home_plate` pixel +
 scale bar; `travel.js` is the picker; coordinates live in `continent`, no `maps` table.
 **Chat is a set of roads** — `templates/apps/chat.html.ep` sections `sms, dial, list, tickets, rooms,

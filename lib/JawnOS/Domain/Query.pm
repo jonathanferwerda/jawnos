@@ -449,8 +449,18 @@ sub _records_note($filters, $device, $aggregate, $sort, $limit, $from, $to) {
 	}
 	my $text = _records_text($filters->{'text'});
 	if (length $text) {
-		push @where, 'text like ?';
-		push @args, '%' . $text . '%';
+		# The index narrows to matching uuids first, so the query keeps the app, time
+		# and tombstone filters and its own order. When the index is absent or answers
+		# nothing, the LIKE scan is the fallback, exactly as before.
+		my $hits = &subs::notes_fts_search($text, { limit => $RECORDS_NOTE_SCAN });
+		if (defined $hits && @{$hits}) {
+			push @where, 'uuid in (' . join(',', map { '?' } @{$hits}) . ')';
+			push @args, @{$hits};
+		}
+		else {
+			push @where, 'text like ?';
+			push @args, '%' . $text . '%';
+		}
 	}
 	my $order = $sort eq 'oldest' ? 'asc' : 'desc';
 	my $rows = _records_rows(

@@ -187,8 +187,10 @@ unlike( $controller, qr/db_delete\('notes'/,
 # The Guide's search reads the same table; a tombstoned note must not surface
 # there either.
 my $help = read_file('lib/JawnOS/Controller/manager_help.pm');
-like( $help, qr/from notes where text like \? and coalesce\(ost, ''\) != \?/,
+like( $help, qr/from notes where \$note_where and coalesce\(ost, ''\) != \?/,
 	'the Guide search skips tombstoned notes' );
+like( $help, qr/&subs::notes_delete_marker\(\)/,
+	'and passes the delete marker to that filter' );
 
 my $template = template_source('notes/notes');
 like( $template, qr/class="note_status note_status_<%= \$status %>"/,

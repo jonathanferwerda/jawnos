@@ -1390,7 +1390,17 @@ sub action_35025 {
 	}
 	# A tombstoned note is still a row for the sync's sake, but its words are gone
 	# as far as the Guide is concerned, exactly as they are in the Notes app.
-	my $notes = eval { &subs::db_query("select app, text, timestamp from notes where text like ? and coalesce(ost, '') != ? order by timestamp desc limit 10", $like, &subs::notes_delete_marker())->hashes } || [];
+	# The text index narrows to matching uuids first; a tombstoned row is still a
+	# row, so the same tombstone filter stays. When the index is absent or answers
+	# nothing, the LIKE scan is the fallback, exactly as before.
+	my $note_where = 'text like ?';
+	my @note_args = ($like);
+	my $note_hits = &subs::notes_fts_search($q, { limit => 80 });
+	if (defined $note_hits && @{$note_hits}) {
+		$note_where = 'uuid in (' . join(',', map { '?' } @{$note_hits}) . ')';
+		@note_args = @{$note_hits};
+	}
+	my $notes = eval { &subs::db_query("select app, text, timestamp from notes where $note_where and coalesce(ost, '') != ? order by timestamp desc limit 10", @note_args, &subs::notes_delete_marker())->hashes } || [];
 	foreach my $r ( @{$notes} ) {
 		next unless &help_app_visible($r->{'app'}, $device);
 		my $text = $clean->($r->{'text'});

@@ -359,6 +359,55 @@ sub notes_tombstones ($uuids) {
 	return ( \@deleted, \@refused );
 }
 
+# ---- the free-text index ---------------------------------------------------
+# The Notes app's search and the Guide's records reader both look through
+# `notes` by text. A LIKE '%word%' cannot use an index and walks the table;
+# notes_fts is an optional external-content FTS5 index over (text, app), kept in
+# step by the migration's triggers. An engine without FTS5 has no table, and both
+# callers keep the LIKE scan. This is a plaintext pilot: a sealed note is
+# ciphertext in `text` here, so sealed notes are deliberately out of scope.
+# True iff the index table exists and the engine can read it.
+sub notes_fts_available {
+	my $has = eval {
+		my $q = &subs::db_query("select 1 from sqlite_master where type = 'table' and name = 'notes_fts'");
+		$q ? $q->hashes->[0] : undef;
+	};
+	return $has ? 1 : 0;
+}
+# The uuids of the notes whose text matches every term, best first, capped. Each
+# term is quoted, so the person's text is a search term and never FTS syntax.
+# AND keeps a phrase precise; an empty AND answer is retried with OR so a broad
+# word still finds a row that has the others apart - the same policy as the
+# Guide's find over appointments. undef means "no usable index" (a database that
+# predates the migration, or an engine without FTS5); [] means the index answered
+# with nothing. The caller keeps its own app/time/visibility/tombstone filters,
+# so this only narrows by text.
+sub notes_fts_search ($terms, $opts = {}) {
+	$opts = {} unless ref $opts eq 'HASH';
+	my @token = grep { length } split /\s+/, defined $terms ? $terms : '';
+	return [] unless @token;
+	return undef unless &notes_fts_available();
+	my $limit = $opts->{'limit'};
+	$limit = 80 unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	$limit = 300 if $limit > 300;
+	my @quoted = map { (my $t = $_) =~ s/"/""/g; '"' . $t . '"' } @token;
+	my $sql = 'select n.uuid from notes_fts f join notes n on n.rowid = f.rowid'
+		. ' where notes_fts match ? order by bm25(notes_fts) limit ' . $limit;
+	my $rows = eval {
+		my $q = &subs::db_query($sql, join(' AND ', @quoted));
+		$q ? $q->hashes : undef;
+	};
+	return undef unless $rows;
+	unless (@{$rows}) {
+		$rows = eval {
+			my $q = &subs::db_query($sql, join(' OR ', @quoted));
+			$q ? $q->hashes : undef;
+		};
+		return undef unless $rows;
+	}
+	return [ map { $_->{'uuid'} } @{$rows} ];
+}
+
 # The number beside each chip, over the same rows the list shows. The total is
 # the All chip; a draft counts toward the total and toward no category.
 sub notes_category_counts ($rows) {

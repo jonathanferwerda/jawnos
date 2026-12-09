@@ -492,6 +492,18 @@ CREATE INDEX idx2_security on security (level,server_time);
 CREATE INDEX idx1_cache on cache (app,device,context,subcontext);
 CREATE INDEX idx1_notes on notes (timestamp);
 CREATE INDEX idx2_notes on notes (uuid);
+-- The Notes app's free-text search reads `notes` by text and app. A LIKE
+-- '%word%' cannot use an index and walks the table; this external-content FTS5
+-- table indexes text and app against notes.rowid, and the triggers keep it in
+-- step with every write. `notes` has a uuid but no INTEGER PRIMARY KEY, so the
+-- triggers key on rowid exactly as appointments' do. The migration builds it
+-- once for a database that predates it; an engine without FTS5 has no table and
+-- the callers keep the LIKE scan. Each trigger is on one line because the
+-- schema reader splits statements on ";" + newline.
+CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts USING fts5(text, app, content='notes', content_rowid='rowid');
+CREATE TRIGGER IF NOT EXISTS notes_fts_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); END;
+CREATE TRIGGER IF NOT EXISTS notes_fts_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts, rowid, text, app) VALUES ('delete', old.rowid, old.text, old.app); INSERT INTO notes_fts(rowid, text, app) VALUES (new.rowid, new.text, new.app); END;
 CREATE INDEX idx1_backups on backups (signatorial,recipient);
 CREATE INDEX idx1_mailbox on mailbox (contact);
 CREATE INDEX idx2_mailbox on mailbox (community,club,team,project,account,person);
