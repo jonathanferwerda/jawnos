@@ -1947,8 +1947,12 @@ sub action_45412 {
 	my $c = shift;
 	my $volume = $c->param('volume');
 	my $delta = $c->param('delta');
-	my $target = $c->param('target') || 'all';
-	$target = 'self' unless $target =~ /^(?:all|self)$/;
+	my $target = $c->param('target');
+	$target = 'all' unless defined $target && length $target;
+	# A target is a word the shared resolver understands: self, all, a device
+	# type ("computers", "computer devices"), or a machine name/signatorial.
+	# Pass it through; volume_relay resolves it. Only an unparseable target that
+	# applied nothing falls back to this machine's own sink.
 	# A leading plus is what people and models say for "up": "+10" is 10. Take
 	# it before the relay, which expects a signed integer with no plus.
 	my $have_volume = defined $volume && $volume =~ /^\+?\d+$/;
@@ -1958,10 +1962,18 @@ sub action_45412 {
 	}
 	$volume =~ s/^\+// if $have_volume;
 	$delta =~ s/^\+// if $have_delta;
-	my $result = &subs::volume_relay({
-		to => $target,
-		data => $have_volume ? { volume => $volume } : { delta => $delta },
-	});
+	my $data = $have_volume ? { volume => $volume } : { delta => $delta };
+	my $result = &subs::volume_relay({ to => $target, data => $data });
+	if (ref $result eq 'HASH'
+		&& !$result->{'ok'}
+		&& ($result->{'error'} || '') eq 'unknown_target'
+		&& $target ne 'self' && $target ne 'all') {
+		my $self_result = &subs::volume_relay({ to => 'self', data => $data });
+		if (ref $self_result eq 'HASH' && $self_result->{'ok'}) {
+			$self_result->{'fallback_target'} = $target;
+			$result = $self_result;
+		}
+	}
 	$c->render(json => $result || { ok => 0, error => 'the volume could not be set' });
 }
 

@@ -86,6 +86,11 @@ sub action_43926 {
 	my $colour = &subs::setting_grabber({ app => $app, setting=> 'colour' });
 	$colour =~ s/^#//gi;
 	my @rgb = map $_ , unpack 'C*', pack 'H*', $colour;
+	# A compiled prompt names what this app should do. It survives a re-assign of
+	# the same app, but a different app clears it: the stored action was reviewed
+	# for the old app and must not run under the new one.
+	my $existing = $op_d->{$syl . $numero} || {};
+	my $same_app = defined $app && defined $existing->{'app'} && $existing->{'app'} eq $app;
 	$op_d->{$syl . $numero} = {
 		'colour' => $colour,
 		rgb => \@rgb,
@@ -101,7 +106,9 @@ sub action_43926 {
 		uuid => &subs::random_string_creator(),
 		name => $op_d->{$syl . $numero}->{'name'},
 		media_kind => $op_d->{$syl . $numero}->{'media_kind'},
-		media_machine => $op_d->{$syl . $numero}->{'media_machine'}
+		media_machine => $op_d->{$syl . $numero}->{'media_machine'},
+		( $same_app && defined $existing->{'prompt'} ? (prompt => $existing->{'prompt'}) : () ),
+		( $same_app && defined $existing->{'action'} ? (action => $existing->{'action'}) : () )
 	};
 	if ($app eq '') {
 		delete $op_d->{$syl . $numero};
@@ -143,7 +150,156 @@ sub action_43995 {
 	# A die in here used to be a 500 with an empty body: the panel paints its red
 	# dot and says nothing about why. Name the fault in the reply as well as the
 	# log, so the dot itself carries the reason.
-	my $returner = eval { &watch_setting_save($c) };
+	my $returner = eval {
+		my $result;
+		if (($c->param('setting') // '') eq 'prompt') {
+			# A pin's natural-language prompt is compiled once here and stored as
+			# a Guide action; the press then runs it (PinAction.pm). The panel
+			# posts the sentence in `prompt`; a generic setting control posts its
+			# value in `movement`, so accept either.
+			my $edt = $c->param('edt');
+			my $timestamp = $c->param('timestamp');
+			my $numero = $c->param('numero');
+			my $component = $c->param('component');
+			my $chip_id = $c->param('chip_id');
+			my $syl_count = 10;
+			$syl_count = 1 unless $edt eq 'microcontroller';
+			my $syl = &subs::shorthand_name($component, $syl_count);
+			my $prompt = $c->param('prompt');
+			$prompt = $c->param('movement') unless defined $prompt && length $prompt;
+			$prompt = '' unless defined $prompt;
+
+			my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id });
+			my $op_d = (eval { decode_json $od }) ? decode_json $od : {};
+			my $entry = $op_d->{$syl . $numero} ||= {};
+			my $compiled = &subs::pin_prompt_compile($prompt);
+			if ($compiled->{'ok'}) {
+				$entry->{'prompt'} = $prompt;
+				$entry->{'action'} = encode_json($compiled->{'action'});
+			}
+			else {
+				# An empty or unclear prompt removes the compiled action so a
+				# later press cannot run something the person did not review.
+				delete $entry->{'prompt'};
+				delete $entry->{'action'};
+			}
+			my $json_od = encode_json $op_d;
+			&subs::setting_setter({ app => $edt, setting => 'operator_door', value => $json_od, timestamp => $timestamp, subsetting => $chip_id });
+
+			my $pins = &embedded_pin_grabber({
+				edt => $edt,
+				numero => $numero,
+				component => $component,
+				chip_id => $chip_id,
+				timestamp => $timestamp
+			});
+			my $res = eval { &now_me({ c => $c, timestamp => $timestamp, edt => $edt, chip_id => $chip_id, browser_tab_id => $c->param('browser_tab_id'), keep_pairing => 1 }) };
+			$log->error('Now Me after prompt: ' . ($@ =~ s/\s+/ /gr)) if $@;
+
+			$result = { html => $pins->{'html'}, prompt => $prompt };
+			if ($compiled->{'ok'}) {
+				$result->{'ok'} = 1;
+				$result->{'action'} = $compiled->{'action'};
+				$result->{'source'} = $compiled->{'source'};
+			}
+			else {
+				$result->{'ok'} = 0;
+				$result->{'error'} = $compiled->{'error'};
+			}
+		}
+		elsif (($c->param('setting') // '') eq 'calibration') {
+			# A pot's calibration: one full turn mapped onto the value range the
+			# app means. The pin's own blob wins over the app measure, read the same
+			# way by Embedded2::pot_scale. The panel posts `calibration=<JSON>`; an
+			# empty blob clears it.
+			my $edt = $c->param('edt');
+			my $timestamp = $c->param('timestamp');
+			my $numero = $c->param('numero');
+			my $component = $c->param('component');
+			my $chip_id = $c->param('chip_id');
+			my $syl_count = 10;
+			$syl_count = 1 unless $edt eq 'microcontroller';
+			my $syl = &subs::shorthand_name($component, $syl_count);
+
+			my $blob = $c->param('calibration');
+			$blob = '' unless defined $blob;
+			my $cal = {};
+			my $error;
+			if (length $blob) {
+				$cal = eval { decode_json $blob };
+				if ($@ || ref $cal ne 'HASH') {
+					$cal = {};
+					$error = 'calibration must be a JSON object';
+				}
+			}
+
+			# Every bound is a decimal number, the ranges must climb, and a step,
+			# when given, must advance. Empty fields are treated as absent.
+			my $number = qr/\A\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*\z/;
+			unless ($error) {
+				for my $key (qw(raw_min raw_max value_min value_max step)) {
+					next unless exists $cal->{$key};
+					if (!defined $cal->{$key} || $cal->{$key} eq '') {
+						delete $cal->{$key};
+						next;
+					}
+					unless ("$cal->{$key}" =~ $number) {
+						$error = "$key must be a number";
+						last;
+					}
+					$cal->{$key} = 0 + $cal->{$key};
+				}
+			}
+			if (!$error && exists $cal->{'raw_min'} && exists $cal->{'raw_max'}
+				&& !($cal->{'raw_min'} < $cal->{'raw_max'})) {
+				$error = 'raw_min must be less than raw_max';
+			}
+			if (!$error && exists $cal->{'value_min'} && exists $cal->{'value_max'}
+				&& !($cal->{'value_min'} < $cal->{'value_max'})) {
+				$error = 'value_min must be less than value_max';
+			}
+			if (!$error && exists $cal->{'step'} && !($cal->{'step'} > 0)) {
+				$error = 'step must be greater than zero';
+			}
+
+			unless ($error) {
+				my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id });
+				my $op_d = (eval { decode_json $od }) ? decode_json $od : {};
+				my $entry = $op_d->{$syl . $numero} ||= {};
+				if (%$cal) {
+					$entry->{'calibration'} = $cal;
+				}
+				else {
+					delete $entry->{'calibration'};
+				}
+				my $json_od = encode_json $op_d;
+				&subs::setting_setter({ app => $edt, setting => 'operator_door', value => $json_od, timestamp => $timestamp, subsetting => $chip_id });
+			}
+
+			my $pins = &embedded_pin_grabber({
+				edt => $edt,
+				numero => $numero,
+				component => $component,
+				chip_id => $chip_id,
+				timestamp => $timestamp
+			});
+			my $res = eval { &now_me({ c => $c, timestamp => $timestamp, edt => $edt, chip_id => $chip_id, browser_tab_id => $c->param('browser_tab_id'), keep_pairing => 1 }) };
+			$log->error('Now Me after calibration: ' . ($@ =~ s/\s+/ /gr)) if $@;
+
+			$result = { html => $pins->{'html'}, calibration => $cal };
+			if ($error) {
+				$result->{'ok'} = 0;
+				$result->{'error'} = $error;
+			}
+			else {
+				$result->{'ok'} = 1;
+			}
+		}
+		else {
+			$result = &watch_setting_save($c);
+		}
+		$result;
+	};
 	if ($@) {
 		my $reason = $@;
 		$reason =~ s/\s+/ /g;

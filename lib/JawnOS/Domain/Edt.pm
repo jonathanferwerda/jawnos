@@ -67,6 +67,55 @@ sub edt_button_presser {
 	my $b = $watch_settings->{&subs::shorthand_name($component, $syl_count) . $button} || {};
 	my $app = $b->{'app'};
 	my $movement = $b->{'movement'};
+
+	# A pin may carry a natural-language prompt compiled once at save time into
+	# a stored Guide action (see PinAction.pm). The press is the confirmation, so
+	# run the action deterministically. Nothing is written to appointments here:
+	# the action's own route records whatever should be recorded.
+	my $stored_action;
+	if (defined $b->{'action'} && length $b->{'action'}) {
+		$stored_action = ref $b->{'action'} eq 'HASH'
+			? $b->{'action'}
+			: eval { decode_json $b->{'action'} };
+	}
+	if (ref $stored_action eq 'HASH' && ($stored_action->{'action'} // '') ne '') {
+		# A pot presses with a value; fill the compiled action's {value}/{state}
+		# placeholders so it runs at the position the pot was turned to instead of
+		# writing a measurement row.
+		if (defined $measure) {
+			$stored_action = &subs::pin_action_fill($stored_action, {
+				value => $measure,
+				state => $b->{'toggle'},
+			});
+		}
+		my $press = &subs::pin_action_run(undef, $stored_action, {
+			device => $edt,
+			chip_id => $chip_id,
+			prompt => $b->{'prompt'},
+		});
+		my $returner = {
+			app => $app,
+			numero => $b->{'numero'},
+			shorthand_name => &subs::shorthand_name($b->{'shorthand_name'}),
+			movement => $b->{'movement'},
+			toggle => $b->{'toggle'},
+			button => $button,
+			colour => $b->{'colour'},
+			rgb => $b->{'rgb'},
+			guide => 1,
+		};
+		$returner->{'guide_ok'} = $press->{'ok'} ? 1 : 0 if ref $press eq 'HASH';
+		$returner->{'speech'} = $press->{'speech'}
+			if ref $press eq 'HASH' && defined $press->{'speech'} && length $press->{'speech'};
+		# Keep the pairing patience the device handed over (see the write-back
+		# below): a press must not spend it.
+		my $stored = eval { decode_json &subs::embedded_operator_door($edt, $chip_id) } || {};
+		$watch_settings->{'__shutup'} = $stored->{'__shutup'} if $stored->{'__shutup'};
+		my $od = encode_json $watch_settings;
+		&subs::setting_setter({ app => $edt, setting => 'operator_door', value => $od, subsetting => $chip_id });
+		return $returner;
+	}
+
 	my $settings = &subs::settings_grabber({ app => $app });
 	my $saved_toggle = $settings->{'toggle'};
 	my $toggle;

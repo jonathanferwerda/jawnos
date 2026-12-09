@@ -568,6 +568,7 @@ sub _compiled_app_action_rows {
 			route  => $cap->{route} // '',
 			desc   => $cap->{desc} // '',
 			params => { %{ $cap->{params} || {} } },
+			applies => [ @{ ref $cap->{applies} eq 'ARRAY' ? $cap->{applies} : [] } ],
 			speaks => $speaks,
 		);
 		my $required = ref $cap->{required} eq 'HASH' ? $cap->{required} : {};
@@ -624,6 +625,7 @@ sub _compiled_guide_tool_rows {
 			name => $name,
 			desc => $cap->{desc} // '',
 			args => \%args,
+			applies => [ @{ ref $cap->{applies} eq 'ARRAY' ? $cap->{applies} : [] } ],
 		);
 		$row{example} = $fb->{example} if exists $fb->{example};
 		$row{planned} = 1 if $fb->{planned};
@@ -653,6 +655,9 @@ sub _module_row {
 	}
 	if (exists $row->{'confirm'}) {
 		$out .= "\t\tconfirm => " . _perl_quote($row->{'confirm'}) . ",\n";
+	}
+	if (ref $row->{'applies'} eq 'ARRAY' && @{ $row->{'applies'} }) {
+		$out .= "\t\tapplies => [qw(" . join(' ', @{ $row->{'applies'} }) . ")],\n";
 	}
 	my $speaks = exists $row->{'speaks'}
 		? ($row->{'speaks'} ? 1 : 0)
@@ -736,6 +741,9 @@ sub _guide_tool_module_row {
 		$out .= "\t\t$field => " . _perl_quote($tool->{$field}) . ",\n";
 	}
 	$out .= "\t\targs => " . _perl_value($tool->{'args'} || {}, "\t\t") . ",\n";
+	if (ref $tool->{'applies'} eq 'ARRAY' && @{ $tool->{'applies'} }) {
+		$out .= "\t\tapplies => [qw(" . join(' ', @{ $tool->{'applies'} }) . ")],\n";
+	}
 	$out .= "\t\tplanned => 1,\n" if $tool->{'planned'};
 	$out .= "\t},\n";
 	return $out;

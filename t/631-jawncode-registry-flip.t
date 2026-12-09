@@ -94,6 +94,9 @@ sub row_mismatch {
 		my $y = $field eq 'confirm' ? ($b->{$field} // '') : $JSON->encode($b->{$field} || {});
 		return "$label: $field differs" if $x ne $y;
 	}
+	my $a_applies = join(',', @{ ref $a->{'applies'} eq 'ARRAY' ? $a->{'applies'} : [] });
+	my $b_applies = join(',', @{ ref $b->{'applies'} eq 'ARRAY' ? $b->{'applies'} : [] });
+	return "$label: applies differs" if $a_applies ne $b_applies;
 	return '';
 }
 

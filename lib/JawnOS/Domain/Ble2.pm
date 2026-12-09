@@ -549,14 +549,12 @@ sub ble_message_processor {
 		my $emax = $payload->{'max'} || 1024;
 		my $settings = &subs::settings_grabber({ app => $b->{'app'}, settings => ['app_measures'] });
 		my $app_measures = eval { decode_json $settings->{'app_measures'} } || {};
-		if (exists $app_measures->{$b->{'measure'}}->{'max'} && exists $app_measures->{$b->{'measure'}}->{'min'}) {
-			my $etotal = $emax - $emin;
-			my $estate = $measure - $emin;
-			my $eratio = $etotal ? ($estate / $etotal) : 0;
-			my $total = $app_measures->{$b->{'measure'}}->{'max'} - $app_measures->{$b->{'measure'}}->{'min'};
-			my $state_total = $eratio * $total;
-			$measure = sprintf("%.3f", $state_total + $app_measures->{$b->{'measure'}}->{'min'});
-		}
+		$measure = &subs::pot_scale(
+			$b, $measure,
+			raw_min      => $emin,
+			raw_max      => $emax,
+			app_measures => $app_measures,
+		);
 		# A pot turn can run a command too, so it gets the same treatment as a tap.
 		my ($m_edt, $m_chip, $m_ws, $m_button, $m_measure, $m_component, $m_payload)
 			= ($edt, $chip_id, $ws, $button, $measure, $component, $payload);

@@ -1,7 +1,29 @@
-<%	my $syl_count = 10;
+<% use Mojo::JSON qw/decode_json/; %>
+<%
+	my $syl_count = 10;
 
-$syl_count = 1 unless $device_type eq 'microcontroller';
-my $syl = &subs::shorthand_name($component,$syl_count); %>
+	$syl_count = 1 unless $device_type eq 'microcontroller';
+	my $syl = &subs::shorthand_name($component,$syl_count);
+	my $pin_settings = $settings->{$syl . $n} || {};
+	my $pin_prompt = $pin_settings->{'prompt'} || '';
+	# A compiled prompt is stored as the Guide action JSON. Decode it so the pin
+	# shows the app and verb it will run, never the raw object.
+	my $pin_action;
+	if (defined $pin_settings->{'action'} && length $pin_settings->{'action'}) {
+		$pin_action = ref $pin_settings->{'action'} eq 'HASH'
+			? $pin_settings->{'action'}
+			: eval { decode_json($pin_settings->{'action'}) };
+	}
+	my $pin_calibration = $pin_settings->{'calibration'};
+	$pin_calibration = eval { decode_json($pin_calibration) }
+		if defined $pin_calibration && ref $pin_calibration ne 'HASH';
+	$pin_calibration = {} unless ref $pin_calibration eq 'HASH';
+	my %pin_source_words = (
+		builtin => 'a built-in rule',
+		rule    => 'a rule',
+		fast    => 'a learned answer'
+	);
+%>
 
 <span class="watch_<%= $component %>_container embedded_container" numero="<%= $n %>">
 	<button id="watch_<%= $component %><%= $n %>" numero="<%= $n %>" class="centre_view watch_component watch_<%= $component %>" component="<%= $component %>"
@@ -70,6 +92,52 @@ my $syl = &subs::shorthand_name($component,$syl_count); %>
 						<% } %>
 					</select>
 				<% } %>
+			<% } %>
+			<%# A pin's prompt is a sentence in the person's words, compiled once when
+			    it is saved; a press then runs that stored action. An output pin (a
+			    relay or an LED) keeps its appointment and movement, so the field is
+			    drawn only for an input pin. %>
+			<div class="watch_prompt_wrap" style="margin-top:6px;">
+				<label for="watch_prompt_<%= $component %>_<%= $n %>"><%= &subs::ui('Prompt') %></label>
+				<textarea id="watch_prompt_<%= $component %>_<%= $n %>" class="watch_prompt" numero="<%= $n %>" component="<%= $component %>" edt="<%= $device_type %>" chip_id="<%= $embedded->{'chip_id'} %>" setting="prompt" rows="2" style="width:95%;"
+					placeholder="<%= &subs::ui('What this pin should do when pressed, in your own words') %>"
+					hint="<%= &subs::ui('What this pin should do when pressed, in your own words') %>"><%= $pin_prompt %></textarea>
+				<% if ($component eq 'pot') { %>
+					<div class="watch_prompt_hint"><%= &subs::ui('For a pot, {value} is its position, for example "set the volume to {value}".') %></div>
+				<% } %>
+				<div class="watch_prompt_status" component="<%= $component %>" numero="<%= $n %>">
+					<% if (ref $pin_action eq 'HASH' && ($pin_action->{'action'} || $pin_action->{'do'})) {
+						my $run_app = $pin_action->{'app'} || '';
+						my $run_do = $pin_action->{'do'} || $pin_action->{'action'} || '';
+						my $run_source = $pin_settings->{'source'} || '';
+					%>
+						<%= &subs::ui('Will run:') %><% if ($run_app) { %> <%= &subs::format_name($run_app) %> ·<% } %> <%= &subs::format_name($run_do) %><% if ($pin_source_words{$run_source}) { %> (<%= &subs::ui($pin_source_words{$run_source}) %>)<% } %>
+					<% } else { %>
+						<%= &subs::ui('Not compiled yet') %>
+					<% } %>
+				</div>
+			</div>
+			<% if ($component eq 'pot') { %>
+				<div class="watch_calibration_fields" style="margin-top:6px;">
+					<label><%= &subs::ui('Calibration') %></label><br>
+					<% my @calibration_fields = (
+						[ raw_min   => &subs::ui('Raw min')   ],
+						[ raw_max   => &subs::ui('Raw max')   ],
+						[ value_min => &subs::ui('Value min') ],
+						[ value_max => &subs::ui('Value max') ],
+						[ unit      => &subs::ui('Unit')      ],
+						[ step      => &subs::ui('Step')      ]
+					); %>
+					<% foreach my $field ( @calibration_fields ) {
+						my ($name, $label) = @{$field};
+						my $value = $pin_calibration->{$name};
+						$value = '' unless defined $value;
+					%>
+						<label for="watch_calibration_<%= $component %>_<%= $n %>_<%= $name %>"><%= $label %></label>
+						<input id="watch_calibration_<%= $component %>_<%= $n %>_<%= $name %>" class="watch_calibration" setting="calibration" data-field="<%= $name %>" numero="<%= $n %>" component="<%= $component %>" edt="<%= $device_type %>" chip_id="<%= $embedded->{'chip_id'} %>" type="<%= $name eq 'unit' ? 'text' : 'number' %>" step="any" value="<%= $value %>">
+					<% } %>
+					<div class="watch_calibration_status" component="<%= $component %>" numero="<%= $n %>"></div>
+				</div>
 			<% } %>
 		<% } elsif ($components->{$component}->{'direction'} eq 'output') { %>
 			<% if ($settings->{$syl . $n}->{'app'}) { %>

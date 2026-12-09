@@ -116,6 +116,11 @@ foreach my $row (@fallback) {
 		if ($cap->{method} // '') ne lc($row->{method} // '');
 	push @mismatch, "$key: confirm"
 		if ($cap->{confirm} // '') ne ($row->{confirm} // '');
+
+	my @want_applies = @{ ref $row->{applies} eq 'ARRAY' ? $row->{applies} : [] };
+	my @got_applies  = @{ ref $cap->{applies} eq 'ARRAY' ? $cap->{applies} : [] };
+	push @mismatch, "$key: applies [@got_applies] != [@want_applies]"
+		if "@got_applies" ne "@want_applies";
 }
 is_deeply(\@mismatch, [], 'the source reproduces every fallback field, including prose');
 diag join("\n", @mismatch[0 .. ($#mismatch > 9 ? 9 : $#mismatch)]) if @mismatch;
@@ -141,6 +146,10 @@ for my $i (0 .. $#fallback) {
 	my $want_speaks = ref $fb->{speech} eq 'CODE' ? 1 : 0;
 	push @data_mismatch, "$key: speaks $gen->{speaks} != $want_speaks"
 		if ($gen->{speaks} ? 1 : 0) != $want_speaks;
+	my @fb_applies  = @{ ref $fb->{applies} eq 'ARRAY' ? $fb->{applies} : [] };
+	my @gen_applies = @{ ref $gen->{applies} eq 'ARRAY' ? $gen->{applies} : [] };
+	push @data_mismatch, "$key: applies [@gen_applies] != [@fb_applies]"
+		if "@gen_applies" ne "@fb_applies";
 }
 is_deeply(\@data_mismatch, [], 'the generated data reproduces the fallback prose and speech marker');
 diag join("\n", @data_mismatch[0 .. ($#data_mismatch > 9 ? 9 : $#data_mismatch)]) if @data_mismatch;

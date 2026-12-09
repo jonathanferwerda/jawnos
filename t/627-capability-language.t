@@ -145,6 +145,41 @@ my $batch = subs::capability_lang_compile(
 ok($batch->{ok}, 'the batch cost is accepted') or diag explain $batch->{errors};
 is($batch->{capabilities}[0]{cost}, 'batch', 'the batch cost is carried');
 
+# ---- applies: the machine kinds a capability can run on --------------------
+my $applies = subs::capability_lang_compile(
+	'(define-capability (loud-here) (words "set the volume") (surfaces :guide)'
+	. ' (applies :computer :server :mobile) (does (say "x")))');
+ok($applies->{ok}, 'a valid applies clause compiles') or diag explain $applies->{errors};
+is_deeply($applies->{capabilities}[0]{applies}, [qw(computer server mobile)],
+	'the declared machine kinds are carried, in order');
+
+my $no_applies = subs::capability_lang_compile(
+	'(define-capability (anywhere) (words "say it") (surfaces :guide) (does (say "x")))');
+ok($no_applies->{ok}, 'a capability without applies compiles');
+is_deeply($no_applies->{capabilities}[0]{applies}, [],
+	'an absent applies clause is an empty list, not a restriction');
+
+my $bad_applies = subs::capability_lang_compile(
+	'(define-capability (bad-board) (words "x") (surfaces :guide)'
+	. ' (applies :micrcontroller) (does (say "x")))');
+ok(!$bad_applies->{ok}, 'an unknown device type is refused');
+ok(scalar(grep { /^bad_device_type:micrcontroller$/ } @{ $bad_applies->{errors} }),
+	'the refusal names the bad device type');
+my ($applies_diag) = grep { ($_->{code} // '') =~ /^bad_device_type:/ }
+	@{ $bad_applies->{diagnostics} || [] };
+ok($applies_diag, 'the bad device type carries a diagnostic');
+is($applies_diag->{suggest}, 'microcontroller',
+	'the diagnostic suggests the nearest device type');
+
+my $unknown_applies = subs::capability_lang_compile(
+	'(define-capability (near-clause) (words "x") (surfaces :guide) (applis :computer) (does (say "x")))');
+ok(!$unknown_applies->{ok}, 'an unknown clause is refused');
+my ($unknown_applies_diag) = grep { ($_->{code} // '') =~ /^unknown_clause:/ }
+	@{ $unknown_applies->{diagnostics} || [] };
+ok($unknown_applies_diag, 'the unknown clause carries a diagnostic');
+is($unknown_applies_diag->{suggest}, 'applies',
+	'the clause suggestion list includes applies');
+
 # ---- stacked programs ------------------------------------------------------
 my $program_src = <<'LANG';
 (define-capability (house-light)

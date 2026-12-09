@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4881 - pins: compile a prompt into a stored Guide action
 - v0.1.4880 - stage: document next-transport DSP arming
 - Stage DSP: arm the next transport from a per-machine pending plan
 - v0.1.4879 - health: clarify vague feelings, add phone mic prosody, resolve chips to people

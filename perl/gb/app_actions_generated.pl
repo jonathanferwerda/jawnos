@@ -1056,6 +1056,7 @@ our @app_actions_generated = (
 			'action' => 'what the player should do',
 		},
 		confirm => 'I can control the music. Confirm it and I will.',
+		applies => [qw(computer server mobile)],
 		speaks => 1,
 	},
 	{
@@ -1721,6 +1722,7 @@ our @app_actions_generated = (
 			'edt' => 'the device type',
 		},
 		confirm => 'I can send the stored firmware to that board. Confirm it and I will.',
+		applies => [qw(microcontroller)],
 		speaks => 1,
 	},
 	{
@@ -1787,6 +1789,7 @@ our @app_actions_generated = (
 			'volume' => 'the level to set, 5 to 100 percent',
 		},
 		confirm => 'I can set the house volume. Confirm it and I will.',
+		applies => [qw(computer server mobile)],
 		speaks => 1,
 	},
 	{

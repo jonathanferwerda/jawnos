@@ -124,6 +124,16 @@ is($plan->{scope}, 'local', 'the scope is carried');
 is($plan->{group}, subs::voice_action_group({ app => 'power' }), 'the voice group is carried');
 is($ir{'handbook_plant'}{cost}, 'model', 'a model-cost action is marked');
 
+# A capability's declared machine kinds survive the golden compile.
+is_deeply($ir{'sound_set_volume'}{applies}, [qw(computer server mobile)],
+	'the volume action keeps its machine kinds');
+is_deeply($ir{'music_transport'}{applies}, [qw(computer server mobile)],
+	'the music transport keeps its machine kinds');
+is_deeply($ir{'embedded_ota'}{applies}, [qw(microcontroller)],
+	'the board firmware push keeps its machine kind');
+is_deeply($ir{'power_plan'}{applies}, [],
+	'a capability without an applies clause carries an empty list');
+
 # Every app-action row carries a speech coderef; the IR carries only its
 # presence, never the code. Guide tools have none.
 is(

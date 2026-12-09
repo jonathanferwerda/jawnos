@@ -568,6 +568,7 @@ push @gb::app_actions_fallback, (
 	},
 	{
 		app => 'embedded', do => 'ota', kind => 'write',
+		applies => [qw(microcontroller)],
 		method => 'post', route => '/manager/embedded/ota_uploader',
 		params => {
 			edt => 'the device type',
@@ -649,6 +650,7 @@ push @gb::app_actions_fallback, (
 	},
 	{
 		app => 'sound', do => 'set_volume', kind => 'write',
+		applies => [qw(computer server mobile)],
 		method => 'post', route => '/manager/volume/set',
 		params => {
 			volume => 'the level to set, 5 to 100 percent',

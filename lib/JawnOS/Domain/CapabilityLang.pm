@@ -69,6 +69,13 @@ my %CAP_PRIM_SURFACE = (
 my %CAP_GROUPS = map { $_ => 1 } qw(records apps media comms house system generate remote);
 my %CAP_SURFACES = map { $_ => 1 } qw(voice guide associate peer script);
 
+# The machine kinds a capability may declare it applies to, matching the house's
+# device types (@all_device_types in perl/gb/06_movements_and_inputs.pl). An
+# absent `applies` clause means no declared restriction, never "nothing".
+my %CAP_DEVICE_TYPES = map { $_ => 1 } qw(
+	hmmm printer watch teletype computer router mobile server client controller microcontroller
+);
+
 # The slot vocabulary. A type is a promise the executor can check: `number` is
 # numeric, `enum` is narrowed by `values`, and the named types are non-empty
 # names. An unknown type is refused, so a typo cannot silently mean `string`.
@@ -943,6 +950,7 @@ sub _cap_lang_compile_one {
 		permission  => '',
 		speech      => '',
 		surfaces    => [qw(guide associate script)],
+		applies     => [],
 		slots       => {},
 		params      => {},
 		required    => {},
@@ -1048,6 +1056,21 @@ sub _cap_lang_compile_one {
 			}
 			$ir{surfaces} = \@s if @s;
 		}
+		elsif ($h eq 'applies') {
+			# The machine kinds this capability can run on. Each is a keyword from
+			# the house's device vocabulary; an unknown one is refused with the
+			# nearest known kind as a suggestion.
+			my @d = map {
+				ref $_ eq 'HASH' && ($_->{k} // '') eq 'kw' ? $_->{v} : ()
+			} @a;
+			my @valid;
+			foreach my $d (@d) {
+				if ($CAP_DEVICE_TYPES{$d}) { push @valid, $d; next; }
+				push @errors, 'bad_device_type:' . $d;
+				$diag->($c, 'bad_device_type:' . $d, &_cap_lang_suggest($d, sort keys %CAP_DEVICE_TYPES));
+			}
+			$ir{applies} = \@valid;
+		}
 		elsif ($h eq 'slots') {
 			$ir{slots} = &_cap_lang_slots(\@a, \@errors, $opts, $diag);
 		}
@@ -1118,7 +1141,7 @@ sub _cap_lang_compile_one {
 		else {
 			push @errors, 'unknown_clause:' . $h;
 			$diag->($c, 'unknown_clause:' . $h, &_cap_lang_suggest($h,
-				qw(words effect group confirm desc route method function returns answers cost scope permission speech surfaces slots does when every source example)));
+				qw(words effect group confirm desc route method function returns answers cost scope permission speech surfaces applies slots does when every source example)));
 		}
 	}
 	# The slot's prose is the contract's `params`/`required` data. Only slots
@@ -1528,6 +1551,10 @@ sub capability_lang_validate {
 		push @errors, 'bad_surface' unless $CAP_SURFACES{$s};
 		$surface{$s} = 1;
 	}
+	my $applies = ref $ir->{applies} eq 'ARRAY' ? $ir->{applies} : [];
+	foreach my $d (@$applies) {
+		push @errors, 'bad_device_type:' . $d unless $CAP_DEVICE_TYPES{$d};
+	}
 	my $group = $ir->{group} // 'records';
 	push @errors, 'bad_group' unless $CAP_GROUPS{$group};
 	push @errors, 'bad_when' if exists $ir->{when} && !&_cap_lang_when_ok($ir->{when});
@@ -1702,6 +1729,9 @@ sub capability_lang_emit_app_action {
 	$src .= '  (route "' . &_cap_lang_quote($row->{route}) . "\")\n" if length($row->{route} // '');
 	$src .= '  (method "' . lc($row->{method} // '') . "\")\n" if length($row->{method} // '');
 	$src .= "  (surfaces :voice :guide :associate :script)\n";
+	if (ref $row->{applies} eq 'ARRAY' && @{ $row->{applies} }) {
+		$src .= '  (applies' . join('', map { ' :' . $_ } @{ $row->{applies} }) . ")\n";
+	}
 	$src .= '  (returns "' . &_cap_lang_quote($contract->{returns}) . "\")\n" if length($contract->{returns} // '');
 	if (ref $contract->{answers} eq 'ARRAY' && @{ $contract->{answers} }) {
 		$src .= '  (answers' . join('', map { ' "' . &_cap_lang_quote($_) . '"' } @{ $contract->{answers} }) . ")\n";
@@ -1755,6 +1785,9 @@ sub capability_lang_emit_guide_tool {
 	$src .= '  (desc "' . &_cap_lang_quote($desc) . "\")\n";
 	$src .= '  (group :' . $group . ")\n" if $CAP_GROUPS{$group};
 	$src .= "  (surfaces :voice :guide :associate :script)\n";
+	if (ref $tool->{applies} eq 'ARRAY' && @{ $tool->{applies} }) {
+		$src .= '  (applies' . join('', map { ' :' . $_ } @{ $tool->{applies} }) . ")\n";
+	}
 	if (@args) {
 		$src .= "  (slots\n";
 		foreach my $a (@args) {
@@ -1799,6 +1832,9 @@ sub capability_lang_emit_policy {
 	$src .= '  (method "' . lc($row->{method} // '') . "\")\n" if length($row->{method} // '');
 	$src .= '  (function "' . &_cap_lang_quote($row->{function}) . "\")\n" if length($row->{function} // '');
 	$src .= "  (surfaces :guide :associate :script)\n";
+	if (ref $row->{applies} eq 'ARRAY' && @{ $row->{applies} }) {
+		$src .= '  (applies' . join('', map { ' :' . $_ } @{ $row->{applies} }) . ")\n";
+	}
 	$src .= '  (returns "' . &_cap_lang_quote($row->{returns}) . "\")\n" if length($row->{returns} // '');
 	if (ref $row->{answers} eq 'ARRAY' && @{ $row->{answers} }) {
 		$src .= '  (answers' . join('', map { ' "' . &_cap_lang_quote($_) . '"' } @{ $row->{answers} }) . ")\n";

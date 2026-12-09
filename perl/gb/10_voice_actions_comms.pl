@@ -322,6 +322,7 @@ push @gb::app_actions_fallback, (
 	# new route speaks that console command over the websocket.
 	{
 		app => 'music', do => 'transport', kind => 'write',
+		applies => [qw(computer server mobile)],
 		method => 'post', route => '/manager/music/transport',
 		params => {
 			action => 'play, pause, resume, toggle, next, previous, stop, seek_percent, seek_time, seek_delta, chapter_next or chapter_prev; volume or mute on a named machine (required)',

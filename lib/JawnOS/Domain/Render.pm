@@ -617,37 +617,39 @@ sub destination_relay {
 	# Run an app's command on other machines: a POST to the machine's
 	# /manager/reset, which runs that machine's own command for the app and
 	# records its own appointment (exactly what a press there does). The
-	# destination is a signatorial from the remote machine list; 'all' fans out
-	# to every active machine. A named machine that cannot be reached directly is
-	# handed to the headless relay queue, which keeps trying through the mesh.
-	# Returns { ok, all, sent, expected, queued, label, uuid } so the caller can
-	# tell the device whether the movement landed.
+	# destination is a signatorial from the remote machine list, 'all', or a
+	# device type; `target` is the same idea in its structured form. A named
+	# machine that cannot be reached directly is handed to the headless relay
+	# queue, which keeps trying through the mesh.
+	# Returns { ok, all, sent, expected, queued, label, uuid, skipped } so the
+	# caller can tell the device whether the movement landed.
 	my $data = shift;
 	my $destination = $data->{'destination'};
 	my $app = $data->{'app'};
 	my $movement = $data->{'movement'} || 'command';
 	my $timestamp = $data->{'timestamp'} || &subs::rightNow();
 	my $me = &subs::signatorial_designer();
-	my $rms;
-	my $named = ($destination && $destination ne 'all') ? 1 : 0;
-	if (!$named) {
-		$rms = &subs::remote_machine_lister({ connection => 'active' });
-	}
-	else {
-		# A named destination is an instruction, not a hint. Its row's
-		# `connection` is only this machine's last guess at reachability - a
-		# phone hears no LAN beacons, and the reconnector may not have run since
-		# the peer rebooted - so an explicit target is still dialled while the
-		# roster calls it inactive. Gating on that flag made a watch press run on
-		# the machine holding the watch and never reach the machine it named.
-		$rms = &subs::remote_machine_lister({ signatorial => $destination });
-		# Prefer a row the roster believes is up; a mirror or a stale copy of the
-		# same machine may sit beside it.
-		$rms = [ sort {
-			(($b->{'connection'} || '') eq 'active') <=> (($a->{'connection'} || '') eq 'active')
-		} @{$rms} ] if ref $rms eq 'ARRAY';
-	}
-	$rms = [] unless ref $rms eq 'ARRAY';
+	# `target` is the newer, structured name; `destination` still accepts a
+	# signatorial, a type word or 'all'. A missing destination is every machine.
+	my $spec;
+	if (defined $data->{'target'}) { $spec = $data->{'target'} }
+	elsif (defined $destination && (ref $destination || length $destination)) { $spec = $destination }
+	else { $spec = 'all' }
+	my %target_opts = ref $data->{'target_opts'} eq 'HASH' ? %{ $data->{'target_opts'} } : ();
+	my $resolved = &subs::target_resolve($spec, %target_opts);
+	$resolved = { ok => 0, scope => 'all', type => '', name => '', targets => [], skipped => [], error => 'unknown_target' }
+		unless ref $resolved eq 'HASH';
+	my $scope = $resolved->{'scope'} || 'all';
+	my $named = ($scope eq 'machine') ? 1 : 0;
+	my $resolved_ok = $resolved->{'ok'} ? 1 : 0;
+	# A named destination is an instruction, not a hint. Its row's `connection`
+	# is only this machine's last guess at reachability - a phone hears no LAN
+	# beacons, and the reconnector may not have run since the peer rebooted - so
+	# target_resolve keeps an explicit target even while the roster calls it
+	# inactive, and prefers an active copy when the roster holds duplicates.
+	my $rms = [ grep { ref $_ eq 'HASH' && !$_->{'local'} } @{ $resolved->{'targets'} || [] } ];
+	$destination = $rms->[0]{'signatorial'}
+		if !defined $destination && $scope eq 'machine' && @{$rms};
 	# The movement every machine gets. Built once: the direct POST and the relay
 	# queue's later copy must carry exactly the same request.
 	my $form = {
@@ -676,6 +678,7 @@ sub destination_relay {
 	my $label;
 	my $considered = 0;
 	my $target_uuid;
+	my @skipped = @{ $resolved->{'skipped'} || [] };
 	foreach my $rm ( @{$rms} ) {
 		next unless ref $rm eq 'HASH';
 		my $sig = $rm->{'signatorial'};
@@ -683,11 +686,13 @@ sub destination_relay {
 		$considered++;
 		$target_uuid ||= $rm->{'uuid'} if $rm->{'uuid'};
 		unless ($rm->{'ip'}) {
+			push @skipped, { name => $sig, reason => 'no_address' };
 			$log->error('destination relay to ' . $sig . ' skipped: no address on its row') if $log;
 			next;
 		}
 		my $hop = &subs::remote_useragent_maker({ rm => $rm, signatorial => $sig });
 		unless ($hop && $hop->{'ua'} && $hop->{'manager'}) {
+			push @skipped, { name => $sig, reason => 'no_agent' };
 			$log->error('destination relay to ' . $sig . ' skipped: no signed agent for ' . ($rm->{'manager'} || '?')) if $log;
 			next;
 		}
@@ -705,18 +710,19 @@ sub destination_relay {
 		else {
 			my $why = $@ || ($res ? ('HTTP ' . $res->code) : 'no answer');
 			$why =~ s/\s+/ /g;
+			push @skipped, { name => $sig, reason => 'unreachable' };
 			$log->error('destination relay to ' . $sig . ' failed: ' . $why) if $log;
 		}
 	}
 	unless ($considered) {
-		$log->error('destination relay: no ' . ($named ? 'machine' : 'active machine') . ' matches ' . ($destination || 'all')) if $log;
+		$log->error('destination relay: no ' . ($named ? 'machine' : 'machine for ' . ($resolved->{'type'} || $scope)) . ' matches ' . ($destination || 'all')) if $log;
 	}
 	# A named machine that did not take the movement directly is left with the
 	# headless relay: the utility drains the queue through the mesh (often via
 	# the hub) and keeps trying while the peer is away. Running the command on
 	# the machine holding the watch would be the wrong machine.
 	my $queued = 0;
-	if ($named && !$sent && $target_uuid) {
+	if ($named && $resolved_ok && !$sent && $target_uuid) {
 		$queued = &subs::remote_relay_queue_push({
 			path => '/manager/reset',
 			method => 'post',
@@ -727,19 +733,20 @@ sub destination_relay {
 			attempts => 0,
 		});
 	}
-	# A queued named movement is not a failure: the relay will deliver it. An
-	# every-machine movement needs every active target to have taken it.
+	# A queued named movement is not a failure: the relay will deliver it. A
+	# fan-out (every machine, or a device type) needs every target to take it.
 	my $ok = $named
 		? (($sent > 0 || $queued) ? 1 : 0)
-		: (($considered > 0 && $sent >= $considered) ? 1 : 0);
+		: (($resolved_ok && $considered > 0 && $sent >= $considered) ? 1 : 0);
 	return {
 		ok => $ok,
-		all => $named ? 0 : 1,
+		all => ($scope eq 'all') ? 1 : 0,
 		sent => $sent,
 		expected => $considered,
 		queued => $queued,
 		label => $label,
 		uuid => $target_uuid,
+		skipped => \@skipped,
 	};
 }
 

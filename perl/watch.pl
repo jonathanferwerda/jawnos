@@ -590,18 +590,13 @@ get '/watch/measure' => sub($c) {
 
 		my $app = $b->{'app'};
 		my $settings = &subs::settings_grabber({ app => $app, settings => ['app_measures'] });
-		my $app_measures = eval { return decode_json $settings->{'app_measures'} } || [];
-		if (exists $app_measures->{$b->{'measure'}}->{'max'} && exists $app_measures->{$b->{'measure'}}->{'min'}) {
-			my $etotal = $emax - $emin;
-
-			my $estate = $measure - $emin;
-			my $eratio = $estate / $etotal;
-			my $total = $app_measures->{$b->{'measure'}}->{'max'} - $app_measures->{$b->{'measure'}}->{'min'};
-			my $state_total = $eratio * $total;
-
-			$measure = sprintf("%.3f", $state_total + $app_measures->{$b->{'measure'}}->{'min'});
-			my $state = $state_total / $total * 100;
-		}
+		my $app_measures = eval { return decode_json $settings->{'app_measures'} } || {};
+		$measure = &subs::pot_scale(
+			$b, $measure,
+			raw_min      => $emin,
+			raw_max      => $emax,
+			app_measures => $app_measures,
+		);
 
 		my $returner = &subs::edt_button_presser({
 			timestamp => $timestamp,

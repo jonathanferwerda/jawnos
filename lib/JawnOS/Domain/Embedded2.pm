@@ -825,4 +825,112 @@ sub name_change_history_start_only {
 	return \@out;
 }
 
+# --- pot scaling: the one place a raw reading becomes a value ----------------
+#
+# A pot reports a raw reading (usually 0..1024); an app measure's min/max is the
+# value that reading means. Two callers used to do that ratio by hand - the
+# watch route and the BLE bridge - so a per-pin calibration had nowhere to live.
+# This is the single scaler: the pin's own `calibration` wins, else the app
+# measure's min/max over the raw span the device reported. A pin with neither
+# passes its raw reading straight through. Pure: supplying `app_measures` avoids
+# a settings read, and nothing here writes.
+
+# ($pin, %opts) -> effective calibration hashref, or undef when there is none.
+# $pin is an operator_door entry (app, measure, calibration, inverted). %opts:
+# raw_min, raw_max, app_measures.
+sub _pot_calibration {
+	my ($pin, @rest) = @_;
+	my %opts = (@rest == 1 && ref $rest[0] eq 'HASH') ? %{ $rest[0] } : @rest;
+	$pin = {} unless ref $pin eq 'HASH';
+
+	my %cal;
+
+	# The app measure's range is the historical behaviour: the raw reading is a
+	# ratio across raw_min..raw_max mapped onto the measure's min..max.
+	my $measure = $pin->{'measure'};
+	if (defined $measure && $measure ne '') {
+		my $measures = $opts{'app_measures'};
+		if (!ref $measures) {
+			my $settings = eval {
+				&subs::settings_grabber({ app => $pin->{'app'}, settings => ['app_measures'] });
+			};
+			$measures = ref $settings eq 'HASH'
+				? eval { decode_json $settings->{'app_measures'} }
+				: undef;
+		}
+		my $m = ref $measures eq 'HASH' ? $measures->{$measure} : undef;
+		if (ref $m eq 'HASH' && defined $m->{'min'} && defined $m->{'max'}) {
+			my $opts_raw_min = $opts{'raw_min'};
+			my $opts_raw_max = $opts{'raw_max'};
+			$opts_raw_min = undef if defined $opts_raw_min && "$opts_raw_min" eq '';
+			$opts_raw_max = undef if defined $opts_raw_max && "$opts_raw_max" eq '';
+			%cal = (
+				raw_min   => defined $opts_raw_min ? $opts_raw_min : 0,
+				raw_max   => defined $opts_raw_max ? $opts_raw_max : 1024,
+				value_min => $m->{'min'},
+				value_max => $m->{'max'},
+			);
+		}
+	}
+
+	# A pin's own calibration wins field by field, so a partial blob still falls
+	# back to the app measure for whatever it does not set.
+	my $own = $pin->{'calibration'};
+	if (ref $own eq 'HASH') {
+		for my $key (qw(raw_min raw_max value_min value_max unit step invert)) {
+			$cal{$key} = $own->{$key} if exists $own->{$key} && defined $own->{$key};
+		}
+	}
+
+	return undef unless %cal;
+	$cal{'raw_min'} = 0    unless defined $cal{'raw_min'};
+	$cal{'raw_max'} = 1024 unless defined $cal{'raw_max'};
+	return \%cal;
+}
+
+# ($pin, $raw, %opts) -> numeric value. Applies the raw clamp, optional invert,
+# the linear map and optional step quantization, rounded to three decimals.
+sub pot_scale {
+	my ($pin, $raw, @rest) = @_;
+	my %opts = (@rest == 1 && ref $rest[0] eq 'HASH') ? %{ $rest[0] } : @rest;
+	$pin = {} unless ref $pin eq 'HASH';
+
+	my $number = qr/\A\s*[-+]?(?:\d+(?:\.\d*)?|\.\d+)\s*\z/;
+	return $raw unless defined $raw && !ref $raw && "$raw" =~ $number;
+
+	my $cal = &subs::_pot_calibration($pin, %opts);
+	return $raw unless ref $cal eq 'HASH';
+
+	my $raw_min   = defined $cal->{'raw_min'}   ? 0 + $cal->{'raw_min'}   : 0;
+	my $raw_max   = defined $cal->{'raw_max'}   ? 0 + $cal->{'raw_max'}   : 1024;
+	my $value_min = defined $cal->{'value_min'} ? 0 + $cal->{'value_min'} : 0;
+	my $value_max = defined $cal->{'value_max'} ? 0 + $cal->{'value_max'} : 100;
+
+	# A collapsed raw span has no slope to divide by; hold at the low value.
+	return 0 + sprintf('%.3f', $value_min) if $raw_max == $raw_min;
+
+	my $r = 0 + $raw;
+	$r = $raw_min if $r < $raw_min;
+	$r = $raw_max if $r > $raw_max;
+
+	# Inversion flips the reading inside its own span before the map, so a pot
+	# wired backwards still reports rising values.
+	my $invert = (defined $pin->{'inverted'} && $pin->{'inverted'})
+		|| (defined $cal->{'invert'} && $cal->{'invert'});
+	$r = $raw_max - ($r - $raw_min) if $invert;
+
+	my $value = $value_min
+		+ (($r - $raw_min) / ($raw_max - $raw_min)) * ($value_max - $value_min);
+
+	# Quantize to the nearest step from value_min, then round off float noise.
+	if (defined $cal->{'step'} && !ref $cal->{'step'} && "$cal->{'step'}" =~ $number) {
+		my $step = 0 + $cal->{'step'};
+		if ($step > 0) {
+			$value = $value_min
+				+ $step * int((($value - $value_min) / $step) + 0.5);
+		}
+	}
+	return 0 + sprintf('%.3f', $value);
+}
+
 1;

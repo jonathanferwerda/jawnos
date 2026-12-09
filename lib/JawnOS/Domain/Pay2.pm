@@ -722,8 +722,20 @@ sub volume_relay {
 		}
 	}
 	my $me = &signatorial_designer() || '';
-	my $named = ($target ne 'all' && $target ne 'self' && $target ne $me) ? $target : '';
-	my $local = ($target eq 'all' || $target eq 'self' || ($me && $target eq $me)) ? 1 : 0;
+	# Resolve the tap's target once. A relayed copy only needs to know whether
+	# this machine is in the set, so it resolves against an empty roster and
+	# never reads the peer list it will not fan out to.
+	my %resolve_opts = ref $opts->{'target_opts'} eq 'HASH' ? %{ $opts->{'target_opts'} } : ();
+	$resolve_opts{'rows'} = [] if $opts->{'relayed'} && !exists $resolve_opts{'rows'};
+	my $resolved = &subs::target_resolve($target, %resolve_opts);
+	$resolved = { ok => 0, scope => 'self', type => '', name => '', targets => [], skipped => [], error => 'unknown_target' }
+		unless ref $resolved eq 'HASH';
+	my @skipped = @{ $resolved->{'skipped'} || [] };
+	my $local = 0;
+	foreach my $picked ( @{ $resolved->{'targets'} || [] } ) {
+		next unless ref $picked eq 'HASH';
+		$local = 1 if $picked->{'local'};
+	}
 	my $applied = 0;
 	if ($local && defined $level) {
 		$applied = &clock_system_volume_set($level) ? 1 : 0;
@@ -734,22 +746,23 @@ sub volume_relay {
 	# the same active peers the "all" target uses and carry the tap there, with
 	# the delta left unresolved for a peer that has a sink. A tap that did apply
 	# locally is left alone, and a relayed copy never fans out again.
-	my $fallback = ($target eq 'self' && !$applied && !$opts->{'relayed'}) ? 1 : 0;
+	my $scope = $resolved->{'scope'} || '';
+	my $fallback = ($scope eq 'self' && !$applied && !$opts->{'relayed'}) ? 1 : 0;
 	my @peers;
 	unless ($opts->{'relayed'}) {
-		my $rms;
-		if ($named) { $rms = &remote_machine_lister({ signatorial => $named }); }
-		elsif ($target eq 'all' || $fallback) { $rms = &remote_machine_lister({ connection => 'active' }); }
-		else { $rms = []; }
-		# remote_machine_lister hands back a Mojo::Collection when it reads the
-		# rows (db_select->hashes), not a plain arrayref. Guarding this with
-		# ref eq 'ARRAY' threw the whole roster away, so a machine with no mixer
-		# (the phone) found no peers and answered "no mixer" for every tap.
-		foreach my $rm ( ref $rms ? @{$rms} : () ) {
-			next unless ref $rm eq 'HASH';
+		my @picked = grep { ref $_ eq 'HASH' && !$_->{'local'} } @{ $resolved->{'targets'} || [] };
+		if ($fallback) {
+			my $house = &subs::target_resolve('all', %resolve_opts);
+			@picked = grep { ref $_ eq 'HASH' && !$_->{'local'} }
+				@{ (ref $house eq 'HASH' ? $house->{'targets'} : []) || [] };
+		}
+		foreach my $rm ( @picked ) {
 			my $sig = $rm->{'signatorial'} || '';
 			next if !$sig || $sig eq $me;
-			next unless $rm->{'manager'};
+			unless ($rm->{'manager'}) {
+				push @skipped, { name => $sig, reason => 'no_manager' };
+				next;
+			}
 			push @peers, $rm;
 		}
 	}
@@ -757,7 +770,7 @@ sub volume_relay {
 	if (@peers) {
 		my %form = (
 			id => $id,
-			target => $target,
+			target => (ref $target ? ($scope eq 'type' ? ($resolved->{'type'} || 'all') : $scope) : $target),
 			relayed => 'yes',
 			signatorial => $me,
 		);
@@ -767,7 +780,7 @@ sub volume_relay {
 		if (defined $level) { $form{'volume'} = $level; }
 		else { $form{'delta'} = $delta; }
 		$result->{'forwarded'} = [ map { $_->{'signatorial'} } @peers ];
-		$log->info('volume relay: target=' . $target . ' peers=' . join(',', map { $_->{'signatorial'} } @peers)) if $log;
+		$log->info('volume relay: target=' . (ref $target ? $scope : $target) . ' peers=' . join(',', map { $_->{'signatorial'} } @peers)) if $log;
 		my $fanout = sub {
 			foreach my $rm (@peers) {
 				eval {
@@ -795,14 +808,21 @@ sub volume_relay {
 			};
 		}
 	}
+	$result->{'skipped'} = \@skipped if @skipped;
 	$result->{'ok'} = 1 if $applied || @peers;
 	unless ($result->{'ok'}) {
-		if ($local && defined $level) {
+		if (!$resolved->{'ok'}) {
+			$result->{'error'} = 'unknown_target';
+		}
+		elsif ($local && defined $level) {
 			# A sink was here and refused the level; "no mixer" would be a lie.
 			$result->{'error'} = 'the volume could not be set';
 		}
 		elsif ($local) {
 			$result->{'error'} = 'no mixer';
+		}
+		else {
+			$result->{'error'} = 'no target';
 		}
 	}
 	return $result;

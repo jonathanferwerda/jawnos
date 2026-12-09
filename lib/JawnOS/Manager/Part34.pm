@@ -205,7 +205,10 @@ sub embedded_grabber($c,$timestamp) {
 				comparison => $entry->{'comparison'},
 				name => $entry->{'name'},
 				media_kind => $entry->{'media_kind'},
-				media_machine => $entry->{'media_machine'}
+				media_machine => $entry->{'media_machine'},
+				prompt => $entry->{'prompt'},
+				action => $entry->{'action'},
+				calibration => $entry->{'calibration'}
 			};
 		}
 	}
@@ -423,7 +426,10 @@ sub embedded_pin_grabber($data) {
 			comparison => $op_d->{$syl . $n}->{'comparison'},
 			name => $op_d->{$syl . $n}->{'name'},
 			media_kind => $op_d->{$syl . $n}->{'media_kind'},
-			media_machine => $op_d->{$syl . $n}->{'media_machine'}
+			media_machine => $op_d->{$syl . $n}->{'media_machine'},
+			prompt => $op_d->{$syl . $n}->{'prompt'},
+			action => $op_d->{$syl . $n}->{'action'},
+			calibration => $op_d->{$syl . $n}->{'calibration'}
 		};
 
 		my $c = &subs::controller_builder();
