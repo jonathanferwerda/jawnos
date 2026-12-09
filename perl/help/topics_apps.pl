@@ -454,7 +454,7 @@ $topic{'health'} = {
 $topic{'power'} = {
 		title => 'Power', category => 'apps', app => 'power',
 		templates => [ 'templates/apps/power.html.ep', 'public/js/manager/power.js', 'public/js/manager/taskbar_power.js', 'templates/manager.html.ep', 'public/css/manager.css' ],
-		controls => [ 'Stop the pack charging at this percentage', 'Let JawnOS write the CPU and sleep settings', 'Keep the CPU under a temperature', 'Choose the CPU power ceiling', 'Choose the plan while plugged in', 'Store the plan for mains power', 'Apply the matching plan when the cable changes', 'Use the saved plan for the current source now' ],
+		controls => [ 'Stop the pack charging at this percentage', 'Let JawnOS write the CPU and sleep settings', 'Scale the CPU down when it gets hot', 'CPU power ceiling', 'Choose the plan while plugged in', 'Store the plan for mains power', 'Apply the matching plan when the cable changes', 'Use the saved plan for the current source now' ],
 		verified => '2026-12-08',
 		summary => 'Battery, CPU speed, the charge limit, saved power plans, sleep and display settings, and a low-battery guard for a computer or a controller.',
 		body => [
