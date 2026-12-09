@@ -504,9 +504,10 @@ to canvases; the guarded `/manager/office_app/file` route still supplies the byt
 `/manager/office_app` route and the client `windowMaker`, and PDF.js drew the PDF canvas. The
 start-menu/opener path that sends `window_maker=yes` still returns 500 on the table after the
 app-id, known-app and settings fixes; the plain route works. The table was left on the working
-line (v0.1.4956), with the fixtures and test windows removed. The next step is the live
-`window_maker=yes` path (app gate/window maker). The window title also reads **Office App**; pass
-`window_name => Office` when that path is fixed.
+line (v0.1.4956), with the fixtures and test windows removed. The action's own render/window eval logs nothing, so the failure is **before the action**
+(the app gate/route dispatch), not `windowMaker`; that gate is the next step. The window title also
+reads **Office App**; pass `window_name => Office` when the opener is fixed. The table was restored
+to the working line (v0.1.4959) with the fixtures and test windows removed.
 
 **App-id note (2026-12-09).** The table's house already has an `office` appointment app for its
 office inventory, so the new app is internally `office_app` and visibly **Office**; the route is
