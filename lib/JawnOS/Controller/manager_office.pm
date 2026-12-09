@@ -15,7 +15,7 @@ use Cwd qw(abs_path);
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_NOFOLLOW);
 use File::Slurp qw(read_file);
 use MIME::Base64 qw(decode_base64);
-use Mojo::JSON qw(decode_json encode_json);
+use Mojo::JSON qw(decode_json);
 
 # Shared by the document actions below (99963+): the pdf_save error shape, a
 # model decode that refuses anything but a JSON object, and the activity
@@ -42,7 +42,10 @@ my $office_file_activity = sub {
 			type          => $type,
 			timestamp     => &subs::rightNow(),
 			completed_row => 1,
-			file          => encode_json(defined $uuid ? [$uuid] : []),
+			# No file row: appointments.file is a list of file descriptors (the
+			# f/thumb/uuid shape log_reader_file_preparer reads), and a document
+			# id is not one. A document is its own record; this appointment is
+			# only the timeline entry, and an id here killed every timeline poll.
 		});
 		1;
 	};

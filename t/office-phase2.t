@@ -121,6 +121,8 @@ ok( length $uuid, 'the create mints a document uuid' );
 is( scalar(@filed), 1, 'the create files one activity appointment' );
 is( $filed[-1]->{'app'}, 'office_app', 'the activity is filed under office_app' );
 is( $filed[-1]->{'type'}, 'create', 'as a create' );
+ok( !exists $filed[-1]->{'file'},
+	'and carries no file: a document id is not a file descriptor' );
 
 my $read = office_call(99963, { uuid => $uuid });
 is( $read->{'json'}->{'document'}->{'title'}, 'Budget', 'the read carries the title' );

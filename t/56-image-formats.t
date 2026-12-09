@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Domain/Edt.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl templates/
+# tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Domain/Edt.pm lib/JawnOS/Domain/Log.pm lib/JawnOS/Domain/File.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Say.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl templates/
 # covers:    Captures from the Android camera arrive as whatever the OS wrote: .jpeg, .webp, .heic, .tif, sometimes .xcf.
 
 use strict;
@@ -36,7 +36,7 @@ my $part04 = read_file("$root/lib/JawnOS/Manager/Part04.pm");
 my $upload = read_file("$root/lib/JawnOS/Controller/manager_misc5.pm");
 my $app_file = read_file("$root/templates/apps/app_file.html.ep");
 
-subs::preload($_) for qw(log_reader_file_preparer file_media_information image_bridge_resize image_bridge_convert);
+subs::preload($_) for qw(log_reader_file_preparer appointment_file_rows file_media_information image_bridge_resize image_bridge_convert);
 
 # --- every common extension names its kind -----------------------------------
 my %kind = (
@@ -78,6 +78,21 @@ is( subs::media_file_type('/home/jawn/jpg_folder/photo'), undef,
 	my $sound = subs::log_reader_file_preparer({ f => 'music/song.MP3', uuid => 'u4' });
 	is( $sound->{'file_type'}, 'snd', 'audio is still audio' );
 }
+
+# --- a malformed appointments.file is not a file row -------------------------
+# The office activity writer used to put a document id in this column, and an
+# id is not a file object. One bad row must not kill the timeline poll, so a
+# non-object entry (a bare path, an id, or a lone object) is dropped before it
+# reaches log_reader_file_preparer.
+is_deeply( subs::appointment_file_rows('["FcOiDbX9LM0bBNKiVmuhA"]'), [],
+	'a document id is not a file row' );
+is_deeply( subs::appointment_file_rows('/home/jawn/notes.txt'), [],
+	'a bare path is not a file row' );
+is_deeply( subs::appointment_file_rows('{"f":"a.png","uuid":"u1"}'),
+	[ { f => 'a.png', uuid => 'u1' } ], 'a single object is one file row' );
+is( scalar @{ subs::appointment_file_rows('[{"f":"a.png"},{"f":"b.png"},"loose"]') }, 2,
+	'a list keeps its objects and drops the rest' );
+is_deeply( subs::appointment_file_rows(undef), [], 'no value is no row' );
 
 # --- which pictures need a preview -------------------------------------------
 is( subs::image_preview_needed('a.tiff'), 1,  'a TIFF needs a preview' );

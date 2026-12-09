@@ -21,6 +21,21 @@ our $logfile;
 our @appointments;
 our @results;
 
+# The appointments.file column is a JSON list of file objects (each one named
+# by the f/thumb/uuid fields log_reader_file_preparer reads). Older writers also
+# stored a single object, and some rows carry something else - a bare path, or
+# the document id the office activity writer used to put there. Only an object
+# is a file a view can draw; anything else is dropped so one malformed row can
+# never kill the whole poll (the timeline asks once a second).
+sub appointment_file_rows {
+	my ($raw) = @_;
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my $decoded = eval { return decode_json $raw } || [];
+	$decoded = [ $decoded ] if ref $decoded eq 'HASH';
+	return [] unless ref $decoded eq 'ARRAY';
+	return [ grep { ref $_ eq 'HASH' } @{$decoded} ];
+}
+
 sub log_reader {
 	my $disallowable = [];
 
@@ -648,11 +663,7 @@ sub log_reader {
 				push @{$a->{'files'}}, { file => $a->{'file'}, file_type => 'img' };
 			}
 			else {
-				my $files = eval { return decode_json $a->{'file'} } || [];
-				if (eval { $files->{'f'} }) {
-					$files = [ $files ];
-				}
-				foreach my $file (@{$files}) {
+				foreach my $file (@{ &subs::appointment_file_rows($a->{'file'}) }) {
 					push @{$a->{'files'}}, &subs::log_reader_file_preparer($file);
 				}
 			}
