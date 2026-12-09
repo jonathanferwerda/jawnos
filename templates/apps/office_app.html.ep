@@ -74,7 +74,7 @@
 	}
 	#office .office_pdf_toolbar button:hover { border-color: var(--accent, #3b7ddd); }
 	#office .office_pdf_toolbar button.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
-	#office .office_pdf_toolbar button:disabled { opacity: .45; cursor: default; }
+	#office .office_pdf_toolbar button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
 	#office .office_pdf_pageinfo { min-width: 4.5em; text-align: center; font-size: 12px; opacity: .8; }
 	#office .office_pdf_sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
 	#office .office_pdf_stage { display: flex; justify-content: flex-start; padding: 10px; min-height: 100%; }
@@ -87,7 +87,7 @@
 	}
 	#office .office_pdf_form[disabled] { opacity: .72; }
 	#office .office_pdf_overlay { position: absolute; inset: 0; pointer-events: none; }
-	#office .office_pdf_overlay.active { pointer-events: auto; cursor: crosshair; }
+	#office .office_pdf_overlay.active { pointer-events: auto; cursor: var(--jawnos-cursor-crosshair, crosshair); }
 	#office .office_pdf_text { position: absolute; pointer-events: none; white-space: pre-wrap; line-height: 1.2; color: #111; }
 	#office .office_pdf_highlight { position: absolute; pointer-events: none; background: rgba(255,230,0,.35); }
 	#office .office_pdf_ink { position: absolute; inset: 0; pointer-events: none; }
