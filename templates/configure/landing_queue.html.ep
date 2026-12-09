@@ -1,0 +1,49 @@
+<%# Configure -> Plat -> QA. The developer's landing queue, read on the machine
+    chosen for the nightly QA run. Live and the last few finished tickets are
+    always on the card; History is a drawer of 50 at a time, with a From/To
+    range and a 1,000-ticket splice. Every value is data, so the script writes
+    it with .text() and this template carries no ticket values as HTML. %>
+<% no warnings 'uninitialized'; %>
+<div class="cfg-card" id="landing_queue_card">
+	<div class="cfg-row" style="justify-content:space-between;">
+		<h3 style="margin:0;"><%= &subs::ui('Landing queue') %></h3>
+		<div class="cfg-actions" style="margin:0;">
+			<span id="landing_queue_source" class="cfg-note" style="margin:0 8px 0 0;"></span>
+			<button type="button" id="landing_queue_refresh" class="button"><%= &subs::ui('Refresh') %></button>
+		</div>
+	</div>
+	<p class="cfg-note" style="margin:6px 0 8px;">
+		<%= &subs::ui('The landing queue on the machine chosen for the nightly QA run, refreshed every thirty seconds; every screen in the house is told when it changes. The queue belongs to that machine\'s checkout, so a worker\'s own checkout has no queue to show.') %>
+	</p>
+	<div id="landing_queue_counts" class="cfg-note" style="margin:0 0 4px;"></div>
+	<div id="landing_queue_status" class="cfg-note" style="margin:0 0 8px;white-space:pre-wrap;"></div>
+	<div class="cfg-row" style="align-items:flex-start;gap:18px;">
+		<div style="flex:1 1 320px;min-width:260px;">
+			<h4 style="margin:0 0 4px;"><%= &subs::ui('Live') %></h4>
+			<div id="landing_queue_live" class="landing_queue_list"><%= &subs::ui('Loading…') %></div>
+		</div>
+		<div style="flex:1 1 320px;min-width:260px;">
+			<h4 style="margin:0 0 4px;"><%= &subs::ui('Last finished') %></h4>
+			<div id="landing_queue_recent" class="landing_queue_list"></div>
+		</div>
+	</div>
+	<div class="cfg-row" style="margin-top:10px;">
+		<button type="button" id="landing_queue_history_toggle" class="button"><%= &subs::ui('History') %></button>
+		<span id="landing_queue_history_status" class="cfg-note" style="margin:0 0 0 8px;"></span>
+	</div>
+	<div id="landing_queue_history" style="display:none;margin-top:8px;">
+		<div class="cfg-row" style="align-items:flex-end;gap:8px;flex-wrap:wrap;">
+			<label><%= &subs::ui('From') %><br><input type="datetime-local" id="landing_queue_start"></label>
+			<label><%= &subs::ui('To') %><br><input type="datetime-local" id="landing_queue_end"></label>
+			<button type="button" id="landing_queue_history_apply" class="button"><%= &subs::ui('Show') %></button>
+			<button type="button" id="landing_queue_history_clear" class="button"><%= &subs::ui('All time') %></button>
+		</div>
+		<div id="landing_queue_history_rows" class="landing_queue_rows" style="margin-top:8px;"></div>
+		<div class="cfg-row" style="margin-top:6px;align-items:center;">
+			<button type="button" id="landing_queue_history_prev" class="button"><%= &subs::ui('Previous 50') %></button>
+			<button type="button" id="landing_queue_history_next" class="button"><%= &subs::ui('Next 50') %></button>
+			<button type="button" id="landing_queue_history_splice" class="button"><%= &subs::ui('Next 1,000') %></button>
+			<span id="landing_queue_history_page" class="cfg-note" style="margin:0 0 0 8px;"></span>
+		</div>
+	</div>
+</div>

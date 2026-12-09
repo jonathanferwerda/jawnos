@@ -385,4 +385,84 @@ sub agent_tools_answer {
 	return { ok => 0, error => (length $error ? $error : $fallback) };
 }
 
+# GET /manager/agent_tools/landing_queue - the landing queue view in
+# Configure -> Plat -> QA. A person reads the queue on the machine chosen for
+# the nightly QA run; a peer asks that machine over the signed rail and is
+# answered from the queue it reached, never by hopping again.
+sub action_86208 {
+	my $c = shift;
+	my $caller = $c->param('signatorial') // '';
+	my $peer_ok = 0;
+	if (length $caller) {
+		my $rm = eval { &subs::peer_roster_row($caller) };
+		$peer_ok = ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm)
+			&& &subs::peer_allows($c, $rm, 'trusted')) ? 1 : 0;
+	}
+	unless ($c->session('authentication') eq 'approved' || $peer_ok) {
+		$c->render(json => { ok => 0, error => 'not signed in' }, status => 403);
+		return;
+	}
+
+	my $authority = &subs::land_queue_authority();
+	unless ($authority->{'ok'}) {
+		$c->render(json => { ok => 0, error => $authority->{'error'}, authority => $authority });
+		return;
+	}
+
+	my $history = $c->param('history') ? 1 : 0;
+	my $page = {
+		start  => $c->param('start'),
+		end    => $c->param('end'),
+		offset => $c->param('offset'),
+		limit  => $c->param('limit'),
+	};
+
+	# A peer is answered by the machine it reached. Only a person's request on
+	# a machine that is not the authority hops to the authority, and only for
+	# the page it asked for.
+	if (!$peer_ok && !$authority->{'local'} && $history) {
+		$c->render(json => &subs::land_queue_fetch({
+			target  => $authority->{'target'},
+			history => 1,
+			%{$page},
+		}));
+		return;
+	}
+
+	my $snap;
+	if ($peer_ok || $authority->{'local'}) {
+		$snap = &subs::land_queue_snapshot({ cache => 1, history => 1 });
+	}
+	else {
+		my $cached = &subs::land_queue_cache_read();
+		if (ref $cached eq 'HASH' && ref $cached->{'snapshot'} eq 'HASH'
+			&& (($cached->{'source'} // '') eq 'remote')
+			&& (&subs::rightNow() - ($cached->{'fetched_at'} // 0)) < 120) {
+			$snap = $cached->{'snapshot'};
+		}
+		else {
+			$snap = &subs::land_queue_fetch({ target => $authority->{'target'}, summary => 1 });
+		}
+	}
+	unless (ref $snap eq 'HASH' && $snap->{'ok'}) {
+		$c->render(json => {
+			ok => 0,
+			error => ($snap->{'error'} // 'the landing queue could not be read'),
+			authority => $authority,
+		});
+		return;
+	}
+	$snap->{'authority'} = $authority;
+
+	my $answer = &subs::land_queue_summary($snap);
+	$answer->{'authority'} = $authority;
+	$answer->{'page_size'} = &subs::land_queue_page_size();
+	$answer->{'splice_size'} = &subs::land_queue_splice_size();
+	if ($history) {
+		my $slice = &subs::land_queue_history($snap, %{$page});
+		$answer->{$_} = $slice->{$_} for keys %{$slice};
+	}
+	$c->render(json => $answer);
+}
+
 1;

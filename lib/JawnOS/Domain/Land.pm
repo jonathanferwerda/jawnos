@@ -1,0 +1,487 @@
+package subs;
+
+# Land: the landing queue's read-only view for Configure -> Plat -> QA.
+#
+# The queue is not a database table. It is one JSON ticket per landing in
+# `<git-common-dir>/land-queue`, written by scripts/land_lib.pl. The view reads
+# that directory on the machine chosen for the nightly QA run (the same machine
+# that owns the primary checkout), keeps a small snapshot in
+# `~/.president/land_queue.json`, and tells the screens when it changes.
+#
+# Two rules shape this module:
+#
+#   - Do not hand the raw queue to the browser. A ticket's `result.excerpt` is
+#     suite output and can contain arbitrary bytes; this keeps only the fields
+#     the card shows and sanitizes every string. It also never returns the full
+#     history in a thirty-second refresh.
+#   - Do not read the whole history on every tick. The directory's mtime is the
+#     cheap change signal: an unchanged directory reuses the cached snapshot,
+#     and a changed one is read once by the watcher, not by the request.
+#
+# The history is spliced: a single response is capped at 1,000 tickets and the
+# card pages 50 at a time, so a queue that grows for years stays bounded.
+
+use strict;
+use warnings;
+use utf8;
+
+use Cwd qw(abs_path);
+use Encode ();
+use File::Path qw(make_path);
+use IPC::Open3 qw(open3);
+use JSON::PP ();
+use Mojo::JSON qw(encode_json decode_json);
+use Symbol qw(gensym);
+
+my $HISTORY_PAGE   = 50;
+my $HISTORY_SPLICE = 1000;
+my $RECENT_LIMIT   = 8;
+my $CACHE_MAX_AGE  = 120;
+
+my @STATES = qw(queued running landed refused blocked superseded unknown);
+
+my $land_dir_memo;
+
+sub land_queue_cache_path {
+	my ($path) = @_;
+	return $path if defined $path && length $path;
+	return &subs::home('~/.president/land_queue.json');
+}
+
+sub land_queue_page_size { return $HISTORY_PAGE }
+sub land_queue_splice_size { return $HISTORY_SPLICE }
+
+# A string safe to keep and encode: valid characters, no controls, one line,
+# bounded. A ticket's reason can arrive as a byte string from a suite excerpt.
+sub land_queue_text {
+	my ($value) = @_;
+	return '' unless defined $value;
+	$value = "$value";
+	my $bytes = eval { Encode::encode('UTF-8', $value, Encode::FB_DEFAULT()) };
+	$bytes = $value unless defined $bytes;
+	my $text = eval { Encode::decode('UTF-8', $bytes, Encode::FB_DEFAULT()) };
+	$text = $value unless defined $text;
+	$text =~ s/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]//g;
+	$text =~ s/\s+/ /g;
+	$text =~ s/^\s+|\s+$//g;
+	$text = substr($text, 0, 500) . '...' if length($text) > 500;
+	return $text;
+}
+
+sub land_queue_number {
+	my ($value) = @_;
+	return 0 unless defined $value && $value =~ /^\d+(?:\.\d+)?$/;
+	return 0 + $value;
+}
+
+# Git without a shell, and without the environment variables a hook exports
+# into its children. A failure is (127, '') so a machine without git or a
+# checkout simply has no queue to show.
+sub land_queue_git {
+	my (@args) = @_;
+	local %ENV = %ENV;
+	delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
+	my $err = gensym;
+	my ($in, $out);
+	my $pid = eval { open3($in, $out, $err, 'git', @args) };
+	return (127, '') unless $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	close $out;
+	close $err;
+	waitpid($pid, 0);
+	return ($? >> 8, $stdout);
+}
+
+# One ticket per JSON file. JSON::PP rather than Mojo::JSON because a refusal
+# keeps raw suite bytes in result.excerpt; this view drops that field but the
+# file itself must still decode.
+sub land_queue_tickets {
+	my ($dir) = @_;
+	opendir(my $dh, $dir) or return [];
+	my @paths = map { "$dir/$_" } grep { /^\d+\.json$/ } readdir $dh;
+	closedir $dh;
+	my @tickets;
+	for my $path (@paths) {
+		open(my $fh, '<:raw', $path) or next;
+		local $/;
+		my $raw = <$fh>;
+		close $fh;
+		my $ticket = eval { JSON::PP->new->decode($raw) };
+		push @tickets, $ticket if ref $ticket eq 'HASH';
+	}
+	return [ sort {
+		($a->{'submitted_at'} // 0) <=> ($b->{'submitted_at'} // 0)
+			|| ($a->{'id'} // '') cmp ($b->{'id'} // '')
+	} @tickets ];
+}
+
+# The queue directory on this checkout, or undef when this machine has none.
+# Deliberately read-only: scripts/land_lib.pl's queue_dir() creates the folder,
+# and a view must not invent a landing queue on a machine that has none.
+sub land_queue_dir {
+	my ($dir) = @_;
+	return $dir if defined $dir && length $dir;
+	return $land_dir_memo if defined $land_dir_memo;
+	my ($rc, $root) = &land_queue_git('rev-parse', '--show-toplevel');
+	$root =~ s/\s+$// if defined $root;
+	return $land_dir_memo = '' unless $rc == 0 && defined $root && length $root;
+	my ($crc, $common) = &land_queue_git('rev-parse', '--path-format=absolute', '--git-common-dir');
+	$common =~ s/\s+$// if defined $common;
+	if ($crc != 0 || !defined $common || $common !~ m{^/}) {
+		($crc, $common) = &land_queue_git('rev-parse', '--git-common-dir');
+		$common =~ s/\s+$// if defined $common;
+		$common = abs_path($common) if $crc == 0 && defined $common && length $common && $common !~ m{^/};
+	}
+	return $land_dir_memo = '' if $crc != 0 || !defined $common || !length $common;
+	my $queue = "$common/land-queue";
+	$land_dir_memo = -d $queue ? $queue : '';
+	return length $land_dir_memo ? $land_dir_memo : undef;
+}
+
+# One ticket as the card holds it. No result, no excerpt, no worktree.
+sub land_queue_ticket {
+	my ($ticket) = @_;
+	return undef unless ref $ticket eq 'HASH';
+	my $state = lc($ticket->{'state'} // 'queued');
+	$state = 'unknown' unless grep { $_ eq $state } @STATES;
+	my $submitted = &land_queue_number($ticket->{'submitted_at'});
+	my $started   = &land_queue_number($ticket->{'started_at'});
+	my $finished  = &land_queue_number($ticket->{'finished_at'});
+	my $start     = $started || $submitted;
+	return {
+		id           => &land_queue_text($ticket->{'id'}),
+		state        => $state,
+		branch       => &land_queue_text($ticket->{'branch'}),
+		agent        => &land_queue_text($ticket->{'agent'}),
+		box          => &land_queue_text($ticket->{'box'}),
+		reason       => &land_queue_text($ticket->{'reason'}),
+		submitted_at => int($submitted),
+		started_at   => int($started),
+		finished_at  => int($finished),
+		start_time   => $start ? int($start) : 0,
+		end_time     => $finished ? int($finished) : 0,
+		position     => 0,
+		pid          => int($ticket->{'pid'} // 0),
+	};
+}
+
+# Read the queue and shape it. This is the only full read; the watcher calls it
+# when the directory's mtime changed, and a route calls it once if no snapshot
+# exists yet.
+sub land_queue_build {
+	my ($dir) = @_;
+	return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
+		live => [], recent => [], history => [], total => 0, history_total => 0,
+		generated_at => &rightNow(), source => 'local', dir => '' } unless defined $dir && -d $dir;
+	my $tickets = &land_queue_tickets($dir);
+	return { ok => 0, error => 'the landing queue could not be read' }
+		unless ref $tickets eq 'ARRAY';
+
+	my %counts = map { $_ => 0 } @STATES;
+	my (@history, @live);
+	foreach my $ticket ( @{$tickets} ) {
+		my $row = &land_queue_ticket($ticket) or next;
+		$counts{ $row->{'state'} }++;
+		push @history, $row;
+		push @live, $row if $row->{'state'} eq 'queued' || $row->{'state'} eq 'running';
+	}
+
+	@live = sort {
+		($a->{'submitted_at'} <=> $b->{'submitted_at'}) || ($a->{'id'} cmp $b->{'id'})
+	} @live;
+	my $position = 0;
+	$_->{'position'} = ++$position for @live;
+
+	@history = sort {
+		my $at = $a->{'finished_at'} || $a->{'start_time'} || 0;
+		my $bt = $b->{'finished_at'} || $b->{'start_time'} || 0;
+		($bt <=> $at) || ($b->{'id'} cmp $a->{'id'})
+	} @history;
+
+	my @recent = grep { $_->{'state'} ne 'queued' && $_->{'state'} ne 'running' } @history;
+	splice @recent, $RECENT_LIMIT if @recent > $RECENT_LIMIT;
+
+	return {
+		ok            => 1,
+		counts        => \%counts,
+		live          => \@live,
+		recent        => \@recent,
+		history       => \@history,
+		total         => scalar(@history),
+		history_total => scalar(@history),
+		generated_at  => &rightNow(),
+		source        => 'local',
+		dir           => $dir,
+	};
+}
+
+# The snapshot, reused from the cache while the directory has not moved. The
+# cache's mtime check is what keeps a quiet queue free: an unchanged directory
+# never pays for decoding 2,000 tickets.
+sub land_queue_snapshot {
+	my %opts = ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
+	my $dir = defined $opts{'dir'} && length $opts{'dir'}
+		? $opts{'dir'} : &land_queue_dir();
+	my $now = &rightNow();
+	unless (defined $dir && length $dir) {
+		return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
+			live => [], recent => [], history => [], total => 0, history_total => 0,
+			generated_at => $now, source => 'local', dir => '' };
+	}
+	my $mtime = (stat($dir))[9] // 0;
+	my $path  = $opts{'cache_path'};
+	if ($opts{'cache'}) {
+		my $cached = &land_queue_cache_read($path);
+		if (ref $cached eq 'HASH' && ref $cached->{'snapshot'} eq 'HASH'
+			&& (($cached->{'source'} // '') eq 'local')
+			&& (($cached->{'dir'} // '') eq $dir)
+			&& (($cached->{'dir_mtime'} // -1) == $mtime)) {
+			return $cached->{'snapshot'};
+		}
+	}
+	my $snap = &land_queue_build($dir);
+	return $snap unless $snap->{'ok'};
+	$snap->{'dir'}       = $dir;
+	$snap->{'dir_mtime'} = $mtime;
+	$snap->{'generated_at'} = $now;
+	$snap->{'source'}    = 'local';
+	&land_queue_cache_write($snap, &land_queue_signature($snap), $path) if $opts{'cache'};
+	return $snap;
+}
+
+# A page of history, newest first. A range narrows it to tickets whose start is
+# inside it. limit is clamped to the splice size; the card pages 50 at a time.
+sub land_queue_history {
+	my ($snap, %opts) = @_;
+	my @rows = ref $snap eq 'HASH' && ref $snap->{'history'} eq 'ARRAY'
+		? @{ $snap->{'history'} } : ();
+	my $start = $opts{'start'};
+	$start = undef unless defined $start && $start =~ /^\d+$/ && $start > 0;
+	my $end = $opts{'end'};
+	$end = undef unless defined $end && $end =~ /^\d+$/ && $end > 0;
+	@rows = grep { ($_->{'start_time'} || 0) >= $start } @rows if defined $start;
+	@rows = grep { ($_->{'start_time'} || 0) <= $end } @rows if defined $end;
+
+	my $total = scalar(@rows);
+	my $limit = $opts{'limit'};
+	$limit = $HISTORY_PAGE unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+	$limit = $HISTORY_SPLICE if $limit > $HISTORY_SPLICE;
+	my $offset = $opts{'offset'};
+	$offset = 0 unless defined $offset && $offset =~ /^\d+$/ && $offset > 0;
+	$offset = $total if $offset > $total;
+
+	my @page;
+	if ($offset < $total) {
+		my $last = $offset + $limit - 1;
+		$last = $total - 1 if $last > $total - 1;
+		@page = @rows[$offset .. $last];
+	}
+	return {
+		ok            => 1,
+		history       => \@page,
+		history_total => $total,
+		history_offset => $offset,
+		history_limit  => $limit,
+		history_splice => $HISTORY_SPLICE,
+		history_next   => ($offset + $limit < $total ? $offset + $limit : undef),
+		(defined $start ? (history_start => $start) : ()),
+		(defined $end   ? (history_end   => $end)   : ()),
+	};
+}
+
+# What a thirty-second refresh needs: counts, the live tickets, the last few
+# finished ones, and the timestamps. History is a separate, on-demand request.
+sub land_queue_summary {
+	my ($snap) = @_;
+	$snap = {} unless ref $snap eq 'HASH';
+	return {
+		ok            => ($snap->{'ok'} // 1),
+		empty         => ($snap->{'empty'} ? 1 : 0),
+		counts        => $snap->{'counts'} || { map { $_ => 0 } @STATES },
+		live          => $snap->{'live'} || [],
+		recent        => $snap->{'recent'} || [],
+		total         => ($snap->{'total'} // 0),
+		history_total => ($snap->{'history_total'} // 0),
+		generated_at  => ($snap->{'generated_at'} || 0),
+		source        => ($snap->{'source'} || ''),
+		dir           => ($snap->{'dir'} || ''),
+		dir_mtime     => ($snap->{'dir_mtime'} || 0),
+		($snap->{'error'} ? (error => $snap->{'error'}) : ()),
+	};
+}
+
+# A cheap identity for "did the queue change". The card never needs the exact
+# delta; a changed count, branch id or finished row is enough to tell the house.
+sub land_queue_signature {
+	my ($snap) = @_;
+	$snap = {} unless ref $snap eq 'HASH';
+	my $counts = $snap->{'counts'} || {};
+	my $live = join(',', map { ($_->{'id'} // '') . ':' . ($_->{'state'} // '') }
+		@{ $snap->{'live'} || [] });
+	my $recent = join(',', map { ($_->{'id'} // '') . ':' . ($_->{'state'} // '') }
+		@{ $snap->{'recent'} || [] });
+	return join('|',
+		map { "$_=" . ($counts->{$_} // 0) } @STATES,
+		($snap->{'total'} // 0),
+		($snap->{'history_total'} // 0),
+		$live,
+		$recent,
+	);
+}
+
+# The machine chosen for the nightly QA run owns the queue. An empty setting,
+# the literal none and this machine's own signatorial all mean the local
+# checkout; a remote signatorial must resolve through the same roster and the
+# same computer/server rule the QA picker uses.
+sub land_queue_authority {
+	my $value = eval { &qa_nightly_device() };
+	$value = '' unless defined $value;
+	my $self = eval { &signatorial_designer() } // '';
+	my $host = eval { &machine_hostname() } // '';
+	if (!length $value || $value eq 'none' || (length $self && $value eq $self)) {
+		return {
+			ok => 1, local => 1,
+			signatorial => $self,
+			hostname => $host,
+			label => ($host || 'this machine'),
+			qa_nightly => $value,
+			off => ($value eq 'none' ? 1 : 0),
+		};
+	}
+	my $target = eval { &qa_target_lookup($value) };
+	if (ref $target eq 'HASH' && !$target->{'local'}) {
+		my $label = $target->{'hostname'} || $target->{'fqdn'} || $target->{'signatorial'} || $value;
+		return {
+			ok => 1, local => 0,
+			target => $target,
+			signatorial => $target->{'signatorial'},
+			hostname => $label,
+			label => $label,
+			qa_nightly => $value,
+		};
+	}
+	return {
+		ok => 0,
+		error => 'the QA nightly machine is not in the house roster',
+		qa_nightly => $value,
+	};
+}
+
+# Ask the authority over the signed peer rail. The authority's route verifies
+# the pinned signature and answers from its own queue; this machine never needs
+# a session cookie or an ssh login.
+sub land_queue_fetch {
+	my %opts = ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
+	my $target = $opts{'target'};
+	return { ok => 0, error => 'no landing authority was named' }
+		unless ref $target eq 'HASH' && ($target->{'signatorial'} // '') =~ /^[0-9a-f]{16,64}$/i;
+	my $hop_row = { %{$target} };
+	delete $hop_row->{'cookie'};
+	my $hop = eval { &remote_useragent_maker({ signatorial => $target->{'signatorial'}, rm => $hop_row }) };
+	return { ok => 0, error => 'no route to the landing authority' }
+		unless $hop && $hop->{'ua'} && $hop->{'manager'};
+	my $sign = eval { &signatorial_designer() } // '';
+	return { ok => 0, error => 'this machine has no signatorial' } unless length $sign;
+
+	my @query = ( 'peer=1', 'signatorial=' . $sign );
+	push @query, 'summary=1' if $opts{'summary'};
+	if ($opts{'history'}) {
+		my $limit = $opts{'limit'};
+		$limit = $HISTORY_PAGE unless defined $limit && $limit =~ /^\d+$/ && $limit > 0;
+		$limit = $HISTORY_SPLICE if $limit > $HISTORY_SPLICE;
+		my $offset = $opts{'offset'};
+		$offset = 0 unless defined $offset && $offset =~ /^\d+$/ && $offset > 0;
+		push @query, 'history=1', 'offset=' . $offset, 'limit=' . $limit;
+		push @query, 'start=' . int($opts{'start'})
+			if defined $opts{'start'} && $opts{'start'} =~ /^\d+$/ && $opts{'start'} > 0;
+		push @query, 'end=' . int($opts{'end'})
+			if defined $opts{'end'} && $opts{'end'} =~ /^\d+$/ && $opts{'end'} > 0;
+	}
+	my $url = $hop->{'manager'} . '/manager/agent_tools/landing_queue?' . join('&', @query);
+	my $res = eval { $hop->{'ua'}->inactivity_timeout(15)->get($url)->result };
+	return { ok => 0, error => 'the landing authority did not answer' } unless $res;
+	my $body = eval { decode_json($res->body) };
+	return $body if ref $body eq 'HASH';
+	return { ok => 0, error => 'the landing authority refused the request (is this machine paired with it?)' };
+}
+
+sub land_queue_cache_read {
+	my ($path) = @_;
+	$path = &land_queue_cache_path($path);
+	return undef unless defined $path && -e $path;
+	open(my $fh, '<:raw', $path) or return undef;
+	local $/;
+	my $raw = <$fh>;
+	close $fh;
+	my $data = eval { decode_json($raw) };
+	return ref $data eq 'HASH' ? $data : undef;
+}
+
+sub land_queue_cache_write {
+	my ($snap, $signature, $path) = @_;
+	return 0 unless ref $snap eq 'HASH';
+	$path = &land_queue_cache_path($path);
+	my ($dir) = $path =~ m{^(.*)/[^/]+$};
+	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
+	my $cache = {
+		signature   => ($signature // &land_queue_signature($snap)),
+		generated_at => ($snap->{'generated_at'} || &rightNow()),
+		fetched_at  => ($snap->{'fetched_at'} || &rightNow()),
+		source      => ($snap->{'source'} || 'local'),
+		authority   => $snap->{'authority'},
+		dir         => ($snap->{'dir'} || ''),
+		dir_mtime   => ($snap->{'dir_mtime'} || 0),
+		snapshot    => $snap,
+	};
+	my $json = eval { encode_json($cache) };
+	return 0 unless defined $json;
+	my $tmp = "$path.$$.tmp";
+	open(my $fh, '>:raw', $tmp) or return 0;
+	print $fh $json;
+	close $fh;
+	return rename($tmp, $path) ? 1 : 0;
+}
+
+# The thirty-second watcher. On the QA machine it reads the local queue and
+# writes the snapshot; on every other computer or server it asks the QA machine
+# over the signed rail. A changed queue sends the local "changed" nudge, so
+# every tab on that manager refreshes, and each machine's watcher does the same
+# for its own screens. That is the house broadcast without a frame flood.
+sub land_queue_watch_tick {
+	my $kind = eval { &device_setter() } // '';
+	return 'land queue: not a computer or server' unless &qa_device_kind_eligible($kind);
+	my $authority = &land_queue_authority();
+	return 'land queue: ' . ($authority->{'error'} || 'no authority') unless $authority->{'ok'};
+
+	my $snap;
+	if ($authority->{'local'}) {
+		$snap = &land_queue_snapshot({ cache => 1, history => 1 });
+	}
+	else {
+		$snap = &land_queue_fetch({ target => $authority->{'target'}, summary => 1 });
+	}
+	return 'land queue: ' . ($snap->{'error'} || 'no answer')
+		unless ref $snap eq 'HASH' && $snap->{'ok'};
+
+	$snap->{'authority'} = $authority;
+	$snap->{'source'} = $authority->{'local'} ? 'local' : 'remote';
+	$snap->{'fetched_at'} = &rightNow();
+	my $signature = &land_queue_signature($snap);
+	my $cached = &land_queue_cache_read();
+	my $changed = !$cached
+		|| (($cached->{'signature'} // '') ne $signature)
+		|| (($cached->{'source'} // '') ne $snap->{'source'});
+	my $needs_write = $changed
+		|| ($authority->{'local'} && (($cached->{'dir_mtime'} // -1) != ($snap->{'dir_mtime'} // -2)));
+	&land_queue_cache_write($snap, $signature) if $needs_write;
+	eval { &Websocket::send('tab', { land_queue => 'changed' }) } if $changed;
+
+	my $counts = $snap->{'counts'} || {};
+	my $live = ($counts->{'queued'} // 0) + ($counts->{'running'} // 0);
+	return 'land queue: ' . $live . ' live, ' . ($changed ? 'changed' : 'unchanged');
+}
+
+1;

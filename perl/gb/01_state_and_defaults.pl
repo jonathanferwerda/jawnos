@@ -126,6 +126,9 @@ our $timeouts = {
 	# own minute instead of waking with a pool (the Fast pool's fifteen minutes
 	# once held a relayed change for a quarter of an hour).
 	'remote_relay' => { interval => 60, toggle => 'on', timeout => 120 },
+	# The landing queue view: read the queue on the QA nightly machine every
+	# thirty seconds, keep a small snapshot and nudge this machine's screens.
+	'land_queue_watch' => { interval => 30, toggle => 'on', timeout => 45 },
 	'htop' => { interval => 40, toggle => 'off', timeout => 360, group => 'fast' },
 	'git_sync' => { interval => 30 * 60, toggle => 'on', timeout => 180, group => 'slow' },
 	# Agent worktrees are scratch once their work is on the trunk; nothing else

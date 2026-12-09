@@ -658,6 +658,13 @@ sub utility_functions() {
 			return $@ ? 'firmware: sweep failed: ' . $@ : $line;
 		};
 
+		# The landing queue view: the watcher reads the QA nightly machine's queue
+		# and nudges this machine's screens when it changes. A phone or tablet
+		# skips it; the card still reads on demand.
+		$gb::timeouts->{'land_queue_watch'}->{'subroutine'} = sub {
+			return eval { &subs::land_queue_watch_tick() } // 'land queue: no answer';
+		};
+
 		$gb::timeouts->{'headless_browser'}->{'subroutine'} = sub {
 			eval { &subs::headless_browser(); };
 		};

@@ -482,6 +482,10 @@ function wsMessageDispatch(raw) {
 			console.log(data);
 			if (typeof terminalDataReceiver === 'function') { terminalDataReceiver(data); }
 		}
+		else if ( data['land_queue'] ) {
+
+			if (typeof landQueueNudge === 'function') { landQueueNudge(); }
+		}
 		else if ( data['utility_controller'] ) {
 			
 			if (!$(document.activeElement).is('.utility_controller') && $('#utility_controls').is(':visible')) {

@@ -475,6 +475,10 @@ Manager::app->hook(before_dispatch => sub {
 		$path eq '/manager/configure/qa_device_ready' ||
 		$path eq '/manager/configure/qa_schedule' ||
 		$path eq '/manager/configure/qa_reports' ||
+		# the landing queue card on a machine that is not the authority asks the
+		# QA nightly machine for the queue over the same bare signed rail; the
+		# route peer_verifies the caller and answers from the queue it reached
+		$path eq '/manager/agent_tools/landing_queue' ||
 		# the house address book: a machine reports where it is when it boots,
 		# changes network or wakes, a relay carries a signed notice for a peer that
 		# cannot reach the server, and a machine asks where a peer is now. All three
