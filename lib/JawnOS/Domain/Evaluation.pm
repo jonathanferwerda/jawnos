@@ -1209,6 +1209,62 @@ sub ai_text_to_speech_result {
 	return ($bytes, $mime || 'audio/wav', undef);
 }
 
+# The same speech request, read as a stream: audio bytes are handed to $write as
+# they arrive, so a player or a watch can start before the provider finishes.
+# Returns (1, undef) when audio was written, (undef, $error) when nothing usable
+# arrived. Cloudflare's MeloTTS/Aura answer is JSON with base64, not an audio
+# stream, so it is decoded whole and written once - the caller's full-file
+# fallback, kept here so every provider takes one path.
+sub ai_text_to_speech_stream {
+	my ($text, $model, $opts, $write) = @_;
+	$opts ||= {};
+	return (undef, 'no audio writer') unless ref $write eq 'CODE';
+	my ($provider) = &ai_tts_provider($model);
+	return (undef, 'no speech model is set (Configure, Plat, Audio)')
+		unless $provider && defined $text && length $text;
+	my $req = eval { &ai_text_to_speech_request($model, $text, $opts) };
+	return (undef, "no $provider key is set (Configure, Plat, Provider access)")
+		unless ref $req eq 'HASH';
+	# Workers AI answers JSON (base64 audio), so it cannot stream: decode it and
+	# write the one blob. This is the full-file fallback inside the stream API.
+	if (($req->{'decode'} || '') eq 'json_audio') {
+		my ($bytes, undef, $err) = &ai_text_to_speech_result($text, $model, $opts);
+		return (undef, $err || 'the speech model returned nothing')
+			unless defined $bytes && length $bytes;
+		$write->($bytes);
+		return (1, undef);
+	}
+	my $ua = Mojo::UserAgent->new(connect_timeout => 6, inactivity_timeout => 20, request_timeout => 60);
+	my $tx = $ua->build_tx(POST => $req->{'url'} => $req->{'headers'} => json => $req->{'payload'});
+	my $wrote = 0;
+	# Chunks are only the audio: a provider that answered with an error (or a
+	# JSON body) leaves $wrote at zero and is handled after the response ends.
+	$tx->res->content->on(read => sub {
+		my (undef, $chunk) = @_;
+		return unless defined $chunk && length $chunk;
+		return unless $tx->res->is_success;
+		my $type = $tx->res->headers->content_type || '';
+		return unless $type =~ m{^audio/}i || $type =~ m{octet-stream}i;
+		$wrote += length $chunk;
+		$write->($chunk);
+	});
+	$ua->start($tx);
+	return (undef, 'could not reach ' . $req->{'provider'} . ': ' . $tx->error->{'message'})
+		if $tx->error;
+	my $res = $tx->res;
+	unless ($res->is_success) {
+		return (undef, 'the speech model answered ' . $res->code . ': '
+			. substr(($res->body || ''), 0, 200));
+	}
+	return (1, undef) if $wrote;
+	# No audio content-type (or no body chunks): a JSON wrapper or an empty
+	# answer. Decode it whole, the same shape the full-file call uses.
+	my ($bytes, undef, $err) = &ai_tts_decode_body($res->headers->content_type, $res->body);
+	return (undef, $err || 'the speech model returned nothing') unless defined $bytes && length $bytes;
+	$write->($bytes);
+	return (1, undef);
+}
+
 # Google Veo, the video-generation job: submit a prompt, poll the long-running
 # operation until it is done, then fetch the file it names. Returns
 # ($bytes, $mime, $error), the same shape as the other generators.

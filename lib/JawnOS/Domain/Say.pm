@@ -459,6 +459,93 @@ sub say_broadcast_wav {
 	return 1;
 }
 
+# The browser's voice as it is made: a start frame names the sample rate, each
+# chunk carries raw PCM, and an end frame closes it. A page without stream
+# support still gets the whole-file `speech` frame from say_broadcast_wav.
+sub say_broadcast_pcm_start {
+	my ($rate) = @_;
+	$rate = 8000 unless defined $rate && $rate =~ /^\d+$/;
+	&Websocket::send('server', { type => 'speech_start', rate => $rate });
+	return 1;
+}
+
+sub say_broadcast_pcm_chunk {
+	my ($pcm) = @_;
+	return 0 unless defined $pcm && length $pcm;
+	&Websocket::send('server', { type => 'speech_chunk', audio => encode_base64($pcm, '') });
+	return 1;
+}
+
+sub say_broadcast_pcm_end {
+	&Websocket::send('server', { type => 'speech_end' });
+	return 1;
+}
+
+# Cloud speech into the local player at the rate the whole-file path uses.
+# Returns 1 when any audio was heard, 0 so say_speak runs that full path.
+sub _speak_cloud_to_player {
+	my ($text, $spec, $opts, $rate) = @_;
+	my @argv = JawnOS::Platform::Audio::player_stream_argv($rate, 1);
+	return 0 unless @argv;
+	my $player;
+	return 0 unless open($player, '|-', @argv);
+	my $played = 0;
+	local $SIG{'PIPE'} = 'IGNORE';   # a dead sink is not this turn's failure
+	&_cloud_pcm_stream($text, $spec->{'model'}, $opts, $rate, sub {
+		$played += length $_[0];
+		print {$player} $_[0];
+	});
+	close $player;
+	return $played ? 1 : 0;
+}
+
+# The same for local piper, whose raw output is already the model's own rate.
+sub _speak_piper_to_player {
+	my ($text, $pick) = @_;
+	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts($pick);
+	return 0 unless $argv && $model;
+	my @play = JawnOS::Platform::Audio::player_stream_argv($rate, 1);
+	return 0 unless @play;
+	my $player;
+	return 0 unless open($player, '|-', @play);
+	my $played = 0;
+	local $SIG{'PIPE'} = 'IGNORE';
+	&_piper_pcm_stream($text, $argv, $espeak, $model, $rate, $rate, '', sub {
+		$played += length $_[0];
+		print {$player} $_[0];
+	});
+	close $player;
+	return $played ? 1 : 0;
+}
+
+# No local player (Windows): the page is the speaker, and it takes the same
+# start/chunk/end frames as the watch/deck receive over BLE.
+sub _speak_cloud_to_browser {
+	my ($text, $spec, $opts, $rate) = @_;
+	&say_broadcast_pcm_start($rate);
+	my $played = 0;
+	&_cloud_pcm_stream($text, $spec->{'model'}, $opts, $rate, sub {
+		$played += length $_[0];
+		&say_broadcast_pcm_chunk($_[0]);
+	});
+	&say_broadcast_pcm_end();
+	return $played ? 1 : 0;
+}
+
+sub _speak_piper_to_browser {
+	my ($text, $pick) = @_;
+	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts($pick);
+	return 0 unless $argv && $model;
+	&say_broadcast_pcm_start($rate);
+	my $played = 0;
+	&_piper_pcm_stream($text, $argv, $espeak, $model, $rate, $rate, '', sub {
+		$played += length $_[0];
+		&say_broadcast_pcm_chunk($_[0]);
+	});
+	&say_broadcast_pcm_end();
+	return $played ? 1 : 0;
+}
+
 # The speaking, with no event loop of its own to reset. say_it runs it in a
 # child - a fork on Unix, perl/subprocessor_worker.pl on a box without fork -
 # because a request may speak and still have to answer (Leave says goodbye).
@@ -473,8 +560,19 @@ sub say_speak {
 	# A cloud voice (Configure, Misc, Speech: the TTS options) synthesizes through
 	# the provider. On any failure the reply falls through to the house piper.
 	if (($spec->{'engine'} || '') eq 'cloud') {
-		my ($bytes, $mime, $err) = &subs::ai_text_to_speech_result($text, $spec->{'model'},
-			&subs::say_cloud_mood_options($spec->{'model'}, &subs::say_prosody_profile()));
+		my $opts = &subs::say_cloud_mood_options($spec->{'model'}, &subs::say_prosody_profile());
+		# A local player can start on the first bytes. A mobile device plays a
+		# file through its bridge, and a browser that cannot stream falls through
+		# to the whole-file frame below.
+		if ($device ne 'mobile') {
+			if (JawnOS::Platform::Audio::player_available()) {
+				return if &_speak_cloud_to_player($text, $spec, $opts, 22050);
+			}
+			else {
+				return if &_speak_cloud_to_browser($text, $spec, $opts, 22050);
+			}
+		}
+		my ($bytes, $mime, $err) = &subs::ai_text_to_speech_result($text, $spec->{'model'}, $opts);
 		if (defined $bytes && length $bytes) {
 			my $tmp_dir = $gb::tmp_dir || JawnOS::Platform::Paths::tmp_dir();
 			my $in = $tmp_dir . '/jawn_say_cin_' . &subs::random_string_creator(10);
@@ -505,6 +603,17 @@ sub say_speak {
 	# Piper first, on every device, so the voice is uniform wherever it can
 	# run: the models are shared (voice_sync), only the binary is per-device.
 	if (($spec->{'engine'} || '') eq 'piper') {
+		# A mood's phrased render needs the whole clip (per-sentence pacing and a
+		# breath between), so streaming carries the plain voice; the full path
+		# below keeps the phrased one.
+		if ($device ne 'mobile' && !length &subs::say_prosody_profile()) {
+			if (JawnOS::Platform::Audio::player_available()) {
+				return if &_speak_piper_to_player($text, $pick);
+			}
+			else {
+				return if &_speak_piper_to_browser($text, $pick);
+			}
+		}
 		my $wav = &subs::say_render_wav($text, $pick);
 		if ($wav) {
 			# A machine with no shell player (Windows) has no sink to fork:
@@ -654,11 +763,13 @@ sub piper_pcm_8k {
 	return ($? == 0 && length $pcm) ? $pcm : undef;
 }
 
-# Any container ffmpeg reads (the cloud hands back mp3 or wav) -> the same
-# 8 kHz mono s16le PCM the reply paths have always streamed.
-sub transcode_pcm_8k {
-	my ($bytes) = @_;
+# Any container ffmpeg reads (the cloud hands back mp3 or wav) -> mono s16le
+# PCM at the rate the caller's sink wants. The reply paths ask for 8 kHz (the
+# watch's speaker); the local player keeps the fuller band it always had.
+sub transcode_pcm_rate {
+	my ($bytes, $rate) = @_;
 	return undef unless defined $bytes && length $bytes;
+	$rate = 8000 unless defined $rate && $rate =~ /^\d+$/;
 	require IPC::Open3;
 	require Symbol;
 	my $err = Symbol::gensym();
@@ -666,7 +777,7 @@ sub transcode_pcm_8k {
 	my $pid = eval {
 		IPC::Open3::open3($pin, $pout, $err, 'ffmpeg',
 			'-nostdin', '-loglevel', 'error', '-i', '-',
-			'-f', 's16le', '-ar', '8000', '-ac', '1', '-')
+			'-f', 's16le', '-ar', $rate, '-ac', '1', '-')
 	};
 	return undef unless $pid;
 	binmode($pin);
@@ -678,6 +789,11 @@ sub transcode_pcm_8k {
 	close $err;
 	waitpid($pid, 0);
 	return ($? == 0 && length $pcm) ? $pcm : undef;
+}
+
+# The reply paths' long-standing 8 kHz shape.
+sub transcode_pcm_8k {
+	return &transcode_pcm_rate($_[0], 8000);
 }
 
 # ---------------------------------------------------------------------------
@@ -1070,6 +1186,124 @@ sub crew_say_render {
 	return (defined $pcm && length $pcm) ? $pcm : undef;
 }
 
+# The whole clip's size is unknown while it is being made; the watch uses a
+# total to decide how much to preload and the deck sizes its buffer from it.
+# 8 kHz mono s16 is 16 kB/s, and 1600 bytes per character is a generous upper
+# bound for speech (both firmwares clamp it), so a streamed reply never asks
+# for less room than it needs.
+sub reply_pcm_estimate {
+	my ($text) = @_;
+	my $est = 16384 + int(length($text // '') * 1600);
+	$est = 1_048_576 if $est > 1_048_576;
+	return $est;
+}
+
+# Piper -> PCM at $out_rate, emitted as it is made. The CLI's --output_raw
+# writes samples as the model speaks, so ffmpeg hands the caller chunks before
+# the sentence is finished. Returns ($ok, $bytes_emitted); the caller treats
+# any emitted bytes as spoken, even if the process then failed.
+sub _piper_pcm_stream {
+	my ($text, $argv, $espeak, $model, $in_rate, $out_rate, $profile, $emit) = @_;
+	return (0, 0) unless defined $text && length $text && $argv && ref $argv eq 'ARRAY'
+		&& $model && ref $emit eq 'CODE';
+	$in_rate = 22050 unless defined $in_rate && $in_rate =~ /^\d+$/;
+	$out_rate = 8000 unless defined $out_rate && $out_rate =~ /^\d+$/;
+	my @prosody = &subs::say_prosody_flags($profile);
+	my $spoken = $text;
+	if (length $profile) {
+		my $shaped = &subs::say_shape_text($text);
+		$spoken = $shaped if defined $shaped && length $shaped;
+	}
+	my @piper = (@{$argv}, @{$espeak || []}, @prosody, '--output_raw', '-m', $model);
+	my $ff = "ffmpeg -nostdin -loglevel error -f s16le -ar $in_rate -ac 1 -i -";
+	$ff .= " -f s16le -ar $out_rate -ac 1 -";
+	my $pipeline = join(' | ', &subs::pipeline_quote(@piper), $ff);
+	require IPC::Open3;
+	require Symbol;
+	my $err = Symbol::gensym();
+	my ($pin, $pout);
+	my $pid = eval { IPC::Open3::open3($pin, $pout, $err, 'sh', '-c', $pipeline) };
+	return (0, 0) unless $pid;
+	local $SIG{'PIPE'} = 'IGNORE';   # the pipeline may quit before the words are in
+	print {$pin} $spoken;
+	close $pin;
+	binmode($pout);
+	my $got = 0;
+	while (1) {
+		my $n = sysread($pout, my $chunk, 65536);
+		last unless defined $n && $n > 0;
+		$got += $n;
+		$emit->($chunk);
+	}
+	close $pout;
+	close $err;
+	waitpid($pid, 0);
+	return (($? == 0 ? 1 : 0), $got);
+}
+
+# Cloud speech -> PCM at $rate, emitted as it arrives. The HTTP read runs in a
+# child that writes provider bytes into ffmpeg's stdin; this process reads
+# ffmpeg's stdout, so neither pipe can wedge the other. Returns ($ok,
+# $bytes_emitted). A machine without fork (Windows) decodes the whole file and
+# hands it over as one chunk.
+sub _cloud_pcm_stream {
+	my ($text, $model, $opts, $rate, $emit) = @_;
+	return (0, 0) unless defined $text && length $text && ref $emit eq 'CODE';
+	$rate = 8000 unless defined $rate && $rate =~ /^\d+$/;
+	unless (JawnOS::Platform::use_fork()) {
+		my ($bytes, undef, undef) = &subs::ai_text_to_speech_result($text, $model, $opts);
+		return (0, 0) unless defined $bytes && length $bytes;
+		my $pcm = &transcode_pcm_rate($bytes, $rate);
+		return (0, 0) unless defined $pcm && length $pcm;
+		$emit->($pcm);
+		return (1, length $pcm);
+	}
+	require IPC::Open3;
+	require Symbol;
+	my $null = Symbol::gensym();
+	open($null, '>', File::Spec->devnull()) or return (0, 0);
+	my ($ff_in, $ff_out);
+	my $ff_pid = eval {
+		IPC::Open3::open3($ff_in, $ff_out, $null, 'ffmpeg',
+			'-nostdin', '-loglevel', 'error', '-i', '-',
+			'-f', 's16le', '-ar', $rate, '-ac', '1', '-')
+	};
+	close $null;
+	return (0, 0) unless $ff_pid;
+	my $http_pid = fork();
+	if (!defined $http_pid) {
+		kill 'TERM', $ff_pid;
+		waitpid($ff_pid, 0);
+		return (0, 0);
+	}
+	if ($http_pid == 0) {
+		close $ff_out;
+		eval { Mojo::IOLoop->reset };
+		binmode $ff_in;
+		local $SIG{'PIPE'} = 'IGNORE';   # ffmpeg may quit before the provider does
+		my ($ok, undef) = &subs::ai_text_to_speech_stream($text, $model, $opts,
+			sub { print {$ff_in} $_[0] });
+		close $ff_in;
+		require POSIX;
+		POSIX::_exit($ok ? 0 : 1);
+	}
+	close $ff_in;
+	binmode $ff_out;
+	my $got = 0;
+	while (1) {
+		my $n = sysread($ff_out, my $chunk, 65536);
+		last unless defined $n && $n > 0;
+		$got += $n;
+		$emit->($chunk);
+	}
+	close $ff_out;
+	my $http_ok = 0;
+	$http_ok = ($? == 0) ? 1 : 0 if waitpid($http_pid, 0) == $http_pid;
+	my $ff_ok = 0;
+	$ff_ok = ($? == 0) ? 1 : 0 if waitpid($ff_pid, 0) == $ff_pid;
+	return (($http_ok && $ff_ok) ? 1 : 0, $got);
+}
+
 # The words as 8 kHz PCM by whichever engine this machine has. Returns
 # ($pcm, $source, $error); $source is 'piper-warm', 'piper', 'device:tts',
 # 'piper@peer' or 'cloud:<model>', so a log line and a test can say who spoke.
@@ -1130,6 +1364,71 @@ sub reply_pcm_8k {
 	my $label = ($provider && $real)
 		? (($speech =~ /^[a-z]+:/) ? $provider . ':' . $real : $real) : $speech;
 	return ($pcm, 'cloud:' . $label, undef);
+}
+
+# The words as 8 kHz PCM, handed to $emit as each part is produced. The engine
+# order matches reply_pcm_8k, but a backend that can stream does so: cloud
+# providers that send an audio body, and one-shot piper's raw output. The rest
+# (warm piper, the phone's own voice, a peer, Cloudflare) is a whole render
+# emitted as one chunk - their full-file fallback. Returns ($source, $error),
+# with the same source names reply_pcm_8k uses.
+sub reply_pcm_8k_stream {
+	my ($text, $emit) = @_;
+	return (undef, 'nothing to say') unless defined $text && length $text && ref $emit eq 'CODE';
+	my $pick = &subs::misc_setting('say_voice') || &subs::say_default_voice();
+	my $chosen = &subs::say_voice_spec($pick);
+	if ($chosen && (($chosen->{'engine'} || '') eq 'cloud')) {
+		my ($ok, $emitted) = &_cloud_pcm_stream($text, $chosen->{'model'},
+			&subs::say_cloud_mood_options($chosen->{'model'}, &subs::say_prosody_profile()),
+			8000, $emit);
+		return ('cloud:' . $chosen->{'model'}, undef) if $emitted;
+	}
+	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
+	unless ($argv && $model) {
+		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_default_voice());
+	}
+	if ($argv && $model) {
+		my $profile = &subs::say_prosody_profile();
+		# The warm daemon returns a whole clip; it is still first because it
+		# skips the model load the one-shot pays. A mood needs the one-shot's
+		# shaping, so the daemon is skipped then (as reply_pcm_8k does).
+		my $warm = length $profile ? undef : &piper_server_render($text, $model);
+		if (defined $warm && length $warm) {
+			$emit->($warm);
+			return ('piper-warm', undef);
+		}
+		my ($ok, $emitted) = &_piper_pcm_stream($text, $argv, $espeak, $model, $rate, 8000, $profile, $emit);
+		return ('piper', undef) if $emitted;
+		# Older/mocked callers: keep the one-shot whole render as the fallback.
+		my $pcm = &piper_pcm_8k($text, $argv, $espeak, $model, $rate);
+		if (defined $pcm && length $pcm) {
+			$emit->($pcm);
+			return ('piper', undef);
+		}
+	}
+	if ((&subs::device_setter() // '') eq 'mobile') {
+		my $device = &device_tts_pcm_8k($text);
+		if (defined $device && length $device) {
+			$emit->($device);
+			return ('device:tts', undef);
+		}
+	}
+	my $peer = &subs::crew_say_render($text);
+	if (defined $peer && length $peer) {
+		$emit->($peer);
+		return ('piper@peer', undef);
+	}
+	my $speech = &subs::reply_speech_model();
+	return (undef, 'no piper here and no speech model is set (Configure, Plat, Audio)') unless length $speech;
+	my ($ok, $emitted) = &_cloud_pcm_stream($text, $speech,
+		&subs::say_cloud_mood_options($speech, &subs::say_prosody_profile()), 8000, $emit);
+	if ($emitted) {
+		my ($provider, $real) = &subs::ai_text_to_speech_spec($speech, $text);
+		my $label = ($provider && $real)
+			? (($speech =~ /^[a-z]+:/) ? $provider . ':' . $real : $real) : $speech;
+		return ('cloud:' . $label, undef);
+	}
+	return (undef, 'the speech audio could not be transcoded (ffmpeg)');
 }
 
 # A 44-byte PCM WAV header around 8 kHz mono s16le samples.
@@ -1375,11 +1674,12 @@ sub watch_reply_audio {
 	return;
 }
 
-# Stream the spoken answer to the watch as PCM parts. One engine decides who
-# speaks (reply_pcm_8k): the warm daemon first, then one-shot piper, the device's
-# own voice, a peer, and finally the cloud. Each part is its own bridge message
-# (all over one connection, see bluetooth_stream_open), so a long answer is no
-# longer capped by the 64 KB message limit.
+# Stream the spoken answer to the watch as PCM parts, as it is synthesized.
+# One engine decides who speaks (reply_pcm_8k_stream): the warm daemon first,
+# then one-shot piper, the device's own voice, a peer, and finally the cloud.
+# Each part is its own bridge message (all over one connection, see
+# bluetooth_stream_open), so a long answer is no longer capped by the 64 KB
+# message limit - and the sound starts moving before the last word is made.
 sub watch_reply_stream {
 	my ($meta, $text) = @_;
 	require MIME::Base64;
@@ -1412,37 +1712,50 @@ sub watch_reply_stream {
 			});
 		}
 	};
-	# One engine decides who speaks: the warm daemon first (the model is already
-	# loaded), then one-shot piper, the device's own voice, a peer, and finally the
-	# cloud. The cold piper pipeline this used to run itself bypassed all of that
-	# and paid the model load on every reply.
 	my $started = &subs::rightNow();
-	my ($pcm, $source, $err) = &subs::reply_pcm_8k($text);
-	unless (defined $pcm && length $pcm) {
-		$log->info('voice: no reply audio rendered for the watch (text only): '
-			. ($err || 'nothing rendered')) if $log;
-		close $bt if $bt;
-		return 0;
-	}
-	my $total = length $pcm;
+	# The watch uses total to decide how much to preload and the deck sizes its
+	# buffer from it; the clip's real length is unknown until the last chunk, so
+	# send a generous estimate that both firmwares clamp.
+	my $estimate = &subs::reply_pcm_estimate($text);
 	my $seq = 0;
 	my $parts = 0;
+	my $total = 0;
+	my $buf = '';
 	# 512 bytes of PCM per part (~700 bytes base64, under 1 KB of JSON): the
 	# watch's BLE reassembler and JSON parser are smaller than the deck's, and a
 	# 4 KB part (a ~5.5 KB line) reached it as text only - the parts were dropped.
-	for (my $off = 0; $off < $total; $off += 512) {
-		my $chunk = substr($pcm, $off, 512);
-		$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $total, audio => MIME::Base64::encode_base64($chunk, '') } });
-		$seq++;
-		$parts++;
+	my $flush = sub {
+		while (length($buf) >= 512) {
+			my $chunk = substr($buf, 0, 512, '');
+			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, audio => MIME::Base64::encode_base64($chunk, '') } });
+			$seq++;
+			$parts++;
+		}
+	};
+	my ($source, $err) = &subs::reply_pcm_8k_stream($text, sub {
+		$buf .= $_[0];
+		$total += length $_[0];
+		$flush->();
+	});
+	if ($total) {
+		if (length $buf) {
+			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, audio => MIME::Base64::encode_base64($buf, '') } });
+			$seq++;
+			$parts++;
+			$buf = '';
+		}
+		$send->({ type => 'say_audio', data => { seq => $seq, last => 1, rate => 8000, total => $estimate, audio => '' } });
+		my $streamed = $bt ? 1 : 0;
+		close $bt if $bt;
+		$log->info('voice: reply audio ' . $source . ' ' . $total . ' bytes in ' . $parts
+			. ' part(s) in ' . (&subs::rightNow() - $started) . 'ms over '
+			. ($streamed ? 'one stream' : 'BLE sends')) if $log;
+		return 1;
 	}
-	$send->({ type => 'say_audio', data => { seq => $seq, last => 1, rate => 8000, total => $total, audio => '' } });
-	my $streamed = $bt ? 1 : 0;
+	$log->info('voice: no reply audio rendered for the watch (text only): '
+		. ($err || 'nothing rendered')) if $log;
 	close $bt if $bt;
-	$log->info('voice: reply audio ' . $source . ' ' . $total . ' bytes in ' . $parts
-		. ' part(s) in ' . (&subs::rightNow() - $started) . 'ms over '
-		. ($streamed ? 'one stream' : 'BLE sends')) if $log;
-	return 1;
+	return 0;
 }
 
 # Does this path hold a picture, not just a directory entry? A synced stub can be

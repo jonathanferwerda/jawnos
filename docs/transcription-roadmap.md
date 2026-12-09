@@ -112,6 +112,18 @@ What remains is operational, not transcription accuracy: R6–R8 below.
   piper, device TTS on `mobile`, peer piper, cloud. The render log names the source, so cold
   and warm are measurable: `voice: reply audio piper-warm|piper|device:tts|piper@peer|cloud
   ... in Xms`.
+- **Streaming replies.** The BLE reply path uses `reply_pcm_8k_stream` and emits each 8 kHz
+  chunk as it is made, instead of rendering the whole answer first. The streamable engines
+  are the OpenAI-compatible providers (the chunked response body is read as it arrives) and
+  one-shot piper (`--output_raw` piped through ffmpeg). The warm daemon, the phone's own
+  `speech.synth`, a peer's `say.render` and Cloudflare's base64 JSON return a whole clip and
+  hand it over as one chunk - their full-file fallback. The local desktop player takes the
+  same stream through SoX `play -t raw -`; a machine with no player sends
+  `speech_start`/`speech_chunk`/`speech_end` to the browser, which schedules the PCM with
+  Web Audio. A streamed clip cannot know its final length, so the BLE `total` is a generous
+  upper-bound estimate (both firmwares clamp it). The watch plays the parts as they arrive;
+  the deck still buffers to the last part, so streaming there overlaps transfer with
+  synthesis. `reply_pcm_8k` remains the collecting form for the WiFi WAV and the tests.
 
 ### R1 — Vendor sherpa and prove it (the gate) — **done 2026-11-27**
 

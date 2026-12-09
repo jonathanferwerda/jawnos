@@ -740,6 +740,17 @@ sub player_argv {
 	return @argv;
 }
 
+# The same player, reading raw little-endian samples from stdin. A voice stream
+# writes here while the rest of the reply is still being synthesized, so the
+# first words are heard instead of waiting for a whole WAV.
+sub player_stream_argv {
+	my ($rate, $channels) = @_;
+	$rate = 8000 unless defined $rate && $rate =~ /^\d+$/;
+	$channels = 1 unless defined $channels && $channels =~ /^\d+$/;
+	return ('play', '-q', '-t', 'raw', '-e', 'signed', '-b', '16',
+		'-r', $rate, '-c', $channels, '-');
+}
+
 # espeak's fixed fallback voice invocation. Empty when the tool is missing, so
 # a caller's own no-speech path runs.
 sub speak_argv {

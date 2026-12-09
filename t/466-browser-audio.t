@@ -83,6 +83,72 @@ sub wav_fixture {
 
 ok(!subs::say_broadcast_wav('/nonexistent/clip.wav'), 'a missing clip sends nothing');
 
+# --- the streamed speech frame ------------------------------------------------
+# The page takes the voice as it is synthesized: start, raw PCM chunks, end.
+{
+	local @Websocket::SENT = ();
+	ok(subs::say_broadcast_pcm_start(22050), 'a stream opens with its rate');
+	ok(subs::say_broadcast_pcm_chunk("\x01\x00" x 4), 'a chunk carries PCM');
+	ok(subs::say_broadcast_pcm_end(), 'and an end closes it');
+	is(scalar @Websocket::SENT, 3, 'three frames leave');
+	is($Websocket::SENT[0][1]{'type'}, 'speech_start', 'the first names the stream');
+	is($Websocket::SENT[0][1]{'rate'}, 22050, 'and its sample rate');
+	is($Websocket::SENT[1][1]{'type'}, 'speech_chunk', 'the middle carries the audio');
+	is(decode_base64($Websocket::SENT[1][1]{'audio'}), "\x01\x00" x 4, 'as the bytes themselves');
+	is($Websocket::SENT[2][1]{'type'}, 'speech_end', 'and the last closes it');
+}
+
+{
+	my @frames;
+	no warnings 'redefine';
+	local *Websocket::send = sub { push @frames, [@_]; return 1 };
+	local *subs::_cloud_pcm_stream = sub {
+		my (undef, undef, undef, $rate, $emit) = @_;
+		is($rate, 22050, 'the browser gets the player\'s fuller band');
+		$emit->('PCM-A');
+		$emit->('PCM-B');
+		return (1, 10);
+	};
+	is(subs::_speak_cloud_to_browser('hi', { model => 'm' }, {}, 22050), 1,
+		'a cloud stream reaches the page');
+	is_deeply([ map { $_->[1]{'type'} } @frames ], [ 'speech_start', 'speech_chunk', 'speech_chunk', 'speech_end' ],
+		'as start, two chunks, end');
+}
+
+{
+	my @frames;
+	no warnings 'redefine';
+	local *Websocket::send = sub { push @frames, [@_]; return 1 };
+	local *subs::say_piper_parts = sub { return (['/opt/piper'], [], '/m.onnx', 22050) };
+	local *subs::_piper_pcm_stream = sub {
+		my (undef, undef, undef, undef, $in, $out, undef, $emit) = @_;
+		is($in, 22050, 'piper is read at the model rate');
+		is($out, 22050, 'and kept there for the player');
+		$emit->('PCM');
+		return (1, 3);
+	};
+	is(subs::_speak_piper_to_browser('hi', 'p'), 1, 'a piper stream reaches the page');
+	is_deeply([ map { $_->[1]{'type'} } @frames ], [ 'speech_start', 'speech_chunk', 'speech_end' ],
+		'as start, one chunk, end');
+}
+
+{
+	my @frames;
+	no warnings 'redefine';
+	local *Websocket::send = sub { push @frames, [@_]; return 1 };
+	local *subs::_cloud_pcm_stream = sub { return (0, 0) };
+	is(subs::_speak_cloud_to_browser('hi', { model => 'm' }, {}, 22050), 0,
+		'an empty stream asks for the whole-file fallback');
+	is_deeply([ map { $_->[1]{'type'} } @frames ], [ 'speech_start', 'speech_end' ],
+		'and closes the empty stream so the page can take the clip');
+}
+
+{
+	is_deeply([ JawnOS::Platform::Audio::player_stream_argv(22050, 1) ],
+		[ 'play', '-q', '-t', 'raw', '-e', 'signed', '-b', '16', '-r', 22050, '-c', 1, '-' ],
+		'the local player reads raw PCM from stdin');
+}
+
 # --- the switch ---------------------------------------------------------------
 my $audio = source('lib/JawnOS/Platform/Audio.pm');
 like($audio, qr/^sub player_available\b/m, 'the seam answers whether a local player exists');
@@ -93,6 +159,9 @@ like($say, qr/^sub say_broadcast_wav\b/m, 'the voice has a browser path');
 like($say, qr/player_available\(\)/, 'and the local voice asks the seam first');
 like($say, qr/type => 'speech'/, 'the frame it sends names speech');
 like($say, qr/encode_base64\(\$bytes, ''\)/, 'and carries the WAV as base64');
+like($say, qr/^sub say_broadcast_pcm_start\b/m, 'the voice has a streamed start frame');
+like($say, qr/^sub say_broadcast_pcm_chunk\b/m, 'and a chunk frame');
+like($say, qr/^sub say_broadcast_pcm_end\b/m, 'and an end frame');
 
 my $notify = source('lib/JawnOS/Domain/Notify.pm');
 like($notify, qr/^sub sound_web_url\b/m, 'a notification sound gets a web URL');
@@ -101,10 +170,13 @@ like($notify, qr/type => 'sound'/, 'a machine with no player sends the chime to 
 like($notify, qr/name => "Synth player"/, 'and a machine with one keeps the local fork');
 
 my $js = source('public/js/manager/websocket/01_message_handler.js');
-like($js, qr/function jawnosSoundPlay\b/, 'the page can play a clip');
-like($js, qr/function jawnosSpeechPlay\b/, 'and a speech frame');
+like($js, qr/function jawnosSpeechPlay\b/, 'the page can play a clip');
+like($js, qr/function jawnosSpeechStreamStart\b/, 'and open a streamed one');
+like($js, qr/function jawnosSpeechStreamChunk\b/, 'feeding it PCM chunks');
+like($js, qr/function jawnosSpeechStreamEnd\b/, 'and closing it');
 like($js, qr/data\['type'\] == 'sound'/, 'the dispatcher hears the chime');
 like($js, qr/data\['type'\] == 'speech'/, 'and the voice');
+like($js, qr/data\['type'\] == 'speech_chunk'/, 'and the streamed voice');
 like($js, qr/atob\(encoded\)/, 'decoding the base64 frame');
 
 done_testing();

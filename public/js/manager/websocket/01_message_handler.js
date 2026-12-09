@@ -45,6 +45,76 @@ function jawnosSpeechPlay(encoded, mime) {
 	return jawnosSpeechChannel;
 }
 
+// --- streamed speech -------------------------------------------------------
+// The server sends the voice as it is synthesized: a start frame names the
+// sample rate, each chunk is raw little-endian s16 PCM, and an end frame
+// closes it. Web Audio schedules each buffer back to back, so the first words
+// are heard while the rest of the reply is still being made. The whole-file
+// `speech` frame above stays for anything that cannot stream.
+var jawnosSpeechStream = null;
+var jawnosSpeechAudioCtx = null;
+
+function jawnosSpeechCtx() {
+	var Ctx = window.AudioContext || window.webkitAudioContext;
+	if (!Ctx) { return null; }
+	if (!jawnosSpeechAudioCtx) { jawnosSpeechAudioCtx = new Ctx(); }
+	if (jawnosSpeechAudioCtx.state === 'suspended') {
+		try { jawnosSpeechAudioCtx.resume(); } catch (e) { }
+	}
+	return jawnosSpeechAudioCtx;
+}
+
+function jawnosSpeechStreamStart(rate) {
+	var ctx = jawnosSpeechCtx();
+	if (!ctx) { return false; }
+	jawnosSpeechStream = null;
+	if (jawnosSpeechChannel) { try { jawnosSpeechChannel.pause(); } catch (e) { } }
+	var r = Number(rate);
+	jawnosSpeechStream = { rate: (r > 4000 && r < 96000) ? r : 8000, at: 0 };
+	return true;
+}
+
+function jawnosSpeechPcm(encoded) {
+	var raw;
+	try { raw = atob(encoded); } catch (e) { return null; }
+	var n = Math.floor(raw.length / 2);
+	if (n < 1) { return null; }
+	var samples = new Float32Array(n);
+	for (var i = 0; i < n; i++) {
+		var lo = raw.charCodeAt(i * 2) & 0xff;
+		var hi = raw.charCodeAt(i * 2 + 1) & 0xff;
+		var s = (hi << 8) | lo;
+		if (s >= 0x8000) { s -= 0x10000; }
+		samples[i] = s / 32768;
+	}
+	return samples;
+}
+
+function jawnosSpeechStreamChunk(encoded) {
+	var stream = jawnosSpeechStream;
+	if (!stream) { return false; }
+	var ctx = jawnosSpeechCtx();
+	if (!ctx) { return false; }
+	var samples = jawnosSpeechPcm(encoded);
+	if (!samples) { return false; }
+	var buffer = ctx.createBuffer(1, samples.length, stream.rate);
+	buffer.getChannelData(0).set(samples);
+	var src = ctx.createBufferSource();
+	src.buffer = buffer;
+	src.connect(ctx.destination);
+	var now = ctx.currentTime;
+	if (!stream.at || stream.at < now + 0.02) { stream.at = now + 0.02; }
+	src.start(stream.at);
+	stream.at += buffer.duration;
+	return true;
+}
+
+function jawnosSpeechStreamEnd() {
+	// The scheduled buffers keep playing; dropping the stream only means the
+	// next start frame begins a fresh one.
+	jawnosSpeechStream = null;
+}
+
 // One place that puts a freshly rendered appointment header on the screen. A
 // live push, a reset response and a reconnect's catch-up all carry one, so all
 // three land the same way: the wrapper, its timestamp, and the clock that reads
@@ -276,6 +346,15 @@ function wsMessageDispatch(raw) {
 		else if (data['type'] == 'speech') {
 			// piper's clip, rendered on the server and carried in the frame.
 			jawnosSpeechPlay(data['audio'], data['mime']);
+		}
+		else if (data['type'] == 'speech_start') {
+			jawnosSpeechStreamStart(data['rate']);
+		}
+		else if (data['type'] == 'speech_chunk') {
+			jawnosSpeechStreamChunk(data['audio']);
+		}
+		else if (data['type'] == 'speech_end') {
+			jawnosSpeechStreamEnd();
 		}
 		else if (data['type'] == 'stayingAlive') {
 			// The Controller is the Network app's tab now; keep whatever the
