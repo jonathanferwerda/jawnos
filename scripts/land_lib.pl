@@ -23,12 +23,17 @@ use warnings;
 
 use Cwd qw(abs_path getcwd);
 use Fcntl qw(:flock);
+use File::Basename qw(dirname);
 use File::Path qw(make_path);
 use IO::Handle ();
 use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Symbol qw(gensym);
 use Sys::Hostname qw(hostname);
+
+# All callers run from the repo root and tests require this file by absolute
+# path, so dirname(__FILE__) is the reliable way to find the shared budget.
+require (dirname(__FILE__) . '/test_budget.pl');
 
 # The files nearly every task edits. One branch touching these can join a wave;
 # a second one waits, because integrating two of them is where the conflicts are.
@@ -361,35 +366,13 @@ sub suite_role_args {
 	return $src =~ /--role\b|role=s|JAWNOS_TEST_ROLE/ ? ('--role', 'land') : ();
 }
 
-# The suite's job count for a landing. run_tests.pl clamps a count to the box's
-# cores, but those cores are shared with the dev server, the editor and often
-# another agent, so a landing leaves two of them alone: min(8, max(2, cores - 2))
-# is six jobs on this 8-core box, where the old fixed defaults asked for four
-# (the coordinator) and two (agent_land, warden, promote). --jobs still
-# overrides it, and a box whose core count cannot be probed gets four.
+# The suite's job count for a landing comes from the shared test budget. It
+# sizes the suite from the box's cores, leaves the house its headroom, clamps to
+# the pool's capacity and honors JAWNOS_LAND_JOBS, so a bigger box gets more than
+# eight and every caller (coordinator, agent_land, warden, promote) agrees.
+# --jobs still overrides it; see scripts/test_budget.pl.
 sub suite_jobs {
-	my $cores = cores();
-	return 4 unless defined $cores;
-	my $jobs = $cores - 2;
-	$jobs = 2 if $jobs < 2;
-	$jobs = 8 if $jobs > 8;
-	return $jobs;
-}
-
-sub cores {
-	my @probes = (
-		['nproc'],
-		['getconf', '_NPROCESSORS_ONLN'],
-		['sysctl', '-n', 'hw.ncpu'],
-	);
-	for my $probe (@probes) {
-		open(my $fh, '-|', @$probe) or next;
-		my $out = <$fh>;
-		close $fh;
-		next unless defined $out && $out =~ /^\s*(\d+)\s*$/;
-		return $1 if $1 > 0;
-	}
-	return undef;
+	return TestBudget::lander_jobs();
 }
 
 # Which test failed, and where. run_tests_fork prints a `--- <file> failed`

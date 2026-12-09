@@ -3,7 +3,10 @@
 # Drain the landing queue in waves.
 #
 #   perl scripts/land_coordinator.pl --drain
-#   perl scripts/land_coordinator.pl --once --train-size 4 --jobs 6
+#   perl scripts/land_coordinator.pl --once --train-size 4 --jobs <lander budget>
+#
+# The suite's job count defaults to the box's lander budget (see
+# scripts/test_budget.pl), not a fixed number.
 #   perl scripts/land_coordinator.pl --dry-run
 #
 # One coordinator per checkout (the lock is in the git common dir). It takes the
@@ -70,7 +73,7 @@ GetOptions(
 ) or usage(2);
 usage(0) if $opt{'help'};
 usage(2) unless $opt{'train_size'} =~ /^\d+$/ && $opt{'train_size'} >= 1 && $opt{'train_size'} <= 8;
-usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
+usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 256;
 usage(2) unless $opt{'suite_retries'} =~ /^\d+$/ && $opt{'suite_retries'} <= 3;
 usage(2) unless $opt{'suite_scope'} =~ /^(?:auto|full)$/;
 usage(2) unless $opt{'coalesce'} =~ /^\d+$/;
@@ -829,7 +832,7 @@ sub usage {
 	my ($code) = @_;
 	print STDERR <<'USAGE';
 land_coordinator.pl - drain the landing queue in waves
-  perl scripts/land_coordinator.pl [--train-size 1] [--jobs 6] [--once]
+  perl scripts/land_coordinator.pl [--train-size 1] [--jobs N] [--once]
                                    [--suite-retries 1] [--suite-scope auto|full]
                                    [--coalesce 10] [--no-restart] [--no-apply]
                                    [--promote-now] [--trunk main] [--wait 0]
@@ -839,7 +842,8 @@ land_coordinator.pl - drain the landing queue in waves
   every test. --coalesce waits up to N seconds once before the first wave so
   near-simultaneous enqueues share a suite (0 disables). --promote-now promotes
   when a drain lands (the release timer and land_promote.pl --once are the other
-  ways to move main).
+  ways to move main). --jobs defaults to the box's lander budget from
+  scripts/test_budget.pl.
 USAGE
 	exit $code;
 }

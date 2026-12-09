@@ -9,7 +9,7 @@
 # exactly as it would under prove - the same Test::More output, captured to a
 # temp file and parsed here.
 #
-#   perl scripts/run_tests_fork.pl                 every t/*.t, min(8, cores) at once
+#   perl scripts/run_tests_fork.pl                 every t/*.t, the box's test capacity at once
 #   perl scripts/run_tests_fork.pl --jobs 4        a specific job count
 #   perl scripts/run_tests_fork.pl --serial        one test at a time
 #   perl scripts/run_tests_fork.pl --nightly       include `# suite: nightly` tests
@@ -47,18 +47,18 @@
 # `--slots N` (or JAWNOS_TEST_SLOTS) bounds how many test children every suite
 # on the box runs at once. Each child holds its slot(s) for its whole life, and
 # the slots live in one per-user directory, so two agents iterating at the same
-# time share min(8, cores) children instead of each starting that many. A lone
-# run on an idle box is unchanged: the default capacity is the same count it
-# already used, and only overlapping runs share it. A suite started from inside
-# a test (t/43 runs this runner) sees JAWNOS_IN_SUITE and skips the pool, so
-# nested runs cannot deadlock on slots the outer suite is holding. `--no-pool`
-# turns it off.
+# time share the box's test capacity instead of each starting that many. The
+# capacity comes from scripts/test_budget.pl: the core count minus a slice the
+# house keeps, so a bigger box runs more and a small one still leaves room. A
+# suite started from inside a test (t/43 runs this runner) sees JAWNOS_IN_SUITE
+# and skips the pool, so nested runs cannot deadlock on slots the outer suite is
+# holding. `--no-pool` turns it off.
 #
 # The lander and an iterating agent share that pool with different rights.
 # `--role land|iterate` (or JAWNOS_TEST_ROLE, default iterate) and `--reserve N`
-# (or JAWNOS_TEST_RESERVE, default 2 when the box has four cores or more) keep R
-# slots (`R = min(reserve, capacity - 1)`) that only the lander may lock, so an
-# agent holding every iterate slot still cannot starve a landing suite.
+# (or JAWNOS_TEST_RESERVE, default a third of the capacity) keep R slots
+# (`R = min(reserve, capacity - 1)`) that only the lander may lock, so an agent
+# holding every iterate slot still cannot starve a landing suite.
 #
 # A test may ask for more than one slot with `# suite: slots N` in its first 40
 # lines; the request is clamped to the pool, and the child holds all N for its
@@ -90,7 +90,7 @@ use Getopt::Long qw(GetOptions);
 use POSIX ();
 use Time::HiRes qw(time sleep);
 
-my $MAX_JOBS = 8;
+require "$FindBin::Bin/test_budget.pl";
 
 my $root = abs_path("$FindBin::Bin/..");
 die "run_tests_fork: cannot find the repo root\n"
@@ -190,36 +190,32 @@ elsif (defined $ENV{'JAWNOS_TEST_RESERVE'} && length $ENV{'JAWNOS_TEST_RESERVE'}
 	}
 	$reserve = $ENV{'JAWNOS_TEST_RESERVE'};
 }
-$serial = 1 if defined $jobs && $jobs == 1;
-$jobs = 1 if $serial;
 
-my $cores = cores();
-if (!defined $jobs) {
-	$jobs = defined $cores ? $cores : 4;
-	$jobs = $MAX_JOBS if $jobs > $MAX_JOBS;
-	$jobs = 1 if $jobs < 1;
-}
-
-# --- role and reserved slots ------------------------------------------------
-# The pool's capacity is the same min(MAX_JOBS, cores) a lone suite already
-# used. The lander keeps R slots that only it may lock, so an agent holding
-# every iterate slot still leaves room for a landing wave. R is capped at
-# capacity - 1, which leaves at least one slot for iterate work.
-my $default_capacity = defined $cores ? $cores : 4;
-$default_capacity = $MAX_JOBS if $default_capacity > $MAX_JOBS;
+# --- the budget and the pool's capacity --------------------------------------
+# TestBudget owns the arithmetic (scripts/test_budget.pl): capacity is the core
+# count minus a slice the house keeps, and the lander's reserve is a share of
+# that capacity. The lander keeps R slots that only it may lock, so an agent
+# holding every iterate slot still leaves room for a landing wave. R is capped
+# at capacity - 1, which leaves at least one slot for iterate work.
 my $capacity = defined $slots ? $slots
 	: (defined $ENV{'JAWNOS_TEST_SLOTS'}
 		&& $ENV{'JAWNOS_TEST_SLOTS'} =~ /^\d+$/
 		&& $ENV{'JAWNOS_TEST_SLOTS'} > 0)
 		? $ENV{'JAWNOS_TEST_SLOTS'}
-		: $default_capacity;
+		: TestBudget::capacity();
 $capacity = 1 if $capacity < 1;
 
-$reserve = (defined $cores && $cores >= 4) ? 2 : 0 unless defined $reserve;
+$reserve = TestBudget::reserve($capacity) unless defined $reserve;
 my $reserved = $reserve < $capacity - 1 ? $reserve : $capacity - 1;
 $reserved = 0 if $reserved < 0;
 my $allowed_count = ($role eq 'iterate') ? $capacity - $reserved : $capacity;
 $allowed_count = 1 if $allowed_count < 1;
+
+$serial = 1 if defined $jobs && $jobs == 1;
+$jobs = TestBudget::capacity() unless defined $jobs;
+$jobs = $capacity if $jobs > $capacity;
+$jobs = 1 if $serial;
+$jobs = 1 if $jobs < 1;
 
 # --- small observable helpers -----------------------------------------------
 # These print one number and exit before the pool, the boot, or any test runs.
@@ -242,8 +238,8 @@ if (defined $print_slots) {
 # One per-user pool of slots, shared by every suite on the box. A child holds a
 # slot (or several, if its header asks) for its whole test, so a scoped run
 # still interleaves with a full suite as that suite's children finish. The
-# default capacity is the same min(MAX_JOBS, cores) a lone suite already used,
-# so an idle box is no slower; only overlapping runs share it. flock drops a
+# default capacity is the box's test budget (TestBudget::capacity()), so a lone
+# run uses what it can; only overlapping runs share it. flock drops a
 # slot when its holder dies, so a killed runner cannot leak one. A nested run (a
 # test starting this runner) sees JAWNOS_IN_SUITE set by the child below and does
 # not pool; role and reserve are then no-ops.
@@ -794,31 +790,15 @@ sub head_commit {
 	return $1;
 }
 
-sub cores {
-	my @probes = (
-		['nproc'],
-		['getconf', '_NPROCESSORS_ONLN'],
-		['sysctl', '-n', 'hw.ncpu'],
-	);
-	for my $probe (@probes) {
-		open(my $fh, '-|', @$probe) or next;
-		my $out = <$fh>;
-		close $fh;
-		next unless defined $out && $out =~ /^\s*(\d+)\s*$/;
-		return $1 if $1 > 0;
-	}
-	return undef;
-}
-
 sub usage {
 	print <<'USAGE';
 Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
 
-  --jobs N   run N test files at once (clamped to the core count by
-             scripts/run_tests.pl; this script honours what it is given)
-  --slots N  the shared pool's capacity (default min(8, cores))
+  --jobs N   run N test files at once (clamped to the test capacity, which
+             defaults to TestBudget::capacity())
+  --slots N  the shared pool's capacity (default the box's test capacity)
   --role R   land or iterate (default JAWNOS_TEST_ROLE, else iterate)
-  --reserve N  slots only the lander may lock (default 2 when cores >= 4)
+  --reserve N  slots only the lander may lock (default a third of the capacity)
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
   --test-timeout N  kill a test that runs past N seconds (0 disables) and

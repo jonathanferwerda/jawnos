@@ -6,6 +6,8 @@
 #   perl scripts/land_promote.pl --once --dry-run
 #   perl scripts/land_promote.pl --once --jobs 6
 #
+# --jobs defaults to the box's lander budget (see scripts/test_budget.pl).
+#
 # The working branch is the coordinator's trunk: agents land their tickets
 # there, tested. main is the stable branch the app runs. This job takes the land
 # lock (so a wave is never half-landed), rebases nothing, and only then
@@ -289,7 +291,7 @@ sub usage {
 	print STDERR <<'USAGE';
 land_promote.pl - test working and fast-forward main to it
   perl scripts/land_promote.pl [--once] [--trunk working] [--main main]
-                               [--jobs 6] [--timeout 1800] [--no-restart]
+                               [--jobs N] [--timeout 1800] [--no-restart]
                                [--dry-run]
   The working branch is the coordinator's trunk. This job holds the land lock,
   promotes a tip the queue recorded as tested without repeating the suite, and

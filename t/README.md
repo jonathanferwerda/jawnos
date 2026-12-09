@@ -52,13 +52,14 @@ across the suite); the fork engine pays that once and the child inherits the
 loaded code copy-on-write. A test still gets its own process, temp sandbox and
 `$0`/`$FindBin::Bin`, so `use lib "$FindBin::Bin/lib"` in a test is unchanged.
 
-Jobs default to one per core, capped at 8, and `--jobs N` is honoured up to the
-core count; `--serial` is `--jobs 1`. The engine starts the tests that took
-longest last run first (a scratch cache in `/tmp`, not repo state), so the
-10-second QA tests do not set the wall time from the end of the queue. A prove
-switch the engine does not know (`--timer`, `--failures`, ...) falls back to
-prove automatically, as does `--prove`. The runner is what `.githooks/pre-push`
-calls, with a `prove -l t` fallback when it is absent.
+Jobs default to the box's test capacity from `scripts/test_budget.pl` - the
+core count minus a slice the house keeps, `clamp(int(cores / 4), 1, 4)` - and
+`--jobs N` is honoured up to that capacity; `--serial` is `--jobs 1`. The engine
+starts the tests that took longest last run first (a scratch cache in `/tmp`, not
+repo state), so the 10-second QA tests do not set the wall time from the end of
+the queue. A prove switch the engine does not know (`--timer`, `--failures`, ...)
+falls back to prove automatically, as does `--prove`. The runner is what
+`.githooks/pre-push` calls, with a `prove -l t` fallback when it is absent.
 
 Concurrent files are safe because every one of them gets a private temp
 sandbox (below) and the socket tests bind ephemeral ports. Nothing in `t/`
@@ -262,20 +263,23 @@ the gate deliberately rather than editing a test that is not broken (the landing
 rule allows one deliberate re-run; `--jobs 1` is the softer setting).
 
 Every suite now draws its children from one per-user pool of slots
-(`scripts/run_tests_fork.pl`), so agents iterating at the same time share
-`min(8, cores)` tests instead of each starting that many. `--slots N` sizes it,
-`--no-pool` turns it off, and a suite started from inside a test bypasses it
-automatically. The pool is role-aware: `JAWNOS_TEST_ROLE=iterate` (the default)
-may lock `capacity - reserve` slots, while `land` may lock any, so the lander's
-reserved slots survive a busy agent. `JAWNOS_TEST_RESERVE` defaults to 2 on a
-box with four or more cores. Children run at nice 10 by default (`--nice 0`
-disables), and the lander passes `--nice 0` so the gate wins over the agents it
-serializes. A test that spawns a compiler or a process tree asks for several
-slots with `# suite: slots N` instead of serialising the whole suite. A test
-whose process tree the pool cannot account for (the crate build and its four
-test targets) still needs `# suite: exclusive`, which runs it after the parallel
-phase and gives it the whole pool for that role. With no absolute override, a
-test's timeout is `clamp(10 x its last recorded
+(`scripts/run_tests_fork.pl`), so agents iterating at the same time share the
+box's test capacity instead of each starting that many. `scripts/test_budget.pl`
+sizes it: capacity is the core count minus a headroom of `clamp(int(cores / 4),
+1, 4)` - 6 on 8 cores, 12 on 16, with no eight-core cap - and the reserve is a
+third of that. `--slots N` sizes it, `--no-pool` turns it off, and a suite
+started from inside a test bypasses it automatically. The pool is role-aware:
+`JAWNOS_TEST_ROLE=iterate` (the default) may lock `capacity - reserve` slots,
+while `land` may lock any, so the lander's reserved slots survive a busy agent.
+`JAWNOS_TEST_RESERVE` defaults to a third of the capacity, clamped to
+`capacity - 1`. Children run at nice 10 by default (`--nice 0` disables), and the
+lander passes `--nice 0` so the gate wins over the agents it serializes. A test
+that spawns a compiler or a process tree asks for several slots with
+`# suite: slots N` instead of serialising the whole suite. A test whose process
+tree the pool cannot account for (the crate build and its four test targets)
+still needs `# suite: exclusive`, which runs it after the parallel phase and
+gives it the whole pool for that role. With no absolute override, a test's
+timeout is `clamp(10 x its last recorded
 duration, 120, 1800)` seconds, or 600 s when the hints do not know it, so a slow
 test under load is no longer killed at the same limit as a 1 s test. Prefer the
 fix at the race. The pool bounds contention; it does not excuse a race - a test

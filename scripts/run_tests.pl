@@ -2,7 +2,7 @@
 
 # Run the t/ regression suite in parallel.
 #
-#   perl scripts/run_tests.pl                  every test, min(8, cores) jobs
+#   perl scripts/run_tests.pl                  every test, the box's test capacity of jobs
 #   perl scripts/run_tests.pl -v t/01-names.t  one file, verbose
 #   perl scripts/run_tests.pl --jobs 4         a specific job count
 #   perl scripts/run_tests.pl --serial         one file at a time
@@ -29,8 +29,10 @@
 # falls back to prove automatically, as does --prove.
 #
 # All suites on the box draw from one shared pool of slots, so two agents
-# iterating at once share min(8, cores) children instead of each starting that
-# many. A lone run is unchanged; `--slots N` sizes the pool, `--no-pool` turns
+# iterating at once share the box's test capacity instead of each starting that
+# many. The capacity comes from scripts/test_budget.pl: the core count minus a
+# slice the house keeps, so a bigger box runs more and a small one still leaves
+# room. A lone run is unchanged; `--slots N` sizes the pool, `--no-pool` turns
 # it off, and a nested run (a test starting this script) bypasses it. Test
 # children run at nice 10 by default so the editor and the app win on a busy
 # box; `--nice 0` restores the caller's priority. A test marked
@@ -39,8 +41,8 @@
 #
 # A landing suite claims reserved slots so an agent already holding every
 # iterate slot cannot starve it: `--role land|iterate` (or JAWNOS_TEST_ROLE,
-# default iterate) and `--reserve N` (or JAWNOS_TEST_RESERVE, default 2 when
-# cores >= 4) are forwarded to the engine. `--role` and `--reserve` reach the
+# default iterate) and `--reserve N` (or JAWNOS_TEST_RESERVE, default a third of
+# the capacity) are forwarded to the engine. `--role` and `--reserve` reach the
 # command line only when given here; the environment alone is inherited.
 # See scripts/run_tests_fork.pl and docs/AGENTS-concurrency.md.
 #
@@ -55,6 +57,8 @@ use warnings;
 
 use FindBin ();
 
+require "$FindBin::Bin/test_budget.pl";
+
 # where.pl records every lookup in the live ledger; a test run must not. The one
 # test that checks the row turns this off for itself and uses a fixture database.
 $ENV{'JAWNOS_WHERE_LOG_OFF'} = 1;
@@ -63,8 +67,6 @@ $ENV{'JAWNOS_WHERE_LOG_OFF'} = 1;
 # builds a throwaway git repo would inherit it, and `git -C <temp>` would act on
 # this checkout. Start every run with the git environment cleared.
 delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR)};
-
-my $MAX_JOBS = 8;
 
 my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given, $role, $role_given, $reserve, $reserve_given);
 my @pass;
@@ -123,14 +125,11 @@ if ($test_timeout_given) {
 }
 if ($jobs_given) {
 	die "run_tests: --jobs needs a positive number\n" unless defined $jobs && $jobs =~ /^\d+$/ && $jobs > 0;
-	my $cores = cores();
-	$jobs = $cores if defined $cores && $jobs > $cores;
+	my $capacity = TestBudget::capacity();
+	$jobs = $capacity if $jobs > $capacity;
 }
 if (!$jobs_given) {
-	my $cores = cores();
-	$jobs = defined $cores ? $cores : 4;
-	$jobs = $MAX_JOBS if $jobs > $MAX_JOBS;
-	$jobs = 1 if $jobs < 1;
+	$jobs = TestBudget::capacity();
 }
 $serial = 1 if $jobs == 1;
 
@@ -184,31 +183,15 @@ if (-f "$FindBin::Bin/worktree_seed.pl") {
 exec @cmd;
 die "run_tests: cannot run @cmd: $!\n";
 
-sub cores {
-	my @probes = (
-		['nproc'],
-		['getconf', '_NPROCESSORS_ONLN'],
-		['sysctl', '-n', 'hw.ncpu'],
-	);
-	for my $probe (@probes) {
-		open(my $fh, '-|', @$probe) or next;
-		my $out = <$fh>;
-		close $fh;
-		next unless defined $out && $out =~ /^\s*(\d+)\s*$/;
-		return $1 if $1 > 0;
-	}
-	return undef;
-}
-
 sub print_usage {
 	print <<'USAGE';
 Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
 
-  --jobs N   run N test files at once (clamped to the core count)
+  --jobs N   run N test files at once (clamped to the test capacity)
   --serial   run one file at a time
-  --slots N  the shared pool's capacity (default min(8, cores))
+  --slots N  the shared pool's capacity (default the box's test capacity)
   --role R   land or iterate (default JAWNOS_TEST_ROLE, else iterate)
-  --reserve N  slots only the lander may lock (default 2 when cores >= 4)
+  --reserve N  slots only the lander may lock (default a third of the capacity)
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
   --test-timeout N  kill a test past N seconds (default 600; 0 disables)
@@ -217,9 +200,10 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --dry-run  print the command and exit
   --help     show this message
 
-With no paths this runs the whole non-nightly suite with min(8, cores) jobs.
+With no paths this runs the whole non-nightly suite with the box's test
+capacity of jobs (scripts/test_budget.pl: cores minus a slice for the house).
 All suites on the box share one pool of slots, so overlapping runs wait for
-each other instead of each starting min(8, cores) children. A lone run is
+each other instead of each starting that many children. A lone run is
 unchanged, and its children run at nice 10 so the house wins on a busy box. A test marked `# suite: nightly` runs when the file is named
 explicitly. A prove switch the fork engine does not recognise falls back to
 prove.

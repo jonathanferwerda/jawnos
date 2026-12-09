@@ -11,14 +11,13 @@ WorkingDirectory=/home/jawn/jawnos
 Environment=HOME=/home/jawn
 Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # One ticket and one suite at a time. The warden holds land-warden.lock, so a
-# manual run and the timer cannot both rescue the same ticket. The suite job
-# count matches the landers' core-aware default (cores - 2 = six on this 8-core
-# box) and works with the primary checkout's older lander; the CPU quota matches.
-# The warden asks for the runner's reserved land role, so it is not nicened
-# below the agents that are waiting on the rescue.
-ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_warden.pl --once --max 1 --jobs 6 --trunk working
-# The suite is the slow part, and it shares the box with the coordinator.
-CPUQuota=600%
+# manual run and the timer cannot both rescue the same ticket. The suite's job
+# count comes from the box's lander budget (scripts/test_budget.pl), so the unit
+# fits a box with more or fewer cores instead of pinning six. The warden asks
+# for the runner's reserved land role, so it is not nicened below the agents
+# that are waiting on the rescue.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_warden.pl --once --max 1 --trunk working
+# The suite is the slow part; the shared budget leaves the house its cores.
 TimeoutStartSec=2h
 StandardOutput=journal
 StandardError=journal

@@ -52,6 +52,8 @@ sub base_files {
 	write_file("$primary/qa/coding_night/agent-index.md", "index base\n");
 	write_file("$primary/scripts/land_enqueue.pl", read_file("$real/scripts/land_enqueue.pl"));
 	write_file("$primary/scripts/land_lib.pl", read_file("$real/scripts/land_lib.pl"));
+	# land_lib reads its budget from its neighbour.
+	write_file("$primary/scripts/test_budget.pl", read_file("$real/scripts/test_budget.pl"));
 }
 
 # A bare origin whose trunk is `working`, a primary clone, and one linked

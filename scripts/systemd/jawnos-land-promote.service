@@ -11,13 +11,13 @@ WorkingDirectory=/home/jawn/jawnos
 Environment=HOME=/home/jawn
 Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # One promotion at a time, and never while the working coordinator is integrating
-# a wave: the job takes the same land lock. The suite job count matches the
-# landers' core-aware default (six on this 8-core box) and the CPU quota. The
-# promoter asks for the runner's reserved land role and leaves its children at
-# the caller's priority, so the release gate is not nicened behind agents.
-ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once --jobs 6
-# The full suite is the gate; it shares the box with the coordinator and warden.
-CPUQuota=600%
+# a wave: the job takes the same land lock. The suite's job count comes from the
+# box's lander budget (scripts/test_budget.pl), so the unit fits a box with more
+# or fewer cores instead of pinning six. The promoter asks for the runner's
+# reserved land role and leaves its children at the caller's priority, so the
+# release gate is not nicened behind agents.
+ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_promote.pl --once
+# The full suite is the gate; the shared budget keeps it inside the box.
 TimeoutStartSec=2h
 StandardOutput=journal
 StandardError=journal

@@ -121,7 +121,7 @@ sub fixture {
 	write_file("$primary/scripts/run_tests.pl", $SUITE);
 	write_file("$primary/scripts/restart.pl", $RESTART);
 	write_file("$primary/scripts/version_bump.pl", read_file("$real/scripts/version_bump.pl"));
-	for my $name (qw(land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl)) {
+	for my $name (qw(test_budget.pl land_lib.pl land_enqueue.pl land_status.pl land_coordinator.pl land_warden.pl land_promote.pl)) {
 		write_file("$primary/scripts/$name", read_file("$real/scripts/$name"));
 	}
 	# The wave gate picks its tests through the real picker, so the fixture
@@ -982,19 +982,22 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	my $wservice = read_file("$real/scripts/systemd/jawnos-land-warden.service");
 	my $wtimer   = read_file("$real/scripts/systemd/jawnos-land-warden.timer");
 	like($service, qr{^Type=oneshot}m, 'the drain is a oneshot');
-	like($service, qr{ExecStart=.*land_coordinator\.pl --train-size 6 --jobs 6 --trunk working},
-		'it runs the coordinator with the wave and job caps');
+	like($service, qr{ExecStart=.*land_coordinator\.pl --train-size 6 --trunk working --no-apply},
+		'it runs the coordinator with the wave cap and no fixed job count');
+	unlike($service, qr/^ExecStart=.*--jobs/m, 'and leaves the job count to the box budget');
 	like($service, qr{^TimeoutStartSec=4h}m, 'a wave may serve several branches');
 	like($service, qr{^Environment=JAWNOS_QA_ROOT=}m, 'the unit pins the QA root for the train');
 	like($timer, qr{^Unit=jawnos-land-coordinator\.service}m, 'the timer fires the service');
 	like($timer, qr{OnUnitActiveSec=60s}, 'and re-arms a minute after the drain ends');
-	like($wservice, qr/ExecStart=.*land_warden\.pl --once --max 1 --jobs 6 --trunk working/,
-		'the warden runs one ticket with the same job cap');
-	like($wservice, qr/CPUQuota=600%/, 'and may use six cores on the shared box');
+	like($wservice, qr/ExecStart=.*land_warden\.pl --once --max 1 --trunk working/,
+		'the warden runs one ticket, sized by the box budget');
+	unlike($wservice, qr/^CPUQuota=/m, 'and the unit does not pin a CPU quota');
+	unlike($wservice, qr/--jobs/, 'nor a job count');
 	like($wtimer, qr/OnUnitActiveSec=15min/, 'the warden timer ticks every fifteen minutes');
 	my $pservice = read_file("$real/scripts/systemd/jawnos-land-promote.service");
 	my $ptimer   = read_file("$real/scripts/systemd/jawnos-land-promote.timer");
-	like($pservice, qr/^ExecStart=.*land_promote\.pl --once --jobs 6$/m, 'the promoter runs the suite gate');
+	like($pservice, qr/^ExecStart=.*land_promote\.pl --once$/m, 'the promoter runs the suite gate');
+	unlike($pservice, qr/--jobs/, 'at the box budget rather than a fixed job count');
 	like($ptimer, qr/OnCalendar=Mon 04:00:00/, 'the promotion is the weekly release by default');
 	like($service, qr{--trunk working --no-apply}, 'the coordinator lands to working without touching main');
 	unlike($service, qr/^ExecStart=.*--promote-now/m, 'a drain does not release by itself');
@@ -1003,28 +1006,15 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	unlike($wservice, qr/^Nice=/m, 'nor is the warden');
 };
 
-subtest 'the suite job count leaves two cores for the rest of the box' => sub {
+subtest 'the suite job count follows the box budget' => sub {
+	require "$real/scripts/test_budget.pl";
 	require "$real/scripts/land_lib.pl";
 	my $jobs = LandQueue::suite_jobs();
-	cmp_ok($jobs, '>=', 2, 'never fewer than two jobs');
-	cmp_ok($jobs, '<=', 8, 'never more than the hard cap');
-
-	my $cores;
-	for my $probe (['nproc'], ['getconf', '_NPROCESSORS_ONLN'], ['sysctl', '-n', 'hw.ncpu']) {
-		open(my $fh, '-|', @$probe) or next;
-		my $out = <$fh>;
-		close $fh;
-		next unless defined $out && $out =~ /^\s*(\d+)\s*$/ && $1 > 0;
-		$cores = $1;
-		last;
-	}
-	SKIP: {
-		skip 'no core count on this box', 1 unless defined $cores;
-		my $want = $cores - 2;
-		$want = 2 if $want < 2;
-		$want = 8 if $want > 8;
-		is($jobs, $want, "it is cores - 2, capped at 8 (cores=$cores)");
-	}
+	my $capacity = TestBudget::capacity();
+	cmp_ok($jobs, '>=', 1, 'never fewer than one job');
+	cmp_ok($jobs, '<=', $capacity, 'never more than the test capacity');
+	is($jobs, TestBudget::lander_jobs($capacity),
+		"it is two thirds of the capacity (capacity=$capacity)");
 };
 
 subtest 'the suite failure summary names the test file and line' => sub {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5004 - test budget: size every suite from the box, not a fixed 8
 - v0.1.5003 - agentic mode: IDE agent surface, live subagents, explicit host
 - v0.1.5002 - docs(stage): add the v0.1.4999 row to the landed table
 - v0.1.5001 - office: text/date functions, number formats, cell menu and variables

@@ -73,14 +73,6 @@ sub run_engine_split {
 	return ($? >> 8, $stdout, $stderr);
 }
 
-sub detected_cores {
-	for my $cmd ('nproc', 'getconf _NPROCESSORS_ONLN') {
-		my $n = qx{$cmd 2>/dev/null};
-		chomp $n;
-		return $n if defined $n && $n =~ /^\d+$/ && $n > 0;
-	}
-	return undef;
-}
 
 # Run the fork engine directly, for its --print-timeout/--print-slots surfaces
 # that answer without booting or running a test.
@@ -134,31 +126,37 @@ sub max_concurrency {
 	return $max;
 }
 
-my $cores = detected_cores();
+# The runner and the lander share scripts/test_budget.pl, so ask the same
+# module rather than guessing the formula.
+require "$FindBin::Bin/../scripts/test_budget.pl";
+my $capacity = TestBudget::capacity();
+my $cores = TestBudget::cores();
 
-# 1. bare invocation: the fork engine, parallel, capped at 8, defaulting to t/
+# 1. bare invocation: the fork engine, parallel at the box's test capacity,
+#    defaulting to t/
 my ($rc, $out) = dry();
 is($rc, 0, 'the runner exits cleanly');
 like($out, qr{^\S*perl scripts/run_tests_fork\.pl --jobs (\d+) t\n$},
 	'bare run uses the fork engine and defaults to t/');
 my ($jobs) = $out =~ /--jobs (\d+)/;
-my $expected = defined $cores && $cores < 8 ? $cores : 8;
-is($jobs, $expected, "the default job count is min(8, cores) (cores=$cores)");
+is($jobs, $capacity,
+	"the default job count is cores minus the house's headroom (cores=$cores, capacity=$capacity)");
 
 # 2. --serial turns parallel off
 ($rc, $out) = dry('--serial');
 like($out, qr{^\S*perl scripts/run_tests_fork\.pl --serial t\n$},
 	'--serial drops the job flag');
 
-# 3. an explicit job count passes through, clamped to the cores
-($rc, $out) = dry('--jobs=3');
-like($out, qr{^\S*perl scripts/run_tests_fork\.pl --jobs 3 t\n$}, '--jobs=3 is honoured');
+# 3. an explicit job count passes through, clamped to the test capacity. Ask
+#    for three when the box has them, but a small cgroup may only offer two.
+my $want = $capacity >= 3 ? 3 : $capacity;
+($rc, $out) = dry("--jobs=$want");
+like($out, qr{^\S*perl scripts/run_tests_fork\.pl --jobs $want t\n$},
+	"--jobs=$want is honoured");
 
-if (defined $cores) {
-	($rc, $out) = dry('--jobs', $cores + 40);
-	my ($asked) = $out =~ /--jobs (\d+)/;
-	is($asked, $cores, 'a job count above the core count is clamped');
-}
+($rc, $out) = dry('--jobs', $capacity + 40);
+my ($asked) = $out =~ /--jobs (\d+)/;
+is($asked, $capacity, 'a job count above the test capacity is clamped');
 
 # 4. -v and targets pass through to the engine; t/ is appended only when there
 #    is no target

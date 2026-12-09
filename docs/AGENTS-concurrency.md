@@ -14,12 +14,15 @@ every landing touches:
   same next one: a lost update, two commits claiming one version. `scripts/version_bump.pl` takes a
   lock in the git common dir for exactly this reason, and `agent_land.pl` re-bumps on the rebased tip
   so the number belongs to the push, not to the branch.
-- **The suite** is this box's cores. `scripts/run_tests.pl` defaults to `min(8, cores)` and draws
-  from one shared slot pool, but the pool is role-aware: an `iterate` run may lock only
-  `capacity - reserve` slots while a `land` run may lock any, so the reserved slots stay available
-  to the lander even when agents hold every iterate slot. The lander holds its own lock across the
-  suite, so only one lands at a time, and it defaults to `min(8, max(2, cores - 2))` — six jobs here,
-  at nice 0 so the gate is not slower than the agents it serializes.
+- **The suite** is this box's cores. `scripts/test_budget.pl` owns the arithmetic: capacity is the
+  core count minus a headroom of `clamp(int(cores / 4), 1, 4)`, the reserve is a third of capacity and
+  the lander's share is two thirds of it — 8 cores is 6/2/4, 16 is 12/4/8, and a bigger box is not
+  capped at eight. `scripts/run_tests.pl` draws its default jobs and slots from that module, and the
+  pool is role-aware: an `iterate` run may lock only `capacity - reserve` slots while a `land` run may
+  lock any, so the reserved slots stay available to the lander even when agents hold every iterate
+  slot. The lander holds its own lock across the suite, so only one lands at a time, and its suite runs
+  at the lander's share (four jobs on 8 cores, eight on 16) at nice 0 so the gate is not slower than
+  the agents it serializes.
 - **The master** is one process on one checkout. `scripts/restart.pl` is a global mutex with a
   150-second wait for a verdict; ten agents asking at once queue, time out and report failures for
   work that was fine. Only the lander restarts.
@@ -120,8 +123,9 @@ bare-repo guard. The path is only how the script is found; it still works on the
    trunk (the bump below moves it past trunk's number); any other conflict aborts the rebase and
    names the file.
 5. Run the suite **once** with `JAWNOS_TEST_ROLE=land` (and `--role land` on a runner that supports
-   it), `--jobs 6` here by default and `--nice 0`, so the gate gets the reserved slots and does not
-   run below the iterating agents; export `JAWNOS_SUITE_ALREADY_RUN=1`
+   it), the lander's share of `scripts/test_budget.pl` (four jobs on 8 cores, eight on 16) and
+   `--nice 0`, so the gate gets the reserved slots and does not run below the iterating agents; export
+   `JAWNOS_SUITE_ALREADY_RUN=1`
    for the push, so the pre-push hook does not run it a second time. A failure refuses the landing;
    nothing is pushed. **A change no test observes — `docs/`, a `.md`, `LICENSE` — skips the suite**:
    `tests_for.pl` answers "nothing", and the queue's `--suite-scope auto` treats a prose-only wave the
@@ -296,16 +300,18 @@ checkout and the master — the authority:
 ## Test slots (the shared pool)
 
 Every suite draws its children from one per-user pool of slots, so agents iterating in different
-worktrees share the box instead of each starting `min(8, cores)` tests. A slot is held for one test,
+worktrees share the box instead of each starting a full suite's worth. A slot is held for one test,
 not for a whole suite, so a scoped run still interleaves with a full suite as that suite's children
-finish. The default capacity is the same `min(8, cores)` a lone suite already used. `flock` releases
-a slot when its holder dies, so a killed runner cannot leak one.
+finish. `scripts/test_budget.pl` owns the size: capacity is the core count minus a headroom of
+`clamp(int(cores / 4), 1, 4)` — 6 on 8 cores, 12 on 16, 28 on 32, with no eight-core cap — and the
+reserve is `clamp(int(capacity / 3), 1, capacity - 1)`. `flock` releases a slot when its holder dies,
+so a killed runner cannot leak one.
 
 - **The pool is role-aware.** `JAWNOS_TEST_ROLE` (or `--role`) is `land` or `iterate`; the default is
-  `iterate`. `JAWNOS_TEST_RESERVE` (default 2 on a box with four or more cores) is the number of top
-  slots only `land` may lock. `iterate` may lock `0..capacity-reserve-1`; `land` may lock any. An
-  agent holding every iterate slot therefore still leaves the reserved slots for a landing wave, and
-  the lander runs its suite at nice 0 so the gate is not the lowest-priority work on the box.
+  `iterate`. `JAWNOS_TEST_RESERVE` (default a third of capacity, clamped to `capacity - 1`) is the
+  number of top slots only `land` may lock. `iterate` may lock `0..capacity-reserve-1`; `land` may lock
+  any. An agent holding every iterate slot therefore still leaves the reserved slots for a landing
+  wave, and the lander runs its suite at nice 0 so the gate is not the lowest-priority work on the box.
 - **A test can ask for more than one slot.** `# suite: slots N` in its first 40 lines makes the
   child acquire N distinct slots atomically; the request is clamped to the role's allowed slots.
   Use it for a test that spawns a few extra processes but can share the box. A test whose process

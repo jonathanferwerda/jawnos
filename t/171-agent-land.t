@@ -219,6 +219,9 @@ die "fixture repo is not isolated: $fixture_top\n" unless $trc == 0 && defined $
 	# The lander reads the suite's failure summary from its neighbour.
 	write_file("$primary/scripts/land_lib.pl",
 		read_file("$FindBin::Bin/../scripts/land_lib.pl"));
+	# land_lib reads its budget from its neighbour.
+	write_file("$primary/scripts/test_budget.pl",
+		read_file("$FindBin::Bin/../scripts/test_budget.pl"));
 	write_file("$primary/scripts/version_bump.pl", $BUMP);
 	write_file("$primary/scripts/restart.pl",   $arg{'restart'} // $RESTART);
 	write_file("$primary/scripts/agent_land.pl", read_file($real));
