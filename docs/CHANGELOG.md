@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4933 - guide: let the associate join piles and take a half of the screen
 - v0.1.4932 - stage: first Mixer and Remote pill UIs
 - v0.1.4931 - readings: let the time zone and home plate tests see the new attribute
 - readings: qualify the per-device configure keys

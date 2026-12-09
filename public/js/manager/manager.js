@@ -144,6 +144,11 @@ $(document).on('mousedown pointerdown touchstart', '.assistant_header .assistant
 $(document).on('click', '.assistant_close', function() {
 	var panel = $(this).closest('.assistant_view');
 	panel.find('.assistant_config_menu').hide();
+	// Closing a member of a pile is closing a tiled window: its slot closes up
+	// and the pile below steps into it before the panel goes.
+	if (typeof windowTiledLeave == 'function' && typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0) {
+		windowTiledLeave(panel, false);
+	}
 	// closing detaches a page agent, so the conversation does not come back
 	// attached after a reload
 	if (typeof pageAgentForget === 'function') { pageAgentForget(panel); }
@@ -551,6 +556,13 @@ function jawnosPanelPosSave(key, panel) {
 	var width = parseFloat(panel.css('width')), height = parseFloat(panel.css('height'));
 	if (inline.width && isFinite(width) && width > 0) { spot.width = Math.round(width); }
 	if (inline.height && isFinite(height) && height > 0) { spot.height = Math.round(height); }
+	// A half-snapped associate is a place of its own too: the side rides with
+	// the spot so a reload puts the half back, and the free box it will grow
+	// from on the next drag-out rides with it.
+	var view = panel.attr('view');
+	if (view === 'left' || view === 'right') { spot.view = view; }
+	var free = panel.attr('free_dimensions');
+	if (free) { spot.free = free; }
 	jawnosPanelSpotSet(key, JSON.stringify(spot));
 }
 function jawnosPanelPosRestore(key, panel) {
@@ -564,6 +576,17 @@ function jawnosPanelPosRestore(key, panel) {
 	// a panel is held under the same ceiling its drag obeys, so a place saved on a
 	// larger screen cannot put its header behind a top taskbar or the clothesline
 	var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+	// A half-snapped associate keeps its side: the half box is measured afresh on
+	// this screen, so a place saved on a wider desk still lands on the glass.
+	if (s.view === 'left' || s.view === 'right') {
+		if (typeof s.free === 'string') { panel.attr('free_dimensions', s.free); }
+		panel.attr('view', s.view);
+		if (typeof windowHalfRect === 'function') {
+			var half = windowHalfRect(s.view);
+			panel.css({ 'left': half.left + 'px', 'top': half.top + 'px', 'width': half.width + 'px', 'height': half.height + 'px', 'right': 'auto', 'bottom': 'auto', 'max-height': Math.max(180, half.height) + 'px' });
+			return true;
+		}
+	}
 	// apply a remembered size before measuring, so the place is clamped against
 	// the box the panel will really wear
 	var saved_w = 0, saved_h = 0;
@@ -613,8 +636,15 @@ function jawnosPanelResizable(panel, keyOf) {
 			var highest = Math.max(limit, $(window).height() - h - bar);
 			top = Math.max(limit, Math.min(top, highest));
 			p.css({ left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
+			// A half associate resized by hand is no longer the half: the new box is
+			// the person's own size, and the next drag-out works from it.
+			if (p.attr('view') === 'left' || p.attr('view') === 'right') { p.removeAttr('view'); }
 			if (typeof assistantGrowInput === 'function') { p.find('.assistant_question').each(function () { assistantGrowInput(this); }); }
-			jawnosPanelPosSave((typeof keyOf == 'function') ? keyOf(p) : keyOf, p);
+			// a tiled panel is placed by its pile, not by a free spot; leave the
+			// stored place alone until it is dragged out
+			if (typeof windowTiledSlot != 'function' || windowTiledSlot(p) < 0) {
+				jawnosPanelPosSave((typeof keyOf == 'function') ? keyOf(p) : keyOf, p);
+			}
 		}
 	});
 }
@@ -652,6 +682,13 @@ function assistantGrowInput(input) {
 function assistantRaise(panel) {
 	panel = (panel && panel.jquery) ? panel : $(panel);
 	if (!panel || !panel.length) { return; }
+	// A tiled associate is a member of a pile: raising it raises the pile, and
+	// the pile's own z order keeps every member in step. A free one floats above
+	// the desk in the assistant band, as it always has.
+	if (typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0 && typeof windowTiledStackRaise == 'function') {
+		windowTiledStackRaise(windowTiledStackId(panel));
+		return;
+	}
 	panel.css('z-index', ++jawnos_assistant_top);
 }
 
@@ -673,16 +710,21 @@ function assistantOpenPanel(panel) {
 		// way to move or close the panel.
 		var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
 		panel.css('max-height', Math.max(180, $(window).height() - limit - bar - 16) + 'px');
-		if (!jawnosPanelPosRestore('guide:' + (panel.attr('conversation') || 'assistant'), panel)) {
+		var tiled = (typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0);
+		if (!tiled && !jawnosPanelPosRestore('guide:' + (panel.attr('conversation') || 'assistant'), panel)) {
 			var w = panel.outerWidth(), h = panel.outerHeight();
 			var left = Math.max(0, Math.min($(window).width() - w - 16, $(window).width() - w - 16));
 			var top = Math.max(limit, Math.min($(window).height() - h - 70, Math.max(limit, $(window).height() - h - bar - 6)));
 			panel.css({ left: left + 'px', top: top + 'px', right: '', bottom: '' });
 		}
 		panel.css('visibility', '');
+		// A member of a pile takes its place from the pile, not from its own last
+		// free spot: the pile's slot and anchor decide where its bar sits, exactly
+		// as they do for a window.
+		if (tiled && typeof windowTiledRelayout == 'function') { windowTiledRelayout(windowTiledStackId(panel)); }
 		// save the place it opened at: a reload that remembers this conversation
 		// open puts it back here, not wherever the opener would choose today
-		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
+		if (!tiled && typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 	}
 	panel.find('.assistant_question').each(function () { assistantGrowInput(this); });
 	assistantRaise(panel);

@@ -104,7 +104,7 @@ function windowSaver(skip_act) {
 	// slot order. A reload replays this map, so every pile comes back whole - even
 	// a window whose own restore record was lost - and in the same depth order.
 	var piles = {};
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		var slot = windowTiledSlot(this);
 		if (slot < 0) { return; }
 		var id = windowTiledStackId(this);

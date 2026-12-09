@@ -812,6 +812,28 @@ function windowBottomClearance() {
 // page order no longer matches the stack, but the slot travels with the window.
 // A pinned window and one dragged out of the stack (a free window) carry no
 // slot: they keep their own place and do not step.
+// A window and the Guide's associate are both tile members: an associate that
+// joins a pile wears the same `tile`, `stack` and `stack_at` attributes and
+// steps with it. A free associate still answers a drop as the window under the
+// pointer, so it can be the head of a new pile.
+function windowTileMembers() {
+	return $('.wind, .assistant_view');
+}
+
+// The bar a pile steps by: a window's title bar, or the associate's header. A
+// pile mixes the two without a gap, because each member measures its own.
+function windowTileBar(el) {
+	var bar = $(el).find('.top_navbar');
+	if (!bar.length) { bar = $(el).find('.assistant_header'); }
+	return bar;
+}
+
+// DimensionSetter is a window's own save and view classifier; an associate
+// keeps its place in the panel store instead.
+function windowTileDimensionSetter(el) {
+	if (typeof windowDimensionSetter === 'function' && $(el).attr('data-tile-kind') !== 'assistant') { windowDimensionSetter($(el)); }
+}
+
 var windowTiledDefaultStack = '0';
 // the pile each stack was last touched in, so the pile worked in most recently
 // is the front one; a pile not touched since a reload starts from its saved z
@@ -836,7 +858,7 @@ function windowTiledStackId(win) {
 // windows that hold a slot, so a free or pinned window does not name one.
 function windowTiledStackIds() {
 	var ids = [];
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledSlot(this) < 0) { return; }
 		var id = windowTiledStackId(this);
 		if (ids.indexOf(id) < 0) { ids.push(id); }
@@ -853,7 +875,7 @@ function windowTiledAnchor(stack) {
 		return { left: 0, top: windowTopLimit() };
 	}
 	var at = null;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledStackId(this) !== stack) { return; }
 		var saved = $(this).attr('stack_at');
 		if (!saved) { return; }
@@ -880,7 +902,7 @@ function windowTiledNewStack() {
 // from the ones behind it.
 function windowTiledStackTopZ(stack) {
 	var z = -Infinity;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledSlot(this) < 0 || windowTiledStackId(this) !== stack) { return; }
 		var zz = parseInt($(this).css('z-index'), 10);
 		if (!isNaN(zz) && zz > z) { z = zz; }
@@ -900,8 +922,11 @@ function windowTiledStackRaise(stack) {
 // minted a new timestamp: one window per app, but Terminal sessions and Folders
 // windows are several of one app and are told apart by their instance id.
 function windowTiledIdentity(el) {
-	var app = $(el).attr('app') || '';
-	var instance = $(el).attr('data-terminal-id') || $(el).attr('data-window-id') || '';
+	var node = $(el);
+	var associate = node.attr('data-tile-kind') === 'assistant';
+	var app = node.attr('app') || (associate ? 'assistant' : '');
+	var instance = node.attr('data-terminal-id') || node.attr('data-window-id')
+		|| (associate ? (node.attr('conversation') || 'assistant') : '');
 	return app + '|' + instance;
 }
 
@@ -923,6 +948,14 @@ function windowTiledSizeReset(win) {
 	win.attr('view', '');
 	win.find('.maximize_button').show();
 	win.find('.restore_button').hide();
+	// An associate joining a pile takes its window-size box and gives back any
+	// half-snap cap, then its composer measures itself in that box.
+	if (win.attr('data-tile-kind') === 'assistant') {
+		var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+		var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+		win.css('max-height', Math.max(180, $(window).height() - limit - bar - 16) + 'px');
+		if (typeof assistantGrowInput === 'function') { win.find('.assistant_question').each(function () { assistantGrowInput(this); }); }
+	}
 }
 
 // The next free slot at the end of one pile: the tiled windows already in it and
@@ -933,7 +966,7 @@ function windowTiledSizeReset(win) {
 function windowNextTileSlot(stack) {
 	stack = (stack === undefined) ? windowTiledDefaultStack : stack;
 	var next = 0;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledStackId(this) !== stack) { return; }
 		var slot = windowTiledSlot(this);
 		if (slot >= next) { next = slot + 1; }
@@ -1082,11 +1115,11 @@ var windowTiledStacksTries = 0;
 // pile's own anchor keeps its other piles where they are.
 function windowTiledStepUp(slot, stack) {
 	stack = (stack === undefined) ? windowTiledDefaultStack : stack;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledStackId(this) !== stack) { return; }
 		var s = windowTiledSlot(this);
 		if (s <= slot) { return; }
-		var bar = $(this).find('.top_navbar');
+		var bar = windowTileBar(this);
 		var vAdvance = (bar.outerHeight() || 40) - (parseFloat(bar.css('border-top-width')) || 0);
 		$(this).css({
 			// a window dragged toward an edge steps back only as far as the desk
@@ -1188,7 +1221,7 @@ function windowTiledOverArea(homeEl, homeRect, stack, group, at) {
 		homes.push({ el: (g && g.el) ? g.el : g, rect: windowTiledHomeRect(g) });
 	});
 	var over = false;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (stack !== undefined && windowTiledStackId(this) !== stack) { return; }
 		var home = null;
 		for (var h = 0; h < homes.length; h++) {
@@ -1209,7 +1242,7 @@ function windowTiledOverArea(homeEl, homeRect, stack, group, at) {
 }
 
 function windowTiledBarMiddle(win) {
-	var bar = $(win).find('.top_navbar');
+	var bar = windowTileBar(win);
 	return (parseFloat($(win).css('top')) || 0) + ((bar.outerHeight() || 40) / 2);
 }
 
@@ -1227,13 +1260,13 @@ function windowTiledInsertSlot(at, skip, stack) {
 	var skipSlot = dragged ? windowTiledSlot(dragged) : -1;
 	if (skipSlot >= 0 && dragged && windowTiledStackId(dragged[0]) !== stack) { skipSlot = -1; }
 	var slot = 0;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (dragged && this === dragged[0]) { return; }
 		if (windowTiledStackId(this) !== stack) { return; }
 		var s = windowTiledSlot(this);
 		if (s < 0) { return; }
 		if (skipSlot >= 0 && s > skipSlot) { s = s - 1; }
-		var bar = $(this).find('.top_navbar');
+		var bar = windowTileBar(this);
 		var step = (bar.outerHeight() || 40) - (parseFloat(bar.css('border-top-width')) || 0);
 		var middle = anchor.top + s * step + ((bar.outerHeight() || 40) / 2);
 		if (middle < want) { slot++; }
@@ -1245,7 +1278,7 @@ function windowTiledInsertSlot(at, skip, stack) {
 // measured from the pile's own anchor rather than the desk's corner.
 function windowTiledPlace(win, slot, stack) {
 	var anchor = windowTiledAnchor(stack);
-	var bar = $(win).find('.top_navbar');
+	var bar = windowTileBar(win);
 	var vAdvance = (bar.outerHeight() || 40) - (parseFloat(bar.css('border-top-width')) || 0);
 	$(win).css({
 		'left': anchor.left + slot * windowTileAcrossStep,
@@ -1254,7 +1287,7 @@ function windowTiledPlace(win, slot, stack) {
 }
 
 function windowTiledRelayout(stack) {
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		var slot = windowTiledSlot(this);
 		if (slot < 0) { return; }
 		if (stack !== undefined && windowTiledStackId(this) !== stack) { return; }
@@ -1272,7 +1305,7 @@ function windowTiledFront() {
 	if (windowPhoneChecker()) { return; }
 	var stacks = {};
 	var any = false;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		var slot = windowTiledSlot(this);
 		if (slot < 0) { return; }
 		var id = windowTiledStackId(this);
@@ -1334,7 +1367,7 @@ function windowTiledBump(win) {
 	if (slot < 0) { return false; }
 	var stack = windowTiledStackId(win);
 	var last = true;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (this === win[0]) { return; }
 		if (windowTiledStackId(this) !== stack) { return; }
 		if (windowTiledSlot(this) > slot) { last = false; return false; }
@@ -1344,7 +1377,7 @@ function windowTiledBump(win) {
 	windowTiledStepUp(slot, stack);
 	windowTiledInsertAt(win, windowNextTileSlot(stack), stack);
 	windowTiledStackRaise(stack);
-	if (typeof windowDimensionSetter === 'function') { windowDimensionSetter(win); }
+	if (typeof windowDimensionSetter === 'function' && win.attr('data-tile-kind') !== 'assistant') { windowDimensionSetter(win); }
 	if (typeof windowSaver === 'function') { windowSaver(); }
 	return true;
 }
@@ -1362,7 +1395,7 @@ function windowTiledPress(win) {
 // slower responses are still coming in. Once they have settled, number each pile
 // straight again: the order is already right, only the numbers have holes.
 function windowTiledSettle() {
-	if (windowTiledDragging && $('.wind.ui-draggable-dragging').length) { windowTiledSettleSoon(); return; }
+	if (windowTiledDragging && $('.wind.ui-draggable-dragging, .assistant_view.ui-draggable-dragging').length) { windowTiledSettleSoon(); return; }
 	windowTiledDragging = false;
 	if (windowTiledStacksPending) { windowTiledStacksPending = false; windowStacksApply(); }
 	var now = Date.now();
@@ -1376,7 +1409,7 @@ function windowTiledSettle() {
 	var ids = windowTiledStackIds();
 	$.each(ids, function(k, id) {
 		var order = [];
-		$('.wind').each(function() {
+		windowTileMembers().each(function() {
 			if (windowTiledStackId(this) !== id) { return; }
 			var slot = windowTiledSlot(this);
 			if (slot >= 0) { order.push({ el: this, slot: slot }); }
@@ -1396,7 +1429,7 @@ function windowTiledSettleSoon() {
 // instance that tells two windows of one app apart.
 function windowTiledByKey(key) {
 	var found = null;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (found) { return; }
 		if (windowTiledIdentity(this) === key) { found = this; }
 	});
@@ -1457,13 +1490,13 @@ function windowTiledInsertAt(win, to, stack) {
 	win = $(win);
 	stack = (stack === undefined) ? windowTiledStackId(win) : stack;
 	var taken = false;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (this === win[0]) { return; }
 		if (windowTiledStackId(this) !== stack) { return; }
 		if (windowTiledSlot(this) === to) { taken = true; }
 	});
 	if (taken) {
-		$('.wind').each(function() {
+		windowTileMembers().each(function() {
 			if (this === win[0]) { return; }
 			if (windowTiledStackId(this) !== stack) { return; }
 			var s = windowTiledSlot(this);
@@ -1487,7 +1520,7 @@ function windowTiledWindowAt(at, skip, group) {
 	$.each(group || [], function(i, g) { carried.push((g && g.el) ? g.el : g); });
 	var found = null;
 	var found_z = -Infinity;
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (skipEl && this === skipEl) { return; }
 		if (carried.indexOf(this) >= 0) { return; }
 		if (windowTiledSlot(this) >= 0) { return; }
@@ -1601,7 +1634,7 @@ function windowTiledStackJoin(win, stack, at, group) {
 	$.each(els, function(i, el) { $(el).removeAttr('tile').removeAttr('stack').removeAttr('stack_at'); });
 	if (slot >= 0) { windowTiledStepUp(slot, from); }
 	var to = windowTiledInsertSlot(at, win, stack);
-	$('.wind').each(function() {
+	windowTileMembers().each(function() {
 		if (windowTiledStackId(this) !== stack) { return; }
 		var s = windowTiledSlot(this);
 		if (s >= to) { $(this).attr('tile', String(s + els.length)); }
@@ -1616,7 +1649,7 @@ function windowTiledStackJoin(win, stack, at, group) {
 	});
 	windowTiledRelayout(stack);
 	windowTiledStackRaise(stack);
-	if (typeof windowDimensionSetter === 'function') { $.each(els, function(i, el) { windowDimensionSetter($(el)); }); }
+	if (typeof windowDimensionSetter === 'function') { $.each(els, function(i, el) { windowTileDimensionSetter(el); }); }
 	if (typeof windowSaver === 'function') { windowSaver(); }
 }
 
@@ -1650,8 +1683,8 @@ function windowTiledStackStart(win, head, group) {
 	windowTiledRelayout(stack);
 	windowTiledStackRaise(stack);
 	if (typeof windowDimensionSetter === 'function') {
-		windowDimensionSetter(head);
-		$.each(els, function(i, el) { windowDimensionSetter($(el)); });
+		windowTileDimensionSetter(head);
+		$.each(els, function(i, el) { windowTileDimensionSetter(el); });
 	}
 	if (typeof windowSaver === 'function') { windowSaver(); }
 }
@@ -1673,7 +1706,7 @@ function windowTiledBlockStart(win, group) {
 	});
 	windowTiledRelayout(stack);
 	windowTiledStackRaise(stack);
-	if (typeof windowDimensionSetter === 'function') { $.each(els, function(i, el) { windowDimensionSetter($(el)); }); }
+	if (typeof windowDimensionSetter === 'function') { $.each(els, function(i, el) { windowTileDimensionSetter(el); }); }
 	if (typeof windowSaver === 'function') { windowSaver(); }
 }
 
@@ -1752,7 +1785,7 @@ function windowTiledPreview(win, at, home, from, group) {
 		to = 1;
 	}
 	else { box.hide(); return; }
-	var bar = win.find('.top_navbar');
+	var bar = windowTileBar(win);
 	var vAdvance = (bar.outerHeight() || 40) - (parseFloat(bar.css('border-top-width')) || 0);
 	box.css({
 		'left': anchor.left + to * windowTileAcrossStep,

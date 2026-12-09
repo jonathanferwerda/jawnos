@@ -133,7 +133,7 @@ like($template, qr/class="assistant_question"[\s\S]*?overflow-y:hidden/, 'the co
 unlike($template, qr/class="assistant_question"[\s\S]*?max-height:32px/, 'the composer is not capped to one line');
 like($help, qr/opens at the same size as a fresh window/, 'the agents topic names the window size');
 like($help, qr/grows the box to five lines/, 'the agents topic explains the five-line composer');
-like($help, qr/stacks with the others: press one to bring it forward/, 'the agents topic explains bringing a panel forward');
+like($help, qr/a press on its bar walks it to the foot of its pile/, 'the agents topic explains the pile walk');
 like($help, qr/chat panel that opens at a window\\'s size/, 'the help topic names the associate window size');
 
 # --- the guide explains it ---------------------------------------------------

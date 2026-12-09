@@ -145,6 +145,26 @@ function windowHalfski(win,side) {
 	}
 }
 
+// A half-snapped associate is not a `.wind`, so windowFit never sees it. Keep
+// its half on the glass when the desk is resized, with the same box the drop
+// used. It is the associate's own fit; the window fit above is unchanged.
+function windowAssociateFit() {
+	$('.assistant_view[view="left"], .assistant_view[view="right"]').each(function () {
+		if (typeof windowHalfRect !== 'function') { return; }
+		var side = $(this).attr('view');
+		var box = windowHalfRect(side);
+		$(this).css({
+			'left': box.left + 'px',
+			'top': box.top + 'px',
+			'width': box.width + 'px',
+			'height': box.height + 'px',
+			'right': 'auto',
+			'bottom': 'auto',
+			'max-height': Math.max(180, box.height) + 'px'
+		});
+	});
+}
+
 // The half snap grows out of the frame the window was dropped with. The CSS box
 // is already the half, so a transform maps that half back onto the release
 // rectangle and settles to identity: the window travels and stretches from
@@ -910,6 +930,7 @@ function windowFitAllSoon() {
 			return;
 		}
 		$('.wind').each(function () { windowFit($(this)); });
+		if (typeof windowAssociateFit == 'function') { windowAssociateFit(); }
 	}, 60);
 }
 $(window).on('resize orientationchange', windowFitAllSoon);

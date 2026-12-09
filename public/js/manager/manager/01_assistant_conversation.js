@@ -425,6 +425,17 @@ $(document).on('mousedown', '.assistant_view', function () {
 	jawnos_assistant_last = panel;
 	if (typeof assistantRaise === 'function') { assistantRaise(panel); }
 });
+// A press on the bar of a tiled associate walks it to the foot of its pile,
+// exactly as a window's bar does. The chat itself and the bar's own controls
+// keep their own jobs.
+$(document).on('click', '.assistant_view', function (e) {
+	var panel = $(this);
+	if (typeof windowTiledSlot != 'function' || windowTiledSlot(panel) < 0) { return; }
+	if (!$(e.target).closest('.assistant_header').length) { return; }
+	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_close, .assistant_config').length) { return; }
+	if (typeof windowTiledBump == 'function') { windowTiledBump(panel); }
+	if (typeof assistantRaise == 'function') { assistantRaise(panel); }
+});
 $(document).on('click', '#assistant', function () {
 	if (jawnos_assistant_dragging) { return; }
 	// wait out a second press: a double-press asks for the agents list (agents.js),
@@ -572,6 +583,9 @@ function assistantInitializer() {
 	$('.assistant_view:not([drag_armed])').each(function () {
 		var panel = $(this);
 		panel.attr('drag_armed', '1');
+		var dragFrom = null;
+		var dragFromTile = null;
+		var dragFromStack = null;
 		panel.draggable({
 			revert: 'false',
 			handle: '.assistant_header',
@@ -579,19 +593,107 @@ function assistantInitializer() {
 			// touch-threshold.js), so a tap never moves the panel
 			distance: 8,
 			cancel: '.assistant_anchor, .assistant_new, .assistant_close, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
+			start: function (e, ui) {
+				var p = $(this);
+				dragFrom = { x: e.pageX, y: e.pageY };
+				dragFromStack = (typeof windowTiledSlot == 'function' && windowTiledSlot(p) >= 0) ? windowTiledStackId(p) : null;
+				// A half-snapped associate gives the hand its free box back, just as a
+				// half window does: the drag leaves the edge at the size it had before.
+				var snapped = p.attr('view');
+				if (snapped == 'left' || snapped == 'right') {
+					var free = null;
+					try { free = JSON.parse(p.attr('free_dimensions') || 'null'); } catch (err) { free = null; }
+					if (!free || !(free.width > 0) || !(free.height > 0)) { free = { width: 480, height: 640 }; }
+					var mouse = (typeof mouse_position == 'function') ? mouse_position() : { x: 0, y: 0 };
+					var wide = (typeof numeral == 'function') ? numeral(free.width).value() : parseFloat(free.width);
+					var view_w = $(window).width();
+					var home_left = parseFloat(p.css('left')) || 0;
+					var left = (wide < view_w) ? Math.max(0, Math.min(view_w - wide, mouse.x - (wide / 2))) : 0;
+					var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+					var taskbar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+					p.css({
+						'position': 'fixed',
+						'width': wide + 'px',
+						'height': free.height + 'px',
+						'left': left + 'px',
+						'top': Math.max(limit, parseFloat(p.css('top')) || 0) + 'px',
+						'max-height': Math.max(180, $(window).height() - limit - taskbar - 16) + 'px'
+					});
+					// the grab offset was measured against the half width, so move the
+					// drag's anchor to the restored width's middle
+					var inst = p.data('ui-draggable');
+					if (inst && inst.offset && inst.offset.click) { inst.offset.click.left += home_left - left; }
+					ui.position.left = left;
+					p.removeAttr('view');
+					p.attr('free_dimensions', JSON.stringify({
+						'width': free.width, 'height': free.height,
+						'left': left, 'top': parseFloat(p.css('top')) || 0,
+						'vw': view_w, 'vh': $(window).height()
+					}));
+				}
+				dragFromTile = {
+					left: parseFloat(p.css('left')) || 0,
+					top: parseFloat(p.css('top')) || 0,
+					width: parseFloat(p.css('width')) || 0,
+					height: parseFloat(p.css('height')) || 0
+				};
+				// the free box a later half-snap can grow back from: a panel the person
+				// sized for themselves keeps that size when it leaves an edge
+				if (!snapped) {
+					p.attr('free_dimensions', JSON.stringify({
+						'width': dragFromTile.width, 'height': dragFromTile.height,
+						'left': dragFromTile.left, 'top': dragFromTile.top,
+						'vw': $(window).width(), 'vh': $(window).height()
+					}));
+				}
+				if (typeof windowTiledDragging != 'undefined') { windowTiledDragging = true; }
+			},
 			drag: function (e, ui) {
+				var p = $(this);
 				// keep the panel on screen and clear of the taskbar, wherever it is dragged
-				var w = $(this).outerWidth(), h = $(this).outerHeight();
+				var w = p.outerWidth(), h = p.outerHeight();
 				var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
 				ui.position.left = Math.max(0, Math.min(ui.position.left, $(window).width() - w));
 				ui.position.top = Math.max(panelTopLimit(), Math.min(ui.position.top, $(window).height() - h - bar));
+				// draw the pile slot or the half it would take while it is still in
+				// the hand, so a drop is never a guess
+				if (!windowPhoneChecker() && typeof windowTiledPreview == 'function') {
+					windowTiledPreview(p, mouse_position(), dragFromTile, dragFromStack, []);
+				}
 			},
 			stop: function () {
-				// the clothesline holds the top back on every device
 				var p = $(this);
+				// the clothesline holds the top back on every device
 				var top = parseFloat(p.css('top'));
 				if (!isNaN(top) && top < panelTopLimit()) { p.css({ 'top': panelTopLimit() + 'px' }); }
-				jawnosPanelPosSave('guide:' + (p.attr('conversation') || 'assistant'), p);
+				var d = (typeof mouse_position == 'function') ? mouse_position() : null;
+				var moved = dragFrom && d && (Math.abs(d.x - dragFrom.x) > 4 || Math.abs(d.y - dragFrom.y) > 4);
+				var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+				var taskbar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+				if (!windowPhoneChecker() && moved) {
+					var edge = (typeof windowHalfEdgeAt == 'function') ? windowHalfEdgeAt(d.x) : '';
+					if (edge) {
+						// the edge owns the drop: leave the pile and take the half
+						if (typeof windowTiledLeave == 'function') { windowTiledLeave(p, true); }
+						if (typeof windowHalfski == 'function') { windowHalfski(p, edge); }
+						if (typeof windowHalfRect == 'function') { p.css('max-height', Math.max(180, windowHalfRect(edge).height) + 'px'); }
+					}
+					else if (typeof windowTiledJoinOrLeave == 'function') {
+						windowTiledJoinOrLeave(p, { x: d.x, y: d.y }, dragFromTile, dragFromStack, []);
+						p.css('max-height', Math.max(180, $(window).height() - limit - taskbar - 16) + 'px');
+					}
+				}
+				if (typeof windowTiledPreview == 'function') { windowTiledPreview(p, null, null, dragFromStack, []); }
+				// a tiled panel's place is the pile's; a free one keeps its own spot
+				if (typeof windowTiledSlot != 'function' || windowTiledSlot(p) < 0) {
+					jawnosPanelPosSave('guide:' + (p.attr('conversation') || 'assistant'), p);
+					if (typeof assistantRaise == 'function') { assistantRaise(p); }
+				}
+				p.find('.assistant_question').each(function () { if (typeof assistantGrowInput == 'function') { assistantGrowInput(this); } });
+				if (typeof windowTiledDragging != 'undefined') { windowTiledDragging = false; }
+				dragFrom = null;
+				dragFromTile = null;
+				dragFromStack = null;
 			}
 		});
 		if (typeof jawnosPanelResizable == 'function') {

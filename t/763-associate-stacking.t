@@ -1,0 +1,120 @@
+# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js perl/help/topics_functions.pl perl/help/topics_devices.pl
+# covers:    The Guide associate is a tile member, not only a floating panel.
+#            It joins a pile when dropped over a window or another associate,
+#            starts a pile on a free one, reorders by its bar, walks to the foot
+#            of its pile on a bar press, leaves the pile on a drag-out, and
+#            takes the left or right half of the screen at an edge. The tile
+#            helpers read both .wind and .assistant_view, each member's own bar
+#            is the step, the pile map saves the associate by its conversation,
+#            and a half-snapped associate keeps its side and its free box.
+#            Static only: no browser.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource qw(repo_root js_source help_source);
+
+my $root    = repo_root();
+my $windows = js_source('public/js/manager/windows.js');
+my $manager = js_source('public/js/manager/manager.js');
+my $help    = help_source();
+
+# ------------------------------------------------------- the tile's members
+like($windows, qr/function windowTileMembers\(\) \{\s*return \$\('\.wind, \.assistant_view'\);/,
+	'the tile reads a window and an associate alike');
+like($windows, qr/function windowTileBar\(el\) \{[\s\S]*?find\('\.assistant_header'\)/,
+	'an associate steps by its header when it has no window bar');
+like($windows, qr/var associate = node\.attr\('data-tile-kind'\) === 'assistant';/,
+	'the pile map names an associate by its own kind');
+like($windows, qr/instance = node\.attr\('data-terminal-id'\) \|\| node\.attr\('data-window-id'\)\s*\|\| \(associate \? \(node\.attr\('conversation'\) \|\| 'assistant'\) : ''\);/,
+	'and tells two associates apart by their conversation');
+
+# ------------------------------------------- every pile pass sees the associate
+for my $fn (qw(windowTiledStackIds windowTiledAnchor windowTiledStackTopZ
+	windowNextTileSlot windowTiledStepUp windowTiledOverArea
+	windowTiledInsertSlot windowTiledRelayout windowTiledFront
+	windowTiledBump windowTiledSettle windowTiledByKey windowTiledInsertAt
+	windowTiledWindowAt windowTiledStackJoin)) {
+	like($windows, qr/function \Q$fn\E\b[\s\S]*?windowTileMembers\(\)/,
+		"$fn reads the tile's members");
+}
+like($windows, qr/function windowTiledPlace\(win, slot, stack\) \{[\s\S]*?var bar = windowTileBar\(win\);/,
+	'a pile steps by each member\'s own bar');
+like($windows, qr/function windowTiledInsertSlot[\s\S]*?var bar = windowTileBar\(this\);/,
+	'the drop slot measures the bar of the member under it');
+
+# ----------------------------------------------- joining a pile sizes it right
+like($windows, qr/function windowTiledSizeReset[\s\S]*?windowTileDefaultWidth[\s\S]*?win\.css\(\{ 'width': width \+ 'px', 'height': height \+ 'px' \}\);/,
+	'a joining associate takes the standard window size');
+like($windows, qr/function windowTiledSizeReset[\s\S]*?if \(win\.attr\('data-tile-kind'\) === 'assistant'\)/,
+	'and the associate gets its own follow-up');
+like($windows, qr/function windowTiledSizeReset[\s\S]*?win\.find\('\.assistant_question'\)\.each\(function \(\) \{ assistantGrowInput\(this\); \}\);/,
+	'its composer measures itself in the joined box');
+
+# ------------------------------------------- the pile map keeps the association
+like($windows, qr/var piles = \{\};\s*windowTileMembers\(\)\.each\(function\(\) \{/,
+	'windowSaver writes the associate into its pile');
+
+# ------------------------------------------------------- the half snap sticks
+like($windows, qr/function windowAssociateFit\(\)/,
+	'a half-snapped associate has its own fit');
+like($windows, qr/\$\('\.assistant_view\[view="left"\], \.assistant_view\[view="right"\]'\)/,
+	'the fit follows both halves');
+like($windows, qr/if \(typeof windowAssociateFit == 'function'\) \{ windowAssociateFit\(\); \}/,
+	'a desk resize refits the half associate');
+
+# ------------------------------------------------------ the associate's drag
+like($manager, qr/var dragFromStack = null;/,
+	'the associate drag remembers the pile it left');
+like($manager, qr/dragFromStack = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(p\) >= 0\) \? windowTiledStackId\(p\) : null;/,
+	'it reads its pile before the hand moves it');
+like($manager, qr/windowTiledPreview\(p, mouse_position\(\), dragFromTile, dragFromStack, \[\]\);/,
+	'the hand draws the pile slot or the half it would take');
+like($manager, qr/var edge = \(typeof windowHalfEdgeAt == 'function'\) \? windowHalfEdgeAt\(d\.x\) : '';/,
+	'a release near an edge asks for the half');
+like($manager, qr/windowTiledLeave\(p, true\)/,
+	'the half takes it out of its pile');
+like($manager, qr/windowHalfski\(p, edge\)/,
+	'the edge applies the same half box a window takes');
+like($manager, qr/windowTiledJoinOrLeave\(p, \{ x: d\.x, y: d\.y \}, dragFromTile, dragFromStack, \[\]\);/,
+	'every other release joins or leaves the pile under it');
+like($manager, qr/if \(typeof windowTiledSlot != 'function' \|\| windowTiledSlot\(p\) < 0\) \{\s*jawnosPanelPosSave/,
+	'only a free associate keeps its own panel place');
+
+# --------------------------------------------- a press and an open follow the pile
+like($manager, qr/if \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0 && typeof windowTiledStackRaise == 'function'\) \{\s*windowTiledStackRaise\(windowTiledStackId\(panel\)\);/,
+	'raising a tiled associate raises its pile');
+like($manager, qr/on\('click', '\.assistant_view', function \(e\) \{[\s\S]*?windowTiledBump\(panel\);/,
+	'a press on its bar walks it to the foot of its pile');
+like($manager, qr/var tiled = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0\);/,
+	'opening an associate asks whether it is in a pile');
+like($manager, qr/if \(tiled && typeof windowTiledRelayout == 'function'\) \{ windowTiledRelayout\(windowTiledStackId\(panel\)\); \}/,
+	'and a tiled one takes its place from the pile');
+like($manager, qr/if \(!tiled && typeof jawnosPanelPosSave == 'function'\)/,
+	'a tiled one does not overwrite its free place');
+
+# ----------------------------------------------- a half is remembered as a place
+like($manager, qr/if \(view === 'left' \|\| view === 'right'\) \{ spot\.view = view; \}/,
+	'the panel place keeps the half');
+like($manager, qr/if \(s\.view === 'left' \|\| s\.view === 'right'\) \{/,
+	'a reload reads the half back');
+like($manager, qr/var half = windowHalfRect\(s\.view\);/,
+	'and measures the half afresh on this screen');
+like($manager, qr/if \(p\.attr\('view'\) === 'left' \|\| p\.attr\('view'\) === 'right'\) \{ p\.removeAttr\('view'\); \}/,
+	'a hand resize releases the half');
+
+# ------------------------------------------------------------- the words
+like($help, qr/drag it over a window or another associate and it joins that pile/,
+	'the agents topic explains joining a pile');
+like($help, qr/a drop at the left or right edge takes that half of the screen/,
+	'the agents topic explains the half snap');
+like($help, qr/a press on its bar walks it to the foot of its pile/,
+	'the agents topic explains the pile walk');
+like($help, qr/joins a pile and takes a half of the screen like a window/,
+	'the help topic names the associate as a tile member');
+
+done_testing();
