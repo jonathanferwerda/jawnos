@@ -218,7 +218,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 # never eval's rule text, reads no DB and keeps two hard budgets.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Datalog' for qw(datalog_read datalog_eval datalog_explain _datalog_reader _datalog_fail _datalog_scalar_node _datalog_term_node _datalog_goal_node _datalog_rule_node _datalog_skey _datalog_key _datalog_looks_number _datalog_cmp _datalog_int _datalog_is_builtin _datalog_match _datalog_instantiate _datalog_resolve _datalog_builtin_ok _datalog_scc _datalog_comp_key _datalog_proof);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Target' for qw(target_resolve target_fanout target_label target_type_words);
-	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::PinAction' for qw(pin_prompt_compile pin_action_run pin_action_fill _pin_prompt_builtin _pin_volume_action _pin_transport_action _pin_target_spec);
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::PinAction' for qw(pin_prompt_compile pin_action_run pin_action_fill _pin_prompt_builtin _pin_prompt_model _pin_action_valid _pin_volume_action _pin_transport_action _pin_target_spec);
 # The Health derivation on top of it: a pure fact builder plus a thin wrapper
 # over the stored feelings, experiences, prosody summary and calendar.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthLogic' for qw(health_logic_program health_logic_facts health_logic_derive health_logic_explain _health_logic_day_of _health_logic_text _health_logic_number _health_logic_demanding _health_logic_facts_from _health_logic_read_feel _health_logic_read_experiences _health_logic_read_calendar _health_logic_load_datalog);

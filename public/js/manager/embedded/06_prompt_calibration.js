@@ -26,6 +26,7 @@ function embeddedPromptActionLine(action, source) {
 function embeddedPromptError(error) {
 	if (error == 'empty') { return jawnosT('Type what this pin should do, then try again.'); }
 	if (error == 'unknown_target') { return jawnosT('I could not find that machine.'); }
+	if (error == 'no_model') { return jawnosT('No Guide model is selected. Choose one under Settings, then try again.'); }
 	return jawnosT('I did not understand that prompt.');
 }
 

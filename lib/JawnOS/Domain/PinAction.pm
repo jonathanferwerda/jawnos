@@ -7,9 +7,9 @@ package subs;
 #
 # pin_prompt_compile never writes the DB and never invents an action. The two
 # families a house pin actually uses - volume and the music transport - are read
-# here as data, so a pin works with no model. The Guide's own deterministic
-# rules follow, and the model compile is deliberately left to a later slice
-# (see the TODO below).
+# here as data, so a pin works with no model. The Guide's deterministic rules
+# follow. Only when neither matches does the model propose one action, which is
+# checked against the same closed registry before it is stored.
 use strict;
 use warnings;
 
@@ -62,12 +62,135 @@ sub pin_prompt_compile {
 		};
 	}
 
-	# TODO: a model compile belongs where a prompt is already turned into a single
-	# JSON action — lib/JawnOS/Manager/Part28.pm:715 (evaluation_model_call_role
-	# over help::actions_prompt, parsed by subs::json_from_model). It is not reused
-	# here because it needs a selected model and the shared verb gate; a bad save
-	# would otherwise store an action nobody reviewed. Refuse instead.
-	return { ok => 0, error => 'not_understood' };
+	# Last, the model. A pin has no screen, so it is offered the declared guide
+	# tools that can run requestless plus the pin's app actions; the answer is
+	# checked against the same closed registry the executor uses. A model is not
+	# a way to smuggle a verb nobody declared.
+	my $model = &_pin_prompt_model($text, \%opts);
+	return $model if $model->{'ok'};
+	my $why = $model->{'detail'} // '';
+	return {
+		ok => 0,
+		error => ($why eq 'no_model' ? 'no_model' : 'not_understood'),
+		detail => $why,
+	};
+}
+
+# The two shapes a pin is actually pointed at. Both compile to a declared app
+# action, never a shell command and never a measurement row.
+# The model fallback. This is the only path that spends a model call, and it
+# runs at save time, never on a press. The model is offered the requestless
+# guide tools and the pin's app actions; the answer is validated before it can
+# be stored.
+sub _pin_prompt_model {
+	my ($text, $opts) = @_;
+	my $model = exists $opts->{'model'}
+		? ($opts->{'model'} // '')
+		: eval { &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) };
+	my $call = $opts->{'model_call'};
+	return { detail => 'no_model' } unless ref $call eq 'CODE' || length $model;
+
+	# The app the pin is attached to is the best scope for the action list; a
+	# sentence that names another app is resolved the way a voice turn resolves
+	# one. With neither, the guide tools alone are still a useful surface.
+	my $app = $opts->{'app'} // '';
+	if (!length $app) {
+		my $scope = eval { &subs::voice_funnel_resolve($text, $model, '') };
+		$app = ($scope && ref $scope eq 'HASH' && $scope->{'ok'}) ? ($scope->{'app'} // '') : '';
+	}
+
+	# The meta verbs need a screen, a conversation or a live read of the house;
+	# the appointment verbs are browser-side plans, not server executions. A pin
+	# can run only the verbs the executor really runs with no screen attached.
+	my %guide_ok = map { $_ => 1 } qw(find open_app close_app say play_music program);
+	my %only = map { $_->{'name'} => 1 }
+		grep { !$_->{'planned'} && $guide_ok{$_->{'name'}} } @gb::guide_tools;
+
+	my $system = &help::actions_prompt(\%only, 0, '', 0, 'guide', $app) . "\n";
+	if (length $app) {
+		my $acts = &help::app_action_lines($app);
+		if (length $acts) {
+			$system .= $acts;
+			my $contract = &help::capability_lines($app);
+			$system .= $contract if length $contract;
+			$system .= 'Use only a listed "do" and its parameter names in "params".' . "\n";
+		}
+	}
+	$system .= 'The person is writing the prompt for a physical pin in the house. Reply with one action the house can run with no screen attached. Do not use page, request_tool, capabilities, data, remember_rule, forget_rule or close_windows.' . "\n";
+	my $user = 'USER: ' . $text . "\n\nReply with the single JSON action.";
+
+	my $out;
+	if (ref $call eq 'CODE') {
+		$out = eval { $call->($system, $user, $model) };
+		return { detail => 'model_error' } if $@;
+	}
+	else {
+		($out) = &subs::evaluation_model_call_role(
+			'help_assistant', $system, $user,
+			&subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
+	}
+	my $action = ref $out eq 'HASH' ? $out : ($out ? &subs::json_from_model($out) : undef);
+	return { detail => 'model_empty' } unless ref $action eq 'HASH';
+
+	# The reviewed action is what runs; the press adds the confirmation itself.
+	delete $action->{'confirmed'};
+	delete $action->{'unlock'};
+	my $bad = &_pin_action_valid($action, $app);
+	return { detail => $bad } if length $bad;
+
+	return { ok => 1, action => $action, source => 'model', model => $model };
+}
+
+# The closed check: one action, or a flat program of them, naming only a
+# declared guide tool or a declared app action with its own parameter names.
+# Returns '' when it is safe to store, or the reason it is not.
+sub _pin_action_valid {
+	my ($action, $app) = @_;
+	my $verb = defined $action->{'action'} ? "$action->{'action'}" : '';
+	return 'missing_action' unless length $verb;
+	my %deny = map { $_ => 1 } qw(page request_tool remember_rule forget_rule close_windows capabilities consult_coding data);
+	return 'verb_not_allowed:' . $verb if $deny{$verb};
+
+	if ($verb eq 'app') {
+		my $a = &subs::unformat_name($action->{'app'} // '');
+		my $do = lc($action->{'do'} // '');
+		return 'missing_app_action' unless length $a && length $do;
+		my $entry = eval { &help::app_action_find($a, $do) };
+		return 'unknown_app_action:' . $a . '/' . $do unless $entry;
+		my $given = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : {};
+		my %allowed = map { $_ => 1 } keys %{ $entry->{'params'} || {} };
+		foreach my $k (sort keys %{$given}) {
+			return 'unknown_param:' . $k unless $allowed{$k};
+			return 'structured_param:' . $k if ref $given->{$k};
+		}
+		foreach my $k (sort keys %{ $entry->{'required'} || {} }) {
+			return 'missing_param:' . $k unless length($given->{$k} // '');
+		}
+		return '';
+	}
+
+	if ($verb eq 'program') {
+		my $steps = ref $action->{'steps'} eq 'ARRAY' ? $action->{'steps'} : [];
+		return 'empty_program' unless @$steps;
+		return 'program_too_long' if @$steps > 8;
+		my $i = 0;
+		foreach my $step ( @$steps ) {
+			$i++;
+			return 'program_step:' . $i unless ref $step eq 'HASH';
+			return 'program_step:' . $i . ':nested' if (($step->{'action'} // '') eq 'program');
+			my $bad = &_pin_action_valid($step, $app);
+			return 'program_step:' . $i . ':' . $bad if length $bad;
+		}
+		return '';
+	}
+
+	my %known = map { $_ => 1 } qw(program app say find open_app close_app play_music money);
+	my $learned = eval { &help::learned_verbs() } || [];
+	$known{ $_->{'name'} } = 1 for @{$learned};
+	my $definitions = eval { &help::definition_verb_names('guide') } || [];
+	$known{$_} = 1 for @{$definitions};
+	return '' if $known{$verb};
+	return 'unknown_verb:' . $verb;
 }
 
 # The two shapes a pin is actually pointed at. Both compile to a declared app

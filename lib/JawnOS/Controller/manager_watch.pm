@@ -172,7 +172,7 @@ sub action_43995 {
 			my $od = &subs::setting_grabber({ app => $edt, setting => 'operator_door', subsetting => $chip_id });
 			my $op_d = (eval { decode_json $od }) ? decode_json $od : {};
 			my $entry = $op_d->{$syl . $numero} ||= {};
-			my $compiled = &subs::pin_prompt_compile($prompt);
+			my $compiled = &subs::pin_prompt_compile($prompt, app => $entry->{'app'});
 			if ($compiled->{'ok'}) {
 				$entry->{'prompt'} = $prompt;
 				$entry->{'action'} = encode_json($compiled->{'action'});
@@ -205,6 +205,8 @@ sub action_43995 {
 			else {
 				$result->{'ok'} = 0;
 				$result->{'error'} = $compiled->{'error'};
+				$result->{'detail'} = $compiled->{'detail'}
+					if defined $compiled->{'detail'};
 			}
 		}
 		elsif (($c->param('setting') // '') eq 'calibration') {

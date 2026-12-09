@@ -17,6 +17,10 @@ use Mojo::JSON qw(decode_json encode_json);
 use File::Slurp qw(read_file);
 use JawnOSTest;
 
+# The model path builds its prompt from the help registry, the same file the
+# manager loads; JawnOSTest already loaded gb.pl, so this is only help.
+require './perl/help.pl';
+
 my $root = root();
 
 subs::preload($_) for qw(
@@ -88,21 +92,76 @@ my @pin_rows = (
 		'params are flattened beside the verb');
 }
 
-# No deterministic match: the model compile is deliberately not attempted, so
-# the save is refused rather than storing an action nobody reviewed.
+# No deterministic match and no model: the save is refused rather than storing
+# an action nobody reviewed.
 {
 	no warnings 'redefine';
 	local *subs::guide_turn_action_rule = sub { undef };
 	local *subs::guide_turn_action_fast = sub { undef };
-	my $r = subs::pin_prompt_compile('frobnicate the widget');
+	my $r = subs::pin_prompt_compile('frobnicate the widget', model => '');
 	ok(!$r->{'ok'}, 'an unknown prompt is refused');
-	is($r->{'error'}, 'not_understood', 'with not_understood, never an invented action');
+	is($r->{'error'}, 'no_model', 'with no_model when no model is selected');
+	is($r->{'detail'}, 'no_model', 'and the detail says why');
 }
 
 {
 	my $r = subs::pin_prompt_compile("  \n\t ");
 	ok(!$r->{'ok'}, 'an empty prompt is refused');
 	is($r->{'error'}, 'empty', 'for being empty');
+}
+
+# --- compile: the model fallback, checked against the closed registry --------
+# No real model is called: model_call hands back the JSON a model would, so
+# this pins the validation rather than a provider.
+{
+	no warnings 'redefine';
+	local *subs::guide_turn_action_rule = sub { undef };
+	local *subs::guide_turn_action_fast = sub { undef };
+
+	my $good = { action => 'app', app => 'sound', do => 'set_volume', params => { volume => 50 } };
+	my $r = subs::pin_prompt_compile('make it half as loud', app => 'sound', model => 'test-model',
+		model_call => sub { encode_json($good) });
+	ok($r->{'ok'}, 'an unmatched prompt compiles with the model');
+	is($r->{'source'}, 'model', 'and names the model path');
+	is_deeply($r->{'action'}, $good, 'the validated action is stored');
+
+	my $page = subs::pin_prompt_compile('press the button on screen', app => 'sound', model => 'test-model',
+		model_call => sub { encode_json({ action => 'page', do => 'press' }) });
+	ok(!$page->{'ok'}, 'a screen verb is refused for a pin');
+	like($page->{'detail'}, qr/^verb_not_allowed:page/, 'with the reason');
+
+	my $unknown = subs::pin_prompt_compile('do the thing', app => 'sound', model => 'test-model',
+		model_call => sub { encode_json({ action => 'app', app => 'sound', do => 'nope' }) });
+	ok(!$unknown->{'ok'}, 'an undeclared app action is refused');
+	like($unknown->{'detail'}, qr/^unknown_app_action:/, 'with the reason');
+
+	my $create = subs::pin_prompt_compile('start the stereo', app => 'sound', model => 'test-model',
+		model_call => sub { encode_json({ action => 'create', app => 'stereo', type => 'start' }) });
+	ok(!$create->{'ok'}, 'a browser-side appointment plan is refused for a pin');
+	like($create->{'detail'}, qr/^unknown_verb:create/, 'because the pin cannot run it');
+
+	my $missing = subs::pin_prompt_compile('add it to the list', app => 'market', model => 'test-model',
+		model_call => sub { encode_json({ action => 'app', app => 'market', do => 'add_item', params => {} }) });
+	ok(!$missing->{'ok'}, 'a missing required value is refused');
+	like($missing->{'detail'}, qr/^missing_param:text/, 'with the parameter named');
+
+	my $none = subs::pin_prompt_compile('do the thing', model => '');
+	ok(!$none->{'ok'}, 'with no model selected the prompt is refused');
+	is($none->{'error'}, 'no_model', 'the error names the missing model');
+	is($none->{'detail'}, 'no_model', 'and the detail agrees');
+
+	my $program = subs::pin_prompt_compile('stereo on and play', app => 'sound', model => 'test-model',
+		model_call => sub { encode_json({ action => 'program', steps => [
+			{ action => 'app', app => 'sound', do => 'set_volume', params => { volume => 30 } },
+			{ action => 'play_music', query => 'jazz' },
+		] }) });
+	ok($program->{'ok'}, 'a flat program of declared actions compiles');
+	is(scalar @{ $program->{'action'}->{'steps'} || [] }, 2, 'with both steps kept');
+
+	my $called = 0;
+	subs::pin_prompt_compile('volume down 10% on all computer devices', rows => \@pin_rows,
+		model => 'test-model', model_call => sub { $called++; encode_json($good) });
+	is($called, 0, 'a prompt the pin families understand never calls the model');
 }
 
 # --- run: the executor is called as a confirmed embedded press ---------------
@@ -241,8 +300,8 @@ is(scalar @$writes2, 1, 'the old path still writes one appointment');
 my $watch_src = read_file("$root/lib/JawnOS/Controller/manager_watch.pm");
 like($watch_src, qr/\$c->param\('setting'\) \/\/ ''\) eq 'prompt'/,
 	'the setting route recognises a prompt');
-like($watch_src, qr/&subs::pin_prompt_compile\(\$prompt\)/,
-	'and compiles it with PinAction');
+like($watch_src, qr/&subs::pin_prompt_compile\(\$prompt\b/,
+	'and compiles it with PinAction, scoped to the pin app');
 like($watch_src, qr/delete \$entry->\{'prompt'\}/,
 	'a failed or empty compile drops the prompt');
 like($watch_src, qr/delete \$entry->\{'action'\}/,
