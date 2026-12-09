@@ -67,11 +67,11 @@
 					<div class="app_block_meta">
 						<span class="colour_field">
 							<label>Colour</label>
-							<input type="color" setting="colour" class="colour timed_input configure_input" app="<%= $a %>" value="<%= $appts->{$a}->{'setting'}->{'colour'} %>">
+							<input type="color" setting="colour" class="colour timed_input configure_input" data-reading="configure.appointment.<%= $a %>.colour" app="<%= $a %>" value="<%= $appts->{$a}->{'setting'}->{'colour'} %>">
 						</span>
 						<span class="colour_field">
 							<label>Dark Colour</label>
-							<input type="color" setting="dark_colour" class="colour timed_input configure_input" app="<%= $a %>" hint="Dark theme colour" value="<%= $appts->{$a}->{'setting'}->{'dark_colour'} || &subs::dark_colour_for($appts->{$a}->{'setting'}->{'colour'}) %>">
+							<input type="color" setting="dark_colour" class="colour timed_input configure_input" data-reading="configure.appointment.<%= $a %>.dark_colour" app="<%= $a %>" hint="Dark theme colour" value="<%= $appts->{$a}->{'setting'}->{'dark_colour'} || &subs::dark_colour_for($appts->{$a}->{'setting'}->{'colour'}) %>">
 						</span>
 						<span class="theme_field">
 							<label>Theme</label>
@@ -80,7 +80,7 @@
 							    material and face too, so one name dresses the whole room. %>
 							<% my $theme_registry = &subs::theme_registry(); %>
 							<% my @theme_names = sort { lc($theme_registry->{$a}->{'name'} // $a) cmp lc($theme_registry->{$b}->{'name'} // $b) } keys %{$theme_registry}; %>
-							<select setting="theme" class="configure_input" app="<%= $a %>" hint="Theme while running">
+							<select setting="theme" class="configure_input" data-reading="configure.appointment.<%= $a %>.theme" app="<%= $a %>" hint="Theme while running">
 								<option value="" <% if (!length($app_themes->{$a} || '')) { %>selected="selected"<% } %>>Follow system</option>
 								<optgroup label="<%= &subs::lang('configure.themes') %>">
 									<% foreach my $theme_name ( @theme_names ) { %>

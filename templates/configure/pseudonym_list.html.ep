@@ -24,7 +24,7 @@
 				<div class="ps_head">
 					<img class="ps little_thumb pseudonym_icon_set" hint="<%= &subs::format_name($p->{'name'}) %>" name="<%= $p->{'name'} %>" src="<%= $p->{'icon'} %>" setting="icon" style="background-color:<%= $p->{'colour'} %>;">
 					<span class="ps_name"><%= &subs::format_name($p->{'name'}) %></span>
-					<select setting="status" class="pseudonym_setting pseudonym_state_set">
+					<select setting="status" class="pseudonym_setting pseudonym_state_set" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.status">
 						<% foreach my $state (qw/on off button none/) { %>
 							<option value="<%= $state %>" <% if ($state eq $p->{'status'}) { %>selected<% } %>><%= &subs::format_name($state) %></option>
 						<% } %>
@@ -33,23 +33,23 @@
 				</div>
 				<div class="ps_grid">
 					<label class="ps_field"><span>Colour</span>
-						<input value="<%= $p->{'colour'} %>" type="color" setting="colour" class="pseudonym_setting pseudonym_colour_set">
+						<input value="<%= $p->{'colour'} %>" type="color" setting="colour" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.colour" class="pseudonym_setting pseudonym_colour_set">
 					</label>
 					<label class="ps_field"><span>Place</span>
-						<select setting="place" class="pseudonym_setting pseudonym_place_set">
+						<select setting="place" class="pseudonym_setting pseudonym_place_set" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.place">
 							<% foreach my $place (qw/top mid bottom/) { %>
 								<option <% if ($p->{'place'} eq $place) { %>selected<% } %> value="<%= $place %>"><%= &subs::format_name($place) %></option>
 							<% } %>
 						</select>
 					</label>
 					<label class="ps_field"><span>Speech</span>
-						<input value="<%= $p->{'speech'} %>" setting="speech" class="pseudonym_setting pseudonym_speech_set">
+						<input value="<%= $p->{'speech'} %>" setting="speech" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.speech" class="pseudonym_setting pseudonym_speech_set">
 					</label>
 					<label class="ps_field"><span>Class</span>
-						<input value="<%= $p->{'classmates'} %>" setting="classmates" class="pseudonym_setting psedonym_classmate_set">
+						<input value="<%= $p->{'classmates'} %>" setting="classmates" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.classmates" class="pseudonym_setting psedonym_classmate_set">
 					</label>
 					<label class="ps_field ps_wide"><span>onClick</span>
-						<input value="<%= $p->{'click'} %>" setting="click" class="pseudonym_setting pseudonym_onclick_set">
+						<input value="<%= $p->{'click'} %>" setting="click" data-reading="configure.pseudonym.<%= lc($p->{'name'}) =~ s/[^a-z0-9_-]+/-/gr %>.click" class="pseudonym_setting pseudonym_onclick_set">
 					</label>
 				</div>
 			</div>

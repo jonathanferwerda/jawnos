@@ -78,7 +78,7 @@
 		<p class="cfg-note"><%= &subs::ui('A vacation, a trip or a stay away from the house. Budgets are read against the time you were here; routines and non-urgent notices wait.') %></p>
 		<div class="cfg-row" id="me_away_detect">
 			<label><input type="checkbox" class="away_detect"<% if ($auto->{'detect'}) { %> checked<% } %>> <%= &subs::ui('Detect quiet periods') %></label>
-			<span><%= &subs::ui('after') %> <input type="number" class="away_after_hours" min="1" max="720" step="1" value="<%= $auto_hours %>"> <%= &subs::ui('hours') %></span>
+			<span><%= &subs::ui('after') %> <input type="number" class="away_after_hours" data-reading="configure.me.away_after_hours" min="1" max="720" step="1" value="<%= $auto_hours %>"> <%= &subs::ui('hours') %></span>
 			<button type="button" class="away_detect_save"><%= &subs::ui('Save') %></button>
 			<span class="cfg-note"><%= &subs::ui('A quiet gap becomes a question on this card; nothing pauses until you confirm it.') %></span>
 		</div>
@@ -143,11 +143,11 @@
 		<div class="cfg-card" id="me_presence_card" style="margin-top:10px;">
 			<h3><%= &subs::ui('Presence simulation') %></h3>
 			<div class="cfg-row">
-				<label><input type="checkbox" class="presence_enabled"<% if (($presence->{'enabled'} // 'no') eq 'yes') { %> checked<% } %>> <%= &subs::ui('Simulate presence') %></label>
+				<label><input type="checkbox" class="presence_enabled" data-reading="configure.me.presence_enabled"<% if (($presence->{'enabled'} // 'no') eq 'yes') { %> checked<% } %>> <%= &subs::ui('Simulate presence') %></label>
 			</div>
 			<div class="cfg-row">
 				<label><%= &subs::ui('Board') %></label>
-				<select class="presence_board" hint="<%= &subs::ui('The board that learned the remote') %>">
+				<select class="presence_board" data-reading="configure.me.presence_board" hint="<%= &subs::ui('The board that learned the remote') %>">
 					<option value=""><%= &subs::ui('Choose a board') %></option>
 					<% foreach my $board ( @{$presence_boards} ) { %>
 						<option value="<%= $board->{'id'} %>"<% if (($presence->{'chip_id'} // '') eq $board->{'id'}) { %> selected<% } %>><%= $board->{'name'} || $board->{'id'} %></option>
@@ -156,7 +156,7 @@
 			</div>
 			<div class="cfg-row">
 				<label><%= &subs::ui('Remote') %></label>
-				<select class="presence_remote" hint="<%= &subs::ui('The learned remote to replay') %>">
+				<select class="presence_remote" data-reading="configure.me.presence_remote" hint="<%= &subs::ui('The learned remote to replay') %>">
 					<option value=""><%= &subs::ui('Choose a remote') %></option>
 					<% foreach my $remote_name ( sort keys %{$presence_remotes} ) { %>
 						<option value="<%= $remote_name %>"<% if (($presence->{'remote'} // '') eq $remote_name) { %> selected<% } %>><%= $remote_name %></option>
@@ -165,11 +165,11 @@
 			</div>
 			<div class="cfg-row">
 				<label><%= &subs::ui('On') %></label>
-				<span><input type="time" class="presence_on" value="<%= $presence->{'on'} %>"></span>
+				<span><input type="time" class="presence_on" data-reading="configure.me.presence_on" value="<%= $presence->{'on'} %>"></span>
 				<label><%= &subs::ui('Off') %></label>
-				<span><input type="time" class="presence_off" value="<%= $presence->{'off'} %>"></span>
+				<span><input type="time" class="presence_off" data-reading="configure.me.presence_off" value="<%= $presence->{'off'} %>"></span>
 				<label><%= &subs::ui('Jitter') %></label>
-				<span><input type="number" class="presence_jitter" min="0" max="120" step="1" value="<%= $presence->{'jitter'} %>"> <%= &subs::ui('minutes') %></span>
+				<span><input type="number" class="presence_jitter" data-reading="configure.me.presence_jitter" min="0" max="120" step="1" value="<%= $presence->{'jitter'} %>"> <%= &subs::ui('minutes') %></span>
 			</div>
 			<div class="cfg-row">
 				<button type="button" class="presence_save"><%= &subs::ui('Save') %></button>
@@ -192,7 +192,7 @@
 			<div class="cfg-row">
 				<label><%= &subs::ui('Time zone') %></label>
 				<span>
-					<select class="me_timezone" device="<%= $d %>" hint="<%= &subs::ui('The zone this device reads; saving it also sets this machine\'s clock when you are on it') %>">
+					<select class="me_timezone" data-reading="configure.me.time_zone" device="<%= $d %>" hint="<%= &subs::ui('The zone this device reads; saving it also sets this machine\'s clock when you are on it') %>">
 						<option value=""><%= &subs::ui('Local') %></option>
 						<% foreach my $z (@{ $timezones || [] }) { %>
 							<option value="<%= $z %>"<% if ($z eq $device_zone) { %> selected<% } %>><%= $z %></option>
@@ -206,12 +206,12 @@
 				<% foreach my $m ( sort keys %{$me->{$d}} ) { %>
 					<% next if grep { $_ eq $m } qw(pos gallery_appts currency unit budget_alarm log_me advertise_watching mugshot home_plate information); %>
 					<label class="me_field"><span><%= &subs::format_name($m) %></span>
-						<input type="text" class="me_setting" device="<%= $d %>" setting="<%= $m %>" value="<%= $me->{$d}->{$m} %>">
+						<input type="text" class="me_setting" data-reading="configure.me.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $me->{$d}->{$m} %>">
 					</label>
 				<% } %>
 				<% if (exists $me->{$d}->{'unit'}) { %>
 					<label class="me_field"><span><%= &subs::format_name('unit') %></span>
-						<select class="me_setting" device="<%= $d %>" setting="unit" value="<%= $me->{$d}->{'unit'} %>">
+						<select class="me_setting" data-reading="configure.me.unit" device="<%= $d %>" setting="unit" value="<%= $me->{$d}->{'unit'} %>">
 							<% foreach my $u ( sort keys %{$gb::measures} ) { %>
 								<option value="<%= $u %>" <% if ($me->{$d}->{'unit'} eq $u) { %>selected<% } %>><%= &subs::format_name($gb::measures->{$u}->{'name'}) %></option>
 							<% } %>
@@ -220,7 +220,7 @@
 				<% } %>
 				<% if (exists $me->{$d}->{'currency'}) { %>
 					<label class="me_field"><span><%= &subs::format_name('currency') %></span>
-						<select class="me_setting" device="<%= $d %>" setting="currency" value="<%= $me->{$d}->{'currency'} %>">
+						<select class="me_setting" data-reading="configure.me.currency" device="<%= $d %>" setting="currency" value="<%= $me->{$d}->{'currency'} %>">
 							<% foreach my $dolla ( keys %{$gb::measures} ) { %>
 								<% if (grep { $_ eq 'currency' } @{$gb::measures->{$dolla}->{'types'}}) { %>
 									<option value="<%= $dolla %>" <% if ($me->{$d}->{'currency'} eq $dolla) { %>selected<% } %>><%= &subs::format_name($gb::measures->{$dolla}->{'name'}) %></option>
@@ -231,7 +231,7 @@
 				<% } %>
 				<% if (exists $me->{$d}->{'pos'}) { %>
 					<label class="me_field"><span>Part of Speech</span>
-						<select class="me_setting" setting="pos" device="<%= $d %>" value="<%= $me->{$d}->{'pos'} %>">
+						<select class="me_setting" data-reading="configure.me.pos" setting="pos" device="<%= $d %>" value="<%= $me->{$d}->{'pos'} %>">
 							<% foreach my $p ( keys %{$pos_list} ) { %>
 								<option <% if ($p eq $me->{$d}->{'pos'}) { %>selected<% } %> value="<%= $p %>"><%= &subs::format_name($p) %></option>
 							<% } %>
@@ -243,7 +243,7 @@
 			<div class="me_checks">
 				<% foreach my $m ( qw/log_me gallery_appts budget_alarm advertise_watching/ ) { %>
 					<% next unless exists $me->{$d}->{$m}; %>
-					<label><input type="checkbox" class="me_setting" device="<%= $d %>" setting="<%= $m %>" <% if ( $me->{$d}->{$m} eq 'on' ) { %>checked <% } %> value="<%= $me->{$d}->{$m} %>"> <%= &subs::format_name($m) %></label>
+					<label><input type="checkbox" class="me_setting" data-reading="configure.me.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" <% if ( $me->{$d}->{$m} eq 'on' ) { %>checked <% } %> value="<%= $me->{$d}->{$m} %>"> <%= &subs::format_name($m) %></label>
 				<% } %>
 			</div>
 

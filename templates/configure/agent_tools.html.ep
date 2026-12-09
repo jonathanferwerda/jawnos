@@ -44,7 +44,7 @@
 	</p>
 	<div class="cfg-row">
 		<label for="agent_tools_merge_device"><%= &subs::ui('Build and merge on') %></label>
-		<select id="agent_tools_merge_device" class="agent_tools_merge_device">
+		<select id="agent_tools_merge_device" class="agent_tools_merge_device" data-reading="configure.agent_tools.merge_device">
 			<option value="<%= $at_self %>" <%= $at_default eq $at_self ? 'selected' : '' %>><%= &subs::ui('This machine') %></option>
 			<% foreach my $at_rm ( @{$at_machines} ) { %>
 				<option value="<%= $at_rm->{'signatorial'} %>" <%= $at_default eq $at_rm->{'signatorial'} ? 'selected' : '' %>><%= $at_name->($at_rm) %> (<%= $at_rm->{'device'} %>)</option>

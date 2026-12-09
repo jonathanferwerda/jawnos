@@ -32,11 +32,11 @@
 						<span class="tun_dir"><%= &subs::format_name($tun->{'direction'}) %></span>
 					</div>
 					<div class="tun_grid">
-						<div class="tun_field"><span>IP</span><span><%= $tun->{'ip'} %></span></div>
-						<div class="tun_field"><span>In</span><span><%= $tun->{'in_port'} %></span></div>
-						<div class="tun_field"><span>Out</span><span><%= $tun->{'out_port'} %></span></div>
-						<div class="tun_field"><span>Seen</span><span class="time" timestamp="<%= $tun->{'timestamp'} %>"></span></div>
-						<div class="tun_field"><span>Server</span><span class="time" timestamp="<%= $tun->{'server_time'} %>"></span></div>
+						<div class="tun_field"><span>IP</span><span data-reading="configure.tunnel.<%= lc($tun->{'uuid'}) %>.ip"><%= $tun->{'ip'} %></span></div>
+						<div class="tun_field"><span>In</span><span data-reading="configure.tunnel.<%= lc($tun->{'uuid'}) %>.in_port"><%= $tun->{'in_port'} %></span></div>
+						<div class="tun_field"><span>Out</span><span data-reading="configure.tunnel.<%= lc($tun->{'uuid'}) %>.out_port"><%= $tun->{'out_port'} %></span></div>
+						<div class="tun_field"><span>Seen</span><span class="time" data-reading="configure.tunnel.<%= lc($tun->{'uuid'}) %>.seen" timestamp="<%= $tun->{'timestamp'} %>"></span></div>
+						<div class="tun_field"><span>Server</span><span class="time" data-reading="configure.tunnel.<%= lc($tun->{'uuid'}) %>.server" timestamp="<%= $tun->{'server_time'} %>"></span></div>
 					</div>
 				</div>
 			<% } %>

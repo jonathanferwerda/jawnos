@@ -26,7 +26,7 @@
 			<a href="<%= $url %>" target="_blank" rel="noopener" style="font-size:12px;">get a key</a>
 		</div>
 	<% } %>
-	<p class="cfg-note" id="map_keys_status" style="font-size:12px;"></p>
+	<p class="cfg-note" id="map_keys_status" data-reading="configure.plat.map_keys.status" style="font-size:12px;"></p>
 </div>
 <div class="cfg-card">
 	<h3><%= &subs::lang('configure.movement') %></h3>
@@ -45,7 +45,7 @@
 	%>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Recorded by') %></label>
-		<select class="movement_device_input" app="__president" setting="movement_device">
+		<select class="movement_device_input" data-reading="configure.plat.movement_device" app="__president" setting="movement_device">
 			<option value="auto"<% if ($movement_pick eq 'auto') { %> selected<% } %>><%= &subs::lang('common.automatic') %></option>
 			<option value="every"<% if ($movement_pick eq 'every') { %> selected<% } %>><%= &subs::lang('common.every_device') %></option>
 			<% foreach my $d ( @movement_devices ) { %>
@@ -53,7 +53,7 @@
 			<% } %>
 		</select>
 	</div>
-	<p class="cfg-note" id="movement_device_status" style="font-size:12px;"></p>
+	<p class="cfg-note" id="movement_device_status" data-reading="configure.plat.movement_device.status" style="font-size:12px;"></p>
 </div>
 <div class="cfg-card">
 	<h3>Google Maps and Street View</h3>

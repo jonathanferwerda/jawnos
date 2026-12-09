@@ -32,7 +32,7 @@
 		<div class="home_plate_setting_container" uuid="<%= $hpd->{'uuid'} %>" app="<%= $app %>">
 			<span class="hp_field">
 				<label><%= &subs::ui('Placement') %></label>
-				<select class="home_plate_setting" setting="placement" uuid="<%= $hpd->{'uuid'} %>">
+				<select class="home_plate_setting" data-reading="configure.home_plate.<%= lc($hpd->{'uuid'}) %>.placement" setting="placement" uuid="<%= $hpd->{'uuid'} %>">
 					<% my $stored_placement = $hpd->{'placement'} || ''; %>
 					<% foreach my $dir ( qw/within without/ ) { %>
 						<option value="<%= $dir %>" <% if ($stored_placement eq $dir) { %>selected<% } %>><%= &subs::format_name($dir) %></option>
@@ -44,7 +44,7 @@
 			</span>
 			<span class="hp_field">
 				<label><%= &subs::ui('Action') %></label>
-				<select class="home_plate_setting" setting="action" uuid="<%= $hpd->{'uuid'} %>">
+				<select class="home_plate_setting" data-reading="configure.home_plate.<%= lc($hpd->{'uuid'}) %>.action" setting="action" uuid="<%= $hpd->{'uuid'} %>">
 					<% my $stored_action = $hpd->{'action'} || ''; %>
 					<% foreach my $o ( qw/none start record stop command kill/ ) { %>
 						<option value="<%= $o %>" <% if ($stored_action eq $o) { %>selected<% } %>><%= &subs::format_name($o) %></option>
@@ -56,7 +56,7 @@
 			</span>
 			<span class="hp_field">
 				<label><%= &subs::ui('Device') %></label>
-				<select class="home_plate_setting" setting="device" uuid="<%= $hpd->{'uuid'} %>">
+				<select class="home_plate_setting" data-reading="configure.home_plate.<%= lc($hpd->{'uuid'}) %>.device" setting="device" uuid="<%= $hpd->{'uuid'} %>">
 					% my $devices = &subs::remote_machine_lister();
 					% my $stored_device = $hpd->{'device'} || '';
 					% my $device_found = 0;

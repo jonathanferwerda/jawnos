@@ -17,12 +17,12 @@
 	<h3 style="margin-top:0;"><%= &subs::ui('Weather radar') %></h3>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Record radar history') %></label>
-		<input type="checkbox" class="weather_setting" app="weather" setting="radar_record"<% if ($record ne 'off') { %> checked<% } %>>
+		<input type="checkbox" class="weather_setting" data-reading="configure.weather.radar_record" app="weather" setting="radar_record"<% if ($record ne 'off') { %> checked<% } %>>
 		<span class="cfg-note" style="margin:0;"><%= &subs::ui('A tile window around the home plate every ten minutes.') %></span>
 	</div>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Hours to keep') %></label>
-		<select class="weather_setting" app="weather" setting="radar_hours">
+		<select class="weather_setting" data-reading="configure.weather.radar_hours" app="weather" setting="radar_hours">
 			<% foreach my $h (6, 12, 24, 48, 72) { %>
 				<option value="<%= $h %>"<% if ("$hours" eq "$h") { %> selected<% } %>><%= $h %> <%= &subs::ui('hours') %></option>
 			<% } %>
@@ -30,12 +30,12 @@
 	</div>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Model rain forecast') %></label>
-		<input type="checkbox" class="weather_setting" app="weather" setting="radar_forecast"<% if ($forecast ne 'off') { %> checked<% } %>>
+		<input type="checkbox" class="weather_setting" data-reading="configure.weather.radar_forecast" app="weather" setting="radar_forecast"<% if ($forecast ne 'off') { %> checked<% } %>>
 		<span class="cfg-note" style="margin:0;"><%= &subs::ui('Open-Meteo hourly rain on a grid around the place on screen.') %></span>
 	</div>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Forecast hours') %></label>
-		<select class="weather_setting" app="weather" setting="radar_forecast_hours">
+		<select class="weather_setting" data-reading="configure.weather.radar_forecast_hours" app="weather" setting="radar_forecast_hours">
 			<% foreach my $h (24, 48, 72) { %>
 				<option value="<%= $h %>"<% if ("$forecast_hours" eq "$h") { %> selected<% } %>><%= $h %> <%= &subs::ui('hours') %></option>
 			<% } %>
@@ -43,7 +43,7 @@
 	</div>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Archive') %></label>
-		<span id="weather_radar_archive_status" class="cfg-note" style="margin:0;"><%= $status %></span>
+		<span id="weather_radar_archive_status" class="cfg-note" data-reading="configure.weather.radar_archive_status" style="margin:0;"><%= $status %></span>
 		<button type="button" id="weather_radar_status_refresh" class="button" style="padding:4px 10px;border-radius:8px;border:1px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Refresh') %></button>
 	</div>
 	<div class="cfg-row">

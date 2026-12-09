@@ -23,7 +23,7 @@
 <div class="misc_section cfg-card">
 	<div class="cfg-row">
 		<label><b><%= &subs::lang('configure.language') %></b></label>
-		<select id="language" class="misc_setting" setting="language" device="all">
+		<select id="language" data-reading="configure.misc.language" class="misc_setting" setting="language" device="all">
 			<% foreach my $l ( &subs::language_list() ) { %>
 				<option value="<%= $l->{'code'} %>" <% if ($current_language eq $l->{'code'}) { %>selected="selected"<% } %>><%= $l->{'native'} %> — <%= $l->{'name'} %></option>
 			<% } %>
@@ -69,7 +69,7 @@
 <div class="misc_section cfg-card">
 	<div class="cfg-row">
 		<label><b><%= &subs::ui('Agenda event types') %></b></label>
-		<input type="text" id="agenda_types" class="misc_setting" setting="agenda_types" device="all" app="__president"
+		<input type="text" id="agenda_types" data-reading="configure.misc.agenda_types" class="misc_setting" setting="agenda_types" device="all" app="__president"
 			value="<%= $agenda_types %>" placeholder="start stop record command" spellcheck="false" style="flex:1;min-width:14em;">
 	</div>
 	<p class="cfg-note"><%= &subs::ui('The appointment types the Guide counts when it answers "what\'s on today" or "what\'s my next appointment". Type the types separated by spaces or commas: start, stop, record, command, usual, cancel, pause, resume and delay. The default is start stop record command; an empty or unreadable value keeps it. The list is one for the whole house.') %></p>
@@ -151,7 +151,7 @@
 	<p class="cfg-note"><%= &subs::ui('Wallpaper, screensaver and display zoom are in Display.') %> <button type="button" class="display_toggle"><%= &subs::ui('Open Display') %></button></p>
 	<div class="cfg-row">
 		<label><b>Font</b></label>
-		<select class="misc_setting" setting="title_font" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.title_font" setting="title_font" device="<%= $dev %>">
 			<% my $current_font = &subs::setting_grabber({ app => 'misc', setting => 'title_font', device => $dev }) || ''; %>
 			<% foreach my $f ( @fonts ) { %>
 				<option value="<%= $f %>" style="font-family:<%= $f %>;" <% if ($current_font eq $f) { %>selected="selected"<% } %>><%= $f %></option>
@@ -171,7 +171,7 @@
 	<% my $corner_misc = ((&subs::misc_setting('corner_radius') || '') =~ /^\s*(\d{1,2})/) ? $1 : 12; %>
 	<div class="cfg-row">
 		<label><b>Corner Radius <span id="<%= $corner_setting %>_value_<%= $dev %>"><%= $corner_value %></span>px</b></label>
-		<input type="range" class="misc_setting" setting="<%= $corner_setting %>" device="<%= $dev %>"
+		<input type="range" class="misc_setting" data-reading="configure.misc.<%= $corner_setting %>" setting="<%= $corner_setting %>" device="<%= $dev %>"
 			data-misc-corner="<%= $corner_misc %>"
 			min="0" max="28" step="1" value="<%= $corner_value %>" oninput="jawnosMiscRangeInput(this);">
 		<% if (length $active_theme) { %>
@@ -186,7 +186,7 @@
 	<% $effects_level = 'medium' unless grep { $_ eq $effects_level } qw(off light medium maximum); %>
 	<div class="cfg-row">
 		<label><b><%= &subs::ui('Window Effects') %></b></label>
-		<select class="misc_setting" setting="window_effects" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.window_effects" setting="window_effects" device="<%= $dev %>">
 			<option value="off" <% if ($effects_level eq 'off') { %>selected="selected"<% } %>><%= &subs::ui('Off') %></option>
 			<option value="light" <% if ($effects_level eq 'light') { %>selected="selected"<% } %>><%= &subs::ui('Light') %></option>
 			<option value="medium" <% if ($effects_level eq 'medium') { %>selected="selected"<% } %>><%= &subs::ui('Medium') %></option>
@@ -200,7 +200,7 @@
 	<% my $index_mode = ($index_stored eq 'off' || $index_stored eq 'all') ? $index_stored : 'open'; %>
 	<div class="cfg-row">
 		<label><b><%= &subs::ui('Indexed Windows') %></b></label>
-		<select class="misc_setting" setting="indexed_windows" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.indexed_windows" setting="indexed_windows" device="<%= $dev %>">
 			<option value="off" <% if ($index_mode eq 'off') { %>selected="selected"<% } %>><%= &subs::ui('Off') %></option>
 			<option value="open" <% if ($index_mode eq 'open') { %>selected="selected"<% } %>><%= &subs::ui('On open') %></option>
 			<option value="all" <% if ($index_mode eq 'all') { %>selected="selected"<% } %>><%= &subs::ui('Everything') %></option>
@@ -212,7 +212,7 @@
 		<% my $current_texture = $active_theme
 			? (&subs::setting_grabber({ app => 'misc', setting => 'texture_override', device => $dev }) || '')
 			: &subs::texture_name(); %>
-		<select class="misc_setting" setting="<%= $active_theme ? 'texture_override' : 'texture' %>" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.<%= $active_theme ? 'texture_override' : 'texture' %>" setting="<%= $active_theme ? 'texture_override' : 'texture' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
 				<% my $theme_texture = $gb::texture_labels{ $active_bundle->{'texture'} } || ''; %>
 				<option value="" <% if (!length $current_texture) { %>selected="selected"<% } %>><%= &subs::lang('configure.follow_theme') %><% if (length $theme_texture) { %> — <%= $theme_texture %><% } %></option>
@@ -236,7 +236,7 @@
 		<% my $current_icon_set = $active_theme
 			? (&subs::setting_grabber({ app => 'misc', setting => 'icon_set_override', device => $dev }) || '')
 			: (&subs::setting_grabber({ app => 'misc', setting => 'icon_set', device => $dev }) || ''); %>
-		<select class="misc_setting" setting="<%= $active_theme ? 'icon_set_override' : 'icon_set' %>" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.<%= $active_theme ? 'icon_set_override' : 'icon_set' %>" setting="<%= $active_theme ? 'icon_set_override' : 'icon_set' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
 				<% my $theme_icon_label = $gb::icon_set_labels{ $active_bundle->{'icon_set'} } || ''; %>
 				<option value="" <% if (!length $current_icon_set) { %>selected="selected"<% } %>><%= &subs::lang('configure.follow_theme') %><% if (length $theme_icon_label) { %> — <%= $theme_icon_label %><% } %></option>
@@ -254,7 +254,7 @@
 		<% my $current_cursor_set = $active_theme
 			? (&subs::setting_grabber({ app => 'misc', setting => 'cursor_set_override', device => $dev }) || '')
 			: (&subs::setting_grabber({ app => 'misc', setting => 'cursor_set', device => $dev }) || ''); %>
-		<select class="misc_setting" setting="<%= $active_theme ? 'cursor_set_override' : 'cursor_set' %>" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.<%= $active_theme ? 'cursor_set_override' : 'cursor_set' %>" setting="<%= $active_theme ? 'cursor_set_override' : 'cursor_set' %>" device="<%= $dev %>">
 			<% if ($active_theme) { %>
 				<% my $theme_cursor_label = $gb::cursor_set_labels{ $active_bundle->{'cursor_set'} } || ''; %>
 				<option value="" <% if (!length $current_cursor_set) { %>selected="selected"<% } %>><%= &subs::lang('configure.follow_theme') %><% if (length $theme_cursor_label) { %> &mdash; <%= $theme_cursor_label %><% } %></option>
@@ -269,7 +269,7 @@
 	</div>
 	<div class="cfg-row">
 		<label><b><%= &subs::ui('Cursor Size') %></b></label>
-		<input type="range" class="misc_setting" setting="cursor_size" device="<%= $dev %>" min="16" max="48" step="8" value="<%= &subs::cursor_size() %>">
+		<input type="range" class="misc_setting" data-reading="configure.misc.cursor_size" setting="cursor_size" device="<%= $dev %>" min="16" max="48" step="8" value="<%= &subs::cursor_size() %>">
 		<span id="cursor_size_value_<%= $dev %>" style="font-size:13px;"><%= &subs::cursor_size() %>px</span>
 	</div>
 	<div class="cfg-row">
@@ -279,7 +279,7 @@
 		    choice as much as a face %>
 		<% my $current_start_icon = &subs::misc_setting('start_menu_icon') || '/images/jbuttons/logo1.png'; %>
 		<% my @jbuttons = map { my $f = $_; $f =~ s|.*/||; $f } grep { /\.(png|svg|jpe?g)$/i } glob './public/images/jbuttons/*'; %>
-		<select class="misc_setting" setting="start_menu_icon" device="<%= $dev %>">
+		<select class="misc_setting" data-reading="configure.misc.start_menu_icon" setting="start_menu_icon" device="<%= $dev %>">
 			<% foreach my $f ( sort @jbuttons ) { %>
 				<option value="/images/jbuttons/<%= $f %>" <% if ($current_start_icon eq "/images/jbuttons/$f") { %>selected="selected"<% } %>><%= $f %></option>
 			<% } %>
@@ -426,7 +426,7 @@
 				<% my $chosen = (defined $settings->{$dt}->{$key} && length $settings->{$dt}->{$key}) ? $settings->{$dt}->{$key} : ($me_row->{$key} // ''); %>
 				<label>
 					<b><%= $label %></b>
-					<select id="<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>">
+					<select id="<%= $key %>" data-reading="configure.misc.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>">
 						<%# the list is the standards this machine can seal and open; a value
 						    stored elsewhere is shown but not re-offered, so the panel never
 						    silently looks as if it changed it %>
@@ -479,7 +479,7 @@
 				<% if (ref $opts eq 'ARRAY') { %>
 					<label>
 						<b><%= $label %></b>
-						<select id="<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>">
+						<select id="<%= $key %>" data-reading="configure.misc.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>">
 							<% foreach my $o ( @{$opts} ) { %>
 								<option <% if ($chosen eq $o) { %>selected="selected"<% } %>><%= $o %></option>
 							<% } %>
@@ -489,7 +489,7 @@
 					<% my $value = (defined $chosen && $chosen =~ /^#/) ? $chosen : $theme_line; %>
 					<label style="align-items:center;">
 						<b><%= $label %></b>
-						<input type="color" id="<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
+						<input type="color" id="<%= $key %>" data-reading="configure.misc.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
 							value="<%= $value %>" style="width:110px;height:34px;"
 							oninput="jawnosMiscColourInput(this);">
 					</label>
@@ -500,7 +500,7 @@
 					    the change on the live screen and the usual change handler writes it away --%>
 					<label>
 						<b><%= $label %> <span id="<%= $key %>_value_<%= $dt %>"><%= $value %></span>px</b>
-						<input type="range" id="<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
+						<input type="range" id="<%= $key %>" data-reading="configure.misc.<%= $key %>" class="misc_setting" device="<%= $dt %>" setting="<%= $key %>"
 							min="<%= $min %>" max="<%= $max %>" step="<%= $step %>" value="<%= $value %>"
 							oninput="jawnosMiscRangeInput(this);">
 					</label>
@@ -517,7 +517,7 @@
 			<% my $say_chosen = &subs::misc_setting('say_voice', $dt) || &subs::say_default_voice(); %>
 			<label>
 				<b>Say voice</b>
-				<select id="say_voice" class="misc_setting" device="<%= $dt %>" setting="say_voice">
+				<select id="say_voice" data-reading="configure.misc.say_voice" class="misc_setting" device="<%= $dt %>" setting="say_voice">
 					<% foreach my $v ( &subs::say_voices() ) { %>
 						<option value="<%= $v->{'value'} %>" <% if ($say_chosen eq $v->{'value'}) { %>selected="selected"<% } %>><%= $v->{'label'} %></option>
 					<% } %>
@@ -548,14 +548,14 @@
 				<div class="cfg-card">
 					<b><%= &subs::format_name($l) %></b>
 					<label>Location
-						<select id="<%= $l %>_location" class="misc_setting" device="<%= $dt %>" setting="<%= $l %>_location">
+						<select id="<%= $l %>_location" data-reading="configure.misc.<%= $l %>_location" class="misc_setting" device="<%= $dt %>" setting="<%= $l %>_location">
 							<% foreach my $s ( '', @{$folders}) { %>
 								<option <% if ($chosen_location eq $s ){ %>selected="selected"<% } %>><%= $s %></option>
 							<% } %>
 						</select>
 					</label>
 					<label>Archive
-						<select id="<%= $l %>_archive" class="misc_setting" device="<%= $dt %>" setting="<%= $l %>_archive">
+						<select id="<%= $l %>_archive" data-reading="configure.misc.<%= $l %>_archive" class="misc_setting" device="<%= $dt %>" setting="<%= $l %>_archive">
 							<option value="">None</option>
 							<% foreach my $rm ( @{$remote_machines} ) { %>
 								<option value="<%= $rm->{'signatorial'} %>" <% if ($rm->{'signatorial'} eq $chosen_archive) { %>selected<% } %>><%= $rm->{'hostname'} %></option>
@@ -578,7 +578,7 @@
 			<% my $current_archive_dir = $settings->{$dt}->{'archive_dir'} || $effective_archive_dir; %>
 			<% my @archive_dirs = @{$folders}; %>
 			<% push @archive_dirs, $effective_archive_dir if (length $effective_archive_dir && !grep { $_ eq $effective_archive_dir } @archive_dirs); %>
-			<select id="archive_dir" class="misc_setting" device="<%= $dt %>" setting="archive_dir">
+			<select id="archive_dir" data-reading="configure.misc.archive_dir" class="misc_setting" device="<%= $dt %>" setting="archive_dir">
 				<% foreach my $s ( '', @archive_dirs ) { %>
 					<option <% if ($current_archive_dir eq $s) { %>selected="selected"<% } %>><%= $s %></option>
 				<% } %>
@@ -598,12 +598,12 @@
 		<details class="cfg-acc cfg-acc-sub" data-acc="misc-<%= &subs::html_name($dt) %>-files-on-demand">
 			<summary><%= &subs::ui('Files on demand') %></summary>
 			<div class="cfg-row">
-				<label><input type="checkbox" class="misc_setting" setting="files_on_demand" device="<%= $dt %>"<% if ($fod_on) { %> checked<% } %>> <b><%= &subs::ui('Keep only the files I open') %></b></label>
+				<label><input type="checkbox" class="misc_setting" data-reading="configure.misc.files_on_demand" setting="files_on_demand" device="<%= $dt %>"<% if ($fod_on) { %> checked<% } %>> <b><%= &subs::ui('Keep only the files I open') %></b></label>
 			</div>
 			<p class="cfg-note"><%= &subs::ui('A file an appointment names is not copied here when records sync; it is fetched the first time you open it, from the server first and then the other machines. The record keeps its reference, so nothing is lost. A controller starts with this on.') %></p>
 			<div class="cfg-row">
 				<label><b><%= &subs::ui('Remove those copies past') %></b></label>
-				<input type="number" min="50" max="95" step="1" class="misc_setting" setting="files_cache_full_percent" device="<%= $dt %>" value="<%= $fod_mark %>"> %
+				<input type="number" min="50" max="95" step="1" class="misc_setting" data-reading="configure.misc.files_cache_full_percent" setting="files_cache_full_percent" device="<%= $dt %>" value="<%= $fod_mark %>"> %
 			</div>
 			<p class="cfg-note"><%= &subs::ui('When the disk holding your files passes this much full, the copies this machine fetched are removed again, longest-unread first, until it is ten points under. Files written here are never removed. 50 to 95; 80 by default.') %></p>
 		</details>
@@ -615,7 +615,7 @@
 			<% foreach my $k ( @colours ) { %>
 				<label class="misc_colour_chip">
 					<%= $k %>
-					<input type="color" object="<%= $k %>" id="<%= $k %>_background_colour" app="appearance" device="<%= $dt %>" class="misc_setting" setting="<%= $k %>_background_colour" value="<%= $config->{$dt}->{$k}->{'background_colour'} %>">
+					<input type="color" object="<%= $k %>" id="<%= $k %>_background_colour" data-reading="configure.misc.<%= $k %>_background_colour" app="appearance" device="<%= $dt %>" class="misc_setting" setting="<%= $k %>_background_colour" value="<%= $config->{$dt}->{$k}->{'background_colour'} %>">
 				</label>
 			<% } %>
 		</div>

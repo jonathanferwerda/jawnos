@@ -24,11 +24,11 @@
 <% foreach my $p ( keys %{$packages} ) { %>
 	<% my $packaging = $packages->{$p}; %>
 	<div class="packaging_config_container" uuid="<%= $packaging->{'uuid'} || $p %>">
-		<input class="packaging_config" uuid="<%= $p %>" name="name" value="<%= $packaging->{'name'} %>" placeholder="Name">
+		<input class="packaging_config" data-reading="configure.packaging.<%= $p %>.name" uuid="<%= $p %>" name="name" value="<%= $packaging->{'name'} %>" placeholder="Name">
 		<% foreach my $pc ( qw/quantity each length width height weight expires/ ) { %>
-			<input class="packaging_config" uuid="<%= $p %>" name="<%= $pc %>" value="<%= $packaging->{$pc} %>" placeholder="<%= &subs::format_name($pc) %>">
+			<input class="packaging_config" data-reading="configure.packaging.<%= $p %>.<%= $pc %>" uuid="<%= $p %>" name="<%= $pc %>" value="<%= $packaging->{$pc} %>" placeholder="<%= &subs::format_name($pc) %>">
 		<% } %>
-		<input class="packaging_config" uuid="<%= $p %>" name="default_place" list="warehouse_place_options" value="<%= $packaging->{'default_place'} %>" placeholder="Default Place">
+		<input class="packaging_config" data-reading="configure.packaging.<%= $p %>.default_place" uuid="<%= $p %>" name="default_place" list="warehouse_place_options" value="<%= $packaging->{'default_place'} %>" placeholder="Default Place">
 		<% if ($p ne 'new') { %>
 			<img src="<%= &subs::icon_for('/images/make believe/cancel_button.png') %>" hint="Close" class="delete_packaging little_thumb" uuid="<%= $p %>" style="vertical-align:bottom;">
 		<% } %>

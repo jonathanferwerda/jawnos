@@ -9,7 +9,7 @@
 			<summary><%= sprintf(&subs::lang('configure.database_totals'), scalar @{$stats}) %></summary>
 			<div id="stats" class="cfg-actions">
 				<% foreach my $s ( @{$stats} ) { %>
-					<span class="stat" id="<%= $s->{'table'} %>_stat"<% if ($s->{'unreadable'}) { %> hint="<%= &subs::ui('This table could not be read. Doctor, in Enc, repairs the database.') %>"<% } %>><b><%= $s->{'formatted_table'} %>:</b> <% if ($s->{'unreadable'}) { %><%= &subs::ui('unreadable') %><% } else { %><%= $s->{'count'} %><% } %></span>
+					<span class="stat" id="<%= $s->{'table'} %>_stat" data-reading="configure.system.<%= lc($s->{'table'}) %>.count"<% if ($s->{'unreadable'}) { %> hint="<%= &subs::ui('This table could not be read. Doctor, in Enc, repairs the database.') %>"<% } %>><b><%= $s->{'formatted_table'} %>:</b> <% if ($s->{'unreadable'}) { %><%= &subs::ui('unreadable') %><% } else { %><%= $s->{'count'} %><% } %></span>
 				<% } %>
 			</div>
 		</details>
@@ -48,7 +48,7 @@
 							<td style="text-align:left;"><%= ($r->{'self'} ? 'me (this machine)' : ($machine_name{$r->{'machine'}} || $r->{'machine'})) %></td>
 							<td><%= ($r->{'has_model'} ? 'yes' : 'no') %></td>
 							<td><% if ($r->{'seen'}) { %><span class="time" timestamp="<%= $r->{'seen'} %>"></span><% } else { %>—<% } %></td>
-							<td><%= $r->{'tokens'} %></td>
+							<td data-reading="configure.system.house.<%= lc($r->{'machine'}) %>.tokens"><%= $r->{'tokens'} %></td>
 						</tr>
 					<% } %>
 				</tbody>
@@ -68,9 +68,9 @@
 			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
 			</p>
 			<p class="cfg-note">
-			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the lookup ledger keeps recording.') %>"><input type="checkbox" class="where_audit_enabled"<% if ($where_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the lookup ledger keeps recording.') %>"><input type="checkbox" class="where_audit_enabled" data-reading="configure.system.where_audit_enabled"<% if ($where_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
-				<select class="where_audit_cadence" hint="<%= &subs::ui('How often the locator audit runs on its own. Off leaves it to the button.') %>">
+				<select class="where_audit_cadence" data-reading="configure.system.where_audit_cadence" hint="<%= &subs::ui('How often the locator audit runs on its own. Off leaves it to the button.') %>">
 				<% foreach my $c (qw/off hourly daily weekly monthly yearly/) { %>
 					<option value="<%= $c %>"<% if ((($where_audit_cadence || 'off') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
 				<% } %>
@@ -140,9 +140,9 @@
 			<%= &subs::ui('Runs the approved jawncode definitions whose own schedule is due. It is off until you turn it on; the house dispatcher runs it, and a lock keeps two ticks from overlapping. A missed occurrence is not replayed.') %>
 			</p>
 			<p class="cfg-note">
-			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduler; the definitions and their schedules are kept.') %>"><input type="checkbox" class="jawncode_tick_enabled"<% if ($jawncode_tick_enabled) { %> checked<% } %>> <%= &subs::ui('Scheduler on') %></label>
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduler; the definitions and their schedules are kept.') %>"><input type="checkbox" class="jawncode_tick_enabled" data-reading="configure.system.jawncode_tick_enabled"<% if ($jawncode_tick_enabled) { %> checked<% } %>> <%= &subs::ui('Scheduler on') %></label>
 			<label><%= &subs::ui('Run every') %>
-				<select class="jawncode_tick_cadence" hint="<%= &subs::ui('How often the scheduler checks for a due definition.') %>">
+				<select class="jawncode_tick_cadence" data-reading="configure.system.jawncode_tick_cadence" hint="<%= &subs::ui('How often the scheduler checks for a due definition.') %>">
 				<% foreach my $c (qw/off 1m 5m 15m 30m 60m/) { %>
 					<option value="<%= $c %>"<% if ((($jawncode_tick_cadence || 'off') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
 				<% } %>
@@ -166,9 +166,9 @@
 			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
 			</p>
 			<p class="cfg-note">
-			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="guide_audit_enabled"<% if ($guide_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="guide_audit_enabled" data-reading="configure.system.guide_audit_enabled"<% if ($guide_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
 			<label><%= &subs::ui('Run on its own') %>
-				<select class="guide_audit_cadence" hint="<%= &subs::ui('How often the Guide audit runs on its own. Off leaves it to the button.') %>">
+				<select class="guide_audit_cadence" data-reading="configure.system.guide_audit_cadence" hint="<%= &subs::ui('How often the Guide audit runs on its own. Off leaves it to the button.') %>">
 				<% foreach my $c (qw/off hourly daily weekly monthly yearly/) { %>
 					<option value="<%= $c %>"<% if ((($guide_audit_cadence || 'off') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
 				<% } %>
@@ -268,7 +268,7 @@
 		<% $wake_schedule = 'on' unless defined $wake_schedule && $wake_schedule =~ /\S/; %>
 		<p class="cfg-note"><%= &subs::ui('The Android app wakes the CPU briefly for each utility beat and lets it sleep in between. Off restores the old permanent wake lock; music still holds it while playing.') %></p>
 	<div class="cfg-actions">
-		<label hint="Keep the scheduled wake"><input type="checkbox" class="appointment_setting" app="__president" setting="wake_schedule" <% if ($wake_schedule eq 'on') { %>checked="checked"<% } %>> <%= &subs::ui('Keep the scheduled wake') %></label>
+		<label hint="Keep the scheduled wake"><input type="checkbox" class="appointment_setting" data-reading="configure.system.wake_schedule" app="__president" setting="wake_schedule" <% if ($wake_schedule eq 'on') { %>checked="checked"<% } %>> <%= &subs::ui('Keep the scheduled wake') %></label>
 	</div>
 	</details>
 
@@ -290,8 +290,8 @@
 				<% foreach my $w ( @{$worker_rows} ) { %>
 					<tr>
 						<td style="text-align:left;"><%= &subs::ui($w->{'label'}) %></td>
-						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="min" setting="worker_<%= $w->{'key'} %>_min" device="<%= $device %>" value="<%= $w->{'min'} %>"></td>
-						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="max" setting="worker_<%= $w->{'key'} %>_max" device="<%= $device %>" value="<%= $w->{'max'} %>"></td>
+						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="min" data-reading="configure.system.<%= $w->{'key'} %>.min" setting="worker_<%= $w->{'key'} %>_min" device="<%= $device %>" value="<%= $w->{'min'} %>"></td>
+						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="max" data-reading="configure.system.<%= $w->{'key'} %>.max" setting="worker_<%= $w->{'key'} %>_max" device="<%= $device %>" value="<%= $w->{'max'} %>"></td>
 						<td class="worker_mode" pool="<%= $w->{'key'} %>"><%= ($w->{'max'} > $w->{'min'} ? &subs::ui('Dynamic') : &subs::ui('Fixed')) %></td>
 					</tr>
 				<% } %>
@@ -364,7 +364,7 @@
 		    scheduled runs, and this names the worker to prefer when it is ready %>
 		<div class="cfg-row">
 			<label>Nightly machine</label>
-			<select class="evaluation_machine" app="__president" setting="evaluation_machine" hint="The worker the server prefers for scheduled evaluations when it is ready; otherwise the server chooses another ready worker. With no server, the house elects by quorum">
+			<select class="evaluation_machine" data-reading="configure.system.evaluation_machine" app="__president" setting="evaluation_machine" hint="The worker the server prefers for scheduled evaluations when it is ready; otherwise the server chooses another ready worker. With no server, the house elects by quorum">
 				<option value=""><%= &subs::ui('Any worker') %></option>
 				<% foreach my $m ( @{$machines} ) { %>
 					<% next unless $m->{'signatorial'}; %>
@@ -384,7 +384,7 @@
 				<h3><%= $dt %></h3>
 				<div class="cfg-row">
 					<label>Cache Folders</label>
-					<textarea class="sys_setting" setting="cache_folders" device="<%= $dt %>"><%= $settings->{$dt}->{'cache_folders'} %></textarea>
+					<textarea class="sys_setting" data-reading="configure.system.cache_folders" setting="cache_folders" device="<%= $dt %>"><%= $settings->{$dt}->{'cache_folders'} %></textarea>
 				</div>
 			</div>
 		<% } %>

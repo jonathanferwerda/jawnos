@@ -35,7 +35,7 @@
 	<div class="cfg-row">
 		<label>Service</label>
 		<% my $public_ip_choice = &subs::public_ip_check_choice(); %>
-		<select id="public_ip_check_select">
+		<select id="public_ip_check_select" data-reading="configure.dns.public_ip_service">
 			<option value="all" <% if ($public_ip_choice eq 'all') { %>selected<% } %>>All (Cloudflare, then ipify, then icanhazip)</option>
 			<option value="cloudflare" <% if ($public_ip_choice eq 'cloudflare') { %>selected<% } %>>Cloudflare (1.1.1.1)</option>
 			<option value="ipify" <% if ($public_ip_choice eq 'ipify') { %>selected<% } %>>ipify</option>
@@ -50,7 +50,7 @@
 	<p class="cfg-note">config.json's <b>domain</b> stays <b><%= $domain %></b> &mdash; it is the loopback the house calls itself on, not a public name. The public side is here: the house domain is the wildcard's zone and the WebAuthn RP ID, and each machine's name must sit under it. A machine reads its own entry, so one machine can name all of them.</p>
 	<div class="cfg-row">
 		<label>House domain</label>
-		<input type="text" id="house_domain_input" value="<%= $house %>" placeholder="example.com" autocomplete="off" spellcheck="false">
+		<input type="text" id="house_domain_input" data-reading="configure.dns.house_domain" value="<%= $house %>" placeholder="example.com" autocomplete="off" spellcheck="false">
 		<span class="cfg-note" id="house_domain_status" style="margin:0;"></span>
 	</div>
 	<div class="cfg-row">
@@ -66,9 +66,9 @@
 	</div>
 	<table style="width:100%;border-collapse:collapse;margin:6px 0;">
 		<tr><th style="text-align:left;">Machine</th><th style="text-align:left;">Answers on</th></tr>
-		<tr><td>This machine (<%= $my_name %>)</td><td><input type="text" class="device_host_input" signatorial="<%= $sig %>" value="<%= $hosts->{$sig} || '' %>" placeholder="laptop.<%= $house %>" autocomplete="off" spellcheck="false"></td></tr>
+		<tr><td>This machine (<%= $my_name %>)</td><td><input type="text" class="device_host_input" data-reading="configure.dns.device.<%= lc($sig) %>.host" signatorial="<%= $sig %>" value="<%= $hosts->{$sig} || '' %>" placeholder="laptop.<%= $house %>" autocomplete="off" spellcheck="false"></td></tr>
 		<% foreach my $rm ( @{$rms} ) { my $rsig = $rm->{'signatorial'} || ''; next unless length $rsig; %>
-			<tr><td><%= $rm->{'hostname'} || $rm->{'fqdn'} || $rsig %></td><td><input type="text" class="device_host_input" signatorial="<%= $rsig %>" value="<%= $hosts->{$rsig} || '' %>" placeholder="phone.<%= $house %>" autocomplete="off" spellcheck="false"></td></tr>
+			<tr><td><%= $rm->{'hostname'} || $rm->{'fqdn'} || $rsig %></td><td><input type="text" class="device_host_input" data-reading="configure.dns.device.<%= lc($rsig) %>.host" signatorial="<%= $rsig %>" value="<%= $hosts->{$rsig} || '' %>" placeholder="phone.<%= $house %>" autocomplete="off" spellcheck="false"></td></tr>
 		<% } %>
 	</table>
 	<p class="cfg-note" style="margin:0;">Names save when the field loses focus. Leave a field empty to drop that machine's name.</p>
@@ -82,11 +82,11 @@
 		<div class="cfg-card dns_client" uuid="<%= $dc->{'uuid'} %>">
 			<div class="cfg-row">
 				<label>Name</label>
-				<input type="text" class="dns_client_field" field="name" uuid="<%= $dc->{'uuid'} %>" value="<%= $dc->{'name'} %>" placeholder="House DNS">
+				<input type="text" class="dns_client_field" data-reading="configure.dns.client.<%= lc($dc->{'uuid'}) %>.name" field="name" uuid="<%= $dc->{'uuid'} %>" value="<%= $dc->{'name'} %>" placeholder="House DNS">
 			</div>
 			<div class="cfg-row">
 				<label>Provider</label>
-				<select class="dns_client_field" field="provider" uuid="<%= $dc->{'uuid'} %>">
+				<select class="dns_client_field" data-reading="configure.dns.client.<%= lc($dc->{'uuid'}) %>.provider" field="provider" uuid="<%= $dc->{'uuid'} %>">
 					<% foreach my $p ( @{$providers} ) { %>
 						<option value="<%= $p->{'id'} %>" <% if ($p->{'id'} eq $pid) { %>selected<% } %>><%= $p->{'label'} %></option>
 					<% } %>
@@ -94,7 +94,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Zone</label>
-				<input type="text" class="dns_client_field" field="zone" uuid="<%= $dc->{'uuid'} %>" value="<%= $dc->{'zone'} %>" placeholder="example.com">
+				<input type="text" class="dns_client_field" data-reading="configure.dns.client.<%= lc($dc->{'uuid'}) %>.zone" field="zone" uuid="<%= $dc->{'uuid'} %>" value="<%= $dc->{'zone'} %>" placeholder="example.com">
 			</div>
 			<% foreach my $f ( @{ $prov ? $prov->{'fields'} : [] } ) { %>
 				<% my ($key, $label) = @{$f}; my $set = length($dc->{$key} || '') ? 1 : 0; %>
@@ -131,7 +131,7 @@
 	<% } else { %>
 		<button id="tls_issue_now" class="button" signatorial="<%= $sig %>" style="padding:6px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;">Issue / renew now</button>
 	<% } %>
-	<span id="tls_issue_status" class="cfg-note" style="margin:0;">
+	<span id="tls_issue_status" class="cfg-note" data-reading="configure.dns.issue_status" style="margin:0;">
 		<% if ($status->{'at'}) { %>
 			Last run <b><%= $status->{'at'} %></b>: <%= $status->{'ok'} ? 'ok' : 'failed' %> — <%= $status->{'message'} || '' %>
 		<% } else { %>

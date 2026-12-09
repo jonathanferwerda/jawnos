@@ -89,12 +89,12 @@
 	<h4><%= &subs::lang('alarm_for_future_appointments') %></h4>
 	<div class="cfg-row">
 		<label><%= &subs::ui('Set a Clock alarm for future appointments') %></label>
-		<span app="<%= $a %>"><input type="checkbox" app="<%= $a %>" setting="alarm" class="configure_input" value="on" <% if ($settings->{'alarm'} eq 'on') { %> checked="checked" <% } %>></span>
+		<span app="<%= $a %>"><input type="checkbox" app="<%= $a %>" data-reading="configure.notification.<%= lc($a) %>.alarm" setting="alarm" class="configure_input" value="on" <% if ($settings->{'alarm'} eq 'on') { %> checked="checked" <% } %>></span>
 	</div>
 	<div class="cfg-note" style="margin-bottom:10px;"><%= &subs::ui('A future appointment with this on adds its time to the Clock as an alarm, linked back to this appointment.') %></div>
 	<% foreach my $when ( ('','start_','stop_','budget_')) { %>
 		<h4><%= &subs::format_name($when || 'default') %></h4>
-		<select class="app_notification_sound_selector configure_input" setting="<%= $when %>notification_sound" when="<%= $when %>" app="<%= $a %>">
+		<select class="app_notification_sound_selector configure_input" data-reading="configure.notification.<%= lc($a) %>.<%= $when %>notification_sound" setting="<%= $when %>notification_sound" when="<%= $when %>" app="<%= $a %>">
 			<option value="">(default)</option>
 			<% foreach my $sound ( @{ &subs::clock_sounds() } ) { %>
 				<% my $value = './public/sounds/notifications/' . $sound; %>
@@ -103,7 +103,7 @@
 			<% } %>
 		</select>
 
-		<textarea app="<%= $a %>" setting="<%= $when %>notification_text" class="configure_input"  style="height: 60px; width: 97%;" type="text" value="<%= $settings->{$when . 'notification_text'} %>" placeholder="<%= &subs::format_name($when . 'text') %>"><%= $settings->{$when . 'notification_text'} %></textarea>
+		<textarea app="<%= $a %>" data-reading="configure.notification.<%= lc($a) %>.<%= $when %>notification_text" setting="<%= $when %>notification_text" class="configure_input"  style="height: 60px; width: 97%;" type="text" value="<%= $settings->{$when . 'notification_text'} %>" placeholder="<%= &subs::format_name($when . 'text') %>"><%= $settings->{$when . 'notification_text'} %></textarea>
 		<% if ($when eq 'budget_') { %>
 			<%# Which budget readings announce. Both pickers are plain multiple
 			    selects: the generic handler writes the picked values as a JSON

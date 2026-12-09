@@ -15,7 +15,7 @@
 	my $pay_account_picker = sub {
 		my ($name, $fallback) = @_;
 		my $chosen = &subs::pay_setting($name, '');
-		my $html = '<select class="pay_setting" setting="' . &subs::xml_escape($name) . '">';
+		my $html = '<select class="pay_setting" data-reading="configure.pay.' . &subs::xml_escape($name) . '" setting="' . &subs::xml_escape($name) . '">';
 		$html .= '<option value=""' . ($chosen eq '' ? ' selected' : '') . '>— first ' . &subs::xml_escape($fallback) . ' account —</option>';
 		foreach my $acct ( @{$pay_accounts} ) {
 			my $label = $acct->{'name'} . ($acct->{'payment_type'} ? ' · ' . $acct->{'payment_type'} : '');
@@ -31,12 +31,12 @@
 	<div class="cfg-card">
 		<div class="cfg-row">
 			<label>Online payments</label>
-			<input type="checkbox" class="pay_setting" setting="enabled" value="on" <% if ($pay_on) { %>checked<% } %>>
+			<input type="checkbox" class="pay_setting" data-reading="configure.pay.enabled" setting="enabled" value="on" <% if ($pay_on) { %>checked<% } %>>
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Off hides every pay button on an invoice. Keys already saved are kept.') %></span>
 		</div>
 		<div class="cfg-row">
 			<label>Public address</label>
-			<input type="text" class="pay_setting" setting="base_url" value="<%= $pay_setting_of->('base_url') %>" placeholder="<%= $pay_base_url %>" autocomplete="off" spellcheck="false">
+			<input type="text" class="pay_setting" data-reading="configure.pay.base_url" setting="base_url" value="<%= $pay_setting_of->('base_url') %>" placeholder="<%= $pay_base_url %>" autocomplete="off" spellcheck="false">
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Where a provider sends the customer back and where it posts a webhook. Leave it blank to use this house\'s public name on port 3000; set it when a tunnel or proxy answers on another address.') %></span>
 		</div>
 		<div class="cfg-row">
@@ -57,7 +57,7 @@
 		<div class="cfg-card">
 			<div class="cfg-row">
 				<label>Stripe</label>
-				<input type="checkbox" class="pay_setting" setting="stripe_enabled" value="on" <% if ($pay_setting_of->('stripe_enabled') eq 'on') { %>checked<% } %>>
+				<input type="checkbox" class="pay_setting" data-reading="configure.pay.stripe_enabled" setting="stripe_enabled" value="on" <% if ($pay_setting_of->('stripe_enabled') eq 'on') { %>checked<% } %>>
 				<span class="cfg-note" style="margin:0;"><%= &subs::ui('Cards, Apple Pay and Google Pay through Stripe Checkout.') %></span>
 			</div>
 			<div class="cfg-row">
@@ -93,12 +93,12 @@
 		<div class="cfg-card">
 			<div class="cfg-row">
 				<label>Square</label>
-				<input type="checkbox" class="pay_setting" setting="square_enabled" value="on" <% if ($pay_setting_of->('square_enabled') eq 'on') { %>checked<% } %>>
+				<input type="checkbox" class="pay_setting" data-reading="configure.pay.square_enabled" setting="square_enabled" value="on" <% if ($pay_setting_of->('square_enabled') eq 'on') { %>checked<% } %>>
 				<span class="cfg-note" style="margin:0;"><%= &subs::ui('A Square payment link for the invoice balance.') %></span>
 			</div>
 			<div class="cfg-row">
 				<label>Mode</label>
-				<select class="pay_setting" setting="square_mode">
+				<select class="pay_setting" data-reading="configure.pay.square_mode" setting="square_mode">
 					<option value="production" <% if ($pay_setting_of->('square_mode', 'production') eq 'production') { %>selected<% } %>>Production</option>
 					<option value="sandbox" <% if ($pay_setting_of->('square_mode') eq 'sandbox') { %>selected<% } %>>Sandbox</option>
 				</select>
@@ -111,7 +111,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Location ID</label>
-				<input type="text" class="pay_setting" setting="square_location_id" value="<%= $pay_setting_of->('square_location_id') %>" placeholder="the location payments land in" autocomplete="off" spellcheck="false">
+				<input type="text" class="pay_setting" data-reading="configure.pay.square_location_id" setting="square_location_id" value="<%= $pay_setting_of->('square_location_id') %>" placeholder="the location payments land in" autocomplete="off" spellcheck="false">
 			</div>
 			<div class="cfg-row">
 				<label>Webhook signature key</label>
@@ -125,7 +125,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Exact webhook URL</label>
-				<input type="text" class="pay_setting" setting="square_webhook_url" value="<%= $pay_setting_of->('square_webhook_url') %>" placeholder="paste the URL Square shows for the subscription" autocomplete="off" spellcheck="false">
+				<input type="text" class="pay_setting" data-reading="configure.pay.square_webhook_url" setting="square_webhook_url" value="<%= $pay_setting_of->('square_webhook_url') %>" placeholder="paste the URL Square shows for the subscription" autocomplete="off" spellcheck="false">
 				<span class="cfg-note" style="margin:0;"><%= &subs::ui('Square signs the exact address it posts to. Paste the same URL here if it differs from the one above, or the signature will not verify.') %></span>
 			</div>
 			<div class="cfg-row">
@@ -144,19 +144,19 @@
 		<div class="cfg-card">
 			<div class="cfg-row">
 				<label>PayPal</label>
-				<input type="checkbox" class="pay_setting" setting="paypal_enabled" value="on" <% if ($pay_setting_of->('paypal_enabled') eq 'on') { %>checked<% } %>>
+				<input type="checkbox" class="pay_setting" data-reading="configure.pay.paypal_enabled" setting="paypal_enabled" value="on" <% if ($pay_setting_of->('paypal_enabled') eq 'on') { %>checked<% } %>>
 				<span class="cfg-note" style="margin:0;"><%= &subs::ui('A PayPal order for the invoice balance. The customer may pay with a PayPal balance or a card.') %></span>
 			</div>
 			<div class="cfg-row">
 				<label>Mode</label>
-				<select class="pay_setting" setting="paypal_mode">
+				<select class="pay_setting" data-reading="configure.pay.paypal_mode" setting="paypal_mode">
 					<option value="live" <% if ($pay_setting_of->('paypal_mode', 'live') eq 'live') { %>selected<% } %>>Live</option>
 					<option value="sandbox" <% if ($pay_setting_of->('paypal_mode') eq 'sandbox') { %>selected<% } %>>Sandbox</option>
 				</select>
 			</div>
 			<div class="cfg-row">
 				<label>Client ID</label>
-				<input type="text" class="pay_setting" setting="paypal_client_id" value="<%= $pay_setting_of->('paypal_client_id') %>" autocomplete="off" spellcheck="false">
+				<input type="text" class="pay_setting" data-reading="configure.pay.paypal_client_id" setting="paypal_client_id" value="<%= $pay_setting_of->('paypal_client_id') %>" autocomplete="off" spellcheck="false">
 			</div>
 			<div class="cfg-row">
 				<label>Secret</label>
@@ -177,7 +177,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Brand name</label>
-				<input type="text" class="pay_setting" setting="paypal_brand" value="<%= $pay_setting_of->('paypal_brand') %>" placeholder="the name shown on PayPal" autocomplete="off" spellcheck="false">
+				<input type="text" class="pay_setting" data-reading="configure.pay.paypal_brand" setting="paypal_brand" value="<%= $pay_setting_of->('paypal_brand') %>" placeholder="the name shown on PayPal" autocomplete="off" spellcheck="false">
 			</div>
 			<div class="cfg-row">
 				<label>Book to</label>
@@ -195,35 +195,35 @@
 	<div class="cfg-card">
 		<div class="cfg-row">
 			<label>Interac e-Transfer</label>
-			<input type="checkbox" class="pay_setting" setting="interac_enabled" value="on" <% if ($pay_setting_of->('interac_enabled') eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_enabled" setting="interac_enabled" value="on" <% if ($pay_setting_of->('interac_enabled') eq 'on') { %>checked<% } %>>
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Show the e-Transfer address and reference on an unpaid invoice.') %></span>
 		</div>
 		<div class="cfg-row">
 			<label>Receive at</label>
-			<input type="text" class="pay_setting" setting="interac_email" value="<%= $pay_setting_of->('interac_email') %>" placeholder="the email your bank receives transfers at" autocomplete="off" spellcheck="false">
+			<input type="text" class="pay_setting" data-reading="configure.pay.interac_email" setting="interac_email" value="<%= $pay_setting_of->('interac_email') %>" placeholder="the email your bank receives transfers at" autocomplete="off" spellcheck="false">
 		</div>
 		<div class="cfg-row">
 			<label>Name</label>
-			<input type="text" class="pay_setting" setting="interac_name" value="<%= $pay_setting_of->('interac_name') %>" placeholder="the name the sender will see" autocomplete="off" spellcheck="false">
+			<input type="text" class="pay_setting" data-reading="configure.pay.interac_name" setting="interac_name" value="<%= $pay_setting_of->('interac_name') %>" placeholder="the name the sender will see" autocomplete="off" spellcheck="false">
 		</div>
 		<div class="cfg-row">
 			<label>Currency</label>
-			<input type="text" class="pay_setting" setting="interac_currency" value="<%= $pay_setting_of->('interac_currency', 'CAD') %>" placeholder="CAD" maxlength="3" style="width:80px;text-transform:uppercase;">
+			<input type="text" class="pay_setting" data-reading="configure.pay.interac_currency" setting="interac_currency" value="<%= $pay_setting_of->('interac_currency', 'CAD') %>" placeholder="CAD" maxlength="3" style="width:80px;text-transform:uppercase;">
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('What the notification is denominated in. It is converted to the house currency when it is recorded.') %></span>
 		</div>
 		<div class="cfg-row">
 			<label>Autodeposit</label>
-			<input type="checkbox" class="pay_setting" setting="interac_autodeposit" value="on" <% if ($pay_setting_of->('interac_autodeposit') eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_autodeposit" setting="interac_autodeposit" value="on" <% if ($pay_setting_of->('interac_autodeposit') eq 'on') { %>checked<% } %>>
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Tick this when the receiving address has Autodeposit on. The invoice then tells the customer no security question is needed.') %></span>
 		</div>
 		<div class="cfg-row">
 			<label>Watch the inbox</label>
-			<input type="checkbox" class="pay_setting" setting="interac_watch" value="on" <% if ($pay_setting_of->('interac_watch') eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_watch" setting="interac_watch" value="on" <% if ($pay_setting_of->('interac_watch') eq 'on') { %>checked<% } %>>
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Read Interac notifications from the mailbox every few minutes. A letter is matched by the invoice reference, then by the exact amount, then by the sender.') %></span>
 		</div>
 		<div class="cfg-row">
 			<label>Record automatically</label>
-			<input type="checkbox" class="pay_setting" setting="interac_auto" value="on" <% if ($pay_setting_of->('interac_auto') eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="pay_setting" data-reading="configure.pay.interac_auto" setting="interac_auto" value="on" <% if ($pay_setting_of->('interac_auto') eq 'on') { %>checked<% } %>>
 			<span class="cfg-note" style="margin:0;"><%= &subs::ui('Only when the money is already deposited and exactly one invoice carries the reference. Otherwise the notification waits below for a person.') %></span>
 		</div>
 		<div class="cfg-row">
@@ -232,7 +232,7 @@
 		</div>
 		<div class="cfg-row">
 			<label>Note for the customer</label>
-			<textarea class="pay_setting" setting="interac_instructions" style="width:100%;min-height:62px;" placeholder="optional words shown under the e-Transfer address"><%= $pay_setting_of->('interac_instructions') %></textarea>
+			<textarea class="pay_setting" data-reading="configure.pay.interac_instructions" setting="interac_instructions" style="width:100%;min-height:62px;" placeholder="optional words shown under the e-Transfer address"><%= $pay_setting_of->('interac_instructions') %></textarea>
 		</div>
 		<div class="cfg-row">
 			<label>Forwarder URL</label>

@@ -13,11 +13,11 @@
 		<div class="cfg-card oauth_client" uuid="<%= $oc->{'uuid'} %>">
 			<div class="cfg-row">
 				<label>Name</label>
-				<input type="text" class="oauth_client_field" field="name" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'name'} %>" placeholder="Outlook (work)">
+				<input type="text" class="oauth_client_field" data-reading="configure.oauth.<%= lc($oc->{'uuid'}) %>.name" field="name" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'name'} %>" placeholder="Outlook (work)">
 			</div>
 			<div class="cfg-row">
 				<label>Provider</label>
-				<select class="oauth_client_field" field="provider" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'provider'} %>">
+				<select class="oauth_client_field" data-reading="configure.oauth.<%= lc($oc->{'uuid'}) %>.provider" field="provider" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'provider'} %>">
 					<option value="microsoft" <% if (($oc->{'provider'} || 'microsoft') eq 'microsoft') { %>selected<% } %>>Microsoft</option>
 					<option value="google" <% if (($oc->{'provider'} || '') eq 'google') { %>selected<% } %>>Google</option>
 					<option value="custom" <% if (($oc->{'provider'} || '') eq 'custom') { %>selected<% } %>>Custom</option>
@@ -25,7 +25,7 @@
 			</div>
 			<div class="cfg-row">
 				<label>Client ID</label>
-				<input type="text" class="oauth_client_field" field="client_id" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'client_id'} %>" placeholder="the application (client) ID">
+				<input type="text" class="oauth_client_field" data-reading="configure.oauth.<%= lc($oc->{'uuid'}) %>.client_id" field="client_id" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'client_id'} %>" placeholder="the application (client) ID">
 			</div>
 			<div class="cfg-row">
 				<label>Client Secret</label>
@@ -36,11 +36,11 @@
 			</div>
 			<div class="cfg-row">
 				<label>Tenant / issuer</label>
-				<input type="text" class="oauth_client_field" field="tenant" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'tenant'} %>" placeholder="common (or consumers)">
+				<input type="text" class="oauth_client_field" data-reading="configure.oauth.<%= lc($oc->{'uuid'}) %>.tenant" field="tenant" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'tenant'} %>" placeholder="common (or consumers)">
 			</div>
 			<div class="cfg-row">
 				<label>Scopes</label>
-				<input type="text" class="oauth_client_field" field="scope" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'scope'} %>" placeholder="(the provider's default)">
+				<input type="text" class="oauth_client_field" data-reading="configure.oauth.<%= lc($oc->{'uuid'}) %>.scope" field="scope" uuid="<%= $oc->{'uuid'} %>" value="<%= $oc->{'scope'} %>" placeholder="(the provider's default)">
 			</div>
 			<div class="cfg-row" style="justify-content:flex-end;">
 				<button class="button oauth_client_remove" uuid="<%= $oc->{'uuid'} %>" style="border-color:#e5484d;">Remove</button>

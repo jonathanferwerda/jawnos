@@ -45,7 +45,7 @@
 </style>
 <div class="cfg-row">
 	<label>Measures</label>
-	<textarea app="<%= $a %>" setting="measures" class="configure_input"  style="height: 60px;" type="text" value="<%= $jam %>" placeholder="Measures"><%= $jam %></textarea>
+	<textarea app="<%= $a %>" data-reading="configure.measure.measures" setting="measures" class="configure_input"  style="height: 60px;" type="text" value="<%= $jam %>" placeholder="Measures"><%= $jam %></textarea>
 </div>
 
 <div class="cfg-actions">
@@ -59,23 +59,23 @@
 		<b class="app_measure_configuration_name hover" name="<%= $m %>"><%= &subs::format_name($m) %></b>
 		<input value="<%= &subs::format_name($m) %>" oldvalue="<%= $m %>" class="app_measure_configuration" setting="measure" style="display:none;">
 		<div class="app_measure_configuration_container" measure="<%= $m %>" app="<%= $a %>">
-			<select class="app_measure_configuration" setting="type" oldvalue="<%= $am->{$m}->{'type'} %>">
+			<select class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.type" setting="type" oldvalue="<%= $am->{$m}->{'type'} %>">
 				<option <% if (($am->{$m}->{'type'} // '') eq 'none') { %>selected <% } %> value="none">None</option>
 				<% foreach my $t ( qw/select multiple_select range text number/ ) { %>
 					<option <% if (($am->{$m}->{'type'} // '') eq $t) { %>selected <% } %> value="<%= $t %>"><%= &subs::format_name($t) %></option>
 				<% } %>
 			</select>
 			<% if (($am->{$m}->{'type'} // '') eq 'range' || ($am->{$m}->{'type'} // '') eq 'number') { %>
-				Min:<input type="number" value="<%= $am->{$m}->{'min'} %>" class="app_measure_configuration" setting="min" oldvalue="<%= $am->{$m}->{'min'} %>">
-				Max:<input type="number" value="<%= $am->{$m}->{'max'} %>" class="app_measure_configuration" setting="max" oldvalue="<%= $am->{$m}->{'max'} %>">
+				Min:<input type="number" value="<%= $am->{$m}->{'min'} %>" class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.min" setting="min" oldvalue="<%= $am->{$m}->{'min'} %>">
+				Max:<input type="number" value="<%= $am->{$m}->{'max'} %>" class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.max" setting="max" oldvalue="<%= $am->{$m}->{'max'} %>">
 			<% } if (($am->{$m}->{'type'} // '') eq 'select') { %> 
 				Options:
-				<textarea style="width: 90%;" class="app_measure_configuration" setting="options" oldvalue="<%= join ',', sort @{$am->{$m}->{'options'}} || () %>"><% if ($am->{$m}->{'options'}) { %><%= join ',', sort @{$am->{$m}->{'options'}} %><% } %></textarea>
+				<textarea style="width: 90%;" class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.options" setting="options" oldvalue="<%= join ',', sort @{$am->{$m}->{'options'}} || () %>"><% if ($am->{$m}->{'options'}) { %><%= join ',', sort @{$am->{$m}->{'options'}} %><% } %></textarea>
 			<% } elsif (($am->{$m}->{'type'} // '') eq 'multiple_select') { %>
 				Options:
-				<textarea style="width: 90%;" class="app_measure_configuration" setting="options" oldvalue="<%= join ',', sort @{$am->{$m}->{'options'}} || () %>"><% if ($am->{$m}->{'options'}) { %><%= join ',', sort @{$am->{$m}->{'options'}} %><% } %></textarea>
+				<textarea style="width: 90%;" class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.options" setting="options" oldvalue="<%= join ',', sort @{$am->{$m}->{'options'}} || () %>"><% if ($am->{$m}->{'options'}) { %><%= join ',', sort @{$am->{$m}->{'options'}} %><% } %></textarea>
 			<% } %>
-			<select class="app_measure_configuration" setting="unit" oldvalue="<%= $am->{$m}->{'unit'} %>">
+			<select class="app_measure_configuration" data-reading="configure.measure.<%= $m %>.unit" setting="unit" oldvalue="<%= $am->{$m}->{'unit'} %>">
 				<option <% if (($am->{$m}->{'unit'} // '') eq 'none') { %>selected <% } %> value="none">None</option>
 				<% foreach my $con ( sort keys %{$gb::measures} ) { %>
 					<option value="<%= $con %>" <% if ($con eq ($am->{$m}->{'unit'} // '')) { %>selected<% } %>><%= &subs::format_name($gb::measures->{$con}->{'name'}) %></option>

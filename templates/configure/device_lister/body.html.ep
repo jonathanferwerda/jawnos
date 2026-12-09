@@ -18,7 +18,7 @@
 			</div>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 				<label for="sync_topology_select">Peers</label>
-				<select id="sync_topology_select" class="sync_topology_select" setting="topology">
+				<select id="sync_topology_select" class="sync_topology_select" data-reading="configure.device.topology" setting="topology">
 					<option value="auto" <% if ($topology eq 'auto') { %>selected<% } %>>Auto — hub while the server is live</option>
 					<option value="mesh" <% if ($topology eq 'mesh') { %>selected<% } %>>Mesh — every peer directly</option>
 					<option value="hub" <% if ($topology eq 'hub') { %>selected<% } %>>Hub only — spokes dial the server</option>
@@ -49,7 +49,7 @@
 			</div>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 				<label for="update_method_select"><%= &subs::ui('Updates') %></label>
-				<select id="update_method_select" class="update_method_select" setting="update_method">
+				<select id="update_method_select" class="update_method_select" data-reading="configure.device.update_method" setting="update_method">
 					<option value="none" <% if ($update_method eq 'none') { %>selected<% } %>><%= &subs::ui('None — automatic updates off') %></option>
 					<option value="manual_github" <% if ($update_method eq 'manual_github') { %>selected<% } %>><%= &subs::ui('Manual - GitHub') %></option>
 					<option value="manual_peers" <% if ($update_method eq 'manual_peers') { %>selected<% } %>><%= &subs::ui('Manual - Peers') %></option>
@@ -65,12 +65,12 @@
 				    until the release feed offers a newer Setup.exe. %>
 				<div id="windows_update_card" style="display:none;width:100%;align-items:center;gap:8px;flex-wrap:wrap;">
 					<span><%= &subs::ui('Windows update') %></span>
-					<span id="windows_update_version" class="device_when"></span>
+					<span id="windows_update_version" class="device_when" data-reading="configure.device.windows_update_version"></span>
 					<button id="windows_update_button" class="hover" type="button"><%= &subs::ui('Update Windows app') %></button>
 					<span id="windows_update_status" class="device_when"></span>
 				</div>
 				<label for="update_interval_select"><%= &subs::ui('Check every') %></label>
-				<select id="update_interval_select" class="update_interval_select" data-device="<%= $signatorial %>">
+				<select id="update_interval_select" class="update_interval_select" data-reading="configure.device.update_interval" data-device="<%= $signatorial %>">
 					<option value="30" <% if (defined $update_interval && $update_interval == 30) { %>selected<% } %>><%= &subs::ui('30 seconds') %></option>
 					<option value="60" <% if (defined $update_interval && $update_interval == 60) { %>selected<% } %>><%= &subs::ui('1 minute') %></option>
 					<option value="120" <% if (defined $update_interval && $update_interval == 120) { %>selected<% } %>><%= &subs::ui('2 minutes') %></option>
@@ -97,7 +97,7 @@
 				</select>
 				<span id="update_interval_status" class="device_when"></span>
 				<label for="update_branch_select"><%= &subs::ui('Update branch') %></label>
-				<select id="update_branch_select" class="update_branch_select" data-device="<%= $signatorial %>">
+				<select id="update_branch_select" class="update_branch_select" data-reading="configure.device.update_branch" data-device="<%= $signatorial %>">
 					<option value="main" <% if ($update_branch eq 'main') { %>selected<% } %>><%= &subs::ui('main — released code') %></option>
 					<option value="working" <% if ($update_branch eq 'working') { %>selected<% } %>><%= &subs::ui('working — newest tested code') %></option>
 				</select>
@@ -109,22 +109,22 @@
 			    means the checkout's own remote (origin here, fork for the app). %>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 				<label for="coding_push_repo"><%= &subs::lang('configure.coding_push_repo') %></label>
-				<input type="text" id="coding_push_repo" class="coding_push_repo_input" size="30"
+				<input type="text" id="coding_push_repo" data-reading="configure.device.coding_push_repo" class="coding_push_repo_input" size="30"
 					value="<%= $coding_push_repo->{'value'} // '' %>"
 					placeholder="owner/name or https://… (empty = origin)" autocomplete="off">
 				<span id="coding_push_repo_status" class="device_when"></span>
 			</div>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 				<label for="coding_app_push_repo"><%= &subs::lang('configure.coding_app_push_repo') %></label>
-				<input type="text" id="coding_app_push_repo" class="coding_app_push_repo_input" size="30"
+				<input type="text" id="coding_app_push_repo" data-reading="configure.device.coding_app_push_repo" class="coding_app_push_repo_input" size="30"
 					value="<%= $coding_app_push_repo->{'value'} // '' %>"
 					placeholder="owner/name or https://… (empty = fork)" autocomplete="off">
 				<span id="coding_app_push_repo_status" class="device_when"></span>
 			</div>
 			<div class="device_when" style="margin-top:4px;">
 				<%= &subs::lang('configure.coding_push_effective') %>:
-				<span id="coding_push_repo_effective"><%= $coding_push_repo->{'effective'} // 'origin' %></span>
-				· app: <span id="coding_app_push_repo_effective"><%= $coding_app_push_repo->{'effective'} // 'fork' %></span>
+				<span id="coding_push_repo_effective" data-reading="configure.device.coding_push_repo.effective"><%= $coding_push_repo->{'effective'} // 'origin' %></span>
+				· app: <span id="coding_app_push_repo_effective" data-reading="configure.device.coding_app_push_repo.effective"><%= $coding_app_push_repo->{'effective'} // 'fork' %></span>
 			</div>
 			<div class="device_when" style="margin-top:2px;opacity:.8;">
 				<%= &subs::ui('The 06:00 coding night pushes its branch and main to this repo instead of the checkout\'s upstream. Use owner/name or an https URL; leave it empty for origin (and fork for the app).') %>
@@ -157,7 +157,7 @@
 			</div>
 			<div class="device_nic" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
 				<label for="default_printer_select"><%= &subs::ui('Default printer') %></label>
-				<select id="default_printer_select" class="default_printer_select">
+				<select id="default_printer_select" data-reading="configure.device.default_printer" class="default_printer_select">
 					<option value=""<% if (!length $default_queue) { %> selected<% } %>><%= &subs::ui('Ask each time') %></option>
 					<% if (length $default_queue) { %>
 						<option value="<%= $default_queue %>" selected><%= $default_queue %></option>
@@ -206,7 +206,7 @@
 			<div class="device_machines">
 				<% foreach my $d ( reverse @{$devices} ) { %>
 					<div class="machine_row" uuid="<%= $d->{'uuid'} %>">
-						<input type="text" name="device_domain" uuid="<%= $d->{'uuid'} %>" device="<%= $d->{'hostname'} %>" value="<%= $d->{'domain'} %>" class="device_domain" timestamp="<%= $d->{'timestamp'} %>">
+						<input type="text" name="device_domain" data-reading="configure.device.<%= lc($d->{'uuid'}) %>.domain" uuid="<%= $d->{'uuid'} %>" device="<%= $d->{'hostname'} %>" value="<%= $d->{'domain'} %>" class="device_domain" timestamp="<%= $d->{'timestamp'} %>">
 						<span class="device_when"><%= $d->{'hostname'} %> · <%= $d->{'formatted_time'} %></span>
 						<button type="button" class="delete_device" timestamp="<%= $d->{'timestamp'} %>" device="<%= $d->{'hostname'} %>" uuid="<%= $d->{'uuid'} %>">✕ Remove</button>
 					</div>

@@ -19,8 +19,8 @@
 			<% my @members = grep { $row->{$_} && ($member->($_) || {})->{'id'} eq $one->{'id'} } sort keys %{$gb::timeouts}; %>
 			<div class="utility_pool" data-pool="<%= $one->{'id'} %>">
 				<div class="utility_pool_head">
-					<input class="utility_pool_label" data-pool="<%= $one->{'id'} %>" hint="Pool name" value="<%= $one->{'label'} %>">
-					<input class="utility_pool_seconds" data-pool="<%= $one->{'id'} %>" hint="Pace for this pool" value="<%= &subs::duration_sayer($one->{'seconds'}) %>">
+					<input class="utility_pool_label" data-reading="configure.utility.pool.<%= $one->{'id'} %>.label" data-pool="<%= $one->{'id'} %>" hint="Pool name" value="<%= $one->{'label'} %>">
+					<input class="utility_pool_seconds" data-reading="configure.utility.pool.<%= $one->{'id'} %>.seconds" data-pool="<%= $one->{'id'} %>" hint="Pace for this pool" value="<%= &subs::duration_sayer($one->{'seconds'}) %>">
 					<button type="button" class="utility_pool_remove" data-pool="<%= $one->{'id'} %>" hint="Remove this pool">&times;</button>
 				</div>
 				<div class="utility_pool_members" data-pool="<%= $one->{'id'} %>" hint="Drop jobs here">

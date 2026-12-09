@@ -189,7 +189,7 @@
 				<div class="cfg-row">
 					<label><%= $label %></label>
 					<span class="cfg-inline ai_model_picker">
-					<select class="configure_input ai_role_model jawnos_model_select" app="mail" setting="<%= $setting %>">
+					<select class="configure_input ai_role_model jawnos_model_select" data-reading="configure.plat.<%= $setting %>" app="mail" setting="<%= $setting %>">
 						<option value="">— none —</option>
 						<% foreach my $provider ( @{$catalogue} ) {
 							next unless $provider_ready{ $provider->{'id'} };
@@ -229,7 +229,7 @@
 				</div>
 				<div class="cfg-row ai_fallback_row">
 					<label>Fallback</label>
-					<select class="configure_input ai_role_fallback jawnos_model_select" app="mail" setting="<%= $setting %>_fallback">
+					<select class="configure_input ai_role_fallback jawnos_model_select" data-reading="configure.plat.<%= $setting %>_fallback" app="mail" setting="<%= $setting %>_fallback">
 						<option value="">— none —</option>
 						<% my (%fgroups, @forder);
 						   foreach my $m ( @role_models ) {
@@ -250,7 +250,7 @@
 				<% if ($thinking_cap) { %>
 					<div class="cfg-row ai_thinking_row"<% if (!$thinks) { %> style="display:none;"<% } %>>
 						<label>Thinking</label>
-						<select class="configure_input" app="mail" setting="<%= $setting %>_thinking">
+						<select class="configure_input" data-reading="configure.plat.<%= $setting %>_thinking" app="mail" setting="<%= $setting %>_thinking">
 							<% foreach my $lvl (qw/none low high max/) { %>
 								<option value="<%= $lvl %>" <% if ($think eq $lvl) { %>selected="selected"<% } %>><%= $lvl %></option>
 							<% } %>
@@ -264,7 +264,7 @@
 				%>
 					<div class="cfg-row">
 						<label><%= &subs::lang('subagents') %></label>
-						<select class="configure_input" app="mail" setting="coding_subagents" hint="How many subagents one coding run may start; 0 turns them off">
+						<select class="configure_input" data-reading="configure.plat.coding_subagents" app="mail" setting="coding_subagents" hint="How many subagents one coding run may start; 0 turns them off">
 							<% foreach my $n (0 .. 10) { %>
 								<option value="<%= $n %>" <% if ($subagents == $n) { %>selected="selected"<% } %>><%= $n %></option>
 							<% } %>
@@ -276,14 +276,14 @@
 					%>
 						<div class="cfg-row">
 							<label><%= &subs::lang('review_before_commit') %></label>
-							<input type="checkbox" class="configure_input" app="mail" setting="coding_review" <% if (($review // 'on') ne 'off') { %>checked="checked"<% } %>>
+							<input type="checkbox" class="configure_input" data-reading="configure.plat.coding_review" app="mail" setting="coding_review" <% if (($review // 'on') ne 'off') { %>checked="checked"<% } %>>
 						</div>
 					<% } %>
 				<% } %>
 				<% if ($setting eq 'eval_assistant' && scalar @{$machines}) { %>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Preferred worker') %></label>
-						<select class="evaluation_machine" app="__president" setting="evaluation_machine" hint="The worker the server prefers for scheduled evaluations when it is ready; otherwise the server chooses another ready worker. With no server, the house elects by quorum">
+						<select class="evaluation_machine" data-reading="configure.plat.evaluation_machine" app="__president" setting="evaluation_machine" hint="The worker the server prefers for scheduled evaluations when it is ready; otherwise the server chooses another ready worker. With no server, the house elects by quorum">
 							<option value=""><%= &subs::ui('Any worker') %></option>
 							<% foreach my $m ( @{$machines} ) { %>
 								<% next unless $m->{'signatorial'}; %>
@@ -340,7 +340,7 @@
 		   foreach my $agent ( [ 'coding_assistant', 'Coding agent' ], [ 'help_assistant', 'Help guide' ], [ 'eval_assistant', 'Evaluation' ], [ 'visual_assistant', 'Vision' ], [ 'chatbot_model', 'Pen chat' ] ) { %>
 			<label hint="<%= &subs::ui('Off: this machine\'s calls for this agent carry no Thinking level, whatever the level above has chosen. On: the level chosen above applies.') %>">
 				<b><%= &subs::ui($agent->[1]) %></b>
-				<select class="misc_setting" device="<%= $plat_dev %>" setting="thinking_off" role="<%= $agent->[0] %>">
+				<select class="misc_setting" data-reading="configure.plat.<%= $agent->[0] %>.thinking_off" device="<%= $plat_dev %>" setting="thinking_off" role="<%= $agent->[0] %>">
 					<option value="on" <% if (($plat_thinking_off{$agent->[0]} || '') eq 'off') { %>selected="selected"<% } %>>on</option>
 					<option value="off" <% if (($plat_thinking_off{$agent->[0]} || '') ne 'off') { %>selected="selected"<% } %>>off</option>
 				</select>
@@ -357,17 +357,17 @@
 		<div class="cfg-row">
 			<label>Watch errors</label>
 			<% my $watching = (&subs::setting_grabber({ app => 'mail', setting => 'error_watch' }) // ''); %>
-			<input type="checkbox" class="configure_input" app="mail" setting="error_watch" <% if ($watching eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="configure_input" data-reading="configure.plat.error_watch" app="mail" setting="error_watch" <% if ($watching eq 'on') { %>checked<% } %>>
 		</div>
 		<div class="cfg-row">
 			<label>Watch the Guide</label>
 			<% my $guide_watching = (&subs::setting_grabber({ app => 'mail', setting => 'guide_watch' }) // ''); %>
-			<input type="checkbox" class="configure_input" app="mail" setting="guide_watch" <% if ($guide_watching eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="configure_input" data-reading="configure.plat.guide_watch" app="mail" setting="guide_watch" <% if ($guide_watching eq 'on') { %>checked<% } %>>
 		</div>
 		<div class="cfg-row">
 			<label>Apply automatically</label>
 			<% my $autoing = (&subs::setting_grabber({ app => 'mail', setting => 'error_watch_auto' }) // ''); %>
-			<input type="checkbox" class="configure_input" app="mail" setting="error_watch_auto" <% if ($autoing eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="configure_input" data-reading="configure.plat.error_watch_auto" app="mail" setting="error_watch_auto" <% if ($autoing eq 'on') { %>checked<% } %>>
 		</div>
 		<div class="cfg-row">
 			<label>Fixed so far</label>
@@ -380,29 +380,29 @@
 			%>
 			<span class="cfg-inline">
 				<span id="coding_fixed_open" class="hover" hint="Review the errors the Coding agent has fixed, committed and pushed" style="cursor:var(--jawnos-cursor-pointer, pointer);text-decoration:underline;text-underline-offset:2px;">review</span>
-				<span class="cfg-note" style="margin:0;"><%= $fixed_n ? "$fixed_n fixed" : 'nothing yet' %></span>
+				<span class="cfg-note" style="margin:0;" data-reading="configure.plat.fixed_count"><%= $fixed_n ? "$fixed_n fixed" : 'nothing yet' %></span>
 			</span>
 		</div>
 			<div id="coding_fixed_list" style="display:none;margin:2px 0 8px;padding:6px 0 0;border-top:1px solid var(--line);max-height:320px;overflow:auto;font-size:12px;line-height:1.35;"></div>
 		<div class="cfg-row">
 			<label>Tokens/day</label>
 			<% my $watch_budget = (&subs::setting_grabber({ app => 'mail', setting => 'error_watch_budget' }) // ''); %>
-			<input type="text" class="configure_input" app="mail" setting="error_watch_budget" value="<%= $watch_budget %>" placeholder="1000000 — 0 for no cap">
+			<input type="text" class="configure_input" data-reading="configure.plat.error_watch_budget" app="mail" setting="error_watch_budget" value="<%= $watch_budget %>" placeholder="1000000 — 0 for no cap">
 		</div>
 		<div class="cfg-row">
 			<label>Watch records</label>
 			<% my $rec_watching = (&subs::setting_grabber({ app => 'mail', setting => 'records_watch' }) // ''); %>
-			<input type="checkbox" class="configure_input" app="mail" setting="records_watch" <% if ($rec_watching eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="configure_input" data-reading="configure.plat.records_watch" app="mail" setting="records_watch" <% if ($rec_watching eq 'on') { %>checked<% } %>>
 		</div>
 		<div class="cfg-row">
 			<label>Records window</label>
 			<% my $rec_window = (&subs::setting_grabber({ app => 'mail', setting => 'records_watch_window' }) // '48'); %>
-			<input type="text" class="configure_input" app="mail" setting="records_watch_window" value="<%= $rec_window %>" placeholder="hours back — 0 for all time">
+			<input type="text" class="configure_input" data-reading="configure.plat.records_watch_window" app="mail" setting="records_watch_window" value="<%= $rec_window %>" placeholder="hours back — 0 for all time">
 		</div>
 		<div class="cfg-row">
 			<label>Apply records automatically</label>
 			<% my $rec_auto = (&subs::setting_grabber({ app => 'mail', setting => 'records_watch_auto' }) // ''); %>
-			<input type="checkbox" class="configure_input" app="mail" setting="records_watch_auto" <% if ($rec_auto eq 'on') { %>checked<% } %>>
+			<input type="checkbox" class="configure_input" data-reading="configure.plat.records_watch_auto" app="mail" setting="records_watch_auto" <% if ($rec_auto eq 'on') { %>checked<% } %>>
 		</div>
 		<p class="cfg-note">Automatic apply writes only exact duplicates (the same event written twice on the mesh). A sweep or a long-open session always waits for you to review, so a genuinely long appointment is never repaired behind your back.</p>
 		<div class="cfg-row">
@@ -417,7 +417,7 @@
 			<span class="cfg-inline">
 				<span id="records_open" class="hover" hint="Review what the records audit has found, and Apply" style="cursor:var(--jawnos-cursor-pointer, pointer);text-decoration:underline;text-underline-offset:2px;">review</span>
 				<span id="records_scan_now" class="hover" hint="Run the audit now" style="cursor:var(--jawnos-cursor-pointer, pointer);text-decoration:underline;text-underline-offset:2px;">scan now</span>
-				<span id="records_waiting_n" class="cfg-note" style="margin:0;"><%= $rec_pending ? "$rec_pending waiting" : 'nothing waiting' %></span>
+				<span id="records_waiting_n" class="cfg-note" data-reading="configure.plat.records_waiting" style="margin:0;"><%= $rec_pending ? "$rec_pending waiting" : 'nothing waiting' %></span>
 			</span>
 		</div>
 		<div id="records_list" style="display:none;margin:2px 0 8px;padding:6px 0 0;border-top:1px solid var(--line);max-height:360px;overflow:auto;font-size:12px;line-height:1.35;"></div>
@@ -458,7 +458,7 @@
 							<% if ($set) { %><span class="cfg-note" style="margin:0;white-space:nowrap;">✔ set</span><% } %>
 						</span>
 					<% } else { %>
-						<input type="text" class="configure_input" app="mail" setting="<%= $name %>" value="<%= $val %>">
+						<input type="text" class="configure_input" data-reading="configure.plat.<%= $name %>" app="mail" setting="<%= $name %>" value="<%= $val %>">
 					<% } %>
 				</div>
 			<% } %>
