@@ -1,0 +1,230 @@
+# tests-for: templates/persona/face.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# covers:    Jawn's face is a parametric SVG rig built from the logo, not an
+#            image: the template compiles and renders the J body, the masked
+#            mouth, the eyes and the doctor outfit in that order; the JS module
+#            is valid, deterministic at a fixed t, complete for every preset,
+#            still under prefers-reduced-motion, and the Health app mounts the
+#            portrait from the scene mood it already computes.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use Mojo::Template;
+use Mojolicious;
+use RepoSource qw(repo_root);
+
+my $root = repo_root();
+my $face_path = "$root/templates/persona/face.html.ep";
+my $demo_path = "$root/templates/persona/face_demo.html.ep";
+my $js_path   = "$root/public/js/manager/persona_face.js";
+my $health_path = "$root/templates/apps/health.html.ep";
+my $health_js_path = "$root/public/js/manager/health.js";
+my $core_path = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
+
+ok(-f $_, "the file exists: $_") for $face_path, $demo_path, $js_path;
+
+my $face = read_file($face_path);
+my $demo = read_file($demo_path);
+my $js   = read_file($js_path);
+my $health = read_file($health_path);
+my $health_js = read_file($health_js_path);
+my $core = read_file($core_path);
+
+# --- the templates compile ---------------------------------------------------
+# The same shape t/297 uses: Mojo::Template's parse/_compile/_wrap turns a tag
+# split across text into invalid Perl, which is what a compile check catches.
+my $mt = Mojo::Template->new;
+my $ns = $mt->namespace;
+{
+	no warnings 'redefine';
+	no strict 'refs';
+	*{"${ns}::_escape"} = sub { $_[0] };
+	my $app = Mojolicious->new;
+	for my $name (grep { /^\w+$/ } keys %{ $app->renderer->helpers }) {
+		*{"${ns}::$name"} = sub { '' };
+	}
+}
+
+sub compiles {
+	my ($src) = @_;
+	my $error = '';
+	my $ok = eval {
+		my $t = Mojo::Template->new->parse($src);
+		my $code = $t->_wrap($t->_compile->code, {});
+		$code =~ s/use Mojo::Base -strict;/use Mojo::Base; no strict;/;
+		eval $code;
+		$error = $@;
+		1;
+	};
+	$error ||= $@;
+	return ($ok && !length($error), $error);
+}
+
+for my $pair ([ 'face', $face ], [ 'demo', $demo ]) {
+	my ($ok, $error) = compiles($pair->[1]);
+	ok($ok, "templates/persona/$pair->[0] compiles") or diag($error);
+}
+
+# The partial is static (no stash reads, no helpers), so it renders on its own.
+my $rendered = Mojo::Template->new(autoescape => 1)->render($face);
+ok(defined $rendered && length $rendered, 'the face partial renders');
+like($rendered, qr/<svg\b/, 'the rendered rig is an SVG');
+like($rendered, qr/role="img"/, 'the SVG is an image to assistive tech');
+like($rendered, qr/aria-label="[^"]+"/, 'the SVG carries an aria-label');
+like($rendered, qr/data-mood="[a-z]+"/, 'the mood is a data-mood attribute');
+like($rendered, qr/data-outfit="doctor"/, 'the default outfit is the doctor');
+
+# --- the layer contract ------------------------------------------------------
+my @layers = (
+	[ 'body',        'id="thejawn-body"' ],
+	[ 'mouth rim',   'id="thejawn-mouth-rim"' ],
+	[ 'eyes',        'id="thejawn-eyes"' ],
+	[ 'outfit',      'id="thejawn-outfit"' ],
+	[ 'accessories', 'id="thejawn-accessories"' ],
+);
+my %at;
+for my $layer (@layers) {
+	my $idx = index($rendered, $layer->[1]);
+	ok($idx >= 0, "the rig has the $layer->[0] layer") or diag("missing $layer->[1]");
+	$at{$layer->[0]} = $idx;
+}
+my $mask_start = index($rendered, '<mask');
+my $mask_end   = index($rendered, '</mask>');
+ok($mask_start >= 0 && $mask_end > $mask_start, 'the mouth is cut by an SVG mask');
+my $mask_body = substr($rendered, $mask_start, $mask_end - $mask_start);
+like($mask_body, qr/id="thejawn-mouth"/, 'the mouth counter lives in the mask');
+
+ok($at{'body'} < $at{'mouth rim'}, 'the body paints before its mouth rim');
+ok($at{'mouth rim'} < $at{'eyes'}, 'the mouth paints before the eyes');
+ok($at{'eyes'} < $at{'outfit'}, 'the eyes paint before the outfit');
+ok($at{'outfit'} < $at{'accessories'}, 'the outfit paints before accessories');
+
+# --- theme tokens and no forbidden ones -------------------------------------
+for my $token (qw(--thejawn-yellow --thejawn-ink --thejawn-white --accent --line)) {
+	like($face, qr/\Q$token\E/, "the rig uses $token");
+}
+for my $pair ([ 'face', $face ], [ 'demo', $demo ], [ 'module', $js ]) {
+	unlike($pair->[1], qr/var\(--text\)/, "the $pair->[0] never uses var(--text)");
+}
+
+# --- the JS module -----------------------------------------------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+my $have_node = ($node && -x $node) ? 1 : 0;
+
+if ($have_node) {
+	my $check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var file = process.argv[2];
+var sandbox = {};
+vm.createContext(sandbox);
+try {
+	vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+} catch (e) {
+	console.log('the module did not evaluate: ' + e.message);
+	process.exit(1);
+}
+var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded'];
+var keys = ['mood', 'valence', 'arousal', 'openness', 'attention', 'posture', 'tilt',
+	'blink', 'breath', 'bob', 'mouthAperture', 'mouthCurve', 'gaze', 'pupil',
+	'colorTemperature', 'browRaise', 'lidDroop', 'outfit', 'accessories'];
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+function state(mood, t, opts) { return sandbox.thejawnFaceState(mood, t, opts); }
+
+/* deterministic for a fixed t */
+check(JSON.stringify(state('calm', 1.25)) === JSON.stringify(state('calm', 1.25)),
+	'the calm state is not deterministic at a fixed t');
+check(JSON.stringify(state('playful', 4.75)) === JSON.stringify(state('playful', 4.75)),
+	'the playful state is not deterministic at a fixed t');
+
+/* every preset is complete and in range */
+moods.forEach(function (mood) {
+	var p = state(mood, 2);
+	keys.forEach(function (key) {
+		check(Object.prototype.hasOwnProperty.call(p, key), mood + ' is missing ' + key);
+	});
+	check(p.gaze && typeof p.gaze.x === 'number' && typeof p.gaze.y === 'number',
+		mood + ' has no numeric gaze target');
+	check(Array.isArray(p.accessories), mood + ' accessories is not a list');
+	check(p.mouthAperture >= 0 && p.mouthAperture <= 1, mood + ' aperture is out of range');
+	check(p.mouthCurve >= -1 && p.mouthCurve <= 1, mood + ' curve is out of range');
+	check(p.lidDroop >= 0 && p.lidDroop <= 1, mood + ' lid droop is out of range');
+});
+
+/* reduced motion: still, time-invariant, no blink or bob */
+moods.forEach(function (mood) {
+	var a = state(mood, 0.5, { reducedMotion: true });
+	var b = state(mood, 37.25, { reducedMotion: true });
+	check(JSON.stringify(a) === JSON.stringify(b), mood + ' still changes with t under reduced motion');
+	check(a.blink === 0, mood + ' blinks under reduced motion');
+	check(a.breath === 0, mood + ' breathes under reduced motion');
+	check(a.bob === a.posture, mood + ' bobs under reduced motion');
+});
+
+/* the mouth morphs */
+var calm = state('calm', 0, { reducedMotion: true });
+var playful = state('playful', 0, { reducedMotion: true });
+check(sandbox.thejawnFaceMouthPath(96, 172, calm.mouthAperture, calm.mouthCurve)
+	!== sandbox.thejawnFaceMouthPath(96, 172, playful.mouthAperture, playful.mouthCurve),
+	'the mouth path does not change between presets');
+
+if (bad.length) {
+	console.log(bad.join('\n'));
+	process.exit(1);
+}
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $check;
+	close $ch;
+
+	my $out = `$node "$checker" "$js_path" 2>&1`;
+	my $rc = $? >> 8;
+	is($rc, 0, 'the module is valid, deterministic, complete and still under reduced motion')
+		or diag($out);
+
+	my ($syn, $syn_out) = do {
+		my $o = `$node --check "$js_path" 2>&1`;
+		($? >> 8, $o);
+	};
+	is($syn, 0, 'node --check parses the module') or diag($syn_out);
+}
+else {
+	diag('node is not installed; the JS runtime checks are skipped');
+	like($js, qr/function\s+thejawnFaceState\s*\(/, 'the module declares thejawnFaceState');
+	like($js, qr/function\s+thejawnFaceApply\s*\(/, 'the module declares thejawnFaceApply');
+	like($js, qr/THEJAWN_FACE_PRESETS/, 'the module carries the mood presets');
+	like($js, qr/prefers-reduced-motion/, 'the module honors prefers-reduced-motion');
+	like($js, qr/requestAnimationFrame/, 'the module runs an idle frame loop');
+	unlike($js, qr/\bMath\.random\b/, 'the module never uses Math.random');
+}
+
+# The module is dependency-free and declares its public surface.
+like($js, qr/^function thejawnFaceState/m, 'thejawnFaceState is a top-level function');
+like($js, qr/^function thejawnFaceApply/m, 'thejawnFaceApply is a top-level function');
+like($js, qr/^function thejawnFaceMount/m, 'thejawnFaceMount is a top-level function');
+like($js, qr/setProperty\('--thejawn-valence'/, 'the apply path exposes CSS custom properties');
+unlike($js, qr/^\s*(?:import|export)\b/m, 'the module has no import/export dependency');
+
+# --- the Health portrait -----------------------------------------------------
+like($health, qr/id="health_thejawn"/, 'Health carries the portrait container');
+like($health, qr/include 'persona\/face'/, 'Health includes the face partial');
+like($health_js, qr/function healthPersonaInit/, 'health.js mounts the portrait');
+like($health_js, qr/thejawnFaceMount\(/, 'health.js calls the face mount');
+like($health_js, qr/healthPersonaInit\(\);/, 'health.js calls the mount while drawing the figure');
+
+# --- the bundle / lazy maps --------------------------------------------------
+like($core, qr{/js/manager/persona_face\.js}, 'the bundle list names the face module');
+my ($health_apps) = $core =~ /health\s*=>\s*\[qw\(([^)]*)\)\]/;
+ok(defined $health_apps, 'the Health app chunk is in the lazy map');
+like($health_apps // '', qr{/js/manager/persona_face\.js}, 'the Health chunk loads the face module');
+like($health_apps // '', qr{/js/manager/persona_face\.js\s+/js/manager/health\.js},
+	'the face module loads before health.js');
+
+done_testing();

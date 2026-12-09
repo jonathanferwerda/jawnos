@@ -742,6 +742,32 @@ function healthDrawFigure() {
 		if (n > 1) { svg.append('<text class="health_marker_count" x="' + ma.cx + '" y="' + (ma.cy + 3) + '">' + n + '</text>'); }
 	});
 	root.find('.health_scene').attr('data-mood', healthMood(healthExperiences));
+	healthPersonaInit();
+}
+
+/* The face speaks the mood the scene already carries, so the portrait and the
+   room behind the body agree. Health's words are calm/joy/low/anxious/unwell;
+   the persona has its own eight presets and this is the only mapping. */
+function healthPersonaMood(sceneMood) {
+	switch (sceneMood) {
+		case 'joy': return 'pleased';
+		case 'low': return 'tired';
+		case 'anxious': return 'concerned';
+		case 'unwell': return 'guarded';
+		default: return 'calm';
+	}
+}
+
+function healthPersonaInit() {
+	var svg = document.querySelector('#health_thejawn svg');
+	if (!svg || typeof thejawnFaceMount !== 'function') { return; }
+	var scene = document.querySelector('#health .health_scene');
+	var mood = healthPersonaMood(scene ? scene.getAttribute('data-mood') : 'calm');
+	if (!svg.__thejawnFace) {
+		thejawnFaceMount(svg, { mood: mood, outfit: 'doctor' });
+	} else if (svg.__thejawnFace.setMood) {
+		svg.__thejawnFace.setMood(mood);
+	}
 }
 
 function healthZoneLabel(zone) {

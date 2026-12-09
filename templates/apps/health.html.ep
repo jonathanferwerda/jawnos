@@ -143,6 +143,10 @@
 	padding: 2px 4px 8px 4px;
 }
 #health .health_panel[hidden] { display: none; }
+/* The persona's portrait is a fixed block at the top of Now, so the pills and
+   the rest of the panel flow exactly as they did before. */
+#health .health_thejawn { width: 74px; height: 89px; margin: 0 auto 2px auto; }
+#health .health_thejawn svg { display: block; width: 100%; height: 100%; }
 #health .health_mood_chart { width: 100%; height: 190px; }
 #health .health_mood_chart svg { display: block; width: 100%; height: 100%; }
 #health .health_mood_line { fill: none; stroke: #2b6; stroke-width: 2; }
@@ -276,6 +280,9 @@
 		<div class="health_zone_hint" id="health_zone_hint"></div>
 	</div>
 	<div id="health_now" class="health_panel">
+		<div id="health_thejawn" class="health_thejawn" data-mood="calm">
+			<%= include 'persona/face' %>
+		</div>
 		<div class="health_note"><%= &subs::ui('What you are feeling now.') %></div>
 		<div id="health_now_list" class="health_list"></div>
 		<div class="health_note"><%= &subs::ui('Wearing now') %></div>

@@ -1,0 +1,115 @@
+<%# A standalone look at Jawn's face. It does not need the manager shell:
+    the partial is static, and persona_face.js is a plain script. Open it from
+    any route that renders this template. The mood buttons exercise every
+    preset without changing the rig. %>
+<!doctype html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Jawn - the house persona</title>
+	<style>
+		:root {
+			--ink: #1b1d21;
+			--panel: #f7f4ec;
+			--panel-2: #e8e2d4;
+			--line: #b8b0a0;
+			--accent: #2b6e8f;
+			--thejawn-yellow: #fbea00;
+		}
+		html, body { min-height: 100%; }
+		body {
+			margin: 0;
+			font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+			background: var(--panel);
+			color: var(--ink);
+			display: flex;
+			align-items: center;
+			justify-content: center;
+			min-height: 100vh;
+		}
+		.persona_demo { width: min(92vw, 420px); text-align: center; }
+		.persona_demo h1 { margin: 0 0 2px; font-size: 28px; letter-spacing: -0.02em; }
+		.persona_demo_note { margin: 0 0 18px; color: var(--line); }
+		.persona_demo_stage {
+			margin: 0 auto;
+			width: 220px;
+			height: 264px;
+			padding: 8px;
+			border: 1px solid var(--line);
+			border-radius: 18px;
+			background: var(--panel-2);
+		}
+		.persona_demo_stage svg { display: block; width: 100%; height: 100%; }
+		.persona_demo_moods {
+			display: flex;
+			flex-wrap: wrap;
+			gap: 6px;
+			justify-content: center;
+			margin-top: 16px;
+		}
+		.persona_demo_moods button {
+			font: inherit;
+			font-size: 13px;
+			padding: 5px 10px;
+			border: 1px solid var(--line);
+			border-radius: 999px;
+			background: var(--panel);
+			color: var(--ink);
+			cursor: pointer;
+		}
+		.persona_demo_moods button.is_on {
+			background: var(--accent);
+			border-color: var(--accent);
+			color: var(--panel);
+		}
+		@media (prefers-color-scheme: dark) {
+			:root {
+				--ink: #e9e6dc;
+				--panel: #1b1d21;
+				--panel-2: #272a30;
+				--line: #555b66;
+				--accent: #6fb3d1;
+			}
+		}
+	</style>
+</head>
+<body>
+	<main class="persona_demo">
+		<h1>Jawn</h1>
+		<p class="persona_demo_note">The house persona, built from the logo's J.</p>
+		<div class="persona_demo_stage" id="thejawn_demo_stage">
+			<%= include 'persona/face' %>
+		</div>
+		<div class="persona_demo_moods" role="group" aria-label="Mood">
+			<button type="button" data-thejawn-mood="calm" class="is_on">Calm</button>
+			<button type="button" data-thejawn-mood="curious">Curious</button>
+			<button type="button" data-thejawn-mood="pleased">Pleased</button>
+			<button type="button" data-thejawn-mood="tired">Tired</button>
+			<button type="button" data-thejawn-mood="concerned">Concerned</button>
+			<button type="button" data-thejawn-mood="focused">Focused</button>
+			<button type="button" data-thejawn-mood="playful">Playful</button>
+			<button type="button" data-thejawn-mood="guarded">Guarded</button>
+		</div>
+	</main>
+	<script src="/js/manager/persona_face.js"></script>
+	<script>
+		(function () {
+			var stage = document.getElementById('thejawn_demo_stage');
+			var svg = stage && stage.querySelector('svg');
+			if (!svg || typeof thejawnFaceMount !== 'function') { return; }
+			thejawnFaceMount(svg, { mood: 'calm', outfit: 'doctor' });
+			var buttons = document.querySelectorAll('[data-thejawn-mood]');
+			for (var i = 0; i < buttons.length; i++) {
+				buttons[i].addEventListener('click', function () {
+					thejawnFaceSetMood(svg, this.getAttribute('data-thejawn-mood'));
+					var all = document.querySelectorAll('[data-thejawn-mood]');
+					for (var j = 0; j < all.length; j++) {
+						all[j].classList.toggle('is_on', all[j] === this);
+					}
+				});
+			}
+		})();
+	</script>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<%# Jawn's face. The character is the logo: the chunky yellow J from
+    public/images/jbuttons/logo1.png and the doctor art beside it, not an
+    image-model drawing. The body path is the J, the mouth is a counter cut
+    through it with a mask, and every other layer sits on top of that.
+
+    This partial is deliberately static: no stash reads and no helpers, so it
+    renders on its own and the demo can compile it without the manager. The
+    mood lives in data-mood and persona_face.js moves it; the initial value is
+    the calm preset. A caller that wants another starting mood passes it to
+    thejawnFaceMount, or calls thejawnFaceSetMood after the page is built.
+
+    Layer order is part of the contract: body, mouth (mask + rim), eyes,
+    outfit, accessories. An outfit is one <g data-outfit="..."> group; adding
+    a second outfit is a template edit, never a change to the body, eyes or
+    mouth code. %>
+<svg id="thejawn-face" class="thejawn-face" viewBox="0 0 200 240"
+     role="img" aria-label="Jawn" data-mood="calm"
+     data-outfit="doctor" preserveAspectRatio="xMidYMid meet"
+     xmlns="http://www.w3.org/2000/svg"
+     style="--thejawn-yellow:#fbea00;--thejawn-ink:#141414;--thejawn-white:#ffffff"><%# #fbea00 is the yellow sampled from logo1.png; the fallback keeps the face right if a theme drops the token. %>
+	<defs>
+		<%# The one body path. The visible J, the mouth and the colour wash all
+		    reference it, so the silhouette is defined once. %>
+		<path id="thejawn-body-path"
+		      d="M 52 26 C 84 8 140 12 160 46 C 176 74 158 98 132 104 C 116 108 106 112 106 126 C 106 138 118 146 136 148 C 166 152 178 178 162 204 C 144 232 98 240 64 224 C 30 208 22 176 38 152 C 50 134 72 128 82 114 C 92 100 84 86 70 76 C 52 62 40 42 52 26 Z"/>
+		<%# The counter is white paper and the mouth is a black cut, so the hole shows the backdrop and can be redrawn at any aperture. %>
+		<mask id="thejawn-mouth-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"
+		      x="0" y="0" width="200" height="240" color-interpolation="sRGB">
+			<rect x="0" y="0" width="200" height="240" fill="#fff"/>
+			<path id="thejawn-mouth" data-cx="96" data-cy="172"
+			      d="M 78 172 Q 96 150 114 172 Q 96 194 78 172 Z" fill="#000"/>
+		</mask>
+		<%# Each eye is clipped so the upper lid can slide down without painting on the J. %>
+		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="92" cy="104" rx="17" ry="20"/>
+		</clipPath>
+		<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
+			<ellipse cx="128" cy="104" rx="17" ry="20"/>
+		</clipPath>
+	</defs>
+
+	<g id="thejawn-rig">
+		<%# 1. The J. The mask cuts the mouth counter through it. %>
+		<use id="thejawn-body" href="#thejawn-body-path"
+		     fill="var(--thejawn-yellow, #fbea00)"
+		     stroke="var(--thejawn-ink)"
+		     stroke-width="3"
+		     stroke-linejoin="round"
+		     mask="url(#thejawn-mouth-mask)"/>
+		<%# A soft colour-temperature wash, cut to the J and kept under the rim,
+		    eyes and outfit so it never paints a box on the backdrop or dulls the
+		    face: warm reads as --accent, cool as --line. %>
+		<use id="thejawn-warm" href="#thejawn-body-path" fill="var(--accent)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<use id="thejawn-cool" href="#thejawn-body-path" fill="var(--line)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<%# 2. The mouth rim, following the same counter so the hole keeps its ink line. %>
+		<path id="thejawn-mouth-rim" data-cx="96" data-cy="172"
+		      d="M 78 172 Q 96 150 114 172 Q 96 194 78 172 Z"
+		      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linejoin="round"/>
+
+		<%# 3. Eyes: sclera, pupil on a gaze target, upper lid, brow. %>
+		<g id="thejawn-eyes">
+			<g class="thejawn-eye" id="thejawn-eye-left">
+				<ellipse class="thejawn-sclera" cx="92" cy="104" rx="17" ry="20"
+				         fill="var(--thejawn-white, #fff)"/>
+				<g clip-path="url(#thejawn-eye-clip-left)">
+					<g id="thejawn-pupil-left">
+						<circle id="thejawn-pupil-dot-left" cx="92" cy="104" r="7" fill="var(--thejawn-ink)"/>
+						<circle cx="89" cy="101" r="2.2" fill="var(--thejawn-white, #fff)"/>
+					</g>
+					<rect id="thejawn-lid-left" x="72" y="82" width="40" height="46"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -46)"/>
+				</g>
+				<ellipse class="thejawn-sclera-outline" cx="92" cy="104" rx="17" ry="20"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
+				<path id="thejawn-brow-left" d="M 78 78 Q 92 69 106 78"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3.5"
+				      stroke-linecap="round" opacity="0.35"/>
+			</g>
+			<g class="thejawn-eye" id="thejawn-eye-right">
+				<ellipse class="thejawn-sclera" cx="128" cy="104" rx="17" ry="20"
+				         fill="var(--thejawn-white, #fff)"/>
+				<g clip-path="url(#thejawn-eye-clip-right)">
+					<g id="thejawn-pupil-right">
+						<circle id="thejawn-pupil-dot-right" cx="128" cy="104" r="7" fill="var(--thejawn-ink)"/>
+						<circle cx="125" cy="101" r="2.2" fill="var(--thejawn-white, #fff)"/>
+					</g>
+					<rect id="thejawn-lid-right" x="108" y="82" width="40" height="46"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -46)"/>
+				</g>
+				<ellipse class="thejawn-sclera-outline" cx="128" cy="104" rx="17" ry="20"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
+				<path id="thejawn-brow-right" d="M 114 78 Q 128 69 142 78"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3.5"
+				      stroke-linecap="round" opacity="0.35"/>
+			</g>
+		</g>
+
+		<%# 4. The doctor outfit first: coat, head mirror, stethoscope. Each
+		    outfit is a group keyed by data-outfit, so a new one is another
+		    group and the body/eyes/mouth need no change. %>
+		<g id="thejawn-outfit" data-outfit="doctor">
+			<%# The open coat, white panels either side of the mouth. %>
+			<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
+			      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+			<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
+			      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+			<path d="M 80 180 L 92 206 M 120 180 L 108 206"
+			      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
+			<%# The head mirror: a strap across the brow and the mirror on the left. %>
+			<path d="M 50 50 C 84 32 130 30 160 44"
+			      fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round"/>
+			<circle cx="66" cy="53" r="17" fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="3"/>
+			<circle cx="66" cy="53" r="6" fill="var(--thejawn-yellow, #fbea00)"
+			        stroke="var(--thejawn-ink)" stroke-width="2"/>
+			<%# The stethoscope, a tube over the coat and its chest piece. %>
+			<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
+			      fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>
+			<circle cx="144" cy="197" r="8" fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+		</g>
+
+		<%# 5. Optional accessories. persona_face.js shows a group when its name
+		    is in the accessory list; a new prop is another group here. %>
+		<g id="thejawn-accessories">
+			<g data-accessory="bowtie" style="display:none">
+				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
+				      fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+		</g>
+	</g>
+</svg>
