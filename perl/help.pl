@@ -728,11 +728,25 @@ sub definition_visible_on {
 sub definition_verb_names {
 	my ($surface) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
-	my $rows = eval { &subs::agent_tool_active_definitions() } || [];
-	$rows = [] unless ref $rows eq 'ARRAY';
+	# The allow-list needs only a name and its surfaces, so the compact Stage 1
+	# snapshot answers without decoding a full spec for every definition. The
+	# approved rows are read only when the snapshot is absent or empty, and a
+	# full row is still checked against its compiled bundle as before.
+	my $snap = &_jawncode_index_call('jawncode_index_snapshot');
+	my ($rows, $compact);
+	if (ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY' && @{ $snap->{'rows'} }) {
+		$rows = $snap->{'rows'};
+		$compact = 1;
+	}
+	else {
+		$rows = eval { &subs::agent_tool_active_definitions() } || [];
+		$rows = [] unless ref $rows eq 'ARRAY';
+		$compact = 0;
+	}
 	return [ grep {
 		ref $_ eq 'HASH' && ($_->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/
-			&& &definition_visible_on($_, $surface)
+			&& ($compact ? &_definition_row_visible_on($_, $surface)
+				: &definition_visible_on($_, $surface))
 	} @{$rows} ];
 }
 

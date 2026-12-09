@@ -5,7 +5,8 @@
 #            and a distant one is not; the capabilities tool searches the same
 #            rows; the fallback (no jawncode_index_*) and the Stage 1 index both
 #            work; and the allow-list still names every definition so an
-#            exact-named one runs. Fixtures only - no real database, numbers or
+#            exact-named one runs, reading the compact snapshot without decoding
+#            a full spec. Fixtures only - no real database, numbers or
 #            addresses.
 
 use strict;
@@ -226,6 +227,44 @@ my $house = fake_house(10000);
 		{ action => 'capabilities', query => $QUESTION }, {});
 	like($speech, qr/grill_sausages/,
 		'capabilities uses the index search too');
+}
+
+{
+	# The allow-list reads the compact snapshot: name and surfaces are all it
+	# needs, so no full spec is decoded. The fallback is armed to die, which
+	# proves live_verb_names did not touch it.
+	my $compact = [
+		map { { name => 'bench_cap_' . $_, surfaces => [ 'voice' ] } } 1 .. 10000
+	];
+	local *subs::setting_grabber = sub { return '[]' };
+	local *subs::agent_tool_active_definitions = sub { die 'the fallback decoded a spec' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::jawncode_index_snapshot = sub {
+		return { version => 'fixture', rows => $compact, by_name => {} };
+	};
+
+	my $verbs = help::live_verb_names('voice');
+	my @names = grep { /^bench_cap_\d+$/ } keys %{$verbs};
+	is(scalar @names, 10000,
+		'the compact snapshot supplies every voice definition to the allow-list');
+	ok($verbs->{'bench_cap_9999'}, 'including the last row');
+}
+
+{
+	# Snapshot absent: the approved rows still answer the allow-list, through
+	# their compiled bundle as before.
+	local *subs::setting_grabber = sub { return '[]' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::agent_tool_active_definitions = sub {
+		return [ fake_full_def('fallback_voice', surfaces => [ 'voice' ]) ];
+	};
+	local *subs::jawncode_index_snapshot = sub { return undef };
+
+	my $verbs = help::live_verb_names('voice');
+	ok($verbs->{'fallback_voice'},
+		'the approved rows answer when the snapshot is absent');
 }
 
 done_testing();

@@ -8,7 +8,10 @@ tool searches the rest on demand.
 The allow-list is a separate question. `help::definition_verb_names` and
 `help::live_verb_names` stay complete: a definition with a valid name is still
 accepted by the executor even when the prompt did not list it. Retrieval only
-narrows what the model is shown, never what it may run.
+narrows what the model is shown, never what it may run. `definition_verb_names`
+reads the compact snapshot (name and `surfaces` only) when the index is loaded,
+so the allow-list does not decode a full spec per definition, and falls back to
+the approved rows when the snapshot is absent or empty.
 
 ## The prompt: app-scoped rows plus the top K
 

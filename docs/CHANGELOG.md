@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4907 - jawncode: read the allow-list from the compact snapshot
 - v0.1.4906 - fix(health): shorten chip->person memo to a minute so re-pairing lands
 - v0.1.4905 - guide: accept the pace mode on the recall route
 - v0.1.4904 - feat(reception): log a screened caller's voicemail as call prosody
