@@ -97,6 +97,15 @@ A command is:
 | `body` | Optional. `{value}` is substituted as the person wrote it; the command is a template for the device, not a URL. |
 | headers | Come from the device's `headers`, not the command. Names are restricted to a token and control characters are removed. A body gets `Content-Type: application/json` unless the row sets its own. |
 
+### A receiver that owns its mode
+
+A network device may set `dsp => 'receiver'` with a `presets` map. A `mode`
+step is then translated to the receiver's own preset name and sent as the
+`mode` capability, so the command map needs a `mode` entry whose path or body
+carries `{value}`. The result keeps the house mode in `mode`/`value` and adds
+the preset; the translation rules are in `docs/stage-dsp.md`. A device without
+`dsp => 'receiver'` sends `mode` exactly as written, as before.
+
 ## Result shape
 
 A 2xx answer returns the existing per-step result:

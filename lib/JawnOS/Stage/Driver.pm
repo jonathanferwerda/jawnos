@@ -1,6 +1,7 @@
 package JawnOS::Stage::Driver;
 
-# Stage's closed driver contract and its real drivers: IR, sound and network.
+# Stage's closed driver contract and its real drivers: IR, sound, network,
+# pin/relay/light.
 #
 # A scene step names a device and a capability, never a protocol:
 #
@@ -20,18 +21,24 @@ package JawnOS::Stage::Driver;
 #            short-timeout Mojo::UserAgent request against `address` (:port).
 #            When the device's `protocol` is `yamaha`, the vendor adapter talks
 #            YXC to the receiver and reads Basic_Status back after a write.
+#   pin      one digital output on an embedded board: the device names the pin
+#   relay    and component (a relay or an LED), and subs::embedded_toggle()
+#   light    sends the on/off command. `light` defaults to the board's LED.
 #
-# IR is one-way: a successful send is reported as applied => 1 and assumed => 1.
-# The driver never claims the device reached the requested state. Sound is
-# two-way: a successful write is applied => 1 and assumed => 0. The generic
-# network command map has a 2xx answer but no state readback, so it is
-# applied => 1 and assumed => 1; the Yamaha adapter reads Basic_Status and can
-# confirm the requested value (assumed => 0) or say why it did not. A missing
-# device, an undeclared capability, a missing address or a writer that refused
-# returns ok => 0 with a named error.
+# A device with `dsp => 'receiver'` maps a mode to its own preset name and
+# sends it through the network driver (`presets` on the record); it never uses
+# the engine's master rack.
 #
-# Only the IR, sound and network drivers are implemented. A device may be
-# registered with pin, relay, PWM, music, video, light or CEC, but a step that
+# IR and pin/relay/light are one-way: a successful send is reported as applied
+# => 1 and assumed => 1. Sound is two-way: a successful write is applied => 1
+# and assumed => 0. The generic network command map has a 2xx answer but no
+# state readback, so it is applied => 1 and assumed => 1; the Yamaha adapter
+# reads Basic_Status and can confirm the requested value (assumed => 0) or say
+# why it did not. A missing device, an undeclared capability, a missing address
+# or a writer that refused returns ok => 0 with a named error.
+#
+# Only the IR, sound, network and pin/relay/light drivers are implemented. A
+# device may be registered with pwm, music, video, cec or DMX, but a step that
 # reaches one of those returns unsupported rather than pretending to run it.
 # The driver name is the closed vocabulary; a new protocol is code and follows
 # the proposal path, not a scene write.
@@ -340,11 +347,59 @@ sub _sound_kind {
 	return '';
 }
 
-# `dsp => 'engine'` opts the device into the JawnOS audio engine's master rack;
-# every other value (including absent) keeps the mode record-only.
+# `dsp => 'engine'` opts a sound device into the JawnOS audio engine's master
+# rack; `receiver` lets a network device use its own preset map. Everything
+# else keeps the mode record-only.
 sub _dsp_key {
 	my ($device) = @_;
-	return lc(_text($device->{'dsp'})) eq 'engine' ? 'engine' : 'none';
+	my $dsp = lc _text($device->{'dsp'});
+	return $dsp if $dsp eq 'engine' || $dsp eq 'receiver';
+	return 'none';
+}
+
+# A receiver that owns its own mode: map the house mode to the device's preset
+# and return a copy of the step with that preset as the value. The network or
+# Yamaha driver sends it as `mode`; this adapter only translates, and the
+# result names both the mode and the preset. Undef means the device is not a
+# receiver or the step has no mode.
+sub _receiver_mode {
+	my ($device, $step, $opts) = @_;
+	return undef unless _dsp_key($device) eq 'receiver';
+
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my ($key) = grep { _key($_) eq 'mode' } sort keys %{ $set };
+	return undef unless defined $key;
+
+	my $mode = _text($set->{$key});
+	$mode = _text($opts->{'resolved_mode'}) unless length $mode;
+	unless (length $mode) {
+		return { error => "device '" . _text($device->{'name'})
+			. "' needs a mode for dsp receiver" };
+	}
+
+	my $presets = ref $device->{'presets'} eq 'HASH' ? $device->{'presets'} : {};
+	my $wanted = _key($mode);
+	my $preset;
+	for my $raw ( sort keys %{ $presets } ) {
+		next if ref $raw;
+		next unless _key($raw) eq $wanted;
+		my $value = $presets->{$raw};
+		next if ref $value;
+		$preset = _text($value);
+		last if length $preset;
+	}
+	unless (defined $preset && length $preset) {
+		my @known = sort grep { length } map { _key($_) } grep { !ref $_ } keys %{ $presets };
+		return { error => "device '" . _text($device->{'name'})
+			. "' has no preset for mode '" . $mode . "'"
+			. (@known ? ' (it has: ' . join(', ', @known) . ')' : ' (it has no presets)') };
+	}
+
+	my %copy = %{ $step };
+	my %next = %{ $set };
+	$next{$key} = $preset;
+	$copy{'set'} = \%next;
+	return { step => \%copy, mode => $mode, preset => $preset };
 }
 
 # One sound step. The device's `address` is the Sound output id (or input id
@@ -637,6 +692,141 @@ sub _sound_dsp_result {
 	$speech .= "; " . scalar(@{ $applied }) . ' other capabilities applied' if @{ $applied } > 1;
 	$result{'speech'} = $speech;
 	return \%result;
+}
+
+# ---------------------------------------------------------------- pin / relay
+#
+# A device whose `driver` is `pin`, `relay` or `light` is one digital output on
+# an embedded board. The board owns the wire: `pin` is its 0..29 number,
+# `component` names what is switched (`relay` by default, `led` for a light),
+# and `chip_id`/`edt` name the board. The step says on/off; `toggle` inverts the
+# device's last reported state. The send is asynchronous, so a successful call
+# is applied but assumed: the board's own state is the confirmation, not this
+# reply.
+sub _pin_step {
+	my ($type, $device, $step) = @_;
+	my $stored_name = _text($device->{'name'});
+	my $driver = _driver_key($device->{'driver'});
+	$driver = 'pin' unless length $driver;
+
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my @keys = sort keys %{ $set };
+	return _fail($type, $stored_name, '', '', '', undef,
+		'the step names no capability', $driver)
+		unless @keys;
+
+	my %declared = map { _key($_) => 1 }
+		grep { !ref $_ }
+		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
+
+	my $pin = _text($device->{'pin'});
+	unless ($pin =~ /^\d+$/ && $pin <= 29) {
+		return _fail($type, $stored_name, '', '', '', undef,
+			"device '$stored_name' names no board pin from 0 to 29", $driver);
+	}
+	my $chip_id = _text($device->{'chip_id'}) || _text($device->{'address'});
+	unless (length $chip_id) {
+		return _fail($type, $stored_name, '', '', '', undef,
+			"device '$stored_name' names no board chip for the $driver driver", $driver);
+	}
+	my $edt = _text($device->{'edt'}) || 'microcontroller';
+	my $component = lc _text($device->{'component'});
+	$component = $driver eq 'light' ? 'led' : 'relay' unless length $component;
+	unless ($component =~ /^(?:relay|led|servo)$/) {
+		return _fail($type, $stored_name, '', '', '', undef,
+			"device '$stored_name' names an unknown component '$component'", $driver);
+	}
+
+	my @applied;
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		next unless length $capability;
+		unless ($declared{$capability}) {
+			return _fail($type, $stored_name, $capability, _text($set->{$raw_cap}), '',
+				scalar @applied,
+				"device '$stored_name' does not declare capability '$capability'", $driver);
+		}
+
+		my $value = _text($set->{$raw_cap});
+		my $state = _pin_state($value, $device);
+		unless (defined $state) {
+			return _fail($type, $stored_name, $capability, $value, '',
+				scalar @applied,
+				"the $driver driver does not understand '$value' on '$stored_name' "
+					. '(use on, off or toggle)', $driver);
+		}
+
+		my $reply = eval {
+			&subs::embedded_toggle({
+				app       => 'stage',
+				pin       => $pin,
+				chip_id   => $chip_id,
+				edt       => $edt,
+				component => $component,
+				state     => $state,
+				when      => 'now',
+				timestamp => &subs::rightNow(),
+			});
+		};
+		if (my $error = $@) {
+			$error =~ s/\s+\z//;
+			return _fail($type, $stored_name, $capability, $value, '',
+				scalar @applied, "the embedded board send failed: $error", $driver);
+		}
+		unless (ref $reply eq 'HASH') {
+			return _fail($type, $stored_name, $capability, $value, '',
+				scalar @applied, 'the embedded board send did not answer', $driver);
+		}
+
+		my $sent = _text($reply->{'formatted_state'});
+		$sent = $state unless length $sent;
+		push @applied, {
+			capability => $capability,
+			value      => $value,
+			pin        => $pin,
+			component  => $component,
+			state      => $sent,
+		};
+	}
+
+	my $first = $applied[0];
+	my $speech = "set '$stored_name' $first->{'state'} on pin $first->{'pin'} "
+		. "(sent to the board; the board's own state is the confirmation)";
+	my %result = (
+		type         => 'device',
+		step_type    => $type,
+		ok           => 1,
+		applied      => scalar @applied,
+		assumed      => 1,
+		skipped      => 0,
+		device       => $stored_name,
+		capability   => $first->{'capability'},
+		value        => $first->{'value'},
+		pin          => $first->{'pin'},
+		component    => $first->{'component'},
+		chip_id      => $chip_id,
+		edt          => $edt,
+		state        => $first->{'state'},
+		capabilities => [ @applied ],
+		driver       => $driver,
+		speech       => $speech,
+	);
+	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
+	return \%result;
+}
+
+# The physical state a pin step asks for. The board's own inversion is applied
+# inside embedded_toggle, so this only translates the house's words; `toggle`
+# inverts the state the device last reported.
+sub _pin_state {
+	my ($value, $device) = @_;
+	my $word = lc _text($value);
+	return 'on'  if $word =~ /^(?:on|true|yes|1)$/;
+	return 'off' if $word =~ /^(?:off|standby|stand-by|false|no|0)$/;
+	return undef unless $word eq 'toggle';
+	my $state = ref $device->{'state'} eq 'HASH' ? $device->{'state'} : {};
+	my $was = lc _text($state->{'formatted_state'} || $state->{'state'});
+	return $was eq 'on' ? 'off' : 'on';
 }
 
 # One network step. The device's `address` is the base URL; `commands` is a
@@ -936,6 +1126,12 @@ sub _yamaha_parse_status {
 	my ($input) = $xml =~ m{<Input_Sel>\s*([^<]*?)\s*</Input_Sel>}s;
 	$state{'input'} = _text($input) if defined $input && length _text($input);
 
+	# A receiver that owns its mode reports the DSP program it is running. It
+	# is optional: a model that does not expose it is confirmed by the write
+	# alone and the caller reports that honestly.
+	my ($dsp) = $xml =~ m{<DSP_Program>\s*<Param>\s*([^<]*?)\s*</Param>}s;
+	$state{'dsp'} = _text($dsp) if defined $dsp && length _text($dsp);
+
 	my ($mute_raw) = $xml =~ m{<Mute>\s*([^<]*?)\s*</Mute>}s;
 	if (defined $mute_raw && length _text($mute_raw)) {
 		my $mute = _yamaha_switch($mute_raw);
@@ -1005,6 +1201,7 @@ sub _yamaha_state_speech {
 	my @parts;
 	push @parts, "power $state->{'power'}" if defined $state->{'power'};
 	push @parts, "input $state->{'input'}" if defined $state->{'input'};
+	push @parts, "mode $state->{'dsp'}" if defined $state->{'dsp'};
 	push @parts, "mute $state->{'mute'}" if defined $state->{'mute'};
 	push @parts, "volume $state->{'volume'}" if defined $state->{'volume'};
 	return @parts ? join(', ', @parts) : 'no readable state';
@@ -1047,6 +1244,13 @@ sub _yamaha_confirm {
 			my $seen = defined $state->{'volume'} ? $state->{'volume'} : 'unknown';
 			push @wrong, "volume is '$seen', not '$yxc'"
 				unless defined $state->{'volume'} && abs($state->{'volume'} - $yxc) <= 1;
+		}
+		elsif ($capability eq 'mode') {
+			my $seen = defined $state->{'dsp'} ? $state->{'dsp'} : '';
+			push @wrong, length $seen
+				? "the DSP program is '$seen', not '$yxc'"
+				: 'the status did not report a DSP program'
+				unless length $seen && lc $seen eq lc $yxc;
 		}
 	}
 
@@ -1178,6 +1382,16 @@ sub _yamaha_step {
 			$inner = '<Volume><Lvl><Val>' . $mapped->{'text'} . '</Val>'
 				. '<Exp>' . $mapped->{'exp'} . '</Exp><Unit>dB</Unit></Lvl></Volume>';
 		}
+		elsif ($capability eq 'mode') {
+			$yxc = _text($value);
+			unless (length $yxc) {
+				return _yamaha_fail($type, $stored_name, $capability, $value,
+					scalar @applied,
+					"the Yamaha driver needs a DSP program for mode on '$stored_name'");
+			}
+			$inner = '<DSP><DSP_Program><Param>' . _xml_text($yxc)
+				. '</Param></DSP_Program></DSP>';
+		}
 		else {
 			my %result = %{ _yamaha_fail($type, $stored_name, $capability, $value,
 				scalar @applied,
@@ -1273,6 +1487,7 @@ sub _yamaha_step {
 		$_->{'capability'} eq 'input'  ? "input $_->{'value'}"
 		: $_->{'capability'} eq 'volume' ? "volume to $_->{'value'}"
 		: $_->{'capability'} eq 'mute'   ? "mute $_->{'value'}"
+		: $_->{'capability'} eq 'mode'   ? "DSP program $_->{'value'}"
 		: "power $_->{'value'}"
 	} @applied;
 	my $speech = "set '$stored_name' " . join(', ', @phrase) . ' through Yamaha YXC';
@@ -1354,11 +1569,27 @@ sub stage_apply_step {
 	my $driver = _driver_key($device->{'driver'});
 	$driver = 'ir' unless length $driver;
 	if ($driver eq 'network') {
-		return _yamaha_step($type, $device, $step)
-			if lc _text($device->{'protocol'}) eq 'yamaha';
-		return _network_step($type, $device, $step);
+		my $receiver = _receiver_mode($device, $step, $opts);
+		if (ref $receiver eq 'HASH' && $receiver->{'error'}) {
+			return _fail($type, $stored_name, 'mode', '', '', undef,
+				$receiver->{'error'}, 'network');
+		}
+		my $effective = (ref $receiver eq 'HASH' && $receiver->{'step'})
+			? $receiver->{'step'} : $step;
+		my $result = lc _text($device->{'protocol'}) eq 'yamaha'
+			? _yamaha_step($type, $device, $effective)
+			: _network_step($type, $device, $effective);
+		if (ref $receiver eq 'HASH' && $receiver->{'step'}) {
+			$result->{'value'} = $receiver->{'mode'};
+			$result->{'dsp'} = 'receiver';
+			$result->{'mode'} = $receiver->{'mode'};
+			$result->{'preset'} = $receiver->{'preset'};
+		}
+		return $result;
 	}
 	return _sound_step($type, $device, $step, $opts) if $driver eq 'sound';
+	return _pin_step($type, $device, $step)
+		if $driver eq 'pin' || $driver eq 'relay' || $driver eq 'light';
 	if ($driver ne 'ir') {
 		my $error = "the '$driver' driver is not implemented";
 		return {

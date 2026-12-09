@@ -82,10 +82,11 @@ my %DEVICE_DRIVER = map { $_ => 1 } qw(
 	ir sound pin relay pwm network music video light cec
 );
 
-# Who owns a mode's DSP on a sound device. `none` (the default) records the
-# mode and changes no engine setting; `engine` lets the JawnOS audio engine's
-# master rack apply the mode's tone/dynamics (JawnOS::Stage::Dsp).
-my %DSP_OWNER = map { $_ => 1 } qw(none engine);
+# Who owns a mode's DSP on a device. `none` (the default) records the mode and
+# changes nothing; `engine` lets the JawnOS audio engine's master rack apply the
+# mode's tone/dynamics (JawnOS::Stage::Dsp); `receiver` maps the mode to the
+# device's own preset name and sends it through the network driver.
+my %DSP_OWNER = map { $_ => 1 } qw(none engine receiver);
 
 # A Sound device's `sound_kind` names which side of the machine's audio it is:
 # an output sink by default, or an input source. Anything else is refused.
@@ -529,7 +530,9 @@ sub stage_device_save {
 	}
 
 	# dsp: who owns the mode's DSP. Absent on a new device is `none`, so a plain
-	# sound device keeps the record-only behaviour. The field rides in the payload.
+	# device keeps the record-only behaviour. `receiver` maps the mode to the
+	# device's own preset (below) and sends it through the network driver. The
+	# field rides in the payload.
 	if (exists $device->{'dsp'}) {
 		return { ok => 0, error => 'dsp must be a name' }
 			if ref $device->{'dsp'};
@@ -541,6 +544,54 @@ sub stage_device_save {
 	}
 	elsif ($is_new) {
 		$merged{'dsp'} = 'none';
+	}
+
+	# A board output: the pin number and the component it drives. A pin is the
+	# board's 0..29 range, the same bound `board_pins_attach` enforces; the
+	# component names what the board switches (a relay or an LED).
+	if (exists $device->{'pin'}) {
+		my $pin = _text($device->{'pin'});
+		if (!length $pin) { delete $merged{'pin'} }
+		else {
+			return { ok => 0, error => 'pin must be a whole number from 0 to 29' }
+				unless $pin =~ /^\d+$/ && $pin <= 29;
+			$merged{'pin'} = 0 + $pin;
+		}
+	}
+	if (exists $device->{'component'}) {
+		return { ok => 0, error => 'component must be a name' }
+			if ref $device->{'component'};
+		my $component = lc _text($device->{'component'});
+		if (!length $component) { delete $merged{'component'} }
+		else {
+			return { ok => 0, error => "unknown component '$component'" }
+				unless $component =~ /^(?:relay|led|servo)$/;
+			$merged{'component'} = $component;
+		}
+	}
+
+	# A receiver's own DSP presets, keyed by the house mode. The key is the mode
+	# (`movie`, `action`, ...); the value is the name the receiver uses, kept as
+	# written because vendor spellings have spaces and capitals.
+	if (exists $device->{'presets'}) {
+		return { ok => 0, error => 'presets must be an object' }
+			unless ref $device->{'presets'} eq 'HASH';
+		my %presets;
+		for my $raw ( sort keys %{ $device->{'presets'} } ) {
+			my $mode = _key($raw);
+			next unless length $mode;
+			my $value = $device->{'presets'}{$raw};
+			next if ref $value;
+			my $preset = _text($value);
+			$presets{$mode} = $preset if length $preset;
+		}
+		$merged{'presets'} = \%presets;
+	}
+	if (($merged{'dsp'} // '') eq 'receiver') {
+		return { ok => 0, error => 'dsp receiver needs a network driver' }
+			unless ($merged{'driver'} // '') eq 'network';
+		return { ok => 0, error => 'dsp receiver needs a presets map' }
+			unless ref $merged{'presets'} eq 'HASH' && scalar keys %{ $merged{'presets'} };
 	}
 
 	# capabilities: the closed vocabulary a scene may use

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4893 - stage: let a receiver own its mode and a board own the light
 - v0.1.4892 - targets: enforce a capability's applies and widen the prompt's app
 - v0.1.4891 - help: label every control on the front window (Alt+Shift+L)
 - v0.1.4890 - reminders: speak voice-only phone reminders on the alarm channel

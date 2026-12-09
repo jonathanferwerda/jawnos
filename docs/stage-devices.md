@@ -30,7 +30,10 @@ vocabulary. The stored shape is:
 {
   uuid, name, room, kind, driver, host, address, credentials_ref,
   capabilities => [ ... ],
-  dsp          => 'none' | 'engine',
+  dsp          => 'none' | 'engine' | 'receiver',
+  pin          => 0..29,             # a pin/relay/light output
+  component    => 'relay' | 'led' | 'servo',
+  presets      => { mode => receiver preset },
   state        => { ... },
   state_scope  => 'host' | 'house',
   position
@@ -43,11 +46,14 @@ vocabulary. The stored shape is:
 | `uuid` | Optional stable identity. It rides in the payload and is preserved. |
 | `room` | The place the device belongs to, as a key (`living_room`). |
 | `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
-| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. `ir`, `sound` and `network` (generic HTTP or Yamaha YXC) are implemented. |
+| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. `ir`, `sound`, `network` (generic HTTP or Yamaha YXC) and the digital `pin`/`relay`/`light` path are implemented; `pwm`, `music`, `video` and `cec` are not. |
 | `host` | The machine or board that executes the driver. |
 | `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. For the sound driver it is the Sound output id (or the input id when `sound_kind` is `input`). |
 | `sound_kind` | The sound driver's side of the machine's audio: `output` (the default, an output sink) or `input` (a source). |
-| `dsp` | Who owns a mode's DSP: `none` (the default, record-only) or `engine` (the JawnOS audio engine's master rack, through `JawnOS::Stage::Dsp`). |
+| `dsp` | Who owns a mode's DSP: `none` (the default, record-only), `engine` (the JawnOS audio engine's master rack, through `JawnOS::Stage::Dsp`), or `receiver` (the device's own preset name, sent through the network driver). |
+| `pin` | A `pin`/`relay`/`light` device's board pin, a whole number from 0 to 29. |
+| `component` | What the pin switches: `relay` (the default for `pin`/`relay`), `led` (the default for `light`), or `servo`. |
+| `presets` | A `dsp => 'receiver'` device's `{ house mode => receiver preset }` map. |
 | `credentials_ref` | A reference only. The secret lives in Security/`.secrets`, never in this record. |
 | `capabilities` | The closed vocabulary a scene may use (`power`, `input`, `volume`, …). A scene that names an undeclared capability is refused by the driver. |
 | `state` | The last known live state, when a driver reports one. |
@@ -63,9 +69,14 @@ A device may carry driver-specific fields. This slice uses:
 - `chip_id` — the board chip; falls back to `address`.
 - `sound_kind` — the sound driver's `output` (default) or `input`; validated and
   normalized when the device is saved.
-- `dsp` — `none` (the default) or `engine`; validated and normalized when the
-  device is saved. `engine` opts the device into the mode/DSP mapping in
-  `docs/stage-dsp.md`.
+- `dsp` — `none` (the default), `engine`, or `receiver`; validated and
+  normalized when the device is saved. `engine` opts the device into the
+  mode/DSP mapping in `docs/stage-dsp.md`; `receiver` maps the mode to its own
+  `presets` entry for the network driver.
+- `pin` — the board pin (0..29) for a `pin`/`relay`/`light` device.
+- `component` — `relay`, `led` or `servo`; the board component the pin drives.
+- `presets` — a `dsp => 'receiver'` device's `{ mode => preset }` map. Keys use
+  the house spelling; values keep the receiver's own spelling.
 
 Unknown fields on a new device are kept, so a later driver or table migration
 does not need a store change. The network driver's `protocol`, `commands` and
@@ -107,7 +118,11 @@ my $gone = JawnOS::Stage::Devices::stage_device_delete({ name => $name });  # or
 - `state_scope` must be `host` or `house`;
 - `position` must be a number;
 - `sound_kind` must be `output`/`input` (its Sound spellings are normalized);
-- `dsp` must be `none` or `engine`;
+- `dsp` must be `none`, `engine` or `receiver`; `receiver` requires a
+  `network` driver and a non-empty `presets` map;
+- `pin` must be a whole number from 0 to 29;
+- `component` must be `relay`, `led` or `servo`;
+- `presets` must be an object of mode → preset names;
 - `remotes` must be an object, and its values keep their captured spelling.
 
 A partial save keeps the fields it does not name, the same rule the scene store
@@ -171,8 +186,8 @@ The driver:
 
 1. looks the device up by name and optional room;
 2. refuses a step type it does not own;
-3. dispatches on the device's `driver` — `ir`, `sound`, or `unsupported` for any
-   other driver;
+3. dispatches on the device's `driver` — `ir`, `sound`, `network`, `pin`, `relay`,
+   `light`, or `unsupported` for any other driver;
 4. verifies every named capability is declared by the device.
 
 ### The IR driver
@@ -268,10 +283,35 @@ still decides whether a sound step runs at all.
 The store is the table-backed `stage_device` collection; the sound driver does
 not add a table of its own.
 
-The IR, Sound and HTTP `network` drivers are implemented; the network command map is
-documented in `docs/stage-network-driver.md`, and the Yamaha YXC adapter in
-`docs/stage-yamaha.md`. Pin/relay/PWM outputs, other vendor adapters, DMX and
-lighting deliberately return unsupported in this slice.
+The IR, Sound, HTTP `network` and digital `pin`/`relay`/`light` drivers are
+implemented; the network command map is documented in
+`docs/stage-network-driver.md`, and the Yamaha YXC adapter in
+`docs/stage-yamaha.md`. A `dsp => 'receiver'` device uses its own `presets` map
+on that path (`docs/stage-dsp.md`). PWM, other vendor adapters, DMX and lighting
+deliberately return unsupported in this slice.
+
+### The pin/relay/light driver
+
+A `pin`, `relay` or `light` device is one digital output on an embedded board.
+The board owns the wire; Stage only says which pin and what state:
+
+| Field | Meaning |
+|---|---|
+| `pin` | The board's 0..29 pin number. |
+| `component` | `relay` (default for `pin`/`relay`), `led` (default for `light`), or `servo`. |
+| `chip_id` | The board chip; falls back to `address`. |
+| `edt` | The board app; defaults to `microcontroller`. |
+
+The step says `on`, `off`, `1`, `0`, or `toggle`; `toggle` inverts the device's
+last reported `state`. The driver calls `subs::embedded_toggle` with the
+`stage` toggle ledger, the pin, the chip and the component. The send is
+asynchronous, so a successful call is `applied => 1` and `assumed => 1`: the
+board's own state is the confirmation, not this reply. The result carries the
+pin, component, chip and intended state.
+
+A missing pin, a device with no chip, an unknown component, an undeclared
+capability or an unreadable value returns `ok => 0` with a named error. `pwm`
+(fades) and DMX are not this driver.
 
 ## The scene alias/referent index
 
@@ -336,15 +376,13 @@ access row was needed.
 
 ## Deliberately not built
 
-- A receiver's own DSP preset adapter. The JawnOS engine mapping is opt-in per
-  sound device (`dsp => 'engine'`); a receiver that should apply `Movie/Action`
-  or `Night` itself needs a later adapter with its own preset vocabulary
-  (`docs/stage-dsp.md`).
 - Other vendor network receiver adapters (Pioneer/Denon/Sonos/smart TV),
-  pairing and discovery. The generic HTTP command map and the Yamaha YXC
-  adapter have landed; their device fields are documented in
-  `docs/stage-network-driver.md` and `docs/stage-yamaha.md`.
-- Pin, relay and PWM output through the embedded board.
+  pairing and discovery. The generic HTTP command map, the Yamaha YXC adapter
+  and the receiver preset adapter have landed; their device fields are
+  documented in `docs/stage-network-driver.md`, `docs/stage-yamaha.md` and
+  `docs/stage-dsp.md`.
+- PWM output (a light fade or a servo ramp) and the cue/fade layer; the
+digital pin/relay/light path is in the tree.
 - DMX/Art-Net/sACN and the lighting engine.
 - Credentials storage in the device record; only `credentials_ref` is kept.
 - Any runtime Prolog/Datalog. The alias index and the drivers are plain,
@@ -354,10 +392,9 @@ access row was needed.
 ## Next step
 
 `stage_apply_step` applies a resolved device volume and mute through Sound,
-sends a configured HTTP command or drives the Yamaha YXC adapter, and — when a
-sound device opts in with `dsp => 'engine'` — maps the mode's tone and dynamics
-to the engine's master rack. A mode on a record-only device is still recorded
-without pretending a DSP exists. The next engine-shaped change is a receiver DSP
-adapter or another vendor adapter behind the same contract. The `stage_device`
-table and its delete/tombstone path have landed; the alias index and the IR
-driver do not need to move.
+sends a configured HTTP command or drives the Yamaha YXC adapter, switches a
+board pin or relay, and maps a mode either to the engine's master rack
+(`dsp => 'engine'`) or to the receiver's own preset (`dsp => 'receiver'`). The
+next engine-shaped changes are PWM/light cues and another vendor adapter behind
+the same contract. The `stage_device` table and its delete/tombstone path have
+landed; the alias index and the IR driver do not need to move.

@@ -175,6 +175,38 @@ the socket's `param target:"master"` reaches them while a patch runs. A recall
 for another machine writes that machine's row, so Music must play on that
 machine to hear it.
 
+## The receiver adapter
+
+A receiver can own its mode instead of the engine. The device is a `network`
+device (generic HTTP or Yamaha YXC) with:
+
+```
+dsp     = 'receiver'
+presets = { movie => 'Movie', action => 'Action', night => 'Night' }
+```
+
+The key is the house mode; the value is the name the receiver uses, kept as
+written. A step that sets `mode` (or carries no value and inherits the runner's
+`resolved_mode`) is translated to the preset and sent as the `mode` capability.
+The result names both: `dsp => 'receiver'`, `mode => 'action'`,
+`preset => 'Action'`, and `value` stays the mode the scene named.
+
+- **Generic HTTP.** The device's `commands` map needs a `mode` command whose
+  path or body carries `{value}`; the preset replaces it. There is no readback,
+  so the step is `assumed => 1`.
+- **Yamaha.** The adapter sends
+  `<DSP><DSP_Program><Param>preset</Param></DSP_Program></DSP>` and reads
+  `Basic_Status` back. A status that reports the same `DSP_Program` confirms the
+  step (`assumed => 0`); a different program, or a status with no program, is
+  `assumed => 1` with the reason.
+- **No preset.** A mode the map does not name is a named error listing the modes
+  the device has. A `dsp => 'receiver'` save without a `presets` map, or on a
+  non-network driver, is refused by the store.
+
+`dsp => 'engine'` and `dsp => 'receiver'` are mutually exclusive per device: the
+engine owns a sound device's mode only where the device opts in, and a receiver
+owns its own mode through its preset map.
+
 ## Engine-control assumptions
 
 - **The master rack must already be armed by a running session.** For a take,
@@ -198,14 +230,11 @@ machine to hear it.
 
 - Per-room and per-device DSP profiles, and whether a mode may lock a lower
   layer (§15 item 16).
-- A receiver DSP adapter (`dsp => 'receiver'` or a vendor-specific field) with
-  its own preset names and per-device adapter, so a Yamaha or Denon can own the
-  mode instead of the engine.
 - A readback or confidence check for the engine's own state.
-- The roadmap's open question 19 is settled for this slice: the engine owns the
-  mode only where a sound device opts in; receiver DSP is a later adapter, and
-  the two do not silently override each other. The native patchbay master rack
-  is landed.
+- The roadmap's open question 19 is settled: the engine owns the mode only where
+  a sound device opts in; a receiver owns its own mode through `presets`; the
+  two do not silently override each other. The native patchbay master rack and
+  the receiver adapter are landed.
 
 ## Files and tests
 
@@ -214,10 +243,11 @@ machine to hear it.
 | Mode → plan table | `lib/JawnOS/Stage/Dsp.pm` |
 | Pending plan and master merge | `lib/JawnOS/Stage/Dsp.pm` (`stage_dsp_remember`, `stage_dsp_pending`, `stage_dsp_merge_master`) |
 | Mode path and engine writes | `lib/JawnOS/Stage/Driver.pm` (`_sound_step`, `_sound_dsp_result`) |
+| Receiver preset adapter | `lib/JawnOS/Stage/Driver.pm` (`_receiver_mode`, the `mode` capability in `_network_step`/`_yamaha_step`) |
 | Passes `values`/`resolved_mode` | `lib/JawnOS/Stage/Runner.pm` (`_driver_step`) |
-| `dsp` field validation | `lib/JawnOS/Stage/Devices.pm` (`stage_device_save`) |
+| `dsp`/`presets` validation | `lib/JawnOS/Stage/Devices.pm` (`stage_device_save`) |
 | Plan's master rack | `lib/JawnOS/Audio/Plan.pm` (`audio_plan_default`, `audio_plan_normalize`, `audio_plan_valid`) |
 | Patchbay rack and live knob | `engine/src/patchbay.rs` (`master_inserts`, `apply_pending`, `render`), `engine/src/socket.rs` (`param_master`) |
 | Sound's rack control | `public/js/manager/sound/01_patchbay.js` (`soundPatchMasterGroup`) |
 | Music master merge | `perl/Music/04_music_websockets.pl` (`music_video_audio_master_values`) |
-| Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/334-audio-plan.t`, `t/344-audio-patchbay.t`; the older sound tests are `t/747-stage-engine-driver.t` |
+| Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/334-audio-plan.t`, `t/344-audio-patchbay.t`; the older sound tests are `t/747-stage-engine-driver.t` |

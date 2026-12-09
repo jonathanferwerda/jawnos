@@ -31,10 +31,12 @@ map unchanged. `driver` stays `network`; the result adds
   address       => '192.0.2.10',      # host or http:// URL
   port          => 80,               # optional; 80 is the default
   zone          => 'Main_Zone',      # optional; Main_Zone is the default
-  capabilities  => [ 'power', 'input', 'mute', 'volume', 'status' ],
+  capabilities  => [ 'power', 'input', 'mute', 'volume', 'status', 'mode' ],
   input_map     => { hdmi1 => 'HDMI3' },   # optional override
   volume_db_min => -80,              # optional; default -80
   volume_db_max => 0,                # optional; default 0
+  dsp           => 'receiver',       # optional; the receiver owns its mode
+  presets       => { movie => 'Sci-Fi', action => 'Action' },  # with dsp receiver
 }
 ```
 
@@ -59,10 +61,13 @@ fields in `JawnOS::Stage::Devices`; they are preserved verbatim, like
 | `mute` | `on` / `off` (same spellings as power) | `Volume/Mute` | `On` / `Off` |
 | `volume` | an integer 0–100 | `Volume/Lvl/Val` + `Exp` | the dB value and the 0–100 position |
 | `status` | any value, ignored | `Basic_Status` | a GET; nothing is written |
+| `mode` | a receiver preset name (with `dsp => 'receiver'`) | `DSP/DSP_Program/Param` | the preset name |
 
 A capability the adapter does not implement returns `ok => 0`,
-`unsupported => 1` and a named error. Only these five are mapped; there is no
-tone, surround, scene or tuner command yet.
+`unsupported => 1` and a named error. `mode` is used by the receiver preset
+adapter (`docs/stage-dsp.md`); the preset name is the device's own `presets`
+value, never a house mode name. Tone, surround and tuner commands are still
+not mapped.
 
 ## XML bodies
 
@@ -87,6 +92,11 @@ with `Content-Type: text/xml; charset=utf-8`. For `zone => 'Main_Zone'`:
 ```xml
 <?xml version="1.0" encoding="utf-8"?>
 <YAMAHA_AV cmd="PUT"><Main_Zone><Volume><Lvl><Val>-40.0</Val><Exp>50</Exp><Unit>dB</Unit></Lvl></Volume></Main_Zone></YAMAHA_AV>
+```
+
+```xml
+<?xml version="1.0" encoding="utf-8"?>
+<YAMAHA_AV cmd="PUT"><Main_Zone><DSP><DSP_Program><Param>Sci-Fi</Param></DSP_Program></DSP></Main_Zone></YAMAHA_AV>
 ```
 
 A status read is a POST too, with a GET command:
@@ -159,13 +169,14 @@ requested percentage.
 ## Status and readback
 
 After a state-setting write, the adapter sends one `Basic_Status` GET and
-parses power, input, mute and volume with a small set of element matches (no
-XML dependency):
+parses power, input, mute, volume and the DSP program with a small set of
+element matches (no XML dependency):
 
 - `<Power>` → `on` for `On`, `off` for `Standby`;
 - `<Input_Sel>` → the raw YXC name;
 - `<Mute>` → `on` / `off`;
-- `<Lvl><Val>` → `volume_db`, plus `volume` in 0–100.
+- `<Lvl><Val>` → `volume_db`, plus `volume` in 0–100;
+- `<DSP_Program><Param>` → the running DSP program (`dsp`).
 
 A readable answer is included as `state` in the result. Each requested write is
 then compared with the readback:

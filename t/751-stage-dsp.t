@@ -269,8 +269,18 @@ is(control_value($action, 'master_comp.thresh'), -18, 'and its dynamics are kept
 		driver => 'sound',
 		dsp    => 'receiver',
 	});
-	is($bad->{'ok'}, 0, 'an unknown dsp value is refused');
-	like($bad->{'error'}, qr/unknown dsp 'receiver'/, 'and names it');
+	is($bad->{'ok'}, 0, 'a receiver dsp on a sound driver is refused');
+	like($bad->{'error'}, qr/dsp receiver needs a network driver/, 'and says why');
+
+	my $unknown = JawnOS::Stage::Devices::stage_device_save({
+		name   => 'Unknown Dsp Amp',
+		room   => 'Den',
+		kind   => 'amp',
+		driver => 'sound',
+		dsp    => 'studio',
+	});
+	is($unknown->{'ok'}, 0, 'an unknown dsp value is refused');
+	like($unknown->{'error'}, qr/unknown dsp 'studio'/, 'and names it');
 }
 
 # --------------------------------------------- a mode step through Runner applies
