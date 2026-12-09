@@ -316,6 +316,52 @@ my $mixed_export = office_call(99968, { uuid => $mixed->{'uuid'}, format => 'csv
 is( $mixed_export->{'json'}->{'data'}, "42,plain\n",
 	'and its export carries the cached value, not a blank' );
 
+# --- number-format cells and the variables route ----------------------------------
+my $fmt_ok = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Formatted',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 12.5, fmt => '#,##0.00' }, { v => 3, f => '=SUM(A1:A1)', fmt => '0.0%' } ] ] } ] }),
+});
+is( $fmt_ok->{'json'}->{'status'}, 'ok', 'formatted plain and formula cells are accepted' );
+my $fmt_bad = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'x',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 1, fmt => [ 'not', 'text' ] } ] ] } ] }),
+});
+is( $fmt_bad->{'status'}, 400, 'a non-text format is refused' );
+my $fmt_long = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'x',
+	model => encode_json({ schema => 2, sheets => [ { name => 'S', rows => [ [ { v => 1, fmt => 'x' x 65 } ] ] } ] }),
+});
+is( $fmt_long->{'status'}, 400, 'an over-long format is refused' );
+
+{
+	no warnings 'redefine';
+	my $seen_context;
+	local *Manager::text_area_context = sub { my ($s) = @_; $seen_context = $s; return { raw => $s }; };
+	local *Manager::text_editor_variables = sub {
+		return [ { name => '$self->name', value => 'Ada' }, { name => '$self->total', value => undef } ];
+	};
+	local *Manager::text_area_magic = sub {
+		my ($text) = @_;
+		my $out = $text;
+		$out =~ s/\$self->name;/Ada/g;
+		return $out;
+	};
+	my $var_doc = office_call(99964, {
+		uuid => '', kind => 'sheet', title => 'Letter', appointment_uuid => 'appt123',
+		model => encode_json({ schema => 1, sheets => [ { name => 'S', rows => [ [ 'Hello $self->name;', 'plain' ], [ 42, { v => 'Dear $self->name;', f => '="x"' } ] ] } ] }),
+	});
+	is( $var_doc->{'json'}->{'status'}, 'ok', 'the variables document is created' );
+	my $vars = office_call(99970, { uuid => $var_doc->{'json'}->{'uuid'} });
+	is( $vars->{'json'}->{'status'}, 'ok', 'the variables route answers ok' );
+	is( $seen_context, 'document:appt123', 'the context comes from the document appointment' );
+	is( $vars->{'json'}->{'variables'}->[0]->{'name'}, '$self->name', 'the variables list carries names' );
+	is( $vars->{'json'}->{'variables'}->[1]->{'value'}, '', 'an unset variable value is blank, not missing' );
+	is( $vars->{'json'}->{'cells'}->{'0:0:0'}, 'Hello Ada', 'a token cell resolves by coordinate' );
+	is( $vars->{'json'}->{'cells'}->{'0:1:1'}, 'Dear Ada', 'a formula value cell resolves too' );
+	ok( !exists $vars->{'json'}->{'cells'}->{'0:0:1'}, 'a plain cell without a token is not resolved' );
+	is( office_call(99970, { uuid => 'no-such-document' })->{'status'}, 404, 'variables for an unknown document is 404' );
+}
+
 # --- the client, routes, schema and help pin the slice --------------------------
 my $js = js_source('public/js/manager/office.js');
 like( $js, qr/function officeSheetImport\(/, 'the sheet bar can import' );
@@ -331,9 +377,15 @@ like( $js, qr{/manager/office_app/documents}, 'the saved-sheets picker reads the
 like( $js, qr/office_sheet_reload/, 'a conflict reload control exists' );
 like( $js, qr/jawnosT\('Preview'\)/, 'the Preview mode button is labelled' );
 like( $js, qr/jawnosT\('Saved sheets'\)/, 'the saved-sheets picker is labelled' );
+like( $js, qr/function officeGridRecalculate\(/, 'the grid can recalculate on press' );
+like( $js, qr/function officeGridContextClose\(/, 'the cell context menu closes with the grid' );
+like( $js, qr{/manager/office_app/variables}, 'the Variables button reads the variables route' );
+like( $js, qr/office_sheet_recalculate/, 'the Recalculate button is in the sheet bar' );
+like( $js, qr/office_sheet_variables/, 'the Variables button is in the sheet bar' );
+like( $js, qr/jawnosT\('Number format'\)/, 'the context menu names its format section' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-for my $row (qw(99963 99964 99965 99966 99967 99968 99969)) {
+for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970)) {
 	like( $routes, qr/\[$row,/, "route $row is registered" );
 }
 like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,

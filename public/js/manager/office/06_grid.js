@@ -17,9 +17,36 @@ var officeGridWin = null;
 var officeGridFrame = 0;
 var officeGridPendingSaveCallbacks = [];
 var officeGridResetScroll = false;
+var officeGridClipboard = null; // {cell:<deep clone raw cell>|null, text:<editor text>, source:{sheet,r,c}|null, cut:bool}
+var officeSheetVariables = { list: [], cells: {} };
+var officeSheetVariablesUuid = '';
+var officeGridContextMenuEl = null;
+var officeGridContextPointerHandler = null;
+var officeGridContextScrollHandler = null;
+
+function officeGridClockOpts() {
+	var now = new Date();
+	return {
+		today: { y: now.getFullYear(), m: now.getMonth() + 1, d: now.getDate() },
+		nowFrac: (now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds() + now.getMilliseconds() / 1000) / 86400
+	};
+}
+
+function officeGridWithClock(opts) {
+	var out = {};
+	var src = opts || {};
+	Object.keys(src).forEach(function(key) { out[key] = src[key]; });
+	var clock = officeGridClockOpts();
+	out.today = clock.today;
+	out.nowFrac = clock.nowFrac;
+	return out;
+}
 
 function officeGridCellText(cell) {
-	if (typeof officeFormulaCellText == 'function') { return officeFormulaCellText(cell); }
+	if (typeof officeFormulaCellText == 'function') {
+		var state = officeSheetEdit;
+		return officeFormulaCellText(cell, !!(state && state.model && state.model.date1904 === true));
+	}
 	if (typeof cell === 'string') { return cell; }
 	if (typeof cell === 'boolean') { return cell ? 'TRUE' : 'FALSE'; }
 	if (typeof cell === 'number') { return String(cell); }
@@ -28,6 +55,21 @@ function officeGridCellText(cell) {
 		return (typeof cell.v !== 'undefined' && cell.v !== null && cell.v !== '') ? String(cell.v) : '';
 	}
 	return '';
+}
+
+// Display text for a cell on screen: the formatted value, replaced by the
+// server-resolved text when the cell holds a whole-cell variable.
+function officeGridDisplayText(cell, r, c) {
+	var base = officeGridCellText(cell);
+	var state = officeSheetEdit;
+	if (state && officeSheetVariables && officeSheetVariables.cells) {
+		var key = state.activeSheet + ':' + r + ':' + c;
+		if (Object.prototype.hasOwnProperty.call(officeSheetVariables.cells, key)) {
+			var resolved = officeSheetVariables.cells[key];
+			return (resolved === null || resolved === undefined) ? '' : String(resolved);
+		}
+	}
+	return base;
 }
 
 function officeGridCellIsBlank(cell) {
@@ -147,6 +189,63 @@ function officeGridActiveSheet() {
 	return state.model.sheets[state.activeSheet];
 }
 
+function officeGridRawCell(r, c, sheetIndex) {
+	var state = officeSheetEdit;
+	if (!state || !state.model || !Array.isArray(state.model.sheets)) { return undefined; }
+	var idx = (sheetIndex === undefined || sheetIndex === null) ? state.activeSheet : sheetIndex;
+	var sheet = state.model.sheets[idx];
+	if (!sheet || !Array.isArray(sheet.rows)) { return undefined; }
+	var row = sheet.rows[r];
+	return Array.isArray(row) ? row[c] : undefined;
+}
+
+function officeGridCloneCell(cell) {
+	if (cell === null || cell === undefined || typeof cell !== 'object') { return cell; }
+	try { return JSON.parse(JSON.stringify(cell)); }
+	catch (e) { return cell; }
+}
+
+function officeGridEditorTextFor(cell) {
+	if (typeof officeFormulaEditorText == 'function') { return officeFormulaEditorText(cell); }
+	if (cell && typeof cell === 'object') { return officeGridCellText(cell); }
+	return (cell === null || cell === undefined) ? '' : String(cell);
+}
+
+// The one write path for a cell: grows rows, pads the row with '' to the
+// column, compares canonically against the old raw cell, writes, and reports
+// whether anything changed. It never recalcs and never marks dirty; callers
+// collect the dirty cells, recalc once, and mark dirty once.
+function officeGridSetCell(r, c, newCell, sheetIndex) {
+	var state = officeSheetEdit;
+	if (!state || !state.model || !Array.isArray(state.model.sheets)) { return false; }
+	var idx = (sheetIndex === undefined || sheetIndex === null) ? state.activeSheet : sheetIndex;
+	var sheet = state.model.sheets[idx];
+	if (!sheet) { return false; }
+	if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
+	var rr = Math.max(0, Number(r) || 0);
+	var cc = Math.max(0, Number(c) || 0);
+	while (sheet.rows.length < rr) { sheet.rows.push([]); }
+	if (sheet.rows.length === rr) { sheet.rows.push([]); }
+	var row = sheet.rows[rr];
+	if (!Array.isArray(row)) {
+		row = [];
+		sheet.rows[rr] = row;
+	}
+	while (row.length <= cc) { row.push(''); }
+	var oldCell = row[cc];
+	var changed = officeGridCanonicalCellJson(oldCell) !== officeGridCanonicalCellJson(newCell);
+	row[cc] = newCell;
+	return changed;
+}
+
+function officeGridRecalcDirty(dirty) {
+	var state = officeSheetEdit;
+	if (!state || !state.model || !dirty || !dirty.length) { return 0; }
+	if (typeof officeFormulaRecalc != 'function') { return 0; }
+	var res = officeFormulaRecalc(state.model, officeGridWithClock({ dirty: dirty }));
+	return officeGridRecalcCount(res && res.changed);
+}
+
 function officeGridSheetWidth(sheet) {
 	var width = 0;
 	var rows = (sheet && Array.isArray(sheet.rows)) ? sheet.rows : [];
@@ -183,6 +282,7 @@ function officeGridCancelFrame() {
 // Drop the grid state without saving. Callers that need the edits kept commit
 // and flush (officeGridCommitActive / officeGridSave) before calling this.
 function officeGridClose() {
+	officeGridContextClose();
 	if (officeSheetEdit && officeSheetEdit.saveTimer) {
 		clearTimeout(officeSheetEdit.saveTimer);
 	}
@@ -190,7 +290,35 @@ function officeGridClose() {
 	officeGridWin = null;
 	officeGridPendingSaveCallbacks = [];
 	officeGridResetScroll = false;
+	officeSheetVariables = { list: [], cells: {} };
+	officeSheetVariablesUuid = '';
+	$('.office_sheet_variables_panel').hide();
 	officeSheetEdit = null;
+}
+
+// Fetch the document's variables and their resolved per-cell display text.
+// A failure leaves the previous (empty) map in place, so tokens show raw.
+function officeGridFetchVariables(uuid) {
+	var target = uuid || (officeSheetEdit && officeSheetEdit.uuid) || '';
+	if (!target) { return; }
+	$.ajax({
+		url: '/manager/office_app/variables',
+		type: 'GET',
+		dataType: 'json',
+		data: { uuid: target },
+		success: function(response) {
+			if (!officeSheetEdit || officeSheetEdit.uuid !== target) { return; }
+			if (!response || (response.status && response.status !== 'ok')) { return; }
+			officeSheetVariables = {
+				list: Array.isArray(response.variables) ? response.variables : [],
+				cells: (response.cells && typeof response.cells === 'object') ? response.cells : {}
+			};
+			officeSheetVariablesUuid = target;
+			officeGridRenderPanes();
+			if (typeof officeSheetVariablesPopulate == 'function') { officeSheetVariablesPopulate(); }
+		},
+		error: function() {}
+	});
 }
 
 function officeGridLoadDocument(uuid, onDone) {
@@ -247,10 +375,11 @@ function officeGridLoadDocument(uuid, onDone) {
 			var loadedState = officeSheetEdit;
 			var loadedUuid = loadedState ? loadedState.uuid : uuid;
 			var loadedModel = model;
+			officeGridFetchVariables(loadedUuid);
 			setTimeout(function() {
 				if (!officeSheetEdit || officeSheetEdit !== loadedState || officeSheetEdit.uuid !== loadedUuid || !loadedModel) { return; }
 				if (typeof officeFormulaRecalc != 'function') { return; }
-				var res = officeFormulaRecalc(loadedModel, { full: true });
+				var res = officeFormulaRecalc(loadedModel, officeGridWithClock({ full: true }));
 				if (res && res.changed > 0) { officeGridRender(); }
 				if (officeGridRecalcCount(res && res.errors) > 0 || officeGridRecalcCount(res && res.cycles) > 0) {
 					officeStatus(jawnosT('Some formulas do not calculate.'), true);
@@ -400,6 +529,7 @@ function officeGridSave(manual, onDone) {
 			officeGridPendingSaveCallbacks = [];
 			officeGridSaveButton(true);
 			officeStatus(jawnosT('Saved.'));
+			officeGridFetchVariables(state.uuid);
 			if (queuedDirty) {
 				// Edits landed while this save was in flight: they are dirty
 				// again, so schedule the next flight and keep the waiting
@@ -452,7 +582,7 @@ function officeGridRecalculate() {
 	state = officeSheetEdit;
 	if (!state || !state.model) { return false; }
 	if (typeof officeFormulaRecalc != 'function') { return false; }
-	var res = officeFormulaRecalc(state.model, { full: true });
+	var res = officeFormulaRecalc(state.model, officeGridWithClock({ full: true }));
 	var changed = officeGridRecalcCount(res && res.changed);
 	var errors = officeGridRecalcCount(res && res.errors);
 	var cycles = officeGridRecalcCount(res && res.cycles);
@@ -557,7 +687,7 @@ function officeGridRenderPanes() {
 		var row = dims.rows[rr] || [];
 		for (var cc = win.startCol; cc < win.endCol; cc++) {
 			var rawCell = Array.isArray(row) ? row[cc] : undefined;
-			var cellValue = Array.isArray(row) ? officeGridCellText(row[cc]) : '';
+			var cellValue = Array.isArray(row) ? officeGridDisplayText(row[cc], rr, cc) : '';
 			var cell = $('<div class="office_grid_cell"></div>')
 				.text(cellValue)
 				.attr({ 'data-r': rr, 'data-c': cc, tabindex: '-1' })
@@ -621,6 +751,7 @@ function officeGridScheduleRenderPanes() {
 }
 
 function officeGridRender() {
+	officeGridContextClose();
 	var state = officeSheetEdit;
 	if (!state || !state.model || !Array.isArray(state.model.sheets)) { return; }
 	var mount = $('#office_grid_mount');
@@ -775,23 +906,12 @@ function officeGridFinishEdit(cancel, dr, dc) {
 	}
 	var sheet = officeGridActiveSheet();
 	if (!sheet) { return false; }
-	if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
-	while (sheet.rows.length < r) { sheet.rows.push([]); }
-	if (sheet.rows.length === r) { sheet.rows.push([]); }
-	var row = sheet.rows[r];
-	if (!Array.isArray(row)) {
-		row = [];
-		sheet.rows[r] = row;
-	}
-	while (row.length <= c) { row.push(''); }
-	var oldCell = row[c];
-	var oldCellJson = officeGridCanonicalCellJson(oldCell);
+	var oldCell = officeGridRawCell(r, c);
 	var newCell = (typeof officeFormulaCellFromText == 'function') ? officeFormulaCellFromText(text, oldCell) : text;
-	row[c] = newCell;
-	var cellChanged = oldCellJson !== officeGridCanonicalCellJson(newCell);
+	var cellChanged = officeGridSetCell(r, c, newCell);
 	var recalcChanged = 0;
 	if (typeof officeFormulaRecalc == 'function') {
-		var recalc = officeFormulaRecalc(state.model, { dirty: [{ sheet: state.activeSheet, r: r, c: c }] });
+		var recalc = officeFormulaRecalc(state.model, officeGridWithClock({ dirty: [{ sheet: state.activeSheet, r: r, c: c }] }));
 		recalcChanged = officeGridRecalcCount(recalc && recalc.changed);
 	}
 	if (cellChanged || recalcChanged > 0) { officeGridMarkDirty(); }
@@ -834,11 +954,390 @@ function officeGridKeyName(code) {
 	}
 }
 
+function officeGridCellFromText(text, oldCell) {
+	if (typeof officeFormulaCellFromText == 'function') { return officeFormulaCellFromText(text, oldCell); }
+	return text;
+}
+
+function officeGridClipboardHas() {
+	return !!(officeGridClipboard && (officeGridClipboard.cell != null || officeGridClipboard.text));
+}
+
+// Mirror of the house bo_copy_text pattern: async clipboard, then a hidden
+// textarea + execCommand('copy') fallback. Calls done(ok) exactly once.
+function officeGridSystemCopy(text, done) {
+	var finished = false;
+	var finish = function(ok) {
+		if (finished) { return; }
+		finished = true;
+		if (typeof done == 'function') { done(!!ok); }
+	};
+	var fallback = function() {
+		var ta = $('<textarea>').val(text).css({ position: 'fixed', opacity: 0, top: 0, left: 0 });
+		$('body').append(ta);
+		var ok = false;
+		try {
+			ta[0].select();
+			ok = document.execCommand('copy');
+		}
+		catch (e) { ok = false; }
+		ta.remove();
+		finish(ok);
+	};
+	if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+		try {
+			var pending = navigator.clipboard.writeText(text);
+			if (pending && typeof pending.then == 'function') {
+				pending.then(function() { finish(true); }, fallback);
+			}
+			else { finish(true); }
+		}
+		catch (e) { fallback(); }
+	}
+	else { fallback(); }
+}
+
+function officeGridCopyAction(cut) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	if (!state) { return; }
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	var r = Number(cellPos.r) || 0;
+	var c = Number(cellPos.c) || 0;
+	var raw = officeGridRawCell(r, c);
+	var text = officeGridEditorTextFor(raw);
+	var cellClone = null;
+	if (raw !== undefined && raw !== null && raw !== '') { cellClone = officeGridCloneCell(raw); }
+	officeGridClipboard = {
+		cell: cellClone,
+		text: text,
+		source: { sheet: state.activeSheet, r: r, c: c },
+		cut: !!cut
+	};
+	var display = officeGridDisplayText(raw, r, c);
+	officeGridSystemCopy(display, function(ok) {
+		officeStatus(ok ? jawnosT('Copied.') : jawnosT('Copied to the Office clipboard.'));
+	});
+	if (cut) {
+		var changed = officeGridSetCell(r, c, '');
+		var dirty = changed ? [{ sheet: state.activeSheet, r: r, c: c }] : [];
+		var recalcChanged = dirty.length ? officeGridRecalcDirty(dirty) : 0;
+		if (changed || recalcChanged > 0) { officeGridMarkDirty(); }
+		officeGridRenderPanes();
+	}
+}
+
+function officeGridDistributeText(text) {
+	var state = officeSheetEdit;
+	if (!state) { return false; }
+	if (!text) {
+		officeStatus(jawnosT('Paste is not available here; copy a cell first.'), true);
+		return false;
+	}
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	var anchorR = Number(cellPos.r) || 0;
+	var anchorC = Number(cellPos.c) || 0;
+	var lines = String(text).split(/\r\n|\r|\n/);
+	if (lines.length && lines[lines.length - 1] === '') { lines.pop(); }
+	var dirty = [];
+	var changedAny = false;
+	var truncated = false;
+	for (var rowIdx = 0; rowIdx < lines.length; rowIdx++) {
+		var targetR = anchorR + rowIdx;
+		if (targetR > 50000) { truncated = true; break; }
+		var tokens = String(lines[rowIdx]).split('\t');
+		for (var colIdx = 0; colIdx < tokens.length; colIdx++) {
+			var targetC = anchorC + colIdx;
+			if (targetC > 500) { truncated = true; break; }
+			var oldRaw = officeGridRawCell(targetR, targetC);
+			var newCell = officeGridCellFromText(tokens[colIdx], oldRaw);
+			if (officeGridSetCell(targetR, targetC, newCell)) {
+				dirty.push({ sheet: state.activeSheet, r: targetR, c: targetC });
+				changedAny = true;
+			}
+		}
+		if (truncated) { break; }
+	}
+	var recalcChanged = dirty.length ? officeGridRecalcDirty(dirty) : 0;
+	if (changedAny || recalcChanged > 0) { officeGridMarkDirty(); }
+	officeGridRenderPanes();
+	if (truncated) { officeStatus(jawnosT('Paste was truncated.'), true); }
+	return true;
+}
+
+function officeGridPasteAction() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	if (!state) { return; }
+	if (officeGridClipboard && (officeGridClipboard.cell != null || officeGridClipboard.text)) {
+		var cellPos = state.activeCell || { r: 0, c: 0 };
+		var r = Number(cellPos.r) || 0;
+		var c = Number(cellPos.c) || 0;
+		var oldRaw = officeGridRawCell(r, c);
+		var newCell = (officeGridClipboard.cell != null)
+			? officeGridCloneCell(officeGridClipboard.cell)
+			: officeGridCellFromText(officeGridClipboard.text, oldRaw);
+		var dirty = [];
+		var changedAny = false;
+		if (officeGridSetCell(r, c, newCell)) {
+			dirty.push({ sheet: state.activeSheet, r: r, c: c });
+			changedAny = true;
+		}
+		if (officeGridClipboard.cut && officeGridClipboard.source) {
+			var source = officeGridClipboard.source;
+			if (!(source.sheet === state.activeSheet && source.r === r && source.c === c)) {
+				if (officeGridSetCell(source.r, source.c, '', source.sheet)) {
+					dirty.push({ sheet: source.sheet, r: source.r, c: source.c });
+					changedAny = true;
+				}
+			}
+		}
+		officeGridClipboard.cut = false;
+		var recalcChanged = dirty.length ? officeGridRecalcDirty(dirty) : 0;
+		if (changedAny || recalcChanged > 0) { officeGridMarkDirty(); }
+		officeGridRenderPanes();
+		return;
+	}
+	if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.readText) {
+		try {
+			var pending = navigator.clipboard.readText();
+			if (pending && typeof pending.then == 'function') {
+				pending.then(function(text) {
+					officeGridDistributeText(text);
+				}, function() {
+					officeStatus(jawnosT('Paste is not available here; copy a cell first.'), true);
+				});
+			}
+			else if (typeof pending == 'string') { officeGridDistributeText(pending); }
+			else { officeStatus(jawnosT('Paste is not available here; copy a cell first.'), true); }
+		}
+		catch (e) {
+			officeStatus(jawnosT('Paste is not available here; copy a cell first.'), true);
+		}
+		return;
+	}
+	officeStatus(jawnosT('Paste is not available here; copy a cell first.'), true);
+}
+
+function officeGridDeleteActive() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	if (!state) { return; }
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	var r = Number(cellPos.r) || 0;
+	var c = Number(cellPos.c) || 0;
+	var changed = officeGridSetCell(r, c, '');
+	var dirty = changed ? [{ sheet: state.activeSheet, r: r, c: c }] : [];
+	var recalcChanged = dirty.length ? officeGridRecalcDirty(dirty) : 0;
+	if (changed || recalcChanged > 0) { officeGridMarkDirty(); }
+	officeGridRenderPanes();
+}
+
+function officeGridApplyFormat(fmt) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	if (!state) { return; }
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	var r = Number(cellPos.r) || 0;
+	var c = Number(cellPos.c) || 0;
+	var raw = officeGridRawCell(r, c);
+	var isFormula = (typeof officeFormulaIsFormula == 'function')
+		? officeFormulaIsFormula(raw)
+		: !!(raw && typeof raw === 'object' && typeof raw.f === 'string' && raw.f.charAt(0) === '=');
+	var rawValue = (raw && typeof raw === 'object') ? (raw.v === undefined ? '' : raw.v) : raw;
+	var newCell;
+	if (fmt === '' || fmt === undefined || fmt === null) {
+		if (isFormula) {
+			newCell = { f: raw.f };
+			if ('v' in raw) { newCell.v = raw.v; }
+		}
+		else { newCell = rawValue; }
+	}
+	else if (isFormula) {
+		newCell = { f: raw.f };
+		if ('v' in raw) { newCell.v = raw.v; }
+		newCell.fmt = fmt;
+	}
+	else {
+		newCell = { v: rawValue === undefined ? '' : rawValue, fmt: fmt };
+	}
+	if (officeGridSetCell(r, c, newCell)) { officeGridMarkDirty(); }
+	officeGridRenderPanes();
+}
+
+function officeGridInsertVariable(name) {
+	var state = officeSheetEdit;
+	if (!state || !name) { return; }
+	var token = String(name) + ';';
+	if (state.editing) {
+		var editor = $('#office_grid_mount .office_grid_editor');
+		if (editor.length && editor[0]) {
+			var el = editor[0];
+			var current = String(el.value || '');
+			var start = (typeof el.selectionStart == 'number') ? el.selectionStart : current.length;
+			var end = (typeof el.selectionEnd == 'number') ? el.selectionEnd : current.length;
+			editor.val(current.slice(0, start) + token + current.slice(end));
+			try {
+				el.focus();
+				if (el.setSelectionRange) { el.setSelectionRange(start + token.length, start + token.length); }
+			}
+			catch (e) {}
+			return;
+		}
+	}
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	var r = Number(cellPos.r) || 0;
+	var c = Number(cellPos.c) || 0;
+	var raw = officeGridRawCell(r, c);
+	var newCell = officeGridCellFromText(officeGridEditorTextFor(raw) + token, raw);
+	var changed = officeGridSetCell(r, c, newCell);
+	var dirty = changed ? [{ sheet: state.activeSheet, r: r, c: c }] : [];
+	var recalcChanged = dirty.length ? officeGridRecalcDirty(dirty) : 0;
+	if (changed || recalcChanged > 0) { officeGridMarkDirty(); }
+	officeGridRenderPanes();
+	officeGridStartEdit(officeGridEditorTextFor(officeGridRawCell(r, c)));
+}
+
+function officeGridFormatPresetsFallback() {
+	if (typeof officeFormulaFormatPresets == 'function') {
+		try {
+			var presets = officeFormulaFormatPresets();
+			if (Array.isArray(presets) && presets.length) { return presets; }
+		}
+		catch (e) {}
+	}
+	return [
+		{ name: 'General', fmt: '' },
+		{ name: 'Number', fmt: '#,##0.00' },
+		{ name: 'Percent', fmt: '0.0%' },
+		{ name: 'Date', fmt: 'yyyy-mm-dd' }
+	];
+}
+
+function officeGridContextClose() {
+	if (officeGridContextMenuEl) {
+		try { officeGridContextMenuEl.remove(); } catch (e) {}
+		officeGridContextMenuEl = null;
+	}
+	if (officeGridContextPointerHandler) {
+		try { document.removeEventListener('pointerdown', officeGridContextPointerHandler, true); } catch (e) {}
+		officeGridContextPointerHandler = null;
+	}
+	if (officeGridContextScrollHandler) {
+		try { window.removeEventListener('scroll', officeGridContextScrollHandler, true); } catch (e) {}
+		officeGridContextScrollHandler = null;
+	}
+	$(document).off('.office_grid_context');
+	$(window).off('.office_grid_context');
+}
+
+function officeGridOpenContextMenu(r, c, clientX, clientY) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
+	if (!officeGridActiveSheet()) { return; }
+	officeGridContextClose();
+	var cellPos = state.activeCell || { r: 0, c: 0 };
+	if (state.editing && (Number(cellPos.r) !== r || Number(cellPos.c) !== c)) {
+		officeGridCommitActive();
+		state = officeSheetEdit;
+		if (!state) { return; }
+	}
+	officeGridSelect(r, c);
+	state = officeSheetEdit;
+	if (!state) { return; }
+	var raw = officeGridRawCell(r, c);
+	var currentFmt = (raw && typeof raw === 'object' && typeof raw.fmt === 'string') ? raw.fmt : '';
+	var menu = $('<div class="office_grid_context_menu" role="menu"></div>');
+	$('<span class="office_grid_context_head"></span>').text(jawnosT('Number format')).appendTo(menu);
+	officeGridFormatPresetsFallback().forEach(function(preset) {
+		var fmt = (preset && typeof preset.fmt === 'string') ? preset.fmt : '';
+		var label = (preset && preset.name) ? String(preset.name) : fmt;
+		var item = $('<button type="button" class="office_grid_context_item"></button>')
+			.text(label)
+			.attr('data-fmt', fmt)
+			.toggleClass('active', currentFmt === fmt);
+		item.on('click', function() {
+			officeGridContextClose();
+			officeGridApplyFormat(fmt);
+		});
+		menu.append(item);
+	});
+	menu.append($('<div class="office_grid_context_sep"></div>'));
+	var canReadSystem = (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.readText);
+	var pasteDisabled = !officeGridClipboardHas() && !canReadSystem;
+	var addAction = function(label, action, disabled) {
+		var item = $('<button type="button" class="office_grid_context_item"></button>')
+			.text(label)
+			.attr('data-action', action);
+		if (disabled) {
+			item.addClass('disabled').attr('aria-disabled', 'true');
+		}
+		item.on('click', function() {
+			var isDisabled = item.hasClass('disabled');
+			officeGridContextClose();
+			if (isDisabled) { return; }
+			if (action === 'copy') { officeGridCopyAction(false); }
+			else if (action === 'cut') { officeGridCopyAction(true); }
+			else if (action === 'paste') { officeGridPasteAction(); }
+			else if (action === 'delete') { officeGridDeleteActive(); }
+		});
+		menu.append(item);
+	};
+	addAction(jawnosT('Copy'), 'copy', false);
+	addAction(jawnosT('Cut'), 'cut', false);
+	addAction(jawnosT('Paste'), 'paste', pasteDisabled);
+	addAction(jawnosT('Delete'), 'delete', false);
+	$('body').append(menu);
+	officeGridContextMenuEl = menu;
+	$(document).on('pointerdown.office_grid_context', function(e) {
+		if (!officeGridContextMenuEl) { return; }
+		var target = e.target;
+		if (target && officeGridContextMenuEl[0] && officeGridContextMenuEl[0].contains(target)) { return; }
+		officeGridContextClose();
+	});
+	$(document).on('keydown.office_grid_context', function(e) {
+		if (!officeGridContextMenuEl) { return; }
+		if (e.key === 'Escape' || e.keyCode === 27 || e.which === 27) {
+			officeGridContextClose();
+		}
+	});
+	$(window).on('scroll.office_grid_context', function() { officeGridContextClose(); });
+	$(window).on('resize.office_grid_context', function() { officeGridContextClose(); });
+	// True capture-phase dismissal: an inner scroll (the grid's own scroller)
+	// does not bubble to window, and an outside pointerdown should close
+	// before the click it precedes. Removed by officeGridContextClose.
+	officeGridContextPointerHandler = function(e) {
+		if (!officeGridContextMenuEl) { return; }
+		var target = e.target;
+		if (target && officeGridContextMenuEl[0] && officeGridContextMenuEl[0].contains(target)) { return; }
+		officeGridContextClose();
+	};
+	officeGridContextScrollHandler = function() { officeGridContextClose(); };
+	try { document.addEventListener('pointerdown', officeGridContextPointerHandler, true); } catch (e) {}
+	try { window.addEventListener('scroll', officeGridContextScrollHandler, true); } catch (e) {}
+	var menuW = (menu[0] && menu[0].offsetWidth) || 170;
+	var menuH = (menu[0] && menu[0].offsetHeight) || 200;
+	var vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
+	var vh = (typeof window !== 'undefined' && window.innerHeight) || 0;
+	var x = Math.min(Math.max(Number(clientX) || 0, 6), Math.max(6, vw - menuW - 6));
+	var y = Math.min(Math.max(Number(clientY) || 0, 6), Math.max(6, vh - menuH - 6));
+	menu.css({ left: x + 'px', top: y + 'px' });
+}
+
 function officeGridKeydown(e) {
 	var state = officeSheetEdit;
 	if (!state) { return; }
 	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
-	if (!e || e.ctrlKey || e.metaKey || e.altKey) { return; }
+	if (!e) { return; }
 	var target = e.target;
 	var mount = $('#office_grid_mount');
 	var inMount = false;
@@ -853,6 +1352,19 @@ function officeGridKeydown(e) {
 	if (target && target.tagName && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') && !isEditor) { return; }
 	if (!state.editing && target && target.tagName && (target.tagName === 'BUTTON' || target.tagName === 'A') && $(target).closest('#office_grid_mount').length) { return; }
 	if (!inMount && !activeInMount && target !== document && !(target && target.tagName === 'BODY')) { return; }
+	var prevent = function() { if (e.preventDefault) { e.preventDefault(); } };
+	if (e.ctrlKey || e.metaKey || e.altKey) {
+		if (!state.editing && !e.altKey) {
+			var ctrlKey = String(e.key || '').toLowerCase();
+			if (!ctrlKey || ctrlKey.length !== 1) {
+				ctrlKey = String(officeGridKeyName(e.keyCode || e.which || 0) || '').toLowerCase();
+			}
+			if (ctrlKey === 'c') { prevent(); officeGridCopyAction(false); }
+			else if (ctrlKey === 'x') { prevent(); officeGridCopyAction(true); }
+			else if (ctrlKey === 'v') { prevent(); officeGridPasteAction(); }
+		}
+		return;
+	}
 	var key = e.key || officeGridKeyName(e.keyCode || e.which);
 	if (key === 'Up') { key = 'ArrowUp'; }
 	else if (key === 'Down') { key = 'ArrowDown'; }
@@ -860,7 +1372,6 @@ function officeGridKeydown(e) {
 	else if (key === 'Right') { key = 'ArrowRight'; }
 	else if (key === 'Esc') { key = 'Escape'; }
 	else if (key === 'Spacebar') { key = ' '; }
-	var prevent = function() { if (e.preventDefault) { e.preventDefault(); } };
 	if (state.editing) {
 		if (key === 'Enter') { prevent(); officeGridFinishEdit(false, 1, 0); }
 		else if (key === 'Tab') { prevent(); officeGridFinishEdit(false, 0, e.shiftKey ? -1 : 1); }
@@ -872,6 +1383,7 @@ function officeGridKeydown(e) {
 	else if (key === 'ArrowLeft') { prevent(); officeGridMove(0, -1); }
 	else if (key === 'ArrowRight') { prevent(); officeGridMove(0, 1); }
 	else if (key === 'Enter' || key === 'F2') { prevent(); officeGridStartEdit(); }
+	else if (key === 'Delete') { prevent(); officeGridDeleteActive(); }
 	else if (key && key.length === 1) { prevent(); officeGridStartEdit(key); }
 }
 
@@ -908,3 +1420,30 @@ $(document).on('click', '.office_grid_sheet_tab', function() {
 $(document).on('keydown.officegrid', function(e) {
 	officeGridKeydown(e);
 });
+
+$(document).on('contextmenu', '.office_grid_cell', function(e) {
+	if (typeof officeSheetEdit == 'undefined' || !officeSheetEdit) { return; }
+	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
+	if (!officeGridActiveSheet()) { return; }
+	if (e.preventDefault) { e.preventDefault(); }
+	var r = parseInt($(this).attr('data-r'), 10) || 0;
+	var c = parseInt($(this).attr('data-c'), 10) || 0;
+	officeGridOpenContextMenu(r, c, e.clientX || 0, e.clientY || 0);
+});
+
+$(document).on('paste', '.office_grid_scroll', function(e) {
+	var state = officeSheetEdit;
+	if (!state || state.editing) { return; }
+	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
+	if (e.preventDefault) { e.preventDefault(); }
+	var clipboardData = e.clipboardData || (e.originalEvent && e.originalEvent.clipboardData);
+	var text = '';
+	if (clipboardData && clipboardData.getData) {
+		try { text = clipboardData.getData('text') || ''; }
+		catch (err) { text = ''; }
+	}
+	if (text) { officeGridDistributeText(text); }
+	else { officeGridPasteAction(); }
+});
+
+if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.office_grid_cell'); }

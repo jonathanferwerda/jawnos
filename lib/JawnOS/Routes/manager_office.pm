@@ -9,7 +9,8 @@ use warnings;
 # reordered; the save route writes a new copy beside the source and never changes
 # the source itself. The document routes (99963+) are the house-native core:
 # version-checked saves with conflict copies, revisions, and CSV import/export,
-# and a documents list route for reopening house documents
+# and a documents list route for reopening house documents, plus a variables
+# route that resolves a sheet's text against its document context
 # (docs/office-roadmap.md §9.3). The original loose file is never written.
 sub routes {
 	return (
@@ -23,6 +24,7 @@ sub routes {
 	[99967, 'post', '/manager/office_app/import', 'action_99967'],
 	[99968, 'post', '/manager/office_app/export', 'action_99968'],
 	[99969, 'get', '/manager/office_app/documents', 'action_99969'],
+	[99970, 'get', '/manager/office_app/variables', 'action_99970'],
 	);
 }
 

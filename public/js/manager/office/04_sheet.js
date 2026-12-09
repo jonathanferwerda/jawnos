@@ -96,6 +96,39 @@ function officeSheetExport(format) {
 	});
 }
 
+// Rebuild the Variables panel chips from officeSheetVariables (06_grid.js).
+// Each chip inserts its token ('$self->name;') via officeGridInsertVariable.
+function officeSheetVariablesPopulate() {
+	var panel = $('.office_sheet_variables_panel').first();
+	if (!panel.length) { return; }
+	panel.empty();
+	var list = (typeof officeSheetVariables !== 'undefined' && officeSheetVariables && Array.isArray(officeSheetVariables.list)) ? officeSheetVariables.list : [];
+	list.forEach(function(item) {
+		var name = '';
+		var value = '';
+		if (typeof item === 'string') { name = item; }
+		else if (item && typeof item === 'object') {
+			name = String(item.name || item.token || item.key || '');
+			var rawValue = (item.value !== undefined) ? item.value : item.text;
+			value = (rawValue === undefined || rawValue === null) ? '' : String(rawValue);
+		}
+		if (!name) { return; }
+		var chip = $('<button type="button" class="office_sheet_variable_chip"></button>')
+			.attr('data-name', name)
+			.text(name);
+		if (value) {
+			chip.attr('title', value);
+			$('<span class="office_sheet_variable_value"></span>').text(value).appendTo(chip);
+		}
+		chip.on('mousedown', function(e) { e.preventDefault(); });
+		chip.on('click', function() {
+			panel.hide();
+			if (typeof officeGridInsertVariable == 'function') { officeGridInsertVariable(name); }
+		});
+		panel.append(chip);
+	});
+}
+
 function officeSheetPreview(file) {
 	officeSheetDocument = '';
 	officeSheetMode = 'preview';
@@ -146,6 +179,10 @@ function officeSheetPreview(file) {
 					.text(jawnosT('Recalculate'))
 					.prop('disabled', true)
 					.appendTo(tabs);
+				var variablesButton = $('<button class="hover office_sheet_variables"></button>')
+					.text(jawnosT('Variables'))
+					.prop('disabled', true)
+					.appendTo(tabs);
 				var reloadButton = $('<button class="hover office_sheet_reload"></button>')
 					.text(jawnosT('Reload'))
 					.hide()
@@ -181,6 +218,23 @@ function officeSheetPreview(file) {
 						if (ok) { editButton.prop('disabled', false); enterEdit(); }
 					});
 				});
+				var variablesPanel = $('<div class="office_sheet_variables_panel"></div>')
+					.hide()
+					.appendTo(tabs);
+				variablesButton.on('mousedown', function(e) { e.preventDefault(); });
+				variablesButton.on('click', function() {
+					if (!officeSheetEdit) { return; }
+					if (variablesPanel.is(':visible')) {
+						variablesPanel.hide();
+						return;
+					}
+					officeSheetVariablesPopulate();
+					variablesPanel.show();
+					var loadedFor = (typeof officeSheetVariablesUuid !== 'undefined') ? officeSheetVariablesUuid : '';
+					if (loadedFor !== officeSheetEdit.uuid && typeof officeGridFetchVariables == 'function') {
+						officeGridFetchVariables(officeSheetEdit.uuid);
+					}
+				});
 				var renderPreview = function() {
 					officeSheetMode = 'preview';
 					tabs.removeClass('office_grid_mode');
@@ -189,6 +243,8 @@ function officeSheetPreview(file) {
 					editButton.prop('disabled', !officeSheetEdit);
 					saveButton.prop('disabled', true);
 					recalculateButton.prop('disabled', true);
+					variablesButton.prop('disabled', true);
+					variablesPanel.hide();
 					if (officeSheetEdit && officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					officePreviewBody().empty().append(tabs).append(scroll);
 					show(currentSheet);
@@ -201,6 +257,7 @@ function officeSheetPreview(file) {
 					previewButton.removeClass('active');
 					saveButton.prop('disabled', false);
 					recalculateButton.prop('disabled', false);
+					variablesButton.prop('disabled', false);
 					if (officeSheetEdit.conflict) { reloadButton.show(); } else { reloadButton.hide(); }
 					var mount = $('<div id="office_grid_mount"></div>');
 					officePreviewBody().empty().append(tabs).append(mount);

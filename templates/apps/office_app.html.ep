@@ -123,6 +123,18 @@
 	#office .office_grid_cell.selected { outline: 2px solid var(--accent, #3b7ddd); outline-offset: -2px; background: var(--panel-2, var(--panel)); }
 	#office .office_grid_cell.office_grid_cycle { background: var(--danger, #a33); }
 	#office .office_grid_editor { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--accent, #3b7ddd); background: var(--panel); color: var(--ink); padding: 4px 5px; font: inherit; font-size: 14px; }
+	.office_grid_context_menu { position: fixed; z-index: 60000; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 4px; min-width: 170px; color: var(--ink); font-size: 13px; }
+	.office_grid_context_item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 4px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); border-radius: 4px; }
+	.office_grid_context_item:hover { background: var(--panel-2, var(--panel)); }
+	.office_grid_context_item.active { font-weight: bold; }
+	.office_grid_context_item.disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	.office_grid_context_head { display: block; padding: 4px 8px 2px; font-size: 11px; opacity: .72; }
+	.office_grid_context_sep { height: 1px; background: var(--line); margin: 4px 2px; }
+	#office .office_sheet_tabs .office_sheet_variables_panel { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+	.office_sheet_variables_panel { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
+	.office_sheet_variable_chip { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	.office_sheet_variable_chip:hover { border-color: var(--accent, #3b7ddd); }
+	.office_sheet_variable_value { margin-left: 6px; font-size: 12px; opacity: .72; }
 	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
 	#office .office_side {
 		flex: 0 0 250px; min-width: 0; display: flex; flex-direction: column; gap: 4px;

@@ -64,7 +64,12 @@ function officeFormulaDisplayValue(v) {
 	return '';
 }
 
-function officeFormulaCellText(cell) {
+function officeFormulaCellText(cell, date1904) {
+	if (cell && typeof cell === 'object' && !Array.isArray(cell) && typeof cell.fmt === 'string' && cell.fmt !== '') {
+		if (typeof cell.v === 'string' && officeFormulaErrorValues[cell.v]) { return cell.v; }
+		var typedV = (cell.v === null || cell.v === undefined) ? '' : cell.v;
+		return officeFormulaFormatValue(typedV, cell.fmt, date1904 === true);
+	}
 	if (officeFormulaIsFormula(cell)) {
 		if (!('v' in cell)) { return ''; }
 		return officeFormulaDisplayValue(cell.v);
@@ -81,11 +86,15 @@ function officeFormulaCellFromText(text, oldCell) {
 	if (text === null || text === undefined) { return ''; }
 	if (typeof text !== 'string') { text = String(text); }
 	if (text === '' || text === '=') { return text; }
+	var oldFmt = (oldCell && typeof oldCell === 'object' && typeof oldCell.fmt === 'string' && oldCell.fmt !== '') ? oldCell.fmt : null;
 	if (text.charAt(0) === '=') {
 		var v = '';
 		if (officeFormulaIsFormula(oldCell) && oldCell.f === text && ('v' in oldCell)) { v = oldCell.v; }
-		return { f: text, v: v };
+		var made = { f: text, v: v };
+		if (oldFmt !== null) { made.fmt = oldFmt; }
+		return made;
 	}
+	if (oldFmt !== null) { return { v: text, fmt: oldFmt }; }
 	return text;
 }
 
@@ -568,7 +577,7 @@ function officeFormulaToTextValue(typed) {
 	if (err) { return err; }
 	if (typed.kind === 'empty') { return officeFormulaTextTyped(''); }
 	if (typed.kind === 'bool') { return officeFormulaTextTyped(typed.value ? 'TRUE' : 'FALSE'); }
-	if (typed.kind === 'number') { return officeFormulaTextTyped(String(typed.value)); }
+	if (typed.kind === 'number') { return officeFormulaTextTyped(officeFormulaDisplayNumber(typed.value)); }
 	if (typed.kind === 'text') { return typed; }
 	return officeFormulaErrorTyped('#VALUE!');
 }
@@ -665,9 +674,464 @@ function officeFormulaRoundHalfAway(x, digits) {
 	return sign * officeFormulaShiftDecimal(rounded, -digits);
 }
 
+// ---------------------------------------------------- dates and formats --
+// Pure proleptic Gregorian arithmetic (no Date objects here; the only Date
+// use is the one clock snapshot in officeFormulaMakeContext). The 1900
+// system keeps the Lotus leap-year bug: serial 60 is the fictitious
+// 1900-02-29, dates from 1900-03-01 use epoch 1899-12-30, earlier dates
+// use 1899-12-31. The 1904 system uses epoch 1904-01-01 (serial 0).
+
+function officeFormulaFloorDiv(a, b) { return Math.floor(a / b); }
+
+function officeFormulaDaysFromCivil(y, m, d) {
+	var yy = y - (m <= 2 ? 1 : 0);
+	var era = officeFormulaFloorDiv(yy, 400);
+	var yoe = yy - era * 400;
+	var mp = m > 2 ? m - 3 : m + 9;
+	var doy = Math.floor((153 * mp + 2) / 5) + d - 1;
+	var doe = yoe * 365 + Math.floor(yoe / 4) - Math.floor(yoe / 100) + doy;
+	return era * 146097 + doe - 719468;
+}
+
+function officeFormulaCivilFromDays(z) {
+	var zz = z + 719468;
+	var era = officeFormulaFloorDiv(zz, 146097);
+	var doe = zz - era * 146097;
+	var yoe = Math.floor((doe - Math.floor(doe / 1460) + Math.floor(doe / 36524) - Math.floor(doe / 146096)) / 365);
+	var y = yoe + era * 400;
+	var doy = doe - (365 * yoe + Math.floor(yoe / 4) - Math.floor(yoe / 100));
+	var mp = Math.floor((5 * doy + 2) / 153);
+	var d = doy - Math.floor((153 * mp + 2) / 5) + 1;
+	var m = mp + (mp < 10 ? 3 : -9);
+	if (m <= 2) { y++; }
+	return { y: y, m: m, d: d };
+}
+
+function officeFormulaSerialFirstOfMonth(y, m, date1904) {
+	if (date1904 === true) {
+		return officeFormulaDaysFromCivil(y, m, 1) - officeFormulaDaysFromCivil(1904, 1, 1);
+	}
+	if (y < 1900 || (y === 1900 && m <= 2)) {
+		return officeFormulaDaysFromCivil(y, m, 1) - officeFormulaDaysFromCivil(1899, 12, 31);
+	}
+	return officeFormulaDaysFromCivil(y, m, 1) - officeFormulaDaysFromCivil(1899, 12, 30);
+}
+
+function officeFormulaSerialFromCivil(y, m, d, date1904) {
+	var yy = officeFormulaTruncInt(Number(y));
+	var mm = officeFormulaTruncInt(Number(m));
+	var dd = officeFormulaTruncInt(Number(d));
+	var monthOffset = officeFormulaFloorDiv(mm - 1, 12);
+	var normY = yy + monthOffset;
+	var normM = mm - monthOffset * 12;
+	return officeFormulaSerialFirstOfMonth(normY, normM, date1904 === true) + (dd - 1);
+}
+
+function officeFormulaCivilFromSerial(serial, date1904) {
+	var is1904 = date1904 === true;
+	if (typeof serial !== 'number' || !isFinite(serial)) {
+		return is1904 ? { y: 1904, m: 1, d: 0 } : { y: 1900, m: 1, d: 0 };
+	}
+	var s = Math.floor(serial);
+	if (is1904) {
+		if (s < 0) { return { y: 1904, m: 1, d: 0 }; }
+		return officeFormulaCivilFromDays(officeFormulaDaysFromCivil(1904, 1, 1) + s);
+	}
+	if (s < 1) { return { y: 1900, m: 1, d: 0 }; }
+	if (s === 60) { return { y: 1900, m: 2, d: 29 }; }
+	if (s <= 59) { return officeFormulaCivilFromDays(officeFormulaDaysFromCivil(1899, 12, 31) + s); }
+	return officeFormulaCivilFromDays(officeFormulaDaysFromCivil(1899, 12, 30) + s);
+}
+
+function officeFormulaFormatPresets() {
+	return [
+		{ name: 'General', fmt: '' },
+		{ name: 'Number', fmt: '#,##0.00' },
+		{ name: 'Integer', fmt: '#,##0' },
+		{ name: 'Percent', fmt: '0.0%' },
+		{ name: 'Currency', fmt: '$#,##0.00' },
+		{ name: 'Date', fmt: 'yyyy-mm-dd' },
+		{ name: 'Date & time', fmt: 'yyyy-mm-dd hh:mm' },
+		{ name: 'Time', fmt: 'hh:mm' },
+		{ name: 'Scientific', fmt: '0.00E+00' },
+		{ name: 'Text', fmt: '@' }
+	];
+}
+
+function officeFormulaPadNumber(value, width) {
+	var s = String(value);
+	while (s.length < width) { s = '0' + s; }
+	return s;
+}
+
+function officeFormulaRenderTextFormat(text, fmt) {
+	var out = '';
+	var hasAt = false;
+	for (var i = 0; i < fmt.length; i++) {
+		var ch = fmt.charAt(i);
+		if (ch === '"') {
+			var endQuote = fmt.indexOf('"', i + 1);
+			if (endQuote < 0) { return null; }
+			out += fmt.slice(i + 1, endQuote);
+			i = endQuote;
+			continue;
+		}
+		if (ch === '\\') {
+			if (i + 1 >= fmt.length) { return null; }
+			out += fmt.charAt(i + 1);
+			i++;
+			continue;
+		}
+		if (ch === ';' || ch === '[' || ch === ']' || ch === '_' || ch === '*' || ch === '?') { return null; }
+		if (ch === '@') { hasAt = true; out += text; continue; }
+		out += ch;
+	}
+	return hasAt ? out : null;
+}
+
+function officeFormulaTokenizeFormat(fmt) {
+	var tokens = [];
+	var unquoted = '';
+	var i = 0;
+	while (i < fmt.length) {
+		var ch = fmt.charAt(i);
+		if (ch === '"') {
+			var endQuote = fmt.indexOf('"', i + 1);
+			if (endQuote < 0) { return null; }
+			var litText = fmt.slice(i + 1, endQuote);
+			if (litText) { tokens.push({ type: 'lit', text: litText }); }
+			i = endQuote + 1;
+			continue;
+		}
+		if (ch === '\\') {
+			if (i + 1 >= fmt.length) { return null; }
+			tokens.push({ type: 'lit', text: fmt.charAt(i + 1) });
+			i += 2;
+			continue;
+		}
+		if (ch === ';' || ch === '[' || ch === ']' || ch === '_' || ch === '*' || ch === '?') { return null; }
+		var lower = ch.toLowerCase();
+		if (lower === 'y' || lower === 'd' || lower === 'h' || lower === 'm' || lower === 's') {
+			var runEnd = i + 1;
+			while (runEnd < fmt.length && fmt.charAt(runEnd).toLowerCase() === lower) { runEnd++; }
+			unquoted += fmt.slice(i, runEnd);
+			tokens.push({ type: 'date', letter: lower, len: runEnd - i });
+			i = runEnd;
+			continue;
+		}
+		if (lower === 'e') {
+			var signCh = i + 1 < fmt.length ? fmt.charAt(i + 1) : '';
+			if (signCh === '+' || signCh === '-') {
+				var zeroEnd = i + 2;
+				while (zeroEnd < fmt.length && fmt.charAt(zeroEnd) === '0') { zeroEnd++; }
+				if (zeroEnd > i + 2) {
+					unquoted += fmt.slice(i, zeroEnd);
+					tokens.push({ type: 'sci', sign: signCh, zeros: zeroEnd - (i + 2) });
+					i = zeroEnd;
+					continue;
+				}
+			}
+			unquoted += ch;
+			tokens.push({ type: 'lit', text: ch });
+			i++;
+			continue;
+		}
+		unquoted += ch;
+		if (ch === '0' || ch === '#') { tokens.push({ type: 'digit', ch: ch }); }
+		else if (ch === '.') { tokens.push({ type: 'dot' }); }
+		else if (ch === ',') { tokens.push({ type: 'comma' }); }
+		else if (ch === '%') { tokens.push({ type: 'percent' }); }
+		else if (ch === '@') { tokens.push({ type: 'at' }); }
+		else { tokens.push({ type: 'lit', text: ch }); }
+		i++;
+	}
+	var rawLower = unquoted.toLowerCase();
+	if (rawLower.indexOf('am/pm') >= 0 || rawLower.indexOf('a/p') >= 0) { return null; }
+	var t;
+	var j;
+	for (t = 0; t < tokens.length; t++) {
+		var tok = tokens[t];
+		if (tok.type === 'date' && tok.letter !== 'y' && tok.len >= 3) { return null; }
+	}
+	for (t = 0; t < tokens.length; t++) {
+		var mtok = tokens[t];
+		if (mtok.type !== 'date' || mtok.letter !== 'm') { continue; }
+		var prevLetter = null;
+		for (j = t - 1; j >= 0; j--) {
+			var prev = tokens[j];
+			if (prev.type === 'lit' && prev.text === ':') { continue; }
+			if (prev.type === 'date') { prevLetter = prev.letter; }
+			break;
+		}
+		var nextLetter = null;
+		for (j = t + 1; j < tokens.length; j++) {
+			var next = tokens[j];
+			if (next.type === 'lit' && next.text === ':') { continue; }
+			if (next.type === 'date') { nextLetter = next.letter; }
+			break;
+		}
+		mtok.minute = prevLetter === 'h' || nextLetter === 's';
+	}
+	return tokens;
+}
+
+function officeFormulaFormatPlainNumber(absValue, intPh, fracPh, grouping) {
+	if (fracPh.length > 100) { return null; }
+	var rounded = officeFormulaRoundHalfAway(absValue, fracPh.length);
+	if (!isFinite(rounded) || rounded >= 1e21) { return null; }
+	var fixed = rounded.toFixed(fracPh.length);
+	var dotAt = fixed.indexOf('.');
+	var intDigits = dotAt >= 0 ? fixed.slice(0, dotAt) : fixed;
+	var fracDigits = dotAt >= 0 ? fixed.slice(dotAt + 1) : '';
+	var fracEnd = fracDigits.length;
+	while (fracEnd > 0 && fracPh.charAt(fracEnd - 1) === '#' && fracDigits.charAt(fracEnd - 1) === '0') { fracEnd--; }
+	fracDigits = fracDigits.slice(0, fracEnd);
+	var intRendered;
+	if (Math.floor(rounded) === 0 && intPh.indexOf('0') < 0) {
+		intRendered = '';
+	}
+	else {
+		intRendered = intDigits;
+		var need = 0;
+		for (var k = 0; k < intPh.length; k++) {
+			if (intPh.charAt(k) === '0') { need++; }
+		}
+		while (intRendered.length < need) { intRendered = '0' + intRendered; }
+	}
+	if (grouping && intRendered.length > 3) {
+		var grouped = '';
+		var rest = intRendered;
+		while (rest.length > 3) {
+			grouped = ',' + rest.slice(rest.length - 3) + grouped;
+			rest = rest.slice(0, rest.length - 3);
+		}
+		intRendered = rest + grouped;
+	}
+	if (fracDigits) { return intRendered + '.' + fracDigits; }
+	return intRendered;
+}
+
+function officeFormulaFormatDateNumber(value, tokens, date1904) {
+	var is1904 = date1904 === true;
+	var maxSerial = is1904 ? 2957003 : 2958465;
+	if (!isFinite(value) || value < 0 || value > maxSerial) { return null; }
+	var hasS = false;
+	var hasMinute = false;
+	var hasH = false;
+	var i;
+	var tok;
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type !== 'date') { continue; }
+		if (tok.letter === 's') { hasS = true; }
+		else if (tok.letter === 'h') { hasH = true; }
+		else if (tok.letter === 'm' && tok.minute) { hasMinute = true; }
+	}
+	var unit = hasS ? 1 : (hasMinute ? 60 : (hasH ? 3600 : 0));
+	var daySerial;
+	var secOfDay = 0;
+	if (unit) {
+		var factor = 86400 / unit;
+		var roundedUnits = officeFormulaRoundHalfAway(value * factor, 0);
+		var totalSec = Math.round(roundedUnits * unit);
+		daySerial = Math.floor(totalSec / 86400);
+		if (daySerial > maxSerial) { return null; }
+		secOfDay = totalSec - daySerial * 86400;
+	}
+	else {
+		daySerial = Math.floor(value);
+	}
+	var civil = officeFormulaCivilFromSerial(daySerial, is1904);
+	var hour = Math.floor(secOfDay / 3600);
+	var minute = Math.floor((secOfDay - hour * 3600) / 60);
+	var second = secOfDay - hour * 3600 - minute * 60;
+	var out = '';
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type === 'lit') { out += tok.text; }
+		else if (tok.type === 'dot') { out += '.'; }
+		else if (tok.type === 'comma') { out += ','; }
+		else if (tok.type === 'percent') { out += '%'; }
+		else if (tok.type === 'date') {
+			if (tok.letter === 'y') {
+				out += tok.len <= 2 ? officeFormulaPadNumber(((civil.y % 100) + 100) % 100, 2) : officeFormulaPadNumber(civil.y, 4);
+			}
+			else if (tok.letter === 'd') {
+				out += tok.len === 1 ? String(civil.d) : officeFormulaPadNumber(civil.d, 2);
+			}
+			else if (tok.letter === 'h') {
+				out += tok.len === 1 ? String(hour) : officeFormulaPadNumber(hour, 2);
+			}
+			else if (tok.letter === 's') {
+				out += tok.len === 1 ? String(second) : officeFormulaPadNumber(second, 2);
+			}
+			else if (tok.letter === 'm') {
+				var mValue = tok.minute ? minute : civil.m;
+				out += tok.len === 1 ? String(mValue) : officeFormulaPadNumber(mValue, 2);
+			}
+		}
+		else { return null; }
+	}
+	return out;
+}
+
+function officeFormulaFormatNumericNumber(value, tokens) {
+	var hasPercent = false;
+	var hasDigit = false;
+	var hasSciToken = false;
+	var i;
+	var tok;
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type === 'percent') { hasPercent = true; }
+		else if (tok.type === 'digit') { hasDigit = true; }
+		else if (tok.type === 'sci') { hasSciToken = true; }
+	}
+	if (!hasDigit && !hasSciToken) {
+		var litOut = '';
+		for (i = 0; i < tokens.length; i++) {
+			tok = tokens[i];
+			if (tok.type === 'lit') { litOut += tok.text; }
+			else if (tok.type === 'dot') { litOut += '.'; }
+			else if (tok.type === 'comma') { litOut += ','; }
+			else if (tok.type === 'percent') { litOut += '%'; }
+			else { return null; }
+		}
+		return value < 0 ? '-' + litOut : litOut;
+	}
+	var firstCore = -1;
+	var lastCore = -1;
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type === 'digit' || tok.type === 'dot' || tok.type === 'comma' || tok.type === 'sci') {
+			if (firstCore < 0) { firstCore = i; }
+			lastCore = i;
+		}
+	}
+	for (i = firstCore; i <= lastCore; i++) {
+		tok = tokens[i];
+		if (tok.type !== 'digit' && tok.type !== 'dot' && tok.type !== 'comma' && tok.type !== 'sci') { return null; }
+	}
+	var intPh = '';
+	var fracPh = '';
+	var seenDot = false;
+	var dotCount = 0;
+	var grouping = false;
+	var sci = null;
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type === 'digit') {
+			if (sci) { return null; }
+			if (seenDot) { fracPh += tok.ch; }
+			else { intPh += tok.ch; }
+		}
+		else if (tok.type === 'dot') {
+			if (sci) { return null; }
+			dotCount++;
+			if (dotCount > 1) { return null; }
+			seenDot = true;
+		}
+		else if (tok.type === 'comma') {
+			if (sci || seenDot) { return null; }
+			var prev = i > 0 ? tokens[i - 1] : null;
+			var next = i + 1 < tokens.length ? tokens[i + 1] : null;
+			if (!prev || prev.type !== 'digit' || !next || next.type !== 'digit') { return null; }
+			grouping = true;
+		}
+		else if (tok.type === 'sci') {
+			if (sci) { return null; }
+			sci = tok;
+		}
+	}
+	var scaled = value * (hasPercent ? 100 : 1);
+	if (!isFinite(scaled)) { return null; }
+	var formatted = '';
+	if (sci) {
+		if (!intPh && !fracPh) { return null; }
+		var absScaled = Math.abs(scaled);
+		var exponent = 0;
+		var mantissaStr = '';
+		if (absScaled === 0) {
+			mantissaStr = officeFormulaFormatPlainNumber(0, intPh, fracPh, grouping);
+			if (mantissaStr === null) { return null; }
+		}
+		else {
+			exponent = Math.floor(Math.log10(absScaled));
+			var mantissa = absScaled / Math.pow(10, exponent);
+			var guard = 0;
+			while (mantissa >= 10 && guard < 10) { mantissa /= 10; exponent++; guard++; }
+			while (mantissa < 1 && mantissa > 0 && guard < 20) { mantissa *= 10; exponent--; guard++; }
+			var roundedMantissa = officeFormulaRoundHalfAway(mantissa, fracPh.length);
+			if (roundedMantissa >= 10) {
+				roundedMantissa = officeFormulaRoundHalfAway(roundedMantissa / 10, fracPh.length);
+				exponent++;
+			}
+			mantissaStr = officeFormulaFormatPlainNumber(roundedMantissa, intPh, fracPh, grouping);
+			if (mantissaStr === null) { return null; }
+		}
+		var expText = officeFormulaPadNumber(Math.abs(exponent), sci.zeros);
+		var expSign = exponent < 0 ? '-' : (sci.sign === '+' ? '+' : '');
+		formatted = mantissaStr + 'E' + expSign + expText;
+	}
+	else {
+		if (Math.abs(scaled) >= 1e21) { return null; }
+		formatted = officeFormulaFormatPlainNumber(Math.abs(scaled), intPh, fracPh, grouping);
+		if (formatted === null) { return null; }
+	}
+	var out = '';
+	var inserted = false;
+	for (i = 0; i < tokens.length; i++) {
+		tok = tokens[i];
+		if (tok.type === 'digit' || tok.type === 'dot' || tok.type === 'comma' || tok.type === 'sci') {
+			if (!inserted) { out += formatted; inserted = true; }
+		}
+		else if (tok.type === 'lit') { out += tok.text; }
+		else if (tok.type === 'percent') { out += '%'; }
+		else { return null; }
+	}
+	if (value < 0) { out = '-' + out; }
+	return out;
+}
+
+function officeFormulaFormatValue(value, fmt, date1904) {
+	if (typeof fmt !== 'string' || fmt === '' || fmt.toLowerCase() === 'general') {
+		return officeFormulaDisplayValue(value);
+	}
+	if (typeof value === 'string' && officeFormulaErrorValues[value]) { return value; }
+	if (typeof value === 'boolean') { return value ? 'TRUE' : 'FALSE'; }
+	if (value === null || value === undefined || typeof value === 'string') {
+		var text = (value === null || value === undefined) ? '' : value;
+		var rendered = officeFormulaRenderTextFormat(text, fmt);
+		return rendered === null ? text : rendered;
+	}
+	if (typeof value !== 'number') { return officeFormulaDisplayValue(value); }
+	if (!isFinite(value)) { return officeFormulaDisplayValue(value); }
+	var tokens = officeFormulaTokenizeFormat(fmt);
+	if (!tokens) { return officeFormulaDisplayValue(value); }
+	var hasDate = false;
+	var hasDigit = false;
+	var hasSci = false;
+	var hasAt = false;
+	for (var i = 0; i < tokens.length; i++) {
+		var tok = tokens[i];
+		if (tok.type === 'date') { hasDate = true; }
+		else if (tok.type === 'digit') { hasDigit = true; }
+		else if (tok.type === 'sci') { hasSci = true; }
+		else if (tok.type === 'at') { hasAt = true; }
+	}
+	if (hasAt) { return officeFormulaDisplayValue(value); }
+	if (hasDate && (hasDigit || hasSci)) { return officeFormulaDisplayValue(value); }
+	if (hasDate) {
+		var dateText = officeFormulaFormatDateNumber(value, tokens, date1904 === true);
+		return dateText === null ? officeFormulaDisplayValue(value) : dateText;
+	}
+	var numText = officeFormulaFormatNumericNumber(value, tokens);
+	return numText === null ? officeFormulaDisplayValue(value) : numText;
+}
+
 // ------------------------------------------------------------- evaluation --
 
-function officeFormulaMakeContext(model) {
+function officeFormulaMakeContext(model, opts) {
 	var sheetByName = Object.create ? Object.create(null) : {};
 	var sheetByLower = Object.create ? Object.create(null) : {};
 	var widths = [];
@@ -684,9 +1148,41 @@ function officeFormulaMakeContext(model) {
 		}
 		widths.push(width);
 	}
+	var date1904 = !!(model && model.date1904 === true);
+	var todayCivil = null;
+	var nowFrac = null;
+	if (opts && opts.today && typeof opts.today === 'object' &&
+		typeof opts.today.y === 'number' && isFinite(opts.today.y) &&
+		typeof opts.today.m === 'number' && isFinite(opts.today.m) &&
+		typeof opts.today.d === 'number' && isFinite(opts.today.d)) {
+		todayCivil = {
+			y: officeFormulaTruncInt(opts.today.y),
+			m: officeFormulaTruncInt(opts.today.m),
+			d: officeFormulaTruncInt(opts.today.d)
+		};
+	}
+	if (opts && typeof opts.nowFrac === 'number' && isFinite(opts.nowFrac)) { nowFrac = opts.nowFrac; }
+	if (!todayCivil || nowFrac === null) {
+		var hostNow = null;
+		try { if (typeof Date !== 'undefined') { hostNow = new Date(); } } catch (hostError) { hostNow = null; }
+		if (hostNow && isFinite(hostNow.getTime())) {
+			if (!todayCivil) {
+				todayCivil = { y: hostNow.getFullYear(), m: hostNow.getMonth() + 1, d: hostNow.getDate() };
+			}
+			if (nowFrac === null) {
+				var dayMs = ((hostNow.getHours() * 60 + hostNow.getMinutes()) * 60 + hostNow.getSeconds()) * 1000 + hostNow.getMilliseconds();
+				nowFrac = dayMs / 86400000;
+				if (!isFinite(nowFrac)) { nowFrac = 0; }
+			}
+		}
+	}
+	if (!todayCivil) { todayCivil = { y: date1904 ? 1904 : 1900, m: 1, d: 1 }; }
+	if (nowFrac === null || !isFinite(nowFrac)) { nowFrac = 0; }
+	var todaySerial = officeFormulaSerialFromCivil(todayCivil.y, todayCivil.m, todayCivil.d, date1904);
 	return {
 		model: model, sheets: model.sheets, currentSheet: 0, steps: 0,
-		sheetByName: sheetByName, sheetByLower: sheetByLower, widths: widths
+		sheetByName: sheetByName, sheetByLower: sheetByLower, widths: widths,
+		date1904: date1904, today: todayCivil, todaySerial: todaySerial, nowFrac: nowFrac
 	};
 }
 
@@ -1116,6 +1612,57 @@ function officeFormulaEvalSumifs(ctx, argNodes) {
 	return officeFormulaFiniteNumber(total);
 }
 
+// CONCAT and CONCATENATE share this one path in this house engine (a
+// documented deviation from legacy Excel, where CONCATENATE took no ranges).
+// Ranges iterate row-major over their stored bounds; the first error in
+// argument / row-major order propagates.
+function officeFormulaEvalConcat(ctx, argNodes) {
+	if (!argNodes.length) { return officeFormulaErrorTyped('#VALUE!'); }
+	var out = '';
+	for (var a = 0; a < argNodes.length; a++) {
+		var typed = officeFormulaEvalNode(ctx, argNodes[a]);
+		if (typed.kind === 'error') { return typed; }
+		if (typed.kind === 'range') {
+			var bounds = officeFormulaStoredBounds(ctx, typed);
+			for (var r = bounds.r1; r <= bounds.r2; r++) {
+				for (var c = bounds.c1; c <= bounds.c2; c++) {
+					officeFormulaStep(ctx);
+					var cellTyped = officeFormulaReadCellTyped(ctx, typed.sheet, r, c);
+					if (cellTyped.kind === 'error') { return cellTyped; }
+					var cellText = officeFormulaToTextValue(cellTyped);
+					if (cellText.kind === 'error') { return cellText; }
+					out += cellText.value;
+				}
+			}
+			continue;
+		}
+		var textTyped = officeFormulaToTextValue(typed);
+		if (textTyped.kind === 'error') { return textTyped; }
+		out += textTyped.value;
+	}
+	return officeFormulaTextTyped(out);
+}
+
+function officeFormulaEvalDate(ctx, argNodes) {
+	if (argNodes.length !== 3) { return officeFormulaErrorTyped('#VALUE!'); }
+	var numArgs = officeFormulaEvalNumberArgs(ctx, argNodes);
+	if (numArgs.error) { return numArgs.error; }
+	var is1904 = !!(ctx && ctx.date1904 === true);
+	var y = officeFormulaTruncInt(numArgs.numbers[0]);
+	var m = officeFormulaTruncInt(numArgs.numbers[1]);
+	var d = officeFormulaTruncInt(numArgs.numbers[2]);
+	if (y >= 0 && y <= 1899) { y += 1900; }
+	if (y < 0 || y > 9999) { return officeFormulaErrorTyped('#NUM!'); }
+	if (Math.abs(m) > 1200 || Math.abs(d) > 400000) { return officeFormulaErrorTyped('#NUM!'); }
+	var monthOffset = officeFormulaFloorDiv(m - 1, 12);
+	var normY = y + monthOffset;
+	var normM = m - monthOffset * 12;
+	var serial = officeFormulaSerialFirstOfMonth(normY, normM, is1904) + (d - 1);
+	var maxSerial = is1904 ? 2957003 : 2958465;
+	if (serial < 0 || serial > maxSerial) { return officeFormulaErrorTyped('#NUM!'); }
+	return officeFormulaFiniteNumber(serial);
+}
+
 function officeFormulaEvalCall(ctx, node) {
 	var name = node.name;
 	var args = node.args || [];
@@ -1125,6 +1672,11 @@ function officeFormulaEvalCall(ctx, node) {
 	var logical;
 	var branch;
 	var digits;
+	var scalarArgs;
+	var textTyped;
+	var numTyped;
+	var countValue;
+	var startValue;
 	if (name === 'TRUE') { return args.length === 0 ? officeFormulaBoolTyped(true) : officeFormulaErrorTyped('#VALUE!'); }
 	if (name === 'FALSE') { return args.length === 0 ? officeFormulaBoolTyped(false) : officeFormulaErrorTyped('#VALUE!'); }
 	if (name === 'IF') {
@@ -1195,6 +1747,63 @@ function officeFormulaEvalCall(ctx, node) {
 		if (numArgs.error) { return numArgs.error; }
 		digits = args.length > 1 ? officeFormulaTruncInt(numArgs.numbers[1]) : 0;
 		return officeFormulaFiniteNumber(officeFormulaRoundHalfAway(numArgs.numbers[0], digits));
+	}
+	if (name === 'LEN' || name === 'UPPER' || name === 'LOWER' || name === 'TRIM') {
+		if (args.length !== 1) { return officeFormulaErrorTyped('#VALUE!'); }
+		scalarArgs = officeFormulaEvalScalarArgs(ctx, args);
+		if (scalarArgs.error) { return scalarArgs.error; }
+		textTyped = officeFormulaToTextValue(scalarArgs.values[0]);
+		if (textTyped.kind === 'error') { return textTyped; }
+		if (name === 'LEN') { return officeFormulaFiniteNumber(textTyped.value.length); }
+		if (name === 'UPPER') { return officeFormulaTextTyped(textTyped.value.toUpperCase()); }
+		if (name === 'LOWER') { return officeFormulaTextTyped(textTyped.value.toLowerCase()); }
+		return officeFormulaTextTyped(textTyped.value.replace(/ +/g, ' ').replace(/^ +| +$/g, ''));
+	}
+	if (name === 'LEFT' || name === 'RIGHT') {
+		if (args.length < 1 || args.length > 2) { return officeFormulaErrorTyped('#VALUE!'); }
+		scalarArgs = officeFormulaEvalScalarArgs(ctx, args);
+		if (scalarArgs.error) { return scalarArgs.error; }
+		textTyped = officeFormulaToTextValue(scalarArgs.values[0]);
+		if (textTyped.kind === 'error') { return textTyped; }
+		countValue = 1;
+		if (args.length === 2) {
+			numTyped = officeFormulaToNumberValue(scalarArgs.values[1]);
+			if (numTyped.kind === 'error') { return numTyped; }
+			countValue = officeFormulaTruncInt(numTyped.value);
+		}
+		if (countValue < 0) { return officeFormulaErrorTyped('#VALUE!'); }
+		if (name === 'LEFT') { return officeFormulaTextTyped(textTyped.value.slice(0, countValue)); }
+		if (countValue === 0) { return officeFormulaTextTyped(''); }
+		return officeFormulaTextTyped(textTyped.value.slice(-countValue));
+	}
+	if (name === 'MID') {
+		if (args.length !== 3) { return officeFormulaErrorTyped('#VALUE!'); }
+		scalarArgs = officeFormulaEvalScalarArgs(ctx, args);
+		if (scalarArgs.error) { return scalarArgs.error; }
+		textTyped = officeFormulaToTextValue(scalarArgs.values[0]);
+		if (textTyped.kind === 'error') { return textTyped; }
+		numTyped = officeFormulaToNumberValue(scalarArgs.values[1]);
+		if (numTyped.kind === 'error') { return numTyped; }
+		startValue = officeFormulaTruncInt(numTyped.value);
+		numTyped = officeFormulaToNumberValue(scalarArgs.values[2]);
+		if (numTyped.kind === 'error') { return numTyped; }
+		countValue = officeFormulaTruncInt(numTyped.value);
+		if (startValue < 1 || countValue < 0) { return officeFormulaErrorTyped('#VALUE!'); }
+		return officeFormulaTextTyped(textTyped.value.slice(startValue - 1, startValue - 1 + countValue));
+	}
+	if (name === 'CONCAT' || name === 'CONCATENATE') {
+		return officeFormulaEvalConcat(ctx, args);
+	}
+	if (name === 'DATE') { return officeFormulaEvalDate(ctx, args); }
+	if (name === 'TODAY') {
+		if (args.length !== 0) { return officeFormulaErrorTyped('#VALUE!'); }
+		return officeFormulaFiniteNumber(typeof ctx.todaySerial === 'number' && isFinite(ctx.todaySerial) ? ctx.todaySerial : 0);
+	}
+	if (name === 'NOW') {
+		if (args.length !== 0) { return officeFormulaErrorTyped('#VALUE!'); }
+		countValue = typeof ctx.todaySerial === 'number' && isFinite(ctx.todaySerial) ? ctx.todaySerial : 0;
+		startValue = typeof ctx.nowFrac === 'number' && isFinite(ctx.nowFrac) ? ctx.nowFrac : 0;
+		return officeFormulaFiniteNumber(countValue + startValue);
 	}
 	return officeFormulaErrorTyped('#NAME?');
 }
@@ -1470,7 +2079,7 @@ function officeFormulaRecalc(model, opts) {
 	}
 	try {
 		if (!model || !Array.isArray(model.sheets)) { return counts; }
-		var ctx = officeFormulaMakeContext(model);
+		var ctx = officeFormulaMakeContext(model, opts);
 		var collected = officeFormulaCollectFormulaCells(ctx);
 		var selected = officeFormulaSelectedCells(ctx, collected, opts || null);
 		var sccs = officeFormulaTarjanSccs(collected.infos, selected);

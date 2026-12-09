@@ -4,8 +4,9 @@
 Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
 forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
 version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
-virtualised grid has landed on top, and its Group A formula engine (with SUMIF/SUMIFS) on
-top of that. The PPTX preview is Phase 4.
+virtualised grid has landed on top, its Group A formula engine (with SUMIF/SUMIFS) on top
+of that, and text/date functions with number formats, a cell context menu and
+textarea-upgrader variables on top of those. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -576,6 +577,26 @@ hand-computed Excel expectations. Still open: text/date functions (`LEN LEFT RIG
 CONCAT UPPER LOWER TRIM DATE TODAY NOW`, with Excel serials and a workbook date-system
 field), lookups (`VLOOKUP INDEX MATCH`), number formats, and the rest of the grid list above.
 
+**Text/date/format slice in the tree (2026-12-09).** The engine gains the text functions
+(`LEN LEFT RIGHT MID CONCAT CONCATENATE UPPER LOWER TRIM` — CONCATENATE pinned identical to
+CONCAT) and the date functions (`DATE TODAY NOW`) over Excel serials: civil-date arithmetic
+with the 1900 leap bug (`DATE(1900,2,29)` is serial 60), a workbook `date1904` flag on the
+model, and one injected browser-local clock per recalc pass so `TODAY`/`NOW` are
+deterministic within a pass. Cells may carry a `fmt` key (`{v,fmt}` plain or `{v,f,fmt}`
+formula; the server shape-checks it and never evaluates): display formatting implements
+General/Number/Integer/Percent/Currency/Date/Date & time/Time/Scientific/Text presets with
+half-away rounding, grouping, percent scaling and date/time tokens, falling back to General
+for unsupported patterns — `v` itself stays the typed value, so CSV export is unchanged.
+Right-clicking (or long-pressing) a grid cell opens a context menu: number-format presets,
+Copy, Cut, Paste (tab/newline text spreads across cells; an internal clipboard keeps `{f,v}`
+cells intact, system clipboard is best-effort) and Delete, with Ctrl+C/X/V and Delete keys
+while not editing. The textarea upgrader’s variables are available too: a Variables button
+lists the registry chips for the document’s context (`document:<appointment>` when the sheet
+is linked to one, else `template:sheet`), inserting `$app->setting;` at the caret, and cells
+display the server-resolved text while storing the token verbatim (route 99970; variables as
+formula operands remain a later step). Still open: lookups (`VLOOKUP INDEX MATCH`), styles,
+merged cells, freeze panes, column resize, and `.xlsx` import into the grid.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -716,9 +737,10 @@ t/office-revisions.t                     version checks and conflicts
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
-3. **Phase 2's document core, CSV round-trip, editable grid and Group A formula engine are
-   in the tree** (see the Phase 2 slice notes). Next in Phase 2: text/date functions,
-   lookups, and `.xlsx` import/export; Writer follows with the fidelity contract.
+3. **Phase 2's document core, CSV round-trip, editable grid, Group A formula engine and
+   text/date/format slice are in the tree** (see the Phase 2 slice notes). Next in Phase 2:
+   lookups (`VLOOKUP INDEX MATCH`) and `.xlsx` import/export; Writer follows with the
+   fidelity contract.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

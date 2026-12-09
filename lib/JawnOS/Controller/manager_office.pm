@@ -399,20 +399,28 @@ sub action_99964 {
 					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
 					return;
 				}
-				# A cell is text, a number/bool, or a schema-2 formula object
-				# {v,f} and nothing else (docs/office-roadmap.md §6.4): f is
-				# the formula text starting '=', v its cached scalar value.
-				# The server stores both verbatim and never evaluates f.
+				# A cell is text, a number/bool, or a schema-2 object cell
+				# {v,f,fmt} and nothing else (docs/office-roadmap.md §6.4): f is
+				# the formula text starting '=', v its cached scalar value, and
+				# fmt an optional short printable number format. The server
+				# stores all verbatim and never evaluates f.
 				for my $cell (@{ $row }) {
 					next unless ref $cell;
 					if (ref $cell eq 'HASH') {
 						my $bad = 0;
 						for my $key (keys %{ $cell }) {
-							$bad = 1 unless $key eq 'v' || $key eq 'f';
+							$bad = 1 unless $key eq 'v' || $key eq 'f' || $key eq 'fmt';
 						}
 						if (!$bad && exists $cell->{'f'}) {
 							my $f = $cell->{'f'};
 							$bad = 1 unless defined $f && !ref $f && substr($f, 0, 1) eq '=' && length $f <= 2048;
+						}
+						if (exists $cell->{'fmt'}) {
+							my $fmt = $cell->{'fmt'};
+							unless (defined $fmt && !ref $fmt && $fmt =~ /^[\x20-\x7e]{0,64}$/) {
+								$office_fail->($c, 400, 'invalid', 'a number format must be short printable text');
+								return;
+							}
 						}
 						if (!$bad && exists $cell->{'v'} && defined $cell->{'v'} && ref $cell->{'v'} && ref $cell->{'v'} !~ /Boolean/) {
 							$bad = 1;
@@ -727,6 +735,76 @@ sub action_99969 {
 	}
 	my $documents = JawnOS::Office::Store::office_document_list(length $kind ? { kind => $kind } : {});
 	$c->render(json => { status => 'ok', documents => $documents });
+}
+
+# GET /manager/office_app/variables — the variable names a document's sheet
+# text can say in its context, plus the cells whose text resolves there.
+sub action_99970 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	unless (!ref $uuid && length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	my $appointment_uuid = $doc->{'appointment_uuid'};
+	my $context_string = (defined $appointment_uuid && !ref $appointment_uuid && length $appointment_uuid)
+		? 'document:' . $appointment_uuid
+		: 'template:sheet';
+	my $parsed_context = &text_area_context($context_string);
+	my $rows = &text_editor_variables($parsed_context);
+	my @variables;
+	if (ref $rows eq 'ARRAY') {
+		for my $row (@{ $rows }) {
+			next unless ref $row eq 'HASH';
+			push @variables, {
+				name  => $row->{'name'},
+				value => defined $row->{'value'} ? "$row->{'value'}" : '',
+			};
+		}
+	}
+	my %cells;
+	my $model = $doc->{'model'};
+	if (ref $model eq 'HASH' && ref $model->{'sheets'} eq 'ARRAY') {
+		for my $sheet_idx (0 .. $#{ $model->{'sheets'} }) {
+			my $sheet = $model->{'sheets'}->[$sheet_idx];
+			next unless ref $sheet eq 'HASH' && ref $sheet->{'rows'} eq 'ARRAY';
+			for my $r (0 .. $#{ $sheet->{'rows'} }) {
+				my $row = $sheet->{'rows'}->[$r];
+				next unless ref $row eq 'ARRAY';
+				for my $col (0 .. $#{ $row }) {
+					my $cell = $row->[$col];
+					my $text;
+					if (!ref $cell) {
+						$text = defined $cell ? "$cell" : undef;
+					}
+					elsif (ref $cell eq 'HASH' && defined $cell->{'v'} && !ref $cell->{'v'}) {
+						$text = "$cell->{'v'}";
+					}
+					next unless defined $text && index($text, '->') >= 0;
+					my ($resolved) = eval { &text_area_magic($text, $parsed_context, { plain => 1 }) };
+					next if $@;
+					if (defined $resolved && "$resolved" ne $text) {
+						$cells{"$sheet_idx:$r:$col"} = "$resolved";
+					}
+				}
+			}
+		}
+	}
+	$c->render(json => {
+		status    => 'ok',
+		context   => $context_string,
+		variables => \@variables,
+		cells     => \%cells,
+	});
 }
 
 1;

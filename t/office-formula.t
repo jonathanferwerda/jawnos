@@ -24,6 +24,10 @@ my $engine = read_file("$root/public/js/manager/office/07_formula.js");
 like( $engine, qr/function officeFormulaRecalc\(/, 'the engine recalculates a model' );
 like( $engine, qr/function officeFormulaParse\(/, 'the engine has a closed parser' );
 like( $engine, qr/function officeFormulaCellFromText\(/, 'typed text becomes a formula cell in one place' );
+like( $engine, qr/function officeFormulaFormatValue\(/, 'number formats render through one formatter' );
+like( $engine, qr/function officeFormulaFormatPresets\(/, 'the format presets are the engine\'s list' );
+like( $engine, qr/function officeFormulaSerialFromCivil\(/, 'civil dates convert to serials in one place' );
+like( $engine, qr/function officeFormulaCivilFromSerial\(/, 'serials convert back to civil dates' );
 unlike( $engine, qr/\beval\s*\(|new Function/, 'formulas are never evaluated as code' );
 
 my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
@@ -42,6 +46,10 @@ var officeFormulaIsFormula = ctx.officeFormulaIsFormula;
 var officeFormulaEditorText = ctx.officeFormulaEditorText;
 var officeFormulaCellText = ctx.officeFormulaCellText;
 var officeFormulaCellFromText = ctx.officeFormulaCellFromText;
+var officeFormulaSerialFromCivil = ctx.officeFormulaSerialFromCivil;
+var officeFormulaCivilFromSerial = ctx.officeFormulaCivilFromSerial;
+var officeFormulaFormatValue = ctx.officeFormulaFormatValue;
+var officeFormulaFormatPresets = ctx.officeFormulaFormatPresets;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -182,6 +190,77 @@ var m11 = model([sheet([[F('=SUM(A:A)'), F('=ABS(A1:A2)')]])]);
 calc(m11);
 eq(val(m11,0,0,0), '#REF!', 'a whole-column ref is #REF! in v1');
 eq(val(m11,0,0,1), '#VALUE!', 'a range in scalar context is #VALUE!');
+
+// text functions
+var m12 = model([sheet([
+	['hello', F('=LEN(A1)'), F('=LEFT(A1,2)'), F('=RIGHT(A1,2)'), F('=MID(A1,2,3)'), F('=MID(A1,10,2)'), F('=UPPER("aBc")'), F('=LOWER("AbC")')]
+])]);
+calc(m12);
+eq(val(m12,0,0,1), 5, 'LEN counts characters');
+eq(val(m12,0,0,2), 'he', 'LEFT takes from the front');
+eq(val(m12,0,0,3), 'lo', 'RIGHT takes from the end');
+eq(val(m12,0,0,4), 'ell', 'MID slices by position');
+eq(val(m12,0,0,5), '', 'MID past the end is empty');
+eq(val(m12,0,0,6), 'ABC', 'UPPER converts case');
+eq(val(m12,0,0,7), 'abc', 'LOWER converts case');
+
+var m13 = model([sheet([
+	[F('=CONCAT("a",1,TRUE)'), 'x', 'y', F('=CONCATENATE(B1:C1)'), F('=TRIM("  a  b  ")'), F('=LEN(123)'), F('=LEFT("abc",-0.5)'), F('=LEFT("abc",-1)')]
+])]);
+calc(m13);
+eq(val(m13,0,0,0), 'a1TRUE', 'CONCAT joins scalars as text');
+eq(val(m13,0,0,3), 'xy', 'CONCATENATE over a range matches CONCAT in this engine');
+eq(val(m13,0,0,4), 'a b', 'TRIM collapses spaces and edges');
+eq(val(m13,0,0,5), 3, 'LEN of a number is its digit count');
+eq(val(m13,0,0,6), '', 'LEFT with -0.5 truncates to zero characters');
+eq(val(m13,0,0,7), '#VALUE!', 'LEFT with a negative count is #VALUE!');
+
+// dates and serials (civil arithmetic, injected clock)
+eq(officeFormulaSerialFromCivil(2020, 1, 1, false), 43831, 'serial for 2020-01-01');
+eq(officeFormulaSerialFromCivil(1900, 2, 29, false), 60, 'serial 60 is the fictitious 1900-02-29');
+eq(officeFormulaSerialFromCivil(1904, 1, 1, true), 0, '1904 system starts at serial 0');
+var civ60 = officeFormulaCivilFromSerial(60, false);
+eq(civ60.y + '-' + civ60.m + '-' + civ60.d, '1900-2-29', 'serial 60 converts back to the fictitious day');
+var civNow = officeFormulaCivilFromSerial(43831, false);
+eq(civNow.y + '-' + civNow.m + '-' + civNow.d, '2020-1-1', 'serial 43831 converts back');
+
+var m14 = model([sheet([
+	[F('=DATE(2020,1,1)'), F('=DATE(1900,2,29)'), F('=DATE(2020,13,1)'), F('=DATE(2020,1,32)'), F('=DATE(2020,1,0)'), F('=TODAY()'), F('=NOW()')]
+])]);
+officeFormulaRecalc(m14, { full: true, today: { y: 2024, m: 2, d: 29 }, nowFrac: 0.5 });
+eq(val(m14,0,0,0), 43831, 'DATE(2020,1,1)');
+eq(val(m14,0,0,1), 60, 'DATE(1900,2,29) keeps the leap bug');
+eq(val(m14,0,0,2), 44197, 'DATE month 13 rolls into the next year');
+eq(val(m14,0,0,3), 43862, 'DATE day 32 rolls into February');
+eq(val(m14,0,0,4), 43830, 'DATE day 0 is the previous month end');
+eq(val(m14,0,0,5), 45351, 'TODAY uses the injected civil date');
+approx(val(m14,0,0,6), 45351.5, 'NOW is today plus the injected fraction');
+
+var m14b = { schema: 2, date1904: true, sheets: [sheet([[F('=DATE(1904,1,1)')]])] };
+calc(m14b);
+eq(val(m14b,0,0,0), 0, 'DATE in a 1904 workbook starts at 0');
+
+// number formats
+eq(officeFormulaFormatValue(1234.5, '#,##0.00', false), '1,234.50', 'grouping with two decimals');
+eq(officeFormulaFormatValue(1234.567, '#,##0', false), '1,235', 'rounding half away at the last digit');
+eq(officeFormulaFormatValue(0.1234, '0.0%', false), '12.3%', 'percent scales by a hundred');
+eq(officeFormulaFormatValue(-42, '$#,##0.00', false), '-$42.00', 'a negative currency leads with the minus');
+eq(officeFormulaFormatValue(43831, 'yyyy-mm-dd', false), '2020-01-01', 'a date pattern formats a serial');
+eq(officeFormulaFormatValue(43831.5, 'yyyy-mm-dd hh:mm', false), '2020-01-01 12:00', 'a datetime pattern splits the fraction');
+eq(officeFormulaFormatValue(0.75, 'hh:mm', false), '18:00', 'a time pattern formats the fraction');
+eq(officeFormulaFormatValue(12345, '0.00E+00', false), '1.23E+04', 'scientific notation');
+eq(officeFormulaFormatValue(60, 'yyyy-mm-dd', false), '1900-02-29', 'serial 60 displays the fictitious leap day');
+eq(officeFormulaFormatValue('abc', '@', false), 'abc', '@ substitutes text');
+eq(officeFormulaFormatValue('abc', '#,##0', false), 'abc', 'text under a numeric pattern stays raw');
+eq(officeFormulaFormatValue(5, '#,##0;(#,##0)', false), '5', 'an unsupported multi-section pattern falls back to General');
+eq(officeFormulaCellText({ v: 43831, fmt: 'yyyy-mm-dd' }, false), '2020-01-01', 'a formatted plain cell displays by its pattern');
+eq(officeFormulaCellText({ v: 0, f: '=1-1', fmt: '#,##0.00' }, false), '0.00', 'a formatted formula zero keeps its decimals');
+var fmtKept = officeFormulaCellFromText('=SUM(A1:A2)', { f: '=SUM(A1:A3)', v: 9, fmt: '#,##0' });
+eq(fmtKept.fmt, '#,##0', 'committing a new formula keeps the cell format');
+eq(fmtKept.v, '', 'a new formula text starts uncalculated even with a format');
+var fmtPlain = officeFormulaCellFromText('typed', { v: 'old', fmt: '@' });
+eq(fmtPlain.fmt, '@', 'editing a formatted plain cell keeps its format');
+eq(fmtPlain.v, 'typed', 'and takes the new text as its value');
 
 process.exit(fail ? 1 : 0);
 JS
