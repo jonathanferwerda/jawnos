@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4885 - qa: regenerate the nightly agent index (four new domain subs)
+- help: match the Power topic controls to the on-screen labels
+- jawncode: cache active lists, index app actions, cap the prompt
 - v0.1.4884 - pins: compile an unknown prompt with the Guide model
 - v0.1.4883 - help: declare the Guide's self-management actions as jawncode
 - v0.1.4882 - health: add the prosody source selector and the unattended rest hint
