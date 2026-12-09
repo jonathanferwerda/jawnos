@@ -1,7 +1,7 @@
 # Office — Writer, Spreadsheet and Presentation — roadmap
 
-**Status:** under way, 2026-12-09. Phase 0 (safety, dispatch and the read-only notice) is in
-the tree; Phase 1 is next.
+**Status:** under way, 2026-12-09. Phase 0 (safety, dispatch and the read-only notice) landed as
+v0.1.4926; Phase 1 is next.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -463,7 +463,7 @@ reclassification; the shared `jawnosOfficeReadOnly` notice; and `t/office-phase0
 **Landing note (2026-12-09).** The first wave was refused (`suite`) because the Stage results panel
 on `origin/working` still used `window.prompt`/`window.confirm`, which `t/255-house-confirm.t`
 rejects. The Stage fix landed on `working` as v0.1.4923 and `t/255` pins it; this branch was
-rebased onto that tip and re-enqueued.
+rebased onto that tip and landed as v0.1.4926.
 
 - Add the binary Office types and PDF to the single type map; map `office` and `pdf` to Office
   in Folders. CSV and TSV stay in the text editor until the Spreadsheet surface lands.

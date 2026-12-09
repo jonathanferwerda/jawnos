@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4929 - docs(office): mark phase 0 landed as v0.1.4926
 - v0.1.4928 - docs: record the TV rows, watch_tv scene and watch IR firmware
 - v0.1.4927 - watch: wake from a wrist raise while walking
 - v0.1.4926 - docs(office): record the phase 0 landing note and working rule
