@@ -161,6 +161,7 @@ our $known_appts = {
 	network => { icon => '/images/decipherable/server.png' },
 	notifications => { icon => '/images/decipherable/bell.png' },
 	ide => { icon => "/images/make believe/monitor.png" },
+	office_app => { icon => '/images/decipherable/file.png' },
 	gallery => { icon => "/images/decipherable/gallery.png" },
 	synth => { icon => "/images/decipherable/piano.png" },
 	editor => { icon => "/images/decipherable/love letter.png" },
