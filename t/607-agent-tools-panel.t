@@ -44,6 +44,7 @@ unlike $partial, qr/&subs::lang\(/, 'no new core label key is added';
 my $js = slurp(root() . '/public/js/manager/configure/15_agent_tools.js');
 my @routes = (
 	[ list    => '/manager/agent_tools' ],
+	[ request => '/manager/agent_tools/request' ],
 	[ build   => '/manager/agent_tools/build' ],
 	[ approve => '/manager/agent_tools/approve' ],
 	[ reject  => '/manager/agent_tools/reject' ],
@@ -70,6 +71,16 @@ like $js, qr/agentToolsDefinitionSource/, 'and has a helper that reads a definit
 like $js, qr/Definition source/, 'the definition source is labelled for review';
 like $partial, qr/definition/i, 'the card explains a definition';
 like $partial, qr/compiled/i, 'and says it is compiled and checked before approval';
+
+# The person's own Write a macro box: a source textarea and a Propose button
+# that post the definition to the real request route. It only files a row.
+like $partial, qr/id="agent_tools_source"/, 'the card has a macro source box';
+like $partial, qr/id="agent_tools_propose_source"/, 'and a Propose button';
+like $partial, qr/&subs::ui\('Write a macro'\)/, 'the box is labelled Write a macro';
+like $js, qr/agentToolsProposeSource/, 'the JS posts the source box';
+like $js, qr/kind: 'definition'/, 'it posts a definition';
+like $js, qr/macro_authoring_requires_fingerprint/, 'a locked new macro is named';
+like $js, qr/fingerprint/i, 'and the box says the fingerprint unlock is needed';
 
 # The part list in the index names the new part without renumbering the rest.
 my $configure_js = slurp(root() . '/public/js/manager/configure.js');

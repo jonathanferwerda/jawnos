@@ -2,9 +2,12 @@
 // The Guide may name a capability it does not have; it only proposes. The
 // Coding agent builds and tests a patch in a sandbox, and a person reviews it
 // here: Build a proposal, Approve a tested row, Reject it, Merge an approved
-// patch on the chosen machine, or Disable a merged binding. The list is
-// JSON; every field from a row is written with .text(), never as markup,
-// because a tool's name, spec, file list and test log are data.
+// patch on the chosen machine, or Disable a merged binding. A person may also
+// write a jawncode definition or a new macro in the Write a macro box; that only
+// files a proposed row, and the server, not this page, decides the fingerprint
+// unlock a new macro needs. The list is JSON; every field from a row is written
+// with .text(), never as markup, because a tool's name, spec, file list and test
+// log are data.
 function agentToolsT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
 }
@@ -15,6 +18,7 @@ var agentToolsCache = [];
 // table cannot drift apart unseen.
 var agentToolsRoutes = {
 	list: '/manager/agent_tools',
+	request: '/manager/agent_tools/request',
 	build: '/manager/agent_tools/build',
 	approve: '/manager/agent_tools/approve',
 	reject: '/manager/agent_tools/reject',
@@ -227,6 +231,38 @@ function agentToolsSay(text) {
 	$('#agent_tools_status').text(text || '');
 }
 
+function agentToolsSourceSay(text) {
+	$('#agent_tools_source_status').text(text || '');
+}
+
+// The person's own jawncode path. The server checks the fingerprint unlock and
+// files a `proposed` definition row; this never approves or merges anything. A
+// new macro on a locked screen is refused by name, so the box says how to unlock
+// rather than showing the raw domain code.
+function agentToolsProposeSource() {
+	var source = $('#agent_tools_source').val() || '';
+	if (!source.replace(/\s+/g, '').length) {
+		agentToolsSourceSay(agentToolsT('Type a jawncode source first.'));
+		return;
+	}
+	agentToolsSourceSay(agentToolsT('Working…'));
+	$.post(agentToolsRoutes.request, { kind: 'definition', source: source }, function(res) {
+		if (res && res.ok === 0) {
+			if (res.error === 'macro_authoring_requires_fingerprint') {
+				agentToolsSourceSay(agentToolsT('A source that declares a new macro needs the fingerprint unlock on this screen. Unlock it, then propose the source again.'));
+				return;
+			}
+			agentToolsSourceSay((res && (res.message || res.error)) || agentToolsT('The source was refused.'));
+			return;
+		}
+		agentToolsSourceSay(agentToolsT('Proposed. Approve it below when you are ready; nothing runs until you also Merge it.'));
+		$('#agent_tools_source').val('');
+		agentToolsRefresh();
+	}).fail(function() {
+		agentToolsSourceSay(agentToolsT('The source could not be sent.'));
+	});
+}
+
 function agentToolsRefresh() {
 	var box = $('#agent_tools_rows');
 	if (!box.length) { return; }
@@ -327,6 +363,8 @@ $(document).on('click', '.agent_tools_merge', function() {
 $(document).on('click', '.agent_tools_disable', function() {
 	agentToolsAct('disable', $(this).closest('.agent_tools_row').attr('data-uuid'));
 });
+
+$(document).on('click', '#agent_tools_propose_source', agentToolsProposeSource);
 
 // Opening the QA tab asks the list fresh; returning to a Plat window left on
 // it does too, rather than showing a row that moved while it was closed.

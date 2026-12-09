@@ -187,6 +187,14 @@ verify; a merge refuses a patch without both.
   unless the fingerprint path is chosen, so a Guide request for a new macro takes
   the patch path. An approved macro-authored record carries `macro_authoring => 1`
   and the executor recompiles with that flag, so its approved hash stays stable.
+- A person writes a new macro on the same path from the panel's **Write a macro**
+  box: `POST /manager/agent_tools/request` with `kind=definition` and `source`.
+  The controller passes `fingerprint => 1` to `agent_tool_create` only when the
+  screen is unlocked - `private_reachable_now()` and `private_revealed($device)`
+  for the request's device, the same check definition execution makes - never a
+  flag the request sets. A locked screen refuses a `defmacro` source as
+  `macro_authoring_requires_fingerprint` and files no row; an ordinary definition
+  with no `defmacro` is still accepted while locked.
 - Refused: an `app` term whose `app`/`do` is not a declared action; a `tool`
   term that is not a live Guide verb; a primitive outside a declared surface; a
   source without the `guide` surface; more than one top-level record; and
@@ -502,6 +510,10 @@ proposed gesture row a `request_tool` gesture would.
   defaults to the QA machine), Disable (merged binding, definition or gesture).
   Every button confirms first.
 - Text is `subs::ui()`; a new string is not a new core label.
+- The **Write a macro** box posts the jawncode source to
+  `/manager/agent_tools/request` as `kind=definition`. It files a `proposed` row
+  only; the panel never approves or merges it, and a locked screen keeps the
+  fingerprint sentence on the box.
 
 ## Guide integration
 
@@ -628,7 +640,8 @@ worked example of a Guide/controller write over shared app data.
   execution**). `compute` evaluates through the closed `compute_eval` and
   `run-command` runs its command; both need the fingerprint unlock. A definition
   may instantiate a checked-in house macro; authoring a new macro needs the
-  fingerprint at approval and otherwise takes the patch path. A definition is
+  fingerprint unlock on the panel's Write a macro box (the Guide's own request
+  otherwise takes the patch path). A definition is
   not offered over the peer rail unless its source declares `:peer`.
 - A plan is read-only: it cannot add a primitive, table or column, or use raw
   SQL. A question that needs one is still a patch.
@@ -664,6 +677,10 @@ worked example of a Guide/controller write over shared app data.
   fields, validator refusals, approve then merge into
   `__president/data_plan_rules`, `spec_hash`/drift, disable, and
   `agent_tool_active_plans`.
+- `t/764-agent-tools-macro-author.t` - the person's Write a macro path: a locked
+  screen refuses a `defmacro` source and files no row, an unlocked screen stores a
+  proposed definition carrying the source, an ordinary definition is still
+  accepted while locked, and the panel/JS carry the form and post the real route.
 - `t/58`, `t/91`, `t/11`, `t/99` must stay green.
 
 Run only your own test while iterating, then the scoped picker:

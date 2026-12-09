@@ -79,7 +79,7 @@ sub action_86201 {
 
 	# Scalar fields: a missing one is left out so the domain's own refusal names
 	# it rather than this layer inventing a value.
-	for my $key (qw(kind name words desc app scope device test_path base_version base_commit model requested_turn)) {
+	for my $key (qw(kind name words desc app scope device test_path base_version base_commit model requested_turn source definition)) {
 		my $value = $c->param($key);
 		$req->{$key} = $value if defined $value && length $value;
 	}
@@ -116,8 +116,29 @@ sub action_86201 {
 	}
 	$req->{'files'} = $files if ref $files eq 'HASH';
 
+	# New-macro authoring is a fingerprint path, and the unlock is a server fact, never
+	# a flag the request may set: the same check definition execution makes (a live
+	# grant on this screen, in a private place with no lockdown). A source that only
+	# declares an ordinary definition compiles without it; a source with a `defmacro`
+	# is refused by the domain as `macro_authoring_requires_fingerprint` and files no
+	# row. Ordinary definitions keep working while locked because the flag stays off.
+	if (($req->{'kind'} // '') eq 'definition') {
+		my $device = eval { &Manager::media_unlock_device($c) } || $subs::request_device_uuid || '';
+		my $unlocked = eval { &subs::private_reachable_now() } ? 1 : 0;
+		$unlocked = 0 unless eval { &subs::private_revealed($device) };
+		$req->{'fingerprint'} = 1 if $unlocked;
+	}
+
 	my $result = eval { &subs::agent_tool_create($req) };
-	$c->render(json => &agent_tools_answer($result, $@, 'the request could not be saved'));
+	my $answer = &agent_tools_answer($result, $@, 'the request could not be saved');
+	# The panel shows the domain code like every other refusal, but this one names a
+	# step the person can take, so it also carries a sentence in on-screen words.
+	if (ref $answer eq 'HASH'
+		&& ($answer->{'error'} // '') eq 'macro_authoring_requires_fingerprint') {
+		$answer->{'message'} = 'Writing a new macro needs the fingerprint unlock on this screen. '
+			. 'Unlock it, then propose the source again.';
+	}
+	$c->render(json => $answer);
 }
 
 # The local machine's signatorial and hostname, and whether a panel choice is

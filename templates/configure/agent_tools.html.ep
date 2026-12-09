@@ -51,6 +51,16 @@
 			<% } %>
 		</select>
 	</div>
+	<div class="cfg-row" style="margin-top:8px;">
+		<label for="agent_tools_source" style="font-weight:normal;"><%= &subs::ui('Write a macro') %></label>
+	</div>
+	<textarea id="agent_tools_source" class="agent_tools_source" rows="5" spellcheck="false"
+		style="width:100%;box-sizing:border-box;font-family:monospace;"
+		placeholder="<%= &subs::ui('Type or paste the jawncode for one capability. A source that declares a new macro needs the fingerprint unlock on this screen.') %>"></textarea>
+	<div class="cfg-row" style="margin-top:6px;">
+		<button type="button" id="agent_tools_propose_source" class="button"><%= &subs::ui('Propose') %></button>
+	</div>
+	<span id="agent_tools_source_status" class="cfg-note" style="display:block;margin:6px 0;white-space:pre-wrap;"></span>
 	<span id="agent_tools_status" class="cfg-note" style="display:block;margin:6px 0;white-space:pre-wrap;"></span>
 	<span id="agent_tools_review" class="cfg-note" style="display:block;margin:6px 0;white-space:pre-wrap;"></span>
 	<div id="agent_tools_rows" class="agent_tools_rows"><%= &subs::ui('Loading…') %></div>
