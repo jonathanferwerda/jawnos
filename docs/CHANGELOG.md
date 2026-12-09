@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4952 - face: trace the logo silhouette and fit the eyes/mouth
+- persona face: parametric Jawn rig and a Health portrait
 - v0.1.4951 - t: run the shell-bars and music-thumb tests exclusively
 - v0.1.4950 - persona: one House character behind the Guide; Health dark-mode tokens
 - v0.1.4949 - voice: mood prosody, breaths, and cloud TTS options

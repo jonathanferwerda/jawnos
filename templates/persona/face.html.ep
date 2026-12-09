@@ -22,20 +22,20 @@
 		<%# The one body path. The visible J, the mouth and the colour wash all
 		    reference it, so the silhouette is defined once. %>
 		<path id="thejawn-body-path"
-		      d="M 52 26 C 84 8 140 12 160 46 C 176 74 158 98 132 104 C 116 108 106 112 106 126 C 106 138 118 146 136 148 C 166 152 178 178 162 204 C 144 232 98 240 64 224 C 30 208 22 176 38 152 C 50 134 72 128 82 114 C 92 100 84 86 70 76 C 52 62 40 42 52 26 Z"/>
+		      d="M 145.9 4.0 L 150.9 4.0 L 155.0 4.4 L 158.5 5.3 L 162.9 7.4 L 168.3 10.9 L 173.0 15.3 L 177.1 20.7 L 179.8 25.5 L 181.1 29.8 L 181.8 34.4 L 182.0 39.4 L 181.7 43.7 L 180.8 47.3 L 179.7 50.6 L 178.2 53.3 L 176.3 56.2 L 174.2 59.3 L 170.7 63.0 L 166.0 67.5 L 158.1 72.9 L 146.9 79.1 L 134.7 84.8 L 121.6 90.0 L 114.2 94.0 L 112.5 96.8 L 112.0 100.1 L 112.9 104.0 L 114.2 106.7 L 115.9 108.2 L 120.4 108.5 L 127.7 107.6 L 134.5 107.3 L 140.7 107.5 L 145.0 108.2 L 147.4 109.2 L 149.5 110.6 L 151.2 112.4 L 152.8 114.8 L 154.3 118.1 L 155.3 121.6 L 155.7 125.5 L 155.4 129.1 L 154.3 132.6 L 150.5 137.5 L 144.1 144.0 L 140.9 148.0 L 140.9 149.5 L 141.9 153.2 L 144.1 159.2 L 145.3 165.5 L 145.5 171.9 L 145.2 177.8 L 144.3 183.2 L 142.9 188.9 L 141.0 194.9 L 139.2 199.7 L 137.7 203.1 L 134.5 208.3 L 129.6 215.1 L 124.5 220.9 L 119.4 225.7 L 114.4 229.2 L 109.7 231.6 L 104.5 233.4 L 98.9 234.7 L 93.0 235.6 L 86.8 236.0 L 79.5 235.8 L 71.1 234.9 L 63.4 233.5 L 56.6 231.6 L 49.1 228.4 L 41.2 223.9 L 34.3 218.3 L 28.5 211.6 L 24.0 204.9 L 20.8 198.3 L 18.8 193.2 L 18.2 189.8 L 18.0 185.8 L 18.2 181.3 L 18.8 177.1 L 19.9 173.2 L 21.7 168.9 L 24.3 164.2 L 30.4 157.7 L 40.1 149.6 L 47.6 144.1 L 53.0 141.3 L 58.1 138.2 L 62.8 134.7 L 66.9 131.2 L 70.3 127.5 L 72.4 124.0 L 73.0 120.5 L 73.0 117.8 L 72.4 115.9 L 71.2 114.2 L 69.5 112.7 L 66.5 112.2 L 62.2 112.6 L 57.3 113.8 L 51.9 115.7 L 47.9 116.7 L 45.1 116.7 L 41.5 115.5 L 37.2 113.1 L 33.2 109.6 L 29.6 104.8 L 27.2 100.9 L 26.1 97.6 L 25.5 94.2 L 25.3 90.5 L 26.0 85.7 L 27.8 79.7 L 30.6 73.3 L 34.4 66.7 L 37.5 62.1 L 39.9 59.5 L 44.4 55.6 L 51.1 50.4 L 58.2 45.6 L 65.7 41.1 L 70.4 38.1 L 72.4 36.6 L 73.2 35.6 L 73.0 35.2 L 75.0 33.6 L 79.0 30.8 L 84.4 27.3 L 91.1 23.2 L 100.3 18.2 L 112.1 12.2 L 120.6 8.4 L 125.8 6.9 L 132.1 5.6 L 139.7 4.5 Z"/>
 		<%# The counter is white paper and the mouth is a black cut, so the hole shows the backdrop and can be redrawn at any aperture. %>
 		<mask id="thejawn-mouth-mask" maskUnits="userSpaceOnUse" maskContentUnits="userSpaceOnUse"
 		      x="0" y="0" width="200" height="240" color-interpolation="sRGB">
 			<rect x="0" y="0" width="200" height="240" fill="#fff"/>
-			<path id="thejawn-mouth" data-cx="96" data-cy="172"
-			      d="M 78 172 Q 96 150 114 172 Q 96 194 78 172 Z" fill="#000"/>
+			<path id="thejawn-mouth" data-cx="93" data-cy="170"
+			      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z" fill="#000"/>
 		</mask>
 		<%# Each eye is clipped so the upper lid can slide down without painting on the J. %>
 		<clipPath id="thejawn-eye-clip-left" clipPathUnits="userSpaceOnUse">
-			<ellipse cx="92" cy="104" rx="17" ry="20"/>
+			<ellipse cx="86" cy="103" rx="8" ry="11"/>
 		</clipPath>
 		<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
-			<ellipse cx="128" cy="104" rx="17" ry="20"/>
+			<ellipse cx="104" cy="103" rx="8" ry="11"/>
 		</clipPath>
 	</defs>
 
@@ -50,49 +50,49 @@
 		<%# A soft colour-temperature wash, cut to the J and kept under the rim,
 		    eyes and outfit so it never paints a box on the backdrop or dulls the
 		    face: warm reads as --accent, cool as --line. %>
-		<use id="thejawn-warm" href="#thejawn-body-path" fill="var(--accent)"
+		<use id="thejawn-warm" href="#thejawn-body-path" fill="var(--accent, #2a7fa0)"
 		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
-		<use id="thejawn-cool" href="#thejawn-body-path" fill="var(--line)"
+		<use id="thejawn-cool" href="#thejawn-body-path" fill="var(--line, #3a3f47)"
 		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
 		<%# 2. The mouth rim, following the same counter so the hole keeps its ink line. %>
-		<path id="thejawn-mouth-rim" data-cx="96" data-cy="172"
-		      d="M 78 172 Q 96 150 114 172 Q 96 194 78 172 Z"
+		<path id="thejawn-mouth-rim" data-cx="93" data-cy="170"
+		      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z"
 		      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linejoin="round"/>
 
 		<%# 3. Eyes: sclera, pupil on a gaze target, upper lid, brow. %>
 		<g id="thejawn-eyes">
 			<g class="thejawn-eye" id="thejawn-eye-left">
-				<ellipse class="thejawn-sclera" cx="92" cy="104" rx="17" ry="20"
+				<ellipse class="thejawn-sclera" cx="86" cy="103" rx="8" ry="11"
 				         fill="var(--thejawn-white, #fff)"/>
 				<g clip-path="url(#thejawn-eye-clip-left)">
 					<g id="thejawn-pupil-left">
-						<circle id="thejawn-pupil-dot-left" cx="92" cy="104" r="7" fill="var(--thejawn-ink)"/>
-						<circle cx="89" cy="101" r="2.2" fill="var(--thejawn-white, #fff)"/>
+						<circle id="thejawn-pupil-dot-left" cx="86" cy="103" r="4.5" fill="var(--thejawn-ink)"/>
+						<circle cx="84" cy="100.5" r="1.5" fill="var(--thejawn-white, #fff)"/>
 					</g>
-					<rect id="thejawn-lid-left" x="72" y="82" width="40" height="46"
-					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -46)"/>
+					<rect id="thejawn-lid-left" x="76" y="81" width="20" height="34"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
 				</g>
-				<ellipse class="thejawn-sclera-outline" cx="92" cy="104" rx="17" ry="20"
-				         fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
-				<path id="thejawn-brow-left" d="M 78 78 Q 92 69 106 78"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3.5"
+				<ellipse class="thejawn-sclera-outline" cx="86" cy="103" rx="8" ry="11"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path id="thejawn-brow-left" d="M 79 88 Q 86 84 93 88"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
 				      stroke-linecap="round" opacity="0.35"/>
 			</g>
 			<g class="thejawn-eye" id="thejawn-eye-right">
-				<ellipse class="thejawn-sclera" cx="128" cy="104" rx="17" ry="20"
+				<ellipse class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
 				         fill="var(--thejawn-white, #fff)"/>
 				<g clip-path="url(#thejawn-eye-clip-right)">
 					<g id="thejawn-pupil-right">
-						<circle id="thejawn-pupil-dot-right" cx="128" cy="104" r="7" fill="var(--thejawn-ink)"/>
-						<circle cx="125" cy="101" r="2.2" fill="var(--thejawn-white, #fff)"/>
+						<circle id="thejawn-pupil-dot-right" cx="104" cy="103" r="4.5" fill="var(--thejawn-ink)"/>
+						<circle cx="102" cy="100.5" r="1.5" fill="var(--thejawn-white, #fff)"/>
 					</g>
-					<rect id="thejawn-lid-right" x="108" y="82" width="40" height="46"
-					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -46)"/>
+					<rect id="thejawn-lid-right" x="94" y="81" width="20" height="34"
+					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
 				</g>
-				<ellipse class="thejawn-sclera-outline" cx="128" cy="104" rx="17" ry="20"
-				         fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
-				<path id="thejawn-brow-right" d="M 114 78 Q 128 69 142 78"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3.5"
+				<ellipse class="thejawn-sclera-outline" cx="104" cy="103" rx="8" ry="11"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path id="thejawn-brow-right" d="M 97 88 Q 104 84 111 88"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
 				      stroke-linecap="round" opacity="0.35"/>
 			</g>
 		</g>
@@ -110,14 +110,14 @@
 			      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
 			<%# The head mirror: a strap across the brow and the mirror on the left. %>
 			<path d="M 50 50 C 84 32 130 30 160 44"
-			      fill="none" stroke="var(--accent)" stroke-width="8" stroke-linecap="round"/>
-			<circle cx="66" cy="53" r="17" fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="3"/>
+			      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="8" stroke-linecap="round"/>
+			<circle cx="66" cy="53" r="17" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2"/>
 			<circle cx="66" cy="53" r="6" fill="var(--thejawn-yellow, #fbea00)"
 			        stroke="var(--thejawn-ink)" stroke-width="2"/>
 			<%# The stethoscope, a tube over the coat and its chest piece. %>
 			<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
-			      fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round"/>
-			<circle cx="144" cy="197" r="8" fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+			      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
+			<circle cx="144" cy="197" r="8" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
 		</g>
 
 		<%# 5. Optional accessories. persona_face.js shows a group when its name
@@ -125,7 +125,7 @@
 		<g id="thejawn-accessories">
 			<g data-accessory="bowtie" style="display:none">
 				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
-				      fill="var(--accent)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 		</g>
 	</g>

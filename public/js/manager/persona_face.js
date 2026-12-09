@@ -236,8 +236,8 @@ function thejawnFaceApply(svg, params, opts) {
 
 	var gazeX = params.gaze ? params.gaze.x : 0;
 	var gazeY = params.gaze ? params.gaze.y : 0;
-	var pupilR = 7 * (Number(params.pupil) || 1);
-	var lidY = -46 + (Number(params.lidDroop) || 0) * 22 + (Number(params.blink) || 0) * 46;
+	var pupilR = 4.5 * (Number(params.pupil) || 1);
+	var lidY = -34 + (Number(params.lidDroop) || 0) * 14 + (Number(params.blink) || 0) * 34;
 	var sides = ['left', 'right'];
 	for (var i = 0; i < sides.length; i++) {
 		var side = sides[i];
@@ -252,11 +252,11 @@ function thejawnFaceApply(svg, params, opts) {
 		if (lid) { lid.setAttribute('transform', 'translate(0 ' + lidY.toFixed(2) + ')'); }
 		var brow = thejawnFaceById(svg, 'thejawn-brow-' + side);
 		if (brow) {
-			var bx = side === 'left' ? 92 : 128;
+			var bx = side === 'left' ? 86 : 104;
 			var angle = (side === 'left' ? 1 : -1) * (Number(params.valence) || 0) * 5;
 			var lift = -(Number(params.browRaise) || 0) * 5;
 			brow.setAttribute('transform',
-				'translate(0 ' + lift.toFixed(2) + ') rotate(' + angle.toFixed(2) + ' ' + bx + ' 78)');
+				'translate(0 ' + lift.toFixed(2) + ') rotate(' + angle.toFixed(2) + ' ' + bx + ' 88)');
 			brow.setAttribute('opacity', (0.35 + 0.65 * (Number(params.browRaise) || 0)).toFixed(2));
 		}
 	}
