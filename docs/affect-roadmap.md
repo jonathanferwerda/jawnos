@@ -82,7 +82,9 @@ notice the day before the person has to say it. Two halves matter and are differ
   and Any speaker machine keeps the speaker gate. A non-blocking per-machine `flock` spans the
   check, the speak and the marker, and a house-wide claim (`health/initiative_speak_claim`) is
   staked and re-read after a half-second settle before the words are spoken, so two speaker
-  machines no longer both speak.
+  machines no longer both speak. The same tick may instead speak one content line from the active
+  persona's agenda when the rest hint is silent and `__president/the_jawn_initiative` is on; it shares
+  the padlock, mute/silence, waking-window, day-marker and cross-machine claim gates.
 
 **Voice delivery (the output half).** `say_prosody` (Configure, Misc, Speech) picks Piper's delivery —
 Off, Natural, Warm, Calm, Excited or Sad — without changing the voice: `say_prosody_flags` sets its
@@ -97,9 +99,12 @@ also lists the text-to-speech models of every provider whose key is set (`ai_tts
 `lib/JawnOS/Domain/Evaluation.pm`), so a cloud voice (`say_voice_spec` engine `cloud`, routed in
 `say_speak` and `reply_pcm_8k`) can stand in for Piper; the engine stays a live mixer, so the post pass
 is ffmpeg. The Guide's own mood now selects one of these profiles: `TheJawnMood` keeps a bounded
-valence/arousal state (45-minute half-life) fed by turn verdicts and action results, and the
-`persona` Voice mood follows it. A named profile is a manual override, Off is a hard disable, and
-unset stays Off, so the link is opt-in (`docs/personality-roadmap.md`, slice 4).
+valence/arousal state (45-minute half-life) fed by turn verdicts, action results, greetings and the
+hour, and the `persona` Voice mood follows it. A named profile is a manual override, Off is a hard
+disable, and unset stays Off, so the link is opt-in (`docs/personality-roadmap.md`, slice 4). Cloud
+voices carry it only where the provider exposes delivery: `say_cloud_mood_options` sends OpenAI a
+`speed` and, on `gpt-4o-mini-tts`, `instructions`; Cloudflare Aura-2 exposes no speed or style, so
+its mood rides the text and the face.
 
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
 a heavier line for each day's average, and points marked red when the summary says the window is
@@ -123,9 +128,9 @@ controller asks for them at the point of use (`t/738` pins this).
    a half-second settle stops two machines that see each other's claim in time. Settings still
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The day marker is the final per-day guard.
-3. **The persona's mood is fed only by verdicts and action results.** Greetings, time of day and
-   the silent/quiet gates are not wired to `TheJawnMood` yet, and the mood is not shown outside the
-   face. See `docs/personality-roadmap.md` slice 4.
+3. **The persona's initiative is not yet learned.** The first cut speaks one agenda line a day
+   behind the existing gates, but acceptance and dismissal do not tune a daily budget, and the mood
+   is still shown only in Health and on the face. See `docs/personality-roadmap.md` slice 4.
 
 ## The Prolog / logic question — the resolver, first slice built
 

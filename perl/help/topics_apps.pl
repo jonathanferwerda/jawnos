@@ -437,8 +437,8 @@ $topic{'weather'} = {
 
 $topic{'health'} = {
 		title => 'Health', category => 'apps', app => 'health',
-		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js', 'public/js/manager/health_history.js', 'public/js/manager/health_appointments.js', 'public/js/manager/health_wear.js', 'public/js/manager/health_profile.js', 'public/js/manager/health_wardrobe.js', 'public/js/manager/health_search.js', 'public/js/manager/persona_face.js', 'templates/persona/face.html.ep' ],
-		controls => [ 'How are you feeling?', 'Now', 'History', 'Designate', 'Wardrobe', 'Appointments', 'Mood', 'Microphone for dictation', 'Wearing now', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear', 'Save body', 'Sex', 'Age', 'Height', 'Weight', 'Shoulders', 'Hips', 'Pant length', 'Appointment', 'Name', 'Kind', 'Bought', 'Cost', 'Add garment' ],
+		templates => [ 'templates/apps/health.html.ep', 'public/js/manager/health.js', 'public/js/manager/health_history.js', 'public/js/manager/health_appointments.js', 'public/js/manager/health_wear.js', 'public/js/manager/health_profile.js', 'public/js/manager/health_wardrobe.js', 'public/js/manager/health_search.js', 'public/js/manager/persona_editor.js', 'public/js/manager/persona_face.js', 'templates/persona/face.html.ep' ],
+		controls => [ 'How are you feeling?', 'Now', 'History', 'Designate', 'Wardrobe', 'Appointments', 'Mood', 'Guide', 'Microphone for dictation', 'Wearing now', 'Front', 'Back', 'Day', 'Week', 'Month', 'Year', 'Record', 'Clear', 'Save body', 'Sex', 'Age', 'Height', 'Weight', 'Shoulders', 'Hips', 'Pant length', 'Appointment', 'Name', 'Kind', 'Bought', 'Cost', 'Add garment', 'Who it is', 'Temperament', 'Axes', 'In this voice', 'Not this voice', 'Charter', 'Its own agenda', 'Version', 'Save draft', 'Preview', 'Promote', 'Revert', 'Add example' ],
 		verified => '2026-12-09',
 		summary => 'A body map of what you feel and what you wear: pains glow on a zone, moods colour the scene, garments carry their wear history, and the record is read by day, week, month or year.',
 		body => [
@@ -459,6 +459,9 @@ $topic{'health'} = {
 			'The body profile sits in Designate too: sex, age, height, weight, shoulders, hips and pant length. Each number may be written in its own unit - 5 ft 11 in, 180 cm, 172 lb, 78 kg, 32 in - and Save body converts it, so the outline redraws from the numbers the server kept. A field left empty falls back to the same measurement in your own person record, so the weight already logged there draws the body without being typed again.',
 			'Body settings, experiences, the wardrobe, the placements and the sessions are kept as JSON in settings under the health app, so Health never rewrites the appointments log: it starts and stops the sessions a designation asks for.',
 			'Appointments lists the appointments the house holds for the next ninety days - the same Up list the start menu shows, so the readings are left out. Press Place on one, then tap a body part and it is saved there; the body marks it with a dashed ring, and Clear takes it away. Private appointments stay hidden until the private grant is open: open Security and confirm with your fingerprint, and the window redraws.',
+			'Guide is the seventh pill and shows Jawn as a person: its portrait, name, its current mood, and a short line about what it is doing. Below that is a read-only monitor of the Guide\'s recent turns by surface - how many, how many landed, the average latency and the newest model - drawn from the Guide turns the house already keeps, not a second record.',
+			'Under the monitor is the editor. Name is required. Who it is and Temperament are prose. The six axes - warm, direct, funny, formal, wordy and quick to offer - are sliders that change how it speaks, never what it is allowed to do. In this voice / not this voice gives it example pairs, and Charter and Its own agenda take one line each; the agenda is what it has going on besides waiting to be asked.',
+			'Save draft keeps the editor as a new draft version without changing the active one. Preview shows the exact block each surface - Guide, associate, voice, peer and wrist - would receive. Promote makes the chosen version active, retires the one before it, and shares its agenda with the house. Revert brings an earlier version back. Only the owner who unlocks Health may tune the character; a helper or guardian grant is not part of this window yet.',
 		],
 		steps => [
 			'Open Health from the start menu and unlock it, as you would Gallery.',
@@ -470,6 +473,7 @@ $topic{'health'} = {
 			'On History, choose Day, Week, Month or Year, then Play to run the playhead across the span or drag the slider to a moment; the body lights each experience as it is reached.',
 			'Open Mood to read the day axis, the voice\'s energy and its daily average, the words\' own valence, and the short list of rest suggestions and recurrences the health logic draws from the week.',
 			'On Mood, choose which sounds may keep a reading under Which sounds the Mood chart may keep, tick Speak the rest hint once a day to let the Today page speak the rest suggestion, or untick it to keep it quiet, choose Any speaker machine or one machine under Machine that speaks the rest hint, and choose how the keyboard hears you under Microphone for dictation.',
+			'Open Guide to see the character and its turns, change the fields and sliders, press Save draft, then Preview to read the block each surface would get, then Promote to make the draft the active voice. Revert restores the version you choose.',
 		],
 		related => [ 'gallery', 'security' ]
 	};

@@ -185,10 +185,30 @@ sub _hint_claim_settle {
 	return;
 }
 
+# The persona's own one line for the day, or '' when there is nothing to say.
+# The agenda is a JSON array of short content lines kept under
+# __president/the_jawn_agenda; the day picks one deterministically. An absent,
+# empty or malformed array says nothing - never a synthesized "just checking
+# in" - and a non-string entry is skipped rather than spoken as a reference.
+sub _initiative_agenda_line {
+	my ($day) = @_;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_agenda', device => 'all' }) };
+	return '' unless defined $raw && !ref $raw && length $raw;
+	my $agenda = eval { decode_json($raw) };
+	return '' unless ref $agenda eq 'ARRAY' && scalar @$agenda;
+	my $num = defined $day && !ref $day ? "$day" : '';
+	$num =~ s/\D//g;
+	$num = 0 unless length $num;
+	my $line = $agenda->[ $num % scalar(@$agenda) ];
+	return (defined $line && !ref $line && length $line) ? "$line" : '';
+}
+
 # The house's one unprompted spoken turn: while Health derives a resting hint,
-# say it once a day without being addressed. Opt-in - the Health card writes
-# health/initiative_voice - and silent in a locked house or outside the waking
-# day. Everything that touches the store, the derivation or the speaker is
+# say it once a day without being addressed; or, when that hint is silent and the
+# persona's own switch is on, speak one agenda line instead. Never both. Opt-in -
+# the Health card writes health/initiative_voice and Configure writes
+# __president/the_jawn_initiative - and silent in a locked house or outside the
+# waking day. Everything that touches the store, the derivation or the speaker is
 # guarded: this runs on a background clock where a die would take the loop down.
 #
 # Two guards keep the house from saying it twice. A non-blocking flock on this
@@ -206,12 +226,15 @@ sub health_initiative_speak_tick {
 	my ($now) = @_;
 	$now = &subs::rightNow() unless defined $now && $now =~ /^\s*\d+(?:\.\d+)?\s*$/;
 
-	# The card's own switch. The save is a house row, so read that first and fall
-	# back to a legacy per-device row; absent or unreadable is off.
+	# Either switch may open the turn. The Health card's own switch carries the
+	# resting hint; the persona's switch (default off) carries its agenda line.
 	my $on = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice', device => 'all' }) };
 	$on = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice' }) }
 		unless defined $on && length $on;
-	return 0 unless defined $on && $on eq 'on';
+	my $health_on = (defined $on && $on eq 'on') ? 1 : 0;
+	my $persona = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_initiative', device => 'all' }) };
+	my $persona_on = (defined $persona && !ref $persona && $persona eq 'on') ? 1 : 0;
+	return 0 unless $health_on || $persona_on;
 
 	# The padlock is the house door; a padlock that cannot be read is treated as
 	# locked rather than guessed open. The slow loop is a child of the master,
@@ -273,12 +296,21 @@ sub health_initiative_speak_tick {
 		my $spoken = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_spoken_day', device => 'all' }) };
 		return 0 if defined $spoken && $spoken eq $day;
 
-		my $hint = eval {
-			&health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key });
-		};
-		return 0 unless ref $hint eq 'HASH'
-			&& $hint->{'ok'}
-			&& defined $hint->{'text'} && length $hint->{'text'};
+		# The rest hint is the Health card's own turn; only its switch asks for it.
+		# When it yields words they win. Otherwise the persona may speak one agenda
+		# line for the day, and only when its own switch is on.
+		my $line = '';
+		if ($health_on) {
+			my $hint = eval {
+				&health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key });
+			};
+			if (ref $hint eq 'HASH' && $hint->{'ok'}
+				&& defined $hint->{'text'} && length $hint->{'text'}) {
+				$line = $hint->{'text'};
+			}
+		}
+		$line = &_initiative_agenda_line($day) if !length $line && $persona_on;
+		return 0 unless length $line;
 
 		# The house-wide claim, staked before the words are spoken. Settings reach
 		# a peer asynchronously, so the day marker alone cannot keep two speaker
@@ -298,7 +330,7 @@ sub health_initiative_speak_tick {
 		# Mark the day only after the speaker accepted the words; a failed speak
 		# is retried on the next slot. Clearing the claim on a failed speak lets
 		# the next tick stake the day again instead of yielding to a stale claim.
-		unless (eval { &subs::say_it($hint->{'text'}); 1 }) {
+		unless (eval { &subs::say_it($line); 1 }) {
 			eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => '' }) };
 			return 0;
 		}

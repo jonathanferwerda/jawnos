@@ -135,6 +135,43 @@ sub say_prosody_flags {
 	);
 }
 
+# One short instruction line per profile, for the OpenAI models that accept
+# free-form delivery directions. Kept close to the Piper profiles' intent so the
+# local voice and the cloud voice colour the same mood the same way.
+my %say_cloud_mood_instructions = (
+	natural => 'Speak naturally and clearly, at an easy pace.',
+	warm    => 'Speak warmly, with a friendly, gentle tone.',
+	calm    => 'Speak calmly and slowly, with steady pauses.',
+	excited => 'Speak with bright, upbeat energy.',
+	sad     => 'Speak softly, with a low, subdued tone.',
+);
+
+# The mood options a cloud speech model understands, from the same profile the
+# local voice uses. Only OpenAI's speech endpoint takes these: a speed factor
+# derived from the profile's length_scale (a longer scale means slower speech),
+# and, for gpt-4o-mini-tts, a short delivery instruction. Everything else -
+# Groq, Cloudflare's MeloTTS and Deepgram Aura - gets an empty hash: those
+# providers expose no speed or style field, and a mood may not invent one.
+sub say_cloud_mood_options {
+	my ($model, $profile) = @_;
+	return {} unless defined $profile && !ref $profile && length $profile;
+	$profile = lc $profile;
+	my $p = $say_prosody_profiles{$profile};
+	return {} unless $p;
+	my ($provider, $real) = &subs::ai_tts_provider($model);
+	return {} unless defined $provider && $provider eq 'openai';
+	my $length = $p->{'length_scale'};
+	my $speed = (defined $length && $length > 0) ? 1 / $length : 1;
+	$speed = 0.9 if $speed < 0.9;
+	$speed = 1.1 if $speed > 1.1;
+	my %opts = ( speed => $speed );
+	if (defined $real && $real =~ /gpt-4o-mini-tts/) {
+		my $instructions = $say_cloud_mood_instructions{$profile};
+		$opts{'instructions'} = $instructions if defined $instructions && length $instructions;
+	}
+	return \%opts;
+}
+
 # How a mood is dressed once rendered, as one ffmpeg -af chain: trim rumble and
 # fizz, even the level, and warm the low mids a little. '' when the mood is off,
 # so the caller keeps the raw Piper clip. Offline only: the audio engine is a
@@ -436,7 +473,8 @@ sub say_speak {
 	# A cloud voice (Configure, Misc, Speech: the TTS options) synthesizes through
 	# the provider. On any failure the reply falls through to the house piper.
 	if (($spec->{'engine'} || '') eq 'cloud') {
-		my ($bytes, $mime, $err) = &subs::ai_text_to_speech_result($text, $spec->{'model'});
+		my ($bytes, $mime, $err) = &subs::ai_text_to_speech_result($text, $spec->{'model'},
+			&subs::say_cloud_mood_options($spec->{'model'}, &subs::say_prosody_profile()));
 		if (defined $bytes && length $bytes) {
 			my $tmp_dir = $gb::tmp_dir || JawnOS::Platform::Paths::tmp_dir();
 			my $in = $tmp_dir . '/jawn_say_cin_' . &subs::random_string_creator(10);
@@ -1043,7 +1081,8 @@ sub reply_pcm_8k {
 	my $pick = &subs::misc_setting('say_voice') || &subs::say_default_voice();
 	my $chosen = &subs::say_voice_spec($pick);
 	if ($chosen && (($chosen->{'engine'} || '') eq 'cloud')) {
-		my ($bytes, undef, $err) = &subs::ai_text_to_speech_result($text, $chosen->{'model'});
+		my ($bytes, undef, $err) = &subs::ai_text_to_speech_result($text, $chosen->{'model'},
+			&subs::say_cloud_mood_options($chosen->{'model'}, &subs::say_prosody_profile()));
 		if (defined $bytes && length $bytes) {
 			my $pcm = &transcode_pcm_8k($bytes);
 			return ($pcm, 'cloud:' . $chosen->{'model'}, undef) if defined $pcm && length $pcm;
@@ -1080,7 +1119,8 @@ sub reply_pcm_8k {
 	return ($peer, 'piper@peer', undef) if defined $peer && length $peer;
 	my $speech = &subs::reply_speech_model();
 	return (undef, undef, 'no piper here and no speech model is set (Configure, Plat, Audio)') unless length $speech;
-	my ($bytes, undef, $err) = &subs::ai_text_to_speech_result($text, $speech);
+	my ($bytes, undef, $err) = &subs::ai_text_to_speech_result($text, $speech,
+		&subs::say_cloud_mood_options($speech, &subs::say_prosody_profile()));
 	return (undef, undef, $err || 'the speech model returned nothing') unless defined $bytes && length $bytes;
 	my $pcm = &transcode_pcm_8k($bytes);
 	return (undef, undef, 'the speech audio could not be transcoded (ffmpeg)') unless defined $pcm && length $pcm;

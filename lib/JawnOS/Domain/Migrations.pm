@@ -1181,7 +1181,30 @@ sub update_database($data) {
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_stage_device on stage_device (name, room)',
-		'create index if not exists idx2_stage_device on stage_device (name)'
+		'create index if not exists idx2_stage_device on stage_device (name)',
+		# The House persona, one row per version (docs/personality-roadmap.md,
+		# "The persona record"). Only the active row reaches a prompt; the JSON
+		# columns carry the axes, examples, charter and agenda, and created/
+		# created_by/promoted_by record the people (or machines) who wrote it.
+		'create table if not exists persona (
+			uuid VARCHAR(255) unique,
+			version INTEGER,
+			status VARCHAR(25),
+			name VARCHAR(255),
+			self_description LONGTEXT,
+			temperament LONGTEXT,
+			axes LONGTEXT,
+			examples LONGTEXT,
+			charter LONGTEXT,
+			agenda LONGTEXT,
+			created VARCHAR(25),
+			created_by VARCHAR(255),
+			promoted_by VARCHAR(255),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_persona on persona (status)',
+		'create index if not exists idx2_persona on persona (version)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

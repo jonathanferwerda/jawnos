@@ -1010,21 +1010,42 @@ sub ai_tts_provider {
 }
 
 # The OpenAI-compatible /audio/speech payload: the model, the words, a voice the
-# provider names, and the format the caller asked for.
+# provider names, and the format the caller asked for. OpenAI also accepts a
+# speed factor and, on gpt-4o-mini-tts, free-form delivery instructions; those
+# are honoured only for OpenAI, never for Groq, which shares the shape but not
+# the fields.
 sub ai_tts_openai_payload {
 	my ($provider, $real, $text, $opts) = @_;
 	$opts ||= {};
 	my $voice = $opts->{'voice'} || (($provider eq 'groq') ? 'hannah' : 'alloy');
-	return {
+	my $payload = {
 		model           => $real,
 		input           => $text,
 		voice           => $voice,
 		response_format => ($opts->{'format'} || 'wav'),
 	};
+	if ($provider eq 'openai') {
+		if (defined $opts->{'speed'} && !ref $opts->{'speed'}
+			&& "$opts->{'speed'}" =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/) {
+			my $speed = $opts->{'speed'} + 0;
+			$speed = 0.25 if $speed < 0.25;
+			$speed = 4 if $speed > 4;
+			$payload->{'speed'} = $speed;
+		}
+		if (defined $real && $real =~ /gpt-4o-mini-tts/
+			&& defined $opts->{'instructions'} && !ref $opts->{'instructions'}
+			&& length $opts->{'instructions'}) {
+			$payload->{'instructions'} = "$opts->{'instructions'}";
+		}
+	}
+	return $payload;
 }
 
 # The Cloudflare Workers AI speech payload. MeloTTS takes prompt + lang; the
 # Deepgram Aura models take text; anything else gets the common prompt field.
+# Aura-2 exposes speaker/text/encoding/container/sample-rate/bit-rate only: it
+# has no speed or style field, and its pacing comes from the text itself. Do not
+# invent a speaker-per-mood here.
 sub ai_tts_cloudflare_payload {
 	my ($model, $text) = @_;
 	my $m = lc($model || '');

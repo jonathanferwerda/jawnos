@@ -57,6 +57,23 @@ my $body = {
 	initiative_machine => 'Kitchen',
 	dictate_mic => 'native',
 	health_logic => { ok => 0, error => 'locked' },
+	persona => {
+		name => 'Jawn',
+		self_description => 'I am the voice of this House.',
+		temperament => 'Steady and a little wry.',
+		axes => { warmth => 0.7, directness => 0.6, humor => 0.35, formality => 0.25, verbosity => 0.4, initiative => 0.2 },
+		examples => [ { yes => 'In voice', no => 'Not voice' } ],
+		charter => [ 'Never lie.' ],
+		agenda => [ 'Reading the week.' ],
+	},
+	persona_versions => [
+		{ uuid => 'pv2', version => 2, status => 'draft', name => 'Jawn draft', axes => {}, examples => [], charter => [], agenda => [] },
+		{ uuid => 'pv1', version => 1, status => 'active', name => 'Jawn', axes => {}, examples => [], charter => [], agenda => [] },
+	],
+	persona_active_uuid => 'pv1',
+	persona_mood => 'curious',
+	persona_doing => 'Reading the week.',
+	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 };
 
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
@@ -75,6 +92,25 @@ like($html // '', qr/data-pill="appointments"/, 'the Appointments pill is drawn'
 like($html // '', qr/id="health_appointments"/, 'the Appointments panel is drawn');
 like($html // '', qr/data-pill="mood"/, 'the Mood pill is drawn');
 like($html // '', qr/id="health_mood"/, 'the Mood panel is drawn');
+like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
+like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
+like($html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
+like($html // '', qr/id="persona_self_description"/, 'the self description is editable');
+like($html // '', qr/id="persona_temperament"/, 'the temperament is editable');
+like($html // '', qr/id="persona_axis_warmth"/, 'the axes are sliders');
+like($html // '', qr/id="persona_axis_initiative"/, 'every axis has a slider');
+like($html // '', qr/id="persona_examples"/, 'the example pairs are editable');
+like($html // '', qr/id="persona_charter"/, 'the charter is editable');
+like($html // '', qr/id="persona_agenda"/, 'the agenda is editable');
+like($html // '', qr/id="persona_save"/, 'a draft can be saved');
+like($html // '', qr/id="persona_preview"/, 'the draft can be previewed');
+like($html // '', qr/id="persona_promote"/, 'a version can be promoted');
+like($html // '', qr/id="persona_revert"/, 'an earlier version can be restored');
+like($html // '', qr/id="persona_versions"/, 'the versions are selectable');
+like($html // '', qr/<option value="pv1"[^>]*selected/, 'the active version is selected');
+like($html // '', qr/test-model/, 'the monitor names the model by surface');
+like($html // '', qr/Reading the week\./, 'the doing line reaches the panel');
+like($html // '', qr/curious/, 'the current mood reaches the panel');
 like($html // '', qr/id="health_prosody"/, 'the prosody log reaches the page');
 like($html // '', qr/id="health_appointment_zones"/, 'the placement map reaches the page');
 like($html // '', qr/id="health_clothing"/, 'the clothing list reaches the page');

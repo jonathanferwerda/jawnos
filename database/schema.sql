@@ -851,3 +851,30 @@ CREATE TABLE IF NOT EXISTS stage_device (
 );
 CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room);
 CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name);
+
+-- The House persona, one row per version (docs/personality-roadmap.md, "The
+-- persona record"). Only the row with status 'active' reaches a prompt, so
+-- promotion is one write and rollback is one write. The JSON columns carry the
+-- six axes, the "in this voice / not this voice" pairs, the charter and the
+-- persona's own agenda. created/created_by record who wrote a version and
+-- promoted_by who activated it. The built-in default still answers when the
+-- table is empty, so the feature works with no seed.
+CREATE TABLE IF NOT EXISTS persona (
+	uuid VARCHAR(255) unique,
+	version INTEGER,
+	status VARCHAR(25),
+	name VARCHAR(255),
+	self_description LONGTEXT,
+	temperament LONGTEXT,
+	axes LONGTEXT,
+	examples LONGTEXT,
+	charter LONGTEXT,
+	agenda LONGTEXT,
+	created VARCHAR(25),
+	created_by VARCHAR(255),
+	promoted_by VARCHAR(255),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_persona ON persona (status);
+CREATE INDEX IF NOT EXISTS idx2_persona ON persona (version);

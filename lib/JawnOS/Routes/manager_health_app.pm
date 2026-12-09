@@ -16,6 +16,13 @@ sub routes {
 	[92323, 'post', '/manager/wellness/wardrobe', 'action_92323'],
 	[92327, 'get', '/manager/wellness/search', 'action_92327'],
 	[92331, 'post', '/manager/wellness/appointments', 'action_92331'],
+	# The Guide pill: read the persona and its versions, save a draft, preview the
+	# composed block per surface, promote a version, revert to an earlier one.
+	[92335, 'get', '/manager/wellness/persona', 'action_92335'],
+	[92339, 'post', '/manager/wellness/persona/save', 'action_92339'],
+	[92343, 'post', '/manager/wellness/persona/preview', 'action_92343'],
+	[92347, 'post', '/manager/wellness/persona/promote', 'action_92347'],
+	[92351, 'post', '/manager/wellness/persona/revert', 'action_92351'],
 	);
 }
 

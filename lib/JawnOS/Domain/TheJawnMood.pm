@@ -117,6 +117,34 @@ sub the_jawn_mood_step {
 	};
 }
 
+# A small bias by the house's local hour, so the same state reads a little
+# brighter at breakfast and a little lower late at night. Pure and bounded: the
+# state is clamped first and again after the delta, so a bias can never push it
+# past the edges. An hour outside 0..23 is folded back into the day.
+sub the_jawn_mood_hour_bias {
+	my ($state, $hour) = @_;
+	my $normal = the_jawn_mood_normalize($state);
+	my $h = $number->($hour);
+	return $normal unless defined $h;
+	$h = int($h) % 24;
+	my ($dv, $da) = (0, 0);
+	if ($h >= 6 && $h <= 9) {
+		($dv, $da) = (0.02, 0.04);       # breakfast: a lift
+	}
+	elsif ($h >= 17 && $h <= 21) {
+		($dv, $da) = (0.01, -0.02);      # evening: a little warmer, a little lower
+	}
+	elsif ($h >= 22 || $h <= 5) {
+		($dv, $da) = (-0.03, -0.06);     # night: quieter and dimmer
+	}
+	# 10..16 is the neutral middle of the day: no change.
+	return {
+		valence => $clamp_valence->($normal->{'valence'} + $dv),
+		arousal => $clamp_arousal->($normal->{'arousal'} + $da),
+		updated => $normal->{'updated'},
+	};
+}
+
 sub the_jawn_mood_name {
 	my ($state) = @_;
 	my $normal = the_jawn_mood_normalize($state);
@@ -142,7 +170,7 @@ sub the_jawn_mood_voice_for {
 }
 
 sub the_jawn_mood_read {
-	my ($now) = @_;
+	my ($now, $hour) = @_;
 	my $moment = $number->($now);
 	unless (defined $moment) {
 		# rightNow() is epoch milliseconds; the half-life is in seconds.
@@ -161,9 +189,13 @@ sub the_jawn_mood_read {
 	my $state = (defined $raw && !ref $raw && length $raw)
 		? eval { JSON::PP::decode_json($raw) }
 		: undef;
-	return the_jawn_mood_neutral($moment)
-		unless ref $state eq 'HASH';
-	return the_jawn_mood_decay($state, $moment);
+	my $base = (ref $state eq 'HASH')
+		? the_jawn_mood_decay($state, $moment)
+		: the_jawn_mood_neutral($moment);
+	# The hour is a caller's choice: supplied means bias the read by that hour,
+	# absent means leave it alone. That keeps a direct unit read deterministic.
+	return $base unless defined $hour && !ref $hour;
+	return the_jawn_mood_hour_bias($base, $hour);
 }
 
 sub the_jawn_mood_write {
@@ -184,7 +216,19 @@ sub the_jawn_mood_write {
 
 sub the_jawn_mood_event {
 	my ($event, $now) = @_;
-	my $state = the_jawn_mood_read($now);
+	my $moment = $number->($now);
+	# An explicit moment is a test seam: read it without the hour bias so a
+	# supplied state and stamp stay deterministic. The default path (no moment)
+	# is production and follows the house's local hour.
+	my $hour;
+	unless (defined $moment) {
+		my $ms = eval { &subs::rightNow() };
+		$moment = defined $ms ? $ms / 1000 : time();
+		$moment = $number->($moment);
+		$moment = 0 unless defined $moment;
+		$hour = (localtime(int($moment)))[2];
+	}
+	my $state = the_jawn_mood_read($moment, $hour);
 	my $next = the_jawn_mood_step($state, $event, $state->{'updated'});
 	the_jawn_mood_write($next);
 	return $next;
@@ -192,7 +236,12 @@ sub the_jawn_mood_event {
 
 sub the_jawn_mood_voice {
 	my $voice = eval {
-		my $state = the_jawn_mood_read();
+		my $ms = eval { &subs::rightNow() };
+		my $moment = defined $ms ? $ms / 1000 : time();
+		$moment = $number->($moment);
+		$moment = 0 unless defined $moment;
+		my $hour = (localtime(int($moment)))[2];
+		my $state = the_jawn_mood_read($moment, $hour);
 		the_jawn_mood_voice_for($state);
 	};
 	return (defined $voice && length $voice) ? $voice : 'natural';

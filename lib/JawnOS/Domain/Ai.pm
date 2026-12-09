@@ -2624,6 +2624,9 @@ sub _voice_brain_turn {
 	# command) may open with the Handbook's Today hint, and only while the house
 	# gate is open; the hint writes nothing and is not re-derived here.
 	if (&subs::_voice_health_greeting($text) && !&subs::_voice_health_interest($text)) {
+		# A greeting turn is the person saying hello: let it nudge the persona's
+		# mood a little. Best-effort, once per turn, and never fatal to the turn.
+		eval { &subs::the_jawn_mood_event('greeting') };
 		my $unlocked = eval { !&Manager::padlock_global_locked() };
 		if ($unlocked) {
 			my $hint = eval { &subs::health_initiative_hint({ allow => 1, now => &subs::rightNow() }) } || {};

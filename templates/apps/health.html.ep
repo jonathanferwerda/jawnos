@@ -22,6 +22,7 @@
 <% my $zones_json = encode_json($appointment_zones); %>
 <% my $clothing_json = encode_json($clothing); %>
 <% my $wardrobe_json = encode_json($ward); $wardrobe_json =~ s{<}{\\u003c}g; %>
+<% my $persona_versions_json = encode_json($persona_versions || []); $persona_versions_json =~ s{<}{\\u003c}g; %>
 <%# One canonical read of the Health logic for the window: the projection reuses
     the derivation the route already made, so the readout and any JavaScript see
     the same facts the voice, Guide, associate, peer and wrist read. %>
@@ -147,6 +148,25 @@
    the rest of the panel flow exactly as they did before. */
 #health .health_thejawn { width: 74px; height: 89px; margin: 0 auto 2px auto; }
 #health .health_thejawn svg { display: block; width: 100%; height: 100%; }
+/* The Guide pill: the character as a person, its read-only monitor and the
+   draft/active editor. Kept compact so the panel fits beside the body. */
+#health .health_guide_person { display: flex; gap: 10px; align-items: center; margin-bottom: 6px; }
+#health .health_guide_face { width: 74px; height: 89px; flex: 0 0 auto; }
+#health .health_guide_face svg { display: block; width: 100%; height: 100%; }
+#health .health_guide_name { font-size: 18px; font-weight: bold; }
+#health .health_guide_mood { font-size: 12px; opacity: 0.8; }
+#health .health_guide_doing { font-size: 13px; margin-top: 2px; }
+#health .health_guide_monitor { font-size: 12px; margin: 2px 0 6px; }
+#health .health_guide_monitor table { width: 100%; border-collapse: collapse; }
+#health .health_guide_monitor th, #health .health_guide_monitor td { text-align: left; padding: 2px 6px; border-bottom: 1px solid var(--line, rgba(0,0,0,0.2)); }
+#health .health_persona_field { display: flex; flex-direction: column; gap: 2px; font-size: 12px; margin: 4px 0; }
+#health .health_persona_field input, #health .health_persona_field textarea, #health .health_persona_field select { font: inherit; font-size: 14px; padding: 4px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
+#health .health_persona_field textarea { min-height: 54px; resize: vertical; }
+#health .health_persona_axis { display: grid; grid-template-columns: 90px 1fr; gap: 6px; align-items: center; font-size: 12px; }
+#health .health_persona_example { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 2px 0; }
+#health .health_persona_example input { font: inherit; font-size: 13px; padding: 3px 6px; border-radius: 6px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
+#health .health_persona_preview { font-size: 12px; white-space: pre-wrap; background: var(--panel-2); border-radius: 6px; padding: 6px; margin-top: 6px; }
+#health .health_persona_preview h4 { margin: 6px 0 2px 0; font-size: 12px; opacity: 0.8; }
 #health .health_mood_chart { width: 100%; height: 190px; }
 #health .health_mood_chart svg { display: block; width: 100%; height: 100%; }
 #health .health_mood_line { fill: none; stroke: #2b6; stroke-width: 2; }
@@ -258,6 +278,7 @@
 		<button type="button" class="health_pill" data-pill="wardrobe" role="tab"><%= &subs::ui('Wardrobe') %></button>
 		<button type="button" class="health_pill" data-pill="appointments" role="tab"><%= &subs::ui('Appointments') %></button>
 		<button type="button" class="health_pill" data-pill="mood" role="tab"><%= &subs::ui('Mood') %></button>
+		<button type="button" class="health_pill" data-pill="guide" role="tab"><%= &subs::ui('Guide') %></button>
 	</div>
 	<div class="health_bar health_subject_bar">
 		<label class="health_subject_label" for="health_subject"><%= &subs::ui('How are you feeling?') %></label>
@@ -430,7 +451,103 @@
 			</select>
 		</div>
 	</div>
-	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
+	<div id="health_guide" class="health_panel" hidden>
+<% my $gp = ref $persona eq 'HASH' ? $persona : {};
+   my $gm = ref $guide_monitor eq 'HASH' ? $guide_monitor : { turns => 0, surfaces => [] };
+   my $gname = (defined $gp->{name} && length $gp->{name}) ? $gp->{name} : 'Jawn';
+   my $gdoing = (defined $persona_doing && length $persona_doing) ? $persona_doing : ($gp->{self_description} || '');
+   my $gmood = (defined $persona_mood && length $persona_mood) ? $persona_mood : 'calm';
+   my $gaxes = ref $gp->{axes} eq 'HASH' ? $gp->{axes} : {};
+   my $gexamples = ref $gp->{examples} eq 'ARRAY' ? $gp->{examples} : [];
+   $gexamples = [ {} ] unless @{$gexamples};
+   my $gcharter = ref $gp->{charter} eq 'ARRAY' ? $gp->{charter} : [];
+   my $gagenda = ref $gp->{agenda} eq 'ARRAY' ? $gp->{agenda} : [];
+   my @gsurfaces = @{ $gm->{surfaces} || [] };
+   my %gaxis_words = (
+		warmth => 'Warm', directness => 'Direct', humor => 'Funny',
+		formality => 'Formal', verbosity => 'Wordy', initiative => 'Quick to offer',
+   );
+%>
+		<div class="health_guide_person">
+			<div id="health_guide_face" class="health_guide_face" data-mood="<%= $gmood %>">
+				<%= include 'persona/face' %>
+			</div>
+			<div class="health_guide_words">
+				<div class="health_guide_name" id="health_guide_name"><%= $gname %></div>
+				<div class="health_guide_mood"><%= &subs::ui('Mood') %>: <span id="health_guide_mood"><%= $gmood %></span></div>
+				<div class="health_guide_doing" id="health_guide_doing"><%= $gdoing %></div>
+			</div>
+		</div>
+		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface. This reads the existing Guide turns; it is not a new record.') %></div>
+		<div class="health_guide_monitor" id="health_guide_monitor">
+<% if (@gsurfaces) { %>
+			<table>
+				<thead><tr><th><%= &subs::ui('Surface') %></th><th><%= &subs::ui('Turns') %></th><th><%= &subs::ui('Landed') %></th><th><%= &subs::ui('Latency') %></th><th><%= &subs::ui('Model') %></th></tr></thead>
+				<tbody>
+<% foreach my $gs ( @gsurfaces ) { next unless ref $gs eq 'HASH'; %>
+					<tr><td><%= $gs->{surface} || '' %></td><td><%= $gs->{turns} || 0 %></td><td><%= $gs->{ok} || 0 %></td><td><%= defined $gs->{latency_ms} ? $gs->{latency_ms} . ' ms' : '-' %></td><td><%= $gs->{model} || '-' %></td></tr>
+<% } %>
+				</tbody>
+			</table>
+<% } else { %>
+			<div class="health_note"><%= &subs::ui('No Guide turns recorded yet.') %></div>
+<% } %>
+		</div>
+		<div class="health_note"><%= &subs::ui('Tune the character. Save a draft, preview it on each surface, then promote it. Revert restores an earlier version. Only the owner who unlocks Health may do this.') %></div>
+		<div class="health_guide_editor" id="health_guide_editor">
+			<label class="health_persona_field"><span><%= &subs::ui('Name') %></span>
+				<input type="text" id="persona_name" maxlength="120" value="<%= $gname %>">
+			</label>
+			<label class="health_persona_field"><span><%= &subs::ui('Who it is') %></span>
+				<textarea id="persona_self_description"><%= $gp->{self_description} || '' %></textarea>
+			</label>
+			<label class="health_persona_field"><span><%= &subs::ui('Temperament') %></span>
+				<textarea id="persona_temperament"><%= $gp->{temperament} || '' %></textarea>
+			</label>
+			<div class="health_note"><%= &subs::ui('Axes') %></div>
+<% foreach my $gaxis (qw(warmth directness humor formality verbosity initiative)) { my $gv = (defined $gaxes->{$gaxis} && $gaxes->{$gaxis} =~ /^-?\d+(?:\.\d+)?$/) ? $gaxes->{$gaxis} : 0.5; %>
+			<label class="health_persona_axis"><span><%= &subs::ui($gaxis_words{$gaxis}) %></span>
+				<input type="range" min="0" max="1" step="0.05" id="persona_axis_<%= $gaxis %>" data-axis="<%= $gaxis %>" value="<%= $gv %>">
+			</label>
+<% } %>
+			<div class="health_note"><%= &subs::ui('In this voice / not this voice') %></div>
+			<div id="persona_examples">
+<% foreach my $ge ( @{$gexamples} ) { my $eh = ref $ge eq 'HASH' ? $ge : {}; %>
+				<div class="health_persona_example">
+					<input type="text" class="persona_example_yes" maxlength="400" placeholder="<%= &subs::ui('In this voice') %>" value="<%= $eh->{yes} || '' %>">
+					<input type="text" class="persona_example_no" maxlength="400" placeholder="<%= &subs::ui('Not this voice') %>" value="<%= $eh->{no} || '' %>">
+				</div>
+<% } %>
+			</div>
+			<div class="health_actions">
+				<button type="button" class="health_action" id="persona_example_add"><%= &subs::ui('Add example') %></button>
+			</div>
+			<label class="health_persona_field"><span><%= &subs::ui('Charter, one line each') %></span>
+				<textarea id="persona_charter"><%= join("\n", @{$gcharter}) %></textarea>
+			</label>
+			<label class="health_persona_field"><span><%= &subs::ui('Its own agenda, one line each') %></span>
+				<textarea id="persona_agenda"><%= join("\n", @{$gagenda}) %></textarea>
+			</label>
+			<label class="health_persona_field"><span><%= &subs::ui('Version') %></span>
+				<select id="persona_versions" class="health_input">
+<% foreach my $gver ( @{ $persona_versions || [] } ) { next unless ref $gver eq 'HASH'; my $gs = $gver->{status} || 'draft'; my $gselected = (defined $persona_active_uuid && ($gver->{uuid} || '') eq $persona_active_uuid) ? ' selected' : ''; %>
+					<option value="<%= $gver->{uuid} || '' %>" data-status="<%= $gs %>"<%= $gselected %>>v<%= $gver->{version} || 0 %> <%= $gs %></option>
+<% } %>
+				</select>
+			</label>
+			<div class="health_actions">
+				<button type="button" class="health_action" id="persona_save"><%= &subs::ui('Save draft') %></button>
+				<button type="button" class="health_action" id="persona_preview"><%= &subs::ui('Preview') %></button>
+				<button type="button" class="health_action" id="persona_promote"><%= &subs::ui('Promote') %></button>
+				<button type="button" class="health_action" id="persona_revert"><%= &subs::ui('Revert') %></button>
+			</div>
+			<div class="health_note" id="persona_note" role="status" aria-live="polite"></div>
+			<div class="health_persona_preview" id="persona_preview_out" hidden></div>
+		</div>
+	</div>
+		<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
+	<script type="application/json" id="health_persona_versions_json"><%== $persona_versions_json %></script>
+	<script type="application/json" id="health_persona_active_json"><%== encode_json($persona_active_uuid || '') %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
 	<script type="application/json" id="health_appointment_zones"><%== $zones_json %></script>
 	<script type="application/json" id="health_clothing"><%== $clothing_json %></script>

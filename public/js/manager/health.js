@@ -865,12 +865,12 @@ function healthSyncViewChips() {
 }
 
 function healthShowPill(pill) {
-	var allowed = { now: 1, history: 1, designate: 1, wardrobe: 1, appointments: 1, mood: 1 };
+	var allowed = { now: 1, history: 1, designate: 1, wardrobe: 1, appointments: 1, mood: 1, guide: 1 };
 	if (!allowed[pill]) { pill = 'now'; }
 	healthPill = pill;
 	$('#health .health_pill').removeClass('health_pill_on')
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
-	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood').attr('hidden', 'hidden');
+	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
 	$('#health_' + pill).removeAttr('hidden');
 	if (typeof healthPillChanged === 'function') { healthPillChanged(pill); }
 	if (pill === 'history') { healthRenderHistory(); }
@@ -878,6 +878,7 @@ function healthShowPill(pill) {
 	if (pill === 'wardrobe' && typeof healthWardrobeShow === 'function') { healthWardrobeShow(); }
 	if (pill === 'appointments' && typeof healthAppointmentsShow === 'function') { healthAppointmentsShow(); }
 	if (pill === 'mood') { healthRenderMood(); }
+	if (pill === 'guide' && typeof personaEditorInit === 'function') { personaEditorInit(); }
 }
 
 function healthSave(options) {

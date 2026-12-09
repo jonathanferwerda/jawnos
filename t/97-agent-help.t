@@ -128,6 +128,8 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	for my $section (qw(apps tables routes helpers firmware)) {
 		like($generated, qr/^## \Q$section\E$/m, "the index has a $section section");
 	}
+	# The Guide pill's persona editor and its source add a row to the index; the
+	# ceiling carries one more app surface.
 	cmp_ok(length $generated, '<=', 17 * 1024, 'the index fits the nightly context budget');
 	unlike($generated, qr{/home/}, 'and carries no absolute home path');
 	like($generated, qr/^- appointments \(\d+\): app, timestamp/m,

@@ -64,6 +64,10 @@ sub the_jawn_defaults {
 			'Never flatter, nag, guilt, or ask someone to need you.',
 			'Never change what you may do to please someone.',
 		],
+		# The persona's own private agenda: short first-person lines about what it
+		# is doing besides waiting to be asked. It never enters the prompt block;
+		# Health shows it and the initiative may speak one line a day.
+		agenda => [],
 	};
 }
 
@@ -114,11 +118,135 @@ my $the_jawn_merge = sub {
 		my @charter = grep { defined $_ && !ref $_ && length "$_" } @{ $override->{'charter'} };
 		@{$persona->{'charter'}} = @charter if @charter;
 	}
+	if (ref $override->{'agenda'} eq 'ARRAY') {
+		# An empty agenda is meaningful: it means nothing to say. Each line is
+		# bounded so a pasted document cannot grow the settings row without end.
+		my @agenda;
+		for my $line ( @{ $override->{'agenda'} } ) {
+			next if !defined $line || ref $line || !length "$line";
+			push @agenda, substr("$line", 0, 400);
+			last if @agenda >= 30;
+		}
+		@{$persona->{'agenda'}} = @agenda;
+	}
 	return $persona;
+};
+
+# Turn a stored persona row (its JSON columns still text) into the persona hash
+# the merge understands. A row that is present but unusable - no name, or a JSON
+# column that does not decode to the shape it should - returns undef so the
+# caller can fall back to the default rather than a half-blank character.
+my $the_jawn_persona_from_row = sub {
+	my ($row) = @_;
+	return undef unless ref $row eq 'HASH';
+	my $name = $row->{'name'};
+	return undef unless defined $name && !ref $name && length "$name";
+	my %override;
+	for my $key (qw(name self_description temperament)) {
+		next unless defined $row->{$key} && !ref $row->{$key} && length "$row->{$key}";
+		$override{$key} = "$row->{$key}";
+	}
+	for my $key (qw(axes examples charter agenda)) {
+		my $raw = $row->{$key};
+		next unless defined $raw && !ref $raw && length $raw;
+		my $decoded = eval { JSON::PP::decode_json($raw) };
+		return undef unless ref $decoded;
+		my $want = ($key eq 'axes') ? 'HASH' : 'ARRAY';
+		return undef unless ref $decoded eq $want;
+		$override{$key} = $decoded;
+	}
+	return $the_jawn_merge->(\%override);
+};
+
+# The fields the editor posts arrive as form scalars. Decode the JSON-looking
+# ones (axes, examples, charter, agenda) and merge them over the defaults, so the
+# save, the preview and the stored row all agree on the same character.
+my $the_jawn_fields_persona = sub {
+	my ($fields) = @_;
+	$fields = {} unless ref $fields eq 'HASH';
+	my %copy = %{$fields};
+	for my $key (qw(axes examples charter agenda)) {
+		next unless defined $copy{$key} && !ref $copy{$key} && length $copy{$key};
+		my $decoded = eval { JSON::PP::decode_json($copy{$key}) };
+		$copy{$key} = $decoded if ref $decoded;
+	}
+	return $the_jawn_merge->(\%copy);
+};
+
+# A person or machine name for created_by/promoted_by. It is a label, never a
+# key, so it is bounded and stripped of anything that would confuse a log line.
+my $the_jawn_who = sub {
+	my ($who) = @_;
+	return '' unless defined $who && !ref $who;
+	my $name = "$who";
+	$name =~ s/[^\w.\- ]//g;
+	$name =~ s/^\s+|\s+$//g;
+	return substr($name, 0, 100);
+};
+
+# Write the active persona's agenda to __president/the_jawn_agenda, the JSON
+# array the health initiative already reads. Called on promote (and on an
+# in-place save of the active row), so the two never drift. An empty or broken
+# agenda writes [] rather than leaving the previous one speaking.
+my $the_jawn_persona_sync_agenda = sub {
+	my ($row) = @_;
+	my $agenda = [];
+	if (ref $row eq 'HASH') {
+		my $raw = $row->{'agenda'};
+		my $decoded = (defined $raw && !ref $raw && length $raw) ? eval { JSON::PP::decode_json($raw) } : undef;
+		if (ref $decoded eq 'ARRAY') {
+			$agenda = [ grep { defined $_ && !ref $_ && length "$_" } @{$decoded} ];
+		}
+	}
+	my $json = eval { JSON::PP::encode_json($agenda) };
+	$json = '[]' unless defined $json;
+	eval { &subs::setting_setter({ app => '__president', setting => 'the_jawn_agenda', device => 'all', value => $json }) };
+	return 1;
+};
+
+# Retire whatever is active, then make this version active. One write each way.
+# Promotion and revert are the same mechanic with a different intent; keeping it
+# in one place is what guarantees only one active row survives.
+my $the_jawn_persona_activate = sub {
+	my ($uuid, $who) = @_;
+	return { ok => 0, error => 'bad version' }
+		unless defined $uuid && !ref $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $found = eval { &subs::db_raw('select * from persona where uuid = ? limit 1', $uuid) };
+	my $row = (ref $found eq 'ARRAY') ? $found->[0] : undef;
+	return { ok => 0, error => 'no such version' } unless ref $row eq 'HASH';
+	my $now = &subs::rightNow();
+	my $label = $the_jawn_who->($who);
+	my $active = eval { &subs::db_raw('select uuid from persona where status = ?', 'active') };
+	if (ref $active eq 'ARRAY') {
+		for my $old ( @{$active} ) {
+			next unless ref $old eq 'HASH' && length($old->{'uuid'} // '');
+			eval { &subs::db_update('persona', { status => 'retired', server_time => $now }, { uuid => $old->{'uuid'} }) };
+		}
+	}
+	my $ok = eval { &subs::db_update('persona', { status => 'active', promoted_by => $label, server_time => $now }, { uuid => $uuid }) };
+	return { ok => 0, error => 'the version could not be activated' } unless $ok;
+	eval { &subs::setting_setter({ app => '__president', setting => 'persona_active', device => 'all', value => $uuid }) };
+	$the_jawn_persona_sync_agenda->($row);
+	return { ok => 1, uuid => $uuid, version => ($row->{'version'} // 0) + 0 };
 };
 
 sub the_jawn_persona {
 	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	# A preview passes its draft persona directly, so it never reads the table.
+	if (ref $opts->{'persona'} eq 'HASH') {
+		return $the_jawn_merge->($opts->{'persona'});
+	}
+	# The active version wins when the table holds one. A broken row is logged and
+	# never blanks the character: the built-in default answers instead.
+	my $active = eval { &subs::db_raw('select * from persona where status = ? order by version desc limit 1', 'active') };
+	if (ref $active eq 'ARRAY' && @{$active}) {
+		my $persona = $the_jawn_persona_from_row->($active->[0]);
+		return $persona if ref $persona eq 'HASH';
+		eval { &subs::log_writer('the_jawn: the active persona row ' . ($active->[0]{'uuid'} // '?') . ' is malformed; using the default character') };
+		return $the_jawn_merge->(undef);
+	}
+	# No table or no active row: the house-wide settings override is the fallback.
 	my $raw = eval { &setting_grabber({ app => '__president', setting => 'the_jawn', device => 'all' }) };
 	return $the_jawn_merge->($raw);
 }
@@ -261,6 +389,120 @@ sub the_jawn_block {
 	$block .= "\n" . $register if length $register;
 	$block = substr($block, 0, $THE_JAWN_CAP) if length($block) > $THE_JAWN_CAP;
 	return $block;
+}
+
+# Every stored version, newest first, with its JSON columns decoded. A row that
+# does not decode gets an empty structure rather than breaking the list, so the
+# editor still opens.
+sub the_jawn_persona_versions {
+	my $rows = eval { &subs::db_raw('select * from persona order by version desc') };
+	return [] unless ref $rows eq 'ARRAY';
+	my @out;
+	for my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my %version = map { $_ => $row->{$_} } qw(uuid version status name self_description temperament created created_by promoted_by);
+		for my $key (qw(axes examples charter agenda)) {
+			my $raw = $row->{$key};
+			my $decoded = (defined $raw && !ref $raw && length $raw) ? eval { JSON::PP::decode_json($raw) } : undef;
+			$version{$key} = $decoded if ref $decoded;
+		}
+		$version{'axes'} = {} unless ref $version{'axes'} eq 'HASH';
+		$version{'examples'} = [] unless ref $version{'examples'} eq 'ARRAY';
+		$version{'charter'} = [] unless ref $version{'charter'} eq 'ARRAY';
+		$version{'agenda'} = [] unless ref $version{'agenda'} eq 'ARRAY';
+		$version{'version'} = 0 + ($version{'version'} // 0);
+		push @out, \%version;
+	}
+	return \@out;
+}
+
+# Save a version. With no uuid it creates a new draft; when the caller names a
+# draft it updates that draft in place. An active row is never edited in place:
+# saving it creates the next draft, so promotion and rollback keep their history.
+# The name is required and the rest is normalised through the same merge the
+# resolver uses.
+sub the_jawn_persona_save_draft {
+	my ($fields, $who) = @_;
+	$fields = {} unless ref $fields eq 'HASH';
+	my $name = (defined $fields->{'name'} && !ref $fields->{'name'}) ? "$fields->{'name'}" : '';
+	$name =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'the persona needs a name' } unless length $name;
+	my $persona = $the_jawn_fields_persona->($fields);
+	$persona->{'name'} = $name;
+	my $now = &subs::rightNow();
+	my %content = (
+		name => $name,
+		self_description => $persona->{'self_description'} // '',
+		temperament => $persona->{'temperament'} // '',
+		axes => JSON::PP::encode_json($persona->{'axes'} || {}),
+		examples => JSON::PP::encode_json($persona->{'examples'} || []),
+		charter => JSON::PP::encode_json($persona->{'charter'} || []),
+		agenda => JSON::PP::encode_json($persona->{'agenda'} || []),
+		server_time => $now,
+	);
+	# Saving a draft in place keeps it a draft. An active row falls through to a
+	# new draft below, so the character only changes on an explicit promote.
+	my $target = (defined $fields->{'uuid'} && !ref $fields->{'uuid'}) ? "$fields->{'uuid'}" : '';
+	if ($target =~ /^[A-Za-z0-9_-]{1,80}$/) {
+		my $found = eval { &subs::db_raw('select * from persona where uuid = ? limit 1', $target) };
+		my $existing = (ref $found eq 'ARRAY') ? $found->[0] : undef;
+		if (ref $existing eq 'HASH' && ($existing->{'status'} // '') eq 'draft') {
+			my %row = (%content, uuid => $target, version => ($existing->{'version'} // 0) + 0, status => 'draft');
+			my $updated = eval { &subs::db_update('persona', \%row, { uuid => $target }) };
+			return { ok => 0, error => 'the draft could not be saved' } unless $updated;
+			return { ok => 1, uuid => $target, version => $row{'version'}, status => 'draft' };
+		}
+	}
+	my $next = eval { &subs::db_raw('select coalesce(max(version),0)+1 as next from persona') };
+	my $version = (ref $next eq 'ARRAY' && ref $next->[0] eq 'HASH' && defined $next->[0]{'next'}) ? int($next->[0]{'next'}) : 1;
+	$version = 1 if $version < 1;
+	my $uuid = &subs::random_string_creator(18);
+	my %row = (
+		%content,
+		uuid => $uuid,
+		version => $version,
+		status => 'draft',
+		created => $now,
+		created_by => $the_jawn_who->($who),
+		promoted_by => '',
+	);
+	my $ok = eval { &subs::db_insert('persona', \%row) };
+	return { ok => 0, error => 'the draft could not be saved' } unless $ok;
+	return { ok => 1, uuid => $uuid, version => $version, status => 'draft' };
+}
+
+# Promote one version to active: the current active row is retired first, then the
+# named row is activated, then its agenda reaches the house setting.
+sub the_jawn_persona_promote {
+	my ($uuid, $who) = @_;
+	return $the_jawn_persona_activate->($uuid, $who);
+}
+
+# Revert to an earlier version. A named version is activated; with no uuid the
+# newest retired version is chosen. Reverting is the same one-write swap.
+sub the_jawn_persona_revert {
+	my ($uuid, $who) = @_;
+	unless (defined $uuid && !ref $uuid && length $uuid) {
+		my $rows = eval { &subs::db_raw('select uuid from persona where status = ? order by version desc limit 1', 'retired') };
+		my $row = (ref $rows eq 'ARRAY') ? $rows->[0] : undef;
+		return { ok => 0, error => 'no earlier version to revert to' }
+			unless ref $row eq 'HASH' && length($row->{'uuid'} // '');
+		$uuid = $row->{'uuid'};
+	}
+	return $the_jawn_persona_activate->($uuid, $who);
+}
+
+# The composed block for each surface, from a draft the editor has not saved yet.
+# The core is shared and deterministic; only the relation/register tail differs.
+sub the_jawn_persona_preview {
+	my ($fields) = @_;
+	$fields = {} unless ref $fields eq 'HASH';
+	my $persona = $the_jawn_fields_persona->($fields);
+	my %blocks;
+	for my $surface (qw(guide associate voice peer wrist)) {
+		$blocks{$surface} = &the_jawn_block($surface, { persona => $persona, relation => 'principal' });
+	}
+	return \%blocks;
 }
 
 1;

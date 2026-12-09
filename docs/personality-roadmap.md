@@ -4,9 +4,10 @@
 name and a face; owner tunes, citizen peers share; helpers may tune a draft for the principal;
 expressed affect; initiation optional, silent-mode-safe, and learned.
 **Built:** slice 1 — the `TheJawn` composer and its four injection points (`t/763`) — slice 2's
-face rig, with the doctor portrait in Health's Now pill (`t/764`) — and slice 4's first half: the
-bounded mood state and its voice delivery (`TheJawnMood`, `t/768`, `t/769`). The Health Guide pill,
-initiative and the audits are still ahead.
+face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's versioned persona
+record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
+time-of-day feeds, and first initiative (`TheJawnMood`, `t/768`–`t/771`). Still ahead:
+expressed-affect wording, the learned check-in budget, helper/guardian grants, and the audits.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -79,9 +80,14 @@ One record, versioned, resolved once, projected everywhere.
 **Shape.** A `persona` row per version: `uuid`, `version`, `status` (`draft` / `active` /
 `retired`), `name`, `self_description` (a short first-person line), `temperament` (the prose
 charter), `axes` (JSON: warmth, directness, humor, formality, verbosity, initiative), `examples`
-(the "in this voice / not this voice" pairs), `charter` (the non-negotiables), `created`,
-`created_by`. Only the active version reaches a prompt; promotion is one write, rollback is one
-write.
+(the "in this voice / not this voice" pairs), `charter` (the non-negotiables), `agenda` (the
+content lines its initiative may speak), `created`, `created_by`, `promoted_by`. Only the active
+version reaches a prompt; promotion is one write, rollback is one write.
+
+**Built (slice 3).** The table, its migration, and the active-row resolver are in place. The Health
+Guide pill writes drafts, previews each surface, promotes, and reverts; saving an active version
+creates the next draft rather than editing the active row, so promotion and rollback keep their
+history. `created_by`/`promoted_by` are recorded; the helper/guardian grant is still open.
 
 **Why a table, not settings.** `settings` is key/value with no history (`agent_help.pl
 --schema=settings`); a companion you will experiment on needs diffable, revertible versions. Keep
@@ -237,8 +243,9 @@ The persona recognises six relations — `principal`, `household`, `trusted`, `g
   hands the decision to the principal. Anything that does not resolve is `unknown`.
 - **The relation tunes tone only.** Privacy and capability stay enforced by the existing route and
   capability gates (`Crest.pm`, `%CAPABILITY_POLICY`); the prompt is never the security boundary.
-- **Follow-up.** `guide_turn` has no person column today. Adding one, and identifying the speaker on
-  the screen path, is a follow-up so the ledger can be read per relation.
+- **Ledger follow-up.** `guide_turn` now carries the speaker's `person` (v0.1.4954), so the ledger can
+  be read per relation; the Health monitor still groups by surface, and a per-relation read is the
+  remaining use of that column.
 
 ## Expressed affect and initiation
 
@@ -257,8 +264,10 @@ variation, the pauses and the breath between sentences. The state lives in the h
 Speech owns the precedence: **Off** leaves Piper's defaults, **Persona** follows the Guide's current
 mood (falling back to Natural when it has none), and a named profile is a manual override that
 holds whatever the Guide feels. Unset stays Off, so the link is opt-in. A cloud voice
-(`ai_tts_options`) speaks the words at the provider's own pace, so with one selected the mood
-reaches the ear only through wording, not Piper's prosody.
+(`ai_tts_options`) carries the mood only where the provider exposes delivery:
+`say_cloud_mood_options` sends OpenAI a `speed` and, on `gpt-4o-mini-tts`, `instructions`. Cloudflare
+Aura-2 exposes only speaker/text/encoding/container/sample-rate/bit-rate, so there the mood rides the
+wording and the face, not a prosody parameter.
 
 **Initiation.** Off by default, and then:
 
@@ -270,6 +279,11 @@ reaches the ear only through wording, not Piper's prosody.
   "just checking in";
 - the existing once-a-day rest hint (`health_initiative_speak_tick`) is the model, not a second
   system.
+
+**Built (first cut).** The existing tick now speaks one content line from the active persona's
+agenda when the rest hint is silent, behind the same padlock, mute/silence and waking-window gates,
+one line per day, and the same cross-machine claim. The learned acceptance/dismissal budget and the
+expressed-affect wording are still open.
 
 ## The honesty floor (non-negotiable)
 
@@ -314,8 +328,10 @@ persona change; the persona block is asserted after the action contract.
   Configure → Misc → Speech (`ai_tts_options`, `lib/JawnOS/Domain/Evaluation.pm`), and
   `text_to_audio_assistant` is the last resort. Prosody, the breath between sentences and the
   ffmpeg post pass stay here, as `docs/affect-roadmap.md` describes. The persona's mood selects one
-  of those same profiles (`TheJawnMood`, the Persona setting). Do not add a second TTS: a persona
-  mood selects an existing delivery profile, it does not synthesize its own audio.
+  of those same profiles (`TheJawnMood`, the Persona setting), and `say_cloud_mood_options` carries
+  it to cloud providers that accept delivery (OpenAI `speed`/`instructions`; Aura-2 does not). Do
+  not add a second TTS: a persona mood selects an existing delivery profile, it does not synthesize
+  its own audio.
 - **The face** — SVG + CSS/Web Animations. No image generation, no 3D runtime.
 - **What not to add:** a dialogue framework, a second ledger, a personality model, or a general
   agent loop. The House already has the pieces; the new thing is one record and one composer.
@@ -332,12 +348,14 @@ persona change; the persona block is asserted after the action contract.
    and the doctor/coat outfit are in `templates/persona/face.html.ep` and
    `public/js/manager/persona_face.js`; Health's Now pill mounts the doctor portrait (`t/764`).
    The Guide's own chrome and the wider wardrobe are still open.
-3. **The person in Health.** The Guide pill: monitor, the draft/active editor, preview, promote and
-   revert; the `persona` table lands here, with `created_by`/`promoted_by` and the helper grant.
-4. **Affect and initiative. — mood and voice built; initiative open.** The mood state machine
-   (`TheJawnMood`, fed by Guide verdicts and action results) and its voice delivery (the Persona
-   option) are built. Still open: expressed-affect wording, the silent and quiet gates, the
-   greeting and time-of-day event feeds, the learned check-in budget, and the persona's own agenda.
+3. **The person in Health. — built (helper grants open).** The Guide pill shows the portrait, mood
+   and doing line, a read-only monitor over `guide_turn`, and the draft/editor/preview/promote/revert
+   flow; the `persona` table and `created_by`/`promoted_by` are in place (`t/772`). The helper and
+   guardian grants are still open.
+4. **Affect and initiative. — built (first cut).** The mood state machine, the greeting and
+   time-of-day feeds, the locked/mute/silence gates, the Persona voice, the cloud mood options, and
+   the once-a-day agenda line are built (`TheJawnMood`, `t/768`–`t/771`). Still open:
+   expressed-affect wording and the learned acceptance/dismissal budget.
 5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
    guardian grants, and the human-handoff and dependency safeguards.
 
@@ -352,16 +370,13 @@ persona change; the persona block is asserted after the action contract.
   elderly-parent case is the test.
 - **The silent-mode source of truth.** The sound profile (`mute` / `silence`) is the current
   candidate; a per-device do-not-disturb may be a better gate.
-- **Per-relation ledger.** `guide_turn` has no person column and the screen path does not identify
-  the speaker yet; adding both is the follow-up so the ledger (and "Who is speaking") can be read
-  per relation.
 - **How public is the mood?** Shown only in Health, or on the face wherever it appears?
 - **The wardrobe.** The doctor is the first outfit; what else, and does context choose it?
 - **Should Persona become the default?** Voice mood is opt-in today (unset stays Off). Once the
   mood is tuned, should a fresh device follow the persona until the person chooses otherwise?
-- **Cloud voices still bypass prosody.** A cloud voice speaks at the provider's own pace; the mood
-  reaches the ear only through wording and the face. Is that acceptable, or should Persona force
-  the house Piper voice?
+- **Cloud voices carry the mood unevenly.** OpenAI can take speed and instructions; Cloudflare
+  Aura-2 exposes only speaker/text/format and infers pacing from the text. The mood rides the wording
+  there; should the Speech help say so, or should Persona force the house Piper voice?
 
 ## Related
 

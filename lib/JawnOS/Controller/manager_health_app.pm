@@ -133,6 +133,151 @@ sub _health_initiative_machines {
 	return \@out;
 }
 
+# ---- the Guide pill: the persona as a person -------------------------------
+
+# The line under the portrait: the first agenda item, else the self description.
+# Nothing here is required to be present; a blank persona still renders.
+sub _health_persona_doing {
+	my ($persona) = @_;
+	if (ref $persona eq 'HASH' && ref $persona->{'agenda'} eq 'ARRAY') {
+		for my $line ( @{ $persona->{'agenda'} } ) {
+			next unless defined $line && !ref $line && length "$line";
+			return "$line";
+		}
+	}
+	return (ref $persona eq 'HASH' && defined $persona->{'self_description'} && !ref $persona->{'self_description'})
+		? "$persona->{'self_description'}" : '';
+}
+
+# The persona's current mood name, falling back to calm when the bounded mood has
+# no row or cannot be read. The portrait and the panel both use this one word.
+sub _health_persona_mood {
+	my $state = eval { &subs::the_jawn_mood_read() };
+	my $name = eval { &subs::the_jawn_mood_name($state) };
+	return (defined $name && !ref $name && length $name) ? $name : 'calm';
+}
+
+# The read-only monitor over the existing Guide ledger. No new telemetry: the
+# recent turns are grouped by surface into count, successes, mean latency and the
+# newest model. Absent rows answer an empty list rather than an error.
+sub _health_guide_monitor {
+	my $turns = eval { &subs::guide_turn_recent({ limit => 200 }) };
+	$turns = [] unless ref $turns eq 'ARRAY';
+	my (%surface, $total);
+	$total = 0;
+	for my $row ( @{$turns} ) {
+		next unless ref $row eq 'HASH';
+		my $name = (defined $row->{'surface'} && !ref $row->{'surface'} && length $row->{'surface'}) ? "$row->{'surface'}" : 'guide';
+		my $s = $surface{$name} ||= { surface => $name, turns => 0, ok => 0, latency => 0, latency_n => 0, model => '' };
+		$s->{'turns'}++;
+		$total++;
+		my $verdict = $row->{'verdict'};
+		my $outcome = $row->{'outcome'};
+		$s->{'ok'}++ if (defined $verdict && $verdict eq '1')
+			|| (defined $outcome && ($outcome eq 'confirmed' || $outcome eq 'verified'));
+		my $lat = $row->{'latency_ms'};
+		if (defined $lat && !ref $lat && $lat =~ /^\d+(?:\.\d+)?$/) {
+			$s->{'latency'} += $lat + 0;
+			$s->{'latency_n'}++;
+		}
+		my $model = $row->{'model'};
+		$s->{'model'} = "$model" if defined $model && !ref $model && length $model;
+	}
+	my @rows = map {
+		my $s = $surface{$_};
+		{
+			surface => $s->{'surface'},
+			turns => $s->{'turns'},
+			ok => $s->{'ok'},
+			latency_ms => $s->{'latency_n'} ? int($s->{'latency'} / $s->{'latency_n'}) : undef,
+			model => $s->{'model'},
+		}
+	} sort keys %surface;
+	return { turns => $total, surfaces => \@rows };
+}
+
+# The persona, its versions, the active uuid, the mood and the doing line, with
+# every read guarded: a persona failure must never take the Health page down.
+sub _health_persona_state {
+	my $persona = eval { &subs::the_jawn_persona({}) };
+	$persona = eval { &subs::the_jawn_defaults() } unless ref $persona eq 'HASH';
+	$persona = {} unless ref $persona eq 'HASH';
+	my $versions = eval { &subs::the_jawn_persona_versions() };
+	$versions = [] unless ref $versions eq 'ARRAY';
+	my $active_uuid = '';
+	for my $version ( @{$versions} ) {
+		next unless ref $version eq 'HASH';
+		if (($version->{'status'} // '') eq 'active') {
+			$active_uuid = $version->{'uuid'} // '';
+			last;
+		}
+	}
+	return {
+		persona => $persona,
+		versions => $versions,
+		active_uuid => $active_uuid,
+		mood => _health_persona_mood(),
+		doing => _health_persona_doing($persona),
+	};
+}
+
+# Who wrote or promoted a version: the Health subject when one is chosen, else
+# this machine. It is a label on the row, not an access check.
+sub _health_persona_who {
+	my $who = eval { _health_subject() };
+	$who = '' unless defined $who && !ref $who;
+	$who = eval { &subs::device_setter() } unless length $who;
+	return defined $who && !ref $who ? $who : '';
+}
+
+# Newline-separated form text into a bounded list of lines (charter, agenda).
+sub _health_persona_lines {
+	my ($raw) = @_;
+	return [] unless defined $raw && !ref $raw && length $raw;
+	my @lines;
+	for my $line ( split /\r?\n/, $raw ) {
+		$line =~ s/^\s+|\s+$//g;
+		next unless length $line;
+		push @lines, substr($line, 0, 400);
+		last if @lines >= 30;
+	}
+	return \@lines;
+}
+
+# The editor's form as the field hash the domain helpers normalise.
+sub _health_persona_fields {
+	my ($c) = @_;
+	my %axes;
+	for my $axis ( qw(warmth directness humor formality verbosity initiative) ) {
+		my $value = $c->param('axis_' . $axis);
+		next unless defined $value && $value =~ /^\s*-?\d+(?:\.\d+)?\s*$/;
+		$value += 0;
+		$value = 0 if $value < 0;
+		$value = 1 if $value > 1;
+		$axes{$axis} = $value;
+	}
+	my $examples = [];
+	my $given = eval { decode_json($c->param('examples') || '[]') };
+	if (ref $given eq 'ARRAY') {
+		for my $pair ( @{$given} ) {
+			next unless ref $pair eq 'HASH';
+			my $yes = _health_text($pair->{'yes'}, 400);
+			my $no = _health_text($pair->{'no'}, 400);
+			next unless length $yes && length $no;
+			push @{$examples}, { yes => $yes, no => $no };
+		}
+	}
+	return {
+		name => _health_text($c->param('name'), 120),
+		self_description => _health_text($c->param('self_description'), 1000),
+		temperament => _health_text($c->param('temperament'), 2000),
+		axes => \%axes,
+		examples => $examples,
+		charter => _health_persona_lines($c->param('charter')),
+		agenda => _health_persona_lines($c->param('agenda')),
+	};
+}
+
 # GET /manager/wellness
 sub action_92311 {
 	my $c = shift;
@@ -151,6 +296,12 @@ sub action_92311 {
 	my $initiative_machines = $permissive ? _health_initiative_machines() : [];
 	my $initiative_map = $permissive ? _health_initiative_machines_map() : {};
 	my $initiative_machine = ($permissive && length $subject) ? ($initiative_map->{$subject} || '') : '';
+	# The Guide pill's person, its version list, mood and doing line. Every read is
+	# guarded inside the helper, so a persona failure never breaks the page.
+	my $persona_state = $permissive
+		? _health_persona_state()
+		: { persona => {}, versions => [], active_uuid => '', mood => 'calm', doing => '' };
+	my $guide_monitor = $permissive ? _health_guide_monitor() : { turns => 0, surfaces => [] };
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -173,6 +324,12 @@ sub action_92311 {
 		initiative_machine => $initiative_machine,
 		dictate_mic => ($permissive ? &subs::health_dictate_mic() : 'auto'),
 		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
+		persona => $persona_state->{'persona'},
+		persona_versions => $persona_state->{'versions'},
+		persona_active_uuid => $persona_state->{'active_uuid'},
+		persona_mood => $persona_state->{'mood'},
+		persona_doing => $persona_state->{'doing'},
+		guide_monitor => $guide_monitor,
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({
@@ -182,6 +339,82 @@ sub action_92311 {
 		contents => $content,
 	}, $c->param('timestamp'));
 	$c->render(text => $contents);
+}
+
+# GET /manager/wellness/persona
+# The Guide pill's read: the resolved persona, every stored version, the active
+# uuid, the mood, the doing line and the Guide monitor. Read-only.
+sub action_92335 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $state = _health_persona_state();
+	$c->render(json => {
+		ok => 1,
+		state => $state,
+		monitor => _health_guide_monitor(),
+	});
+}
+
+# POST /manager/wellness/persona/save
+# Save the editor's fields as a new draft version. The name is required; the
+# domain helper normalises and bounds the rest.
+sub action_92339 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $fields = _health_persona_fields($c);
+	my $result = eval { &subs::the_jawn_persona_save_draft($fields, _health_persona_who()) };
+	$result = { ok => 0, error => 'the draft could not be saved' } unless ref $result eq 'HASH';
+	$c->render(json => { %{$result}, state => _health_persona_state() });
+}
+
+# POST /manager/wellness/persona/preview
+# Compose the persona block for each surface from an unsaved draft. No provider
+# call: the preview is the exact text the prompt would receive.
+sub action_92343 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $fields = _health_persona_fields($c);
+	my $surfaces = eval { &subs::the_jawn_persona_preview($fields) };
+	$surfaces = {} unless ref $surfaces eq 'HASH';
+	$c->render(json => { ok => 1, surfaces => $surfaces });
+}
+
+# POST /manager/wellness/persona/promote
+# Make a stored version active: the previous active row is retired, this one is
+# activated, and its agenda reaches __president/the_jawn_agenda.
+sub action_92347 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $uuid = $c->param('uuid') || '';
+	my $result = eval { &subs::the_jawn_persona_promote($uuid, _health_persona_who()) };
+	$result = { ok => 0, error => 'the version could not be promoted' } unless ref $result eq 'HASH';
+	$c->render(json => { %{$result}, state => _health_persona_state() });
+}
+
+# POST /manager/wellness/persona/revert
+# Activate an earlier version (the named one, or the newest retired). Same swap.
+sub action_92351 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $uuid = $c->param('uuid') || '';
+	my $result = eval { &subs::the_jawn_persona_revert($uuid, _health_persona_who()) };
+	$result = { ok => 0, error => 'no version could be reverted to' } unless ref $result eq 'HASH';
+	$c->render(json => { %{$result}, state => _health_persona_state() });
 }
 
 # POST /manager/wellness/experiences

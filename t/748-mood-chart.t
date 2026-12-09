@@ -85,6 +85,12 @@ my $body = {
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',
 	dictate_mic => 'auto',
+	persona => {},
+	persona_versions => [],
+	persona_active_uuid => '',
+	persona_mood => 'calm',
+	persona_doing => '',
+	guide_monitor => { turns => 0, surfaces => [] },
 	health_logic => {
 		ok => 1,
 		facts => [
