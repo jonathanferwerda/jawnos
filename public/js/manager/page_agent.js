@@ -894,14 +894,31 @@ function pageAgentFindById(root, name) {
 // A reading the page marked with data-reading is addressable by name even when it
 // is a bare table cell with no id or class. The Guide learns this name; it is the
 // app's stable handle, not the value that changes with the week.
-function pageAgentFindReading(root, name) {
-	name = $.trim(String(name == null ? '' : name));
-	if (!name) { return null; }
-	var found = null;
+// A learned reading may carry an ordinal (`name#2`) when the page shows the
+// same data-reading more than once. The suffix is the element's 1-based place
+// among the exact-name matches, in document order.
+function pageAgentReadingOrdinal(name) {
+	var m = /^(.*)#(\d+)$/.exec(String(name == null ? '' : name));
+	return m ? { base: m[1], n: parseInt(m[2], 10) } : null;
+}
+
+// Every element on this root whose data-reading is exactly the base name.
+function pageAgentFindReadings(root, name) {
+	var ordinal = pageAgentReadingOrdinal(name);
+	var base = ordinal ? ordinal.base : $.trim(String(name == null ? '' : name));
+	if (!base) { return []; }
+	var hits = [];
 	$(root || document).find('[data-reading]').each(function () {
-		if (this.getAttribute('data-reading') === name) { found = this; return false; }
+		if (this.getAttribute('data-reading') === base) { hits.push(this); }
 	});
-	return found;
+	return hits;
+}
+
+function pageAgentFindReading(root, name) {
+	var hits = pageAgentFindReadings(root, name);
+	if (!hits.length) { return null; }
+	var ordinal = pageAgentReadingOrdinal(name);
+	return ordinal ? (hits[ordinal.n - 1] || null) : hits[0];
 }
 
 // The stable name the page gives this element, for a learned read: its
@@ -910,7 +927,19 @@ function pageAgentFindReading(root, name) {
 function pageAgentReadingName(el) {
 	if (!el || el.nodeType !== 1) { return ''; }
 	var reading = String($(el).attr('data-reading') || '');
-	if (reading) { return reading; }
+	if (reading) {
+		// A name the page reuses gets an ordinal, so the learned read points at
+		// this element rather than the first one with that name.
+		var root = $(el).closest('.wind')[0] || document;
+		var hits = pageAgentFindReadings(root, reading);
+		if (hits.length > 1) {
+			for (var i = 0; i < hits.length; i++) {
+				if (hits[i] === el) { return reading + '#' + (i + 1); }
+			}
+			return reading + '#1';
+		}
+		return reading;
+	}
 	var id = String($(el).attr('id') || '');
 	if (id && /^[A-Za-z][\w:.-]*$/.test(id)) { return id; }
 	return '';
@@ -1229,7 +1258,16 @@ function pageAgentDo(a, cb, panelArg) {
 	if (op === 'read' || op === 'get') {
 		var want = a.target || a.field || a.label || '';
 		if (want) {
-			var el_read = pageAgentFindAny(root, a);
+			// A bare data-reading shared by more than one element is not a name:
+			// refuse it rather than reading the first. A learned reading stores
+			// `name#N` when the drop saw a repeat, so that one still resolves.
+			var field_try = pageAgentFindField(root, want);
+			var reading_hits = field_try.length ? [] : pageAgentFindReadings(root, want);
+			if (reading_hits.length > 1 && !pageAgentReadingOrdinal(want)) {
+				pageAgentReport(cb, 'That name is on more than one element on this window, so I will not guess which one.', '', { ok: false, ambiguous: true });
+				return;
+			}
+			var el_read = field_try.length ? field_try[0] : pageAgentFindAny(root, a);
 			if (!el_read) { pageAgentReport(cb, 'I could not find that on this window.', '', { ok: false }); return; }
 			var read_info = pageAgentControlInfo(el_read);
 			if (a.attr) {
