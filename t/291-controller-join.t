@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Controller/manager_device.pm lib/JawnOS/Routes/manager_device.pm lib/JawnOS/Controller/manager_controllers.pm lib/JawnOS/Domain/House.pm lib/JawnOS/Domain/Loader.pm scripts/gou_first_boot.pl scripts/gou_provision.pl scripts/gou_wifi_reset.sh scripts/headscale_preauth.pl public/js/manager/controllers.js templates/controllers/body.html.ep
+# suite: exclusive
 # covers:    The join token New writes into a board's image: minted by the press,
 #            redeemed once by the board's first boot, and the card rules that boot
 #            applies before it syncs.

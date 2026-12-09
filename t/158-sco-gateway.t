@@ -1,4 +1,5 @@
 # tests-for: perl/Sco.pl lib/JawnOS/Sco/ scripts/build_sco.pl perl/sco/ lib/JawnOS/Routes/manager_sco.pm lib/JawnOS/Controller/manager_sco.pm perl/President.pl perl/Reception.pl public/js/manager/phone.js public/js/manager/screening.js
+# suite: exclusive
 # covers:    The SCO gateway's socket client, prompt cache, one-call plan and
 #            the routes that arm it; the helper's loopback mode when built.
 use strict;
