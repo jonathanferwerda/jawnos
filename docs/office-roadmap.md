@@ -5,8 +5,10 @@ Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface n
 forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
 version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
 virtualised grid has landed on top, its Group A formula engine (with SUMIF/SUMIFS) on top
-of that, and text/date functions with number formats, a cell context menu and
-textarea-upgrader variables on top of those. The PPTX preview is Phase 4.
+of that, text/date functions with number formats, a cell context menu and
+textarea-upgrader variables on top of those, and lookups, variable formula operands and
+XLSX import/export (download or attach to email) on top of those. The PPTX preview is
+Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -597,6 +599,24 @@ display the server-resolved text while storing the token verbatim (route 99970; 
 formula operands remain a later step). Still open: lookups (`VLOOKUP INDEX MATCH`), styles,
 merged cells, freeze panes, column resize, and `.xlsx` import into the grid.
 
+**Lookups, variable operands and XLSX slice in the tree (2026-12-09).** The engine gains
+`VLOOKUP INDEX MATCH` with kind-strict exact matching (wildcards for text), linear-scan
+approximate matching as a pinned deviation from Excel's binary search, and `INDEX` slice
+forms that return ranges (`SUM(INDEX(range,0,2))` works). JawnOS variables are now formula
+operands too: `$app->setting` atoms (braced and bare forms included) evaluate from the
+resolved-values map the grid fetches with the document — numeric text coerces as usual,
+unknown variables are `#NAME?`, and a variable-only formula refreshes on open, on the
+Recalculate press, and when its variables are refetched. Loose `.xlsx` files import into the
+grid from Preview (formulas, cached values, number formats and the workbook date system
+carried over; shared-formula followers become plain values, array/external formulas are
+demoted to values and counted in the status line). Export XLSX writes a real workbook from
+the live model — plain variable cells as their resolved text, formula cells with `f` plus
+recalculated `v` — either as a downloaded file or attached to a composed email (the bytes go
+through the house upload route, then a preset compose window with the attachment descriptor,
+mirroring the Store's invoice flow); CSV export likewise resolves plain variable cells to
+actual values server-side. Still open: styles, merged cells, freeze panes, column resize,
+charts/pivots, and on-disk Office exports.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -737,10 +757,10 @@ t/office-revisions.t                     version checks and conflicts
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
-3. **Phase 2's document core, CSV round-trip, editable grid, Group A formula engine and
-   text/date/format slice are in the tree** (see the Phase 2 slice notes). Next in Phase 2:
-   lookups (`VLOOKUP INDEX MATCH`) and `.xlsx` import/export; Writer follows with the
-   fidelity contract.
+3. **Phase 2's document core, CSV round-trip, editable grid, formula engine (Group A,
+   text/date, lookups), number formats, cell menu and XLSX import/export are in the tree**
+   (see the Phase 2 slice notes). Next in Phase 2: the remaining grid features (styles,
+   merged cells, freeze, resize, charts); Writer follows with the fidelity contract.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

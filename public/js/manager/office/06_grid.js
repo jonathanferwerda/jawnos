@@ -18,7 +18,7 @@ var officeGridFrame = 0;
 var officeGridPendingSaveCallbacks = [];
 var officeGridResetScroll = false;
 var officeGridClipboard = null; // {cell:<deep clone raw cell>|null, text:<editor text>, source:{sheet,r,c}|null, cut:bool}
-var officeSheetVariables = { list: [], cells: {} };
+var officeSheetVariables = { list: [], cells: {}, tokens: {} };
 var officeSheetVariablesUuid = '';
 var officeGridContextMenuEl = null;
 var officeGridContextPointerHandler = null;
@@ -39,7 +39,34 @@ function officeGridWithClock(opts) {
 	var clock = officeGridClockOpts();
 	out.today = clock.today;
 	out.nowFrac = clock.nowFrac;
+	// Variable tokens from the last /variables fetch ($app->setting -> value)
+	// ride every recalc as operands; the engine normalizes the map.
+	out.variables = (officeSheetVariables && officeSheetVariables.tokens && typeof officeSheetVariables.tokens === 'object')
+		? officeSheetVariables.tokens
+		: {};
 	return out;
+}
+
+// True when a formula uses a $variable->token the last fetch did not return.
+// Approximate and client-side only: string literals are blanked first, then
+// variable-shaped tokens are matched and checked (case-insensitively, and
+// without a trailing ';') against the known token keys.
+function officeGridFormulaHasUnknownVariable(f) {
+	if (typeof f !== 'string' || f.indexOf('->') === -1) { return false; }
+	var stripped = f.replace(/"[^"]*"/g, '""');
+	var tokens = (officeSheetVariables && officeSheetVariables.tokens && typeof officeSheetVariables.tokens === 'object')
+		? officeSheetVariables.tokens
+		: {};
+	var known = {};
+	Object.keys(tokens).forEach(function(key) {
+		known[String(key).replace(/;$/, '').toLowerCase()] = true;
+	});
+	var matches = stripped.match(/\$?\{?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*\}?->[A-Za-z0-9_]+/g) || [];
+	for (var i = 0; i < matches.length; i++) {
+		var normalized = String(matches[i]).replace(/;$/, '').toLowerCase();
+		if (!known[normalized]) { return true; }
+	}
+	return false;
 }
 
 function officeGridCellText(cell) {
@@ -290,7 +317,7 @@ function officeGridClose() {
 	officeGridWin = null;
 	officeGridPendingSaveCallbacks = [];
 	officeGridResetScroll = false;
-	officeSheetVariables = { list: [], cells: {} };
+	officeSheetVariables = { list: [], cells: {}, tokens: {} };
 	officeSheetVariablesUuid = '';
 	$('.office_sheet_variables_panel').hide();
 	officeSheetEdit = null;
@@ -311,9 +338,17 @@ function officeGridFetchVariables(uuid) {
 			if (!response || (response.status && response.status !== 'ok')) { return; }
 			officeSheetVariables = {
 				list: Array.isArray(response.variables) ? response.variables : [],
-				cells: (response.cells && typeof response.cells === 'object') ? response.cells : {}
+				cells: (response.cells && typeof response.cells === 'object') ? response.cells : {},
+				tokens: (response.tokens && typeof response.tokens === 'object') ? response.tokens : {}
 			};
 			officeSheetVariablesUuid = target;
+			// Tokens are formula operands now: recalculate so formulas using
+			// them show real results. Display-only (never marked dirty): the
+			// next real save persists these values. The render below redraws
+			// the panes with whatever the recalc changed.
+			if (typeof officeFormulaRecalc == 'function' && officeSheetEdit && officeSheetEdit.model) {
+				officeFormulaRecalc(officeSheetEdit.model, officeGridWithClock({ full: true }));
+			}
 			officeGridRenderPanes();
 			if (typeof officeSheetVariablesPopulate == 'function') { officeSheetVariablesPopulate(); }
 		},
@@ -913,6 +948,18 @@ function officeGridFinishEdit(cancel, dr, dc) {
 	if (typeof officeFormulaRecalc == 'function') {
 		var recalc = officeFormulaRecalc(state.model, officeGridWithClock({ dirty: [{ sheet: state.activeSheet, r: r, c: c }] }));
 		recalcChanged = officeGridRecalcCount(recalc && recalc.changed);
+	}
+	if (cellChanged) {
+		var newFormula = (newCell && typeof newCell === 'object' && typeof newCell.f === 'string') ? newCell.f : '';
+		var isNewFormula = (typeof officeFormulaIsFormula == 'function')
+			? officeFormulaIsFormula(newCell)
+			: (newFormula.charAt(0) === '=');
+		if (isNewFormula && newFormula.indexOf('->') !== -1
+			&& officeGridFormulaHasUnknownVariable(newFormula)
+			&& typeof officeGridFetchVariables == 'function') {
+			// A token this fetch has not seen: fetching recalcs on success.
+			officeGridFetchVariables();
+		}
 	}
 	if (cellChanged || recalcChanged > 0) { officeGridMarkDirty(); }
 	if (dr || dc) {

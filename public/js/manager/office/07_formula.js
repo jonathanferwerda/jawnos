@@ -260,6 +260,26 @@ function officeFormulaParseInternal(f) {
 		return null;
 	}
 
+	// Variable atom ($app->setting, ${app}->setting or app->setting), by
+	// lookahead with restore, mirroring tryParseSheetPrefix. The arrow is
+	// the literal '->'; the captured names keep their original case. One
+	// trailing ';' immediately after the setting is consumed and is not
+	// part of the token. No match restores pos so $A$1 still parses as a
+	// cell ref and a bare ident still parses as a call or name.
+	function tryParseVariable() {
+		var start = pos;
+		var m = /^(?:(\$\{[^}&\n]+\})|(\$?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*))->([A-Za-z0-9_]+)/.exec(s.slice(pos));
+		if (!m) { pos = start; return null; }
+		pos += m[0].length;
+		var token = m[0];
+		if (pos < len && s.charAt(pos) === ';') { pos++; }
+		var appRaw = m[1] ? m[1] : m[2];
+		var app = appRaw;
+		if (appRaw.slice(0, 2) === '${') { app = appRaw.slice(2, -1); }
+		else if (appRaw.charAt(0) === '$') { app = appRaw.slice(1); }
+		return { type: 'variable', token: token, app: app, setting: m[3] };
+	}
+
 	function parseNumberLiteral() {
 		var m = /^(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?/.exec(s.slice(pos));
 		if (!m) { fail(); }
@@ -313,6 +333,8 @@ function officeFormulaParseInternal(f) {
 		}
 		pos = start;
 		skipWs();
+		var variableNode = tryParseVariable();
+		if (variableNode) { return variableNode; }
 		var ch = s.charAt(pos);
 		var mRow = /^\$?\d+\s*:\s*\$?\d+/.exec(s.slice(pos));
 		if (mRow) { pos += mRow[0].length; return makeErrorNode('#REF!', mRow[0]); }
@@ -1131,6 +1153,24 @@ function officeFormulaFormatValue(value, fmt, date1904) {
 
 // ------------------------------------------------------------- evaluation --
 
+// Normalized variable key: strip one trailing ';', strip a leading '$' or
+// a leading '${...}' app segment, lowercase, then collapse whitespace runs
+// to '_' and underscore runs to '_' (the unformat_name shape).
+function officeFormulaNormalizeVariableKey(raw) {
+	var s = (raw === null || raw === undefined) ? '' : String(raw);
+	if (s.charAt(s.length - 1) === ';') { s = s.slice(0, -1); }
+	if (s.slice(0, 2) === '${') {
+		var closeAt = s.indexOf('}');
+		if (closeAt >= 2) { s = s.slice(2, closeAt) + s.slice(closeAt + 1); }
+		else { s = s.slice(2); }
+	}
+	else if (s.charAt(0) === '$') { s = s.slice(1); }
+	s = s.toLowerCase();
+	s = s.replace(/\s+/g, '_');
+	s = s.replace(/_+/g, '_');
+	return s;
+}
+
 function officeFormulaMakeContext(model, opts) {
 	var sheetByName = Object.create ? Object.create(null) : {};
 	var sheetByLower = Object.create ? Object.create(null) : {};
@@ -1179,10 +1219,20 @@ function officeFormulaMakeContext(model, opts) {
 	if (!todayCivil) { todayCivil = { y: date1904 ? 1904 : 1900, m: 1, d: 1 }; }
 	if (nowFrac === null || !isFinite(nowFrac)) { nowFrac = 0; }
 	var todaySerial = officeFormulaSerialFromCivil(todayCivil.y, todayCivil.m, todayCivil.d, date1904);
+	var variables = Object.create ? Object.create(null) : {};
+	if (opts && opts.variables && typeof opts.variables === 'object') {
+		var variableKeys = Object.keys(opts.variables);
+		for (var vi = 0; vi < variableKeys.length; vi++) {
+			var variableRawValue = opts.variables[variableKeys[vi]];
+			if (variableRawValue === null || variableRawValue === undefined) { continue; }
+			variables[officeFormulaNormalizeVariableKey(variableKeys[vi])] = String(variableRawValue);
+		}
+	}
 	return {
 		model: model, sheets: model.sheets, currentSheet: 0, steps: 0,
 		sheetByName: sheetByName, sheetByLower: sheetByLower, widths: widths,
-		date1904: date1904, today: todayCivil, todaySerial: todaySerial, nowFrac: nowFrac
+		date1904: date1904, today: todayCivil, todaySerial: todaySerial, nowFrac: nowFrac,
+		variables: variables
 	};
 }
 
@@ -1246,6 +1296,16 @@ function officeFormulaEvalNode(ctx, node) {
 		return isFinite(node.value) ? officeFormulaNumberTyped(node.value === 0 ? 0 : node.value) : officeFormulaErrorTyped('#NUM!');
 	}
 	if (node.type === 'string') { return officeFormulaTextTyped(typeof node.value === 'string' ? node.value : String(node.value)); }
+	if (node.type === 'variable') {
+		var variableMap = ctx && ctx.variables && typeof ctx.variables === 'object' ? ctx.variables : {};
+		var variableToken = typeof node.token === 'string' && node.token !== '' ? node.token :
+			String(node.app || '') + '->' + String(node.setting || '');
+		var variableKey = officeFormulaNormalizeVariableKey(variableToken);
+		if (!Object.prototype.hasOwnProperty.call(variableMap, variableKey)) { return officeFormulaErrorTyped('#NAME?'); }
+		var variableValue = variableMap[variableKey];
+		if (variableValue === '') { return officeFormulaEmptyTyped; }
+		return officeFormulaTextTyped(String(variableValue));
+	}
 	if (node.type === 'bool') { return officeFormulaBoolTyped(!!node.value); }
 	if (node.type === 'name') { return officeFormulaErrorTyped('#NAME?'); }
 	if (node.type === 'error') { return officeFormulaErrorTyped(node.value || '#REF!'); }
@@ -1444,6 +1504,170 @@ function officeFormulaRangeArgValue(ctx, node) {
 	if (typed.kind === 'range') { return typed; }
 	if (typed.kind === 'error') { return typed; }
 	return officeFormulaErrorTyped('#VALUE!');
+}
+
+// Kind-strict lookup equality, deliberately unlike criteria matching: a
+// number only equals a number, a bool only a bool, and text only matches
+// text (case-insensitively, with * ? ~ wildcards from the lookup text).
+// An empty candidate matches only an empty lookup and vice versa, so the
+// text "1" never equals the number 1.
+function officeFormulaLookupExactEqual(candidate, lookup) {
+	if (!candidate || !lookup) { return false; }
+	if (candidate.kind === 'error' || lookup.kind === 'error' || candidate.kind === 'range' || lookup.kind === 'range') { return false; }
+	if (candidate.kind === 'empty' || lookup.kind === 'empty') {
+		return candidate.kind === 'empty' && lookup.kind === 'empty';
+	}
+	if (candidate.kind !== lookup.kind) { return false; }
+	if (candidate.kind === 'number') { return candidate.value === lookup.value; }
+	if (candidate.kind === 'bool') { return !!candidate.value === !!lookup.value; }
+	if (candidate.kind === 'text') { return officeFormulaGlobMatch(candidate.value, lookup.value); }
+	return false;
+}
+
+// Ordering comparisons in approximate lookups only compare a candidate
+// against a lookup of the same kind family; cross-kind candidates (and
+// empty candidates always) are skipped.
+function officeFormulaLookupComparable(candidate, lookup) {
+	if (!candidate || !lookup) { return false; }
+	if (candidate.kind === 'empty' || lookup.kind === 'empty') { return false; }
+	if (candidate.kind !== lookup.kind) { return false; }
+	return candidate.kind === 'number' || candidate.kind === 'text' || candidate.kind === 'bool';
+}
+
+function officeFormulaEvalLookupScalar(ctx, node) {
+	var typed = officeFormulaEvalNode(ctx, node);
+	var err = officeFormulaScalarError(typed);
+	if (err) { return err; }
+	return typed;
+}
+
+function officeFormulaEvalLookupIndex(ctx, node) {
+	var typed = officeFormulaEvalNode(ctx, node);
+	var num = officeFormulaToNumberValue(typed);
+	if (num.kind === 'error') { return num; }
+	return officeFormulaNumberTyped(officeFormulaTruncInt(num.value));
+}
+
+// Approximate search is a linear scan tracking the last row (in scan
+// order) at or below the lookup, a documented deviation from Excel's
+// binary search. An error candidate aborts the scan when encountered.
+function officeFormulaEvalVlookup(ctx, argNodes) {
+	if (argNodes.length < 2 || argNodes.length > 4) { return officeFormulaErrorTyped('#VALUE!'); }
+	var lookup = officeFormulaEvalLookupScalar(ctx, argNodes[0]);
+	if (lookup.kind === 'error') { return lookup; }
+	var range = officeFormulaRangeArgValue(ctx, argNodes[1]);
+	if (range.kind === 'error') { return range; }
+	var height = range.r2 - range.r1 + 1;
+	var width = range.c2 - range.c1 + 1;
+	var colIndex = 1;
+	if (argNodes.length > 2) {
+		var colTyped = officeFormulaEvalLookupIndex(ctx, argNodes[2]);
+		if (colTyped.kind === 'error') { return colTyped; }
+		colIndex = colTyped.value;
+	}
+	if (colIndex < 1) { return officeFormulaErrorTyped('#VALUE!'); }
+	if (colIndex > width) { return officeFormulaErrorTyped('#REF!'); }
+	var approximate = true;
+	if (argNodes.length > 3) {
+		var rangeLookup = officeFormulaEvalLookupScalar(ctx, argNodes[3]);
+		if (rangeLookup.kind === 'error') { return rangeLookup; }
+		var logical = officeFormulaToLogicalValue(rangeLookup);
+		if (logical.kind === 'error') { return logical; }
+		approximate = logical.value;
+	}
+	var targetCol = range.c1 + colIndex - 1;
+	var dr;
+	var candidate;
+	if (!approximate) {
+		for (dr = 0; dr < height; dr++) {
+			officeFormulaStep(ctx);
+			candidate = officeFormulaReadCellTyped(ctx, range.sheet, range.r1 + dr, range.c1);
+			if (candidate.kind === 'error') { return candidate; }
+			if (officeFormulaLookupExactEqual(candidate, lookup)) {
+				return officeFormulaReadCellTyped(ctx, range.sheet, range.r1 + dr, targetCol);
+			}
+		}
+		return officeFormulaErrorTyped('#N/A');
+	}
+	var foundRow = -1;
+	for (dr = 0; dr < height; dr++) {
+		officeFormulaStep(ctx);
+		candidate = officeFormulaReadCellTyped(ctx, range.sheet, range.r1 + dr, range.c1);
+		if (candidate.kind === 'error') { return candidate; }
+		if (officeFormulaLookupComparable(candidate, lookup) && officeFormulaCompareValues(candidate, lookup) <= 0) { foundRow = dr; }
+	}
+	if (foundRow < 0) { return officeFormulaErrorTyped('#N/A'); }
+	return officeFormulaReadCellTyped(ctx, range.sheet, range.r1 + foundRow, targetCol);
+}
+
+function officeFormulaEvalIndex(ctx, argNodes) {
+	if (argNodes.length !== 2 && argNodes.length !== 3) { return officeFormulaErrorTyped('#VALUE!'); }
+	var range = officeFormulaRangeArgValue(ctx, argNodes[0]);
+	if (range.kind === 'error') { return range; }
+	var height = range.r2 - range.r1 + 1;
+	var width = range.c2 - range.c1 + 1;
+	var rowTyped = officeFormulaEvalLookupIndex(ctx, argNodes[1]);
+	if (rowTyped.kind === 'error') { return rowTyped; }
+	var rowArg = rowTyped.value;
+	if (rowArg < 0) { return officeFormulaErrorTyped('#REF!'); }
+	var row;
+	var col;
+	if (argNodes.length === 3) {
+		var colTyped = officeFormulaEvalLookupIndex(ctx, argNodes[2]);
+		if (colTyped.kind === 'error') { return colTyped; }
+		col = colTyped.value;
+		if (col < 0) { return officeFormulaErrorTyped('#REF!'); }
+		row = rowArg;
+	}
+	else if (height === 1) { row = 1; col = rowArg; }
+	else if (width === 1) { row = rowArg; col = 1; }
+	else { row = rowArg; col = 0; }
+	if (row > height || col > width) { return officeFormulaErrorTyped('#REF!'); }
+	if (row === 0 && col === 0) {
+		return { kind: 'range', sheet: range.sheet, r1: range.r1, r2: range.r2, c1: range.c1, c2: range.c2 };
+	}
+	if (row === 0) {
+		return { kind: 'range', sheet: range.sheet, r1: range.r1, r2: range.r2, c1: range.c1 + col - 1, c2: range.c1 + col - 1 };
+	}
+	if (col === 0) {
+		return { kind: 'range', sheet: range.sheet, r1: range.r1 + row - 1, r2: range.r1 + row - 1, c1: range.c1, c2: range.c2 };
+	}
+	return officeFormulaReadCellTyped(ctx, range.sheet, range.r1 + row - 1, range.c1 + col - 1);
+}
+
+function officeFormulaEvalMatch(ctx, argNodes) {
+	if (argNodes.length < 2 || argNodes.length > 3) { return officeFormulaErrorTyped('#VALUE!'); }
+	var lookup = officeFormulaEvalLookupScalar(ctx, argNodes[0]);
+	if (lookup.kind === 'error') { return lookup; }
+	var range = officeFormulaRangeArgValue(ctx, argNodes[1]);
+	if (range.kind === 'error') { return range; }
+	var height = range.r2 - range.r1 + 1;
+	var width = range.c2 - range.c1 + 1;
+	if (height !== 1 && width !== 1) { return officeFormulaErrorTyped('#VALUE!'); }
+	var vecLength = height === 1 ? width : height;
+	var matchType = 1;
+	if (argNodes.length === 3) {
+		var typeTyped = officeFormulaEvalLookupIndex(ctx, argNodes[2]);
+		if (typeTyped.kind === 'error') { return typeTyped; }
+		matchType = typeTyped.value > 0 ? 1 : (typeTyped.value < 0 ? -1 : 0);
+	}
+	var found = -1;
+	for (var i = 0; i < vecLength; i++) {
+		officeFormulaStep(ctx);
+		var r = height === 1 ? range.r1 : range.r1 + i;
+		var c = height === 1 ? range.c1 + i : range.c1;
+		var candidate = officeFormulaReadCellTyped(ctx, range.sheet, r, c);
+		if (candidate.kind === 'error') { return candidate; }
+		if (matchType === 0) {
+			if (officeFormulaLookupExactEqual(candidate, lookup)) { return officeFormulaFiniteNumber(i + 1); }
+		}
+		else if (officeFormulaLookupComparable(candidate, lookup)) {
+			var cmp = officeFormulaCompareValues(candidate, lookup);
+			if ((matchType > 0 && cmp <= 0) || (matchType < 0 && cmp >= 0)) { found = i; }
+		}
+	}
+	if (found >= 0) { return officeFormulaFiniteNumber(found + 1); }
+	return officeFormulaErrorTyped('#N/A');
 }
 
 function officeFormulaEvalCriteriaArg(ctx, node) {
@@ -1709,6 +1933,9 @@ function officeFormulaEvalCall(ctx, node) {
 	}
 	if (name === 'SUMIF') { return officeFormulaEvalSumif(ctx, args); }
 	if (name === 'SUMIFS') { return officeFormulaEvalSumifs(ctx, args); }
+	if (name === 'VLOOKUP') { return officeFormulaEvalVlookup(ctx, args); }
+	if (name === 'INDEX') { return officeFormulaEvalIndex(ctx, args); }
+	if (name === 'MATCH') { return officeFormulaEvalMatch(ctx, args); }
 	if (name === 'ABS') {
 		if (args.length !== 1) { return officeFormulaErrorTyped('#VALUE!'); }
 		numArgs = officeFormulaEvalNumberArgs(ctx, args);

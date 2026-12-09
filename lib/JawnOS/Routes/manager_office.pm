@@ -11,7 +11,8 @@ use warnings;
 # version-checked saves with conflict copies, revisions, and CSV import/export,
 # and a documents list route for reopening house documents, plus a variables
 # route that resolves a sheet's text against its document context
-# (docs/office-roadmap.md §9.3). The original loose file is never written.
+# (docs/office-roadmap.md §9.3) and an email-compose route that attaches
+# an xlsx upload to a new mail. The original loose file is never written.
 sub routes {
 	return (
 	[99960, 'get', '/manager/office_app', 'action_99960'],
@@ -25,6 +26,7 @@ sub routes {
 	[99968, 'post', '/manager/office_app/export', 'action_99968'],
 	[99969, 'get', '/manager/office_app/documents', 'action_99969'],
 	[99970, 'get', '/manager/office_app/variables', 'action_99970'],
+	[99971, 'get', '/manager/office_app/email_compose', 'action_99971'],
 	);
 }
 

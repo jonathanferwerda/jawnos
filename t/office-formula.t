@@ -262,6 +262,76 @@ var fmtPlain = officeFormulaCellFromText('typed', { v: 'old', fmt: '@' });
 eq(fmtPlain.fmt, '@', 'editing a formatted plain cell keeps its format');
 eq(fmtPlain.v, 'typed', 'and takes the new text as its value');
 
+// lookups: VLOOKUP exact, approximate, and bounds
+var m15 = model([sheet([
+	['apple', 10], ['banana', 20], ['cherry', 30],
+	[F('=VLOOKUP("BANANA",A1:B3,2,FALSE)'), F('=VLOOKUP("b*",A1:B3,2,FALSE)'), F('=VLOOKUP("fig",A1:B3,2,FALSE)'), F('=VLOOKUP(1,A1:B3,3,FALSE)'), F('=VLOOKUP(1,A1:B3,0,FALSE)')]
+])]);
+calc(m15);
+eq(val(m15,0,3,0), 20, 'VLOOKUP exact text is case-insensitive');
+eq(val(m15,0,3,1), 20, 'VLOOKUP exact text supports wildcards');
+eq(val(m15,0,3,2), '#N/A', 'VLOOKUP exact not found is #N/A');
+eq(val(m15,0,3,3), '#REF!', 'VLOOKUP column past the table is #REF!');
+eq(val(m15,0,3,4), '#VALUE!', 'VLOOKUP column zero is #VALUE!');
+
+var m16 = model([sheet([
+	[10, 'a'], [20, 'b'], [30, 'c'],
+	[F('=VLOOKUP(25,A1:B3,2,TRUE)'), F('=VLOOKUP(5,A1:B3,2,TRUE)'), F('=VLOOKUP("20",A1:B3,2,FALSE)')]
+])]);
+calc(m16);
+eq(val(m16,0,3,0), 'b', 'VLOOKUP approximate takes the last value at or below');
+eq(val(m16,0,3,1), '#N/A', 'VLOOKUP approximate below the first value is #N/A');
+eq(val(m16,0,3,2), '#N/A', 'a text lookup does not match a numeric key exactly');
+
+// INDEX in its vector, slice and scalar forms
+var m17 = model([sheet([
+	[1, 10], [2, 20], [3, 30],
+	[F('=INDEX(A1:B3,2,2)'), F('=INDEX(B1:B3,3)'), F('=SUM(INDEX(A1:B3,0,2))'), F('=INDEX(A1:B3,9,1)'), F('=INDEX(A4:B4,1,2)')]
+])]);
+calc(m17);
+eq(val(m17,0,3,0), 20, 'INDEX picks a cell by row and column');
+eq(val(m17,0,3,1), 30, 'INDEX on a single column indexes rows');
+eq(val(m17,0,3,2), 60, 'SUM over an INDEX column slice sums the column');
+eq(val(m17,0,3,3), '#REF!', 'INDEX out of range is #REF!');
+
+// MATCH exact and approximate
+var m18 = model([sheet([
+	['apple'], ['banana'], ['cherry'],
+	[F('=MATCH("BANANA",A1:A3,0)'), F('=MATCH("fig",A1:A3,0)'), F('=MATCH("banana",A1:B3,0)')]
+])]);
+calc(m18);
+eq(val(m18,0,3,0), 2, 'MATCH exact returns the 1-based position');
+eq(val(m18,0,3,1), '#N/A', 'MATCH exact not found is #N/A');
+eq(val(m18,0,3,2), '#VALUE!', 'MATCH on a two-dimensional range is #VALUE!');
+
+var m18b = model([sheet([
+	[10], [20], [30], [F('=MATCH(25,A1:A3,1)'), F('=MATCH(25,A1:A3,-1)')]
+])]);
+calc(m18b);
+eq(val(m18b,0,3,0), 2, 'MATCH approximate ascending takes the last at or below');
+eq(val(m18b,0,3,1), 3, 'MATCH descending takes the last at or above in scan order');
+
+// variables as formula operands
+var m19 = model([sheet([
+	[1, F('=$self->total*1.05'), F('=SUM($programming->duration,A1)'), F('=$nope->missing'), F('="Hi $self->name"'), F('="Hi "&$self->name')]
+])]);
+officeFormulaRecalc(m19, { full: true, variables: { '$self->total': '100', '$programming->duration': '2.5', '$self->name': 'Ada' } });
+eq(val(m19,0,0,1), 105, 'a variable operand coerces like numeric text');
+eq(val(m19,0,0,2), 3.5, 'a variable can be a SUM direct argument');
+eq(val(m19,0,0,3), '#NAME?', 'an unknown variable is #NAME?');
+eq(val(m19,0,0,4), 'Hi $self->name', 'a variable inside a string literal stays literal');
+eq(val(m19,0,0,5), 'Hi Ada', 'a variable concatenated resolves');
+
+var m19b = model([sheet([
+	[7, F('=$A$1'), F('=${self}->total'), F('=self->total'), F('=$x->e+1'), F('=$self->total;+1')]
+])]);
+officeFormulaRecalc(m19b, { full: true, variables: { '$self->total': '100', '$x->e': '' } });
+eq(val(m19b,0,0,1), 7, 'an absolute ref still parses as a cell ref');
+eq(val(m19b,0,0,2), '100', 'a braced variable app parses (text typed, like a text cell ref)');
+eq(val(m19b,0,0,3), '100', 'a bare variable app parses');
+eq(val(m19b,0,0,4), 1, 'a known empty variable is empty, so plus one is one');
+eq(val(m19b,0,0,5), 101, 'a semicolon terminator is consumed inside a formula');
+
 process.exit(fail ? 1 : 0);
 JS
 close $fh;

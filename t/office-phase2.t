@@ -58,6 +58,7 @@ local *Manager::appointment_writer = sub {
 	package Office2TestController;
 	sub new { my ($class, $params) = @_; return bless { params => $params, rendered => {}, json => undef, status => 200 }, $class }
 	sub param { my ($self, $name) = @_; return $self->{'params'}->{$name}; }
+	sub session { my ($self, $name) = @_; return 'approved' if ($name || '') eq 'authentication'; return 'citizen' if ($name || '') eq 'privilege'; return undef; }
 	sub render {
 		my ($self, %args) = @_;
 		$self->{'rendered'} = \%args;
@@ -343,12 +344,12 @@ is( $fmt_long->{'status'}, 400, 'an over-long format is refused' );
 	local *Manager::text_area_magic = sub {
 		my ($text) = @_;
 		my $out = $text;
-		$out =~ s/\$self->name;/Ada/g;
-		return $out;
+		my $found = ($out =~ s/\$self->name;/Ada/g) ? 1 : undef;
+		return ($out, $found);
 	};
 	my $var_doc = office_call(99964, {
 		uuid => '', kind => 'sheet', title => 'Letter', appointment_uuid => 'appt123',
-		model => encode_json({ schema => 1, sheets => [ { name => 'S', rows => [ [ 'Hello $self->name;', 'plain' ], [ 42, { v => 'Dear $self->name;', f => '="x"' } ] ] } ] }),
+		model => encode_json({ schema => 1, sheets => [ { name => 'S', rows => [ [ 'Hello $self->name;', 'plain' ], [ 42, { v => 'Dear $self->name;', f => '=$self->name' } ] ] } ] }),
 	});
 	is( $var_doc->{'json'}->{'status'}, 'ok', 'the variables document is created' );
 	my $vars = office_call(99970, { uuid => $var_doc->{'json'}->{'uuid'} });
@@ -357,9 +358,42 @@ is( $fmt_long->{'status'}, 400, 'an over-long format is refused' );
 	is( $vars->{'json'}->{'variables'}->[0]->{'name'}, '$self->name', 'the variables list carries names' );
 	is( $vars->{'json'}->{'variables'}->[1]->{'value'}, '', 'an unset variable value is blank, not missing' );
 	is( $vars->{'json'}->{'cells'}->{'0:0:0'}, 'Hello Ada', 'a token cell resolves by coordinate' );
-	is( $vars->{'json'}->{'cells'}->{'0:1:1'}, 'Dear Ada', 'a formula value cell resolves too' );
+	ok( !exists $vars->{'json'}->{'cells'}->{'0:1:1'}, 'a formula cell stays out of the display map' );
+	is( $vars->{'json'}->{'tokens'}->{'$self->name'}, 'Ada', 'a token inside a formula resolves in the tokens map' );
 	ok( !exists $vars->{'json'}->{'cells'}->{'0:0:1'}, 'a plain cell without a token is not resolved' );
 	is( office_call(99970, { uuid => 'no-such-document' })->{'status'}, 404, 'variables for an unknown document is 404' );
+
+	my $exported_vars = office_call(99968, { uuid => $var_doc->{'json'}->{'uuid'}, format => 'csv' });
+	is( $exported_vars->{'json'}->{'data'}, "Hello Ada,plain\n42,Dear \$self->name;\n",
+		'CSV export resolves plain tokens and leaves formula values verbatim' );
+
+	my $xlsx_file = "$dir/book.xlsx";
+	write_file($xlsx_file, "PK\x03\x04fake");
+	my $appt_ok = eval {
+		&subs::db_insert('appointments', {
+			uuid => 'appttest999', app => 'office_app', type => 'file',
+			file => encode_json([ { f => $xlsx_file, uuid => 'fileuuid999', type => 'software' } ]),
+		});
+		1;
+	};
+	ok( $appt_ok, 'the upload appointment row is stored' );
+	my $compose = office_call(99971, {
+		appt_uuid => 'appttest999', file_uuid => 'fileuuid999',
+		doc_uuid => $var_doc->{'json'}->{'uuid'}, email => 'email_test',
+	});
+	is( $compose->{'json'}->{'status'}, undef, 'the compose route answers without an error status' );
+	ok( defined $compose->{'json'}->{'html'}, 'and carries the compose html' );
+	my $compose_args = $compose->{'template_args'} || {};
+	is( $compose_args->{'template'}, 'mail/email_compose', 'rendering the real compose template' );
+	is( $compose_args->{'attachments'}->[0]->{'file'}->{'of'}, 'Letter.xlsx',
+		'the attachment is named for the document title' );
+	is( $compose_args->{'attachments'}->[0]->{'file'}->{'uuid'}, 'fileuuid999',
+		'and keyed by the uploaded file uuid' );
+	is( $compose_args->{'magic_vars'}, 'document:' . $var_doc->{'json'}->{'uuid'},
+		'with the document magic context' );
+	is( $compose_args->{'email'}, 'email_test', 'preset to the given address' );
+	is( office_call(99971, { appt_uuid => 'appttest999', file_uuid => 'no-such-file' })->{'status'}, 400,
+		'an unknown upload file is refused' );
 }
 
 # --- the client, routes, schema and help pin the slice --------------------------
@@ -383,16 +417,21 @@ like( $js, qr{/manager/office_app/variables}, 'the Variables button reads the va
 like( $js, qr/office_sheet_recalculate/, 'the Recalculate button is in the sheet bar' );
 like( $js, qr/office_sheet_variables/, 'the Variables button is in the sheet bar' );
 like( $js, qr/jawnosT\('Number format'\)/, 'the context menu names its format section' );
+like( $js, qr/function officeSheetXlsxModel\(/, 'loose workbooks map to house models in one place' );
+like( $js, qr/function officeSheetBuildXlsxBytes\(/, 'workbooks are built for export in one place' );
+like( $js, qr/office_grid_context_menu/, 'the cell context menu has its own chrome' );
+like( $js, qr{/manager/upload_file}, 'attach-to-email uploads through the house upload route' );
+like( $js, qr{/manager/office_app/email_compose}, 'then opens the preset compose window' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970)) {
+for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970 99971)) {
 	like( $routes, qr/\[$row,/, "route $row is registered" );
 }
 like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,
 	'the schema carries office_document' );
 like( read_file("$root/lib/JawnOS/Domain/Migrations.pm"), qr/create table if not exists office_document/,
 	'the migration carries office_document' );
-like( read_file("$root/perl/help/topics_apps.pl"), qr/'Import CSV', 'Import TSV', 'Export CSV', 'Export TSV'/,
+like( read_file("$root/perl/help/topics_apps.pl"), qr/'Import CSV', 'Import TSV', 'Import XLSX', 'Export CSV', 'Export TSV', 'Export XLSX', 'Attach to email'/,
 	'the help topic names the new controls' );
 for my $control (qw(Preview Edit Save Reload)) {
 	like( read_file("$root/perl/help/topics_apps.pl"), qr/'$control'/,
@@ -400,5 +439,13 @@ for my $control (qw(Preview Edit Save Reload)) {
 }
 like( read_file("$root/perl/help/topics_apps.pl"), qr/'Saved sheets'/,
 	'the help topic names the saved-sheets picker' );
+for my $control (qw(Import_XLSX Export_XLSX)) {
+	my $label = $control;
+	$label =~ s/_/ /g;
+	like( read_file("$root/perl/help/topics_apps.pl"), qr/'$label'/,
+		"the help topic names the $label control" );
+}
+like( read_file("$root/perl/help/topics_apps.pl"), qr/'Attach to email'/,
+	'the help topic names the attach-to-email control' );
 
 done_testing();

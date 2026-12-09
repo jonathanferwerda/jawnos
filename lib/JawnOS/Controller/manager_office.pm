@@ -700,6 +700,43 @@ sub action_99968 {
 		$office_fail->($c, 400, 'invalid', 'the spreadsheet has no rows to export');
 		return;
 	}
+	# Resolve variables in this request's decoded copy only: plain and
+	# non-formula object cells take their text, formula cells keep their
+	# cached value and formula untouched, and nothing is written back.
+	my $appointment_uuid = $doc->{'appointment_uuid'};
+	my $context_string = (defined $appointment_uuid && !ref $appointment_uuid && length $appointment_uuid)
+		? 'document:' . $appointment_uuid
+		: 'template:sheet';
+	my $parsed_context;
+	my $context_ready = 0;
+	for my $row (@{ $sheet->{'rows'} }) {
+		next unless ref $row eq 'ARRAY';
+		for my $col (0 .. $#{ $row }) {
+			my $cell = $row->[$col];
+			my $text;
+			if (!ref $cell) {
+				$text = defined $cell ? "$cell" : undef;
+			}
+			elsif (ref $cell eq 'HASH' && !exists $cell->{'f'} && defined $cell->{'v'} && !ref $cell->{'v'}) {
+				$text = "$cell->{'v'}";
+			}
+			next unless defined $text && index($text, '->') >= 0;
+			unless ($context_ready) {
+				my $parsed = eval { &text_area_context($context_string) };
+				$parsed_context = $@ ? {} : $parsed;
+				$context_ready = 1;
+			}
+			my ($resolved) = eval { &text_area_magic($text, $parsed_context, { plain => 1 }) };
+			next if $@;
+			next unless defined $resolved;
+			if (ref $cell eq 'HASH') {
+				$cell->{'v'} = $resolved;
+			}
+			else {
+				$row->[$col] = $resolved;
+			}
+		}
+	}
 	my $delimiter = ($format eq 'tsv') ? "\t" : ',';
 	my $data = JawnOS::Office::Csv::office_csv_generate($sheet->{'rows'}, $delimiter);
 	my $filename = $doc->{'title'} // '';
@@ -772,6 +809,8 @@ sub action_99970 {
 		}
 	}
 	my %cells;
+	my %tokens;
+	my %seen_tokens;
 	my $model = $doc->{'model'};
 	if (ref $model eq 'HASH' && ref $model->{'sheets'} eq 'ARRAY') {
 		for my $sheet_idx (0 .. $#{ $model->{'sheets'} }) {
@@ -782,11 +821,29 @@ sub action_99970 {
 				next unless ref $row eq 'ARRAY';
 				for my $col (0 .. $#{ $row }) {
 					my $cell = $row->[$col];
+					if (ref $cell eq 'HASH' && defined $cell->{'f'} && !ref $cell->{'f'}) {
+						my $masked = $cell->{'f'};
+						$masked =~ s/"(?:[^"]|"")*"/""/g;
+						while ($masked =~ /(\$\{[^}&\n]+\}|\$?[A-Za-z_][A-Za-z0-9_]*(?:::[A-Za-z_][A-Za-z0-9_]*)*)->([A-Za-z0-9_]+);?/g) {
+							my ($raw_app, $setting) = ($1, $2);
+							my $app = $raw_app;
+							$app =~ s/^\$\{//;
+							$app =~ s/\}$//;
+							$app =~ s/^\$//;
+							my $canonical_app = &subs::unformat_name($app);
+							my $canonical = '$' . $canonical_app . '->' . $setting;
+							next if $seen_tokens{$canonical}++;
+							my ($resolved, $found) = eval { &text_area_magic($canonical . ';', $parsed_context, { plain => 1 }) };
+							next if $@;
+							next unless $found;
+							$tokens{$canonical} = defined $resolved ? "$resolved" : '';
+						}
+					}
 					my $text;
 					if (!ref $cell) {
 						$text = defined $cell ? "$cell" : undef;
 					}
-					elsif (ref $cell eq 'HASH' && defined $cell->{'v'} && !ref $cell->{'v'}) {
+					elsif (ref $cell eq 'HASH' && !exists $cell->{'f'} && defined $cell->{'v'} && !ref $cell->{'v'}) {
 						$text = "$cell->{'v'}";
 					}
 					next unless defined $text && index($text, '->') >= 0;
@@ -804,7 +861,91 @@ sub action_99970 {
 		context   => $context_string,
 		variables => \@variables,
 		cells     => \%cells,
+		tokens    => \%tokens,
 	});
+}
+
+# GET /manager/office_app/email_compose — a new mail carrying an xlsx upload
+# from an appointment, opened from a house spreadsheet being sent.
+sub action_99971 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	# The compose view carries the customer's address and decrypted drafts.
+	unless ((($c->session('authentication') || '') eq 'approved'
+			&& !&subs::guest_browser_session($c->session('privilege'), $c->session('source')))) {
+		return $c->rendered(403);
+	}
+	my $appt_uuid = $c->param('appt_uuid') // '';
+	my $file_uuid = $c->param('file_uuid') // '';
+	my $doc_uuid = $c->param('doc_uuid') // '';
+	my $email = $c->param('email') // '';
+	$appt_uuid = '' if ref $appt_uuid;
+	$file_uuid = '' if ref $file_uuid;
+	$doc_uuid = '' if ref $doc_uuid;
+	$email = '' if ref $email;
+	my $appointment = eval { &subs::db_select('appointments', undef, { uuid => $appt_uuid })->hash };
+	unless ($appointment && ref $appointment eq 'HASH') {
+		$office_fail->($c, 400, 'invalid', 'no such upload');
+		return;
+	}
+	my $files = $appointment->{'file'};
+	if (!ref $files) {
+		$files = eval { decode_json($files) };
+	}
+	$files = [] unless ref $files eq 'ARRAY';
+	my $entry;
+	for my $candidate (@{ $files }) {
+		next unless ref $candidate eq 'HASH';
+		next unless defined $candidate->{'uuid'} && !ref $candidate->{'uuid'} && $candidate->{'uuid'} eq $file_uuid;
+		$entry = $candidate;
+		last;
+	}
+	my $f = $entry ? $entry->{'f'} : undef;
+	unless (defined $f && !ref $f && $f =~ /\.xlsx$/i && -f $f && &subs::media_path_allowed($f)) {
+		$office_fail->($c, 400, 'invalid', 'that file is not an xlsx upload');
+		return;
+	}
+	my $base = (split '/', $f)[-1] // '';
+	$base =~ s/\.xlsx\z//i;
+	$base =~ s/[\x00-\x1f\/\\]//g;
+	$base = substr($base, 0, 255);
+	my $title = '';
+	if (length $doc_uuid) {
+		my $doc = eval { JawnOS::Office::Store::office_document_get($doc_uuid) };
+		if ($doc && ref $doc eq 'HASH' && defined $doc->{'title'} && !ref $doc->{'title'}) {
+			$title = $doc->{'title'};
+			$title =~ s/[\x00-\x1f\/\\]//g;
+			$title = substr($title, 0, 255);
+		}
+	}
+	$title = $base unless length $title;
+	$title = 'spreadsheet' unless length $title;
+	my $attachment = {
+		uuid => $file_uuid,
+		src => '/images/decipherable/file.png',
+		file => {
+			f => $f,
+			uuid => $file_uuid,
+			type => 'software',
+			of => $title . '.xlsx',
+		},
+	};
+	my $draft = {};
+	my $content = $c->render_to_string(
+		template => 'mail/email_compose',
+		email => $email,
+		draft => $draft,
+		drafts => [],
+		timestamp => $draft->{'timestamp'} || &subs::rightNow(),
+		attachments => [$attachment],
+		purpose => '',
+		compose_title => $title . ' — Office',
+		magic_vars => length $doc_uuid ? 'document:' . $doc_uuid : ''
+	);
+	$c->render(json => { html => $content });
 }
 
 1;

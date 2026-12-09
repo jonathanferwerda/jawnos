@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5008 - office: lookups, variable operands, and XLSX import/export
 - v0.1.5007 - intelligence: chart codebase growth and sample it with the balance reader
 - v0.1.5006 - persona: a learned budget for the unprompted line
 - v0.1.5005 - voice: stream TTS replies as they are synthesized
