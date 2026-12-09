@@ -46,7 +46,10 @@ require "$root/scripts/agent_help.pl";
 	# home plate map files. The priority-relay test claims Backup.pm, another
 	# Configure source, so the ceiling carries one more name. The voice-mood test
 	# claims the Speech template and help topic, so the ceiling carries it too.
-	cmp_ok(length $text, '<', 11_500, 'the default brief stays small');
+	# The Office PDF surface test claims the shared route table and lazy-app map,
+	# so its name rides here too; leave room for the next test that claims a
+	# Configure file.
+	cmp_ok(length $text, '<', 11_600, 'the default brief stays small');
 	like($text, qr/^routes \(141\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');

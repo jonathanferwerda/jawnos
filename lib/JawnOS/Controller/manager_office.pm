@@ -19,7 +19,7 @@ use MIME::Base64 qw(decode_base64);
 # GET /manager/office_app
 sub action_99960 {
 	my $c = shift;
-	my $settings = &subs::setting_grabber({ app => 'ide' });
+	my $settings = &subs::settings_grabber({ app => 'ide' });
 	my $folder = $c->param('folder') // '';
 	$folder = $settings->{'folder_selector'} // '' unless length $folder;
 	$folder = &subs::home($folder || '~');
@@ -167,7 +167,9 @@ sub action_99961 {
 	}
 	$c->res->headers->header('X-Content-Type-Options' => 'nosniff');
 	$c->res->headers->header('Cache-Control' => 'private, no-store');
-	$c->render(data => $bytes, content_type => $mime, content_disposition => 'inline');
+	$c->res->headers->header('Content-Type' => $mime);
+	$c->res->headers->header('Content-Disposition' => 'inline');
+	$c->render(data => $bytes);
 }
 
 # POST /manager/office_app/pdf_save

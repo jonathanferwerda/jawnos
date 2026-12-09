@@ -82,12 +82,13 @@ sub office_save_response {
 
 my ($docx_c, $docx_r) = office_preview_response($docx);
 is( $docx_r->{'data'}, $docx_bytes, 'the preview route serves the docx bytes' );
-like( $docx_r->{'content_type'}, qr/wordprocessingml/, 'a docx gets the Word content type' );
+like( $docx_c->{'res'}->headers->header('Content-Type') || '', qr/wordprocessingml/, 'a docx gets the Word content type' );
 is( $docx_c->{'res'}->headers->header('X-Content-Type-Options'), 'nosniff',
 	'the preview sets nosniff' );
 
-my (undef, $pdf_r) = office_preview_response($pdf);
-is( $pdf_r->{'content_type'}, 'application/pdf', 'a PDF gets the PDF content type' );
+my ($pdf_c, $pdf_r) = office_preview_response($pdf);
+is( $pdf_c->{'res'}->headers->header('Content-Type'), 'application/pdf', 'a PDF gets the PDF content type' );
+is( $pdf_c->{'res'}->headers->header('Content-Disposition'), 'inline', 'a PDF is served inline' );
 
 my (undef, $txt_r) = office_preview_response($txt);
 is( $txt_r->{'status'}, 404, 'plain text is not served by the preview route' );
@@ -122,10 +123,11 @@ is( $bad_save->{'status'}, 400, 'the save route refuses a non-PDF body' );
 {
 	no warnings 'redefine';
 	no warnings 'once';
-	local *subs::setting_grabber = sub {
+	local *subs::setting_grabber = sub { return ''; };
+	local *subs::settings_grabber = sub {
 		my ($args) = @_;
 		return { folder_selector => $dir } if (($args->{'app'} || '') eq 'ide');
-		return '';
+		return {};
 	};
 	local *subs::setting_setter = sub { 1 };
 	local *subs::ide_folder_listing = sub {
