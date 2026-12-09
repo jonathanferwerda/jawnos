@@ -1,12 +1,24 @@
-// Stage's Mixer pill: a first, honest rack of faders over the house's sound
-// streams and the saved patch. It reads the Sound apps and the audio plan and
-// writes each change back through /manager/sound/app or /manager/sound/param.
-// It draws the level the fader sets, never a live meter it does not have.
+// Stage's Mixer pill: a rack of channel strips over the house's sound streams
+// and the saved patch. The strip is the Studio console's channel: the same
+// knob artwork, the same vertical console fader with its scale and LED meter,
+// and an M under it. It reads the Sound apps and the audio plan and writes each
+// change back through /manager/sound/app or /manager/sound/param. The LEDs show
+// the level the fader sets, never a live meter it does not have.
 
 var stageMixerReading = null;
 var stageMixerPlan = null;
 var stageMixerNotes = '';
 var stageMixerSourceMute = {};
+var stageMixerKnobDrag = null;
+var stageMixerKnobReadout = null;
+
+// The Studio strip's fader is a percentage of its height; the scale is printed
+// beside it. A strip that sets a percentage prints its percentage, a patch gain
+// prints the gain, so the numbers are the strip's own, not a guessed dB.
+var stageMixerPercentScale = [[0, '100'], [25, '75'], [50, '50'], [75, '25'], [100, '0']];
+var stageMixerUnitScale = [[0, '1'], [25, '.75'], [50, '.5'], [75, '.25'], [100, '0']];
+var stageMixerGainScale = [[0, '4'], [25, '3'], [50, '2'], [75, '1'], [100, '0']];
+var stageMixerLedCount = 10;
 
 function stageMixerT(text) {
 	if (typeof stageT === 'function') { return stageT(text); }
@@ -31,6 +43,10 @@ function stageMixerPercent(value, low, high) {
 	var span = high - low;
 	if (!span) { return 0; }
 	return Math.max(0, Math.min(100, ((number - low) / span) * 100));
+}
+
+function stageMixerFraction(value, low, high) {
+	return stageMixerPercent(value, low, high) / 100;
 }
 
 function stageMixerLevelVolume(level) {
@@ -209,8 +225,12 @@ function stageMixerGroup(title, strips) {
 	return group;
 }
 
+// One strip, drawn as the Studio console's channel: a number and name at the
+// head, a column of knobs and the vertical fader with its scale and LEDs in the
+// body, and M/S at the foot. Knobs are optional: only a control the route can
+// really set is drawn, so the strip never pretends to own a pan it cannot send.
 function stageMixerStrip(config) {
-	var strip = $('<div>', { 'class': 'stage_mixer_strip' });
+	var strip = $('<div>', { 'class': 'stage_mixer_strip channel' });
 	strip.attr('data-kind', config.kind || '');
 	if (config.name !== undefined) { strip.attr('data-name', config.name); }
 	if (config.id !== undefined) { strip.attr('data-id', config.id); }
@@ -222,58 +242,243 @@ function stageMixerStrip(config) {
 		strip.append($('<div>', { 'class': 'stage_mixer_subtitle', text: config.subtitle }));
 	}
 
-	var meter = $('<div>', {
-		'class': 'stage_mixer_meter',
-		title: stageMixerT('Set level, not a live meter'),
-	});
-	var fill = $('<div>', { 'class': 'stage_mixer_meter_fill' });
-	fill.css('width', stageMixerPercent(config.meter, 0, 100) + '%');
-	meter.append(fill);
-	strip.append(meter);
-
-	if (config.fader) {
-		var fader = $('<input>', { type: 'range', 'class': 'stage_mixer_fader' });
-		fader.attr('min', config.fader.min)
-			.attr('max', config.fader.max)
-			.attr('step', config.fader.step)
-			.attr('aria-label', config.label || '');
-		fader.val(config.fader.value);
-		if (config.fader.disabled) { fader.prop('disabled', true); }
-		fader.on('input', function () {
-			fill.css('width', stageMixerPercent(this.value, config.fader.min, config.fader.max) + '%');
-		});
-		fader.on('change', function () {
-			if (config.fader.onCommit) { config.fader.onCommit(parseFloat(this.value)); }
-		});
-		strip.append(fader);
+	var body = $('<div>', { 'class': 'studio_strip_body' });
+	var knobs = stageMixerKnobs(config.knobs || []);
+	if (knobs.length) {
+		var knobCol = $('<div>', { 'class': 'studio_strip_knobs' });
+		knobs.forEach(function (knob) { knobCol.append(knob); });
+		body.append(knobCol);
 	}
+	body.append(stageMixerFaderColumn(config.fader, config.meter));
+	strip.append(body);
 
-	if (config.pan) {
-		var pan = $('<input>', { type: 'range', 'class': 'stage_mixer_pan' });
-		pan.attr('min', -1).attr('max', 1).attr('step', 0.01)
-			.attr('aria-label', stageMixerT('Pan'));
-		pan.val(config.pan.value);
-		if (config.pan.disabled) { pan.prop('disabled', true); }
-		pan.on('change', function () {
-			if (config.pan.onCommit) { config.pan.onCommit(parseFloat(this.value)); }
-		});
-		strip.append(pan);
-	}
-
+	var buttons = $('<div>', { 'class': 'studio_strip_mute_solo' });
 	if (config.mute) {
 		var mute = $('<button>', {
-			type: 'button', 'class': 'stage_mixer_mute', text: stageMixerT('Mute'),
+			type: 'button', 'class': 'studio_strip_mute stage_mixer_mute', text: 'M',
 		});
-		if (config.mute.value) { mute.addClass('is_muted'); }
+		mute.attr('aria-label', stageMixerT('Mute'));
+		mute.attr('title', stageMixerT('Mute'));
+		mute.attr('aria-pressed', config.mute.value ? 'true' : 'false');
 		if (config.mute.disabled) { mute.prop('disabled', true); }
 		mute.on('click', function () {
 			if (config.mute.onToggle) { config.mute.onToggle(!config.mute.value); }
 		});
-		strip.append(mute);
+		buttons.append(mute);
 	}
+	if (config.solo) {
+		var solo = $('<button>', {
+			type: 'button', 'class': 'studio_strip_solo stage_mixer_solo', text: 'S',
+		});
+		solo.attr('aria-label', stageMixerT('Solo'));
+		solo.attr('title', stageMixerT('Solo'));
+		solo.attr('aria-pressed', config.solo.value ? 'true' : 'false');
+		if (config.solo.disabled) { solo.prop('disabled', true); }
+		solo.on('click', function () {
+			if (config.solo.onToggle) { config.solo.onToggle(!config.solo.value); }
+		});
+		buttons.append(solo);
+	}
+	if (buttons.children().length) { strip.append(buttons); }
 
 	return strip;
 }
+
+// The fader half of a strip: a scale, a vertical range and the LED meter. The
+// LEDs light to the level the fader sets; they are not a live signal meter.
+function stageMixerFaderColumn(faderConfig, meterValue) {
+	var control = $('<div>', { 'class': 'studio_strip_control' });
+	var group = $('<div>', { 'class': 'studio_strip_fader_group' });
+	var faderBox = $('<span>', { 'class': 'channel_fader' });
+
+	var meter = $('<span>', {
+		'class': 'studio_strip_meter stage_mixer_meter',
+		'aria-hidden': 'true',
+		title: stageMixerT('Set level, not a live meter'),
+	});
+	for (var led = 0; led < stageMixerLedCount; led++) {
+		meter.append($('<span>', {
+			'class': 'studio_strip_led '
+				+ (led < 5 ? 'led_green' : (led < 8 ? 'led_yellow' : 'led_red')),
+			'data-led': String(led),
+		}));
+	}
+
+	function light(percent) {
+		var lit = Math.round(stageMixerNumber(percent, 0) / (100 / stageMixerLedCount));
+		meter.find('.studio_strip_led').each(function () {
+			$(this).toggleClass('lit', Number($(this).attr('data-led')) < lit);
+		});
+	}
+
+	if (faderConfig) {
+		var scale = $('<span>', { 'class': 'studio_strip_scale', 'aria-hidden': 'true' });
+		var points = faderConfig.scale || stageMixerPercentScale;
+		points.forEach(function (point) {
+			scale.append($('<span>', { style: 'top:' + point[0] + '%', text: point[1] }));
+		});
+
+		var fader = $('<input>', {
+			type: 'range',
+			'class': 'channel_volume studio_strip_volume stage_mixer_fader',
+		});
+		fader.attr('min', faderConfig.min)
+			.attr('max', faderConfig.max)
+			.attr('step', faderConfig.step)
+			.attr('aria-label', faderConfig.label || '');
+		fader.val(faderConfig.value);
+		if (faderConfig.disabled) { fader.prop('disabled', true); }
+		fader.on('input', function () {
+			light(stageMixerPercent(this.value, faderConfig.min, faderConfig.max));
+		});
+		fader.on('change', function () {
+			light(stageMixerPercent(this.value, faderConfig.min, faderConfig.max));
+			if (faderConfig.onCommit) { faderConfig.onCommit(parseFloat(this.value)); }
+		});
+		faderBox.append(scale).append(fader);
+	}
+
+	light(stageMixerNumber(meterValue,
+		faderConfig ? stageMixerPercent(faderConfig.value, faderConfig.min, faderConfig.max) : 0));
+
+	group.append(faderBox).append(meter);
+	control.append(group);
+	return control;
+}
+
+function stageMixerKnobs(list) {
+	var out = [];
+	list.forEach(function (knob) {
+		var node = stageMixerKnob(knob);
+		if (node) { out.push(node); }
+	});
+	return out;
+}
+
+// One knob, the Studio artwork over a hidden range. The picture turns as the
+// value rises; a vertical drag, the wheel, the arrow keys and a double-click
+// (back to the middle) all move the same hidden input, which posts on change.
+function stageMixerKnob(knobConfig) {
+	var wrap = $('<span>', { 'class': 'stage_mixer_knob' });
+	var colour = knobConfig.colour || 'cyan';
+	var label = knobConfig.label || knobConfig.control || '';
+	var input = $('<input>', {
+		type: 'range',
+		'class': 'stage_mixer_knob_control '
+			+ (knobConfig.control === 'pan' ? 'stage_mixer_pan' : ''),
+	});
+	input.attr('min', knobConfig.min)
+		.attr('max', knobConfig.max)
+		.attr('step', knobConfig.step)
+		.attr('aria-label', label);
+	input.val(knobConfig.value);
+	if (knobConfig.disabled) { input.prop('disabled', true); }
+
+	var image = $('<img>', {
+		'class': 'knob stage_mixer_knob_img'
+			+ (knobConfig.disabled ? ' is_disabled' : ''),
+		src: '/images/studio/knob_' + colour + '.png',
+		alt: label,
+		title: label,
+	});
+	image.attr('role', 'slider');
+	image.attr('aria-label', label);
+	image.attr('tabindex', knobConfig.disabled ? '-1' : '0');
+	if (knobConfig.disabled) { image.prop('disabled', true); }
+
+	function paint() {
+		var turn = 0.85 * 360 * stageMixerFraction(input.val(), knobConfig.min, knobConfig.max);
+		image.css({ transform: 'rotate(' + (180 + turn) + 'deg)' });
+		image.attr('aria-valuenow', String(input.val()));
+		image.attr('aria-valuemin', String(knobConfig.min));
+		image.attr('aria-valuemax', String(knobConfig.max));
+		if (stageMixerKnobReadout) {
+			stageMixerKnobReadout.text(String(input.val()));
+		}
+	}
+	function setValue(value, commit) {
+		var number = stageMixerNumber(value, knobConfig.value);
+		number = Math.max(Number(knobConfig.min), Math.min(Number(knobConfig.max), number));
+		input.val(number);
+		input.trigger('input');
+		paint();
+		if (commit) { input.trigger('change'); }
+	}
+	input.on('input change', paint);
+	input.on('change', function () {
+		if (knobConfig.onCommit) { knobConfig.onCommit(parseFloat(this.value)); }
+	});
+	paint();
+
+	if (!knobConfig.disabled) {
+		image.on('pointerdown', function (event) {
+			if (event.originalEvent && event.originalEvent.button) { return; }
+			stageMixerKnobDrag = {
+				input: input,
+				y: event.originalEvent ? event.originalEvent.clientY : event.clientY,
+				value: stageMixerNumber(input.val(), knobConfig.value),
+			};
+			if (!stageMixerKnobReadout) {
+				stageMixerKnobReadout = $('<div class="stage_mixer_knob_readout" aria-hidden="true"></div>')
+					.appendTo('body');
+			}
+			stageMixerKnobReadout.text(String(input.val())).show();
+			event.preventDefault();
+		});
+		if (image[0] && image[0].addEventListener) {
+			image[0].addEventListener('wheel', function (event) {
+				var delta = event.deltaY;
+				if (event.deltaMode === 1) { delta *= 16; }
+				else if (event.deltaMode === 2) { delta *= 100; }
+				var span = Number(knobConfig.max) - Number(knobConfig.min);
+				setValue(stageMixerNumber(input.val(), 0) - (delta / 30 / 100) * span, true);
+				event.preventDefault();
+			}, { passive: false });
+		}
+		image.on('keydown', function (event) {
+			var span = Number(knobConfig.max) - Number(knobConfig.min);
+			var step = Number(knobConfig.step) || (span / 100);
+			var key = event.key;
+			if (key === 'ArrowUp' || key === 'ArrowRight') { setValue(Number(input.val()) + step, true); }
+			else if (key === 'ArrowDown' || key === 'ArrowLeft') { setValue(Number(input.val()) - step, true); }
+			else if (key === 'Home') { setValue(knobConfig.min, true); }
+			else if (key === 'End') { setValue(knobConfig.max, true); }
+			else { return; }
+			event.preventDefault();
+		});
+		image.on('dblclick', function (event) {
+			event.preventDefault();
+			var fallback = knobConfig.control === 'pan'
+				? 0 : (Number(knobConfig.min) + Number(knobConfig.max)) / 2;
+			setValue(fallback, true);
+		});
+	}
+
+	wrap.append(input).append(image);
+	return wrap;
+}
+
+$(document).on('pointermove', function (event) {
+	if (!stageMixerKnobDrag) { return; }
+	var y = event.originalEvent ? event.originalEvent.clientY : event.clientY;
+	if (y === undefined) { return; }
+	var dy = stageMixerKnobDrag.y - y;
+	if (!dy) { return; }
+	stageMixerKnobDrag.y = y;
+	var input = stageMixerKnobDrag.input;
+	var span = Number(input.attr('max')) - Number(input.attr('min'));
+	stageMixerKnobDrag.value = Math.max(Number(input.attr('min')),
+		Math.min(Number(input.attr('max')), stageMixerKnobDrag.value + (dy * 0.7 / 100) * span));
+	input.val(stageMixerKnobDrag.value);
+	input.trigger('input');
+});
+
+$(document).on('pointerup pointercancel', function () {
+	if (!stageMixerKnobDrag) { return; }
+	stageMixerKnobDrag.input.trigger('change');
+	stageMixerKnobDrag = null;
+	if (stageMixerKnobReadout) { stageMixerKnobReadout.hide(); }
+});
 
 // --------------------------------------------------------------- strip data
 
@@ -296,6 +501,7 @@ function stageMixerChannelStrips(reading, counter) {
 			meter: volume,
 			fader: {
 				min: 0, max: 100, step: 1, value: volume,
+				scale: stageMixerPercentScale, label: name,
 				onCommit: function (value) {
 					stageMixerWriteApp('channel', name, null, { volume: Math.round(value) });
 				},
@@ -328,6 +534,7 @@ function stageMixerAppStrips(reading, counter) {
 			meter: volume,
 			fader: {
 				min: 0, max: 100, step: 25, value: volume,
+				scale: stageMixerPercentScale, label: name,
 				onCommit: function (value) {
 					stageMixerWriteApp('app', name, null, { volume: Math.round(value) });
 				},
@@ -353,6 +560,7 @@ function stageMixerStreamStrips(streams, kind, counter) {
 			meter: volume,
 			fader: {
 				min: 0, max: 100, step: 1, value: volume,
+				scale: stageMixerPercentScale, label: label,
 				onCommit: function (value) {
 					stageMixerWriteApp(kind, null, id, { volume: Math.round(value) });
 				},
@@ -384,12 +592,22 @@ function stageMixerSourceStrips(sources, counter, engineAvailable) {
 			meter: (gain / 4) * 100,
 			fader: {
 				min: 0, max: 4, step: 0.01, value: gain, disabled: !engineAvailable,
+				scale: stageMixerGainScale, label: stageMixerT('Gain'),
 				onCommit: function (value) {
 					stageMixerWriteParam({
 						target: 'patch_source', source: index, name: 'gain', value: value,
 					});
 				},
 			},
+			knobs: [{
+				control: 'gain', colour: 'cyan', label: stageMixerT('Gain'),
+				min: 0, max: 4, step: 0.01, value: gain, disabled: !engineAvailable,
+				onCommit: function (value) {
+					stageMixerWriteParam({
+						target: 'patch_source', source: index, name: 'gain', value: value,
+					});
+				},
+			}],
 			mute: {
 				value: !!stageMixerSourceMute[key],
 				disabled: !engineAvailable,
@@ -422,17 +640,27 @@ function stageMixerRouteStrips(routes, counter, engineAvailable) {
 			meter: gain * 100,
 			fader: {
 				min: 0, max: 1, step: 0.01, value: gain, disabled: !engineAvailable,
+				scale: stageMixerUnitScale, label: stageMixerT('Gain'),
 				onCommit: function (value) {
 					stageMixerWriteParam({ route: index, name: 'gain', value: value });
 				},
 			},
-			pan: {
-				value: panValue,
-				disabled: !engineAvailable,
-				onCommit: function (value) {
-					stageMixerWriteParam({ route: index, name: 'pan', value: value });
+			knobs: [
+				{
+					control: 'gain', colour: 'cyan', label: stageMixerT('Gain'),
+					min: 0, max: 1, step: 0.01, value: gain, disabled: !engineAvailable,
+					onCommit: function (value) {
+						stageMixerWriteParam({ route: index, name: 'gain', value: value });
+					},
 				},
-			},
+				{
+					control: 'pan', colour: 'blue', label: stageMixerT('Pan'),
+					min: -1, max: 1, step: 0.01, value: panValue, disabled: !engineAvailable,
+					onCommit: function (value) {
+						stageMixerWriteParam({ route: index, name: 'pan', value: value });
+					},
+				},
+			],
 		}));
 	});
 	return strips;

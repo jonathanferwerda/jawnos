@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4966 - stage: draw the mixer as the Studio channel strip; reach the watch IR relay
 - v0.1.4965 - jawncode: instantiate house macros; fix the retrieval test mocks
 - v0.1.4964 - office: open the window, type the preview, and refresh the agent index
 - v0.1.4963 - guide: answer from the capabilities lookup, not its catalogue

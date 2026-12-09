@@ -198,7 +198,15 @@ function stageRemoteCard(endpoint, index) {
 
 	var pins = (endpoint && Array.isArray(endpoint.pins)) ? endpoint.pins : [];
 	if (endpoint && endpoint.configured && !error) {
-		card.append(stageRemoteLearnForm(endpoint, id, pins));
+		// A receiver learns; a blaster cannot, so it offers the raw-code form
+		// instead. The watch is emitter-only, and this is how a known code or a
+		// code copied from another house reaches it without a receiver.
+		if (endpoint.kind === 'receiver') {
+			card.append(stageRemoteLearnForm(endpoint, id, pins));
+		}
+		else if (endpoint.kind === 'blaster') {
+			card.append(stageRemoteCodeForm(id, pins));
+		}
 	}
 
 	var learned = stageRemoteLearned[id];
@@ -257,6 +265,47 @@ function stageRemoteLearnForm(endpoint, id, pins) {
 	});
 	form.append(learn);
 
+	return form;
+}
+
+// A blaster has no receiver, so it cannot learn. A person can still name a raw
+// sequence (the comma-separated microseconds an alarm clock learns or a code
+// list gives) and store it here; a send replays it unchanged. The watch keeps
+// its one emitter pin, which the backend forces when it saves.
+function stageRemoteCodeForm(id, pins) {
+	var form = $('<div>', { 'class': 'stage_remote_code' });
+	var name = $('<input>', {
+		type: 'text', 'class': 'stage_remote_name',
+		placeholder: stageRemoteT('Name this remote'), maxlength: 100,
+	});
+	form.append(name);
+	var code = $('<input>', {
+		type: 'text', 'class': 'stage_remote_code_input',
+		placeholder: stageRemoteT('Comma-separated microseconds'),
+	});
+	form.append(code);
+	var save = $('<button>', {
+		type: 'button', 'class': 'stage_remote_code_button', text: stageRemoteT('Save code'),
+	});
+	save.on('click', function () {
+		var value = String(name.val() || '').replace(/^\s+|\s+$/g, '');
+		var seq = String(code.val() || '').replace(/^\s+|\s+$/g, '');
+		if (!value) {
+			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
+			return;
+		}
+		if (!seq) {
+			stageRemoteError(stageRemoteT('Paste the raw sequence to save.'));
+			return;
+		}
+		stageRemotePost('/manager/stage/ir/save', {
+			endpoint: id, name: value, seq: seq,
+			pin: (pins && pins.length) ? pins[0] : undefined,
+		}, function () {
+			stageRemoteLoad();
+		});
+	});
+	form.append(save);
 	return form;
 }
 

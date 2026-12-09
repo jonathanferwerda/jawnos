@@ -202,6 +202,13 @@ The IR path maps the capability to a learned remote:
 and sends it through
 `subs::remote_send({ edt => ..., chip_id => ..., name => ... })`.
 
+A watch (`host` naming a watch, or an `ir-blaster` kind) is different: its
+`address` is the LAN host and `port` the relay (3000 by default), its `edt`
+defaults to `watch`, and the driver hands `address`/`port` to `remote_send()`,
+which dials the watch's `GET /relay`. A Pico keeps its `address` as the board
+chip id and stays on the socket road; handing that `address` as a target would
+be a promise the board cannot keep.
+
 A successful send returns:
 
 ```perl

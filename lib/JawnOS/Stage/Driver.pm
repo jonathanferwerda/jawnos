@@ -1608,8 +1608,28 @@ sub stage_apply_step {
 		grep { !ref $_ }
 		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
 
-	my $edt = _text($device->{'edt'}) || 'microcontroller';
+	# A watch is an emitter with an HTTP relay, not a board socket: its record
+	# names a LAN address and the relay port (3000 by default), and a learned
+	# remote is replayed over that route. Stage::Remote discovers a watch the same
+	# way (an `ir-blaster` kind or a watch host), so the Remote pill and a scene
+	# step dial the same endpoint. A Pico keeps its `address` as the board chip id,
+	# so only a watch hands `address`/`port` to remote_send() as a target.
+	my $host = _text($device->{'host'});
+	my $is_watch = _text($device->{'edt'}) eq 'watch'
+		|| lc(_text($device->{'kind'})) eq 'ir-blaster'
+		|| $host =~ /watch/i;
+	my $edt = _text($device->{'edt'}) || ($is_watch ? 'watch' : 'microcontroller');
 	my $chip_id = _text($device->{'chip_id'}) || _text($device->{'address'});
+	my $address = $is_watch ? _text($device->{'address'}) : '';
+	my $port = $is_watch ? _text($device->{'port'}) : '';
+	# The relay's default port is 3000 unless the record names one, or the address
+	# already carries `host:port` (remote_send_http splits it there).
+	if ($is_watch && !length $port && length $address) {
+		my $authority = $address;
+		$authority =~ s{^https?://}{}i;
+		$authority =~ s{/.*\z}{};
+		$port = '3000' unless $authority =~ /:\d+\z/;
+	}
 	my @applied;
 
 	for my $raw_cap (@keys) {
@@ -1629,17 +1649,24 @@ sub stage_apply_step {
 		}
 
 		unless (length $chip_id) {
+			my $error = $is_watch
+				? "device '$stored_name' names no address or chip id for the IR driver"
+				: "device '$stored_name' names no board chip for the IR driver";
 			return _fail($type, $stored_name, $capability, $value, $remote,
-				scalar @applied, "device '$stored_name' names no board chip for the IR driver");
+				scalar @applied, $error);
 		}
 
-		my $reply = eval {
-			&subs::remote_send({
-				edt     => $edt,
-				chip_id => $chip_id,
-				name    => $remote,
-			});
-		};
+		my %request = (
+			edt     => $edt,
+			chip_id => $chip_id,
+			name    => $remote,
+		);
+		# Only a watch names a LAN target; a bare chip id stays on the socket road.
+		if (length $address) {
+			$request{'address'} = $address;
+			$request{'port'} = $port if length $port;
+		}
+		my $reply = eval { &subs::remote_send(\%request) };
 		if ($@) {
 			my $error = "the IR sender failed: $@";
 			$error =~ s/\s+\z//;

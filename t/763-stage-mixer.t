@@ -1,10 +1,11 @@
-# tests-for: public/js/manager/stage_mixer.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# tests-for: public/js/manager/stage_mixer.js templates/apps/stage.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm
 # covers:    The Stage Mixer pill: stageMixerInit mounts on #stage_mixer, reads
-#            the Sound apps and audio-plan routes, renders channel strips with a
-#            fader, mute and pan where the data has one, and writes each change
+#            the Sound apps and audio-plan routes, renders channel strips drawn
+#            as the Studio console's channel (the same knob artwork, vertical
+#            console fader, printed scale and LED meter), and writes each change
 #            through /manager/sound/app or /manager/sound/param. Also pins the
-#            two new core-bundle entries after stage.js and that the script
-#            parses.
+#            two new core-bundle entries after stage.js, the page's scoped
+#            strip styles, and that the script parses.
 
 use strict;
 use warnings;
@@ -55,12 +56,33 @@ like($js, qr/name:\s*'mute'/, 'it posts a patch-source mute');
 # ------------------------------------------------------------------- the rack
 like($js, qr/'stage_mixer_rack'/, 'it builds the rack');
 like($js, qr/overflowX:\s*'auto'/, 'the rack scrolls horizontally');
-like($js, qr/'stage_mixer_fader'/, 'each strip has a fader');
-like($js, qr/'stage_mixer_mute'/, 'and a mute where the data has one');
-like($js, qr/'stage_mixer_pan'/, 'and a pan where the plan has one');
-like($js, qr/'stage_mixer_meter'/, 'the strip has a meter-ish bar');
+like($js, qr/stage_mixer_fader/, 'each strip has a fader');
+like($js, qr/stage_mixer_mute/, 'and a mute where the data has one');
+like($js, qr/stage_mixer_pan/, 'and a pan where the plan has one');
+like($js, qr/stage_mixer_meter/, 'the strip has a meter-ish bar');
 like($js, qr/not a live meter/, 'the bar is labelled as the set level, not a live meter');
 like($js, qr/'stage_mixer_number'/, 'the strip carries its number');
+
+# ------------------------------------------------------ the Studio channel
+# The strip is the Studio console's channel.
+like($js, qr/'stage_mixer_strip channel'/, 'each strip is a Studio-style channel');
+like($js, qr/'studio_strip_body'/, 'it draws the Studio strip body');
+like($js, qr/'studio_strip_knobs'/, 'with a knob column');
+like($js, qr/stage_mixer_knob_img/, 'the knobs use the Studio artwork');
+like($js, qr{/images/studio/knob_}, 'from the Studio knob images');
+like($js, qr/'channel_volume studio_strip_volume stage_mixer_fader'/,
+	'the fader is the Studio console fader');
+like($js, qr/'studio_strip_scale'/, 'with the printed scale');
+like($js, qr/'studio_strip_meter stage_mixer_meter'/, 'and the LED meter');
+like($js, qr/studio_strip_led/, 'built from LEDs');
+like($js, qr/'studio_strip_mute stage_mixer_mute'/, 'the mute is the Studio M');
+like($js, qr/'stage_mixer_pan'/, 'a route still gets its pan knob');
+
+my $template = read_file("$root/templates/apps/stage.html.ep");
+like($template, qr/#stage \.stage_mixer_strip\.channel/,
+	'the page styles the Strip channel');
+like($template, qr/::-webkit-slider-thumb/, 'the fader thumb is drawn');
+like($template, qr/#stage \.stage_mixer_knob/, 'and the knob column is scoped to Stage');
 
 # ------------------------------------------------------------------ the bundle
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");

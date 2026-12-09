@@ -16,6 +16,70 @@
 	#stage .stage_pane { display: none; }
 	#stage .stage_pane.is-active { display: block; }
 	#stage .stage_pane[hidden] { display: none !important; }
+
+	/* The Mixer draws the Studio console's channel strip: a knob column, a
+	   vertical fader with its printed scale and LED meter, and M/S at the foot.
+	   Every rule is scoped to the Stage mixer, so it never reaches Studio. */
+	#stage .stage_mixer_group { flex: 0 0 auto; }
+	#stage .stage_mixer_group_title { font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; opacity: .7; margin-bottom: 4px; }
+	#stage .stage_mixer_strips { align-items: stretch; }
+	#stage .stage_mixer_strip.channel {
+		flex: 0 0 100px; width: 100px; min-height: 290px; height: 290px;
+		border: 2px solid var(--line); border-radius: 5px; background: var(--panel);
+		display: inline-flex; flex-direction: column; align-items: center;
+		padding: 8px 4px 6px; position: relative; box-sizing: border-box;
+	}
+	#stage .stage_mixer_strip.channel > * { flex: none; }
+	#stage .stage_mixer_number { font-size: 10px; opacity: .55; line-height: 1.1; }
+	#stage .stage_mixer_name { font-size: 12px; font-weight: 600; line-height: 1.15; text-align: center; word-break: break-word; max-height: 30px; overflow: hidden; }
+	#stage .stage_mixer_subtitle { font-size: 10px; line-height: 1.1; text-align: center; color: var(--ink-muted, var(--ink)); max-height: 22px; overflow: hidden; margin-bottom: 2px; }
+	#stage .stage_mixer_strip .studio_strip_body { display: flex; flex-direction: row; align-items: stretch; justify-content: center; gap: 4px; width: 100%; flex: 1 1 auto; min-height: 0; }
+	#stage .stage_mixer_strip .studio_strip_knobs { display: flex; flex-direction: column; align-items: center; gap: 4px; flex: 0 0 30px; padding-top: 2px; }
+	#stage .stage_mixer_strip .studio_strip_control { display: flex; flex-direction: column; flex: 0 0 44px; width: 44px; height: 100%; }
+	#stage .stage_mixer_strip .studio_strip_fader_group { display: flex; flex-direction: row; align-items: stretch; gap: 3px; height: calc(100% - 26px); min-height: 180px; flex: 0 0 auto; margin-top: auto; width: 100%; }
+	#stage .stage_mixer_strip .channel_fader { position: relative; width: 30px; height: 100%; flex: 0 0 30px; }
+	#stage .stage_mixer_strip .channel_fader .channel_volume {
+		position: absolute; top: 0; left: 0; width: 30px; height: 100%; z-index: 2;
+		appearance: none; writing-mode: vertical-lr; direction: rtl; vertical-align: middle;
+		border: 1px solid var(--line); border-radius: 4px; outline: none;
+		background-color: color-mix(in srgb, var(--ink) 8%, transparent);
+		background-image: none;
+	}
+	#stage .stage_mixer_strip .channel_fader .channel_volume::-webkit-slider-thumb {
+		-webkit-appearance: none; appearance: none; width: 24px; height: 48px;
+		border-radius: 4px; border: 1px solid rgba(0, 0, 0, .7);
+		background:
+			linear-gradient(180deg, transparent 0 45%, rgba(0, 0, 0, .88) 45% 55%, transparent 55% 100%),
+			repeating-linear-gradient(180deg, rgba(255, 255, 255, .28) 0 1px, rgba(255, 255, 255, .06) 1px 2px, rgba(0, 0, 0, .24) 2px 3px, transparent 3px 5px),
+			var(--studio-track-colour, var(--accent));
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), inset 0 -2px 2px rgba(0, 0, 0, .35), 0 2px 5px rgba(0, 0, 0, .55);
+	}
+	#stage .stage_mixer_strip .channel_fader .channel_volume::-moz-range-thumb {
+		width: 24px; height: 48px; border-radius: 4px; border: 1px solid rgba(0, 0, 0, .7);
+		background:
+			linear-gradient(180deg, transparent 0 45%, rgba(0, 0, 0, .88) 45% 55%, transparent 55% 100%),
+			repeating-linear-gradient(180deg, rgba(255, 255, 255, .28) 0 1px, rgba(255, 255, 255, .06) 1px 2px, rgba(0, 0, 0, .24) 2px 3px, transparent 3px 5px),
+			var(--studio-track-colour, var(--accent));
+		box-shadow: inset 0 1px 0 rgba(255, 255, 255, .4), inset 0 -2px 2px rgba(0, 0, 0, .35), 0 2px 5px rgba(0, 0, 0, .55);
+	}
+	#stage .stage_mixer_strip .studio_strip_scale { position: absolute; inset: 0; pointer-events: none; z-index: 1; font-size: 8px; line-height: 1; color: var(--ink-muted, var(--ink)); }
+	#stage .stage_mixer_strip .studio_strip_scale span { position: absolute; right: 1px; transform: translateY(-50%); padding: 0 1px; background: color-mix(in srgb, var(--panel) 72%, transparent); border-radius: 2px; }
+	#stage .stage_mixer_strip .studio_strip_meter { flex: 0 0 8px; width: 8px; height: 100%; display: flex; flex-direction: column-reverse; gap: 2px; }
+	#stage .stage_mixer_strip .studio_strip_led { flex: 1 1 0; min-height: 3px; width: 10px; border: 1px solid color-mix(in srgb, var(--panel) 75%, transparent); border-radius: 2px; background: color-mix(in srgb, var(--ink) 16%, transparent); opacity: .45; }
+	#stage .stage_mixer_strip .studio_strip_led.lit { opacity: 1; }
+	#stage .stage_mixer_strip .studio_strip_led.led_green.lit { background: var(--runway-good, #2f7d4f); box-shadow: 0 0 4px color-mix(in srgb, var(--runway-good, #2f7d4f) 70%, transparent); }
+	#stage .stage_mixer_strip .studio_strip_led.led_yellow.lit { background: #d6b24a; box-shadow: 0 0 4px rgba(214, 178, 74, .7); }
+	#stage .stage_mixer_strip .studio_strip_led.led_red.lit { background: var(--runway-bad, #b3453f); box-shadow: 0 0 4px color-mix(in srgb, var(--runway-bad, #b3453f) 70%, transparent); }
+	#stage .stage_mixer_strip .studio_strip_mute_solo { display: flex; gap: 3px; justify-content: center; align-items: center; width: 100%; height: 26px; flex: 0 0 26px; margin-top: 4px; }
+	#stage .stage_mixer_strip .studio_strip_mute,
+	#stage .stage_mixer_strip .studio_strip_solo { flex: 1 1 0; width: auto; min-width: 0; height: 24px; padding: 0; font-size: 12px; font-weight: bold; line-height: 22px; border-radius: 4px; }
+	#stage .stage_mixer_strip .studio_strip_mute[aria-pressed="true"] { background: var(--runway-bad, #b3453f); color: #fff; }
+	#stage .stage_mixer_strip .studio_strip_solo[aria-pressed="true"] { background: var(--runway-good, #2f7d4f); color: #fff; }
+	#stage .stage_mixer_knob { position: relative; width: 30px; height: 30px; flex: 0 0 30px; }
+	#stage .stage_mixer_knob .knob { width: 30px; height: 30px; aspect-ratio: 1 / 1; box-sizing: border-box; object-fit: contain; border-radius: 50%; clip-path: circle(50% at 50% 50%); transform: rotate(180deg); cursor: var(--jawnos-cursor-ns-resize, ns-resize); touch-action: none; }
+	#stage .stage_mixer_knob .knob.is_disabled { opacity: .4; cursor: not-allowed; }
+	#stage .stage_mixer_knob_control { display: none; }
+	.stage_mixer_knob_readout { position: absolute; display: none; z-index: 70000; padding: 1px 6px; background: var(--accent); color: var(--accent-ink, #fff); border-radius: 4px; font-size: 12px; pointer-events: none; }
 	</style>
 
 	<div class="stage_pills" role="tablist" aria-label="<%= &subs::ui('Stage sections') %>">

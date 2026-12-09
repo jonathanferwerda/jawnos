@@ -242,6 +242,36 @@ my @sent;
 	like($result->{'speech'}, qr/assumed/, 'the speech says it is assumed');
 }
 
+# A watch is an emitter with an HTTP relay, not a board socket: its record's
+# address is the LAN host and its port the relay (3000 when the record does not
+# name one). A scene step must hand both to remote_send(), which then chooses
+# the HTTP road, and it must key the remote store under the watch's own app.
+{
+	JawnOS::Stage::Devices::stage_device_save({
+		name => 'Watch TV', kind => 'tv', driver => 'ir', host => 'T-Watch S3',
+		address => '192.0.2.44', capabilities => [ 'power' ],
+		remotes => { power => 'Watch Power' },
+	});
+	my @watch_sent;
+	local *subs::remote_send = sub {
+		my ($data) = @_;
+		push @watch_sent, { %{ $data } };
+		return { ok => 1, sent => 1, name => $data->{'name'} };
+	};
+	my $result = JawnOS::Stage::Driver::stage_apply_step(
+		undef,
+		{ type => 'device', device => 'watch_tv', set => { power => 'on' } },
+		{},
+	);
+	ok($result->{'ok'}, 'a watch IR step succeeds when the relay answers');
+	is(scalar @watch_sent, 1, 'one remote is sent');
+	is($watch_sent[0]{'edt'}, 'watch', 'the watch app is used, not the board default');
+	is($watch_sent[0]{'chip_id'}, '192.0.2.44', 'the address is the watch identity');
+	is($watch_sent[0]{'address'}, '192.0.2.44', 'the LAN address rides as the target');
+	is($watch_sent[0]{'port'}, '3000', 'and the relay port defaults to 3000');
+	is($watch_sent[0]{'name'}, 'Watch Power', 'the learned remote name is sent');
+}
+
 {
 	local *subs::remote_send = sub {
 		return { ok => 1, sent => 1, name => $_[0]{'name'} };

@@ -2,10 +2,11 @@
 # covers:    The Stage Remote pill: stageRemoteInit mounts on #stage_remote,
 #            reads GET /manager/stage/ir and renders one card per endpoint, and
 #            learns, saves, sends and deletes through the four Stage IR routes.
-#            An endpoint that is not configured or not reachable is a named
-#            error, and a missing /manager/stage/ir route is a clear note rather
-#            than a thrown error. Also pins the core-bundle entries and that the
-#            script parses.
+#            A receiver learns; a blaster (the watch) offers a raw-code form
+#            instead, because it has no receiver. An endpoint that is not
+#            configured or not reachable is a named error, and a missing
+#            /manager/stage/ir route is a clear note rather than a thrown error.
+#            Also pins the core-bundle entries and that the script parses.
 
 use strict;
 use warnings;
@@ -50,6 +51,15 @@ like($js, qr/\bpin:\s*pin\b/, 'learn and save carry the pin');
 like($js, qr/\bms:\s*ms\b/, 'learn carries the duration');
 like($js, qr/seq:\s*learned\.seq/, 'save carries the learned sequence');
 like($js, qr/\bname:\s*name\b/, 'save, send and delete carry the remote name');
+
+# A blaster cannot learn; it offers a raw-code form instead.
+like($js, qr/stageRemoteCodeForm/, 'a blaster offers a raw-code form');
+like($js, qr/endpoint\.kind === 'receiver'/, 'only a receiver shows the learn form');
+like($js, qr/endpoint\.kind === 'blaster'/, 'a blaster shows the code form');
+like($js, qr/'stage_remote_code'/, 'the code form has its own class');
+like($js, qr/'stage_remote_code_input'/, 'with a raw-sequence field');
+like($js, qr/Save code/, 'and a Save code button');
+like($js, qr/\bseq:\s*seq\b/, 'the code form posts the raw sequence');
 
 # --------------------------------------------------------------- honest errors
 like($js, qr/endpoint\.configured/, 'an unconfigured endpoint is noticed');

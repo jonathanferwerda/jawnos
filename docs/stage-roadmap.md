@@ -946,8 +946,10 @@ the existing video engine/`mvo` stores. Stage is a controller; the engines keep 
 both decks together.
 
 **Status:** the Mixer UI is live in the Stage pill shell (`v0.1.4932`/`v0.1.4944`): a horizontally
-scrolling Sound strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside
-Scenes, Devices and Remote. The full audio/video decks and cue row remain open.
+scrolling strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside Scenes,
+Devices and Remote. Each strip draws the Studio console's channel — the same knob artwork, vertical
+fader, printed scale and LED meter — over the house levels and the patch gains and pans. The full
+audio/video decks and cue row remain open.
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1101,7 +1103,10 @@ The remaining work, in order (check an item when it lands):
   - [x] Wire the watch into the Stage/remote path: the Stage IR backend (`v0.1.4935`) exposes
         `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch.
   - [ ] Configure the watch endpoint: `chip_id` and/or a literal LAN `address`, `port` 3000, `edt`
-        and learned `remotes`; flash the `/relay` image.
+        and learned `remotes`; flash the `/relay` image. The scene IR driver now hands a watch's
+        `address`/`port` to `remote_send()` (and defaults a watch `edt`), so a configured row reaches
+        the watch's HTTP relay exactly as the Remote pill does. Because a blaster cannot learn, the
+        Remote pill gives it a raw-code form for a named sequence.
   - [x] Add the first `stage_device` rows: `polaroid_tv` (`screen` on `Table`, `video`) and
         `toshiba_tv` (`power`/`input`/`volume`, `ir`, host `T-Watch S3`), through
         `POST /manager/stage/device`.
@@ -1158,7 +1163,7 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
-| Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
+| Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js`, `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
 | Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
