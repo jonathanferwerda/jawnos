@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4883 - help: declare the Guide's self-management actions as jawncode
 - v0.1.4882 - health: add the prosody source selector and the unattended rest hint
 - v0.1.4881 - pins: compile a prompt into a stored Guide action
 - v0.1.4880 - stage: document next-transport DSP arming

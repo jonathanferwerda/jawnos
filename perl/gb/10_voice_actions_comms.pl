@@ -626,6 +626,162 @@ push @gb::app_actions_fallback, (
 			return 'I will read ' . $who . '\'s texts out loud when they arrive.';
 		},
 	},
+	# The Help window's own learning surface: the readings and abilities the
+	# Guide has written for itself, the rule suggestions it has learned, and the
+	# two switches that accept, dismiss, forget or cancel one. Reads are direct;
+	# every write is proposed first.
+	{
+		app => 'help', do => 'readings', kind => 'read',
+		method => 'get', route => '/manager/help/readings',
+		params => {},
+		required => {},
+		desc => 'list the page readings the Guide has learned',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not read what I have learned' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			my $r = ref $d->{'readings'} eq 'ARRAY' ? $d->{'readings'} : [];
+			my @n = map { my $n = ($_->{'name'} // $_->{'desc'} // 'a reading'); $n =~ s/_/ /g; $n }
+				grep { ref $_ eq 'HASH' } @{$r};
+			return 'I have not learned any readings.' unless @n;
+			my $total = scalar @n;
+			my $show = join(', ', @n[0 .. ($#n > 2 ? 2 : $#n)]);
+			return 'I have ' . $total . ' learned reading' . ($total == 1 ? '' : 's') . ': '
+				. $show . ($total > 3 ? ', and more' : '') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'abilities', kind => 'read',
+		method => 'get', route => '/manager/help/abilities',
+		params => {},
+		required => {},
+		desc => 'list the learned abilities the Guide can run',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not read the learned abilities' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			my $a = ref $d->{'abilities'} eq 'ARRAY' ? $d->{'abilities'} : [];
+			my @n = map {
+				my $n = ($_->{'name'} // $_->{'desc'} // 'an ability');
+				$n =~ s/_/ /g;
+				my $kind = ($_->{'kind'} // '') =~ /\S/ ? ' (' . $_->{'kind'} . ')' : '';
+				$n . $kind;
+			} grep { ref $_ eq 'HASH' } @{$a};
+			return 'I have no learned abilities.' unless @n;
+			my $total = scalar @n;
+			my $show = join(', ', @n[0 .. ($#n > 2 ? 2 : $#n)]);
+			return 'I have ' . $total . ' learned abilit' . ($total == 1 ? 'y' : 'ies') . ': '
+				. $show . ($total > 3 ? ', and more' : '') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'lessons', kind => 'read',
+		method => 'get', route => '/manager/help/lessons',
+		params => {
+			topic => 'the topic to focus the lessons on, optional',
+			keywords => 'words to find related lessons, optional',
+		},
+		required => {},
+		desc => 'read the lessons and rule suggestions the Guide has learned',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not read the lessons' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			my $text = defined $d->{'lessons'} ? "" . $d->{'lessons'} : '';
+			$text =~ s/\s+/ /g;
+			$text =~ s/^\s+|\s+$//g;
+			if (length $text) {
+				$text = substr($text, 0, 240) . '...' if length($text) > 240;
+				return $text =~ /[.!?]$/ ? $text : $text . '.';
+			}
+			my $c = ref $d->{'candidates'} eq 'ARRAY' ? scalar @{ $d->{'candidates'} } : 0;
+			return 'I have no lessons yet.' unless $c;
+			return 'I have ' . $c . ' rule suggestion' . ($c == 1 ? '' : 's') . ' for you.';
+		},
+	},
+	{
+		app => 'help', do => 'lesson_accept', kind => 'write',
+		method => 'post', route => '/manager/help/lesson/accept',
+		params => {
+			match => 'the words that should call up the rule (required)',
+			rule => 'the rule in one short sentence (required)',
+			app => 'the app the rule belongs to, optional',
+			when => 'when the rule should apply, optional',
+		},
+		required => { match => 'the words', rule => 'the rule' },
+		confirm => 'I can keep that rule. Confirm it and I will.',
+		desc => 'keep a suggested rule so the Guide uses it',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not keep that rule' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			my $text = $d->{'text'} // '';
+			$text =~ s/\s+/ /g;
+			$text =~ s/^\s+|\s+$//g;
+			return $text =~ /[.!?]$/ ? $text : $text . '.' if length $text;
+			my $rule = $d->{'rule'} // '';
+			$rule =~ s/\s+/ /g;
+			$rule =~ s/^\s+|\s+$//g;
+			return 'I will use that rule' . (length $rule ? ': ' . $rule : '') . '.';
+		},
+	},
+	{
+		app => 'help', do => 'lesson_dismiss', kind => 'write',
+		method => 'post', route => '/manager/help/lesson/dismiss',
+		params => {
+			signature => 'the suggestion\'s signature, optional',
+			match => 'the words that call up the suggestion, optional',
+		},
+		required => {},
+		confirm => 'I can stop suggesting that rule. Confirm it and I will.',
+		desc => 'stop offering a suggested rule',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not dismiss that suggestion' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			return 'I will stop suggesting that rule.';
+		},
+	},
+	{
+		app => 'help', do => 'forget', kind => 'write',
+		method => 'post', route => '/manager/agent_tools/disable',
+		params => {
+			uuid => 'the ability\'s id (required)',
+		},
+		required => { uuid => 'the ability id' },
+		confirm => 'I can forget that learned ability. Confirm it and I will.',
+		desc => 'forget a learned ability',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			$err = $err eq 'not_found' ? 'I could not find that ability' : $err;
+			return 'I could not forget that ability' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			return 'I forgot that learned ability.';
+		},
+	},
+	{
+		app => 'help', do => 'pending_cancel', kind => 'write',
+		method => 'post', route => '/manager/help/pending/cancel',
+		params => {
+			id => 'the held change\'s id, optional',
+		},
+		required => {},
+		confirm => 'I can cancel that held change. Confirm it and I will.',
+		desc => 'cancel a change the Guide is holding for a yes',
+		speech => sub {
+			my $d = ref $_[0] eq 'HASH' ? $_[0] : {};
+			my $err = ($d->{'error'} // '') =~ /\S/ ? $d->{'error'} : '';
+			return 'I could not cancel that held change' . ($err ? ': ' . $err : '') . '.'
+				unless $d->{'ok'};
+			return 'I cancelled that held change.';
+		},
+	},
 
 );
 

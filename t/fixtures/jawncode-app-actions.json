@@ -332,15 +332,57 @@
       },
       {
          "app" : "help",
+         "do" : "abilities",
+         "name" : "help_abilities",
+         "source" : "(define-capability (help_abilities)\n  (words \"list the learned abilities the Guide can run\")\n  (desc \"list the learned abilities the Guide can run\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/help/abilities\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you list the learned abilities the Guide can run?\" \"please list the learned abilities the Guide can run\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"help\" \"abilities\"))\n)\n"
+      },
+      {
+         "app" : "help",
          "do" : "coding_status",
          "name" : "help_coding_status",
          "source" : "(define-capability (help_coding_status)\n  (words \"read what the coding agent is working on\")\n  (desc \"read what the coding agent is working on\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/coding/run\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read what the coding agent is working on?\" \"please read what the coding agent is working on\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (conversation string \"the conversation name, optional (coding by default)\")\n  )\n  (does (app \"help\" \"coding_status\" (conversation $conversation)))\n)\n"
       },
       {
          "app" : "help",
+         "do" : "forget",
+         "name" : "help_forget",
+         "source" : "(define-capability (help_forget)\n  (words \"forget a learned ability\")\n  (desc \"forget a learned ability\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/agent_tools/disable\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you forget a learned ability?\" \"please forget a learned ability\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can forget that learned ability. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (uuid string \"the ability's id (required)\" required \"the ability id\")\n  )\n  (does (app \"help\" \"forget\" (uuid $uuid)))\n)\n"
+      },
+      {
+         "app" : "help",
+         "do" : "lesson_accept",
+         "name" : "help_lesson_accept",
+         "source" : "(define-capability (help_lesson_accept)\n  (words \"keep a suggested rule so the Guide uses it\")\n  (desc \"keep a suggested rule so the Guide uses it\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/help/lesson/accept\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you keep a suggested rule so the Guide uses it?\" \"please keep a suggested rule so the Guide uses it\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can keep that rule. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (app string \"the app the rule belongs to, optional\")\n    (match string \"the words that should call up the rule (required)\" required \"the words\")\n    (rule string \"the rule in one short sentence (required)\" required \"the rule\")\n    (when string \"when the rule should apply, optional\")\n  )\n  (does (app \"help\" \"lesson_accept\" (app $app) (match $match) (rule $rule) (when $when)))\n)\n"
+      },
+      {
+         "app" : "help",
+         "do" : "lesson_dismiss",
+         "name" : "help_lesson_dismiss",
+         "source" : "(define-capability (help_lesson_dismiss)\n  (words \"stop offering a suggested rule\")\n  (desc \"stop offering a suggested rule\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/help/lesson/dismiss\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you stop offering a suggested rule?\" \"please stop offering a suggested rule\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can stop suggesting that rule. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (match string \"the words that call up the suggestion, optional\")\n    (signature string \"the suggestion's signature, optional\")\n  )\n  (does (app \"help\" \"lesson_dismiss\" (match $match) (signature $signature)))\n)\n"
+      },
+      {
+         "app" : "help",
+         "do" : "lessons",
+         "name" : "help_lessons",
+         "source" : "(define-capability (help_lessons)\n  (words \"read the lessons and rule suggestions the Guide has learned\")\n  (desc \"read the lessons and rule suggestions the Guide has learned\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/help/lessons\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the lessons and rule suggestions the Guide has learned?\" \"please read the lessons and rule suggestions the Guide has learned\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (keywords string \"words to find related lessons, optional\")\n    (topic string \"the topic to focus the lessons on, optional\")\n  )\n  (does (app \"help\" \"lessons\" (keywords $keywords) (topic $topic)))\n)\n"
+      },
+      {
+         "app" : "help",
          "do" : "pending",
          "name" : "help_pending",
          "source" : "(define-capability (help_pending)\n  (words \"list the writes the Guide is holding for a yes\")\n  (desc \"list the writes the Guide is holding for a yes\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/help/pending\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you list the writes the Guide is holding for a yes?\" \"please list the writes the Guide is holding for a yes\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"help\" \"pending\"))\n)\n"
+      },
+      {
+         "app" : "help",
+         "do" : "pending_cancel",
+         "name" : "help_pending_cancel",
+         "source" : "(define-capability (help_pending_cancel)\n  (words \"cancel a change the Guide is holding for a yes\")\n  (desc \"cancel a change the Guide is holding for a yes\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/help/pending/cancel\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you cancel a change the Guide is holding for a yes?\" \"please cancel a change the Guide is holding for a yes\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can cancel that held change. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (id string \"the held change's id, optional\")\n  )\n  (does (app \"help\" \"pending_cancel\" (id $id)))\n)\n"
+      },
+      {
+         "app" : "help",
+         "do" : "readings",
+         "name" : "help_readings",
+         "source" : "(define-capability (help_readings)\n  (words \"list the page readings the Guide has learned\")\n  (desc \"list the page readings the Guide has learned\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/help/readings\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you list the page readings the Guide has learned?\" \"please list the page readings the Guide has learned\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (does (app \"help\" \"readings\"))\n)\n"
       },
       {
          "app" : "help",
