@@ -5,8 +5,9 @@
 #           and the emulator run, each an accordion labelled with its cadence and
 #           a table per section. The line count also draws a trend across the
 #           retained runs, above the drawers, with the change since the run
-#           before it; a run that wrote a broken report or no count leaves a gap
-#           in that trend rather than a zero. A job writes
+#           before it and the average per day (divided by the days a skipped
+#           night spans); a run that wrote a broken report or no count leaves a
+#           gap in that trend rather than a zero. A job writes
 #           $QA_ROOT/reports/<kind>/<stamp>/report.json and status.txt; the panel
 #           reads that directory on the machine that did the work (the same
 #           signed hop readiness uses), so a laptop sees the QA box's own reports
@@ -125,6 +126,19 @@ is( scalar @{ subs::qa_reports_trend('loc', { root => $loc_root, trend_limit => 
 	'the trend is capped to the retained window' );
 is_deeply( subs::qa_reports_trend('loc', { root => "$loc_root/nowhere" }), [], 'a machine with no counts has no trend' );
 is_deeply( subs::qa_reports_trend('', { root => $loc_root }), [], 'a trend needs a kind' );
+
+# The per-day rate divides the change by the days between the two stamps, so a
+# skipped night does not read as one night's growth and a same-day re-run has no
+# nightly rate at all.
+my $rate_root = File::Temp::tempdir(CLEANUP => 1);
+make_run(root => $rate_root, kind => 'loc', stamp => '20261101T023000Z', status => 'ok', report => loc_doc(1000, 10));
+make_run(root => $rate_root, kind => 'loc', stamp => '20261103T023000Z', status => 'ok', report => loc_doc(1600, 16));
+make_run(root => $rate_root, kind => 'loc', stamp => '20261103T073000Z', status => 'ok', report => loc_doc(1900, 19));
+my $rate = subs::qa_reports_trend('loc', { root => $rate_root });
+is( $rate->[0]{'change'}, 300, 'a same-day re-run still carries its change' );
+ok( !exists $rate->[0]{'rate'}, 'but a zero-day pair has no nightly rate to show' );
+is( $rate->[1]{'days'}, 2, 'a skipped night is two days wide' );
+is( $rate->[1]{'rate'}, 300, 'and its rate divides the two-night change by two' );
 
 # --- the long trend file outlives the report tree -----------------------------
 # One line a night, kept after the 14-day directories prune. The reader prefers
@@ -349,6 +363,8 @@ like( $js, qr/function qaReportEscape/, 'values are escaped before they reach th
 like( $js, qr/function qaReportTrend/, 'the line-count trend has its own renderer' );
 like( $js, qr/qaReportTrend\(r\.trend\)/, 'drawn from the trend the route returns' );
 like( $js, qr/Since the previous run/, 'the change column names what it compares with' );
+like( $js, qr/qaT\('Per day'\)/, 'and a per-day column carries the rate of change' );
+like( $js, qr/qaReportSigned\(point\.rate\)/, 'the rate is drawn from the point the route returns' );
 like( $js, qr/\\u2014/, 'a point with no earlier run shows a dash, not a zero' );
 like( $js, qr/entry\.kind === 'installers'/, 'the package wording is scoped to the installer kind' );
 unlike( $js, qr/!bits\.length && entry\.report\)\s*\{/,

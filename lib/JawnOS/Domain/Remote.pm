@@ -16,6 +16,7 @@ use Mojo::UserAgent::CookieJar;
 use Mojo::URL;
 use Mojo::UserAgent;
 use Mojo::Util qw(url_escape b64_decode b64_encode);
+use Time::Local qw(timegm);
 
 # File-scope state owned by subroutines.pl, in this same package.
 our $config;
@@ -1620,9 +1621,26 @@ sub qa_reports_trend {
 	my @points = @$long ? @$long : _qa_trend_runs($kind_dir, $most);
 	splice(@points, $most) if @points > $most;
 
+	# A run stamp (YYYYMMDDTHHMMSSZ) as a whole UTC day, so two runs on
+	# different days subtract cleanly. The trend reader has already dropped an
+	# unparseable stamp; this guard only keeps a caller from dying.
+	my $day_of = sub {
+		my ($y, $mo, $d) = ($_[0] // '') =~ /^(\d{4})(\d{2})(\d{2})T/;
+		return $y ? int(timegm(0, 0, 0, $d, $mo - 1, $y) / 86400) : 0;
+	};
+
 	for my $i (0 .. $#points) {
 		next unless $i < $#points;
-		$points[$i]{'change'} = $points[$i]{'code'} - $points[$i + 1]{'code'};
+		my $change = $points[$i]{'code'} - $points[$i + 1]{'code'};
+		$points[$i]{'change'} = $change;
+		# The per-day rate: a skipped night makes the raw change span two days,
+		# and a same-day re-run spans none, so divide by the calendar days
+		# between the two stamps. A zero-day pair has no nightly rate and keeps
+		# no value rather than a divide-by-zero or a borrowed change.
+		my $days = $day_of->($points[$i]{'stamp'}) - $day_of->($points[$i + 1]{'stamp'});
+		next unless $days > 0;
+		$points[$i]{'days'} = $days;
+		$points[$i]{'rate'} = int($change / $days + ($change < 0 ? -0.5 : 0.5));
 	}
 	return \@points;
 }

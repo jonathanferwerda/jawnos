@@ -691,7 +691,10 @@ The trend is `$QA_ROOT/reports/loc/trend.jsonl`, one JSON object a night
 (`stamp`, `sha`, `dirty`, `authored_code`, `authored_files` and the line
 counts). It is appended, never pruned, so the size of the house can be followed
 for years; the panel draws the newest 90 points and falls back to the 14-day
-report directories on a machine that has not written the file yet.
+report directories on a machine that has not written the file yet. Each point's
+change is against the run before it, and its per-day rate divides that change by
+the calendar days between the two stamps, so a skipped night reads as its true
+daily rate and a same-day re-run has no rate to show.
 
 A rehearsal writes into a scratch root and touches nothing the panel reads:
 
