@@ -259,8 +259,15 @@ function ideFileOpen(data) {
 					console.log(image_number + ' is the image_number');
 					imageViewer({ 'files': response['files'], loadImages: 1, shuffle: 'off' });
 				}
-				else if (response['open_app'] == 'office' && typeof jawnosOfficeReadOnly == 'function') {
-					jawnosOfficeReadOnly(response['file'], response['type'] || 'office', response['office_surface']);
+				else if (response['open_app'] == 'office') {
+					if (/\.enc$/i.test(response['file'] || '')) {
+						if (typeof jawnosOfficeReadOnly == 'function') {
+							jawnosOfficeReadOnly(response['file'], response['type'] || 'office', response['office_surface']);
+						}
+					}
+					else if (typeof officeOpenFile == 'function') {
+						officeOpenFile(response['file'], response['type'] || 'office', response['office_surface']);
+					}
 				}
 			}
 			else {

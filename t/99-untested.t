@@ -64,6 +64,7 @@ sub untested {
 my @no_behaviour = (
 	qr{^public/js/(?:jquery-ui|jquery\.ui\.touch-punch|moment|numeral)},
 	qr{^public/js/dos/},
+	qr{^public/js/office/vendor/},
 	qr{^scripts/gallery/},
 	qr{\.(?:sh|py|mjs|json)$},
 );

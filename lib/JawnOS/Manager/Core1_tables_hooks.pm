@@ -143,6 +143,7 @@ our @manager_bundle_files = qw(
 	/js/manager/editor.js
 	/js/manager/ide.js
 	/js/manager/ide_code.js
+	/js/manager/office.js
 	/js/mailbox.js
 	/js/manager/email.js
 	/js/manager/soft_keyboard.js
@@ -278,6 +279,7 @@ our %manager_app_scripts = (
 	sound            => [qw(/js/manager/sound.js)],
 	search          => [qw(/js/manager/search.js)],
 	ide             => [qw(/js/manager/ide.js /js/manager/ide_code.js)],
+	office          => [qw(/js/manager/office.js)],
 	store           => [qw(/js/store.js)],
 	email           => [qw(/js/manager/email.js)],
 	packages        => [qw(/js/manager/packages.js)],
@@ -307,6 +309,7 @@ our %manager_app_entry = (
 	process_monitor => [qw(monitorOpener)],
 	people          => [qw(peopleOpener)],
 	ide             => [qw(ideTabPopulator)],
+	office          => [qw(officeOpenFile officeOpener)],
 	store           => [qw(storeOpener)],
 	email           => [qw(emailReaderOpen emailReaderClose)],
 	weather         => [qw(weatherMaker)],
@@ -334,6 +337,7 @@ our %manager_toggle_apps = (
 	notes_toggle => 'notes', notifications_toggle => 'notifications', search_app_toggle => 'search',
 	search_toggle => 'search', camera_toggle => 'camera', scan_toggle => 'scan',
 	network_toggle => 'network', phone_toggle => 'phone', ide_toggle => 'ide',
+	office_toggle => 'office',
 	budget => 'budget', warehouse_toggle => 'warehouse', measures_toggle => 'measures',
 	market_toggle => 'market', process_monitor_toggle => 'process_monitor',
 	store_toggle => 'store', email_toggle => 'email',

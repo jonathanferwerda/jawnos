@@ -1,7 +1,7 @@
 # Office — Writer, Spreadsheet and Presentation — roadmap
 
-**Status:** under way, 2026-12-09. Phase 0 (safety, dispatch and the read-only notice) landed as
-v0.1.4926; Phase 1 is next.
+**Status:** under way, 2026-12-09. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
+read-only Office window with DOCX/XLSX/PDF previews) is in the tree. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -448,7 +448,7 @@ only near-term need, Phases 2 and 3 can swap; Phases 0 and 1 should not.
 | Phase | Ships | Done when |
 |---|---|---|
 | 0 | Safety and dispatch — **done 2026-12-08** | A binary office file or PDF can no longer be read as text or saved as text anywhere. |
-| 1 | Office shell and read-only previews | `.docx`, `.xlsx`, `.pptx` and `.pdf` open in a sandboxed Office window. |
+| 1 | Office shell and read-only previews — **first slice in the tree** | `.docx`, `.xlsx` and `.pdf` open in a read-only Office window; `.pptx` shows the Phase 4 placeholder. |
 | 2 | Document core and Spreadsheet | A house workbook round-trips CSV and `.xlsx`, and formulas recalculate. |
 | 3 | Writer | A real `.docx` imports, edits and exports under the fidelity contract. |
 | 4 | Presentation and PDF | A `.pptx` round-trips; PDF views and exports. |
@@ -477,16 +477,23 @@ rebased onto that tip and landed as v0.1.4926.
 Save route, the original bytes are unchanged, and `t/office-phase0.t` passes. CSV and TSV remain
 ordinary editable text in the IDE.
 
-### Phase 1 — Office shell and read-only previews
+### Phase 1 — Office shell and read-only previews (**first slice in the tree**)
 
-- The `office` app: window, three surface tabs, document list, file picker, trust banner.
-- Read-only renderers for `.docx`, `.xlsx`, `.pptx` and `.pdf`, all loaded on demand.
-- The trust matrix is visible: “read-only — imported files are safe to edit; this one is not”.
-- Sandboxing, caps, and a phone layout.
-- Help topic and start-menu entry.
+- The `office` app: window, three surface tabs, document list, trust banner, start-menu entry and
+  Help topic.
+- Read-only renderers for `.docx` (docx-preview + JSZip, moved into a sandboxed frame with a
+  restrictive CSP and `useBase64URL`), `.xlsx`/`.xls`/`.ods` (SheetJS into a text table, first 200
+  rows and 50 columns) and `.pdf` (the browser's PDF surface), all loaded on demand.
+- `.pptx`/`.ppt`/`.odp` show a read-only placeholder until the Presentation surface (Phase 4).
+- The preview route serves only real office/PDF bytes inside the house roots, refuses sealed names
+  and symlinks out, caps at 20 MB, and sets `nosniff`; the window has no write path.
+- Tests: `t/office-phase1.t` covers the route guard, the window action, the template, the client
+  renderers, the lazy maps, the start menu, the help topic and the vendored versions.
 
-**Done when:** fixtures render offline with no script or network access, the caps refuse a
-zip-bomb fixture, and a loose file is still read-only after any number of presses.
+**First slice met (2026-12-09):** `t/office-phase1.t` passes; the window lists, selects and renders
+the fixtures read-only; the preview route refuses text, sealed and outside paths. Still open for
+Phase 1 completion: the PPTX renderer (moved to Phase 4), a browser-side zip-bomb/size-cap fixture,
+and the full offline/security pass.
 
 ### Phase 2 — Document core and Spreadsheet
 
@@ -618,8 +625,8 @@ t/office-revisions.t                     version checks and conflicts
 
 1. **Phase 0 is in the tree.** The type map, the no-binary-as-text guards, the Folders dispatch
    and the shared read-only notice are landed; `t/office-phase0.t` holds them.
-2. **Build Phase 1: the Office shell and the read-only previews.** Prove the sandbox, the caps and
-   the phone layout before promising an editor.
+2. **Phase 1's first slice is in the tree.** The Office window, the DOCX/XLSX/PDF previews and the
+   guarded preview route are landed; the PPTX preview joins Phase 4.
 3. **Then the document core and the spreadsheet.** The sheet is the least ambiguous proof of the
    model, import/export and recalculation; Writer follows with the fidelity contract.
 

@@ -52,6 +52,9 @@ runtime archives carry their own licences (see 2.15).
 | 2.14 | JawnOS Android host app | https://github.com/jonathanferwerda/termux-app (fork of `termux/termux-app`) | **GPL-3.0-only** | `releases/jawnos-app-*.apk` (blob store) |
 | 2.15 | JawnOS runtime archives | built from `termux/termux-packages` recipes | **mixed** (GPL-3.0, GPL-2.0, LGPL-2.1+, MIT, BSD, Apache-2.0, Artistic-1.0, public domain) | `releases/jawnrt-*.zip` (blob store) |
 | 2.19 | js-dos 8.3.0 and emulators 8.2.1 (DOSBox in WebAssembly) | https://github.com/caiiiycuk/js-dos (tag `v8.3.0`); https://github.com/caiiiycuk/emulators (8.2.1) | **GPL-2.0** | `public/js/dos/` (bundled, unmodified) |
+| 2.20 | JSZip 3.10.1 | https://github.com/Stuk/jszip | **MIT** | `public/js/office/vendor/jszip.min.js` (bundled, unmodified) |
+| 2.21 | docx-preview 0.4.1 | https://github.com/VolodymyrBaydalka/docxjs | **Apache-2.0** | `public/js/office/vendor/docx-preview.min.js` (bundled, unmodified) |
+| 2.22 | SheetJS Community Edition 0.18.5 | https://github.com/SheetJS/sheetjs | **Apache-2.0** | `public/js/office/vendor/xlsx.full.min.js` (bundled, unmodified) |
 
 ### 2.1 Piper TTS engine
 
@@ -144,6 +147,21 @@ never part of the bundle.
 - The files are fetched into the tree from the npm/CDN distribution and are
   not edited. `t/233-games-library.t` pins their names and the player's
   options, and `t/99-untested.t` treats the folder as vendored code.
+
+### 2.20–2.22 Office preview libraries
+
+`public/js/office/vendor/` carries the read-only parsers the Office app loads on
+demand. The files are the unmodified npm distribution builds; the app fetches
+nothing else for them.
+
+- **JSZip 3.10.1** — https://github.com/Stuk/jszip — **MIT** — `jszip.min.js`.
+  Required by docx-preview.
+- **docx-preview 0.4.1** — https://github.com/VolodymyrBaydalka/docxjs —
+  **Apache-2.0** — `docx-preview.min.js`. The `.docx` renderer.
+- **SheetJS Community Edition 0.18.5** — https://github.com/SheetJS/sheetjs —
+  **Apache-2.0** — `xlsx.full.min.js`. The workbook reader.
+- The Office app loads each file only when a preview of that kind opens, and
+  `t/99-untested.t` treats the folder as vendored code.
 
 ### 2.9–2.13 JavaScript libraries
 

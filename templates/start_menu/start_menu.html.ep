@@ -149,6 +149,7 @@
 				<img id="terminal_toggle" category="system" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Terminal" class="jonathan terminal"></img>
 				<img id="network_toggle" category="system" src="<%= &subs::icon_for('/images/decipherable/server.png') %>" hint="<%= &subs::lang('network') %>" class="jonathan network"></img>
 				<img id="ide_toggle" class="jonathan ide" category="system" src="<%= &subs::icon_for('/images/make believe/monitor.png') %>" hint="IDE"></img>
+				<img id="office_toggle" class="jonathan office" category="business" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="<%= &subs::ui('Office') %>"></img>
 				<img class="jonathan little_thumb" id="upload" category="accessories" src="<%= &subs::icon_for('/images/make believe/up.png') %>" hint="Upload" />
 				<br>
 				<img id="image_toggle" category="media" src="<%= &subs::icon_for('/images/decipherable/gallery.png') %>" hint="Gallery" class="jonathan gallery"></img>

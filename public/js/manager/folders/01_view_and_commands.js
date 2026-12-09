@@ -331,12 +331,18 @@ function foldersFileOpener(state) {
 					});
 				});
 			} else if (response['app'] == 'office') {
-				if (typeof jawnosOfficeReadOnly !== 'function') { return; }
 				var office_file = response['target'] || '';
 				if (!office_file && response['files'] && response['files'].length) {
 					office_file = response['files'][0]['file'] || '';
 				}
-				jawnosOfficeReadOnly(office_file, response['office_type'] || 'office', response['office_surface']);
+				if (/\.enc$/i.test(office_file)) {
+					if (typeof jawnosOfficeReadOnly === 'function') {
+						jawnosOfficeReadOnly(office_file, response['office_type'] || 'office', response['office_surface']);
+					}
+				}
+				else if (typeof officeOpenFile === 'function') {
+					officeOpenFile(office_file, response['office_type'] || 'office', response['office_surface']);
+				}
 			}
 		}
 	});

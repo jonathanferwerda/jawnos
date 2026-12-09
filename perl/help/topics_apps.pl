@@ -381,6 +381,25 @@ $topic{'ide'} = {
 		related => [ 'editor', 'terminal' ]
 	};
 
+$topic{'office'} = {
+		title => 'Office', category => 'apps', app => 'office',
+		templates => [ 'templates/apps/office.html.ep', 'public/js/manager/office.js' ],
+		controls => [ 'Writer', 'Spreadsheet', 'Presentation', 'Download', 'Open with' ],
+		verified => '2026-12-09',
+		summary => 'Read-only previews of Word, spreadsheet, slide and PDF files.',
+		body => [
+			'Office opens the Word, spreadsheet, slide and PDF files in the folder the IDE was last left in and shows them read-only. The list at the side is that folder\'s office files; a file chosen in the IDE or in Folders opens here, and the last one is remembered for the next open.',
+			'The Writer, Spreadsheet and Presentation tabs narrow the list to one surface. A Word document is drawn by a local parser inside a sandboxed frame; a spreadsheet is drawn as a table of text, with a tab for each sheet and the first 200 rows and 50 columns shown; a PDF uses the browser\'s own PDF surface. A presentation shows a read-only placeholder until the Presentation surface lands.',
+			'Nothing on this page writes a file. Download writes a copy through the house download route, and Open with hands the path to this machine\'s opener. A sealed name is not listed or previewed: unseal it in Folders first. A file over 20 MB is not previewed; Download it instead.',
+		],
+		steps => [
+			'Open Office from the start menu, or open a file from Folders or the IDE.',
+			'Choose a file in the list, or press a tab to narrow it to Writer, Spreadsheet or Presentation.',
+			'Read the preview; use Download or Open with to work on the file in another app.'
+		],
+		related => [ 'folders', 'ide' ]
+	};
+
 $topic{'weather'} = {
 		title => 'Weather', category => 'apps', app => 'weather',
 		templates => [ 'templates/apps/weather.html.ep', 'templates/apps/weather/style.html.ep', 'templates/apps/weather/now.html.ep', 'templates/apps/weather/history.html.ep', 'templates/apps/weather/radar.html.ep', 'templates/apps/weather/accuracy.html.ep', 'templates/apps/weather/automations.html.ep', 'templates/apps/weather/map.html.ep', 'public/js/manager/weather.js', 'public/js/manager/weather_history.js', 'public/js/manager/weather_automation.js', 'public/js/manager/weather_map.js', 'public/js/manager/weather_radar.js', 'public/js/manager/weather_sources.js' ],

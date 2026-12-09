@@ -91,7 +91,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
-| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 is in the tree (binary office files and PDF are read-only); house-native documents with OOXML/ODF/CSV/PDF import/export are next |
+| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1's read-only Office window previews DOCX/XLSX/PDF (PPTX is Phase 4); house-native documents with import/export are next |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |

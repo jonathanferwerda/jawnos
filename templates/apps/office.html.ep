@@ -1,0 +1,140 @@
+<%# The Office app's read-only preview window. The server lists the office files
+    in the IDE's current folder; the client draws the selected one through the
+    vendored parsers. Nothing on this page writes a file. A sealed name is not
+    listed; Folders owns unsealing. %>
+<% my $sel = $selected || {}; %>
+<% my $file = $sel->{'file'} || ''; %>
+<% my $has_file = length $file ? 1 : 0; %>
+<% my $folder_name = defined $folder_label && length $folder_label ? $folder_label : ($folder || ''); %>
+<% my %surface_label = (
+	writer => &subs::ui('Word document'),
+	sheet  => &subs::ui('Spreadsheet'),
+	slides => &subs::ui('Presentation'),
+	pdf    => &subs::ui('PDF'),
+); %>
+<% my $size_label = sub {
+	my $bytes = shift || 0;
+	return sprintf('%.1f MB', $bytes / 1048576) if $bytes >= 1048576;
+	return sprintf('%.0f KB', $bytes / 1024) if $bytes >= 1024;
+	return $bytes . ' B';
+}; %>
+<div id="office"
+	data-file="<%= $file %>"
+	data-name="<%= $sel->{'name'} || '' %>"
+	data-type="<%= $sel->{'type'} || '' %>"
+	data-surface="<%= $sel->{'surface'} || '' %>"
+	data-size="<%= $sel->{'size'} || 0 %>"
+	data-folder="<%= $folder || '' %>">
+<style>
+	#office {
+		box-sizing: border-box; width: 100%; height: 100%; min-height: 0;
+		display: flex; flex-direction: column; gap: 8px; padding: 10px;
+		background: var(--panel); color: var(--ink); font-size: 14px;
+	}
+	#office .office_head {
+		display: flex; align-items: flex-start; justify-content: space-between;
+		gap: 10px; flex-wrap: wrap; flex: 0 0 auto;
+	}
+	#office .office_title { min-width: 0; }
+	#office .office_title h2 { margin: 0 0 2px; font-size: 18px; }
+	#office .office_trust { font-size: 12px; opacity: .72; }
+	#office .office_actions { display: flex; gap: 6px; flex: 0 0 auto; }
+	#office .office_actions button, #office .office_tab, #office .office_file_row {
+		border: 1px solid var(--line); background: var(--panel-2, var(--panel));
+		color: var(--ink); border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		padding: 5px 10px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#office .office_actions button:hover, #office .office_tab:hover, #office .office_file_row:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
+	#office .office_tab.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_error { margin: 0; color: var(--danger, #b3261e); flex: 0 0 auto; }
+	#office .office_body { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; }
+	#office .office_main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
+	#office .office_selected { display: flex; align-items: baseline; gap: 8px; min-height: 18px; flex: 0 0 auto; }
+	#office .office_selected strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#office .office_selected span { font-size: 12px; opacity: .72; }
+	#office .office_preview {
+		position: relative; box-sizing: border-box; flex: 1 1 auto; min-height: 0;
+		border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6);
+		background: var(--panel-2, var(--panel)); overflow: hidden;
+	}
+	#office .office_status { padding: 10px; font-size: 13px; opacity: .8; }
+	#office .office_status.office_error { color: var(--danger, #b3261e); opacity: 1; }
+	#office .office_preview_body { position: absolute; inset: 0; overflow: auto; }
+	#office .office_preview_body:empty { display: none; }
+	#office .office_pdf_frame, #office .office_docx_frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
+	#office .office_sheet_tabs { position: sticky; top: 0; z-index: 1; display: flex; gap: 4px; flex-wrap: wrap; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
+	#office .office_sheet_tabs button { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_sheet_tabs button.active { border-color: var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_sheet_scroll { overflow: auto; }
+	#office table.office_sheet { border-collapse: collapse; font-size: 12px; background: var(--panel); }
+	#office table.office_sheet td { border: 1px solid var(--line); padding: 2px 5px; white-space: pre; }
+	#office table.office_sheet tr:first-child td { font-weight: 600; background: var(--panel-2, var(--panel)); }
+	#office .office_note { padding: 6px 8px; font-size: 12px; opacity: .7; }
+	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
+	#office .office_side {
+		flex: 0 0 250px; min-width: 0; display: flex; flex-direction: column; gap: 4px;
+		border-left: 1px solid var(--line); padding-left: 10px; overflow: auto;
+	}
+	#office .office_folder { font-size: 12px; opacity: .72; padding: 2px 0 4px; }
+	#office #office_files { display: flex; flex-direction: column; gap: 3px; }
+	#office .office_file_row { text-align: left; display: flex; flex-direction: column; gap: 1px; }
+	#office .office_file_name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#office .office_file_meta { font-size: 11px; opacity: .66; }
+	#office .office_empty { font-size: 12px; opacity: .66; }
+	@media (max-width: 760px) {
+		#office .office_body { flex-direction: column; }
+		#office .office_side { flex: 0 0 auto; max-height: 34%; border-left: 0; border-top: 1px solid var(--line); padding: 6px 0 0; }
+	}
+</style>
+	<div class="office_head">
+		<div class="office_title">
+			<h2><%= &subs::ui('Office') %></h2>
+			<div class="office_trust"><%= &subs::ui('Read-only preview. Download or Open with to work on this file.') %></div>
+		</div>
+		<div class="office_actions">
+			<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><%= &subs::ui('Download') %></button>
+			<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><%= &subs::ui('Open with') %></button>
+		</div>
+	</div>
+	<div class="office_tabs">
+		<button class="office_tab hover" data-surface="writer" hint="<%= &subs::ui('Writer') %>"><%= &subs::ui('Writer') %></button>
+		<button class="office_tab hover" data-surface="sheet" hint="<%= &subs::ui('Spreadsheet') %>"><%= &subs::ui('Spreadsheet') %></button>
+		<button class="office_tab hover" data-surface="slides" hint="<%= &subs::ui('Presentation') %>"><%= &subs::ui('Presentation') %></button>
+	</div>
+	<% if (defined $error && length $error) { %>
+		<p class="office_error"><%= &subs::ui($error) %></p>
+	<% } %>
+	<div class="office_body">
+		<div class="office_main">
+			<div class="office_selected">
+				<strong id="office_file_name"><%= $has_file ? ($sel->{'name'} || '') : &subs::ui('No document chosen') %></strong>
+				<span id="office_file_meta"><%= $has_file ? (($surface_label{$sel->{'surface'}} || &subs::ui('Office document')) . ' · ' . $size_label->($sel->{'size'})) : '' %></span>
+			</div>
+			<div id="office_preview" class="office_preview">
+				<div id="office_preview_status" class="office_status"><%= $has_file ? &subs::ui('Loading preview...') : &subs::ui('Choose a document below, or open one from Folders.') %></div>
+				<div id="office_preview_body" class="office_preview_body"></div>
+			</div>
+		</div>
+		<div class="office_side">
+			<div class="office_folder"><%= &subs::ui('Files in') %> <%= $folder_name %></div>
+			<div id="office_files">
+				<% for my $f ( @{ $files || [] } ) { %>
+					<button class="office_file_row hover"
+						data-file="<%= $f->{'file'} %>"
+						data-name="<%= $f->{'name'} %>"
+						data-type="<%= $f->{'type'} %>"
+						data-surface="<%= $f->{'surface'} %>"
+						data-size="<%= $f->{'size'} || 0 %>"
+						hint="<%= $f->{'name'} %>">
+						<span class="office_file_name"><%= $f->{'name'} %></span>
+						<span class="office_file_meta"><%= ($surface_label{$f->{'surface'}} || &subs::ui('Office document')) . ' · ' . $size_label->($f->{'size'}) %></span>
+					</button>
+				<% } %>
+				<% if (!@{ $files || [] }) { %>
+					<p class="office_empty"><%= &subs::ui('No office files in this folder.') %></p>
+				<% } %>
+			</div>
+		</div>
+	</div>
+</div>
