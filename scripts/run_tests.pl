@@ -58,7 +58,7 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 
 my $MAX_JOBS = 8;
 
-my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given);
+my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given);
 my @pass;
 while (@ARGV) {
 	my $arg = shift @ARGV;
@@ -74,6 +74,9 @@ while (@ARGV) {
 	elsif ($arg =~ /^--slots=(.*)$/) { $slots_given = 1; $slots = $1 }
 	elsif ($arg eq '--nice')    { $nice_given = 1; $nice = shift @ARGV }
 	elsif ($arg =~ /^--nice=(.*)$/) { $nice_given = 1; $nice = $1 }
+	elsif ($arg eq '--test-timeout') { $test_timeout_given = 1; $test_timeout = shift @ARGV }
+	elsif ($arg =~ /^--test-timeout=(.*)$/) { $test_timeout_given = 1; $test_timeout = $1 }
+	elsif ($arg eq '--no-test-timeout') { $test_timeout_given = 1; $test_timeout = 0 }
 	else                        { push @pass, $arg }
 }
 if ($slots_given) {
@@ -83,6 +86,10 @@ if ($slots_given) {
 if ($nice_given) {
 	die "run_tests: --nice needs a number from 0 to 20\n"
 		unless defined $nice && $nice =~ /^\d+$/ && $nice <= 20;
+}
+if ($test_timeout_given) {
+	die "run_tests: --test-timeout needs a number of seconds (0 disables)\n"
+		unless defined $test_timeout && $test_timeout =~ /^\d+$/;
 }
 if ($jobs_given) {
 	die "run_tests: --jobs needs a positive number\n" unless defined $jobs && $jobs =~ /^\d+$/ && $jobs > 0;
@@ -109,6 +116,7 @@ if ($engine eq 'fork') {
 	push @cmd, $serial ? '--serial' : ('--jobs', $jobs);
 	push @cmd, '--slots', $slots if defined $slots;
 	push @cmd, '--nice', $nice if defined $nice;
+	push @cmd, '--test-timeout', $test_timeout if $test_timeout_given;
 	push @cmd, '--no-pool' if $no_pool;
 	push @cmd, grep { $_ eq '--quiet' } @switches;
 	push @cmd, '-v' if grep { $_ eq '-v' || $_ eq '--verbose' } @switches;
@@ -169,6 +177,7 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --slots N  the shared pool's capacity (default min(8, cores))
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
+  --test-timeout N  kill a test past N seconds (default 600; 0 disables)
   --prove    use prove instead of the forking engine
   --nightly  include `# suite: nightly` tests (skipped by default)
   --dry-run  print the command and exit

@@ -13,6 +13,7 @@
 #   perl scripts/run_tests_fork.pl --jobs 4        a specific job count
 #   perl scripts/run_tests_fork.pl --serial        one test at a time
 #   perl scripts/run_tests_fork.pl --nightly       include `# suite: nightly` tests
+#   perl scripts/run_tests_fork.pl --test-timeout 300   kill a test past 5 minutes
 #   perl scripts/run_tests_fork.pl -v t/01-names.t verbose TAP
 #   perl scripts/run_tests_fork.pl t/01-names.t t/02-formatters.t
 #
@@ -33,6 +34,12 @@
 #
 # This is what scripts/run_tests.pl uses. `prove -l t` still works if you want
 # the old path (scripts/run_tests.pl --prove).
+#
+# A test that hangs must not hold the queue: the landing coordinator waits a
+# whole wave on one file, and an unbounded child is how a recursion in a test
+# grew to 8 GB and wedged ten agents (2026-12). Each child runs in its own
+# process group and is killed after --test-timeout seconds (default 600, 0
+# disables) and reported as TIMEOUT, so the suite fails fast instead of blocking.
 #
 # `--slots N` (or JAWNOS_TEST_SLOTS) bounds how many test children every suite
 # on the box runs at once. Each child holds one slot for its whole life, and the
@@ -88,16 +95,23 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 my $head_before = head_commit();
 
 my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool, $nice);
+# A per-test wall-clock limit. 600 s is several times the slowest test on a
+# loaded box, so a legitimate run never reaches it; it is the backstop that turns
+# a hung child into a failure instead of a suite that never returns.
+my $test_timeout = (defined $ENV{'JAWNOS_TEST_TIMEOUT'} && $ENV{'JAWNOS_TEST_TIMEOUT'} =~ /^\d+$/)
+	? $ENV{'JAWNOS_TEST_TIMEOUT'} : 600;
 GetOptions(
-	'jobs=s'    => \$jobs,
-	'slots=s'   => \$slots,
-	'nice=s'    => \$nice,
-	'no-pool'   => \$no_pool,
-	'serial'    => sub { $serial = 1 },
-	'nightly'   => \$nightly,
-	'verbose|v' => \$verbose,
-	'quiet'     => \$quiet,
-	'help|h'    => sub { usage(); exit 0 },
+	'jobs=s'        => \$jobs,
+	'slots=s'       => \$slots,
+	'nice=s'        => \$nice,
+	'test-timeout=s' => \$test_timeout,
+	'no-test-timeout' => sub { $test_timeout = 0 },
+	'no-pool'       => \$no_pool,
+	'serial'        => sub { $serial = 1 },
+	'nightly'       => \$nightly,
+	'verbose|v'     => \$verbose,
+	'quiet'         => \$quiet,
+	'help|h'        => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
 
 if (defined $jobs && $jobs !~ /^\d+$/) {
@@ -119,6 +133,10 @@ if (defined $slots && $slots < 1) {
 $nice = 10 unless defined $nice;
 if ($nice !~ /^\d+$/ || $nice > 20) {
 	print STDERR "run_tests_fork: --nice needs a number from 0 to 20\n";
+	exit 2;
+}
+if ($test_timeout !~ /^\d+$/) {
+	print STDERR "run_tests_fork: --test-timeout needs a number of seconds (0 disables)\n";
 	exit 2;
 }
 $serial = 1 if defined $jobs && $jobs == 1;
@@ -230,6 +248,14 @@ if (!$booted) {
 
 my $started = time();
 my (%running, @failed, @passed, %durations);
+
+# Each child is its own process group so a timeout can stop what it spawned;
+# that also takes it out of the terminal's foreground group, so a Ctrl-C must be
+# forwarded or the runner would exit and leave the tests running.
+$SIG{'INT'} = $SIG{'TERM'} = sub {
+	signal_child($_, 'TERM') for keys %running;
+	exit 1;
+};
 my $assertions = 0;
 
 run_batch($limit, @parallel);
@@ -318,13 +344,51 @@ sub run_batch {
 			next;
 		}
 
-		# Block on a child. It releases its slot when it finishes, which is the only
-		# event that can let this run start another test.
-		my $pid = waitpid(-1, 0);
-		next unless $pid > 0 && $running{$pid};
-		my $result = delete $running{$pid};
-		finish_test($result, $?);
+		# Reap without blocking: a per-test timeout has to wake this loop even
+		# when no child has finished. A blocking waitpid(-1, 0) would sleep
+		# through exactly the case the timeout exists to catch.
+		my $pid = waitpid(-1, POSIX::WNOHANG());
+		if ($pid > 0) {
+			if (my $result = delete $running{$pid}) {
+				finish_test($result, $?);
+			}
+			next;
+		}
+		if ($pid < 0) {
+			# No child left to reap though the table has entries; do not spin.
+			finish_test(delete $running{$_}, $?) for sort keys %running;
+			next;
+		}
+
+		# Nothing finished. Kill any child past its limit; escalate to KILL after
+		# a short grace so it can flush TAP and exit on its own.
+		if ($test_timeout > 0) {
+			my $now = time();
+			for my $child (sort keys %running) {
+				my $r = $running{$child};
+				if (!$r->{'timed_out'} && $now - $r->{'start'} >= $test_timeout) {
+					$r->{'timed_out'} = 1;
+					$r->{'kill_at'}   = $now;
+					signal_child($child, 'TERM');
+				}
+				elsif ($r->{'timed_out'} && !$r->{'killed'} && $now - $r->{'kill_at'} >= 5) {
+					$r->{'killed'} = 1;
+					signal_child($child, 'KILL');
+				}
+			}
+		}
+		sleep 0.05;
 	}
+	return;
+}
+
+# Signal a child and anything it started. The child joins its own process group
+# in start_test, so a timeout also stops the servers a test spawned; if the
+# group was never made, fall back to the one pid.
+sub signal_child {
+	my ($pid, $sig) = @_;
+	my $sent = kill($sig, -$pid);
+	kill($sig, $pid) unless $sent;
 	return;
 }
 
@@ -340,6 +404,10 @@ sub start_test {
 	die "run_tests_fork: fork: $!\n" unless defined $pid;
 
 	if ($pid == 0) {
+		# Its own process group, so a timeout stops the servers a test spawns as
+		# well as the test itself. The parent sets the same group too; whichever
+		# call lands first makes the group exist for the timeout kill.
+		eval { POSIX::setpgid(0, 0) };
 		# the child: all TAP goes to the temp file, never to our terminal
 		# Drop our copies of the slot descriptors: the parent owns the lock, and
 		# a test that leaks an fd must not hold a slot past its release.
@@ -390,6 +458,10 @@ sub start_test {
 		exit 0;
 	}
 
+	# Put the child in its own group from here too (the child does the same):
+	# whichever call lands first makes the group exist for the timeout kill.
+	eval { POSIX::setpgid($pid, $pid) };
+
 	$running{$pid} = {
 		test    => $test,
 		display => $display,
@@ -409,6 +481,7 @@ sub finish_test {
 	my $elapsed = time() - $result->{'start'};
 	my $exit    = $status >> 8;
 	my $signal  = $status & 127;
+	my $timed_out = $result->{'timed_out'} ? 1 : 0;
 	my ($bail)  = $tap =~ /^Bail out!/m ? 1 : 0;
 	# a TODO failure is an expected failure; an ok with TODO is an unexpected
 	# success, which is a failure
@@ -422,14 +495,14 @@ sub finish_test {
 		}
 	}
 	my ($plan)  = $tap =~ /^1\.\.(\d+)/m;
-	my $passing = defined $plan && !$fails && !$bail && !$signal && $exit == 0;
+	my $passing = defined $plan && !$fails && !$bail && !$signal && $exit == 0 && !$timed_out;
 
 	$assertions += $plan if defined $plan;
 	$durations{ $result->{'display'} } = $elapsed;
 
 	print $tap if $verbose;
 	printf "%-34s %s %6d ms\n", $result->{'display'},
-		($passing ? 'ok' : 'FAIL'), $elapsed * 1000
+		($passing ? 'ok' : ($timed_out ? 'TIMEOUT' : 'FAIL')), $elapsed * 1000
 		unless $quiet && $passing;
 
 	if ($passing) {
@@ -439,6 +512,7 @@ sub finish_test {
 		$result->{'tap'} = $tap;
 		$result->{'exit'} = $exit;
 		$result->{'signal'} = $signal;
+		$result->{'timed_out'} = $timed_out;
 		push @failed, $result;
 	}
 	return;
@@ -447,12 +521,14 @@ sub finish_test {
 sub failure_excerpt {
 	my ($result) = @_;
 	my $tap = $result->{'tap'} // '';
+	my $note = $result->{'timed_out'}
+		? "  (timed out after $test_timeout s; the child was killed)\n" : '';
 	my @lines = split /\n/, $tap;
 	unless (@lines) {
 		# Name how it ended, so the next silent death says which kind it was.
 		my $exit   = $result->{'exit'}   // 0;
 		my $signal = $result->{'signal'} // 0;
-		return "  (no output; the child exited $exit"
+		return $note . "  (no output; the child exited $exit"
 			. ($signal ? " on signal $signal" : '')
 			. " before printing TAP)\n";
 	}
@@ -468,7 +544,7 @@ sub failure_excerpt {
 	@out = @lines[-20 .. $#lines] if !@out && @lines > 20;
 	@out = @lines if !@out;
 	@out = @out[0 .. 39] if @out > 40;
-	return join('', map { "  $_\n" } @out);
+	return $note . join('', map { "  $_\n" } @out);
 }
 
 # --- duration hints ---------------------------------------------------------
@@ -595,6 +671,8 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
   --slots N  the shared pool's capacity (default min(8, cores))
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
+  --test-timeout N  kill a test that runs past N seconds (default 600;
+             0 or --no-test-timeout disables) and report it as TIMEOUT
   --serial   run one file at a time
   --nightly  include `# suite: nightly` tests when expanding a directory
   -v         print each test's TAP

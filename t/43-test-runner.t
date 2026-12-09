@@ -1,7 +1,8 @@
 # tests-for: scripts/run_tests.pl scripts/run_tests_fork.pl
 # covers:    the suite runner - the fork engine, its job cap, the shared slot
-#            pool, the prove fallback, the nightly opt-in, and the commit stamp
-#            that names the tree a run actually tested
+#            pool, the per-test timeout that kills a hung file, the prove
+#            fallback, the nightly opt-in, and the commit stamp that names the
+#            tree a run actually tested
 
 use strict;
 use warnings;
@@ -152,6 +153,12 @@ isnt($rc, 0, '--slots with no value is refused');
 like($out, qr/--nice 5/, '--nice reaches the fork engine');
 ($rc, $out) = dry('--nice=abc');
 isnt($rc, 0, 'a non-numeric --nice is refused');
+($rc, $out) = dry('--test-timeout', '120');
+like($out, qr/--test-timeout 120/, '--test-timeout reaches the fork engine');
+($rc, $out) = dry('--no-test-timeout');
+like($out, qr/--test-timeout 0/, '--no-test-timeout forwards as --test-timeout 0');
+($rc, $out) = dry('--test-timeout=abc');
+isnt($rc, 0, 'a non-numeric --test-timeout is refused');
 
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {
@@ -180,6 +187,25 @@ subtest 'the fork engine reports pass and failure' => sub {
 	like($out, qr/fail\.t\s+FAIL/, 'the failing test is reported FAIL');
 	like($out, qr/not ok 1 - broken/, 'the failing assertion is printed');
 	like($out, qr/boom/, 'a test that dies shows its error');
+};
+
+# 8b. a test that runs past the limit is killed and reported, not waited out:
+# the landing coordinator can wait a whole wave on one file, and a recursion
+# in one grew to 8 GB and wedged ten agents (2026-12).
+subtest 'a hung test is killed at the per-test timeout' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $slow = "$dir/slow.t";
+	open(my $fh, '>', $slow) or die "$slow: $!";
+	print $fh "use Test::More;\nok(1, 'before the sleep');\nsleep 60;\ndone_testing;\n";
+	close $fh;
+
+	my $started = time();
+	my ($rc, $out) = run_engine('--test-timeout', '1', $slow);
+	my $elapsed = time() - $started;
+	isnt($rc, 0, 'a timed-out test fails the run');
+	like($out, qr/slow\.t\s+TIMEOUT/, 'the file is reported TIMEOUT');
+	like($out, qr/timed out after 1 s/, 'the excerpt names the limit');
+	cmp_ok($elapsed, '<', 30, 'the run returns instead of waiting out the sleep');
 };
 
 # 9. a worktree is seeded before the engine runs (config.json, test database)
