@@ -535,8 +535,8 @@
 			<label>
 				<b>Voice mood</b>
 				<select id="say_prosody" data-reading="configure.misc.<%= &subs::html_name($dt) %>.say_prosody" class="misc_setting" device="<%= $dt %>" setting="say_prosody">
-					<% foreach my $mood (qw(off natural warm calm excited sad)) { %>
-						<option value="<%= $mood %>" <% if ($prosody_chosen eq $mood) { %>selected="selected"<% } %>><%= ucfirst $mood %></option>
+					<% foreach my $mood (qw(off persona natural warm calm excited sad)) { %>
+						<option value="<%= $mood %>" <% if ($prosody_chosen eq $mood) { %>selected="selected"<% } %>><%= $mood eq 'persona' ? &subs::lang('configure.voice_mood_persona') : ucfirst $mood %></option>
 					<% } %>
 				</select>
 			</label>

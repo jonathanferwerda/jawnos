@@ -1513,6 +1513,7 @@ sub guide_turn_verdict {
 		verdict => $verdict ? 1 : 0,
 		verdict_at => &subs::rightNow(),
 	}, { uuid => $uuid });
+	eval { &subs::the_jawn_mood_event($verdict ? 'praise' : 'dislike') } if $res && $res->rows;
 	return ($res && $res->rows) ? 1 : 0;
 }
 
@@ -1561,6 +1562,8 @@ sub guide_turn_result {
 	# The executor knows what the action touched; refine the conversation's LAST
 	# ACTION so the next prompt can say what just happened.
 	eval { &guide_memory_result($uuid, $ok, $app, $result_uuid, $outcome) }
+		if $res && $res->rows;
+	eval { &subs::the_jawn_mood_event($ok ? 'success' : 'failure') }
 		if $res && $res->rows;
 	return ($res && $res->rows) ? 1 : 0;
 }

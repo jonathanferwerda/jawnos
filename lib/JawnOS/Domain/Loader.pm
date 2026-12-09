@@ -216,6 +216,9 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 # The House persona: one character resolved once and projected to every
 # surface, with a bounded block and a house-wide settings override.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawn' for qw(the_jawn_defaults the_jawn_persona the_jawn_relation_for the_jawn_block);
+# The persona's bounded mood: pure transition functions plus the one settings
+# row the Guide events feed. The voice setting reads the mapped profile.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawnMood' for qw(the_jawn_mood_neutral the_jawn_mood_normalize the_jawn_mood_decay the_jawn_mood_step the_jawn_mood_name the_jawn_mood_voice_for the_jawn_mood_read the_jawn_mood_write the_jawn_mood_event the_jawn_mood_voice);
 
 # The bounded Datalog evaluator: pure join, stratified negation and fixpoint
 # over closed ground terms. It reads a source with the jawncode reader; it

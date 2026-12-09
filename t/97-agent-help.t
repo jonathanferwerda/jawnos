@@ -44,8 +44,9 @@ require "$root/scripts/agent_help.pl";
 	# jawncode scheduler cadence test is one more name under Configure. The canvas
 	# map resize test is another name under Configure now that it claims the two
 	# home plate map files. The priority-relay test claims Backup.pm, another
-	# Configure source, so the ceiling carries one more name.
-	cmp_ok(length $text, '<', 11_400, 'the default brief stays small');
+	# Configure source, so the ceiling carries one more name. The voice-mood test
+	# claims the Speech template and help topic, so the ceiling carries it too.
+	cmp_ok(length $text, '<', 11_500, 'the default brief stays small');
 	like($text, qr/^routes \(141\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');

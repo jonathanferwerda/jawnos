@@ -96,7 +96,10 @@ synthesized breath between (`say_breath_wav`), and the desktop clip gets the pos
 also lists the text-to-speech models of every provider whose key is set (`ai_tts_options`,
 `lib/JawnOS/Domain/Evaluation.pm`), so a cloud voice (`say_voice_spec` engine `cloud`, routed in
 `say_speak` and `reply_pcm_8k`) can stand in for Piper; the engine stays a live mixer, so the post pass
-is ffmpeg.
+is ffmpeg. The Guide's own mood now selects one of these profiles: `TheJawnMood` keeps a bounded
+valence/arousal state (45-minute half-life) fed by turn verdicts and action results, and the
+`persona` Voice mood follows it. A named profile is a manual override, Off is a hard disable, and
+unset stays Off, so the link is opt-in (`docs/personality-roadmap.md`, slice 4).
 
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
 a heavier line for each day's average, and points marked red when the summary says the window is
@@ -120,6 +123,9 @@ controller asks for them at the point of use (`t/738` pins this).
    a half-second settle stops two machines that see each other's claim in time. Settings still
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The day marker is the final per-day guard.
+3. **The persona's mood is fed only by verdicts and action results.** Greetings, time of day and
+   the silent/quiet gates are not wired to `TheJawnMood` yet, and the mood is not shown outside the
+   face. See `docs/personality-roadmap.md` slice 4.
 
 ## The Prolog / logic question — the resolver, first slice built
 

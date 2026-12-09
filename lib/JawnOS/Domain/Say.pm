@@ -96,14 +96,27 @@ our %say_prosody_profiles = (
 	sad     => { length_scale => 1.10, noise_scale => 0.64, noise_w => 0.76, sentence_silence => 0.46 },
 );
 
-# The mood this machine speaks with, or '' for off. Read through an eval because
-# a render can run where no database answers (a unit test, a boot-time chime),
-# and the voice must still speak there - just at Piper's own defaults.
+# The mood this machine speaks with, or '' for off. Precedence:
+#   - unset or empty   -> no prosody (opt-in; Piper's own defaults)
+#   - off / none       -> no prosody (explicit disable)
+#   - a named profile  -> that manual profile wins
+#   - persona          -> the Guide's own mood, via the_jawn_mood_voice(),
+#                         falling back to natural when it has none to give
+#   - anything else    -> no prosody
+# Read through an eval because a render can run where no database answers (a
+# unit test, a boot-time chime), and the voice must still speak there - just at
+# Piper's own defaults. The persona read is guarded the same way so a render
+# with no persona module still speaks.
 sub say_prosody_profile {
 	my $value = eval { &subs::misc_setting('say_prosody') };
 	return '' unless defined $value && length $value;
 	$value = lc $value;
 	return '' if $value eq 'off' || $value eq 'none';
+	if ($value eq 'persona') {
+		my $mood = eval { &subs::the_jawn_mood_voice() };
+		$mood = lc $mood if defined $mood && length $mood;
+		return (defined $mood && exists $say_prosody_profiles{$mood}) ? $mood : 'natural';
+	}
 	return exists $say_prosody_profiles{$value} ? $value : '';
 }
 

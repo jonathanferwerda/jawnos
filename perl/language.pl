@@ -431,6 +431,34 @@ foreach my $code ( keys %music_local_video_labels ) {
 	$catalog{$code} = { %{$catalog{$code} || {}}, %add };
 }
 
+# The Voice mood picker's Persona option. Like the blocks above, it is a core
+# label, so it is written in every interface language here rather than left to
+# the English backfill.
+my @voice_mood_keys = qw( configure.voice_mood_persona );
+my %voice_mood_labels = (
+	en => [ 'Persona' ],
+	zh => [ '人格' ],
+	fr => [ 'Persona' ],
+	es => [ 'Persona' ],
+	de => [ 'Persona' ],
+	pt => [ 'Persona' ],
+	hi => [ 'व्यक्तित्व' ],
+	ar => [ 'الشخصية' ],
+	bn => [ 'ব্যক্তিত্ব' ],
+	ru => [ 'Персона' ],
+	ja => [ 'ペルソナ' ],
+	pa => [ 'ਪਾਤਰ' ],
+	id => [ 'Persona' ],
+	ko => [ '페르소나' ],
+	it => [ 'Persona' ],
+	tr => [ 'Kişilik' ],
+);
+foreach my $code ( keys %voice_mood_labels ) {
+	my %add;
+	@add{@voice_mood_keys} = @{$voice_mood_labels{$code}};
+	$catalog{$code} = { %{$catalog{$code} || {}}, %add };
+}
+
 foreach my $code ( keys %catalog ) {
 	next if $code eq 'en';
 	foreach my $key ( keys %{$catalog{'en'}} ) {

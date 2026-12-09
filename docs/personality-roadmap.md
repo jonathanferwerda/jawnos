@@ -3,6 +3,10 @@
 **Status:** active. **Settled:** 2026-12-09 — one persona for the House, named Jawn (editable); a
 name and a face; owner tunes, citizen peers share; helpers may tune a draft for the principal;
 expressed affect; initiation optional, silent-mode-safe, and learned.
+**Built:** slice 1 — the `TheJawn` composer and its four injection points (`t/763`) — slice 2's
+face rig, with the doctor portrait in Health's Now pill (`t/764`) — and slice 4's first half: the
+bounded mood state and its voice delivery (`TheJawnMood`, `t/768`, `t/769`). The Health Guide pill,
+initiative and the audits are still ahead.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -244,6 +248,18 @@ and a light tint in wording. It is *its* mood, not a mirror of the person's; the
 may soften or brace it, never dictate it. A pure, golden-tested module owns the transition; Datalog
 is not needed for a decay curve.
 
+**Voice delivery.** The mood is heard as well as seen. `lib/JawnOS/Domain/TheJawnMood.pm` keeps a
+bounded valence/arousal state with a 45-minute half-life; Guide verdicts and action results feed it
+(`praise`/`dislike`, `success`/`failure`), and `the_jawn_mood_voice()` maps it onto the existing
+Piper profiles — `excited`, `warm`, `sad`, `calm`, `natural` — so a named mood selects pace, cadence
+variation, the pauses and the breath between sentences. The state lives in the house-wide
+`__president/the_jawn_mood` setting; it is runtime affect, not a persona version. Configure → Misc →
+Speech owns the precedence: **Off** leaves Piper's defaults, **Persona** follows the Guide's current
+mood (falling back to Natural when it has none), and a named profile is a manual override that
+holds whatever the Guide feels. Unset stays Off, so the link is opt-in. A cloud voice
+(`ai_tts_options`) speaks the words at the provider's own pace, so with one selected the mood
+reaches the ear only through wording, not Piper's prosody.
+
 **Initiation.** Off by default, and then:
 
 - never while the house is locked, or the effective sound profile is mute/silence (the levels are
@@ -293,26 +309,35 @@ persona change; the persona block is asserted after the action contract.
 - **Recall and similarity** — the existing memory/recall path (`guide_memory_recall`,
   `memory_prompt_block`) already gives "say it the way I said it before" and can score drift; no
   new vector store.
-- **Speech** — reuse the current reply path and the Rust `jawn-audio` engine. If delivery needs
-  rate/pitch, expose it there; do not add a second TTS.
+- **Speech** — reuse the one reply seam: `say_speak` and `reply_pcm_8k` in
+  `lib/JawnOS/Domain/Say.pm`. Local Piper is the house voice, an optional cloud voice is chosen in
+  Configure → Misc → Speech (`ai_tts_options`, `lib/JawnOS/Domain/Evaluation.pm`), and
+  `text_to_audio_assistant` is the last resort. Prosody, the breath between sentences and the
+  ffmpeg post pass stay here, as `docs/affect-roadmap.md` describes. The persona's mood selects one
+  of those same profiles (`TheJawnMood`, the Persona setting). Do not add a second TTS: a persona
+  mood selects an existing delivery profile, it does not synthesize its own audio.
 - **The face** — SVG + CSS/Web Animations. No image generation, no 3D runtime.
 - **What not to add:** a dialogue framework, a second ledger, a personality model, or a general
   agent loop. The House already has the pieces; the new thing is one record and one composer.
 
 ## Slices
 
-1. **The character speaks (no UI, no face).** A built-in default persona in code, the relation-aware
-   `the_jawn_block($surface, $opts)` signature, and its screen/voice/peer wiring (the relation
-   resolution in "Who is speaking"), injection at the four append points, and a golden test: core
-   byte-identical across surfaces, registers differ, cap holds, the block sits after the action
-   rules, and the rules before it are byte-identical across relations. Domain sub registered in
-   `lib/JawnOS/Domain/Loader.pm`; test claims the new file with `# tests-for:`.
-2. **The face.** The SVG rig, the mood map, idle life, reduced motion, and the doctor/coat outfit.
-   A portrait in Health and the Guide's own chrome.
+1. **The character speaks (no UI, no face). — built.** A built-in default persona in code, the
+   relation-aware `the_jawn_block($surface, $opts)` signature, and its screen/voice/peer wiring
+   (the relation resolution in "Who is speaking"), injection at the four append points, and a
+   golden test: core byte-identical across surfaces, registers differ, cap holds, the block sits
+   after the action rules, and the rules before it are byte-identical across relations. Domain sub
+   registered in `lib/JawnOS/Domain/Loader.pm`; test claims the new file with `# tests-for:`.
+2. **The face. — built (Health portrait).** The SVG rig, the mood map, idle life, reduced motion,
+   and the doctor/coat outfit are in `templates/persona/face.html.ep` and
+   `public/js/manager/persona_face.js`; Health's Now pill mounts the doctor portrait (`t/764`).
+   The Guide's own chrome and the wider wardrobe are still open.
 3. **The person in Health.** The Guide pill: monitor, the draft/active editor, preview, promote and
    revert; the `persona` table lands here, with `created_by`/`promoted_by` and the helper grant.
-4. **Affect and initiative.** The mood state machine, the expressed-affect wording, the silent and
-   quiet gates, the learned check-in budget, and the persona's own agenda.
+4. **Affect and initiative. — mood and voice built; initiative open.** The mood state machine
+   (`TheJawnMood`, fed by Guide verdicts and action results) and its voice delivery (the Persona
+   option) are built. Still open: expressed-affect wording, the silent and quiet gates, the
+   greeting and time-of-day event feeds, the learned check-in budget, and the persona's own agenda.
 5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
    guardian grants, and the human-handoff and dependency safeguards.
 
@@ -332,6 +357,11 @@ persona change; the persona block is asserted after the action contract.
   per relation.
 - **How public is the mood?** Shown only in Health, or on the face wherever it appears?
 - **The wardrobe.** The doctor is the first outfit; what else, and does context choose it?
+- **Should Persona become the default?** Voice mood is opt-in today (unset stays Off). Once the
+  mood is tuned, should a fresh device follow the persona until the person chooses otherwise?
+- **Cloud voices still bypass prosody.** A cloud voice speaks at the provider's own pace; the mood
+  reaches the ear only through wording and the face. Is that acceptable, or should Persona force
+  the house Piper voice?
 
 ## Related
 
