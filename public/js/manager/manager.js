@@ -137,7 +137,7 @@ $(document).ready(function() {
 // Pressing a control in the associate's header must never begin a drag: the
 // header is the drag handle, and a press that started one swallowed the click
 // (the close button dragged instead of closing).
-$(document).on('mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_anchor', function (e) {
+$(document).on('mousedown pointerdown touchstart', '.assistant_header .assistant_close, .assistant_header .assistant_minimize, .assistant_header .assistant_config, .assistant_header .assistant_new, .assistant_header .assistant_anchor', function (e) {
 	e.stopPropagation();
 });
 
@@ -163,6 +163,19 @@ $(document).on('click', '.assistant_close', function() {
 		// a closed panel is not one a reload should bring back
 		if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
 	}
+});
+
+// Minimize leaves the glass without ending the conversation: the thread, a pile
+// slot and a half side all stay as they were, so the Assistant button or the
+// Agents list brings the same panel back. It is not remembered open, so a reload
+// does not quietly undo the minimize.
+$(document).on('click', '.assistant_minimize', function(e) {
+	e.stopPropagation();
+	e.preventDefault();
+	var panel = $(this).closest('.assistant_view');
+	panel.find('.assistant_config_menu').hide();
+	panel.hide();
+	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + (panel.attr('conversation') || 'assistant')); }
 });
 
 // The configure button in the panel's navbar opens the small configuration menu
@@ -376,6 +389,8 @@ $(document).on('click', '.assistant_staged_delete', function () {
 var jawnos_assistant_dragging = false;
 var jawnos_assistant_extra = 0;
 var jawnos_assistant_last = null;
+// The fallback band for a page without the window order (a bare harness); the
+// live desk raises a free associate through top_level_now instead.
 var jawnos_assistant_top = 990000;
 var jawnos_assistant_click_timer = null;
 
@@ -677,16 +692,24 @@ function assistantGrowInput(input) {
 	}
 }
 
-// Pressing a panel lifts it over the other associates, the way a press raises a
-// window: the panels stack in press order, and a drag carries the one on top.
+// Pressing a panel lifts it over the windows in the desk's own z order, the way
+// a press raises a window: the front of the desk is whatever was pressed last,
+// and a window can cover a free associate again, or be covered by it.
 function assistantRaise(panel) {
 	panel = (panel && panel.jquery) ? panel : $(panel);
 	if (!panel || !panel.length) { return; }
 	// A tiled associate is a member of a pile: raising it raises the pile, and
-	// the pile's own z order keeps every member in step. A free one floats above
-	// the desk in the assistant band, as it always has.
+	// the pile's own z order keeps every member in step.
 	if (typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0 && typeof windowTiledStackRaise == 'function') {
 		windowTiledStackRaise(windowTiledStackId(panel));
+		return;
+	}
+	// A free associate shares the window band, not a band above every window. The
+	// counter is what every window raise already moves, so the next press on a
+	// window takes it back over the associate.
+	if (typeof top_level_now != 'undefined') {
+		top_level_now = (Number(top_level_now) || 100) + 1;
+		panel.css('z-index', top_level_now);
 		return;
 	}
 	panel.css('z-index', ++jawnos_assistant_top);

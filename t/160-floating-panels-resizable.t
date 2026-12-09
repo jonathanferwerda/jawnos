@@ -4,13 +4,13 @@
 #            - are all sized by their edge or corner, and the size they were
 #            left at is remembered per device with their place. The dock panel
 #            restore no longer overwrites a saved width with the default. The
-#            associate stands at the page's own level, not inside the button
-#            shelf, so its z-index and alignment are its own. An associate that
-#            was open is remembered by the browser, so a reload brings the same
-#            conversation back in the same place, like a window. An associate
-#            opens at a fresh window's size (480x640), clamps to the glass on a
-#            small screen, and stacks in press order: a press raises it over the
-#            other associates. Its composer grows to five wrapped lines and then
+#            associate is kept out of the button shelf and moved into #browser
+#            with the windows, so its z-index orders with theirs instead of a
+#            band above every window. An associate that was open is remembered
+#            by the browser, so a reload brings the same conversation back in
+#            the same place, like a window. An associate opens at a fresh
+#            window's size (480x640), clamps to the glass on a small screen, and
+#            shares the press order: a press raises it over the other panels. Its composer grows to five wrapped lines and then
 #            scrolls, and the log above follows the grown row.
 
 use strict;
@@ -59,14 +59,16 @@ like($manager, qr/panel\.css\('max-height', Math\.max\(180, \$\(window\)\.height
 like($manager, qr/var top = Math\.max\(limit, Math\.min\(\$\(window\)\.height\(\) - h - 70, Math\.max\(limit, \$\(window\)\.height\(\) - h - bar - 6\)\)\);/,
 	'a fresh associate opens under the ceiling, with its header and close in reach');
 
-# --- the associate stands at the page's own level ---------------------------
+# --- the associate is out of the shelf and shares the window z order --------
 my ($shelf) = $template =~ m{<div id="top_right_buttons">(.*?)\n</div>}s;
 like($shelf // '', qr/start_menu_toggle/, 'the shelf still holds the corner buttons');
 unlike($shelf // '', qr/id="assistant_view"/, 'the associate does not sit inside the button shelf');
-like($template, qr{%>\n\t<div id="assistant_view"}, 'the associate follows the shelf, at the page level');
+like($template, qr{%>\n\t<div id="assistant_view"}, 'the associate ships as a page-level shell');
 unlike($manager_css, qr/#top_right_buttons #assistant_view/, 'the associate does not borrow the shelf for pointer events');
 like($manager_css, qr/\.assistant_view \{[^}]*text-align: left;/, 'the associate carries its own text alignment');
-like($manager, qr/var jawnos_assistant_top = 990000;/, 'the associate is raised by its own z-index, above the taskbar');
+like($guide, qr/var host = \$\('#browser'\);[\s\S]*?host\.append\(this\);/, 'the associate is moved in with the windows');
+like($guide, qr/\(host\.length \? host : \$\(document\.body\)\)\.append\(clone\);/, 'a spawned associate joins them too');
+like($manager, qr/if \(typeof top_level_now != 'undefined'\) \{[\s\S]*?top_level_now = \(Number\(top_level_now\) \|\| 100\) \+ 1;[\s\S]*?panel\.css\('z-index', top_level_now\);/, 'a free associate shares the window z order');
 
 # --- a reload brings the associate back like a window -----------------------
 like($manager, qr/jawnosAgentOpenRemember\('guide:' \+ \(panel\.attr\('conversation'\) \|\| 'assistant'\)\)/,
@@ -119,7 +121,7 @@ like($manager_css, qr/\.assistant_view \{[^}]*width: 480px; height: 640px;/, 'an
 like($manager_css, qr/\.assistant_view \{[^}]*max-width: 100%/, 'a small screen clamps it like a window');
 like($manager_css, qr/\.assistant_view \{[^}]*box-sizing: border-box/, 'the border is counted in that size');
 like($manager, qr/function assistantRaise\(panel\)/, 'the raise helper exists');
-like($manager, qr/panel\.css\('z-index', \+\+jawnos_assistant_top\);/, 'the raise moves the panel up its own z band');
+like($manager, qr/panel\.css\('z-index', \+\+jawnos_assistant_top\);/, 'a page without the window order still has the old fallback');
 like($guide, qr/\.on\('mousedown', '\.assistant_view'/, 'a press on an associate is the raise');
 like($guide, qr/assistantRaise\(panel\)/, 'the press raises the panel over the others');
 like($manager, qr/function assistantGrowInput\(input\)/, 'the composer grow helper exists');

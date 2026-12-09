@@ -7,6 +7,11 @@
 #            helpers read both .wind and .assistant_view, each member's own bar
 #            is the step, the pile map saves the associate by its conversation,
 #            and a half-snapped associate keeps its side and its free box.
+#            Its bar carries the window's own minimize and close controls, a
+#            half drag-out returns the free size it started with, and minimize
+#            leaves the thread, pile and half in place. The associate lives in
+#            #browser with the windows, so a free one shares their z order and a
+#            window press can cover it again.
 #            Static only: no browser.
 
 use strict;
@@ -16,12 +21,13 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
-use RepoSource qw(repo_root js_source help_source);
+use RepoSource qw(repo_root js_source help_source template_source);
 
 my $root    = repo_root();
 my $windows = js_source('public/js/manager/windows.js');
 my $manager = js_source('public/js/manager/manager.js');
 my $help    = help_source();
+my $template = template_source('manager');
 
 # ------------------------------------------------------- the tile's members
 like($windows, qr/function windowTileMembers\(\) \{\s*return \$\('\.wind, \.assistant_view'\);/,
@@ -88,6 +94,9 @@ like($manager, qr/if \(typeof windowTiledSlot != 'function' \|\| windowTiledSlot
 # --------------------------------------------- a press and an open follow the pile
 like($manager, qr/if \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0 && typeof windowTiledStackRaise == 'function'\) \{\s*windowTiledStackRaise\(windowTiledStackId\(panel\)\);/,
 	'raising a tiled associate raises its pile');
+like($manager, qr/if \(typeof top_level_now != 'undefined'\) \{[\s\S]*?top_level_now = \(Number\(top_level_now\) \|\| 100\) \+ 1;[\s\S]*?panel\.css\('z-index', top_level_now\);/, 'a free associate joins the window z order');
+like($manager, qr/var host = \$\('#browser'\);[\s\S]*?host\.append\(this\);/, 'the associate is moved in with the windows');
+like($manager, qr/\(host\.length \? host : \$\(document\.body\)\)\.append\(clone\);/, 'a spawned associate joins them too');
 like($manager, qr/on\('click', '\.assistant_view', function \(e\) \{[\s\S]*?windowTiledBump\(panel\);/,
 	'a press on its bar walks it to the foot of its pile');
 like($manager, qr/var tiled = \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0\);/,
@@ -114,7 +123,43 @@ like($help, qr/a drop at the left or right edge takes that half of the screen/,
 	'the agents topic explains the half snap');
 like($help, qr/a press on its bar walks it to the foot of its pile/,
 	'the agents topic explains the pile walk');
+like($help, qr/own minimize and close controls/,
+	'the agents topic names the window controls');
 like($help, qr/joins a pile and takes a half of the screen like a window/,
 	'the help topic names the associate as a tile member');
+
+# ------------------------------------------- window controls and the way back
+like($template, qr/class="assistant_minimize window_action"/,
+	'the associate wears the window minimize control');
+like($template, qr/class="assistant_close window_action"/,
+	'and the window close control');
+like($template, qr/&subs::icon_path\('minimize', ''\)/,
+	'the minimize icon comes from the same set as a window');
+like($template, qr/&subs::icon_path\('close', ''\)/,
+	'and so does close');
+like($template, qr/class="window_control_icon"/,
+	'both ride the window control icon tile');
+like($manager, qr/on\('click', '\.assistant_minimize', function\(e\) \{/,
+	'minimize has its own press');
+like($manager, qr/\.assistant_header \.assistant_minimize/,
+	'a press on minimize never begins a drag');
+like($manager, qr/assistant_minimize[\s\S]*?panel\.hide\(\);/,
+	'minimize puts the panel away');
+like($manager, qr/on\('click', '\.assistant_minimize'[\s\S]*?panel\.hide\(\);[\s\S]*?jawnosAgentOpenForget\('guide:'/,
+	'and does not make a reload reopen it');
+like($manager, qr/assistant_minimize[\s\S]*?assistant_config, \.assistant_confirm/,
+	'the drag cancels on minimize as it does on close');
+
+# ----------------------------------------------- leaving the half keeps the size
+like($manager, qr/if \(!p\.attr\('free_dimensions'\) && dragFromTile\) \{/,
+	'a half drop keeps the free box this drag started with');
+like($manager, qr/free_dimensions[\s\S]*?'width': dragFromTile\.width, 'height': dragFromTile\.height/,
+	'and it is the size the associate had before the half');
+like($manager, qr/if \(snapped == 'left' \|\| snapped == 'right'\) \{[\s\S]*?JSON\.parse\(p\.attr\('free_dimensions'\)/,
+	'coming out of the half restores that free box');
+like($help, qr/own minimize and close controls/,
+	'the agents topic names the window controls');
+like($help, qr/restoring the size it had before on the next drag-out/,
+	'and says the free size comes back');
 
 done_testing();

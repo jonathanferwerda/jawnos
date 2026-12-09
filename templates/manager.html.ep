@@ -81,18 +81,24 @@
 		<% my $start_icon = &subs::misc_setting('start_menu_icon') || '/images/jbuttons/logo1.png'; %>
 		<img id="start_menu_toggle" hint="Start menu" class="jonathan little_thumb start" src="<%= &subs::icon_for($start_icon) %>" jawnos_icon="<%= $start_icon %>">
 </div>
-<%# The Guide's associate floats over the desk and the taskbar, so it stands at
-    the page's own level: inside the button shelf its own z-index would be capped
-    by the shelf's stacking context. Its drag, close and chat need no ancestor. %>
+<%# The Guide's associate ships as a hidden shell here, then assistantInitializer
+    moves it into #browser with the windows, so its z-index orders with theirs and
+    a window can cover it, or it a window, by the last press. %>
 	<div id="assistant_view" class="assistant_view" data-tile-kind="assistant" conversation="assistant" style="position:fixed;display:none;background-color:var(--panel);border:solid;border-radius:8px;box-shadow:0 8px 26px rgba(0,0,0,.35);overflow:hidden;">
 		<div class="assistant_header" hint="Drag here to move this associate" style="position:absolute;top:0;left:0;right:0;height:38px;display:flex;align-items:center;gap:6px;padding:0 6px;box-sizing:border-box;border-bottom:1px solid var(--line);">
+			<%# Minimize and close wear the window's own controls: the same icon set
+			    and the same .window_action tile, so an associate's bar reads with the
+			    window bars rather than as its own kind of button. %>
+			<% my $assistant_min_icon = &subs::icon_path('minimize', ''); %>
+			<% my $assistant_close_icon = &subs::icon_path('close', ''); %>
 			<img src="<%= &subs::icon_for('/images/make believe/assistant.png') %>" jawnos_icon="/images/make believe/assistant.png" class="little_thumb assistant_anchor" hint="Drag me onto a picture and the guide will look at it, or onto an icon or control and it will explain it">
 			<span class="assistant_title" style="flex:1;font-weight:bold;opacity:.85;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">Guide's associate</span>
 			<span class="assistant_page_badge" style="display:none;font-size:11px;opacity:.75;border:1px solid var(--line);border-radius:10px;padding:1px 6px;white-space:nowrap;" hint="<%= &subs::ui('This associate can read and fill the window in front of you') %>"><%= &subs::lang('page_agent') %></span>
 			<% my $guide_confirm = &subs::setting_grabber({ app => '__president', setting => 'guide_confirm', device => 'all' }); %>
 			<span class="assistant_new hover" hint="Open another associate, with its own thread" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:16px;font-weight:bold;line-height:1;opacity:.6;padding:0 3px;">+</span>
 			<img class="assistant_config little_thumb hover" hint="Configure the Guide's associate" src="<%= &subs::icon_for('/images/make believe/set_button.png') %>" jawnos_icon="/images/make believe/set_button.png">
-			<img class="assistant_close little_thumb hover" hint="Close" src="<%= &subs::icon_for('/images/make believe/cancel_button.png') %>" jawnos_icon="/images/make believe/cancel_button.png">
+			<button type="button" class="assistant_minimize window_action" hint="Minimize"><% if ($assistant_min_icon ne '') { %><img class="window_control_icon" src="<%= $assistant_min_icon %>"><% } else { %>_<% } %></button>
+			<button type="button" class="assistant_close window_action" hint="Close"><% if ($assistant_close_icon ne '') { %><img class="window_control_icon" src="<%= $assistant_close_icon %>"><% } else { %>X<% } %></button>
 		</div>
 		<div class="assistant_config_menu" style="position:absolute;top:38px;right:6px;display:none;z-index:5;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.3);padding:8px 10px;">
 			<label style="display:flex;align-items:center;gap:5px;font-size:12px;opacity:.9;cursor:var(--jawnos-cursor-pointer, pointer);white-space:nowrap;" hint="Confirmation Requirement: with this ticked, the Guide asks before it saves what it proposes; untick it and the Guide saves what it proposes without asking"><input type="checkbox" class="assistant_confirm" <%= (defined $guide_confirm && $guide_confirm eq 'off') ? '' : 'checked' %>> Confirm before saving</label>

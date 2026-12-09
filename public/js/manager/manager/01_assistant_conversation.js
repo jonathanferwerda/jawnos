@@ -432,7 +432,7 @@ $(document).on('click', '.assistant_view', function (e) {
 	var panel = $(this);
 	if (typeof windowTiledSlot != 'function' || windowTiledSlot(panel) < 0) { return; }
 	if (!$(e.target).closest('.assistant_header').length) { return; }
-	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_close, .assistant_config').length) { return; }
+	if ($(e.target).closest('.assistant_anchor, .assistant_new, .assistant_close, .assistant_minimize, .assistant_config').length) { return; }
 	if (typeof windowTiledBump == 'function') { windowTiledBump(panel); }
 	if (typeof assistantRaise == 'function') { assistantRaise(panel); }
 });
@@ -485,7 +485,8 @@ function assistantSpawn(source, reopened, conversation) {
 	clone.find('.assistant_anchor').removeAttr('icon_armed').removeClass('ui-draggable ui-draggable-disabled ui-draggable-handle ui-draggable-dragging');
 	var off = (jawnos_assistant_extra % 6) * 26;
 	clone.css({ display: 'none', right: '', bottom: '', left: Math.max(6, (source.offset().left || 40) + 30 + off) + 'px', top: Math.max(6, (source.offset().top || 40) + 30 + off) + 'px' });
-	$(document.body).append(clone);
+	var host = $('#browser');
+	(host.length ? host : $(document.body)).append(clone);
 	// the browser remembers a spawned panel, so a reload can put it back (agents.js)
 	if (!reopened && typeof jawnosAgentOpenRemember === 'function') { jawnosAgentOpenRemember('guide:' + conversation); }
 	assistantInitializer();
@@ -580,6 +581,15 @@ function assistantRestoreConversation(name) {
 // The window is armed once per panel: it drags by its header, and every panel
 // wears the same classes, so one arm covers the ones spawned later too.
 function assistantInitializer() {
+	// The associate lives with the windows inside #browser, so its z-index orders
+	// with theirs instead of sitting in a band above every window. The page-level
+	// shell the layout ships is moved here once, before any panel is opened.
+	var host = $('#browser');
+	if (host.length) {
+		$('.assistant_view').each(function () {
+			if ($(this).parent()[0] !== host[0]) { host.append(this); }
+		});
+	}
 	$('.assistant_view:not([drag_armed])').each(function () {
 		var panel = $(this);
 		panel.attr('drag_armed', '1');
@@ -592,7 +602,7 @@ function assistantInitializer() {
 			// a few pixels of travel before a drag begins (with the touch threshold in
 			// touch-threshold.js), so a tap never moves the panel
 			distance: 8,
-			cancel: '.assistant_anchor, .assistant_new, .assistant_close, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
+			cancel: '.assistant_anchor, .assistant_new, .assistant_close, .assistant_minimize, .assistant_config, .assistant_confirm, .assistant_confirm_delete, .assistant_staged_open, input, button, label, textarea',
 			start: function (e, ui) {
 				var p = $(this);
 				dragFrom = { x: e.pageX, y: e.pageY };
@@ -675,6 +685,15 @@ function assistantInitializer() {
 					if (edge) {
 						// the edge owns the drop: leave the pile and take the half
 						if (typeof windowTiledLeave == 'function') { windowTiledLeave(p, true); }
+						// the box the half grows back from is the free box this drag
+						// started with, kept even if an older place did not carry one
+						if (!p.attr('free_dimensions') && dragFromTile) {
+							p.attr('free_dimensions', JSON.stringify({
+								'width': dragFromTile.width, 'height': dragFromTile.height,
+								'left': dragFromTile.left, 'top': dragFromTile.top,
+								'vw': $(window).width(), 'vh': $(window).height()
+							}));
+						}
 						if (typeof windowHalfski == 'function') { windowHalfski(p, edge); }
 						if (typeof windowHalfRect == 'function') { p.css('max-height', Math.max(180, windowHalfRect(edge).height) + 'px'); }
 					}
