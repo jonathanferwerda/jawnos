@@ -3,8 +3,13 @@
 Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 (`v<version> - ...`) mark the points where `VERSION` was bumped.
 
+## 2026-12-09
+
+- v0.1.4878 - stage: document the opt-in engine DSP mapping
+
 ## 2026-12-08
 
+- Stage: map a mode to engine DSP only when a sound device opts in
 - v0.1.4877 - health: add the Mood axis and self-report valence, rich prosody, coverage
 - v0.1.4876 - stage: document delete/tombstone and the Yamaha adapter
 - Stage: add the Yamaha YXC network adapter
