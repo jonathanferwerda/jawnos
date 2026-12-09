@@ -175,7 +175,7 @@ sub land_queue_build {
 	my ($dir) = @_;
 	return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
 		live => [], recent => [], history => [], total => 0, history_total => 0,
-		generated_at => &rightNow(), source => 'local', dir => '' } unless defined $dir && -d $dir;
+		generated_at => time, source => 'local', dir => '' } unless defined $dir && -d $dir;
 	my $tickets = &land_queue_tickets($dir);
 	return { ok => 0, error => 'the landing queue could not be read' }
 		unless ref $tickets eq 'ARRAY';
@@ -212,7 +212,7 @@ sub land_queue_build {
 		history       => \@history,
 		total         => scalar(@history),
 		history_total => scalar(@history),
-		generated_at  => &rightNow(),
+		generated_at  => time,
 		source        => 'local',
 		dir           => $dir,
 	};
@@ -225,7 +225,7 @@ sub land_queue_snapshot {
 	my %opts = ref $_[0] eq 'HASH' ? %{ $_[0] } : @_;
 	my $dir = defined $opts{'dir'} && length $opts{'dir'}
 		? $opts{'dir'} : &land_queue_dir();
-	my $now = &rightNow();
+	my $now = time;
 	unless (defined $dir && length $dir) {
 		return { ok => 1, empty => 1, counts => { map { $_ => 0 } @STATES },
 			live => [], recent => [], history => [], total => 0, history_total => 0,
@@ -428,8 +428,8 @@ sub land_queue_cache_write {
 	eval { make_path($dir) } if defined $dir && length $dir && !-d $dir;
 	my $cache = {
 		signature   => ($signature // &land_queue_signature($snap)),
-		generated_at => ($snap->{'generated_at'} || &rightNow()),
-		fetched_at  => ($snap->{'fetched_at'} || &rightNow()),
+		generated_at => ($snap->{'generated_at'} || time),
+		fetched_at  => ($snap->{'fetched_at'} || time),
 		source      => ($snap->{'source'} || 'local'),
 		authority   => $snap->{'authority'},
 		dir         => ($snap->{'dir'} || ''),
@@ -468,7 +468,7 @@ sub land_queue_watch_tick {
 
 	$snap->{'authority'} = $authority;
 	$snap->{'source'} = $authority->{'local'} ? 'local' : 'remote';
-	$snap->{'fetched_at'} = &rightNow();
+	$snap->{'fetched_at'} = time;
 	my $signature = &land_queue_signature($snap);
 	my $cached = &land_queue_cache_read();
 	my $changed = !$cached

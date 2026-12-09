@@ -17,7 +17,7 @@ use Encode ();
 # helpers the app's domain layer would already have loaded at runtime.
 BEGIN {
 	no warnings 'redefine';
-	*subs::rightNow = sub { time } unless defined &subs::rightNow;
+	*subs::rightNow = sub { time * 1000 } unless defined &subs::rightNow;
 	*subs::home = sub {
 		my $path = shift;
 		$path =~ s{^~}{$ENV{HOME} // ''};
@@ -67,6 +67,8 @@ for my $n (10 .. 69) {
 
 my $snap = &subs::land_queue_build($queue);
 ok($snap->{'ok'}, 'the snapshot builds');
+ok($snap->{'generated_at'} > 1_000_000_000 && $snap->{'generated_at'} < 10_000_000_000,
+  'generated_at is epoch seconds, not milliseconds');
 is($snap->{'counts'}{'queued'}, 1, 'one queued ticket');
 is($snap->{'counts'}{'running'}, 1, 'one running ticket');
 is($snap->{'counts'}{'landed'}, 61, 'the landed history is counted');
@@ -121,6 +123,8 @@ my $cached = &subs::land_queue_snapshot({ dir => $queue, cache => 1, cache_path 
 ok(-e $cache, 'the snapshot is written to its cache');
 my $read = &subs::land_queue_cache_read($cache);
 is($read->{'signature'}, &subs::land_queue_signature($cached), 'the cache carries the signature');
+ok($read->{'generated_at'} > 1_000_000_000 && $read->{'generated_at'} < 10_000_000_000,
+  'the cache timestamp is epoch seconds');
 is($read->{'snapshot'}{'counts'}{'queued'}, 2, 'the cache carries the snapshot');
 
 my $again = &subs::land_queue_snapshot({ dir => $queue, cache => 1, cache_path => $cache });

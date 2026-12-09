@@ -437,7 +437,7 @@ sub action_86208 {
 		my $cached = &subs::land_queue_cache_read();
 		if (ref $cached eq 'HASH' && ref $cached->{'snapshot'} eq 'HASH'
 			&& (($cached->{'source'} // '') eq 'remote')
-			&& (&subs::rightNow() - ($cached->{'fetched_at'} // 0)) < 120) {
+			&& (time - ($cached->{'fetched_at'} // 0)) < 120) {
 			$snap = $cached->{'snapshot'};
 		}
 		else {
