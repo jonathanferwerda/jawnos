@@ -1,4 +1,5 @@
 # tests-for: templates/ templates/appointment_wrapper.html.ep templates/configure/appointment_list.html.ep templates/apps/inventory.html.ep
+# suite: exclusive
 # covers:    Every template's start tags are terminated (a "<option" with no ">"
 #            swallows the next tag), and the templates that stand on their own have
 #            every end tag closing an element they opened. A stray </span> or an

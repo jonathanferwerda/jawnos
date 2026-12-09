@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4944 - t: serialise the remaining landing-wave tests
+- stage: split the page into Mixer, Scenes, Devices and Remote pills
 - v0.1.4943 - t: serialise the power-sleep test
 - t: serialise the help and sound tests too
 - t: serialise the remaining port and lander tests
