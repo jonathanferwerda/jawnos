@@ -1,9 +1,11 @@
 # tests-for: public/js/manager/help/05_labels.js public/js/manager/help.js templates/apps/help.html.ep perl/help.pl perl/help/topics_devices.pl
 # covers:    The Help labels overlay: Alt+Shift+L (or the Help window's Labels
 #            button) names every control on the front window and the desktop
-#            around it, saying what each one does and how to name it. The layer
-#            never takes a press, follows the window in front, and is offered by
-#            the Help window and the keyboard shortcut sheet. Static only.
+#            around it, saying what each one does and how to name it. Only a
+#            label chip takes a press, and pressing it opens that control's Help
+#            topic; the page works underneath everywhere else. The labels follow
+#            the window in front, and the Help window and the keyboard sheet
+#            offer them. Static only.
 
 use strict;
 use warnings;
@@ -62,9 +64,11 @@ like($labels, qr/\$\(el\)\.closest\('\.wind'\)/, 'a control knows its window');
 like($labels, qr/owner\[0\] !== front/, 'a window behind the front one is left out');
 like($labels, qr/return true;\s*\}\s*$/m, 'desktop chrome with no window is in scope');
 
-# The overlay must never block the page: pointer-events none on the layer, and
-# its own nodes are excluded from the scan.
+# The layer must not block the page. Only a label chip takes a press (to open
+# its Help topic); everything else goes through. Its own nodes are excluded from
+# the scan.
 like($labels, qr/pointer-events:none/, 'the layer takes no press');
+like($labels, qr/pointer-events:auto/, 'a label chip takes a press');
 like($labels, qr/closest\('#jawnos_help_labels'\)/, 'the overlay ignores itself');
 like($labels, qr/aria-hidden="true"|setAttribute\('aria-hidden', 'true'\)/, 'the overlay is hidden from assistive tech');
 like($labels, qr/layer\.innerHTML = ''/, 'the old labels are cleared');
@@ -80,6 +84,27 @@ like($key, qr/!e\.ctrlKey && !e\.metaKey/, 'and no Ctrl or Meta');
 like($key, qr/e\.code !== 'KeyL'/, 'the physical L is checked for other layouts');
 like($key, qr/e\.preventDefault\(\)/, 'the press is consumed');
 like($key, qr/jawnosHelpLabelsToggle\(\)/, 'and toggles the labels');
+
+# A chip names its own topic, which opens Help for the right page.
+like($labels, qr/function helpLabelsTopic\(el\)/, 'a label resolves its Help topic');
+like($labels, qr/String\(win\.attr\('app'\) \|\| 'windows'\)/, 'a window control uses its app');
+like($labels, qr/return 'start_menu';/, 'a start-menu control opens the start menu topic');
+like($labels, qr/return 'taskbar';/, 'a taskbar control opens the taskbar topic');
+like($labels, qr/return 'dock';/, 'a dock control opens the dock topic');
+like($labels, qr/return 'assistant';/, 'an associate control opens the associate topic');
+like($labels, qr/return 'windows';/, 'the desktop falls back to Windows');
+like($labels, qr/closest\('\[help\]'\)/, 'a control can name its own help topic');
+like($labels, qr/data-help-label-topic/, 'the chip carries its topic');
+like($labels, qr/data-help-label-app/, 'and its app for the Help window context');
+like($labels, qr/click a label for Help/, 'the status pill says a chip opens Help');
+
+my ($click) = $labels =~ /(\$\(document\)\.on\('click', '#jawnos_help_labels \.jawnos_help_label'.*?\n\}\);)/s;
+ok($click, 'the label click binding is found');
+like($click, qr/e\.preventDefault\(\)/, 'the chip owns the press');
+like($click, qr/e\.stopPropagation\(\)/, 'the click does not reach the page');
+like($click, qr/jawnosHelpLabelsOff\(\)/, 'the overlay gets out of the way');
+like($click, qr/helpOpener\(topic\)/, 'and opens the control\'s Help topic');
+like($click, qr/helpSourceFrom\(owner\)/, 'the Help window says which app it is looking at');
 
 # ------------------------------------------------------------ the Help window
 like($tmpl, qr/id="help_labels_toggle"/, 'the Help window carries a Labels button');
@@ -100,5 +125,6 @@ like($hpl, qr/Show or hide labels on the front window, naming each control and w
 like($topics, qr/'public\/js\/manager\/help\/05_labels\.js'/, 'the Help topic claims the new source');
 like($topics, qr/'Labels'/, 'the Help topic lists the Labels control');
 like($topics, qr/Alt\+Shift\+L/, 'the Help topic names the shortcut');
+like($topics, qr/pressing it opens that control.*Help topic/, 'the Help topic says a chip opens Help');
 
 done_testing();

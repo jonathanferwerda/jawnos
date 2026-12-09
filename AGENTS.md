@@ -122,8 +122,9 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   it mints the `president` cookie and redirects to `/manager` on `working_port` (`config.json`).
 - curl: `https://127.0.0.1:3000 -k`. Headless command and CDP notes: `docs/AGENTS-web.md`.
 - **Lost on a page?** Press **Alt+Shift+L** (or Help's **Labels** button) to name every control on the
-  front window and the desktop around it. The labels take no press, so the page still works underneath,
-  and they follow the window in front. Code: `public/js/manager/help/05_labels.js`.
+  front window and the desktop around it. A label takes a press: clicking one opens that control's
+  Help topic, while the page works underneath everywhere else, and the labels follow the window in
+  front. Code: `public/js/manager/help/05_labels.js`.
 
 ## App releases (the APK store)
 

@@ -6,10 +6,11 @@
 // carries - and, in smaller type, how to name it: its id, name, class or tag.
 //
 // It exists for someone - a person or an agent - who is looking at a page and
-// cannot tell what the shapes on it do. The overlay is pointer-events:none, so
-// every press still lands on the control underneath, and the labels follow the
-// window in front as it changes. Only the front window is labelled; a window
-// behind it is not what the person is looking at.
+// cannot tell what the shapes on it do. The overlay leaves the page alone: only
+// a label chip takes a press, and pressing it opens that control's Help topic.
+// Everywhere else a press lands on the control underneath, and the labels
+// follow the window in front as it changes. Only the front window is labelled;
+// a window behind it is not what the person is looking at.
 
 var jawnos_help_labels_on = false;
 var jawnos_help_labels_timer = null;
@@ -59,7 +60,8 @@ function helpLabelsStyle() {
 	style.id = 'jawnos_help_labels_style';
 	style.textContent = [
 		'#jawnos_help_labels{position:fixed;left:0;top:0;right:0;bottom:0;z-index:45000;pointer-events:none;overflow:hidden;}',
-		'#jawnos_help_labels .jawnos_help_label{position:absolute;max-width:240px;padding:2px 7px 2px 8px;border-radius:5px;background:rgba(17,24,39,.92);color:#fff;font:11px/1.3 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(255,255,255,.28);box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
+		'#jawnos_help_labels .jawnos_help_label{position:absolute;max-width:240px;padding:2px 7px 2px 8px;border-radius:5px;background:rgba(17,24,39,.92);color:#fff;font:11px/1.3 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(255,255,255,.28);box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;cursor:pointer;}',
+		'#jawnos_help_labels .jawnos_help_label:hover{background:rgba(30,64,175,.96);border-color:rgba(159,209,255,.85);}',
 		'#jawnos_help_labels .jawnos_help_label .jawnos_help_label_sel{display:block;font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#9fd1ff;opacity:.95;overflow:hidden;text-overflow:ellipsis;}',
 		'#jawnos_help_labels .jawnos_help_label_frame{position:absolute;border:1px solid rgba(59,130,246,.9);border-radius:4px;box-shadow:0 0 0 1px rgba(59,130,246,.25);}',
 		'#jawnos_help_labels .jawnos_help_labels_status{position:absolute;left:10px;top:8px;max-width:calc(100vw - 20px);padding:5px 10px;border-radius:999px;background:rgba(17,24,39,.92);color:#fff;font:12px/1.2 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(255,255,255,.25);box-shadow:0 2px 10px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
@@ -205,6 +207,26 @@ function helpLabelsSelector(el) {
 	return tag;
 }
 
+// The Help topic a label belongs to: a control that declares `help` names its
+// own, a window control uses the window's app, and a chrome control uses the
+// topic for the bar it sits in.
+function helpLabelsTopic(el) {
+	var helped = $(el).closest('[help]');
+	if (helped.length) { return String(helped.attr('help') || ''); }
+	var win = $(el).closest('.wind');
+	if (win.length) { return String(win.attr('app') || 'windows'); }
+	if ($(el).closest('#start_menu').length) { return 'start_menu'; }
+	if ($(el).closest('#taskbar').length) { return 'taskbar'; }
+	if ($(el).closest('#pseudonym_home').length) { return 'dock'; }
+	if ($(el).closest('#assistant_view').length) { return 'assistant'; }
+	return 'windows';
+}
+
+function helpLabelsApp(el) {
+	var win = $(el).closest('.wind');
+	return win.length ? String(win.attr('app') || '') : '';
+}
+
 function helpLabelsOverlaps(placed, left, top, width, height) {
 	var right = left + width;
 	var bottom = top + height;
@@ -254,6 +276,9 @@ function jawnosHelpLabelsRefresh() {
 		var label = document.createElement('div');
 		label.className = 'jawnos_help_label';
 		label.textContent = item.text;
+		label.setAttribute('data-help-label-topic', helpLabelsTopic(item.el));
+		label.setAttribute('data-help-label-app', helpLabelsApp(item.el));
+		label.title = (typeof jawnosT === 'function') ? jawnosT('Open Help for this control') : 'Open Help for this control';
 		var selector = document.createElement('span');
 		selector.className = 'jawnos_help_label_sel';
 		selector.textContent = item.selector;
@@ -284,6 +309,7 @@ function jawnosHelpLabelsRefresh() {
 		(typeof jawnosT === 'function') ? jawnosT('Help labels') : 'Help labels',
 		String(kept.length),
 		app || ((typeof jawnosT === 'function') ? jawnosT('desktop') : 'desktop'),
+		(typeof jawnosT === 'function') ? jawnosT('click a label for Help') : 'click a label for Help',
 		(typeof jawnosT === 'function') ? jawnosT('Alt+Shift+L hides') : 'Alt+Shift+L hides'
 	];
 	status.textContent = pieces.join(' \u00b7 ');
@@ -331,6 +357,21 @@ $(document).on('keydown', function (e) {
 
 $(document).on('click', '#help_labels_toggle', function () {
 	jawnosHelpLabelsToggle();
+});
+
+// Pressing a chip opens the Help topic for the control's window (or the dock,
+// taskbar, start menu or associate for a chrome control) and puts the overlay
+// away so the topic is readable.
+$(document).on('click', '#jawnos_help_labels .jawnos_help_label', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var topic = String($(this).attr('data-help-label-topic') || '');
+	var owner = String($(this).attr('data-help-label-app') || '');
+	if (typeof jawnos_help_source !== 'undefined' && typeof helpSourceFrom === 'function') {
+		jawnos_help_source = owner ? helpSourceFrom(owner) : null;
+	}
+	jawnosHelpLabelsOff();
+	if (typeof helpOpener === 'function') { helpOpener(topic); }
 });
 
 // A press that changes the front window, or a resize, redraws at once rather
