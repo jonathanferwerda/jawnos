@@ -117,6 +117,47 @@ week's facts derive.
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
 
+## Reading the person from the work — the IDE and coding agent (planned)
+
+Today the person's mood has three inputs: the words typed into Health, the acoustic half of the
+voice, and a kept call's recording. The IDE's Agent mode (`docs/agentic-mode-roadmap.md`) is a
+fourth, and one the person will use daily.
+
+**What is already there to read.** The IDE agent keeps a conversation thread
+(`/manager/agents/thread`, `{role: user|assistant, content}`), a small run snapshot
+(`coding_run_for_<conversation>`), and an append-only live event stream
+(`thinking|acting|done`, `step`, `said`). A run ends `finished`, `failed`, `awaiting_approval` or
+`stale`, and the panel can cancel it. The person's turns are the `user` messages; the agent's work
+is the run.
+
+**Two kinds of signal, never the code itself.** Text: the person's own words — frustration,
+relief, a correction — read by the same bounded parser the Health window uses, or a small rule
+set. Behaviour: run failures, retries, cancellations, near-identical asks repeated, a long run that
+lands cleanly, the hour. The code and file contents are never stored or sent to a model for this; a
+derived feeling and a bounded reason are.
+
+**Where it lands.** A derived reading is a `pos=feel` row with `source=coding` (the source
+vocabulary in `lib/JawnOS/Domain/Feel.pm` gains it, beside `self|voice|guide|associate|prosody`),
+so it plots on the Mood pill's existing valence track with no new store. The row carries the
+signals in `data` the way a spoken feeling carries prosody: `friction`, `runs`, `outcome`, `hour`,
+and how sure the read is. A session (or a day's session) produces one row, not one per message, so
+the chart stays readable.
+
+**Plotting.** The Mood pill already draws the week's valence from every `pos=feel` fact, so a
+coding feeling appears as soon as it is written. The next step is a second series, or a legend
+toggle, filtered to `source=coding`, so work and life can be read apart; the controller can build
+that series from the rows without changing the golden `feel/8` projection.
+
+**Gates.** The house padlock and the Health media padlock as today; a house-wide `coding` source
+switch beside the prosody source list, off unless chosen; and the honesty floor — it is a reading,
+not a diagnosis, and it never changes what the Guide may do.
+
+**Mirror, precisely.** The persona's own mood (`__president/the_jawn_mood`) is not this reading
+and does not mirror it; the honesty floor keeps that. What the person's reading may do is *brace*
+the persona's delivery — quieter, shorter, less playful when the person's week is low — never
+dictate its valence and never become a claim about the person. Whether to build that brace is the
+open "mirror" question below.
+
 ## What is still open (ordered)
 
 1. **The last-resort recogniser is still text-only.** The keyboard tries its WebView recorder, then
@@ -129,6 +170,10 @@ controller asks for them at the point of use (`t/738` pins this).
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The learned daily count and its day marker are the
    final per-day guard.
+3. **The person's mood has no work input yet.** The IDE and coding agent carry a rich signal — the
+   person's own words, run failures, cancellations, repeated asks — and write none of it to Health.
+   The plan is in "Reading the person from the work" above; the first slice is one `source=coding`
+   feeling per session, then the separate chart lane.
 
 ## The Prolog / logic question — the resolver, first slice built
 
@@ -224,6 +269,13 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
   records at once (speaking it is the act).
 - Which surface gets the next native pilot — the voice path or the Self window — and does
   anticipation speak first or wait to be asked?
+- **What does "mirror" mean?** The House reading already reflects you. The persona's own mood is
+  deliberately separate; should its *delivery* brace (quieter when your week is low), and how
+  strongly, or should the mirror stay a chart and never a tone?
+- **Which coding read?** One feeling per session or per day, and a small rule set or a model tone
+  read of the person's turns? The model sees messages, never file contents.
+- **A coding lane or one valence line?** One line is simpler; a second line lets work and life be
+  read apart.
 
 ## Related
 

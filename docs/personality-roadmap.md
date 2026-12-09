@@ -253,7 +253,9 @@ The persona recognises six relations — `principal`, `household`, `trusted`, `g
 action, a refusal, a greeting, time of day) and by its own agenda. It is expressed through the face
 and a light tint in wording. It is *its* mood, not a mirror of the person's; the person's prosody
 may soften or brace it, never dictate it. A pure, golden-tested module owns the transition; Datalog
-is not needed for a decay curve.
+is not needed for a decay curve. A planned fourth input is the IDE and coding agent, which
+`docs/affect-roadmap.md` owns: the person's work reading goes to Health, and the persona stays
+separate — it may brace its delivery on that reading, never mirror its valence.
 
 **Built (wording).** `the_jawn_mood_words_for($state)` is the pure map from the named mood to a
 short delivery instruction, and `the_jawn_mood_words()` is the clock-and-hour read the prose seams
