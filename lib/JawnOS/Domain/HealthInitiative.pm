@@ -11,6 +11,8 @@ package subs;
 use strict;
 use warnings;
 use Mojo::JSON qw(decode_json);
+use Fcntl qw(:flock O_CREAT O_RDWR);
+use File::Spec;
 
 my $WINDOW_MS = 7 * 24 * 3600 * 1000;
 
@@ -84,16 +86,16 @@ sub health_initiative_hint {
 	return $finish->({});
 }
 
-# Whether this machine is the one that speaks the house's unprompted line. The
-# slow loops run on every machine that is not a controller, so without a gate a
-# phone in a pocket and a laptop on a desk would all say the hint. Unprompted
-# speech belongs to a house machine with a local speaker: not the handheld, not
-# a controller, and not a headless box. The day marker is written for the whole
-# house (see health_initiative_speak_tick), so the machines that can speak share
-# one turn; two of them ticking in the same half hour can still race the marker
-# once, and the machine that speaks is the house's, not necessarily the one the
-# person is standing at. A per-person machine picker is the follow-up that makes
-# that exact.
+# Whether this machine is one that speaks the house's unprompted line. The slow
+# loops run on every machine that is not a controller, so without a gate a phone
+# in a pocket and a laptop on a desk would all say the hint. Unprompted speech
+# belongs to a house machine with a local speaker: not the handheld, not a
+# controller, and not a headless box. The machines that can speak still share one
+# turn a day: health_initiative_speak_tick takes a per-machine lock and stakes a
+# house-wide claim before it talks, so two speaker machines ticking close
+# together no longer both speak. The per-person picker
+# (health/initiative_voice_machines) narrows it further to the machine the person
+# chose.
 sub health_initiative_speaks_here {
 	my $device = eval { &subs::device_setter() } || '';
 	return 0 if $device eq 'mobile' || $device eq 'controller';
@@ -110,11 +112,96 @@ sub health_initiative_speaks_here {
 	} ? 1 : 0;
 }
 
+# --- the two guards that keep the house from saying it twice ------------------
+# The lock file is per machine and lives beside the run sockets, so every process
+# of this install shares it and it survives a worker restart.
+sub _hint_lock_path {
+	my $dir = eval { &subs::runtime_dir() } || '';
+	return '' unless defined $dir && length $dir;
+	return File::Spec->catfile($dir, 'health_initiative_speak.lock');
+}
+
+# Non-blocking: a tick that finds another process already holding the lock has
+# nothing to do this slot. The caller holds the handle for the whole turn and
+# drops it on every way out.
+sub _hint_lock_take {
+	my $path = &_hint_lock_path();
+	return undef unless length $path;
+	my $fh;
+	sysopen($fh, $path, O_CREAT | O_RDWR, 0600) or return undef;
+	unless (flock($fh, LOCK_EX | LOCK_NB)) {
+		close($fh);
+		return undef;
+	}
+	return $fh;
+}
+
+sub _hint_lock_drop {
+	my ($fh) = @_;
+	return unless $fh;
+	eval { flock($fh, LOCK_UN) };
+	eval { close($fh) };
+	return;
+}
+
+# This machine's name for the claim. The picker accepts either identity, so the
+# claim carries the same one and the re-read accepts both; the fallbacks keep the
+# claim non-empty even where neither is set.
+sub _hint_machine_id {
+	my $here = eval { &subs::machine_name() } || '';
+	return $here if defined $here && length $here;
+	my $id = eval { &subs::ble_manager_file() } || '';
+	return $id if defined $id && length $id;
+	return $ENV{'HOSTNAME'} if defined $ENV{'HOSTNAME'} && length $ENV{'HOSTNAME'};
+	return 'pid-' . $$;
+}
+
+# A claim is "$day|$machine|$now"; a machine name may itself contain a bar, so
+# the day is the first field, the instant the last, and the machine everything
+# between.
+sub _hint_claim_parts {
+	my ($value) = @_;
+	return () unless defined $value && !ref $value && length $value;
+	return () unless $value =~ /^([^|]*)\|(.*)\|([^|]*)$/s;
+	return ($1, $2, $3);
+}
+
+sub _hint_claim_is_mine {
+	my ($machine) = @_;
+	return 0 unless defined $machine && length $machine;
+	my $here = eval { &subs::machine_name() } || '';
+	return 1 if defined $here && length $here && $machine eq $here;
+	my $id = eval { &subs::ble_manager_file() } || '';
+	return 1 if defined $id && length $id && $machine eq $id;
+	return $machine eq &_hint_machine_id() ? 1 : 0;
+}
+
+# Let a peer's replicated claim arrive and overwrite ours before the re-read. A
+# test replaces this whole sub with a no-op; production pays half a second on
+# the one tick a day that has a hint to speak.
+sub _hint_claim_settle {
+	require Time::HiRes;
+	Time::HiRes::sleep(0.5);
+	return;
+}
+
 # The house's one unprompted spoken turn: while Health derives a resting hint,
 # say it once a day without being addressed. Opt-in - the Health card writes
 # health/initiative_voice - and silent in a locked house or outside the waking
 # day. Everything that touches the store, the derivation or the speaker is
 # guarded: this runs on a background clock where a die would take the loop down.
+#
+# Two guards keep the house from saying it twice. A non-blocking flock on this
+# machine's runtime health_initiative_speak.lock is held across the check, the
+# hint, the speak and the day marker, so overlapping ticks on one machine can
+# never both speak; a tick that finds the lock held returns 0. Across machines,
+# the tick stakes a house-wide claim (health/initiative_speak_claim) before it
+# speaks and re-reads it after a short settle: a claim naming this machine for
+# today may speak, a claim naming another machine for the same day yields. The
+# claim narrows - not removes - the cross-machine race, because settings reach a
+# peer asynchronously; the day marker is still written only after the speaker
+# accepts the words, and a failed speak clears the claim so the next turn can
+# try again.
 sub health_initiative_speak_tick {
 	my ($now) = @_;
 	$now = &subs::rightNow() unless defined $now && $now =~ /^\s*\d+(?:\.\d+)?\s*$/;
@@ -167,6 +254,14 @@ sub health_initiative_speak_tick {
 	return 0 unless &health_initiative_speaks_here();
 	return 0 if eval { &subs::sound_muted_for('speech') };
 
+	# One speaker turn per machine at a time. The slow loop can start again while
+	# an earlier tick is still deriving or talking, and two overlapping ticks
+	# would both pass the day check and both speak. The lock is held across the
+	# whole check -> hint -> say -> mark block; a lock already held means the turn
+	# is somebody else's, so this tick yields.
+	my $lock = eval { &_hint_lock_take() };
+	return 0 unless $lock;
+
 	# The house's clock, not the worker's (the box keeps UTC): the waking window
 	# and the day both read in the house zone.
 	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
@@ -185,13 +280,33 @@ sub health_initiative_speak_tick {
 			&& $hint->{'ok'}
 			&& defined $hint->{'text'} && length $hint->{'text'};
 
-		# Mark the day only after the speaker accepted the words; a failed
-		# speak is retried on the next slot.
-		return 0 unless eval { &subs::say_it($hint->{'text'}); 1 };
+		# The house-wide claim, staked before the words are spoken. Settings reach
+		# a peer asynchronously, so the day marker alone cannot keep two speaker
+		# machines from saying the same line moments apart. Each machine stakes the
+		# day with its own name, waits a moment for the stake to settle across the
+		# house, then re-reads it: a claim still naming this machine for today may
+		# speak, while one naming another machine for the same day yields without
+		# speaking. The claim narrows the cross-machine race to the settle window;
+		# the per-machine flock above still closes it completely on one machine.
+		my $machine = &_hint_machine_id();
+		eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => join('|', $day, $machine, $now) }) };
+		&_hint_claim_settle();
+		my $seen = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_speak_claim', device => 'all' }) };
+		my ($seen_day, $seen_machine) = &_hint_claim_parts($seen);
+		return 0 unless defined $seen_day && $seen_day eq $day && &_hint_claim_is_mine($seen_machine);
+
+		# Mark the day only after the speaker accepted the words; a failed speak
+		# is retried on the next slot. Clearing the claim on a failed speak lets
+		# the next tick stake the day again instead of yielding to a stale claim.
+		unless (eval { &subs::say_it($hint->{'text'}); 1 }) {
+			eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => '' }) };
+			return 0;
+		}
 
 		eval { &subs::setting_setter({ app => 'health', setting => 'initiative_spoken_day', device => 'all', value => $day }) };
 		return 1;
 	};
+	eval { &_hint_lock_drop($lock) };
 	eval { $restore->() } if ref $restore eq 'CODE';
 	return $answer ? 1 : 0;
 }

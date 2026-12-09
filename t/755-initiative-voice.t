@@ -15,6 +15,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use POSIX ();
 use Time::Local qw(timegm);
 use JawnOSTest;
@@ -27,6 +28,10 @@ require JawnOS::Platform::Audio;
 my $real_speaks_here = \&subs::health_initiative_speaks_here;
 
 my $root = repo_root();
+
+# The tick's per-machine lock lives under runtime_dir; point it at a throwaway
+# directory so the test never touches the real run/ tree.
+my $LOCK_DIR = tempdir(CLEANUP => 1);
 
 # 2026-12-08 10:00, 08:00, 21:00 and 03:00 UTC. The house clock is stubbed to
 # UTC below, so these are the hours the tick sees.
@@ -75,6 +80,9 @@ sub house_utc {
 {
 	no warnings 'redefine';
 	local *subs::rightNow = sub { $NOW_TEN };
+	local *subs::runtime_dir = sub { $LOCK_DIR };
+	local *subs::_hint_claim_settle = sub { };
+	local *subs::machine_name = sub { 'TestMachine' };
 	local *subs::day_key = sub {
 		return POSIX::strftime('%Y-%m-%d', localtime(int($_[0] / 1000)));
 	};
@@ -162,11 +170,12 @@ sub house_utc {
 	is($HINT_CALLS[0]->{'now'}, $NOW_EIGHT, 'the hint is derived for the tick moment');
 	is(ref $HINT_CALLS[0]->{'day_of'}, 'CODE', 'and bucketed by the house day');
 
-	is(scalar @WRITES, 1, 'the day marker is written once');
-	is($WRITES[0]->{'app'}, 'health', 'the marker is a Health setting');
-	is($WRITES[0]->{'setting'}, 'initiative_spoken_day', 'the marker names the day it marks');
-	is($WRITES[0]->{'value'}, $DAY, 'the marker carries the house day');
-	is($WRITES[0]->{'device'}, 'all', 'the marker is house-wide, not per machine');
+	my @day_writes = grep { $_->{'setting'} eq 'initiative_spoken_day' } @WRITES;
+	is(scalar @day_writes, 1, 'the day marker is written once');
+	is($day_writes[0]->{'app'}, 'health', 'the marker is a Health setting');
+	is($day_writes[0]->{'setting'}, 'initiative_spoken_day', 'the marker names the day it marks');
+	is($day_writes[0]->{'value'}, $DAY, 'the marker carries the house day');
+	is($day_writes[0]->{'device'}, 'all', 'the marker is house-wide, not per machine');
 
 	is($tick->($NOW_TEN), 0, 'a second tick the same day is silent');
 	is(scalar @SAID, 1, 'and the person hears it once');

@@ -18,6 +18,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Temp qw(tempdir);
 use POSIX ();
 use Time::Local qw(timegm);
 use Mojo::JSON qw(encode_json decode_json);
@@ -27,6 +28,9 @@ use RepoSource;
 require JawnOS::Domain::HealthInitiative;
 
 my $root = repo_root();
+
+# The tick's per-machine lock lives under runtime_dir; give it a throwaway dir.
+my $LOCK_DIR = tempdir(CLEANUP => 1);
 
 # 2026-12-08 10:00 UTC; the house clock is stubbed to UTC below.
 my $NOW = timegm(0, 0, 10, 8, 11, 126) * 1000;
@@ -77,6 +81,8 @@ sub house_utc {
 # --- the tick's machine gate --------------------------------------------------
 {
 	local *subs::rightNow = sub { $NOW };
+	local *subs::runtime_dir = sub { $LOCK_DIR };
+	local *subs::_hint_claim_settle = sub { };
 	local *subs::day_key = sub {
 		return POSIX::strftime('%Y-%m-%d', localtime(int($_[0] / 1000)));
 	};

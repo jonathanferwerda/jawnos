@@ -228,8 +228,9 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthLogic' for qw(health_logic_program h
 # only way a domain name is reached (t/91 pins both directions).
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthProjection' for qw(health_logic_projection health_logic_projection_block _health_projection_key _health_projection_sort _health_projection_field _health_projection_ui _health_projection_suggest_sentence _health_projection_recur_sentence _health_projection_text);
 # The Health initiative: the unprompted hint the Handbook's Today page carries
-# when the Health derivation suggests rest for that day. Read-only.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative_hint health_initiative_speak_tick health_initiative_speaks_here);
+# when the Health derivation suggests rest for that day. The hint itself only
+# reads; the once-a-day speaker tick writes the day marker and its claim.
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative_hint health_initiative_speak_tick health_initiative_speaks_here _hint_lock_path _hint_lock_take _hint_lock_drop _hint_machine_id _hint_claim_parts _hint_claim_is_mine _hint_claim_settle);
 
 our $AUTOLOAD;
 sub AUTOLOAD {
