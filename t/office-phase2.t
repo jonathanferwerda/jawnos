@@ -1,0 +1,279 @@
+# tests-for: lib/JawnOS/Office/Store.pm lib/JawnOS/Office/Csv.pm lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm public/js/manager/office/04_sheet.js perl/help/topics_apps.pl
+# covers:    Office phase 2 first slice - the document core: house documents
+#            with version-checked saves, conflict copies on a stale save,
+#            restore, revisions, and a CSV import/export round-trip through
+#            the guarded routes. The loose CSV file is read once and never
+#            written; the exported text carries the imported rows back.
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file write_file);
+use File::Path qw(make_path);
+use Mojo::JSON qw(encode_json decode_json);
+use JawnOSTest;
+use RepoSource qw(repo_root js_source);
+use JawnOS::Office::Store ();
+use JawnOS::Office::Csv ();
+
+my $root = repo_root();
+my $sandbox = sandbox();
+local $subs::home_dir = $sandbox;
+my $dir = "$sandbox/office_phase2";
+make_path($dir);
+
+subs::preload($_) for qw(
+	ui setting_grabber setting_setter rightNow device_setter log_writer
+	db_query db_insert db_update db_delete random_string_creator media_path_allowed
+);
+
+require JawnOS::Manager::Part24;
+require JawnOS::Controller::manager_office;
+
+# Activity appointments are captured, not written: the store flow is what is
+# under test, and the filing asserts the controller filed under office_app.
+my @filed;
+local *Manager::appointment_writer = sub {
+	my ($c, $appt) = @_;
+	push @filed, { %{ $appt || {} } };
+	return 1;
+};
+
+{
+	package Office2TestHeaders;
+	sub new { return bless { headers => {} }, shift }
+	sub header {
+		my ($self, $name, $value) = @_;
+		$self->{'headers'}->{$name} = $value if defined $value;
+		return $self->{'headers'}->{$name};
+	}
+	package Office2TestRes;
+	sub new { return bless { headers => Office2TestHeaders->new }, shift }
+	sub headers { return $_[0]->{'headers'}; }
+	package Office2TestController;
+	sub new { my ($class, $params) = @_; return bless { params => $params, rendered => {}, json => undef, status => 200 }, $class }
+	sub param { my ($self, $name) = @_; return $self->{'params'}->{$name}; }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'rendered'} = \%args;
+		$self->{'json'} = $args{'json'};
+		$self->{'status'} = $args{'status'} if defined $args{'status'};
+		return $self;
+	}
+	sub render_to_string { my ($self, %args) = @_; $self->{'template_args'} = \%args; return '<div id="office"></div>'; }
+	sub res { my $self = shift; $self->{'res'} ||= Office2TestRes->new; return $self->{'res'}; }
+}
+
+sub office_call {
+	my ($action, $params) = @_;
+	my $c = Office2TestController->new($params || {});
+	my $sub = \&{ 'Manager::action_' . $action };
+	$sub->($c);
+	return $c;
+}
+
+sub office_model {
+	my ($rows) = @_;
+	return encode_json({ schema => 1, sheets => [ { name => 'Sheet1', rows => $rows } ] });
+}
+
+# --- the CSV codec ------------------------------------------------------------
+is_deeply(
+	JawnOS::Office::Csv::office_csv_parse("a,b\n\"x,y\",\"say \"\"hi\"\"\"\n"),
+	[ [ 'a', 'b' ], [ 'x,y', 'say "hi"' ] ],
+	'csv parse handles quoted commas and doubled quotes'
+);
+is_deeply(
+	JawnOS::Office::Csv::office_csv_parse("a,b\r\n\"line1\nline2\",c\r\n"),
+	[ [ 'a', 'b' ], [ "line1\nline2", 'c' ] ],
+	'csv parse handles CRLF and an embedded newline'
+);
+is_deeply(
+	JawnOS::Office::Csv::office_csv_parse("a\tb\n", "\t"),
+	[ [ 'a', 'b' ] ],
+	'tsv parse splits on tabs'
+);
+is(
+	JawnOS::Office::Csv::office_csv_generate([ [ 'a', 'b' ], [ 'x,y', 'say "hi"' ] ]),
+	"a,b\n\"x,y\",\"say \"\"hi\"\"\"\n",
+	'csv generate quotes the fields that need it'
+);
+is_deeply(
+	JawnOS::Office::Csv::office_csv_parse(JawnOS::Office::Csv::office_csv_generate([ [ '', ' spaced ' ], [ '1', '2.5' ] ])),
+	[ [ '', ' spaced ' ], [ '1', '2.5' ] ],
+	'csv text round-trips through generate and parse'
+);
+
+# --- create, read, save, restore ----------------------------------------------
+my $created = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Budget',
+	model => office_model([ [ 'a', 'b' ], [ '1', '2' ] ]),
+});
+is( $created->{'json'}->{'status'}, 'ok', 'a create answers ok' );
+is( $created->{'json'}->{'created'}, 1, 'a create reports created' );
+my $uuid = $created->{'json'}->{'uuid'} || '';
+ok( length $uuid, 'the create mints a document uuid' );
+is( scalar(@filed), 1, 'the create files one activity appointment' );
+is( $filed[-1]->{'app'}, 'office_app', 'the activity is filed under office_app' );
+is( $filed[-1]->{'type'}, 'create', 'as a create' );
+
+my $read = office_call(99963, { uuid => $uuid });
+is( $read->{'json'}->{'document'}->{'title'}, 'Budget', 'the read carries the title' );
+is( $read->{'json'}->{'document'}->{'version'}, 1, 'the read is at version 1' );
+is_deeply( $read->{'json'}->{'model'}->{'sheets'}->[0]->{'rows'}, [ [ 'a', 'b' ], [ '1', '2' ] ],
+	'the read carries the model' );
+is( scalar @{ $read->{'json'}->{'revisions'} || [] }, 1, 'one revision after the create' );
+ok( !exists $read->{'json'}->{'document'}->{'model'}, 'the document envelope carries no model (it travels beside it)' );
+
+my $bad_kind = office_call(99964, { uuid => '', kind => 'banana', title => 'x', model => office_model([]) });
+is( $bad_kind->{'status'}, 400, 'an unknown kind is refused' );
+is( $bad_kind->{'json'}->{'status'}, 'invalid', 'with the invalid shape' );
+my $bad_schema = office_call(99964, { uuid => '', kind => 'sheet', title => 'x', model => encode_json({ schema => 2, sheets => [] }) });
+is( $bad_schema->{'status'}, 400, 'a model from another schema is refused' );
+
+my $saved = office_call(99964, {
+	uuid => $uuid, version => 1, title => 'Budget 2',
+	model => office_model([ [ 'a', 'b' ], [ '9', '2' ] ]),
+});
+is( $saved->{'json'}->{'version'}, 2, 'a save against the read version advances to 2' );
+
+my $no_version = office_call(99964, { uuid => $uuid, model => office_model([]) });
+is( $no_version->{'status'}, 400, 'a save without the version it read is refused' );
+
+my $restored = office_call(99966, { uuid => $uuid, version => 1, expected_version => 2 });
+is( $restored->{'json'}->{'status'}, 'ok', 'a restore against the head answers ok' );
+is( $restored->{'json'}->{'version'}, 3, 'the restore appends version 3' );
+my $after_restore = office_call(99963, { uuid => $uuid });
+is_deeply( $after_restore->{'json'}->{'model'}->{'sheets'}->[0]->{'rows'}, [ [ 'a', 'b' ], [ '1', '2' ] ],
+	'the restore brings the version 1 model forward' );
+
+# --- a stale save keeps both copies --------------------------------------------
+my $stale = office_call(99964, {
+	uuid => $uuid, version => 1,
+	model => office_model([ [ 'x', 'y' ] ]),
+});
+is( $stale->{'status'}, 409, 'a stale save answers conflict' );
+is( $stale->{'json'}->{'status'}, 'conflict', 'with the conflict shape' );
+is( $stale->{'json'}->{'version'}, 3, 'naming the head it lost to' );
+ok( length($stale->{'json'}->{'conflict_uuid'} || ''), 'and the conflict copy it kept' );
+my $after_stale = office_call(99963, { uuid => $uuid });
+is( $after_stale->{'json'}->{'document'}->{'version'}, 3, 'the head did not move on the stale save' );
+is_deeply( $after_stale->{'json'}->{'model'}->{'sheets'}->[0]->{'rows'}, [ [ 'a', 'b' ], [ '1', '2' ] ],
+	'the head model is untouched by the stale save' );
+my ($conflict_rev) = grep { $_->{'uuid'} eq ($stale->{'json'}->{'conflict_uuid'} || 'none') } @{ $after_stale->{'json'}->{'revisions'} || [] };
+ok( $conflict_rev, 'the losing copy is in the revision list' );
+like( $conflict_rev->{'summary'} || '', qr/^conflict copy, based on v1/, 'named as a conflict copy of v1' );
+my $conflict_model = JawnOS::Office::Store::office_revision_get_by_uuid($stale->{'json'}->{'conflict_uuid'});
+is_deeply( $conflict_model->{'model'}->{'sheets'}->[0]->{'rows'}, [ [ 'x', 'y' ] ],
+	'and its model is the submitted losing copy' );
+
+my $rev2 = office_call(99965, { uuid => $uuid, version => 2 });
+is_deeply( $rev2->{'json'}->{'model'}->{'sheets'}->[0]->{'rows'}, [ [ 'a', 'b' ], [ '9', '2' ] ],
+	'a revision read returns that version\'s model' );
+my $missing = office_call(99963, { uuid => 'no-such-document' });
+is( $missing->{'status'}, 404, 'an unknown document is 404' );
+
+# --- store assets (the table exists and round-trips) ---------------------------
+my $asset = JawnOS::Office::Store::office_asset_put({
+	document_uuid => $uuid, file => 'assets/pic.png', mime => 'image/png',
+	size => 42, sha256 => 'abc123',
+});
+ok( $asset->{'ok'}, 'an asset row is stored' );
+is( JawnOS::Office::Store::office_asset_get($asset->{'uuid'})->{'mime'}, 'image/png', 'and read back' );
+is( scalar @{ JawnOS::Office::Store::office_asset_list($uuid) }, 1, 'listed under its document' );
+
+# --- CSV import and export ------------------------------------------------------
+my $csv_file = "$dir/people.csv";
+write_file($csv_file, "name,note\nAda,\"hi, there\"\nGrace,\"say \"\"hi\"\"\"\n");
+my $imported = office_call(99967, { file => $csv_file, format => 'csv' });
+is( $imported->{'json'}->{'status'}, 'ok', 'the import answers ok' );
+is( $imported->{'json'}->{'rows'}, 3, 'with three rows' );
+is( $imported->{'json'}->{'cols'}, 2, 'and two columns' );
+my $import_uuid = $imported->{'json'}->{'uuid'} || '';
+my $import_doc = JawnOS::Office::Store::office_document_get($import_uuid);
+is( $import_doc->{'kind'}, 'sheet', 'the import is a spreadsheet document' );
+is( $import_doc->{'source'}, 'import', 'sourced as an import' );
+is_deeply(
+	$import_doc->{'model'}->{'sheets'}->[0]->{'rows'},
+	[ [ 'name', 'note' ], [ 'Ada', 'hi, there' ], [ 'Grace', 'say "hi"' ] ],
+	'with the parsed rows'
+);
+is( read_file($csv_file, binmode => ':raw'), "name,note\nAda,\"hi, there\"\nGrace,\"say \"\"hi\"\"\"\n",
+	'the loose original is untouched by the import' );
+
+my $exported = office_call(99968, { uuid => $import_uuid, format => 'csv' });
+is( $exported->{'json'}->{'status'}, 'ok', 'the export answers ok' );
+is( $exported->{'json'}->{'data'}, "name,note\nAda,\"hi, there\"\nGrace,\"say \"\"hi\"\"\"\n",
+	'with the rows regenerated as CSV' );
+like( $exported->{'json'}->{'filename'}, qr/^people\.csv$/, 'named for the document title' );
+is_deeply(
+	JawnOS::Office::Csv::office_csv_parse($exported->{'json'}->{'data'}),
+	$import_doc->{'model'}->{'sheets'}->[0]->{'rows'},
+	'and the export parses back to the imported rows'
+);
+
+my $txt_file = "$dir/notes.txt";
+write_file($txt_file, "plain text\n");
+is( office_call(99967, { file => $txt_file, format => 'csv' })->{'status'}, 403,
+	'a text file is not imported as a sheet' );
+is( office_call(99967, { file => $csv_file, format => 'xlsx' })->{'status'}, 400,
+	'an unsupported import format is refused' );
+is( office_call(99968, { uuid => 'no-such-document', format => 'csv' })->{'status'}, 404,
+	'an unknown export is 404' );
+
+# --- the window lists and previews CSV alongside office files ------------------
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return ''; };
+	local *subs::settings_grabber = sub { return { folder_selector => $dir }; };
+	local *subs::setting_setter = sub { 1 };
+	local *subs::ide_folder_listing = sub {
+		return [
+			{ file => $csv_file, short_name => 'people.csv' },
+			{ file => $txt_file, short_name => 'notes.txt' },
+		];
+	};
+	local *Manager::folders_display_name = sub { 'Office' };
+	local *Manager::window_maker = sub { return '<div class="wind">Office</div>'; };
+
+	my $window = office_call(99960, { file => $csv_file, timestamp => 1, user_agent => 'test' });
+	my $args = $window->{'template_args'} || {};
+	is( $args->{'selected'}->{'surface'}, 'sheet', 'a picked CSV selects the spreadsheet surface' );
+	my @listed = map { $_->{'name'} } @{ $args->{'files'} || [] };
+	ok( grep { $_ eq 'people.csv' } @listed, 'the CSV is listed' );
+	ok( !grep { $_ eq 'notes.txt' } @listed, 'plain text still is not listed' );
+}
+
+{
+	my $c = Office2TestController->new({ file => $csv_file });
+	my $sub = \&Manager::action_99961;
+	$sub->($c);
+	is( $c->{'res'}->headers->header('Content-Type'), 'text/csv; charset=UTF-8',
+		'the preview route serves a CSV as text/csv' );
+}
+
+# --- the client, routes, schema and help pin the slice --------------------------
+my $js = js_source('public/js/manager/office.js');
+like( $js, qr/function officeSheetImport\(/, 'the sheet bar can import' );
+like( $js, qr{/manager/office_app/import}, 'through the import route' );
+like( $js, qr/function officeSheetExport\(/, 'and export the imported document' );
+like( $js, qr{/manager/office_app/export}, 'through the export route' );
+like( $js, qr/Import CSV/, 'the Import CSV control is labelled' );
+
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
+for my $row (qw(99963 99964 99965 99966 99967 99968)) {
+	like( $routes, qr/\[$row,/, "route $row is registered" );
+}
+like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,
+	'the schema carries office_document' );
+like( read_file("$root/lib/JawnOS/Domain/Migrations.pm"), qr/create table if not exists office_document/,
+	'the migration carries office_document' );
+like( read_file("$root/perl/help/topics_apps.pl"), qr/'Import CSV', 'Import TSV', 'Export CSV', 'Export TSV'/,
+	'the help topic names the new controls' );
+
+done_testing();

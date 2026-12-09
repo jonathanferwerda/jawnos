@@ -7,12 +7,20 @@ use warnings;
 # and the file list are read-only; the preview route serves the bytes the browser
 # parses locally. A PDF can be marked up, have its forms filled and its pages
 # reordered; the save route writes a new copy beside the source and never changes
-# the source itself.
+# the source itself. The document routes (99963+) are the house-native core:
+# version-checked saves with conflict copies, revisions, and CSV import/export
+# (docs/office-roadmap.md §9.3). The original loose file is never written.
 sub routes {
 	return (
 	[99960, 'get', '/manager/office_app', 'action_99960'],
 	[99961, 'get', '/manager/office_app/file', 'action_99961'],
 	[99962, 'post', '/manager/office_app/pdf_save', 'action_99962'],
+	[99963, 'get', '/manager/office_app/document', 'action_99963'],
+	[99964, 'post', '/manager/office_app/document', 'action_99964'],
+	[99965, 'get', '/manager/office_app/revision', 'action_99965'],
+	[99966, 'post', '/manager/office_app/restore', 'action_99966'],
+	[99967, 'post', '/manager/office_app/import', 'action_99967'],
+	[99968, 'post', '/manager/office_app/export', 'action_99968'],
 	);
 }
 

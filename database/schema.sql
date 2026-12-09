@@ -878,3 +878,56 @@ CREATE TABLE IF NOT EXISTS persona (
 );
 CREATE INDEX IF NOT EXISTS idx1_persona ON persona (status);
 CREATE INDEX IF NOT EXISTS idx2_persona ON persona (version);
+
+-- Office documents (docs/office-roadmap.md §5.1): one row per house
+-- document (the editable unit, model as versioned JSON), an append-only
+-- revision history, and the embedded-media asset rows. Every table carries
+-- server_time and ost so the sync rail discovers it; asset bytes travel by
+-- the file relay, not inside the row.
+CREATE TABLE IF NOT EXISTS office_document (
+	uuid VARCHAR(255) unique,
+	kind VARCHAR(25),
+	title VARCHAR(255),
+	status VARCHAR(25),
+	visibility VARCHAR(255),
+	owner VARCHAR(255),
+	person VARCHAR(255),
+	source VARCHAR(25),
+	source_uuid VARCHAR(255),
+	appointment_uuid VARCHAR(255),
+	version INTEGER,
+	model LONGTEXT,
+	created VARCHAR(25),
+	modified VARCHAR(25),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	device VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_office_document ON office_document (kind, status);
+CREATE INDEX IF NOT EXISTS idx2_office_document ON office_document (appointment_uuid);
+CREATE TABLE IF NOT EXISTS office_revision (
+	uuid VARCHAR(255) unique,
+	document_uuid VARCHAR(255),
+	version INTEGER,
+	summary VARCHAR(255),
+	model LONGTEXT,
+	export_path VARCHAR(500),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_office_revision ON office_revision (document_uuid, version);
+CREATE TABLE IF NOT EXISTS office_asset (
+	uuid VARCHAR(255) unique,
+	document_uuid VARCHAR(255),
+	file VARCHAR(500),
+	mime VARCHAR(100),
+	size INTEGER,
+	sha256 VARCHAR(64),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_office_asset ON office_asset (document_uuid);
+CREATE INDEX IF NOT EXISTS idx2_office_asset ON office_asset (sha256);

@@ -1,0 +1,389 @@
+package JawnOS::Office::Store;
+
+# Office documents: the house-native editable unit (docs/office-roadmap.md
+# §4.1, §5.1, §5.4). One office_document row holds the current envelope and
+# model; office_revision is append-only history. A save must name the
+# version it read: a stale save is refused and the losing model is kept as
+# a conflict revision (version = the base it was written against, summary
+# 'conflict copy, based on v<N>'), never discarded and never made head.
+# office_asset rows name house files for embedded media; asset bytes travel
+# by the file relay, not in the row (§5.4).
+#
+# Shape follows Stage's store (JawnOS::Stage::Store): own package, lazy
+# idempotent DDL, {ok,...} returns, uuid/server_time/ost on every table so
+# sync_table_list discovers them with no registration elsewhere. The same
+# DDL lives in database/schema.sql and Domain::Migrations.
+
+use strict;
+use warnings;
+
+use Mojo::JSON qw(decode_json encode_json);
+
+my @SCHEMA = (
+	'CREATE TABLE IF NOT EXISTS office_document (
+		uuid VARCHAR(255) unique,
+		kind VARCHAR(25),
+		title VARCHAR(255),
+		status VARCHAR(25),
+		visibility VARCHAR(255),
+		owner VARCHAR(255),
+		person VARCHAR(255),
+		source VARCHAR(25),
+		source_uuid VARCHAR(255),
+		appointment_uuid VARCHAR(255),
+		version INTEGER,
+		model LONGTEXT,
+		created VARCHAR(25),
+		modified VARCHAR(25),
+		timestamp VARCHAR(25),
+		server_time VARCHAR(255),
+		device VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_office_document ON office_document (kind, status)',
+	'CREATE INDEX IF NOT EXISTS idx2_office_document ON office_document (appointment_uuid)',
+	'CREATE TABLE IF NOT EXISTS office_revision (
+		uuid VARCHAR(255) unique,
+		document_uuid VARCHAR(255),
+		version INTEGER,
+		summary VARCHAR(255),
+		model LONGTEXT,
+		export_path VARCHAR(500),
+		timestamp VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_office_revision ON office_revision (document_uuid, version)',
+	'CREATE TABLE IF NOT EXISTS office_asset (
+		uuid VARCHAR(255) unique,
+		document_uuid VARCHAR(255),
+		file VARCHAR(500),
+		mime VARCHAR(100),
+		size INTEGER,
+		sha256 VARCHAR(64),
+		timestamp VARCHAR(25),
+		server_time VARCHAR(255),
+		ost VARCHAR(25)
+	)',
+	'CREATE INDEX IF NOT EXISTS idx1_office_asset ON office_asset (document_uuid)',
+	'CREATE INDEX IF NOT EXISTS idx2_office_asset ON office_asset (sha256)',
+);
+
+my $SCHEMA_READY = 0;
+my $RETAIN_REVISIONS = 50;
+
+sub _ensure_schema {
+	return 1 if $SCHEMA_READY;
+	my $ok = 1;
+	for my $sql (@SCHEMA) {
+		my $ran = eval { &subs::db_query($sql); 1 };
+		$ok = 0 unless $ran;
+	}
+	$SCHEMA_READY = 1 if $ok;
+	return $ok;
+}
+
+sub _now {
+	my $now = eval { &subs::rightNow() };
+	return defined $now && !ref $now ? $now : time() * 1000;
+}
+
+sub _uuid {
+	my $uuid = eval { &subs::random_string_creator(21) };
+	return defined $uuid && !ref $uuid && length $uuid ? $uuid : sprintf('%021d', int(rand(1e21)));
+}
+
+sub _device {
+	my $device = eval { &subs::device_setter() };
+	return defined $device && !ref $device ? $device : '';
+}
+
+sub _decode_model {
+	my ($raw) = @_;
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $model = eval { decode_json($raw) };
+	return ref $model eq 'HASH' ? $model : {};
+}
+
+sub _document_from_row {
+	my ($row) = @_;
+	return undef unless $row;
+	my %doc = %{ $row };
+	$doc{'model'} = _decode_model($doc{'model'});
+	$doc{'version'} = 0 + ($doc{'version'} // 0);
+	return \%doc;
+}
+
+sub _revision_from_row {
+	my ($row) = @_;
+	return undef unless $row;
+	my %rev = %{ $row };
+	$rev{'model'} = _decode_model($rev{'model'});
+	$rev{'version'} = 0 + ($rev{'version'} // 0);
+	return \%rev;
+}
+
+sub _document_row {
+	my ($uuid) = @_;
+	return undef unless defined $uuid && !ref $uuid && length $uuid;
+	my $row = eval { &subs::db_query('select * from office_document where uuid = ?', $uuid)->hash } || undef;
+	return _document_from_row($row);
+}
+
+sub _revision_insert {
+	my ($document_uuid, $version, $summary, $model, $export_path) = @_;
+	my $now = _now();
+	my $rev_uuid = _uuid();
+	my $ok = eval {
+		&subs::db_insert('office_revision', {
+			uuid          => $rev_uuid,
+			document_uuid => $document_uuid,
+			version       => 0 + $version,
+			summary       => $summary // '',
+			model         => encode_json($model || {}),
+			export_path   => $export_path // '',
+			timestamp     => $now,
+			server_time   => $now,
+			ost           => $now,
+		});
+		1;
+	};
+	return $ok ? { ok => 1, uuid => $rev_uuid, version => 0 + $version } : { ok => 0, error => 'the revision could not be written' };
+}
+
+# Retention (§5.4): keep the newest 50 revisions per document. A revision an
+# export or an appointment attachment names (export_path set) and every
+# conflict copy are kept beyond that count.
+sub _revision_prune {
+	my ($document_uuid) = @_;
+	my $rows = eval { &subs::db_query('select uuid, summary, export_path from office_revision where document_uuid = ? order by rowid desc', $document_uuid)->hashes } || [];
+	for (my $i = $RETAIN_REVISIONS; $i < scalar @{ $rows }; $i++) {
+		my $row = $rows->[$i];
+		next if defined $row->{'export_path'} && length $row->{'export_path'};
+		next if ($row->{'summary'} // '') =~ /^conflict/;
+		eval { &subs::db_delete('office_revision', { uuid => $row->{'uuid'} }) };
+	}
+	return 1;
+}
+
+sub office_document_create {
+	my ($doc) = @_;
+	return { ok => 0, error => 'a document must be an object' } unless ref $doc eq 'HASH';
+	return { ok => 0, error => 'a document needs a kind' } unless defined $doc->{'kind'} && length $doc->{'kind'};
+	return { ok => 0, error => 'a document needs a model' } unless ref $doc->{'model'} eq 'HASH';
+	_ensure_schema();
+	my $now = _now();
+	my $uuid = (defined $doc->{'uuid'} && !ref $doc->{'uuid'} && length $doc->{'uuid'}) ? $doc->{'uuid'} : _uuid();
+	my %row = (
+		uuid             => $uuid,
+		kind             => $doc->{'kind'},
+		title            => (defined $doc->{'title'} && length $doc->{'title'}) ? $doc->{'title'} : 'Untitled document',
+		status           => (defined $doc->{'status'} && length $doc->{'status'}) ? $doc->{'status'} : 'active',
+		visibility       => $doc->{'visibility'} // '',
+		owner            => $doc->{'owner'} // '',
+		person           => $doc->{'person'} // '',
+		source           => $doc->{'source'} // 'new',
+		source_uuid      => $doc->{'source_uuid'} // '',
+		appointment_uuid => $doc->{'appointment_uuid'} // '',
+		version          => 1,
+		model            => encode_json($doc->{'model'}),
+		created          => $now,
+		modified         => $now,
+		timestamp        => $now,
+		server_time      => $now,
+		device           => _device(),
+		ost              => $now,
+	);
+	my $ok = eval { &subs::db_insert('office_document', \%row); 1 };
+	return { ok => 0, error => 'the document could not be written' } unless $ok;
+	my $rev = _revision_insert($uuid, 1, (defined $doc->{'summary'} && length $doc->{'summary'}) ? $doc->{'summary'} : 'created', $doc->{'model'}, '');
+	return { ok => 0, error => $rev->{'error'}} unless $rev->{'ok'};
+	return { ok => 1, uuid => $uuid, version => 1, document => _document_row($uuid) };
+}
+
+sub office_document_get {
+	my ($uuid) = @_;
+	_ensure_schema();
+	return _document_row($uuid);
+}
+
+sub office_document_list {
+	my ($filter) = @_;
+	_ensure_schema();
+	$filter = {} unless ref $filter eq 'HASH';
+	my @where;
+	my @args;
+	for my $key (qw(kind status owner appointment_uuid)) {
+		next unless defined $filter->{$key} && length $filter->{$key};
+		push @where, "$key = ?";
+		push @args, $filter->{$key};
+	}
+	my $sql = 'select * from office_document';
+	$sql .= ' where ' . join(' and ', @where) if @where;
+	$sql .= ' order by modified desc, rowid desc';
+	my $rows = eval { &subs::db_query($sql, @args)->hashes } || [];
+	my @list;
+	for my $row (@{ $rows }) {
+		my $doc = _document_from_row($row);
+		delete $doc->{'model'};
+		push @list, $doc;
+	}
+	return \@list;
+}
+
+# A version-checked save. $doc carries uuid and the new model (kind/title
+# may be omitted to keep the stored ones). The conditional update is the
+# compare-and-swap: it lands only while the stored version is still the one
+# the caller read, so two prefork workers cannot both advance the head.
+sub office_document_save {
+	my ($doc, $expected_version, $opts) = @_;
+	return { ok => 0, error => 'a save needs a document object' } unless ref $doc eq 'HASH';
+	return { ok => 0, error => 'a document model is required' } unless ref $doc->{'model'} eq 'HASH';
+	my $uuid = $doc->{'uuid'} // '';
+	return { ok => 0, error => 'a save needs a document uuid' } unless !ref $uuid && length $uuid;
+	return { ok => 0, error => 'a save needs the version it read' }
+		unless defined $expected_version && !ref $expected_version && $expected_version =~ /^\d+$/ && 0 + $expected_version > 0;
+	_ensure_schema();
+	my $stored = _document_row($uuid);
+	return { ok => 0, not_found => 1, error => 'no such document' } unless $stored;
+	my $now = _now();
+	my %data = (
+		kind       => (defined $doc->{'kind'} && !ref $doc->{'kind'} && length $doc->{'kind'}) ? $doc->{'kind'} : $stored->{'kind'},
+		title      => (defined $doc->{'title'} && !ref $doc->{'title'} && length $doc->{'title'}) ? $doc->{'title'} : $stored->{'title'},
+		version    => 0 + $expected_version + 1,
+		model      => encode_json($doc->{'model'}),
+		modified   => $now,
+		timestamp  => $now,
+		server_time => $now,
+		device     => _device(),
+		ost        => $now,
+	);
+	# db_update answers a results object, not a row count, so the CAS is
+	# judged by SQLite's own changes() on this connection after the UPDATE.
+	my $ran = eval {
+		&subs::db_query(
+			'update office_document set kind = ?, title = ?, version = ?, model = ?, modified = ?, timestamp = ?, server_time = ?, device = ?, ost = ? where uuid = ? and version = ?',
+			$data{'kind'}, $data{'title'}, $data{'version'}, $data{'model'}, $data{'modified'}, $data{'timestamp'}, $data{'server_time'}, $data{'device'}, $data{'ost'},
+			$uuid, 0 + $expected_version
+		);
+		1;
+	};
+	my $changes = 0;
+	if ($ran) {
+		my $count = eval { &subs::db_query('select changes() as c')->hash } || {};
+		$changes = 0 + ($count->{'c'} // 0);
+	}
+	unless ($changes == 1) {
+		my $head = _document_row($uuid);
+		return { ok => 0, stale => 1, error => 'the document is at a newer version', version => $head ? 0 + $head->{'version'} : 0 + $expected_version, document => $head };
+	}
+	my $summary = (ref $opts eq 'HASH' && defined $opts->{'summary'} && length $opts->{'summary'}) ? $opts->{'summary'} : 'save';
+	my $rev = _revision_insert($uuid, 0 + $expected_version + 1, $summary, $doc->{'model'}, (ref $opts eq 'HASH' ? ($opts->{'export_path'} // '') : ''));
+	unless ($rev->{'ok'}) {
+		# The head has advanced without its snapshot. Say so in the log; the
+		# document itself is intact and the next save snapshots it whole.
+		eval { &subs::log_writer('office_document_save: document ' . $uuid . ' advanced to version ' . (0 + $expected_version + 1) . ' without its revision: ' . ($rev->{'error'} // '?')) };
+	}
+	_revision_prune($uuid);
+	return { ok => 1, uuid => $uuid, version => 0 + $expected_version + 1, document => _document_row($uuid) };
+}
+
+# The losing copy of a stale save, kept for review (§5.4).
+sub office_document_save_conflict {
+	my ($uuid, $model, $base_version) = @_;
+	return { ok => 0, error => 'a conflict copy needs a model' } unless ref $model eq 'HASH';
+	_ensure_schema();
+	my $stored = _document_row($uuid);
+	return { ok => 0, not_found => 1, error => 'no such document' } unless $stored;
+	my $base = (defined $base_version && !ref $base_version && $base_version =~ /^\d+$/) ? 0 + $base_version : $stored->{'version'};
+	my $rev = _revision_insert($uuid, $base, 'conflict copy, based on v' . $base, $model, '');
+	return { ok => 0, error => $rev->{'error'} } unless $rev->{'ok'};
+	return { ok => 1, uuid => $rev->{'uuid'}, version => $base };
+}
+
+sub office_revision_list {
+	my ($document_uuid) = @_;
+	_ensure_schema();
+	return [] unless defined $document_uuid && length $document_uuid;
+	my $rows = eval { &subs::db_query('select * from office_revision where document_uuid = ? order by rowid desc', $document_uuid)->hashes } || [];
+	my @list;
+	for my $row (@{ $rows }) {
+		my $rev = _revision_from_row($row);
+		delete $rev->{'model'};
+		push @list, $rev;
+	}
+	return \@list;
+}
+
+sub office_revision_get {
+	my ($document_uuid, $version) = @_;
+	_ensure_schema();
+	return undef unless defined $document_uuid && length $document_uuid && defined $version && !ref $version && $version =~ /^\d+$/;
+	my $row = eval { &subs::db_query('select * from office_revision where document_uuid = ? and version = ? order by rowid desc limit 1', $document_uuid, 0 + $version)->hash } || undef;
+	return _revision_from_row($row);
+}
+
+sub office_revision_get_by_uuid {
+	my ($rev_uuid) = @_;
+	_ensure_schema();
+	return undef unless defined $rev_uuid && !ref $rev_uuid && length $rev_uuid;
+	my $row = eval { &subs::db_query('select * from office_revision where uuid = ?', $rev_uuid)->hash } || undef;
+	return _revision_from_row($row);
+}
+
+# Restore appends the old model as a new head version; history is never
+# rewritten (§5.4).
+sub office_document_restore {
+	my ($uuid, $version, $expected_version) = @_;
+	_ensure_schema();
+	my $rev = office_revision_get($uuid, $version);
+	return { ok => 0, not_found => 1, error => 'no such revision' } unless $rev;
+	my $doc = _document_row($uuid);
+	return { ok => 0, not_found => 1, error => 'no such document' } unless $doc;
+	return office_document_save(
+		{ uuid => $uuid, kind => $doc->{'kind'}, title => $doc->{'title'}, model => $rev->{'model'} },
+		$expected_version,
+		{ summary => 'restore v' . (0 + $version) }
+	);
+}
+
+sub office_asset_put {
+	my ($asset) = @_;
+	return { ok => 0, error => 'an asset must be an object' } unless ref $asset eq 'HASH';
+	_ensure_schema();
+	my $now = _now();
+	my $uuid = (defined $asset->{'uuid'} && !ref $asset->{'uuid'} && length $asset->{'uuid'}) ? $asset->{'uuid'} : _uuid();
+	my $ok = eval {
+		&subs::db_insert('office_asset', {
+			uuid          => $uuid,
+			document_uuid => $asset->{'document_uuid'} // '',
+			file          => $asset->{'file'} // '',
+			mime          => $asset->{'mime'} // '',
+			size          => 0 + ($asset->{'size'} // 0),
+			sha256        => $asset->{'sha256'} // '',
+			timestamp     => $now,
+			server_time   => $now,
+			ost           => $now,
+		});
+		1;
+	};
+	return $ok ? { ok => 1, uuid => $uuid } : { ok => 0, error => 'the asset could not be written' };
+}
+
+sub office_asset_get {
+	my ($uuid) = @_;
+	_ensure_schema();
+	return undef unless defined $uuid && !ref $uuid && length $uuid;
+	my $row = eval { &subs::db_query('select * from office_asset where uuid = ?', $uuid)->hash } || undef;
+	return $row;
+}
+
+sub office_asset_list {
+	my ($document_uuid) = @_;
+	_ensure_schema();
+	return [] unless defined $document_uuid && length $document_uuid;
+	my $rows = eval { &subs::db_query('select * from office_asset where document_uuid = ? order by rowid desc', $document_uuid)->hashes } || [];
+	return $rows;
+}
+
+1;

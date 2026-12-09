@@ -31,7 +31,72 @@ function officeSheetTable(sheet) {
 	return wrap;
 }
 
+// The house document the current CSV/TSV preview was imported as, if any.
+// Import makes the copy once (the loose file is never written); Export
+// writes that document's first sheet back as a downloadable CSV/TSV.
+var officeSheetDocument = '';
+
+function officeSheetCsvFormat(file) {
+	var ext = (String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
+	ext = ext.toLowerCase();
+	return (ext === 'csv' || ext === 'tsv') ? ext : '';
+}
+
+function officeSheetImport(file, format, onDone) {
+	$.ajax({
+		url: '/manager/office_app/import',
+		type: 'POST',
+		dataType: 'json',
+		data: { file: file, format: format },
+		success: function(response) {
+			if (!response || response.status !== 'ok') {
+				officeStatus((response && response.error) || jawnosT('The file could not be imported.'), true);
+				onDone(null);
+				return;
+			}
+			officeSheetDocument = response.uuid || '';
+			officeStatus(jawnosT('Imported into Office as a house document.'));
+			onDone(response);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The file could not be imported.');
+			officeStatus(message, true);
+			onDone(null);
+		}
+	});
+}
+
+function officeSheetExport(format) {
+	if (!officeSheetDocument) { return; }
+	$.ajax({
+		url: '/manager/office_app/export',
+		type: 'POST',
+		dataType: 'json',
+		data: { uuid: officeSheetDocument, format: format },
+		success: function(response) {
+			if (!response || response.status !== 'ok') {
+				officeStatus((response && response.error) || jawnosT('The document could not be exported.'), true);
+				return;
+			}
+			var blob = new Blob([response.data || ''], { type: format === 'tsv' ? 'text/tab-separated-values' : 'text/csv' });
+			var link = document.createElement('a');
+			link.href = URL.createObjectURL(blob);
+			link.download = response.filename || ('document.' + format);
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+			officeStatus(jawnosT('Exported the document.'));
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The document could not be exported.');
+			officeStatus(message, true);
+		}
+	});
+}
+
 function officeSheetPreview(file) {
+	officeSheetDocument = '';
 	officeEnsureSheet(function() {
 		officeFetch(file, function(buffer) {
 			try {
@@ -58,6 +123,22 @@ function officeSheetPreview(file) {
 						.on('click', function() { show(name); })
 						.appendTo(tabs);
 				});
+				var format = officeSheetCsvFormat(file);
+				if (format) {
+					var exportButton = $('<button class="hover office_sheet_export"></button>')
+						.text(format === 'tsv' ? jawnosT('Export TSV') : jawnosT('Export CSV'))
+						.prop('disabled', true)
+						.on('click', function() { officeSheetExport(format); })
+						.appendTo(tabs);
+					$('<button class="hover office_sheet_import"></button>')
+						.text(format === 'tsv' ? jawnosT('Import TSV') : jawnosT('Import CSV'))
+						.on('click', function() {
+							officeSheetImport(file, format, function(result) {
+								if (result) { exportButton.prop('disabled', false); }
+							});
+						})
+						.appendTo(tabs);
+				}
 				scroll.append(holder);
 				officePreviewBody().empty().append(tabs).append(scroll);
 				show(names[0]);

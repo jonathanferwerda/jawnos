@@ -1204,7 +1204,54 @@ sub update_database($data) {
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_persona on persona (status)',
-		'create index if not exists idx2_persona on persona (version)'
+		'create index if not exists idx2_persona on persona (version)',
+		'create table if not exists office_document (
+			uuid VARCHAR(255) unique,
+			kind VARCHAR(25),
+			title VARCHAR(255),
+			status VARCHAR(25),
+			visibility VARCHAR(255),
+			owner VARCHAR(255),
+			person VARCHAR(255),
+			source VARCHAR(25),
+			source_uuid VARCHAR(255),
+			appointment_uuid VARCHAR(255),
+			version INTEGER,
+			model LONGTEXT,
+			created VARCHAR(25),
+			modified VARCHAR(25),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			device VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_office_document on office_document (kind, status)',
+		'create index if not exists idx2_office_document on office_document (appointment_uuid)',
+		'create table if not exists office_revision (
+			uuid VARCHAR(255) unique,
+			document_uuid VARCHAR(255),
+			version INTEGER,
+			summary VARCHAR(255),
+			model LONGTEXT,
+			export_path VARCHAR(500),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_office_revision on office_revision (document_uuid, version)',
+		'create table if not exists office_asset (
+			uuid VARCHAR(255) unique,
+			document_uuid VARCHAR(255),
+			file VARCHAR(500),
+			mime VARCHAR(100),
+			size INTEGER,
+			sha256 VARCHAR(64),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_office_asset on office_asset (document_uuid)',
+		'create index if not exists idx2_office_asset on office_asset (sha256)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

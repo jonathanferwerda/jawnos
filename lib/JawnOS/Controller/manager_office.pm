@@ -15,6 +15,39 @@ use Cwd qw(abs_path);
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_NOFOLLOW);
 use File::Slurp qw(read_file);
 use MIME::Base64 qw(decode_base64);
+use Mojo::JSON qw(decode_json encode_json);
+
+# Shared by the document actions below (99963+): the pdf_save error shape, a
+# model decode that refuses anything but a JSON object, and the activity
+# appointment a successful document op files (docs/office-roadmap.md §4.1,
+# filed under office_app — 'office' is the inventory app). Filing is
+# best-effort: it must never fail an op that already landed in the store.
+my $office_fail = sub {
+	my ($c, $code, $status, $error) = @_;
+	$c->render(json => { status => $status, error => $error }, status => $code);
+};
+
+my $office_decode_model = sub {
+	my ($raw) = @_;
+	return undef unless defined $raw && !ref $raw && length $raw;
+	my $model = eval { decode_json($raw) };
+	return (ref $model eq 'HASH') ? $model : undef;
+};
+
+my $office_file_activity = sub {
+	my ($c, $type, $uuid) = @_;
+	eval {
+		&appointment_writer($c, {
+			app           => 'office_app',
+			type          => $type,
+			timestamp     => &subs::rightNow(),
+			completed_row => 1,
+			file          => encode_json(defined $uuid ? [$uuid] : []),
+		});
+		1;
+	};
+	return 1;
+};
 
 # GET /manager/office_app
 sub action_99960 {
@@ -47,12 +80,14 @@ sub action_99960 {
 			$file = $real;
 			my $info = &file_type_recognizer($file);
 			my $type = $info->{'type'} || '';
-			if ($type eq 'office' || $type eq 'pdf') {
+			my ($ext) = $file =~ /\.([A-Za-z0-9]+)$/;
+			my $is_sheet_text = (defined $ext && lc($ext) =~ /^(?:csv|tsv)$/) ? 1 : 0;
+			if ($type eq 'office' || $type eq 'pdf' || $is_sheet_text) {
 				$selected = {
 					file => $file,
 					name => (split '/', $file)[-1],
 					type => $type,
-					surface => $info->{'surface'} || '',
+					surface => $is_sheet_text ? 'sheet' : ($info->{'surface'} || ''),
 					size => (-s $file || 0)
 				};
 				&subs::setting_setter({ app => 'office_app', setting => 'last_file', value => $file });
@@ -75,13 +110,15 @@ sub action_99960 {
 		next unless -f $path;
 		my $info = &file_type_recognizer($path);
 		my $type = $info->{'type'} || '';
-		next unless $type eq 'office' || $type eq 'pdf';
+		my ($ext) = $path =~ /\.([A-Za-z0-9]+)$/;
+		my $is_sheet_text = (defined $ext && lc($ext) =~ /^(?:csv|tsv)$/) ? 1 : 0;
+		next unless $type eq 'office' || $type eq 'pdf' || $is_sheet_text;
 		my $real = eval { abs_path($path) } // $path;
 		push @files, {
 			file => $real,
 			name => $entry->{'short_name'} || (split '/', $path)[-1],
 			type => $type,
-			surface => $info->{'surface'} || '',
+			surface => $is_sheet_text ? 'sheet' : ($info->{'surface'} || ''),
 			size => (-s $real || 0)
 		};
 		last if @files >= 200;
@@ -131,7 +168,10 @@ sub action_99961 {
 	}
 	my $info = &file_type_recognizer($real);
 	my $type = $info->{'type'} || '';
-	unless ($type eq 'office' || $type eq 'pdf') {
+	my ($ext) = $real =~ /\.([A-Za-z0-9]+)$/;
+	$ext = lc($ext // '');
+	my $is_sheet_text = ($ext eq 'csv' || $ext eq 'tsv') ? 1 : 0;
+	unless ($type eq 'office' || $type eq 'pdf' || $is_sheet_text) {
 		$c->render(text => 'not found', status => 404);
 		return;
 	}
@@ -140,8 +180,6 @@ sub action_99961 {
 		$c->render(text => 'too large', status => 413);
 		return;
 	}
-	my ($ext) = $real =~ /\.([A-Za-z0-9]+)$/;
-	$ext = lc($ext // '');
 	my %mime = (
 		pdf  => 'application/pdf',
 		docx => 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -159,6 +197,8 @@ sub action_99961 {
 		doc  => 'application/msword',
 		xls  => 'application/vnd.ms-excel',
 		ppt  => 'application/vnd.ms-powerpoint',
+		csv  => 'text/csv; charset=UTF-8',
+		tsv  => 'text/tab-separated-values; charset=UTF-8',
 	);
 	my $mime = $mime{$ext} || 'application/octet-stream';
 	my $bytes = eval { read_file($real, binmode => ':raw') };
@@ -254,6 +294,361 @@ sub action_99962 {
 		file => $target,
 		name => (split '/', $target)[-1],
 		size => length $bytes
+	});
+}
+
+# GET /manager/office_app/document — one house document and its revision list.
+sub action_99963 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	unless (!ref $uuid && length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	my %document = %{ $doc };
+	my $model = delete $document{'model'};
+	$c->render(json => {
+		status    => 'ok',
+		document  => \%document,
+		model     => $model,
+		revisions => JawnOS::Office::Store::office_revision_list($uuid),
+	});
+}
+
+# POST /manager/office_app/document — create (no uuid) or version-checked save.
+# A stale save keeps the submitted model as a conflict revision and answers
+# 409; neither copy is lost (docs/office-roadmap.md §5.4).
+sub action_99964 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $kind = $c->param('kind') // '';
+	my $title = $c->param('title') // '';
+	my $summary = $c->param('summary') // '';
+	my $raw_model = $c->param('model') // '';
+	if (!ref $raw_model && length $raw_model > 8 * 1024 * 1024) {
+		$office_fail->($c, 413, 'too_large', 'the model is too large');
+		return;
+	}
+	my $model = $office_decode_model->($raw_model);
+	unless ($model) {
+		$office_fail->($c, 400, 'invalid', 'the model must be a JSON object');
+		return;
+	}
+	unless (defined $model->{'schema'} && !ref $model->{'schema'} && $model->{'schema'} =~ /^\d+$/ && 0 + $model->{'schema'} == 1) {
+		$office_fail->($c, 400, 'invalid', 'the model schema must be 1');
+		return;
+	}
+	my %kinds = map { $_ => 1 } qw(writer sheet slides);
+	if (length $uuid) {
+		unless (JawnOS::Office::Store::office_document_get($uuid)) {
+			$office_fail->($c, 404, 'not_found', 'no such document');
+			return;
+		}
+	}
+	else {
+		unless (!ref $kind && $kinds{$kind}) {
+			$office_fail->($c, 400, 'invalid', 'a create needs kind writer, sheet or slides');
+			return;
+		}
+	}
+	if ((!ref $kind && length $kind && !$kinds{$kind}) || (ref $kind)) {
+		$office_fail->($c, 400, 'invalid', 'kind must be writer, sheet or slides');
+		return;
+	}
+	my $stored = length $uuid ? JawnOS::Office::Store::office_document_get($uuid) : undef;
+	my $effective_kind = (!ref $kind && length $kind) ? $kind : ($stored ? $stored->{'kind'} : '');
+	if ($effective_kind eq 'sheet' && ref $model->{'sheets'} ne 'ARRAY') {
+		$office_fail->($c, 400, 'invalid', 'a spreadsheet model needs a sheets list');
+		return;
+	}
+	unless (length $uuid) {
+		my $source = $c->param('source') // '';
+		$source = 'new' unless !ref $source && $source =~ /^(?:new|file|attachment|email|import)$/;
+		my $appt = $c->param('appointment_uuid') // '';
+		$appt = '' unless !ref $appt && $appt =~ /^[A-Za-z0-9_-]{1,64}$/;
+		my $result = JawnOS::Office::Store::office_document_create({
+			kind             => $kind,
+			title            => (!ref $title && length $title) ? $title : 'Untitled document',
+			model            => $model,
+			summary          => (!ref $summary && length $summary) ? $summary : 'created',
+			source           => $source,
+			appointment_uuid => $appt,
+		});
+		unless ($result->{'ok'}) {
+			$office_fail->($c, 500, 'error', $result->{'error'} || 'the document could not be created');
+			return;
+		}
+		$office_file_activity->($c, 'create', $result->{'uuid'});
+		$c->render(json => { status => 'ok', uuid => $result->{'uuid'}, version => 0 + $result->{'version'}, created => 1 });
+		return;
+	}
+	my $expected = $c->param('version') // '';
+	unless (!ref $expected && $expected =~ /^\d+$/ && 0 + $expected > 0) {
+		$office_fail->($c, 400, 'invalid', 'a save needs the version it read');
+		return;
+	}
+	my $result = JawnOS::Office::Store::office_document_save(
+		{ uuid => $uuid, kind => $kind, title => $title, model => $model },
+		0 + $expected,
+		{ summary => (!ref $summary && length $summary) ? $summary : 'save' }
+	);
+	if ($result->{'stale'}) {
+		my $conflict = JawnOS::Office::Store::office_document_save_conflict($uuid, $model, 0 + $expected);
+		$c->render(json => {
+			status        => 'conflict',
+			error         => 'the document is at a newer version; your copy was kept as a conflict revision',
+			uuid          => $uuid,
+			version       => 0 + ($result->{'version'} // $expected),
+			conflict_uuid => $conflict->{'uuid'},
+		}, status => 409);
+		return;
+	}
+	if ($result->{'not_found'}) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 500, 'error', $result->{'error'} || 'the document could not be saved');
+		return;
+	}
+	$office_file_activity->($c, 'save', $uuid);
+	$c->render(json => { status => 'ok', uuid => $uuid, version => 0 + $result->{'version'}, created => 0 });
+}
+
+# GET /manager/office_app/revision — one revision's model.
+sub action_99965 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $version = $c->param('version') // '';
+	unless (!ref $uuid && length $uuid && !ref $version && $version =~ /^\d+$/) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid and version are required');
+		return;
+	}
+	unless (JawnOS::Office::Store::office_document_get($uuid)) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	my $rev = JawnOS::Office::Store::office_revision_get($uuid, 0 + $version);
+	unless ($rev) {
+		$office_fail->($c, 404, 'not_found', 'no such revision');
+		return;
+	}
+	$c->render(json => {
+		status         => 'ok',
+		uuid           => $rev->{'document_uuid'},
+		revision_uuid  => $rev->{'uuid'},
+		version        => 0 + $rev->{'version'},
+		summary        => $rev->{'summary'},
+		timestamp      => $rev->{'timestamp'},
+		export_path    => $rev->{'export_path'},
+		model          => $rev->{'model'},
+	});
+}
+
+# POST /manager/office_app/restore — append an old revision as the new head.
+sub action_99966 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $version = $c->param('version') // '';
+	my $expected = $c->param('expected_version') // '';
+	unless (!ref $uuid && length $uuid && !ref $version && $version =~ /^\d+$/ && !ref $expected && $expected =~ /^\d+$/ && 0 + $expected > 0) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid, a version and the expected head version are required');
+		return;
+	}
+	my $result = JawnOS::Office::Store::office_document_restore($uuid, 0 + $version, 0 + $expected);
+	if ($result->{'not_found'}) {
+		$office_fail->($c, 404, 'not_found', 'no such document or revision');
+		return;
+	}
+	if ($result->{'stale'}) {
+		$c->render(json => {
+			status  => 'conflict',
+			error   => 'the document is at a newer version; reload it before restoring',
+			uuid    => $uuid,
+			version => 0 + ($result->{'version'} // $expected),
+		}, status => 409);
+		return;
+	}
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 500, 'error', $result->{'error'} || 'the revision could not be restored');
+		return;
+	}
+	$office_file_activity->($c, 'restore', $uuid);
+	$c->render(json => { status => 'ok', uuid => $uuid, version => 0 + $result->{'version'} });
+}
+
+# POST /manager/office_app/import — a loose CSV/TSV file becomes a house
+# spreadsheet document. The file is read only inside the house roots (the
+# same guard as the preview route), parsed once, and never written.
+sub action_99967 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; require JawnOS::Office::Csv; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $file = $c->param('file') // '';
+	unless (!ref $file && length $file) {
+		$office_fail->($c, 400, 'invalid', 'an import needs a file');
+		return;
+	}
+	my ($ext) = $file =~ /\.([A-Za-z0-9]+)$/;
+	$ext = lc($ext // '');
+	my $format = $c->param('format') // '';
+	$format = $ext unless !ref $format && length $format;
+	unless (!ref $format && ($format eq 'csv' || $format eq 'tsv')) {
+		$office_fail->($c, 400, 'invalid', 'only CSV and TSV import in this slice');
+		return;
+	}
+	my $real = eval { abs_path($file) };
+	unless (defined $real && -f $real && &subs::media_path_allowed($real) && $real !~ /\.enc$/i && ($ext eq 'csv' || $ext eq 'tsv')) {
+		$office_fail->($c, 403, 'denied', 'that file is not a CSV or TSV in the house');
+		return;
+	}
+	my $size = -s $real || 0;
+	if ($size > 20 * 1024 * 1024) {
+		$office_fail->($c, 413, 'too_large', 'the file is too large to import');
+		return;
+	}
+	my $bytes = eval { read_file($real, binmode => ':raw') };
+	unless (defined $bytes && length $bytes) {
+		$office_fail->($c, 400, 'invalid', 'the file could not be read');
+		return;
+	}
+	my $delimiter = ($format eq 'tsv') ? "\t" : ',';
+	my $rows = JawnOS::Office::Csv::office_csv_parse($bytes, $delimiter);
+	my $cols = 0;
+	my $cells = 0;
+	for my $row (@{ $rows }) {
+		$cols = scalar @{ $row } if scalar @{ $row } > $cols;
+		$cells += scalar @{ $row };
+		for my $i (0 .. $#{ $row }) {
+			$row->[$i] = (defined $row->[$i] && !ref $row->[$i]) ? "$row->[$i]" : '';
+		}
+	}
+	if (scalar @{ $rows } > 50000 || $cols > 500 || $cells > 1000000) {
+		$office_fail->($c, 413, 'too_large', 'the sheet is over the import cap');
+		return;
+	}
+	my $title = $c->param('title') // '';
+	$title = '' if ref $title;
+	unless (length $title) {
+		$title = (split '/', $real)[-1];
+		$title =~ s/\.[A-Za-z0-9]+$//;
+	}
+	$title =~ s/[\x00-\x1f\/\\]//g;
+	$title = substr($title, 0, 255);
+	$title = 'Untitled spreadsheet' unless length $title;
+	my $model = { schema => 1, sheets => [ { name => 'Sheet 1', rows => $rows } ] };
+	my $result = JawnOS::Office::Store::office_document_create({
+		kind    => 'sheet',
+		title   => $title,
+		model   => $model,
+		summary => 'imported ' . (split '/', $real)[-1],
+		source  => 'import',
+	});
+	unless ($result->{'ok'}) {
+		$office_fail->($c, 500, 'error', $result->{'error'} || 'the import could not be stored');
+		return;
+	}
+	$office_file_activity->($c, 'import', $result->{'uuid'});
+	$c->render(json => {
+		status  => 'ok',
+		uuid    => $result->{'uuid'},
+		version => 1,
+		rows    => scalar @{ $rows },
+		cols    => $cols,
+		created => 1,
+	});
+}
+
+# POST /manager/office_app/export — one sheet of a house document as CSV/TSV
+# text. This slice answers JSON carrying the text; the on-disk export under
+# document_location/Office is a later slice (docs/office-roadmap.md §5.2).
+sub action_99968 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; require JawnOS::Office::Csv; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	unless (!ref $uuid && length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $format = $c->param('format') // 'csv';
+	unless (!ref $format && ($format eq 'csv' || $format eq 'tsv')) {
+		$office_fail->($c, 400, 'invalid', 'only csv and tsv export in this slice');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	my $model = $doc->{'model'};
+	my $version_used = 0 + $doc->{'version'};
+	my $want_version = $c->param('version') // '';
+	if (defined $want_version && !ref $want_version && length $want_version) {
+		unless ($want_version =~ /^\d+$/) {
+			$office_fail->($c, 400, 'invalid', 'the version must be a number');
+			return;
+		}
+		my $rev = JawnOS::Office::Store::office_revision_get($uuid, 0 + $want_version);
+		unless ($rev) {
+			$office_fail->($c, 404, 'not_found', 'no such revision');
+			return;
+		}
+		$model = $rev->{'model'};
+		$version_used = 0 + $want_version;
+	}
+	unless (($doc->{'kind'} // '') eq 'sheet' && ref $model eq 'HASH' && ref $model->{'sheets'} eq 'ARRAY' && scalar @{ $model->{'sheets'} }) {
+		$office_fail->($c, 400, 'invalid', 'only a spreadsheet document can be exported as CSV');
+		return;
+	}
+	my $sheet = $model->{'sheets'}->[0];
+	unless (ref $sheet eq 'HASH' && ref $sheet->{'rows'} eq 'ARRAY') {
+		$office_fail->($c, 400, 'invalid', 'the spreadsheet has no rows to export');
+		return;
+	}
+	my $delimiter = ($format eq 'tsv') ? "\t" : ',';
+	my $data = JawnOS::Office::Csv::office_csv_generate($sheet->{'rows'}, $delimiter);
+	my $filename = $doc->{'title'} // '';
+	$filename =~ s/[\x00-\x1f\/\\]//g;
+	$filename =~ s/[^A-Za-z0-9._-]+/-/g;
+	$filename =~ s/^-+//;
+	$filename =~ s/-+$//;
+	$filename = substr($filename, 0, 200);
+	$filename = 'document' unless length $filename;
+	$filename .= '.' . $format;
+	$office_file_activity->($c, 'export', $uuid);
+	$c->render(json => {
+		status   => 'ok',
+		uuid     => $uuid,
+		version  => $version_used,
+		format   => $format,
+		filename => $filename,
+		data     => $data,
 	});
 }
 

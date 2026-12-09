@@ -384,18 +384,20 @@ $topic{'ide'} = {
 $topic{'office_app'} = {
 		title => 'Office', category => 'apps', app => 'office_app',
 		templates => [ 'templates/apps/office_app.html.ep', 'public/js/manager/office.js' ],
-		controls => [ 'Writer', 'Spreadsheet', 'Presentation', 'Download', 'Open with', 'Select', 'Text', 'Highlight', 'Ink', 'Undo', 'Rotate', 'Move left', 'Move right', 'Delete page', 'Restore', 'Save a copy' ],
+		controls => [ 'Writer', 'Spreadsheet', 'Presentation', 'Download', 'Open with', 'Import CSV', 'Import TSV', 'Export CSV', 'Export TSV', 'Select', 'Text', 'Highlight', 'Ink', 'Undo', 'Rotate', 'Move left', 'Move right', 'Delete page', 'Restore', 'Save a copy' ],
 		verified => '2026-12-09',
 		summary => 'Previews of Word, spreadsheet, slide and PDF files; a PDF can be marked up and saved as a copy.',
 		body => [
 			'Office opens the Word, spreadsheet, slide and PDF files in the folder the IDE was last left in. The list at the side is that folder\'s office files; a file chosen in the IDE or in Folders opens here, and the last one is remembered for the next open.',
 			'The Writer, Spreadsheet and Presentation tabs narrow the list to one surface. A Word document is drawn by a local parser inside a sandboxed frame; a spreadsheet is drawn as a table of text, with a tab for each sheet and the first 200 rows and 50 columns shown. A presentation shows a read-only placeholder until the Presentation surface lands.',
+			'A CSV or TSV file can be imported into Office as a house spreadsheet document: Import CSV (or Import TSV) reads the file once into a document Office owns, and the original file is never changed. Export CSV (or Export TSV) then downloads that document\'s first sheet again as a comma- or tab-separated file. Numbers and dates come back as the text they were imported as; editing the imported sheet in place arrives with the Spreadsheet grid.',
 			'A PDF is drawn locally by PDF.js and can be marked up. The toolbar pages and zooms. Select uses the PDF\'s form fields; Text places a text box; Highlight draws a translucent rectangle; Ink draws a freehand line; Undo removes the last mark on the page. Rotate turns the page; Move left and Move right reorder it; Delete page leaves it out of the copy; Restore puts the last deleted page back.',
 			'Save a copy writes a new PDF beside the original, named with the original\'s name and "edited" (a second save is numbered), and never changes the original file. Form values and marks are written into that copy. Editing the existing words or pictures of a PDF (reflowing its text) is not offered. Download writes a copy through the house download route, and Open with hands the path to this machine\'s opener. A sealed name is not listed or previewed: unseal it in Folders first. A file over 20 MB, or an encrypted or password-protected PDF, is not previewed.',
 		],
 		steps => [
 			'Open Office from the start menu, or open a file from Folders or the IDE.',
 			'Choose a file in the list, or press a tab to narrow it to Writer, Spreadsheet or Presentation.',
+			'For a CSV or TSV spreadsheet, press Import CSV (or Import TSV) to make Office\'s own copy, then Export CSV (or Export TSV) to download it.',
 			'For a PDF, mark it up or fill its fields, then press Save a copy.',
 			'Read the preview; use Download or Open with to work on the file in another app.'
 		],

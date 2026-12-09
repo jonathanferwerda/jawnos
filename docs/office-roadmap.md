@@ -2,7 +2,9 @@
 
 **Status:** under way, 2026-12-09. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
 Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
-forms, reorders pages and saves a copy. The PPTX preview is Phase 4.
+forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
+version-checked saves and a CSV import/export round-trip — is in the tree; the grid and the
+formula engine follow. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -530,6 +532,21 @@ office inventory, so the new app is internally `office_app` and visibly **Office
 
 ### Phase 2 — Document core and Spreadsheet
 
+**First slice in the tree (2026-12-09): the document core and a CSV round-trip.** The three
+tables (`office_document`, `office_revision`, `office_asset`) live in `database/schema.sql`,
+`lib/JawnOS/Domain/Migrations.pm` and the store's lazy create (`lib/JawnOS/Office/Store.pm`),
+each carrying `server_time`/`ost` for sync discovery. Routes 99963–99968 read a document with
+its revision list, create or version-checked save one (a stale save answers 409 and keeps the
+submitted model as a conflict revision sharing the base version, identified by its revision
+uuid), read one revision, restore by appending it as a new head, import a loose CSV/TSV file
+inside the house roots into a house spreadsheet document, and export a document's first sheet
+as CSV/TSV text. The Office window now lists and previews CSV/TSV files on the Spreadsheet
+surface, with Import/Export buttons in the sheet bar; the loose original is never written.
+`t/office-phase2.t` drives create → save → restore → stale-save-conflict → CSV import/export
+through the real actions. Open in this slice: a revision read by version returns the newest
+row at that version (a conflict copy shares its base version), the editable virtualised grid,
+the formula engine, `.xlsx` import/export, on-disk exports, and the import/export reports.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -670,8 +687,9 @@ t/office-revisions.t                     version checks and conflicts
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
-3. **Then the document core and the spreadsheet.** The sheet is the least ambiguous proof of the
-   model, import/export and recalculation; Writer follows with the fidelity contract.
+3. **Phase 2's document core and CSV round-trip are in the tree** (see the Phase 2 first-slice
+   note). Next in Phase 2: the editable grid, the formula engine, and `.xlsx` import/export;
+   Writer follows with the fidelity contract.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.
