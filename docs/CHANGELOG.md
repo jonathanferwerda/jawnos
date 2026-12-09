@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4947 - t: serialise the SCO RTC test
+- t: claim the Office vendor files
+- office: draw PDF previews with PDF.js
 - v0.1.4946 - docs: mark the Stage pill shell landed
 - v0.1.4945 - access: classify the Office routes as the office permission
 - v0.1.4944 - t: serialise the remaining landing-wave tests

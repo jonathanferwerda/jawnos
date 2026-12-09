@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Sco/Gateway.pm lib/JawnOS/Sco/Mixer.pm lib/JawnOS/Controller/manager_sco.pm lib/JawnOS/Routes/manager_sco.pm scripts/rtc_bridge.py scripts/jawnos_deps.pl public/js/manager/phone.js templates/apps/phone.html.ep public/js/manager/websocket/01_message_handler.js
+# suite: exclusive
 # covers:    Connect me, as far as the house can see it: the route and its action,
 #           the bridge's own audio streams, the gateway keeping signalled state
 #           and not letting the plan's timer end a call somebody joined, the
