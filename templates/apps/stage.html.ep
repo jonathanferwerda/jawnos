@@ -6,6 +6,11 @@
 	<p class="stage_note" data-reading="stage.note"><%= $run_note %></p>
 
 	<style>
+	/* The window's contents is a flex row, so this page is a flex item. Without
+	   min-width:0 its intrinsic width is the whole mixer rack and the strips
+	   paint past the right edge of the window instead of scrolling inside it;
+	   the rack's own overflow-x then scrolls the channels. */
+	#stage { flex: 1 1 auto; min-width: 0; min-height: 0; overflow: auto; box-sizing: border-box; }
 	/* The page is a row of four pills over one visible pane. Scenes is the pane
 	   a reader lands on; Mixer and Remote are their own scripts' views, so this
 	   page only holds their empty containers. The pills never shrink, so a

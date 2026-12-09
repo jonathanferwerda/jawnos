@@ -140,18 +140,33 @@ sub action_27049 {
 	my $html = $menu->{'html'} || '';
 	# The handful of icons whose id is not <app>_toggle: the ticket maker is
 	# Box Office, budget has a bare id, the gallery wears image_toggle, the
-	# gear is Configure, and the Search app's icon carries search_app_toggle.
-	my %special = ( ticketmaker => 'box_office', budget => 'budget', image_toggle => 'gallery', main_logo => 'configure', search_app_toggle => 'search' );
+	# gear is Configure, the Search app's icon carries search_app_toggle, and
+	# Office's window key is office_app though its icon is office_toggle.
+	my %special = ( ticketmaker => 'box_office', budget => 'budget', image_toggle => 'gallery', main_logo => 'configure', search_app_toggle => 'search', office_toggle => 'office_app' );
 	# Things that are actions or tools, not apps the launcher opens.
 	my %skip = map { $_ => 1 } qw( home_toggle torch_toggle sms_list_check
-		now_toggle site_type_toggle admin_console_toggle browser_toggle );
+		now_toggle site_type_toggle admin_console_toggle browser_toggle dos_game_toggle );
 	my (@apps, %seen);
 	while ($html =~ /<img\b([^>]*)>/g) {
 		my $attr = $1;
 		my ($id) = $attr =~ /\bid="([^"]*)"/;
-		next unless defined $id && length $id;
-		next if $skip{$id};
-		my $app = $special{$id} || ($id =~ /^(.*)_toggle\z/ ? $1 : '');
+		# A few icons carry the app in a class instead of an id (Measures,
+		# Warehouse, Process Monitor), so an icon with no id reads its classes.
+		my @keys;
+		if (defined $id && length $id) { @keys = ($id); }
+		else {
+			my ($class) = $attr =~ /\bclass="([^"]*)"/;
+			@keys = grep { /^[A-Za-z0-9_]+_toggle\z/ } split /\s+/, ($class || '');
+		}
+		next unless @keys;
+		my $app = '';
+		foreach my $key ( @keys ) {
+			next if $skip{$key};
+			my $found = $special{$key} || ($key =~ /^(.*)_toggle\z/ ? $1 : '');
+			next unless length $found;
+			$app = $found;
+			last;
+		}
 		next unless length $app;
 		next if &help_app_hidden($app);
 		next if $seen{$app}++;

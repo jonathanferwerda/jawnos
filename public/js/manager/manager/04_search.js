@@ -485,7 +485,8 @@ function jawnosSearchOpen(app) {
 		market: '.market_toggle',
 		warehouse: '.warehouse_toggle',
 		process_monitor: '.process_monitor_toggle',
-		measures: '.measures_toggle'
+		measures: '.measures_toggle',
+		office_app: '#office_toggle'
 	};
 	var special_toggle = Object.prototype.hasOwnProperty.call(special, app) ? special[app] : '';
 	var toggle = special_toggle ? $(special_toggle) : $(document.getElementById(app + '_toggle'));

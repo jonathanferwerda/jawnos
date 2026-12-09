@@ -79,6 +79,8 @@ like($js, qr/'studio_strip_mute stage_mixer_mute'/, 'the mute is the Studio M');
 like($js, qr/'stage_mixer_pan'/, 'a route still gets its pan knob');
 
 my $template = read_file("$root/templates/apps/stage.html.ep");
+like($template, qr/#stage \{ flex: 1 1 auto; min-width: 0;/,
+	'the page is a fitted flex item, so the rack scrolls instead of painting past the window');
 like($template, qr/#stage \.stage_mixer_strip\.channel/,
 	'the page styles the Strip channel');
 like($template, qr/::-webkit-slider-thumb/, 'the fader thumb is drawn');

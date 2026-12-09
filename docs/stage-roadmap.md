@@ -876,6 +876,8 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4934** | Watch HTTP IR relay: `/relay` on port 3000, raw sequence on GPIO 2. |
 | **v0.1.4935** | Stage IR backend: `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch. |
 | **v0.1.4944** | Stage pill shell: Mixer, Scenes, Devices and Remote panes; the Mixer and Remote scripts mount and the result panel spans the page. |
+| **v0.1.4966** | Mixer strips drawn as the Studio console channel (knob artwork, console fader, scale, LED meter); the IR driver passes a watch's address/port and defaults its `edt`. |
+| **v0.1.4970** | Remote pill saves a NEC address/command (or a pasted raw sequence) as a named IR remote. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -947,9 +949,9 @@ both decks together.
 
 **Status:** the Mixer UI is live in the Stage pill shell (`v0.1.4932`/`v0.1.4944`): a horizontally
 scrolling strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside Scenes,
-Devices and Remote. Each strip draws the Studio console's channel — the same knob artwork, vertical
-fader, printed scale and LED meter — over the house levels and the patch gains and pans. The full
-audio/video decks and cue row remain open.
+Devices and Remote, each strip drawn as the Studio console's channel (`v0.1.4966`). The page is a
+fitted flex item of the window (2026-12-09), so the rack scrolls inside the frame instead of painting
+past it. The full audio/video decks and cue row remain open.
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1081,13 +1083,15 @@ rather than a house remote.
 The mode resolver, the stored catalogue, the live facts, the table-backed scene/mode/run/device
 stores with delete/tombstone, the IR, Sound, HTTP network, Yamaha YXC and pin/relay/light drivers,
 the receiver preset adapter, the opt-in engine DSP mapping with the native patchbay master rack, and
-the scene alias index are in the tree.
+the scene alias index are in the tree. The Remote pill's NEC and pasted-raw saves are in the tree
+too (`v0.1.4970`).
 
 **Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs, the
 T-Watch, and everything hosted on a `remote_machines` peer. The pill shell, Mixer and Remote are in
-the tree (`v0.1.4932`/`v0.1.4944`); the Toshiba's watch address/chip id/remotes and the Polaroid's
-video driver are next. Receivers, lighting and other vendor adapters wait until a scene changes one
-of those real outputs.
+the tree (`v0.1.4932`/`v0.1.4944`), and the dock/start-menu search now names every app the start-menu
+grid draws, Stage included (2026-12-09); the Toshiba's watch address/chip id/remotes and the
+Polaroid's video driver are next. Receivers, lighting and other vendor adapters wait until a scene
+changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1095,6 +1099,10 @@ The remaining work, in order (check an item when it lands):
   ordered steps, the device editor with driver fields, and the run/command result panel.
 - [x] **0a. Stage pill shell.** Mixer, Scenes, Devices and Remote panes in a horizontal pill bar
   (`v0.1.4944`); the Mixer and Remote scripts mount and the result panel spans the page.
+- [x] **0b. Start-menu search and Mixer fit (2026-12-09).** The dock/start-menu index names every
+  app the start-menu grid draws (Stage, Office, Clock, Sound, ...), so a new app is searchable
+  before it has a settings row; the Mixer page is a fitted flex item, so its strip rack scrolls
+  inside the Stage window instead of painting past the frame.
 - [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
   live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
@@ -1161,6 +1169,7 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Access and voice groups | `lib/JawnOS/Domain/Access.pm`, `lib/JawnOS/Domain/Ai.pm` (`$VOICE_ACTION_GROUP`, `voice_type_*`), `t/309`, `t/312` |
 | App actions / capabilities | `lib/JawnOS/Manager/Part29.pm` (`app_action_execute`), `perl/gb/app_actions_generated.pl`, `perl/help.pl` (`%CAPABILITY_POLICY`), `perl/gb/capability_policy_generated.pl`, `t/640`, `t/641`, `t/643` |
 | Help | `perl/help/topics_apps.pl` (`stage` topic) |
+| Start-menu app catalogue | `lib/JawnOS/Controller/manager_misc7.pm` (`action_26091`, the built-in fallback), `lib/JawnOS/Controller/apps_misc.pm` (`/apps/start`), `public/js/manager/manager/04_search.js` (the opener), `t/773-start-menu-search.t` |
 | Stage mode resolver | `lib/JawnOS/Stage/Mode.pm` (`stage_mode_resolve`, `stage_mode_definitions`, `stage_mode_keys`/`stage_mode_key_role`/`stage_mode_key_roles` role map, stored `definitions` validation) |
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |

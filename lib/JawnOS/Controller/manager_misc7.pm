@@ -617,11 +617,17 @@ sub action_26091 {
 	}
 	# the menu's own apps are code, not appointments: help, folders and mailbox
 	# carry no visible row at all, and some have no appointment history either,
-	# yet the box should still find and open them
+	# yet the box should still find and open them. This is every app the start
+	# menu draws, so a new icon is searchable before it has a settings row; t/773
+	# pins the list against templates/start_menu/start_menu.html.ep. `internet`
+	# is the menu's word for the web app, and `office_app` is the key Office's
+	# window uses (the icon is office_toggle).
 	my %builtin = map { $_ => 1 } qw(
-		configure handbook budget travel mailbox music embedded box_office cards security
-		terminal ide gallery synth editor marker twirl studio store relational web warehouse
+		configure handbook budget travel mailbox music embedded controllers box_office cards
+		security terminal ide network gallery synth editor marker twirl studio store relational web warehouse
 		measures folders process_monitor market notes phone people email chat internet search help
+		office_app camera scan clock power sound packages keyboard calculator weather health
+		display stage pipedream minesweeper notifications intelligence
 	);
 	foreach my $app ( sort keys %builtin ) {
 		next if $indexed{$app};
