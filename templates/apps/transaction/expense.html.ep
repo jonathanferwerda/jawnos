@@ -78,6 +78,7 @@
 					settings => &subs::settings_grabber({ app => $a }),
 					models => &subs::db_select('model', undef, { app => $a})->hashes,
 					l => $appts->{$a}->{'list'}->[0],
+					row_key => ($app->{'timestamp'} || $app->{'uuid'} || $appts->{$a}->{'timestamp'}),
 					source => 'transaction'
 				%>
 			<% } else { %>

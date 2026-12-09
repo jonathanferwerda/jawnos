@@ -77,7 +77,7 @@
 		</label>
 		<span class="appointment_model_selector_container tx_model_row" attribute="item" app="<%= $a %>">
 			<% if ($has_models) { %>
-				<%= include 'apps/transaction/models', settings => $appts->{$a}->{'setting'}, models => $appts->{$a}->{'model'}, l => $appts->{$a}->{'list'}->[0], source => 'transaction' %>
+				<%= include 'apps/transaction/models', settings => $appts->{$a}->{'setting'}, models => $appts->{$a}->{'model'}, l => $appts->{$a}->{'list'}->[0], row_key => ($app->{'timestamp'} || $app->{'uuid'} || $appts->{$a}->{'timestamp'}), source => 'transaction' %>
 			<% } else { %>
 				<span class="tx_field tx_qty">
 					<label><%= &subs::ui('Qty') %></label>

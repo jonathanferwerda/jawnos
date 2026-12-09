@@ -267,9 +267,9 @@
 				</div>
 			<% } %>
 			<span class="appointment_model_selector_container" attribute="<%= $settings->{'pos'} %>">
-				<%= include 'apps/transaction/models', settings => $settings, models => $models, l => $l, source => 'list' %>
+				<%= include 'apps/transaction/models', settings => $settings, models => $models, l => $l, row_key => ($l->{'timestamp'} || $l->{'uuid'}), source => 'list' %>
 			</span>
-			<%= include 'apps/transaction/options', settings => $settings, options => $options, l => $l, source => 'list' %>
+			<%= include 'apps/transaction/options', settings => $settings, options => $options, l => $l, row_key => ($l->{'timestamp'} || $l->{'uuid'}), source => 'list' %>
 
 
 			<% if ($l->{'type'} eq 'transaction' || $l->{'type'} eq 'purchase' ) { %>

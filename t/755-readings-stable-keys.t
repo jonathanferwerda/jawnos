@@ -1,4 +1,4 @@
-# tests-for: templates/apps/transaction/models.html.ep templates/apps/transaction/options.html.ep templates/apps/phone.html.ep templates/apps/evaluation_controls.html.ep templates/apps/evaluation_wide_controls.html.ep
+# tests-for: templates/apps/transaction/models.html.ep templates/apps/transaction/options.html.ep templates/apps/transaction/expense.html.ep templates/apps/transaction/income.html.ep templates/appointment_details.html.ep templates/apps/phone.html.ep templates/apps/evaluation_controls.html.ep templates/apps/evaluation_wide_controls.html.ep
 # covers:    Repeated rows carry a stable key instead of relying on the page-agent
 #            ordinal: the model and option rows include the appointment row, the
 #            phone lines include their pane and line, and the narrow/wide
@@ -19,14 +19,26 @@ my %src;
 $src{$_} = read_file("$root/templates/$_") for qw(
 	apps/transaction/models.html.ep
 	apps/transaction/options.html.ep
+	apps/transaction/expense.html.ep
+	apps/transaction/income.html.ep
+	appointment_details.html.ep
 	apps/phone.html.ep
 	apps/evaluation_controls.html.ep
 	apps/evaluation_wide_controls.html.ep
 );
 
 like($src{'apps/transaction/models.html.ep'},
-	qr/my \$reading_row = &subs::html_name\(\$l->\{'uuid'\} \|\| 'main'\)/,
+	qr/my \$reading_row = &subs::html_name\(\$row_key \|\| \$l->\{'timestamp'\} \|\| \$l->\{'uuid'\} \|\| 'main'\)/,
 	'a model row is keyed by its appointment row');
+like($src{'apps/transaction/expense.html.ep'},
+	qr/row_key => \(\$app->\{'timestamp'\} \|\| \$app->\{'uuid'\} \|\| \$appts->\{\$a\}->\{'timestamp'\}\)/,
+	'the new transaction form keys on its own timestamp, which the saved row keeps');
+like($src{'apps/transaction/income.html.ep'},
+	qr/row_key => \(\$app->\{'timestamp'\}/,
+	'and income does the same');
+like($src{'appointment_details.html.ep'},
+	qr/row_key => \(\$l->\{'timestamp'\} \|\| \$l->\{'uuid'\}\)/,
+	'a saved detail row uses its timestamp before its uuid');
 like($src{'apps/transaction/models.html.ep'},
 	qr/data-reading="transaction\.model\.<%= \$reading_row %>\.packaging"/,
 	'the model packaging carries the row key');
