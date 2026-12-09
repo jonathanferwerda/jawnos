@@ -811,7 +811,15 @@ sub db_insert {
 			# A refused insert used to vanish here: the caller's eval caught the
 			# die, the row simply did not arrive, and a merge reported a table as
 			# complete. Name the table and the reason instead.
-			&log_writer('db_insert ' . $table . ' failed: ' . ($@ =~ s/\s+/ /gr));
+			#
+			# Except for `settings`: log_writer persists the log as a settings
+			# row, so logging a refused settings insert calls straight back into
+			# setting_setter -> db_insert with no base case. A fixture whose
+			# settings table refused the row grew without bound and wedged the
+			# landing queue (2026-12). A refused settings write cannot be
+			# reported through settings; return it to the caller's own handling.
+			&log_writer('db_insert ' . $table . ' failed: ' . ($@ =~ s/\s+/ /gr))
+				unless $table eq 'settings';
 		}
 		if ($results && $results->rows) {
 			$success = $results;
