@@ -1614,10 +1614,12 @@ sub action_36839 {
 # Reads whose observation *is* the answer: once one of these succeeds the client
 # stops its step loop and speaks the observation instead of asking the model for
 # another action. `find`, `lookup`, `open_app`, `play_music`, `show_place`,
-# `media` and `page` may need a following step, and every write does, so none of
-# them is terminal.
+# `media`, `page` and `capabilities` may need a following step, and every write
+# does, so none of them is terminal. `capabilities` is a lookup: the model reads
+# its catalogue and then answers in its own words or runs the action it found;
+# marking it terminal spoke the raw tool list and cut off that second step.
 my %guide_terminal_read = map { $_ => 1 } qw(
-	money records recall travel weather history person place measure agenda task note brief capabilities where_when data
+	money records recall travel weather history person place measure agenda task note brief where_when data
 );
 
 # The verbs that change the house. A successful one drops every cached read

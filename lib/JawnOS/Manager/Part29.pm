@@ -1125,13 +1125,24 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		# so the exact action ranks above one that merely shares a word. With no
 		# object words, only a general question or a named app lists, and every
 		# listed line gets the same score.
+		# Match whole words, not substrings: "time" must not score on the
+		# "timestamp" parameter every budget and clock action carries. An
+		# underscore or hyphen is a separator (app names and learned verbs join
+		# their words that way), and a trailing plural "s" is allowed so
+		# "appointment" still finds "appointments".
+		my $term_hit = sub {
+			my ($text, $term) = @_;
+			return 0 unless defined $text && defined $term && length $term;
+			$term = lc($term);
+			return $text =~ /(?<![a-z0-9])\Q$term\Es?(?![a-z0-9])/ ? 1 : 0;
+		};
 		my $score = sub {
 			my ($text) = @_;
 			$text = lc(defined $text ? $text : '');
 			return 0 unless length $text;
 			my $s = 0;
-			$s += 2 if length($want_app) && index($text, $want_app) >= 0;
-			foreach my $t (@terms) { $s++ if index($text, $t) >= 0; }
+			$s += 2 if length($want_app) && &$term_hit($text, $want_app);
+			foreach my $t (@terms) { $s++ if &$term_hit($text, $t); }
 			$s = 1 if $list_all && !$s;
 			return $s;
 		};
@@ -1222,6 +1233,10 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			: $miss->();
 		my @lines = map { $_->{'line'} } @hits;
 		@lines = @lines[0 .. 11] if @lines > 12;
+		# The catalogue is tool context for the acting Guide, which reads it and
+		# then answers in its own words. Voice has no follow-up turn, so it gets
+		# the short spoken summary instead of the raw list.
+		return $summary if $opts->{'voice'};
 		return join("\n", @lines) . "\n\n" . $summary if @lines;
 		return $summary;
 	}

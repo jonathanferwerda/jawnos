@@ -2,9 +2,10 @@
 # covers:    a server-side read whose observation is the answer ends the Guide's
 #           step loop. POST /manager/help/verb carries terminal=1 only for a
 #           non-app read in the terminal set that succeeded with outcome 'ran';
-#           a find that may need a following step is not terminal, and a failed
-#           money read is never terminal. The client's result object carries the
-#           marker and the step loop stops to answer on it.
+#           a find that may need a following step is not terminal, a capabilities
+#           lookup is not terminal (the model reads its catalogue and answers),
+#           and a failed money read is never terminal. The client's result object
+#           carries the marker and the step loop stops to answer on it.
 
 use strict;
 use warnings;
@@ -65,6 +66,15 @@ sub run_read {
 	is($out->{'ok'}, 1, 'the find read succeeds');
 	is($out->{'outcome'}, 'ran', 'the outcome is ran');
 	ok(!exists $out->{'terminal'}, 'a find read carries no terminal marker');
+}
+
+# ---- a capabilities lookup is not terminal: the model answers from it ------
+{
+	my $out = run_read({ action => 'capabilities', query => 'the roof' },
+		"  house set_target (app) - turn a thing on\n\nI can do that: house set_target.");
+	is($out->{'ok'}, 1, 'the capabilities read succeeds');
+	is($out->{'outcome'}, 'ran', 'the outcome is ran');
+	ok(!exists $out->{'terminal'}, 'a capabilities read carries no terminal marker');
 }
 
 # ---- a failed money read is never terminal ---------------------------------

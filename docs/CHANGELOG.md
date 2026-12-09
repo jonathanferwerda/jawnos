@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4963 - guide: answer from the capabilities lookup, not its catalogue
 - v0.1.4962 - persona: a bounded mood drives the Guide's voice
 - office: classify office_app and use the cursor variables
 - v0.1.4961 - security: replay a revoke after the fingerprint; RD reports failure

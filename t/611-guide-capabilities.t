@@ -110,6 +110,37 @@ ok($live->{'request_tool'}, 'request_tool is live');
 	like($none, qr/I found no action for that/, 'a miss says so instead of guessing');
 }
 
+# A capability term matches a whole word, never a parameter's substring: "time"
+# must not surface every action that carries a "timestamp" argument. Voice gets
+# the short spoken summary, never the raw catalogue (it has no follow-up turn).
+{
+	local @gb::app_actions = (
+		{ app => 'budget', do => 'account_balance', desc => 'read the balance',
+		  params => { timestamp => 'the moment to read it' } },
+		{ app => 'meals', do => 'usual', desc => 'read the usual meal time',
+		  params => {} },
+	);
+	local *subs::setting_grabber = sub { return '' };
+	local *subs::agent_tool_active_bindings = sub { return [] };
+	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::unformat_name = sub {
+		my $s = lc($_[0] // '');
+		$s =~ s/[^a-z0-9]+/_/g;
+		$s =~ s/^_+|_+$//g;
+		return $s;
+	};
+	my $c = bless {}, 'FakeCapController';
+
+	my $out = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'usual lunch time' });
+	like($out, qr/meals usual/, 'a whole word still matches its action');
+	unlike($out, qr/budget account_balance/, '"time" no longer matches the timestamp parameter');
+
+	my $voice = Manager::guide_verb_execute($c, { action => 'capabilities', query => 'usual lunch time' }, { voice => 1 });
+	like($voice, qr/I can do that:/, 'voice keeps the short spoken summary');
+	unlike($voice, qr/ - /, 'voice is not handed the description catalogue');
+	unlike($voice, qr/\(/, 'voice is not handed the parameter list');
+}
+
 # The read verbs the browser runs as GET routes answer a voice turn the same way.
 {
 	my $seen;
