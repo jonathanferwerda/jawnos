@@ -85,6 +85,7 @@ function assistantConversationListen(panel, spoken) {
 						// echo-checks the tail.
 						var box = panel.find('.assistant_question');
 						if (box && box.length) { box.val(text); }
+						if (typeof assistantGrowInput === 'function') { assistantGrowInput(box); }
 					},
 					onFinal: function (text) {
 						jawnSpeechOemStop(owner);
@@ -147,6 +148,7 @@ function assistantConversationHeard(panel, text) {
 	if (helpConversationBye(q)) { assistantConversationEnd(panel); return; }
 	panel.find('.assistant_question').val('');
 	assistantButtonLabel(panel);
+	if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }
 	assistantOpenPanel(panel);
 	assistantChatAdd(panel, 'user', q);
 	assistantRemember(panel, 'user', q);
@@ -395,7 +397,11 @@ function assistantHelpFor(panel, el) {
 }
 
 $(document).on('click', '.assistant_send', function () { assistantAsk($(this).closest('.assistant_view')); });
-$(document).on('input', '.assistant_question', function () { if (typeof assistantButtonLabel === 'function') { assistantButtonLabel($(this).closest('.assistant_view')); } });
+$(document).on('input', '.assistant_question', function () {
+	var panel = $(this).closest('.assistant_view');
+	if (typeof assistantButtonLabel === 'function') { assistantButtonLabel(panel); }
+	if (typeof assistantGrowInput === 'function') { assistantGrowInput(this); }
+});
 $(function () { $('.assistant_view').each(function () { assistantButtonLabel($(this)); }); });
 $(document).on('keydown', '.assistant_question', function (e) {
 	if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); assistantAsk($(this).closest('.assistant_view')); }
@@ -414,7 +420,11 @@ $(document).on('click', '.assistant_close', function () {
 	if (!name) { return; }
 	if (typeof jawnosAgentOpenForget === 'function') { jawnosAgentOpenForget('guide:' + name); }
 });
-$(document).on('mousedown', '.assistant_view', function () { jawnos_assistant_last = $(this); });
+$(document).on('mousedown', '.assistant_view', function () {
+	var panel = $(this);
+	jawnos_assistant_last = panel;
+	if (typeof assistantRaise === 'function') { assistantRaise(panel); }
+});
 $(document).on('click', '#assistant', function () {
 	if (jawnos_assistant_dragging) { return; }
 	// wait out a second press: a double-press asks for the agents list (agents.js),
@@ -506,6 +516,7 @@ function assistantThreadReplay(panel, name, question) {
 		log.scrollTop(log[0] ? log[0].scrollHeight : 0);
 		if (question) {
 			panel.find('.assistant_question').val(question);
+			if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }
 			if (typeof assistantAsk === 'function') { assistantAsk(panel); }
 		}
 	}).fail(function () { panel.removeAttr('thread_loading'); });
@@ -525,6 +536,7 @@ function assistantOpenConversation(name, title, question) {
 		if (topic) { open.data('topic', topic); }
 		if (question) {
 			open.find('.assistant_question').val(question);
+			if (typeof assistantGrowInput === 'function') { assistantGrowInput(open.find('.assistant_question')); }
 			if (typeof assistantAsk === 'function') { assistantAsk(open); }
 		}
 		return open;

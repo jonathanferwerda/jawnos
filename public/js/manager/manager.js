@@ -613,9 +613,46 @@ function jawnosPanelResizable(panel, keyOf) {
 			var highest = Math.max(limit, $(window).height() - h - bar);
 			top = Math.max(limit, Math.min(top, highest));
 			p.css({ left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto' });
+			if (typeof assistantGrowInput === 'function') { p.find('.assistant_question').each(function () { assistantGrowInput(this); }); }
 			jawnosPanelPosSave((typeof keyOf == 'function') ? keyOf(p) : keyOf, p);
 		}
 	});
+}
+
+// The associate's composer is one line until a question needs more: it grows
+// as the text wraps, up to five lines, then scrolls. The log above ends where
+// the row begins, so a grown composer never covers a reply.
+function assistantGrowInput(input) {
+	var box = (input && input.jquery) ? input : $(input);
+	if (!box.length) { return; }
+	var el = box[0];
+	var cs = window.getComputedStyle ? window.getComputedStyle(el) : null;
+	var line = cs ? parseFloat(cs.lineHeight) : 0;
+	if (!line || isNaN(line)) { line = ((cs && parseFloat(cs.fontSize)) || 13) * 1.35; }
+	var pad = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 12;
+	var border = cs ? (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0) : 2;
+	var min = (cs && parseFloat(cs.minHeight)) || 0;
+	var one = Math.max(line + pad + border, min);
+	var max = Math.max(one, line * 5 + pad + border);
+	el.style.height = 'auto';
+	var wanted = (el.scrollHeight || 0) + border;
+	el.style.height = Math.min(Math.max(wanted, one), max) + 'px';
+	el.style.overflowY = wanted > max + 0.5 ? 'auto' : 'hidden';
+	var panel = box.closest('.assistant_view');
+	var row = box.closest('.assistant_input_row');
+	var log = panel.find('.assistant_chat_log');
+	if (row.length && log.length) {
+		var rowHeight = row.outerHeight();
+		if (rowHeight > 0) { log.css('bottom', rowHeight + 'px'); }
+	}
+}
+
+// Pressing a panel lifts it over the other associates, the way a press raises a
+// window: the panels stack in press order, and a drag carries the one on top.
+function assistantRaise(panel) {
+	panel = (panel && panel.jquery) ? panel : $(panel);
+	if (!panel || !panel.length) { return; }
+	panel.css('z-index', ++jawnos_assistant_top);
 }
 
 function assistantOpenPanel(panel) {
@@ -638,7 +675,7 @@ function assistantOpenPanel(panel) {
 		panel.css('max-height', Math.max(180, $(window).height() - limit - bar - 16) + 'px');
 		if (!jawnosPanelPosRestore('guide:' + (panel.attr('conversation') || 'assistant'), panel)) {
 			var w = panel.outerWidth(), h = panel.outerHeight();
-			var left = Math.max(6, Math.min($(window).width() - w - 16, $(window).width() - w - 16));
+			var left = Math.max(0, Math.min($(window).width() - w - 16, $(window).width() - w - 16));
 			var top = Math.max(limit, Math.min($(window).height() - h - 70, Math.max(limit, $(window).height() - h - bar - 6)));
 			panel.css({ left: left + 'px', top: top + 'px', right: '', bottom: '' });
 		}
@@ -647,7 +684,8 @@ function assistantOpenPanel(panel) {
 		// open puts it back here, not wherever the opener would choose today
 		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 	}
-	panel.css('z-index', ++jawnos_assistant_top);
+	panel.find('.assistant_question').each(function () { assistantGrowInput(this); });
+	assistantRaise(panel);
 	// showing an associate is what the browser remembers: a reload brings this
 	// conversation back, wherever it was opened from (the taskbar, a window's
 	// question mark, a spawned panel). Closing it forgets it again.
@@ -751,11 +789,13 @@ function assistantAsk(panel) {
 	if (typeof helpConversationBye === 'function' && helpConversationBye(q)) {
 		input.val('');
 		assistantButtonLabel(panel);
+		assistantGrowInput(input);
 		if (assistantTalking(panel)) { assistantConversationEnd(panel); }
 		return;
 	}
 	input.val('');
 	assistantButtonLabel(panel);
+	assistantGrowInput(input);
 	// an associate scoped to an app keeps that app's topic for every turn; a plain
 	// associate drops a topic it picked up from a drop on the next question
 	if (!assistantTopicFor(assistantConversation(panel))) { panel.data('topic', ''); }

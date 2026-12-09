@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl templates/manager.html.ep public/css/manager.css
+# tests-for: public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/agents.js public/js/manager/coding/02_panels.js public/js/manager/keyboard.js perl/help/topics_functions.pl perl/help/topics_features.pl perl/help/topics_devices.pl templates/manager.html.ep public/css/manager.css
 # covers:    The floating panels - the dock's keyboard panels, the floating soft
 #            keyboard, the Guide associate, the Coding agent and the Agents list
 #            - are all sized by their edge or corner, and the size they were
@@ -7,7 +7,11 @@
 #            associate stands at the page's own level, not inside the button
 #            shelf, so its z-index and alignment are its own. An associate that
 #            was open is remembered by the browser, so a reload brings the same
-#            conversation back in the same place, like a window.
+#            conversation back in the same place, like a window. An associate
+#            opens at a fresh window's size (480x640), clamps to the glass on a
+#            small screen, and stacks in press order: a press raises it over the
+#            other associates. Its composer grows to five wrapped lines and then
+#            scrolls, and the log above follows the grown row.
 
 use strict;
 use warnings;
@@ -109,6 +113,28 @@ like($keyboard, qr/stop: function\(\) \{ keyboardPanelSave\(\$\(this\)\); \}/,
 	'the resize stop saves the new size');
 like($keyboard, qr/stop: function\(p\) \{\s*keyboardPanelSave\(\$\(this\)\);\s*\}/,
 	'the drag stop saves through the same helper');
+
+# --- an associate is a window: default size, press raises, composer grows -----
+like($manager_css, qr/\.assistant_view \{[^}]*width: 480px; height: 640px;/, 'an associate opens at the default window size');
+like($manager_css, qr/\.assistant_view \{[^}]*max-width: 100%/, 'a small screen clamps it like a window');
+like($manager_css, qr/\.assistant_view \{[^}]*box-sizing: border-box/, 'the border is counted in that size');
+like($manager, qr/function assistantRaise\(panel\)/, 'the raise helper exists');
+like($manager, qr/panel\.css\('z-index', \+\+jawnos_assistant_top\);/, 'the raise moves the panel up its own z band');
+like($guide, qr/\.on\('mousedown', '\.assistant_view'/, 'a press on an associate is the raise');
+like($guide, qr/assistantRaise\(panel\)/, 'the press raises the panel over the others');
+like($manager, qr/function assistantGrowInput\(input\)/, 'the composer grow helper exists');
+like($manager, qr/var max = Math\.max\(one, line \* 5 \+ pad \+ border\);/, 'the composer grows to five lines at most');
+like($manager, qr/el\.style\.overflowY = wanted > max \+ 0\.5 \? 'auto' : 'hidden';/, 'more than five lines scrolls');
+like($manager, qr/log\.css\('bottom', rowHeight \+ 'px'\);/, 'the log ends where the grown composer begins');
+like($manager, qr/panel\.find\('\.assistant_question'\)\.each\(function \(\) \{ assistantGrowInput\(this\); \}\);/, 'opening a panel sizes its composer');
+like($guide, qr/assistantGrowInput\(this\)/, 'typing grows the composer');
+like($template, qr/class="assistant_input_row"[^>]*min-height:46px/, 'the input row is a minimum, not a fixed height');
+like($template, qr/class="assistant_question"[\s\S]*?overflow-y:hidden/, 'the composer starts clipped to its lines');
+unlike($template, qr/class="assistant_question"[\s\S]*?max-height:32px/, 'the composer is not capped to one line');
+like($help, qr/opens at the same size as a fresh window/, 'the agents topic names the window size');
+like($help, qr/grows the box to five lines/, 'the agents topic explains the five-line composer');
+like($help, qr/stacks with the others: press one to bring it forward/, 'the agents topic explains bringing a panel forward');
+like($help, qr/chat panel that opens at a window\\'s size/, 'the help topic names the associate window size');
 
 # --- the guide explains it ---------------------------------------------------
 like($help, qr/Drag its edge or corner to size it/, 'the agents topic explains resizing');
