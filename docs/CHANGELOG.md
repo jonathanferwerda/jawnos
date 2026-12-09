@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4972 - stage: use the cursor set for the disabled mixer knob
+- guide: answer the usual time for more verbs and phrasings
 - v0.1.4971 - office: keep the PDF bytes when the renderer takes the buffer
 - v0.1.4970 - stage: save a NEC address/command as a named IR remote
 - v0.1.4969 - clock: wake the alarm loop for the alarm, not just the next appointment

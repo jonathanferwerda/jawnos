@@ -77,7 +77,7 @@
 	#stage .stage_mixer_strip .studio_strip_solo[aria-pressed="true"] { background: var(--runway-good, #2f7d4f); color: #fff; }
 	#stage .stage_mixer_knob { position: relative; width: 30px; height: 30px; flex: 0 0 30px; }
 	#stage .stage_mixer_knob .knob { width: 30px; height: 30px; aspect-ratio: 1 / 1; box-sizing: border-box; object-fit: contain; border-radius: 50%; clip-path: circle(50% at 50% 50%); transform: rotate(180deg); cursor: var(--jawnos-cursor-ns-resize, ns-resize); touch-action: none; }
-	#stage .stage_mixer_knob .knob.is_disabled { opacity: .4; cursor: not-allowed; }
+	#stage .stage_mixer_knob .knob.is_disabled { opacity: .4; cursor: var(--jawnos-cursor-not-allowed, not-allowed); }
 	#stage .stage_mixer_knob_control { display: none; }
 	.stage_mixer_knob_readout { position: absolute; display: none; z-index: 70000; padding: 1px 6px; background: var(--accent); color: var(--accent-ink, #fff); border-radius: 4px; font-size: 12px; pointer-events: none; }
 	</style>
