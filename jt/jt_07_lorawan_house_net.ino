@@ -602,7 +602,7 @@ static void house_maintain() {
   if (WiFi.status() != WL_CONNECTED || authorization.length() == 0) { return; }
   // Never open a TLS client while the microphone or speaker owns the radio and
   // the heap: a fallback can wait a few seconds, a dropped capture cannot.
-  if (isRecording || audio.isRunning() || voiceAwaitingReply) { return; }
+  if (isPlaying || say_stream_active || isRecording || audio.isRunning() || voiceAwaitingReply) { return; }
   bool down = ((int32_t)(millis() - homebase_down_until) < 0);
   uint32_t wait = down ? 15000 : 300000;
   if (house_last_scan != 0 && millis() - house_last_scan < wait) { return; }

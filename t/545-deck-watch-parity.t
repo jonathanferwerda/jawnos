@@ -1,4 +1,4 @@
-# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_06_ui_lora_keypad.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_11_chat_ble_net.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino
+# tests-for: jt/jt_01_globals_ble_house.ino jt/jt_03_setup.ino jt/jt_04_gps_wifi_helpers.ino jt/jt_05_loop.ino jt/jt_06_ui_lora_keypad.ino jt/jt_07_lorawan_house_net.ino jt/jt_09_mb_buttons_config.ino jt/jt_10_remote_auth.ino jt/jt_11_chat_ble_net.ino jt/jt_12_sleep_brightness.ino jt/jt_13_config_files.ino jt/jt_14_voice_notes_clips.ino jt/jt_15_voice_activation.ino
 # covers:    The deck catches up with the watch on four points. A now_me that
 #            arrives late cannot walk the deck's clock back, on either the BLE
 #            or the HTTP path. A pushed network joins from cold (mode set, old
@@ -34,6 +34,7 @@ my $jt_config  = read_file("$root/jt/jt_13_config_files.ino");
 my $jt_voice   = read_file("$root/jt/jt_14_voice_notes_clips.ino");
 my $jt_chat    = read_file("$root/jt/jt_11_chat_ble_net.ino");
 my $jt_keypad  = read_file("$root/jt/jt_06_ui_lora_keypad.ino");
+my $jt_say     = read_file("$root/jt/jt_15_voice_activation.ino");
 
 # --- 1. now_me may not walk the clock back (BLE and HTTP) --------------------
 for my $pair (
@@ -143,5 +144,25 @@ like($jt_house, qr/chat_text_writer\("Guide"/, 'a Guide reply is labelled Guide'
 like($jt_house, qr/https\.setTimeout\(30000\);/, 'a model turn gets a longer read deadline');
 like($jt_house, qr/https\.setConnectTimeout\(12000\);/, 'and a connect deadline');
 like($jt_keypad, qr{/teletype/guide\?message=}, 'the legacy key path can reach the Guide too');
+
+# --- 7. the Guide's spoken answer streams into the speaker -------------------
+# The reply arrives as say_audio parts while it is still being synthesized. The
+# deck used to collect the whole clip in PSRAM and write a WAV before playing,
+# which is what bogged it down; now a task drains a PSRAM stream buffer straight
+# into I2S0 while the Audio object is set aside, then rebuilds it.
+like($jt_globals, qr/static StreamBufferHandle_t say_stream/, 'the reply has a stream buffer');
+like($jt_say, qr/xStreamBufferCreateWithCaps\(cap, 128, MALLOC_CAP_SPIRAM\)/, 'allocated in PSRAM');
+like($jt_say, qr/xTaskCreatePinnedToCore\(say_playback_task, "SayStream"/, 'with a playback task');
+like($jt_say, qr/audio\.~Audio\(\)/, 'the Audio object is released for raw I2S');
+like($jt_say, qr/i2s_new_channel\(&chan_cfg, &say_i2s/, 'I2S0 is opened directly');
+like($jt_say, qr/xStreamBufferReceive\(say_stream/, 'the task drains the stream as it arrives');
+like($jt_say, qr/deck_audio_rebuild\(\)/, 'and the Audio object is rebuilt after');
+unlike($jt_say, qr/say_wav_write/, 'the reply is no longer written to flash first');
+like($jt_say, qr/\[say\] part %d took %u ms/, 'a slow part is timed for the serial log');
+like($jt_say, qr/underruns %u, max write %u ms, release %u, open %u/, 'and playback reports its underruns and setup cost');
+like($jt_loop, qr/say_release_requested && !say_stream_active/, 'loop() takes the Audio object down at a safe point');
+like($jt_loop, qr/if \(!say_stream_active\) \{/, 'and skips its own audio while the task owns the speaker');
+like($jt_loop, qr/busy = isPlaying \|\| say_stream_active/, 'the light-sleep guard knows about the stream');
+like($jt_loop, qr/!isPlaying && !say_stream_active/, 'and the voice listener waits for it');
 
  done_testing();

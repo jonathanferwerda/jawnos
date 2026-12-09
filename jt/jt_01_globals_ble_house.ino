@@ -1,3 +1,5 @@
+#include <freertos/stream_buffer.h>
+
 // The house version this image was built from. scripts/fw_version.py passes it
 // from the checkout's VERSION; the fallback keeps an IDE build compiling.
 #ifndef JAWN_FW_VERSION
@@ -155,9 +157,39 @@ static bool sayFetchWorkerOk = false;
 static void sayFetchWorker(void *pv);
 static volatile bool sayWifiReady = false;
 static volatile bool sayWifiPlaying = false;
+// The Guide's spoken answer, streamed as BLE say_audio parts. The parts go into
+// a PSRAM stream buffer while a playback task drains it into the speaker; the
+// Audio library has no raw-PCM input, so that task releases it for the duration
+// and drives I2S itself. The bounds are the watch's: 0.75 s of preload, 2 s at
+// most, and 4 s of quiet before a stream is called stalled.
+#define SAY_STREAM_MIN_BYTES 16384
+#define SAY_STREAM_MAX_BYTES 1048576
+#define SAY_STREAM_STALL_MS 4000
+#define SAY_PRELOAD_MIN 12000
+#define SAY_PRELOAD_MAX 32768
+static StreamBufferHandle_t say_stream = nullptr;
+static uint32_t say_stream_cap = 0;
+static volatile bool say_stream_last = false;
+static volatile bool say_stream_dead = false;
+static volatile bool say_stream_active = false;
+static volatile bool say_stream_started = false;
+static volatile uint32_t say_stream_rate = 8000;
+static volatile uint32_t say_stream_at = 0;
+static volatile uint32_t say_stream_preload = SAY_PRELOAD_MIN;
+// The playback task cannot destroy the Audio object while loop() is inside
+// audio.loop(), so it asks and loop() (the only other core-1 caller) takes it
+// down at a safe point, then says so.
+static volatile bool say_release_requested = false;
+static volatile bool say_audio_released = false;
+static volatile uint32_t say_release_ms = 0;
+// defined with the voice playback in jt_15; loop() takes the Audio object down
+static void deck_audio_release();
 // a manual recording is in flight (declared here because loop() reads it; the
 // recording code at the bottom owns it)
 static volatile bool isRecording = false;
+// the streamed reply's playback task owns the speaker (the watch's flag; loop()
+// and the listener stand aside for any playback)
+static volatile bool isPlaying = false;
 // Bluetooth (Nordic UART Service), ported from the watch. A saved config that
 // says "on" only sets btStartPending: bringing the stack up inside setup()
 // panicked the watch, and loop() starts it once the boot has settled.
@@ -561,6 +593,9 @@ static RTC_DATA_ATTR int brightnessLevel = 7;
 int vibrateLevel = 50;
 int volumeLevel = 5;
 Audio audio;
+// set when setPinout() succeeded; the streamed reply releases and rebuilds the
+// object, and a failed boot must not be destructed twice
+static bool deck_audio_ready = false;
 void lowPowerEnergyHandler();
 
 #define TOUCH_MODULES_GT911

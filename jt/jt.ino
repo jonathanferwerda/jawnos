@@ -39,6 +39,8 @@ using fs::File;
 // espressif__esp-tflite-micro. See voice_models.h.
 #include "voice_models.h"
 #include <driver/i2s_tdm.h>
+#include <driver/i2s_std.h>
+#include <new>
 #include "es7210.h"
 #include <Audio.h>
 #include "utilities.h"

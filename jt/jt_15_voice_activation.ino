@@ -144,6 +144,10 @@ static inline bool voice_ack_playing() {
 }
 
 static void voice_ack(bool wake) {
+  if (isPlaying || say_stream_active) {
+    deckLog("%s", "[voice] ack skipped (reply playing)");
+    return;
+  }
   if (audio.isRunning()) {
     deckLog("%s", "[voice] ack skipped (speaker busy)");
     return;   // something else owns the speaker
@@ -221,13 +225,11 @@ static void say_label_show(const String &t) {
 
 // The Guide's spoken answer. The server streams the reply's PCM as
 // {type:'say_audio', data:{seq,last,rate,total,audio}} parts (8 kHz mono s16 when
-// ffmpeg resampled it, else the synthesizer's own rate). The parts are held in
-// PSRAM and, when the last one lands, written as one WAV and played through the
-// speaker - so the answer is heard as well as read.
-static uint8_t *say_pcm = nullptr;
-static size_t say_pcm_len = 0, say_pcm_cap = 0;
-static uint32_t say_pcm_rate = 8000;
-
+// ffmpeg resampled it, else the synthesizer's own rate). The parts go into a
+// stream buffer as they arrive; a playback task drains it into the speaker, so
+// the first words are heard before the last part lands. The Audio library has no
+// raw-PCM input, so that task releases it (taking back I2S0) and rebuilds it
+// afterwards; every other reader of `audio` checks say_stream_active first.
 static int say_b64_val(char c) {
   if (c >= 'A' && c <= 'Z') { return c - 'A'; }
   if (c >= 'a' && c <= 'z') { return c - 'a' + 26; }
@@ -254,61 +256,266 @@ static size_t say_b64_decode(const char *s, size_t n, uint8_t *out, size_t cap) 
   return o;
 }
 
-// One WAV with the stream's own rate: finalize_wav_sizes() is fixed at the mic's
-// 16 kHz, which would mistune a spoken answer.
-static bool say_wav_write(const char *path, const uint8_t *pcm, size_t bytes, uint32_t rate) {
-  File f = store->open(path, FILE_WRITE);
-  if (!f) { return false; }
-  uint8_t h[44] = { 0 };
-  memcpy(h, "RIFF", 4); deck_wr32(h + 4, (uint32_t)(bytes + 36)); memcpy(h + 8, "WAVE", 4);
-  memcpy(h + 12, "fmt ", 4); deck_wr32(h + 16, 16);
-  deck_wr16(h + 20, 1); deck_wr16(h + 22, 1);
-  deck_wr32(h + 24, rate); deck_wr32(h + 28, rate * 2);
-  deck_wr16(h + 32, 2); deck_wr16(h + 34, 16);
-  memcpy(h + 36, "data", 4); deck_wr32(h + 40, (uint32_t)bytes);
-  f.write(h, 44);
-  f.write(pcm, bytes);
-  f.close();
+// The reply's I2S output. The Audio object is gone while this is open, so this
+// is the only writer on I2S0. Stereo 16-bit with the mono sample in both
+// channels: the deck's amp may listen to either slot, and duplicating is cheaper
+// than guessing which one it wants.
+static i2s_chan_handle_t say_i2s = nullptr;
+
+static bool say_i2s_open(uint32_t rate) {
+  i2s_chan_config_t chan_cfg = I2S_CHANNEL_DEFAULT_CONFIG(SPK_I2S_PORT, I2S_ROLE_MASTER);
+  chan_cfg.dma_desc_num = 6;
+  chan_cfg.dma_frame_num = 256;
+  if (i2s_new_channel(&chan_cfg, &say_i2s, NULL) != ESP_OK) { say_i2s = nullptr; return false; }
+  i2s_std_config_t cfg = {};
+  cfg.clk_cfg = I2S_STD_CLK_DEFAULT_CONFIG(rate);
+  cfg.slot_cfg = I2S_STD_PHILIPS_SLOT_DEFAULT_CONFIG(I2S_DATA_BIT_WIDTH_16BIT, I2S_SLOT_MODE_STEREO);
+  cfg.gpio_cfg.mclk = I2S_GPIO_UNUSED;
+  cfg.gpio_cfg.bclk = (gpio_num_t)BOARD_I2S_BCK;
+  cfg.gpio_cfg.ws = (gpio_num_t)BOARD_I2S_WS;
+  cfg.gpio_cfg.dout = (gpio_num_t)BOARD_I2S_DOUT;
+  cfg.gpio_cfg.din = I2S_GPIO_UNUSED;
+  esp_err_t err = i2s_channel_init_std_mode(say_i2s, &cfg);
+  if (err == ESP_OK) { err = i2s_channel_enable(say_i2s); }
+  if (err != ESP_OK) {
+    i2s_channel_disable(say_i2s);
+    i2s_del_channel(say_i2s);
+    say_i2s = nullptr;
+    return false;
+  }
   return true;
+}
+
+static void say_i2s_close() {
+  if (!say_i2s) { return; }
+  i2s_channel_disable(say_i2s);
+  i2s_del_channel(say_i2s);
+  say_i2s = nullptr;
+}
+
+static void deck_audio_release() {
+  if (!deck_audio_ready) { return; }
+  audio.~Audio();
+  deck_audio_ready = false;
+}
+
+static bool deck_audio_rebuild() {
+  if (deck_audio_ready) { return true; }
+  ::new (&audio) Audio();
+  bool ok = audio.setPinout(BOARD_I2S_BCK, BOARD_I2S_WS, BOARD_I2S_DOUT);
+  if (ok) {
+    audio.setVolume(volumeLevel);
+    deck_audio_ready = true;
+  }
+  else {
+    deckLog("%s", "[say] Audio rebuild failed");
+  }
+  return ok;
+}
+
+static void say_playback_task(void *pv) {
+  uint32_t rate = say_stream_rate ? say_stream_rate : 8000;
+  // Hold back until the cushion the first part named is in hand (or the sender
+  // has sent everything): speaking too early is what made the watch stutter.
+  uint32_t waited = millis();
+  while (!say_stream_last && say_stream &&
+         xStreamBufferBytesAvailable(say_stream) < say_stream_preload &&
+         millis() - waited < 4000 && !say_stream_dead) {
+    vTaskDelay(pdMS_TO_TICKS(20));
+  }
+  uint32_t preload = say_stream ? xStreamBufferBytesAvailable(say_stream) : 0;
+  // loop() owns every other audio call, so it takes the Audio object down at a
+  // safe point; this task waits for that acknowledgement before touching I2S0.
+  say_release_requested = true;
+  uint32_t rwait = millis();
+  while (!say_audio_released && millis() - rwait < 2500 && !say_stream_dead) {
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  if (!say_audio_released) {
+    deckLog("[say] playback release timeout");
+    say_stream_dead = true;
+    say_release_requested = false;
+    isPlaying = false;
+    say_stream_started = false;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+    if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    vTaskDelete(NULL);
+  }
+  uint32_t released = say_release_ms;
+  uint32_t t0 = millis();
+  bool opened = say_i2s_open(rate);
+  uint32_t open_ms = millis() - t0;
+  if (!opened) {
+    deckLog("[say] i2s open failed rate=%u (release %u ms)", (unsigned)rate, (unsigned)released);
+    say_stream_dead = true;
+    deck_audio_rebuild();
+    say_stream_active = false;
+    say_audio_released = false;
+    say_release_requested = false;
+    isPlaying = false;
+    say_stream_started = false;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+    if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    vTaskDelete(NULL);
+  }
+  uint8_t mono[512];
+  uint8_t stereo[1024];
+  uint32_t started = millis();
+  uint32_t first_at = 0;
+  uint32_t bytes = 0, underruns = 0, max_write = 0;
+  bool starved = false;
+  while (true) {
+    // The last part is empty by design: when it has arrived and the buffer is
+    // drained, stop now instead of waiting out the stall timeout.
+    if (say_stream_last && (!say_stream || xStreamBufferIsEmpty(say_stream))) {
+      break;   // the answer has arrived and played
+    }
+    size_t n = say_stream ? xStreamBufferReceive(say_stream, mono, sizeof(mono), pdMS_TO_TICKS(SAY_STREAM_STALL_MS)) : 0;
+    if (!n) {
+      if (say_stream_last && (say_stream ? xStreamBufferIsEmpty(say_stream) : true)) {
+        break;   // the answer has arrived and played
+      }
+      if (millis() - say_stream_at > 6000) { starved = true; break; }
+      underruns++;
+      continue;
+    }
+    size_t frames = n / 2;
+    int gain = volumeLevel;
+    if (gain < 0) { gain = 0; }
+    if (gain > 21) { gain = 21; }
+    for (size_t i = 0; i < frames; i++) {
+      int32_t s = ((int16_t)(((uint16_t)mono[i * 2 + 1] << 8) | mono[i * 2]));
+      s = (s * gain) / 21;
+      uint16_t u = (uint16_t)(int16_t)s;
+      stereo[i * 4] = (uint8_t)(u & 0xff);
+      stereo[i * 4 + 1] = (uint8_t)((u >> 8) & 0xff);
+      stereo[i * 4 + 2] = stereo[i * 4];
+      stereo[i * 4 + 3] = stereo[i * 4 + 1];
+    }
+    size_t out = frames * 4;
+    size_t written = 0;
+    uint32_t w0 = millis();
+    esp_err_t err = i2s_channel_write(say_i2s, stereo, out, &written, pdMS_TO_TICKS(1000));
+    uint32_t wms = millis() - w0;
+    if (wms > max_write) { max_write = wms; }
+    if (err != ESP_OK || written == 0) {
+      deckLog("[say] i2s write stopped err=%d written=%u", (int)err, (unsigned)written);
+      break;
+    }
+    if (!first_at) { first_at = millis(); }
+    bytes += n;
+  }
+  say_i2s_close();
+  deck_audio_rebuild();
+  uint32_t spent = millis() - started;
+  deckLog("[say] played %u bytes in %u ms%s (preload %u, first %u ms, underruns %u, max write %u ms, release %u, open %u)",
+          (unsigned)bytes, (unsigned)spent, starved ? " starved" : "",
+          (unsigned)preload, (unsigned)(first_at ? first_at - started : 0),
+          (unsigned)underruns, (unsigned)max_write, (unsigned)released, (unsigned)open_ms);
+  say_stream_dead = true;
+  if (say_stream) { xStreamBufferReset(say_stream); }
+  say_stream_started = false;
+  say_stream_active = false;
+  say_audio_released = false;
+  say_release_requested = false;
+  isPlaying = false;
+  if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+  vTaskDelete(NULL);
+}
+
+// Start the spoken answer: called from say_audio_add on the first part. loop()
+// has already yielded for this turn, so the task lives where LVGL and the rest
+// of the audio do.
+static void say_stream_play() {
+  if (isPlaying || isRecording) {
+    // Cannot speak now (the person is recording, or another reply is already
+    // playing): let the parts go instead of holding sound nobody will hear.
+    say_stream_dead = true;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+    return;
+  }
+  if (!say_stream) { return; }
+  // A chime or a WiFi clip owns the speaker for a moment: stop it so the spoken
+  // answer is not dropped just because a notification rang first.
+  if (audio.isRunning()) { audio.stopSong(); }
+  say_stream_dead = false;
+  isPlaying = true;
+  // If the task cannot be created, isPlaying would stay set with nothing left
+  // to clear it - and the listener stands aside for any playback, so voice
+  // would go quietly deaf until the next reboot. Clear it here instead.
+  if (xTaskCreatePinnedToCore(say_playback_task, "SayStream", 5120, NULL, 2, NULL, 1) != pdPASS) {
+    deckLog("%s", "[say] playback task could not start");
+    isPlaying = false;
+    say_stream_dead = true;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+  }
 }
 
 static void say_audio_add(JSONVar d) {
   uint32_t rate = (uint32_t)(int)d["rate"];
   if (rate < 4000 || rate > 96000) { rate = 8000; }
   uint32_t total = (uint32_t)(int)d["total"];
+  int seq = (int)d["seq"];
   bool last = ((int)d["last"]) != 0;
-  if (!say_pcm) {
-    size_t cap = total ? (size_t)total : (size_t)262144;
-    if (cap < 16384) { cap = 16384; }
-    if (cap > 1048576) { cap = 1048576; }
-    say_pcm = (uint8_t *)ps_malloc(cap);
-    if (!say_pcm) { say_pcm = (uint8_t *)malloc(cap); }
-    say_pcm_len = 0;
-    say_pcm_cap = say_pcm ? cap : 0;
-    say_pcm_rate = rate;
+  uint32_t t0 = millis();
+  if (seq <= 0 || !say_stream) {
+    size_t cap = total ? (size_t)total : 262144;
+    if (cap < SAY_STREAM_MIN_BYTES) { cap = SAY_STREAM_MIN_BYTES; }
+    if (cap > SAY_STREAM_MAX_BYTES) { cap = SAY_STREAM_MAX_BYTES; }
+    // Keep the buffer between replies, but grow it when a longer answer asks
+    // for more room than the last one did.
+    if (say_stream && cap > say_stream_cap) {
+      vStreamBufferDelete(say_stream);
+      say_stream = nullptr;
+      say_stream_cap = 0;
+    }
+    if (say_stream) {
+      xStreamBufferReset(say_stream);
+    }
+    else {
+      say_stream = xStreamBufferCreateWithCaps(cap, 128, MALLOC_CAP_SPIRAM);
+      if (!say_stream) { say_stream = xStreamBufferCreate(cap, 128); }
+      say_stream_cap = say_stream ? cap : 0;
+      deckLog("[say] stream buffer %u bytes (total %u)%s", (unsigned)cap, (unsigned)total,
+              say_stream ? "" : " allocation failed");
+      if (!say_stream) { return; }
+    }
+    say_stream_last = false;
+    say_stream_dead = false;
+    say_stream_started = false;
+    say_stream_rate = rate;
+    uint32_t pre = total ? total : SAY_PRELOAD_MIN;
+    if (pre < SAY_PRELOAD_MIN) { pre = SAY_PRELOAD_MIN; }
+    if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+    say_stream_preload = pre;
+    say_stream_at = millis();
   }
   const char *a = (const char *)d["audio"];
-  if (say_pcm && a && say_pcm_len < say_pcm_cap) {
-    say_pcm_len += say_b64_decode(a, strlen(a), say_pcm + say_pcm_len, say_pcm_cap - say_pcm_len);
-  }
-  if (!last) { return; }
-  if (say_pcm && say_pcm_len > 8 && !isRecording && !audio.isRunning()) {
-    if (say_wav_write("/jawn/say.wav", say_pcm, say_pcm_len, say_pcm_rate)) {
-      audio.setVolume(volumeLevel);
-      bool ok = audio.connecttoFS(*store, "/jawn/say.wav");
-      audio.setVolume(volumeLevel);
-      deckLog("[voice] answer spoken (%u bytes @ %u Hz): %d",
-              (unsigned)say_pcm_len, (unsigned)say_pcm_rate, (int)ok);
+  if (a && say_stream && !say_stream_dead) {
+    // 512 bytes of PCM is the sender's part size; 768 covers its base64 and
+    // leaves the decode a static buffer instead of an allocation per part.
+    static uint8_t dec[768];
+    size_t declen = say_b64_decode(a, strlen(a), dec, sizeof(dec));
+    if (declen) {
+      size_t sent = xStreamBufferSend(say_stream, dec, declen, 0);
+      if (sent < declen) {
+        deckLog("[say] part %d dropped %u of %u bytes (buffer full)",
+                seq, (unsigned)(declen - sent), (unsigned)declen);
+      }
+      say_stream_at = millis();
     }
   }
-  else if (say_pcm && say_pcm_len > 8) {
-    deckLog("[voice] answer audio skipped (recording=%d playing=%d)",
-            (int)isRecording, (int)audio.isRunning());
+  if (last) { say_stream_last = true; }
+  uint32_t dt = millis() - t0;
+  if (dt > 25) {
+    deckLog("[say] part %d took %u ms (%u bytes, %u queued)", seq, (unsigned)dt,
+            (unsigned)strlen(a ? a : ""),
+            (unsigned)(say_stream ? xStreamBufferBytesAvailable(say_stream) : 0));
   }
-  if (say_pcm) { free(say_pcm); }
-  say_pcm = nullptr;
-  say_pcm_len = 0;
-  say_pcm_cap = 0;
+  if (!say_stream_started) {
+    say_stream_started = true;
+    say_stream_play();
+  }
 }
 
 // Fetch a WiFi reply WAV the server announced. The URL was handed over from
@@ -422,7 +629,7 @@ static void deckVoiceListenTask(void *pv) {
       vTaskDelay(pdMS_TO_TICKS(100));
       continue;
     }
-    if (isRecording || (audio.isRunning() && !voice_ack_playing())) {
+    if (isRecording || isPlaying || say_stream_active || (audio.isRunning() && !voice_ack_playing())) {
       // a manual record or playback owns the microphone: hold without reading,
       // so the two never slice the same DMA buffer. The listener's own beep is
       // the exception: it is on the speaker bus, and the wake word has already
@@ -443,7 +650,7 @@ static void deckVoiceListenTask(void *pv) {
     uint32_t rec_ms = 0, silence_ms = 0, pcm_bytes = 0;
 
     while (voiceListening) {
-      if (isRecording || (audio.isRunning() && !voice_ack_playing())) { aborted = true; break; }
+      if (isRecording || isPlaying || say_stream_active || (audio.isRunning() && !voice_ack_playing())) { aborted = true; break; }
       size_t got = 0;
       if (i2s_channel_read(mic_rx_handle, buf, MIC_TDM_BUFFER_BYTES, &got, 100) != ESP_OK
           || got < MIC_TDM_SLOTS * 2) {

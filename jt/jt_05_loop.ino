@@ -305,7 +305,8 @@ void jawn_loop() {
           // timeout), not here: the words arrive before the sound
         }
         else if (mtype == "say_audio") {
-          // the Guide's spoken answer in PCM parts; the last one plays it
+          // the Guide's spoken answer in PCM parts; the playback task starts on
+          // the first one and drains them into the speaker while more arrive
           say_audio_add(btMsg["data"]);
         }
         else if (mtype == "say_audio_ready") {
@@ -431,8 +432,8 @@ void jawn_loop() {
   // the panel's voice setting: keep a listener armed for a model we have, and
   // hold while a manual record or playback owns the microphone (the listener
   // task also stands aside itself; this is what re-arms it afterwards)
-  if (voiceCaptureEnabled && !voiceTaskAlive && !isRecording && !audio.isRunning()
-      && !voiceAwaitingReply) {
+  if (voiceCaptureEnabled && !voiceTaskAlive && !isRecording && !isPlaying && !say_stream_active
+      && !audio.isRunning() && !voiceAwaitingReply) {
     deckVoiceListenStart();
   }
 
@@ -527,34 +528,46 @@ void jawn_loop() {
       }
     }
   }
-  if (sayWifiReady && !isRecording && !audio.isRunning()) {
-    sayWifiReady = false;
-    sayWifiPlaying = true;
-    audio.setVolume(volumeLevel);
-    bool ok = audio.connecttoFS(*store, "/jawn/reply.wav");
-    audio.setVolume(volumeLevel);
-    deckLog("[voice] answer pulled over WiFi (%d)", (int)ok);
-    if (!ok) {
-      sayWifiPlaying = false;
-      if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
-    }
+  // A streamed reply asked for the Audio object so its playback task can drive
+  // I2S0. Take it down here, where audio.loop() is not on the stack, and tell
+  // the task it may open the channel.
+  if (say_release_requested && !say_stream_active) {
+    say_stream_active = true;
+    uint32_t r0 = millis();
+    deck_audio_release();
+    say_release_ms = millis() - r0;
+    say_audio_released = true;
   }
-  if (audio.isRunning()) {
-    audio.loop();
-    audioWasRunning = true;
-  }
-  else if (audioWasRunning) {
-    audioWasRunning = false;
-    voiceAckUntil = 0;   // the acknowledgment beep (or a reply) has finished
-    deckLog("[mic] playback finished (or gave up)");
-    if (sayWifiPlaying) {
-      sayWifiPlaying = false;
-      store->remove("/jawn/reply.wav");
+  if (!say_stream_active) {
+    if (sayWifiReady && !isRecording && !isPlaying && !audio.isRunning()) {
+      sayWifiReady = false;
+      sayWifiPlaying = true;
+      audio.setVolume(volumeLevel);
+      bool ok = audio.connecttoFS(*store, "/jawn/reply.wav");
+      audio.setVolume(volumeLevel);
+      deckLog("[voice] answer pulled over WiFi (%d)", (int)ok);
+      if (!ok) {
+        sayWifiPlaying = false;
+        if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+      }
     }
-    // the Guide's answer has been said: the screen may time out again from now
-    if (voiceAwaitingReply) {
-      voiceAwaitingReply = false;
-      buttonMillis = millis();
+    if (audio.isRunning()) {
+      audio.loop();
+      audioWasRunning = true;
+    }
+    else if (audioWasRunning) {
+      audioWasRunning = false;
+      voiceAckUntil = 0;   // the acknowledgment beep (or a reply) has finished
+      deckLog("[mic] playback finished (or gave up)");
+      if (sayWifiPlaying) {
+        sayWifiPlaying = false;
+        store->remove("/jawn/reply.wav");
+      }
+      // the Guide's answer has been said: the screen may time out again from now
+      if (!isPlaying && voiceAwaitingReply) {
+        voiceAwaitingReply = false;
+        buttonMillis = millis();
+      }
     }
   }
 
@@ -893,7 +906,7 @@ void jawn_loop() {
     buttonMillis = millis();
     // a reply that never comes must not hold the panel on for ever; while it is
     // actually being spoken the hold continues
-    if (!audio.isRunning() && millis() - voiceAwaitingSince > 30000) {
+    if (!isPlaying && !say_stream_active && !audio.isRunning() && millis() - voiceAwaitingSince > 30000) {
       voiceAwaitingReply = false;
       buttonMillis = millis();
     }
@@ -933,7 +946,7 @@ void jawn_loop() {
     // recorded or played (or an answer still on its way) keeps the deck awake -
     // light sleep would stall the microphone and the network fetch.
     if (lightSleep) {
-      bool busy = isRecording || audio.isRunning() || sayFetchRunning ||
+      bool busy = isPlaying || say_stream_active || isRecording || audio.isRunning() || sayFetchRunning ||
                   voiceRecording || voiceAwaitingReply;
       if (!busy) {
         deck_low_power_sleep();

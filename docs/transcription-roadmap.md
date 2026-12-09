@@ -121,9 +121,11 @@ What remains is operational, not transcription accuracy: R6–R8 below.
   same stream through SoX `play -t raw -`; a machine with no player sends
   `speech_start`/`speech_chunk`/`speech_end` to the browser, which schedules the PCM with
   Web Audio. A streamed clip cannot know its final length, so the BLE `total` is a generous
-  upper-bound estimate (both firmwares clamp it). The watch plays the parts as they arrive;
-  the deck still buffers to the last part, so streaming there overlaps transfer with
-  synthesis. `reply_pcm_8k` remains the collecting form for the WiFi WAV and the tests.
+  upper-bound estimate (both firmwares clamp it). The watch and the deck play the parts as
+  they arrive; the deck sets its `Audio` object aside for the duration, drives I2S0 directly,
+  and rebuilds the object afterwards. Its serial log names the buffer size, a part that takes
+  over 25 ms, and the playback's preload, underruns, and Audio release/open cost.
+  `reply_pcm_8k` remains the collecting form for the WiFi WAV and the tests.
 
 ### R1 — Vendor sherpa and prove it (the gate) — **done 2026-11-27**
 

@@ -248,6 +248,7 @@ static void micCaptureTask(void *pvParameters) {
 }
 
 static void micRecordToggle(lv_event_t *e) {
+  if (isPlaying || say_stream_active) { return; }
   lv_obj_t *btn = lv_event_get_target_obj(e);
   lv_obj_t *label = lv_obj_get_child(btn, 0);
   if (isRecording) {
@@ -335,7 +336,7 @@ static void serialSlotSet(String args) {
 }
 
 static void recordingPlay(lv_event_t *e) {
-  if (isRecording) {
+  if (isPlaying || say_stream_active || isRecording) {
     return;
   }
   if (!store->exists(WAV_FILE_PATH.c_str())) {

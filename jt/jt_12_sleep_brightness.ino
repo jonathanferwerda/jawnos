@@ -297,7 +297,7 @@ static void volume_event_cb(lv_event_t *e)
   lv_snprintf(buf, sizeof(buf), "%d%%", (int)lv_slider_get_value(slider));
   uint8_t level = (uint8_t)lv_slider_get_value(slider);
   volumeLevel = level;
-  audio.setVolume(volumeLevel);
+  if (!say_stream_active) { audio.setVolume(volumeLevel); }
 
   setMasterVolume(level);
 }

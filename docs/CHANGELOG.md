@@ -48,6 +48,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5054 - deck: stream the Guide's reply into the speaker as it arrives
 - v0.1.5034 - persona: helper and guardian grants, and a read-only audit
 - v0.1.5014 - office: grid styles, merges, freeze panes and column widths
 - v0.1.5013 - music: decode chapter frames off the request and cache them by a safe name

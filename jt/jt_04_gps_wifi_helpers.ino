@@ -380,12 +380,14 @@ void notification_display(String title, String notification) {
   pmuIrq = false;
  
 
-  bool findMp3 = audio.connecttoFS(*store, "/jawn/ding.mp3");
-  if (findMp3 == false && homebaseIP) {
-    String request = "https://" + homebaseIP + "/watch/asset?filename=/sounds/notifications/ding.mp3";
-    Serial.println(request);
-    https_download(*store, request, "/jawn/ding.mp3");
-    findMp3 = audio.connecttoFS(*store, "/jawn/ding.mp3");
+  if (!isPlaying && !say_stream_active) {
+    bool findMp3 = audio.connecttoFS(*store, "/jawn/ding.mp3");
+    if (findMp3 == false && homebaseIP) {
+      String request = "https://" + homebaseIP + "/watch/asset?filename=/sounds/notifications/ding.mp3";
+      Serial.println(request);
+      https_download(*store, request, "/jawn/ding.mp3");
+      findMp3 = audio.connecttoFS(*store, "/jawn/ding.mp3");
+    }
   }
 }
 

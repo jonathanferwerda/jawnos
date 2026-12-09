@@ -765,7 +765,7 @@ void jawn_setup() {
   // new recording all come out as 0-byte files on a full filesystem.
   pruneRecordings(12);
   deckLog("[fs] free after prune: %u bytes", (unsigned)store_free_bytes());
-  audio.setPinout(BOARD_I2S_BCK, BOARD_I2S_WS, BOARD_I2S_DOUT);
+  deck_audio_ready = audio.setPinout(BOARD_I2S_BCK, BOARD_I2S_WS, BOARD_I2S_DOUT);
   audio.setVolume(10);
 //  audio.connecttoFS(SD, "ding.mp3");
   speakerSelfTest();
