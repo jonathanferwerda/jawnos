@@ -83,11 +83,13 @@ source `updated_at` the index has seen), `built_at`, `count`, and `build_ms`.
 
 `jawncode_index_fts` is an optional FTS5 table over the same searchable text
 (`name`, `words`, `"desc"`, `app`, `grp`, and the declared `surfaces`). It is
-contentful, so it stores its own copy and a delete by name is exact; the
-`unicode61` tokenizer matches the words and tokens the term map already uses.
-The table and every shadow table it creates (`jawncode_index_fts_data`,
-`_idx`, `_content`, `_docsize`, `_config`) are named in `$gb::forbidden`,
-so the sync and backup rail never sees them.
+contentful, so it stores its own copy and a delete by name is exact. The
+`unicode61` tokenizer folds diacritics, and the term map and scorer fold text the
+same way (lowercase, NFD, combining marks stripped, split on anything that is not
+a letter or number), so `café` and `cafe` index and query as the same token. The
+table and every shadow table it creates (`jawncode_index_fts_data`, `_idx`,
+`_content`, `_docsize`, `_config`) are named in `$gb::forbidden`, so the sync and
+backup rail never sees them.
 
 `database/schema.sql` creates it; the boot migration does the same behind an
 eval, fills a fresh mirror from an index that already has rows, and logs a miss
@@ -100,25 +102,42 @@ The index code keeps it in step **explicitly**, not with triggers:
   index write,
 - `_jawncode_index_row_delete` removes the name,
 - `_jawncode_index_clear` empties the whole mirror, and
-- a full `jawncode_index_refresh(full => 1)` is that clear followed by the active
-  rows.
+- a full `jawncode_index_refresh(full => 1)` is that clear, the active rows, and
+  a best-effort `INSERT INTO ... VALUES('optimize')` so the next `MATCH` reads
+  merged segments.
 
-A missing or broken mirror is a no-op on every write, never an error.
+Availability is cached per process (the cache is keyed by the database path and
+`PRAGMA schema_version`, so a dropped or created mirror is re-probed; the
+`$JAWNCODE_INDEX_FTS` hook bypasses the cache). A missing or broken mirror is a
+no-op on every write, never an error. A mirror write that does fail is counted
+and logged once per process, and the next cold read heals it rather than losing
+the row forever.
 
-`jawncode_index_search` uses the mirror when it answers: each term is quoted and
-OR'd into one `MATCH`, the matching names map back to the snapshot's compact
-rows, and the existing surface/app filters, score and limit run unchanged. When
-the mirror is absent, the term list is empty, or a MATCH errors or returns
-nothing, search takes the in-memory term map. `jawncode_index_fts_available`
-reports the path; `$JAWNCODE_INDEX_FTS` (a test hook) forces it on or off.
+`jawncode_index_search` unions the two candidate sources. Each term is quoted
+and OR'd into one `MATCH`; the mirror's names are ordered by
+`bm25(jawncode_index_fts)` (best first) and capped at 500, so a broad term keeps
+its best rows. Those names map back to the snapshot's compact rows, and the
+term-map hits for the same terms are added to the same set (deduped by name).
+The mirror therefore narrows candidates but never subtracts a row the map can
+still find: a partially stale mirror is harmless. An absent or broken mirror
+contributes nothing and the map (or the full scan) answers; an empty term list
+still returns every filtered row. The surface/app filters, score and limit run
+unchanged. `jawncode_index_fts_available` reports the path;
+`$JAWNCODE_INDEX_FTS` (a test hook) forces it on or off.
 
 The mirror narrows candidates; it never changes the compact row shape or the
 ranking. `jawncode_index_status` reports `fts_present`, `fts_rows` and
-`fts_in_sync`, and `scripts/jawncode_index_status.pl` prints them. The term map is
-still the fallback, so a few hundred compact rows need no index at all. Benchmark
-note: the mirror's win is a narrowed candidate set from one `MATCH` that survives
-a restart, not a change to the prompt budget; `scripts/jawncode_bench.pl` still
-measures the prompt paths, and t/761 remains the line/char contract.
+`fts_in_sync`, and `scripts/jawncode_index_status.pl` prints them. `fts_in_sync`
+compares content, not just counts: every `jawncode_index` row must have an
+identical FTS row on all mirrored columns (name, words, `"desc"`, app, grp,
+surfaces) and the mirror must hold no extra name, so a same-count content drift
+is out of sync. A cold `jawncode_index_snapshot` read heals an out-of-sync
+mirror with one `jawncode_index_refresh(full => 1)` (guarded so a permanently
+broken mirror is not rebuilt on every call). The term map is still the fallback,
+so a few hundred compact rows need no index at all. Benchmark note: the mirror's
+win is a narrowed candidate set from one `MATCH` that survives a restart, not a
+change to the prompt budget; `scripts/jawncode_bench.pl` still measures the
+prompt paths, and t/761 remains the line/char contract.
 
 ### `jawncode_index_refresh(%opts)`
 
@@ -136,6 +155,9 @@ my $f = subs::jawncode_index_refresh(full => 1); # clear and rebuild
   withdrawn definition leaves the index.
 - Records the new watermark, build time and count in the meta row. A first run
   with no definitions still writes the meta, so the next read is not a rebuild.
+- After a full rebuild it optimizes the mirror (best effort) and re-arms the
+  read-heal guard, so a later read can heal drift at the same source watermark
+  again.
 
 ### Reconciliation between machines
 
@@ -167,10 +189,13 @@ my $snap = subs::jawncode_index_snapshot();
 
 Returns the compact rows with no `source` and no `compiled`. It prefers the
 local index; if the index is empty, behind the table, or from another schema, it
-refreshes once and retries. If the index tables are unavailable (an old install,
-a test double), it falls back to compact rows built from the merged table rows,
-plus any legacy manifest rows the table does not have. `by_term` is an inverted
-term map over name, words, desc, app, group and the declared surfaces.
+refreshes once and retries. On a cold read it also heals the FTS mirror when the
+mirror is present and out of sync (one guarded full rebuild, then the snapshot
+is rebuilt). If the index tables are unavailable (an old install, a test
+double), it falls back to compact rows built from the merged table rows, plus
+any legacy manifest rows the table does not have. `by_term` is an inverted term
+map over name, words, desc, app, group and the declared surfaces, folded the same
+way the mirror tokenizes.
 
 ### `jawncode_index_search($terms, $opts)`
 
@@ -180,7 +205,8 @@ my $hits = subs::jawncode_index_search(['mail', 'folder'],
 ```
 
 - `$terms` is an arrayref of lowercase words. `$opts` is
-  `{ surface, app, limit }`, all optional.
+  `{ surface, app, limit }`, all optional. Terms are folded (lowercase, NFD,
+  combining marks stripped) before matching, so `cafe` and `café` agree.
 - `surface` keeps only rows whose `surfaces` include it; `app` keeps only rows
   whose `app` matches exactly.
 - Ranking weights an exact `name` match highest, then a name token, the words,
@@ -188,10 +214,11 @@ my $hits = subs::jawncode_index_search(['mail', 'folder'],
   ties sort by name.
 - Returns an arrayref of compact rows, best first, at most `limit` (default 20,
   capped at 50). An empty term list returns the filtered rows in name order.
-- It never decodes a compiled bundle. The FTS5 mirror (when present) or the
-  inverted term map narrows the candidates; a mirror that is absent or answers
-  nothing falls back to the map, and a term the map cannot find falls back to a
-  linear scan.
+- It never decodes a compiled bundle. The candidate names are the union of the
+  FTS5 mirror's matches and the inverted term map's matches, so a partially
+  stale mirror narrows without hiding a row; a mirror that is absent or broken
+  contributes nothing, and a term the map cannot find falls back to a linear
+  scan.
 
 ### `jawncode_index_get($name)`
 
@@ -219,9 +246,10 @@ my $t = subs::jawncode_index_status({ refresh => 1 });
 active merged definitions, `indexed_rows` the local index. `stale` is true when
 the meta is missing, from another schema, behind the table's watermark, or the
 indexed count differs from the table's. `fts_present` is true when the optional
-mirror exists, `fts_rows` its row count, and `fts_in_sync` when that count
-matches `indexed_rows`. `scripts/jawncode_index_status.pl`
-prints it (`--json`, `--refresh`); it exits 1 when the index is stale.
+mirror exists, `fts_rows` its row count, and `fts_in_sync` when every index row
+has an identical mirror row and the mirror has no extra name (a content check,
+not just a count). `scripts/jawncode_index_status.pl` prints it (`--json`,
+`--refresh`); it exits 1 when the index is stale.
 
 ### `agent_tool_active_definitions()`
 

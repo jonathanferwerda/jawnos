@@ -5,8 +5,11 @@
 #            updates it and a disable removes the row; a full clear and rebuild
 #            restore it; the FTS and term-map paths return the same set and the
 #            same best row for a sample corpus; status reports presence and
-#            sync; and the term-map path still answers when the table is dropped.
-#            Fixtures only - a throwaway database, no real data.
+#            sync (including same-count content drift); a cold read heals a
+#            drifted mirror; a partially stale mirror narrows candidates without
+#            subtracting a row the term map finds; diacritics fold the same on
+#            both paths; and the term-map path still answers when the table is
+#            dropped. Fixtures only - a throwaway database, no real data.
 
 use strict;
 use warnings;
@@ -70,6 +73,10 @@ my @CORPUS = (
 	  app => 'home',  group => 'house', surfaces => [ 'guide' ] },
 	{ name => 'epsilon_timer',     words => 'set a timer',      desc => 'countdown alarm',
 	  app => 'clock', group => 'time',  surfaces => [ 'guide' ] },
+	{ name => 'zeta_cafe',         words => 'brew café',       desc => 'café drinks',
+	  app => 'kitchen', group => 'food', surfaces => [ 'guide' ] },
+	{ name => 'eta_cafe',          words => 'brew cafe',       desc => 'coffee shop',
+	  app => 'kitchen', group => 'food', surfaces => [ 'guide' ] },
 );
 
 sub compiled_for {
@@ -96,7 +103,7 @@ sub spec_json_for {
 my $dir = tempdir(CLEANUP => 1);
 mkdir "$dir/database" or die "mkdir fixture database: $!";
 my $db_file = "$dir/database/jawnos.db";
-my $dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', { RaiseError => 1, PrintError => 0 });
+my $dbh = DBI->connect("dbi:SQLite:dbname=$db_file", '', '', { RaiseError => 1, PrintError => 0, sqlite_unicode => 1 });
 
 $dbh->do(q{
 	create table agent_tools (
@@ -264,6 +271,55 @@ reset_snapshot();
 my $rebuilt = subs::jawncode_index_refresh(full => 1);
 is($rebuilt->{'count'}, $ACTIVE, 'the rebuilt index has the active rows');
 is(fts_count(), $ACTIVE, 'and the rebuilt mirror matches it');
+
+# ---- same-count content drift is not in sync ------------------------------
+{
+	reset_snapshot();
+	subs::jawncode_index_refresh(full => 1);
+	my $before = fts_count();
+	subs::db_query('update jawncode_index_fts set words = ? where name = ?',
+		'totally different words', 'beta_mail');
+	is(fts_count(), $before, 'a tampered mirror row keeps the same row count');
+	my $drift = subs::jawncode_index_status();
+	is($drift->{'fts_rows'}, $drift->{'indexed_rows'}, 'the counts still agree');
+	is($drift->{'fts_in_sync'}, 0, 'same-count content drift is reported out of sync');
+
+	# ---- a cold read heals the drift --------------------------------------
+	reset_snapshot();
+	subs::jawncode_index_snapshot();
+	my $healed = subs::jawncode_index_status();
+	is($healed->{'fts_in_sync'}, 1, 'a cold read rebuilds and heals the mirror');
+	is(fts_row('beta_mail')->{'words'}, 'count mail', 'the indexed words are restored');
+}
+
+# ---- a partial mirror narrows but never subtracts (union) ----------------
+{
+	reset_snapshot();
+	subs::jawncode_index_snapshot();   # warm the cache so the next read does not heal
+	subs::db_query('delete from jawncode_index_fts where name = ?', 'gamma_mail_voice');
+	ok(!fts_row('gamma_mail_voice'), 'the mirror lost one row');
+	my $hits = subs::jawncode_index_search([ 'mail', 'aloud' ]);
+	is_deeply(names_of($hits), [ 'gamma_mail_voice', 'beta_mail' ],
+		'a multi-term search still finds the row the mirror dropped');
+	is(subs::jawncode_index_status()->{'fts_in_sync'}, 0,
+		'a warm read did not quietly rebuild the mirror');
+	reset_snapshot();
+	subs::jawncode_index_snapshot();
+	is(subs::jawncode_index_status()->{'fts_in_sync'}, 1,
+		'the next cold read heals the deleted mirror row');
+}
+
+# ---- diacritics fold the same on both paths ------------------------------
+for my $q ([ 'cafe' ], [ 'café' ]) {
+	for my $hook (0, 1) {
+		reset_snapshot();
+		local $subs::JAWNCODE_INDEX_FTS = $hook;
+		my @got = @{ names_of(subs::jawncode_index_search($q, { limit => 50 })) };
+		my $label = join(' ', @{$q});
+		ok((grep { $_ eq 'zeta_cafe' } @got), "query '$label' finds the café row on path $hook");
+		ok((grep { $_ eq 'eta_cafe' } @got), "query '$label' finds the cafe row on path $hook");
+	}
+}
 
 # ---- the term map still answers when the table is dropped ---------------
 subs::db_query('drop table jawncode_index_fts');

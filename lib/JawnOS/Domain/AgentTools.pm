@@ -20,9 +20,11 @@ use utf8;
 
 use Cwd ();
 use Digest::SHA qw(sha256_hex);
+use Encode ();
 use File::Basename ();
 use JSON::PP ();
 use Time::HiRes ();
+use Unicode::Normalize qw(NFD);
 use Mojo::JSON qw(decode_json encode_json);
 
 # The repo this tree's tools describe. __FILE__ is <repo>/lib/JawnOS/Domain/
@@ -1860,8 +1862,34 @@ sub agent_tool_active_definitions {
 # with the request-scoped setting memo. It holds compact rows only: no compiled
 # bundle is ever decoded to build it.
 
+# Fold text the way the mirror's unicode61 tokenizer sees it: lowercase, NFD,
+# strip combining marks, then split on anything that is not a letter or number.
+# "café" and "cafe" therefore index and query as the same token.
+my $jawncode_fold = sub {
+	my ($text) = @_;
+	return '' unless defined $text && !ref $text;
+	my $s = $text;
+	# DBD::SQLite may hand back bytes; NFD needs characters. A byte string that
+	# is not valid UTF-8 is left as-is rather than guessed at.
+	if (!utf8::is_utf8($s)) {
+		my $decoded = eval { Encode::decode('UTF-8', $s, Encode::FB_CROAK) };
+		$s = $decoded if defined $decoded;
+	}
+	$s = lc $s;
+	$s = NFD($s);
+	$s =~ s/\p{Mn}+//g;
+	return $s;
+};
+
+my $jawncode_tokens = sub {
+	my ($text) = @_;
+	my $folded = $jawncode_fold->($text);
+	return grep { length } split /[^\p{L}\p{N}]+/, $folded;
+};
+
 # The compact terms one row is searchable by: its name, words, desc, app and
-# group, each whole and as tokens, plus its declared surfaces. Lowercased.
+# group, each whole and as tokens, plus its declared surfaces. Folded so the
+# term map and the unicode61 mirror agree about a token.
 sub _jawncode_row_terms {
 	my ($row) = @_;
 	return () unless ref $row eq 'HASH';
@@ -1869,34 +1897,38 @@ sub _jawncode_row_terms {
 	foreach my $field (qw(name words desc app group)) {
 		my $value = $row->{$field};
 		next unless defined $value && !ref $value;
-		$value = lc $value;
-		$term{$value} = 1 if length $value;
-		foreach my $token (split /[^a-z0-9]+/, $value) {
+		my $folded = $jawncode_fold->($value);
+		$term{$folded} = 1 if length $folded;
+		foreach my $token ($jawncode_tokens->($value)) {
 			$term{$token} = 1 if length $token;
 		}
 	}
 	foreach my $surface ( @{ ref $row->{'surfaces'} eq 'ARRAY' ? $row->{'surfaces'} : [] } ) {
 		next unless defined $surface && !ref $surface && length $surface;
-		$term{ lc $surface } = 1;
+		my $folded = $jawncode_fold->($surface);
+		$term{$folded} = 1 if length $folded;
 	}
 	return keys %term;
 }
 
 # A row's match score: an exact name outranks a name token, which outranks the
 # words, the description, the app and the group. Every term contributes, so a
-# row matching more of the utterance ranks higher.
+# row matching more of the utterance ranks higher. Both the row and the terms are
+# folded, so a query with or without diacritics scores the same.
 sub _jawncode_row_score {
 	my ($row, $terms) = @_;
-	my $name = lc($row->{'name'} // '');
-	my $words = lc($row->{'words'} // '');
-	my $desc = lc($row->{'desc'} // '');
-	my $app = lc($row->{'app'} // '');
-	my $group = lc($row->{'group'} // '');
-	my %name_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $name;
-	my %word_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $words;
-	my %desc_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $desc;
+	my $name = $jawncode_fold->($row->{'name'});
+	my $words = $jawncode_fold->($row->{'words'});
+	my $desc = $jawncode_fold->($row->{'desc'});
+	my $app = $jawncode_fold->($row->{'app'});
+	my $group = $jawncode_fold->($row->{'group'});
+	my %name_token = map { $_ => 1 } $jawncode_tokens->($row->{'name'});
+	my %word_token = map { $_ => 1 } $jawncode_tokens->($row->{'words'});
+	my %desc_token = map { $_ => 1 } $jawncode_tokens->($row->{'desc'});
 	my $score = 0;
-	foreach my $term (@{$terms}) {
+	foreach my $raw (@{$terms}) {
+		my $term = $jawncode_fold->($raw);
+		next unless length $term;
 		my $hit = 0;
 		$hit += 12 if $name eq $term;
 		$hit += 6 if $name_token{$term};
@@ -1906,9 +1938,9 @@ sub _jawncode_row_score {
 		$hit += 3 if $desc_token{$term};
 		$hit += 1 if !$desc_token{$term} && index($desc, $term) >= 0;
 		$hit += 4 if $app eq $term;
-		$hit += 2 if $app ne $term && $app =~ /(?:^|[^a-z0-9])\Q$term\E(?:$|[^a-z0-9])/;
+		$hit += 2 if $app ne $term && $app =~ /(?:^|[^\p{L}\p{N}])\Q$term\E(?:$|[^\p{L}\p{N}])/;
 		$hit += 2 if $group eq $term;
-		$hit += 1 if $group ne $term && $group =~ /(?:^|[^a-z0-9])\Q$term\E(?:$|[^a-z0-9])/;
+		$hit += 1 if $group ne $term && $group =~ /(?:^|[^\p{L}\p{N}])\Q$term\E(?:$|[^\p{L}\p{N}])/;
 		$score += $hit;
 	}
 	return $score;
@@ -2004,16 +2036,72 @@ sub _jawncode_index_meta_put {
 # fallback tests can exercise both.
 our $JAWNCODE_INDEX_FTS;
 
+# One sqlite_master probe per process is enough. The schema can only change when
+# SQLite's schema cookie moves, so the cached answer is keyed by the database
+# path and PRAGMA schema_version; a dropped mirror is therefore re-probed, which
+# is what the t/765 fallback test depends on. The $JAWNCODE_INDEX_FTS hook
+# bypasses the cache entirely.
+my %jawncode_fts_available_cache;
+
 sub jawncode_index_fts_available {
 	return $JAWNCODE_INDEX_FTS ? 1 : 0 if defined $JAWNCODE_INDEX_FTS;
+	my $schema;
+	{
+		my $q = eval { &subs::db_query('pragma schema_version') };
+		my $h = $q ? eval { $q->hash } : undef;
+		$schema = (ref $h eq 'HASH' && defined $h->{'schema_version'} && !ref $h->{'schema_version'})
+			? $h->{'schema_version'} + 0 : undef;
+	}
+	my $database = (ref $gb::database_holder eq 'HASH') ? ($gb::database_holder->{'database'} // '') : '';
+	my $key = defined $schema ? join("\0", $database, $schema) : undef;
+	return $jawncode_fts_available_cache{$key}
+		if defined $key && exists $jawncode_fts_available_cache{$key};
 	my $ok = eval {
 		my $q = &subs::db_query(
 			"select 1 from sqlite_master where type = 'table' and name = 'jawncode_index_fts'");
 		my $row = $q ? eval { $q->hash } : undef;
 		ref $row eq 'HASH' ? 1 : 0;
 	};
-	return $ok ? 1 : 0;
+	$ok = $ok ? 1 : 0;
+	$jawncode_fts_available_cache{$key} = $ok if defined $key;
+	return $ok;
 }
+
+# A mirror write that fails is counted and reported once per process; a read
+# then heals the drift (jawncode_index_snapshot). This keeps the failure from
+# vanishing without ever dying on the write path.
+my $jawncode_fts_write_failures = 0;
+my $jawncode_fts_write_logged = 0;
+my %jawncode_fts_heal_failed;   # source watermark => 1 after a failed heal
+
+my $jawncode_fts_note_failure = sub {
+	my ($op, $err) = @_;
+	$jawncode_fts_write_failures++;
+	return 1 if $jawncode_fts_write_logged;
+	$jawncode_fts_write_logged = 1;
+	my $line = 'jawncode_index_fts ' . (defined $op && length $op ? $op : 'write')
+		. ' failed: ' . (defined $err && length $err ? $err : 'unknown error');
+	$line =~ s/\s+/ /g;
+	eval { &subs::log_writer($line) if defined &subs::log_writer; 1 };
+	return 1;
+};
+
+# How many rows the mirror disagrees with the index about, or undef when the
+# check itself cannot run. A full rebuild is in sync only at zero: every index
+# row has an identical mirror row and the mirror holds no extra name.
+my $jawncode_fts_drift = sub {
+	my $sql = 'select '
+		. '(select count(*) from jawncode_index i '
+		. 'left join jawncode_index_fts f on f.name = i.name '
+		. 'where f.name is null or f.words is not i.words or f."desc" is not i."desc" '
+		. 'or f.app is not i.app or f.grp is not i.grp or f.surfaces is not i.surfaces) '
+		. '+ (select count(*) from jawncode_index_fts f '
+		. 'left join jawncode_index i on i.name = f.name where i.name is null) as n';
+	my $q = eval { &subs::db_query($sql) };
+	my $h = $q ? eval { $q->hash } : undef;
+	return undef unless ref $h eq 'HASH' && defined $h->{'n'} && !ref $h->{'n'};
+	return $h->{'n'} + 0;
+};
 
 # Copy one compact row into the mirror from jawncode_index, so the two cannot
 # disagree about a column. Delete first: an fts5 row has no unique key, and a
@@ -2023,6 +2111,7 @@ sub _jawncode_index_fts_put {
 	my ($name) = @_;
 	return 0 unless defined $name && !ref $name && length $name;
 	return 0 unless &jawncode_index_fts_available();
+	my $err;
 	my $ok = eval {
 		&subs::db_query('delete from jawncode_index_fts where name = ?', $name);
 		&subs::db_query(
@@ -2030,7 +2119,8 @@ sub _jawncode_index_fts_put {
 			. 'select rowid, name, words, "desc", app, grp, surfaces from jawncode_index where name = ?',
 			$name);
 		1;
-	};
+	} || do { $err = $@; 0 };
+	$jawncode_fts_note_failure->('put', $err) unless $ok;
 	return $ok ? 1 : 0;
 }
 
@@ -2038,21 +2128,28 @@ sub _jawncode_index_fts_delete {
 	my ($name) = @_;
 	return 0 unless defined $name && !ref $name && length $name;
 	return 0 unless &jawncode_index_fts_available();
-	my $ok = eval { &subs::db_query('delete from jawncode_index_fts where name = ?', $name); 1 };
+	my $err;
+	my $ok = eval { &subs::db_query('delete from jawncode_index_fts where name = ?', $name); 1 }
+		|| do { $err = $@; 0 };
+	$jawncode_fts_note_failure->('delete', $err) unless $ok;
 	return $ok ? 1 : 0;
 }
 
 sub _jawncode_index_fts_clear {
 	return 0 unless &jawncode_index_fts_available();
-	my $ok = eval { &subs::db_query('delete from jawncode_index_fts'); 1 };
+	my $err;
+	my $ok = eval { &subs::db_query('delete from jawncode_index_fts'); 1 }
+		|| do { $err = $@; 0 };
+	$jawncode_fts_note_failure->('clear', $err) unless $ok;
 	return $ok ? 1 : 0;
 }
 
 # The names the mirror matches for these terms, or undef when there is no usable
 # mirror (absent, broken, or no term). Each term is quoted, so a person's words
-# are search terms and never fts5 syntax. An empty array means the mirror
-# answered with nothing; the caller then takes the term-map path so a tokenizer
-# difference cannot hide a row the map would have found.
+# are search terms and never fts5 syntax. bm25 orders the matches best first, so
+# a term matching more rows than the cap keeps the best ones. An empty array
+# means the mirror answered with nothing; the caller then still takes the term
+# map, because the two candidate sets are unioned.
 sub _jawncode_index_fts_candidates {
 	my ($terms) = @_;
 	return undef unless ref $terms eq 'ARRAY' && @{$terms};
@@ -2066,7 +2163,8 @@ sub _jawncode_index_fts_candidates {
 	return undef unless @quoted;
 	my $rows = eval {
 		&subs::db_query(
-			'select name from jawncode_index_fts where jawncode_index_fts match ? limit 500',
+			'select name from jawncode_index_fts where jawncode_index_fts match ? '
+			. 'order by bm25(jawncode_index_fts) limit 500',
 			join(' OR ', @quoted))->hashes;
 	};
 	return undef unless ref $rows;
@@ -2248,6 +2346,17 @@ sub jawncode_index_refresh {
 		$removed++;
 	}
 
+	# Merge the mirror's segments after a full rebuild so the next MATCH reads
+	# them in one pass. Best effort: a broken mirror or an engine without the
+	# optimize command is not an error here.
+	if ($full && &jawncode_index_fts_available()) {
+		eval {
+			&subs::db_query(
+				"insert into jawncode_index_fts(jawncode_index_fts) values('optimize')");
+			1;
+		};
+	}
+
 	my $count = scalar @{ &_jawncode_index_db_rows({}) };
 	my $ms = int((Time::HiRes::time() - $t0) * 1000 + 0.5);
 	&_jawncode_index_meta_put({
@@ -2257,6 +2366,9 @@ sub jawncode_index_refresh {
 		count          => $count,
 		build_ms       => $ms,
 	});
+	# An explicit full rebuild is a fresh start: allow a later read to heal drift
+	# at this watermark again.
+	%jawncode_fts_heal_failed = () if $full;
 	return {
 		ok             => 1,
 		schema_version => $JAWNCODE_INDEX_SCHEMA,
@@ -2296,10 +2408,18 @@ sub jawncode_index_status {
 	my $indexed = scalar @{ &_jawncode_index_db_rows({}) };
 	my $fts_present = &jawncode_index_fts_available() ? 1 : 0;
 	my $fts_rows = 0;
+	my $fts_in_sync = 0;
 	if ($fts_present) {
 		my $q = eval { &subs::db_query('select count(*) as n from jawncode_index_fts') };
 		my $h = $q ? eval { $q->hash } : undef;
 		$fts_rows = (ref $h eq 'HASH' && defined $h->{'n'} && !ref $h->{'n'}) ? $h->{'n'} + 0 : 0;
+		# Row count alone misses a same-count content drift, so compare every
+		# mirrored column and reject an extra mirror name. A check that cannot
+		# run falls back to the count comparison.
+		my $drift = $jawncode_fts_drift->();
+		$fts_in_sync = defined $drift
+			? ($drift == 0 ? 1 : 0)
+			: ($fts_rows == $indexed ? 1 : 0);
 	}
 	my $schema = $meta ? ($meta->{'schema_version'} // 0) : 0;
 	my $watermark = $meta ? ($meta->{'watermark'} // '') : '';
@@ -2316,7 +2436,7 @@ sub jawncode_index_status {
 		indexed_rows    => $indexed,
 		fts_present     => $fts_present,
 		fts_rows        => $fts_rows,
-		fts_in_sync     => ($fts_present && $fts_rows == $indexed) ? 1 : 0,
+		fts_in_sync     => $fts_in_sync,
 		stale           => $stale,
 		watermark       => $watermark,
 		table_watermark => $table_max,
@@ -2359,6 +2479,32 @@ sub jawncode_index_snapshot {
 		$meta ? ($meta->{'count'} // '') : '-');
 	if (exists $jawncode_index_cache{$cache_key}) {
 		return $jawncode_index_cache{$cache_key}{'snapshot'};
+	}
+
+	# A cold read heals the mirror. An incremental refresh skips an unchanged
+	# index row, so a missing or tampered mirror row would otherwise persist; one
+	# full rebuild restores it. A rebuild that still leaves drift at the same
+	# source watermark is not retried, so a permanently broken mirror cannot make
+	# every read rebuild.
+	if ($ready && &jawncode_index_fts_available()) {
+		my $drift = $jawncode_fts_drift->();
+		if (defined $drift && $drift > 0) {
+			my $heal_sig = $table_max // '';
+			unless ($jawncode_fts_heal_failed{$heal_sig}) {
+				eval { &jawncode_index_refresh(full => 1) };
+				$meta = &_jawncode_index_meta_row();
+				$ready = $meta && (($meta->{'schema_version'} // 0) == $JAWNCODE_INDEX_SCHEMA) ? 1 : 0;
+				my $after = $ready ? $jawncode_fts_drift->() : undef;
+				$jawncode_fts_heal_failed{$heal_sig} = 1 if !defined $after || $after > 0;
+				$cache_key = join(':', 'idx', $manifest_version,
+					$meta ? ($meta->{'schema_version'} // '') : '-',
+					$meta ? ($meta->{'watermark'} // '') : '-',
+					$meta ? ($meta->{'built_at'} // '') : '-',
+					$meta ? ($meta->{'count'} // '') : '-');
+				return $jawncode_index_cache{$cache_key}{'snapshot'}
+					if exists $jawncode_index_cache{$cache_key};
+			}
+		}
 	}
 
 	my (@rows, %seen);
@@ -2416,10 +2562,10 @@ sub jawncode_index_snapshot {
 
 # Search the snapshot. Terms are lowercase words; a surface and an app narrow the
 # rows before scoring. Best match first, at most limit (default 20, max 50). The
-# FTS5 mirror narrows the candidates when it is present and answers; otherwise
-# the inverted term map does, and a term the map cannot find falls back to a
-# linear scan so a partial word can still match a description. Either candidate
-# set is ranked by the same score, so the result does not depend on the path.
+# candidate names are the union of the FTS5 mirror's matches and the inverted
+# term map's matches, so a partially stale mirror narrows but never hides a row.
+# A term the map cannot find still falls back to a linear scan. Every candidate
+# is ranked by the same score, so the result does not depend on the path.
 sub jawncode_index_search {
 	my ($terms, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -2428,7 +2574,7 @@ sub jawncode_index_search {
 	my @terms;
 	foreach my $term (@{$terms}) {
 		next unless defined $term && !ref $term;
-		$term = lc $term;
+		$term = $jawncode_fold->($term);
 		$term =~ s/^\s+|\s+$//g;
 		push @terms, $term if length $term;
 	}
@@ -2446,28 +2592,29 @@ sub jawncode_index_search {
 	my $by_term = ref $snapshot->{'by_term'} eq 'HASH' ? $snapshot->{'by_term'} : {};
 	my @candidates;
 	if (@terms) {
-		# The FTS5 mirror when it answers; the term map when it is absent, broken,
-		# or matched nothing, so the two paths cannot disagree about a row.
+		# The candidate set is the union of the mirror's names and the term map's
+		# rows. The mirror narrows; a partial or stale mirror must never subtract
+		# a row the map can still find. An absent or broken mirror contributes
+		# nothing, and an empty union still falls back to the full scan below.
+		my %seen;
+		my $push = sub {
+			my ($row) = @_;
+			return unless ref $row eq 'HASH';
+			my $name = $row->{'name'};
+			my $key = (defined $name && !ref $name && length $name)
+				? 'n:' . $name : 'r:' . $row;
+			return if $seen{$key}++;
+			push @candidates, $row;
+		};
 		my $names = &_jawncode_index_fts_candidates(\@terms);
-		if (defined $names && @{$names}) {
+		if (defined $names) {
 			my $by_name = ref $snapshot->{'by_name'} eq 'HASH' ? $snapshot->{'by_name'} : {};
-			my %seen_name;
-			foreach my $name (@{$names}) {
-				next if $seen_name{$name}++;
-				my $row = $by_name->{$name};
-				push @candidates, $row if ref $row eq 'HASH';
-			}
+			$push->($by_name->{$_}) for @{$names};
 		}
-		if (!@candidates) {
-			my %seen;
-			foreach my $term (@terms) {
-				foreach my $i ( @{ $by_term->{$term} || [] } ) {
-					next if $seen{$i}++;
-					push @candidates, $rows->[$i];
-				}
-			}
-			@candidates = @{$rows} unless @candidates;
+		foreach my $term (@terms) {
+			$push->($rows->[$_]) for @{ $by_term->{$term} || [] };
 		}
+		@candidates = @{$rows} unless @candidates;
 	}
 	else {
 		@candidates = @{$rows};
