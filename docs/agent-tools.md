@@ -179,6 +179,14 @@ verify; a merge refuses a patch without both.
   help::app_action_find` and a `tool_kind` callback over the live Guide verbs
   (`@gb::guide_tools`, `help::learned_verbs`, and active bindings). A `read`
   tool infers a read; anything else is a write.
+- A source may instantiate a house macro from `perl/gb/macros.jawncode`
+  (`capability_lang_macro_source`) without declaring it; the macro expands to
+  closed terms before the single-record check, and a source that redefines a
+  library macro is refused as `duplicate_macro`. Declaring a new `defmacro` is
+  new-macro authoring: it is refused as `macro_authoring_requires_fingerprint`
+  unless the fingerprint path is chosen, so a Guide request for a new macro takes
+  the patch path. An approved macro-authored record carries `macro_authoring => 1`
+  and the executor recompiles with that flag, so its approved hash stays stable.
 - Refused: an `app` term whose `app`/`do` is not a declared action; a `tool`
   term that is not a live Guide verb; a primitive outside a declared surface; a
   source without the `guide` surface; more than one top-level record; and
@@ -531,6 +539,12 @@ proposed gesture row a `request_tool` gesture would.
   The `request_tool` tool declares a `source` argument and names jawncode in its
   description, so the Guide can pass a multi-term form; a form that does not
   compile still falls back to the app/do, live-tool or patch path.
+- The guide prompt carries a bounded HOUSE MACROS block, built by
+  `help::macro_lines` from the same library, so the Guide can instantiate a
+  macro by name in the `source` it proposes. It is omitted on the wrist, where
+  `request_tool` is the only authoring verb and the shelf would crowd the
+  prompt. A source that declares a new macro is the patch path; the prompt does
+  not invite it.
 - A gesture is a control the Guide already operated, not a missing ability:
   after a page action that changed the screen, and only when the person asks to
   remember it, the Guide proposes one with `request_tool kind=gesture` (the app,
@@ -611,9 +625,11 @@ worked example of a Guide/controller write over shared app data.
 - A build requires the Coding model and the day's purse on the chosen machine.
 - The panel shows file names and test output, not a rendered diff, in v1.
 - A merged definition is listed and executed by name (see **Definition
-  execution**). `compute` is refused (no executor), `run-command` needs the
-  fingerprint unlock, and a definition is not offered over the peer rail unless
-  its source declares `:peer`.
+  execution**). `compute` evaluates through the closed `compute_eval` and
+  `run-command` runs its command; both need the fingerprint unlock. A definition
+  may instantiate a checked-in house macro; authoring a new macro needs the
+  fingerprint at approval and otherwise takes the patch path. A definition is
+  not offered over the peer rail unless its source declares `:peer`.
 - A plan is read-only: it cannot add a primitive, table or column, or use raw
   SQL. A question that needs one is still a patch.
 
@@ -632,7 +648,9 @@ worked example of a Guide/controller write over shared app data.
 - `t/608-agent-tools-help.t` - the Configure help topic names the panel.
 - `t/632-agent-tools-definition.t` - the definition kind: compile success and
   refusals, source storage and hash, approve/merge into its own setting, disable,
-  and `request_tool` choosing binding vs definition vs patch.
+  `request_tool` choosing binding vs definition vs patch, a definition that
+  instantiates a house macro, and new-macro authoring refused without the
+  fingerprint and marked `macro_authoring` with it.
 - `t/633-agent-tools-definition-execute.t` - a merged definition is listed with
   its slots, runs its terms in order by name, binds slots, refuses a missing or
   unknown arg, applies the surface and voice gates, holds a write list once,

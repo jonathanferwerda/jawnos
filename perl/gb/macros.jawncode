@@ -1,0 +1,40 @@
+; House macros for jawncode. A definition source may call any of these without
+; declaring it, and the Guide may instantiate one when it authors a capability.
+; A macro is expansion-time only: it is a template over the caller's raw
+; argument nodes and the compiler walks the expansion again, so it can compose.
+;
+; Macros are collected before any capability compiles, so a source may call a
+; macro declared after the call. A source may not redefine a library macro: that
+; is refused as a duplicate rather than silently shadowing the house vocabulary.
+;
+; Authoring a new macro is a code change. A definition source that declares its
+; own defmacro is behind the patch/fingerprint gate (see
+; agent_tool_definition_validate); a source that only calls these is a
+; definition a person can approve and merge with no build.
+;
+; The first string after the signature is the macro's one-line description. The
+; Guide's prompt carries it beside the macro's name and parameters.
+
+(defmacro (nudge-volume by)
+  "lower or raise the volume by a signed amount, for example -10"
+  `(app "sound" "set_target" (delta ,by)))
+
+(defmacro (set-volume to)
+  "set the volume to a level from 0 to 100"
+  `(app "sound" "set_target" (volume ,to)))
+
+(defmacro (mute-here)
+  "mute this machine's sound"
+  `(app "sound" "set_target" (muted "1")))
+
+(defmacro (unmute-here)
+  "unmute this machine's sound"
+  `(app "sound" "set_target" (muted "0")))
+
+(defmacro (find-things query)
+  "search the person's records, apps and files for the words"
+  `(tool "find" (query ,query)))
+
+(defmacro (open-window app)
+  "open one app's window"
+  `(tool "open_app" (app ,app)))

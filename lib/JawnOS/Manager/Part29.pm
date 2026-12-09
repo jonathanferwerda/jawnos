@@ -1873,8 +1873,8 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 	# Recompile the source. A source that no longer compiles, or a bundle whose
 	# hash has moved since the person approved it, is refused rather than run.
 	my $stored_fp = $kind eq 'program'
-		? ($compiled->{'program'}{'fingerprint'} ? 1 : 0)
-		: ($compiled->{'capability'}{'fingerprint'} ? 1 : 0);
+		? (($compiled->{'program'}{'fingerprint'} || $compiled->{'program'}{'macro_authoring'}) ? 1 : 0)
+		: (($compiled->{'capability'}{'fingerprint'} || $compiled->{'capability'}{'macro_authoring'}) ? 1 : 0);
 	my $fp = ($stored_fp || $has_compute || $has_run) ? 1 : 0;
 	# The fingerprint flag changes the compiled bundle, so it is part of the key
 	# even though the source alone identifies the program.

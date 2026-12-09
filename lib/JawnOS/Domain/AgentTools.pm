@@ -1287,13 +1287,23 @@ sub agent_tool_definition_validate {
 	my $tool_kind = ref $opts{'tool_kind'} eq 'CODE' ? $opts{'tool_kind'} : sub {
 		return &_agent_tool_guide_tool_kind($_[0]);
 	};
+	my $library = eval { &subs::capability_lang_macro_source() };
+	$library = '' unless defined $library && !ref $library;
+	# A source that declares its own macro is new-macro authoring: a code change
+	# that belongs behind the patch/fingerprint gate. A source that only calls a
+	# library macro is an instantiation and needs no build.
+	my $authored = eval { &subs::capability_lang_macros($source) };
+	$authored = [] unless ref $authored eq 'ARRAY';
+	my @gate = (@$authored && !$opts{'fingerprint'})
+		? ('macro_authoring_requires_fingerprint') : ();
 	my $compiled = eval {
 		&subs::capability_lang_compile($source,
-			action_kind => $action_kind, tool_kind => $tool_kind);
+			action_kind => $action_kind, tool_kind => $tool_kind,
+			macro_source => $library);
 	};
 	return { ok => 0, error => 'compile_failed', errors => [ $@ || 'compile_failed' ] }
 		unless ref $compiled eq 'HASH';
-	my @errors = @{ $compiled->{'errors'} || [] };
+	my @errors = (@gate, @{ $compiled->{'errors'} || [] });
 	my $caps = ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [];
 	my $programs = ref $compiled->{'programs'} eq 'ARRAY' ? $compiled->{'programs'} : [];
 	my $bundle;
@@ -1347,6 +1357,15 @@ sub agent_tool_definition_validate {
 	my %seen;
 	@errors = grep { !$seen{$_}++ } @errors;
 	return { ok => 0, error => $errors[0], errors => \@errors } if @errors;
+	# New-macro authoring is admitted only on the fingerprint path (a person's
+	# unlock). Mark the approved record so the executor recompiles with the same
+	# flag and the hash stays stable. It is not a per-run unlock: the expansion is
+	# fixed at approval, and the body still reaches only closed primitives.
+	if (@$authored && $opts{'fingerprint'} && $bundle) {
+		my $rec = ($bundle->{'kind'} // '') eq 'program'
+			? $bundle->{'program'} : $bundle->{'capability'};
+		$rec->{'macro_authoring'} = 1 if ref $rec eq 'HASH';
+	}
 	my $effect = ($bundle->{'kind'} // '') eq 'program'
 		? ($bundle->{'program'}{'effect'} // 'read')
 		: ($bundle->{'capability'}{'effect'} // 'read');

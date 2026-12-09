@@ -107,6 +107,12 @@ sub fake_definitions {
 	local *subs::agent_tool_active_bindings = sub { return [] };
 	local *subs::agent_tool_active_gestures = sub { return [] };
 	local *subs::provides = sub { return 0 };
+	# Retrieval prefers the Stage 1 index whenever it has rows. This block is the
+	# fallback path, so mask both index calls to undef (the state
+	# help::_jawncode_index_call understands) and let the mocked approved rows
+	# answer, as t/759 does.
+	local *subs::jawncode_index_snapshot = sub { return undef };
+	local *subs::jawncode_index_search   = sub { return undef };
 
 	my $live = help::live_ability_lines('guide', '');
 	my $learned = help::learned_tool_lines(1, 'guide', '');

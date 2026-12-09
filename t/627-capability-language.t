@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/CapabilityLang.pm scripts/capability_compile.pl lib/JawnOS/Domain/Loader.pm
+# tests-for: lib/JawnOS/Domain/CapabilityLang.pm scripts/capability_compile.pl lib/JawnOS/Domain/Loader.pm perl/gb/macros.jawncode
 # covers:    The capability language: the reader, macro expansion (including a
 #            macro declared after its use), effect inference, the fingerprint
 #            mark for new computation, validation against the surface/primitive
@@ -357,5 +357,51 @@ ok(!$page_press->{ok}, 'a page press is refused: a learned reading is read-only'
 my $page_none = subs::capability_lang_compile(
 	'(define-capability (p) (words "x") (surfaces :guide) (does (page "read")))');
 ok(!$page_none->{ok}, 'a page read with no target is refused');
+
+# ---- the house macro library ----------------------------------------------
+my $macro_source = subs::capability_lang_macro_source();
+ok(length $macro_source, 'the checked-in house macro library is present');
+my $house_macros = subs::capability_lang_macros($macro_source);
+my %macro_by = map { ($_->{'name'} // '') => $_ }
+	@{ ref $house_macros eq 'ARRAY' ? $house_macros : [] };
+ok($macro_by{'nudge-volume'}, 'the library lists nudge-volume');
+is_deeply($macro_by{'nudge-volume'}{'params'}, ['by'], 'with its parameter names');
+like($macro_by{'nudge-volume'}{'desc'}, qr/volume/i, 'and its one-line description');
+
+my $uses_library = '(define-capability (quiet_room)'
+	. ' (words "make it quiet") (surfaces :guide)'
+	. ' (does (nudge-volume -20)))';
+my $inst = subs::capability_lang_compile($uses_library,
+	action_kind => sub { 'write' }, tool_kind => sub { 'read' },
+	macro_source => $macro_source);
+ok($inst->{ok}, 'a capability instantiates a library macro') or diag explain $inst->{errors};
+is($inst->{capabilities}[0]{body}[0]{params}{delta}, -20,
+	'the library macro substituted the caller argument');
+
+my $no_lib = subs::capability_lang_compile($uses_library,
+	action_kind => sub { 'write' }, tool_kind => sub { 'read' });
+ok(!$no_lib->{ok}, 'without the library a macro call is an unknown primitive');
+ok(scalar(grep { $_ eq 'unknown_primitive:nudge-volume' } @{ $no_lib->{errors} || [] }),
+	'the refusal names the missing macro');
+
+my $shadows = '(defmacro (nudge-volume x) `(say ,x))'
+	. '(define-capability (shadowy) (words "shadowy") (surfaces :guide) (does (nudge-volume "x")))';
+my $dup = subs::capability_lang_compile($shadows,
+	action_kind => sub { 'read' }, tool_kind => sub { 'read' },
+	macro_source => $macro_source);
+ok(!$dup->{ok}, 'a source may not redefine a library macro');
+ok(scalar(grep { $_ eq 'duplicate_macro:nudge-volume' } @{ $dup->{errors} || [] }),
+	'the refusal names the duplicate');
+
+my $doc = subs::capability_lang_macros('(defmacro (hello name) "say hi" `(say ,name))');
+is($doc->[0]{'desc'}, 'say hi', 'the leading string is the macro description');
+my $doc_src = '(defmacro (hello name) "say hello" `(say ,name))'
+	. '(define-capability (greet) (words "greet") (surfaces :guide) (does (hello "hi")))';
+my $doc_compiled = subs::capability_lang_compile($doc_src,
+	action_kind => sub { 'read' }, tool_kind => sub { 'read' });
+ok($doc_compiled->{ok}, 'a docstring beside the template compiles')
+	or diag explain $doc_compiled->{errors};
+is($doc_compiled->{capabilities}[0]{body}[0]{text}, 'hi',
+	'and the docstring is not part of the expansion');
 
 done_testing();

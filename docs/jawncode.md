@@ -422,6 +422,25 @@ the compiler walks the expansion again so macros can compose. Macros are
 collected before any capability compiles, so a macro may be declared after its
 first use.
 
+The house library is the checked-in base surface `perl/gb/macros.jawncode`. A
+definition source may call any library macro without declaring it, and the
+Guide's prompt carries each macro's call shape and one-line description, so it
+can instantiate one when it authors a capability. The compiler is still
+standalone: `capability_lang_compile` takes the library as `macro_source` (or a
+prepared `macros` map) and merges it ahead of the source's own macros. A source
+may not redefine a library macro; that is a `duplicate_macro` refusal, not a
+silent shadow.
+
+Authoring a new macro is a code change. `agent_tool_definition_validate` admits
+a source that declares its own `defmacro` only on the fingerprint path; without
+it the source is refused as `macro_authoring_requires_fingerprint` and the
+Guide's request takes the patch path. An approved macro-authored record carries
+`macro_authoring => 1`, so the executor recompiles with the same flag and the
+approved hash stays stable. It is not a per-run unlock: the expansion is fixed
+at approval and a macro body reaches only the closed primitive set. The first
+string after a signature is the macro's description; it is not part of the
+template.
+
 The rule that keeps this safe: a compiled body is a tree of closed primitives.
 The language never `eval`s Perl, never runs a file or a setting, and never
 reaches past the primitive set. That is the same property `AgentTools.pm` states
@@ -582,7 +601,12 @@ caller: it emits ground facts from stored feelings and the calendar, then derive
   compare; `diagnostics` adds one `{ code, line, column, suggest }` per refusal
   (when the compiler has the source), so the Guide can point at the form and
   offer the nearest real name. `action_kind` resolves an `app` action's kind,
-  `tool_kind` a guide tool's.
+  `tool_kind` a guide tool's. `macro_source` (or `macros`) supplies a house
+  macro library to merge ahead of the source's own `defmacro` forms.
+- `capability_lang_macro_source()` → the checked-in house macro source
+  (`perl/gb/macros.jawncode`, cached per process); `capability_lang_macros($text)`
+  → `[ { name, params, desc } ]` for the prompt. An absent file is an empty
+  library.
 - `capability_lang_validate($ir)` → the surface/primitive, slot-reference and
   fingerprint checks.
 - `capability_lang_effect($ir)`, `capability_lang_hash($ir)` → the inferred
@@ -767,7 +791,7 @@ only on the surfaces it declares.
 | Generate the five policy rows from jawncode and read them at run time | **landed**: generated module + source (`perl/gb/capability_policy_generated.pl`, `perl/gb/capability_policy.jawncode`), read by `help::capability_policy`, equivalence and order pinned by `t/640`; `%CAPABILITY_POLICY` remains the source |
 | Read `perl/gb/app_actions.jawncode` (and `guide_tools.jawncode`) as the emitter's input, not just a pin | **landed**: the emitter compiles the checked-in source for the fixture and both data modules; `--source-out`/`--tools-out` are bootstrap-only, and the fallback supplies only speech, `example`/`planned` and non-prose argument examples (`t/642`, `t/639`) |
 | Closed term VM for conditions and schedules (automation and control-surface bindings) | **landed**: `when`/`every` compile to declarative IR, the pure VM is `lib/JawnOS/Domain/JawncodeVm.pm`, pinned by `t/634`; the scheduler entry point (`jawncode_vm_tick`, local clock, `last_run` claim, `scripts/jawncode_tick.pl`) is `lib/JawnOS/Domain/JawncodeTick.pm`, pinned by `t/636`; the opt-in cadence (`jawncode_tick_tick` on the slow loop, Configure -> System switch/cadence, dispatcher + minion lock) is pinned by `t/637` |
-| `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **partly landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); macro instantiation is still planned |
+| `request_tool` emits definitions; the compiler chooses binding vs patch; the Guide may instantiate macros (new-macro authoring stays behind the patch/fingerprint gate) | **landed**: `request_tool` takes a jawncode `source` and the compiler chooses `definition` vs `patch` (`t/633`); a source may instantiate the checked-in house macros (`perl/gb/macros.jawncode`) and the Guide's prompt lists them; a source that declares its own macro is refused as `macro_authoring_requires_fingerprint` without the unlock and takes the patch path (`t/627`, `t/632`) |
 | Slot schema (`range`/`one-of`/`default` and a checked type), `example` forms, and line/column diagnostics with suggestions | **landed** (`t/651`) |
 | A merged definition executes by name: slots bind, terms map to actions, gates/confirmation/stop are the program's, fingerprint gates compute/run-command | **landed** (`t/633`) |
 | `compute` is real: a closed expression evaluator behind the fingerprint gate, listed only on its declared surfaces | **landed** (`t/635`) |
@@ -777,12 +801,14 @@ only on the surfaces it declares.
 ## Tests
 
 - `t/627-capability-language.t` — the reader, expansion (including a macro
-  declared after use and an explicit `:read`), slot references (including a
-  required slot), the `tool` primitive, atomic route/function capabilities
-  (with the `source`/`function`/`speech` clauses and the `batch` cost), effect
-  inference, the fingerprint mark, validation, hashing, both sources,
-  projection, the CLI, and a stacked four-step program with its
-  missing-argument and unknown-capability refusals.
+  declared after use and an explicit `:read`, and a docstring beside the
+  template), slot references (including a required slot), the `tool` primitive,
+  atomic route/function capabilities (with the `source`/`function`/`speech`
+  clauses and the `batch` cost), effect inference, the fingerprint mark,
+  validation, hashing, both sources, projection, the CLI, a stacked four-step
+  program with its missing-argument and unknown-capability refusals, and the
+  house macro library: instantiation through `macro_source`, the unknown
+  primitive without it, and the `duplicate_macro` refusal.
 - `t/628-jawncode-golden.t` — the golden compile of all 217 registry entries,
   including the carried contract fields, speech presence and the real voice
   group, plus the golden policy compile of the five hand-written rows.
@@ -814,7 +840,8 @@ only on the surfaces it declares.
   its slots, runs by name in order, binds slots, refuses a missing/unknown arg,
   applies the surface and voice gates, holds a write list once, needs the
   fingerprint for compute/run-command (and evaluates compute once unlocked),
-  refuses drift, and `request_tool` with a source creates a definition.
+  refuses drift, and `request_tool` with a source creates a definition; the
+  guide prompt carries the HOUSE MACROS block and the wrist prompt does not.
 - `t/634-jawncode-vm.t` — `when`/`every` compile to declarative IR (including a
   program's clauses); a fixed clock checks every condition; every-day,
   every-weekday, interval and one-off next instants (including a Friday-to-Monday

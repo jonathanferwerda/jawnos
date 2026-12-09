@@ -634,10 +634,12 @@ sub _cap_lang_expand {
 }
 
 # Collect every defmacro in the source before compiling, so a capability may use
-# a macro declared later in the file.
+# a macro declared later in the file. A second argument seeds the map, so a
+# caller can merge a house library ahead of the source's own macros; a source
+# that redefines a library macro is refused rather than shadowing it.
 sub _cap_lang_collect_macros {
-	my ($forms) = @_;
-	my %macros;
+	my ($forms, $into) = @_;
+	my %macros = ref $into eq 'HASH' ? %$into : ();
 	foreach my $f (@$forms) {
 		next unless &_cap_lang_head($f) eq 'defmacro';
 		my $sig = $f->{v}[1];
@@ -646,6 +648,8 @@ sub _cap_lang_collect_macros {
 		my $name = &_cap_lang_head($sig);
 		return { ok => 0, error => 'bad_macro_name', pos => $sig->{pos} }
 			unless $name =~ /^[a-z][a-z0-9_-]*$/;
+		return { ok => 0, error => 'duplicate_macro:' . $name, pos => $sig->{pos} }
+			if exists $macros{$name};
 		my @params;
 		foreach my $p (@{ $sig->{v} }[ 1 .. $#{$sig->{v}} ]) {
 			return { ok => 0, error => 'bad_macro_param', pos => $p->{pos} }
@@ -653,10 +657,71 @@ sub _cap_lang_collect_macros {
 			push @params, $p->{v};
 		}
 		my @body = @{ $f->{v} }[ 2 .. $#{$f->{v}} ];
+		my $desc = '';
+		# An optional leading string is the macro's one-line description, so the
+		# Guide's prompt can say what a call does. It is not part of the template.
+		if (@body >= 2 && &_cap_lang_is_str($body[0])) {
+			$desc = $body[0]{v} // '';
+			shift @body;
+		}
 		return { ok => 0, error => 'macro_needs_one_body', pos => $f->{pos} } unless @body == 1;
-		$macros{$name} = { params => \@params, body => $body[0] };
+		$macros{$name} = { params => \@params, body => $body[0], desc => $desc };
 	}
 	return { ok => 1, macros => \%macros };
+}
+
+# The checked-in house macro library: macros a definition may call without
+# declaring them. Read from the base surface and cached per process. An absent
+# file is an empty library, so a definition with no macro still validates.
+our $MACRO_FILE = 'perl/gb/macros.jawncode';
+our $MACRO_SOURCE_CACHE;
+
+sub capability_lang_macro_source {
+	my ($file) = @_;
+	my $default = !defined $file || !length $file;
+	$file = $MACRO_FILE if $default;
+	return $MACRO_SOURCE_CACHE if $default && defined $MACRO_SOURCE_CACHE;
+	return '' unless -f $file;
+	my $r = &_cap_lang_slurp($file);
+	return '' unless $r->{ok};
+	$MACRO_SOURCE_CACHE = $r->{text} if $default;
+	return $r->{text};
+}
+
+# The macros a source declares, as plain records for the prompt. A malformed
+# source yields nothing; the compiler is where a bad form is reported.
+sub capability_lang_macros {
+	my ($text) = @_;
+	return [] unless defined $text && !ref $text && length $text;
+	my $read = &capability_lang_read($text);
+	return [] unless $read->{ok};
+	my $mc = &_cap_lang_collect_macros($read->{forms});
+	return [] unless $mc->{ok};
+	my $macros = $mc->{macros} || {};
+	return [ map {
+		{ name => $_, params => [ @{ $macros->{$_}{params} || [] } ],
+		  desc => ($macros->{$_}{desc} // '') }
+	} sort keys %$macros ];
+}
+
+# The macros a source may call without declaring them. A caller supplies either
+# a prepared `macros` map or a `macro_source` text (the house library). An empty
+# map is the default, so the compiler remains standalone; the house library is
+# merged at the definition-validator boundary. `macros` wins when both are given.
+sub _cap_lang_library_macros {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	if (ref $opts->{'macros'} eq 'HASH') {
+		return { ok => 1, macros => { %{ $opts->{'macros'} } } };
+	}
+	my $text = $opts->{'macro_source'};
+	return { ok => 1, macros => {} } unless defined $text && !ref $text && length $text;
+	my $read = &capability_lang_read($text);
+	return { ok => 0, error => 'bad_macro_source:' . ($read->{error} // 'read_failed') }
+		unless $read->{ok};
+	my $mc = &_cap_lang_collect_macros($read->{forms});
+	return { ok => 0, error => $mc->{error} } unless $mc->{ok};
+	return { ok => 1, macros => $mc->{macros} };
 }
 
 # ---- capability compilation ----------------------------------------------
@@ -1475,7 +1540,12 @@ sub capability_lang_compile {
 		return { ok => 0, capabilities => [], programs => [], errors => [ $code ],
 			diagnostics => [ &_cap_lang_diag($text, $read->{pos}, $code) ] };
 	}
-	my $mc = &_cap_lang_collect_macros($read->{forms});
+	my $library = &_cap_lang_library_macros(\%opts);
+	unless ($library->{ok}) {
+		return { ok => 0, capabilities => [], programs => [], errors => [ $library->{error} ],
+			diagnostics => [] };
+	}
+	my $mc = &_cap_lang_collect_macros($read->{forms}, $library->{macros});
 	unless ($mc->{ok}) {
 		return { ok => 0, capabilities => [], programs => [], errors => [ $mc->{error} ],
 			diagnostics => [ &_cap_lang_diag($text, $mc->{pos}, $mc->{error}) ] };

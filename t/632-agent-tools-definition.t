@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Manager/Part29.pm
+# tests-for: lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/CapabilityLang.pm lib/JawnOS/Manager/Part29.pm perl/gb/macros.jawncode
 # covers:    The definition kind: a jawncode source compiles to a closed
 #            capability bundle, is stored with its canonical hash, and is
 #            approved, merged into its own setting and disabled as data.
@@ -339,6 +339,38 @@ sub fake_rows {
 	ok($findrow, 'a request naming a live tool becomes a definition');
 	is($findrow->{'kind'}, 'definition', 'without the Guide writing a source');
 	like($out4, qr/definition/i, 'the answer names the definition');
+
+	# ---- macro instantiation and the new-macro gate ----------------------
+	my $macro_source = '(define-capability (mute_now)'
+		. ' (words "mute it now") (surfaces :guide) (does (mute-here)))';
+	my $instantiated = subs::agent_tool_definition_validate($macro_source);
+	ok($instantiated->{'ok'}, 'a definition instantiates a house macro')
+		or diag explain $instantiated->{'errors'};
+	is($instantiated->{'compiled'}{'capability'}{'body'}[0]{'app'}, 'sound',
+		'the macro expanded to the app action');
+	is($instantiated->{'compiled'}{'capability'}{'body'}[0]{'params'}{'muted'}, '1',
+		'and carried its parameter');
+
+	my $author_source = '(defmacro (dim x) `(nudge-volume ,x))'
+		. '(define-capability (dim_room) (words "dim the room") (surfaces :guide) (does (dim -5)))';
+	my $gate = subs::agent_tool_definition_validate($author_source);
+	ok(!$gate->{'ok'}, 'a source declaring a new macro is not a plain definition');
+	ok(scalar(grep { $_ eq 'macro_authoring_requires_fingerprint' } @{ $gate->{'errors'} || [] }),
+		'and the refusal names the fingerprint gate');
+	my $unlocked = subs::agent_tool_definition_validate($author_source, fingerprint => 1);
+	ok($unlocked->{'ok'}, 'the fingerprint path admits new-macro authoring')
+		or diag explain $unlocked->{'errors'};
+	ok($unlocked->{'compiled'}{'capability'}{'macro_authoring'},
+		'and the compiled record carries the authoring marker');
+
+	my $out5 = Manager::guide_verb_execute(FakeGuideController->new, {
+		action => 'request_tool', words => 'mute it now',
+		effect => 'mute the sound', source => $macro_source,
+	});
+	my ($macrow) = grep { ($_->{'name'} // '') eq 'mute_now' } @{ $TABLES{'agent_tools'} || [] };
+	ok($macrow, 'request_tool stores an instantiation as a definition');
+	is($macrow->{'kind'}, 'definition', 'and its kind is definition');
+	like($out5, qr/jawncode capability definition/i, 'the answer names the definition');
 }
 
 done_testing();

@@ -3658,6 +3658,41 @@ sub data_plan_question {
 	return { plan => $app_plan, confidence => 0.85 };
 }
 
+# The house macros a jawncode source may instantiate without declaring them.
+# Bounded: the prompt lists the first $MACRO_PROMPT_MAX, with the call shape and
+# the macro's own one-line description. Empty when the library is absent, so an
+# older install's prompt is unchanged.
+our $MACRO_PROMPT_MAX = 12;
+
+sub macro_lines {
+	my ($limit) = @_;
+	$limit = $MACRO_PROMPT_MAX unless defined $limit && $limit > 0;
+	my $text = eval { &subs::capability_lang_macro_source() };
+	return '' unless defined $text && !ref $text && length $text;
+	my $macros = eval { &subs::capability_lang_macros($text) };
+	return '' unless ref $macros eq 'ARRAY' && @$macros;
+	my $last = $#$macros < $limit - 1 ? $#$macros : $limit - 1;
+	my @show = @$macros[ 0 .. $last ];
+	my $out = "HOUSE MACROS - in a jawncode \"source\" you may call any of these without declaring it; put the call in (does ...), for example (nudge-volume -10):\n";
+	my $lines = 0;
+	foreach my $m (@show) {
+		next unless ref $m eq 'HASH';
+		my $name = $m->{'name'} // '';
+		next unless $name =~ /^[a-z][a-z0-9_-]*$/;
+		my $params = join(' ', @{ ref $m->{'params'} eq 'ARRAY' ? $m->{'params'} : [] });
+		my $desc = $m->{'desc'} // '';
+		$desc =~ s/\s+/ /g;
+		$desc = substr($desc, 0, 120) if length $desc > 120;
+		$out .= '  (' . $name . (length $params ? ' ' . $params : '') . ')'
+			. (length $desc ? ' - ' . $desc : '') . "\n";
+		$lines++;
+	}
+	return '' unless $lines;
+	$out .= '  (and ' . (scalar(@$macros) - $lines) . " more)\n" if @$macros > $lines;
+	chomp $out;
+	return $out;
+}
+
 sub actions_prompt {
 	# The action lines are generated from @gb::guide_tools (see gb.pl), so a tool is
 	# declared once and offered here automatically once it is live (not `planned`).
@@ -3779,6 +3814,12 @@ CR
   authority. Money questions still use money.
 DR
 	chomp $data_rule;
+	# Macros are authoring vocabulary for a definition source, so they ride beside
+	# the request_tool rule and only when that verb is offered. The wrist gets the
+	# rule, not the macro shelf.
+	my $macro_rule = ($surface ne 'voice'
+		&& (!$only || ref $only ne 'HASH' || $only->{'request_tool'}))
+		? &macro_lines() : '';
 	my $rules = <<"TXT";
 Rules:
 - Navigate, search, make media and change appointments (update). Never delete, send or
@@ -3901,6 +3942,7 @@ $consult_rule
   "kind":"patch" only when no source compiles; the Coding agent then builds and
   tests it. It only creates a proposal that is shown to them before anything
   changes - never claim the ability exists or that it is done.
+$macro_rule
 - When an APP ACTIONS block lists an action that does what they asked, ask for a
   binding rather than a patch: use request_tool with "kind":"binding", that "app",
   its "do", and the declared argument names in "params". A patch is only for a
