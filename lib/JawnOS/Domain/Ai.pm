@@ -2114,11 +2114,17 @@ sub voice_brain {
 			# No app result (undo/stop): keep the ledger's own word.
 			$outcome = 'worked';
 		}
+		# The speaker the paired device belongs to; only the person id is kept.
+		my $person = eval { &subs::person_for_device($meta->{'chip_id'}) };
+		my $person_uuid = (ref $person eq 'HASH'
+			&& defined $person->{'uuid'} && !ref $person->{'uuid'} && length $person->{'uuid'})
+			? $person->{'uuid'} : undef;
 		eval {
 			&subs::guide_turn_open({
 				surface => 'voice',
 				path => 'voice_brain',
 				device => ($meta->{'chip_id'} || $meta->{'edt'} || 'voice'),
+				person => $person_uuid,
 				conversation => $meta->{'conversation'},
 				topic => $meta->{'topic'},
 				window_app => $meta->{'scope_app'},

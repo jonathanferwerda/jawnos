@@ -21,9 +21,12 @@ what is built, how it learns without a training job, and what the next layer is.
   `outcome = 'verified'` (`POST /manager/help/verb`,
   `manager_help.pm:1033`). That is a success even without a thumbs-up; a
   verified turn that also carries a thumbs-down is still not a success.
-- The ledger is `guide_turn` (`database/schema.sql:614`), one row per answer,
+- The ledger is `guide_turn` (`database/schema.sql:657`), one row per answer,
   syncs like the other tables, prunes after `guide_ledger_days` (90 by default),
-  and redacts `action_args` before it stores them.
+  and redacts `action_args` before it stores them. The `person` column holds the
+  speaker's person id - the session's `person_uuid`, or the person a paired
+  device resolves to (a voice turn uses its `chip_id`) - so a turn can be
+  attributed without storing a name, a secret or a credential.
 
 ## What learns from it
 

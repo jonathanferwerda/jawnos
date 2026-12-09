@@ -660,6 +660,7 @@ CREATE TABLE IF NOT EXISTS guide_turn (
 	ost VARCHAR(25),
 	server_time VARCHAR(25),
 	device VARCHAR(255),
+	person VARCHAR(255),
 	conversation VARCHAR(255),
 	surface VARCHAR(25),
 	topic VARCHAR(255),

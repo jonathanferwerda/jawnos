@@ -1150,6 +1150,8 @@ sub guide_turn_open {
 		uuid => $uuid,
 		timestamp => (defined $turn->{'timestamp'} && length $turn->{'timestamp'}) ? $turn->{'timestamp'} : $now,
 		device => defined $turn->{'device'} ? $turn->{'device'} : &subs::device_setter(),
+		person => (defined $turn->{'person'} && !ref $turn->{'person'} && length $turn->{'person'})
+			? substr("$turn->{'person'}", 0, 255) : undef,
 		conversation => defined $turn->{'conversation'} ? substr("$turn->{'conversation'}", 0, 255) : undef,
 		surface => defined $turn->{'surface'} ? substr("$turn->{'surface'}", 0, 25) : undef,
 		topic => defined $turn->{'topic'} ? substr("$turn->{'topic'}", 0, 255) : undef,
@@ -1563,9 +1565,9 @@ sub guide_turn_result {
 	return ($res && $res->rows) ? 1 : 0;
 }
 
-# Recent turns for retrieval, newest first. opts: topic, window_app,
+# Recent turns for retrieval, newest first. opts: topic, window_app, person,
 # conversation, keywords, verdict, outcome, successful, limit. A topic, window
-# app or conversation is an exact filter; verdict/outcome are exact; keywords are
+# app or person or conversation is an exact filter; verdict/outcome are exact; keywords are
 # a bounded LIKE over the question, answer and topic. `successful` keeps only a
 # turn that worked: verdict 1, outcome confirmed, or outcome verified, never
 # verdict 0 and never a failed/undone outcome. The limit is capped, so a caller
@@ -1584,6 +1586,10 @@ sub guide_turn_recent {
 	if (defined $opts->{'window_app'} && length $opts->{'window_app'}) {
 		push @where, 'window_app = ?';
 		push @bind, "$opts->{'window_app'}";
+	}
+	if (defined $opts->{'person'} && length $opts->{'person'}) {
+		push @where, 'person = ?';
+		push @bind, "$opts->{'person'}";
 	}
 	if (defined $opts->{'conversation'} && length $opts->{'conversation'}) {
 		push @where, 'conversation = ?';

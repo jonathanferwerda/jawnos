@@ -1029,6 +1029,9 @@ sub update_database($data) {
 		'CREATE INDEX IF NOT EXISTS idx3_guide_turn ON guide_turn (topic, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx4_guide_turn ON guide_turn (verdict, timestamp)',
 		'CREATE INDEX IF NOT EXISTS idx5_guide_turn ON guide_turn (conversation, timestamp)',
+		# Who was speaking on a turn: the person id the session or paired device
+		# resolved to. Only the id is stored - never a name or a credential.
+		'alter table guide_turn add column person VARCHAR(255)',
 		# The Guide's tool holding table: a requested binding (closed JSON that maps
 		# words to a declared action) or a patch (whole files and a test, built by
 		# the Coding agent and merged on a repo machine). It syncs like every other

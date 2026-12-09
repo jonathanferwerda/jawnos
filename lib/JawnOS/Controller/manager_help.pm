@@ -146,6 +146,18 @@ sub action_34687 {
 	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
 	my $device = &subs::device_setter();
 	my $started = &subs::rightNow();
+	# The speaker: the session's person, else the person the paired device
+	# belongs to. Only the uuid is carried - never a name or a credential.
+	my $person = eval { $c->session('person_uuid') };
+	$person = undef if !defined $person || ref $person || !length $person;
+	unless (defined $person) {
+		my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+		if (defined $paired && !ref $paired && length $paired) {
+			my $row = eval { &subs::person_for_device($paired) };
+			$person = $row->{'uuid'}
+				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
+		}
+	}
 	my $system = "You are the built-in guide inside JawnOS, a self-hosted personal desktop environment. "
 		. "You are helping the person who uses it. Be warm, concrete and brief. When they ask how to do something, "
 		. "answer with numbered, click-by-click steps, naming the buttons and panels as they appear. "
@@ -187,6 +199,7 @@ sub action_34687 {
 			surface => 'ask',
 			path => 'model',
 			device => $device,
+			person => $person,
 			conversation => $c->param('conversation'),
 			topic => $topic,
 			window_app => $window_app,
@@ -465,6 +478,18 @@ sub action_34818 {
 	my $window_app = defined $context->{'app'} ? $context->{'app'} : ($t ? ($t->{'app'} // '') : '');
 	my $device = &subs::device_setter();
 	my $started = &subs::rightNow();
+	# The speaker: the session's person, else the person the paired device
+	# belongs to. Only the uuid is carried - never a name or a credential.
+	my $person = eval { $c->session('person_uuid') };
+	$person = undef if !defined $person || ref $person || !length $person;
+	unless (defined $person) {
+		my $paired = eval { $c->session('app_device') || $c->session('device_uuid') };
+		if (defined $paired && !ref $paired && length $paired) {
+			my $row = eval { &subs::person_for_device($paired) };
+			$person = $row->{'uuid'}
+				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
+		}
+	}
 	my $conversation = $c->param('conversation') || $c->param('conversation_uuid') || $c->param('thread') || '';
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
@@ -550,6 +575,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'confirm',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -620,6 +646,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'intent',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -657,6 +684,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'intent',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -686,6 +714,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'intent',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -723,6 +752,7 @@ sub action_34818 {
 					surface => 'act',
 					path => 'intent',
 					device => $device,
+					person => $person,
 					conversation => $conversation,
 					topic => $topic,
 					window_app => $window_app,
@@ -765,6 +795,7 @@ sub action_34818 {
 					surface => 'act',
 					path => 'cache',
 					device => $device,
+					person => $person,
 					conversation => $conversation,
 					topic => $topic,
 					window_app => $window_app,
@@ -828,6 +859,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'fast',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -865,6 +897,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'data',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -1133,6 +1166,7 @@ sub action_34818 {
 				surface => 'act',
 				path => 'model',
 				device => $device,
+				person => $person,
 				conversation => $conversation,
 				topic => $topic,
 				window_app => $window_app,
@@ -1215,6 +1249,7 @@ sub action_34818 {
 			surface => 'act',
 			path => 'model',
 			device => $device,
+			person => $person,
 			conversation => $conversation,
 			topic => $topic,
 			window_app => $window_app,
