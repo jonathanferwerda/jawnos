@@ -65,6 +65,10 @@ notice the day before the person has to say it. Two halves matter and are differ
   the feel row's attached prosody. The five keys are `keyboard`, `guide`, `recording`, `call` and
   `other`; the window's None and Always are shortcuts. An absent setting keeps every source (the
   old behaviour), an empty list keeps none.
+- The soft keyboard has three microphone paths: its WebView recorder, the APK's `window.JawnRecorder`
+  (`AudioRecord`, a 16 kHz mono clip returned as base64 WAV), and last the text-only `JawnSpeech`
+  recogniser. The first two post to `/manager/dictate`, so the turn keeps punctuation and the
+  `keyboard` prosody source; only the recogniser sends words with no audio.
 - A kept screened-call name recording is the caller's own voice: when the caller matches a living
   person, `health_call_prosody` logs it as the `call` source, filed under that person's name. The
   call's voicemail is the same caller's voice, so it is logged too, attributed through the name row
@@ -93,10 +97,10 @@ controller asks for them at the point of use (`t/738` pins this).
 
 ## What is still open (ordered)
 
-1. **The OEM `JawnSpeech` bridge is still text-only.** The soft keyboard uses its recorder when it
-   can start, so the keyboard source normally carries prosody; a WebView where getUserMedia or
-   MediaRecorder cannot start falls back to the bridge with no audio. That vendor path would need
-   `EXTRA_GET_AUDIO` or an `AudioRecord` tap plus an APK release.
+1. **The last-resort recogniser is still text-only.** The keyboard tries its WebView recorder, then
+   the APK's `window.JawnRecorder` AudioRecord bridge, and only then the `JawnSpeech` recogniser.
+   A WebView where neither audio recorder can start still falls back to words with no audio; the
+   vendor bridge would have to return the audio itself.
 2. **The crossing-machine race is narrowed, not eliminated.** A non-blocking per-machine `flock`
    closes two ticks on one machine, and a house-wide claim staked before speaking and re-read after
    a half-second settle stops two machines that see each other's claim in time. Settings still

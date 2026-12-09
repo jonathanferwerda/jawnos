@@ -153,7 +153,8 @@ like($action, qr/\bvoice_prosody\(\$wav\)/, 'the WAV is read for prosody');
 like($action, qr/health_prosody_log\(\$r->\{'prosody'\}/, 'the reading is logged in the parent callback');
 like($action, qr/chip_id\s*=>\s*\(\$r->\{'chip'\}/, 'with the session device');
 like($action, qr/session\('app_device'\)/, 'the paired device uuid is read from the session');
-like($action, qr/EXTRA_GET_AUDIO/, 'the OEM-STT keyboard limit is documented');
+like($action, qr/window\.JawnRecorder/, 'the APK AudioRecord bridge is documented as carrying audio');
+like($action, qr/text-only recogniser \(JawnSpeech\)/, 'and only the recogniser still sends words with no audio');
 
 my $ai = read_file("$root/lib/JawnOS/Domain/Ai.pm");
 my ($helper) = $ai =~ /(sub voice_prosody_wav\b.*?)(?=\nsub |\z)/s;

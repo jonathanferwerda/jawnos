@@ -5,6 +5,15 @@ this file, adds the release date and the version codes that are actually
 staged, and writes it back to the release. Keep the newest release at the top
 under a dated heading; older sections stay as history.
 
+## 2026-12-09 — the keyboard can hear even when its WebView cannot record
+
+- **A native AudioRecord bridge.** When the soft keyboard's WebView cannot start
+  its own recorder, the APK now records the clip with Android's `AudioRecord`
+  and hands it to the page as a WAV. The page posts it to `/manager/dictate` like
+  any other clip, so the turn keeps punctuation and the acoustic half (prosody).
+- **The text recogniser is the last resort.** `JawnSpeech` still answers where
+  neither recorder can start, and still returns words with no audio. Build 1396.
+
 ## 2026-11-19 — each app's notification stands on its own
 
 - **A notice's app names its channel.** Mail, Clock, Market, Scan, Security and

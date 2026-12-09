@@ -91,7 +91,8 @@ var jawnDictate = {
 	sending: false,
 	session: 0,
 	oem_tried: false,
-	recorder_tried: false
+	recorder_tried: false,
+	native_tried: false
 };
 
 var jawnDictateFieldButton = null;
@@ -101,13 +102,13 @@ var jawnDictateFieldButton = null;
 // WebView is given window.JawnSpeech: start(language), stop(), available(),
 // and it posts back window.jawnSpeechState(state, detail) and
 // window.jawnSpeechResult(text, isFinal). It returns text only - there is no
-// audio clip for Plat, no punctuation pass and no clip kept - so the manager's
-// record-and-POST recorder is preferred now: the IME WebView is the manager's
-// own HTTPS page and grants audio capture, so a clip carries the acoustic half
-// (prosody) the bridge cannot. The bridge is the fallback only when
-// getUserMedia/MediaRecorder cannot start. One dispatcher serves the dock and
-// the Guide because they share a page: installing the two window callbacks once
-// means a later surface cannot overwrite the one already listening.
+// audio clip for Plat, no punctuation pass and no clip kept - so it is the last
+// resort: the manager's record-and-POST recorder is preferred, and the APK's
+// AudioRecord bridge (window.JawnRecorder, installed below) is the fallback that
+// still carries audio. The recogniser answers only when neither can start. One
+// dispatcher serves the dock and the Guide because they share a page:
+// installing the two window callbacks once means a later surface cannot
+// overwrite the one already listening.
 var jawnSpeechOem = { owner: null, lang: 'en-US', restart: false, t0: 0, readyMs: 0, firstMs: 0 };
 
 function jawnSpeechOemNow() {
@@ -374,6 +375,9 @@ function softKbDictateStop() {
 	jawnSoftListening = false;
 	jawnDictate.session++;
 	if (jawnSpeechOemListening()) { jawnSpeechOemStop(); }
+	// the bridge records one whole clip: stop it and let the app post the
+	// segment, which is the audio this press was for
+	softKbDictateNativeStop();
 	softKbDictateCut();
 	softKbDictateRelease();
 	jawnDictate.target = null;
@@ -382,17 +386,142 @@ function softKbDictateStop() {
 }
 
 // The recorder the soft keyboard prefers. The IME's WebView is the manager's own
-// HTTPS page and grants audio capture, so its clip carries the acoustic half;
-// the phone's own recogniser is text only.
+// HTTPS page and grants audio capture, so its clip carries the acoustic half.
 function softKbDictateRecorderReady() {
 	return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
 }
 
+// ---- the APK's AudioRecord bridge -----------------------------------------
+// A newer APK gives this WebView window.JawnRecorder: available(), start(language),
+// stop() and cancel(). Unlike the text-only recogniser it records the real clip,
+// so it is tried when the browser recorder cannot start and before the
+// recogniser. It records one whole clip per start/stop (no silence endpointing);
+// after stop the app posts window.jawnRecorderSegment(base64, mime) and then
+// window.jawnRecorderState('stopped', ''). The page installs both callbacks once,
+// as it does for the recogniser, so the dock and the Guide cannot overwrite the
+// one already listening.
+var jawnRecorderNative = { owner: null };
+
+function jawnRecorderNativeBytes(base64) {
+	var raw = '';
+	try { raw = window.atob(String(base64 == null ? '' : base64)); }
+	catch (err) { return null; }
+	var bytes = new Uint8Array(raw.length);
+	for (var i = 0; i < raw.length; i++) { bytes[i] = raw.charCodeAt(i); }
+	return bytes;
+}
+
+function jawnRecorderNativeInstall() {
+	if (window.jawnRecorderState && window.jawnRecorderSegment) { return; }
+	window.jawnRecorderState = function (state, detail) {
+		var o = jawnRecorderNative.owner;
+		if (!o) { return; }
+		if (state == 'listening') {
+			if (o.onListening) { o.onListening(); }
+			return;
+		}
+		if (state == 'stopped') {
+			// the clip has already arrived; the owner only goes now
+			if (jawnRecorderNative.owner === o) { jawnRecorderNative.owner = null; }
+			if (o.onStopped) { o.onStopped(); }
+			return;
+		}
+		if (state == 'error') {
+			jawnRecorderNative.owner = null;
+			if (o.onError) { o.onError(detail || 'unavailable'); }
+		}
+	};
+	window.jawnRecorderSegment = function (base64, mime) {
+		var o = jawnRecorderNative.owner;
+		if (!o) { return; }
+		var type = mime || 'audio/wav';
+		var bytes = jawnRecorderNativeBytes(base64);
+		if (!bytes || !bytes.length) { return; }
+		// the same blob the browser recorder pushes, so it goes through the same
+		// POST to /manager/dictate (language, punctuation, keyboard prosody)
+		var blob = new Blob([bytes], { type: type });
+		jawnDictate.segments.push({ blob: blob, target: o.target, mime: type });
+		softKbDictateQueue();
+	};
+}
+
+function softKbDictateNativeReady() {
+	try {
+		return !!(window.JawnRecorder
+			&& typeof window.JawnRecorder.available === 'function'
+			&& window.JawnRecorder.available());
+	}
+	catch (err) { return false; }
+}
+
+// The AudioRecord bridge, when the browser recorder cannot start. It records one
+// whole clip per press: the person presses the microphone again to stop, and the
+// app posts the segment after JawnRecorder.stop(). A bridge that throws (or an
+// app that refuses the microphone) falls through to the recogniser.
+function softKbDictateNativeStart() {
+	jawnDictate.native_tried = true;
+	softKbLayoutsToggle(false);
+	jawnDictate.partial_base = null;
+	jawnSoftListening = true;
+	var session = ++jawnDictate.session;
+	var target = jawnSoftIme ? null : jawnSoftField;
+	jawnDictate.target = target;
+	jawnDictate.lang = String(softKbLayout().lang || 'auto').split('-')[0];
+	softKbMicState();
+	softKbDictateHint(softKbLabel('Listening…'));
+	var owner = {
+		target: target,
+		onListening: function () {
+			if (session != jawnDictate.session || !jawnSoftListening) { return; }
+			softKbDictateHint(softKbLabel('Listening…'));
+		},
+		onStopped: function () {
+			if (session != jawnDictate.session) { return; }
+			if (jawnSoftListening) { softKbDictateHint(softKbLabel('Listening…')); }
+			else { softKbMicState(); softKbTitleUpdate(); }
+		},
+		onError: function () {
+			jawnRecorderNative.owner = null;
+			jawnSoftListening = false;
+			softKbMicState();
+			if (session != jawnDictate.session) { return; }
+			// the phone declined the microphone: the recogniser is the last resort
+			if (softKbDictateFallbackOem()) { return; }
+			softKbDictateHint(softKbLabel('Dictation is not available in this browser'));
+		}
+	};
+	jawnRecorderNativeInstall();
+	jawnRecorderNative.owner = owner;
+	try { window.JawnRecorder.start(jawnDictate.lang); }
+	catch (err) {
+		jawnRecorderNative.owner = null;
+		jawnSoftListening = false;
+		softKbMicState();
+		if (softKbDictateFallbackOem()) { return false; }
+		softKbDictateHint(softKbLabel('Dictation is not available in this browser'));
+		return false;
+	}
+	return true;
+}
+
+function softKbDictateNativeStop() {
+	if (!jawnRecorderNative.owner) { return; }
+	// the owner is kept until the app posts the segment: clearing it here would
+	// discard the clip the person just recorded
+	try { window.JawnRecorder.stop(); }
+	catch (err) { jawnRecorderNative.owner = null; }
+}
+
 // The recorder could not start (no getUserMedia/MediaRecorder, a refused
-// microphone, or a recorder that throws). Hand the press once to the phone's
-// recogniser when the app gave this WebView the bridge; it returns words and no
-// clip. The guard stops the two paths from handing a press back and forth.
+// microphone, or a recorder that throws). Hand the press once to the APK's
+// AudioRecord bridge when it is there, and only then to the phone's recogniser,
+// which returns words and no clip. The *_tried guards stop the paths from
+// handing a press back and forth.
 function softKbDictateFallbackOem() {
+	if (!jawnDictate.native_tried && softKbDictateNativeReady()) {
+		softKbDictateNativeStart();
+		return true;
+	}
 	if (jawnDictate.oem_tried) { return false; }
 	if (!jawnSpeechOemReady(softKbTranscriptionService())) { return false; }
 	softKbDictateOemStart();
@@ -690,10 +819,11 @@ function softKbDictationPartialReset(target) {
 	} catch (err) {}
 }
 
-// The ordinary recorder: a short clip per phrase, posted to /manager/help/listen
-// and transcribed by the house's role. It is preferred now, because the clip
-// carries the audio (and so prosody); the phone's recogniser is the fallback
-// when getUserMedia/MediaRecorder cannot start.
+// The ordinary recorder, and the one the soft keyboard prefers: a short clip per
+// phrase, posted to /manager/dictate and transcribed by the house's role. It is
+// preferred because the clip carries the audio (and so prosody); the APK's
+// AudioRecord bridge is the next fallback and carries audio too, while the
+// phone's text-only recogniser is the last resort.
 function softKbDictateBrowserStart() {
 	if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
 		softKbDictateUnavailable();
@@ -748,10 +878,11 @@ function softKbDictateBrowserStart() {
 }
 
 // The phone's recogniser, when the keyboard's role names it and the app gave
-// this WebView the bridge. It returns text only - no clip is recorded, so no
-// audio reaches Plat and no punctuation pass runs - and each final phrase joins
-// the field through softKbDictationAppend, the same path the recorder's own
-// transcript uses. The app stops after every phrase; restart keeps the
+// this WebView the bridge. It is the last resort, after the browser recorder and
+// the APK's AudioRecord bridge: it returns text only - no clip is recorded, so
+// no audio reaches Plat and no punctuation pass runs - and each final phrase
+// joins the field through softKbDictationAppend, the same path the recorder's
+// own transcript uses. The app stops after every phrase; restart keeps the
 // microphone open until the person presses Stop.
 function softKbDictateOemStart() {
 	jawnDictate.oem_tried = true;
@@ -821,10 +952,12 @@ function softKbDictateToggle() {
 	if (!jawnSoftField && !jawnSoftIme) { softKbDictateHint(softKbLabel('Tap a field first')); return; }
 	jawnDictate.oem_tried = false;
 	jawnDictate.recorder_tried = false;
-	// The recorder is preferred: its clip carries the audio (and so prosody),
-	// while the phone's recogniser returns text only. The bridge answers only
-	// when getUserMedia/MediaRecorder cannot start.
+	jawnDictate.native_tried = false;
+	// The browser recorder is preferred: its clip carries the audio (and so
+	// prosody). The APK's AudioRecord bridge is the next fallback and carries
+	// audio too; the text-only recogniser is the last resort.
 	if (softKbDictateRecorderReady()) { jawnDictate.recorder_tried = true; softKbDictateBrowserStart(); return; }
+	if (softKbDictateNativeReady()) { softKbDictateNativeStart(); return; }
 	if (jawnSpeechOemReady(softKbTranscriptionService())) { softKbDictateOemStart(); return; }
 	jawnDictate.recorder_tried = true;
 	softKbDictateBrowserStart();

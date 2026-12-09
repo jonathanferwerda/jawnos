@@ -222,9 +222,10 @@ sub action_34775 {
 		return;
 	}
 	# The Guide's own recorder is a real clip, so this turn can carry the
-	# acoustic half too. The OEM-STT keyboard path (JawnSpeech) still delivers
-	# text and no audio: that would need EXTRA_GET_AUDIO or an AudioRecord tap in
-	# the app plus an APK release, so a dictated keyboard turn stays text-only.
+	# acoustic half too. The keyboard's browser recorder posts a clip as well,
+	# and when it cannot start the APK's AudioRecord bridge (window.JawnRecorder)
+	# now delivers real audio, so a dictated keyboard turn carries prosody too.
+	# Only the text-only recogniser (JawnSpeech) still sends words and no audio.
 	# The session's paired device uuid is what person_for_device maps a reading
 	# to, when the browser has one.
 	my $device = '';

@@ -1,13 +1,11 @@
 # tests-for: public/js/manager/soft_keyboard/01_scroll_dictate.js public/js/manager/soft_keyboard.js lib/JawnOS/Controller/manager_misc10.pm
-# covers:    The soft keyboard's dictation used to hand an android:oem role
-#            straight to the phone's recogniser, whose result is text only.
-#            The IME WebView is the manager's own HTTPS page and grants audio
-#            capture, so the recorder is now preferred: its clip carries the
-#            audio (and so prosody), posts to /manager/dictate with the chosen
-#            language (that action keeps punctuation and tags the keyboard
-#            source), and inserts the returned text through the same
-#            path as before. The phone recogniser stays the fallback for a
-#            WebView where getUserMedia/MediaRecorder cannot start, and the
+# covers:    The soft keyboard's dictation prefers the browser recorder, whose
+#            clip carries the audio (and so prosody) and posts to /manager/dictate
+#            with the chosen language. When that recorder cannot start it tries
+#            the APK's AudioRecord bridge (window.JawnRecorder) next: the bridge
+#            posts a base64 segment that becomes a Blob on the same queue, so its
+#            clip is punctuated and tagged as the keyboard source too. The
+#            phone's text-only recogniser (JawnSpeech) is the last resort. The
 #            desktop recorder path is unchanged.
 
 use strict;
@@ -34,13 +32,13 @@ like(
 );
 like(
 	$dict,
-	qr/if \(softKbDictateRecorderReady\(\)\) \{ jawnDictate\.recorder_tried = true; softKbDictateBrowserStart\(\); return; \}\s*if \(jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ softKbDictateOemStart\(\); return; \}/,
-	'the recorder is preferred and the phone recogniser answers only after it'
+	qr/if \(softKbDictateRecorderReady\(\)\) \{ jawnDictate\.recorder_tried = true; softKbDictateBrowserStart\(\); return; \}\s*if \(softKbDictateNativeReady\(\)\) \{ softKbDictateNativeStart\(\); return; \}\s*if \(jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ softKbDictateOemStart\(\); return; \}/,
+	'the recorder is preferred, then the APK recorder, then the phone recogniser'
 );
 like(
 	$dict,
-	qr/jawnDictate\.oem_tried = false;\s*jawnDictate\.recorder_tried = false;/,
-	'each press starts with both paths available'
+	qr/jawnDictate\.oem_tried = false;\s*jawnDictate\.recorder_tried = false;\s*jawnDictate\.native_tried = false;/,
+	'each press starts with all three paths available'
 );
 
 # --- the clip posts to help/listen with source=keyboard ----------------------
@@ -67,8 +65,8 @@ like(
 # --- the phone recogniser is the fallback, guarded against a loop ------------
 like(
 	$dict,
-	qr/function softKbDictateFallbackOem\(\) \{\s*if \(jawnDictate\.oem_tried\) \{ return false; \}\s*if \(!jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ return false; \}\s*softKbDictateOemStart\(\);/,
-	'the phone recogniser is the fallback only when it is present and untried'
+	qr/function softKbDictateFallbackOem\(\) \{\s*if \(!jawnDictate\.native_tried && softKbDictateNativeReady\(\)\) \{\s*softKbDictateNativeStart\(\);\s*return true;\s*\}\s*if \(jawnDictate\.oem_tried\) \{ return false; \}\s*if \(!jawnSpeechOemReady\(softKbTranscriptionService\(\)\)\) \{ return false; \}\s*softKbDictateOemStart\(\);\s*return true;/,
+	'a failed recorder tries the APK recorder, then the recogniser once'
 );
 like(
 	$dict,
@@ -91,9 +89,56 @@ like(
 	'a failed bridge does not hand the press back to the recorder that already failed'
 );
 like($dict, qr/function jawnSpeechOemReady\(service\) \{[\s\S]*?service != 'android:oem'/,
-	'the OEM branch is still there as the fallback');
+	'the OEM branch is still there as the last resort');
 like($dict, qr/audio clip for Plat, no punctuation pass and no clip kept/,
-	'the bridge path still records that it returns text only');
+	'the recogniser path still records that it returns text only');
+
+# --- the APK's AudioRecord bridge carries a real clip ------------------------
+like(
+	$dict,
+	qr/if \(window\.jawnRecorderState && window\.jawnRecorderSegment\) \{ return; \}/,
+	'the two recorder callbacks are installed once, like the recogniser\'s'
+);
+like(
+	$dict,
+	qr/function jawnRecorderNativeBytes\(base64\) \{[\s\S]*?window\.atob\([\s\S]*?new Uint8Array\(raw\.length\)/,
+	'the segment is decoded from base64 into bytes'
+);
+like(
+	$dict,
+	qr/window\.jawnRecorderSegment = function \(base64, mime\) \{[\s\S]*?var type = mime \|\| 'audio\/wav';[\s\S]*?var blob = new Blob\(\[bytes\], \{ type: type \}\);[\s\S]*?jawnDictate\.segments\.push\(\{ blob: blob, target: o\.target, mime: type \}\);[\s\S]*?softKbDictateQueue\(\);/,
+	'the native segment becomes a Blob with the started target and queues'
+);
+like(
+	$dict,
+	qr/function softKbDictateNativeReady\(\) \{[\s\S]*?window\.JawnRecorder[\s\S]*?typeof window\.JawnRecorder\.available === 'function'[\s\S]*?window\.JawnRecorder\.available\(\)/,
+	'the bridge is ready only when the app says it can record'
+);
+like(
+	$dict,
+	qr/function softKbDictateNativeStart\(\) \{\s*jawnDictate\.native_tried = true;[\s\S]*?jawnSoftListening = true;[\s\S]*?softKbDictateHint\(softKbLabel\('Listening…'\)\);[\s\S]*?try \{ window\.JawnRecorder\.start\(jawnDictate\.lang\); \}/,
+	'the native start marks the attempt, captures a target and calls the bridge'
+);
+like(
+	$dict,
+	qr/function softKbDictateNativeStart\(\) \{[\s\S]*?catch \(err\) \{\s*jawnRecorderNative\.owner = null;[\s\S]*?if \(softKbDictateFallbackOem\(\)\) \{ return false; \}/,
+	'a bridge that throws hands the press on to the recogniser'
+);
+like(
+	$dict,
+	qr/function softKbDictateStop\(\) \{[\s\S]*?softKbDictateNativeStop\(\);\s*softKbDictateCut\(\);/,
+	'stopping the keyboard stops the native clip instead of discarding it'
+);
+like(
+	$dict,
+	qr/function softKbDictateNativeStop\(\) \{[\s\S]*?window\.JawnRecorder\.stop\(\);/,
+	'the native stop asks the app to end the clip so it can post the segment'
+);
+like(
+	$dict,
+	qr/onError: function \(\) \{\s*jawnRecorderNative\.owner = null;[\s\S]*?if \(softKbDictateFallbackOem\(\)\) \{ return; \}/,
+	'a native error falls through to the recogniser only while it is untried'
+);
 
 # --- the composed script carries the preference ------------------------------
 like($kb, qr{/manager/dictate\?lang=}, 'the soft keyboard bundle serves the recorder POST');
