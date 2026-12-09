@@ -95,12 +95,21 @@ sub action_99960 {
 		folder_label => $folder_label,
 		error => $error,
 	);
-	my $window = &window_maker({
-		user_agent => $c->param('user_agent'),
-		app => 'office_app',
-		title => &subs::ui('Office'),
-		contents => $contents,
-	}, $c->param('timestamp'));
+	my $window = eval {
+		&window_maker({
+			user_agent => $c->param('user_agent'),
+			app => 'office_app',
+			title => &subs::ui('Office'),
+			contents => $contents,
+		}, $c->param('timestamp'));
+	};
+	if ($@ || !defined $window || !length $window) {
+		my $why = $@ || 'no window was built';
+		$why =~ s/\s+/ /g;
+		eval { $c->app->log->error('office window: ' . $why) };
+		$c->render(json => { window => '', error => 'The Office window could not be built.' });
+		return;
+	}
 	$c->render(json => { window => $window });
 }
 

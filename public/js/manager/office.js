@@ -27,6 +27,10 @@ function officeOpener(timestamp) {
 		},
 		success: function(response) {
 			if (!response) { return; }
+			if (response.error) {
+				if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT(response.error)); }
+				return;
+			}
 			windowMaker(response.window || response);
 			setTimeout(officeBind, 0);
 		}
@@ -58,6 +62,10 @@ function officeOpenFile(file, type, surface) {
 		},
 		success: function(response) {
 			if (!response) { return; }
+			if (response.error) {
+				if (typeof jawnosAlertText == 'function') { jawnosAlertText(jawnosT(response.error)); }
+				return;
+			}
 			windowMaker(response.window || response);
 			setTimeout(officeBind, 0);
 		}
