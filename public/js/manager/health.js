@@ -895,7 +895,11 @@ function healthWellnessPost(data, done) {
 $(document).on('change', '#health_subject', function() {
 	healthFeelContext = '';
 	$('#health_feel_note').text('');
-	healthWellnessPost({ op: 'subject', person: $(this).val() || '' });
+	healthWellnessPost({ op: 'subject', person: $(this).val() || '' }, function() {
+		// The machine choice belongs to the person, so redraw the window with
+		// the new subject's saved choice selected.
+		healthFetch();
+	});
 });
 
 // The Mood panel's two switches share the wellness write route. Save is one
@@ -913,6 +917,16 @@ $(document).on('change', '#health_prosody_sources', function() {
 
 $(document).on('change', '#health_initiative_voice', function() {
 	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' });
+});
+
+// The person's machine choice for the once-a-day hint. The server normalises the
+// person and the machine name, saves the house-wide map and returns it.
+$(document).on('change', '#health_initiative_machine', function() {
+	healthWellnessPost({
+		op: 'initiative_voice_machine',
+		person: $('#health_subject').val() || '',
+		machine: $(this).val() || ''
+	});
 });
 
 $(document).on('click', '#health_feel_save', function() {

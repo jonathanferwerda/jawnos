@@ -153,6 +153,17 @@ sub keep_recording {
 		# link turns a surname into something close, a first name usually holds
 		$person = eval { &subs::person_name_match(length $name ? $name : $heard) } || '';
 	}
+	# A kept name is the caller's own voice: when the words matched a living
+	# person, its acoustic half is the `call` prosody source. A voicemail, an
+	# unknown caller, or a clip with no words is not the caller's name.
+	if ($kind eq 'name' && length $person) {
+		eval {
+			&subs::health_call_prosody($bytes, {
+				ts => ($newest->{'at'} ? $newest->{'at'} * 1000 : &subs::rightNow()),
+				person => $person,
+			});
+		};
+	}
 	if (open(my $fh, '>>', $index)) {
 		print {$fh} encode_json({
 			call_id => $id,

@@ -47,6 +47,8 @@ my $body = {
 	prosody_summary => { n => 2, mean_rms => 0.15, low => 0 },
 	prosody_sources => [qw(keyboard guide recording call other)],
 	initiative_voice => 1,
+	initiative_machines => [ 'Laptop', 'Kitchen' ],
+	initiative_machine => 'Kitchen',
 	health_logic => { ok => 0, error => 'locked' },
 };
 
@@ -74,6 +76,8 @@ like($html // '', qr/id="health_wardrobe_json"/, 'the wardrobe JSON is embedded'
 like($html // '', qr/id="health_subject"/, 'the person picker is drawn');
 like($html // '', qr/id="health_feel_text"/, 'the how-are-you-feeling prompt is drawn');
 like($html // '', qr/<option value="jon_ferwerda" selected/, 'the remembered person is selected');
+like($html // '', qr/id="health_initiative_machine"/, 'the hint machine picker is drawn');
+like($html // '', qr/<option value="Kitchen" selected/, 'the chosen speaker machine is selected');
 like($html // '', qr/id="health_wardrobe_name"/, 'a garment can be named');
 like($html // '', qr/id="health_search"/, 'the appointment search is in the page');
 like($html // '', qr/id="health_now_worn"/, 'Now lists the worn garments');

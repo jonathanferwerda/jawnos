@@ -405,6 +405,15 @@
 			<input type="checkbox" id="health_initiative_voice"<% if ($initiative_voice) { %> checked<% } %>>
 			<%= &subs::ui('Speak the rest hint once a day') %>
 		</label>
+		<div class="health_source_pick">
+			<label for="health_initiative_machine"><%= &subs::ui('Machine that speaks the rest hint') %></label>
+			<select id="health_initiative_machine" class="health_input">
+				<option value=""><%= &subs::ui('Any speaker machine') %></option>
+<% foreach my $initiative_machine_name (@{ $initiative_machines || [] }) { %>
+				<option value="<%= $initiative_machine_name %>"<%= ($initiative_machine_name eq ($initiative_machine || '')) ? ' selected' : '' %>><%= $initiative_machine_name %></option>
+<% } %>
+			</select>
+		</div>
 	</div>
 	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>

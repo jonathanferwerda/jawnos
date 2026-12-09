@@ -82,6 +82,8 @@ my $body = {
 	prosody_summary => { n => 2, mean_rms => 0.15, low => 0 },
 	prosody_sources => [qw(keyboard guide recording call other)],
 	initiative_voice => 1,
+	initiative_machines => [ 'Laptop', 'Kitchen' ],
+	initiative_machine => 'Kitchen',
 	health_logic => {
 		ok => 1,
 		facts => [

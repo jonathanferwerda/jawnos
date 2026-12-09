@@ -10,6 +10,7 @@ package subs;
 # seam: when it is a hash the hint is read from it and no database is touched.
 use strict;
 use warnings;
+use Mojo::JSON qw(decode_json);
 
 my $WINDOW_MS = 7 * 24 * 3600 * 1000;
 
@@ -134,6 +135,34 @@ sub health_initiative_speak_tick {
 		Manager::padlock_global_locked();
 	};
 	return 0 if !defined $locked || $locked;
+
+	# A person's own machine choice, when they made one: the hint speaks only on
+	# the machine they picked. The map is house data; an absent map, or an empty
+	# entry, means any speaker machine and the gate below decides.
+	my $chosen = eval {
+		my $raw = &subs::setting_grabber({ app => 'health', setting => 'initiative_voice_machines', device => 'all' });
+		$raw = &subs::setting_grabber({ app => 'health', setting => 'initiative_voice_machines' })
+			unless defined $raw && !ref $raw && length $raw;
+		my $picked = '';
+		if (defined $raw && !ref $raw && length $raw) {
+			my $map = decode_json($raw);
+			if (ref $map eq 'HASH') {
+				my $person = &subs::health_subject();
+				my $machine = (defined $person && length $person) ? $map->{$person} : undef;
+				$picked = "$machine" if defined $machine && !ref $machine && length $machine;
+			}
+		}
+		$picked;
+	};
+	$chosen = '' unless defined $chosen;
+	if (length $chosen) {
+		# A peer is named by its manager file in house_nodes_list; the local
+		# machine by its own name. Accept either identity.
+		my $here = eval { &subs::machine_name() } || '';
+		my $id = eval { &subs::ble_manager_file() } || '';
+		return 0 unless (defined $here && length $here && $here eq $chosen)
+			|| (defined $id && length $id && $id eq $chosen);
+	}
 
 	return 0 unless &health_initiative_speaks_here();
 	return 0 if eval { &subs::sound_muted_for('speech') };

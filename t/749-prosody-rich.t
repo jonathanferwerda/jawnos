@@ -105,6 +105,21 @@ $store{'health/voice_prosody'} = encode_json([
 	is($legacy->{'low'}, 1, 'and keep the house-wide baseline behavior');
 }
 
+# A caller's call row is filed under the caller, not the subject.
+$store{'health/voice_prosody'} = encode_json([
+	{ ts => $since - 2000, rms => 0.40, person => 'alice' },
+	{ ts => $since + 1000, rms => 0.10, person => 'caller' },
+]);
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		my ($o) = @_;
+		return $store{ $o->{'app'} . '/' . $o->{'setting'} } // '';
+	};
+	my $subject = &subs::health_prosody_summary($since, 'alice');
+	is($subject->{'n'}, 0, 'a caller row is not the subject window');
+}
+
 # --------------------------------------------- the Health derivation asks for it
 {
 	no warnings 'redefine';

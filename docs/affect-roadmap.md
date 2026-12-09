@@ -60,16 +60,20 @@ notice the day before the person has to say it. Two halves matter and are differ
   `person_for_device`, a `devices.chip_ids` sighting (a bounded `LIKE`, with a package memo), or a
   matching `paired_devices` row. `health_prosody_recent` / `health_prosody_summary` read it, and the
   summary compares the window's mean energy to the same person's prior seven-day baseline
-  (house-wide when the person has no rows, including a log written before the person field) for a
-  `low` hint.
+  (the legacy rows that carry no person when this person has no rows) for a `low` hint.
 - The Mood panel's source selector (`health/prosody_sources`, house-wide) gates both the log and
   the feel row's attached prosody. The five keys are `keyboard`, `guide`, `recording`, `call` and
   `other`; the window's None and Always are shortcuts. An absent setting keeps every source (the
   old behaviour), an empty list keeps none.
+- A kept screened-call name recording is the caller's own voice: when the caller matches a living
+  person, `health_call_prosody` logs it as the `call` source, filed under that person's name.
+  Voicemails, unknown callers and non-audio clips leave no row.
 - `health_initiative_speak_tick` (the `health rest hint` slow loop) speaks the rest hint once a day,
   unprompted, but only when `health/initiative_voice` is on (opt-in, default off), the house is
   unlocked, the hour is 08:00–21:00 house time, the machine has a speaker, and the day marker is
-  not already set.
+  not already set. The per-person machine picker (`health/initiative_voice_machines`, a house-wide
+  person→machine map) restricts it to the chosen machine; a peer is matched by its manager file,
+  and Any speaker machine keeps the speaker gate.
 
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
 a heavier line for each day's average, and points marked red when the summary says the window is
@@ -88,13 +92,10 @@ controller asks for them at the point of use (`t/738` pins this).
    can start, so the keyboard source normally carries prosody; a WebView where getUserMedia or
    MediaRecorder cannot start falls back to the bridge with no audio. That vendor path would need
    `EXTRA_GET_AUDIO` or an `AudioRecord` tap plus an APK release.
-2. **The `call` source has no producer yet.** Reception/IVR audio does not feed
-   `health_prosody_log`; the selector reserves the key for when it does.
-3. **The spoken hint's machine choice.** The daily hint speaks on a speaker machine (not mobile or
-   controller) and the day marker is house-wide; two speaker machines ticking in the same half hour
-   can race the marker once, and the machine that speaks may not be the one the person is at. A
-   per-person machine picker is the follow-up.
-4. **The chip memo is time-bounded.** A re-pairing within its ten-minute hit window (a miss expires
+2. **Two speaker machines can race the spoken hint's day marker.** The per-person machine picker
+   narrows where the hint is heard, but the day marker is house-wide; two speaker machines ticking
+   in the same half hour can both speak before the marker lands. A per-machine lock would close it.
+3. **The chip memo is time-bounded.** A re-pairing within its ten-minute hit window (a miss expires
    in 60 s) resolves to the old person until it expires; that is the trade for skipping the table
    scan.
 

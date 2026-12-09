@@ -82,12 +82,55 @@ sub _health_prosody_sources_normalise {
 }
 
 # The once-a-day spoken rest hint is opt-in: off until the person turns it on.
-# The switch is house data, so a tick on another machine sees it.
+# The switch is house data, so a tick on another machine sees it. The chosen
+# machine is house data too (see _health_initiative_machines_map).
 sub _health_initiative_voice_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice', device => 'all' }) };
 	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice' }) }
 		unless defined $value && length $value;
 	return (defined $value && $value eq 'on') ? 1 : 0;
+}
+
+# The once-a-day hint's machine choice per person: a house-wide JSON map of
+# person app -> machine name. Absent, or an empty entry, means any speaker
+# machine. The save is house data, so read that row first and fall back to a
+# legacy per-device one.
+sub _health_initiative_machines_map {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice_machines', device => 'all' }) };
+	$raw = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice_machines' }) }
+		unless defined $raw && !ref $raw && length $raw;
+	return {} unless defined $raw && !ref $raw && length $raw;
+	my $map = eval { decode_json $raw };
+	return {} unless ref $map eq 'HASH';
+	my %clean;
+	foreach my $person ( keys %{$map} ) {
+		next unless defined $person && $person =~ /^[a-z0-9_]{1,60}$/;
+		my $machine = $map->{$person};
+		next unless defined $machine && !ref $machine && length $machine;
+		$clean{$person} = "$machine";
+	}
+	return \%clean;
+}
+
+# The machines the hint may be aimed at: this machine first, then every peer the
+# house lists, by name, once each. An empty list is fine - the window still
+# offers Any speaker machine.
+sub _health_initiative_machines {
+	my (%seen, @out);
+	my $add = sub {
+		my ($name) = @_;
+		return unless defined $name && !ref $name;
+		$name =~ s/^\s+|\s+$//g;
+		return unless length $name;
+		push @out, $name unless $seen{$name}++;
+	};
+	$add->(eval { &subs::machine_name() });
+	my $nodes = eval { &subs::house_nodes_list() };
+	foreach my $node ( ref $nodes eq 'ARRAY' ? @{$nodes} : () ) {
+		next unless ref $node eq 'HASH';
+		$add->($node->{'name'});
+	}
+	return \@out;
 }
 
 # GET /manager/wellness
@@ -104,6 +147,10 @@ sub action_92311 {
 	# The mood chart reads the voice-prosody log over the last week. It is a
 	# reading, not a diagnosis: the words say what, the voice says how loud.
 	my $mood_since = &subs::rightNow() - 7 * 24 * 60 * 60 * 1000;
+	my $subject = $permissive ? _health_subject() : '';
+	my $initiative_machines = $permissive ? _health_initiative_machines() : [];
+	my $initiative_map = $permissive ? _health_initiative_machines_map() : {};
+	my $initiative_machine = ($permissive && length $subject) ? ($initiative_map->{$subject} || '') : '';
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -112,7 +159,7 @@ sub action_92311 {
 		experiences => ($permissive ? _health_experiences() : []),
 		private_open => $private_open,
 		subjects => ($permissive ? _health_subjects() : []),
-		subject => ($permissive ? _health_subject() : ''),
+		subject => $subject,
 		appointments => ($permissive ? _health_appointments($private_open, $zones) : []),
 		appointment_zones => $zones,
 		clothing => ($permissive ? _health_worn_kinds($wardrobe) : []),
@@ -122,6 +169,8 @@ sub action_92311 {
 		# The Mood panel's source selector and the once-a-day spoken hint switch.
 		prosody_sources => ($permissive ? _health_prosody_sources_current() : [ @health_prosody_source_ids ]),
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
+		initiative_machines => $initiative_machines,
+		initiative_machine => $initiative_machine,
 		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
 		now => &subs::rightNow(),
 	);
@@ -434,6 +483,24 @@ sub action_92331 {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'initiative_voice', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	if ($op eq 'initiative_voice_machine') {
+		my $person = _health_person_app(&subs::unformat_name($c->param('person') || ''));
+		$person = _health_subject() unless length $person;
+		unless (length $person) {
+			$c->render(json => { ok => 0, error => 'no such person' });
+			return;
+		}
+		my $machine = $c->param('machine') || '';
+		$machine = '' unless defined $machine && !ref $machine && length $machine;
+		my %offered = map { $_ => 1 } @{ _health_initiative_machines() };
+		$machine = '' unless length $machine && $offered{$machine};
+		my $map = _health_initiative_machines_map();
+		if (length $machine) { $map->{$person} = $machine; }
+		else { delete $map->{$person}; }
+		&subs::setting_setter({ app => 'health', setting => 'initiative_voice_machines', value => encode_json($map), device => 'all' });
+		$c->render(json => { ok => 1, person => $person, machine => $machine, machines => $map });
 		return;
 	}
 	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;

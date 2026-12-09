@@ -327,6 +327,14 @@ my $PROSODY_PERSON_MISS_TTL = 60;
 # has no person.
 sub _prosody_log_person {
 	my ($meta) = @_;
+	# A screened call has no chip: its clip already matched a living person by
+	# name, so that direct person is trusted before any device lookup.
+	my $direct = (ref $meta eq 'HASH') ? ($meta->{'person'} // '') : '';
+	$direct = '' if ref $direct;
+	if (length $direct) {
+		my $app = eval { health_person_app($direct) } || '';
+		return $app if length $app;
+	}
 	my $chip = (ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
 	return '' unless length $chip;
 
@@ -461,6 +469,32 @@ sub health_prosody_log {
 	return $stored ? 1 : 0;
 }
 
+# The caller's own voice, kept from a screened call. A name recording is the
+# caller speaking their name, so its acoustic half is the `call` source. Only a
+# living person the house knows is recorded: an unknown caller, a voicemail, or
+# a clip that is not audio leaves no row. Conversion and analysis both live in
+# eval so a bad clip never reaches the log.
+sub health_call_prosody {
+	my ($bytes, $meta) = @_;
+	return 0 unless defined $bytes && !ref $bytes && length $bytes;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $wav = eval { &subs::voice_prosody_wav($bytes) } || '';
+	return 0 unless defined $wav && !ref $wav && length $wav;
+	my $p = eval { &subs::voice_prosody($wav) };
+	return 0 unless ref $p eq 'HASH' && $p->{'ok'};
+	my $person = $meta->{'person'} // '';
+	$person = '' if ref $person;
+	my $living = length $person ? (eval { health_person_app($person) } || '') : '';
+	return 0 unless length $living;
+	return eval {
+		&subs::health_prosody_log($p, {
+			ts => (defined $meta->{'ts'} ? $meta->{'ts'} : &subs::rightNow()),
+			person => $living,
+			prosody_source => 'call',
+		});
+	} || 0;
+}
+
 # The turns since a moment, oldest first, capped to the newest $limit.
 sub health_prosody_recent {
 	my ($since, $limit) = @_;
@@ -484,10 +518,14 @@ sub health_prosody_summary {
 	my $who = (defined $person && !ref $person && length $person) ? "$person" : '';
 	my $rows = health_prosody_recent($since);
 	if (length $who) {
-		# An older log row has no person: when this person has no rows of their
-		# own, keep the house-wide window rather than reading the person as silent.
+		# An older log row has no person; a screened caller's row names the
+		# caller. When this person has no rows, fall back only to the legacy
+		# unpersoned rows, never to another person's turns.
 		my @mine = grep { (($_->{'person'} // '') eq $who) } @{$rows};
-		$rows = \@mine if @mine;
+		if (@mine) { $rows = \@mine; }
+		else {
+			$rows = [ grep { !defined $_->{'person'} || !length $_->{'person'} } @{$rows} ];
+		}
 	}
 	my $n = scalar @{$rows};
 	return { n => 0, mean_rms => 0, mean_zcr => 0, seconds => 0, mean_seconds => 0,
@@ -506,7 +544,10 @@ sub health_prosody_summary {
 	my $prior = health_prosody_recent($since - 7 * 24 * 3600 * 1000);
 	if (length $who) {
 		my @mine = grep { (($_->{'person'} // '') eq $who) } @{$prior};
-		$prior = \@mine if @mine;
+		if (@mine) { $prior = \@mine; }
+		else {
+			$prior = [ grep { !defined $_->{'person'} || !length $_->{'person'} } @{$prior} ];
+		}
 	}
 	my @before = grep { (0 + ($_->{'ts'} || 0)) < $since } @{$prior};
 	my $baseline = 0;

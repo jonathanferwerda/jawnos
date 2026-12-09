@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4886 - health: add the per-person speaker picker and the call prosody source
 - v0.1.4885 - qa: regenerate the nightly agent index (four new domain subs)
 - help: match the Power topic controls to the on-screen labels
 - jawncode: cache active lists, index app actions, cap the prompt
