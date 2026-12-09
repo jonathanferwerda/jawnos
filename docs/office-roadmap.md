@@ -521,8 +521,8 @@ v0.1.4964 — and a ticket-session probe on the table at v0.1.4984 answered both
 and `?window_maker=yes` with 200 and a JSON window. The window title read **Office App**
 because the action passed `title` but not `window_name` to `window_maker` (which defaults the
 visible name to the formatted app id); it now passes `window_name => Office`, pinned in
-`t/office-phase1.t`. A glance in the real Qt desk view is still the only proof of the rendered
-window itself.
+`t/office-phase1.t`. Verified in the real Qt desk view on the laptop (2026-12-09): the
+top navbar reads just **Office**, with the Writer, Spreadsheet and Presentation tabs below it.
 
 **App-id note (2026-12-09).** The table's house already has an `office` appointment app for its
 office inventory, so the new app is internally `office_app` and visibly **Office**; the route is
