@@ -878,6 +878,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4944** | Stage pill shell: Mixer, Scenes, Devices and Remote panes; the Mixer and Remote scripts mount and the result panel spans the page. |
 | **v0.1.4966** | Mixer strips drawn as the Studio console channel (knob artwork, console fader, scale, LED meter); the IR driver passes a watch's address/port and defaults its `edt`. |
 | **v0.1.4970** | Remote pill saves a NEC address/command (or a pasted raw sequence) as a named IR remote. |
+| **v0.1.4992** | Search index names every start-menu app (Stage included) and the Mixer page fits its window (checklist 0b). |
 
 ### Phase 0 — Inventory and contract (1 week)
 
