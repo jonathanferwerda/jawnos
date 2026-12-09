@@ -357,80 +357,331 @@ sub life_notes_category($word, $meta = {}) {
 }
 
 # ---- repeating reminder -----------------------------------------------------
-# "Remind me every Sunday to water the plants", "remind me Sundays about the
-# plants", "every Sunday, remind me to water the plants", "set a weekly reminder
-# to water the plants". One-off reminders belong to the Guide's remind tool; this
-# claims only a recurrence and stages the write for the next "yes".
+# "Remind me every Sunday to water the plants", "remind me to take out the
+# garbage every Tuesday at 7pm", "remind me to do a thing every week for the
+# next 2 months", "remind me to say happy birthday to my mom on each of her
+# birthdays at 10am for the next 20 years", "remind me silently ...", "chime it
+# but don't say it", "say it but don't chime". The recurrence and horizon are
+# passed through as words; only the first occurrence (start) is computed here,
+# at the requested local time. One-off reminders ("remind me in 20 minutes")
+# have no recurrence and belong to the Guide's remind tool. A turn this cannot
+# read confidently returns undef so the Guide keeps it.
 sub _life_reminder_answer($low, $meta) {
 	return undef unless $low =~ /\bremind(?:er|ers)?\b/;
-	return undef unless $low =~ /\bevery\b|\b(?:daily|weekly|monthly)\b|\b(?:sundays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?)\b/;
 
-	my ($schedule, $when, $text);
-	if ($low =~ /\bevery\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday|day|week|month)\b\s*,?\s*(?:remind\s+me\s+)?(?:to\s+|about\s+)?(.+)$/) {
-		($when, $text) = ($1, $2);
-		$schedule = 'every ' . $when;
+	my $DAYW = qr/(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday|mon|tues|tue|wed|thurs|thur|thu|sun|fri|sat)/;
+	my $DAY = qr/${DAYW}s?/;
+	my $DAYLIST = qr/$DAY(?:\s*(?:,|and)?\s*$DAY)*/;
+	my $DAYPLURAL = qr/(?:sundays|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays)/;
+	my $PLURALLIST = qr/$DAYPLURAL(?:\s*(?:,|and)?\s*$DAYPLURAL)*/;
+	my $NUM = qr/(?:\d+|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty)/;
+	my $NAME = qr/[a-z][a-z\-]*(?:\s+[a-z][a-z\-]*)?/;
+	my %NUMWORD = (a => 1, an => 1, %LIFE_NUMBER_WORD,
+		thirteen => 13, fourteen => 14, fifteen => 15, sixteen => 16,
+		seventeen => 17, eighteen => 18, nineteen => 19,
+		twenty => 20, thirty => 30, forty => 40, fifty => 50);
+
+	my ($recur, $sched_match, $kind, @wdays);
+	my ($nth, $nth_wday);
+	my ($interval_unit);
+	my $anniversary = 0;
+	my $birthday_person = '';
+
+	# birthdays and anniversaries are recurrences of a saved date
+	if ($low =~ /\b(?:on\s+)?each\s+of\s+(?:her|his|their|my|our)\s+birthdays?\b/
+		|| $low =~ /\b(?:on\s+)?(?:my|her|his|their|our)\s+(${NAME})'s\s+(?:next\s+)?(?:\d+\s+)?birthdays?\b/
+		|| $low =~ /\b(?:on\s+)?(?:every|each)\s+birthdays?\b/
+		|| $low =~ /\b(?:on\s+)?next\s+\d+\s+birthdays?\b/) {
+		$sched_match = $&;
+		$recur = $sched_match;
+		$recur =~ s/^on\s+//;
+		$kind = 'birthday';
 	}
-	elsif ($low =~ /\bremind\s+me\s+every\s+(sunday|monday|tuesday|wednesday|thursday|friday|saturday|day|week|month)\b\s*(?:to\s+|about\s+)?(.+)$/) {
-		($when, $text) = ($1, $2);
-		$schedule = 'every ' . $when;
+	elsif ($low =~ /\b(?:on\s+)?(?:each\s+of\s+)?(?:her|his|their|my|our)\s+anniversar(?:y|ies)\b/
+		|| $low =~ /\b(?:on\s+)?(?:every|each)\s+anniversar(?:y|ies)\b/) {
+		$sched_match = $&;
+		$recur = $sched_match;
+		$recur =~ s/^on\s+//;
+		$kind = 'birthday';
+		$anniversary = 1;
 	}
-	elsif ($low =~ /\bremind\s+me\s+(sundays?|mondays?|tuesdays?|wednesdays?|thursdays?|fridays?|saturdays?)\b\s*(?:to\s+|about\s+)?(.+)$/) {
-		my ($day, $body) = ($1, $2);
-		$day =~ s/s$//;
-		($when, $text) = ($day, $body);
-		$schedule = 'every ' . $day;
+	elsif ($low =~ /\bevery\s+(first|second|third|fourth|fifth|last|1st|2nd|3rd|4th|5th)\s+($DAYW)\b/) {
+		$sched_match = $&;
+		$recur = $sched_match;
+		$nth = $1;
+		$nth_wday = $LIFE_WEEKDAY{$2};
+		if (!defined $nth_wday) { my $d = $2; $d =~ s/s$//; $nth_wday = $LIFE_WEEKDAY{$d}; }
+		$kind = 'nth';
 	}
-	elsif ($low =~ /\bset\s+(?:a|an)?\s*(daily|weekly|monthly)\s+reminder\s+(?:to\s+|about\s+)?(.+)$/) {
-		($when, $text) = ($1, $2);
-		$schedule = 'every ' . { daily => 'day', weekly => 'week', monthly => 'month' }->{$1};
+	elsif ($low =~ /\bevery\s+other\s+(day|week|month)\b/) {
+		$sched_match = $&;
+		$recur = $sched_match;
+		$interval_unit = $1;
+		$kind = 'interval';
+	}
+	elsif ($low =~ /\bevery\s+($NUM)\s+(days?|weeks?|months?|years?)\b/) {
+		$sched_match = $&;
+		$recur = $sched_match;
+		$interval_unit = $2;
+		$interval_unit =~ s/s$//;
+		$kind = 'interval';
+	}
+	elsif ($low =~ /\bevery\s+(?:single\s+)?(day|week|month)\b/) {
+		$sched_match = $&;
+		$recur = 'every ' . $1;
+		$kind = $1;
+	}
+	elsif ($low =~ /\b(?:every|each)\s+($DAYLIST)\b/) {
+		$sched_match = $&;
+		my $list = $1;
+		my %seen;
+		foreach my $t ( $list =~ /($DAYW)s?/g ) {
+			my $w = $LIFE_WEEKDAY{$t};
+			if (!defined $w) { my $d = $t; $d =~ s/s$//; $w = $LIFE_WEEKDAY{$d}; }
+			push @wdays, $w if defined $w && !$seen{$w}++;
+		}
+		return undef unless @wdays;
+		$recur = 'every ' . join(' and ', map { lc $LIFE_WEEKDAY_NAME{$_} } @wdays);
+		$kind = 'weekday';
+	}
+	elsif ($low =~ /\b(?:on\s+)?($PLURALLIST)\b/) {
+		$sched_match = $&;
+		my $list = $1;
+		my %seen;
+		foreach my $t ( $list =~ /($DAYW)s?/g ) {
+			my $w = $LIFE_WEEKDAY{$t};
+			if (!defined $w) { my $d = $t; $d =~ s/s$//; $w = $LIFE_WEEKDAY{$d}; }
+			push @wdays, $w if defined $w && !$seen{$w}++;
+		}
+		return undef unless @wdays;
+		$recur = 'every ' . join(' and ', map { lc $LIFE_WEEKDAY_NAME{$_} } @wdays);
+		$kind = 'weekday';
+	}
+	elsif ($low =~ /\b(?:set\s+(?:a|an)?\s*)?(daily|weekly|monthly)\s+reminder\b/
+		|| $low =~ /\bremind\s+me\s+(daily|weekly|monthly)\b/
+		|| $low =~ /\b(daily|weekly|monthly)\s*[.!?]*\s*$/) {
+		my $word = $1;
+		$sched_match = $word;
+		$kind = $word eq 'daily' ? 'day' : $word eq 'weekly' ? 'week' : 'month';
+		$recur = 'every ' . { day => 'day', week => 'week', month => 'month' }->{$kind};
 	}
 	else {
 		return undef;
 	}
-	return undef unless defined $text;
-	$text =~ s/\b(?:at|around|about)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b.*$//;
-	$text =~ s/\bplease\b//g;
+
+	# horizon: "for the next 2 months", "for 20 years", "until ..."
+	my $horizon_match;
+	if ($low =~ /\b(for\s+(?:the\s+)?next\s+($NUM)\s+(days?|weeks?|months?|years?))\b/) {
+		$horizon_match = $1;
+	}
+	elsif ($low =~ /\b(for\s+($NUM)\s+(days?|weeks?|months?|years?))\b/) {
+		$horizon_match = $1;
+	}
+	elsif ($low =~ /\b(until\s+[^,;]+)$/) {
+		my $until = $1;
+		my $at = index($low, 'until');
+		my $sched_at = defined $sched_match ? index($low, $sched_match) : -1;
+		$horizon_match = $until if $sched_at >= 0 && $at > $sched_at;
+	}
+	my $schedule = $recur;
+	$schedule .= ' ' . $horizon_match if defined $horizon_match;
+
+	# the time of day, default nine in the morning
+	my ($hour, $minute) = &_life_parse_time($low);
+	$hour = 9 unless defined $hour;
+	$minute = 0 unless defined $minute;
+
+	# the time phrase, so it can come out of the activity text too
+	my $time_match;
+	if ($low =~ /(\b(?:at|around|about|by)\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?\b)/) { $time_match = $1; }
+	elsif ($low =~ /(\b\d{1,2}(?::\d{2})?\s*(?:am|pm)\b)/) { $time_match = $1; }
+	elsif ($low =~ /(\b(?:at|around|about|by)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?:\s+o'?clock)?\s*(?:am|pm)?\b)/) { $time_match = $1; }
+
+	# delivery: silent, a chime with no voice, or words with no chime
+	my ($silent, $chime, $speak, $machines);
+	if ($low =~ /\b(?:silent(?:ly)?|quietly|in\s+silence)\b/) { $silent = 1; }
+	if (!$silent && $low =~ /\b(?:chime(?:\s+it)?\s+but\s+(?:don'?t|do\s+not|no)\s+(?:say|speak)(?:\s+it)?|chime\s+only|just\s+(?:a\s+)?chime|no\s+voice|chime\s+but\s+no\s+voice)\b/) {
+		$chime = 1;
+		$speak = 0;
+	}
+	elsif (!$silent && $low =~ /\b(?:(?:say|speak)(?:\s+it)?\s+but\s+(?:don'?t|do\s+not|no)\s+chime|voice\s+only|no\s+chime|don'?t\s+chime|speak\s+only)\b/) {
+		$chime = 0;
+		$speak = 1;
+	}
+	if ($low =~ /\b(?:on\s+)?(?:all|every)\s+(?:the\s+)?machines?\b/ || $low =~ /\beverywhere\b/) {
+		$machines = 'all';
+	}
+
+	# the activity: the clause after "remind me"/"reminder", with the
+	# schedule, time, horizon, delivery words and connectors taken out
+	my $text;
+	if ($low =~ /\bremind\s+me\s+(?:to|about|that)\s+(.+)$/) { $text = $1; }
+	elsif ($low =~ /\bremind\s+me\s+(.+)$/) { $text = $1; }
+	elsif ($low =~ /\breminder\s+(?:to\s+|about\s+)?(.+)$/) { $text = $1; }
+	else { return undef; }
+
 	$text =~ s/^\s*(?:to|about|that)\s+//;
+	$text =~ s/\Q$sched_match\E// if defined $sched_match && length $sched_match;
+	$text =~ s/\Q$horizon_match\E// if defined $horizon_match && length $horizon_match;
+	$text =~ s/\Q$time_match\E// if defined $time_match && length $time_match;
+	$text =~ s/\b(?:silently|silent|quietly|in\s+silence)\b//g;
+	$text =~ s/\b(?:chime(?:\s+it)?\s+but\s+(?:don'?t|do\s+not|no)\s+(?:say|speak)(?:\s+it)?|chime\s+only|just\s+(?:a\s+)?chime|no\s+voice|chime\s+but\s+no\s+voice)\b//g;
+	$text =~ s/\b(?:(?:say|speak)(?:\s+it)?\s+but\s+(?:don'?t|do\s+not|no)\s+chime|voice\s+only|no\s+chime|don'?t\s+chime|speak\s+only)\b//g;
+	$text =~ s/\b(?:on\s+)?(?:all|every)\s+(?:the\s+)?machines?\b//g;
+	$text =~ s/\beverywhere\b//g;
+	$text =~ s/\bplease\b//g;
+	$text =~ s/^\s*(?:to|about|that|and)\s+//;
+	$text =~ s/\s+(?:to|about|that|and)\s*$//;
+	$text =~ s/[,;:]+/ /g;
 	$text =~ s/\s+/ /g;
 	$text =~ s/^\s+|\s+$//g;
 	$text =~ s/[.!?]+$//;
 	return undef unless length $text;
 
-	my ($hour, $minute) = &_life_parse_time($low);
-	$hour = 9 unless defined $hour;
-	$minute = 0 unless defined $minute;
 	my $now = &rightNow();
-	my $wday = $LIFE_WEEKDAY{$when};
+
+	# the first occurrence at the requested local time
 	my $start;
-	if (defined $wday) {
-		$start = &_life_next_weekday_ms($wday, $hour, $minute, $now);
+	if ($kind eq 'birthday') {
+		my $who = '';
+		if ($low =~ /\b(?:my|her|his|their|our)\s+(${NAME})'s\s+(?:next\s+)?(?:\d+\s+)?birthdays?\b/) { $who = $1; }
+		elsif ($text =~ /\b(?:to|for)\s+my\s+([a-z][a-z' ]+)$/) { $who = $1; }
+		elsif ($text =~ /\bmy\s+([a-z][a-z' ]+)$/) { $who = $1; }
+		$who =~ s/\s+$//g if defined $who;
+		$birthday_person = $who if defined $who && length $who;
+		my $first_day;
+		if (defined $who && length $who) {
+			my $birth_ms = eval { &saved_birthday_ms($who, $now) };
+			if (defined $birth_ms && $birth_ms > 0) {
+				my $date_text = localtime(int($birth_ms / 1000))->strftime('%B %d %Y');
+				$first_day = &_life_next_birthday($date_text, &_life_day_start($now), $now);
+			}
+		}
+		if (!defined $first_day && !$anniversary) {
+			my $r = eval { &life_birthdays(366) };
+			if (ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'rows'} eq 'ARRAY' && @{ $r->{'rows'} }) {
+				$first_day = $r->{'rows'}[0]->{'when'};
+			}
+		}
+		return undef unless defined $first_day;
+		my @d = localtime(int($first_day / 1000));
+		my $ts = eval { POSIX::mktime(0, $minute, $hour, $d[3], $d[4], $d[5]) };
+		return undef unless defined $ts && $ts > 0;
+		$start = $ts * 1000;
+		if ($start <= $now) {
+			my $next = eval { POSIX::mktime(0, $minute, $hour, $d[3], $d[4], $d[5] + 1) };
+			$start = $next * 1000 if defined $next && $next > 0;
+		}
 	}
-	elsif ($when eq 'day') {
+	elsif ($kind eq 'nth' && defined $nth_wday) {
+		my %NTH = (first => 1, second => 2, third => 3, fourth => 4, fifth => 5,
+			'1st' => 1, '2nd' => 2, '3rd' => 3, '4th' => 4, '5th' => 5);
+		my $want_last = $nth eq 'last';
+		my $n = $want_last ? 0 : ($NTH{$nth} // 1);
+		my @lt = localtime(int($now / 1000));
+		for my $add (0 .. 13) {
+			my $m = $lt[4] + $add;
+			my $y = $lt[5] + int($m / 12);
+			my $mo = $m % 12;
+			my $first = eval { POSIX::mktime(0, 0, 0, 1, $mo, $y) };
+			next unless defined $first;
+			my @f = localtime($first);
+			my $day;
+			if ($want_last) {
+				my $next_first = eval { POSIX::mktime(0, 0, 0, 1, $mo + 1, $y) };
+				next unless defined $next_first;
+				my @nl = localtime($next_first - 86400);
+				my $back = ($nl[6] - $nth_wday + 7) % 7;
+				$day = $nl[3] - $back;
+			}
+			else {
+				my $offset = ($nth_wday - $f[6] + 7) % 7;
+				$day = 1 + $offset + 7 * ($n - 1);
+			}
+			my $ts = eval { POSIX::mktime(0, $minute, $hour, $day, $mo, $y) };
+			next unless defined $ts && $ts > 0;
+			my @c = localtime($ts);
+			next unless $c[4] == $mo;
+			my $ms = $ts * 1000;
+			if ($ms > $now) { $start = $ms; last; }
+		}
+		return undef unless defined $start;
+	}
+	elsif ($kind eq 'weekday' && @wdays) {
+		my @cand = grep { defined $_ } map { &_life_next_weekday_ms($_, $hour, $minute, $now) } @wdays;
+		return undef unless @cand;
+		$start = (sort { $a <=> $b } @cand)[0];
+	}
+	elsif ($kind eq 'day') {
 		$start = &_life_next_clock_ms($hour, $minute, $now, 1);
 	}
-	elsif ($when eq 'week') {
+	elsif ($kind eq 'week') {
 		$start = &_life_next_clock_ms($hour, $minute, $now, 7);
 	}
-	else {
+	elsif ($kind eq 'month') {
 		$start = &_life_next_month_ms($hour, $minute, $now);
+	}
+	elsif ($kind eq 'interval') {
+		if (defined $interval_unit && $interval_unit eq 'week') {
+			$start = &_life_next_clock_ms($hour, $minute, $now, 7);
+		}
+		elsif (defined $interval_unit && $interval_unit eq 'month') {
+			$start = &_life_next_month_ms($hour, $minute, $now);
+		}
+		elsif (defined $interval_unit && $interval_unit eq 'year') {
+			my @lt = localtime(int($now / 1000));
+			my $ts = eval { POSIX::mktime(0, $minute, $hour, $lt[3], $lt[4], $lt[5] + 1) };
+			$start = $ts * 1000 if defined $ts && $ts > 0;
+		}
+		else {
+			$start = &_life_next_clock_ms($hour, $minute, $now, 1);
+		}
 	}
 	return undef unless defined $start;
 
-	my $r = &_life_app_action('clock', 'repeat', {
-		text => $text, schedule => $schedule, start => $start,
-		hour => $hour, minute => $minute, app => 'reminders',
-	}, $meta);
+	# The server's planner needs the person in the words, not a pronoun: the
+	# reminder text ("say happy birthday to my mom") names them, so carry that
+	# name into the schedule instead of leaving the model to guess "her".
+	if ($kind eq 'birthday' && length $birthday_person && $schedule !~ /\b\Q$birthday_person\E\b/i) {
+		my $h = defined $horizon_match ? ' ' . $horizon_match : '';
+		$schedule = 'my ' . $birthday_person . "'s birthdays" . $h;
+	}
+
+	my %params = (
+		text => $text, schedule => $schedule, start => $start, app => 'reminders',
+	);
+	$params{'silent'} = 1 if $silent;
+	$params{'chime'} = $chime if defined $chime;
+	$params{'speak'} = $speak if defined $speak;
+	$params{'machines'} = $machines if defined $machines;
+
+	my $r = &_life_app_action('clock', 'repeat', \%params, $meta);
 	return undef unless ref $r eq 'HASH' && ($r->{'ok'} || $r->{'confirm'});
+
 	my $clock = &_life_clock($hour, $minute);
-	my $day_word = defined $wday
-		? 'every ' . $LIFE_WEEKDAY_NAME{$wday}
-		: $schedule =~ /\bday\b/ ? 'every day'
-		: $schedule =~ /\bweek\b/ ? 'every week' : 'every month';
-	my $speech = 'I can remind you ' . $day_word . ' at ' . $clock . ' to ' . $text . '.'
-		. ($r->{'confirm'} ? ' Say yes to confirm.' : '');
+	my $day_word;
+	if ($kind eq 'weekday') {
+		$day_word = 'every ' . join(' and ', map { $LIFE_WEEKDAY_NAME{$_} } @wdays);
+	}
+	elsif ($kind eq 'birthday') {
+		$day_word = 'on ' . $recur;
+	}
+	else {
+		$day_word = $recur;
+	}
+	my $horizon_speech = defined $horizon_match ? ' ' . $horizon_match : '';
+	my $speech = 'I can remind you ' . $day_word . ' at ' . $clock . $horizon_speech . ' to ' . $text . '.';
+	if ($silent) { $speech .= ' It will be silent.'; }
+	elsif (defined $chime && defined $speak && $chime && !$speak) { $speech .= ' It will chime without speaking.'; }
+	elsif (defined $chime && defined $speak && !$chime && $speak) { $speech .= ' It will speak without chiming.'; }
+	$speech .= ' Say yes to confirm.' if $r->{'confirm'};
 	return {
 		handled => 1, kind => 'reminder', schedule => $schedule, text => $text,
 		start => $start, speech => $speech,
+		(defined $chime ? (chime => $chime) : ()),
+		(defined $speak ? (speak => $speak) : ()),
+		($silent ? (silent => 1) : ()),
+		(defined $machines ? (machines => $machines) : ()),
 		($r->{'staged'} ? (staged => $r->{'staged'}) : ()),
 	};
 }

@@ -64,13 +64,21 @@ sub clock_alarm_ring {
 	my ($alarm, $fire_at, $now) = @_;
 	$now = &rightNow() unless defined $now;
 	my $silenced = eval { &subs::silence_active() } || 0;
+	# An alarm may chime and speak independently; a silenced house or a silent
+	# alarm zeroes both. The alarm channel itself is unchanged below.
+	my $silent = $alarm->{'silent'} ? 1 : 0;
+	my $chime = $silent ? 0 : (exists $alarm->{'chime'} ? ($alarm->{'chime'} ? 1 : 0) : 1);
+	my $speak = $silent ? 0 : (exists $alarm->{'speak'} ? ($alarm->{'speak'} ? 1 : 0) : 1);
+	if ($silent || $silenced) { $silent = 1; $chime = 0; $speak = 0; }
 	# The ring begins here and is repeated by the firing loop until Dismiss or
 	# Snooze clears it (or the five-minute guard runs out).
 	$alarm->{'ringing'} = 1;
 	$alarm->{'ring_started'} = $now;
 	$alarm->{'ring_last'} = $now;
 	&clock_alarm_cmd($alarm, $fire_at, $now);
-	&clock_device_ring($alarm, $fire_at) unless $silenced;
+	# The phone's alarm channel is the phone's chime, so it obeys the same
+	# switch the Perl player does: a voice-only alarm must not ring the channel.
+	&clock_device_ring($alarm, $fire_at) if $chime && !$silenced;
 	# The ring is local to the machines that carry the alarm, but the answer is
 	# not. Tell every peer now, so a Manager window open anywhere can draw the
 	# ring card and dismiss the sound everywhere. The push above only reaches
@@ -118,13 +126,28 @@ sub clock_alarm_ring {
 			title => $label,
 			message => $message,
 			image => '/icons/alarm.svg',
-			words => ' ',
+			words => ($speak ? $label : ' '),
+			chime => $chime,
+			speak => $speak,
 			# Every machine the alarm names rings the same fire; one uuid derived
 			# from the alarm and the fire keeps their notices one row after the sync.
 			dedupe => join('|', 'clockalarm', $alarm->{'uuid'} || '', $fire_at || $now),
 		);
-		if ($mobile || $silenced) { $note{'silent'} = 1; }
-		else { $note{'sound'} = $sound; $note{'synth'} = $play; }
+		if ($silent) {
+			$note{'silent'} = 1;
+			$note{'chime'} = 0;
+			$note{'speak'} = 0;
+		}
+		elsif ($mobile) {
+			# The phone's app owns the alarm-channel chime; the flags ride along so
+			# it can still speak the alarm.
+			$note{'silent'} = 1;
+			$note{'chime'} = 0;
+		}
+		else {
+			$note{'sound'} = $sound if $chime;
+			$note{'synth'} = $play if $chime;
+		}
 		&subs::notification_sender(\%note, undef);
 	};
 	return 1;
@@ -137,6 +160,12 @@ sub clock_timer_finish {
 	# synth and no phone alarm channel, but the notice still arrives.
 	my $silenced = (eval { &subs::silence_active() } || 0) ? 1 : 0;
 	$silenced = 1 if $timer->{'silent'};
+	# A silent notice is silent both ways. Otherwise chime and speak are separate,
+	# so a reminder can chime without a voice or speak without a chime.
+	my $silent = $timer->{'silent'} ? 1 : 0;
+	my $chime = $silent ? 0 : (exists $timer->{'chime'} ? ($timer->{'chime'} ? 1 : 0) : 1);
+	my $speak = $silent ? 0 : (exists $timer->{'speak'} ? ($timer->{'speak'} ? 1 : 0) : 1);
+	if ($silent || $silenced) { $silent = 1; $chime = 0; $speak = 0; }
 	my $label = $timer->{'label'} || 'Timer';
 	my $app = $timer->{'app'} || '';
 	# The countdown's own end is when the activity ended, even when the alarm
@@ -193,7 +222,9 @@ sub clock_timer_finish {
 	my $play = join ' ', JawnOS::Platform::Audio::player_argv($file, $timer_volume);
 	# A phone sounds the timer on the alarm channel through the app.
 	my $mobile = (&device_setter() eq 'mobile') ? 1 : 0;
-	&clock_device_timer($timer) if $mobile && !$silenced;
+	# The phone's alarm channel is the chime path on a phone, so a
+	# chime-off reminder must not ring it even when it will speak.
+	&clock_device_timer($timer) if $mobile && $chime && !$silenced;
 	eval {
 		my $reminder = (($timer->{'kind'} || '') eq 'notification');
 		my %note = (
@@ -205,13 +236,28 @@ sub clock_timer_finish {
 				? $label
 				: $label . ($app ? ' - ' . &format_name($app) : '') . ' finished',
 			image => '/icons/timer.svg',
-			words => ' ',
+			words => ($speak ? $label : ' '),
+			chime => $chime,
+			speak => $speak,
 			# A shared timer can end on more than one machine at once; the timer's
 			# own uuid and end moment name that one event.
 			dedupe => join('|', 'clocktimer', $timer->{'uuid'} || '', $timer->{'ends_at'} || $ended),
 		);
-		if ($mobile || $silenced) { $note{'silent'} = 1; }
-		else { $note{'sound'} = $sound; $note{'synth'} = $play; }
+		if ($silent) {
+			$note{'silent'} = 1;
+			$note{'chime'} = 0;
+			$note{'speak'} = 0;
+		}
+		elsif ($mobile) {
+			# The phone's app owns the alarm-channel chime; the reminder can still
+			# be spoken.
+			$note{'silent'} = 1;
+			$note{'chime'} = 0;
+		}
+		else {
+			$note{'sound'} = $sound if $chime;
+			$note{'synth'} = $play if $chime;
+		}
 		&subs::notification_sender(\%note, undef);
 	};
 	return 1;

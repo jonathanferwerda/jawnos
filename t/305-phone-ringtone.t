@@ -53,7 +53,7 @@ like($routes, qr{\[24765, 'post', '/manager/phone/ringtone', 'action_24765'\]}, 
 
 my $controller = source('lib/JawnOS/Controller/manager_phone.pm');
 like($controller, qr/sub action_24765/, 'the save action exists');
-like($controller, qr/notifications\/chime[.]mp3/, 'the action accepts the three sounds');
+like($controller, qr/clock_valid_timer_sound/, 'the action accepts the directory-backed sound library');
 like($controller, qr/setting_setter\(\{ app => 'phone', setting => 'ringtone'/, 'the choice is stored on the phone app');
 like($controller, qr/ringtone => &phone_ringtone\(\)/, 'the page and the sync carry the choice');
 like($controller, qr/seen => undef/, 'a live ring is left for the Alarm loop to claim');

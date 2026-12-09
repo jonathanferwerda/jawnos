@@ -206,6 +206,13 @@ function notificationsAppRemindersTargets(state, timer) {
 	return names.join(', ');
 }
 
+// A row written before the switches existed has no chime/speak field; the
+// house chimes and speaks by default, so only an explicit off turns one off.
+function notificationsAppRemindersOn(value) {
+	if (value === undefined || value === null) { return true; }
+	return !(value === 0 || value === '0' || value === false);
+}
+
 function notificationsAppRemindersRender(state) {
 	state = state || {};
 	var timers = state.timers || [];
@@ -227,6 +234,8 @@ function notificationsAppRemindersRender(state) {
 			html += '<span class="notifications_app_reminder_app">' + notificationsAppRemindersEsc(jawnosT('link_appointment') + ': ' + String(timer.app).replace(/_/g, ' ')) + '</span>';
 		}
 		if (timer.silent) { html += '<span class="notifications_app_reminder_silent">' + notificationsAppRemindersEsc(jawnosT('Mute')) + '</span>'; }
+		if (notificationsAppRemindersOn(timer.chime)) { html += '<span class="notifications_app_reminder_chime">' + notificationsAppRemindersEsc(jawnosT('Chime')) + '</span>'; }
+		if (notificationsAppRemindersOn(timer.speak)) { html += '<span class="notifications_app_reminder_speaks">' + notificationsAppRemindersEsc(jawnosT('Speaks')) + '</span>'; }
 		html += '</div>';
 		html += '<button type="button" class="notifications_app_reminder_delete" data-uuid="' + notificationsAppRemindersEsc(uuid) + '" hint="' + notificationsAppRemindersEsc(jawnosT('Delete this reminder')) + '">' + notificationsAppRemindersEsc(jawnosT('Delete')) + '</button>';
 		html += '</div>';

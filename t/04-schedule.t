@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Schedule.pm
+# tests-for: lib/JawnOS/Domain/Calendar.pm lib/JawnOS/Domain/Schedule.pm perl/subroutines.pl
 # covers:    Repeating intervals and the "span" vocabulary.
 
 use strict;
@@ -30,6 +30,8 @@ is_deeply(parsed('fortnightly'),  [ 2, 'week' ],   'a fortnight is two weeks');
 is_deeply(parsed('annually'),     [ 1, 'year' ],   'annually is a year');
 is_deeply(parsed('hourly'),       [ 1, 'hour' ],   'hourly is an hour');
 is_deeply(parsed('every 3 days'), [ 3, 'day' ],    '"every" is optional');
+is_deeply(parsed('every week'),   [ 1, 'week' ],   'a bare unit after every is one of that unit');
+is_deeply(parsed('month'),        [ 1, 'month' ],  'and a bare unit stands alone');
 is_deeply(parsed('once'),         [ 0, 'once' ],   'once is not a repeat');
 is_deeply(parsed('1M'),           [ 1, 'month' ],  'a capital M is a month');
 is_deeply(parsed('1m'),           [ 1, 'minute' ], 'a lower-case m is a minute');
@@ -47,6 +49,12 @@ $s = &subs::schedule_parse('monthly for 1y');
 is($s->{count}, 1, 'monthly schedule: count');
 is($s->{unit}, 'month', 'monthly schedule: unit');
 is($s->{horizon}, '1y', 'monthly schedule: horizon');
+
+$s = &subs::schedule_parse('every week for the next 2 months');
+is($s->{count}, 1, 'bare week schedule: count');
+is($s->{unit}, 'week', 'bare week schedule: unit');
+is($s->{horizon}, 'the next 2 months', 'bare week schedule: horizon');
+ok(!$s->{error}, 'a bare unit after every is on the fast parser');
 
 $s = &subs::schedule_parse('');
 ok($s->{once}, 'empty schedule is once');

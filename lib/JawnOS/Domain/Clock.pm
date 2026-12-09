@@ -230,6 +230,11 @@ sub clock_normalize_alarm {
 	my $nfc = ($in->{'nfc'} && $in->{'nfc'} ne '0' && $in->{'nfc'} ne 'off') ? 1 : 0;
 	my $nfc_action = (($in->{'nfc_action'} // '') eq 'dismiss') ? 'dismiss' : 'snooze';
 	my $enabled = defined $in->{'enabled'} ? (($in->{'enabled'} && $in->{'enabled'} ne '0' && $in->{'enabled'} ne 'off') ? 1 : 0) : 1;
+	# Chime and speak are independent switches: an alarm may sound without a
+	# voice or speak without a chime. An alarm's volume of zero stays its own mute
+	# and is never folded into these flags.
+	my $chime = defined $in->{'chime'} ? (($in->{'chime'} && $in->{'chime'} ne '0' && $in->{'chime'} ne 'off') ? 1 : 0) : 1;
+	my $speak = defined $in->{'speak'} ? (($in->{'speak'} && $in->{'speak'} ne '0' && $in->{'speak'} ne 'off') ? 1 : 0) : 1;
 	# A one-off alarm names the day it fires: the exact moment when the row
 	# carries one, otherwise a calendar date with the alarm's own time. Either
 	# makes it a single firing, so a dated alarm never keeps weekly days.
@@ -262,6 +267,8 @@ sub clock_normalize_alarm {
 		ramp => $ramp,
 		snooze => $snooze,
 		play => $play,
+		chime => $chime,
+		speak => $speak,
 		nfc => $nfc,
 		nfc_action => $nfc_action,
 		machines => \@machines,
@@ -302,7 +309,31 @@ sub clock_normalize_timer {
 	# A silent timer still notices, it just makes no sound; a notification is a
 	# reminder-style notice rather than a finished countdown.
 	my $silent = $t->{'silent'} ? 1 : 0;
+	# A silent notice is silent both ways. Otherwise chime and speak stand alone,
+	# so a reminder can sound without a voice or speak without a chime.
+	my $chime = $silent ? 0 : (defined $t->{'chime'} ? (($t->{'chime'} && $t->{'chime'} ne '0' && $t->{'chime'} ne 'off') ? 1 : 0) : 1);
+	my $speak = $silent ? 0 : (defined $t->{'speak'} ? (($t->{'speak'} && $t->{'speak'} ne '0' && $t->{'speak'} ne 'off') ? 1 : 0) : 1);
 	my $kind = (defined $t->{'kind'} && "$t->{'kind'}" eq 'notification') ? 'notification' : 'timer';
+	# A repeating notification carries the moments it fires, in local time as the
+	# caller resolved them, and its last allowed moment. Only epoch milliseconds
+	# of a plausible length are kept, sorted and deduped; a thousand events is
+	# far beyond any real reminder and keeps the row small.
+	my $repeat;
+	if (ref $t->{'repeat'} eq 'HASH') {
+		my (@repeat_dates, %seen_repeat);
+		foreach my $d ( @{ ref $t->{'repeat'}{'dates'} eq 'ARRAY' ? $t->{'repeat'}{'dates'} : [] } ) {
+			next unless defined $d && !ref $d && "$d" =~ /^\d{12,}$/;
+			my $ts = $d + 0;
+			next if $seen_repeat{$ts}++;
+			push @repeat_dates, $ts;
+		}
+		@repeat_dates = sort { $a <=> $b } @repeat_dates;
+		splice(@repeat_dates, 1000) if @repeat_dates > 1000;
+		$repeat = {
+			dates => \@repeat_dates,
+			until => int($t->{'repeat'}{'until'} || 0),
+		};
+	}
 	# A notification may be shared like an alarm: the row names the machines
 	# that should see it. A timer is a countdown in one hand, so it stays local
 	# and keeps an empty list even if an old client sends machines.
@@ -322,7 +353,7 @@ sub clock_normalize_timer {
 		# No machine named is this machine: a notification made here is for here.
 		@machines = ($self) if !scalar @machines && length $self;
 	}
-	return {
+	my $out = {
 		uuid => ($t->{'uuid'} // ''),
 		label => $label,
 		seconds => $seconds,
@@ -335,10 +366,14 @@ sub clock_normalize_timer {
 		sound => &clock_valid_timer_sound($t->{'sound'}),
 		volume => $volume,
 		silent => $silent,
+		chime => $chime,
+		speak => $speak,
 		kind => $kind,
 		machines => \@machines,
 		created => int($t->{'created'} || 0),
 	};
+	$out->{'repeat'} = $repeat if $repeat;
+	return $out;
 }
 
 # The house alarm list. Before sharing, each machine kept its own row under its

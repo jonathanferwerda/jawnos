@@ -170,12 +170,26 @@
 					<span><%= &subs::lang('volume') %> · 70%</span>
 					<input type="range" min="5" max="100" step="5" class="clock_timer_volume" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::lang('volume') %>" value="70">
 				</label>
-				<label class="clock_field clock_timer_silent_field">
-					<span><%= &subs::ui('Mute') %></span>
-					<div class="clock_timer_silent_row">
-						<input type="checkbox" class="clock_timer_silent" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Mute') %>">
-					</div>
-				</label>
+				<div class="clock_timer_switches">
+					<label class="clock_field clock_timer_silent_field">
+						<span><%= &subs::ui('Mute') %></span>
+						<div class="clock_timer_silent_row">
+							<input type="checkbox" class="clock_timer_silent" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Mute') %>">
+						</div>
+					</label>
+					<label class="clock_field clock_timer_chime_field">
+						<span><%= &subs::ui('Chime') %></span>
+						<div class="clock_timer_chime_row">
+							<input type="checkbox" class="clock_timer_chime" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Chime') %>" checked>
+						</div>
+					</label>
+					<label class="clock_field clock_timer_speak_field">
+						<span><%= &subs::ui('Say it') %></span>
+						<div class="clock_timer_speak_row">
+							<input type="checkbox" class="clock_timer_speak" inputmode="none" data-soft_keyboard="off" aria-label="<%= &subs::ui('Say it') %>" checked>
+						</div>
+					</label>
+				</div>
 				<label class="clock_field clock_timer_notification_field">
 					<span><%= &subs::ui('Reminder') %></span>
 					<div class="clock_timer_notification_row">
@@ -191,6 +205,14 @@
 						<% } %>
 						<button type="button" class="clock_machine" data-machine="all" aria-pressed="false"><%= &subs::ui('Every machine') %></button>
 					</div>
+				</label>
+				<label class="clock_field clock_timer_repeat_field">
+					<span><%= &subs::ui('Repeat') %></span>
+					<input type="text" class="clock_timer_repeat" maxlength="120" autocomplete="off" placeholder="<%= &subs::ui('every Tuesday at 7pm for 2 months') %>" aria-label="<%= &subs::ui('Repeat') %>">
+				</label>
+				<label class="clock_field clock_timer_first_field">
+					<span><%= &subs::ui('First at') %></span>
+					<input type="datetime-local" class="clock_timer_first" aria-label="<%= &subs::ui('First at') %>">
 				</label>
 				<button type="button" class="clock_add clock_add_timer" hint="<%= &subs::ui('Add this countdown') %>"<%= $running_timers >= $max ? ' disabled' : '' %>><%= &subs::lang('add_timer') %></button>
 			</div>

@@ -963,13 +963,13 @@ sub action_58313 {
 	));
 }
 
-# POST /manager/reminders/repeat
+# POST /manager/appointment/reminder_repeat
 #
-# A repeating reminder. The words to remember, the recurrence ("every sunday")
-# and the first moment are already parsed by the caller; this writes the first
-# appointment and its repeats through the same writer every press uses, then
-# arms the Clock alarm that makes it fire. A weekly or daily recurrence rides one
-# repeating alarm; any other recurrence arms the first occurrence.
+# A repeating reminder is one rule, one Clock notification row. The words to
+# remember and the recurrence ("every sunday") are resolved from the words into
+# the moments they name, in local time, and the row re-arms itself at each one
+# until its horizon. No appointment and no derived alarm are written here; the
+# notice starts its app (if any) only when it fires.
 sub action_58314 {
 	my $c = shift;
 	my $app = &subs::unformat_name($c->param('app') || 'reminders');
@@ -978,73 +978,144 @@ sub action_58314 {
 	$text =~ s/^\s+|\s+$//g;
 	my $schedule = $c->param('schedule') // '';
 	$schedule =~ s/^\s+|\s+$//g;
-	return $c->render(json => { ok => 0, error => 'I need what to remind you about.' })
+	return $c->render(json => { ok => 0, error => &subs::ui('I need what to remind you about.') })
 		unless length $text;
-	return $c->render(json => { ok => 0, error => 'I need how often to remind you.' })
+	return $c->render(json => { ok => 0, error => &subs::ui('I need how often to remind you.') })
 		unless length $schedule;
+	my $now = &subs::rightNow();
+	# A caller may name the first moment outright. With only an hour and a
+	# minute, the first occurrence in local time is used, the same way the alarm
+	# form reads them; a spring-forward day still resolves to the next real time.
 	my $start = $c->param('start');
-	$start = &subs::rightNow() unless defined $start && $start =~ /^\d+$/ && $start > 0;
-	$start += 0;
-	my $plan = eval { &subs::schedule_from_text($schedule, $start, app => $app, type => 'start', max => 26) } || {};
-	return $c->render(json => { ok => 0, error => ($plan->{'ask'} || 'I could not read that recurrence.') })
-		if $plan->{'ask'};
-	my @dates = ($start);
-	my %seen = ($start => 1);
-	foreach my $ts ( @{ ref $plan->{'dates'} eq 'ARRAY' ? $plan->{'dates'} : [] } ) {
-		next unless defined $ts && "$ts" =~ /^\d+$/ && $ts > $start;
-		next if $seen{$ts}++;
-		push @dates, $ts;
-		last if @dates >= 26;
+	if (defined $start && "$start" =~ /^\d{12,}$/ && $start > 0) {
+		$start = int($start);
 	}
-	my @written;
-	foreach my $ts ( @dates ) {
-		my $uuid = &subs::random_string_creator(40);
-		my $ok = eval {
-			&appointment_writer($c, {
-				uuid => $uuid, app => $app, type => 'start', timestamp => $ts,
-				notes => $text, source => 'guide', server_time => &subs::rightNow(),
-			});
-			1;
-		};
-		push @written, $ts if $ok;
-	}
-	my @lt = localtime(int($start / 1000));
-	my $hour = $lt[2];
-	my $minute = $lt[1];
-	my %weekday;
-	foreach my $ts ( @written ) { $weekday{ (localtime(int($ts / 1000)))[6] } = 1; }
-	my @sorted = sort { $a <=> $b } @written;
-	my $regular = scalar(@sorted) > 1 ? 1 : 0;
-	for my $i ( 1 .. $#sorted ) {
-		my $gap = int(($sorted[$i] - $sorted[$i - 1]) / 86400000);
-		$regular = 0 unless $gap == 1 || $gap == 7;
-	}
-	my $alarm_added = 0;
-	my @alarms = eval { @{ &subs::clock_alarms_read() } } || ();
-	if (@alarms < 10) {
-		my $now = &subs::rightNow();
-		my %alarm = (
-			uuid => &subs::random_string_creator(24), hour => $hour, minute => $minute,
-			enabled => 1, label => $text, machines => [ &subs::signatorial_designer() || '' ],
-			updated => $now, created => $now,
-		);
-		if ($regular) {
-			$alarm{'days'} = [ sort { $a <=> $b } keys %weekday ];
+	else {
+		my $hour = $c->param('hour');
+		my $minute = $c->param('minute');
+		if (defined $hour && $hour =~ /^\d{1,2}$/ && defined $minute && $minute =~ /^\d{1,2}$/) {
+			$hour = 23 if $hour > 23;
+			$minute = 59 if $minute > 59;
+			my @lt = localtime(int($now / 1000));
+			my $ts = timelocal(0, int($minute), int($hour), $lt[3], $lt[4], $lt[5]);
+			$ts += 86400 while $ts * 1000 <= $now;
+			$start = $ts * 1000;
 		}
 		else {
-			$alarm{'days'} = [];
-			$alarm{'at'} = $start;
-			$alarm{'date'} = localtime(int($start / 1000))->strftime('%Y-%m-%d');
-		}
-		my $normal = eval { &subs::clock_normalize_alarm(\%alarm) };
-		if (ref $normal eq 'HASH') {
-			push @alarms, $normal;
-			$alarm_added = eval { &subs::clock_alarms_write(\@alarms); 1 } ? 1 : 0;
+			$start = $now;
 		}
 	}
+	my $until = $c->param('until');
+	# A horizon may arrive as words ("for the next 2 months", "until June")
+	# from a model or a form, or as an epoch from a caller that resolved one.
+	# Fold the words into the schedule so both shapes reach the same parser.
+	if (defined $until && length $until && "$until" !~ /^\d+$/) {
+		my $extra = $until;
+		$extra =~ s/^\s+|\s+$//g;
+		$schedule .= ($extra =~ /^(?:for|until|through)\b/i ? ' ' : ' until ') . $extra if length $extra;
+		$until = 0;
+	}
+	$until = (defined $until && "$until" =~ /^\d+$/) ? int($until) : 0;
+	my $plan = eval { &subs::schedule_from_text($schedule, $start, app => $app, type => 'start', max => 400, default_until => $until) } || {};
+	return $c->render(json => { ok => 0, error => ($plan->{'ask'} || &subs::ui('I could not read that recurrence.')) })
+		if $plan->{'ask'};
+	# One rule, one row: the first moment plus every date the recurrence names,
+	# sorted and deduped. The normalizer keeps a thousand at most.
+	my (@dates, %seen);
+	foreach my $ts ($start, @{ ref $plan->{'dates'} eq 'ARRAY' ? $plan->{'dates'} : [] }) {
+		next unless defined $ts && !ref $ts && "$ts" =~ /^\d{12,}$/;
+		next if $seen{$ts}++;
+		push @dates, int($ts);
+	}
+	@dates = sort { $a <=> $b } @dates;
+	$until = $plan->{'until'} || $until || 0;
+	$until = int($until) if "$until" =~ /^\d+$/;
+	my @existing = @{ &subs::clock_notifications_read() };
+	my $running = scalar grep { ($_->{'state'} || '') eq 'running' } @existing;
+	return $c->render(json => { ok => 0, error => 'full' }) if $running >= 10;
+	# Turn the words a person typed into signatorials, exactly as the timer
+	# route does: 'all' is the whole house, 'me' this machine, and anything else
+	# is matched against the clock's labels or the peer rail's name resolver.
+	my $resolve_machines = sub {
+		my ($raw) = @_;
+		return [] unless defined $raw && length "$raw";
+		my @words = grep { length } split /[,;]+/, "$raw";
+		return [] unless @words;
+		my $self = &subs::signatorial_designer() || '';
+		my $known = eval { &subs::clock_machines() } || [];
+		my (@out, %seen);
+		foreach my $word (@words) {
+			my $w = lc $word;
+			$w =~ s/^\s+|\s+$//g;
+			next unless length $w;
+			if ($w =~ /^(?:all|every|everyone|house)$/) {
+				$w = 'all';
+			}
+			elsif ($w eq 'me' || $w eq 'this machine') {
+				$w = $self;
+			}
+			else {
+				my $bare = $w;
+				$bare =~ s/^(?:the|my|a|an)\s+//;
+				my $hit = '';
+				foreach my $m (@{ $known }) {
+					next unless ref $m eq 'HASH';
+					my $value = $m->{'value'} || '';
+					next unless length $value;
+					my $label = lc($m->{'label'} || '');
+					$label =~ s/^\s+|\s+$//g;
+					my $label_bare = $label;
+					$label_bare =~ s/^(?:the|my|a|an)\s+//;
+					if ($w eq lc($value) || $w eq $label || $bare eq lc($value) || $bare eq $label_bare) {
+						$hit = $value;
+						last;
+					}
+				}
+				unless (length $hit) {
+					my $uuid = eval { &remote_machine_by_words($bare) } || '';
+					if (length $uuid) {
+						my $rm = eval { &subs::db_select('remote_machines', undef, { uuid => $uuid })->hash } || {};
+						$hit = $rm->{'signatorial'} || '';
+					}
+				}
+				$w = $hit;
+			}
+			next unless length $w;
+			next if $seen{$w}++;
+			push @out, $w;
+		}
+		return \@out;
+	};
+	my $silent = $c->param('silent') ? 1 : 0;
+	my $chime = defined $c->param('chime') ? (($c->param('chime') && $c->param('chime') ne '0' && $c->param('chime') ne 'off') ? 1 : 0) : 1;
+	my $speak = defined $c->param('speak') ? (($c->param('speak') && $c->param('speak') ne '0' && $c->param('speak') ne 'off') ? 1 : 0) : 1;
+	my $seconds = int(($start - $now + 999) / 1000);
+	$seconds = 1 if $seconds < 1;
+	my $uuid = &subs::random_string_creator(24);
+	my $timer = &subs::clock_normalize_timer({
+		uuid => $uuid,
+		label => $text,
+		seconds => $seconds,
+		started_at => $now,
+		ends_at => $start,
+		state => 'running',
+		app => $app,
+		sound => &subs::clock_valid_timer_sound($c->param('sound')),
+		volume => 70,
+		silent => $silent,
+		chime => $chime,
+		speak => $speak,
+		kind => 'notification',
+		machines => $resolve_machines->($c->param('machines')),
+		repeat => { dates => \@dates, until => $until },
+		created => $now,
+	});
+	push @existing, $timer;
+	&subs::clock_notifications_write(\@existing);
+	&subs::clock_poke($now);
+	&subs::clock_send_console(&Websocket::console_command('jawnosClockRefresh'));
 	$c->render(json => {
-		ok => 1, app => $app, count => scalar @written, first => $start,
-		schedule => $schedule, alarm => $alarm_added,
+		ok => 1, app => $app, count => scalar @dates, first => $start, until => $until, id => $uuid,
 	});
 }
 

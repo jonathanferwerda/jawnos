@@ -384,6 +384,8 @@ sub action_22744 {
 			}
 			$alarm->{'sound'} = $c->param('sound') if defined $c->param('sound') && length &subs::clock_valid_alarm_sound($c->param('sound'));
 			$alarm->{'volume'} = $c->param('volume') if defined $c->param('volume') && $c->param('volume') =~ /^\d+$/;
+			$alarm->{'chime'} = ($c->param('chime') && $c->param('chime') ne '0' && $c->param('chime') ne 'off') ? 1 : 0 if defined $c->param('chime');
+			$alarm->{'speak'} = ($c->param('speak') && $c->param('speak') ne '0' && $c->param('speak') ne 'off') ? 1 : 0 if defined $c->param('speak');
 			$alarm->{'ramp'} = $c->param('ramp') if defined $c->param('ramp') && $c->param('ramp') =~ /^\d+$/;
 			$alarm->{'snooze'} = $c->param('snooze') if defined $c->param('snooze') && $c->param('snooze') =~ /^\d+$/;
 			$alarm->{'play'} = (($c->param('play') // '') eq 'math') ? 'math' : '' if defined $c->param('play');
@@ -645,6 +647,8 @@ sub action_23058 {
 				sound => $sound,
 				volume => $c->param('volume'),
 				silent => $c->param('silent'),
+				chime => $c->param('chime'),
+				speak => $c->param('speak'),
 				kind => $kind,
 				machines => $machines,
 				created => $now,

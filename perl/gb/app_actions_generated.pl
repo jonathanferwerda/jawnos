@@ -787,11 +787,16 @@ our @app_actions_generated = (
 		desc => 'set a reminder that repeats',
 		params => {
 			'app' => 'the app the reminder belongs to, reminders unless named, optional',
+			'chime' => 'whether the reminder should chime, 1 or 0, optional',
 			'hour' => 'the hour of the day, 0 to 23, for the Clock alarm, optional',
+			'machines' => 'which machines ring, all or a named list, optional',
 			'minute' => 'the minute, 0 to 59, for the Clock alarm, optional',
 			'schedule' => 'how often, in words such as every Sunday or every week (required)',
+			'silent' => 'when 1, the reminder makes no sound at all, optional',
+			'speak' => 'whether the reminder should speak the text aloud, 1 or 0, optional',
 			'start' => 'the first occurrence in epoch milliseconds, optional',
 			'text' => 'what to remind the person about (required)',
+			'until' => 'when the recurrence stops, in words such as for the next 2 months, optional',
 		},
 		required => {
 			'schedule' => 'how often to remind',

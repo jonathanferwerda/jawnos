@@ -156,16 +156,48 @@ sub clock_tick {
 
 		# A shared notification fires on every machine it names, like an alarm.
 		# The notice dedupe seed and the deterministic appointment-start uuid keep
-		# the several firings from adding duplicate rows.
+		# the several firings from adding duplicate rows. A repeating notification
+		# re-arms itself for the next date instead of finishing.
 		foreach my $notify (@{ $notifications }) {
 			next unless &clock_timer_targets_me($notify);
 			next unless ($notify->{'state'} || '') eq 'running';
 			next unless $notify->{'ends_at'} && $notify->{'ends_at'} <= $now + 500;
-			$notify->{'state'} = 'done';
-			$notify->{'ended_at'} = $notify->{'ends_at'};
-			$notifications_changed = 1;
-			$changed = 1;
-			push @actions, [ 'timer', $notify, $now ];
+			my $fired = $notify->{'ends_at'};
+			my $next;
+			if (ref $notify->{'repeat'} eq 'HASH' && ref $notify->{'repeat'}{'dates'} eq 'ARRAY') {
+				my $until = int($notify->{'repeat'}{'until'} || 0);
+				# The dates are stored sorted, so the first one after this fire is
+				# the next fire; the horizon is inclusive.
+				foreach my $d (@{ $notify->{'repeat'}{'dates'} }) {
+					next unless defined $d && !ref $d && "$d" =~ /^\d{12,}$/;
+					my $ts = $d + 0;
+					next unless $ts > $fired;
+					last if $until > 0 && $ts > $until;
+					$next = $ts;
+					last;
+				}
+			}
+			if ($next) {
+				# The fired copy carries the moment that just passed, so its notice
+				# and appointment uuid name that occurrence; the stored row moves on.
+				my $copy = { %{$notify} };
+				$copy->{'ends_at'} = $fired;
+				push @actions, [ 'timer', $copy, $now ];
+				$notify->{'ends_at'} = $next;
+				my $secs = int(($next - $now) / 1000);
+				$secs = 1 if $secs < 1;
+				$notify->{'seconds'} = $secs;
+				$notify->{'state'} = 'running';
+				$notifications_changed = 1;
+				$changed = 1;
+			}
+			else {
+				$notify->{'state'} = 'done';
+				$notify->{'ended_at'} = $fired;
+				$notifications_changed = 1;
+				$changed = 1;
+				push @actions, [ 'timer', $notify, $now ];
+			}
 		}
 
 		&clock_alarms_write($alarms) if $alarms_changed;

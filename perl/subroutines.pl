@@ -196,6 +196,13 @@ our %interval_words = (
 	quarterly   => [ 3, 'month' ],
 	yearly      => [ 1, 'year' ],
 	annually    => [ 1, 'year' ],
+	# A bare unit after "every"/"each" is one of that unit: "every week
+	# for the next 2 months" stays on the fast parser instead of costing a
+	# Guide-model call to learn that a week is seven days.
+	day         => [ 1, 'day' ],
+	week        => [ 1, 'week' ],
+	month       => [ 1, 'month' ],
+	year        => [ 1, 'year' ],
 );
 our %recurrence_plan_cache;
 our $time_picker_spans = [ qw(
@@ -952,7 +959,11 @@ our %crypto_xpub_version = (
 	0x044A5262 => { script => 'p2sh-p2wpkh', net => 'test' },
 	0x045F1CF6 => { script => 'p2wpkh',      net => 'test' },
 );
-our @clock_sound_files = qw/chime.mp3 crystal.mp3 ding.mp3 pulse.mp3 rattle.mp3 ring.mp3 sonar.mp3/;
+# The shipped notification chimes. The folder is the library now (clock_sounds
+# in Pay2.pm reads it); this list is its fallback when the folder cannot be
+# read. The four at the end are generated free sounds - see
+# public/sounds/CREDITS.md.
+our @clock_sound_files = qw/chime.mp3 crystal.mp3 ding.mp3 pulse.mp3 rattle.mp3 ring.mp3 sonar.mp3 bell.mp3 marimba.mp3 soft-pulse.mp3 tri-tone.mp3/;
 # Long-form alarm tracks, kept under public/sounds/alarms/ and served to the
 # operating system's player. The labels are the titles the recordings came with.
 our %clock_long_alarm_files = (

@@ -1,9 +1,10 @@
 # tests-for: lib/JawnOS/Domain/Clock.pm lib/JawnOS/Domain/Clock2.pm lib/JawnOS/Controller/manager_clock.pm
 # covers:    A Clock timer can be silent, can fire at an absolute moment, and can
 #            arrive as a reminder-style notification. The normalizer keeps those
-#            fields, the start route turns an `at` into seconds/ends_at and
-#            rejects an impossible one, restore keeps them, and a finished silent
-#            or notification timer still sends one quiet notice.
+#            fields plus independent chime/speak, the start route turns an `at`
+#            into seconds/ends_at and rejects an impossible one, restore keeps
+#            them, and a finished silent or notification timer still sends one
+#            quiet notice.
 
 use strict;
 use warnings;
@@ -31,6 +32,23 @@ is($timer->{'kind'}, 'timer', 'an unknown kind falls back to timer');
 $timer = subs::clock_normalize_timer({ silent => 0, kind => 'timer' });
 is($timer->{'silent'}, 0, 'an explicit 0 silent stays 0');
 is($timer->{'kind'}, 'timer', 'an explicit timer kind stays timer');
+
+# --- chime and speak are independent -----------------------------------------
+$timer = subs::clock_normalize_timer({ seconds => 60 });
+is($timer->{'chime'}, 1, 'a timer chimes by default');
+is($timer->{'speak'}, 1, 'and speaks by default');
+
+$timer = subs::clock_normalize_timer({ seconds => 60, chime => '0' });
+is($timer->{'chime'}, 0, 'chime 0 is kept');
+is($timer->{'speak'}, 1, 'and leaves speak on');
+
+$timer = subs::clock_normalize_timer({ seconds => 60, speak => '0' });
+is($timer->{'chime'}, 1, 'speak 0 leaves chime on');
+is($timer->{'speak'}, 0, 'speak 0 is kept');
+
+$timer = subs::clock_normalize_timer({ seconds => 60, silent => 1, chime => 1, speak => 1 });
+is($timer->{'chime'}, 0, 'silent zeroes chime even when chime was sent');
+is($timer->{'speak'}, 0, 'silent zeroes speak even when speak was sent');
 
 # --- the start route: `at`, `silent` and `kind` ------------------------------
 my $NOW = 1_700_000_000_000;   # epoch milliseconds (13 digits)
@@ -182,5 +200,21 @@ is($notes[0]{'title'}, 'REMINDER', 'a notification uses the reminder title');
 is($notes[0]{'message'}, 'Stretch', 'and the label as its message');
 is_deeply(\@ui, ['Reminder'], 'through subs::ui("Reminder")');
 is($notes[0]{'dedupe'}, "clocktimer|t1|$NOW", 'with the same dedupe uuid');
+
+# A chime without a voice, and a voice without a chime, are each allowed.
+run_finish({ %$base, silent => 0, chime => 0, speak => 1, kind => 'timer' });
+is($notes[0]{'chime'}, 0, 'a speak-only timer does not chime');
+is($notes[0]{'speak'}, 1, 'but it speaks');
+is($notes[0]{'words'}, 'Tea', 'with its label as the spoken words');
+ok(!defined $notes[0]{'sound'}, 'and carries no sound');
+
+run_finish({ %$base, silent => 0, chime => 1, speak => 0, kind => 'timer' });
+is($notes[0]{'chime'}, 1, 'a chime-only timer chimes');
+is($notes[0]{'speak'}, 0, 'but does not speak');
+is($notes[0]{'words'}, ' ', 'with whitespace for words');
+
+run_finish({ %$base, silent => 1, chime => 1, speak => 1, kind => 'timer' });
+is($notes[0]{'chime'}, 0, 'a silent timer forces chime off');
+is($notes[0]{'speak'}, 0, 'and speak off');
 
 done_testing();

@@ -174,6 +174,30 @@ function jawnosClockTimerReminderLabels(panel, reminder) {
 	panel.find('.clock_add_timer').text(reminder ? jawnosT('Add reminder') : jawnosT('Add timer'));
 }
 
+// Clearing the add form after either a plain timer or a repeat.
+function jawnosClockTimerReset(panel) {
+	panel.find('.clock_timer_hours, .clock_timer_minutes, .clock_timer_seconds, .clock_timer_label, .clock_timer_app, .clock_timer_repeat, .clock_timer_first').val('');
+	panel.find('.clock_timer_app').attr('data-app', '');
+	panel.find('.clock_timer_silent').prop('checked', false);
+	panel.find('.clock_timer_chime, .clock_timer_speak').prop('checked', true).prop('disabled', false);
+	panel.find('.clock_timer_notification').prop('checked', false);
+	var machine_field = panel.find('.clock_timer_machines_field');
+	machine_field.find('.clock_machine').removeClass('on').attr('aria-pressed', 'false');
+	machine_field.find('.clock_machine[data-me="1"]').addClass('on').attr('aria-pressed', 'true');
+	machine_field.hide();
+	jawnosClockTimerReminderLabels(panel, false);
+}
+
+// Mute is the master switch: it silences the chime and the voice alike, so
+// checking it clears and disables both, and clearing it restores them.
+$(document).on('change', '.clock_timer_silent', function () {
+	var panel = $(this).closest('.clock_panel');
+	var muted = $(this).is(':checked');
+	panel.find('.clock_timer_chime, .clock_timer_speak')
+		.prop('checked', !muted)
+		.prop('disabled', muted);
+});
+
 $(document).on('change', '.clock_timer_notification', function () {
 	var panel = $(this).closest('.clock_panel');
 	var reminder = $(this).is(':checked');
@@ -205,6 +229,45 @@ $(document).on('click', '.clock_timer_machines_field .clock_machine', function (
 
 $(document).on('click', '.clock_add_timer', function () {
 	var panel = $(this).closest('.clock_panel');
+	var label = panel.find('.clock_timer_label').val() || '';
+	var app_input = panel.find('.clock_timer_app');
+	var app = app_input.attr('data-app') || app_input.val() || '';
+	var silent = panel.find('.clock_timer_silent').is(':checked') ? 1 : 0;
+	var chime = panel.find('.clock_timer_chime').is(':checked') ? 1 : 0;
+	var speak = panel.find('.clock_timer_speak').is(':checked') ? 1 : 0;
+	var kind = panel.find('.clock_timer_notification').is(':checked') ? 'notification' : 'timer';
+	// A repeat turns the reminder into a recurring appointment: the schedule
+	// words say how often, and First at (or now) is the first of the series.
+	var repeat = $.trim(panel.find('.clock_timer_repeat').val() || '');
+	if (kind == 'notification' && repeat) {
+		var repeat_machines = [];
+		panel.find('.clock_timer_machines_field .clock_machine.on').each(function () {
+			repeat_machines.push($(this).attr('data-machine'));
+		});
+		var first = panel.find('.clock_timer_first').val();
+		var start = first ? new Date(first).getTime() : Date.now();
+		if (isNaN(start)) { start = Date.now(); }
+		$.ajax({
+			url: '/manager/appointment/reminder_repeat',
+			type: 'POST',
+			dataType: 'json',
+			data: {
+				text: label, schedule: repeat, start: start, app: app,
+				chime: chime, speak: speak, silent: silent, machines: repeat_machines.join(',')
+			},
+			success: function (reply) {
+				if (reply && reply.ok !== 0) {
+					jawnosClockTimerReset(panel);
+					jawnosClockRefresh(true);
+				}
+				else {
+					jawnosClockToast((reply && reply.error) || jawnosClockError());
+				}
+			},
+			error: function () { jawnosClockToast(jawnosClockError()); }
+		});
+		return;
+	}
 	var hours = parseInt(panel.find('.clock_timer_hours').val() || 0, 10) || 0;
 	var minutes = parseInt(panel.find('.clock_timer_minutes').val() || 0, 10) || 0;
 	var seconds = parseInt(panel.find('.clock_timer_seconds').val() || 0, 10) || 0;
@@ -212,14 +275,9 @@ $(document).on('click', '.clock_add_timer', function () {
 		jawnosClockToast(jawnosClockError('time'));
 		return;
 	}
-	var label = panel.find('.clock_timer_label').val() || '';
-	var app_input = panel.find('.clock_timer_app');
-	var app = app_input.attr('data-app') || app_input.val() || '';
 	var volume = parseInt(panel.find('.clock_timer_volume').val() || 70, 10);
-	var silent = panel.find('.clock_timer_silent').is(':checked') ? 1 : 0;
-	var kind = panel.find('.clock_timer_notification').is(':checked') ? 'notification' : 'timer';
 	var params = {
-		action: 'start', kind: 'timer', hours: hours, minutes: minutes, seconds: seconds, label: label, app: app, volume: volume, silent: silent
+		action: 'start', kind: 'timer', hours: hours, minutes: minutes, seconds: seconds, label: label, app: app, volume: volume, silent: silent, chime: chime, speak: speak
 	};
 	if (kind == 'notification') { params.kind = 'notification'; }
 	if (kind == 'notification') {
@@ -231,15 +289,7 @@ $(document).on('click', '.clock_add_timer', function () {
 	}
 	jawnosClockPost('/manager/clock/timer', params, function (state) {
 		if (state && state.ok !== 0) {
-			panel.find('.clock_timer_hours, .clock_timer_minutes, .clock_timer_seconds, .clock_timer_label, .clock_timer_app').val('');
-			panel.find('.clock_timer_app').attr('data-app', '');
-			panel.find('.clock_timer_silent').prop('checked', false);
-			panel.find('.clock_timer_notification').prop('checked', false);
-			var machine_field = panel.find('.clock_timer_machines_field');
-			machine_field.find('.clock_machine').removeClass('on').attr('aria-pressed', 'false');
-			machine_field.find('.clock_machine[data-me="1"]').addClass('on').attr('aria-pressed', 'true');
-			machine_field.hide();
-			jawnosClockTimerReminderLabels(panel, false);
+			jawnosClockTimerReset(panel);
 			jawnosClockRefresh(true);
 		}
 	});

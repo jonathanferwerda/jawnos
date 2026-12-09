@@ -833,8 +833,12 @@ sub action_24765 {
 	# per-device setting is what /manager/phone/sync hands the phone, and the app
 	# plays that file under public/sounds/.
 	my $ringtone = $c->param('ringtone') || '';
-	my %allowed = map { $_ => 1 } qw( notifications/ring.mp3 notifications/chime.mp3 notifications/sonar.mp3 );
-	unless ($allowed{$ringtone}) {
+	# The picker offers the same directory-backed library the Clock reads, so
+	# a newly added chime can be saved like the three shipped ones. The
+	# validator only accepts notifications/<file> that really exists; an
+	# invalid value falls back, so require it came back unchanged.
+	my $valid = &subs::clock_valid_timer_sound($ringtone);
+	unless (length $valid && $valid eq $ringtone) {
 		$c->render(json => { ok => 0, error => 'unknown ringtone' });
 		return;
 	}

@@ -1,10 +1,11 @@
 #!/usr/bin/perl
 # tests-for: lib/JawnOS/Domain/LifeVoice.pm lib/JawnOS/Domain/Loader.pm perl/gb/09_voice_actions_house.pl lib/JawnOS/Controller/manager_misc6.pm lib/JawnOS/Controller/manager_misc.pm lib/JawnOS/Controller/manager_budget2.pm lib/JawnOS/Controller/manager_people2.pm lib/JawnOS/Routes/manager_misc6.pm lib/JawnOS/Routes/manager_misc.pm lib/JawnOS/Routes/manager_budget2.pm lib/JawnOS/Routes/manager_people2.pm perl/help/topics_people.pl
 # covers:    The wave-3 home-life resolver: a natural-speech paraphrase matrix
-#           over notes delete and categories, a repeating reminder, sleep this
-#           week, the step goal on a named day, the last blood-pressure reading,
-#           a grocery budget's remainder, the rent due date, free/busy on a
-#           weekday hour and the birthdays in a window. Each row accepts two or
+#           over notes delete and categories, a repeating reminder (a weekday, a
+#           clock time, several weekdays, a horizon and a silent flag), sleep
+#           this week, the step goal on a named day, the last blood-pressure
+#           reading, a grocery budget's remainder, the rent due date, free/busy on
+#           a weekday hour and the birthdays in a window. Each row accepts two or
 #           three phrasings and declines an ambiguous or empty answer, so the
 #           Guide keeps the turn. The free/busy overlap math and the birthday
 #           window are pinned directly, a note delete is a staged write, and the
@@ -225,6 +226,30 @@ sub matrix {
 	ok(defined answer_life('remind me sundays about the plants'), 'a plural weekday is understood');
 	ok(defined answer_life('every sunday, remind me to water the plants'), 'a leading every Sunday is understood');
 	ok(defined answer_life('set a weekly reminder to water the plants'), 'a weekly reminder is understood');
+
+	@calls = ();
+	my $seven = answer_life('remind me to take out the garbage every Tuesday at 7pm');
+	ok($seven && $seven->{'handled'}, 'a weekday with a clock time is understood');
+	is($calls[-1]->{'params'}->{'schedule'}, 'every tuesday', 'the recurrence is the weekday');
+	is($calls[-1]->{'params'}->{'text'}, 'take out the garbage', 'the activity is taken from anywhere');
+	my @seven = localtime(int($calls[-1]->{'params'}->{'start'} / 1000));
+	is($seven[6], 2, 'the first occurrence is a Tuesday');
+	is($seven[2], 19, 'at seven in the evening');
+
+	@calls = ();
+	my $horizon = answer_life('remind me to do a thing every week for the next 2 months');
+	ok($horizon && $horizon->{'handled'}, 'a horizon is understood');
+	like($calls[-1]->{'params'}->{'schedule'}, qr/for the next 2 months/, 'the horizon reaches the action');
+
+	@calls = ();
+	my $multi = answer_life('remind me to water the plants every Monday and Thursday');
+	ok($multi && $multi->{'handled'}, 'several weekdays are understood');
+	is($calls[-1]->{'params'}->{'schedule'}, 'every monday and thursday', 'both weekdays reach the action');
+
+	@calls = ();
+	my $quiet = answer_life('remind me silently to take out the garbage every Tuesday at 7pm');
+	is($calls[-1]->{'params'}->{'silent'}, 1, 'a silent reminder carries its flag');
+
 	ok(!defined answer_life('remind me in twenty minutes'), 'a one-off reminder is left to the Guide');
 	ok(!defined answer_life('remind me every sunday'), 'no reminder words is a decline');
 }

@@ -247,8 +247,11 @@ often mistaken for third-party material:
 
 - `public/images/cards/*.png` — the “Deck of Jawn!” tarot deck, hand-drawn in
   pencil crayon and scanned by Jonathan Ferwerda. No third-party deck art is used.
-- `public/sounds/alarms/*.mp3` and `public/sounds/notifications/*.mp3` — written
-  and recorded by Jonathan Ferwerda.
+- `public/sounds/alarms/*.mp3` and the hand-recorded `public/sounds/notifications/*.mp3` — written
+  and recorded by Jonathan Ferwerda. The four generated chimes (`bell.mp3`,
+  `marimba.mp3`, `soft-pulse.mp3`, `tri-tone.mp3`) are original tones synthesised
+  for this tree and released CC0; `public/sounds/CREDITS.md` records the
+  provenance and the free sources a future sound may come from.
 - `public/js/manager/twirl/*.js` — an original falling-block implementation with
   original art (the brick wall and the house palette). The genre's rules are not
   copyrightable and no Tetris art, palette or naming is used.

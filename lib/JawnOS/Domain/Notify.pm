@@ -108,7 +108,21 @@ sub notification_sender($m,$db) {
 	# A silenced house keeps the notice on the screen but plays nothing.
 	my $silenced = eval { &subs::sound_muted_for('notification', $app) } || 0;
 	my $sound_file = $m->{'settings'}->{$m->{'type'} . '_notification_sound'} || './public/sounds/notifications/' . $sound;
-	my $words = $m->{'words'} || $m->{'message'} || $m->{'settings'}->{$m->{'type'} ? $m->{'type'} . '_notification_text' : 'notification_text'};
+	# The voice of the notice. An explicit `words` wins, and a whitespace-only
+	# one leaves the notice silent to the voice even when it still chimes. With
+	# no `words`, the message (or the app's own text) is read, as before.
+	my $words;
+	if (defined $m->{'words'}) {
+		$words = ($m->{'words'} =~ /^\s*$/) ? '' : $m->{'words'};
+	}
+	else {
+		$words = $m->{'message'} || $m->{'settings'}->{$m->{'type'} ? $m->{'type'} . '_notification_text' : 'notification_text'};
+	}
+	$words = '' unless defined $words;
+	# A synth is the sound itself, not a reading, so it reads only when the
+	# caller named the voice (`words` or `speak`); a whitespace-only `words`
+	# still means no speech.
+	my $synth_words = (defined $m->{'words'} || defined $m->{'speak'}) ? $words : '';
 	# Which machines may play this appointment's chime: a house-wide list of
 	# signatorials, or "all". A missing or unreadable list keeps the old answer,
 	# every machine. The card is still drawn everywhere; this gates the sound and
@@ -123,20 +137,23 @@ sub notification_sender($m,$db) {
 			$chime_here = grep { defined $_ && ($_ eq 'all' || $_ eq $signatorial || $_ eq $device_type) } @{$chime_list} ? 1 : 0;
 		}
 	}
-	if ($m->{'update'} || $silenced || $m->{'silent'} || $hold || !$chime_here) {
-		# an update only changes a card already on screen; silence, or the
-		# caller already sounds this (the phone's alarm channel), must not play
-		# a second sound over it
-	}
-	elsif ($m->{'synth'}) {
+	# The chime and the voice are independent choices. An explicit `chime` or
+	# `speak` is honored even when the legacy `silent` master is set: the phone's
+	# alarm sends silent => 1, chime => 0, speak => 1 so its Android notice stays
+	# quiet while the phone still speaks. Silence, the away hold, a machine the
+	# chime list leaves out, and an update that only rewrites a card already on
+	# screen force both off.
+	my $silent = $m->{'silent'} ? 1 : 0;
+	my $forced_off = ($m->{'update'} || $silenced || $hold || !$chime_here) ? 1 : 0;
+	my $chime_on = $forced_off ? 0 : (defined $m->{'chime'} ? ($m->{'chime'} ? 1 : 0) : ($silent ? 0 : 1));
+	my $speak_on = $forced_off ? 0 : (defined $m->{'speak'} ? ($m->{'speak'} ? 1 : 0) : ($silent ? 0 : 1));
+	if ($chime_on && $m->{'synth'}) {
 		&subs::subprocessor(sub {
 			&subs::run_command($app, $m->{'synth'} . ' &');
-			if ($m->{'words'}) {
-				&subs::say_it($m->{'words'});
-			}
+			&subs::say_it($synth_words) if $speak_on && length $synth_words;
 		}, { name => "Audio file player" });
 	}
-	else {
+	elsif (!$m->{'synth'}) {
 		# The chime and the voice are the machine's own sound. A Linux box
 		# forks the local player; a machine with no player (Windows) hands
 		# both to the open browser, which the desktop shell lets autoplay.
@@ -145,22 +162,25 @@ sub notification_sender($m,$db) {
 			? 1 : JawnOS::Platform::Audio::player_available();
 		if ($local_player) {
 			&subs::subprocessor(sub {
-				if ($sound) {
+				if ($chime_on && $sound) {
 					my @argv = JawnOS::Platform::Audio::player_argv($sound_file);
 					system(@argv) if @argv;
 				}
-				if ($words) {
-					&subs::say_it($words);
-				}
+				&subs::say_it($words) if $speak_on && length $words;
 			}, { name => "Synth player" });
 		}
 		else {
-			if ($sound) {
+			if ($chime_on && $sound) {
 				my $url = &subs::sound_web_url($sound_file);
 				&Websocket::send('server', { type => 'sound', sound => $url }) if length $url;
 			}
-			&subs::say_it($words) if $words;
+			&subs::say_it($words) if $speak_on && length $words;
 		}
+	}
+	else {
+		# A synth sound with the chime turned off plays nothing, but the voice
+		# the caller chose still goes out.
+		&subs::say_it($synth_words) if $speak_on && length $synth_words;
 	}
 
 	my $image;
@@ -284,7 +304,7 @@ sub notification_sender($m,$db) {
 
 	}
 	foreach my $embedded (qw/ watch teletype /) {
-		next if $m->{'update'} || $hold || !$chime_here;
+		next if $m->{'update'} || $hold || !$chime_here || !$chime_on;
 		my $watch = &subs::device_lister($m->{'timestamp'},$embedded);
 		if (eval {$watch->{'ip'}}) {
 

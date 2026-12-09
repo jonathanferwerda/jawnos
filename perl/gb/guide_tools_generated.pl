@@ -362,10 +362,13 @@ our @guide_tools_generated = (
 		example => '{"action":"remind","text":"take out the trash","when":"tomorrow at nine","app":"garbage"}',
 		args => {
 			'app' => 'garbage',
+			'chime' => 1,
 			'kind' => 'notification',
 			'machines' => 'all',
 			'silent' => 1,
+			'speak' => 1,
 			'text' => 'call Alex',
+			'until' => 'for the next 2 months',
 			'when' => 'tomorrow at nine',
 		},
 	},

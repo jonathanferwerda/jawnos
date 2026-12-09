@@ -558,6 +558,8 @@ function jawnosClockAlarmHtml(alarm, state) {
 		html += '<option value="' + jawnosClockEsc(value) + '"' + (alarm.sound == value ? ' selected' : '') + '>' + jawnosClockEsc(label) + '</option>';
 	});
 	html += '</select><button type="button" class="clock_alarm_preview" hint="' + jawnosClockEsc(jawnosT('preview')) + '">' + jawnosClockEsc(jawnosT('preview')) + '</button></div></label>';
+	var speak_on = (alarm.speak == null) ? 1 : (alarm.speak ? 1 : 0);
+	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('Speak the name')) + '</span><div class="clock_nfc_row"><input type="checkbox" class="clock_alarm_speak"' + (speak_on ? ' checked' : '') + '></div></label>';
 	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('volume')) + ' · ' + (alarm.volume == null ? 70 : alarm.volume) + '%</span><input type="range" min="0" max="100" step="5" class="clock_alarm_volume" inputmode="none" data-soft_keyboard="off" aria-label="' + jawnosClockEsc(jawnosT('volume')) + '" value="' + (alarm.volume == null ? 70 : alarm.volume) + '"></label>';
 	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('ramp')) + ' · ' + (alarm.ramp || 0) + 's</span><input type="number" inputmode="numeric" min="0" max="600" step="5" class="clock_alarm_ramp" value="' + (alarm.ramp || 0) + '"></label>';
 	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('snooze_length')) + '</span><input type="number" inputmode="numeric" min="1" max="60" step="1" class="clock_alarm_snooze" value="' + jawnosClockSnoozeValue(alarm.snooze) + '" aria-label="' + jawnosClockEsc(jawnosT('snooze')) + '"></label>';
@@ -605,6 +607,7 @@ function jawnosClockAlarmData(row) {
 		volume: parseInt(row.find('.clock_alarm_volume').val() || 70, 10),
 		ramp: parseInt(row.find('.clock_alarm_ramp').val() || 0, 10),
 		snooze: jawnosClockSnoozeValue(row.find('.clock_alarm_snooze').val()),
+		speak: row.find('.clock_alarm_speak').is(':checked') ? 1 : 0,
 		play: row.find('.clock_alarm_play').val() || '',
 		nfc: row.find('.clock_alarm_nfc').is(':checked') ? 1 : 0,
 		nfc_action: row.find('.clock_alarm_nfc_action').val() || 'snooze',
@@ -630,7 +633,7 @@ function jawnosClockSaveAlarm(row, delay) {
 	}, delay || 0);
 }
 
-$(document).on('change', '.clock_alarm_time, .clock_alarm_label, .clock_alarm_app, .clock_alarm_sound, .clock_alarm_enabled, .clock_alarm_play, .clock_alarm_nfc, .clock_alarm_nfc_action', function () {
+$(document).on('change', '.clock_alarm_time, .clock_alarm_label, .clock_alarm_app, .clock_alarm_sound, .clock_alarm_enabled, .clock_alarm_play, .clock_alarm_nfc, .clock_alarm_nfc_action, .clock_alarm_speak', function () {
 	var row = $(this).closest('.clock_alarm');
 	if ($(this).hasClass('clock_alarm_time')) {
 		var time = jawnosClockParseTime($(this).val());

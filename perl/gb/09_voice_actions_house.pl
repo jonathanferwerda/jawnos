@@ -1235,6 +1235,11 @@ push @gb::app_actions_fallback, (
 			hour => 'the hour of the day, 0 to 23, for the Clock alarm, optional',
 			minute => 'the minute, 0 to 59, for the Clock alarm, optional',
 			app => 'the app the reminder belongs to, reminders unless named, optional',
+			chime => 'whether the reminder should chime, 1 or 0, optional',
+			speak => 'whether the reminder should speak the text aloud, 1 or 0, optional',
+			silent => 'when 1, the reminder makes no sound at all, optional',
+			until => 'when the recurrence stops, in words such as for the next 2 months, optional',
+			machines => 'which machines ring, all or a named list, optional',
 		},
 		required => {
 			text => 'what to remember',

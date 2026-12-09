@@ -1001,6 +1001,14 @@ sub guide_remind_action($action) {
 	my %params = (action => 'start', at => int($ts), label => $text, kind => 'notification');
 	my $silent = (($action->{'silent'} // '') =~ /^(?:1|true|yes)$/i) ? 1 : 0;
 	$params{'silent'} = 1 if $silent;
+	# A turn may ask for a chime with no voice, or words with no chime; carry
+	# both flags to the timer, which owns the delivery decision.
+	for my $flag (qw(chime speak)) {
+		next unless exists $action->{$flag} && !ref $action->{$flag};
+		my $v = $action->{$flag};
+		if ($v =~ /^(?:1|true|yes|on)$/i) { $params{$flag} = 1; }
+		elsif ($v =~ /^(?:0|false|no|off)$/i) { $params{$flag} = 0; }
+	}
 	my $app = $action->{'app'};
 	$params{'app'} = $app if defined $app && !ref $app && length $app;
 	my $machines = $action->{'machines'};
@@ -1047,7 +1055,16 @@ sub guide_notification_action($action, $text) {
 		&& (($action->{'do'} // '') eq 'timer');
 	my $params = ref $action->{'params'} eq 'HASH' ? { %{ $action->{'params'} } } : {};
 	my $notification = (($params->{'kind'} // '') eq 'notification')
-		|| length($params->{'silent'} // '') || length($params->{'machines'} // '');
+		|| length($params->{'silent'} // '') || length($params->{'machines'} // '')
+		|| exists $params->{'chime'} || exists $params->{'speak'};
+	# A chime/speak choice the model carried survives the server-owned time
+	# correction; only the time is replaced below.
+	for my $flag (qw(chime speak)) {
+		next unless exists $params->{$flag} && !ref $params->{$flag};
+		my $v = $params->{$flag};
+		if ($v =~ /^(?:1|true|yes|on)$/i) { $params->{$flag} = 1; }
+		elsif ($v =~ /^(?:0|false|no|off)$/i) { $params->{$flag} = 0; }
+	}
 	my $ask = $notification ? 'When should I set that notification?' : 'When should I set that timer?';
 	my $relative = grep { defined $params->{$_} && "$params->{$_}" =~ /^[1-9]\d*$/ } qw(seconds minutes hours);
 	my $phrase;

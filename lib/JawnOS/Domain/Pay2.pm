@@ -552,21 +552,74 @@ sub clock_timer_targets_me {
 	return scalar grep { defined $_ && $_ eq $self } @{$machines};
 }
 
+# The notification library is the folder: any audio file dropped into
+# public/sounds/notifications is offered by every picker, while the shipped
+# list stays as the fallback for a machine that cannot read the folder.
+my $clock_sound_ext = qr/\.(?:mp3|ogg|oga|wav|m4a|aac|opus|flac)\z/i;
+
+# The label a picker shows for a bare filename: the name without its
+# extension, its separators made into spaces, and its first letter raised.
+my $clock_sound_label = sub {
+	my $base = shift;
+	return '' unless defined $base && length $base;
+	(my $label = $base) =~ s/$clock_sound_ext//;
+	$label =~ s/[-_]+/ /g;
+	$label =~ s/^\s+|\s+$//g;
+	return ucfirst $label;
+};
+
+# A bare filename and nothing else: a stored value may not walk out of the
+# folder with a slash, a backslash or a dot-directory.
+my $clock_sound_base = sub {
+	my $base = shift;
+	return '' unless defined $base && length $base;
+	return '' if $base =~ m{[/\\]};
+	return '' if $base =~ /^\./;
+	return '' if $base =~ /[\x00-\x1f]/;
+	return $base;
+};
+
+# Does this bare filename exist in a sound folder? The shipped list is the
+# fallback when the folder is unreadable, so a known name is still accepted
+# even if -f cannot see it.
+my $clock_sound_present = sub {
+	my ($folder, $base) = @_;
+	return 0 unless defined $base && length $base;
+	return 1 if -f( './public/sounds/' . $folder . '/' . $base );
+	return 1 if $folder eq 'notifications' && grep { $_ eq $base } @clock_sound_files;
+	return 1 if $folder eq 'alarms' && exists $clock_long_alarm_files{$base};
+	return 0;
+};
+
+# The audio files in one sound folder, bare names only. An unreadable folder
+# answers nothing and the caller keeps its shipped list.
+my $clock_sound_list = sub {
+	my $folder = shift;
+	my $dir = './public/sounds/' . $folder;
+	opendir(my $dh, $dir) or return ();
+	my @found = grep { !/^\./ && /$clock_sound_ext/ && -f( $dir . '/' . $_ ) } readdir $dh;
+	closedir $dh;
+	return @found;
+};
+
 sub clock_sounds {
-	return [ @clock_sound_files ];
+	my @files = ($clock_sound_list->('notifications'), @clock_sound_files);
+	my %seen;
+	return [ sort { lc($a) cmp lc($b) || $a cmp $b } grep { !$seen{$_}++ } @files ];
 }
 
 # The alarm picker's library: the short chimes first, then the long recordings.
 sub clock_alarm_sounds {
 	my @out;
-	foreach my $s (@clock_sound_files) {
-		my $label = $s;
-		$label =~ s/\.mp3$//;
-		$label = ucfirst $label;
-		push @out, { value => 'notifications/' . $s, label => $label };
+	foreach my $s (@{ &clock_sounds() }) {
+		push @out, { value => 'notifications/' . $s, label => $clock_sound_label->($s) };
 	}
-	foreach my $s (sort { lc($clock_long_alarm_files{$a}) cmp lc($clock_long_alarm_files{$b}) } keys %clock_long_alarm_files) {
-		push @out, { value => 'alarms/' . $s, label => $clock_long_alarm_files{$s} };
+	my @alarms = ($clock_sound_list->('alarms'), keys %clock_long_alarm_files);
+	my %seen;
+	@alarms = grep { !$seen{$_}++ } @alarms;
+	my %label = map { $_ => ($clock_long_alarm_files{$_} // $clock_sound_label->($_)) } @alarms;
+	foreach my $s (sort { lc($label{$a}) cmp lc($label{$b}) || $a cmp $b } @alarms) {
+		push @out, { value => 'alarms/' . $s, label => $label{$s} };
 	}
 	return \@out;
 }
@@ -578,21 +631,19 @@ sub clock_sound_is_long {
 }
 
 # A stored alarm may be a chime's bare name from before the library grew, a
-# notifications/ path, or a long alarms/ path. Everything else is refused.
+# notifications/ path, or a long alarms/ path. Everything else is refused, and
+# any path that tries to leave its folder is refused with it.
 sub clock_valid_alarm_sound {
 	my $sound = shift;
 	return '' unless defined $sound && length $sound;
 	$sound =~ s{^\./}{};
 	$sound =~ s{^/}{};
-	if ($sound =~ m{^(.*/)?([^/]+\.mp3)$}) {
-		my $dir = $1 || '';
-		my $base = $2;
-		return 'alarms/' . $base if $dir eq 'alarms/' && exists $clock_long_alarm_files{$base};
-		if (($dir eq 'notifications/' || $dir eq '') && grep { $_ eq $base } @clock_sound_files) {
-			return 'notifications/' . $base;
-		}
-	}
-	return '';
+	my ($folder, $base) = $sound =~ m{^([^/]+)/(.+)\z} ? ($1, $2) : ('notifications', $sound);
+	return '' unless $folder eq 'notifications' || $folder eq 'alarms';
+	$base = $clock_sound_base->($base);
+	return '' unless length $base && $base =~ /$clock_sound_ext/;
+	return '' unless $clock_sound_present->($folder, $base);
+	return $folder . '/' . $base;
 }
 
 sub clock_valid_timer_sound {
@@ -601,7 +652,8 @@ sub clock_valid_timer_sound {
 	$sound =~ s{^\./}{};
 	$sound =~ s{^/}{};
 	$sound =~ s{^notifications/}{};
-	return 'notifications/' . $sound if grep { $_ eq $sound } @clock_sound_files;
+	my $base = $clock_sound_base->($sound);
+	return 'notifications/' . $base if length $base && $base =~ /$clock_sound_ext/ && $clock_sound_present->('notifications', $base);
 	return 'notifications/chime.mp3';
 }
 

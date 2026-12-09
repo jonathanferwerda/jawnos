@@ -519,9 +519,21 @@
 			<div class="phone_app_ringtone_note"><%= &subs::ui('The sound this phone makes when a call comes in.') %></div>
 			<div class="phone_app_ringtone_row">
 				<select id="phone_ringtone">
-					<option value="notifications/ring.mp3" <%= $ringtone eq 'notifications/ring.mp3' ? 'selected' : '' %>><%= &subs::ui('Ring') %></option>
-					<option value="notifications/chime.mp3" <%= $ringtone eq 'notifications/chime.mp3' ? 'selected' : '' %>><%= &subs::ui('Chime') %></option>
-					<option value="notifications/sonar.mp3" <%= $ringtone eq 'notifications/sonar.mp3' ? 'selected' : '' %>><%= &subs::ui('Sonar') %></option>
+					<%# The select is the notification library; the three the app has always
+					    shipped keep their translated names. %>
+					<% foreach my $sound ( @{ &subs::clock_sounds() } ) { %>
+						<% if ($sound eq 'ring.mp3') { %>
+							<option value="notifications/ring.mp3" <%= $ringtone eq 'notifications/ring.mp3' ? 'selected' : '' %>><%= &subs::ui('Ring') %></option>
+						<% } elsif ($sound eq 'chime.mp3') { %>
+							<option value="notifications/chime.mp3" <%= $ringtone eq 'notifications/chime.mp3' ? 'selected' : '' %>><%= &subs::ui('Chime') %></option>
+						<% } elsif ($sound eq 'sonar.mp3') { %>
+							<option value="notifications/sonar.mp3" <%= $ringtone eq 'notifications/sonar.mp3' ? 'selected' : '' %>><%= &subs::ui('Sonar') %></option>
+						<% } else { %>
+							<% (my $label = $sound) =~ s/\.(?:mp3|ogg|oga|wav|m4a|aac|opus|flac)\z//i; %>
+							<% $label =~ s/[-_]+/ /g; $label = ucfirst $label; %>
+							<option value="notifications/<%= $sound %>" <%= $ringtone eq 'notifications/' . $sound ? 'selected' : '' %>><%= $label %></option>
+						<% } %>
+					<% } %>
 				</select>
 				<button type="button" id="phone_ringtone_preview" hint="Play"><%= &subs::ui('Play') %></button>
 				<button type="button" id="phone_ringtone_save" hint="Save"><%= &subs::ui('Save') %></button>
