@@ -1551,7 +1551,15 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		# becomes a program and reuses the program executor's gates and whole-list
 		# confirmation. The bundle is recompiled and its hash compared first.
 		my $definition = &_guide_definition_lookup($name);
-		return &_guide_definition_execute($c, $definition, $action, $opts) if $definition;
+		if ($definition) {
+			my $result = &_guide_definition_execute($c, $definition, $action, $opts);
+			# A definition that actually ran is a recent ability: the next turn's
+			# prompt offers it even when that turn's words do not match it. A held
+			# proposal has not run, so it is not noted.
+			&help::retrieval_note_recent($name)
+				if ref $result eq 'HASH' && $result->{'ok'};
+			return $result;
+		}
 	}
 	return 'no such command: ' . $name unless $verb;
 	# The binding vocabulary is closed: a learned verb may still name the admin

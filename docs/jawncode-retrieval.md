@@ -43,6 +43,29 @@ definition block is retrieval-driven. `actions_prompt` passes its `$match_text`
 into both `live_ability_lines` and `learned_tool_lines`, so the same turn words
 choose the rows in both blocks.
 
+## Recent definitions (the hot set)
+
+A definition that just ran is likely to run again in the same conversation, so
+retrieval keeps a small in-process hot set. When `_guide_definition_execute`
+returns a run result (`ok`), `lib/JawnOS/Manager/Part29.pm` notes the name with
+`help::retrieval_note_recent`. A held proposal has not run, so it is not noted.
+
+- **Bounded.** `$help::RETRIEVAL_RECENT_MAX` is 10 names; a repeat moves to the
+  front rather than duplicating. `help::retrieval_recent_names` reads the set and
+  `help::retrieval_recent_clear` empties it (tests use both).
+- **A ranking hint, never an allow-list.** `_retrieval_search` includes a recent
+  row even when the turn's words do not match it, and keeps it ahead of the
+  `$limit` cut so the prompt actually lists it. The allow-list is unchanged.
+- **No extra scan.** The index path reads the snapshot's `by_name` map for the
+  recent names; the fallback's candidate set is already every row.
+- **In-process only.** The set lives in one worker, is never persisted or synced,
+  and is cleared by a restart. It carries house-wide ability names, not person
+  data.
+
+`t/761-jawncode-perf-budget.t` proves a noted name is listed on a turn whose
+words do not match it, that the set stays at 10, and that only a definition that
+ran is noted.
+
 ## The index and the fallback
 
 Two implementations produce the same compact row shape:
@@ -76,7 +99,7 @@ the intersection across its steps, which is exactly the set
 
 ## The `capabilities` tool search
 
-The Guide's `capabilities` read now includes definitions beside app actions,
+The Guide's `capabilities` read includes definitions beside app actions,
 bindings, learned verbs and gestures. Its branch in
 `lib/JawnOS/Manager/Part29.pm` calls
 `help::_retrieval_search(\@terms, $surface, $want_app, 50)` — or
@@ -89,6 +112,50 @@ A hit is one line `  name - desc` and the name is spoken in the summary, which
 is the same shape the other kinds use. A miss keeps the short "I found nothing
 specific" answer; it never repeats the catalogue.
 
+## Measuring the two paths
+
+`perl scripts/jawncode_bench.pl [--definitions N[,M,...]]` measures both paths at
+each size (default `1000,10000,100000`) with the sample question
+`start the griddle sausages cooking`:
+
+| Path | What it sets up |
+|---|---|
+| `fallback` | `jawncode_index_snapshot`/`_search` answer `undef`; `agent_tool_active_definitions` returns N full rows |
+| `index` | a compact snapshot with N rows; search returns only the matching row; `agent_tool_active_definitions` dies |
+
+The script reports `calls / ms / lines / chars / retrieved` for
+`live_ability_lines` and `learned_tool_lines` on each path. It is read-only and
+exits 0. Representative run on this box (milliseconds are indicative, not a
+contract):
+
+| definitions | fallback live | fallback learned | index live | index learned |
+|---:|---:|---:|---:|---:|
+| 1,000 | 56 ms | 24 ms | 3 ms | 3 ms |
+| 10,000 | 469 ms | 312 ms | 43 ms | 29 ms |
+| 100,000 | 3,354 ms | 1,697 ms | 341 ms | 342 ms |
+
+`lines` and `chars` stay flat as N grows — 6 lines / 553 chars for the live
+block and 2 lines / 212 chars for the learned block on this question (the
+matching row plus the header, notice and instructions). The fallback's cold cost
+is the whole-shelf compaction and local scoring; the indexed path scans the
+snapshot and trusts the search for the candidates.
+
+## The performance budget
+
+`t/761-jawncode-perf-budget.t` pins the bound at 100,000 compact rows. With the
+sample question (no app-scoped row) both builders must stay within
+
+- **lines:** app-scoped rows + `$DEFINITION_PROMPT_K` (20) + 10 lines of fixed
+  scaffolding; a named app adds only its own rows to the same bound,
+- **chars:** 6,000 characters per builder.
+
+The test also asserts one global index search per builder, a bounded number of
+snapshot reads, that the matching definition is present and a distant one is
+absent, that the allow-list and `capabilities` still see the snapshot, and that
+the fallback still answers when the index functions return `undef`. Wall-clock
+is deliberately not asserted; the line/char bounds and the call counts are the
+contract.
+
 ## Rules
 
 - **The prompt is bounded.** App rows plus at most K retrieved rows, never the
@@ -98,10 +165,7 @@ specific" answer; it never repeats the catalogue.
   `live_verb_names` to "fix" a large prompt.
 - **One row shape.** The index and the fallback both produce compact rows; the
   prompt and the tool read the same fields.
+- **The hot set is a hint.** Recently run names are promoted for ranking only;
+  they never widen what may run and never persist.
 - **The index is optional.** No `jawncode_index_*` is a supported state: the
   fallback scores the memoized definitions locally.
-
-`scripts/jawncode_bench.pl --definitions N` measures the fallback: it feeds N
-synthetic definitions to both builders with a sample question
-(`start the griddle sausages cooking`) and reports the retrieved line and
-character counts, which stay bounded as N grows.

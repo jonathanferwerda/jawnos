@@ -1113,6 +1113,27 @@ sub _retrieval_rows {
 	return &_definition_rows_for_prompt($surface, $app);
 }
 
+# ---- recent definitions (in-process telemetry) ------------------------------
+# A definition that just ran is likely to run again in the same conversation.
+# Keep the last few names so a turn whose words do not match one still offers it.
+# Bounded to a handful, in-process (one worker, cleared on restart), never
+# persisted or synced: it is a ranking hint, never an allow-list.
+our $RETRIEVAL_RECENT_MAX = 10;
+our @RETRIEVAL_RECENT;
+
+sub retrieval_note_recent {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name && $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+	@RETRIEVAL_RECENT = grep { $_ ne $name } @RETRIEVAL_RECENT;
+	unshift @RETRIEVAL_RECENT, $name;
+	splice @RETRIEVAL_RECENT, $RETRIEVAL_RECENT_MAX if @RETRIEVAL_RECENT > $RETRIEVAL_RECENT_MAX;
+	return 1;
+}
+
+sub retrieval_recent_names { return [ @RETRIEVAL_RECENT ] }
+
+sub retrieval_recent_clear { @RETRIEVAL_RECENT = (); return 1 }
+
 # The object words a turn is about. capabilities_query_plan drops filler and the
 # command verb, so "start the griddle sausages" searches for griddle/sausages.
 sub _retrieval_terms {
@@ -1159,6 +1180,7 @@ sub _retrieval_search {
 
 	my @candidates;
 	my %seen;
+	my %recent = map { $_ => 1 } @RETRIEVAL_RECENT;
 	my $collect = sub {
 		my ($rows) = @_;
 		return unless ref $rows eq 'ARRAY';
@@ -1175,6 +1197,12 @@ sub _retrieval_search {
 	my $snap = &_jawncode_index_call('jawncode_index_snapshot');
 	my $index_ready = ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY'
 		&& @{ $snap->{'rows'} };
+	# The index search returns only term matches, so a recent name the turn's
+	# words do not carry would be absent. The snapshot's by_name map adds it
+	# without a scan (the real index supplies one; a mock may omit it).
+	if ($index_ready && %recent && ref $snap->{'by_name'} eq 'HASH') {
+		$collect->([ map { $snap->{'by_name'}{$_} } grep { $recent{$_} } @RETRIEVAL_RECENT ]);
+	}
 	my $indexed = 0;
 	if ($index_ready && @$terms) {
 		my $global = &_jawncode_index_call('jawncode_index_search', $terms,
@@ -1196,7 +1224,8 @@ sub _retrieval_search {
 	if (@$terms) {
 		foreach my $r (@candidates) {
 			my $score = &_retrieval_score($r, $terms, $app);
-			next unless $score || &_retrieval_row_in_app($r, $app);
+			next unless $score || &_retrieval_row_in_app($r, $app)
+				|| $recent{ $r->{'name'} // '' };
 			push @scored, [ $score, $r ];
 		}
 		@scored = sort {
@@ -1211,8 +1240,20 @@ sub _retrieval_search {
 				|| ($a->{'name'} // '') cmp ($b->{'name'} // '')
 		} @candidates;
 	}
-	splice @scored, $limit if @scored > $limit;
-	return [ map { $_->[1] } @scored ];
+	my @ordered = @scored;
+	splice @ordered, $limit if @ordered > $limit;
+	# A recent name is a hint, not a match: keep it ahead of the cut so a turn
+	# whose words do not carry it still lists it. Only a row already in the
+	# candidate set (visible on this surface) can be promoted, and the result
+	# stays bounded by limit plus the bounded recent set.
+	if (@$terms && %recent) {
+		my %shown = map { ($_->[1]{'name'} // '') => 1 } @ordered;
+		my @hot = grep {
+			$recent{ $_->[1]{'name'} // '' } && !$shown{ $_->[1]{'name'} // '' }
+		} @scored;
+		@ordered = (@hot, @ordered);
+	}
+	return [ map { $_->[1] } @ordered ];
 }
 
 # The older name is kept because a caller written before the contract landed

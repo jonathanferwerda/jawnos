@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4910 - jawncode: measure both retrieval paths and enforce the 100k prompt budget
 - v0.1.4909 - wallpapers: add a free-photo catalog and category groups
 - v0.1.4908 - docs: bring the affect roadmap current
 - v0.1.4907 - jawncode: read the allow-list from the compact snapshot
