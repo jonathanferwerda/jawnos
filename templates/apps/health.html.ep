@@ -166,6 +166,9 @@
 #health .health_mood_swatch_voice { background: #2b6; }
 #health .health_mood_swatch_avg { background: #2b6; opacity: 0.6; border-radius: 50%; }
 #health .health_mood_swatch_valence { background: #7a4bd0; }
+#health .health_source_pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin: 8px 0 4px; }
+#health .health_source_pick select { min-height: 96px; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 8px; border: 1px solid rgba(0,0,0,0.3); background: rgba(255,255,255,0.75); color: inherit; }
+#health .health_source_toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
 #health .health_chips { display: flex; flex-wrap: wrap; gap: 6px; }
 #health .health_chip {
 	font: inherit;
@@ -386,6 +389,22 @@
 		<div class="health_note" id="health_mood_summary" data-reading="health.mood"></div>
 		<div class="health_mood_chart" id="health_mood_chart"></div>
 		<div class="health_note"><%= &subs::ui('Your voice energy over the last week on a day axis, with a daily average. The words you logged say what you felt and how pleasant; the voice says only how loud and how quick.') %></div>
+		<div class="health_source_pick">
+			<label for="health_prosody_sources"><%= &subs::ui('Which sounds the Mood chart may keep') %></label>
+			<select multiple id="health_prosody_sources">
+				<option value="none"><%= &subs::ui('None') %></option>
+				<option value="always"><%= &subs::ui('Always') %></option>
+				<option value="keyboard"><%= &subs::ui('Soft keyboard') %></option>
+				<option value="guide"><%= &subs::ui('Guide and associate') %></option>
+				<option value="recording"><%= &subs::ui('Recordings') %></option>
+				<option value="call"><%= &subs::ui('Calls') %></option>
+				<option value="other"><%= &subs::ui('Other') %></option>
+			</select>
+		</div>
+		<label class="health_source_toggle" for="health_initiative_voice">
+			<input type="checkbox" id="health_initiative_voice"<% if ($initiative_voice) { %> checked<% } %>>
+			<%= &subs::ui('Speak the rest hint once a day') %>
+		</label>
 	</div>
 	<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 	<script type="application/json" id="health_appointments"><%== $appointments_json %></script>
@@ -394,6 +413,8 @@
 	<script type="application/json" id="health_wardrobe_json"><%== $wardrobe_json %></script>
 	<script type="application/json" id="health_prosody"><%== encode_json($prosody || []) %></script>
 	<script type="application/json" id="health_prosody_summary"><%== encode_json($prosody_summary || {}) %></script>
+	<script type="application/json" id="health_prosody_sources_json"><%== encode_json($prosody_sources || []) %></script>
+	<script type="application/json" id="health_initiative_voice_json"><%== encode_json($initiative_voice ? 1 : 0) %></script>
 <%# The words' own valence, never the voice's. The feel terms the derivation
     already built are ['feel', person, kind, zone, intensity, polarity, ts, day];
     the chart reads polarity from them and nothing acoustic. Guarded exactly

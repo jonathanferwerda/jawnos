@@ -44,9 +44,11 @@ notice the day before the person has to say it. Two halves matter and are differ
 - `subs::voice_prosody` (`lib/JawnOS/Domain/Ai.pm`) parses a PCM (8/16/24/32-bit) or IMA ADPCM WAV
   into RMS, peak, zero-crossing rate and seconds, plus pitch (F0), speaking rate and a voiced
   ratio. IMA stereo is averaged across its two channels. The Guide's browser microphone clip is
-  converted from webm/ogg/mp4 to a mono 8 kHz WAV (`voice_prosody_wav`, ffmpeg) and analyzed too;
-  the phone's OEM-STT keyboard path still supplies no audio (a vendor/APK limit). It claims no
-  valence — words decide that.
+  converted from webm/ogg/mp4 to a mono 8 kHz WAV (`voice_prosody_wav`, ffmpeg) and analyzed too.
+  The soft keyboard's dictation prefers its own recorder (`getUserMedia`/`MediaRecorder`) and posts
+  to `/manager/dictate`, which keeps the language and punctuation pass and adds the acoustic half;
+  the OEM `JawnSpeech` bridge remains a text-only fallback when the recorder cannot start. It claims
+  no valence — words decide that.
 - `voice_ingest` keeps it on the turn's meta; a spoken feeling carries the features in the row's
   `data`, and when the words did not state an intensity, the voice's energy fills it.
 - `health_feel_calibration` fits `intensity = a + b·rms` per person from the feel rows that carried
@@ -55,32 +57,46 @@ notice the day before the person has to say it. Two halves matter and are differ
 - `health_prosody_log` records every whole-clip voice turn (`health/voice_prosody`, last 240) under
   a cross-process `flock`, so two forked voice children cannot drop an entry. The rows carry the
   pitch, speaking rate and the person as well as the energy; a chip is resolved through
-  `person_for_device`, a `devices.chip_ids` sighting, or a matching `paired_devices` row.
-  `health_prosody_recent` / `health_prosody_summary` read it, and the summary compares the window's
-  mean energy to the same person's prior seven-day baseline (house-wide when the person has no
-  rows, including a log written before the person field) for a `low` hint.
+  `person_for_device`, a `devices.chip_ids` sighting (a bounded `LIKE`, with a package memo), or a
+  matching `paired_devices` row. `health_prosody_recent` / `health_prosody_summary` read it, and the
+  summary compares the window's mean energy to the same person's prior seven-day baseline
+  (house-wide when the person has no rows, including a log written before the person field) for a
+  `low` hint.
+- The Mood panel's source selector (`health/prosody_sources`, house-wide) gates both the log and
+  the feel row's attached prosody. The five keys are `keyboard`, `guide`, `recording`, `call` and
+  `other`; the window's None and Always are shortcuts. An absent setting keeps every source (the
+  old behaviour), an empty list keeps none.
+- `health_initiative_speak_tick` (the `health rest hint` slow loop) speaks the rest hint once a day,
+  unprompted, but only when `health/initiative_voice` is on (opt-in, default off), the house is
+  unlocked, the hour is 08:00–21:00 house time, the machine has a speaker, and the day marker is
+  not already set.
 
 **The Mood pill.** Read-only: an SVG line of each turn's RMS over the last week with a dated axis,
 a heavier line for each day's average, and points marked red when the summary says the window is
 low. A second track is the person's own valence: polarity from the feel rows, normalised and
 averaged per day, never inferred from the voice. It is a reading, not a diagnosis. The Mood panel
-also carries the health-logic readout described under "The Prolog / logic question" below: the rest
-suggestion and any recurrence the week's facts derive.
+also carries the source selector and the once-a-day spoken-hint switch, and the health-logic readout
+described under "The Prolog / logic question" below: the rest suggestion and any recurrence the
+week's facts derive.
 
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
 
 ## What is still open (ordered)
 
-1. **The phone's OEM-STT keyboard path still supplies no audio.** The Guide's browser microphone
-   is converted and analyzed, but `JawnSpeech` keyboard dictation would need `EXTRA_GET_AUDIO` or
-   an `AudioRecord` tap in the app plus an APK release. Nothing is invented for it.
-2. **The voice still does not initiate without a greeting.** It opens with the Today hint on a
-   greeting-only turn, and the clothesline pill is per-request; a truly spontaneous spoken turn is
-   not built.
-3. **A chip that is not directly paired costs a `devices` scan.** The person resolver reads every
-   `devices` row to find a chip in `chip_ids`; on a large fleet that is extra work per clip. A
-   narrower index is the next optimization.
+1. **The OEM `JawnSpeech` bridge is still text-only.** The soft keyboard uses its recorder when it
+   can start, so the keyboard source normally carries prosody; a WebView where getUserMedia or
+   MediaRecorder cannot start falls back to the bridge with no audio. That vendor path would need
+   `EXTRA_GET_AUDIO` or an `AudioRecord` tap plus an APK release.
+2. **The `call` source has no producer yet.** Reception/IVR audio does not feed
+   `health_prosody_log`; the selector reserves the key for when it does.
+3. **The spoken hint's machine choice.** The daily hint speaks on a speaker machine (not mobile or
+   controller) and the day marker is house-wide; two speaker machines ticking in the same half hour
+   can race the marker once, and the machine that speaks may not be the one the person is at. A
+   per-person machine picker is the follow-up.
+4. **The chip memo is time-bounded.** A re-pairing within its ten-minute hit window (a miss expires
+   in 60 s) resolves to the old person until it expires; that is the trade for skipping the table
+   scan.
 
 ## The Prolog / logic question — the resolver, first slice built
 

@@ -745,6 +745,10 @@ sub action_34739 {
 	$lang = 'auto' unless $lang =~ /^[a-z]{2,3}$/;
 	my $punctuate = $c->param('punctuate');
 	my $do_punctuate = !(defined $punctuate && $punctuate eq '0');
+	# The session's paired device uuid lets the acoustic half name a person.
+	my $device = '';
+	eval { $device = $c->session('app_device') || $c->session('device_uuid') || ''; };
+	$device = '' unless defined $device && !ref $device;
 	&subs::render_in_subprocess($c, sub {
 		my $text = &subs::whisper_transcribe($raw, $lang, 'keyboard');
 		return { error => 'unreadable' } unless defined $text && length $text;
@@ -754,14 +758,35 @@ sub action_34739 {
 			my ($clean, $err) = &subs::dictation_punctuate($text);
 			$fixed = $clean if defined $clean && length $clean;
 		}
+		# The soft keyboard is a whole clip, so it carries the acoustic half too.
+		# Analyze in the child (no database handle); the parent files the reading.
+		my $prosody;
+		eval {
+			my $wav = &subs::voice_prosody_wav($raw);
+			if (defined $wav && length $wav) {
+				my $p = &subs::voice_prosody($wav);
+				$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
+			}
+			1;
+		};
 		return {
 			text => (defined $fixed && length $fixed ? $fixed : $text),
 			raw => $raw_text,
 			punctuated => (defined $fixed && length $fixed ? 1 : 0),
+			prosody => $prosody,
+			chip => $device,
 		};
 	}, sub {
 		my ($c, $r) = @_;
-		$c->render(json => ($r || { error => 'unreadable' }));
+		$r ||= { error => 'unreadable' };
+		if (ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
+			eval { &subs::health_prosody_log($r->{'prosody'}, {
+				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
+				prosody_source => 'keyboard',
+			}) };
+		}
+		delete $r->{'prosody'} if ref $r eq 'HASH';
+		$c->render(json => $r);
 	});
 }
 

@@ -30,6 +30,7 @@ require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 	package PhoneProsodyController;
 	sub new { my ($class, %args) = @_; return bless { %args, rendered => undef }, $class }
 	sub req { return PhoneProsodyReq->new($_[0]->{'raw'}) }
+	sub param { my ($self, $key) = @_; return $self->{'param'}{$key} }
 	sub session {
 		my ($self, $key) = @_;
 		my $device = $self->{'device'};
@@ -53,7 +54,10 @@ my $clip = wav(pack('s<*', map { $_ % 2 ? 16000 : -16000 } 1 .. 1600));
 # child process is involved.
 sub run_action {
 	my ($raw, %opts) = @_;
-	my $c = PhoneProsodyController->new(raw => $raw, device => $opts{'device'} // '');
+	my $c = PhoneProsodyController->new(
+		raw => $raw, device => $opts{'device'} // '',
+		param => { source => ($opts{'source'} // '') },
+	);
 	my @logged;
 	no warnings 'redefine';
 	local *subs::render_in_subprocess = sub {
@@ -91,6 +95,16 @@ sub run_action {
 {
 	my $same = &subs::voice_prosody_wav($clip);
 	is($same, $clip, 'voice_prosody_wav leaves a WAV clip as it is');
+}
+
+# The producer tag chooses which source the selector gates on.
+{
+	my ($reply, $logged) = run_action($clip, device => 'phone-uuid-10');
+	is($logged->[0][1]{'prosody_source'}, 'guide',
+		'the Guide browser clip is tagged guide');
+	($reply, $logged) = run_action($clip, device => 'phone-uuid-11', source => 'keyboard');
+	is($logged->[0][1]{'prosody_source'}, 'keyboard',
+		'a source=keyboard clip is tagged keyboard');
 }
 
 # --- a broken conversion cannot break the transcript -------------------------

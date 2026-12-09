@@ -42,6 +42,32 @@ sub health_zone_names { return \%zone_names; }
 sub health_kind_names { return \%kind_names; }
 sub health_zone_alias { return \%zone_alias; }
 
+# The acoustic sources the house may keep. `health/prosody_sources` is a JSON
+# array of these; absent means every key (today's behaviour), empty means none.
+# `keyboard` is the phone's soft keyboard, `guide` the Guide and its associate,
+# `recording` the watch/deck whole clips, `call` reception/IVR call audio when
+# it feeds prosody, and `other` the catch-all for a producer not named here.
+# `call` and `other` are reserved for future/unknown producers; the controller
+# keeps the same list so the window and the gate cannot drift.
+my @prosody_source_ids = qw(keyboard guide recording call other);
+my %prosody_source_names = map { $_ => 1 } @prosody_source_ids;
+
+# The gate both the log and the feeling writer ask. Absent or unreadable
+# settings keep every source (today's behaviour); an empty list keeps none.
+my $prosody_source_allowed = sub {
+	my ($source) = @_;
+	$source = 'other' if !defined $source || ref $source || !length "$source";
+	$source = 'other' unless $prosody_source_names{$source};
+	# The selector is house data; fall back to a legacy per-device row.
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'prosody_sources', device => 'all' }) };
+	$raw = eval { &subs::setting_grabber({ app => 'health', setting => 'prosody_sources' }) }
+		unless defined $raw && !ref $raw && length $raw;
+	return 1 unless defined $raw && !ref $raw && length $raw;
+	my $list = eval { decode_json $raw };
+	return 1 unless ref $list eq 'ARRAY';
+	return scalar(grep { !ref $_ && $_ eq $source } @{$list}) ? 1 : 0;
+};
+
 sub _feel_text {
 	my ($value, $max) = @_;
 	return '' if !defined $value || ref $value;
@@ -207,6 +233,9 @@ sub health_feel_write {
 	# the person's own stated energies taught. The features and the calibration
 	# are kept on the row so the Self app can chart and re-fit them.
 	my $prosody = (ref $p->{'prosody'} eq 'HASH' && $p->{'prosody'}->{'ok'}) ? $p->{'prosody'} : undef;
+	# A disabled source keeps its acoustic data off the feeling too, not just out
+	# of the log: the source defaults to the catch-all when the caller names none.
+	$prosody = undef if $prosody && !$prosody_source_allowed->($p->{'prosody_source'} // 'other');
 	my $intensity_stated = defined $p->{'intensity'} && "$p->{'intensity'}" =~ /\d/;
 	my $intensity_source = $intensity_stated ? 'words' : 'default';
 	my $calibration;
@@ -283,6 +312,14 @@ sub health_feel_write {
 
 my $PROSODY_LOG_MAX = 240;
 
+# Resolving a chip id reads the devices and paired_devices tables. A watch sends
+# many clips from the same chip, so a resolved chip -> person is remembered for
+# ten minutes; a miss is remembered only briefly, so a pairing made after the
+# first unknown clip still lands. The memo is a process cache, not a record.
+our %PROSODY_PERSON_MEMO;
+my $PROSODY_PERSON_TTL = 600;
+my $PROSODY_PERSON_MISS_TTL = 60;
+
 # The person a device belongs to, as the Health subject names them (the
 # people row's app slug). A voice frame carries a chip id, not necessarily the
 # roster uuid, so resolve it against what the house already knows. Guarded: a
@@ -292,6 +329,18 @@ sub _prosody_log_person {
 	my ($meta) = @_;
 	my $chip = (ref $meta eq 'HASH') ? ($meta->{'chip_id'} // '') : '';
 	return '' unless length $chip;
+
+	my $now = time();
+	if (my $memo = $PROSODY_PERSON_MEMO{$chip}) {
+		my $ttl = length($memo->{'person'} // '') ? $PROSODY_PERSON_TTL : $PROSODY_PERSON_MISS_TTL;
+		return $memo->{'person'} // '' if ($now - ($memo->{'at'} // 0)) < $ttl;
+	}
+	my $remember = sub {
+		my ($value) = @_;
+		$value = '' if !defined $value || ref $value;
+		$PROSODY_PERSON_MEMO{$chip} = { at => $now, person => $value };
+		return $value;
+	};
 
 	my $app_from = sub {
 		my ($person) = @_;
@@ -303,13 +352,13 @@ sub _prosody_log_person {
 
 	# 1. The common case: the chip id is the paired device's own uuid.
 	my $app = $app_from->(eval { &subs::person_for_device($chip) });
-	return $app if length $app;
+	return $remember->($app) if length $app;
 
 	# 2. A real watch chip id is a sighting inside a machine's devices row;
 	#    that row's uuid (then hostname/name) may be what the roster paired.
 	my @keys;
-	eval {
-		my $result = &subs::db_select('devices');
+	my $scan_devices = sub {
+		my ($result) = @_;
 		my $rows = $result ? eval { $result->hashes } : [];
 		foreach my $row ( ref $rows eq 'ARRAY' ? @{$rows} : () ) {
 			next unless ref $row eq 'HASH' && defined $row->{'chip_ids'} && length $row->{'chip_ids'};
@@ -320,10 +369,18 @@ sub _prosody_log_person {
 			last;
 		}
 	};
+	eval {
+		# Narrow the read to the rows whose chip_ids JSON names this chip. The
+		# bound like matches the encoded form; the decode below still verifies
+		# the id. A miss falls back to the full scan once for an older/odd shape.
+		my $like = '%"id":"' . $chip . '"%';
+		$scan_devices->(&subs::db_select('devices', undef, { chip_ids => { -like => $like } }));
+	};
+	eval { $scan_devices->(&subs::db_select('devices')) } unless @keys;
 	foreach my $key ( @keys ) {
 		next if $key eq $chip;
 		$app = $app_from->(eval { &subs::person_for_device($key) });
-		return $app if length $app;
+		return $remember->($app) if length $app;
 	}
 
 	# 3. A paired_devices row may name the chip in its uuid, agent or name;
@@ -343,10 +400,10 @@ sub _prosody_log_person {
 			$result ? $result->hash : undef;
 		};
 		$app = $app_from->($person);
-		return $app if length $app;
+		return $remember->($app) if length $app;
 	}
 
-	return '';
+	return $remember->('');
 }
 
 # Append one reading to the log and keep the newest $PROSODY_LOG_MAX. Pure:
@@ -382,6 +439,9 @@ sub health_prosody_log {
 	my ($p, $meta) = @_;
 	$meta ||= {};
 	return 0 unless ref $p eq 'HASH' && $p->{'ok'} && defined $p->{'rms'};
+	# A source the person turned off keeps its turn out of the log entirely; the
+	# source defaults to the catch-all when a producer names none.
+	return 0 unless $prosody_source_allowed->($meta->{'prosody_source'} // 'other');
 	my $person = _prosody_log_person($meta);
 	my $ts = 0 + ($meta->{'ts'} || &subs::rightNow());
 	my $dir = eval { &subs::runtime_dir() };

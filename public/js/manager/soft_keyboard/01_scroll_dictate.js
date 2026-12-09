@@ -89,7 +89,9 @@ var jawnDictate = {
 	lang: 'auto',
 	segments: [],
 	sending: false,
-	session: 0
+	session: 0,
+	oem_tried: false,
+	recorder_tried: false
 };
 
 var jawnDictateFieldButton = null;
@@ -100,11 +102,12 @@ var jawnDictateFieldButton = null;
 // and it posts back window.jawnSpeechState(state, detail) and
 // window.jawnSpeechResult(text, isFinal). It returns text only - there is no
 // audio clip for Plat, no punctuation pass and no clip kept - so the manager's
-// record-and-POST path stays the fallback wherever the bridge is absent (a
-// desktop browser, or an app build older than the input method's bridge). One
-// dispatcher serves the dock and the Guide because they share a page:
-// installing the two window callbacks once means a later surface cannot
-// overwrite the one already listening.
+// record-and-POST recorder is preferred now: the IME WebView is the manager's
+// own HTTPS page and grants audio capture, so a clip carries the acoustic half
+// (prosody) the bridge cannot. The bridge is the fallback only when
+// getUserMedia/MediaRecorder cannot start. One dispatcher serves the dock and
+// the Guide because they share a page: installing the two window callbacks once
+// means a later surface cannot overwrite the one already listening.
 var jawnSpeechOem = { owner: null, lang: 'en-US', restart: false, t0: 0, readyMs: 0, firstMs: 0 };
 
 function jawnSpeechOemNow() {
@@ -378,12 +381,31 @@ function softKbDictateStop() {
 	if (!jawnDictate.sending && !jawnDictate.segments.length) { softKbTitleUpdate(); }
 }
 
+// The recorder the soft keyboard prefers. The IME's WebView is the manager's own
+// HTTPS page and grants audio capture, so its clip carries the acoustic half;
+// the phone's own recogniser is text only.
+function softKbDictateRecorderReady() {
+	return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+}
+
+// The recorder could not start (no getUserMedia/MediaRecorder, a refused
+// microphone, or a recorder that throws). Hand the press once to the phone's
+// recogniser when the app gave this WebView the bridge; it returns words and no
+// clip. The guard stops the two paths from handing a press back and forth.
+function softKbDictateFallbackOem() {
+	if (jawnDictate.oem_tried) { return false; }
+	if (!jawnSpeechOemReady(softKbTranscriptionService())) { return false; }
+	softKbDictateOemStart();
+	return true;
+}
+
 function softKbDictateUnavailable() {
 	jawnSoftListening = false;
 	jawnDictate.session++;
 	softKbDictateCut();
 	softKbDictateRelease();
 	softKbMicState();
+	if (softKbDictateFallbackOem()) { return; }
 	softKbDictateHint(softKbLabel('Dictation is not available in this browser'));
 }
 
@@ -490,6 +512,8 @@ function softKbDictateQueue() {
 	jawnDictate.sending = true;
 	if (!jawnSoftListening) { softKbDictateHint(softKbLabel('Transcribing…')); }
 	$.ajax({
+		// /manager/dictate is the dictation path (language + punctuation) and now
+		// carries the acoustic half too, tagged as the keyboard source there.
 		url: '/manager/dictate?lang=' + encodeURIComponent(jawnDictate.lang || 'auto'),
 		type: 'POST',
 		data: item.blob,
@@ -666,9 +690,10 @@ function softKbDictationPartialReset(target) {
 	} catch (err) {}
 }
 
-// The ordinary recorder: a short clip per phrase, posted to /manager/dictate
-// and transcribed by the house's role. It is unchanged, and it is the answer
-// whenever the phone's recogniser is absent or cannot start.
+// The ordinary recorder: a short clip per phrase, posted to /manager/help/listen
+// and transcribed by the house's role. It is preferred now, because the clip
+// carries the audio (and so prosody); the phone's recogniser is the fallback
+// when getUserMedia/MediaRecorder cannot start.
 function softKbDictateBrowserStart() {
 	if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.MediaRecorder) {
 		softKbDictateUnavailable();
@@ -715,7 +740,9 @@ function softKbDictateBrowserStart() {
 	}).catch(function () {
 		if (session != jawnDictate.session) { return; }
 		jawnSoftListening = false;
+		jawnDictate.session++;
 		softKbMicState();
+		if (softKbDictateFallbackOem()) { return; }
 		softKbDictateHint(softKbLabel('I could not reach the microphone'));
 	});
 }
@@ -727,6 +754,7 @@ function softKbDictateBrowserStart() {
 // transcript uses. The app stops after every phrase; restart keeps the
 // microphone open until the person presses Stop.
 function softKbDictateOemStart() {
+	jawnDictate.oem_tried = true;
 	softKbLayoutsToggle(false);
 	jawnDictate.partial_base = null;
 	jawnSoftListening = true;
@@ -768,11 +796,16 @@ function softKbDictateOemStart() {
 		},
 		onError: function () {
 			if (session != jawnDictate.session) { return; }
-			// the phone declined the microphone or could not hear: the same
-			// press continues through the recorder, never doing nothing
+			// the phone declined the microphone or could not hear. The recorder is
+			// preferred and was tried first, so a failed bridge must not hand the
+			// press back to it; only a direct (recorder-unavailable) start retries.
 			softKbDictationPartialReset(target);
 			jawnSoftListening = false;
 			softKbMicState();
+			if (jawnDictate.recorder_tried) {
+				softKbDictateHint(softKbLabel('Dictation is not available in this browser'));
+				return;
+			}
 			softKbDictateBrowserStart();
 		}
 	};
@@ -786,7 +819,14 @@ function softKbDictateOemStart() {
 function softKbDictateToggle() {
 	if (jawnSoftListening) { softKbDictateStop(); return; }
 	if (!jawnSoftField && !jawnSoftIme) { softKbDictateHint(softKbLabel('Tap a field first')); return; }
+	jawnDictate.oem_tried = false;
+	jawnDictate.recorder_tried = false;
+	// The recorder is preferred: its clip carries the audio (and so prosody),
+	// while the phone's recogniser returns text only. The bridge answers only
+	// when getUserMedia/MediaRecorder cannot start.
+	if (softKbDictateRecorderReady()) { jawnDictate.recorder_tried = true; softKbDictateBrowserStart(); return; }
 	if (jawnSpeechOemReady(softKbTranscriptionService())) { softKbDictateOemStart(); return; }
+	jawnDictate.recorder_tried = true;
 	softKbDictateBrowserStart();
 }
 

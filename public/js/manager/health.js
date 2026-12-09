@@ -138,6 +138,7 @@ function healthBind() {
 	healthLoadExperiences();
 	healthLoadProsody();
 	healthLoadFeelWeek();
+	healthSourcesInit();
 	healthSubjectInit();
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
 	if (typeof healthWardrobeInit === 'function') { healthWardrobeInit(); }
@@ -183,6 +184,53 @@ function healthLoadFeelWeek() {
 		try { healthFeelWeek = JSON.parse(el.text()) || []; } catch (e) { healthFeelWeek = []; }
 	}
 	if (!$.isArray(healthFeelWeek)) { healthFeelWeek = []; }
+}
+
+// The Mood panel's source selector. The stored value is the actual keys; an
+// empty list draws None and every key draws Always. The option list in the page
+// is the source of truth for the actual keys, so this never keeps a second copy.
+var healthProsodySources = [];
+
+function healthActualSourceKeys() {
+	var keys = [];
+	$('#health_prosody_sources option').each(function() {
+		var v = $(this).val();
+		if (v && v !== 'none' && v !== 'always') { keys.push(v); }
+	});
+	return keys;
+}
+
+function healthSelectSources(list) {
+	var sel = $('#health_prosody_sources');
+	if (!sel.length) { return; }
+	list = $.isArray(list) ? list : [];
+	var actual = healthActualSourceKeys();
+	var wanted = {}, keys = [];
+	for (var i = 0; i < list.length; i++) {
+		var k = String(list[i]);
+		if ($.inArray(k, actual) >= 0 && !wanted[k]) { wanted[k] = 1; keys.push(k); }
+	}
+	sel.find('option').prop('selected', false);
+	if (!keys.length) {
+		sel.find('option[value="none"]').prop('selected', true);
+	} else if (keys.length === actual.length) {
+		sel.find('option[value="always"]').prop('selected', true);
+	} else {
+		for (var j = 0; j < keys.length; j++) {
+			sel.find('option[value="' + keys[j] + '"]').prop('selected', true);
+		}
+	}
+}
+
+function healthSourcesInit() {
+	var el = $('#health_prosody_sources_json');
+	var list = [];
+	if (el.length && el.text()) {
+		try { list = JSON.parse(el.text()) || []; } catch (e) { list = []; }
+	}
+	if (!$.isArray(list)) { list = []; }
+	healthProsodySources = list;
+	healthSelectSources(healthProsodySources);
 }
 
 // A calendar day key and its M/D label, in the reader's own zone. The server's
@@ -848,6 +896,23 @@ $(document).on('change', '#health_subject', function() {
 	healthFeelContext = '';
 	$('#health_feel_note').text('');
 	healthWellnessPost({ op: 'subject', person: $(this).val() || '' });
+});
+
+// The Mood panel's two switches share the wellness write route. Save is one
+// call; the selector is redrawn from the normalised list the server returns.
+$(document).on('change', '#health_prosody_sources', function() {
+	var selected = $(this).val();
+	if (!$.isArray(selected)) { selected = selected ? [selected] : []; }
+	healthWellnessPost({ op: 'prosody_sources', sources: JSON.stringify(selected) }, function(r) {
+		if (r && r.ok) {
+			healthProsodySources = $.isArray(r.sources) ? r.sources : [];
+			healthSelectSources(healthProsodySources);
+		}
+	});
+});
+
+$(document).on('change', '#health_initiative_voice', function() {
+	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' });
 });
 
 $(document).on('click', '#health_feel_save', function() {

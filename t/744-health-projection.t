@@ -142,6 +142,8 @@ my %body = (
 	subject => 'jon_ferwerda',
 	prosody => [ { ts => 1764000000000, rms => 0.18 } ],
 	prosody_summary => { n => 1, mean_rms => 0.18, low => 0 },
+	prosody_sources => [qw(keyboard guide recording call other)],
+	initiative_voice => 1,
 	health_logic => $logic,
 );
 

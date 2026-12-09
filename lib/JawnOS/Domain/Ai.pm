@@ -2992,6 +2992,9 @@ sub _voice_brain_turn {
 			polarity => $p->{'polarity'}, notes => $p->{'notes'},
 			kind => $p->{'kind'}, zone => $p->{'zone'}, source => 'voice',
 			prosody => $meta->{'prosody'},
+			# The whole clip is a recording; a source the person turned off must
+			# not attach its acoustic data to the feeling either.
+			prosody_source => ($meta->{'prosody_source'} // 'recording'),
 		});
 		my $appt = ref $r->{'appointment'} eq 'HASH' ? $r->{'appointment'} : {};
 		my $speech = $r->{'ok'}
@@ -3252,6 +3255,9 @@ sub voice_ingest {
 	# The acoustic half of the turn, from the whole clip the watch sent. A stream
 	# fragment is not a complete signal, so it is skipped; a non-WAV clip has no
 	# prosody. The result rides on the turn's meta for a feeling to store.
+	# A watch/deck whole clip is the `recording` source: the log and a spoken
+	# feeling both honour the person's source choice.
+	$meta->{'prosody_source'} = 'recording';
 	if ($source ne 'stream' && defined $raw && length $raw && substr($raw, 0, 4) eq 'RIFF') {
 		my $p = eval { &subs::voice_prosody($raw) };
 		if (ref $p eq 'HASH' && $p->{'ok'}) {

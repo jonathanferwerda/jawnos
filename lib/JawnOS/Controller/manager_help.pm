@@ -210,6 +210,11 @@ sub action_34687 {
 # POST /manager/help/listen
 sub action_34775 {
 	my $c = shift;
+	# Which producer sent the clip: the phone's soft keyboard is tagged
+	# `keyboard`; every other caller of this route is the Guide (or its
+	# associate), so it is tagged `guide`. The tag is what the source selector
+	# gates the acoustic log on.
+	my $src = $c->param('source') || '';
 	my $raw = $c->req->body;
 	$raw = $raw->slurp if ref $raw;
 	unless (defined $raw && length $raw) {
@@ -251,6 +256,7 @@ sub action_34775 {
 		if (ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
 			eval { &subs::health_prosody_log($r->{'prosody'}, {
 				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
+				prosody_source => ($src eq 'keyboard' ? 'keyboard' : 'guide'),
 			}) };
 		}
 		if (!defined $text || !length $text) {

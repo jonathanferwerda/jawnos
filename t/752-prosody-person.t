@@ -28,12 +28,14 @@ package main;
 
 # Call _prosody_log_person with a chip and the stubbed device data. Any table
 # the stub is not told about answers no rows, so a stray read cannot touch a
-# database.
+# database. The resolution memo is a process cache; each case here stubs a
+# different database for the same chip, so clear it before the call.
 sub resolve {
 	my ($chip, %stub) = @_;
 	my $got;
 	{
 		no warnings 'redefine';
+		%subs::PROSODY_PERSON_MEMO = ();
 		local *subs::person_for_device = $stub{'person_for_device'} || sub { return undef };
 		local *subs::db_select = $stub{'db_select'} || sub { return FakeResults->new([]) };
 		$got = &subs::_prosody_log_person({ chip_id => $chip });
@@ -145,6 +147,7 @@ is(
 		return 1;
 	};
 	local *subs::rightNow = sub { return 5000 };
+	%subs::PROSODY_PERSON_MEMO = ();
 	local *subs::person_for_device = sub {
 		my ($id) = @_;
 		return $id eq 'machine-uuid' ? { app => 'bob' } : undef;

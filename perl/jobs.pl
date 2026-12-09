@@ -107,6 +107,11 @@ sub job_slow_loops {
 		{ name => 'error watch', first => 25, every => 60, run => sub { &subs::error_watch_tick(); } },
 		{ name => 'guide watch', first => 40, every => 60, run => sub { &subs::guide_watch_tick(); } },
 		{ name => 'records watch', first => 120, every => 7200, run => sub { &subs::records_watch_tick(); } },
+		# The Health resting hint is a nudge, not a read: while the Health card's
+		# voice switch is on, the house says it once a day without being addressed.
+		# The tick owns every gate (opt-in, padlock, waking day, speaker, the house
+		# day marker), so this row only has to ask it.
+		{ name => 'health rest hint', first => 120, every => 1800, run => sub { &subs::health_initiative_speak_tick(); } },
 		# An opt-in pass over the house's own liveness: a quiet gap longer than the
 		# card's setting becomes a question, never an automatic budget change.
 		{ name => 'vacation detect', first => 120, every => 600, run => sub { &subs::vacation_detect_tick(); } },

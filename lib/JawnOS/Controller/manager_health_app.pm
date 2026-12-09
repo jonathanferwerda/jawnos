@@ -39,6 +39,57 @@ our %health_measure_alias = (
 	pant_length => [qw(pant_length pants_length inseam leg_length pant_length_cm pant_length_in)],
 );
 
+# The acoustic sources the Mood panel may keep, in the order the window shows
+# them. This is the same closed list Domain::Feel gates on; t/753 pins the two.
+# `none` and `always` are window-only specials and are never stored.
+our @health_prosody_source_ids = qw(keyboard guide recording call other);
+
+# The stored `health/prosody_sources` as the actual keys only, or undef when the
+# setting is absent (which means every source, today's behaviour).
+sub _health_prosody_sources_stored {
+	# The selector is house data: read the house row, then a legacy per-device row.
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'prosody_sources', device => 'all' }) };
+	$raw = eval { &subs::setting_grabber({ app => 'health', setting => 'prosody_sources' }) }
+		unless defined $raw && !ref $raw && length $raw;
+	return undef unless defined $raw && !ref $raw && length $raw;
+	my $list = eval { decode_json $raw };
+	return undef unless ref $list eq 'ARRAY';
+	my %known = map { $_ => 1 } @health_prosody_source_ids;
+	return [ grep { !ref $_ && $known{$_} } @{$list} ];
+}
+
+# What the window shows: absent -> every actual key (Always); a stored list is
+# taken as-is, so an empty list draws None.
+sub _health_prosody_sources_current {
+	my $stored = _health_prosody_sources_stored();
+	return defined $stored ? $stored : [ @health_prosody_source_ids ];
+}
+
+# Save normalisation: None wins, then Always, otherwise the selected actual
+# keys in the canonical order (an unknown key is dropped).
+sub _health_prosody_sources_normalise {
+	my ($selected) = @_;
+	$selected = [] unless ref $selected eq 'ARRAY';
+	my %picked;
+	foreach my $s ( @{$selected} ) {
+		next if ref $s || !defined $s;
+		$picked{"$s"} = 1;
+	}
+	return [] if $picked{'none'};
+	return [ @health_prosody_source_ids ] if $picked{'always'};
+	my %known = map { $_ => 1 } @health_prosody_source_ids;
+	return [ grep { $known{$_} && $picked{$_} } @health_prosody_source_ids ];
+}
+
+# The once-a-day spoken rest hint is opt-in: off until the person turns it on.
+# The switch is house data, so a tick on another machine sees it.
+sub _health_initiative_voice_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice' }) }
+		unless defined $value && length $value;
+	return (defined $value && $value eq 'on') ? 1 : 0;
+}
+
 # GET /manager/wellness
 sub action_92311 {
 	my $c = shift;
@@ -68,6 +119,9 @@ sub action_92311 {
 		wardrobe => $wardrobe,
 		prosody => ($permissive ? &subs::health_prosody_recent($mood_since) : []),
 		prosody_summary => ($permissive ? &subs::health_prosody_summary($mood_since) : {}),
+		# The Mood panel's source selector and the once-a-day spoken hint switch.
+		prosody_sources => ($permissive ? _health_prosody_sources_current() : [ @health_prosody_source_ids ]),
+		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
 		health_logic => ($permissive ? &subs::health_logic_derive({ since => $mood_since, now => &subs::rightNow() }) : { ok => 0, error => 'locked' }),
 		now => &subs::rightNow(),
 	);
@@ -367,6 +421,21 @@ sub action_92331 {
 		return;
 	}
 	my $op = $c->param('op') || '';
+	# The Mood panel's two switches. Both are settings, not appointments, so
+	# they are handled before the appointment branches below.
+	if ($op eq 'prosody_sources') {
+		my $given = eval { decode_json($c->param('sources') || '[]') } || [];
+		my $list = _health_prosody_sources_normalise($given);
+		&subs::setting_setter({ app => 'health', setting => 'prosody_sources', value => encode_json($list), device => 'all' });
+		$c->render(json => { ok => 1, sources => $list });
+		return;
+	}
+	if ($op eq 'initiative_voice') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'initiative_voice', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
 	my $private_open = (&subs::private_reachable_now() && &subs::private_revealed()) ? 1 : 0;
 	my $zones = _health_appointment_zones();
 	my $sessions = _health_appointment_sessions();

@@ -13,6 +13,11 @@ use warnings;
 
 my $WINDOW_MS = 7 * 24 * 3600 * 1000;
 
+# The waking day the unprompted line may speak in, in the house zone: the same
+# hours a person would expect the house to talk to them, not a night alarm.
+my $SPEAK_FROM_HOUR = 8;
+my $SPEAK_UNTIL_HOUR = 21;
+
 # An unlocked Today render asks for the hint on every request, and the derivation
 # reads the week's records each time. Remember its answer for the day for a
 # minute: a nudge that lags a rest logged a moment ago is harmless, and a burst
@@ -76,6 +81,90 @@ sub health_initiative_hint {
 		});
 	}
 	return $finish->({});
+}
+
+# Whether this machine is the one that speaks the house's unprompted line. The
+# slow loops run on every machine that is not a controller, so without a gate a
+# phone in a pocket and a laptop on a desk would all say the hint. Unprompted
+# speech belongs to a house machine with a local speaker: not the handheld, not
+# a controller, and not a headless box. The day marker is written for the whole
+# house (see health_initiative_speak_tick), so the machines that can speak share
+# one turn; two of them ticking in the same half hour can still race the marker
+# once, and the machine that speaks is the house's, not necessarily the one the
+# person is standing at. A per-person machine picker is the follow-up that makes
+# that exact.
+sub health_initiative_speaks_here {
+	my $device = eval { &subs::device_setter() } || '';
+	return 0 if $device eq 'mobile' || $device eq 'controller';
+	# A card with a playback PCM is the house's own proof of a speaker; the audio
+	# supervisor and the Sound panel read the same kernel list. A machine whose
+	# audio is not ALSA keeps the local player Say.pm would hand the clip to.
+	return 1 if eval {
+		require JawnOS::Platform::Audio;
+		JawnOS::Platform::Audio::first_playback_pcm();
+	};
+	return eval {
+		require JawnOS::Platform::Audio;
+		JawnOS::Platform::Audio::player_available();
+	} ? 1 : 0;
+}
+
+# The house's one unprompted spoken turn: while Health derives a resting hint,
+# say it once a day without being addressed. Opt-in - the Health card writes
+# health/initiative_voice - and silent in a locked house or outside the waking
+# day. Everything that touches the store, the derivation or the speaker is
+# guarded: this runs on a background clock where a die would take the loop down.
+sub health_initiative_speak_tick {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\s*\d+(?:\.\d+)?\s*$/;
+
+	# The card's own switch. The save is a house row, so read that first and fall
+	# back to a legacy per-device row; absent or unreadable is off.
+	my $on = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice', device => 'all' }) };
+	$on = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_voice' }) }
+		unless defined $on && length $on;
+	return 0 unless defined $on && $on eq 'on';
+
+	# The padlock is the house door; a padlock that cannot be read is treated as
+	# locked rather than guessed open. The slow loop is a child of the master,
+	# where the manager controller is not loaded, so the part that holds the
+	# read is fetched on the first tick; it needs no other manager state.
+	my $locked = eval {
+		require JawnOS::Manager::Part31 unless defined &Manager::padlock_global_locked;
+		Manager::padlock_global_locked();
+	};
+	return 0 if !defined $locked || $locked;
+
+	return 0 unless &health_initiative_speaks_here();
+	return 0 if eval { &subs::sound_muted_for('speech') };
+
+	# The house's clock, not the worker's (the box keeps UTC): the waking window
+	# and the day both read in the house zone.
+	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my $answer = eval {
+		my @lt = localtime(int($now / 1000));
+		return 0 unless $lt[2] >= $SPEAK_FROM_HOUR && $lt[2] < $SPEAK_UNTIL_HOUR;
+
+		my $day = &subs::day_key($now);
+		my $spoken = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_spoken_day', device => 'all' }) };
+		return 0 if defined $spoken && $spoken eq $day;
+
+		my $hint = eval {
+			&health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key });
+		};
+		return 0 unless ref $hint eq 'HASH'
+			&& $hint->{'ok'}
+			&& defined $hint->{'text'} && length $hint->{'text'};
+
+		# Mark the day only after the speaker accepted the words; a failed
+		# speak is retried on the next slot.
+		return 0 unless eval { &subs::say_it($hint->{'text'}); 1 };
+
+		eval { &subs::setting_setter({ app => 'health', setting => 'initiative_spoken_day', device => 'all', value => $day }) };
+		return 1;
+	};
+	eval { $restore->() } if ref $restore eq 'CODE';
+	return $answer ? 1 : 0;
 }
 
 1;
