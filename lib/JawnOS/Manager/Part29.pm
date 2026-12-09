@@ -26,6 +26,7 @@ use Mojo::Parameters;
 use Mojo::DOM;
 use Mojo::URL;
 use Mojo::JSON qw(decode_json encode_json);
+use Digest::SHA qw(sha256_hex);
 use URI::Encode qw(uri_encode uri_decode);
 use List::Util qw(shuffle);
 use Data::Dumper;
@@ -57,7 +58,19 @@ use Sereal::Decoder qw(decode_sereal);
 use Minion;
 use IPC::Open2 qw(open2);
 
-our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, $remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+our ($APP, $ws_live_window, $encoder, $decoder, $tuuid, $thread_uuid, $universal_splitter, $database, $sql, $remote_input_clipboard, $config_file, $config, $logfile, $log, $environment, $random_caching_string, $duty_file, $main_process, $device, $user_agent, %time_machine_guide_cache, @media_unlock_apps, %help_search_tables, %media_type_for_ext, %file_relay_down, @appointments, @results, %market_payment_family, @manager_bundle_files, $manager_bundle_cache, $js_minifier, %app_release_sha, %folders_desk_not_app, $jg_body, $remote_input_geometry_at, %remote_input_geometry_cache, %remote_input_ua, %remote_input_ws, %remote_input_rm, %remote_input_ws_failed, $public_ip_memo, $coding_protocols, $coding_protocols_mtime, $app_schema_done, $fingerprint_checked_at, $fingerprint_ok, %padlock_time_memo, %credential_browser_app, %app_gate_shadow_seen, $ws_server, %mailws_untrusted_rate);
+
+# A bounded compile cache for active definitions. The executor recompiles a
+# definition's source before it runs so an edited source is refused, and the
+# source is stable between edits while the app-action registry is fixed for the
+# life of the worker, so one compile per source string is enough. Keyed by the
+# source's SHA-256 plus the fingerprint flag (the flag changes the compiled
+# bundle); only an ok result is stored, so a broken source still tries again, and
+# the stored-hash comparison below runs on every call.
+my %GUIDE_DEFINITION_COMPILE_CACHE;   # key => { result => hashref, age => n }
+my $GUIDE_DEFINITION_COMPILE_CACHE_MAX = 256;
+my $GUIDE_DEFINITION_COMPILE_AGE = 0;
+our $guide_definition_compile_count = 0;
 
 # ---- the Guide's change path: update an appointment that already exists -------
 # A change names the appointment by its app (the app is the thing; its appointments
@@ -1816,10 +1829,33 @@ sub _guide_definition_execute($c, $definition, $action, $opts) {
 	my $stored_fp = $kind eq 'program'
 		? ($compiled->{'program'}{'fingerprint'} ? 1 : 0)
 		: ($compiled->{'capability'}{'fingerprint'} ? 1 : 0);
-	my $re = eval {
-		&subs::agent_tool_definition_validate($source,
-			fingerprint => ($stored_fp || $has_compute || $has_run) ? 1 : 0)
-	};
+	my $fp = ($stored_fp || $has_compute || $has_run) ? 1 : 0;
+	# The fingerprint flag changes the compiled bundle, so it is part of the key
+	# even though the source alone identifies the program.
+	my $compile_key = sha256_hex($source) . ':' . $fp;
+	my $re;
+	my $cached = $GUIDE_DEFINITION_COMPILE_CACHE{$compile_key};
+	if ($cached) {
+		$re = $cached->{'result'};
+	}
+	else {
+		$re = eval {
+			&subs::agent_tool_definition_validate($source, fingerprint => $fp)
+		};
+		$guide_definition_compile_count++;
+		if (ref $re eq 'HASH' && $re->{'ok'}) {
+			if (scalar(keys %GUIDE_DEFINITION_COMPILE_CACHE) >= $GUIDE_DEFINITION_COMPILE_CACHE_MAX) {
+				my ($oldest) = sort {
+					$GUIDE_DEFINITION_COMPILE_CACHE{$a}{'age'} <=> $GUIDE_DEFINITION_COMPILE_CACHE{$b}{'age'}
+				} keys %GUIDE_DEFINITION_COMPILE_CACHE;
+				delete $GUIDE_DEFINITION_COMPILE_CACHE{$oldest} if defined $oldest;
+			}
+			$GUIDE_DEFINITION_COMPILE_CACHE{$compile_key} = {
+				result => $re,
+				age => ++$GUIDE_DEFINITION_COMPILE_AGE,
+			};
+		}
+	}
 	return { ok => 0, error => 'That ability no longer compiles; it is not run.' }
 		unless ref $re eq 'HASH' && $re->{'ok'};
 	my $stored_hash = &subs::capability_lang_hash($compiled);

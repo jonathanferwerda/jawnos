@@ -943,6 +943,21 @@ sub gesture_prompt_facts {
 	return $line;
 }
 
+# The prompt is sent on every Guide turn. A house that has approved thousands of
+# learned abilities must not turn each turn into a multi-megabyte prompt, so each
+# category is listed up to this many and the rest is one line. 120 keeps the
+# block inside a small local model's context while still showing a realistic
+# shelf (the working range was 100-200). App actions are never capped: they are
+# scoped to the one app in front of the person, so their list is already bounded.
+our $ABILITY_PROMPT_CAP = 120;
+
+sub _ability_cap_notice {
+	my ($shown, $total) = @_;
+	my $more = $total - $shown;
+	return '' if $more <= 0;
+	return '  ... and ' . $more . ' more; ask "what can you do" for the rest.';
+}
+
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
 # the house built and a person approved is listed beside them: it is a binding
 # (a closed primitive, or an app action), or a definition whose body runs in
@@ -952,16 +967,25 @@ sub learned_tool_lines {
 	$with_bindings = 1 unless defined $with_bindings;
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $lines = '';
-	foreach my $v ( @{ &learned_verbs() } ) {
+	my $verbs = &learned_verbs();
+	my $verb_total = scalar @{$verbs};
+	my @verb_show = @{$verbs};
+	splice @verb_show, $ABILITY_PROMPT_CAP if @verb_show > $ABILITY_PROMPT_CAP;
+	foreach my $v ( @verb_show ) {
 		my @args = sort keys %{ $v->{'args'} || {} };
 		my $ex = '{"action":"' . $v->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @args) . '}';
 		my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 		$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'a learned command you may run') . "\n";
 	}
+	my $notice = &_ability_cap_notice(scalar @verb_show, $verb_total);
+	$lines .= $notice . "\n" if length $notice;
 	if ($with_bindings) {
 		my $active = eval { &subs::agent_tool_active_bindings() };
 		$active = [] unless ref $active eq 'ARRAY';
-		foreach my $v ( @{$active} ) {
+		my $bind_total = scalar @{$active};
+		my @bind_show = @{$active};
+		splice @bind_show, $ABILITY_PROMPT_CAP if @bind_show > $ABILITY_PROMPT_CAP;
+		foreach my $v ( @bind_show ) {
 			next unless ref $v eq 'HASH';
 			next unless ($v->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/;
 			my @args = sort keys %{ $v->{'args'} || {} };
@@ -969,7 +993,13 @@ sub learned_tool_lines {
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . ($v->{'desc'} // 'an ability built for you, ready to run') . "\n";
 		}
-		foreach my $d ( @{ &definition_verb_names($surface) } ) {
+		$notice = &_ability_cap_notice(scalar @bind_show, $bind_total);
+		$lines .= $notice . "\n" if length $notice;
+		my $definitions = &definition_verb_names($surface);
+		my $def_total = scalar @{$definitions};
+		my @def_show = @{$definitions};
+		splice @def_show, $ABILITY_PROMPT_CAP if @def_show > $ABILITY_PROMPT_CAP;
+		foreach my $d ( @def_show ) {
 			my ($args, $desc) = &definition_prompt_facts($d, $surface);
 			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
@@ -979,13 +1009,21 @@ sub learned_tool_lines {
 				$lines .= '    e.g. ' . $example . "\n";
 			}
 		}
-		foreach my $g ( @{ &gesture_verb_names($surface, $app) } ) {
+		$notice = &_ability_cap_notice(scalar @def_show, $def_total);
+		$lines .= $notice . "\n" if length $notice;
+		my $gestures = &gesture_verb_names($surface, $app);
+		my $gesture_total = scalar @{$gestures};
+		my @gesture_show = @{$gestures};
+		splice @gesture_show, $ABILITY_PROMPT_CAP if @gesture_show > $ABILITY_PROMPT_CAP;
+		foreach my $g ( @gesture_show ) {
 			my @slots = ref $g->{'slots'} eq 'HASH' ? sort keys %{ $g->{'slots'} } : ();
 			my $ex = '{"action":"' . $g->{'name'} . '"'
 				. join('', map { ',"' . $_ . '":"..."' } @slots) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
 			$lines .= '  ' . $ex . $gap . &gesture_prompt_facts($g) . "\n";
 		}
+		$notice = &_ability_cap_notice(scalar @gesture_show, $gesture_total);
+		$lines .= $notice . "\n" if length $notice;
 	}
 	return $lines;
 }
@@ -993,19 +1031,46 @@ sub learned_tool_lines {
 # The app-action bridge: the declared actions for one app, the one a name
 # picks, and the lines a scoped prompt carries. The registry lives in
 # perl/gb/03_engines_and_tools.pl (@gb::app_actions); this is only the lookup.
+#
+# A lookup runs inside the scoped prompt and the executor's refusal path, so an
+# O(1) index is worth keeping. It is built lazily and rebuilt when the registry
+# size moves: gb/14 assigns @gb::app_actions after help.pl may already have
+# loaded, so an index built at load time would be empty. Two rows with the same
+# `app/do` would overwrite in the index; the registry does not allow that and
+# t/587 pins it, so the last one wins exactly as the old linear scan did.
+our %APP_ACTION_INDEX;
+our $APP_ACTION_INDEX_N = -1;
+our %APP_ACTIONS_BY_APP;
+
+sub _app_action_index {
+	my $n = scalar @gb::app_actions;
+	return if $APP_ACTION_INDEX_N == $n;
+	%APP_ACTION_INDEX = ();
+	%APP_ACTIONS_BY_APP = ();
+	foreach my $a (@gb::app_actions) {
+		next unless ref $a eq 'HASH';
+		my $app = $a->{'app'} // '';
+		my $do = $a->{'do'} // '';
+		$APP_ACTION_INDEX{ $app . '/' . $do } = $a;
+		push @{ $APP_ACTIONS_BY_APP{$app} }, $a;
+	}
+	$APP_ACTION_INDEX_N = $n;
+	return;
+}
+
 sub app_actions {
 	my ($app) = @_;
 	return [] unless defined $app && length $app;
-	return [ grep { ($_->{'app'} // '') eq $app } @gb::app_actions ];
+	&_app_action_index();
+	my $rows = $APP_ACTIONS_BY_APP{$app};
+	return $rows ? [ @{$rows} ] : [];
 }
 
 sub app_action_find {
 	my ($app, $do) = @_;
 	return undef unless defined $do && length $do;
-	foreach my $a ( @gb::app_actions ) {
-		return $a if ($a->{'app'} // '') eq $app && ($a->{'do'} // '') eq $do;
-	}
-	return undef;
+	&_app_action_index();
+	return $APP_ACTION_INDEX{ ($app // '') . '/' . $do };
 }
 
 # The scoped prompt's list. It names the same "do" values the executor accepts,
@@ -1423,7 +1488,10 @@ sub live_ability_lines {
 	my @lines;
 	if (@{$rows}) {
 		push @lines, 'LIVE ABILITIES - approved and ready now:';
-		foreach my $v ( @{$rows} ) {
+		my $total = scalar @{$rows};
+		my @show = @{$rows};
+		splice @show, $ABILITY_PROMPT_CAP if @show > $ABILITY_PROMPT_CAP;
+		foreach my $v ( @show ) {
 			my $name = $v->{'name'} // '';
 			next unless length $name;
 			my $words = $v->{'words'} // $v->{'desc'} // '';
@@ -1431,20 +1499,32 @@ sub live_ability_lines {
 			$words =~ s/^\s+|\s+$//g;
 			push @lines, '  ' . $name . (length $words ? ' - ' . substr($words, 0, 160) : '');
 		}
+		my $notice = &_ability_cap_notice(scalar @show, $total);
+		push @lines, $notice if length $notice;
 	}
 	if (@{$defs}) {
 		push @lines, 'READY CAPABILITIES - approved definitions; call one by name:';
-		foreach my $d ( @{$defs} ) {
+		my $total = scalar @{$defs};
+		my @show = @{$defs};
+		splice @show, $ABILITY_PROMPT_CAP if @show > $ABILITY_PROMPT_CAP;
+		foreach my $d ( @show ) {
 			my (undef, $desc) = &definition_prompt_facts($d, $surface);
 			push @lines, '  ' . $d->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
 		}
+		my $notice = &_ability_cap_notice(scalar @show, $total);
+		push @lines, $notice if length $notice;
 	}
 	if (@{$gestures}) {
 		push @lines, 'LEARNED GESTURES - approved controls; call one by name:';
-		foreach my $g ( @{$gestures} ) {
+		my $total = scalar @{$gestures};
+		my @show = @{$gestures};
+		splice @show, $ABILITY_PROMPT_CAP if @show > $ABILITY_PROMPT_CAP;
+		foreach my $g ( @show ) {
 			my $desc = &gesture_prompt_facts($g);
 			push @lines, '  ' . $g->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
 		}
+		my $notice = &_ability_cap_notice(scalar @show, $total);
+		push @lines, $notice if length $notice;
 	}
 	push @lines, 'Use one when the newest USER line asks for it. An earlier answer that said you could not, or that the Coding agent was building it, is stale: do not repeat it, and never claim an ability is missing while it is listed here.';
 	push @lines, 'A write binding is proposed first; when the person says yes, call the same action again with "confirmed":1.' if @{$rows};

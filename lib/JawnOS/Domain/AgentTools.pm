@@ -124,6 +124,50 @@ sub agent_tool_hash {
 	return sha256_hex(JSON::PP->new->canonical->encode($data));
 }
 
+# A bounded, self-invalidating cache for the three active lists. Each list is
+# derived from one synced setting plus the merged rows that back it, and a warm
+# request reads the same setting several times (the prompt, the Guide's
+# allow-list, a by-name lookup). The key is the setting name plus a SHA-256 of
+# its raw value, so a changed setting is a miss without an explicit
+# invalidation. The write paths below clear the whole cache, which covers a
+# write that stores the same value and a merged DB fallback row that changed
+# without the setting moving. A caller treats the returned arrayref as
+# read-only; nothing here hands out a copy.
+our %agent_tool_active_cache;   # key => { list => arrayref, age => n }
+our $AGENT_TOOL_ACTIVE_CACHE_MAX = 8;
+my $agent_tool_active_cache_age = 0;
+
+sub _agent_tool_active_key {
+	my ($setting, $raw) = @_;
+	$raw = '' unless defined $raw && !ref $raw;
+	return $setting . ':' . sha256_hex($raw);
+}
+
+sub _agent_tool_active_cache_get {
+	my ($key) = @_;
+	return undef unless defined $key && exists $agent_tool_active_cache{$key};
+	return $agent_tool_active_cache{$key}{'list'};
+}
+
+sub _agent_tool_active_cache_put {
+	my ($key, $list) = @_;
+	return $list unless defined $key;
+	if (!exists $agent_tool_active_cache{$key}
+		&& scalar(keys %agent_tool_active_cache) >= $AGENT_TOOL_ACTIVE_CACHE_MAX) {
+		my ($oldest) = sort {
+			$agent_tool_active_cache{$a}{'age'} <=> $agent_tool_active_cache{$b}{'age'}
+		} keys %agent_tool_active_cache;
+		delete $agent_tool_active_cache{$oldest} if defined $oldest;
+	}
+	$agent_tool_active_cache{$key} = { list => $list, age => ++$agent_tool_active_cache_age };
+	return $list;
+}
+
+sub agent_tool_active_cache_clear {
+	%agent_tool_active_cache = ();
+	return 1;
+}
+
 # A binding is one closed primitive with declared arguments. Returns the clean,
 # canonical spec and its hash; refuses anything the executor would not accept.
 sub agent_tool_binding_validate {
@@ -1114,6 +1158,7 @@ sub agent_tool_path_ok {
 # Record a request. A binding is validated before it is stored; a patch must
 # carry 1..10 whole files, a test inside them, allowed paths, and the size caps.
 sub agent_tool_create {
+	&agent_tool_active_cache_clear();
 	my ($req) = @_;
 	$req = {} unless ref $req eq 'HASH';
 	my $requested_by = $req->{'requested_by'} // '';
@@ -1301,12 +1346,17 @@ sub agent_tool_create {
 	}
 	$row{'uuid'} = &subs::random_string_creator(15);
 	my $inserted = &subs::db_insert('agent_tools', \%row);
+	# Clear after the write as well as before: a write path may have read and
+	# cached a list derived from the old rows, and the key it used is still a
+	# valid key for the next read.
+	&agent_tool_active_cache_clear();
 	return { ok => defined $inserted ? 1 : 0, error => defined $inserted ? undef : 'insert_failed', uuid => $row{'uuid'} };
 }
 
 # Move a row within the contract's matrix. An unknown edge, a terminal row or the
 # wrong actor is refused; $extra carries the columns the move records.
 sub agent_tool_transition {
+	&agent_tool_active_cache_clear();
 	my ($uuid, $to, $actor, $extra) = @_;
 	return { ok => 0, error => 'no_uuid' } unless defined $uuid && length $uuid;
 	my $row = &agent_tool_get($uuid);
@@ -1353,6 +1403,7 @@ sub agent_tool_transition {
 	}
 	my $ok = eval { &subs::db_update('agent_tools', \%update, { uuid => $uuid }); 1 };
 	return { ok => 0, error => 'update_failed' } unless $ok;
+	&agent_tool_active_cache_clear();
 	return { ok => 1, status => $to };
 }
 
@@ -1401,6 +1452,9 @@ sub agent_tool_list {
 # out of both.
 sub agent_tool_active_bindings {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_bindings', device => 'all' }) };
+	my $key = &_agent_tool_active_key('agent_bindings', $raw);
+	my $cached = &_agent_tool_active_cache_get($key);
+	return $cached if $cached;
 	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 	$list = [] unless ref $list eq 'ARRAY';
 	my @rows = grep { ref $_ eq 'HASH' } @{$list};
@@ -1415,7 +1469,7 @@ sub agent_tool_active_bindings {
 		push @rows, $spec;
 		$have{$name} = 1;
 	}
-	return \@rows;
+	return &_agent_tool_active_cache_put($key, \@rows);
 }
 
 # The definitions a person has activated: the compiled bundles in the synced
@@ -1426,26 +1480,34 @@ sub agent_tool_active_bindings {
 # record for the executor follow-up.
 sub agent_tool_active_definitions {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+	my $key = &_agent_tool_active_key('agent_definitions', $raw);
+	my $cached = &_agent_tool_active_cache_get($key);
+	return $cached if $cached;
 	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 	$list = [] unless ref $list eq 'ARRAY';
 	my @rows = grep { ref $_ eq 'HASH' } @{$list};
 	my %have = map { ($_->{'name'} // '') => 1 } @rows;
 	# The approved row carries the words and the one-line desc the Guide should
 	# show. A setting entry written before those fields existed has neither, so
-	# read them from the merged row and fill the entry that has none.
+	# read them from the merged row and fill the entry that has none. The row's
+	# own name column lets a row already supplied by the setting skip the spec
+	# decode, which is the expensive part when a house has approved many.
 	my %meta;
 	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
 		next unless ref $row eq 'HASH';
 		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
-		my $spec = $row->{'spec'};
-		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
-		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
-		my $name = &_agent_tool_definition_name($spec->{'compiled'});
-		next unless length $name;
+		my $name = $row->{'name'} // '';
+		$name = '' if ref $name;
 		$meta{$name} = {
 			words => $row->{'words'} // '',
 			desc  => $row->{'desc'} // '',
-		};
+		} if length $name;
+		next if length $name && $have{$name};
+		my $spec = $row->{'spec'};
+		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
+		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
+		$name = &_agent_tool_definition_name($spec->{'compiled'}) unless length $name;
+		next unless length $name;
 		next if $have{$name};
 		push @rows, {
 			name      => $name,
@@ -1465,7 +1527,7 @@ sub agent_tool_active_definitions {
 		$entry->{'desc'} = $meta{$name}{'desc'}
 			if !defined $entry->{'desc'} || !length $entry->{'desc'};
 	}
-	return \@rows;
+	return &_agent_tool_active_cache_put($key, \@rows);
 }
 
 # The plan rules a person has activated. A plan is data like a binding: the
@@ -1568,6 +1630,9 @@ sub _agent_tool_gesture_record {
 # disabled gesture keeps its row and a note; it stays out of both.
 sub agent_tool_active_gestures {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_gestures', device => 'all' }) };
+	my $key = &_agent_tool_active_key('agent_gestures', $raw);
+	my $cached = &_agent_tool_active_cache_get($key);
+	return $cached if $cached;
 	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 	$list = [] unless ref $list eq 'ARRAY';
 	my (@rows, %have);
@@ -1580,6 +1645,11 @@ sub agent_tool_active_gestures {
 	}
 	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'gesture', status => 'merged' }) } ) {
 		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		# The row's own name column skips the spec decode for a row the setting
+		# already supplies; the merged body is only needed on a miss.
+		my $have_name = $row->{'name'} // '';
+		$have_name = '' if ref $have_name;
+		next if length $have_name && $have{$have_name};
 		my $spec = $row->{'spec'};
 		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
 		next unless ref $spec eq 'HASH';
@@ -1592,7 +1662,7 @@ sub agent_tool_active_gestures {
 		push @rows, $clean;
 		$have{ $clean->{'name'} } = 1;
 	}
-	return \@rows;
+	return &_agent_tool_active_cache_put($key, \@rows);
 }
 
 # Build a patch with the Coding agent's existing propose loop. One model run, the
@@ -1703,6 +1773,7 @@ sub agent_tool_build {
 # staged_fix_apply on the machine the person names. Refuses on spec drift, a moved
 # base commit, or a patch merge aimed at another machine.
 sub agent_tool_merge {
+	&agent_tool_active_cache_clear();
 	my ($uuid, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 	my $actor = $opts->{'actor'} // 'person';
@@ -1732,6 +1803,7 @@ sub agent_tool_merge {
 			device => 'all',
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
+		&agent_tool_active_cache_clear();
 		&subs::db_update('agent_tools', {
 			status => 'merged',
 			updated_at => $now,
@@ -1770,6 +1842,7 @@ sub agent_tool_merge {
 			device => 'all',
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
+		&agent_tool_active_cache_clear();
 		&subs::db_update('agent_tools', {
 			status => 'merged',
 			updated_at => $now,
@@ -1817,6 +1890,7 @@ sub agent_tool_merge {
 			device => 'all',
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
+		&agent_tool_active_cache_clear();
 		&subs::db_update('agent_tools', {
 			status => 'merged',
 			updated_at => $now,
@@ -1865,6 +1939,7 @@ sub agent_tool_merge {
 			device => 'all',
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
+		&agent_tool_active_cache_clear();
 		&subs::db_update('agent_tools', {
 			status => 'merged',
 			updated_at => $now,
@@ -1924,6 +1999,7 @@ sub agent_tool_merge {
 # row keeps its history and a disabled flag in note (no new column). A patch is
 # disabled by a revert, not here.
 sub agent_tool_disable {
+	&agent_tool_active_cache_clear();
 	my ($uuid, $actor) = @_;
 	$actor = 'person' unless defined $actor && length $actor;
 	return { ok => 0, error => 'actor_not_allowed' } unless $actor eq 'person';
@@ -1970,6 +2046,7 @@ sub agent_tool_disable {
 	my $note = $row->{'note'} // '';
 	$note .= ($note ? "\n" : '') . 'disabled ' . &subs::rightNow();
 	&subs::db_update('agent_tools', { note => $note, updated_at => &subs::rightNow() }, { uuid => $uuid });
+	&agent_tool_active_cache_clear();
 	return { ok => 1 };
 }
 

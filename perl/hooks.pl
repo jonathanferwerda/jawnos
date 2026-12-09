@@ -23,6 +23,9 @@ Manager::app->hook(before_dispatch => sub {
 	# a fresh settings memo for this request (see subroutines::setting_grabber)
 	%subs::setting_memo = ();
 	$subs::setting_memo_on = 1;
+	# The active agent-tool lists are derived from those settings; scope their
+	# cache to the request too, so one turn cannot see a previous turn's view.
+	%subs::agent_tool_active_cache = ();
 	# The screen this request speaks for, and the request-scoped visibility
 	# caches that read it. A private fingerprint grant is keyed by the paired
 	# device uuid, not the machine's device kind, so record the browser's own
@@ -757,6 +760,7 @@ Manager::app->hook(after_render => sub  {
 		&subs::request_busy_change(-1) if $c->stash('request_busy');
 		%subs::setting_memo = ();
 		$subs::setting_memo_on = 0;
+		%subs::agent_tool_active_cache = ();
 		# Work outside a request (a background sub, a worker between jobs) must
 		# not inherit the screen a previous request spoke for.
 		$subs::request_device_uuid = '';
