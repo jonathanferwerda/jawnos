@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4957 - docs(office): record the live opener blocker
 - v0.1.4956 - fix(persona): use the cursor variable in the face demo
 - office: register office_app in the house app list
 - v0.1.4955 - office: keep the preview app off the office inventory id

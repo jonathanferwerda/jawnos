@@ -93,7 +93,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
 | `docs/personality-roadmap.md` | **active** | the House persona: one character across Guide/associate/voice, its name and face, the Health tuning panel |
-| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1's read-only Office window previews DOCX/XLSX/PDF (PPTX is Phase 4); house-native documents with import/export are next |
+| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 landed; Phase 1 previews DOCX/XLSX/PDF in the real Qt window (PPTX is Phase 4), but the live start-menu opener path still returns 500; house-native documents with import/export are next |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |

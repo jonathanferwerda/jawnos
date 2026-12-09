@@ -500,6 +500,14 @@ and the full offline/security pass.
 correctly but showed a native PDF iframe as raw bytes. PDF.js is now vendored and draws the pages
 to canvases; the guarded `/manager/office_app/file` route still supplies the bytes.
 
+**Table blocker (2026-12-09).** The real Qt check rendered DOCX and XLSX through the direct
+`/manager/office_app` route and the client `windowMaker`, and PDF.js drew the PDF canvas. The
+start-menu/opener path that sends `window_maker=yes` still returns 500 on the table after the
+app-id, known-app and settings fixes; the plain route works. The table was left on the working
+line (v0.1.4956), with the fixtures and test windows removed. The next step is the live
+`window_maker=yes` path (app gate/window maker). The window title also reads **Office App**; pass
+`window_name => Office` when that path is fixed.
+
 **App-id note (2026-12-09).** The table's house already has an `office` appointment app for its
 office inventory, so the new app is internally `office_app` and visibly **Office**; the route is
 `/manager/office_app`. The collision was what made the first table open the wrong window.
