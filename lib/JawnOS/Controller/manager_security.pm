@@ -205,10 +205,15 @@ sub action_38137 {
 		return;
 	}
 	$row ||= &subs::db_select('paired_devices', undef, { uuid => $uuid })->hashes->[0];
-	&subs::db_delete('paired_devices', { uuid => $uuid });
-	&subs::house_key_share_revoke_device($uuid);
-	&subs::db_delete('security', { level => 'padlock_device', uuid => $uuid });
-	&subs::db_query('delete from settings where app = ? and setting = ? and device = ?', '__president', 'padlock_device_time', $uuid);
+	# One removal: the pairing and its house-key share, the padlock rows, the
+	# device's pending request and every target map/cache row that names it.
+	my $forgot = eval {
+		&subs::device_forget({
+			paired_uuid => $uuid,
+			source => 'device_revoke',
+		});
+	};
+	&subs::log_writer('device revoke: ' . $@) if $@;
 	my $sec = &security_initializer($c);
 	$c->render(json => {
 		%{ $sec || {} },

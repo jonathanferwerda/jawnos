@@ -50,7 +50,8 @@ require "$root/scripts/agent_help.pl";
 	# so its name rides here too; leave room for the next test that claims a
 	# Configure file.
 	# The clothesline hangs test claims the schema, so its name joins the brief too.
-	cmp_ok(length $text, '<', 11_600, 'the default brief stays small');
+	# The device-forget test is one more name under Configure.
+	cmp_ok(length $text, '<', 11_800, 'the default brief stays small');
 	like($text, qr/^routes \(141\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');

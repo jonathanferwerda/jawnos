@@ -1,11 +1,11 @@
-# tests-for: lib/JawnOS/Controller/manager_configure2.pm
-# covers:    forgetting a stale remote machine leaves the house's single-row
-#            tombstone before the row goes, so a peer that still holds the
-#            roster row cannot hand it back on the next pull. Every bare delete
-#            had exactly that outcome: the stale entry returned.
+# tests-for: lib/JawnOS/Controller/manager_configure2.pm lib/JawnOS/Domain/Device.pm
+# covers:    The RD route hands the roster row's signatorial and the link's ip to
+#            the shared device_forget cleanup. The cleanup owns the tombstone and
+#            every other store; t/1190 proves that half.
 
 use strict;
 use warnings;
+no warnings 'once';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
@@ -26,55 +26,29 @@ sub render {
 	return $s;
 }
 
-package RosterRows;
-sub new { my ($class, @rows) = @_; return bless { rows => \@rows }, $class }
-sub hashes { return $_[0]->{'rows'} }
-
 package main;
 
-# The roster's disconnect/forget button posts here with the row's signatorial.
-# A stale row may carry an empty one, which is why the route deletes by the
-# parameter it was given rather than by a name it makes up.
 {
-	my (@deleted, @registered);
+	my @forgot;
 	no warnings 'redefine';
-	local *subs::db_select = sub {
-		return RosterRows->new(
-			{ uuid => 'staleroom', signatorial => '', server_time => '4242' },
-		);
-	};
-	local *subs::db_delete = sub { push @deleted, [@_]; return 1 };
-	local *Manager::deletion_registration = sub { push @registered, $_[0]; return 1 };
+	local *subs::device_forget = sub { push @forgot, $_[0]; return { ok => 1 } };
 	my $c = RosterProbe->new(ip => '192.168.1.149', signatorial => '');
 	Manager::action_11684($c);
-
-	is($c->{'rendered'}, 'ok', 'forgetting a stale row still answers ok');
-	is(scalar @registered, 1, 'exactly one tombstone is registered for the row');
-	is($registered[0]->{'table'}, 'remote_machines', 'the tombstone names the roster');
-	is($registered[0]->{'uuid'}, 'staleroom', 'and the row it removes');
-	is($registered[0]->{'scope'}, 'single', 'as a whole-row deletion');
-	is($registered[0]->{'server_time'}, '4242', 'stamped with the row it removes');
-
-	is(scalar @deleted, 1, 'the row is deleted as before');
-	is($deleted[0]->[0], 'remote_machines', 'from the roster');
-	is_deeply($deleted[0]->[1], { signatorial => '' }, 'by the signatorial the caller named');
+	is($c->{'rendered'}, 'ok', 'the route still answers ok');
+	is(scalar @forgot, 1, 'one cleanup is asked for');
+	is($forgot[0]->{'signatorial'}, '', 'by the signatorial the caller named, even empty');
+	is($forgot[0]->{'ip'}, '192.168.1.149', 'and the link address, so a row with no name still matches');
+	is($forgot[0]->{'source'}, 'remote_device_disconnect', 'marked as the RD path');
 }
 
-# A row without a uuid cannot be tombstoned; it is still deleted, and the route
-# must not register an empty tombstone that would match nothing.
 {
-	my (@deleted, @registered);
+	my @forgot;
 	no warnings 'redefine';
-	local *subs::db_select = sub {
-		return RosterRows->new({ signatorial => 'legacy', server_time => '99' });
-	};
-	local *subs::db_delete = sub { push @deleted, [@_]; return 1 };
-	local *Manager::deletion_registration = sub { push @registered, $_[0]; return 1 };
+	local *subs::device_forget = sub { push @forgot, $_[0]; return { ok => 1 } };
 	my $c = RosterProbe->new(signatorial => 'legacy');
 	Manager::action_11684($c);
-	is(scalar @registered, 0, 'a row with no uuid registers no tombstone');
-	is(scalar @deleted, 1, 'but is still removed');
-	is($deleted[0]->[1]->{'signatorial'}, 'legacy', 'by its own signatorial');
+	is($c->{'rendered'}, 'ok', 'a named row answers ok');
+	is($forgot[0]->{'signatorial'}, 'legacy', 'and goes by its signatorial');
 }
 
 done_testing();

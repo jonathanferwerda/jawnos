@@ -494,6 +494,274 @@ sub machine_name_for_ip {
 	return $ip;
 }
 
+# Forget one machine: its access, roster row (with a tombstone), target maps,
+# relay queue and terminal history, presence/mirror entries, peer cache,
+# pending requests and own app tickets. Appointments, notes, files and messages
+# stay: removal is access, not data.
+# $opt: signatorial, uuid, paired_uuid, hostname, fqdn, ip, ips => [], mac,
+#       presence_uuid, neighbour_uuid, source.
+sub device_forget {
+	my ($opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+
+	my %id;
+	my $add = sub {
+		for my $v (@_) {
+			next unless defined $v;
+			$v = "$v";
+			next unless length $v;
+			$id{ lc $v } = 1;
+		}
+	};
+	$add->($opt->{'signatorial'}, $opt->{'uuid'}, $opt->{'hostname'},
+		$opt->{'fqdn'}, $opt->{'mac'}, $opt->{'ip'});
+	my $ips = ref $opt->{'ips'} eq 'ARRAY' ? $opt->{'ips'} : [];
+	$add->(@{$ips});
+
+	my $wanted_sig = defined $opt->{'signatorial'} ? lc($opt->{'signatorial'}) : '';
+	my $wanted_uuid = $opt->{'uuid'} // '';
+	my $paired_uuid = $opt->{'paired_uuid'} // '';
+
+	my @roster;
+	if (defined $opt->{'signatorial'}) {
+		@roster = @{ &subs::db_select('remote_machines', undef,
+			{ signatorial => $opt->{'signatorial'} })->hashes || [] };
+	}
+	if (!@roster && length $wanted_uuid) {
+		@roster = @{ &subs::db_select('remote_machines', undef,
+			{ uuid => $wanted_uuid })->hashes || [] };
+	}
+	if (!@roster && length($opt->{'ip'} // '')) {
+		@roster = @{ &subs::db_select('remote_machines', undef,
+			{ ip => $opt->{'ip'} })->hashes || [] };
+	}
+	for my $rm (@roster) {
+		$add->($rm->{$_}) for qw(signatorial uuid hostname fqdn ip tailnet_ip mac);
+	}
+
+	my $paired;
+	if (length $paired_uuid) {
+		$paired = &subs::db_select('paired_devices', undef, { uuid => $paired_uuid })->hashes->[0];
+		$add->($paired->{'uuid'}) if $paired;
+	}
+
+	my $presence_uuid = $opt->{'presence_uuid'} // '';
+	my $neighbour_uuid = $opt->{'neighbour_uuid'} // '';
+	my @presence = @{ &subs::db_select('devices')->hashes || [] };
+	for my $d (@presence) {
+		my $a = eval { decode_json($d->{'address'} || '') } || {};
+		next unless ref $a eq 'HASH';
+		for my $nic (keys %{$a}) {
+			next unless ref $a->{$nic} eq 'HASH';
+			for my $n (@{ $a->{$nic}->{'neigh'} || [] }) {
+				next unless ref $n eq 'HASH';
+				my $match = length($neighbour_uuid) && ($n->{'uuid'} // '') eq $neighbour_uuid;
+				$match ||= $wanted_sig && lc($n->{'signatorial'} // '') eq $wanted_sig;
+				next unless $match;
+				$add->($n->{'signatorial'}, $n->{'ip'}, $n->{'name'}, $n->{'uuid'});
+			}
+		}
+	}
+
+	my %ticket;
+	if (length($opt->{'hostname'} // '')) {
+		for my $t (@{ &subs::db_query(
+			'select uuid from tickets where project = ? and lower(name) = ?',
+			'app-ticket', lc($opt->{'hostname'}))->hashes || [] }) {
+			$ticket{ $t->{'uuid'} } = 1 if $t->{'uuid'};
+		}
+	}
+	if (length $wanted_sig) {
+		for my $t (@{ &subs::db_query(
+			'select uuid from tickets where project = ? and lower(peer_signatorial) = ?',
+			'app-ticket', $wanted_sig)->hashes || [] }) {
+			$ticket{ $t->{'uuid'} } = 1 if $t->{'uuid'};
+		}
+	}
+
+	my %request;
+	if (length $paired_uuid) {
+		for my $r (@{ &subs::db_query(
+			'select uuid from device_requests where device_uuid = ?', $paired_uuid)->hashes || [] }) {
+			$request{ $r->{'uuid'} } = 1 if $r->{'uuid'};
+		}
+	}
+	if ($paired && length($paired->{'agent'} // '') && length($paired->{'name'} // '')) {
+		for my $r (@{ &subs::db_query(
+			'select uuid from device_requests where agent = ? and name = ?',
+			$paired->{'agent'}, $paired->{'name'})->hashes || [] }) {
+			$request{ $r->{'uuid'} } = 1 if $r->{'uuid'};
+		}
+	}
+
+	my %count = (roster => 0, paired => 0, requests => 0, tickets => 0,
+		settings => 0, settings_device => 0, presence => 0, presence_row => 0,
+		mirrors => 0, cache => 0);
+
+	for my $rm (@roster) {
+		next unless length($rm->{'uuid'} // '');
+		&subs::deletion_registration({
+			table => 'remote_machines', uuid => $rm->{'uuid'}, scope => 'single',
+			server_time => $rm->{'server_time'} || &subs::rightNow(),
+		});
+	}
+	if (defined $opt->{'signatorial'}) {
+		&subs::db_delete('remote_machines', { signatorial => $opt->{'signatorial'} });
+	}
+	elsif (length $wanted_uuid) {
+		&subs::db_delete('remote_machines', { uuid => $wanted_uuid });
+	}
+	$count{'roster'} = scalar @roster;
+
+	if ($paired) {
+		&subs::deletion_registration({
+			table => 'paired_devices', uuid => $paired->{'uuid'}, scope => 'single',
+			server_time => &subs::rightNow(),
+		});
+		&subs::db_delete('paired_devices', { uuid => $paired->{'uuid'} });
+		&subs::house_key_share_revoke_device($paired->{'uuid'});
+		&subs::db_delete('security', { level => 'padlock_device', uuid => $paired->{'uuid'} });
+		&subs::db_delete('settings', {
+			app => '__president', setting => 'padlock_device_time', device => $paired->{'uuid'},
+		});
+		$count{'paired'} = 1;
+	}
+
+	for my $uuid (sort keys %request) {
+		&subs::deletion_registration({
+			table => 'device_requests', uuid => $uuid, scope => 'single',
+			server_time => &subs::rightNow(),
+		});
+		&subs::db_delete('device_requests', { uuid => $uuid });
+		$count{'requests'}++;
+	}
+	for my $uuid (sort keys %ticket) {
+		&subs::deletion_registration({
+			table => 'tickets', uuid => $uuid, scope => 'single',
+			server_time => &subs::rightNow(),
+		});
+		&subs::db_delete('tickets', { uuid => $uuid });
+		$count{'tickets'}++;
+	}
+
+	for my $row (@{ &subs::db_select('settings')->hashes || [] }) {
+		my $is_device = (defined $row->{'device'} && length $row->{'device'}
+			&& $id{ lc $row->{'device'} }) ? 1 : 0;
+		my $text = defined $row->{'value'} ? $row->{'value'} : '';
+		my $mentions = 0;
+		for my $k (keys %id) {
+			if (index(lc($text), $k) >= 0) { $mentions = 1; last; }
+		}
+		next unless $is_device || $mentions;
+		if ($is_device) {
+			&subs::db_delete('settings', { uuid => $row->{'uuid'} });
+			$count{'settings_device'}++;
+			next;
+		}
+		my $mode = (($row->{'app'} // '') eq 'terminal' && ($row->{'setting'} // '') eq 'log') ? 'terminal'
+			: (($row->{'setting'} // '') eq 'remote_relay_queue') ? 'relay' : 'general';
+		my $v = eval { decode_json($text) };
+		next unless defined $v;
+		if (!ref $v) {
+			my $inner = eval { decode_json($v) };
+			if (defined $inner && ref $inner) { $v = $inner; }
+			elsif ($id{ lc $v }) {
+				&subs::db_delete('settings', { uuid => $row->{'uuid'} });
+				$count{'settings'}++;
+				next;
+			}
+			else { next; }
+		}
+		my $before = encode_json($v);
+		my $after = encode_json(&_device_forget_scrub($v, \%id, $mode));
+		next if $after eq $before;
+		&subs::db_update('settings', { value => $after }, { uuid => $row->{'uuid'} });
+		$count{'settings'}++;
+	}
+
+	for my $d (@presence) {
+		my $a = eval { decode_json($d->{'address'} || '') };
+		if (ref $a eq 'HASH') {
+			my $before = encode_json($a);
+			my $after = encode_json(&_device_forget_scrub($a, \%id, 'relay'));
+			if ($after ne $before) {
+				&subs::db_update('devices', { address => $after }, { uuid => $d->{'uuid'} });
+				$count{'presence'}++;
+			}
+		}
+		if (($d->{'uuid'} // '') ne $presence_uuid && $id{ lc($d->{'hostname'} // '') }) {
+			&subs::db_delete('devices', { uuid => $d->{'uuid'} });
+			$count{'presence_row'}++;
+		}
+	}
+
+	for my $rm (@{ &subs::db_select('remote_machines')->hashes || [] }) {
+		next unless length($rm->{'mirrors'} // '');
+		my $v = eval { decode_json($rm->{'mirrors'}) };
+		next unless ref $v eq 'ARRAY';
+		my $before = encode_json($v);
+		my $after = encode_json(&_device_forget_scrub($v, \%id, 'relay'));
+		next if $after eq $before;
+		&subs::db_update('remote_machines', { mirrors => $after }, { uuid => $rm->{'uuid'} });
+		$count{'mirrors'}++;
+	}
+
+	for my $c (@{ &subs::db_select('cache')->hashes || [] }) {
+		my $key = lc(($c->{'uuid'} // '') . "\n" . ($c->{'subcontext'} // '') . "\n" . ($c->{'data'} // ''));
+		my $hit = 0;
+		for my $k (keys %id) { if (index($key, $k) >= 0) { $hit = 1; last; } }
+		next unless $hit;
+		&subs::db_delete('cache', { uuid => $c->{'uuid'} });
+		$count{'cache'}++;
+	}
+
+	&subs::log_writer('device forget: source=' . ($opt->{'source'} // '')
+		. ' sig=' . substr($wanted_sig, 0, 8)
+		. ' roster=' . $count{'roster'} . ' paired=' . $count{'paired'}
+		. ' requests=' . $count{'requests'} . ' tickets=' . $count{'tickets'}
+		. ' settings=' . $count{'settings'} . '+' . $count{'settings_device'}
+		. ' presence=' . $count{'presence'} . ' mirrors=' . $count{'mirrors'}
+		. ' cache=' . $count{'cache'});
+	return { ok => 1, %count };
+}
+
+sub _device_forget_scrub {
+	my ($v, $id, $mode) = @_;
+	if (ref $v eq 'HASH') {
+		for my $k (keys %$v) {
+			if ($id->{ lc $k }) { delete $v->{$k}; next; }
+			$v->{$k} = &_device_forget_scrub($v->{$k}, $id, $mode);
+		}
+		return $v;
+	}
+	if (ref $v eq 'ARRAY') {
+		my @out;
+		for my $e (@$v) {
+			if (ref $e eq 'HASH') {
+				my $drop = 0;
+				for my $f (qw(uuid signatorial remote_uuid ip fqdn hostname name)) {
+					$drop = 1 if defined $e->{$f} && $id->{ lc $e->{$f} };
+				}
+				if ($mode eq 'relay') {
+					my $s = lc(encode_json($e));
+					for my $k (keys %$id) { if (index($s, $k) >= 0) { $drop = 1; last; } }
+				}
+				if ($mode eq 'terminal') {
+					my $m = lc($e->{'msg'} // '');
+					for my $k (keys %$id) { if (index($m, $k) >= 0) { $drop = 1; last; } }
+				}
+				next if $drop;
+				push @out, &_device_forget_scrub($e, $id, $mode);
+			}
+			elsif (!ref $e && defined $e && $id->{ lc $e }) { next }
+			else { push @out, $e }
+		}
+		@$v = @out;
+		return $v;
+	}
+	return $v;
+}
+
 sub device_lister {
 	my ($timestamp,$load_type,$ip_range,$chip_id) = @_;
 	$load_type = defined $load_type ? $load_type : '';

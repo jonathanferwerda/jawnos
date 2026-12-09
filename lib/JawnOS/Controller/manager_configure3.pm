@@ -109,20 +109,21 @@ sub action_12513 {
 	my $uuid = $c->param('uuid');
 	my $device_uuid = $c->param('device_uuid');
 
-	my $device = &subs::db_select('devices', undef, { uuid => $device_uuid })->hashes->[0];
-	my $address = eval { return decode_json $device->{'address'} };
-	foreach my $nic ( keys %{$address} ) {
-		@{$address->{$nic}->{'neigh'}} = grep { $_->{'uuid'} ne $uuid } @{$address->{$nic}->{'neigh'}};
-	}
-
-	my $jaddress = encode_json $address;
-	&subs::db_update('devices', { address => $jaddress }, { uuid => $device_uuid });
-	if ($rm_uuid) {
-		&subs::db_delete('remote_machines', { uuid => $rm_uuid });
-	}
-
+	my $rm = length($rm_uuid // '')
+		? &subs::db_select('remote_machines', undef, { uuid => $rm_uuid })->hashes->[0]
+		: undef;
+	my $sig = ($rm && length($rm->{'signatorial'} // '')) ? $rm->{'signatorial'} : undef;
+	my $forgot = eval {
+		&subs::device_forget({
+			signatorial => $sig,
+			uuid => ($rm ? $rm->{'uuid'} : $rm_uuid),
+			neighbour_uuid => $uuid,
+			presence_uuid => $device_uuid,
+			source => 'neighbour_delete',
+		});
+	};
+	&subs::log_writer('neighbour delete: ' . $@) if $@;
 	$c->render(text => 'ok');
-
 }
 
 # POST /manager/configure/device_deleter
