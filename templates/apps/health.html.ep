@@ -549,6 +549,34 @@
 			<div class="health_note" id="persona_note" role="status" aria-live="polite"></div>
 			<div class="health_persona_preview" id="persona_preview_out" hidden></div>
 		</div>
+		<div class="health_note"><%= &subs::ui('Helpers and guardians') %></div>
+		<div id="health_persona_grants">
+<% my $ggrants = ref $persona_grants eq 'ARRAY' ? $persona_grants : []; %>
+<% if (@$ggrants) { %>
+			<table>
+				<thead><tr><th><%= &subs::ui('Person') %></th><th><%= &subs::ui('Role') %></th><th></th></tr></thead>
+				<tbody>
+<% foreach my $gg ( @$ggrants ) { next unless ref $gg eq 'HASH'; %>
+					<tr><td><%= $gg->{name} || '' %></td><td><%= $gg->{role} || '' %></td><td><button type="button" class="health_action persona_grant_revoke" data-uuid="<%= $gg->{uuid} || '' %>"><%= &subs::ui('Revoke') %></button></td></tr>
+<% } %>
+				</tbody>
+			</table>
+<% } else { %>
+			<div class="health_note"><%= &subs::ui('No one else may tune this character.') %></div>
+<% } %>
+			<div class="health_source_pick">
+				<select id="persona_grant_person" class="health_input">
+<% foreach my $gs (@{ $subjects || [] }) { next unless ref $gs eq 'HASH'; next unless ($gs->{app} || '') ne ($persona_principal || $subject || ''); %>
+					<option value="<%= $gs->{app} || '' %>"><%= $gs->{name} || '' %></option>
+<% } %>
+				</select>
+				<select id="persona_grant_role" class="health_input">
+					<option value="helper"><%= &subs::ui('Helper') %></option>
+					<option value="guardian"><%= &subs::ui('Guardian') %></option>
+				</select>
+				<button type="button" class="health_action" id="persona_grant_add"><%= &subs::ui('Grant') %></button>
+			</div>
+		</div>
 	</div>
 		<script type="application/json" id="health_experiences"><%== encode_json($experiences) %></script>
 	<script type="application/json" id="health_persona_versions_json"><%== $persona_versions_json %></script>

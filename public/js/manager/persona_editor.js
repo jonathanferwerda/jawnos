@@ -254,3 +254,28 @@ $(document).on('click', '#persona_revert', function() {
 		personaEditorFillSelected();
 	});
 });
+
+// The helper and guardian grants share the wellness route: the server checks the
+// principal and the grant, saves the row and returns the active list. A reload
+// redraws the table with the grantee's name and role.
+$(document).on('click', '#persona_grant_add', function() {
+	if (typeof healthWellnessPost !== 'function') { return; }
+	healthWellnessPost({
+		op: 'persona_grant_add',
+		grantee: $('#persona_grant_person').val() || '',
+		role: $('#persona_grant_role').val() || 'helper'
+	}, function(reply) {
+		if (reply && reply.ok) {
+			if (typeof healthFetch === 'function') { healthFetch(); }
+		} else if (reply && reply.error) {
+			personaEditorNote(reply.error);
+		}
+	});
+});
+
+$(document).on('click', '.persona_grant_revoke', function() {
+	if (typeof healthWellnessPost !== 'function') { return; }
+	healthWellnessPost({ op: 'persona_grant_revoke', uuid: $(this).attr('data-uuid') || '' }, function(reply) {
+		if (reply && reply.ok && typeof healthFetch === 'function') { healthFetch(); }
+	});
+});

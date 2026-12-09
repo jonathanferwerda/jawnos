@@ -1,0 +1,91 @@
+# tests-for: scripts/persona_audit.pl lib/JawnOS/Domain/TheJawn.pm lib/JawnOS/Domain/Loader.pm
+# covers:    The read-only persona audit. The pure report folds fixture
+#            guide_turn rows into volume, landed, rated, liked, latency and
+#            model per surface; it filters a window, names the active version,
+#            lists promotions and active grants, and flags a surface whose
+#            ratings fell. The script is required without running main().
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+require "$root/scripts/persona_audit.pl";
+
+my $now = 1_700_000_000_000;
+my $since = $now - 7 * 86400 * 1000;
+
+my @rows = (
+	{ timestamp => $now - 1000, surface => 'guide', action_ok => '1', verdict => '1', latency_ms => '120', model => 'm1' },
+	{ timestamp => $now - 2000, surface => 'guide', action_ok => '1', verdict => '0', latency_ms => '80', model => 'm1' },
+	{ timestamp => $now - 3000, surface => 'guide', action_ok => '0', verdict => '0', latency_ms => '100', model => 'm1' },
+	{ timestamp => $now - 4000, surface => 'voice', action_ok => '1', outcome => 'confirmed', latency_ms => '200', model => 'm2' },
+	{ timestamp => $since - 1, surface => 'voice', action_ok => '1', verdict => '1' },
+);
+
+my $report = persona_audit_report(\@rows, {
+	since => $since,
+	days => 7,
+	persona => { name => 'Jawn' },
+	active => { uuid => 'u3', version => 3 },
+	versions => [
+		{ version => 3, status => 'active', name => 'Jawn', created_by => 'maya', promoted_by => 'jon' },
+		{ version => 2, status => 'retired', name => 'Jawn', created_by => 'jon', promoted_by => 'jon' },
+	],
+	grants => [
+		{ principal => 'jon', grantee => 'maya', role => 'helper', created_by => 'jon' },
+		{ principal => 'jon', grantee => 'sam', role => 'guardian', created_by => 'jon', revoked_at => '1' },
+	],
+});
+
+is($report->{'turns'}, 4, 'the window drops the older row');
+is($report->{'rated'}, 3, 'three turns carry a verdict');
+is($report->{'liked'}, 1, 'one verdict is a like');
+is($report->{'rate'}, 33, 'the overall rate is rounded');
+is($report->{'days'}, 7, 'the window length is reported');
+is($report->{'persona'}{'name'}, 'Jawn', 'the persona is named');
+is($report->{'persona'}{'active_version'}, 3, 'the active version is reported');
+
+my ($guide) = grep { $_->{'surface'} eq 'guide' } @{ $report->{'surfaces'} };
+ok($guide, 'the guide surface is present');
+is($guide->{'turns'}, 3, 'the guide turns are counted');
+is($guide->{'landed'}, 2, 'the guide landed count reads action_ok');
+is($guide->{'rated'}, 3, 'the guide rated count is kept');
+is($guide->{'liked'}, 1, 'the guide liked count is kept');
+is($guide->{'rate'}, 33, 'the guide rate is rounded');
+is($guide->{'latency_ms'}, 100, 'the guide latency is averaged');
+is($guide->{'model'}, 'm1', 'the newest model is kept');
+
+my ($voice) = grep { $_->{'surface'} eq 'voice' } @{ $report->{'surfaces'} };
+is($voice->{'turns'}, 1, 'the voice turns are counted');
+is($voice->{'landed'}, 1, 'a confirmed outcome counts as landed');
+is($voice->{'rated'}, 0, 'the voice has no verdict');
+is($voice->{'rate'}, 0, 'no verdict reads as zero, not a divide');
+
+is(scalar @{ $report->{'drift'} }, 1, 'one surface is flagged as drifting');
+is($report->{'drift'}[0]{'surface'}, 'guide', 'the drifting surface is the low-rated one');
+is($report->{'drift'}[0]{'rate'}, 33, 'the drift line carries its rate');
+
+is(scalar @{ $report->{'promotions'} }, 2, 'both promoted versions are listed');
+is(scalar @{ $report->{'versions'} }, 2, 'every version is listed');
+is(scalar @{ $report->{'grants'} }, 1, 'a revoked grant is not reported as active');
+is($report->{'grants'}[0]{'role'}, 'helper', 'the active grant keeps its role');
+
+# A surface with fewer than three ratings is not called drift.
+my $thin = persona_audit_report(
+	[ { timestamp => $now, surface => 'peer', verdict => '0', latency_ms => '10' } ],
+	{ since => $since, days => 7 },
+);
+is(scalar @{ $thin->{'drift'} }, 0, 'a thin sample is not drift');
+
+# An empty window is a clean zero, not a crash.
+my $empty = persona_audit_report([], { since => $since, days => 7 });
+is($empty->{'turns'}, 0, 'an empty window has no turns');
+is_deeply($empty->{'surfaces'}, [], 'an empty window has no surfaces');
+
+done_testing();

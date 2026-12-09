@@ -91,6 +91,8 @@ my $body = {
 	persona_active_uuid => '',
 	persona_mood => 'calm',
 	persona_doing => '',
+	persona_grants => [],
+	persona_principal => 'jon_ferwerda',
 	guide_monitor => { turns => 0, surfaces => [] },
 	health_logic => {
 		ok => 1,

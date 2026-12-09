@@ -7,7 +7,10 @@ expressed affect; initiation optional, silent-mode-safe, and learned.
 face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's versioned persona
 record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
 time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissal budget, and first
-initiative (`TheJawnMood`, `t/768`–`t/771`). Still ahead: helper/guardian grants and the audits.
+initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
+read-only `scripts/persona_audit.pl`. Still ahead: charter-enforcement fixtures for the remaining
+boundary cases, the human-handoff and dependency safeguards, and wiring the audit to the nightly
+schedule.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -225,6 +228,16 @@ set up the House is the case to design for, not an edge case.
 - **Accessibility is tuning too.** Slower speech, shorter answers and larger text are axes in the
   same record, so the helper flow that fixes a tone also fixes legibility.
 
+**Built (first grant slice).** `the_jawn_grants_read/add/revoke/for` keep a house-wide,
+revocable list (one settings row, so no migration) and `the_jawn_may` answers `draft`, `promote`
+and `grant` for an actor and a principal. The Health Guide panel lists the active grants and can
+add a Helper or Guardian and Revoke one. The controller resolves the actor from the paired device
+(the browser posts `device_uuid`) and the principal from the house's own "me" (falling back to
+the Health subject); an unpaired device answers as the principal, and a paired person who is not
+the "me" needs a grant. The server, not the button, is the boundary. The name/charter restriction
+is enforced by the promotion gate: a helper may draft anything, but only the principal (or a
+guardian) makes it active.
+
 This is why the draft/promote split matters: it gives a helper a safe place to work and the
 principal a door that only they (or their guardian) can open.
 
@@ -360,17 +373,20 @@ persona change; the persona block is asserted after the action contract.
    and the doctor/coat outfit are in `templates/persona/face.html.ep` and
    `public/js/manager/persona_face.js`; Health's Now pill mounts the doctor portrait (`t/764`).
    The Guide's own chrome and the wider wardrobe are still open.
-3. **The person in Health. — built (helper grants open).** The Guide pill shows the portrait, mood
+3. **The person in Health. — built.** The Guide pill shows the portrait, mood
    and doing line, a read-only monitor over `guide_turn`, and the draft/editor/preview/promote/revert
-   flow; the `persona` table and `created_by`/`promoted_by` are in place (`t/772`). The helper and
-   guardian grants are still open.
+   flow; the `persona` table, `created_by`/`promoted_by`, and the helper/guardian grants are in place
+   (`t/772`).
 4. **Affect and initiative. — built.** The mood state machine, the greeting and
    time-of-day feeds, the locked/mute/silence gates, the Persona voice, the cloud mood options, the
    expressed-affect wording, the learned acceptance/dismissal budget (More like this / Less often,
    0–3 with a two-week expiry), and the agenda line are built (`TheJawnMood`,
    `t/768`–`t/771`).
-5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
-   guardian grants, and the human-handoff and dependency safeguards.
+5. **Boundaries and audits. — first slice built.** `scripts/persona_audit.pl` reports volume and
+   quality by surface, the version history with who wrote and promoted each, the active grants and a
+   drift line, all read-only. The helper and guardian grants are built. Still open: charter
+   enforcement fixtures for every boundary case, the human-handoff and dependency safeguards, and
+   the audit on the nightly cadence.
 
 ## Open questions
 

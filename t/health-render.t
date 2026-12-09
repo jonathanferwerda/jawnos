@@ -74,6 +74,8 @@ my $body = {
 	persona_active_uuid => 'pv1',
 	persona_mood => 'curious',
 	persona_doing => 'Reading the week.',
+	persona_grants => [],
+	persona_principal => 'jon_ferwerda',
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 };
 

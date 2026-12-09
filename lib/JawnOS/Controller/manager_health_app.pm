@@ -221,13 +221,66 @@ sub _health_persona_state {
 	};
 }
 
-# Who wrote or promoted a version: the Health subject when one is chosen, else
-# this machine. It is a label on the row, not an access check.
+# Who is acting in the Health window: the person paired to this device (the
+# browser posts its device_uuid), else the principal (the machine's own face),
+# else the device label. It is both the access actor and the attribution label on
+# a version; the grant check below is the boundary, not this label.
 sub _health_persona_who {
-	my $who = eval { _health_subject() };
-	$who = '' unless defined $who && !ref $who;
-	$who = eval { &subs::device_setter() } unless length $who;
-	return defined $who && !ref $who ? $who : '';
+	my ($c) = @_;
+	my $uuid = (ref $c && eval { $c->param('device_uuid') }) || '';
+	my $person = eval { &subs::person_for_device($uuid) };
+	my $app = (ref $person eq 'HASH' && defined $person->{'app'} && !ref $person->{'app'}) ? "$person->{'app'}" : '';
+	return $app if length $app;
+	my $principal = _health_persona_principal();
+	return $principal if length $principal;
+	my $device = eval { &subs::device_setter() };
+	return defined $device && !ref $device ? "$device" : '';
+}
+
+# The principal whose character this is: the house's own "me", not the person
+# picked for feelings. A helper is a paired person who is not the "me"; an
+# unpaired device is the house's own face and answers as the principal.
+sub _health_persona_principal {
+	my $me = eval { &subs::voice_funnel_self_app() } || '';
+	$me = eval { _health_subject() } unless defined $me && !ref $me && length $me;
+	return (defined $me && !ref $me) ? "$me" : '';
+}
+
+# The access decision for one persona action, with the actor and principal it
+# resolved so the caller attributes the write the same way.
+sub _health_persona_may {
+	my ($c, $op) = @_;
+	my $principal = _health_persona_principal();
+	my $actor = _health_persona_who($c);
+	my $may = eval { &subs::the_jawn_may($op, { principal => $principal, actor => $actor }) };
+	$may = { ok => 0, error => 'the persona could not be checked' } unless ref $may eq 'HASH';
+	return { %{$may}, principal => $principal, actor => $actor };
+}
+
+# The active grants for this principal, with each grantee's display name.
+sub _health_persona_grants_view {
+	my ($principal) = @_;
+	my $list = eval { &subs::the_jawn_grants_read() };
+	$list = [] unless ref $list eq 'ARRAY';
+	my %name;
+	for my $s ( @{ _health_subjects() } ) {
+		next unless ref $s eq 'HASH';
+		$name{ $s->{'app'} // '' } = $s->{'name'} // '';
+	}
+	my @out;
+	for my $g ( @$list ) {
+		next unless ref $g eq 'HASH';
+		next unless ($g->{'principal'} // '') eq ($principal // '');
+		next if length($g->{'revoked_at'} // '');
+		my $grantee = $g->{'grantee'} // '';
+		push @out, {
+			uuid => $g->{'uuid'} || '',
+			grantee => $grantee,
+			name => $name{$grantee} || $grantee,
+			role => $g->{'role'} || '',
+		};
+	}
+	return \@out;
 }
 
 # Newline-separated form text into a bounded list of lines (charter, agenda).
@@ -330,6 +383,8 @@ sub action_92311 {
 		persona_active_uuid => $persona_state->{'active_uuid'},
 		persona_mood => $persona_state->{'mood'},
 		persona_doing => $persona_state->{'doing'},
+		persona_grants => ($permissive ? _health_persona_grants_view(_health_persona_principal()) : []),
+		persona_principal => _health_persona_principal(),
 		guide_monitor => $guide_monitor,
 		now => &subs::rightNow(),
 	);
@@ -369,7 +424,12 @@ sub action_92339 {
 		return;
 	}
 	my $fields = _health_persona_fields($c);
-	my $result = eval { &subs::the_jawn_persona_save_draft($fields, _health_persona_who()) };
+	my $may = _health_persona_may($c, 'draft');
+	unless ($may->{'ok'}) {
+		$c->render(json => { ok => 0, error => $may->{'error'} });
+		return;
+	}
+	my $result = eval { &subs::the_jawn_persona_save_draft($fields, $may->{'actor'}) };
 	$result = { ok => 0, error => 'the draft could not be saved' } unless ref $result eq 'HASH';
 	$c->render(json => { %{$result}, state => _health_persona_state() });
 }
@@ -381,6 +441,11 @@ sub action_92343 {
 	my $c = shift;
 	unless (media_unlock_open($c, 'health')) {
 		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $may = _health_persona_may($c, 'draft');
+	unless ($may->{'ok'}) {
+		$c->render(json => { ok => 0, error => $may->{'error'} });
 		return;
 	}
 	my $fields = _health_persona_fields($c);
@@ -398,8 +463,13 @@ sub action_92347 {
 		$c->render(json => { ok => 0, error => 'locked' });
 		return;
 	}
+	my $may = _health_persona_may($c, 'promote');
+	unless ($may->{'ok'}) {
+		$c->render(json => { ok => 0, error => $may->{'error'} });
+		return;
+	}
 	my $uuid = $c->param('uuid') || '';
-	my $result = eval { &subs::the_jawn_persona_promote($uuid, _health_persona_who()) };
+	my $result = eval { &subs::the_jawn_persona_promote($uuid, $may->{'actor'}) };
 	$result = { ok => 0, error => 'the version could not be promoted' } unless ref $result eq 'HASH';
 	$c->render(json => { %{$result}, state => _health_persona_state() });
 }
@@ -412,8 +482,13 @@ sub action_92351 {
 		$c->render(json => { ok => 0, error => 'locked' });
 		return;
 	}
+	my $may = _health_persona_may($c, 'promote');
+	unless ($may->{'ok'}) {
+		$c->render(json => { ok => 0, error => $may->{'error'} });
+		return;
+	}
 	my $uuid = $c->param('uuid') || '';
-	my $result = eval { &subs::the_jawn_persona_revert($uuid, _health_persona_who()) };
+	my $result = eval { &subs::the_jawn_persona_revert($uuid, $may->{'actor'}) };
 	$result = { ok => 0, error => 'no version could be reverted to' } unless ref $result eq 'HASH';
 	$c->render(json => { %{$result}, state => _health_persona_state() });
 }
@@ -725,6 +800,27 @@ sub action_92331 {
 	if ($op eq 'initiative_ack') {
 		my $res = &subs::health_initiative_ack($c->param('value') || '', &subs::rightNow());
 		$c->render(json => $res);
+		return;
+	}
+	# The helper and guardian grants. Only the principal, or a guardian already
+	# granted, may add or revoke one; the check runs before anything is written.
+	if ($op eq 'persona_grant_add' || $op eq 'persona_grant_revoke') {
+		my $may = _health_persona_may($c, 'grant');
+		unless ($may->{'ok'}) {
+			$c->render(json => { ok => 0, error => $may->{'error'} });
+			return;
+		}
+		my $res;
+		if ($op eq 'persona_grant_add') {
+			my $grantee = _health_person_app(&subs::unformat_name($c->param('grantee') || ''));
+			$res = length $grantee
+				? &subs::the_jawn_grant_add({ principal => $may->{'principal'}, grantee => $grantee, role => $c->param('role'), by => $may->{'actor'} })
+				: { ok => 0, error => 'no such person' };
+		} else {
+			$res = &subs::the_jawn_grant_revoke($c->param('uuid') || '', $may->{'actor'});
+		}
+		$res = { ok => 0, error => 'the grant could not be saved' } unless ref $res eq 'HASH';
+		$c->render(json => { %{$res}, grants => _health_persona_grants_view($may->{'principal'}) });
 		return;
 	}
 	if ($op eq 'initiative_voice_machine') {

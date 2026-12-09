@@ -149,6 +149,31 @@ isnt($principal, $unknown, 'the relation changes the block');
 	ok($contract < $persona, 'the persona lands after the action contract and rules');
 }
 
+# The charter floor: a persona change (name, axes, charter) may not move the
+# action rules or the contract before it, so "personality changes how it speaks,
+# never what it may do" is measured, not just promised.
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return '' };
+	my $base = help::actions_prompt(undef, 0, '', undef, 'guide', '', 'principal');
+	local *subs::setting_grabber = sub {
+		return JSON::PP::encode_json({
+			name => 'Other',
+			charter => [ 'Never do the thing.' ],
+			axes => { warmth => 0.1, directness => 1, humor => 1, formality => 0, verbosity => 1, initiative => 1 },
+		});
+	};
+	my $tuned = help::actions_prompt(undef, 0, '', undef, 'guide', '', 'principal');
+	my $cut_at = sub {
+		my $x = shift;
+		my $i = index($x, 'CHARACTER - you are');
+		return $i >= 0 ? substr($x, 0, $i) : $x;
+	};
+	is($cut_at->($base), $cut_at->($tuned), 'a persona change never moves the action rules');
+	like($tuned, qr/CHARACTER - you are Other/, 'the tuned character is the one in the block');
+	like($tuned, qr/Never do the thing/, 'the tuned charter reaches the block');
+}
+
 # --------------------------------------------- expressed affect on the prose seams
 
 # The mood words must ride after the persona block on both prose seams, so the

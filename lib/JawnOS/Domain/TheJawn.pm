@@ -505,4 +505,156 @@ sub the_jawn_persona_preview {
 	return \%blocks;
 }
 
+# --- helper and guardian grants ----------------------------------------------
+# A principal may let another person tune the character on their behalf. The grant
+# is a recorded, revocable row, not an assumption: a helper may save a draft, a
+# guardian may also promote and manage grants, and a change to the name, face or
+# charter still needs the principal's own promotion to take effect. The record is
+# one house-wide settings row so it syncs like the persona and needs no migration;
+# a revoked row stays so the audit trail still says what happened and when.
+my $THE_JAWN_GRANT_CAP = 50;
+
+# A person app, or ''. The shape is checked here; whether the person is living is
+# the caller's check (the Health window already validates the picker), so the
+# pure grant functions stay testable without a people table.
+my $the_jawn_person_app = sub {
+	my ($value) = @_;
+	return '' unless defined $value && !ref $value;
+	my $app = lc "$value";
+	return '' unless $app =~ /^[a-z0-9_]{1,60}$/;
+	return $app;
+};
+
+sub the_jawn_grants_read {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'persona_grants', device => 'all' }) };
+	my $list = (defined $raw && !ref $raw && length $raw) ? eval { JSON::PP::decode_json($raw) } : undef;
+	$list = [] unless ref $list eq 'ARRAY';
+	my @out;
+	for my $g ( @$list ) {
+		next unless ref $g eq 'HASH';
+		my $principal = $the_jawn_person_app->($g->{'principal'});
+		my $grantee = $the_jawn_person_app->($g->{'grantee'});
+		my $role = (defined $g->{'role'} && !ref $g->{'role'}) ? lc "$g->{'role'}" : '';
+		next unless length $principal && length $grantee && $principal ne $grantee;
+		next unless $role eq 'helper' || $role eq 'guardian';
+		my $uuid = $g->{'uuid'};
+		$uuid = '' unless defined $uuid && !ref $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+		push @out, {
+			uuid => $uuid,
+			principal => $principal,
+			grantee => $grantee,
+			role => $role,
+			created => (defined $g->{'created'} && !ref $g->{'created'}) ? "$g->{'created'}" : '',
+			created_by => $the_jawn_who->($g->{'created_by'}),
+			revoked_at => (defined $g->{'revoked_at'} && !ref $g->{'revoked_at'} && length "$g->{'revoked_at'}") ? "$g->{'revoked_at'}" : '',
+			revoked_by => $the_jawn_who->($g->{'revoked_by'}),
+		};
+	}
+	return \@out;
+}
+
+sub the_jawn_grants_write {
+	my ($list) = @_;
+	$list = [] unless ref $list eq 'ARRAY';
+	splice(@$list, 0, scalar(@$list) - $THE_JAWN_GRANT_CAP) if @$list > $THE_JAWN_GRANT_CAP;
+	my $json = eval { JSON::PP::encode_json($list) };
+	return 0 unless defined $json;
+	my $ok = eval {
+		&subs::setting_setter({ app => '__president', setting => 'persona_grants', device => 'all', value => $json });
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
+# The active grant for one pair, or undef. A newer grant replaces an older one,
+# so the newest active row wins.
+sub the_jawn_grant_for {
+	my ($principal, $grantee) = @_;
+	my $p = $the_jawn_person_app->($principal);
+	my $g = $the_jawn_person_app->($grantee);
+	return undef unless length $p && length $g && $p ne $g;
+	my $list = &the_jawn_grants_read();
+	for my $row ( reverse @$list ) {
+		next if length $row->{'revoked_at'};
+		return $row if $row->{'principal'} eq $p && $row->{'grantee'} eq $g;
+	}
+	return undef;
+}
+
+sub the_jawn_grant_add {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $principal = $the_jawn_person_app->($opts->{'principal'});
+	my $grantee = $the_jawn_person_app->($opts->{'grantee'});
+	my $role = (defined $opts->{'role'} && !ref $opts->{'role'}) ? lc "$opts->{'role'}" : '';
+	return { ok => 0, error => 'a grant needs two people' } unless length $principal && length $grantee;
+	return { ok => 0, error => 'a person cannot be their own helper' } if $principal eq $grantee;
+	return { ok => 0, error => 'a grant is helper or guardian' } unless $role eq 'helper' || $role eq 'guardian';
+	my $by = $the_jawn_who->($opts->{'by'});
+	my $list = &the_jawn_grants_read();
+	my $now = &subs::rightNow();
+	for my $row ( @$list ) {
+		next if length $row->{'revoked_at'};
+		next unless $row->{'principal'} eq $principal && $row->{'grantee'} eq $grantee;
+		$row->{'revoked_at'} = "$now";
+		$row->{'revoked_by'} = $by;
+	}
+	my $grant = {
+		uuid => &subs::random_string_creator(18),
+		principal => $principal,
+		grantee => $grantee,
+		role => $role,
+		created => "$now",
+		created_by => $by,
+		revoked_at => '',
+		revoked_by => '',
+	};
+	push @$list, $grant;
+	return { ok => 0, error => 'the grant could not be saved' } unless &the_jawn_grants_write($list);
+	return { ok => 1, grant => $grant };
+}
+
+sub the_jawn_grant_revoke {
+	my ($uuid, $by) = @_;
+	return { ok => 0, error => 'no such grant' }
+		unless defined $uuid && !ref $uuid && $uuid =~ /^[A-Za-z0-9_-]{1,80}$/;
+	my $list = &the_jawn_grants_read();
+	my $label = $the_jawn_who->($by);
+	my $now = &subs::rightNow();
+	my $found = 0;
+	for my $row ( @$list ) {
+		next if length $row->{'revoked_at'};
+		next unless $row->{'uuid'} eq $uuid;
+		$row->{'revoked_at'} = "$now";
+		$row->{'revoked_by'} = $label;
+		$found = 1;
+	}
+	return { ok => 0, error => 'no such grant' } unless $found;
+	return { ok => 0, error => 'the grant could not be saved' } unless &the_jawn_grants_write($list);
+	return { ok => 1 };
+}
+
+# May this actor do `draft`, `promote` or `grant` for this principal? The
+# principal answers for themself; a helper may draft; a guardian may also promote
+# and manage grants. A missing principal is the house's own, so a solo owner needs
+# no grant. This function is the boundary; the UI hides nothing important and the
+# prompt is never the check.
+sub the_jawn_may {
+	my ($op, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my %valid = map { $_ => 1 } qw(draft promote grant);
+	return { ok => 0, error => 'unknown action' } unless defined $op && !ref $op && $valid{$op};
+	my $principal = $the_jawn_person_app->($opts->{'principal'});
+	my $actor = $the_jawn_person_app->($opts->{'actor'});
+	$principal = $actor unless length $principal;
+	return { ok => 0, error => 'no person is acting' } unless length $actor;
+	return { ok => 1, role => 'principal' } if $actor eq $principal;
+	my $grant = &the_jawn_grant_for($principal, $actor);
+	return { ok => 0, error => 'no helper grant for this person' } unless $grant;
+	my $role = $grant->{'role'};
+	return { ok => 1, role => $role } if $op eq 'draft';
+	return { ok => 1, role => $role } if ($op eq 'promote' || $op eq 'grant') && $role eq 'guardian';
+	return { ok => 0, error => 'a helper may draft but not ' . $op };
+}
+
 1;

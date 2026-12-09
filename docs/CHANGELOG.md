@@ -28,6 +28,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5034 - persona: helper and guardian grants, and a read-only audit
 - v0.1.5014 - office: grid styles, merges, freeze panes and column widths
 - v0.1.5013 - music: decode chapter frames off the request and cache them by a safe name
 - v0.1.5012 - Fix the landing queue timestamps to epoch seconds

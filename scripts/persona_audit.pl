@@ -1,0 +1,277 @@
+#!/usr/bin/perl
+# persona_audit.pl - how the House character is doing, from the existing ledger.
+#
+#   perl scripts/persona_audit.pl [--days N] [--json] [--help]
+#
+# Prints the persona's turn volume and quality by surface (landed, rated,
+# liked, latency, model), the version history with who wrote and promoted each
+# one, the active helper/guardian grants, and a drift line for a surface whose
+# ratings have fallen. Strictly read-only: it reads guide_turn, the persona
+# record and the grant settings, and writes nothing.
+#
+# The maths lives in persona_audit_report() so a test can drive it with fixture
+# rows; main() is the CLI.
+use strict;
+use warnings;
+use FindBin;
+require Mojo::JSON;
+
+# A number from a stored text column, or undef.
+sub _persona_audit_number {
+	my ($value) = @_;
+	return undef unless defined $value && !ref $value;
+	return undef unless "$value" =~ /^\s*\d+(?:\.\d+)?\s*$/;
+	return $value + 0;
+}
+
+# A percentage, rounded, or 0 when there is no denominator.
+sub _persona_audit_pct {
+	my ($part, $whole) = @_;
+	return 0 unless $whole;
+	return int($part / $whole * 100 + 0.5);
+}
+
+# The whole report, from rows already in memory. No database, no writes, which
+# is what lets a test pass fixture turns straight in. opts:
+#   since      epoch ms; rows older than this are skipped
+#   days       the window the caller asked for (reported, not recomputed)
+#   persona    the active persona hash (optional)
+#   active     the active persona row (optional)
+#   versions   the persona rows, newest first (optional)
+#   grants     the grant list from the_jawn_grants_read (optional)
+sub persona_audit_report {
+	my ($rows, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my $since = _persona_audit_number($opts->{'since'});
+	my $days = _persona_audit_number($opts->{'days'});
+	$days = 7 unless defined $days && $days > 0;
+
+	my (%surface, $turns, $rated, $liked);
+	$turns = $rated = $liked = 0;
+	for my $row ( @$rows ) {
+		next unless ref $row eq 'HASH';
+		my $ts = _persona_audit_number($row->{'timestamp'});
+		$ts = _persona_audit_number($row->{'server_time'}) unless defined $ts;
+		next if defined $since && defined $ts && $ts < $since;
+		$turns++;
+		my $name = (defined $row->{'surface'} && !ref $row->{'surface'} && length $row->{'surface'})
+			? "$row->{'surface'}" : 'guide';
+		my $s = $surface{$name} ||= {
+			surface => $name, turns => 0, landed => 0,
+			rated => 0, liked => 0, latency => 0, latency_n => 0, model => '',
+		};
+		$s->{'turns'}++;
+		my $verdict = $row->{'verdict'};
+		my $outcome = $row->{'outcome'};
+		$s->{'landed'}++ if (defined $row->{'action_ok'} && "$row->{'action_ok'}" eq '1')
+			|| (defined $outcome && ($outcome eq 'confirmed' || $outcome eq 'verified'));
+		if (defined $verdict && !ref $verdict && "$verdict" =~ /^[01]$/) {
+			$s->{'rated'}++;
+			$rated++;
+			if ("$verdict" eq '1') { $s->{'liked'}++; $liked++; }
+		}
+		my $lat = _persona_audit_number($row->{'latency_ms'});
+		if (defined $lat) { $s->{'latency'} += $lat; $s->{'latency_n'}++; }
+		my $model = $row->{'model'};
+		$s->{'model'} = "$model" if defined $model && !ref $model && length $model;
+	}
+
+	my @surfaces;
+	my @drift;
+	for my $name ( sort keys %surface ) {
+		my $s = $surface{$name};
+		my $avg = $s->{'latency_n'} ? int($s->{'latency'} / $s->{'latency_n'} + 0.5) : undef;
+		push @surfaces, {
+			surface => $name,
+			turns => $s->{'turns'},
+			landed => $s->{'landed'},
+			rated => $s->{'rated'},
+			liked => $s->{'liked'},
+			rate => _persona_audit_pct($s->{'liked'}, $s->{'rated'}),
+			latency_ms => $avg,
+			model => $s->{'model'},
+		};
+		push @drift, {
+			surface => $name,
+			rated => $s->{'rated'},
+			rate => _persona_audit_pct($s->{'liked'}, $s->{'rated'}),
+		} if $s->{'rated'} >= 3 && _persona_audit_pct($s->{'liked'}, $s->{'rated'}) < 50;
+	}
+
+	my @versions;
+	my @promotions;
+	for my $v ( @{ ref $opts->{'versions'} eq 'ARRAY' ? $opts->{'versions'} : [] } ) {
+		next unless ref $v eq 'HASH';
+		my $row = {
+			version => _persona_audit_number($v->{'version'}) || 0,
+			status => defined $v->{'status'} && !ref $v->{'status'} ? "$v->{'status'}" : '',
+			name => defined $v->{'name'} && !ref $v->{'name'} ? "$v->{'name'}" : '',
+			created_by => defined $v->{'created_by'} && !ref $v->{'created_by'} ? "$v->{'created_by'}" : '',
+			promoted_by => defined $v->{'promoted_by'} && !ref $v->{'promoted_by'} ? "$v->{'promoted_by'}" : '',
+		};
+		push @versions, $row;
+		push @promotions, $row if length $row->{'promoted_by'};
+	}
+
+	my @grants;
+	for my $g ( @{ ref $opts->{'grants'} eq 'ARRAY' ? $opts->{'grants'} : [] } ) {
+		next unless ref $g eq 'HASH';
+		next if length($g->{'revoked_at'} // '');
+		push @grants, {
+			principal => $g->{'principal'} // '',
+			grantee => $g->{'grantee'} // '',
+			role => $g->{'role'} // '',
+			created_by => $g->{'created_by'} // '',
+		};
+	}
+
+	my $persona = ref $opts->{'persona'} eq 'HASH' ? $opts->{'persona'} : {};
+	my $active = ref $opts->{'active'} eq 'HASH' ? $opts->{'active'} : undef;
+	return {
+		days => $days,
+		since => $since,
+		turns => $turns,
+		rated => $rated,
+		liked => $liked,
+		rate => _persona_audit_pct($liked, $rated),
+		surfaces => \@surfaces,
+		drift => \@drift,
+		persona => {
+			name => defined $persona->{'name'} ? $persona->{'name'} : '',
+			active_version => $active ? (_persona_audit_number($active->{'version'}) || 0) : 0,
+			active_uuid => $active && defined $active->{'uuid'} ? "$active->{'uuid'}" : '',
+		},
+		versions => \@versions,
+		promotions => \@promotions,
+		grants => \@grants,
+	};
+}
+
+sub _persona_audit_print {
+	my ($report) = @_;
+	$report = {} unless ref $report eq 'HASH';
+	my $days = $report->{'days'} || 0;
+	print "persona audit - the last $days day(s) (read-only)\n";
+	print 'turns: ' . ($report->{'turns'} || 0)
+		. '  rated: ' . ($report->{'rated'} || 0)
+		. '  liked: ' . ($report->{'liked'} || 0)
+		. '  rate: ' . ($report->{'rate'} || 0) . "%\n";
+	my @surfaces = @{ $report->{'surfaces'} || [] };
+	if (@surfaces) {
+		print "by surface:\n";
+		for my $s ( @surfaces ) {
+			print '  ' . sprintf('%-10s', $s->{'surface'})
+				. ' turns ' . $s->{'turns'}
+				. '  landed ' . $s->{'landed'}
+				. '  rated ' . $s->{'rated'}
+				. '  liked ' . $s->{'liked'}
+				. '  ' . $s->{'rate'} . '%'
+				. '  ' . (defined $s->{'latency_ms'} ? $s->{'latency_ms'} . 'ms' : '-')
+				. '  ' . (length $s->{'model'} ? $s->{'model'} : '-') . "\n";
+		}
+	}
+	my $p = $report->{'persona'} || {};
+	print 'persona: ' . ($p->{'name'} || '(none)')
+		. '  active v' . ($p->{'active_version'} || 0) . "\n";
+	my @versions = @{ $report->{'versions'} || [] };
+	if (@versions) {
+		print "versions:\n";
+		for my $v ( @versions ) {
+			print '  v' . $v->{'version'} . ' ' . $v->{'status'}
+				. '  written by ' . ($v->{'created_by'} || '-')
+				. '  promoted by ' . ($v->{'promoted_by'} || '-') . "\n";
+		}
+	}
+	my @grants = @{ $report->{'grants'} || [] };
+	if (@grants) {
+		print "grants:\n";
+		for my $g ( @grants ) {
+			print '  ' . ($g->{'grantee'} || '?') . ' is a ' . ($g->{'role'} || '?')
+				. ' for ' . ($g->{'principal'} || '?')
+				. '  granted by ' . ($g->{'created_by'} || '-') . "\n";
+		}
+	}
+	my @drift = @{ $report->{'drift'} || [] };
+	if (@drift) {
+		print "drift (fewer than half of rated turns liked):\n";
+		for my $d ( @drift ) {
+			print '  ' . $d->{'surface'} . '  ' . $d->{'rate'} . '% of ' . $d->{'rated'} . " rated\n";
+		}
+	}
+	return;
+}
+
+sub main {
+	my @argv = @_;
+	my $help = grep { $_ eq '--help' || $_ eq '-h' } @argv;
+	my $json = grep { $_ eq '--json' } @argv;
+	my ($days) = map { /^--days=(\d+)$/ ? $1 : () } @argv;
+	for my $i (0 .. $#argv) {
+		if ($argv[$i] eq '--days' && defined $argv[$i + 1] && $argv[$i + 1] =~ /^\d+$/) {
+			$days = $argv[$i + 1];
+		}
+	}
+	$days = 7 unless defined $days && $days > 0;
+	if ($help) {
+		print <<'USAGE';
+persona_audit.pl - how the House character is doing, read-only
+
+  perl scripts/persona_audit.pl [--days N] [--json]
+
+  --days N    how many days back to report (default 7)
+  --json      print the same report as one JSON object
+  --help      this text
+
+Reads guide_turn, the persona record and the persona grants. Prints volume and
+quality by surface (landed, rated, liked, latency, model), the version history
+with who wrote and promoted each one, the active helper/guardian grants, and a
+drift line for a surface whose ratings fell. Writes nothing.
+USAGE
+		return 0;
+	}
+
+	chdir "$FindBin::Bin/.." or die "cannot find the jawnos root: $!";
+	require './perl/subroutines.pl';
+
+	my $now = &subs::rightNow();
+	my $since = $now - $days * 86400 * 1000;
+	my $rows = eval {
+		&subs::db_query(
+			q{select * from guide_turn where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer) desc},
+			$since, $now)->hashes->to_array;
+	};
+	unless (defined $rows) {
+		print STDERR "persona audit: the turn ledger could not be read\n";
+		return 2;
+	}
+
+	my $active = eval {
+		&subs::db_raw(q{select uuid, version, status, name, created_by, promoted_by from persona where status = 'active' order by version desc limit 1})->[0];
+	};
+	my $versions = eval {
+		&subs::db_raw(q{select uuid, version, status, name, created_by, promoted_by from persona order by version desc limit 20});
+	} || [];
+	my $persona = eval { &subs::the_jawn_persona({}) } || {};
+	my $grants = eval { &subs::the_jawn_grants_read() } || [];
+
+	my $report = persona_audit_report($rows, {
+		since => $since,
+		days => $days,
+		persona => $persona,
+		active => (ref $active eq 'HASH' ? $active : undef),
+		versions => $versions,
+		grants => $grants,
+	});
+
+	if ($json) {
+		print Mojo::JSON::encode_json($report), "\n";
+		return 0;
+	}
+	_persona_audit_print($report);
+	return 0;
+}
+
+exit(main(@ARGV)) unless caller;
+
+1;

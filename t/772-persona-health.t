@@ -49,6 +49,10 @@ for my $sub (qw(the_jawn_persona_versions the_jawn_persona_save_draft the_jawn_p
 	like($loader, qr/\b\Q$sub\E\b/, "$sub is registered in the domain loader");
 	like($thejawn, qr/^sub \Q$sub\E\b/m, "$sub is defined in TheJawn.pm");
 }
+for my $sub (qw(the_jawn_grants_read the_jawn_grants_write the_jawn_grant_for the_jawn_grant_add the_jawn_grant_revoke the_jawn_may)) {
+	like($loader, qr/\b\Q$sub\E\b/, "$sub is registered in the domain loader");
+	like($thejawn, qr/^sub \Q$sub\E\b/m, "$sub is defined in TheJawn.pm");
+}
 
 # The controller actions and the routes that reach them.
 for my $pair ([92335, '/manager/wellness/persona'], [92339, '/manager/wellness/persona/save'],
@@ -104,6 +108,16 @@ like($health_js, qr/#health_initiative_less.*?initiative_ack.*?'dismiss'/s,
 like($help, qr/Unprompted lines a day/, 'the topic explains the learned budget');
 like($help, qr/More like this/, 'the topic names More like this');
 like($help, qr/Less often/, 'the topic names Less often');
+
+# The helper and guardian grants are wired from the panel to the domain check.
+like($controller, qr/the_jawn_may/, 'the controller checks the grant');
+like($controller, qr/persona_grant_add/, 'the controller handles grant add');
+like($template, qr/id="health_persona_grants"/, 'the grants block is drawn');
+like($template, qr/id="persona_grant_add"/, 'Grant is drawn');
+like($template, qr/persona_grant_revoke/, 'Revoke is drawn');
+like($script, qr/#persona_grant_add/, 'the editor adds a grant');
+like($script, qr/#persona_grant_revoke|persona_grant_revoke/, 'the editor revokes a grant');
+like($help, qr/Helpers and guardians/, 'the topic explains grants');
 
 # ---------------------------------------------------------------- behaviour
 # Load the real definitions before the local stubs below, or a later module
@@ -259,6 +273,47 @@ is_deeply(\@missing, [], 'the persona table has every column the slice needs')
 	}
 	is(subs::the_jawn_persona({ persona => { name => 'Direct' } })->{'name'}, 'Direct',
 		'an explicit persona hashref overrides the table');
+
+	# --- helper and guardian grants -----------------------------------------
+	# No grant: a stranger may not act, and the principal always may.
+	my $may_owner = subs::the_jawn_may('promote', { principal => 'jon', actor => 'jon' });
+	is($may_owner->{'ok'}, 1, 'the principal may promote');
+	is($may_owner->{'role'}, 'principal', 'and is named the principal');
+	is(subs::the_jawn_may('draft', { principal => 'jon', actor => 'sam' })->{'ok'}, 0,
+		'a stranger may not draft without a grant');
+
+	# A helper grant allows a draft but not a promote or another grant.
+	my $add = subs::the_jawn_grant_add({ principal => 'jon', grantee => 'sam', role => 'helper', by => 'jon' });
+	is($add->{'ok'}, 1, 'a helper grant saves');
+	ok($add->{'grant'}{'uuid'}, 'the grant has a uuid');
+	my $for = subs::the_jawn_grant_for('jon', 'sam');
+	ok(ref $for eq 'HASH' && $for->{'role'} eq 'helper', 'the grant reads back');
+	is(subs::the_jawn_may('draft', { principal => 'jon', actor => 'sam' })->{'ok'}, 1, 'a helper may draft');
+	is(subs::the_jawn_may('promote', { principal => 'jon', actor => 'sam' })->{'ok'}, 0, 'a helper may not promote');
+	is(subs::the_jawn_may('grant', { principal => 'jon', actor => 'sam' })->{'ok'}, 0, 'a helper may not grant');
+
+	# A guardian grant replaces the helper one and adds promote and grant.
+	my $guard = subs::the_jawn_grant_add({ principal => 'jon', grantee => 'sam', role => 'guardian', by => 'jon' });
+	is($guard->{'grant'}{'role'}, 'guardian', 'a guardian grant is saved');
+	is(subs::the_jawn_may('promote', { principal => 'jon', actor => 'sam' })->{'ok'}, 1, 'a guardian may promote');
+	is(subs::the_jawn_may('grant', { principal => 'jon', actor => 'sam' })->{'ok'}, 1, 'a guardian may grant');
+
+	# Revoking removes the power at once, and the row stays for the audit trail.
+	my $rev = subs::the_jawn_grant_revoke($guard->{'grant'}{'uuid'}, 'jon');
+	is($rev->{'ok'}, 1, 'the grant revokes');
+	is(subs::the_jawn_grant_for('jon', 'sam'), undef, 'a revoked grant no longer stands');
+	is(subs::the_jawn_may('draft', { principal => 'jon', actor => 'sam' })->{'ok'}, 0,
+		'the revoked helper may not draft');
+	my $all = subs::the_jawn_grants_read();
+	ok(scalar(grep { ($_->{'revoked_at'} // '') ne '' } @$all) >= 1, 'the revoked row is kept for history');
+
+	# The list is house-wide and the role vocabulary is closed.
+	is(subs::the_jawn_grant_add({ principal => 'jon', grantee => 'amy', role => 'owner', by => 'jon' })->{'ok'}, 0,
+		'an unknown role is refused');
+	is(subs::the_jawn_grant_add({ principal => 'jon', grantee => 'jon', role => 'helper', by => 'jon' })->{'ok'}, 0,
+		'a person cannot grant themself a role');
+	like($setting{'__president|persona_grants'} // '', qr/"grantee":"sam"/,
+		'the grants live in the house settings row');
 }
 
 done_testing();
