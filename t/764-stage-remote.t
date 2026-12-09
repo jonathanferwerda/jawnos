@@ -1,0 +1,82 @@
+# tests-for: public/js/manager/stage_remote.js lib/JawnOS/Manager/Core1_tables_hooks.pm
+# covers:    The Stage Remote pill: stageRemoteInit mounts on #stage_remote,
+#            reads GET /manager/stage/ir and renders one card per endpoint, and
+#            learns, saves, sends and deletes through the four Stage IR routes.
+#            An endpoint that is not configured or not reachable is a named
+#            error, and a missing /manager/stage/ir route is a clear note rather
+#            than a thrown error. Also pins the core-bundle entries and that the
+#            script parses.
+
+use strict;
+use warnings;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource qw(repo_root js_source);
+
+my $root = repo_root();
+
+# ------------------------------------------------------------------- the script
+ok(-e "$root/public/js/manager/stage_remote.js", 'the Remote script exists');
+my $js = js_source('public/js/manager/stage_remote.js');
+ok(length $js, 'the Remote script has content');
+
+like($js, qr/function stageRemoteInit\s*\(/, 'it defines stageRemoteInit');
+like($js, qr/'#stage_remote'/, 'it mounts on the stage_remote container');
+like($js, qr/stageRemoteReady/, 'its init is idempotent');
+like($js, qr/if \(!container\.length\) \{ return; \}/,
+	'it returns quietly when its container is absent');
+like($js, qr/stageT/, 'it borrows the Stage label helper');
+like($js, qr/jawnosT/, 'with a global fallback');
+like($js, qr/stageScope/, 'and the Stage scope helper');
+like($js, qr/\$\('#stage'\)/, 'with the #stage fallback');
+
+# --------------------------------------------------------------------- the read
+like($js, qr{url:\s*'/manager/stage/ir'}, 'it reads GET /manager/stage/ir');
+like($js, qr/response\.endpoints/, 'it reads the endpoints array');
+like($js, qr/stageRemoteCard/, 'it renders one card per endpoint');
+
+# ---------------------------------------------------------------- the four writes
+like($js, qr{'/manager/stage/ir/learn'}, 'it posts /manager/stage/ir/learn');
+like($js, qr{'/manager/stage/ir/save'},  'it posts /manager/stage/ir/save');
+like($js, qr{'/manager/stage/ir/send'},  'it posts /manager/stage/ir/send');
+like($js, qr{'/manager/stage/ir/delete'}, 'and /manager/stage/ir/delete');
+
+# The fields the backend contract names.
+like($js, qr/endpoint:\s*endpointId/, 'each write names the endpoint');
+like($js, qr/\bpin:\s*pin\b/, 'learn and save carry the pin');
+like($js, qr/\bms:\s*ms\b/, 'learn carries the duration');
+like($js, qr/seq:\s*learned\.seq/, 'save carries the learned sequence');
+like($js, qr/\bname:\s*name\b/, 'save, send and delete carry the remote name');
+
+# --------------------------------------------------------------- honest errors
+like($js, qr/endpoint\.configured/, 'an unconfigured endpoint is noticed');
+like($js, qr/is not configured/, 'and reported as a named error');
+like($js, qr/endpoint\.reachable === 0/, 'an unreachable endpoint is noticed');
+like($js, qr/is unreachable/, 'and reported as a named error');
+like($js, qr/stage_remote_error/, 'the error path has its own class');
+
+# The route-not-there path: a 404 (or a non-ok payload) is a note, not a throw.
+like($js, qr/IR routes are not available yet/, 'a missing route reads as a clear note');
+like($js, qr/xhr\.status === 404/, 'a 404 is treated as the route being absent');
+like($js, qr/stage_remote_unavailable/, 'the note has its own class');
+
+# ------------------------------------------------------------------ the bundle
+my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
+like($core, qr{/js/manager/stage_remote\.js}, 'the manager bundle loads the Remote script');
+like($core,
+	qr{/js/manager/stage\.js\s+/js/manager/stage_mixer\.js\s+/js/manager/stage_remote\.js},
+	'and it sits immediately after stage.js and the Mixer');
+
+# ------------------------------------------------------------------- the parse
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+SKIP: {
+	skip 'node is not installed', 1 unless defined $node && length $node && -x $node;
+	my $output = `"$node" --check "$root/public/js/manager/stage_remote.js" 2>&1`;
+	is($?, 0, 'node --check accepts the Remote script') or diag($output);
+}
+
+done_testing();
