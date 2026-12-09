@@ -469,11 +469,41 @@ sub health_prosody_log {
 	return $stored ? 1 : 0;
 }
 
+# Whose voice a kept recording is, looked up by call id in the kept index. The
+# name clip and the voicemail clip of one screened call share a call_id, but
+# only the name row names the person, so a voicemail row asks here. Read-only
+# and fully guarded: a missing file, a malformed line, a non-name row or no
+# match reads as no person. The last matching name row wins.
+sub health_call_person_from_index {
+	my ($index_path, $call_id) = @_;
+	return '' unless defined $index_path && !ref $index_path && length $index_path;
+	return '' unless defined $call_id && !ref $call_id && length $call_id;
+	my $person = eval {
+		open(my $fh, '<', $index_path) or die "open: $!";
+		my $found = '';
+		while (my $line = <$fh>) {
+			next unless length $line;
+			my $row = eval { decode_json($line) };
+			next unless ref $row eq 'HASH';
+			next unless ($row->{'kind'} // '') eq 'name';
+			next unless ($row->{'call_id'} // '') eq $call_id;
+			my $who = $row->{'person'} // '';
+			next if ref $who;
+			next unless length $who;
+			$found = $who;
+		}
+		close $fh;
+		$found;
+	};
+	return '' unless defined $person && !ref $person && length $person;
+	return $person;
+}
+
 # The caller's own voice, kept from a screened call. A name recording is the
 # caller speaking their name, so its acoustic half is the `call` source. Only a
-# living person the house knows is recorded: an unknown caller, a voicemail, or
-# a clip that is not audio leaves no row. Conversion and analysis both live in
-# eval so a bad clip never reaches the log.
+# living person the house knows is recorded: an unknown caller, a voicemail
+# whose call never matched a name, or a clip that is not audio leaves no row.
+# Conversion and analysis both live in eval so a bad clip never reaches the log.
 sub health_call_prosody {
 	my ($bytes, $meta) = @_;
 	return 0 unless defined $bytes && !ref $bytes && length $bytes;

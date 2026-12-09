@@ -3,9 +3,12 @@
 #            living person the house knows has the clip converted and analyzed
 #            and logged as the `call` prosody source, with the matched person
 #            and the recording moment. An unknown caller, a broken or non-WAV
-#            clip and a non-name recording leave no row. The direct person
+#            clip and a non-name recording leave no row. The same call's
+#            voicemail is attributed to the person its kept name matched, read
+#            from the kept index by call id (last non-empty name row wins; a
+#            missing file, bad line or miss reads as none). The direct person
 #            beats the chip lookup, Reception only asks for a kept name, and
-#            the Loader maps the new helper.
+#            the Loader maps the new helpers.
 
 use strict;
 use warnings;
@@ -131,6 +134,40 @@ my $tone = wav(1, 1, 8000, 16, 2,
 		'an unknown direct person is not carried as the row person');
 }
 
+# --------------------------------- the kept index names the call's caller
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $index = "$dir/index.jsonl";
+	my @lines = (
+		encode_json({ call_id => 'c1', kind => 'voicemail', person => 'bob' }),
+		encode_json({ call_id => 'c1', kind => 'name', person => 'alice' }),
+		encode_json({ call_id => 'c2', kind => 'name', person => 'carol' }),
+		'{ this is not json',
+		encode_json({ call_id => 'c1', kind => 'name', person => 'dave' }),
+		encode_json({ call_id => 'c1', kind => 'name', person => '' }),
+		encode_json({ call_id => 'c1', kind => 'name', person => { bad => 1 } }),
+		encode_json({ call_id => 'c1', kind => 'name', person => 'erin' }),
+	);
+	open(my $fh, '>', $index) or die "open: $!";
+	print {$fh} "$_\n" for @lines;
+	close $fh;
+
+	is(&subs::health_call_person_from_index($index, 'c1'), 'erin',
+		'the last non-empty kind-name row names the caller');
+	is(&subs::health_call_person_from_index($index, 'c2'), 'carol',
+		'a different call gets its own name');
+	is(&subs::health_call_person_from_index($index, 'nope'), '',
+		'a call with no name row has no person');
+	is(&subs::health_call_person_from_index("$dir/missing.jsonl", 'c1'), '',
+		'a missing index has no person');
+	is(&subs::health_call_person_from_index($index, ''), '',
+		'an empty call id has no person');
+	is(&subs::health_call_person_from_index({}, 'c1'), '',
+		'a reference index path has no person');
+	is(&subs::health_call_person_from_index($index, []), '',
+		'a reference call id has no person');
+}
+
 # ------------------------------------------------- Reception asks for the name only
 my $reception = read_file("$root/perl/Reception.pl");
 like($reception, qr/if \(\$kind eq 'name' && length \$person\) \{/,
@@ -143,10 +180,21 @@ like($reception, qr/person => \$person/, 'and the matched person');
 like($reception, qr/\$newest->\{'at'\} \? \$newest->\{'at'\} \* 1000 : &subs::rightNow\(\)/,
 	'the recording moment in milliseconds, else now');
 
+# ------------------------------------- and attributes the voicemail to that name
+like($reception, qr/if \(\$kind eq 'voicemail' && length \$bytes\) \{/,
+	'Reception analyzes a kept voicemail clip');
+like($reception, qr/\$person = &subs::health_call_person_from_index\(\$index, \$id\);/,
+	'and names it from the same call\'s kept name');
+like($reception, qr/\$kind eq 'voicemail'[\s\S]*?&subs::health_call_prosody\(\$bytes, \{[\s\S]*?person => \$person,/,
+	'the voicemail clip reaches the call writer with that caller');
+
 # --------------------------------------------------------------- the Loader row
 ok(subs::provides('health_call_prosody'), 'the Loader maps the new call writer');
+ok(subs::provides('health_call_person_from_index'), 'and maps the index lookup');
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/JawnOS::Domain::Feel' for qw\([^)]*\bhealth_call_prosody\b/,
 	'and maps it to Domain::Feel');
+like($loader, qr/JawnOS::Domain::Feel' for qw\([^)]*\bhealth_call_person_from_index\b/,
+	'and maps the index lookup to Domain::Feel');
 
 done_testing();

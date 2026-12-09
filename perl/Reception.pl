@@ -164,6 +164,22 @@ sub keep_recording {
 			});
 		};
 	}
+	# A voicemail is the same caller's voice, but its words are a message, not a
+	# name: it is never transcribed or matched. The call's kept name already
+	# named the caller, so the message is attributed to that person. A call whose
+	# name named no one leaves no row, and the prosody writer drops a person who
+	# is not living.
+	if ($kind eq 'voicemail' && length $bytes) {
+		$person = &subs::health_call_person_from_index($index, $id);
+		if (length $person) {
+			eval {
+				&subs::health_call_prosody($bytes, {
+					ts => ($newest->{'at'} ? $newest->{'at'} * 1000 : &subs::rightNow()),
+					person => $person,
+				});
+			};
+		}
+	}
 	if (open(my $fh, '>>', $index)) {
 		print {$fh} encode_json({
 			call_id => $id,

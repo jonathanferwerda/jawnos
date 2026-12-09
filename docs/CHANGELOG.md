@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4904 - feat(reception): log a screened caller's voicemail as call prosody
 - v0.1.4903 - docs: start the Stage device inventory and checklist the next work
 - v0.1.4902 - t: run # suite: exclusive tests after the parallel phase
 - v0.1.4901 - fix(health): guard the once-a-day rest hint against double speech
