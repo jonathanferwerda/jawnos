@@ -152,7 +152,7 @@ sub data_query_prompt_facts() {
 	return $DATA_QUERY_PROMPT_FACTS if defined $DATA_QUERY_PROMPT_FACTS;
 
 	my @main = qw(
-		appointments notes people settings mailbox warehouse
+		appointments appointments_timeofday notes people settings mailbox warehouse
 		staged_appointments continent usage_sessions store_shift tickets devices
 	);
 	my @tables;
@@ -183,7 +183,8 @@ sub data_query_prompt_facts() {
 		. 'Tables: ' . join(' ', @tables) . '. '
 		. 'House words: ' . join(', ', map { $_ . '=' . $synonym{$_} } sort keys %synonym) . '. '
 		. 'Units/time: timestamp/created/... are epoch ms; duration/idle_ms are ms; '
-		. 'total/amount/balance are dollars. A date accepts epoch ms, ISO Z, or YYYY-MM-DD. '
+		. 'total/amount/balance are dollars. appointments_timeofday.avg_start_min is '
+		. 'minutes after midnight for one app and kind. A date accepts epoch ms, ISO Z, or YYYY-MM-DD. '
 		. 'Read-only: never insert, update or delete.';
 
 	$DATA_QUERY_PROMPT_FACTS = $text;

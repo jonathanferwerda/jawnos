@@ -7,8 +7,10 @@
 #           successfully") with a plain Done and never catches a question. The
 #           time-of-day branch of data_plan_question reads the
 #           appointments_timeofday rollup when it exists and formats avg_start_min
-#           as local HH:MM; a missing table, an unknown app or an empty read stays
-#           with the model. POST /manager/help/act answers a recognised intent
+#           as local HH:MM; it accepts start/begin/have/eat/do/go/drink/... and a
+#           no-verb "my usual <app> time" shape, reads the named day or the
+#           weekday/weekend row, and says the verb back; a missing table, an
+#           unknown app or an empty read stays with the model. POST /manager/help/act answers a recognised intent
 #           without calling the model and marks the reply final, and the browser
 #           wiring stops after a final action.
 
@@ -210,7 +212,7 @@ subs::db_query('delete from guide_turn');
 # ---- the learned start time ------------------------------------------------
 {
 	my $present = 1;
-	local *subs::appointment_names = sub { { dinner => 1, music => 1 } };
+	local *subs::appointment_names = sub { { dinner => 1, lunch => 1, coffee => 1, bed => 1, music => 1 } };
 	local *subs::unformat_name = sub { lc $_[0] };
 	local *subs::guide_name_normalize = sub { lc $_[0] };
 	local *subs::guide_aka_read = sub { {} };
@@ -246,6 +248,34 @@ subs::db_query('delete from guide_turn');
 	# The "when" shape reads the same table.
 	$got = help::data_plan_question('when do I usually start music');
 	is($got->{'text'}, 'You usually start music around 18:30.', 'the when shape answers too');
+
+	# The verb the person used is said back, and a shape with no verb answers as
+	# "your usual <app> time".
+	$got = help::data_plan_question('what time do I usually have lunch');
+	is($got->{'text'}, 'You usually have lunch around 18:30.', 'have is said back');
+	$got = help::data_plan_question('what time do I usually eat lunch');
+	is($got->{'text'}, 'You usually have lunch around 18:30.', 'eat is said as have');
+	$got = help::data_plan_question('what time do I usually drink coffee');
+	is($got->{'text'}, 'You usually drink coffee around 18:30.', 'drink is read too');
+	$got = help::data_plan_question('what time do I usually go to bed');
+	is($got->{'text'}, 'You usually go to bed around 18:30.', 'go to keeps its preposition');
+	$got = help::data_plan_question('what is my usual lunch time');
+	is($got->{'text'}, 'Your usual lunch time is around 18:30.', 'the no-verb shape says usual time');
+	$got = help::data_plan_question("what's my usual lunch time");
+	is($got->{'text'}, 'Your usual lunch time is around 18:30.', 'the apostrophe shape says usual time');
+	$got = help::data_plan_question('my usual dinner time');
+	is($got->{'text'}, 'Your usual dinner time is around 18:30.', 'the bare my-usual shape works');
+
+	# A named day, weekdays and the weekend each read their own rollup row.
+	$got = help::data_plan_question('what time do I usually start dinner on Saturday');
+	is($seen[-1]{'filters'}[1]{'value'}, 'saturday', 'a named day reads its own row');
+	is($got->{'text'}, 'On Saturday, you usually start dinner around 18:30.', 'the answer names the day');
+	$got = help::data_plan_question('what time do I usually start dinner on weekdays');
+	is($seen[-1]{'filters'}[1]{'value'}, 'weekday', 'weekdays have their own row');
+	is($got->{'text'}, 'On weekdays, you usually start dinner around 18:30.', 'the answer names weekdays');
+	$got = help::data_plan_question('what time do I usually start dinner on the weekend');
+	is($seen[-1]{'filters'}[1]{'value'}, 'weekend', 'the weekend has its own row');
+	is($got->{'text'}, 'On weekends, you usually start dinner around 18:30.', 'the answer names the weekend');
 
 	is(help::data_plan_question('what time do I usually start laundry'), undef,
 		'an app the house does not know is left to the model');

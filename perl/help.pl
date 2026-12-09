@@ -3520,37 +3520,78 @@ sub _rule_intent_plan {
 	return { action => 'remember_rule', match => [ $match ], rule => $rule };
 }
 
-# ---- the learned start time ------------------------------------------------
-# "what time do I usually start <app>" reads the time-of-day rollup another
-# change adds. The mean is a value to say, not a plan the browser runs, so the
-# query runs here and only a formatted answer leaves. A missing table, an app
-# the house does not know and an empty read all return undef so the model takes
-# the question.
+# ---- the usual time --------------------------------------------------------
+# "what time do I usually start/have/drink <app>" reads the time-of-day rollup
+# another change adds. The mean is a value to say, not a plan the browser runs,
+# so the query runs here and only a formatted answer leaves. A missing table, an
+# app the house does not know and an empty read all return undef so the model
+# takes the question.
 sub _data_plan_timeofday {
 	my ($norm, %opts) = @_;
 	return undef unless defined $norm && length $norm;
-	my $app_text;
-	if ($norm =~ /(?<![a-z0-9])what time do i (?:usually |normally )?(?:start|begin|have|eat)\s+(.+)$/) {
+	# The verb the person used is kept so the answer says it back: "eat lunch" is
+	# "have lunch", while a shape with no verb ("my usual lunch time") answers as
+	# "your usual lunch time". "go to bed" keeps its preposition.
+	my $verb_re = qr/(?:start|begin|have|eat|do|go\s+to|go|get\s+up|wake\s+up|drink|take|play|read|watch|use|work\s+on|sleep)/;
+	my ($verb, $app_text);
+	if ($norm =~ /(?<![a-z0-9])what\s+time\s+do\s+i\s+(?:(?:usually|normally|typically)\s+)?($verb_re)\s+(.+)$/) {
+		($verb, $app_text) = ($1, $2);
+	}
+	elsif ($norm =~ /(?<![a-z0-9])when\s+do\s+i\s+(?:(?:usually|normally|typically)\s+)?($verb_re)\s+(.+)$/) {
+		($verb, $app_text) = ($1, $2);
+	}
+	elsif ($norm =~ /(?<![a-z0-9])(?:whats|what\s+s|what\s+is)\s+my\s+usual\s+(.+)$/) {
 		$app_text = $1;
 	}
-	elsif ($norm =~ /(?<![a-z0-9])when do i (?:usually |normally )(?:start|begin|have|eat)\s+(.+)$/) {
+	elsif ($norm =~ /(?<![a-z0-9])what\s+time\s+is\s+my\s+usual\s+(.+)$/) {
+		$app_text = $1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])(?:when\s+s|when\s+is)\s+my\s+usual\s+(.+)$/) {
+		$app_text = $1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])my\s+usual\s+time\s+(?:for|to)\s+(.+)$/) {
+		$app_text = $1;
+	}
+	elsif ($norm =~ /(?<![a-z0-9])my\s+usual\s+(.+?)\s+time$/) {
 		$app_text = $1;
 	}
 	else {
 		return undef;
 	}
-	# "on Monday" narrows the read to that weekday's rollup row; without it the
-	# all-rows mean is used.
+	return undef unless defined $app_text && length $app_text;
+	# "on Monday" narrows the read to that weekday's rollup row; weekdays and
+	# weekends have their own rows too. Without one the all-rows mean is used.
 	my $kind = 'all';
 	if ($norm =~ /(?<![a-z0-9])on\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?![a-z0-9])/) {
 		$kind = $1;
 	}
-	$app_text =~ s/(?<![a-z0-9])on\s+(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b.*$//;
-	$app_text =~ s/\s+$//g;
+	elsif ($norm =~ /(?<![a-z0-9])on\s+(?:the\s+)?weekdays?(?![a-z0-9])/) {
+		$kind = 'weekday';
+	}
+	elsif ($norm =~ /(?<![a-z0-9])(?:on\s+(?:the\s+)?weekends?|at\s+the\s+weekend)(?![a-z0-9])/) {
+		$kind = 'weekend';
+	}
+	$app_text =~ s/(?<![a-z0-9])(?:on|at)\s+(?:the\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|weekdays?|weekends?)\b.*$//;
+	# The shape's own words, then the leading article, are not part of the app.
+	$app_text =~ s/^\s*(?:time\s+)?(?:for|to)\s+//;
+	$app_text =~ s/\s+time\s*$//;
+	$app_text =~ s/^(?:a|an|the|my|our|some)\s+//;
+	$app_text =~ s/\s+(?:these\s+days|lately|now|usually|normally|typically|in\s+the\s+(?:morning|afternoon|evening)|at\s+night)\b.*$//;
+	$app_text =~ s/^\s+|\s+$//g;
 	return undef unless length $app_text;
 	my $cols = _data_plan_columns('appointments_timeofday');
 	return undef unless $cols->{'app'} && $cols->{'kind'} && $cols->{'avg_start_min'};
+	# The whole phrase may name an app ("email test"); otherwise the words are
+	# tried longest-first, and an inflected word ("lunches") is read as its base.
 	my $app = _data_plan_app_resolve($app_text);
+	$app = _data_plan_app_resolve_word($app_text) unless defined $app;
+	if (!defined $app) {
+		foreach my $word ( sort { length($b) <=> length($a) } grep { length > 1 } split /\s+/, $app_text ) {
+			$app = _data_plan_app_resolve($word);
+			$app = _data_plan_app_resolve_word($word) unless defined $app;
+			last if defined $app;
+		}
+	}
 	return undef unless defined $app && length $app;
 	my $plan = {
 		table   => 'appointments_timeofday',
@@ -3570,9 +3611,29 @@ sub _data_plan_timeofday {
 	my $total = int($min);
 	my $hh = int($total / 60) % 24;
 	my $mm = $total % 60;
+	my $clock = sprintf('%02d:%02d', $hh, $mm);
+	my $spoken = lc $app;
+	$spoken =~ s/_/ /g;
+	my %say = (
+		start => 'start', begin => 'start', have => 'have', eat => 'have',
+		do => 'do', 'go to' => 'go to', go => 'go to',
+		'get up' => 'get up', 'wake up' => 'wake up',
+		drink => 'drink', take => 'take', play => 'play', read => 'read',
+		watch => 'watch', use => 'use', 'work on' => 'work on', sleep => 'sleep',
+	);
+	my $lead = '';
+	if ($kind =~ /\A(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\z/) {
+		$lead = 'On ' . ucfirst($kind) . ', ';
+	}
+	elsif ($kind eq 'weekday') { $lead = 'On weekdays, '; }
+	elsif ($kind eq 'weekend') { $lead = 'On weekends, '; }
+	my $body = (defined $verb && length $verb)
+		? 'you usually ' . ($say{$verb} // 'do') . ' ' . $spoken . ' around ' . $clock . '.'
+		: 'your usual ' . $spoken . ' time is around ' . $clock . '.';
+	my $text = length $lead ? $lead . $body : ucfirst($body);
 	return {
 		action => 'say',
-		text   => 'You usually start ' . $app . ' around ' . sprintf('%02d:%02d', $hh, $mm) . '.',
+		text   => $text,
 		final  => 1,
 	};
 }
@@ -3582,8 +3643,8 @@ sub _data_plan_timeofday {
 # the house does not know, a question naming no period or two periods, and a
 # duration question whose rollup is not in the catalog all return undef so the
 # model takes the turn. Three reads carry their own answer instead of a plan and
-# return `{ action => 'say', ... }`: the learned start time, the last time an app
-# ran, and a span. `only => 'timeofday'` asks for just the start-time branch.
+# return `{ action => 'say', ... }`: the usual time, the last time an app ran,
+# and a span. `only => 'timeofday'` asks for just the usual-time branch.
 sub data_plan_question {
 	my ($question, %opts) = @_;
 	return undef unless defined $question && length "$question";
