@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Office/Store.pm lib/JawnOS/Office/Csv.pm lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm public/js/manager/office/04_sheet.js perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Office/Store.pm lib/JawnOS/Office/Csv.pm lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm public/js/manager/office.js public/js/manager/office/04_sheet.js public/js/manager/office/06_grid.js templates/apps/office_app.html.ep perl/help/topics_apps.pl
 # covers:    Office phase 2 first slice - the document core: house documents
 #            with version-checked saves, conflict copies on a stale save,
 #            restore, revisions, and a CSV import/export round-trip through
@@ -259,6 +259,48 @@ is( office_call(99968, { uuid => 'no-such-document', format => 'csv' })->{'statu
 		'the preview route serves a CSV as text/csv' );
 }
 
+# --- the documents list, save caps and cell text --------------------------------
+my $writer = office_call(99964, {
+	uuid => '', kind => 'writer', title => 'Note',
+	model => encode_json({ schema => 1, blocks => [] }),
+});
+is( $writer->{'json'}->{'status'}, 'ok', 'a writer document can be created beside sheets' );
+my $writer_uuid = $writer->{'json'}->{'uuid'} || '';
+
+my $list = office_call(99969, { kind => 'sheet' });
+is( $list->{'json'}->{'status'}, 'ok', 'the documents list answers ok' );
+my @listed_uuids = map { $_->{'uuid'} } @{ $list->{'json'}->{'documents'} || [] };
+ok( grep { $_ eq $uuid } @listed_uuids, 'the sheet list carries the saved budget' );
+ok( grep { $_ eq $import_uuid } @listed_uuids, 'and the imported sheet' );
+ok( !grep { $_ eq $writer_uuid } @listed_uuids, 'but not the writer document' );
+my $listed_with_model = grep { exists $_->{'model'} } @{ $list->{'json'}->{'documents'} || [] };
+ok( !$listed_with_model, 'list rows carry no model' );
+is( office_call(99969, { kind => 'banana' })->{'status'}, 400, 'an unknown list kind is refused' );
+
+my $too_many_rows = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Huge',
+	model => office_model([ map { ['x'] } 1 .. 50001 ]),
+});
+is( $too_many_rows->{'status'}, 413, 'a save over the row cap is refused' );
+my $too_many_cols = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Wide',
+	model => office_model([ [ map { 'x' } 1 .. 501 ] ]),
+});
+is( $too_many_cols->{'status'}, 413, 'a save over the column cap is refused' );
+
+is( JawnOS::Office::Csv::office_csv_cell_text({ v => '42', f => '=SUM(A1:A2)' }), '42',
+	'an object cell exports its cached value' );
+is( JawnOS::Office::Csv::office_csv_cell_text('plain'), 'plain', 'a string cell is itself' );
+is( JawnOS::Office::Csv::office_csv_cell_text([ 1, 2 ]), '', 'an array cell is blank' );
+my $mixed = JawnOS::Office::Store::office_document_create({
+	kind => 'sheet', title => 'Mixed',
+	model => { schema => 1, sheets => [ { name => 'S', rows => [ [ { v => '42', f => '=SUM(A1:A2)' }, 'plain' ] ] } ] },
+});
+ok( $mixed->{'ok'}, 'a mixed-cell document is stored' );
+my $mixed_export = office_call(99968, { uuid => $mixed->{'uuid'}, format => 'csv' });
+is( $mixed_export->{'json'}->{'data'}, "42,plain\n",
+	'and its export carries the cached value, not a blank' );
+
 # --- the client, routes, schema and help pin the slice --------------------------
 my $js = js_source('public/js/manager/office.js');
 like( $js, qr/function officeSheetImport\(/, 'the sheet bar can import' );
@@ -266,9 +308,17 @@ like( $js, qr{/manager/office_app/import}, 'through the import route' );
 like( $js, qr/function officeSheetExport\(/, 'and export the imported document' );
 like( $js, qr{/manager/office_app/export}, 'through the export route' );
 like( $js, qr/Import CSV/, 'the Import CSV control is labelled' );
+like( $js, qr/function officeGridLoadDocument\(/, 'the grid loads a house document' );
+like( $js, qr/function officeGridSave\(/, 'the grid saves debounced and manually' );
+like( $js, qr/function officeGridClose\(/, 'the grid state resets with the preview' );
+like( $js, qr/function officeGridWindow\(/, 'the grid window maths is one pure function' );
+like( $js, qr{/manager/office_app/documents}, 'the saved-sheets picker reads the list route' );
+like( $js, qr/office_sheet_reload/, 'a conflict reload control exists' );
+like( $js, qr/jawnosT\('Preview'\)/, 'the Preview mode button is labelled' );
+like( $js, qr/jawnosT\('Saved sheets'\)/, 'the saved-sheets picker is labelled' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-for my $row (qw(99963 99964 99965 99966 99967 99968)) {
+for my $row (qw(99963 99964 99965 99966 99967 99968 99969)) {
 	like( $routes, qr/\[$row,/, "route $row is registered" );
 }
 like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,
@@ -277,5 +327,11 @@ like( read_file("$root/lib/JawnOS/Domain/Migrations.pm"), qr/create table if not
 	'the migration carries office_document' );
 like( read_file("$root/perl/help/topics_apps.pl"), qr/'Import CSV', 'Import TSV', 'Export CSV', 'Export TSV'/,
 	'the help topic names the new controls' );
+for my $control (qw(Preview Edit Save Reload)) {
+	like( read_file("$root/perl/help/topics_apps.pl"), qr/'$control'/,
+		"the help topic names the $control control" );
+}
+like( read_file("$root/perl/help/topics_apps.pl"), qr/'Saved sheets'/,
+	'the help topic names the saved-sheets picker' );
 
 done_testing();

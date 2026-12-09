@@ -73,6 +73,18 @@ sub office_csv_parse {
 	return \@rows;
 }
 
+# Plain string cells stay strings forever; object cells display their cached
+# v (docs/office-roadmap.md §6.3/§6.4 will use schema 2 later).
+sub office_csv_cell_text {
+	my ($cell) = @_;
+	return '' unless defined $cell;
+	if (ref $cell eq 'HASH') {
+		return (defined $cell->{v} && !ref $cell->{v}) ? "$cell->{v}" : '';
+	}
+	return '' if ref $cell;
+	return "$cell";
+}
+
 sub office_csv_generate {
 	my ($rows, $delimiter) = @_;
 	$delimiter = ',' unless defined $delimiter && !ref $delimiter && length $delimiter;
@@ -82,7 +94,7 @@ sub office_csv_generate {
 		my @cells;
 		my $cells = ref $row eq 'ARRAY' ? $row : [];
 		for my $cell (@{ $cells }) {
-			my $value = (defined $cell && !ref $cell) ? "$cell" : '';
+			my $value = office_csv_cell_text($cell);
 			if ($value =~ /[\Q$delimiter\E"\r\n]/) {
 				$value =~ s/"/""/g;
 				$value = '"' . $value . '"';

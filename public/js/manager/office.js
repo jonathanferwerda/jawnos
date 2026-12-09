@@ -4,6 +4,7 @@
    03_docx.js
    04_sheet.js
    05_events.js
+   06_grid.js
 [[/js-split]] */
 // The Office app. Phase 1 previews Word and spreadsheet files read-only. A PDF
 // is drawn by PDF.js and can be marked up, have its form fields filled, and have
@@ -155,6 +156,7 @@ function officePreviewBody() {
 
 function officePreviewLoad(file, type, surface, name, size) {
 	officePdfRelease();
+	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	officeSelected = {
 		file: file || '',
 		type: type || 'office',

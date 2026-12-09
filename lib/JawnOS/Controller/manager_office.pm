@@ -377,6 +377,36 @@ sub action_99964 {
 		$office_fail->($c, 400, 'invalid', 'a spreadsheet model needs a sheets list');
 		return;
 	}
+	if ($effective_kind eq 'sheet') {
+		my $total_rows = 0;
+		my $total_cells = 0;
+		for my $sheet (@{ $model->{'sheets'} }) {
+			unless (ref $sheet eq 'HASH' && ref $sheet->{'rows'} eq 'ARRAY') {
+				$office_fail->($c, 400, 'invalid', 'each sheet needs a rows list');
+				return;
+			}
+			$total_rows += scalar @{ $sheet->{'rows'} };
+			if ($total_rows > 50000) {
+				$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+				return;
+			}
+			for my $row (@{ $sheet->{'rows'} }) {
+				unless (ref $row eq 'ARRAY') {
+					$office_fail->($c, 400, 'invalid', 'each row needs a cells list');
+					return;
+				}
+				if (scalar @{ $row } > 500) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				$total_cells += scalar @{ $row };
+				if ($total_cells > 1000000) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+			}
+		}
+	}
 	unless (length $uuid) {
 		my $source = $c->param('source') // '';
 		$source = 'new' unless !ref $source && $source =~ /^(?:new|file|attachment|email|import)$/;
@@ -653,6 +683,22 @@ sub action_99968 {
 		filename => $filename,
 		data     => $data,
 	});
+}
+
+# GET /manager/office_app/documents — the house document list for reopening.
+sub action_99969 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $kind = $c->param('kind') // '';
+	if (ref $kind || (length $kind && $kind !~ /^(?:writer|sheet|slides)$/)) {
+		$office_fail->($c, 400, 'invalid', 'kind must be writer, sheet or slides');
+		return;
+	}
+	my $documents = JawnOS::Office::Store::office_document_list(length $kind ? { kind => $kind } : {});
+	$c->render(json => { status => 'ok', documents => $documents });
 }
 
 1;

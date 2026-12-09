@@ -104,6 +104,24 @@
 	#office table.office_sheet td { border: 1px solid var(--line); padding: 2px 5px; white-space: pre; }
 	#office table.office_sheet tr:first-child td { font-weight: 600; background: var(--panel-2, var(--panel)); }
 	#office .office_note { padding: 6px 8px; font-size: 12px; opacity: .7; }
+	#office .office_sheet_tabs button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	#office .office_sheet_tabs.office_grid_mode button[data-sheet] { display: none; }
+	#office .office_sheet_tabs select.office_sheet_docs { font: inherit; border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 6px; max-width: 14em; }
+	#office #office_grid_mount { height: 100%; display: flex; flex-direction: column; min-height: 0; box-sizing: border-box; }
+	#office .office_grid_toolbar { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+	#office .office_grid_sheet_tab { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_grid_sheet_tab.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_grid_scroll { overflow: auto; height: 100%; position: relative; flex: 1 1 auto; min-height: 0; outline: none; background: var(--panel); }
+	#office .office_grid_canvas { position: relative; }
+	#office .office_grid_corner { position: absolute; z-index: 3; box-sizing: border-box; background: var(--panel-2, var(--panel)); border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+	#office .office_grid_header_pane { position: absolute; z-index: 2; box-sizing: border-box; overflow: hidden; background: var(--panel-2, var(--panel)); border-bottom: 1px solid var(--line); }
+	#office .office_grid_gutter_pane { position: absolute; z-index: 2; box-sizing: border-box; overflow: hidden; background: var(--panel-2, var(--panel)); border-right: 1px solid var(--line); }
+	#office .office_grid_cells_pane { position: absolute; z-index: 1; }
+	#office .office_grid_header_cell { position: absolute; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-align: center; color: var(--ink); opacity: .75; font-size: 11px; line-height: 24px; border-right: 1px solid var(--line); }
+	#office .office_grid_gutter_cell { position: absolute; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-align: center; color: var(--ink); opacity: .75; font-size: 11px; line-height: 32px; border-bottom: 1px solid var(--line); }
+	#office .office_grid_cell { position: absolute; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; padding: 5px 6px; box-sizing: border-box; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line); font-size: 12px; background: var(--panel); color: var(--ink); cursor: var(--jawnos-cursor-text, text); touch-action: manipulation; }
+	#office .office_grid_cell.selected { outline: 2px solid var(--accent, #3b7ddd); outline-offset: -2px; background: var(--panel-2, var(--panel)); }
+	#office .office_grid_editor { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--accent, #3b7ddd); background: var(--panel); color: var(--ink); padding: 4px 5px; font: inherit; font-size: 14px; }
 	#office .office_unavailable { padding: 18px; max-width: 46em; line-height: 1.5; }
 	#office .office_side {
 		flex: 0 0 250px; min-width: 0; display: flex; flex-direction: column; gap: 4px;

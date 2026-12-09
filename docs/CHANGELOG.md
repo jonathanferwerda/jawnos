@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4991 - office: the editable virtualised spreadsheet grid
 - v0.1.4990 - appointments: never let a document id break the timeline poll
 - v0.1.4989 - office: phase 2 document core and CSV round-trip
 - v0.1.4988 - music video: claim the engine before start and keep a parked replan's playhead

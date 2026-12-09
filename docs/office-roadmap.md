@@ -3,8 +3,8 @@
 **Status:** under way, 2026-12-09. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
 Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
 forms, reorders pages and saves a copy. Phase 2's first slice — the document core with
-version-checked saves and a CSV import/export round-trip — is in the tree; the grid and the
-formula engine follow. The PPTX preview is Phase 4.
+version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
+virtualised grid has landed on top; the formula engine follows. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -547,6 +547,20 @@ through the real actions. Open in this slice: a revision read by version returns
 row at that version (a conflict copy shares its base version), the editable virtualised grid,
 the formula engine, `.xlsx` import/export, on-disk exports, and the import/export reports.
 
+**Grid slice in the tree (2026-12-09): the editable spreadsheet grid.** A house spreadsheet
+document opens in a virtualised grid (`public/js/manager/office/06_grid.js`): only a window of
+rows/columns around the viewport is in the DOM over a spacer canvas at fixed pitch, with one
+reused cell editor, arrow/Enter/Tab editing, and the blank row/column beyond the data editable.
+Import switches straight into Edit; Preview toggles back to the loose-file table. Saves are
+whole-model, debounced (plus a manual Save), single-flight and version-checked: a 409 latches
+autosave, keeps the local cells, and offers Reload, with the refused copy already stored as a
+conflict revision. Saved sheets reopen from the Saved sheets picker (route 99969 lists house
+documents). Cells are verbatim text — `=…` is not calculated yet — and the save route now
+enforces the import caps as workbook totals. Still open: the formula engine, styles/number
+formats/merged cells/freeze/resize, paste-distribution, `.xlsx` import into the grid, on-disk
+exports, and the import/export reports. The grid maths and save flow are pinned in
+`t/office-phase2.t`; scroll feel on phone WebView still wants a real-device glance.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -687,8 +701,8 @@ t/office-revisions.t                     version checks and conflicts
 2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
-3. **Phase 2's document core and CSV round-trip are in the tree** (see the Phase 2 first-slice
-   note). Next in Phase 2: the editable grid, the formula engine, and `.xlsx` import/export;
+3. **Phase 2's document core, CSV round-trip and editable grid are in the tree** (see the
+   Phase 2 slice notes). Next in Phase 2: the formula engine and `.xlsx` import/export;
    Writer follows with the fidelity contract.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice

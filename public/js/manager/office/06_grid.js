@@ -1,0 +1,799 @@
+// --- the spreadsheet grid: edit a house sheet document in place -------------
+// The model is the server's {schema:1, sheets:[{name, rows:[[cell]]}]} with
+// the rows kept as the live arrays the document arrived in. Only the cells
+// near the scroll position are in the DOM: officeGridWindow picks that slice
+// and officeGridRenderPanes draws it (with overscan). Saves are version-
+// checked and single-flight: edits mark the state dirty, an autosave follows
+// a couple of seconds later, and a 409 keeps the local copy as a conflict
+// (nothing is overwritten) until Reload fetches the saved version again.
+// officeSheetDocument is owned by 04_sheet.js; this part may assign it.
+
+var officeSheetEdit = null; // {uuid, version, title, model, activeSheet, dirty, saving, queued, conflict, dirtySince, saveTimer, activeCell:{r,c}, editing:bool}
+var officeGridRowH = 32;
+var officeGridColW = 112;
+var officeGridGutterW = 48;
+var officeGridHeaderH = 24;
+var officeGridWin = null;
+var officeGridFrame = 0;
+var officeGridPendingSaveCallbacks = [];
+var officeGridResetScroll = false;
+
+function officeGridCellText(cell) {
+	if (typeof cell === 'string') { return cell; }
+	if (cell && typeof cell === 'object') { return cell.v ? String(cell.v) : ''; }
+	return '';
+}
+
+function officeGridColumnLabel(col) {
+	var n = (Number(col) || 0) + 1;
+	var label = '';
+	while (n > 0) {
+		label = String.fromCharCode(65 + ((n - 1) % 26)) + label;
+		n = Math.floor((n - 1) / 26);
+	}
+	return label || 'A';
+}
+
+// Trim trailing empty cells from every row and trailing all-empty rows from
+// every sheet, in place (the live model is what goes on the wire).
+function officeGridTrimModel(model) {
+	if (!model || !Array.isArray(model.sheets)) { return model; }
+	model.sheets.forEach(function(sheet) {
+		if (!sheet || !Array.isArray(sheet.rows)) { return; }
+		sheet.rows.forEach(function(row) {
+			if (!Array.isArray(row)) { return; }
+			while (row.length && officeGridCellText(row[row.length - 1]) === '') { row.pop(); }
+		});
+		while (sheet.rows.length) {
+			var last = sheet.rows[sheet.rows.length - 1];
+			if (!Array.isArray(last) || !last.length || last.every(function(cell) { return officeGridCellText(cell) === ''; })) {
+				sheet.rows.pop();
+			}
+			else { break; }
+		}
+	});
+	return model;
+}
+
+// The slice of rows/cols to draw for a scroll position. endRow/endCol are
+// exclusive (slice-style), startRow/startCol inclusive.
+function officeGridWindow(scrollTop, scrollLeft, clientH, clientW, rowCount, colCount) {
+	var top = Math.max(0, Number(scrollTop) || 0);
+	var left = Math.max(0, Number(scrollLeft) || 0);
+	var h = Math.max(0, Number(clientH) || 0);
+	var w = Math.max(0, Number(clientW) || 0);
+	var rows = Math.max(0, Math.floor(Number(rowCount) || 0));
+	var cols = Math.max(0, Math.floor(Number(colCount) || 0));
+	if (!rows || !cols) { return { startRow: 0, endRow: 0, startCol: 0, endCol: 0 }; }
+	var firstRow = Math.floor(top / officeGridRowH);
+	var lastRow = Math.ceil((top + h) / officeGridRowH);
+	var firstCol = Math.floor(left / officeGridColW);
+	var lastCol = Math.ceil((left + w) / officeGridColW);
+	var startRow = Math.max(0, firstRow - 6);
+	var startCol = Math.max(0, firstCol - 2);
+	if (startRow > rows - 1) { startRow = rows - 1; }
+	if (startCol > cols - 1) { startCol = cols - 1; }
+	var endRow = Math.min(rows, lastRow + 6);
+	var endCol = Math.min(cols, lastCol + 2);
+	if (endRow < startRow) { endRow = startRow; }
+	if (endCol < startCol) { endCol = startCol; }
+	return { startRow: startRow, endRow: endRow, startCol: startCol, endCol: endCol };
+}
+
+function officeGridActiveSheet() {
+	var state = officeSheetEdit;
+	if (!state || !state.model || !Array.isArray(state.model.sheets) || !state.model.sheets.length) { return null; }
+	if (typeof state.activeSheet !== 'number' || state.activeSheet < 0 || state.activeSheet >= state.model.sheets.length) {
+		state.activeSheet = 0;
+	}
+	return state.model.sheets[state.activeSheet];
+}
+
+function officeGridSheetWidth(sheet) {
+	var width = 0;
+	var rows = (sheet && Array.isArray(sheet.rows)) ? sheet.rows : [];
+	for (var i = 0; i < rows.length; i++) {
+		if (Array.isArray(rows[i])) { width = Math.max(width, rows[i].length); }
+	}
+	return width;
+}
+
+// Dimensions of the sheet on screen, counting the one blank row below the
+// data rows (typing there grows the model) and any column the selection has
+// already moved into.
+function officeGridDims() {
+	var sheet = officeGridActiveSheet();
+	var rows = (sheet && Array.isArray(sheet.rows)) ? sheet.rows : [];
+	var cell = (officeSheetEdit && officeSheetEdit.activeCell) || { r: 0, c: 0 };
+	return {
+		sheet: sheet,
+		rows: rows,
+		width: officeGridSheetWidth(sheet),
+		rowCount: rows.length + 1,
+		colCount: Math.max(1, officeGridSheetWidth(sheet), (Number(cell.c) || 0) + 1)
+	};
+}
+
+function officeGridCancelFrame() {
+	if (officeGridFrame) {
+		try { if (typeof cancelAnimationFrame == 'function') { cancelAnimationFrame(officeGridFrame); } } catch (e) {}
+		try { clearTimeout(officeGridFrame); } catch (e) {}
+		officeGridFrame = 0;
+	}
+}
+
+// Drop the grid state without saving. Callers that need the edits kept commit
+// and flush (officeGridCommitActive / officeGridSave) before calling this.
+function officeGridClose() {
+	if (officeSheetEdit && officeSheetEdit.saveTimer) {
+		clearTimeout(officeSheetEdit.saveTimer);
+	}
+	officeGridCancelFrame();
+	officeGridWin = null;
+	officeGridPendingSaveCallbacks = [];
+	officeGridResetScroll = false;
+	officeSheetEdit = null;
+}
+
+function officeGridLoadDocument(uuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (!uuid) {
+		officeStatus(jawnosT('The saved sheet could not be loaded.'), true);
+		done(false);
+		return;
+	}
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'GET',
+		dataType: 'json',
+		data: { uuid: uuid },
+		success: function(response) {
+			var doc = (response && response.document) || {};
+			var model = response && response.model;
+			if (!response || (response.status && response.status !== 'ok') || !model || !Array.isArray(model.sheets) || !model.sheets.length) {
+				officeStatus((response && response.error) || jawnosT('The saved sheet could not be loaded.'), true);
+				done(false);
+				return;
+			}
+			model.sheets.forEach(function(sheet, i) {
+				if (!sheet || typeof sheet !== 'object') { return; }
+				if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
+				sheet.rows.forEach(function(row, r) {
+					if (!Array.isArray(row)) { sheet.rows[r] = []; }
+				});
+				if (typeof sheet.name !== 'string' || !sheet.name) {
+					sheet.name = (sheet.name !== undefined && sheet.name !== null && sheet.name !== '') ? String(sheet.name) : ('Sheet ' + (i + 1));
+				}
+			});
+			// A fresh document replaces any grid state (and its timers).
+			officeGridClose();
+			officeSheetEdit = {
+				uuid: doc.uuid || uuid,
+				version: doc.version !== undefined ? doc.version : (response.version !== undefined ? response.version : ''),
+				title: doc.title || '',
+				model: model,
+				activeSheet: 0,
+				dirty: false,
+				saving: false,
+				queued: false,
+				queuedDirty: false,
+				conflict: false,
+				dirtySince: null,
+				saveTimer: null,
+				activeCell: { r: 0, c: 0 },
+				editing: false
+			};
+			if (typeof officeSheetDocument !== 'undefined') { officeSheetDocument = officeSheetEdit.uuid; }
+			var picker = $('.office_sheet_docs');
+			if (picker.length) { picker.val(officeSheetEdit.uuid); }
+			done(true);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The saved sheet could not be loaded.');
+			officeStatus(message, true);
+			done(false);
+		}
+	});
+}
+
+function officeGridClearSaveTimer(state) {
+	if (state && state.saveTimer) {
+		clearTimeout(state.saveTimer);
+		state.saveTimer = null;
+	}
+}
+
+function officeGridScheduleSave() {
+	var state = officeSheetEdit;
+	if (!state || state.conflict || state.saving || !state.dirty) { return; }
+	officeGridClearSaveTimer(state);
+	if (state.dirtySince && Date.now() - state.dirtySince >= 10000) {
+		officeGridSave(false);
+		return;
+	}
+	state.saveTimer = setTimeout(function() {
+		if (officeSheetEdit === state) {
+			state.saveTimer = null;
+			officeGridSave(false);
+		}
+	}, 2000);
+}
+
+function officeGridMarkDirty() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	state.dirty = true;
+	if (state.saving) {
+		state.queued = true;
+		state.queuedDirty = true;
+		return;
+	}
+	if (!state.dirtySince) { state.dirtySince = Date.now(); }
+	if (state.conflict) { return; }
+	officeGridScheduleSave();
+}
+
+function officeGridSaveButton(enabled) {
+	var button = $('.office_sheet_save');
+	if (!button.length) { return; }
+	if (enabled && typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') {
+		button.prop('disabled', true);
+		return;
+	}
+	button.prop('disabled', !enabled);
+}
+
+function officeGridCallSaveCallbacks(callbacks, value) {
+	(callbacks || []).forEach(function(cb) {
+		try { cb(value); } catch (e) {}
+	});
+}
+
+function officeGridSaveFailed(state, callbacks, message, isConflict) {
+	state.saving = false;
+	state.queued = false;
+	state.queuedDirty = false;
+	if (isConflict) {
+		state.conflict = true;
+		officeGridClearSaveTimer(state);
+		$('.office_sheet_reload').show();
+	}
+	officeGridSaveButton(true);
+	officeStatus(message, true);
+	officeGridCallSaveCallbacks(callbacks, false);
+}
+
+// Save the live model as the next version. manual is true for the Save button
+// and for a flush before Export; an autosave (manual false) on a clean sheet
+// is a no-op that still answers its callback. onDone(ok) always fires, except
+// that a caller arriving while a save is in flight is queued behind it (and
+// behind the follow-up save its edits ask for) rather than answered early.
+function officeGridSave(manual, onDone) {
+	if (typeof manual == 'function') { onDone = manual; manual = true; }
+	if (manual === undefined) { manual = true; }
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var state = officeSheetEdit;
+	if (!state) { done(false); return; }
+	if (state.conflict) { done(false); return; }
+	if (state.saving) {
+		officeGridPendingSaveCallbacks.push(done);
+		if (state.dirty) { state.queued = true; state.queuedDirty = true; }
+		return;
+	}
+	if (!manual && !state.dirty) { done(true); return; }
+	var callbacks = officeGridPendingSaveCallbacks;
+	officeGridPendingSaveCallbacks = [];
+	callbacks.push(done);
+	state.saving = true;
+	state.queued = false;
+	officeGridSaveButton(false);
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			uuid: state.uuid,
+			version: state.version,
+			kind: 'sheet',
+			title: state.title || '',
+			model: JSON.stringify(officeGridTrimModel(state.model)),
+			summary: 'grid save'
+		},
+		success: function(response) {
+			if (officeSheetEdit !== state) {
+				officeGridCallSaveCallbacks(callbacks.concat(officeGridPendingSaveCallbacks), false);
+				officeGridPendingSaveCallbacks = [];
+				return;
+			}
+			if (response && response.status === 'conflict') {
+				var all = callbacks.concat(officeGridPendingSaveCallbacks);
+				officeGridPendingSaveCallbacks = [];
+				officeGridSaveFailed(state, all, response.error || jawnosT('This sheet changed elsewhere; reload to fetch the saved version.'), true);
+				return;
+			}
+			if (!response || (response.status && response.status !== 'ok')) {
+				var failed = callbacks.concat(officeGridPendingSaveCallbacks);
+				officeGridPendingSaveCallbacks = [];
+				officeGridSaveFailed(state, failed, (response && response.error) || jawnosT('The sheet could not be saved.'), false);
+				return;
+			}
+			state.version = response.version !== undefined ? response.version : state.version;
+			state.saving = false;
+			var queuedDirty = !!state.queuedDirty;
+			state.queued = false;
+			state.queuedDirty = false;
+			var waiting = callbacks.concat(officeGridPendingSaveCallbacks);
+			officeGridPendingSaveCallbacks = [];
+			officeGridSaveButton(true);
+			officeStatus(jawnosT('Saved.'));
+			if (queuedDirty) {
+				// Edits landed while this save was in flight: they are dirty
+				// again, so schedule the next flight and keep the waiting
+				// callers queued behind it.
+				state.dirty = true;
+				officeGridPendingSaveCallbacks = waiting;
+				officeGridScheduleSave();
+			}
+			else {
+				state.dirty = false;
+				state.dirtySince = null;
+				officeGridCallSaveCallbacks(waiting, true);
+			}
+		},
+		error: function(xhr) {
+			if (officeSheetEdit !== state) {
+				officeGridCallSaveCallbacks(callbacks.concat(officeGridPendingSaveCallbacks), false);
+				officeGridPendingSaveCallbacks = [];
+				return;
+			}
+			var data = xhr && xhr.responseJSON;
+			var all = callbacks.concat(officeGridPendingSaveCallbacks);
+			officeGridPendingSaveCallbacks = [];
+			if ((xhr && xhr.status === 409) || (data && data.status === 'conflict')) {
+				officeGridSaveFailed(state, all, (data && data.error) || jawnosT('This sheet changed elsewhere; reload to fetch the saved version.'), true);
+			}
+			else {
+				officeGridSaveFailed(state, all, (data && data.error) || jawnosT('The sheet could not be saved.'), false);
+			}
+		}
+	});
+}
+
+function officeGridReload() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	officeGridLoadDocument(state.uuid, function(ok) {
+		if (!ok) { return; }
+		$('.office_sheet_reload').hide();
+		officeGridSaveButton(typeof officeSheetMode === 'undefined' || !officeSheetMode || officeSheetMode === 'edit');
+		officeGridRender();
+		officeStatus(jawnosT('Reloaded the saved version.'));
+	});
+}
+
+function officeGridPositionEditor() {
+	var state = officeSheetEdit;
+	var editor = $('#office_grid_mount .office_grid_editor');
+	if (!state || !editor.length) { return; }
+	var cell = state.activeCell || { r: 0, c: 0 };
+	editor.css({
+		left: (officeGridGutterW + (Number(cell.c) || 0) * officeGridColW) + 'px',
+		top: (officeGridHeaderH + (Number(cell.r) || 0) * officeGridRowH) + 'px',
+		width: officeGridColW + 'px',
+		height: officeGridRowH + 'px'
+	});
+}
+
+function officeGridPositionPanes(win, scrollTop, scrollLeft) {
+	var mount = $('#office_grid_mount');
+	if (!mount.length || !win) { return; }
+	mount.find('.office_grid_header_pane').css({
+		left: (officeGridGutterW + win.startCol * officeGridColW) + 'px',
+		top: scrollTop + 'px',
+		width: ((win.endCol - win.startCol) * officeGridColW) + 'px',
+		height: officeGridHeaderH + 'px'
+	});
+	mount.find('.office_grid_gutter_pane').css({
+		left: scrollLeft + 'px',
+		top: (officeGridHeaderH + win.startRow * officeGridRowH) + 'px',
+		width: officeGridGutterW + 'px',
+		height: ((win.endRow - win.startRow) * officeGridRowH) + 'px'
+	});
+	mount.find('.office_grid_corner').css({
+		left: scrollLeft + 'px',
+		top: scrollTop + 'px',
+		width: officeGridGutterW + 'px',
+		height: officeGridHeaderH + 'px'
+	});
+	mount.find('.office_grid_cells_pane').css({
+		left: (officeGridGutterW + win.startCol * officeGridColW) + 'px',
+		top: (officeGridHeaderH + win.startRow * officeGridRowH) + 'px',
+		width: ((win.endCol - win.startCol) * officeGridColW) + 'px',
+		height: ((win.endRow - win.startRow) * officeGridRowH) + 'px'
+	});
+}
+
+function officeGridResizeCanvas() {
+	var canvas = $('#office_grid_mount .office_grid_canvas');
+	if (!canvas.length) { return; }
+	var dims = officeGridDims();
+	if (!dims.sheet) { return; }
+	canvas.css({
+		width: (officeGridGutterW + dims.colCount * officeGridColW) + 'px',
+		height: (officeGridHeaderH + dims.rowCount * officeGridRowH) + 'px'
+	});
+}
+
+function officeGridRenderPanes() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var mount = $('#office_grid_mount');
+	if (!mount.length) { return; }
+	var scroll = mount.find('.office_grid_scroll');
+	if (!scroll.length) { return; }
+	var dims = officeGridDims();
+	if (!dims.sheet) { return; }
+	var scrollTop = scroll.scrollTop() || 0;
+	var scrollLeft = scroll.scrollLeft() || 0;
+	var clientH = (scroll[0] && scroll[0].clientHeight) || 400;
+	var clientW = (scroll[0] && scroll[0].clientWidth) || 600;
+	var win = officeGridWindow(scrollTop, scrollLeft, clientH, clientW, dims.rowCount, dims.colCount);
+	officeGridWin = win;
+	officeGridResizeCanvas();
+	officeGridPositionPanes(win, scrollTop, scrollLeft);
+	var header = mount.find('.office_grid_header_pane').empty();
+	for (var c = win.startCol; c < win.endCol; c++) {
+		$('<div class="office_grid_header_cell"></div>')
+			.text(officeGridColumnLabel(c))
+			.css({ left: ((c - win.startCol) * officeGridColW) + 'px', top: '0px', width: officeGridColW + 'px', height: officeGridHeaderH + 'px' })
+			.appendTo(header);
+	}
+	var gutter = mount.find('.office_grid_gutter_pane').empty();
+	for (var r = win.startRow; r < win.endRow; r++) {
+		$('<div class="office_grid_gutter_cell"></div>')
+			.text(String(r + 1))
+			.css({ left: '0px', top: ((r - win.startRow) * officeGridRowH) + 'px', width: officeGridGutterW + 'px', height: officeGridRowH + 'px' })
+			.appendTo(gutter);
+	}
+	var active = state.activeCell || { r: 0, c: 0 };
+	var pane = mount.find('.office_grid_cells_pane').empty();
+	for (var rr = win.startRow; rr < win.endRow; rr++) {
+		var row = dims.rows[rr] || [];
+		for (var cc = win.startCol; cc < win.endCol; cc++) {
+			var cellValue = Array.isArray(row) ? officeGridCellText(row[cc]) : '';
+			var cell = $('<div class="office_grid_cell"></div>')
+				.text(cellValue)
+				.attr({ 'data-r': rr, 'data-c': cc, tabindex: '-1' })
+				.toggleClass('selected', rr === active.r && cc === active.c)
+				.css({
+					left: ((cc - win.startCol) * officeGridColW) + 'px',
+					top: ((rr - win.startRow) * officeGridRowH) + 'px',
+					width: officeGridColW + 'px',
+					height: officeGridRowH + 'px'
+				});
+			pane.append(cell);
+		}
+	}
+	officeGridPositionEditor();
+}
+
+function officeGridOnScroll() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var mount = $('#office_grid_mount');
+	var scroll = mount.find('.office_grid_scroll');
+	if (!scroll.length) { return; }
+	var scrollTop = scroll.scrollTop() || 0;
+	var scrollLeft = scroll.scrollLeft() || 0;
+	var dims = officeGridDims();
+	var clientH = (scroll[0] && scroll[0].clientHeight) || 400;
+	var clientW = (scroll[0] && scroll[0].clientWidth) || 600;
+	var win = officeGridWindow(scrollTop, scrollLeft, clientH, clientW, dims.rowCount, dims.colCount);
+	var prev = officeGridWin;
+	if (prev && win.startRow === prev.startRow && win.endRow === prev.endRow && win.startCol === prev.startCol && win.endCol === prev.endCol) {
+		// Same slice: the frozen panes still follow the scroll position.
+		officeGridPositionPanes(prev, scrollTop, scrollLeft);
+		return;
+	}
+	// Anchor on the row (and column) at the top of the slice before swapping
+	// the panes, then put the scroll position back exactly where it was, so
+	// redrawing the window never shifts what is on screen.
+	var anchorRow = prev ? prev.startRow : win.startRow;
+	var anchorCol = prev ? prev.startCol : win.startCol;
+	var anchorOffset = scrollTop - (officeGridHeaderH + anchorRow * officeGridRowH);
+	var anchorColOffset = scrollLeft - (officeGridGutterW + anchorCol * officeGridColW);
+	officeGridRenderPanes();
+	scroll.scrollTop(officeGridHeaderH + anchorRow * officeGridRowH + anchorOffset);
+	scroll.scrollLeft(officeGridGutterW + anchorCol * officeGridColW + anchorColOffset);
+}
+
+function officeGridScheduleRenderPanes() {
+	if (officeGridFrame) { return; }
+	var raf = null;
+	if (typeof window !== 'undefined' && window.requestAnimationFrame) {
+		raf = function(fn) { return window.requestAnimationFrame(fn); };
+	}
+	else {
+		raf = function(fn) { return setTimeout(fn, 16); };
+	}
+	officeGridFrame = raf(function() {
+		officeGridFrame = 0;
+		officeGridOnScroll();
+	});
+}
+
+function officeGridRender() {
+	var state = officeSheetEdit;
+	if (!state || !state.model || !Array.isArray(state.model.sheets)) { return; }
+	var mount = $('#office_grid_mount');
+	if (!mount.length) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	var oldScroll = mount.find('.office_grid_scroll');
+	var oldTop = oldScroll.length ? (oldScroll.scrollTop() || 0) : 0;
+	var oldLeft = oldScroll.length ? (oldScroll.scrollLeft() || 0) : 0;
+	if (officeGridResetScroll) {
+		oldTop = 0;
+		oldLeft = 0;
+		officeGridResetScroll = false;
+	}
+	officeGridWin = null;
+	mount.empty();
+	var toolbar = $('<div class="office_grid_toolbar"></div>');
+	state.model.sheets.forEach(function(sheet, i) {
+		$('<button class="hover office_grid_sheet_tab"></button>')
+			.text((sheet && sheet.name) || ('Sheet ' + (i + 1)))
+			.attr('data-sheet-index', i)
+			.toggleClass('active', i === state.activeSheet)
+			.appendTo(toolbar);
+	});
+	var dims = officeGridDims();
+	var scroll = $('<div class="office_grid_scroll" tabindex="0"></div>');
+	var canvas = $('<div class="office_grid_canvas"></div>').css({
+		width: (officeGridGutterW + dims.colCount * officeGridColW) + 'px',
+		height: (officeGridHeaderH + dims.rowCount * officeGridRowH) + 'px'
+	});
+	var corner = $('<div class="office_grid_corner"></div>');
+	var header = $('<div class="office_grid_header_pane office_grid_header"></div>');
+	var gutter = $('<div class="office_grid_gutter_pane office_grid_gutter"></div>');
+	var cells = $('<div class="office_grid_cells_pane office_grid_cells"></div>');
+	var editor = $('<input type="text" class="office_grid_editor">');
+	editor.hide();
+	editor.on('keydown', function(e) {
+		e.stopPropagation();
+		officeGridKeydown(e);
+	});
+	editor.on('blur', function() {
+		if (officeSheetEdit && officeSheetEdit.editing) { officeGridCommitActive(); }
+	});
+	editor.on('click mousedown', function(e) { e.stopPropagation(); });
+	canvas.append(corner).append(header).append(gutter).append(cells).append(editor);
+	scroll.append(canvas);
+	scroll.on('scroll.officegrid', function() { officeGridScheduleRenderPanes(); });
+	mount.append(toolbar).append(scroll);
+	if (oldTop || oldLeft) {
+		scroll.scrollTop(oldTop);
+		scroll.scrollLeft(oldLeft);
+	}
+	officeGridRenderPanes();
+}
+
+function officeGridFocusGrid() {
+	var scroll = $('#office_grid_mount .office_grid_scroll');
+	if (!scroll.length || !scroll[0]) { return; }
+	try { scroll[0].focus({ preventScroll: true }); }
+	catch (e) { try { scroll[0].focus(); } catch (ignored) {} }
+}
+
+function officeGridEnsureVisible(r, c) {
+	var scroll = $('#office_grid_mount .office_grid_scroll');
+	if (!scroll.length || !scroll[0]) { return; }
+	var clientH = scroll[0].clientHeight || 400;
+	var clientW = scroll[0].clientWidth || 600;
+	var cellTop = officeGridHeaderH + r * officeGridRowH;
+	var cellBottom = cellTop + officeGridRowH;
+	var cellLeft = officeGridGutterW + c * officeGridColW;
+	var cellRight = cellLeft + officeGridColW;
+	var top = scroll.scrollTop() || 0;
+	var left = scroll.scrollLeft() || 0;
+	if (cellTop < top + officeGridHeaderH) { scroll.scrollTop(Math.max(0, cellTop - officeGridHeaderH)); }
+	else if (cellBottom > top + clientH) { scroll.scrollTop(Math.max(0, cellBottom - clientH)); }
+	if (cellLeft < left + officeGridGutterW) { scroll.scrollLeft(Math.max(0, cellLeft - officeGridGutterW)); }
+	else if (cellRight > left + clientW) { scroll.scrollLeft(Math.max(0, cellRight - clientW)); }
+}
+
+function officeGridSelect(r, c) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	var dims = officeGridDims();
+	var rr = Math.max(0, Math.min(Number(r) || 0, dims.rows.length));
+	var cc = Math.max(0, Number(c) || 0);
+	state.activeCell = { r: rr, c: cc };
+	officeGridResizeCanvas();
+	officeGridEnsureVisible(rr, cc);
+	officeGridRenderPanes();
+}
+
+function officeGridMove(dr, dc) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var dims = officeGridDims();
+	var cell = state.activeCell || { r: 0, c: 0 };
+	var rr = Math.max(0, Math.min((Number(cell.r) || 0) + dr, dims.rows.length));
+	var cc = Math.max(0, (Number(cell.c) || 0) + dc);
+	officeGridSelect(rr, cc);
+	officeGridFocusGrid();
+}
+
+function officeGridStartEdit(initial) {
+	var state = officeSheetEdit;
+	if (!state) { return false; }
+	var editor = $('#office_grid_mount .office_grid_editor');
+	if (!editor.length) {
+		officeGridRender();
+		editor = $('#office_grid_mount .office_grid_editor');
+		if (!editor.length) { return false; }
+	}
+	var dims = officeGridDims();
+	var cell = state.activeCell || { r: 0, c: 0 };
+	var row = dims.rows[cell.r] || [];
+	var current = Array.isArray(row) ? officeGridCellText(row[cell.c]) : '';
+	state.editing = true;
+	editor.val(initial !== undefined ? String(initial) : current);
+	editor.show();
+	officeGridPositionEditor();
+	try {
+		editor[0].focus();
+		if (editor[0].select) { editor[0].select(); }
+	}
+	catch (e) {
+		editor.trigger('focus');
+	}
+	return true;
+}
+
+function officeGridFinishEdit(cancel, dr, dc) {
+	var state = officeSheetEdit;
+	if (!state || !state.editing) { return false; }
+	var editor = $('#office_grid_mount .office_grid_editor');
+	if (!editor.length) {
+		state.editing = false;
+		return false;
+	}
+	var value = editor.val();
+	var r = Number(state.activeCell && state.activeCell.r) || 0;
+	var c = Number(state.activeCell && state.activeCell.c) || 0;
+	state.editing = false;
+	editor.hide();
+	if (cancel) {
+		officeGridRenderPanes();
+		officeGridFocusGrid();
+		return true;
+	}
+	var sheet = officeGridActiveSheet();
+	if (!sheet) { return false; }
+	if (!Array.isArray(sheet.rows)) { sheet.rows = []; }
+	while (sheet.rows.length < r) { sheet.rows.push([]); }
+	if (sheet.rows.length === r) { sheet.rows.push([]); }
+	var row = sheet.rows[r];
+	if (!Array.isArray(row)) {
+		row = [];
+		sheet.rows[r] = row;
+	}
+	while (row.length <= c) { row.push(''); }
+	var old = officeGridCellText(row[c]);
+	row[c] = String(value === undefined || value === null ? '' : value);
+	if (old !== row[c]) { officeGridMarkDirty(); }
+	if (dr || dc) {
+		officeGridMove(dr, dc);
+	}
+	else {
+		officeGridRenderPanes();
+		officeGridFocusGrid();
+	}
+	return true;
+}
+
+function officeGridCommitActive() {
+	if (!officeSheetEdit || !officeSheetEdit.editing) { return false; }
+	return officeGridFinishEdit(false, 0, 0);
+}
+
+function officeGridCancelEdit() {
+	if (!officeSheetEdit || !officeSheetEdit.editing) { return false; }
+	return officeGridFinishEdit(true, 0, 0);
+}
+
+function officeGridKeyName(code) {
+	var n = Number(code) || 0;
+	switch (n) {
+		case 9: return 'Tab';
+		case 13: return 'Enter';
+		case 27: return 'Escape';
+		case 32: return ' ';
+		case 37: return 'ArrowLeft';
+		case 38: return 'ArrowUp';
+		case 39: return 'ArrowRight';
+		case 40: return 'ArrowDown';
+		case 46: return 'Delete';
+		case 113: return 'F2';
+		default:
+			if (n >= 48 && n <= 90) { return String.fromCharCode(n); }
+			return '';
+	}
+}
+
+function officeGridKeydown(e) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	if (typeof officeSheetMode !== 'undefined' && officeSheetMode && officeSheetMode !== 'edit') { return; }
+	if (!e || e.ctrlKey || e.metaKey || e.altKey) { return; }
+	var target = e.target;
+	var mount = $('#office_grid_mount');
+	var inMount = false;
+	if (mount.length && target && target.nodeType === 1 && $(target).closest) {
+		inMount = $(target).closest('#office_grid_mount').length > 0;
+	}
+	var activeInMount = false;
+	if (mount.length && mount[0] && typeof document !== 'undefined' && document.activeElement && mount[0].contains) {
+		activeInMount = mount[0].contains(document.activeElement);
+	}
+	var isEditor = !!(target && target.nodeType === 1 && $(target).hasClass && $(target).hasClass('office_grid_editor'));
+	if (target && target.tagName && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.tagName === 'SELECT') && !isEditor) { return; }
+	if (!state.editing && target && target.tagName && (target.tagName === 'BUTTON' || target.tagName === 'A') && $(target).closest('#office_grid_mount').length) { return; }
+	if (!inMount && !activeInMount && target !== document && !(target && target.tagName === 'BODY')) { return; }
+	var key = e.key || officeGridKeyName(e.keyCode || e.which);
+	if (key === 'Up') { key = 'ArrowUp'; }
+	else if (key === 'Down') { key = 'ArrowDown'; }
+	else if (key === 'Left') { key = 'ArrowLeft'; }
+	else if (key === 'Right') { key = 'ArrowRight'; }
+	else if (key === 'Esc') { key = 'Escape'; }
+	else if (key === 'Spacebar') { key = ' '; }
+	var prevent = function() { if (e.preventDefault) { e.preventDefault(); } };
+	if (state.editing) {
+		if (key === 'Enter') { prevent(); officeGridFinishEdit(false, 1, 0); }
+		else if (key === 'Tab') { prevent(); officeGridFinishEdit(false, 0, e.shiftKey ? -1 : 1); }
+		else if (key === 'Escape') { prevent(); officeGridCancelEdit(); }
+		return;
+	}
+	if (key === 'ArrowUp') { prevent(); officeGridMove(-1, 0); }
+	else if (key === 'ArrowDown') { prevent(); officeGridMove(1, 0); }
+	else if (key === 'ArrowLeft') { prevent(); officeGridMove(0, -1); }
+	else if (key === 'ArrowRight') { prevent(); officeGridMove(0, 1); }
+	else if (key === 'Enter' || key === 'F2') { prevent(); officeGridStartEdit(); }
+	else if (key && key.length === 1) { officeGridStartEdit(); }
+}
+
+$(document).on('click', '.office_grid_cell', function() {
+	if (!officeSheetEdit) { return; }
+	if (officeSheetEdit.editing) { officeGridCommitActive(); }
+	var r = parseInt($(this).attr('data-r'), 10) || 0;
+	var c = parseInt($(this).attr('data-c'), 10) || 0;
+	officeGridSelect(r, c);
+	officeGridFocusGrid();
+});
+
+$(document).on('dblclick', '.office_grid_cell', function() {
+	if (!officeSheetEdit) { return; }
+	var r = parseInt($(this).attr('data-r'), 10) || 0;
+	var c = parseInt($(this).attr('data-c'), 10) || 0;
+	officeGridSelect(r, c);
+	officeGridStartEdit();
+});
+
+$(document).on('click', '.office_grid_sheet_tab', function() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var index = parseInt($(this).attr('data-sheet-index'), 10);
+	if (isNaN(index) || index < 0 || !state.model || !Array.isArray(state.model.sheets) || index >= state.model.sheets.length) { return; }
+	if (state.editing) { officeGridCommitActive(); }
+	state.activeSheet = index;
+	state.activeCell = { r: 0, c: 0 };
+	state.editing = false;
+	officeGridResetScroll = true;
+	officeGridRender();
+});
+
+$(document).on('keydown.officegrid', function(e) {
+	officeGridKeydown(e);
+});
