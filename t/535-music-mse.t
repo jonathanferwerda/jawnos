@@ -226,8 +226,10 @@ like($js, qr/function musicVideoMachinesLoad\(cb\)/, 'the remote machine load is
 
 # --- pause idles the engine; the overlay keeps its frame --------------------
 like($mse, qr/function musicVideoMseTransport\(action\) \{/, 'a transport helper exists');
-like($mse, qr/if \(!m\.active \|\| !m\.started \|\| !m\.anchored \|\| m\.awaiting\) \{ return; \}/,
-	'only a live, anchored, settled run takes a transport control');
+like($mse, qr/if \(!m\.active \|\| !m\.started \|\| m\.awaiting\) \{ return; \}/,
+	'only a live, settled run takes a transport control');
+like($mse, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
+	'a pause waits for the anchor, while a resume may wake a run that has not drawn one');
 like($mse, qr/musicVideoMseTransport\('pause'\)/, 'pause idles the engine');
 like($mse, qr/musicVideoMseTransport\('resume'\)/, 'play resumes it');
 like($mse, qr/musicVideoMseControl\(action, \{ time: \(m\.overlay && m\.overlay\.currentTime\) \|\| 0 \}\)/,

@@ -58,6 +58,16 @@ like($help, qr/old line is cleared instead of left up/, 'and that a later film c
 like($help, qr/fetches the sidecar and draws its cues over the engine picture/,
 	'the help says the engine picture draws the sidecar');
 
+# --- the line sits at the picture's foot, like a browser cue --------------
+like($js, qr/var bar = el\.siblings\('\.media_controls\.music_player_bar'\);/,
+	'the placement reads the player bar beside the overlay');
+like($js, qr/var bar_up = !!\(bar\.length && !bar\.hasClass\('music_chrome_hidden'\)\);/,
+	'and knows whether its chrome is up');
+like($js, qr/bar_up \? '120px' : Math\.max\(12, Math\.round\(rect\.height \* 0\.04\)\)/,
+	'it clears the bar while up and sinks to the foot once the chrome slides away');
+like($help, qr/sits at the foot of the picture like the browser/,
+	'the help describes the foot placement');
+
 # --- the sidecar is cleaned on the way out ----------------------------------
 like($js, qr/replace\(\/\^\[ \\t\]\*>\+\[ \\t\]\*\/gm, ''\)/, 'the parser strips the >> turn marker');
 like($subtitle, qr/sub music_subtitle_clean_vtt/, 'the server has a VTT cleaner');

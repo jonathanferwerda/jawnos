@@ -51,8 +51,10 @@ like($js, qr/h\.pause = function\(\)[\s\S]*?musicVideoMseTransport\('pause'\)/,
 	'the muted-picture path idles the engine on #video pause');
 like($js, qr/h\.play = function\(\)[\s\S]*?musicVideoMseTransport\('resume'\)/,
 	'and resumes it on #video play');
-like($js, qr/if \(!m\.active \|\| !m\.started \|\| !m\.anchored \|\| m\.awaiting\) \{ return; \}/,
-	'only a live, anchored, settled run takes a transport control');
+like($js, qr/if \(!m\.active \|\| !m\.started \|\| m\.awaiting\) \{ return; \}/,
+	'only a live, settled run takes a transport control');
+like($js, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
+	'a pause waits for the anchor, while a resume may wake a run that has not drawn one');
 
 # --- the seek bar and its clock read the overlay ----------------------------
 like($js, qr/tree\.sound\.preview_src = url;/,
@@ -78,9 +80,11 @@ like($js, qr/function musicPictureElement\(\)/, 'the picture watcher names the e
 like($js, qr/var v = musicPictureElement\(\);/, 'the lag measurement follows the element on screen');
 like($js, qr/musicVisual\.overlaySource && musicVisual\.overlayEl === el/,
 	'a captured overlay is the local graph source for the Me delay');
-like($js, qr/\$\('#total_progress'\)\.text\(numeral\(display_duration\)/,
-	'the top readout paints the probe duration');
-unlike($js, qr/\$\('#total_progress'\)\.text\(numeral\(clock\.duration\)/,
+like($js, qr/\$\(\'#total_progress\'\)\.text\(numeral\(total\)\.format\('00:00:00'\)\)/,
+	'the top readout paints through the shared helper');
+like($js, qr/if \(!\(total > 0\) && typeof musicVideoDuration == 'function'\) \{ total = musicVideoDuration\(\); \}/,
+	'and takes the probe duration for a live MSE stream');
+unlike($js, qr/\$\(\'#total_progress\'\)\.text\(numeral\(clock\.duration\)/,
 	'and never formats a live MSE stream duration');
 
 # --- the hover preview falls back to the server frame -----------------------

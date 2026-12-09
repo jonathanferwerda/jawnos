@@ -4966,6 +4966,14 @@ function musicSubtitleOverlayPlace() {
 		? parent.getBoundingClientRect() : { left: 0, top: 0 };
 	var big = (typeof musicPictureBig === 'function') && musicPictureBig();
 	var size = Math.max(11, Math.min(34, rect.width * 0.032));
+	// The line sits at the picture's foot, where the browser draws a track's own
+	// cues. While the player bar is up it clears the bar; once the chrome slides
+	// away in the theatre or a fullscreen it sinks to the bottom with the bar
+	// gone, so it reads in the same place as a browser-played film's subtitles.
+	var bar = el.siblings('.media_controls.music_player_bar');
+	var bar_up = !!(bar.length && !bar.hasClass('music_chrome_hidden'));
+	var pad = '6%';
+	if (big) { pad = bar_up ? '120px' : Math.max(12, Math.round(rect.height * 0.04)) + 'px'; }
 	el.css({
 		left: (rect.left - base.left) + 'px',
 		top: (rect.top - base.top) + 'px',
@@ -4974,7 +4982,7 @@ function musicSubtitleOverlayPlace() {
 		right: 'auto',
 		bottom: 'auto',
 		'font-size': size.toFixed(1) + 'px',
-		'padding-bottom': big ? '120px' : '6%'
+		'padding-bottom': pad
 	});
 	// In the list the corner thumbnail is above the bar; the line has to be
 	// above the thumbnail too, or the picture covers it.
@@ -7183,14 +7191,9 @@ function mediaMaker(data) {
 						if (!display_duration) { display_duration = (isFinite(clock.duration) && clock.duration) ? clock.duration : 0; }
 						if (display_duration > 0) { $('#progress_bar').attr('max', display_duration); }
 						$('#cursor').text(file_cursor);
-						$('#total_progress').text(numeral(display_duration).format('00:00:00'));
-						// A drag owns the readout: the seek handler paints the position the
-						// thumb is on, and the element's currentTime is still the old one
-						// until the release commits.
-						var seek_node = document.getElementById('video_position');
-						if (!(seek_node && seek_node.jawnosScrubbing)) {
-							$('#elapsed_progress').text(numeral(file_cursor).format('00:00:00'));
-						}
+						// The same paint the bar's own tick runs, so a paused restore or a
+						// second between intervals never leaves the chrome's clock blank.
+						musicProgressReadoutPaint(clock, display_duration);
 						playerCacheSaver();
 						// Re-read the intro/credits windows and any running season scan
 						// every tick, so a reload or a tree restart reattaches the Skip
@@ -12783,6 +12786,34 @@ function musicVideoDuration() {
 	return (isFinite(d) && d > 0) ? d : 0;
 }
 
+// Paint the top bar's elapsed/total readout from the element that owns the
+// picture. The playing interval and the player bar's own always-on tick both
+// call this. A paused restore used to leave the two spans empty: only a
+// `playing` event armed the interval, while the seek bar (drawn by the bar's
+// tick) already showed the saved position.
+function musicProgressReadoutPaint(clock, duration) {
+	if (!$('#progress_readout').length) { return; }
+	// A controller reading a peer's player is painted by its own poll.
+	if (typeof musicRemoteTarget == 'function' && musicRemoteTarget()) { return; }
+	clock = clock || ((typeof musicVideoClockEl == 'function' && musicVideoClockEl())
+		|| (typeof tree != 'undefined' && tree && tree.sound) || null);
+	if (!clock) { return; }
+	// The engine's clock is the stream's absolute second; a gapless handoff
+	// moves it forward, so the film time is the clock less its program start.
+	var cursor = (isFinite(clock.currentTime) ? clock.currentTime : 0)
+		- ((typeof musicVideoProgramStart == 'function') ? musicVideoProgramStart() : 0);
+	if (!(cursor > 0)) { cursor = 0; }
+	var total = parseFloat(duration);
+	if (!(total > 0) && typeof musicVideoDuration == 'function') { total = musicVideoDuration(); }
+	if (!(total > 0) && isFinite(clock.duration) && clock.duration > 0) { total = clock.duration; }
+	if (!(total > 0)) { total = 0; }
+	var node = document.getElementById('video_position');
+	if (!(node && node.jawnosScrubbing)) {
+		$('#elapsed_progress').text(numeral(cursor).format('00:00:00'));
+	}
+	$('#total_progress').text(numeral(total).format('00:00:00'));
+}
+
 var music_video_mse = {
 	ws: null, ms: null, sb: null, url: '', overlay: null, original: null,
 	active: false, stream: '', codec: MUSIC_MSE_CODEC, queue: [], handlers: null,
@@ -13158,9 +13189,16 @@ function musicVideoMseListen() {
 		oh.seeked = oh.seeking;
 		oh.play = function() {
 			if (!musicVideoPrimary()) { return; }
-			musicVideoMseTransport('resume');
 			music_video_want_play = 1;
 			if (tree && tree.sound) { tree.sound.state = 1; }
+			// A run can be up but have nothing on screen: a long pause can let its
+			// relay die while the client keeps the element, and a reset can leave it
+			// unanchored. The element's clock then runs over a black cover while the
+			// subtitles advance. Rebuild the run at the paused second instead.
+			if (typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale()) {
+				musicVideoMseReconnect();
+			}
+			else { musicVideoMseTransport('resume'); }
 			musicVideoPlayGlyph(true);
 			if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
 			// #video is parked with no source in this path, so it never fires the
@@ -13175,6 +13213,10 @@ function musicVideoMseListen() {
 		};
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }
+			// A reset parks the element while it rebuilds the source, and that can
+			// raise a pause of its own. It is not the person stopping: keep the play
+			// intent and the paused second a rebuild just recorded.
+			if (m.awaiting || m.reconnect_timer) { return; }
 			// A socket close while paused releases the run; the paused second is
 			// what a later play must restart from. While the overlay is anchored
 			// its clock is the truth; a reset has parked it at zero, so the last
@@ -13560,11 +13602,15 @@ function musicVideoMseLevel(now) {
 
 // Idle the engine on a pause without tearing the run down: the stream, the
 // MediaSource and the last frame all stay, so the paused picture keeps showing
-// while the engine rests. Only a live, anchored, settled run takes it; the
-// anchor's own initial #video pause must never reach the engine.
+// while the engine rests. Only a live, settled run takes a pause; the anchor's
+// own initial #video pause must never reach the engine. A resume must reach a
+// run that has not drawn a frame yet - a paused restore, or a reconnect parked
+// at the playhead - or the engine would stay idle and the picture black while
+// the element's clock ran on.
 function musicVideoMseTransport(action) {
 	var m = music_video_mse;
-	if (!m.active || !m.started || !m.anchored || m.awaiting) { return; }
+	if (!m.active || !m.started || m.awaiting) { return; }
+	if (action == 'pause' && !m.anchored) { return; }
 	musicVideoMseControl(action, { time: (m.overlay && m.overlay.currentTime) || 0 });
 }
 
@@ -14153,6 +14199,21 @@ function musicVideoMseMessage(raw) {
 		return;
 	}
 	if (d.type == 'error') { musicVideoMseReconnect(); }
+}
+
+// True when a run the route started has no picture to show. A long pause can
+// let the relay die while the client keeps the element, and a reset can leave
+// it unanchored; in both the overlay's clock may run on over a black cover
+// while the subtitles advance. A run still anchoring, or a reconnect already
+// in flight, is not stale: it is being rebuilt.
+function musicVideoMsePictureStale() {
+	var m = music_video_mse;
+	if (!m || !m.active || !m.overlay || !m.started) { return false; }
+	if (m.awaiting || m.reconnect_timer || !m.anchored) { return false; }
+	if ((m.overlay.readyState || 0) < 2) { return true; }
+	var buffered = null;
+	try { buffered = m.overlay.buffered; } catch (e) { return true; }
+	return !buffered || buffered.length === 0;
 }
 
 // A Hypnotoad worker recycle (the manager restarts its workers every few

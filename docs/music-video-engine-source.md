@@ -378,6 +378,8 @@ The browser `<track>` (`#video_subtitles`, `:4470-4489`, loaded `:4593-4595`) is
 decodes; for AVI/general MKV/MPG it cannot. Slice 2 needs either an engine/ffmpeg extraction served as WebVTT to a
 `<track>` on the overlay, or the theatre leaves them out and says so. Chapters and tiles read the probe's `duration`
 (`music_video_probe`, `perl/Music/04_music_websockets.pl:1003`) and keep working; only the text track is at risk.
+The engine-drawn line sits at the picture's foot like a browser cue: it clears the player bar while the bar is up
+and sinks to the bottom once the theatre's chrome slides away.
 
 A file with no chapters of its own gets them from its subtitles. The chapter pass
 (`lib/JawnOS/Domain/Chapter.pm`) runs inside the intro/credits scan, reads the
@@ -531,6 +533,17 @@ start takes the engine path.
   `ResetSource`. A socket close while paused still releases the overlay, but a
   play now starts the engine again at the paused second instead of leaving the
   blank parked `#video` as the only media. (`public/js/music.js`)
+
+- **A long pause keeps the chrome's clock and cannot stay black on play.** The
+  elapsed/total readout in the Music chrome used to be painted only by the
+  interval armed in the element's `playing` event, so a version-bump reload that
+  restored a paused film left the two spans empty while the seek bar already
+  showed the saved second; both ticks now call `musicProgressReadoutPaint`.
+  A play also reaches an engine run that has not anchored (a paused restore),
+  and a run that is anchored but has no frame or buffer (a relay that died while
+  paused) is rebuilt at the paused second instead of letting the element's clock
+  run over a black cover under advancing subtitles. (`public/js/music.js`,
+  `templates/apps/video/script.html.ep`)
 
 - **The engine claim is written before `start`, and a parked replan keeps its
   playhead.** A stale music socket's finish can arrive as a new one is starting;

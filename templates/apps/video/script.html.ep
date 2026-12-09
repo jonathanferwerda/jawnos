@@ -149,6 +149,12 @@
 						if (!bar_focused) { $('#' + bar_miss + '_position').val(bar_dur ? bar_clock.currentTime / bar_dur * 100 : 0); }
 						$('#<%= $id %>_time_display').text(numeral(bar_clock.currentTime).format('00:00:00'));
 					}
+					// The chrome's own clock is painted by the same tick that places the
+					// seek bar, so a paused restore cannot leave it blank while the bar
+					// already shows the saved position.
+					if (typeof musicProgressReadoutPaint == 'function') {
+						musicProgressReadoutPaint(bar_clock, bar_dur);
+					}
 					<% if ($source eq 'music') { %>
 					// the title is placed and wrapped by its own css now; sizing it here
 					// every tick made it either dwarf the toolbar or duck under the
