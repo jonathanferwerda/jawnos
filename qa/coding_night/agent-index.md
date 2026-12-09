@@ -88,7 +88,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - appointments_timeofday (6): app, kind, avg_start_min, count, first_ts, last_ts
 - backups (12): timestamp, server_time, signatorial, destination, size, reason, warranty, uuid, recipient, recipient, ost, enc_file
 - cache (10): timestamp, server_time, app, context, warranty, subcontext, device, uuid, ost, data
-- clothesline_opens (12): uuid, app, timestamp, rank, wave, in_head, browser_tab_id, device_id, hostname, server_time, ost, warranty
+- clothesline_opens (13): uuid, app, timestamp, rank, wave, lead, in_head, browser_tab_id, device_id, hostname, server_time, ost, warranty
 - continent (14): latitude, longitude, accuracy, timestamp, operator, operator_door, server_time, uuid, type, scope, app, warranty, ost, signatorial
 - credentials (13): uuid, app, origin, kind, label, hints, payload, has_user, has_password, device, timestamp, server_time, ost
 - crypto_address (12): uuid, server_time, ost, app, asset, network, address, derivation, addr_index, path, invoice_uuid, issued_at

@@ -26,7 +26,7 @@ use JawnOSTest;
 my $root = repo_root();
 
 my @want_columns = qw(
-	uuid app timestamp rank wave in_head browser_tab_id device_id
+	uuid app timestamp rank wave lead in_head browser_tab_id device_id
 	hostname server_time ost warranty
 );
 my @want_indexes = qw(
@@ -99,6 +99,7 @@ ok($old->query(q{select 1 from sqlite_master where type = 'table' and name = 'cl
 my $head = [
 	{ app => 'coffee', head => 1, wave => 0 },
 	{ app => 'water',  head => 1, wave => 0 },
+	{ app => 'lunch',  head => 1, wave => 1 },
 	{ app => 'tea',              wave => 1 },
 ];
 $old->query(q{insert into settings (app, setting, value, device, server_time) values (?,?,?,?,?)},
@@ -112,9 +113,10 @@ is($ok, 1, 'a pill open is recorded');
 my $row = $old->query(q{select * from clothesline_opens where app = ?}, 'water')->hashes->[0] || {};
 is($row->{'app'}, 'water', 'the app round-trips');
 is($row->{'timestamp'}, 1700000000000, 'the click timestamp round-trips');
-is($row->{'rank'}, 2, 'the head position is read from the hung head');
-is($row->{'wave'}, 0, 'and its wave');
-is($row->{'in_head'}, 1, 'the head flag is set');
+	is($row->{'rank'}, 2, 'the head position is read from the hung head');
+	is($row->{'wave'}, 0, 'and its wave');
+	is($row->{'lead'}, 0, 'and its place in the head: the routine under way');
+	is($row->{'in_head'}, 1, 'the head flag is set');
 is($row->{'browser_tab_id'}, 'tab-open', 'the tab round-trips');
 ok(defined $row->{'uuid'} && length $row->{'uuid'}, 'the row has a uuid');
 like($row->{'server_time'} || '', qr/\A\d{10,}\z/, 'server_time is an epoch millisecond reading');
@@ -126,6 +128,12 @@ my $tail = $old->query(q{select * from clothesline_opens where app = ?}, 'tea')-
 is($tail->{'rank'}, '', 'a pill in the alphabetical tail has no rank');
 is($tail->{'in_head'}, 0, 'and is not marked in the head');
 is($tail->{'wave'}, 1, 'but its wave is still kept');
+is($tail->{'lead'}, '', 'and a tail pill has no lead');
+
+&subs::clothesline_open_record({ app => 'lunch', timestamp => 1700000000002 });
+my $next = $old->query(q{select * from clothesline_opens where app = ?}, 'lunch')->hashes->[0] || {};
+is($next->{'rank'}, 3, 'a head pill in the next routine keeps its head position');
+is($next->{'lead'}, 1, 'and its lead is one wave past the routine under way');
 
 my $known = $old->query('select count(*) as n from clothesline_opens')->hashes->[0]->{'n'};
 is(&subs::clothesline_open_record({ app => '' }), 0, 'a blank app is refused');
@@ -147,6 +155,7 @@ like($alarm, qr/delete from clothesline_opens where cast\(warranty as integer\)/
 
 my $migration = read_file("$root/lib/JawnOS/Domain/Migrations.pm");
 like($migration, qr/create table if not exists clothesline_opens/, 'the migration creates the table');
+like($migration, qr/alter table clothesline_opens add column lead/, 'and adds the lead to an older table');
 
 my $loader = read_file("$root/lib/JawnOS/Domain/Loader.pm");
 like($loader, qr/clothesline_open_record/, 'the helper is in the domain name map');

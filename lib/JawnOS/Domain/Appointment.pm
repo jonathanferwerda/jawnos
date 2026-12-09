@@ -1794,8 +1794,11 @@ sub clothesline_rest_episodes {
 
 	# Profiles: a day shift and a night shift are two places on the clock. A rest
 	# joins the first profile whose means are within the radius; otherwise it
-	# starts one. The selected profile is the one of the most recent rest - the
-	# last day the person actually lived, not the calendar.
+	# starts one. The selected profile is the most recent rest's shape, unless
+	# that shape has no support (a nap, an odd night): a one-rest shape gives the
+	# day a canonical of one session and leaves the head with nothing to say, so
+	# a thin shape falls back to the best-supported one. A caller can lower the
+	# support floor (the shape tests do).
 	my @profiles;
 	my $circ_gap = sub {
 		my ($a, $b) = @_;
@@ -1821,6 +1824,14 @@ sub clothesline_rest_episodes {
 		$rest->{'profile'} = $found;
 	}
 	my $selected = $rests[-1]{'profile'};
+	my $support = defined $opt{'profile_min'} ? $opt{'profile_min'} : 3;
+	if ($selected && $support > 1 && ($selected->{'count'} || 0) < $support) {
+		my ($fallback) = sort {
+			($b->{'count'} || 0) <=> ($a->{'count'} || 0)
+			|| ($b->{'last_stop'} || 0) <=> ($a->{'last_stop'} || 0)
+		} @profiles;
+		$selected = $fallback if $fallback;
+	}
 	return {
 		rests => \@rests,
 		profiles => \@profiles,
@@ -2624,13 +2635,15 @@ sub clothesline_sequence_anticipate {
 	# A pill the person added by hand belongs to no routine, so it is not left
 	# behind when the wave limit moves on.
 	my %keep = map { $_ => 1 } grep { defined $_ && length $_ } @{ $opt{'keep'} || [] };
-	# `next_wave` off keeps the routine under way only; the default lets the two
-	# after it ride along. A busy day breaks into many short waves (fifteen to
-	# twenty minutes here), so one wave ahead covered half an hour and the
-	# afternoon's next step was often two bursts away. Two covers the next
-	# routine and keeps the head's promise without running the whole day.
+	# `next_wave` off keeps the routine under way only; on lets the next routine
+	# ride along. A wave is not an hour: a busy day's waves are fifteen minutes
+	# and a quiet one's are hours, so the head carries the next routine's steps
+	# only when they fall within ninety minutes of where the person is in the
+	# day. The routine under way is always shown; the next one is never skipped
+	# when the current one is finished, because an empty head helps nobody.
 	my $next_wave = (defined $opt{'next_wave'}) ? ($opt{'next_wave'} ? 1 : 0) : 1;
-	my $ahead = $next_wave ? 2 : 0;
+	my $ahead = $next_wave ? 1 : 0;
+	my $horizon = (defined $opt{'horizon'} && $opt{'horizon'} > 0) ? $opt{'horizon'} : (90 * 60 * 1000);
 
 	# Which wave the last finished step sits in: the line shows that wave's
 	# remainder and the one after it, never a wave two ahead. The wave is read
@@ -2683,34 +2696,33 @@ sub clothesline_sequence_anticipate {
 					return undef unless defined $cbase && ref $canonical_times eq 'ARRAY' && defined $canonical_times->[$i];
 					return (0 + $canonical_times->[$i]) - $cbase;
 				};
-				my ($at, %used);
-				$at = 0;
+				my %used;
 				foreach my $step ( @acts ) {
 					my $list = $occ{ $step->{'app'} } or next;
 					my $act_off = defined $abase ? $step->{'ms'} - $abase : undef;
 					my (@pick, @passed);
 					foreach my $i ( @{$list} ) {
-						next if $i < $at || $used{$i};
+						next if $used{$i};
 						my $wave = defined $waves->[$i] ? $waves->[$i] : 0;
 						my $off = $off_of->($i);
-						# A press belongs to an occurrence in the wave under way or
-						# the one after it. A far occurrence enters only when the step
-						# has none nearer and its own hour points at it (a bed pressed at
-						# night after a skipped day), never in preference to a waiting
-						# one: that was what let a slower afternoon carry the head past
-						# the steps still to come.
+						# A press belongs to an occurrence within the routine's pause
+						# of its own place in the day. The wave window is only a
+						# fallback for a press the clock cannot place (a late start, a
+						# skipped stretch); a clock-close occurrence always wins over
+						# it, so an early waking step cannot be pulled to a later
+						# duplicate and carry the head into a future wave.
 						my $in_window = $wave <= $current_wave + 1;
 						my $close = (defined $act_off && defined $off) ? (abs($off - $act_off) <= $near ? 1 : 0) : 0;
 						next unless $in_window || $close;
-						push @pick, { i => $i, wave => $wave, off => $off, near => $in_window };
+						push @pick, { i => $i, wave => $wave, off => $off, clock => $close };
 						# the person is already at this occurrence, not waiting for it
 						push @passed, $i if defined $off && defined $act_off && $off <= $act_off;
 					}
 					next unless @pick;
-					# A nearer occurrence wins outright; the clock only chooses among
-					# the ones the wave already allows.
-					my @window = grep { $_->{'near'} } @pick;
-					@pick = @window if @window;
+					# The clock-close occurrences win outright; the wave window only
+					# chooses among the ones its own hour does not place.
+					my @clock = grep { $_->{'clock'} } @pick;
+					@pick = @clock if @clock;
 					# The occurrence a press belongs to is the one its own hour of the day
 					# points at. Those the person is already past win, the latest of them;
 					# with none, the nearest one ahead. A caller with no day clock keeps
@@ -2739,7 +2751,6 @@ sub clothesline_sequence_anticipate {
 						}
 					}
 					$used{ $best->{'i'} } = 1;
-					$at = $best->{'i'} + 1;
 					$current_wave = $best->{'wave'} if $best->{'wave'} > $current_wave;
 				}
 				$anchored = 1;
@@ -2756,8 +2767,14 @@ sub clothesline_sequence_anticipate {
 		}
 	}
 
-	my (@out, %seen, %left2);
+	my (@rows, %seen, %left2);
 	my $base = ($canonical_times && defined $canonical_times->[0]) ? (0 + $canonical_times->[0]) : undef;
+	# The person's place in the day, for the horizon: the day's wake, not the
+	# wall clock's midnight. A caller with no day start keeps the old behaviour.
+	my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
+		: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'}
+		: undef;
+	my $elapsed = (defined $day_start && defined $now && $now > $day_start) ? $now - $day_start : undef;
 	for my $i ( 0 .. $#{$seq} ) {
 		my $app = $seq->[$i];
 		if (!$all && ($left2{$app} //= ($done->{$app} || 0)) > 0) { $left2{$app}--; next; }
@@ -2770,9 +2787,25 @@ sub clothesline_sequence_anticipate {
 		my $due = ($scan->{'apps'}{$app} && defined $scan->{'apps'}{$app}{'due'}) ? $scan->{'apps'}{$app}{'due'} : 1;
 		next unless $due || $opt{'force_due'};
 		my $off = (defined $base && $canonical_times && defined $canonical_times->[$i]) ? (0 + $canonical_times->[$i]) - $base : undef;
-		push @out, { app => $app, wave => $wave, off => $off };
-		last if @out >= $limit;
+		push @rows, { app => $app, wave => $wave, off => $off, keep => ($keep{$app} ? 1 : 0) };
 	}
+	my @out;
+	if ($all) {
+		@out = @rows;
+	}
+	else {
+		# The routine under way is always shown. The next routine's steps are shown
+		# only when the day's clock has come within the horizon of them; with none
+		# of them near, the next routine still leads rather than leaving the head
+		# empty. A hand-added pill is never trimmed.
+		my @timed = grep {
+			$_->{'keep'} || $_->{'wave'} <= $current_wave
+			|| !defined $elapsed || !defined $_->{'off'}
+			|| $_->{'off'} <= $elapsed + $horizon
+		} @rows;
+		@out = @timed ? @timed : @rows;
+	}
+	@out = @out[0 .. $limit - 1] if @out > $limit;
 
 	# A step that is running sits where the routine usually stops it, not where
 	# it starts. The wake-up runs all morning while the water and the coffee come

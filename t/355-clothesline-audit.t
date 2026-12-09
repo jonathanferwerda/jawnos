@@ -153,9 +153,31 @@ like($out, qr/tail\s+1 open\(s\)\s+0% taken/, 'a tail open that was not');
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
 
+# The lead column arrived after the table did. An older table still reports its
+# opens (no by-lead cut); once the column is there the audit cuts the takes by
+# how far ahead of the head's first pill the clicked one sat.
+my $later_sql = Mojo::SQLite->new("sqlite:$db_file");
+my $later = $later_sql->db;
+$later->query('alter table clothesline_opens add column lead varchar(25)');
+$later->query(q{update clothesline_opens set lead = ? where uuid = ?}, '0', 'open-head');
+$later->query(q{update clothesline_opens set lead = ? where uuid = ?}, '', 'open-tail');
+$later->query('PRAGMA journal_mode=WAL');
+$later->query('PRAGMA wal_checkpoint(TRUNCATE)');
+$later->disconnect;
+undef $later_sql;
+$before = db_hash();
+
+($rc, $out, $err) = run_script('--days', 4, '--replay', '--replay-step', 40);
+is($rc, 0, 'the replay run exits 0') or diag("stderr: $err");
+like($out, qr/^== REPLAY$/m, 'the replay section is printed');
+like($out, qr/lead 0\s+1 open\(s\)\s+100% taken/, 'a pill in the routine under way is taken');
+like($out, qr/lead unknown\s+1 open\(s\)\s+0% taken/, 'a tail pill has no lead and is not taken');
+like($out, qr/next step: top-1 /, 'the replay reports the next-step hit rate');
+is(db_hash(), $before, 'the replay run writes nothing either');
+
 # --- --json is the same data, and still writes nothing ------------------------
 
-($rc, $out, $err) = run_script('--days', 4, '--json');
+($rc, $out, $err) = run_script('--days', 4, '--json', '--replay', '--replay-step', 40);
 is($rc, 0, '--json exits 0') or diag("stderr: $err");
 my $j = eval { JSON::PP::decode_json($out) };
 ok(ref $j eq 'HASH', '--json emits a structure') or diag("stdout: $out");
@@ -171,6 +193,9 @@ ok($j->{'days'}[2]{'head'}, 'and only the newest day carries a head');
 is($j->{'opens'}{'known'}, 1, 'the opens table is known');
 is($j->{'opens'}{'total'}, 2, 'both opens are in the structure');
 is($j->{'opens'}{'taken'}, 1, 'one became a press');
+my @by_lead = @{ $j->{'opens'}{'by_lead'} || [] };
+ok((grep { $_->{'key'} eq '0' && $_->{'n'} == 1 } @by_lead), 'the by-lead cut is in the structure');
+ok($j->{'replay'} && $j->{'replay'}{'samples'} > 0, 'and the replay summary is too');
 is(db_hash(), $before, 'the --json run writes nothing either');
 
 done_testing();

@@ -807,6 +807,7 @@ sub update_database($data) {
 			timestamp VARCHAR(25),
 			rank VARCHAR(25),
 			wave VARCHAR(25),
+			lead VARCHAR(25),
 			in_head VARCHAR(25),
 			browser_tab_id VARCHAR(255),
 			device_id VARCHAR(255),
@@ -816,6 +817,10 @@ sub update_database($data) {
 			warranty VARCHAR(25)
 		)',
 		'create index if not exists idx1_clothesline_opens on clothesline_opens (app, cast(timestamp as integer))',
+		# The lead arrived after the first opens: how many waves past the head's
+		# first pill the clicked one sat, so the audit can say whether a farther
+		# routine is ever taken.
+		'alter table clothesline_opens add column lead VARCHAR(25)',
 		'create index if not exists idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer))',
 		'create index if not exists idx3_clothesline_opens on clothesline_opens (cast(warranty as integer))',
 		'CREATE INDEX idx2_continent on continent (app,uuid)',

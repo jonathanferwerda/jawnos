@@ -142,16 +142,16 @@ my $adcanon = subs::clothesline_sequence_canonical([{ seq => [qw(a b c d e f g)]
 is_deeply($adcanon->{'waves'}, [0, 0, 0, 0, 0, 0, 1],
 	'the default wave gap follows the day\'s own longer breaks');
 
-my $wscan = { sessions => $wseq, start_app => 'wake_up' };
+my $wscan = { sessions => $wseq, start_app => 'wake_up', current => { start => $base } };
 my $wone = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
-is_deeply([ map { $_->{'app'} } @{$wone->{'list'}} ], [qw(wake_up pee water coffee lunch tea bed)],
-	'the line shows the wave under way and the two after it');
+is_deeply([ map { $_->{'app'} } @{$wone->{'list'}} ], [qw(wake_up pee water coffee)],
+	'the line shows the wave under way, and the next routine only when it is near');
 is($wone->{'current_wave'}, 0, 'the wave under way is the one the last finished step sits in');
 
 $wscan->{'done'} = { wake_up => 1, pee => 1, water => 1, coffee => 1 };
 my $wtwo = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
-is_deeply([ map { $_->{'app'} } @{$wtwo->{'list'}} ], [qw(lunch tea bed)],
-	'the finished wake-up wave leaves the lunch and evening waves');
+is_deeply([ map { $_->{'app'} } @{$wtwo->{'list'}} ], [qw(lunch tea)],
+	'the finished wake-up wave leaves the next routine, not the one after it');
 
 $wscan->{'done'} = { map { $_ => 1 } qw(wake_up pee water coffee lunch tea) };
 my $wthree = subs::clothesline_sequence_anticipate($wscan, $base + 60000);
@@ -194,8 +194,8 @@ my $bhead = subs::clothesline_sequence_anticipate($bscan, $base + (310 * 60000),
 	limit => 10, canonical => $bcanon);
 is($bhead->{'current_wave'}, 1,
 	'two morning toothbrushings leave the head at the lunch wave, not the night');
-ok((grep { $_->{'app'} eq 'bed' } @{$bhead->{'list'}}),
-	'and the two-routine head reaches the bed from the lunch wave');
+ok(!(grep { $_->{'app'} eq 'bed' } @{$bhead->{'list'}}),
+	'and the head does not reach the bed from the lunch wave');
 
 # A bed made at nine in the morning is a morning position, not the night's.
 $bscan->{'done'} = { wake_up => 1, bed => 1 };
@@ -241,6 +241,38 @@ my $lhead = subs::clothesline_sequence_anticipate($late, $latebase + (310 * 6000
 	limit => 10, canonical => $latecanon);
 is($lhead->{'current_wave'}, $bhead->{'current_wave'},
 	'the same progress at a later hour sits in the same wave');
+
+# An early step the canonical keeps after the waking ones must not start the walk
+# past them. The house checks facebook before it starts wake_up, and the old
+# index-order walk then matched pee, water and vape to their next occurrences and
+# carried the head into the lunch wave before the morning was over.
+my $early_base = JawnOSTest::ts(2026, 11, 16, 9, 27);
+my @early_seq = qw(wake_up pee water coffee vape dump facebook breakfast laydown lunch pee water coffee vape);
+my @early_off = (0, 4, 7, 8, 9, 16, 16, 33, 40, 162, 169, 171, 172, 173);
+my $early_canon = {
+	seq => [@early_seq],
+	waves => [ (0) x 9, (1) x 5 ],
+	times => [ map { $early_base + ($_ * 60000) } @early_off ],
+};
+my $early_scan = {
+	apps => { map { $_ => { due => 1 } } @early_seq },
+	current => { start => $early_base },
+	done => { facebook => 1, pee => 1, water => 1, coffee => 1, vape => 1, breakfast => 1 },
+	done_ms => {
+		facebook => [$early_base],
+		pee => [ $early_base + (5 * 60000) ],
+		water => [ $early_base + (8 * 60000) ],
+		coffee => [ $early_base + (8 * 60000) ],
+		vape => [ $early_base + (10 * 60000) ],
+		breakfast => [ $early_base + (34 * 60000) ],
+	},
+	running => {},
+};
+my $early = subs::clothesline_sequence_anticipate($early_scan, $early_base + (40 * 60000),
+	limit => 10, canonical => $early_canon);
+is($early->{'current_wave'}, 0, 'an early step keeps the waking wave');
+ok(!(grep { $_->{'app'} eq 'lunch' } @{$early->{'list'}}),
+	'and the lunch wave is not shown before the morning is done');
 
 # --- a night ends the day, however short it is ------------------------------
 # Six hours of quiet was a guess. The day is now the learned night's own end: a
@@ -1312,6 +1344,19 @@ ok($shaped->{'profile'} && abs($shaped->{'profile'}{'stop_hour'} - 17) < 2,
 	'the most recent rest selects the night-shift day');
 is($shaped->{'profile'}{'start_app'}, 'shift1', 'which opens with its own first step');
 is($shaped->{'profile'}{'canonical'}{'seq'}[0], 'shift1', 'and keeps its own canonical day');
+
+# A one-off nap is not a shape. It is the most recent rest, so the old rule
+# selected it and the canonical collapsed to the nap's own session; a shape with
+# no support now falls back to the best-supported one.
+my @odd = @shapes;
+burst(\@odd, 'nap1', 2026, 11, 15, 15, 0);
+burst(\@odd, 'nap2', 2026, 11, 15, 17, 0);
+my $odd = subs::clothesline_day_segments(\@odd, undef, JawnOSTest::ts(2026, 11, 15, 18, 0),
+	window_days => 60);
+ok($odd->{'profile'} && ($odd->{'profile'}{'count'} || 0) >= 3,
+	'a one-off nap does not select the shape');
+is($odd->{'profile'}{'start_app'}, 'shift1',
+	'and the supported night shift keeps its own opener');
 my $tagbase = JawnOSTest::ts(2026, 11, 16, 8, 0);
 my $tagged = [
 	{ seq => [qw(a b)], times => [ $tagbase - 86400000, $tagbase - 86400000 + 60000 ], start => $tagbase - 86400000, profile => 1 },
@@ -1352,8 +1397,11 @@ is_deeply([ map { $_->{'app'} } @{ $rmid->{'list'} } ], [qw(water d e)],
 my $rmorning = { %{$rscan}, done_ms => { water => [$rbase] } };
 my $ram = subs::clothesline_sequence_anticipate($rmorning, $rbase + 60000, canonical => $rcanon);
 is($ram->{'current_wave'}, 0, 'a press at the morning\'s own hour keeps the morning wave');
-is_deeply([ map { $_->{'app'} } @{ $ram->{'list'} } ], [qw(b c water d e)],
-	'and the midday occurrence is still to come');
+is_deeply([ map { $_->{'app'} } @{ $ram->{'list'} } ], [qw(b c)],
+	'and the midday wave is not shown yet at the morning\'s own hour');
+my $rlate = subs::clothesline_sequence_anticipate($rmorning, $rbase + (3 * 3600 * 1000), canonical => $rcanon);
+is_deeply([ map { $_->{'app'} } @{ $rlate->{'list'} } ], [qw(b c water d e)],
+	'and the midday occurrence is still to come when the day nears it');
 
 # --- the fixed pause is still a caller's to pin -----------------------------
 # A pinned pause keeps the old split exactly: the day model is not consulted.

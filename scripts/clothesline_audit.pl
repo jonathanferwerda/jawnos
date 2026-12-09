@@ -1,11 +1,14 @@
 #!/usr/bin/env perl
 # clothesline_audit.pl - what the clothesline learned, over the last N days.
 #
-#   perl scripts/clothesline_audit.pl [--days N] [--json] [--help]
+#   perl scripts/clothesline_audit.pl [--days N] [--json] [--replay] [--help]
 #
 # Prints one block per learned day: its steps, the rest that opened it, where it
 # stands (open, closed, resting or inferred), its waves, and the head the rail
-# would hang now. Then the learned profiles and the night window.
+# would hang now. Then the learned profiles, the night window and the pill
+# opens. --replay walks the same model over the steps of each day and reports
+# how far the head ran ahead of the day's own clock, plus whether its first pill
+# was the step the person actually pressed next.
 #
 # Strictly read-only: it reads appointments and the retained sockets, prints,
 # and writes nothing to the database, a setting or a file. The day model itself
@@ -15,10 +18,12 @@ use strict;
 use warnings;
 use FindBin;
 
-my ($days, $json, $help) = (7, 0, 0);
+my ($days, $json, $help, $replay, $replay_step) = (7, 0, 0, 0, 5);
 for (my $i = 0; $i < @ARGV; $i++) {
 	$days = $ARGV[$i + 1] if $ARGV[$i] eq '--days' && defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[0-9]+$/;
 	$json = 1 if $ARGV[$i] eq '--json';
+	$replay = 1 if $ARGV[$i] eq '--replay';
+	$replay_step = $ARGV[$i + 1] if $ARGV[$i] eq '--replay-step' && defined $ARGV[$i + 1] && $ARGV[$i + 1] =~ /^[1-9][0-9]*$/;
 	$help = 1 if $ARGV[$i] eq '--help' || $ARGV[$i] eq '-h';
 }
 if ($help) {
@@ -27,13 +32,18 @@ clothesline_audit.pl - the learned day, over the last N days (read-only)
 
   perl scripts/clothesline_audit.pl [--days N] [--json]
 
-  --days N   how many calendar days back to report (default 7)
-  --json     print the same report as a JSON structure
-  --help     this text
+  --days N        how many calendar days back to report (default 7)
+  --json          print the same report as a JSON structure
+  --replay        replay the head over each day's steps and report its lead
+  --replay-step N replay every Nth step (default 5; a smaller number is slower)
+  --help          this text
 
 Reads the person's own steps (appointments of type usual/stop from a press or a
 tag) the way the clothesline does, then prints each learned day, the profile
-summary and the night window on the house clock. Writes nothing.
+summary and the night window on the house clock. --replay rebuilds the head at
+each sampled step and compares its wave with the wave the canonical day's own
+offsets put the person in, then checks whether the first pill was the step they
+pressed next within ten minutes. Writes nothing.
 USAGE
 	exit 0;
 }
@@ -205,8 +215,14 @@ my $night_out = $window ? {
 # the table (an older house, a fresh fixture) reports none rather than an error.
 my $open_window_ms = 10 * 60 * 1000;
 my $open_since = $now - ($days * 86400 * 1000);
+# The lead column arrived after the table; an older house still reports its
+# opens, just without the by-lead cut.
+my $has_lead = eval {
+	&subs::db_query(q{select 1 from pragma_table_info('clothesline_opens') where name = 'lead'})->hashes->[0]
+} ? 1 : 0;
 my $open_raw = eval {
-	&subs::db_query(q{select app, timestamp, rank, wave, in_head from clothesline_opens where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer)}, $open_since, $now)->hashes->to_array;
+	&subs::db_query(q{select app, timestamp, rank, wave, in_head} . ($has_lead ? q{, lead} : q{})
+		. q{ from clothesline_opens where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer)}, $open_since, $now)->hashes->to_array;
 };
 my $opens_known = defined $open_raw ? 1 : 0;
 my $opens = ref $open_raw eq 'ARRAY' ? $open_raw : [];
@@ -230,7 +246,7 @@ my $part_of_day = sub {
 	return 'night';
 };
 my ($open_total, $open_taken) = (0, 0);
-my (%rank_n, %rank_taken, %part_n, %part_taken, %app_n, %app_taken);
+my (%rank_n, %rank_taken, %part_n, %part_taken, %app_n, %app_taken, %lead_n, %lead_taken);
 foreach my $o ( @{$opens} ) {
 	next unless ref $o eq 'HASH';
 	my $app = $o->{'app'};
@@ -245,6 +261,9 @@ foreach my $o ( @{$opens} ) {
 	my $rank = (defined $o->{'rank'} && $o->{'rank'} =~ /^\d+$/) ? 0 + $o->{'rank'} : undef;
 	my $rk = !defined $rank ? 'tail' : $rank <= 1 ? 'rank1' : $rank <= 3 ? 'rank2-3' : 'rank4+';
 	$rank_n{$rk}++; $rank_taken{$rk} += $taken;
+	my $lead = (defined $o->{'lead'} && $o->{'lead'} =~ /^\d+$/) ? 0 + $o->{'lead'} : undef;
+	my $lk = !defined $lead ? 'unknown' : $lead <= 0 ? '0' : $lead == 1 ? '1' : '2+';
+	$lead_n{$lk}++; $lead_taken{$lk} += $taken;
 	my $pk = $part_of_day->($t);
 	$part_n{$pk}++; $part_taken{$pk} += $taken;
 	$app_n{$app}++; $app_taken{$app} += $taken;
@@ -259,6 +278,8 @@ foreach my $pk ( qw(morning midday afternoon evening night) ) {
 }
 my @open_apps = map { { app => $_, n => $app_n{$_}, taken => $app_taken{$_}, rate => $rate->($app_n{$_}, $app_taken{$_}) } }
 	sort { $app_n{$b} <=> $app_n{$a} || $a cmp $b } grep { $app_n{$_} } keys %app_n;
+my @open_lead = map { { key => $_, n => $lead_n{$_}, taken => $lead_taken{$_}, rate => $rate->($lead_n{$_}, $lead_taken{$_}) } }
+	grep { $lead_n{$_} } qw(0 1 2+ unknown);
 my $opens_out = {
 	known => $opens_known,
 	window_ms => $open_window_ms,
@@ -266,9 +287,104 @@ my $opens_out = {
 	taken => $open_taken,
 	rate => $rate->($open_total, $open_taken),
 	by_rank => \@open_rank,
+	by_lead => \@open_lead,
 	by_part => \@open_part,
 	apps => [ @open_apps[0 .. (@open_apps > 12 ? 11 : $#open_apps)] ],
 };
+
+# ---- the head replayed over each day's steps -------------------------------
+# The audit's own measurement of the line: at each sampled step rebuild the head
+# from the rows that had happened by then, and compare the wave it claims with
+# the wave the canonical day's clock puts the person in. A positive lead is the
+# head running ahead of the day; an empty head is the line with nothing to say.
+# The next completed step within ten minutes is the step the head was meant to
+# lead to, so a first-pill hit is a shown-and-taken the opens table cannot see.
+my $replay_out;
+if ($replay) {
+	my $stride = ($replay_step && $replay_step > 0) ? $replay_step : 5;
+	my $anti = eval { &subs::clothesline_anticipatory_settings() } || {};
+	my $next_wave = (defined $anti->{'next_wave'} && !$anti->{'next_wave'}) ? 0 : 1;
+	my (@rdays, %bucket);
+	my ($samples, $empty, $lead_sum, $lead_n, $max_lead) = (0, 0, 0, 0, 0);
+	my ($next_n, $top1, $top3) = (0, 0, 0);
+	foreach my $seg ( @segments ) {
+		my $times = ref $seg->{'times'} eq 'ARRAY' ? $seg->{'times'} : [];
+		my $seq = ref $seg->{'seq'} eq 'ARRAY' ? $seg->{'seq'} : [];
+		next unless @{$times} && @{$seq};
+		my ($ds, $de, $dl, $dln, $dm) = (0, 0, 0, 0, 0);
+		my ($dn, $d1, $d3) = (0, 0, 0);
+		for (my $i = 0; $i < @{$times}; $i += $stride) {
+			my $t = $times->[$i];
+			next unless defined $t && $t =~ /^\d+$/;
+			my @past = grep { ref $_ eq 'HASH' && defined $_->{'timestamp'} && $_->{'timestamp'} =~ /^\d+$/ && $_->{'timestamp'} <= $t } @{$rows};
+			my $scan = &subs::clothesline_routine_scan(\@past, $t, live => $live, %opt);
+			my $ant = &subs::clothesline_sequence_anticipate($scan, $t, limit => 8, next_wave => $next_wave);
+			my $canon = &subs::clothesline_sequence_canonical($scan->{'sessions'}, $scan->{'start_app'});
+			my $day_start = (ref $scan->{'day'} eq 'HASH' && defined $scan->{'day'}{'start'}) ? $scan->{'day'}{'start'}
+				: (ref $scan->{'current'} eq 'HASH' && defined $scan->{'current'}{'start'}) ? $scan->{'current'}{'start'} : undef;
+			my $elapsed = defined $day_start ? $t - $day_start : undef;
+			my $clock_wave = 0;
+			if (defined $elapsed && ref $canon->{'times'} eq 'ARRAY' && defined $canon->{'times'}[0]) {
+				my $b0 = 0 + $canon->{'times'}[0];
+				for my $j ( 0 .. $#{$canon->{'seq'}} ) {
+					next unless defined $canon->{'times'}[$j] && defined $canon->{'waves'}[$j];
+					my $off = (0 + $canon->{'times'}[$j]) - $b0;
+					$clock_wave = $canon->{'waves'}[$j] if $off <= $elapsed;
+				}
+			}
+			my @head = ref $ant->{'list'} eq 'ARRAY' ? @{$ant->{'list'}} : ();
+			my $cw = defined $ant->{'current_wave'} ? $ant->{'current_wave'} : 0;
+			my $lead = $cw - $clock_wave;
+			$samples++; $ds++;
+			$empty++ if !@head; $de++ if !@head;
+			$lead_sum += $lead; $lead_n++; $dl += $lead; $dln++;
+			$max_lead = $lead if $lead > $max_lead; $dm = $lead if $lead > $dm;
+			my $bk = $lead < 0 ? 'behind' : $lead == 0 ? 'zero' : $lead == 1 ? 'one' : 'two_plus';
+			$bucket{$bk}++;
+			my $next_app = $i < $#{$seq} ? $seq->[$i + 1] : undef;
+			my $next_t = $i < $#{$times} ? $times->[$i + 1] : undef;
+			if (defined $next_app && defined $next_t && $next_t > $t && ($next_t - $t) <= $open_window_ms) {
+				$next_n++; $dn++;
+				my $first = (@head && ref $head[0] eq 'HASH' && defined $head[0]{'app'}) ? $head[0]{'app'} : undef;
+				if (defined $first && $first eq $next_app) { $top1++; $d1++; }
+				my @top = map { $_->{'app'} } grep { ref $_ eq 'HASH' && defined $_->{'app'} }
+					@head[0 .. (@head > 3 ? 2 : $#head)];
+				if (grep { $_ eq $next_app } @top) { $top3++; $d3++; }
+			}
+		}
+		next unless $ds;
+		push @rdays, {
+			date => $date_text->($seg->{'start'}),
+			day_index => $seg->{'day'},
+			samples => $ds,
+			empty => $de,
+			mean_lead => $dln ? int($dl / $dln * 10 + 0.5) / 10 : 0,
+			max_lead => $dm,
+			next => $dn,
+			top1 => $d1,
+			top1_rate => $rate->($dn, $d1),
+			top3 => $d3,
+			top3_rate => $rate->($dn, $d3),
+		};
+	}
+	$replay_out = {
+		step => $stride,
+		samples => $samples,
+		empty => $empty,
+		mean_lead => $lead_n ? int($lead_sum / $lead_n * 10 + 0.5) / 10 : 0,
+		max_lead => $max_lead,
+		behind => $bucket{'behind'} || 0,
+		zero => $bucket{'zero'} || 0,
+		one => $bucket{'one'} || 0,
+		two_plus => $bucket{'two_plus'} || 0,
+		next => $next_n,
+		top1 => $top1,
+		top1_rate => $rate->($next_n, $top1),
+		top3 => $top3,
+		top3_rate => $rate->($next_n, $top3),
+		days => \@rdays,
+	};
+}
 
 my $out = {
 	generated_at_text => &subs::clock_zone_text($now, $zone, '%Y-%m-%d %H:%M'),
@@ -283,6 +399,7 @@ my $out = {
 	source => $model->{'source'},
 	opens => $opens_out,
 };
+$out->{'replay'} = $replay_out if $replay_out;
 
 if ($json) {
 	print Mojo::JSON::encode_json($out), "\n";
@@ -363,6 +480,11 @@ else {
 	foreach my $r ( @{ $opens_out->{'by_rank'} } ) {
 		printf "  %-8s %4d open(s)  %3d%% taken\n", $r->{'key'}, $r->{'n'}, $r->{'rate'};
 	}
+	if ($has_lead && @{ $opens_out->{'by_lead'} || [] }) {
+		foreach my $l ( @{ $opens_out->{'by_lead'} } ) {
+			printf "  lead %-6s %4d open(s)  %3d%% taken\n", $l->{'key'}, $l->{'n'}, $l->{'rate'};
+		}
+	}
 	foreach my $p ( @{ $opens_out->{'by_part'} } ) {
 		printf "  %-9s %4d open(s)  %3d%% taken\n", $p->{'key'}, $p->{'n'}, $p->{'rate'};
 	}
@@ -370,6 +492,30 @@ else {
 	if (@top) {
 		print "  top apps: " . join(', ', map { $_->{'app'} . ' ' . $_->{'taken'} . '/' . $_->{'n'} } @top) . "\n";
 	}
+}
+
+if ($replay_out) {
+print "\n== REPLAY\n";
+my $r = $replay_out;
+if (!$r->{'samples'}) {
+	print "no steps to replay in this window\n";
+}
+else {
+	printf "%d sample(s), %d empty head(s), mean lead %+s wave(s), max %s\n",
+		$r->{'samples'}, $r->{'empty'}, $r->{'mean_lead'}, $r->{'max_lead'};
+	my $pct = sub { my $n = shift; return $r->{'samples'} ? int($n / $r->{'samples'} * 100 + 0.5) : 0; };
+	printf "  lead: behind %d%%, 0 %d%%, 1 %d%%, 2+ %d%%\n",
+		$pct->($r->{'behind'}), $pct->($r->{'zero'}), $pct->($r->{'one'}), $pct->($r->{'two_plus'});
+	if ($r->{'next'}) {
+		printf "  next step: top-1 %d%% (%d/%d), top-3 %d%%\n",
+			$r->{'top1_rate'}, $r->{'top1'}, $r->{'next'}, $r->{'top3_rate'};
+	}
+	foreach my $d ( @{ $r->{'days'} || [] } ) {
+		printf "  %s  %d sample(s)  empty %d  mean lead %+s  max %s  next %d  top1 %d%%  top3 %d%%\n",
+			$d->{'date'}, $d->{'samples'}, $d->{'empty'}, $d->{'mean_lead'}, $d->{'max_lead'},
+			$d->{'next'}, $d->{'top1_rate'}, $d->{'top3_rate'};
+	}
+}
 }
 
 print "\ndone - nothing written.\n";

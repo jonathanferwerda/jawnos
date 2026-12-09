@@ -70,17 +70,26 @@ sub clothesline_open_record {
 	# not have in front of them). A pill in the alphabetical tail has no rank.
 	my $head = eval { decode_json &clothesline_house_setting('__president', 'clothesline') } || [];
 	$head = [] unless ref $head eq 'ARRAY';
-	my ($in_head, $rank, $wave) = (0, undef, undef);
+	my ($in_head, $rank, $wave, $base_wave) = (0, undef, undef, undef);
 	my $at = 0;
 	foreach my $item ( @{$head} ) {
 		next unless ref $item eq 'HASH';
-		$at++ if $item->{'head'};
+		if ($item->{'head'}) {
+			$at++;
+			my $hw = (defined $item->{'wave'} && $item->{'wave'} =~ /^\d+$/) ? 0 + $item->{'wave'} : undef;
+			$base_wave = $hw if defined $hw && (!defined $base_wave || $hw < $base_wave);
+		}
 		next unless defined $item->{'app'} && $item->{'app'} eq $app;
 		$in_head = $item->{'head'} ? 1 : 0;
 		$rank = $at if $in_head && $at;
 		$wave = 0 + $item->{'wave'} if defined $item->{'wave'} && $item->{'wave'} =~ /^\d+$/;
 		last;
 	}
+	# How many waves past the head's first pill the clicked one sat: 0 is
+	# the routine under way, 1 the next, 2 the one beyond. A tail pill has
+	# no place in that count.
+	my $lead = ($in_head && defined $wave && defined $base_wave && $wave >= $base_wave)
+		? $wave - $base_wave : undef;
 	my $ok = eval {
 		&db_insert('clothesline_opens', {
 			uuid => &random_string_creator(40),
@@ -88,6 +97,7 @@ sub clothesline_open_record {
 			timestamp => $timestamp,
 			rank => (defined $rank ? $rank : ''),
 			wave => (defined $wave ? $wave : ''),
+			lead => (defined $lead ? $lead : ''),
 			in_head => $in_head ? 1 : 0,
 			browser_tab_id => (defined $data->{'browser_tab_id'} && !ref $data->{'browser_tab_id'} ? substr($data->{'browser_tab_id'}, 0, 255) : ''),
 			device_id => (defined $data->{'device_id'} && !ref $data->{'device_id'} ? substr($data->{'device_id'}, 0, 255) : ''),
