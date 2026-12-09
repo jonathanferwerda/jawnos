@@ -87,15 +87,15 @@ sub action_99960 {
 
 	my $folder_label = &folders_display_name($folder);
 	$folder_label = $folder unless defined $folder_label && length $folder_label;
-	my $contents = $c->render_to_string(
-		template => 'apps/office_app',
-		selected => $selected,
-		files => \@files,
-		folder => $folder,
-		folder_label => $folder_label,
-		error => $error,
-	);
 	my $window = eval {
+		my $contents = $c->render_to_string(
+			template => 'apps/office_app',
+			selected => $selected,
+			files => \@files,
+			folder => $folder,
+			folder_label => $folder_label,
+			error => $error,
+		);
 		&window_maker({
 			user_agent => $c->param('user_agent'),
 			app => 'office_app',
