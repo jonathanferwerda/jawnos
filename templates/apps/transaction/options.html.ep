@@ -1,5 +1,5 @@
 <% no warnings 'uninitialized'; %>
-<% my $reading_row = &subs::html_name($row_key || $l->{'timestamp'} || $l->{'uuid'} || 'main'); %>
+<% my $reading_row = &subs::html_name($c->stash('row_key') || $l->{'timestamp'} || $l->{'uuid'} || 'main'); %>
 <% if (scalar @{$options}) { %><br>
 	<% my $leftovers = [];
 	<% push @{$option_categories}, { uuid => 'uncategorized', name => 'uncategorized' }; %>
