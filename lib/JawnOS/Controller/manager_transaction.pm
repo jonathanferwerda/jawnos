@@ -171,12 +171,18 @@ sub action_16824 {
 					$mo->{'option_category'} = 'uncategorized';
 				}
 			}
+			# The model/option partials key their rows with row_key, a lexical
+			# the renderer only declares when the stash carries it. Pass the
+			# same identity the form and detail rows use, or render dies.
+			my $l = $appts->{$a}->{'list'}->[0];
+			my $row_key = ($l->{'timestamp'} || $l->{'uuid'} || 'main');
 			if (scalar @{$appts->{$a}->{'model'}} > 0) {
 				$probable->{'models'} = $c->render_to_string(
 					template => 'apps/transaction/models',
 					settings => $appts->{$a}->{'setting'},
 					models => $appts->{$a}->{'model'},
-					l => $appts->{$a}->{'list'}->[0],
+					l => $l,
+					row_key => $row_key,
 					source => 'transaction',
 				);
 			}
@@ -186,7 +192,8 @@ sub action_16824 {
 					settings => $appts->{$a}->{'setting'},
 					options => $appts->{$a}->{'option'},
 					option_categories => $appts->{$a}->{'option_category'},
-					l => $appts->{$a}->{'list'}->[0],
+					l => $l,
+					row_key => $row_key,
 					source => 'transaction',
 				);
 			}

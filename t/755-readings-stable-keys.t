@@ -1,4 +1,4 @@
-# tests-for: templates/apps/transaction/models.html.ep templates/apps/transaction/options.html.ep templates/apps/transaction/expense.html.ep templates/apps/transaction/income.html.ep templates/appointment_details.html.ep templates/apps/phone.html.ep templates/apps/evaluation_controls.html.ep templates/apps/evaluation_wide_controls.html.ep
+# tests-for: templates/apps/transaction/models.html.ep templates/apps/transaction/options.html.ep templates/apps/transaction/expense.html.ep templates/apps/transaction/income.html.ep templates/appointment_details.html.ep templates/apps/phone.html.ep templates/apps/evaluation_controls.html.ep templates/apps/evaluation_wide_controls.html.ep lib/JawnOS/Controller/manager_transaction.pm
 # covers:    Repeated rows carry a stable key instead of relying on the page-agent
 #            ordinal: the model and option rows include the appointment row, the
 #            phone lines include their pane and line, and the narrow/wide
@@ -36,6 +36,14 @@ like($src{'apps/transaction/expense.html.ep'},
 like($src{'apps/transaction/income.html.ep'},
 	qr/row_key => \(\$app->\{'timestamp'\}/,
 	'and income does the same');
+# The autofill route re-renders both partials outside the form, so it has to
+# pass row_key too: the renderer only declares the lexical when the stash has
+# it, and an omitted key is a compile error at render time (a 500 on refresh).
+my $autofill = read_file("$root/lib/JawnOS/Controller/manager_transaction.pm");
+like($autofill, qr/row_key => \$row_key/,
+	'the autofill route hands the model/option partials a row key');
+like($autofill, qr/my \$row_key = \(\$l->\{'timestamp'\} \|\| \$l->\{'uuid'\} \|\| 'main'\)/,
+	'keyed on the same appointment row the partials render');
 like($src{'appointment_details.html.ep'},
 	qr/row_key => \(\$l->\{'timestamp'\} \|\| \$l->\{'uuid'\}\)/,
 	'a saved detail row uses its timestamp before its uuid');
