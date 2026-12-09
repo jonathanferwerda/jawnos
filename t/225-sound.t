@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Sound.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Platform/Audio.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm lib/JawnOS/Routes.pm templates/apps/sound.html.ep templates/apps/sound/media.html.ep public/js/manager/sound.js public/js/manager/sound/02_sections.js public/js/manager/sound/03_apps.js public/js/manager/taskbar_sound.js public/icons/sound.svg templates/start_menu/start_menu.html.ep public/css/manager.css lib/JawnOS/Manager/Core1_tables_hooks.pm public/js/manager/windows/01_storage.js public/js/manager/taskbar_edit.js perl/language.pl perl/help/topics_apps.pl perl/help/topics_features.pl perl/gb/02_labels_and_collectives.pl
+# suite: exclusive
 # covers:    The Sound app: pactl/wpctl/amixer/the Android bridge readings, the
 #            validated writers and the default-device choice, plus the route,
 #            start-menu, taskbar-widget, lazy-chunk, translation and help wiring.

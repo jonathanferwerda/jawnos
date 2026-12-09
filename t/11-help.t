@@ -1,4 +1,5 @@
 # tests-for: perl/help.pl templates/apps/
+# suite: exclusive
 # covers:    The help registry (help.pl).
 
 use strict;
