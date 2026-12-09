@@ -303,15 +303,24 @@ sub action_53112 {
 
 # GET /manager/stage/ir/codes
 #
-# The online code library: the catalogue when no source is named, or one
-# source's parsed buttons when it is. The source id is matched against the
-# catalogue in JawnOS::Stage::Codes; the page never supplies a URL.
+# The code catalogue: all sources, a brand/kind/model search, or one source's
+# parsed buttons. The source key is a stored row's uuid or a curated id; the
+# page never supplies a URL.
 sub action_53113 {
 	my $c = shift;
 	require JawnOS::Stage::Codes;
 	my $source = &stage_param($c, 'source');
 	if (length $source) {
 		$c->render(json => JawnOS::Stage::Codes::stage_code_source($source));
+		return;
+	}
+	my $search = &stage_param($c, 'search');
+	my $kind = &stage_param($c, 'kind');
+	if (length $search || length $kind) {
+		$c->render(json => {
+			ok      => 1,
+			sources => JawnOS::Stage::Codes::stage_code_search($search, $kind),
+		});
 		return;
 	}
 	$c->render(json => {
@@ -335,6 +344,35 @@ sub action_53114 {
 		endpoint => &stage_param($c, 'endpoint'),
 		source   => &stage_param($c, 'source'),
 		names    => \@names,
+	}));
+}
+
+# POST /manager/stage/ir/codes/refresh
+#
+# Record every model file the public LIRC and IRDB trees carry for one brand.
+# The brand is a person's word; the server matches it to a tree directory, so a
+# heat pump or an AC brand becomes searchable without a code change.
+sub action_53115 {
+	my $c = shift;
+	require JawnOS::Stage::Codes;
+	$c->render(json => JawnOS::Stage::Codes::stage_code_refresh(
+		&stage_param($c, 'brand'),
+	));
+}
+
+# POST /manager/stage/ir/codes/paste
+#
+# Store a pasted LIRC XML or IRDB CSV file as a source, for a code set the
+# public trees do not carry. The same parsers and the same store are used.
+sub action_53116 {
+	my $c = shift;
+	require JawnOS::Stage::Codes;
+	$c->render(json => JawnOS::Stage::Codes::stage_code_paste({
+		brand  => &stage_param($c, 'brand'),
+		kind   => &stage_param($c, 'kind'),
+		model  => &stage_param($c, 'model'),
+		source => &stage_param($c, 'source'),
+		text   => &stage_param($c, 'text'),
 	}));
 }
 

@@ -864,6 +864,49 @@ CREATE TABLE IF NOT EXISTS stage_device (
 CREATE INDEX IF NOT EXISTS idx1_stage_device ON stage_device (name, room);
 CREATE INDEX IF NOT EXISTS idx2_stage_device ON stage_device (name);
 
+-- The online remote-code catalogue and its parsed buttons. A source row names a
+-- public code file (IRDB CSV or LIRC XML); the code rows are the parsed NEC
+-- buttons, stored once so a brand/type can be searched and imported without a
+-- second network call. Both carry server_time so the ordinary sync rail finds
+-- them.
+CREATE TABLE IF NOT EXISTS stage_code_source (
+	uuid VARCHAR(255) unique,
+	id VARCHAR(80),
+	source VARCHAR(25),
+	brand VARCHAR(120),
+	kind VARCHAR(60),
+	model VARCHAR(160),
+	url LONGTEXT,
+	note LONGTEXT,
+	updated VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_stage_code_source ON stage_code_source (brand, kind, model);
+CREATE INDEX IF NOT EXISTS idx2_stage_code_source ON stage_code_source (id);
+CREATE TABLE IF NOT EXISTS stage_remote_code (
+	uuid VARCHAR(255) unique,
+	source_uuid VARCHAR(255),
+	source VARCHAR(25),
+	brand VARCHAR(120),
+	kind VARCHAR(60),
+	model VARCHAR(160),
+	button VARCHAR(120),
+	label VARCHAR(120),
+	protocol VARCHAR(25),
+	address INTEGER,
+	subaddress INTEGER,
+	command INTEGER,
+	bits INTEGER,
+	repeats INTEGER,
+	seq LONGTEXT,
+	updated VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_stage_remote_code ON stage_remote_code (brand, kind, model);
+CREATE INDEX IF NOT EXISTS idx2_stage_remote_code ON stage_remote_code (source_uuid);
+
 -- The House persona, one row per version (docs/personality-roadmap.md, "The
 -- persona record"). Only the row with status 'active' reaches a prompt, so
 -- promotion is one write and rollback is one write. The JSON columns carry the

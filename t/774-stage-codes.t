@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Stage/Codes.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm public/js/manager/stage_remote.js templates/apps/stage.html.ep perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Stage/Codes.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Domain/Remotes.pm lib/JawnOS/Stage/Remote.pm lib/JawnOS/Stage/Driver.pm lib/JawnOS/Domain/Migrations.pm database/schema.sql public/js/manager/stage_remote.js public/js/manager/stage/03_device_editor.js templates/apps/stage.html.ep perl/help/topics_apps.pl
 # covers:    The Stage online remote-code library and the Remote pill's handset:
 #            the IRDB CSV and LIRC XML parsers map a source's own button names to
 #            the handset's canonical names and to a NEC address/command, the
@@ -110,17 +110,47 @@ is($picked->[1]{'name'}, 'Volume Up', 'the picked button keeps its handset name'
 is(scalar @{ JawnOS::Stage::Codes::stage_code_pick($irdb, []) }, scalar @{$irdb},
 	'an empty list takes the whole set');
 
+# ------------------------------------------------- the store and a pasted file
+
+my $schema = read_file("$root/database/schema.sql");
+like($schema, qr/create table if not exists stage_code_source/i, 'the source catalogue has a table');
+like($schema, qr/create table if not exists stage_remote_code/i, 'the parsed codes have a table');
+
+my $paste = JawnOS::Stage::Codes::stage_code_paste({
+	brand => 'Polaroid', kind => 'heatpump', model => 'Test Pump',
+	source => 'LIRC', text => $xml,
+});
+ok($paste->{'ok'}, 'a pasted LIRC file is stored as a source');
+is(scalar @{ $paste->{'buttons'} || [] }, 5, 'and its parsed buttons come back');
+my $found = JawnOS::Stage::Codes::stage_code_search('Polaroid');
+ok((grep { ($_->{'uuid'} // '') eq $paste->{'source'} } @{ $found || [] }),
+	'the pasted source is searchable by brand');
+my $pump = JawnOS::Stage::Codes::stage_code_search('heatpump');
+ok((grep { ($_->{'uuid'} // '') eq $paste->{'source'} } @{ $pump || [] }),
+	'and searchable by a device type');
+my $again = JawnOS::Stage::Codes::stage_code_source($paste->{'source'});
+ok($again->{'ok'}, 'the pasted source reads back from the store');
+is(scalar @{ $again->{'buttons'} || [] }, 5, 'without a network call');
+my ($power) = grep { $_->{'name'} eq 'Power' } @{ $again->{'buttons'} || [] };
+ok($power, 'the stored button keeps its canonical name');
+
 # --------------------------------------------------------------- wiring
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_stage.pm");
 like($routes, qr{/manager/stage/ir/codes\b.*action_53113}, 'the code catalogue route is registered');
 like($routes, qr{/manager/stage/ir/codes/import\b.*action_53114}, 'the code import route is registered');
+like($routes, qr{/manager/stage/ir/codes/refresh\b.*action_53115}, 'the brand refresh route is registered');
+like($routes, qr{/manager/stage/ir/codes/paste\b.*action_53116}, 'the paste route is registered');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_stage.pm");
 like($controller, qr/sub action_53113\b/, 'the catalogue action exists');
 like($controller, qr/sub action_53114\b/, 'the import action exists');
 like($controller, qr/stage_code_source/, 'the catalogue action asks the library');
 like($controller, qr/stage_code_import/, 'the import action asks the library');
+like($controller, qr/sub action_53115\b/, 'the brand refresh action exists');
+like($controller, qr/stage_code_refresh/, 'and asks the library to read the brand');
+like($controller, qr/sub action_53116\b/, 'the paste action exists');
+like($controller, qr/stage_code_paste/, 'and asks the library to parse the file');
 
 my $js = read_file("$root/public/js/manager/stage_remote.js");
 like($js, qr/'stage_remote_handset_wrap'/, 'the page draws a handset');
@@ -128,6 +158,11 @@ like($js, qr/'stage_remote_arm'/, 'with a forearm behind it');
 like($js, qr/Your watch sends the signal/, 'and says the watch sends the signal');
 like($js, qr/data-remote-name/, 'the handset keys carry the stored remote name');
 like($js, qr{/manager/stage/ir/codes/import}, 'the library imports through the route');
+like($js, qr{/manager/stage/ir/codes/refresh}, 'the library can find a brand online');
+like($js, qr{/manager/stage/ir/codes/paste}, 'and can paste a code file');
+like($js, qr/stageRemoteSearch/, 'the library has a search');
+like($js, qr/stageRemoteRefreshBrand/, 'and an online brand lookup');
+like($js, qr/stageRemotePastePanel/, 'and a paste panel');
 like($js, qr/Learn a button/, 'the Pico learn bench has its button');
 like($js, qr/stageRemoteLearnPoll/, 'the learn bench waits for the capture');
 like($js, qr/stageRemoteLearnCaptureForm/, 'and names the capture');
@@ -139,10 +174,22 @@ like($template, qr/#stage \.stage_remote_handset_wrap/, 'the handset wrap is sco
 like($template, qr/#stage \.stage_remote_arm/, 'the forearm is scoped to Stage');
 like($template, qr/#stage \.stage_remote_library/, 'the library is scoped to Stage');
 like($template, qr/#stage \.stage_remote_learn_panel/, 'the learn bench is scoped to Stage');
+like($template, qr/stage_device_relay_input/, 'the device editor can name a relay host');
+
+my $remote = read_file("$root/lib/JawnOS/Stage/Remote.pm");
+like($remote, qr/relay_host/, 'the watch endpoint carries a relay host');
+my $driver = read_file("$root/lib/JawnOS/Stage/Driver.pm");
+like($driver, qr/relay_host/, 'the IR driver hands the relay host to the sender');
+my $remotes = read_file("$root/lib/JawnOS/Domain/Remotes.pm");
+like($remotes, qr/sub remote_relay_send/, 'the sender can relay to a peer');
+like($remotes, qr{/manager/ble/relay}, 'through the signed BLE relay route');
+my $editor_js = read_file("$root/public/js/manager/stage/03_device_editor.js");
+like($editor_js, qr/relay_host/, 'the device editor saves the relay host');
 
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like($help, qr/right hand/, 'the help topic mentions the right hand');
-like($help, qr/Toshiba TV set and a Polaroid/, 'and the online library');
+like($help, qr/Find brand online/, 'and the online brand lookup');
+like($help, qr/Bluetooth relay/, 'and the phone relay');
 like($help, qr/Learn a button/, 'and the Pico learn button');
 
 # ------------------------------------------------------------------- parse

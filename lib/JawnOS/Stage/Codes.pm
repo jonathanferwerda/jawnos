@@ -1,30 +1,37 @@
 package JawnOS::Stage::Codes;
 
-# Stage's online remote-code library. A small, curated catalogue names a public
-# source file for a brand (IRDB's NEC CSV tree, or the LIRC XML remotes tree),
-# parses it into the address/command pair the watch's NEC frame builder wants,
-# and imports the chosen buttons as named remotes on one IR endpoint. The page
-# only ever names a catalogue id: the URL is code here, never a client value, so
-# a request cannot aim the house's HTTP client at another host.
+# Stage's remote-code library. A source row names a public code file for one
+# brand/kind/model (IRDB's NEC CSV tree, or the LIRC XML remotes tree); the
+# parsed NEC buttons are stored in `stage_remote_code`, so a brand or a type can
+# be searched and imported without a second network call. The page asks for a
+# source row (uuid or curated id) and never for a URL: the URL is code on the
+# server, so a request cannot aim the house's HTTP client at another host.
 #
-# The parsers are pure functions over text, so a test pins them from a fixture
-# without the network. A fetch that fails says so; no code is invented.
+# The catalogue is not fixed to the two curated brands. `stage_code_refresh`
+# reads the public trees' brand directories and records every model file it
+# finds, and `stage_code_paste` takes a LIRC XML or IRDB CSV file for a source no
+# tree carries. The parsers are pure functions over text, so a test pins them
+# from a fixture without the network. A fetch that fails says so; no code is
+# invented.
 
 use strict;
 use warnings;
 
+use Mojo::JSON qw(decode_json);
 use Mojo::UserAgent ();
 
 use JawnOS::Stage::Remote ();
 
 my $CACHE_TTL = 3600;
-my %CACHE;
+my %HTTP_CACHE;
+my $GITHUB_UA = 'JawnOS-Stage/1.0';
 
-# The catalogue. The Toshiba set is a TV remote (NEC1 address 64); the Polaroid
-# set is a DVD player's remote (NEC address 32), the only Polaroid source the
-# public tree carries. A TV set for a Polaroid can be added here when one is
-# known, and learned codes cover what no library has.
-my @SOURCES = (
+# The two curated sources, seeded into the catalogue on first use. The Toshiba
+# set is a TV remote (NEC1 address 64); the Polaroid set is a DVD player's
+# remote (NEC address 32), the only Polaroid source the public tree carries. A
+# TV set for a Polaroid can be pasted or learned, and the brand refresh finds
+# every other model the trees carry.
+my @SEED = (
 	{
 		'id'     => 'toshiba_tv',
 		'brand'  => 'Toshiba',
@@ -41,7 +48,7 @@ my @SOURCES = (
 		'model'  => 'DVP-1000',
 		'source' => 'LIRC',
 		'url'    => 'https://raw.githubusercontent.com/probonopd/lirc-remotes/xml/polaroid/DVP-1000.xml',
-		'note'   => 'NEC address 32. A DVD player set; a Polaroid TV may use another address and can be learned.',
+		'note'   => 'NEC address 32. A DVD player set; a Polaroid TV may use another address and can be pasted or learned.',
 	},
 );
 
@@ -109,12 +116,22 @@ my %CANONICAL = (
 	'key_zoom'            => 'Zoom',
 );
 
+my %HANDSET = map { $_ => 1 } values %CANONICAL;
+$HANDSET{$_} = 1 for '0' .. '9';
+
+our $SCHEMA_OK = 0;
+our $SEEDED = 0;
+
 sub _text {
 	my ($value) = @_;
 	return '' if !defined $value || ref $value;
 	$value = "$value";
 	$value =~ s/^\s+|\s+$//g;
 	return $value;
+}
+
+sub _now {
+	return eval { &subs::rightNow() } || time() * 1000;
 }
 
 sub _canonical {
@@ -151,6 +168,8 @@ sub _button {
 		'repeats'   => 1,
 	};
 }
+
+# ---------------------------------------------------------------- the parsers
 
 # IRDB's CSV: functionname,protocol,device,subdevice,function. Only the NEC
 # rows are usable by the watch's frame builder; a subdevice of -1 means the
@@ -199,8 +218,8 @@ sub _parse_lirc_xml {
 	return \@buttons;
 }
 
-# Exposed for the test and for a future source: the parser is chosen by the
-# catalogue's `source` word, not by a client-supplied value.
+# Exposed for the test and for a pasted file: the parser is chosen by the
+# source word, not by a client-supplied URL.
 sub stage_code_parse {
 	my ($source, $text) = @_;
 	return [] unless defined $text && length $text;
@@ -209,83 +228,445 @@ sub stage_code_parse {
 	return [];
 }
 
-# The catalogue, without the button lists: a page can draw the choices without
-# a network fetch. `stage_code_source` fetches one.
-sub stage_code_catalog {
+# ---------------------------------------------------------------- the store
+
+sub _ensure_schema {
+	return 1 if $SCHEMA_OK;
+	my $ok = eval {
+		&subs::db_query('create table if not exists stage_code_source ('
+			. ' uuid VARCHAR(255) unique, id VARCHAR(80), source VARCHAR(25),'
+			. ' brand VARCHAR(120), kind VARCHAR(60), model VARCHAR(160),'
+			. ' url LONGTEXT, note LONGTEXT, updated VARCHAR(25),'
+			. ' server_time VARCHAR(255), ost VARCHAR(25))');
+		&subs::db_query('create index if not exists idx1_stage_code_source on stage_code_source (brand, kind, model)');
+		&subs::db_query('create index if not exists idx2_stage_code_source on stage_code_source (id)');
+		&subs::db_query('create table if not exists stage_remote_code ('
+			. ' uuid VARCHAR(255) unique, source_uuid VARCHAR(255), source VARCHAR(25),'
+			. ' brand VARCHAR(120), kind VARCHAR(60), model VARCHAR(160),'
+			. ' button VARCHAR(120), label VARCHAR(120), protocol VARCHAR(25),'
+			. ' address INTEGER, subaddress INTEGER, command INTEGER, bits INTEGER,'
+			. ' repeats INTEGER, seq LONGTEXT, updated VARCHAR(25),'
+			. ' server_time VARCHAR(255), ost VARCHAR(25))');
+		&subs::db_query('create index if not exists idx1_stage_remote_code on stage_remote_code (brand, kind, model)');
+		&subs::db_query('create index if not exists idx2_stage_remote_code on stage_remote_code (source_uuid)');
+		1;
+	};
+	$SCHEMA_OK = 1 if $ok;
+	return $ok;
+}
+
+sub _seed_sources {
+	return if $SEEDED;
+	return unless _ensure_schema();
+	for my $source ( @SEED ) {
+		my $row = eval { &subs::db_query(
+			'select uuid from stage_code_source where id = ? limit 1', $source->{'id'}
+		)->hash };
+		if ($row && $row->{'uuid'}) {
+			&subs::db_update('stage_code_source', {
+				'source'  => $source->{'source'},
+				'brand'   => $source->{'brand'},
+				'kind'    => $source->{'kind'},
+				'model'   => $source->{'model'},
+				'url'     => $source->{'url'},
+				'note'    => $source->{'note'},
+				'updated' => _now(),
+			}, { 'uuid' => $row->{'uuid'} });
+		}
+		else {
+			&subs::db_insert('stage_code_source', {
+				'uuid'    => 'code_' . $source->{'id'},
+				'id'      => $source->{'id'},
+				'source'  => $source->{'source'},
+				'brand'   => $source->{'brand'},
+				'kind'    => $source->{'kind'},
+				'model'   => $source->{'model'},
+				'url'     => $source->{'url'},
+				'note'    => $source->{'note'},
+				'updated' => _now(),
+			});
+		}
+	}
+	$SEEDED = 1;
+}
+
+sub _source_by_key {
+	my ($key) = @_;
+	$key = _text($key);
+	return undef unless length $key;
+	return eval {
+		&subs::db_query(
+			'select * from stage_code_source where uuid = ? or id = ? limit 1',
+			$key, $key,
+		)->hash;
+	};
+}
+
+# The row as the page sees it: no fetch URL, so the client cannot learn a target
+# to ask for. `loaded` says whether the parsed buttons are already stored.
+sub _public_row {
+	my ($row) = @_;
+	return {} unless ref $row eq 'HASH';
+	return {
+		'uuid'   => $row->{'uuid'} // '',
+		'id'     => $row->{'id'} // '',
+		'source' => $row->{'source'} // '',
+		'brand'  => $row->{'brand'} // '',
+		'kind'   => $row->{'kind'} // '',
+		'model'  => $row->{'model'} // '',
+		'note'   => $row->{'note'} // '',
+		(defined $row->{'loaded'} ? ('loaded' => 0 + $row->{'loaded'}) : ()),
+	};
+}
+
+sub _is_handset {
+	my ($name) = @_;
+	return 0 unless defined $name && length $name;
+	return $HANDSET{$name} ? 1 : 0;
+}
+
+sub _codes_for {
+	my ($source_uuid) = @_;
+	return [] unless defined $source_uuid && length $source_uuid;
+	my $rows = eval {
+		&subs::db_query(
+			'select * from stage_remote_code where source_uuid = ? order by button',
+			$source_uuid,
+		)->hashes;
+	} || [];
 	my @out;
-	for my $source ( @SOURCES ) {
+	for my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $name = _text($row->{'button'});
+		next unless length $name;
 		push @out, {
-			'id'     => $source->{'id'},
-			'brand'  => $source->{'brand'},
-			'kind'   => $source->{'kind'},
-			'model'  => $source->{'model'},
-			'source' => $source->{'source'},
-			'note'   => $source->{'note'},
+			'name'      => $name,
+			'label'     => _text($row->{'label'}) || $name,
+			'canonical' => _is_handset($name) ? 1 : 0,
+			'protocol'  => _text($row->{'protocol'}) || 'NEC',
+			'address'   => 0 + ($row->{'address'} // 0),
+			'command'   => 0 + ($row->{'command'} // 0),
+			'bits'      => 0 + ($row->{'bits'} // 32),
+			'repeats'   => 0 + ($row->{'repeats'} // 1),
+			'seq'       => _text($row->{'seq'}),
 		};
 	}
 	return \@out;
 }
 
-sub _catalog_source {
-	my ($id) = @_;
-	$id = _text($id);
-	return undef unless length $id;
-	for my $source ( @SOURCES ) {
-		return $source if $source->{'id'} eq $id;
+sub _store_codes {
+	my ($source, $buttons) = @_;
+	return 0 unless ref $source eq 'HASH' && length(_text($source->{'uuid'})) && ref $buttons eq 'ARRAY';
+	&subs::db_delete('stage_remote_code', { 'source_uuid' => $source->{'uuid'} });
+	my $saved = 0;
+	for my $button ( @{$buttons} ) {
+		next unless ref $button eq 'HASH';
+		my $name = _text($button->{'name'});
+		next unless length $name;
+		my $seq = _text($button->{'seq'});
+		$seq = JawnOS::Stage::Remote::stage_ir_nec_seq(
+			$button->{'address'}, $button->{'command'},
+			$button->{'bits'} // 32, $button->{'repeats'} // 1,
+		) unless length $seq;
+		my $added = &subs::db_insert('stage_remote_code', {
+			'source_uuid' => $source->{'uuid'},
+			'source'      => $source->{'source'} // '',
+			'brand'       => $source->{'brand'} // '',
+			'kind'        => $source->{'kind'} // '',
+			'model'       => $source->{'model'} // '',
+			'button'      => $name,
+			'label'       => _text($button->{'label'}) || $name,
+			'protocol'    => $button->{'protocol'} // 'NEC',
+			'address'     => 0 + ($button->{'address'} // 0),
+			'subaddress'  => 0 + ($button->{'subaddress'} // 0),
+			'command'     => 0 + ($button->{'command'} // 0),
+			'bits'        => 0 + ($button->{'bits'} // 32),
+			'repeats'     => 0 + ($button->{'repeats'} // 1),
+			'seq'         => $seq,
+			'updated'     => _now(),
+		});
+		$saved++ if $added;
 	}
-	return undef;
+	return $saved;
 }
 
-# The catalogue entry as the page sees it: everything but the fetch URL, so the
-# client cannot learn a target to ask for and the URL stays the server's.
-sub _public_source {
-	my ($source) = @_;
-	return { map { $_ => $source->{$_} } grep { $_ ne 'url' } keys %{$source} };
-}
+# ---------------------------------------------------------------- the HTTP
 
-# Fetch one source and parse it. The parsed list is held for an hour in this
-# process, so pressing the same source twice does not dial the network twice.
-# A failed fetch or an empty parse is a named error with no buttons.
-sub stage_code_source {
-	my ($id) = @_;
-	my $source = _catalog_source($id);
-	return { 'ok' => 0, 'error' => 'unknown code source', 'id' => _text($id) }
-		unless $source;
-
+sub _http_get {
+	my ($url, $accept) = @_;
+	$url = _text($url);
+	return { 'error' => 'no source file' } unless length $url;
+	my $cache_key = 'body:' . $url;
 	my $now = time;
-	my $cached = $CACHE{$source->{'id'}};
-	if ($cached && $now - $cached->{'at'} < $CACHE_TTL) {
-		return {
-			'ok' => 1, %{_public_source($source)}, 'buttons' => $cached->{'buttons'}, 'cached' => 1,
-		};
+	if (my $cached = $HTTP_CACHE{$cache_key}) {
+		return { 'body' => $cached->{'body'} } if $now - $cached->{'at'} < $CACHE_TTL;
 	}
-
 	my $ua = Mojo::UserAgent->new(
-		connect_timeout    => 3,
-		inactivity_timeout => 5,
+		connect_timeout    => 5,
+		inactivity_timeout => 10,
 		max_redirects      => 2,
 	);
-	my $res = eval { $ua->get($source->{'url'})->result };
-	unless ($res && $res->is_success) {
+	my %headers = ( 'User-Agent' => $GITHUB_UA );
+	$headers{'Accept'} = $accept if defined $accept && length $accept;
+	my $res = eval { $ua->get($url => \%headers)->result };
+	return { 'error' => 'the online code library did not answer' }
+		unless $res && $res->is_success;
+	my $body = $res->body || '';
+	$HTTP_CACHE{$cache_key} = { 'at' => $now, 'body' => $body };
+	return { 'body' => $body };
+}
+
+sub _github_json {
+	my ($url) = @_;
+	$url = _text($url);
+	return [] unless length $url;
+	my $cache_key = 'json:' . $url;
+	my $now = time;
+	if (my $cached = $HTTP_CACHE{$cache_key}) {
+		return $cached->{'json'} if $now - $cached->{'at'} < $CACHE_TTL;
+	}
+	my $got = _http_get($url, 'application/vnd.github+json');
+	return [] unless $got->{'body'};
+	my $json = eval { decode_json($got->{'body'}) };
+	return [] unless ref $json eq 'ARRAY';
+	$HTTP_CACHE{$cache_key} = { 'at' => $now, 'json' => $json };
+	return $json;
+}
+
+# ---------------------------------------------------------------- the catalogue
+
+# The catalogue, without the button lists. `loaded` says whether the parsed
+# buttons are already in the store, so the page can offer Add all at once.
+sub stage_code_catalog {
+	_ensure_schema();
+	_seed_sources();
+	my $rows = eval {
+		&subs::db_query(
+			'select s.*, (select count(*) from stage_remote_code c'
+				. ' where c.source_uuid = s.uuid) as loaded'
+				. ' from stage_code_source s order by s.brand, s.kind, s.model'
+		)->hashes;
+	} || [];
+	return [ map { _public_row($_) } @{$rows} ];
+}
+
+# A brand/word/type search over the catalogue. The UI can narrow by kind
+# ("heatpump", "AC", "TV") as well as by brand or model.
+sub stage_code_search {
+	my ($query, $kind) = @_;
+	_ensure_schema();
+	_seed_sources();
+	my $q = _text($query);
+	my $k = _text($kind);
+	my $like = '%' . $q . '%';
+	my $rows = eval {
+		if (length $q) {
+			&subs::db_query(
+				'select s.*, (select count(*) from stage_remote_code c'
+					. ' where c.source_uuid = s.uuid) as loaded'
+					. ' from stage_code_source s'
+					. ' where (s.brand like ? or s.kind like ? or s.model like ?)'
+					. " and (? = '' or s.kind = ?)"
+					. ' order by s.brand, s.kind, s.model limit 80',
+				$like, $like, $like, $k, $k,
+			)->hashes;
+		}
+		else {
+			&subs::db_query(
+				'select s.*, (select count(*) from stage_remote_code c'
+					. ' where c.source_uuid = s.uuid) as loaded'
+					. ' from stage_code_source s'
+					. " where (? = '' or s.kind = ?)"
+					. ' order by s.brand, s.kind, s.model limit 80',
+				$k, $k,
+			)->hashes;
+		}
+	} || [];
+	return [ map { _public_row($_) } @{$rows} ];
+}
+
+# One source's buttons. A source already in the store answers without a network
+# call. A source not yet fetched is read from its public file, parsed, and
+# stored, so the next press is local.
+sub stage_code_source {
+	my ($key) = @_;
+	_ensure_schema();
+	_seed_sources();
+	my $row = _source_by_key($key);
+	return { 'ok' => 0, 'error' => 'unknown code source', 'id' => _text($key) }
+		unless ref $row eq 'HASH' && length(_text($row->{'uuid'}));
+
+	my $buttons = _codes_for($row->{'uuid'});
+	if (scalar @{$buttons}) {
 		return {
-			'ok' => 0, %{_public_source($source)}, 'buttons' => [],
-			'error' => 'the online code library did not answer',
+			'ok' => 1, %{ _public_row({ %{$row}, 'loaded' => 1 }) },
+			'buttons' => $buttons, 'loaded' => 1, 'cached' => 1,
 		};
 	}
-	my $buttons = stage_code_parse($source->{'source'}, $res->body || '');
-	unless (ref $buttons eq 'ARRAY' && scalar @{$buttons}) {
+
+	my $url = _text($row->{'url'});
+	unless (length $url) {
 		return {
-			'ok' => 0, %{_public_source($source)}, 'buttons' => [],
+			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
+			'error' => 'that source has no code file yet; paste one or learn it',
+		};
+	}
+	my $got = _http_get($url);
+	unless ($got->{'body'}) {
+		return {
+			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
+			'error' => $got->{'error'} || 'the online code library did not answer',
+		};
+	}
+	my $parsed = stage_code_parse($row->{'source'}, $got->{'body'});
+	unless (scalar @{$parsed}) {
+		return {
+			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
 			'error' => 'the source named no NEC codes',
 		};
 	}
-	$CACHE{$source->{'id'}} = { 'at' => $now, 'buttons' => $buttons };
-	return { 'ok' => 1, %{_public_source($source)}, 'buttons' => $buttons, 'cached' => 0 };
+	_store_codes($row, $parsed);
+	return {
+		'ok' => 1, %{ _public_row({ %{$row}, 'loaded' => 1 }) },
+		'buttons' => _codes_for($row->{'uuid'}), 'loaded' => 1, 'cached' => 0,
+	};
+}
+
+# Record every model file the public trees carry for one brand. The page names
+# a brand; the two roots are read once and cached in the process, then the
+# brand's LIRC directory and each IRDB kind directory are read. This is how a
+# brand the catalogue has never seen (a heat pump, an AC) becomes searchable.
+sub stage_code_refresh {
+	my ($brand) = @_;
+	_ensure_schema();
+	_seed_sources();
+	my $want = _text($brand);
+	return { 'ok' => 0, 'error' => 'name a brand to look up' } unless length $want;
+
+	my $lirc_root = _github_json('https://api.github.com/repos/probonopd/lirc-remotes/contents?ref=xml');
+	my $irdb_root = _github_json('https://api.github.com/repos/probonopd/irdb/contents/codes');
+	unless (scalar @{$lirc_root} || scalar @{$irdb_root}) {
+		return { 'ok' => 0, 'error' => 'the online brand index did not answer', 'brand' => $want };
+	}
+
+	my $added = 0;
+	my ($lirc_dir) = grep {
+		ref $_ eq 'HASH'
+			&& ($_->{'type'} // '') eq 'dir'
+			&& lc($_->{'name'} // '') eq lc $want
+	} @{$lirc_root};
+	if ($lirc_dir) {
+		for my $file ( @{ _github_json($lirc_dir->{'url'}) } ) {
+			next unless ref $file eq 'HASH' && ($file->{'type'} // '') eq 'file';
+			my ($model) = ($file->{'name'} // '') =~ /^(.+)\.xml$/i;
+			next unless defined $model && length $model;
+			$added += _upsert_source({
+				'source' => 'LIRC', 'brand' => $want, 'kind' => 'remote',
+				'model' => $model, 'url' => $file->{'download_url'}, 'note' => 'LIRC XML',
+			});
+		}
+	}
+
+	my ($irdb_dir) = grep {
+		ref $_ eq 'HASH'
+			&& ($_->{'type'} // '') eq 'dir'
+			&& lc($_->{'name'} // '') eq lc $want
+	} @{$irdb_root};
+	if ($irdb_dir) {
+		for my $kind_dir ( @{ _github_json($irdb_dir->{'url'}) } ) {
+			next unless ref $kind_dir eq 'HASH' && ($kind_dir->{'type'} // '') eq 'dir';
+			my $kind = _text($kind_dir->{'name'});
+			next unless length $kind;
+			for my $file ( @{ _github_json($kind_dir->{'url'}) } ) {
+				next unless ref $file eq 'HASH' && ($file->{'type'} // '') eq 'file';
+				my ($model) = ($file->{'name'} // '') =~ /^(.+)\.csv$/i;
+				next unless defined $model && length $model;
+				$added += _upsert_source({
+					'source' => 'IRDB', 'brand' => $want, 'kind' => $kind,
+					'model' => $model, 'url' => $file->{'download_url'}, 'note' => 'IRDB CSV',
+				});
+			}
+		}
+	}
+
+	return {
+		'ok' => 1, 'brand' => $want, 'added' => $added,
+		'sources' => stage_code_search($want),
+	};
+}
+
+sub _upsert_source {
+	my ($data) = @_;
+	my $url = _text($data->{'url'});
+	my $source = _text($data->{'source'});
+	my $brand = _text($data->{'brand'});
+	my $kind = _text($data->{'kind'});
+	my $model = _text($data->{'model'});
+	return 0 unless length $url && length $source && length $brand && length $model;
+	my $row = eval {
+		&subs::db_query(
+			'select uuid from stage_code_source'
+				. ' where url = ? or (source = ? and brand = ? and kind = ? and model = ?)'
+				. ' limit 1',
+			$url, $source, $brand, $kind, $model,
+		)->hash;
+	};
+	if ($row && $row->{'uuid'}) {
+		&subs::db_update('stage_code_source', {
+			'source' => $source, 'brand' => $brand, 'kind' => $kind, 'model' => $model,
+			'url' => $url, 'note' => _text($data->{'note'}),
+			'updated' => _now(),
+		}, { 'uuid' => $row->{'uuid'} });
+		return 0;
+	}
+	my $added = &subs::db_insert('stage_code_source', {
+		'uuid'    => 'src_' . &subs::random_string_creator(18),
+		'id'      => '',
+		'source'  => $source, 'brand' => $brand, 'kind' => $kind, 'model' => $model,
+		'url'     => $url, 'note' => _text($data->{'note'}),
+		'updated' => _now(),
+	});
+	return $added ? 1 : 0;
+}
+
+# A code file the public trees do not carry. The page pastes LIRC XML or IRDB
+# CSV text, names the brand/kind/model, and the same parsers store it as an
+# ordinary source. No URL is involved, so a pasted set works offline.
+sub stage_code_paste {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $text = (defined $data->{'text'} && !ref $data->{'text'}) ? "$data->{'text'}" : '';
+	return { 'ok' => 0, 'error' => 'paste the code file first' } unless length $text;
+	return { 'ok' => 0, 'error' => 'that file is too large' } if length $text > 512 * 1024;
+
+	my $source = uc _text($data->{'source'});
+	$source = 'LIRC' if $text =~ /<lircremotes|<remote\b/i;
+	$source = 'IRDB' if $text =~ /functionname\s*,\s*protocol/i;
+	$source = 'LIRC' unless $source =~ /^(?:LIRC|IRDB)$/;
+	my $brand = _text($data->{'brand'}) || 'Pasted';
+	my $kind = _text($data->{'kind'}) || 'remote';
+	my $model = _text($data->{'model'}) || ('Pasted ' . $source);
+
+	my $buttons = stage_code_parse($source, $text);
+	unless (scalar @{$buttons}) {
+		return { 'ok' => 0, 'error' => 'no NEC codes were found in that file' };
+	}
+	my $row = {
+		'uuid' => 'paste_' . &subs::random_string_creator(18),
+		'id' => '', 'source' => $source, 'brand' => $brand, 'kind' => $kind,
+		'model' => $model, 'url' => '', 'note' => 'pasted code file', 'updated' => _now(),
+	};
+	&subs::db_insert('stage_code_source', $row);
+	_store_codes($row, $buttons);
+	return {
+		'ok' => 1, 'source' => $row->{'uuid'}, 'brand' => $brand,
+		'kind' => $kind, 'model' => $model, 'pasted' => 1,
+		'buttons' => _codes_for($row->{'uuid'}),
+	};
 }
 
 # Which parsed buttons a request asks for. A request with no names takes the
-# whole set (the page's "Add all"); a request with names takes exactly those.
-# Exposed so the selection is tested without a database or a socket.
+# whole set (the page's Add all); a request with names takes exactly those.
 sub stage_code_pick {
 	my ($buttons, $names) = @_;
 	$buttons = [] unless ref $buttons eq 'ARRAY';
@@ -333,7 +714,7 @@ sub stage_code_import {
 	unless (scalar @{$picked}) {
 		return {
 			'ok' => 0, 'endpoint' => $endpoint->{'id'},
-			'source' => $source->{'id'},
+			'source' => $source->{'uuid'} || $source->{'id'} || _text($data->{'source'}),
 			'error' => 'that request names no codes from the source',
 		};
 	}
@@ -363,14 +744,15 @@ sub stage_code_import {
 
 	unless (@saved) {
 		return {
-			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source->{'id'},
+			'ok' => 0, 'endpoint' => $endpoint->{'id'},
+			'source' => $source->{'uuid'} || $source->{'id'},
 			'error' => $errors[0] || 'none of those codes could be saved',
 		};
 	}
 	return {
 		'ok'       => 1,
 		'endpoint' => $endpoint->{'id'},
-		'source'   => $source->{'id'},
+		'source'   => $source->{'uuid'} || $source->{'id'},
 		'saved'    => \@saved,
 		'errors'   => \@errors,
 	};

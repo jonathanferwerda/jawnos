@@ -1622,6 +1622,7 @@ sub stage_apply_step {
 	my $chip_id = _text($device->{'chip_id'}) || _text($device->{'address'});
 	my $address = $is_watch ? _text($device->{'address'}) : '';
 	my $port = $is_watch ? _text($device->{'port'}) : '';
+	my $relay_host = $is_watch ? _text($device->{'relay_host'}) : '';
 	# The relay's default port is 3000 unless the record names one, or the address
 	# already carries `host:port` (remote_send_http splits it there).
 	if ($is_watch && !length $port && length $address) {
@@ -1666,6 +1667,9 @@ sub stage_apply_step {
 			$request{'address'} = $address;
 			$request{'port'} = $port if length $port;
 		}
+		# When the watch is paired to a phone, the phone's bridge carries the
+		# same message; the peer is named on the device record.
+		$request{'relay_host'} = $relay_host if length $relay_host;
 		my $reply = eval { &subs::remote_send(\%request) };
 		if ($@) {
 			my $error = "the IR sender failed: $@";

@@ -1,0 +1,147 @@
+# tests-for: lib/JawnOS/Domain/Remotes.pm lib/JawnOS/Stage/Remote.pm lib/JawnOS/Stage/Driver.pm
+# covers:    The watch relay path. A watch paired to a phone cannot be dialled
+#            on the LAN, so the sender posts one signed BLE relay envelope to
+#            the named peer's /manager/ble/relay with the watch's `ir` message;
+#            the Stage IR send passes the device's relay host through, and a
+#            relay the peer accepted is reported as sent (via relay).
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json);
+use JawnOSTest;
+use JawnOS::Stage::Remote ();
+
+my $root = root();
+require "$root/lib/JawnOS/Domain/Remotes.pm";
+
+{
+	package FakeRelayResult;
+	sub new { return bless { body => '{"ok":1}' }, shift }
+	sub is_success { return 1 }
+	sub body { return $_[0]->{'body'} }
+	sub result { return $_[0] }
+}
+
+{
+	package FakeRelayUA;
+	sub new { return bless { calls => [] }, shift }
+	sub inactivity_timeout { return $_[0] }
+	sub post {
+		my ($self, $url, @rest) = @_;
+		my %form;
+		while (@rest >= 2) {
+			my ($key, $value) = splice @rest, 0, 2;
+			if ($key eq 'form' && ref $value eq 'HASH') { %form = %{$value}; }
+			else { $form{$key} = $value; }
+		}
+		push @{ $self->{'calls'} }, { url => $url, form => \%form };
+		return FakeRelayResult->new;
+	}
+}
+
+# One relay to one peer, through the signed rail.
+{
+	my $ua = FakeRelayUA->new;
+	local *Manager::remote_machine_by_words = sub { return 'phone-uuid' };
+	local *subs::remote_machine_lister = sub {
+		return { uuid => 'phone-uuid', signatorial => 'phone-sig', hostname => 'Phone', ip => '100.64.0.9', port => 45545 };
+	};
+	local *subs::remote_useragent_maker = sub {
+		return { ua => $ua, manager => 'https://phone.example' };
+	};
+	my $sent = subs::remote_relay_send({
+		chip_id => '4929592', seq => '9000,4500,560', relay_host => 'Phone',
+	});
+	is($sent, 1, 'a relay the peer accepted is a send');
+	is(scalar @{ $ua->{'calls'} }, 1, 'the peer is asked once');
+	is($ua->{'calls'}[0]{'url'}, 'https://phone.example/manager/ble/relay',
+		'the envelope goes to the BLE relay route');
+	my $envelope = decode_json($ua->{'calls'}[0]{'form'}{'payload'} || '{}');
+	is($envelope->{'type'}, 'relay', 'the envelope is a relay');
+	is($envelope->{'to'}, '4929592', 'addressed to the watch chip');
+	is($envelope->{'message'}{'type'}, 'ir', 'the inner message is an IR command');
+	is($envelope->{'message'}{'raw'}, '9000,4500,560', 'with the captured sequence');
+	is($envelope->{'message'}{'khz'}, 38, 'at 38 kHz');
+}
+
+# A list of relay hosts is tried in order; a name with no machine is skipped.
+{
+	my $ua = FakeRelayUA->new;
+	local *Manager::remote_machine_by_words = sub {
+		my ($name) = @_;
+		return lc($name) eq 'phone' ? 'phone-uuid' : '';
+	};
+	local *subs::remote_machine_lister = sub {
+		return { uuid => 'phone-uuid', signatorial => 'phone-sig', hostname => 'Phone' };
+	};
+	local *subs::remote_useragent_maker = sub {
+		return { ua => $ua, manager => 'https://phone.example' };
+	};
+	my $sent = subs::remote_relay_send({
+		chip_id => '4929592', seq => '1,2,3', relay_host => 'Nope, Phone',
+	});
+	is($sent, 1, 'the second host answers after the first is unknown');
+	is(scalar @{ $ua->{'calls'} }, 1, 'only the reachable peer is dialled');
+}
+
+# The Stage IR send puts the endpoint's relay host on the request.
+{
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub {
+		return {
+			id => 'watch:test', source => 'watch', kind => 'blaster',
+			configured => 1, edt => 'watch', chip_id => '4929592',
+			address => '192.168.2.110', port => 3000, relay_host => 'Phone',
+			pins => [2],
+		};
+	};
+	my $captured;
+	local *subs::remote_send = sub {
+		$captured = shift;
+		return { ok => 1, sent => 1, pin => 2, via => 'relay' };
+	};
+	my $result = JawnOS::Stage::Remote::stage_ir_send({
+		endpoint => 'watch:test', name => 'Power',
+	});
+	ok($result->{'ok'}, 'the send succeeds');
+	is($result->{'via'}, 'relay', 'and reports the relay road');
+	is($captured->{'relay_host'}, 'Phone', 'the endpoint relay host is handed to the sender');
+	is($captured->{'address'}, '192.168.2.110', 'the direct address is still offered first');
+	is($captured->{'port'}, 3000, 'with its port');
+	is($captured->{'chip_id'}, '4929592', 'and the watch chip id');
+}
+
+# The sender falls back to the relay when the direct HTTP road did not answer.
+{
+	my $relay_request;
+	local *subs::remote_store_read = sub {
+		return { Power => { seq => '9000,4500,560', pin => 2 } };
+	};
+	local *subs::remote_send_http = sub { return 0 };
+	local *subs::remote_relay_send = sub {
+		$relay_request = shift;
+		return 1;
+	};
+	my $result = subs::remote_send({
+		edt => 'watch', chip_id => '4929592', name => 'Power',
+		address => '192.168.2.110', port => 3000, relay_host => 'Phone',
+	});
+	ok($result->{'sent'}, 'the relay fallback reports a send');
+	is($result->{'via'}, 'relay', 'and names the relay road');
+	is($relay_request->{'relay_host'}, 'Phone', 'the named peer is used');
+	is($relay_request->{'chip_id'}, '4929592', 'the watch chip id rides along');
+	is($relay_request->{'seq'}, '9000,4500,560', 'and the stored sequence');
+}
+
+my $remotes = read_file("$root/lib/JawnOS/Domain/Remotes.pm");
+like($remotes, qr/sub remote_relay_send/, 'the sender defines the peer relay');
+like($remotes, qr/if \(!\$sent && defined \$data->\{'relay_host'\}/,
+	'it tries the relay only after the direct road did not answer');
+
+done_testing();

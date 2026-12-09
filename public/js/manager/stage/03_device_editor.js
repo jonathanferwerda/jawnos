@@ -2,7 +2,7 @@
 
 function stageDeviceBasicField(key) {
 	return $.inArray(key, [
-		'name', 'room', 'kind', 'driver', 'host', 'address', 'capabilities',
+		'name', 'room', 'kind', 'driver', 'host', 'address', 'relay_host', 'capabilities',
 		'state_scope', 'version', 'uuid', 'position', 'updated', 'server_time', 'ost', 'state'
 	]) >= 0;
 }
@@ -28,6 +28,7 @@ function stageOpenDeviceEditor(device) {
 	stageSetSelect(editor.find('.stage_device_driver_input'), device && device.driver ? device.driver : 'ir');
 	editor.find('.stage_device_host_input').val(device ? (device.host || '') : '');
 	editor.find('.stage_device_address_input').val(device ? (device.address || '') : '');
+	editor.find('.stage_device_relay_input').val(device ? (device.relay_host || '') : '');
 	editor.find('.stage_device_capabilities_input').val(device && $.isArray(device.capabilities) ? device.capabilities.join(', ') : 'power, input, volume');
 	stageSetSelect(editor.find('.stage_device_state_scope_input'), device && device.state_scope ? device.state_scope : 'host');
 	editor.find('.stage_device_advanced_input').val(device ? JSON.stringify(stageDeviceAdvanced(device), null, 2) : '');
@@ -45,6 +46,7 @@ function stageSaveDevice() {
 		driver: editor.find('.stage_device_driver_input').val(),
 		host: $.trim(editor.find('.stage_device_host_input').val()),
 		address: $.trim(editor.find('.stage_device_address_input').val()),
+		relay_host: $.trim(editor.find('.stage_device_relay_input').val()),
 		capabilities: stageSplitList(editor.find('.stage_device_capabilities_input').val()),
 		state_scope: editor.find('.stage_device_state_scope_input').val()
 	};

@@ -194,7 +194,79 @@ sub remote_send {
 		port      => $data->{'port'},
 	}) unless $sent;
 
-	return { ok => 1, sent => $sent, pin => $pin, name => $name };
+	# The watch may be paired to a phone's bridge rather than this machine. When
+	# the direct road did not answer, hand the same `ir` message to the named
+	# peer's BLE bridge over the signed peer rail; that peer sends it to the
+	# watch, or refuses if it is not the watch's homebase. A relay the peer
+	# accepted is `sent`: the watch heard the bridge, not this machine.
+	my $via = $sent ? ($has_target ? 'http' : 'board') : '';
+	if (!$sent && defined $data->{'relay_host'} && length $data->{'relay_host'}) {
+		$sent = &remote_relay_send({
+			chip_id    => $chip_id,
+			seq        => $seq,
+			relay_host => $data->{'relay_host'},
+		}) ? 1 : 0;
+		$via = $sent ? 'relay' : '';
+	}
+
+	return {
+		ok => 1, sent => $sent, pin => $pin, name => $name,
+		(length $via ? (via => $via) : ()),
+	};
+}
+
+# Carry one IR message to a peer whose BLE bridge holds the watch. The envelope
+# is the mesh shape the receiving manager already understands (and the watch
+# unwraps): { type => relay, to => chip, message => { type => ir, raw, khz } }.
+# `relay_host` may name more than one machine, in the order to try them.
+sub _relay_text {
+	my ($value) = @_;
+	return '' if !defined $value || ref $value;
+	$value = "$value";
+	$value =~ s/^\s+|\s+$//g;
+	return $value;
+}
+
+sub remote_relay_send {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $chip_id = _relay_text($data->{'chip_id'});
+	my $seq = _relay_text($data->{'seq'});
+	my $hosts = _relay_text($data->{'relay_host'});
+	return 0 unless length $chip_id && length $seq && length $hosts;
+	return 0 unless defined &Manager::remote_machine_by_words
+		&& defined &subs::remote_machine_lister
+		&& defined &subs::remote_useragent_maker;
+	my $message = { type => 'ir', raw => $seq, khz => 38 };
+	for my $host ( grep { length } map { s/^\s+|\s+$//gr } split /,/, $hosts ) {
+		my $uuid = eval { &Manager::remote_machine_by_words($host) } || '';
+		next unless length $uuid;
+		my $rm = eval { &subs::remote_machine_lister({ uuid => $uuid, limit => 1 }) };
+		next unless ref $rm eq 'HASH' && $rm->{'uuid'};
+		my $peer = eval {
+			&subs::remote_useragent_maker({ rm => $rm, signatorial => $rm->{'signatorial'} })
+		};
+		next unless ref $peer eq 'HASH' && $peer->{'ua'} && $peer->{'manager'};
+		my $envelope = {
+			type    => 'relay',
+			to      => $chip_id,
+			from    => '',
+			id      => &subs::random_string_creator(18),
+			message => $message,
+		};
+		my $res = eval {
+			$peer->{'ua'}->inactivity_timeout(5)->post(
+				$peer->{'manager'} . '/manager/ble/relay' => form => {
+					payload => encode_json($envelope),
+				}
+			)->result;
+		};
+		my $answer = ($res && $res->is_success)
+			? eval { decode_json($res->body || '') }
+			: undef;
+		return 1 if ref $answer eq 'HASH' && $answer->{'ok'};
+	}
+	return 0;
 }
 
 sub remote_send_http {

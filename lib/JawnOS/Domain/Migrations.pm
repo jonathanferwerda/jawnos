@@ -1182,6 +1182,46 @@ sub update_database($data) {
 		)',
 		'create index if not exists idx1_stage_device on stage_device (name, room)',
 		'create index if not exists idx2_stage_device on stage_device (name)',
+		# The online remote-code catalogue (a source file per brand/kind/model)
+		# and the parsed NEC buttons, kept so a brand or type can be searched
+		# and imported without a second network call.
+		'create table if not exists stage_code_source (
+			uuid VARCHAR(255) unique,
+			id VARCHAR(80),
+			source VARCHAR(25),
+			brand VARCHAR(120),
+			kind VARCHAR(60),
+			model VARCHAR(160),
+			url LONGTEXT,
+			note LONGTEXT,
+			updated VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_stage_code_source on stage_code_source (brand, kind, model)',
+		'create index if not exists idx2_stage_code_source on stage_code_source (id)',
+		'create table if not exists stage_remote_code (
+			uuid VARCHAR(255) unique,
+			source_uuid VARCHAR(255),
+			source VARCHAR(25),
+			brand VARCHAR(120),
+			kind VARCHAR(60),
+			model VARCHAR(160),
+			button VARCHAR(120),
+			label VARCHAR(120),
+			protocol VARCHAR(25),
+			address INTEGER,
+			subaddress INTEGER,
+			command INTEGER,
+			bits INTEGER,
+			repeats INTEGER,
+			seq LONGTEXT,
+			updated VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_stage_remote_code on stage_remote_code (brand, kind, model)',
+		'create index if not exists idx2_stage_remote_code on stage_remote_code (source_uuid)',
 		# The House persona, one row per version (docs/personality-roadmap.md,
 		# "The persona record"). Only the active row reaches a prompt; the JSON
 		# columns carry the axes, examples, charter and agenda, and created/

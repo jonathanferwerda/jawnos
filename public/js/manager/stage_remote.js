@@ -17,6 +17,7 @@ var stageRemoteFetched = {};
 var stageRemoteTarget = '';
 var stageRemoteLearnState = null;
 var stageRemoteNotes = '';
+var stageRemoteSearchQuery = '';
 
 function stageRemoteT(text) {
 	if (typeof stageT === 'function') { return stageT(text); }
@@ -289,6 +290,9 @@ function stageRemoteHandset() {
 	if (target && !target.configured) {
 		subtitle = stageRemoteT('This emitter has no address or chip id yet.');
 	}
+	if (target && target.relay_host) {
+		subtitle += ' \u00b7 ' + stageRemoteT('via') + ' ' + target.relay_host;
+	}
 	screen.append($('<div>', { 'class': 'stage_remote_screen_sub', text: subtitle }));
 	handset.append(screen);
 
@@ -435,36 +439,74 @@ function stageRemoteLibraryPanel() {
 			: stageRemoteT('Choose a configured emitter first; the watch needs its address or chip id in Setup.'),
 	}));
 
+	var search = $('<div>', { 'class': 'stage_remote_search' });
+	var query = $('<input>', {
+		type: 'search', 'class': 'stage_remote_search_input',
+		placeholder: stageRemoteT('Brand, model or type (Daikin, heatpump, TV)'),
+		value: stageRemoteSearchQuery,
+	});
+	var find = $('<button>', {
+		type: 'button', 'class': 'stage_remote_search_button', text: stageRemoteT('Search'),
+	});
+	var online = $('<button>', {
+		type: 'button', 'class': 'stage_remote_refresh_button', text: stageRemoteT('Find brand online'),
+	});
+	var all = $('<button>', {
+		type: 'button', 'class': 'stage_remote_clear_button', text: stageRemoteT('Show all'),
+	});
+	find.on('click', function () { stageRemoteSearch(stageRemoteTrim(query.val())); });
+	query.on('keydown', function (e) {
+		if (e.keyCode === 13) {
+			e.preventDefault();
+			stageRemoteSearch(stageRemoteTrim(query.val()));
+		}
+	});
+	online.on('click', function () {
+		stageRemoteRefreshBrand(stageRemoteTrim(query.val()), online);
+	});
+	all.on('click', function () {
+		stageRemoteSearchQuery = '';
+		stageRemoteCatalog = null;
+		stageRemoteLoadCatalog();
+	});
+	search.append(query, find, online, all);
+	panel.append(search);
+	panel.append(stageRemotePastePanel());
+
 	var sources = stageRemoteCatalog || [];
 	if (!sources.length) {
 		panel.append($('<div>', {
 			'class': 'stage_remote_empty',
-			text: stageRemoteT('The online catalogue could not be read.'),
+			text: stageRemoteT('No code source matches. Search another brand, paste a file, or learn the buttons.'),
 		}));
 		return panel;
 	}
 
 	sources.forEach(function (source) {
+		var key = source.uuid || source.id || '';
 		var card = $('<div>', { 'class': 'stage_remote_library_card' });
 		card.append($('<div>', {
 			'class': 'stage_remote_library_title',
-			text: source.brand + ' ' + source.kind,
+			text: (source.brand || '') + ' ' + (source.kind || ''),
 		}));
 		card.append($('<div>', {
 			'class': 'stage_remote_library_model',
-			text: source.model + ' \u00b7 ' + source.source,
+			text: (source.model || '') + ' \u00b7 ' + (source.source || ''),
 		}));
 		if (source.note) {
 			card.append($('<div>', { 'class': 'stage_remote_library_source', text: source.note }));
 		}
 
-		var fetched = stageRemoteFetched[source.id];
+		var fetched = stageRemoteFetched[key];
+		if (source.loaded && !fetched) {
+			card.append(stageRemoteAddAllButton(key, ready));
+		}
 		if (!fetched) {
 			var lookup = $('<button>', {
 				type: 'button', 'class': 'stage_remote_library_fetch',
 				text: stageRemoteT('Look up codes'),
 			});
-			lookup.on('click', function () { stageRemoteFetchSource(source.id, lookup); });
+			lookup.on('click', function () { stageRemoteFetchSource(key, lookup); });
 			card.append(lookup);
 		}
 		else if (fetched.error) {
@@ -474,8 +516,8 @@ function stageRemoteLibraryPanel() {
 				text: stageRemoteT('Try again'),
 			});
 			retry.on('click', function () {
-				delete stageRemoteFetched[source.id];
-				stageRemoteFetchSource(source.id, retry);
+				delete stageRemoteFetched[key];
+				stageRemoteFetchSource(key, retry);
 			});
 			card.append(retry);
 		}
@@ -493,13 +535,7 @@ function stageRemoteLibraryPanel() {
 				text: stageRemoteT('Codes:') + ' ' + names.length
 					+ (fetched.cached ? ' \u00b7 ' + stageRemoteT('cached') : ''),
 			}));
-			var addAll = $('<button>', {
-				type: 'button', 'class': 'stage_remote_library_add',
-				text: stageRemoteT('Add all') + (target ? ' \u2192 ' + stageRemoteLabel(target, 0) : ''),
-			});
-			addAll.prop('disabled', !ready);
-			addAll.on('click', function () { stageRemoteImport(source.id, [], addAll); });
-			card.append(addAll);
+			card.append(stageRemoteAddAllButton(key, ready));
 
 			var list = $('<div>', { 'class': 'stage_remote_library_buttons' });
 			names.forEach(function (name) {
@@ -507,7 +543,7 @@ function stageRemoteLibraryPanel() {
 					type: 'button', 'class': 'stage_remote_library_button', text: name,
 				});
 				add.prop('disabled', !ready);
-				add.on('click', function () { stageRemoteImport(source.id, [name], add); });
+				add.on('click', function () { stageRemoteImport(key, [name], add); });
 				list.append(add);
 			});
 			card.append(list);
@@ -515,6 +551,125 @@ function stageRemoteLibraryPanel() {
 		panel.append(card);
 	});
 	return panel;
+}
+
+function stageRemoteAddAllButton(key, ready) {
+	var add = $('<button>', {
+		type: 'button', 'class': 'stage_remote_library_add',
+		text: stageRemoteT('Add all') + (stageRemoteTargetEndpoint()
+			? ' \u2192 ' + stageRemoteLabel(stageRemoteTargetEndpoint(), 0) : ''),
+	});
+	add.prop('disabled', !ready);
+	add.on('click', function () { stageRemoteImport(key, [], add); });
+	return add;
+}
+
+function stageRemoteSearch(query) {
+	stageRemoteSearchQuery = query || '';
+	$.ajax({
+		url: '/manager/stage/ir/codes', type: 'GET', dataType: 'json',
+		cache: false, data: { search: stageRemoteSearchQuery },
+	})
+		.done(function (response) {
+			if (response && response.ok && Array.isArray(response.sources)) {
+				stageRemoteCatalog = response.sources;
+				stageRemoteRender();
+			}
+		})
+		.fail(function () {
+			stageRemoteError(stageRemoteT('The search failed.'));
+		});
+}
+
+function stageRemoteRefreshBrand(brand, button) {
+	if (!brand) {
+		stageRemoteError(stageRemoteT('Name a brand to look up.'));
+		return;
+	}
+	button.prop('disabled', true).text(stageRemoteT('Looking up...'));
+	$.ajax({
+		url: '/manager/stage/ir/codes/refresh', type: 'POST', dataType: 'json',
+		data: { brand: brand },
+	})
+		.done(function (response) {
+			if (!response || !response.ok) {
+				stageRemoteError((response && response.error) || stageRemoteT('The lookup failed.'));
+				stageRemoteRender();
+				return;
+			}
+			stageRemoteCatalog = Array.isArray(response.sources) ? response.sources : [];
+			stageRemoteNotice(response.added
+				? (stageRemoteT('Added') + ' ' + response.added + ' ' + stageRemoteT('sources.'))
+				: stageRemoteT('No sources found; paste a file or learn the buttons.'));
+			stageRemoteRender();
+		})
+		.fail(function () {
+			stageRemoteError(stageRemoteT('The lookup failed.'));
+			stageRemoteRender();
+		});
+}
+
+function stageRemotePastePanel() {
+	var details = $('<details>', { 'class': 'stage_remote_paste' });
+	details.append($('<summary>', { text: stageRemoteT('Paste a code file') }));
+	details.append($('<p>', {
+		'class': 'stage_remote_library_note',
+		text: stageRemoteT('LIRC XML or IRDB CSV, for a set the online trees do not carry.'),
+	}));
+	var brand = $('<input>', { type: 'text', 'class': 'stage_remote_paste_brand', placeholder: stageRemoteT('Brand') });
+	var kind = $('<input>', { type: 'text', 'class': 'stage_remote_paste_kind', placeholder: stageRemoteT('Type (heatpump, TV)') });
+	var model = $('<input>', { type: 'text', 'class': 'stage_remote_paste_model', placeholder: stageRemoteT('Model') });
+	var source = $('<select>', { 'class': 'stage_remote_paste_source' });
+	source.append($('<option>', { value: 'LIRC', text: stageRemoteT('LIRC XML') }));
+	source.append($('<option>', { value: 'IRDB', text: stageRemoteT('IRDB CSV') }));
+	var text = $('<textarea>', {
+		'class': 'stage_remote_paste_text', rows: 5,
+		placeholder: stageRemoteT('Paste the code file here'),
+	});
+	var save = $('<button>', {
+		type: 'button', 'class': 'stage_remote_paste_button',
+		text: stageRemoteT('Add pasted codes'),
+	});
+	save.on('click', function () {
+		stageRemotePaste({
+			brand: brand.val(), kind: kind.val(), model: model.val(),
+			source: source.val(), text: text.val(),
+		}, save);
+	});
+	var fields = $('<div>', { 'class': 'stage_remote_paste_fields' });
+	fields.append(brand, kind, model, source);
+	details.append(fields, text, save);
+	return details;
+}
+
+function stageRemotePaste(data, button) {
+	if (!stageRemoteTrim(data.text)) {
+		stageRemoteError(stageRemoteT('Paste the code file first.'));
+		return;
+	}
+	button.prop('disabled', true);
+	$.ajax({
+		url: '/manager/stage/ir/codes/paste', type: 'POST', dataType: 'json', data: data,
+	})
+		.done(function (response) {
+			if (!response || !response.ok) {
+				stageRemoteError((response && response.error) || stageRemoteT('That did not take.'));
+				button.prop('disabled', false);
+				return;
+			}
+			var count = Array.isArray(response.buttons) ? response.buttons.length : 0;
+			stageRemoteNotice(stageRemoteT('Added') + ' ' + count + ' ' + stageRemoteT('codes.'));
+			stageRemoteCatalog = null;
+			stageRemoteLoadCatalog();
+		})
+		.fail(function (xhr) {
+			var message = '';
+			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
+				message = xhr.responseJSON.error;
+			}
+			stageRemoteError(message || stageRemoteT('The request failed.'));
+			button.prop('disabled', false);
+		});
 }
 
 function stageRemoteFetchSource(id, button) {
@@ -768,6 +923,7 @@ function stageRemoteCard(endpoint, index) {
 	if (endpoint && endpoint.kind) { meta.push(endpoint.kind); }
 	if (endpoint && endpoint.edt) { meta.push(endpoint.edt); }
 	if (endpoint && endpoint.chip_id) { meta.push(endpoint.chip_id); }
+	if (endpoint && endpoint.relay_host) { meta.push(stageRemoteT('via') + ' ' + endpoint.relay_host); }
 	if (meta.length) {
 		card.append($('<div>', { 'class': 'stage_remote_meta', text: meta.join(' \u00b7 ') }));
 	}

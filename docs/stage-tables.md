@@ -1,9 +1,10 @@
 # Stage tables
 
-Stage's scenes, modes, runs and devices live in four real tables. This replaced
-the first cut, which kept each collection as one JSON value on the `settings`
-table (`docs/stage-roadmap.md` §10.1 allowed that cut and named the migration).
-The public API is unchanged, so no caller moved:
+Stage's scenes, modes, runs and devices live in four real tables, and the
+remote-code catalogue in two more. This replaced the first cut, which kept each
+collection as one JSON value on the `settings` table (`docs/stage-roadmap.md`
+§10.1 allowed that cut and named the migration). The public API is unchanged, so
+no caller moved:
 
 | Function | Meaning |
 |---|---|
@@ -36,6 +37,11 @@ stage_run  (uuid, scene, room, mode, requested, started, finished, ok,
             resolved, steps, result, machine, server_time, ost)
 stage_device(uuid, name, room, kind, driver, payload, position,
             version, updated, server_time, ost)
+stage_code_source(uuid, id, source, brand, kind, model, url, note,
+                  updated, server_time, ost)
+stage_remote_code(uuid, source_uuid, source, brand, kind, model,
+                  button, label, protocol, address, subaddress, command,
+                  bits, repeats, seq, updated, server_time, ost)
 ```
 
 - `uuid` is unique. `server_time` and `ost` are on every row.
@@ -49,13 +55,20 @@ stage_device(uuid, name, room, kind, driver, payload, position,
   `resolved`/`steps` are duplicated as typed JSON for a future query view.
 - `stage_device.payload` is the device hash minus the columns above (except
   `uuid`, which stays in the payload when a caller supplied it). It keeps every
-  field this slice does not know, so `remotes`, `edt`, `chip_id`, `sound_kind`
-  and the network driver's `protocol`/`commands`/`headers` survive a save and a
-  read untouched. The row's own uuid is storage identity.
+  field this slice does not know, so `remotes`, `edt`, `chip_id`, `relay_host`,
+  `sound_kind` and the network driver's `protocol`/`commands`/`headers` survive a
+  save and a read untouched. The row's own uuid is storage identity.
+- `stage_code_source` is one online catalogue row: a brand/kind/model and the
+  public file's `url` (empty for a pasted set). `stage_remote_code` is its
+  parsed NEC buttons, keyed by `source_uuid`; the `seq` is the frame the watch
+  sends. Both are house-wide and carry `server_time`, so the sync rail finds
+  them.
 
 Indexes: `idx1_stage_scene (name, room)`, `idx1_stage_mode (name)`,
-`idx1_stage_run (machine, started)`, `idx1_stage_device (name, room)` and
-`idx2_stage_device (name)`.
+`idx1_stage_run (machine, started)`, `idx1_stage_device (name, room)`,
+`idx2_stage_device (name)`, `idx1_stage_code_source (brand, kind, model)`,
+`idx2_stage_code_source (id)`, `idx1_stage_remote_code (brand, kind, model)` and
+`idx2_stage_remote_code (source_uuid)`.
 
 ## Scope
 

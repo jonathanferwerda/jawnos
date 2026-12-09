@@ -204,6 +204,7 @@ sub _watch_endpoints {
 			'chip_id'    => length $chip ? $chip : $address,
 			'address'    => $address,
 			'port'       => 0 + $port,
+			'relay_host' => _text($device->{'relay_host'}),
 			'pins'       => [ 0 + $pin ],
 			'configured' => (length $address || length $chip) ? 1 : 0,
 			'source'     => 'watch',
@@ -570,9 +571,13 @@ sub stage_ir_send {
 	if ($endpoint->{'source'} eq 'watch') {
 		return _watch_unconfigured($endpoint) unless $endpoint->{'configured'};
 		# Dial the watch's own relay, not the board's WebServer: the address and
-		# port ride the endpoint, and remote_send_http honours them.
+		# port ride the endpoint, and remote_send_http honours them. When the watch
+		# is paired to a phone instead, relay_host names the peer whose BLE bridge
+		# carries the same `ir` message.
 		$request->{'address'} = _text($endpoint->{'address'});
 		$request->{'port'} = _number($endpoint->{'port'});
+		$request->{'relay_host'} = _text($endpoint->{'relay_host'})
+			if length _text($endpoint->{'relay_host'});
 	}
 
 	my $reply = eval { &subs::remote_send($request) };
@@ -597,6 +602,7 @@ sub stage_ir_send {
 	};
 	$result->{'error'} = _text($reply->{'error'})
 		if length _text($reply->{'error'});
+	$result->{'via'} = _text($reply->{'via'}) if length _text($reply->{'via'});
 	if (!$result->{'ok'} && !length($result->{'error'} // '')) {
 		$result->{'error'} = 'the remote was not sent';
 	}

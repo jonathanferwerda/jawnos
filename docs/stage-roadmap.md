@@ -105,7 +105,7 @@ The store now has the first two rows — `polaroid_tv` and `toshiba_tv` — and 
 
 | Device | Where it lives | Control path today | Reports state? | Next |
 |---|---|---|---|---|
-| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware: GPIO 2, NEC or learned raw over BLE (`v0.1.4925`) and HTTP `/relay` on port 3000 (`v0.1.4934`); the Stage IR backend (`v0.1.4935`) can reach it once the device row names a `chip_id`/address and learned remotes, and the Remote pill saves a pasted raw sequence or a NEC address/command as a named remote. The Remote pill's online library (Toshiba TV, Polaroid DVP-1000) and Pico learn bench fill those named remotes without a code chart | Unknown | Set the watch's `chip_id` and/or literal LAN `address`, `port` 3000, `edt` and learned `remotes`; flash the `/relay` image. |
+| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware: GPIO 2, NEC or learned raw over BLE (`v0.1.4925`) and HTTP `/relay` on port 3000 (`v0.1.4934`); the Stage IR backend (`v0.1.4935`) can reach it once the device row names a `chip_id`/address and learned remotes, and the Remote pill saves a pasted raw sequence or a NEC address/command as a named remote. The Remote pill's code store now searches or pastes any brand/type and fills those remotes, and a `relay_host` (`Phone`) carries the same `ir` message over the phone's BLE bridge when the watch is not on the LAN | Unknown | Set the watch's `chip_id` and/or literal LAN `address`, `port` 3000, `edt` and learned `remotes`; flash the `/relay` image. |
 | Polaroid TV | Connected to the `Table` machine | Row `polaroid_tv`: `kind => 'screen'`, `driver => 'video'`, capability `screen`; the video driver is not implemented | Unknown | Build the `video` driver; add power/input through IR as a separate device only if the set needs it. |
 | Toshiba TV | Standalone, house | Row `toshiba_tv`: `kind => 'tv'`, `driver => 'ir'`, `host => 'T-Watch S3'`, capabilities `power`/`input`/`volume`; the Stage IR backend and Remote UI are in the tree, but the row has no `chip_id`/address/port/remotes | Unknown | Add the learned remotes and watch chip id/address; then the Stage send path reaches the watch. |
 | Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
@@ -953,9 +953,10 @@ both decks together.
 scrolling strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside Scenes,
 Devices and Remote, each strip drawn as the Studio console's channel (`v0.1.4966`). The page is a
 fitted flex item of the window (2026-12-09), so the rack scrolls inside the frame instead of painting
-past it. The Remote pill now draws a right-hand handset with a watch and forearm behind it, an online
-code library for a Toshiba TV and a Polaroid DVP-1000, and a Pico learn bench (2026-12-09). The full
-audio/video decks and cue row remain open.
+past it. The Remote pill now draws a right-hand handset with a watch and forearm behind it, a code
+store that searches or pastes any brand/type (Toshiba and Polaroid seeded), and a Pico learn bench
+(2026-12-09); a watch paired to the phone is reached through the phone's BLE bridge by the
+`relay_host` path (2026-12-09). The full audio/video decks and cue row remain open.
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1093,10 +1094,11 @@ too (`v0.1.4970`).
 **Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs, the
 T-Watch, and everything hosted on a `remote_machines` peer. The pill shell, Mixer and Remote are in
 the tree (`v0.1.4932`/`v0.1.4944`), the dock/start-menu search now names every app the start-menu
-grid draws, Stage included (2026-12-09), and the Remote pill's online code library, right-hand handset
-and Pico learn bench are in the tree (2026-12-09). The Toshiba's watch address/chip id/remotes and the
-Polaroid's video driver are next. Receivers, lighting and other vendor adapters wait until a scene
-changes one of those real outputs.
+grid draws, Stage included (2026-12-09), the Remote pill's code store searches or pastes any
+brand/type and its handset and Pico learn bench are in the tree (2026-12-09), and the phone-BLE
+relay is in the tree (2026-12-09). The watch row is configured with its chip id/address and the
+`Phone` relay; the Polaroid's video driver is next. Receivers, lighting and other vendor adapters
+wait until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1108,11 +1110,15 @@ The remaining work, in order (check an item when it lands):
   app the start-menu grid draws (Stage, Office, Clock, Sound, ...), so a new app is searchable
   before it has a settings row; the Mixer page is a fitted flex item, so its strip rack scrolls
   inside the Stage window instead of painting past the frame.
-- [x] **0c. Remote code library, handset and learn bench (2026-12-09).** `JawnOS::Stage::Codes`
-  catalogues a Toshiba TV (IRDB) and a Polaroid DVP-1000 (LIRC) set, parses both to NEC
-  address/command and imports the chosen buttons as named remotes; the Remote pill draws a
-  right-hand handset whose keys send through the chosen emitter, and a Pico receiver's learn window
-  is named and saved without a code chart.
+- [x] **0c. Remote code store, handset and learn bench (2026-12-09).** `JawnOS::Stage::Codes` keeps a
+  `stage_code_source`/`stage_remote_code` catalogue: a curated Toshiba TV (IRDB) and Polaroid
+  DVP-1000 (LIRC) seed it, a brand lookup records every model the public trees carry (heat pumps,
+  ACs and projectors included), and a pasted LIRC XML/IRDB CSV file covers a set no tree has. The
+  Remote pill draws a right-hand handset whose keys send through the chosen emitter, and a Pico
+  receiver's learn window is named and saved without a code chart.
+- [x] **0d. Phone-BLE relay (2026-12-09).** A watch paired to the phone instead of the LAN is reached
+  by posting the same signed BLE relay envelope to the named `relay_host` (`Phone`); the sender
+  tries the direct address first and reports a relayed send as `via => relay`.
 - [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
   live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
@@ -1184,7 +1190,8 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
-| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC mapping, catalogue and import), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/import`, `t/774-stage-codes.t` |
+| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC mapping, `stage_code_source`/`stage_remote_code` store, brand lookup and paste), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste}`, `t/774-stage-codes.t` |
+| Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js`, `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |
 | Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/754-stage-pin-driver.t`, `t/755-stage-receiver-dsp.t`, `t/774-stage-codes.t` |

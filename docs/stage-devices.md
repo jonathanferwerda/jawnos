@@ -12,16 +12,18 @@ roadmap remains the design, and this file records what is built.
   the first receiver/engine driver (`sound`).
 - `lib/JawnOS/Stage/Dsp.pm` — the compiled mode → engine master-rack plan.
 - `lib/JawnOS/Stage/Codes.pm` — the online remote-code catalogue, the IRDB
-  CSV/LIRC XML parsers and the import into named remotes.
+  CSV/LIRC XML parsers, the `stage_code_source`/`stage_remote_code` store, the
+  brand lookup and the paste path.
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
 - `GET /manager/stage/devices`, `POST /manager/stage/device`,
   `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
   page listing devices.
 - `GET /manager/stage/ir`, `POST /manager/stage/ir/{learn,save,send,delete}`,
-  `GET /manager/stage/ir/codes` and `POST /manager/stage/ir/codes/import`, with
-  the Remote pill's right-hand handset, online code library and Pico learn bench.
+  `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste}`,
+  with the Remote pill's right-hand handset, online code library and Pico learn bench.
 - `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`,
-  `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t` and `t/774-stage-codes.t`.
+  `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/774-stage-codes.t` and
+  `t/775-stage-relay.t`.
 
 `docs/stage-dsp.md` is the companion for the mode/DSP mapping and the ownership
 rule.
@@ -72,6 +74,8 @@ A device may carry driver-specific fields. This slice uses:
 - `edt` — the board app that owns the learned remote; defaults to
   `microcontroller`.
 - `chip_id` — the board chip; falls back to `address`.
+- `relay_host` — a peer whose BLE bridge holds a watch when it is paired there
+  (`Phone`); the sender tries the direct address first, then this peer.
 - `sound_kind` — the sound driver's `output` (default) or `input`; validated and
   normalized when the device is saved.
 - `dsp` — `none` (the default), `engine`, or `receiver`; validated and
@@ -249,17 +253,35 @@ false), or an unsupported driver returns `ok => 0` with a named error. The
 result also carries the step type, the device, the capability and any remotes
 already sent.
 
-### The online code library and the learning bench
+### The code store, the brand lookup and the relay
 
-`JawnOS::Stage::Codes` is the Remote pill's code library. A curated catalogue
-names a public source file; the page asks for a source id, never a URL, so a
-request cannot point the house's HTTP client at another host. Two sources are
-catalogued:
+`JawnOS::Stage::Codes` is the Remote pill's code library, backed by two real
+tables (both in `database/schema.sql` and the migration list):
 
-| Source id | Brand / kind | Public source | NEC address |
-|---|---|---|---|
-| `toshiba_tv` | Toshiba TV | IRDB CSV `codes/Toshiba/TV/64,-1.csv` | 64 |
-| `polaroid_dvp1000` | Polaroid DVP-1000 | LIRC XML `polaroid/DVP-1000.xml` | 32 |
+| Table | Holds |
+|---|---|
+| `stage_code_source` | one public code file per brand/kind/model (`source`, `url`, `note`) |
+| `stage_remote_code` | the parsed NEC buttons for a source (`button`, `label`, `address`, `command`, `seq`) |
+
+Two curated sources are seeded on first use: the Toshiba TV set from IRDB
+(`codes/Toshiba/TV/64,-1.csv`, NEC address 64) and the Polaroid DVP-1000 set
+from LIRC (`polaroid/DVP-1000.xml`, NEC address 32). The catalogue itself is not
+fixed to them:
+
+- `stage_code_search($query, $kind)` searches the store by brand, model, button
+  or kind, so a heat pump, an AC, a fan or a projector is a row like any other.
+- `stage_code_refresh($brand)` reads the public LIRC and IRDB tree directories
+  for that brand and records every model file it finds (IRDB's kind directory
+  becomes the type; LIRC's brand directory becomes `remote`). A brand the
+  catalogue has never seen becomes searchable after one lookup.
+- `stage_code_paste($data)` takes a pasted LIRC XML or IRDB CSV file, parses it
+  with the same parsers and stores it as an ordinary source. This is the path
+  for a code set no tree carries, and it works offline.
+- `stage_code_source($key)` returns a source's buttons from the store when they
+  are already there, otherwise reads its URL once, parses and stores them. The
+  page asks for a source row (uuid or curated id), never a URL, so a request
+  cannot aim the house's HTTP client at another host. A failed fetch or an empty
+  parse is a named error with no buttons.
 
 An IRDB row is `functionname,protocol,device,subdevice,function`; a LIRC
 `<code>` carries `<decoding protocol="NEC" device=".." subdevice=".."
@@ -269,10 +291,9 @@ source's own button names onto the handset's names (`POWER`/`KEY_POWER` →
 `Power`, `VOLUME +`/`KEY_VOLUMEUP` → `Volume Up`, `ENTER` → `OK`, `EXIT` →
 `Back`, the cursor codes → `Up`/`Down`/`Left`/`Right`, digits unchanged). A
 button with no canonical match keeps a readable label and is still importable
-from the endpoint list. The parsed set is cached for an hour in the worker; a
-failed fetch or an empty parse is a named error with no buttons.
+from the endpoint list.
 
-`POST /manager/stage/ir/codes/import` takes an endpoint, a source id and an
+`POST /manager/stage/ir/codes/import` takes an endpoint, a source key and an
 optional comma-separated `names` list (empty means the whole source) and saves
 each button as an ordinary named remote. The NEC sequence is built by
 `JawnOS::Stage::Remote::stage_ir_nec_seq`, the same frame the watch firmware
@@ -281,7 +302,15 @@ replay through the same send path. The endpoint must be a configured blaster:
 an unconfigured watch is refused with its address/chip-id reason rather than
 storing a remote it cannot send.
 
-The Pico bench is the complement for a code no library carries. A receiver
+A watch is not always reachable on the LAN. The device record's `relay_host`
+names a peer whose BLE bridge holds the watch (usually `Phone`); `remote_send`
+tries the direct `address`/`port` first, then posts one signed BLE relay
+envelope to that peer's `/manager/ble/relay` with the watch's `ir` message. The
+watch unwraps the envelope and emits on GPIO 2; a relay the peer accepted is
+`sent` (the watch heard the bridge, so the step stays assumed). More than one
+host may be named, in the order to try them.
+
+The Pico bench is the complement for a code no source carries. A receiver
 endpoint (`irrx` pins from the board's operator door or pins report) starts a
 learn window through `/manager/stage/ir/learn`; the board captures the burst and
 POSTs it to `/watch/ir`, which stores it as a pending remote. The page polls the
@@ -442,6 +471,8 @@ and runs.
 | `/manager/stage/ir/delete` | POST | remove one named remote (`endpoint`, `name`) |
 | `/manager/stage/ir/codes` | GET | the online catalogue, or one source's parsed buttons (`source`) |
 | `/manager/stage/ir/codes/import` | POST | save chosen library buttons on a blaster (`endpoint`, `source`, optional `names`) |
+| `/manager/stage/ir/codes/refresh` | POST | record the public tree's model files for one brand (`brand`) |
+| `/manager/stage/ir/codes/paste` | POST | store a pasted LIRC XML/IRDB CSV file (`brand`, `kind`, `model`, `source`, `text`) |
 
 The page lists each stored device's name, room, kind and capabilities, with
 Edit, Command and Delete controls, and says `No devices yet` when the registry is

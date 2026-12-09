@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5011 - stage: a generic remote-code store and the phone-BLE relay
 - v0.1.5010 - docs(affect): plan reading mood from the IDE and coding agent
 - v0.1.5009 - Plat -> QA: a live landing queue card
 - v0.1.5008 - office: lookups, variable operands, and XLSX import/export
