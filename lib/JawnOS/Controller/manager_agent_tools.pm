@@ -118,10 +118,14 @@ sub action_86201 {
 
 	# New-macro authoring is a fingerprint path, and the unlock is a server fact, never
 	# a flag the request may set: the same check definition execution makes (a live
-	# grant on this screen, in a private place with no lockdown). A source that only
-	# declares an ordinary definition compiles without it; a source with a `defmacro`
-	# is refused by the domain as `macro_authoring_requires_fingerprint` and files no
-	# row. Ordinary definitions keep working while locked because the flag stays off.
+	# grant on this screen, in a private place with no lockdown). The only client input
+	# is the screen's own `device_uuid`, which the panel sends so the check keys off the
+	# screen in front of the person; hooks.pl bounds its shape, media_unlock_device
+	# prefers the session, and private_revealed supplies the grant row for that device.
+	# A source that only declares an ordinary definition compiles without it; a source
+	# with a `defmacro` is refused by the domain as
+	# `macro_authoring_requires_fingerprint` and files no row. Ordinary definitions keep
+	# working while locked because the flag stays off.
 	if (($req->{'kind'} // '') eq 'definition') {
 		my $device = eval { &Manager::media_unlock_device($c) } || $subs::request_device_uuid || '';
 		my $unlocked = eval { &subs::private_reachable_now() } ? 1 : 0;

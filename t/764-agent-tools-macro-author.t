@@ -5,7 +5,9 @@
 #            locked screen refuses a source that declares a new macro and files no
 #            row, an unlocked screen files a proposed definition carrying the
 #            source, and an ordinary definition (no defmacro) still files a row
-#            while locked. The panel carries the form and posts the real route.
+#            row while locked. The panel carries the form and posts the real route,
+#            naming this screen's own device uuid so the server's unlock check keys
+#            off this screen and trust none of the client's other input.
 
 use strict;
 use warnings;
@@ -179,7 +181,21 @@ like($js, qr/kind: 'definition'/, 'the form posts a definition kind');
 like($js, qr/macro_authoring_requires_fingerprint/,
 	'the JS names the locked refusal instead of showing a raw code');
 like($js, qr/fingerprint/i, 'and says the fingerprint unlock is what it needs');
+like($js, qr/device_uuid\s*:\s*\(typeof jawnDeviceUuid === 'function'\) \? jawnDeviceUuid\(\) : ''/,
+	'the propose POST sends this screen\'s own device uuid (jawnDeviceUuid)');
 unlike($js, qr/agentToolsProposeSource[\s\S]*agent_tools\/approve/,
 	'the propose path never approves automatically');
+
+# The controller still decides the unlock server-side: the posted device uuid only
+# names the screen, never a flag the request may set.
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_agent_tools.pm");
+like($controller, qr/Manager::media_unlock_device\(\$c\)/,
+	'the controller reads the unlock device from the server-side helper');
+like($controller, qr/\$subs::request_device_uuid/,
+	'and falls back to the request-scoped screen uuid hooks.pl sets');
+like($controller, qr/&subs::private_revealed\(\$device\)/,
+	'and checks the reveal row for that device');
+unlike($controller, qr/param\(['"](?:fingerprint|unlocked)['"]\)/,
+	'no client flag may set the fingerprint unlock');
 
 done_testing();

@@ -81,6 +81,8 @@ like $js, qr/agentToolsProposeSource/, 'the JS posts the source box';
 like $js, qr/kind: 'definition'/, 'it posts a definition';
 like $js, qr/macro_authoring_requires_fingerprint/, 'a locked new macro is named';
 like $js, qr/fingerprint/i, 'and the box says the fingerprint unlock is needed';
+like $js, qr/device_uuid\s*:\s*\(typeof jawnDeviceUuid === 'function'\) \? jawnDeviceUuid\(\) : ''/,
+	'the propose POST names this screen\'s own device uuid';
 
 # The part list in the index names the new part without renumbering the rest.
 my $configure_js = slurp(root() . '/public/js/manager/configure.js');

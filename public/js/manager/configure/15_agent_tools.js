@@ -246,7 +246,14 @@ function agentToolsProposeSource() {
 		return;
 	}
 	agentToolsSourceSay(agentToolsT('Working…'));
-	$.post(agentToolsRoutes.request, { kind: 'definition', source: source }, function(res) {
+	$.post(agentToolsRoutes.request, {
+		kind: 'definition',
+		source: source,
+		// Name this screen so the server keys the fingerprint unlock off it. The
+		// panel never says whether it is unlocked; the server checks the reveal
+		// row for this device (jawnDeviceUuid, the same value the media padlocks send).
+		device_uuid: (typeof jawnDeviceUuid === 'function') ? jawnDeviceUuid() : ''
+	}, function(res) {
 		if (res && res.ok === 0) {
 			if (res.error === 'macro_authoring_requires_fingerprint') {
 				agentToolsSourceSay(agentToolsT('A source that declares a new macro needs the fingerprint unlock on this screen. Unlock it, then propose the source again.'));

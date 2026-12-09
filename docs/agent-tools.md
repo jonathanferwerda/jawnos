@@ -511,7 +511,10 @@ proposed gesture row a `request_tool` gesture would.
   Every button confirms first.
 - Text is `subs::ui()`; a new string is not a new core label.
 - The **Write a macro** box posts the jawncode source to
-  `/manager/agent_tools/request` as `kind=definition`. It files a `proposed` row
+  `/manager/agent_tools/request` as `kind=definition`, with the screen's own
+  `device_uuid` (`jawnDeviceUuid()`), the same value the media padlocks send, so
+  the server's unlock check keys off this screen. The panel never posts an unlock
+  flag: the server reads the reveal row for that device. It files a `proposed` row
   only; the panel never approves or merges it, and a locked screen keeps the
   fingerprint sentence on the box.
 
