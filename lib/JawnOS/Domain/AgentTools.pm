@@ -5,8 +5,9 @@ package subs;
 # closed JSON spec that maps words to an action the executor already declares, and
 # a person activates it by appending it to the synced __president/agent_bindings
 # setting. A `definition` is a jawncode source that compiles to a closed
-# capability record; its source and canonical compiled bundle are stored as data
-# and a person approves and merges it into __president/agent_definitions. A
+# capability record; its source and canonical compiled bundle are stored on the
+# row as data, and a person approves it and merges a compact activation row into
+# __president/agent_definitions (docs/jawncode-index.md). A
 # `patch` is whole files plus a test, built by the Coding agent in a sandbox and
 # reviewed by a person. Rows here are inert data: nothing is eval'd.
 #
@@ -137,6 +138,12 @@ our %agent_tool_active_cache;   # key => { list => arrayref, age => n }
 our $AGENT_TOOL_ACTIVE_CACHE_MAX = 8;
 my $agent_tool_active_cache_age = 0;
 
+# The derived jawncode index cache (see jawncode_index_snapshot): the manifest
+# version and row count key a compact snapshot, never a compiled bundle.
+our %jawncode_index_cache;   # key => { snapshot => hashref, age => n }
+our $JAWNCODE_INDEX_CACHE_MAX = 4;
+my $jawncode_index_cache_age = 0;
+
 sub _agent_tool_active_key {
 	my ($setting, $raw) = @_;
 	$raw = '' unless defined $raw && !ref $raw;
@@ -165,6 +172,7 @@ sub _agent_tool_active_cache_put {
 
 sub agent_tool_active_cache_clear {
 	%agent_tool_active_cache = ();
+	%jawncode_index_cache = ();
 	return 1;
 }
 
@@ -898,6 +906,221 @@ sub _agent_tool_definition_app {
 	return '';
 }
 
+# A program's steps may be wrapped (fallback/optional/retry); the manifest cares
+# about the capability calls inside them, so flatten the tree to those leaves.
+sub _agent_tool_definition_program_steps {
+	my ($steps) = @_;
+	my @out;
+	foreach my $st (@{ ref $steps eq 'ARRAY' ? $steps : [] }) {
+		next unless ref $st eq 'HASH';
+		my $kind = $st->{'kind'} // '';
+		if ($kind eq 'fallback') {
+			push @out, &_agent_tool_definition_program_steps($st->{'steps'});
+			next;
+		}
+		if ($kind eq 'optional' || $kind eq 'retry') {
+			push @out, &_agent_tool_definition_program_steps([ $st->{'step'} ]);
+			next;
+		}
+		push @out, $st;
+	}
+	return @out;
+}
+
+# The surfaces a definition is offered on. A capability carries its own list; a
+# program has none of its own, so it is the union of its supporting capabilities.
+sub _agent_tool_definition_surfaces {
+	my ($compiled) = @_;
+	return [] unless ref $compiled eq 'HASH';
+	my @caps = ($compiled->{'kind'} // '') eq 'program'
+		? @{ $compiled->{'capabilities'} || [] }
+		: ($compiled->{'capability'});
+	my %seen;
+	my @out;
+	foreach my $cap (@caps) {
+		next unless ref $cap eq 'HASH';
+		foreach my $surface ( @{ ref $cap->{'surfaces'} eq 'ARRAY' ? $cap->{'surfaces'} : [] } ) {
+			next unless defined $surface && !ref $surface && length $surface;
+			push @out, $surface unless $seen{$surface}++;
+		}
+	}
+	return [ sort @out ];
+}
+
+# The registry group a definition belongs to (its first capability's group).
+sub _agent_tool_definition_group {
+	my ($compiled) = @_;
+	return 'records' unless ref $compiled eq 'HASH';
+	my @caps = ($compiled->{'kind'} // '') eq 'program'
+		? @{ $compiled->{'capabilities'} || [] }
+		: ($compiled->{'capability'});
+	foreach my $cap (@caps) {
+		next unless ref $cap eq 'HASH';
+		my $group = $cap->{'group'};
+		return $group if defined $group && !ref $group && length $group;
+	}
+	return 'records';
+}
+
+# The argument schema the prompt and the executor use. A capability's slots are
+# its call's arguments; a program binds some at compile time, so only a slot a
+# step leaves unbound is offered. Stored compact so search never decodes a
+# compiled bundle.
+sub _agent_tool_definition_slots {
+	my ($compiled) = @_;
+	return {} unless ref $compiled eq 'HASH';
+	my %slots;
+	if (($compiled->{'kind'} // '') eq 'program') {
+		my %caps = map { ($_->{'name'} // '') => $_ }
+			grep { ref $_ eq 'HASH' } @{ $compiled->{'capabilities'} || [] };
+		foreach my $st (&_agent_tool_definition_program_steps($compiled->{'program'}{'steps'})) {
+			next unless ref $st eq 'HASH';
+			my $cap = $caps{ $st->{'capability'} // '' };
+			next unless ref $cap eq 'HASH';
+			my $bound = ref $st->{'args'} eq 'HASH' ? $st->{'args'} : {};
+			my $schema = ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+			foreach my $key (keys %{$schema}) {
+				next if exists $bound->{$key};
+				$slots{$key} = ref $schema->{$key} eq 'HASH' ? { %{ $schema->{$key} } } : {};
+			}
+		}
+	}
+	else {
+		my $cap = $compiled->{'capability'};
+		my $schema = ref $cap eq 'HASH' && ref $cap->{'slots'} eq 'HASH' ? $cap->{'slots'} : {};
+		foreach my $key (keys %{$schema}) {
+			$slots{$key} = ref $schema->{$key} eq 'HASH' ? { %{ $schema->{$key} } } : {};
+		}
+	}
+	return \%slots;
+}
+
+# One compact manifest row: everything search and the prompt need, and never the
+# source or the compiled bundle. source_hash makes a changed source visible
+# without carrying it; spec_hash stays the reviewer's pin.
+sub _agent_tool_definition_compact_row {
+	my ($row, $spec, $spec_hash, $updated) = @_;
+	$row = {} unless ref $row eq 'HASH';
+	$spec = {} unless ref $spec eq 'HASH';
+	my $compiled = ref $spec->{'compiled'} eq 'HASH' ? $spec->{'compiled'} : {};
+	my $name = &_agent_tool_definition_name($compiled);
+	$name = $row->{'name'} // '' unless length $name;
+	$name = '' if ref $name;
+	my $source = $spec->{'source'} // '';
+	$source = '' if ref $source;
+	my $uuid = $row->{'uuid'} // '';
+	$uuid = '' if ref $uuid;
+	my $words = $row->{'words'} // '';
+	$words = '' if ref $words;
+	my $desc = $row->{'desc'} // '';
+	$desc = '' if ref $desc;
+	$updated = $row->{'updated_at'} if !defined $updated && defined $row->{'updated_at'};
+	$updated = '' unless defined $updated && !ref $updated;
+	my $hash = defined $spec_hash && !ref $spec_hash && length $spec_hash
+		? $spec_hash
+		: (defined $row->{'spec_hash'} && !ref $row->{'spec_hash'} ? $row->{'spec_hash'} : '');
+	return {
+		name        => $name,
+		uuid        => $uuid,
+		kind        => 'definition',
+		surfaces    => &_agent_tool_definition_surfaces($compiled),
+		app         => &_agent_tool_definition_app($compiled),
+		group       => &_agent_tool_definition_group($compiled),
+		words       => $words,
+		desc        => $desc,
+		slots       => &_agent_tool_definition_slots($compiled),
+		source_hash => sha256_hex($source),
+		spec_hash   => $hash,
+		updated     => $updated,
+	};
+}
+
+# Normalize a manifest row read back from the setting: scalars stay scalars, an
+# array stays an array, a slot hash stays a hash. A row without a valid name is
+# not a definition and is dropped rather than offered.
+sub _agent_tool_manifest_row_clean {
+	my ($r) = @_;
+	return undef unless ref $r eq 'HASH';
+	my $name = $r->{'name'} // '';
+	return undef if ref $name || $name !~ /^[a-z][a-z0-9_]{1,40}$/;
+	my $text = sub {
+		my $v = $_[0];
+		return (defined $v && !ref $v) ? "$v" : '';
+	};
+	my $uuid = $text->($r->{'uuid'});
+	my $kind = $text->($r->{'kind'});
+	$kind = 'definition' unless length $kind;
+	my @surfaces;
+	if (ref $r->{'surfaces'} eq 'ARRAY') {
+		my %seen;
+		foreach my $surface ( @{ $r->{'surfaces'} } ) {
+			next unless defined $surface && !ref $surface && length $surface;
+			push @surfaces, $surface unless $seen{$surface}++;
+		}
+	}
+	my $slots = {};
+	if (ref $r->{'slots'} eq 'HASH') {
+		foreach my $key (keys %{ $r->{'slots'} }) {
+			next unless defined $key && !ref $key && length $key;
+			$slots->{$key} = ref $r->{'slots'}{$key} eq 'HASH' ? { %{ $r->{'slots'}{$key} } } : {};
+		}
+	}
+	return {
+		name        => $name,
+		uuid        => $uuid,
+		kind        => $kind,
+		surfaces    => \@surfaces,
+		app         => $text->($r->{'app'}),
+		group       => $text->($r->{'group'}),
+		words       => $text->($r->{'words'}),
+		desc        => $text->($r->{'desc'}),
+		slots       => $slots,
+		source_hash => $text->($r->{'source_hash'}),
+		spec_hash   => $text->($r->{'spec_hash'}),
+		updated     => $text->($r->{'updated'}),
+	};
+}
+
+# Read either setting shape into one compact document. The current shape is
+# { version, updated, rows => [...] }; the old shape is an array of full bundles.
+# The old array is only walked once, on the first read after an upgrade, and its
+# compiled bundle is folded into a compact row. Nothing here returns source or
+# compiled, so search never carries a bundle.
+sub _agent_tool_manifest_doc {
+	my ($raw) = @_;
+	my $empty = { version => 'empty', updated => 0, rows => [] };
+	return $empty unless defined $raw && length $raw && !ref $raw;
+	my $data = eval { decode_json($raw) };
+	my $legacy_version = 'legacy:' . substr(sha256_hex($raw), 0, 16);
+	return { version => $legacy_version, updated => 0, rows => [] } unless defined $data;
+	if (ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY') {
+		my @rows;
+		foreach my $entry ( @{ $data->{'rows'} } ) {
+			my $clean = &_agent_tool_manifest_row_clean($entry);
+			push @rows, $clean if $clean;
+		}
+		my $version = $data->{'version'};
+		$version = '' if !defined $version || ref $version;
+		$version = 'manifest:' . substr(sha256_hex($raw), 0, 16) unless length $version;
+		my $updated = $data->{'updated'};
+		$updated = 0 if !defined $updated || ref $updated;
+		return { version => "$version", updated => $updated, rows => \@rows };
+	}
+	if (ref $data eq 'ARRAY') {
+		my @rows;
+		foreach my $entry (@{$data}) {
+			next unless ref $entry eq 'HASH';
+			my $row = &_agent_tool_definition_compact_row(
+				{ uuid => $entry->{'uuid'} // '', words => $entry->{'words'} // '',
+				  desc => $entry->{'desc'} // '', updated_at => 0 },
+				$entry, $entry->{'spec_hash'} // '', 0);
+			push @rows, $row if length($row->{'name'} // '');
+		}
+		return { version => $legacy_version, updated => 0, rows => \@rows };
+	}
+	return { version => $legacy_version, updated => 0, rows => [] };
+}
+
 # One printable line, bounded. Used for the words/desc columns, not the source.
 sub _agent_tool_clip {
 	my ($text, $max) = @_;
@@ -1472,62 +1695,310 @@ sub agent_tool_active_bindings {
 	return &_agent_tool_active_cache_put($key, \@rows);
 }
 
-# The definitions a person has activated: the compiled bundles in the synced
-# __president/agent_definitions setting, plus any merged row whose setting pull
-# has not arrived. This is a separate setting from agent_bindings on purpose: a
-# definition is not a binding and the current executor must not try to run one
-# as a closed primitive row. Nothing here runs; it is the list and activation
-# record for the executor follow-up.
+# The definitions a person has activated. The synced
+# __president/agent_definitions setting is now a compact manifest
+# ({ version, updated, rows }); the full source and compiled bundle stay in the
+# agent_tools row, which is the durable, indexed source of truth. A merged row
+# whose setting pull has not arrived is still read as a fallback. The old shape
+# (an array of full bundles) is read unchanged, so an unupgraded machine keeps
+# working and the first merge rewrites it compact. This is a separate setting
+# from agent_bindings on purpose: a definition is not a binding and the current
+# executor must not try to run one as a closed primitive row. The returned shape
+# is unchanged: { name, source, compiled, spec_hash, words, desc }.
 sub agent_tool_active_definitions {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
 	my $key = &_agent_tool_active_key('agent_definitions', $raw);
 	my $cached = &_agent_tool_active_cache_get($key);
 	return $cached if $cached;
-	my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
-	$list = [] unless ref $list eq 'ARRAY';
-	my @rows = grep { ref $_ eq 'HASH' } @{$list};
-	my %have = map { ($_->{'name'} // '') => 1 } @rows;
-	# The approved row carries the words and the one-line desc the Guide should
-	# show. A setting entry written before those fields existed has neither, so
-	# read them from the merged row and fill the entry that has none. The row's
-	# own name column lets a row already supplied by the setting skip the spec
-	# decode, which is the expensive part when a house has approved many.
-	my %meta;
-	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
+	my $data = defined $raw && length $raw ? eval { decode_json($raw) } : [];
+	my $list = ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'}
+		: ref $data eq 'ARRAY' ? $data : [];
+
+	# Every merged definition row, read once. The approved row carries the words
+	# and one-line desc the Guide shows, and (for a manifest row) the source and
+	# compiled bundle the executor needs. Map by uuid and by name so a manifest
+	# row joins its row without a query per definition.
+	my @db = @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) };
+	my (%by_name, %by_uuid, %meta, @order);
+	foreach my $row (@db) {
 		next unless ref $row eq 'HASH';
-		next if ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/;
+		my $uuid = $row->{'uuid'} // '';
+		$uuid = '' if ref $uuid;
 		my $name = $row->{'name'} // '';
 		$name = '' if ref $name;
+		my $disabled = ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/ ? 1 : 0;
 		$meta{$name} = {
 			words => $row->{'words'} // '',
 			desc  => $row->{'desc'} // '',
-		} if length $name;
-		next if length $name && $have{$name};
+		} if length $name && !$disabled;
+		next if $disabled;
 		my $spec = $row->{'spec'};
 		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
 		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
-		$name = &_agent_tool_definition_name($spec->{'compiled'}) unless length $name;
-		next unless length $name;
-		next if $have{$name};
-		push @rows, {
-			name      => $name,
+		my $bundle_name = length $name ? $name : &_agent_tool_definition_name($spec->{'compiled'});
+		next unless length $bundle_name;
+		my $entry = {
+			name      => $bundle_name,
 			source    => $spec->{'source'} // '',
 			compiled  => $spec->{'compiled'},
 			spec_hash => $row->{'spec_hash'} // '',
 			words     => $row->{'words'} // '',
 			desc      => $row->{'desc'} // '',
+			uuid      => $uuid,
 		};
+		$by_name{$bundle_name} = $entry unless exists $by_name{$bundle_name};
+		$by_uuid{$uuid} = $entry if length $uuid;
+		push @order, $entry;
+	}
+
+	my (@rows, %have);
+	foreach my $item (@{$list}) {
+		next unless ref $item eq 'HASH';
+		my $name = $item->{'name'} // '';
+		$name = '' if ref $name;
+		my $uuid = $item->{'uuid'} // '';
+		$uuid = '' if ref $uuid;
+		my $entry;
+		if (ref $item->{'compiled'} eq 'HASH') {
+			# The old setting shape carries a full bundle: use it as-is.
+			my $bundle_name = length $name ? $name : &_agent_tool_definition_name($item->{'compiled'});
+			$entry = {
+				name      => $bundle_name,
+				source    => $item->{'source'} // '',
+				compiled  => $item->{'compiled'},
+				spec_hash => $item->{'spec_hash'} // '',
+				words     => $item->{'words'} // '',
+				desc      => $item->{'desc'} // '',
+				uuid      => $uuid,
+			};
+		}
+		else {
+			# A manifest row is compact; join its merged row by uuid, then name.
+			my $found = (length $uuid && $by_uuid{$uuid}) || (length $name && $by_name{$name});
+			$entry = $found ? { %{$found} } : undef;
+		}
+		next unless $entry;
+		my $final = length($entry->{'name'} // '') ? $entry->{'name'} : $name;
+		next unless length $final;
+		$entry->{'name'} = $final;
+		next if $have{$final};
+		push @rows, $entry;
+		$have{$final} = 1;
+	}
+	# The merged-row fallback: a setting pull that has not arrived yet still
+	# offers what the table holds. A disabled row was skipped above.
+	foreach my $entry (@order) {
+		my $name = $entry->{'name'} // '';
+		next unless length $name;
+		next if $have{$name};
+		push @rows, { %{$entry} };
 		$have{$name} = 1;
 	}
+	# An entry written before words/desc existed gets them from the merged row.
 	foreach my $entry (@rows) {
 		my $name = $entry->{'name'} // '';
 		next unless length $name && $meta{$name};
 		$entry->{'words'} = $meta{$name}{'words'}
-			if !defined $entry->{'words'} || !length $entry->{'words'};
+			if !defined $entry->{'words'} || ref $entry->{'words'} || !length $entry->{'words'};
 		$entry->{'desc'} = $meta{$name}{'desc'}
-			if !defined $entry->{'desc'} || !length $entry->{'desc'};
+			if !defined $entry->{'desc'} || ref $entry->{'desc'} || !length $entry->{'desc'};
 	}
 	return &_agent_tool_active_cache_put($key, \@rows);
+}
+
+# The snapshot cache is keyed by the manifest version and row count, so a new
+# merge or disable is a miss without an explicit invalidation. The writer paths
+# clear it through agent_tool_active_cache_clear, and perl/hooks.pl clears it
+# with the request-scoped setting memo. It holds compact rows only: no compiled
+# bundle is ever decoded to build it.
+
+# The compact terms one row is searchable by: its name, words, desc, app and
+# group, each whole and as tokens, plus its declared surfaces. Lowercased.
+sub _jawncode_row_terms {
+	my ($row) = @_;
+	return () unless ref $row eq 'HASH';
+	my %term;
+	foreach my $field (qw(name words desc app group)) {
+		my $value = $row->{$field};
+		next unless defined $value && !ref $value;
+		$value = lc $value;
+		$term{$value} = 1 if length $value;
+		foreach my $token (split /[^a-z0-9]+/, $value) {
+			$term{$token} = 1 if length $token;
+		}
+	}
+	foreach my $surface ( @{ ref $row->{'surfaces'} eq 'ARRAY' ? $row->{'surfaces'} : [] } ) {
+		next unless defined $surface && !ref $surface && length $surface;
+		$term{ lc $surface } = 1;
+	}
+	return keys %term;
+}
+
+# A row's match score: an exact name outranks a name token, which outranks the
+# words, the description, the app and the group. Every term contributes, so a
+# row matching more of the utterance ranks higher.
+sub _jawncode_row_score {
+	my ($row, $terms) = @_;
+	my $name = lc($row->{'name'} // '');
+	my $words = lc($row->{'words'} // '');
+	my $desc = lc($row->{'desc'} // '');
+	my $app = lc($row->{'app'} // '');
+	my $group = lc($row->{'group'} // '');
+	my %name_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $name;
+	my %word_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $words;
+	my %desc_token = map { $_ => 1 } grep { length } split /[^a-z0-9]+/, $desc;
+	my $score = 0;
+	foreach my $term (@{$terms}) {
+		my $hit = 0;
+		$hit += 12 if $name eq $term;
+		$hit += 6 if $name_token{$term};
+		$hit += 2 if $name ne $term && index($name, $term) >= 0;
+		$hit += 5 if $word_token{$term};
+		$hit += 2 if !$word_token{$term} && index($words, $term) >= 0;
+		$hit += 3 if $desc_token{$term};
+		$hit += 1 if !$desc_token{$term} && index($desc, $term) >= 0;
+		$hit += 4 if $app eq $term;
+		$hit += 2 if $app ne $term && $app =~ /(?:^|[^a-z0-9])\Q$term\E(?:$|[^a-z0-9])/;
+		$hit += 2 if $group eq $term;
+		$hit += 1 if $group ne $term && $group =~ /(?:^|[^a-z0-9])\Q$term\E(?:$|[^a-z0-9])/;
+		$score += $hit;
+	}
+	return $score;
+}
+
+# The derived jawncode index: one compact snapshot of the active definitions,
+# with an inverted term map. It reads the manifest only; source and compiled
+# live in agent_tools and are fetched by name on the cold execution path. Callers
+# treat the returned hash as read-only.
+sub jawncode_index_snapshot {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+	my $doc = &_agent_tool_manifest_doc($raw);
+	my $version = $doc->{'version'} // '';
+	my $rows = $doc->{'rows'} || [];
+	my $cache_key = $version . ':' . scalar(@{$rows});
+	if (exists $jawncode_index_cache{$cache_key}) {
+		return $jawncode_index_cache{$cache_key}{'snapshot'};
+	}
+	my (%by_name, %by_term);
+	for my $i (0 .. $#{$rows}) {
+		my $row = $rows->[$i];
+		next unless ref $row eq 'HASH';
+		my $name = $row->{'name'} // '';
+		$by_name{$name} = $row if length $name;
+		foreach my $term (&_jawncode_row_terms($row)) {
+			push @{ $by_term{$term} }, $i;
+		}
+	}
+	my $snapshot = {
+		version => "$version",
+		rows    => $rows,
+		by_name => \%by_name,
+		by_term => \%by_term,
+	};
+	if (!exists $jawncode_index_cache{$cache_key}
+		&& scalar(keys %jawncode_index_cache) >= $JAWNCODE_INDEX_CACHE_MAX) {
+		my ($oldest) = sort {
+			$jawncode_index_cache{$a}{'age'} <=> $jawncode_index_cache{$b}{'age'}
+		} keys %jawncode_index_cache;
+		delete $jawncode_index_cache{$oldest} if defined $oldest;
+	}
+	$jawncode_index_cache{$cache_key} = { snapshot => $snapshot, age => ++$jawncode_index_cache_age };
+	return $snapshot;
+}
+
+# Search the snapshot. Terms are lowercase words; a surface and an app narrow the
+# rows before scoring. Best match first, at most limit (default 20, max 50). The
+# inverted term map narrows the candidates; a term it cannot find falls back to a
+# linear scan so a partial word can still match a description.
+sub jawncode_index_search {
+	my ($terms, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$terms = [$terms] if defined $terms && !ref $terms;
+	$terms = [] unless ref $terms eq 'ARRAY';
+	my @terms;
+	foreach my $term (@{$terms}) {
+		next unless defined $term && !ref $term;
+		$term = lc $term;
+		$term =~ s/^\s+|\s+$//g;
+		push @terms, $term if length $term;
+	}
+	my $limit = $opts->{'limit'};
+	$limit = 20 unless defined $limit && !ref $limit && $limit =~ /^\d+$/;
+	$limit = 1 if $limit < 1;
+	$limit = 50 if $limit > 50;
+	my $surface = $opts->{'surface'};
+	$surface = '' if !defined $surface || ref $surface;
+	my $app = $opts->{'app'};
+	$app = '' if !defined $app || ref $app;
+
+	my $snapshot = &jawncode_index_snapshot();
+	my $rows = $snapshot->{'rows'} || [];
+	my $by_term = ref $snapshot->{'by_term'} eq 'HASH' ? $snapshot->{'by_term'} : {};
+	my (@candidates, %seen);
+	if (@terms) {
+		foreach my $term (@terms) {
+			foreach my $i ( @{ $by_term->{$term} || [] } ) {
+				next if $seen{$i}++;
+				push @candidates, $rows->[$i];
+			}
+		}
+		@candidates = @{$rows} unless @candidates;
+	}
+	else {
+		@candidates = @{$rows};
+	}
+	my @scored;
+	foreach my $row (@candidates) {
+		next unless ref $row eq 'HASH';
+		if (length $surface) {
+			my @surfaces = @{ ref $row->{'surfaces'} eq 'ARRAY' ? $row->{'surfaces'} : [] };
+			next unless grep { defined $_ && !ref $_ && $_ eq $surface } @surfaces;
+		}
+		next if length $app && ($row->{'app'} // '') ne $app;
+		my $score = @terms ? &_jawncode_row_score($row, \@terms) : 0;
+		next if @terms && $score <= 0;
+		push @scored, [ $score, $row ];
+	}
+	@scored = sort {
+		$b->[0] <=> $a->[0] || ($a->[1]{'name'} // '') cmp ($b->[1]{'name'} // '')
+	} @scored;
+	splice(@scored, $limit) if @scored > $limit;
+	return [ map { $_->[1] } @scored ];
+}
+
+# One definition by name, with the full source and compiled bundle from its
+# merged row. This is the cold execution path: the snapshot names the row, and
+# agent_tool_get decodes the one bundle that will run.
+sub jawncode_index_get {
+	my ($name) = @_;
+	return undef unless defined $name && !ref $name && length $name;
+	my $snapshot = &jawncode_index_snapshot();
+	my $row = ref $snapshot->{'by_name'} eq 'HASH' ? $snapshot->{'by_name'}{$name} : undef;
+	my $uuid = ref $row eq 'HASH' ? ($row->{'uuid'} // '') : '';
+	my $db;
+	$db = &agent_tool_get($uuid) if length $uuid;
+	if (!ref $db) {
+		my ($found) = @{ &_agent_tool_rows('agent_tools', { name => $name }) };
+		if (ref $found eq 'HASH') {
+			$found->{'spec'} = eval { decode_json($found->{'spec'}) }
+				if defined $found->{'spec'} && !ref $found->{'spec'} && length $found->{'spec'};
+			$db = $found;
+		}
+	}
+	return undef unless ref $db eq 'HASH';
+	my $spec = ref $db->{'spec'} eq 'HASH' ? $db->{'spec'} : {};
+	my %out = ref $row eq 'HASH' ? %{$row} : ();
+	$out{'name'} = $name;
+	$out{'uuid'} = length $uuid ? $uuid : ($db->{'uuid'} // '');
+	$out{'source'} = $spec->{'source'} // '';
+	$out{'compiled'} = $spec->{'compiled'};
+	$out{'spec_hash'} = defined $db->{'spec_hash'} && !ref $db->{'spec_hash'} && length $db->{'spec_hash'}
+		? $db->{'spec_hash'}
+		: ($out{'spec_hash'} // '');
+	$out{'words'} = $db->{'words'} // $out{'words'} // '';
+	$out{'desc'} = $db->{'desc'} // $out{'desc'} // '';
+	$out{'slots'} = {} unless ref $out{'slots'} eq 'HASH';
+	return \%out;
 }
 
 # The plan rules a person has activated. A plan is data like a binding: the
@@ -1853,9 +2324,9 @@ sub agent_tool_merge {
 		return { ok => 1, version => $version, device => 'all' };
 	}
 	if ($kind eq 'definition') {
-		# Like a binding, a definition is data and takes two presses. It is
-		# appended to its own setting so the current executor never mistakes it
-		# for a binding; a future executor reads agent_definitions.
+		# Like a binding, a definition is data and takes two presses. Its own
+		# setting keeps it out of agent_bindings (the executor must not mistake it
+		# for a closed binding); it is a compact manifest now, not a bundle copy.
 		return { ok => 0, error => 'bad_status' } unless $status eq 'approved';
 		my $spec = $row->{'spec'};
 		return { ok => 0, error => 'spec_missing' }
@@ -1872,23 +2343,29 @@ sub agent_tool_merge {
 			unless $re->{'ok'} && $re->{'hash'} eq $hash;
 		my $name = &_agent_tool_definition_name($spec->{'compiled'});
 		return { ok => 0, error => 'spec_missing' } unless length $name;
+		# The setting is a compact manifest now: one small row per definition, with
+		# no source and no compiled bundle. The full spec stays in this table row
+		# (the synced, indexed source of truth). The rewrite is O(N) compact rows
+		# rather than O(N x bundle); a schema change could make it O(1), but this
+		# keeps the setting and the table in one shape for every reader.
 		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
-		my $list = defined $raw && length $raw ? eval { decode_json($raw) } : [];
-		$list = [] unless ref $list eq 'ARRAY';
-		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{$list};
-		push @keep, {
-			name      => $name,
-			source    => $spec->{'source'} // '',
-			compiled  => $spec->{'compiled'},
-			spec_hash => $hash,
-			words     => $row->{'words'} // '',
-			desc      => $row->{'desc'} // '',
-		};
+		my $manifest = &_agent_tool_manifest_doc($raw);
+		my $compact = &_agent_tool_definition_compact_row($row, $spec, $hash, $now);
+		my @keep = grep {
+			ref $_ eq 'HASH'
+				&& ($_->{'name'} // '') ne $name
+				&& ($_->{'uuid'} // '') ne ($row->{'uuid'} // '')
+		} @{ $manifest->{'rows'} };
+		push @keep, $compact;
 		&subs::setting_setter({
 			app => '__president',
 			setting => 'agent_definitions',
 			device => 'all',
-			value => JSON::PP->new->canonical->encode(\@keep),
+			value => JSON::PP->new->canonical->encode({
+				version => "$now",
+				updated => $now,
+				rows    => \@keep,
+			}),
 		});
 		&agent_tool_active_cache_clear();
 		&subs::db_update('agent_tools', {
@@ -2029,10 +2506,27 @@ sub agent_tool_disable {
 			value => JSON::PP->new->canonical->encode(\@keep),
 		});
 	}
+	elsif ($kind eq 'definition') {
+		# Rewrite the compact manifest without the disabled name. Reading it through
+		# _agent_tool_manifest_doc converts an old array-of-bundles setting on the
+		# same write, so a disable is also the upgrade.
+		my $now = &subs::rightNow();
+		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+		my $manifest = &_agent_tool_manifest_doc($raw);
+		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{ $manifest->{'rows'} };
+		&subs::setting_setter({
+			app => '__president',
+			setting => 'agent_definitions',
+			device => 'all',
+			value => JSON::PP->new->canonical->encode({
+				version => "$now",
+				updated => $now,
+				rows    => \@keep,
+			}),
+		});
+	}
 	else {
-		my ($setting, $active) = $kind eq 'definition'
-			? ('agent_definitions', &agent_tool_active_definitions())
-			: $kind eq 'gesture'
+		my ($setting, $active) = $kind eq 'gesture'
 			? ('agent_gestures', &agent_tool_active_gestures())
 			: ('agent_bindings', &agent_tool_active_bindings());
 		my @keep = grep { ($_->{'name'} // '') ne $name } @{$active};
