@@ -465,6 +465,25 @@ warranty VARCHAR(25));
 CREATE INDEX idx1_clothesline_opens on clothesline_opens (app, cast(timestamp as integer));
 CREATE INDEX idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer));
 CREATE INDEX idx3_clothesline_opens on clothesline_opens (cast(warranty as integer));
+CREATE TABLE "clothesline_hangs" (
+uuid VARCHAR(255) unique,
+timestamp VARCHAR(25),
+day_start VARCHAR(25),
+profile VARCHAR(25),
+pause VARCHAR(25),
+current_wave VARCHAR(25),
+wave_count VARCHAR(25),
+source VARCHAR(25),
+head TEXT,
+hash VARCHAR(100),
+browser_tab_id VARCHAR(255),
+device_id VARCHAR(255),
+hostname VARCHAR(500),
+server_time VARCHAR(255),
+ost VARCHAR(25),
+warranty VARCHAR(25));
+CREATE INDEX idx1_clothesline_hangs on clothesline_hangs (cast(timestamp as integer));
+CREATE INDEX idx2_clothesline_hangs on clothesline_hangs (cast(warranty as integer));
 CREATE INDEX idx2_continent on continent (app,uuid);
 CREATE INDEX idx7_continent on continent (cast(timestamp as integer));
 CREATE INDEX idx8_continent on continent (cast(latitude as real), cast(longitude as real), cast(timestamp as integer));

@@ -112,6 +112,69 @@ sub clothesline_open_record {
 	return $ok ? 1 : 0;
 }
 
+# One head the rail actually hung: the pills in the anticipatory head, their
+# waves, the day it was read from and the source of that head. The opens table
+# records a click; this records the exposure the click was chosen from, so the
+# audit can ask what was shown and not clicked as well as what was clicked. It
+# writes only when the head changes (the hash of the wave order), so a press that
+# leaves the head as it was costs one read and no row. Telemetry only: never a
+# step of the routine, never read by the model. Returns 1 when a row was written.
+sub clothesline_hang_record {
+	my $data = ref $_[0] eq 'HASH' ? $_[0] : (@_ % 2 == 0 ? { @_ } : {});
+	my $line = ref $data->{'head'} eq 'ARRAY' ? $data->{'head'} : [];
+	my (@head, $rank);
+	foreach my $item ( @{$line} ) {
+		next unless ref $item eq 'HASH' && $item->{'head'};
+		my $app = defined $item->{'app'} && length $item->{'app'} ? $item->{'app'} : $item->{'name'};
+		next unless defined $app && length $app;
+		push @head, {
+			app => substr($app, 0, 500),
+			wave => (defined $item->{'wave'} && $item->{'wave'} =~ /^\d+$/) ? 0 + $item->{'wave'} : undef,
+			rank => ++$rank,
+		};
+	}
+	return 0 unless @head;
+	my $current_wave = (defined $data->{'current_wave'} && $data->{'current_wave'} =~ /^\d+$/)
+		? 0 + $data->{'current_wave'}
+		: (defined $head[0]{'wave'} ? $head[0]{'wave'} : 0);
+	my $wave_count = 1;
+	foreach my $item ( @head ) {
+		$wave_count = $item->{'wave'} + 1 if defined $item->{'wave'} && $item->{'wave'} + 1 > $wave_count;
+	}
+	my $source = (defined $data->{'source'} && $data->{'source'} =~ /^(?:learned|curated|reused)$/)
+		? $data->{'source'} : 'learned';
+	my $head_json = encode_json(\@head);
+	my $hash = sha256_hex(join("\x1f", $current_wave, $source,
+		map { $_->{'app'} . ':' . (defined $_->{'wave'} ? $_->{'wave'} : '') } @head));
+	my $server_time = &rightNow();
+	# The House line is shared, so the newest row is the head this write would
+	# repeat, whichever device hung it.
+	my $last = eval { &db_query(q{select hash from clothesline_hangs order by cast(timestamp as integer) desc limit 1})->hashes->[0] };
+	return 0 if $last && defined $last->{'hash'} && $last->{'hash'} eq $hash;
+	my $ok = eval {
+		&db_insert('clothesline_hangs', {
+			uuid => &random_string_creator(40),
+			timestamp => $server_time,
+			day_start => (defined $data->{'day_start'} && $data->{'day_start'} =~ /^\d+$/ ? 0 + $data->{'day_start'} : ''),
+			profile => (defined $data->{'profile'} && $data->{'profile'} =~ /^\d+$/ ? 0 + $data->{'profile'} : ''),
+			pause => (defined $data->{'pause'} && $data->{'pause'} =~ /^\d+$/ ? 0 + $data->{'pause'} : ''),
+			current_wave => $current_wave,
+			wave_count => $wave_count,
+			source => $source,
+			head => $head_json,
+			hash => $hash,
+			browser_tab_id => (defined $data->{'browser_tab_id'} && !ref $data->{'browser_tab_id'} ? substr($data->{'browser_tab_id'}, 0, 255) : ''),
+			device_id => (defined $data->{'device_id'} && !ref $data->{'device_id'} ? substr($data->{'device_id'}, 0, 255) : ''),
+			hostname => (defined $data->{'hostname'} && !ref $data->{'hostname'} ? substr($data->{'hostname'}, 0, 500) : ''),
+			server_time => $server_time,
+			ost => $server_time,
+			warranty => $server_time + (30 * 86400 * 1000),
+		});
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
 # One app's hang as the House keeps it: the `all` row wins, otherwise the newest
 # of the per-device copies, so a hang set on the phone is the one the laptop
 # reads before either has saved the House row.
@@ -205,6 +268,7 @@ sub hang_to_dry {
 	# head - the next time it comes round.
 	my $anticipated = [];
 	my ($daily, $reused);
+	my ($head_source, $head_wave) = ('learned', undef);
 	$reused = 0;
 	if ($anticipatory->{'on'}) {
 		# A press can reuse the head already hung (the person asked that a press
@@ -214,6 +278,7 @@ sub hang_to_dry {
 			$anticipated = [ map { { app => $_->{'app'}, wave => (defined $_->{'wave'} ? $_->{'wave'} : 0) } }
 				grep { ref $_ eq 'HASH' && $_->{'head'} && defined $_->{'app'} && length $_->{'app'} } @{$stored} ];
 			$reused = @{$anticipated} ? 1 : 0;
+			$head_source = 'reused' if $reused;
 		}
 		if (!@{$anticipated}) {
 			# Every app's days and the order the day runs in. The appointment scan
@@ -223,6 +288,7 @@ sub hang_to_dry {
 			my $anticipation = &clothesline_sequence_anticipate($daily, $server_time, limit => 40,
 				next_wave => ($anticipatory->{'next_wave'} ? 1 : 0));
 			$anticipated = $anticipation->{'list'} || [];
+			$head_wave = $anticipation->{'current_wave'};
 			# The anticipate step already sets a running step at the place the
 			# routine usually stops it. Only a session the sequence does not name at
 			# all - one started out of its order, or off its day - is put at the head
@@ -299,6 +365,8 @@ sub hang_to_dry {
 				keep => \@keep,
 				force_due => 1,
 				next_wave => ($anticipatory->{'next_wave'} ? 1 : 0));
+			$head_source = 'curated';
+			$head_wave = $curated->{'current_wave'};
 			my $curated_list = $curated->{'list'} || [];
 			# A step started again after the routine had already taken it is
 			# subtracted as done and has no occurrence left in the curated list;
@@ -327,6 +395,25 @@ sub hang_to_dry {
 	# alphabetical rest begins.
 	foreach my $item ( @head ) { $item->{'head'} = 1; }
 	@{$returner} = @{ &clothesline_line_order(\@head, $returner) };
+	# The exposure half of the opens telemetry: the head that was just hung, with
+	# its waves and the day it was read from. The helper is telemetry-only and
+	# writes only when the head changes; a failure never blocks the rail.
+	eval {
+		my $day_start = (ref $daily eq 'HASH') ? ($daily->{'current'}{'start'} // $daily->{'day'}{'start'}) : undef;
+		my $profile = (ref $daily eq 'HASH' && ref $daily->{'day'} eq 'HASH') ? $daily->{'day'}{'profile'} : undef;
+		my $pause = (ref $daily eq 'HASH') ? $daily->{'pause'} : undef;
+		my $hostname = eval { &machine_hostname() } || '';
+		&clothesline_hang_record({
+			head => $returner,
+			current_wave => $head_wave,
+			day_start => $day_start,
+			profile => $profile,
+			pause => $pause,
+			source => $head_source,
+			device_id => $device,
+			hostname => $hostname,
+		});
+	};
 	&subs::subprocessor(sub {
 		my %done;
 		foreach my $clothes ( @{$returner} ) {

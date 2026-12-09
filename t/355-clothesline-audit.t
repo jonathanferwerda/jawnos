@@ -78,6 +78,13 @@ $dbh->query(q{insert into clothesline_opens (uuid, app, timestamp, rank, wave, i
 	'open-head', 'wake_up', $open_ms, 1, 0, 1);
 $dbh->query(q{insert into clothesline_opens (uuid, app, timestamp, rank, wave, in_head) values (?,?,?,?,?,?)},
 	'open-tail', 'dinner', $open_ms, '', 1, 0);
+# The head the rail actually hung: two pills in the routine under way, both
+# taken soon after. The audit's HANGS section measures the exposure the opens
+# table cannot see.
+$dbh->query(q{create table clothesline_hangs (uuid varchar(255) unique, timestamp varchar(25), day_start varchar(25), profile varchar(25), pause varchar(25), current_wave varchar(25), wave_count varchar(25), source varchar(25), head text, hash varchar(100), browser_tab_id varchar(255), device_id varchar(255), hostname varchar(500), server_time varchar(255), ost varchar(25), warranty varchar(25))});
+my $hang_head = JSON::PP::encode_json([ { app => 'wake_up', wave => 0, rank => 1 }, { app => 'coffee', wave => 0, rank => 2 } ]);
+$dbh->query(q{insert into clothesline_hangs (uuid, timestamp, current_wave, wave_count, source, head, hash) values (?,?,?,?,?,?,?)},
+	'hang-head', $open_ms, 0, 1, 'learned', $hang_head, 'hash-head');
 # Leave a clean WAL database: the app's connection only re-issues WAL when the
 # file is not already in it, so this keeps the run a pure read.
 $dbh->query('PRAGMA journal_mode=WAL');
@@ -150,6 +157,10 @@ like($out, qr/^== OPENS$/m, 'it prints the opens section');
 like($out, qr/2 open\(s\), 1 became a press within 10 min \(50%\)/, 'the shown-to-taken rate is printed');
 like($out, qr/rank1\s+1 open\(s\)\s+100% taken/, 'a rank-1 open that was taken');
 like($out, qr/tail\s+1 open\(s\)\s+0% taken/, 'a tail open that was not');
+like($out, qr/^== HANGS$/m, 'it prints the hangs section');
+like($out, qr/1 head\(s\) hung, 2 pill\(s\) shown/, 'the hung head and its pills are counted');
+like($out, qr/head pills pressed within 10 min: 100% \(2\/2\)/, 'both head pills were taken');
+like($out, qr/first pill was the next press: 100% \(1\/1\)/, 'and the first pill led to the next press');
 
 is(db_hash(), $before, 'the text run leaves the database byte-for-byte unchanged');
 
@@ -193,6 +204,9 @@ ok($j->{'days'}[2]{'head'}, 'and only the newest day carries a head');
 is($j->{'opens'}{'known'}, 1, 'the opens table is known');
 is($j->{'opens'}{'total'}, 2, 'both opens are in the structure');
 is($j->{'opens'}{'taken'}, 1, 'one became a press');
+is($j->{'hangs'}{'known'}, 1, 'the hangs table is known');
+is($j->{'hangs'}{'total'}, 1, 'the hung head is in the structure');
+is($j->{'hangs'}{'pill_taken'}, 2, 'and both of its pills were taken');
 my @by_lead = @{ $j->{'opens'}{'by_lead'} || [] };
 ok((grep { $_->{'key'} eq '0' && $_->{'n'} == 1 } @by_lead), 'the by-lead cut is in the structure');
 ok($j->{'replay'} && $j->{'replay'}{'samples'} > 0, 'and the replay summary is too');

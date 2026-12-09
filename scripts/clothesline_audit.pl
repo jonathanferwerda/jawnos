@@ -292,6 +292,75 @@ my $opens_out = {
 	apps => [ @open_apps[0 .. (@open_apps > 12 ? 11 : $#open_apps)] ],
 };
 
+# ---- the heads that were actually hung -------------------------------------
+# The opens table only knows what was clicked. The hangs table keeps the head
+# that was on the rail, so this is the exposure side: every head pill shown, and
+# whether it (or the head's first or first three) became a press within ten
+# minutes. A missing table is an older house, reported as none.
+my $hang_raw = eval {
+	&subs::db_query(q{select timestamp, day_start, profile, pause, current_wave, wave_count, source, head from clothesline_hangs where cast(timestamp as integer) >= ? and cast(timestamp as integer) <= ? order by cast(timestamp as integer)}, $open_since, $now)->hashes->to_array;
+};
+my $hangs_known = defined $hang_raw ? 1 : 0;
+my $hangs = ref $hang_raw eq 'ARRAY' ? $hang_raw : [];
+my ($hang_total, $hang_pills, $hang_pill_taken) = (0, 0, 0);
+my ($hang_top1, $hang_top3, $hang_next, $hang_next_top1, $hang_next_top3) = (0, 0, 0, 0, 0);
+my %hang_source;
+foreach my $h ( @{$hangs} ) {
+	next unless ref $h eq 'HASH';
+	my $t = $h->{'timestamp'};
+	next unless defined $t && $t =~ /^\d+$/;
+	my $head = eval { Mojo::JSON::decode_json($h->{'head'} || '[]') } || [];
+	next unless ref $head eq 'ARRAY' && @{$head};
+	$hang_total++;
+	$hang_source{ $h->{'source'} }++ if defined $h->{'source'} && length $h->{'source'};
+	my @items = grep { ref $_ eq 'HASH' && defined $_->{'app'} && length $_->{'app'} } @{$head};
+	next unless @items;
+	my ($top1, $top3) = (0, 0);
+	for my $i ( 0 .. $#items ) {
+		my $app = $items[$i]{'app'};
+		$hang_pills++;
+		my $taken = 0;
+		foreach my $pt ( @{ $presses{$app} || [] } ) {
+			if ($pt > $t && $pt <= $t + $open_window_ms) { $taken = 1; last; }
+		}
+		$hang_pill_taken++ if $taken;
+		$top1 = 1 if $i == 0 && $taken;
+		$top3 = 1 if $i < 3 && $taken;
+	}
+	$hang_top1 += $top1;
+	$hang_top3 += $top3;
+	# The action the person actually took next, compared with the head they saw.
+	my ($next_app, $next_at);
+	foreach my $app ( keys %presses ) {
+		foreach my $pt ( @{ $presses{$app} } ) {
+			next unless $pt > $t && $pt <= $t + $open_window_ms;
+			if (!defined $next_at || $pt < $next_at) { $next_at = $pt; $next_app = $app; }
+		}
+	}
+	next unless defined $next_app;
+	$hang_next++;
+	$hang_next_top1++ if $next_app eq $items[0]{'app'};
+	$hang_next_top3++ if grep { $_->{'app'} eq $next_app } @items[0 .. ($#items > 2 ? 2 : $#items)];
+}
+my @hang_sources = map { { source => $_, n => $hang_source{$_} } } sort keys %hang_source;
+my $hangs_out = {
+	known => $hangs_known,
+	total => $hang_total,
+	pills => $hang_pills,
+	pill_taken => $hang_pill_taken,
+	pill_rate => $rate->($hang_pills, $hang_pill_taken),
+	top1 => $hang_top1,
+	top1_rate => $rate->($hang_total, $hang_top1),
+	top3 => $hang_top3,
+	top3_rate => $rate->($hang_total, $hang_top3),
+	next => $hang_next,
+	next_top1 => $hang_next_top1,
+	next_top1_rate => $rate->($hang_next, $hang_next_top1),
+	next_top3 => $hang_next_top3,
+	next_top3_rate => $rate->($hang_next, $hang_next_top3),
+	sources => \@hang_sources,
+};
+
 # ---- the head replayed over each day's steps -------------------------------
 # The audit's own measurement of the line: at each sampled step rebuild the head
 # from the rows that had happened by then, and compare the wave it claims with
@@ -398,6 +467,7 @@ my $out = {
 	night_window => $night_out,
 	source => $model->{'source'},
 	opens => $opens_out,
+	hangs => $hangs_out,
 };
 $out->{'replay'} = $replay_out if $replay_out;
 
@@ -492,6 +562,31 @@ else {
 	if (@top) {
 		print "  top apps: " . join(', ', map { $_->{'app'} . ' ' . $_->{'taken'} . '/' . $_->{'n'} } @top) . "\n";
 	}
+}
+
+print "\n== HANGS\n";
+if (!$hangs_out->{'known'}) {
+print "no head history in this database - nothing recorded yet\n";
+}
+elsif (!$hangs_out->{'total'}) {
+print "no heads hung in this window\n";
+}
+else {
+printf "%d head(s) hung, %d pill(s) shown\n", $hangs_out->{'total'}, $hangs_out->{'pills'};
+printf "  head pills pressed within %d min: %d%% (%d/%d)\n",
+	int($opens_out->{'window_ms'} / 60000), $hangs_out->{'pill_rate'}, $hangs_out->{'pill_taken'}, $hangs_out->{'pills'};
+printf "  first pill was the next press: %d%% (%d/%d)\n",
+	$hangs_out->{'top1_rate'}, $hangs_out->{'top1'}, $hangs_out->{'total'};
+printf "  any of the first three was: %d%% (%d/%d)\n",
+	$hangs_out->{'top3_rate'}, $hangs_out->{'top3'}, $hangs_out->{'total'};
+if ($hangs_out->{'next'}) {
+	printf "  next action came from the head: top-1 %d%%, top-3 %d%% (%d sample(s))\n",
+		$hangs_out->{'next_top1_rate'}, $hangs_out->{'next_top3_rate'}, $hangs_out->{'next'};
+}
+my @src = @{ $hangs_out->{'sources'} || [] };
+if (@src) {
+	print "  sources: " . join(', ', map { $_->{'source'} . ' ' . $_->{'n'} } @src) . "\n";
+}
 }
 
 if ($replay_out) {

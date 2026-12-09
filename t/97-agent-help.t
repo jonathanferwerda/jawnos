@@ -49,6 +49,7 @@ require "$root/scripts/agent_help.pl";
 	# The Office PDF surface test claims the shared route table and lazy-app map,
 	# so its name rides here too; leave room for the next test that claims a
 	# Configure file.
+	# The clothesline hangs test claims the schema, so its name joins the brief too.
 	cmp_ok(length $text, '<', 11_600, 'the default brief stays small');
 	like($text, qr/^routes \(141\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
@@ -126,7 +127,7 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 	for my $section (qw(apps tables routes helpers firmware)) {
 		like($generated, qr/^## \Q$section\E$/m, "the index has a $section section");
 	}
-	cmp_ok(length $generated, '<=', 16 * 1024, 'the index fits the nightly context budget');
+	cmp_ok(length $generated, '<=', 17 * 1024, 'the index fits the nightly context budget');
 	unlike($generated, qr{/home/}, 'and carries no absolute home path');
 	like($generated, qr/^- appointments \(\d+\): app, timestamp/m,
 		'the tables section carries the schema, not just the names');

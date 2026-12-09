@@ -823,6 +823,29 @@ sub update_database($data) {
 		'alter table clothesline_opens add column lead VARCHAR(25)',
 		'create index if not exists idx2_clothesline_opens on clothesline_opens (cast(timestamp as integer))',
 		'create index if not exists idx3_clothesline_opens on clothesline_opens (cast(warranty as integer))',
+		# One row per head the rail actually hung, written when the head changes. It
+		# is the exposure half of the opens table: the pills that were shown, not
+		# only the ones a person clicked.
+		'create table if not exists clothesline_hangs (
+			uuid VARCHAR(255) unique,
+			timestamp VARCHAR(25),
+			day_start VARCHAR(25),
+			profile VARCHAR(25),
+			pause VARCHAR(25),
+			current_wave VARCHAR(25),
+			wave_count VARCHAR(25),
+			source VARCHAR(25),
+			head TEXT,
+			hash VARCHAR(100),
+			browser_tab_id VARCHAR(255),
+			device_id VARCHAR(255),
+			hostname VARCHAR(500),
+			server_time VARCHAR(255),
+			ost VARCHAR(25),
+			warranty VARCHAR(25)
+		)',
+		'create index if not exists idx1_clothesline_hangs on clothesline_hangs (cast(timestamp as integer))',
+		'create index if not exists idx2_clothesline_hangs on clothesline_hangs (cast(warranty as integer))',
 		'CREATE INDEX idx2_continent on continent (app,uuid)',
 		# navigation_information asks continent for the current (type='temporary')
 		# positions on every centre-view poll; with only (app) indexed that was a
