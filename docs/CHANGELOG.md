@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4918 - tests: keep the retrieval fallback block on the no-index state
 - v0.1.4917 - guide: report the value a missed read-back saw
 - v0.1.4916 - db: a refused settings insert must not log through settings
 - v0.1.4915 - jawncode: table is the source, local index reconciles

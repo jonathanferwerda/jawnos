@@ -97,7 +97,11 @@ my $house = fake_house(10000);
 	local *subs::agent_tool_active_definitions = sub { return $house };
 	local *subs::agent_tool_active_bindings = sub { return [] };
 	local *subs::agent_tool_active_gestures = sub { return [] };
-	local *subs::provides = sub { return 0 };
+	# The index is present now, so `provides` no longer masks it. Both index
+	# calls answer undef, which is the fallback state _jawncode_index_call
+	# understands.
+	local *subs::jawncode_index_snapshot = sub { return undef };
+	local *subs::jawncode_index_search   = sub { return undef };
 
 	my $live = help::live_ability_lines('guide', '', $QUESTION);
 	like($live, qr/^  grill_sausages(?: -|$)/m,
