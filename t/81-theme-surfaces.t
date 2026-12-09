@@ -1,4 +1,4 @@
-# tests-for: public/css/manager.css public/js/manager/tasks.js templates/
+# tests-for: public/css/manager.css public/js/manager/tasks.js public/css/universal.css templates/
 # covers:    Two surfaces painted themselves with a colour picked for a light desktop and stayed that way on a dark one: a ...
 
 use strict;
@@ -8,6 +8,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file);
+use File::Find qw(find);
 use RepoSource;
 
 # Two surfaces painted themselves with a colour picked for a light desktop and
@@ -73,5 +74,59 @@ like($css, qr/\.budget_row, \.budget_detail_row, \.budget_cell \{[^}]*color: var
 	'the ledger reads in the theme ink');
 like($css, qr/body\.dark_theme \.budget_row,\s*body\.dark_theme \.budget_detail_row,\s*body\.dark_theme \.budget_cell \{[^}]*background-image: linear-gradient\(rgba\(27, 29, 33, \.82\)/s,
 	'a dark theme washes the ledger fill so the figures stay readable');
+
+# --- the theme's text token -------------------------------------------------
+# The theme's text token is --ink (:root and body.dark_theme, universal.css).
+# A control painted with var(--text) names a custom property no sheet defines,
+# so the declaration is invalid and the control falls back to the browser's
+# dark text - black on a dark surface. Health was fixed separately; this sweep
+# keeps the same typo from returning anywhere else in the template tree.
+my $universal = read_file("$root/public/css/universal.css");
+like($universal, qr/:root \{[^}]*--ink:/s, 'the light theme defines --ink');
+like($universal, qr/body\.dark_theme \{[^}]*--ink:/s, 'the dark theme redefines --ink');
+unlike($universal, qr/(?:^|[\s;{])--text:/m,
+	'no sheet defines a --text token for var(--text) to resolve against');
+
+sub text_token_lines {
+	my ($path) = @_;
+	my $src = read_file($path);
+	my @lines;
+	while ($src =~ /var\(--text\b/g) {
+		push @lines, 1 + (substr($src, 0, pos($src)) =~ tr/\n//);
+	}
+	return @lines;
+}
+
+my @tpl;
+find({ no_chdir => 1, wanted => sub {
+	push @tpl, $File::Find::name
+		if -f $File::Find::name && $File::Find::name =~ /\.ep\z/;
+} }, "$root/templates");
+@tpl = sort @tpl;
+ok(scalar(@tpl) > 250,
+	'the template tree was read (' . scalar(@tpl) . ' files)');
+
+my @stale;
+for my $path (@tpl) {
+	my $rel = $path =~ s{\A\Q$root\E/}{}r;
+	my @lines = text_token_lines($path);
+	push @stale, "$rel:" . join(',', @lines) if @lines;
+}
+is_deeply(\@stale, [], 'no template paints with the undefined --text token')
+	or diag("stale token in:\n" . join("\n", @stale));
+
+my @asset_stale;
+for my $dir (qw(public/js public/css)) {
+	find({ no_chdir => 1, wanted => sub {
+		my $f = $File::Find::name;
+		return unless -f $f && $f =~ /\.(?:js|css)\z/;
+		my $rel = $f =~ s{\A\Q$root\E/}{}r;
+		my @lines = text_token_lines($f);
+		push @asset_stale, map { "$rel:$_" } @lines if @lines;
+	} }, "$root/$dir");
+}
+is_deeply([sort @asset_stale], [],
+	'no style or script uses the undefined --text token')
+	or diag("stale token in:\n" . join("\n", sort @asset_stale));
 
 done_testing();

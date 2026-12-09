@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4953 - theme: finish the --ink sweep and guard the template tree
 - v0.1.4952 - face: trace the logo silhouette and fit the eyes/mouth
 - persona face: parametric Jawn rig and a Health portrait
 - v0.1.4951 - t: run the shell-bars and music-thumb tests exclusively

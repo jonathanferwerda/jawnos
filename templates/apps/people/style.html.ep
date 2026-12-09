@@ -112,8 +112,8 @@
 		border:1px solid var(--line); border-radius:999px; font-size:11px; background:var(--panel); }
 	.people_aka_remove { border:0; background:transparent; color:var(--muted,#8e8e8e); cursor:var(--jawnos-cursor-pointer, pointer);
 		font-size:13px; line-height:1; padding:0 2px; }
-	.people_aka_remove:hover { color:var(--text); }
+	.people_aka_remove:hover { color:var(--ink); }
 	.people_aka_add { border:1px dashed var(--line); border-radius:999px; background:transparent;
-		color:var(--text); font-size:11px; padding:2px 8px; min-width:100px; }
+		color:var(--ink); font-size:11px; padding:2px 8px; min-width:100px; }
 	.people_aka_label { font-size:11px; color:var(--muted,#8e8e8e); }
 </style>
