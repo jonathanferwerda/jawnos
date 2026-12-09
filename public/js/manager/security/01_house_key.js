@@ -437,7 +437,11 @@
 		});
 	});
 
-	var guarded = /^\/manager\/security\/(lockdown_unlock|rotate_key|legacy_reseal|recovery\/create|shares\/create|shares\/wrap|shares\/release)/;
+	// Every Security action that can answer need_biometric is replayed here.
+	// This used to be an allowlist, and device_revoke was missing from it: the
+	// refusal was shown as a message and the revoke never ran. The store's
+	// payment gate has its own prompt, and WebAuthn has guarded_key below.
+	var guarded = /^\/manager\/security\//;
 	var guarded_key = /^\/manager\/webauthn\/(register\/begin|register\/finish|remove)/;
 	$(document).ajaxSuccess(function (event, xhr, settings) {
 		var r = xhr.responseJSON || {};

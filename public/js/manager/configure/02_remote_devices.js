@@ -183,26 +183,49 @@ $(document).on('click', '.neighbour_disconnect', function() {
 	var ip = rd.attr('ip');
 	var signatorial = rd.attr('signatorial');
 	var timestamp = Date.now();
-	
-	if (rd.attr('armed') == 'yes') {
 
+	function reset_button() {
+		rd.attr('armed', 'no');
+		rd.text('RD');
+		rd.css('background-color', '');
+	}
+	function failed() {
+		reset_button();
+		rd.text('Failed');
+		rd.css('background-color', '#c33');
+		setTimeout(function() { rd.text('RD'); rd.css('background-color', ''); }, 3000);
+	}
+
+	if (!signatorial) { failed(); return; }
+
+	if (rd.attr('armed') == 'yes') {
+		rd.attr('armed', 'pending');
 		$.ajax({
 			url: '/manager/configure/remote_device_disconnect',
 			type: 'POST',
 			data: { ip: ip, timestamp: timestamp, signatorial: signatorial },
 			success: function(response) {
-				rd.closest('.remote_machine_buttons').html('');
-			}
+				// The action answers the word ok. A 200 that is not ok is the
+				// app gate's page, not a disconnect.
+				if (typeof response !== 'string' || response.replace(/\s+/g, '') !== 'ok') {
+					failed();
+					return;
+				}
+				$('.remote_machine').filter(function() {
+					return $(this).attr('signatorial') === signatorial;
+				}).remove();
+				rd.closest('.neighbour').remove();
+			},
+			error: failed
 		});
 	}
-	else {
+	else if (rd.attr('armed') != 'pending') {
 		rd.attr('armed', 'yes');
-		var bgcolor = rd.css('background-color');
-		rd.css({'background-color': 'red' });
+		rd.text('RD?');
+		rd.css({ 'background-color': 'red' });
 		setTimeout(function() {
-			rd.css({'background-color': bgcolor });
-			rd.attr('armed', 'no');			
-		},2000);
+			if (rd.attr('armed') == 'yes') { reset_button(); }
+		}, 10000);
 	}
 });
 

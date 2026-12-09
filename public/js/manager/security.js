@@ -251,6 +251,16 @@ $(document).on('click', '.device_revoke', function() {
 		type: 'POST',
 		data: { uuid: uuid },
 		success: function(response) {
+			// A need_biometric refusal is replayed by 01_house_key.js with a
+			// fresh grant. That first answer has no html; leave the panel
+			// alone so the replay's answer can redraw it.
+			if (response && response.need_biometric) { return; }
+			if (!response || !response.html) {
+				if (response && response.error && typeof jawnosAlertText === 'function') {
+					jawnosAlertText(response.error);
+				}
+				return;
+			}
 			$('#security').replaceWith(response.html);
 			appointment_chron();
 		}
