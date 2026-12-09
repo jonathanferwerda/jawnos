@@ -290,8 +290,8 @@
 				<% foreach my $w ( @{$worker_rows} ) { %>
 					<tr>
 						<td style="text-align:left;"><%= &subs::ui($w->{'label'}) %></td>
-						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="min" data-reading="configure.system.<%= $w->{'key'} %>.min" setting="worker_<%= $w->{'key'} %>_min" device="<%= $device %>" value="<%= $w->{'min'} %>"></td>
-						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="max" data-reading="configure.system.<%= $w->{'key'} %>.max" setting="worker_<%= $w->{'key'} %>_max" device="<%= $device %>" value="<%= $w->{'max'} %>"></td>
+						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="min" data-reading="configure.system.<%= &subs::html_name($device) %>.<%= $w->{'key'} %>.min" setting="worker_<%= $w->{'key'} %>_min" device="<%= $device %>" value="<%= $w->{'min'} %>"></td>
+						<td><input type="number" min="1" max="64" style="width:5em;" class="sys_setting worker_setting" pool="<%= $w->{'key'} %>" kind="max" data-reading="configure.system.<%= &subs::html_name($device) %>.<%= $w->{'key'} %>.max" setting="worker_<%= $w->{'key'} %>_max" device="<%= $device %>" value="<%= $w->{'max'} %>"></td>
 						<td class="worker_mode" pool="<%= $w->{'key'} %>"><%= ($w->{'max'} > $w->{'min'} ? &subs::ui('Dynamic') : &subs::ui('Fixed')) %></td>
 					</tr>
 				<% } %>
@@ -384,7 +384,7 @@
 				<h3><%= $dt %></h3>
 				<div class="cfg-row">
 					<label>Cache Folders</label>
-					<textarea class="sys_setting" data-reading="configure.system.cache_folders" setting="cache_folders" device="<%= $dt %>"><%= $settings->{$dt}->{'cache_folders'} %></textarea>
+					<textarea class="sys_setting" data-reading="configure.system.<%= &subs::html_name($dt) %>.cache_folders" setting="cache_folders" device="<%= $dt %>"><%= $settings->{$dt}->{'cache_folders'} %></textarea>
 				</div>
 			</div>
 		<% } %>

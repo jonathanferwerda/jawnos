@@ -121,18 +121,18 @@
 				<% unless ($m eq 'logo' || $m eq 'doc_notes' || $m eq 'receipt_message' || $m eq 'invoice_paper' || $m eq 'receipt_paper' || $m eq 'invoice_images' || $m eq 'open_order_hours' ) { %>
 					<div class="cfg-row">
 						<label><%= &subs::format_name($m) %></label>
-						<input type="text" name="name" class="me_setting" data-reading="configure.store.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $store->{$d}->{$m} %>">
+						<input type="text" name="name" class="me_setting" data-reading="configure.store.<%= &subs::html_name($d) %>.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $store->{$d}->{$m} %>">
 					</div>
 				<% } elsif ($m eq 'invoice_paper' || $m eq 'receipt_paper') { %>
 					<div class="cfg-row">
 						<label><%= &subs::format_name($m) %></label>
-						<span><input type="checkbox" class="me_setting" data-reading="configure.store.<%= $m %>" device="<%= $d %>" setting="<%= $m %>"<% if (($store->{$d}->{$m} || '') ne 'off') { %> checked<% } %>></span>
+						<span><input type="checkbox" class="me_setting" data-reading="configure.store.<%= &subs::html_name($d) %>.<%= $m %>" device="<%= $d %>" setting="<%= $m %>"<% if (($store->{$d}->{$m} || '') ne 'off') { %> checked<% } %>></span>
 					</div>
 				<% } elsif ($m eq 'invoice_images') { %>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Include images in Invoice') %></label>
 						<span>
-							<select class="me_setting" data-reading="configure.store.<%= $m %>" device="<%= $d %>" setting="<%= $m %>">
+							<select class="me_setting" data-reading="configure.store.<%= &subs::html_name($d) %>.<%= $m %>" device="<%= $d %>" setting="<%= $m %>">
 								<% my $iv = $store->{$d}->{$m} || 'none'; %>
 								<option value="none"<% if ($iv eq 'none') { %> selected<% } %>><%= &subs::ui('None') %></option>
 								<option value="line"<% if ($iv eq 'line') { %> selected<% } %>><%= &subs::ui('Invoice line') %></option>
@@ -144,7 +144,7 @@
 				<% } elsif ($m eq 'open_order_hours') { %>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Archive open orders after (hours)') %></label>
-						<input type="text" inputmode="numeric" class="me_setting" data-reading="configure.store.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $store->{$d}->{$m} %>" placeholder="12">
+						<input type="text" inputmode="numeric" class="me_setting" data-reading="configure.store.<%= &subs::html_name($d) %>.<%= $m %>" device="<%= $d %>" setting="<%= $m %>" value="<%= $store->{$d}->{$m} %>" placeholder="12">
 					</div>
 					<p class="cfg-note"><%= &subs::ui('An order nobody has touched for this long is archived off the register and its table, and the record is kept. Empty means 12 hours.') %></p>
 				<% } elsif ($m eq 'doc_notes' || $m eq 'receipt_message' ) { %>

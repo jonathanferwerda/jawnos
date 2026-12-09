@@ -48,17 +48,20 @@ foreach my $path (@templates) {
 
 # --- a stored setting's current value --------------------------------------
 like($source{'templates/configure/misc_setting_list.html.ep'},
-	qr/data-reading="configure\.misc\.<%= \$corner_setting %>"/,
-	'Misc keys a per-device appearance control by its setting name');
+	qr/data-reading="configure\.misc\.<%= &subs::html_name\(\$dev\) %>\.<%= \$corner_setting %>"/,
+	'Misc keys a per-device appearance control by its device and setting name');
 like($source{'templates/configure/misc_setting_list.html.ep'},
-	qr/data-reading="configure\.misc\.<%= \$active_theme \? 'texture_override' : 'texture' %>"/,
-	'and a theme-dependent control by the setting it writes');
+	qr/data-reading="configure\.misc\.<%= &subs::html_name\(\$dev\) %>\.<%= \$active_theme \? 'texture_override' : 'texture' %>"/,
+	'and a theme-dependent control by its device and the setting it writes');
+like($source{'templates/configure/misc_setting_list.html.ep'},
+	qr/data-reading="configure\.misc\.<%= &subs::html_name\(\$dt\) %>\.<%= \$key %>"/,
+	'Misc keys a general per-device setting by its device and key');
 like($source{'templates/configure/me_setting_list.html.ep'},
-	qr/data-reading="configure\.me\.time_zone"/,
-	'Me marks the device time zone');
+	qr/data-reading="configure\.me\.<%= &subs::html_name\(\$d\) %>\.time_zone"/,
+	'Me marks the device time zone under its device');
 like($source{'templates/configure/me_setting_list.html.ep'},
-	qr/data-reading="configure\.me\.<%= \$m %>"/,
-	'and a per-device setting by its name');
+	qr/data-reading="configure\.me\.<%= &subs::html_name\(\$d\) %>\.<%= \$m %>"/,
+	'and a per-device setting by its device and name');
 like($source{'templates/configure/plat_setting_list.html.ep'},
 	qr/data-reading="configure\.plat\.<%= \$setting %>"/,
 	'Plat keys an AI role model by the role setting');
@@ -75,8 +78,8 @@ like($source{'templates/configure/pay_setting_list.html.ep'},
 	qr/data-reading="configure\.pay\.interac_currency"/,
 	'Pay marks a non-secret setting');
 like($source{'templates/configure/store_setting_list.html.ep'},
-	qr/data-reading="configure\.store\.cash_rounding"/,
-	'Store marks its cash rounding choice');
+	qr/data-reading="configure\.store\.<%= &subs::html_name\(\$d\) %>\.<%= \$m %>"/,
+	'Store keys a per-device setting by its device and name');
 like($source{'templates/budget/settings.html.ep'},
 	qr/data-reading="configure\.budget\.increments"/,
 	'Budget marks its graph increment setting');
@@ -86,8 +89,11 @@ like($source{'templates/configure/system_setting_list.html.ep'},
 	qr/data-reading="configure\.system\.<%= lc\(\$s->\{'table'\}\) %>\.count"/,
 	'Sys keys a database total by its table');
 like($source{'templates/configure/system_setting_list.html.ep'},
-	qr/data-reading="configure\.system\.<%= \$w->\{'key'\} %>\.min"/,
-	'and a worker count by its pool');
+	qr/data-reading="configure\.system\.<%= &subs::html_name\(\$device\) %>\.<%= \$w->\{'key'\} %>\.min"/,
+	'and a worker count by its device and pool');
+like($source{'templates/configure/system_setting_list.html.ep'},
+	qr/data-reading="configure\.system\.<%= &subs::html_name\(\$dt\) %>\.cache_folders"/,
+	'and cache folders by their device');
 like($source{'templates/configure/plat_setting_list.html.ep'},
 	qr/data-reading="configure\.plat\.records_waiting"/,
 	'Plat marks its findings-waiting count');
