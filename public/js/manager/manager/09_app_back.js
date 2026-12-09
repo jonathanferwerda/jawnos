@@ -64,7 +64,7 @@ $(document).on('click', '.top_navbar, .neighbour_window, .room_appt', function(e
 // A phone's title-bar tap walks the pile. It is taken on touchend, not click,
 // because a window that was just dragged has its click swallowed by jQuery UI's
 // drag state - the touch itself always fires, so the walk hangs off that.
-$(document).on('touchend', '.top_navbar', function(e) {
+$(document).on('touchend', '.wind > .top_navbar', function(e) {
 	if (typeof windowPhoneChecker != 'function' || !windowPhoneChecker()) { return; }
 	if ($(e.target).closest('.navbar_buttons, .navbar_quiet, .window_icon_holder').length) { return; }
 	if (typeof windowStacker != 'function') { return; }

@@ -660,26 +660,22 @@ function assistantInitializer() {
 			},
 			drag: function (e, ui) {
 				var p = $(this);
-				// keep the panel on screen and clear of the taskbar, wherever it is dragged
-				var w = p.outerWidth(), h = p.outerHeight();
-				var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
-				ui.position.left = Math.max(0, Math.min(ui.position.left, $(window).width() - w));
-				ui.position.top = Math.max(panelTopLimit(), Math.min(ui.position.top, $(window).height() - h - bar));
-				// draw the pile slot or the half it would take while it is still in
-				// the hand, so a drop is never a guess
+				// A window may be dragged across an edge with part of it off the desk;
+				// the associate keeps the same range of motion instead of being pinned
+				// wholly inside the glass.
 				if (!windowPhoneChecker() && typeof windowTiledPreview == 'function') {
 					windowTiledPreview(p, mouse_position(), dragFromTile, dragFromStack, []);
 				}
 			},
 			stop: function () {
 				var p = $(this);
-				// the clothesline holds the top back on every device
-				var top = parseFloat(p.css('top'));
-				if (!isNaN(top) && top < panelTopLimit()) { p.css({ 'top': panelTopLimit() + 'px' }); }
 				var d = (typeof mouse_position == 'function') ? mouse_position() : null;
 				var moved = dragFrom && d && (Math.abs(d.x - dragFrom.x) > 4 || Math.abs(d.y - dragFrom.y) > 4);
 				var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
 				var taskbar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+				// A drop near the top snaps under the same line a window snaps to; the
+				// drag itself is free to cross the edges, as a window's is.
+				if (d && d.y < limit + 10) { p.css({ 'top': limit + 'px' }); }
 				if (!windowPhoneChecker() && moved) {
 					var edge = (typeof windowHalfEdgeAt == 'function') ? windowHalfEdgeAt(d.x) : '';
 					if (edge) {

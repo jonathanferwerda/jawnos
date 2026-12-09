@@ -175,12 +175,12 @@ if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.jawnos_tas
 // The title bar answers a right-click (or a hold) with the window's own menu,
 // the same one its app icon opens. The icon's own press arrives through the
 // inline jawnosWindowMenuOpen so a phone's tap is not lost to the drag.
-$(document).on('contextmenu', '.top_navbar', function (e) {
+$(document).on('contextmenu', '.wind > .top_navbar', function (e) {
 	e.preventDefault();
 	var win = $(this).closest('.wind');
 	if (win.length) { jawnosWindowMenuAt(win, e.clientX, e.clientY); }
 });
-if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.top_navbar'); }
+if (typeof jawnosContextMenuOn == 'function') { jawnosContextMenuOn('.wind > .top_navbar'); }
 
 // any press elsewhere, or Escape, puts it away
 $(document).on('click', function (e) {

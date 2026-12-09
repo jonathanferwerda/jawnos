@@ -60,9 +60,9 @@ like($events, qr/ctx_win\.find\('\.page_agent_button, \.help_button'\)/,
 	'Help presses the page agent or the help button');
 like($events, qr/ctx_win\.find\('\.ontop_button'\)/, 'always on top presses its control');
 like($fit, qr/jawnosWindowAlwaysOnTopToggle\(\$\(this\)\.closest\('\.wind'\)\)/, 'which toggles the window');
-like($events, qr/\.on\('contextmenu', '\.top_navbar'/,
+like($events, qr/\.on\('contextmenu', '\.wind > \.top_navbar'/,
 	'a right-click on the title bar opens the same menu');
-like($events, qr/jawnosContextMenuOn\('\.top_navbar'\)/,
+like($events, qr/jawnosContextMenuOn\('\.wind > \.top_navbar'\)/,
 	'and a long press on a phone does too');
 
 # --- a tap on the icon is not a drag --------------------------------------

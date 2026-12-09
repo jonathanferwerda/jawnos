@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js perl/help/topics_functions.pl perl/help/topics_devices.pl
+# tests-for: public/js/manager/windows.js public/js/manager/windows/01_storage.js public/js/manager/windows/02_fit.js public/js/manager/manager.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/manager/09_app_back.js public/js/manager/taskbar_edit/01_window_events.js perl/help/topics_functions.pl perl/help/topics_devices.pl
 # covers:    The Guide associate is a tile member, not only a floating panel.
 #            It joins a pile when dropped over a window or another associate,
 #            starts a pile on a free one, reorders by its bar, walks to the foot
@@ -11,7 +11,9 @@
 #            half drag-out returns the free size it started with, and minimize
 #            leaves the thread, pile and half in place. The associate lives in
 #            #browser with the windows, so a free one shares their z order and a
-#            window press can cover it again.
+#            window press can cover it again. Its bar is a window top_navbar in
+#            the theme accent, and its drag crosses the desk edges like a
+#            window's rather than pinning the whole panel inside the glass.
 #            Static only: no browser.
 
 use strict;
@@ -26,6 +28,8 @@ use RepoSource qw(repo_root js_source help_source template_source);
 my $root    = repo_root();
 my $windows = js_source('public/js/manager/windows.js');
 my $manager = js_source('public/js/manager/manager.js');
+my $app_back = js_source('public/js/manager/manager/09_app_back.js');
+my $window_events = js_source('public/js/manager/taskbar_edit/01_window_events.js');
 my $help    = help_source();
 my $template = template_source('manager');
 
@@ -123,7 +127,31 @@ like($help, qr/a drop at the left or right edge takes that half of the screen/,
 	'the agents topic explains the half snap');
 like($help, qr/a press on its bar walks it to the foot of its pile/,
 	'the agents topic explains the pile walk');
-like($help, qr/own minimize and close controls/,
+
+# ------------------------------------------- its own bar, a window's range
+like($template, qr/class="assistant_header top_navbar"/,
+	'the associate bar is a window top bar');
+like($template, qr/background-color:var\(--accent, #3b7ddd\);color:var\(--accent-ink, #fff\)/,
+	'the bar takes its own accent colour');
+like($template, qr/top:var\(--navbar_h, 36px\)/,
+	'the chat starts under the window bar');
+like($template, qr/class="navbar_buttons"/,
+	'the window controls sit in the window buttons strip');
+unlike($manager, qr/ui\.position\.left = Math\.max\(0, Math\.min\(ui\.position\.left/,
+	'the associate drag is not clamped to the glass');
+unlike($manager, qr/ui\.position\.top = Math\.max\(panelTopLimit\(\), Math\.min\(ui\.position\.top/,
+	'nor held above the taskbar while moving');
+like($manager, qr/if \(d && d\.y < limit \+ 10\) \{ p\.css\(\{ 'top': limit \+ 'px' \}\); \}/,
+	'a drop near the top snaps under the window line');
+like($app_back, qr/on\('touchend', '\.wind > \.top_navbar'/,
+	'the phone title-bar walk stays on window bars');
+like($window_events, qr/on\('contextmenu', '\.wind > \.top_navbar'/,
+	'the window menu stays on window bars');
+like($window_events, qr/jawnosContextMenuOn\('\.wind > \.top_navbar'\)/,
+	'and so does the long-press menu');
+like($help, qr/own top bar is the window/,
+	'the agents topic names the window top bar');
+like($help, qr/minimize and close controls/,
 	'the agents topic names the window controls');
 like($help, qr/joins a pile and takes a half of the screen like a window/,
 	'the help topic names the associate as a tile member');
@@ -157,7 +185,7 @@ like($manager, qr/free_dimensions[\s\S]*?'width': dragFromTile\.width, 'height':
 	'and it is the size the associate had before the half');
 like($manager, qr/if \(snapped == 'left' \|\| snapped == 'right'\) \{[\s\S]*?JSON\.parse\(p\.attr\('free_dimensions'\)/,
 	'coming out of the half restores that free box');
-like($help, qr/own minimize and close controls/,
+like($help, qr/minimize and close controls/,
 	'the agents topic names the window controls');
 like($help, qr/restoring the size it had before on the next drag-out/,
 	'and says the free size comes back');
