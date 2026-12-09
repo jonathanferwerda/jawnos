@@ -105,16 +105,16 @@ The store now has the first two rows — `polaroid_tv` and `toshiba_tv` — and 
 
 | Device | Where it lives | Control path today | Reports state? | Next |
 |---|---|---|---|---|
-| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware (`v0.1.4925`): GPIO 2, NEC or learned raw over the BLE `ir` message; Stage has no relay to it yet | Unknown | Flash the watch, wire the BLE `ir` message into the Stage/remote path, then add it as an `ir-blaster` device. |
+| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware: GPIO 2, NEC or learned raw over BLE (`v0.1.4925`) and HTTP `/relay` on port 3000 (`v0.1.4934`); the Stage IR backend (`v0.1.4935`) can reach it once the device row names a `chip_id`/address and learned remotes | Unknown | Set the watch's `chip_id` and/or literal LAN `address`, `port` 3000, `edt` and learned `remotes`; flash the `/relay` image. |
 | Polaroid TV | Connected to the `Table` machine | Row `polaroid_tv`: `kind => 'screen'`, `driver => 'video'`, capability `screen`; the video driver is not implemented | Unknown | Build the `video` driver; add power/input through IR as a separate device only if the set needs it. |
-| Toshiba TV | Standalone, house | Row `toshiba_tv`: `kind => 'tv'`, `driver => 'ir'`, `host => 'T-Watch S3'`, capabilities `power`/`input`/`volume`; no learned `remotes` or watch chip id yet | Unknown | Add the learned remotes and the watch chip id, then relay the BLE `ir` message. |
+| Toshiba TV | Standalone, house | Row `toshiba_tv`: `kind => 'tv'`, `driver => 'ir'`, `host => 'T-Watch S3'`, capabilities `power`/`input`/`volume`; the Stage IR backend and Remote UI are in the tree, but the row has no `chip_id`/address/port/remotes | Unknown | Add the learned remotes and watch chip id/address; then the Stage send path reaches the watch. |
 | Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
 
 Read the table this way: the watch is a remote deck, and its IR blaster is the intended endpoint for
-the TVs; the firmware can now send, but Stage cannot reach it until the relay lands. The TVs are the
-first real IR/video devices and the `watch_tv` scene is stored; the rest is not a device to invent
-but a host to name. That is why execution locality (§5.4) and the per-machine write rule (§10.4)
-stay ahead of the console.
+the TVs; the firmware and the Stage IR backend can now send, but the watch row still needs its
+address/chip id and learned remotes. The TVs are the first real IR/video devices and the `watch_tv`
+scene is stored; the rest is not a device to invent but a host to name. That is why execution
+locality (§5.4) and the per-machine write rule (§10.4) stay ahead of the console.
 
 **Still to inventory:** each device's address (IR blob/chip id or LAN host), its capability
 set, and whether it can report its own state. The room/device aliases in §3.1 and the room
@@ -872,6 +872,9 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4846** | `JawnOS::Stage::Store` and `Runner`: settings-backed scenes/modes/runs and real first steps. |
 | **v0.1.4913** | Stage page GUI: Run/Edit/Delete, a scene editor with ordered steps, and a device editor with driver fields. |
 | **v0.1.4925** | Watch IR send: GPIO 2, NEC or learned raw over the BLE `ir` message. |
+| **v0.1.4932** | Stage Mixer and Remote pill scripts: Sound console strips and IR endpoint cards (mounted by the pending pill shell). |
+| **v0.1.4934** | Watch HTTP IR relay: `/relay` on port 3000, raw sequence on GPIO 2. |
+| **v0.1.4935** | Stage IR backend: `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -941,8 +944,9 @@ the existing video engine/`mvo` stores. Stage is a controller; the engines keep 
 **Done when** a live set can run audio and multi-screen video from one page, and a cue advances
 both decks together.
 
-**Status:** open. The first decks address the two TVs and peer-hosted playback; the console
-still has no device graph of its own (§2.2, “No fourth routing model”).
+**Status:** the Mixer UI has started (`v0.1.4932`): a horizontally scrolling Sound strip rack fed
+by `/manager/sound/apps` and `/manager/sound/plan`. The pill shell that mounts it is the next UI
+landing; the full audio/video decks and cue row remain open.
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1076,25 +1080,33 @@ stores with delete/tombstone, the IR, Sound, HTTP network, Yamaha YXC and pin/re
 the receiver preset adapter, the opt-in engine DSP mapping with the native patchbay master rack, and
 the scene alias index are in the tree.
 
-**Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs,
-the T-Watch, and everything hosted on a `remote_machines` peer. The page GUI (Run/Edit/Delete,
-scene editor, device editor) is in the tree; receivers, lighting and other vendor adapters wait
+**Current focus:** the Stage pill shell (Mixer/Scenes/Devices/Remote) and the devices the house
+actually has (§2.3) — the Polaroid and Toshiba TVs, the T-Watch, and everything hosted on a
+`remote_machines` peer. The Mixer and Remote scripts are in the tree (`v0.1.4932`); the shell and
+the watch endpoint's configuration are next. Receivers, lighting and other vendor adapters wait
 until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
 - [x] **0. Stage page GUI.** Run/Edit/Delete on scenes and devices, the scene editor with its
   ordered steps, the device editor with driver fields, and the run/command result panel.
+- [ ] **0a. Stage pill shell.** Mixer, Scenes, Devices and Remote pills. The Mixer and Remote
+  scripts are in the tree (`v0.1.4932`); the shell that mounts them and moves Scenes/Devices into
+  pills is the next landing.
 - [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
   live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
   - [x] Add IR send to the `jw` watch firmware (`v0.1.4925`): GPIO 2, NEC or learned raw over the
-        BLE `ir` message.
-  - [ ] Wire that BLE `ir` message into the Stage/remote path and add the Toshiba's learned remotes
-        and watch chip id, so a scene or the phone/laptop can blast it.
+        BLE `ir` message, plus the HTTP `/relay` on port 3000 (`v0.1.4934`).
+  - [x] Wire the watch into the Stage/remote path: the Stage IR backend (`v0.1.4935`) exposes
+        `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch.
+  - [ ] Configure the watch endpoint: `chip_id` and/or a literal LAN `address`, `port` 3000, `edt`
+        and learned `remotes`; flash the `/relay` image.
   - [x] Add the first `stage_device` rows: `polaroid_tv` (`screen` on `Table`, `video`) and
         `toshiba_tv` (`power`/`input`/`volume`, `ir`, host `T-Watch S3`), through
         `POST /manager/stage/device`.
+  - [x] Add the Mixer and Remote pill scripts (`v0.1.4932`): the Sound strip rack and the IR
+        endpoint cards.
   - [ ] Complete the control data: the Polaroid's `video` driver (or a separate IR device), and the
         Toshiba's learned remotes and watch chip id.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
