@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS.pm lib/JawnOS/Controller/ lib/JawnOS/Domain/House.pm lib/JawnOS/Domain/Remote.pm lib/JawnOS/Domain/Sync.pm lib/JawnOS/Domain/Warehouse.pm lib/JawnOS/Manager.pm lib/JawnOS/Manager/ lib/JawnOS/Routes.pm lib/JawnOS/Routes/ perl/Manager.pl
+# suite: exclusive
 # covers:    A peer's stored manager can outlive the route it named: a LAN address the machine has since left, a 127.0.0.1 port from a dead tunnel, or a tunnel flag whose active tunnel row is gone; the live route wins and a tunnel's loopback is kept only while its port is an active tunnel. A session cookie that cannot be opened is treated as no session (the signed rail still works), and Go opens the route the resolver chose, not a stale fqdn over a live tailnet literal. Both cookie branches sign the relay request, so the Sound window's remote outputs cannot silently fall back to the Gate page.
 
 use strict;

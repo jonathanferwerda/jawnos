@@ -1,4 +1,5 @@
 # tests-for: scripts/agent_land.pl
+# suite: exclusive
 # covers:    the lander - the cross-worktree lock, the rebase, the suite gate, the
 #           bump and subject rewrite, the fast-forward-only push, and moving the
 #           primary checkout the dev server runs from
