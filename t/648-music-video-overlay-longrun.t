@@ -64,6 +64,19 @@ like($js, qr{if \(m\.primary\) \{ musicVideoMseReconnect\(\); \}}, 'a primary st
 like($js, qr{musicVideoMseStallWatch\(\);}, 'a run starts the poll');
 like($js, qr{if \(m\.stall_timer != null\) \{ try \{ clearTimeout}, 'a stop clears the poll');
 like($js, qr{m\.resume_at = at;}, 'a reconnect captures the presented second');
+like($js, qr/playhead: 0,/, 'the MSE state keeps the last presented second');
+like($js, qr/oh\.timeupdate = function\(\)[\s\S]*?m\.playhead = at;/,
+	'the primary overlay records it as it plays');
+like($js, qr/if \(at <= 0\.5 && m\.playhead > 0\.5\) \{ at = m\.playhead; \}/,
+	'a reconnect after a reset resumes at that second');
+like($js, qr/var at = m\.anchored \? \(m\.overlay\.currentTime \|\| 0\) : \(m\.playhead \|\| 0\);/,
+	'a pause keeps it while the clock is parked');
+like($js, qr/m\.playhead = \(resume_at != null && resume_at > 0\) \? resume_at : 0;/,
+	'a fresh run seeds it from the requested start');
+like($js, qr/function musicVideoEngineResumeNeeded\(\)/,
+	'a released engine run is known to need a restart');
+like($js, qr/if \(musicVideoEngineResumeNeeded\(\)\) \{[\s\S]*?musicVideoMseStart\(\);/,
+	'and a play starts it again at the paused second');
 
 like($js, qr/function musicVideoMseCaptureFrame\(\)/,
 	'a reset captures the presented frame');

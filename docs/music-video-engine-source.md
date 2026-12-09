@@ -520,6 +520,18 @@ start takes the engine path.
   frame the sink actually encodes, not the plan's older seek target, so a relay
   that attaches late no longer runs the sound ahead of the picture.
 
+- **A reset keeps the cache's place, and a released run resumes on play.** The
+  primary overlay's clock is parked at zero while a reconnect or seek rebuilds
+  the source, and the player cache used to read that zero (falling back only to
+  the start requested at the last open, which could itself be zero), so a
+  version bump's reload could write 0 and the next reload began the film again.
+  `music_video_mse.playhead` now records the last second the overlay presented
+  (anchor, `timeupdate`, the stall poll and every seek) and the saver uses it
+  while the clock is parked; a reconnect prefers it when a second close follows
+  `ResetSource`. A socket close while paused still releases the overlay, but a
+  play now starts the engine again at the paused second instead of leaving the
+  blank parked `#video` as the only media. (`public/js/music.js`)
+
 - **A short start is trimmed, never input-seeked.** The picture can begin a
   frame or two into the file (0.04 s at 25 fps), and the sink used to pass that
   as an audio input `-ss`. An AVI's demuxer lands a small seek on the next

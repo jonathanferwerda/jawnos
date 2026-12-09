@@ -3917,10 +3917,15 @@ function playerCacheSaver(type, force) {
 			at = tree.sound.start_at;
 		}
 		else if (!primary) { tree.sound.start_at = null; }
-		else if (!(at > 0) && tree.sound.start_at != null) {
-			// The overlay exists but has not started yet; keep the requested
-			// restore time instead of writing the unstarted zero.
-			at = tree.sound.start_at;
+		else if (!(at > 0)) {
+			// The overlay exists but has not started, or a reset has parked its
+			// clock at zero. Keep the last second it actually presented; the
+			// requested start is only the fallback, because it can be an older
+			// open at zero and would make the next reload restart the film.
+			var known = (typeof music_video_mse != 'undefined' && music_video_mse)
+				? (music_video_mse.playhead || 0) : 0;
+			if (known > 0) { at = known; }
+			else if (tree.sound.start_at != null) { at = tree.sound.start_at; }
 		}
 		var duration = (clock_el && isFinite(clock_el.duration)) ? clock_el.duration
 			: ((tree.sound.duration && isFinite(tree.sound.duration)) ? tree.sound.duration : 0);
@@ -9589,6 +9594,20 @@ $(document).on('click', '.music_file_fetch_home', function () {
 	});
 });
 
+// True when this row's picture belongs to the engine but no run is up. A
+// socket close while paused releases the overlay; the parked #video has no
+// source, so a play must start the engine again instead of playing nothing.
+function musicVideoEngineResumeNeeded() {
+	if (typeof music_video_mse == 'undefined' || !tree || !tree.songs
+		|| !tree.songs[0] || tree.songs[0].type != 'video') { return false; }
+	if (music_video_mse.active) { return false; }
+	var mode = music_video.local_engine || 'compat';
+	if (mode == 'browser') { return false; }
+	if (musicEngineOnlyFile(tree.songs[0].file)) { return true; }
+	if (mode == 'engine') { return true; }
+	return (typeof musicVideoPedalActive == 'function') && musicVideoPedalActive();
+}
+
 function musicPlayToggleLocal() {
 	if (!tree || !tree.sound) { return; }
 	// In the engine-primary path #video is parked with no source on purpose; an
@@ -9618,11 +9637,23 @@ function musicPlayToggleLocal() {
 		}
 		tree.sound.state = 1;
 		music_video_want_play = 1;
+		// A released primary run has its clock parked at zero and a blank
+		// #video; the pause or reconnect recorded its second in start_at. The
+		// browser path's own element still answers for itself.
+		var pause_clock = musicVideoClockEl() || tree.sound;
+		var at = (pause_clock && isFinite(pause_clock.currentTime) && pause_clock.currentTime > 0)
+			? pause_clock.currentTime
+			: ((tree.sound.start_at > 0) ? tree.sound.start_at : 0);
+		if (musicVideoEngineResumeNeeded()) {
+			if (at > 0) { tree.sound.start_at = at; }
+			musicVideoMseStart();
+			musicVideoMseMaybeStart();
+		}
 		$('#play_logo').attr('src', jawnosPauseIcon());
 		remoteTrackToggle({
 			file: (tree.songs[0] ? tree.songs[0].file : ''),
 			toggle: 'on',
-			seek: (musicVideoClockEl() || tree.sound).currentTime
+			seek: (at > 0 ? at : pause_clock.currentTime)
 		});
 	}
 	else {
@@ -12764,6 +12795,11 @@ var music_video_mse = {
 	// the playhead it was watching into the fresh hello, so it resumes instead
 	// of restarting at zero. Consumed by the hello and then cleared.
 	resume_at: null,
+	// The last second the picture actually presented. A reset (reconnect, seek
+	// rebuild, a lost socket while paused) parks the overlay clock at zero, so
+	// the player cache must remember this instead of that zero or the next
+	// reload starts the film from the beginning.
+	playhead: 0,
 	// `mode` is the local engine choice this run was started under; a change
 	// restarts the picture even though the element and file are unchanged.
 	mode: '',
@@ -13139,10 +13175,24 @@ function musicVideoMseListen() {
 		};
 		oh.pause = function() {
 			if (!musicVideoPrimary()) { return; }
+			// A socket close while paused releases the run; the paused second is
+			// what a later play must restart from. While the overlay is anchored
+			// its clock is the truth; a reset has parked it at zero, so the last
+			// presented second stands in.
+			var at = m.anchored ? (m.overlay.currentTime || 0) : (m.playhead || 0);
+			if (at > 0) {
+				m.playhead = at;
+				if (tree && tree.sound) { tree.sound.start_at = at; }
+			}
 			musicVideoMseTransport('pause');
 			music_video_want_play = 0;
 			if (tree && tree.sound) { tree.sound.state = 0; }
 			musicVideoPlayGlyph(false);
+		};
+		oh.timeupdate = function() {
+			if (!musicVideoPrimary() || !m.overlay) { return; }
+			var at = m.overlay.currentTime || 0;
+			if (at > 0) { m.playhead = at; }
 		};
 		oh.ended = function() {
 			if (!musicVideoPrimary()) { return; }
@@ -13351,6 +13401,7 @@ function musicVideoMseAnchor() {
 		if (prime > t) { t = prime; }
 	}
 	m.anchor_time = t;
+	if (t > 0) { m.playhead = t; }
 	// The engine's run now sits at the buffered start; a delayed `seeked` from
 	// the person's seek arrives at this time and must not trigger another one.
 	m.seek_target = t;
@@ -13865,6 +13916,7 @@ function musicVideoMseStallCheck(now) {
 	try { ovt = m.overlay.currentTime || 0; } catch (e) {}
 	now = now || Date.now();
 	if (m.last_ov == null || Math.abs(ovt - m.last_ov) > 0.05) {
+		if (m.primary && ovt > 0) { m.playhead = ovt; }
 		m.last_ov = ovt;
 		m.stall_at = now;
 		return;
@@ -14124,7 +14176,14 @@ function musicVideoMseReconnect() {
 	var clock = (typeof musicVideoClockEl == 'function') ? musicVideoClockEl() : null;
 	var at = 0;
 	try { at = (clock && isFinite(clock.currentTime)) ? clock.currentTime : 0; } catch (e) {}
-	if (at > 0.5) { m.resume_at = at; }
+	// A second close can arrive after ResetSource parked the overlay at zero;
+	// the last presented second is still the position to resume.
+	if (at <= 0.5 && m.playhead > 0.5) { at = m.playhead; }
+	if (at > 0.5) {
+		m.resume_at = at;
+		m.playhead = at;
+		if (tree && tree.sound) { tree.sound.start_at = at; }
+	}
 	// The fresh hello must name the sound's present second, not a stale seek.
 	m.seek_target = null;
 	m.seek_pending = false;
@@ -14267,6 +14326,9 @@ function musicVideoMseSeek(target) {
 		return;
 	}
 	m.seek_target = target;
+	// A reset during the seek must remember the second being sought, not the
+	// old position the parked clock would report.
+	m.playhead = target;
 	m.anchored = false;
 	// A seek's reply must not hold the sound; see the `stream` handler.
 	m.seek_pending = true;
@@ -14329,6 +14391,7 @@ function musicVideoMseStart(resume_at) {
 	m.started = false;
 	m.start_pending = false;
 	m.resume_at = resume_at;
+	m.playhead = (resume_at != null && resume_at > 0) ? resume_at : 0;
 	musicVideoMseStartTimerCancel();
 	musicVideoMseEnsureOverlay(v);
 	musicVideoMseListen();

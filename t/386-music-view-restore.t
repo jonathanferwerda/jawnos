@@ -37,8 +37,12 @@ like($saver // '', qr/var clock_el = \(typeof musicVideoClockEl == 'function'\)/
 	'the cache reads the clock that owns the picture');
 like($saver // '', qr/var primary = !!\(clock_el && clock_el !== tree\.sound/,
 	'so an engine-primary reload saves the overlay position');
-like($saver // '', qr/else if \(!\(at > 0\) && tree\.sound\.start_at != null\)/,
-	'and keeps the requested start before the overlay begins');
+like($saver // '', qr/else if \(!\(at > 0\)\) \{/,
+	'a reset overlay falls back without writing the unstarted zero');
+like($saver // '', qr/music_video_mse\.playhead/,
+	'to the last second the picture presented');
+like($saver // '', qr/else if \(tree\.sound\.start_at != null\) \{ at = tree\.sound\.start_at; \}/,
+	'and only then the requested start');
 like($saver // '', qr/state: state,/, 'the play intent follows the overlay in primary');
 
 # The view is tied to the queue it was taken from, not just its offset.

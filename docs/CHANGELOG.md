@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4987 - music: resume an engine picture after a reload and a pause
 - v0.1.4986 - docs(office): record the Qt-verified Office title
 - v0.1.4985 - office: name the window Office through window_maker
 - v0.1.4984 - land queue: cooperate with testers, classify push failures, and own generated files
