@@ -203,6 +203,7 @@ our %shortcuts = (
 		[ 'Super+Shift', 'Open the app switcher, which shows a picture of each open window; keep Super held, press Left or Right to choose, then release Super' ],
 		[ 'Ctrl+Alt', 'Open or close the start menu' ],
 		[ 'F1', 'Open Help for the window in focus, or for the control under the pointer' ],
+		[ 'Alt+Shift+L', 'Show or hide labels on the front window, naming each control and what it does' ],
 		[ 'Enter', 'Press the highlighted button in a dialog box' ],
 		[ 'Escape', 'Cancel the dialog box, or leave the mode you are in' ]
 	],

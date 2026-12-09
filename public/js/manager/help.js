@@ -4,6 +4,7 @@
      02_converse_coding_wiring.js - echo check, conversation mode, coding agent and wiring
      03_pending.js - the held-write card: list, confirm and cancel
      04_lessons.js - what I have learned: accept or dismiss a rule candidate
+     05_labels.js - name every control on the front window (Alt+Shift+L)
    /js/manager/bundle.js concatenates the index and these parts.
    [[/js-split]] */
 // The Help app. A window that explains JawnOS in plain language, and a Guide

@@ -212,6 +212,7 @@
 			<span id="help_context" style="font-size:12px;opacity:.7;"></span>
 			<button id="help_topics_back" class="button" hint="Back to the topics" style="display:none;margin-left:auto;padding:4px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);">Topics</button>
 			<button id="help_tour" class="button" hint="Take the tour" style="margin-left:8px;padding:4px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Take the tour') %></button>
+			<button id="help_labels_toggle" class="button" aria-pressed="false" hint="<%= &subs::ui('Show or hide a label on every control (Alt+Shift+L)') %>" style="margin-left:8px;padding:4px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);"><%= &subs::ui('Labels') %></button>
 		</div>
 		<div class="help_agent_row" style="display:flex;gap:8px;align-items:flex-end;margin-top:6px;">
 			<%# The Guide's own transcription service (transcription_guide, or the
