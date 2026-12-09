@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
+# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
 # covers:    Office phase 1 - the read-only window, its file list and the
 #            preview route. The route serves only real office/PDF bytes inside
 #            the house roots, refuses sealed and non-office paths, and the
