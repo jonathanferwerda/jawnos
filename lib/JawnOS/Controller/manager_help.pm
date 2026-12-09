@@ -2154,7 +2154,7 @@ sub action_37710 {
 			unless ref $r eq 'HASH' && $r->{'ok'};
 		return $c->render(json => { ok => 1, speech => ($r->{'text'} // '') });
 	}
-	my %known = map { $_ => 1 } qw(doing longest time friends people unseen last_talk most_time);
+	my %known = map { $_ => 1 } qw(doing longest time pace friends people unseen last_talk most_time);
 	unless ($known{$mode}) {
 		return $c->render(json => { ok => 0, error => 'Ask a recall question first.' });
 	}
