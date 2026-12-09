@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4948 - t: run the load smoke test exclusively
 - v0.1.4947 - t: serialise the SCO RTC test
 - t: claim the Office vendor files
 - office: draw PDF previews with PDF.js
