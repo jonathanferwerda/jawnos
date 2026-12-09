@@ -66,6 +66,43 @@ function stageNote(text) {
 	stageScope().find('.stage_note').text(text);
 }
 
+// --------------------------------------------------------------------- pills
+
+// The page is four pills over one visible pane. Mixer and Remote are filled by
+// their own scripts, so the shell only swaps the pane and asks the matching
+// init to run the first time it is needed. The guards let the page work before
+// those scripts land.
+function stagePillReady() {
+	var scope = stageScope();
+	var ready = scope.data('stage-pill-ready');
+	if (!ready) { ready = {}; scope.data('stage-pill-ready', ready); }
+	return ready;
+}
+
+function stagePillInit(name) {
+	var ready = stagePillReady();
+	if (name === 'mixer' && !ready.mixer && typeof stageMixerInit === 'function') {
+		ready.mixer = true;
+		stageMixerInit();
+	}
+	else if (name === 'remote' && !ready.remote && typeof stageRemoteInit === 'function') {
+		ready.remote = true;
+		stageRemoteInit();
+	}
+}
+
+function stageShowPill(name) {
+	var scope = stageScope();
+	if (!scope.length) { return; }
+	var pill = scope.find('.stage_pill[data-pill="' + name + '"]');
+	if (!pill.length) { return; }
+	scope.find('.stage_pill').removeClass('is-active').attr('aria-selected', 'false');
+	pill.addClass('is-active').attr('aria-selected', 'true');
+	scope.find('.stage_pane').attr('hidden', 'hidden').removeClass('is-active');
+	scope.find('.stage_pane[data-pill="' + name + '"]').removeAttr('hidden').addClass('is-active');
+	if (name === 'mixer' || name === 'remote') { stagePillInit(name); }
+}
+
 // ------------------------------------------------------------------- loading
 
 function stageLoad() {

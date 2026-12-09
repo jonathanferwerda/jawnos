@@ -60,12 +60,45 @@ like($page, qr/class="stage_device_edit"/, 'an edit control on each device');
 like($page, qr/class="stage_scene_editor"/, 'a scene editor');
 like($page, qr/class="stage_device_editor"/, 'a device editor');
 
+# A pill bar over four panes: Mixer, Scenes, Devices and Remote. Scenes is the
+# pane a reader lands on; Mixer and Remote hold the empty containers their own
+# scripts fill.
+like($page, qr/<div class="stage_pills"[^>]*role="tablist"/, 'the page has a pill bar');
+for my $pill (qw(mixer scenes devices remote)) {
+	like($page, qr/<button[^>]*class="stage_pill[^"]*"[^>]*data-pill="$pill"/,
+		"the pill bar has the $pill pill");
+}
+like($page, qr/<div class="stage_pane[^"]*" data-pill="mixer" id="stage_mixer"><\/div>/,
+	'the Mixer pill is an empty container');
+like($page, qr/<div class="stage_pane[^"]*" data-pill="remote" id="stage_remote"><\/div>/,
+	'the Remote pill is an empty container');
+like($page, qr/<div class="stage_pane is-active" data-pill="scenes" id="stage_scenes">/,
+	'Scenes is the pane a no-script reader lands on');
+like($page, qr/<div class="stage_pane" data-pill="devices" id="stage_devices">/,
+	'Devices is its own pane');
+like($page, qr/class="stage_pane is-active" data-pill="scenes"[\s\S]*class="stage_scenes"/,
+	'the stored scene list stays in the Scenes pane');
+like($page, qr/id="stage_devices"[\s\S]*class="stage_devices"/,
+	'the device list stays in the Devices pane');
+# The run/command result is page level, not inside a pane, so a Command sent
+# from Devices is seen while Devices is open and a scene Run is seen from Scenes.
+like($page, qr/class="stage_pills"[\s\S]*class="stage_result"[\s\S]*id="stage_mixer"/,
+	'the run/command result sits outside the panes, visible from every pill');
+
 ok(-e "$root/public/js/manager/stage.js", 'the Stage app script exists');
 my $stage_js = js_source('public/js/manager/stage.js');
 like($stage_js, qr/function stageInit\b/, 'the script has the init hook');
 like($stage_js, qr{url: '/manager/stage/scene'}, 'and saves a scene through its route');
 like($stage_js, qr{url: '/manager/stage/device'}, 'and saves a device through its route');
 like($stage_js, qr{url: '/manager/stage/run'}, 'and runs a scene through its route');
+like($stage_js, qr/function stageShowPill\b/, 'the shell switches panes by pill');
+like($stage_js, qr/data-pill=/, 'using the pill name on the button and the pane');
+like($stage_js, qr/typeof stageMixerInit === 'function'/, 'the Mixer init is called only when it exists');
+like($stage_js, qr/typeof stageRemoteInit === 'function'/, 'and the Remote init only when it exists');
+like($stage_js, qr/\bstageMixerInit\(\)/, 'the shell calls stageMixerInit');
+like($stage_js, qr/\bstageRemoteInit\(\)/, 'the shell calls stageRemoteInit');
+like($stage_js, qr/stagePillInit\('mixer'\)/, 'Mixer is asked to start with the page');
+like($stage_js, qr/stagePillInit\('remote'\)/, 'and so is Remote');
 
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($core, qr{/js/manager/stage\.js}, 'the manager bundle loads the Stage script');

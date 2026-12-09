@@ -5,123 +5,151 @@
 	<h2 class="stage_title"><%= &subs::ui('Stage') %></h2>
 	<p class="stage_note" data-reading="stage.note"><%= $run_note %></p>
 
-	<div class="stage_toolbar">
-		<button type="button" class="stage_new_scene"><%= &subs::ui('New scene') %></button>
-		<button type="button" class="stage_refresh"><%= &subs::ui('Refresh') %></button>
-	</div>
+	<style>
+	/* The page is a row of four pills over one visible pane. Scenes is the pane
+	   a reader lands on; Mixer and Remote are their own scripts' views, so this
+	   page only holds their empty containers. The pills never shrink, so a
+	   narrow window scrolls the bar instead of the words. */
+	#stage .stage_pills { display: flex; flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; white-space: nowrap; gap: 8px; padding-bottom: 4px; min-width: 0; scrollbar-width: thin; flex: 0 0 auto; }
+	#stage .stage_pill { flex: 0 0 auto; padding: 5px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: inherit; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); white-space: nowrap; opacity: .85; }
+	#stage .stage_pill.is-active { background: var(--accent, #3b7ddd); border-color: var(--accent, #3b7ddd); color: #fff; opacity: 1; }
+	#stage .stage_pane { display: none; }
+	#stage .stage_pane.is-active { display: block; }
+	#stage .stage_pane[hidden] { display: none !important; }
+	</style>
 
-	<h3 class="stage_scenes_title"><%= &subs::ui('Scenes') %></h3>
-	<ul class="stage_scenes">
-	% for my $scene (@{ $scene_list }) {
-		<li class="stage_scene" data-scene="<%= $scene->{'name'} // '' %>" data-room="<%= $scene->{'room'} // '' %>" data-version="<%= $scene->{'version'} // '' %>">
-			<span class="stage_scene_name"><%= &subs::format_name($scene->{'name'} // '') %></span>
-			<span class="stage_scene_room"><%= &subs::format_name($scene->{'room'} // '') %></span>
-			<span class="stage_scene_mode"><%= $scene->{'mode'} // '' %></span>
-			<span class="stage_scene_actions">
-				<button type="button" class="stage_scene_run"><%= &subs::ui('Run') %></button>
-				<button type="button" class="stage_scene_edit"><%= &subs::ui('Edit') %></button>
-				<button type="button" class="stage_scene_delete"><%= &subs::ui('Delete') %></button>
-			</span>
-		</li>
-	% }
-	</ul>
-
-	<div class="stage_toolbar">
-		<button type="button" class="stage_new_device"><%= &subs::ui('New device') %></button>
+	<div class="stage_pills" role="tablist" aria-label="<%= &subs::ui('Stage sections') %>">
+		<button type="button" class="stage_pill" role="tab" aria-selected="false" data-pill="mixer"><%= &subs::ui('Mixer') %></button>
+		<button type="button" class="stage_pill is-active" role="tab" aria-selected="true" data-pill="scenes"><%= &subs::ui('Scenes') %></button>
+		<button type="button" class="stage_pill" role="tab" aria-selected="false" data-pill="devices"><%= &subs::ui('Devices') %></button>
+		<button type="button" class="stage_pill" role="tab" aria-selected="false" data-pill="remote"><%= &subs::ui('Remote') %></button>
 	</div>
-	<h3 class="stage_devices_title"><%= &subs::ui('Devices') %></h3>
-	% if (@{ $device_list }) {
-	<ul class="stage_devices">
-	% for my $device (@{ $device_list }) {
-		<% my $caps = ref $device->{'capabilities'} eq 'ARRAY'
-			? join(', ', map { &subs::format_name($_) }
-				grep { defined $_ && !ref $_ && length $_ } @{ $device->{'capabilities'} })
-			: ''; %>
-		<li class="stage_device" data-device="<%= $device->{'name'} // '' %>" data-room="<%= $device->{'room'} // '' %>" data-version="<%= $device->{'version'} // '' %>">
-			<span class="stage_device_name"><%= &subs::format_name($device->{'name'} // '') %></span>
-			<span class="stage_device_room"><%= &subs::format_name($device->{'room'} // '') %></span>
-			<span class="stage_device_kind"><%= &subs::format_name($device->{'kind'} // '') %></span>
-			<span class="stage_device_capabilities"><%= $caps %></span>
-			<span class="stage_device_actions">
-				<button type="button" class="stage_device_edit"><%= &subs::ui('Edit') %></button>
-				<button type="button" class="stage_device_command"><%= &subs::ui('Command') %></button>
-				<button type="button" class="stage_device_delete"><%= &subs::ui('Delete') %></button>
-			</span>
-		</li>
-	% }
-	</ul>
-	% } else {
-	<p class="stage_no_devices"><%= &subs::ui('No devices yet') %></p>
-	% }
 
 	<div class="stage_result" hidden></div>
 
-	<div class="stage_scene_editor" hidden>
-		<h3 class="stage_editor_title"><%= &subs::ui('Scene editor') %></h3>
-		<input type="hidden" class="stage_scene_version">
-		<label><%= &subs::ui('Name') %> <input type="text" class="stage_scene_name_input"></label>
-		<label><%= &subs::ui('Room') %> <input type="text" class="stage_scene_room_input"></label>
-		<label><%= &subs::ui('Kind') %>
-			<select class="stage_scene_kind_input">
-				<option value="home">home</option>
-				<option value="show">show</option>
-			</select>
-		</label>
-		<label><%= &subs::ui('Mode') %>
-			<select class="stage_scene_mode_input">
-				<option value="movie">movie</option>
-				<option value="music">music</option>
-				<option value="party">party</option>
-				<option value="goodnight">goodnight</option>
-			</select>
-		</label>
-		<label><%= &subs::ui('Modes') %> <input type="text" class="stage_scene_modes_input" placeholder="action, dialogue"></label>
-		<label><%= &subs::ui('Params') %> <input type="text" class="stage_scene_params_input" placeholder="volume, music_query"></label>
-		<h4 class="stage_steps_title"><%= &subs::ui('Steps') %></h4>
-		<div class="stage_editor_steps"></div>
-		<button type="button" class="stage_step_add"><%= &subs::ui('Add step') %></button>
-		<div class="stage_editor_buttons">
-			<button type="button" class="stage_scene_save"><%= &subs::ui('Save scene') %></button>
-			<button type="button" class="stage_editor_cancel"><%= &subs::ui('Cancel') %></button>
+	<div class="stage_pane stage_mixer_pane" data-pill="mixer" id="stage_mixer"></div>
+
+	<div class="stage_pane is-active" data-pill="scenes" id="stage_scenes">
+		<div class="stage_toolbar">
+			<button type="button" class="stage_new_scene"><%= &subs::ui('New scene') %></button>
+			<button type="button" class="stage_refresh"><%= &subs::ui('Refresh') %></button>
 		</div>
-		<p class="stage_editor_error"></p>
+
+		<h3 class="stage_scenes_title"><%= &subs::ui('Scenes') %></h3>
+		<ul class="stage_scenes">
+		% for my $scene (@{ $scene_list }) {
+			<li class="stage_scene" data-scene="<%= $scene->{'name'} // '' %>" data-room="<%= $scene->{'room'} // '' %>" data-version="<%= $scene->{'version'} // '' %>">
+				<span class="stage_scene_name"><%= &subs::format_name($scene->{'name'} // '') %></span>
+				<span class="stage_scene_room"><%= &subs::format_name($scene->{'room'} // '') %></span>
+				<span class="stage_scene_mode"><%= $scene->{'mode'} // '' %></span>
+				<span class="stage_scene_actions">
+					<button type="button" class="stage_scene_run"><%= &subs::ui('Run') %></button>
+					<button type="button" class="stage_scene_edit"><%= &subs::ui('Edit') %></button>
+					<button type="button" class="stage_scene_delete"><%= &subs::ui('Delete') %></button>
+				</span>
+			</li>
+		% }
+		</ul>
+
+		<div class="stage_scene_editor" hidden>
+			<h3 class="stage_editor_title"><%= &subs::ui('Scene editor') %></h3>
+			<input type="hidden" class="stage_scene_version">
+			<label><%= &subs::ui('Name') %> <input type="text" class="stage_scene_name_input"></label>
+			<label><%= &subs::ui('Room') %> <input type="text" class="stage_scene_room_input"></label>
+			<label><%= &subs::ui('Kind') %>
+				<select class="stage_scene_kind_input">
+					<option value="home">home</option>
+					<option value="show">show</option>
+				</select>
+			</label>
+			<label><%= &subs::ui('Mode') %>
+				<select class="stage_scene_mode_input">
+					<option value="movie">movie</option>
+					<option value="music">music</option>
+					<option value="party">party</option>
+					<option value="goodnight">goodnight</option>
+				</select>
+			</label>
+			<label><%= &subs::ui('Modes') %> <input type="text" class="stage_scene_modes_input" placeholder="action, dialogue"></label>
+			<label><%= &subs::ui('Params') %> <input type="text" class="stage_scene_params_input" placeholder="volume, music_query"></label>
+			<h4 class="stage_steps_title"><%= &subs::ui('Steps') %></h4>
+			<div class="stage_editor_steps"></div>
+			<button type="button" class="stage_step_add"><%= &subs::ui('Add step') %></button>
+			<div class="stage_editor_buttons">
+				<button type="button" class="stage_scene_save"><%= &subs::ui('Save scene') %></button>
+				<button type="button" class="stage_editor_cancel"><%= &subs::ui('Cancel') %></button>
+			</div>
+			<p class="stage_editor_error"></p>
+		</div>
 	</div>
 
-	<div class="stage_device_editor" hidden>
-		<h3 class="stage_editor_title"><%= &subs::ui('Device editor') %></h3>
-		<input type="hidden" class="stage_device_version">
-		<label><%= &subs::ui('Name') %> <input type="text" class="stage_device_name_input"></label>
-		<label><%= &subs::ui('Room') %> <input type="text" class="stage_device_room_input"></label>
-		<label><%= &subs::ui('Kind') %>
-			<select class="stage_device_kind_input">
-			% for my $kind (qw(receiver tv screen amp speaker lights player ir-blaster relay dmx-node)) {
-				<option value="<%= $kind %>"><%= $kind %></option>
-			% }
-			</select>
-		</label>
-		<label><%= &subs::ui('Driver') %>
-			<select class="stage_device_driver_input">
-			% for my $driver (qw(ir sound pin relay pwm network music video light cec)) {
-				<option value="<%= $driver %>"><%= $driver %></option>
-			% }
-			</select>
-		</label>
-		<label><%= &subs::ui('Host') %> <input type="text" class="stage_device_host_input"></label>
-		<label><%= &subs::ui('Address') %> <input type="text" class="stage_device_address_input"></label>
-		<label><%= &subs::ui('Capabilities') %> <input type="text" class="stage_device_capabilities_input" placeholder="power, input, volume"></label>
-		<label><%= &subs::ui('State') %>
-			<select class="stage_device_state_scope_input">
-				<option value="host">host</option>
-				<option value="house">house</option>
-			</select>
-		</label>
-		<label><%= &subs::ui('Driver fields (JSON)') %> <textarea class="stage_device_advanced_input" rows="4" placeholder='{"remotes":{"power":"TV Power"},"edt":"microcontroller"}'></textarea></label>
-		<div class="stage_editor_buttons">
-			<button type="button" class="stage_device_save"><%= &subs::ui('Save device') %></button>
-			<button type="button" class="stage_editor_cancel"><%= &subs::ui('Cancel') %></button>
+	<div class="stage_pane" data-pill="devices" id="stage_devices">
+		<div class="stage_toolbar">
+			<button type="button" class="stage_new_device"><%= &subs::ui('New device') %></button>
 		</div>
-		<p class="stage_editor_error"></p>
+		<h3 class="stage_devices_title"><%= &subs::ui('Devices') %></h3>
+		% if (@{ $device_list }) {
+		<ul class="stage_devices">
+		% for my $device (@{ $device_list }) {
+			<% my $caps = ref $device->{'capabilities'} eq 'ARRAY'
+				? join(', ', map { &subs::format_name($_) }
+					grep { defined $_ && !ref $_ && length $_ } @{ $device->{'capabilities'} })
+				: ''; %>
+			<li class="stage_device" data-device="<%= $device->{'name'} // '' %>" data-room="<%= $device->{'room'} // '' %>" data-version="<%= $device->{'version'} // '' %>">
+				<span class="stage_device_name"><%= &subs::format_name($device->{'name'} // '') %></span>
+				<span class="stage_device_room"><%= &subs::format_name($device->{'room'} // '') %></span>
+				<span class="stage_device_kind"><%= &subs::format_name($device->{'kind'} // '') %></span>
+				<span class="stage_device_capabilities"><%= $caps %></span>
+				<span class="stage_device_actions">
+					<button type="button" class="stage_device_edit"><%= &subs::ui('Edit') %></button>
+					<button type="button" class="stage_device_command"><%= &subs::ui('Command') %></button>
+					<button type="button" class="stage_device_delete"><%= &subs::ui('Delete') %></button>
+				</span>
+			</li>
+		% }
+		</ul>
+		% } else {
+		<p class="stage_no_devices"><%= &subs::ui('No devices yet') %></p>
+		% }
+
+		<div class="stage_device_editor" hidden>
+			<h3 class="stage_editor_title"><%= &subs::ui('Device editor') %></h3>
+			<input type="hidden" class="stage_device_version">
+			<label><%= &subs::ui('Name') %> <input type="text" class="stage_device_name_input"></label>
+			<label><%= &subs::ui('Room') %> <input type="text" class="stage_device_room_input"></label>
+			<label><%= &subs::ui('Kind') %>
+				<select class="stage_device_kind_input">
+				% for my $kind (qw(receiver tv screen amp speaker lights player ir-blaster relay dmx-node)) {
+					<option value="<%= $kind %>"><%= $kind %></option>
+				% }
+				</select>
+			</label>
+			<label><%= &subs::ui('Driver') %>
+				<select class="stage_device_driver_input">
+				% for my $driver (qw(ir sound pin relay pwm network music video light cec)) {
+					<option value="<%= $driver %>"><%= $driver %></option>
+				% }
+				</select>
+			</label>
+			<label><%= &subs::ui('Host') %> <input type="text" class="stage_device_host_input"></label>
+			<label><%= &subs::ui('Address') %> <input type="text" class="stage_device_address_input"></label>
+			<label><%= &subs::ui('Capabilities') %> <input type="text" class="stage_device_capabilities_input" placeholder="power, input, volume"></label>
+			<label><%= &subs::ui('State') %>
+				<select class="stage_device_state_scope_input">
+					<option value="host">host</option>
+					<option value="house">house</option>
+				</select>
+			</label>
+			<label><%= &subs::ui('Driver fields (JSON)') %> <textarea class="stage_device_advanced_input" rows="4" placeholder='{"remotes":{"power":"TV Power"},"edt":"microcontroller"}'></textarea></label>
+			<div class="stage_editor_buttons">
+				<button type="button" class="stage_device_save"><%= &subs::ui('Save device') %></button>
+				<button type="button" class="stage_editor_cancel"><%= &subs::ui('Cancel') %></button>
+			</div>
+			<p class="stage_editor_error"></p>
+		</div>
 	</div>
+
+	<div class="stage_pane stage_remote_pane" data-pill="remote" id="stage_remote"></div>
 
 	<p class="stage_first_slice"><%= &subs::ui('The first slice') %></p>
 </div>

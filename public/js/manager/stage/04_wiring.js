@@ -1,5 +1,9 @@
 // ------------------------------------------------------------------- wiring
 
+$(document).on('click', '.stage_pill', function () {
+	stageShowPill($(this).attr('data-pill'));
+});
+
 $(document).on('click', '.stage_refresh', function () {
 	stageLoad();
 });
@@ -68,5 +72,11 @@ $(document).on('click', '.stage_device_save', function () {
 
 function stageInit() {
 	if (!stageScope().length) { return; }
+	var active = stageScope().find('.stage_pill.is-active').attr('data-pill') || 'scenes';
+	stageShowPill(active);
+	// Both filled-in pills are asked to start with the page, whether or not the
+	// reader opens them first; each is a no-op until its own script lands.
+	stagePillInit('mixer');
+	stagePillInit('remote');
 	stageLoad();
 }
