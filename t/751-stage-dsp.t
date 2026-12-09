@@ -9,7 +9,10 @@
 #            overlay's drc reaching the plan, an unavailable engine and an engine
 #            refusal reporting a skip without claiming an applied DSP change,
 #            a device without `dsp` staying record-only, and a policy-blocked
-#            scene never reaching the driver.
+#            scene never reaching the driver. A `dsp => 'engine'` device also
+#            remembers a per-machine pending plan on every mode step, reports
+#            `armed => 1` live or unavailable, and a record-only device leaves
+#            the pending row untouched.
 
 use strict;
 use warnings;
@@ -280,6 +283,15 @@ for my $mode (qw(movie music)) {
 	is(control_value({ controls => $step->{'controls'} }, 'master_comp.thresh'), -18,
 		'and the wide dynamics profile');
 	like($step->{'speech'}, qr/through the JawnOS audio engine/, 'the speech names the engine');
+	is($step->{'armed'}, 1, 'the mode is also armed for the next transport');
+
+	my $pending = JawnOS::Stage::Dsp::stage_dsp_pending({});
+	ok($pending, 'a pending plan is stored for this machine');
+	is($pending->{'mode'}, 'action', 'with the effective mode');
+	is(control_value({ controls => $pending->{'controls'} }, 'master_eq.b125'), 2,
+		'and the same resolved tone');
+	is(control_value({ controls => $pending->{'controls'} }, 'master_comp.thresh'), -18,
+		'and the same dynamics');
 
 	is(scalar @calls, scalar @{ $step->{'controls'} }, 'each control was sent once');
 	is_deeply([ @{ $calls[0] } ], [ undef, 'master_eq.b125', 2, 'master' ],
@@ -328,8 +340,13 @@ for my $mode (qw(movie music)) {
 	is($step->{'applied'}, 0, 'but applies nothing');
 	is($step->{'skipped'}, 1, 'it is skipped');
 	is($called, 0, 'and no control was sent');
+	is($step->{'armed'}, 1, 'but the mode is armed for the next playback');
 	like($step->{'speech'}, qr/not running/, 'the speech says the engine is not running');
+	like($step->{'speech'}, qr/armed for the next playback/, 'and that the mode is armed');
 	ok(@{ $step->{'controls'} }, 'the plan that was not applied is carried');
+	my $pending = JawnOS::Stage::Dsp::stage_dsp_pending({});
+	ok($pending, 'the pending plan survives an absent engine');
+	is($pending->{'mode'}, 'action', 'with the mode');
 }
 
 # --------------------------------------------- an engine refusal is honest
@@ -346,8 +363,10 @@ for my $mode (qw(movie music)) {
 	ok($step->{'ok'}, 'a refusal does not fail the scene');
 	is($step->{'applied'}, 0, 'no DSP change is claimed');
 	is($step->{'skipped'}, 1, 'the step is skipped');
+	is($step->{'armed'}, 1, 'and armed for the next playback');
 	is($step->{'error'}, 'no audio session is running', 'the engine reason is named');
 	ok(!@{ $step->{'controls_applied'} || [] }, 'and no control is claimed applied');
+	like($step->{'speech'}, qr/armed for the next playback/, 'the speech says the mode is armed');
 }
 
 # --------------------------------------------- a device without dsp is record-only
@@ -365,6 +384,14 @@ for my $mode (qw(movie music)) {
 	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
 	local *JawnOS::Audio::Engine::audio_engine_param = sub { $called++; return { ok => 1 } };
 
+	# A sentinel plan: a record-only device must leave it untouched.
+	my $sentinel = JawnOS::Stage::Dsp::stage_mode_dsp({
+		mode   => 'night',
+		values => { drc => 'night' },
+	});
+	ok(JawnOS::Stage::Dsp::stage_dsp_remember($sentinel, {})->{'ok'},
+		'a sentinel plan is stored for this machine');
+
 	my $run = JawnOS::Stage::Runner::stage_run_scene(
 		FakeStageDspC->new(), 'dsp_record_probe', { requested => 'action' },
 	);
@@ -374,6 +401,9 @@ for my $mode (qw(movie music)) {
 	is($step->{'skipped'}, 1, 'it is skipped');
 	is($called, 0, 'the engine is never addressed');
 	like($step->{'speech'}, qr/no DSP mapping exists yet/, 'and says the mode is recorded only');
+	ok(!exists $step->{'armed'}, 'a record-only device reports no arming');
+	my $pending = JawnOS::Stage::Dsp::stage_dsp_pending({});
+	is($pending->{'mode'}, 'night', 'a record-only device writes no plan');
 }
 
 # --------------------------------------------- policy blocks never reach the driver

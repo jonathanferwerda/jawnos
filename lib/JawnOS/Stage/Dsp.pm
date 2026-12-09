@@ -21,6 +21,13 @@ package JawnOS::Stage::Dsp;
 # did not carry is left alone; a mode with no tone and no dynamics change is a
 # neutral, empty plan (`ok => 1, controls => []`).
 #
+# The mapping above stays pure. The pending plan below is the one piece of state
+# this module keeps: when a Stage recall reaches a sound device that opted into
+# `dsp => 'engine'`, the plan is written to a per-machine settings row
+# (`stage_dsp_plan`) so the next Music/Studio transport can arm the master rack
+# from cold. It is a setting, not a table, because it is one small per-machine
+# value and the ordinary settings sync already carries it.
+#
 # The dynamics table is deliberately one small hash so a review can read the
 # whole mapping. Values are inside the engine's wire ranges:
 #
@@ -35,7 +42,11 @@ package JawnOS::Stage::Dsp;
 
 use strict;
 use warnings;
+use Mojo::JSON qw(decode_json encode_json);
 use Scalar::Util qw(looks_like_number);
+
+# The per-machine settings row that holds the plan a transport should arm.
+my $PLAN_SETTING = 'stage_dsp_plan';
 
 # A tone key and the master-EQ bands it drives. The two bands are adjacent so a
 # bass or centre lift reads as a shelf rather than a single spike.
@@ -136,6 +147,42 @@ sub _clamp_db {
 	return 0 + $value;
 }
 
+sub _now {
+	my $now = eval { &subs::rightNow() };
+	return defined $now && !ref $now ? $now : time() * 1000;
+}
+
+# The machine a plan belongs to: an explicit target when the recall names one,
+# otherwise this machine's Stage identity. A plan never floats to the house.
+sub _machine {
+	my ($opts) = @_;
+	my $machine = ref $opts eq 'HASH' ? _text($opts->{'machine'}) : '';
+	return $machine if length $machine;
+	my $ready = eval { require JawnOS::Stage::Store; 1 };
+	return '' unless $ready;
+	my $fallback = eval { JawnOS::Stage::Store::stage_store_machine() };
+	return '' unless defined $fallback && !ref $fallback;
+	$fallback =~ s/^\s+|\s+$//g;
+	return $fallback;
+}
+
+# A control list as the JSON record keeps it: a name and a numeric value, in
+# order. Anything else is dropped rather than written as a plan the engine
+# could not read.
+sub _clean_controls {
+	my ($controls) = @_;
+	my @clean;
+	for my $control ( ref $controls eq 'ARRAY' ? @{ $controls } : () ) {
+		next unless ref $control eq 'HASH';
+		my $name = _text($control->{'name'});
+		next unless length $name;
+		my $value = $control->{'value'};
+		next if !defined $value || ref $value || !looks_like_number($value);
+		push @clean, { name => $name, value => 0 + $value };
+	}
+	return \@clean;
+}
+
 # Build the engine plan for one resolved mode. `$opts` carries `mode` and the
 # resolver's `values` hash. A neutral mode, or a plan with nothing to change,
 # returns ok => 1 and an empty control list.
@@ -203,6 +250,140 @@ sub stage_mode_dsp {
 		controls => \@controls,
 		reasons  => \@reasons,
 	};
+}
+
+# Remember a plan for the machine that should arm it on the next transport.
+# `$opts->{'machine'}` is the recall's target; absent, it is this machine.
+# Returns { ok, machine, mode, controls, updated } or { ok => 0, error }.
+# A plan with no controls is still remembered: recalling a neutral mode clears
+# a previous plan instead of leaving it armed.
+sub stage_dsp_remember {
+	my ($plan, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, error => 'no plan to remember' }
+		unless ref $plan eq 'HASH' && $plan->{'ok'};
+
+	my $machine = _machine($opts);
+	return { ok => 0, error => 'no machine to remember the plan for' }
+		unless length $machine;
+
+	my $mode = $plan->{'mode'};
+	$mode = undef if !defined $mode || ref $mode;
+	$mode = "$mode" if defined $mode;
+	my $controls = _clean_controls($plan->{'controls'});
+	my $record = {
+		mode     => $mode,
+		controls => $controls,
+		updated  => _now(),
+	};
+
+	my $written = eval {
+		&subs::setting_setter({
+			app     => 'stage',
+			setting => $PLAN_SETTING,
+			device  => $machine,
+			value   => encode_json($record),
+		});
+		1;
+	};
+	return { ok => 0, error => 'could not write the pending plan', machine => $machine }
+		unless $written;
+
+	return {
+		ok       => 1,
+		machine  => $machine,
+		mode     => $record->{'mode'},
+		controls => $controls,
+		updated  => $record->{'updated'},
+	};
+}
+
+# Read the pending plan for a machine. A missing or malformed row is ignored,
+# never a crash: the caller then behaves exactly as it did before arming.
+sub stage_dsp_pending {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $machine = _machine($opts);
+	return undef unless length $machine;
+
+	my $raw = eval {
+		&subs::setting_grabber({
+			app     => 'stage',
+			setting => $PLAN_SETTING,
+			device  => $machine,
+		})
+	};
+	return undef unless defined $raw && !ref $raw && length $raw;
+
+	my $record = eval { decode_json($raw) };
+	return undef unless ref $record eq 'HASH';
+	return undef unless ref $record->{'controls'} eq 'ARRAY';
+
+	my $mode = $record->{'mode'};
+	$mode = undef if !defined $mode || ref $mode;
+	$mode = "$mode" if defined $mode;
+	my $updated = _text($record->{'updated'});
+	return {
+		ok       => 1,
+		mode     => $mode,
+		controls => _clean_controls($record->{'controls'}),
+		updated  => length $updated ? $updated : undef,
+	};
+}
+
+# Merge a pending plan into Music's master rack. Pure: no setting, no engine.
+#
+# `$master` is the insert-name list the transport gets ("master_eq",
+# "master_maximizer", ...), `$values` is its { name, value } list. Every insert
+# the plan names joins `$master` when it is missing; a control whose name is
+# already in `$values` takes the plan's value; a new control is appended. Music's
+# own controls the plan does not name are left exactly as they were.
+sub stage_dsp_merge_master {
+	my ($master, $values, $plan) = @_;
+	my @master = ref $master eq 'ARRAY' ? @{ $master } : ();
+	my @values = map { ref $_ eq 'HASH' ? { %{ $_ } } : $_ }
+		(ref $values eq 'ARRAY' ? @{ $values } : ());
+	my $controls = (ref $plan eq 'HASH' && ref $plan->{'controls'} eq 'ARRAY')
+		? $plan->{'controls'} : [];
+	return { master => \@master, values => \@values } unless @{ $controls };
+
+	my %insert = map { !ref $_ ? ($_ => 1) : () } @master;
+	my %index;
+	for my $i (0 .. $#values) {
+		next unless ref $values[$i] eq 'HASH';
+		my $name = _text($values[$i]{'name'});
+		$index{$name} = $i if length $name;
+	}
+
+	for my $control ( @{ $controls } ) {
+		next unless ref $control eq 'HASH';
+		my $name = _text($control->{'name'});
+		next unless length $name;
+		my $value = $control->{'value'};
+		next if !defined $value || ref $value || !looks_like_number($value);
+		$value = 0 + $value;
+
+		# The insert is the part before the first dot. A plan that names a
+		# track-shaped control (no dot) is still an insert name of its own.
+		my ($insert) = split /\./, $name, 2;
+		if (defined $insert && length $insert && !$insert{$insert}) {
+			push @master, $insert;
+			$insert{$insert} = 1;
+		}
+
+		if (exists $index{$name}) {
+			my %entry = %{ $values[ $index{$name} ] };
+			$entry{'name'} = $name;
+			$entry{'value'} = $value;
+			$values[ $index{$name} ] = \%entry;
+		}
+		else {
+			push @values, { name => $name, value => $value };
+			$index{$name} = $#values;
+		}
+	}
+
+	return { master => \@master, values => \@values };
 }
 
 1;

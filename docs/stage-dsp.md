@@ -118,14 +118,60 @@ capability:
 The result also carries `driver => 'sound'`, the device, the `mode` capability
 and its value, `mode`, and `dsp => 'engine'`.
 
+## Arming the next transport
+
+A recall on a `dsp => 'engine'` device stores the plan it built, live engine or
+not, so a later Music/Studio transport can arm the master rack from cold. The
+plan is one per-machine settings row:
+
+```
+app     = 'stage'
+setting = 'stage_dsp_plan'
+device  = <machine>          # the recall's target, else stage_store_machine()
+value   = { mode, controls: [ { name, value } ], updated }
+```
+
+`JawnOS::Stage::Dsp::stage_dsp_remember($plan, $opts)` writes it and
+`stage_dsp_pending($opts)` reads it; a missing or malformed row reads as no plan
+and never fails the caller. Both take `$opts->{'machine'}` when a recall names a
+target, so a plan written for one machine is not armed on another.
+
+The sound driver reports the row it wrote:
+
+| Engine | Result |
+|---|---|
+| live, every knob accepted | `applied => 1`, `armed => 1` |
+| not running, or a knob refused | `skipped => 1`, `armed => 1`, and the speech says the mode is armed for the next playback |
+| `dsp => 'none'` device | record-only; no row is read or written |
+
+`armed => 1` never stands in for `applied => 1`: a pending plan is not a claim
+that the engine heard the mode. A neutral mode (no controls) is remembered too,
+so a recall clears an older plan instead of leaving it armed.
+
+`music_video_audio_master_values` in `perl/Music/04_music_websockets.pl` reads the
+plan once for the current machine and merges it with
+`JawnOS::Stage::Dsp::stage_dsp_merge_master`: every insert the plan needs joins
+the transport's `master` names, a control in the same `name` takes the plan's
+value, and a new control is appended. Music's own EQ and normalization controls
+the plan does not name stay exactly as they were. With no pending plan the
+returned names and values are unchanged. Music reads the plan; it never writes
+one.
+
+**The exact limit.** This arms the next Music/Studio **transport** — the `start`
+call already accepts `master` names and `master_values`, so the rack exists when
+the playback begins. It does not arm a native patchbay master rack that is not
+running; that handoff remains a separate engine project. A recall for another
+machine writes that machine's row, so Music must play on that machine to hear it.
+
 ## Engine-control assumptions
 
 - **The master rack must already be armed by a running session.** The engine's
   `param` command with `target: "master"` moves a knob on the take or Listen
   that is currently running; a name whose insert is not in that rack is queued
   and ignored, and no session is an error (`no audio session is running`). A
-  Stage recall cannot arm the rack by itself. The driver relays that refusal as
-  an honest skip.
+  Stage recall cannot move a knob by itself; it leaves the plan in the pending
+  row (above) and the next transport arms it. The driver relays the live
+  refusal as an honest skip.
 - **The engine clamps, and so does the plan.** The EQ is clamped by `Dsp`; every
   dynamics value is inside the engine's published range, so a valid scene is
   never rejected for a missing clamp.
@@ -140,8 +186,10 @@ and its value, `mode`, and `dsp => 'engine'`.
   mode instead of the engine.
 - Per-room and per-device DSP profiles, and whether a mode may lock a lower
   layer (§15 item 16).
-- Arming the master rack from a Stage recall (a plan/take handoff), which would
-  make the engine path work without a separately running session.
+- Arming the master rack from a Stage recall (a plan/take handoff) is partly
+  done: the mode plan is left per machine for the next Music/Studio transport.
+  The native patchbay master rack is still not armed by a recall; that remains a
+  separate engine project.
 - A readback or confidence check for the engine's own state.
 - The roadmap's open question 19 is settled for this slice: the engine owns the
   mode only where a sound device opts in; receiver DSP is a later adapter, and
@@ -152,7 +200,9 @@ and its value, `mode`, and `dsp => 'engine'`.
 | Concern | File |
 |---|---|
 | Mode → plan table | `lib/JawnOS/Stage/Dsp.pm` |
+| Pending plan and master merge | `lib/JawnOS/Stage/Dsp.pm` (`stage_dsp_remember`, `stage_dsp_pending`, `stage_dsp_merge_master`) |
 | Mode path and engine writes | `lib/JawnOS/Stage/Driver.pm` (`_sound_step`, `_sound_dsp_result`) |
 | Passes `values`/`resolved_mode` | `lib/JawnOS/Stage/Runner.pm` (`_driver_step`) |
 | `dsp` field validation | `lib/JawnOS/Stage/Devices.pm` (`stage_device_save`) |
-| Tests | `t/751-stage-dsp.t`; the older sound tests are `t/747-stage-engine-driver.t` |
+| Music master merge | `perl/Music/04_music_websockets.pl` (`music_video_audio_master_values`) |
+| Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`; the older sound tests are `t/747-stage-engine-driver.t` |

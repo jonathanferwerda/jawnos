@@ -453,6 +453,13 @@ sub music_video_audio_master_extract {
 # dB); the Bass shelf rides on the 64 Hz band, nearest its 90 Hz corner.
 # Normalization is the maximizer's loudness drive, capped at -1 dBFS. Returns
 # (master names, master values); an empty list leaves the rack alone.
+#
+# A Stage recall that armed this machine leaves a pending plan (see
+# JawnOS::Stage::Dsp). It is merged here, read once, so the next transport arms
+# the inserts the plan needs: Stage's controls override the Music controls of the
+# same name, and Music's own EQ/normalization controls the plan does not name are
+# kept. With no pending plan the answer is exactly the one above. Music never
+# writes the plan; Stage owns it.
 sub music_video_audio_master_values {
 	my ($eq, $normalize) = @_;
 	my @master = ();
@@ -492,6 +499,26 @@ sub music_video_audio_master_values {
 		push @values, { name => 'master_maximizer.loudness', value => $loud };
 		push @values, { name => 'master_maximizer.ceiling', value => -1 };
 	}
+
+	# A Stage recall's pending plan arms the next transport. A missing, malformed
+	# or neutral plan changes nothing: this is the only place the rack is merged,
+	# and it reads the plan, never writes it.
+	my $pending = eval {
+		require JawnOS::Stage::Dsp;
+		JawnOS::Stage::Dsp::stage_dsp_pending({})
+	};
+	if (ref $pending eq 'HASH' && ref $pending->{'controls'} eq 'ARRAY'
+		&& @{ $pending->{'controls'} }) {
+		my $merged = eval {
+			JawnOS::Stage::Dsp::stage_dsp_merge_master(\@master, \@values, $pending)
+		};
+		if (ref $merged eq 'HASH'
+			&& ref $merged->{'master'} eq 'ARRAY' && ref $merged->{'values'} eq 'ARRAY') {
+			@master = @{ $merged->{'master'} };
+			@values = @{ $merged->{'values'} };
+		}
+	}
+
 	return (\@master, \@values);
 }
 

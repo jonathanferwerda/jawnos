@@ -15,8 +15,8 @@ roadmap remains the design, and this file records what is built.
 - `GET /manager/stage/devices`, `POST /manager/stage/device`,
   `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
   page listing devices.
-- `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`
-  and `t/751-stage-dsp.t`.
+- `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`,
+  `t/751-stage-dsp.t` and `t/752-stage-dsp-arming.t`.
 
 `docs/stage-dsp.md` is the companion for the mode/DSP mapping and the ownership
 rule.
@@ -223,7 +223,7 @@ not a second mixer:
 | `volume` (0–100) | `subs::sound_set($sound_kind, $address, $volume)` | `applied => 1`, `assumed => 0` |
 | `mute` (`on`/`off`) | `subs::sound_mute($sound_kind, $address, $value)` | `applied => 1`, `assumed => 0` |
 | `mode`, `dsp => 'none'` | recorded only | `ok => 1`, `applied => 0`, `skipped => 1` |
-| `mode`, `dsp => 'engine'` | `JawnOS::Stage::Dsp` → `audio_engine_param(undef, $name, $value, 'master')` | `applied => 1` when every knob is accepted |
+| `mode`, `dsp => 'engine'` | `JawnOS::Stage::Dsp` → `audio_engine_param(undef, $name, $value, 'master')` | `applied => 1` when every knob is accepted, `armed => 1` always |
 
 A successful write returns the device, capability, value, `sound_kind`,
 `address`, the per-capability list and a speech line. It is two-way in the sense
@@ -245,6 +245,16 @@ The runner passes `values` and `resolved_mode` in the driver's `$opts`, so a
 night overlay's `drc => 'compressed'` reaches the plan even though the effective
 mode name is still `action`. A sound device without `dsp` (or with
 `dsp => 'none'`) is unchanged: the mode is recorded, not applied.
+
+A `dsp => 'engine'` mode step also writes a per-machine **pending plan**
+(`app => 'stage', setting => 'stage_dsp_plan', device => <machine>`) on every
+recall, live engine or not. The result reports `armed => 1` when that row was
+written; `applied => 1` stays reserved for a live engine that accepted every
+knob. An unavailable or refusing engine is `skipped => 1` with a speech line
+saying the mode is armed for the next playback. The next Music/Studio transport
+reads the row and merges it into its master rack
+(`docs/stage-dsp.md` § *Arming the next transport*). A record-only device reads
+and writes no plan.
 
 A missing device, an undeclared capability, a `volume`/`mute` step with no
 `address`, or a Sound writer that refuses (or dies) returns `ok => 0` with the

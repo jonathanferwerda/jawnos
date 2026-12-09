@@ -392,10 +392,23 @@ sub _sound_step {
 				my $plan = eval {
 					JawnOS::Stage::Dsp::stage_mode_dsp({ mode => $mode, values => $values })
 				};
-				if (ref $plan eq 'HASH' && $plan->{'ok'}
-					&& ref $plan->{'controls'} eq 'ARRAY' && @{ $plan->{'controls'} }) {
-					$dsp = { plan => $plan, mode => $mode, value => $value };
-					next;
+				if (ref $plan eq 'HASH' && $plan->{'ok'}) {
+					# The plan is remembered for this machine on every mode step,
+					# live engine or not: the next Music/Studio transport arms the
+					# master rack from it. A neutral plan is remembered too, so a
+					# recall clears an older one instead of leaving it armed.
+					my $remembered = eval {
+						JawnOS::Stage::Dsp::stage_dsp_remember($plan, $opts)
+					};
+					if (ref $plan->{'controls'} eq 'ARRAY' && @{ $plan->{'controls'} }) {
+						$dsp = {
+							plan       => $plan,
+							mode       => $mode,
+							value      => $value,
+							remembered => $remembered,
+						};
+						next;
+					}
 				}
 			}
 			push @recorded, { capability => 'mode', value => $value };
@@ -519,7 +532,9 @@ sub _sound_step {
 
 # Apply a mode's master-rack plan. The engine's own answer is the truth: a
 # refusal, or an engine that is not running, is reported as a skip with the
-# engine's reason, never as an applied DSP change.
+# engine's reason, never as an applied DSP change. The plan was already written
+# to the machine's pending row by _sound_step, so the same result reports
+# `armed => 1`: the next Music/Studio transport can arm the rack from cold.
 sub _sound_dsp_result {
 	my ($type, $device, $stored_name, $sound_kind, $address, $dsp, $applied, $recorded) = @_;
 	my @controls = @{ $dsp->{'plan'}{'controls'} };
@@ -561,6 +576,7 @@ sub _sound_dsp_result {
 
 	my $mode = defined $dsp->{'mode'} ? $dsp->{'mode'} : '';
 	my $mode_text = length $mode ? "'$mode'" : 'the mode';
+	my $armed = (ref $dsp->{'remembered'} eq 'HASH' && $dsp->{'remembered'}{'ok'}) ? 1 : 0;
 	my %result = (
 		type       => 'device',
 		step_type  => $type,
@@ -572,6 +588,7 @@ sub _sound_dsp_result {
 		dsp        => 'engine',
 		driver     => 'sound',
 		assumed    => 0,
+		armed      => $armed,
 	);
 	$result{'host'} = _text($device->{'host'}) if length _text($device->{'host'});
 	$result{'address'} = $address if length $address;
@@ -581,12 +598,14 @@ sub _sound_dsp_result {
 	if ($engine_error) {
 		$result{'ok'} = 1;
 		$result{'applied'} = scalar @{ $applied };
-		$result{'skipped'} = @{ $applied } ? 0 : 1;
+		$result{'skipped'} = 1;
 		$result{'controls'} = [ @attempted ];
 		$result{'controls_applied'} = [ @done ] if @done;
 		$result{'error'} = $engine_error;
 		$result{'speech'} = "recorded $mode_text for '$stored_name'; $engine_error, "
-			. 'so the DSP was not applied';
+			. ($armed
+				? 'so the DSP was not applied; the mode is armed for the next playback'
+				: 'so the DSP was not applied');
 		return \%result;
 	}
 
