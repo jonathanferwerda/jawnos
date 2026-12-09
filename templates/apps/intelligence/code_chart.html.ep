@@ -1,0 +1,54 @@
+<%# The Cost pill's codebase-growth metric: the authored line count over a
+   window, with one bar per clock unit for the net change. It reads the synced
+   code history the elected balance reader samples, so every machine draws the
+   same line, and the window buttons reuse the balance chart's own JS. %>
+<% my $chart = (ref $chart eq 'HASH') ? $chart : {}; %>
+<% my $windows = (ref $chart->{'windows'} eq 'HASH') ? $chart->{'windows'} : {}; %>
+<% my @list = @{ $chart->{'windows_list'} || [] }; %>
+<% my %pill_label = ('1d' => 'configure.window_day', '1w' => 'configure.window_week', '1m' => 'configure.window_month', '1y' => 'configure.window_year'); %>
+<% my $default = '1w'; %>
+<% my $commas = sub {
+	my $n = shift;
+	$n = 0 unless defined $n;
+	my $s = sprintf('%.0f', $n);
+	$s =~ s/(\d)(?=(\d{3})+(?!\d))/$1,/g;
+	return $s;
+}; %>
+<div class="balance_chart code_chart">
+	<div class="balance_chart_head">
+		<span class="balance_title">
+			<b><%= &subs::ui('Codebase growth') %></b>
+			<% if (defined $chart->{'code'}) { %>
+				<span class="intelligence_sub"><%= $commas->($chart->{'code'}) %> <%= &subs::ui('authored lines') %><% if (defined $chart->{'files'}) { %> · <%= $commas->($chart->{'files'}) %> <%= &subs::ui('files') %><% } %></span>
+			<% } %>
+			<% if ($chart->{'tz'}) { %><span class="intelligence_sub"><%= $chart->{'tz'} %></span><% } %>
+		</span>
+		<span class="balance_windows">
+			<% foreach my $window ( @list ) { %>
+				<button type="button" class="balance_window" window="<%= $window %>"<% if ($window eq $default) { %> status="active"<% } %>><%= &subs::lang($pill_label{$window} || 'configure.window_week') %></button>
+			<% } %>
+		</span>
+	</div>
+	<div class="balance_series" data-provider="__code">
+		<% foreach my $window ( @list ) { %>
+			<% my $wd = $windows->{$window}->{'line'}; my $bars = $windows->{$window}->{'bars'}; next unless ref $wd eq 'HASH'; %>
+			<div class="balance_plot code_plot" window="<%= $window %>" data-offset="0" data-label="" data-can-prev="0" data-can-next="0"<% if ($window ne $default) { %> style="display:none;"<% } %>>
+				<% my @points = @{ $wd->{'points'} || [] }; %>
+				<% if (scalar(@points) < 2) { %>
+					<p class="intelligence_sub"><%= &subs::ui('Collecting - the count is sampled once an hour.') %></p>
+				<% } else { %>
+					<%== &subs::ai_balance_sparkline(\@points, $wd->{'start'}, $wd->{'now'}, 320, 80) %>
+					<p class="intelligence_sub balance_rate">
+						<% if (defined $wd->{'per_day'}) { %>
+							<b><%= ($wd->{'per_day'} >= 0 ? '+' : '-') . $commas->(abs($wd->{'per_day'})) %></b> <%= &subs::ui('lines per day') %>
+						<% } %>
+						<% if (defined $wd->{'growth'}) { %>
+							· <%= ($wd->{'growth'} >= 0 ? '+' : '-') . $commas->(abs($wd->{'growth'})) %> <%= &subs::ui('in this window') %>
+						<% } %>
+					</p>
+					<%== &subs::ai_code_bars($bars, 320, 48) %>
+				<% } %>
+			</div>
+		<% } %>
+	</div>
+</div>

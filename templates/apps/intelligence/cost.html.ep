@@ -113,6 +113,7 @@
 		<% } %>
 	</div>
 </div>
+<%= include 'apps/intelligence/code_chart', chart => &subs::ai_code_chart($balance_report) %>
 <%# Two thresholds a person sets from the chart that shows them: an hour that
    costs more than this, or a runway shorter than this many days. The balance
    watch reads them on its own turn; a blank box is off. %>

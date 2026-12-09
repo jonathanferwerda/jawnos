@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
+# tests-for: lib/JawnOS/Domain/Intelligence.pm lib/JawnOS/Controller/manager_intelligence.pm lib/JawnOS/Routes/manager_intelligence.pm lib/JawnOS/Routes.pm lib/JawnOS/Domain/Loader.pm templates/apps/intelligence.html.ep templates/apps/intelligence/overview.html.ep templates/apps/intelligence/agents.html.ep templates/apps/intelligence/evaluations.html.ep templates/apps/intelligence/providers.html.ep templates/apps/intelligence/cost.html.ep templates/apps/intelligence/cost_plot.html.ep templates/apps/intelligence/code_chart.html.ep templates/apps/intelligence/rules.html.ep templates/apps/intelligence/history.html.ep public/js/manager/intelligence.js public/js/manager/websocket/01_message_handler.js public/js/manager/configure/03_platform_misc.js templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js lib/JawnOS/Manager/Core1_tables_hooks.pm perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl public/icons/sets/build.js public/icons/intelligence.svg t/460-icon-sets-generation.t
 # covers:    The Intelligence app (lazy pills): its seven domain panels, the role grouping,
 #            empty-database tolerance, evaluation scope/cadence and history range
 #            shaping, the editable cadence/days controls, the route and
@@ -484,6 +484,33 @@ subs::preload($_) for qw(
 	like($full, qr/\[apps\/intelligence\/rules\]/, 'the open pill is drawn');
 	unlike($full, qr/\[apps\/intelligence\/overview\]/, 'a closed pill is not drawn');
 	is(scalar @included, 1, 'opening the window asks for one partial only');
+}
+
+# ---- codebase growth --------------------------------------------------------
+# The Cost pill carries the authored line count as a metric: a synced history
+# the balance reader samples, a line, and a bar per clock unit for the net
+# change. The chart is its own partial so the pill stays readable.
+{
+	my $cost = read_file("$FindBin::Bin/../templates/apps/intelligence/cost.html.ep");
+	like $cost, qr/include 'apps\/intelligence\/code_chart'/, 'Cost includes the growth chart';
+	like $cost, qr/ai_code_chart\(\$balance_report\)/, 'with the count history it already holds';
+	my $partial = read_file("$FindBin::Bin/../templates/apps/intelligence/code_chart.html.ep");
+	like $partial, qr/Codebase growth/, 'the card names the metric';
+	like $partial, qr/balance_window/, 'and offers the balance chart\'s window buttons';
+	like $partial, qr/ai_code_bars\(\$bars/, 'drawing a bar per bucket';
+	like $partial, qr/ai_balance_sparkline/, 'under the count\'s line';
+	like $partial, qr/lines per day/, 'and naming the pace';
+
+	my $ai3 = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Ai3.pm");
+	like $ai3, qr/sub ai_code_capture/, 'the domain counts the checkout';
+	like $ai3, qr/sub ai_code_refresh/, 'on the elected balance reader';
+	like $ai3, qr/sub ai_code_chart/, 'and shapes the chart';
+	my $loader = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Loader.pm");
+	like $loader, qr/\bai_code_refresh\b/, 'the loader maps the sampler';
+	like $loader, qr/\bai_code_chart\b/, 'and the chart';
+	my $help = read_file("$FindBin::Bin/../perl/help/topics_apps.pl");
+	like $help, qr/Codebase growth/, 'the help topic names the metric';
+	like $help, qr/templates\/apps\/intelligence\/code_chart\.html\.ep/, 'and claims its template';
 }
 
 done_testing();

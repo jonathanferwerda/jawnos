@@ -107,6 +107,8 @@
 #intelligence .balance_bars rect.peak { opacity:1; }
 #intelligence .balance_bars rect.hit { fill:transparent; opacity:0; cursor:var(--jawnos-cursor-pointer, pointer); }
 #intelligence .balance_bars rect.picked { opacity:1; }
+#intelligence .code_bars rect.loss { opacity:.2; }
+#intelligence .code_chart .balance_rate b { font-variant-numeric:tabular-nums; }
 #intelligence .balance_bucket_peak,
 #intelligence .balance_bucket_detail,
 #intelligence .balance_per_k,

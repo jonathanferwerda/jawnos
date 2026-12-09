@@ -10,7 +10,8 @@ use Test::More;
 use Mojo::JSON qw(encode_json);
 use Time::Piece;
 use Mojo::Template;
-use File::Slurp qw(read_file);
+use File::Slurp qw(read_file write_file);
+use File::Temp ();
 use JawnOSTest;
 
 # The domain layer is lazy: load the real definitions before the local *subs::
@@ -18,6 +19,7 @@ use JawnOSTest;
 subs::preload($_) for qw(crypto_rates_read crypto_report_currency exchange_rate);
 subs::preload($_) for qw(ai_spend_since ai_spend_buckets ai_spend_roles ai_spend_minute_ms ai_spend_minute_key ai_spend_sessions ai_spend_daily_buckets ai_spend_daily_roles ai_spend_daily_since ai_balance_external_daily ai_balance_runway_words ai_balance_runway_at_label ai_balance_role_label ai_balance_active_html ai_balance_roles_html);
 subs::preload($_) for qw(ai_ollama_balance_row ai_ollama_balance_source);
+subs::preload($_) for qw(ai_code_parse ai_code_point ai_code_merge ai_code_history ai_code_seed ai_code_capture ai_code_refresh ai_code_window ai_code_buckets ai_code_chart ai_code_bars);
 
 # The Intelligence Cost pill's "Balance drop" chart. These tests pin the five
 # windows (Hour in two-minute bars, Day in hours, Week and Month in days, Year in
@@ -1231,7 +1233,20 @@ is &subs::ai_balance_thin_key($now - 40 * 24 * $H, $now), 'd' . int(($now - 40 *
 	ok $changed, 'a newer reading time is a change';
 	is scalar @{ $merged->{'history'}{'deepseek'} }, 1, 'the shared instant is not doubled';
 	is $merged->{'at'}, $now, 'and the newer reading time is taken';
-	is ref $merged->{'rows'}, 'ARRAY', 'with its rows';
+is ref $merged->{'rows'}, 'ARRAY', 'with its rows';
+}
+
+# The codebase-growth points unite the same way, so a reader that changes
+# machine keeps the counts the other machine recorded.
+{
+my $local = { at => $now, code => { at => $now, points => [ { t => $now - 2 * $H, v => 100 } ] } };
+my $peer  = { at => $now - 1000, code => { at => $now - $H, points => [ { t => $now - $H, v => 150 } ] } };
+my ($merged, $changed) = &subs::ai_balance_reading_union($local, $peer, $now);
+ok $changed, 'a peer count in a gap changes the row';
+is scalar @{ $merged->{'code'}{'points'} }, 2, 'and both counts survive';
+is $merged->{'code'}{'points'}[0]{'v'}, 100, 'the older point first';
+is $merged->{'code'}{'points'}[1]{'v'}, 150, 'and the peer point beside it';
+is $merged->{'code'}{'at'}, $now, 'the newest count instant wins';
 }
 
 my ($malformed) = &subs::ai_balance_reading_union('not json', '{}', $now);
@@ -1361,6 +1376,85 @@ ok !defined $malformed, 'malformed data is left to the plain merge';
 	my $part17 = read_file("$FindBin::Bin/../lib/JawnOS/Manager/Part17.pm");
 	like $part17, qr/ai_balance_reading_union/, 'a peer pull unions the shared balance history';
 	like $part17, qr/\$q eq 'ai_balance_reading'/, 'for the one balance reading row';
+}
+
+# ---- codebase growth --------------------------------------------------------
+# The same synced reading carries the authored line count. The count script is
+# the one the QA night runs, thinned like the balance history, and drawn as a
+# line with a bar per clock unit for the net change.
+my $loc_json = '{"total":{"files":2692,"lines":996442,"code":796792}}';
+my $count = &subs::ai_code_parse($loc_json);
+is $count->{'code'}, 796792, 'the authored line count is read';
+is $count->{'files'}, 2692, 'with the file total';
+ok !defined &subs::ai_code_parse('not json'), 'a broken count is no point';
+
+my $code_point = &subs::ai_code_point($count, $now, " 3b849229b\n", 1);
+is $code_point->{'t'}, $now, 'a point carries its instant';
+is $code_point->{'v'}, 796792, 'and its count';
+is $code_point->{'f'}, 2692, 'and the files it found';
+is $code_point->{'sha'}, '3b849229b', 'the commit is named, whitespace stripped';
+is $code_point->{'dirty'}, 1, 'and a dirty checkout is marked';
+
+my $merged = &subs::ai_code_merge([ { t => $now - 10 * $M, v => 100 } ], { t => $now, v => 200 }, $now);
+is scalar @{$merged}, 2, 'a new count joins the history';
+my $replaced = &subs::ai_code_merge([ { t => $now - $M, v => 100 } ], { t => $now, v => 200 }, $now);
+is scalar @{$replaced}, 1, 'a count inside five minutes replaces the last point';
+is $replaced->[0]{'v'}, 200, 'with the fresh figure';
+my $aged = &subs::ai_code_merge([ { t => $now - 401 * 24 * $H, v => 1 } ], { t => $now, v => 2 }, $now);
+is scalar @{$aged}, 1, 'nothing older than 400 days is kept';
+
+# The QA night's long trend seeds the first chart, so months of counting show
+# at once; a later line for one stamp wins, as the QA reader does.
+my $seed_dir = File::Temp::tempdir(CLEANUP => 1);
+my $seed_file = "$seed_dir/trend.jsonl";
+write_file($seed_file, join('', map { encode_json($_) . "\n" } (
+	{ stamp => '20261207T023656Z', authored_code => 796792, authored_files => 2692, sha => 'abc1234' },
+	{ stamp => '20261208T023932Z', authored_code => 817152, authored_files => 2752 },
+	{ stamp => '20261208T023932Z', authored_code => 817160, authored_files => 2753 },
+	{ stamp => 'not-a-stamp', authored_code => 1 },
+)) . "{not json}\n");
+my $seed = &subs::ai_code_seed($seed_file);
+is scalar @{$seed}, 2, 'the QA trend seeds one point per night';
+is $seed->[0]{'v'}, 796792, 'oldest first';
+is $seed->[1]{'v'}, 817160, 'a later line for one stamp wins';
+is $seed->[1]{'f'}, 2753, 'with its file count';
+is $seed->[0]{'sha'}, 'abc1234', 'and the commit it counted';
+is_deeply &subs::ai_code_seed("$seed_dir/nowhere"), [], 'a machine with no trend seeds nothing';
+
+my @growth = (
+	{ t => $now - 2 * 24 * $H, v => 1000 },
+	{ t => $now - 24 * $H,     v => 1400 },
+	{ t => $now,               v => 1600 },
+);
+my $week = &subs::ai_code_window(\@growth, '1w', $now);
+is $week->{'growth'}, 600, 'the window growth is the rise between its ends';
+cmp_ok abs($week->{'per_day'} - 300), '<', 1, 'and the pace is scaled to a day';
+is $week->{'code'}, 1600, 'the window keeps the newest count';
+
+my $buckets = &subs::ai_code_buckets(\@growth, '1w', $now);
+is $buckets->{'total'}, 600, 'the bars add up to the window change';
+is $buckets->{'max_pos'}, 400, 'and the busiest gain sets the scale';
+like &subs::ai_code_bars($buckets, 320, 48), qr/<svg class="balance_bars code_bars"/,
+	'and the bars are drawn';
+
+my @shrink = ( { t => $now - $H, v => 1000 }, { t => $now, v => 800 } );
+my $down = &subs::ai_code_buckets(\@shrink, '1d', $now);
+is $down->{'max_neg'}, 200, 'a deletion is a negative bar, not a zero';
+my $down_svg = &subs::ai_code_bars($down, 320, 48);
+like $down_svg, qr/class="loss"/, 'drawn below the zero line';
+like $down_svg, qr/-200/, 'carrying what was removed';
+
+my $code_chart = &subs::ai_code_chart({ code => { at => $now, points => \@growth } }, $now);
+is_deeply $code_chart->{'windows_list'}, [ qw(1d 1w 1m 1y) ],
+	'the growth chart offers day, week, month and year, not an hour';
+is $code_chart->{'code'}, 1600, 'the chart names the newest count';
+ok exists $code_chart->{'windows'}{'1w'}{'line'}, 'and carries a line per window';
+
+{
+	my $ai3 = read_file("$FindBin::Bin/../lib/JawnOS/Domain/Ai3.pm");
+	like $ai3, qr/scripts', 'loc\.pl'/, 'the balance reader counts with the QA line-count script';
+	like $ai3, qr/&ai_code_refresh\(\)/, 'and samples it on the elected reader';
+	like $ai3, qr/\$report\->\{'code'\} = \$cur->\{'code'\}/, 'a balance read carries the growth history through';
 }
 
 done_testing();

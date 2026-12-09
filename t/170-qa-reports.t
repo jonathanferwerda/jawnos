@@ -299,7 +299,9 @@ like( $remote, qr/qw\(suite ux coding installers security loc build emulator\)/,
 	'the core nightly jobs come first, then the installer, audit, count, build and emulator' );
 is_deeply( [ subs::qa_coding_lanes_known() ], [ qw(notes ux security installers) ],
 	'the UX findings lane is offered in canonical order' );
-like( $remote, qr/trend => &qa_reports_trend\('loc'/, 'the card is handed the trend with the drawers' );
+like( $remote, qr/&qa_reports_trend\('loc'/, 'the card asks for the line-count trend' );
+like( $remote, qr/trend => \$trend/, 'and is handed the points once' );
+like( $remote, qr/trend_chart => \$spark->\(\$trend\)/, 'with its line drawn from the same points' );
 
 # --- the peer lookup the QA reads share ---------------------------------------
 # Dev learns the Laptop through the hub's mirror blob, not as a direct roster
@@ -352,6 +354,9 @@ like( $panel, qr/id="qa_reports_refresh"/, 'with its own refresh' );
 like( $panel, qr/14 days/, 'and says how far back it goes' );
 like( $panel, qr/line count/, 'the card copy names the line count' );
 like( $panel, qr/trend across those runs/, 'and the trend it draws' );
+like( $panel, qr/qa_trend_chart/, 'the count line has its own styles' );
+like( $panel, qr/Codebase growth/, 'and the card points to the full chart in Intelligence' );
+like( $remote, qr/trend_chart/, 'the reports payload carries the count line the panel draws' );
 
 my $js = read_file("$root/public/js/manager/configure/07_qa_nightly.js");
 like( $js, qr/\$\.getJSON\('\/manager\/configure\/qa_reports'/, 'the script asks the route' );
@@ -365,6 +370,7 @@ like( $js, qr/qaReportTrend\(r\.trend\)/, 'drawn from the trend the route return
 like( $js, qr/Since the previous run/, 'the change column names what it compares with' );
 like( $js, qr/qaT\('Per day'\)/, 'and a per-day column carries the rate of change' );
 like( $js, qr/qaReportSigned\(point\.rate\)/, 'the rate is drawn from the point the route returns' );
+like( $js, qr/r\.trend_chart/, 'and the count line is drawn above the table' );
 like( $js, qr/\\u2014/, 'a point with no earlier run shows a dash, not a zero' );
 like( $js, qr/entry\.kind === 'installers'/, 'the package wording is scoped to the installer kind' );
 unlike( $js, qr/!bits\.length && entry\.report\)\s*\{/,

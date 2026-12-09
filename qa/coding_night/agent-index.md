@@ -38,7 +38,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - ide (topic ide): 10 file(s), 10 route(s)
 - ide_agent (topic ide_agent): 2 file(s)
 - information (no topic): 1 file(s), 3 route(s)
-- intelligence (topic intelligence): 12 file(s), 6 route(s)
+- intelligence (topic intelligence): 13 file(s), 6 route(s)
 - internet (topic internet): 4 file(s), 4 route(s)
 - inventory (topic inventory): 3 file(s), 5 route(s)
 - mailbox (topic mailbox): 4 file(s), 1 route(s)
@@ -158,7 +158,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 764 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4117 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+4128 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

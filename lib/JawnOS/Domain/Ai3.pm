@@ -16,9 +16,11 @@ use Digest::SHA qw(sha256_hex);
 use Encode qw(encode_utf8);
 use Fcntl qw(:flock);
 use File::Copy;
+use File::Basename qw(dirname);
 use File::Find;
 use File::Path;
 use File::Slurp;
+use File::Spec;
 use IPC::Open2;
 use JSON::PP ();
 use List::Util qw(shuffle);
@@ -58,6 +60,14 @@ our %BALANCE_BUCKET_MS = (
 );
 our %BALANCE_BUCKET_COUNT = ( '1h' => 30, '1d' => 24, '1w' => 7, '1y' => 12 );
 our %BALANCE_GRANULARITY = ( '1h' => '2m', '1d' => 'hour', '1w' => 'day', '1m' => 'day', '1y' => 'month' );
+# The codebase-growth chart reads the authored line count. It has no hour
+# window: the count is a daily-scale number, so a day is the smallest period
+# worth drawing. The history is sampled at most once an hour by the same
+# elected machine that reads the provider balances (ai_code_refresh), and the
+# root is the checkout the running tree was loaded from.
+our @CODE_WINDOWS = qw(1d 1w 1m 1y);
+our $CODE_SAMPLE_MS = 60 * 60 * 1000;
+our $CODE_ROOT = File::Spec->rel2abs(File::Spec->catdir(dirname(__FILE__), '..', '..', '..'));
 # The slack allowed between two balance readings for the money that fell
 # between them to be placed in the bars they cover. The reader samples every
 # few minutes, and the stored history is thinned to one point an hour (coarser
@@ -433,9 +443,29 @@ sub ai_balance_reading_union {
 	my %history = map { $_ => [ sort { $a->{'t'} <=> $b->{'t'} } @{ $slots{$_}{'points'} } ] } keys %slots;
 	my %out = %{$newer};
 	$out{'history'} = \%history;
+	# The codebase-growth points ride the same row. Union them by instant too, so
+	# a reader that moves to another machine cannot drop a count a peer already
+	# recorded; the newer document's `code.at` wins.
+	my (%code_by_t, $code_added);
+	for my $side ( $local, $peer ) {
+		next unless ref $side->{'code'} eq 'HASH' && ref $side->{'code'}{'points'} eq 'ARRAY';
+		for my $point ( @{ $side->{'code'}{'points'} } ) {
+			next unless ref $point eq 'HASH' && defined $point->{'t'};
+			next if exists $code_by_t{ $point->{'t'} };
+			$code_by_t{ $point->{'t'} } = { %{$point} };
+			$code_added = 1 if $side == $peer;
+		}
+	}
+	if (%code_by_t) {
+		my $code = (ref $newer->{'code'} eq 'HASH') ? { %{$newer->{'code'}} } : {};
+		my @points = map { $code_by_t{$_} } sort { $a <=> $b } keys %code_by_t;
+		$code->{'points'} = \@points;
+		$code->{'at'} = $points[-1]{'t'} if !$code->{'at'} || $code->{'at'} < $points[-1]{'t'};
+		$out{'code'} = $code;
+	}
 	# A union that adds no point and carries no newer metadata is a no-op: leaving
 	# it alone is what stops two machines echoing the same row forever.
-	my $changed = $added ? 1 : 0;
+	my $changed = ($added || $code_added) ? 1 : 0;
 	if (!$changed && $newer == $peer) {
 		foreach my $k ( qw(at rows ollama_source) ) {
 			next unless exists $peer->{$k};
@@ -649,6 +679,10 @@ sub ai_balance_capture {
 	# sample at this instant.
 	&ai_balance_fill_last_known($rows, $history);
 	my $report = { at => $now, rows => $rows, history => $history };
+	# The codebase-growth history lives in the same synced row. A balance read
+	# must carry it through untouched, or the count would vanish every ten
+	# minutes.
+	$report->{'code'} = $cur->{'code'} if ref $cur->{'code'} eq 'HASH';
 	$report->{'ollama_source'} = $ollama_stamp if length $ollama_stamp;
 	# Update the one row in place and insert only when there is none, like
 	# cache_set: an update is one atomic statement, so a crash leaves either the
@@ -691,6 +725,11 @@ sub ai_balance_refresh {
 	my $cur = &ai_balance_report();
 	return 0 if ($cur->{'at'} || 0) > 0 && (&subs::rightNow() - $cur->{'at'}) < 4 * 60 * 1000;
 	&ai_balance_capture();
+	# The same elected reader counts the tree, at most once an hour. The count is
+	# a read of the checkout and never a provider call, so it can ride this turn
+	# without another election; a failure is silent and leaves no point rather
+	# than a zero.
+	eval { &ai_code_refresh(); };
 	return 1;
 }
 
@@ -2561,6 +2600,354 @@ sub records_mailbox_same_event {
 	return 0 if $readable_a != $readable_b;
 	return 1 unless $readable_a;    # both sealed: the ciphertext says nothing
 	return (defined $a->{'body'} && defined $b->{'body'} && $a->{'body'} eq $b->{'body'}) ? 1 : 0;
+}
+
+# ---- codebase growth ---------------------------------------------------------
+# The authored line count (scripts/loc.pl --json), kept in the same synced
+# ai_balance_reading row as the provider balances. The elected balance reader
+# samples it at most once an hour, so every machine draws the same line and a
+# phone that slept through a sample still opens the same chart.
+
+sub ai_code_parse {
+	my ($text) = @_;
+	return undef unless defined $text && length $text;
+	my $doc = eval { decode_json($text) };
+	return undef unless ref $doc eq 'HASH' && ref $doc->{'total'} eq 'HASH';
+	my $total = $doc->{'total'};
+	my $code = $total->{'code'};
+	return undef unless defined $code && $code =~ /^\d+$/;
+	my $num = sub {
+		my ($v) = @_;
+		return (defined $v && $v =~ /^\d+$/) ? $v + 0 : undef;
+	};
+	return {
+		code  => $code + 0,
+		lines => $num->($total->{'lines'}),
+		files => $num->($total->{'files'}),
+	};
+}
+
+sub ai_code_point {
+	my ($count, $t, $sha, $dirty) = @_;
+	return undef unless ref $count eq 'HASH' && defined $count->{'code'};
+	my $point = { t => 0 + (defined $t ? $t : &subs::rightNow()), v => 0 + $count->{'code'} };
+	$point->{'f'} = 0 + $count->{'files'} if defined $count->{'files'};
+	if (defined $sha && length $sha) {
+		$sha =~ s/\s+//g;
+		$point->{'sha'} = $sha if length $sha;
+	}
+	$point->{'dirty'} = 1 if $dirty;
+	return $point;
+}
+
+# Fold a fresh count into the stored history. Same thinning as the balance: a
+# point inside the last day is kept at its own instant, older ones one an hour,
+# one per three hours, one a day; nothing past 400 days. A count inside five
+# minutes replaces the last point, so a manual read and the job's own turn do
+# not draw two points at the same minute.
+sub ai_code_merge {
+	my ($cur, $point, $now) = @_;
+	$now = &subs::rightNow() unless defined $now;
+	my @points = sort { $a->{'t'} <=> $b->{'t'} }
+		grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} }
+		@{ ref $cur eq 'ARRAY' ? $cur : [] };
+	my $floor = $now - 400 * 24 * 60 * 60 * 1000;
+	@points = grep { ($_->{'t'} || 0) >= $floor } @points;
+	return \@points unless ref $point eq 'HASH' && defined $point->{'t'};
+	my $last = $points[-1];
+	if ($last && $point->{'t'} - ($last->{'t'} || 0) < 300000) {
+		$points[-1] = { %{$last}, %{$point} };
+		return \@points;
+	}
+	push @points, { %{$point} };
+	my (%slot, @kept);
+	foreach my $p ( @points ) {
+		my $key = &ai_balance_thin_key($p->{'t'}, $now);
+		if (!defined $key) { push @kept, $p; next; }
+		next if $slot{$key}++;
+		push @kept, $p;
+	}
+	return \@kept;
+}
+
+sub ai_code_history {
+	my ($report) = @_;
+	$report = &ai_balance_report() unless ref $report eq 'HASH';
+	my $code = $report->{'code'};
+	return [] unless ref $code eq 'HASH' && ref $code->{'points'} eq 'ARRAY';
+	return $code->{'points'};
+}
+
+# Seed the growth history from the QA night's own long trend, so a house that
+# has been counting for months draws that history at once instead of starting
+# empty until two hourly samples land. The file is the one qa/loc_nightly.sh
+# appends; a machine without it seeds nothing.
+sub ai_code_seed {
+	my ($file) = @_;
+	$file = &subs::home('~/jawnos-qa') . '/reports/loc/trend.jsonl' unless defined $file && length $file;
+	open(my $fh, '<', $file) or return [];
+	my %by;
+	while (defined(my $line = <$fh>)) {
+		my $row = eval { decode_json($line) };
+		next unless ref $row eq 'HASH';
+		my ($y, $mo, $d, $h, $mi, $s) = ($row->{'stamp'} // '') =~ /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+		next unless $y;
+		my $code = $row->{'authored_code'};
+		next unless defined $code && $code =~ /^\d+$/;
+		my %point = ( t => timegm($s, $mi, $h, $d, $mo - 1, $y) * 1000, v => $code + 0 );
+		my $files = $row->{'authored_files'};
+		$point{'f'} = $files + 0 if defined $files && $files =~ /^\d+$/;
+		$point{'sha'} = $row->{'sha'} if defined $row->{'sha'} && length $row->{'sha'};
+		$point{'dirty'} = 1 if $row->{'dirty'};
+		# a later line for the same stamp wins, as the QA reader does
+		$by{ $point{'t'} } = \%point;
+	}
+	close $fh;
+	return [ map { $by{$_} } sort { $a <=> $b } keys %by ];
+}
+
+# Count the checkout and record the point in the shared row. The count script is
+# the same one the nightly QA job runs, so the panel and a person read the same
+# number; a machine without a git checkout has nothing to count and says so.
+sub ai_code_capture {
+	my ($now, $opts) = @_;
+	$opts ||= {};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $root = (defined $opts->{'root'} && length $opts->{'root'}) ? $opts->{'root'} : $CODE_ROOT;
+	return { ok => 0, error => 'no checkout' } unless defined $root && length $root;
+	my $script = File::Spec->catfile($root, 'scripts', 'loc.pl');
+	return { ok => 0, error => 'no loc.pl' } unless -f $script;
+	return { ok => 0, error => 'not a git checkout' } unless -e File::Spec->catdir($root, '.git');
+	my $run = eval {
+		&subs::subprocessor_command([$^X, $script, '--json'], {
+			name => 'ai code count', cwd => $root, warranty => '90s', stderr => 'inherit',
+		});
+	};
+	return { ok => 0, error => 'the count did not run' } unless ref $run eq 'HASH' && $run->{'ok'};
+	my $count = &ai_code_parse($run->{'output'});
+	return { ok => 0, error => ($run->{'timed_out'} ? 'the count timed out' : 'the count failed') } unless $count;
+	# Name the tree: loc.pl reads tracked files as they are on disk, so a dirty
+	# checkout is counting edits nobody committed.
+	my $head = eval {
+		&subs::subprocessor_command(['git', '-C', $root, 'rev-parse', '--short', 'HEAD'], {
+			name => 'ai code head', cwd => $root, warranty => '15s', stderr => 'inherit',
+		});
+	};
+	my $sha = (ref $head eq 'HASH' && $head->{'ok'}) ? ($head->{'output'} // '') : '';
+	my $status = eval {
+		&subs::subprocessor_command(['git', '-C', $root, 'status', '--porcelain'], {
+			name => 'ai code status', cwd => $root, warranty => '15s', stderr => 'inherit',
+		});
+	};
+	my $dirty = (ref $status eq 'HASH' && $status->{'ok'} && length($status->{'output'} // '')) ? 1 : 0;
+	my $cur = &ai_balance_report();
+	my $old = (ref $cur->{'code'} eq 'HASH') ? $cur->{'code'}{'points'} : undef;
+	$old = &ai_code_seed() if ref $old ne 'ARRAY' || !@{$old};
+	my $points = &ai_code_merge($old, &ai_code_point($count, $now, $sha, $dirty), $now);
+	my $code = { at => $now, points => $points };
+	my $found = eval { &subs::db_select_simple('ai_balance_reading', ['uuid'], { uuid => 'ai_balance_reading' }) };
+	my $existing = $found ? $found->hashes->[0] : undef;
+	if ($existing && $existing->{'uuid'}) {
+		# One key, one statement: a balance read running beside this cannot be
+		# overwritten by the count, and a crash leaves the old history intact.
+		&subs::db_query(
+			"update ai_balance_reading set data = json_set(data, '\$.code', json(?)), timestamp = ?, server_time = ?"
+				. " where uuid = 'ai_balance_reading' and json_valid(data)",
+			encode_json($code), $now, $now
+		);
+	}
+	else {
+		my $doc = { %{$cur} };
+		$doc->{'code'} = $code;
+		&subs::db_insert('ai_balance_reading', {
+			uuid        => 'ai_balance_reading',
+			data        => encode_json($doc),
+			timestamp   => $now,
+			server_time => $now,
+		});
+	}
+	&ai_balance_push($now);
+	return { ok => 1, at => $now, code => $count->{'code'}, files => $count->{'files'} };
+}
+
+# Sample the count no more often than once an hour. Called by ai_balance_refresh
+# on the elected balance reader, so one machine counts for the house.
+sub ai_code_refresh {
+	my ($now, $opts) = @_;
+	$opts ||= {};
+	$now = &subs::rightNow() unless defined $now && $now =~ /^\d+$/;
+	my $cur = &ai_balance_report();
+	my $at = (ref $cur->{'code'} eq 'HASH') ? ($cur->{'code'}{'at'} || 0) : 0;
+	return 0 if $at > 0 && ($now - $at) < $CODE_SAMPLE_MS && !$opts->{'force'};
+	my $res = &ai_code_capture($now, $opts);
+	return (ref $res eq 'HASH' && $res->{'ok'}) ? 1 : 0;
+}
+
+# One window of the growth line: the authored lines between the first and the
+# last sample the window covers, and the pace that implies.
+sub ai_code_window {
+	my ($points, $window, $now) = @_;
+	$window = '1d' unless defined $window && grep { $_ eq $window } @CODE_WINDOWS;
+	$now = &subs::rightNow() unless defined $now;
+	my $span = &ai_window_span_ms($window, $now);
+	my $edges = &ai_balance_edges($window, $now);
+	my $start = @{$edges} ? $edges->[0]{'start'} : $now - $span;
+	my @all = sort { $a->{'t'} <=> $b->{'t'} }
+		grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} && $_->{'t'} <= $now }
+		@{ ref $points eq 'ARRAY' ? $points : [] };
+	my @in = grep { $_->{'t'} >= $start } @all;
+	my $wd = { window => $window, span => $span, start => $start, now => $now, points => [] };
+	return $wd unless @in;
+	my @draw = @in;
+	my ($anchor) = reverse grep { $_->{'t'} < $start } @all;
+	if ($anchor && $in[0]{'t'} > $start) {
+		my $dt = $in[0]{'t'} - $anchor->{'t'};
+		my $v = $anchor->{'v'};
+		$v += ($in[0]{'v'} - $anchor->{'v'}) * (($start - $anchor->{'t'}) / $dt) if $dt > 0;
+		unshift @draw, { t => $start, v => $v };
+	}
+	my $first = $draw[0];
+	my $last = $draw[-1];
+	my $hours = ($last->{'t'} - $first->{'t'}) / 3600000;
+	my $growth = $last->{'v'} - $first->{'v'};
+	$wd->{'points'} = \@draw;
+	$wd->{'first'} = $first;
+	$wd->{'last'} = $last;
+	$wd->{'hours'} = $hours;
+	$wd->{'growth'} = $growth;
+	$wd->{'per_day'} = $hours > 0 ? $growth / $hours * 24 : undef;
+	$wd->{'code'} = $last->{'v'};
+	$wd->{'files'} = $last->{'f'};
+	return $wd;
+}
+
+# One bar per clock unit, carrying the net change observed inside it. The
+# change between two readings is booked to the bar that holds the later one,
+# the same way a long balance gap is.
+sub ai_code_buckets {
+	my ($points, $window, $now) = @_;
+	$window = '1d' unless defined $window && grep { $_ eq $window } @CODE_WINDOWS;
+	$now = &subs::rightNow() unless defined $now;
+	my $edges = &ai_balance_edges($window, $now);
+	my @buckets = map {
+		{ start => $_->{'start'}, end => $_->{'end'}, key => $_->{'key'}, label => $_->{'label'}, gain => 0, code => undef }
+	} @{$edges};
+	my %out = ( window => $window, count => scalar @buckets, buckets => \@buckets,
+		samples => 0, total => 0, max_pos => 0, max_neg => 0, now => $now );
+	return \%out unless @buckets;
+	my $first = $buckets[0]{'start'};
+	my @all = sort { $a->{'t'} <=> $b->{'t'} }
+		grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} && $_->{'t'} <= $now }
+		@{ ref $points eq 'ARRAY' ? $points : [] };
+	my @in = grep { $_->{'t'} >= $first } @all;
+	my @draw = @in;
+	my ($anchor) = reverse grep { $_->{'t'} < $first } @all;
+	if ($anchor && @in && $in[0]{'t'} > $first) {
+		my $dt = $in[0]{'t'} - $anchor->{'t'};
+		my $v = $anchor->{'v'};
+		$v += ($in[0]{'v'} - $anchor->{'v'}) * (($first - $anchor->{'t'}) / $dt) if $dt > 0;
+		unshift @draw, { t => $first, v => $v };
+	}
+	for my $i ( 1 .. $#draw ) {
+		my $delta = $draw[$i]{'v'} - $draw[ $i - 1 ]{'v'};
+		my $t = $draw[$i]{'t'};
+		my ($bucket) = grep { $_->{'start'} < $t && $t <= $_->{'end'} } @buckets;
+		$bucket ||= $buckets[-1] if $t > $buckets[-1]{'end'};
+		$bucket ||= $buckets[0];
+		$bucket->{'gain'} += $delta;
+		$bucket->{'code'} = $draw[$i]{'v'};
+	}
+	my ($total, $max_pos, $max_neg) = (0, 0, 0);
+	foreach my $bucket ( @buckets ) {
+		my $gain = $bucket->{'gain'} || 0;
+		$total += $gain;
+		$max_pos = $gain if $gain > $max_pos;
+		$max_neg = -$gain if $gain < -$max_neg;
+	}
+	$out{'samples'} = scalar @in;
+	$out{'total'} = $total;
+	$out{'max_pos'} = $max_pos;
+	$out{'max_neg'} = $max_neg;
+	return \%out;
+}
+
+# The windows the card draws: a line for the authored count and bars for the net
+# change in each clock unit. Nothing here calls a provider or the count script;
+# it reads the history the elected reader already stored.
+sub ai_code_chart {
+	my ($report, $now) = @_;
+	$report = &ai_balance_report() unless ref $report eq 'HASH';
+	$now = &subs::rightNow() unless defined $now;
+	my $points = &ai_code_history($report);
+	my @valid = sort { $a->{'t'} <=> $b->{'t'} }
+		grep { ref $_ eq 'HASH' && defined $_->{'t'} && defined $_->{'v'} } @{$points};
+	my $last = @valid ? $valid[-1] : undef;
+	my %windows;
+	foreach my $window ( @CODE_WINDOWS ) {
+		my $line = &ai_code_window(\@valid, $window, $now);
+		my $bars = &ai_code_buckets(\@valid, $window, $now);
+		$windows{$window} = { line => $line, bars => $bars };
+	}
+	my $code = (ref $report->{'code'} eq 'HASH') ? $report->{'code'} : {};
+	my $zone = localtime();
+	return {
+		at           => $code->{'at'} || ($last ? $last->{'t'} : 0),
+		code         => $last ? $last->{'v'} : undef,
+		files        => $last ? $last->{'f'} : undef,
+		sha          => $last ? $last->{'sha'} : undef,
+		points       => \@valid,
+		windows      => \%windows,
+		windows_list => [ @CODE_WINDOWS ],
+		tz           => ref $zone ? $zone->strftime('%Z') : '',
+	};
+}
+
+# The net change per bar, drawn above and below a zero line so a night that
+# removed lines is visible rather than flattened to nothing.
+sub ai_code_bars {
+	my ($bars, $width, $height) = @_;
+	$width ||= 320;
+	$height ||= 48;
+	my $buckets = (ref $bars eq 'HASH' && ref $bars->{'buckets'} eq 'ARRAY') ? $bars->{'buckets'} : [];
+	my $count = scalar @{$buckets};
+	return '' unless $count;
+	my $max_pos = (ref $bars eq 'HASH') ? ($bars->{'max_pos'} || 0) : 0;
+	my $max_neg = (ref $bars eq 'HASH') ? ($bars->{'max_neg'} || 0) : 0;
+	my $range = $max_pos + $max_neg;
+	return '' unless $range > 0;
+	my $top = 3;
+	my $bottom = $height - 1;
+	my $plot = $width / $count;
+	my $gap = $plot > 6 ? 1.5 : 0.5;
+	my $zero = $top + ($max_pos / $range) * ($bottom - $top);
+	my @rects;
+	for my $i ( 0 .. $count - 1 ) {
+		my $bucket = $buckets->[$i];
+		my $gain = $bucket->{'gain'} || 0;
+		next unless abs($gain) > 0.000001;
+		my ($y, $h);
+		if ($gain > 0) {
+			$h = $max_pos > 0 ? ($gain / $max_pos) * ($zero - $top) : 0;
+			$h = 0.8 if $h < 0.8;
+			$y = $zero - $h;
+		}
+		else {
+			$h = $max_neg > 0 ? (-$gain / $max_neg) * ($bottom - $zero) : 0;
+			$h = 0.8 if $h < 0.8;
+			$y = $zero;
+		}
+		my $x = $i * $plot + $gap / 2;
+		my $w = $plot - $gap;
+		my $label = $bucket->{'label'} // '';
+		push @rects, sprintf(
+			'<rect class="%s" data-bk="%s" data-label="%s" data-gain="%d" x="%.2f" y="%.2f" width="%.2f" height="%.2f" rx="%.2f"><title>%s: %+d</title></rect>',
+			($gain > 0 ? 'gain' : 'loss'), xml_escape($bucket->{'key'} // ''), xml_escape($label), $gain,
+			$x, $y, $w, $h, ($w < 3 ? 0 : 1), xml_escape($label), $gain
+		);
+	}
+	my $base = sprintf('<line x1="0" y1="%.1f" x2="%d" y2="%.1f" stroke="currentColor" stroke-opacity="0.18" stroke-width="1" vector-effect="non-scaling-stroke"/>', $zero, $width, $zero);
+	return '<svg class="balance_bars code_bars" viewBox="0 0 ' . $width . ' ' . $height . '" preserveAspectRatio="none" aria-hidden="true">'
+		. $base . join('', @rects) . '</svg>';
 }
 
 1;

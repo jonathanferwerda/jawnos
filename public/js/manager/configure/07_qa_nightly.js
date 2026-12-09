@@ -607,7 +607,11 @@ function qaReportsRender(r) {
 		box.text(qaT('No reports yet. The first nightly run writes one.'));
 		return;
 	}
-	box.html(qaReportTrend(r.trend) + list.map(qaReportRun).join(''));
+	// The count's line comes from the machine that holds the reports, drawn
+	// server-side so the panel never needs the raw points; the table beneath it
+	// still carries the change and per-day rate.
+	box.html((r.trend_chart ? '<div class="qa_trend_chart">' + r.trend_chart + '</div>' : '')
+		+ qaReportTrend(r.trend) + list.map(qaReportRun).join(''));
 }
 
 function qaReportsRefresh() {

@@ -1717,17 +1717,36 @@ sub qa_hop_answer {
 sub qa_reports_for {
 	my ($signatorial, $opts) = @_;
 	$opts ||= {};
-	return { ok => 1, off => 1, reports => [], trend => [] } if &qa_nightly_is_off($signatorial);
+	return { ok => 1, off => 1, reports => [], trend => [], trend_chart => '' } if &qa_nightly_is_off($signatorial);
 	my $guard = &qa_install_guard($signatorial, $opts);
 	return { ok => 0, error => $guard->{'error'} } unless $guard->{'ok'};
 	my $target = $guard->{'target'};
+	# The count's shape as one line over the stored trend. Drawn here, on the
+	# machine that holds the reports, so a laptop sees the QA box's chart without
+	# the points having to be synced; a run with fewer than two counts has no line
+	# and says so by sending nothing.
+	my $spark = sub {
+		my ($trend) = @_;
+		return '' unless ref $trend eq 'ARRAY' && @{$trend} >= 2;
+		my @points;
+		for my $point ( reverse @{$trend} ) {
+			my $stamp = $point->{'stamp'} // '';
+			my ($y, $mo, $d, $h, $mi, $s) = $stamp =~ /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+			next unless $y && defined $point->{'code'};
+			push @points, { t => timegm($s, $mi, $h, $d, $mo - 1, $y) * 1000, v => 0 + $point->{'code'} };
+		}
+		return '' unless @points >= 2;
+		return &subs::ai_balance_sparkline(\@points, $points[0]{'t'}, $points[-1]{'t'}, 640, 120);
+	};
 	if ($target->{'local'}) {
+		my $trend = &qa_reports_trend('loc', $opts);
 		return {
 			ok => 1,
 			local => 1,
 			target => $target->{'signatorial'} || '',
 			reports => &qa_reports_list($opts),
-			trend => &qa_reports_trend('loc', $opts),
+			trend => $trend,
+			trend_chart => $spark->($trend),
 		};
 	}
 	# The peer hop readiness takes, for the same reason: the report lives on the

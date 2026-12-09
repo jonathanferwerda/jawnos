@@ -119,6 +119,8 @@ sub job_slow_loops {
 		# jittered on and off time so the house looks lived in. Opt-in: it does
 		# nothing until a board and a remote are chosen on the Away card.
 		{ name => 'presence simulate', first => 120, every => 300, run => sub { &subs::presence_tick(&subs::rightNow()); } },
+		# The elected reader also counts the checkout (scripts/loc.pl) at most once
+		# an hour, so Intelligence's Codebase growth has a history on every machine.
 		{ name => 'ai balance', first => 30, every => 600, run => sub { &subs::ai_balance_refresh(); } },
 		# The thresholds set under the chart: an hour over the limit, or a runway
 		# under it, becomes one Handbook note per crossing. The ledger's prune
