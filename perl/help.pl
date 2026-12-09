@@ -911,17 +911,21 @@ sub definition_prompt_examples {
 # present it answers both; without it the same compact rows are derived from the
 # approved setting. The allow-list (definition_verb_names / live_verb_names) is
 # never narrowed - an exact-named definition still runs.
-our $DEFINITION_PROMPT_TOP_K = 20;
+our $DEFINITION_PROMPT_K = 20;
+our $DEFINITION_PROMPT_TOP_K = $DEFINITION_PROMPT_K;
 our $DEFINITION_RETRIEVAL_NOTICE =
 	'Only abilities matching this turn are listed; call capabilities with the object words to find another.';
 
-# The Stage 1 index is optional and lazy. subs::provides says whether the domain
-# layer maps a name; the call goes through AUTOLOAD. A missing index is the
-# fallback, never an error, so this file lands before (or without) the index.
+# The Stage 1 index is optional and lazy. A name is used only when the domain
+# module that defines it has already loaded: asking subs::provides and then
+# calling it would force AgentTools.pm to load, which would overwrite a caller's
+# (or a test's) replacement of agent_tool_active_definitions. An index that is
+# not loaded yet is the fallback, never an error, so this file lands before (or
+# without) the index and a caller that supplies its own rows keeps them.
 sub _jawncode_index_call {
 	my ($name, @args) = @_;
-	my $ok = eval { &subs::provides($name) };
-	return undef unless $ok;
+	my $loaded = eval { defined &{"subs::$name"} };
+	return undef unless $loaded;
 	no strict 'refs';
 	my $out = eval { &{"subs::$name"}(@args) };
 	return undef if $@;
@@ -1035,7 +1039,10 @@ sub _definition_rows_for_prompt {
 	$app = '' unless defined $app;
 	my $snap = &_jawncode_index_call('jawncode_index_snapshot');
 	my $rows;
-	if (ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY') {
+	# An index with no rows is indistinguishable from an absent one: the setting
+	# it reads may be empty while the caller supplies definitions (a test or a
+	# migration). Fall through to the approved rows rather than listing nothing.
+	if (ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY' && @{ $snap->{'rows'} }) {
 		$rows = $snap->{'rows'};
 	}
 	else {
@@ -1085,31 +1092,119 @@ sub _definition_row_score {
 	return $score;
 }
 
-# The top `limit` rows for these object words, best first. The index answers when
-# it is present; the fallback scores the same compact rows locally.
-sub _definition_retrieval_search {
+# The compact rows retrieval may choose from. Stage 1's snapshot answers when it
+# has rows; otherwise this is the memoized approved list compacted once.
+sub _retrieval_rows {
+	my ($surface, $app) = @_;
+	return &_definition_rows_for_prompt($surface, $app);
+}
+
+# The object words a turn is about. capabilities_query_plan drops filler and the
+# command verb, so "start the griddle sausages" searches for griddle/sausages.
+sub _retrieval_terms {
+	my ($text) = @_;
+	return [] unless defined $text && !ref $text && length $text;
+	my $plan = &capabilities_query_plan($text);
+	return [ map { lc $_ } grep { defined $_ && !ref $_ && length $_ }
+		@{ $plan->{'terms'} || [] } ];
+}
+
+# How many of the turn's words a row carries. The name counts for more than a
+# body word, and a row already scoped to the app in front of the person ranks
+# high so it is never pushed out by a noisier match from another app.
+sub _retrieval_score {
+	my ($row, $terms, $app) = @_;
+	my $score = &_definition_row_score($row, $terms);
+	my $want = defined $app && !ref $app ? lc $app : '';
+	my $row_app = lc($row->{'app'} // '');
+	$score += 6 if length $want && length $row_app && $row_app eq $want;
+	return $score;
+}
+
+# True when this row is scoped to the named app.
+sub _retrieval_row_in_app {
+	my ($row, $app) = @_;
+	return 0 unless ref $row eq 'HASH';
+	return &_definition_row_app_matches($row->{'app'}, $app);
+}
+
+# The top `limit` rows for these object words, best first. The Stage 1 index
+# answers when present, but its `app` option is a hard filter, so the search is
+# global and the named app is queried separately: app-scoped rows participate
+# even when they carry none of the turn's words, and the local score still puts
+# an exact app match near the top. The fallback scores the same compact rows.
+sub _retrieval_search {
 	my ($terms, $surface, $app, $limit) = @_;
 	$terms = [] unless ref $terms eq 'ARRAY';
+	@$terms = map { lc } grep { defined $_ && !ref $_ && length $_ } @$terms;
 	$surface = 'guide' unless defined $surface && length $surface;
 	$app = '' if ref $app;
 	$app = '' unless defined $app;
-	$limit = $DEFINITION_PROMPT_TOP_K
+	$limit = $DEFINITION_PROMPT_K
 		unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit > 0;
-	my $hits = &_jawncode_index_call('jawncode_index_search', $terms,
-		{ surface => $surface, app => $app, limit => $limit });
-	return [ grep { ref $_ eq 'HASH' } @$hits ] if ref $hits eq 'ARRAY';
-	my $rows = &_definition_rows_for_prompt($surface, $app);
-	my @scored;
-	foreach my $r (@$rows) {
-		my $score = &_definition_row_score($r, $terms);
-		next unless $score;
-		push @scored, [ $score, $r ];
+
+	my @candidates;
+	my %seen;
+	my $collect = sub {
+		my ($rows) = @_;
+		return unless ref $rows eq 'ARRAY';
+		foreach my $r (@$rows) {
+			next unless ref $r eq 'HASH';
+			my $name = $r->{'name'} // '';
+			next unless $name =~ /^[a-z][a-z0-9_]{1,40}$/;
+			next unless &_definition_row_visible_on($r, $surface);
+			next if $seen{$name}++;
+			push @candidates, $r;
+		}
+	};
+
+	my $snap = &_jawncode_index_call('jawncode_index_snapshot');
+	my $index_ready = ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY'
+		&& @{ $snap->{'rows'} };
+	my $indexed = 0;
+	if ($index_ready && @$terms) {
+		my $global = &_jawncode_index_call('jawncode_index_search', $terms,
+			{ surface => $surface, limit => $limit });
+		if (ref $global eq 'ARRAY') {
+			$indexed = 1;
+			$collect->($global);
+		}
 	}
-	@scored = sort {
-		$b->[0] <=> $a->[0] || ($a->[1]{'name'} // '') cmp ($b->[1]{'name'} // '')
-	} @scored;
+	if ($index_ready && $indexed && length $app) {
+		$collect->(&_jawncode_index_call('jawncode_index_search', [],
+			{ surface => $surface, app => $app, limit => $limit }));
+	}
+	# No usable index (absent, or a snapshot with no rows) means the approved
+	# list answers; the local score is the same one the index uses.
+	$collect->(&_retrieval_rows($surface, '')) unless $indexed;
+
+	my @scored;
+	if (@$terms) {
+		foreach my $r (@candidates) {
+			my $score = &_retrieval_score($r, $terms, $app);
+			next unless $score || &_retrieval_row_in_app($r, $app);
+			push @scored, [ $score, $r ];
+		}
+		@scored = sort {
+			$b->[0] <=> $a->[0] || ($a->[1]{'name'} // '') cmp ($b->[1]{'name'} // '')
+		} @scored;
+	}
+	else {
+		# No object words: a stable bounded subset, with the app's own rows
+		# first when one is named.
+		@scored = map { [ 0, $_ ] } sort {
+			&_retrieval_row_in_app($b, $app) <=> &_retrieval_row_in_app($a, $app)
+				|| ($a->{'name'} // '') cmp ($b->{'name'} // '')
+		} @candidates;
+	}
 	splice @scored, $limit if @scored > $limit;
 	return [ map { $_->[1] } @scored ];
+}
+
+# The older name is kept because a caller written before the contract landed
+# still asks for it; both are the same search.
+sub _definition_retrieval_search {
+	return &_retrieval_search(@_);
 }
 
 # The rows a prompt turn lists: the app's own rows first, then the top K for the
@@ -1134,14 +1229,10 @@ sub _definition_prompt_selection {
 	}
 	splice @scoped, $K if @scoped > $K;
 	my %picked = map { ($_->{'name'} // '') => 1 } grep { length($_->{'name'} // '') } @scoped;
-	my @terms;
-	if (defined $match_text && !ref $match_text && length $match_text) {
-		my $plan = &capabilities_query_plan($match_text);
-		@terms = @{ $plan->{'terms'} || [] };
-	}
+	my @terms = @{ &_retrieval_terms($match_text) };
 	my @shown = @scoped;
 	if (@terms) {
-		my $hits = &_definition_retrieval_search(\@terms, $surface, $app, $K);
+		my $hits = &_retrieval_search(\@terms, $surface, $app, $K);
 		my $added = 0;
 		foreach my $r (@$hits) {
 			my $n = $r->{'name'} // '';

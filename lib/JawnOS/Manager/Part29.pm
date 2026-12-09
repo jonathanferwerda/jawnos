@@ -1199,15 +1199,14 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		my $surface = $opts->{'surface'} // ($opts->{'voice'} ? 'voice' : 'guide');
 		$surface = 'guide' if ref $surface || !defined $surface;
 		my $defs = @terms
-			? eval { &help::_definition_retrieval_search(\@terms, $surface, $want_app, 50) }
-			: eval { &help::_definition_rows_for_prompt($surface, $want_app) };
+			? eval { &help::_retrieval_search(\@terms, $surface, $want_app, 50) }
+			: eval { &help::_retrieval_rows($surface, $want_app) };
 		$defs = [] unless ref $defs eq 'ARRAY';
 		splice @$defs, 50 if @$defs > 50;
 		foreach my $d ( @{$defs} ) {
 			next unless ref $d eq 'HASH';
 			my $dname = $d->{'name'} // '';
 			next unless $dname =~ /^[a-z][a-z0-9_]{1,40}$/;
-			next if length($want_app) && !&help::_definition_row_app_matches($d->{'app'}, $want_app);
 			my $blob = join(' ', $dname, $d->{'desc'} // '', $d->{'words'} // '',
 				$d->{'app'} // '', $d->{'group'} // '',
 				(ref $d->{'slots'} eq 'HASH' ? keys %{ $d->{'slots'} } : ()));

@@ -17,11 +17,15 @@ rows a turn lists:
 
 1. **App-scoped rows first.** Every definition whose `app` is the app in front
    of the person is offered, because that is what the turn is about. The set is
-   bounded by `$help::DEFINITION_PROMPT_TOP_K` (20).
-2. **The top K for the turn's words.** The question or rule text is reduced to
-   object words by `help::capabilities_query_plan` (filler and action verbs are
-   dropped), and `help::_definition_retrieval_search` returns the best-scoring
-   rows. A name match outranks a body match.
+   bounded by `$help::DEFINITION_PROMPT_K` (20; `$DEFINITION_PROMPT_TOP_K` is its
+   older alias).
+2. **The top K for the turn's words.** `help::_retrieval_terms($match_text)`
+   reuses `help::capabilities_query_plan` (filler and action verbs are dropped),
+   and `help::_retrieval_search($terms, $surface, $app, $limit)` returns the
+   best-scoring rows. A name match outranks a body match, and a row scoped to
+   the named app gets a bonus so it is not pushed out by a noisier match from
+   another app. The app is a ranking signal, not a filter: the search is global,
+   so an app's own rows and the top matches from other apps are both listed.
 3. **A stable bounded subset when the turn names nothing.** With no object
    words, the tail is the first K rows by name instead of the whole shelf. A
    small house (at or under K) lists everything and gets no notice.
@@ -42,14 +46,18 @@ Two implementations produce the same compact row shape:
 
 | Path | Source | When |
 |---|---|---|
-| Index (Stage 1) | `subs::jawncode_index_snapshot()` and `subs::jawncode_index_search($terms, { surface, app, limit })` | present and mapped in the domain loader |
-| Fallback | `subs::agent_tool_active_definitions()` (Stage 0 memoized) compacted by `help::_definition_row_compact` | no index |
+| Index (Stage 1) | `subs::jawncode_index_snapshot()` and `subs::jawncode_index_search($terms, { surface, app, limit })` | present and already loaded |
+| Fallback | `subs::agent_tool_active_definitions()` (Stage 0 memoized) compacted by `help::_definition_row_compact` | no index, or the snapshot has no rows |
 
-`help::_jawncode_index_call` asks `subs::provides` before calling, so an absent
-index is the fallback rather than an error; the call itself is wrapped in
-`eval`, so a broken index also degrades gracefully. The fallback compacts the
-memoized array once per array identity and reuses it, so a turn does not pay the
-compaction twice.
+`help::_jawncode_index_call` checks `defined &subs::<name>` before calling, so
+an index that has not loaded is the fallback rather than an error; forcing the
+module to load here would overwrite a caller that supplied its own
+`agent_tool_active_definitions`. The call itself is wrapped in `eval`, so a
+broken index also degrades gracefully. The index's `app` option is a hard
+filter, so `_retrieval_search` asks for the global top K once and the named
+app's rows once, then merges them. The fallback compacts the memoized array
+once per array identity and reuses it, so a turn does not pay the compaction
+twice; `help::_retrieval_rows($surface, $app)` is its public shape.
 
 A compact row is `{ name, uuid, kind, surfaces, app, group, words, desc, slots,
 source_hash, spec_hash, updated }` and carries no `source` or `compiled`. The
@@ -68,11 +76,11 @@ the intersection across its steps, which is exactly the set
 The Guide's `capabilities` read now includes definitions beside app actions,
 bindings, learned verbs and gestures. Its branch in
 `lib/JawnOS/Manager/Part29.pm` calls
-`help::_definition_retrieval_search(\@terms, $surface, $want_app, 50)` — or
-`help::_definition_rows_for_prompt` for a plain "what can you do" — then scores
-each row with the branch's own scorer so the result ranks beside the other
-kinds. The caller's surface is used (`$opts->{surface}`, else `voice`, else
-`guide`), so a voice or peer turn never sees a definition it cannot run.
+`help::_retrieval_search(\@terms, $surface, $want_app, 50)` — or
+`help::_retrieval_rows($surface, $want_app)` for a plain "what can you do" —
+then scores each row with the branch's own scorer so the result ranks beside the
+other kinds. The caller's surface is used (`$opts->{surface}`, else `voice`,
+else `guide`), so a voice or peer turn never sees a definition it cannot run.
 
 A hit is one line `  name - desc` and the name is spoken in the summary, which
 is the same shape the other kinds use. A miss keeps the short "I found nothing
@@ -91,5 +99,6 @@ specific" answer; it never repeats the catalogue.
   fallback scores the memoized definitions locally.
 
 `scripts/jawncode_bench.pl --definitions N` measures the fallback: it feeds N
-synthetic definitions to both builders with a sample question and reports the
-retrieved line and character counts, which stay bounded as N grows.
+synthetic definitions to both builders with a sample question
+(`start the griddle sausages cooking`) and reports the retrieved line and
+character counts, which stay bounded as N grows.

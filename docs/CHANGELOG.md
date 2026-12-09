@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4899 - jawncode: retrieval uses the loaded index and keeps app rows
+- jawncode: bounded definition retrieval in the prompt and capabilities
 - v0.1.4898 - help: labels open their control's Help topic
 - v0.1.4897 - t: run test children at nice 10 and let the picker forward runner switches
 - v0.1.4896 - stage: refresh the phase notes to match the landed drivers

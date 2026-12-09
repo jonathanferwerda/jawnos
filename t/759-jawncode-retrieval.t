@@ -123,6 +123,14 @@ my $house = fake_house(10000);
 	unlike($scoped, qr/grill_sausages/,
 		'and a row for another app is not');
 
+	# A named app does not hide the top-K for the turn's own words: the
+	# app's rows and the match from another app both appear.
+	my $both = help::live_ability_lines('guide', 'email', $QUESTION);
+	like($both, qr/^  mail_digest(?: -|$)/m,
+		'an app-scoped row participates beside the turn\'s matches');
+	like($both, qr/^  grill_sausages(?: -|$)/m,
+		'and the matching row from another app is still listed');
+
 	# A no-hit question does not fall back to the whole shelf.
 	my $none = help::live_ability_lines('guide', '', 'tidy the folders');
 	unlike($none, qr/bench_cap_\d+/, 'a no-hit question lists no distant rows');
@@ -140,6 +148,8 @@ my $house = fake_house(10000);
 	is(scalar @named, 1, 'the exact-named definition is still on the allow-list');
 	ok(help::live_verb_names('guide')->{'grill_sausages'},
 		'and the live verb set still carries it');
+	ok(help::live_verb_names('guide')->{'bench_cap_9999'},
+		'a definition the prompt did not list is still allowed by name');
 }
 
 {
@@ -161,6 +171,13 @@ my $house = fake_house(10000);
 			desc => 'tidy the folders',
 			slots => {}, source_hash => '', spec_hash => '', updated => 0,
 		},
+		{
+			name => 'mail_digest', uuid => 'u-mail', kind => 'capability',
+			surfaces => [ 'guide' ], app => 'email', group => 'records',
+			words => 'mail digest inbox',
+			desc => 'read the mail digest',
+			slots => {}, source_hash => '', spec_hash => '', updated => 0,
+		},
 	];
 	local *subs::setting_grabber = sub { return '[]' };
 	local *subs::agent_tool_active_definitions = sub { return [] };
@@ -175,14 +192,19 @@ my $house = fake_house(10000);
 	};
 	local *subs::jawncode_index_search = sub {
 		my ($terms, $opts) = @_;
+		$opts = {} unless ref $opts eq 'HASH';
+		my $want_app = $opts->{'app'} // '';
 		my @hits;
 		foreach my $r (@$compact) {
+			next if length $want_app && ($r->{'app'} // '') ne $want_app;
 			my $blob = lc(join(' ', $r->{'name'} // '', $r->{'words'} // '', $r->{'desc'} // ''));
 			my $score = 0;
 			foreach my $t (@{ ref $terms eq 'ARRAY' ? $terms : [] }) {
 				$score++ if index($blob, lc $t) >= 0;
 			}
-			push @hits, $r if $score;
+			# An empty term list is the bounded catalogue the real index
+			# returns for a named app; a term list keeps only true matches.
+			push @hits, $r if $score || !@{ ref $terms eq 'ARRAY' ? $terms : [] };
 		}
 		return \@hits;
 	};
@@ -191,6 +213,13 @@ my $house = fake_house(10000);
 	like($live, qr/^  grill_sausages - cook the sausages on the griddle$/m,
 		'the index snapshot supplies the compact row and its desc');
 	unlike($live, qr/folder_tidy/, 'a non-matching index row is not listed');
+
+	# The index path also keeps the app-scoped rows beside the global top-K.
+	my $both = help::live_ability_lines('guide', 'email', $QUESTION);
+	like($both, qr/^  mail_digest - read the mail digest$/m,
+		'the index app query supplies the scoped row');
+	like($both, qr/^  grill_sausages(?: -|$)/m,
+		'beside the global term match');
 
 	my $speech = Manager::guide_verb_execute(
 		BenchFakeController->new,
