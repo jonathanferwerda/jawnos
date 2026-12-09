@@ -301,6 +301,43 @@ sub action_53112 {
 	}));
 }
 
+# GET /manager/stage/ir/codes
+#
+# The online code library: the catalogue when no source is named, or one
+# source's parsed buttons when it is. The source id is matched against the
+# catalogue in JawnOS::Stage::Codes; the page never supplies a URL.
+sub action_53113 {
+	my $c = shift;
+	require JawnOS::Stage::Codes;
+	my $source = &stage_param($c, 'source');
+	if (length $source) {
+		$c->render(json => JawnOS::Stage::Codes::stage_code_source($source));
+		return;
+	}
+	$c->render(json => {
+		ok      => 1,
+		sources => JawnOS::Stage::Codes::stage_code_catalog(),
+	});
+}
+
+# POST /manager/stage/ir/codes/import
+#
+# Save chosen library buttons on one blaster as named remotes. `names` is a
+# comma-separated list of the source's button names; an empty list means the
+# whole source (the page's Add all). The endpoint is the emitter the handset
+# sends through, so the imported names are the names the handset presses.
+sub action_53114 {
+	my $c = shift;
+	require JawnOS::Stage::Codes;
+	my @names = grep { length } map { s/^\s+|\s+$//gr }
+		split /,/, &stage_param($c, 'names');
+	$c->render(json => JawnOS::Stage::Codes::stage_code_import({
+		endpoint => &stage_param($c, 'endpoint'),
+		source   => &stage_param($c, 'source'),
+		names    => \@names,
+	}));
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {

@@ -1,11 +1,22 @@
-// Stage's Remote pill: the IR endpoints the house knows, each with its own
-// card. It reads /manager/stage/ir and learns, saves, sends and deletes a
-// remote through the Stage IR routes. A route that is not there yet (or an
-// endpoint that is not configured or not reachable) reads as a named error,
-// never as a success.
+// Stage's Remote pill: a real handset, the online code library and the Pico
+// learning bench. The handset sends through the chosen IR blaster (the watch
+// when it is configured); the library turns a public Toshiba or Polaroid code
+// set into named remotes; a Pico receiver captures a button from an old remote
+// and lets the person name it. Every write goes through the Stage IR routes,
+// and a failure is a named error, never a pretended send.
+//
+// The handset is drawn for the right hand: it sits against the right edge of
+// the pane with a forearm and a watch behind it, so the wrist that emits the IR
+// is the one holding the screen. The keys are disabled until their remote name
+// exists on the selected emitter, so an imported or learned button is the only
+// one that presses.
 
 var stageRemoteData = null;
-var stageRemoteLearned = {};
+var stageRemoteCatalog = null;
+var stageRemoteFetched = {};
+var stageRemoteTarget = '';
+var stageRemoteLearnState = null;
+var stageRemoteNotes = '';
 
 function stageRemoteT(text) {
 	if (typeof stageT === 'function') { return stageT(text); }
@@ -45,6 +56,56 @@ function stageRemoteWhole(value) {
 	return parseInt(text, 10);
 }
 
+function stageRemoteEndpoints() {
+	return (stageRemoteData && Array.isArray(stageRemoteData.endpoints)) ? stageRemoteData.endpoints : [];
+}
+
+function stageRemoteBlasters() {
+	return stageRemoteEndpoints().filter(function (endpoint) {
+		return endpoint && endpoint.kind === 'blaster';
+	});
+}
+
+function stageRemoteReceivers() {
+	return stageRemoteEndpoints().filter(function (endpoint) {
+		return endpoint && endpoint.kind === 'receiver' && endpoint.configured;
+	});
+}
+
+function stageRemoteEndpointById(id) {
+	var endpoints = stageRemoteEndpoints();
+	for (var i = 0; i < endpoints.length; i++) {
+		if (stageRemoteId(endpoints[i]) === id) { return endpoints[i]; }
+	}
+	return null;
+}
+
+// The emitter the handset and the library write to. A configured watch is the
+// first choice: that is the wrist that sends the signal. A Pico blaster is the
+// fallback when no watch is configured yet.
+function stageRemoteTargetEndpoint() {
+	var chosen = stageRemoteEndpointById(stageRemoteTarget);
+	if (chosen && chosen.kind === 'blaster') { return chosen; }
+	var blasters = stageRemoteBlasters();
+	var i;
+	for (i = 0; i < blasters.length; i++) {
+		if (blasters[i].configured && blasters[i].source === 'watch') { return blasters[i]; }
+	}
+	for (i = 0; i < blasters.length; i++) {
+		if (blasters[i].configured) { return blasters[i]; }
+	}
+	return blasters.length ? blasters[0] : null;
+}
+
+function stageRemoteStoredNames(endpoint) {
+	var names = {};
+	if (!endpoint || !Array.isArray(endpoint.remotes)) { return names; }
+	endpoint.remotes.forEach(function (remote) {
+		if (remote && remote.name) { names[String(remote.name)] = true; }
+	});
+	return names;
+}
+
 // ------------------------------------------------------------------- loading
 
 function stageRemoteInit() {
@@ -71,6 +132,11 @@ function stageRemoteLoad() {
 				return;
 			}
 			stageRemoteData = response;
+			if (!stageRemoteTarget) {
+				var target = stageRemoteTargetEndpoint();
+				if (target) { stageRemoteTarget = stageRemoteId(target); }
+			}
+			stageRemoteLoadCatalog();
 			stageRemoteRender();
 		})
 		.fail(function (xhr) {
@@ -79,6 +145,19 @@ function stageRemoteLoad() {
 				return;
 			}
 			stageRemoteError(stageRemoteT('I could not read the remotes.'));
+		});
+}
+
+// The catalogue is code on the server, so this only lists the choices; a
+// source's buttons are fetched when a person presses Look up codes.
+function stageRemoteLoadCatalog() {
+	if (stageRemoteCatalog) { return; }
+	$.ajax({ url: '/manager/stage/ir/codes', type: 'GET', dataType: 'json', cache: false })
+		.done(function (response) {
+			if (response && response.ok && Array.isArray(response.sources)) {
+				stageRemoteCatalog = response.sources;
+				stageRemoteRender();
+			}
 		});
 }
 
@@ -117,7 +196,7 @@ function stageRemoteNotice(text) {
 function stageRemotePost(url, data, onOk) {
 	$.ajax({ url: url, type: 'POST', dataType: 'json', data: data })
 		.done(function (response) {
-			if (!response || !response.ok) {
+			if (!response || !response.ok || (response.error && response.sent === 0)) {
 				stageRemoteError((response && response.error)
 					|| stageRemoteT('That did not take.'));
 				return;
@@ -134,27 +213,10 @@ function stageRemotePost(url, data, onOk) {
 		});
 }
 
-function stageRemoteLearn(endpointId, pin, ms) {
-	stageRemotePost('/manager/stage/ir/learn', {
-		endpoint: endpointId, pin: pin, ms: ms,
-	}, function (response) {
-		var seq = (response && response.seq !== undefined && response.seq !== null)
-			? response.seq
-			: (response && response.learned ? response.learned.seq : undefined);
-		if (seq === undefined || seq === null) {
-			stageRemoteError(stageRemoteT(
-				'The remote was learned, but no sequence came back to save.'));
-			return;
-		}
-		stageRemoteLearned[endpointId] = { seq: seq, pin: pin };
-		stageRemoteLoad();
-	});
-}
-
-function stageRemoteSend(endpointId, name) {
+function stageRemoteSend(endpointId, name, onSent) {
 	stageRemotePost('/manager/stage/ir/send', {
 		endpoint: endpointId, name: name,
-	}, null);
+	}, onSent || null);
 }
 
 function stageRemoteDelete(endpointId, name) {
@@ -163,6 +225,15 @@ function stageRemoteDelete(endpointId, name) {
 	}, function () {
 		stageRemoteLoad();
 	});
+}
+
+function stageRemoteFlash(button, ok) {
+	if (!button || !button.length) { return; }
+	button.removeClass('is_sending is_sent is_missed');
+	button.addClass(ok ? 'is_sent' : 'is_missed');
+	setTimeout(function () {
+		button.removeClass('is_sent is_missed');
+	}, 520);
 }
 
 // ----------------------------------------------------------------- rendering
@@ -175,16 +246,514 @@ function stageRemoteRender() {
 	var note = $('<div>', { 'class': 'stage_remote_note' });
 	container.append(note);
 
-	var endpoints = (stageRemoteData && stageRemoteData.endpoints) || [];
+	var endpoints = stageRemoteEndpoints();
 	if (!endpoints.length) {
 		note.text(stageRemoteT('No IR endpoints are attached.'));
 		return;
 	}
-	note.text(stageRemoteT('Remotes are learned and sent from the endpoints below.'));
+	note.text(stageRemoteNotes || stageRemoteT('The handset sends through the chosen emitter; the library and the Pico learn into it.'));
 
-	endpoints.forEach(function (endpoint, index) {
-		container.append(stageRemoteCard(endpoint, index));
+	container.append(stageRemoteHandset());
+	container.append(stageRemoteLibraryPanel());
+	var learn = stageRemoteLearnPanel();
+	if (learn) { container.append(learn); }
+	container.append(stageRemoteEndpointSection(endpoints));
+}
+
+// A right-hand handset: the forearm and watch sit behind it on the right, so
+// the wrist that emits the IR is the one holding the screen. The keys are
+// drawn from the same canonical names the library and the handset use.
+function stageRemoteHandset() {
+	var wrap = $('<div>', { 'class': 'stage_remote_handset_wrap' });
+	wrap.append(stageRemoteArmSvg());
+
+	var handset = $('<div>', { 'class': 'stage_remote_handset' });
+	handset.append($('<div>', {
+		'class': 'stage_remote_handset_brand', text: stageRemoteT('JawnOS') + ' \u00b7 ' + stageRemoteT('Remote'),
+	}));
+
+	var target = stageRemoteTargetEndpoint();
+	var stored = stageRemoteStoredNames(target);
+	var screen = $('<div>', { 'class': 'stage_remote_screen' });
+	screen.append($('<div>', {
+		'class': 'stage_remote_screen_title',
+		text: target ? stageRemoteLabel(target, 0) : stageRemoteT('No emitter'),
+	}));
+	var subtitle = stageRemoteT('Choose an emitter in Setup.');
+	if (target && target.source === 'watch') {
+		subtitle = stageRemoteT('Your watch sends the signal.');
+	}
+	else if (target) {
+		subtitle = stageRemoteT('The selected blaster sends the signal.');
+	}
+	if (target && !target.configured) {
+		subtitle = stageRemoteT('This emitter has no address or chip id yet.');
+	}
+	screen.append($('<div>', { 'class': 'stage_remote_screen_sub', text: subtitle }));
+	handset.append(screen);
+
+	var blasters = stageRemoteBlasters();
+	if (blasters.length > 1) {
+		var select = $('<select>', { 'class': 'stage_remote_target' });
+		blasters.forEach(function (blaster) {
+			var option = $('<option>', {
+				value: stageRemoteId(blaster),
+				text: stageRemoteLabel(blaster, 0),
+			});
+			if (stageRemoteId(blaster) === stageRemoteTarget) { option.prop('selected', true); }
+			select.append(option);
+		});
+		select.on('change', function () {
+			stageRemoteTarget = String($(this).val() || '');
+			stageRemoteRender();
+		});
+		handset.append(select);
+	}
+
+	var keys = $('<div>', { 'class': 'stage_remote_keys' });
+
+	var top = $('<div>', { 'class': 'stage_remote_key_row' });
+	top.append(stageRemoteKey(stageRemoteT('Power'), 'Power', 'is_power', stored, target));
+	top.append(stageRemoteKey(stageRemoteT('Input'), 'Input', '', stored, target));
+	top.append(stageRemoteKey(stageRemoteT('Mute'), 'Mute', '', stored, target));
+	keys.append(top);
+
+	var rockers = $('<div>', { 'class': 'stage_remote_key_row stage_remote_rockers' });
+	var volume = $('<div>', { 'class': 'stage_remote_rocker' });
+	volume.append(stageRemoteKey('\u25b2', 'Volume Up', 'is_slim', stored, target));
+	volume.append($('<span>', { 'class': 'stage_remote_rocker_label', text: stageRemoteT('Vol') }));
+	volume.append(stageRemoteKey('\u25bc', 'Volume Down', 'is_slim', stored, target));
+	rockers.append(volume);
+	rockers.append(stageRemoteKey(stageRemoteT('OK'), 'OK', 'is_ok is_wide', stored, target));
+	var channel = $('<div>', { 'class': 'stage_remote_rocker' });
+	channel.append(stageRemoteKey('\u25b2', 'Channel Up', 'is_slim', stored, target));
+	channel.append($('<span>', { 'class': 'stage_remote_rocker_label', text: stageRemoteT('Ch') }));
+	channel.append(stageRemoteKey('\u25bc', 'Channel Down', 'is_slim', stored, target));
+	rockers.append(channel);
+	keys.append(rockers);
+
+	var dpad = $('<div>', { 'class': 'stage_remote_dpad' });
+	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	dpad.append(stageRemoteKey('\u25b2', 'Up', 'is_slim', stored, target));
+	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	dpad.append(stageRemoteKey('\u25c0', 'Left', 'is_slim', stored, target));
+	dpad.append(stageRemoteKey('\u25cf', 'OK', 'is_ok', stored, target));
+	dpad.append(stageRemoteKey('\u25b6', 'Right', 'is_slim', stored, target));
+	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	dpad.append(stageRemoteKey('\u25bc', 'Down', 'is_slim', stored, target));
+	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	keys.append(dpad);
+
+	var menuRow = $('<div>', { 'class': 'stage_remote_key_row' });
+	menuRow.append(stageRemoteKey(stageRemoteT('Menu'), 'Menu', '', stored, target));
+	menuRow.append(stageRemoteKey(stageRemoteT('Back'), 'Back', '', stored, target));
+	keys.append(menuRow);
+
+	var numbers = $('<div>', { 'class': 'stage_remote_numbers' });
+	['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (digit) {
+		numbers.append(stageRemoteKey(digit, digit, 'is_number', stored, target));
 	});
+	numbers.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	numbers.append(stageRemoteKey('0', '0', 'is_number', stored, target));
+	numbers.append($('<span>', { 'class': 'stage_remote_spacer' }));
+	keys.append(numbers);
+
+	handset.append(keys);
+	handset.append($('<div>', {
+		'class': 'stage_remote_handset_watch',
+		text: target && target.source === 'watch'
+			? stageRemoteT('Emitter: the watch on this wrist')
+			: stageRemoteT('Emitter: the chosen blaster'),
+	}));
+	wrap.append(handset);
+	return wrap;
+}
+
+function stageRemoteKey(label, name, extraClass, stored, target) {
+	var button = $('<button>', {
+		type: 'button',
+		'class': 'stage_remote_key ' + (extraClass || ''),
+		text: label,
+	});
+	button.attr('data-remote-name', name);
+	var has = !!(stored && stored[name]);
+	if (!has) {
+		button.prop('disabled', true);
+		button.attr('title', stageRemoteT('Add or learn this button first'));
+	}
+	button.on('click', function () {
+		if (!target) {
+			stageRemoteError(stageRemoteT('Choose an emitter in Setup first.'));
+			return;
+		}
+		stageRemoteFlash(button, false);
+		stageRemoteSend(stageRemoteId(target), name, function () {
+			stageRemoteFlash(button, true);
+		});
+	});
+	return button;
+}
+
+function stageRemoteArmSvg() {
+	var svg = $('<svg>', {
+		'class': 'stage_remote_arm',
+		viewBox: '0 0 420 640',
+		'aria-hidden': 'true',
+		focusable: 'false',
+	});
+	svg.append($('<path>', {
+		d: 'M238 640 L420 640 L420 286 C388 294 354 318 328 356 C302 394 286 444 280 500 Z',
+		fill: 'var(--ink)', opacity: '.12',
+	}));
+	svg.append($('<ellipse>', {
+		cx: '326', cy: '352', rx: '62', ry: '92',
+		fill: 'var(--ink)', opacity: '.14',
+	}));
+	svg.append($('<rect>', {
+		x: '292', y: '430', width: '68', height: '56', rx: '14',
+		fill: 'var(--panel-2, var(--panel))', stroke: 'var(--line)', 'stroke-width': '2',
+	}));
+	svg.append($('<rect>', {
+		x: '304', y: '440', width: '44', height: '36', rx: '7',
+		fill: 'var(--accent, #3b7ddd)', opacity: '.85',
+	}));
+	return svg;
+}
+
+// The library cards. The catalogue is listed without a network call; a source
+// is fetched when asked, and its buttons are imported onto the selected
+// emitter under the canonical names the handset presses.
+function stageRemoteLibraryPanel() {
+	var panel = $('<section>', { 'class': 'stage_remote_library' });
+	panel.append($('<h4>', { text: stageRemoteT('Online remote codes') }));
+	var target = stageRemoteTargetEndpoint();
+	var ready = !!(target && target.configured);
+	panel.append($('<p>', {
+		'class': 'stage_remote_library_note',
+		text: ready
+			? stageRemoteT('Add a code set to the selected emitter. A button with the same name is replaced.')
+			: stageRemoteT('Choose a configured emitter first; the watch needs its address or chip id in Setup.'),
+	}));
+
+	var sources = stageRemoteCatalog || [];
+	if (!sources.length) {
+		panel.append($('<div>', {
+			'class': 'stage_remote_empty',
+			text: stageRemoteT('The online catalogue could not be read.'),
+		}));
+		return panel;
+	}
+
+	sources.forEach(function (source) {
+		var card = $('<div>', { 'class': 'stage_remote_library_card' });
+		card.append($('<div>', {
+			'class': 'stage_remote_library_title',
+			text: source.brand + ' ' + source.kind,
+		}));
+		card.append($('<div>', {
+			'class': 'stage_remote_library_model',
+			text: source.model + ' \u00b7 ' + source.source,
+		}));
+		if (source.note) {
+			card.append($('<div>', { 'class': 'stage_remote_library_source', text: source.note }));
+		}
+
+		var fetched = stageRemoteFetched[source.id];
+		if (!fetched) {
+			var lookup = $('<button>', {
+				type: 'button', 'class': 'stage_remote_library_fetch',
+				text: stageRemoteT('Look up codes'),
+			});
+			lookup.on('click', function () { stageRemoteFetchSource(source.id, lookup); });
+			card.append(lookup);
+		}
+		else if (fetched.error) {
+			card.append($('<div>', { 'class': 'stage_remote_error_note', text: fetched.error }));
+			var retry = $('<button>', {
+				type: 'button', 'class': 'stage_remote_library_fetch',
+				text: stageRemoteT('Try again'),
+			});
+			retry.on('click', function () {
+				delete stageRemoteFetched[source.id];
+				stageRemoteFetchSource(source.id, retry);
+			});
+			card.append(retry);
+		}
+		else {
+			var buttons = Array.isArray(fetched.buttons) ? fetched.buttons : [];
+			var names = [];
+			var seen = {};
+			buttons.forEach(function (button) {
+				if (!button || !button.name || seen[button.name]) { return; }
+				seen[button.name] = true;
+				names.push(String(button.name));
+			});
+			card.append($('<div>', {
+				'class': 'stage_remote_library_count',
+				text: stageRemoteT('Codes:') + ' ' + names.length
+					+ (fetched.cached ? ' \u00b7 ' + stageRemoteT('cached') : ''),
+			}));
+			var addAll = $('<button>', {
+				type: 'button', 'class': 'stage_remote_library_add',
+				text: stageRemoteT('Add all') + (target ? ' \u2192 ' + stageRemoteLabel(target, 0) : ''),
+			});
+			addAll.prop('disabled', !ready);
+			addAll.on('click', function () { stageRemoteImport(source.id, [], addAll); });
+			card.append(addAll);
+
+			var list = $('<div>', { 'class': 'stage_remote_library_buttons' });
+			names.forEach(function (name) {
+				var add = $('<button>', {
+					type: 'button', 'class': 'stage_remote_library_button', text: name,
+				});
+				add.prop('disabled', !ready);
+				add.on('click', function () { stageRemoteImport(source.id, [name], add); });
+				list.append(add);
+			});
+			card.append(list);
+		}
+		panel.append(card);
+	});
+	return panel;
+}
+
+function stageRemoteFetchSource(id, button) {
+	button.prop('disabled', true).text(stageRemoteT('Looking up...'));
+	$.ajax({
+		url: '/manager/stage/ir/codes', type: 'GET', dataType: 'json',
+		cache: false, data: { source: id },
+	})
+		.done(function (response) {
+			stageRemoteFetched[id] = (response && response.buttons)
+				? response
+				: { error: (response && response.error) || stageRemoteT('The lookup failed.') };
+			stageRemoteRender();
+		})
+		.fail(function () {
+			stageRemoteFetched[id] = { error: stageRemoteT('The lookup failed.') };
+			stageRemoteRender();
+		});
+}
+
+function stageRemoteImport(sourceId, names, button) {
+	var target = stageRemoteTargetEndpoint();
+	if (!target || !target.configured) {
+		stageRemoteError(stageRemoteT('Choose a configured emitter first.'));
+		return;
+	}
+	button.prop('disabled', true);
+	$.ajax({
+		url: '/manager/stage/ir/codes/import', type: 'POST', dataType: 'json',
+		data: {
+			endpoint: stageRemoteId(target),
+			source: sourceId,
+			names: names.join(','),
+		},
+	})
+		.done(function (response) {
+			if (!response || !response.ok) {
+				stageRemoteError((response && response.error) || stageRemoteT('That did not take.'));
+				button.prop('disabled', false);
+				return;
+			}
+			var saved = Array.isArray(response.saved) ? response.saved.length : 0;
+			var text = stageRemoteT('Added') + ' ' + saved + ' ' + stageRemoteT('codes.');
+			if (Array.isArray(response.errors) && response.errors.length) {
+				text += ' ' + stageRemoteT('Some codes did not save:') + ' ' + response.errors.join('; ');
+			}
+			stageRemoteNotice(text);
+			stageRemoteLoad();
+		})
+		.fail(function (xhr) {
+			var message = '';
+			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
+				message = xhr.responseJSON.error;
+			}
+			stageRemoteError(message || stageRemoteT('The request failed.'));
+			button.prop('disabled', false);
+		});
+}
+
+// The Pico learning bench. A receiver captures a burst and /watch/ir stores it
+// as a pending remote; this waits for the new pending name, then asks for a
+// name and saves it through /save with `from`, which keeps the sequence.
+function stageRemoteLearnPanel() {
+	var receivers = stageRemoteReceivers();
+	if (!receivers.length) { return null; }
+	var panel = $('<section>', { 'class': 'stage_remote_learn_panel' });
+	panel.append($('<h4>', { text: stageRemoteT('Learn with a Pico receiver') }));
+	panel.append($('<p>', {
+		'class': 'stage_remote_learn_note',
+		text: stageRemoteT('Point the old remote at the Pico sensor and press the button. It is captured here, then named and sent by the watch.'),
+	}));
+
+	receivers.forEach(function (endpoint, index) {
+		var id = stageRemoteId(endpoint);
+		var card = $('<div>', { 'class': 'stage_remote_learn_card' });
+		card.append($('<div>', {
+			'class': 'stage_remote_learn_title',
+			text: stageRemoteLabel(endpoint, index),
+		}));
+		var state = stageRemoteLearnState;
+		if (state && state.endpoint === id) {
+			if (state.capture) {
+				card.append(stageRemoteLearnCaptureForm(endpoint, state));
+			}
+			else {
+				card.append($('<div>', {
+					'class': 'stage_remote_learn_wait',
+					text: stageRemoteT('Listening... press a button on the old remote.'),
+				}));
+			}
+			panel.append(card);
+			return;
+		}
+
+		var pins = Array.isArray(endpoint.pins) ? endpoint.pins : [];
+		var pin = $('<select>', { 'class': 'stage_remote_pin' });
+		pins.forEach(function (value) {
+			pin.append($('<option>', { value: String(value), text: String(value) }));
+		});
+		var pinLabel = $('<label>', { 'class': 'stage_remote_field' });
+		pinLabel.append($('<span>', { text: stageRemoteT('Sensor pin') }));
+		pinLabel.append(pin);
+		card.append(pinLabel);
+
+		var ms = $('<input>', {
+			type: 'number', 'class': 'stage_remote_ms',
+			min: 500, max: 10000, step: 500, value: 3000,
+		});
+		var msLabel = $('<label>', { 'class': 'stage_remote_field' });
+		msLabel.append($('<span>', { text: stageRemoteT('Listen for (ms)') }));
+		msLabel.append(ms);
+		card.append(msLabel);
+
+		var learn = $('<button>', {
+			type: 'button', 'class': 'stage_remote_learn_button',
+			text: stageRemoteT('Learn a button'),
+		});
+		learn.on('click', function () {
+			stageRemoteLearnStart(endpoint, pin.val(), ms.val(), learn);
+		});
+		card.append(learn);
+		panel.append(card);
+	});
+	return panel;
+}
+
+function stageRemoteLearnCaptureForm(endpoint, state) {
+	var form = $('<div>', { 'class': 'stage_remote_learn_capture' });
+	form.append($('<div>', {
+		'class': 'stage_remote_learn_heard',
+		text: stageRemoteT('Heard a signal. Name it:'),
+	}));
+	var input = $('<input>', {
+		type: 'text', 'class': 'stage_remote_name',
+		value: state.capture.name || '', maxlength: 100,
+	});
+	form.append(input);
+
+	var save = $('<button>', {
+		type: 'button', 'class': 'stage_remote_save_button', text: stageRemoteT('Save'),
+	});
+	save.on('click', function () {
+		var value = stageRemoteTrim(input.val());
+		if (!value) {
+			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
+			return;
+		}
+		stageRemotePost('/manager/stage/ir/save', {
+			endpoint: stageRemoteId(endpoint),
+			name: value,
+			from: state.capture.name,
+			pin: state.capture.pin,
+		}, function () {
+			stageRemoteLearnState = null;
+			stageRemoteLoad();
+		});
+	});
+	form.append(save);
+
+	var discard = $('<button>', {
+		type: 'button', 'class': 'stage_remote_delete_button', text: stageRemoteT('Discard'),
+	});
+	discard.on('click', function () {
+		stageRemotePost('/manager/stage/ir/delete', {
+			endpoint: stageRemoteId(endpoint),
+			name: state.capture.name,
+		}, function () {
+			stageRemoteLearnState = null;
+			stageRemoteLoad();
+		});
+	});
+	form.append(discard);
+	return form;
+}
+
+function stageRemoteLearnStart(endpoint, pin, ms, button) {
+	var before = {};
+	(endpoint.remotes || []).forEach(function (remote) {
+		if (remote && remote.name) { before[String(remote.name)] = true; }
+	});
+	button.prop('disabled', true);
+	stageRemotePost('/manager/stage/ir/learn', {
+		endpoint: stageRemoteId(endpoint), pin: pin, ms: ms,
+	}, function () {
+		stageRemoteLearnState = {
+			endpoint: stageRemoteId(endpoint),
+			pin: pin,
+			ms: ms,
+			before: before,
+			capture: null,
+			stopAt: Date.now() + (Number(ms) || 3000) + 3500,
+			timer: null,
+		};
+		stageRemoteRender();
+		stageRemoteLearnPoll();
+	});
+}
+
+function stageRemoteLearnPoll() {
+	var state = stageRemoteLearnState;
+	if (!state || state.capture) { return; }
+	if (Date.now() > state.stopAt) {
+		stageRemoteLearnState = null;
+		stageRemoteError(stageRemoteT('No signal was heard. Try again.'));
+		stageRemoteRender();
+		return;
+	}
+	$.ajax({ url: '/manager/stage/ir', type: 'GET', dataType: 'json', cache: false })
+		.done(function (response) {
+			if (!response || !response.ok || !Array.isArray(response.endpoints)) { return; }
+			stageRemoteData = response;
+			var endpoint = stageRemoteEndpointById(state.endpoint);
+			var remotes = (endpoint && Array.isArray(endpoint.remotes)) ? endpoint.remotes : [];
+			var capture = null;
+			remotes.forEach(function (remote) {
+				if (capture || !remote || !remote.pending || !remote.name) { return; }
+				if (!state.before[String(remote.name)]) { capture = remote; }
+			});
+			if (capture) {
+				state.capture = { name: String(capture.name), pin: capture.pin };
+				stageRemoteRender();
+				return;
+			}
+			state.timer = setTimeout(stageRemoteLearnPoll, 700);
+		})
+		.fail(function () {
+			state.timer = setTimeout(stageRemoteLearnPoll, 700);
+		});
+}
+
+// ---------------------------------------------------------------- endpoints
+
+function stageRemoteEndpointSection(endpoints) {
+	var section = $('<section>', { 'class': 'stage_remote_endpoints' });
+	section.append($('<h4>', { text: stageRemoteT('Endpoints and stored remotes') }));
+	endpoints.forEach(function (endpoint, index) {
+		section.append(stageRemoteCard(endpoint, index));
+	});
+	return section;
 }
 
 function stageRemoteCard(endpoint, index) {
@@ -210,26 +779,14 @@ function stageRemoteCard(endpoint, index) {
 	}
 
 	var pins = (endpoint && Array.isArray(endpoint.pins)) ? endpoint.pins : [];
-	if (endpoint && endpoint.configured && !error) {
-		// A receiver learns; a blaster cannot, so it offers the raw-code form
-		// instead. The watch is emitter-only, and this is how a known code or a
-		// code copied from another house reaches it without a receiver.
-		if (endpoint.kind === 'receiver') {
-			card.append(stageRemoteLearnForm(endpoint, id, pins));
-		}
-		else if (endpoint.kind === 'blaster') {
-			card.append(stageRemoteCodeForm(id, pins));
-		}
-	}
-
-	var learned = stageRemoteLearned[id];
-	if (learned && learned.seq !== undefined && learned.seq !== null) {
-		card.append(stageRemoteSaveForm(id, learned));
+	// A blaster keeps the manual form: a pasted raw sequence or a NEC address
+	// and command from a chart. A receiver is learned in the bench above.
+	if (endpoint && endpoint.kind === 'blaster' && endpoint.configured && !error) {
+		card.append(stageRemoteCodeForm(id, pins));
 	}
 
 	var remotes = (endpoint && Array.isArray(endpoint.remotes)) ? endpoint.remotes : [];
 	card.append(stageRemoteRemotes(id, remotes, !!error));
-
 	return card;
 }
 
@@ -249,38 +806,6 @@ function stageRemoteEndpointError(endpoint, label) {
 	return '';
 }
 
-function stageRemoteLearnForm(endpoint, id, pins) {
-	var form = $('<div>', { 'class': 'stage_remote_learn' });
-
-	var pin = $('<select>', { 'class': 'stage_remote_pin' });
-	pins.forEach(function (value) {
-		pin.append($('<option>', { value: String(value), text: String(value) }));
-	});
-	var pinLabel = $('<label>', { 'class': 'stage_remote_field' });
-	pinLabel.append($('<span>', { text: stageRemoteT('Pin') }));
-	pinLabel.append(pin);
-	form.append(pinLabel);
-
-	var ms = $('<input>', {
-		type: 'number', 'class': 'stage_remote_ms',
-		min: 100, max: 10000, step: 100, value: 3000,
-	});
-	var msLabel = $('<label>', { 'class': 'stage_remote_field' });
-	msLabel.append($('<span>', { text: stageRemoteT('Receive for (ms)') }));
-	msLabel.append(ms);
-	form.append(msLabel);
-
-	var learn = $('<button>', {
-		type: 'button', 'class': 'stage_remote_learn_button', text: stageRemoteT('Learn'),
-	});
-	learn.on('click', function () {
-		stageRemoteLearn(id, pin.val(), ms.val());
-	});
-	form.append(learn);
-
-	return form;
-}
-
 // A blaster has no receiver, so it cannot learn. A person can still name a raw
 // sequence (the comma-separated microseconds an alarm clock learns or a code
 // list gives) and store it here, or give a NEC address and command from a
@@ -297,7 +822,6 @@ function stageRemoteCodeForm(id, pins) {
 
 	var pin = (pins && pins.length) ? pins[0] : undefined;
 
-	// The raw sequence path: paste the microseconds and save them unchanged.
 	var raw = $('<div>', { 'class': 'stage_remote_code_raw' });
 	var code = $('<input>', {
 		type: 'text', 'class': 'stage_remote_code_input',
@@ -327,7 +851,6 @@ function stageRemoteCodeForm(id, pins) {
 	raw.append(save);
 	form.append(raw);
 
-	// The NEC path: an address and command from a code chart, built server-side.
 	var nec = $('<div>', { 'class': 'stage_remote_code_nec' });
 	var address = $('<input>', {
 		type: 'number', 'class': 'stage_remote_nec_address',
@@ -397,35 +920,6 @@ function stageRemoteCodeField(label, input) {
 	field.append($('<span>', { text: label }));
 	field.append(input);
 	return field;
-}
-
-function stageRemoteSaveForm(id, learned) {
-	var form = $('<div>', { 'class': 'stage_remote_save' });
-	var name = $('<input>', {
-		type: 'text', 'class': 'stage_remote_name',
-		placeholder: stageRemoteT('Name this remote'), maxlength: 100,
-	});
-	form.append(name);
-
-	var save = $('<button>', {
-		type: 'button', 'class': 'stage_remote_save_button', text: stageRemoteT('Save'),
-	});
-	save.on('click', function () {
-		var value = String(name.val() || '').replace(/^\s+|\s+$/g, '');
-		if (!value) {
-			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
-			return;
-		}
-		stageRemotePost('/manager/stage/ir/save', {
-			endpoint: id, name: value, seq: learned.seq, pin: learned.pin,
-		}, function () {
-			delete stageRemoteLearned[id];
-			stageRemoteLoad();
-		});
-	});
-	form.append(save);
-
-	return form;
 }
 
 function stageRemoteRemotes(id, remotes, disabled) {

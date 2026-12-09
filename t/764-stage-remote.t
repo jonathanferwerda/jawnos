@@ -50,7 +50,9 @@ like($js, qr{'/manager/stage/ir/delete'}, 'and /manager/stage/ir/delete');
 like($js, qr/endpoint:\s*endpointId/, 'each write names the endpoint');
 like($js, qr/\bpin:\s*pin\b/, 'learn and save carry the pin');
 like($js, qr/\bms:\s*ms\b/, 'learn carries the duration');
-like($js, qr/seq:\s*learned\.seq/, 'save carries the learned sequence');
+like($js, qr/from:\s*state\.capture\.name/, 'save renames the pending capture with from');
+like($js, qr/stageRemoteLearnPoll/, 'the learn bench polls for the capture');
+like($js, qr/remote\.pending/, 'and looks for a pending remote');
 like($js, qr/\bname:\s*name\b/, 'save, send and delete carry the remote name');
 
 # A blaster cannot learn; it offers a raw-code form instead.

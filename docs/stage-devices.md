@@ -11,12 +11,17 @@ roadmap remains the design, and this file records what is built.
 - `lib/JawnOS/Stage/Driver.pm` — the closed driver contract, the IR driver and
   the first receiver/engine driver (`sound`).
 - `lib/JawnOS/Stage/Dsp.pm` — the compiled mode → engine master-rack plan.
+- `lib/JawnOS/Stage/Codes.pm` — the online remote-code catalogue, the IRDB
+  CSV/LIRC XML parsers and the import into named remotes.
 - `lib/JawnOS/Stage/Alias.pm` — the deterministic scene alias/referent index.
 - `GET /manager/stage/devices`, `POST /manager/stage/device`,
   `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
   page listing devices.
+- `GET /manager/stage/ir`, `POST /manager/stage/ir/{learn,save,send,delete}`,
+  `GET /manager/stage/ir/codes` and `POST /manager/stage/ir/codes/import`, with
+  the Remote pill's right-hand handset, online code library and Pico learn bench.
 - `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`,
-  `t/751-stage-dsp.t` and `t/752-stage-dsp-arming.t`.
+  `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t` and `t/774-stage-codes.t`.
 
 `docs/stage-dsp.md` is the companion for the mode/DSP mapping and the ownership
 rule.
@@ -244,6 +249,53 @@ false), or an unsupported driver returns `ok => 0` with a named error. The
 result also carries the step type, the device, the capability and any remotes
 already sent.
 
+### The online code library and the learning bench
+
+`JawnOS::Stage::Codes` is the Remote pill's code library. A curated catalogue
+names a public source file; the page asks for a source id, never a URL, so a
+request cannot point the house's HTTP client at another host. Two sources are
+catalogued:
+
+| Source id | Brand / kind | Public source | NEC address |
+|---|---|---|---|
+| `toshiba_tv` | Toshiba TV | IRDB CSV `codes/Toshiba/TV/64,-1.csv` | 64 |
+| `polaroid_dvp1000` | Polaroid DVP-1000 | LIRC XML `polaroid/DVP-1000.xml` | 32 |
+
+An IRDB row is `functionname,protocol,device,subdevice,function`; a LIRC
+`<code>` carries `<decoding protocol="NEC" device=".." subdevice=".."
+obc="..">`. Both parsers keep only NEC rows, use `device` (and a non-negative
+`subdevice`) as the address and `function`/`obc` as the command, and map the
+source's own button names onto the handset's names (`POWER`/`KEY_POWER` →
+`Power`, `VOLUME +`/`KEY_VOLUMEUP` → `Volume Up`, `ENTER` → `OK`, `EXIT` →
+`Back`, the cursor codes → `Up`/`Down`/`Left`/`Right`, digits unchanged). A
+button with no canonical match keeps a readable label and is still importable
+from the endpoint list. The parsed set is cached for an hour in the worker; a
+failed fetch or an empty parse is a named error with no buttons.
+
+`POST /manager/stage/ir/codes/import` takes an endpoint, a source id and an
+optional comma-separated `names` list (empty means the whole source) and saves
+each button as an ordinary named remote. The NEC sequence is built by
+`JawnOS::Stage::Remote::stage_ir_nec_seq`, the same frame the watch firmware
+sends, so a library code, a typed code-chart value and a learned capture all
+replay through the same send path. The endpoint must be a configured blaster:
+an unconfigured watch is refused with its address/chip-id reason rather than
+storing a remote it cannot send.
+
+The Pico bench is the complement for a code no library carries. A receiver
+endpoint (`irrx` pins from the board's operator door or pins report) starts a
+learn window through `/manager/stage/ir/learn`; the board captures the burst and
+POSTs it to `/watch/ir`, which stores it as a pending remote. The page polls the
+endpoint list for the new pending name, asks for a name, and calls
+`/manager/stage/ir/save` with `from` naming the pending entry; the save keeps the
+captured sequence and drops the pending name. A blaster cannot learn, so it
+keeps the raw-sequence and NEC forms.
+
+The handset itself is a right-hand remote: a forearm and a watch are drawn
+behind it, the keys are the canonical names above, and a key is enabled only
+when its remote is stored on the selected emitter. The emitter defaults to a
+configured watch, then to any configured blaster; the watch is the wrist that
+sends the IR.
+
 ### The sound driver
 
 A `sound` device is a receiver, amp or speaker the machine's own audio stack can
@@ -383,6 +435,13 @@ and runs.
 | `/manager/stage/device` | POST | create/update one device (`device` is a JSON object) |
 | `/manager/stage/device/command` | POST | one capability write (`device`, optional `room`, `capability`, `value`) |
 | `/manager/stage/delete` | POST | delete one record (`kind` = `scene`/`mode`/`device`, `name` or `uuid`, optional `room`) |
+| `/manager/stage/ir` | GET | the IR endpoints, their pins, reachability and stored remotes |
+| `/manager/stage/ir/learn` | POST | start a Pico learn window (`endpoint`, `pin`, `ms`) |
+| `/manager/stage/ir/save` | POST | name a capture or save a raw/NEC code (`endpoint`, `name`, `seq` or `protocol=NEC`/`address`/`command`/`bits`/`repeats`, optional `from`) |
+| `/manager/stage/ir/send` | POST | replay one named remote through a blaster (`endpoint`, `name`) |
+| `/manager/stage/ir/delete` | POST | remove one named remote (`endpoint`, `name`) |
+| `/manager/stage/ir/codes` | GET | the online catalogue, or one source's parsed buttons (`source`) |
+| `/manager/stage/ir/codes/import` | POST | save chosen library buttons on a blaster (`endpoint`, `source`, optional `names`) |
 
 The page lists each stored device's name, room, kind and capabilities, with
 Edit, Command and Delete controls, and says `No devices yet` when the registry is
@@ -419,7 +478,10 @@ board pin or relay, and maps a mode either to the engine's master rack
 (`dsp => 'engine'`) or to the receiver's own preset (`dsp => 'receiver'`). The
 first device records are the Polaroid and Toshiba TVs (IR first, the generic HTTP
 network driver when a set answers), then the peer-hosted endpoints named by host
-(`docs/stage-roadmap.md` §2.3). The next engine-shaped changes are PWM/light cues
-and another vendor adapter behind the same contract. The `stage_device` table and
-its delete/tombstone path have landed; the alias index and the IR driver do not
-need to move.
+(`docs/stage-roadmap.md` §2.3). The Remote pill's online library (Toshiba TV,
+Polaroid DVP-1000) and the Pico learn bench fill the watch's named remotes;
+configuring the watch endpoint (address/chip id, port 3000) is the step that
+lets a scene send reach the set. The next engine-shaped changes are PWM/light
+cues and another vendor adapter behind the same contract. The `stage_device`
+table and its delete/tombstone path have landed; the alias index and the IR
+driver do not need to move.

@@ -18,6 +18,8 @@ sub routes {
 		[53110, 'post', '/manager/stage/ir/save',        'action_53110'],
 		[53111, 'post', '/manager/stage/ir/send',        'action_53111'],
 		[53112, 'post', '/manager/stage/ir/delete',      'action_53112'],
+		[53113, 'get',  '/manager/stage/ir/codes',       'action_53113'],
+		[53114, 'post', '/manager/stage/ir/codes/import', 'action_53114'],
 	);
 }
 

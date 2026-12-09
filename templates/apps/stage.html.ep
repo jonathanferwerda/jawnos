@@ -85,6 +85,100 @@
 	#stage .stage_mixer_knob .knob.is_disabled { opacity: .4; cursor: var(--jawnos-cursor-not-allowed, not-allowed); }
 	#stage .stage_mixer_knob_control { display: none; }
 	.stage_mixer_knob_readout { position: absolute; display: none; z-index: 70000; padding: 1px 6px; background: var(--accent); color: var(--accent-ink, #fff); border-radius: 4px; font-size: 12px; pointer-events: none; }
+	/* The Remote pill: a right-hand handset held against the right edge, with a
+	   forearm and watch behind it. Every rule is scoped to Stage. */
+	#stage .stage_remote_handset_wrap { position: relative; display: flex; justify-content: flex-end; align-items: flex-end; min-height: 560px; padding: 8px 6px 18px; overflow: hidden; }
+	#stage .stage_remote_arm { position: absolute; right: -24px; bottom: -12px; width: min(430px, 72%); height: 100%; pointer-events: none; }
+	#stage .stage_remote_handset { position: relative; z-index: 2; width: 252px; max-width: 76vw; padding: 13px 14px 11px; border-radius: 30px; background: linear-gradient(160deg, #3a3f47 0%, #23262b 46%, #141619 100%); border: 1px solid #0b0c0e; box-shadow: 0 24px 42px rgba(0,0,0,.42), inset 0 1px 0 rgba(255,255,255,.16); color: #f4f5f7; }
+	#stage .stage_remote_handset_brand { font-size: 9px; letter-spacing: .16em; text-transform: uppercase; opacity: .62; text-align: center; margin-bottom: 7px; }
+	#stage .stage_remote_screen { border-radius: 8px; padding: 7px 9px; margin-bottom: 10px; background: linear-gradient(180deg, #10231c, #0b1713); border: 1px solid #06100c; box-shadow: inset 0 1px 0 rgba(255,255,255,.06); }
+	#stage .stage_remote_screen_title { font-size: 12px; font-weight: 700; color: #9fe0bd; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+	#stage .stage_remote_screen_sub { font-size: 9px; color: #79b99a; line-height: 1.25; margin-top: 2px; }
+	#stage .stage_remote_target { width: 100%; margin-bottom: 9px; font: inherit; font-size: 11px; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); background: #23262b; color: #f4f5f7; }
+	#stage .stage_remote_keys { display: flex; flex-direction: column; gap: 8px; }
+	#stage .stage_remote_key_row { display: flex; gap: 6px; align-items: stretch; justify-content: center; }
+	#stage .stage_remote_key { appearance: none; flex: 1 1 0; min-width: 0; min-height: 34px; padding: 3px 4px; border: 1px solid rgba(255,255,255,.1); border-radius: 10px; background: linear-gradient(180deg, #454a51, #292c31); color: #f2f3f5; font: inherit; font-size: 10px; font-weight: 600; line-height: 1.1; cursor: var(--jawnos-cursor-pointer, pointer); box-shadow: 0 2px 0 rgba(0,0,0,.55), inset 0 1px 0 rgba(255,255,255,.12); }
+	#stage .stage_remote_key:hover { filter: brightness(1.08); }
+	#stage .stage_remote_key:active, #stage .stage_remote_key.is_sent { transform: translateY(1px); background: linear-gradient(180deg, #5d6b78, #3a4650); box-shadow: inset 0 1px 0 rgba(255,255,255,.2); }
+	#stage .stage_remote_key.is_sent { border-color: var(--runway-good, #2f7d4f); }
+	#stage .stage_remote_key.is_missed { border-color: var(--runway-bad, #b3453f); }
+	#stage .stage_remote_key:disabled { opacity: .34; cursor: var(--jawnos-cursor-not-allowed, not-allowed); box-shadow: none; }
+	#stage .stage_remote_key.is_power { flex: 0 0 46px; background: radial-gradient(circle at 50% 32%, #c45a54, #7d1f1c); border-color: #4a0f0d; font-size: 15px; line-height: 1; }
+	#stage .stage_remote_key.is_ok { background: linear-gradient(180deg, var(--accent, #3b7ddd), color-mix(in srgb, var(--accent, #3b7ddd) 68%, #000)); border-color: color-mix(in srgb, var(--accent, #3b7ddd) 55%, #000); }
+	#stage .stage_remote_key.is_wide { flex: 0 0 52px; }
+	#stage .stage_remote_key.is_slim { min-height: 24px; font-size: 10px; }
+	#stage .stage_remote_rockers { align-items: center; }
+	#stage .stage_remote_rocker { display: flex; flex-direction: column; gap: 2px; flex: 1 1 0; align-items: stretch; }
+	#stage .stage_remote_rocker_label { text-align: center; font-size: 8px; letter-spacing: .08em; text-transform: uppercase; opacity: .6; }
+	#stage .stage_remote_dpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin: 2px auto; width: 128px; }
+	#stage .stage_remote_numbers { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+	#stage .stage_remote_numbers .stage_remote_key.is_number { min-height: 26px; border-radius: 8px; }
+	#stage .stage_remote_spacer { display: block; }
+	#stage .stage_remote_handset_watch { margin-top: 10px; font-size: 9px; text-align: center; opacity: .66; letter-spacing: .04em; }
+	#stage .stage_remote_library,
+	#stage .stage_remote_learn_panel,
+	#stage .stage_remote_endpoints { margin: 14px 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--panel-2, var(--panel)); }
+	#stage .stage_remote_library h4,
+	#stage .stage_remote_learn_panel h4,
+	#stage .stage_remote_endpoints > h4 { margin: 0 0 6px; font-size: 13px; }
+	#stage .stage_remote_library_note,
+	#stage .stage_remote_learn_note { margin: 0 0 10px; font-size: 12px; line-height: 1.35; opacity: .8; }
+	#stage .stage_remote_library_card,
+	#stage .stage_remote_learn_card { padding: 9px 10px; margin-top: 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+	#stage .stage_remote_library_title,
+	#stage .stage_remote_learn_title { font-size: 13px; font-weight: 700; }
+	#stage .stage_remote_library_model { font-size: 11px; opacity: .72; margin-top: 1px; }
+	#stage .stage_remote_library_source { font-size: 11px; line-height: 1.35; opacity: .7; margin: 3px 0 7px; }
+	#stage .stage_remote_library_count { font-size: 11px; opacity: .75; margin: 4px 0; }
+	#stage .stage_remote_library_fetch,
+	#stage .stage_remote_library_add,
+	#stage .stage_remote_learn_button,
+	#stage .stage_remote_save_button,
+	#stage .stage_remote_code_button,
+	#stage .stage_remote_nec_button,
+	#stage .stage_remote_send_button,
+	#stage .stage_remote_delete_button { font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2, var(--panel)); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#stage .stage_remote_library_fetch:disabled,
+	#stage .stage_remote_library_add:disabled,
+	#stage .stage_remote_library_button:disabled { opacity: .45; cursor: var(--jawnos-cursor-not-allowed, not-allowed); }
+	#stage .stage_remote_library_buttons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
+	#stage .stage_remote_library_button { font: inherit; font-size: 11px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#stage .stage_remote_library_fetch,
+	#stage .stage_remote_library_add { margin-top: 6px; }
+	#stage .stage_remote_library_add { margin-left: 6px; }
+	#stage .stage_remote_learn_card { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
+	#stage .stage_remote_learn_card .stage_remote_learn_title { flex: 1 1 100%; }
+	#stage .stage_remote_learn_wait { font-size: 12px; color: var(--runway-good, #2f7d4f); }
+	#stage .stage_remote_learn_capture { flex: 1 1 100%; }
+	#stage .stage_remote_learn_heard { font-size: 12px; font-weight: 600; margin-bottom: 5px; }
+	#stage .stage_remote_learn_capture .stage_remote_name { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; margin-right: 6px; }
+	#stage .stage_remote_field { display: flex; flex-direction: column; gap: 2px; font-size: 11px; opacity: .9; }
+	#stage .stage_remote_field select,
+	#stage .stage_remote_field input { font: inherit; font-size: 12px; padding: 2px 5px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: inherit; }
+	#stage .stage_remote_card { margin-top: 8px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); }
+	#stage .stage_remote_label { margin: 0 0 2px; font-size: 13px; }
+	#stage .stage_remote_meta { font-size: 11px; opacity: .65; }
+	#stage .stage_remote_error_note { font-size: 11px; line-height: 1.35; color: var(--runway-bad, #b3453f); margin-top: 4px; }
+	#stage .stage_remote_code { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+	#stage .stage_remote_code_raw,
+	#stage .stage_remote_code_nec { display: flex; flex-wrap: wrap; gap: 5px; align-items: flex-end; }
+	#stage .stage_remote_code_nec { border-top: 1px dashed var(--line); padding-top: 7px; }
+	#stage .stage_remote_code_input,
+	#stage .stage_remote_code .stage_remote_name,
+	#stage .stage_remote_code_nec input { font: inherit; font-size: 12px; padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: inherit; }
+	#stage .stage_remote_code_input { flex: 1 1 220px; }
+	#stage .stage_remote_remotes { list-style: none; margin: 7px 0 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+	#stage .stage_remote_remote { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; }
+	#stage .stage_remote_remote_name { font-weight: 600; }
+	#stage .stage_remote_remote_facts { font-size: 11px; opacity: .62; }
+	#stage .stage_remote_empty { font-size: 12px; opacity: .65; margin-top: 5px; }
+	#stage .stage_remote_note { font-size: 12px; line-height: 1.35; margin: 4px 0 8px; opacity: .82; }
+	#stage .stage_remote_note.is_error { color: var(--runway-bad, #b3453f); opacity: 1; }
+	@media (max-width: 760px) {
+		#stage .stage_remote_handset_wrap { min-height: 520px; justify-content: center; }
+		#stage .stage_remote_arm { right: -60px; opacity: .7; }
+		#stage .stage_remote_handset { width: 230px; }
+	}
 	</style>
 
 	<div class="stage_pills" role="tablist" aria-label="<%= &subs::ui('Stage sections') %>">
