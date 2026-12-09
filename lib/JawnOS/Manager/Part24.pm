@@ -448,28 +448,53 @@ sub file_type_recognizer($f) {
 	# One extension table for every media caller. The old inline test missed
 	# .jpeg/.webp/.heic/.tif and was case-sensitive, so a phone capture could get
 	# no type at all and the details view skipped it.
+	#
+	# Office formats are a family, not text: the binary containers and PDF are
+	# recognised here so the IDE and Folders can hand them to the read-only
+	# notice. CSV and TSV stay plain text until the Spreadsheet surface lands.
 	my %kind = (
 		img => 'image', snd => 'audio', vid => 'video',
 		pdf => 'pdf', doc => 'document',
 	);
+	my %office_surface = (
+		doc  => 'writer', docx => 'writer', docm => 'writer',
+		dot  => 'writer', dotx => 'writer', odt  => 'writer',
+		xls  => 'sheet',  xlsx => 'sheet',  xlsm => 'sheet',
+		xlt  => 'sheet',  xltx => 'sheet',  ods  => 'sheet',
+		ppt  => 'slides', pptx => 'slides', pptm => 'slides',
+		pps  => 'slides', ppsx => 'slides', odp  => 'slides',
+	);
+	my $name = $f;
+	$name =~ s/\.enc$//i;
+	my ($ext) = $name =~ /\.([A-Za-z0-9]+)$/;
+	$ext = lc $ext if defined $ext;
+	my $surface = defined $ext ? $office_surface{$ext} : undef;
 	my $file_type = $kind{ &subs::media_file_type($f) || '' };
-	$file_type = 'subtitles' if $f =~ /vtt|srt/i;
+	$file_type = 'office' if defined $surface;
+	$surface = 'pdf' if $file_type eq 'pdf';
+	$file_type = 'subtitles' if $file_type ne 'office' && $f =~ /\.(?:vtt|srt)(?:\.enc)?$/i;
 	my $file = {
 		type => $file_type,
 		icon => '/images/decipherable/file.png'
 	};
+	$file->{'surface'} = $surface if defined $surface;
 	if ( -d $f) {
 		$file->{'type'} = 'folder';
 		$file->{'icon'} = '/images/decipherable/folder.png';
+		delete $file->{'surface'};
 	}
 	elsif ($f =~ /\.enc$/i) {
 		# a sealed file wears the extension of what it holds - sealing keeps
 		# it so opening can hand the file back as itself - so a picture inside
 		# can still show itself and open in the images app, which reads it
-		# through /file_open like any other picture; anything else says only
-		# that it is sealed
+		# through /file_open like any other picture; an office file keeps its
+		# type and surface so the notice and the download can unseal it; anything
+		# else says only that it is sealed
 		if ($file_type && $file_type eq 'image') {
 			$file->{'icon'} = '/file_open?file=' . uri_encode $f;
+		}
+		elsif ($file_type eq 'office' || $file_type eq 'pdf') {
+			$file->{'icon'} = '/images/make believe/lock.png';
 		}
 		else {
 			$file->{'type'} = 'encrypted';
@@ -523,13 +548,21 @@ sub ide_opener($data) {
 
 	my $open_tabs = eval { return decode_json $settings->{'open_tabs'} } || {};
 	my $tabs = {};
+	my $tabs_changed = 0;
 	foreach my $f ( keys %{$open_tabs} ) {
-		if ($open_tabs->{$f}->{'status'} eq 'open') {
-			my ($tab,$content,$file) = &ide_file_open($f,'load');
-			$tabs->{$f} = { tab => $tab, content => $content, file => $file};
-
+		next unless ($open_tabs->{$f}->{'status'} || '') eq 'open';
+		my $recognized = &file_type_recognizer($f);
+		if (($recognized->{'type'} || '') eq 'office' || ($recognized->{'type'} || '') eq 'pdf') {
+			# A tab left from before Office files were refused is not text: drop
+			# it instead of restoring an empty editor over a document.
+			delete $open_tabs->{$f};
+			$tabs_changed = 1;
+			next;
 		}
+		my ($tab,$content,$file) = &ide_file_open($f,'load');
+		$tabs->{$f} = { tab => $tab, content => $content, file => $file};
 	}
+	&subs::setting_setter({ app => 'ide', setting => 'open_tabs', value => encode_json($open_tabs) }) if $tabs_changed;
 	# the folders the person had unfolded, so the tree comes back the way they
 	# left it; the client unfolds them from these paths, one level at a time
 	my @open_folders = eval { @{ decode_json( $settings->{'open_folders'} || '[]' ) } };
@@ -562,6 +595,12 @@ sub ide_opener($data) {
 }
 
 sub ide_file_open($file,$source) {
+	# An office file is not text: never read its bytes into the editor. The
+	# route hands it to the read-only notice; this guard is the second lock.
+	my $recognized = &file_type_recognizer($file);
+	if (($recognized->{'type'} || '') eq 'office' || ($recognized->{'type'} || '') eq 'pdf') {
+		return ('','',$file);
+	}
 	my $content = '';
 	# A request path or a stored open-tab key is data, not a command. Read it in
 	# Perl, and only inside this house's home (or the phone's shared store).

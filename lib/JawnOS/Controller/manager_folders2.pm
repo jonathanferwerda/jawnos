@@ -521,6 +521,8 @@ sub action_30651 {
 		$app = 'music';
 	} elsif ($type eq 'video') {
 		$app = 'music';
+	} elsif ($type eq 'office' || $type eq 'pdf') {
+		$app = 'office';
 	} elsif ($type eq 'document' || $type eq 'subtitles') {
 		$app = 'ide';
 	}
@@ -529,7 +531,8 @@ sub action_30651 {
 	# file - opening a photo should offer the rest of the photos beside it, the
 	# way a desktop viewer does; opening a track should queue the album. IDE is
 	# deliberately left alone: each raw file opens its own editor tab, so handing
-	# it a folder's worth would open a folder's worth of editors.
+	# it a folder's worth would open a folder's worth of editors. Office is one
+	# document too; its notice names the file the person picked.
 	my @chosen = grep { ($_->{'type'} || '') eq $type } @{ $folders->{'selected'} || [] };
 	my $first = $folders->{'path'};
 	$first = $chosen[0]->{'path'} if (!defined $first || !length $first) && scalar @chosen;
@@ -537,6 +540,13 @@ sub action_30651 {
 		my @front = grep { $_->{'path'} eq $first } @chosen;
 		@chosen = ( @front, grep { $_->{'path'} ne $first } @chosen );
 		@chosen = ( { path => $first, type => $type }, @chosen ) unless scalar @front;
+	}
+	# A listing made before Office existed can still hand us type `document`
+	# for a .docx. Reclassify the first file, so a stale window cannot send a
+	# binary document to the text editor.
+	my $recognized = (defined $first && length $first) ? &file_type_recognizer($first) : {};
+	if (($recognized->{'type'} || '') eq 'office' || ($recognized->{'type'} || '') eq 'pdf') {
+		$app = 'office';
 	}
 	# The folder these files came from is the album the gallery shows behind the
 	# photo, so name it the way Folders names that folder.
@@ -583,7 +593,12 @@ sub action_30651 {
 	}
 	# `target` is the file the person picked: the gallery opens it in the viewer
 	# with this folder's photos behind it, so closing it lands on the album.
-	my $returner = { raw_files => $raw_files, files => $files, app => $app, target => ($first // ''), album => $album };
+	my $returner = {
+		raw_files => $raw_files, files => $files, app => $app,
+		target => ($first // ''), album => $album,
+		office_surface => $recognized->{'surface'} || '',
+		office_type => $recognized->{'type'} || ''
+	};
 
 
 	$c->render(json => $returner);

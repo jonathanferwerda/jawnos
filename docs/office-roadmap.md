@@ -1,0 +1,620 @@
+# Office — Writer, Spreadsheet and Presentation — roadmap
+
+**Status:** under way, 2026-12-08. Phase 0 (safety, dispatch and the read-only notice) is in
+the tree; Phase 1 is next.
+**Entry point:** `docs/roadmap.md`.
+**Settled:** one Office app with three surfaces; house-native documents are the editable unit;
+OOXML, ODF, CSV and PDF are import/export formats; only house documents and trusted
+appointment-attached files may enter the editor; loose files, uploads and email attachments open
+read-only; desktop and phone both matter; sheet formulas recalculate; PDF belongs to Presentation.
+
+## 1. The promise
+
+Open a Word file, see it as it is, edit it in a house-native Writer, and write it back to `.docx`
+without surprising the person. Do the same for workbooks and slide decks. Create new documents in
+Office. Never open an untrusted file in an editor, and never write over a file the house did not
+make.
+
+The hard part is not parsing `.docx`; it is **round-tripping it without damaging it**. This
+roadmap therefore separates the two jobs that “the IDE does Word docs” hides:
+
+- **Reading and viewing** — render an existing file faithfully enough to recognise it, in a
+  sandbox, with no write path.
+- **Editing** — operate on a document model JawnOS owns, then export a fresh `.docx`/`.xlsx`/`.pptx`.
+  The original file is an input, not the editing surface.
+
+## 2. What exists today
+
+| Area | What is in the tree | What Office still needs |
+|---|---|---|
+| Container detection | `lib/JawnOS/Domain/Note.pm:199-277` already distinguishes OOXML Word/Excel/PowerPoint, ODF, iWork, legacy OLE2 and macro-enabled variants. | Use the verdict to classify, refuse and choose a surface. |
+| File types | `lib/JawnOS/Manager/Part24.pm:446-452` now returns `office` plus a `surface` (`writer`/`sheet`/`slides`) for the binary family and `pdf` for PDF; `lib/JawnOS/Controller/manager_folders2.pm:518-526` dispatches them to Office. `lib/JawnOS/Domain/Archive.pm:929` and `lib/JawnOS/Domain/Warehouse.pm:548` keep the older document words. | One owner for extension → type → app; the Office surfaces and read-only rules. |
+| IDE | `templates/ide.html.ep:138-141`, `public/js/manager/ide.js`, `public/js/manager/ide_code.js`. Phase 0 refuses the binary family and PDF in `ide_file_open` and in the text Save before `read_file` (`lib/JawnOS/Manager/Part24.pm:564`, `lib/JawnOS/Controller/manager_misc10.pm:262-280`) and hands them to one read-only notice. | The Office editor; the IDE stays the code editor. |
+| Editor | `perl/help/topics_apps.pl:342-352`; a block-based article surface with styles, media blocks and a page. | A reference for Writer’s block model, not a dependency; articles stay articles. |
+| Files and attachments | Appointment files are JSON in `appointments.file`; Folders and the IDE tree list loose paths; the upload renamer uses `document_location` (`lib/JawnOS/Domain/File.pm:1153`). | A document record, revisions, managed exports, and a trust gate. |
+| Privacy | `subs::app_private_now`, the media padlock, `seal_file` / `sealed_file_open` (`lib/JawnOS/Domain/Note.pm`). | Private documents wear the same lock and sealing. |
+| Sync | `subs::sync_table_list` discovers any table carrying `server_time` (`lib/JawnOS/Domain/Backup.pm:1479-1491`); `ost` drives the merge. | New tables carry both; conflicts keep a losing copy. |
+| PDF | `lib/JawnOS/PDF.pm` writes PDFs without an external tool; `pdftoppm`/Ghostscript are optional on the print path. | A browser viewer and a page-layout exporter; PDF editing is not a goal. |
+| Client libraries | jQuery, three.js and js-dos are vendored and documented in `docs/THIRD-PARTY.md`. | Vendor permissive office parsers/renderers; keep the server a byte store. |
+| Indexes and tests | `t/58` routes, `t/11` help, `t/54` helpers, `t/99` untested files, `t/63` JS parts. | New tests for dispatch, storage, import/export and formulas. |
+
+**Phase 0 is in the tree (2026-12-08).** `file_type_recognizer` classifies the binary office family
+and PDF with a surface; the IDE route returns `open_app => 'office'` without reading bytes;
+`ide_file_open` and the text Save refuse them; Folders maps `office`/`pdf` to Office and
+reclassifies a stale listing; IDE and Folders share `jawnosOfficeReadOnly` (Download, Open with,
+and a sealed-file path back to Folders). `t/office-phase0.t` is the evidence.
+
+Still missing: the Office app, the document model, its tables, the import/export libraries, the
+binary save path, the trust gate, and a phone layout.
+
+## 3. Product decisions
+
+### 3.1 One app, three surfaces
+
+The app id is `office`, the visible name is **Office**. It opens one window with three surfaces:
+
+- **Writer** — pages and blocks.
+- **Spreadsheet** — workbooks and cells.
+- **Presentation** — slides, and PDFs as read-only pages.
+
+The surfaces share the toolbar, the document picker, the trust banner, Save, Export, revisions and
+the Coding agent mount. Heavy parsers and the grid load only when a surface needs them.
+
+The IDE and Folders dispatch to Office; they do not grow a second editor. The IDE keeps its tab
+strip and file tree if the person wants one workbench, but the document surface behind a tab is
+Office’s.
+
+### 3.2 House-native is the editable unit
+
+An Office **document** is a record in the house, not a path on disk. Its canonical form is the
+house model (JSON): blocks, cells, slides, styles and assets with stable ids. `.docx`, `.xlsx`,
+`.pptx`, `.odt`, `.ods`, `.csv` and `.pdf` are boundaries:
+
+- **Import** reads a file once, in a sandbox, and builds a house document. It reports what was
+  preserved, converted and dropped.
+- **Export** builds a fresh file from the model. It never patches the original in place.
+- **The original is preserved.** Replacing an appointment attachment is an explicit press and
+  keeps the previous export as a revision.
+
+This is what makes “edit my Word files here” safe: the person edits a house document that came
+from the file, and the file is written only by an export the person asked for.
+
+### 3.3 Trust: what may be edited
+
+Trust is about **provenance**, not about the file extension. The rule is deliberately simple:
+
+| Source | Default | How it becomes editable |
+|---|---|---|
+| A document created in Office | **editable** | It is already a house document. |
+| A file attached to an appointment (`appointments.file`) | **editable via Edit a copy** | **Edit a copy** opens a house document linked to that appointment; Save exports a new revision. **Replace attachment** is a separate, confirmed press. The raw file is never written in place. |
+| A loose file under home or `/sdcard`, seen in Folders or the IDE tree, with no appointment | **read-only** | **Import into Office** creates a house document; the file is untouched. |
+| An upload, a download, or a file handed over by a browser | **read-only** | Import into Office. |
+| An email attachment (`mailbox.attachments`) | **read-only** | Import into Office. |
+| A file on another machine / a peer | **read-only** | Import on the machine holding it, or copy it here first. |
+| A PDF | **read-only** | Never edited in v1. Presentation views it and exports PDFs. |
+| A legacy binary `.doc/.xls/.ppt`, a macro-enabled `.docm/.xlsm/.pptm`, an encrypted file | **read-only** | Convert externally, or import only when a safe parser can read it. |
+
+Appointment-attached files are trusted enough to open in the editor in one press; the editor still
+works on a linked house document, and the raw file is written only by an export the person asks
+for.
+
+Provenance is sticky: a file marked as an email attachment, an upload or a download stays read-only
+even when it is later attached to an appointment; attaching it does not launder its source. Import
+into Office is the way to edit it.
+
+Read-only does **not** mean “useless”: the preview renders it, and Import is always available. It
+means the raw file is never written by the editor. The import itself is sandboxed and reports
+what it could not carry.
+
+### 3.4 Formats by surface
+
+| Surface | Import | Edit | Export |
+|---|---|---|---|
+| Writer | `.docx`; `.odt` later; `.txt`/`.md` as plain text | House document | `.docx`; `.odt` later; PDF later |
+| Spreadsheet | `.csv`, `.tsv`, `.xlsx`; `.ods` later | House workbook, formulas recalculated | `.csv`, `.xlsx`; `.ods` later |
+| Presentation | `.pptx`; `.pdf` as pages | House deck; PDF read-only | `.pptx`; PDF export |
+| Any | macro-enabled and legacy binary | Preview only | Never |
+
+PDF sits in Presentation. It is a **read-only page format** there: view it, and export a deck or
+document to PDF. Editing or annotating a PDF is a later question, not v1.
+
+## 4. The model
+
+### 4.1 Common document record
+
+Every kind shares a small envelope:
+
+```
+office_document(
+  uuid, kind, title, status, visibility, owner, person,
+  source, source_uuid, appointment_uuid, version,
+  model (JSON), created, modified, timestamp, server_time, device, ost
+)
+```
+
+- `kind` is `writer`, `sheet` or `slides`.
+- `model` is versioned JSON (`schema` integer) and migrated on read.
+- `source` names where it came from (`new`, `file`, `attachment`, `email`, `import`), and
+  `source_uuid` / `appointment_uuid` keep the link without making the raw file the document.
+- The document is the unit of locking, sharing, export and revision. A raw attachment is not.
+
+Every create, open, save, import and export also files an `office` appointment, so the timeline,
+rollups, search and the Guide see the activity like any other app.
+
+### 4.2 Writer
+
+A block document with stable block ids and inline runs:
+
+- Paragraphs, headings, body, quote, caption, code.
+- Inline bold, italic, underline, strike, superscript, subscript, links.
+- Bulleted and numbered lists; nesting.
+- Tables with header rows, column widths and merged cells.
+- Images (inline and floating), with alt text and a stored asset id.
+- Page setup: size, orientation, margins, page breaks, headers and footers.
+- Sections and columns later; footnotes, comments and tracked changes later.
+
+The Editor app’s block model is the closest existing surface and should be read before designing
+this one, but Writer must not depend on the `magazine` table or the article lifecycle.
+
+### 4.3 Spreadsheet
+
+A workbook of sheets:
+
+- Cell: value, formula, style, number format, comment, hyperlink.
+- Sheet: name, order, row/column sizes, hidden rows/columns, frozen panes, merged ranges.
+- Workbook: named ranges, active sheet, calculation mode.
+- Formula engine: dependency graph, recalculation, cycle detection, error values.
+- Charts and pivot tables are placeholders in v1 (preserved as images where the importer can
+  render them); full chart editing is later.
+
+The grid is virtualised: only visible rows and columns exist in the DOM. Large workbooks parse
+and recalculate in a Web Worker, not on the UI thread.
+
+### 4.4 Presentation and PDF
+
+A deck of slides:
+
+- Slide: layout, background, shapes (text box, image, table, placeholder), speaker notes.
+- Deck: theme colours and fonts, slide size, slide order.
+- Presentation mode: full-screen, keyboard and touch navigation, presenter notes.
+- Animations, transitions, SmartArt and embedded video are converted or dropped in v1, and the
+  import report says so.
+
+PDF is a read-only page surface in the same app: open a PDF, page through it, and export Writer
+or Presentation pages to PDF. No PDF editing, form filling or annotation in v1.
+
+### 4.5 Assets
+
+Embedded images and other media are stored as house files with stable ids and referenced from the
+model; they are not base64 blobs inside the JSON. Export inlines them into the target file.
+External image URLs are never fetched; the import report names them. Assets are garbage-collected
+when no revision references them.
+
+## 5. Storage, sync and privacy
+
+### 5.1 Tables
+
+Three new tables, each carrying `server_time` and `ost` so the sync rail discovers them:
+
+- `office_document` — one row per document; the current model and its envelope.
+- `office_revision` — append-only snapshots: `document_uuid`, `version`, `summary`, `model`,
+  `export_path`, `timestamp`, `server_time`, `ost`.
+- `office_asset` — `uuid`, `document_uuid`, `file`, `mime`, `size`, `sha256`, `timestamp`,
+  `server_time`, `ost`.
+
+The same `CREATE TABLE IF NOT EXISTS` statements go in three places, following Stage’s pattern
+(`lib/JawnOS/Stage/Store.pm:52-98`): `database/schema.sql`, `lib/JawnOS/Domain/Migrations.pm`, and
+the Office store’s lazy create. A database built before this change gets the tables on first boot.
+
+### 5.2 Exports
+
+Exports land under the existing `document_location` setting (the upload renamer already uses it,
+`lib/JawnOS/Domain/File.pm:1153`), in an `Office` folder:
+
+```
+<document_location>/Office/<title>-<version>.<ext>
+```
+
+The server chooses the path; the request never supplies one. A write is temp-file + rename with
+mode 0600, the same rule `Note.pm:189-195` uses. A private document exports sealed (`.enc`) with
+the existing `seal_file`. The export is recorded on the revision and, when the person asks, added
+to the appointment’s `file` JSON.
+
+### 5.3 Privacy
+
+Office is an app like any other for visibility: `app_private_now` and the media padlock decide
+whether the window draws. A locked Office window shows only the padlock. No preview, thumbnail or
+public-homepage path may read a private document. Model JSON and asset bytes stay out of logs;
+log the uuid, kind and size.
+
+If the house’s at-rest policy requires sealing database payloads, seal `model` with the house key
+through the existing `subs` sealing helpers (`lib/JawnOS/Domain/Crypt.pm`,
+`lib/JawnOS/Domain/Note.pm`); do not invent a second key path.
+
+### 5.4 Sync and conflicts
+
+Documents and revisions sync like any table. Assets sync as files through the existing file
+relay/CloudSync path, not inside the row.
+
+Two devices saving the same revision is a real case. The rule:
+
+- `office_document.version` is monotonic per document.
+- A save carries the version it read. A save against a stale version is refused and offers
+  **reload** or **keep my copy as a separate conflict revision**.
+- The losing model is never discarded. It becomes a `.conflict-<uuid>` revision, the same spirit
+  as CloudSync’s `.conflict` file.
+- Retention keeps the last 50 revisions by default, with an older revision kept when it is named
+  by an export or an appointment attachment.
+
+## 6. Import, export and the fidelity contract
+
+### 6.1 Import
+
+Import is a one-way, sandboxed conversion:
+
+1. Read the bytes on the server only inside the allowed roots; no path from the request reaches a
+   shell or an unsanitised filesystem call.
+2. Classify the container (ZIP/OLE/plain) and refuse encrypted, malformed or over-limit files.
+3. Parse in a Web Worker: no network, no external entities, no macros, no external relationships.
+4. Build the house model; store embedded assets as house files.
+5. Write revision 1 and an import report: **preserved**, **converted**, **dropped**, **refused**.
+
+The report is shown before the person starts editing. A large import can be cancelled; the
+partial document is discarded.
+
+### 6.2 Export
+
+Export is a fresh generation, never a patch:
+
+1. Recalculate any dirty formulas.
+2. Inline assets.
+3. Write the target format from the model.
+4. Verify the file opens (a header/container check at minimum) and record its size and sha256.
+5. Add a revision and, when asked, replace the appointment attachment after keeping the old export.
+
+The original file is never the write target. “Replace attachment” is the only operation that
+changes what an appointment points at, and it is a second, confirmed press.
+
+### 6.3 The fidelity contract
+
+The contract is the product. It is a table in the Help topic and a fixture test set, and it says
+what the person should expect.
+
+**Writer — preserved:** paragraph text and headings, inline bold/italic/underline/strike/super/sub,
+links, bulleted and numbered lists, tables with header rows and column widths, images, page size,
+orientation, margins, page breaks, headers and footers.
+
+**Writer — converted (reported):** fonts substituted when missing, theme colours mapped to the
+house palette, SmartArt and charts rendered as images or blocks, text boxes turned into blocks,
+tracked changes flattened to the accepted view, comments carried as document notes where the
+model can hold them.
+
+**Writer — dropped (reported):** macros/VBA, embedded OLE objects, external relationships,
+digital signatures, custom XML, complex fields (page/date fields keep their last text), equations
+rendered as images or text, 3D and drawing objects the exporter cannot place.
+
+**Spreadsheet — preserved:** cell values, supported formulas, number formats, fonts/fills/borders,
+merged cells, row/column sizes, freeze panes, sheet names and order, named ranges, hyperlinks.
+
+**Spreadsheet — converted (reported):** charts as images or placeholders, pivot tables as values,
+conditional formatting and data validation where the supported subset covers them.
+
+**Spreadsheet — dropped (reported):** macros, external links and queries, unsupported array and
+dynamic-array formulas, 3D references, embedded objects, sheet protection.
+
+**Presentation — preserved:** slide order, text, images, tables, speaker notes, theme colours and
+fonts.
+
+**Presentation — converted (reported):** layouts simplified to the house layouts, charts as
+images, SmartArt as text/shapes, embedded video as a placeholder.
+
+**Presentation — dropped (reported):** animations, transitions, macros, external links, unusual
+masters and 3D objects.
+
+**Refused:** password-protected or encrypted office files, macro-enabled files as edit sources,
+malformed ZIP/OLE containers, files over the size/cell/page caps, and legacy binary formats as
+edit targets. They remain preview-only or “Open with”.
+
+### 6.4 Formula recalculation
+
+The sheet is a calculator, not a grid of saved text.
+
+- A dependency graph per sheet; edit a cell, recalculate its dependants, detect cycles.
+- Operators, A1 references, ranges, absolute/relative references, cross-sheet references.
+- v1 functions: `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT`, `COUNTA`, `IF`, `AND`, `OR`, `NOT`,
+  `ROUND`, `ABS`, `INT`, `MOD`, `POWER`, `SQRT`, `LEN`, `LEFT`, `RIGHT`, `MID`, `CONCAT`,
+  `CONCATENATE`, `UPPER`, `LOWER`, `TRIM`, `TODAY`, `NOW`, `DATE`, `VLOOKUP`, `INDEX`, `MATCH`.
+  The list is closed and tested; adding a function is a deliberate change.
+- Excel date serials (1900 and 1904), number formats and error values (`#DIV/0!`, `#VALUE!`,
+  `#REF!`, `#NAME?`, `#N/A`).
+- An unknown function keeps its formula text, shows `#NAME?`, and is reported on import/export;
+  it is never silently turned into a value.
+- Formulas are parsed by a closed grammar. They are never evaluated as JavaScript or Perl.
+- Cached values from the file are used for display until the workbook is recalculated; open
+  recalculates in the background, and a **Recalculate** press recalculates everything.
+
+## 7. Security
+
+Office files are untrusted input in a page that holds the house session. The rules are not
+optional:
+
+- Parse in a Web Worker; never on the UI thread.
+- Render converted document HTML in a sandboxed iframe without `allow-same-origin`; the iframe
+  carries no document scripts. The PDF viewer runs PDF.js with PDF JavaScript disabled. No external
+  images, fonts or stylesheets.
+- ZIP limits: entry count, uncompressed size, compression ratio, and a streamed reader. Reject
+  `..`, absolute paths, symlinks and duplicate names. Never extract arbitrary paths.
+- XML: no DTDs, no external entities, size and depth caps. A parser that resolves entities is not
+  acceptable.
+- Macros are never imported or executed. Macro-enabled files are preview-only.
+- File writes use `path_is_under` + `O_NOFOLLOW`, server-chosen paths, temp-file + rename and
+  mode 0600.
+- Routes use the normal session and the existing CSRF/auth patterns; there is no public Office
+  route.
+- Per-request caps: file size, rows, cells, pages, assets, import time. A cap that trips produces
+  a refused import, not a half-written document.
+- Logs carry uuid, kind, bytes and outcome; never document text, formulas or asset bytes.
+
+## 8. Platform, performance and phone
+
+- **Desktop:** Qt WebEngine (Chromium). The web implementation is the product; no native editor.
+- **Phone:** the same window in the Android WebView, with a phone layout: one surface at a time,
+  a compact toolbar, touch selection, on-screen keyboard that does not cover the caret.
+- **Windows portable / Linux:** the same web UI, offline, no CDN.
+- **Lazy loading:** `office.js` is the shell. The Writer, Spreadsheet and Presentation chunks and
+  their parsers load on first use; importing a `.docx` must not pull the sheet or slide libraries.
+- **Budgets:** shell under ~150 KB of JS; a 10 MB `.docx` preview under 2 s on desktop and 4 s on a
+  phone; a 1,000 × 50 workbook imported and recalculated under 1.5 s on desktop; grid scrolling at
+  60 fps; no idle CPU when nothing is open; document memory capped and released on close.
+- **Fonts:** the house cannot assume Word’s fonts. Substitute, report the substitution, and never
+  fetch a web font.
+- **Editing on a phone:** Writer text editing and sheet cell editing are first-class. Complex page
+  layout, chart editing and slide arrangement may arrive later on the phone; the roadmap says so
+  in the Help topic rather than implying parity.
+
+## 9. Integration points
+
+### 9.1 Dispatch and the IDE
+
+- One extension → type → app map, owned in one place. `docx/xlsx/pptx/odt/ods/odp/pdf` (and the
+  legacy and macro-enabled siblings) become Office types; `csv/tsv` stay text until the
+  Spreadsheet surface lands; `doc/xls/ppt` stay preview-only.
+- `lib/JawnOS/Controller/manager_folders2.pm:518-526` maps `document` to Office, not IDE.
+- `lib/JawnOS/Controller/manager_misc10.pm:174-248` (`/manager/ide/file_open`) refuses binary
+  content and answers `open_app => 'office'`.
+- The Folders topic's "A document opens in IDE on its own" sentence (`perl/help/topics_apps.pl:32`)
+  moves to Office; the IDE topic stays about code.
+- `lib/JawnOS/Manager/Part24.pm:564` (`ide_file_open`) never `read_file`s a binary; it returns a
+  refusal or a preview hand-off.
+- The text Save route (`lib/JawnOS/Controller/manager_misc10.pm:262-280`) stays for code. Office
+  gets its own binary/model route with the same path guard and an atomic write.
+
+### 9.2 App registration
+
+- `%manager_app_scripts`, `%manager_app_entry` and `%manager_toggle_apps` in
+  `lib/JawnOS/Manager/Core1_tables_hooks.pm:280-344` gain `office` and its entry functions.
+- A start-menu entry in `templates/start_menu/start_menu.html.ep`, beside IDE and Editor.
+- A Help topic in `perl/help/topics_apps.pl` with `app => 'office'`, covering the three surfaces,
+  the trust rules, the fidelity contract and the phone limits (`t/11`).
+- A `t/30` app-identity row and a `t/72` app-section row if the app registers there.
+
+### 9.3 Routes (proposed)
+
+```
+GET  /manager/office                       the window
+GET  /manager/office/document              read a house document + revision list
+POST /manager/office/document              create or save a house document (version-checked)
+POST /manager/office/import                file -> house document (sandboxed)
+POST /manager/office/export                house document -> file
+GET  /manager/office/preview               raw file bytes for the read-only renderer
+POST /manager/office/attach                link a document to an appointment
+GET  /manager/office/revision              one revision
+POST /manager/office/restore               restore a revision as a new version
+POST /manager/office/replace_attachment    explicit, confirmed replacement
+```
+
+Every row goes in `lib/JawnOS/Routes/manager_office.pm` and `@NAMES` in
+`lib/JawnOS/Routes.pm`, and `t/58` keeps the table honest.
+
+### 9.4 Capabilities and tests
+
+- Declare `office` actions in `perl/gb/app_actions.jawncode` / `guide_tools.jawncode` when the
+  Guide may create or fill a document; regenerate and update the fallbacks and pinned counts
+  (`t/628`, `t/631`, `t/639`).
+- New tests: dispatch and refusal (fixtures for `.docx/.xlsx/.pptx/.pdf`), the trust matrix,
+  import/export round-trips, formula recalculation, revision conflicts, private/sealed exports,
+  and the phone layout at a 390 × 844 viewport.
+- Every new source file gets a `# tests-for:` header; `t/99` must not grow an entry.
+
+### 9.5 Third-party notices
+
+Office parsers and renderers are vendored, pinned and listed in `docs/THIRD-PARTY.md` with their
+SPDX licence. Candidates to evaluate (confirm the current licence at adoption):
+
+- Sheets: ExcelJS (MIT) or SheetJS Community Edition (Apache-2.0).
+- Word read: `docx-preview` (Apache-2.0) or Mammoth (BSD-2-Clause).
+- Word write: a small OOXML writer of our own, or a permissive generator.
+- Slides: a PPTX reader/writer; no GPL-only engine in the core bundle.
+- PDF view: PDF.js (Apache-2.0).
+- Formula evaluation: our own closed engine; do not adopt a GPL calculator.
+
+## 10. Phases
+
+The order is chosen to prove the pipeline on the least risky surface first. If word editing is the
+only near-term need, Phases 2 and 3 can swap; Phases 0 and 1 should not.
+
+| Phase | Ships | Done when |
+|---|---|---|
+| 0 | Safety and dispatch — **done 2026-12-08** | A binary office file or PDF can no longer be read as text or saved as text anywhere. |
+| 1 | Office shell and read-only previews | `.docx`, `.xlsx`, `.pptx` and `.pdf` open in a sandboxed Office window. |
+| 2 | Document core and Spreadsheet | A house workbook round-trips CSV and `.xlsx`, and formulas recalculate. |
+| 3 | Writer | A real `.docx` imports, edits and exports under the fidelity contract. |
+| 4 | Presentation and PDF | A `.pptx` round-trips; PDF views and exports. |
+| 5 | Trust, privacy, sync and the agent | A private document is locked and sealed, syncs, and the Guide can create one. |
+
+### Phase 0 — Safety and dispatch (**done 2026-12-08**)
+
+**In the tree:** one type map with `office` and `pdf`; the IDE route's `open_app => 'office'`
+answer; the `ide_file_open` and text Save guards; Folders' dispatch and stale-listing
+reclassification; the shared `jawnosOfficeReadOnly` notice; and `t/office-phase0.t`.
+
+- Add the binary Office types and PDF to the single type map; map `office` and `pdf` to Office
+  in Folders. CSV and TSV stay in the text editor until the Spreadsheet surface lands.
+- Make `ide_file_open` and the Folders opener hand a binary file to an Office preview or the
+  platform opener, never to the textarea.
+- Add a minimal read-only notice or the platform “Open with” for formats Office cannot view yet.
+- Fixtures for `.docx`, `.xlsx`, `.pptx`, `.pdf` and a legacy `.doc`; assert no text load and no
+  write.
+
+**Met (2026-12-08):** selecting or opening any binary office file or PDF cannot reach the text
+Save route, the original bytes are unchanged, and `t/office-phase0.t` passes. CSV and TSV remain
+ordinary editable text in the IDE.
+
+### Phase 1 — Office shell and read-only previews
+
+- The `office` app: window, three surface tabs, document list, file picker, trust banner.
+- Read-only renderers for `.docx`, `.xlsx`, `.pptx` and `.pdf`, all loaded on demand.
+- The trust matrix is visible: “read-only — imported files are safe to edit; this one is not”.
+- Sandboxing, caps, and a phone layout.
+- Help topic and start-menu entry.
+
+**Done when:** fixtures render offline with no script or network access, the caps refuse a
+zip-bomb fixture, and a loose file is still read-only after any number of presses.
+
+### Phase 2 — Document core and Spreadsheet
+
+- `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
+- Create, open, save, revision list, restore; version-checked saves and conflict revisions.
+- The virtualised grid; CSV import/export; `.xlsx` import/export.
+- The formula engine and recalculation; number formats; merged cells; row/column sizes; freeze.
+- The import report and the export report.
+
+**Done when:** a fixture workbook round-trips with the contract’s preserved features intact,
+formulas recalculate after an edit, a stale save is refused without losing either copy, and the
+phone grid meets the budget.
+
+### Phase 3 — Writer
+
+- The block document model and page view.
+- `.docx` import and export under the fidelity contract.
+- Paragraph styles, inline runs, lists, tables, images, links, page setup, headers/footers.
+- **Edit a copy** from an appointment attachment; **Replace attachment** as a confirmed action.
+- Revisions and the import/export report in the window.
+
+**Done when:** a real Word fixture imports, edits and exports; the exported file opens in Word and
+LibreOffice; every preserved feature survives; every dropped feature is named in the report.
+
+### Phase 4 — Presentation and PDF
+
+- The deck model; `.pptx` import/export; speaker notes; presentation mode.
+- PDF.js viewer as a read-only page surface.
+- PDF export from a deck and, where the layout engine supports it, from Writer.
+
+**Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
+phone; presentation mode runs full-screen without the browser chrome.
+
+### Phase 5 — Trust, privacy, sync and the agent
+
+- Private and sealed documents; padlock behaviour; sealed exports.
+- Sync and remote reads; conflict review in the window.
+- Search across documents and their text; templates.
+- Guide/Coding capabilities: create a document, fill a template, import a file, export a copy.
+  Import remains sandboxed; the agent never bypasses the trust gate.
+- Revision retention settings and asset GC.
+
+**Done when:** a private document is invisible while locked and sealed at rest; two devices
+produce a conflict revision instead of losing one; the Guide creates a document without ever
+writing a loose file.
+
+## 11. Risks
+
+| Risk | Why it matters | Mitigation |
+|---|---|---|
+| Fidelity loss | A lost header, font or formula reads as a broken file. | House model + contract + fixtures; report every dropped feature; never promise pixel parity. |
+| OOXML parser security | Untrusted files in a same-origin page can reach the house session. | Worker + sandboxed iframe + no network + caps; pin and review vendored parsers. |
+| Formula correctness | A wrong recalculation is worse than no recalculation. | Closed function list, cycle detection, golden tests against Excel/LibreOffice values. |
+| Bundle and memory | Office libraries are large against the PSS and phone budgets. | Per-surface lazy chunks; release on close; measure before adding a library. |
+| Phone editing | A sheet and a page are different on a small screen. | Phone layout first-class for text/cells; state the layout limits in Help. |
+| Sync conflicts | Two devices can edit the same document. | Monotonic version, stale-save refusal, conflict revision, never discard. |
+| Trust confusion | People expect to edit the file they opened. | “Read-only” banner, **Edit a copy**, **Import**, and a report; never a silent write. |
+| Scope creep | “Office” can become “replace Microsoft Office”. | Non-goals below; contract and phases gate each surface. |
+| Licence drift | A GPL formula or parser engine would contaminate the bundle. | Permissive only; `docs/THIRD-PARTY.md`; review before adoption. |
+| Fonts and layout | Missing fonts change every page. | Substitute and report; no web fonts; page view shows the substitution. |
+
+## 12. Non-goals
+
+- Pixel-perfect Word, Excel or PowerPoint layout.
+- Editing legacy binary `.doc/.xls/.ppt`.
+- Running macros, VBA, external links or field code.
+- Real-time collaborative editing (later, if ever).
+- Full PDF editing, forms or annotation in v1.
+- A server-side LibreOffice/Pandoc dependency.
+- Replacing the IDE’s code editor or the Editor app’s magazine articles.
+- Storing a document only as a file; the house model is canonical.
+- Fetching external images or fonts during import or preview.
+
+## 13. Open questions
+
+1. **Revision retention.** Is 50 revisions per document the right default, and should exports
+   beyond that be kept forever?
+2. **Export naming and attachment.** Should an export automatically join the source appointment’s
+   `file` JSON, or wait for the person to attach it?
+3. **Writer v1 cut.** Are headers/footers and page setup in the first Writer release, or after
+   lists/tables/images? Are comments and tracked changes v2?
+4. **Presentation v1.** Are charts and transitions deferred entirely, or is a rendered chart image
+   worth carrying?
+5. **Sync conflict UX.** Should the losing copy become a visible conflict document, or a revision
+   the person reviews later?
+6. **Formula list.** Is the closed v1 function list above the right cut, or does a specific
+   spreadsheet need more before it is useful?
+7. **Phone parity.** Is slide arrangement on a phone required, or is present/view enough there?
+8. **Name.** Is the visible name “Office”, or “Documents” with three surfaces?
+
+## 14. File map (planned)
+
+```
+templates/office.html.ep                 the window and surface tabs
+templates/office/writer.html.ep          Writer chrome and page
+templates/office/sheet.html.ep           grid chrome
+templates/office/presentation.html.ep    deck chrome and present mode
+templates/office/preview.html.ep         sandboxed read-only frame
+templates/office/import_report.html.ep   preserved / converted / dropped
+
+public/js/manager/office.js              shell (index + parts)
+public/js/manager/office/01_shell.js
+public/js/manager/office/02_trust.js
+public/js/manager/office/03_writer.js
+public/js/manager/office/04_sheet.js
+public/js/manager/office/05_presentation.js
+public/js/manager/office/06_import.js
+public/js/manager/office/07_export.js
+public/js/manager/office/08_formula.js
+
+lib/JawnOS/Office/Store.pm               tables, revisions, assets
+lib/JawnOS/Office/Model.pm               envelope and schema versions
+lib/JawnOS/Office/Import.pm              container dispatch and sandbox hand-off
+lib/JawnOS/Office/Export.pm              format writers and verification
+lib/JawnOS/Office/Formula.pm             server-side checks/golden data if needed
+lib/JawnOS/Controller/manager_office.pm  route actions
+lib/JawnOS/Routes/manager_office.pm      route rows + @NAMES
+
+database/schema.sql                      three tables
+lib/JawnOS/Domain/Migrations.pm          the same CREATE TABLE IF NOT EXISTS
+t/office-dispatch.t                      type map and binary refusal
+t/office-trust.t                         editable vs read-only
+t/office-import-export.t                 fixtures and the fidelity contract
+t/office-formula.t                       recalculation and errors
+t/office-revisions.t                     version checks and conflicts
+```
+
+## 15. Next, concretely
+
+1. **Phase 0 is in the tree.** The type map, the no-binary-as-text guards, the Folders dispatch
+   and the shared read-only notice are landed; `t/office-phase0.t` holds them.
+2. **Build Phase 1: the Office shell and the read-only previews.** Prove the sandbox, the caps and
+   the phone layout before promising an editor.
+3. **Then the document core and the spreadsheet.** The sheet is the least ambiguous proof of the
+   model, import/export and recalculation; Writer follows with the fidelity contract.
+
+The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
+instead of mojibake, and Save cannot write it.

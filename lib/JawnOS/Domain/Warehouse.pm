@@ -545,7 +545,7 @@ sub media_file_type {
 		(map { $_ => 'snd' } qw(wav mp3 aiff aif weba m4a flac ogg oga opus)),
 		(map { $_ => 'vid' } qw(mp4 avi mov webm mkv m4v)),
 		pdf => 'pdf',
-		(map { $_ => 'doc' } qw(doc docx xls xlsx pub pubx txt rtf odt ods csv)),
+		(map { $_ => 'doc' } qw(doc docx xls xlsx pub pubx txt rtf odt ods csv tsv)),
 	);
 	return $kind{$ext};
 }

@@ -99,6 +99,64 @@ function jawnosAlertText(message, options) {
 	jawnosAlert(message, options);
 }
 
+// A Word, Excel, PowerPoint or PDF file is not text. The IDE and Folders must
+// never put it in the editor, so both hand it to this one read-only notice:
+// Download asks the house download route for the bytes, and Open with asks the
+// platform to open the path the way a file manager would.
+function jawnosOfficeSurfaceLabel(surface, type) {
+	if (surface == 'writer') { return jawnosDialogT('Writer'); }
+	if (surface == 'sheet') { return jawnosDialogT('Spreadsheet'); }
+	if (surface == 'slides') { return jawnosDialogT('Presentation'); }
+	if (surface == 'pdf' || type == 'pdf') { return jawnosDialogT('PDF'); }
+	return jawnosDialogT('Office document');
+}
+
+function jawnosOfficeReadOnly(file, type, surface) {
+	if (!file) { return; }
+	var sealed = /\.enc$/i.test(String(file));
+	var message = sealed
+		? 'Office editing is not built yet, so this file will not be changed here. It is sealed; unseal it in Folders first.'
+		: 'Office editing is not built yet, so this file will not be changed here. Download it, or open it with another app.';
+	var actions = sealed
+		? ''
+		: '<button class="hover office_notice_download">' + jawnosDialogT('Download') + '</button> '
+			+ '<button class="hover office_notice_open_with">' + jawnosDialogT('Open with') + '</button>';
+	jawnosAlert(
+		'<h1 class="office_notice_name"></h1>'
+		+ '<h4>' + jawnosDialogT('Read only') + '</h4>'
+		+ '<p>' + jawnosDialogT(message) + '</p>'
+		+ actions,
+		{ title: jawnosOfficeSurfaceLabel(surface, type) }
+	);
+	var content = $('#alert');
+	content.find('.office_notice_name').text(String(file).split('/').pop());
+	if (!sealed) {
+		content.find('.office_notice_download').attr('data-file', file);
+		content.find('.office_notice_open_with').attr('data-file', file).attr('data-type', type || 'office');
+	}
+}
+
+$(document).on('click', '.office_notice_download', function() {
+	var file = $(this).attr('data-file') || '';
+	if (!file) { return; }
+	window.location = '/manager/download_file?app=office&file=' + encodeURIComponent(file);
+});
+
+$(document).on('click', '.office_notice_open_with', function() {
+	var file = $(this).attr('data-file') || '';
+	if (!file) { return; }
+	var type = $(this).attr('data-type') || 'office';
+	$.ajax({
+		url: '/manager/folders/open_with',
+		type: 'POST',
+		data: {
+			timestamp: Date.now(),
+			folders: JSON.stringify({ selected: [{ path: file, type: type }], path: file, type: type })
+		},
+		success: function() { jawnosAlertClose(); }
+	});
+});
+
 // A question with an OK and a Cancel, in the Alert's own shell. The engine's
 // confirm() is a Qt, Android or OS box: it looks different on every machine and
 // is unreadable where the house forces a black ground. This one is the house

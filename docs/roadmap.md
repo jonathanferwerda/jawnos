@@ -2,7 +2,7 @@
 
 **Status:** the single entry point. Deep plans are linked by status below; you do not need to read
 them to know what is happening this season.
-**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4850 · **Baseline counts:**
+**Settled:** 2026-11-09 · **Updated:** 2026-12-08 on the tree at v0.1.4908 · **Baseline counts:**
 measured 2026-11-09 at v0.1.2491 (35–36 processes, 899 routes, 335 test files).
 
 ## The direction
@@ -91,6 +91,7 @@ below owns the decision; the other document links to it instead of restating or 
 | `docs/platform-roadmap.md` | **active** | Windows/macOS native install (current work) |
 | `docs/roadmap-handoff.md` | **active** | the remaining feature plan and the multi-user/tenancy design (long; sections listed there) |
 | `docs/affect-roadmap.md` | **active** | the personable machine: feelings, voice prosody, the Prolog/logic question |
+| `docs/office-roadmap.md` | **under way** | Writer, Spreadsheet and Presentation: Phase 0 is in the tree (binary office files and PDF are read-only); house-native documents with OOXML/ODF/CSV/PDF import/export are next |
 | `docs/transcription-roadmap.md` | **complete — 2026-11-27** | whisper roles, the shelved sherpa path, and the remaining operational work |
 | `docs/AGENTS-roadmap.md` | **active** | deferred operational items |
 | `docs/migration-roadmap.md` | **paused** | per-worker port reference; §3 baseline is stale |

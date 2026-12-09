@@ -185,6 +185,18 @@ sub action_30917 {
 	if ($file[-1] eq 'enc') {
 		pop @file;
 	}
+	# An office file is not text. Hand it to the read-only notice (Office's
+	# first slice) instead of reading its bytes into the editor.
+	my $recognized = &file_type_recognizer($file);
+	my $file_type = $recognized->{'type'} || '';
+	if ($file_type eq 'office' || $file_type eq 'pdf') {
+		$c->render(json => {
+			content => '', tab => '', file => $file, open_app => 'office',
+			office_surface => $recognized->{'surface'} || '',
+			read_only => 1, type => $file_type, files => []
+		});
+		return;
+	}
 	if (grep { $_ eq $file[-1] } qw/jpeg jpg png bmp tiff mpg webm webv/) {
 		$open_app = 'gallery';
 
@@ -267,6 +279,13 @@ sub action_31008 {
 
 	unless (&subs::path_is_under($file, &subs::home('~'), '/sdcard')) {
 		return $c->render(json => { status => 'denied' }, status => 403);
+	}
+	# The text Save route writes text. An office file is bytes, and a stale tab
+	# must not be able to turn one into text: refuse it here too.
+	my $recognized = &file_type_recognizer($file);
+	my $file_type = $recognized->{'type'} || '';
+	if ($file_type eq 'office' || $file_type eq 'pdf') {
+		return $c->render(json => { status => 'read_only' }, status => 403);
 	}
 	# A lexical check does not stop a symlink inside the root from taking the
 	# write out of it. O_NOFOLLOW makes the kernel refuse that path.

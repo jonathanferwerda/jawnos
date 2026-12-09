@@ -330,6 +330,13 @@ function foldersFileOpener(state) {
 						file: v
 					});
 				});
+			} else if (response['app'] == 'office') {
+				if (typeof jawnosOfficeReadOnly !== 'function') { return; }
+				var office_file = response['target'] || '';
+				if (!office_file && response['files'] && response['files'].length) {
+					office_file = response['files'][0]['file'] || '';
+				}
+				jawnosOfficeReadOnly(office_file, response['office_type'] || 'office', response['office_surface']);
 			}
 		}
 	});

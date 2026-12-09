@@ -259,6 +259,9 @@ function ideFileOpen(data) {
 					console.log(image_number + ' is the image_number');
 					imageViewer({ 'files': response['files'], loadImages: 1, shuffle: 'off' });
 				}
+				else if (response['open_app'] == 'office' && typeof jawnosOfficeReadOnly == 'function') {
+					jawnosOfficeReadOnly(response['file'], response['type'] || 'office', response['office_surface']);
+				}
 			}
 			else {
 				$('.ide_tab.active').removeClass('active');
