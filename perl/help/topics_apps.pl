@@ -360,25 +360,47 @@ $topic{'editor'} = {
 	};
 $topic{'ide'} = {
 		title => 'IDE', category => 'apps', app => 'ide',
-		templates => [ 'templates/apps/coding_chat.html.ep', 'public/js/manager/coding.js' ],
-		controls => [ 'Coding agent', 'Menu', 'New file', 'Save' ],
-		summary => 'A colour-coded editor for Perl, JavaScript, HTML and templates.',
-		verified => '2026-12-08',
+		templates => [ 'templates/apps/coding_chat.html.ep', 'public/js/manager/coding.js', 'templates/apps/ide_agent.html.ep', 'public/js/manager/ide_agent.js' ],
+		controls => [ 'Coding agent', 'Menu', 'New file', 'Save', 'Files', 'Agent', 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Stop after the step it is on', 'Forget this conversation' ],
+		summary => 'A colour-coded editor for Perl, JavaScript, HTML and templates, with a Files/Agent switch.',
+		verified => '2026-12-09',
 		body => [
 			'IDE edits code with syntax colouring for Perl, JavaScript, HTML and templates. It is what the project is developed in from inside itself. Word, spreadsheet, slide and PDF files in the tree are not opened as text; they show a read-only notice with Download and Open with.',
+			'The toolbar has a Files and Agent switch. Files is the project tree and the editor described below. Agent replaces them with the whole window: a rail of coding conversations on the left and the chat on the right, so the agent has the room it needs. The rail puts running conversations first, then the newest, and each row names its state and the machine it runs on. The machine picker beside + New chooses which computer runs the conversation — This machine, or a peer such as the dev machine — and the choice rides the next task and is remembered with the thread. Press a row to open that thread in the chat, or + New to start one; the last conversation you opened comes back with the window. The chat changes the repo, checks the change and reports each step exactly as the code button does, but it is part of the window instead of floating over it. A files-mode code button still opens the floating panel; agent mode does not mount that floating panel at all.',
 			'The code button in the toolbar opens the Coding agent\'s own chatbox: ask it what to change and it edits the repo, checks the change and ships it, reporting each step. It is the same agent the Guide\'s Coding toggle drives, and the editor keeps its own conversation. The + in its bar opens another agent, each with its own thread, and the bar drags the panel anywhere on the screen — it floats over the windows like the Guide\'s associate, and it reopens where you left it. A run keeps going in its own process: reloading the page or restarting the tree does not lose it, the panel picks the run back up when it returns, and stop in its bar asks it to finish the step it is on. Beside each step, thinking opens the model\'s working for that turn, the answer is written into the panel as it arrives, and the foot of the log says what the run is doing now. A task can also be handed to a subagent: it investigates or makes an edit inside the paths it is given, reports back, and never ships - the finishing routine stays with the agent you gave the task to. The subagent limit is set beside the Coding model in Configure → Plat → Coding: ten by default, and zero turns subagents off. A fix that has shipped reaches the page on its own: a stylesheet or template change lands in place, while a change to the manager\'s scripts or its shell asks once with a press-to-update note (a hidden tab reloads itself, and a chat in the panel survives it). Double-press the Assistant button for the Agents list: every coding conversation and guide associate, named, with history a press away — and the panels you left open come back with it.',
 			'That chatbox also holds the error watch\'s staging area: press fixes in its corner to see every error caught in the running tree\'s log (switch the watch on under Configure → Plat → Self-healing), each with a fix the Coding agent has proposed. Apply writes the proposal, checks it compiles, and gives it the same finishing routine a chat change gets — bump, commit, push — and the panel\'s restart link puts it live. Forget throws a row away, and nothing is written until Apply. Every fix that ships is recorded: Fixed so far in Configure → Plat → Self-healing keeps the list, and review shows it.',
 			'Only the top of the tree loads at first; a folder brings its own contents in when you unfold it, so a big project opens quickly. The tree reopens with the folders you had unfolded still open, the window returns to whichever pane — the list or the editor — you left it on, and the file list and each open file keep their place, so you come back to where you were.'
 		],
 		steps => [
+			'Choose Files for the project tree and editor, or Agent for the conversation rail and the inline chat.',
 			'Open the IDE and choose a file from the project tree; unfold a folder to see what is in it.',
 			'Edit with syntax colouring and the code helpers.',
 			'Save, or Ctrl+S; a Perl or JavaScript change needs a restart to take effect, while a template change is live at once. With no file open, the save asks for a file name and writes the editor\'s words in the folder on screen.',
 			'Press the code button to open the Coding agent and describe a change in words. Its stop control asks it to finish the step it is on without dropping the run.',
 			'Drag the panel by its bar to move it; the + in the bar opens another agent, with its own conversation.',
-			'Press fixes in its corner to review errors caught in the log and apply a proposed fix.'
+			'Press fixes in its corner to review errors caught in the log and apply a proposed fix.',
+			'In Agent mode, press a conversation in the rail or + New, type the change and press Send (Enter sends, Shift+Enter makes a new line); stop asks it to finish the step it is on.'
 		],
 		related => [ 'editor', 'terminal' ]
+	};
+
+$topic{'ide_agent'} = {
+		title => 'IDE agent mode', category => 'apps', app => 'ide_agent',
+		templates => [ 'templates/apps/ide_agent.html.ep', 'public/js/manager/ide_agent.js' ],
+		controls => [ 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Stop after the step it is on', 'Forget this conversation' ],
+		summary => 'The IDE\'s conversation rail and inline coding chat.',
+		verified => '2026-12-09',
+		body => [
+			'Agent mode is the IDE with the coding conversation as the whole window: a rail of threads on the left and the selected thread on the right. The rail puts running conversations first, then the newest, and each row carries its state and the machine it runs on. The machine picker beside + New chooses which computer runs the conversation — This machine, or a peer such as the dev machine — and the next task goes there. Press + New to start a fresh conversation; it is remembered, so the window returns to it after a reload.',
+			'Sending a task runs the same Coding agent as the floating code button: it reads and writes the repo, checks the change and ships it, while the steps, the model\'s thinking and any subagent reports appear in the log as they arrive. A run keeps going in its own process, so a reload or a restart does not lose it. Stop asks it to finish the step it is on without dropping the run, and Forget empties the thread. The Files side of the switch returns to the project tree and editor.'
+		],
+		steps => [
+			'Switch the IDE to Agent with the toolbar\'s Files and Agent control.',
+			'Press a conversation in the rail, or + New to start a fresh one.',
+			'Type the change and press Send; Enter sends, while Shift+Enter makes a new line.',
+			'Press stop to finish the current step, or forget to empty the thread; Files returns to the tree and editor.'
+		],
+		related => [ 'ide', 'terminal' ]
 	};
 
 $topic{'office_app'} = {

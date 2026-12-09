@@ -1,0 +1,204 @@
+package subs;
+
+# AgentHost: which machine a coding conversation runs on, and the signed rail
+# that reaches it. Loaded on demand by lib/JawnOS/Domain/Loader.pm.
+#
+# The deployment this serves: the person is on a laptop, phone or tablet looking
+# at that device's localhost WebUI. The repo and the work live on the dev
+# machine. So the local Manager is the authenticated gateway and a conversation
+# names its host: `local` (this machine) or a `remote_machines.signatorial`. The
+# browser routes accept `host`, and when it names a peer this module forwards the
+# coding call over the same signed peer rail every other peer call rides
+# (subs::peer_useragent + subs::peer_manager_base). Nothing here probes the
+# network to build the host list; a peer that is down simply answers with an
+# error and the caller degrades.
+use strict;
+use warnings;
+use utf8;
+use feature 'signatures';
+no warnings 'experimental::signatures';
+no warnings 'experimental::args_array_with_signatures';
+
+use Mojo::JSON qw(decode_json);
+use Mojo::URL;
+
+# This machine's signatorial, or '' before the identity is established (an early
+# boot). Never dies: a caller building a host list should still get one.
+sub agent_host_sig {
+	my $sig = eval { &subs::signatorial_designer() };
+	return defined $sig ? $sig : '';
+}
+
+# The local host, in the same shape as a peer row. `manager` is empty because
+# there is no rail to dial: a local call is an in-process call.
+sub agent_host_local {
+	return {
+		signatorial => &agent_host_sig(),
+		hostname    => (eval { &subs::machine_name() } // ''),
+		local       => 1,
+		manager     => '',
+	};
+}
+
+# The host registry: this machine first, then every remote_machines row that
+# carries a manager url (a row with none cannot be dialled). No network probe is
+# made here - the list must render even when a peer is asleep. The local row is
+# skipped from the peers so its signatorial is not listed twice.
+sub agent_host_rows {
+	my @rows = ( &agent_host_local() );
+	my $me = $rows[0]->{'signatorial'};
+	my $rms = eval { &subs::db_select('remote_machines')->hashes } || [];
+	foreach my $rm ( @{$rms} ) {
+		my $manager = $rm->{'manager'} // '';
+		next unless length $manager;
+		my $sig = $rm->{'signatorial'} // '';
+		next if length $me && $sig eq $me;
+		push @rows, {
+			signatorial => $sig,
+			hostname    => ($rm->{'hostname'} // $rm->{'fqdn'} // $sig),
+			manager     => $manager,
+			local       => 0,
+			ip          => ($rm->{'ip'} // ''),
+			fqdn        => ($rm->{'fqdn'} // ''),
+		};
+	}
+	return \@rows;
+}
+
+# A conversation's stored host. The setting name is `agent_host_<conversation>`
+# under __president, the same app the run records use. A conversation that never
+# chose one is local, so an old thread keeps working with no migration.
+sub agent_host_for {
+	my ($conversation) = @_;
+	my $name = &_agent_host_clean($conversation);
+	my $host = &subs::setting_grabber({
+		app     => '__president',
+		setting => 'agent_host_' . $name,
+	});
+	return &_agent_host_name($host);
+}
+
+# Remember a conversation's host. '' and 'local' are stored explicitly rather
+# than deleted, so a person can move a run back to this machine after choosing a
+# peer and the choice is still readable from the store.
+sub agent_host_set {
+	my ($conversation, $host) = @_;
+	my $name = &_agent_host_clean($conversation);
+	my $host_name = &_agent_host_name($host);
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'agent_host_' . $name,
+		value   => $host_name,
+	});
+	return $host_name;
+}
+
+# The host that owns one run. Kept per run (not only per conversation) so a
+# later poll of a specific run still reaches the machine that ran it, even after
+# the conversation has been pointed elsewhere. Numeric ids only: a run id is a
+# Minion job id.
+sub agent_host_run_set {
+	my ($run_id, $host) = @_;
+	return '' unless defined $run_id && $run_id =~ /^[0-9]+$/;
+	my $host_name = &_agent_host_name($host);
+	&subs::setting_setter({
+		app     => '__president',
+		setting => 'agent_run_host_' . $run_id,
+		value   => $host_name,
+	});
+	return $host_name;
+}
+
+sub agent_host_run_get {
+	my ($run_id) = @_;
+	return '' unless defined $run_id && $run_id =~ /^[0-9]+$/;
+	my $host = &subs::setting_grabber({
+		app     => '__president',
+		setting => 'agent_run_host_' . $run_id,
+	});
+	return '' unless defined $host && length $host;
+	return &_agent_host_name($host);
+}
+
+# Which host a browser call is really for. Precedence: an explicit host, then
+# the run's host, then the conversation's host, then local. The second value is
+# the remote_machines row when the host is a peer (undef for local). A host that
+# is not a known signatorial is refused: the third value carries the reason and
+# the caller stays on local rather than silently running the work elsewhere.
+sub agent_host_resolve {
+	my ($conversation, $run_id, $explicit) = @_;
+	my @candidates;
+	push @candidates, &_agent_host_name($explicit) if defined $explicit && length $explicit;
+	my $run_host = &agent_host_run_get($run_id);
+	push @candidates, $run_host if length $run_host;
+	my $conversation_host = &agent_host_for($conversation);
+	push @candidates, $conversation_host if length $conversation_host;
+	push @candidates, 'local';
+	foreach my $host ( @candidates ) {
+		return ('local', undef) if !length $host || $host eq 'local';
+		my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0] };
+		return ($host, $rm) if $rm && length($rm->{'manager'} // '');
+		return ('local', undef, 'unknown agent host: ' . $host);
+	}
+	return ('local', undef);
+}
+
+# Call a route on a peer's manager. The path is the peer route itself
+# (/manager/agent/host/...); the caller's signatorial rides in the query string
+# because that is what the peer's gate loads the row from, and peer_useragent
+# signs the request at the same time. Returns the decoded JSON hash, or
+# { error => ... } when the peer is unknown, unreachable or answers badly. A
+# peer failure must never take the local Manager down, so nothing here dies.
+sub agent_host_forward {
+	my ($host, $method, $path, $params) = @_;
+	my $host_name = &_agent_host_name($host);
+	return { error => 'no remote host named' } if !length $host_name || $host_name eq 'local';
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $host_name })->hashes->[0] };
+	return { error => 'unknown agent host: ' . $host_name } unless $rm && length($rm->{'manager'} // '');
+	my ($ua, $peer) = &subs::peer_useragent($rm);
+	return { error => 'no address for ' . $host_name } unless $ua;
+	$path = '' unless defined $path;
+	$path = '/' . $path unless $path =~ m{^/};
+	my $method_name = lc(defined $method ? $method : 'get');
+	my $base = &subs::peer_manager_base($peer->{'manager'}) . $path;
+	my $me = &agent_host_sig();
+	my $form = ref $params eq 'HASH' ? { %{$params} } : {};
+	$form->{'signatorial'} = $me if length $me;
+	my $res;
+	if ($method_name eq 'post') {
+		$res = eval { $ua->inactivity_timeout(10)->post($base, form => $form)->result };
+	}
+	else {
+		my $url = Mojo::URL->new($base);
+		$url->query($form);
+		$res = eval { $ua->inactivity_timeout(10)->get($url)->result };
+	}
+	return { error => 'the peer did not answer' } unless $res;
+	my $body = eval { decode_json($res->body) } if defined $res->body && length $res->body;
+	return $body if ref $body eq 'HASH';
+	return { error => 'the peer did not return JSON', status => $res->code };
+}
+
+# A conversation name keyed the same way coding_run_current keys it, so the
+# host setting and the run setting always name the same thread.
+sub _agent_host_clean {
+	my ($conversation) = @_;
+	$conversation = '' unless defined $conversation;
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	return $conversation;
+}
+
+# A host name from a param or the store: trimmed, restricted to the characters a
+# signatorial can hold, and local when empty. `local` is matched case-blind so a
+# lowercase choice is not treated as a peer.
+sub _agent_host_name {
+	my ($host) = @_;
+	$host = '' unless defined $host;
+	$host =~ s/^\s+|\s+$//g;
+	$host =~ s/[^A-Za-z0-9_-]//g;
+	return 'local' if !length $host || lc($host) eq 'local';
+	return $host;
+}
+
+1;

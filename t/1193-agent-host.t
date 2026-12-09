@@ -1,0 +1,145 @@
+# tests-for: lib/JawnOS/Domain/AgentHost.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Routes.pm lib/JawnOS/Routes/manager_agent_host.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Controller/manager_misc11.pm
+# covers:    the coding agent's explicit host (agentic mode, phase 3): the
+#           agent_host_* domain subs and their loader map, the peer route group,
+#           the signed gate on every peer action, and the browser routes that
+#           forward to a remote host while local stays as it was.
+#
+# This is a source-parsing test on purpose: it needs no live database, no peer
+# and no running Manager. The runtime shapes are exercised where the routes run.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Slurp qw(read_file);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+sub sub_body {
+	my ($text, $name) = @_;
+	my ($body) = $text =~ /sub\s+\Q$name\E\s*(?:\([^)]*\))?\s*\{(.*?)\n\}/s;
+	return $body // '';
+}
+
+# --- the domain subs are reachable by name --------------------------------
+# A domain sub no loader maps is dead surface: AUTOLOAD cannot find it. The
+# private helpers are mapped too because the loader is the only path to them.
+require JawnOS::Domain::Loader;
+
+my @agent_host_subs = qw(
+	agent_host_sig agent_host_local agent_host_rows agent_host_for
+	agent_host_set agent_host_run_set agent_host_run_get agent_host_resolve
+	agent_host_forward _agent_host_clean _agent_host_name
+);
+is_deeply(
+	[ grep { !subs::provides($_) } @agent_host_subs ],
+	[],
+	'every agent_host_* sub is registered in the domain loader'
+);
+
+my $loader = source('lib/JawnOS/Domain/Loader.pm');
+like(
+	$loader,
+	qr/JawnOS::Domain::AgentHost' for qw\([^)]*\bagent_host_forward\b/,
+	'the host helpers are mapped to Domain::AgentHost'
+);
+
+require JawnOS::Domain::AgentHost;
+ok(defined &subs::agent_host_forward, 'Domain::AgentHost defines agent_host_forward');
+
+# --- the route group is registered ----------------------------------------
+require JawnOS::Routes;
+no warnings 'once';
+ok(
+	( grep { $_ eq 'manager_agent_host' } @JawnOS::Routes::NAMES ),
+	'manager_agent_host is in the @NAMES route group'
+);
+
+require JawnOS::Routes::manager_agent_host;
+my @rows = JawnOS::Routes::manager_agent_host->routes;
+is(scalar @rows, 9, 'the peer host group has nine routes');
+
+my %route_at = map { $_->[2] => $_ } @rows;
+my %expected = (
+	'/manager/agent/host/hosts'   => 'get',
+	'/manager/agent/host/heal'    => 'post',
+	'/manager/agent/host/run'     => 'get',
+	'/manager/agent/host/cancel'  => 'post',
+	'/manager/agent/host/approve' => 'post',
+	'/manager/agent/host/reject'  => 'post',
+	'/manager/agent/host/forget'  => 'post',
+	'/manager/agent/host/thread'  => 'get',
+	'/manager/agent/host/agents'  => 'get',
+);
+is_deeply([ sort keys %route_at ], [ sort keys %expected ], 'every peer path is present exactly once');
+for my $path ( sort keys %expected ) {
+	my $row = $route_at{$path};
+	ok($row, "$path is routed");
+	is($row->[1], $expected{$path}, "$path uses the right method");
+	is($row->[3], 'action_' . $row->[0], "$path is handled by action_$row->[0]");
+}
+
+# --- every peer action carries the signed gate -----------------------------
+my $peer_ctrl = source('lib/JawnOS/Controller/manager_agent_host.pm');
+for my $row (@rows) {
+	my $action = $row->[3];
+	my $body = sub_body($peer_ctrl, $action);
+	ok(length $body, "$action exists in the controller");
+	like($body, qr/param\('signatorial'\)/, "$action reads the caller's signatorial");
+	like($body, qr/peer_verify\s*\(/, "$action verifies the peer signature");
+	like($body, qr/peer_allows\s*\([^)]*'trusted'/, "$action requires the Trusted rung");
+	like($body, qr/rendered\(403\)/, "$action refuses an unsigned caller with 403");
+}
+
+# The host enforces its own model setting; the peer heal must not look for one
+# on the laptop that has none.
+my $peer_heal = sub_body($peer_ctrl, 'action_41202');
+like($peer_heal, qr/coding_run_enqueue/, 'the peer heal enqueues the run');
+unlike($peer_heal, qr/coding_assistant/, 'the peer heal does not demand a local model');
+
+# --- the browser routes accept host and forward ----------------------------
+my $misc11 = source('lib/JawnOS/Controller/manager_misc11.pm');
+
+my %forwards = (
+	action_37291 => '/manager/agent/host/heal',
+	action_37569 => '/manager/agent/host/run',
+	action_37570 => '/manager/agent/host/cancel',
+	action_37571 => '/manager/agent/host/approve',
+	action_37572 => '/manager/agent/host/reject',
+	action_37338 => '/manager/agent/host/forget',
+	action_37211 => '/manager/agent/host/thread',
+);
+for my $action ( sort keys %forwards ) {
+	my $body = sub_body($misc11, $action);
+	ok(length $body, "$action exists");
+	like($body, qr/param\('host'\)/, "$action accepts a host");
+	like($body, qr/agent_host_resolve/, "$action resolves the host");
+	like($body, qr/agent_host_forward/, "$action forwards to a remote host");
+	like($body, qr#\Q$forwards{$action}\E#, "$action forwards to $forwards{$action}");
+}
+
+# Local behaviour is untouched: heal still checks the local model and enqueues,
+# and only the remote branch skips the check.
+my $browser_heal = sub_body($misc11, 'action_37291');
+like($browser_heal, qr/coding_assistant/, 'the browser heal keeps the local model check');
+like($browser_heal, qr/coding_run_enqueue/, 'the browser heal keeps the local enqueue');
+like($browser_heal, qr/agent_host_set/, 'a successful remote heal stores the conversation host');
+like($browser_heal, qr/agent_host_run_set/, 'a successful remote heal stores the run host');
+
+# --- the agents list exposes state and host -------------------------------
+my $list = sub_body($misc11, 'action_37193');
+like($list, qr/\bstate\s*=>/, 'the agents list adds a state field');
+like($list, qr/\bhost\s*=>/, 'the agents list adds a host field');
+like($list, qr/agent_host_for/, 'the list reads each conversation host');
+like($list, qr/coding_run_current/, 'a local conversation state comes from the run record');
+like($list, qr/agent_host_forward/, 'a remote conversation state comes from the host');
+
+done_testing();

@@ -1,0 +1,174 @@
+package Manager;
+
+# manager_agent_host: the peer half of the coding-agent host rail. A local
+# Manager that has chosen a remote host calls these routes over the signed peer
+# rail; the host owns the repo, the worktree, the model calls and the run. Every
+# action is gated exactly like POST /manager/crew/job: load the caller's
+# remote_machines row, require a pinned key, a valid signature and the Trusted
+# rung, else 403. The routes are in lib/JawnOS/Routes/manager_agent_host.pm.
+# The package is Manager, so unqualified calls to its helpers work as they do in
+# the other controller parts.
+use strict;
+use warnings;
+use utf8;
+use feature 'signatures';
+no warnings 'experimental::signatures';
+no warnings 'uninitialized';
+no warnings 'once';
+
+# GET /manager/agent/host/hosts
+sub action_41201 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	$c->render(json => { hosts => &subs::agent_host_rows() });
+}
+
+# POST /manager/agent/host/heal
+# The host enforces its own model setting, so this route never looks for a
+# local model: the point of a remote host is that the laptop has none.
+sub action_41202 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $task = $c->param('task') // '';
+	$task =~ s/^\s+|\s+$//g;
+	unless (length $task) { $c->render(json => { error => 'Tell me what to change.' }); return; }
+	my $conversation = $c->param('conversation') || 'coding';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
+	unless ($run) {
+		my $why = $@ || 'the coding queue could not be written';
+		$why =~ s/\s+/ /g;
+		$c->render(json => { error => 'Could not queue the run: ' . $why });
+		return;
+	}
+	$c->render(json => { ok => 1, run => $run, conversation => $conversation, queued => 1 });
+}
+
+# GET /manager/agent/host/run
+sub action_41203 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	if ($id =~ /^[0-9]+$/) {
+		$c->render(json => &subs::coding_run_view($id));
+		return;
+	}
+	my $conversation = $c->param('conversation') || 'coding';
+	$c->render(json => &subs::coding_run_current($conversation));
+}
+
+# POST /manager/agent/host/cancel
+sub action_41204 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[0-9]+$/) {
+		my $conversation = $c->param('conversation') || 'coding';
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	unless ($id =~ /^[0-9]+$/ && &subs::coding_run_cancel($id)) {
+		$c->render(json => { ok => 0, error => 'no such run' });
+		return;
+	}
+	$c->render(json => { ok => 1, run => $id + 0 });
+}
+
+# POST /manager/agent/host/approve
+sub action_41205 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[0-9]+$/) {
+		my $conversation = $c->param('conversation') || 'coding';
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	my $state = $id =~ /^[0-9]+$/ ? &subs::coding_run_state_load($id) : {};
+	unless (ref $state eq 'HASH' && ($state->{'state'} // '') eq 'awaiting_approval') {
+		$c->render(json => { error => 'no run awaiting approval' });
+		return;
+	}
+	unless (&subs::coding_worker_alive()) {
+		$c->render(json => { error => 'the background coding process is not running, so nothing would take the answer' });
+		return;
+	}
+	&subs::coding_verdict_set($id, 'approve');
+	$c->render(json => { ok => 1 });
+}
+
+# POST /manager/agent/host/reject
+sub action_41206 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $id = $c->param('id') // '';
+	unless ($id =~ /^[0-9]+$/) {
+		my $conversation = $c->param('conversation') || 'coding';
+		my $current = &subs::coding_run_current($conversation);
+		$id = $current->{'run'} // '';
+	}
+	my $state = $id =~ /^[0-9]+$/ ? &subs::coding_run_state_load($id) : {};
+	unless (ref $state eq 'HASH' && ($state->{'state'} // '') eq 'awaiting_approval') {
+		$c->render(json => { error => 'no run awaiting approval' });
+		return;
+	}
+	unless (&subs::coding_worker_alive()) {
+		$c->render(json => { error => 'the background coding process is not running, so nothing would take the answer' });
+		return;
+	}
+	&subs::coding_verdict_set($id, 'reject');
+	$c->render(json => { ok => 1 });
+}
+
+# POST /manager/agent/host/forget
+sub action_41207 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $conversation = $c->param('conversation') || 'coding';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	coding_conversation_save($conversation, []);
+	&agent_registry_note('coding', $conversation, []);
+	$c->render(json => { ok => 1, conversation => $conversation });
+}
+
+# GET /manager/agent/host/thread
+sub action_41208 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
+	my $name = $c->param('name') // '';
+	$name =~ s/[^A-Za-z0-9_-]//g;
+	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
+	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
+	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns });
+}
+
+# GET /manager/agent/host/agents
+sub action_41209 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	&agent_registry_adopt();
+	$c->render(json => { agents => &agent_registry() });
+}
+
+1;

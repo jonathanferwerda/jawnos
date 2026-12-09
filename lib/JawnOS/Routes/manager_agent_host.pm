@@ -1,0 +1,24 @@
+package JawnOS::Routes::manager_agent_host;
+
+# The peer side of agentic mode phase 3: the routes a local Manager calls on the
+# dev machine that actually owns the repo and runs the Coding agent. Every row
+# here is a signed peer route (gated by peer_verify + peer_allows trusted); the
+# browser never reaches them directly. Ids are unique 5-digit route numbers.
+use strict;
+use warnings;
+
+sub routes {
+	return (
+	[41201, 'get', '/manager/agent/host/hosts', 'action_41201'],
+	[41202, 'post', '/manager/agent/host/heal', 'action_41202'],
+	[41203, 'get', '/manager/agent/host/run', 'action_41203'],
+	[41204, 'post', '/manager/agent/host/cancel', 'action_41204'],
+	[41205, 'post', '/manager/agent/host/approve', 'action_41205'],
+	[41206, 'post', '/manager/agent/host/reject', 'action_41206'],
+	[41207, 'post', '/manager/agent/host/forget', 'action_41207'],
+	[41208, 'get', '/manager/agent/host/thread', 'action_41208'],
+	[41209, 'get', '/manager/agent/host/agents', 'action_41209'],
+	);
+}
+
+1;

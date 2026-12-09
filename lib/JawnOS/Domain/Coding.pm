@@ -28,6 +28,7 @@ use File::Temp ();
 use Digest::SHA ();
 use POSIX ();
 use Cwd ();
+use IO::Handle ();
 use JawnOS::Platform::Process ();
 
 # The coding queue is its own SQLite file, not the tree's minion.db. The master
@@ -68,6 +69,14 @@ our $coding_live_bytes = 4000;
 # readable), and how deep one may go. A child is depth 1, so the depth check
 # refuses a child that asks for another child.
 our $coding_child_max = 10;
+
+# A child's live stream is bounded on purpose: one event keeps at most this much
+# of a reasoning or answer, the parent shows at most this many one-line steps,
+# and one child's event file stops growing at this many bytes. Ten children must
+# not be able to make a run snapshot large.
+our $coding_child_event_bytes = 1200;
+our $coding_child_steps_max = 6;
+our $coding_child_event_file_bytes = 200_000;
 
 # The configured cap: Configure -> Plat -> Coding -> Subagents. A missing,
 # empty or non-numeric setting falls back to the same ten, zero turns
@@ -462,6 +471,12 @@ sub coding_run_subagent {
 			if ($err || !defined $text || !length $text) {
 				die(($err || 'the model returned nothing') . "\n");
 			}
+			# The parent's live tree sees each turn as it lands. Both callbacks are
+			# wrapped: a broken writer must never fail the child's own work.
+			if (ref $opt->{'on_delta'} eq 'CODE') {
+				eval { $opt->{'on_delta'}->('reasoning', $reasoning) } if length $reasoning;
+				eval { $opt->{'on_delta'}->('text', $text) } if length $text;
+			}
 			my $act = &coding_parse_action($text);
 			unless ($act) { $record->{'final'} = &coding_unwrap_final($text); last; }
 			my $verb = $act->{'action'} // '';
@@ -491,6 +506,7 @@ sub coding_run_subagent {
 			my $step = { action => $act, observation => &coding_step_view($obs) };
 			$step->{'reasoning'} = &coding_reasoning_view($reasoning) if length $reasoning;
 			push @{$record->{'steps'}}, $step;
+			if (ref $opt->{'on_step'} eq 'CODE') { eval { $opt->{'on_step'}->($step) } }
 			push @lines, 'ACTION: ' . encode_json($act);
 			push @lines, 'OBSERVATION: ' . (defined $obs ? $obs : '');
 		}
@@ -629,11 +645,63 @@ sub coding_run_subagents {
 	my $out = { records => \@records, stopped => '' };
 	return $out unless @{$tasks};
 	if (scalar @{$tasks} == 1) {
-		$records[0] = &coding_run_subagent({
+		my %child_opt = (
 			%{$opt},
 			action => $tasks->[0],
 			count  => ($opt->{'count'} // 0),
-		});
+		);
+		# One task is the plain path, but it shows the same live child the forked
+		# batch does: the parent's current.children[0] is written by callbacks,
+		# never by a child of its own.
+		my $state = $opt->{'state'};
+		if (ref $state eq 'HASH') {
+			my $action = ref $tasks->[0] eq 'HASH' ? $tasks->[0] : {};
+			$state->{'current'} = {
+				state    => 'subagents',
+				total    => 1,
+				done     => 0,
+				children => [ {
+					slot      => 0,
+					task      => substr(($action->{'task'} // ''), 0, 120),
+					state     => 'thinking',
+					reasoning => '',
+					steps     => [],
+				} ],
+				at => &subs::rightNow(),
+			};
+			my $live = &coding_child_live_saver($state, $opt);
+			$live->();
+			$child_opt{'on_delta'} = sub {
+				my ($kind, $piece) = @_;
+				return unless defined $piece && length $piece;
+				my $kid = $state->{'current'}{'children'}[0];
+				return unless ref $kid eq 'HASH';
+				$kid->{'state'} = 'thinking';
+				if (($kind // 'text') eq 'reasoning') {
+					$kid->{'reasoning'} = &coding_child_cap_head($piece);
+				}
+				$live->();
+			};
+			$child_opt{'on_step'} = sub {
+				my ($step) = @_;
+				my $kid = $state->{'current'}{'children'}[0];
+				return unless ref $kid eq 'HASH';
+				my $line = &coding_child_step_line($step);
+				if (length $line) {
+					$kid->{'state'} = 'acting';
+					push @{ $kid->{'steps'} }, $line;
+					splice(@{ $kid->{'steps'} }, 0, scalar(@{ $kid->{'steps'} }) - $coding_child_steps_max)
+						if scalar(@{ $kid->{'steps'} }) > $coding_child_steps_max;
+				}
+				$live->();
+			};
+		}
+		$records[0] = &coding_run_subagent(\%child_opt);
+		# A single child converges the same way a batch does: its finished
+		# summary replaces the live entry, and the parent's done count moves.
+		if (ref $opt->{'on_child'} eq 'CODE') {
+			eval { $opt->{'on_child'}->($records[0], 0) };
+		}
 		return $out;
 	}
 	my $scratch = File::Temp::tempdir(CLEANUP => 1);
@@ -647,6 +715,48 @@ sub coding_run_subagents {
 			# Its own process group, so a stop reaches the commands the child
 			# itself runs, not just the perl process.
 			eval { setpgrp(0, 0) };
+			# This child's own append-only stream. It opens, appends and flushes
+			# each event here; the parent reads it and never the other way round.
+			my $event_path = "$scratch/$slot.events";
+			my $event_bytes = -f $event_path ? (-s $event_path) : 0;
+			$event_bytes = 0 unless defined $event_bytes;
+			my ($event_fh, $event_closed);
+			my $task_text = ref $action eq 'HASH' ? ($action->{'task'} // '') : '';
+			my $emit = sub {
+				my ($kind, $fields) = @_;
+				return if $event_closed || $event_bytes >= $coding_child_event_file_bytes;
+				$fields = {} unless ref $fields eq 'HASH';
+				my $ev = {
+					at   => &subs::rightNow(),
+					kind => ($kind // ''),
+					slot => $slot,
+					task => substr("$task_text", 0, 120),
+					%$fields,
+				};
+				my $line = eval { encode_json($ev) };
+				return unless defined $line;
+				$line .= "\n";
+				unless ($event_fh) {
+					unless (open($event_fh, '>>', $event_path)) { $event_closed = 1; return }
+					$event_fh->autoflush(1);
+				}
+				print $event_fh $line;
+				$event_bytes += length $line;
+			};
+			my $on_delta = sub {
+				my ($kind, $piece) = @_;
+				return unless defined $piece && length $piece;
+				if (($kind // 'text') eq 'reasoning') {
+					$emit->('thinking', { reasoning => &coding_child_cap_head($piece) });
+				}
+				else {
+					$emit->('thinking', { text => &coding_child_cap_tail($piece) });
+				}
+			};
+			my $on_step = sub {
+				my ($step) = @_;
+				$emit->('acting', { step => &coding_child_step_line($step) });
+			};
 			my $record;
 			my $ok = eval {
 				$record = &coding_run_subagent({
@@ -654,6 +764,8 @@ sub coding_run_subagents {
 					action     => $action,
 					count      => ($opt->{'count'} // 0) + $slot,
 					parent_pid => $$,
+					on_delta   => $on_delta,
+					on_step    => $on_step,
 				});
 				1;
 			};
@@ -662,6 +774,10 @@ sub coding_run_subagents {
 				$why =~ s/\s+$//;
 				$record = &coding_child_refused($action, $why);
 			}
+			my $failed = (($record->{'error'} // '') ne '') ? 1 : 0;
+			my $said = $failed ? 'failed: ' . $record->{'error'}
+				: (length($record->{'final'} // '') ? $record->{'final'} : 'done');
+			$emit->('done', { said => &coding_child_cap_head($said), ok => $failed ? 0 : 1 });
 			my $json = eval { encode_json($record) };
 			if (!defined $json) {
 				# Keep the reason, even when the record itself will not encode.
@@ -688,6 +804,15 @@ sub coding_run_subagents {
 	my %slot_of = map { defined $pids[$_] ? ($pids[$_] => $_) : () } 0 .. $#pids;
 	my $stopped = '';
 	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
+	# The live view the parent folds its children's events into. The first look is
+	# one interval out, so a child that finishes at once is reported by its
+	# record, not by a half-drawn row.
+	my $state = $opt->{'state'};
+	my @slot_tasks = map { ref $_ eq 'HASH' ? ($_->{'task'} // '') : '' } @{$tasks};
+	my %event_pos;
+	my $last_merge = &subs::rightNow();
+	my $last_save = $last_merge;
+	my $dirty = 0;
 	while (%alive) {
 		foreach my $pid ( keys %alive ) {
 			my $done = waitpid($pid, POSIX::WNOHANG);
@@ -700,7 +825,7 @@ sub coding_run_subagents {
 			# can count it while the others are still working.
 			$records[$slot] = &coding_child_record_read($scratch, $slot, $tasks->[$slot], '');
 			if (ref $opt->{'on_child'} eq 'CODE') {
-				eval { $opt->{'on_child'}->($records[$slot]) };
+				eval { $opt->{'on_child'}->($records[$slot], $slot) };
 			}
 		}
 		last unless %alive;
@@ -709,6 +834,23 @@ sub coding_run_subagents {
 		my $fresh = $opt->{'run'} ? &coding_run_state_load($opt->{'run'}) : {};
 		if (ref $fresh eq 'HASH' && $fresh->{'cancel'}) { $stopped = 'cancelled'; last; }
 		if ($master && !kill(0, $master)) { $stopped = 'orphaned'; last; }
+		# Merge each child's new events into the parent's snapshot about twice a
+		# second, and save at most about once a second. Only this parent reads
+		# those files; a child never writes `coding_run_<id>`.
+		if (ref $state eq 'HASH' && ($state->{'current'}{'state'} // '') eq 'subagents') {
+			my $now = &subs::rightNow();
+			if (($now - $last_merge) >= 500) {
+				$last_merge = $now;
+				$dirty = 1 if &coding_child_events_merge($state, scalar(@{$tasks}), $scratch, \%event_pos, \@slot_tasks);
+			}
+			if ($dirty && ($now - $last_save) >= 700) {
+				$last_save = $now;
+				$dirty = 0;
+				$state->{'updated'} = $now;
+				&coding_run_state_save($opt->{'run'}, $state) if defined $opt->{'run'};
+				&coding_run_push($opt->{'run'}, $opt->{'conversation'});
+			}
+		}
 		select(undef, undef, undef, 0.25);
 	}
 	if (length $stopped) {
@@ -745,6 +887,148 @@ sub coding_child_line {
 		: 'subagent: ' . (length($record->{'final'} // '') ? $record->{'final'} : 'done');
 	$line = substr($line, 0, 2000) . '…' if length($line) > 2000;
 	return $line;
+}
+
+# The head of a child's reasoning and the tail of its answer: the start of a
+# thought is where it began, the end of an answer is where it arrived. Both are
+# capped hard, so a batch of ten children cannot make a run snapshot large.
+sub coding_child_cap_head {
+	my ($text, $max) = @_;
+	return '' unless defined $text;
+	$text = "$text";
+	$max = $coding_child_event_bytes unless defined $max;
+	return $text if length($text) <= $max;
+	return substr($text, 0, $max) . '…';
+}
+
+sub coding_child_cap_tail {
+	my ($text, $max) = @_;
+	return '' unless defined $text;
+	$text = "$text";
+	$max = $coding_child_event_bytes unless defined $max;
+	return $text if length($text) <= $max;
+	return '…' . substr($text, -$max);
+}
+
+# One child action as the single line the parent's live tree shows: the verb and
+# what it acted on, never the observation, so a row stays a row.
+sub coding_child_step_line {
+	my ($step) = @_;
+	$step = {} unless ref $step eq 'HASH';
+	my $act = ref $step->{'action'} eq 'HASH' ? $step->{'action'} : {};
+	my $verb = defined $act->{'action'} ? "$act->{'action'}" : '';
+	my $what = '';
+	if ($verb eq 'run') { $what = defined $act->{'command'} ? "$act->{'command'}" : '' }
+	elsif (defined $act->{'path'}) { $what = "$act->{'path'}" }
+	elsif (defined $act->{'dir'}) { $what = "$act->{'dir'}" }
+	my $line = length $what ? "$verb $what" : $verb;
+	$line =~ s/\x00//g;
+	$line =~ s/\s+/ /g;
+	$line =~ s/^\s+|\s+$//g;
+	$line = substr($line, 0, 160) . '…' if length($line) > 160;
+	return $line;
+}
+
+# Fold the new lines of every child's append-only event file into the run's
+# `current` children. Only the parent calls this: a child writes its own file and
+# never the parent's snapshot. `$positions` remembers how far each file was read
+# and `$tasks` names the slot a file belongs to. Returns how many events were
+# read, so the caller can throttle its own save.
+sub coding_child_events_merge {
+	my ($state, $total, $scratch, $positions, $tasks) = @_;
+	return 0 unless ref $state eq 'HASH' && defined $scratch && length $scratch;
+	$positions = {} unless ref $positions eq 'HASH';
+	$tasks = [] unless ref $tasks eq 'ARRAY';
+	my $cur = ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {};
+	return 0 unless ($cur->{'state'} // '') eq 'subagents';
+	my %kids;
+	foreach my $k ( ref $cur->{'children'} eq 'ARRAY' ? @{ $cur->{'children'} } : () ) {
+		next unless ref $k eq 'HASH' && defined $k->{'slot'};
+		$kids{ $k->{'slot'} } = $k;
+	}
+	my $read = 0;
+	foreach my $slot ( 0 .. $#{$tasks} ) {
+		my $path = "$scratch/$slot.events";
+		next unless -f $path;
+		my $pos = $positions->{$slot} // 0;
+		my $size = -s $path;
+		$size = 0 unless defined $size;
+		$pos = 0 if $pos > $size;
+		next if $size <= $pos;
+		open(my $fh, '<', $path) or next;
+		binmode($fh);
+		seek($fh, $pos, 0) if $pos;
+		my $consumed = $pos;
+		while (my $line = <$fh>) {
+			# A write caught mid-line is not an event yet: leave it for next time.
+			last unless $line =~ /\n\z/;
+			$consumed += length $line;
+			my $ev = eval { decode_json($line) };
+			next unless ref $ev eq 'HASH';
+			$read++;
+			my $kid = $kids{$slot} // {
+				slot      => $slot,
+				task      => substr(defined $tasks->[$slot] ? "$tasks->[$slot]" : '', 0, 120),
+				state     => 'thinking',
+				reasoning => '',
+				steps     => [],
+			};
+			my $kind = $ev->{'kind'} // '';
+			if ($kind eq 'thinking') {
+				$kid->{'state'} = 'thinking';
+				if (defined $ev->{'reasoning'} && length $ev->{'reasoning'}) {
+					$kid->{'reasoning'} = &coding_child_cap_head($ev->{'reasoning'});
+				}
+			}
+			elsif ($kind eq 'acting') {
+				$kid->{'state'} = 'acting';
+				my $step = defined $ev->{'step'} ? "$ev->{'step'}" : '';
+				if (length $step) {
+					push @{ $kid->{'steps'} }, $step;
+					splice(@{ $kid->{'steps'} }, 0, scalar(@{ $kid->{'steps'} }) - $coding_child_steps_max)
+						if scalar(@{ $kid->{'steps'} }) > $coding_child_steps_max;
+				}
+			}
+			elsif ($kind eq 'done') {
+				$kid->{'state'} = 'done';
+				$kid->{'said'} = &coding_child_cap_head($ev->{'said'}) if defined $ev->{'said'};
+				$kid->{'ok'} = $ev->{'ok'} ? 1 : 0 if defined $ev->{'ok'};
+			}
+			$kids{$slot} = $kid;
+		}
+		close $fh;
+		$positions->{$slot} = $consumed;
+	}
+	return 0 unless $read;
+	my @out = map { $kids{$_} } sort { $a <=> $b } keys %kids;
+	$state->{'current'} = {
+		%$cur,
+		state    => 'subagents',
+		total    => $total,
+		done     => scalar(grep { defined $_->{'ok'} } @out),
+		children => [ @out ],
+		at       => &subs::rightNow(),
+	};
+	return $read;
+}
+
+# A throttled save+push for a live child update, the same idea as the parent's own
+# sink: at most one snapshot every 700 ms, so a chatty child cannot rewrite the
+# run once per token. No run id, no save: a direct caller only gets the state.
+sub coding_child_live_saver {
+	my ($state, $opt) = @_;
+	$opt = {} unless ref $opt eq 'HASH';
+	my $last_save;
+	return sub {
+		return 0 unless ref $state eq 'HASH' && defined $opt->{'run'};
+		my $now = &subs::rightNow();
+		return 0 if defined $last_save && ($now - $last_save) < 700;
+		$last_save = $now;
+		$state->{'updated'} = $now;
+		&coding_run_state_save($opt->{'run'}, $state);
+		&coding_run_push($opt->{'run'}, $opt->{'conversation'});
+		return 1;
+	};
 }
 
 # Apply one exact patch to $text. The block is a literal, not a pattern: exact
@@ -1254,29 +1538,44 @@ sub coding_run_job {
 					&coding_run_state_save($id, $state);
 					&coding_run_push($id, $conversation);
 					my $batch = &coding_run_subagents(\@run, {
-						model       => $model,
-						fallback    => $fallback,
-						thinking    => $thinking,
-						parent_task => $task,
-						depth       => 0,
-						count       => $children,
-						max         => $child_max,
-						run         => $id,
+						model        => $model,
+						fallback     => $fallback,
+						thinking     => $thinking,
+						parent_task  => $task,
+						depth        => 0,
+						count        => $children,
+						max          => $child_max,
+						run          => $id,
+						conversation => $conversation,
+						state        => $state,
 						on_child    => sub {
-							my $r = shift;
+							my ($r, $slot) = @_;
 							my $failed = (($r->{'error'} // '') ne '') ? 1 : 0;
 							my $said = $failed ? 'failed: ' . $r->{'error'}
 								: (length($r->{'final'} // '') ? $r->{'final'} : 'done');
-							push @progress, {
-								task => substr(($r->{'task'} // ''), 0, 120),
-								said => substr($said, 0, 160),
-								ok   => $failed ? 0 : 1,
+							my $where = defined $slot ? $slot : scalar(@progress);
+							$progress[$where] = {
+								slot  => $where,
+								task  => substr(($r->{'task'} // ''), 0, 120),
+								state => $failed ? 'failed' : 'done',
+								said  => substr($said, 0, 160),
+								ok    => $failed ? 0 : 1,
 							};
+							# Keep the live rows of the children still working; only this
+							# slot becomes its finished summary.
+							my $cur = ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {};
+							my %kids;
+							foreach my $k ( ref $cur->{'children'} eq 'ARRAY' ? @{ $cur->{'children'} } : () ) {
+								next unless ref $k eq 'HASH' && defined $k->{'slot'};
+								$kids{ $k->{'slot'} } = $k;
+							}
+							$kids{$where} = $progress[$where];
+							my @kids = map { $kids{$_} } sort { $a <=> $b } keys %kids;
 							$state->{'current'} = {
 								state    => 'subagents',
 								total    => $batch_total,
-								done     => scalar(@progress),
-								children => [ @progress ],
+								done     => scalar(grep { defined } @progress),
+								children => [ @kids ],
 								at       => &subs::rightNow(),
 							};
 							$state->{'updated'} = &subs::rightNow();

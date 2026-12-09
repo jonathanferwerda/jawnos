@@ -66,7 +66,7 @@ function codingChatReap() {
 // is present now and whatever the observer sees appear - the same pattern the
 // multiselect upgrade uses. drag_armed keeps it to once per panel.
 function codingChatArmAll(root) {
-	$(root || document).find('.coding_chat:not([drag_armed])').each(function () {
+	$(root || document).find('.coding_chat:not([drag_armed]):not([inline])').each(function () {
 		var panel = $(this);
 		panel.attr('drag_armed', '1');
 		codingChatFloat(panel);
@@ -327,10 +327,12 @@ function codingChatLive(mount, current) {
 
 // The children a batch of subagents has already finished, under the live line: the
 // task each was given and what it said back, so a run that spends a while
-// delegating shows its work as it lands rather than only a count. One block per
+// delegating shows its work as it lands rather than only a count. A child that
+// is still working also carries a compact live block: what it is doing now, its
+// latest reasoning (dim and collapsible), and its one-line steps. One block per
 // panel, its rows rebuilt when the list moves, and taken away the moment the batch
-// is over (or no child has finished yet). The server has already trimmed both
-// strings, so nothing here truncates them again.
+// is over (or no child has finished yet). The server has already trimmed and
+// capped both strings, so nothing here truncates them again.
 function codingChatSubagents(mount, current) {
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length) { return; }
@@ -342,11 +344,19 @@ function codingChatSubagents(mount, current) {
 		block = $('<div class="coding_chat_subagents" style="margin:4px 0 0;font-size:12px;opacity:.7;"></div>');
 		log.append(block);
 	}
-	// a cheap signature: rebuild the handful of rows only when the list has moved
+	// a cheap signature: rebuild the rows only when the list, or a child's live
+	// state, reasoning or step, has moved
 	var first = kids[0] || {};
 	var last = kids[kids.length - 1] || {};
 	var sig = kids.length + ':' + String(first.task == null ? '' : first.task) + ':'
 		+ String(last.said == null ? '' : last.said) + ':' + String(last.ok == null ? '' : last.ok);
+	kids.forEach(function (child, i) {
+		var k = (child && typeof child === 'object') ? child : {};
+		sig += ':' + i + ':' + String(k.state == null ? '' : k.state)
+			+ ':' + String(k.reasoning == null ? '' : k.reasoning)
+			+ ':' + String(k.step == null ? '' : k.step)
+			+ ':' + (Array.isArray(k.steps) ? k.steps.join('|') : '');
+	});
 	if (block.data('coding_subagents_sig') !== sig) {
 		block.data('coding_subagents_sig', sig);
 		block.find('.coding_chat_subagent_row').remove();
@@ -359,6 +369,30 @@ function codingChatSubagents(mount, current) {
 			row.append($('<span class="coding_chat_subagent_said"></span>')
 				.text(String(kid.said == null ? '' : kid.said))
 				.css('color', (kid.ok === 0 || kid.ok === '0') ? '#c33' : ''));
+			// what a child is doing while it works: its state, latest reasoning and
+			// one-line steps. Every piece is set with .text(), never .html().
+			var st = String(kid.state == null ? '' : kid.state);
+			if (st === 'thinking' || st === 'acting') {
+				var live = $('<div class="coding_chat_subagent_live" style="margin:1px 0 2px 10px;"></div>');
+				var line = (st === 'acting')
+					? codingT('Running {0}…', String(kid.step == null ? '' : kid.step))
+					: codingT('Thinking…');
+				live.append($('<div class="coding_chat_subagent_state" style="font-size:11px;opacity:.7;"></div>').text(line));
+				var why = String(kid.reasoning == null ? '' : kid.reasoning);
+				if (why) {
+					var toggle = $('<span class="coding_chat_subagent_why_toggle" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.5;margin-left:6px;"></span>')
+						.text(codingT('thinking'));
+					var whyBox = $('<div class="coding_chat_subagent_why" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.7;max-height:140px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:2px 0 4px;"></div>')
+						.text(why);
+					live.append(toggle).append(whyBox);
+				}
+				var steps = Array.isArray(kid.steps) ? kid.steps : [];
+				steps.forEach(function (s) {
+					live.append($('<div class="coding_chat_subagent_step" style="margin:1px 0;opacity:.75;"></div>')
+						.text(String(s == null ? '' : s)));
+				});
+				row.append(live);
+			}
 			block.append(row);
 		});
 	}
@@ -367,6 +401,10 @@ function codingChatSubagents(mount, current) {
 	var node = log[0];
 	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
 }
+
+$(document).on('click', '.coding_chat_subagent_why_toggle', function () {
+	$(this).next('.coding_chat_subagent_why').toggle();
+});
 
 // The index draws a snapshot's steps; read the same snapshot's live state after
 // it, and let a settled run (or a panel a newer run has taken) keep no line.

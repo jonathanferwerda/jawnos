@@ -51,7 +51,13 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   `guide_turn_lessons` appends the successful answers. `docs/guide-learning.md` records the loop, the
   six-step cap and the PDL decision.
 - **Coding** — `public/js/manager/coding.js`, `templates/apps/coding_chat.html.ep`. Edits the repo,
-  compiles, bumps/commits/pushes, restarts. Doubles as the **error watch** (Configure → Plat →
+  compiles, bumps/commits/pushes, restarts. The IDE's **Agent** mode
+  (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
+  whole-window surface for the same run: a conversation rail and inline chat,
+  with a machine picker. A conversation names a host (`local` or a peer
+  signatorial); `lib/JawnOS/Domain/AgentHost.pm` and the peer-gated
+  `/manager/agent/host/*` routes forward the run over the signed rail.
+  `docs/agentic-mode-roadmap.md` is the living plan. Doubles as the **error watch** (Configure → Plat →
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
   writes on Apply (or auto-Apply). One watch per house; the first machine with a model takes each error.
 - **Evaluation** — server-rendered rather than a client app: `templates/apps/evaluation*.ep` (the

@@ -1,4 +1,5 @@
 <% no warnings 'uninitialized'; %>
+<% my $ide_mode = (($mode // '') eq 'agent') ? 'agent' : 'files'; %>
 
 <%# The IDE's chrome (toolbar, tree and code pane). The code view's own colours
     live in manager.css beside the token palette; the chrome below wears the
@@ -35,6 +36,19 @@
 		background: transparent;
 	}
 	#ide_navbar .ide_icon:hover { background: var(--panel); border-color: var(--line); }
+	#ide_navbar .ide_mode_switch {
+		display: flex; align-items: center; flex: 0 0 auto;
+		border: 1px solid var(--line); border-radius: 9px; overflow: hidden;
+	}
+	#ide_navbar .ide_mode_button {
+		box-sizing: border-box; height: 30px; padding: 0 10px;
+		border: 0; background: transparent; color: var(--ink-muted);
+		font-family: inherit; font-size: 13px; line-height: 1;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#ide_navbar .ide_mode_button + .ide_mode_button { border-left: 1px solid var(--line); }
+	#ide_navbar .ide_mode_button:hover { background: var(--panel); color: var(--ink); }
+	#ide_navbar .ide_mode_button.active { background: var(--panel); color: var(--ink); font-weight: 600; }
 
 	#ide_open_tabs {
 		display: flex; align-items: center; gap: 6px;
@@ -102,20 +116,29 @@
 	}
 </style>
 
-<div id="ide" class="theme_surface" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
+<div id="ide" class="theme_surface" data-ide-mode="<%= $ide_mode %>" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
 	<div id="ide_navbar">
 		<span class="ide_tools">
 			<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
 			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="New file" id="ide_new">
 			<img class="ide_icon hover" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" id="ide_save">
-			<img class="ide_icon hover coding_chat_toggle" mount="ide" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Coding agent">
-		</span>
-		<span id="ide_open_tabs">
-			<% foreach my $t ( keys %{$tabs}) { %>
-				<%== $tabs->{$t}->{'tab'} %>
+			<% if ($ide_mode eq 'files') { %>
+				<img class="ide_icon hover coding_chat_toggle" mount="ide" src="<%= &subs::icon_for('/images/decipherable/code.png') %>" hint="Coding agent">
 			<% } %>
 		</span>
+		<span id="ide_open_tabs">
+			<% if ($ide_mode eq 'files') { %>
+				<% foreach my $t ( keys %{$tabs}) { %>
+					<%== $tabs->{$t}->{'tab'} %>
+				<% } %>
+			<% } %>
+		</span>
+		<span class="ide_mode_switch" role="group" aria-label="Mode">
+			<button type="button" class="ide_mode_button<%= $ide_mode eq 'files' ? ' active' : '' %>" data-mode="files" hint="Files">Files</button>
+			<button type="button" class="ide_mode_button<%= $ide_mode eq 'agent' ? ' active' : '' %>" data-mode="agent" hint="Agent">Agent</button>
+		</span>
 	</div>
+	<% if ($ide_mode eq 'files') { %>
 	<div id="ide_list">
 		<div class="ide_list_head">
 			<select id="ide_folder_selector" value="<%= $settings->{'folder_selector'} %>">
@@ -141,18 +164,28 @@
 		</div>
 	</div>
 	<%= include 'apps/coding_chat', mount => 'ide', label => 'Coding agent (editor)' %>
+	<% } else { %>
+	<%= include 'apps/ide_agent' %>
+	<% } %>
 </div>
 <script>
+	var ideMode = '<%= $ide_mode %>';
 	var idecwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
 	var ideocwd = '<%= &subs::home($settings->{'folder_selector'}) %>';
 
-	ideSearchActive = ($('#ide_search').val() || '') !== '';
 	ideView = <%== $view_json %>;
-	ideScrollInit(<%== $list_scroll_json %>, <%== $editor_scroll_json %>);
-	ideOpenInit(<%== $open_folders_json %>);
-	ideScrollBind();
-	ideRestoreFolders();
-	ideViewShow(ideView);
+	if (ideMode === 'files') {
+		ideSearchActive = ($('#ide_search').val() || '') !== '';
+		ideScrollInit(<%== $list_scroll_json %>, <%== $editor_scroll_json %>);
+		ideOpenInit(<%== $open_folders_json %>);
+		ideScrollBind();
+		ideRestoreFolders();
+		ideViewShow(ideView);
+	}
+	else {
+		ideSearchActive = false;
+		if (typeof ideAgentBoot === 'function') { ideAgentBoot(); }
+	}
 
 	var windHeight = $('#ide').closest('.wind').height();
 	$('#ide').height(windHeight);

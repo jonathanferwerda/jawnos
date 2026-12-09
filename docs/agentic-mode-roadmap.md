@@ -1,0 +1,203 @@
+# Agentic mode — roadmap
+
+A living plan for the IDE's agentic mode: an agent-first work surface where a
+coding conversation replaces the file tree, the agents keep working while the
+WebUI reloads, and the person chooses which machine the agent runs on.
+
+Status: `[ ]` not started · `[~]` in progress · `[x]` done · `[!]` blocked
+
+## The deployment this is built for
+
+The person is usually on the **laptop, phone or tablet**, looking at the
+**localhost WebUI on that device**. The repo and the heavy work live on the
+**dev machine**. So the common shape is *local UI, remote agent host*: the
+device's Manager is the authenticated gateway; the dev machine's agent host owns
+the repo, the worktree, the model calls and the run.
+
+The rare thin-client case — opening the dev machine's own WebUI — must keep
+working with no proxy in the path.
+
+## Decisions
+
+1. **Do not rewrite the agent runtime.** `perl/Coding.pl` is already a daemon
+   outside the tree, with its own Minion queue and a restart exemption. Evolve
+   it; do not add a second framework.
+2. **The host is explicit.** A conversation names a host (`local` or a
+   `remote_machines.signatorial`). The Manager proxies over the signed peer rail.
+3. **Append-only live state.** The run snapshot stays small; live thinking and
+   child events go to an append-only stream so several writers never clobber one
+   JSON blob.
+4. **Worktrees before concurrency.** One checkout cannot host two writing
+   agents. Parallel conversations require a worktree each; until then, one
+   active run per host is an honest limit.
+5. **The UI reuses the existing renderers.** `codingChatStepsShow`,
+   `codingChatThoughtShow`, `codingChatSubagentShow`, `codingChatNow` and
+   `codingChatLive` already render steps, thinking and subagents. The mode is a
+   new surface for them, not a new chat implementation.
+6. **No arbitrary shell.** The tool allowlist stays; new tools (`grep`/`rg`,
+   read-only git, the locator) are added deliberately.
+
+## Phases
+
+### Phase 1 — the mode shell `[x]`
+
+The visible product, using today's run API.
+
+- `[x]` `ide.mode` setting (`files` | `agent`) and a mode switch in the IDE
+  navbar.
+- `[x]` `templates/apps/ide_agent.html.ep`: conversation rail + inline chat.
+- `[x]` `public/js/manager/ide_agent.js`: list, select, hydrate, reattach,
+  mode toggle; reuse the `codingChat*` renderers.
+- `[x]` In agent mode, do not mount the floating `apps/coding_chat`; keep the
+  floating panel for other apps (terminal) for now.
+- `[x]` Help topic (`perl/help/topics_apps.pl`, `ide`) updated in the same
+  change.
+- Touch: `templates/ide.html.ep`, new `templates/apps/ide_agent.html.ep`, new
+  `public/js/manager/ide_agent.js`, `lib/JawnOS/Manager/Part24.pm`,
+  `lib/JawnOS/Controller/manager_misc9.pm`, `lib/JawnOS/Routes/manager_misc9.pm`,
+  `lib/JawnOS/Manager/Core1_tables_hooks.pm`, new `t/` test.
+
+### Phase 2 — live subagents `[x]`
+
+- `[x]` A child streams its reasoning and current step while it runs, not only
+  its finished summary.
+- `[x]` The parent merges child events into `current.subagents.children[]`
+  without rewriting the parent snapshot from the child.
+- `[x]` The rail/chat renders a live child tree; thinking is capped and
+  throttled.
+- `[x]` Inline guard: `codingChatArmAll` skips `.coding_chat[inline]` so the
+  IDE panel is never floated.
+- Touch: `lib/JawnOS/Domain/Coding.pm`, `public/js/manager/coding/02_panels.js`,
+  `t/103-coding-subagent.t`.
+
+### Phase 3 — choose the host `[x]`
+
+- `[x]` Host registry: local + peers, with `{ signatorial, hostname, repo,
+  alive, version, queue }`.
+- `[x]` A conversation stores `agent_host_<conversation>`.
+- `[x]` Signed peer routes: `/manager/agent/host/{heal,run,cancel,approve,
+  reject,forget,thread,agents,hosts}`, gated by `peer_verify` +
+  `peer_allows('trusted')` like `POST /manager/crew/job`.
+- `[x]` The browser routes accept `host`; local/absent behaves as today,
+  remote forwards and returns the host's JSON unchanged.
+- `[x]` Remote conversations appear in the rail; their thread and state are
+  proxied. A remote heal also writes a local registry row so the row survives
+  a reload; a conversation created on the host by another client is not merged
+  yet.
+- `[x]` The rail's machine picker lists This machine and the peers; the choice
+  rides the next task and is remembered with the thread.
+- `[x]` A remote host does not require a model on the local device; the host
+  enforces its own.
+- `[x]` v1 live updates are polling.
+- `[ ]` Follow-up: relay `coding_run` pushes from a remote host to the local
+  pages, and merge the host's full registry (threads started on the host).
+- Touch: new `lib/JawnOS/Domain/AgentHost.pm`, new
+  `lib/JawnOS/Routes/manager_agent_host.pm`, new
+  `lib/JawnOS/Controller/manager_agent_host.pm`,
+  `lib/JawnOS/Controller/manager_misc11.pm`,
+  `lib/JawnOS/Routes/manager_misc11.pm`, `lib/JawnOS/Domain/Loader.pm`,
+  `perl/crew.pl` (host ability), new `t/` test.
+
+### Phase 4 — concurrent conversations `[ ]`
+
+- `[ ]` `coding_repo($ctx)` / `coding_path($rel, $ctx)` thread a per-run root
+  through the toolset.
+- `[ ]` On conversation creation, `git worktree add
+  ~/jawnos/.worktrees/agent-<name> -b agent/<name> origin/working`.
+- `[ ]` A small worker pool (same `coding` queue, `jobs=1` each), capped by
+  config beside `coding_worker`.
+- `[ ]` Landing goes through the existing lander; no hand pushes.
+- Touch: `lib/JawnOS/Domain/Misc.pm`, `lib/JawnOS/Domain/Coding.pm`,
+  `lib/JawnOS/Manager/Part29.pm`, `perl/Coding.pl`, `jawn`.
+
+### Phase 5 — durable store and tools `[ ]`
+
+- `[ ]` Move conversations, runs, steps and events to `~/.president/agent.db`
+  (or a documented per-run file layout); lift the 20-turn cap.
+- `[ ]` Add `grep`/`rg`, read-only git (`diff`, `show`, `blame`, `log`), a
+  scoped test runner, and the locator as agent actions.
+- `[ ]` Optional: an ACP adapter in front of the host API so Zed can drive the
+  same host.
+
+## Contracts
+
+These are the shapes the UI and the backend agree on. Keep them in step.
+
+### `/manager/agents/list` row
+
+```json
+{
+  "kind": "coding",
+  "name": "ide",
+  "title": "Fix the parser",
+  "preview": "…",
+  "updated": 1730000000000,
+  "state": "active",
+  "host": "local"
+}
+```
+
+`state` is the latest run's state: `queued`, `active`, `thinking`,
+`subagents`, `awaiting_approval`, `finished`, `failed`, `stale`, or `none`.
+`host` is `local` or a peer signatorial.
+
+### `host` parameter
+
+`local` (default) or a `remote_machines.signatorial`. The browser routes accept
+it on heal/run/cancel/approve/reject/forget/thread; the peer routes receive the
+caller's signatorial in the query string and verify the signature.
+
+### Live child event
+
+```json
+{ "at": 1730000000000, "kind": "thinking|acting|done", "slot": 0,
+  "task": "…", "reasoning": "…", "step": "Read lib/…", "said": "…" }
+```
+
+Children write their own stream; the parent merges. Never write the parent
+snapshot from a child.
+
+## Risks
+
+- **Shared checkout**: parallel conversations without worktrees lose writes.
+- **Multi-writer state**: children must not rewrite `coding_run_<id>`.
+- **Cross-host push**: `Websocket::send` reaches pages held by the sending
+  Manager; a remote run cannot push to a local page. Polling is the reliable
+  path until a relay exists.
+- **Security**: peer-signed agent routes execute code. Gate with
+  `peer_allows('trusted')` and keep the tool allowlist.
+- **Repo coupling**: `coding_repo()` / `coding_path()` are global and tested;
+  the per-run context is its own slice.
+- **Docs/help drift**: update the `ide` help topic and `AGENTS-agents.md` with
+  the UI change.
+
+## Verification still owed (real WebUI)
+
+The automated gate is green, but the desktop view is Qt WebEngine and has not
+been exercised. Before this is called done, in the real JawnOS WebUI:
+
+1. Open the IDE and switch Files → Agent; the rail and inline chat replace the
+   tree without a reload losing the selection.
+2. Start a conversation on This machine; send a task that reads a file, and
+   watch the steps, the thinking toggle, and a subagent's live rows.
+3. Pick the dev machine in the machine picker, start a conversation, and send a
+   task. Confirm the dev host queues and runs it, the rail shows the state, and
+   a reload reattaches to the run.
+4. Repeat 1–3 from the phone and the tablet. A remote host must not require a
+   model on the device.
+5. Stop and Forget a run; confirm the review buttons still answer on the host.
+
+## Log
+
+- 2026-12-09 — Review complete. Worktree `agent/agentic-mode`. Phases 1–3
+  started; 4–5 planned. Deployment confirmed: local UI on laptop/phone/tablet,
+  remote dev host is the normal case.
+- 2026-12-09 — Phases 1–3 landed in the worktree. Mode shell + inline chat;
+  live subagent thinking; explicit host with signed peer proxy and a rail
+  machine picker; remote heals write a local rail row. Scoped gate green:
+  t/1193, t/1194, t/103, t/58, t/91, t/63, t/99, t/11, t/309. A literal
+  `cursor:default` in the new template was caught by t/217 and replaced with
+  the cursor variable; three parallel-run flakes (t/279, t/29, t/290) passed
+  serially. Remaining: cross-host push relay and host-registry merge (Phase 3
+  follow-up), then Phase 4 worktrees/concurrency and Phase 5 durable
+  store/tools.

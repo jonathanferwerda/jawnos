@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Misc.pm perl/gb/03_engines_and_tools.pl perl/help.pl
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Misc.pm perl/gb/03_engines_and_tools.pl perl/help.pl public/js/manager/coding/02_panels.js
 # suite: exclusive
 # covers:    the Coding agent's live answer (the on_delta sink) and the `agent`
 #           action: a bounded child loop with read/write scope, its own small
-#           toolset, and a record the parent step carries.
+#           toolset, a record the parent step carries, and the live child
+#           stream the parent folds into the run's current children.
 
 use strict;
 use warnings;
@@ -12,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use File::Slurp qw(read_file);
 use File::Temp qw(tempdir);
+use Mojo::JSON qw(encode_json);
 use Test::More;
 
 my $root = "$FindBin::Bin/..";
@@ -597,5 +599,86 @@ like($help, qr/Say\s+"jawncode: \.\.\."/, 'and tells the agent to say so in the 
 like($help, qr/with --guard/, 'and to run the source guard after regenerating');
 like($help, qr/%CAPABILITY_POLICY/, 'and points a policy capability at help.pl');
 like($help, qr/--policy-module-out/, 'and regenerates the policy module');
+
+# --- a child's live state is additive ----------------------------------------
+{
+	# A finished record may carry the live fields without changing its one-line
+	# summary: the parent's transcript still reads the child's last word.
+	my $record = {
+		task    => 'find it',
+		scope    => 'read',
+		paths    => [],
+		touched  => [],
+		steps    => [ { action => { action => 'read', path => 'lib/x.pm' }, observation => 'ok' } ],
+		final    => 'the answer',
+		state    => 'done',
+		reasoning => 'because',
+	};
+	is(&subs::coding_child_line($record), 'subagent: the answer',
+		'a finished record with live fields still reads as its last word');
+	is(&subs::coding_child_line({ %$record, final => '', error => 'boom' }),
+		'subagent failed: boom', 'and a failed record still names the error');
+
+	# The parent folds a child's append-only events into current.children[]
+	# without the child ever touching the parent's snapshot.
+	my $dir = tempdir(CLEANUP => 1);
+	my @events = (
+		{ at => 1, kind => 'thinking', reasoning => 'looking around' },
+		{ at => 2, kind => 'acting', step => 'read lib/JawnOS/Domain/Coding.pm' },
+		{ at => 3, kind => 'acting', step => 'run perl -c lib/x.pm' },
+		{ at => 4, kind => 'done', said => 'found it', ok => 1 },
+	);
+	put("$dir/0.events", join('', map { encode_json($_) . "\n" } @events));
+	my $state = { current => { state => 'subagents', total => 1, done => 0, children => [] } };
+	my %pos;
+	my $n = &subs::coding_child_events_merge($state, 1, $dir, \%pos, ['find it']);
+	is($n, scalar @events, 'every new event line is folded in');
+	my $kid = $state->{current}{children}[0];
+	is($kid->{slot}, 0, 'the live child keeps its slot');
+	is($kid->{task}, 'find it', 'and the task it was given');
+	is($kid->{state}, 'done', 'the latest event decides its state');
+	is($kid->{reasoning}, 'looking around', 'the latest reasoning is kept');
+	is_deeply($kid->{steps}, [ 'read lib/JawnOS/Domain/Coding.pm', 'run perl -c lib/x.pm' ],
+		'its steps are one-line rows');
+	is($kid->{said}, 'found it', 'and its finished summary');
+	is($state->{current}{done}, 1, 'a finished child moves the done count');
+	is(&subs::coding_child_events_merge($state, 1, $dir, \%pos, ['find it']), 0,
+		'a second read finds nothing new');
+
+	# A child cannot make the snapshot large: reasoning is capped to its head and
+	# only the newest few steps survive.
+	my $big = tempdir(CLEANUP => 1);
+	my @many = ( { at => 0, kind => 'thinking', reasoning => ('r' x 5000) } );
+	push @many, { at => $_, kind => 'acting', step => "step $_" } foreach 1 .. 8;
+	put("$big/0.events", join('', map { encode_json($_) . "\n" } @many));
+	my $st2 = { current => { state => 'subagents', total => 1, done => 0, children => [] } };
+	&subs::coding_child_events_merge($st2, 1, $big, {}, ['t']);
+	my $k2 = $st2->{current}{children}[0];
+	is(length($k2->{reasoning}), $subs::coding_child_event_bytes + 1,
+		'reasoning is capped to its head plus the cut mark');
+	is(scalar @{ $k2->{steps} }, $subs::coding_child_steps_max,
+		'and only the newest steps are kept');
+	is($k2->{steps}[-1], 'step 8', 'the tail of the steps is what survives');
+}
+
+# --- source: the live child stream and the inline guard ---------------------
+{
+	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	like($coding, qr/\$opt->\{'on_delta'\}->/, 'a child calls on_delta with its reasoning and text');
+	like($coding, qr/\$opt->\{'on_step'\}->/, 'and on_step after each action it pushes');
+	like($coding, qr/\$scratch\/\$slot\.events/, 'each child writes its own .events file');
+	like($coding, qr/&coding_child_events_merge\(/, 'the parent merges those event files');
+	like($coding, qr/\$kid->\{'state'\}/, 'into a live child state, not the parent snapshot');
+
+	my $panels = source('public/js/manager/coding/02_panels.js');
+	like($panels, qr/\.coding_chat:not\(\[drag_armed\]\):not\(\[inline\]\)/,
+		'the inline chat is never armed and floated');
+	like($panels, qr/coding_chat_subagent_live/,
+		'a child that is still working gets a compact live block');
+	like($panels, qr/coding_chat_subagent_step/,
+		'and its steps are one-line rows');
+	like($panels, qr/kid\.reasoning/,
+		'with its latest reasoning, set through .text()');
+}
 
 done_testing();

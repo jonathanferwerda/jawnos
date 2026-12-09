@@ -1,0 +1,183 @@
+<%# Agent mode: the conversation rail on the left and an inline chat on the right,
+    instead of the project tree and editor. The chat is the same `.coding_chat`
+    the other apps mount, so the Coding agent's renderers (steps, thinking,
+    subagents, the answer as it arrives) work here untouched; it is marked
+    `inline="1"` and fills the pane rather than floating. public/js/manager/
+    ide_agent.js owns the rail, the selection and the send. %>
+<style>
+	#ide_agent {
+		display: flex;
+		flex: 1 1 auto;
+		min-height: 0;
+		width: 100%;
+		overflow: hidden;
+		background: var(--panel);
+	}
+
+	.ide_agent_rail {
+		display: flex;
+		flex-direction: column;
+		flex: 0 0 clamp(180px, 30%, 300px);
+		min-height: 0;
+		border-right: 1px solid var(--line);
+		background: var(--panel-2);
+		overflow: hidden;
+	}
+	.ide_agent_rail_head {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex: 0 0 auto;
+		padding: 8px;
+		border-bottom: 1px solid var(--line);
+	}
+	.ide_agent_new {
+		flex: 1 1 auto;
+		min-width: 0;
+		box-sizing: border-box;
+		height: 30px;
+		padding: 0 10px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		color: var(--ink);
+		font-family: inherit;
+		font-size: 13px;
+		line-height: 1;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_new:hover { border-color: var(--ide-accent); }
+	.ide_agent_host_indicator {
+		flex: 0 0 auto;
+		max-width: 132px;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 12px;
+		opacity: .6;
+	}
+	.ide_agent_host_pick {
+		box-sizing: border-box;
+		height: 30px;
+		padding: 0 6px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		color: var(--ink);
+		font-family: inherit;
+		font-size: 12px;
+		opacity: 1;
+	}
+	.ide_agent_host_pick:hover { border-color: var(--ide-accent); }
+
+	.ide_agent_rows {
+		flex: 1 1 auto;
+		min-height: 0;
+		overflow-y: auto;
+		padding: 4px;
+	}
+	.ide_agent_row {
+		box-sizing: border-box;
+		padding: 8px 9px;
+		border: 1px solid transparent;
+		border-radius: 8px;
+		margin-bottom: 4px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_row:hover { background: var(--panel); border-color: var(--line); }
+	.ide_agent_row.active { background: var(--panel); border-color: var(--ide-accent); }
+	.ide_agent_row_title {
+		font-size: 14px;
+		font-weight: 600;
+		line-height: 1.3;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.ide_agent_row_preview {
+		margin-top: 2px;
+		font-size: 12px;
+		opacity: .65;
+		line-height: 1.35;
+		max-height: 2.7em;
+		overflow: hidden;
+		overflow-wrap: break-word;
+	}
+	.ide_agent_row_meta {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: baseline;
+		gap: 6px;
+		margin-top: 4px;
+		font-size: 11px;
+		opacity: .6;
+	}
+	.ide_agent_state { text-transform: lowercase; }
+	.ide_agent_state[data-state="active"],
+	.ide_agent_state[data-state="thinking"],
+	.ide_agent_state[data-state="subagents"],
+	.ide_agent_state[data-state="queued"],
+	.ide_agent_state[data-state="awaiting_approval"] { color: var(--ide-accent); opacity: 1; font-weight: 600; }
+	.ide_agent_none {
+		padding: 12px 8px;
+		font-size: 13px;
+		opacity: .6;
+		text-align: center;
+	}
+
+	.ide_agent_main {
+		display: flex;
+		flex: 1 1 auto;
+		min-width: 0;
+		min-height: 0;
+		padding: 10px;
+		box-sizing: border-box;
+	}
+	.ide_agent_empty {
+		display: flex;
+		flex: 1 1 auto;
+		flex-direction: column;
+		align-items: center;
+		justify-content: center;
+		gap: 6px;
+		padding: 20px;
+		color: var(--ink-muted);
+		text-align: center;
+		font-size: 14px;
+	}
+	.ide_agent_empty_hint { font-size: 13px; opacity: .75; max-width: 34em; margin: 0; }
+	.ide_agent_empty p { margin: 0; }
+</style>
+
+<div id="ide_agent">
+	<aside class="ide_agent_rail">
+		<div class="ide_agent_rail_head">
+			<button type="button" class="ide_agent_new hover" hint="New conversation">+ New</button>
+			<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
+				<option value="local">This machine</option>
+			</select>
+		</div>
+		<div class="ide_agent_rows" aria-live="polite"></div>
+	</aside>
+	<section class="ide_agent_main">
+		<div class="ide_agent_empty">
+			<p>Choose a conversation, or start a new one.</p>
+			<p class="ide_agent_empty_hint">The agent edits this repo, checks the change and reports each step here.</p>
+		</div>
+		<div class="coding_chat" id="coding_chat_ide_agent" mount="ide_agent" conversation="" inline="1"
+			style="position:static;display:none;flex-direction:column;width:100%;max-width:100%;height:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;">
+			<div class="coding_chat_header" style="display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);cursor:var(--jawnos-cursor-default, default);">
+				<span class="ide_agent_chat_title" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:bold;opacity:.85;">Agent</span>
+				<span class="coding_chat_stop ide_agent_stop hover" hint="Stop after the step it is on" style="display:none;cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">stop</span>
+				<span class="coding_chat_forget ide_agent_forget hover" hint="Forget this conversation" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">forget</span>
+			</div>
+			<div class="coding_chat_log" style="flex:1;min-height:0;overflow-y:auto;padding:8px;"></div>
+			<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">
+				<textarea class="coding_chat_input ide_agent_input" rows="2" placeholder="Tell the coding agent what to change…"
+					style="flex:1;box-sizing:border-box;min-height:40px;max-height:120px;resize:none;border-radius:8px;border:1px solid var(--line);background:var(--panel);color:var(--ink);padding:6px 8px;font-family:inherit;"></textarea>
+				<button type="button" class="coding_chat_send ide_agent_send button" hint="Send to the coding agent"
+					style="padding:8px 12px;border-radius:8px;border:2px solid var(--line);cursor:var(--jawnos-cursor-pointer, pointer);font-weight:bold;">Send</button>
+			</div>
+		</div>
+	</section>
+</div>

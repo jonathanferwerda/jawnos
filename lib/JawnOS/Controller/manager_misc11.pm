@@ -287,17 +287,46 @@ sub action_37193 {
 	&agent_registry_adopt();
 	my @out;
 	foreach my $r ( @{ &agent_registry() } ) {
+		my $kind = (($r->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
+		my $name = ($r->{'name'} || '');
+		# The host a coding conversation runs on, and its latest state. A local
+		# thread reads the run record here; a remote one asks the host. A peer
+		# that does not answer degrades to 'none' rather than blocking the list.
+		my $host = $kind eq 'coding' ? &subs::agent_host_for($name) : 'local';
+		my $state = 'none';
+		if ($kind eq 'coding') {
+			if ($host eq 'local') {
+				$state = (&subs::coding_run_current($name)->{'state'} // 'none');
+			}
+			else {
+				my $view = &subs::agent_host_forward($host, 'get', '/manager/agent/host/run', { conversation => $name });
+				$state = (ref $view eq 'HASH' && !($view->{'error'} // '') && defined $view->{'state'}) ? $view->{'state'} : 'none';
+			}
+		}
 		push @out, {
-			kind => (($r->{'kind'} || '') eq 'coding' ? 'coding' : 'guide'),
-			name => ($r->{'name'} || ''),
+			kind => $kind,
+			name => $name,
 			title => ($r->{'title'} || $r->{'name'} || ''),
 			turns => ($r->{'turns'} || 0) + 0,
 			preview => ($r->{'preview'} || ''),
 			updated => ($r->{'updated'} || $r->{'created'} || 0),
+			state => $state,
+			host => $host,
 		};
 	}
 	@out = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @out;
-	$c->render(json => { agents => \@out });
+	# The browser cannot call the peer-gated host list, so the rail's machine
+	# picker reads the roster from here. Only the fields a picker needs: a
+	# manager url or a key never belongs in a page.
+	my @hosts;
+	foreach my $h ( @{ &subs::agent_host_rows() } ) {
+		push @hosts, {
+			signatorial => ($h->{'signatorial'} // ''),
+			hostname    => ($h->{'hostname'} // ''),
+			local       => ($h->{'local'} ? 1 : 0),
+		};
+	}
+	$c->render(json => { agents => \@out, hosts => \@hosts });
 }
 
 # One thread's remembered turns (what a re-opened chat shows) and its title.
@@ -307,6 +336,19 @@ sub action_37211 {
 	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
 	my $name = $c->param('name') // '';
 	$name =~ s/[^A-Za-z0-9_-]//g;
+	# Only a coding thread can live on a peer; a guide thread is always here.
+	if ($kind eq 'coding') {
+		my ($host, $rm, $host_err) = &subs::agent_host_resolve($name, undef, $c->param('host'));
+		if (defined $host_err && length $host_err) {
+			$c->render(json => { error => $host_err });
+			return;
+		}
+		if ($host ne 'local' && $rm) {
+			my $reply = &subs::agent_host_forward($host, 'get', '/manager/agent/host/thread', { kind => $kind, name => $name });
+			$c->render(json => $reply);
+			return;
+		}
+	}
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
 	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns });
@@ -397,12 +439,32 @@ sub action_37291 {
 	my $task = $c->param('task') // '';
 	$task =~ s/^\s+|\s+$//g;
 	unless (length $task) { $c->render(json => { error => 'Tell me what to change.' }); return; }
-	my $model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' })
-		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
-	unless ($model) { $c->render(json => { error => "No Coding model is set (Configure \x{2192} Platform)." }); return; }
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# A remote host does the work; this machine is only the gateway, so it must
+	# not insist on a local model. The host enforces its own model setting.
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, undef, $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/heal', { task => $task, conversation => $conversation });
+		if (ref $reply eq 'HASH' && !($reply->{'error'} // '')) {
+			&subs::agent_host_set($conversation, $host);
+			&subs::agent_host_run_set($reply->{'run'}, $host) if ($reply->{'run'} // '') =~ /^[0-9]+$/;
+			# The host's worker writes its own registry row; this machine needs
+			# one too, or a conversation the person just started is missing from
+			# the local rail. Its turns are proxied from the host.
+			&agent_registry_note('coding', $conversation, [ { role => 'user', content => $task } ]);
+		}
+		$c->render(json => $reply);
+		return;
+	}
+	my $model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' })
+		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
+	unless ($model) { $c->render(json => { error => "No Coding model is set (Configure \x{2192} Platform)." }); return; }
 	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
 	unless ($run) {
 		my $why = $@ || 'the coding queue could not be written';
@@ -420,11 +482,22 @@ sub action_37291 {
 sub action_37569 {
 	my $c = shift;
 	my $id = $c->param('id') // '';
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'get', '/manager/agent/host/run', \%params));
+		return;
+	}
 	if ($id =~ /^[0-9]+$/) {
 		$c->render(json => &subs::coding_run_view($id));
 		return;
 	}
-	my $conversation = $c->param('conversation') || 'coding';
 	$c->render(json => &subs::coding_run_current($conversation));
 }
 
@@ -434,8 +507,19 @@ sub action_37569 {
 sub action_37570 {
 	my $c = shift;
 	my $id = $c->param('id') // '';
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/cancel', \%params));
+		return;
+	}
 	unless ($id =~ /^[0-9]+$/) {
-		my $conversation = $c->param('conversation') || 'coding';
 		my $current = &subs::coding_run_current($conversation);
 		$id = $current->{'run'} // '';
 	}
@@ -454,8 +538,19 @@ sub action_37570 {
 sub action_37571 {
 	my $c = shift;
 	my $id = $c->param('id') // '';
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/approve', \%params));
+		return;
+	}
 	unless ($id =~ /^[0-9]+$/) {
-		my $conversation = $c->param('conversation') || 'coding';
 		my $current = &subs::coding_run_current($conversation);
 		$id = $current->{'run'} // '';
 	}
@@ -477,8 +572,19 @@ sub action_37571 {
 sub action_37572 {
 	my $c = shift;
 	my $id = $c->param('id') // '';
+	my $conversation = $c->param('conversation') || 'coding';
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, ($id =~ /^[0-9]+$/ ? $id : undef), $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		my %params = (conversation => $conversation);
+		$params{'id'} = $id if $id =~ /^[0-9]+$/;
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/reject', \%params));
+		return;
+	}
 	unless ($id =~ /^[0-9]+$/) {
-		my $conversation = $c->param('conversation') || 'coding';
 		my $current = &subs::coding_run_current($conversation);
 		$id = $current->{'run'} // '';
 	}
@@ -502,6 +608,15 @@ sub action_37338 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, undef, $c->param('host'));
+	if (defined $host_err && length $host_err) {
+		$c->render(json => { error => $host_err });
+		return;
+	}
+	if ($host ne 'local' && $rm) {
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/forget', { conversation => $conversation }));
+		return;
+	}
 	coding_conversation_save($conversation, []);
 	&agent_registry_note('coding', $conversation, []);
 	$c->render(json => { ok => 1, conversation => $conversation });

@@ -575,10 +575,15 @@ sub ide_opener($data) {
 	# which pane was showing: the file list or the editor
 	my $view = ($settings->{'view'} && $settings->{'view'} eq 'editor') ? 'editor' : 'list';
 	my $bgc = &subs::setting_grabber({ app => 'misc', setting => 'ide_sidebar_container_background_colour', device => $device });
+	# Files is the editor and its project tree; agent is the conversation rail and
+	# the inline chat that replace them. Anything that is not the new mode is the
+	# old one, so a person who never touched the switch opens the IDE as before.
+	my $mode = (($settings->{'mode'} // '') eq 'agent') ? 'agent' : 'files';
 	my $contents = $c->render_to_string(
 		files => $files,
 		template => 'ide',
 		tabs => $tabs,
+		mode => $mode,
 		window_maker => $c->param('window_maker'),
 		background_colour => $bgc,
 		misc_settings => &misc_setting_list(),

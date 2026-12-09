@@ -1019,6 +1019,21 @@ sub action_30875 {
 	$c->render(json => { html => $html });
 }
 
+# POST /manager/ide/mode
+# Which surface the IDE shows: the project tree and editor (files), or the
+# conversation rail and inline chat (agent). The value is a closed set, so a
+# misspelled mode cannot leave the window with neither surface.
+sub action_30891 {
+	my $c = shift;
+	my $mode = $c->param('mode') // '';
+	unless ($mode eq 'files' || $mode eq 'agent') {
+		$c->render(json => { ok => 0, error => 'mode must be files or agent' }, status => 400);
+		return;
+	}
+	&subs::setting_setter({ app => 'ide', setting => 'mode', value => $mode });
+	$c->render(json => { ok => 1, mode => $mode });
+}
+
 # GET /manager/controller
 # The handheld's home: eight tiles for the apps it is allowed to reach, so the
 # controller opens on a launcher instead of a desk full of windows.

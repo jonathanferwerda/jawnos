@@ -143,6 +143,7 @@ our @manager_bundle_files = qw(
 	/js/manager/editor.js
 	/js/manager/ide.js
 	/js/manager/ide_code.js
+	/js/manager/ide_agent.js
 	/js/manager/office.js
 	/js/mailbox.js
 	/js/manager/email.js
@@ -280,7 +281,7 @@ our %manager_app_scripts = (
 	power            => [qw(/js/manager/power.js)],
 	sound            => [qw(/js/manager/sound.js)],
 	search          => [qw(/js/manager/search.js)],
-	ide             => [qw(/js/manager/ide.js /js/manager/ide_code.js)],
+	ide             => [qw(/js/manager/ide.js /js/manager/ide_code.js /js/manager/ide_agent.js)],
 	office_app      => [qw(/js/manager/office.js)],
 	store           => [qw(/js/store.js)],
 	email           => [qw(/js/manager/email.js)],
