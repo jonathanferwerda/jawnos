@@ -1,18 +1,20 @@
 package Manager;
 
-# manager_office: the Office app's read-only preview window.
+# manager_office: the Office app's preview window and PDF edit surface.
 #
-# Phase 1 is deliberately read-only: the window lists the office files in the
-# IDE's current folder, opens one, and hands its bytes to a local renderer.
-# Nothing on this page writes a file. A sealed name is not previewed; Folders
-# owns unsealing. The preview route is the only reader, and it never follows a
-# symlink out of the house roots or serves more than the preview cap.
+# Word and spreadsheet previews are read-only. A PDF can be marked up, have its
+# form fields filled and its pages reordered; its save writes a new copy beside
+# the source and never changes the source. The preview route is a reader; the
+# PDF save route is the only writer, and it never follows a symlink out of the
+# house roots or writes over the original.
 
 use strict;
 use warnings;
 use utf8;
 use Cwd qw(abs_path);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_NOFOLLOW);
 use File::Slurp qw(read_file);
+use MIME::Base64 qw(decode_base64);
 
 # GET /manager/office_app
 sub action_99960 {
@@ -166,6 +168,90 @@ sub action_99961 {
 	$c->res->headers->header('X-Content-Type-Options' => 'nosniff');
 	$c->res->headers->header('Cache-Control' => 'private, no-store');
 	$c->render(data => $bytes, content_type => $mime, content_disposition => 'inline');
+}
+
+# POST /manager/office_app/pdf_save
+#
+# The PDF surface's only write. The browser sends the document it built from
+# the original bytes; this route writes a new copy beside the source and never
+# touches the source itself. The target is derived, not supplied: a name the
+# person already has is skipped, so a second save cannot clobber the first.
+# The write is confined to the house roots, refuses a symlink, and lands through
+# a temp file so a failed save leaves no half-written PDF.
+sub action_99962 {
+	my $c = shift;
+	my $file = $c->param('file') // '';
+	my $data = $c->param('data') // '';
+	my $real = length $file ? eval { abs_path($file) } : undef;
+	my $info = defined $real ? &file_type_recognizer($real) : {};
+	unless (defined $real && -f $real && &subs::media_path_allowed($real)
+		&& $real !~ /\.enc$/i && ($info->{'type'} || '') eq 'pdf') {
+		$c->render(json => { status => 'denied', error => 'not a PDF in the house' }, status => 403);
+		return;
+	}
+	my $bytes = length $data ? eval { decode_base64($data) } : undef;
+	unless (defined $bytes && length $bytes && substr($bytes, 0, 5) eq '%PDF-') {
+		$c->render(json => { status => 'denied', error => 'the copy is not a PDF' }, status => 400);
+		return;
+	}
+	my $cap = 40 * 1024 * 1024;
+	if (length($bytes) > $cap) {
+		$c->render(json => { status => 'too_large', error => 'the copy is too large' }, status => 413);
+		return;
+	}
+	my @parts = split '/', $real;
+	my $name = pop @parts;
+	my $dir = join '/', @parts;
+	$name =~ s/\.pdf\z//i;
+	$name =~ s/[\x00-\x1f\/\\]//g;
+	$name = substr($name, 0, 120);
+	$name = 'document' unless length $name;
+	my $target;
+	for my $n (1 .. 200) {
+		my $suffix = $n == 1 ? '' : " ($n)";
+		my $candidate = "$dir/$name edited$suffix.pdf";
+		next if -e $candidate;
+		next unless &subs::path_is_under($candidate, &subs::home('~'), '/sdcard');
+		$target = $candidate;
+		last;
+	}
+	unless (defined $target) {
+		$c->render(json => { status => 'denied', error => 'no free name for the copy' }, status => 409);
+		return;
+	}
+	my $tmp = "$dir/.office-save-" . &subs::random_string_creator(16) . '.pdf';
+	my $opened = sysopen(my $fh, $tmp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+	unless ($opened) {
+		$c->render(json => { status => 'error', error => 'the copy could not be written' }, status => 500);
+		return;
+	}
+	binmode $fh;
+	my $written = print $fh $bytes;
+	my $closed = close $fh;
+	unless ($written && $closed) {
+		unlink $tmp;
+		$c->render(json => { status => 'error', error => 'the copy could not be written' }, status => 500);
+		return;
+	}
+	# link() refuses an existing target atomically; a filesystem without hard
+	# links (the phone's shared store) falls back to a checked rename.
+	my $placed = link($tmp, $target);
+	unless ($placed) {
+		if (-e $target || !rename($tmp, $target)) {
+			unlink $tmp;
+			$c->render(json => { status => 'error', error => 'the copy could not be moved into place' }, status => 500);
+			return;
+		}
+	}
+	unlink $tmp if -e $tmp;
+	chmod 0600, $target;
+	eval { $c->app->log->info("office: saved PDF copy $target (" . length($bytes) . ' bytes)') };
+	$c->render(json => {
+		status => 'ok',
+		file => $target,
+		name => (split '/', $target)[-1],
+		size => length $bytes
+	});
 }
 
 1;

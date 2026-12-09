@@ -1,8 +1,9 @@
-# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office_app.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
-# covers:    Office phase 1 - the read-only window, its file list and the
-#            preview route. The route serves only real office/PDF bytes inside
-#            the house roots, refuses sealed and non-office paths, and the
-#            window lists files and renders them locally with no write path.
+# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office_app.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js public/js/office/vendor/pdf-lib.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
+# covers:    Office phase 1 - the window, its file list, the preview route and
+#            the PDF save-a-copy route. The routes serve only real office/PDF
+#            bytes inside the house roots and refuse sealed and non-office
+#            paths; the window lists files, renders them locally, and a PDF
+#            save writes a new copy without touching the original.
 
 use strict;
 use warnings;
@@ -12,8 +13,9 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use File::Slurp qw(read_file write_file);
 use File::Path qw(make_path);
+use MIME::Base64 qw(encode_base64);
 use JawnOSTest;
-use RepoSource qw(repo_root);
+use RepoSource qw(repo_root js_source);
 
 require JawnOS::Manager::Part24;
 require JawnOS::Controller::manager_office;
@@ -62,6 +64,22 @@ sub office_preview_response {
 	return ($c, \%response);
 }
 
+sub office_save_response {
+	my ($file, $data) = @_;
+	my $c = OfficeTestController->new({ file => $file, data => $data });
+	Manager::action_99962($c);
+	my $rendered = $c->{'rendered'} || [];
+	my %response;
+	if (($rendered->[0] || '') eq 'json') {
+		%response = %{ $rendered->[1] || {} };
+		for (my $i = 2; $i < @$rendered; $i += 2) { $response{$rendered->[$i]} = $rendered->[$i + 1]; }
+	}
+	else {
+		%response = @$rendered;
+	}
+	return ($c, \%response);
+}
+
 my ($docx_c, $docx_r) = office_preview_response($docx);
 is( $docx_r->{'data'}, $docx_bytes, 'the preview route serves the docx bytes' );
 like( $docx_r->{'content_type'}, qr/wordprocessingml/, 'a docx gets the Word content type' );
@@ -79,6 +97,26 @@ is( $sealed_r->{'status'}, 404, 'a sealed file is not served by the preview rout
 
 my (undef, $outside_r) = office_preview_response('/etc/passwd');
 is( $outside_r->{'status'}, 404, 'a path outside the roots is refused' );
+
+# --- the PDF save writes a copy, never the original -------------------------
+my $edited = "%PDF-1.4\nedited by the house\n";
+my $edited_b64 = encode_base64($edited, '');
+my (undef, $save_r) = office_save_response($pdf, $edited_b64);
+is( $save_r->{'status'}, 'ok', 'the save route writes a copy' );
+ok( -f $save_r->{'file'}, 'the copy exists' );
+is( read_file($save_r->{'file'}, binmode => ':raw'), $edited, 'the copy carries the sent bytes' );
+is( read_file($pdf, binmode => ':raw'), "%PDF-1.4\npreview\n", 'the original is untouched' );
+like( $save_r->{'name'}, qr/edited\.pdf\z/, 'the copy is named for the original' );
+my (undef, $save2) = office_save_response($pdf, $edited_b64);
+like( $save2->{'name'}, qr/\(2\)\.pdf\z/, 'a second save gets a new name' );
+my (undef, $txt_save) = office_save_response($txt, $edited_b64);
+is( $txt_save->{'status'}, 403, 'the save route refuses a non-PDF' );
+my (undef, $outside_save) = office_save_response('/etc/passwd', $edited_b64);
+is( $outside_save->{'status'}, 403, 'the save route refuses outside the roots' );
+my (undef, $sealed_save) = office_save_response($sealed, $edited_b64);
+is( $sealed_save->{'status'}, 403, 'the save route refuses a sealed file' );
+my (undef, $bad_save) = office_save_response($pdf, encode_base64("not a pdf\n", ''));
+is( $bad_save->{'status'}, 400, 'the save route refuses a non-PDF body' );
 
 # --- the window action selects, lists and refuses ---------------------------
 {
@@ -142,7 +180,8 @@ is( $outside_r->{'status'}, 404, 'a path outside the roots is refused' );
 # --- the window is a read-only shell with a list and a preview --------------
 my $template = read_file("$root/templates/apps/office_app.html.ep");
 like( $template, qr/id="office"/, 'the window has the Office root' );
-like( $template, qr/Read-only preview/, 'the window says it is read-only' );
+like( $template, qr/Previews are read-only/, 'the window says previews are read-only' );
+like( $template, qr/Save writes a new copy/, 'the window says a PDF save writes a copy' );
 like( $template, qr/class="office_tab[^"]*" data-surface="writer"/, 'there is a Writer tab' );
 like( $template, qr/data-surface="sheet"/, 'there is a Spreadsheet tab' );
 like( $template, qr/data-surface="slides"/, 'there is a Presentation tab' );
@@ -153,7 +192,7 @@ like( $template, qr/id="office_download"/, 'there is a Download control' );
 like( $template, qr/id="office_open_with"/, 'there is an Open with control' );
 
 # --- the client draws locally, with no write path ---------------------------
-my $js = read_file("$root/public/js/manager/office.js");
+my $js = js_source('public/js/manager/office.js');
 like( $js, qr/function officeOpener\(/, 'the app has an opener entry' );
 like( $js, qr/function officeOpenFile\(/, 'the app has the lazy file entry' );
 like( $js, qr/function officePreviewLoad\(/, 'the app has one preview switch' );
@@ -162,6 +201,15 @@ like( $js, qr/XLSX\.read\(/, 'spreadsheet previews use SheetJS' );
 like( $js, qr/pdfjsLib\.getDocument\(/, 'PDF previews use PDF.js' );
 like( $js, qr{/js/office/vendor/pdf\.worker\.min\.js}, 'PDF.js uses the local worker' );
 like( $js, qr/function officeEnsurePdf\(/, 'PDF.js loads on demand' );
+like( $js, qr/function officeEnsurePdfLib\(/, 'the PDF writer loads on demand' );
+like( $js, qr{/js/office/vendor/pdf-lib\.min\.js}, 'pdf-lib is local' );
+like( $js, qr/PDFLib\.PDFDocument\.load\(/, 'Save builds the copy with pdf-lib' );
+like( $js, qr/function officePdfSave\(/, 'the PDF surface has a save' );
+like( $js, qr{/manager/office_app/pdf_save}, 'the save goes through the guarded route' );
+like( $js, qr/officePdfBase64\(/, 'the copy is sent as base64' );
+like( $js, qr/button\('data-pdf-tool', 'highlight'/, 'the PDF surface has a highlight tool' );
+like( $js, qr/button\('data-pdf-op', 'rotate'/, 'the PDF surface has page rotation' );
+like( $js, qr/button\('data-pdf-op', 'delete'/, 'the PDF surface can leave a page out' );
 like( $js, qr{/js/office/vendor/jszip\.min\.js}, 'JSZip loads on demand' );
 like( $js, qr{/js/office/vendor/docx-preview\.min\.js}, 'docx-preview loads on demand' );
 like( $js, qr{/js/office/vendor/xlsx\.full\.min\.js}, 'SheetJS loads on demand' );
@@ -190,15 +238,17 @@ like( $menu, qr/id="office_toggle"/, 'the start menu carries the Office icon' );
 my $help = read_file("$root/perl/help/topics_apps.pl");
 like( $help, qr/\$topic\{'office_app'\} = \{/, 'there is an Office help topic' );
 like( $help, qr/app => 'office_app'/, 'the topic names the Office app' );
-like( $help, qr/Read-only previews of Word, spreadsheet, slide and PDF files/, 'the topic says what it is' );
+like( $help, qr/Previews of Word, spreadsheet, slide and PDF files/, 'the topic says what it is' );
+like( $help, qr/Save a copy/, 'the topic describes saving a PDF copy' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
 like( $routes, qr/\[99960, 'get', '\/manager\/office_app', 'action_99960'\]/, 'the window route is registered' );
 like( $routes, qr/\[99961, 'get', '\/manager\/office_app\/file', 'action_99961'\]/, 'the file route is registered' );
+like( $routes, qr/\[99962, 'post', '\/manager\/office_app\/pdf_save', 'action_99962'\]/, 'the PDF save route is registered' );
 like( read_file("$root/lib/JawnOS/Routes.pm"), qr/manager_office/, 'the route module is named in Routes.pm' );
 
 # --- the vendored parsers are the pinned builds -----------------------------
-for my $vendor (qw(jszip.min.js docx-preview.min.js xlsx.full.min.js pdf.min.js pdf.worker.min.js)) {
+for my $vendor (qw(jszip.min.js docx-preview.min.js xlsx.full.min.js pdf.min.js pdf.worker.min.js pdf-lib.min.js)) {
 	my $path = "$root/public/js/office/vendor/$vendor";
 	ok( -f $path, "$vendor is vendored" );
 	ok( (-s $path || 0) > 50_000, "$vendor is the real build" );
@@ -207,9 +257,11 @@ like( read_file("$root/public/js/office/vendor/jszip.min.js"), qr/JSZip v3\.10\.
 like( read_file("$root/public/js/office/vendor/docx-preview.min.js"), qr/docx-preview/, 'docx-preview 0.4.1' );
 like( read_file("$root/public/js/office/vendor/xlsx.full.min.js"), qr/xlsx\.js/, 'SheetJS CE 0.18.5' );
 like( read_file("$root/public/js/office/vendor/pdf.min.js"), qr/pdfjs|PDF\.js/i, 'PDF.js is vendored' );
+like( read_file("$root/public/js/office/vendor/pdf-lib.min.js"), qr/PDFLib/, 'pdf-lib is vendored' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/JSZip 3\.10\.1/, 'JSZip is noticed' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/docx-preview 0\.4\.1/, 'docx-preview is noticed' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/SheetJS Community Edition 0\.18\.5/, 'SheetJS is noticed' );
 like( read_file("$root/docs/THIRD-PARTY.md"), qr/PDF\.js 3\.11\.174/, 'PDF.js is noticed' );
+like( read_file("$root/docs/THIRD-PARTY.md"), qr/pdf-lib 1\.17\.1/, 'pdf-lib is noticed' );
 
 done_testing();

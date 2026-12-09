@@ -1,14 +1,16 @@
 # Office — Writer, Spreadsheet and Presentation — roadmap
 
 **Status:** under way, 2026-12-09. Phase 0 landed as v0.1.4926; Phase 1's first slice (the
-read-only Office window with DOCX/XLSX/PDF previews) is in the tree. The PPTX preview is Phase 4.
+Office window with DOCX/XLSX/PDF previews) is in the tree, and the PDF surface now marks up, fills
+forms, reorders pages and saves a copy. The PPTX preview is Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
 **Settled:** one Office app with three surfaces; house-native documents are the editable unit;
 OOXML, ODF, CSV and PDF are import/export formats; only house documents and trusted
 appointment-attached files may enter the editor; loose files, uploads and email attachments open
-read-only; desktop and phone both matter; sheet formulas recalculate; PDF belongs to Presentation.
+read-only; desktop and phone both matter; sheet formulas recalculate; PDF belongs to Presentation,
+where markup, form fill and page order save a new copy and never rewrite the original.
 
 ## 1. The promise
 
@@ -36,7 +38,7 @@ roadmap therefore separates the two jobs that “the IDE does Word docs” hides
 | Files and attachments | Appointment files are JSON in `appointments.file`; Folders and the IDE tree list loose paths; the upload renamer uses `document_location` (`lib/JawnOS/Domain/File.pm:1153`). | A document record, revisions, managed exports, and a trust gate. |
 | Privacy | `subs::app_private_now`, the media padlock, `seal_file` / `sealed_file_open` (`lib/JawnOS/Domain/Note.pm`). | Private documents wear the same lock and sealing. |
 | Sync | `subs::sync_table_list` discovers any table carrying `server_time` (`lib/JawnOS/Domain/Backup.pm:1479-1491`); `ost` drives the merge. | New tables carry both; conflicts keep a losing copy. |
-| PDF | `lib/JawnOS/PDF.pm` writes PDFs without an external tool; `pdftoppm`/Ghostscript are optional on the print path. | A browser viewer and a page-layout exporter; PDF editing is not a goal. |
+| PDF | `lib/JawnOS/PDF.pm` writes PDFs without an external tool; `pdftoppm`/Ghostscript are optional on the print path; PDF.js and pdf-lib are vendored for the Office PDF surface. | A page-layout exporter; PDF text reflow is not a goal; markup, form fill and page order save a copy. |
 | Client libraries | jQuery, three.js and js-dos are vendored and documented in `docs/THIRD-PARTY.md`. | Vendor permissive office parsers/renderers; keep the server a byte store. |
 | Indexes and tests | `t/58` routes, `t/11` help, `t/54` helpers, `t/99` untested files, `t/63` JS parts. | New tests for dispatch, storage, import/export and formulas. |
 
@@ -94,7 +96,7 @@ Trust is about **provenance**, not about the file extension. The rule is deliber
 | An upload, a download, or a file handed over by a browser | **read-only** | Import into Office. |
 | An email attachment (`mailbox.attachments`) | **read-only** | Import into Office. |
 | A file on another machine / a peer | **read-only** | Import on the machine holding it, or copy it here first. |
-| A PDF | **read-only** | Never edited in v1. Presentation views it and exports PDFs. |
+| A PDF | **editable as a copy** | Presentation views it; markup, form values and page order are written to a new `<name> edited.pdf`, never to the original. Text reflow is not offered. |
 | A legacy binary `.doc/.xls/.ppt`, a macro-enabled `.docm/.xlsm/.pptm`, an encrypted file | **read-only** | Convert externally, or import only when a safe parser can read it. |
 
 Appointment-attached files are trusted enough to open in the editor in one press; the editor still
@@ -115,11 +117,12 @@ what it could not carry.
 |---|---|---|---|
 | Writer | `.docx`; `.odt` later; `.txt`/`.md` as plain text | House document | `.docx`; `.odt` later; PDF later |
 | Spreadsheet | `.csv`, `.tsv`, `.xlsx`; `.ods` later | House workbook, formulas recalculated | `.csv`, `.xlsx`; `.ods` later |
-| Presentation | `.pptx`; `.pdf` as pages | House deck; PDF read-only | `.pptx`; PDF export |
+| Presentation | `.pptx`; `.pdf` as pages | House deck; PDF markup, form fill and page order | `.pptx`; PDF export; edited PDF copy |
 | Any | macro-enabled and legacy binary | Preview only | Never |
 
-PDF sits in Presentation. It is a **read-only page format** there: view it, and export a deck or
-document to PDF. Editing or annotating a PDF is a later question, not v1.
+PDF sits in Presentation. It is a **page format** there: view it, mark it up, fill its form fields,
+rotate/reorder/delete pages, and save a new copy; export a deck or document to PDF. Rewriting the
+existing text or pictures of a PDF (text reflow) is not offered.
 
 ## 4. The model
 
@@ -183,8 +186,9 @@ A deck of slides:
 - Animations, transitions, SmartArt and embedded video are converted or dropped in v1, and the
   import report says so.
 
-PDF is a read-only page surface in the same app: open a PDF, page through it, and export Writer
-or Presentation pages to PDF. No PDF editing, form filling or annotation in v1.
+PDF is a page surface in the same app: open a PDF, page through it, mark it up (text, highlight,
+ink), fill its form fields, rotate/reorder/delete pages, and save a new copy. Export Writer or
+Presentation pages to PDF. The existing text and pictures are not reflowed or edited in place.
 
 ### 4.5 Assets
 
@@ -314,7 +318,13 @@ images, SmartArt as text/shapes, embedded video as a placeholder.
 **Presentation — dropped (reported):** animations, transitions, macros, external links, unusual
 masters and 3D objects.
 
-**Refused:** password-protected or encrypted office files, macro-enabled files as edit sources,
+**PDF — preserved:** page content, existing annotations, form field values, page order and
+rotation (as changed). **PDF — added:** house text, highlight and ink marks, carried into the new
+copy as ordinary PDF additions. **PDF — dropped/reported:** an encrypted or password-protected PDF
+is refused; a form field or font this writer cannot carry is left as it was. **PDF — not offered:**
+editing existing body text or images (reflow).
+
+**Refused:** password-protected or encrypted office files (PDF included), macro-enabled files as edit sources,
 malformed ZIP/OLE containers, files over the size/cell/page caps, and legacy binary formats as
 edit targets. They remain preview-only or “Open with”.
 
@@ -438,7 +448,7 @@ SPDX licence. Candidates to evaluate (confirm the current licence at adoption):
 - Word read: `docx-preview` (Apache-2.0) or Mammoth (BSD-2-Clause).
 - Word write: a small OOXML writer of our own, or a permissive generator.
 - Slides: a PPTX reader/writer; no GPL-only engine in the core bundle.
-- PDF view: PDF.js (Apache-2.0).
+- PDF view: PDF.js (Apache-2.0); PDF structure and page operations: pdf-lib (MIT).
 - Formula evaluation: our own closed engine; do not adopt a GPL calculator.
 
 ## 10. Phases
@@ -538,11 +548,18 @@ LibreOffice; every preserved feature survives; every dropped feature is named in
 ### Phase 4 — Presentation and PDF
 
 - The deck model; `.pptx` import/export; speaker notes; presentation mode.
-- PDF.js viewer as a read-only page surface.
+- The PDF surface: PDF.js viewer, text/highlight/ink marks, form fill, rotate/reorder/delete
+  pages, and **Save a copy** through a guarded route that never rewrites the original.
 - PDF export from a deck and, where the layout engine supports it, from Writer.
 
+**PDF surface first slice (2026-12-09).** The read-only PDF preview is now an edit surface: PDF.js
+draws the page, pdf-lib writes page order/rotation/deletion, form values and the house marks into
+`<name> edited.pdf` through `POST /manager/office_app/pdf_save`. The original is never written.
+Text reflow remains a non-goal. `t/office-phase1.t` covers the route guard and the copy.
+
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
-phone; presentation mode runs full-screen without the browser chrome.
+phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
+byte-identical; presentation mode runs full-screen without the browser chrome.
 
 ### Phase 5 — Trust, privacy, sync and the agent
 
@@ -571,6 +588,7 @@ writing a loose file.
 | Scope creep | “Office” can become “replace Microsoft Office”. | Non-goals below; contract and phases gate each surface. |
 | Licence drift | A GPL formula or parser engine would contaminate the bundle. | Permissive only; `docs/THIRD-PARTY.md`; review before adoption. |
 | Fonts and layout | Missing fonts change every page. | Substitute and report; no web fonts; page view shows the substitution. |
+| PDF structure edits | A page reorder or a form flatten can damage a document. | The original is never written; **Save a copy** writes a new file; pdf-lib is the writer; text reflow is refused rather than approximated. |
 
 ## 12. Non-goals
 
@@ -578,7 +596,8 @@ writing a loose file.
 - Editing legacy binary `.doc/.xls/.ppt`.
 - Running macros, VBA, external links or field code.
 - Real-time collaborative editing (later, if ever).
-- Full PDF editing, forms or annotation in v1.
+- Rewriting the existing text or pictures of a PDF (text reflow); markup, form fill and page order
+  are in the PDF surface, saving a copy.
 - A server-side LibreOffice/Pandoc dependency.
 - Replacing the IDE’s code editor or the Editor app’s magazine articles.
 - Storing a document only as a file; the house model is canonical.
@@ -642,8 +661,9 @@ t/office-revisions.t                     version checks and conflicts
 
 1. **Phase 0 is in the tree.** The type map, the no-binary-as-text guards, the Folders dispatch
    and the shared read-only notice are landed; `t/office-phase0.t` holds them.
-2. **Phase 1's first slice is in the tree.** The Office window, the DOCX/XLSX/PDF previews and the
-   guarded preview route are landed; the PPTX preview joins Phase 4.
+2. **Phase 1's first slice and the PDF surface are in the tree.** The Office window, the
+   DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
+   landed; the PPTX preview joins Phase 4.
 3. **Then the document core and the spreadsheet.** The sheet is the least ambiguous proof of the
    model, import/export and recalculation; Writer follows with the fidelity contract.
 

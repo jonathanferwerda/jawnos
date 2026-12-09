@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4960 - office: the PDF surface marks up, fills forms and saves a copy
 - v0.1.4959 - office: log a failed page render too
 - v0.1.4958 - office: report a failed window build instead of a 500
 - v0.1.4957 - docs(office): record the live opener blocker

@@ -63,7 +63,39 @@
 	#office .office_preview_body { position: absolute; inset: 0; overflow: auto; }
 	#office .office_preview_body:empty { display: none; }
 	#office .office_docx_frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
-	#office canvas.office_pdf_page { display: block; margin: 10px auto; max-width: calc(100% - 20px); height: auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+	#office canvas.office_pdf_page { display: block; background: #fff; }
+	#office .office_pdf_toolbar {
+		position: sticky; top: 0; z-index: 4; display: flex; flex-wrap: wrap; align-items: center; gap: 4px;
+		padding: 6px; background: var(--panel); border-bottom: 1px solid var(--line);
+	}
+	#office .office_pdf_toolbar button {
+		border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink);
+		border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#office .office_pdf_toolbar button:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_pdf_toolbar button.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_pdf_toolbar button:disabled { opacity: .45; cursor: default; }
+	#office .office_pdf_pageinfo { min-width: 4.5em; text-align: center; font-size: 12px; opacity: .8; }
+	#office .office_pdf_sep { width: 1px; align-self: stretch; background: var(--line); margin: 0 2px; }
+	#office .office_pdf_stage { display: flex; justify-content: flex-start; padding: 10px; min-height: 100%; }
+	#office .office_pdf_pagewrap { position: relative; flex: 0 0 auto; background: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.25); }
+	#office .office_pdf_forms { position: absolute; inset: 0; pointer-events: none; }
+	#office .office_pdf_form {
+		position: absolute; box-sizing: border-box; pointer-events: auto;
+		border: 1px solid #7a7a7a; background: rgba(255,255,255,.88); color: #111;
+		font: inherit; padding: 1px 2px;
+	}
+	#office .office_pdf_form[disabled] { opacity: .72; }
+	#office .office_pdf_overlay { position: absolute; inset: 0; pointer-events: none; }
+	#office .office_pdf_overlay.active { pointer-events: auto; cursor: crosshair; }
+	#office .office_pdf_text { position: absolute; pointer-events: none; white-space: pre-wrap; line-height: 1.2; color: #111; }
+	#office .office_pdf_highlight { position: absolute; pointer-events: none; background: rgba(255,230,0,.35); }
+	#office .office_pdf_ink { position: absolute; inset: 0; pointer-events: none; }
+	#office .office_pdf_textedit {
+		position: absolute; z-index: 5; min-width: 6em; min-height: 1.6em; pointer-events: auto;
+		border: 1px dashed var(--accent, #3b7ddd); background: rgba(255,255,255,.94); color: #111; padding: 1px 2px;
+		font: inherit;
+	}
 	#office .office_sheet_tabs { position: sticky; top: 0; z-index: 1; display: flex; gap: 4px; flex-wrap: wrap; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); }
 	#office .office_sheet_tabs button { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 	#office .office_sheet_tabs button.active { border-color: var(--accent, #3b7ddd); font-weight: 600; }
@@ -91,7 +123,7 @@
 	<div class="office_head">
 		<div class="office_title">
 			<h2><%= &subs::ui('Office') %></h2>
-			<div class="office_trust"><%= &subs::ui('Read-only preview. Download or Open with to work on this file.') %></div>
+			<div class="office_trust"><%= &subs::ui('Previews are read-only. A PDF can be marked up; Save writes a new copy and never changes this file.') %></div>
 		</div>
 		<div class="office_actions">
 			<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><%= &subs::ui('Download') %></button>

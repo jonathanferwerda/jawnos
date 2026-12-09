@@ -56,6 +56,7 @@ runtime archives carry their own licences (see 2.15).
 | 2.21 | docx-preview 0.4.1 | https://github.com/VolodymyrBaydalka/docxjs | **Apache-2.0** | `public/js/office/vendor/docx-preview.min.js` (bundled, unmodified) |
 | 2.22 | SheetJS Community Edition 0.18.5 | https://github.com/SheetJS/sheetjs | **Apache-2.0** | `public/js/office/vendor/xlsx.full.min.js` (bundled, unmodified) |
 | 2.23 | PDF.js 3.11.174 | https://github.com/mozilla/pdf.js | **Apache-2.0** | `public/js/office/vendor/pdf.min.js`, `pdf.worker.min.js` (bundled, unmodified) |
+| 2.24 | pdf-lib 1.17.1 | https://github.com/Hopding/pdf-lib | **MIT** | `public/js/office/vendor/pdf-lib.min.js` (bundled, unmodified) |
 
 ### 2.1 Piper TTS engine
 
@@ -164,6 +165,11 @@ nothing else for them.
 - **PDF.js 3.11.174** — https://github.com/mozilla/pdf.js — **Apache-2.0** —
   `pdf.min.js` and `pdf.worker.min.js`. The PDF canvas viewer; the worker parses
   the file and the pages are drawn to canvases, not a native PDF plugin.
+- **pdf-lib 1.17.1** — https://github.com/Hopding/pdf-lib — **MIT** —
+  `pdf-lib.min.js`. The Office PDF surface's structural writer: it reorders,
+  deletes and rotates pages, carries form values and draws the house marks into
+  the new copy. PDF.js remains the renderer; pdf-lib never parses a page for
+  display.
 - The Office app loads each file only when a preview of that kind opens, and
   `t/99-untested.t` treats the folder as vendored code.
 
