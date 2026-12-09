@@ -265,9 +265,11 @@ Every suite now draws its children from one per-user pool of slots
 unchanged; the pool only binds overlapping runs. `--slots N` sizes it,
 `--no-pool` turns it off, and a suite started from inside a test bypasses it
 automatically. Children also run at nice 10 by default (`--nice 0` disables),
-so the editor and the app win while a suite runs. It bounds the contention this
-section measured; it does not excuse a race - a test that still fails alone is
-still a defect.
+so the editor and the app win while a suite runs. If a timing test genuinely
+cannot be made to wait on its condition, mark it `# suite: exclusive`: it then
+runs after the parallel phase, one at a time. Prefer the fix at the race. It
+bounds the contention this section measured; it does not excuse a race - a test
+that still fails alone is still a defect.
 
 `t/332-engine-build.t` was the exception: it failed in every parallel suite and
 passed alone. It runs the crate's own `cargo test`, and two of those tests

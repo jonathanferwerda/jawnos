@@ -462,9 +462,69 @@ PERL
 		close $fh;
 	}
 	SKIP: {
-		skip 'getpriority is not available here', 1 if $n eq 'none';
+		skip '/proc/self/stat is not available here', 1 if $n eq 'none';
 		cmp_ok($n, '>=', 15, 'the child runs at nice 15 or lower priority');
 	}
+};
+
+# 18. an exclusive test runs after the parallel phase, never beside a sibling
+subtest 'exclusive tests run alone' => sub {
+	my $dir  = tempdir(CLEANUP => 1);
+	my $log  = "$dir/order.log";
+	my $body = <<'PERL';
+use Test::More;
+open(my $f, '>>', $ENV{ORDER_LOG}) or die $!;
+print $f "s NAME\n";
+close $f;
+select(undef, undef, undef, 0.15);
+open(my $g, '>>', $ENV{ORDER_LOG}) or die $!;
+print $g "e NAME\n";
+close $g;
+ok(1, 'fine');
+done_testing;
+PERL
+
+	my @tests;
+	for my $spec ([normal1 => ''], [normal2 => ''],
+		[exclusive1 => "# suite: exclusive\n"],
+		[exclusive2 => "# suite: exclusive\n"]) {
+		my ($name, $header) = @$spec;
+		my $t = "$dir/$name.t";
+		open(my $fh, '>', $t) or die "$t: $!";
+		print $fh $header;
+		(my $text = $body) =~ s/NAME/$name/g;
+		print $fh $text;
+		close $fh;
+		push @tests, $t;
+	}
+
+	local $ENV{ORDER_LOG} = $log;
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = tempdir(CLEANUP => 1);
+	local $ENV{JAWNOS_TEST_SLOTS} = 8;
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	my ($rc, $out) = run_engine('--jobs', 4, @tests);
+	is($rc, 0, 'the run passes');
+
+	my @events;
+	if (open(my $fh, '<', $log)) {
+		@events = map { chomp; $_ } <$fh>;
+		close $fh;
+	}
+	is(scalar(@events), 8, 'every test recorded a start and an end');
+
+	my ($last_normal_end, $first_exclusive_start) = (-1, -1);
+	for my $i (0 .. $#events) {
+		$last_normal_end = $i if $events[$i] =~ /^e normal/;
+		if ($first_exclusive_start < 0 && $events[$i] =~ /^s exclusive/) {
+			$first_exclusive_start = $i;
+		}
+	}
+	cmp_ok($first_exclusive_start, '>', $last_normal_end,
+		'exclusive work starts after the parallel phase');
+
+	my @exclusive = grep { /^[se] exclusive/ } @events;
+	is_deeply([ map { (split / /)[0] } @exclusive ], [qw(s e s e)],
+		'the exclusive tests run one at a time');
 };
 
 done_testing();

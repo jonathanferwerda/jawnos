@@ -31,7 +31,9 @@
 # many. A lone run is unchanged; `--slots N` sizes the pool, `--no-pool` turns
 # it off, and a nested run (a test starting this script) bypasses it. Test
 # children run at nice 10 by default so the editor and the app win on a busy
-# box; `--nice 0` restores the caller's priority. See scripts/run_tests_fork.pl
+# box; `--nice 0` restores the caller's priority. A test marked
+# `# suite: exclusive` runs after the parallel phase, one at a time, for a
+# timing test that cannot wait on its condition. See scripts/run_tests_fork.pl
 # and docs/AGENTS-concurrency.md.
 #
 # Measured on the 12-core house box: the whole suite is ~12-20s with the fork

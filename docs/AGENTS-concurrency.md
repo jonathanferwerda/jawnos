@@ -283,6 +283,9 @@ automatically, so the nested run `t/43` makes cannot deadlock on the outer suite
 manager and the websocket win on a busy box. `scripts/tests_for.pl --run` forwards `--jobs`,
 `--serial`, `--slots`, `--no-pool`, `--nice` and `--quiet` to the runner, so the picker is a
 first-class client of the same pool.
+- A test with `# suite: exclusive` in its first 40 lines runs after the parallel phase, one at a
+time. Use it only for a timing test that cannot be made to wait on its condition; fixing the race
+is still the first answer, and the shared pool still bounds the other suites.
 - The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else
 `~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
 - A lander still asks for its own `--jobs` (the units use six); the pool only bounds the total. To

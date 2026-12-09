@@ -20,6 +20,12 @@
 # directory is expanded (the default target included), unless --nightly is
 # given. A file named on the command line always runs, with or without it.
 #
+# A test whose first 40 lines carry `# suite: exclusive` runs after the parallel
+# phase, one at a time, so no sibling is computing while it runs. It is a last
+# resort for a test that genuinely cannot be made deterministic; fixing the race
+# is still the first answer (t/README.md). The shared pool still bounds the other
+# suites on the box, so an exclusive test is not guaranteed the whole machine.
+#
 # Every run names the short commit it started on, on the same summary line as
 # the file and assertion counts, and warns on stderr if HEAD moved under it (the
 # auto-updater pulling mid-suite). The tests that ran still pass; the results,
@@ -194,6 +200,15 @@ if (!@tests) {
 my %hint = read_hints();
 @tests = sort { ($hint{$b} // 0) <=> ($hint{$a} // 0) } @tests;
 
+# A test marked `# suite: exclusive` runs alone after the parallel phase. It is
+# the escape hatch for a timing test that cannot be made to wait on its
+# condition; fixing the race is still the first answer.
+my (@parallel, @exclusive);
+for my $test (@tests) {
+	if (is_exclusive($test)) { push @exclusive, $test }
+	else                     { push @parallel, $test }
+}
+
 # --- boot once ---------------------------------------------------------------
 
 # `use JawnOSTest` in a test must see this same load, so the module is required
@@ -217,28 +232,8 @@ my $started = time();
 my (%running, @failed, @passed, %durations);
 my $assertions = 0;
 
-my @queue = @tests;
-while (@queue || keys %running) {
-	while (@queue && keys(%running) < $limit) {
-		my $slot = $pool_on ? acquire_slot() : undef;
-		last if $pool_on && !defined $slot;
-		start_test(shift @queue, $slot);
-	}
-
-	# No child of ours is running but tests remain: every slot is held by another
-	# suite. Give it a moment and try again instead of spinning.
-	if (!keys %running) {
-		sleep 0.05;
-		next;
-	}
-
-	# Block on a child. It releases its slot when it finishes, which is the only
-	# event that can let this run start another test.
-	my $pid = waitpid(-1, 0);
-	next unless $pid > 0 && $running{$pid};
-	my $result = delete $running{$pid};
-	finish_test($result, $?);
-}
+run_batch($limit, @parallel);
+run_batch(1, @exclusive) if @exclusive;
 
 my $wall = time() - $started;
 write_hints(%durations);
@@ -289,6 +284,48 @@ sub is_nightly {
 		last if ++$line_no >= 40;
 	}
 	return 0;
+}
+
+# A test declares itself exclusive with `# suite: exclusive` in its first 40
+# lines. It runs in the serial second phase, after every parallel test is done.
+sub is_exclusive {
+	my ($file) = @_;
+	open(my $fh, '<', $file) or return 0;
+	my $line_no = 0;
+	while (defined(my $line = <$fh>)) {
+		return 1 if $line =~ /^\s*#\s*suite:\s*exclusive\b/;
+		last if ++$line_no >= 40;
+	}
+	return 0;
+}
+
+# Drain one batch. The file-scoped %running is the whole run's child table, so a
+# batch is finished only when its queue and every child are gone.
+sub run_batch {
+	my ($limit, @batch) = @_;
+	my @queue = @batch;
+	while (@queue || keys %running) {
+		while (@queue && keys(%running) < $limit) {
+			my $slot = $pool_on ? acquire_slot() : undef;
+			last if $pool_on && !defined $slot;
+			start_test(shift @queue, $slot);
+		}
+
+		# No child of ours is running but tests remain: every slot is held by another
+		# suite. Give it a moment and try again instead of spinning.
+		if (!keys %running) {
+			sleep 0.05;
+			next;
+		}
+
+		# Block on a child. It releases its slot when it finishes, which is the only
+		# event that can let this run start another test.
+		my $pid = waitpid(-1, 0);
+		next unless $pid > 0 && $running{$pid};
+		my $result = delete $running{$pid};
+		finish_test($result, $?);
+	}
+	return;
 }
 
 sub start_test {
@@ -564,7 +601,9 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
   --quiet    only print failures
 
 With no paths this runs every non-nightly t/*.t. A file named explicitly runs
-even when it is nightly. The app environment is booted once and forked per
-test; scripts/run_tests.pl is the front door.
+even when it is nightly. A test marked `# suite: exclusive` runs after the
+parallel phase, one at a time. The app environment is booted once and forked
+per test; scripts/run_tests.pl is the front door. A prove switch the fork
+engine does not recognise falls back to prove.
 USAGE
 }
