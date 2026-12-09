@@ -16,8 +16,12 @@ function officePdfPreview(file) {
 		officeEnsurePdfLib(function() {
 			officeFetch(file, function(buffer) {
 				var task;
+				// PDF.js transfers the parse buffer to its worker, which detaches
+				// it. Hand it a copy so the original bytes stay readable for the
+				// save-a-copy pass.
+				var source = new Uint8Array(buffer);
 				try {
-					task = pdfjsLib.getDocument({ data: new Uint8Array(buffer), isEvalSupported: false });
+					task = window.pdfjsLib.getDocument({ data: source.slice(), isEvalSupported: false });
 				}
 				catch (e) {
 					officeStatus(jawnosT('The PDF preview could not be drawn; download it instead.'), true);
@@ -26,7 +30,7 @@ function officePdfPreview(file) {
 				task.promise.then(function(pdf) {
 					officePdf = {
 						file: file,
-						bytes: new Uint8Array(buffer),
+						bytes: source,
 						pdf: pdf,
 						page: 1,
 						scale: 1.1,
@@ -402,7 +406,7 @@ function officePdfPaintForms(page, viewport, idx) {
 	page.getAnnotations({ intent: 'display' }).then(function(annots) {
 		if (officePdf !== state) { return; }
 		annots.forEach(function(a) {
-			if (a.annotationType !== pdfjsLib.AnnotationType.WIDGET || a.pushButton) { return; }
+			if (a.annotationType !== window.pdfjsLib.AnnotationType.WIDGET || a.pushButton) { return; }
 			var name = a.fieldName || '';
 			if (!name) { return; }
 			var rect = viewport.convertToViewportRectangle(a.rect);
@@ -460,7 +464,7 @@ function officePdfSave() {
 	var state = officePdf;
 	if (!state || !window.PDFLib) { return; }
 	officeStatus(jawnosT('Saving a copy...'));
-	PDFLib.PDFDocument.load(state.bytes, { ignoreEncryption: false }).then(function(src) {
+	window.PDFLib.PDFDocument.load(state.bytes, { ignoreEncryption: false }).then(function(src) {
 		var form = null;
 		try { form = src.getForm(); } catch (e) { form = null; }
 		if (form) {
@@ -476,7 +480,7 @@ function officePdfSave() {
 			return officePdfAnnotate(src, state).then(function() { return src; });
 		}
 		if (form) { try { form.flatten(); } catch (e) {} }
-		return PDFLib.PDFDocument.create().then(function(created) {
+		return window.PDFLib.PDFDocument.create().then(function(created) {
 			return created.copyPages(src, state.order).then(function(pages) {
 				pages.forEach(function(p) { created.addPage(p); });
 				return officePdfAnnotate(created, state).then(function() { return created; });
@@ -519,24 +523,24 @@ function officePdfSave() {
 function officePdfApplyForm(form, name, value) {
 	try {
 		var field = form.getField(name);
-		if (field instanceof PDFLib.PDFTextField) { field.setText(String(value)); }
-		else if (field instanceof PDFLib.PDFCheckBox) { value ? field.check() : field.uncheck(); }
-		else if (field instanceof PDFLib.PDFRadioGroup) { field.select(String(value)); }
-		else if (field instanceof PDFLib.PDFDropdown) { field.select(String(value)); }
-		else if (field instanceof PDFLib.PDFOptionList) { field.select(Array.isArray(value) ? value : [String(value)]); }
+		if (field instanceof window.PDFLib.PDFTextField) { field.setText(String(value)); }
+		else if (field instanceof window.PDFLib.PDFCheckBox) { value ? field.check() : field.uncheck(); }
+		else if (field instanceof window.PDFLib.PDFRadioGroup) { field.select(String(value)); }
+		else if (field instanceof window.PDFLib.PDFDropdown) { field.select(String(value)); }
+		else if (field instanceof window.PDFLib.PDFOptionList) { field.select(Array.isArray(value) ? value : [String(value)]); }
 	}
 	catch (e) { /* a field this copy cannot carry is left as it was */ }
 }
 
 function officePdfAnnotate(doc, state) {
 	var pages = doc.getPages();
-	return doc.embedFont(PDFLib.StandardFonts.Helvetica).then(function(font) {
+	return doc.embedFont(window.PDFLib.StandardFonts.Helvetica).then(function(font) {
 		pages.forEach(function(page, pos) {
 			var idx = state.order[pos];
 			var delta = state.rotations[idx] || 0;
 			if (delta) {
 				var base = (page.getRotation() || {}).angle || 0;
-				page.setRotation(PDFLib.degrees(((base + delta) % 360 + 360) % 360));
+				page.setRotation(window.PDFLib.degrees(((base + delta) % 360 + 360) % 360));
 			}
 			(state.annotations[idx] || []).forEach(function(a) {
 				if (a.type === 'text') {
@@ -549,14 +553,14 @@ function officePdfAnnotate(doc, state) {
 							y: a.y - n * lineHeight,
 							size: a.size,
 							font: font,
-							color: PDFLib.rgb(0.05, 0.05, 0.05)
+							color: window.PDFLib.rgb(0.05, 0.05, 0.05)
 						});
 					});
 				}
 				else if (a.type === 'highlight') {
 					page.drawRectangle({
 						x: a.x, y: a.y, width: a.w, height: a.h,
-						color: PDFLib.rgb(1, 0.92, 0),
+						color: window.PDFLib.rgb(1, 0.92, 0),
 						opacity: 0.35,
 						borderWidth: 0
 					});
@@ -567,7 +571,7 @@ function officePdfAnnotate(doc, state) {
 							start: { x: a.points[i - 1][0], y: a.points[i - 1][1] },
 							end: { x: a.points[i][0], y: a.points[i][1] },
 							thickness: a.width || 2,
-							color: PDFLib.rgb(a.color[0], a.color[1], a.color[2]),
+							color: window.PDFLib.rgb(a.color[0], a.color[1], a.color[2]),
 							opacity: 1
 						});
 					}

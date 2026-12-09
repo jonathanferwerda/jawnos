@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4971 - office: keep the PDF bytes when the renderer takes the buffer
 - v0.1.4970 - stage: save a NEC address/command as a named IR remote
 - v0.1.4969 - clock: wake the alarm loop for the alarm, not just the next appointment
 - v0.1.4967 - transaction: the autofill rerender passes the row key its partials need

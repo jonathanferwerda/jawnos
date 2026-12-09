@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office_app.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js public/js/office/vendor/pdf-lib.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
+# tests-for: lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm lib/JawnOS/Routes.pm lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/office_app.html.ep templates/start_menu/start_menu.html.ep public/js/manager/office.js public/js/manager/office/01_pdf.js public/js/manager/office/02_previews.js public/js/manager/office/03_docx.js public/js/manager/office/04_sheet.js public/js/manager/office/05_events.js public/js/manager/ide.js public/js/manager/folders/01_view_and_commands.js public/js/office/vendor/jszip.min.js public/js/office/vendor/docx-preview.min.js public/js/office/vendor/xlsx.full.min.js public/js/office/vendor/pdf.min.js public/js/office/vendor/pdf.worker.min.js public/js/office/vendor/pdf-lib.min.js perl/help/topics_apps.pl docs/THIRD-PARTY.md
 # covers:    Office phase 1 - the window, its file list, the preview route and
 #            the PDF save-a-copy route. The routes serve only real office/PDF
 #            bytes inside the house roots and refuse sealed and non-office
@@ -201,6 +201,9 @@ like( $js, qr/function officePreviewLoad\(/, 'the app has one preview switch' );
 like( $js, qr/docx\.renderAsync\(/, 'Word previews use docx-preview' );
 like( $js, qr/XLSX\.read\(/, 'spreadsheet previews use SheetJS' );
 like( $js, qr/pdfjsLib\.getDocument\(/, 'PDF previews use PDF.js' );
+like( $js, qr/window\.pdfjsLib\.getDocument\(\{\s*data:\s*source\.slice\(\)/,
+	'PDF.js parses a copy, so its buffer transfer cannot detach the saved bytes' );
+like( $js, qr/bytes:\s*source\b/, 'the untouched copy is kept for the save' );
 like( $js, qr{/js/office/vendor/pdf\.worker\.min\.js}, 'PDF.js uses the local worker' );
 like( $js, qr/function officeEnsurePdf\(/, 'PDF.js loads on demand' );
 like( $js, qr/function officeEnsurePdfLib\(/, 'the PDF writer loads on demand' );
