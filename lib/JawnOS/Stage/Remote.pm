@@ -326,12 +326,111 @@ sub stage_ir_learn {
 	};
 }
 
+# NEC, built exactly as the watch's firmware does (jw/jw_16_ir.ino:
+# jw_ir_nec_code / jw_ir_push_nec / jw_ir_push_nec_repeat). A manufacturer's
+# code chart gives an address and a command; this turns the pair into the same
+# comma-separated microseconds a learned raw remote carries, so a blaster with
+# no receiver can store and replay it.
+#
+# An 8-bit address and command carry their complements; a wider pair packs as
+# address | (command << 16). `bits` defaults 32 and clamps 1..32; `repeats`
+# defaults 1 and clamps 1..10, and each extra repeat is a 40000us gap followed
+# by the NEC repeat frame (9000/2250/560). The first frame is a 9000us mark, a
+# 4500us space, `bits` LSB-first (560us mark then 1690us space for a 1 or 560us
+# for a 0) and a 560us trailing mark.
+sub _nec_legs {
+	my ($code, $bits) = @_;
+	my @legs = ( 9000, 4500 );                 # leader mark and space
+	for my $i ( 0 .. $bits - 1 ) {
+		push @legs, 560;
+		push @legs, (($code >> $i) & 1) ? 1690 : 560;
+	}
+	push @legs, 560;                            # trailing mark
+	return @legs;
+}
+
+sub _nec_code {
+	my ($address, $command) = @_;
+	$address = (0 + ($address // 0)) & 0xFFFFFFFF;
+	$command = (0 + ($command // 0)) & 0xFFFFFFFF;
+	if ($address <= 0xFF && $command <= 0xFF) {
+		my $a = $address & 0xFF;
+		my $c = $command & 0xFF;
+		return $a | ((~$a & 0xFF) << 8) | ($c << 16) | ((~$c & 0xFF) << 24);
+	}
+	return ($address & 0xFFFF) | (($command & 0xFFFF) << 16);
+}
+
+sub stage_ir_nec_seq {
+	my ($address, $command, $bits, $repeats) = @_;
+	$bits = defined $bits ? 0 + $bits : 32;
+	$bits = 1 if $bits < 1;
+	$bits = 32 if $bits > 32;
+	$repeats = defined $repeats ? 0 + $repeats : 1;
+	$repeats = 1 if $repeats < 1;
+	$repeats = 10 if $repeats > 10;
+
+	my $code = _nec_code($address, $command);
+	$code &= (1 << $bits) - 1 if $bits < 32;
+
+	my @legs = _nec_legs($code, $bits);
+	for ( my $r = 1; $r < $repeats; $r++ ) {
+		push @legs, 40000;                      # the gap before a repeat frame
+		push @legs, 9000, 2250, 560;            # NEC repeat frame
+	}
+	return join(',', @legs);
+}
+
+# Read a NEC address/command out of the request. The converter clamps bits and
+# repeats to their ranges, but a caller here is refused for a value that is not
+# a whole number or is out of range, rather than silently corrected.
+sub _nec_seq_from_data {
+	my ($data) = @_;
+	my $address = _text($data->{'address'});
+	my $command = _text($data->{'command'});
+	return { 'ok' => 0, 'error' => 'NEC needs an address' } unless length $address;
+	return { 'ok' => 0, 'error' => 'NEC needs a command' } unless length $command;
+	return { 'ok' => 0, 'error' => 'NEC address must be a whole number' }
+		unless $address =~ /^\d+$/;
+	return { 'ok' => 0, 'error' => 'NEC command must be a whole number' }
+		unless $command =~ /^\d+$/;
+
+	my $bits_in = _text($data->{'bits'});
+	my $bits = 32;
+	if (length $bits_in) {
+		return { 'ok' => 0, 'error' => 'NEC bits must be a whole number' }
+			unless $bits_in =~ /^\d+$/;
+		$bits = 0 + $bits_in;
+		return { 'ok' => 0, 'error' => 'NEC bits must be 1..32' }
+			unless $bits >= 1 && $bits <= 32;
+	}
+
+	my $repeats_in = _text($data->{'repeats'});
+	my $repeats = 1;
+	if (length $repeats_in) {
+		return { 'ok' => 0, 'error' => 'NEC repeats must be a whole number' }
+			unless $repeats_in =~ /^\d+$/;
+		$repeats = 0 + $repeats_in;
+		return { 'ok' => 0, 'error' => 'NEC repeats must be 1..10' }
+			unless $repeats >= 1 && $repeats <= 10;
+	}
+
+	return {
+		'ok'  => 1,
+		'seq' => stage_ir_nec_seq($address, $command, $bits, $repeats),
+	};
+}
+
 # POST /manager/stage/ir/save
 #
 # The capture itself lives in the remote store already (a pending Pico capture
 # is written there by /watch/ir). A save names it; with no `seq` it re-saves the
 # capture already under that name, and `from` lets the page rename a pending
 # entry in one call (the old name is dropped after the new one is stored).
+#
+# A caller may instead name a NEC address and command; the sequence is built
+# here and saved as an ordinary named remote, so the pasted-raw path and the
+# code-chart path both land in the same store.
 sub stage_ir_save {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
@@ -347,6 +446,33 @@ sub stage_ir_save {
 	} unless length $name;
 
 	my $seq = _text($data->{'seq'});
+
+	# A NEC code chart gives an address and a command, not a raw sequence. Build
+	# the same frame the watch would from the same pair; any other named protocol
+	# is refused rather than treating its fields as a raw sequence.
+	my $protocol_text = _text($data->{'protocol'});
+	my $protocol = lc $protocol_text;
+	if ($protocol eq 'nec') {
+		my $nec = _nec_seq_from_data($data);
+		unless ($nec->{'ok'}) {
+			return {
+				'ok'       => 0,
+				'error'    => $nec->{'error'},
+				'endpoint' => $endpoint->{'id'},
+				'name'     => $name,
+			};
+		}
+		$seq = $nec->{'seq'};
+	}
+	elsif (length $protocol) {
+		return {
+			'ok'       => 0,
+			'error'    => "unknown IR protocol '$protocol_text'",
+			'endpoint' => $endpoint->{'id'},
+			'name'     => $name,
+		};
+	}
+
 	my $pin = _number($data->{'pin'});
 	my $from = _text($data->{'from'});
 	$from = _text($data->{'old_name'}) unless length $from;

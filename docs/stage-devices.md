@@ -209,6 +209,17 @@ which dials the watch's `GET /relay`. A Pico keeps its `address` as the board
 chip id and stays on the socket road; handing that `address` as a target would
 be a promise the board cannot keep.
 
+The Remote pill can name a remote on a blaster even though it has no receiver.
+Two writes reach `POST /manager/stage/ir/save`: the raw form saves a pasted
+comma-separated microsecond sequence unchanged, and the NEC form takes an
+address and command from a manufacturer's code chart (`bits` defaults to 32,
+`repeats` to 1). For NEC the backend builds the same frame the firmware's
+`jw_ir_nec_code` / `jw_ir_push_nec` send: a 9000/4500 leader, `bits` LSB-first
+with a 560 mark and a 1690 or 560 space, a 560 trailing mark, and a 40000 us gap
+before each repeat frame (9000/2250/560). Both paths store an ordinary named
+remote, so a send replays either one unchanged and the watch's one emitter pin
+is forced on save the same way.
+
 A successful send returns:
 
 ```perl

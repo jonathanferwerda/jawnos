@@ -258,6 +258,8 @@ sub action_53109 {
 #
 # Name a capture. A pending Pico capture is already stored by /watch/ir, so a
 # save with the same name (or `from` naming the pending entry) keeps its seq.
+# A caller may instead pass `protocol => 'NEC'` with an address and command, and
+# the raw sequence is built server-side from the manufacturer's code chart.
 sub action_53110 {
 	my $c = shift;
 	require JawnOS::Stage::Remote;
@@ -267,6 +269,11 @@ sub action_53110 {
 		seq      => $c->param('seq'),
 		pin      => &stage_param($c, 'pin'),
 		from     => &stage_param($c, 'from'),
+		protocol => $c->param('protocol'),
+		address  => $c->param('address'),
+		command  => $c->param('command'),
+		bits     => $c->param('bits'),
+		repeats  => $c->param('repeats'),
 	}));
 }
 

@@ -3,7 +3,8 @@
 #            reads GET /manager/stage/ir and renders one card per endpoint, and
 #            learns, saves, sends and deletes through the four Stage IR routes.
 #            A receiver learns; a blaster (the watch) offers a raw-code form
-#            instead, because it has no receiver. An endpoint that is not
+#            instead, because it has no receiver, and that form also takes a NEC
+#            address and command built server-side. An endpoint that is not
 #            configured or not reachable is a named error, and a missing
 #            /manager/stage/ir route is a clear note rather than a thrown error.
 #            Also pins the core-bundle entries and that the script parses.
@@ -60,6 +61,22 @@ like($js, qr/'stage_remote_code'/, 'the code form has its own class');
 like($js, qr/'stage_remote_code_input'/, 'with a raw-sequence field');
 like($js, qr/Save code/, 'and a Save code button');
 like($js, qr/\bseq:\s*seq\b/, 'the code form posts the raw sequence');
+
+# The code form also takes a NEC address and command, built server-side.
+like($js, qr/'stage_remote_code_nec'/, 'the code form has a NEC section');
+like($js, qr/stage_remote_nec_address/, 'with an address field');
+like($js, qr/stage_remote_nec_command/, 'a command field');
+like($js, qr/stage_remote_nec_bits/, 'a bit count');
+like($js, qr/stage_remote_nec_repeats/, 'and a repeat count');
+like($js, qr/stage_remote_nec_bits[\s\S]{0,160}?value:\s*32/, 'bits default to 32');
+like($js, qr/stage_remote_nec_repeats[\s\S]{0,160}?value:\s*1/, 'repeats default to 1');
+like($js, qr/Save NEC code/, 'and a Save NEC code button');
+like($js, qr/protocol:\s*'NEC'/, 'the NEC save posts its protocol');
+like($js, qr/\baddress:\s*addr\b/, 'with the address');
+like($js, qr/\bcommand:\s*cmd\b/, 'the command');
+like($js, qr/\bbits:\s*bitsValue\b/, 'the bit count');
+like($js, qr/\brepeats:\s*repeatsValue\b/, 'and the repeat count');
+like($js, qr/stageRemoteWhole/, 'it checks whole numbers before posting');
 
 # --------------------------------------------------------------- honest errors
 like($js, qr/endpoint\.configured/, 'an unconfigured endpoint is noticed');

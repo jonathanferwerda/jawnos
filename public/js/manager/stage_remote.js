@@ -32,6 +32,19 @@ function stageRemoteLabel(endpoint, index) {
 	return stageRemoteT('Endpoint') + ' ' + (index + 1);
 }
 
+function stageRemoteTrim(value) {
+	if (value === undefined || value === null) { return ''; }
+	return String(value).replace(/^\s+|\s+$/g, '');
+}
+
+// A whole number a person typed, or null when the field is blank or not one.
+// Zero is a whole number, so the callers compare against null, never truthiness.
+function stageRemoteWhole(value) {
+	var text = stageRemoteTrim(value);
+	if (!/^\d+$/.test(text)) { return null; }
+	return parseInt(text, 10);
+}
+
 // ------------------------------------------------------------------- loading
 
 function stageRemoteInit() {
@@ -270,8 +283,10 @@ function stageRemoteLearnForm(endpoint, id, pins) {
 
 // A blaster has no receiver, so it cannot learn. A person can still name a raw
 // sequence (the comma-separated microseconds an alarm clock learns or a code
-// list gives) and store it here; a send replays it unchanged. The watch keeps
-// its one emitter pin, which the backend forces when it saves.
+// list gives) and store it here, or give a NEC address and command from a
+// manufacturer's code chart and let the backend build the same frame the watch
+// would. Either way a send replays the stored sequence unchanged. The watch
+// keeps its one emitter pin, which the backend forces when it saves.
 function stageRemoteCodeForm(id, pins) {
 	var form = $('<div>', { 'class': 'stage_remote_code' });
 	var name = $('<input>', {
@@ -279,17 +294,22 @@ function stageRemoteCodeForm(id, pins) {
 		placeholder: stageRemoteT('Name this remote'), maxlength: 100,
 	});
 	form.append(name);
+
+	var pin = (pins && pins.length) ? pins[0] : undefined;
+
+	// The raw sequence path: paste the microseconds and save them unchanged.
+	var raw = $('<div>', { 'class': 'stage_remote_code_raw' });
 	var code = $('<input>', {
 		type: 'text', 'class': 'stage_remote_code_input',
 		placeholder: stageRemoteT('Comma-separated microseconds'),
 	});
-	form.append(code);
+	raw.append(code);
 	var save = $('<button>', {
 		type: 'button', 'class': 'stage_remote_code_button', text: stageRemoteT('Save code'),
 	});
 	save.on('click', function () {
-		var value = String(name.val() || '').replace(/^\s+|\s+$/g, '');
-		var seq = String(code.val() || '').replace(/^\s+|\s+$/g, '');
+		var value = stageRemoteTrim(name.val());
+		var seq = stageRemoteTrim(code.val());
 		if (!value) {
 			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
 			return;
@@ -299,14 +319,84 @@ function stageRemoteCodeForm(id, pins) {
 			return;
 		}
 		stageRemotePost('/manager/stage/ir/save', {
-			endpoint: id, name: value, seq: seq,
-			pin: (pins && pins.length) ? pins[0] : undefined,
+			endpoint: id, name: value, seq: seq, pin: pin,
 		}, function () {
 			stageRemoteLoad();
 		});
 	});
-	form.append(save);
+	raw.append(save);
+	form.append(raw);
+
+	// The NEC path: an address and command from a code chart, built server-side.
+	var nec = $('<div>', { 'class': 'stage_remote_code_nec' });
+	var address = $('<input>', {
+		type: 'number', 'class': 'stage_remote_nec_address',
+		min: 0, step: 1, placeholder: stageRemoteT('Address'),
+	});
+	var command = $('<input>', {
+		type: 'number', 'class': 'stage_remote_nec_command',
+		min: 0, step: 1, placeholder: stageRemoteT('Command'),
+	});
+	var bits = $('<input>', {
+		type: 'number', 'class': 'stage_remote_nec_bits',
+		min: 1, max: 32, step: 1, value: 32,
+	});
+	var repeats = $('<input>', {
+		type: 'number', 'class': 'stage_remote_nec_repeats',
+		min: 1, max: 10, step: 1, value: 1,
+	});
+	nec.append(stageRemoteCodeField(stageRemoteT('Address'), address));
+	nec.append(stageRemoteCodeField(stageRemoteT('Command'), command));
+	nec.append(stageRemoteCodeField(stageRemoteT('Bits'), bits));
+	nec.append(stageRemoteCodeField(stageRemoteT('Repeats'), repeats));
+
+	var saveNec = $('<button>', {
+		type: 'button', 'class': 'stage_remote_nec_button', text: stageRemoteT('Save NEC code'),
+	});
+	saveNec.on('click', function () {
+		var value = stageRemoteTrim(name.val());
+		if (!value) {
+			stageRemoteError(stageRemoteT('A remote needs a name before it can be saved.'));
+			return;
+		}
+		var addr = stageRemoteWhole(address.val());
+		var cmd = stageRemoteWhole(command.val());
+		var bitsValue = stageRemoteWhole(bits.val());
+		var repeatsValue = stageRemoteWhole(repeats.val());
+		if (addr === null) {
+			stageRemoteError(stageRemoteT('An NEC code needs a whole-number address.'));
+			return;
+		}
+		if (cmd === null) {
+			stageRemoteError(stageRemoteT('An NEC code needs a whole-number command.'));
+			return;
+		}
+		if (bitsValue === null || bitsValue < 1 || bitsValue > 32) {
+			stageRemoteError(stageRemoteT('Bits must be a whole number from 1 to 32.'));
+			return;
+		}
+		if (repeatsValue === null || repeatsValue < 1 || repeatsValue > 10) {
+			stageRemoteError(stageRemoteT('Repeats must be a whole number from 1 to 10.'));
+			return;
+		}
+		stageRemotePost('/manager/stage/ir/save', {
+			endpoint: id, name: value, protocol: 'NEC',
+			address: addr, command: cmd, bits: bitsValue, repeats: repeatsValue, pin: pin,
+		}, function () {
+			stageRemoteLoad();
+		});
+	});
+	nec.append(saveNec);
+	form.append(nec);
+
 	return form;
+}
+
+function stageRemoteCodeField(label, input) {
+	var field = $('<label>', { 'class': 'stage_remote_field' });
+	field.append($('<span>', { text: label }));
+	field.append(input);
+	return field;
 }
 
 function stageRemoteSaveForm(id, learned) {

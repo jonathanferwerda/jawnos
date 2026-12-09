@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4970 - stage: save a NEC address/command as a named IR remote
 - v0.1.4969 - clock: wake the alarm loop for the alarm, not just the next appointment
 - v0.1.4967 - transaction: the autofill rerender passes the row key its partials need
 - v0.1.4966 - stage: draw the mixer as the Studio channel strip; reach the watch IR relay

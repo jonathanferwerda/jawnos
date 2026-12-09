@@ -2,7 +2,8 @@
 # covers:    the Stage IR relay backend: the five route rows and their actions,
 #            the endpoint JSON shape (a Pico blaster/receiver and a watch) with
 #            stubbed discovery, the configured/unconfigured watch rule and its
-#            named send error, learn/save/delete against the remote store, and
+#            named send error, learn/save/delete against the remote store, a NEC
+#            address/command built into the watch's raw sequence, and
 #            remote_send_http honouring the target's address, port and a
 #            pasted host:port on the watch's relay.
 
@@ -254,6 +255,79 @@ subtest 'save names a capture, forces the watch pin and can rename' => sub {
 	my $unknown = FakeStageIrC->new({ endpoint => 'nope', name => 'x', seq => '1', pin => 4 });
 	Manager::action_53110($unknown);
 	is($unknown->{'json'}{'ok'}, 0, 'an unknown endpoint is refused');
+};
+
+subtest 'a NEC address and command save as a raw sequence' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+
+	my @added;
+	local *subs::remote_store_add = sub {
+		my ($args) = @_;
+		push @added, { %{$args} };
+		return { ok => 1, name => $args->{'name'}, remotes => {} };
+	};
+
+	# A one-bit code pins the converter's shape exactly.
+	is(JawnOS::Stage::Remote::stage_ir_nec_seq(0, 0, 1, 1),
+		'9000,4500,560,560,560', 'a zero bit is a 560us space');
+	is(JawnOS::Stage::Remote::stage_ir_nec_seq(1, 0, 1, 1),
+		'9000,4500,560,1690,560', 'a one bit is a 1690us space');
+	is(JawnOS::Stage::Remote::stage_ir_nec_seq(0, 0, 1, 2),
+		'9000,4500,560,560,560,40000,9000,2250,560',
+		'an extra repeat is the 40000us gap and the repeat frame');
+
+	my $c = FakeStageIrC->new({
+		endpoint => 'watch:w1', name => 'nec power',
+		protocol => 'NEC', address => 4, command => 8, bits => 32, repeats => 2,
+	});
+	Manager::action_53110($c);
+	is($c->{'json'}{'ok'}, 1, 'an NEC save is accepted');
+	is(scalar @added, 1, 'and stored once');
+	my $seq = $added[0]{'seq'};
+	like($seq, qr/^9000,4500,560,/, 'the stored sequence is the NEC frame');
+	like($seq, qr/40000,9000,2250,560/, 'a repeat adds the gap and the repeat frame');
+	is(scalar(split /,/, $seq), 71, '32 bits and one repeat make 71 legs');
+	is($added[0]{'pin'}, 2, 'the watch emitter pin still wins');
+
+	# The protocol name is case-insensitive, and the defaults are 32 bits once.
+	my $lower = FakeStageIrC->new({
+		endpoint => 'pico:chipA:blaster', name => 'nec case',
+		protocol => 'nec', address => 0, command => 0,
+	});
+	Manager::action_53110($lower);
+	is($lower->{'json'}{'ok'}, 1, 'a lower-case protocol is NEC too');
+	is(scalar(split /,/, $added[-1]{'seq'}), 67, 'the default is 32 bits and one frame');
+
+	# Bad input is refused with a named error and never reaches the store.
+	my $before = scalar @added;
+	my @bad = (
+		[ { address => '',  command => 1 }, qr/address/, 'a missing address' ],
+		[ { address => 'x', command => 1 }, qr/address/, 'a non-numeric address' ],
+		[ { address => 1,   command => '' }, qr/command/, 'a missing command' ],
+		[ { address => 1,   command => 'x' }, qr/command/, 'a non-numeric command' ],
+		[ { address => 1,   command => 1, bits => 0 },  qr/bits/, 'bits below one' ],
+		[ { address => 1,   command => 1, bits => 33 }, qr/bits/, 'bits above 32' ],
+		[ { address => 1,   command => 1, repeats => 0 },  qr/repeats/, 'repeats below one' ],
+		[ { address => 1,   command => 1, repeats => 11 }, qr/repeats/, 'repeats above ten' ],
+	);
+	for my $case ( @bad ) {
+		my ($fields, $pattern, $label) = @{$case};
+		my $req = FakeStageIrC->new({
+			endpoint => 'watch:w1', name => 'bad', protocol => 'NEC', %{$fields},
+		});
+		Manager::action_53110($req);
+		is($req->{'json'}{'ok'}, 0, "$label is refused");
+		like($req->{'json'}{'error'}, $pattern, "$label names the field");
+	}
+	is(scalar @added, $before, 'no refused NEC code reached the store');
+
+	my $unknown = FakeStageIrC->new({
+		endpoint => 'watch:w1', name => 'x', protocol => 'RC5', address => 1, command => 1,
+	});
+	Manager::action_53110($unknown);
+	is($unknown->{'json'}{'ok'}, 0, 'an unknown protocol is refused');
+	like($unknown->{'json'}{'error'}, qr/RC5/, 'naming the protocol it did not know');
 };
 
 subtest 'delete removes a named remote and answers the list' => sub {
