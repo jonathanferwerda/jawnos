@@ -1,8 +1,10 @@
 # Office — Writer, Spreadsheet and Presentation — roadmap
 
-**Status:** under way, 2026-12-08. Phase 0 (safety, dispatch and the read-only notice) is in
+**Status:** under way, 2026-12-09. Phase 0 (safety, dispatch and the read-only notice) is in
 the tree; Phase 1 is next.
 **Entry point:** `docs/roadmap.md`.
+**Working rule:** this document is updated in the same landing as any Office work. A change that
+moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
 **Settled:** one Office app with three surfaces; house-native documents are the editable unit;
 OOXML, ODF, CSV and PDF are import/export formats; only house documents and trusted
 appointment-attached files may enter the editor; loose files, uploads and email attachments open
@@ -457,6 +459,11 @@ only near-term need, Phases 2 and 3 can swap; Phases 0 and 1 should not.
 **In the tree:** one type map with `office` and `pdf`; the IDE route's `open_app => 'office'`
 answer; the `ide_file_open` and text Save guards; Folders' dispatch and stale-listing
 reclassification; the shared `jawnosOfficeReadOnly` notice; and `t/office-phase0.t`.
+
+**Landing note (2026-12-09).** The first wave was refused (`suite`) because the Stage results panel
+on `origin/working` still used `window.prompt`/`window.confirm`, which `t/255-house-confirm.t`
+rejects. The Stage fix landed on `working` as v0.1.4923 and `t/255` pins it; this branch was
+rebased onto that tip and re-enqueued.
 
 - Add the binary Office types and PDF to the single type map; map `office` and `pdf` to Office
   in Folders. CSV and TSV stay in the text editor until the Spreadsheet surface lands.
