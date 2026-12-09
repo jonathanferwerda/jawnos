@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Power.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_power.pm lib/JawnOS/Routes/manager_power.pm scripts/jawnos_power.pl templates/apps/power.html.ep public/js/manager/power.js perl/help/topics_apps.pl
+# suite: exclusive
 # covers:    The Power app's sleep and display block: the two timeouts, the
 #            lid action shown only on a machine with a lid, the sleep states
 #            the machine reports, the logind drop-in bytes, and the fixed

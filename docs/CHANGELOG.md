@@ -5,6 +5,12 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4943 - t: serialise the power-sleep test
+- t: serialise the help and sound tests too
+- t: serialise the remaining port and lander tests
+- t: serialise the shared fake-manager tests
+- qa: refresh the agent index for Office
+- office: phase 1 - the read-only Office window
 - v0.1.4942 - docs: record the Stage pills, IR backend and watch HTTP relay
 - v0.1.4941 - readings: key a new transaction row by its timestamp
 - v0.1.4940 - guide: paint the associate bar with the Help window's theme colour
