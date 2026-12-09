@@ -56,7 +56,7 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
 | Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The lighting engine, PWM cues and a room/zone model. |
 | Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. The scene alias index is in; room and device aliases still need the inventory. |
-| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry; the page GUI (Run/Edit/Delete on scenes and devices, a scene editor with steps, and a device editor). | PWM/light cues, the console decks, show cues, scheduled scenes. |
+| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry; the pill bar (Mixer, Scenes, Devices, Remote) with the page GUI (Run/Edit/Delete, scene editor, device editor). | PWM/light cues, the full console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
 
@@ -872,9 +872,10 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4846** | `JawnOS::Stage::Store` and `Runner`: settings-backed scenes/modes/runs and real first steps. |
 | **v0.1.4913** | Stage page GUI: Run/Edit/Delete, a scene editor with ordered steps, and a device editor with driver fields. |
 | **v0.1.4925** | Watch IR send: GPIO 2, NEC or learned raw over the BLE `ir` message. |
-| **v0.1.4932** | Stage Mixer and Remote pill scripts: Sound console strips and IR endpoint cards (mounted by the pending pill shell). |
+| **v0.1.4932** | Stage Mixer and Remote pill scripts: Sound console strips and IR endpoint cards (now mounted by the pill shell). |
 | **v0.1.4934** | Watch HTTP IR relay: `/relay` on port 3000, raw sequence on GPIO 2. |
 | **v0.1.4935** | Stage IR backend: `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch. |
+| **v0.1.4944** | Stage pill shell: Mixer, Scenes, Devices and Remote panes; the Mixer and Remote scripts mount and the result panel spans the page. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -944,9 +945,9 @@ the existing video engine/`mvo` stores. Stage is a controller; the engines keep 
 **Done when** a live set can run audio and multi-screen video from one page, and a cue advances
 both decks together.
 
-**Status:** the Mixer UI has started (`v0.1.4932`): a horizontally scrolling Sound strip rack fed
-by `/manager/sound/apps` and `/manager/sound/plan`. The pill shell that mounts it is the next UI
-landing; the full audio/video decks and cue row remain open.
+**Status:** the Mixer UI is live in the Stage pill shell (`v0.1.4932`/`v0.1.4944`): a horizontally
+scrolling Sound strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside
+Scenes, Devices and Remote. The full audio/video decks and cue row remain open.
 
 ### Phase 4 — Lighting bridge (2–3 weeks)
 
@@ -1080,19 +1081,18 @@ stores with delete/tombstone, the IR, Sound, HTTP network, Yamaha YXC and pin/re
 the receiver preset adapter, the opt-in engine DSP mapping with the native patchbay master rack, and
 the scene alias index are in the tree.
 
-**Current focus:** the Stage pill shell (Mixer/Scenes/Devices/Remote) and the devices the house
-actually has (§2.3) — the Polaroid and Toshiba TVs, the T-Watch, and everything hosted on a
-`remote_machines` peer. The Mixer and Remote scripts are in the tree (`v0.1.4932`); the shell and
-the watch endpoint's configuration are next. Receivers, lighting and other vendor adapters wait
-until a scene changes one of those real outputs.
+**Current focus:** the devices the house actually has (§2.3) — the Polaroid and Toshiba TVs, the
+T-Watch, and everything hosted on a `remote_machines` peer. The pill shell, Mixer and Remote are in
+the tree (`v0.1.4932`/`v0.1.4944`); the Toshiba's watch address/chip id/remotes and the Polaroid's
+video driver are next. Receivers, lighting and other vendor adapters wait until a scene changes one
+of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
 - [x] **0. Stage page GUI.** Run/Edit/Delete on scenes and devices, the scene editor with its
   ordered steps, the device editor with driver fields, and the run/command result panel.
-- [ ] **0a. Stage pill shell.** Mixer, Scenes, Devices and Remote pills. The Mixer and Remote
-  scripts are in the tree (`v0.1.4932`); the shell that mounts them and moves Scenes/Devices into
-  pills is the next landing.
+- [x] **0a. Stage pill shell.** Mixer, Scenes, Devices and Remote panes in a horizontal pill bar
+  (`v0.1.4944`); the Mixer and Remote scripts mount and the result panel spans the page.
 - [ ] **1. Device inventory and records.** The first two rows and the `watch_tv` scene are in the
   live store; the control data is not.
   - [x] Characterise the watch: a T-Watch S3 remote deck; its IR blaster is the intended TV endpoint.
