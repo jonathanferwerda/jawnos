@@ -1,0 +1,414 @@
+# tests-for: lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Domain/Remotes.pm lib/JawnOS/Stage/Remote.pm
+# covers:    the Stage IR relay backend: the five route rows and their actions,
+#            the endpoint JSON shape (a Pico blaster/receiver and a watch) with
+#            stubbed discovery, the configured/unconfigured watch rule and its
+#            named send error, learn/save/delete against the remote store, and
+#            remote_send_http honouring the target's address, port and a
+#            pasted host:port on the watch's relay.
+
+use strict;
+use warnings;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json encode_json);
+use JawnOSTest;
+use JawnOS::Stage::Remote ();
+
+subs::preload($_) for qw(
+	setting_grabber setting_setter rightNow format_name device_lister
+	device_ws_write_frame random_string_creator
+	remote_store_read remote_store_add remote_store_delete
+	remote_learn_start remote_send remote_send_http
+	embedded_operator_door device_command_lock board_host_allowed
+);
+
+require 'JawnOS/Routes.pm';
+require JawnOS::Routes::manager_stage;
+require 'JawnOS/Controller/manager_stage.pm';
+
+# A controller context with just the two methods the Stage actions use.
+{
+	package FakeStageIrC;
+	sub new {
+		my ($class, $params) = @_;
+		return bless { params => { %{ $params || {} } }, json => undef }, $class;
+	}
+	sub param { my ($self, $name) = @_; return $self->{'params'}{$name}; }
+	sub render {
+		my ($self, %args) = @_;
+		$self->{'json'} = $args{'json'};
+		return $self;
+	}
+}
+package main;
+
+# --- the route rows and their actions ---------------------------------------
+subtest 'the five IR routes are registered and reach their actions' => sub {
+	my $routes = [ JawnOS::Routes::manager_stage->routes ];
+	my %by = map { lc($_->[1]) . ' ' . $_->[2] => $_ } @{$routes};
+	my @want = (
+		[ 'get',  '/manager/stage/ir' ],
+		[ 'post', '/manager/stage/ir/learn' ],
+		[ 'post', '/manager/stage/ir/save' ],
+		[ 'post', '/manager/stage/ir/send' ],
+		[ 'post', '/manager/stage/ir/delete' ],
+	);
+	for my $w ( @want ) {
+		my $row = $by{ $w->[0] . ' ' . $w->[1] };
+		ok($row, "$w->[1] has a route row");
+		next unless $row;
+		is($row->[3], 'action_' . $row->[0], "$w->[1] names its action after its id");
+	}
+
+	my $source = read_file("$FindBin::Bin/../lib/JawnOS/Controller/manager_stage.pm");
+	for my $w ( @want ) {
+		my $row = $by{ $w->[0] . ' ' . $w->[1] };
+		next unless $row;
+		like($source, qr/^sub \Q$row->[3]\E\b/m, "$row->[3] exists in manager_stage.pm");
+	}
+};
+
+# --- discovery stub: one Pico (blaster + receiver) and two watches ----------
+my @skeletons = (
+	{
+		id => 'pico:chipA:blaster', label => 'Pico A', kind => 'blaster',
+		edt => 'microcontroller', chip_id => 'chipA', pins => [4, 5],
+		configured => 1, source => 'pico',
+	},
+	{
+		id => 'pico:chipA:receiver', label => 'Pico A', kind => 'receiver',
+		edt => 'microcontroller', chip_id => 'chipA', pins => [15],
+		configured => 1, source => 'pico',
+	},
+	{
+		id => 'watch:w1', label => 'T-Watch S3', kind => 'blaster',
+		edt => 'watch', chip_id => 'w1', address => '192.168.1.9', port => 3000,
+		pins => [2], configured => 1, source => 'watch',
+	},
+	{
+		id => 'watch:toshiba_tv', label => 'T-Watch S3', kind => 'blaster',
+		edt => 'watch', chip_id => '', address => '', port => 3000,
+		pins => [2], configured => 0, source => 'watch',
+	},
+);
+
+my $discover = sub { return [ map { { %{$_} } } @skeletons ] };
+my $store = sub {
+	my ($edt, $chip_id) = @_;
+	if (($chip_id // '') eq 'chipA') {
+		return {
+			'tv power' => { seq => '400,1200,400', pin => 4,  learned_at => 1700000000000 },
+			'learning' => { seq => '100,200',      pin => 15, learned_at => 1700000000001, pending => 1 },
+		};
+	}
+	if (($chip_id // '') eq 'w1') {
+		return { 'watch power' => { seq => '9000,4500', pin => 2, learned_at => 1700000000002 } };
+	}
+	return {};
+};
+
+subtest 'the endpoint JSON carries the pins, configured flag and remotes' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+
+	my $endpoints = JawnOS::Stage::Remote::stage_ir_endpoints();
+	is(ref $endpoints, 'ARRAY', 'the read answers an array');
+	is(scalar @{$endpoints}, 4, 'every discovered endpoint is returned');
+
+	my %by = map { $_->{'id'} => $_ } @{$endpoints};
+	my $blaster = $by{'pico:chipA:blaster'};
+	ok($blaster, 'the Pico blaster is present');
+	is($blaster->{'kind'}, 'blaster', 'with its kind');
+	is($blaster->{'edt'}, 'microcontroller', 'and its board class');
+	is($blaster->{'chip_id'}, 'chipA', 'and its chip id');
+	is_deeply($blaster->{'pins'}, [4, 5], 'and its numeric pins');
+	is($blaster->{'configured'}, 1, 'a discovered board is configured');
+	is(ref $blaster->{'remotes'}, 'ARRAY', 'the remotes are a list');
+	my %remote = map { $_->{'name'} => $_ } @{ $blaster->{'remotes'} };
+	ok($remote{'tv power'}, 'a named remote is listed');
+	is($remote{'tv power'}{'pin'}, 4, 'with its pin');
+	is($remote{'tv power'}{'pending'}, 0, 'a named remote is not pending');
+	is($remote{'learning'}{'pending'}, 1, 'a pending capture is surfaced');
+	ok(exists $remote{'learning'}{'learned_at'}, 'a remote carries its learned_at');
+
+	my $receiver = $by{'pico:chipA:receiver'};
+	is($receiver->{'kind'}, 'receiver', 'the receiver endpoint is separate');
+	is_deeply($receiver->{'pins'}, [15], 'with the receive pins');
+
+	is($by{'watch:w1'}{'configured'}, 1, 'a watch with an address is configured');
+	is($by{'watch:w1'}{'port'}, 3000, 'and names the relay port');
+	is($by{'watch:toshiba_tv'}{'configured'}, 0,
+		'a watch with no address or chip id is unconfigured');
+
+	my $c = FakeStageIrC->new;
+	Manager::action_53108($c);
+	ok($c->{'json'}{'ok'}, 'the GET action answers ok');
+	is(ref $c->{'json'}{'endpoints'}, 'ARRAY', 'with the endpoints array');
+};
+
+subtest 'learn starts a receiver window and refuses a blaster' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+
+	my @learned;
+	local *subs::remote_learn_start = sub {
+		my ($args) = @_;
+		push @learned, { %{$args} };
+		return { ok => 1, sent => 1 };
+	};
+
+	my $c = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver',
+		pin      => '15',
+		ms       => '6000',
+	});
+	Manager::action_53109($c);
+	is($c->{'json'}{'ok'}, 1, 'a learn on a receiver starts');
+	is($c->{'json'}{'sent'}, 1, 'and reports the board write');
+	is($c->{'json'}{'endpoint'}, 'pico:chipA:receiver', 'echoing the endpoint');
+	is($c->{'json'}{'pin'}, 15, 'and the pin');
+	is($c->{'json'}{'ms'}, 6000, 'and the window');
+	is(scalar @learned, 1, 'one learn request reached the board layer');
+	is($learned[0]{'chip_id'}, 'chipA', 'with the chip id');
+	is($learned[0]{'pin'}, 15, 'and a numeric pin');
+
+	my $watch = FakeStageIrC->new({
+		endpoint => 'watch:w1', pin => '2', ms => '5000',
+	});
+	Manager::action_53109($watch);
+	is($watch->{'json'}{'ok'}, 0, 'a watch cannot learn');
+	like($watch->{'json'}{'error'}, qr/receiver/, 'and the error names what to choose');
+	is(scalar @learned, 1, 'and no learn request was made');
+
+	my $unknown = FakeStageIrC->new({ endpoint => 'nope', pin => 4, ms => 5000 });
+	Manager::action_53109($unknown);
+	is($unknown->{'json'}{'ok'}, 0, 'an unknown endpoint is refused');
+	like($unknown->{'json'}{'error'}, qr/unknown endpoint/, 'and named');
+
+	local *subs::remote_learn_start = sub {
+		return { ok => 0, error => 'ms must be 500..10000' };
+	};
+	my $bad = FakeStageIrC->new({ endpoint => 'pico:chipA:receiver', pin => 15, ms => 20 });
+	Manager::action_53109($bad);
+	is($bad->{'json'}{'ok'}, 0, 'a refused window stays refused');
+	like($bad->{'json'}{'error'}, qr/500/, 'with the store reason');
+};
+
+subtest 'save names a capture, forces the watch pin and can rename' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+
+	my (@added, @deleted);
+	local *subs::remote_store_add = sub {
+		my ($args) = @_;
+		push @added, { %{$args} };
+		my $remotes = { 'saved' => { seq => $args->{'seq'}, pin => $args->{'pin'}, learned_at => 1 } };
+		return { ok => 1, name => $args->{'name'}, remotes => $remotes };
+	};
+	local *subs::remote_store_delete = sub {
+		my ($args) = @_;
+		push @deleted, { %{$args} };
+		return { ok => 1, remotes => {} };
+	};
+
+	my $watch = FakeStageIrC->new({
+		endpoint => 'watch:w1', name => 'tv power', seq => '9000,4500', pin => '15',
+	});
+	Manager::action_53110($watch);
+	is($watch->{'json'}{'ok'}, 1, 'a watch remote saves');
+	is($added[-1]{'pin'}, 2, 'and the watch emitter pin wins over the learned pin');
+	is($added[-1]{'edt'}, 'watch', 'the watch class keys the row');
+	is($added[-1]{'chip_id'}, 'w1', 'with the watch chip id');
+	is(ref $watch->{'json'}{'remotes'}, 'ARRAY', 'and the reply carries the remotes list');
+
+	my $pico = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver', name => 'new tv', seq => '1,2', pin => '15',
+	});
+	Manager::action_53110($pico);
+	is($added[-1]{'pin'}, 15, 'a Pico keeps the pin it was given');
+	is($pico->{'json'}{'endpoint'}, 'pico:chipA:receiver', 'the reply names the endpoint');
+
+	# A pending capture is re-saved by its own name with no seq: keep the capture.
+	my $resave = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver', name => 'learning',
+	});
+	Manager::action_53110($resave);
+	is($added[-1]{'seq'}, '100,200', 'a re-save without seq keeps the stored capture');
+	is($added[-1]{'pin'}, 15, 'and its pin');
+
+	# Rename: copy the pending capture to a new name, then drop the old one.
+	my $rename = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver', name => 'renamed', from => 'learning',
+	});
+	Manager::action_53110($rename);
+	is($added[-1]{'name'}, 'renamed', 'the new name is stored');
+	is($added[-1]{'seq'}, '100,200', 'with the pending capture');
+	is(scalar @deleted, 1, 'and the pending name is deleted');
+	is($deleted[0]{'name'}, 'learning', 'the old key');
+
+	my $unknown = FakeStageIrC->new({ endpoint => 'nope', name => 'x', seq => '1', pin => 4 });
+	Manager::action_53110($unknown);
+	is($unknown->{'json'}{'ok'}, 0, 'an unknown endpoint is refused');
+};
+
+subtest 'delete removes a named remote and answers the list' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+	local *subs::remote_store_delete = sub {
+		my ($args) = @_;
+		return { ok => 1, remotes => { 'left' => { seq => '1', pin => 4, learned_at => 1 } } };
+	};
+
+	my $c = FakeStageIrC->new({ endpoint => 'pico:chipA:blaster', name => 'tv power' });
+	Manager::action_53112($c);
+	is($c->{'json'}{'ok'}, 1, 'the delete answers ok');
+	is($c->{'json'}{'endpoint'}, 'pico:chipA:blaster', 'and names the endpoint');
+	is_deeply([ map { $_->{'name'} } @{ $c->{'json'}{'remotes'} } ], ['left'],
+		'and the remaining remotes as a list');
+
+	local *subs::remote_store_delete = sub { return { ok => 0, error => 'unknown remote' } };
+	my $bad = FakeStageIrC->new({ endpoint => 'pico:chipA:blaster', name => 'nope' });
+	Manager::action_53112($bad);
+	is($bad->{'json'}{'ok'}, 0, 'an unknown remote is refused');
+	like($bad->{'json'}{'error'}, qr/unknown remote/, 'and named');
+};
+
+subtest 'send refuses a missing watch address instead of faking a send' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = $store;
+
+	my @sent;
+	local *subs::remote_send = sub {
+		my ($args) = @_;
+		push @sent, { %{$args} };
+		return { ok => 1, sent => 1, pin => $args->{'name'} eq 'watch power' ? 2 : 4 };
+	};
+
+	my $pico = FakeStageIrC->new({ endpoint => 'pico:chipA:blaster', name => 'tv power' });
+	Manager::action_53111($pico);
+	is($pico->{'json'}{'ok'}, 1, 'a Pico blaster sends');
+	is($pico->{'json'}{'sent'}, 1, 'and reports delivery');
+	is($pico->{'json'}{'pin'}, 4, 'with the stored pin');
+	is($sent[-1]{'chip_id'}, 'chipA', 'the board chip reached the sender');
+	is($sent[-1]{'name'}, 'tv power', 'and the remote name');
+	ok(!defined $sent[-1]{'address'}, 'a Pico send does not name an address');
+
+	my $watch = FakeStageIrC->new({ endpoint => 'watch:w1', name => 'watch power' });
+	Manager::action_53111($watch);
+	is($watch->{'json'}{'ok'}, 1, 'a configured watch sends');
+	is($sent[-1]{'address'}, '192.168.1.9', 'through its own address');
+	is($sent[-1]{'port'}, 3000, 'and relay port');
+
+	my $before = scalar @sent;
+	my $unconfigured = FakeStageIrC->new({ endpoint => 'watch:toshiba_tv', name => 'watch power' });
+	Manager::action_53111($unconfigured);
+	is($unconfigured->{'json'}{'ok'}, 0, 'an unconfigured watch is refused');
+	is($unconfigured->{'json'}{'sent'}, 0, 'and nothing is reported sent');
+	like($unconfigured->{'json'}{'error'}, qr/address or chip id/, 'with a named error');
+	is(scalar @sent, $before, 'and the sender is never called');
+
+	my $receiver = FakeStageIrC->new({ endpoint => 'pico:chipA:receiver', name => 'tv power' });
+	Manager::action_53111($receiver);
+	is($receiver->{'json'}{'ok'}, 0, 'a receiver cannot send');
+	like($receiver->{'json'}{'error'}, qr/blaster/, 'and the error says what to choose');
+	is(scalar @sent, $before, 'and the sender is never called');
+
+	local *subs::remote_send = sub { return { ok => 0, error => 'unknown remote' } };
+	my $missing = FakeStageIrC->new({ endpoint => 'pico:chipA:blaster', name => 'nope' });
+	Manager::action_53111($missing);
+	is($missing->{'json'}{'ok'}, 0, 'a missing remote is refused');
+	like($missing->{'json'}{'error'}, qr/unknown remote/, 'with the store reason');
+};
+
+# --- remote_send_http honours the target's address and port ------------------
+{
+	package FakeIrUA;
+	sub new { bless {}, shift }
+	sub get {
+		$main::FAKE_IR_URL = $_[1];
+		return bless {}, 'FakeIrTx';
+	}
+	package FakeIrTx;
+	sub result { return bless {}, 'FakeIrRes' }
+	package FakeIrRes;
+	sub is_success { return 1 }
+	sub body { return '{"ok":1,"state":"sent"}' }
+}
+package main;
+
+subtest 'remote_send_http dials the target port and address' => sub {
+	local *subs::embedded_operator_door = sub { return '{}' };
+	local *subs::device_command_lock = sub { return 1 };
+	local *subs::board_host_allowed = sub { return 1 };
+	local *Mojo::UserAgent::new = sub { return bless {}, 'FakeIrUA' };
+
+	my $args = {
+		edt => 'watch', chip_id => 'w1', pin => 2, seq => '9000,4500',
+		uuid => 'u1', timestamp => 1, appt_uuid => '',
+	};
+
+	my $listed = 0;
+	local *subs::device_lister = sub { $listed++; return { ip => '192.168.2.5', port => 3001 } };
+
+	$main::FAKE_IR_URL = '';
+	my $ok = subs::remote_send_http({ %{$args}, address => '192.168.1.9', port => 3000 });
+	is($ok, 1, 'a send with an explicit address and port succeeds');
+	like($main::FAKE_IR_URL, qr{^http://192\.168\.1\.9:3000/relay\?}, 'on the named address and port');
+	like($main::FAKE_IR_URL, qr/component=ir/, 'with the IR component');
+	like($main::FAKE_IR_URL, qr/pin=2/, 'the emitter pin');
+	like($main::FAKE_IR_URL, qr/code=9000,4500/, 'and the exact sequence');
+	is($listed, 0, 'the explicit target never asks the device list');
+
+	$ok = subs::remote_send_http({ %{$args} });
+	is($ok, 1, 'a send with no explicit target succeeds');
+	like($main::FAKE_IR_URL, qr{^http://192\.168\.2\.5:3001/relay\?},
+		'with the device row address and its port');
+	is($listed, 1, 'the device list is what supplied them');
+
+	local $subs::config = {};
+	local *subs::device_lister = sub { return { ip => '192.168.2.6' } };
+	subs::remote_send_http({ %{$args} });
+	like($main::FAKE_IR_URL, qr{^http://192\.168\.2\.6:80/relay\?},
+		'with no port anywhere, the relay falls back to 80');
+
+	$main::FAKE_IR_URL = '';
+	subs::remote_send_http({ %{$args}, address => 'http://192.168.1.9:3000/relay' });
+	like($main::FAKE_IR_URL, qr{^http://192\.168\.1\.9:3000/relay\?},
+		'a pasted host:port is split rather than dialled as a host');
+};
+
+# The pending capture shape the Embedded route writes is what save reads.
+subtest 'a pending capture from /watch/ir re-saves under a person name' => sub {
+	local *JawnOS::Stage::Remote::stage_ir_discover = $discover;
+	local *subs::remote_store_read = sub {
+		my ($edt, $chip_id) = @_;
+		return { 'learned 15 1' => { seq => '500,1500', pin => 15, learned_at => 1, pending => 1 } }
+			if ($chip_id // '') eq 'chipA';
+		return {};
+	};
+	my @added;
+	local *subs::remote_store_add = sub {
+		my ($args) = @_;
+		push @added, { %{$args} };
+		return { ok => 1, name => $args->{'name'}, remotes => {
+			$args->{'name'} => { seq => $args->{'seq'}, pin => $args->{'pin'}, learned_at => 2 },
+		} };
+	};
+	local *subs::remote_store_delete = sub { return { ok => 1, remotes => {} } };
+
+	my $c = FakeStageIrC->new({
+		endpoint => 'pico:chipA:receiver', name => 'television power', from => 'learned 15 1',
+	});
+	Manager::action_53110($c);
+	is($c->{'json'}{'ok'}, 1, 'the pending capture is named');
+	is($added[-1]{'seq'}, '500,1500', 'with the captured sequence');
+	is($added[-1]{'pin'}, 15, 'and the receive pin');
+	is($c->{'json'}{'name'}, 'television power', 'the reply names the saved remote');
+};
+
+done_testing();

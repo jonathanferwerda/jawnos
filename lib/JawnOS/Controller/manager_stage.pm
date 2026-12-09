@@ -225,6 +225,75 @@ sub action_53107 {
 	}
 }
 
+# GET /manager/stage/ir
+#
+# The IR endpoints the Remote pill can learn from and blast through, with the
+# remotes each one already holds. Discovery lives in JawnOS::Stage::Remote: a
+# Pico answers from its own operator door / board pins report, the T-Watch S3
+# from its Stage device record (address and port included).
+sub action_53108 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => {
+		ok        => 1,
+		endpoints => JawnOS::Stage::Remote::stage_ir_endpoints(),
+	});
+}
+
+# POST /manager/stage/ir/learn
+#
+# Start a learn window on a Pico receiver. The board captures the burst and
+# POSTs it to /watch/ir, which stores it as a pending remote on the endpoint.
+sub action_53109 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_learn({
+		endpoint => &stage_param($c, 'endpoint'),
+		pin      => &stage_param($c, 'pin'),
+		ms       => &stage_param($c, 'ms'),
+	}));
+}
+
+# POST /manager/stage/ir/save
+#
+# Name a capture. A pending Pico capture is already stored by /watch/ir, so a
+# save with the same name (or `from` naming the pending entry) keeps its seq.
+sub action_53110 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_save({
+		endpoint => &stage_param($c, 'endpoint'),
+		name     => &stage_param($c, 'name'),
+		seq      => $c->param('seq'),
+		pin      => &stage_param($c, 'pin'),
+		from     => &stage_param($c, 'from'),
+	}));
+}
+
+# POST /manager/stage/ir/send
+#
+# Replay one named remote through its endpoint. A Pico uses the board's socket
+# or WebServer; the watch uses its own HTTP relay, dialled on the endpoint's
+# address and port.
+sub action_53111 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_send({
+		endpoint => &stage_param($c, 'endpoint'),
+		name     => &stage_param($c, 'name'),
+	}));
+}
+
+# POST /manager/stage/ir/delete
+sub action_53112 {
+	my $c = shift;
+	require JawnOS::Stage::Remote;
+	$c->render(json => JawnOS::Stage::Remote::stage_ir_delete({
+		endpoint => &stage_param($c, 'endpoint'),
+		name     => &stage_param($c, 'name'),
+	}));
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4935 - feat(stage): add the IR backend the Remote pill calls
 - v0.1.4934 - fw(watch): serve the manager's IR relay over HTTP
 - v0.1.4933 - guide: let the associate join piles and take a half of the screen
 - v0.1.4932 - stage: first Mixer and Remote pill UIs

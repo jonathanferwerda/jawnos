@@ -174,7 +174,14 @@ sub remote_send {
 	};
 	$frame->{'appt_uuid'} = $appt_uuid if defined $appt_uuid && length $appt_uuid;
 
-	my $sent = &subs::device_ws_write_frame($chip_id, $frame) ? 1 : 0;
+	# A caller that names an address or a port is aiming at a device whose own
+	# relay is not the board WebServer (the T-Watch S3's HTTP relay on 3000). Go
+	# straight there: a socket frame is the microcontroller shape, not the
+	# watch's, and writing it would be a promise the watch cannot keep.
+	my $has_target = (defined $data->{'address'} && length $data->{'address'})
+		|| (defined $data->{'port'} && length $data->{'port'});
+	my $sent = 0;
+	$sent = &subs::device_ws_write_frame($chip_id, $frame) ? 1 : 0 unless $has_target;
 	$sent = &remote_send_http({
 		edt       => $edt,
 		chip_id   => $chip_id,
@@ -183,6 +190,8 @@ sub remote_send {
 		uuid      => $uuid,
 		timestamp => $timestamp,
 		appt_uuid => $appt_uuid,
+		address   => $data->{'address'},
+		port      => $data->{'port'},
 	}) unless $sent;
 
 	return { ok => 1, sent => $sent, pin => $pin, name => $name };
@@ -202,9 +211,34 @@ sub remote_send_http {
 	my $od = eval { decode_json(&subs::embedded_operator_door($edt, $chip_id) || '') } || {};
 	my $authorization = $od->{'__specs'}->{'authorization'} || '';
 
-	my $watch = eval { &subs::device_lister($data->{'timestamp'}, $edt, undef, $chip_id) };
-	my $ip = (ref $watch eq 'HASH' && $watch->{'ip'}) ? $watch->{'ip'} : '';
+	# The target may name its own address and port: the watch's relay is on its
+	# web server (3000), a Pico's is the board WebServer (the manager's board
+	# port, or 80). A bare `host:port` in `address` is split so a pasted one
+	# still lands on the right port. With neither given, resolve the board's row.
+	my $address = defined $data->{'address'} ? "$data->{'address'}" : '';
+	$address =~ s/^\s+|\s+$//g;
+	$address =~ s{^https?://}{}i;
+	$address =~ s{/.*\z}{};
+	my $address_port;
+	if ($address =~ /^([^:]+):(\d+)\z/) {
+		$address = $1;
+		$address_port = 0 + $2;
+	}
+
+	my $ip = $address;
+	my $port = defined $data->{'port'} && !ref $data->{'port'} ? "$data->{'port'}" : '';
+	$port = $address_port if !length $port && defined $address_port;
+
+	if (!length $ip || !length $port) {
+		my $watch = eval { &subs::device_lister($data->{'timestamp'}, $edt, undef, $chip_id) };
+		if (ref $watch eq 'HASH') {
+			$ip = $watch->{'ip'} if !length $ip && defined $watch->{'ip'} && length $watch->{'ip'};
+			$port = $watch->{'port'} if !length $port && defined $watch->{'port'} && length $watch->{'port'};
+		}
+	}
 	return 0 unless length $ip;
+	$port = $config->{'port'} if !length $port && ref $config eq 'HASH';
+	$port = 80 unless defined $port && length $port;
 	# The token rides the /relay query; never dial a public or named host.
 	unless (&board_host_allowed($ip)) {
 		$log->info('remote send refused: ' . $chip_id . ' at ' . $ip . ' (not a house address)') if $log;
@@ -212,7 +246,6 @@ sub remote_send_http {
 	}
 
 	my $lock = &subs::device_command_lock($chip_id);
-	my $port = $config->{'port'} || 80;
 	# Plain HTTP board WebServer: TLS/HMAC is firmware work (jp/, jt/, jw/).
 	my $url = 'http://' . $ip . ':' . $port . '/relay'
 		. '?appt_uuid=' . ($data->{'appt_uuid'} // '')

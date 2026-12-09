@@ -13,6 +13,11 @@ sub routes {
 		[53105, 'post', '/manager/stage/device',         'action_53105'],
 		[53106, 'post', '/manager/stage/device/command', 'action_53106'],
 		[53107, 'post', '/manager/stage/delete',         'action_53107'],
+		[53108, 'get',  '/manager/stage/ir',             'action_53108'],
+		[53109, 'post', '/manager/stage/ir/learn',       'action_53109'],
+		[53110, 'post', '/manager/stage/ir/save',        'action_53110'],
+		[53111, 'post', '/manager/stage/ir/send',        'action_53111'],
+		[53112, 'post', '/manager/stage/ir/delete',      'action_53112'],
 	);
 }
 
