@@ -1055,6 +1055,38 @@ sub update_database($data) {
 		'create index if not exists idx1_agent_tools on agent_tools (status, created_at)',
 		'create index if not exists idx2_agent_tools on agent_tools (kind, status)',
 		'create index if not exists idx3_agent_tools on agent_tools (name)',
+		# The machine-local jawncode index and its meta (docs/jawncode-index.md): a
+		# compact copy derived from the merged agent_tools rows. Both carry
+		# server_time, so the sync rail would otherwise discover them; they are
+		# named in $gb::forbidden and never leave the machine.
+		'create table if not exists jawncode_index (
+			name VARCHAR(100) PRIMARY KEY,
+			uuid VARCHAR(255),
+			kind VARCHAR(25),
+			surfaces LONGTEXT,
+			app VARCHAR(100),
+			grp VARCHAR(100),
+			words VARCHAR(500),
+			desc LONGTEXT,
+			slots LONGTEXT,
+			source_hash VARCHAR(255),
+			spec_hash VARCHAR(255),
+			updated VARCHAR(25),
+			indexed_at VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_jawncode_index on jawncode_index (kind)',
+		'create table if not exists jawncode_index_meta (
+			uuid VARCHAR(255) unique,
+			schema_version INTEGER,
+			watermark VARCHAR(25),
+			built_at VARCHAR(25),
+			count INTEGER,
+			build_ms INTEGER,
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
 		# Stage's scene, mode, run and device records (JawnOS::Stage::Store and
 		# JawnOS::Stage::Devices). Definitions are house-wide and a run is per
 		# machine; every table carries server_time so the sync rail discovers it

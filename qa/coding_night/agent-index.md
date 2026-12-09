@@ -79,7 +79,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-53 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+55 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_tools (30): uuid, created_at, updated_at, server_time, ost, name, words, desc, kind, status, scope, device, app, spec, files, test_path, test_status, test_log, base_version, base_commit, spec_hash, requested_by, requested_turn, model, reviewed_by, reviewed_at, merged_at, merged_device, merged_version, note
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
@@ -97,6 +97,8 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - house_key_share_releases (9): uuid, request_uuid, set_id, share_index, holder_device, wrapped, created, server_time, ost
 - house_key_share_requests (11): uuid, code, asker_pubkey, name, need, available, set_id, status, created, server_time, ost
 - house_key_shares (11): uuid, set_id, share_index, holder_person, holder_device, alg, wrapped, status, created, server_time, ost
+- jawncode_index (15): name, uuid, kind, surfaces, app, grp, words, desc, slots, source_hash, spec_hash, updated, indexed_at, server_time, ost
+- jawncode_index_meta (8): uuid, schema_version, watermark, built_at, count, build_ms, server_time, ost
 - magazine (14): uuid, timestamp, server_time, category, content, text_colour, background_colour, manager_file, status, title, warranty, image, teaser, ost
 - mailbox (38): uuid, timestamp, server_time, body, app, manager_file, status, project, club, team, community, contact, account, person, institution, government, corporation, place, vendor, event, ost, phone, email, subject, attachments, from_email, file, sender, email_server, conversation_uuid, cc, bcc, seen, starred, thread, message_id, in_reply_to, thread_refs
 - model (25): app, name, price, characteristics, timestamp, server_time, uuid, files, cost, description, discount, markup, ost, manufacturer, def, quantity, unit, save_app, file, delay_start, delay_stop, def_month, def_day, def_hour, def_wday
@@ -149,7 +151,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 763 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4018 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+4032 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

@@ -717,6 +717,42 @@ CREATE INDEX IF NOT EXISTS idx1_agent_tools ON agent_tools (status, created_at);
 CREATE INDEX IF NOT EXISTS idx2_agent_tools ON agent_tools (kind, status);
 CREATE INDEX IF NOT EXISTS idx3_agent_tools ON agent_tools (name);
 
+-- The jawncode index (docs/jawncode-index.md): a machine-local, derived compact
+-- copy of the merged definition rows. It is NOT synced or backed up - both
+-- tables are named in $gb::forbidden - because a peer's agent_tools rows are the
+-- durable source and each machine rebuilds its own index from them. `grp` is
+-- `group` without the reserved word; surfaces and slots are JSON text. The meta
+-- row records the schema version, the watermark (newest source updated_at), when
+-- it was built and how long it took, so a read can tell whether it is stale.
+CREATE TABLE IF NOT EXISTS jawncode_index (
+	name VARCHAR(100) PRIMARY KEY,
+	uuid VARCHAR(255),
+	kind VARCHAR(25),
+	surfaces LONGTEXT,
+	app VARCHAR(100),
+	grp VARCHAR(100),
+	words VARCHAR(500),
+	desc LONGTEXT,
+	slots LONGTEXT,
+	source_hash VARCHAR(255),
+	spec_hash VARCHAR(255),
+	updated VARCHAR(25),
+	indexed_at VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_jawncode_index ON jawncode_index (kind);
+CREATE TABLE IF NOT EXISTS jawncode_index_meta (
+	uuid VARCHAR(255) unique,
+	schema_version INTEGER,
+	watermark VARCHAR(25),
+	built_at VARCHAR(25),
+	count INTEGER,
+	build_ms INTEGER,
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+
 -- Stage's scene, mode, run and device records (JawnOS::Stage::Store and
 -- JawnOS::Stage::Devices, docs/stage-tables.md). Scene, mode and device
 -- definitions are house-wide; a run belongs to the machine that ran it. Every

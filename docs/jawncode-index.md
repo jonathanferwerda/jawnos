@@ -1,71 +1,120 @@
-# The jawncode index: a compact activation manifest and a read API
+# The jawncode index: the table as source, a marker, and a local compact index
 
-Stage 1 of the jawncode index stops the synced `__president/agent_definitions`
-setting from carrying every compiled bundle, and exposes a small read API for the
-prompt and the cold execution path. The durable record is the `agent_tools` table:
-a merged `definition` row keeps its full `spec` (`{ source, compiled }`), and the
-table already indexes `name` and `(kind, status)`. The setting is now a derived,
-compact view of those rows.
+Stage 3A makes the merged `agent_tools` row the single source of truth for an
+active definition. The synced `__president/agent_definitions` setting is now only
+a small version marker, and each machine keeps a compact, machine-local
+`jawncode_index` derived from the table. The read API is unchanged: it still
+serves compact rows for the prompt and search, and fetches the full bundle only
+on the cold execution path.
 
-## The manifest
+## The table is the source
 
-`__president/agent_definitions` (device `all`) is one object:
+A merged `definition` row in `agent_tools` holds the durable record:
+
+- `spec` = `{ source, compiled }`, the full jawncode source and its canonical
+  compiled bundle. Only this row carries them.
+- `spec_hash`, the reviewer's pin and the drift check.
+- `name`, `words`, `desc`, `app`, and `updated_at`, which a merge or a disable
+  moves.
+- a disabled definition keeps its row with a `note` containing
+  `disabled <epoch-ms>`; it stays out of the active set.
+
+`agent_tools` already indexes `name` and `(kind, status)`, and it syncs. A peer's
+merged row therefore reaches this machine with the table, whether or not the
+settings pull has carried the setting.
+
+## The manifest is only a marker
+
+`__president/agent_definitions` (device `all`) is still synced, but a merge and a
+disable now write only:
 
 ```json
-{
-  "version": "1765220000000",
-  "updated": 1765220000000,
-  "rows": [
-    {
-      "name": "mail_count",
-      "uuid": "3f0c...",
-      "kind": "definition",
-      "surfaces": ["guide", "voice"],
-      "app": "email",
-      "group": "comms",
-      "words": "count a mail folder",
-      "desc": "count the threads in a folder",
-      "slots": { "folder": { "type": "string", "required": 1 } },
-      "source_hash": "b4d1...",
-      "spec_hash": "9a02...",
-      "updated": "1765220000000"
-    }
-  ]
-}
+{ "version": "1765220000000", "updated": 1765220000000, "schema": 2 }
 ```
 
-- `version` is the epoch-ms string stamped by the write that produced the
-  manifest (`merge` or `disable`). It is the cache key, not a semantic version.
-- `updated` is the same stamp at the top level.
-- A row carries only what the prompt and search need. `source_hash` is
-  `sha256_hex(source)`, so a changed source is visible without carrying it;
-  `spec_hash` stays the reviewer's pin and the drift check.
-- `surfaces`, `slots`, `app` and `group` are derived from the compiled bundle at
-  merge time. `slots` is the argument schema: a capability's own slots, or a
-  program's unbound slots. A row may omit `slots` (an older manifest); readers
-  treat it as empty and `jawncode_index_get` supplies the full schema from the
-  table.
-- **No `source` and no `compiled`.** Those live only on the `agent_tools` row.
-  The setting therefore grows with the number of definitions, not with the size
-  of their bundles.
+- `version` is the epoch-ms string stamped by the write that produced it. It is
+  the cache key, not a semantic version.
+- `schema` is `2`. A reader that sees no `rows` treats it as a marker.
+- **No rows, no source, no compiled.** The write is O(1); the old shape rewrote
+  every compact row on every merge (`O(N)`), and before Stage 1 it rewrote every
+  bundle.
 
-### Why the setting no longer carries bundles
+An unupgraded machine can still hold either older shape, and both read:
 
-Every merged definition used to be appended to the synced setting as
-`{ name, source, compiled, spec_hash, words, desc }`. A house with many
-definitions synced every bundle to every machine on every settings pull, and the
-prompt's readers decoded them. The table was already the durable, indexed source
-of truth, so the setting is now a derived index: small enough to sync, small
-enough to scan, and rebuildable from the table.
+```json
+// Stage 1: a compact row list, no bundles
+{ "version": "...", "updated": ..., "rows": [ { "name": "...", ... } ] }
 
-The merge and disable paths still rewrite the whole row list. That is **O(N)
-compact rows**, not **O(N × bundle bytes)**: the payload is a name and a handful
-of short fields per definition. Making it O(1) would need a schema change (a
-side table or a per-row setting), which is deliberately out of scope for Stage 1.
+// older still: an array of full bundles
+[ { "name": "...", "source": "...", "compiled": { ... },
+    "spec_hash": "...", "words": "...", "desc": "..." } ]
+```
+
+`_agent_tool_manifest_doc` normalizes all three into `{ version, updated, schema,
+rows }`. A marker has an empty `rows`. The first merge or disable rewrites the
+setting as a marker, so the upgrade needs no separate step.
+
+## The local index
+
+`jawncode_index` and `jawncode_index_meta` are created by `database/schema.sql`
+and the boot migration. Both are **machine-local**: they are named in
+`$gb::forbidden->{tables}`, so `sync_table_list` never offers them, the backup
+export drops them, and no peer ever sees them. Each machine derives its own copy
+from its own synchronized `agent_tools` table.
+
+`jawncode_index` (one compact row per active definition):
+
+| column | meaning |
+| --- | --- |
+| `name` (PK) | the capability name |
+| `uuid` | the `agent_tools` row uuid |
+| `kind` | `definition` |
+| `surfaces`, `slots` | JSON text, derived from the compiled bundle |
+| `app`, `grp` | the compiled app and group (`grp` avoids the reserved word) |
+| `words`, `desc` | the approved prompt line |
+| `source_hash`, `spec_hash` | source SHA-256 and the reviewer's pin |
+| `updated`, `indexed_at` | the source stamp and when this row was copied |
+
+`jawncode_index_meta` holds one row: `schema_version`, `watermark` (the newest
+source `updated_at` the index has seen), `built_at`, `count`, and `build_ms`.
+
+There is deliberately **no FTS5 mirror**. The snapshot already builds an
+in-memory inverted term map over a few hundred compact rows, which is cheap and
+needs no triggers, no shadow tables to exclude from sync, and no rebuild after a
+bulk insert. Persistence is the win Stage 3A wanted; FTS5 can follow if search
+outgrows the term map.
+
+### `jawncode_index_refresh(%opts)`
+
+```perl
+my $r = subs::jawncode_index_refresh();          # incremental
+my $f = subs::jawncode_index_refresh(full => 1); # clear and rebuild
+# { ok, schema_version, scanned, changed, removed, count, watermark, ms }
+```
+
+- Reads the merged definition rows once and decodes/upserts only rows whose
+  `updated_at` is newer than the watermark (all rows when `full` is set, or when
+  the meta row is missing or its `schema_version` does not match).
+- Skips a row whose note marks it disabled.
+- Removes an index name that is no longer in the active set, so a disabled or
+  withdrawn definition leaves the index.
+- Records the new watermark, build time and count in the meta row. A first run
+  with no definitions still writes the meta, so the next read is not a rebuild.
+
+### Reconciliation between machines
+
+A peer's merged row can appear in the table before the setting moves. The
+snapshot compares the meta watermark with `max(updated_at)` over the merged
+rows and refreshes when the table is ahead; the index therefore includes a row
+that no manifest ever named. A disabled row makes the next refresh remove the
+name. The snapshot cache key contains the index schema, watermark, build time,
+count, and the manifest version, so a table-only change is a cache miss.
+`agent_tool_active_definitions` keys its own cache on the setting plus the
+table's count and newest `updated_at` for the same reason.
 
 ## The read API
 
-All three live in `lib/JawnOS/Domain/AgentTools.pm` (package `subs`) and are in
+All of these live in `lib/JawnOS/Domain/AgentTools.pm` (package `subs`) and are in
 `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm` (`t/91` pins both directions).
 
 ### `jawncode_index_snapshot()`
@@ -73,17 +122,19 @@ All three live in `lib/JawnOS/Domain/AgentTools.pm` (package `subs`) and are in
 ```perl
 my $snap = subs::jawncode_index_snapshot();
 # {
-#   version => '1765220000000',
+#   version => 'index:1765220000000:1765220001234',
 #   rows    => [ compact row, ... ],
 #   by_name => { name => compact row },
 #   by_term => { term => [ row index, ... ] },   # internal, may change
 # }
 ```
 
-Returns the compact rows with no `source` and no `compiled`. It reads the
-manifest only; a bundle is decoded only when the setting is still the old shape.
-`by_term` is an inverted term map used by search (name, words, desc, app, group,
-and the declared surfaces, lowercased and tokenized).
+Returns the compact rows with no `source` and no `compiled`. It prefers the
+local index; if the index is empty, behind the table, or from another schema, it
+refreshes once and retries. If the index tables are unavailable (an old install,
+a test double), it falls back to compact rows built from the merged table rows,
+plus any legacy manifest rows the table does not have. `by_term` is an inverted
+term map over name, words, desc, app, group and the declared surfaces.
 
 ### `jawncode_index_search($terms, $opts)`
 
@@ -102,8 +153,7 @@ my $hits = subs::jawncode_index_search(['mail', 'folder'],
 - Returns an arrayref of compact rows, best first, at most `limit` (default 20,
   capped at 50). An empty term list returns the filtered rows in name order.
 - It never decodes a compiled bundle. The inverted map narrows the candidates;
-  a term the map cannot find falls back to a linear scan so a partial word can
-  still match a description.
+  a term the map cannot find falls back to a linear scan.
 
 ### `jawncode_index_get($name)`
 
@@ -112,41 +162,30 @@ my $full = subs::jawncode_index_get('mail_count');
 # { name, uuid, source, compiled, spec_hash, words, desc, slots, ... }
 ```
 
-The cold path for execution. It resolves the name through `by_name`, then reads
-one `agent_tools` row with `agent_tool_get($uuid)` (falling back to a name lookup
-when the manifest predates `uuid`) and returns the full `source` and `compiled`
-bundle. Returns `undef` for an unknown name.
+The cold path for execution. It resolves the name through the snapshot, then
+reads one `agent_tools` row with `agent_tool_get($uuid)` (falling back to a name
+lookup when the index row predates `uuid`) and returns the full `source` and
+`compiled` bundle. Returns `undef` for an unknown name.
 
-## Old-shape read and migration
+### `jawncode_index_status(%opts)`
 
-An unupgraded machine still holds the old setting, an array of full bundles:
-
-```json
-[ { "name": "...", "source": "...", "compiled": { ... },
-    "spec_hash": "...", "words": "...", "desc": "..." } ]
+```perl
+my $s = subs::jawncode_index_status();
+my $t = subs::jawncode_index_status({ refresh => 1 });
+# { ok, schema_version, manifest_rows, table_rows, indexed_rows, stale,
+#   watermark, table_watermark, built_at, build_ms }
 ```
 
-- `agent_tool_active_definitions` reads it unchanged and keeps returning
-  `{ name, source, compiled, spec_hash, words, desc }`.
-- The snapshot folds each old bundle into a compact row (deriving `surfaces`,
-  `slots`, `app` and `group`) and stamps the version `legacy:<hash of the raw
-  setting>`.
-- The first definition **merge** or **disable** rewrites the setting in the new
-  manifest shape, so the upgrade happens on a normal write and needs no migration
-  step. `agent_tool_active_definitions` keeps a merged-row fallback for a
-  machine whose settings pull has not arrived: the table is read once and mapped
-  by uuid and name, never once per definition.
+`manifest_rows` counts the setting's rows (zero for a marker), `table_rows` the
+active merged definitions, `indexed_rows` the local index. `stale` is true when
+the meta is missing, from another schema, behind the table's watermark, or the
+indexed count differs from the table's. `scripts/jawncode_index_status.pl`
+prints it (`--json`, `--refresh`); it exits 1 when the index is stale.
 
-## Cache and version rules
+### `agent_tool_active_definitions()`
 
-- The snapshot is cached in `%subs::jawncode_index_cache`, keyed by the manifest
-  `version` and the row count. A new merge or disable stamps a new version, so
-  the next read is a miss without an explicit invalidation.
-- `agent_tool_active_cache_clear` clears both the active-list cache and the index
-  cache. Every writer (`agent_tool_merge`, `agent_tool_disable`,
-  `agent_tool_create`, `agent_tool_transition`) calls it.
-- `perl/hooks.pl` clears `%subs::jawncode_index_cache` in the request-scoped
-  memory reset before and after dispatch, alongside `%subs::setting_memo` and
-  `%subs::agent_tool_active_cache`, so one request never sees another's view.
-- The cache holds compact rows only. Building it never decodes a compiled bundle
-  for a current-shape setting.
+Still returns `{ name, source, compiled, spec_hash, words, desc }` per active
+definition, now built from the merged table rows (one query) with legacy
+manifest rows folded in for names the table does not have. A disabled row and a
+legacy row superseded by a merged row stay out. The Stage 0 cache remains; its
+key includes the table's count and newest `updated_at`.

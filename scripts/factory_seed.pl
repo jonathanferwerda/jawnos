@@ -16,6 +16,7 @@ use strict;
 use warnings;
 use Cwd ();
 use FindBin qw($Bin);
+use File::Copy qw(copy);
 use Mojo::SQLite;
 use Crypt::Simple;
 use JSON::PP ();
@@ -158,11 +159,23 @@ foreach my $s ( sort keys %factory_computer ) {
 
 my $tmp = "$ENV{HOME}/.president/factory_seed_" . randstr(8) . '.db';
 make_path("$ENV{HOME}/.president") unless -d "$ENV{HOME}/.president";
-my $build = `sqlite3 $tmp < database/schema.sql 2>&1`;
-die "could not build the schema: $build\n" if $? != 0 || !-e $tmp;
 
+# Load the shipped schema through SQLite itself rather than the `sqlite3` CLI:
+# the CLI is built without FTS5 on some distributions, while the SQLite the app
+# links (and this script already uses for the factory rows) has it. Each command
+# is idempotent DDL; the split matches t/748 and the migration.
 my $sql = Mojo::SQLite->new('sqlite:' . $tmp);
 my $db  = $sql->db;
+my $schema = do {
+	open(my $sf, '<', 'database/schema.sql') or die "schema.sql: $!\n";
+	local $/;
+	<$sf>;
+};
+foreach my $statement (grep { /\S/ } split /;[ \t]*\n/, $schema) {
+	my $ok = eval { $db->query($statement); 1 };
+	die 'could not build the schema: ' . ($@ || 'unknown error') . "\n" unless $ok;
+}
+
 $db->query('PRAGMA journal_mode=WAL');
 my $now = time() * 1000;
 $db->insert( 'security', {
@@ -200,7 +213,7 @@ undef $db;
 undef $sql;
 
 my $temp = $tmp . '.1.db';
-`sqlite3 $tmp ".backup '$temp'"`;
+copy($tmp, $temp) or die "seed copy: $!\n";
 my $out = "$root/database/initial.enc";
 `openssl enc -e -k "$FACTORY_CODE" -$standard -pbkdf2 -in $temp -out $out`;
 die "openssl failed to seal the seed\n" unless -e $out && -s $out > 100;

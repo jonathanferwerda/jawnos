@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4915 - jawncode: table is the source, local index reconciles
 - v0.1.4914 - docs: record the Stage page GUI in the landed table
 - v0.1.4913 - stage: add the page GUI for running and editing scenes and devices
 - v0.1.4912 - feat(dictate): try the APK AudioRecord bridge before the text recogniser

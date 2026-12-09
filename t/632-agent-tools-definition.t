@@ -234,8 +234,10 @@ sub fake_rows {
 	my $merge = subs::agent_tool_merge($uuid);
 	ok($merge->{'ok'}, 'a person merges the approved definition') or diag explain $merge;
 	is($merge->{'device'}, 'all', 'a definition syncs to the house');
-	like($SETTINGS{"__president\0agent_definitions\0all"} // '', qr/sound_nudge/,
-		'it is written to the definition setting');
+	my $marker = decode_json($SETTINGS{"__president\0agent_definitions\0all"} // '{}');
+	is($marker->{'schema'}, 2, 'the definition setting is a schema-2 marker');
+	is(scalar @{ ref $marker->{'rows'} eq 'ARRAY' ? $marker->{'rows'} : [] }, 0,
+		'the marker names no rows; the merged table row is the source');
 	ok(!(($SETTINGS{"__president\0agent_bindings\0all"} // '') =~ /sound_nudge/),
 		'it is never written as a binding');
 

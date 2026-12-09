@@ -22,6 +22,7 @@ use Cwd ();
 use Digest::SHA qw(sha256_hex);
 use File::Basename ();
 use JSON::PP ();
+use Time::HiRes ();
 use Mojo::JSON qw(decode_json encode_json);
 
 # The repo this tree's tools describe. __FILE__ is <repo>/lib/JawnOS/Domain/
@@ -1081,11 +1082,14 @@ sub _agent_tool_manifest_row_clean {
 	};
 }
 
-# Read either setting shape into one compact document. The current shape is
-# { version, updated, rows => [...] }; the old shape is an array of full bundles.
-# The old array is only walked once, on the first read after an upgrade, and its
-# compiled bundle is folded into a compact row. Nothing here returns source or
-# compiled, so search never carries a bundle.
+# Read every setting shape into one compact document. The current shape is a
+# version marker { version, updated, schema => 2 } with no rows at all (the
+# table is the source of truth); Stage 1 was { version, updated, rows => [...] };
+# the old shape is an array of full bundles. A missing rows array is an empty
+# list, never a walk over every definition. The old array is only walked once,
+# on the first read after an upgrade, and its compiled bundle is folded into a
+# compact row. Nothing here returns source or compiled, so search never carries
+# a bundle.
 sub _agent_tool_manifest_doc {
 	my ($raw) = @_;
 	my $empty = { version => 'empty', updated => 0, rows => [] };
@@ -1093,18 +1097,22 @@ sub _agent_tool_manifest_doc {
 	my $data = eval { decode_json($raw) };
 	my $legacy_version = 'legacy:' . substr(sha256_hex($raw), 0, 16);
 	return { version => $legacy_version, updated => 0, rows => [] } unless defined $data;
-	if (ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY') {
+	if (ref $data eq 'HASH' && (ref $data->{'rows'} eq 'ARRAY' || exists $data->{'schema'} || exists $data->{'version'})) {
 		my @rows;
-		foreach my $entry ( @{ $data->{'rows'} } ) {
-			my $clean = &_agent_tool_manifest_row_clean($entry);
-			push @rows, $clean if $clean;
+		if (ref $data->{'rows'} eq 'ARRAY') {
+			foreach my $entry ( @{ $data->{'rows'} } ) {
+				my $clean = &_agent_tool_manifest_row_clean($entry);
+				push @rows, $clean if $clean;
+			}
 		}
 		my $version = $data->{'version'};
 		$version = '' if !defined $version || ref $version;
 		$version = 'manifest:' . substr(sha256_hex($raw), 0, 16) unless length $version;
 		my $updated = $data->{'updated'};
 		$updated = 0 if !defined $updated || ref $updated;
-		return { version => "$version", updated => $updated, rows => \@rows };
+		my $schema = $data->{'schema'};
+		$schema = 0 if !defined $schema || ref $schema || $schema !~ /^\d+$/;
+		return { version => "$version", updated => $updated, schema => $schema + 0, rows => \@rows };
 	}
 	if (ref $data eq 'ARRAY') {
 		my @rows;
@@ -1695,42 +1703,57 @@ sub agent_tool_active_bindings {
 	return &_agent_tool_active_cache_put($key, \@rows);
 }
 
-# The definitions a person has activated. The synced
-# __president/agent_definitions setting is now a compact manifest
-# ({ version, updated, rows }); the full source and compiled bundle stay in the
-# agent_tools row, which is the durable, indexed source of truth. A merged row
-# whose setting pull has not arrived is still read as a fallback. The old shape
-# (an array of full bundles) is read unchanged, so an unupgraded machine keeps
-# working and the first merge rewrites it compact. This is a separate setting
+# The definitions a person has activated. The durable source of truth is the
+# merged agent_tools row: it carries the full source and compiled bundle, the
+# approved words and desc, and the updated_at stamp a merge or a disable moves.
+# The synced __president/agent_definitions setting is only a version marker now
+# (schema 2); on an unupgraded machine it can still be the Stage 1 {rows} list
+# or the old array of full bundles, and those are folded in for rows the table
+# does not have. A peer's merged row arrives with the table, so it is active even
+# when its settings pull has not moved the marker. This is a separate setting
 # from agent_bindings on purpose: a definition is not a binding and the current
 # executor must not try to run one as a closed primitive row. The returned shape
 # is unchanged: { name, source, compiled, spec_hash, words, desc }.
 sub agent_tool_active_definitions {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
-	my $key = &_agent_tool_active_key('agent_definitions', $raw);
+
+	# A peer's row reaches the table, not necessarily the setting, so the cache
+	# key carries the table's own signature (count and newest updated_at) as well
+	# as the setting. The signature is one aggregate query, so a warm read does
+	# not carry every spec string just to look up the cache. Without it a row
+	# that arrived alone would stay hidden behind a warm active-list cache.
+	my ($table_count, $table_max) = &_agent_tool_definition_stats();
+	my $key = &_agent_tool_active_key('agent_definitions', $raw)
+		. ':' . $table_count . ':' . $table_max;
 	my $cached = &_agent_tool_active_cache_get($key);
 	return $cached if $cached;
+
 	my $data = defined $raw && length $raw ? eval { decode_json($raw) } : [];
 	my $list = ref $data eq 'HASH' && ref $data->{'rows'} eq 'ARRAY' ? $data->{'rows'}
 		: ref $data eq 'ARRAY' ? $data : [];
 
-	# Every merged definition row, read once. The approved row carries the words
-	# and one-line desc the Guide shows, and (for a manifest row) the source and
-	# compiled bundle the executor needs. Map by uuid and by name so a manifest
-	# row joins its row without a query per definition.
+	# Every merged definition row, read once, now only on a cache miss. The
+	# approved row carries the words and one-line desc the Guide shows, and the
+	# source and compiled bundle the executor needs. Map by uuid and by name so a
+	# legacy setting row joins its row without a query per definition. A disabled
+	# row stays out of both.
 	my @db = @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) };
-	my (%by_name, %by_uuid, %meta, @order);
+
+	my (%by_name, %by_uuid, %meta, %disabled, @order);
 	foreach my $row (@db) {
 		next unless ref $row eq 'HASH';
 		my $uuid = $row->{'uuid'} // '';
 		$uuid = '' if ref $uuid;
 		my $name = $row->{'name'} // '';
 		$name = '' if ref $name;
-		my $disabled = ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/ ? 1 : 0;
-		$meta{$name} = {
-			words => $row->{'words'} // '',
-			desc  => $row->{'desc'} // '',
-		} if length $name && !$disabled;
+		my $disabled = &_jawncode_index_row_disabled($row) ? 1 : 0;
+		if (length $name) {
+			$disabled{$name} = 1 if $disabled;
+			$meta{$name} = {
+				words => $row->{'words'} // '',
+				desc  => $row->{'desc'} // '',
+			} unless $disabled;
+		}
 		next if $disabled;
 		my $spec = $row->{'spec'};
 		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
@@ -1758,9 +1781,17 @@ sub agent_tool_active_definitions {
 		$name = '' if ref $name;
 		my $uuid = $item->{'uuid'} // '';
 		$uuid = '' if ref $uuid;
+		my $found = (length $uuid && $by_uuid{$uuid}) || (length $name && $by_name{$name});
+		# A legacy setting row whose table row is disabled is no longer active.
+		next if !$found && length $name && $disabled{$name};
 		my $entry;
-		if (ref $item->{'compiled'} eq 'HASH') {
-			# The old setting shape carries a full bundle: use it as-is.
+		if ($found) {
+			# The table is the source of truth; a legacy bundle entry yields to
+			# the merged row that superseded it.
+			$entry = { %{$found} };
+		}
+		elsif (ref $item->{'compiled'} eq 'HASH') {
+			# The old setting shape carries a full bundle and no table row.
 			my $bundle_name = length $name ? $name : &_agent_tool_definition_name($item->{'compiled'});
 			$entry = {
 				name      => $bundle_name,
@@ -1773,11 +1804,9 @@ sub agent_tool_active_definitions {
 			};
 		}
 		else {
-			# A manifest row is compact; join its merged row by uuid, then name.
-			my $found = (length $uuid && $by_uuid{$uuid}) || (length $name && $by_name{$name});
-			$entry = $found ? { %{$found} } : undef;
+			# A compact manifest row with no merged row is not active.
+			next;
 		}
-		next unless $entry;
 		my $final = length($entry->{'name'} // '') ? $entry->{'name'} : $name;
 		next unless length $final;
 		$entry->{'name'} = $final;
@@ -1785,8 +1814,8 @@ sub agent_tool_active_definitions {
 		push @rows, $entry;
 		$have{$final} = 1;
 	}
-	# The merged-row fallback: a setting pull that has not arrived yet still
-	# offers what the table holds. A disabled row was skipped above.
+	# The merged rows are the primary source now: append any the setting did
+	# not name (a marker names none).
 	foreach my $entry (@order) {
 		my $name = $entry->{'name'} // '';
 		next unless length $name;
@@ -1866,32 +1895,397 @@ sub _jawncode_row_score {
 	return $score;
 }
 
-# The derived jawncode index: one compact snapshot of the active definitions,
-# with an inverted term map. It reads the manifest only; source and compiled
-# live in agent_tools and are fetched by name on the cold execution path. Callers
-# treat the returned hash as read-only.
+# ---- the machine-local index, derived from agent_tools -----------------------
+#
+# agent_tools is the durable, synced source of truth for a merged definition:
+# its row holds the spec ({ source, compiled }) and the updated_at stamp a merge
+# or a disable moves. The synced __president/agent_definitions setting is only a
+# version marker now; the local jawncode_index table is a compact, machine-local
+# copy of those rows, rebuilt from them and never synced or backed up
+# ($gb::forbidden). A peer's merged row reaches this machine with the table, not
+# the setting, so the index reconciles from the table and the setting cannot hide
+# it.
+
+our $JAWNCODE_INDEX_SCHEMA = 1;
+
+# The newest updated_at in the merged definition rows. The aggregate query keeps
+# the snapshot's freshness check from reading (and carrying) every spec string.
+# When the aggregate is unavailable - a test double, an engine without the
+# function - the table reader is the fallback.
+sub _jawncode_index_table_watermark {
+	my (undef, $max) = &_agent_tool_definition_stats();
+	return $max;
+}
+
+# The table's own signature for a cache key: the merged definition count and the
+# newest updated_at. The aggregate query keeps a warm read from carrying every
+# spec string; when it is unavailable (a test double, an engine without the
+# function) the row reader is the fallback.
+sub _agent_tool_definition_stats {
+	my $q = eval {
+		&subs::db_query("select count(*) as n, coalesce(max(updated_at), '') as m from agent_tools where kind = 'definition' and status = 'merged'");
+	};
+	my $row = $q ? eval { $q->hash } : undef;
+	if (ref $row eq 'HASH') {
+		my $n = $row->{'n'};
+		$n = 0 if !defined $n || ref $n;
+		my $m = defined $row->{'m'} ? "$row->{'m'}" : '';
+		return ($n + 0, $m);
+	}
+	my @rows = @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) };
+	my $max = '';
+	foreach my $r (@rows) {
+		next unless ref $r eq 'HASH';
+		my $u = $r->{'updated_at'} // '';
+		$u = '' if ref $u;
+		$max = $u if $u gt $max;
+	}
+	return (scalar @rows, $max);
+}
+
+sub _jawncode_index_row_disabled {
+	my ($row) = @_;
+	return (ref $row eq 'HASH' && ($row->{'note'} // '') =~ /(?:^|\n)disabled\s+\d/) ? 1 : 0;
+}
+
+sub _jawncode_index_meta_row {
+	my ($row) = @{ &_agent_tool_rows('jawncode_index_meta', {}) };
+	return ref $row eq 'HASH' ? $row : undef;
+}
+
+sub _jawncode_index_db_rows {
+	my ($params) = @_;
+	return &_agent_tool_rows('jawncode_index', $params || {});
+}
+
+sub _jawncode_index_meta_put {
+	my ($meta) = @_;
+	$meta = {} unless ref $meta eq 'HASH';
+	my $row = &_jawncode_index_meta_row();
+	if ($row) {
+		&subs::db_update('jawncode_index_meta',
+			{ %{$meta}, server_time => &subs::rightNow() },
+			{ uuid => $row->{'uuid'} });
+		return 1;
+	}
+	&subs::db_insert('jawncode_index_meta', {
+		uuid => 'jawncode-index-meta',
+		%{$meta},
+	});
+	return 1;
+}
+
+sub _jawncode_index_row_put {
+	my ($row) = @_;
+	return 0 unless ref $row eq 'HASH';
+	my $name = $row->{'name'} // '';
+	return 0 if ref $name || !length $name;
+	my ($existing) = @{ &_agent_tool_rows('jawncode_index', { name => $name }) };
+	if ($existing) {
+		&subs::db_update('jawncode_index', $row, { name => $name });
+	}
+	else {
+		&subs::db_insert('jawncode_index', $row);
+	}
+	return 1;
+}
+
+sub _jawncode_index_row_delete {
+	my ($name) = @_;
+	return 0 unless defined $name && !ref $name && length $name;
+	eval { &subs::db_delete('jawncode_index', { name => $name }); 1 };
+	return 1;
+}
+
+sub _jawncode_index_clear {
+	foreach my $row ( @{ &_jawncode_index_db_rows({}) } ) {
+		&_jawncode_index_row_delete($row->{'name'} // '');
+	}
+	return 1;
+}
+
+sub _jawncode_index_decode_json {
+	my ($text, $want) = @_;
+	return $want eq 'ARRAY' ? [] : {} unless defined $text && !ref $text && length $text;
+	my $data = eval { decode_json($text) };
+	return $data if ref $data eq $want;
+	return $want eq 'ARRAY' ? [] : {};
+}
+
+# A compact snapshot row from its jawncode_index column row. The column is `grp`
+# because `group` is reserved in SQL; callers keep the `group` key.
+sub _jawncode_index_row_out {
+	my ($row) = @_;
+	return undef unless ref $row eq 'HASH';
+	my $name = $row->{'name'} // '';
+	return undef if ref $name || !length $name;
+	my $kind = $row->{'kind'} // 'definition';
+	$kind = 'definition' if ref $kind || !length $kind;
+	my $grp = $row->{'grp'} // $row->{'group'} // '';
+	$grp = '' if ref $grp;
+	my $text = sub {
+		my $v = $_[0];
+		return (defined $v && !ref $v) ? "$v" : '';
+	};
+	return {
+		name        => $name,
+		uuid        => $text->($row->{'uuid'}),
+		kind        => $kind,
+		surfaces    => &_jawncode_index_decode_json($row->{'surfaces'}, 'ARRAY'),
+		app         => $text->($row->{'app'}),
+		group       => $grp,
+		words       => $text->($row->{'words'}),
+		desc        => $text->($row->{'desc'}),
+		slots       => &_jawncode_index_decode_json($row->{'slots'}, 'HASH'),
+		source_hash => $text->($row->{'source_hash'}),
+		spec_hash   => $text->($row->{'spec_hash'}),
+		updated     => $text->($row->{'updated'}),
+	};
+}
+
+# The compact rows from the table alone, for the fallback path when the local
+# index is unavailable. This decodes each merged spec, the old cost; the index
+# exists so the normal path never does.
+sub _jawncode_index_fallback_rows {
+	my ($manifest) = @_;
+	my (%seen, @rows);
+	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
+		next unless ref $row eq 'HASH';
+		next if &_jawncode_index_row_disabled($row);
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name || $seen{$name};
+		my $spec = $row->{'spec'};
+		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
+		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
+		my $compact = &_agent_tool_definition_compact_row($row, $spec, $row->{'spec_hash'} // '', $row->{'updated_at'});
+		next unless length($compact->{'name'} // '');
+		push @rows, $compact;
+		$seen{$compact->{'name'}} = 1;
+	}
+	# A legacy setting row whose table row has not arrived still reads.
+	foreach my $row ( @{ $manifest->{'rows'} || [] } ) {
+		next unless ref $row eq 'HASH';
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name || $seen{$name};
+		push @rows, $row;
+		$seen{$name} = 1;
+	}
+	return \@rows;
+}
+
+# Rebuild or extend the local index from the merged definition rows. A normal
+# pass reads the rows once and decodes/upserts only those whose updated_at is
+# newer than the recorded watermark; full => 1 clears and rebuilds (a first run
+# or a schema change). Rows no longer active (a disabled note, a withdrawn row)
+# are removed. The table is machine-local, so this is the reconcile step: a
+# peer's row that arrived without the setting is picked up here.
+sub jawncode_index_refresh {
+	my (%opts) = @_;
+	my $t0 = Time::HiRes::time();
+	my $now = &subs::rightNow();
+	my $meta = &_jawncode_index_meta_row();
+	my $schema = $meta ? ($meta->{'schema_version'} // 0) : 0;
+	my $full = ($opts{'full'} || !$meta || $schema != $JAWNCODE_INDEX_SCHEMA) ? 1 : 0;
+	my $watermark = $full ? '' : ($meta->{'watermark'} // '');
+
+	my $rows = &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' });
+	my (%active, $max_updated);
+	$max_updated = $watermark // '';
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $u = $row->{'updated_at'} // '';
+		$u = '' if ref $u;
+		$max_updated = $u if $u gt ($max_updated // '');
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name;
+		next if &_jawncode_index_row_disabled($row);
+		$active{$name} = 1;
+	}
+
+	&_jawncode_index_clear() if $full;
+
+	my $changed = 0;
+	foreach my $row ( @{$rows} ) {
+		next unless ref $row eq 'HASH';
+		my $name = $row->{'name'} // '';
+		next if ref $name || !length $name;
+		next if &_jawncode_index_row_disabled($row);
+		my $u = $row->{'updated_at'} // '';
+		$u = '' if ref $u;
+		next if !$full && length($watermark // '') && $u le $watermark;
+		my $spec = $row->{'spec'};
+		$spec = eval { decode_json($spec) } if defined $spec && !ref $spec && length $spec;
+		next unless ref $spec eq 'HASH' && ref $spec->{'compiled'} eq 'HASH';
+		my $compact = &_agent_tool_definition_compact_row($row, $spec, $row->{'spec_hash'} // '', $row->{'updated_at'});
+		next unless length($compact->{'name'} // '');
+		&_jawncode_index_row_put({
+			name        => $compact->{'name'},
+			uuid        => $compact->{'uuid'} // '',
+			kind        => 'definition',
+			surfaces    => JSON::PP->new->canonical->encode($compact->{'surfaces'} || []),
+			app         => $compact->{'app'} // '',
+			grp         => $compact->{'group'} // '',
+			words       => $compact->{'words'} // '',
+			desc        => $compact->{'desc'} // '',
+			slots       => JSON::PP->new->canonical->encode($compact->{'slots'} || {}),
+			source_hash => $compact->{'source_hash'} // '',
+			spec_hash   => $compact->{'spec_hash'} // '',
+			updated     => $compact->{'updated'} // '',
+			indexed_at  => $now,
+		});
+		$changed++;
+	}
+
+	my $removed = 0;
+	foreach my $idx ( @{ &_jawncode_index_db_rows({}) } ) {
+		my $name = $idx->{'name'} // '';
+		next if ref $name || !length $name;
+		next if $active{$name};
+		&_jawncode_index_row_delete($name);
+		$removed++;
+	}
+
+	my $count = scalar @{ &_jawncode_index_db_rows({}) };
+	my $ms = int((Time::HiRes::time() - $t0) * 1000 + 0.5);
+	&_jawncode_index_meta_put({
+		schema_version => $JAWNCODE_INDEX_SCHEMA,
+		watermark      => ($max_updated // ''),
+		built_at       => $now,
+		count          => $count,
+		build_ms       => $ms,
+	});
+	return {
+		ok             => 1,
+		schema_version => $JAWNCODE_INDEX_SCHEMA,
+		scanned        => scalar @{$rows},
+		changed        => $changed,
+		removed        => $removed,
+		count          => $count,
+		watermark      => ($max_updated // ''),
+		ms             => $ms,
+	};
+}
+
+# What the panel and the CLI report: the index's schema, the manifest's row
+# count (a marker has none), the table's active-definition count, how many
+# compact rows the local index holds, and whether the index is behind the table.
+sub jawncode_index_status {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	&jawncode_index_refresh() if $opts->{'refresh'};
+
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
+	my $manifest = &_agent_tool_manifest_doc($raw);
+	my $manifest_rows = scalar @{ $manifest->{'rows'} || [] };
+
+	my ($table_rows, $table_max) = (0, '');
+	foreach my $row ( @{ &_agent_tool_rows('agent_tools', { kind => 'definition', status => 'merged' }) } ) {
+		next unless ref $row eq 'HASH';
+		my $u = $row->{'updated_at'} // '';
+		$u = '' if ref $u;
+		$table_max = $u if $u gt $table_max;
+		next if &_jawncode_index_row_disabled($row);
+		$table_rows++;
+	}
+
+	my $meta = &_jawncode_index_meta_row();
+	my $indexed = scalar @{ &_jawncode_index_db_rows({}) };
+	my $schema = $meta ? ($meta->{'schema_version'} // 0) : 0;
+	my $watermark = $meta ? ($meta->{'watermark'} // '') : '';
+	my $stale = (!$meta
+		|| $schema != $JAWNCODE_INDEX_SCHEMA
+		|| $watermark lt $table_max
+		|| $indexed != $table_rows) ? 1 : 0;
+
+	return {
+		ok              => 1,
+		schema_version  => $JAWNCODE_INDEX_SCHEMA,
+		manifest_rows   => $manifest_rows,
+		table_rows      => $table_rows,
+		indexed_rows    => $indexed,
+		stale           => $stale,
+		watermark       => $watermark,
+		table_watermark => $table_max,
+		built_at        => $meta ? ($meta->{'built_at'} // '') : '',
+		build_ms        => $meta ? ($meta->{'build_ms'} // 0) : 0,
+	};
+}
+
+# The derived jawncode index: one compact snapshot of the active definitions.
+# The merged agent_tools rows are the source of truth and the local jawncode_index
+# table is their compact copy; the synced setting is only a version marker (or a
+# legacy bundle list). A peer's row reaches the table and is indexed on the next
+# read even when the setting has not moved, so the snapshot reconciles from the
+# index/table rather than from the setting. Source and compiled live in the table
+# and are fetched by name on the cold execution path. Callers treat the returned
+# hash as read-only.
 sub jawncode_index_snapshot {
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
-	my $doc = &_agent_tool_manifest_doc($raw);
-	my $version = $doc->{'version'} // '';
-	my $rows = $doc->{'rows'} || [];
-	my $cache_key = $version . ':' . scalar(@{$rows});
+	my $manifest = &_agent_tool_manifest_doc($raw);
+	my $manifest_version = $manifest->{'version'} // '';
+
+	my $table_max = &_jawncode_index_table_watermark();
+	my $meta = &_jawncode_index_meta_row();
+	my $ready = $meta && (($meta->{'schema_version'} // 0) == $JAWNCODE_INDEX_SCHEMA) ? 1 : 0;
+	my $stale = !$ready
+		|| (($meta->{'watermark'} // '') lt ($table_max // ''))
+		# An emptied table cannot move the watermark forward, so a non-empty
+		# index over an empty table is stale too.
+		|| (($table_max // '') eq '' && ($meta->{'count'} // 0) > 0) ? 1 : 0;
+	if ($stale) {
+		eval { &jawncode_index_refresh(full => $ready ? 0 : 1) };
+		$meta = &_jawncode_index_meta_row();
+		$ready = $meta && (($meta->{'schema_version'} // 0) == $JAWNCODE_INDEX_SCHEMA) ? 1 : 0;
+	}
+
+	my $cache_key = join(':', 'idx', $manifest_version,
+		$meta ? ($meta->{'schema_version'} // '') : '-',
+		$meta ? ($meta->{'watermark'} // '') : '-',
+		$meta ? ($meta->{'built_at'} // '') : '-',
+		$meta ? ($meta->{'count'} // '') : '-');
 	if (exists $jawncode_index_cache{$cache_key}) {
 		return $jawncode_index_cache{$cache_key}{'snapshot'};
 	}
+
+	my (@rows, %seen);
+	if ($ready) {
+		foreach my $dbr ( @{ &_jawncode_index_db_rows({}) } ) {
+			my $row = &_jawncode_index_row_out($dbr);
+			next unless $row;
+			push @rows, $row;
+			$seen{$row->{'name'}} = 1;
+		}
+		# A legacy setting row the table does not have still reads.
+		foreach my $row ( @{ $manifest->{'rows'} || [] } ) {
+			next unless ref $row eq 'HASH';
+			my $name = $row->{'name'} // '';
+			next if ref $name || !length $name || $seen{$name};
+			push @rows, $row;
+			$seen{$name} = 1;
+		}
+	}
+	else {
+		@rows = @{ &_jawncode_index_fallback_rows($manifest) };
+	}
+
 	my (%by_name, %by_term);
-	for my $i (0 .. $#{$rows}) {
-		my $row = $rows->[$i];
+	for my $i (0 .. $#rows) {
+		my $row = $rows[$i];
 		next unless ref $row eq 'HASH';
 		my $name = $row->{'name'} // '';
-		$by_name{$name} = $row if length $name;
+		$by_name{$name} = $row if !ref $name && length $name;
 		foreach my $term (&_jawncode_row_terms($row)) {
 			push @{ $by_term{$term} }, $i;
 		}
 	}
+	my $version = $ready ? 'index:' . ($meta->{'watermark'} // '') . ':' . ($meta->{'built_at'} // '')
+		: $manifest_version;
+	# An old array-of-bundles setting keeps its derived legacy version even when
+	# the index is ready: callers use that prefix to tell an unupgraded setting.
+	$version = $manifest_version if $manifest_version =~ /^legacy:/;
 	my $snapshot = {
 		version => "$version",
-		rows    => $rows,
+		rows    => \@rows,
 		by_name => \%by_name,
 		by_term => \%by_term,
 	};
@@ -2343,20 +2737,11 @@ sub agent_tool_merge {
 			unless $re->{'ok'} && $re->{'hash'} eq $hash;
 		my $name = &_agent_tool_definition_name($spec->{'compiled'});
 		return { ok => 0, error => 'spec_missing' } unless length $name;
-		# The setting is a compact manifest now: one small row per definition, with
-		# no source and no compiled bundle. The full spec stays in this table row
-		# (the synced, indexed source of truth). The rewrite is O(N) compact rows
-		# rather than O(N x bundle); a schema change could make it O(1), but this
-		# keeps the setting and the table in one shape for every reader.
-		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
-		my $manifest = &_agent_tool_manifest_doc($raw);
-		my $compact = &_agent_tool_definition_compact_row($row, $spec, $hash, $now);
-		my @keep = grep {
-			ref $_ eq 'HASH'
-				&& ($_->{'name'} // '') ne $name
-				&& ($_->{'uuid'} // '') ne ($row->{'uuid'} // '')
-		} @{ $manifest->{'rows'} };
-		push @keep, $compact;
+		# The setting is only a version marker now: the full spec stays in this
+		# table row, which is the durable, synced source of truth, and each machine
+		# derives its own local index from the merged rows. Rewriting the whole row
+		# list here would make every merge O(N) on the sync rail for data the table
+		# already carries (docs/jawncode-index.md).
 		&subs::setting_setter({
 			app => '__president',
 			setting => 'agent_definitions',
@@ -2364,7 +2749,7 @@ sub agent_tool_merge {
 			value => JSON::PP->new->canonical->encode({
 				version => "$now",
 				updated => $now,
-				rows    => \@keep,
+				schema  => 2,
 			}),
 		});
 		&agent_tool_active_cache_clear();
@@ -2507,13 +2892,11 @@ sub agent_tool_disable {
 		});
 	}
 	elsif ($kind eq 'definition') {
-		# Rewrite the compact manifest without the disabled name. Reading it through
-		# _agent_tool_manifest_doc converts an old array-of-bundles setting on the
-		# same write, so a disable is also the upgrade.
+		# The name leaves the active set by the table row's disabled note below;
+		# the setting only records that a write moved its version. Do not rewrite
+		# a row list: the table is the source of truth and the local index
+		# reconciles from it.
 		my $now = &subs::rightNow();
-		my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'agent_definitions', device => 'all' }) };
-		my $manifest = &_agent_tool_manifest_doc($raw);
-		my @keep = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') ne $name } @{ $manifest->{'rows'} };
 		&subs::setting_setter({
 			app => '__president',
 			setting => 'agent_definitions',
@@ -2521,7 +2904,7 @@ sub agent_tool_disable {
 			value => JSON::PP->new->canonical->encode({
 				version => "$now",
 				updated => $now,
-				rows    => \@keep,
+				schema  => 2,
 			}),
 		});
 	}

@@ -24,13 +24,13 @@ require JawnOS::Domain::Loader;
 
 # Every mockable name is loaded before a local stub replaces it: a later
 # require would compile the real sub over the stub.
-subs::preload($_) for qw(
-	agent_tool_definition_validate agent_tool_get agent_tool_merge agent_tool_disable
-	agent_tool_active_definitions agent_tool_active_cache_clear _agent_tool_rows
-	jawncode_index_snapshot jawncode_index_search jawncode_index_get
-	_agent_tool_manifest_doc setting_grabber setting_setter db_update rightNow
-	jawn_version capability_lang_hash
-);
+	subs::preload($_) for qw(
+		agent_tool_definition_validate agent_tool_get agent_tool_merge agent_tool_disable
+		agent_tool_active_definitions agent_tool_active_cache_clear _agent_tool_rows
+		jawncode_index_snapshot jawncode_index_search jawncode_index_get
+		_agent_tool_manifest_doc setting_grabber setting_setter db_update db_insert db_delete db_query rightNow
+		jawn_version capability_lang_hash
+	);
 
 # ---- an in-memory table and settings store ----------------------------------
 my (@ROWS, %SETTINGS);
@@ -84,6 +84,14 @@ local *subs::db_update = sub {
 	}
 	return 1;
 };
+
+# The local index is not the subject of this test: its tables are absent in the
+# mock world, so the snapshot is expected to fall back to the table. The writes
+# the index would make are no-ops, and the aggregate freshness query is answered
+# from the in-memory rows by _agent_tool_rows.
+local *subs::db_insert = sub { return 1 };
+local *subs::db_delete = sub { return 1 };
+local *subs::db_query  = sub { return undef };
 
 local *subs::rightNow    = sub { return ++$clock };
 local *subs::jawn_version = sub { return '9.9.9' };
@@ -139,7 +147,6 @@ my $gamma_source = '(define-capability (gamma_mail_voice)'
 # ---- the old setting shape still reads --------------------------------------
 {
 	reset_world();
-	add_row($alpha_source, words => 'lower the volume', desc => 'make it quiet');
 	my $valid = subs::agent_tool_definition_validate($alpha_source);
 	my $old = [ {
 		name      => 'alpha_volume',
@@ -166,7 +173,7 @@ my $gamma_source = '(define-capability (gamma_mail_voice)'
 	ok(!exists $row->{'compiled'}, 'the snapshot carries no compiled bundle');
 }
 
-# ---- a merge writes a compact manifest --------------------------------------
+# ---- a merge writes a small marker, and the table stays the source ---------
 {
 	reset_world();
 	my $one = add_row($alpha_source, status => 'approved',
@@ -176,30 +183,14 @@ my $gamma_source = '(define-capability (gamma_mail_voice)'
 
 	my $raw = manifest_raw();
 	my $doc = decode_json($raw // '{}');
-	is(ref $doc, 'HASH', 'the setting is a manifest object');
-	ok(length($doc->{'version'} // ''), 'the manifest has a version');
+	is(ref $doc, 'HASH', 'the setting is a marker object');
+	is($doc->{'schema'}, 2, 'it is a schema-2 marker');
+	ok(length($doc->{'version'} // ''), 'the marker has a version');
 	ok(defined $doc->{'updated'}, 'and an updated stamp');
-	is(ref $doc->{'rows'}, 'ARRAY', 'and a row list');
-	is(scalar @{ $doc->{'rows'} }, 1, 'one compact row');
+	is(scalar @{ ref $doc->{'rows'} eq 'ARRAY' ? $doc->{'rows'} : [] }, 0,
+		'the marker carries no row list');
 	unlike($raw, qr/"compiled"\s*:/, 'the setting carries no compiled bundle');
 	unlike($raw, qr/"source"\s*:/, 'and no source');
-	like($raw, qr/"source_hash"/, 'it carries the source hash instead');
-
-	my $compact = $doc->{'rows'}[0];
-	is($compact->{'name'}, 'alpha_volume', 'the compact row names the definition');
-	is($compact->{'uuid'}, $one->{'uuid'}, 'and keeps the row uuid');
-	is($compact->{'kind'}, 'definition', 'and the kind');
-	ok(ref $compact->{'surfaces'} eq 'ARRAY'
-		&& (grep { $_ eq 'voice' } @{ $compact->{'surfaces'} }),
-		'and the declared surfaces');
-	is($compact->{'app'}, 'sound', 'and the app');
-	is($compact->{'group'}, 'media', 'and the group');
-	is($compact->{'words'}, 'lower the volume', 'and the approved words');
-	is($compact->{'desc'}, 'make it quiet', 'and the approved desc');
-	ok(ref $compact->{'slots'} eq 'HASH' && $compact->{'slots'}{'level'},
-		'and the slot schema');
-	like($compact->{'source_hash'}, qr/^[0-9a-f]{64}$/, 'the source hash is SHA-256');
-	like($compact->{'spec_hash'}, qr/^[0-9a-f]{64}$/, 'the review pin is kept');
 
 	my $table = subs::agent_tool_get($one->{'uuid'});
 	ok(ref $table->{'spec'} eq 'HASH' && ref $table->{'spec'}{'compiled'} eq 'HASH'
@@ -238,14 +229,16 @@ my $gamma_source = '(define-capability (gamma_mail_voice)'
 		. ' (surfaces :guide) (does (say "two")))';
 	my $two = add_row($two_source, status => 'approved', words => 'merge two', desc => 'the second fixture');
 	ok(subs::agent_tool_merge($two->{'uuid'})->{'ok'}, 'a second definition merges');
-	is(scalar @{ manifest_doc()->{'rows'} }, 2, 'both compact rows are present');
 	isnt(manifest_doc()->{'version'}, $first, 'the merge moved the version');
+
+	my $names = [ sort map { $_->{'name'} } @{ subs::jawncode_index_snapshot()->{'rows'} } ];
+	is_deeply($names, [ 'alpha_volume', 'merge_two' ], 'both definitions are active from the table');
 
 	my $second = manifest_doc()->{'version'};
 	my $disabled = subs::agent_tool_disable($one->{'uuid'});
 	ok($disabled->{'ok'}, 'a person disables the first definition');
-	my $names = [ map { $_->{'name'} } @{ manifest_doc()->{'rows'} } ];
-	is_deeply($names, ['merge_two'], 'the disabled name left the manifest');
+	my $after = [ sort map { $_->{'name'} } @{ subs::jawncode_index_snapshot()->{'rows'} } ];
+	is_deeply($after, ['merge_two'], 'the disabled name left the active snapshot');
 	isnt(manifest_doc()->{'version'}, $second, 'the disable moved the version');
 }
 
@@ -265,7 +258,7 @@ my $gamma_source = '(define-capability (gamma_mail_voice)'
 		ok($merged->{'ok'}, 'merged ' . $row_ref->{'name'}) or diag explain $merged;
 		$row{ $row_ref->{'name'} } = $row_ref;
 	}
-	is(scalar @{ manifest_doc()->{'rows'} }, 4, 'four compact rows are active');
+	is(scalar @{ subs::jawncode_index_snapshot()->{'rows'} }, 4, 'four definitions are active');
 
 	my $volume = subs::jawncode_index_search(['volume']);
 	is($volume->[0]{'name'}, 'volume', 'an exact name outranks a token match');

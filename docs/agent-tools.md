@@ -127,9 +127,11 @@ Every name must be added to `%DOMAIN_MODULE` in `lib/JawnOS/Domain/Loader.pm`
 - `agent_tool_list($opts)` -> arrayref of rows (bounded, newest first)
 - `agent_tool_active_bindings()` -> arrayref of merged/approved binding specs
 - `agent_tool_active_definitions()` -> arrayref of merged/approved definition bundles (`{ name, source, compiled, spec_hash, words, desc }`)
-- `jawncode_index_snapshot()` -> `{ version, rows, by_name, by_term }`; compact definition rows with no source or compiled bundle
+- `jawncode_index_snapshot()` -> `{ version, rows, by_name, by_term }`; compact definition rows from the local index (with a table/manifest fallback), no source or compiled bundle
 - `jawncode_index_search($terms, $opts)` -> arrayref of compact rows, best first; `$opts` is `{ surface, app, limit }`
 - `jawncode_index_get($name)` -> the full definition (`source`, `compiled`, `slots`, ...) or `undef`
+- `jawncode_index_refresh(%opts)` -> `{ ok, schema_version, scanned, changed, removed, count, watermark, ms }`; incremental, or `full => 1`
+- `jawncode_index_status(%opts)` -> `{ ok, schema_version, manifest_rows, table_rows, indexed_rows, stale, watermark, table_watermark, built_at, build_ms }`
 - `agent_tool_active_gestures()` -> arrayref of merged/approved gesture specs
 - `agent_tool_active_plans()` -> arrayref of active plan rules (the live list)
 - `agent_tool_build($uuid)` -> `{ ok, error, status }`; coding actor only
@@ -329,23 +331,23 @@ the volume test must be allowed to declare its action there.
   `__president/agent_bindings` setting (`device => 'all'`), set
   `status=merged`, `merged_at`, `merged_device`, `merged_version`; no restart.
   `agent_tool_active_bindings` reads that setting and, when a machine's settings pull has not carried it yet, the merged `agent_tools` rows (a disabled row is excluded); the guide prompt lists them.
-- **Definition**: append one compact row to the synced
-  `__president/agent_definitions` setting (`device => 'all'`), which is now a
-  manifest `{ version, updated, rows => [ { name, uuid, kind, surfaces, app,
-  group, words, desc, slots, source_hash, spec_hash, updated } ] }` with no
-  source and no compiled bundle; set `status=merged`, `merged_at`,
-  `merged_device`, `merged_version`; no restart. The full `spec` stays on the
-  `agent_tools` row. An old array-of-bundles setting is still read, and the
-  first merge or disable rewrites it compact. It is deliberately not
-  `agent_bindings`, so the executor never treats a definition as a closed
-  binding. `agent_tool_active_definitions` reads that setting and, when a
-  machine's pull has not carried it yet, the merged `agent_tools` rows; a
-  disabled row is excluded. Merge recompiles the source and refuses on
-  `spec_drift`. The local Guide's prompt and the voice list active definitions
-  by name with their description and declared slots, only on the surfaces the
-  definition declares, and `guide_verb_execute` runs one through
-  `_guide_program_execute` (see below). The compact manifest and the read API
-  are described in `docs/jawncode-index.md`.
+- **Definition**: write a schema-2 version marker to the synced
+  `__president/agent_definitions` setting (`device => 'all'`),
+  `{ version, updated, schema => 2 }`, with no rows, no source and no compiled
+  bundle; set `status=merged`, `merged_at`, `merged_device`, `merged_version`;
+  no restart. The full `spec` stays on the `agent_tools` row, which is the
+  durable source of truth; each machine derives its compact local
+  `jawncode_index` from those rows. An old array-of-bundles setting and the
+  Stage 1 `{rows}` list are still read. It is deliberately not `agent_bindings`,
+  so the executor never treats a definition as a closed binding.
+  `agent_tool_active_definitions` reads the merged rows (one query) and folds in
+  a legacy setting row the table does not have; a disabled row is excluded.
+  Merge recompiles the source and refuses on `spec_drift`. The local Guide's
+  prompt and the voice list active definitions by name with their description
+  and declared slots, only on the surfaces the definition declares, and
+  `guide_verb_execute` runs one through `_guide_program_execute` (see below). The
+  marker, the local index and the read API are described in
+  `docs/jawncode-index.md`.
 - **Gesture**: append the canonical spec to the synced
   `__president/agent_gestures` setting (`device => 'all'`), set `status=merged`,
   `merged_at`, `merged_device`, `merged_version`; no restart.
