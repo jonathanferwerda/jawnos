@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4927 - watch: wake from a wrist raise while walking
 - v0.1.4926 - docs(office): record the phase 0 landing note and working rule
 - office: phase 0 - read-only dispatch for binary documents
 - v0.1.4925 - watch: send IR from the BLE JSON channel

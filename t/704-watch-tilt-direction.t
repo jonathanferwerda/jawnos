@@ -4,11 +4,14 @@
 #            turn never rebased the settled pose, so the arm coming down was
 #            measured as another turn from the stale pre-raise pose. Two further
 #            fixes: every settled turn rebases the pose, and the release is judged
-#            on the settled pose (away from the pose that was read), not on a
-#            mid-swing sample. The direction is chosen from the rest: a face-up
+#            on the pose tracked as the arm drops (away from the one that was
+#            read), not on a mid-swing sample. The direction is chosen from the rest: a face-up
 #            rest (laptop/leg/desk, z ~+9-11) turns z DOWN into the look, the arm
 #            at the side (z ~-1) turns it UP to the worn look, so one global sign
-#            cannot serve both. The band and thresholds stay named constants so a
+#            cannot serve both. Arming and re-arming are stillness-free (a time
+#            grace and an angle from the read pose), because a walking arm never
+#            holds still and a still-pose gate ignored every raise while walking
+#            (2026-12-09). The band and thresholds stay named constants so a
 #            live capture can tune them after flashing.
 
 use strict;
@@ -53,6 +56,23 @@ like( $jw_wrist,
 	qr/off > WRIST_REARM_DEG\) \{[\s\S]{0,160}?wrist_had_look = false;[\s\S]{0,80}?wrist_armed = true;/,
 	'and swinging clear clears the wait and arms the next turn' );
 
+# --- arming and the release are stillness-free -------------------------------
+# A walking arm never holds still. Gating either the first arming or the re-arm
+# on `now - wrist_moved_at` left the machine disarmed for the whole walk, so the
+# raise was never even looked for (the 2026-12-09 report).
+like( $jw_wrist, qr/static uint32_t wrist_arm_at = 0;/, 'the arming grace has a clock' );
+like( $jw_wrist, qr/wrist_arm_at = now;/, 'the first pose starts the grace' );
+like( $jw_wrist,
+	qr/else if \(!wrist_armed\) \{[\s\S]{0,400}?wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;[\s\S]{0,200}?if \(now - wrist_arm_at > WRIST_ARM_MS\)/,
+	'arming waits on time while tracking the pose, so a walking arm arms it' );
+unlike( $jw_wrist, qr/else if \(!wrist_armed\) \{[\s\S]{0,300}?now - wrist_moved_at/,
+	'arming is not gated on the wrist holding still' );
+like( $jw_wrist,
+	qr/if \(wrist_had_look\) \{[\s\S]{0,600}?wrist_armed = false;[\s\S]{0,200}?wrist_sx = wrist_lx;[\s\S]{0,400}?float off = wrist_angle\(wrist_gx, wrist_gy, wrist_gz,[^\n]*\);\s*\n\s*if \(off > WRIST_REARM_DEG\)/,
+	'the drop is tracked and the re-arm is judged on the angle alone' );
+unlike( $jw_wrist, qr/if \(wrist_had_look\) \{[\s\S]{0,900}?now - wrist_moved_at/,
+	're-arming does not wait for a still pose (walking never holds still)' );
+
 # --- the direction is chosen from the rest pose ------------------------------
 like( $jw_wrist, qr/#define WRIST_FACEUP_Z\s+[\d.]+f/,
 	'the face-up rest threshold is a named constant' );
@@ -70,13 +90,9 @@ like( $jw_wrist, qr/bool toward_face = dz \* expect > 0\.0f;/,
 like( $jw_wrist, qr/if \(toward_face && in_band\) \{/,
 	'acceptance requires both the direction and the band' );
 
-# --- the release is judged on a settled pose ----------------------------------
-like( $jw_wrist,
-	qr/if \(wrist_had_look\) \{[\s\S]{0,600}?wrist_armed = false;[\s\S]{0,600}?if \(now - wrist_moved_at > WRIST_REST_MS\)/,
-	'the machine stays disarmed and waits for a settled pose to release the look' );
-like( $jw_wrist,
-	qr/if \(now - wrist_moved_at > WRIST_REST_MS\) \{[\s\S]{0,200}?float off = wrist_angle\(wrist_gx, wrist_gy, wrist_gz,[^\n]*\);\s*\n\s*if \(off > WRIST_REARM_DEG\)/,
-	'and the release is measured on that settled pose, not a mid-swing sample' );
+# --- the release is folded into the stillness-free section above -------------
+# (the had_look branch tracks the dropping arm and re-arms on the angle from the
+# read pose, so no still pose is needed.)
 
 # --- the band stays present and tunable -------------------------------------
 like( $jw_wrist, qr/#define WRIST_LOOK_ZLOW\s+\(-3\.0f\)/, 'the field-capture band lower bound is baked in' );
@@ -102,6 +118,10 @@ like( $jw_sleep, qr/phase 1b: the standing raise/, 'tiltsim replays the standing
 like( $jw_sleep, qr/wristPollStep\(-6\.2f, 1\.6f, 7\.4f, millis\(\)\)/,
 	'using the worn look pose the laptop capture did not cover' );
 like( $jw_sleep, qr/side=%s/, 'and the sim reports that phase' );
+like( $jw_sleep, qr/phase 2: the walk -- the arm swinging at the side with no still pose/,
+	'tiltsim walks with no still pose to arm from, the 2026-12-09 regression' );
+like( $jw_sleep, qr/0\.5f \* sinf\(\(float\)i \* 0\.1885f\)/,
+	'and swings the arm continuously instead of holding a rest pose' );
 like( $jw_sleep, qr/sign=%s band=%.1f\.\.%.1f/, 'tilt status reports the current knobs' );
 
 # --- a live capture can read the decision -----------------------------------

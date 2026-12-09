@@ -86,15 +86,19 @@ static bool accel_sample(float &x, float &y, float &z) {
 //     sample as movement, so the machine could not arm again until the pose
 //     drifted back to where it had latched (raises after a pickup were
 //     invisible);
-//   * a pose held still for a moment becomes the "before"; a turn of 35 deg or
-//     more out of it that then settles for 200 ms is considered, but it may
-//     fire only if it turned TOWARD the face (the z delta has the sign in
-//     WRIST_RAISE_Z_SIGN) and settled inside the look band
+//   * a pose held still for a moment becomes the "before" while the machine is
+//     armed; a turn of 35 deg or more out of it that then settles for 200 ms is
+//     considered, but it may fire only if it turned TOWARD the face (the z delta
+//     turns toward the reading pose for the rest it started from) and settled
+//     inside the look band
 //     (WRIST_LOOK_ZLOW..ZHIGH, set from the 2026-12-07 field capture) -- a turn
 //     away, a desk, or the arm dropping is not a look;
-//   * after a look the arm must swing WRIST_REARM_DEG off the read pose before
-//     another turn can fire, or the hand dropping back to the side counts as a
-//     look and lit the screen on the way down (2026-10-10);
+//   * after a reset the machine arms after a short grace in time (tracking the
+//     pose while it waits), and after a look it re-arms once the arm swings
+//     WRIST_REARM_DEG off the read pose (tracking the drop, so it is never
+//     measured as a turn). Both are deliberately stillness-free: a walking arm
+//     never holds still, and a still-pose gate left every raise while walking
+//     ignored after the screen slept (the user, 2026-12-09);
 //   * every settled turn, accepted or rejected, rebases the "before" to where
 //     the arm actually stopped, so the return from a rejected raise is not
 //     re-measured from the stale pre-raise pose.
@@ -102,7 +106,7 @@ static bool accel_sample(float &x, float &y, float &z) {
 #define WRIST_FAST_EPS   1.5f   // a real turn: sample at 40 ms again
 #define WRIST_SETTLE_EPS 1.6f   // a held pose may still wobble this much
 #define WRIST_REST_MS    250    // still this long: the pose becomes "before"
-#define WRIST_ARM_MS     500    // still this long: a turn out of it can be a look
+#define WRIST_ARM_MS     500    // after the first pose, arm this long: a turn can be a look
 #define WRIST_TURN_DEG   35.0f
 // The turn out of the settled pose that counts as a look. 50 was just above
 // the real arm-at-side -> reading turn in the 2026-10 captures, so 35 catches
@@ -131,6 +135,7 @@ static bool wrist_rose = false;
 static float wrist_lx = 0, wrist_ly = 0, wrist_lz = 0;     // low-passed pose
 static float wrist_sx = 0, wrist_sy = 0, wrist_sz = 0;     // the settled pose
 static uint32_t wrist_moved_at = 0;
+static uint32_t wrist_arm_at = 0;          // the first pose arrived: the arming grace starts
 static uint32_t wrist_still_since = 0;
 static uint32_t wrist_last_sample = 0;
 static uint32_t wrist_fast_until = 0;      // a sign of movement buys quick samples
@@ -166,6 +171,7 @@ static void wristPollReset() {
   wrist_had_look = false;
   wrist_last_sample = 0;
   wrist_fast_until = 0;
+  wrist_arm_at = 0;
 }
 
 static bool wristPollStep(float x, float y, float z, uint32_t now);
@@ -197,6 +203,7 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
     wrist_lx = x; wrist_ly = y; wrist_lz = z;
     wrist_sx = x; wrist_sy = y; wrist_sz = z;
     wrist_moved_at = now;
+    wrist_arm_at = now;          // the arming grace starts at the first pose
     wrist_have = true;
     return false;
   }
@@ -219,33 +226,36 @@ static bool wristPollStep(float x, float y, float z, uint32_t now) {
   }
 
   if (!wrist_rose) {
-    if (now - wrist_moved_at > WRIST_REST_MS) {
-      // settled: this pose becomes the "before" the next turn is measured from
-      wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
-    }
     if (wrist_had_look) {
-      // After a look the machine is disarmed, so the arm coming down is never
-      // seen as a turn (wrist_rose stays false). Re-arm only once a *settled*
-      // pose is well away from the one that was read: that settle is the arm
-      // coming down, and judging it on the settled pose (not a mid-swing sample)
-      // keeps the tail of the drop from being read as a fresh look (2026-10-10).
+      // After a look the machine is disarmed while the arm comes down. Track the
+      // pose, so the drop is never measured as a turn from the stale read pose,
+      // and re-arm once the arm has swung WRIST_REARM_DEG off that pose. The
+      // re-arm is judged on the angle alone: a walking arm never holds still,
+      // and requiring a settled pose left the machine disarmed for the whole
+      // walk, so every raise while walking was ignored (2026-12-09).
       wrist_armed = false;
-      if (now - wrist_moved_at > WRIST_REST_MS) {
-        float off = wrist_angle(wrist_gx, wrist_gy, wrist_gz, wrist_lx, wrist_ly, wrist_lz);
-        if (off > WRIST_REARM_DEG) {
-          wrist_had_look = false;
-          wrist_armed = true;
-          crumb("look released");
-          if (tiltDbg) {
-            Serial.printf("[tilt] release: swung %.0f deg off the read pose (z=%.1f)\n", off, wrist_lz);
-          }
+      wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
+      float off = wrist_angle(wrist_gx, wrist_gy, wrist_gz, wrist_lx, wrist_ly, wrist_lz);
+      if (off > WRIST_REARM_DEG) {
+        wrist_had_look = false;
+        wrist_armed = true;
+        crumb("look released");
+        if (tiltDbg) {
+          Serial.printf("[tilt] release: swung %.0f deg off the read pose (z=%.1f)\n", off, wrist_lz);
         }
       }
     } else if (!wrist_armed) {
-      // After a reset the first held pose arms the machine (a start on a moving
-      // arm is not a look). Once armed it stays armed through movement, so a
-      // raise while walking is still looked for.
-      wrist_armed = (now - wrist_moved_at > WRIST_ARM_MS);
+      // After a reset the machine arms after a short grace in time, not in
+      // stillness (a walking arm is never still). The pose is tracked while it
+      // waits, so the grace's end is a real "before" and the first swing is not
+      // measured from the pose at reset.
+      wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
+      if (now - wrist_arm_at > WRIST_ARM_MS) {
+        wrist_armed = true;
+      }
+    } else if (now - wrist_moved_at > WRIST_REST_MS) {
+      // settled: this pose becomes the "before" the next turn is measured from
+      wrist_sx = wrist_lx; wrist_sy = wrist_ly; wrist_sz = wrist_lz;
     }
   }
 

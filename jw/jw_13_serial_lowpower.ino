@@ -56,18 +56,28 @@ static void tilt_serial_command(String line) {
       if (wristPollStep(-6.2f, 1.6f, 7.4f, millis())) { side = true; }
       delay(30);
     }
-    // phase 2: the walk -- the arm swinging at the resting pose, turning up to a
-    // reading look (z ~1.8). Must detect even though the arm was moving.
+    // phase 2: the walk -- the arm swinging at the side with no still pose to arm
+    // from, then a turn up to the worn look (z ~7.4). This is the real walking
+    // case: the machine must arm while the arm is moving, or the raise is
+    // ignored (the 2026-12-09 regression).
     wristPollReset();
-    for (int i = 0; i < 40; i++) { wristPollStep(-3.0f, -1.0f, 9.4f, millis()); delay(30); }
+    float wx = -0.6f, wy = 9.6f, wz = -1.1f;
+    for (int i = 0; i < 80; i++) {
+      float th = 0.5f * sinf((float)i * 0.1885f);   // ~1 Hz swing at a 30 ms sample
+      wx = -0.6f;
+      wy = 9.6f * cosf(th) + 1.1f * sinf(th);
+      wz = 9.6f * sinf(th) - 1.1f * cosf(th);
+      wristPollStep(wx, wy, wz, millis());
+      delay(30);
+    }
     for (int i = 0; i <= 8; i++) {
       float t = i / 8.0f;
-      wristPollStep(-3.0f + 2.4f * t, -1.0f + 10.6f * t, 9.4f - 7.6f * t, millis());
+      wristPollStep(wx + (-6.2f - wx) * t, wy + (1.6f - wy) * t, wz + (7.4f - wz) * t, millis());
       delay(30);
     }
     bool pickup = false;
     for (int i = 0; i < 20; i++) {
-      if (wristPollStep(-0.6f, 9.6f, 1.8f, millis())) { pickup = true; }
+      if (wristPollStep(-6.2f, 1.6f, 7.4f, millis())) { pickup = true; }
       delay(30);
     }
     // phase 3: the reading look coming back down to the resting pose. Must stay
