@@ -1538,7 +1538,7 @@ sub app_action_lines {
 			. (ref $a->{'applies'} eq 'ARRAY' && @{$a->{'applies'}}
 				? ' [runs on ' . join(', ', @{$a->{'applies'}}) . ']' : '');
 	}
-	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, take another step instead of repeating the same action.';
+	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, it also names the value the state had - change the step to fit that instead of repeating the same action.';
 	return join("\n", @lines) . "\n";
 }
 
@@ -3903,8 +3903,9 @@ $consult_rule
   change no listed action can make.
 - After a write, name a read action and the field that proves it with "expect"
   when one exists, for example {"do":"now_playing","field":"playing","equals":0}.
-  When the result says verified, reply done. When it says unverified,
-  take another step instead of repeating the same action unchanged.
+  When the result says verified, reply done. When it says unverified, it also
+  names the value the state had; change the step to fit that instead of
+  repeating the same action unchanged.
 - Keep every text field short and in plain, everyday words.
 - To follow a presentation or behaviour rule the person states ("present
   coordinates with three decimal places", "always answer in metric"), use

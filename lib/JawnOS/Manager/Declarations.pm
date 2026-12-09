@@ -593,6 +593,7 @@ sub app_action_pending_cancel;
 sub _app_action_pending_speaker;
 sub _app_action_pending_key;
 sub _app_action_pending_reload;
+sub _app_verify_seen;
 sub coding_rel;
 sub coding_execute;
 sub coding_system_prompt;

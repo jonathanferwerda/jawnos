@@ -1605,6 +1605,9 @@ sub action_36856 {
 	# the change and what it saw. Only the app branch fills these; a learned
 	# verb or binding has no read-back and leaves them undefined.
 	my ($verified, $observed, $verify_miss);
+	# The app branch keeps its result here so the observation can name what a
+	# missed read-back saw, after the branch has finished.
+	my $app_result;
 	if (($action->{'action'} // '') eq 'data') {
 		# The general data read: the typed engine runs the plan the model handed
 		# back. The eval keeps this controller landing before the engine exists;
@@ -1718,6 +1721,7 @@ sub action_36856 {
 	}
 	elsif (($action->{'action'} // '') eq 'app') {
 		my $r = &Manager::app_action_execute($c, $action, {});
+		$app_result = $r;
 		if (($r->{'confirm'} // 0) && !$r->{'ok'}) {
 			# A write held for confirmation is a successful proposal, not a
 			# failure: the app action has not run yet, and its staged id names the
@@ -1838,6 +1842,15 @@ sub action_36856 {
 	unless ($ok) {
 		$c->render(json => { ok => 0, error => $observation });
 		return;
+	}
+	# A missed read-back names the value it saw, not only the fact it missed:
+	# the next step needs the actual state, as a page action's miss already
+	# reports it. The speech keeps the plain miss - a voice turn says it aloud.
+	if (($outcome // '') eq 'unverified' && ref $app_result eq 'HASH') {
+		my $seen = $app_result->{'verify_seen'};
+		$observation .= ' Observed: ' . $seen . '.'
+			if defined $seen && !ref $seen && length $seen
+			&& defined $observation && length $observation;
 	}
 	# The browser stops its step loop on a held write only when it can see the
 	# staged marker, so carry the outcome and the staged id alongside the

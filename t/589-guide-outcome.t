@@ -11,7 +11,8 @@
 #           (or a learned verb's ran/failed) on that turn, and the assistant chat
 #           threads the same turn into helpDoAction. The verb route's response
 #           carries the outcome: a staged proposal names its staged id and confirm
-#           flag so the browser stops, and a proved write carries its read-back.
+#           flag so the browser stops, a proved write carries its read-back, and a
+#           missed read-back appends the value it saw ("Observed: playing is 1").
 
 use strict;
 use warnings;
@@ -270,6 +271,28 @@ is($no_outcome->{'rendered'}->{'ok'}, 0, 'an empty outcome is refused by the rou
 	is($vc->{'rendered'}->{'observed'}->{'playing'}, 0, 'and carries the observed data');
 	$row = turn_by_uuid($verified_turn);
 	is($row->{'outcome'}, 'verified', 'the verified outcome is recorded on the turn');
+
+	my $miss_turn = open_write_turn({ action => 'app' });
+	local *Manager::app_action_execute = sub {
+		return {
+			ok => 1, speech => 'Pressed stop. But the player is still playing.',
+			verified => 0, observed => { ok => 1, playing => 1 },
+			verify_miss => 'the player is still playing', verify_seen => 'playing is 1',
+		};
+	};
+	$vc = GuideOutcomeTestController->new(param => {
+		action => encode_json({ action => 'app', app => 'music', do => 'transport' }),
+		turn => $miss_turn, app => 'music',
+	});
+	Manager::action_36856($vc);
+	is($vc->{'rendered'}->{'outcome'}, 'unverified', 'a missed read-back reports unverified');
+	is($vc->{'rendered'}->{'observation'},
+		'Pressed stop. But the player is still playing. Observed: playing is 1.',
+		'a missed read-back names the value it saw for the next step');
+	is($vc->{'rendered'}->{'verify_miss'}, 'the player is still playing',
+		'and still carries the plain miss');
+	$row = turn_by_uuid($miss_turn);
+	is($row->{'outcome'}, 'unverified', 'the turn records the unverified outcome');
 
 	my $learned_turn = open_write_turn({ action => 'learned_thing' });
 	local *Manager::guide_verb_execute = sub { return 'no such command: learned_thing' };

@@ -3,7 +3,9 @@
 #           helper handles equals/not_equals/contains/exists and numbers vs
 #           strings; the built-in map proves Music transport and Sound volume;
 #           app_action_execute carries verified/observed/verify_miss, keeps the
-#           write ok on a miss, and lets the model name its own expect.
+#           write ok on a miss, and lets the model name its own expect. A miss
+#           also carries verify_seen - the value the read-back actually saw - so
+#           the next step knows what to change.
 
 use strict;
 use warnings;
@@ -153,6 +155,7 @@ my $stop = Manager::app_action_execute($c,
 ok($stop->{'ok'}, 'a missed verification does not fail the write');
 is($stop->{'verified'}, 0, 'the stop write is unverified');
 is($stop->{'verify_miss'}, 'the player is still playing', 'the miss says what went wrong');
+is($stop->{'verify_seen'}, 'playing is 1', 'the miss names the value it saw');
 like($stop->{'speech'}, qr/But the player is still playing\./, 'the speech says it is unverified');
 
 # An absolute volume is proved by reading the level back.
@@ -184,9 +187,21 @@ is($blind->{'verified'}, 0, 'the write is unverified');
 is_deeply($blind->{'observed'}, {}, 'the observation is empty');
 is($blind->{'verify_miss'}, 'I could not read the state back',
 	'the miss names the unreadable state');
+ok(!exists $blind->{'verify_seen'}, 'an unreadable state names no value');
 like($blind->{'speech'}, qr/But I could not read the state back\./,
 	'the speech says the state could not be read');
 $read_fails = 0;
+
+# The seen text names the expected field first, skips the read's own ok flag,
+# keeps one line and never grows past four facts.
+is(Manager::_app_verify_seen({ field => 'volume' }, { ok => 1, muted => 0, volume => 40 }),
+	'volume is 40, muted is 0', 'the named field leads and ok is never shown');
+is(Manager::_app_verify_seen({ field => 'uuid', exists => 1 }, {}),
+	'uuid is missing', 'a field the read did not return says missing');
+is(Manager::_app_verify_seen({ field => 'title' }, { title => "  Star\nTrek  " }),
+	'title is Star Trek', 'a value is flattened to one line');
+is(Manager::_app_verify_seen({}, { a => 1, b => 2, c => 3, d => 4, e => 5 }),
+	'a is 1, b is 2, c is 3, d is 4', 'at most four facts ride along');
 
 # The model may name its own read-back, with field or target.
 $playing = 0;

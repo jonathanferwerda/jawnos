@@ -2608,6 +2608,39 @@ our $APP_VERIFY_RUN = sub($c, $entry, $spec, $opts) {
 	return (0, $observed, $spec->{'miss'} || 'the state did not match');
 };
 
+# What the read-back actually saw, short enough to ride in the turn's
+# observation: the field the expectation named first, then a few other scalar
+# fields. A miss that says only "the player is still playing" leaves the model
+# guessing why, so it repeated the action; naming the value is what a page
+# action's miss already does ("it is still off, not on").
+sub _app_verify_seen($spec, $observed) {
+	return '' unless ref $spec eq 'HASH' && ref $observed eq 'HASH';
+	my $field = defined $spec->{'field'} ? $spec->{'field'} : $spec->{'target'};
+	$field = undef if ref $field;
+	my $cell = sub {
+		my $v = "$_[0]";
+		$v =~ s/\s+/ /g;
+		$v =~ s/^\s+|\s+$//g;
+		$v = substr($v, 0, 60) . '...' if length($v) > 60;
+		return $v;
+	};
+	my (@parts, %done);
+	if (defined $field && length $field) {
+		$done{$field} = 1;
+		my $v = $observed->{$field};
+		push @parts, $field . ' is '
+			. ((defined $v && !ref $v && length "$v") ? $cell->($v) : 'missing');
+	}
+	foreach my $k (sort keys %{$observed}) {
+		last if @parts >= 4;
+		next if $done{$k} || $k eq 'ok';
+		my $v = $observed->{$k};
+		next if !defined $v || ref $v || !length "$v";
+		push @parts, $k . ' is ' . $cell->($v);
+	}
+	return join(', ', @parts);
+}
+
 # ---- the app-action bridge -------------------------------------------------
 # One declared action of an app, run through the app's own route. The registry
 # (@gb::app_actions) is the whole vocabulary: an app, a "do", a method, a
@@ -2782,6 +2815,12 @@ sub app_action_execute($c, $action, $opts) {
 			}
 			else {
 				$result->{'verify_miss'} = $miss;
+				# The controller carries this into the observation, so the next
+				# step knows the value, not only that it missed. A read that gave
+				# nothing back names no value - the miss says it was unreadable.
+				my $seen = (ref $observed eq 'HASH' && keys %{$observed})
+					? _app_verify_seen($spec, $observed) : '';
+				$result->{'verify_seen'} = $seen if length $seen;
 				$speech .= ' But ' . $miss . '.';
 			}
 			$result->{'speech'} = $speech;
