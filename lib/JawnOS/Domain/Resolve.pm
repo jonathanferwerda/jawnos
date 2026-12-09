@@ -328,12 +328,34 @@ sub birthday_directory {
 
 # The times of day an app's records cluster around: the busiest hours (a habit can
 # fall more than once a day - coffee mid-morning and again mid-afternoon), each
-# with the minute that clusters within it. Empty with no records, so a caller
-# falls back to a plain clock time.
+# with the minute that clusters within it. `kind` narrows to a named day, weekdays
+# or the weekend, the same rows the time-of-day rollup keeps. Only the rollup's
+# 2000 floor to now counts: a future appointment is a plan, not a habit, and an
+# audit handful outside that range is not a record. Empty with no records, so a
+# caller falls back to a plain clock time.
 sub usual_times_for {
-	my ($app) = @_;
+	my ($app, %opts) = @_;
 	return unless $app;
-	my $rows = &db_query('select timestamp from appointments where app = ? order by timestamp desc limit 500', $app)->hashes;
+	my $kind = lc($opts{'kind'} // 'all');
+	$kind = 'all' unless $kind =~ /\A(?:all|weekday|weekend|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\z/;
+	my @bind = ( $app, 946_684_800_000, &rightNow() );
+	my $where = ' where app = ? and cast(timestamp as integer) between ? and ?';
+	my %dow = (
+		sunday => 0, monday => 1, tuesday => 2, wednesday => 3,
+		thursday => 4, friday => 5, saturday => 6,
+	);
+	if ($kind eq 'weekday' || $kind eq 'weekend') {
+		$where .= " and cast(strftime('%w', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) "
+			. ($kind eq 'weekday' ? 'not in (0, 6)' : 'in (0, 6)');
+	}
+	elsif (defined $dow{$kind}) {
+		$where .= " and cast(strftime('%w', cast(timestamp as integer) / 1000, 'unixepoch', 'localtime') as integer) = ?";
+		push @bind, $dow{$kind};
+	}
+	my $rows = &db_query(
+		'select timestamp from appointments' . $where . ' order by timestamp desc limit 500',
+		@bind
+	)->hashes;
 	my (%hour, %min);
 	foreach my $r (@{$rows}) {
 		next unless defined $r->{'timestamp'} && $r->{'timestamp'} =~ /^-?\d+$/;

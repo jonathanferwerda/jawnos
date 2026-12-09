@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4978 - guide: name every time a habit clusters around
 - v0.1.4977 - jawncode: derive peer guide-tool surface from the registry
 - v0.1.4976 - agent tools: let a person write a new macro behind the fingerprint
 - v0.1.4975 - wallpaper: render at device resolution, keep the pick across a timeline pan, and ship sharper photos

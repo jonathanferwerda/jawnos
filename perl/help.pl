@@ -3593,6 +3593,39 @@ sub _data_plan_timeofday {
 		}
 	}
 	return undef unless defined $app && length $app;
+	my $spoken = lc $app;
+	$spoken =~ s/_/ /g;
+	my %say = (
+		start => 'start', begin => 'start', have => 'have', eat => 'have',
+		do => 'do', 'go to' => 'go to', go => 'go to',
+		'get up' => 'get up', 'wake up' => 'wake up',
+		drink => 'drink', take => 'take', play => 'play', read => 'read',
+		watch => 'watch', use => 'use', 'work on' => 'work on', sleep => 'sleep',
+	);
+	my $lead = '';
+	if ($kind =~ /\A(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\z/) {
+		$lead = 'On ' . ucfirst($kind) . ', ';
+	}
+	elsif ($kind eq 'weekday') { $lead = 'On weekdays, '; }
+	elsif ($kind eq 'weekend') { $lead = 'On weekends, '; }
+	my $answer = sub {
+		my ($clocks) = @_;
+		my $list = @{$clocks} == 1 ? $clocks->[0]
+			: join(', ', @{$clocks}[0 .. $#{$clocks} - 1]) . ' and ' . $clocks->[-1];
+		my $body = (defined $verb && length $verb)
+			? 'you usually ' . ($say{$verb} // 'do') . ' ' . $spoken . ' around ' . $list . '.'
+			: 'your usual ' . $spoken . ' time is around ' . $list . '.';
+		my $text = length $lead ? $lead . $body : ucfirst($body);
+		return { action => 'say', text => $text, final => 1 };
+	};
+	# The Clock's cluster read is the better answer when a habit falls more than
+	# once a day (coffee mid-morning and mid-afternoon); the rollup keeps only a
+	# mean. Read it in the house zone; an empty read falls through to the mean.
+	my @peaks;
+	my $unzone = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	@peaks = eval { &subs::usual_times_for($app, kind => $kind) };
+	$unzone->() if ref $unzone eq 'CODE';
+	return $answer->([ map { sprintf('%02d:%02d', $_->[0], $_->[1]) } @peaks ]) if @peaks;
 	my $plan = {
 		table   => 'appointments_timeofday',
 		metric  => 'rows',
@@ -3611,31 +3644,7 @@ sub _data_plan_timeofday {
 	my $total = int($min);
 	my $hh = int($total / 60) % 24;
 	my $mm = $total % 60;
-	my $clock = sprintf('%02d:%02d', $hh, $mm);
-	my $spoken = lc $app;
-	$spoken =~ s/_/ /g;
-	my %say = (
-		start => 'start', begin => 'start', have => 'have', eat => 'have',
-		do => 'do', 'go to' => 'go to', go => 'go to',
-		'get up' => 'get up', 'wake up' => 'wake up',
-		drink => 'drink', take => 'take', play => 'play', read => 'read',
-		watch => 'watch', use => 'use', 'work on' => 'work on', sleep => 'sleep',
-	);
-	my $lead = '';
-	if ($kind =~ /\A(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\z/) {
-		$lead = 'On ' . ucfirst($kind) . ', ';
-	}
-	elsif ($kind eq 'weekday') { $lead = 'On weekdays, '; }
-	elsif ($kind eq 'weekend') { $lead = 'On weekends, '; }
-	my $body = (defined $verb && length $verb)
-		? 'you usually ' . ($say{$verb} // 'do') . ' ' . $spoken . ' around ' . $clock . '.'
-		: 'your usual ' . $spoken . ' time is around ' . $clock . '.';
-	my $text = length $lead ? $lead . $body : ucfirst($body);
-	return {
-		action => 'say',
-		text   => $text,
-		final  => 1,
-	};
+	return $answer->([ sprintf('%02d:%02d', $hh, $mm) ]);
 }
 
 # A plan or a said answer for a high-confidence analytical question, or undef.

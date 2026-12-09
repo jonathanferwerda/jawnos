@@ -217,6 +217,9 @@ subs::db_query('delete from guide_turn');
 	local *subs::guide_name_normalize = sub { lc $_[0] };
 	local *subs::guide_aka_read = sub { {} };
 	local *subs::guide_aliases_read = sub { {} };
+	local *subs::usual_times_for = sub { return () };
+	local *subs::clock_zone_house = sub { return '' };
+	local *subs::clock_zone_adopt = sub { return undef };
 	local *subs::data_catalog_table = sub {
 		my ($table) = @_;
 		return undef unless $present && $table eq 'appointments_timeofday';
@@ -276,6 +279,21 @@ subs::db_query('delete from guide_turn');
 	$got = help::data_plan_question('what time do I usually start dinner on the weekend');
 	is($seen[-1]{'filters'}[1]{'value'}, 'weekend', 'the weekend has its own row');
 	is($got->{'text'}, 'On weekends, you usually start dinner around 18:30.', 'the answer names the weekend');
+
+	# The Clock's clusters win over the rollup's single mean: two times are named.
+	{
+		local *subs::usual_times_for = sub { return ([9, 50], [14, 10]) };
+		$got = help::data_plan_question('what time do I usually drink coffee');
+		is($got->{'text'}, 'You usually drink coffee around 09:50 and 14:10.', 'two peaks are named');
+		$got = help::data_plan_question('what time do I usually start dinner on Saturday');
+		is($got->{'text'}, 'On Saturday, you usually start dinner around 09:50 and 14:10.', 'the day leads a multi-peak answer');
+	}
+	# An empty cluster read falls back to the rollup mean.
+	{
+		local *subs::usual_times_for = sub { return () };
+		$got = help::data_plan_question('what time do I usually have lunch');
+		is($got->{'text'}, 'You usually have lunch around 18:30.', 'an empty cluster read uses the rollup mean');
+	}
 
 	is(help::data_plan_question('what time do I usually start laundry'), undef,
 		'an app the house does not know is left to the model');
