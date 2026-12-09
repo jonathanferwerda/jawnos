@@ -36,7 +36,7 @@
 	<div class="tx_row tx_header_only">
 		<span class="tx_field tx_vendor_field">
 			<label><%= &subs::ui('Vendor') %></label>
-			<input type="text" name="vendor" attribute="vendor" class="vendor purchase_input"
+			<input type="text" name="vendor" attribute="vendor" class="vendor purchase_input" data-reading="transaction.income.vendor"
 				placeholder="<%= &subs::ui('Who paid you?') %>"
 				value="<%= &subs::format_name($app->{'vendor'} || $appts->{$a}->{'last_transaction'}->{'vendor'}) %>">
 		</span>
@@ -52,7 +52,7 @@
 	<div class="tx_row tx_invoice_row" style="<% if (scalar @{$informations} == 0) { %>display:none;<% } %>">
 		<span class="tx_field">
 			<label><%= &subs::ui('Invoice') %></label>
-			<select class="transaction_information purchase_input" attribute="information" app="<%= $a %>">
+			<select class="transaction_information purchase_input" data-reading="transaction.income.information" attribute="information" app="<%= $a %>">
 				<option value="none"><%= &subs::ui('None') %></option>
 				<% foreach my $i ( @{$informations} ) { %>
 					<option value="<%= $i->{'uuid'} %>"><%= $i->{'data'}->{'id'} %> - <%= &subs::price_formatter($i->{'data'}->{'numbers'}->{'total'}) %></option>
@@ -65,7 +65,7 @@
 	<div class="tx_row tx_item_row">
 		<span class="tx_field tx_item_field">
 			<label><%= &subs::ui('Item') %></label>
-			<input type="text" name="item" attribute="item" class="item purchase_input"
+			<input type="text" name="item" attribute="item" class="item purchase_input" data-reading="transaction.income.item"
 				placeholder="<%= &subs::ui('What did you sell?') %>"
 				hint="<%= &subs::ui('Separate several items with commas, or add a line for each one.') %>"
 				value="<%= &subs::format_name($app->{'item'} || $appts->{$a}->{'last_transaction'}->{'item'}) %>">
@@ -81,12 +81,12 @@
 			<% } else { %>
 				<span class="tx_field tx_qty">
 					<label><%= &subs::ui('Qty') %></label>
-					<input type="text" name="quantity" attribute="quantity" class="quantity purchase_input"
+					<input type="text" name="quantity" attribute="quantity" class="quantity purchase_input" data-reading="transaction.income.quantity"
 						value="<%= ($app->{'quantity'} || $appts->{$a}->{'last_transaction'}->{'quantity'}) || 1 %>">
 				</span>
 				<span class="tx_field">
 					<label><%= &subs::ui('Unit') %></label>
-					<select class="transaction purchase_input unit app_setting" app="<%= $a %>" attribute="unit" name="unit">
+					<select class="transaction purchase_input unit app_setting" data-reading="transaction.income.unit" app="<%= $a %>" attribute="unit" name="unit">
 						<option value="<%= $a %>" <% if (!($app->{'unit'} || $appts->{$a}->{'setting'}->{'unit'}) || $a eq ($app->{'unit'} || $appts->{$a}->{'setting'}->{'unit'})) { %>selected<% } %>><%= &subs::format_name($a) %></option>
 						<% foreach my $u ( sort keys %{$units} ) { %>
 							<option value="<%= $u %>" <% if ($u eq ($app->{'unit'} || $appts->{$a}->{'setting'}->{'unit'})) { %>selected<% } %>><%= &subs::format_name($units->{$u}->{'name'} || $u) %></option>
@@ -102,15 +102,15 @@
 	<div class="tx_row tx_money_row">
 		<span class="tx_field">
 			<label><%= &subs::ui('Amount') %></label>
-			<input type="text" name="amount" attribute="amount" value="<%= $app->{'amount'} %>" class="purchase_input amount" placeholder="0.00">
+			<input type="text" name="amount" attribute="amount" value="<%= $app->{'amount'} %>" class="purchase_input amount" data-reading="transaction.income.amount" placeholder="0.00">
 		</span>
 		<span class="tx_field">
 			<label><%= &subs::ui('Tax') %></label>
-			<input type="text" name="tax" attribute="tax" value="<%= $app->{'tax'} %>" class="purchase_input tax" placeholder="0.00">
+			<input type="text" name="tax" attribute="tax" value="<%= $app->{'tax'} %>" class="purchase_input tax" data-reading="transaction.income.tax" placeholder="0.00">
 		</span>
 		<span class="tx_field tx_taxes_field">
 			<label><%= &subs::ui('Taxes') %></label>
-			<select multiple class="purchase_input taxes" attribute="taxes" name="taxes" size="3">
+			<select multiple class="purchase_input taxes" data-reading="transaction.income.taxes" attribute="taxes" name="taxes" size="3">
 				<% foreach my $tax ( @{$tax_catalog} ) { %>
 					<option value="<%= $tax->{'code'} %>"<% if ($tax_selected{$tax->{'code'}}) { %> selected<% } %>><%= $tax->{'name'} || $tax->{'code'} %> (<%= $tax->{'rate'} %>%)</option>
 				<% } %>
@@ -123,7 +123,7 @@
 		</span>
 		<span class="tx_field tx_total">
 			<label><%= &subs::ui('Total') %></label>
-			<input type="text" name="total" attribute="total" value="<%= $app->{'total'} %>" class="purchase_input total" placeholder="0.00">
+			<input type="text" name="total" attribute="total" value="<%= $app->{'total'} %>" class="purchase_input total" data-reading="transaction.income.total" placeholder="0.00">
 		</span>
 	</div>
 
@@ -132,7 +132,7 @@
 		<div class="tx_row">
 			<span class="tx_field tx_manufacturer_field">
 				<label><%= &subs::ui('Manufacturer') %></label>
-				<input type="text" name="manufacturer" attribute="manufacturer" class="manufacturer purchase_input"
+				<input type="text" name="manufacturer" attribute="manufacturer" class="manufacturer purchase_input" data-reading="transaction.income.manufacturer"
 					value="<%= &subs::format_name($app->{'manufacturer'} || $appts->{$a}->{'last_transaction'}->{'manufacturer'}) %>">
 			</span>
 			<label class="tx_check" title="<%= &subs::ui('Record this manufacturer as its own app') %>">
@@ -146,7 +146,7 @@
 		<div class="tx_row">
 			<span class="tx_field">
 				<label><%= &subs::ui('State') %></label>
-				<select class="state purchase_config app_setting" app="<%= $a %>" attribute="state" name="state">
+				<select class="state purchase_config app_setting" data-reading="transaction.income.state" app="<%= $a %>" attribute="state" name="state">
 					<% foreach my $state ( @{$gb::inventory_states} ) { %>
 						<option value="<%= $state %>" <% if (($app->{'state'} || $appts->{$a}->{'setting'}->{'state'}) eq $state) { %>selected<% } %>><%= &subs::format_name($state) %></option>
 					<% } %>
@@ -155,11 +155,11 @@
 			<input type="hidden" class="purchase_input" attribute="tax_known" value="<%= $app->{'tax_known'} %>">
 			<span class="tx_field">
 				<label><%= &subs::ui('Extra charge') %></label>
-				<input type="text" name="aux" attribute="aux" value="<%= $app->{'aux'} %>" class="purchase_input aux" placeholder="0.00">
+				<input type="text" name="aux" attribute="aux" value="<%= $app->{'aux'} %>" class="purchase_input aux" data-reading="transaction.income.aux" placeholder="0.00">
 			</span>
 			<span class="tx_field tx_aux_description">
 				<label><%= &subs::ui('Extra charge description') %></label>
-				<input type="text" name="aux_description" attribute="aux_description" value="<%= $app->{'aux_description'} %>" class="purchase_input aux_description" placeholder="<%= &subs::ui('deposit, tip, delivery') %>">
+				<input type="text" name="aux_description" attribute="aux_description" value="<%= $app->{'aux_description'} %>" class="purchase_input aux_description" data-reading="transaction.income.aux_description" placeholder="<%= &subs::ui('deposit, tip, delivery') %>">
 			</span>
 		</div>
 		<div class="tx_row tx_switches">

@@ -1,7 +1,7 @@
 <h3><%= &subs::ui('Anticipatory clotheslines') %></h3>
-<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_on"<% if ($settings->{'on'}) { %> checked<% } %>> <%= &subs::ui('Show the anticipatory head') %></label>
-<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_next"<% if ($settings->{'next_wave'}) { %> checked<% } %>> <%= &subs::ui("Include the next routine's pills") %></label>
-<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_reset"<% if ($settings->{'on_reset'}) { %> checked<% } %>> <%= &subs::ui('Recompute on every press') %></label>
+<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_on" data-reading="clothesline.anticipatory.on"<% if ($settings->{'on'}) { %> checked<% } %>> <%= &subs::ui('Show the anticipatory head') %></label>
+<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_next" data-reading="clothesline.anticipatory.next_wave"<% if ($settings->{'next_wave'}) { %> checked<% } %>> <%= &subs::ui("Include the next routine's pills") %></label>
+<label class="clothes_anticipatory_toggle"><input type="checkbox" id="clothes_anticipatory_reset" data-reading="clothesline.anticipatory.on_reset"<% if ($settings->{'on_reset'}) { %> checked<% } %>> <%= &subs::ui('Recompute on every press') %></label>
 <p class="cfg-note"><%= &subs::ui('The week below is this week, drawn as the routines each day runs - the morning, the midday, the afternoon and the evening. Drop a pill from a routine, or add one; a day you change keeps that list until you reset it to the learned routine.') %></p>
 <select id="clothes_apps" multiple style="display:none;">
 	<% foreach my $a ( @{$apps} ) { %>
@@ -16,7 +16,7 @@
 			<% foreach my $phase ( @{ $day->{'phases'} } ) { %>
 			<div class="clothes_day_phase" phase="<%= $phase->{'key'} %>">
 				<h5><%= &subs::ui($phase->{'label'}) %><% if (defined $phase->{'hour'}) { %> &middot; <%= &subs::clothesline_hour_word($phase->{'hour'}) %><% } %></h5>
-				<ul class="clothes_day_items">
+				<ul class="clothes_day_items" data-reading="clothesline.day.<%= $day->{'key'} %>.phase.<%= $phase->{'key'} %>">
 					<% foreach my $app ( @{ $phase->{'apps'} } ) { %>
 					<li class="clothes_day_item" app="<%= $app %>"><span><%= &subs::format_name($app) %></span> <button type="button" class="clothes_day_drop" title="<%= &subs::ui('Drop') %>">×</button></li>
 					<% } %>

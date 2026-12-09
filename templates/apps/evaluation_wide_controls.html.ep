@@ -16,7 +16,7 @@
 <% my $runs = eval { return decode_json(&subs::setting_grabber({ app => $scope, setting => 'evaluation_runs' }) || '') } || []; %>
 <% my $last = $runs->[0] || {}; %>
 <% if ($last->{'timestamp'}) { %>
-	<div class="evaluation_last_run" app="<%= $scope %>" style="font-size:80%;margin:0 0 6px;">
+	<div class="evaluation_last_run" app="<%= $scope %>" data-reading="evaluation.last_run" style="font-size:80%;margin:0 0 6px;">
 		<%= &subs::ui('Last run') %>: <b><%= $last->{'machine'} || &subs::ui('a machine') %></b> <%= $last->{'outcome'} || '' %>
 		<span class="time" timestamp="<%= $last->{'timestamp'} %>"></span><% if ($last->{'model'}) { %> (<%= $last->{'model'} %>)<% } %><% if ($last->{'note'}) { %> &mdash; <%= $last->{'note'} %><% } %>
 	</div>

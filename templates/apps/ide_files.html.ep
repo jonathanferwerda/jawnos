@@ -13,7 +13,7 @@
 			<% } else { %>
 				<img class="tiny_thumb" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" hint="File">
 			<% } %>
-			<span class="ide_label"><%= $f->{'short_name'} %></span>
+			<span class="ide_label" data-reading="ide.file.<%= lc &subs::html_name($f->{'file'}) %>.name"><%= $f->{'short_name'} %></span>
 		</span>
 		<img class="tiny_thumb ide_file_delete hover" src="<%= &subs::icon_for('/icons/trash.png') %>" hint="Delete" type="<%= $f->{'type'} %>" file="<%= $f->{'file'} %>">
 	</div>

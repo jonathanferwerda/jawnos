@@ -40,12 +40,12 @@
 <div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::ui('Detection') %></h4>
 	<label class="music_cfg_check">
-		<input type="checkbox" id="music_auto_detect" <%= (defined $crate->{'settings'}->{'auto_detect'} && $crate->{'settings'}->{'auto_detect'} eq 'off') ? '' : 'checked' %>>
+		<input type="checkbox" id="music_auto_detect" data-reading="music.configuration.auto_detect" <%= (defined $crate->{'settings'}->{'auto_detect'} && $crate->{'settings'}->{'auto_detect'} eq 'off') ? '' : 'checked' %>>
 		<span class="music_cfg_check_label"><%= &subs::ui('Auto-detect') %></span>
 		<span class="music_cfg_check_hint"><%= &subs::ui('Find intros and end credits the first time a show or film is played') %></span>
 	</label>
 	<label class="music_cfg_check">
-		<input type="checkbox" id="music_chapter_detect" <%= (defined $crate->{'settings'}->{'chapter_detect'} && $crate->{'settings'}->{'chapter_detect'} eq 'off') ? '' : 'checked' %>>
+		<input type="checkbox" id="music_chapter_detect" data-reading="music.configuration.chapter_detect" <%= (defined $crate->{'settings'}->{'chapter_detect'} && $crate->{'settings'}->{'chapter_detect'} eq 'off') ? '' : 'checked' %>>
 		<span class="music_cfg_check_label"><%= &subs::ui('Detect chapters') %></span>
 		<span class="music_cfg_check_hint"><%= &subs::ui('Make chapters from the subtitles when a film has none of its own') %></span>
 	</label>
@@ -55,7 +55,7 @@
 	<div class="music_cfg_fields">
 		<div class="music_cfg_field">
 			<label class="music_cfg_label" for="music_layout_select"><%= &subs::lang('music.layout') %></label>
-			<select id="music_layout_select" value="<%= $layout %>">
+			<select id="music_layout_select" data-reading="music.configuration.layout" value="<%= $layout %>">
 				<% foreach my $lay ( qw/list icons/ ) { %>
 					<option value="<%= $lay %>" <% if ($lay eq $layout) { %>selected<% } %>><%= &subs::format_name($lay) %></option>
 				<% } %>
@@ -63,7 +63,7 @@
 		</div>
 		<div class="music_cfg_field">
 			<label class="music_cfg_label" for="music_library_select"><%= &subs::lang('music.library') %></label>
-			<select id="music_library_select" value="<%= $library %>">
+			<select id="music_library_select" data-reading="music.configuration.library" value="<%= $library %>">
 				<% if ($crate->{'remote_uuid'} && !$remote_listed) { %>
 					<option value="<%= $crate->{'remote_uuid'} %>" <% if ($library eq $crate->{'remote_uuid'}) { %>selected<% } %>><%= $crate->{'remote_hostname'} || $crate->{'remote_uuid'} %></option>
 				<% } %>
@@ -79,7 +79,7 @@
 <div class="music_cfg_section">
 	<h4 class="music_cfg_heading"><%= &subs::lang('music.device_volume') %></h4>
 	<div class="music_cfg_device_volume">
-		<span id="device_volume_control"></span>
+		<span id="device_volume_control" data-reading="music.configuration.volume"></span>
 	</div>
 </div>
 </div>

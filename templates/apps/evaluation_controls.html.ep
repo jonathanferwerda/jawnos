@@ -8,7 +8,7 @@
 <%# how much the answer carries: brief is a single headline line (cheap, for a
     daily run), full is the whole report %>
 <% my $eval_depth = (&subs::setting_grabber({ app => $app || '__president', setting => 'evaluation_depth' }) || 'full'); %>
-<select class="evaluation_depth" app="<%= $app || '__president' %>" hint="brief: a single headline line (cheap, for a daily run); full: the whole report" style="vertical-align:bottom;">
+<select class="evaluation_depth" data-reading="evaluation.depth.value" app="<%= $app || '__president' %>" hint="brief: a single headline line (cheap, for a daily run); full: the whole report" style="vertical-align:bottom;">
 	<% foreach my $d ( qw/full brief/ ) { %>
 		<option value="<%= $d %>" <% if ($eval_depth eq $d) { %>selected<% } %>><%= &subs::format_name($d) %></option>
 	<% } %>
@@ -20,7 +20,7 @@
     through evaluation_cadence %>
 <% my $run_scope = $app || '__president'; %>
 <% my $cadence = &subs::evaluation_cadence($run_scope); %>
-<select class="evaluation_cadence" app="<%= $run_scope %>" hint="How often the evaluation runs on its own; Every Run queues one whenever the appointment runs" style="vertical-align:bottom;">
+<select class="evaluation_cadence" data-reading="evaluation.cadence.value" app="<%= $run_scope %>" hint="How often the evaluation runs on its own; Every Run queues one whenever the appointment runs" style="vertical-align:bottom;">
 	<% foreach my $c ( qw/off hourly daily weekly monthly yearly each_run/ ) { %>
 		<option value="<%= $c %>" <% if ($cadence eq $c) { %>selected<% } %>><%= $c eq 'each_run' ? 'Every Run' : &subs::format_name($c) %></option>
 	<% } %>
@@ -34,8 +34,8 @@
 <% my @nightly_days = $days_none ? () : @{ &subs::nightly_evaluation_days($run_scope) }; %>
 <% my $days_all = (!$days_none && (!scalar @nightly_days || scalar(@nightly_days) == 7)) ? 1 : 0; %>
 <% my @days_shown = $days_all ? (0 .. 6) : @nightly_days; %>
-<label class="nightly_evaluation_days_all_label" style="font-size:80%;vertical-align:bottom;margin-right:4px;white-space:nowrap;" hint="Run every day; clear it to pick particular days, or to stop the scheduled runs"><input type="checkbox" class="nightly_evaluation_days_all" app="<%= $run_scope %>"<% if ($days_all) { %> checked<% } %>> <%= &subs::lang('common.all') %></label>
-<select multiple class="nightly_evaluation_days" app="<%= $run_scope %>" hint="The days the evaluation runs on, for daily or weekly. All runs every day; clear it and pick days to narrow it, or leave the list empty to stop the scheduled runs" style="vertical-align:bottom;height:70px;">
+<label class="nightly_evaluation_days_all_label" style="font-size:80%;vertical-align:bottom;margin-right:4px;white-space:nowrap;" hint="Run every day; clear it to pick particular days, or to stop the scheduled runs"><input type="checkbox" class="nightly_evaluation_days_all" data-reading="evaluation.days.all.value" app="<%= $run_scope %>"<% if ($days_all) { %> checked<% } %>> <%= &subs::lang('common.all') %></label>
+<select multiple class="nightly_evaluation_days" data-reading="evaluation.days.value" app="<%= $run_scope %>" hint="The days the evaluation runs on, for daily or weekly. All runs every day; clear it and pick days to narrow it, or leave the list empty to stop the scheduled runs" style="vertical-align:bottom;height:70px;">
 	<% my @day_names = qw/sunday monday tuesday wednesday thursday friday saturday/; %>
 	<% foreach my $d ( 0 .. 6 ) { %>
 		<option value="<%= $d %>" <% if (grep { $_ == $d } @days_shown) { %>selected<% } %>><%= &subs::format_name($day_names[$d]) %></option>
@@ -44,7 +44,7 @@
 <%# when the next scheduled run is due, so the cadence is easy to read at a glance %>
 <% my $eval_schedule = &subs::nightly_evaluation_schedule($run_scope); %>
 <% if ($eval_schedule && $eval_schedule->{'next_run'}) { %>
-	<span class="evaluation_next_run" style="font-size:80%;vertical-align:bottom;">Next run <b class="time" timestamp="<%= $eval_schedule->{'next_run'} * 1000 %>"></b></span>
+	<span class="evaluation_next_run" style="font-size:80%;vertical-align:bottom;">Next run <b class="time" timestamp="<%= $eval_schedule->{'next_run'} * 1000 %>" data-reading="evaluation.next_run"></b></span>
 <% } %>
 <%# how much history the evaluation reads is no longer chosen: every run weighs
     day, week, month, year and all time together, since a change of pace only
@@ -53,7 +53,7 @@
 <% my $runs = eval { return decode_json(&subs::setting_grabber({ app => $run_app, setting => 'evaluation_runs' }) || '') } || []; %>
 <% my $last_run = $runs->[0] || {}; %>
 <% if ($last_run->{'timestamp'}) { %>
-	<div class="evaluation_last_run" app="<%= $run_app %>" style="font-size:80%;margin-top:2px;">
+	<div class="evaluation_last_run" app="<%= $run_app %>" data-reading="evaluation.last_run" style="font-size:80%;margin-top:2px;">
 		Last run: <b><%= $last_run->{'machine'} || 'a machine' %></b> <%= $last_run->{'outcome'} || '' %>
 		<span class="time" timestamp="<%= $last_run->{'timestamp'} %>"></span><% if ($last_run->{'model'}) { %> (<%= $last_run->{'model'} %>)<% } %><% if ($last_run->{'note'}) { %> &mdash; <%= $last_run->{'note'} %><% } %>
 	</div>

@@ -10,13 +10,13 @@
 <% my %media = map { $_ => 1 } qw/image video audio scan camera snapshot/; %>
 <% my $server_time = &subs::rightNow(); %>
 <span class="edit_app_type" type="<%= $type %>" style="display:block;font-size:13px;opacity:.8;margin-bottom:4px;"><%= &subs::format_name($type) %></span>
-App: <input attribute="app" value="<%= &subs::format_name($app->{'app'}) %>"><br>
-Timestamp: <input attribute="timestamp" class="time" timestamp="<%= $app->{'timestamp'} %>"><br>
-Warranty: <input attribute="warranty" class="time" timestamp="<%= $app->{'warranty'} %>"><br>
+App: <input attribute="app" data-reading="editor.app" value="<%= &subs::format_name($app->{'app'}) %>"><br>
+Timestamp: <input attribute="timestamp" class="time" data-reading="editor.timestamp" timestamp="<%= $app->{'timestamp'} %>"><br>
+Warranty: <input attribute="warranty" class="time" data-reading="editor.warranty" timestamp="<%= $app->{'warranty'} %>"><br>
 <% if ($session{$type}) { %>
-	Duration: <input attribute="duration" value="<% if ($app->{'duration'} < 0) { %>-<% } %><%= &subs::duration_sayer($app->{'duration'} / 1000) %>"><br>
-	Quantity: <input attribute="quantity" class="quantity" value="<%= $app->{'quantity'} %>" placeholder="<%= &subs::ui('Quantity') %>">
-	Unit: <input attribute="unit" value="<%= $app->{'unit'} %>" placeholder="<%= &subs::ui('Unit') %>" style="max-width:90px;"><br>
+	Duration: <input attribute="duration" data-reading="editor.duration" value="<% if ($app->{'duration'} < 0) { %>-<% } %><%= &subs::duration_sayer($app->{'duration'} / 1000) %>"><br>
+	Quantity: <input attribute="quantity" class="quantity" data-reading="editor.quantity" value="<%= $app->{'quantity'} %>" placeholder="<%= &subs::ui('Quantity') %>">
+	Unit: <input attribute="unit" data-reading="editor.unit" value="<%= $app->{'unit'} %>" placeholder="<%= &subs::ui('Unit') %>" style="max-width:90px;"><br>
 <% } %>
 <img src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" hint="Save" class="medium_thumb edit_app_submit hover" uuid="<%= $app->{'uuid'} %>" app="<%= $app->{'app'} %>">
 <span class="edit_app_extras" style="display:inline-flex;flex-wrap:wrap;gap:6px;align-items:center;margin-left:12px;">
@@ -44,8 +44,8 @@ Warranty: <input attribute="warranty" class="time" timestamp="<%= $app->{'warran
 		<% } %>
 	</span>
 	<% my $data = $app->{'data_hash'} || {}; %>
-	<% if ($data->{'recorder'}) { %><span style="font-size:12px;opacity:.75;"><%= &subs::ui('Recorded as') %>: <%= &subs::format_name($data->{'recorder'}) %><% if ($data->{'machine'}) { %> &#183; <%= $data->{'machine'} %><% } %></span><br><% } %>
-	<% if ($data->{'camera'} || $app->{'camera'}) { %><span style="font-size:12px;opacity:.75;"><%= &subs::ui('Camera') %>: <%= $data->{'camera'} // $app->{'camera'} %></span><br><% } %>
+	<% if ($data->{'recorder'}) { %><span style="font-size:12px;opacity:.75;" data-reading="editor.recorder"><%= &subs::ui('Recorded as') %>: <%= &subs::format_name($data->{'recorder'}) %><% if ($data->{'machine'}) { %> &#183; <%= $data->{'machine'} %><% } %></span><br><% } %>
+	<% if ($data->{'camera'} || $app->{'camera'}) { %><span style="font-size:12px;opacity:.75;" data-reading="editor.camera"><%= &subs::ui('Camera') %>: <%= $data->{'camera'} // $app->{'camera'} %></span><br><% } %>
 <% } %>
 <% if ($money{$type}) { %>
 	<%= include 'apps/app_details', appts => $appts, a => $app->{'app'}, app => $app %>

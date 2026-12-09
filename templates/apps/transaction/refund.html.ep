@@ -16,13 +16,13 @@
 		</span>
 		<span class="tx_field">
 			<label><%= &subs::ui('Refund of') %></label>
-			<select class="refund_of" attribute="refund_of" name="refund_of">
+			<select class="refund_of" data-reading="transaction.refund.of" attribute="refund_of" name="refund_of">
 				<option value=""><%= &subs::ui('Choose the original transaction') %></option>
 			</select>
 		</span>
 		<span class="tx_field">
 			<label><%= &subs::ui('Category') %></label>
-			<select class="refund_category" attribute="refund_category" name="refund_category">
+			<select class="refund_category" data-reading="transaction.refund.category" attribute="refund_category" name="refund_category">
 				<% foreach my $name ( sort keys %{$app_names} ) { %>
 					<option value="<%= $name %>"<% if ($name eq $a) { %> selected<% } %>><%= &subs::format_name($name) %></option>
 				<% } %>

@@ -27,7 +27,7 @@
 		<span class="tx_transfer_arrow" aria-hidden="true">→</span>
 		<span class="tx_field tx_transfer_end">
 			<label><%= &subs::ui('To') %></label>
-			<select class="to_account app_setting" app="<%= $a %>" attribute="to_account">
+			<select class="to_account app_setting" data-reading="transaction.transfer.to" app="<%= $a %>" attribute="to_account">
 				<% if (!scalar @{$to_accounts}) { %>
 					<option value=""><%= &subs::ui('No accounts yet') %></option>
 				<% } %>
@@ -43,7 +43,7 @@
 	<div class="tx_row tx_money_row">
 		<span class="tx_field tx_total">
 			<label><%= &subs::ui('Amount') %></label>
-			<input type="text" inputmode="decimal" attribute="transfer_amount" app="<%= $a %>" class="transfer_amount" placeholder="0.00" autocomplete="off">
+			<input type="text" inputmode="decimal" attribute="transfer_amount" app="<%= $a %>" class="transfer_amount" data-reading="transaction.transfer.amount" placeholder="0.00" autocomplete="off">
 		</span>
 	</div>
 	<p class="tx_transfer_note"><%= &subs::ui('The amount leaves the From account and arrives in the To account.') %></p>
