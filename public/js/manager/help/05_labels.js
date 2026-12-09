@@ -60,7 +60,7 @@ function helpLabelsStyle() {
 	style.id = 'jawnos_help_labels_style';
 	style.textContent = [
 		'#jawnos_help_labels{position:fixed;left:0;top:0;right:0;bottom:0;z-index:45000;pointer-events:none;overflow:hidden;}',
-		'#jawnos_help_labels .jawnos_help_label{position:absolute;max-width:240px;padding:2px 7px 2px 8px;border-radius:5px;background:rgba(17,24,39,.92);color:#fff;font:11px/1.3 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(255,255,255,.28);box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;cursor:pointer;}',
+		'#jawnos_help_labels .jawnos_help_label{position:absolute;max-width:240px;padding:2px 7px 2px 8px;border-radius:5px;background:rgba(17,24,39,.92);color:#fff;font:11px/1.3 ui-sans-serif,system-ui,sans-serif;border:1px solid rgba(255,255,255,.28);box-shadow:0 2px 8px rgba(0,0,0,.35);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:auto;cursor:var(--jawnos-cursor-pointer, pointer);}',
 		'#jawnos_help_labels .jawnos_help_label:hover{background:rgba(30,64,175,.96);border-color:rgba(159,209,255,.85);}',
 		'#jawnos_help_labels .jawnos_help_label .jawnos_help_label_sel{display:block;font:10px/1.2 ui-monospace,SFMono-Regular,Menlo,monospace;color:#9fd1ff;opacity:.95;overflow:hidden;text-overflow:ellipsis;}',
 		'#jawnos_help_labels .jawnos_help_label_frame{position:absolute;border:1px solid rgba(59,130,246,.9);border-radius:4px;box-shadow:0 0 0 1px rgba(59,130,246,.25);}',

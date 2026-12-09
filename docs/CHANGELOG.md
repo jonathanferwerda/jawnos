@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4900 - help: ask the cursor set in the label overlay
 - v0.1.4899 - jawncode: retrieval uses the loaded index and keeps app rows
 - jawncode: bounded definition retrieval in the prompt and capabilities
 - v0.1.4898 - help: labels open their control's Help topic
