@@ -127,6 +127,16 @@ is( $outside_r->{'status'}, 404, 'a path outside the roots is refused' );
 	Manager::action_99960($bad);
 	my $bad_args = $bad->{'template_args'} || {};
 	like( $bad_args->{'error'} || '', qr/not an office file/, 'a text file is refused by the window' );
+
+	{
+		no warnings 'redefine';
+		local *Manager::window_maker = sub { die "boom\n" };
+		my $failed = OfficeTestController->new({ file => $docx, timestamp => 1, user_agent => 'test' });
+		Manager::action_99960($failed);
+		is( $failed->{'rendered'}->[0], 'json', 'a failed window builder still answers JSON' );
+		is( $failed->{'rendered'}->[1]->{'window'}, '', 'a failed window builder returns no window' );
+		like( $failed->{'rendered'}->[1]->{'error'} || '', qr/could not be built/, 'and a readable error' );
+	}
 }
 
 # --- the window is a read-only shell with a list and a preview --------------
@@ -159,6 +169,7 @@ like( $js, qr{/manager/office_app/file}, 'the preview reads through the guarded 
 like( $js, qr/setAttribute\('sandbox', ''\)/, 'the Word preview is moved into a sandboxed frame' );
 like( $js, qr/Content-Security-Policy/, 'the Word frame carries a restrictive CSP' );
 like( $js, qr/useBase64URL: true/, 'Word pictures are data URLs, not external fetches' );
+like( $js, qr/response\.error/, 'the app reports a window-builder error' );
 unlike( $js, qr/\b(?:window\.)?(?:alert|confirm|prompt)\s*\(/,
 	'the Office app opens no engine box' );
 like( read_file("$root/public/js/manager/ide.js"), qr/officeOpenFile\(/,
