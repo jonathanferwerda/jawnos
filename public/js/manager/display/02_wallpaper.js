@@ -32,6 +32,7 @@ function displayWallpaperInit() {
 	$(document).off('change', '#display_wallpaper_timeout').on('change', '#display_wallpaper_timeout', function() {
 		displaySave(displayCurrentDevice, { wallpaper_timeout: $(this).val() });
 	});
+	displayWallpaperOpenSelected();
 }
 
 function displayOpacityLabel() {
@@ -43,6 +44,16 @@ function displayOpacityLabel() {
 function displayWallpaperSelect(value) {
 	$('.display_wallpaper_cell').each(function() {
 		$(this).toggleClass('selected', ($(this).attr('data-value') || '') === value);
+	});
+	displayWallpaperOpenSelected();
+}
+
+// A group collapses by default so the card stays short, but the picture this
+// device is wearing must never be hidden behind a closed heading: open the
+// group that holds the selected tile.
+function displayWallpaperOpenSelected() {
+	$('.display_wallpaper_cell.selected').each(function() {
+		$(this).closest('details.display_wallpaper_group').prop('open', true);
 	});
 }
 

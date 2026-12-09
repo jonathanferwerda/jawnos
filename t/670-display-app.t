@@ -43,10 +43,12 @@ ok(!defined &subs::misc_setting('display_probe_missing', $ME),
 # --- the still catalog ------------------------------------------------------
 my $landscapes = &subs::wallpaper_landscapes();
 my @photos = grep { ($_->{'group'} // '') eq 'landscape' } @{$landscapes};
-my @art = grep { ($_->{'group'} // '') eq 'art' } @{$landscapes};
+my @new    = grep { ($_->{'group'} // '') eq 'photo' } @{$landscapes};
+my @art    = grep { ($_->{'group'} // '') eq 'art' } @{$landscapes};
 is(scalar @photos, 15, 'the manifest names the fifteen CC0 photographs');
+is(scalar @new, 54, 'and the fifty-four staged photographs');
 is(scalar @art, 11, 'and the eleven JawnOS wallpapers');
-is(scalar @{$landscapes}, 26, 'the picker sees both catalogs');
+is(scalar @{$landscapes}, 80, 'the picker sees all three catalogs');
 like($landscapes->[0]->{'url'}, qr{^/images/screensavers/landscapes/},
 	'a landscape carries the URL the browser opens');
 is($landscapes->[0]->{'title'}, 'Alone in the unspoilt wilderness',
@@ -55,6 +57,17 @@ my ($aurora) = grep { $_->{'file'} eq 'aurora-dark.svg' } @{$landscapes};
 ok($aurora, 'the generated art is in the catalog');
 is($aurora->{'tone'}, 'dark', 'a dark picture says so');
 like($aurora->{'url'}, qr{^/images/wallpapers/}, 'and comes from its own directory');
+
+my %per_category;
+$per_category{ $_->{'category'} // '' }++ for @new;
+is($per_category{$_}, 6, "the $_ group holds six photographs")
+	for qw(buildings people cityscapes underwater animals astronomy paintings cartoons technology);
+my ($city) = grep { $_->{'file'} eq 'cityscapes-01-hong-kong.jpg' } @{$landscapes};
+ok($city, 'a staged photograph is in the catalog');
+is($city->{'category'}, 'cityscapes', 'it carries its picker category');
+is($city->{'tone'}, 'dark', 'and its tone');
+like($city->{'url'}, qr{^/images/wallpapers/photos/}, 'and its full-size URL');
+like($city->{'thumb'}, qr{/cityscapes-01-hong-kong\.thumb\.jpg$}, 'with a thumbnail for the picker');
 
 # --- the house catalog ------------------------------------------------------
 my $house = [
@@ -122,12 +135,12 @@ is($pick->{'timeout'}, 300, 'with the default five-minute timeout');
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper_opacity', value => '', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
 is($pick->{'kind'}, 'landscape', 'an unset wallpaper follows the active theme');
-is($pick->{'file'}, 'fjord-dark.svg', 'and paints the dark picture the theme names');
+is($pick->{'file'}, 'cityscapes-06-victoria-harbour.jpg', 'and paints the dark picture the theme names');
 is($pick->{'opacity'}, 1, 'an unset opacity is fully opaque');
 
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'theme', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
-is($pick->{'file'}, 'fjord-dark.svg', 'Follow theme resolves the same picture');
+is($pick->{'file'}, 'cityscapes-06-victoria-harbour.jpg', 'Follow theme resolves the same picture');
 
 &subs::setting_setter({ app => 'misc', setting => 'wallpaper', value => 'plain', device => $ME });
 $pick = &subs::wallpaper_pick($ME);
@@ -222,6 +235,7 @@ like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
 	'the nothing-new pass repaints the fresh pick instead of waiting for a full pass');
 my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
 like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an in-flight answer');
+like($wallpaper_js, qr/displayWallpaperOpenSelected/, 'the selected picture opens its group');
 like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
 
 # --- a theme carries a wallpaper, and the page can choose the shuffle wait ---
@@ -244,6 +258,8 @@ like($picker_js, qr/state\.wallpaper_timeout/,
 	'a tab change shows the device timeout');
 my $display_tpl = read_file("$repo/templates/apps/display.html.ep");
 like($display_tpl, qr/data-value="theme"/, 'the page offers Follow theme');
+like($display_tpl, qr/<details class="display_wallpaper_group"/,
+	'and one collapsible group per wallpaper category');
 like($display_tpl, qr/id="display_wallpaper_timeout"/, 'and the shuffle timeout select');
 my $misc_tpl = read_file("$repo/templates/configure/misc_setting_list.html.ep");
 like($misc_tpl, qr/id="theme_wallpaper"/, 'the theme editor names a wallpaper');

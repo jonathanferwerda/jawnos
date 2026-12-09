@@ -130,24 +130,24 @@ foreach my $code ( keys %folders_sync_labels ) {
 # The Display app's labels. They are core page labels, so they are written in
 # every interface language here rather than left to the English backfill; the
 # sentences around the controls go through subs::ui/jawnosT on demand.
-my @display_keys = qw( display.title display.wallpaper display.plain display.landscapes display.shuffle display.house display.remove display.opacity display.screensaver display.zoom display.preview display.machine display.this_device );
+my @display_keys = qw( display.title display.wallpaper display.plain display.landscapes display.shuffle display.house display.remove display.opacity display.screensaver display.zoom display.preview display.machine display.this_device display.category.buildings display.category.people display.category.cityscapes display.category.underwater display.category.animals display.category.astronomy display.category.paintings display.category.cartoons display.category.technology display.category.wallpapers );
 my %display_labels = (
-	en => [ 'Display', 'Wallpaper', 'Plain', 'Landscapes', 'Shuffle', 'House', 'Remove', 'Opacity', 'Screensaver', 'Zoom', 'Preview', 'Machine', 'This device' ],
-	zh => [ '显示', '壁纸', '纯色', '风景', '随机', '家庭', '移除', '不透明度', '屏幕保护', '缩放', '预览', '设备', '本设备' ],
-	fr => [ 'Affichage', 'Fond d\'écran', 'Uni', 'Paysages', 'Aléatoire', 'Maison', 'Retirer', 'Opacité', 'Économiseur d\'écran', 'Zoom', 'Aperçu', 'Machine', 'Cet appareil' ],
-	es => [ 'Pantalla', 'Fondo de pantalla', 'Liso', 'Paisajes', 'Aleatorio', 'Casa', 'Quitar', 'Opacidad', 'Salvapantallas', 'Zoom', 'Vista previa', 'Máquina', 'Este dispositivo' ],
-	de => [ 'Anzeige', 'Hintergrundbild', 'Einfarbig', 'Landschaften', 'Zufällig', 'Haus', 'Entfernen', 'Deckkraft', 'Bildschirmschoner', 'Zoom', 'Vorschau', 'Gerät', 'Dieses Gerät' ],
-	pt => [ 'Exibição', 'Papel de parede', 'Liso', 'Paisagens', 'Aleatório', 'Casa', 'Remover', 'Opacidade', 'Protetor de tela', 'Zoom', 'Pré-visualizar', 'Máquina', 'Este dispositivo' ],
-	hi => [ 'प्रदर्शन', 'वॉलपेपर', 'सादा', 'दृश्य', 'यादृच्छिक', 'घर', 'हटाएँ', 'अस्पष्टता', 'स्क्रीनसेवर', 'ज़ूम', 'पूर्वावलोकन', 'मशीन', 'यह डिवाइस' ],
-	ar => [ 'العرض', 'خلفية', 'بسيط', 'مناظر', 'عشوائي', 'المنزل', 'إزالة', 'العتامة', 'شاشة التوقف', 'تكبير', 'معاينة', 'الجهاز', 'هذا الجهاز' ],
-	bn => [ 'প্রদর্শন', 'ওয়ালপেপার', 'সাধারণ', 'দৃশ্য', 'এলোমেলো', 'ঘর', 'সরান', 'অস্পষ্টতা', 'স্ক্রিনসেভার', 'জুম', 'প্রিভিউ', 'মেশিন', 'এই ডিভাইস' ],
-	ru => [ 'Отображение', 'Обои', 'Однотонный', 'Пейзажи', 'Случайно', 'Дом', 'Удалить', 'Непрозрачность', 'Заставка', 'Масштаб', 'Просмотр', 'Машина', 'Это устройство' ],
-	ja => [ '表示', '壁紙', '無地', '風景', 'シャッフル', '家', '削除', '不透明度', 'スクリーンセーバー', 'ズーム', 'プレビュー', 'マシン', 'このデバイス' ],
-	pa => [ 'ਡਿਸਪਲੇ', 'ਵਾਲਪੇਪਰ', 'ਸਾਦਾ', 'ਦ੍ਰਿਸ਼', 'ਸ਼ਫਲ', 'ਘਰ', 'ਹਟਾਓ', 'ਅਪਾਰਦਰਸ਼ਤਾ', 'ਸਕ੍ਰੀਨਸੇਵਰ', 'ਜ਼ੂਮ', 'ਪੂਰਵਦਰਸ਼ਨ', 'ਮਸ਼ੀਨ', 'ਇਹ ਡਿਵਾਈਸ' ],
-	id => [ 'Tampilan', 'Wallpaper', 'Polos', 'Lanskap', 'Acak', 'Rumah', 'Hapus', 'Opasitas', 'Screensaver', 'Zoom', 'Pratinjau', 'Mesin', 'Perangkat ini' ],
-	ko => [ '표시', '배경 화면', '단색', '풍경', '섞기', '집', '제거', '불투명도', '화면 보호기', '확대/축소', '미리보기', '머신', '이 기기' ],
-	it => [ 'Schermo', 'Sfondo', 'Tinta unita', 'Paesaggi', 'Casuale', 'Casa', 'Rimuovi', 'Opacità', 'Salvaschermo', 'Zoom', 'Anteprima', 'Macchina', 'Questo dispositivo' ],
-	tr => [ 'Ekran', 'Duvar kağıdı', 'Düz', 'Manzaralar', 'Karıştır', 'Ev', 'Kaldır', 'Opaklık', 'Ekran koruyucu', 'Yakınlaştırma', 'Önizleme', 'Makine', 'Bu cihaz' ],
+	en => [ 'Display', 'Wallpaper', 'Plain', 'Landscapes', 'Shuffle', 'House', 'Remove', 'Opacity', 'Screensaver', 'Zoom', 'Preview', 'Machine', 'This device', 'Buildings', 'People', 'Cityscapes', 'Underwater', 'Animals', 'Astronomy', 'Paintings', 'Cartoons', 'Technology', 'Wallpapers' ],
+	zh => [ '显示', '壁纸', '纯色', '风景', '随机', '家庭', '移除', '不透明度', '屏幕保护', '缩放', '预览', '设备', '本设备', '建筑', '人物', '城市景观', '水下', '动物', '天文学', '绘画', '卡通', '科技', '壁纸' ],
+	fr => [ 'Affichage', 'Fond d\'écran', 'Uni', 'Paysages', 'Aléatoire', 'Maison', 'Retirer', 'Opacité', 'Économiseur d\'écran', 'Zoom', 'Aperçu', 'Machine', 'Cet appareil', 'Bâtiments', 'Personnes', 'Paysages urbains', 'Sous-marin', 'Animaux', 'Astronomie', 'Peintures', 'Dessins animés', 'Technologie', 'Fonds d\'écran' ],
+	es => [ 'Pantalla', 'Fondo de pantalla', 'Liso', 'Paisajes', 'Aleatorio', 'Casa', 'Quitar', 'Opacidad', 'Salvapantallas', 'Zoom', 'Vista previa', 'Máquina', 'Este dispositivo', 'Edificios', 'Personas', 'Paisajes urbanos', 'Submarino', 'Animales', 'Astronomía', 'Pinturas', 'Dibujos animados', 'Tecnología', 'Fondos de pantalla' ],
+	de => [ 'Anzeige', 'Hintergrundbild', 'Einfarbig', 'Landschaften', 'Zufällig', 'Haus', 'Entfernen', 'Deckkraft', 'Bildschirmschoner', 'Zoom', 'Vorschau', 'Gerät', 'Dieses Gerät', 'Gebäude', 'Menschen', 'Stadtansichten', 'Unterwasser', 'Tiere', 'Astronomie', 'Gemälde', 'Cartoons', 'Technologie', 'Hintergrundbilder' ],
+	pt => [ 'Exibição', 'Papel de parede', 'Liso', 'Paisagens', 'Aleatório', 'Casa', 'Remover', 'Opacidade', 'Protetor de tela', 'Zoom', 'Pré-visualizar', 'Máquina', 'Este dispositivo', 'Edifícios', 'Pessoas', 'Paisagens urbanas', 'Subaquático', 'Animais', 'Astronomia', 'Pinturas', 'Desenhos animados', 'Tecnologia', 'Papéis de parede' ],
+	hi => [ 'प्रदर्शन', 'वॉलपेपर', 'सादा', 'दृश्य', 'यादृच्छिक', 'घर', 'हटाएँ', 'अस्पष्टता', 'स्क्रीनसेवर', 'ज़ूम', 'पूर्वावलोकन', 'मशीन', 'यह डिवाइस', 'इमारतें', 'लोग', 'शहरी दृश्य', 'पानी के नीचे', 'जानवर', 'खगोल विज्ञान', 'चित्रकला', 'कार्टून', 'प्रौद्योगिकी', 'वॉलपेपर' ],
+	ar => [ 'العرض', 'خلفية', 'بسيط', 'مناظر', 'عشوائي', 'المنزل', 'إزالة', 'العتامة', 'شاشة التوقف', 'تكبير', 'معاينة', 'الجهاز', 'هذا الجهاز', 'المباني', 'الأشخاص', 'المناظر الحضرية', 'تحت الماء', 'الحيوانات', 'علم الفلك', 'اللوحات', 'الرسوم المتحركة', 'التكنولوجيا', 'الخلفيات' ],
+	bn => [ 'প্রদর্শন', 'ওয়ালপেপার', 'সাধারণ', 'দৃশ্য', 'এলোমেলো', 'ঘর', 'সরান', 'অস্পষ্টতা', 'স্ক্রিনসেভার', 'জুম', 'প্রিভিউ', 'মেশিন', 'এই ডিভাইস', 'ভবন', 'মানুষ', 'শহরের দৃশ্য', 'পানির নিচে', 'প্রাণী', 'জ্যোতির্বিজ্ঞান', 'চিত্রকর্ম', 'কার্টুন', 'প্রযুক্তি', 'ওয়ালপেপার' ],
+	ru => [ 'Отображение', 'Обои', 'Однотонный', 'Пейзажи', 'Случайно', 'Дом', 'Удалить', 'Непрозрачность', 'Заставка', 'Масштаб', 'Просмотр', 'Машина', 'Это устройство', 'Здания', 'Люди', 'Городские пейзажи', 'Подводный мир', 'Животные', 'Астрономия', 'Картины', 'Мультфильмы', 'Технологии', 'Обои' ],
+	ja => [ '表示', '壁紙', '無地', '風景', 'シャッフル', '家', '削除', '不透明度', 'スクリーンセーバー', 'ズーム', 'プレビュー', 'マシン', 'このデバイス', '建物', '人々', '都市景観', '水中', '動物', '天文学', '絵画', '漫画', 'テクノロジー', '壁紙' ],
+	pa => [ 'ਡਿਸਪਲੇ', 'ਵਾਲਪੇਪਰ', 'ਸਾਦਾ', 'ਦ੍ਰਿਸ਼', 'ਸ਼ਫਲ', 'ਘਰ', 'ਹਟਾਓ', 'ਅਪਾਰਦਰਸ਼ਤਾ', 'ਸਕ੍ਰੀਨਸੇਵਰ', 'ਜ਼ੂਮ', 'ਪੂਰਵਦਰਸ਼ਨ', 'ਮਸ਼ੀਨ', 'ਇਹ ਡਿਵਾਈਸ', 'ਇਮਾਰਤਾਂ', 'ਲੋਕ', 'ਸ਼ਹਿਰੀ ਦ੍ਰਿਸ਼', 'ਪਾਣੀ ਦੇ ਹੇਠਾਂ', 'ਜਾਨਵਰ', 'ਖਗੋਲ-ਵਿਗਿਆਨ', 'ਪੇਂਟਿੰਗਾਂ', 'ਕਾਰਟੂਨ', 'ਤਕਨਾਲੋਜੀ', 'ਵਾਲਪੇਪਰ' ],
+	id => [ 'Tampilan', 'Wallpaper', 'Polos', 'Lanskap', 'Acak', 'Rumah', 'Hapus', 'Opasitas', 'Screensaver', 'Zoom', 'Pratinjau', 'Mesin', 'Perangkat ini', 'Bangunan', 'Orang', 'Pemandangan kota', 'Bawah air', 'Hewan', 'Astronomi', 'Lukisan', 'Kartun', 'Teknologi', 'Wallpaper' ],
+	ko => [ '표시', '배경 화면', '단색', '풍경', '섞기', '집', '제거', '불투명도', '화면 보호기', '확대/축소', '미리보기', '머신', '이 기기', '건물', '사람', '도시 풍경', '수중', '동물', '천문학', '그림', '만화', '기술', '배경 화면' ],
+	it => [ 'Schermo', 'Sfondo', 'Tinta unita', 'Paesaggi', 'Casuale', 'Casa', 'Rimuovi', 'Opacità', 'Salvaschermo', 'Zoom', 'Anteprima', 'Macchina', 'Questo dispositivo', 'Edifici', 'Persone', 'Paesaggi urbani', 'Subacqueo', 'Animali', 'Astronomia', 'Dipinti', 'Cartoni animati', 'Tecnologia', 'Sfondi' ],
+	tr => [ 'Ekran', 'Duvar kağıdı', 'Düz', 'Manzaralar', 'Karıştır', 'Ev', 'Kaldır', 'Opaklık', 'Ekran koruyucu', 'Yakınlaştırma', 'Önizleme', 'Makine', 'Bu cihaz', 'Binalar', 'İnsanlar', 'Şehir manzaraları', 'Sualtı', 'Hayvanlar', 'Astronomi', 'Resimler', 'Çizgi filmler', 'Teknoloji', 'Duvar kağıtları' ],
 );
 foreach my $code ( keys %display_labels ) {
 	my %add;

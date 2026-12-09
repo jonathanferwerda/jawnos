@@ -87,6 +87,11 @@
 		font: inherit;
 	}
 	.display_group_label { font-size: 12px; font-weight: 600; opacity: .8; margin-top: 2px; }
+	.display_group_count { font-size: 11px; font-weight: 400; opacity: .6; margin-left: 4px; }
+	.display_wallpaper_group { border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .5); padding: 4px 8px; }
+	.display_wallpaper_group > summary { cursor: var(--jawnos-cursor-pointer, pointer); padding: 2px 0; }
+	.display_wallpaper_group > summary .display_group_label { display: inline; margin: 0; }
+	.display_wallpaper_group[open] > summary { margin-bottom: 6px; }
 	.display_wallpaper_grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
 	.display_wallpaper_cell { position: relative; min-width: 0; }
 	.display_wallpaper_cell.selected .display_wallpaper_pick { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 2px var(--accent, #3b7ddd); }
@@ -171,59 +176,60 @@
 			</div>
 		</div>
 
-		<% my @photos = grep { ($_->{'group'} // '') eq 'landscape' } @{ $landscapes || [] }; %>
-		<% my @art = grep { ($_->{'group'} // '') eq 'art' } @{ $landscapes || [] }; %>
-		<% if (scalar @photos) { %>
-			<div class="display_group_label"><%= &subs::lang('display.landscapes') %></div>
-			<div class="display_wallpaper_grid">
-				<% foreach my $image ( @photos ) { %>
-					<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
-					<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
-					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
-						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
-							<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
-							<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
-						</button>
-					</div>
-				<% } %>
-			</div>
+		<% my @sections = (
+			{ key => 'landscape',  label => &subs::lang('display.landscapes'),            open => 1 },
+			{ key => 'buildings',  label => &subs::lang('display.category.buildings') },
+			{ key => 'people',     label => &subs::lang('display.category.people') },
+			{ key => 'cityscapes', label => &subs::lang('display.category.cityscapes') },
+			{ key => 'underwater', label => &subs::lang('display.category.underwater') },
+			{ key => 'animals',    label => &subs::lang('display.category.animals') },
+			{ key => 'astronomy',  label => &subs::lang('display.category.astronomy') },
+			{ key => 'paintings',  label => &subs::lang('display.category.paintings') },
+			{ key => 'cartoons',   label => &subs::lang('display.category.cartoons') },
+			{ key => 'technology', label => &subs::lang('display.category.technology') },
+			{ key => 'art',        label => &subs::lang('display.category.wallpapers') },
+		); %>
+		<% foreach my $section ( @sections ) { %>
+			<% my @images = grep { ($_->{'category'} // '') eq $section->{'key'} } @{ $landscapes || [] }; %>
+			<% next unless scalar @images; %>
+			<details class="display_wallpaper_group" data-category="<%= &subs::html_text($section->{'key'}) %>"<%= $section->{'open'} ? ' open' : '' %>>
+				<summary><span class="display_group_label"><%= $section->{'label'} %></span> <span class="display_group_count"><%= scalar @images %></span></summary>
+				<div class="display_wallpaper_grid">
+					<% foreach my $image ( @images ) { %>
+						<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
+						<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
+						<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+							<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
+								<img src="<%= &subs::html_text($image->{'thumb'} || $image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
+								<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
+							</button>
+						</div>
+					<% } %>
+				</div>
+			</details>
 		<% } %>
 
-		<% if (scalar @art) { %>
-			<div class="display_group_label"><%= &subs::ui('Wallpapers') %></div>
-			<div class="display_wallpaper_grid">
-				<% foreach my $image ( @art ) { %>
-					<% my $value = 'landscape:' . ($image->{'file'} // ''); %>
-					<% next unless length($image->{'file'} // '') && length($image->{'url'} // ''); %>
-					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
-						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($image->{'title'} // '') %>">
-							<img src="<%= &subs::html_text($image->{'url'}) %>" alt="<%= &subs::html_text($image->{'title'} // '') %>" loading="lazy" decoding="async">
-							<span class="display_tile_label"><%= &subs::html_text($image->{'title'} // $image->{'file'}) %></span>
-						</button>
-					</div>
-				<% } %>
-			</div>
-		<% } %>
-
-		<div class="display_group_label"><%= &subs::lang('display.house') %></div>
-		<% if (scalar @{ $house || [] }) { %>
-			<div class="display_wallpaper_grid">
-				<% foreach my $entry ( @{ $house || [] } ) { %>
-					<% my $uuid = $entry->{'uuid'} // ''; next unless length $uuid; %>
-					<% my $value = 'house:' . $uuid; %>
-					<% my $label = $entry->{'name'} || $entry->{'title'} || $entry->{'f'} || $uuid; $label =~ s{.*/}{}; %>
-					<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
-						<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($label) %>">
-							<img src="<%= &subs::html_text($entry->{'url'}) %>" alt="<%= &subs::html_text($label) %>" loading="lazy" decoding="async">
-							<span class="display_tile_label"><%= &subs::html_text($label) %></span>
-						</button>
-						<button type="button" class="display_house_remove" data-uuid="<%= &subs::html_text($uuid) %>" title="<%= &subs::lang('display.remove') %>"><%= &subs::lang('display.remove') %></button>
-					</div>
-				<% } %>
-			</div>
-		<% } else { %>
-			<p class="display_empty"><%= &subs::ui('No house pictures yet. Add one from an appointment picture, then return here.') %></p>
-		<% } %>
+		<details class="display_wallpaper_group" data-category="house"<%= scalar @{ $house || [] } ? '' : ' open' %>>
+			<summary><span class="display_group_label"><%= &subs::lang('display.house') %></span> <span class="display_group_count"><%= scalar @{ $house || [] } %></span></summary>
+			<% if (scalar @{ $house || [] }) { %>
+				<div class="display_wallpaper_grid">
+					<% foreach my $entry ( @{ $house || [] } ) { %>
+						<% my $uuid = $entry->{'uuid'} // ''; next unless length $uuid; %>
+						<% my $value = 'house:' . $uuid; %>
+						<% my $label = $entry->{'name'} || $entry->{'title'} || $entry->{'f'} || $uuid; $label =~ s{.*/}{}; %>
+						<div class="display_wallpaper_cell<%= $current_wallpaper eq $value ? ' selected' : '' %>" data-value="<%= &subs::html_text($value) %>">
+							<button type="button" class="display_wallpaper_pick" data-value="<%= &subs::html_text($value) %>" title="<%= &subs::html_text($label) %>">
+								<img src="<%= &subs::html_text($entry->{'url'}) %>" alt="<%= &subs::html_text($label) %>" loading="lazy" decoding="async">
+								<span class="display_tile_label"><%= &subs::html_text($label) %></span>
+							</button>
+							<button type="button" class="display_house_remove" data-uuid="<%= &subs::html_text($uuid) %>" title="<%= &subs::lang('display.remove') %>"><%= &subs::lang('display.remove') %></button>
+						</div>
+					<% } %>
+				</div>
+			<% } else { %>
+				<p class="display_empty"><%= &subs::ui('No house pictures yet. Add one from an appointment picture, then return here.') %></p>
+			<% } %>
+		</details>
 
 		<div class="display_slider_row">
 			<b><%= &subs::lang('display.opacity') %></b>

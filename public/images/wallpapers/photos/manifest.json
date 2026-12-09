@@ -1,0 +1,545 @@
+{
+   "images" : [
+      {
+         "title" : "Andromeda galaxy 2023",
+         "file" : "astronomy-01-andromeda.jpg",
+         "source" : "https://commons.wikimedia.org/wiki/File:Andromeda_galaxy_2023.jpg",
+         "license" : "CC0",
+         "thumb" : "astronomy-01-andromeda.thumb.jpg",
+         "author" : "Taavi Niittee",
+         "category" : "astronomy",
+         "tone" : "dark"
+      },
+      {
+         "category" : "astronomy",
+         "author" : "Gianni.lacroce",
+         "thumb" : "astronomy-02-horsehead.thumb.jpg",
+         "tone" : "dark",
+         "title" : "Ic434 Horsehead Nebula B33 Flame Nebula Ngc2024",
+         "file" : "astronomy-02-horsehead.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Ic434_Horsehead_Nebula_B33_Flame_Nebula_Ngc2024.jpg"
+      },
+      {
+         "file" : "astronomy-03-flaming-star.jpg",
+         "title" : "Flaming Star Nebula, IC 405",
+         "source" : "https://commons.wikimedia.org/wiki/File:Flaming_Star_Nebula,_IC_405.png",
+         "license" : "CC0",
+         "category" : "astronomy",
+         "thumb" : "astronomy-03-flaming-star.thumb.jpg",
+         "author" : "Chuck Ayoub",
+         "tone" : "dark"
+      },
+      {
+         "tone" : "dark",
+         "category" : "astronomy",
+         "thumb" : "astronomy-04-orion.thumb.jpg",
+         "author" : "Astroclubkosova",
+         "source" : "https://commons.wikimedia.org/wiki/File:Orion_Nebula_(M42)_%E2%80%93_Brod,_Dragash_%E2%80%93_Long-Exposure_DSLR_Astrophotography.jpg",
+         "license" : "CC0",
+         "title" : "Orion Nebula (M42) – Brod, Dragash – Long-Exposure DSLR Astrophotography",
+         "file" : "astronomy-04-orion.jpg"
+      },
+      {
+         "thumb" : "astronomy-05-milky-way.thumb.jpg",
+         "author" : "Brandon Ghany / Horizon Productions SFL",
+         "category" : "astronomy",
+         "tone" : "dark",
+         "title" : "Milky Way from Simeon, Virginia",
+         "file" : "astronomy-05-milky-way.jpg",
+         "source" : "https://commons.wikimedia.org/wiki/File:Milky_Way_from_Simeon,_Virginia.png",
+         "license" : "CC0"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Wolf%27s_Cave_Nebula_Lbn528_Lbn532.jpg",
+         "file" : "astronomy-06-wolfs-cave.jpg",
+         "title" : "Wolf's Cave Nebula Lbn528 Lbn532",
+         "tone" : "dark",
+         "author" : "Gianni.lacroce",
+         "thumb" : "astronomy-06-wolfs-cave.thumb.jpg",
+         "category" : "astronomy"
+      },
+      {
+         "tone" : "dark",
+         "category" : "buildings",
+         "thumb" : "buildings-01-roeterseiland.thumb.jpg",
+         "author" : "Fons Heijnsbroek",
+         "source" : "https://commons.wikimedia.org/wiki/File:Modern_architecture_of_university_buildings_at_the_campus_Roeterseiland;_free_photo_Amsterdam,_Fons_Heijnsbroek_10-2021.jpg",
+         "license" : "CC0",
+         "title" : "Modern architecture of university buildings at the campus Roeterseiland; free photo Amsterdam, Fons Heijnsbroek 10-2021",
+         "file" : "buildings-01-roeterseiland.jpg"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Amsterdam_photo,_new_architecture,_free_download_-_modern_residential_building_with_steel_columns,_at_corner_of_Silodam_%26_Van_Diemenstraat;_Fons_Heijnsbroek,_street_photography_of_The_Netherlands_in_high_resolution;_free_image.tif",
+         "license" : "CC0",
+         "file" : "buildings-02-silodam.jpg",
+         "title" : "Amsterdam photo, new architecture, free download - modern residential building with steel columns, at corner of Silodam & Van Diemenstraat; Fons Heijnsbroek, street photography of The Netherlands in high resolution; free image",
+         "tone" : "dark",
+         "category" : "buildings",
+         "thumb" : "buildings-02-silodam.thumb.jpg",
+         "author" : "Fons Heijnsbroek"
+      },
+      {
+         "file" : "buildings-03-eye-museum.jpg",
+         "title" : "Entrance portal of the building of Eye film museum with many glass walls and reflections; free photo of modern architecture in Amsterdam by Fons Heijnsbroek, December 2020",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Entrance_portal_of_the_building_of_Eye_film_museum_with_many_glass_walls_and_reflections;_free_photo_of_modern_architecture_in_Amsterdam_by_Fons_Heijnsbroek,_December_2020.tif",
+         "author" : "Fons Heijnsbroek",
+         "thumb" : "buildings-03-eye-museum.thumb.jpg",
+         "category" : "buildings",
+         "tone" : "light"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Stalinist_architecture_building,_Baratashivili_street,_Tbilisi,_Georgia.JPG",
+         "file" : "buildings-04-tbilisi.jpg",
+         "title" : "Stalinist architecture building, Baratashivili street, Tbilisi, Georgia",
+         "tone" : "light",
+         "author" : "Brejnev",
+         "thumb" : "buildings-04-tbilisi.thumb.jpg",
+         "category" : "buildings"
+      },
+      {
+         "tone" : "dark",
+         "thumb" : "buildings-05-parliament.thumb.jpg",
+         "author" : "Pierre Blaché",
+         "category" : "buildings",
+         "source" : "https://commons.wikimedia.org/wiki/File:Hungarian_Parliament_Building_2023-9.jpg",
+         "license" : "CC0",
+         "title" : "Hungarian Parliament Building 2023-9",
+         "file" : "buildings-05-parliament.jpg"
+      },
+      {
+         "thumb" : "buildings-06-west-street.thumb.jpg",
+         "author" : "Julian Lupyan",
+         "category" : "buildings",
+         "tone" : "light",
+         "file" : "buildings-06-west-street.jpg",
+         "title" : "90 West Street in Context",
+         "source" : "https://commons.wikimedia.org/wiki/File:90_West_Street_in_Context.jpg",
+         "license" : "CC0"
+      },
+      {
+         "author" : "Wilfredo Rodríguez (Wilfredor)",
+         "thumb" : "cityscapes-01-hong-kong.thumb.jpg",
+         "category" : "cityscapes",
+         "tone" : "dark",
+         "file" : "cityscapes-01-hong-kong.jpg",
+         "title" : "Hong Kong skyscrapers in a night of typhoon",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Hong_Kong_skyscrapers_in_a_night_of_typhoon.jpg"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Dallas_skyline_at_night_over_the_Trinity_River_in_2015.png",
+         "license" : "CC0",
+         "file" : "cityscapes-02-dallas-night.jpg",
+         "title" : "Dallas skyline at night over the Trinity River in 2015",
+         "tone" : "dark",
+         "thumb" : "cityscapes-02-dallas-night.thumb.jpg",
+         "author" : "IcedCowboyCoffee",
+         "category" : "cityscapes"
+      },
+      {
+         "title" : "Chateau Frontenac illuminated at night in Quebec City",
+         "file" : "cityscapes-03-chateau-frontenac.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Chateau_Frontenac_illuminated_at_night_in_Quebec_City.jpg",
+         "category" : "cityscapes",
+         "author" : "Wilfredo Rodríguez (Wilfredor)",
+         "thumb" : "cityscapes-03-chateau-frontenac.thumb.jpg",
+         "tone" : "dark"
+      },
+      {
+         "file" : "cityscapes-04-ibirapuera.jpg",
+         "title" : "Panoramic view of Ibirapuera Park, São Paulo, Brazil",
+         "source" : "https://commons.wikimedia.org/wiki/File:Panoramic_view_of_Ibirapuera_Park,_S%C3%A3o_Paulo,_Brazil.jpg",
+         "license" : "CC0",
+         "category" : "cityscapes",
+         "thumb" : "cityscapes-04-ibirapuera.thumb.jpg",
+         "author" : "Wilfredo Rodríguez (Wilfredor)",
+         "tone" : "light"
+      },
+      {
+         "tone" : "light",
+         "thumb" : "cityscapes-05-paulista.thumb.jpg",
+         "author" : "Wilfredo Rodríguez (Wilfredor)",
+         "category" : "cityscapes",
+         "source" : "https://commons.wikimedia.org/wiki/File:Building_in_Paulista_Avenue_09.jpg",
+         "license" : "CC0",
+         "title" : "Building in Paulista Avenue 09",
+         "file" : "cityscapes-05-paulista.jpg"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Victoria_Harbour_skyscrapers.jpg",
+         "license" : "CC0",
+         "file" : "cityscapes-06-victoria-harbour.jpg",
+         "title" : "Victoria Harbour skyscrapers",
+         "tone" : "dark",
+         "thumb" : "cityscapes-06-victoria-harbour.thumb.jpg",
+         "author" : "Wilfredo Rodríguez (Wilfredor)",
+         "category" : "cityscapes"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Jellyfish_underwater_view_(Unsplash).jpg",
+         "title" : "Jellyfish underwater view (Unsplash)",
+         "file" : "underwater-01-jellyfish.jpg",
+         "tone" : "dark",
+         "author" : "Jeremy Bishop tidesinourveins",
+         "thumb" : "underwater-01-jellyfish.thumb.jpg",
+         "category" : "underwater"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Jellyfish_in_Greece.jpg",
+         "license" : "CC0",
+         "title" : "Jellyfish in Greece",
+         "file" : "underwater-02-jellyfish-greece.jpg",
+         "tone" : "light",
+         "category" : "underwater",
+         "thumb" : "underwater-02-jellyfish-greece.thumb.jpg",
+         "author" : "Revital9"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Banana_Reef.jpg",
+         "file" : "underwater-03-banana-reef.jpg",
+         "title" : "Banana Reef",
+         "tone" : "dark",
+         "category" : "underwater",
+         "author" : "This illustration was made by (User:Royonx) and released under the license(s) stated above. You are free to use it for any purpose as long as you credit me and follow the terms of the license. Example : © Michel Royon / Wikimedia Commons If you use this image outside of the Wikimedia projects, I would be happy to hear from you par courriel ( royonx gmail.com). Thanks ! Ce message en français",
+         "thumb" : "underwater-03-banana-reef.thumb.jpg"
+      },
+      {
+         "title" : "Coral Davis Reef 20230712",
+         "file" : "underwater-04-coral-davis.jpg",
+         "source" : "https://commons.wikimedia.org/wiki/File:Coral_Davis_Reef_20230712.jpg",
+         "license" : "CC0",
+         "category" : "underwater",
+         "thumb" : "underwater-04-coral-davis.thumb.jpg",
+         "author" : "Jstuby",
+         "tone" : "light"
+      },
+      {
+         "tone" : "dark",
+         "thumb" : "underwater-05-yellow-coral.thumb.jpg",
+         "author" : "Pierre Corbrion",
+         "category" : "underwater",
+         "source" : "https://commons.wikimedia.org/wiki/File:Colonie_de_corail_arborescent_jaune.jpg",
+         "license" : "CC0",
+         "title" : "Colonie de corail arborescent jaune",
+         "file" : "underwater-05-yellow-coral.jpg"
+      },
+      {
+         "title" : "Underwater landscape in Brofjorden at Sandvik 2",
+         "file" : "underwater-06-brofjorden.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Underwater_landscape_in_Brofjorden_at_Sandvik_2.jpg",
+         "category" : "underwater",
+         "author" : "W.carter",
+         "thumb" : "underwater-06-brofjorden.thumb.jpg",
+         "tone" : "dark"
+      },
+      {
+         "category" : "animals",
+         "thumb" : "animals-01-elephant.thumb.jpg",
+         "author" : "safaritravelplus",
+         "tone" : "light",
+         "file" : "animals-01-elephant.jpg",
+         "title" : "Wildlife Elephant",
+         "source" : "https://commons.wikimedia.org/wiki/File:Wildlife_Elephant.jpg",
+         "license" : "CC0"
+      },
+      {
+         "tone" : "dark",
+         "thumb" : "animals-02-asian-elephant.thumb.jpg",
+         "author" : "Rohitjahnavi",
+         "category" : "animals",
+         "source" : "https://commons.wikimedia.org/wiki/File:Asian_Elephant_Nagarhole,_Karnata,_India_human_wildlife_coexistence,_linear_infrastructure.jpg",
+         "license" : "CC0",
+         "file" : "animals-02-asian-elephant.jpg",
+         "title" : "Asian Elephant Nagarhole, Karnata, India human wildlife coexistence, linear infrastructure"
+      },
+      {
+         "tone" : "light",
+         "author" : "John Robert McPherson",
+         "thumb" : "animals-03-peacock.thumb.jpg",
+         "category" : "animals",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Peacock_Currumbin_Bird_Sanctuary_early_1980s_-_photo_John_McPherson_IGA_19_4_2018_6_18_9_154a.tif",
+         "title" : "Peacock Currumbin Bird Sanctuary early 1980s - photo John McPherson IGA 19 4 2018 6 18 9 154a",
+         "file" : "animals-03-peacock.jpg"
+      },
+      {
+         "tone" : "light",
+         "category" : "animals",
+         "author" : "Mx. Granger",
+         "thumb" : "animals-04-wildlife-thailand.thumb.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Wildlife_Friends_Foundation_Thailand_1.jpg",
+         "file" : "animals-04-wildlife-thailand.jpg",
+         "title" : "Wildlife Friends Foundation Thailand 1"
+      },
+      {
+         "author" : "Salwa Farwaneh",
+         "thumb" : "animals-05-butterfly.thumb.jpg",
+         "category" : "animals",
+         "tone" : "light",
+         "title" : "Butterfly at Wingham Wildlife Park Kent UK",
+         "file" : "animals-05-butterfly.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Butterfly_at_Wingham_Wildlife_Park_Kent_UK.jpg"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Snake_at_Wingham_Wildlife_Park.jpg",
+         "file" : "animals-06-snake.jpg",
+         "title" : "Snake at Wingham Wildlife Park",
+         "tone" : "light",
+         "category" : "animals",
+         "author" : "Salwa Farwaneh Dameh",
+         "thumb" : "animals-06-snake.thumb.jpg"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Landscape_with_Shepherd_MET_DT10421.jpg",
+         "license" : "CC0",
+         "title" : "Landscape with Shepherd",
+         "file" : "paintings-03-landscape-shepherd.jpg",
+         "tone" : "dark",
+         "category" : "paintings",
+         "thumb" : "paintings-03-landscape-shepherd.thumb.jpg",
+         "author" : "Robert Seldon Duncanson"
+      },
+      {
+         "category" : "paintings",
+         "thumb" : "paintings-04-dutch-summer.thumb.jpg",
+         "author" : "Fons Heijnsbroek",
+         "tone" : "light",
+         "file" : "paintings-04-dutch-summer.jpg",
+         "title" : "Dutch Summer-landscape in province Groningen in 1985, ripe grain fields near the village Bourtange - gouache painting on paper by artist Fons Heijnsbroek, landscape painting in The Netherlands",
+         "source" : "https://commons.wikimedia.org/wiki/File:Dutch_Summer-landscape_in_province_Groningen_in_1985,_ripe_grain_fields_near_the_village_Bourtange_-_gouache_painting_on_paper_by_artist_Fons_Heijnsbroek,_landscape_painting_in_The_Netherlands.tif",
+         "license" : "CC0"
+      },
+      {
+         "category" : "paintings",
+         "author" : "Fons Heijnsbroek",
+         "thumb" : "paintings-05-snow-dunes.thumb.jpg",
+         "tone" : "light",
+         "title" : "Abstract snow landscape painting in the Dutch dunes by Fons Heijnsbroek, painted in 1989",
+         "file" : "paintings-05-snow-dunes.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Abstract_snow_landscape_painting_in_the_Dutch_dunes_by_Fons_Heijnsbroek,_painted_in_1989.jpg"
+      },
+      {
+         "file" : "paintings-06-burgundy-summer.jpg",
+         "title" : "Oil painting of Burgundian hilly landscape in Summer, I painted in plein air in 1994 around the village Torcy",
+         "source" : "https://commons.wikimedia.org/wiki/File:Oil_painting_of_Burgundian_hilly_landscape_in_Summer,_I_painted_in_plein_air_in_1994_around_the_village_Torcy.tif",
+         "license" : "CC0",
+         "thumb" : "paintings-06-burgundy-summer.thumb.jpg",
+         "author" : "Fons Heijnsbroek",
+         "category" : "paintings",
+         "tone" : "light"
+      },
+      {
+         "thumb" : "cartoons-01-brown-bear.thumb.jpg",
+         "author" : "Kurt Kaiser",
+         "category" : "cartoons",
+         "tone" : "light",
+         "title" : "Cartoon Brown Bear Animation Cartoon Sprite 3D Animation",
+         "file" : "cartoons-01-brown-bear.jpg",
+         "source" : "https://commons.wikimedia.org/wiki/File:Cartoon_Brown_Bear_Animation_Cartoon_Sprite_3D_Animation.png",
+         "license" : "CC0"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Polar_Bear_Animation_Cartoon_Sprite_3D_Animation_Side_Shot.png",
+         "file" : "cartoons-02-polar-bear.jpg",
+         "title" : "Polar Bear Animation Cartoon Sprite 3D Animation Side Shot",
+         "tone" : "light",
+         "category" : "cartoons",
+         "author" : "Kurt Kaiser",
+         "thumb" : "cartoons-02-polar-bear.thumb.jpg"
+      },
+      {
+         "tone" : "light",
+         "thumb" : "cartoons-03-elephant.thumb.jpg",
+         "author" : "Kurt Kaiser",
+         "category" : "cartoons",
+         "source" : "https://commons.wikimedia.org/wiki/File:Elephant_right_side_ear_animation.png",
+         "license" : "CC0",
+         "file" : "cartoons-03-elephant.jpg",
+         "title" : "Elephant right side ear animation"
+      },
+      {
+         "source" : "https://commons.wikimedia.org/wiki/File:Cartoon_fish_yellow.png",
+         "license" : "CC0",
+         "title" : "Cartoon fish yellow",
+         "file" : "cartoons-04-fish.jpg",
+         "tone" : "light",
+         "thumb" : "cartoons-04-fish.thumb.jpg",
+         "author" : "Kurtkaiser",
+         "category" : "cartoons"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Wpi-cartoon-v2.jpg",
+         "file" : "cartoons-05-wpi.jpg",
+         "title" : "Wpi-cartoon-v2",
+         "tone" : "light",
+         "category" : "cartoons",
+         "author" : "Andrawaag; Color modification by Kaldari",
+         "thumb" : "cartoons-05-wpi.thumb.jpg"
+      },
+      {
+         "tone" : "light",
+         "author" : "Aqarith",
+         "thumb" : "cartoons-06-senang.thumb.jpg",
+         "category" : "cartoons",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Senang.png",
+         "title" : "Senang",
+         "file" : "cartoons-06-senang.jpg"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Circuit_board_after_manual_etching.jpg",
+         "title" : "Circuit board after manual etching",
+         "file" : "technology-01-circuit-etch.jpg",
+         "tone" : "light",
+         "author" : "Tinux",
+         "thumb" : "technology-01-circuit-etch.thumb.jpg",
+         "category" : "technology"
+      },
+      {
+         "tone" : "light",
+         "author" : "Tinux",
+         "thumb" : "technology-02-circuit-clean.thumb.jpg",
+         "category" : "technology",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Etched_circuit_board_after_cleaning.jpg",
+         "file" : "technology-02-circuit-clean.jpg",
+         "title" : "Etched circuit board after cleaning"
+      },
+      {
+         "tone" : "dark",
+         "category" : "technology",
+         "author" : "ComputerUserUser",
+         "thumb" : "technology-03-hard-drive.thumb.jpg",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Caviar_2340_Hard_Drive_Circuit_Board_Side_1.jpg",
+         "file" : "technology-03-hard-drive.jpg",
+         "title" : "Caviar 2340 Hard Drive Circuit Board Side 1"
+      },
+      {
+         "tone" : "light",
+         "author" : "Syced",
+         "thumb" : "technology-04-kyoto.thumb.jpg",
+         "category" : "technology",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Technology_show_in_Kyoto.jpg",
+         "title" : "Technology show in Kyoto",
+         "file" : "technology-04-kyoto.jpg"
+      },
+      {
+         "file" : "technology-05-kyoto-2.jpg",
+         "title" : "Technology show in Kyoto 2",
+         "source" : "https://commons.wikimedia.org/wiki/File:Technology_show_in_Kyoto_2.jpg",
+         "license" : "CC0",
+         "thumb" : "technology-05-kyoto-2.thumb.jpg",
+         "author" : "Syced",
+         "category" : "technology",
+         "tone" : "light"
+      },
+      {
+         "tone" : "dark",
+         "thumb" : "technology-06-science-engineering.thumb.jpg",
+         "author" : "Geralt",
+         "category" : "technology",
+         "source" : "https://commons.wikimedia.org/wiki/File:Science,_Technology_and_Engineering.jpg",
+         "license" : "CC0",
+         "file" : "technology-06-science-engineering.jpg",
+         "title" : "Science, Technology and Engineering"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Leiria_sunset_crowd_silhouette_(Unsplash).jpg",
+         "file" : "people-01-leiria-sunset.jpg",
+         "title" : "Leiria sunset crowd silhouette (Unsplash)",
+         "tone" : "dark",
+         "author" : "Marcos Paixão marcosjtpx",
+         "thumb" : "people-01-leiria-sunset.thumb.jpg",
+         "category" : "people"
+      },
+      {
+         "title" : "Performing For The Crowd (Unsplash XUdIi04ohps)",
+         "file" : "people-02-performing-crowd.jpg",
+         "source" : "https://commons.wikimedia.org/wiki/File:Performing_For_The_Crowd_(Unsplash_XUdIi04ohps).jpg",
+         "license" : "CC0",
+         "thumb" : "people-02-performing-crowd.thumb.jpg",
+         "author" : "Axel Antas-Bergkvist abl",
+         "category" : "people",
+         "tone" : "light"
+      },
+      {
+         "thumb" : "people-03-lonely-crowd.thumb.jpg",
+         "author" : "Mike Wilson",
+         "category" : "people",
+         "tone" : "dark",
+         "file" : "people-03-lonely-crowd.jpg",
+         "title" : "Woman lonely in a crowd",
+         "source" : "https://commons.wikimedia.org/wiki/File:Woman_lonely_in_a_crowd.jpg",
+         "license" : "CC0"
+      },
+      {
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Crowd_at_a_party_(Unsplash).jpg",
+         "title" : "Crowd at a party (Unsplash)",
+         "file" : "people-04-crowd-party.jpg",
+         "tone" : "dark",
+         "author" : "Mario Purisic mariopurisic",
+         "thumb" : "people-04-crowd-party.thumb.jpg",
+         "category" : "people"
+      },
+      {
+         "tone" : "dark",
+         "author" : "goodfreephotos.com",
+         "thumb" : "people-05-group-sunset.thumb.jpg",
+         "category" : "people",
+         "license" : "CC0",
+         "source" : "https://commons.wikimedia.org/wiki/File:Silhouette_of_a_group_of_people_at_sunset.png",
+         "title" : "Silhouette of a group of people at sunset",
+         "file" : "people-05-group-sunset.jpg"
+      },
+      {
+         "tone" : "light",
+         "category" : "people",
+         "thumb" : "people-06-rafting.thumb.jpg",
+         "author" : "Farjad Karimimir farjkarimimir",
+         "source" : "https://commons.wikimedia.org/wiki/File:People_Silhouette_Rafting_(Unsplash).jpg",
+         "license" : "CC0",
+         "title" : "People Silhouette Rafting (Unsplash)",
+         "file" : "people-06-rafting.jpg"
+      },
+      {
+         "license" : "Public domain",
+         "source" : "https://commons.wikimedia.org/wiki/File:Landschap_met_twee_boerderijen_langs_een_weg.jpeg",
+         "file" : "paintings-05-farms-road.jpg",
+         "title" : "Landscape with two farms along a road",
+         "tone" : "light",
+         "author" : "Lodewijk de Vadder",
+         "thumb" : "paintings-05-farms-road.thumb.jpg",
+         "category" : "paintings"
+      },
+      {
+         "title" : "Kasteel te Schagen, in vogelvlucht gezien",
+         "file" : "paintings-06-castle-schagen.jpg",
+         "license" : "Public domain",
+         "source" : "https://commons.wikimedia.org/wiki/File:Kasteel_te_Schagen,_in_vogelvlucht_gezien.jpeg",
+         "category" : "paintings",
+         "author" : "Roelant Roghman",
+         "thumb" : "paintings-06-castle-schagen.thumb.jpg",
+         "tone" : "light"
+      }
+   ],
+   "dir" : "/images/wallpapers/photos/"
+}

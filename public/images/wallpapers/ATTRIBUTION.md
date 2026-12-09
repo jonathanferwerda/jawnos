@@ -9,3 +9,8 @@ dark wallpaper.
 
 The photographic landscapes that ship with the screensaver live separately in
 `public/images/screensavers/landscapes/` and keep their own CC0 attribution.
+
+The staged photographs that fill the Display picker's Buildings, People,
+Cityscapes, Underwater, Animals, Astronomy, Paintings, Cartoons and Technology
+groups live in `photos/` and keep their own `photos/ATTRIBUTION.md`. They are
+not drawn by JawnOS; each is CC0 or public domain.

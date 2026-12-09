@@ -986,11 +986,14 @@ sub misc_setting {
 #   shuffle               a picture that changes every wallpaper_timeout seconds
 #   landscape:<file>      one of the stills in the wallpaper manifests
 #   house:<uuid>          one entry of the marker/backgrounds catalog
-# The stills come from two manifests: the CC0 photographs that also feed the
-# screensaver's slideshow, and the house's own generated art (public/images/
-# wallpapers). Both feed the Display app's picker and the desk's painter, so a
-# tile and the picture it applies can never disagree. Each entry carries a
-# `group` (landscape or art) for the picker and a `tone` (light or dark) so a
+# The stills come from three manifests: the CC0 landscapes that also feed the
+# screensaver's slideshow, the free-licensed photographs staged under
+# public/images/wallpapers/photos (buildings, people, cityscapes, underwater,
+# animals, astronomy, paintings, cartoons, technology), and the house's own
+# generated art (public/images/wallpapers). All three feed the Display app's
+# picker and the desk's painter, so a tile and the picture it applies can never
+# disagree. Each entry carries a `group` (landscape, photo or art), a `category`
+# for the picker's collapsible sections, and a `tone` (light or dark) so a
 # theme's dark cut can name a dark picture.
 our $wallpaper_dir = '/images/screensavers/landscapes/';
 
@@ -1015,7 +1018,8 @@ sub wallpaper_landscapes {
 	my $root = &wallpaper_asset_root();
 	my @sheets = (
 		[ 'public/images/screensavers/landscapes/manifest.json', 'landscape' ],
-		[ 'public/images/wallpapers/manifest.json',             'art' ],
+		[ 'public/images/wallpapers/photos/manifest.json',       'photo' ],
+		[ 'public/images/wallpapers/manifest.json',              'art' ],
 	);
 	my @list;
 	foreach my $sheet (@sheets) {
@@ -1029,7 +1033,9 @@ sub wallpaper_landscapes {
 			next unless $file =~ /^[A-Za-z0-9._-]+$/ && $file !~ /\.\./;
 			push @list, {
 				%{$image}, url => $dir . $file,
+				thumb => ($image->{'thumb'} ? $dir . $image->{'thumb'} : $dir . $file),
 				group => ($image->{'group'} // $group),
+				category => ($image->{'category'} // ($image->{'group'} // $group)),
 				tone => ($image->{'tone'} // ($group eq 'art' ? '' : 'light')),
 			};
 		}
