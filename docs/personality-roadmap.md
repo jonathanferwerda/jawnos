@@ -6,8 +6,8 @@ expressed affect; initiation optional, silent-mode-safe, and learned.
 **Built:** slice 1 — the `TheJawn` composer and its four injection points (`t/763`) — slice 2's
 face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's versioned persona
 record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
-time-of-day feeds, the expressed-affect wording, and first initiative (`TheJawnMood`,
-`t/768`–`t/771`). Still ahead: the learned check-in budget, helper/guardian grants, and the audits.
+time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissal budget, and first
+initiative (`TheJawnMood`, `t/768`–`t/771`). Still ahead: helper/guardian grants and the audits.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -289,8 +289,11 @@ wording and the face, not a prosody parameter.
 
 **Built (first cut).** The existing tick now speaks one content line from the active persona's
 agenda when the rest hint is silent, behind the same padlock, mute/silence and waking-window gates,
-one line per day, and the same cross-machine claim. The expressed-affect wording is built too (see
-"Affect" above). The learned acceptance/dismissal budget is still open.
+and the same cross-machine claim. Its daily count is the learned budget: **More like this** and
+**Less often** in the Health Mood panel raise or lower a house-wide cap (0–3), which expires back to
+one after two quiet weeks, so a dismissal can silence the line and an acceptance can allow one more.
+The rest hint itself stays once a day; a line past the first is the persona's agenda, stepping to
+its next entry. The expressed-affect wording is built too (see "Affect" above).
 
 ## The honesty floor (non-negotiable)
 
@@ -359,10 +362,11 @@ persona change; the persona block is asserted after the action contract.
    and doing line, a read-only monitor over `guide_turn`, and the draft/editor/preview/promote/revert
    flow; the `persona` table and `created_by`/`promoted_by` are in place (`t/772`). The helper and
    guardian grants are still open.
-4. **Affect and initiative. — built (first cut).** The mood state machine, the greeting and
+4. **Affect and initiative. — built.** The mood state machine, the greeting and
    time-of-day feeds, the locked/mute/silence gates, the Persona voice, the cloud mood options, the
-   expressed-affect wording, and the once-a-day agenda line are built (`TheJawnMood`,
-   `t/768`–`t/771`). Still open: the learned acceptance/dismissal budget.
+   expressed-affect wording, the learned acceptance/dismissal budget (More like this / Less often,
+   0–3 with a two-week expiry), and the agenda line are built (`TheJawnMood`,
+   `t/768`–`t/771`).
 5. **Boundaries and audits.** Charter enforcement tests, a nightly persona audit, the helper and
    guardian grants, and the human-handoff and dependency safeguards.
 

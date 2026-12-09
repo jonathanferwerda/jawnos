@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.5006 - persona: a learned budget for the unprompted line
 - v0.1.5005 - voice: stream TTS replies as they are synthesized
 - v0.1.5004 - test budget: size every suite from the box, not a fixed 8
 - v0.1.5003 - agentic mode: IDE agent surface, live subagents, explicit host

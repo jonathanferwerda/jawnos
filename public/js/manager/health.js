@@ -956,6 +956,20 @@ $(document).on('change', '#health_initiative_machine', function() {
 	});
 });
 
+// The learned budget for the unprompted line. The server returns the new daily
+// cap, which the number beside the buttons shows; a dismissal can reach zero.
+$(document).on('click', '#health_initiative_more', function() {
+	healthWellnessPost({ op: 'initiative_ack', value: 'accept' }, function(r) {
+		if (r && r.ok) { $('#health_initiative_budget').text(r.daily); }
+	});
+});
+
+$(document).on('click', '#health_initiative_less', function() {
+	healthWellnessPost({ op: 'initiative_ack', value: 'dismiss' }, function(r) {
+		if (r && r.ok) { $('#health_initiative_budget').text(r.daily); }
+	});
+});
+
 // The soft keyboard's microphone choice. The server normalises it and stores it
 // house-wide; the keyboard page reads it on its next render, so only the
 // returned value is echoed back here.

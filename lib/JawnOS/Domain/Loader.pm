@@ -241,7 +241,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthProjection' for qw(health_logic_proj
 # The Health initiative: the unprompted hint the Handbook's Today page carries
 # when the Health derivation suggests rest for that day. The hint itself only
 # reads; the once-a-day speaker tick writes the day marker and its claim.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative_hint health_initiative_speak_tick health_initiative_speaks_here _initiative_agenda_line _hint_lock_path _hint_lock_take _hint_lock_drop _hint_machine_id _hint_claim_parts _hint_claim_is_mine _hint_claim_settle);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::HealthInitiative' for qw(health_initiative_hint health_initiative_speak_tick health_initiative_speaks_here health_initiative_budget health_initiative_ack _initiative_budget_normalize _initiative_spoken_count _initiative_agenda_line _hint_lock_path _hint_lock_take _hint_lock_drop _hint_machine_id _hint_claim_parts _hint_claim_is_mine _hint_claim_settle);
 
 our $AUTOLOAD;
 sub AUTOLOAD {

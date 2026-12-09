@@ -89,6 +89,22 @@ like($help, qr/\bPromote\b/, 'the topic explains promotion');
 like($help, qr/\bRevert\b/, 'the topic explains reverting');
 like($help, qr/persona_editor\.js/, 'the topic claims the editor script');
 
+# The learned acceptance/dismissal budget is wired from the Mood panel to the
+# speaking tick: a control pair, the ack op, and the number they update.
+like($controller, qr/\$op eq 'initiative_ack'/, 'the controller handles the budget ack');
+like($controller, qr/health_initiative_ack/, 'the ack reaches the domain helper');
+like($template, qr/id="health_initiative_more"/, 'More like this is drawn');
+like($template, qr/id="health_initiative_less"/, 'Less often is drawn');
+like($template, qr/id="health_initiative_budget"/, 'the learned number is drawn');
+my $health_js = read_file("$root/public/js/manager/health.js");
+like($health_js, qr/#health_initiative_more.*?initiative_ack.*?'accept'/s,
+	'More like this records an acceptance');
+like($health_js, qr/#health_initiative_less.*?initiative_ack.*?'dismiss'/s,
+	'Less often records a dismissal');
+like($help, qr/Unprompted lines a day/, 'the topic explains the learned budget');
+like($help, qr/More like this/, 'the topic names More like this');
+like($help, qr/Less often/, 'the topic names Less often');
+
 # ---------------------------------------------------------------- behaviour
 # Load the real definitions before the local stubs below, or a later module
 # load would replace the stub.

@@ -214,8 +214,8 @@ for my $label ( ['None', 'none'], ['Always', 'always'], ['Soft keyboard', 'keybo
 	like($tpl, qr/<option value="\Q$value\E">.*?subs::ui\('\Q$text\E'\)/s,
 		"the selector offers $text");
 }
-like($tpl, qr/subs::ui\('Speak the rest hint once a day'\)/,
-	'the checkbox is labelled to speak the rest hint once a day');
+like($tpl, qr/subs::ui\('Speak the rest hint'\)/,
+	'the checkbox is labelled to speak the rest hint');
 like($tpl, qr/id="health_prosody_sources_json"/,
 	'the current selection reaches the page as JSON');
 
@@ -276,7 +276,7 @@ my $topics = read_file("$root/perl/help/topics_apps.pl");
 my ($health_topic) = $topics =~ /(\$topic\{'health'\} = \{.*?\n\t\};)/s;
 ok(defined $health_topic, 'the health help topic is present');
 for my $word ('None', 'Always', 'Soft keyboard', 'Guide and associate',
-	'Recordings', 'Calls', 'Other', 'once a day')
+	'Recordings', 'Calls', 'Other', 'Unprompted lines a day', 'More like this', 'Less often')
 {
 	like($health_topic // '', qr/\Q$word\E/, "the help topic names $word");
 }

@@ -10,7 +10,7 @@ package subs;
 # seam: when it is a hash the hint is read from it and no database is touched.
 use strict;
 use warnings;
-use Mojo::JSON qw(decode_json);
+use Mojo::JSON qw(decode_json encode_json);
 use Fcntl qw(:flock O_CREAT O_RDWR);
 use File::Spec;
 
@@ -191,7 +191,7 @@ sub _hint_claim_settle {
 # empty or malformed array says nothing - never a synthesized "just checking
 # in" - and a non-string entry is skipped rather than spoken as a reference.
 sub _initiative_agenda_line {
-	my ($day) = @_;
+	my ($day, $offset) = @_;
 	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_agenda', device => 'all' }) };
 	return '' unless defined $raw && !ref $raw && length $raw;
 	my $agenda = eval { decode_json($raw) };
@@ -199,8 +199,132 @@ sub _initiative_agenda_line {
 	my $num = defined $day && !ref $day ? "$day" : '';
 	$num =~ s/\D//g;
 	$num = 0 unless length $num;
-	my $line = $agenda->[ $num % scalar(@$agenda) ];
+	# A second line in the same day steps to the next agenda entry, so a learned
+	# budget adds content rather than repeating the same sentence.
+	my $skip = (defined $offset && !ref $offset && "$offset" =~ /^\s*\d+\s*$/) ? int($offset) : 0;
+	my $line = $agenda->[ ($num + $skip) % scalar(@$agenda) ];
 	return (defined $line && !ref $line && length $line) ? "$line" : '';
+}
+
+# The learned daily budget: how many unprompted lines the house may say in a
+# day. It starts at one (the old once-a-day behaviour); an acceptance raises it
+# by one, a dismissal lowers it by one, both bounded 0..3, and either expires
+# back to one after two weeks without feedback. A dismissal can silence the line
+# entirely and an acceptance can allow one more, so the cadence is learned rather
+# than scheduled. It is a house-wide setting, so a Health window on any machine
+# tunes the machine that speaks.
+my $BUDGET_BASE = 1;
+my $BUDGET_MAX = 3;
+my $BUDGET_LIFETIME_MS = 14 * 24 * 3600 * 1000;
+
+my $initiative_number = sub {
+	my ($value) = @_;
+	return undef unless defined $value && !ref $value;
+	return undef unless "$value" =~ /^\s*\d+(?:\.\d+)?\s*$/;
+	return $value + 0;
+};
+
+# Read a stored budget. An absent, malformed or expired row is the base of one
+# line a day, never a permanent silence: the expiry is what keeps either a
+# generous or a grudging day from sticking forever.
+sub _initiative_budget_normalize {
+	my ($raw, $now) = @_;
+	my $moment = $initiative_number->($now);
+	$moment = 0 unless defined $moment;
+	my $budget = {
+		daily => $BUDGET_BASE,
+		until => 0,
+		accepts => 0,
+		dismissals => 0,
+		active => 0,
+	};
+	return $budget unless defined $raw && !ref $raw && length $raw;
+	my $data = eval { decode_json($raw) };
+	return $budget unless ref $data eq 'HASH';
+	my $daily = $initiative_number->($data->{'daily'});
+	my $until = $initiative_number->($data->{'until'});
+	my $accepts = $initiative_number->($data->{'accepts'});
+	my $dismissals = $initiative_number->($data->{'dismissals'});
+	$daily = $BUDGET_BASE unless defined $daily;
+	$until = 0 unless defined $until;
+	$accepts = 0 unless defined $accepts;
+	$dismissals = 0 unless defined $dismissals;
+	$daily = int($daily);
+	$daily = 0 if $daily < 0;
+	$daily = $BUDGET_MAX if $daily > $BUDGET_MAX;
+	my $active = ($until > 0 && $moment < $until) ? 1 : 0;
+	return {
+		daily => $active ? $daily : $BUDGET_BASE,
+		until => $until,
+		accepts => $accepts,
+		dismissals => $dismissals,
+		active => $active,
+	};
+}
+
+# The budget in force now. A read that dies is the base, so a bad row or a
+# missing database can never silence an enabled line.
+sub health_initiative_budget {
+	my ($now) = @_;
+	$now = &subs::rightNow() unless defined $initiative_number->($now);
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_budget', device => 'all' }) };
+	return _initiative_budget_normalize($raw, $now);
+}
+
+# Record the person's verdict on the line: 'accept' raises the daily cap and
+# 'dismiss' lowers it, both refreshing the expiry. Returns the budget now in
+# force; a bad verdict or a failed write says so rather than changing anything.
+sub health_initiative_ack {
+	my ($verdict, $now) = @_;
+	my $kind = (defined $verdict && !ref $verdict) ? lc "$verdict" : '';
+	return { ok => 0, error => 'bad verdict' } unless $kind eq 'accept' || $kind eq 'dismiss';
+	$now = &subs::rightNow() unless defined $initiative_number->($now);
+	my $moment = $initiative_number->($now);
+	$moment = 0 unless defined $moment;
+	my $current = &health_initiative_budget($moment);
+	my $daily = $current->{'daily'} + ($kind eq 'accept' ? 1 : -1);
+	$daily = 0 if $daily < 0;
+	$daily = $BUDGET_MAX if $daily > $BUDGET_MAX;
+	my $next = {
+		daily => $daily,
+		until => $moment + $BUDGET_LIFETIME_MS,
+		accepts => $current->{'accepts'} + ($kind eq 'accept' ? 1 : 0),
+		dismissals => $current->{'dismissals'} + ($kind eq 'dismiss' ? 1 : 0),
+	};
+	my $json = eval { encode_json($next) };
+	return { ok => 0, error => 'could not encode the budget' } unless defined $json;
+	my $written = eval {
+		&subs::setting_setter({ app => 'health', setting => 'initiative_budget', device => 'all', value => $json });
+		1;
+	};
+	return { ok => 0, error => 'could not save the budget' } unless $written;
+	return {
+		ok => 1,
+		daily => $daily,
+		until => $next->{'until'},
+		accepts => $next->{'accepts'},
+		dismissals => $next->{'dismissals'},
+		active => 1,
+	};
+}
+
+# How many unprompted lines the day has already carried. The count row is the
+# learned-budget form; the older plain day marker is read as one, so a house that
+# upgrades mid-day does not repeat a line it already heard.
+sub _initiative_spoken_count {
+	my ($day) = @_;
+	my $key = (defined $day && !ref $day) ? "$day" : '';
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_spoken_count', device => 'all' }) };
+	if (defined $raw && !ref $raw && length $raw) {
+		my $data = eval { decode_json($raw) };
+		if (ref $data eq 'HASH' && defined $data->{'day'} && !ref $data->{'day'} && "$data->{'day'}" eq $key) {
+			my $count = $initiative_number->($data->{'count'});
+			return int($count) if defined $count;
+		}
+	}
+	my $legacy = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_spoken_day', device => 'all' }) };
+	return 1 if length $key && defined $legacy && !ref $legacy && $legacy eq $key;
+	return 0;
 }
 
 # The house's one unprompted spoken turn: while Health derives a resting hint,
@@ -293,14 +417,19 @@ sub health_initiative_speak_tick {
 		return 0 unless $lt[2] >= $SPEAK_FROM_HOUR && $lt[2] < $SPEAK_UNTIL_HOUR;
 
 		my $day = &subs::day_key($now);
-		my $spoken = eval { &subs::setting_grabber({ app => 'health', setting => 'initiative_spoken_day', device => 'all' }) };
-		return 0 if defined $spoken && $spoken eq $day;
+		# The learned daily budget decides how many unprompted lines this day may
+		# carry. A learned zero is the person's own "less often": stay silent.
+		my $budget = &health_initiative_budget($now);
+		my $daily = $budget->{'daily'};
+		return 0 if $daily <= 0;
+		my $spoken_count = &_initiative_spoken_count($day);
+		return 0 if $spoken_count >= $daily;
 
 		# The rest hint is the Health card's own turn; only its switch asks for it.
-		# When it yields words they win. Otherwise the persona may speak one agenda
-		# line for the day, and only when its own switch is on.
+		# It stays once a day even under a learned budget, so it is not repeated;
+		# the extra lines past the first are the persona's agenda.
 		my $line = '';
-		if ($health_on) {
+		if ($health_on && $spoken_count < 1) {
 			my $hint = eval {
 				&health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key });
 			};
@@ -309,7 +438,7 @@ sub health_initiative_speak_tick {
 				$line = $hint->{'text'};
 			}
 		}
-		$line = &_initiative_agenda_line($day) if !length $line && $persona_on;
+		$line = &_initiative_agenda_line($day, $spoken_count) if !length $line && $persona_on;
 		return 0 unless length $line;
 
 		# The house-wide claim, staked before the words are spoken. Settings reach
@@ -328,13 +457,14 @@ sub health_initiative_speak_tick {
 		return 0 unless defined $seen_day && $seen_day eq $day && &_hint_claim_is_mine($seen_machine);
 
 		# Mark the day only after the speaker accepted the words; a failed speak
-		# is retried on the next slot. Clearing the claim on a failed speak lets
-		# the next tick stake the day again instead of yielding to a stale claim.
+		# is retried on the next slot. The count carries the learned budget; the
+		# plain day marker stays for an older reader and a mid-day upgrade.
 		unless (eval { &subs::say_it($line); 1 }) {
 			eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => '' }) };
 			return 0;
 		}
 
+		eval { &subs::setting_setter({ app => 'health', setting => 'initiative_spoken_count', device => 'all', value => encode_json({ day => $day, count => $spoken_count + 1 }) }) };
 		eval { &subs::setting_setter({ app => 'health', setting => 'initiative_spoken_day', device => 'all', value => $day }) };
 		return 1;
 	};

@@ -431,8 +431,13 @@
 		</div>
 		<label class="health_source_toggle" for="health_initiative_voice">
 			<input type="checkbox" id="health_initiative_voice"<% if ($initiative_voice) { %> checked<% } %>>
-			<%= &subs::ui('Speak the rest hint once a day') %>
+			<%= &subs::ui('Speak the rest hint') %>
 		</label>
+		<div class="health_source_pick">
+			<span class="health_note"><%= &subs::ui('Unprompted lines a day') %>: <span id="health_initiative_budget"><%= ref $initiative_budget eq 'HASH' ? $initiative_budget->{daily} : 1 %></span></span>
+			<button type="button" class="health_action" id="health_initiative_more"><%= &subs::ui('More like this') %></button>
+			<button type="button" class="health_action" id="health_initiative_less"><%= &subs::ui('Less often') %></button>
+		</div>
 		<div class="health_source_pick">
 			<label for="health_initiative_machine"><%= &subs::ui('Machine that speaks the rest hint') %></label>
 			<select id="health_initiative_machine" class="health_input">

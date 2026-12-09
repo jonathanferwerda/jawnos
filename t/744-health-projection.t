@@ -144,6 +144,7 @@ my %body = (
 	prosody_summary => { n => 1, mean_rms => 0.18, low => 0 },
 	prosody_sources => [qw(keyboard guide recording call other)],
 	initiative_voice => 1,
+	initiative_budget => { daily => 1 },
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',
 	dictate_mic => 'auto',

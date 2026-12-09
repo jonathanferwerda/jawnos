@@ -320,6 +320,7 @@ sub action_92311 {
 		# The Mood panel's source selector and the once-a-day spoken hint switch.
 		prosody_sources => ($permissive ? _health_prosody_sources_current() : [ @health_prosody_source_ids ]),
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
+		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
 		dictate_mic => ($permissive ? &subs::health_dictate_mic() : 'auto'),
@@ -717,6 +718,13 @@ sub action_92331 {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'initiative_voice', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The learned budget: "More like this" raises the daily cap, "Less often"
+	# lowers it, and the house-wide row it writes is read by the speaking tick.
+	if ($op eq 'initiative_ack') {
+		my $res = &subs::health_initiative_ack($c->param('value') || '', &subs::rightNow());
+		$c->render(json => $res);
 		return;
 	}
 	if ($op eq 'initiative_voice_machine') {

@@ -117,6 +117,10 @@ like($brain_body,
 unless (defined &subs::provides) { require JawnOS::Domain::Loader }
 ok(subs::provides('the_jawn_mood_hour_bias'), 'the hour bias is registered');
 ok(subs::provides('health_initiative_speak_tick'), 'the tick is registered');
+ok(subs::provides('health_initiative_budget'), 'the learned budget read is registered');
+ok(subs::provides('health_initiative_ack'), 'the learned budget ack is registered');
+ok(subs::provides('_initiative_budget_normalize'), 'the budget normalizer is registered');
+ok(subs::provides('_initiative_spoken_count'), 'the day count is registered');
 ok(subs::provides('_initiative_agenda_line'), 'the agenda picker is registered');
 
 # ================================================== C. the persona initiative
@@ -296,6 +300,97 @@ sub house_utc {
 	$health_on->();
 	is($tick->($NOW_TEN), 0, 'the health switch alone with no hint is silent');
 	is(scalar @SAID, 0, 'and says nothing');
+
+	# ================================== D. the learned acceptance/dismissal budget
+
+	# A normalized read: absent is one a day, a stored row clamps, and an expired
+	# row is the base again rather than a permanent silence or a permanent nag.
+	my $none = subs::_initiative_budget_normalize(undef, $NOW_TEN);
+	is($none->{'daily'}, 1, 'no budget reads as one a day');
+	is($none->{'active'}, 0, 'no budget is not active');
+
+	my $stored = JSON::PP::encode_json({ daily => 5, until => $NOW_TEN + 100000, accepts => 2, dismissals => 1 });
+	my $busy = subs::_initiative_budget_normalize($stored, $NOW_TEN);
+	is($busy->{'daily'}, 3, 'a stored daily is clamped to three');
+	is($busy->{'active'}, 1, 'a future expiry is active');
+	is($busy->{'accepts'}, 2, 'the accept count is read');
+	is($busy->{'dismissals'}, 1, 'the dismissal count is read');
+
+	my $expired = subs::_initiative_budget_normalize(JSON::PP::encode_json({ daily => 2, until => $NOW_TEN - 1 }), $NOW_TEN);
+	is($expired->{'daily'}, 1, 'an expired budget reads as one a day');
+	is($expired->{'active'}, 0, 'an expired budget is not active');
+
+	# An acceptance raises the cap and sets an expiry; a dismissal lowers it.
+	reset_world();
+	my $acc = subs::health_initiative_ack('accept', $NOW_TEN);
+	is($acc->{'ok'}, 1, 'an acceptance is recorded');
+	is($acc->{'daily'}, 2, 'an acceptance raises the daily cap');
+	my $saved = $SETTINGS{ settings_key('health', 'initiative_budget', 'all') };
+	ok(defined $saved, 'the budget is saved house-wide');
+	my $decoded = eval { JSON::PP::decode_json($saved) } || {};
+	is($decoded->{'daily'}, 2, 'the saved row carries the new cap');
+	ok(($decoded->{'until'} || 0) > $NOW_TEN, 'the saved row carries a future expiry');
+	is($decoded->{'accepts'}, 1, 'the accept is counted');
+
+	my $dis = subs::health_initiative_ack('dismiss', $NOW_TEN);
+	is($dis->{'daily'}, 1, 'a dismissal lowers the cap');
+	my $bad = subs::health_initiative_ack('maybe', $NOW_TEN);
+	is($bad->{'ok'}, 0, 'an unknown verdict changes nothing');
+	my $down = subs::health_initiative_ack('dismiss', $NOW_TEN);
+	is($down->{'daily'}, 0, 'a second dismissal reaches zero');
+	my $floor = subs::health_initiative_ack('dismiss', $NOW_TEN);
+	is($floor->{'daily'}, 0, 'a dismissal cannot go below zero');
+
+	# A learned zero silences the line even when its switch is on.
+	reset_world();
+	$persona_on->();
+	$agenda_set->();
+	set_setting('health', 'initiative_budget', 'all', JSON::PP::encode_json({ daily => 0, until => $NOW_TEN + 100000 }));
+	is($tick->($NOW_TEN), 0, 'a learned zero says nothing');
+	is(scalar @SAID, 0, 'and invents no line');
+
+	# A learned two allows two lines in the day, then stops. The second line steps
+	# to the next agenda entry rather than repeating the first.
+	reset_world();
+	$persona_on->();
+	$agenda_set->();
+	set_setting('health', 'initiative_budget', 'all', JSON::PP::encode_json({ daily => 2, until => $NOW_TEN + 100000 }));
+	is($tick->($NOW_TEN), 1, 'the first line of a learned two speaks');
+	is($tick->($NOW_TEN), 1, 'the second line of a learned two speaks');
+	is($tick->($NOW_TEN), 0, 'the third line is over the budget');
+	is(scalar @SAID, 2, 'exactly two lines were said');
+	is($SAID[0], $AGENDA[0], 'the first line is the day\'s agenda entry');
+	is($SAID[1], $AGENDA[1], 'the second line steps to the next entry');
+	is(subs::_initiative_agenda_line($DAY, 1), $AGENDA[1], 'the picker reads the step');
+
+	# The rest hint is a once-a-day nudge even under a learned two: the second
+	# line is the persona's agenda, never the same hint again.
+	reset_world();
+	$health_on->();
+	$persona_on->();
+	$agenda_set->();
+	$HINT = { ok => 1, app => 'health', day => $DAY, text => "You've sounded flat today - want to log it?" };
+	set_setting('health', 'initiative_budget', 'all', JSON::PP::encode_json({ daily => 2, until => $NOW_TEN + 100000 }));
+	is($tick->($NOW_TEN), 1, 'the rest hint speaks on the first line');
+	is($tick->($NOW_TEN), 1, 'a second line speaks under a learned two');
+	is($SAID[0], $HINT->{'text'}, 'the first line is the rest hint');
+	is($SAID[1], $AGENDA[1], 'the second line is the next agenda entry, not the hint again');
+	is(scalar @HINT_CALLS, 1, 'the rest hint is asked for only once a day');
+
+	# An expired budget is the base of one a day again.
+	reset_world();
+	$persona_on->();
+	$agenda_set->();
+	set_setting('health', 'initiative_budget', 'all', JSON::PP::encode_json({ daily => 3, until => $NOW_TEN - 1 }));
+	is($tick->($NOW_TEN), 1, 'an expired budget still speaks once');
+	is($tick->($NOW_TEN), 0, 'and only once');
+
+	# A plain day marker from an older house counts as one line.
+	reset_world();
+	$persona_on->();
+	$agenda_set->();
+	set_setting('health', 'initiative_spoken_day', 'all', $DAY);
+	is($tick->($NOW_TEN), 0, 'a legacy day marker still suppresses the line');
 }
 
 done_testing();
