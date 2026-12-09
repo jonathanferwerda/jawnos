@@ -30,7 +30,7 @@ my @firmware;
 for my $dir (glob("$root/jp/*/"), "$root/jt/", "$root/jw/") {
 	push @firmware, glob("$dir*.ino");
 }
-is(scalar @firmware, 40, 'the three firmware trees were read');
+is(scalar @firmware, 41, 'the three firmware trees were read');
 
 my @insecure = grep {
 	my $text = scalar read_file($_);

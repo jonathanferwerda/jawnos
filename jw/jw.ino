@@ -42,7 +42,7 @@
 #include "fonts/clock_font_72.c"
 
 // JawnWatch index: the original jw.ino was split into ordered parts
-// (jw_01_*.ino .. jw_15_*.ino). PlatformIO concatenates them after this index
+// (jw_01_*.ino .. jw_16_*.ino). PlatformIO concatenates them after this index
 // in sorted order, so the body is unchanged. setup()/loop() forward to the
 // original bodies, renamed jawn_setup()/jawn_loop() in jw_03_setup.ino and
 // jw_04_loop.ino.

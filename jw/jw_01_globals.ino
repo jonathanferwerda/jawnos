@@ -32,6 +32,9 @@ static void com_stream_begin(long ts);
 static void com_stream_feed(const int16_t *s, int n);
 static bool com_stream_end();
 static void com_stream_abort();
+// The IR blaster's BLE entry point lives in jw_16_ir.ino; loop2 dispatches to
+// it before the Arduino preprocessor would otherwise have seen the definition.
+void jw_ir_handle(JSONVar &m);
 
 // lv_label_set_text() frees and reallocates the label's text and invalidates the
 // area even when the text is identical, and the loop calls the face writers on

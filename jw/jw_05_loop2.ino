@@ -516,6 +516,11 @@ void loop2(void * pvParameters) {
               Serial.printf("[say] audio part %d%s (%u chars)\n", seq, last ? " last" : "", (unsigned)a.length());
             }
           }
+          else if (btMsg.hasOwnProperty("type") && String((const char *)btMsg["type"]) == "ir") {
+            // the watch is the house's IR blaster: send on GPIO 2 and answer
+            // over this same link (jw_16_ir.ino)
+            jw_ir_handle(btMsg);
+          }
         }
         }
       }

@@ -49,3 +49,30 @@ unstaged build means an OTA sends the previous firmware.
   for received packets in the deck's Radio tab, and re-arms receive after a send. The radio is
   band-specific (LilyGo 433/868/915 SKUs): the Chat → LoRa band dropdown is not a hardware
   selector, so the band must match the board.
+
+## Watch IR blaster
+
+The T-Watch S3 can drive the house's IR appliances. Its emitter is **GPIO 2** (`jw/jw_16_ir.ino`;
+LilyGoLib's `IR_SEND` comes from the 2020 V3 header as 13, so the sketch names its own pin). A phone or
+laptop writes one JSON message to the watch's existing BLE RX characteristic and reads the reply on the
+TX characteristic (`ble_send`, the same `ir_result` path every other watch message uses).
+
+```json
+{"type":"ir","protocol":"NEC","address":0,"command":0,"bits":32,"repeats":1}
+{"type":"ir","raw":"9000,4500,560,560,1690,560,...","khz":38}
+```
+
+- **NEC** builds the frame from `address`, `command`, `bits` (1-32, default 32) and `repeats` (1-10).
+  An 8-bit address and command carry their complements; wider values pack `address | (command << 16)`.
+  Each extra repeat sends the NEC repeat frame (9 ms / 2.25 ms / 560 us).
+- **raw** is the alarm clock's learned form: comma-separated microsecond legs, mark first, alternating.
+  `khz` is the carrier (default 38; 0 disables it). The frame is bounded (1024 legs, 1.5 s), so a bad
+  code is refused instead of holding the radio.
+- The reply is `{"type":"ir_result","ok":1,"edt":"watch","protocol":"NEC","symbols":34,"khz":38}`,
+  or `ok:0` with a named `error` (`bad_raw`, `bad_protocol`, `too_long`, `tx_failed`, `no_mem`).
+- Sending runs on the ESP32 RMT peripheral on GPIO 2; nothing busy-waits the carrier. The staged image
+  is built with `perl scripts/stage_firmware.pl --build --bump --target watch --from origin/working`.
+
+The house's remote store (`lib/JawnOS/Domain/Remotes.pm`) still talks to microcontroller boards over
+`component:"ir"` websocket/HTTP frames; it is not the BLE shape above, and wiring the watch into that
+store or the Stage driver is a separate change.
