@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4956 - fix(persona): use the cursor variable in the face demo
+- office: register office_app in the house app list
 - v0.1.4955 - office: keep the preview app off the office inventory id
 - v0.1.4954 - guide_turn: record the speaker's person id
 - v0.1.4953 - theme: finish the --ink sweep and guard the template tree

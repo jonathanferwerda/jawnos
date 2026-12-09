@@ -56,7 +56,7 @@
 			border-radius: 999px;
 			background: var(--panel);
 			color: var(--ink);
-			cursor: pointer;
+			cursor: var(--jawnos-cursor-pointer, pointer);
 		}
 		.persona_demo_moods button.is_on {
 			background: var(--accent);
