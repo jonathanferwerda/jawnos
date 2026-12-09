@@ -19,7 +19,14 @@ function backgroundPrinter(appts,respons) {
 	var hold = (typeof window !== 'undefined') ? window.displayWallpaperHold : null;
 	if (hold && hold.pick && Date.now() < hold.until) {
 		var incoming = specs.wallpaper ? specs.wallpaper['value'] : '';
-		if (incoming !== hold.value) { specs = { wallpaper: hold.pick }; }
+		if (incoming !== hold.value) {
+			// Write the held pick into the payload itself, not just a local copy:
+			// a full poll that lands while the hold is on would otherwise replace
+			// the payload with the old picture, and the next timeline pan (or the
+			// hold's expiry) would paint it back.
+			specs.wallpaper = hold.pick;
+			if (appts && appts['__specs']) { appts['__specs']['wallpaper'] = hold.pick; }
+		}
 		else { window.displayWallpaperHold = null; }
 	}
 	var source = backgroundSource(specs);
@@ -27,51 +34,82 @@ function backgroundPrinter(appts,respons) {
 	// the canvas has to be on screen before it can be measured - a hidden
 	// canvas measures 0 wide, and a 0 wide canvas never shows the picture
 	$('#background').show();
-	var width = $('#background').width();
-	var height = $(window).height();
-	// Assigning width/height clears the backing store even when the number is
-	// unchanged, so only do it when the size really moved. The same-picture
-	// check below must see the previous pixels intact; resizing first blanked
-	// the backdrop and then returned without redrawing.
-	if (canvas.width != width) { canvas.width = width; }
-	if (canvas.height != height) { canvas.height = height; }
 
 	// plain: clear the backdrop so the desk's own paint (under it) shows, and
 	// forget the last picture so a switch back to one draws fresh pixels
 	if (source && source.kind == 'plain') {
 		currentBackground = '';
+		backgroundCanvasSize(canvas, false);
 		ctx.clearRect(0, 0, canvas.width, canvas.height);
 		return;
 	}
 
-	var key = source && source.url ? (source.url + ':' + width + 'x' + height) : '';
-	if (source && source.url) {
-		// same picture at the same size? leave the pixels alone
-		if (currentBackground == key) { return; }
-		currentBackground = key;
-
-		var opacity = (source.opacity != null && source.opacity !== '')
-			? source.opacity : localStorage.getItem('background_images_opacity');
-		$('#background').css({ 'opacity': opacity });
-		var img = new Image;
-		img.onload = function(){
-			// A landscape still carries no stored dimensions; the image's own
-			// natural size is what a cover-fit needs, so hand that over.
-			var info = source.info;
-			if (!info || !info['width'] || !info['height']) {
-				info = { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
-			}
-			backgroundDraw(ctx, img, info, canvas);
-		};
-		// if the file cannot be fetched, the page still gets its backdrop
-		img.onerror = function(){
-			backgroundFallback(ctx, appts, respons, canvas);
-		};
-		img.src = source.url;
-	}
-	else {
+	if (!(source && source.url)) {
+		currentBackground = '';
 		backgroundFallback(ctx, appts, respons, canvas);
+		return;
 	}
+
+	// A picture is drawn at the screen's real resolution: the CSS box is
+	// measured in CSS pixels and the backing store is that box times
+	// devicePixelRatio, so a high-DPI phone never stretches a CSS-pixel bitmap
+	// (a vector wallpaper is likewise rasterized at the real size, where before
+	// the browser upscaled it). The key names the pixels we want and is checked
+	// BEFORE any resize: assigning width/height clears the store, and a
+	// same-picture poll - or a picture whose fallback is already drawn - must
+	// leave the pixels alone. Only the size that really moved is assigned.
+	var width = $('#background').width();
+	var height = $(window).height();
+	var dpr = backgroundPixelRatio();
+	var key = source.url + ':' + Math.round(width * dpr) + 'x' + Math.round(height * dpr);
+	// same picture at the same size? leave the pixels alone
+	if (currentBackground == key) { return; }
+	currentBackground = key;
+
+	backgroundCanvasSize(canvas, true);
+
+	var opacity = (source.opacity != null && source.opacity !== '')
+		? source.opacity : localStorage.getItem('background_images_opacity');
+	$('#background').css({ 'opacity': opacity });
+	var img = new Image;
+	img.onload = function(){
+		// A landscape still carries no stored dimensions; the image's own
+		// natural size is what a cover-fit needs, so hand that over.
+		var info = source.info;
+		if (!info || !info['width'] || !info['height']) {
+			info = { width: img.naturalWidth || img.width, height: img.naturalHeight || img.height };
+		}
+		backgroundDraw(ctx, img, info, canvas);
+	};
+	// if the file cannot be fetched, the page still gets its backdrop
+	img.onerror = function(){
+		backgroundFallback(ctx, appts, respons, canvas);
+	};
+	img.src = source.url;
+}
+
+// The screen's pixel ratio, never less than one. A device can report 0 in an
+// odd webview; the backdrop must still measure and draw.
+function backgroundPixelRatio() {
+	var dpr = (typeof window !== 'undefined' && window.devicePixelRatio) || 1;
+	return (dpr > 0) ? dpr : 1;
+}
+
+// Size the backdrop canvas. A picture asks for device pixels so it is crisp on
+// a high-DPI screen; the header/rail fallback asks for CSS pixels because it
+// paints in CSS units. The CSS box is measured as always, and its height is
+// pinned inline: the height attribute is also the element's intrinsic CSS
+// height, so a DPR-scaled backing store would otherwise double the page. Only a
+// real size change is assigned - width/height assignment clears the store.
+function backgroundCanvasSize(canvas, device_pixels) {
+	var width = $('#background').width();
+	var height = $(window).height();
+	var scale = device_pixels ? backgroundPixelRatio() : 1;
+	var backing_width = Math.round(width * scale);
+	var backing_height = Math.round(height * scale);
+	if (canvas.width != backing_width) { canvas.width = backing_width; }
+	if (canvas.height != backing_height) { canvas.height = backing_height; }
+	if (canvas.style && canvas.style.height !== (height + 'px')) { canvas.style.height = height + 'px'; }
 }
 
 // Turn the server's pick into what this file draws. A landscape is a static
@@ -133,8 +171,8 @@ function backgroundDraw(ctx, img, info, canvas) {
 
 function backgroundFallback(ctx, appts, respons, canvas) {
 	canvas = canvas || document.getElementById('background');
-	canvas.width = $('#background').width();
-	canvas.height = $(window).height();
+	// the fallback paints the header and rail in CSS units
+	backgroundCanvasSize(canvas, false);
 	headerPrinter(ctx, appts, 'background');
 	clotheslineHanger(respons ? respons.clothesline : undefined);
 }

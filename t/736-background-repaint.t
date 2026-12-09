@@ -30,5 +30,11 @@ is($result->{'d2'}, $result->{'d1'}, 'and does not redraw it');
 cmp_ok($result->{'c3'}, '>', $result->{'c2'}, 'a different picture clears again');
 cmp_ok($result->{'d3'}, '>', $result->{'d2'}, 'and redraws');
 is($result->{'held_src'}, '/held.jpg', 'a held pick wins over an old in-flight answer');
+is($result->{'held_value'}, 'landscape:held',
+	'and is written into the payload a timeline pan repaints from');
+is_deeply($result->{'backing'}, { width => 800, height => 600 },
+	'a picture is drawn at device-pixel resolution (2x the CSS box)');
+is($result->{'css_height'}, '300px',
+	'and the CSS box stays at the viewport height');
 
 done_testing();

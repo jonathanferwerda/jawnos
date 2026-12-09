@@ -1,13 +1,15 @@
 # Wallpaper photographs - attribution
 
 Every photograph here is released under **CC0 1.0** or is in the
-**public domain**. Each was resized to 1600 px wide, stripped of metadata
-and re-encoded as JPEG (at most 300 KB); a 320 px thumbnail sits beside it
-for the Display picker. Attribution is not legally required for CC0 or
-public-domain material, but the author and source are recorded here anyway.
+**public domain**. Each was resized to the width its catalog row records
+(1600 px for the original set, wider for a restaged picture), stripped of
+metadata and re-encoded as JPEG within a per-image byte budget; a 320 px
+thumbnail sits beside it for the Display picker. Attribution is not legally
+required for CC0 or public-domain material, but the author and source are
+recorded here anyway.
 
 The catalog is generated and checked by `scripts/wallpaper_photos.pl`:
-`--check` validates every row, `--stage` adds one.
+`--check` validates every row, `--stage` adds one, `--restage` refreshes one.
 
 ## Buildings
 

@@ -42,10 +42,14 @@ foreach my $img (@images) {
 	my $path = "$dir/$file";
 	ok(-f $path, "$file exists");
 	next unless -f $path;
-	cmp_ok(-s $path, '<=', 300 * 1024, "$file is at most 300 KB");
+	my $want_bytes = (defined $img->{'max_bytes'} && $img->{'max_bytes'} =~ /^\d+$/ && $img->{'max_bytes'} > 0)
+		? $img->{'max_bytes'} : 300 * 1024;
+	cmp_ok(-s $path, '<=', $want_bytes, "$file is within its byte budget");
 	if ($have_identify) {
 		my $w = `identify -format '%w' "$path" 2>/dev/null`;
-		is($w, 1600, "$file is 1600 px wide");
+		my $want_width = (defined $img->{'width'} && $img->{'width'} =~ /^\d+$/ && $img->{'width'} > 0)
+			? $img->{'width'} : 1600;
+		is($w, $want_width, "$file is $want_width px wide");
 	}
 	my $thumb = $img->{'thumb'} // '';
 	ok(length($thumb) && -f "$dir/$thumb", "$file has a thumbnail");
@@ -97,5 +101,8 @@ my $code = -f $script ? read_file($script) : '';
 like($code, qr/--check/, 'the script checks the catalog');
 like($code, qr/--stage/, 'and stages one photograph');
 like($code, qr/--drop/, 'and can remove one');
+like($code, qr/--width/, 'and can stage a wider picture for a high-DPI phone');
+like($code, qr/--max-bytes/, 'with its own byte budget');
+like($code, qr/--restage/, 'and can restage an existing row at a higher width');
 
 done_testing();

@@ -235,6 +235,8 @@ like($timeshift_js, qr/backgroundPrinter\(response, response\)/,
 	'the nothing-new pass repaints the fresh pick instead of waiting for a full pass');
 my $wallpaper_js = read_file("$repo/public/js/manager/display/02_wallpaper.js");
 like($wallpaper_js, qr/displayWallpaperHold/, 'a pressed pick is held against an in-flight answer');
+like($wallpaper_js, qr/response\.appts\['__specs'\]\['wallpaper'\] = pick/,
+	'the optimistic pick is written into the live payload the timeline pan redraws from');
 like($wallpaper_js, qr/displayWallpaperOpenSelected/, 'the selected picture opens its group');
 like($printer, qr/displayWallpaperHold/, 'the painter prefers the held pick');
 

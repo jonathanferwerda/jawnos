@@ -77,6 +77,16 @@ function displayWallpaperApply(device, value) {
 		}
 		if (on) { $('#background').show(); }
 		displayWallpaperPaint(pick);
+		// Keep the view's own payload in step with the optimistic pick. Every pan
+		// over the timeline repaints the backdrop from response.appts.__specs,
+		// and the pan's merge keeps the drag's own specs, so a stale payload here
+		// was what put the previous picture back once the short hold expired.
+		if (typeof response !== 'undefined' && response && response.appts && response.appts['__specs']) {
+			response.appts['__specs']['wallpaper'] = pick;
+		}
+		if (typeof appts !== 'undefined' && appts && appts['__specs']) {
+			appts['__specs']['wallpaper'] = pick;
+		}
 		// Hold the pressed pick for a few seconds: an appointment poll already in
 		// flight may carry the previous picture and would otherwise repaint it.
 		if (typeof window !== 'undefined' && pick) {

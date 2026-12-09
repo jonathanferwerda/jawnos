@@ -35,8 +35,15 @@ my $DIR       = 'public/images/wallpapers/photos';
 my $MANIFEST  = "$DIR/manifest.json";
 my $ATTR      = "$DIR/ATTRIBUTION.md";
 my $URL_DIR   = '/images/wallpapers/photos/';
-my $MAX_BYTES = 300 * 1024;
-my $WIDTH     = 1600;
+# A staged picture is resized to $WIDTH and kept within $MAX_BYTES. Both are
+# per-run options: the 1600 px default is fine on a desktop, but a phone's
+# portrait cover-fit needs roughly 2400-3800 px, and the Commons originals these
+# are staged from are multi-megapixel. Each entry records the width and budget
+# it was staged at, so --check validates the file that is really on disk.
+use constant DEFAULT_WIDTH     => 1600;
+use constant DEFAULT_MAX_BYTES => 300 * 1024;
+my $MAX_BYTES = DEFAULT_MAX_BYTES;
+my $WIDTH     = DEFAULT_WIDTH;
 my $THUMB     = 320;
 
 my @CATEGORIES = qw(buildings people cityscapes underwater animals astronomy paintings cartoons technology);
@@ -46,6 +53,7 @@ my ($check, $stage, $commons, $file, $category, $slug, $title, $author,
     $license, $source, $tone, $force, $bg, $allow_license) =
     (0, 0, '', '', '', '', '', '', '', '', '', 0, 'white', '');
 my @drop;
+my @restage;
 for (my $i = 0; $i < @ARGV; $i++) {
 	my $a = $ARGV[$i];
 	if    ($a eq '--check') { $check = 1; next; }
@@ -63,14 +71,24 @@ for (my $i = 0; $i < @ARGV; $i++) {
 	elsif ($a eq '--drop') {
 		while (defined $ARGV[$i + 1] && $ARGV[$i + 1] !~ /^--/) { push @drop, $ARGV[++$i]; }
 	}
+	elsif ($a eq '--restage') {
+		while (defined $ARGV[$i + 1] && $ARGV[$i + 1] !~ /^--/) { push @restage, $ARGV[++$i]; }
+	}
+	elsif ($a eq '--max-bytes'   && defined $ARGV[$i + 1]) { $MAX_BYTES = $ARGV[++$i]; }
+	elsif ($a eq '--width'       && defined $ARGV[$i + 1]) { $WIDTH = $ARGV[++$i]; }
 	elsif ($a eq '--bg'            && defined $ARGV[$i + 1]) { $bg            = $ARGV[++$i]; }
 	elsif ($a eq '--allow-license' && defined $ARGV[$i + 1]) { $allow_license = $ARGV[++$i]; }
 	elsif ($a eq '--help' || $a eq '-h') { usage(); exit 0; }
 	else { die "unknown argument: $a\n"; }
 }
 
-usage() unless $check || $stage || @drop;
+die "--width must be a whole number of pixels from 320 up\n"
+	unless $WIDTH =~ /^\d+$/ && $WIDTH >= 320;
+die "--max-bytes must be a whole number of bytes from 51200 up\n"
+	unless $MAX_BYTES =~ /^\d+$/ && $MAX_BYTES >= 51200;
+usage() unless $check || $stage || @drop || @restage;
 exit(drop_photos()) if @drop;
+exit(restage_photos(@restage)) if @restage;
 exit(check_catalog()) if $check;
 exit(stage_photo());
 
@@ -78,10 +96,16 @@ sub usage {
 	print <<'TEXT';
 usage:
   perl scripts/wallpaper_photos.pl --check
-  perl scripts/wallpaper_photos.pl --stage --commons "File:Name.jpg" --category CATEGORY --slug SLUG [--tone light|dark]
-  perl scripts/wallpaper_photos.pl --stage --file PATH --category CATEGORY --slug SLUG --title T --author A --license CC0 --source URL
+  perl scripts/wallpaper_photos.pl --stage --commons "File:Name.jpg" --category CATEGORY --slug SLUG [--tone light|dark] [--width N] [--max-bytes N]
+  perl scripts/wallpaper_photos.pl --stage --file PATH --category CATEGORY --slug SLUG --title T --author A --license CC0 --source URL [--width N] [--max-bytes N]
+  perl scripts/wallpaper_photos.pl --restage FILE [FILE ...] [--width N] [--max-bytes N]
+  perl scripts/wallpaper_photos.pl --restage all
 
 categories: buildings people cityscapes underwater animals astronomy paintings cartoons technology
+
+--width      rendition width in pixels (default 1600); stage sharper pictures for a phone
+--max-bytes  per-picture byte budget (default 307200); raise it so a wider picture keeps its detail
+--restage    re-fetch an existing row's Commons source at --width, keeping its name
 TEXT
 }
 
@@ -187,6 +211,15 @@ sub uri_escape {
 	return $s;
 }
 
+# The reverse for a Commons description URL: percent escapes back to characters
+# and underscores back to the spaces the API's title uses.
+sub uri_unescape {
+	my $s = shift // '';
+	$s =~ s/%([0-9A-Fa-f]{2})/chr(hex($1))/ge;
+	$s =~ s/_/ /g;
+	return $s;
+}
+
 sub clean_text {
 	my ($s) = @_;
 	return '' unless defined $s;
@@ -273,39 +306,7 @@ sub stage_photo {
 	(my $thumb = $out) =~ s/\.jpg$/.thumb.jpg/;
 	make_path($DIR);
 
-	# Resize, orient and strip metadata. A photo is flattened onto a chosen
-	# background so a transparent PNG cannot turn into a black band.
-	my $q = 82;
-	my $bytes = 0;
-	for (;;) {
-		run('magick', $file,
-			'-auto-orient', '-background', $bg, '-alpha', 'remove', '-alpha', 'off',
-			'-colorspace', 'sRGB', '-resize', "${WIDTH}x>", '-strip',
-			'-sampling-factor', '4:2:0', '-quality', $q, $out);
-		$bytes = -s $out || 0;
-		last if $bytes <= $MAX_BYTES;
-		$q -= 4;
-		if ($q < 40) {
-			# A very detailed frame can miss the budget even at q40. Let the
-			# JPEG encoder pick the quality that hits the cap; the width and
-			# the visible picture stay the same.
-			run('magick', $file,
-				'-auto-orient', '-background', $bg, '-alpha', 'remove', '-alpha', 'off',
-				'-colorspace', 'sRGB', '-resize', "${WIDTH}x>", '-strip',
-				'-sampling-factor', '4:2:0', '-quality', 70,
-				'-define', "jpeg:extent=$MAX_BYTES", $out);
-			$bytes = -s $out || 0;
-			last;
-		}
-	}
-	if ($bytes > $MAX_BYTES) { unlink $out; die "cannot bring $name under $MAX_BYTES bytes\n"; }
-	my $w = `identify -format '%w' "$out"`;
-	die "staged image is not ${WIDTH}px wide: $w\n" unless $w =~ /^\d+$/ && $w == $WIDTH;
-	run('magick', $out, '-resize', "${THUMB}x", '-strip', '-quality', 78, $thumb);
-
-	my $mean = `magick "$out" -colorspace Gray -format '%[fx:mean]' info:`;
-	chomp $mean;
-	$mean = 0 unless $mean =~ /^[0-9.]+$/;
+	my ($bytes, $w, $mean) = encode_photo($file, $out, $thumb);
 	$tone = lc $tone if length $tone;
 	die "--tone must be light or dark\n" if length $tone && $tone !~ /^(?:light|dark)$/;
 	$tone = $mean < 0.45 ? 'dark' : 'light' unless length $tone;
@@ -313,6 +314,8 @@ sub stage_photo {
 	my $entry = {
 		file     => $name,
 		thumb    => basename($thumb),
+		width    => $WIDTH + 0,
+		max_bytes => $MAX_BYTES + 0,
 		title    => $title,
 		author   => $author,
 		license  => $license,
@@ -329,6 +332,130 @@ sub stage_photo {
 	return 0;
 }
 
+# Resize, orient, strip and encode one picture to $out with a thumbnail beside
+# it, within $MAX_BYTES. A photo is flattened onto a chosen background so a
+# transparent PNG cannot turn into a black band. Returns bytes, width, grey mean.
+sub encode_photo {
+	my ($input, $out, $thumb) = @_;
+	# Write beside the target and rename on success: a failed download or a
+	# resize that misses the width must never delete or half-write a picture
+	# that is already in the catalog (a restage overwrites in place).
+	my $tmp_out   = "$out.tmp$$";
+	my $tmp_thumb = "$thumb.tmp$$";
+	my ($bytes, $w) = (0, '');
+	my $ok = eval {
+		my $q = 82;
+		for (;;) {
+			run('magick', $input,
+				'-auto-orient', '-background', $bg, '-alpha', 'remove', '-alpha', 'off',
+				'-colorspace', 'sRGB', '-resize', "${WIDTH}x>", '-strip',
+				'-sampling-factor', '4:2:0', '-quality', $q, $tmp_out);
+			$bytes = -s $tmp_out || 0;
+			last if $bytes <= $MAX_BYTES;
+			$q -= 4;
+			if ($q < 40) {
+				# A very detailed frame can miss the budget even at q40. Let the
+				# JPEG encoder pick the quality that hits the cap; the width and
+				# the visible picture stay the same.
+				run('magick', $input,
+					'-auto-orient', '-background', $bg, '-alpha', 'remove', '-alpha', 'off',
+					'-colorspace', 'sRGB', '-resize', "${WIDTH}x>", '-strip',
+					'-sampling-factor', '4:2:0', '-quality', 70,
+					'-define', "jpeg:extent=$MAX_BYTES", $tmp_out);
+				$bytes = -s $tmp_out || 0;
+				last;
+			}
+		}
+		die "cannot bring $out under $MAX_BYTES bytes\n" if $bytes > $MAX_BYTES;
+		$w = `identify -format '%w' "$tmp_out"`;
+		die "staged image is not ${WIDTH}px wide: $w\n" unless $w =~ /^\d+$/ && $w == $WIDTH;
+		run('magick', $tmp_out, '-resize', "${THUMB}x", '-strip', '-quality', 78, $tmp_thumb);
+		1;
+	};
+	unless ($ok) {
+		my $error = $@ || 'encode failed';
+		unlink($tmp_out);
+		unlink($tmp_thumb);
+		die $error;
+	}
+	my $mean = `magick "$tmp_out" -colorspace Gray -format '%[fx:mean]' info:`;
+	chomp $mean;
+	$mean = 0 unless $mean =~ /^[0-9.]+$/;
+	rename($tmp_out, $out) or do { unlink($tmp_out); unlink($tmp_thumb); die "rename $tmp_out -> $out: $!"; };
+	rename($tmp_thumb, $thumb) or do { unlink($tmp_thumb); die "rename $tmp_thumb -> $thumb: $!"; };
+	return ($bytes, $w, $mean);
+}
+
+# Re-fetch and re-encode rows that are already in the catalog, keeping their
+# file name and metadata. This is how a phone-sharp catalog is made: the Commons
+# originals these pictures are staged from are multi-megapixel, so
+# `--restage all --width 2560 --max-bytes 700000` restages the shipped set in
+# place instead of appending new rows. One bad source is reported and skipped.
+sub restage_photos {
+	my @names = @_;
+	my $manifest = read_json($MANIFEST);
+	my @images = ref $manifest->{'images'} eq 'ARRAY' ? @{ $manifest->{'images'} } : ();
+	my @todo;
+	if (@names == 1 && $names[0] eq 'all') {
+		@todo = @images;
+	}
+	else {
+		my %by = map { ($_->{'file'} // '') => $_ } @images;
+		foreach my $name (@names) {
+			die "--restage: no catalog row named $name\n" unless $by{$name};
+			push @todo, $by{$name};
+		}
+	}
+	die "--restage needs a catalog file name (or 'all')\n" unless @todo;
+	my $ua = ua();
+	my @failed;
+	foreach my $entry (@todo) {
+		my $name = $entry->{'file'} // '';
+		my $ok = eval { restage_one($ua, $entry); 1 };
+		unless ($ok) {
+			my $error = $@ || 'unknown error';
+			chomp $error;
+			push @failed, "$name: $error";
+			print STDERR "restage failed: $name: $error\n";
+		}
+	}
+	write_json($MANIFEST, $manifest);
+	write_attribution($manifest);
+	if (@failed) {
+		print STDERR "restage: " . scalar(@failed) . " row(s) failed; the rest are updated\n";
+		return 1;
+	}
+	return 0;
+}
+
+sub restage_one {
+	my ($ua, $entry) = @_;
+	my $name = $entry->{'file'} // '';
+	my $source = $entry->{'source'} // '';
+	die "restaging needs an https Commons source URL\n"
+		unless $source =~ m{^https?://commons\.wikimedia\.org/wiki/File:};
+	(my $title = $source) =~ s{^.*/wiki/}{};
+	$title = uri_unescape($title);
+	my $meta = commons_meta($ua, $title);
+	my $temp = File::Temp->new(SUFFIX => '.img', TMPDIR => 1);
+	my $tx = $ua->get($meta->{'url'});
+	die "download failed: " . ($tx->res->code // '?') . "\n" unless $tx->res->is_success;
+	open(my $fh, '>:raw', $temp->filename) or die "write " . $temp->filename . ": $!";
+	print $fh $tx->res->body;
+	close $fh;
+	my $tmp_name = $temp->filename;
+	my $src_w = `identify -format '%w' "$tmp_name"`;
+	die "source is " . ($src_w || '?') . " px, narrower than $WIDTH\n"
+		unless $src_w =~ /^\d+$/ && $src_w >= $WIDTH;
+	my $out = "$DIR/$name";
+	(my $thumb = $out) =~ s/\.jpg$/.thumb.jpg/;
+	my ($bytes, $w, $mean) = encode_photo($tmp_name, $out, $thumb);
+	$entry->{'thumb'} = basename($thumb);
+	$entry->{'width'} = $w + 0;
+	$entry->{'max_bytes'} = $MAX_BYTES + 0;
+	printf "restaged %s at %d px (%d KB, mean %.3f)\n", $name, $w, int($bytes / 1024), $mean;
+}
+
 sub write_attribution {
 	my ($manifest) = @_;
 	my %by = map { $_ => [] } @CATEGORIES;
@@ -340,12 +467,14 @@ sub write_attribution {
 	open(my $fh, '>:encoding(UTF-8)', $ATTR) or die "write $ATTR: $!";
 	print $fh "# Wallpaper photographs - attribution\n\n";
 	print $fh "Every photograph here is released under **CC0 1.0** or is in the\n";
-	print $fh "**public domain**. Each was resized to 1600 px wide, stripped of metadata\n";
-	print $fh "and re-encoded as JPEG (at most 300 KB); a 320 px thumbnail sits beside it\n";
-	print $fh "for the Display picker. Attribution is not legally required for CC0 or\n";
-	print $fh "public-domain material, but the author and source are recorded here anyway.\n\n";
+	print $fh "**public domain**. Each was resized to the width its catalog row records\n";
+	print $fh "(1600 px for the original set, wider for a restaged picture), stripped of\n";
+	print $fh "metadata and re-encoded as JPEG within a per-image byte budget; a 320 px\n";
+	print $fh "thumbnail sits beside it for the Display picker. Attribution is not legally\n";
+	print $fh "required for CC0 or public-domain material, but the author and source are\n";
+	print $fh "recorded here anyway.\n\n";
 	print $fh "The catalog is generated and checked by `scripts/wallpaper_photos.pl`:\n";
-	print $fh "`--check` validates every row, `--stage` adds one.\n\n";
+	print $fh "`--check` validates every row, `--stage` adds one, `--restage` refreshes one.\n\n";
 	my $first = 1;
 	foreach my $category (@CATEGORIES) {
 		my @list = sort { ($a->{'file'} // '') cmp ($b->{'file'} // '') } @{ $by{$category} };
@@ -393,9 +522,13 @@ sub check_catalog {
 			unless ($img->{'license'} // '') =~ /^(?:CC0|PD|Public\s*Domain)/i;
 		my $path = "$DIR/$file";
 		unless (-f $path) { push @errors, "$file: missing"; next; }
-		push @errors, "$file: over 300 KB" if (-s $path) > $MAX_BYTES;
+		my $want_bytes = (defined $img->{'max_bytes'} && $img->{'max_bytes'} =~ /^\d+$/ && $img->{'max_bytes'} > 0)
+			? $img->{'max_bytes'} : DEFAULT_MAX_BYTES;
+		push @errors, "$file: over " . int($want_bytes / 1024) . " KB" if (-s $path) > $want_bytes;
 		my $w = `identify -format '%w' "$path" 2>/dev/null`;
-		push @errors, "$file: not 1600 px wide" unless $w =~ /^\d+$/ && $w == $WIDTH;
+		my $want_width = (defined $img->{'width'} && $img->{'width'} =~ /^\d+$/ && $img->{'width'} > 0)
+			? $img->{'width'} : DEFAULT_WIDTH;
+		push @errors, "$file: not ${want_width} px wide" unless $w =~ /^\d+$/ && $w == $want_width;
 		push @errors, "$file: missing thumbnail $thumb"
 			unless length($thumb) && -f "$DIR/$thumb";
 		push @errors, "$file: not credited in ATTRIBUTION.md"

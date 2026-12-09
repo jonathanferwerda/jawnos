@@ -18,8 +18,10 @@ const ctx = {
 	clearRect() { clears++; },
 	drawImage() { draws++; }
 };
-const canvas = { width: 0, height: 0, getContext() { return ctx; } };
-const windowRef = {};
+const canvas = { width: 0, height: 0, style: {}, getContext() { return ctx; } };
+// A phone reports a pixel ratio above one; the picture path must size the
+// backing store in device pixels while pinning the CSS box to the viewport.
+const windowRef = { devicePixelRatio: 2 };
 function jq(sel) {
 	if (sel === windowRef) { return { height: () => 300 }; }
 	return { show() {}, width: () => 400, height: () => 300, css() {} };
@@ -56,6 +58,12 @@ windowRef.displayWallpaperHold = {
 	pick: { kind: 'landscape', url: '/held.jpg', opacity: 1, value: 'landscape:held' },
 	until: Date.now() + 60000
 };
-sandbox.backgroundPrinter({ __specs: { wallpaper: { kind: 'landscape', url: '/old.jpg', opacity: 1, value: 'landscape:old' } } }, {});
+const held_payload = { __specs: { wallpaper: { kind: 'landscape', url: '/old.jpg', opacity: 1, value: 'landscape:old' } } };
+sandbox.backgroundPrinter(held_payload, {});
 const held_src = sources.length ? sources[sources.length - 1] : null;
-console.log(JSON.stringify({ c1, d1, c2, d2, c3: clears, d3: draws, held_src }));
+console.log(JSON.stringify({
+	c1, d1, c2, d2, c3: clears, d3: draws, held_src,
+	held_value: held_payload.__specs.wallpaper.value,
+	backing: { width: canvas.width, height: canvas.height },
+	css_height: canvas.style.height
+}));

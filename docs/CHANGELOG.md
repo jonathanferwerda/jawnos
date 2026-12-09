@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4975 - wallpaper: render at device resolution, keep the pick across a timeline pan, and ship sharper photos
 - v0.1.4974 - clothesline: show the newest hung heads in the audit
 - clothesline: keep the heads the rail actually hung
 - clothesline: place the wave by the clock, not the walk
