@@ -872,6 +872,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4839** | Stage page, `stage/run_scene`, access/voice/help/start-menu wiring. |
 | **v0.1.4841** | Structured named-play result; a refused nested step now fails. |
 | **v0.1.4846** | `JawnOS::Stage::Store` and `Runner`: settings-backed scenes/modes/runs and real first steps. |
+| **v0.1.4913** | Stage page GUI: Run/Edit/Delete, a scene editor with ordered steps, and a device editor with driver fields. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
