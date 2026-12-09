@@ -578,6 +578,23 @@ function assistantRestoreConversation(name) {
 	return assistantOpenPanel(panel);
 }
 
+// The Guide bar wears the Help app's own window colour. It comes from the same
+// jawnos_app_colours map the window press preview uses, so it is the title bar
+// the Help window itself would paint, with that map's dark counterpart riding
+// alongside for a dark desk. The template keeps the theme's window surface as
+// the fallback for a page without the map.
+function assistantBarPaint(panel) {
+	var bar = $(panel).find('.assistant_header').first();
+	if (!bar.length) { return; }
+	var colours = (typeof jawnos_app_colours != 'undefined' && jawnos_app_colours) ? jawnos_app_colours['help'] : null;
+	if (!colours || !colours.colour) { return; }
+	var el = bar[0];
+	el.style.backgroundColor = colours.colour;
+	el.style.color = colours.ink || '';
+	el.style.setProperty('--appt-dark', colours.dark || colours.colour);
+	el.style.setProperty('--appt-dark-ink', colours.dark_ink || colours.ink || '');
+}
+
 // The window is armed once per panel: it drags by its header, and every panel
 // wears the same classes, so one arm covers the ones spawned later too.
 function assistantInitializer() {
@@ -592,6 +609,7 @@ function assistantInitializer() {
 	}
 	$('.assistant_view:not([drag_armed])').each(function () {
 		var panel = $(this);
+		assistantBarPaint(panel);
 		panel.attr('drag_armed', '1');
 		var dragFrom = null;
 		var dragFromTile = null;

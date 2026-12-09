@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4940 - guide: paint the associate bar with the Help window's theme colour
 - v0.1.4939 - guide: give associates a window top bar and a window's drag range
 - v0.1.4938 - readings: key the repeated rows by their own id
 - v0.1.4937 - guide: use the window controls and share the window z order

@@ -12,8 +12,9 @@
 #            leaves the thread, pile and half in place. The associate lives in
 #            #browser with the windows, so a free one shares their z order and a
 #            window press can cover it again. Its bar is a window top_navbar in
-#            the theme accent, and its drag crosses the desk edges like a
-#            window's rather than pinning the whole panel inside the glass.
+#            the Help window's own theme colour, and its drag crosses the desk
+#            edges like a window's rather than pinning the whole panel inside
+#            the glass.
 #            Static only: no browser.
 
 use strict;
@@ -131,8 +132,16 @@ like($help, qr/a press on its bar walks it to the foot of its pile/,
 # ------------------------------------------- its own bar, a window's range
 like($template, qr/class="assistant_header top_navbar"/,
 	'the associate bar is a window top bar');
-like($template, qr/background-color:var\(--accent, #3b7ddd\);color:var\(--accent-ink, #fff\)/,
-	'the bar takes its own accent colour');
+like($template, qr/data-appt-tint="yes"/,
+	'the bar takes the themed light and dark pair');
+like($template, qr/background-color:var\(--window, var\(--panel\)\);color:var\(--ink\)/,
+	'and falls back to the theme window surface');
+like($manager, qr/function assistantBarPaint\(panel\)/,
+	'the bar is painted from the app colour map');
+like($manager, qr/jawnos_app_colours[\s\S]*?\['help'\]/,
+	'from the Help window\'s own colour');
+like($manager, qr/setProperty\('--appt-dark', colours\.dark \|\| colours\.colour\)/,
+	'with the dark counterpart a window carries');
 like($template, qr/top:var\(--navbar_h, 36px\)/,
 	'the chat starts under the window bar');
 like($template, qr/class="navbar_buttons"/,
@@ -149,8 +158,8 @@ like($window_events, qr/on\('contextmenu', '\.wind > \.top_navbar'/,
 	'the window menu stays on window bars');
 like($window_events, qr/jawnosContextMenuOn\('\.wind > \.top_navbar'\)/,
 	'and so does the long-press menu');
-like($help, qr/own top bar is the window/,
-	'the agents topic names the window top bar');
+like($help, qr/own top bar is the Help window/,
+	'the agents topic names the Help window top bar');
 like($help, qr/minimize and close controls/,
 	'the agents topic names the window controls');
 like($help, qr/joins a pile and takes a half of the screen like a window/,
