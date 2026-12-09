@@ -1,4 +1,5 @@
 # tests-for: .githooks/pre-push scripts/perl_env.sh
+# suite: exclusive
 # covers:    the pre-push hook runs the guard through scripts/perl_env.sh - the
 #            interpreter ./jawn's shebang names and the app's local::lib on
 #            PERL5LIB - so a module the app can load is not reported missing;

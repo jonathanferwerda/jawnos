@@ -1,4 +1,5 @@
 # tests-for: scripts/jawn-bt lib/JawnOS/Domain/Ble2.pm lib/JawnOS/Ble/Drain.pm lib/JawnOS/Ble/Guard.pm lib/JawnOS/Ble/Ring.pm
+# suite: slots 2
 # covers:    the BLE listener drains a burst of events in one linear pass. Removing
 #           each line with s/^(.*?)\n// copied the whole remaining buffer, so a
 #           burst that ended with one large event was quadratic: a phone spent

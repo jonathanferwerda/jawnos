@@ -3,6 +3,7 @@
 #            "missing" rather than fail, must name a missing toolchain instead of a shell error, and
 #            must stage a binary that runs the null device and passes the crate's own tests.
 # suite: nightly
+# suite: exclusive
 
 use strict;
 use warnings;
@@ -115,8 +116,10 @@ sub cargo_target_dir {
 	return tempdir( CLEANUP => 1 );
 }
 
-# Two jobs for the crate build: the suite already runs six jobs on this box, and
-# an unbounded cargo build starves the other tests (and itself) under load.
+# The crate build and its four test targets spawn a process tree the shared pool
+# cannot account for, so this whole file runs exclusive: it owns the box after the
+# parallel phase instead of starving a sibling. The env caps still keep the build
+# and libtest inside a sane budget.
 sub cargo_jobs {
 	my $jobs = $ENV{'JAWNOS_CARGO_JOBS'} // 2;
 	return $jobs =~ /^\d+$/ && $jobs > 0 ? $jobs : 2;
@@ -131,6 +134,7 @@ SKIP: {
 	copy_tree( "$root/engine", "$dir/engine" );
 	local $ENV{'CARGO_TARGET_DIR'} = $ware;
 	local $ENV{'CARGO_BUILD_JOBS'} = cargo_jobs();
+	local $ENV{'RUST_TEST_THREADS'} = cargo_jobs();
 
 	my ( $status, $out, $err ) = run_in($dir);
 	is( $status, 0, 'the engine builds' ) or diag( $out . $err );

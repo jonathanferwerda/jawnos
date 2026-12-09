@@ -6,7 +6,8 @@
 #   perl scripts/land_status.pl --id 00000007
 #   perl scripts/land_status.pl --branch agent/pen
 #   perl scripts/land_status.pl --id 7 --wait --timeout 60
-#   perl scripts/land_status.pl --stats          measured waits and suite times
+#   perl scripts/land_status.pl --stats          measured waits, suite times, red rate
+#   perl scripts/land_status.pl --stats --json   the same numbers as one JSON object
 #   perl scripts/land_status.pl --refused         every refused ticket, with its why
 #   perl scripts/land_status.pl --refused --check exit 1 when one is waiting
 #   perl scripts/land_status.pl --all             every ticket, terminal ones included
@@ -90,7 +91,7 @@ if (!$root) {
 my $dir = LandQueue::queue_dir($common);
 
 if ($opt{'stats'}) {
-	stats($dir);
+	stats($dir, $opt{'json'});
 	exit 0;
 }
 
@@ -202,6 +203,24 @@ sub print_ticket {
 	if (ref $t->{'result'} eq 'HASH' && length($t->{'result'}{'message'} // '')) {
 		print '  result: ', $t->{'result'}{'message'}, "\n";
 	}
+	# The suite output the refusal kept: TIMEOUT, boot and assertion detail an
+	# agent needs without opening the whole run. Cap it so a huge log stays a line.
+	if (ref $t->{'result'} eq 'HASH' && length($t->{'result'}{'excerpt'} // '')) {
+		my @lines = split /\n/, $t->{'result'}{'excerpt'};
+		my $cut = 0;
+		if (@lines > 40) {
+			@lines = @lines[0 .. 39];
+			$cut = 1;
+		}
+		my $text = join("\n", @lines);
+		if (length $text > 4000) {
+			$text = substr($text, 0, 4000);
+			$cut = 1;
+		}
+		print "  excerpt:\n";
+		print "    $_\n" for split /\n/, $text;
+		print "    ... (truncated)\n" if $cut;
+	}
 	if (ref $t->{'warden'} eq 'HASH') {
 		print '  warden: ', ($t->{'warden'}{'state'} // '?'), ' - ', ($t->{'warden'}{'detail'} // ''), "\n";
 		print '  warden worktree: ', $t->{'warden'}{'worktree'}, "\n"
@@ -234,12 +253,16 @@ sub print_queue {
 }
 
 sub stats {
-	my ($dir) = @_;
+	my ($dir, $as_json) = @_;
 	my $events = LandQueue::events($dir);
 	my (@waits, @suites, @sizes);
 	my %result;
+	my ($waves, $red) = (0, 0);
+	my (%fail, %push, $have_push);
 	for my $e (@$events) {
 		if (($e->{'event'} // '') eq 'wave') {
+			$waves++;
+			$red++ if ($e->{'result'} // '') eq 'red';
 			push @suites, $e->{'suite_ms'} if defined $e->{'suite_ms'};
 			push @sizes,  $e->{'size'}     if defined $e->{'size'};
 			$result{$e->{'result'} // 'unknown'}++;
@@ -247,14 +270,60 @@ sub stats {
 		elsif (($e->{'event'} // '') eq 'landed' && defined $e->{'wait_s'}) {
 			push @waits, $e->{'wait_s'};
 		}
+		# A wave now names why a push was refused; old events carry only result.
+		if (defined $e->{'push_class'} && !ref $e->{'push_class'}) {
+			$have_push = 1;
+			$push{ $e->{'push_class'} }++;
+		}
+		# Refused waves keep the suite output in excerpt, push_message or message.
+		# Count the test files it names so the flake and the real failure separate.
+		for my $k (qw(excerpt push_message message)) {
+			my $text = $e->{$k};
+			next unless defined $text && !ref $text;
+			$fail{$1}++ while $text =~ m{(t/\d+[-\w.]*\.t)}g;
+		}
 	}
-	print 'waves: ', scalar(@suites), "\n";
+	my @top = sort { $fail{$b} <=> $fail{$a} || $a cmp $b } keys %fail;
+	@top = @top[0 .. 9] if @top > 10;
+	my $red_rate = $waves ? sprintf('%.1f', 100 * $red / $waves) + 0 : undef;
+
+	if ($as_json) {
+		my %out = (
+			waves => $waves,
+			red   => $red,
+			(defined $red_rate ? (red_rate => $red_rate) : ()),
+			results => \%result,
+			wait => (@waits ? {
+				p50 => LandQueue::percentile(\@waits, 0.5) + 0,
+				p95 => LandQueue::percentile(\@waits, 0.95) + 0,
+			} : undef),
+			suite => (@suites ? {
+				p50 => LandQueue::percentile(\@suites, 0.5) / 1000,
+				p95 => LandQueue::percentile(\@suites, 0.95) / 1000,
+			} : undef),
+			wave_size => [ sort { $a <=> $b } @sizes ],
+		);
+		$out{'push_classes'} = { map { $_ => ($push{$_} // 0) } qw(trunk guard network other) }
+			if $have_push;
+		$out{'top_failing'} = [ map { { test => $_, count => $fail{$_} } } @top ] if @top;
+		print JSON::PP->new->canonical->encode(\%out), "\n";
+		return;
+	}
+
+	print 'waves: ', $waves, "\n";
+	printf "red rate: %.1f%% (%d/%d waves)\n", $red_rate, $red, $waves if $waves;
 	print 'results: ', join(', ', map { "$_ $result{$_}" } sort keys %result), "\n" if %result;
 	print 'wait (s): p50 ', fmt(LandQueue::percentile(\@waits, 0.5)),
 		'  p95 ', fmt(LandQueue::percentile(\@waits, 0.95)), "\n" if @waits;
 	print 'suite (s): p50 ', fmt(LandQueue::percentile(\@suites, 0.5) / 1000),
 		'  p95 ', fmt(LandQueue::percentile(\@suites, 0.95) / 1000), "\n" if @suites;
 	print 'wave size: ', join(', ', sort { $a <=> $b } @sizes), "\n" if @sizes;
+	print 'push classes: ', join(', ', map { "$_ " . ($push{$_} // 0) } qw(trunk guard network other)), "\n"
+		if $have_push;
+	if (@top) {
+		print "top failing tests:\n";
+		printf "  %3d  %s\n", $fail{$_}, $_ for @top;
+	}
 }
 
 sub fmt {
@@ -277,7 +346,7 @@ sub usage {
 	print STDERR <<'USAGE';
 land_status.pl - what is in the landing queue
   perl scripts/land_status.pl [--id ID | --branch B] [--wait] [--timeout 60]
-                              [--stats] [--json]
+                              [--stats [--json]] [--json]
                               [--refused [--check] | --all]
                               [--authority HOST] [--authority-root PATH]
                               [--authority-port 8022]

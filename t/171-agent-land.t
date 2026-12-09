@@ -1,8 +1,9 @@
 # tests-for: scripts/agent_land.pl
 # suite: exclusive
 # covers:    the lander - the cross-worktree lock, the rebase, the suite gate, the
-#           bump and subject rewrite, the fast-forward-only push, and moving the
-#           primary checkout the dev server runs from
+#           bump and subject rewrite, the fast-forward-only push, generated-file
+#           conflicts taken from the trunk, and moving the primary checkout the
+#           dev server runs from
 
 use strict;
 use warnings;
@@ -446,6 +447,36 @@ subtest 'the VERSION hunk is taken from the trunk and re-bumped' => sub {
 
 	my (undef, $subject) = git($f->{'primary'}, 'log', '-1', '--format=%s', 'origin/main');
 	is($subject, 'v0.2.1 - add a note', 'the trunk copy won and the bump moved past it');
+	is(read_file("$f->{'primary'}/VERSION"), "0.2.1\n", 'VERSION is the trunk number, bumped once');
+};
+
+subtest 'a generated index conflict is taken from the trunk and refreshed' => sub {
+	my $f = fixture(generated => 1);
+
+	# The trunk moves both shared generated files while the agent works.
+	write_file("$f->{'primary'}/VERSION", "0.2.0\n");
+	write_file("$f->{'primary'}/qa/coding_night/agent-index.md", "trunk index\n");
+	git($f->{'primary'}, 'add', '--', 'VERSION', 'qa/coding_night/agent-index.md');
+	git($f->{'primary'}, 'commit', '-m', 'v0.2.0 - trunk moves');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+
+	# The branch edits the same generated files, so the rebase conflicts on both.
+	write_file("$f->{'wt'}/VERSION", "0.1.9\n");
+	write_file("$f->{'wt'}/qa/coding_night/agent-index.md", "branch index\n");
+	write_file("$f->{'wt'}/note.txt", "a\n");
+	git($f->{'wt'}, 'add', '--', 'VERSION', 'qa/coding_night/agent-index.md', 'note.txt');
+	my ($cc, $co) = git($f->{'wt'}, 'commit', '-m', 'v0.1.9 - add a note');
+	die "commit: $co" if $cc != 0;
+
+	my ($rc, $out) = land($f);
+	is($rc, 0, 'the landing still succeeds') or diag($out);
+	like($out, qr/refreshing the generated agent index/,
+		'it refreshes the generated files after taking the trunk copies');
+
+	my (undef, $subject) = git($f->{'primary'}, 'log', '-1', '--format=%s', 'origin/main');
+	is($subject, 'v0.2.1 - add a note', 'the trunk copy won and the bump moved past it');
+	my (undef, $index) = git($f->{'primary'}, 'show', 'origin/main:qa/coding_night/agent-index.md');
+	is($index, 'generated index', 'the regenerated index rides the landing tip');
 	is(read_file("$f->{'primary'}/VERSION"), "0.2.1\n", 'VERSION is the trunk number, bumped once');
 };
 

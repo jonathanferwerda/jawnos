@@ -14,9 +14,10 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # manual run and the timer cannot both rescue the same ticket. The suite job
 # count matches the landers' core-aware default (cores - 2 = six on this 8-core
 # box) and works with the primary checkout's older lander; the CPU quota matches.
+# The warden asks for the runner's reserved land role, so it is not nicened
+# below the agents that are waiting on the rescue.
 ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_warden.pl --once --max 1 --jobs 6 --trunk working
 # The suite is the slow part, and it shares the box with the coordinator.
-Nice=10
 CPUQuota=600%
 TimeoutStartSec=2h
 StandardOutput=journal

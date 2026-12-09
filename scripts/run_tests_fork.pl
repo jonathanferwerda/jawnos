@@ -38,17 +38,33 @@
 # A test that hangs must not hold the queue: the landing coordinator waits a
 # whole wave on one file, and an unbounded child is how a recursion in a test
 # grew to 8 GB and wedged ten agents (2026-12). Each child runs in its own
-# process group and is killed after --test-timeout seconds (default 600, 0
-# disables) and reported as TIMEOUT, so the suite fails fast instead of blocking.
+# process group and is killed after --test-timeout seconds and reported as
+# TIMEOUT, so the suite fails fast instead of blocking. Without an explicit
+# --test-timeout, --no-test-timeout or JAWNOS_TEST_TIMEOUT, the limit is per
+# test: ten times its recorded duration, clamped to 120..1800 s, or 600 s for a
+# test the hints do not know. --print-timeout <test> prints that number.
 #
 # `--slots N` (or JAWNOS_TEST_SLOTS) bounds how many test children every suite
-# on the box runs at once. Each child holds one slot for its whole life, and the
-# slots live in one per-user directory, so two agents iterating at the same time
-# share min(8, cores) children instead of each starting that many. A lone run on
-# an idle box is unchanged: the default capacity is the same count it already
-# used, and only overlapping runs share it. A suite started from inside a test
-# (t/43 runs this runner) sees JAWNOS_IN_SUITE and skips the pool, so nested runs
-# cannot deadlock on slots the outer suite is holding. `--no-pool` turns it off.
+# on the box runs at once. Each child holds its slot(s) for its whole life, and
+# the slots live in one per-user directory, so two agents iterating at the same
+# time share min(8, cores) children instead of each starting that many. A lone
+# run on an idle box is unchanged: the default capacity is the same count it
+# already used, and only overlapping runs share it. A suite started from inside
+# a test (t/43 runs this runner) sees JAWNOS_IN_SUITE and skips the pool, so
+# nested runs cannot deadlock on slots the outer suite is holding. `--no-pool`
+# turns it off.
+#
+# The lander and an iterating agent share that pool with different rights.
+# `--role land|iterate` (or JAWNOS_TEST_ROLE, default iterate) and `--reserve N`
+# (or JAWNOS_TEST_RESERVE, default 2 when the box has four cores or more) keep R
+# slots (`R = min(reserve, capacity - 1)`) that only the lander may lock, so an
+# agent holding every iterate slot still cannot starve a landing suite.
+#
+# A test may ask for more than one slot with `# suite: slots N` in its first 40
+# lines; the request is clamped to the pool, and the child holds all N for its
+# whole life (or runs unweighted without a pool). `# suite: exclusive` means all
+# the slots its role may lock, so a landing exclusive test really is alone while
+# an iterate one still yields the lander's reserve.
 #
 # `--nice N` (default 10, `--nice 0` disables) lowers each child's CPU priority
 # by N, so the editor, the manager and the websocket win while a suite runs. It
@@ -94,18 +110,27 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 # child is reaped, and say so when the two disagree.
 my $head_before = head_commit();
 
-my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool, $nice);
+my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool, $nice,
+	$role_opt, $reserve_opt, $print_timeout, $print_slots, $test_timeout_given);
 # A per-test wall-clock limit. 600 s is several times the slowest test on a
 # loaded box, so a legitimate run never reaches it; it is the backstop that turns
-# a hung child into a failure instead of a suite that never returns.
+# a hung child into a failure instead of a suite that never returns. An explicit
+# value (flag or environment) is an absolute override; otherwise the limit is
+# computed per test from its duration hint.
 my $test_timeout = (defined $ENV{'JAWNOS_TEST_TIMEOUT'} && $ENV{'JAWNOS_TEST_TIMEOUT'} =~ /^\d+$/)
 	? $ENV{'JAWNOS_TEST_TIMEOUT'} : 600;
+$test_timeout_given = 1
+	if defined $ENV{'JAWNOS_TEST_TIMEOUT'} && $ENV{'JAWNOS_TEST_TIMEOUT'} =~ /^\d+$/;
 GetOptions(
 	'jobs=s'        => \$jobs,
 	'slots=s'       => \$slots,
 	'nice=s'        => \$nice,
-	'test-timeout=s' => \$test_timeout,
-	'no-test-timeout' => sub { $test_timeout = 0 },
+	'role=s'        => \$role_opt,
+	'reserve=s'     => \$reserve_opt,
+	'print-timeout=s' => \$print_timeout,
+	'print-slots=s' => \$print_slots,
+	'test-timeout=s' => sub { $test_timeout = $_[1]; $test_timeout_given = 1 },
+	'no-test-timeout' => sub { $test_timeout = 0; $test_timeout_given = 1 },
 	'no-pool'       => \$no_pool,
 	'serial'        => sub { $serial = 1 },
 	'nightly'       => \$nightly,
@@ -139,6 +164,32 @@ if ($test_timeout !~ /^\d+$/) {
 	print STDERR "run_tests_fork: --test-timeout needs a number of seconds (0 disables)\n";
 	exit 2;
 }
+if (defined $role_opt && $role_opt !~ /^(?:land|iterate)$/) {
+	print STDERR "run_tests_fork: --role needs land or iterate\n";
+	exit 2;
+}
+my $role = defined $role_opt ? $role_opt
+	: (defined $ENV{'JAWNOS_TEST_ROLE'} && length $ENV{'JAWNOS_TEST_ROLE'})
+		? $ENV{'JAWNOS_TEST_ROLE'} : 'iterate';
+if ($role !~ /^(?:land|iterate)$/) {
+	print STDERR "run_tests_fork: JAWNOS_TEST_ROLE needs land or iterate\n";
+	exit 2;
+}
+if (defined $reserve_opt && $reserve_opt !~ /^\d+$/) {
+	print STDERR "run_tests_fork: --reserve needs a number of slots\n";
+	exit 2;
+}
+my $reserve;
+if (defined $reserve_opt) {
+	$reserve = $reserve_opt;
+}
+elsif (defined $ENV{'JAWNOS_TEST_RESERVE'} && length $ENV{'JAWNOS_TEST_RESERVE'}) {
+	if ($ENV{'JAWNOS_TEST_RESERVE'} !~ /^\d+$/) {
+		print STDERR "run_tests_fork: JAWNOS_TEST_RESERVE needs a number of slots\n";
+		exit 2;
+	}
+	$reserve = $ENV{'JAWNOS_TEST_RESERVE'};
+}
 $serial = 1 if defined $jobs && $jobs == 1;
 $jobs = 1 if $serial;
 
@@ -149,26 +200,55 @@ if (!defined $jobs) {
 	$jobs = 1 if $jobs < 1;
 }
 
+# --- role and reserved slots ------------------------------------------------
+# The pool's capacity is the same min(MAX_JOBS, cores) a lone suite already
+# used. The lander keeps R slots that only it may lock, so an agent holding
+# every iterate slot still leaves room for a landing wave. R is capped at
+# capacity - 1, which leaves at least one slot for iterate work.
+my $default_capacity = defined $cores ? $cores : 4;
+$default_capacity = $MAX_JOBS if $default_capacity > $MAX_JOBS;
+my $capacity = defined $slots ? $slots
+	: (defined $ENV{'JAWNOS_TEST_SLOTS'}
+		&& $ENV{'JAWNOS_TEST_SLOTS'} =~ /^\d+$/
+		&& $ENV{'JAWNOS_TEST_SLOTS'} > 0)
+		? $ENV{'JAWNOS_TEST_SLOTS'}
+		: $default_capacity;
+$capacity = 1 if $capacity < 1;
+
+$reserve = (defined $cores && $cores >= 4) ? 2 : 0 unless defined $reserve;
+my $reserved = $reserve < $capacity - 1 ? $reserve : $capacity - 1;
+$reserved = 0 if $reserved < 0;
+my $allowed_count = ($role eq 'iterate') ? $capacity - $reserved : $capacity;
+$allowed_count = 1 if $allowed_count < 1;
+
+# --- small observable helpers -----------------------------------------------
+# These print one number and exit before the pool, the boot, or any test runs.
+# t/43 uses them to pin the timeout and slot arithmetic without a timed run.
+if (defined $print_timeout) {
+	my $display = display_name($print_timeout);
+	my %h = read_hints();
+	my $seconds = $test_timeout_given
+		? $test_timeout
+		: per_test_timeout($h{$display});
+	print "$seconds\n";
+	exit 0;
+}
+if (defined $print_slots) {
+	print test_slot_need($print_slots), "\n";
+	exit 0;
+}
+
 # --- the shared slot pool ----------------------------------------------------
 # One per-user pool of slots, shared by every suite on the box. A child holds a
-# slot for its whole test, so a scoped run still interleaves with a full suite
-# as that suite's children finish. The default capacity is the same
-# min(MAX_JOBS, cores) a lone suite already used, so an idle box is no slower;
-# only overlapping runs share it. flock drops a slot when its holder dies, so a
-# killed runner cannot leak one. A nested run (a test starting this runner) sees
-# JAWNOS_IN_SUITE set by the child below and does not pool.
-my (@slot_fh, $pool_dir, $pool_capacity, $pool_on);
+# slot (or several, if its header asks) for its whole test, so a scoped run
+# still interleaves with a full suite as that suite's children finish. The
+# default capacity is the same min(MAX_JOBS, cores) a lone suite already used,
+# so an idle box is no slower; only overlapping runs share it. flock drops a
+# slot when its holder dies, so a killed runner cannot leak one. A nested run (a
+# test starting this runner) sees JAWNOS_IN_SUITE set by the child below and does
+# not pool; role and reserve are then no-ops.
+my (@slot_fh, %held_slot, $pool_dir, $pool_capacity, $pool_on);
 if (!$no_pool && !$ENV{'JAWNOS_IN_SUITE'}) {
-	my $default = defined $cores ? $cores : 4;
-	$default = $MAX_JOBS if $default > $MAX_JOBS;
-	my $capacity = defined $slots ? $slots
-		: (defined $ENV{'JAWNOS_TEST_SLOTS'}
-			&& $ENV{'JAWNOS_TEST_SLOTS'} =~ /^\d+$/
-			&& $ENV{'JAWNOS_TEST_SLOTS'} > 0)
-			? $ENV{'JAWNOS_TEST_SLOTS'}
-			: $default;
-	$capacity = 1 if $capacity < 1;
-
 	$pool_dir = test_slots_dir();
 	eval { make_path($pool_dir) };
 	if (-d $pool_dir) {
@@ -188,7 +268,7 @@ if (!$no_pool && !$ENV{'JAWNOS_IN_SUITE'}) {
 	print STDERR "run_tests_fork: the shared slot pool at $pool_dir is unavailable; running without it\n"
 		unless $pool_on;
 }
-my $limit = ($pool_on && $pool_capacity < $jobs) ? $pool_capacity : $jobs;
+my $limit = ($pool_on && $allowed_count < $jobs) ? $allowed_count : $jobs;
 
 # --- the test list -----------------------------------------------------------
 
@@ -325,6 +405,44 @@ sub is_exclusive {
 	return 0;
 }
 
+# A test may ask for several slots with `# suite: slots N` in its first 40
+# lines. N is clamped to the pool capacity; it is the number of distinct slot
+# files the child holds for its whole life.
+sub parse_slots {
+	my ($file) = @_;
+	open(my $fh, '<', $file) or return 1;
+	my $line_no = 0;
+	while (defined(my $line = <$fh>)) {
+		return $1 if $line =~ /^\s*#\s*suite:\s*slots\s+(\d+)\b/;
+		last if ++$line_no >= 40;
+	}
+	return 1;
+}
+
+# How many slots a run of this file asks for. An exclusive test means the whole
+# pool, so a landing exclusive test is really alone; the pool clamps the request
+# to the role's allowed slots when it acquires them.
+sub test_slot_need {
+	my ($file) = @_;
+	return $capacity if is_exclusive($file);
+	my $n = parse_slots($file);
+	$n = $capacity if $n > $capacity;
+	$n = 1 if $n < 1;
+	return $n;
+}
+
+# Ten times a test's recorded duration, clamped to 120..1800 s, or 600 s when
+# the hints do not know it. This is the per-test limit when no absolute
+# override was given.
+sub per_test_timeout {
+	my ($hint) = @_;
+	return 600 unless defined $hint && $hint =~ /^\d+(?:\.\d+)?$/ && $hint > 0;
+	my $seconds = int(10 * $hint);
+	$seconds = 120  if $seconds < 120;
+	$seconds = 1800 if $seconds > 1800;
+	return $seconds;
+}
+
 # Drain one batch. The file-scoped %running is the whole run's child table, so a
 # batch is finished only when its queue and every child are gone.
 sub run_batch {
@@ -332,9 +450,9 @@ sub run_batch {
 	my @queue = @batch;
 	while (@queue || keys %running) {
 		while (@queue && keys(%running) < $limit) {
-			my $slot = $pool_on ? acquire_slot() : undef;
-			last if $pool_on && !defined $slot;
-			start_test(shift @queue, $slot);
+			my $slots = $pool_on ? acquire_slots(test_slot_need($queue[0])) : undef;
+			last if $pool_on && !defined $slots;
+			start_test(shift @queue, $slots);
 		}
 
 		# No child of ours is running but tests remain: every slot is held by another
@@ -360,21 +478,20 @@ sub run_batch {
 			next;
 		}
 
-		# Nothing finished. Kill any child past its limit; escalate to KILL after
-		# a short grace so it can flush TAP and exit on its own.
-		if ($test_timeout > 0) {
-			my $now = time();
-			for my $child (sort keys %running) {
-				my $r = $running{$child};
-				if (!$r->{'timed_out'} && $now - $r->{'start'} >= $test_timeout) {
-					$r->{'timed_out'} = 1;
-					$r->{'kill_at'}   = $now;
-					signal_child($child, 'TERM');
-				}
-				elsif ($r->{'timed_out'} && !$r->{'killed'} && $now - $r->{'kill_at'} >= 5) {
-					$r->{'killed'} = 1;
-					signal_child($child, 'KILL');
-				}
+		# Nothing finished. Kill any child past its own limit; escalate to KILL
+		# after a short grace so it can flush TAP and exit on its own.
+		my $now = time();
+		for my $child (sort keys %running) {
+			my $r = $running{$child};
+			next unless ($r->{'timeout'} // 0) > 0;
+			if (!$r->{'timed_out'} && $now - $r->{'start'} >= $r->{'timeout'}) {
+				$r->{'timed_out'} = 1;
+				$r->{'kill_at'}   = $now;
+				signal_child($child, 'TERM');
+			}
+			elsif ($r->{'timed_out'} && !$r->{'killed'} && $now - $r->{'kill_at'} >= 5) {
+				$r->{'killed'} = 1;
+				signal_child($child, 'KILL');
 			}
 		}
 		sleep 0.05;
@@ -392,10 +509,17 @@ sub signal_child {
 	return;
 }
 
-sub start_test {
-	my ($test, $slot) = @_;
+sub display_name {
+	my ($test) = @_;
 	my $display = $test;
 	$display =~ s{^\Q$root\E/+}{};
+	return $display;
+}
+
+sub start_test {
+	my ($test, $slots) = @_;
+	my $display = display_name($test);
+	my $timeout = $test_timeout_given ? $test_timeout : per_test_timeout($hint{$display});
 
 	my ($fh, $tap) = tempfile('jawnos-tap-XXXXXX', TMPDIR => 1, UNLINK => 0);
 	close $fh;
@@ -467,14 +591,15 @@ sub start_test {
 		display => $display,
 		tap     => $tap,
 		start   => time(),
-		slot    => $slot,
+		timeout => $timeout,
+		slots   => $slots,
 	};
 	return;
 }
 
 sub finish_test {
 	my ($result, $status) = @_;
-	release_slot($result->{'slot'});
+	release_slots($result->{'slots'});
 	my $tap = slurp($result->{'tap'});
 	unlink $result->{'tap'};
 
@@ -522,7 +647,7 @@ sub failure_excerpt {
 	my ($result) = @_;
 	my $tap = $result->{'tap'} // '';
 	my $note = $result->{'timed_out'}
-		? "  (timed out after $test_timeout s; the child was killed)\n" : '';
+		? "  (timed out after " . ($result->{'timeout'} // $test_timeout) . " s; the child was killed)\n" : '';
 	my @lines = split /\n/, $tap;
 	unless (@lines) {
 		# Name how it ended, so the next silent death says which kind it was.
@@ -604,18 +729,41 @@ sub open_slot {
 	return $fh;
 }
 
-# The first slot that is free, or undef when another suite holds them all.
-sub acquire_slot {
-	for my $i (0 .. $#slot_fh) {
-		return $i if $slot_fh[$i] && flock($slot_fh[$i], LOCK_EX | LOCK_NB);
+# Acquire N distinct slots from the first allowed index, or all of them or
+# nothing: a child that needs four slots must not start with three. The request
+# is clamped to the role's allowed slots, so an iterate test that asks for more
+# than it may lock still runs instead of waiting forever. Any slot already taken
+# releases the ones this call acquired and the caller retries after a child ends.
+#
+# %held_slot tracks what this runner holds: flock on a descriptor this process
+# already locked succeeds again, so without it two children of one runner would
+# be handed the same slot.
+sub acquire_slots {
+	my ($n) = @_;
+	$n = $allowed_count if !defined $n || $n > $allowed_count;
+	$n = 1 if $n < 1;
+	my @got;
+	for my $i (0 .. $allowed_count - 1) {
+		next if $held_slot{$i};
+		next unless $slot_fh[$i];
+		if (flock($slot_fh[$i], LOCK_EX | LOCK_NB)) {
+			$held_slot{$i} = 1;
+			push @got, $i;
+			return \@got if @got == $n;
+		}
 	}
+	release_slots(\@got) if @got;
 	return undef;
 }
 
-sub release_slot {
-	my ($i) = @_;
-	return unless defined $i && $slot_fh[$i];
-	flock($slot_fh[$i], LOCK_UN);
+sub release_slots {
+	my ($slots) = @_;
+	return unless $slots;
+	for my $i (@$slots) {
+		next unless defined $i && $slot_fh[$i];
+		flock($slot_fh[$i], LOCK_UN);
+		delete $held_slot{$i};
+	}
 	return;
 }
 
@@ -669,10 +817,15 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
   --jobs N   run N test files at once (clamped to the core count by
              scripts/run_tests.pl; this script honours what it is given)
   --slots N  the shared pool's capacity (default min(8, cores))
+  --role R   land or iterate (default JAWNOS_TEST_ROLE, else iterate)
+  --reserve N  slots only the lander may lock (default 2 when cores >= 4)
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
-  --test-timeout N  kill a test that runs past N seconds (default 600;
-             0 or --no-test-timeout disables) and report it as TIMEOUT
+  --test-timeout N  kill a test that runs past N seconds (0 disables) and
+             report it as TIMEOUT; without an override the limit is ten times
+             the test's recorded duration, clamped to 120..1800 s, or 600 s
+  --print-timeout TEST  print the computed timeout for TEST and exit
+  --print-slots TEST    print the parsed slot count for TEST and exit
   --serial   run one file at a time
   --nightly  include `# suite: nightly` tests when expanding a directory
   -v         print each test's TAP

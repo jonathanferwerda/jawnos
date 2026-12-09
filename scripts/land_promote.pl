@@ -170,8 +170,17 @@ else {
 	}
 	$worktree_made = 1;
 
-	my ($src, $sout) = LandQueue::run_in($wt,
-		'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl", '--jobs', $opt{'jobs'}, '--nightly');
+	my $src;
+	my $sout;
+	{
+		# The promoter gated main; ask for the runner's reserved land role and leave
+		# the children at the caller's priority.
+		local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
+		my @role = LandQueue::suite_role_args("$wt/scripts/run_tests.pl");
+		($src, $sout) = LandQueue::run_in($wt,
+			'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
+			'--jobs', $opt{'jobs'}, '--nice', '0', @role, '--nightly');
+	}
 	write_file($log, $sout);
 	if ($src != 0) {
 		git_in($primary, 'worktree', 'remove', '--force', $wt);

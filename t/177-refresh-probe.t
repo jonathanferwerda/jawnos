@@ -1,4 +1,5 @@
 # tests-for: scripts/tools/refresh-probe.pl public/js/probe/refresh-probe.js templates/layouts/manager.html.ep
+# suite: slots 2
 # covers:    the two halves of the WebUI refresh probe. The browser half is
 #            served by the app and reloaded from a cookie, so a reload (the
 #            event being measured) does not lose it; the Perl half collects a

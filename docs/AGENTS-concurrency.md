@@ -14,10 +14,12 @@ every landing touches:
   same next one: a lost update, two commits claiming one version. `scripts/version_bump.pl` takes a
   lock in the git common dir for exactly this reason, and `agent_land.pl` re-bumps on the rebased tip
   so the number belongs to the push, not to the branch.
-- **The suite** is this box's cores. `scripts/run_tests.pl` defaults to `min(8, cores)`; ten agents
-  doing that at once is 80 processes on 8 cores. The lander holds its own lock across the suite, so
-  only one lands at a time, and it defaults to `min(8, max(2, cores - 2))` — six jobs here, leaving
-  two cores for the editor, the dev server and an agent still iterating.
+- **The suite** is this box's cores. `scripts/run_tests.pl` defaults to `min(8, cores)` and draws
+  from one shared slot pool, but the pool is role-aware: an `iterate` run may lock only
+  `capacity - reserve` slots while a `land` run may lock any, so the reserved slots stay available
+  to the lander even when agents hold every iterate slot. The lander holds its own lock across the
+  suite, so only one lands at a time, and it defaults to `min(8, max(2, cores - 2))` — six jobs here,
+  at nice 0 so the gate is not slower than the agents it serializes.
 - **The master** is one process on one checkout. `scripts/restart.pl` is a global mutex with a
   150-second wait for a verdict; ten agents asking at once queue, time out and report failures for
   work that was fine. Only the lander restarts.
@@ -117,8 +119,9 @@ bare-repo guard. The path is only how the script is found; it still works on the
 4. `git fetch origin`, then rebase onto `origin/main`. A `VERSION`-only conflict is taken from the
    trunk (the bump below moves it past trunk's number); any other conflict aborts the rebase and
    names the file.
-5. Run the suite **once** (`--jobs 6` here by default: the landers reserve two cores, capped at 8)
-   and export `JAWNOS_SUITE_ALREADY_RUN=1`
+5. Run the suite **once** with `JAWNOS_TEST_ROLE=land` (and `--role land` on a runner that supports
+   it), `--jobs 6` here by default and `--nice 0`, so the gate gets the reserved slots and does not
+   run below the iterating agents; export `JAWNOS_SUITE_ALREADY_RUN=1`
    for the push, so the pre-push hook does not run it a second time. A failure refuses the landing;
    nothing is pushed. **A change no test observes — `docs/`, a `.md`, `LICENSE` — skips the suite**:
    `tests_for.pl` answers "nothing", and the queue's `--suite-scope auto` treats a prose-only wave the
@@ -154,7 +157,13 @@ For the queue, a refusal is a verdict, not the end. `land_enqueue.pl --wait` (or
 verdict yet. On 1, read the class:
 
 - `rebase`, `suite`, `commit`: repair it once in the same worktree, enqueue again, and wait again.
+- `guard`: the pre-push parse/help guard refused the tree (`verify_change`/`help_audit`). It is
+  deterministic: fix the failing file and enqueue again; re-running the suite cannot change it. The
+  coordinator refuses it and continues the drain instead of requeueing it forever, and the warden
+  leaves it on the refused board rather than re-testing it every fifteen minutes.
 - `hot`, `queue_full`: re-enqueue after the wave; nothing in the code needs changing.
+- `blocked`: a push kept failing (network, or the trunk moved through the retry cap). The branch is
+  safe on origin; re-enqueue deliberately.
 - `identity`, `stale`, `nothing`: report it; do not edit.
 
 A second refusal ends the attempt. On 2, the ticket is still queued: report "queued, not landed" with
@@ -218,12 +227,29 @@ checkout and the master — the authority:
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes
   that tree as one fast-forward (on `working`, where a release then restarts the app).
   `scripts/tests_for.pl` does the picking; it fails safe — an unclaimed path, a `t/lib` change, or no
-  picker means the full suite — and a wave whose files no test observes skips the suite. The release
+  picker means the full suite — and a wave whose files no test observes skips the suite. It leaves
+  `# suite: nightly` files out of the working selection; the nightly/promotion run passes `--nightly`
+  and covers them. The release
   promotion always runs the full suite. The worktrees themselves are left to `worktree_gc`; a landed
   branch is recognized by the subject a rebase preserves.
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,
   `Domain/Loader.pm`, the route rows) and the help/language tables are the conflict class; a second
   hot ticket waits for the next wave.
+- **A push failure is classified, not retried blindly.** `LandQueue::push_failure_class` separates
+  `trunk` (non-fast-forward: requeue and re-integrate, at most twice), `guard` (`verify_change` or
+  `help_audit`: refuse that ticket and keep draining), `network` (back off, then `blocked`) and
+  `other` (treated as deterministic). A guard refusal carries a capped `excerpt` of the failing
+  output and never requeues, so one broken guard cannot spin the queue.
+- **Generated files belong to the lander.** `VERSION`, `docs/CHANGELOG.md`,
+  `qa/coding_night/agent-index.md` and `docs/coding_agent_protocols.md` are regenerated at the tip;
+  a branch hunk that conflicts on only those is resolved in the trunk's favour. `database/initial.enc`
+  is not in that set, so a conflict there is a real refusal.
+- **Waves coalesce.** A drain waits `--coalesce 10` seconds once before its first wave, and a red
+  multi-ticket wave splits only itself (no sticky single-file mode), so near-simultaneous enqueues
+  share one suite instead of each paying for its own.
+- **A refusal carries the failure.** The refused ticket and its event include a capped `excerpt`,
+  and `land_status.pl` prints it; `--stats` adds the red rate, the top failing tests and the push
+  classes. A timeout and a boot death no longer read as "failed with no assertions".
 - **A red wave is split, not retried forever.** The suite is retried once; if it is still red, the
   wave becomes single-ticket waves. The bad branch is refused with its failing lines and the rest
   land.
@@ -272,24 +298,35 @@ checkout and the master — the authority:
 Every suite draws its children from one per-user pool of slots, so agents iterating in different
 worktrees share the box instead of each starting `min(8, cores)` tests. A slot is held for one test,
 not for a whole suite, so a scoped run still interleaves with a full suite as that suite's children
-finish. The default capacity is the same `min(8, cores)` a lone suite already used: an idle box is no
-slower, and only overlapping runs share. `flock` releases a slot when its holder dies, so a killed
-runner cannot leak one.
+finish. The default capacity is the same `min(8, cores)` a lone suite already used. `flock` releases
+a slot when its holder dies, so a killed runner cannot leak one.
 
+- **The pool is role-aware.** `JAWNOS_TEST_ROLE` (or `--role`) is `land` or `iterate`; the default is
+  `iterate`. `JAWNOS_TEST_RESERVE` (default 2 on a box with four or more cores) is the number of top
+  slots only `land` may lock. `iterate` may lock `0..capacity-reserve-1`; `land` may lock any. An
+  agent holding every iterate slot therefore still leaves the reserved slots for a landing wave, and
+  the lander runs its suite at nice 0 so the gate is not the lowest-priority work on the box.
+- **A test can ask for more than one slot.** `# suite: slots N` in its first 40 lines makes the
+  child acquire N distinct slots atomically; the request is clamped to the role's allowed slots.
+  Use it for a test that spawns a few extra processes but can share the box. A test whose process
+  tree the pool cannot account for - the crate build and its four test targets - runs `exclusive`
+  instead, after the parallel phase.
+- **`# suite: exclusive`** means "the whole pool": the test runs after the parallel phase, one at a
+  time, and a `land` run really owns every slot. It is still the last resort for a timing test that
+  cannot be made deterministic; most broad source-scan tests use `slots 2` instead.
+- **The per-test timeout is duration-aware.** With no `--test-timeout`/`JAWNOS_TEST_TIMEOUT`
+  override, a test gets `clamp(10 x its last recorded duration, 120, 1800)` seconds, or 600 s when
+  the hints do not know it. A 60 s test under load is no longer killed at the same limit as a 1 s
+  test, and a real hang still fails fast.
 - `perl scripts/run_tests.pl --slots N` sets the pool's capacity (also `JAWNOS_TEST_SLOTS`).
 - `--no-pool` runs without it; a suite started from inside a test (`JAWNOS_IN_SUITE`) bypasses it
-automatically, so the nested run `t/43` makes cannot deadlock on the outer suite's slots.
-- `--nice N` (default 10, `0` disables) runs test children below the house, so the editor, the
-manager and the websocket win on a busy box. `scripts/tests_for.pl --run` forwards `--jobs`,
-`--serial`, `--slots`, `--no-pool`, `--nice` and `--quiet` to the runner, so the picker is a
-first-class client of the same pool.
-- A test with `# suite: exclusive` in its first 40 lines runs after the parallel phase, one at a
-time. Use it only for a timing test that cannot be made to wait on its condition; fixing the race
-is still the first answer, and the shared pool still bounds the other suites.
+  automatically, so the nested run `t/43` makes cannot deadlock on the outer suite's slots.
+- `--nice N` (default 10, `0` disables) runs test children below the house. The lander passes
+  `--nice 0`: the gate must beat the agents it is serializing, not lose to them.
+- `scripts/tests_for.pl --run` forwards `--jobs`, `--serial`, `--slots`, `--no-pool`, `--nice` and
+  `--quiet` to the runner. It runs as `iterate`, so it leaves the lander's reserve alone.
 - The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else
-`~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
-- A lander still asks for its own `--jobs` (the units use six); the pool only bounds the total. To
-leave the editor more room, set `JAWNOS_TEST_SLOTS` to `cores - 2` for an interactive run.
+  `~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
 
 This is the machine-wide answer to the contention measured in `t/README.md` - the flakes tracked job
 count, not load - so the individual races are still fixed where they race. The pool bounds the

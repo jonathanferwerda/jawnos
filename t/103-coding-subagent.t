@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Misc.pm perl/gb/03_engines_and_tools.pl perl/help.pl
+# suite: exclusive
 # covers:    the Coding agent's live answer (the on_delta sink) and the `agent`
 #           action: a bounded child loop with read/write scope, its own small
 #           toolset, and a record the parent step carries.

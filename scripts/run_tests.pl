@@ -9,6 +9,8 @@
 #   perl scripts/run_tests.pl --prove          the old prove path
 #   perl scripts/run_tests.pl --nightly        include `# suite: nightly` tests
 #   perl scripts/run_tests.pl --slots 6        the shared pool's capacity
+#   perl scripts/run_tests.pl --role land      claim the lander's reserved slots
+#   perl scripts/run_tests.pl --reserve 2      slots only the lander may lock
 #   perl scripts/run_tests.pl --no-pool        run without the shared pool
 #   perl scripts/run_tests.pl --nice 15        run tests below the house
 #   perl scripts/run_tests.pl --dry-run        print the command, run nothing
@@ -33,8 +35,14 @@
 # children run at nice 10 by default so the editor and the app win on a busy
 # box; `--nice 0` restores the caller's priority. A test marked
 # `# suite: exclusive` runs after the parallel phase, one at a time, for a
-# timing test that cannot wait on its condition. See scripts/run_tests_fork.pl
-# and docs/AGENTS-concurrency.md.
+# timing test that cannot wait on its condition.
+#
+# A landing suite claims reserved slots so an agent already holding every
+# iterate slot cannot starve it: `--role land|iterate` (or JAWNOS_TEST_ROLE,
+# default iterate) and `--reserve N` (or JAWNOS_TEST_RESERVE, default 2 when
+# cores >= 4) are forwarded to the engine. `--role` and `--reserve` reach the
+# command line only when given here; the environment alone is inherited.
+# See scripts/run_tests_fork.pl and docs/AGENTS-concurrency.md.
 #
 # Measured on the 12-core house box: the whole suite is ~12-20s with the fork
 # engine. `prove -l t` is serial (~46s) and `prove -l -j8 t` is ~15s on an idle
@@ -58,7 +66,7 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 
 my $MAX_JOBS = 8;
 
-my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given);
+my ($jobs, $serial, $dry, $jobs_given, $prove, $nightly, $slots, $slots_given, $no_pool, $nice, $nice_given, $test_timeout, $test_timeout_given, $role, $role_given, $reserve, $reserve_given);
 my @pass;
 while (@ARGV) {
 	my $arg = shift @ARGV;
@@ -72,6 +80,10 @@ while (@ARGV) {
 	elsif ($arg =~ /^--jobs=(.*)$/) { $jobs_given = 1; $jobs = $1 }
 	elsif ($arg eq '--slots')   { $slots_given = 1; $slots = shift @ARGV }
 	elsif ($arg =~ /^--slots=(.*)$/) { $slots_given = 1; $slots = $1 }
+	elsif ($arg eq '--role')    { $role_given = 1; $role = shift @ARGV }
+	elsif ($arg =~ /^--role=(.*)$/) { $role_given = 1; $role = $1 }
+	elsif ($arg eq '--reserve') { $reserve_given = 1; $reserve = shift @ARGV }
+	elsif ($arg =~ /^--reserve=(.*)$/) { $reserve_given = 1; $reserve = $1 }
 	elsif ($arg eq '--nice')    { $nice_given = 1; $nice = shift @ARGV }
 	elsif ($arg =~ /^--nice=(.*)$/) { $nice_given = 1; $nice = $1 }
 	elsif ($arg eq '--test-timeout') { $test_timeout_given = 1; $test_timeout = shift @ARGV }
@@ -82,6 +94,24 @@ while (@ARGV) {
 if ($slots_given) {
 	die "run_tests: --slots needs a positive number\n"
 		unless defined $slots && $slots =~ /^\d+$/ && $slots > 0;
+}
+if ($role_given) {
+	die "run_tests: --role needs land or iterate\n"
+		unless defined $role && $role =~ /^(?:land|iterate)$/;
+}
+elsif (defined $ENV{'JAWNOS_TEST_ROLE'} && length $ENV{'JAWNOS_TEST_ROLE'}) {
+	die "run_tests: JAWNOS_TEST_ROLE needs land or iterate\n"
+		unless $ENV{'JAWNOS_TEST_ROLE'} =~ /^(?:land|iterate)$/;
+	$role = $ENV{'JAWNOS_TEST_ROLE'};
+}
+if ($reserve_given) {
+	die "run_tests: --reserve needs a number of slots\n"
+		unless defined $reserve && $reserve =~ /^\d+$/;
+}
+elsif (defined $ENV{'JAWNOS_TEST_RESERVE'} && length $ENV{'JAWNOS_TEST_RESERVE'}) {
+	die "run_tests: JAWNOS_TEST_RESERVE needs a number of slots\n"
+		unless $ENV{'JAWNOS_TEST_RESERVE'} =~ /^\d+$/;
+	$reserve = $ENV{'JAWNOS_TEST_RESERVE'};
 }
 if ($nice_given) {
 	die "run_tests: --nice needs a number from 0 to 20\n"
@@ -115,6 +145,8 @@ if ($engine eq 'fork') {
 	@cmd = ($^X, 'scripts/run_tests_fork.pl');
 	push @cmd, $serial ? '--serial' : ('--jobs', $jobs);
 	push @cmd, '--slots', $slots if defined $slots;
+	push @cmd, '--role', $role if $role_given;
+	push @cmd, '--reserve', $reserve if $reserve_given && defined $reserve;
 	push @cmd, '--nice', $nice if defined $nice;
 	push @cmd, '--test-timeout', $test_timeout if $test_timeout_given;
 	push @cmd, '--no-pool' if $no_pool;
@@ -175,6 +207,8 @@ Usage: perl scripts/run_tests.pl [options] [test files or prove switches...]
   --jobs N   run N test files at once (clamped to the core count)
   --serial   run one file at a time
   --slots N  the shared pool's capacity (default min(8, cores))
+  --role R   land or iterate (default JAWNOS_TEST_ROLE, else iterate)
+  --reserve N  slots only the lander may lock (default 2 when cores >= 4)
   --no-pool  run without the shared pool (a nested or single-purpose run)
   --nice N   lower test children's priority by N (default 10; 0 disables)
   --test-timeout N  kill a test past N seconds (default 600; 0 disables)

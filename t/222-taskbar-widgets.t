@@ -1,5 +1,5 @@
 # tests-for: public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/taskbar_power.js public/js/manager/taskbar_network.js public/js/manager/taskbar_sound.js public/js/manager/taskbar_notifications.js public/js/manager/taskbar_desktop.js public/js/manager/taskbar_panel.js public/js/manager/notifications_toast.js templates/manager.html.ep public/css/manager.css scripts/jawnos_network.pl public/icons/network.svg public/icons/notifications.svg public/icons/desktop.svg perl/help/topics_features.pl perl/help/topics_web.pl perl/help/topics_apps.pl
-# suite: exclusive
+# suite: slots 2
 # covers:    Taskbar widgets - the add-items list, the three display modes, the
 #            widget order, and the network widget's Wi-Fi/Ethernet reading.
 

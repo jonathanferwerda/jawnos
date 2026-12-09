@@ -1,10 +1,12 @@
 # tests-for: scripts/land_lib.pl scripts/land_enqueue.pl scripts/land_status.pl scripts/land_coordinator.pl scripts/land_warden.pl scripts/land_promote.pl scripts/systemd/jawnos-land-coordinator.service scripts/systemd/jawnos-land-coordinator.timer scripts/systemd/jawnos-land-warden.service scripts/systemd/jawnos-land-warden.timer scripts/systemd/jawnos-land-promote.service scripts/systemd/jawnos-land-promote.timer
+# suite: slots 4
 # covers:    the landing queue - enqueue validation and the backup push, the
 #           coordinator's waves, one suite and one restart per wave, the hot-file
 #           cap, the red-wave split into single tickets, landed-ticket records,
 #           skipping a commit already on the trunk, the bounded enqueue wait,
-#           the refused-ticket board, dead-running reaping, and the status/stats
-#           reader
+#           the refused-ticket board, dead-running reaping, the status/stats
+#           reader, push-failure classification, generated-file conflicts and
+#           the one-time coalesce pause
 
 use strict;
 use warnings;
@@ -206,6 +208,10 @@ sub make_working {
 
 sub coordinator {
 	my ($f, @args) = @_;
+	# Most tests are about the wave, not the coalesce pause; the one test that
+	# wants the wait passes its own --coalesce.
+	unshift @args, '--coalesce', '0'
+		unless grep { $_ eq '--coalesce' || $_ =~ /^--coalesce=/ } @args;
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
 	my $cwd = getcwd();
@@ -791,7 +797,8 @@ subtest 'a scoped working gate is not trusted for the release' => sub {
 	like($pout, qr/full suite/, 'it names the full gate it runs for a scoped tip') or diag($pout);
 	my @suite = lines("$f->{'marker'}/suite");
 	is(scalar @suite, 2, 'the release ran the suite again, in full');
-	like($suite[-1], qr/^--jobs \d+ --nightly$/, 'the full run named no test and asked for the nightly gates');
+	like($suite[-1], qr/^--jobs \d+ --nice 0(?: --role land)? --nightly$/,
+		'the full run named no test and asked for the nightly gates');
 };
 
 subtest 'a wave runs the tests that claim its files' => sub {
@@ -989,8 +996,11 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	my $ptimer   = read_file("$real/scripts/systemd/jawnos-land-promote.timer");
 	like($pservice, qr/^ExecStart=.*land_promote\.pl --once --jobs 6$/m, 'the promoter runs the suite gate');
 	like($ptimer, qr/OnCalendar=Mon 04:00:00/, 'the promotion is the weekly release by default');
-	like($service, qr/--trunk working --no-apply/, 'the coordinator lands to working without touching main');
+	like($service, qr{--trunk working --no-apply}, 'the coordinator lands to working without touching main');
 	unlike($service, qr/^ExecStart=.*--promote-now/m, 'a drain does not release by itself');
+	unlike($service, qr/^Nice=/m, 'the drain is not nicened below the agents');
+	unlike($pservice, qr/^Nice=/m, 'nor is the promoter');
+	unlike($wservice, qr/^Nice=/m, 'nor is the warden');
 };
 
 subtest 'the suite job count leaves two cores for the rest of the box' => sub {
@@ -1036,8 +1046,20 @@ subtest 'the suite failure summary names the test file and line' => sub {
 	like($summary, qr/^the suite failed: /, 'it says the suite failed');
 	like($summary, qr{t/01-one\.t: not ok 3 - the first thing \(at t/01-one\.t line 42\) \(\+1 more\)},
 		'it names the first assertion and its line, with the count');
-	like($summary, qr{t/02-two\.t: failed with no assertions},
-		'and a file that died before printing TAP');
+	like($summary, qr{t/02-two\.t: .*exited 3 before printing TAP},
+		'and a file that died before printing TAP names why');
+
+	# A test killed on the wall clock has a TIMEOUT row and a note, but no `not
+	# ok`; the refusal must say it timed out rather than "no assertions".
+	my $timeout = join("\n",
+		't/04-four.t                    TIMEOUT    600 ms',
+		'--- t/04-four.t failed',
+		'  (timed out after 600 s; the child was killed)',
+		'Result: FAIL (1 test file(s))',
+	);
+	$summary = LandQueue::suite_failure_summary($timeout);
+	like($summary, qr{t/04-four\.t: .*timed out after 600 s},
+		'a timeout is reported as the reason');
 
 	# prove has no `--- failed` block; the test's own start line is what keeps
 	# a helper's `at` line attributed to the test that called it.
@@ -1079,6 +1101,129 @@ subtest 'the changelog records landed commits, newest first and without duplicat
 		{ date => '2026-12-08', subject => 'second' },
 	]);
 	is($again, 0, 'a re-land of the same subjects adds nothing');
+};
+
+subtest 'every lander asks the runner for the reserved land role' => sub {
+	my $lib = read_file("$real/scripts/land_lib.pl");
+	like($lib, qr/JAWNOS_TEST_ROLE/, 'the shared helper names the land role');
+	like($lib, qr/'--role', 'land'/, 'and the runner flag it hands over when supported');
+	for my $name (qw(land_coordinator.pl agent_land.pl land_promote.pl land_warden.pl)) {
+		my $src = read_file("$real/scripts/$name");
+		like($src, qr/JAWNOS_TEST_ROLE/, "$name sets the land role");
+		like($src, qr/'--nice', '0'/, "$name leaves its children at the caller's priority");
+	}
+};
+
+subtest 'a push failure is classified, so a guard is never requeued' => sub {
+	require "$real/scripts/land_lib.pl";
+	is(LandQueue::push_failure_class(
+		" ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push some refs"),
+		'trunk', 'a moved trunk is a trunk failure');
+	is(LandQueue::push_failure_class(' ! [rejected] main -> main (fetch first)'),
+		'trunk', 'fetch first is a trunk failure');
+	is(LandQueue::push_failure_class('verify_change: t/587 needs use Probe'),
+		'guard', 'verify_change is a guard failure');
+	is(LandQueue::push_failure_class('help_audit: a help topic is missing'),
+		'guard', 'the help audit is a guard failure');
+	is(LandQueue::push_failure_class('remote: pre-push: refused by the hook'),
+		'guard', 'a pre-push refusal is a guard failure');
+	is(LandQueue::push_failure_class("fatal: unable to access 'https://x': Connection timed out"),
+		'network', 'a network failure is not a guard');
+	is(LandQueue::push_failure_class('fatal: could not read from remote repository'),
+		'network', 'an unreadable remote is a network failure');
+	is(LandQueue::push_failure_class('error: something nobody has seen before'),
+		'other', 'an unknown failure is other');
+};
+
+subtest 'a guard refusal is refused once and the drain moves on' => sub {
+	my $f = fixture();
+
+	# The hook refuses only a tree carrying GUARD_FAIL, so the second ticket can
+	# still land and prove the drain continued instead of requeueing the guard.
+	my $hook = "#!/bin/sh\n"
+		. "if [ -e GUARD_FAIL ]; then\n"
+		. "  echo 'verify_change: fixture guard failure' >&2\n"
+		. "  exit 1\n"
+		. "fi\n"
+		. "exit 0\n";
+	write_file("$f->{'primary'}/.git-hooks/pre-push", $hook);
+	chmod 0755, "$f->{'primary'}/.git-hooks/pre-push" or die "chmod pre-push: $!";
+	git($f->{'primary'}, 'add', '.git-hooks/pre-push');
+	my ($hcommit) = git($f->{'primary'}, 'commit', '-m', 'test: the guard fails on GUARD_FAIL');
+	is($hcommit, 0, 'the strict hook is committed to the trunk');
+	git($f->{'primary'}, 'push', '--no-verify', 'origin', 'main');
+
+	commit_file($f->{'wt1'}, 'GUARD_FAIL', "1\n", 'one: trip the guard');
+	commit_file($f->{'wt2'}, 'two.txt', "two\n", 'two: a clean branch');
+	enqueue($f, $f->{'wt1'});
+	enqueue($f, $f->{'wt2'});
+
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1',
+		'--suite-retries', '0', '--no-restart');
+	is($rc, 0, 'the coordinator drains rather than looping on the guard') or diag($out);
+
+	my (undef, $s1) = status($f, '--branch', 'agent/one');
+	is($s1->{'ticket'}{'state'}, 'refused', 'the guard ticket is refused, not requeued');
+	is($s1->{'ticket'}{'result'}{'reason_class'}, 'guard', 'with the guard class');
+	like($s1->{'ticket'}{'result'}{'excerpt'}, qr/verify_change/,
+		'and the refusal carries the guard output');
+	my (undef, $s2) = status($f, '--branch', 'agent/two');
+	is($s2->{'ticket'}{'state'}, 'landed', 'the drain continued to the second ticket');
+	my (undef, $two) = git($f->{'primary'}, 'show', 'origin/main:two.txt');
+	is($two, 'two', 'and the clean work is on the trunk');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the guard was not requeued: one suite per ticket');
+
+	my $ledger = "$f->{'primary'}/.git/land-queue/land.jsonl";
+	my ($event) = grep {
+		my $e = eval { JSON::PP->new->decode($_) } || {};
+		($e->{'event'} // '') eq 'wave' && ($e->{'push_class'} // '') eq 'guard';
+	} lines($ledger);
+	ok($event, 'the wave event records the guard class');
+};
+
+subtest 'a generated index conflict is resolved in the trunk and the source lands' => sub {
+	my $f = fixture();
+
+	# The trunk changes the generated index while the branch works.
+	make_path("$f->{'primary'}/qa/coding_night");
+	write_file("$f->{'primary'}/qa/coding_night/agent-index.md", "trunk index\n");
+	git($f->{'primary'}, 'add', '--', 'qa/coding_night/agent-index.md');
+	git($f->{'primary'}, 'commit', '-m', 'trunk: generate the agent index');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+
+	# The branch edits the same generated file and adds a source file.
+	make_path("$f->{'wt1'}/qa/coding_night");
+	write_file("$f->{'wt1'}/qa/coding_night/agent-index.md", "branch index\n");
+	write_file("$f->{'wt1'}/one.txt", "one\n");
+	git($f->{'wt1'}, 'add', '--', 'qa/coding_night/agent-index.md', 'one.txt');
+	my ($cc, $co) = git($f->{'wt1'}, 'commit', '-m', 'one: add a source file and the index');
+	die "commit: $co" if $cc != 0;
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
+	is($one, 'one', 'the source change landed through the generated conflict');
+	my (undef, $index) = git($f->{'primary'}, 'show', 'origin/main:qa/coding_night/agent-index.md');
+	is($index, 'trunk index', 'the trunk kept its generated index copy');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket is landed');
+};
+
+subtest '--coalesce 0 parses and leaves the drain immediate' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	enqueue($f, $f->{'wt1'});
+
+	my ($rc, $out) = coordinator($f, '--coalesce', '0', '--train-size', '1', '--jobs', '1',
+		'--no-restart');
+	is($rc, 0, 'the coordinator accepts --coalesce 0') or diag($out);
+	unlike($out, qr/waiting up to/, 'it did not pause for more tickets');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket still lands');
 };
 
 done_testing();

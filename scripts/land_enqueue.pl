@@ -70,6 +70,7 @@ GetOptions(
 	'wait'           => \$opt{'wait'},
 	'timeout=s'      => \$opt{'timeout'},
 	'no-kick'        => \$opt{'no_kick'},
+	'no-preflight'   => \$opt{'no_preflight'},
 	'help'           => \$opt{'help'},
 ) or usage(2);
 usage(0) if $opt{'help'};
@@ -101,6 +102,55 @@ sub repo_or_finish {
 		finish(1, 'not_repo', $why);
 	}
 	return ($root, $common, LandQueue::primary_checkout($root));
+}
+
+# Warn, before a ticket is written, when the branch is behind the trunk or its
+# merge already conflicts. The coordinator used to discover this only after a
+# wave: it refused with "the branch conflicts with the train", and the agent had
+# wasted a queue slot. The merge is computed from the two commit ids alone
+# (git merge-tree --write-tree), so the branch and its worktree are untouched.
+# The generated files are excluded: the lander owns VERSION, the changelog, the
+# coding-night index and its protocol doc, and rebases/regenerates them itself.
+sub preflight {
+	my ($root, $sha) = @_;
+	return if $opt{'no_preflight'};
+	my $trunk = "origin/$opt{'trunk'}";
+
+	my (undef, $behind) = LandQueue::run_cmd('git', '-C', $root, 'rev-list', '--count',
+		"$sha..$trunk");
+	print STDERR "land_enqueue: branch is $behind commit(s) behind $trunk; the lander will rebase it\n"
+		if ($behind // '') =~ /^\d+$/ && $behind > 0;
+
+	# --write-tree needs git >= 2.38. On an older box, or any error past a plain
+	# conflict (exit 1), say so and let the coordinator be the judge: a preflight
+	# must never block a landing it cannot evaluate.
+	my ($mrc, $mout) = LandQueue::run_cmd('git', '-C', $root, 'merge-tree',
+		'--write-tree', '--name-only', $trunk, $sha);
+	return if $mrc == 0;
+	if ($mrc != 1) {
+		print STDERR "land_enqueue: could not preflight the merge against $trunk "
+			. "(git merge-tree exit $mrc); continuing\n";
+		return;
+	}
+
+	my @lines = split /\n/, ($mout // '');
+	shift @lines if @lines;    # the first line is the merged tree's oid
+	my @conflicts;
+	for my $line (@lines) {
+		last unless length $line;    # a blank line opens the informational messages
+		push @conflicts, $line;
+	}
+	return unless @conflicts;
+
+	my @real = grep { !LandQueue::is_generated_path($_) } @conflicts;
+	if (!@real) {
+		print STDERR 'land_enqueue: the merge conflicts only in generated files ('
+			. join(', ', @conflicts) . "); the lander regenerates them\n";
+		return;
+	}
+
+	finish(1, 'conflict', "$opt{'trunk'} has moved under this branch; it conflicts at "
+		. join(', ', @real) . ". Rebase onto $trunk and resolve, then enqueue again");
 }
 
 sub local_enqueue {
@@ -144,6 +194,8 @@ sub local_enqueue {
 		"origin/$opt{'trunk'}..$sha");
 	finish(1, 'nothing', "$branch has no commits ahead of origin/$opt{'trunk'}")
 		unless ($ahead // '') =~ /^\d+$/ && $ahead > 0;
+
+	preflight($root, $sha);
 
 	my ($hrc, $hooks) = LandQueue::run_cmd('git', '-C', $root, 'config', '--get', 'core.hooksPath');
 	if ($hrc != 0 || !length $hooks) {
@@ -211,6 +263,7 @@ sub enqueue_on_authority {
 		'--max-queue', $opt{'max_queue'},
 	);
 	push @fwd, '--json' if $opt{'json'};
+	push @fwd, '--no-preflight' if $opt{'no_preflight'};
 
 	print STDERR "land_enqueue: pushed $branch; enqueueing on $opt{'authority'}\n"
 		unless $opt{'json'} || LandQueue::is_local_host($opt{'authority'});
@@ -287,6 +340,8 @@ sub remote_enqueue {
 		"origin/$opt{'trunk'}..$sha");
 	finish(1, 'nothing', "$branch has no commits ahead of origin/$opt{'trunk'}")
 		unless ($ahead // '') =~ /^\d+$/ && $ahead > 0;
+
+	preflight($root, $sha);
 
 	my ($hrc, $hooks) = LandQueue::run_cmd('git', '-C', $root, 'config', '--get', 'core.hooksPath');
 	if ($hrc != 0 || !length $hooks) {
@@ -430,10 +485,14 @@ land_enqueue.pl - put one committed branch in the landing queue
   perl scripts/land_enqueue.pl [--branch B] [--reason TEXT] [--agent NAME]
                                [--trunk main] [--max-queue 12] [--json]
                                [--wait] [--timeout 300] [--no-kick]
+                               [--no-preflight]
                                [--authority HOST] [--authority-root PATH]
                                [--authority-port 8022]
   --wait holds this call until the ticket lands (exit 0), is refused (exit 1)
   or --timeout seconds pass (exit 2). --json cannot be combined with --wait.
+  Before writing the ticket it warns when the branch is behind the trunk and
+  refuses when its merge conflicts on a real file (a generated file the lander
+  regenerates does not count). --no-preflight skips both checks.
   Writing the ticket nudges the coordinator unit to start a wave now
   (sudo -n systemctl); --no-kick (or JAWNOS_LAND_NO_KICK=1) leaves that to
   the timer.

@@ -1,4 +1,5 @@
 # tests-for: scripts/intro_detect.pl
+# suite: slots 2
 # covers:    finding the repeated opening-title audio a season's episodes share.
 #            Two ~30s clips carry an 8s passage from one song at 2s and 12s,
 #            with different music around it; the detector must report each clip's

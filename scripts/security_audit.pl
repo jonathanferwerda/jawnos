@@ -246,9 +246,23 @@ for my $hit ( grep_tree('db_(query|select|insert|update|delete)\s*\(\s*"[^"]*\$'
 		fix => 'bind with ? placeholders');
 }
 
+# A vendored or minified bundle is reviewed as a dependency, not as house code:
+# PDF.js's worker legitimately evals inside its own module scope, and a single
+# line of a minified bundle would drown a real finding. The browser-code rules
+# skip the vendor directory, node_modules, jquery and *.min.js; the console
+# router and the rest of the house JS are still scanned.
+sub is_vendored_js {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	return 1 if $path =~ m{(?:^|/)(?:vendor|node_modules)/};
+	return 1 if $path =~ /\.min\.js\z/;
+	return 1 if $path =~ m{/(?:jquery|jquery-ui)[^/]*\.js\z};
+	return 0;
+}
+
 for my $hit ( grep_tree('\beval\s*\(', 'public/js') ) {
 	my ($path, $line, $text) = @{$hit};
-	next if $path =~ m{/(?:jquery|jquery-ui|vendor)[^/]*\.js$};
+	next if is_vendored_js($path);
 	finding('high', 'js.eval', 'xss/rce',
 		'eval in browser code', path => $path, line => $line,
 		evidence => redact($text),
@@ -256,6 +270,7 @@ for my $hit ( grep_tree('\beval\s*\(', 'public/js') ) {
 }
 
 for my $hit ( grep_tree('eval\(data\[', 'public/js') ) {
+	next if is_vendored_js($hit->[0]);
 	finding('critical', 'js.console.eval', 'xss/rce',
 		'a websocket frame is evaluated', path => $hit->[0], line => $hit->[1],
 		evidence => redact($hit->[2]), fix => 'send {cmd,args}; route it in 00_console_router.js');
@@ -275,7 +290,7 @@ for my $hit ( grep_tree('console\\s*=>\\s*["\x27]', 'lib', 'perl') ) {
 
 for my $hit ( grep_tree('innerHTML\s*=\s*[^"\x27]', 'public/js') ) {
 	my ($path, $line, $text) = @{$hit};
-	next if $path =~ m{/(?:jquery|jquery-ui|vendor)[^/]*\.js$};
+	next if is_vendored_js($path);
 	finding('low', 'js.innerhtml.dynamic', 'xss',
 		'dynamic innerHTML assignment', path => $path, line => $line,
 		evidence => redact($text), fix => 'use text()/escape, or a fixed template');

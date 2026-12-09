@@ -112,6 +112,9 @@ is(scalar keys %eval_pin, scalar @eval_entries, 'no two accepted evals share one
 my @js = grep { $_->{'id'} eq 'js.eval' } @{$report->{'findings'}};
 is(scalar @js, 2, 'the console router carries the two accepted evals');
 ok(!(grep { !$_->{'known'} } @js), 'both are known through their evidence-pinned entries');
+ok(-f "$root/public/js/office/vendor/pdf.min.js", 'the vendored PDF bundle is present');
+ok(!(grep { ($_->{'path'} // '') =~ m{(?:^|/)vendor/|\.min\.js\z} } @js),
+	'a vendored or minified bundle is not reported as a house eval');
 
 # The accepted-by-design TLS fallbacks are evidence-pinned too: the entry names
 # the source line, so a reflow cannot break the trunk and a new insecure call

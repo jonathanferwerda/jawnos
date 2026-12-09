@@ -29,7 +29,9 @@ path: it maps the paths in a diff (working tree, `--staged`, `--range`, or
 `--list-for PATH` form prints that mapping for one path, `--json` prints one
 machine-readable line, and `--strict` exits 2 instead of falling back. Anything
 no test claims selects the full suite, so a missing header costs time, never
-coverage. The pre-push hook still runs everything.
+coverage. `# suite: nightly` tests are left out unless `--nightly` is given: the
+working landing gate is non-nightly, and the nightly/promotion run opts them in.
+The pre-push hook still runs everything.
 
 `make test` works after `perl Makefile.PL` (`TESTS => 't/*.t'`), but it runs
 prove serially and is not the house path. `scripts/verify_change.pl` owns the
@@ -261,14 +263,22 @@ rule allows one deliberate re-run; `--jobs 1` is the softer setting).
 
 Every suite now draws its children from one per-user pool of slots
 (`scripts/run_tests_fork.pl`), so agents iterating at the same time share
-`min(8, cores)` tests instead of each starting that many. A lone run is
-unchanged; the pool only binds overlapping runs. `--slots N` sizes it,
+`min(8, cores)` tests instead of each starting that many. `--slots N` sizes it,
 `--no-pool` turns it off, and a suite started from inside a test bypasses it
-automatically. Children also run at nice 10 by default (`--nice 0` disables),
-so the editor and the app win while a suite runs. If a timing test genuinely
-cannot be made to wait on its condition, mark it `# suite: exclusive`: it then
-runs after the parallel phase, one at a time. Prefer the fix at the race. It
-bounds the contention this section measured; it does not excuse a race - a test
+automatically. The pool is role-aware: `JAWNOS_TEST_ROLE=iterate` (the default)
+may lock `capacity - reserve` slots, while `land` may lock any, so the lander's
+reserved slots survive a busy agent. `JAWNOS_TEST_RESERVE` defaults to 2 on a
+box with four or more cores. Children run at nice 10 by default (`--nice 0`
+disables), and the lander passes `--nice 0` so the gate wins over the agents it
+serializes. A test that spawns a compiler or a process tree asks for several
+slots with `# suite: slots N` instead of serialising the whole suite. A test
+whose process tree the pool cannot account for (the crate build and its four
+test targets) still needs `# suite: exclusive`, which runs it after the parallel
+phase and gives it the whole pool for that role. With no absolute override, a
+test's timeout is `clamp(10 x its last recorded
+duration, 120, 1800)` seconds, or 600 s when the hints do not know it, so a slow
+test under load is no longer killed at the same limit as a 1 s test. Prefer the
+fix at the race. The pool bounds contention; it does not excuse a race - a test
 that still fails alone is still a defect.
 
 `t/332-engine-build.t` was the exception: it failed in every parallel suite and

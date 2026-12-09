@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Archive.pm lib/JawnOS/Controller/manager_folders2.pm lib/JawnOS/Routes/manager_folders2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Domain/Key.pm perl/jobs.pl perl/help/topics_apps.pl templates/folders/context.html.ep templates/folders/folders.html.ep templates/folders/cloud_sync.html.ep templates/folders/cloud_list.html.ep public/js/manager/folders.js public/js/manager/folders/
-# suite: exclusive
+# suite: slots 2
 # covers:    CloudSync: a bidirectional folder mesh with time-ordered conflicts, tombstones and conflict copies.
 
 use strict;

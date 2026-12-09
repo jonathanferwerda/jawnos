@@ -17,10 +17,12 @@ Environment=JAWNOS_QA_ROOT=/home/jawn/jawnos-qa
 # hand); add --promote-now here only to release as each drain lands.
 # The suite job count is the lander's core-aware default (two cores stay free:
 # six on this 8-core box). Pinning it keeps the number visible here and works
-# with the primary checkout's older lander while a promotion is pending.
+# with the primary checkout's older lander while a promotion is pending. The
+# lander asks the runner for the reserved `land` role and runs its children at
+# the caller's priority, because a landing must not wait behind the agents that
+# are waiting on it.
 ExecStart=/usr/bin/perl /home/jawn/jawnos/scripts/land_coordinator.pl --train-size 6 --jobs 6 --trunk working --no-apply
 # A wave runs the suite and may serve several branches; a cold guard is minutes.
-Nice=5
 TimeoutStartSec=4h
 StandardOutput=journal
 StandardError=journal

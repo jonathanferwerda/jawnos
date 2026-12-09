@@ -348,7 +348,9 @@ sub source_kind {
 # the version it booted hours earlier (2026-10-16). In --all mode (the whole-tree
 # check the guard runs, where any machine's env gaps are expected) such a file is
 # reported as a skip, the way the JavaScript parse is skipped when node is absent.
-# A named or --range check judges a change, so it stays strict.
+# A named check judges a change, so it stays strict; a --range check also skips
+# a missing module the tree itself ships (qa/lib, lib, t/lib), because a temp
+# copy of a .t can lose the include path a real run gives it.
 my @dep_skips;
 sub missing_module_name {
 	my $t = shift;
@@ -358,16 +360,35 @@ sub missing_module_name {
 }
 sub missing_module { return defined &missing_module_name($_[0]) ? 1 : 0; }
 
+# Does this tree ship a module the compile could not load? A .t copied to a temp
+# file for a --range check can `use Probe;` while the include path it was handed
+# misses qa/lib; a module the repository actually carries is an environment gap,
+# not a broken file. Only a file at one of the same include roots counts, so a
+# dependency the tree does not ship still fails the strict check.
+sub module_in_tree {
+	my $name = shift;
+	return 0 unless defined $name && length $name;
+	$name =~ s/\.pm\z//;
+	(my $rel = $name) =~ s{::}{/}g;
+	for my $base ("$root/qa/lib", "$root/lib", "$root/t/lib") {
+		return 1 if -f "$base/$rel.pm";
+	}
+	return 0;
+}
+
 sub check {
 	my ($rel, $src, $path) = @_;
 	my @probs;
 	my $kind = &source_kind($rel, $src);
 
 	if ($kind eq 'perl') {
-		# -I$root/lib is what `cd $root && perl -Ilib` meant, and t/lib is where a
-		# test finds its harness (RepoSource, JawnOSTest): run_tests.pl puts both
-		# on @INC, so the guard must compile a changed .t the same way.
-		my @inc = ('-I' . "$root/lib", '-I' . "$root/t/lib");
+		# -I$root/lib is what `cd $root && perl -Ilib` meant, t/lib is where a
+		# test finds its harness (RepoSource, JawnOSTest), and qa/lib is where the
+		# coding-night QA harness lives (Probe, Node, Harness): run_tests.pl puts
+		# all of them on @INC, so the guard must compile a changed .t the same way.
+		# A .t copied to a temp file with `use Probe;` failed 473 times because
+		# qa/lib was the one include it did not get.
+		my @inc = ('-I' . "$root/lib", '-I' . "$root/t/lib", '-I' . "$root/qa/lib");
 		# A compile that exits 0 passed, whatever the captured text says. Some
 		# Perls lose the child's output through the open3 redirect - the table's
 		# /usr/bin/perl printed nothing and exited 0, so every file in --all read
@@ -384,7 +405,13 @@ sub check {
 			unless (($again_code // 1) == 0 || $again =~ /syntax OK/) {
 				my $missing = &missing_module_name($out);
 				$missing = &missing_module_name($again) unless defined $missing;
-				if ($all && &missing_module($out) && $out !~ /syntax error/i) {
+				# An environment gap: --all already forgives any missing module (the
+				# whole-tree guard expects a machine's gaps); --range forgives one this
+				# tree ships. A real syntax error is never a skip.
+				my $env_gap = $out !~ /syntax error/i && $again !~ /syntax error/i
+					&& (($all && &missing_module($out))
+						|| ($range_mode && defined $missing && &module_in_tree($missing)));
+				if ($env_gap) {
 					push @dep_skips, $rel;
 				}
 				elsif (defined $missing && $out !~ /syntax error/i && $again !~ /syntax error/i) {

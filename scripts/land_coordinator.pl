@@ -46,6 +46,7 @@ my %opt = (
 	'jobs'          => LandQueue::suite_jobs(),
 	'suite_retries' => 1,
 	'suite_scope'   => 'auto',
+	'coalesce'      => 10,
 	'restart'       => 1,
 	'apply'         => 1,
 	'promote_now'   => 0,
@@ -58,6 +59,7 @@ GetOptions(
 	'jobs=s'         => \$opt{'jobs'},
 	'suite-retries=s'=> \$opt{'suite_retries'},
 	'suite-scope=s' => \$opt{'suite_scope'},
+	'coalesce=s'    => \$opt{'coalesce'},
 	'no-restart'     => sub { $opt{'restart'} = 0 },
 	'no-apply'       => sub { $opt{'apply'} = 0 },
 	'promote-now'    => sub { $opt{'promote_now'} = 1 },
@@ -71,6 +73,7 @@ usage(2) unless $opt{'train_size'} =~ /^\d+$/ && $opt{'train_size'} >= 1 && $opt
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
 usage(2) unless $opt{'suite_retries'} =~ /^\d+$/ && $opt{'suite_retries'} <= 3;
 usage(2) unless $opt{'suite_scope'} =~ /^(?:auto|full)$/;
+usage(2) unless $opt{'coalesce'} =~ /^\d+$/;
 usage(2) unless $opt{'wait'} =~ /^\d+$/;
 
 $ENV{'GIT_EDITOR'} = 'true';
@@ -103,11 +106,12 @@ logit('requeued dead running ticket(s): ' . join(', ', @reaped)) if @reaped;
 # drain is seen as hot. A failure is not fatal: run_wave fetches again.
 git_in($root, 'fetch', 'origin', '--quiet');
 
-my $force_single = 0;
+my $split_left = 0;
+my $coalesced = 0;
 my $waves = 0;
 my $landed = 0;
 while (1) {
-	my $wave = select_wave($root, $dir, $opt{'train_size'}, $force_single);
+	my $wave = select_wave($root, $dir, $split_left ? 1 : $opt{'train_size'});
 	last unless @$wave;
 
 	if ($opt{'dry_run'}) {
@@ -115,15 +119,39 @@ while (1) {
 		last;
 	}
 
+	# Agents enqueue in bursts; a short, one-time pause lets the tickets that are
+	# a second apart share one suite instead of each paying for its own.
+	if (!$coalesced && $opt{'coalesce'} > 0) {
+		$coalesced = 1;
+		logit("waiting up to $opt{'coalesce'} s for near-simultaneous enqueues to join the wave");
+		sleep($opt{'coalesce'});
+		$wave = select_wave($root, $dir, $split_left ? 1 : $opt{'train_size'});
+		last unless @$wave;
+	}
+	$coalesced = 1;
+
 	my $result = run_wave($root, $common, $primary, $dir, $wave, \%opt);
 	$waves++;
 	$landed = 1 if ($result->{'result'} // '') eq 'landed';
 
-	if (($result->{'result'} // '') eq 'red' && @$wave > 1) {
-		# One bad branch must not hold the rest. Keep the drain single-file for
-		# the remainder; the next timer run starts a fresh train.
-		$force_single = 1;
+	# A moved trunk is not a refusal: re-select, re-fetch and re-integrate after
+	# the coordinator's short delay. run_wave caps the retries per wave.
+	if (($result->{'result'} // '') eq 'retry') {
+		my $delay = $result->{'delay'} // 10;
+		logit("the trunk moved under the wave; re-fetching and retrying in ${delay}s");
+		sleep($delay);
+		next;
 	}
+
+	if (($result->{'result'} // '') eq 'red' && @$wave > 1) {
+		# Split only this wave: the next N selections are single-ticket, so one bad
+		# branch cannot hold the rest. A later enqueue may batch again.
+		$split_left = scalar(@$wave);
+	}
+	elsif ($split_left) {
+		$split_left--;
+	}
+
 	last if $opt{'once'};
 	last if $result->{'stop'};
 }
@@ -141,8 +169,7 @@ exit 0;
 # --- the wave --------------------------------------------------------------
 
 sub select_wave {
-	my ($root, $dir, $size, $force_single) = @_;
-	$size = 1 if $force_single;
+	my ($root, $dir, $size) = @_;
 	my @queued = grep {
 		($_->{'state'} // '') eq 'queued' && LandQueue::due($_)
 	} @{ LandQueue::tickets($dir) };
@@ -302,7 +329,7 @@ sub run_wave {
 			return { result => 'red' };
 		}
 		for my $i (@integrated) {
-			refuse_ticket($dir, $i->{'ticket'}, 'suite', $tail);
+			refuse_ticket($dir, $i->{'ticket'}, 'suite', $tail, $sout);
 		}
 		cleanup_train($root, $tmp, $parent);
 		release($lock);
@@ -318,17 +345,86 @@ sub run_wave {
 	local $ENV{'JAWNOS_SUITE_ALREADY_RUN'} = 1;
 	my ($prc, $pout) = git_in($tmp, 'push', 'origin', "HEAD:refs/heads/$opt->{'trunk'}");
 	if ($prc != 0) {
-		requeue($dir, $wave, 30);
+		my $class = LandQueue::push_failure_class($pout);
+		my $msg   = push_message($pout);
+		my $emit = sub {
+			LandQueue::event($dir, {
+				event => 'wave', size => scalar(@$wave),
+				tickets => [ map { $_->{'id'} } @$wave ],
+				integrate_ms => $integrate_ms, suite_ms => $suite_ms,
+				jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
+				push_class => $class, push_message => $msg,
+			});
+		};
+
+		if ($class eq 'trunk') {
+			# The trunk moved under us: a short retry re-fetches and re-integrates.
+			# Two retries per wave, then the tickets are refused as blocked so a
+			# continually moving trunk cannot spin the drain.
+			my $tries = 0;
+			for my $t (@$wave) {
+				$tries = $t->{'push_retries'} // 0 if ($t->{'push_retries'} // 0) > $tries;
+			}
+			if ($tries >= 2) {
+				for my $i (@integrated) {
+					refuse_ticket($dir, $i->{'ticket'}, 'blocked',
+						"the trunk kept moving during the push ($msg); enqueue again", $pout);
+				}
+				cleanup_train($root, $tmp, $parent);
+				release($lock);
+				$emit->();
+				logit('the trunk moved through two retries; the tickets were refused as blocked');
+				return { result => 'push_rejected', stop => 0 };
+			}
+			for my $t (@$wave) {
+				next unless ($t->{'state'} // '') eq 'running';
+				$t->{'push_retries'} = ($t->{'push_retries'} // 0) + 1;
+				LandQueue::write_ticket($dir, $t);
+			}
+			requeue($dir, $wave, 10);
+			cleanup_train($root, $tmp, $parent);
+			release($lock);
+			$emit->();
+			logit("the trunk moved under the wave; requeued for a short retry: $msg");
+			return { result => 'retry', stop => 0, delay => 10 };
+		}
+
+		if ($class eq 'network') {
+			# Back off 30 s, then 60 s; the third failure is refused as blocked.
+			my $tries = 0;
+			for my $t (@$wave) {
+				$tries = $t->{'attempts'} // 0 if ($t->{'attempts'} // 0) > $tries;
+			}
+			if ($tries >= 3) {
+				for my $i (@integrated) {
+					refuse_ticket($dir, $i->{'ticket'}, 'blocked',
+						"the push kept failing on the network after $tries attempts ($msg)", $pout);
+				}
+				cleanup_train($root, $tmp, $parent);
+				release($lock);
+				$emit->();
+				logit("the network push failed $tries times; the tickets were refused as blocked");
+				return { result => 'push_rejected', stop => 0 };
+			}
+			my $delay = $tries >= 2 ? 60 : 30;
+			requeue($dir, $wave, $delay);
+			cleanup_train($root, $tmp, $parent);
+			release($lock);
+			$emit->();
+			logit("the push hit a network failure; requeued in ${delay}s: $msg");
+			return { result => 'retry', stop => 0, delay => $delay };
+		}
+
+		# guard or other: deterministic. Refusing every integrated ticket and
+		# continuing keeps one broken guard from holding the queue 379 times.
+		for my $i (@integrated) {
+			refuse_ticket($dir, $i->{'ticket'}, 'guard', $msg, $pout);
+		}
 		cleanup_train($root, $tmp, $parent);
 		release($lock);
-		LandQueue::event($dir, {
-			event => 'wave', size => scalar(@$wave),
-			tickets => [ map { $_->{'id'} } @$wave ],
-			integrate_ms => $integrate_ms, suite_ms => $suite_ms,
-			jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
-		});
-		logit("the push was refused; the tickets are back in the queue: $pout");
-		return { result => 'push_rejected', stop => 1 };
+		$emit->();
+		logit("the push guard refused the wave; the tickets are refused and the drain continues: $msg");
+		return { result => 'push_rejected', stop => 0 };
 	}
 
 	my $finished = time;
@@ -420,11 +516,12 @@ sub integrate_ticket {
 	while ($prc != 0) {
 		my (undef, $unmerged) = git_in($tmp, 'diff', '--name-only', '--diff-filter=U');
 		my @unmerged = grep { length } split /\n/, $unmerged;
-		if (@unmerged && !grep { $_ ne 'VERSION' } @unmerged) {
-			# VERSION is the train's, and the bump below moves it past whatever
-			# the branch carried, so the number stays unique.
-			git_in($tmp, 'checkout', '--ours', '--', 'VERSION');
-			git_in($tmp, 'add', '--', 'VERSION');
+		if (@unmerged && !grep { !LandQueue::is_generated_path($_) } @unmerged) {
+			# VERSION, the changelog and the regenerated index/protocols belong to
+			# the train. Keep its copy; the bump, the changelog append and
+			# regenerate() below write the branch's meaning back at the tip.
+			git_in($tmp, 'checkout', '--ours', '--', @unmerged);
+			git_in($tmp, 'add', '--', @unmerged);
 			($prc, $pout) = git_in($tmp, 'cherry-pick', '--continue');
 			next;
 		}
@@ -526,7 +623,12 @@ sub run_suite {
 	# everything": run_tests.pl with no arguments boots the whole suite.
 	return (1, '') if defined $tests && !@$tests;
 	my @args = defined $tests ? @$tests : ();
-	my ($rc, $out) = LandQueue::run_in($tmp, $^X, "$tmp/scripts/run_tests.pl", '--jobs', $jobs, @args);
+	# A landing is what the agents are waiting on, so ask the runner for the
+	# reserved land role and leave the children at the caller's priority.
+	local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
+	my @role = LandQueue::suite_role_args("$tmp/scripts/run_tests.pl");
+	my ($rc, $out) = LandQueue::run_in($tmp, $^X, "$tmp/scripts/run_tests.pl",
+		'--jobs', $jobs, '--nice', '0', @role, @args);
 	return ($rc == 0, $out);
 }
 
@@ -574,18 +676,23 @@ sub mark_landed {
 }
 
 sub refuse_ticket {
-	my ($dir, $t, $class, $why) = @_;
+	my ($dir, $t, $class, $why, $excerpt) = @_;
 	$t->{'state'}       = ($class eq 'stale') ? 'superseded' : 'refused';
 	$t->{'pid'}         = 0;
 	$t->{'finished_at'} = time;
-	$t->{'result'} = {
-		code => 1, reason_class => $class, message => $why // '',
-	};
+	my %result = (code => 1, reason_class => $class, message => $why // '');
+	if (defined $excerpt && length $excerpt) {
+		$excerpt = substr($excerpt, 0, 4000);
+		$result{'excerpt'} = $excerpt;
+	}
+	$t->{'result'} = \%result;
 	LandQueue::write_ticket($dir, $t);
-	LandQueue::event($dir, {
+	my %event = (
 		event => $t->{'state'}, id => $t->{'id'}, branch => $t->{'branch'},
 		reason_class => $class,
-	});
+	);
+	$event{'excerpt'} = $excerpt if defined $excerpt && length $excerpt;
+	LandQueue::event($dir, \%event);
 	logit("refused $t->{'branch'} ($class): $why");
 }
 
@@ -702,6 +809,18 @@ sub git_in {
 	return LandQueue::run_cmd('git', '-C', $dir, @args);
 }
 
+# A push's first non-empty line names the failure; the whole output goes to the
+# ticket excerpt, not the event.
+sub push_message {
+	my ($out) = @_;
+	my @lines = grep { /\S/ } split /\n/, ($out // '');
+	my $msg = @lines ? $lines[0] : 'the push was refused';
+	$msg =~ s/^\s+//;
+	$msg =~ s/\s+$//;
+	$msg = substr($msg, 0, 300) . '...' if length $msg > 300;
+	return $msg;
+}
+
 sub logit {
 	print STDERR 'land_coordinator: ', join('', @_), "\n";
 }
@@ -712,12 +831,15 @@ sub usage {
 land_coordinator.pl - drain the landing queue in waves
   perl scripts/land_coordinator.pl [--train-size 1] [--jobs 6] [--once]
                                    [--suite-retries 1] [--suite-scope auto|full]
-                                   [--no-restart] [--no-apply] [--promote-now]
-                                   [--trunk main] [--wait 0] [--dry-run]
+                                   [--coalesce 10] [--no-restart] [--no-apply]
+                                   [--promote-now] [--trunk main] [--wait 0]
+                                   [--dry-run]
   Run it from the primary checkout. One instance per repository.
   --suite-scope auto picks the tests that claim the wave's files; full runs
-  every test. --promote-now promotes when a drain lands (the release timer and
-  land_promote.pl --once are the other ways to move main).
+  every test. --coalesce waits up to N seconds once before the first wave so
+  near-simultaneous enqueues share a suite (0 disables). --promote-now promotes
+  when a drain lands (the release timer and land_promote.pl --once are the other
+  ways to move main).
 USAGE
 	exit $code;
 }

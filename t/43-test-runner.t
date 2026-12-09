@@ -1,8 +1,10 @@
 # tests-for: scripts/run_tests.pl scripts/run_tests_fork.pl
+# suite: exclusive
 # covers:    the suite runner - the fork engine, its job cap, the shared slot
-#            pool, the per-test timeout that kills a hung file, the prove
-#            fallback, the nightly opt-in, and the commit stamp that names the
-#            tree a run actually tested
+#            pool, the lander's reserved slots, weighted `# suite: slots`, the
+#            per-test timeout that kills a hung file and its duration hint, the
+#            prove fallback, the nightly opt-in, and the commit stamp that names
+#            the tree a run actually tested
 
 use strict;
 use warnings;
@@ -25,6 +27,7 @@ use Test::More;
 # inside the suite. The engine checks run two synthetic tests outside t/.
 
 my $runner = "$FindBin::Bin/../scripts/run_tests.pl";
+my $engine = "$FindBin::Bin/../scripts/run_tests_fork.pl";
 
 # Every engine check below runs a nested suite. Give it a private slot directory
 # so the checks never read or write the real per-user pool.
@@ -77,6 +80,58 @@ sub detected_cores {
 		return $n if defined $n && $n =~ /^\d+$/ && $n > 0;
 	}
 	return undef;
+}
+
+# Run the fork engine directly, for its --print-timeout/--print-slots surfaces
+# that answer without booting or running a test.
+sub engine_cmd {
+	my @args = @_;
+	my $err = gensym;
+	my $pid = open3(my $in, my $out, $err, $^X, $engine, @args);
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	waitpid($pid, 0);
+	return ($? >> 8, $stdout, $stderr);
+}
+
+# A tiny test that records its start and end in POOL_LOG and sleeps 0.15 s, so
+# a run's peak concurrency can be read back from the log.
+sub write_pool_test {
+	my ($path, $header) = @_;
+	open(my $fh, '>', $path) or die "$path: $!";
+	print $fh $header if defined $header && length $header;
+	print $fh <<'PERL';
+use Test::More;
+open(my $f, '>>', $ENV{POOL_LOG}) or die $!;
+print $f "s $$\n";
+close $f;
+select(undef, undef, undef, 0.15);
+open(my $g, '>>', $ENV{POOL_LOG}) or die $!;
+print $g "e $$\n";
+close $g;
+ok(1, 'fine');
+done_testing;
+PERL
+	close $fh;
+	return $path;
+}
+
+sub max_concurrency {
+	my ($log) = @_;
+	my @events;
+	if (open(my $fh, '<', $log)) {
+		@events = map { chomp; $_ } <$fh>;
+		close $fh;
+	}
+	my ($live, $max) = (0, 0);
+	for my $event (@events) {
+		$live++ if $event =~ /^s /;
+		$live-- if $event =~ /^e /;
+		$max = $live if $live > $max;
+	}
+	return $max;
 }
 
 my $cores = detected_cores();
@@ -159,6 +214,144 @@ like($out, qr/--test-timeout 120/, '--test-timeout reaches the fork engine');
 like($out, qr/--test-timeout 0/, '--no-test-timeout forwards as --test-timeout 0');
 ($rc, $out) = dry('--test-timeout=abc');
 isnt($rc, 0, 'a non-numeric --test-timeout is refused');
+
+# 7c. the role and reserve controls reach the engine, and a bad value is
+# refused rather than silently ignored
+($rc, $out) = dry('--role', 'land');
+like($out, qr/--role land/, '--role reaches the fork engine');
+($rc, $out) = dry('--role=iterate');
+like($out, qr/--role iterate/, '--role=iterate is honoured');
+($rc, $out) = dry('--reserve', '3');
+like($out, qr/--reserve 3/, '--reserve reaches the fork engine');
+($rc, $out) = dry('--role', 'wat');
+isnt($rc, 0, 'an unknown role is refused');
+($rc, $out) = dry('--role');
+isnt($rc, 0, '--role with no value is refused');
+($rc, $out) = dry('--reserve=abc');
+isnt($rc, 0, 'a non-numeric --reserve is refused');
+{
+	local $ENV{JAWNOS_TEST_ROLE} = 'land';
+	local $ENV{JAWNOS_TEST_RESERVE} = '2';
+	($rc, $out) = dry();
+	like($out, qr{--jobs \d+ t\n$},
+		'an environment role and reserve are inherited, not spelled on the command line');
+	unlike($out, qr/--role|--reserve/, 'and the default command line is unchanged');
+}
+
+# 7d. slots headers: a plain test asks for one, `# suite: slots N` for N, the
+# request is clamped to the pool, and exclusive means the whole pool
+subtest 'slots headers parse and clamp' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my %spec = (
+		plain => "use Test::More;\n",
+		three => "# suite: slots 3\nuse Test::More;\n",
+		big   => "# suite: slots 20\nuse Test::More;\n",
+		zero  => "# suite: slots 0\nuse Test::More;\n",
+		alone => "# suite: exclusive\nuse Test::More;\n",
+	);
+	my %path;
+	for my $name (sort keys %spec) {
+		my $p = "$dir/$name.t";
+		open(my $fh, '>', $p) or die "$p: $!";
+		print $fh $spec{$name};
+		close $fh;
+		$path{$name} = $p;
+	}
+
+	local $ENV{JAWNOS_TEST_ROLE};
+	local $ENV{JAWNOS_TEST_RESERVE};
+	local $ENV{JAWNOS_TEST_SLOTS};
+	for my $case ([plain => 1], [three => 3], [big => 8], [zero => 1], [alone => 8]) {
+		my ($name, $want) = @$case;
+		my ($rc, $out) = engine_cmd('--slots', 8, '--role', 'iterate', '--reserve', 0,
+			'--print-slots', $path{$name});
+		is($rc, 0, "--print-slots answers for $name");
+		is($out, "$want\n", "$name asks for $want slot(s)");
+	}
+};
+
+# 7e. the per-test timeout follows the duration hint: ten times the recorded
+# duration, clamped to 120..1800 s, with 600 s for an unknown test and an
+# absolute --test-timeout still winning
+subtest 'the per-test timeout follows the duration hint' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $times = "$dir/times";
+	open(my $fh, '>', $times) or die "$times: $!";
+	print $fh "30.0\tt/hint.t\n0.5\tt/low.t\n500\tt/high.t\n";
+	close $fh;
+
+	local $ENV{JAWNOS_TEST_TIMES} = $times;
+	local $ENV{JAWNOS_TEST_TIMEOUT};
+	for my $case (
+		['t/hint.t', 300, 'ten times the hint'],
+		['t/low.t', 120, 'a short hint is clamped up to 120'],
+		['t/high.t', 1800, 'a long hint is clamped down to 1800'],
+		['t/unknown.t', 600, 'an unknown test falls back to 600'],
+	) {
+		my ($test, $want, $label) = @$case;
+		my ($rc, $out) = engine_cmd('--print-timeout', $test);
+		is($rc, 0, "--print-timeout answers for $test");
+		is($out, "$want\n", $label);
+	}
+	my ($rc, $out) = engine_cmd('--test-timeout', 42, '--print-timeout', 't/hint.t');
+	is($out, "42\n", 'an absolute --test-timeout wins over the hint');
+	($rc, $out) = engine_cmd('--no-test-timeout', '--print-timeout', 't/hint.t');
+	is($out, "0\n", '--no-test-timeout prints 0');
+};
+
+# 7f. an iterating run yields the lander's reserved slots; a landing run may
+# use them, whether named by flag or by environment
+subtest 'the lander keeps its reserved slots' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $log = "$dir/pool.log";
+	my @tests = map { write_pool_test("$dir/w$_.t", undef) } 1 .. 3;
+
+	my $run = sub {
+		my (@args) = @_;
+		unlink $log;
+		local $ENV{POOL_LOG} = $log;
+		local $ENV{JAWNOS_IN_SUITE} = '';
+		local $ENV{JAWNOS_TEST_SLOTS};
+		my ($rc, $out) = run_engine('--slots', 2, '--jobs', 2, @args, @tests);
+		is($rc, 0, 'the run passes');
+		return max_concurrency($log);
+	};
+
+	{
+		local $ENV{JAWNOS_TEST_ROLE};
+		local $ENV{JAWNOS_TEST_RESERVE};
+		is($run->('--role', 'iterate', '--reserve', 1), 1,
+			'an iterate run leaves the reserved slot free');
+	}
+	{
+		local $ENV{JAWNOS_TEST_ROLE};
+		local $ENV{JAWNOS_TEST_RESERVE};
+		is($run->('--role', 'land', '--reserve', 1), 2,
+			'a landing run may use both slots');
+	}
+	{
+		local $ENV{JAWNOS_TEST_ROLE} = 'land';
+		local $ENV{JAWNOS_TEST_RESERVE} = 1;
+		is($run->(), 2, 'the environment names the lander without flags');
+	}
+};
+
+# 7g. a test asking for several slots holds them all at once, so a two-slot
+# test in a four-slot pool lets exactly one sibling run
+subtest 'a weighted test holds all the slots it asks for' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $log = "$dir/pool.log";
+	my @tests = map { write_pool_test("$dir/heavy$_.t", "# suite: slots 2\n") } 1 .. 3;
+
+	local $ENV{POOL_LOG} = $log;
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	local $ENV{JAWNOS_TEST_SLOTS};
+	local $ENV{JAWNOS_TEST_ROLE};
+	local $ENV{JAWNOS_TEST_RESERVE};
+	my ($rc, $out) = run_engine('--slots', 4, '--jobs', 4, '--reserve', 0, @tests);
+	is($rc, 0, 'the run passes');
+	is(max_concurrency($log), 2, 'two two-slot tests fill a four-slot pool');
+};
 
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {

@@ -133,11 +133,18 @@ for my $t (@candidates) {
 exit 0;
 
 # A stranded ticket is a terminal one that did not land. Superseded is left
-# alone: its work is already on the trunk.
+# alone: its work is already on the trunk. A guard refusal is deterministic -
+# verify_change or help_audit will refuse the same tree again - so re-running the
+# suite on a warden branch cannot rescue it. That one needs the agent's fix; the
+# warden leaves it on the refused board instead of looping every fifteen minutes.
 sub is_stranded {
 	my ($t) = @_;
 	my $s = $t->{'state'} // '';
-	return $s eq 'refused' || $s eq 'blocked';
+	return 0 unless $s eq 'refused' || $s eq 'blocked';
+	my $class = (ref $t->{'result'} eq 'HASH')
+		? ($t->{'result'}{'reason_class'} // '') : '';
+	return 0 if $class eq 'guard';
+	return 1;
 }
 
 sub handle_ticket {
@@ -285,8 +292,16 @@ sub finish_branch {
 	}
 
 	my $log = "$work_root/$id-suite.log";
-	my ($src, $sout) = LandQueue::run_in($wt,
-		'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl", '--jobs', $opt{'jobs'});
+	my ($src, $sout);
+	{
+		# The warden is rescuing a refused landing; ask for the runner's reserved
+		# land role and leave the children at the caller's priority.
+		local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
+		my @role = LandQueue::suite_role_args("$wt/scripts/run_tests.pl");
+		($src, $sout) = LandQueue::run_in($wt,
+			'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
+			'--jobs', $opt{'jobs'}, '--nice', '0', @role);
+	}
 	write_file($log, $sout);
 	if ($src != 0) {
 		write_report($t, {

@@ -1,4 +1,5 @@
 # tests-for: lib/JawnOS/Domain/Ai.pm perl/crew.pl perl/jobs.pl scripts/jawnos_deps.pl scripts/whisper_tool.py templates/configure/plat_setting_list.html.ep
+# suite: slots 2
 # covers:    whisper.cpp is the one local transcription engine the role can name
 #           (local:whisper.cpp); the desktop wheel and the Termux native build,
 #           their wrappers, the model chooser, a stored local:vosk read as

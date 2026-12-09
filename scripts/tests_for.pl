@@ -42,8 +42,8 @@ use Getopt::Long qw(GetOptions);
 
 my $root = abs_path("$FindBin::Bin/..");
 
-my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag);
-my ($jobs, $serial, $slots, $no_pool, $nice, $quiet);
+my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly);
+my ($jobs, $serial, $slots, $no_pool, $nice, $quiet, $max_ratio);
 GetOptions(
 	'staged'     => \$staged,
 	'range=s'    => \$range,
@@ -59,6 +59,8 @@ GetOptions(
 	'no-pool'    => \$no_pool,
 	'nice=s'     => \$nice,
 	'quiet'      => \$quiet,
+	'nightly'    => \$nightly,
+	'max-ratio=s' => \$max_ratio,
 	'help|h'     => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
 
@@ -71,6 +73,9 @@ if (defined $slots && ($slots !~ /^\d+$/ || $slots < 1)) {
 if (defined $nice && ($nice !~ /^\d+$/ || $nice > 20)) {
 	die "tests_for: --nice needs a number from 0 to 20\n";
 }
+if (defined $max_ratio && ($max_ratio !~ /^\d*\.?\d+$/ || $max_ratio < 0 || $max_ratio > 1)) {
+	die "tests_for: --max-ratio needs a number from 0 to 1\n";
+}
 
 # Runner switches this picker forwards with --run. They are what make the
 # selected tests share the box's slot pool and yield to the house, exactly as a
@@ -82,6 +87,7 @@ push @runner, '--slots', $slots if defined $slots;
 push @runner, '--no-pool' if $no_pool;
 push @runner, '--nice', $nice if defined $nice;
 push @runner, '--quiet' if $quiet;
+push @runner, '--nightly' if $nightly;
 
 # Leftover arguments are paths, so `tests_for.pl lib/Foo.pm` works.
 my @given = @ARGV;
@@ -93,6 +99,7 @@ my $HEADER_LINES = 40;
 my %globs;    # t/foo.t => [ 'lib/…', … ]
 my %covers;   # t/foo.t => human phrase
 my %body;     # t/foo.t => whole file, for the mention tier
+my %nightly;  # t/foo.t => 1 when its header says `# suite: nightly`
 my %glob_re;
 
 sub rel {
@@ -118,6 +125,9 @@ sub read_headers {
 			}
 			elsif ($line =~ /^#\s*covers:\s*(.*?)\s*$/) {
 				$covers{$rel} = $1;
+			}
+			elsif ($line =~ /^#\s*suite:\s*nightly\b/) {
+				$nightly{$rel} = 1;
 			}
 		}
 	}
@@ -298,6 +308,26 @@ my @tests = $all ? @every : sort keys %selected;
 my $full  = $all ? 1 : (@unmapped ? 1 : 0);
 @tests = @every if $full;
 
+# The working gate is the non-nightly suite. A change that touches a
+# `# suite: nightly` file must not pull it into that gate; the nightly and
+# promotion runs pass --nightly, where cargo and the hardware are present.
+if (!$nightly) {
+	@tests = grep { !$nightly{$_} } @tests;
+}
+
+# How broad is this "scoped" run, really? A hot path (loader, routes) can select
+# most of the suite, and the caller should know before it pays for it. The ratio
+# is only reported; --max-ratio is the one switch that lets it change the run.
+my $every_count = scalar @every;
+my $ratio_sel   = $every_count ? scalar(@tests) / $every_count : 0;
+if (defined $max_ratio && $ratio_sel > $max_ratio) {
+	$full      = 1;
+	@tests     = @every;
+	$ratio_sel = $every_count ? scalar(@tests) / $every_count : 0;
+}
+my $ratio            = sprintf('%.2f', $ratio_sel);
+my $effectively_full = $ratio_sel > 0.5 ? 1 : 0;
+
 # --- say it ------------------------------------------------------------------
 
 my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
@@ -307,7 +337,9 @@ my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
 		print '{"changed":[' . $q->(@changed) . '],"tests":[' . $q->(@tests) . '],'
 			. '"unmapped":[' . $q->(@unmapped) . '],'
 			. '"derived":[' . $q->(sort keys %path_app) . '],'
-			. '"full":' . ($full ? 1 : 0) . "}\n";
+			. '"full":' . ($full ? 1 : 0) . ','
+			. '"ratio":' . $ratio . ','
+			. '"effectively_full":' . $effectively_full . "}\n";
 		exit 2 if $strict && @unmapped;
 	}
 else {
@@ -361,13 +393,18 @@ Usage: perl scripts/tests_for.pl [options] [path...]
   --no-pool        run without the shared pool (forwarded with --run)
   --nice N         lower test children's priority by N (default 10)
   --quiet          only print the runner's failures (forwarded with --run)
+  --nightly        include `# suite: nightly` tests (the working gate excludes them)
   --list-for PATH  print the tests that claim PATH
-  --json           one machine-readable line
+  --json           one machine-readable line (also ratio, effectively_full)
+  --max-ratio F    if the selection exceeds F (0..1) of every test, run them all;
+                   default 1.0 is off
   --strict         exit 2 rather than falling back to the full suite
 
 A path is claimed by a `# tests-for:` glob in a test's first 40 lines, or by
 the test spelling the path out. A path neither names is looked up through
 scripts/agent_help.pl (the app it belongs to, then that app's tests). Anything
-still unclaimed runs the full suite.
+still unclaimed runs the full suite. `# suite: nightly` tests are left out
+unless --nightly is given: the working landing gate is non-nightly, and the
+nightly/promotion run passes the flag.
 USAGE
 }

@@ -13,13 +13,14 @@
 #   perl scripts/agent_land.pl
 #
 # It takes a lock shared through the git common dir (so every worktree of this
-# repo contends for it), rebases the branch onto origin/main, resolves the shared
-# VERSION hunk in trunk's favour, runs the suite ONCE (skipped when no test
-# observes the change - docs and roadmaps - and the pre-push hook is told not to
-# repeat it either way), bumps VERSION on the rebased tip, rewrites that subject to
-# v<new> - <summary>, pushes fast-forward only, fast-forwards the *primary*
-# checkout (the master does not pull on restart) and restarts, so the dev server
-# is always on what was just landed.
+# repo contends for it), rebases the branch onto origin/main, resolves a conflict
+# on the generated files (VERSION, the changelog, the agent index, the protocols)
+# in trunk's favour and regenerates them, runs the suite ONCE (skipped when no
+# test observes the change - docs and roadmaps - and the pre-push hook is told
+# not to repeat it either way), bumps VERSION on the rebased tip, rewrites that
+# subject to v<new> - <summary>, pushes fast-forward only, fast-forwards the
+# *primary* checkout (the master does not pull on restart) and restarts, so the
+# dev server is always on what was just landed.
 #
 # The generated agent index and the baked protocols describe the tree, so they
 # are refreshed on the rebased tip before the suite: a landing that rebases onto
@@ -327,12 +328,13 @@ while (1) {
 
 	my (undef, $unmerged) = git('diff', '--name-only', '--diff-filter=U');
 	my @unmerged = grep { length } split /\n/, $unmerged;
-	if (@unmerged && !grep { $_ ne 'VERSION' } @unmerged) {
-		# VERSION is shared; the trunk's copy wins and the bump below moves it
-		# past whatever trunk reached, so the number stays unique.
-		say_step('VERSION conflicts with the trunk; keeping the trunk copy and re-bumping');
-		git('checkout', '--ours', '--', 'VERSION');
-		git('add', '--', 'VERSION');
+	if (@unmerged && !grep { !LandQueue::is_generated_path($_) } @unmerged) {
+		# The generated files belong to the trunk: keep its copies and let
+		# refresh_generated() write them for the rebased tree below.
+		say_step('the generated files conflict with the trunk (' . join(', ', @unmerged)
+			. '); keeping the trunk copies and regenerating them');
+		git('checkout', '--ours', '--', @unmerged);
+		git('add', '--', @unmerged);
 		my ($crc, $cout) = git('rebase', '--continue');
 		refuse("git rebase --continue failed:\n$cout", 'rebase') if $crc != 0;
 		next;
@@ -391,7 +393,12 @@ else {
 	$trunk_before = '' unless defined $trunk_before;
 
 	say_step("running the suite (--jobs $opt{'jobs'})");
-	my ($src, $sout) = capture($^X, 'scripts/run_tests.pl', '--jobs', $opt{'jobs'});
+	# The lander is what the agents are waiting on: ask for the runner's reserved
+	# land role and leave the children at the caller's priority.
+	local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
+	my @role = LandQueue::suite_role_args('scripts/run_tests.pl');
+	my ($src, $sout) = capture($^X, 'scripts/run_tests.pl', '--jobs', $opt{'jobs'},
+		'--nice', '0', @role);
 	if ($src != 0) {
 		# Print the whole output when it is sane to do so, but name the failing
 		# test and its line either way: an agent that sees only "the suite

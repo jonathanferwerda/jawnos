@@ -43,6 +43,24 @@ my @HOT_PREFIX = qw(
 	perl/help/topics_
 );
 
+# Files the landing train owns. VERSION is bumped at the tip, the changelog is
+# written there, and the agent index and baked protocols are regenerated there.
+# A branch's hunk in any of them is never the answer: a conflict on only these
+# is resolved in the trunk's favour and the train writes them again.
+our @GENERATED = qw(
+	VERSION
+	docs/CHANGELOG.md
+	qa/coding_night/agent-index.md
+	docs/coding_agent_protocols.md
+);
+
+sub is_generated_path {
+	my ($path) = @_;
+	return 0 unless defined $path && length $path;
+	return 1 if grep { $path eq $_ } @GENERATED;
+	return 0;
+}
+
 sub json { return JSON::PP->new->canonical }
 
 # Git exports GIT_DIR and friends into hooks and pre-commit children. A helper
@@ -315,6 +333,34 @@ sub changed_files {
 	return grep { length } split /\n/, $out;
 }
 
+# Why a push was refused decides whether trying again can help. A moved trunk
+# is worth a short retry; the pre-push guard is deterministic and will refuse
+# every time, so it must never be requeued; a network failure backs off and
+# eventually gives up; anything unknown is treated as deterministic so a bug we
+# do not understand cannot spin the queue forever.
+sub push_failure_class {
+	my ($out) = @_;
+	$out = '' unless defined $out;
+	return 'guard' if $out =~ /verify_change|help_audit|pre-push:/i;
+	return 'trunk' if $out =~ /non-fast-forward|fetch first|stale info|\[rejected\]/i;
+	return 'network' if $out =~ /could not read from remote|Connection|Permission denied|timed out|unable to access/i;
+	return 'other';
+}
+
+# The runner team is adding a reserved-slot `land` role (JAWNOS_TEST_ROLE=land,
+# and later --role land). The environment variable is harmless on an older
+# runner, but an unknown --role is forwarded to prove and would fail the run, so
+# hand the flag over only when the runner's own source names it.
+sub suite_role_args {
+	my ($runner) = @_;
+	return () unless defined $runner && length $runner && -f $runner;
+	open(my $fh, '<', $runner) or return ();
+	local $/;
+	my $src = <$fh> // '';
+	close $fh;
+	return $src =~ /--role\b|role=s|JAWNOS_TEST_ROLE/ ? ('--role', 'land') : ();
+}
+
 # The suite's job count for a landing. run_tests.pl clamps a count to the box's
 # cores, but those cores are shared with the dev server, the editor and often
 # another agent, so a landing leaves two of them alone: min(8, max(2, cores - 2))
@@ -419,6 +465,48 @@ sub suite_failures {
 	return \@order;
 }
 
+# A test that died before printing TAP has no `not ok` line; the reason it failed
+# sits in its `--- <test> failed` block. Prefer a timeout note, then a harness
+# boot/die line, then the last lines the child managed to print.
+sub failure_reason {
+	my ($out, $test) = @_;
+	my @lines = split /\n/, ($out // '');
+	my $start;
+	for my $i (0 .. $#lines) {
+		if ($lines[$i] =~ /^---\s+\Q$test\E\s+failed\s*$/) {
+			$start = $i;
+			last;
+		}
+	}
+	return '' unless defined $start;
+
+	my @block;
+	for my $i ($start + 1 .. $#lines) {
+		last if $lines[$i] =~ /^---\s+\S+\s+failed\s*$/;
+		last if $lines[$i] =~ /^Result:\s/;
+		push @block, $lines[$i];
+	}
+
+	for my $pattern (qr/TIMEOUT/i, qr/timed out/i, qr/run_tests_fork:|cannot boot/i) {
+		my ($hit) = grep { $_ =~ $pattern } @block;
+		return failure_reason_text($hit) if defined $hit;
+	}
+	my @nonempty = grep { /\S/ } @block;
+	return '' unless @nonempty;
+	my @tail = @nonempty > 3 ? @nonempty[-3 .. -1] : @nonempty;
+	return failure_reason_text(join(' ', @tail));
+}
+
+sub failure_reason_text {
+	my ($text) = @_;
+	$text = '' unless defined $text;
+	$text =~ s/^\s+//;
+	$text =~ s/\s+$//;
+	$text =~ s/\s+/ /g;
+	$text = substr($text, 0, 180) . '...' if length $text > 180;
+	return $text;
+}
+
 # A one-line-ish answer for a refusal or a ticket result: the failing files, the
 # first assertion in each with its line, and a count when a test fails more than
 # once. Falls back to the failure-looking lines when the output is not one of the
@@ -441,7 +529,10 @@ sub suite_failure_summary {
 		last if @parts >= 6;
 		my $a = $f->{'assertions'}[0];
 		if (!$a) {
-			push @parts, "$f->{'test'}: failed with no assertions";
+			my $reason = failure_reason($out, $f->{'test'});
+			push @parts, $reason ne ''
+				? "$f->{'test'}: $reason"
+				: "$f->{'test'}: failed with no assertions";
 			next;
 		}
 		my $description = $a->{'description'} // '';

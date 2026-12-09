@@ -130,6 +130,8 @@ subtest 'an unclaimed change fails safe' => sub {
 	is($rc, 0, 'the default is to run, not to refuse');
 	like($out, qr/"full":1/, 'the whole suite is selected');
 	like($out, qr/"unmapped":\["$ghost"\]/, 'the unmapped path is named');
+	like($out, qr/"ratio":1\.00/, 'the whole suite is ratio 1.00');
+	like($out, qr/"effectively_full":1/, 'and is flagged effectively full');
 
 	($out, $rc) = run_tests_for('--files', $ghost, '--strict');
 	is($rc, 2, '--strict exits 2 instead of guessing');
@@ -138,6 +140,7 @@ subtest 'an unclaimed change fails safe' => sub {
 	like($out, qr/"t\/10-language\.t"/, "a changed test selects itself");
 	like($out, qr/"tests":\["t\/10-language\.t"\]/, 'the run list names the test file, not a bare name');
 	unlike($out, qr/"full":1/, 'and that is not the full suite');
+	like($out, qr/"effectively_full":0/, 'nor is it effectively the full suite');
 };
 
 subtest 'a deleted test does not select itself' => sub {
@@ -152,7 +155,7 @@ subtest 'a deleted test does not select itself' => sub {
 };
 
 subtest 'every test is reachable' => sub {
-	my ($out, $rc) = run_tests_for('--all', '--json');
+	my ($out, $rc) = run_tests_for('--all', '--nightly', '--json');
 	is($rc, 0, '--all runs');
 	my @names = $out =~ /"(t\/[^"]+\.t)"/g;
 	is(scalar(@names), scalar(keys %declared), '--all lists every test with a header');
@@ -185,6 +188,19 @@ subtest 'a claimed app file is matched directly' => sub {
 		'because it belongs to no app');
 };
 
+subtest 'the picker reports how broad a selection is' => sub {
+	my ($out, $rc) = run_tests_for('--files', 't/10-language.t', '--json');
+	is($rc, 0, 'the picker exits cleanly');
+	like($out, qr/"ratio":\d+\.\d+/, 'every JSON line carries a ratio');
+	like($out, qr/"effectively_full":0/, 'a narrow selection is not effectively full');
+
+	my ($capped, $crc) = run_tests_for('--files', 't/10-language.t', '--max-ratio', '0', '--json');
+	is($crc, 0, '--max-ratio runs');
+	like($capped, qr/"full":1/, 'a selection over the cap runs the full suite');
+	like($capped, qr/"ratio":1\.00/, 'and the ratio reports the whole suite');
+	like($capped, qr/"effectively_full":1/, 'which is flagged effectively full');
+};
+
 subtest 'the picker forwards runner switches' => sub {
 	my ($out, $rc) = run_tests_for('--files', 't/10-language.t',
 		'--jobs', '2', '--slots', '3', '--nice', '4', '--no-pool', '--quiet');
@@ -202,6 +218,21 @@ subtest 'the picker runs the selection through the pooled runner' => sub {
 		'--run', '--jobs', '1', '--nice', '0');
 	is($rc, 0, 'the selected test passes through --run');
 	like($out, qr/Result: PASS/, 'and the runner reports the pass');
+};
+
+subtest 'nightly tests are left to the nightly gate' => sub {
+	my ($out, $rc) = run_tests_for('--files', 't/332-engine-build-real-crate.t', '--json');
+	is($rc, 0, 'the picker exits cleanly');
+	my ($selected) = $out =~ /"tests":\[(.*?)\]/;
+	unlike($selected // '', qr/t\/332-engine-build-real-crate\.t/,
+		'the working selection leaves a nightly test out');
+	like($out, qr/"tests":\[\]/, 'and the selection is empty for a nightly-only change');
+
+	my ($nightly, $nrc) = run_tests_for('--files', 't/332-engine-build-real-crate.t',
+		'--nightly', '--json');
+	is($nrc, 0, '--nightly runs');
+	like($nightly, qr/t\/332-engine-build-real-crate\.t/,
+		'and opts the nightly test back in');
 };
 
 done_testing();

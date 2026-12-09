@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4984 - land queue: cooperate with testers, classify push failures, and own generated files
 - v0.1.4983 - persona: mood feeds, a gated initiative, and the Health Guide pill
 - v0.1.4982 - jawncode: add an FTS5 mirror to the compact index
 - v0.1.4981 - guide: derive the peer built-in verb set at call time

@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Routes/manager_controllers.pm lib/JawnOS/Controller/manager_controllers.pm lib/JawnOS/Routes.pm templates/controllers/controllers.html.ep templates/controllers/style.html.ep templates/controllers/body.html.ep public/js/manager/controllers.js lib/JawnOS/Manager/Core1_tables_hooks.pm templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/windows/01_storage.js perl/gb/02_labels_and_collectives.pl perl/help/topics_apps.pl scripts/gou_provision.pl
-# suite: exclusive
+# suite: slots 2
 # covers:    The Controller app: its four routes and their action ids, the page and
 #            its partials, the bundle entry, the start-menu toggle, the label row
 #            and the help topic. The handheld's own /manager/controller app is a
