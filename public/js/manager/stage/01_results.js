@@ -70,42 +70,46 @@ function stageRunScene(name, room) {
 }
 
 function stageCommandDevice(device, room) {
-	var capability = window.prompt(stageT('Capability (power, input, volume)'), 'power');
-	if (capability === null) { return; }
-	var value = window.prompt(stageT('Value'), 'on');
-	if (value === null) { return; }
-	$.ajax({
-		url: '/manager/stage/device/command',
-		type: 'POST',
-		dataType: 'json',
-		data: { device: device, room: room || '', capability: capability, value: value }
-	}).done(function (response) {
-		stageShowCommand(response || {}, device);
-		stageLoad();
-	}).fail(function () {
-		stageScope().find('.stage_result').empty().removeAttr('hidden')
-			.append($('<p>', { 'class': 'stage_error', text: stageT('The device did not answer.') }));
+	// The house's own one-line question, not the browser's box: the phone and the
+	// desktop ask the same way, and Cancel leaves the device alone.
+	jawnosPrompt(stageT('Capability (power, input, volume)'), 'power', function (capability) {
+		jawnosPrompt(stageT('Value'), 'on', function (value) {
+			$.ajax({
+				url: '/manager/stage/device/command',
+				type: 'POST',
+				dataType: 'json',
+				data: { device: device, room: room || '', capability: capability, value: value }
+			}).done(function (response) {
+				stageShowCommand(response || {}, device);
+				stageLoad();
+			}).fail(function () {
+				stageScope().find('.stage_result').empty().removeAttr('hidden')
+					.append($('<p>', { 'class': 'stage_error', text: stageT('The device did not answer.') }));
+			});
+		});
 	});
 }
 
 function stageDelete(kind, name, room) {
 	var question = (kind === 'scene') ? stageT('Delete this scene?') : stageT('Delete this device?');
-	if (!window.confirm(question)) { return; }
-	$.ajax({
-		url: '/manager/stage/delete',
-		type: 'POST',
-		dataType: 'json',
-		data: { kind: kind, name: name, room: room || '' }
-	}).done(function (response) {
-		if (response && response.ok) {
-			stageNote(stageT('Deleted.'));
-			stageLoad();
-		}
-		else {
-			stageNote((response && response.error) || stageT('The record could not be deleted.'));
-		}
-	}).fail(function () {
-		stageNote(stageT('The record could not be deleted.'));
+	// The same house question as the rest of the program: OK deletes, Cancel keeps it.
+	jawnosConfirm(question, function () {
+		$.ajax({
+			url: '/manager/stage/delete',
+			type: 'POST',
+			dataType: 'json',
+			data: { kind: kind, name: name, room: room || '' }
+		}).done(function (response) {
+			if (response && response.ok) {
+				stageNote(stageT('Deleted.'));
+				stageLoad();
+			}
+			else {
+				stageNote((response && response.error) || stageT('The record could not be deleted.'));
+			}
+		}).fail(function () {
+			stageNote(stageT('The record could not be deleted.'));
+		});
 	});
 }
 
