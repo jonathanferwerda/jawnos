@@ -1,0 +1,52 @@
+# tests-for: templates/apps/transaction/models.html.ep templates/apps/transaction/options.html.ep templates/apps/phone.html.ep templates/apps/evaluation_controls.html.ep templates/apps/evaluation_wide_controls.html.ep
+# covers:    Repeated rows carry a stable key instead of relying on the page-agent
+#            ordinal: the model and option rows include the appointment row, the
+#            phone lines include their pane and line, and the narrow/wide
+#            evaluation controls are told apart.
+
+use strict;
+use warnings;
+no warnings 'once';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use RepoSource qw(repo_root);
+
+my $root = repo_root();
+my %src;
+$src{$_} = read_file("$root/templates/$_") for qw(
+	apps/transaction/models.html.ep
+	apps/transaction/options.html.ep
+	apps/phone.html.ep
+	apps/evaluation_controls.html.ep
+	apps/evaluation_wide_controls.html.ep
+);
+
+like($src{'apps/transaction/models.html.ep'},
+	qr/my \$reading_row = &subs::html_name\(\$l->\{'uuid'\} \|\| 'main'\)/,
+	'a model row is keyed by its appointment row');
+like($src{'apps/transaction/models.html.ep'},
+	qr/data-reading="transaction\.model\.<%= \$reading_row %>\.packaging"/,
+	'the model packaging carries the row key');
+like($src{'apps/transaction/models.html.ep'},
+	qr/data-reading="transaction\.model\.<%= \$reading_row %>\.quantity"/,
+	'and the model quantity');
+like($src{'apps/transaction/options.html.ep'},
+	qr/data-reading="transaction\.option\.<%= \$reading_row %>\.<%= lc &subs::html_name\(\$os->\{'uuid'\} \|\| \$os->\{'name'\}\) %>\.quantity"/,
+	'an option row is keyed by its appointment row and option id');
+like($src{'apps/phone.html.ep'},
+	qr/phone\.contact\.known\.<%= \$contact->\{'app'\} %>\.line\.<%= \$line_i %>/,
+	'a known contact line names its pane and line');
+like($src{'apps/phone.html.ep'},
+	qr/phone\.contact\.all\.<%= \$contact->\{'app'\} %>\.line\.<%= \$line_i %>/,
+	'and the all pane cannot collide with it');
+like($src{'apps/evaluation_controls.html.ep'},
+	qr/data-reading="evaluation\.controls\.last_run"/,
+	'the narrow evaluation control names its variant');
+like($src{'apps/evaluation_wide_controls.html.ep'},
+	qr/data-reading="evaluation\.wide\.last_run"/,
+	'and the wide one names the other');
+
+done_testing();

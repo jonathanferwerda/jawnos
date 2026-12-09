@@ -47,9 +47,9 @@ like($source{'templates/apps/transaction/expense.html.ep'},
 like($source{'templates/apps/transaction/inventory.html.ep'},
 	qr/data-reading="transaction\.inventory\.amount"/, 'an inventory move marks its amount');
 like($source{'templates/apps/transaction/models.html.ep'},
-	qr/data-reading="transaction\.model\.packaging"/, 'a model row marks its packaging');
+	qr/data-reading="transaction\.model\.<%= \$reading_row %>\.packaging"/, 'a model row marks its packaging');
 like($source{'templates/apps/transaction/options.html.ep'},
-	qr/data-reading="transaction\.option\.<%= do \{ lc &subs::html_name\(\$os->\{'name'\}\) \} %>\.quantity"/,
+	qr/data-reading="transaction\.option\.<%= \$reading_row %>\.<%= lc &subs::html_name\(\$os->\{'uuid'\} \|\| \$os->\{'name'\}\) %>\.quantity"/,
 	'an option row names its own quantity');
 like($source{'templates/apps/transaction/refund.html.ep'},
 	qr/data-reading="transaction\.refund\.category"/, 'a refund marks its category');

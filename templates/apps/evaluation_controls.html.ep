@@ -53,7 +53,7 @@
 <% my $runs = eval { return decode_json(&subs::setting_grabber({ app => $run_app, setting => 'evaluation_runs' }) || '') } || []; %>
 <% my $last_run = $runs->[0] || {}; %>
 <% if ($last_run->{'timestamp'}) { %>
-	<div class="evaluation_last_run" app="<%= $run_app %>" data-reading="evaluation.last_run" style="font-size:80%;margin-top:2px;">
+	<div class="evaluation_last_run" app="<%= $run_app %>" data-reading="evaluation.controls.last_run" style="font-size:80%;margin-top:2px;">
 		Last run: <b><%= $last_run->{'machine'} || 'a machine' %></b> <%= $last_run->{'outcome'} || '' %>
 		<span class="time" timestamp="<%= $last_run->{'timestamp'} %>"></span><% if ($last_run->{'model'}) { %> (<%= $last_run->{'model'} %>)<% } %><% if ($last_run->{'note'}) { %> &mdash; <%= $last_run->{'note'} %><% } %>
 	</div>
