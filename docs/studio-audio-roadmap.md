@@ -543,6 +543,18 @@ Rules that keep it honest:
    never quietly replaced by the default. A card input on the ALSA duplex path keeps its
    interface/channel and has no `node`; the field is a PipeWire-backend fact.
 
+**The master rack (2026-12-09, in the tree).** The plan may carry a `master` array: the house's
+fixed five-slot chain (`master_comp`, `master_eq`, `master_reverb`, `master_maximizer`,
+`master_limiter`, in that order, `mixer::MASTER_ORDER`). The engine builds two independent chains,
+one per side, and runs them on the programme mix after every sink and the fallback system mix,
+before a bus take's click and the live monitor, so a click is heard and never processed or
+recorded. A plan without `master` builds no rack and sounds exactly as before. A fresh house's
+default plan arms the four slots Stage's mode map addresses, all at neutral; Sound's Patchbay has a
+Master rack group to arm or drop a slot. `param target:"master"` moves a knob while a patch runs,
+and a knob for a slot the plan did not arm is refused by name rather than queued and dropped. The
+status carries the compiled rack as `master: [names]`. Membership is a plan fact — changing it
+re-patches — while a knob move is live at the next block.
+
 **A bus take (2026-11-23, in the tree).** Rule 4's missing piece is now the engine's own wire:
 `{"cmd":"record","out":"/abs/take.wav","bus":"house","seconds":120,"start_at":0}` records
 one bus of a **running** patch, and `{"cmd":"record","action":"stop"}` detaches it and closes the

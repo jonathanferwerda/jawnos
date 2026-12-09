@@ -400,9 +400,23 @@ sub _sound_step {
 					my $remembered = eval {
 						JawnOS::Stage::Dsp::stage_dsp_remember($plan, $opts)
 					};
-					if (ref $plan->{'controls'} eq 'ARRAY' && @{ $plan->{'controls'} }) {
+					# The live rack gets the neutral reset: the bands and dynamics
+					# this mode does not name return to neutral, so the previous
+					# scene does not linger on a running patch. The remembered plan
+					# stays without it, so a transport's own master settings are
+					# never overwritten by a neutral scene.
+					my $live = eval {
+						JawnOS::Stage::Dsp::stage_mode_dsp({
+							mode    => $mode,
+							values  => $values,
+							neutral => 1,
+						})
+					};
+					$live = $plan unless ref $live eq 'HASH' && $live->{'ok'};
+					if (ref $live->{'controls'} eq 'ARRAY' && @{ $live->{'controls'} }) {
 						$dsp = {
 							plan       => $plan,
+							live       => $live,
 							mode       => $mode,
 							value      => $value,
 							remembered => $remembered,
@@ -537,7 +551,8 @@ sub _sound_step {
 # `armed => 1`: the next Music/Studio transport can arm the rack from cold.
 sub _sound_dsp_result {
 	my ($type, $device, $stored_name, $sound_kind, $address, $dsp, $applied, $recorded) = @_;
-	my @controls = @{ $dsp->{'plan'}{'controls'} };
+	my $live = ref $dsp->{'live'} eq 'HASH' ? $dsp->{'live'} : $dsp->{'plan'};
+	my @controls = @{ $live->{'controls'} || [] };
 	my (@attempted, @done);
 	my $engine_error = '';
 
@@ -613,8 +628,11 @@ sub _sound_dsp_result {
 	$result{'applied'} = scalar @{ $applied } + 1;
 	$result{'skipped'} = 0;
 	$result{'controls'} = [ @done ];
-	my $speech = "set $mode_text DSP on '$stored_name' through the JawnOS audio engine ("
-		. scalar(@done) . ' controls)';
+	my $speech = (ref $dsp->{'plan'}{'controls'} eq 'ARRAY' && @{ $dsp->{'plan'}{'controls'} })
+		? "set $mode_text DSP on '$stored_name' through the JawnOS audio engine ("
+			. scalar(@done) . ' controls)'
+		: "cleared $mode_text DSP on '$stored_name' through the JawnOS audio engine ("
+			. scalar(@done) . ' neutral controls)';
 	$speech .= "; " . scalar(@{ $applied }) . ' other capability applied' if @{ $applied } == 1;
 	$speech .= "; " . scalar(@{ $applied }) . ' other capabilities applied' if @{ $applied } > 1;
 	$result{'speech'} = $speech;

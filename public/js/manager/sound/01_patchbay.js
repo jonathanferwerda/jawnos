@@ -4,10 +4,26 @@
 // machine that holds the interface compiles it. A node this machine cannot
 // bind (a peer, a zone) stays in the plan and simply contributes nothing here.
 
-var soundPlan = { sources: [], buses: [], sinks: [], routes: [] };
+var soundPlan = { sources: [], buses: [], sinks: [], routes: [], master: [] };
 var soundAudio = null;
 var soundPatchFaderTimers = {};
 var soundPatchFaderErrorShown = false;
+
+// The master rack is the house's fixed five-slot output chain. A person arms
+// the slots here; Stage's mode map then moves their knobs on a running patch.
+var soundMasterNames = ['master_comp', 'master_eq', 'master_reverb', 'master_maximizer', 'master_limiter'];
+var soundMasterNeutral = {
+	master_comp: { mix: 0 },
+	master_eq: { b32: 0, b64: 0, b125: 0, b250: 0, b500: 0, b1k: 0, b2k: 0, b4k: 0, b8k: 0, b16k: 0 },
+	master_reverb: { mix: 0 },
+	master_maximizer: { ceiling: 0, loudness: 0 },
+	master_limiter: { ceiling: 0, release: 100 }
+};
+
+function soundMasterSlot(name) {
+	var controls = soundMasterNeutral[name] || {};
+	return { name: name, bypass: 0, controls: $.extend({}, controls) };
+}
 
 function soundPatchNodeIds() {
 	var ids = [];
@@ -271,6 +287,32 @@ function soundPatchGroup(kind, title, latency) {
 	return box;
 }
 
+function soundPatchMasterGroup() {
+	var box = $('<div class="sound_patch_group"></div>');
+	box.append($('<h4></h4>').text(jawnosT('Master rack')));
+	box.append($('<p class="sound_level_hint"></p>').text(jawnosT('The house\'s output chain. A Stage mode moves these knobs on a running patch; a slot that is off is not built.')));
+	var rack = soundPlan.master || [];
+	$.each(soundMasterNames, function(i, name) {
+		var slot = null;
+		$.each(rack, function(j, entry) {
+			if (entry && entry.name == name) { slot = entry; return false; }
+		});
+		var label = $('<label class="sound_patch_master_slot"></label>');
+		var check = $('<input type="checkbox">').prop('checked', !!slot);
+		check.on('change', function() {
+			var next = $.grep(soundPlan.master || [], function(entry) {
+				return !(entry && entry.name == name);
+			});
+			if (this.checked) { next.push(soundMasterSlot(name)); }
+			soundPlan.master = next;
+			soundPatchRender();
+		});
+		label.append(check).append(document.createTextNode(' ' + name));
+		box.append(label);
+	});
+	return box;
+}
+
 function soundPatchRouteRow(route, index, ids) {
 	var row = $('<tr></tr>');
 	var from = soundPatchSelect(ids, route.from);
@@ -304,6 +346,7 @@ function soundPatchRender(audio) {
 	if (audio) {
 		soundAudio = audio;
 		if (audio.plan) { soundPlan = audio.plan; }
+		soundPlan.master = soundPlan.master || [];
 		var machine = audio.machine || '';
 		$('#sound_source_machine').val(machine);
 		$('#sound_sink_machine').val(machine);
@@ -315,6 +358,7 @@ function soundPatchRender(audio) {
 	box.append(soundPatchGroup('sources', jawnosT('Sources')));
 	box.append(soundPatchGroup('buses', jawnosT('Buses')));
 	box.append(soundPatchGroup('sinks', jawnosT('Sinks'), latency));
+	box.append(soundPatchMasterGroup());
 
 	var ids = soundPatchNodeIds();
 	var table = $('<table class="sound_patch_routes"></table>');

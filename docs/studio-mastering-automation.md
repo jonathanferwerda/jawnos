@@ -37,7 +37,7 @@ engine change is needed.
 | The master EQ has ten bands | `master_eq` is the ten-band `GraphicEq` (`engine/src/effect/graphic_eq.rs`), with the same ten controls in the browser (`public/js/manager/studio/08_effects.js`) | The automation writes those ten bands; no new EQ row is needed. The new part is the analyzer stage. |
 | The mic is routed to an analyzer | `SourceRoute` is only `Bus` or `Sink` (`engine/src/patchbay.rs:77-84`); an unrouted source is skipped (`:1556`) | Add an analyzer tap: a source marked for measurement, with no bus or sink edge. |
 | The loop runs during master playback | The transport has no capture; only a take's live ring can be attached (`engine/src/playback.rs:1559-1569`) | The measurement path belongs in the transport, not the patchbay. This is the main new plumbing. |
-| A `mastering` plan section | `audio_plan_normalize` returns only `sources`, `buses`, `sinks`, `routes` (`lib/JawnOS/Audio/Plan.pm:404-494`) | Put `mastering` in the **transport plan** and the song, not the house audio plan. The audio plan carries only the mic **source**. |
+| A `mastering` plan section | `audio_plan_normalize` returns only `sources`, `buses`, `sinks`, `routes` and the `master` rack (`lib/JawnOS/Audio/Plan.pm`) | Put `mastering` in the **transport plan** and the song, not the house audio plan. The audio plan carries only the mic **source**. |
 
 The distinction matters: the rest of this document is about a loop that can
 actually close, not a drawing of one.
@@ -300,8 +300,8 @@ change and this block can drive it.
 
 The `mastering` section travels with the **transport** plan and is saved with the
 song, beside `master` (`public/js/manager/studio/10_master.js:185-193`). It is
-not in the house audio plan, because `audio_plan_normalize` returns four lists
-and would drop it (`lib/JawnOS/Audio/Plan.pm:404-494`). The audio plan carries
+not in the house audio plan, because `audio_plan_normalize` returns the four
+routing lists and the master rack and would drop it. The audio plan carries
 only the mic **source**.
 
 ```json

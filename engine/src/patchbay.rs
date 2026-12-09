@@ -220,6 +220,9 @@ pub struct PatchSummary {
     /// declares neither still appears, so a page can tell an unprocessed
     /// source from one the plan did not mention.
     pub source_effects: Vec<SourceEffects>,
+    /// The master rack's compiled insert names, in house order. Empty when the
+    /// plan names no rack, so an older plan keeps the plain output it had.
+    pub master: Vec<String>,
     /// Every bound local `input`, as (id, capture node): the plan's own `node`,
     /// or `@DEFAULT_SOURCE@` when it names none. The status shows which
     /// microphone a take will actually use.
@@ -294,8 +297,14 @@ impl PatchSummary {
             })
             .collect::<Vec<String>>()
             .join(",");
+        let master = self
+            .master
+            .iter()
+            .map(|name| format!("\"{}\"", jawn_audio::loopback::json_escape(name)))
+            .collect::<Vec<String>>()
+            .join(",");
         format!(
-            "\"sources\":{},\"buses\":{},\"sinks\":{},\"routes\":{},\"bound_sources\":{},\"bound_sinks\":{},\"silent\":[{}],\"inputs\":[{}],\"source_effects\":[{}],\"system_route\":\"{}\",\"handset\":\"{}\",\"mode\":\"{}\",\"peer\":\"{}\",\"player\":\"{}\"",
+            "\"sources\":{},\"buses\":{},\"sinks\":{},\"routes\":{},\"bound_sources\":{},\"bound_sinks\":{},\"silent\":[{}],\"inputs\":[{}],\"source_effects\":[{}],\"master\":[{}],\"system_route\":\"{}\",\"handset\":\"{}\",\"mode\":\"{}\",\"peer\":\"{}\",\"player\":\"{}\"",
             self.sources,
             self.buses,
             self.sinks,
@@ -305,6 +314,7 @@ impl PatchSummary {
             silent,
             inputs,
             source_effects,
+            master,
             self.system,
             self.handset,
             self.mode,
@@ -321,6 +331,13 @@ pub struct Patchbay {
     channels: usize,
     period: usize,
     sources: Vec<Source>,
+    /// The master rack: two independent chains (one per side), in the house's
+    /// fixed order. Empty when the plan names no rack, so an older plan's
+    /// output is exactly the sink sum it was before.
+    master: Vec<EffectChain>,
+    /// The rack's insert kinds, in chain order, so a live `master` param can be
+    /// checked against the rack the patch actually built.
+    master_inserts: Vec<InsertKind>,
     /// The plan's bus ids, in compile order. A bus take names one of these and
     /// the engine refuses any other name, so a WAV can only ever tap a bus the
     /// running plan actually has.
@@ -383,6 +400,10 @@ pub struct Patchbay {
     buses: Vec<Vec<f32>>,
     /// One stereo block per sink.
     sink_buffers: Vec<Vec<f32>>,
+    /// The two sides of the program mix while the master rack runs, so a
+    /// stereo insert chain never interleaves inside an effect.
+    master_left: Vec<f32>,
+    master_right: Vec<f32>,
     /// The summed stereo block written to the device.
     mix: Vec<f32>,
     /// The control side a bus take attaches a WAV writer through.
@@ -504,6 +525,12 @@ impl Patchbay {
             .iter()
             .map(|source| source.inserts.clone())
             .collect()
+    }
+
+    /// The master rack's insert kinds, in chain order. The socket checks a live
+    /// `master` knob against the rack the plan actually armed.
+    pub fn master_inserts(&self) -> Vec<InsertKind> {
+        self.master_inserts.clone()
     }
 }
 
@@ -839,6 +866,26 @@ impl Patchbay {
 
         let order = bus_order(buses.len(), &bus_edges)?;
 
+        // The master rack is the plan's fixed output chain. Two independent
+        // chains, one per side, exactly as a stereo source runs its inserts and
+        // as the take's rack does. An empty rack builds nothing, so an older
+        // plan's output is unchanged.
+        let planned_master = master_inserts(object)?;
+        let mut master = Vec::new();
+        if !planned_master.is_empty() {
+            for _ in 0..2 {
+                let mut chain = EffectChain::new();
+                for insert in &planned_master {
+                    chain.push_configured(insert.kind, insert.bypass, &insert.controls);
+                }
+                master.push(chain);
+            }
+        }
+        let master_inserts = planned_master
+            .iter()
+            .map(|insert| insert.kind)
+            .collect::<Vec<InsertKind>>();
+
         // The plan owns the system mix when it routes a bound `device` source
         // somewhere executable (or mutes such a route). Otherwise the
         // machine's ordinary audio is added at the output; that is what keeps
@@ -893,6 +940,14 @@ impl Patchbay {
             bound_sinks: sinks.iter().filter(|sink| sink.bound).count(),
             silent,
             source_effects,
+            master: master_inserts
+                .iter()
+                .map(|kind| {
+                    kind.master_prefix()
+                        .unwrap_or_else(|| kind.name())
+                        .to_string()
+                })
+                .collect(),
             inputs: bound_inputs(&sources),
             system: if system_routed { "routed" } else { "fallback" },
             handset: if sources.iter().any(|source| source.handset) {
@@ -912,6 +967,8 @@ impl Patchbay {
             channels: config_channels,
             period: 0,
             sources,
+            master,
+            master_inserts,
             bus_ids: buses,
             bus_routes,
             sink_bus_routes,
@@ -934,6 +991,8 @@ impl Patchbay {
             source_stereo: Vec::new(),
             buses: (0..bus_count).map(|_| Vec::new()).collect(),
             sink_buffers: (0..sink_count).map(|_| Vec::new()).collect(),
+            master_left: Vec::new(),
+            master_right: Vec::new(),
             mix: Vec::new(),
             tap: Arc::new(BusTap::new(bus_count)),
             tap_active: None,
@@ -1217,6 +1276,22 @@ impl Patchbay {
     /// stale entry.
     fn apply_pending(&mut self) {
         while let Some((route, name, value)) = self.params.pop() {
+            // A master knob shares this ring but not the route namespace: its
+            // index is unused, and the name carries the master bit.
+            if name.master() {
+                let Some(kind) = name.insert_kind() else {
+                    continue;
+                };
+                if !self.master_inserts.contains(&kind) || !value.is_finite() {
+                    continue;
+                }
+                let control = name.control();
+                let native = kind.native_value(control, value);
+                for chain in &mut self.master {
+                    chain.set_insert(kind.name(), control, native);
+                }
+                continue;
+            }
             let Some(Some(strip)) = self.strips.get_mut(route) else {
                 continue;
             };
@@ -1353,6 +1428,13 @@ impl Patchbay {
             for chain in &mut source.chains {
                 chain.prepare(rate, period);
             }
+        }
+        for chain in &mut self.master {
+            chain.prepare(rate, period);
+        }
+        if !self.master.is_empty() {
+            self.master_left = vec![0.0; period];
+            self.master_right = vec![0.0; period];
         }
         for bus in &mut self.buses {
             *bus = vec![0.0; period.saturating_mul(2)];
@@ -1855,6 +1937,28 @@ impl Patchbay {
             }
         }
 
+        // The master rack is the program's, not the monitor's: it runs after
+        // every sink and the fallback system mix, and before the bus take's
+        // click, so a click is heard and never processed or recorded. The two
+        // sides share one set of knobs, like the take's rack.
+        if self.master.len() >= 2 {
+            for frame in 0..frames {
+                self.master_left[frame] = self.mix[frame * 2];
+                self.master_right[frame] = self.mix[frame * 2 + 1];
+            }
+            let (left, right) = self.master.split_at_mut(1);
+            left[0]
+                .process(&mut self.master_left[..frames])
+                .map_err(|error| format!("master inserts (left): {error:?}"))?;
+            right[0]
+                .process(&mut self.master_right[..frames])
+                .map_err(|error| format!("master inserts (right): {error:?}"))?;
+            for frame in 0..frames {
+                self.mix[frame * 2] = self.master_left[frame];
+                self.mix[frame * 2 + 1] = self.master_right[frame];
+            }
+        }
+
         // A bus take's click is monitoring only: it joins the output here,
         // after the tap has read the bus, so the performer hears it and the
         // WAV cannot. `render_into` adds pre-built samples.
@@ -2120,53 +2224,7 @@ fn source_inserts(object: &Object, id: &str) -> Result<Vec<PlannedInsert>, Strin
     };
     let mut planned = Vec::with_capacity(list.len());
     for entry in list {
-        let (name, bypass, controls) = match entry {
-            Value::Str(name) => (name.clone(), false, Vec::new()),
-            Value::Obj(fields) => {
-                let name = text(fields, "name")
-                    .or_else(|| text(fields, "kind"))
-                    .ok_or_else(|| format!("{id} has an insert with no \"name\""))?;
-                let bypass = match get(fields, "bypass") {
-                    None | Some(Value::Null) => false,
-                    Some(Value::Bool(value)) => *value,
-                    Some(Value::Num(value)) if *value == 0.0 => false,
-                    Some(Value::Num(value)) if *value == 1.0 => true,
-                    Some(_) => {
-                        return Err(format!(
-                            "{id} has an insert \"{name}\" whose \"bypass\" is not true or false"
-                        ))
-                    }
-                };
-                let mut controls = Vec::new();
-                match get(fields, "controls") {
-                    None | Some(Value::Null) => {}
-                    Some(Value::Obj(map)) => {
-                        for (control, value) in map {
-                            let value = match value {
-                                Value::Num(value) if value.is_finite() => *value as f32,
-                                _ => {
-                                    return Err(format!(
-                                        "{id} has insert \"{name}\" control \"{control}\" that is not a finite number"
-                                    ))
-                                }
-                            };
-                            controls.push((control.clone(), value));
-                        }
-                    }
-                    Some(_) => {
-                        return Err(format!(
-                            "{id} has insert \"{name}\" whose \"controls\" is not an object"
-                        ))
-                    }
-                }
-                (name, bypass, controls)
-            }
-            _ => {
-                return Err(format!(
-                    "{id} has an insert that is not a name or an object with a \"name\""
-                ))
-            }
-        };
+        let (name, bypass, controls) = planned_fields(id, entry)?;
         let kind = InsertKind::parse(&name)
             .ok_or_else(|| format!("{id} names insert \"{name}\"; the engine does not build it"))?;
         for (control, _) in &controls {
@@ -2183,6 +2241,109 @@ fn source_inserts(object: &Object, id: &str) -> Result<Vec<PlannedInsert>, Strin
         });
     }
     Ok(planned)
+}
+
+/// One entry of a source's `inserts` array or the plan's `master` array: a bare
+/// effect name, or the same name with an optional footswitch and control map.
+fn planned_fields(id: &str, entry: &Value) -> Result<(String, bool, Vec<(String, f32)>), String> {
+    match entry {
+        Value::Str(name) => Ok((name.clone(), false, Vec::new())),
+        Value::Obj(fields) => {
+            let name = text(fields, "name")
+                .or_else(|| text(fields, "kind"))
+                .ok_or_else(|| format!("{id} has an insert with no \"name\""))?;
+            let bypass = match get(fields, "bypass") {
+                None | Some(Value::Null) => false,
+                Some(Value::Bool(value)) => *value,
+                Some(Value::Num(value)) if *value == 0.0 => false,
+                Some(Value::Num(value)) if *value == 1.0 => true,
+                Some(_) => {
+                    return Err(format!(
+                        "{id} has an insert \"{name}\" whose \"bypass\" is not true or false"
+                    ))
+                }
+            };
+            let mut controls = Vec::new();
+            match get(fields, "controls") {
+                None | Some(Value::Null) => {}
+                Some(Value::Obj(map)) => {
+                    for (control, value) in map {
+                        let value = match value {
+                            Value::Num(value) if value.is_finite() => *value as f32,
+                            _ => {
+                                return Err(format!(
+                                    "{id} has insert \"{name}\" control \"{control}\" that is not a finite number"
+                                ))
+                            }
+                        };
+                        controls.push((control.clone(), value));
+                    }
+                }
+                Some(_) => {
+                    return Err(format!(
+                        "{id} has insert \"{name}\" whose \"controls\" is not an object"
+                    ))
+                }
+            }
+            Ok((name, bypass, controls))
+        }
+        _ => Err(format!(
+            "{id} has an insert that is not a name or an object with a \"name\""
+        )),
+    }
+}
+
+/// The plan's master rack. The names are the five slots `InsertKind` gives a
+/// `master_` prefix, and the chain is the house's fixed order whatever order the
+/// array names (`mixer::MASTER_ORDER`). A track pedal here would build a chain
+/// that answers no `master` knob, so it is refused rather than silently ignored.
+fn master_inserts(object: &Object) -> Result<Vec<PlannedInsert>, String> {
+    let list = match get(object, "master") {
+        None | Some(Value::Null) => return Ok(Vec::new()),
+        Some(Value::Arr(list)) => list,
+        Some(_) => return Err("the plan's \"master\" is not an array".to_string()),
+    };
+    let rack = jawn_audio::mixer::MASTER_ORDER
+        .iter()
+        .filter_map(|kind| kind.master_prefix())
+        .collect::<Vec<&str>>()
+        .join(", ");
+    let mut planned = Vec::with_capacity(list.len());
+    for entry in list {
+        let (name, bypass, controls) = planned_fields("the plan's master rack", entry)?;
+        let kind = InsertKind::parse(&name).ok_or_else(|| {
+            format!("the plan's master rack names \"{name}\"; the engine does not build it")
+        })?;
+        if kind.master_prefix().is_none() {
+            return Err(format!(
+                "{name} is not a master insert (the rack holds: {rack})"
+            ));
+        }
+        if planned.iter().any(|insert: &PlannedInsert| insert.kind == kind) {
+            return Err(format!("the plan's master rack names {name} twice"));
+        }
+        for (control, _) in &controls {
+            if control != "bypass" && kind.control_index(control).is_none() {
+                return Err(format!(
+                    "the plan's master rack names {name} control \"{control}\"; the effect has no such control"
+                ));
+            }
+        }
+        planned.push(PlannedInsert {
+            kind,
+            bypass,
+            controls,
+        });
+    }
+    planned.sort_by_key(|insert| master_rank(insert.kind));
+    Ok(planned)
+}
+
+fn master_rank(kind: InsertKind) -> usize {
+    jawn_audio::mixer::MASTER_ORDER
+        .iter()
+        .position(|slot| *slot == kind)
+        .unwrap_or(usize::MAX)
 }
 
 /// A source's own trim, defaulting to unity. A negative gain or one past the
@@ -3961,5 +4122,111 @@ mod tests {
             assert!((frame[0] - expected).abs() < 1e-5, "{frame:?}");
             assert!((frame[1] - expected).abs() < 1e-5, "{frame:?}");
         }
+    }
+
+    // --- the master rack ------------------------------------------------------
+
+    const ONE_INTO_ONE: &str = r#"{
+        "sources":[{"id":"in0","kind":"input","channel":0}],
+        "buses":[],
+        "sinks":[{"id":"out","kind":"interface","channel":0}],
+        "routes":[{"from":"in0","to":"out","gain":1,"pan":0}]
+    }"#;
+
+    const ONE_INTO_ONE_MASTER: &str = r#"{
+        "sources":[{"id":"in0","kind":"input","channel":0}],
+        "buses":[],
+        "sinks":[{"id":"out","kind":"interface","channel":0}],
+        "routes":[{"from":"in0","to":"out","gain":1,"pan":0}],
+        "master":[{"name":"master_maximizer","controls":{"ceiling":-6,"loudness":0}}]
+    }"#;
+
+    #[test]
+    fn a_master_rack_processes_the_sink_sum() {
+        let dry = {
+            let mut patchbay = prepared(ONE_INTO_ONE);
+            let input = vec![0.8f32; 4];
+            let mut out = vec![0.0f32; 8];
+            patchbay.block_f32(&input, &mut out).expect("block");
+            out[0]
+        };
+        let limited = {
+            let mut patchbay = prepared(ONE_INTO_ONE_MASTER);
+            let input = vec![0.8f32; 4];
+            let mut out = vec![0.0f32; 8];
+            patchbay.block_f32(&input, &mut out).expect("block");
+            out[0]
+        };
+        assert!(dry > 0.5, "the dry sink sum is audible: {dry}");
+        assert!(
+            limited < dry * 0.95,
+            "the maximizer did not catch the programme: {limited} vs {dry}"
+        );
+        assert!((limited - 0.5).abs() < 0.05, "the ceiling is -6 dB: {limited}");
+    }
+
+    #[test]
+    fn a_master_knob_moves_the_rack_live() {
+        let mut patchbay = prepared(ONE_INTO_ONE_MASTER);
+        let queue = patchbay.params();
+        let name = ParamName::parse("master_maximizer.bypass").expect("a master name");
+        assert!(queue.push_master(name, 1.0));
+
+        let input = vec![0.8f32; 4];
+        let mut out = vec![0.0f32; 8];
+        patchbay.block_f32(&input, &mut out).expect("block");
+        assert!(
+            out[0] > 0.5,
+            "a bypassed maximizer leaves the dry sum: {}",
+            out[0]
+        );
+    }
+
+    #[test]
+    fn the_summary_reports_the_master_rack_in_house_order() {
+        let patchbay = bay(
+            r#"{
+                "sources":[],"buses":[],"sinks":[],"routes":[],
+                "master":[
+                    {"name":"master_limiter"},
+                    {"name":"master_comp"},
+                    {"name":"master_eq"}
+                ]
+            }"#,
+        );
+        assert_eq!(
+            patchbay.summary().master,
+            vec!["master_comp", "master_eq", "master_limiter"]
+        );
+        assert_eq!(
+            patchbay.master_inserts(),
+            vec![
+                InsertKind::Compressor,
+                InsertKind::MasterEq,
+                InsertKind::Limiter
+            ]
+        );
+    }
+
+    #[test]
+    fn a_master_rack_refuses_a_track_pedal() {
+        let object = parse_object(
+            r#"{"sources":[],"buses":[],"sinks":[],"routes":[],"master":[{"name":"distortion"}]}"#,
+        )
+        .expect("the plan parses");
+        let error = Patchbay::from_object(&object, 2, "local")
+            .expect_err("a track pedal is not a master insert");
+        assert!(error.contains("not a master insert"), "{error}");
+    }
+
+    #[test]
+    fn a_master_rack_refuses_a_slot_twice() {
+        let object = parse_object(
+            r#"{"sources":[],"buses":[],"sinks":[],"routes":[],"master":[{"name":"master_comp"},{"name":"master_comp"}]}"#,
+        )
+        .expect("the plan parses");
+        let error = Patchbay::from_object(&object, 2, "local")
+            .expect_err("a duplicate slot is a mistake");
+        assert!(error.contains("twice"), "{error}");
     }
 }

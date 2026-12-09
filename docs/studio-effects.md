@@ -321,6 +321,20 @@ Rules:
    `mute` moves the source's own mute gain without touching its trim; `status`
    reports the result in `source_effects[].mute`.
 
+### A master rack in the house plan
+
+The patch plan may also carry a top-level `master` array: the same five slots
+the take's rack uses, in the house's fixed order (`MASTER_ORDER`). Each entry is
+`{ name, bypass, controls }` with one of `master_comp`, `master_eq`,
+`master_reverb`, `master_maximizer` or `master_limiter`, never a track pedal.
+The engine builds two independent chains and runs them on the programme mix
+after the sinks and the fallback system mix, before the monitor click. A plan
+without `master` builds no rack, so every older plan sounds as it did. The read
+path drops an unknown or duplicate slot and repairs its controls;
+`audio_plan_valid` refuses both. `status` reports the compiled names as
+`master`, and `param target:"master"` moves a knob only for a slot the plan
+armed.
+
 ## Rules both sides obey
 
 1. **Prepare allocates, process does not.** The audio thread has one period

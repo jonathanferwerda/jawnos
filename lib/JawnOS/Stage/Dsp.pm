@@ -114,6 +114,28 @@ my %DRC_PROFILE = (
 	},
 );
 
+# The rack's neutral state: what a mode that changes nothing leaves behind, so
+# a live patch does not keep the previous scene's dynamics. `mix => 0` is the
+# compressor's dry path; an open ceiling and no loudness leave the programme
+# alone. The EQ's Stage-owned bands are reset in `stage_mode_dsp`.
+my %NEUTRAL_PROFILE = (
+	master_comp => {
+		thresh  => 0,
+		attack  => 30,
+		ratio   => 1,
+		release => 250,
+		mix     => 0,
+	},
+	master_limiter => {
+		ceiling => 0,
+		release => 100,
+	},
+	master_maximizer => {
+		ceiling  => 0,
+		loudness => 0,
+	},
+);
+
 # The rack's control order, so a plan and its test are stable.
 my %DRC_CONTROLS = (
 	master_comp      => [qw(thresh attack ratio release mix)],
@@ -185,16 +207,22 @@ sub _clean_controls {
 
 # Build the engine plan for one resolved mode. `$opts` carries `mode` and the
 # resolver's `values` hash. A neutral mode, or a plan with nothing to change,
-# returns ok => 1 and an empty control list.
+# returns ok => 1 and an empty control list. `neutral => 1` asks for a live
+# rack reset instead: the Stage-owned EQ bands and the dynamics a mode does not
+# name are returned to neutral, so the previous scene does not linger on a
+# running patch. The pending plan is always built without it, so Music's own
+# master settings are never overwritten by a transport arm.
 sub stage_mode_dsp {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
 
 	my $mode = lc _text($opts->{'mode'});
 	my $values = ref $opts->{'values'} eq 'HASH' ? $opts->{'values'} : {};
+	my $neutral = $opts->{'neutral'} ? 1 : 0;
 
 	my @controls;
 	my @reasons;
+	my %tone_set;
 
 	# ---- tone: the master EQ ------------------------------------------------
 	for my $tone (qw(bass center)) {
@@ -210,9 +238,21 @@ sub stage_mode_dsp {
 		for my $band ( @{ $EQ_BANDS{$tone} } ) {
 			push @controls, { name => "master_eq.$band", value => $db };
 		}
+		$tone_set{$tone} = 1;
 		push @reasons, $db == $wanted
 			? "$tone $wanted dB on " . join('/', @{ $EQ_BANDS{$tone} })
 			: "$tone $wanted dB clamped to $db dB on " . join('/', @{ $EQ_BANDS{$tone} });
+	}
+
+	if ($neutral) {
+		# Only the bands a resolved mode can move. The rest of the graphic EQ
+		# belongs to the house and a neutral scene must not flatten it.
+		for my $tone (qw(bass center)) {
+			next if $tone_set{$tone};
+			for my $band ( @{ $EQ_BANDS{$tone} } ) {
+				push @controls, { name => "master_eq.$band", value => 0 };
+			}
+		}
 	}
 
 	# ---- dynamics: compressor, limiter and maximizer ------------------------
@@ -222,6 +262,7 @@ sub stage_mode_dsp {
 	# when the content mode asked for `wide`.
 	$drc = 'night' if $mode eq 'night';
 
+	my $drc_set = 0;
 	if (!length $drc) {
 		push @reasons, 'no dynamics change';
 	}
@@ -241,7 +282,22 @@ sub stage_mode_dsp {
 				};
 			}
 		}
+		$drc_set = 1;
 		push @reasons, "drc $drc on the master rack";
+	}
+
+	if ($neutral && !$drc_set) {
+		for my $insert (qw(master_comp master_limiter master_maximizer)) {
+			my $values_for = $NEUTRAL_PROFILE{$insert};
+			for my $control ( @{ $DRC_CONTROLS{$insert} } ) {
+				next unless exists $values_for->{$control};
+				push @controls, {
+					name  => "$insert.$control",
+					value => 0 + $values_for->{$control},
+				};
+			}
+		}
+		push @reasons, 'neutral dynamics';
 	}
 
 	return {

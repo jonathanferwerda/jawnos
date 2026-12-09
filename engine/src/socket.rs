@@ -1526,6 +1526,7 @@ impl Server {
         let params = patchbay.params();
         let source_params = patchbay.source_params();
         let source_inserts = patchbay.source_inserts();
+        let master_inserts = patchbay.master_inserts();
         let bus_ids = patchbay.bus_ids().to_vec();
         let tap = patchbay.tap();
         let executable = (0..patchbay.route_count())
@@ -1565,6 +1566,7 @@ impl Server {
                     params,
                     source_params,
                     source_inserts,
+                    master_inserts,
                     executable,
                     handset,
                     uplink,
@@ -2534,6 +2536,7 @@ impl Server {
         // bus and never runs `mix`. A take without a monitor falls back to its
         // queue, where the rack is armed but only the next monitor hears it.
         let mut queue = None;
+        let mut patch_armed: Option<Vec<InsertKind>> = None;
         if let Some(session) = &self.playback {
             if session.is_playing() {
                 queue = session.params.as_ref().map(Arc::clone);
@@ -2553,10 +2556,38 @@ impl Server {
                 }
             }
         }
+        // A running patch owns the output when no take, listen or transport
+        // does. Its rack is the plan's, so a knob for a slot it did not arm is
+        // refused instead of queued and silently dropped.
+        if queue.is_none() {
+            if let Some(session) = &self.patch {
+                if session.is_patching() {
+                    queue = Some(Arc::clone(&session.params));
+                    patch_armed = Some(session.master_inserts.clone());
+                }
+            }
+        }
         let queue = match queue {
             Some(queue) => queue,
             None => return error_line("no audio session is running"),
         };
+        if let Some(armed) = patch_armed {
+            let holds = parameter
+                .insert_kind()
+                .map(|kind| armed.contains(&kind))
+                .unwrap_or(false);
+            if !holds {
+                let rack = armed
+                    .iter()
+                    .filter_map(|kind| kind.master_prefix())
+                    .collect::<Vec<&str>>()
+                    .join(", ");
+                return error_line(&format!(
+                    "the patch's master rack does not hold {name}; it holds: {}",
+                    if rack.is_empty() { "nothing" } else { &rack }
+                ));
+            }
+        }
         if !queue.push_master(parameter, value) {
             return error_line("the parameter queue is full; try again next block");
         }
@@ -8738,6 +8769,10 @@ struct PatchSession {
     /// Each source's armed insert chain, in plan order, so a `patch_source`
     /// param can be checked against the chain the source actually built.
     source_inserts: Vec<Vec<InsertKind>>,
+    /// The patch's master rack, in chain order. A live `master` param is
+    /// checked against this, so a knob for a slot the plan did not arm is a
+    /// refusal rather than a queued no-op.
+    master_inserts: Vec<InsertKind>,
     /// One flag per route (plan order): whether it has a live strip and can
     /// take a gain/pan change.
     executable: Vec<bool>,
@@ -11625,6 +11660,7 @@ break"}"#).is_err());
                         bound_sinks: 1,
                         silent: Vec::new(),
                         source_effects: Vec::new(),
+                        master: Vec::new(),
                         inputs: Vec::new(),
                         system: route,
                         handset: "off",
@@ -13929,6 +13965,42 @@ break"}"#).is_err());
             r#"{"cmd":"param","target":"patch_source","source":2,"name":"gain","value":1}"#,
         ));
         assert!(missing.contains("no source 2"), "{missing}");
+
+        let _ = server.handle(r#"{"cmd":"unpatch"}"#);
+    }
+
+    /// A patch whose plan arms the master rack, so a `master` param has a chain
+    /// to move when no take, listen or transport owns the output.
+    const MASTER_PATCH: &str = r#"{"sources":[{"id":"in0","kind":"input","channel":0}],"buses":[{"id":"house"}],"sinks":[{"id":"out","kind":"interface"}],"routes":[{"from":"in0","to":"house","gain":1,"pan":0},{"from":"house","to":"out","gain":1,"pan":0}],"master":[{"name":"master_eq"},{"name":"master_comp"},{"name":"master_maximizer"}]}"#;
+
+    #[test]
+    fn a_master_param_reaches_a_running_patch_and_refuses_an_unarmed_slot() {
+        let mut server = socket_server();
+        let started = reply(server.handle(&format!(
+            "{{\"cmd\":\"patch\",\"plan\":{MASTER_PATCH}}}"
+        )));
+        assert!(started.contains("\"state\":\"patching\""), "{started}");
+        assert!(
+            started.contains("\"master\":[\"master_comp\",\"master_eq\",\"master_maximizer\"]"),
+            "the patch reports its rack in house order: {started}"
+        );
+
+        let knob = reply(server.handle(
+            r#"{"cmd":"param","target":"master","name":"master_comp.thresh","value":-24}"#,
+        ));
+        assert!(knob.contains("\"ok\":true"), "{knob}");
+        assert!(knob.contains("\"target\":\"master\""), "{knob}");
+
+        // The plan did not arm the limiter, so its knob is a refusal rather
+        // than a change queued and silently dropped by the audio thread.
+        let unarmed = reply(server.handle(
+            r#"{"cmd":"param","target":"master","name":"master_limiter.ceiling","value":-3}"#,
+        ));
+        assert!(unarmed.contains("\"ok\":false"), "{unarmed}");
+        assert!(
+            unarmed.contains("does not hold master_limiter.ceiling"),
+            "{unarmed}"
+        );
 
         let _ = server.handle(r#"{"cmd":"unpatch"}"#);
     }

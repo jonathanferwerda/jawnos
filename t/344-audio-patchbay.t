@@ -1,8 +1,9 @@
 # tests-for: lib/JawnOS/Domain/Audio.pm lib/JawnOS/Audio/Plan.pm lib/JawnOS/Audio/Engine.pm lib/JawnOS/Controller/manager_sound.pm lib/JawnOS/Routes/manager_sound.pm templates/apps/sound.html.ep public/js/manager/sound.js public/js/manager/sound/01_patchbay.js perl/help/topics_apps.pl engine/src/patchbay.rs engine/src/system_capture.rs
-# covers:    the saved house plan (docs/studio-audio-roadmap.md §8): a default plan reads as four
-#            empty lists, a valid plan saves on the house row, a dangling route is refused, the
-#            master switch is the only thing that applies an engine patch, a sink's declared
-#            latency adds up from its source, and the engine client spells "patch" and "stop".
+# covers:    the saved house plan (docs/studio-audio-roadmap.md §8): a default plan reads as a
+#            neutral master rack over four empty lists, a valid plan saves on the house row, a
+#            dangling route is refused, the master switch is the only thing that applies an
+#            engine patch, a sink's declared latency adds up from its source, and the engine
+#            client spells "patch" and "stop".
 #            An input source tagged with this machine's hostname is still local, while one
 #            tagged with another machine stays refused. The house uplink's address is
 #            validated and cleared, its session key is generated once and kept, and the
@@ -83,8 +84,8 @@ require JawnOS::Domain::Audio;
 	%STORE = ();
 	is_deeply(
 		subs::audio_plan_read(),
-		{ sources => [], buses => [], sinks => [], routes => [] },
-		'a house with no plan reads four empty lists'
+		JawnOS::Audio::Plan::audio_plan_default(),
+		'a house with no plan reads the neutral default and its master rack'
 	);
 	is(subs::audio_manage_read(), 0, 'and the engine does not own the machine');
 

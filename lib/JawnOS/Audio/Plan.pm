@@ -138,6 +138,44 @@ our %audio_plan_insert_controls = (
 	vibrato    => [qw(rate depth)],
 );
 
+# The master rack is the house's fixed five-slot chain, not a source's pedal
+# board (`docs/studio-effects.md`, "Master rack"). `master_eq` is its own
+# ten-band graphic equaliser; the other four share their channel effect's
+# controls. A name outside this list is refused: a source pedal in `master`
+# would build a chain that answers no `param`.
+our @audio_plan_master_names = qw(
+	master_comp master_eq master_reverb master_maximizer master_limiter
+);
+
+our %audio_plan_master_controls = (
+	master_comp      => [qw(thresh attack ratio release knee mix)],
+	master_eq        => [qw(b32 b64 b125 b250 b500 b1k b2k b4k b8k b16k)],
+	master_reverb    => [qw(mix volume model)],
+	master_maximizer => [qw(ceiling loudness)],
+	master_limiter   => [qw(ceiling release)],
+);
+
+# The house's chain order, whatever order the plan's array names. The engine
+# sorts by the same list (`mixer::MASTER_ORDER`).
+our @audio_plan_master_order = qw(
+	master_comp master_eq master_reverb master_maximizer master_limiter
+);
+
+# A fresh house starts with the four slots Stage's mode map addresses, all at
+# neutral; `master_reverb` is left out because Stage never names it. A saved
+# plan without `master` keeps no rack, so an older house sounds as it did.
+our @audio_plan_master_default = qw(
+	master_comp master_eq master_maximizer master_limiter
+);
+
+my %audio_plan_master_neutral = (
+	master_comp      => { mix => 0 },
+	master_eq        => { map { $_ => 0 } qw(b32 b64 b125 b250 b500 b1k b2k b4k b8k b16k) },
+	master_reverb    => { mix => 0 },
+	master_maximizer => { ceiling => 0, loudness => 0 },
+	master_limiter   => { ceiling => 0, release => 100 },
+);
+
 # These controls are an index, not a level: a fractional reverb model, amp
 # cabinet or tremolo shape has no meaning. The read path truncates one, the write
 # path refuses it.
@@ -156,13 +194,23 @@ our $audio_plan_max_inserts = 16;
 
 # An empty plan is valid and means "nothing routed", which is not the same as
 # "no plan": the engine sees four empty lists and leaves the interface alone
-# until a person draws something. A missing plan is the caller's problem.
+# until a person draws something. A missing plan is the caller's problem. The
+# default carries the neutral master rack a fresh house can use at once; a
+# saved plan without `master` keeps no rack, so an older house is unchanged.
 sub audio_plan_default {
+	my @master = map {
+		{
+			name     => $_,
+			bypass   => 0,
+			controls => { %{ $audio_plan_master_neutral{$_} } },
+		}
+	} @audio_plan_master_default;
 	return {
 		sources => [],
 		buses   => [],
 		sinks   => [],
 		routes  => [],
+		master  => \@master,
 	};
 }
 
@@ -253,6 +301,57 @@ sub _audio_plan_insert {
 		bypass   => $entry->{bypass} ? 1 : 0,
 		controls => \%controls,
 	};
+}
+
+# One master-rack slot, repaired for the read path. A known name keeps its
+# known controls and its footswitch; an unknown name is dropped whole, exactly
+# as an unknown source effect is. A bare name is accepted because the engine's
+# take plan still spells a slot that way.
+sub _audio_plan_master {
+	my ($entry) = @_;
+	my ($name, $given, $bypass);
+	$bypass = 0;
+	if (!ref $entry) {
+		$name = _audio_plan_text($entry);
+	}
+	elsif (ref $entry eq 'HASH') {
+		$name   = _audio_plan_text($entry->{name});
+		$bypass = $entry->{bypass} ? 1 : 0;
+		$given  = $entry->{controls} if ref $entry->{controls} eq 'HASH';
+	}
+	return undef unless defined $name
+		&& (grep { $_ eq $name } @audio_plan_master_names);
+
+	my %allowed = map { $_ => 1 } @{ $audio_plan_master_controls{$name} || [] };
+	my %controls;
+	foreach my $control (sort keys %{ $given || {} }) {
+		next unless $allowed{$control};
+		my $value = _audio_plan_number($given->{$control});
+		next unless defined $value;
+		$controls{$control} = $value;
+	}
+
+	return {
+		name     => $name,
+		bypass   => $bypass,
+		controls => \%controls,
+	};
+}
+
+# The whole rack, normalised and in house order. A duplicate slot is the first
+# one, so a plan cannot arm one insert twice.
+sub _audio_plan_master_list {
+	my ($decoded) = @_;
+	my (@master, %seen);
+	foreach my $entry (@{ _audio_plan_list($decoded) }) {
+		my $slot = _audio_plan_master($entry);
+		next unless $slot;
+		next if $seen{ $slot->{name} }++;
+		push @master, $slot;
+	}
+	my %rank = map { $audio_plan_master_order[$_] => $_ } 0 .. $#audio_plan_master_order;
+	@master = sort { ($rank{ $a->{name} } // 99) <=> ($rank{ $b->{name} } // 99) } @master;
+	return \@master;
 }
 
 # Is this a capture node name a plan may carry? Exported because the picker and
@@ -519,6 +618,7 @@ sub audio_plan_normalize {
 		buses   => \@buses,
 		sinks   => \@sinks,
 		routes  => \@routes,
+		master  => _audio_plan_master_list($decoded->{master}),
 	};
 }
 
@@ -643,6 +743,51 @@ sub audio_plan_valid {
 		&& ref $decoded->{routes} eq 'ARRAY';
 
 	my %kind_of;
+
+	# The master rack is optional, so an older plan without it stays valid. A
+	# slot the plan does carry must be one of the five, once, with usable knobs.
+	if (exists $decoded->{master}) {
+		return 0 unless ref $decoded->{master} eq 'ARRAY';
+		return 0 if scalar(@{ $decoded->{master} }) > scalar(@audio_plan_master_names);
+		my %master_seen;
+		foreach my $entry (@{ $decoded->{master} }) {
+			my ($name, $controls);
+			if (!ref $entry) {
+				$name = _audio_plan_text($entry);
+				return 0 unless defined $name;
+			}
+			elsif (ref $entry eq 'HASH') {
+				$name = _audio_plan_text($entry->{name});
+				return 0 unless defined $name;
+				if (exists $entry->{bypass}) {
+					my $bypass = $entry->{bypass};
+					if (ref $bypass) {
+						return 0 unless blessed($bypass);
+					}
+					else {
+						my $number = _audio_plan_number($bypass);
+						return 0 unless defined $number && ($number == 0 || $number == 1);
+					}
+				}
+				if (exists $entry->{controls}) {
+					return 0 unless ref $entry->{controls} eq 'HASH';
+					$controls = $entry->{controls};
+				}
+			}
+			else {
+				return 0;
+			}
+			return 0 unless grep { $_ eq $name } @audio_plan_master_names;
+			return 0 if $master_seen{$name}++;
+			if ($controls) {
+				my %allowed = map { $_ => 1 } @{ $audio_plan_master_controls{$name} || [] };
+				foreach my $control (keys %$controls) {
+					return 0 unless $allowed{$control};
+					return 0 unless defined _audio_plan_number($controls->{$control});
+				}
+			}
+		}
+	}
 
 	foreach my $entry (@{ $decoded->{sources} }) {
 		return 0 unless _audio_plan_valid_node($entry, \@audio_plan_source_kinds, \%kind_of, 'source');

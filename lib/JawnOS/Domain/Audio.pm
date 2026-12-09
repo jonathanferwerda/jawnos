@@ -49,6 +49,11 @@ sub audio_plan_read {
 		device => 'all',
 	});
 	my $decoded = (defined $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	# No saved plan is a fresh house, not an old one: it gets the neutral master
+	# rack so a Stage scene can apply without the plan being edited first. A
+	# saved plan without `master` keeps no rack, so an existing house is unchanged.
+	return JawnOS::Audio::Plan::audio_plan_default()
+		unless defined $raw && length $raw;
 	return JawnOS::Audio::Plan::audio_plan_normalize($decoded);
 }
 

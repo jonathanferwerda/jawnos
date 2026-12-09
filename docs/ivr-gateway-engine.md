@@ -48,12 +48,12 @@ path assumes 48 kHz on the wire.
 ## The socket command (not the plan)
 
 **The gateway does not ride the saved audio plan.** The Sound/Studio UI rewrites
-the plan on every save — `audio_plan_normalize` returns only the four lists, so
-any key it does not know is dropped — which means a `gateway` section would
-vanish silently the first time a person edits the patchbay. The gateway is
-machine-local and exists only while a call is up, which is the lifetime of a
-control-socket command, not of a saved document. So it is three transient
-commands, answered in the same one-object-per-line protocol:
+the plan on every save — `audio_plan_normalize` returns only the four routing
+lists and the master rack, so any key it does not know is dropped — which means
+a `gateway` section would vanish silently the first time a person edits the
+patchbay. The gateway is machine-local and exists only while a call is up, which
+is the lifetime of a control-socket command, not of a saved document. So it is
+three transient commands, answered in the same one-object-per-line protocol:
 
 ```
 {"cmd":"gateway","action":"bind","call_in":"jawn_call_in","prompt":"jawn_prompt","volume":37}
@@ -112,9 +112,9 @@ it without a second command.
   depend on a working directory.
 
 `call_in` is a **PipeWire sink name**, not a plan node id: the null sink is
-owned by the reception mixer. `JawnOS::Audio::Plan` is **not** touched: it keeps
-returning the four lists, and an older engine stays compatible because it never
-sees a `gateway` key.
+owned by the reception mixer. `JawnOS::Audio::Plan` is **not** given a gateway
+section: it keeps returning the four routing lists and the master rack, and an
+older engine stays compatible because it never sees a `gateway` key.
 
 ## The transport: two FIFOs, not a binary socket mode
 

@@ -1,7 +1,8 @@
 # tests-for: lib/JawnOS/Audio/Plan.pm engine/src/session.rs engine/src/effect.rs
-# covers:    the saved audio plan (docs/studio-audio-roadmap.md §7): a default plan validates, the
-#            read path drops what cannot exist and clamps gain/pan, a bus send chain survives while a
-#            cycle is refused, and the declared latency adds up along a path.
+# covers:    the saved audio plan (docs/studio-audio-roadmap.md §7): a default plan validates and
+#            arms the neutral Stage master rack, the read path drops what cannot exist and clamps
+#            gain/pan, a bus send chain survives while a cycle is refused, the master rack is
+#            normalised and validated, and the declared latency adds up along a path.
 
 use strict;
 use warnings;
@@ -40,12 +41,62 @@ sub route {
 # --- the default -------------------------------------------------------------
 {
 	my $plan = JawnOS::Audio::Plan::audio_plan_default();
-	ok( valid($plan), 'the empty plan is valid' );
+	ok( valid($plan), 'the default plan is valid' );
 	is_deeply(
-		$plan,
-		{ sources => [], buses => [], sinks => [], routes => [] },
-		'and it is four empty lists, so "nothing routed" has a shape'
+		[ @{ $plan->{sources} }, @{ $plan->{buses} }, @{ $plan->{sinks} }, @{ $plan->{routes} } ],
+		[],
+		'and it routes nothing, so "nothing routed" has a shape'
 	);
+	is_deeply(
+		[ map { $_->{name} } @{ $plan->{master} } ],
+		[ qw(master_comp master_eq master_maximizer master_limiter) ],
+		'and it arms the neutral Stage master rack in house order'
+	);
+	is($plan->{master}[0]{controls}{mix}, 0, 'the compressor starts dry');
+	is($plan->{master}[1]{controls}{b125}, 0, 'and the EQ starts flat');
+}
+
+# --- the master rack ---------------------------------------------------------
+{
+	my $plain = normalize({
+		sources => [], buses => [], sinks => [], routes => [],
+	});
+	is_deeply($plain->{master}, [], 'a plan without master keeps no rack');
+
+	my $given = normalize({
+		sources => [], buses => [], sinks => [], routes => [],
+		master => [
+			{ name => 'master_limiter', controls => { ceiling => -3 } },
+			{ name => 'master_comp', controls => { thresh => -24, wobble => 1 }, bypass => 1 },
+			{ name => 'distortion' },
+			{ name => 'master_comp', controls => { ratio => 9 } },
+		],
+	});
+	is_deeply(
+		[ map { $_->{name} } @{ $given->{master} } ],
+		[ qw(master_comp master_limiter) ],
+		'the rack drops an unknown or duplicate slot and sorts by house order'
+	);
+	is($given->{master}[0]{bypass}, 1, 'the footswitch survives');
+	is_deeply($given->{master}[0]{controls}, { thresh => -24 },
+		'and an unknown control is dropped');
+	is($given->{master}[1]{controls}{ceiling}, -3, 'a known control survives');
+
+	ok(valid({ sources => [], buses => [], sinks => [], routes => [],
+		master => [ { name => 'master_eq', controls => { b125 => 3 } } ] }),
+		'a master slot with known controls is valid');
+	ok(!valid({ sources => [], buses => [], sinks => [], routes => [],
+		master => [ { name => 'distortion' } ] }),
+		'a track pedal in master is refused');
+	ok(!valid({ sources => [], buses => [], sinks => [], routes => [],
+		master => [ { name => 'master_comp', controls => { wobble => 1 } } ] }),
+		'an unknown master control is refused');
+	ok(!valid({ sources => [], buses => [], sinks => [], routes => [],
+		master => [ { name => 'master_comp' }, { name => 'master_comp' } ] }),
+		'a duplicate master slot is refused');
+	ok(!valid({ sources => [], buses => [], sinks => [], routes => [],
+		master => 'master_comp' }),
+		'a master that is not an array is refused');
 }
 
 # --- the device channel a node binds to --------------------------------------

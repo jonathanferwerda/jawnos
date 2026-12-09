@@ -83,6 +83,13 @@ attack 1 .. 200 ms, ratio 1 .. 20, release 50 .. 1000 ms, mix 0 .. 1, ceiling
 master EQ's `b32` .. `b16k` faders are -12 .. +12 dB.
 
 A mode with no tone value and no `drc` produces `ok => 1, controls => []`.
+That is the **pending** form: a neutral scene clears the Mode plan and leaves
+the transport's own master settings alone. The driver's live write asks for
+`neutral => 1`, which returns the two Stage-owned EQ pairs (125/250 Hz and
+1/2 kHz) to 0 dB and the dynamics to a neutral profile (dry compressor, open
+limiter, no maximizer drive), so the previous scene does not linger on a
+running patch. The rest of the graphic EQ and any other control belong to the
+house and are never reset by Stage.
 
 ### Where `night` comes from
 
@@ -102,15 +109,17 @@ capability:
 1. builds the plan with `JawnOS::Stage::Dsp::stage_mode_dsp` from the effective
    mode (`set->{mode}` when present, otherwise the resolved mode) and the
    resolved `values`;
-2. if the plan has no controls, keeps the record-only result;
+2. builds a second, `neutral => 1` plan for the live write: the Stage-owned EQ
+   bands and the dynamics the mode does not name return to neutral, so a neutral
+   mode clears the previous scene instead of leaving it on a running patch;
 3. if `JawnOS::Audio::Engine::audio_engine_available()` is false, returns
    `ok => 1, applied => 0, skipped => 1` and says the engine is not running —
    an absent engine never fails a scene;
-4. otherwise writes each control with
+4. otherwise writes each live control with
    `JawnOS::Audio::Engine::audio_engine_param(undef, $name, $value, 'master')`
    — the master rack, never a track;
 5. if every write succeeds, returns `ok => 1, applied => 1, skipped => 0` with
-   the `controls` list and a speech line;
+   the `controls` list and a speech line (`cleared …` for a neutral mode);
 6. if the engine refuses, returns `ok => 1, applied => 0, skipped => 1`, names
    the engine's reason, carries the attempted `controls` (and any
    `controls_applied` prefix) and never claims the DSP change.
@@ -159,19 +168,25 @@ one.
 
 **The exact limit.** This arms the next Music/Studio **transport** — the `start`
 call already accepts `master` names and `master_values`, so the rack exists when
-the playback begins. It does not arm a native patchbay master rack that is not
-running; that handoff remains a separate engine project. A recall for another
-machine writes that machine's row, so Music must play on that machine to hear it.
+the playback begins. Separately, the **patchbay's own master rack** is now in
+the plan: `lib/JawnOS/Audio/Plan.pm` carries a `master` array, Sound's Patchbay
+arms its slots, `engine/src/patchbay.rs` builds them on the programme mix, and
+the socket's `param target:"master"` reaches them while a patch runs. A recall
+for another machine writes that machine's row, so Music must play on that
+machine to hear it.
 
 ## Engine-control assumptions
 
-- **The master rack must already be armed by a running session.** The engine's
-  `param` command with `target: "master"` moves a knob on the take or Listen
-  that is currently running; a name whose insert is not in that rack is queued
-  and ignored, and no session is an error (`no audio session is running`). A
-  Stage recall cannot move a knob by itself; it leaves the plan in the pending
-  row (above) and the next transport arms it. The driver relays the live
-  refusal as an honest skip.
+- **The master rack must already be armed by a running session.** For a take,
+  a listen or a transport, `param` with `target: "master"` moves a knob on the
+  take or Listen that is currently running; a name whose insert is not in that
+  rack is queued and ignored, and no session is an error (`no audio session is
+  running`). A **patch** is the fourth owner: when the plan's `master` array
+  armed the rack, `param target:"master"` reaches it, and a knob for a slot the
+  plan did not arm is a named refusal rather than a queued no-op. A Stage recall
+  cannot add an insert to a running patch; it can only move the ones the plan
+  armed. A neutral mode writes the neutral profile (dry compressor, open limiter,
+  no maximizer drive) so the previous scene does not linger.
 - **The engine clamps, and so does the plan.** The EQ is clamped by `Dsp`; every
   dynamics value is inside the engine's published range, so a valid scene is
   never rejected for a missing clamp.
@@ -181,19 +196,16 @@ machine writes that machine's row, so Music must play on that machine to hear it
 
 ## What remains open
 
+- Per-room and per-device DSP profiles, and whether a mode may lock a lower
+  layer (§15 item 16).
 - A receiver DSP adapter (`dsp => 'receiver'` or a vendor-specific field) with
   its own preset names and per-device adapter, so a Yamaha or Denon can own the
   mode instead of the engine.
-- Per-room and per-device DSP profiles, and whether a mode may lock a lower
-  layer (§15 item 16).
-- Arming the master rack from a Stage recall (a plan/take handoff) is partly
-  done: the mode plan is left per machine for the next Music/Studio transport.
-  The native patchbay master rack is still not armed by a recall; that remains a
-  separate engine project.
 - A readback or confidence check for the engine's own state.
 - The roadmap's open question 19 is settled for this slice: the engine owns the
   mode only where a sound device opts in; receiver DSP is a later adapter, and
-  the two do not silently override each other.
+  the two do not silently override each other. The native patchbay master rack
+  is landed.
 
 ## Files and tests
 
@@ -204,5 +216,8 @@ machine writes that machine's row, so Music must play on that machine to hear it
 | Mode path and engine writes | `lib/JawnOS/Stage/Driver.pm` (`_sound_step`, `_sound_dsp_result`) |
 | Passes `values`/`resolved_mode` | `lib/JawnOS/Stage/Runner.pm` (`_driver_step`) |
 | `dsp` field validation | `lib/JawnOS/Stage/Devices.pm` (`stage_device_save`) |
+| Plan's master rack | `lib/JawnOS/Audio/Plan.pm` (`audio_plan_default`, `audio_plan_normalize`, `audio_plan_valid`) |
+| Patchbay rack and live knob | `engine/src/patchbay.rs` (`master_inserts`, `apply_pending`, `render`), `engine/src/socket.rs` (`param_master`) |
+| Sound's rack control | `public/js/manager/sound/01_patchbay.js` (`soundPatchMasterGroup`) |
 | Music master merge | `perl/Music/04_music_websockets.pl` (`music_video_audio_master_values`) |
-| Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`; the older sound tests are `t/747-stage-engine-driver.t` |
+| Tests | `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/334-audio-plan.t`, `t/344-audio-patchbay.t`; the older sound tests are `t/747-stage-engine-driver.t` |

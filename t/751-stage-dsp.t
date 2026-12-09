@@ -1,18 +1,21 @@
 # tests-for: lib/JawnOS/Stage/Dsp.pm lib/JawnOS/Stage/Driver.pm lib/JawnOS/Stage/Runner.pm lib/JawnOS/Stage/Devices.pm
 # covers:    The compiled mode -> DSP plan: the neutral movie/music modes, the
-#            action/dialogue/party tone and dynamics controls, the EQ band map
-#            and its ±12 dB clamp, the night profile tightening the limiter and
-#            maximizer, and the engine's real master-rack name/range contract.
-#            The device `dsp` field (none default, engine opt-in, invalid value
-#            refused), a `dsp => 'engine'` sound device applying a mode's
-#            controls through Runner with a {mode} substitution, the night
-#            overlay's drc reaching the plan, an unavailable engine and an engine
-#            refusal reporting a skip without claiming an applied DSP change,
-#            a device without `dsp` staying record-only, and a policy-blocked
-#            scene never reaching the driver. A `dsp => 'engine'` device also
-#            remembers a per-machine pending plan on every mode step, reports
-#            `armed => 1` live or unavailable, and a record-only device leaves
-#            the pending row untouched.
+#            `neutral => 1` live reset (the Stage-owned bands and dynamics back
+#            to neutral), the action/dialogue/party tone and dynamics controls,
+#            the EQ band map and its ±12 dB clamp, the night profile tightening
+#            the limiter and maximizer, and the engine's real master-rack
+#            name/range contract. The device `dsp` field (none default, engine
+#            opt-in, invalid value refused), a `dsp => 'engine'` sound device
+#            applying a mode's controls through Runner with a {mode}
+#            substitution, a neutral scene clearing the live rack while the
+#            remembered plan stays empty, the night overlay's drc reaching the
+#            plan, an unavailable engine and an engine refusal reporting a skip
+#            without claiming an applied DSP change, a device without `dsp`
+#            staying record-only, and a policy-blocked scene never reaching the
+#            driver. A `dsp => 'engine'` device also remembers a per-machine
+#            pending plan on every mode step, reports `armed => 1` live or
+#            unavailable, and a record-only device leaves the pending row
+#            untouched.
 
 use strict;
 use warnings;
@@ -87,6 +90,30 @@ for my $mode (qw(movie music)) {
 	ok($plan->{'ok'}, "$mode builds a plan");
 	is($plan->{'mode'}, $mode, "$mode is named");
 	is_deeply($plan->{'controls'}, [], "$mode with no tone values is neutral");
+}
+
+# --------------------------------------------------------------- the live reset
+{
+my $neutral = JawnOS::Stage::Dsp::stage_mode_dsp({
+	mode    => 'movie',
+	values  => { volume => 30 },
+	neutral => 1,
+});
+ok(@{ $neutral->{'controls'} }, 'a neutral mode resets the live rack');
+is(control_value($neutral, 'master_eq.b125'), 0, 'the Stage-owned bass bands return to flat');
+is(control_value($neutral, 'master_eq.b1k'), 0, 'and the centre bands');
+is(control_value($neutral, 'master_comp.mix'), 0, 'the compressor returns to dry');
+is(control_value($neutral, 'master_limiter.ceiling'), 0, 'the limiter opens');
+is(control_value($neutral, 'master_maximizer.loudness'), 0, 'and the maximizer is neutral');
+
+my $action = JawnOS::Stage::Dsp::stage_mode_dsp({
+	mode    => 'action',
+	values  => { bass => 2, drc => 'wide' },
+	neutral => 1,
+});
+is(control_value($action, 'master_eq.b125'), 2, 'a tone the mode names is kept');
+is(control_value($action, 'master_eq.b1k'), 0, 'a group it does not name is reset');
+is(control_value($action, 'master_comp.thresh'), -18, 'and its dynamics are kept');
 }
 
 # --------------------------------------------------------------- action (wide)
@@ -300,6 +327,41 @@ for my $mode (qw(movie music)) {
 		is($call->[3], 'master', "$call->[1] is a master-rack write");
 		ok(!defined $call->[0], "$call->[1] names no track");
 	}
+}
+
+# ------------------------------------------- a neutral scene clears the live rack
+{
+	JawnOS::Stage::Store::stage_scene_save({
+		name  => 'dsp_neutral_probe',
+		room  => 'den',
+		mode  => 'movie',
+		steps => [
+			{ type => 'device', device => 'engine_amp', set => { mode => '{mode}' } },
+		],
+	});
+
+	my @calls;
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
+	local *JawnOS::Audio::Engine::audio_engine_param = sub {
+		my ($track, $name, $value, $target) = @_;
+		push @calls, [ $name, $value ];
+		return { ok => 1 };
+	};
+
+	my $run = JawnOS::Stage::Runner::stage_run_scene(
+		FakeStageDspC->new(), 'dsp_neutral_probe', {},
+	);
+	my $step = $run->{'steps'}[0];
+	is($step->{'mode'}, 'movie', 'the neutral mode is carried');
+	is($step->{'applied'}, 1, 'the neutral reset is applied');
+	is($step->{'skipped'}, 0, 'and not skipped');
+	like($step->{'speech'}, qr/cleared/, 'the speech says the mode was cleared');
+	ok(scalar(grep { $_->[0] eq 'master_comp.mix' && $_->[1] == 0 } @calls),
+		'the compressor was returned to dry');
+	my $pending = JawnOS::Stage::Dsp::stage_dsp_pending({});
+	ok($pending, 'the neutral plan is remembered');
+	is_deeply($pending->{'controls'}, [],
+		'but it is empty, so the next transport keeps its own master settings');
 }
 
 # ------------------------------------------- the night overlay's drc wins
