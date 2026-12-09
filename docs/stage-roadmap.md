@@ -2,9 +2,10 @@
 
 > **Entry point:** `docs/roadmap.md`. **Status:** under way, 2026-12-08. The Stage page,
 > `run_scene` capability, table-backed scene/mode/run and device stores with delete/tombstone,
-> IR, Sound, HTTP network and Yamaha YXC drivers, the opt-in engine DSP mapping, scene alias index
-> and step runner are in the tree; the light driver, engine-rack arming, receiver DSP presets, other
-> vendor adapters, console decks and show cues are still open.
+> IR, Sound, HTTP network and Yamaha YXC drivers, the opt-in engine DSP mapping with per-machine
+> next-transport arming, scene alias index and step runner are in the tree; the light driver, the
+> native patchbay master rack, receiver DSP presets, other vendor adapters, console decks and show
+> cues are still open.
 > This started as a roadmap and now has a working first slice. It reuses the audio patchbay, the
 > video engine, Music's remote routes, the embedded IR/GPIO framework and Studio's console; it
 > adds the missing centre: **scenes**, a **device registry**, and a **lighting path**.
@@ -52,9 +53,9 @@ versioned, recalled from voice, scheduled, and run from a phone or a laptop.
 | IR | Board-learned raw sequences: `lib/JawnOS/Domain/Remotes.pm:139-252`; `/manager/embedded/remotes`, `remote_learn`, `remote_save`, `remote_send` (`lib/JawnOS/Controller/manager_embedded.pm:817-848`); the panel (`public/js/manager/embedded/03_remotes.js`, `templates/embedded/body.html.ep:350-365`); tests `t/218`, `t/220`. | **Landed:** `JawnOS::Stage::Driver::stage_apply_step` maps a declared capability to a learned remote; Setup still teaches the raw names. |
 | Board GPIO / relays | Board pins and `toggle` routes (`/manager/embedded/board_pins`, `/manager/embedded/toggle`), the pin reader (`public/js/manager/embedded/02_board_pins.js`), and proxy layouts bound to a place (`lib/JawnOS/Controller/manager_proxy.pm:58`, `public/js/manager/embedded/05_proxies.js`). | A `light`/`relay` capability and a room/zone model; a cue/fade layer for PWM. |
 | Lighting | **Nothing for DMX, Art-Net or sACN.** `where.pl dmx` and `where.pl artnet` find no code. | The whole lighting engine/bridge, fixture model, looks, cues, blackout and watchdog. |
-| Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The light driver, engine-rack arming and receiver DSP presets. |
+| Scenes | `JawnOS::Stage::Store` keeps `stage_scene`/`stage_mode`/`stage_run` in real tables; `JawnOS::Stage::Devices` keeps `stage_device` in a real table; both have a delete/tombstone path; `JawnOS::Stage::Runner` executes the first steps. | The light driver, the native patchbay master rack and receiver DSP presets. |
 | Voice | Room/device names resolve through `Manager::remote_machine_by_words` (`lib/JawnOS/Manager/Part28.pm:1090`); the media funnel reads outputs/rooms (`lib/JawnOS/Domain/MediaVoice.pm:650-665`). | “Run the living-room TV scene”; the Stage runner's `music` step carries the query/target. A scene alias/referent index is still open. |
-| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry. | The light driver, engine-rack arming, receiver DSP presets, the console decks, show cues, scheduled scenes. |
+| Stage app | `GET /manager/stage`, `POST /manager/stage/run`, `GET /manager/stage/scenes`, `POST /manager/stage/scene`, the device read/save/command routes; `stage/run_scene`; `JawnOS::Stage::Mode`, `Facts`, `Store`, `Devices`, `Driver`, `Dsp`, `Alias`, `Runner`; help topic and start-menu entry. | The light driver, the native patchbay master rack, receiver DSP presets, the console decks, show cues, scheduled scenes. |
 
 ### 2.1 Position against the existing apps
 
@@ -257,8 +258,9 @@ capped at 25 by night.” That is the answer to “why is it 25?” for the pers
 A mode can be:
 
 - a JawnOS audio-engine master-rack mapping (EQ, compressor, limiter, loudness) when a Sound device
-  opts in with `dsp => 'engine'`; the mapping is landed, but the engine must already be running a
-  take or listen because a Stage recall cannot arm the rack yet;
+  opts in with `dsp => 'engine'`; a recall applies it live on a take/listen and stores a per-machine
+  plan that the next Music/Studio transport arms. Arming a native patchbay master rack remains
+  open;
 - a device's own DSP preset (`Movie/Action`, `Night`, `Dialogue`), applied through the receiver
   driver — a per-device adapter for when that receiver is present;
 - a video preset (`cinema`, `sports`, `game`) when the picture is JawnOS;
@@ -361,7 +363,8 @@ capabilities. The manager owns the registry and the credentials.
 
 The first real drivers are in the tree: `JawnOS::Stage::Driver::stage_apply_step` implements the `ir`
 row (a declared capability mapped to a learned remote), the `sound` row (device volume/mute through
-Sound, plus the opt-in `dsp => 'engine'` mode mapping through `JawnOS::Stage::Dsp`), and the
+Sound, plus the opt-in `dsp => 'engine'` mode mapping and next-transport arming through
+`JawnOS::Stage::Dsp`), and the
 `network` row (a per-device HTTP command map, plus the Yamaha YXC adapter with a `Basic_Status`
 readback). The pin/relay, music, video and light rows remain drivers to add behind the same
 contract, and other vendor adapters remain open.
@@ -799,10 +802,11 @@ learned remote, the Sound driver applies a resolved `volume`/`mute` to a named S
 the network driver sends a configured HTTP command or drives the Yamaha YXC adapter with a
 `Basic_Status` readback. Scene, mode and device deletes write a durable `single` tombstone before
 removing the row. A Sound device with `dsp => 'engine'` maps the mode to the engine's master rack
-through `JawnOS::Stage::Dsp`; the engine must already be running a take or listen, and a Stage
-recall cannot arm the rack yet. Still missing: engine-rack arming from a recall, receiver DSP
-presets, the light driver, show cues, the console's writes, and a cross-machine call status.
-Delete/tombstone for runs is also open.
+through `JawnOS::Stage::Dsp`; a recall applies it live on a take/listen and stores a per-machine
+plan that the next Music/Studio transport arms. Still missing: a native patchbay master rack (the
+plan arms the next transport, not a running patchbay), receiver DSP presets, the light driver,
+show cues, the console's writes, and a cross-machine call status. Delete/tombstone for runs is also
+open.
 
 ### 11.2 The seam checklist
 
@@ -940,7 +944,7 @@ rather than a house remote.
 | **Mode precedence** | `action` +8 versus a `night` cap versus Silence; a wrong order is a comfort or safety bug. | One precedence table (safety > context > content > room > base), tests, and provenance in `stage_run`. |
 | **Tombstone uuid mismatch** | A peer that materialized a seed under older code holds a different uuid; a tombstone keyed to the new uuid does not match it. | Keep the legacy settings rows and the name fallback until the old build is gone; document the upgrade window. |
 | **Cross-version store split** | An older peer editing a scene the table already holds is ignored; a run it appends to settings after this machine's backfill is not imported. | Keep the legacy rows and the names-only merge until no peer carries the pre-table build (`docs/stage-tables.md`). |
-| **DSP needs a running engine session** | The opt-in engine mapping writes the master rack's live knobs, but a Stage recall cannot arm that rack; with no take or listen the step is skipped. | Report `skipped` with the engine's reason; add a recall-time rack arm before claiming a scene sets DSP from cold. |
+| **DSP arms the next transport, not the patchbay** | A Stage recall stores the per-machine plan, but a native patchbay master rack is not armed; a running patchbay without a transport still hears no mode. | The result says `armed` not `applied`; add a native patchbay master rack when the engine build can be staged. |
 | **Local play failure in a program** | Only the named-machine path is structured; a local `found nothing` or failed resume inside a program can still look successful. | Extend the structured failure shape to the local path. |
 | **Rule-engine overreach** | Prolog/Datalog in the request path or the audio/video/light loop. | Resolve to a step list; hand-written table or bounded Datalog; keep the engines imperative. |
 | **Video plan not persisted** | A reload loses the programme because the engine plan is live-only. | A show file pins the video plan; `stage_run` records the resolved plan. |
@@ -1008,9 +1012,9 @@ rather than a house remote.
     them. Per-room modes and a runtime logic layer remain open, and Prolog is still not a runtime
     dependency (`docs/stage-logic.md`, `scripts/stage_logic.pl`).
 19. **DSP ownership:** settled for the first cut: a Sound device with `dsp => 'engine'` opts the
-    JawnOS engine's master rack in; a device with `none` or no `dsp` records the mode only. The
-    engine must already be running a take or listen, and a Stage recall cannot arm it yet. A
-    receiver's own preset adapter remains open for when that hardware is present.
+    JawnOS engine's master rack in; a device with `none` or no `dsp` records the mode only. A recall
+    applies the plan live on a take/listen and stores it for the next Music/Studio transport. The
+    native patchbay master rack and a receiver's own preset adapter remain open.
 20. **Live call fact:** settled for the local gateway: Stage reads the gateway's cached status file
     (`~/.president/sco.json` via `JawnOS::Sco::Status`) and treats `in_call` or a pipe-mode
     `line_up` as active; a stale file leaves the fact unknown. A gateway on another machine still
@@ -1026,8 +1030,8 @@ DSP mapping and the scene alias index are in the tree. The remaining work, in or
 
 1. Inventory the actual AV devices and their control paths — every TV, receiver, amp, board, IR
    remote, Music target and screen, with whether it can report state.
-2. Add engine-rack arming from a Stage recall (the mapping exists, but the rack must already be
-   running), a receiver DSP preset adapter for hardware that owns its own DSP, the pin/light
+2. Add the native patchbay master rack (the current plan arms the next transport, not a running
+   patchbay), a receiver DSP preset adapter for hardware that owns its own DSP, the pin/light
    drivers, and the next vendor network adapter (Pioneer, Denon/Marantz or Sonos).
 3. Finish the room matcher (the alias index is in; room and device aliases still need the inventory),
    so “the kitchen” and “watch TV” reach the stored scene.
@@ -1072,7 +1076,7 @@ and role map generated from `JawnOS::Stage::Mode`; that is landed work described
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm`, `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute, opt-in engine DSP, generic network and Yamaha YXC), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep` |
-| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t` |
+| Stage tests | `t/736-music-target.t`, `t/737-stage-modes.t`, `t/738-play-target.t`, `t/739-program-play-target.t`, `t/740-stage-app.t`, `t/741-stage-store.t`, `t/742-stage-policy.t`, `t/743-stage-logic.t`, `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/746-sco-call-state.t`, `t/747-stage-engine-driver.t`, `t/748-stage-tables.t`, `t/749-stage-network-driver.t`, `t/750-stage-yamaha.t`, `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t` |
 
 **Related:** `docs/studio-audio-roadmap.md` (the audio engine and house patchbay),
 `docs/affect-roadmap.md` (the canonical Prolog/logic decision), `docs/video-engine.md` (the picture path),
