@@ -28,6 +28,15 @@
 # This is what scripts/run_tests.pl uses. `prove -l t` still works if you want
 # the old path (scripts/run_tests.pl --prove).
 #
+# `--slots N` (or JAWNOS_TEST_SLOTS) bounds how many test children every suite
+# on the box runs at once. Each child holds one slot for its whole life, and the
+# slots live in one per-user directory, so two agents iterating at the same time
+# share min(8, cores) children instead of each starting that many. A lone run on
+# an idle box is unchanged: the default capacity is the same count it already
+# used, and only overlapping runs share it. A suite started from inside a test
+# (t/43 runs this runner) sees JAWNOS_IN_SUITE and skips the pool, so nested runs
+# cannot deadlock on slots the outer suite is holding. `--no-pool` turns it off.
+#
 # Each child gets `$0` and `$FindBin::Bin` pointed at its own test file, so the
 # `use lib "$FindBin::Bin/lib"` line every test opens with still resolves.
 # Nothing is shared after the fork: a test that chdirs, localises %ENV, or opens
@@ -37,13 +46,15 @@ use strict;
 use warnings;
 
 use Cwd qw(abs_path getcwd);
+use Fcntl qw(:flock);
 use File::Basename qw(dirname basename);
+use File::Path qw(make_path);
 use File::Spec ();
 use File::Temp qw(tempfile);
 use FindBin ();
 use Getopt::Long qw(GetOptions);
 use POSIX ();
-use Time::HiRes qw(time);
+use Time::HiRes qw(time sleep);
 
 my $MAX_JOBS = 8;
 
@@ -65,9 +76,11 @@ delete @ENV{qw(GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COM
 # child is reaped, and say so when the two disagree.
 my $head_before = head_commit();
 
-my ($jobs, $serial, $verbose, $quiet, $nightly);
+my ($jobs, $serial, $verbose, $quiet, $nightly, $slots, $no_pool);
 GetOptions(
 	'jobs=s'    => \$jobs,
+	'slots=s'   => \$slots,
+	'no-pool'   => \$no_pool,
 	'serial'    => sub { $serial = 1 },
 	'nightly'   => \$nightly,
 	'verbose|v' => \$verbose,
@@ -83,14 +96,64 @@ if (defined $jobs && $jobs < 1) {
 	print STDERR "run_tests_fork: --jobs needs a positive number\n";
 	exit 2;
 }
+if (defined $slots && $slots !~ /^\d+$/) {
+	print STDERR "run_tests_fork: --slots needs a positive number\n";
+	exit 2;
+}
+if (defined $slots && $slots < 1) {
+	print STDERR "run_tests_fork: --slots needs a positive number\n";
+	exit 2;
+}
 $serial = 1 if defined $jobs && $jobs == 1;
 $jobs = 1 if $serial;
+
+my $cores = cores();
 if (!defined $jobs) {
-	my $cores = cores();
 	$jobs = defined $cores ? $cores : 4;
 	$jobs = $MAX_JOBS if $jobs > $MAX_JOBS;
 	$jobs = 1 if $jobs < 1;
 }
+
+# --- the shared slot pool ----------------------------------------------------
+# One per-user pool of slots, shared by every suite on the box. A child holds a
+# slot for its whole test, so a scoped run still interleaves with a full suite
+# as that suite's children finish. The default capacity is the same
+# min(MAX_JOBS, cores) a lone suite already used, so an idle box is no slower;
+# only overlapping runs share it. flock drops a slot when its holder dies, so a
+# killed runner cannot leak one. A nested run (a test starting this runner) sees
+# JAWNOS_IN_SUITE set by the child below and does not pool.
+my (@slot_fh, $pool_dir, $pool_capacity, $pool_on);
+if (!$no_pool && !$ENV{'JAWNOS_IN_SUITE'}) {
+	my $default = defined $cores ? $cores : 4;
+	$default = $MAX_JOBS if $default > $MAX_JOBS;
+	my $capacity = defined $slots ? $slots
+		: (defined $ENV{'JAWNOS_TEST_SLOTS'}
+			&& $ENV{'JAWNOS_TEST_SLOTS'} =~ /^\d+$/
+			&& $ENV{'JAWNOS_TEST_SLOTS'} > 0)
+			? $ENV{'JAWNOS_TEST_SLOTS'}
+			: $default;
+	$capacity = 1 if $capacity < 1;
+
+	$pool_dir = test_slots_dir();
+	eval { make_path($pool_dir) };
+	if (-d $pool_dir) {
+		my (@fh, $ok);
+		$ok = 1;
+		for my $i (0 .. $capacity - 1) {
+			my $fh = open_slot($i, $pool_dir);
+			if (!$fh) { $ok = 0; last }
+			push @fh, $fh;
+		}
+		if ($ok) {
+			@slot_fh      = @fh;
+			$pool_capacity = $capacity;
+			$pool_on       = 1;
+		}
+	}
+	print STDERR "run_tests_fork: the shared slot pool at $pool_dir is unavailable; running without it\n"
+		unless $pool_on;
+}
+my $limit = ($pool_on && $pool_capacity < $jobs) ? $pool_capacity : $jobs;
 
 # --- the test list -----------------------------------------------------------
 
@@ -145,9 +208,21 @@ my $assertions = 0;
 
 my @queue = @tests;
 while (@queue || keys %running) {
-	while (@queue && keys(%running) < $jobs) {
-		start_test(shift @queue);
+	while (@queue && keys(%running) < $limit) {
+		my $slot = $pool_on ? acquire_slot() : undef;
+		last if $pool_on && !defined $slot;
+		start_test(shift @queue, $slot);
 	}
+
+	# No child of ours is running but tests remain: every slot is held by another
+	# suite. Give it a moment and try again instead of spinning.
+	if (!keys %running) {
+		sleep 0.05;
+		next;
+	}
+
+	# Block on a child. It releases its slot when it finishes, which is the only
+	# event that can let this run start another test.
 	my $pid = waitpid(-1, 0);
 	next unless $pid > 0 && $running{$pid};
 	my $result = delete $running{$pid};
@@ -206,7 +281,7 @@ sub is_nightly {
 }
 
 sub start_test {
-	my ($test) = @_;
+	my ($test, $slot) = @_;
 	my $display = $test;
 	$display =~ s{^\Q$root\E/+}{};
 
@@ -218,6 +293,11 @@ sub start_test {
 
 	if ($pid == 0) {
 		# the child: all TAP goes to the temp file, never to our terminal
+		# Drop our copies of the slot descriptors: the parent owns the lock, and
+		# a test that leaks an fd must not hold a slot past its release.
+		close($_) for grep { defined } @slot_fh;
+		# A suite started from inside this test is nested; it must not pool.
+		$ENV{'JAWNOS_IN_SUITE'} = 1;
 		open(STDOUT, '>', $tap) or POSIX::_exit(127);
 		open(STDERR, '>&', \*STDOUT) or POSIX::_exit(127);
 		# Test::Builder finalises in END; an unflushed STDERR would be lost if
@@ -263,12 +343,14 @@ sub start_test {
 		display => $display,
 		tap     => $tap,
 		start   => time(),
+		slot    => $slot,
 	};
 	return;
 }
 
 sub finish_test {
 	my ($result, $status) = @_;
+	release_slot($result->{'slot'});
 	my $tap = slurp($result->{'tap'});
 	unlink $result->{'tap'};
 
@@ -371,6 +453,44 @@ sub write_hints {
 	return;
 }
 
+# --- the shared slot pool ----------------------------------------------------
+
+# Where the per-user pool lives. JAWNOS_TEST_SLOTS_DIR overrides it (the tests
+# use this); otherwise the user runtime dir, then ~/.president, then /tmp. The
+# uid suffix keeps a shared /tmp from mixing users.
+sub test_slots_dir {
+	return $ENV{'JAWNOS_TEST_SLOTS_DIR'}
+		if defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'};
+	my $base = defined $ENV{'XDG_RUNTIME_DIR'} && length $ENV{'XDG_RUNTIME_DIR'}
+		? $ENV{'XDG_RUNTIME_DIR'}
+		: defined $ENV{'HOME'} && length $ENV{'HOME'}
+			? "$ENV{'HOME'}/.president"
+			: File::Spec->tmpdir;
+	return "$base/jawnos-test-slots-$<";
+}
+
+sub open_slot {
+	my ($i, $dir) = @_;
+	open(my $fh, '>>', "$dir/slot-$i") or return undef;
+	$fh->autoflush(1);
+	return $fh;
+}
+
+# The first slot that is free, or undef when another suite holds them all.
+sub acquire_slot {
+	for my $i (0 .. $#slot_fh) {
+		return $i if $slot_fh[$i] && flock($slot_fh[$i], LOCK_EX | LOCK_NB);
+	}
+	return undef;
+}
+
+sub release_slot {
+	my ($i) = @_;
+	return unless defined $i && $slot_fh[$i];
+	flock($slot_fh[$i], LOCK_UN);
+	return;
+}
+
 sub slurp {
 	my ($file) = @_;
 	open(my $fh, '<', $file) or return '';
@@ -420,6 +540,8 @@ Usage: perl scripts/run_tests_fork.pl [options] [test files or directories...]
 
   --jobs N   run N test files at once (clamped to the core count by
              scripts/run_tests.pl; this script honours what it is given)
+  --slots N  the shared pool's capacity (default min(8, cores))
+  --no-pool  run without the shared pool (a nested or single-purpose run)
   --serial   run one file at a time
   --nightly  include `# suite: nightly` tests when expanding a directory
   -v         print each test's TAP

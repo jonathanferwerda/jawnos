@@ -1,7 +1,7 @@
 # tests-for: scripts/run_tests.pl scripts/run_tests_fork.pl
-# covers:    the suite runner - the fork engine, its job cap, the prove fallback,
-#            the nightly opt-in, and the commit stamp that names the tree a run
-#            actually tested
+# covers:    the suite runner - the fork engine, its job cap, the shared slot
+#            pool, the prove fallback, the nightly opt-in, and the commit stamp
+#            that names the tree a run actually tested
 
 use strict;
 use warnings;
@@ -10,6 +10,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use File::Temp qw(tempdir);
 use IPC::Open3 qw(open3);
+use POSIX ();
 use Symbol qw(gensym);
 use Test::More;
 
@@ -23,6 +24,10 @@ use Test::More;
 # inside the suite. The engine checks run two synthetic tests outside t/.
 
 my $runner = "$FindBin::Bin/../scripts/run_tests.pl";
+
+# Every engine check below runs a nested suite. Give it a private slot directory
+# so the checks never read or write the real per-user pool.
+my $TEST_SLOT_DIR = tempdir(CLEANUP => 1);
 
 sub dry {
 	my @args = @_;
@@ -38,6 +43,7 @@ sub dry {
 
 sub run_engine {
 	my @args = @_;
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = $ENV{'JAWNOS_TEST_SLOTS_DIR'} // $TEST_SLOT_DIR;
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err, $^X, $runner, @args);
 	close $in;
@@ -52,6 +58,7 @@ sub run_engine {
 # the summary on STDOUT, or a script reading one gets the other's words.
 sub run_engine_split {
 	my @args = @_;
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = $ENV{'JAWNOS_TEST_SLOTS_DIR'} // $TEST_SLOT_DIR;
 	my $err = gensym;
 	my $pid = open3(my $in, my $out, $err, $^X, $runner, @args);
 	close $in;
@@ -130,6 +137,17 @@ unlike($out, qr{t/332-engine-build-real-crate\.t},
 # 7. a bad --jobs is refused rather than silently serialised
 ($rc, $out) = dry('--jobs=0');
 isnt($rc, 0, '--jobs=0 is refused');
+
+# 7b. the shared-pool controls reach the fork engine, and a bad --slots is
+# refused instead of silently falling back to the default capacity
+($rc, $out) = dry('--slots', '3');
+like($out, qr/--slots 3/, '--slots reaches the fork engine');
+($rc, $out) = dry('--no-pool');
+like($out, qr/--no-pool/, '--no-pool reaches the fork engine');
+($rc, $out) = dry('--slots=0');
+isnt($rc, 0, '--slots=0 is refused');
+($rc, $out) = dry('--slots');
+isnt($rc, 0, '--slots with no value is refused');
 
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {
@@ -313,6 +331,94 @@ subtest 'nightly tests are opt-in' => sub {
 
 	($rc, $out) = dry('--nightly', $dir);
 	like($out, qr/--nightly/, '--dry-run shows --nightly');
+};
+
+# 14. the shared slot pool never runs more tests than its capacity
+subtest 'the shared slot pool caps concurrency' => sub {
+	my $dir   = tempdir(CLEANUP => 1);
+	my $slots = tempdir(CLEANUP => 1);
+	my $log   = "$dir/pool.log";
+	my @tests;
+	for my $i (1 .. 4) {
+		my $t = "$dir/slow$i.t";
+		open(my $fh, '>', $t) or die "$t: $!";
+		print $fh <<'PERL';
+use Test::More;
+open(my $f, '>>', $ENV{POOL_LOG}) or die $!;
+print $f "s $$\n";
+close $f;
+select(undef, undef, undef, 0.15);
+open(my $g, '>>', $ENV{POOL_LOG}) or die $!;
+print $g "e $$\n";
+close $g;
+ok(1, 'fine');
+done_testing;
+PERL
+		close $fh;
+		push @tests, $t;
+	}
+
+	local $ENV{POOL_LOG} = $log;
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $slots;
+	local $ENV{JAWNOS_TEST_SLOTS} = 1;
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	my ($rc, $out) = run_engine('--jobs', 4, @tests);
+	is($rc, 0, 'the run passes');
+
+	my @events;
+	if (open(my $fh, '<', $log)) {
+		@events = map { chomp; $_ } <$fh>;
+		close $fh;
+	}
+	is(scalar(@events), 8, 'every test recorded a start and an end');
+	my ($running, $max) = (0, 0);
+	for my $event (@events) {
+		$running++ if $event =~ /^s /;
+		$running-- if $event =~ /^e /;
+		$max = $running if $running > $max;
+	}
+	is($max, 1, 'with one slot only one test runs at a time');
+};
+
+# 15. two runs share one pool instead of each starting its own children
+subtest 'two concurrent runs share the pool' => sub {
+	my $dir   = tempdir(CLEANUP => 1);
+	my $slots = tempdir(CLEANUP => 1);
+	my @tests = map { write_pass($dir, "p$_.t") } 1 .. 3;
+
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $slots;
+	local $ENV{JAWNOS_TEST_SLOTS} = 2;
+	local $ENV{JAWNOS_IN_SUITE} = '';
+
+	my @pids;
+	for my $run (1 .. 2) {
+		my $pid = fork();
+		die "fork: $!" unless defined $pid;
+		if (!$pid) {
+			exec($^X, $runner, '--jobs', 3, @tests) or POSIX::_exit(127);
+		}
+		push @pids, $pid;
+	}
+	my $ok = 1;
+	for my $pid (@pids) {
+		waitpid($pid, 0);
+		$ok = 0 if $?;
+	}
+	ok($ok, 'both runs pass');
+	my @slot_files = glob("$slots/slot-*");
+	is(scalar(@slot_files), 2, 'both runs used the one shared two-slot pool');
+};
+
+# 16. a suite started from inside a test must not pool: the outer suite is
+# already holding slots, so a nested run that waited for one would deadlock
+subtest 'a nested run bypasses the pool' => sub {
+	my $dir   = tempdir(CLEANUP => 1);
+	my $slots = "$dir/never-created";
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $slots;
+	local $ENV{JAWNOS_IN_SUITE} = 1;
+	my ($rc, $out) = run_engine(write_pass($dir, 'pass.t'));
+	is($rc, 0, 'the nested run passes');
+	ok(!-e $slots, 'and does not create or touch the shared pool');
 };
 
 done_testing();

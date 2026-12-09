@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4895 - t: share one test-slot pool across every suite on the box
 - v0.1.4894 - docs: point agents at the Help labels shortcut
 - v0.1.4893 - stage: let a receiver own its mode and a board own the light
 - v0.1.4892 - targets: enforce a capability's applies and widen the prompt's app

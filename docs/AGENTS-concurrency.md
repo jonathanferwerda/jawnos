@@ -267,6 +267,27 @@ checkout and the master — the authority:
 - The units are `scripts/systemd/jawnos-land-coordinator.{service,timer}`; install them on the
   authority. Do not make it a manager utility job: it must land the fix when the tree is broken.
 
+## Test slots (the shared pool)
+
+Every suite draws its children from one per-user pool of slots, so agents iterating in different
+worktrees share the box instead of each starting `min(8, cores)` tests. A slot is held for one test,
+not for a whole suite, so a scoped run still interleaves with a full suite as that suite's children
+finish. The default capacity is the same `min(8, cores)` a lone suite already used: an idle box is no
+slower, and only overlapping runs share. `flock` releases a slot when its holder dies, so a killed
+runner cannot leak one.
+
+- `perl scripts/run_tests.pl --slots N` sets the pool's capacity (also `JAWNOS_TEST_SLOTS`).
+- `--no-pool` runs without it; a suite started from inside a test (`JAWNOS_IN_SUITE`) bypasses it
+automatically, so the nested run `t/43` makes cannot deadlock on the outer suite's slots.
+- The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else
+`~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
+- A lander still asks for its own `--jobs` (the units use six); the pool only bounds the total. To
+leave the editor more room, set `JAWNOS_TEST_SLOTS` to `cores - 2` for an interactive run.
+
+This is the machine-wide answer to the contention measured in `t/README.md` - the flakes tracked job
+count, not load - so the individual races are still fixed where they race. The pool bounds the
+damage when several agents are running at once.
+
 ## Hot files
 
 These are edited by nearly every task, so a landing that touches one should be small and land first —

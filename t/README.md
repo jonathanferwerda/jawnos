@@ -259,6 +259,14 @@ Until then: a lone failure is a flake only after that file passes alone. Re-run
 the gate deliberately rather than editing a test that is not broken (the landing
 rule allows one deliberate re-run; `--jobs 1` is the softer setting).
 
+Every suite now draws its children from one per-user pool of slots
+(`scripts/run_tests_fork.pl`), so agents iterating at the same time share
+`min(8, cores)` tests instead of each starting that many. A lone run is
+unchanged; the pool only binds overlapping runs. `--slots N` sizes it,
+`--no-pool` turns it off, and a suite started from inside a test bypasses it
+automatically. It bounds the contention this section measured; it does not
+excuse a race - a test that still fails alone is still a defect.
+
 `t/332-engine-build.t` was the exception: it failed in every parallel suite and
 passed alone. It runs the crate's own `cargo test`, and two of those tests
 assumed an unloaded box. A noisy first clock probe could map a take before the
