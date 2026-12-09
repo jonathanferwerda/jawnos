@@ -262,6 +262,18 @@ var fmtPlain = officeFormulaCellFromText('typed', { v: 'old', fmt: '@' });
 eq(fmtPlain.fmt, '@', 'editing a formatted plain cell keeps its format');
 eq(fmtPlain.v, 'typed', 'and takes the new text as its value');
 
+// styles ride along when a cell is edited
+var styledFormula = officeFormulaCellFromText('=1+1', { f: '=1+1', v: 2, style: { i: true } });
+eq(styledFormula.style && styledFormula.style.i, true, 'an unchanged formula keeps its style');
+eq(styledFormula.v, 2, 'and its cached value');
+var styledPlain = officeFormulaCellFromText('new text', { v: 'old', style: { b: true, fill: '#FF0000' } });
+eq(styledPlain.style && styledPlain.style.b, true, 'editing a styled plain cell keeps its style');
+eq(styledPlain.v, 'new text', 'and takes the new text');
+var styledCleared = officeFormulaCellFromText('', { v: 'x', style: { fill: '#FF0000' } });
+ok(styledCleared && typeof styledCleared === 'object' && styledCleared.v === '' && styledCleared.style.fill === '#FF0000',
+	'clearing a styled cell keeps the style object (fill-only cells survive trim)');
+eq(officeFormulaCellFromText('', { v: 'x', fmt: '@' }), '', 'clearing a format-only cell still returns empty text');
+
 // lookups: VLOOKUP exact, approximate, and bounds
 var m15 = model([sheet([
 	['apple', 10], ['banana', 20], ['cherry', 30],

@@ -123,7 +123,14 @@
 	#office .office_grid_cell.selected { outline: 2px solid var(--accent, #3b7ddd); outline-offset: -2px; background: var(--panel-2, var(--panel)); }
 	#office .office_grid_cell.office_grid_cycle { background: var(--danger, #a33); }
 	#office .office_grid_editor { position: absolute; z-index: 4; box-sizing: border-box; border: 2px solid var(--accent, #3b7ddd); background: var(--panel); color: var(--ink); padding: 4px 5px; font: inherit; font-size: 14px; }
-	.office_grid_context_menu { position: fixed; z-index: 60000; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 4px; min-width: 170px; color: var(--ink); font-size: 13px; }
+	#office .office_grid_col_handle { position: absolute; right: 0; top: 0; width: 8px; height: 100%; cursor: col-resize; }
+	#office .office_grid_frozen_rows_pane, #office .office_grid_frozen_cols_pane, #office .office_grid_frozen_corner_pane { position: absolute; background: var(--panel); z-index: 2; overflow: hidden; box-sizing: border-box; }
+	#office .office_grid_frozen_rowhead_pane, #office .office_grid_frozen_colhead_pane { position: absolute; background: var(--panel-2, var(--panel)); z-index: 2; overflow: hidden; box-sizing: border-box; }
+	#office .office_grid_merged_placeholder { border: 1px dashed var(--line); }
+	#office .office_grid_context_menu { max-height: 90vh; overflow: auto; }
+	.office_grid_context_color { display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
+	.office_grid_context_color input[type="color"] { border: 1px solid var(--line); background: var(--panel); padding: 1px; cursor: var(--jawnos-cursor-pointer, pointer); }
+	.office_grid_context_menu { position: fixed; z-index: 60000; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 4px; min-width: 170px; color: var(--ink); font-size: 13px; max-height: 90vh; overflow: auto; }
 	.office_grid_context_item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 4px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); border-radius: 4px; }
 	.office_grid_context_item:hover { background: var(--panel-2, var(--panel)); }
 	.office_grid_context_item.active { font-weight: bold; }

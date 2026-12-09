@@ -36,6 +36,7 @@ function officeSheetTable(sheet) {
 // writes that document's first sheet back as a downloadable CSV/TSV.
 var officeSheetDocument = '';
 var officeSheetMode = 'preview';
+var officeSheetXlsxStyledCells = 0;
 
 function officeSheetCsvFormat(file) {
 	var ext = (String(file || '').match(/\.([A-Za-z0-9]+)$/) || [])[1] || '';
@@ -100,10 +101,12 @@ function officeSheetExport(format) {
 // workbooks are refused (status set, null returned) before anything is
 // built. Formulas keep their text and cached typed value; array formulas,
 // external links and over-long formulas are demoted to plain values, as
-// are object-form formulas. Merges have no house equivalent and are
-// dropped. Returns {model, dropped:{merges, hiddenSheets, demoted, errors}}.
+// are object-form formulas. Merges and the mappable cell styles are
+// carried into the house model; merges that are invalid or overlapping
+// and cells whose style maps to nothing are counted in dropped.
+// Returns {model, dropped:{merges, hiddenSheets, demoted, errors, styles}}.
 function officeSheetXlsxModel(workbook) {
-	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0 };
+	var dropped = { merges: 0, hiddenSheets: 0, demoted: 0, errors: 0, styles: 0 };
 	var names = (workbook && Array.isArray(workbook.SheetNames)) ? workbook.SheetNames : [];
 	var hasFmt = function(raw) {
 		return !!(raw.z && raw.z !== 'General' && /^[\x20-\x7e]{1,64}$/.test(raw.z));
@@ -125,6 +128,48 @@ function officeSheetXlsxModel(workbook) {
 		}
 		if (raw.t === 'b') { return !!raw.v; }
 		return (raw.v === undefined || raw.v === null) ? '' : String(raw.v);
+	};
+	var rgbToHexColour = function(rgb) {
+		if (typeof rgb !== 'string') { return null; }
+		var hex = rgb;
+		if (hex.length === 8) { hex = hex.slice(2); }
+		if (hex.length !== 6 || !/^[0-9a-fA-F]{6}$/.test(hex)) { return null; }
+		return '#' + hex;
+	};
+	var styleFromRaw = function(raw) {
+		if (!raw || !raw.s || typeof raw.s !== 'object' || Array.isArray(raw.s)) { return null; }
+		var s = raw.s;
+		var style = {};
+		var font = (s.font && typeof s.font === 'object') ? s.font : {};
+		if (font.bold) { style.b = true; }
+		if (font.italic) { style.i = true; }
+		if (font.underline) { style.u = true; }
+		if (font.strike) { style.strike = true; }
+		if (typeof font.sz === 'number' && isFinite(font.sz)) {
+			var szPx = Math.round(font.sz * 4 / 3);
+			style.sz = Math.max(8, Math.min(20, szPx));
+		}
+		if (font.color && typeof font.color === 'object') {
+			var fontColour = rgbToHexColour(font.color.rgb);
+			if (fontColour) { style.color = fontColour; }
+		}
+		if (s.fill && typeof s.fill === 'object' && s.fill.patternType === 'solid' && s.fill.fgColor && typeof s.fill.fgColor === 'object') {
+			var fillColour = rgbToHexColour(s.fill.fgColor.rgb);
+			if (fillColour) { style.fill = fillColour; }
+		}
+		if (s.alignment && typeof s.alignment === 'object') {
+			var horizontal = s.alignment.horizontal;
+			if (horizontal === 'left' || horizontal === 'center' || horizontal === 'right') { style.align = horizontal; }
+		}
+		return Object.keys(style).length ? style : null;
+	};
+	var attachStyle = function(cell, style) {
+		if (!style) { return cell; }
+		if (cell && typeof cell === 'object' && !Array.isArray(cell)) {
+			cell.style = style;
+			return cell;
+		}
+		return { v: cell === undefined ? '' : cell, style: style };
 	};
 	var totalRows = 0;
 	var rectCells = 0;
@@ -160,8 +205,8 @@ function officeSheetXlsxModel(workbook) {
 		if (info && Number(info.Hidden) > 0) { dropped.hiddenSheets++; }
 		var ws = (workbook.Sheets) ? workbook.Sheets[name] : null;
 		var sheetRange = ranges[sheetIndex];
-		dropped.merges += (ws && Array.isArray(ws['!merges'])) ? ws['!merges'].length : 0;
 		var rows = [];
+		var cleanMerges = [];
 		if (ws && sheetRange && sheetRange.e) {
 			var height = sheetRange.e.r + 1;
 			var width = sheetRange.e.c + 1;
@@ -200,19 +245,71 @@ function officeSheetXlsxModel(workbook) {
 					else {
 						cell = plainValue(raw);
 					}
+					var mappedStyle = styleFromRaw(raw);
+					if (mappedStyle) { cell = attachStyle(cell, mappedStyle); }
+					else if (raw.s && typeof raw.s === 'object' && !Array.isArray(raw.s) && Object.keys(raw.s).length) { dropped.styles++; }
 					rows[r2][c2] = cell;
 				}
 			}
-			rows.forEach(function(row) {
-				while (row.length && row[row.length - 1] === '') { row.pop(); }
+			if (Array.isArray(ws['!merges'])) {
+				ws['!merges'].forEach(function(entry) {
+					if (cleanMerges.length >= 256) { dropped.merges++; return; }
+					if (!entry || typeof entry !== 'object' || !entry.s || !entry.e || typeof entry.s !== 'object' || typeof entry.e !== 'object') {
+						dropped.merges++;
+						return;
+					}
+					var mr1 = Math.trunc(Number(entry.s.r));
+					var mc1 = Math.trunc(Number(entry.s.c));
+					var mr2 = Math.trunc(Number(entry.e.r));
+					var mc2 = Math.trunc(Number(entry.e.c));
+					if (!isFinite(mr1) || !isFinite(mc1) || !isFinite(mr2) || !isFinite(mc2)) { dropped.merges++; return; }
+					if (mr1 > mr2) { var tmr = mr1; mr1 = mr2; mr2 = tmr; }
+					if (mc1 > mc2) { var tmc = mc1; mc1 = mc2; mc2 = tmc; }
+					if (mr1 < 0 || mc1 < 0 || mr2 > 49999 || mc2 > 499 || mr2 >= height || mc2 >= width) { dropped.merges++; return; }
+					if (mr1 === mr2 && mc1 === mc2) { dropped.merges++; return; }
+					var candidate = { r1: mr1, c1: mc1, r2: mr2, c2: mc2 };
+					for (var mi = 0; mi < cleanMerges.length; mi++) {
+						var existingMerge = cleanMerges[mi];
+						if (candidate.r1 <= existingMerge.r2 && existingMerge.r1 <= candidate.r2 && candidate.c1 <= existingMerge.c2 && existingMerge.c1 <= candidate.c2) {
+							dropped.merges++;
+							return;
+						}
+					}
+					cleanMerges.push(candidate);
+				});
+			}
+			cleanMerges.forEach(function(m) {
+				for (var smr = m.r1; smr <= m.r2; smr++) {
+					for (var smc = m.c1; smc <= m.c2; smc++) {
+						if (smr === m.r1 && smc === m.c1) { continue; }
+						if (rows[smr]) { rows[smr][smc] = ''; }
+					}
+				}
 			});
-			while (rows.length) {
+			var mergeMaxR2 = -1;
+			var mergeRowMaxC2 = {};
+			cleanMerges.forEach(function(m) {
+				if (m.r2 > mergeMaxR2) { mergeMaxR2 = m.r2; }
+				for (var mrr = m.r1; mrr <= m.r2; mrr++) {
+					if (mergeRowMaxC2[mrr] === undefined || m.c2 > mergeRowMaxC2[mrr]) { mergeRowMaxC2[mrr] = m.c2; }
+				}
+			});
+			rows.forEach(function(row, rowIndex) {
+				var limit = (mergeRowMaxC2[rowIndex] === undefined) ? -1 : mergeRowMaxC2[rowIndex];
+				while (row.length && (row.length - 1) > limit && row[row.length - 1] === '') { row.pop(); }
+			});
+			while (rows.length && (rows.length - 1) > mergeMaxR2) {
 				var last = rows[rows.length - 1];
 				if (!last.length || last.every(function(value) { return value === ''; })) { rows.pop(); }
 				else { break; }
 			}
 		}
-		model.sheets.push({ name: String(name), rows: rows });
+		else if (ws && Array.isArray(ws['!merges'])) {
+			ws['!merges'].forEach(function() { dropped.merges++; });
+		}
+		var sheetOut = { name: String(name), rows: rows };
+		if (cleanMerges.length) { sheetOut.merges = cleanMerges; }
+		model.sheets.push(sheetOut);
 	});
 	if (hasFormula) { model.schema = 2; }
 	return { model: model, dropped: dropped };
@@ -273,6 +370,7 @@ function officeSheetBuildXlsxBytes(onDone) {
 					'#DIV/0!': true, '#VALUE!': true, '#REF!': true, '#NAME?': true,
 					'#N/A': true, '#NUM!': true, '#CYCLE!': true
 				};
+			officeSheetXlsxStyledCells = 0;
 			var wb = XLSX.utils.book_new();
 			var usedNames = {};
 			var sheets = Array.isArray(model.sheets) ? model.sheets : [];
@@ -285,6 +383,9 @@ function officeSheetBuildXlsxBytes(onDone) {
 				sheetRows.forEach(function(row, r) {
 					if (!Array.isArray(row)) { return; }
 					row.forEach(function(raw, c) {
+						if (raw && typeof raw === 'object' && !Array.isArray(raw) && raw.style && typeof raw.style === 'object' && !Array.isArray(raw.style) && Object.keys(raw.style).length) {
+							officeSheetXlsxStyledCells++;
+						}
 						if (raw === '' || raw === null || raw === undefined) { return; }
 						var entry = null;
 						var isFormula = (typeof officeFormulaIsFormula == 'function')
@@ -346,6 +447,26 @@ function officeSheetBuildXlsxBytes(onDone) {
 						if (c > maxC) { maxC = c; }
 					});
 				});
+				if (sheet && Array.isArray(sheet.merges) && sheet.merges.length) {
+					if (typeof officeGridSanitizeMerges == 'function') { officeGridSanitizeMerges(sheet); }
+					var xlsxMerges = [];
+					(sheet.merges || []).forEach(function(m) {
+						if (!m || typeof m !== 'object') { return; }
+						var mr1 = Math.trunc(Number(m.r1));
+						var mc1 = Math.trunc(Number(m.c1));
+						var mr2 = Math.trunc(Number(m.r2));
+						var mc2 = Math.trunc(Number(m.c2));
+						if (!isFinite(mr1) || !isFinite(mc1) || !isFinite(mr2) || !isFinite(mc2)) { return; }
+						if (mr1 > mr2) { var tmr = mr1; mr1 = mr2; mr2 = tmr; }
+						if (mc1 > mc2) { var tmc = mc1; mc1 = mc2; mc2 = tmc; }
+						if (mr1 < 0 || mc1 < 0 || mr2 > 49999 || mc2 > 499 || (mr1 === mr2 && mc1 === mc2)) { return; }
+						xlsxMerges.push({ s: { r: mr1, c: mc1 }, e: { r: mr2, c: mc2 } });
+						written = true;
+						if (mr2 > maxR) { maxR = mr2; }
+						if (mc2 > maxC) { maxC = mc2; }
+					});
+					if (xlsxMerges.length) { ws['!merges'] = xlsxMerges; }
+				}
 				ws['!ref'] = written
 					? XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: maxR, c: maxC } })
 					: 'A1';
@@ -594,7 +715,9 @@ function officeSheetPreview(file) {
 						link.click();
 						link.remove();
 						setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
-						officeStatus(jawnosT('Exported XLSX.'));
+						var exportText = jawnosT('Exported XLSX.');
+						if (officeSheetXlsxStyledCells > 0) { exportText += ' ' + jawnosT('Styles stay in the Office document, not the XLSX file.'); }
+						officeStatus(exportText);
 						setXlsxButtonsEnabled(true);
 					});
 				});
@@ -656,6 +779,9 @@ function officeSheetPreview(file) {
 									},
 									success: function(composeResponse) {
 										setXlsxButtonsEnabled(true);
+										if (officeSheetXlsxStyledCells > 0) {
+											officeStatus(jawnosT('Styles stay in the Office document, not the XLSX file.'));
+										}
 										if (typeof windowDrawerOpener == 'function' && composeResponse && composeResponse.html) {
 											windowDrawerOpener('office_app', composeResponse.html);
 										}
@@ -770,6 +896,7 @@ function officeSheetPreview(file) {
 									if (dropped.hiddenSheets) { parts.push(dropped.hiddenSheets + ' ' + jawnosT('hidden sheets')); }
 									if (dropped.demoted) { parts.push(dropped.demoted + ' ' + jawnosT('formulas kept as values')); }
 									if (dropped.errors) { parts.push(dropped.errors + ' ' + jawnosT('errors kept as text')); }
+									if (dropped.styles) { parts.push(dropped.styles + ' ' + jawnosT('styles')); }
 									var importText = jawnosT('Imported into Office as a house document.');
 									if (parts.length) {
 										importText += ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';

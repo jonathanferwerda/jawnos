@@ -6,8 +6,9 @@ forms, reorders pages and saves a copy. Phase 2's first slice — the document c
 version-checked saves and a CSV import/export round-trip — is in the tree, and its editable
 virtualised grid has landed on top, its Group A formula engine (with SUMIF/SUMIFS) on top
 of that, text/date functions with number formats, a cell context menu and
-textarea-upgrader variables on top of those, and lookups, variable formula operands and
-XLSX import/export (download or attach to email) on top of those. The PPTX preview is
+textarea-upgrader variables on top of those, lookups, variable formula operands and
+XLSX import/export (download or attach to email) on top of those, and cell styles, merged
+cells, freeze panes and column widths on top of those. The PPTX preview is
 Phase 4.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
@@ -617,6 +618,21 @@ mirroring the Store's invoice flow); CSV export likewise resolves plain variable
 actual values server-side. Still open: styles, merged cells, freeze panes, column resize,
 charts/pivots, and on-disk Office exports.
 
+**Grid features slice in the tree (2026-12-09): styles, merges, freeze, column widths.**
+Cells may carry a `style` object (bold/italic/underline/strike, fill/text colours,
+alignment, font size) toggled from the context menu alongside number formats; styles ride
+copy/paste and survive edits, render as inline CSS only where present, and are
+shape-checked server-side. Merged ranges live on the sheet (`merges`), anchor-held with
+blank slaves (editing a slave is refused), created by Merge right/Merge down (repeating
+extends), and are written to XLSX exports; XLSX import now maps merges and cell styles
+instead of dropping them. Freeze panes (`freeze:{rows,cols}`, capped at 20, merges may not
+cross a freeze line) render as sticky overlays in the single scroller, and column widths
+(`colWidths` prefix sums, drag the letter edge, double-click resets) replace the fixed
+pitch the window maths was built on. Styles and freeze panes deliberately do not travel
+into XLSX files (the vendored writer emits neither; the export status says so). Server
+validation caps merges at 256/sheet with blank-slave and overlap checks. Still open:
+charts/pivots, hidden rows/columns, comments, and on-disk Office exports.
+
 - `office_document`, `office_revision`, `office_asset`, the store, migrations and sync fields.
 - Create, open, save, revision list, restore; version-checked saves and conflict revisions.
 - The virtualised grid; CSV import/export; `.xlsx` import/export.
@@ -758,9 +774,9 @@ t/office-revisions.t                     version checks and conflicts
    DOCX/XLSX/PDF previews, the guarded preview route and the PDF edit/save-a-copy surface are
    landed; the PPTX preview joins Phase 4.
 3. **Phase 2's document core, CSV round-trip, editable grid, formula engine (Group A,
-   text/date, lookups), number formats, cell menu and XLSX import/export are in the tree**
-   (see the Phase 2 slice notes). Next in Phase 2: the remaining grid features (styles,
-   merged cells, freeze, resize, charts); Writer follows with the fidelity contract.
+   text/date, lookups), number formats, cell menu, XLSX import/export and grid features
+   (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
+   Next: Writer (Phase 3) under the fidelity contract; charts/pivots remain open.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

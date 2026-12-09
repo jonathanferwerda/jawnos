@@ -85,16 +85,43 @@ function officeFormulaCellText(cell, date1904) {
 function officeFormulaCellFromText(text, oldCell) {
 	if (text === null || text === undefined) { return ''; }
 	if (typeof text !== 'string') { text = String(text); }
-	if (text === '' || text === '=') { return text; }
+	var oldStyle = null;
+	if (oldCell && typeof oldCell === 'object' && !Array.isArray(oldCell) && oldCell.style && typeof oldCell.style === 'object' && !Array.isArray(oldCell.style)) {
+		try { oldStyle = JSON.parse(JSON.stringify(oldCell.style)); }
+		catch (e) { oldStyle = null; }
+	}
+	var hasOldStyle = !!(oldStyle && Object.keys(oldStyle).length);
+	if (text === '') {
+		if (hasOldStyle) { return { v: '', style: oldStyle }; }
+		return '';
+	}
+	if (text === '=') { return text; }
 	var oldFmt = (oldCell && typeof oldCell === 'object' && typeof oldCell.fmt === 'string' && oldCell.fmt !== '') ? oldCell.fmt : null;
 	if (text.charAt(0) === '=') {
 		var v = '';
 		if (officeFormulaIsFormula(oldCell) && oldCell.f === text && ('v' in oldCell)) { v = oldCell.v; }
 		var made = { f: text, v: v };
 		if (oldFmt !== null) { made.fmt = oldFmt; }
+		if (hasOldStyle) {
+			try { made.style = JSON.parse(JSON.stringify(oldStyle)); }
+			catch (e) { made.style = oldStyle; }
+		}
 		return made;
 	}
-	if (oldFmt !== null) { return { v: text, fmt: oldFmt }; }
+	if (oldFmt !== null) {
+		var formatted = { v: text, fmt: oldFmt };
+		if (hasOldStyle) {
+			try { formatted.style = JSON.parse(JSON.stringify(oldStyle)); }
+			catch (e) { formatted.style = oldStyle; }
+		}
+		return formatted;
+	}
+	if (hasOldStyle) {
+		var styled = { v: text };
+		try { styled.style = JSON.parse(JSON.stringify(oldStyle)); }
+		catch (e) { styled.style = oldStyle; }
+		return styled;
+	}
 	return text;
 }
 

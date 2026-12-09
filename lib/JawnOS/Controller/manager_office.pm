@@ -385,7 +385,9 @@ sub action_99964 {
 				$office_fail->($c, 400, 'invalid', 'each sheet needs a rows list');
 				return;
 			}
-			$total_rows += scalar @{ $sheet->{'rows'} };
+			my $sheet_rows = scalar @{ $sheet->{'rows'} };
+			my $sheet_cols = 0;
+			$total_rows += $sheet_rows;
 			if ($total_rows > 50000) {
 				$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
 				return;
@@ -399,8 +401,11 @@ sub action_99964 {
 					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
 					return;
 				}
+				if (scalar @{ $row } > $sheet_cols) {
+					$sheet_cols = scalar @{ $row };
+				}
 				# A cell is text, a number/bool, or a schema-2 object cell
-				# {v,f,fmt} and nothing else (docs/office-roadmap.md §6.4): f is
+				# {v,f,fmt,style} and nothing else (docs/office-roadmap.md §6.4): f is
 				# the formula text starting '=', v its cached scalar value, and
 				# fmt an optional short printable number format. The server
 				# stores all verbatim and never evaluates f.
@@ -409,7 +414,7 @@ sub action_99964 {
 					if (ref $cell eq 'HASH') {
 						my $bad = 0;
 						for my $key (keys %{ $cell }) {
-							$bad = 1 unless $key eq 'v' || $key eq 'f' || $key eq 'fmt';
+							$bad = 1 unless $key eq 'v' || $key eq 'f' || $key eq 'fmt' || $key eq 'style';
 						}
 						if (!$bad && exists $cell->{'f'}) {
 							my $f = $cell->{'f'};
@@ -420,6 +425,51 @@ sub action_99964 {
 							unless (defined $fmt && !ref $fmt && $fmt =~ /^[\x20-\x7e]{0,64}$/) {
 								$office_fail->($c, 400, 'invalid', 'a number format must be short printable text');
 								return;
+							}
+						}
+						if (exists $cell->{'style'}) {
+							my $style = $cell->{'style'};
+							unless (ref $style eq 'HASH') {
+								$office_fail->($c, 400, 'invalid', 'a cell style must be a style object');
+								return;
+							}
+							for my $key (keys %{ $style }) {
+								unless ($key eq 'b' || $key eq 'i' || $key eq 'u' || $key eq 'strike' || $key eq 'fill' || $key eq 'color' || $key eq 'align' || $key eq 'sz') {
+									$office_fail->($c, 400, 'invalid', 'a cell style has an unknown key');
+									return;
+								}
+							}
+							for my $key (qw(b i u strike)) {
+								# Parenthesize ref(): bare 'ref $x =~ /Boolean/' parses
+								# as ref($x =~ /Boolean/) and never matches. JSON true
+								# decodes to a Boolean object or scalar 1 by context.
+								if (exists $style->{$key} && !(defined $style->{$key} && (((ref $style->{$key}) =~ /Boolean/) || (!ref $style->{$key} && $style->{$key} =~ /^[01]$/)))) {
+									$office_fail->($c, 400, 'invalid', 'a cell style flag must be true or false');
+									return;
+								}
+							}
+							for my $key (qw(fill color)) {
+								if (exists $style->{$key}) {
+									my $colour = $style->{$key};
+									unless (defined $colour && !ref $colour && $colour =~ /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/) {
+										$office_fail->($c, 400, 'invalid', 'a cell style colour must be short printable text');
+										return;
+									}
+								}
+							}
+							if (exists $style->{'sz'}) {
+								my $sz = $style->{'sz'};
+								unless (defined $sz && !ref $sz && $sz =~ /^\d+$/ && $sz >= 8 && $sz <= 20) {
+									$office_fail->($c, 400, 'invalid', 'a cell style size must be a number');
+									return;
+								}
+							}
+							if (exists $style->{'align'}) {
+								my $align = $style->{'align'};
+								unless (defined $align && !ref $align && ($align eq 'left' || $align eq 'center' || $align eq 'right')) {
+									$office_fail->($c, 400, 'invalid', 'a cell style alignment is not recognised');
+									return;
+								}
 							}
 						}
 						if (!$bad && exists $cell->{'v'} && defined $cell->{'v'} && ref $cell->{'v'} && ref $cell->{'v'} !~ /Boolean/) {
@@ -439,6 +489,128 @@ sub action_99964 {
 				if ($total_cells > 1000000) {
 					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
 					return;
+				}
+			}
+			# Optional sheet props are stored verbatim only when well-formed:
+			# merges anchored in the stored sheet (extending into blank
+			# area is fine), non-overlapping, with empty slave cells.
+			if (exists $sheet->{'merges'}) {
+				my $merges = $sheet->{'merges'};
+				unless (ref $merges eq 'ARRAY') {
+					$office_fail->($c, 400, 'invalid', 'sheet merges must be a list');
+					return;
+				}
+				if (scalar @{ $merges } > 256) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				my @rects;
+				for my $merge (@{ $merges }) {
+					my $bad_merge = 0;
+					my ($r1, $c1, $r2, $c2);
+					if (ref $merge ne 'HASH') {
+						$bad_merge = 1;
+					}
+					else {
+						my @keys = sort keys %{ $merge };
+						$bad_merge = 1 if join(',', @keys) ne 'c1,c2,r1,r2';
+						unless ($bad_merge) {
+							($r1, $c1, $r2, $c2) = @{ $merge }{qw(r1 c1 r2 c2)};
+							for my $n ($r1, $c1, $r2, $c2) {
+								$bad_merge = 1 unless defined $n && !ref $n && $n =~ /^\d+$/;
+							}
+							unless ($bad_merge) {
+								$bad_merge = 1 if $r1 > $r2 || $c1 > $c2 || ($r1 == $r2 && $c1 == $c2);
+								$bad_merge = 1 if $r2 > 49999 || $c2 > 499 || $r1 >= $sheet_rows || $c1 >= $sheet_cols;
+							}
+						}
+					}
+					if ($bad_merge) {
+						$office_fail->($c, 400, 'invalid', 'a merged range is out of bounds');
+						return;
+					}
+					push @rects, [$r1, $c1, $r2, $c2];
+				}
+				for my $i (0 .. $#rects) {
+					for my $j ($i + 1 .. $#rects) {
+						my $a = $rects[$i];
+						my $b = $rects[$j];
+						if ($a->[0] <= $b->[2] && $b->[0] <= $a->[2] && $a->[1] <= $b->[3] && $b->[1] <= $a->[3]) {
+							$office_fail->($c, 400, 'invalid', 'merged ranges must not overlap');
+							return;
+						}
+					}
+				}
+				for my $rect (@rects) {
+					my ($r1, $c1, $r2, $c2) = @{ $rect };
+					my $r_end = $r2 < $sheet_rows - 1 ? $r2 : $sheet_rows - 1;
+					for my $r ($r1 .. $r_end) {
+						my $srow = $sheet->{'rows'}[$r];
+						my $c_end = $c2 < scalar @{ $srow } - 1 ? $c2 : scalar @{ $srow } - 1;
+						for my $col ($c1 .. $c_end) {
+							next if $r == $r1 && $col == $c1;
+							my $slave = $srow->[$col];
+							my $bad_slave = 0;
+							if (!defined $slave) {
+							}
+							elsif (ref $slave eq 'HASH') {
+								$bad_slave = 1 if exists $slave->{'f'};
+								if (!$bad_slave && exists $slave->{'v'} && defined $slave->{'v'} && (ref $slave->{'v'} || $slave->{'v'} ne '')) {
+									$bad_slave = 1;
+								}
+							}
+							elsif (ref $slave) {
+								$bad_slave = 1;
+							}
+							elsif ($slave ne '') {
+								$bad_slave = 1;
+							}
+							if ($bad_slave) {
+								$office_fail->($c, 400, 'invalid', 'merged slave cells must be empty');
+								return;
+							}
+						}
+					}
+				}
+			}
+			if (exists $sheet->{'freeze'}) {
+				my $freeze = $sheet->{'freeze'};
+				my $bad_freeze = 0;
+				if (ref $freeze ne 'HASH') {
+					$bad_freeze = 1;
+				}
+				else {
+					for my $key (keys %{ $freeze }) {
+						$bad_freeze = 1 unless $key eq 'rows' || $key eq 'cols';
+					}
+					for my $key (qw(rows cols)) {
+						if (exists $freeze->{$key}) {
+							my $v = $freeze->{$key};
+							$bad_freeze = 1 unless defined $v && !ref $v && $v =~ /^\d+$/ && $v <= 20;
+						}
+					}
+				}
+				if ($bad_freeze) {
+					$office_fail->($c, 400, 'invalid', 'a sheet freeze must be rows and cols up to 20');
+					return;
+				}
+			}
+			if (exists $sheet->{'colWidths'}) {
+				my $widths = $sheet->{'colWidths'};
+				unless (ref $widths eq 'ARRAY') {
+					$office_fail->($c, 400, 'invalid', 'column widths must be whole pixels from 28 to 500');
+					return;
+				}
+				if (scalar @{ $widths } > 500) {
+					$office_fail->($c, 413, 'too_large', 'the spreadsheet is over the save cap');
+					return;
+				}
+				for my $w (@{ $widths }) {
+					next unless defined $w;
+					unless (!ref $w && $w =~ /^\d+$/ && $w >= 28 && $w <= 500) {
+						$office_fail->($c, 400, 'invalid', 'column widths must be whole pixels from 28 to 500');
+						return;
+					}
 				}
 			}
 		}

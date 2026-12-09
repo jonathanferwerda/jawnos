@@ -334,6 +334,63 @@ my $fmt_long = office_call(99964, {
 });
 is( $fmt_long->{'status'}, 400, 'an over-long format is refused' );
 
+# --- grid styles, merges, freeze and column widths ------------------------------
+sub sheet_model {
+	my ($rows, @extra) = @_;
+	return encode_json({ schema => 2, sheets => [ { name => 'S', rows => $rows, @extra } ] });
+}
+my $json_true = do { require JSON::PP; JSON::PP::true; };
+my $styled = office_call(99964, {
+	uuid => '', kind => 'sheet', title => 'Styled',
+	model => sheet_model(
+		[ [ { v => 'Head', style => { b => $json_true, fill => '#DDEEFF', align => 'center' } }, '' ],
+		  [ { v => 12.5, fmt => '#,##0.00', style => { color => '#FF0000', align => 'right', sz => 14 } }, 'plain' ] ],
+		merges => [ { r1 => 0, c1 => 0, r2 => 0, c2 => 1 } ],
+		freeze => { rows => 1, cols => 1 },
+		colWidths => [ 140, undef, 28 ],
+	),
+});
+is( $styled->{'json'}->{'status'}, 'ok', 'styled cells with merges, freeze and widths save' );
+my $styled_doc = JawnOS::Office::Store::office_document_get($styled->{'json'}->{'uuid'});
+is( $styled_doc->{'model'}->{'sheets'}->[0]->{'merges'}->[0]->{'c2'}, 1, 'the merge round-trips' );
+is( $styled_doc->{'model'}->{'sheets'}->[0]->{'freeze'}->{'rows'}, 1, 'the freeze round-trips' );
+
+my $styled_bad = sub {
+	my ($cell) = @_;
+	return office_call(99964, { uuid => '', kind => 'sheet', title => 'x', model => sheet_model([ [ $cell ] ]) })->{'status'};
+};
+is( $styled_bad->( { v => 'x', style => 'bold' } ), 400, 'a style that is not an object is refused' );
+is( $styled_bad->( { v => 'x', style => { wiggle => 1 } } ), 400, 'an unknown style key is refused' );
+is( $styled_bad->( { v => 'x', style => { b => 'yes' } } ), 400, 'a style flag that is not boolean is refused' );
+is( $styled_bad->( { v => 'x', style => { fill => 'red' } } ), 400, 'a fill that is not a hex colour is refused' );
+is( $styled_bad->( { v => 'x', style => { sz => 'big' } } ), 400, 'a non-numeric style size is refused' );
+is( $styled_bad->( { v => 'x', style => { sz => 99 } } ), 400, 'an oversized style size is refused' );
+is( $styled_bad->( { v => 'x', style => { align => 'middle' } } ), 400, 'an unknown alignment is refused' );
+
+my $merge_bad = sub {
+	my ($merges, $rows) = @_;
+	return office_call(99964, { uuid => '', kind => 'sheet', title => 'x', model => sheet_model($rows || [ [ 'a', '' ], [ '', 'b' ] ], merges => $merges) })->{'status'};
+};
+is( $merge_bad->( [ { r1 => 0, c1 => 0, r2 => 0, c2 => 0 } ] ), 400, 'a single-cell merge is refused' );
+is( $merge_bad->( [ { r1 => 0, c1 => 0, r2 => 1, c2 => 1 } ] ), 400, 'a merge over a filled slave is refused' );
+is( $merge_bad->( [ { r1 => 0, c1 => 0, r2 => 0, c2 => 1 }, { r1 => 0, c1 => 1, r2 => 1, c2 => 1 } ], [ [ 'a', '' ], [ '', '' ] ] ), 400, 'overlapping merges are refused' );
+is( $merge_bad->( [ { r1 => 0, c1 => 0, r2 => 0, c2 => 500 } ], [ [ 'a', '' ] ] ), 400, 'a merge past the column cap is refused' );
+is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
+	model => sheet_model([ map { [ '', '' ] } 1 .. 257 ], merges => [ map { { r1 => $_, c1 => 0, r2 => $_, c2 => 1 } } 0 .. 256 ]) })->{'status'},
+	413, 'more than 256 merges is refused' );
+is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
+	model => sheet_model([ [ 'a' ] ], freeze => { rows => 21, cols => 0 }) })->{'status'},
+	400, 'a freeze over twenty rows is refused' );
+is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
+	model => sheet_model([ [ 'a' ] ], freeze => { rows => 1, pane => 2 }) })->{'status'},
+	400, 'an unknown freeze key is refused' );
+is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
+	model => sheet_model([ [ 'a' ] ], colWidths => [ 27 ]) })->{'status'},
+	400, 'a column width under the minimum is refused' );
+is( office_call(99964, { uuid => '', kind => 'sheet', title => 'x',
+	model => sheet_model([ [ 'a' ] ], colWidths => [ map { 100 } 1 .. 501 ]) })->{'status'},
+	413, 'more than five hundred column widths is refused' );
+
 {
 	no warnings 'redefine';
 	my $seen_context;
