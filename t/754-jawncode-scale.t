@@ -1,11 +1,12 @@
 # tests-for: scripts/jawncode_bench.pl perl/help.pl lib/JawnOS/Domain/AgentTools.pm lib/JawnOS/Manager/Part29.pm
 # covers:    Stage 0 scale properties rather than wall-clock: the lazy app-action
 #            index answers every registry row and is rebuilt when the registry
-#            size moves; the two prompt builders cap each category and add one
-#            "and N more" line; the active agent-tool lists memoize an unchanged
-#            setting and invalidate on a changed one; and the definition executor
-#            compiles a stable source once across two runs. No real database,
-#            numbers or addresses; fixtures only.
+#            size moves; the two prompt builders retrieve a bounded set (app
+#            rows plus the top K) rather than listing every definition; the
+#            active agent-tool lists memoize an unchanged setting and invalidate
+#            on a changed one; and the definition executor compiles a stable
+#            source once across two runs. No real database, numbers or
+#            addresses; fixtures only.
 
 use strict;
 use warnings;
@@ -93,33 +94,39 @@ sub fake_definitions {
 	return \@out;
 }
 
-# ---- the prompt cap with many definitions ----------------------------------
+# ---- the prompt with many definitions is bounded ----------------------------
 {
 	my $many = fake_definitions(10000);
 	my $cap = $help::ABILITY_PROMPT_CAP;
 	ok($cap >= 100 && $cap <= 200, 'the prompt cap is in the documented range');
+	my $k = $help::DEFINITION_PROMPT_TOP_K;
+	ok($k >= 10 && $k <= 50, 'the definition retrieval K is small and sensible');
 
 	local *subs::setting_grabber = sub { return '[]' };
 	local *subs::agent_tool_active_definitions = sub { return $many };
 	local *subs::agent_tool_active_bindings = sub { return [] };
 	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::provides = sub { return 0 };
 
 	my $live = help::live_ability_lines('guide', '');
 	my $learned = help::learned_tool_lines(1, 'guide', '');
 	my $live_lines = () = $live =~ /\n/g;
 	my $learned_lines = () = $learned =~ /\n/g;
 
-	cmp_ok($live_lines, '<=', $cap + 12, 'the live block is bounded by the cap');
-	cmp_ok($learned_lines, '<=', $cap + 12, 'the learned block is bounded by the cap');
-	like($live, qr/and 9880 more; ask "what can you do" for the rest/,
-		'the live block names the remainder');
-	like($learned, qr/and 9880 more; ask "what can you do" for the rest/,
-		'the learned block names the remainder');
+	cmp_ok($live_lines, '<=', $k + 12, 'the live block is bounded by the retrieval K');
+	cmp_ok($learned_lines, '<=', $k + 12, 'the learned block is bounded by the retrieval K');
+	like($live, qr/Only abilities matching this turn are listed/,
+		'the live block says the list is narrowed');
+	like($learned, qr/Only abilities matching this turn are listed/,
+		'the learned block says the list is narrowed');
+	unlike($live, qr/and 9880 more; ask "what can you do"/,
+		'the old full-list notice is gone');
 
 	my $small = fake_definitions(3);
 	local *subs::agent_tool_active_definitions = sub { return $small };
 	my $small_live = help::live_ability_lines('guide', '');
-	unlike($small_live, qr/ for the rest/, 'no cap line under the cap');
+	unlike($small_live, qr/Only abilities matching this turn/,
+		'no retrieval notice when the whole shelf is shown');
 	like($small_live, qr/bench_cap_1/, 'a small list is still listed');
 }
 

@@ -1,0 +1,95 @@
+# Jawncode retrieval: what the prompt lists and what the tool searches
+
+The prompt is sent on every Guide turn. A house may have approved thousands of
+definitions, so the prompt cannot list them all. Retrieval is the answer: the
+prompt carries the abilities that matter to *this* turn, and the `capabilities`
+tool searches the rest on demand.
+
+The allow-list is a separate question. `help::definition_verb_names` and
+`help::live_verb_names` stay complete: a definition with a valid name is still
+accepted by the executor even when the prompt did not list it. Retrieval only
+narrows what the model is shown, never what it may run.
+
+## The prompt: app-scoped rows plus the top K
+
+`help::_definition_prompt_selection($surface, $app, $match_text)` returns the
+rows a turn lists:
+
+1. **App-scoped rows first.** Every definition whose `app` is the app in front
+   of the person is offered, because that is what the turn is about. The set is
+   bounded by `$help::DEFINITION_PROMPT_TOP_K` (20).
+2. **The top K for the turn's words.** The question or rule text is reduced to
+   object words by `help::capabilities_query_plan` (filler and action verbs are
+   dropped), and `help::_definition_retrieval_search` returns the best-scoring
+   rows. A name match outranks a body match.
+3. **A stable bounded subset when the turn names nothing.** With no object
+   words, the tail is the first K rows by name instead of the whole shelf. A
+   small house (at or under K) lists everything and gets no notice.
+
+When the shown set is smaller than the house, the block carries one line:
+
+> Only abilities matching this turn are listed; call capabilities with the object
+> words to find another.
+
+Bindings and gestures keep their own cap (`$help::ABILITY_PROMPT_CAP`); only the
+definition block is retrieval-driven. `actions_prompt` passes its `$match_text`
+into both `live_ability_lines` and `learned_tool_lines`, so the same turn words
+choose the rows in both blocks.
+
+## The index and the fallback
+
+Two implementations produce the same compact row shape:
+
+| Path | Source | When |
+|---|---|---|
+| Index (Stage 1) | `subs::jawncode_index_snapshot()` and `subs::jawncode_index_search($terms, { surface, app, limit })` | present and mapped in the domain loader |
+| Fallback | `subs::agent_tool_active_definitions()` (Stage 0 memoized) compacted by `help::_definition_row_compact` | no index |
+
+`help::_jawncode_index_call` asks `subs::provides` before calling, so an absent
+index is the fallback rather than an error; the call itself is wrapped in
+`eval`, so a broken index also degrades gracefully. The fallback compacts the
+memoized array once per array identity and reuses it, so a turn does not pay the
+compaction twice.
+
+A compact row is `{ name, uuid, kind, surfaces, app, group, words, desc, slots,
+source_hash, spec_hash, updated }` and carries no `source` or `compiled`. The
+prompt renders it with `_definition_prompt_facts_compact` (argument names from
+the slots, one line of `desc`/`words`) and `_definition_prompt_slot_specs`.
+A full row keeps the richer `definition_prompt_facts`, including a program's
+unbound slots and its grounded examples.
+
+Visibility is the same rule as the executor's: a row is offered only on a
+surface its compiled record declares. For a program, the compact `surfaces` is
+the intersection across its steps, which is exactly the set
+`help::definition_visible_on` accepts.
+
+## The `capabilities` tool search
+
+The Guide's `capabilities` read now includes definitions beside app actions,
+bindings, learned verbs and gestures. Its branch in
+`lib/JawnOS/Manager/Part29.pm` calls
+`help::_definition_retrieval_search(\@terms, $surface, $want_app, 50)` — or
+`help::_definition_rows_for_prompt` for a plain "what can you do" — then scores
+each row with the branch's own scorer so the result ranks beside the other
+kinds. The caller's surface is used (`$opts->{surface}`, else `voice`, else
+`guide`), so a voice or peer turn never sees a definition it cannot run.
+
+A hit is one line `  name - desc` and the name is spoken in the summary, which
+is the same shape the other kinds use. A miss keeps the short "I found nothing
+specific" answer; it never repeats the catalogue.
+
+## Rules
+
+- **The prompt is bounded.** App rows plus at most K retrieved rows, never the
+  whole house.
+- **The allow-list stays complete.** An exact-named definition still runs even
+  when the prompt did not show it. Do not narrow `definition_verb_names` or
+  `live_verb_names` to "fix" a large prompt.
+- **One row shape.** The index and the fallback both produce compact rows; the
+  prompt and the tool read the same fields.
+- **The index is optional.** No `jawncode_index_*` is a supported state: the
+  fallback scores the memoized definitions locally.
+
+`scripts/jawncode_bench.pl --definitions N` measures the fallback: it feeds N
+synthetic definitions to both builders with a sample question and reports the
+retrieved line and character counts, which stay bounded as N grows.

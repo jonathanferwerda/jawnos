@@ -903,6 +903,301 @@ sub definition_prompt_examples {
 	return \@out;
 }
 
+# ---- bounded definition retrieval -------------------------------------------
+# The prompt is sent on every Guide turn, and a house may have approved
+# thousands of definitions. Listing every one turns each turn into a huge
+# prompt, so selection is: the rows scoped to the app in front of the person,
+# then the top K by the turn's own object words. When the Stage 1 index is
+# present it answers both; without it the same compact rows are derived from the
+# approved setting. The allow-list (definition_verb_names / live_verb_names) is
+# never narrowed - an exact-named definition still runs.
+our $DEFINITION_PROMPT_TOP_K = 20;
+our $DEFINITION_RETRIEVAL_NOTICE =
+	'Only abilities matching this turn are listed; call capabilities with the object words to find another.';
+
+# The Stage 1 index is optional and lazy. subs::provides says whether the domain
+# layer maps a name; the call goes through AUTOLOAD. A missing index is the
+# fallback, never an error, so this file lands before (or without) the index.
+sub _jawncode_index_call {
+	my ($name, @args) = @_;
+	my $ok = eval { &subs::provides($name) };
+	return undef unless $ok;
+	no strict 'refs';
+	my $out = eval { &{"subs::$name"}(@args) };
+	return undef if $@;
+	return $out;
+}
+
+# A row field as one line: a string stays, a list joins, anything else is empty.
+sub _definition_row_text {
+	my ($v) = @_;
+	return '' unless defined $v;
+	return join(' ', grep { defined $_ && !ref $_ } @$v) if ref $v eq 'ARRAY';
+	return '' if ref $v;
+	return "$v";
+}
+
+sub _definition_row_surfaces {
+	my ($row) = @_;
+	return () unless ref $row eq 'HASH';
+	my $s = $row->{'surfaces'};
+	return grep { defined $_ && !ref $_ && length $_ } @$s if ref $s eq 'ARRAY';
+	return () unless defined $s && !ref $s && length $s;
+	return grep { length } split /\s+/, $s;
+}
+
+# Same rule as definition_visible_on: a row is offered only on a surface its
+# compiled record declares, and a row with none is offered nowhere.
+sub _definition_row_visible_on {
+	my ($row, $surface) = @_;
+	return 0 unless defined $surface && length $surface && ref $row eq 'HASH';
+	my @s = &_definition_row_surfaces($row);
+	return 0 unless @s;
+	return (grep { $_ eq $surface } @s) ? 1 : 0;
+}
+
+sub _definition_row_app_matches {
+	my ($row_app, $app) = @_;
+	return 0 unless defined $app && !ref $app && length $app;
+	return 0 unless defined $row_app && !ref $row_app && length $row_app;
+	return lc($row_app) eq lc($app) ? 1 : 0;
+}
+
+# A full approved row (name/source/compiled) as the compact shape the index
+# returns. A program's surfaces are the intersection across its steps: that is
+# exactly the set definition_visible_on accepts. The app and group come from the
+# first capability; the body's app term names the app when the record has none.
+sub _definition_row_compact {
+	my ($d) = @_;
+	return undef unless ref $d eq 'HASH' && ref $d->{'compiled'} eq 'HASH';
+	my $compiled = $d->{'compiled'};
+	my $kind = ($compiled->{'kind'} // '') eq 'program' ? 'program' : 'capability';
+	my @caps = $kind eq 'program'
+		? grep { ref $_ eq 'HASH' } @{ ref $compiled->{'capabilities'} eq 'ARRAY' ? $compiled->{'capabilities'} : [] }
+		: (ref $compiled->{'capability'} eq 'HASH' ? ($compiled->{'capability'}) : ());
+	return undef unless @caps;
+	my @surfaces = map { $_ } &_definition_row_surfaces($caps[0]);
+	foreach my $cap (@caps[1 .. $#caps]) {
+		my %here = map { $_ => 1 } &_definition_row_surfaces($cap);
+		@surfaces = grep { $here{$_} } @surfaces;
+	}
+	my $first = $caps[0];
+	my $app = (defined $first->{'app'} && !ref $first->{'app'}) ? $first->{'app'} : '';
+	if (!length $app) {
+		foreach my $p ( @{ ref $first->{'body'} eq 'ARRAY' ? $first->{'body'} : [] } ) {
+			next unless ref $p eq 'HASH' && ($p->{'prim'} // '') eq 'app';
+			$app = (defined $p->{'app'} && !ref $p->{'app'}) ? $p->{'app'} : '';
+			last if length $app;
+		}
+	}
+	my $group = (defined $first->{'group'} && !ref $first->{'group'}) ? $first->{'group'} : '';
+	my $words = &_definition_row_text($d->{'words'});
+	$words = &_definition_row_text($first->{'words'}) unless length $words;
+	my $desc = &_definition_row_text($d->{'desc'});
+	$desc = &_definition_row_text($first->{'desc'}) unless length $desc;
+	my %slots = map { ($_->{'name'} // '') => { %$_ } }
+		grep { ref $_ eq 'HASH' && length($_->{'name'} // '') } @{ &definition_slot_specs($d, '') };
+	my $name = $d->{'name'} // $first->{'name'} // '';
+	return {
+		name        => $name,
+		uuid        => '',
+		kind        => $kind,
+		surfaces    => \@surfaces,
+		app         => $app,
+		group       => $group,
+		words       => $words,
+		desc        => $desc,
+		slots       => \%slots,
+		source_hash => '',
+		spec_hash   => $d->{'spec_hash'} // '',
+		updated     => 0,
+		compiled    => $compiled,
+		# Lowercase scoring inputs, built once here so a turn's search does not
+		# re-case every row in the house.
+		_name_lc    => lc($name),
+		_blob       => lc(join(' ', grep { length } $name, $words, $desc, $app, $group)),
+	};
+}
+
+# The fallback compacts the approved rows once per active-definitions array. The
+# array is memoized (t/754 pins the same ref) unless the setting changes, so one
+# entry is enough and a turn does not pay the compaction twice. Holding the
+# source ref keeps its address from being reused by a later, different list.
+our ($DEFINITION_COMPACT_SOURCE, $DEFINITION_COMPACT_KEY, $DEFINITION_COMPACT_ROWS);
+
+# The definitions the prompt may choose from, filtered by surface and (when one
+# is named) app. The index's snapshot is used when it exists; otherwise the
+# memoized approved definitions are compacted here.
+sub _definition_rows_for_prompt {
+	my ($surface, $app) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' if ref $app;
+	$app = '' unless defined $app;
+	my $snap = &_jawncode_index_call('jawncode_index_snapshot');
+	my $rows;
+	if (ref $snap eq 'HASH' && ref $snap->{'rows'} eq 'ARRAY') {
+		$rows = $snap->{'rows'};
+	}
+	else {
+		my $full = eval { &subs::agent_tool_active_definitions() } || [];
+		$full = [] unless ref $full eq 'ARRAY';
+		my $key = "$full";
+		if (!defined $DEFINITION_COMPACT_KEY || $DEFINITION_COMPACT_KEY ne $key
+			|| !ref $DEFINITION_COMPACT_ROWS || @{$DEFINITION_COMPACT_ROWS} != @$full) {
+			$DEFINITION_COMPACT_ROWS = [ map { &_definition_row_compact($_) } grep { ref $_ eq 'HASH' } @$full ];
+			$DEFINITION_COMPACT_KEY = $key;
+			$DEFINITION_COMPACT_SOURCE = $full;
+		}
+		$rows = $DEFINITION_COMPACT_ROWS;
+	}
+	my @out;
+	foreach my $r ( @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+		next unless ref $r eq 'HASH';
+		next unless ($r->{'name'} // '') =~ /^[a-z][a-z0-9_]{1,40}$/;
+		next unless &_definition_row_visible_on($r, $surface);
+		next if length $app && !&_definition_row_app_matches($r->{'app'}, $app);
+		push @out, $r;
+	}
+	return \@out;
+}
+
+# How many of the person's object words a row carries. The name is worth more
+# than a body word, so an exact name ranks first. Shared by the local search
+# and the capabilities tool, so both rank alike.
+sub _definition_row_score {
+	my ($row, $terms) = @_;
+	return 0 unless ref $row eq 'HASH' && ref $terms eq 'ARRAY';
+	my $name = $row->{'_name_lc'} // lc($row->{'name'} // '');
+	my $blob = $row->{'_blob'} // lc(join(' ', grep { length }
+		($row->{'name'} // ''),
+		&_definition_row_text($row->{'words'}),
+		&_definition_row_text($row->{'desc'}),
+		&_definition_row_text($row->{'app'}),
+		&_definition_row_text($row->{'group'})));
+	my $score = 0;
+	foreach my $t (@$terms) {
+		next unless defined $t && !ref $t && length $t;
+		my $w = lc $t;
+		if ($name eq $w) { $score += 4; next; }
+		$score += 2 if length $name && index($name, $w) >= 0;
+		$score += 1 if index($blob, $w) >= 0;
+	}
+	return $score;
+}
+
+# The top `limit` rows for these object words, best first. The index answers when
+# it is present; the fallback scores the same compact rows locally.
+sub _definition_retrieval_search {
+	my ($terms, $surface, $app, $limit) = @_;
+	$terms = [] unless ref $terms eq 'ARRAY';
+	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' if ref $app;
+	$app = '' unless defined $app;
+	$limit = $DEFINITION_PROMPT_TOP_K
+		unless defined $limit && !ref $limit && $limit =~ /^\d+$/ && $limit > 0;
+	my $hits = &_jawncode_index_call('jawncode_index_search', $terms,
+		{ surface => $surface, app => $app, limit => $limit });
+	return [ grep { ref $_ eq 'HASH' } @$hits ] if ref $hits eq 'ARRAY';
+	my $rows = &_definition_rows_for_prompt($surface, $app);
+	my @scored;
+	foreach my $r (@$rows) {
+		my $score = &_definition_row_score($r, $terms);
+		next unless $score;
+		push @scored, [ $score, $r ];
+	}
+	@scored = sort {
+		$b->[0] <=> $a->[0] || ($a->[1]{'name'} // '') cmp ($b->[1]{'name'} // '')
+	} @scored;
+	splice @scored, $limit if @scored > $limit;
+	return [ map { $_->[1] } @scored ];
+}
+
+# The rows a prompt turn lists: the app's own rows first, then the top K for the
+# turn's words. With no object words the tail is a stable bounded subset (first K
+# by name) rather than the whole house. `total` lets a caller say whether the
+# shown set is the whole set.
+sub _definition_prompt_selection {
+	my ($surface, $app, $match_text) = @_;
+	$surface = 'guide' unless defined $surface && length $surface;
+	$app = '' if ref $app;
+	$app = '' unless defined $app;
+	my $K = $DEFINITION_PROMPT_TOP_K;
+	my $all = &_definition_rows_for_prompt($surface, '');
+	my (@scoped, @other);
+	foreach my $r (@$all) {
+		if (length $app && &_definition_row_app_matches($r->{'app'}, $app)) {
+			push @scoped, $r;
+		}
+		else {
+			push @other, $r;
+		}
+	}
+	splice @scoped, $K if @scoped > $K;
+	my %picked = map { ($_->{'name'} // '') => 1 } grep { length($_->{'name'} // '') } @scoped;
+	my @terms;
+	if (defined $match_text && !ref $match_text && length $match_text) {
+		my $plan = &capabilities_query_plan($match_text);
+		@terms = @{ $plan->{'terms'} || [] };
+	}
+	my @shown = @scoped;
+	if (@terms) {
+		my $hits = &_definition_retrieval_search(\@terms, $surface, $app, $K);
+		my $added = 0;
+		foreach my $r (@$hits) {
+			my $n = $r->{'name'} // '';
+			next unless length $n;
+			next if $picked{$n}++;
+			push @shown, $r;
+			last if ++$added >= $K;
+		}
+	}
+	else {
+		my @pool = sort { ($a->{'name'} // '') cmp ($b->{'name'} // '') } @other;
+		splice @pool, $K if @pool > $K;
+		push @shown, @pool;
+	}
+	return { rows => \@shown, total => scalar @$all, terms => scalar @terms };
+}
+
+# A compact row's prompt facts: the argument names from its slots and one line of
+# desc/words. A full row (the fallback attaches the compiled bundle) keeps the
+# richer definition_prompt_facts, including a program's unbound slots.
+sub _definition_prompt_facts_compact {
+	my ($row, $surface) = @_;
+	return ([], '') unless ref $row eq 'HASH';
+	return &definition_prompt_facts($row, $surface) if ref $row->{'compiled'} eq 'HASH';
+	my $slots = $row->{'slots'};
+	my @args;
+	if (ref $slots eq 'HASH') {
+		@args = sort keys %$slots;
+	}
+	elsif (ref $slots eq 'ARRAY') {
+		@args = sort map {
+			ref $_ eq 'HASH' ? ($_->{'name'} // '') : (defined $_ && !ref $_ ? $_ : '')
+		} @$slots;
+		@args = grep { length } @args;
+	}
+	my $desc = &_definition_row_text($row->{'desc'});
+	$desc = &_definition_row_text($row->{'words'}) unless length $desc;
+	$desc =~ s/\s+/ /g;
+	$desc =~ s/^\s+|\s+$//g;
+	$desc = 'an ability built for you, ready to run' unless length $desc;
+	return (\@args, $desc);
+}
+
+# A compact row's slot schema, in the same shape _definition_slot_spec_text
+# renders. A full row uses the compiled record's schema.
+sub _definition_prompt_slot_specs {
+	my ($row, $surface) = @_;
+	return [] unless ref $row eq 'HASH';
+	return &definition_slot_specs($row, $surface) if ref $row->{'compiled'} eq 'HASH';
+	my $slots = $row->{'slots'};
+	return [] unless ref $slots eq 'HASH';
+	return [ map {
+		{ name => $_, %{ ref $slots->{$_} eq 'HASH' ? $slots->{$_} : {} } }
+	} sort keys %$slots ];
+}
+
 # A gesture is listed only on the surfaces its row declares. No surfaces list is
 # listed nowhere; the default surface is the screen the Guide shares with the
 # person, so a caller that names none still gets a consistent answer.
@@ -962,9 +1257,11 @@ sub _ability_cap_notice {
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
 # the house built and a person approved is listed beside them: it is a binding
 # (a closed primitive, or an app action), or a definition whose body runs in
-# order; both are exactly the shape a learned verb has.
+# order; both are exactly the shape a learned verb has. The definition block is
+# retrieval-driven: the app's own rows plus the top K for this turn's words, so a
+# house with thousands of approved definitions never sends them all.
 sub learned_tool_lines {
-	my ($with_bindings, $surface, $app) = @_;
+	my ($with_bindings, $surface, $app, $match_text) = @_;
 	$with_bindings = 1 unless defined $with_bindings;
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $lines = '';
@@ -996,22 +1293,23 @@ sub learned_tool_lines {
 		}
 		$notice = &_ability_cap_notice(scalar @bind_show, $bind_total);
 		$lines .= $notice . "\n" if length $notice;
-		my $definitions = &definition_verb_names($surface);
-		my $def_total = scalar @{$definitions};
-		my @def_show = @{$definitions};
-		splice @def_show, $ABILITY_PROMPT_CAP if @def_show > $ABILITY_PROMPT_CAP;
-		foreach my $d ( @def_show ) {
-			my ($args, $desc) = &definition_prompt_facts($d, $surface);
+		my $selection = &_definition_prompt_selection($surface, $app, $match_text);
+		my $definitions = $selection->{'rows'};
+		my $def_total = $selection->{'total'};
+		foreach my $d ( @{$definitions} ) {
+			my ($args, $desc) = &_definition_prompt_facts_compact($d, $surface);
 			my $ex = '{"action":"' . $d->{'name'} . '"' . join('', map { ',"' . $_ . '":"..."' } @{$args}) . '}';
 			my $gap = ' ' x (length($ex) < 46 ? (46 - length($ex)) : 2);
-			my $spec = &_definition_slot_spec_text(&definition_slot_specs($d, $surface));
+			my $spec = &_definition_slot_spec_text(&_definition_prompt_slot_specs($d, $surface));
 			$lines .= '  ' . $ex . $gap . $desc . (length $spec ? ' [' . $spec . ']' : '') . "\n";
+			next unless ref $d->{'compiled'} eq 'HASH';
 			foreach my $example ( @{ &definition_prompt_examples($d) } ) {
 				$lines .= '    e.g. ' . $example . "\n";
 			}
 		}
-		$notice = &_ability_cap_notice(scalar @def_show, $def_total);
-		$lines .= $notice . "\n" if length $notice;
+		if ($def_total > scalar @{$definitions}) {
+			$lines .= '  ' . $DEFINITION_RETRIEVAL_NOTICE . "\n";
+		}
 		my $gestures = &gesture_verb_names($surface, $app);
 		my $gesture_total = scalar @{$gestures};
 		my @gesture_show = @{$gestures};
@@ -1480,14 +1778,17 @@ sub money_spend_plan {
 # An approved binding or definition is house data the executor can already run.
 # A thread's earlier refusal is not evidence about this turn, so the live
 # abilities are named before the tool list and the model is told not to repeat
-# that story.
+# that story. Definitions are retrieval-driven: the app's own rows plus the top K
+# for this turn's words (`$match_text`), never the whole shelf.
 sub live_ability_lines {
-	my ($surface, $app) = @_;
+	my ($surface, $app, $match_text) = @_;
 	$surface = 'guide' unless defined $surface && length $surface;
 	my $rows = &binding_verb_names();
-	my $defs = &definition_verb_names($surface);
+	my $selection = &_definition_prompt_selection($surface, $app, $match_text);
+	my $defs = $selection->{'rows'};
+	my $def_total = $selection->{'total'};
 	my $gestures = &gesture_verb_names($surface, $app);
-	return '' unless (@{$rows} || @{$defs} || @{$gestures});
+	return '' unless (@{$rows} || @{$defs} || @{$gestures} || $def_total);
 	my @lines;
 	if (@{$rows}) {
 		push @lines, 'LIVE ABILITIES - approved and ready now:';
@@ -1507,15 +1808,14 @@ sub live_ability_lines {
 	}
 	if (@{$defs}) {
 		push @lines, 'READY CAPABILITIES - approved definitions; call one by name:';
-		my $total = scalar @{$defs};
-		my @show = @{$defs};
-		splice @show, $ABILITY_PROMPT_CAP if @show > $ABILITY_PROMPT_CAP;
-		foreach my $d ( @show ) {
-			my (undef, $desc) = &definition_prompt_facts($d, $surface);
+		foreach my $d ( @{$defs} ) {
+			my (undef, $desc) = &_definition_prompt_facts_compact($d, $surface);
 			push @lines, '  ' . $d->{'name'} . (length $desc ? ' - ' . substr($desc, 0, 160) : '');
 		}
-		my $notice = &_ability_cap_notice(scalar @show, $total);
-		push @lines, $notice if length $notice;
+		push @lines, $DEFINITION_RETRIEVAL_NOTICE if $def_total > scalar @{$defs};
+	}
+	elsif ($def_total) {
+		push @lines, 'READY CAPABILITIES - ' . $DEFINITION_RETRIEVAL_NOTICE;
 	}
 	if (@{$gestures}) {
 		push @lines, 'LEARNED GESTURES - approved controls; call one by name:';
@@ -3254,7 +3554,7 @@ sub actions_prompt {
 	my $header = "You are the JawnOS Guide. You can explain things, and you can operate the screen\nfor the person. Reply with EXACTLY ONE JSON object and nothing else - no prose\naround it. Choose one action, or one program when the person asks for several\nthings in one breath:\n\n";
 	# An approved binding is live house data; an earlier refusal in this thread
 	# is not evidence about the newest line. Put it ahead of the tool list.
-	$header .= &live_ability_lines($surface, $app) unless $only && ref $only eq 'HASH' && !$with_bindings;
+	$header .= &live_ability_lines($surface, $app, $match_text) unless $only && ref $only eq 'HASH' && !$with_bindings;
 	my $lines = '';
 	foreach my $t ( @gb::guide_tools ) {
 		next if $t->{'planned'};
@@ -3298,7 +3598,7 @@ sub actions_prompt {
 	}
 	# runtime verbs are added on every invocation: they are the person's own
 	# commands (and the Coding agent's), understood on every machine
-	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface, $app);
+	$lines .= &learned_tool_lines(($only && ref $only eq 'HASH' && !$with_bindings) ? 0 : 1, $surface, $app, $match_text);
 	my $program_rule = ($only && ref $only eq 'HASH' && !$only->{'program'})
 		? ''
 		: "- When one sentence asks for several things (a light, an appointment, music, a reminder), reply with one program: {\"action\":\"program\",\"steps\":[ ... ]}. Each step is an action object exactly as you would reply on its own, in the person's order. A program with a write is proposed once for the whole list; after the person's yes every step runs in order and the program stops at the first step that fails. Never nest a program inside a program. Keep the person's order and keep each step's own app and words.";

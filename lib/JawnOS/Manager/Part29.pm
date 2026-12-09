@@ -1192,6 +1192,30 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 			my $desc = &help::gesture_prompt_facts($g);
 			$add->('  ' . $gname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $gname, $rank);
 		}
+		# Approved definitions are abilities too, and retrieval is what keeps this
+		# tool useful when a house has thousands. The index answers when present;
+		# help::_definition_retrieval_search falls back to the same compact rows and
+		# the same scorer. A plain "what can you do" lists a bounded catalogue.
+		my $surface = $opts->{'surface'} // ($opts->{'voice'} ? 'voice' : 'guide');
+		$surface = 'guide' if ref $surface || !defined $surface;
+		my $defs = @terms
+			? eval { &help::_definition_retrieval_search(\@terms, $surface, $want_app, 50) }
+			: eval { &help::_definition_rows_for_prompt($surface, $want_app) };
+		$defs = [] unless ref $defs eq 'ARRAY';
+		splice @$defs, 50 if @$defs > 50;
+		foreach my $d ( @{$defs} ) {
+			next unless ref $d eq 'HASH';
+			my $dname = $d->{'name'} // '';
+			next unless $dname =~ /^[a-z][a-z0-9_]{1,40}$/;
+			next if length($want_app) && !&help::_definition_row_app_matches($d->{'app'}, $want_app);
+			my $blob = join(' ', $dname, $d->{'desc'} // '', $d->{'words'} // '',
+				$d->{'app'} // '', $d->{'group'} // '',
+				(ref $d->{'slots'} eq 'HASH' ? keys %{ $d->{'slots'} } : ()));
+			my $rank = &$score($blob);
+			next unless $rank;
+			my (undef, $desc) = &help::_definition_prompt_facts_compact($d, $surface);
+			$add->('  ' . $dname . (length $desc ? ' - ' . substr($desc, 0, 160) : ''), $dname, $rank);
+		}
 		@hits = sort { $b->{'score'} <=> $a->{'score'} || $a->{'line'} cmp $b->{'line'} } @hits;
 		my @spoken = map { $_->{'say'} } grep { length($_->{'say'} // '') } @hits;
 		my $summary = @spoken

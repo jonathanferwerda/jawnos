@@ -7,13 +7,16 @@
 #   perl scripts/jawncode_bench.pl [--definitions N]
 #
 # Default N is 10000. N is the number of app_action_find calls and the number of
-# synthetic definitions fed to the prompt builders. The prompt builders are
-# capped at help::$ABILITY_PROMPT_CAP, so their line/char columns stay small even
-# as N grows; the millisecond column is the real measure of the filtering cost.
+# synthetic definitions fed to the prompt builders. The builders retrieve rather
+# than list: app-scoped rows plus the top K for a sample question, so the line and
+# char columns stay bounded even as N grows. The millisecond column is the real
+# measure of the retrieval cost. `retrieved` is how many of the synthetic
+# definitions the sample question actually put in the prompt.
 #
 # The script loads the same files t/628 and the emitter load, then chdir's to the
 # repo root first because those requires are cwd-relative. It touches no
-# database: the active lists are local mocks. Read-only, exit 0.
+# database: the active lists are local mocks and the Stage 1 index is masked, so
+# both columns measure the same fallback path. Read-only, exit 0.
 use strict;
 use warnings;
 no warnings 'once';
@@ -57,15 +60,16 @@ sub timed {
 }
 
 sub row {
-	my ($name, $calls, $ms, $lines, $chars) = @_;
-	printf "%-26s %8s %10.3f %7s %8s\n",
+	my ($name, $calls, $ms, $lines, $chars, $retrieved) = @_;
+	printf "%-26s %8s %10.3f %7s %8s %9s\n",
 		$name, $calls, $ms,
 		defined $lines ? $lines : '-',
-		defined $chars ? $chars : '-';
+		defined $chars ? $chars : '-',
+		defined $retrieved ? $retrieved : '-';
 }
 
 print "jawncode benchmark, definitions=$definitions\n";
-printf "%-26s %8s %10s %7s %8s\n", 'benchmark', 'calls', 'ms', 'lines', 'chars';
+printf "%-26s %8s %10s %7s %8s %9s\n", 'benchmark', 'calls', 'ms', 'lines', 'chars', 'retrieved';
 
 # ---- app_action_find: one lookup per call -----------------------------------
 my ($sample) = grep { ref $_ eq 'HASH' && length($_->{'app'} // '') && length($_->{'do'} // '') }
@@ -123,25 +127,49 @@ for my $i (1 .. $definitions) {
 		},
 	};
 }
+# One definition the sample question names, so the retrieval path has a real hit
+# to find rather than only misses.
+my $question = 'start the griddle sausages cooking';
+push @fake, {
+	name => 'grill_sausages',
+	desc => 'cook the sausages on the griddle',
+	words => 'griddle sausages cooking breakfast',
+	compiled => {
+		kind => 'capability',
+		capability => {
+			name => 'grill_sausages',
+			desc => 'cook the sausages on the griddle',
+			words => [ 'griddle sausages cooking breakfast' ],
+			surfaces => [ 'guide' ],
+			slots => { minutes => { type => 'number', required => 1 } },
+			body => [ { prim => 'say', text => 'ok' } ],
+		},
+	},
+};
 
 my ($live, $learned);
 {
 	# The active lists are read-only mocks; no database is opened and no setting
 	# is touched. setting_grabber answers the guide_verbs read with an empty list.
+	# The Stage 1 index is masked so both builders measure the fallback path over
+	# the same synthetic rows.
 	local *subs::setting_grabber = sub { return '[]' };
 	local *subs::agent_tool_active_definitions = sub { return \@fake };
 	local *subs::agent_tool_active_bindings = sub { return [] };
 	local *subs::agent_tool_active_gestures = sub { return [] };
+	local *subs::provides = sub { return 0 };
 
-	my ($live_ms, $live_text) = timed(sub { return help::live_ability_lines('guide', '') });
-	my ($learned_ms, $learned_text) = timed(sub { return help::learned_tool_lines(1, 'guide', '') });
+	my ($live_ms, $live_text) = timed(sub { return help::live_ability_lines('guide', '', $question) });
+	my ($learned_ms, $learned_text) = timed(sub { return help::learned_tool_lines(1, 'guide', '', $question) });
 	$live = $live_text;
 	$learned = $learned_text;
 
 	my $live_lines = () = $live =~ /\n/g;
 	my $learned_lines = () = $learned =~ /\n/g;
-	row('live_ability_lines', 1, $live_ms * 1000, $live_lines, length $live);
-	row('learned_tool_lines', 1, $learned_ms * 1000, $learned_lines, length $learned);
+	my $live_hits = () = $live =~ /grill_sausages/g;
+	my $learned_hits = () = $learned =~ /grill_sausages/g;
+	row('live_ability_lines', 1, $live_ms * 1000, $live_lines, length $live, $live_hits);
+	row('learned_tool_lines', 1, $learned_ms * 1000, $learned_lines, length $learned, $learned_hits);
 }
 
 exit 0;
