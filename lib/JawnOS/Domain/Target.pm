@@ -350,5 +350,61 @@ sub target_fanout {
 		error => $resolved->{'error'} || '',
 	};
 }
+# Whether one machine's device class may run a capability. `applies` names the
+# machines that RUN the action (the executor), not the thing it points at; an
+# empty list means no declared restriction. A plural or an alias is accepted so
+# a rota's own words and the registry's word agree.
+sub target_device_applies {
+	my ($device, $applies) = @_;
+	return 1 unless ref $applies eq 'ARRAY' && @{$applies};
+	my $want = $target_word->($device);
+	$want = $target_words->()->{'words'}{$want} // $want;
+	# An unknown class is not a refusal: a roster row that never reported a
+	# device must still take the command, or a volume tap would stop reaching a
+	# peer whose row is simply old.
+	return 1 unless length $want;
+	foreach my $ok ( @{$applies} ) {
+		next unless defined $ok && !ref $ok;
+		my $w = $target_word->($ok);
+		$w = $target_words->()->{'words'}{$w} // $w;
+		return 1 if $w eq '*' || $w eq 'all' || $w eq $want;
+	}
+	return 0;
+}
+
+# Resolve a target, then drop every machine whose device class the capability
+# does not apply to. The skipped list names each one and why, so a caller can
+# say "the deck was left out" instead of silently missing it.
+sub target_filter_applies {
+	my ($spec, $applies, @rest) = @_;
+	my %opts = ( @rest == 1 && ref $rest[0] eq 'HASH' ) ? %{ $rest[0] } : @rest;
+	my $resolved = target_resolve( $spec, %opts );
+	return $resolved unless ref $resolved eq 'HASH';
+	return $resolved unless ref $applies eq 'ARRAY' && @{$applies};
+	my (@keep, @skipped);
+	push @skipped, @{ $resolved->{'skipped'} || [] };
+	foreach my $target ( @{ $resolved->{'targets'} || [] } ) {
+		next unless ref $target eq 'HASH';
+		my $device = $target->{'device'} // '';
+		if ( $target->{'local'} && !length $device ) {
+			$device = $opts{'self_device'} // eval { &subs::device_setter() } // '';
+			$target->{'device'} = $device;
+		}
+		if ( target_device_applies( $device, $applies ) ) {
+			push @keep, $target;
+		}
+		else {
+			push @skipped, {
+				name => ( $target->{'hostname'} || $target->{'signatorial'} || 'target' ),
+				reason => 'not_applicable',
+				device => $device,
+			};
+		}
+	}
+	$resolved->{'targets'} = \@keep;
+	$resolved->{'skipped'} = \@skipped;
+	$resolved->{'ok'} = @keep ? 1 : 0;
+	return $resolved;
+}
 
 1;

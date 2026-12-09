@@ -26,6 +26,7 @@ require 'JawnOS/Controller/manager_misc2.pm';
 # Load the real definitions before shadowing any of them with a local stub.
 subs::preload($_) for qw(
 	target_resolve target_fanout target_label target_type_words
+	target_device_applies target_filter_applies
 	destination_relay volume_relay
 	device_setter machine_hostname signatorial_designer
 	remote_machine_lister remote_useragent_maker remote_relay_queue_push
@@ -395,5 +396,24 @@ sub call_volume {
 	is($res->{'ok'}, 1, 'the self retry succeeds');
 	is($res->{'fallback_target'}, 'the toaster', 'and the original target is reported');
 }
+
+# --- device applicability ----------------------------------------------------
+ok(subs::target_device_applies('computer', [qw(computer server)]), 'a declared class applies');
+ok(!subs::target_device_applies('microcontroller', [qw(computer server)]), 'another class does not');
+ok(subs::target_device_applies('', [qw(computer)]), 'an unknown class is not a refusal');
+ok(subs::target_device_applies('mobile', []), 'no declaration means no restriction');
+ok(subs::target_device_applies('computer', ['all']), 'all covers every class');
+ok(subs::target_device_applies('computers', [qw(computer)]), 'a plural is read as its singular');
+
+my @mcu = (
+	{ signatorial => 'pc', uuid => 'u-pc', hostname => 'PC', device => 'computer', connection => 'active' },
+	{ signatorial => 'deck', uuid => 'u-deck', hostname => 'Deck', device => 'microcontroller', connection => 'active' },
+);
+my $filtered = subs::target_filter_applies('all', [qw(computer)], rows => [@mcu], me => 'me-sig', self_device => 'computer');
+my @dev = map { $_->{'device'} } @{ $filtered->{'targets'} || [] };
+ok(!grep({ $_ eq 'microcontroller' } @dev), 'a microcontroller target is dropped');
+ok(grep({ $_ eq 'computer' } @dev), 'the computer target is kept');
+is(scalar(grep { ($_->{'reason'} // '') eq 'not_applicable' } @{ $filtered->{'skipped'} || [] }), 1,
+	'and the deck is named in skipped');
 
 done_testing();

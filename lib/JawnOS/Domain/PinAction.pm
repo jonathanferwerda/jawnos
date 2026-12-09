@@ -90,14 +90,28 @@ sub _pin_prompt_model {
 	my $call = $opts->{'model_call'};
 	return { detail => 'no_model' } unless ref $call eq 'CODE' || length $model;
 
-	# The app the pin is attached to is the best scope for the action list; a
-	# sentence that names another app is resolved the way a voice turn resolves
-	# one. With neither, the guide tools alone are still a useful surface.
-	my $app = $opts->{'app'} // '';
-	if (!length $app) {
-		my $scope = eval { &subs::voice_funnel_resolve($text, $model, '') };
-		$app = ($scope && ref $scope eq 'HASH' && $scope->{'ok'}) ? ($scope->{'app'} // '') : '';
+	# The app the pin is attached to and the app the sentence names are both
+	# worth offering; a pin whose sentence names another app must be able to
+	# reach it. With neither, the two families a pin drives most often are the
+	# fallback, so "make it quieter" still has an action.
+	my $pin_app = $opts->{'app'} // '';
+	my $scope = eval { &subs::voice_funnel_resolve($text, $model, '') };
+	my $said_app = ($scope && ref $scope eq 'HASH' && $scope->{'ok'}) ? ($scope->{'app'} // '') : '';
+	my (@apps, %seen_app);
+	foreach my $candidate ($pin_app, $said_app) {
+		next unless defined $candidate && length $candidate;
+		next if $seen_app{lc $candidate}++;
+		push @apps, $candidate;
 	}
+	push @apps, qw(sound music) unless @apps;
+	%seen_app = ();
+	my @unique;
+	foreach my $a (@apps) {
+		next if $seen_app{lc $a}++;
+		push @unique, $a;
+	}
+	@apps = @unique;
+	my %allowed_app = map { $_ => 1 } @apps;
 
 	# The meta verbs need a screen, a conversation or a live read of the house;
 	# the appointment verbs are browser-side plans, not server executions. A pin
@@ -106,16 +120,29 @@ sub _pin_prompt_model {
 	my %only = map { $_->{'name'} => 1 }
 		grep { !$_->{'planned'} && $guide_ok{$_->{'name'}} } @gb::guide_tools;
 
-	my $system = &help::actions_prompt(\%only, 0, '', 0, 'guide', $app) . "\n";
-	if (length $app) {
-		my $acts = &help::app_action_lines($app);
-		if (length $acts) {
-			$system .= $acts;
-			my $contract = &help::capability_lines($app);
-			$system .= $contract if length $contract;
-			$system .= 'Use only a listed "do" and its parameter names in "params".' . "\n";
-		}
+	# Only the actions this machine may run are offered, so the model is not
+	# invited to choose one the executor would refuse.
+	my $here = eval { &subs::device_setter() } || '';
+	my $allow = sub {
+		my ($entry) = @_;
+		return &subs::target_device_applies($here, $entry->{'applies'});
+	};
+
+	my $system = &help::actions_prompt(\%only, 0, '', 0, 'guide', $apps[0]) . "\n";
+	my $briefing = ($scope && ref $scope eq 'HASH' && $scope->{'ok'} && length($scope->{'briefing'} // ''))
+		? $scope->{'briefing'} : '';
+	$system .= $briefing . "\n" if length $briefing;
+	my $listed = 0;
+	foreach my $app (@apps) {
+		my $acts = &help::app_action_lines($app, $allow);
+		next unless length $acts;
+		$system .= $acts;
+		my $contract = &help::capability_lines($app, $allow);
+		$system .= $contract if length $contract;
+		$listed++;
 	}
+	$system .= 'Use only a listed "do" and its parameter names in "params".' . "\n" if $listed;
+	$system .= 'Only actions that run on this machine are listed; leave out an action this machine cannot run.' . "\n";
 	$system .= 'The person is writing the prompt for a physical pin in the house. Reply with one action the house can run with no screen attached. Do not use page, request_tool, capabilities, data, remember_rule, forget_rule or close_windows.' . "\n";
 	my $user = 'USER: ' . $text . "\n\nReply with the single JSON action.";
 
@@ -135,7 +162,7 @@ sub _pin_prompt_model {
 	# The reviewed action is what runs; the press adds the confirmation itself.
 	delete $action->{'confirmed'};
 	delete $action->{'unlock'};
-	my $bad = &_pin_action_valid($action, $app);
+	my $bad = &_pin_action_valid($action, $apps[0], \%allowed_app);
 	return { detail => $bad } if length $bad;
 
 	return { ok => 1, action => $action, source => 'model', model => $model };
@@ -145,7 +172,7 @@ sub _pin_prompt_model {
 # declared guide tool or a declared app action with its own parameter names.
 # Returns '' when it is safe to store, or the reason it is not.
 sub _pin_action_valid {
-	my ($action, $app) = @_;
+	my ($action, $app, $allowed_apps) = @_;
 	my $verb = defined $action->{'action'} ? "$action->{'action'}" : '';
 	return 'missing_action' unless length $verb;
 	my %deny = map { $_ => 1 } qw(page request_tool remember_rule forget_rule close_windows capabilities consult_coding data);
@@ -157,6 +184,11 @@ sub _pin_action_valid {
 		return 'missing_app_action' unless length $a && length $do;
 		my $entry = eval { &help::app_action_find($a, $do) };
 		return 'unknown_app_action:' . $a . '/' . $do unless $entry;
+		# The model may name only an app whose actions it was offered; a
+		# hallucinated app must not reach the registry by name.
+		if (ref $allowed_apps eq 'HASH' && !$allowed_apps->{$a}) {
+			return 'app_not_offered:' . $a;
+		}
 		my $given = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : {};
 		my %allowed = map { $_ => 1 } keys %{ $entry->{'params'} || {} };
 		foreach my $k (sort keys %{$given}) {
@@ -165,6 +197,24 @@ sub _pin_action_valid {
 		}
 		foreach my $k (sort keys %{ $entry->{'required'} || {} }) {
 			return 'missing_param:' . $k unless length($given->{$k} // '');
+		}
+		# `applies` names the machines that run the action. A named target is
+		# checked against it; with no target the action runs here.
+		if (ref $entry->{'applies'} eq 'ARRAY' && @{$entry->{'applies'}}) {
+			my $target = defined $given->{'target'} ? $given->{'target'}
+				: defined $given->{'machine'} ? $given->{'machine'} : '';
+			if (length $target && !ref $target) {
+				my $res = eval { &subs::target_resolve($target) };
+				if (ref $res eq 'HASH' && $res->{'ok'} && @{ $res->{'targets'} || [] }) {
+					my $ok = grep {
+						ref $_ eq 'HASH' && &subs::target_device_applies($_->{'device'}, $entry->{'applies'})
+					} @{ $res->{'targets'} };
+					return 'not_applicable' unless $ok;
+				}
+			}
+			elsif (!&subs::target_device_applies(&subs::device_setter(), $entry->{'applies'})) {
+				return 'not_applicable';
+			}
 		}
 		return '';
 	}
@@ -178,7 +228,7 @@ sub _pin_action_valid {
 			$i++;
 			return 'program_step:' . $i unless ref $step eq 'HASH';
 			return 'program_step:' . $i . ':nested' if (($step->{'action'} // '') eq 'program');
-			my $bad = &_pin_action_valid($step, $app);
+			my $bad = &_pin_action_valid($step, $app, $allowed_apps);
 			return 'program_step:' . $i . ':' . $bad if length $bad;
 		}
 		return '';

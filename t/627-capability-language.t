@@ -290,6 +290,26 @@ is_deeply(
 	'act offers a plain write but not a system write',
 );
 
+# A device class narrows the offer: an action declared for another machine is
+# not offered there. `applies` names the machine that runs the action.
+{
+	my $irs = [
+		{ name => 'desk', surfaces => ['guide'], effect => 'read', group => 'records', applies => ['computer'] },
+		{ name => 'deck', surfaces => ['guide'], effect => 'read', group => 'records', applies => ['microcontroller'] },
+		{ name => 'any',  surfaces => ['guide'], effect => 'read', group => 'records' },
+	];
+	is_deeply(
+		subs::capability_lang_offer($irs, 'guide', { level => 'full', device => 'microcontroller' }),
+		[qw(deck any)],
+		'a device class drops an action declared for another machine',
+	);
+	is_deeply(
+		subs::capability_lang_offer($irs, 'guide', { level => 'full', device => 'computers' }),
+		[qw(desk any)],
+		'a plural device class is read as its singular',
+	);
+}
+
 # ---- sources ---------------------------------------------------------------
 my $from_data = subs::capability_lang_source(
 	data => '(define-capability (x) (words "x") (does (say "x")))');

@@ -2242,7 +2242,7 @@
   (route "/manager/embedded/ota_uploader")
   (method "post")
   (surfaces :voice :guide :associate :script)
-  (applies :microcontroller)
+  (applies :computer :server :mobile)
   (returns "the route's JSON result after it runs; never say the write happened before it does")
   (answers "can you send the stored firmware image to a board?" "please send the stored firmware image to a board")
   (cost :fast)

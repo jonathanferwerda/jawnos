@@ -82,6 +82,12 @@ Clauses:
   `permission` — the contract fields the Guide's prompt carries. `answers` is a
   list of example questions; `cost` is `:fast`, `:model` or `:batch`; `scope` is
   `:local` or `:peer`; `permission` is `:trusted` for a peer rung.
+- `applies` — the device classes that **run** the capability (`:computer`,
+  `:server`, `:mobile`, ...). It is the executor, not the thing the action points
+  at: an OTA push names the manager that runs it, not the board. Absent or empty
+  means no declared restriction; `all` covers every class. The offer drops an
+  action declared for another class, and the executor refuses it if a model names
+  it anyway.
 - `source` — the contract's own source (`page`, `remote_control`, `web_measure`)
   for an atomic policy capability. Without it the record keeps its `jawncode`
   provenance.

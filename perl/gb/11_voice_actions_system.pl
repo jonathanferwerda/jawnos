@@ -568,7 +568,9 @@ push @gb::app_actions_fallback, (
 	},
 	{
 		app => 'embedded', do => 'ota', kind => 'write',
-		applies => [qw(microcontroller)],
+		# The manager runs the upload; the board is the parameter, not the
+		# executor. `applies` names the machine that runs the action.
+		applies => [qw(computer server mobile)],
 		method => 'post', route => '/manager/embedded/ota_uploader',
 		params => {
 			edt => 'the device type',

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4892 - targets: enforce a capability's applies and widen the prompt's app
 - v0.1.4891 - help: label every control on the front window (Alt+Shift+L)
 - v0.1.4890 - reminders: speak voice-only phone reminders on the alarm channel
 - v0.1.4889 - jawncode: derive a compact activation manifest and index API

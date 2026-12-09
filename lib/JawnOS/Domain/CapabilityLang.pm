@@ -1621,9 +1621,18 @@ sub capability_lang_offer {
 	my $level = $controls->{level} // 'full';
 	my $revealed = $controls->{revealed} ? 1 : 0;
 	my $types = ref $controls->{types} eq 'HASH' ? $controls->{types} : {};
+	# When the caller knows which machine will RUN the offered action, an action
+	# declared for another device class is not offered. A plural is accepted.
+	my $device = lc($controls->{device} // '');
+	$device =~ s/^\s+|\s+$//g;
+	$device = substr($device, 0, -1)
+		if length($device) > 3 && !$CAP_DEVICE_TYPES{$device} && $CAP_DEVICE_TYPES{substr($device, 0, -1)};
 	my @out;
 	foreach my $ir (@{ $irs || [] }) {
 		next unless ref $ir eq 'HASH';
+		if (length $device && ref $ir->{applies} eq 'ARRAY' && @{$ir->{applies}}) {
+			next unless grep { $_ eq 'all' || $_ eq '*' || $_ eq $device } @{$ir->{applies}};
+		}
 		my $surfaces = ref $ir->{surfaces} eq 'ARRAY' ? $ir->{surfaces} : [];
 		next unless grep { $_ eq $surface } @$surfaces;
 		next if $ir->{fingerprint} && !$revealed;

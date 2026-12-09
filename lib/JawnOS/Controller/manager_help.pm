@@ -948,12 +948,16 @@ sub action_34818 {
 		}
 	}
 	if (length $app_actions_for) {
-		my $acts = &help::app_action_lines($app_actions_for);
+		# Only the actions this machine can run are offered; a board or peer
+		# action would otherwise be chosen and refused at execution.
+		my $here = eval { &subs::device_setter() } || '';
+		my $allow = sub { &subs::target_device_applies($here, $_[0]{applies}) };
+		my $acts = &help::app_action_lines($app_actions_for, $allow);
 		if (length $acts) {
 			$system .= $acts;
 			# The same tier-3 contract the voice funnel appends: what each
 			# action costs, its scope, and whether it needs a confirmation.
-			my $contract = &help::capability_lines($app_actions_for);
+			my $contract = &help::capability_lines($app_actions_for, $allow);
 			$system .= $contract if length $contract;
 			$system .= "When an APP ACTIONS block is present, use only a listed \"do\" and its parameter names in \"params\". A read runs at once; a write is proposed first - call app again with \"confirmed\":1 only after the person agrees, and never say it is done before the result says so.\n";
 		}

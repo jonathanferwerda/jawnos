@@ -162,6 +162,41 @@ my @pin_rows = (
 	subs::pin_prompt_compile('volume down 10% on all computer devices', rows => \@pin_rows,
 		model => 'test-model', model_call => sub { $called++; encode_json($good) });
 	is($called, 0, 'a prompt the pin families understand never calls the model');
+
+	# The sentence's app is offered beside the pin's app, so a pin assigned to
+	# sound can still say "pause the music".
+	{
+		my $system;
+		no warnings 'redefine';
+		local *subs::voice_funnel_resolve = sub { { ok => 1, app => 'music' } };
+		my $r = subs::pin_prompt_compile('change the music', app => 'sound', model => 'test-model',
+			model_call => sub {
+				$system = $_[0];
+				encode_json({ action => 'app', app => 'music', do => 'transport', params => { action => 'pause' } });
+			});
+		ok($r->{'ok'}, 'the sentence app is offered beside the pin app');
+		like($system, qr/APP ACTIONS for sound/, 'the pin app is still offered');
+		like($system, qr/APP ACTIONS for music/, 'and the app the sentence named');
+	}
+
+	{
+		no warnings 'redefine';
+		local *subs::voice_funnel_resolve = sub { { ok => 1, app => 'music' } };
+		my $r = subs::pin_prompt_compile('flash the board', app => 'sound', model => 'test-model',
+			model_call => sub { encode_json({ action => 'app', app => 'embedded', do => 'ota', params => { edt => 'microcontroller', chip_id => 'x' } }) });
+		ok(!$r->{'ok'}, 'an app the model was not offered is refused');
+		like($r->{'detail'}, qr/^app_not_offered:embedded/, 'with the reason');
+	}
+
+	{
+		no warnings 'redefine';
+		local *subs::device_setter = sub { 'microcontroller' };
+		local *subs::voice_funnel_resolve = sub { { ok => 1, app => 'sound' } };
+		my $r = subs::pin_prompt_compile('bring it down a touch', app => 'sound', model => 'test-model',
+			model_call => sub { encode_json({ action => 'app', app => 'sound', do => 'set_volume', params => { volume => 45 } }) });
+		ok(!$r->{'ok'}, 'an action whose applies excludes this machine is refused');
+		is($r->{'detail'}, 'not_applicable', 'with not_applicable');
+	}
 }
 
 # --- run: the executor is called as a confirmed embedded press ---------------

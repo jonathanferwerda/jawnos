@@ -1828,7 +1828,7 @@ our @app_actions_generated = (
 			'edt' => 'the device type',
 		},
 		confirm => 'I can send the stored firmware to that board. Confirm it and I will.',
-		applies => [qw(microcontroller)],
+		applies => [qw(computer server mobile)],
 		speaks => 1,
 	},
 	{

@@ -636,7 +636,10 @@ sub destination_relay {
 	elsif (defined $destination && (ref $destination || length $destination)) { $spec = $destination }
 	else { $spec = 'all' }
 	my %target_opts = ref $data->{'target_opts'} eq 'HASH' ? %{ $data->{'target_opts'} } : ();
-	my $resolved = &subs::target_resolve($spec, %target_opts);
+	my $applies = ref $data->{'applies'} eq 'ARRAY' ? $data->{'applies'} : undef;
+	my $resolved = (ref $applies eq 'ARRAY' && @{$applies})
+		? &subs::target_filter_applies($spec, $applies, %target_opts)
+		: &subs::target_resolve($spec, %target_opts);
 	$resolved = { ok => 0, scope => 'all', type => '', name => '', targets => [], skipped => [], error => 'unknown_target' }
 		unless ref $resolved eq 'HASH';
 	my $scope = $resolved->{'scope'} || 'all';

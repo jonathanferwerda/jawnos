@@ -2594,6 +2594,19 @@ sub app_action_execute($c, $action, $opts) {
 	my $entry = &help::app_action_find($app, $do);
 	return { ok => 0, error => 'I do not know that action for ' . ($app || 'that app') . '.' }
 		unless $entry;
+	# `applies` names the machines that RUN the action. A peer meets this same
+	# check on its own app_action_execute, so a command can be refused where it
+	# would have no effect instead of pretending it landed.
+	if (ref $entry->{'applies'} eq 'ARRAY' && @{$entry->{'applies'}}) {
+		my $here = &subs::device_setter();
+		unless (&subs::target_device_applies($here, $entry->{'applies'})) {
+			return {
+				ok => 0,
+				error => 'not_applicable',
+				speech => 'That action does not run on this machine (' . $here . ').',
+			};
+		}
+	}
 	# The device's own voice controls are the hard boundary: the prompt omits
 	# what is off, but a model that invents an action still meets this check.
 	if ($opts->{'voice'} && ref $opts->{'voice_controls'} eq 'HASH'

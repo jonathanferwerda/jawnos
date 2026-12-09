@@ -1090,7 +1090,9 @@ sub app_action_lines {
 			? ': params ' . join(', ', map { $_ . ' (' . ($a->{'params'}->{$_} // '') . ')' } @p)
 			: '';
 		push @lines, '  - "' . $a->{'do'} . '" (' . ($a->{'kind'} // 'read') . '): '
-			. ($a->{'desc'} // '') . $params;
+			. ($a->{'desc'} // '') . $params
+			. (ref $a->{'applies'} eq 'ARRAY' && @{$a->{'applies'}}
+				? ' [runs on ' . join(', ', @{$a->{'applies'}}) . ']' : '');
 	}
 	push @lines, 'A read runs at once. A write is only proposed until the person confirms it; never say it is done before the result says so. After a write, include "expect" when a read action can prove it - the executor reads the state back and reports verified or the miss. When the observation says verified, reply done; when it says unverified, take another step instead of repeating the same action.';
 	return join("\n", @lines) . "\n";

@@ -779,7 +779,13 @@ sub volume_relay {
 	# never reads the peer list it will not fan out to.
 	my %resolve_opts = ref $opts->{'target_opts'} eq 'HASH' ? %{ $opts->{'target_opts'} } : ();
 	$resolve_opts{'rows'} = [] if $opts->{'relayed'} && !exists $resolve_opts{'rows'};
-	my $resolved = &subs::target_resolve($target, %resolve_opts);
+	# Volume is a declared app action with a declared device class; a target that
+	# cannot run it is skipped and named, not sent a mixer write it cannot take.
+	my $cap = eval { &help::app_action_find('sound', 'set_volume') };
+	my $applies = ref $cap eq 'HASH' ? $cap->{'applies'} : undef;
+	my $resolved = (ref $applies eq 'ARRAY' && @{$applies})
+		? &subs::target_filter_applies($target, $applies, %resolve_opts)
+		: &subs::target_resolve($target, %resolve_opts);
 	$resolved = { ok => 0, scope => 'self', type => '', name => '', targets => [], skipped => [], error => 'unknown_target' }
 		unless ref $resolved eq 'HASH';
 	my @skipped = @{ $resolved->{'skipped'} || [] };

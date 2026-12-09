@@ -129,8 +129,8 @@ is_deeply($ir{'sound_set_volume'}{applies}, [qw(computer server mobile)],
 	'the volume action keeps its machine kinds');
 is_deeply($ir{'music_transport'}{applies}, [qw(computer server mobile)],
 	'the music transport keeps its machine kinds');
-is_deeply($ir{'embedded_ota'}{applies}, [qw(microcontroller)],
-	'the board firmware push keeps its machine kind');
+is_deeply($ir{'embedded_ota'}{applies}, [qw(computer server mobile)],
+	'the board firmware push runs on the manager, not the board');
 is_deeply($ir{'power_plan'}{applies}, [],
 	'a capability without an applies clause carries an empty list');
 

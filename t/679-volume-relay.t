@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Pay2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm
+# tests-for: lib/JawnOS/Domain/Pay2.pm lib/JawnOS/Controller/manager_misc2.pm lib/JawnOS/Routes/manager_misc2.pm perl/help.pl lib/JawnOS/Domain/Target.pm
 # covers:    The house volume relay behind POST /manager/volume/set. The route
 #            accepts a level, a delta and a leading plus, and refuses a value
 #            that is not a number. The relay reads a delta against the current
@@ -25,6 +25,7 @@ use Mojo::Transaction::HTTP;
 use JawnOSTest;
 
 require 'JawnOS/Controller/manager_misc2.pm';
+require './perl/help.pl';
 
 # --- a stand-in peer agent ---------------------------------------------------
 {
@@ -219,6 +220,31 @@ subs::preload('volume_relay');
 	($res, $relay) = call_volume(delta => 'abc');
 	is($res->{'ok'}, 0, 'a non-numeric delta is refused');
 	like($res->{'error'}, qr/level or a change/, 'with the route\'s own error');
+
+}
+
+# --- a target that cannot run the action is left out ---------------------
+# The volume action declares applies computer/server/mobile; a microcontroller
+# peer has no mixer and must be named, not sent a write it cannot take.
+{
+	no warnings 'redefine';
+	my $ua = FakeUA->new;
+	my @roster = (
+		{ signatorial => 'peer-deck', hostname => 'Deck', device => 'microcontroller',
+		  connection => 'active', manager => 'https://192.168.1.123:45545' },
+		{ signatorial => 'peer-pc', hostname => 'Laptop', device => 'computer',
+		  connection => 'active', manager => 'https://192.168.1.123:45545' },
+	);
+	local *subs::clock_system_volume_get = sub { 40 };
+	local *subs::clock_system_volume_set = sub { 1 };
+	local *subs::signatorial_designer = sub { 'me-sig' };
+	local *subs::remote_machine_lister = sub { [ @roster ] };
+	local *subs::remote_useragent_maker = sub { { ua => $ua, manager => 'https://192.168.1.123:45545' } };
+	local *subs::subprocessor = sub { my ($s) = @_; $s->() if $s; return 1 };
+	my $r = subs::volume_relay({ id => 'applies-1', to => 'all', data => { volume => 60 } }, {});
+	is_deeply($r->{'forwarded'}, ['peer-pc'], 'a microcontroller peer is not sent a mixer write');
+	is(scalar(grep { ($_->{'reason'} // '') eq 'not_applicable' } @{ $r->{'skipped'} || [] }), 1,
+		'and the deck is named as skipped');
 }
 
 done_testing();
