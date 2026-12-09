@@ -335,6 +335,11 @@ sub alarm_clock() {
 		# the clock app's own alarms and timers may be the next thing due, even
 		# when no appointment is waiting
 		$next_run = $clock_next if $clock_next && (!$next_run || $clock_next < $next_run);
+		# next_time is the delay that actually wakes this loop; next_run is what
+		# the poke comparison reads. Deriving the sleep from the appointment alone
+		# left a sooner alarm or timer waiting behind it, so the ring - and the
+		# linked appointment it starts - began seconds late.
+		$next_time = ($next_run - &subs::rightNow()) / 1000;
 		return { next_run => $next_run, next_time => $next_time };
 	}
 

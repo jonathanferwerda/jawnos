@@ -1,5 +1,5 @@
 # tests-for: lib/JawnOS/Manager/Part14.pm lib/JawnOS/Controller/manager_misc12.pm public/js/manager/manager/09_app_back.js public/js/manager/manager/07_timeshift.js perl/Alarm.pl
-# covers:    a live stop uses a duration the person typed, schedules a future stop for one longer than the session, ignores one the window restored; a backdated stop still uses its duration; editing a closed row's duration moves its stop
+# covers:    a live stop uses a duration the person typed, schedules a future stop for one longer than the session, ignores one the window restored; a backdated stop still uses its duration; editing a closed row's duration moves its stop; and the alarm loop wakes for a sooner Clock alarm or timer
 
 use strict;
 use warnings;
@@ -226,6 +226,12 @@ like($alarm, qr/\$retry_stop = 1 if \$unannounced_start && \$a->\{'stop_timestam
 	'a due stop asks for another pass');
 like($alarm, qr/if \(\$retry_stop\) \{\s*\$next_time = 0;\s*\$next_run = \$last_moment;/s,
 	'and that pass wakes at once');
+# The IOLoop sleep is next_time, while next_run is what the poke comparison
+# reads. A sooner Clock alarm or timer must move the sleep too; otherwise the
+# ring - and the linked appointment it starts - waits for the appointment behind
+# it, and an alarm answered in that gap never starts its appointment at all.
+like($alarm, qr/\$next_run = \$clock_next if \$clock_next && \(!\$next_run \|\| \$clock_next < \$next_run\);.*?\$next_time = \(\$next_run - &subs::rightNow\(\)\) \/ 1000;/s,
+	'a sooner Clock alarm or timer moves the IOLoop sleep, not only the poke comparison');
 
 # The same decision, run for real: both ends due, the start is unseen.
 sub alarm_choice {
