@@ -102,6 +102,7 @@ sub action_99960 {
 			user_agent => $c->param('user_agent'),
 			app => 'office_app',
 			title => &subs::ui('Office'),
+			window_name => &subs::ui('Office'),
 			contents => $contents,
 		}, $c->param('timestamp'));
 	};

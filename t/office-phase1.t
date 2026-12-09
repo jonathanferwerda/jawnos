@@ -139,10 +139,14 @@ is( $bad_save->{'status'}, 400, 'the save route refuses a non-PDF body' );
 		];
 	};
 	local *Manager::folders_display_name = sub { 'Office' };
-	local *Manager::window_maker = sub { return '<div class="wind" app="office">Office</div>'; };
+	my $window_args;
+	local *Manager::window_maker = sub { $window_args = $_[0]; return '<div class="wind" app="office">Office</div>'; };
 
 	my $picked = OfficeTestController->new({ file => $docx, timestamp => 1, user_agent => 'test' });
 	Manager::action_99960($picked);
+	is( $window_args->{'app'}, 'office_app', 'the window is built for the office_app app' );
+	is( $window_args->{'window_name'}, 'Office',
+		'the window is named Office, not the formatted app id Office App' );
 	is( $picked->{'rendered'}->[0], 'json', 'the window action answers JSON' );
 	is( $picked->{'rendered'}->[1]->{'window'}, '<div class="wind" app="office">Office</div>',
 		'the action wraps the window' );
