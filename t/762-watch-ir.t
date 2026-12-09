@@ -22,7 +22,7 @@ my $glob = $read->('jw/jw_01_globals.ino');
 my $idx  = $read->('jw/jw.ino');
 
 # --- (a) the emitter is the S3's own pin, not LilyGoLib's V3 macro ----------
-like($ir, qr/#define JW_IR_PIN\s+2\b/, 'the emitter is GPIO 2');
+like($glob, qr/#define JW_IR_PIN\s+2\b/, 'the emitter is GPIO 2');
 like($ir, qr/the hardware note|Infrared transmitter \| 2/i, 'the comment cites the S3 pin table');
 like($ir, qr/#include <driver\/rmt_tx\.h>/, 'the sender uses the ESP32 RMT driver');
 
@@ -77,7 +77,7 @@ like($ir, qr/ble_send\(reply\);/, 'the reply goes back over the BLE link');
 for my $err (qw(no_mem bad_raw raw_not_string bad_protocol too_long)) {
 	like($ir, qr/"\Q$err\E"/, "the $err refusal is named");
 }
-like($ir, qr/built = jw_ir_build_raw\(b, String\(raw\)\);/,
+like($ir, qr/bool built = jw_ir_build_raw\(b, raw\);/,
 	'raw is only sent when it parsed');
 like($ir, qr/free\(sym\);/, 'the symbol buffer is released after the send');
 

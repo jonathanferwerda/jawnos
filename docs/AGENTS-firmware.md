@@ -73,6 +73,26 @@ TX characteristic (`ble_send`, the same `ir_result` path every other watch messa
 - Sending runs on the ESP32 RMT peripheral on GPIO 2; nothing busy-waits the carrier. The staged image
   is built with `perl scripts/stage_firmware.pl --build --bump --target watch --from origin/working`.
 
-The house's remote store (`lib/JawnOS/Domain/Remotes.pm`) still talks to microcontroller boards over
-`component:"ir"` websocket/HTTP frames; it is not the BLE shape above, and wiring the watch into that
-store or the Stage driver is a separate change.
+### HTTP relay (the manager's `remote_send_http` path)
+
+The watch's `WebServer` (`jw/jw_01_globals.ino`, port **3000**) registers `GET /relay` in
+`jw/jw_03_setup.ino`. `lib/JawnOS/Domain/Remotes.pm` uses it when its websocket frame does not land, so
+the manager can blast a learned remote over WiFi. The route hands `code` to `jw_ir_send_raw()`
+(`jw/jw_16_ir.ino`) — the same function the BLE `"ir"` raw message uses — so both roads parse, bound
+and transmit identically. WiFi must be up; BLE remains the fallback, and its message shape is unchanged.
+
+```
+GET /relay?component=ir&pin=2&code=<comma-separated us>&authorization=<token>&timestamp=<unix>&uuid=<id>&when=now
+```
+
+- `component` is `ir` (or `irtx`); `pin`, when present, must be `2`; `when`, when present, must be
+  `now` (the route has no deferred job runner). `code` is the learned raw sequence, exactly the `raw`
+  string in the BLE shape. Query order does not matter.
+- Success is `200` with `{"ok":1,"state":"sent","pin":2}`. A refusal is a non-2xx status with
+  `{"ok":0,"error":"<name>"}`: `unauthorized`, `bad_component`, `bad_pin`, `bad_when`, `bad_code`,
+  `bad_raw`, `no_mem` or `tx_failed`. The non-2xx matters because `remote_send_http()` treats any 2xx
+  JSON object as a send.
+- `authorization` is checked only when the watch already holds a token (the `/now_me` rule).
+
+The store's websocket frame (`component:"ir"`) is not the BLE shape above; `remote_send_http()` is the
+road that reaches the watch, with the BLE `"ir"` message as its fallback.

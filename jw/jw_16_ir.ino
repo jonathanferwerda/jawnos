@@ -2,7 +2,8 @@
 //
 // The T-Watch S3's infrared LED is GPIO 2 (LilyGoLib's hardware note lists
 // "Infrared transmitter | 2"). LilyGoLib defines IR_SEND in the 2020 V3 board
-// header as 13, which is not this board, so the watch names its own pin here.
+// header as 13, which is not this board, so the watch names its own pin in
+// jw_01_globals.ino (both this sender and jw_03_setup.ino's /relay route use it).
 //
 // The house drives the emitter over the BLE JSON channel (jw_05_loop2.ino): a
 // top-level "ir" type carries either a protocol frame or a learned raw code.
@@ -30,7 +31,6 @@
 
 #include <driver/rmt_tx.h>
 
-#define JW_IR_PIN           2
 #define JW_IR_RES_HZ        1000000u
 #define JW_IR_MAX_LEGS      1024
 #define JW_IR_MAX_LEG_US    200000UL
@@ -205,6 +205,39 @@ static bool jw_ir_transmit(jw_ir_builder &b, uint32_t khz) {
   return rmt_tx_wait_all_done(jw_ir_chan, 3000) == ESP_OK;
 }
 
+// Build and send one raw mark/space sequence on JW_IR_PIN. Shared by the BLE
+// "ir" message below and the HTTP /relay route in jw_03_setup.ino, so a learned
+// code parses, bounds and transmits the same whichever road reaches the watch.
+// `symbols_out` receives the RMT symbol count; on refusal `error` names
+// "no_mem", "bad_raw" or "tx_failed". The frame limits live in jw_ir_build_raw.
+bool jw_ir_send_raw(const String &raw, uint32_t khz, int *symbols_out, const char **error) {
+  if (symbols_out) { *symbols_out = 0; }
+  if (error) { *error = nullptr; }
+
+  rmt_symbol_word_t *sym = (rmt_symbol_word_t *)malloc(JW_IR_MAX_SYMBOLS * sizeof(rmt_symbol_word_t));
+  if (!sym) {
+    if (error) { *error = "no_mem"; }
+    return false;
+  }
+  jw_ir_builder b = { sym, JW_IR_MAX_SYMBOLS, 0, false };
+  bool built = jw_ir_build_raw(b, raw);
+  if (!built) {
+    free(sym);
+    if (error) { *error = "bad_raw"; }
+    return false;
+  }
+
+  bool ok = jw_ir_transmit(b, khz);
+  int symbols = (b.halves + 1) / 2;
+  if (symbols_out) { *symbols_out = symbols; }
+  free(sym);
+  if (!ok) {
+    if (error) { *error = "tx_failed"; }
+    return false;
+  }
+  return true;
+}
+
 // The BLE "ir" message. Called from loop2 (core 0); it answers over the same
 // characteristic with ir_result, so a phone/laptop knows whether it went out.
 void jw_ir_handle(JSONVar &m) {
@@ -213,15 +246,6 @@ void jw_ir_handle(JSONVar &m) {
   reply["edt"] = "watch";
   reply["chip_id"] = chip_id_maker();
 
-  rmt_symbol_word_t *sym = (rmt_symbol_word_t *)malloc(JW_IR_MAX_SYMBOLS * sizeof(rmt_symbol_word_t));
-  if (!sym) {
-    reply["ok"] = 0;
-    reply["error"] = "no_mem";
-    ble_send(reply);
-    return;
-  }
-  jw_ir_builder b = { sym, JW_IR_MAX_SYMBOLS, 0, false };
-
   uint32_t khz = 38;
   if (m.hasOwnProperty("khz")) {
     khz = (uint32_t)json_int(m["khz"]);
@@ -229,21 +253,38 @@ void jw_ir_handle(JSONVar &m) {
   }
 
   bool is_raw = m.hasOwnProperty("raw");
-  bool built = false;
+  int symbols = 0;
+  bool ok = false;
   if (is_raw) {
     const char *raw = (const char *)m["raw"];   // NULL unless m["raw"] is a string
-    if (raw) { built = jw_ir_build_raw(b, String(raw)); }
-    if (!built) {
-      free(sym);
+    if (!raw) {
       reply["ok"] = 0;
-      reply["error"] = raw ? "bad_raw" : "raw_not_string";
+      reply["error"] = "raw_not_string";
       ble_send(reply);
-      Serial.println("[ir] raw refused");
+      Serial.println("[ir] raw refused: raw_not_string");
+      return;
+    }
+    const char *error = nullptr;
+    ok = jw_ir_send_raw(String(raw), khz, &symbols, &error);
+    if (!ok) {
+      reply["ok"] = 0;
+      reply["error"] = error ? error : "tx_failed";
+      ble_send(reply);
+      Serial.printf("[ir] raw refused: %s\n", error ? error : "tx_failed");
       return;
     }
     reply["protocol"] = "RAW";
   }
   else {
+    rmt_symbol_word_t *sym = (rmt_symbol_word_t *)malloc(JW_IR_MAX_SYMBOLS * sizeof(rmt_symbol_word_t));
+    if (!sym) {
+      reply["ok"] = 0;
+      reply["error"] = "no_mem";
+      ble_send(reply);
+      return;
+    }
+    jw_ir_builder b = { sym, JW_IR_MAX_SYMBOLS, 0, false };
+
     const char *proto = m.hasOwnProperty("protocol") ? (const char *)m["protocol"] : nullptr;
     String protocol = proto ? String(proto) : String("NEC");
     protocol.toUpperCase();
@@ -279,15 +320,14 @@ void jw_ir_handle(JSONVar &m) {
       Serial.println("[ir] NEC frame refused (too long)");
       return;
     }
-    built = true;
+    ok = jw_ir_transmit(b, khz);
+    symbols = (b.halves + 1) / 2;
+    free(sym);
     reply["protocol"] = "NEC";
     reply["bits"] = bits;
     reply["repeats"] = repeats;
   }
 
-  bool ok = jw_ir_transmit(b, khz);
-  int symbols = (b.halves + 1) / 2;
-  free(sym);
   reply["ok"] = ok ? 1 : 0;
   reply["symbols"] = symbols;
   reply["khz"] = (int)khz;

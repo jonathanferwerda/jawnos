@@ -596,6 +596,60 @@ void jawn_setup() {
     Serial.println("Called President at " + homebaseIP);
     server.send(200, "text/plain", "homebase ip is now " + homebaseIP);
   });
+  // The manager's remote_send_http() road (lib/JawnOS/Domain/Remotes.pm) sends
+  // a learned IR sequence here when its websocket frame did not land. The code
+  // is the same comma-separated microseconds the BLE "ir" message carries, so
+  // both roads hand off to jw_ir_send_raw() and behave identically. WiFi must be
+  // up for this route; the BLE "ir" message remains the fallback when it is not.
+  //
+  //   GET /relay?component=ir&pin=2&code=9000,4500,...&when=now
+  //              &authorization=...&timestamp=...&uuid=...
+  //
+  // The pairing token is checked only when the watch already holds one, the
+  // same rule /now_me uses. A refusal is a non-2xx status so the manager's
+  // remote_send_http() does not read it as a send.
+  server.on("/relay", []() {
+    String rauth = server.arg("authorization");
+    if (authorization.length() > 0 && rauth != authorization) {
+      server.send(403, "application/json", "{\"ok\":0,\"error\":\"unauthorized\"}");
+      return;
+    }
+    String component = server.arg("component");
+    if (component != "ir" && component != "irtx") {
+      server.send(400, "application/json", "{\"ok\":0,\"error\":\"bad_component\"}");
+      return;
+    }
+    String spin = server.arg("pin");
+    if (spin.length() > 0 && spin.toInt() != JW_IR_PIN) {
+      // The watch has one emitter; a sequence pinned elsewhere is a mistake,
+      // not a request to drive another GPIO.
+      server.send(400, "application/json", "{\"ok\":0,\"error\":\"bad_pin\"}");
+      return;
+    }
+    String when = server.arg("when");
+    if (when.length() > 0 && when != "now") {
+      // This route has no deferred job runner; the manager only sends now.
+      server.send(400, "application/json", "{\"ok\":0,\"error\":\"bad_when\"}");
+      return;
+    }
+    String code = server.arg("code");
+    if (code.length() == 0) {
+      server.send(400, "application/json", "{\"ok\":0,\"error\":\"bad_code\"}");
+      return;
+    }
+    const char *error = nullptr;
+    int symbols = 0;
+    bool ok = jw_ir_send_raw(code, 38, &symbols, &error);
+    if (!ok) {
+      server.send(500, "application/json",
+                  "{\"ok\":0,\"error\":\"" + String(error ? error : "tx_failed") + "\"}");
+      Serial.printf("[ir] http raw refused: %s\n", error ? error : "tx_failed");
+      return;
+    }
+    server.send(200, "application/json",
+                "{\"ok\":1,\"state\":\"sent\",\"pin\":" + String(JW_IR_PIN) + "}");
+    Serial.printf("[ir] http raw %d symbols sent\n", symbols);
+  });
 //  wifi_server();
   // battery/system voltage measurement is part of the library's PMU setup now
   readFile(FFat, "/bootreport.txt");
