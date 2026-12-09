@@ -519,9 +519,9 @@ needs is named below.
 **The peer rail** (`lib/JawnOS/Manager/Part28.pm`). The `$remote_peer_verbs`
 helper builds one hash from:
 
-- `@REMOTE_PEER_GUIDE_VERBS`, the guide tools whose registry row carries the
-`peer` flag: the eight `remote_command_execute` runs directly (`open_app
-close_app play_music measure where_when say ask done`);
+- the guide tools whose registry row carries the `peer` flag, derived from
+`@gb::guide_tools` at call time: the eight `remote_command_execute` runs
+directly (`open_app close_app play_music measure where_when say ask done`);
 - every approved definition whose compiled capabilities all declare `peer`
 (`help::definition_verb_names('peer')`);
 - every approved binding (`help::binding_verb_names()`), the same active set the
@@ -543,8 +543,10 @@ offered to the model.
 
 The eight come from the registry, not a second declaration. Their
 `@gb::guide_tools_fallback` row carries `peer => 1`, and the emitter copies that
-flag into `perl/gb/guide_tools_generated.pl`; `@REMOTE_PEER_GUIDE_VERBS` is
-`grep { $_->{'peer'} } @gb::guide_tools`. The flag stays registry data because
+flag into `perl/gb/guide_tools_generated.pl`; the peer rail projects
+`grep { $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools` when it builds the
+allow-list, so the set is derived at call time and stays current even when
+Part28 loads before `perl/gb`. The flag stays registry data because
 the compiler cannot put a guide tool on `peer`: `capability_lang_emit_guide_tool`
 writes the generic `tool` primitive and `%CAP_PRIM_SURFACE` keeps `tool` off the
 peer surface, so a compiled guide tool always carries `voice guide associate

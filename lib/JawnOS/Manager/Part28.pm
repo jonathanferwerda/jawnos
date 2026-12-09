@@ -644,8 +644,13 @@ sub guide_request_app {
 # peer surface, so a compiled guide tool still carries `voice guide associate
 # script` and never `peer`. The emitter copies the flag from the fallback rows
 # into the generated module, and this projection reads it; t/641 pins the set.
-our @REMOTE_PEER_GUIDE_VERBS = map { $_->{'name'} }
-	grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
+# The projection is a closure, not a load-time snapshot: perl/gb/03 runs before
+# this part in the boot, but a harness that loads Part28 first would freeze an
+# empty list here. Read the registry each time the peer rail asks.
+my $_remote_peer_guide_verbs = sub {
+	return map { $_->{'name'} }
+		grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
+};
 
 # The peer allow-list at runtime, from the same records the other surfaces read:
 # the registry-flagged guide tools, the compiled definitions that declare
@@ -653,7 +658,7 @@ our @REMOTE_PEER_GUIDE_VERBS = map { $_->{'name'} }
 # the prompt and the gate take this hash, so neither can offer a verb the other
 # refuses.
 my $remote_peer_verbs = sub {
-	my %verbs = map { $_ => 1 } @REMOTE_PEER_GUIDE_VERBS;
+	my %verbs = map { $_ => 1 } $_remote_peer_guide_verbs->();
 	my @defs = @{ (eval { &help::definition_verb_names('peer') }) || [] };
 	foreach my $d ( @defs ) {
 		next unless ref $d eq 'HASH';

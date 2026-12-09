@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4981 - guide: derive the peer built-in verb set at call time
 - v0.1.4980 - agent tools: name this screen so the new-macro unlock keys off it
 - v0.1.4979 - agent-index: refresh for device forget
 - device: forget every store when a machine is removed

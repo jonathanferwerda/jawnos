@@ -79,7 +79,10 @@ my $guide_only = {
 };
 
 my @DEFS = ($peer_def, $guide_only);
-my @declared = @Manager::REMOTE_PEER_GUIDE_VERBS;
+# The peer built-ins are the registry rows carrying `peer`; the rail derives
+# them at call time, so the test reads the same live registry the gate does.
+my @declared = map { $_->{'name'} // '' }
+	grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
 
 my $c = TestController->new;
 

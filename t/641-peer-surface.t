@@ -63,19 +63,17 @@ is($wake->{'target'}, 'zorblax', 'and still treats the rest as a free target');
 
 # ------------------------------------------------------------ the peer surface
 my %tool = map { ($_->{'name'} // '') => $_ } @gb::guide_tools;
-my @declared = @Manager::REMOTE_PEER_GUIDE_VERBS;
-ok(scalar @declared, 'the peer built-in surface is derived from the registry');
 
 # Exactly the eight tools remote_command_execute runs, and exactly the registry
 # rows that carry `peer` - the projection never widens the set.
 my @flagged = sort map { $_->{'name'} // '' }
 	grep { ref $_ eq 'HASH' && $_->{'peer'} && !$_->{'planned'} } @gb::guide_tools;
-is_deeply([ sort @declared ], \@flagged,
-	'the declared peer verbs are the registry-flagged guide tools');
-is_deeply([ sort @declared ],
+ok(scalar @flagged, 'the peer built-in surface is derived from the registry');
+is_deeply(
+	[ @flagged ],
 	[ sort qw(open_app close_app play_music measure where_when say ask done) ],
 	'the peer built-in surface is exactly the eight tools remote_command_execute runs');
-foreach my $name (@declared) {
+foreach my $name (@flagged) {
 	ok($tool{$name} && !$tool{$name}{'planned'}, "$name is a live guide tool");
 }
 
@@ -146,7 +144,7 @@ my (@prompts, @ran);
 	# ---- the allow-list: flagged guide tools + peer definitions + binding + learned
 	# Probe the verb gate itself so the assertion is about what the rail
 	# accepts, not a copy of the helper's own logic.
-	my @probe = (@declared, 'peer_note', 'guide_only', 'voice_note', 'my_learned', 'my_binding',
+	my @probe = (@flagged, 'peer_note', 'guide_only', 'voice_note', 'my_learned', 'my_binding',
 		'find', 'create', 'money', 'weather');
 	my %accepted;
 	foreach my $verb (@probe) {
@@ -155,12 +153,31 @@ my (@prompts, @ran);
 	}
 	is_deeply(
 		[ sort keys %accepted ],
-		[ sort(@declared, 'peer_note', 'my_learned', 'my_binding') ],
+		[ sort(@flagged, 'peer_note', 'my_learned', 'my_binding') ],
 		'the peer set is the flagged guide tools, compiled peer definitions, bindings and learned verbs',
 	);
 	ok(!$accepted{'find'}, 'a guide tool without the peer flag is refused by the gate');
 	ok(!$accepted{'guide_only'}, 'a guide-only definition is refused by the gate');
 	ok(!$accepted{'voice_note'}, 'a voice-only definition is refused by the gate');
+
+	# ---- derived at call time, not when Part28 loaded ---------------------
+	# A harness may load Part28 before perl/gb/03. Start with an empty registry
+	# and set it afterwards: the gate reads the list it sees now, not a snapshot
+	# taken at load.
+	{
+		local @gb::guide_tools = ();
+		ok(!Manager::remote_command_run($c, { verb => 'open_app' })->{'ok'},
+			'an empty registry offers no built-in peer verb');
+		local @gb::guide_tools = ({ name => 'open_app', peer => 1 });
+		ok(Manager::remote_command_run($c, { verb => 'open_app' })->{'ok'},
+			'a peer row set after load is seen by the next gate check');
+	}
+	{
+		my @saved = @gb::guide_tools;
+		local @gb::guide_tools = (@saved, { name => 'late_peer_tool', peer => 1 });
+		ok(Manager::remote_command_run($c, { verb => 'late_peer_tool' })->{'ok'},
+			'a peer row added at runtime is accepted');
+	}
 
 	foreach my $verb (qw(qa_install qa_retime qa_run_now release_probe release_now)) {
 		ok(Manager::remote_command_run($c, { verb => $verb })->{'ok'},
@@ -183,7 +200,7 @@ my (@prompts, @ran);
 		[ sort keys %accepted ],
 		'the set the prompt offers is exactly the set the gate accepts',
 	);
-	foreach my $verb (@declared) {
+	foreach my $verb (@flagged) {
 		like($prompt, qr/\{"action":"\Q$verb\E"/, "the prompt offers $verb");
 	}
 	foreach my $verb (qw(find create money weather)) {
