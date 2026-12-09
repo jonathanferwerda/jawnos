@@ -1,9 +1,10 @@
 # tests-for: templates/apps/gallery_home.html.ep templates/apps/gallery_album.html.ep templates/apps/music/files.html.ep templates/apps/clock/sessions.html.ep
-# covers:    The list and remaining media windows name the element that displays
-#            their value with data-reading, so a learned Guide read can find an
-#            album's photo count, a video preview's duration, the music queue's
-#            track count or a marker room's life and playbook by a stable name
-#            rather than a translated label or the number it happens to show.
+# covers:    The list windows name a text element that displays their value with
+#            data-reading, so a learned Guide read returns words rather than an
+#            empty media node: an album's photo count, the music queue window, or
+#            a marker room's life and playbook. A count or duration that lives
+#            only in an element attribute is not marked, because a plain read of
+#            that element is always empty.
 
 use strict;
 use warnings;
@@ -23,21 +24,16 @@ my %template = map {
 	'clock/sessions.html.ep',
 );
 
-# --- the album cards -------------------------------------------------------
+# --- the album card: the <th> carries the text, not the <video> -----------
 like( $template{'gallery_home.html.ep'},
 	qr/data-reading="gallery\.home\.album\.<%= \$app %>\.photo_count"/,
 	'an album card keys its photo count by the album app' );
-like( $template{'gallery_home.html.ep'},
-	qr/data-reading="gallery\.home\.video\.<%= \$app %>\.duration"/,
-	'and keys its video preview duration by the same app' );
+unlike( $template{'gallery_home.html.ep'}, qr/data-reading="[^"]*\.duration"/,
+	'the album card leaves its <video> duration unmarked (a read there is empty)' );
 
-# --- the scrolling album grid ---------------------------------------------
-like( $template{'gallery_album.html.ep'},
-	qr/data-reading="gallery\.album\.photo\.<%= \$f->\{'uuid'\} %>\.count"/,
-	'a photo cell keys its count by the file uuid' );
-like( $template{'gallery_album.html.ep'},
-	qr/data-reading="gallery\.album\.video\.<%= \$f->\{'uuid'\} %>\.duration"/,
-	'a video cell keys its duration by the file uuid' );
+# --- the thumbnail grid has no text value, so it carries no reading --------
+unlike( $template{'gallery_album.html.ep'}, qr/data-reading=/,
+	'the thumbnail grid marks nothing (its values are attributes, and a read is empty)' );
 
 # --- the music queue ------------------------------------------------------
 like( $template{'music/files.html.ep'},
@@ -51,6 +47,12 @@ like( $template{'clock/sessions.html.ep'},
 like( $template{'clock/sessions.html.ep'},
 	qr/data-reading="clock\.sessions\.playbook"/,
 	'and its playbook readout' );
+
+# --- no reading sits on a media or void element ---------------------------
+for my $file ( sort keys %template ) {
+	unlike( $template{$file}, qr/<(?:video|img)\b[^>]*\bdata-reading=/,
+		"$file puts no data-reading on a media or void element" );
+}
 
 # --- every literal name follows the scheme --------------------------------
 my @named;

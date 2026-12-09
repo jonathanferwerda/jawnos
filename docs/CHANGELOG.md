@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-09
 
+- v0.1.4924 - readings: drop the dead gallery video duration keys
 - v0.1.4923 - stage: ask for a device command and a delete in the house dialog
 - guide: size associate panels like windows and grow the composer
 - v0.1.4922 - feat(dictate): let the person choose the keyboard microphone
