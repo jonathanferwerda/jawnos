@@ -612,10 +612,11 @@ delivery, never his facts.
 **Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large,
 per-machine `health/thejawn_companion_size`) sets the companion's drawn size on this machine; a
 house-wide row from before the split is the fallback. The shell renders the initial size and the
-tab that changed it resizes him live. The switch and the size are keyed by the signatorial, so two
-computers can differ; `@gb::machine_setting_pairs` scopes just these two settings while the rest of
-Health keeps its device-class rows. The initiative tick reads the same machine row before deciding
-whether a speakerless screen needs a bubble.
+tab that changed it resizes him live. A phone draws each size one step down — Medium is the old
+Small, Extra large is the old Large — so he leaves room for the keyboard. The switch and the size
+are keyed by the signatorial, so two computers can differ; `@gb::machine_setting_pairs` scopes just
+these two settings while the rest of Health keeps its device-class rows. The initiative tick reads
+the same machine row before deciding whether a speakerless screen needs a bubble.
 
 **The speech bubble.** When the initiative tick has a line — the rest hint or an agenda line,
 under the same padlock, waking-window, mute, claim and learned-budget gates as speech — it now
@@ -761,7 +762,11 @@ rather than a snap; a test pins that the return step is the slower one.
 
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on
-`visualViewport` resize or scroll.
+`visualViewport` resize or scroll. When any other text field takes focus on a touch screen the
+companion dodges to the upper band (about a fifth down) before the keyboard finishes opening, and
+returns to the spot it left when the field blurs; a drag during that time wins. The tap beat is
+timed by the companion itself (320ms) rather than the browser's `dblclick`, so a slow double tap
+cannot open the associate after the single-tap timer has already shown the bubble.
 
 **The hello is shorter.** `thejawnGreetingLine` is now a conversational opener plus the day's
 agenda line; it no longer names him, explains what he is, or gives the old drag instruction.

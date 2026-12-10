@@ -40,10 +40,10 @@ like($help_ctl, qr/\$bubble->\{'kind'\}.*ne 'notice'/s, 'a notice ack touches no
 like($help_ctl, qr/until/, 'the bubble reader passes the notice expiry through');
 like($companion, qr/function thejawnBubbleToggle/, 'the click toggle exists');
 like($companion, qr/function thejawnBubbleShowLocal/, 'the greeting bubble exists');
-like($companion, qr/dblclick/, 'the double-click chat path exists');
+like($companion, qr/thejawnCompanionClickAt/, 'the second-tap chat path exists');
 like($companion, qr/thejawnCompanionClickTimer/, 'single and double click are disambiguated');
 like($companion, qr/thejawnBubbleHiddenId/, 'a click-hidden bubble stays hidden across polls');
-like($manager_ep, qr/double-click to talk/, 'the hint teaches the click split (slice 10 wording)');
+unlike($manager_ep, qr/hint="[^"]*double-click to talk/, 'no hover hint teaches the click split');
 like($topic, qr/double-click him/, 'the topic teaches the click split');
 like($topic, qr/Things he notices earn a bubble/, 'the topic explains notices');
 

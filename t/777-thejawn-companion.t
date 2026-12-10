@@ -65,7 +65,9 @@ like($companion, qr/thejawnCompanionMovedPx\s*>\s*thejawnCompanionDragPixels/, '
 like($companion, qr/function thejawnCompanionOpen/, 'the double-click has its own opener');
 like($companion, qr/assistantOpen\(\)/, 'a double-click opens the existing Guide associate');
 like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
-like($companion, qr/dblclick.*#thejawn_companion/s, 'the double-click is bound to the companion');
+like($companion, qr/thejawnCompanionClickAt/, 'a second tap inside the beat is the chat');
+like($companion, qr/thejawnCompanionDoubleMs/, 'the tap beat is ours, not the browser double-click');
+unlike($companion, qr/\.on\('dblclick'/, 'native dblclick no longer decides the chat');
 like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
@@ -94,6 +96,11 @@ like($companion, qr/state\.opts\.idlePaused/, 'the face knows when the window is
 like($companion, qr/\$\(window\)\.on\('blur'/, 'window blur pauses him');
 like($companion, qr/visibilitychange/, 'a hidden tab pauses him');
 like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the keyboard');
+like($companion, qr/^function thejawnCompanionDodgeKeyboard\s*\(/m, 'a phone text field moves him clear of the keyboard');
+like($companion, qr/^function thejawnCompanionTextInputFocused\s*\(/m, 'the dodge excludes the bubble input');
+like($companion, qr/thejawnCompanionUndodgeKeyboard/, 'he returns after the keyboard closes');
+like($companion, qr/focusin focusout/, 'input focus schedules the dodge');
+like($companion, qr/THEJAWN_COMPANION_SIZES_COMPACT/, 'a phone has a smaller size map');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
 
 # --- the pure helpers, driven in node like the face rig ---------------------
@@ -198,6 +205,9 @@ like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell read
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this machine');
 like($manager_ep, qr/app\s*=>\s*'health'/, 'the companion setting lives under the health app');
 like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the script');
+like($manager_ep, qr/data-compact=/, 'the shell marks a phone for the smaller size map');
+like($manager_ep, qr/small => \[44, 53\], medium => \[56, 67\]/, 'the shell compact map matches the phone size map');
+unlike($manager_ep, qr/hint="[^"]*Drag Jawn/, 'the companion carries no hover hint');
 like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
 like($manager_ep, qr/the_jawn_mood_name/, 'the shell seeds his mood from the house mood');
 

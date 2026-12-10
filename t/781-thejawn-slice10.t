@@ -45,7 +45,8 @@ unlike($companion, qr/thejawn_bubble_talk/, 'Tell me more is gone');
 like($manager_ep, qr/thejawn_bubble_input/, 'the bubble carries its input');
 like($manager_ep, qr/thejawn_bubble_open/, 'the bubble carries the open icon');
 like($manager_ep, qr/thejawn_bubble_below/, 'the shell styles the below flip');
-like($manager_ep, qr/double-click to talk/, 'the hint teaches double-click conversation');
+unlike($manager_ep, qr/hint="[^"]*double-click to talk/, 'no hover hint teaches the double-click');
+like($manager_ep, qr/aria-label="[^"]*"/, 'the companion is still named to assistive tech');
 like($topic, qr/double-click him to talk/, 'the topic teaches double-click conversation');
 like($topic, qr/Open the Guide chat/, 'the topic claims the open icon');
 

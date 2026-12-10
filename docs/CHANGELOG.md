@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5165 - thejawn: dodge the phone keyboard, draw smaller there, and drop the hover hint
 - v0.1.5164 - affect: record the who-is-speaking findings
 - v0.1.5163 - thejawn: key the companion switch and size to the signatorial
 - v0.1.5162 - start menu: give Pen and LoRa their icons

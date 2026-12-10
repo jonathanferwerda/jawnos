@@ -244,8 +244,10 @@ function thejawnGreetingLine(state) {
 	return text;
 }
 
-/* How big he is drawn, chosen in Health's Guide pill (house-wide
-   health/thejawn_companion_size). Heights keep the rig's 200:240 shape. */
+/* How big he is drawn, chosen in Health's Guide pill (per-machine
+   health/thejawn_companion_size). Heights keep the rig's 200:240 shape. A
+   phone's sizes are one step down, so Medium is the old Small and even Extra
+   large leaves room for the keyboard. */
 var THEJAWN_COMPANION_SIZES = {
 	small: [56, 67],
 	medium: [72, 86],
@@ -253,9 +255,17 @@ var THEJAWN_COMPANION_SIZES = {
 	xl: [128, 154]
 };
 
-function thejawnCompanionSizePx(size) {
+var THEJAWN_COMPANION_SIZES_COMPACT = {
+	small: [44, 53],
+	medium: [56, 67],
+	large: [72, 86],
+	xl: [96, 115]
+};
+
+function thejawnCompanionSizePx(size, compact) {
 	var key = String(size || 'medium').toLowerCase();
-	var dims = THEJAWN_COMPANION_SIZES[key] || THEJAWN_COMPANION_SIZES.medium;
+	var table = compact ? THEJAWN_COMPANION_SIZES_COMPACT : THEJAWN_COMPANION_SIZES;
+	var dims = table[key] || table.medium;
 	return { w: dims[0], h: dims[1] };
 }
 
@@ -391,6 +401,93 @@ function thejawnCompanionKeepVisible(el) {
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
 	return true;
+}
+
+/* A phone's soft keyboard does not always resize the visual viewport: some
+   browsers overlay it. When a text field outside the companion takes focus on
+   a touch screen, park him at the upper edge of the visible band (about a fifth
+   down, clear of a top bar) and put him back when the keyboard is done. A drag
+   while the keyboard is open is the person's own new spot and is kept. */
+var thejawnCompanionDodgeFrom = null;
+var thejawnCompanionDodgeTo = null;
+var thejawnCompanionDodgeTimer = null;
+
+function thejawnCompanionTextInputFocused() {
+	var a = (typeof document !== 'undefined') ? document.activeElement : null;
+	if (!a || !a.tagName) { return false; }
+	var tag = String(a.tagName).toLowerCase();
+	if (tag === 'input') {
+		var type = String(a.type || 'text').toLowerCase();
+		if (type === 'checkbox' || type === 'radio' || type === 'button'
+			|| type === 'submit' || type === 'reset' || type === 'range'
+			|| type === 'color' || type === 'file') { return false; }
+	}
+	else if (tag !== 'textarea' && tag !== 'select' && !a.isContentEditable) { return false; }
+	var el = thejawnCompanionEl();
+	if (el.length && el[0] === a) { return false; }
+	return !(typeof $ !== 'undefined' && $(a).closest('#thejawn_companion').length);
+}
+
+function thejawnCompanionDodgeKeyboard() {
+	if (thejawnCompanionCanHover()) { return false; }
+	if (!thejawnCompanionTextInputFocused()) { return false; }
+	if (thejawnCompanionDodgeFrom) { return false; }
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return false; }
+	var view = thejawnCompanionVisualViewport();
+	thejawnCompanionDodgeFrom = { left: left, top: top };
+	el.addClass('thejawn_companion_moving');
+	var to = thejawnCompanionPlace(el, {
+		left: left,
+		top: Math.max(48, Math.round(view.h * 0.18))
+	});
+	thejawnCompanionDodgeTo = { left: to.left, top: to.top };
+	thejawnCompanionSave(el);
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	return true;
+}
+
+function thejawnCompanionUndodgeKeyboard() {
+	if (!thejawnCompanionDodgeFrom) { return false; }
+	if (thejawnCompanionTextInputFocused()) { return false; }
+	/* A browser that resizes the visual viewport for the keyboard still reports
+	   the short pane while it animates closed; keep the dodged spot until it is
+	   back. */
+	var view = thejawnCompanionVisualViewport();
+	var layoutH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : view.h;
+	if (view.h < layoutH - 120) { return false; }
+	var el = thejawnCompanionEl();
+	if (!el.length || !el[0]) { return false; }
+	var from = thejawnCompanionDodgeFrom;
+	var to = thejawnCompanionDodgeTo;
+	thejawnCompanionDodgeFrom = null;
+	thejawnCompanionDodgeTo = null;
+	if (!to) { return false; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return false; }
+	if (Math.abs(left - to.left) > 3 || Math.abs(top - to.top) > 3) { return false; }
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionPlace(el, from);
+	thejawnCompanionSave(el);
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	return true;
+}
+
+function thejawnCompanionScheduleDodge() {
+	clearTimeout(thejawnCompanionDodgeTimer);
+	/* The bubble's own input settles above the keyboard by itself; do not undo
+	   the dodge underneath it. */
+	var active = (typeof document !== 'undefined') ? document.activeElement : null;
+	if (active && typeof $ !== 'undefined' && $(active).closest('#thejawn_companion').length) { return; }
+	thejawnCompanionDodgeTimer = setTimeout(function () {
+		thejawnCompanionDodgeTimer = null;
+		if (thejawnCompanionTextInputFocused()) { thejawnCompanionDodgeKeyboard(); }
+		else { thejawnCompanionUndodgeKeyboard(); }
+	}, 300);
 }
 
 /* Mount the face rig once. persona_face.js is core now, so this is normally
@@ -549,7 +646,7 @@ function thejawnCompanionArmDrag(el) {
 function thejawnCompanionSize(size) {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
-	var px = thejawnCompanionSizePx(size);
+	var px = thejawnCompanionSizePx(size, el.attr('data-compact') === '1');
 	el.attr('data-size', String(size || 'medium').toLowerCase());
 	el.css({ width: px.w + 'px', height: px.h + 'px' });
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
@@ -1147,6 +1244,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionRestore(el);
 		thejawnCompanionRefreshAttentive();
 		thejawnCompanionNoteActivity();
+		thejawnCompanionScheduleDodge();
 		thejawnBubbleStart();
 		thejawnCompanionAvoidStart();
 		thejawnCompanionAvoid();
@@ -1154,6 +1252,10 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionAvoidStop();
 		thejawnBubbleStop();
 		thejawnCompanionHovering = false;
+		clearTimeout(thejawnCompanionDodgeTimer);
+		thejawnCompanionDodgeTimer = null;
+		thejawnCompanionDodgeFrom = null;
+		thejawnCompanionDodgeTo = null;
 		var svg = el.find('svg')[0];
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
@@ -1166,31 +1268,35 @@ $(function () {
 	if (el.attr('data-on') === 'on') { thejawnCompanionSet(true); }
 });
 
-/* One click is his bubble; a second click inside the beat is the chat.
-   The wait mirrors the associate button's own single/double disambiguation
-   in manager.js, so a double-click never flashes the bubble first. */
+/* One tap is his bubble; a second tap inside the beat is the chat. We time the
+   taps ourselves rather than relying on the browser's dblclick: on a phone a
+   slow double tap can fire dblclick after the single-tap timer has already
+   opened the bubble, which used to open the associate on what felt like one
+   click. */
 var thejawnCompanionClickTimer = null;
+var thejawnCompanionClickAt = 0;
+var thejawnCompanionDoubleMs = 320;
 
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
-	clearTimeout(thejawnCompanionClickTimer);
-	thejawnCompanionClickTimer = setTimeout(function () {
-		thejawnCompanionClickTimer = null;
-		thejawnBubbleToggle();
-	}, 260);
-});
-
-$(document).on('dblclick', '#thejawn_companion', function (e) {
-	if ($(e.target).closest('.thejawn_bubble').length) { return; }
-	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
-	if (thejawnCompanionClickTimer) {
+	var now = Date.now();
+	if (thejawnCompanionClickTimer && now - thejawnCompanionClickAt <= thejawnCompanionDoubleMs) {
 		clearTimeout(thejawnCompanionClickTimer);
 		thejawnCompanionClickTimer = null;
+		thejawnCompanionClickAt = 0;
+		thejawnBubbleHide();
+		thejawnCompanionConverse();
+		return;
 	}
-	thejawnBubbleHide();
-	thejawnCompanionConverse();
+	clearTimeout(thejawnCompanionClickTimer);
+	thejawnCompanionClickAt = now;
+	thejawnCompanionClickTimer = setTimeout(function () {
+		thejawnCompanionClickTimer = null;
+		thejawnCompanionClickAt = 0;
+		thejawnBubbleToggle();
+	}, thejawnCompanionDoubleMs);
 });
 
 $(document).on('keydown', '#thejawn_companion', function (e) {
@@ -1226,6 +1332,14 @@ $(document).on('focusin', '#thejawn_companion .thejawn_bubble_input', function (
 	thejawnBubbleSettle();
 });
 
+/* Any other text field taking focus on a phone moves him clear before the
+   keyboard finishes opening. The bubble's own input is excluded: it has its
+   own settle above the keyboard. */
+$(document).on('focusin focusout', function (e) {
+	thejawnCompanionNoteActivity();
+	thejawnCompanionScheduleDodge();
+});
+
 /* One reflow for every viewport change: the browser window, the keyboard and a
    pinch-zoom all shrink or move the visual viewport. */
 function thejawnCompanionReflow() {
@@ -1236,6 +1350,7 @@ function thejawnCompanionReflow() {
 	thejawnBubblePlace(el);
 	thejawnCompanionKeepVisible(el);
 	thejawnCompanionAvoid();
+	thejawnCompanionScheduleDodge();
 }
 
 /* The eyes follow the pointer anywhere on the desktop, and a shake near him is
