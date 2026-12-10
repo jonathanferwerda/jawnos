@@ -91,14 +91,27 @@ sub agent_host_rows {
 # A conversation's stored host. The setting name is `agent_host_<conversation>`
 # under __president, the same app the run records use. A conversation that never
 # chose one is local, so an old thread keeps working with no migration.
+# A conversation's host is one value for the house: every machine with the same
+# settings sends the conversation to the same peer. The old per-device row is
+# the fallback for a conversation chosen before the value was shared. A host
+# that is this machine's own signatorial resolves as local, so the host can read
+# the shared value without dialing itself.
 sub agent_host_for {
 	my ($conversation) = @_;
 	my $name = &_agent_host_clean($conversation);
 	my $host = &subs::setting_grabber({
 		app     => '__president',
 		setting => 'agent_host_' . $name,
+		device  => 'all',
 	});
-	return &_agent_host_name($host);
+	$host = &subs::setting_grabber({
+		app     => '__president',
+		setting => 'agent_host_' . $name,
+	}) unless defined $host;
+	my $host_name = &_agent_host_name($host);
+	my $me = &agent_host_sig();
+	return 'local' if length $me && $host_name eq $me;
+	return $host_name;
 }
 
 # Remember a conversation's host. '' and 'local' are stored explicitly rather
@@ -112,6 +125,7 @@ sub agent_host_set {
 		app     => '__president',
 		setting => 'agent_host_' . $name,
 		value   => $host_name,
+		device  => 'all',
 	});
 	return $host_name;
 }
@@ -157,8 +171,10 @@ sub agent_host_resolve {
 	my $conversation_host = &agent_host_for($conversation);
 	push @candidates, $conversation_host if length $conversation_host;
 	push @candidates, 'local';
+	my $me = &agent_host_sig();
 	foreach my $host ( @candidates ) {
 		return ('local', undef) if !length $host || $host eq 'local';
+		return ('local', undef) if length $me && $host eq $me;
 		my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $host })->hashes->[0] };
 		return ($host, $rm) if $rm && length($rm->{'manager'} // '');
 		return ('local', undef, 'unknown agent host: ' . $host);
@@ -176,6 +192,8 @@ sub agent_host_forward {
 	my ($host, $method, $path, $params) = @_;
 	my $host_name = &_agent_host_name($host);
 	return { error => 'no remote host named' } if !length $host_name || $host_name eq 'local';
+	return { error => 'that is this machine, so there is no peer to call' }
+		if length( &agent_host_sig() ) && $host_name eq &agent_host_sig();
 	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $host_name })->hashes->[0] };
 	return { error => 'unknown agent host: ' . $host_name } unless $rm && length($rm->{'manager'} // '');
 	my ($ua, $peer) = &subs::peer_useragent($rm);

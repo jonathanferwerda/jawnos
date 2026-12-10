@@ -387,7 +387,7 @@ $topic{'ide'} = {
 $topic{'ide_agent'} = {
 		title => 'IDE agent mode', category => 'apps', app => 'ide_agent',
 		templates => [ 'templates/apps/ide_agent.html.ep', 'public/js/manager/ide_agent.js' ],
-		controls => [ 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Stop after the step it is on', 'Forget this conversation', 'Model', 'Folder', 'Think', 'Level', 'Trash', 'Archive', 'Delete', 'Conversations' ],
+		controls => [ 'New conversation', 'The machine this agent runs on', 'Send to the coding agent', 'Stop after the step it is on', 'Forget this conversation', 'Model', 'Folder', 'Think', 'Level', 'Trash', 'Conversations' ],
 		summary => 'The IDE\'s conversation rail and inline coding chat.',
 		verified => '2026-12-10',
 		body => [

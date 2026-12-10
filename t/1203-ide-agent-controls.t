@@ -1,4 +1,4 @@
-# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep
+# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep lib/JawnOS/Domain/AgentHost.pm public/js/manager/coding/02_panels.js
 # covers:    the IDE agent's per-conversation model, thinking, working folder and
 #           host; the archive/trash rail; the collapsible file and conversation
 #           sidebars; and the cacheable prompt shape the coding run sends.
@@ -47,6 +47,8 @@ my $misc_rts   = source('lib/JawnOS/Routes/manager_misc11.pm');
 my $host_rts   = source('lib/JawnOS/Routes/manager_agent_host.pm');
 my $help       = source('perl/help/topics_apps.pl');
 my $help_prompt = source('perl/help.pl');
+my $agent_host = source('lib/JawnOS/Domain/AgentHost.pm');
+my $panels = source('public/js/manager/coding/02_panels.js');
 
 # ---- the pane's per-conversation controls -----------------------------------
 like($agent_tpl, qr/class="ide_agent_model"/, 'the chat carries a model picker');
@@ -155,9 +157,20 @@ like($loader, qr/coding_run_turn_max/, 'the turn budget helper is in the domain 
 like($coding, qr/coding_run_turns = 60/, 'the default budget is 60 turns');
 like($coding, qr/turn budget without finishing/, 'a capped run says it ran out rather than finishing silently');
 
+# ---- the conversation's choices are shared and the poll survives a restart --
+like($coding, qr/sub coding_conv_setting\b/, 'conversation choices are read house-wide');
+like($coding, qr/device => 'all'/, 'and written house-wide');
+like($agent_host, qr/device\s*=>\s*'all'/, 'the conversation host is house-wide');
+like($agent_host, qr/return 'local' if length \$me && \$host_name eq \$me;/, 'the host machine resolves its own identity as local');
+like($misc_ctrl, qr/local_at/, 'a local rail row keeps its peer data');
+like($misc_ctrl, qr/\$local->\{'host'\}/, 'when it points at that peer');
+like($panels, qr/function codingChatPollRetry\b/, 'a transient poll error retries');
+like($panels, qr/coding_poll_errors/, 'with a bounded failure count');
+like($panels, qr/r\.error && !r\.state/, 'and a peer error is not read as a dead run');
+
 # ---- the help topic keeps up with the controls -----------------------------
 like($help, qr/'Model', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
 like($help, qr/'Folder'/, 'and the working folder');
-like($agent_tpl, qr/Archived conversations/, 'the trash is described in the on-screen words');
+like($help, qr/Trash beside \+ New/, 'the trash is described in the on-screen words');
 
 done_testing();

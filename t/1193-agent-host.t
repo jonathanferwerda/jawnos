@@ -56,6 +56,55 @@ like($loader, qr/\bagent_host_default\b/, 'the default-host helper is mapped too
 require JawnOS::Domain::AgentHost;
 ok(defined &subs::agent_host_forward, 'Domain::AgentHost defines agent_host_forward');
 
+# --- the host choice is one value for the house -----------------------------
+{
+	my %store;
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		my $dev = $a->{'device'} // 'computer';
+		return $store{ $a->{'setting'} }{$dev};
+	};
+	local *subs::setting_setter = sub {
+		my ($a) = @_;
+		my $dev = $a->{'device'} // 'computer';
+		$store{ $a->{'setting'} }{$dev} = $a->{'value'};
+		return 1;
+	};
+	local *subs::agent_host_sig = sub { 'dev' };
+
+	&subs::agent_host_set('conv', 'dev');
+	is($store{'agent_host_conv'}{'all'}, 'dev', 'the host is stored for the house');
+	is(&subs::agent_host_for('conv'), 'local', 'the host machine reads its own identity as local');
+
+	$store{'agent_host_conv'}{'all'} = 'other';
+	is(&subs::agent_host_for('conv'), 'other', 'another peer stays a peer');
+
+	delete $store{'agent_host_conv'}{'all'};
+	$store{'agent_host_conv'}{'computer'} = 'old';
+	is(&subs::agent_host_for('conv'), 'old', 'the old per-device row is the fallback');
+
+	$store{'agent_host_conv'}{'all'} = '';
+	is(&subs::agent_host_for('conv'), 'local', 'an explicit local house value maps to local');
+}
+{
+	local *subs::agent_host_sig = sub { 'dev' };
+	local *subs::agent_host_run_get = sub { '' };
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		return 'dev' if ($a->{'setting'} // '') eq 'agent_host_conv' && ($a->{'device'} // '') eq 'all';
+		return undef;
+	};
+	local *subs::db_select = sub { die 'a local host must not be looked up as a peer' };
+	my ($host, $rm) = &subs::agent_host_resolve('conv', undef, undef);
+	is($host, 'local', 'the host\'s own signatorial resolves to local');
+	ok(!defined $rm, 'and has no remote row');
+}
+{
+	local *subs::agent_host_sig = sub { 'dev' };
+	my $r = &subs::agent_host_forward('dev', 'get', '/manager/agent/host/hosts', {});
+	like($r->{'error'} // '', qr/this machine/, 'forward refuses to dial this machine');
+}
+
 # --- the default host comes from the nightly coding box --------------------
 # `qa_nightly_device` is a house setting (device 'all'); its value is a
 # signatorial, 'none', or ''. Empty, none, this machine and an unknown name all
@@ -216,6 +265,7 @@ unlike($list, qr/agent_host_forward\(\s*\$default_host/, 'the list no longer cal
 like($list, qr/default'\}\s*=\s*1/, 'the default host row is marked');
 like($list, qr/host => \$host/, 'merged rows name their host');
 like($list, qr/\$kind \. ':' \. \$name/, 'peer rows dedupe by kind:name');
-like($list, qr/local_row\{\$key\}/, 'a local row wins a name clash');
+like($list, qr/local_at{\$key}/, 'a local row wins a name clash');
+like($list, qr/\$local->{'host'}/, 'and carries the peer title when it points at that host');
 
 done_testing();

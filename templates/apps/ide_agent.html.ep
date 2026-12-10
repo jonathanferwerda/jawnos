@@ -236,7 +236,7 @@
 			<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
 				<option value="local">This machine</option>
 			</select>
-			<button type="button" class="ide_agent_trash hover" hint="Archived conversations">Trash</button>
+			<button type="button" class="ide_agent_trash hover" hint="Trash">Trash</button>
 		</div>
 		<div class="ide_agent_rows" aria-live="polite"></div>
 	</aside>
@@ -254,21 +254,21 @@
 				<span class="coding_chat_forget ide_agent_forget hover" hint="Forget this conversation" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">forget</span>
 			</div>
 			<div class="ide_agent_config" aria-label="Conversation settings">
-				<label class="ide_agent_cfg ide_agent_cfg_model" hint="The model this conversation uses">Model
-					<select class="ide_agent_model" hint="The model this conversation uses"></select>
+				<label class="ide_agent_cfg ide_agent_cfg_model" hint="Model">Model
+					<select class="ide_agent_model" hint="Model"></select>
 				</label>
-				<label class="ide_agent_cfg ide_agent_cfg_folder" hint="The folder this conversation works in">Folder
-					<input class="ide_agent_folder" list="ide_agent_folder_list" placeholder="~/jawnos" spellcheck="false" autocomplete="off" hint="The folder this conversation works in">
+				<label class="ide_agent_cfg ide_agent_cfg_folder" hint="Folder">Folder
+					<input class="ide_agent_folder" list="ide_agent_folder_list" placeholder="~/jawnos" spellcheck="false" autocomplete="off" hint="Folder">
 				</label>
 				<datalist id="ide_agent_folder_list"></datalist>
-				<label class="ide_agent_cfg" hint="Thinking mode for this conversation">Think
-					<select class="ide_agent_think" hint="Thinking mode for this conversation">
+				<label class="ide_agent_cfg" hint="Think">Think
+					<select class="ide_agent_think" hint="Think">
 						<option value="off">Off</option>
 						<option value="on">On</option>
 					</select>
 				</label>
-				<label class="ide_agent_cfg ide_agent_level_wrap" hint="How much this conversation thinks">Level
-					<select class="ide_agent_think_level" hint="How much this conversation thinks">
+				<label class="ide_agent_cfg ide_agent_level_wrap" hint="Level">Level
+					<select class="ide_agent_think_level" hint="Level">
 						<option value="">Default</option>
 						<option value="low">Low</option>
 						<option value="high">High</option>

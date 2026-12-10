@@ -66,6 +66,12 @@ like($misc3,
 like($misc3,
 	qr/\$msg \.= ': ' \. \$why/,
 	'and appends that reason');
+like($misc3,
+	qr/my \$tx = shift;.*my \$res = \$tx \? \$tx->res/s,
+	'the promise handler dereferences the transaction before reading the response');
+like($misc3,
+	qr/\$tx->error->\{'message'\}/,
+	'and names a transport failure from the transaction');
 
 # --- the calls normalize a stored panel address -----------------------------
 like($ai2,

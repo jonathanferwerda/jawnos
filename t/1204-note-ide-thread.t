@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Notes.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm qa/coding_night/run.pl qa/coding_night/lib/CodingNight.pm perl/help/topics_people.pl
+# tests-for: lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Notes.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Routes/manager_misc11.pm qa/coding_night/run.pl qa/coding_night/lib/CodingNight.pm perl/help/topics_people.pl lib/JawnOS/Domain/AgentHost.pm
 # covers:    a JawnOS note becomes a stable note-<uuid> IDE coding thread on the
 #           nightly; the manager route enqueues it, the rail row appears, a
 #           second night skips an in-flight run, and the run completes the note
@@ -18,6 +18,7 @@ sub source { my ($rel) = @_; return read_file("$root/$rel"); }
 
 require JawnOS::Domain::Coding;
 require JawnOS::Domain::Notes;
+require JawnOS::Domain::AgentHost;
 
 my $coding = source('lib/JawnOS/Domain/Coding.pm');
 my $notes  = source('lib/JawnOS/Domain/Notes.pm');
@@ -95,6 +96,39 @@ like($night, qr/!\s*CodingNight::is_app_note\(\$note\)/, 'the Android app lane k
 	%seen = ();
 	ok(!&subs::notes_status_set('note-1', 'not-a-status'), 'an unknown status is refused');
 	ok(!%seen, 'and nothing is written');
+}
+
+# ---- the conversation's choices are shared by the house --------------------
+{
+	my %store = (
+		'coding_model_conv'          => { all => 'deepseek-v4.1-flash', computer => 'old-model' },
+		'coding_thinking_conv'       => { all => 'on' },
+		'coding_thinking_level_conv' => { all => 'low' },
+		'coding_folder_conv'         => { all => '/tmp' },
+		'agent_host_conv'            => { all => 'dev' },
+	);
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		my $dev = $a->{'device'} // 'computer';
+		return $store{ $a->{'setting'} }{ $dev };
+	};
+	local *subs::agent_host_sig = sub { 'laptop' };
+	local *subs::home = sub { my $p = $_[0]; $p =~ s{^~}{/home/tester}; return $p };
+
+	my $c = &subs::coding_conversation_config('conv');
+	is($c->{'model'}, 'deepseek-v4.1-flash', 'the house model wins over the old per-device row');
+	is($c->{'thinking'}, 'on', 'the house thinking switch is read');
+	is($c->{'thinking_level'}, 'low', 'the house level is read');
+	is($c->{'host'}, 'dev', 'a laptop sends the conversation to the house host');
+	is($c->{'folder'}, '/tmp', 'the house working folder is read');
+
+	local *subs::agent_host_sig = sub { 'dev' };
+	my $on_dev = &subs::coding_conversation_config('conv');
+	is($on_dev->{'host'}, 'local', 'the host machine reads its own identity as local');
+
+	delete $store{'coding_model_conv'}{'all'};
+	my $old = &subs::coding_conversation_config('conv');
+	is($old->{'model'}, 'old-model', 'the per-device row is the fallback before the house value');
 }
 
 # ---- the words on screen --------------------------------------------------

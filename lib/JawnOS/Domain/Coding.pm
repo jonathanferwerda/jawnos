@@ -153,11 +153,24 @@ sub coding_thinking_level {
 # thread keeps behaving as it did. A path is expanded, resolved and required to
 # exist; a missing or bad value falls back to the default rather than letting a
 # run loose in the wrong place.
+# A conversation's setting is one value for the house. The per-device row is the
+# fallback for a choice made before the value was shared. `defined` matters: an
+# explicit empty value (the person chose "Default" or cleared the folder) is a
+# real answer and must not fall through to an older per-device row.
+sub coding_conv_setting {
+	my ($prefix, $name) = @_;
+	my $house = &subs::setting_grabber({
+		app => '__president', setting => $prefix . $name, device => 'all',
+	});
+	return $house if defined $house;
+	return &subs::setting_grabber({ app => '__president', setting => $prefix . $name });
+}
+
 sub coding_conversation_folder {
 	my ($conversation) = @_;
 	my $name = &coding_conversation_key($conversation);
 	my $default = &subs::home('~/jawnos');
-	my $chosen = &subs::setting_grabber({ app => '__president', setting => 'coding_folder_' . $name });
+	my $chosen = &coding_conv_setting('coding_folder_', $name);
 	return $default unless defined $chosen && length $chosen;
 	my $path = &subs::home($chosen);
 	my $abs = eval { Cwd::abs_path($path) };
@@ -173,13 +186,15 @@ sub coding_conversation_folder_set {
 	$folder = '' unless defined $folder;
 	$folder =~ s/^\s+|\s+$//g;
 	unless (length $folder) {
-		&subs::setting_deleter({ app => '__president', setting => 'coding_folder_' . $name });
+		# An empty house row is the explicit "default", and it must win over an
+		# older per-device row.
+		&subs::setting_setter({ app => '__president', setting => 'coding_folder_' . $name, value => '', device => 'all' });
 		return &coding_conversation_folder($name);
 	}
 	$folder = &subs::home($folder);
 	my $abs = eval { Cwd::abs_path($folder) };
 	return '' unless defined $abs && length $abs && -d $abs;
-	&subs::setting_setter({ app => '__president', setting => 'coding_folder_' . $name, value => $abs });
+	&subs::setting_setter({ app => '__president', setting => 'coding_folder_' . $name, value => $abs, device => 'all' });
 	return $abs;
 }
 
@@ -223,11 +238,11 @@ sub coding_conversation_config {
 	$house_model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' })
 		unless defined $house_model && length $house_model;
 	my $house_fallback = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' });
-	my $chosen = &subs::setting_grabber({ app => '__president', setting => 'coding_model_' . $name });
+	my $chosen = &coding_conv_setting('coding_model_', $name);
 	my $model = (defined $chosen && length $chosen) ? $chosen : ($house_model // '');
 	my $house_level = &coding_role_thinking_effective();
-	my $chosen_think = &subs::setting_grabber({ app => '__president', setting => 'coding_thinking_' . $name });
-	my $chosen_level = &subs::setting_grabber({ app => '__president', setting => 'coding_thinking_level_' . $name });
+	my $chosen_think = &coding_conv_setting('coding_thinking_', $name);
+	my $chosen_level = &coding_conv_setting('coding_thinking_level_', $name);
 	my $level = defined $chosen_level
 		? &coding_thinking_level($chosen_level)
 		: &coding_thinking_level($house_level);
@@ -238,10 +253,7 @@ sub coding_conversation_config {
 	else {
 		$thinking = length($house_level // '') ? 'on' : 'off';
 	}
-	my $house_host = &subs::setting_grabber({ app => '__president', setting => 'agent_host_' . $name });
-	$house_host = '' unless defined $house_host;
-	$house_host =~ s/[^A-Za-z0-9_-]//g;
-	$house_host = 'local' if !length $house_host || lc($house_host) eq 'local';
+	my $house_host = &subs::agent_host_for($name);
 	return {
 		conversation  => $name,
 		model         => $model,
@@ -282,15 +294,15 @@ sub coding_conversation_config_set {
 		my $model = defined $opt->{'model'} ? "$opt->{'model'}" : '';
 		$model =~ s/[\x00-\x1f\x7f]//g;
 		$model =~ s/^\s+|\s+$//g;
-		&subs::setting_setter({ app => '__president', setting => 'coding_model_' . $name, value => $model });
+		&subs::setting_setter({ app => '__president', setting => 'coding_model_' . $name, value => $model, device => 'all' });
 	}
 	if (exists $opt->{'thinking'}) {
 		my $on = (defined $opt->{'thinking'} && lc("$opt->{'thinking'}") eq 'on') ? 'on' : 'off';
-		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_' . $name, value => $on });
+		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_' . $name, value => $on, device => 'all' });
 	}
 	if (exists $opt->{'thinking_level'}) {
 		my $level = &coding_thinking_level($opt->{'thinking_level'});
-		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_level_' . $name, value => $level });
+		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_level_' . $name, value => $level, device => 'all' });
 	}
 	if (exists $opt->{'folder'}) {
 		# An unusable path leaves the stored choice as it was; the config the route

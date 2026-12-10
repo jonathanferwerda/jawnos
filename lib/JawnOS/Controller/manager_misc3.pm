@@ -329,17 +329,21 @@ sub action_10378 {
 	$c->render_later;
 	&subs::request_busy_release($c);
 	$ua->post_p('http://localhost:11434/api/chat' => json => $payload)->then(sub {
-		my $res = shift;
+		# post_p resolves with the transaction, not the response: the daemon's
+		# status and body live on $tx->res, and a transport failure on $tx->error.
+		my $tx = shift;
+		my $res = $tx ? $tx->res : undef;
 		unless ($res && $res->is_success) {
 			# Name the daemon's own reason instead of a bare "did not answer": the
 			# caller shows this to the person, and a 404 (a model that is not pulled)
 			# and a 401 (a cloud model not signed in) need different fixes. A bare
 			# error made every one of them read as the caller's "returned nothing".
 			my $raw = $res ? ($res->body // '') : '';
+			$raw = ($tx->error->{'message'} // '') if !length $raw && $tx && $tx->error;
 			my $parsed = eval { decode_json($raw) };
 			my $why = (ref $parsed eq 'HASH' && defined $parsed->{'error'} && !ref $parsed->{'error'}) ? "$parsed->{'error'}" : '';
 			if (!length $why) { $why = $raw; $why =~ s/\s+/ /g; $why =~ s/^\s+|\s+$//g; $why = substr($why, 0, 200); }
-			my @detail = ($res ? 'HTTP ' . $res->code : 'no answer');
+			my @detail = ($res ? 'HTTP ' . $res->code : ($tx && $tx->error ? 'could not reach the daemon' : 'no answer'));
 			push @detail, $payload->{'model'} if ref $payload eq 'HASH' && defined $payload->{'model'} && length $payload->{'model'};
 			my $msg = 'the local Ollama did not answer (' . join(', ', @detail) . ')';
 			$msg .= ': ' . $why if length $why;

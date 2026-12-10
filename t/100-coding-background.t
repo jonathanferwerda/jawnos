@@ -104,6 +104,7 @@ sub run_fake_job {
 		no warnings 'redefine';
 		local *subs::rightNow = sub { 123 };
 		local *subs::setting_grabber = sub { 'fake-model' };
+		local *subs::agent_host_for = sub { q(local) };
 		local *subs::coding_run_turn_max = sub { $turn_max } if defined $turn_max;
 		local *subs::notes_status_set = sub { $note_seen = $_[0]; return 1 };
 		local *subs::ai_role_thinking_effective = sub { '' };

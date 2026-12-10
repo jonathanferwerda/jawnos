@@ -347,11 +347,11 @@ sub action_37193 {
 	@merge_hosts = @merge_hosts[0 .. 7] if @merge_hosts > 8;
 	if (@merge_hosts && ref $subs::agent_host_agents_fetch eq 'CODE') {
 		my %index;
-		my %local_row;
+		my %local_at;
 		for my $i ( 0 .. $#out ) {
 			my $key = ($out[$i]{'kind'} // '') . ':' . ($out[$i]{'name'} // '');
 			$index{$key} = $i;
-			$local_row{$key} = 1;
+			$local_at{$key} = $i;
 		}
 		foreach my $host ( @merge_hosts ) {
 			my $rows = $subs::agent_host_agents_fetch->($host);
@@ -362,9 +362,6 @@ sub action_37193 {
 				my $name = ($row->{'name'} || '');
 				next unless length $name;
 				my $key = $kind . ':' . $name;
-				# a local row wins a name clash: it may carry a stored host, and
-				# this machine is where the person is looking
-				next if $local_row{$key};
 				my $fresh = {
 					kind => $kind,
 					name => $name,
@@ -376,6 +373,22 @@ sub action_37193 {
 					host => $host,
 					archived => (($row->{'archived'} || 0) ? 1 : 0),
 				};
+				# A local row wins a name clash so its stored host is kept, but
+				# when that host is this peer the peer's row has the real title,
+				# preview and turn count. Carry them across.
+				if (exists $local_at{$key}) {
+					my $at = $local_at{$key};
+					my $local = $out[$at];
+					if ((($local->{'host'} // '') eq $host)) {
+						$local->{'title'} = $fresh->{'title'} if length $fresh->{'title'};
+						$local->{'preview'} = $fresh->{'preview'} if length $fresh->{'preview'};
+						$local->{'turns'} = $fresh->{'turns'} if $fresh->{'turns'} >= ($local->{'turns'} || 0);
+						$local->{'updated'} = $fresh->{'updated'} if $fresh->{'updated'} > ($local->{'updated'} || 0);
+						$local->{'state'} = $fresh->{'state'} if defined $fresh->{'state'};
+						$local->{'archived'} = $fresh->{'archived'} if exists $fresh->{'archived'};
+					}
+					next;
+				}
 				if (exists $index{$key}) {
 					# the newer of two rows from different peers is kept
 					my $at = $index{$key};

@@ -443,9 +443,38 @@ codingChatPollApply = function (mount, run, r) {
 // The poll itself, at one second instead of the index's 1.5, with the first look
 // immediate: that first look is also what puts the live line up on a reloaded
 // panel, because codingChatReattach starts this poll.
+// A manager restart, a sleeping peer or a version bump answers with a transport
+// error, not a dead run. The run lives in the worker across a restart, so retry
+// a few times before saying the agent is gone; a genuine no-run state still
+// stops at once because it carries no error.
+function codingChatPollRetry(mount, run, gen, why) {
+	var now = codingChatPanel(mount);
+	if (!now.length) { return; }
+	if (now.data('coding_run') && now.data('coding_run') !== run) { return; }
+	if ((parseInt(now.data('coding_poll_gen'), 10) || 0) !== gen) { return; }
+	var errors = (parseInt(now.data('coding_poll_errors'), 10) || 0) + 1;
+	now.data('coding_poll_errors', errors);
+	if (errors <= 6) {
+		now.data('coding_poll_timer', setTimeout(function () { codingChatPoll(mount, run); }, Math.min(15000, 1000 + errors * 2000)));
+		return;
+	}
+	codingChatAdd(mount, 'guide', why || 'The coding agent could not be reached.');
+	now.data('coding_running', 0);
+	codingChatRunning(now);
+	codingChatNow(mount, null);
+	codingChatLive(mount, null);
+	codingChatSubagents(mount, null);
+	now.removeData('coding_poll_timer');
+}
+
 codingChatPoll = function (mount, run) {
 	var panel = codingChatPanel(mount);
 	if (!panel.length) { return; }
+	// a chain for a new run starts its failure count over
+	if (panel.data('coding_poll_run') !== run) {
+		panel.data('coding_poll_run', run);
+		panel.data('coding_poll_errors', 0);
+	}
 	// one poller per panel: a second one would draw every step twice
 	var old = panel.data('coding_poll_timer');
 	if (old) { clearTimeout(old); }
@@ -464,28 +493,23 @@ codingChatPoll = function (mount, run) {
 			cache: false,
 			data: { id: run, host: p.data('coding_host') || 'local' },
 			success: function (r) {
+				// a peer that is restarting answers with { error } and no state:
+				// that is a transient, not a finished or stale run
+				if (r && r.error && !r.state) { codingChatPollRetry(mount, run, gen, r.error); return; }
 				var again = codingChatPollApply(mount, run, r || {});
 				var now = codingChatPanel(mount);
 				if (!now.length) { return; }
 				if (now.data('coding_run') && now.data('coding_run') !== run) { return; }
 				// a newer chain owns the panel now: it has the timer, this one stops
 				if ((parseInt(now.data('coding_poll_gen'), 10) || 0) !== gen) { return; }
-				if (again) { now.data('coding_poll_timer', setTimeout(tick, 1000)); }
+				if (again) {
+					now.data('coding_poll_errors', 0);
+					now.data('coding_poll_timer', setTimeout(tick, 1000));
+				}
 				else { now.removeData('coding_poll_timer'); }
 			},
 			error: function () {
-				var now = codingChatPanel(mount);
-				if (!now.length) { return; }
-				if (now.data('coding_run') && now.data('coding_run') !== run) { return; }
-				// a late failure from a replaced chain must not tear down the live one
-				if ((parseInt(now.data('coding_poll_gen'), 10) || 0) !== gen) { return; }
-				codingChatAdd(mount, 'guide', 'The coding agent could not be reached.');
-				now.data('coding_running', 0);
-				codingChatRunning(now);
-				codingChatNow(mount, null);
-				codingChatLive(mount, null);
-				codingChatSubagents(mount, null);
-				now.removeData('coding_poll_timer');
+				codingChatPollRetry(mount, run, gen, 'The coding agent could not be reached.');
 			}
 		});
 	};
