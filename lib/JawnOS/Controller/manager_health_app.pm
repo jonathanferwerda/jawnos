@@ -91,6 +91,40 @@ sub _health_initiative_voice_on {
 	return (defined $value && $value eq 'on') ? 1 : 0;
 }
 
+# The coding agent is a fourth affect input, off until the person turns it on.
+sub _health_coding_feel_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
+}
+
+# The coding lane on the Mood chart: the polarity of each source=coding feeling
+# in the window, oldest first, as [epoch_ms, polarity]. Read from the same feel
+# rows the valence track uses, so the two agree.
+sub _health_feel_coding {
+	my ($since) = @_;
+	$since = 0 + ($since || 0);
+	my $rows = eval {
+		&subs::db_query(
+			"select timestamp, measures, data from appointments where pos = 'feel'"
+				. " and coalesce(data, '') like ? and cast(timestamp as integer) >= ?"
+				. " order by cast(timestamp as integer) asc limit 500",
+			'%"source":"coding"%', $since,
+		)->hashes->to_array;
+	} || [];
+	my @out;
+	for my $row ( @$rows ) {
+		next unless ref $row eq 'HASH';
+		my $ts = $row->{'timestamp'};
+		next unless defined $ts && "$ts" =~ /^\d+$/;
+		my $measures = eval { decode_json($row->{'measures'} // '') } || [];
+		next unless ref $measures eq 'ARRAY' && ref $measures->[0] eq 'HASH';
+		my $polarity = $measures->[0]{'polarity'};
+		next unless defined $polarity && "$polarity" =~ /^\d+(?:\.\d+)?$/;
+		push @out, [ 0 + $ts, 0 + $polarity ];
+	}
+	return \@out;
+}
+
 # The once-a-day hint's machine choice per person: a house-wide JSON map of
 # person app -> machine name. Absent, or an empty entry, means any speaker
 # machine. The save is house data, so read that row first and fall back to a
@@ -373,6 +407,8 @@ sub action_92311 {
 		# The Mood panel's source selector and the once-a-day spoken hint switch.
 		prosody_sources => ($permissive ? _health_prosody_sources_current() : [ @health_prosody_source_ids ]),
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
+		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
+		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
@@ -792,6 +828,13 @@ sub action_92331 {
 	if ($op eq 'initiative_voice') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'initiative_voice', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The coding agent's reading is opt-in like the spoken hint.
+	if ($op eq 'coding_feel') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'coding_feel', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

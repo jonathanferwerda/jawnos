@@ -117,7 +117,7 @@ week's facts derive.
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
 
-## Reading the person from the work — the IDE and coding agent (planned)
+## Reading the person from the work — the IDE and coding agent (first slice built)
 
 Today the person's mood has three inputs: the words typed into Health, the acoustic half of the
 voice, and a kept call's recording. The IDE's Agent mode (`docs/agentic-mode-roadmap.md`) is a
@@ -152,6 +152,15 @@ that series from the rows without changing the golden `feel/8` projection.
 switch beside the prosody source list, off unless chosen; and the honesty floor — it is a reading,
 not a diagnosis, and it never changes what the Guide may do.
 
+**Built (first slice).** The source vocabulary gains `coding`. `health_coding_feel` in
+`Domain::Feel.pm` runs at the end of a coding run: when `health/coding_feel` is on, it reads the
+person's follow-up turns and the run's outcome with a small rule set (`_coding_feel_derive`: explicit
+frustration or praise, never the task text), and writes one `source=coding` feeling per conversation
+per day, carrying `followups`, `frustration`, `praise`, `outcome` and `hour` as `signals` on the row.
+The Mood panel has the switch and the chart draws the coding readings as a dashed Work line on the
+valence lane. Still open from this design: behaviour-only friction (retries, cancellations), a model
+tone read, and the persona's brace.
+
 **Mirror, precisely.** The persona's own mood (`__president/the_jawn_mood`) is not this reading
 and does not mirror it; the honesty floor keeps that. What the person's reading may do is *brace*
 the persona's delivery — quieter, shorter, less playful when the person's week is low — never
@@ -170,10 +179,10 @@ open "mirror" question below.
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The learned daily count and its day marker are the
    final per-day guard.
-3. **The person's mood has no work input yet.** The IDE and coding agent carry a rich signal — the
-   person's own words, run failures, cancellations, repeated asks — and write none of it to Health.
-   The plan is in "Reading the person from the work" above; the first slice is one `source=coding`
-   feeling per session, then the separate chart lane.
+3. **The person's work reading is text-only so far.** One `source=coding` feeling per conversation
+   per day is built from the person's follow-up words and the run outcome. Behaviour-only friction
+   (retries, cancellations without a comment), a model tone read, and the persona's brace are still
+   open; see "Reading the person from the work" above.
 
 ## The Prolog / logic question — the resolver, first slice built
 
@@ -272,10 +281,13 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 - **What does "mirror" mean?** The House reading already reflects you. The persona's own mood is
   deliberately separate; should its *delivery* brace (quieter when your week is low), and how
   strongly, or should the mirror stay a chart and never a tone?
-- **Which coding read?** One feeling per session or per day, and a small rule set or a model tone
-  read of the person's turns? The model sees messages, never file contents.
-- **A coding lane or one valence line?** One line is simpler; a second line lets work and life be
-  read apart.
+- **Which coding read?** The first slice uses one feeling per conversation per day and a small rule
+  set; is a model tone read of the person's turns worth the cost, and should behaviour-only friction
+  (a cancellation, a retry) count without a comment? The model would see messages, never file
+  contents.
+- **A coding lane or one valence line?** The first slice draws both: the words stay violet and the
+  coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
+  should work get its own lane?
 
 ## Related
 

@@ -27,6 +27,7 @@ var healthAppointmentMarkers = [];
 var healthProsody = [];
 var healthProsodySummary = {};
 var healthFeelWeek = [];
+var healthFeelCoding = [];
 // The earlier words of a feeling the window asked a follow-up about, so the
 // answer is read together with what the person first said.
 var healthFeelContext = '';
@@ -138,6 +139,7 @@ function healthBind() {
 	healthLoadExperiences();
 	healthLoadProsody();
 	healthLoadFeelWeek();
+	healthLoadFeelCoding();
 	healthSourcesInit();
 	healthSubjectInit();
 	if (typeof healthWearInit === 'function') { healthWearInit(); }
@@ -184,6 +186,18 @@ function healthLoadFeelWeek() {
 		try { healthFeelWeek = JSON.parse(el.text()) || []; } catch (e) { healthFeelWeek = []; }
 	}
 	if (!$.isArray(healthFeelWeek)) { healthFeelWeek = []; }
+}
+
+// The Work lane: the polarity of each source=coding feeling, as [ts, polarity].
+// It is a separate series so the chart can be read as work and life together or
+// apart; the self-reported words remain their own line.
+function healthLoadFeelCoding() {
+	var el = $('#health_feel_coding');
+	healthFeelCoding = [];
+	if (el.length && el.text()) {
+		try { healthFeelCoding = JSON.parse(el.text()) || []; } catch (e) { healthFeelCoding = []; }
+	}
+	if (!$.isArray(healthFeelCoding)) { healthFeelCoding = []; }
 }
 
 // The Mood panel's source selector. The stored value is the actual keys; an
@@ -293,14 +307,26 @@ function healthRenderMood() {
 		// fields (rms, zcr, peak) are never read here: energy is not valence.
 		fval.push(healthClamp((polarity - 50) / 50, -1, 1));
 	}
+	var cts = [], cval = [];
+	for (var cfi = 0; cfi < (healthFeelCoding || []).length; cfi++) {
+		var codingRow = healthFeelCoding[cfi];
+		if (!$.isArray(codingRow)) { continue; }
+		var codingTs = parseFloat(codingRow[0]) || 0;
+		var codingPolarity = parseFloat(codingRow[1]);
+		if (codingTs <= 0 || isNaN(codingPolarity)) { continue; }
+		cts.push(codingTs);
+		cval.push(healthClamp((codingPolarity - 50) / 50, -1, 1));
+	}
 	var hasVoice = vts.length > 0;
-	var hasValence = fts.length > 0;
+	var hasWords = fts.length > 0;
+	var hasCoding = cts.length > 0;
+	var hasValence = hasWords || hasCoding;
 	if (!hasVoice && !hasValence) {
 		box.html('<div class="health_note">' + healthT('No voice readings yet. Talk to the house and they will appear here.') + '</div>');
 		if (note.length) { note.text(''); }
 		return;
 	}
-	var axisTs = vts.concat(fts);
+	var axisTs = vts.concat(fts, cts);
 	var t0 = Math.min.apply(null, axisTs);
 	var t1 = Math.max.apply(null, axisTs);
 	var span = Math.max(t1 - t0, 1);
@@ -367,23 +393,35 @@ function healthRenderMood() {
 		}
 	}
 
-	// The words: polarity normalised to -1..1, with each day's mean as a bar
-	// from the neutral line. This lane never reads an acoustic field.
+	// The words and the work share the valence lane: polarity normalised to
+	// -1..1, with words drawn as a solid violet line and the coding agent's
+	// reading as a dashed amber one. This lane never reads an acoustic field.
 	if (hasValence) {
 		var zeroY = yValence(0);
 		svg += '<line class="health_mood_valence_zero" x1="' + pad + '" y1="' + zeroY.toFixed(1) + '" x2="' + (W - pad) + '" y2="' + zeroY.toFixed(1) + '"/>';
-		var feelPts = [];
-		for (var fp = 0; fp < fts.length; fp++) { feelPts.push(x(fts[fp]).toFixed(1) + ',' + yValence(fval[fp]).toFixed(1)); }
-		if (feelPts.length > 1) { svg += '<polyline class="health_mood_valence_line" points="' + feelPts.join(' ') + '"/>'; }
-		for (var fd = 0; fd < feelPts.length; fd++) {
-			var q = feelPts[fd].split(',');
-			svg += '<circle class="health_mood_valence_dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2.5"/>';
+		if (hasWords) {
+			var feelPts = [];
+			for (var fp = 0; fp < fts.length; fp++) { feelPts.push(x(fts[fp]).toFixed(1) + ',' + yValence(fval[fp]).toFixed(1)); }
+			if (feelPts.length > 1) { svg += '<polyline class="health_mood_valence_line" points="' + feelPts.join(' ') + '"/>'; }
+			for (var fd = 0; fd < feelPts.length; fd++) {
+				var q = feelPts[fd].split(',');
+				svg += '<circle class="health_mood_valence_dot" cx="' + q[0] + '" cy="' + q[1] + '" r="2.5"/>';
+			}
+			var fDaily = healthMoodDaily(fts, fval);
+			for (var fg = 0; fg < fDaily.length; fg++) {
+				var cx = x(fDaily[fg].t), vy = yValence(fDaily[fg].avg);
+				var barY = Math.min(vy, zeroY), barH = Math.abs(vy - zeroY);
+				svg += '<rect class="health_mood_valence_bar" x="' + (cx - 6).toFixed(1) + '" y="' + barY.toFixed(1) + '" width="12" height="' + Math.max(barH, 1).toFixed(1) + '"/>';
+			}
 		}
-		var fDaily = healthMoodDaily(fts, fval);
-		for (var fg = 0; fg < fDaily.length; fg++) {
-			var cx = x(fDaily[fg].t), vy = yValence(fDaily[fg].avg);
-			var barY = Math.min(vy, zeroY), barH = Math.abs(vy - zeroY);
-			svg += '<rect class="health_mood_valence_bar" x="' + (cx - 6).toFixed(1) + '" y="' + barY.toFixed(1) + '" width="12" height="' + Math.max(barH, 1).toFixed(1) + '"/>';
+		if (hasCoding) {
+			var codingPts = [];
+			for (var cp = 0; cp < cts.length; cp++) { codingPts.push(x(cts[cp]).toFixed(1) + ',' + yValence(cval[cp]).toFixed(1)); }
+			if (codingPts.length > 1) { svg += '<polyline class="health_mood_coding_line" points="' + codingPts.join(' ') + '"/>'; }
+			for (var cd = 0; cd < codingPts.length; cd++) {
+				var cq = codingPts[cd].split(',');
+				svg += '<circle class="health_mood_coding_dot" cx="' + cq[0] + '" cy="' + cq[1] + '" r="2.5"/>';
+			}
 		}
 	}
 	svg += '</svg>';
@@ -393,8 +431,11 @@ function healthRenderMood() {
 		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_voice"></span>' + healthEsc(healthT('Voice energy')) + '</span>';
 		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_avg"></span>' + healthEsc(healthT('Daily energy average')) + '</span>';
 	}
-	if (hasValence) {
+	if (hasWords) {
 		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_valence"></span>' + healthEsc(healthT("Words' valence")) + '</span>';
+	}
+	if (hasCoding) {
+		legend += '<span class="health_mood_key"><span class="health_mood_swatch health_mood_swatch_coding"></span>' + healthEsc(healthT('Work (coding)')) + '</span>';
 	}
 	legend += '</div>';
 	box.html(svg + legend);
@@ -944,6 +985,12 @@ $(document).on('change', '#health_prosody_sources', function() {
 
 $(document).on('change', '#health_initiative_voice', function() {
 	healthWellnessPost({ op: 'initiative_voice', value: $(this).is(':checked') ? 'on' : 'off' });
+});
+
+// The coding agent's reading is opt-in; the server stores it house-wide and the
+// worker checks it before it writes a feeling.
+$(document).on('change', '#health_coding_feel', function() {
+	healthWellnessPost({ op: 'coding_feel', value: $(this).is(':checked') ? 'on' : 'off' });
 });
 
 // The person's machine choice for the once-a-day hint. The server normalises the

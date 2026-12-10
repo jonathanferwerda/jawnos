@@ -244,7 +244,7 @@ sub health_feel_write {
 	my $intensity = _feel_clamp($p->{'intensity'}, 0, 100, 60);
 	my $polarity = _feel_clamp($p->{'polarity'}, 0, 100, 50);
 	my $source = lc(_feel_text($p->{'source'} // 'self', 20));
-	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody)$/;
+	$source = 'self' unless $source =~ /^(?:self|voice|guide|associate|prosody|coding)$/;
 	my $notes = _feel_text($p->{'notes'} // $words, 500);
 	my $subject = health_person_app(&subs::unformat_name($p->{'person'} // ''));
 	$subject = health_subject() unless length $subject;
@@ -269,6 +269,20 @@ sub health_feel_write {
 		$intensity_source = 'prosody';
 	}
 	my $now = &subs::rightNow();
+
+	# A derived reading may carry a bounded set of signals (a coding session's
+	# follow-ups and outcome, say) beside the feeling, the same way a spoken one
+	# carries prosody. Never a raw sentence: a short scalar per named signal.
+	my %signals;
+	if (ref $p->{'signals'} eq 'HASH') {
+		my $seen = 0;
+		for my $key ( sort keys %{ $p->{'signals'} } ) {
+			next unless defined $p->{'signals'}{$key} && !ref $p->{'signals'}{$key};
+			next unless $key =~ /^[a-z][a-z0-9_]{0,30}$/;
+			$signals{$key} = substr("$p->{'signals'}{$key}", 0, 120);
+			last if ++$seen >= 12;
+		}
+	}
 
 	# Every feeling is its own app with pos=feel, the same shape the hand-recorded
 	# feelings take; the next write derives pos from that setting too.
@@ -301,6 +315,7 @@ sub health_feel_write {
 					speaking_rate => 0 + ($prosody->{'speaking_rate'} || 0),
 					voiced => 0 + ($prosody->{'voiced'} || 0),
 				}) : ()),
+				(%signals ? (signals => \%signals) : ()),
 			}),
 		});
 	};
@@ -328,6 +343,145 @@ sub health_feel_write {
 			source => $source, person => $subject, timestamp => 0 + $now,
 		},
 	};
+}
+
+# --- a reading from the coding agent -----------------------------------------
+# The IDE's Agent mode is a daily surface, so its work is a fourth input to the
+# person's mood. The reading is derived from the person's own follow-up turns
+# (never the task text, never the agent's reply) and the run's outcome, then
+# written as one source=coding feeling per conversation per day. Off unless the
+# person turns the source on. It is a reading, not a diagnosis.
+
+my $CODING_FEEL_MAX_FOLLOWUPS = 24;
+my $CODING_FEEL_DAY_MAX = 50;
+
+# The source switch. Absent reads off: a new input never starts reading a person
+# without them choosing it.
+sub health_coding_feel_on {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel', device => 'all' }) };
+	return (defined $raw && !ref $raw && $raw eq 'on') ? 1 : 0;
+}
+
+# The pure read: the conversation's messages and the run's outcome in, a feeling
+# hash or {} out. Only follow-up turns count for tone; the first turn is the
+# task, and a task that says "fix the broken build" is not the person feeling
+# broken. The outcome only moves the magnitude, never invents a tone.
+sub _coding_feel_derive {
+	my ($messages, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$messages = [] unless ref $messages eq 'ARRAY';
+	my @user = grep {
+		ref $_ eq 'HASH' && ($_->{'role'} // '') eq 'user'
+			&& defined $_->{'content'} && !ref $_->{'content'} && length "$_->{'content'}"
+	} @$messages;
+	my @reaction = @user > 1
+		? map { "$_->{'content'}" } @user[ 1 .. ($#user < $CODING_FEEL_MAX_FOLLOWUPS ? $#user : $CODING_FEEL_MAX_FOLLOWUPS) ]
+		: ();
+	my $followups = scalar @reaction;
+	return {} unless $followups;
+	my $text = lc join(' ', @reaction);
+	my $frustration = 0;
+	$frustration++ while $text =~ /\b(still|again|not working|doesn't work|didn't work|not fixed|didn't fix|same (?:thing|problem|error)|wrong|ugh|annoyed|frustrated|stuck)\b/g;
+	my $praise = 0;
+	$praise++ while $text =~ /\b(thanks|thank you|perfect|great|nice|works|worked|fixed|love it|brilliant|excellent|appreciate)\b/g;
+	my $net = $praise - $frustration;
+	return {} unless $net;
+	my $failed = $opts->{'failed'} ? 1 : 0;
+	my $ok = $opts->{'ok'} ? 1 : 0;
+	my $hour = $opts->{'hour'};
+	$hour = (localtime())[2] unless defined $hour && "$hour" =~ /^\d+$/;
+	$hour = int($hour);
+	my $polarity = 50 + 12 * $net;
+	my $intensity = 45 + 6 * abs($net);
+	# A failed run deepens a bad read and a clean finish warms a good one; neither
+	# can turn a neutral follow-up into a feeling.
+	if ($failed && $net < 0) { $polarity -= 4; $intensity += 4; }
+	if ($ok && $net > 0) { $polarity += 2; $intensity += 2; }
+	$intensity -= 5 if $hour >= 22 || $hour < 6;
+	$polarity = 0 if $polarity < 0;
+	$polarity = 100 if $polarity > 100;
+	$intensity = 0 if $intensity < 0;
+	$intensity = 100 if $intensity > 100;
+	return {
+		feeling => $net > 0 ? 'relieved' : 'frustrated',
+		intensity => int($intensity),
+		polarity => int($polarity),
+		followups => $followups,
+		frustration => $frustration,
+		praise => $praise,
+		failed => $failed,
+		ok => $ok,
+		hour => $hour,
+	};
+}
+
+my $coding_feel_day_map = sub {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel_day', device => 'all' }) };
+	my $map = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	return ref $map eq 'HASH' ? $map : {};
+};
+
+sub _coding_feel_day_taken {
+	my ($conversation, $day) = @_;
+	my $map = $coding_feel_day_map->();
+	return (($map->{$conversation} // '') eq (defined $day ? "$day" : '')) ? 1 : 0;
+}
+
+sub _coding_feel_day_mark {
+	my ($conversation, $day) = @_;
+	my $map = $coding_feel_day_map->();
+	$map->{$conversation} = "$day";
+	my @keys = sort { ($map->{$b} // '') cmp ($map->{$a} // '') } keys %$map;
+	splice(@keys, $CODING_FEEL_DAY_MAX) if @keys > $CODING_FEEL_DAY_MAX;
+	my %keep = map { $_ => $map->{$_} } @keys;
+	my $json = eval { encode_json(\%keep) };
+	eval { &subs::setting_setter({ app => 'health', setting => 'coding_feel_day', device => 'all', value => $json }) } if defined $json;
+	return 1;
+}
+
+# One reading per conversation per day, when the source is on and the person's
+# own words carry a tone. A neutral run does not spend the day, so a later
+# reaction can still be read. Everything is guarded and returns a hash.
+sub health_coding_feel {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, skipped => 'off' } unless &health_coding_feel_on();
+	my $conversation = (defined $opts->{'conversation'} && !ref $opts->{'conversation'}) ? "$opts->{'conversation'}" : '';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	my $now = $opts->{'now'};
+	$now = &subs::rightNow() unless defined $now && "$now" =~ /^\d+$/;
+	my $day = (defined $opts->{'day'} && !ref $opts->{'day'} && length "$opts->{'day'}")
+		? "$opts->{'day'}" : &subs::day_key($now);
+	return { ok => 0, skipped => 'read' } if &_coding_feel_day_taken($conversation, $day);
+	my $hour = (localtime(int($now / 1000)))[2];
+	my $read = &_coding_feel_derive($opts->{'messages'}, {
+		failed => $opts->{'failed'}, ok => $opts->{'ok'}, hour => $hour,
+	});
+	return { ok => 0, skipped => 'neutral' } unless ref $read eq 'HASH' && length($read->{'feeling'} // '');
+	my $subject = &health_subject();
+	my $reason = 'coding: ' . $read->{'feeling'} . ' after ' . $read->{'followups'} . ' follow-up(s)';
+	my $r = eval {
+		&health_feel_write(&subs::controller_builder(), {
+			feeling => $read->{'feeling'},
+			person => $subject,
+			subtype => 'emotional',
+			intensity => $read->{'intensity'},
+			polarity => $read->{'polarity'},
+			notes => $reason,
+			source => 'coding',
+			signals => {
+				followups => $read->{'followups'},
+				frustration => $read->{'frustration'},
+				praise => $read->{'praise'},
+				outcome => $read->{'failed'} ? 'failed' : 'finished',
+				hour => $read->{'hour'},
+			},
+		});
+	};
+	return { ok => 0, skipped => 'write failed' } unless ref $r eq 'HASH' && $r->{'ok'};
+	&_coding_feel_day_mark($conversation, $day);
+	return { ok => 1, feeling => $read->{'feeling'}, appointment => $r->{'appointment'} };
 }
 
 my $PROSODY_LOG_MAX = 240;

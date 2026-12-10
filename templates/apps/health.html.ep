@@ -190,6 +190,9 @@
 #health .health_mood_swatch_voice { background: #2b6; }
 #health .health_mood_swatch_avg { background: #2b6; opacity: 0.6; border-radius: 50%; }
 #health .health_mood_swatch_valence { background: #7a4bd0; }
+#health .health_mood_coding_line { fill: none; stroke: #c98a2b; stroke-width: 1.8; opacity: 0.85; stroke-dasharray: 4 3; }
+#health .health_mood_coding_dot { fill: #c98a2b; }
+#health .health_mood_swatch_coding { background: #c98a2b; }
 #health .health_source_pick { display: flex; flex-direction: column; gap: 4px; font-size: 12px; margin: 8px 0 4px; }
 #health .health_source_pick select { min-height: 96px; font: inherit; font-size: 13px; padding: 4px 6px; border-radius: 8px; border: 1px solid var(--line, rgba(0,0,0,0.3)); background: var(--panel-2); color: inherit; }
 #health .health_source_toggle { display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 4px; }
@@ -433,6 +436,10 @@
 			<input type="checkbox" id="health_initiative_voice"<% if ($initiative_voice) { %> checked<% } %>>
 			<%= &subs::ui('Speak the rest hint') %>
 		</label>
+		<label class="health_source_toggle" for="health_coding_feel">
+			<input type="checkbox" id="health_coding_feel"<% if ($coding_feel) { %> checked<% } %>>
+			<%= &subs::ui('Read my mood from the coding agent') %>
+		</label>
 		<div class="health_source_pick">
 			<span class="health_note"><%= &subs::ui('Unprompted lines a day') %>: <span id="health_initiative_budget"><%= ref $initiative_budget eq 'HASH' ? $initiative_budget->{daily} : 1 %></span></span>
 			<button type="button" class="health_action" id="health_initiative_more"><%= &subs::ui('More like this') %></button>
@@ -601,6 +608,7 @@
 %>
 	<script type="application/json" id="health_feel_week"><%== $feel_json %></script>
 <% } } %>
+	<script type="application/json" id="health_feel_coding"><%== encode_json($feel_coding || []) %></script>
 <% if ($logic_view && $logic_view->{ok} && @{ $logic_view->{text} || [] }) {
 		my $logic_json = encode_json($logic_view);
 		$logic_json =~ s{<}{\\u003c}g;

@@ -1797,6 +1797,24 @@ sub coding_run_job {
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $conversation);
+	# A finished or failed run is the moment the work can be read as a feeling. It
+	# is off unless the person turned the source on, and it never reads the code:
+	# only the person's follow-up words and the outcome. Guarded: a mood failure
+	# must never take the worker down after its work is done.
+	eval {
+		require JawnOS::Domain::Feel unless defined &subs::health_coding_feel;
+		# The transcript was just saved, so reload it here rather than reach into
+		# the loop's own scope; the person's follow-up turns are the tone.
+		my $thread = eval { &Manager::coding_conversation_load($conversation) };
+		$thread = [] unless ref $thread eq 'ARRAY';
+		&subs::health_coding_feel({
+			conversation => $conversation,
+			messages => $thread,
+			ok => (length $error ? 0 : 1),
+			failed => (length $error ? 1 : 0),
+			now => &subs::rightNow(),
+		});
+	};
 	if (length $error) { $job->fail($error); return }
 	$job->finish({ conversation => $conversation, version => $state->{'version'} });
 	return;

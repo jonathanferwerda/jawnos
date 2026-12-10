@@ -76,6 +76,8 @@ my $body = {
 	persona_doing => 'Reading the week.',
 	persona_grants => [],
 	persona_principal => 'jon_ferwerda',
+	coding_feel => 0,
+	feel_coding => [],
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
 };
 

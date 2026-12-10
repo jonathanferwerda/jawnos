@@ -1,0 +1,216 @@
+# tests-for: lib/JawnOS/Domain/Feel.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_health_app.pm templates/apps/health.html.ep public/js/manager/health.js perl/help/topics_apps.pl
+# covers:    The coding agent as a fourth affect input. The pure read only
+#            counts follow-up turns (never the task text) and only writes a
+#            feeling when the person's words carry a tone; the outcome moves the
+#            magnitude, never invents a tone. One source=coding feeling per
+#            conversation per day, off by default, with its signals on the data.
+#            The write seam accepts the coding source and merges the signals.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use JSON::PP ();
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+require "$root/lib/JawnOS/Domain/Feel.pm";
+
+# ---------------------------------------------------------------- the pure read
+
+my $task = 'fix the broken login build';
+
+my $task_only = subs::_coding_feel_derive([ { role => 'user', content => $task } ], { failed => 1, hour => 14 });
+is_deeply($task_only, {}, 'a first task is not a reading, even when it says broken');
+
+my $neutral = subs::_coding_feel_derive([
+	{ role => 'user', content => $task },
+	{ role => 'assistant', content => 'I changed the renderer.' },
+	{ role => 'user', content => 'also add a test for the empty case' },
+], { ok => 1, hour => 14 });
+is_deeply($neutral, {}, 'a neutral follow-up is not a feeling');
+
+my $angry = subs::_coding_feel_derive([
+	{ role => 'user', content => $task },
+	{ role => 'assistant', content => 'I changed the renderer.' },
+	{ role => 'user', content => 'still not working, ugh' },
+], { failed => 1, hour => 14 });
+is($angry->{'feeling'}, 'frustrated', 'a frustrated follow-up reads as frustrated');
+cmp_ok($angry->{'polarity'}, '<', 50, 'the frustration lands below neutral');
+cmp_ok($angry->{'intensity'}, '>', 45, 'the frustration is more than the base intensity');
+is($angry->{'followups'}, 1, 'one follow-up is counted');
+	is($angry->{'frustration'}, 3, 'each frustration phrase is counted');
+is($angry->{'failed'}, 1, 'the failed outcome is carried');
+
+my $praise = subs::_coding_feel_derive([
+	{ role => 'user', content => $task },
+	{ role => 'user', content => 'thanks, perfect' },
+], { ok => 1, hour => 14 });
+is($praise->{'feeling'}, 'relieved', 'praise reads as relieved');
+cmp_ok($praise->{'polarity'}, '>', 50, 'the praise lands above neutral');
+	is($praise->{'praise'}, 2, 'each praise phrase is counted');
+
+# The outcome deepens a bad read but cannot create one.
+my $angry_ok = subs::_coding_feel_derive([
+	{ role => 'user', content => $task },
+	{ role => 'user', content => 'still not working, ugh' },
+], { ok => 1, hour => 14 });
+cmp_ok($angry->{'polarity'}, '<', $angry_ok->{'polarity'}, 'a failed run deepens a negative read');
+
+# A late hour lowers the intensity, never the valence.
+my $late = subs::_coding_feel_derive([
+	{ role => 'user', content => $task },
+	{ role => 'user', content => 'still not working, ugh' },
+], { failed => 1, hour => 23 });
+cmp_ok($late->{'intensity'}, '<', $angry->{'intensity'}, 'a late hour quiets the intensity');
+is($late->{'polarity'}, $angry->{'polarity'}, 'a late hour leaves the valence alone');
+
+# ---------------------------------------------------------------- the switch + write
+
+my %SETTINGS;
+sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
+
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub {
+		my ($a) = @_;
+		return $SETTINGS{ setting_key($a->{'app'}, $a->{'setting'}) };
+	};
+	local *subs::setting_setter = sub {
+		my ($a) = @_;
+		$SETTINGS{ setting_key($a->{'app'}, $a->{'setting'}) } = $a->{'value'};
+		return 1;
+	};
+	local *subs::rightNow = sub { 1_700_000_000_000 };
+	local *subs::day_key = sub { '2026-12-10' };
+	local *subs::health_subject = sub { 'jon' };
+	local *subs::controller_builder = sub { undef };
+
+	is(subs::health_coding_feel_on(), 0, 'the coding source is off by default');
+
+	# Off: nothing is read or written.
+	my $off = subs::health_coding_feel({
+		conversation => 'ide_1',
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'still not working, ugh' } ],
+		failed => 1,
+	});
+	is($off->{'skipped'}, 'off', 'an off source is skipped');
+	is($SETTINGS{ setting_key('health', 'coding_feel_day') }, undef, 'and spends no day');
+
+	$SETTINGS{ setting_key('health', 'coding_feel') } = 'on';
+	is(subs::health_coding_feel_on(), 1, 'the switch turns the source on');
+
+	# On but neutral: no write, and the day is not spent.
+	my $neutral_write = subs::health_coding_feel({
+		conversation => 'ide_1',
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'also add a test' } ],
+		ok => 1,
+	});
+	is($neutral_write->{'skipped'}, 'neutral', 'a neutral follow-up writes nothing');
+	is($SETTINGS{ setting_key('health', 'coding_feel_day') }, undef, 'a neutral run spends no day');
+
+	# On and frustrated: one write, then the day is spent.
+	my $captured;
+	local *subs::health_feel_write = sub {
+		my ($c, $p) = @_;
+		$captured = $p;
+		return { ok => 1, appointment => { uuid => 'appt1', source => 'coding' } };
+	};
+	my $wrote = subs::health_coding_feel({
+		conversation => 'ide_1',
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'still not working, ugh' } ],
+		failed => 1,
+	});
+	ok($wrote->{'ok'}, 'a frustrated follow-up writes a feeling');
+	is($wrote->{'feeling'}, 'frustrated', 'the written feeling is the read one');
+	is(ref $captured, 'HASH', 'the write reaches the feeling writer');
+	is($captured->{'source'}, 'coding', 'the write is a coding source');
+	is($captured->{'person'}, 'jon', 'the write is attributed to the person');
+	is($captured->{'signals'}{'followups'}, 1, 'the signals carry the follow-up count');
+	is($captured->{'signals'}{'outcome'}, 'failed', 'the signals carry the outcome');
+	ok(length($SETTINGS{ setting_key('health', 'coding_feel_day') }), 'the day is marked');
+
+	my $again = subs::health_coding_feel({
+		conversation => 'ide_1',
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'still not working, ugh' } ],
+		failed => 1,
+	});
+	is($again->{'skipped'}, 'read', 'a second run the same day is not read again');
+
+	# Another conversation still has its own day.
+	my $other = subs::health_coding_feel({
+		conversation => 'ide_2',
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'thanks, perfect' } ],
+		ok => 1,
+	});
+	ok($other->{'ok'}, 'a second conversation is read on the same day');
+	is($other->{'feeling'}, 'relieved', 'the second conversation reads its own tone');
+}
+
+# ------------------------------------------------- the write seam: source + signals
+
+{
+	no warnings 'redefine';
+	my $captured;
+	local *subs::setting_grabber = sub { return undef };
+	local *subs::setting_setter = sub { return 1 };
+	local *subs::rightNow = sub { 1_700_000_000_000 };
+	local *subs::random_string_creator = sub { 'r1' };
+	local *subs::health_subject = sub { 'jon' };
+	local *Manager::appointment_writer = sub {
+		my ($c, $row) = @_;
+		$captured = $row;
+		return { uuid => 'appt_coding' };
+	};
+	my $r = subs::health_feel_write(undef, {
+		feeling => 'frustrated',
+		intensity => 61,
+		polarity => 38,
+		source => 'coding',
+		signals => { followups => 2, frustration => 1, outcome => 'failed', hour => 14 },
+	});
+	ok($r->{'ok'}, 'the writer accepts a coding feeling');
+	is($captured->{'source'}, 'coding', 'the appointment keeps the coding source');
+	my $data = JSON::PP::decode_json($captured->{'data'});
+	is($data->{'source'}, 'coding', 'the data keeps the coding source');
+	is($data->{'signals'}{'followups'}, 2, 'the data carries the signals');
+	is($data->{'signals'}{'outcome'}, 'failed', 'and the outcome');
+	unlike($captured->{'notes'}, qr/still not working/, 'the raw follow-up text is not stored');
+}
+
+# ---------------------------------------------------------------- loader
+
+unless (defined &subs::provides) { require JawnOS::Domain::Loader }
+for my $sub (qw(health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark)) {
+	ok(subs::provides($sub), "$sub is registered in the domain loader");
+}
+
+# ---------------------------------------------------------------- the wiring
+
+use File::Slurp qw(read_file);
+my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
+like($coding_src, qr/health_coding_feel\(\{/, 'the run reads a feeling when it ends');
+like($coding_src, qr/conversation => \$conversation/, 'the read names the conversation');
+
+my $controller_src = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
+like($controller_src, qr/\$op eq 'coding_feel'/, 'the controller saves the source switch');
+like($controller_src, qr/feel_coding =>/, 'the controller builds the coding chart lane');
+like($controller_src, qr/sub _health_feel_coding/, 'the controller reads source=coding rows');
+
+my $template_src = read_file("$root/templates/apps/health.html.ep");
+like($template_src, qr/id="health_coding_feel"/, 'the Mood panel draws the switch');
+like($template_src, qr/id="health_feel_coding"/, 'the page emits the coding series');
+like($template_src, qr/health_mood_coding_line/, 'the chart styles the coding line');
+
+my $js_src = read_file("$root/public/js/manager/health.js");
+like($js_src, qr/function healthLoadFeelCoding/, 'the page loads the coding series');
+like($js_src, qr/health_mood_coding_line/, 'the chart draws the coding line');
+like($js_src, qr/#health_coding_feel/, 'the switch posts its value');
+
+my $help_src = read_file("$root/perl/help/topics_apps.pl");
+like($help_src, qr/Read my mood from the coding agent/, 'the help topic explains the switch');
+
+done_testing();
