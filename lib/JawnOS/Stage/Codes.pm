@@ -768,8 +768,11 @@ sub _resolve_blaster {
 # Build and store one NEC sequence per picked button. The saved/error lists are
 # the import report; `stored` names the remote each button was written as, keyed
 # by the button's own name, so a caller can build a capability -> remote map.
+# `$name_for`, when given, decides the name written (setup namespaces it by
+# brand); without it the button's own name is used, the raw import.
 sub _save_buttons {
-	my ($endpoint, $picked) = @_;
+	my ($endpoint, $picked, $name_for) = @_;
+	$name_for = sub { $_[0]->{'name'} } unless ref $name_for eq 'CODE';
 	my $pin = $endpoint->{'pins'}->[0];
 	my (@saved, @errors, %stored);
 	for my $button ( @{$picked} ) {
@@ -777,16 +780,17 @@ sub _save_buttons {
 			$button->{'address'}, $button->{'command'},
 			$button->{'bits'} // 32, $button->{'repeats'} // 1,
 		);
+		my $write_name = $name_for->($button);
 		my $added = &subs::remote_store_add({
 			'edt'     => $endpoint->{'edt'},
 			'chip_id' => $endpoint->{'chip_id'},
 			'pin'     => $pin,
 			'seq'     => $seq,
-			'name'    => $button->{'name'},
+			'name'    => $write_name,
 		});
 		$added = {} unless ref $added eq 'HASH';
 		if ($added->{'ok'}) {
-			my $name = _text($added->{'name'}) || $button->{'name'};
+			my $name = _text($added->{'name'}) || $write_name;
 			push @saved, $name;
 			my $key = _text($button->{'name'});
 			$stored{$key} = $name if length $key;
@@ -800,7 +804,9 @@ sub _save_buttons {
 
 # Save the chosen buttons on one endpoint as named remotes. The NEC sequence is
 # the same frame the watch's firmware sends, so a library code, a typed code
-# chart value and a learned capture all replay through the same send path.
+# chart value and a learned capture all replay through the same send path. This
+# is the raw import and keeps the source's own names (`Power`, `Volume Up`);
+# `stage_code_setup` namespaces its names by brand so two remotes coexist.
 sub stage_code_import {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
@@ -891,7 +897,8 @@ sub _map_key {
 # blaster, then record the capability -> remote map on a Stage device (merging a
 # named device's existing map). This is the backend behind "Set up this remote":
 # a brand, a source or a type resolves without the person picking code by code,
-# and a scene's `input => hdmi1` finds the imported HDMI 1 code.
+# and a scene's `input => hdmi1` finds the imported HDMI 1 code. Stored names are
+# namespaced by brand (`Sony Power`) because one watch serves every device.
 sub stage_code_setup {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
@@ -934,7 +941,21 @@ sub stage_code_setup {
 		};
 	}
 
-	my ($saved, $errors, $stored) = _save_buttons($endpoint, $chosen);
+	# One watch serves every device, and a stored remote is keyed by its name, so
+	# a bare `Power` from a Sony would overwrite the Toshiba's. Namespace each
+	# stored name by the source's brand, falling back to the model then `Remote`.
+	my $namespace = _text($source->{'brand'});
+	$namespace = _text($source->{'model'}) unless length $namespace;
+	$namespace = 'Remote' unless length $namespace;
+	my $stored_label = sub {
+		my ($button) = @_;
+		my $label = _text($button->{'label'}) || _text($button->{'name'});
+		return '' unless length $label;
+		return $label if $label =~ /^\s*\Q$namespace\E\b/i;
+		return "$namespace $label";
+	};
+
+	my ($saved, $errors, $stored) = _save_buttons($endpoint, $chosen, $stored_label);
 	unless (scalar @{$saved}) {
 		return {
 			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source_id,
@@ -959,12 +980,16 @@ sub stage_code_setup {
 		next unless ref $button eq 'HASH';
 		my $label = _text($button->{'label'}) || _text($button->{'name'});
 		next unless length $label;
-		my ($prefix, $rest) = $label =~ /^\s*(HDMI|AV|Input|Source|TV)\s*(.+?)\s*$/i;
-		next unless defined $prefix && defined $rest;
+		my ($family, $rest) = $label =~ /^\s*(HDMI|AV|Input|Source|TV)\s*(.+?)\s*$/i;
+		next unless defined $family && defined $rest;
 		(my $tail = lc $rest) =~ s/[^a-z0-9]+//g;
 		next unless length $tail;
-		my $value = _text($button->{'name'}) || $label;
-		$map{ 'input_' . lc($prefix) . $tail } = $value;
+		my $button_name = _text($button->{'name'});
+		my $value = (length $button_name && defined $stored->{$button_name} && length $stored->{$button_name})
+			? $stored->{$button_name}
+			: $stored_label->($button);
+		next unless length $value;
+		$map{ 'input_' . lc($family) . $tail } = $value;
 	}
 
 	my $brand = _text($source->{'brand'});
@@ -988,10 +1013,14 @@ sub stage_code_setup {
 	}
 
 	my @buttons = map {
+		my $name = _text($_->{'name'});
 		{
-			'name'      => _text($_->{'name'}),
-			'label'     => _text($_->{'label'}) || _text($_->{'name'}),
+			'name'      => $name,
+			'label'     => _text($_->{'label'}) || $name,
 			'canonical' => $_->{'canonical'} ? 1 : 0,
+			'stored'    => (length $name && defined $stored->{$name} && length $stored->{$name})
+				? $stored->{$name}
+				: $stored_label->($_),
 		}
 	} @{$chosen};
 

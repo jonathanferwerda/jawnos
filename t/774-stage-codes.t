@@ -255,21 +255,25 @@ my @setup_buttons = (
 	is($setup->{'device'}, 'Living Room TV', 'the named device is reported');
 
 	my $map = $setup->{'map'} || {};
-	is($map->{'power'}, 'Power', 'Power maps to its stored remote');
-	is($map->{'volume_up'}, 'Volume Up', 'Volume Up maps to its stored remote');
-	is($map->{'temp_up'}, 'Temp Up', 'Temp Up maps to its stored remote');
-	is($map->{'mode'}, 'Mode', 'Mode maps to its stored remote');
-	is($map->{'input_hdmi1'}, 'HDMI 1', 'an HDMI 1 source button adds the input_hdmi1 key');
+	is($map->{'power'}, 'Acme Power', 'Power maps to the brand-namespaced remote');
+	is($map->{'volume_up'}, 'Acme Volume Up', 'Volume Up maps to the brand-namespaced remote');
+	is($map->{'temp_up'}, 'Acme Temp Up', 'Temp Up maps to the brand-namespaced remote');
+	is($map->{'mode'}, 'Acme Mode', 'Mode maps to the brand-namespaced remote');
+	is($map->{'input_hdmi1'}, 'Acme HDMI 1', 'an HDMI 1 source button adds the namespaced input_hdmi1 key');
 	ok(!exists $map->{'hdmi_1'}, 'the non-canonical HDMI button is not imported');
+	is($setup->{'saved'}[0], 'Acme Power', 'the saved list carries the namespaced name');
+	my ($power_button) = grep { $_->{'name'} eq 'Power' } @{ $setup->{'buttons'} || [] };
+	ok($power_button, 'the buttons list keeps the source name');
+	is($power_button->{'stored'}, 'Acme Power', 'and adds the namespaced stored name');
 
 	ok($device, 'the device was saved');
 	is($device->{'name'}, 'Living Room TV', 'under its own name');
 	is($device->{'brand'}, 'Acme', 'with the inferred brand');
 	is($device->{'skin'}, 'heatpump', 'and skin');
 	my $remotes = $device->{'remotes'} || {};
-	is($remotes->{'power'}, 'Power', 'the new source wins on a key it provides');
+	is($remotes->{'power'}, 'Acme Power', 'the new source wins on a key it provides');
 	is($remotes->{'mute'}, 'Old Mute', 'a key the source does not provide is kept');
-	is($remotes->{'input_hdmi1'}, 'HDMI 1', 'the input key rides in the saved remotes');
+	is($remotes->{'input_hdmi1'}, 'Acme HDMI 1', 'the input key rides in the saved remotes');
 }
 
 # `names` narrows the probable set.
@@ -292,7 +296,7 @@ my @setup_buttons = (
 	});
 	ok($setup->{'ok'}, 'a names list still sets up the remote');
 	is($setup->{'added'}, 1, 'and imports only the named button');
-	is_deeply($setup->{'map'}, { power => 'Power', input_hdmi1 => 'HDMI 1' },
+	is_deeply($setup->{'map'}, { power => 'Acme Power', input_hdmi1 => 'Acme HDMI 1' },
 		'the map is the named button plus the source input keys');
 }
 
@@ -317,6 +321,42 @@ my @setup_buttons = (
 	is($refused->{'error'},
 		'that source has no buttons the handset knows; Add all imports every code',
 		'and says why');
+}
+
+# Two brands on one emitter: the stored names are namespaced, so a Sony setup
+# does not overwrite the Toshiba's Power.
+{
+	my %store;
+	my $endpoint = {
+		id => 'pico', kind => 'blaster', configured => 1,
+		edt => 'edt', chip_id => 'chip', pins => [17],
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub { return $endpoint };
+	local *subs::remote_store_add = sub {
+		my ($data) = @_;
+		$store{ $data->{'name'} } = $data->{'seq'};
+		return { ok => 1, name => $data->{'name'} };
+	};
+	for my $brand (qw(Sony Toshiba)) {
+		my $current = $brand;
+		local *JawnOS::Stage::Codes::stage_code_source = sub {
+			return {
+				ok => 1, uuid => 'src_' . lc($current), brand => $current, kind => 'TV',
+				buttons => [
+					{ name => 'Power', label => 'Power', canonical => 1, address => 64, command => 18, bits => 32, repeats => 1 },
+				],
+			};
+		};
+		my $setup = JawnOS::Stage::Codes::stage_code_setup({
+			endpoint => 'pico', source => 'src_' . lc($current),
+		});
+		ok($setup->{'ok'}, "the $current setup succeeds");
+		is($setup->{'map'}{'power'}, "$current Power", "$current Power is the mapped name");
+		is($setup->{'saved'}[0], "$current Power", "$current saves the namespaced name");
+	}
+	ok($store{'Sony Power'}, 'the Sony Power remote survives');
+	ok($store{'Toshiba Power'}, 'and the Toshiba Power remote survives beside it');
+	is(scalar keys %store, 2, 'two brands keep two distinct remotes on one endpoint');
 }
 
 # A refused device save keeps the import and reports the saved names.
