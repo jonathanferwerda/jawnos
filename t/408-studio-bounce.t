@@ -209,10 +209,39 @@ like($bounce, qr/function studioBounceEngineChannelSong\(ch\)/,
 my ($channel_song) = $bounce =~ /function studioBounceEngineChannelSong\(ch\) \{(.*?)\n\}/s;
 ok(defined $channel_song, 'the channel song builder is found');
 $channel_song = '' unless defined $channel_song;
-like($channel_song, qr/Number\(clip\.channel\) === channel/, 'only this channel\'s clips ride');
+like($channel_song, qr/studioBounceEngineFilterSong\(song, \[ch\], true\)/,
+	'the channel bounce narrows through the shared set filter, normalising');
 like($channel_song, qr/delete song\.drums;/, 'the drum chart does not print into one channel');
 like($channel_song, qr/delete song\.master;/, 'the master rack does not print into one channel');
 like($channel_song, qr/song\.gain = 0;/, 'no click prints into a printed channel take');
+
+# --- the shared set filter and the export builder -----------------------------
+my ($filter_song) = $bounce =~ /function studioBounceEngineFilterSong\(song, channels, normalize\) \{(.*?)\n\}/s;
+ok(defined $filter_song, 'the shared channel-set filter is found');
+$filter_song = '' unless defined $filter_song;
+like($filter_song, qr/keep\[n\] = true/, 'the filter builds its channel set');
+like($filter_song, qr/!!keep\[Number\(clip\.channel\)\]/, 'only clips on a kept channel ride');
+like($filter_song, qr/song\.clips\.forEach\(function \(clip\) \{ clip\.gain = 1; clip\.pan = 0; \}\)/,
+	'the bounce normalises clip gain and pan to unity/centre');
+like($filter_song, qr/synth_clips[\s\S]{0,300}!!keep\[Number\(clip\.channel\)\]/,
+	'synth clips filter to the same channel set');
+like($filter_song, qr/synth_clips\.clips\.forEach\(function \(clip\) \{ clip\.gain = 1; \}\)/,
+	'a normalised synth clip resets to unity gain');
+
+my ($export_song) = $bounce =~ /function studioBounceEngineSelectionSong\(channels, includeMaster\) \{(.*?)\n\}/s;
+ok(defined $export_song, 'the selection export song builder is found');
+$export_song = '' unless defined $export_song;
+like($export_song, qr/studioBounceEngineFilterSong\(song, channels, false\)/,
+	'the export narrows to the selected channels without normalising');
+unlike($export_song, qr/clip\.gain = 1/, 'the export never resets clip gain to unity');
+unlike($export_song, qr/clip\.pan = 0/, 'the export never recentres clip pan');
+like($export_song, qr/!clip\.stream/, 'a stream clip drops from the export song');
+like($export_song, qr/delete song\.synth_clips;/, 'no synth voice rides a selection export');
+like($export_song, qr/delete song\.drums;/, 'no drum chart rides a selection export');
+like($export_song, qr/delete song\.sends;/, 'no send rides a selection export');
+like($export_song, qr/song\.gain = 0;/, 'no click rides a selection export');
+like($export_song, qr/if \(!includeMaster\) \{[\s\S]{0,120}delete song\.master;[\s\S]{0,40}delete song\.master_values;/,
+	'the master rack rides a selection export only with the master box');
 
 like($sel, qr/await studioBounceEngineRender\(from, to - from, studioBounceEngineChannelSong\(ch\)\)/,
 	'the selection tries the engine per channel first');

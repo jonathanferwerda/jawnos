@@ -1,10 +1,13 @@
-# tests-for: public/js/manager/studio/12_export.js public/js/manager/studio/14_audio_file.js lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep t/351-studio-export.t
+# tests-for: public/js/manager/studio/12_export.js public/js/manager/studio/14_audio_file.js public/js/manager/studio/16_bounce.js public/js/manager/studio/17_tools.js lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm templates/studio/markup.html.ep t/351-studio-export.t
 # covers:    Studio's mix exporter: the Configure controls, the route row and
 #            its action, the three formats and the bit-rate clamp, the
 #            whole-song render through every output chain into the master rack
 #            (played out in node against the real client file), the one WAV
 #            upload, the appointment `file` record typed audio and named after
-#            the song, and ffmpeg's list argv.
+#            the song, and ffmpeg's list argv. Also the selection export's
+#            engine-first path: a set-filtered transport song at the plan's
+#            gain/pan/inserts with the master box mirrored, falling back to
+#            the browser whole-render slice unchanged.
 
 use strict;
 use warnings;
@@ -22,6 +25,8 @@ my $root = "$FindBin::Bin/..";
 my $markup = read_file("$root/templates/studio/markup.html.ep");
 my $export = read_file("$root/public/js/manager/studio/12_export.js");
 my $wav    = read_file("$root/public/js/manager/studio/14_audio_file.js");
+my $bounce_js = read_file("$root/public/js/manager/studio/16_bounce.js");
+my $tools  = read_file("$root/public/js/manager/studio/17_tools.js");
 my $code   = read_file("$root/lib/JawnOS/Controller/manager_misc9.pm");
 
 # --- the Configure controls --------------------------------------------------
@@ -166,6 +171,98 @@ like($export, qr/fetch\(engine\.src\)[\s\S]{0,200}new Blob\(\[await response\.ar
 like($export, qr/var wav = await studioExportEngineWav\(entries, includeMaster\);[\s\S]{0,120}if \(!wav\) \{[\s\S]{0,120}studioExportOffline\(entries, includeMaster\)/,
 	'the browser render runs only when the engine path yields nothing');
 like($export, qr/catch \(e\) \{ engine = null; \}/, 'a failed engine job falls back to the browser render');
+
+# --- the selection export goes through the engine first -----------------------
+# The semantic map at the change site names the browser graph it mirrors:
+# selected channels only, Out inserts with printed takes dry, fader and pan,
+# the mastering rack iff the master box is on, no sends/drums/synth/click.
+like($tools, qr/action_44032/, 'the selection export map names the server master field');
+like($tools, qr/read but unused server-side/, 'the map says the server only records the master box');
+like($tools, qr/engine strips\s*\n\/\/ reset at the seek/, 'the map carries the tails-at-the-start argument');
+unlike($tools, qr/Deliberately browser-only/, 'the selection export is no longer browser-only by design');
+
+like($tools, qr/async function studioSelectionExportEngineWav\(entries, sel, includeMaster\)/,
+	'the selection tries an engine render first');
+my ($sel_engine) = $tools =~ /async function studioSelectionExportEngineWav\(entries, sel, includeMaster\) \{(.*?)\n\}/s;
+ok(defined $sel_engine, 'the selection engine helper is found');
+$sel_engine = '' unless defined $sel_engine;
+like($sel_engine, qr/studioBounceEngineRender\(sel\.start, sel\.end - sel\.start,/,
+	'the engine renders exactly the selection span');
+like($sel_engine, qr/studioBounceEngineSelectionSong\(channels, includeMaster\)/,
+	'the selected channels and the master box ride the song builder');
+like($sel_engine, qr/fetch\(engine\.src\)[\s\S]{0,200}new Blob\(\[await response\.arrayBuffer\(\)\], \{ type: 'audio\/wav' \}\)/,
+	'the engine WAV is fetched back as the upload blob');
+like($sel_engine, qr/if \(e && e\.cancelled\) \{ throw e; \}/,
+	'a cancelled engine job does not fall back into a second render');
+like($sel_engine, qr/if \(!engine \|\| !engine\.src\) \{ return null; \}/,
+	'a refused or empty engine job yields the browser render');
+
+my ($sel_blocked) = $tools =~ /function studioSelectionExportEngineBlocked\(entries, sel, includeMaster\) \{(.*?)\n\}/s;
+ok(defined $sel_blocked, 'the browser-only guard is found');
+$sel_blocked = '' unless defined $sel_blocked;
+like($sel_blocked, qr/state != 'rec' && state != 'play' && state != 'loop'/,
+	'an unarmed selected channel stays on the browser path');
+like($sel_blocked, qr/c\.mute \|\| \(anySolo && !c\.solo\)/,
+	'a muted or solo-silenced selected channel stays on the browser path');
+like($sel_blocked, qr/studioSelectionEffectEngineBlocked\(ins\.name\)/,
+	'a live browser-only or Loop insert stays on the browser path');
+like($sel_blocked, qr/plan\.blocked > 0/,
+	'a blocked plan (a video take refuses the whole song) stays browser');
+like($sel_blocked, qr/clip\.fade_in[\s\S]{0,80}clip\.fade_out/,
+	'a baked crossfade stays on the browser path');
+like($sel_blocked, qr/liveInserts\[m\] && takes\.some/,
+	'effect audio begun before the selection stays browser, for its tail');
+like($sel_blocked, qr/masterLive && takes\.some/,
+	'mastered audio begun before the selection stays browser, for its tail');
+
+my ($sel_export) = $tools =~ /async function studioSelectionExport\(\) \{(.*?)\n\}/s;
+ok(defined $sel_export, 'the selection export is found');
+$sel_export = '' unless defined $sel_export;
+like($sel_export, qr/var wav = await studioSelectionExportEngineWav\(entries, sel, includeMaster\);[\s\S]{0,80}if \(!wav\) \{/,
+	'the engine WAV is tried before any browser render');
+like($sel_export, qr/if \(!wav\) \{[\s\S]{0,120}studioExportOffline\(entries, includeMaster\)/,
+	'the browser render runs only when the engine path yields nothing');
+like($sel_export, qr/studioSelectionSlice\(offline\.ctx, rendered, sel\.start, sel\.end\)/,
+	'the browser fallback still slices the whole-song render');
+like($sel_export, qr/var destination = \(take\.printed && input\.dry\) \? input\.dry : input\.input;/,
+	'the browser fallback still schedules a printed take dry');
+like($sel_export, qr/form\.append\('name', name \+ ' selection'\)/,
+	'the fallback posts under the same selection name');
+like($sel_export, qr/form\.append\('master', includeMaster \? '1' : '0'\)/,
+	'the master box still rides the POST either way');
+like($sel_export, qr/There are no takes in the selection to export\./,
+	'an empty selection still says so before any render');
+like($sel_export, qr/Selection attached\./, 'a finished selection export still says so');
+
+# The set filter lives with the bounce builder it generalizes. Export keeps
+# the plan's gain/pan/inserts; only the bounce normalizes to unity/centre.
+my ($filter_song) = $bounce_js =~ /function studioBounceEngineFilterSong\(song, channels, normalize\) \{(.*?)\n\}/s;
+ok(defined $filter_song, 'the shared channel-set filter is found');
+$filter_song = '' unless defined $filter_song;
+like($filter_song, qr/keep\[Number\(clip\.channel\)\]/,
+	'only clips on a kept channel ride the filtered song');
+like($filter_song, qr/if \(normalize\) \{\s*\n\s*song\.clips\.forEach\(function \(clip\) \{ clip\.gain = 1; clip\.pan = 0; \}\);/,
+	'unity/centre normalisation is gated to the bounce');
+my ($sel_song) = $bounce_js =~ /function studioBounceEngineSelectionSong\(channels, includeMaster\) \{(.*?)\n\}/s;
+ok(defined $sel_song, 'the selection export song builder is found');
+$sel_song = '' unless defined $sel_song;
+like($sel_song, qr/studioBounceEngineFilterSong\(song, channels, false\)/,
+	'the export filter keeps the plan gain/pan (no normalisation)');
+unlike($sel_song, qr/clip\.gain = 1/, 'the export builder never resets clip gain to unity');
+unlike($sel_song, qr/clip\.pan = 0/, 'the export builder never recentres clip pan');
+like($sel_song, qr/!clip\.stream/, 'a stream clip drops, as a video take drops in the browser');
+like($sel_song, qr/delete song\.synth_clips;/, 'synth voices do not ride a selection export');
+like($sel_song, qr/delete song\.drums;/, 'the drums chart does not ride a selection export');
+like($sel_song, qr/delete song\.sends;/, 'sends do not ride a selection export');
+like($sel_song, qr/song\.gain = 0;/, 'no click rides a selection export');
+like($sel_song, qr/if \(!includeMaster\) \{[\s\S]{0,120}delete song\.master;[\s\S]{0,40}delete song\.master_values;/,
+	'the master rack rides only when the master box is on');
+my ($chan_song) = $bounce_js =~ /function studioBounceEngineChannelSong\(ch\) \{(.*?)\n\}/s;
+ok(defined $chan_song, 'the channel bounce builder is still found');
+$chan_song = '' unless defined $chan_song;
+like($chan_song, qr/studioBounceEngineFilterSong\(song, \[ch\], true\)/,
+	'the selection bounce still filters with normalisation');
+
 like($export, qr/c\.outInserts\) \|\| \[\]/, 'a song without an output chain passes through');
 like($export, qr/studioMasterChain\(off\)/, 'the mastering rack is built on the offline context');
 like($export, qr/studioMasterSave\(\)/, 'the rack comes from the song, not a second copy');

@@ -554,12 +554,155 @@ function studioSelectionEntries(sel) {
 	});
 }
 
-// Deliberately browser-only, unlike the whole-mix export: this renders only
-// the selected channels and slices that render between sel.start and
-// sel.end. The engine bounce renders the full transport mix from its start
-// (strips reset at the seek), so it would print unselected channels and cut
-// the tails a whole-render slice keeps. Wiring it needs a multi-channel
-// filtered song builder, not the full-mix door the mix export uses.
+// Selection export semantics, mapped from the browser graph below
+// (studioExportOffline over studioSelectionEntries): only the selected
+// channels, each with its non-recording, non-video takes, through its Out
+// inserts (a printed take dry) into the fader gain and pan, then the
+// mastering rack iff the master box is on, else the destination. No sends,
+// drums kit, synth voices or click ride that graph. The `master` POST
+// field is read but unused server-side (action_44032): the rack is already
+// printed into the WAV, so the field only records the box. The engine path
+// mirrors this with a set-filtered transport song at the plan's gain/pan/
+// inserts (no bounce unity/centre normalisation), click gain 0, sends,
+// drums and synth dropped, stream clips dropped as video takes are, and
+// the rack kept iff the box is on. It renders exactly [sel.start, sel.end],
+// so both paths cut a tail at sel.end the same way; at sel.start the
+// engine seeks into overlapping clip audio, but an insert tail begun
+// before sel.start exists only in the whole-render slice (engine strips
+// reset at the seek), so effected pre-selection audio stays browser-only,
+// as do the other cases studioSelectionExportEngineBlocked names.
+
+// An insert the browser graph builds but the engine plan leaves out: a
+// browser-only effect (the Stereo Widener) or the Loop, which the engine
+// chain builder skips. An engine render would silently drop it.
+function studioSelectionEffectEngineBlocked(name) {
+	var word = String(name || '');
+	if (!word) { return false; }
+	if (typeof studioEffectBrowserOnly === 'function' && studioEffectBrowserOnly(word)) { return true; }
+	if (typeof studioEffectKind === 'function') {
+		var kind = studioEffectKind(word);
+		return kind === 'stereowidener' || kind === 'loop';
+	}
+	return word === 'stereowidener' || word === 'loop' || word === 'master_stereowidener';
+}
+
+function studioSelectionEntryLiveInsert(entry) {
+	var inserts = (entry && entry.c && entry.c.outInserts) || [];
+	return inserts.some(function (ins) { return ins && ins.name && !ins.bypassed; });
+}
+
+// True when the browser selection graph cannot be mirrored by a filtered
+// transport song, so the export must keep the browser render: a selected
+// channel the engine plan would skip or silence (not armed, muted, or
+// solo-silenced -- the browser prints it at its fader); a live browser-only
+// or Loop insert on a selected channel, or the browser-only master slot
+// when the rack is on; a blocked plan (a video or length-less take on any
+// armed channel refuses the whole transport song before any builder sees
+// it, where the browser simply skips that take); a crossfade the plan
+// would bake into a selected clip (the browser export applies none); or
+// effected/mastered audio begun before sel.start, whose tail the slice
+// keeps but a render starting at sel.start cannot (see the map above).
+function studioSelectionExportEngineBlocked(entries, sel, includeMaster) {
+	var start = Math.max(0, parseFloat(sel && sel.start) || 0);
+	var end = parseFloat(sel && sel.end) || 0;
+	var anySolo = (typeof studioAnySolo === 'function') ? studioAnySolo() : false;
+	var keep = {};
+	var liveInserts = [];
+	(entries || []).forEach(function (entry) {
+		if (entry && entry.channel) { keep[Number(entry.channel)] = true; }
+		liveInserts.push(studioSelectionEntryLiveInsert(entry));
+	});
+	for (var i = 0; i < (entries || []).length; i++) {
+		var entry0 = entries[i];
+		var c = (entry0 && entry0.c) || {};
+		var state = c.armed && c.armed.state;
+		if (state != 'rec' && state != 'play' && state != 'loop') { return true; }
+		if (c.mute || (anySolo && !c.solo)) { return true; }
+		var inserts = c.outInserts || [];
+		for (var j = 0; j < inserts.length; j++) {
+			var ins = inserts[j];
+			if (ins && ins.name && !ins.bypassed
+				&& studioSelectionEffectEngineBlocked(ins.name)) { return true; }
+		}
+	}
+	var masterLive = false;
+	if (includeMaster) {
+		var records = (typeof studioMasterSave === 'function') ? (studioMasterSave() || []) : [];
+		for (var k = 0; k < records.length; k++) {
+			var record = records[k];
+			if (!record || !record.name || record.on !== true) { continue; }
+			if (studioSelectionEffectEngineBlocked(record.name)) { return true; }
+			masterLive = true;
+		}
+	}
+	if (start > 0) {
+		for (var m = 0; m < (entries || []).length; m++) {
+			var entry1 = entries[m];
+			var takes = (entry1 && entry1.takes) || [];
+			var before = function (take) {
+				return take && !take.note_clip && take.status != 'recording'
+					&& (parseFloat(take.startTime) || 0) < start;
+			};
+			if (liveInserts[m] && takes.some(function (take) {
+				return before(take) && !take.printed;
+			})) { return true; }
+			if (masterLive && takes.some(before)) { return true; }
+		}
+	}
+	if (typeof studioEngineClipPlan === 'function') {
+		var plan = studioEngineClipPlan();
+		if (!plan || plan.blocked > 0) { return true; }
+		var clips = plan.clips || [];
+		for (var n = 0; n < clips.length; n++) {
+			var clip = clips[n];
+			if (!clip || !keep[Number(clip.channel)] || !((clip.fade_in || 0) > 0 || (clip.fade_out || 0) > 0)) { continue; }
+			var clipStart = parseFloat(clip.start) || 0;
+			var clipSpan = parseFloat(clip.duration) || 0;
+			var overlaps = clip.loop
+				? (clipStart < end)
+				: (clipStart < end && (clipStart + clipSpan) > start);
+			if (overlaps) { return true; }
+		}
+	}
+	return false;
+}
+
+// The selected span through the audio engine, or null when the engine
+// path cannot mirror the browser graph (no engine helpers, a blocked
+// case above, a song narrowed to no clips, or a refused/timed-out job):
+// the caller then takes the browser render unchanged and posts the same
+// WAV form either way. A user cancel is the one exception -- it throws
+// through, so a cancelled export does not fall back into a second render.
+async function studioSelectionExportEngineWav(entries, sel, includeMaster) {
+	if (typeof studioBounceEngineRender !== 'function'
+		|| typeof studioBounceEngineSelectionSong !== 'function') { return null; }
+	if (!sel || !(sel.end > sel.start)) { return null; }
+	var channels = (entries || []).map(function (entry) { return entry && entry.channel; })
+		.filter(function (ch) { return !!ch; });
+	if (!channels.length) { return null; }
+	try {
+		if (studioSelectionExportEngineBlocked(entries, sel, includeMaster)) { return null; }
+	}
+	catch (e) { return null; }
+	var engine = null;
+	try {
+		engine = await studioBounceEngineRender(sel.start, sel.end - sel.start,
+			studioBounceEngineSelectionSong(channels, includeMaster),
+			studioToolText('Rendering the selection\u2026'));
+	}
+	catch (e) {
+		if (e && e.cancelled) { throw e; }
+		engine = null;
+	}
+	if (!engine || !engine.src) { return null; }
+	try {
+		var response = await fetch(engine.src);
+		if (!response || !response.ok) { return null; }
+		return new Blob([await response.arrayBuffer()], { type: 'audio/wav' });
+	}
+	catch (e) { return null; }
+}
+
 async function studioSelectionExport() {
 	var sel = studioSelection;
 	if (!sel || studioSelectionExporting) { return; }
@@ -583,23 +726,30 @@ async function studioSelectionExport() {
 	try {
 		studioSelectionStatus(studioToolText('Rendering the selection\u2026'));
 		var includeMaster = studioSelectionMasterWanted();
-		var offline = studioExportOffline(entries, includeMaster);
-		for (var i = 0; i < offline.inputs.length; i++) {
-			var input = offline.inputs[i];
-			for (var j = 0; j < input.takes.length; j++) {
-				var take = input.takes[j];
-				if (!take || take.status == 'recording') { continue; }
-				if (typeof studioExportTakeIsVideo === 'function' && studioExportTakeIsVideo(take)) { continue; }
-				var buffer = await studioExportTakeBuffer(offline.ctx, take);
-				if (!buffer) { continue; }
-				var destination = (take.printed && input.dry) ? input.dry : input.input;
-				studioExportSchedule(offline.ctx, destination, take, buffer, offline.duration);
+		// Engine first: a filtered transport song over exactly the
+		// selection, fetched back as the WAV blob below. On any null --
+		// blocked case, no clips left, a refused or timed-out job -- the
+		// browser render runs unchanged and posts the same form.
+		var wav = await studioSelectionExportEngineWav(entries, sel, includeMaster);
+		if (!wav) {
+			var offline = studioExportOffline(entries, includeMaster);
+			for (var i = 0; i < offline.inputs.length; i++) {
+				var input = offline.inputs[i];
+				for (var j = 0; j < input.takes.length; j++) {
+					var take = input.takes[j];
+					if (!take || take.status == 'recording') { continue; }
+					if (typeof studioExportTakeIsVideo === 'function' && studioExportTakeIsVideo(take)) { continue; }
+					var buffer = await studioExportTakeBuffer(offline.ctx, take);
+					if (!buffer) { continue; }
+					var destination = (take.printed && input.dry) ? input.dry : input.input;
+					studioExportSchedule(offline.ctx, destination, take, buffer, offline.duration);
+				}
 			}
-		}
 
-		var rendered = await offline.ctx.startRendering();
-		var sliced = studioSelectionSlice(offline.ctx, rendered, sel.start, sel.end);
-		var wav = studioBufferToWav(sliced);
+			var rendered = await offline.ctx.startRendering();
+			var sliced = studioSelectionSlice(offline.ctx, rendered, sel.start, sel.end);
+			wav = studioBufferToWav(sliced);
+		}
 
 		var form = new FormData();
 		form.append('uuid', uuid);

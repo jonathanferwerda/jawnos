@@ -380,6 +380,37 @@ async function studioBounceEngineRender(start, duration, builder, status_text) {
 	}
 }
 
+// Narrow a transport song to a set of channels: only clips (and synth
+// clips) whose optional `channel` is in the set ride; a clip with no
+// channel is summed straight to the master in the engine, so it is not
+// on any selected channel and drops here. `normalize` is the bounce's
+// alone: a bounced take replays through the channel fader, so its clip
+// gain/pan reset to unity/centre instead of being baked in twice. An
+// export is final audio, so its caller passes false and the plan's
+// gain/pan/inserts ride exactly as the browser graph applies them.
+function studioBounceEngineFilterSong(song, channels, normalize) {
+	var keep = {};
+	(channels || []).forEach(function (ch) {
+		var n = Number(ch);
+		if (isFinite(n)) { keep[n] = true; }
+	});
+	song.clips = (song.clips || []).filter(function (clip) {
+		return clip && !!keep[Number(clip.channel)];
+	});
+	if (normalize) {
+		song.clips.forEach(function (clip) { clip.gain = 1; clip.pan = 0; });
+	}
+	if (song.synth_clips && Array.isArray(song.synth_clips.clips)) {
+		song.synth_clips.clips = song.synth_clips.clips.filter(function (clip) {
+			return clip && !!keep[Number(clip.channel)];
+		});
+		if (normalize) {
+			song.synth_clips.clips.forEach(function (clip) { clip.gain = 1; });
+		}
+	}
+	return song;
+}
+
 // The song builder for one channel of a selection bounce: only that
 // channel's clips (and its synth clips) ride, through the same Out inserts
 // the clip plan arms, with no drums, sends or master rack -- the browser
@@ -390,22 +421,36 @@ async function studioBounceEngineRender(start, duration, builder, status_text) {
 // engine render is the full monitored mix, for a whole-song bounce.
 function studioBounceEngineChannelSong(ch) {
 	return function (song) {
-		var channel = Number(ch);
-		song.clips = (song.clips || []).filter(function (clip) {
-			return clip && Number(clip.channel) === channel;
-		});
-		song.clips.forEach(function (clip) { clip.gain = 1; clip.pan = 0; });
-		if (song.synth_clips && Array.isArray(song.synth_clips.clips)) {
-			song.synth_clips.clips = song.synth_clips.clips.filter(function (clip) {
-				return clip && Number(clip.channel) === channel;
-			});
-			song.synth_clips.clips.forEach(function (clip) { clip.gain = 1; });
-		}
+		studioBounceEngineFilterSong(song, [ch], true);
 		song.gain = 0;
 		delete song.drums;
 		delete song.sends;
 		delete song.master;
 		delete song.master_values;
+		return song;
+	};
+}
+
+// The song builder for a selection export: only the selected channels'
+// clips ride, at the plan's gain/pan/inserts (no bounce normalisation --
+// the file is final). The browser selection graph has no sends, drums
+// kit, synth voices or click, so those all drop here; a stream clip (a
+// live-decoded take the engine bounce refuses wholesale) drops too,
+// matching the browser export's skip of video takes. The mastering rack
+// rides exactly when the export's master box is on, the same choice the
+// browser graph makes; the server's `master` field only records it.
+function studioBounceEngineSelectionSong(channels, includeMaster) {
+	return function (song) {
+		studioBounceEngineFilterSong(song, channels, false);
+		song.clips = song.clips.filter(function (clip) { return clip && !clip.stream; });
+		delete song.synth_clips;
+		delete song.drums;
+		delete song.sends;
+		song.gain = 0;
+		if (!includeMaster) {
+			delete song.master;
+			delete song.master_values;
+		}
 		return song;
 	};
 }
