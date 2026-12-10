@@ -41,7 +41,7 @@ fn write_take(path: &str, stereo: &[f32]) -> Vec<u8> {
     let mut writer = DiskWriter::spawn(std::path::Path::new(path), 48_000, 2, 64, 4)
         .expect("spawn a take writer");
     let pcm: Vec<i16> = stereo.iter().map(|sample| to_i16(*sample)).collect();
-    assert_eq!(writer.push(&pcm), 0, "the whole block fits the queue");
+    assert_eq!(writer.push(&pcm), Ok(0), "the whole block fits the queue");
     writer.finish().expect("finish the take");
     fs::read(path).expect("read the take")
 }

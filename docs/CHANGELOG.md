@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5029 - audio: expect Ok from the pooled disk writer in the mixer test
+- audio: build only the selected reverb model, pool disk buffers with a dead-writer error, and cap whole WAV decodes
 - v0.1.5028 - engines: bound the Perl glue waits and stop trusting stale binaries
 - v0.1.5027 - studio video: cap preview, fence Music runs, live replan and transport drive
 - v0.1.5026 - video: bound stop join, unbound test pattern, ceiling source sizes, linear MJPEG scan
