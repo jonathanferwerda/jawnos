@@ -38,6 +38,16 @@ subs::setting_deleter({ app => '__president', setting => 'guide_ledger_migrated'
 subs::setting_deleter({ app => '__president', setting => 'guide_feedback' });
 subs::setting_deleter({ app => '__president', setting => 'guide_ledger_days' });
 
+# A landed turn announces its rows to the peers (forked, throttled). Stub the
+# fork for this file so no turn dials the house from the sandbox; the counter
+# pins the throttle below.
+my $ANNOUNCE_FORKS = 0;
+{
+	no warnings 'redefine';
+	*subs::subprocessor = sub { $ANNOUNCE_FORKS++; return 1 };
+}
+subs::cache_set({ app => '__president', context => 'guide_rows_announce', subcontext => 'pending' }, 0);
+
 sub all_turns { return subs::db_query('select * from guide_turn')->hashes }
 sub turn_by_uuid {
 	my ($uuid) = @_;
@@ -46,6 +56,22 @@ sub turn_by_uuid {
 sub turns_where {
 	my ($where) = @_;
 	return subs::db_select('guide_turn', undef, $where)->hashes;
+}
+
+# --------------------------------------------------------------- the announce
+{
+	my $before = $ANNOUNCE_FORKS;
+	subs::guide_turn_open({
+		surface => 'act', conversation => 'announce-test',
+		question => 'first?', answer => 'one',
+	});
+	is($ANNOUNCE_FORKS, $before + 1, 'a landed guide turn announces its rows to the peers');
+	subs::guide_turn_open({
+		surface => 'act', conversation => 'announce-test',
+		question => 'second?', answer => 'two',
+	});
+	is($ANNOUNCE_FORKS, $before + 1, '...once per throttle window, however many turns land');
+	subs::db_query('delete from guide_turn where conversation = ?', 'announce-test');
 }
 
 # --------------------------------------------------------------- the shape

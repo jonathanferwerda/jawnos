@@ -1275,6 +1275,27 @@ my $GUIDE_LESSONS_CHARS = 1200;
 my $GUIDE_LESSONS_Q = 200;
 my $GUIDE_LESSONS_A = 400;
 
+# Ask every active peer to pull now, because a guide turn just landed here
+# and peers otherwise learn of it at the next scheduled sync pass (a laptop
+# turn was still invisible on the dev box minutes later). Throttled to once
+# per ten seconds per machine and always forked: dialling peers must never
+# stall the turn that wrote the row. A peer that needs the rows sets its own
+# remote_nudge on receipt and pulls on its next utility tick.
+sub guide_rows_announce_now {
+	my $now = eval { &subs::rightNow() };
+	return 0 unless defined $now && $now =~ /^\d+$/;
+	my $last = eval { &subs::cache_get({ app => '__president', context => 'guide_rows_announce', subcontext => 'pending' }) } || 0;
+	return 0 if $last && $now - $last < 10000;
+	eval { &subs::cache_set({ app => '__president', context => 'guide_rows_announce', subcontext => 'pending', warranty => '-1d' }, $now) };
+	my $forked = eval { &subs::subprocessor(sub {
+		eval {
+			Mojo::IOLoop->reset;
+			&subs::remote_available_announce();
+		};
+	}, { name => 'guide rows availability' }) };
+	return $forked ? 1 : 0;
+}
+
 # Insert one completed turn and return its uuid. `action_args` is stored with
 # every value that could be a private payload removed: a page fill or a lookup
 # query keeps only its keys, and a value under a key that names a credential is
@@ -1349,6 +1370,7 @@ sub guide_turn_open {
 	$note{'timestamp'} = $row{'timestamp'}
 		if !defined $note{'timestamp'} || !length $note{'timestamp'};
 	eval { &guide_memory_note($uuid, \%note) };
+	eval { guide_rows_announce_now() };
 	return $uuid;
 }
 

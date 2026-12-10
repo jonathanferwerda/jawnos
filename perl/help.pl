@@ -3103,7 +3103,7 @@ sub _data_plan_duration_followup {
 sub _data_plan_last_time {
 	my ($norm) = @_;
 	my $tail;
-	if ($norm =~ /(?<![a-z0-9])when\s+(?:is|was)\s+(?:the\s+)?last\s+time\s+(?:that\s+)?(?:i\s+)?(.+)\z/) {
+	if ($norm =~ /(?<![a-z0-9])when\s+(?:is|was)\s+(?:the\s+)?last\s+(?:time\s+(?:that\s+)?(?:i\s+)?)?(.+)\z/) {
 		$tail = $1;
 	}
 	elsif ($norm =~ /(?<![a-z0-9])when\s+did\s+i\s+last\s+(.+)\z/) {
@@ -3335,20 +3335,11 @@ sub speech_voice_plan {
 	return undef unless defined $question && length "$question";
 	my $norm = _data_plan_normal($question);
 	return undef unless length $norm;
-	return undef unless $norm =~ /(?<![a-z0-9])(?:change|switch|set|put)\s+(?:the\s+|my\s+)?(?:speech(?:\s+voice)?|voice)\s+(?:back\s+)?to\s+(.+)$/;
-	my $rest = $1;
-	$rest =~ s/^\s+|\s+$//g;
-	$rest =~ s/\s+please$//;
-	return undef unless length $rest;
 	my @voices = sort { ($a->{'value'} // '') cmp ($b->{'value'} // '') }
 		grep { ref $_ eq 'HASH' && length($_->{'value'} // '') }
 		eval { &subs::say_voices() };
 	return undef unless @voices;
-	# The person's own separators first, then the voice list's own words, so
-	# "aura2 or libritts" tries each name in the order spoken.
-	my @candidates = grep { length $_ }
-		map { my $c = lc $_; $c =~ s/^\s+|\s+$//g; $c =~ s/^(?:the|a|an)\s+//; $c }
-		split /\s+(?:or|,)\s+|\s*\/\s*/, $rest;
+	my @labels = map { $_->{'label'} } @voices;
 	my $match_voice = sub {
 		my ($cand) = @_;
 		foreach my $v (@voices) {
@@ -3363,17 +3354,63 @@ sub speech_voice_plan {
 		}
 		return undef;
 	};
+	my $candidates_of = sub {
+		my ($rest) = @_;
+		$rest =~ s/^\s+|\s+$//g;
+		$rest =~ s/\s+please$//;
+		return grep { length $_ }
+			map { my $c = lc $_; $c =~ s/^\s+|\s+$//g; $c =~ s/^(?:the|a|an)\s+//; $c }
+			split /\s+(?:or|,)\s+|\s*\/\s*/, $rest;
+	};
+	my $say_list = sub {
+		my ($intro) = @_;
+		my $text = $intro . ' The speech voices are: ' . join('; ', @labels) . '.';
+		my $current = eval { &subs::misc_setting('say_voice') };
+		if (defined $current && length $current) {
+			my ($mine) = grep { ($_->{'value'} // '') eq $current } @voices;
+			$text .= ' Yours is set to ' . $mine->{'label'} . '.' if ref $mine eq 'HASH';
+		}
+		return { action => 'say', final => 1, text => $text };
+	};
+	# "what other voices can I choose?", "which voices are there?" read the
+	# list. The model answered these with "I don't have a way to list the
+	# models" although the list is one call away.
+	if ($norm =~ /(?<![a-z0-9])what\s+(?:other\s+)?voices?\b/
+		|| $norm =~ /(?<![a-z0-9])which\s+voices?\b/
+		|| $norm =~ /(?<![a-z0-9])voices?\s+(?:can\s+i\s+choose|are\s+there|do\s+i\s+have|available)\b/
+		|| $norm =~ /(?<![a-z0-9])how\s+many\s+voices?\b/) {
+		return $say_list->('Here they are.');
+	}
+	# "is there a jonathan model?" is answered from the same list, yes or no,
+	# never guessed: the model denied the house's own Jonathan voice.
+	if ($norm =~ /(?<![a-z0-9])is\s+there\s+a\s+(.+?)\s+(?:model|voice)(?![a-z0-9])/
+		|| $norm =~ /(?<![a-z0-9])do\s+(?:i|we|you)\s+have\s+a\s+(.+?)\s+(?:model|voice)(?![a-z0-9])/ ) {
+		my ($v) = grep { ref $_ eq 'HASH' } map { $match_voice->($_) } $candidates_of->($1);
+		return { action => 'say', final => 1,
+			text => 'Yes - ' . $v->{'label'} . ' is one of the speech voices.' } if ref $v eq 'HASH';
+		return $say_list->('No, there is not one called that.');
+	}
+	# "try setting it to jonathan": the pronoun shape carries no speech word,
+	# so it only fires when the name-first candidate is a voice the house
+	# holds; anything else stays with the model.
+	if ($norm =~ /(?<![a-z0-9])(?:try\s+)?(?:set|setting|switch|change)\s+it\s+to\s+(.+)$/) {
+		my ($v) = grep { ref $_ eq 'HASH' } map { $match_voice->($_) } $candidates_of->($1);
+		if (ref $v eq 'HASH') {
+			return { action => 'set_speech_voice', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
+		}
+		return undef;
+	}
+	return undef unless $norm =~ /(?<![a-z0-9])(?:change|switch|set|put)\s+(?:the\s+|my\s+)?(?:speech(?:\s+voice)?|voice)\s+(?:back\s+)?to\s+(.+)$/;
+	my @candidates = $candidates_of->($1);
+	return undef unless @candidates;
+	# The person's own separators first, then the voice list's own words, so
+	# "aura2 or libritts" tries each name in the order spoken.
 	foreach my $cand (@candidates) {
 		my $v = $match_voice->($cand);
 		next unless ref $v eq 'HASH';
 		return { action => 'set_speech_voice', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
 	}
-	my @labels = map { $_->{'label'} } @voices;
-	return {
-		action => 'say', final => 1,
-		text => 'There is no speech voice called "' . $candidates[0] . '" here. The speech voices are: '
-			. join('; ', @labels) . '.',
-	};
+	return $say_list->('There is no speech voice called "' . $candidates[0] . '" here.');
 }
 
 # ---- transport -------------------------------------------------------------

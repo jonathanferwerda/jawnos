@@ -382,8 +382,10 @@ subs::db_query('delete from guide_turn');
 			{ value => 'piper-libritts', label => 'LibriTTS-R - US' },
 			{ value => 'piper-ljspeech', label => 'LJSpeech - US female' },
 			{ value => 'piper-alba', label => 'Alba - UK female' },
+			{ value => 'piper-jonathan', label => 'Jonathan - US male' },
 		);
 	};
+	local *subs::misc_setting = sub { return 'piper-libritts' };
 	my $got = help::speech_voice_plan('change the speech back to aura2 or libritts');
 	is($got && $got->{'action'}, 'set_speech_voice',
 		'a known voice later in the spoken list is picked');
@@ -397,6 +399,19 @@ subs::db_query('delete from guide_turn');
 		'a volume turn is not a voice turn');
 	is(help::speech_voice_plan('what is the weather'), undef,
 		'an unrelated question stays with the model');
+	$got = help::speech_voice_plan('what other voices can I choose?');
+	is($got && $got->{'action'}, 'say', 'the voices readout is a said answer');
+	like($got && $got->{'text'}, qr/LibriTTS-R - US/, 'and names the voices there are');
+	like($got && $got->{'text'}, qr/Yours is set to LibriTTS-R - US/, 'including the current one');
+	$got = help::speech_voice_plan('is there a jonathan model?');
+	is($got && $got->{'text'}, 'Yes - Jonathan - US male is one of the speech voices.',
+		'the house Jonathan voice is not denied');
+	$got = help::speech_voice_plan('is there a aura2 model?');
+	like($got && $got->{'text'}, qr/^No, there is not one called that\./,
+		'an unheld voice is answered no, with the list');
+	$got = help::speech_voice_plan('try setting it to jonathan');
+	is($got && $got->{'value'}, 'piper-jonathan',
+		'setting it to a held voice sets it, pronoun shape included');
 }
 
 # A general analytical question never takes the timeofday-only branch.
