@@ -1,7 +1,7 @@
-# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Loader.pm
-# covers:    the OpenCode provider — its key setting, its model prefix, and its free
-#           ids — and the Go allowance windows the balance read shows as the time
-#           available.
+# tests-for: lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Ai3.pm lib/JawnOS/Domain/Loader.pm
+# covers:    the OpenCode provider — its key setting, its model prefix, its free
+#           ids and the live catalogue parser — and the Go allowance windows the
+#           balance read shows as the time available.
 
 use strict;
 use warnings;
@@ -11,6 +11,7 @@ use lib "$FindBin::Bin/../lib";
 use Test::More;
 
 require JawnOS::Domain::Device2;
+require JawnOS::Domain::Ai2;
 require JawnOS::Domain::Ai3;
 
 my %provider = map { $_->{'id'} => $_ } @{ subs::ai_providers() };
@@ -38,6 +39,34 @@ is( subs::ai_model_paid('opencode:deepseek-v4.1-flash'), 1,
 	'a paid OpenCode model still is' );
 is( subs::ai_model_bucket('opencode:big-pickle'), 'opencode',
 	'a free model still draws on the OpenCode bucket' );
+
+# The static fallback carries the Muse family the gateway serves, so a fresh
+# install (or an offline machine) still offers it.
+ok( ( grep { $_ eq 'muse-ember-1.0' } @{ $provider{'opencode'}{'models'} } ),
+	'Muse Ember is offered' );
+ok( ( grep { $_ eq 'muse-ember-1.1-free' } @free ),
+	'and the free Muse Ember is named free' );
+
+# The live catalogue parser: chat models only, free only when both text prices
+# are 0. A decision, image or embedding model never reaches the chat picker, a
+# repeat is kept once, and an unpriced chat model stays paid rather than free.
+my $live_doc = { data => [
+	{ id => 'muse-ember-1.0', type => 'chat',
+		cost => { text => { input => { price => 0.1 }, output => { price => 0.5 } } } },
+	{ id => 'muse-ember-1.1-free', type => 'chat',
+		cost => { text => { input => { price => 0 }, output => { price => 0 } } } },
+	{ id => 'jev-1.13', type => 'decision',
+		cost => { text => { input => { price => 0.042 }, output => { price => 0 } } } },
+	{ id => 'gpt-image-2.5-sunburst', type => 'image' },
+	{ id => 'text-embedding-3-small', type => 'embedding' },
+	{ id => 'unpriced-model', type => 'chat' },
+	{ id => 'muse-ember-1.0', type => 'chat' },
+] };
+my $live = subs::ai_opencode_catalogue_from_doc($live_doc);
+is_deeply( $live->{'models'}, [ 'muse-ember-1.0', 'muse-ember-1.1-free', 'unpriced-model' ],
+	'the live list keeps chat models once and drops the other kinds' );
+is_deeply( $live->{'free_models'}, [ 'muse-ember-1.1-free' ],
+	'both-zero text prices are the free rule' );
 
 # The hosted usage document: three meters, each with a percent used and the clock
 # it resets. 2023-11-14T22:13:20Z, so the reset clocks below are ordinary ones.

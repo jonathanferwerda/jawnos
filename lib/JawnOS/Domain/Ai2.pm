@@ -229,6 +229,77 @@ sub ai_ollama_cloud_catalogue {
 	return [];
 }
 
+# OpenCode publishes every model it serves at a public endpoint, with the type
+# and the price, so its catalogue does not have to be hand-maintained. Only chat
+# models reach the pickers; a text price of 0 both ways is free, the same rule
+# OpenCode documents for OPENCODE_DISABLE_FREE_MODELS. A row with no price stays
+# paid, so an unreported model is never mistaken for a free one.
+sub ai_opencode_catalogue_from_doc {
+	my ($doc) = @_;
+	my (@models, @free);
+	my %seen;
+	my $rows = (ref $doc eq 'HASH' && ref $doc->{'data'} eq 'ARRAY') ? $doc->{'data'} : [];
+	foreach my $m ( @{$rows} ) {
+		next unless ref $m eq 'HASH';
+		next unless (($m->{'type'} // '') eq 'chat');
+		my $id = $m->{'id'};
+		next unless defined $id && !ref $id
+			&& $id =~ /^[A-Za-z0-9][A-Za-z0-9._:+-]{0,119}$/;
+		next if $seen{$id}++;
+		push @models, $id;
+		my $text = (ref $m->{'cost'} eq 'HASH' && ref $m->{'cost'}{'text'} eq 'HASH')
+			? $m->{'cost'}{'text'} : {};
+		my $in = (ref $text->{'input'} eq 'HASH') ? $text->{'input'}{'price'} : undef;
+		my $out = (ref $text->{'output'} eq 'HASH') ? $text->{'output'}{'price'} : undef;
+		push @free, $id
+			if defined $in && defined $out && $in == 0 && $out == 0;
+	}
+	return { models => \@models, free_models => \@free };
+}
+
+# The cached OpenCode catalogue, read once per process so a picker that asks for
+# every model does not hit the cache row a hundred times. ai_opencode_catalogue
+# replaces the memo when it refreshes.
+our $ai_opencode_catalogue_memo;
+sub ai_opencode_catalogue_cached {
+	return $ai_opencode_catalogue_memo
+		if ref $ai_opencode_catalogue_memo eq 'HASH'
+		&& ref $ai_opencode_catalogue_memo->{'models'} eq 'ARRAY';
+	my $cached = eval { &subs::cache_get({ app => 'mail', context => 'opencode_catalogue' }) };
+	$ai_opencode_catalogue_memo = $cached
+		if ref $cached eq 'HASH' && ref $cached->{'models'} eq 'ARRAY';
+	return $ai_opencode_catalogue_memo;
+}
+
+# Fetch the catalogue when the cached copy is older than six hours. A network
+# miss keeps the last good copy rather than blanking the picker. The fetch is
+# only reached when the provider's key is entered (see ai_model_catalogue), so
+# an unconfigured house and the test suite never touch the network.
+sub ai_opencode_catalogue {
+	my ($opt) = @_;
+	$opt ||= {};
+	my $now = &subs::rightNow();
+	my $cached = &ai_opencode_catalogue_cached();
+	return $cached
+		if !$opt->{'refresh'}
+		&& ref $cached eq 'HASH'
+		&& defined $cached->{'at'}
+		&& $now - $cached->{'at'} < 6 * 60 * 60 * 1000;
+	my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 8, request_timeout => 12);
+	my $tx = eval { $ua->get('https://opencode.ai/inference/v1/models') };
+	my $doc = ($tx && !$tx->error && $tx->res->is_success)
+		? eval { decode_json($tx->res->body) } : undef;
+	if (ref $doc eq 'HASH' && ref $doc->{'data'} eq 'ARRAY') {
+		my $cat = &ai_opencode_catalogue_from_doc($doc);
+		$cat->{'at'} = $now;
+		$ai_opencode_catalogue_memo = $cat;
+		eval { &subs::cache_set({ app => 'mail', context => 'opencode_catalogue', warranty => '-6h' }, $cat) };
+		return $cat;
+	}
+	return $cached if ref $cached eq 'HASH';
+	return undef;
+}
+
 # The house's enabled cloud models, normalised: JSON array, a bare JSON string,
 # or a comma list all read the same. A name is a model id, never a path, so a
 # value that is not one is dropped instead of reaching a request.
@@ -361,6 +432,12 @@ sub ai_ollama_cloud_share_installed {
 # Pass a capability (chat, vision, image, audio) to keep only models that serve it.
 sub ai_model_catalogue {
 	my ($cap) = @_;
+	# OpenCode publishes its catalogue; refresh the cached copy so the pickers show
+	# the models the gateway serves today. Only when its key is entered, so an
+	# unconfigured house (and the test suite) never reaches the network.
+	eval {
+		if (&subs::ai_provider_ready('opencode')) { &subs::ai_opencode_catalogue() }
+	};
 	my @out;
 	foreach my $p ( @{ &subs::ai_providers() } ) {
 		my @models;
@@ -377,7 +454,19 @@ sub ai_model_catalogue {
 			}
 		}
 		else {
-			foreach my $m ( @{ $p->{'models'} || [] } ) {
+			my @names = @{ $p->{'models'} || [] };
+			# Union the static fallback with the live catalogue, so a model OpenCode
+			# has just published appears without an app update and a bad fetch never
+			# hides one that is already offered.
+			if ($p->{'id'} eq 'opencode') {
+				my $live = &ai_opencode_catalogue_cached();
+				if (ref $live eq 'HASH' && ref $live->{'models'} eq 'ARRAY'
+					&& scalar @{ $live->{'models'} }) {
+					my %seen = map { $_ => 1 } @names;
+					push @names, grep { !$seen{$_}++ } @{ $live->{'models'} };
+				}
+			}
+			foreach my $m ( @names ) {
 				my $value = $p->{'id'} . ':' . $m;
 				push @models, { value => $value, name => $m, caps => [ &ai_model_caps($p->{'id'}, $m, undef) ], paid => &ai_model_paid($value), trial => &subs::ai_model_trial($value), bucket => &ai_model_bucket($value) };
 			}

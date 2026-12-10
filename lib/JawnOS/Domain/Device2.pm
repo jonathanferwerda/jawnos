@@ -774,8 +774,41 @@ sub measure_contrasts {
 sub ai_providers {
 	# OpenCode's free ids cost nothing without a Go plan; they ride in its model
 	# list beside the paid ones, and free_models names them so ai_model_paid leaves
-	# them offered when the account is out of Go credit.
-	my @opencode_free = qw/big-pickle mimo-v2.6-flash-free deepseek-v4.1-flash-free longcat-2.5-free iceman-free beam-free flint-40b-free nemotron-3.5-super-vl-free nemotron-3.5-lightning-free hy4-flash-free tidepool-alpha-free/;
+	# them offered when the account is out of Go credit. The ids are the gateway's
+	# own /models catalogue (https://opencode.ai/inference/v1/models); Ai2's
+	# ai_opencode_catalogue refreshes a cached copy of it, so this list is the
+	# offline fallback rather than the whole truth.
+	my @opencode_free = qw/
+		big-pickle mimo-v2.6-flash-free deepseek-v4.1-flash-free
+		iceman-free nemotron-3.5-super-vl-free nemotron-3.5-lightning-free
+		hy4-flash-free muse-ember-1.1-free seaglass-alpha-free
+		subq-savant-1.4-free flint-v1.1-free
+	/;
+	my @opencode_models = qw/
+		claude-fable-5 claude-fable-5-1 claude-fable-5-2
+		claude-haiku-4-5 claude-haiku-5-5
+		claude-opus-4-5 claude-opus-4-6 claude-opus-4-7 claude-opus-4-8
+		claude-opus-5 claude-opus-5-5
+		claude-sonnet-4-6 claude-sonnet-5 claude-sonnet-5-5
+		deepseek-v4.1-flash deepseek-v4.1-flash-ultra-fast deepseek-v4-pro
+		gemini-3.5-flash gemini-3.5-flash-lite gemini-3.6-flash
+		gemini-3.7-flash gemini-3.8-flash
+		gemini-4-argon gemini-4-carbon gemini-4-hydrogen gemini-4-neon
+		glm-5.3 glm-5.3-flash
+		gpt-5 gpt-5-codex gpt-5-nano
+		gpt-5.1 gpt-5.1-codex gpt-5.1-codex-max gpt-5.1-codex-mini
+		gpt-5.2 gpt-5.2-codex gpt-5.3-codex gpt-5.3-codex-spark
+		gpt-5.4 gpt-5.4-mini gpt-5.4-nano gpt-5.4-pro
+		gpt-5.5 gpt-5.5-pro gpt-5.6-luna gpt-5.6-sol gpt-5.6-terra
+		gpt-6-astra gpt-6-sol gpt-6-luna gpt-6.1-sol gpt-6.2-astra gpt-6.2-sol
+		grok-4.5 grok-4.6 grok-4.7 grok-build-0.1
+		kimi-k3 kimi-k3.1-pro
+		minimax-m2.5 minimax-m2.7 minimax-m3
+		mistral-large-4
+		muse-ember-1.0 muse-spark-1.2 muse-spark-1.3 muse-wonder-1.0
+		qwen3.5-plus qwen3.6-plus qwen3.8-flash qwen3.8-max qwen3.8-omni-flash
+		amazon-ergo-1.0
+	/;
 	return [
 		{ id => 'ollama',     label => 'Ollama (local)',        keys => [ [ 'ollama_key', 'API key (optional)' ] ] },
 		{ id => 'cloudflare', label => 'Cloudflare Workers AI', keys => [ [ 'cloudflare_account', 'Account ID' ], [ 'cloudflare_token', 'API token' ] ] },
@@ -816,9 +849,11 @@ sub ai_providers {
 			models => [ qw{openai/gpt-4o anthropic/claude-3.5-sonnet meta-llama/llama-3.3-70b-instruct google/gemini-2.0-flash-001} ] },
 		{ id => 'opencode',   label => 'OpenCode (Go / Console)', keys => [ [ 'opencode_key', 'API key' ] ],
 			# OpenCode's Console gateway is OpenAI-compatible. Models are reached as
-			# opencode:<id>. The list follows the gateway's own /models: a text price
-			# of 0 both ways is free, and those ids are named in free_models.
-			models => [ qw/claude-sonnet-5-5 claude-opus-5-5 claude-haiku-4-5 gemini-3.8-flash gemini-3.5-flash gpt-6.2-sol gpt-6.1-sol gpt-6-luna grok-4.7 qwen3.8-max qwen3.8-flash deepseek-v4.1-flash deepseek-v4-pro minimax-m3 glm-5.3 glm-5.3-flash kimi-k3 kimi-k2.7-code mistral-large-4/, @opencode_free ],
+			# opencode:<id>. The fallback list is the gateway's own /models snapshot;
+			# Ai2's ai_opencode_catalogue refreshes it from
+			# https://opencode.ai/inference/v1/models, where a text price of 0 both
+			# ways is free and those ids are named in free_models.
+			models => [ @opencode_models, @opencode_free ],
 			free_models => \@opencode_free },
 	];
 }
@@ -984,10 +1019,19 @@ sub ai_model_paid {
 	# a provider may name models it serves at no charge (OpenCode's free ids); the
 	# bucket stays the provider's, so an account out of credit hides only the rest
 	my $provider = &ai_model_provider($model);
+	my ($name) = $model =~ /^[a-z]+:(.+)$/;
+	$name = $model unless defined $name;
+	# OpenCode's own catalogue is authoritative once it has been read: a model it
+	# prices at 0 both ways is free, and one it no longer prices free is not. The
+	# static list answers only when no live copy has been cached yet.
+	if ($provider eq 'opencode') {
+		my $live = eval { &subs::ai_opencode_catalogue_cached() };
+		if (ref $live eq 'HASH' && ref $live->{'free_models'} eq 'ARRAY') {
+			return (grep { $_ eq $name } @{ $live->{'free_models'} }) ? 0 : 1;
+		}
+	}
 	my ($p) = grep { ($_->{'id'} || '') eq $provider } @{ &ai_providers() };
 	if ($p && ref $p->{'free_models'} eq 'ARRAY') {
-		my ($name) = $model =~ /^[a-z]+:(.+)$/;
-		$name = $model unless defined $name;
 		return 0 if grep { $_ eq $name } @{ $p->{'free_models'} };
 	}
 	return 1;
