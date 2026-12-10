@@ -1787,6 +1787,11 @@ impl Drop for StreamEncoder {
 
 /// Read ffmpeg's stdout in chunks and hand each to the sink over a bounded
 /// channel. A closed receiver ends the thread.
+///
+/// The copy out of the stack buffer is the channel's ownership transfer:
+/// filling a `Vec` with `read_to_end` instead would not send until the chunk
+/// filled or the pipe closed, delaying every small fragment behind a full
+/// buffer, so each available read is forwarded at once.
 fn read_stream_chunks(mut stdout: impl Read, sender: SyncSender<Vec<u8>>) {
     let mut buffer = [0u8; STREAM_CHUNK_BYTES];
     loop {
@@ -2023,8 +2028,19 @@ impl StreamSink {
         }
         let (failed, behind) = match self.client.as_mut() {
             Some(client) => {
-                for chunk in &chunks {
-                    client.pending.extend_from_slice(chunk);
+                if client.pending.is_empty() && client.offset == 0 {
+                    // The caught-up common case: adopt the first chunk's
+                    // allocation as the pending buffer instead of copying it
+                    // in, then append the rest by slice.
+                    let mut chunks = chunks.into_iter();
+                    client.pending = chunks.next().unwrap_or_default();
+                    for chunk in chunks {
+                        client.pending.extend_from_slice(&chunk);
+                    }
+                } else {
+                    for chunk in &chunks {
+                        client.pending.extend_from_slice(chunk);
+                    }
                 }
                 let failed = client.write_pending().is_err();
                 // A live stream may run for a whole film; do not retain the

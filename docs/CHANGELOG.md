@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5045 - video: present the seek landing frame, stop per-frame output clones, report pid/protocol
 - v0.1.5044 - audio: bare-bones via the engine (offline bounce)
 - v0.1.5043 - video: use real buffer PTS in the GStreamer source and discard pre-target frames after a seek
 - v0.1.5042 - persona: read the person's mood from the coding agent

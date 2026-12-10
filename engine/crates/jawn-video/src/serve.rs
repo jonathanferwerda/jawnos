@@ -1275,6 +1275,8 @@ fn status_command(engine: &Engine) -> String {
     });
     json!({
         "ok": 1,
+        "pid": std::process::id(),
+        "protocol": 1,
         "running": running,
         "paused": running && inner.paused,
         "frames": inner.frames,
@@ -2987,6 +2989,35 @@ fn clock_decision(target: i64, master: u64, frame_samples: u64) -> ClockDecision
     }
 }
 
+/// Present the first frame decoded after a seek even when the master clock
+/// has already passed it, consuming `present_first_after_seek`.
+///
+/// A seek respawns the decoder: measured on a 720p file (release, loaded box)
+/// that respawn plus the first decode took ~200-400 ms, and the master kept
+/// advancing meanwhile, so the ordinary drop-resync decoded-and-discarded
+/// frames for a further ~200 ms and first presented a frame stamped well past
+/// the seek target. Showing the landing frame instead costs one frame stamped
+/// at most that decode latency behind the master; the frames after it resync
+/// by dropping as usual. A `Hold` keeps the flag (nothing was presented yet);
+/// the first `Present` or converted `Drop` consumes it.
+fn seek_aware_clock_decision(
+    decision: ClockDecision,
+    present_first_after_seek: &mut bool,
+) -> ClockDecision {
+    match decision {
+        ClockDecision::Hold => ClockDecision::Hold,
+        ClockDecision::Present => {
+            *present_first_after_seek = false;
+            ClockDecision::Present
+        }
+        ClockDecision::Drop if *present_first_after_seek => {
+            *present_first_after_seek = false;
+            ClockDecision::Present
+        }
+        ClockDecision::Drop => ClockDecision::Drop,
+    }
+}
+
 /// Detect a backward jump in the master clock and return the program `pts` to
 /// re-anchor at, or `None` for normal forward motion and small jitter.
 ///
@@ -3344,6 +3375,10 @@ fn run_worker(
     // Set by a seek that lands while paused: present the new position once,
     // then go quiet again.
     let mut present_once = false;
+    // Set by an applied seek: present the first decoded frame at the new
+    // position even if the master has passed it while the decoder respawned
+    // (see `seek_aware_clock_decision`).
+    let mut present_first_after_seek = false;
 
     while !stop.load(Ordering::SeqCst) {
         // A seek is applied before anything else in the loop, including before
@@ -3383,6 +3418,7 @@ fn run_worker(
                     }
                     last_master = Some(request.master_sample);
                     master_mode = true;
+                    present_first_after_seek = true;
                     // A paused run presents exactly one frame at the new
                     // position before it idles; a running one returns to the
                     // top exactly as before.
@@ -3737,6 +3773,7 @@ fn run_worker(
                             inner.last_error = None;
                         }
                         last_master = Some(master);
+                        present_first_after_seek = true;
                         continue;
                     }
                     Err(error) => {
@@ -3753,7 +3790,11 @@ fn run_worker(
             }
             last_master = Some(master);
             let target = pts_ns_to_samples(frame.pts(), rate);
-            match clock_decision(target, master, samples_per_frame) {
+            let decision = seek_aware_clock_decision(
+                clock_decision(target, master, samples_per_frame),
+                &mut present_first_after_seek,
+            );
+            match decision {
                 ClockDecision::Hold => {
                     pending = Some(MixerFrame {
                         frame,
@@ -3801,26 +3842,43 @@ fn run_worker(
         let current_pts = frame.pts();
         let context = FrameContext::from_pts_ns(current_pts, rate, frame_index);
         frame_index = frame_index.saturating_add(1);
-        let output = match timeline.apply(frame, &context) {
-            Some(output) => {
-                last_output = Some(output.clone());
-                Some(output)
-            }
-            None => last_output.as_ref().map(|previous| {
-                let mut held = previous.clone();
-                held.set_pts(current_pts);
-                held
-            }),
+        // A fresh timeline output moves straight into `last_output`; remembering
+        // it used to clone every frame (about 3.7 MB at 720p) for the worker's
+        // own repeat. `last_output` stays pre-overlay: the hold repeat and a
+        // recording seed apply the overlay themselves, so baking it in here
+        // would composite it twice. The sinks therefore read `last_output`
+        // itself when no overlay is in force, and a clone only where a copy
+        // is genuinely required: a held repeat (which needs its own `pts`) or
+        // an overlay composite (which must not mutate `last_output`).
+        let fresh_output = timeline.apply(frame, &context);
+        let is_fresh = fresh_output.is_some();
+        if let Some(output) = fresh_output {
+            last_output = Some(output);
+        }
+        let presented_copy: Option<Frame> = if is_fresh && overlay.is_none() {
+            None
+        } else {
+            last_output.as_ref().map(|previous| {
+                let mut presented = previous.clone();
+                if !is_fresh {
+                    presented.set_pts(current_pts);
+                }
+                // The overlay is the last stage: it lands on the frame every
+                // sink writes, including a frame the timeline held from an
+                // earlier iteration.
+                if let Some(overlay) = overlay.as_deref() {
+                    overlay.apply(&mut presented);
+                }
+                presented
+            })
+        };
+        let presented: Option<&Frame> = if is_fresh && overlay.is_none() {
+            last_output.as_ref()
+        } else {
+            presented_copy.as_ref()
         };
 
-        if let Some(mut frame) = output {
-            // The overlay is the last stage: it lands on the frame every sink
-            // writes, including a frame the timeline held from an earlier
-            // iteration.
-            if let Some(overlay) = overlay.as_deref() {
-                overlay.apply(&mut frame);
-            }
-
+        if let Some(frame) = presented {
             // A recording starts lazily: this is the frame the sinks are
             // about to see, so its size is the output size and the program's
             // rate is known. A failure stays in the recording status and the
@@ -3858,7 +3916,7 @@ fn run_worker(
 
             let mut failure = None;
             for sink in sinks.iter_mut() {
-                if let Err(error) = sink.write(&frame) {
+                if let Err(error) = sink.write(frame) {
                     failure = Some(error.to_string());
                     break;
                 }
@@ -3876,7 +3934,7 @@ fn run_worker(
             // overlay. A write failure closes the file and is reported; the
             // preview is untouched.
             let record_failure = match recorder.as_mut() {
-                Some(active) => active.write(&frame).err(),
+                Some(active) => active.write(frame).err(),
                 None => None,
             };
             if let Some(error) = record_failure {
@@ -4076,6 +4134,57 @@ mod tests {
             value["end_reason"].is_null(),
             "a fresh engine has no end reason: {value}"
         );
+    }
+
+    #[test]
+    fn status_reports_the_process_pid_and_protocol_1() {
+        let mut engine = Engine::new();
+        let value = reply(&handle_line(
+            &mut engine,
+            r#"{"cmd":"video","action":"status"}"#,
+        ));
+        assert_eq!(value["pid"], std::process::id(), "status pid: {value}");
+        assert_eq!(value["protocol"], 1, "status protocol: {value}");
+    }
+
+    #[test]
+    fn the_first_frame_after_a_seek_is_presented_even_when_the_master_passed_it() {
+        // No seek pending: an old frame still drops.
+        let mut pending = false;
+        assert_eq!(
+            seek_aware_clock_decision(ClockDecision::Drop, &mut pending),
+            ClockDecision::Drop
+        );
+        assert!(!pending);
+
+        // A hold keeps the flag: nothing has been presented yet.
+        let mut pending = true;
+        assert_eq!(
+            seek_aware_clock_decision(ClockDecision::Hold, &mut pending),
+            ClockDecision::Hold
+        );
+        assert!(pending, "a hold must not consume the seek landing frame");
+
+        // The landing frame is presented once, and the flag is spent.
+        assert_eq!(
+            seek_aware_clock_decision(ClockDecision::Drop, &mut pending),
+            ClockDecision::Present
+        );
+        assert!(!pending, "presenting the landing frame spends the flag");
+        assert_eq!(
+            seek_aware_clock_decision(ClockDecision::Drop, &mut pending),
+            ClockDecision::Drop,
+            "later frames resync by dropping as usual"
+        );
+
+        // A landing frame the master has not passed is a plain present and
+        // also spends the flag.
+        let mut pending = true;
+        assert_eq!(
+            seek_aware_clock_decision(ClockDecision::Present, &mut pending),
+            ClockDecision::Present
+        );
+        assert!(!pending);
     }
 
     #[test]

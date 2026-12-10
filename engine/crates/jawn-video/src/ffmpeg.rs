@@ -218,19 +218,26 @@ impl FfmpegSource {
         parse_probe_output(&text)
     }
 
-    /// Fill `buffer` from stdout, treating a short read as EOF rather than an
-    /// error so the caller can tell "ended" from "ended mid-frame".
-    fn read_full(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let mut filled = 0;
-        while filled < buffer.len() {
-            match self.stdout.read(&mut buffer[filled..]) {
-                Ok(0) => break,
-                Ok(read) => filled += read,
+    /// Fill `data` from stdout up to one whole frame, treating a short read
+    /// as EOF rather than an error so the caller can tell "ended" from
+    /// "ended mid-frame". `read_to_end` fills the vector's spare capacity
+    /// directly (the caller reserves a frame), so no byte is zero-initialized
+    /// and then overwritten; retrying after an interrupt keeps whatever the
+    /// interrupted read already appended.
+    fn read_frame(&mut self, data: &mut Vec<u8>) -> io::Result<usize> {
+        loop {
+            let remaining = self.frame_bytes.saturating_sub(data.len()) as u64;
+            match self
+                .stdout
+                .by_ref()
+                .take(remaining)
+                .read_to_end(data)
+            {
+                Ok(_) => return Ok(data.len()),
                 Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Err(error) => return Err(error),
             }
         }
-        Ok(filled)
     }
 
     /// Reap the child, join the stderr drain and return the bounded tail.
@@ -263,8 +270,12 @@ impl Source for FfmpegSource {
             return Ok(None);
         }
 
-        let mut data = vec![0u8; self.frame_bytes];
-        let filled = match self.read_full(&mut data) {
+        // Reserve the frame without zero-initializing it; `read_frame`
+        // fills the spare capacity from the pipe. This crate carries no
+        // `unsafe`, so `read_to_end` into reserved capacity is the safe
+        // spelling of a spare-capacity fill.
+        let mut data = Vec::with_capacity(self.frame_bytes);
+        let filled = match self.read_frame(&mut data) {
             Ok(filled) => filled,
             Err(error) => {
                 self.finished = true;

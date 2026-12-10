@@ -164,6 +164,14 @@ fn the_control_socket_answers_status_and_stop() {
         status.contains("\"running\":false"),
         "status before start must not be running: {status:?}"
     );
+    assert!(
+        status.contains(&format!("\"pid\":{}", server.child.id())),
+        "status must report the serving process id: {status:?}"
+    );
+    assert!(
+        status.contains("\"protocol\":1"),
+        "status must report protocol 1: {status:?}"
+    );
 
     let stopped = ask(
         &mut reader,
