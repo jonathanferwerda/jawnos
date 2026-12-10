@@ -145,7 +145,16 @@ var jawnos_help_last_staged = null;
 // a reminder's clock alarm, set only when its promote saves the appointment
 var jawnos_help_last_alarm = null;
 
-function helpChatLog() { return $('.wind[app="help"] .help_chat_log'); }
+function helpChatLog() {
+	// The window last worked in owns its chat lines; a second Help window must
+	// not have its turns written into the first one's log.
+	var active = helpActiveWindow;
+	if (active && active.length && $.contains(document.documentElement, active[0])) {
+		var mine = active.find('.help_chat_log');
+		if (mine.length) { return mine; }
+	}
+	return $('.wind[app="help"] .help_chat_log');
+}
 
 function helpShowChat(on, el) {
 	var win = helpWindowFor(el);

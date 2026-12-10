@@ -129,6 +129,20 @@ function helpConversationBye(q) {
 	return /^(?:bye|goodbye|good ?night|that'?s all|that is all|we'?re done)[,!. ]+jawn\b/i.test(q || '');
 }
 
+// "New topic" ends the thread but keeps the conversation open: the next thing
+// said is read without the previous subject. The spoken brain already rotates
+// its conversation key on these words; the screen uses the same whole line so
+// that "forget that rule" (a request about a rule) never rotates one.
+function helpConversationNewTopic(q) {
+	var said = String(q == null ? '' : q).toLowerCase()
+		.replace(/[\u2018\u2019]/g, "'")
+		.replace(/[^a-z0-9' ]+/g, ' ')
+		.replace(/\s+/g, ' ')
+		.replace(/^\s+|\s+$/g, '');
+	if (!said) { return false; }
+	return /^(?:(?:ok|okay|alright|hey jawn|jawn) )?(?:(?:let'?s|lets) )?(?:new (?:topic|conversation|thread)|start (?:over|fresh|again)|fresh (?:start|conversation)|forget (?:that|this|it))(?: (?:please|now))?$/.test(said);
+}
+
 // the on-device listener's entry point
 function jawnConversationWake() { helpConversationOn(); helpConversationListen(); }
 function jawnConversationEnd() { helpConversationEnd(); }
@@ -177,6 +191,7 @@ function helpConversationListen() {
 			var q = $.trim(text || '');
 			if (!q) { helpConversationListen(); return; }
 			if (helpConversationBye(q)) { helpConversationEnd(); return; }
+			if (helpConversationNewTopic(q)) { helpConversationStartFresh(); return; }
 			/* Join a held segment, as the associate does: a mid-thought
 			   pause held open, the next words complete the same turn. */
 			var joined = jawnos_help_held_words ? (jawnos_help_held_words + ' ' + q) : q;
@@ -244,6 +259,32 @@ function helpConversationId(el) {
 	}
 	win.attr('data-guide-conversation', id);
 	return id;
+}
+
+// A fresh thread for this Help window: drop the visible turns and move the
+// conversation name on, so the server's memory for the old thread is never
+// read into the new subject. The old thread stays in the house's records under
+// its own name; this only opens a new one.
+var jawnos_help_conversation_epoch = 0;
+
+function helpConversationStartFresh(el) {
+	var win = helpWindowFor(el);
+	if (win.length) { win = win.closest('.wind[app="help"]'); }
+	jawnos_help_chat = [];
+	jawnos_help_held_words = '';
+	jawnos_help_held_segments = 0;
+	jawnos_help_last_staged = null;
+	jawnos_help_last_alarm = null;
+	if (win.length) {
+		helpActiveWindow = win;
+		var seed = win.attr('data-window-id') || win.attr('timestamp') || win.attr('id') || 'help';
+		jawnos_help_conversation_epoch++;
+		win.attr('data-guide-conversation', 'help_' + seed + '_r' + jawnos_help_conversation_epoch);
+		win.find('.help_chat_log').empty();
+		helpShowChat(true, win);
+	}
+	helpChatAdd('guide', (typeof jawnosT === 'function') ? jawnosT('Okay, a fresh conversation.') : 'Okay, a fresh conversation.');
+	if (jawnos_help_talking) { helpConversationListen(); }
 }
 
 // ---- the coding agent ----------------------------------------------------

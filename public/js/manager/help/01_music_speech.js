@@ -114,6 +114,13 @@ function helpAsk(el) {
 	// conversation. No wake phrase is needed to speak - opening the mic is the
 	// whole of it.
 	if (helpConversationBye(q)) { win.find('.help_question').val(''); if (jawnos_help_talking) { helpConversationEnd(); } return; }
+	// "new topic" (or "start over") is a fresh conversation, not a turn: the
+	// visible thread clears and the next question reads with no old subject.
+	if (helpConversationNewTopic(q)) {
+		win.find('.help_question').val('');
+		helpConversationStartFresh(win);
+		return;
+	}
 	win.find('.help_question').val('');
 	helpShowChat(true, win);
 	jawnos_help_chat.push({ role: 'user', content: q });

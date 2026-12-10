@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5130 - guide: start a fresh conversation on "new topic" from the screen
 - v0.1.5129 - office: Phase 3 Replace attachment and Phase 5 private/sealed documents
 - v0.1.5128 - handbook: the Notes app and place join the Guide's learning
 - v0.1.5127 - thejawn: interjections take the hint after two missed turns

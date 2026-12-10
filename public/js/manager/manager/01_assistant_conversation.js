@@ -43,6 +43,28 @@ function assistantConversationEnd(panel) {
 	assistantChatAdd(panel, 'guide', 'Alright — I will be here.');
 }
 
+// A fresh thread for this associate: "new topic" (or "start over") clears the
+// panel and moves it to a conversation name the server has never seen, so the
+// old memory is not read into the new subject. The old thread stays in the
+// Agents list under its own name.
+var jawnos_assistant_conversation_epoch = 0;
+
+function assistantConversationStartFresh(panel) {
+	panel = (panel && panel.length) ? panel : assistantPanel();
+	if (!panel || !panel.length) { return; }
+	clearTimeout(panel.data('save_timer'));
+	panel.data('thread', []);
+	panel.removeData('title');
+	panel.find('.assistant_title').text('');
+	var seed = panel.attr('data-window-id') || panel.attr('timestamp') || panel.attr('id') || 'assistant';
+	jawnos_assistant_conversation_epoch++;
+	panel.attr('conversation', 'assistant_' + seed + '_r' + jawnos_assistant_conversation_epoch);
+	var log = assistantLog(panel);
+	if (log.length) { log.empty(); }
+	assistantChatAdd(panel, 'guide', (typeof jawnosT === 'function') ? jawnosT('Okay, a fresh conversation.') : 'Okay, a fresh conversation.');
+	if (assistantTalking(panel)) { assistantConversationListen(panel); }
+}
+
 // The service the associate's composer resolved to on the server
 // (transcription_guide, or the shared role). android:oem means the phone's own
 // recogniser may answer the microphone instead of the recorder.
@@ -202,6 +224,14 @@ function assistantConversationHeard(panel, text) {
 	var q = $.trim(text || '');
 	if (!q) { assistantConversationListen(panel); return; }
 	if (helpConversationBye(q)) { assistantConversationEnd(panel); return; }
+	if (typeof helpConversationNewTopic === 'function' && helpConversationNewTopic(q)) {
+		panel.find('.assistant_question').val('');
+		assistantButtonLabel(panel);
+		if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }
+		assistantOpenPanel(panel);
+		assistantConversationStartFresh(panel);
+		return;
+	}
 	/* Barge-in recognition: real words while the guide is still speaking
 	   (the mic opened early on purpose) are the person talking over the
 	   tail — noted once per answer; the scheduled re-listen stands down

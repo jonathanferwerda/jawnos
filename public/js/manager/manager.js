@@ -911,6 +911,16 @@ function assistantAsk(panel) {
 		if (assistantTalking(panel)) { assistantConversationEnd(panel); }
 		return;
 	}
+	// "new topic" (or "start over") is a fresh conversation, not a turn: the
+	// panel clears and a new conversation name keeps the old memory out of it.
+	if (typeof helpConversationNewTopic === 'function' && helpConversationNewTopic(q)) {
+		input.val('');
+		assistantButtonLabel(panel);
+		assistantGrowInput(input);
+		assistantOpenPanel(panel);
+		assistantConversationStartFresh(panel);
+		return;
+	}
 	input.val('');
 	assistantButtonLabel(panel);
 	assistantGrowInput(input);
