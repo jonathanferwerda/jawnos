@@ -1400,6 +1400,59 @@ sub _ability_cap_notice {
 	return '  ... and ' . $more . ' more; ask "what can you do" for the rest.';
 }
 
+# ---- guide roster (slice 3) -------------------------------------------------
+# The controls the browser last enumerated for one app, harvested into the
+# __president/guide_roster_<app> setting (page_agent.js). Cited in a scoped
+# prompt even when the window is shut, so the Guide learns an app by seeing
+# it instead of narrating inability. Mirrors the JS sanitization: lowercase,
+# anything outside [a-z0-9_] becomes '_'. Bad or missing JSON is simply no
+# roster - this must never break prompt assembly.
+sub guide_roster_lines {
+	my ($app) = @_;
+	my $safe = lc($app // '');
+	$safe =~ s/[^a-z0-9_]/_/g;
+	return '' unless length $safe;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'guide_roster_' . $safe, device => 'all' }) } || '';
+	return '' unless defined $raw && length $raw;
+	my $roster = eval { Mojo::JSON::decode_json($raw) };
+	return '' unless ref $roster eq 'HASH' && ref $roster->{'controls'} eq 'ARRAY';
+	my $clean = sub {
+		my ($v, $max) = @_;
+		$v = '' unless defined $v && !ref $v;
+		$v = "$v";
+		$v =~ s/[\r\n\t]+/ /g;
+		$v =~ s/"/'/g;
+		$v =~ s/^\s+//;
+		$v =~ s/\s+$//;
+		$v =~ s/\s+/ /g;
+		return substr($v, 0, $max || 120);
+	};
+	my (@shown, $total);
+	foreach my $c ( @{ $roster->{'controls'} } ) {
+		next unless ref $c eq 'HASH';
+		my $key = $clean->($c->{'key'}, 40);
+		$key =~ s/\s+//g;
+		my $label = $clean->($c->{'label'}, 60);
+		my $type = lc $clean->($c->{'type'}, 30);
+		next unless length $key || length $label;
+		$total++;
+		next if @shown >= 20;
+		my $entry = (length $key ? $key : '?')
+			. (length $label ? ' "' . $label . '"' : '')
+			. (length $type ? ' (' . $type . ')' : '');
+		if ($type eq 'select' && ref $c->{'options'} eq 'ARRAY') {
+			my @opts = grep { length $_ }
+				map { $clean->($_, 30) } @{ $c->{'options'} }[0 .. ($#{$c->{'options'}} < 7 ? $#{$c->{'options'}} : 7)];
+			$entry .= ' [' . join(', ', @opts) . ']' if @opts;
+		}
+		push @shown, $entry;
+	}
+	return '' unless @shown;
+	my $line = '  known controls on ' . $safe . ' (seen before): ' . join('; ', @shown);
+	$line .= ' (and ' . ($total - 20) . ' more)' if $total > 20;
+	return $line . "\n";
+}
+
 # The learned verbs as prompt lines, shaped like the built-in ones. An ability
 # the house built and a person approved is listed beside them: it is a binding
 # (a closed primitive, or an app action), or a definition whose body runs in
@@ -1469,6 +1522,12 @@ sub learned_tool_lines {
 		}
 		$notice = &_ability_cap_notice(scalar @gesture_show, $gesture_total);
 		$lines .= $notice . "\n" if length $notice;
+	}
+	# guide roster (slice 3): controls seen on this app before, window open
+	# or not - after the gesture lines, only when a roster was harvested.
+	if (defined $app && length $app) {
+		my $roster_lines = &guide_roster_lines($app);
+		$lines .= $roster_lines if defined $roster_lines && length $roster_lines;
 	}
 	return $lines;
 }

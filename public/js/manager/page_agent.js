@@ -382,6 +382,67 @@ function pageAgentCatalogue(root) {
 	};
 }
 
+// ---- guide roster (slice 3) -------------------------------------------------
+// Remember what an app contains, server-side, so the Guide can cite its
+// controls later even with the window shut. Best-effort only: a changed roster
+// is sent at most once per 30 s per app, an unchanged one never, and any
+// failure here must leave the page agent exactly as it was. Both enumerations
+// in manager.js feed this - pageAgentSnapshot for an attached page (fields,
+// selects included, plus buttons) and pageAgentControls for a scoped panel
+// (buttons) - so either way of seeing a window teaches the roster.
+var pageAgentRosterSent = {};
+
+function pageAgentRosterKey(app) {
+	return String(app || '').toLowerCase().replace(/[^a-z0-9_]/g, '_');
+}
+
+function pageAgentRememberRoster(app, controls) {
+	try {
+		var safe = pageAgentRosterKey(app);
+		if (!safe || !controls || !controls.length) { return; }
+		if (typeof settingSetter !== 'function') { return; }
+		var roster = [];
+		for (var i = 0; i < controls.length && roster.length < 60; i++) {
+			var c = controls[i];
+			if (!c) { continue; }
+			var type = String(c.type || c.tag || 'button').toLowerCase().slice(0, 30);
+			var entry = {
+				key: String(c.key || c.target || c.field || '').slice(0, 40),
+				label: $.trim(String(c.label || c.hint || c.id || c.name || c['class'] || '')).replace(/\s+/g, ' ').slice(0, 60),
+				type: type
+			};
+			if (type === 'select' && $.isArray(c.options)) {
+				entry.options = c.options.slice(0, 12).map(function (o) { return String(o).slice(0, 40); });
+			}
+			if (entry.key || entry.label) { roster.push(entry); }
+		}
+		if (!roster.length) { return; }
+		var payload = { app: safe, timestamp: Date.now(), controls: roster };
+		var value = JSON.stringify(payload);
+		while (value.length > 7000 && payload.controls.length > 1) {
+			payload.controls.pop();
+			value = JSON.stringify(payload);
+		}
+		var hash = JSON.stringify(payload.controls);
+		var now = Date.now();
+		var last = pageAgentRosterSent[safe] || {};
+		if (last.hash === hash) { return; }
+		if (last.at && (now - last.at) < 30000) { return; }
+		pageAgentRosterSent[safe] = { hash: hash, at: now };
+		var sent = settingSetter({ app: '__president', setting: 'guide_roster_' + safe, value: value });
+		if (sent && typeof sent.fail === 'function') {
+			sent.fail(function () {
+				var cur = pageAgentRosterSent[safe];
+				if (cur && cur.hash === hash) { delete pageAgentRosterSent[safe]; }
+			});
+		}
+		else if (sent && typeof sent.catch === 'function') {
+			sent.catch(function () { /* fire-and-forget: the next change retries */ });
+		}
+	}
+	catch (e) { /* a roster is a convenience, never a reason to break the agent */ }
+}
+
 // The catalogue the Guide reads for an app-scoped associate: the app and window
 // title, then the controls it may name. It stays empty unless the root is that
 // app's own visible .wind - never the page body - so an automatic payload cannot
@@ -396,6 +457,7 @@ function pageAgentControls(panel) {
 	if (!$(root).hasClass('wind') || !$(root).is(':visible')) { return empty; }
 	if (String($(root).attr('app') || '') !== String(app)) { return empty; }
 	var catalogue = pageAgentCatalogue(root);
+	pageAgentRememberRoster(app, catalogue.controls);
 	return {
 		app: app,
 		title: catalogue.title || app,
@@ -465,12 +527,14 @@ function pageAgentSnapshot(panel) {
 			state: String(c.state || '')
 		});
 	});
-	return {
+	var snapshot = {
 		app: pageAgentApp(panel),
 		title: $.trim($(root).find('.name_text').first().text()) || pageAgentApp(panel),
 		fields: fields,
 		buttons: buttons
 	};
+	pageAgentRememberRoster(snapshot.app, fields.concat(buttons));
+	return snapshot;
 }
 
 // A short spoken answer to "what's on my screen?": the window, its fields with
