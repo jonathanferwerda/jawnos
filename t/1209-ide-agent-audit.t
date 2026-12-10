@@ -1,0 +1,181 @@
+# tests-for: public/js/manager/ide_agent.js public/js/manager/coding.js public/js/manager/coding/02_panels.js public/js/manager/websocket/01_message_handler.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/AgentHost.pm perl/Coding.pl lib/JawnOS/Manager/Part29.pm lib/JawnOS/Controller/manager_misc11.pm
+# covers:    the IDE agent audit - provider-grouped models, a task and run that
+#           survive a restart and another device, unconfined tool calls whose full
+#           answer is available, folded thinking, Zed-style collapsible subagents,
+#           a windowed rail and log, and ordered realtime run frames.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Slurp qw(read_file);
+use Test::More;
+
+require JawnOS::Domain::Coding;
+
+my $root = "$FindBin::Bin/..";
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+sub sub_body {
+	my ($text, $name) = @_;
+	my ($body) = $text =~ /sub\s+\Q$name\E\s*(?:\([^)]*\))?\s*\{(.*?)\n\}/s;
+	return defined $body ? $body : '';
+}
+
+my $agent_js = source('public/js/manager/ide_agent.js');
+my $panels   = source('public/js/manager/coding/02_panels.js');
+my $coding_js = source('public/js/manager/coding.js');
+my $msg_js   = source('public/js/manager/websocket/01_message_handler.js');
+my $coding   = source('lib/JawnOS/Domain/Coding.pm');
+my $worker   = source('perl/Coding.pl');
+my $part29   = source('lib/JawnOS/Manager/Part29.pm');
+
+# ---- the model list is grouped by provider ---------------------------------
+like($agent_js, qr/function ideAgentModelGroup\b/,
+	'a model the catalogue did not stamp still gets a provider');
+like($agent_js, qr/m\.group \|\| ideAgentModelGroup\(m\)/,
+	'the catalogue group wins, and the fallback fills a missing one');
+like($agent_js, qr/optgroup/, 'the picker draws the provider as an optgroup');
+like($agent_js, qr/m\.short \|\| m\.name/,
+	'under a provider header the option names only the model');
+like($agent_js, qr/ollama: 'Ollama \(local\)'/,
+	'the fallback names the local provider, not a bare id');
+
+# ---- the ask and the run survive a restart and another device --------------
+{
+	my $job = sub_body($coding, 'coding_run_job');
+	my $user_pushes = () = $job =~ /push \@\{\$remembered\}, \{ role => 'user'/g;
+	is($user_pushes, 1, 'the ask joins the thread exactly once');
+	like($job, qr/push \@lines, 'TASK: ' \. \$task;.{0,400}?&Manager::coding_conversation_save\(/s,
+		'the ask is saved before the first model turn, so a dead worker loses no ask');
+	like($job, qr/The ask joins the thread before the model runs/,
+		'the reason is written down next to the save');
+	like($job, qr/&Manager::agent_registry_note\('coding', \$conversation, \$remembered\)/,
+		'and the rail lists a new thread while it is still going');
+}
+{
+	my $set = sub_body($coding, 'coding_conversation_config_set');
+	like($set, qr/agent_host_sig\(\)/, 'a local host is stored as this machine\'s signatorial');
+	like($set, qr/&subs::agent_host_set\(\$name, \$host\)/, 'the host is written through the host module');
+	like($set, qr/lc\(\$host\) eq 'local'/, 'and only the word local is replaced');
+}
+{
+	like($worker, qr/sub coding_fail_orphaned_runs\b/,
+		'the worker has a boot repair for an active job left by a dead worker');
+	like($worker, qr/states => \['active'\]/, 'it looks for active jobs');
+	like($worker, qr/&coding_fail_orphaned_runs\(\$minion\)/, 'and runs it before taking new work');
+	like($worker, qr/restarted while this run was in flight/,
+		'with a reason the re-opened thread can show');
+}
+{
+	my $misc_ctrl = source('lib/JawnOS/Controller/manager_misc11.pm');
+	my $heal = sub_body($misc_ctrl, 'action_37291');
+	like($heal, qr/if \(\$host eq 'local'\) \{/,
+		'a local run stamps its thread with the machine that ran it');
+	like($heal, qr/agent_host_set\(\$conversation, \$mine\)/,
+		'so a thread from before the change becomes addressable from another device');
+}
+
+# ---- tool calls reach the machine and hand the model everything ------------
+{
+	my $exec = sub_body($part29, 'coding_execute');
+	unlike($exec, qr/\b(?:bwrap|firejail|chroot|unshare|seccomp|nsjail)\b/,
+		'tool calls are not confined to an OS sandbox');
+	like($exec, qr/`cd "\$repo" && \$cmd 2>&1`/,
+		'a run reaches the machine in the run\'s worktree, as the user');
+	like($coding, qr/our \$coding_step_view_bytes = 1200/,
+		'the panel copy is bounded separately from what the model received');
+}
+
+# ---- thinking is folded, the data is not -----------------------------------
+like($panels, qr/function codingChatStepDetailText\b/, 'a step can show its whole answer');
+like($panels, qr/function codingChatStepToggle\b/, 'and opens from one line');
+like($panels, qr/coding_chat_step_detail/, 'the detail is a fold in the log');
+like($panels, qr/JSON\.stringify\(copy, null, 2\)/,
+	'the action is shown as the model sent it, a write\'s whole content included');
+like($panels, qr/coding_chat_live_reasoning_toggle/, 'live thinking has its own toggle');
+like($panels, qr/coding_chat_live_reasoning" style="display:none/,
+	'and is closed by default while the answer streams');
+like($panels, qr/coding_live_reasoning_open/, 'opening it is remembered for that turn');
+
+# ---- subagents are Zed-style collapsible cards -----------------------------
+like($panels, qr/coding_chat_subagent_head/, 'a live subagent has a header card');
+like($panels, qr/coding_chat_subagent_body/, 'and a body that folds away');
+like($panels, qr/function codingChatSubagentRowToggle\b/, 'the header opens and closes it');
+like($panels, qr/coding_subagents_open/, 'the open set is kept while the batch rebuilds');
+like($panels, qr/coding_chat_subagent_chev/, 'the card shows an open/closed mark');
+like($panels, qr/coding_chat_subagent_why_toggle/, 'each child\'s reasoning is folded too');
+
+# ---- ordered realtime frames, with the poll as the watchdog -----------------
+{
+	my @frames;
+	no warnings 'redefine';
+	local *Websocket::send = sub { push @frames, $_[1]; return 1; };
+	my $state = {
+		conversation => 'pushconv',
+		seq => 7,
+		state => 'thinking',
+		steps => [ { action => { action => 'read', path => 'a' }, observation => 'a' } ],
+		current => { state => 'thinking', live_text => 'hi' },
+		updated => 1,
+	};
+	&subs::coding_run_push(99001, 'pushconv', $state);
+	is(scalar @frames, 1, 'a push frame is sent');
+	is($frames[0]{'coding_seq'}, 7, 'it carries the snapshot sequence');
+	is($frames[0]{'coding_step_start'}, 0, 'the first frame starts at zero');
+	is($frames[0]{'coding_steps_len'}, 1, 'and names the step count');
+	is(scalar @{ $frames[0]{'coding_steps'} }, 1, 'and carries the new step');
+	is($frames[0]{'coding_current'}{'live_text'}, 'hi', 'and the live line');
+	push @{ $state->{'steps'} }, { action => { action => 'done' }, observation => 'b' };
+	$state->{'seq'} = 8;
+	&subs::coding_run_push(99001, 'pushconv', $state);
+	is($frames[1]{'coding_step_start'}, 1, 'the next frame is a delta');
+	is(scalar @{ $frames[1]{'coding_steps'} }, 1, 'with only the new step');
+}
+{
+	no warnings 'redefine';
+	local *subs::setting_setter = sub { 1 };
+	local *subs::agent_store_run_save = sub { 1 };
+	my $state = { run => 99002, state => 'active' };
+	is(&subs::coding_run_state_save(99002, $state), 1, 'the snapshot saves');
+	is($state->{'seq'}, 1, 'and gets a sequence');
+	&subs::coding_run_state_save(99002, $state);
+	is($state->{'seq'}, 2, 'which moves forward on every save');
+}
+{
+	like(sub_body($coding, 'coding_run_view'), qr/seq\s*=>/, 'the poll snapshot carries the sequence');
+	like(sub_body($coding, 'coding_run_state_save'), qr/\$state->\{'seq'\}/, 'the save advances it');
+	like(sub_body($coding, 'coding_run_push'), qr/coding_step_start/, 'the push names the step index');
+	like(sub_body($coding, 'coding_run_push'), qr/coding_seq/, 'and the sequence');
+	like(sub_body($coding, 'coding_run_push'), qr/coding_current/, 'and the live line');
+}
+like($msg_js, qr/jawnosCodingRunPushed\(data\['coding_run'\], data\['coding_conversation'\], data\)/,
+	'the socket hands the whole frame to the panel');
+like($panels, qr/function codingChatPushApply\b/, 'the panel applies a push frame');
+like($panels, qr/function codingChatPushWatch\b/, 'and falls back to the poll after ten seconds of silence');
+like($panels, qr/coding_step_start/, 'a push delta is placed by its start index');
+like($panels, qr/coding_seq/, 'and ordered by the sequence');
+
+# ---- the history is a window, not a document --------------------------------
+like($panels, qr/function codingChatTrim\b/, 'the log keeps a window');
+like($panels, qr/coding_chat_earlier/, 'with Show earlier');
+like($panels, qr/coding_chat_step_group/, 'a step and its folds are one group');
+like($panels, qr/function codingChatLabel\b/, 'a fold label survives a trim');
+like($coding_js, qr/codingChatTrim/, 'every message append trims the window');
+like($agent_js, qr/ide_agent_rail_limit/, 'the rail is a window too');
+like($agent_js, qr/ide_agent_sig/, 'and skips a rebuild that changes nothing');
+like($agent_js, qr/ide_agent_more_button/, 'with Show more');
+like($agent_js, qr/ide_agent_host_sig/, 'the host picker is not rebuilt every poll');
+
+# ---- and the history lives on the server, not in the browser ----------------
+like($part29, qr/sub coding_conversation_save\b/, 'the transcript is saved by the coding conversation');
+like($coding, qr/our \$coding_step_view_bytes = 1200/, 'the panel copy stays bounded');
+
+
+done_testing();

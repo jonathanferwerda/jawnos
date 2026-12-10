@@ -202,60 +202,238 @@ function codingChatBrief(text, limit) {
 	return out;
 }
 
-// One step's reasoning: a small toggle and the block it opens. A step with no
-// reasoning draws nothing, and the text is always set with .text(), never .html().
-function codingChatThoughtShow(mount, reasoning) {
+// ---- a windowed log ---------------------------------------------------------
+// A long thread must not become a long document. The log keeps a window of the
+// newest nodes in the DOM; the older ones are kept as their escaped HTML and
+// come back a batch at a time with "Show earlier". The window is what the eye
+// sees; the full run stays on the server (and in the transcript) either way.
+var coding_chat_window = 220;
+var coding_chat_trim_batch = 60;
+var coding_step_uid = 0;
+
+// A fold's label survives a trip through outerHTML (the window trim) because it
+// is also an attribute. jQuery data alone was lost when a node was re-inserted.
+function codingChatLabel(el) {
+	var label = el.data('coding_label');
+	if (label === undefined || label === null || label === '') {
+		label = el.attr('data-coding-label');
+		if (label === undefined || label === null) { label = el.text().replace(/^[▸▾]\s*/, ''); }
+		el.data('coding_label', label).attr('data-coding-label', label);
+	}
+	return label || '';
+}
+
+function codingChatTrim(mount) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var log = panel.find('.coding_chat_log');
+	if (!log.length) { return; }
+	// The "Show earlier" control lives at the top and must not be trimmed away.
+	var nodes = log.children().not('.coding_chat_earlier');
+	if (nodes.length <= coding_chat_window) { return; }
+	var remove = nodes.length - coding_chat_window;
+	if (remove < coding_chat_trim_batch) { remove = coding_chat_trim_batch; }
+	var trimmed = panel.data('coding_trimmed_html') || [];
+	nodes.slice(0, remove).each(function () {
+		trimmed.push(this.outerHTML);
+		$(this).remove();
+	});
+	panel.data('coding_trimmed_html', trimmed);
+	codingChatEarlierShow(panel);
+}
+
+function codingChatEarlierShow(panel) {
+	var log = panel.find('.coding_chat_log');
+	if (!log.length) { return; }
+	var trimmed = panel.data('coding_trimmed_html') || [];
+	var button = log.find('.coding_chat_earlier').first();
+	if (!trimmed.length) { button.remove(); return; }
+	if (button.length) { return; }
+	button = $('<div class="coding_chat_earlier" style="text-align:center;margin:4px 0;"></div>');
+	button.append($('<button type="button" class="coding_chat_earlier_button button" style="padding:3px 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink-muted);font-family:inherit;font-size:12px;cursor:var(--jawnos-cursor-pointer, pointer);"></button>')
+		.text(codingT('Show earlier')));
+	log.prepend(button);
+}
+
+function codingChatEarlier(mount) {
+	var panel = codingChatPanel(mount);
+	var log = panel.find('.coding_chat_log');
+	if (!log.length) { return; }
+	var trimmed = panel.data('coding_trimmed_html') || [];
+	if (!trimmed.length) { return; }
+	var take = trimmed.splice(Math.max(0, trimmed.length - coding_chat_trim_batch), coding_chat_trim_batch);
+	var holder = $('<div></div>');
+	// The strings were built through .text() and jQuery's escaping; re-inserting
+	// them is the same safe markup the renderers produced.
+	holder.html(take.join(''));
+	var button = log.find('.coding_chat_earlier').first();
+	var node = log[0];
+	var before = node ? node.scrollHeight : 0;
+	if (button.length) { button.after(holder.children()); }
+	else { log.prepend(holder.children()); }
+	panel.data('coding_trimmed_html', trimmed);
+	codingChatEarlierShow(panel);
+	if (node) { node.scrollTop = node.scrollTop + (node.scrollHeight - before); }
+}
+
+$(document).on('click', '.coding_chat_earlier_button', function () {
+	codingChatEarlier($(this).closest('.coding_chat').attr('mount'));
+});
+
+// One step's reasoning: a closed toggle and the block it opens. Thinking is
+// folded away by default - the log reads as the work, not the model's working -
+// and a step with no reasoning draws nothing. The text is always set with
+// .text(), never .html().
+function codingChatThoughtShow(mount, reasoning, container) {
 	var why = (typeof reasoning === 'string') ? $.trim(reasoning) : '';
 	if (!why) { return; }
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length) { return; }
-	log.append($('<span class="coding_chat_thought_toggle" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.55;margin-left:6px;"></span>').text(codingT('thinking')));
-	log.append($('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:220px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:3px 0 6px;display:none;"></div>').text(why));
+	var target = (container && container.length) ? container : log;
+	var label = codingT('thinking');
+	target.append($('<span class="coding_chat_thought_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.55;margin-left:6px;"></span>')
+		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
+	target.append($('<div class="coding_chat_thought" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.75;max-height:220px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:3px 0 6px;display:none;"></div>').text(why));
+	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 $(document).on('click', '.coding_chat_thought_toggle', function () {
-	$(this).next('.coding_chat_thought').toggle();
+	var box = $(this).next('.coding_chat_thought');
+	var open = !box.is(':visible');
+	box.toggle(open);
+	$(this).attr('aria-expanded', open ? 'true' : 'false')
+		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
+});
+$(document).on('keydown', '.coding_chat_thought_toggle', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
 });
 
 // A delegated step: what the agent handed to a subagent and what came back. The
-// line stays a small toggle so the chat still reads as one column; opening it
-// shows the child steps and the final answer (or the error). Every piece of
-// content is set with .text().
-function codingChatSubagentShow(mount, sub) {
+// line stays a closed toggle so the chat still reads as one column; opening it
+// shows the child steps, each child's own folded reasoning, and the final answer
+// (or the error). This is the Zed shape: one summary line, everything under it
+// collapsible. Every piece of content is set with .text().
+function codingChatSubagentShow(mount, sub, container) {
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length || !sub || typeof sub !== 'object') { return; }
+	var target = (container && container.length) ? container : log;
 	var task = $.trim(String(sub.task == null ? '' : sub.task));
 	if (task.length > 60) { task = task.slice(0, 60) + '…'; }
-	var toggle = $('<span class="coding_chat_subagent_toggle" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;margin-left:6px;"></span>')
-		.text(codingT('subagent') + ': ' + task);
+	var label = codingT('subagent') + ': ' + task;
+	var toggle = $('<span class="coding_chat_subagent_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.6;margin-left:6px;"></span>')
+		.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label);
 	var box = $('<div class="coding_chat_subagent" style="display:none;overflow-wrap:break-word;font-size:12px;opacity:.8;max-height:220px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:3px 0 6px;"></div>');
 	var children = Array.isArray(sub.steps) ? sub.steps : [];
 	children.forEach(function (child) {
 		var a = (child && child.action) || {};
 		var obs = codingChatBrief(child && child.observation);
-		box.append($('<div style="margin:1px 0;"></div>').text(codingChatLine(a) + (obs ? (' → ' + obs) : '')));
+		box.append($('<div class="coding_chat_subagent_step" style="margin:1px 0;"></div>').text(codingChatLine(a) + (obs ? (' → ' + obs) : '')));
+		var why = (child && typeof child.reasoning === 'string') ? $.trim(child.reasoning) : '';
+		if (why) {
+			var whyLabel = codingT('thinking');
+			box.append($('<span class="coding_chat_subagent_why_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.5;margin-left:6px;"></span>')
+				.text('▸ ' + whyLabel).data('coding_label', whyLabel).attr('data-coding-label', whyLabel));
+			box.append($('<div class="coding_chat_subagent_why" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.7;max-height:140px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:2px 0 4px;"></div>').text(why));
+		}
 	});
 	var end = String(sub.error || sub.final || '');
 	if (end) {
 		box.append($('<div style="margin:3px 0 0;opacity:.75;font-style:italic;"></div>').text(end));
 	}
-	log.append(toggle).append(box);
+	target.append(toggle).append(box);
+	if (target === log && typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 $(document).on('click', '.coding_chat_subagent_toggle', function () {
-	$(this).next('.coding_chat_subagent').toggle();
+	var box = $(this).next('.coding_chat_subagent');
+	var open = !box.is(':visible');
+	box.toggle(open);
+	$(this).attr('aria-expanded', open ? 'true' : 'false')
+		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || ''));
+});
+$(document).on('keydown', '.coding_chat_subagent_toggle', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
+});
+
+// The full record behind one step: the tool's whole answer and the action the
+// model sent (a write's whole content included). The one-line summary stays in
+// the log; this is built only when a person opens it, so a large write costs
+// nothing until it is asked for. Everything is set with .text().
+function codingChatStepDetailText(step) {
+	var s = (step && typeof step === 'object') ? step : {};
+	var parts = [];
+	var obs = String(s.observation == null ? '' : s.observation);
+	if (obs) { parts.push(obs); }
+	var a = s.action;
+	if (a && typeof a === 'object') {
+		var copy = {};
+		Object.keys(a).forEach(function (k) { copy[k] = a[k]; });
+		try { parts.push(JSON.stringify(copy, null, 2)); }
+		catch (e) { /* an action that cannot be shown still shows its observation */ }
+	}
+	return parts.join('\n\n');
+}
+
+// A step is one closed line with its full answer folded underneath. Opening it
+// shows the observation and the action exactly as the model sent them, so the
+// person can read all the data without the log becoming a wall of text.
+function codingChatStepToggle(line) {
+	var wrap = line.closest('.coding_chat_step');
+	var detail = wrap.find('.coding_chat_step_detail').first();
+	if (!detail.length) { return; }
+	var open = !detail.is(':visible');
+	if (open && !detail.data('coding_built')) {
+		var step = wrap.data('coding_step');
+		if (!step) {
+			var panel = wrap.closest('.coding_chat');
+			var map = panel.data('coding_steps') || {};
+			step = map[wrap.attr('data-coding-step-id') || ''];
+		}
+		detail.text(codingChatStepDetailText(step));
+		detail.data('coding_built', 1);
+	}
+	detail.toggle(open);
+	line.attr('aria-expanded', open ? 'true' : 'false')
+		.text((open ? '▾ ' : '▸ ') + (codingChatLabel(line) || ''));
+	var node = wrap.closest('.coding_chat_log')[0];
+	if (open && node) { node.scrollTop = node.scrollHeight; }
+}
+
+$(document).on('click', '.coding_chat_step_line', function () { codingChatStepToggle($(this)); });
+$(document).on('keydown', '.coding_chat_step_line', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatStepToggle($(this)); }
 });
 
 // The index's step renderer, with the reasoning (and any delegated work) drawn
 // underneath each step.
 codingChatStepsShow = function (mount, steps) {
+	var panel = codingChatPanel(mount);
+	var log = panel.find('.coding_chat_log');
+	if (!log.length) { return; }
+	var store = panel.data('coding_steps') || {};
 	(steps || []).forEach(function (s) {
 		var a = s.action || {};
 		var obs = codingChatBrief(s.observation);
-		codingChatAdd(mount, 'step', codingChatLine(a) + (obs ? (' → ' + obs) : ''));
-		codingChatThoughtShow(mount, s.reasoning);
-		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent); }
+		var summary = codingChatLine(a) + (obs ? (' → ' + obs) : '');
+		// One group is one step: its line, its folded reasoning and any delegated
+		// card. The window trims whole groups, so a restore can never leave half a
+		// step behind. The id is what the lazily built detail reads after a trim.
+		var group = $('<div class="coding_chat_step_group"></div>');
+		var wrap = $('<div class="coding_chat_step" style="text-align:center;margin:5px 0;"></div>').data('coding_step', s);
+		var id = 's' + (++coding_step_uid);
+		store[id] = s;
+		wrap.attr('data-coding-step-id', id);
+		wrap.append($('<span class="chat_step coding_chat_step_line" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);"></span>')
+			.text('▸ ' + summary).data('coding_label', summary).attr('data-coding-label', summary));
+		wrap.append($('<div class="coding_chat_step_detail" style="display:none;text-align:left;white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:260px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:4px 6px;margin:4px 0 0;"></div>'));
+		group.append(wrap);
+		log.append(group);
+		codingChatThoughtShow(mount, s.reasoning, group);
+		if (s.subagent && typeof s.subagent === 'object') { codingChatSubagentShow(mount, s.subagent, group); }
 	});
+	panel.data('coding_steps', store);
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
+	log.scrollTop(log[0].scrollHeight);
 };
 
 // The live line at the foot of the log: what the run is doing now. Created once,
@@ -293,12 +471,15 @@ function codingChatNow(mount, current) {
 		if (node) { scroll = (node.scrollHeight - node.scrollTop - node.clientHeight) < 60; }
 	}
 	if (scroll && node) { node.scrollTop = node.scrollHeight; }
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
-// The partial model output of the turn in flight: its reasoning, dim and
-// pre-wrapped, above the raw partial answer in a monospace-ish block. Either
-// half may be absent; with neither (or once the run has settled) the block comes
-// away. It sits at the very foot of the log, below the Thinking/Running line.
+// The partial model output of the turn in flight: its reasoning, folded behind
+// a closed toggle, above the raw partial answer in a monospace-ish block. The
+// thinking is deliberately hidden while it streams - the answer is what the
+// person is waiting to read - and opening the toggle is per turn. Either half may
+// be absent; with neither (or once the run has settled) the block comes away. It
+// sits at the very foot of the log, below the Thinking/Running line.
 function codingChatLive(mount, current) {
 	var log = codingChatPanel(mount).find('.coding_chat_log');
 	if (!log.length) { return; }
@@ -309,21 +490,42 @@ function codingChatLive(mount, current) {
 	if (!why && !said) { block.remove(); return; }
 	if (!block.length) {
 		block = $('<div class="coding_chat_live" style="margin:4px 0 0;"></div>');
-		block.append($('<div class="coding_chat_live_reasoning" style="white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.6;max-height:160px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:0 0 3px;"></div>'));
+		var label = codingT('thinking');
+		block.append($('<span class="coding_chat_live_reasoning_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.55;display:block;"></span>')
+			.text('▸ ' + label).data('coding_label', label).attr('data-coding-label', label));
+		block.append($('<div class="coding_chat_live_reasoning" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.6;max-height:160px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:0 0 3px;"></div>'));
 		block.append($('<div class="coding_chat_live_text" style="white-space:pre-wrap;overflow-wrap:break-word;font-family:monospace;font-size:12px;max-height:120px;overflow:auto;background:rgba(0,0,0,.05);border-radius:5px;padding:3px 6px;"></div>'));
 		log.append(block);
 	}
+	var whyToggle = block.find('.coding_chat_live_reasoning_toggle').first();
 	var whyEl = block.find('.coding_chat_live_reasoning').first();
 	var saidEl = block.find('.coding_chat_live_text').first();
 	if (whyEl.text() !== why) { whyEl.text(why); }
 	if (saidEl.text() !== said) { saidEl.text(said); }
-	whyEl.css('display', why ? '' : 'none');
+	var whyOpen = !!block.data('coding_live_reasoning_open');
+	whyToggle.css('display', why ? 'block' : 'none');
+	whyEl.css('display', (why && whyOpen) ? '' : 'none');
+	whyToggle.attr('aria-expanded', (why && whyOpen) ? 'true' : 'false')
+		.text((whyOpen ? '▾ ' : '▸ ') + (codingChatLabel(whyToggle) || codingT('thinking')));
 	saidEl.css('display', said ? '' : 'none');
 	// a step appended below it leaves the live block above: bring it back down
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
 	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
+
+$(document).on('click', '.coding_chat_live_reasoning_toggle', function () {
+	var block = $(this).closest('.coding_chat_live');
+	var open = !block.data('coding_live_reasoning_open');
+	block.data('coding_live_reasoning_open', open);
+	block.find('.coding_chat_live_reasoning').first().toggle(open);
+	$(this).attr('aria-expanded', open ? 'true' : 'false')
+		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
+});
+$(document).on('keydown', '.coding_chat_live_reasoning_toggle', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
+});
 
 // The children a batch of subagents has already finished, under the live line: the
 // task each was given and what it said back, so a run that spends a while
@@ -344,6 +546,14 @@ function codingChatSubagents(mount, current) {
 		block = $('<div class="coding_chat_subagents" style="margin:4px 0 0;font-size:12px;opacity:.7;"></div>');
 		log.append(block);
 	}
+	// Which child rows the person opened. The rows are rebuilt as a batch moves,
+	// so the open set lives on the block rather than on a row that is replaced.
+	var open = block.data('coding_subagents_open') || {};
+	block.find('.coding_chat_subagent_row').each(function () {
+		var slot = String($(this).attr('data-slot') || '');
+		if (slot !== '') { open[slot] = $(this).find('.coding_chat_subagent_body').first().is(':visible'); }
+	});
+	block.data('coding_subagents_open', open);
 	// a cheap signature: rebuild the rows only when the list, or a child's live
 	// state, reasoning or step, has moved
 	var first = kids[0] || {};
@@ -360,39 +570,50 @@ function codingChatSubagents(mount, current) {
 	if (block.data('coding_subagents_sig') !== sig) {
 		block.data('coding_subagents_sig', sig);
 		block.find('.coding_chat_subagent_row').remove();
-		kids.forEach(function (child) {
+		kids.forEach(function (child, i) {
 			var kid = (child && typeof child === 'object') ? child : {};
-			var row = $('<div class="coding_chat_subagent_row" style="overflow-wrap:break-word;margin:1px 0;"></div>');
-			row.append($('<span class="coding_chat_subagent_task"></span>').text(String(kid.task == null ? '' : kid.task)));
-			row.append($('<span class="coding_chat_subagent_arrow" style="opacity:.5;"></span>').text(' → '));
+			var slot = (kid.slot != null) ? String(kid.slot) : String(i);
+			var isOpen = !!open[slot];
+			// One collapsible card per child, the Zed shape: a header that names the
+			// task and its result, and a body that opens onto the live state, the
+			// child's folded reasoning and its one-line steps.
+			var row = $('<div class="coding_chat_subagent_row" style="overflow-wrap:break-word;margin:1px 0;"></div>').attr('data-slot', slot);
+			var head = $('<div class="coding_chat_subagent_head" role="button" tabindex="0" style="cursor:var(--jawnos-cursor-pointer, pointer);"></div>')
+				.attr('aria-expanded', isOpen ? 'true' : 'false');
+			head.append($('<span class="coding_chat_subagent_chev" style="opacity:.5;"></span>').text(isOpen ? '▾' : '▸'));
+			head.append($('<span class="coding_chat_subagent_task"></span>').text(String(kid.task == null ? '' : kid.task)));
+			head.append($('<span class="coding_chat_subagent_arrow" style="opacity:.5;"></span>').text(' → '));
 			// a child that failed says so in colour; the word itself is the server's
-			row.append($('<span class="coding_chat_subagent_said"></span>')
-				.text(String(kid.said == null ? '' : kid.said))
+			var st = String(kid.state == null ? '' : kid.state);
+			var saidText = String(kid.said == null ? '' : kid.said);
+			if (!saidText && (st === 'thinking' || st === 'acting')) { saidText = codingT('working…'); }
+			head.append($('<span class="coding_chat_subagent_said"></span>')
+				.text(saidText)
 				.css('color', (kid.ok === 0 || kid.ok === '0') ? '#c33' : ''));
+			var body = $('<div class="coding_chat_subagent_live coding_chat_subagent_body" style="display:' + (isOpen ? 'block' : 'none') + ';margin:1px 0 2px 10px;"></div>');
 			// what a child is doing while it works: its state, latest reasoning and
 			// one-line steps. Every piece is set with .text(), never .html().
-			var st = String(kid.state == null ? '' : kid.state);
 			if (st === 'thinking' || st === 'acting') {
-				var live = $('<div class="coding_chat_subagent_live" style="margin:1px 0 2px 10px;"></div>');
 				var line = (st === 'acting')
 					? codingT('Running {0}…', String(kid.step == null ? '' : kid.step))
 					: codingT('Thinking…');
-				live.append($('<div class="coding_chat_subagent_state" style="font-size:11px;opacity:.7;"></div>').text(line));
+				body.append($('<div class="coding_chat_subagent_state" style="font-size:11px;opacity:.7;"></div>').text(line));
 				var why = String(kid.reasoning == null ? '' : kid.reasoning);
 				if (why) {
-					var toggle = $('<span class="coding_chat_subagent_why_toggle" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.5;margin-left:6px;"></span>')
-						.text(codingT('thinking'));
+					var whyLabel = codingT('thinking');
+					var toggle = $('<span class="coding_chat_subagent_why_toggle" role="button" tabindex="0" aria-expanded="false" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:11px;opacity:.5;margin-left:6px;"></span>')
+						.text('▸ ' + whyLabel).data('coding_label', whyLabel).attr('data-coding-label', whyLabel);
 					var whyBox = $('<div class="coding_chat_subagent_why" style="display:none;white-space:pre-wrap;overflow-wrap:break-word;font-size:12px;opacity:.7;max-height:140px;overflow:auto;border-left:2px solid var(--line);padding:2px 6px;margin:2px 0 4px;"></div>')
 						.text(why);
-					live.append(toggle).append(whyBox);
+					body.append(toggle).append(whyBox);
 				}
 				var steps = Array.isArray(kid.steps) ? kid.steps : [];
 				steps.forEach(function (s) {
-					live.append($('<div class="coding_chat_subagent_step" style="margin:1px 0;opacity:.75;"></div>')
+					body.append($('<div class="coding_chat_subagent_step" style="margin:1px 0;opacity:.75;"></div>')
 						.text(String(s == null ? '' : s)));
 				});
-				row.append(live);
 			}
+			row.append(head).append(body);
 			block.append(row);
 		});
 	}
@@ -400,18 +621,60 @@ function codingChatSubagents(mount, current) {
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
 	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 $(document).on('click', '.coding_chat_subagent_why_toggle', function () {
-	$(this).next('.coding_chat_subagent_why').toggle();
+	var box = $(this).next('.coding_chat_subagent_why');
+	var open = !box.is(':visible');
+	box.toggle(open);
+	$(this).attr('aria-expanded', open ? 'true' : 'false')
+		.text((open ? '▾ ' : '▸ ') + (codingChatLabel($(this)) || codingT('thinking')));
+});
+$(document).on('keydown', '.coding_chat_subagent_why_toggle', function (e) {
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $(this).trigger('click'); }
+});
+
+// One live child card opens and closes from its header, and the open set is kept
+// on the block so a rebuild as the batch moves does not close what the person
+// opened.
+function codingChatSubagentRowToggle(head) {
+	var row = head.closest('.coding_chat_subagent_row');
+	var body = row.find('.coding_chat_subagent_body').first();
+	if (!body.length) { return; }
+	var open = !body.is(':visible');
+	body.toggle(open);
+	head.attr('aria-expanded', open ? 'true' : 'false');
+	row.find('.coding_chat_subagent_chev').first().text(open ? '▾' : '▸');
+	var block = row.closest('.coding_chat_subagents');
+	var map = block.data('coding_subagents_open') || {};
+	map[String(row.attr('data-slot') || '')] = open;
+	block.data('coding_subagents_open', map);
+}
+
+$(document).on('click', '.coding_chat_subagent_head', function (e) {
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle').length) { return; }
+	codingChatSubagentRowToggle($(this));
+});
+$(document).on('keydown', '.coding_chat_subagent_head', function (e) {
+	if ($(e.target).closest('.coding_chat_subagent_why_toggle').length) { return; }
+	if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); codingChatSubagentRowToggle($(this)); }
 });
 
 // The index draws a snapshot's steps; read the same snapshot's live state after
 // it, and let a settled run (or a panel a newer run has taken) keep no line.
 var codingChatPollApplyCore = codingChatPollApply;
 codingChatPollApply = function (mount, run, r) {
-	var again = codingChatPollApplyCore(mount, run, r);
 	var panel = codingChatPanel(mount);
+	// A push may already have drawn a newer snapshot than this poll asked for.
+	// Draw nothing backwards: the push watchdog or the next poll catches up.
+	if (panel.length && r && r.seq) {
+		var seq = parseInt(r.seq, 10) || 0;
+		var last = parseInt(panel.data('coding_seq'), 10) || 0;
+		if (seq && last && seq < last) { return false; }
+		if (seq) { panel.data('coding_seq', seq); }
+	}
+	var again = codingChatPollApplyCore(mount, run, r);
 	if (!panel.length) { return again; }
 	var owner = parseInt(panel.data('coding_run'), 10) || 0;
 	if (owner && run && owner !== run) {
@@ -583,6 +846,7 @@ function codingChatReviewShow(mount, run, r) {
 	if (block.next().length) { log.append(block); }
 	var node = log[0];
 	if (node && (node.scrollHeight - node.scrollTop - node.clientHeight) < 60) { node.scrollTop = node.scrollHeight; }
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 // Both buttons go dead the moment one is pressed: the answer is on its way, and
@@ -684,29 +948,139 @@ codingChatReattach = function (panel) {
 	return codingChatReattachCore(panel);
 };
 
+// A live run draws itself from the worker's WebSocket frames. The frame carries
+// the new steps (with the index they start at), the live line and the snapshot's
+// sequence, so a panel does not need a GET per second. A gap in the step
+// sequence falls back to the poll; a silence of ten seconds starts it again;
+// and a remote-hosted run stays on the poll, because its worker's frames are
+// broadcast on the host, not this gateway.
+var ide_agent_push_refresh = null;
+var coding_rail_state = {};
+
+function scheduleIdeaAgentRailRefresh() {
+	if (typeof ideAgentRefresh !== 'function' || typeof ideAgentMode !== 'function') { return; }
+	if (ideAgentMode() !== 'agent') { return; }
+	if (ide_agent_push_refresh) { clearTimeout(ide_agent_push_refresh); }
+	ide_agent_push_refresh = setTimeout(function () {
+		ide_agent_push_refresh = null;
+		if (typeof ideAgentRefresh === 'function' && ideAgentMode() === 'agent') { ideAgentRefresh(); }
+	}, 500);
+}
+
+function codingChatPushWatch(mount, run) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length) { return; }
+	var old = panel.data('coding_push_watch');
+	if (old) { clearTimeout(old); }
+	var tick = function () {
+		var p = codingChatPanel(mount);
+		if (!p.length) { return; }
+		if ((parseInt(p.data('coding_run'), 10) || 0) !== run) { return; }
+		if (!p.data('coding_running')) { p.removeData('coding_push_watch'); return; }
+		var last = p.data('coding_last_push_at') || 0;
+		if (Date.now() - last >= 10000) {
+			p.removeData('coding_push_watch');
+			codingChatPoll(mount, run);
+			return;
+		}
+		p.data('coding_push_watch', setTimeout(tick, 5000));
+	};
+	panel.data('coding_push_watch', setTimeout(tick, 5000));
+}
+
+function codingChatPushApply(mount, run, f) {
+	var panel = codingChatPanel(mount);
+	if (!panel.length || !f) { return; }
+	var seq = parseInt(f.coding_seq, 10) || 0;
+	var last = parseInt(panel.data('coding_seq'), 10) || 0;
+	if (seq && last && seq < last) { return; }
+	if (seq) { panel.data('coding_seq', seq); }
+	var owner = parseInt(panel.data('coding_run'), 10) || 0;
+	if (owner && owner !== run) {
+		var named = panel.attr('conversation') || panel.attr('mount');
+		if (!f.coding_conversation || named !== String(f.coding_conversation)) { return; }
+		panel.data('coding_run', run);
+	} else if (!owner) {
+		panel.data('coding_run', run);
+	}
+	// Draw only the steps this panel has not seen. A frame's start index below
+	// what is drawn is a duplicate (another manager process's first frame); a
+	// start above it means a frame was missed, so ask the poll for the gap.
+	var start = parseInt(f.coding_step_start, 10) || 0;
+	var steps = Array.isArray(f.coding_steps) ? f.coding_steps : [];
+	var shown = parseInt(panel.data('coding_steps_shown'), 10) || 0;
+	var gap = start > shown;
+	if (gap) {
+		codingChatPoll(mount, run);
+	}
+	else if (steps.length) {
+		var skip = Math.max(0, shown - start);
+		if (skip < steps.length) {
+			codingChatStepsShow(mount, steps.slice(skip));
+			panel.data('coding_steps_shown', start + steps.length);
+		}
+		else { panel.data('coding_steps_shown', Math.max(shown, start + steps.length)); }
+	}
+	panel.data('coding_last_push_at', Date.now());
+	var pseudo = {
+		run: run,
+		state: f.coding_state || 'none',
+		seq: seq,
+		steps: [],
+		current: f.coding_current || {},
+		final: f.coding_final || '',
+		error: f.coding_error || '',
+		version: f.coding_version || '',
+		title: f.coding_title || '',
+		pending_commit: f.coding_pending_commit || {},
+		worker: 1
+	};
+	var again = codingChatPollApply(mount, run, pseudo);
+	if (!gap) {
+		// The push carries the work now; the 1s poll is only the fallback.
+		var poll = panel.data('coding_poll_timer');
+		if (poll) { clearTimeout(poll); panel.removeData('coding_poll_timer'); }
+		if (again) { codingChatPushWatch(mount, run); }
+		else {
+			var watch = panel.data('coding_push_watch');
+			if (watch) { clearTimeout(watch); panel.removeData('coding_push_watch'); }
+		}
+	}
+}
+
 // The worker pushes a frame after every state change (a step, a live tick, the
-// approval, the verdict). Restart the owning panel's poll at once instead of
-// leaving it to its timer; a burst is debounced to one poll, because
-// codingChatPoll already clears the timer it replaces.
-function jawnosCodingRunPushed(id, conversation) {
+// approval, the verdict). Apply it in order; an older server's frame only says
+// "changed", so those panels still restart their poll.
+function jawnosCodingRunPushed(id, conversation, frame) {
 	var run = parseInt(id, 10) || 0;
 	if (!run) { return; }
 	var conv = conversation ? String(conversation) : '';
+	var st = frame && frame.coding_state;
+	if (st) {
+		var key = conv || String(run);
+		if (coding_rail_state[key] !== st) {
+			coding_rail_state[key] = st;
+			scheduleIdeaAgentRailRefresh();
+		}
+	}
 	$('.coding_chat').each(function () {
 		var panel = $(this);
 		var mount = panel.attr('mount');
 		if (!mount) { return; }
+		// a remote run's frames are broadcast on the host, not this gateway
+		if ((panel.data('coding_host') || 'local') !== 'local') { return; }
 		var mine = parseInt(panel.data('coding_run'), 10) || 0;
 		var named = panel.attr('conversation') || mount;
 		var byRun = mine && mine === run;
 		var byConv = conv && named === conv;
 		if (!byRun && !byConv) { return; }
-		// a panel with no run id is following nothing, and a settled run has no
-		// poller to restart - polling it again would draw its final line twice
+		if (frame && (frame.coding_seq !== undefined || frame.coding_steps_len !== undefined)) {
+			codingChatPushApply(mount, run, frame);
+			return;
+		}
+		// an older server's frame only says "changed": poll at once
 		if (!mine || !panel.data('coding_poll_timer')) { return; }
 		if (mine !== run) {
-			// the conversation has moved on to a newer run: follow it, rather than
-			// poll an id the conversation no longer answers for
 			if (!byConv) { return; }
 			panel.data('coding_run', run);
 		}

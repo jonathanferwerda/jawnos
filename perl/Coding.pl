@@ -76,4 +76,36 @@ $worker->on(wait => sub {
 	POSIX::_exit(0);
 });
 
+# This process is the only coding worker the house starts. A job still marked
+# 'active' at boot therefore belongs to a worker that is gone (the machine
+# rebooted, or the process was killed); nobody will ever finish it, and the panel
+# would poll a run that can never move until Minion's own repair notices. Fail it
+# now, and put the reason in its snapshot so a re-opened thread says what happened.
+sub coding_fail_orphaned_runs {
+	my ($minion) = @_;
+	my $jobs = eval { $minion->jobs({ states => ['active'] }) };
+	return 0 unless $jobs;
+	my $failed = 0;
+	$jobs->each(sub {
+		my ($info) = @_;
+		my $id = ref $info eq 'HASH' ? $info->{'id'} : undef;
+		return unless defined $id && $id =~ /^[0-9]+$/;
+		my $why = 'the background coding process restarted while this run was in flight';
+		my $state = eval { &subs::coding_run_state_load($id) } || {};
+		if (ref $state eq 'HASH' && scalar keys %{$state}) {
+			$state->{'state'} = 'failed';
+			$state->{'error'} = $why;
+			$state->{'updated'} = &subs::rightNow();
+			delete $state->{'current'};
+			delete $state->{'pending_commit'};
+			eval { &subs::coding_run_state_save($id, $state) };
+			eval { &subs::coding_run_push($id, $state->{'conversation'}) };
+		}
+		eval { $minion->job($id)->fail($why) };
+		$failed++;
+	});
+	return $failed;
+}
+&coding_fail_orphaned_runs($minion);
+
 $worker->run;

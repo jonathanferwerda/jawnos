@@ -313,8 +313,16 @@ sub coding_conversation_config_set {
 		my $host = defined $opt->{'host'} ? "$opt->{'host'}" : '';
 		$host =~ s/^\s+|\s+$//g;
 		$host =~ s/[^A-Za-z0-9_-]//g;
-		$host = 'local' if !length $host || lc($host) eq 'local';
-		&subs::setting_setter({ app => '__president', setting => 'agent_host_' . $name, value => $host });
+		# "This machine" is stored as this machine's signatorial, not the word
+		# `local`. On this machine the signatorial still resolves as local, while
+		# another device (the phone after the laptop closes) can dial it as a peer
+		# and read the same thread. Storing `local` made a conversation started on
+		# the laptop invisible to every other device.
+		if (!length $host || lc($host) eq 'local') {
+			my $mine = &subs::agent_host_sig();
+			$host = length $mine ? $mine : 'local';
+		}
+		&subs::agent_host_set($name, $host);
 	}
 	return &coding_conversation_config($name);
 }
@@ -342,6 +350,10 @@ sub coding_conversation_archived_set {
 sub coding_run_state_save {
 	my ($id, $state) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';
+	# A monotonic version for the panel. The poll and the live WebSocket push both
+	# carry it, so a frame that arrives late (or a poll that started before a
+	# push) can be dropped instead of drawing the log backwards.
+	$state->{'seq'} = (defined $state->{'seq'} ? $state->{'seq'} : 0) + 1;
 	&subs::setting_setter({
 		app     => '__president',
 		setting => 'coding_run_' . $id,
@@ -481,6 +493,7 @@ sub coding_run_view {
 		conversation => ($state->{'conversation'} // ''),
 		task         => ($state->{'task'} // ''),
 		state        => ($state->{'state'} // 'none'),
+		seq          => ($state->{'seq'} // 0) + 0,
 		steps        => (ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : []),
 		children     => ($state->{'children'} // 0) + 0,
 		current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
@@ -529,7 +542,7 @@ sub coding_run_cancel {
 	$state->{'cancel'} = 1;
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $state->{'conversation'});
+	&coding_run_push($id, $state->{'conversation'}, $state);
 	return 1;
 }
 
@@ -1160,7 +1173,7 @@ sub coding_run_subagents {
 				$dirty = 0;
 				$state->{'updated'} = $now;
 				&coding_run_state_save($opt->{'run'}, $state) if defined $opt->{'run'};
-				&coding_run_push($opt->{'run'}, $opt->{'conversation'});
+				&coding_run_push($opt->{'run'}, $opt->{'conversation'}, $state);
 			}
 		}
 		select(undef, undef, undef, 0.25);
@@ -1338,7 +1351,7 @@ sub coding_child_live_saver {
 		$last_save = $now;
 		$state->{'updated'} = $now;
 		&coding_run_state_save($opt->{'run'}, $state);
-		&coding_run_push($opt->{'run'}, $opt->{'conversation'});
+		&coding_run_push($opt->{'run'}, $opt->{'conversation'}, $state);
 		return 1;
 	};
 }
@@ -1605,7 +1618,7 @@ sub coding_await_resume {
 	$state->{'current'} = { state => 'active', at => &subs::rightNow() };
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $conversation);
+	&coding_run_push($id, $conversation, $state);
 	return 1;
 }
 
@@ -1621,7 +1634,7 @@ sub coding_await_fail {
 	$state->{'current'} = { state => 'active', at => &subs::rightNow() };
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $conversation);
+	&coding_run_push($id, $conversation, $state);
 	return 1;
 }
 
@@ -1663,7 +1676,7 @@ sub coding_await_commit {
 	$state->{'current'} = { state => 'awaiting_approval', at => $now };
 	$state->{'updated'} = $now;
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $conversation);
+	&coding_run_push($id, $conversation, $state);
 	my $master = $ENV{JAWNOS_MASTER_PID} || 0;
 	while (1) {
 		select(undef, undef, undef, $coding_approve_poll);
@@ -1698,9 +1711,51 @@ sub coding_await_commit {
 # Tell an open panel that a run it may be watching just changed. The worker has
 # Websocket.pl loaded; a test or a process without the socket must never have a
 # save fail because of it, so the send is wrapped.
+#
+# The frame carries what changed, not only "something changed": the new steps
+# (with the index they start at), the live line, the state and the snapshot's
+# sequence. A panel that is watching this run draws the frame directly instead
+# of waiting for its next poll; the poll stays as a watchdog and for a remote
+# host, whose push belongs to the host's websocket, not this gateway's.
+# A process that did not send the earlier frames (the web process handling a
+# cancel, say) has no sent-count, so its delta is capped to the newest steps;
+# the panel asks the poll for anything it is missing.
+our %coding_push_steps_sent;
+our $coding_push_delta_max = 20;
 sub coding_run_push {
-	my ($id, $conversation) = @_;
-	eval { &Websocket::send('server', { coding_run => $id + 0, coding_conversation => defined $conversation ? "$conversation" : '' }); };
+	my ($id, $conversation, $state) = @_;
+	return 1 unless defined $id && $id =~ /^[0-9]+$/;
+	$state = &coding_run_state_load($id) unless ref $state eq 'HASH';
+	return 1 unless ref $state eq 'HASH' && scalar keys %{$state};
+	my $steps = ref $state->{'steps'} eq 'ARRAY' ? $state->{'steps'} : [];
+	my $from = $coding_push_steps_sent{$id} // 0;
+	$from = 0 if $from > scalar @{$steps};
+	my @tail = $from < scalar @{$steps} ? @{$steps}[ $from .. $#{$steps} ] : ();
+	if (@tail > $coding_push_delta_max) {
+		@tail = @tail[ -$coding_push_delta_max .. -1 ];
+		$from = scalar(@{$steps}) - scalar(@tail);
+	}
+	$coding_push_steps_sent{$id} = scalar @{$steps};
+	my $terminal = ($state->{'state'} // '') eq 'finished' || ($state->{'state'} // '') eq 'failed';
+	delete $coding_push_steps_sent{$id} if $terminal;
+	my $frame = {
+		coding_run          => $id + 0,
+		coding_conversation => defined $conversation && length $conversation
+			? "$conversation" : ($state->{'conversation'} // ''),
+		coding_seq          => ($state->{'seq'} // 0) + 0,
+		coding_state        => ($state->{'state'} // ''),
+		coding_updated      => ($state->{'updated'} // 0) + 0,
+		coding_step_start   => $from + 0,
+		coding_steps_len    => scalar @{$steps},
+		coding_steps        => [ @tail ],
+		coding_current      => (ref $state->{'current'} eq 'HASH' ? $state->{'current'} : {}),
+		coding_final        => ($state->{'final'} // ''),
+		coding_version      => ($state->{'version'} // ''),
+		coding_error        => ($state->{'error'} // ''),
+		coding_title        => ($state->{'title'} // ''),
+		coding_pending_commit => (ref $state->{'pending_commit'} eq 'HASH' ? $state->{'pending_commit'} : {}),
+	};
+	eval { &Websocket::send('server', $frame); };
 	return 1;
 }
 
@@ -1847,7 +1902,7 @@ sub coding_run_job {
 		updated      => &subs::rightNow(),
 	};
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $conversation);
+	&coding_run_push($id, $conversation, $state);
 
 	my $final = '';
 	my $error = '';
@@ -1882,6 +1937,16 @@ sub coding_run_job {
 			push @lines, (($m->{'role'} || 'user') eq 'user' ? 'USER: ' : 'AGENT: ') . $m->{'content'};
 		}
 		push @lines, 'TASK: ' . $task;
+		# The ask joins the thread before the model runs, not only at the end: a
+		# worker that dies mid-run (a reboot, a kill) must leave the task visible
+		# to another device, and the rail must list a new conversation while it is
+		# still going. The final save appends the answer to these same turns.
+		push @{$remembered}, { role => 'user', content => $task };
+		&Manager::coding_conversation_save($conversation, $remembered);
+		# Naming is a model call, and a run must not die before its first turn
+		# because a title could not be made. The turns are already durable; the
+		# final note retries the name when the run ends.
+		eval { &Manager::agent_registry_note('coding', $conversation, $remembered) };
 		my %touched;
 		my @steps;
 		my $master = $ENV{JAWNOS_MASTER_PID} || 0;
@@ -1923,12 +1988,12 @@ sub coding_run_job {
 				};
 				$state->{'updated'} = $now;
 				&coding_run_state_save($id, $state);
-				&coding_run_push($id, $conversation);
+				&coding_run_push($id, $conversation, $state);
 			};
 			$state->{'current'} = { state => 'thinking', at => &subs::rightNow() };
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
-			&coding_run_push($id, $conversation);
+			&coding_run_push($id, $conversation, $state);
 			# History and the reply instruction are two messages on purpose: the
 			# history grows only at its tail each turn, so it is a strict prefix of
 			# the next turn's request and the provider's cache reaches it. The
@@ -1963,7 +2028,7 @@ sub coding_run_job {
 			$state->{'current'} = { state => 'acting', action => $action, at => &subs::rightNow() };
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
-			&coding_run_push($id, $conversation);
+			&coding_run_push($id, $conversation, $state);
 			my $obs;
 			my @children;
 			my $stop_after = '';
@@ -2001,7 +2066,7 @@ sub coding_run_job {
 					$state->{'current'} = { state => 'subagents', total => $batch_total, done => 0, children => [], at => &subs::rightNow() }
 						if $batch_total > 1;
 					&coding_run_state_save($id, $state);
-					&coding_run_push($id, $conversation);
+					&coding_run_push($id, $conversation, $state);
 					my $batch = &coding_run_subagents(\@run, {
 						model        => $model,
 						fallback     => $fallback,
@@ -2045,7 +2110,7 @@ sub coding_run_job {
 							};
 							$state->{'updated'} = &subs::rightNow();
 							&coding_run_state_save($id, $state);
-							&coding_run_push($id, $conversation);
+							&coding_run_push($id, $conversation, $state);
 						},
 					});
 					push @children, @{ $batch->{'records'} };
@@ -2116,7 +2181,7 @@ sub coding_run_job {
 			$state->{'cancel'} = 1 if ref $live eq 'HASH' && $live->{'cancel'};
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
-			&coding_run_push($id, $conversation);
+			&coding_run_push($id, $conversation, $state);
 			if ($stop_after eq 'cancelled') { $final = 'Stopped at your request.'; last; }
 			if ($stop_after eq 'orphaned') { $error = 'the master that owns this worker is gone'; last; }
 			if (($action->{'action'} || '') eq 'done' || ($action->{'action'} || '') eq 'say') {
@@ -2130,9 +2195,9 @@ sub coding_run_job {
 		if (!length $final && !length $error && $tries > $turn_max) {
 			$error = "the run used its $turn_max-turn budget without finishing; the worktree may hold a partial change";
 		}
-		push @{$remembered}, { role => 'user', content => $task };
 		# The transcript is the next turn's memory, so it must not say "done"
-		# for a run that failed. Put the reason in the record instead.
+		# for a run that failed. Put the reason in the record instead. The ask is
+		# already saved above, so only the answer is appended here.
 		my $said = length $final ? $final
 			: (length $error ? 'The run failed: ' . $error : 'done');
 		push @{$remembered}, { role => 'assistant', content => $said };
@@ -2164,7 +2229,7 @@ sub coding_run_job {
 	$state->{'finished'} = &subs::rightNow();
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
-	&coding_run_push($id, $conversation);
+	&coding_run_push($id, $conversation, $state);
 	# A finished, failed or stopped run is the moment the work can be read as a
 	# feeling. It is off unless the person turned the source on, and it never reads
 	# the code: only the person's follow-up words, the outcome and the run history.

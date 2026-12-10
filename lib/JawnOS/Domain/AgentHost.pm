@@ -221,7 +221,7 @@ sub agent_host_forward {
 }
 
 # A host's shaped agent rows, memoised for a few seconds. The rail calls
-# /manager/agents/list every 3s; without a cache each poll dials every peer that
+# /manager/agents/list every 5s; without a cache each poll dials every peer that
 # might hold a conversation. Five seconds keeps a conversation that just started
 # on a host visible promptly while bounding a slow or sleeping peer to one call
 # per window. A failed call is remembered too (as an empty list) so a down host

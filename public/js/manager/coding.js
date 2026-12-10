@@ -41,6 +41,7 @@ function codingChatAdd(mount, role, text) {
 		log.append($('<div style="display:flex;margin:4px 0;' + (mine ? 'justify-content:flex-end;' : 'justify-content:flex-start;') + '">' + bubble + '</div>'));
 	}
 	log.scrollTop(log[0].scrollHeight);
+	if (typeof codingChatTrim === 'function') { codingChatTrim(mount); }
 }
 
 function codingChatToggle(mount) {
@@ -83,6 +84,7 @@ function codingChatSend(mount) {
 	panel.data('coding_run', 0);
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
+	panel.removeData('coding_seq');
 	codingChatAdd(mount, 'user', task);
 	codingChatAdd(mount, 'step', 'Coding — reading and changing the repo…');
 	panel.data('coding_running', 1);

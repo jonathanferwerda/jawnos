@@ -238,7 +238,7 @@ function wsMessageDispatch(raw) {
 		// a live tick, the wait for approval, the verdict), so the panel that owns
 		// the run can poll at once instead of waiting out its timer.
 		if (data['coding_run'] && typeof jawnosCodingRunPushed === 'function') {
-			jawnosCodingRunPushed(data['coding_run'], data['coding_conversation']);
+			jawnosCodingRunPushed(data['coding_run'], data['coding_conversation'], data);
 		}
 		// A fresh provider balance reading: the elected machine captured it into
 		// the shared row. The Intelligence app's Cost pill is the window that shows

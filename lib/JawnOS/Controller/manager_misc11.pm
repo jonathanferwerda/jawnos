@@ -318,7 +318,7 @@ sub action_37193 {
 	# Every host may own a conversation: the house default first, then any host a
 	# stored conversation already names. Only `agent_host_<conversation>` settings
 	# carry a host; `agent_run_host_<run>` does not start with that prefix. A host
-	# is asked through the memoised fetch coderef, so the rail's 3s poll does not
+	# is asked through the memoised fetch coderef, so the rail's 5s poll does not
 	# dial every peer on every request and a slow or sleeping peer answers [] for
 	# the window instead of stacking calls. The set is capped so one refresh
 	# cannot fan out to an unbounded list of peers.
@@ -606,6 +606,13 @@ sub action_37291 {
 		}
 		$c->render(json => $reply);
 		return;
+	}
+	# A local run stamps its thread with this machine's identity, so a conversation
+	# started before the config setter named the machine is still addressable from
+	# another device later. The run is on this machine by definition here.
+	if ($host eq 'local') {
+		my $mine = &subs::agent_host_sig();
+		&subs::agent_host_set($conversation, $mine) if length $mine;
 	}
 	my $config = &subs::coding_conversation_config($conversation);
 	my $model = $config->{'model'};

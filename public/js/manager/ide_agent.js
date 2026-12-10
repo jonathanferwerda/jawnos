@@ -26,6 +26,11 @@ var ide_agent_model_defaults = {};
 var ide_agent_trash = 0;
 var ide_agent_menu = null;
 var ide_agent_config = null;
+// The rail is a window too: a house with thousands of threads must not build a
+// row for every one. The newest (and any running) rows are shown, the selected
+// row is kept in view, and "Show more" grows the window.
+var ide_agent_rail_limit = 80;
+var ide_agent_rail_step = 80;
 
 // ---- the rail as a sidebar ------------------------------------------------
 // A wide window shows the conversation rail beside the chat; a phone hides it,
@@ -123,11 +128,46 @@ function ideAgentConfigSave(fields) {
 	});
 }
 
+// The provider a model belongs to when the catalogue did not stamp a group. The
+// catalogue is grouped by provider, but a model remembered from an older cache,
+// a peer's row or a hand-typed id may arrive without one; the value still says
+// which provider it is. Keeping every model under a provider header is the point
+// of the picker, so the label is filled in here rather than leaving a flat tail.
+function ideAgentModelGroup(m) {
+	var value = (m && m.value) ? String(m.value) : '';
+	if (!value) { return ''; }
+	var id = '';
+	if (value.charAt(0) === '@') { return ideAgentT('Peer models'); }
+	if (value.indexOf(':') > 0) { id = value.slice(0, value.indexOf(':')); }
+	else if (value.indexOf('/') >= 0) { id = 'cloudflare'; }
+	else { id = 'ollama'; }
+	var labels = {
+		ollama: 'Ollama (local)',
+		ollama_cloud: 'Ollama Cloud',
+		cloudflare: 'Cloudflare Workers AI',
+		openai: 'OpenAI',
+		anthropic: 'Anthropic (Claude)',
+		google: 'Google (Gemini)',
+		xai: 'xAI (Grok)',
+		deepseek: 'DeepSeek',
+		alibaba: 'Alibaba (Qwen)',
+		mistral: 'Mistral',
+		cohere: 'Cohere',
+		groq: 'Groq',
+		openrouter: 'OpenRouter',
+		opencode: 'OpenCode (Go / Console)'
+	};
+	if (labels[id]) { return labels[id]; }
+	return id ? (id.charAt(0).toUpperCase() + id.slice(1)) : '';
+}
+
 // Build the model picker once per boot. Options keep the catalogue's provider
 // grouping, and data-thinks is what decides whether the thinking controls are
-// live for the chosen model. The currently chosen model is kept as an option
-// even when it is not offered right now, so a sleeping provider does not silently
-// move the conversation to another model.
+// live for the chosen model. Under an <optgroup> the provider is already the
+// header, so the option carries the model alone (`short`); a model with no group
+// keeps its full name. The currently chosen model is kept as an option even when
+// it is not offered right now, so a sleeping provider does not silently move the
+// conversation to another model.
 function ideAgentModelsShow(models, defaults) {
 	ide_agent_models = (models && models.length) ? models : [];
 	ide_agent_model_defaults = defaults || {};
@@ -146,7 +186,7 @@ function ideAgentModelsShow(models, defaults) {
 	pick.empty();
 	var groups = {}, order = [];
 	ide_agent_models.forEach(function (m) {
-		var group = m.group || '';
+		var group = m.group || ideAgentModelGroup(m);
 		if (!groups[group]) { groups[group] = []; order.push(group); }
 		groups[group].push(m);
 	});
@@ -154,7 +194,7 @@ function ideAgentModelsShow(models, defaults) {
 		var holder = pick;
 		if (group) { holder = $('<optgroup></optgroup>').attr('label', group); pick.append(holder); }
 		groups[group].forEach(function (m) {
-			var label = m.name || m.short || m.value || '';
+			var label = group ? (m.short || m.name || m.value || '') : (m.name || m.short || m.value || '');
 			if (m.trial) { label = label + ' · ' + ideAgentT('free trial'); }
 			holder.append($('<option></option>').val(m.value || '').attr('data-thinks', m.thinks ? '1' : '0').text(label));
 		});
@@ -297,6 +337,18 @@ function ideAgentHostsShow(hosts, defaultHost) {
 		// a new conversation starts on the nightly coding box when there is one
 		want = defaultHost || pick.val() || 'local';
 	}
+	var sig = (defaultHost || '') + '|' + hosts.map(function (h) {
+		return [h.signatorial, h.hostname, h.local, h['default']].join(':');
+	}).join('|');
+	if (pick.data('ide_agent_host_sig') === sig) {
+		// The roster did not move: settle the value without replacing the select,
+		// which would close a picker the person has open.
+		var hasNow = pick.find('option').filter(function () { return $(this).val() === want; }).length;
+		if (!hasNow) { pick.append($('<option></option>').val(want).text(want)); }
+		pick.val(want);
+		return;
+	}
+	pick.data('ide_agent_host_sig', sig);
 	pick.empty();
 	hosts.forEach(function (h) {
 		var local = (h.local === 1 || h.local === '1' || h.local === true);
@@ -315,7 +367,7 @@ function ideAgentHostsShow(hosts, defaultHost) {
 
 function ideAgentRefresh() {
 	var rows = $('#ide_agent .ide_agent_rows');
-	// A list that is waiting on a sleeping peer must not let the 3s timer stack
+	// A list that is waiting on a sleeping peer must not let the 5s timer stack
 	// another request on top of it; one bounded call at a time is enough.
 	if (!rows.length || ide_agent_refreshing) { return; }
 	ide_agent_refreshing = 1;
@@ -332,15 +384,39 @@ function ideAgentRefresh() {
 			if (ar !== br) { return br - ar; }
 			return (b.updated || 0) - (a.updated || 0);
 		});
+		var total = agents.length;
+		// Keep the selected thread in the window even when it has slipped past it.
+		if (ide_agent_selected && ide_agent_selected.name) {
+			for (var si = 0; si < agents.length; si++) {
+				if (agents[si].name === ide_agent_selected.name
+					&& (agents[si].host || 'local') === (ide_agent_selected.host || 'local')) {
+					if (si >= ide_agent_rail_limit) { ide_agent_rail_limit = si + 1; }
+					break;
+				}
+			}
+		}
+		var shown = agents.slice(0, ide_agent_rail_limit);
+		var sig = (ide_agent_trash ? 't' : 'w') + ':' + ide_agent_rail_limit + ':' + total + ':'
+			+ shown.map(function (a) {
+				return [a.name, a.host, a.state, a.updated, a.title, a.preview, a.archived ? '1' : '0'].join('\u0001');
+			}).join('\n');
+		if (rows.data('ide_agent_sig') === sig) { return; }
+		rows.data('ide_agent_sig', sig);
 		rows.empty();
 		if (ide_agent_trash) {
 			rows.append($('<div class="ide_agent_trash_head"></div>').text(ideAgentT('Archived conversations — Delete removes one for good.')));
 		}
-		if (!agents.length) {
+		if (!shown.length) {
 			rows.append($('<div class="ide_agent_none"></div>').text(ide_agent_trash ? ideAgentT('The trash is empty.') : ideAgentT('No conversations yet.')));
 			return;
 		}
-		agents.forEach(function (a) { rows.append(ideAgentRow(a)); });
+		shown.forEach(function (a) { rows.append(ideAgentRow(a)); });
+		if (total > shown.length) {
+			var more = $('<div class="ide_agent_more" style="text-align:center;padding:6px;"></div>');
+			more.append($('<button type="button" class="ide_agent_more_button hover" style="padding:3px 10px;border-radius:7px;border:1px solid var(--line);background:var(--panel);color:var(--ink-muted);font-family:inherit;font-size:12px;cursor:var(--jawnos-cursor-pointer, pointer);"></button>')
+				.text(ideAgentT('Show more')));
+			rows.append(more);
+		}
 		var active = rows.find('.ide_agent_row.active').first();
 		if (active.length) { ideAgentTitleShow(active.find('.ide_agent_row_title').text(), (ide_agent_selected || {}).name); }
 	}).always(function () { ide_agent_refreshing = 0; });
@@ -378,7 +454,17 @@ function ideAgentSelect(name, host, title) {
 	// the previous conversation's poller must not draw into the new thread
 	var waiting = panel.data('coding_poll_timer');
 	if (waiting) { clearTimeout(waiting); }
-	panel.removeData('coding_poll_timer');
+	var watching = panel.data('coding_push_watch');
+	if (watching) { clearTimeout(watching); }
+	var pushing = panel.data('coding_push_timer');
+	if (pushing) { clearTimeout(pushing); }
+	panel.removeData('coding_poll_timer')
+		.removeData('coding_push_watch')
+		.removeData('coding_push_timer')
+		.removeData('coding_trimmed_html')
+		.removeData('coding_steps')
+		.removeData('coding_seq')
+		.removeData('coding_last_push_at');
 	panel.data('coding_run', 0);
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
@@ -463,6 +549,7 @@ function ideAgentSend() {
 	panel.data('coding_run', 0);
 	panel.data('coding_steps_shown', 0);
 	panel.data('coding_queued_shown', 0);
+	panel.removeData('coding_seq');
 	codingChatAdd('ide_agent', 'user', task);
 	codingChatAdd('ide_agent', 'step', ideAgentT('Coding — reading and changing the repo…'));
 	panel.data('coding_running', 1);
@@ -690,6 +777,12 @@ function ideAgentBoot() {
 			e.stopPropagation();
 			ideAgentDelete($(this).attr('data-name'), $(this).attr('data-host'));
 		});
+		root.on('click.ide_agent', '.ide_agent_more_button', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ide_agent_rail_limit += ide_agent_rail_step;
+			ideAgentRefresh();
+		});
 		root.on('click.ide_agent', '.ide_agent_trash', function (e) {
 			e.preventDefault();
 			e.stopPropagation();
@@ -769,7 +862,7 @@ function ideAgentBoot() {
 		}
 		if (document.hidden) { return; }
 		ideAgentRefresh();
-	}, 3000);
+	}, 5000);
 }
 
 $(document).on('click', function (e) {
