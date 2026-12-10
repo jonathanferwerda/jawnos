@@ -109,11 +109,11 @@
 			<%# The sweater: the coat's panels in the accent colour, a collar
 			    band, no instruments. %>
 			<g data-outfit="sweater" style="display:none">
-				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
+				<path d="M 28 166 C 16 196 28 228 58 235 L 82 235 C 69 219 67 198 74 180 C 59 187 41 181 28 166 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
+				<path d="M 160 166 C 172 196 160 228 130 235 L 106 235 C 119 219 121 198 114 180 C 129 187 147 181 160 166 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 72 168 C 92 156 112 156 130 166 L 128 180 C 110 171 92 171 74 180 Z"
+				<path d="M 66 184 C 86 176 106 176 124 184 L 122 196 C 104 189 86 189 68 196 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The doctor: coat, head mirror, stethoscope. %>
@@ -150,20 +150,16 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
 			</g>
-			<%# The suit: a dark jacket, a white shirt and a tie, open below the mouth. %>
+			<%# The suit: a dark jacket and a white shirt, open below the mouth. %>
 			<g data-outfit="suit" style="display:none">
-				<path d="M 34 166 C 24 190 30 216 52 228 L 82 228 L 80 196 L 70 178 Z"
+				<path d="M 28 166 C 18 190 24 216 46 228 L 76 228 L 74 196 L 64 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 166 166 C 176 190 170 216 148 228 L 118 228 L 120 196 L 130 178 Z"
+				<path d="M 160 166 C 170 190 164 216 142 228 L 112 228 L 114 196 L 124 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 80 178 L 120 178 L 120 212 L 100 203 L 80 212 Z"
+				<path d="M 74 182 L 114 182 L 114 214 L 94 205 L 74 214 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
-				<path d="M 95 185 L 105 185 L 108 219 L 100 227 L 92 219 Z"
-				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
-				<path d="M 80 196 L 70 178 M 120 196 L 130 178"
+				<path d="M 74 196 L 64 178 M 114 196 L 124 178"
 				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="1.5" stroke-linecap="round"/>
-				<circle cx="92" cy="222" r="1.7" fill="var(--thejawn-yellow, #fbea00)"/>
-				<circle cx="108" cy="222" r="1.7" fill="var(--thejawn-yellow, #fbea00)"/>
 			</g>
 			<%# Jeans: a waistband and two denim legs, below the mouth. %>
 			<g data-outfit="jeans" style="display:none">
@@ -178,15 +174,15 @@
 			</g>
 			<%# The leather jacket: dark panels with side collars, a zip and a belt. %>
 			<g data-outfit="leather_jacket" style="display:none">
-				<path d="M 36 168 C 28 190 34 214 54 224 L 84 224 L 82 196 L 74 180 Z"
+				<path d="M 30 168 C 22 190 28 214 48 224 L 78 224 L 76 196 L 68 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 164 168 C 172 190 166 214 146 224 L 116 224 L 118 196 L 126 180 Z"
+				<path d="M 158 168 C 166 190 160 214 140 224 L 110 224 L 112 196 L 120 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 74 180 L 54 167 L 72 173 L 72 185 Z M 126 180 L 146 167 L 128 173 L 128 185 Z"
+				<path d="M 68 180 L 48 167 L 66 173 L 66 185 Z M 120 180 L 140 167 L 122 173 L 122 185 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
-				<path d="M 100 184 L 100 224" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="2.5" stroke-linecap="round"/>
-				<circle cx="100" cy="187" r="2.6" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
-				<path d="M 62 214 Q 100 208 138 214 L 138 222 Q 100 216 62 222 Z"
+				<path d="M 94 184 L 94 224" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="2.5" stroke-linecap="round"/>
+				<circle cx="94" cy="187" r="2.6" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+				<path d="M 56 214 Q 94 208 132 214 L 132 222 Q 94 216 56 222 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The top hat: a tall crown, a wide brim and a yellow band. %>
@@ -236,20 +232,12 @@
 				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
-			<%# Glasses: thin wire frames centred on the eyes. %>
-			<g data-accessory="glasses" style="display:none">
-				<circle cx="86" cy="103" r="8.5" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
-				<circle cx="104" cy="103" r="8.5" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
-				<path d="M 94.5 103 L 95.5 103 M 77.5 103 L 71 99 M 112.5 103 L 119 99"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
-			</g>
-			<%# Sunglasses: dark lenses centred on the eyes. %>
-			<g data-accessory="sunglasses" style="display:none">
-				<ellipse cx="86" cy="103" rx="9" ry="10" fill="var(--thejawn-ink)"/>
-				<ellipse cx="104" cy="103" rx="9" ry="10" fill="var(--thejawn-ink)"/>
-				<path d="M 77 103 L 71 99 M 113 103 L 119 99"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linecap="round"/>
-				<path d="M 81 99 L 84 96" fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="1.5" opacity="0.45" stroke-linecap="round"/>
+			<%# The tie: a suit's tie, worn over the shirt. %>
+			<g data-accessory="tie" style="display:none">
+				<path d="M 89 186 L 99 186 L 102 219 L 94 227 L 86 219 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 89 186 L 99 186 L 96 194 L 92 194 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linejoin="round"/>
 			</g>
 		</g>
 	</g>

@@ -85,8 +85,7 @@ like($face_js, qr/^function thejawnOutfitToday\s*\(/m, 'today outfit helper exis
 for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque cowboy_hat)) {
 	like($face_ep, qr/data-outfit="\Q$outfit\E"/, "the rig carries the $outfit outfit");
 }
-like($face_ep, qr/data-accessory="glasses"/, 'the rig carries the glasses accessory');
-like($face_ep, qr/data-accessory="sunglasses"/, 'the rig carries the sunglasses accessory');
+like($face_ep, qr/data-accessory="tie"/, 'the rig carries the tie accessory');
 like($face_js, qr/THEJAWN_OUTFIT_ACCESSORIES\[outfit\]/, 'the apply step wears an outfit\'s accessory');
 like($companion, qr/thejawnOutfitForDay\(thejawnDayIndex\(\)\)/, 'the desktop companion wears the day outfit');
 like($editorjs, qr/thejawnOutfitToday\(\)/, 'the Guide faces wear the day outfit');
@@ -145,8 +144,7 @@ eq(sandbox.thejawnOutfitForDay(9), 'ballcap', 'day 9 is the ball cap');
 eq(sandbox.thejawnOutfitForDay(10), 'toque', 'day 10 is the toque');
 eq(sandbox.thejawnOutfitForDay(11), 'cowboy_hat', 'day 11 is the cowboy hat');
 eq(sandbox.thejawnOutfitForDay(12), 'plain', 'day 12 wraps to plain');
-check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.suit.indexOf('glasses') >= 0, 'the suit wears glasses');
-check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.leather_jacket.indexOf('sunglasses') >= 0, 'the leather jacket wears sunglasses');
+check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.suit.indexOf('tie') >= 0, 'the suit wears a tie');
 
 /* the greeting is composed from the persona record */
 function greet(state) { return sandbox.thejawnGreetingLine(state); }

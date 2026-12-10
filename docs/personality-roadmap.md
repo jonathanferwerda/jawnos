@@ -574,8 +574,7 @@ prompt and the plain-answer prompt. The mapping it joins:
 `suit`, `jeans`, `leather_jacket`, `top_hat`, `ballcap`, `toque`, `cowboy_hat`) in
 `templates/persona/face.html.ep`, rotated by calendar day in `persona_face.js`
 (`thejawnOutfitForDay`): desktop companion and both Guide-pill faces wear the day's, the Now
-portrait keeps the doctor. The suit brings wire glasses and the leather jacket brings
-sunglasses. No stored state — the day number is the state.
+portrait keeps the doctor. The suit brings a tie. No stored state — the day number is the state.
 
 **His room.** The Guide pill's stage no longer draws the body outline: a large Jawn stands in
 the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,

@@ -94,8 +94,7 @@ var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'je
 /* Accessories that belong to one outfit rather than every day. The apply step
    shows these until a caller passes an accessory list of its own. */
 var THEJAWN_OUTFIT_ACCESSORIES = {
-	suit: ['glasses'],
-	leather_jacket: ['sunglasses']
+	suit: ['tie']
 };
 
 function thejawnOutfitForDay(dayIndex) {
