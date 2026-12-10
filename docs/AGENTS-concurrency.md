@@ -373,7 +373,10 @@ so a killed runner cannot leak one.
 - `--nice N` (default 10, `0` disables) runs test children below the house. The lander passes
   `--nice 0`: the gate must beat the agents it is serializing, not lose to them.
 - `scripts/tests_for.pl --run` forwards `--jobs`, `--serial`, `--slots`, `--no-pool`, `--nice` and
-  `--quiet` to the runner. It runs as `iterate`, so it leaves the lander's reserve alone.
+  `--quiet` to the runner, and defaults to the `--gate` tier (`--no-gate` restores the full claiming
+  selection): the iterate run an agent makes before enqueueing selects the same tier the landing
+  gate will run, so the box does not pay for the registry flood twice. It runs as `iterate`, so it
+  leaves the lander's reserve alone.
 - The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `~/.president/jawnos-test-slots-<uid>`, else
   `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else the system temp dir. They are empty files; deleting
   the directory is harmless.

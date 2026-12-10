@@ -55,6 +55,13 @@ is($rc, 0, '--jobs=N dry run exits 0');
 like($out, qr{^perl scripts/run_tests\.pl --jobs 2$}m,
 	'--jobs=N is accepted and forwarded');
 
+($rc, $out) = dry_run('--files', 'lib/Foo.pm', '--jobs', '2');
+is($rc, 0, '--files with runner switches dry run exits 0');
+like($out, qr{^perl scripts/tests_for\.pl --files lib/Foo\.pm --json --gate$}m,
+	'the jobs path asks the picker for the gate selection it will run');
+like($out, qr{^then: perl scripts/run_tests\.pl --jobs 2 <selected tests>$}m,
+	'and hands that selection to the runner with the switches');
+
 ($rc, $out) = dry_run('--full', '--files', 'lib/Foo.pm');
 is($rc, 2, 'two modes at once are refused');
 

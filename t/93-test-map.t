@@ -255,8 +255,10 @@ subtest 'gate mode narrows a registry file to its pins' => sub {
 
 subtest 'gate mode selects siblings for a new split file' => sub {
 	# Built, not written (see the cart case above): a literal path in this
-	# body would claim the file for this test and hide the fallback.
-	my $new = join('/', 'jt', 'jt_15_voice' . '_activation.ino');
+	# body would claim the file for this test and hide the fallback. The
+	# path is synthetic: jt_15/jt_16 were claimed directly once deck-stream
+	# landed, so a not-yet-existing split file is the honest case now.
+	my $new = join('/', 'jt', 'jt_99_new' . '_split.ino');
 	my ($out, $rc) = run_tests_for('--files', $new, '--gate', '--json');
 	is($rc, 0, 'the picker runs');
 	unlike($out, qr/"full":1/, 'a new firmware split file is not the full suite');
@@ -316,6 +318,30 @@ subtest 'release mode narrows like the gate but keeps audits and nightly' => sub
 	is($rc, 0, 'the picker runs');
 	unlike($out, qr/"tests":\[[^\]]*"t\/332-engine-build-real-crate\.t"/,
 		'but the working gate still leaves it out');
+};
+
+subtest 'a run defaults to the gate tier, and --no-gate restores claiming' => sub {
+	# --json exits before executing the run, so these assertions read the
+	# selection a --run would execute without paying for it: the default
+	# iterate run is gate-scoped, the opt-out is the full claiming flood,
+	# and a plain listing (no --run) is unchanged.
+	my ($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--run', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"gate":1/, 'a --run defaults to the gate tier');
+	like($out, qr/"tests":\["t\/00-load\.t","t\/91-domain-loader-qa\.t"\]/,
+		'and selects only the loader pins to execute');
+
+	($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm',
+		'--run', '--no-gate', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"gate":0/, '--no-gate restores the claiming selection');
+	my ($flood) = $out =~ /"tests":\[(.*?)\]/;
+	cmp_ok(scalar(() = ($flood // '') =~ /t\/[^"]+\.t/g), '>', 100,
+		'and the flood is back (the opt-out is real)');
+
+	($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"gate":0/, 'a plain listing does not default to the gate');
 };
 
 done_testing();

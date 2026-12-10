@@ -211,7 +211,8 @@ translatable in the same change:
 - **Every behaviour change ships with a test.** Add or update the matching `t/` file when you change a
   function, route, template, prompt or shared setting. Give it a `# tests-for:` header naming the source.
   Run the scoped picker — `perl scripts/tests_for.pl --staged --run` (or `scripts/tools/test-suite.sh`) —
-  while iterating and before the commit; `perl scripts/run_tests.pl` is the landing/release gate (never
+  while iterating and before the commit; its `--run` is gate-scoped by default (`--no-gate` for the
+  full claiming selection); `perl scripts/run_tests.pl` is the landing/release gate (never
   bare `prove -l t`). A defect you do not fix gets a `TODO` test naming the file and line — never a test
   asserting the broken behaviour. The pre-push hook runs the full suite without `# suite: nightly` tests.
   **Prose is not a behaviour change:** a change that only touches `docs/`, a `.md` file or `LICENSE`

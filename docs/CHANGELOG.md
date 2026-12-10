@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5063 - tests: default iterate runs to the gate tier
 - v0.1.5062 - studio: asynchronous engine bounce and export
 - v0.1.5061 - docs(stage): record the per-device faces, the remotes map and the live Polaroid scene
 - v0.1.5060 - persona: mirror the person's week in both directions

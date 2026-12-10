@@ -182,15 +182,16 @@ case $mode in
 			exec "$@"
 		fi
 
-		# --jobs/--serial/--quiet cannot ride the picker's --run (tests_for.pl
-		# does not forward runner options), so ask it for the selection as JSON
-		# and hand that selection to run_tests.pl with the switches.
+		# --jobs/--serial/--quiet ride the picker's --run forwarding, but this
+		# path hand-builds the runner command, so ask the picker for the same
+		# gate-tier selection its --run defaults to, as JSON, and hand that
+		# selection to run_tests.pl with the switches.
 		if [ "$dry" = 1 ]; then
-			print_cmd "$@" --json
+			print_cmd "$@" --json --gate
 			printf 'then: perl scripts/run_tests.pl %s <selected tests>\n' "$runner"
 			exit 0
 		fi
-		json=$("$@" --json) || exit $?
+		json=$("$@" --json --gate) || exit $?
 		TS_JSON=$json exec perl -MJSON::PP -e '
 			my $j = decode_json($ENV{TS_JSON});
 			unless (@{ $j->{tests} }) {

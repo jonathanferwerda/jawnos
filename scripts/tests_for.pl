@@ -39,6 +39,12 @@
 # and a path still unmapped selects the t/00-load pin rather than 1,200
 # tests. Without --gate none of this applies and the fail-safe above stands.
 #
+# --run defaults to --gate (iterate mode, unless --no-gate or --strict): the
+# local run an agent makes before enqueueing selects the same tier the
+# landing gate will run, instead of the registry flood twice. Asking without
+# --run (a listing, --json for a caller that passes its own mode) is
+# unchanged.
+#
 # --release is the same narrowing for a gate that lands on main directly
 # (agent_land.pl, land_promote.pl), where no later full gate exists: the
 # deferred audits run, and nightly tests claimed by the change run. It
@@ -58,7 +64,7 @@ use Getopt::Long qw(GetOptions);
 
 my $root = abs_path("$FindBin::Bin/..");
 
-my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate, $release);
+my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate, $release, $no_gate);
 my ($jobs, $serial, $slots, $no_pool, $nice, $quiet, $max_ratio);
 GetOptions(
 	'staged'     => \$staged,
@@ -78,6 +84,7 @@ GetOptions(
 	'nightly'    => \$nightly,
 	'gate'       => \$gate,
 	'release'    => \$release,
+	'no-gate'    => \$no_gate,
 	'max-ratio=s' => \$max_ratio,
 	'help|h'     => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
@@ -109,6 +116,14 @@ push @runner, '--nightly' if $nightly;
 
 # The release tier narrows like the gate; only its deferrals differ (below).
 $gate = 1 if $release;
+
+# Iterating defaults to the gate tier: --run is the pre-commit/local check an
+# agent runs minutes before the landing gate runs the same selection, so
+# paying for the registry flood and the deferred audits locally only burns
+# the shared box twice. --no-gate restores the full claiming selection;
+# --strict refuses the default (it asked for the fail-safe, not a tier).
+$gate = 1 if $run && !$strict && !$no_gate;
+$gate = 0 if $no_gate;
 
 # Leftover arguments are paths, so `tests_for.pl lib/Foo.pm` works.
 my @given = @ARGV;
@@ -484,7 +499,10 @@ my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
 			. '"full":' . ($full ? 1 : 0) . ','
 			. '"ratio":' . $ratio . ','
 			. '"effectively_full":' . $effectively_full . "}\n";
-		exit 2 if $strict && @unmapped;
+		# Machine-readable means one line and done: never fall through into
+		# executing the selection (--run) after the JSON, which would corrupt
+		# the caller's parse. A caller that wants the run asks without --json.
+		exit(($strict && @unmapped) ? 2 : 0);
 	}
 else {
 	if ($strict && @unmapped) {
@@ -556,6 +574,8 @@ Usage: perl scripts/tests_for.pl [options] [path...]
                    an unmapped path selects t/00-load.t instead of everything
   --release        like --gate, but for a gate landing on main directly: the
                    audits run and nightly tests claimed by the change run
+  --no-gate        with --run, restore the full claiming selection instead
+                   of the gate tier --run defaults to (--strict does too)
 
 A path is claimed by a `# tests-for:` glob in a test's first 40 lines, or by
 the test spelling the path out. A path neither names is looked up through
