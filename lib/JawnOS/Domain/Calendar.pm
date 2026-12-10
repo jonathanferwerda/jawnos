@@ -339,6 +339,69 @@ sub session_twin_rows {
 		$app, 'start', 'record', $uuid, $timestamp, $tolerance)->hashes || [];
 }
 
+# The plan a plate may adopt when it arrives early: the nearest start/record row
+# still ahead that no alarm has announced. Two hours is generous for the case -
+# a person a few minutes early - without spending an appointment dated later in
+# the day or tomorrow, which would leave the real visit with no row of its own.
+sub scheduled_start_row {
+	my ($app, $now, $horizon) = @_;
+	return undef unless defined $app && length $app;
+	$now = &rightNow() unless defined $now;
+	$horizon = 2 * 60 * 60 * 1000 unless defined $horizon;
+	return undef unless $horizon > 0;
+	return &db_query(
+		'select * from appointments where app=? and (type=? or type=?) and timestamp > ? and timestamp <= ? and seen is null and stop_seen is null order by timestamp asc limit 1',
+		$app, 'start', 'record', $now, $now + $horizon)->hashes->[0];
+}
+
+# Start that planned row at this moment. This is the delay movement's rule: the
+# row keeps its uuid and its origin, its length is kept, and its stop moves with
+# the start. The defaults the plan started move with it by the same amount, so
+# one visit stays one session. Only rows are written here; the caller runs the
+# press's own side effects (theme, silence, budget, the Clock).
+sub scheduled_start_early {
+	my ($row, $timestamp, $server_time, $opts) = @_;
+	return undef unless ref $row eq 'HASH' && defined $row->{'uuid'} && length $row->{'uuid'};
+	my $app = $row->{'app'} || '';
+	my $type = $row->{'type'} || '';
+	return undef unless length $app && ($type eq 'start' || $type eq 'record');
+	$timestamp = &rightNow() unless defined $timestamp;
+	$server_time = &rightNow() unless defined $server_time;
+	$opts = {} unless ref $opts eq 'HASH';
+	# A start's length is stored as start - stop (negative). Keep the plan's
+	# length; a row with no real length carries no stop, so the plate's leave
+	# closes it like any other navigation session.
+	my $duration = $row->{'duration'};
+	my $length = (defined $duration && $duration =~ /^-?\d+(?:\.\d+)?$/ && $duration != 0) ? abs($duration) : undef;
+	my $stop_timestamp = defined $length ? $timestamp + $length : undef;
+	my %fields = (
+		type => $type,
+		status => 'start',
+		timestamp => $timestamp,
+		seen => (exists $opts->{'seen'} ? $opts->{'seen'} : 'yes'),
+		stop_timestamp => $stop_timestamp,
+		stop_seen => (defined $stop_timestamp && $stop_timestamp <= $server_time + 1000) ? 'yes' : undef,
+		server_time => $server_time,
+	);
+	$fields{'subtype'} = $opts->{'subtype'} if defined $opts->{'subtype'} && length $opts->{'subtype'};
+	&db_update('appointments', \%fields, { app => $app, uuid => $row->{'uuid'} });
+	# Move the children by the same amount so a default's own delay_start keeps
+	# its offset instead of collapsing onto the parent.
+	my $old = (defined $row->{'timestamp'} && $row->{'timestamp'} =~ /^\d+$/) ? 0 + $row->{'timestamp'} : undef;
+	if (defined $old && $old != $timestamp) {
+		my $delta = $timestamp - $old;
+		my $children = &db_query('select uuid, app, timestamp, stop_timestamp from appointments where source_uuid=? and (type=? or type=?) and stop_seen is null', $row->{'uuid'}, 'start', 'record')->hashes || [];
+		foreach my $child ( @{$children} ) {
+			next unless defined $child->{'uuid'} && length $child->{'uuid'};
+			my %shift = (server_time => $server_time);
+			$shift{'timestamp'} = 0 + $child->{'timestamp'} + $delta if defined $child->{'timestamp'} && $child->{'timestamp'} =~ /^\d+$/;
+			$shift{'stop_timestamp'} = 0 + $child->{'stop_timestamp'} + $delta if defined $child->{'stop_timestamp'} && $child->{'stop_timestamp'} =~ /^\d+$/;
+			&db_update('appointments', \%shift, { uuid => $child->{'uuid'}, app => ($child->{'app'} || $app) });
+		}
+	}
+	return { %{$row}, %fields, app => $app };
+}
+
 # The average the app's own closed sessions give it: the last forty stop lengths,
 # plus the session being closed when there is one. Stored stop lengths are
 # negative (start - stop), and a row a repair left without one is not a length at

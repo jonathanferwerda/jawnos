@@ -192,13 +192,50 @@ sub appointment_writer($c,$app) {
 	$app->{'warranty'} = $app->{'warranty'} || &warranty_resolve(($init->{'warranty'} || '-10y'), $warranty_holder, 1) || &subs::ago_calc(($init->{'warranty'} || '-10y'), $warranty_holder);
 	$app->{'project'} = $settings->{'t_project'} unless $app->{'project'};
 	$app->{'pos'} = $settings->{'pos'} unless $app->{'pos'};
+	# A home plate that arrives early starts the appointment the person already
+	# planned instead of writing a twin beside it. The flag names that row; it is
+	# not a column, so it is read and dropped here. scheduled_start_early applies
+	# the delay movement's rule: the row keeps its uuid and its origin, its length
+	# is kept, and its stop moves with the start.
+	my $scheduled_uuid = delete $app->{'scheduled_uuid'};
+	my $merge_row;
+	if ($scheduled_uuid && ($app->{'type'} || '') =~ /^(?:start|record)$/) {
+		$merge_row = &subs::db_select('appointments', undef, { uuid => $scheduled_uuid, app => $app->{'app'} })->hash;
+		# The plan must still be ahead of this write: a row already begun or
+		# closed since the plate read it is not the plan any more.
+		$merge_row = undef unless $merge_row
+			&& (($merge_row->{'type'} || '') =~ /^(?:start|record)$/)
+			&& !(defined $merge_row->{'stop_seen'} && length $merge_row->{'stop_seen'})
+			&& (defined $merge_row->{'timestamp'} && $merge_row->{'timestamp'} =~ /^\d+$/)
+			&& (0 + $merge_row->{'timestamp'}) > (0 + $app->{'timestamp'});
+	}
 	if ($app->{'type'} eq 'usual' || $app->{'type'} eq 'start' || $app->{'type'} eq 'record') {
-		&subs::db_insert('appointments', $app);
+		my $merged;
+		if ($merge_row) {
+			my $started = &subs::scheduled_start_early($merge_row, $app->{'timestamp'}, $server_time, {
+				seen => $app->{'seen'},
+				subtype => $app->{'subtype'},
+			});
+			if ($started) {
+				$app->{'uuid'} = $started->{'uuid'};
+				$app->{'type'} = $started->{'type'} || $app->{'type'};
+				# The row is a re-anchor of one every machine already holds, not a
+				# new row: a relayed insert would put a twin over its uuid. Sync
+				# carries the change.
+				$already_relayed = 1;
+				# The plan's Clock alarm pointed at its old moment; move it to the
+				# next start still ahead, or drop it when none is left.
+				eval { &subs::clock_appointment_sync($app->{'app'}); } unless $mirror;
+				$merged = 1;
+			}
+		}
+		&subs::db_insert('appointments', $app) unless $merged;
 		$appt_header = &subs::appt_header_printer({ app => $app->{'app'}, timestamp => $app->{'timestamp'} });
 		$db_written = 1;
 		# On a mirror the origin already chose the model and options and wrote
-		# their child sessions; re-running the maker here would duplicate them.
-		unless ($mirror) {
+		# their child sessions; re-running the maker here would duplicate them. A
+		# merged plan already carries the model and options it was written with.
+		unless ($mirror || $merged) {
 			my ($model,$options);
 			($model,$options,$app->{'model'},$app->{'options'}) = &subs::usual_appointment_maker($app,$settings);
 			if ($model->{'unit'} && !$app->{'unit'}) {

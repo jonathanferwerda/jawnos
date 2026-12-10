@@ -22,7 +22,7 @@ my $root   = repo_root();
 my $part05 = read_file("$root/lib/JawnOS/Manager/Part05.pm");
 
 my $warranty_at = index($part05, "\$app->{'warranty'} = \$app->{'warranty'} || &warranty_resolve");
-my $insert_at   = index($part05, "&subs::db_insert('appointments', \$app);");
+my $insert_at   = index($part05, "&subs::db_insert('appointments', \$app) unless \$merged;");
 
 ok($warranty_at >= 0, 'appointment_writer resolves the warranty');
 ok($insert_at >= 0, 'and it inserts the row');

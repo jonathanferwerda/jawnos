@@ -1254,6 +1254,17 @@ sub navigation_automation {
 						subtype => 'navigation',
 						uuid => &subs::random_string_creator(22)
 					};
+					# A plan the person already made is the visit, not a second session
+					# beside it: an early arrival starts that row through the delay
+					# movement instead of writing a twin.
+					my $start_scheduled = sub {
+						return 0 unless (($hp->{'action'} || '') =~ /^(?:start|record)$/);
+						my $planned = &subs::scheduled_start_row($app, $returner->{'timestamp'});
+						return 0 unless $planned;
+						$hpdata->{'scheduled_uuid'} = $planned->{'uuid'};
+						$hpdata->{'type'} = $hp->{'action'};
+						return 1;
+					};
 					if (($hp->{'placement'} || '') eq 'within') {
 						if ($inside) {
 							if (($hset->{'site_type'} || '') eq 'dangerous') {
@@ -1293,6 +1304,7 @@ sub navigation_automation {
 									$actable = 0;
 									$cactable = 1;
 								} else {
+									$start_scheduled->();
 									$actable = 1;
 									$cactable = 1;
 								}
@@ -1347,6 +1359,7 @@ sub navigation_automation {
 					if (($hp->{'placement'} || '') eq 'without') {
 						if (!$inside) {
 							if (($tog || '') ne 'on') {
+								$start_scheduled->();
 								$actable = 1;
 								$cactable = 1;
 							}

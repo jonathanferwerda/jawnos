@@ -55,7 +55,7 @@ my $row_start = index($writer, "if (\$app->{'type'} eq 'usual'");
 my $fork_at   = index($writer, "{ name => 'centre view' }");
 ok($row_start >= 0 && $fork_at > $row_start,
 	'the row is written before the guarded fork, so a quiet child still writes it');
-like($writer, qr/&subs::db_insert\('appointments', \$app\);/,
+like($writer, qr/&subs::db_insert\('appointments', \$app\)(?: unless \$merged)?;/,
 	'and the row write is not behind any quiet guard');
 like($writer, qr/&subs::intelligent_automation_toggle\(\{ appt_uuid => \$app->\{'uuid'\}, app => \$app->\{'app'\}, 'state' => 'on'/,
 	'a quiet start still turns the hardware on');
