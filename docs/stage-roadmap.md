@@ -890,6 +890,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.5071** | Remote pill: "Set up remote" on a code-source card (imports the probable buttons, sets the device brand/skin/remotes), the climate keys on the heat-pump face, and the probable-button preview. |
 | **v0.1.5072** | Stage codes: one-press setup backend (canonical probable set, climate aliases for mode/fan/temp/humidity/swing/timer/turbo/eco/sleep, skin inference) and `POST /manager/stage/ir/codes/setup`. |
 | **v0.1.5075** | Stage setup remotes are namespaced by brand (`Toshiba Power`), so two brands coexist on one emitter. |
+| **v0.1.5085** | Stage codes: Sony SIRC (12/15/20) parses from the IRDB/LIRC trees and the watch sends it as a raw frame, so a Sony TV source is usable through the one-press setup. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -1128,8 +1129,9 @@ lookup): the IR step sends `Polaroid Power` (`assumed`) and the video step arms 
 the library's "Set up remote" imports the source's probable (canonical) buttons, namespaces them
 by brand (`Toshiba Power`) so two brands share one emitter, and saves the device's `brand`,
 `skin` and `remotes` map. The climate vocabulary (mode/fan/temp/humidity/swing/timer/turbo/
-eco/sleep) feeds the heat-pump/AC/dehumidifier face. Non-NEC sources (Sony SIRC, RC5/RC6) still
-need the Pico learn bench or a protocol slice; the library path is NEC/raw. Receivers, lighting
+eco/sleep) feeds the heat-pump/AC/dehumidifier face. Sony SIRC is in (`v0.1.5085`): the
+parser builds its raw frame and the watch sends it. Samsung32/AC, RC5/RC6 and other non-NEC sets
+still need the Pico learn bench or another protocol slice. Receivers, lighting
 and other vendor adapters wait until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
@@ -1186,7 +1188,8 @@ The remaining work, in order (check an item when it lands):
   - [x] One-press source setup and the climate vocabulary (`v0.1.5071`/`5072`/`5075`): the
         library's "Set up remote" imports the probable buttons namespaced by brand, saves the
         device's brand/skin/remotes, and the climate face covers heat pumps, ACs and
-        dehumidifiers. Non-NEC sources (Sony SIRC, RC5/RC6) remain a protocol/learn follow-up.
+        dehumidifiers. Sony SIRC is in (`v0.1.5085`); Samsung32/AC, RC5/RC6 and other non-NEC
+        sets remain a protocol/learn follow-up.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
   - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
@@ -1236,7 +1239,7 @@ kitchen music scene plays on its named peer — real device state, not placehold
 | Stage live facts | `lib/JawnOS/Stage/Facts.pm` (`stage_facts`: silence, house level, padlock, ringing alarm, cached call state), `lib/JawnOS/Sco/Status.pm` (`sco_status_read`) |
 | Stage store and runner | `lib/JawnOS/Stage/Store.pm` (`stage_scene_list/get/save/delete`, `stage_mode_list/save/delete`, `stage_run_list/save`, table-backed), `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, table-backed), `lib/JawnOS/Stage/Runner.pm` (`stage_run_scene`, resolved step list and run record), `database/schema.sql`, `docs/stage-tables.md` |
 | Stage devices/driver/alias | `lib/JawnOS/Stage/Devices.pm` (`stage_device_list/get/save/delete`, `dsp`/`presets`/`pin`/`component` validation), `lib/JawnOS/Stage/Driver.pm` (`stage_apply_step`: IR, Sound volume/mute and opt-in engine DSP, generic network and Yamaha YXC with a receiver preset adapter, pin/relay/light), `lib/JawnOS/Stage/Dsp.pm` (mode → master-rack plan), `lib/JawnOS/Stage/Alias.pm`, `docs/stage-devices.md`, `docs/stage-dsp.md`, `docs/stage-network-driver.md`, `docs/stage-yamaha.md` |
-| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
+| Stage code library | `lib/JawnOS/Stage/Codes.pm` (IRDB CSV and LIRC XML parsers, NEC and Sony SIRC mapping, canonical/climate vocabulary, `stage_code_source`/`stage_remote_code` store, brand lookup, paste and the one-press `stage_code_setup`), `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`, `t/774-stage-codes.t` |
 | Phone-BLE relay | `lib/JawnOS/Domain/Remotes.pm` (`remote_relay_send`, the `relay_host` fallback), `lib/JawnOS/Stage/Remote.pm`/`Driver.pm` (the watch endpoint and step carry it), `t/775-stage-relay.t` |
 | Stage specification harness (development only) | `scripts/stage_logic.pl` (shared `JawnOS::Domain::Datalog` engine, vocabulary generated from the `JawnOS::Stage::Mode` role map), `docs/stage-logic.md` |
 | Stage page and scene run | `lib/JawnOS/Routes/manager_stage.pm`, `lib/JawnOS/Controller/manager_stage.pm`, `templates/apps/stage.html.ep`, `public/js/manager/stage.js`, `public/js/manager/stage_mixer.js`, `public/js/manager/stage_remote.js` |

@@ -1,7 +1,7 @@
 # tests-for: lib/JawnOS/Stage/Codes.pm lib/JawnOS/Controller/manager_stage.pm lib/JawnOS/Routes/manager_stage.pm lib/JawnOS/Domain/Remotes.pm lib/JawnOS/Stage/Remote.pm lib/JawnOS/Stage/Driver.pm lib/JawnOS/Domain/Migrations.pm database/schema.sql public/js/manager/stage_remote.js public/js/manager/stage/03_device_editor.js templates/apps/stage.html.ep perl/help/topics_apps.pl
 # covers:    The Stage online remote-code library and the Remote pill's handset:
 #            the IRDB CSV and LIRC XML parsers map a source's own button names to
-#            the handset's canonical names and to a NEC address/command, the
+#            the handset's canonical names and to a NEC address/command or a Sony SIRC raw frame, the
 #            climate aliases reach the handset's Mode/Fan/Temp/Humidity/Swing
 #            keys, a source kind names a TV, stereo or heat-pump skin, one-press
 #            setup imports the probable set and saves a device's merged remotes,

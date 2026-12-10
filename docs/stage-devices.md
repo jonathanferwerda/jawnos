@@ -303,16 +303,21 @@ fixed to them:
 
 An IRDB row is `functionname,protocol,device,subdevice,function`; a LIRC
 `<code>` carries `<decoding protocol="NEC" device=".." subdevice=".."
-obc="..">`. Both parsers keep only NEC rows, use `device` (and a non-negative
-`subdevice`) as the address and `function`/`obc` as the command, and map the
-source's own button names onto the handset's names (`POWER`/`KEY_POWER` →
+obc="..">`. Both parsers keep NEC and Sony SIRC rows (Sony12/15/20), use `device`
+(and a non-negative `subdevice`) as the address and `function`/`obc` as the
+command, and map the source's own button names onto the handset's names (`POWER`/`KEY_POWER` →
 `Power`, `VOLUME +`/`KEY_VOLUMEUP` → `Volume Up`, `ENTER` → `OK`, `EXIT` →
 `Back`, the cursor codes → `Up`/`Down`/`Left`/`Right`, digits unchanged). The
 climate aliases cover `TEMP +`/`TEMP -` → `Temp Up`/`Temp Down`, `FAN SPEED` →
 `Fan`, `HUMIDITY +`/`-` → `Humidity Up`/`Humidity Down`, `SWING V` → `Swing`,
 `TIMER`, `TURBO`, `ECO` and `SLEEP`; `auto`/`heat`/`cool`/`dry` are modes, not
 the cycle key. A button with no canonical match keeps a readable label and is
-still importable from the endpoint list.
+still importable from the endpoint list. A Sony row builds the SIRC raw frame (a
+2400/600 leader, the 7- or 8-bit command LSB first, 5 device bits, then the
+extended bits of a 15/20-bit frame; 600 us for 0, 1200 us for 1) and stores it as
+the button's `seq`; the import uses that sequence instead of a NEC frame. The
+source is 40 kHz and the send path asks the watch for 38 kHz, which the Sony band
+accepts.
 
 `POST /manager/stage/ir/codes/import` takes an endpoint, a source key and an
 optional comma-separated `names` list (empty means the whole source) and saves
@@ -578,9 +583,12 @@ names, and the live `watch_polaroid` scene runs — `polaroid_ir` power
 Table's `mvo` aliases on and the watch acking `ir_result ok:1` (2026-12-10).
 A live "Set up remote" of the Toshiba TV source on the watch imported 24 probable
 buttons as `Toshiba Power`, `Toshiba Volume Up` and so on, leaving the older
-`Power` and `Polaroid Power` in place (2026-12-10). The Sony TV tree is SIRC, so
-that source carries no NEC rows; the watch's library path is NEC/raw, and a
-non-NEC set (Sony SIRC, RC5/RC6) needs the Pico learn bench or a protocol slice.
+`Power` and `Polaroid Power` in place (2026-12-10). The same setup of a Sony TV
+source imported 26 buttons as `Sony Power`, `Sony Volume Up`, `Sony Channel Up`
+and so on; its stored frame is `SIRC`/12 bits (`2400,600,...`), and the watch
+holds 96 remotes with the Sony, Toshiba and Polaroid sets side by side. A
+Samsung32/AC or RC5/RC6 set still needs the Pico learn bench or another protocol
+slice.
 The next engine-shaped changes are PWM/light cues and another vendor adapter
 behind the same contract. The `stage_device` table and its delete/tombstone path have landed; the alias
 index and the IR driver do not need to move.

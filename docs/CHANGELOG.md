@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5090 - docs(stage): record Sony SIRC support and the live Sony setup
 - v0.1.5089 - persona: a Configure System card for the audit
 - v0.1.5088 - guide: expose misc settings as a configure jawncode write capability
 - v0.1.5087 - docs: record the verified Android oboe compile command
