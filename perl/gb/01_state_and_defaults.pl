@@ -79,6 +79,7 @@ our $timeouts = {
 	'alarm_haircut' => { interval => 10 * 60, toggle => 'off', timeout => 30, group => 'slow' },
 	'housekeeping' => { interval => 60 * 60, toggle => 'off', timeout => 30, group => 'daily' },
 	'warehouse_expiry' => { interval => 6 * 60 * 60, toggle => 'on', timeout => 300, group => 'daily' },
+	'ai_models_refresh' => { interval => 24 * 60 * 60, toggle => 'on', timeout => 120, group => 'daily' },
 	'budget' => { interval => 60 * 20, toggle => 'off', timeout => 180, group => 'fast' },
 	'clothesline' => { interval => 5 * 60, toggle => 'off', timeout => 180, group => 'fast' },
 	'tasks' => { interval => 5 * 60, toggle => 'off', timeout => 180, group => 'fast' },

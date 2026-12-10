@@ -544,7 +544,7 @@
 						&middot; no reply cloud fallback
 					<% } %>
 				</span>
-				<small class="misc_voice_note">A cloud voice that cannot answer falls back to this machine's Piper (or a peer's), then to the reply cloud fallback. The desktop preview always uses this machine's Piper.</small>
+				<small class="misc_voice_note">A cloud voice that cannot answer falls back to this machine's Piper (or a peer's), then to the reply cloud fallback. The cloud list is refreshed from each provider daily, so a retired model drops out. The desktop preview always uses this machine's Piper.</small>
 			</label>
 			<% my $prosody_chosen = &subs::misc_setting('say_prosody', $dt) || 'off'; %>
 			<label>

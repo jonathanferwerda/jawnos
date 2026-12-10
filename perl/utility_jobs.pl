@@ -597,6 +597,20 @@ sub utility_functions() {
 			eval { &Alarm::alarm_haircut() if $config->{'environment'} eq 'production'; };
 		};
 
+		# The providers' live model lists, once a day: the Speech picker shows only
+		# the TTS models each keyed provider still lists. A failed probe keeps the
+		# last good list, so one outage never empties the picker.
+		$gb::timeouts->{'ai_models_refresh'}->{'subroutine'} = sub {
+			my $r = eval { &subs::ai_tts_models_refresh() };
+			return 'ai models: refresh failed: ' . $@ if $@;
+			my $parts = '';
+			foreach my $p (sort keys %{ $r->{'models'} || {} }) {
+				$parts .= ($parts ? ', ' : '') . $p . '=' . scalar(keys %{ $r->{'models'}->{$p} });
+			}
+			$parts .= ' failed=' . join(',', sort keys %{ $r->{'failed'} || {} }) if %{ $r->{'failed'} || {} };
+			return 'ai models: refreshed ' . ($parts || 'no provider keys');
+		};
+
 		$gb::timeouts->{'budget'}->{'subroutine'} = sub {
 			if ($gb::budget_running == 0) {
 				$gb::budget_running = 1;

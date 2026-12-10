@@ -1054,23 +1054,50 @@ sub ai_tts_cloudflare_payload {
 	return { prompt => $text };
 }
 
+# The providers that currently have a key, and the settings read once. Shared by
+# the options list and the daily refresh so the two agree on who is offered.
+sub ai_tts_configured {
+	my @keys = &subs::ai_key_settings();
+	my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', @keys ] }) || {};
+	my %has = (
+		openai     => (defined $settings->{'openai_key'} && length $settings->{'openai_key'}) ? 1 : 0,
+		groq       => (defined $settings->{'groq_key'} && length $settings->{'groq_key'}) ? 1 : 0,
+		cloudflare => ($settings->{'cloudflare_account'} && $settings->{'cloudflare_token'}) ? 1 : 0,
+	);
+	return (\%has, $settings);
+}
+
+# What the last provider probe found. The daily job writes this; the picker only
+# reads it. A provider absent from checked has not been proved either way, so
+# the static shelf stays as the fallback until the first probe.
+sub ai_tts_available {
+	my $cached = eval { &subs::cache_get({ app => 'mail', context => 'ai_tts_available' }) };
+	return ref $cached eq 'HASH' ? $cached : undef;
+}
+
+sub ai_tts_model_live {
+	my ($available, $provider, $model) = @_;
+	return 1 unless ref $available eq 'HASH' && ref $available->{'checked'} eq 'HASH'
+		&& $available->{'checked'}->{$provider};
+	my $models = $available->{'models'}->{$provider};
+	return 1 unless ref $models eq 'HASH';
+	return $models->{$model} ? 1 : 0;
+}
+
 # The speech models a house can pick right now: "provider:model" values for
 # every provider whose key is populated. Cheap and offline - the Plat page calls
-# it while painting. Any failure leaves an empty list, never a dead page.
+# it while painting. A provider the daily probe has checked shows only the models
+# its live list still carries; one not yet checked falls back to the static shelf.
 sub ai_tts_options {
 	my $options = eval {
-		my @keys = &subs::ai_key_settings();
-		my $settings = &subs::settings_grabber({ app => 'mail', settings => [ 'cloudflare_account', 'cloudflare_token', @keys ] }) || {};
-		my %has = (
-			openai     => (defined $settings->{'openai_key'} && length $settings->{'openai_key'}) ? 1 : 0,
-			groq       => (defined $settings->{'groq_key'} && length $settings->{'groq_key'}) ? 1 : 0,
-			cloudflare => ($settings->{'cloudflare_account'} && $settings->{'cloudflare_token'}) ? 1 : 0,
-		);
+		my ($has) = &ai_tts_configured();
+		my $available = &ai_tts_available();
 		my %label = ( openai => 'OpenAI', groq => 'Groq', cloudflare => 'Cloudflare' );
 		my @out;
 		foreach my $provider (qw(openai groq cloudflare)) {
-			next unless $has{$provider};
+			next unless $has->{$provider};
 			foreach my $m ( @{ $ai_tts_models{$provider} || [] } ) {
+				next unless &ai_tts_model_live($available, $provider, $m->{'model'});
 				push @out, {
 					value => $provider . ':' . $m->{'model'},
 					label => $label{$provider} . ' · ' . $m->{'label'},
@@ -1080,6 +1107,62 @@ sub ai_tts_options {
 		\@out;
 	};
 	return ref $options eq 'ARRAY' ? $options : [];
+}
+
+# Refresh every configured provider's model list and cache the TTS-bearing names.
+# The utility job ai_models_refresh runs this once a day. A provider whose probe
+# fails keeps the last good list, so one outage never empties the picker; a
+# provider never yet checked leaves its static shelf in place.
+sub ai_tts_models_refresh {
+	my $now = &subs::rightNow();
+	my $old = &ai_tts_available() || {};
+	my $out = {
+		at      => $now,
+		models  => ref $old->{'models'} eq 'HASH'  ? { %{ $old->{'models'} } }  : {},
+		checked => ref $old->{'checked'} eq 'HASH' ? { %{ $old->{'checked'} } } : {},
+		failed  => {},
+	};
+	my ($has, $cfg) = &ai_tts_configured();
+	if ($has->{'cloudflare'}) {
+		my $list = eval { &subs::cloudflare_model_list() };
+		if (ref $list eq 'ARRAY') {
+			my %names;
+			foreach my $mi (@{$list}) {
+				my $n = $mi->{'model'} || $mi->{'name'};
+				$names{$n} = 1 if defined $n && length $n;
+			}
+			$out->{'models'}->{'cloudflare'} = \%names;
+			$out->{'checked'}->{'cloudflare'} = 1;
+		}
+		else { $out->{'failed'}->{'cloudflare'} = 1; }
+	}
+	my %key = ( openai => 'openai_key', groq => 'groq_key' );
+	my %url = (
+		openai => 'https://api.openai.com/v1/models',
+		groq   => 'https://api.groq.com/openai/v1/models',
+	);
+	foreach my $provider (qw(openai groq)) {
+		next unless $has->{$provider};
+		my $raw = $cfg->{ $key{$provider} } // '';
+		my $token = eval { &subs::note_decrypter(&subs::suds_grabber(), $raw) };
+		$token = $raw unless defined $token && length $token;
+		unless (defined $token && length $token) { $out->{'failed'}->{$provider} = 1; next; }
+		my $ua = Mojo::UserAgent->new(connect_timeout => 4, inactivity_timeout => 8, request_timeout => 12);
+		my $tx = eval { $ua->get($url{$provider} => { 'Authorization' => 'Bearer ' . $token }) };
+		my $data = ($tx && !$tx->error && $tx->res->is_success) ? eval { decode_json($tx->res->body) } : undef;
+		if (ref $data eq 'HASH' && ref $data->{'data'} eq 'ARRAY') {
+			my %names;
+			foreach my $row ( @{ $data->{'data'} } ) {
+				my $id = ref $row eq 'HASH' ? $row->{'id'} : undef;
+				$names{$id} = 1 if defined $id && length $id;
+			}
+			$out->{'models'}->{$provider} = \%names;
+			$out->{'checked'}->{$provider} = 1;
+		}
+		else { $out->{'failed'}->{$provider} = 1; }
+	}
+	&subs::cache_set({ app => 'mail', context => 'ai_tts_available', warranty => '-36h' }, $out);
+	return $out;
 }
 
 # The human label for a saved speech model, from the same options list the

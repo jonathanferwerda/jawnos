@@ -86,9 +86,9 @@
 		color: var(--ink); border-radius: 4px; padding: 1px 7px; font-size: 11px; opacity: .88;
 		touch-action: none; user-select: none;
 	}
-	#office .office_slides_move_handle { left: 2px; top: 2px; cursor: grab; }
-	#office .office_slides_move_handle:active { cursor: grabbing; }
-	#office .office_slides_resize_handle { right: 2px; bottom: 2px; cursor: nwse-resize; }
+	#office .office_slides_move_handle { left: 2px; top: 2px; cursor: var(--jawnos-cursor-grab, grab); }
+	#office .office_slides_move_handle:active { cursor: var(--jawnos-cursor-grabbing, grabbing); }
+	#office .office_slides_resize_handle { right: 2px; bottom: 2px; cursor: var(--jawnos-cursor-nwse-resize, nwse-resize); }
 	#office .office_slides_chart_editor { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
 	#office .office_slides_chart_editor h3 { margin: 0 0 6px; font-size: 13px; }
 	#office table.office_slides_chart_grid { border-collapse: collapse; font-size: 13px; }

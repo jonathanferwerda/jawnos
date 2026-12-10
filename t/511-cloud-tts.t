@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Say.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl
+# tests-for: lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Say.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl perl/utility_jobs.pl perl/gb/01_state_and_defaults.pl
 # covers:    The pure text-to-speech registry and request builder - which models
 #           each provider offers, the OpenAI-compatible and Cloudflare payload
 #           shapes, the base64 audio decode, and the audio-gen task mapping.
@@ -123,6 +123,43 @@ my %fixture = (
 		'and an Aura-2 value gets its picker label' );
 	is( subs::ai_tts_label('tts-1'), 'OpenAI · TTS 1', 'a bare OpenAI model too' );
 	is( subs::ai_tts_label(''), '', 'no model has no label' );
+
+	# --- the picker follows the daily live list --------------------------------
+	{
+		local *subs::cache_get = sub { return {
+			checked => { cloudflare => 1, groq => 1 },
+			models  => {
+				cloudflare => { '@cf/deepgram/aura-2-en' => 1 },
+				groq       => { 'canopylabs/orpheus-v1-english' => 1 },
+			},
+		} };
+		my %v = map { $_->{'value'} => 1 } @{ subs::ai_tts_options() };
+		ok( $v{'cloudflare:@cf/deepgram/aura-2-en'}, 'a model on the live Cloudflare list is offered' );
+		ok( !$v{'cloudflare:@cf/myshell-ai/melotts'}, 'MeloTTS drops out when Cloudflare no longer lists it' );
+		ok( $v{'groq:canopylabs/orpheus-v1-english'}, 'a model on the live Groq list is offered' );
+		ok( $v{'openai:tts-1'}, 'a provider not yet probed keeps its static shelf' );
+	}
+
+	# --- the daily refresh caches what each provider lists ---------------------
+	{
+		my $saved;
+		local *subs::ai_key_settings = sub { return () };
+		local *subs::rightNow = sub { return 1_700_000_000_000 };
+		local *subs::cache_get = sub { return undef };
+		local *subs::settings_grabber = sub { return { cloudflare_account => 'acct', cloudflare_token => 'tok' } };
+		local *subs::suds_grabber = sub { return {} };
+		local *subs::note_decrypter = sub { return $_[1] };
+		local *subs::cloudflare_model_list = sub { return [
+			{ name => '@cf/deepgram/aura-2-en', model => '@cf/deepgram/aura-2-en' },
+			{ name => '@cf/deepgram/aura-1',    model => '@cf/deepgram/aura-1' },
+		] };
+		local *subs::cache_set = sub { $saved = $_[1]; return 1 };
+		my $r = subs::ai_tts_models_refresh();
+		ok( $r->{'checked'}->{'cloudflare'}, 'Cloudflare is marked checked' );
+		ok( $r->{'models'}->{'cloudflare'}->{'@cf/deepgram/aura-2-en'}, 'Aura 2 is kept' );
+		ok( !$r->{'models'}->{'cloudflare'}->{'@cf/myshell-ai/melotts'}, 'MeloTTS is not' );
+		ok( $saved && $saved->{'checked'}->{'cloudflare'}, 'and the result is cached for the picker' );
+	}
 }
 
 # --- decoding the response body ---------------------------------------------
@@ -173,5 +210,11 @@ like($say, qr/voice: cloud .* failed:/, 'the desktop logs why a cloud voice fell
 like($say, qr/voice: chosen cloud .* failed:/, 'and so does the reply path');
 my $help = read_file('perl/help/topics_configure.pl');
 like($help, qr/Fallback voice names this machine/, 'the Help topic explains it too');
+like($help, qr/checked against live model lists once a day/, 'and that the cloud list is refreshed daily');
+like($ui, qr/refreshed from each provider daily/, 'the Misc note says the cloud list is refreshed');
+my $util = read_file('perl/utility_jobs.pl');
+like($util, qr/ai_tts_models_refresh/, 'the daily utility job refreshes the provider lists');
+my $state = read_file('perl/gb/01_state_and_defaults.pl');
+like($state, qr/'ai_models_refresh' => \{ interval => 24 \* 60 \* 60/, 'on a 24-hour interval');
 
 done_testing();
