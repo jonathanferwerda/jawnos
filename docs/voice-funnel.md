@@ -131,8 +131,10 @@ has to be addressed to the house (the wake phrase, or the watch's Com button);
 only the Guide window's Converse mode keeps its own microphone open.
 
 "new topic", "start over" and "forget that" rotate the conversation key before
-the turn is recorded, so the next thing said starts fresh. "What did I just ask"
-reads the newest question from the same ledger and answers without a model.
+the turn is recorded, so the next thing said starts fresh. The whole utterance
+must be the reset: "forget that rule" reaches the rule action and "start over
+with the music" stays a media command. "What did I just ask" reads the newest
+question from the same ledger and answers without a model.
 
 ## The lessons loop
 

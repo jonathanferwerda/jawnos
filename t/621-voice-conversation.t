@@ -4,7 +4,10 @@
 #           recent turns back as a prompt block, appends the learned lessons and
 #           action hint, and `voice_brain` records every handled turn in the
 #           Guide ledger with the conversation; a plain read is not marked good
-#           automatically, while an action that landed is.
+#           automatically, while an action that landed is. The in-conversation
+#           reset ("new topic", "start over", a bare "forget that") matches the
+#           whole line only, as the screens do, so "forget that rule" and
+#           "start over with the music" stay with the guide.
 
 use strict;
 use warnings;
@@ -15,6 +18,7 @@ no warnings 'once';
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
+use File::Slurp qw(read_file);
 use JawnOSTest;
 
 binmode Test::More->builder->output,         ':encoding(UTF-8)';
@@ -25,7 +29,7 @@ binmode Test::More->builder->failure_output, ':encoding(UTF-8)';
 require JawnOS::Domain::Loader;
 subs::preload($_) for qw(
 	voice_conversation_for voice_conversation_prompt voice_lessons_prompt
-	voice_brain
+	voice_brain _voice_new_conversation_asked
 	guide_turn_open guide_turn_recent guide_turn_lessons
 	guide_turn_action_hint guide_turn_prune
 );
@@ -78,6 +82,38 @@ my $NOW = 1_766_000_000_000;
 	isnt(subs::voice_conversation_for($meta, { force_new => 1 }), 'given-1',
 		'force_new ignores the supplied conversation');
 	ok($n > 0, 'force_new minted a fresh id');
+}
+
+# ---------------------------------------------------------------- new topic
+# The reset is a whole line, as the screens match it: "forget that rule" is a
+# request about a rule and "start over with the music" is a media command, and
+# neither may rotate the speaker's conversation.
+{
+	my @yes = (
+		'new topic', 'New topic.', 'new conversation', 'start over',
+		'okay, start over', "let's start over", 'fresh start',
+		'forget that', 'forget that please', 'hey jawn new topic',
+		'jawn, new topic now', 'Okay. New topic.',
+	);
+	my @no = (
+		'forget that rule', 'start over with the music', 'new topic idea',
+		'what did I just ask', 'forget this rule please', '',
+	);
+	ok(subs::_voice_new_conversation_asked($_), "the reset is read from '$_'") for @yes;
+	ok(!subs::_voice_new_conversation_asked($_), "...and not from '$_'") for @no;
+	ok(!subs::_voice_new_conversation_asked(undef), 'undef is not a reset');
+}
+
+# The brain's reset branch asks the matcher rather than a loose inline regex.
+{
+	my $root = JawnOSTest::root();
+	my $ai = read_file("$root/lib/JawnOS/Domain/Ai.pm");
+	my ($turn) = $ai =~ /(sub _voice_brain_turn \{.*?)(?=^sub |\z)/ms;
+	ok($turn, 'the voice turn body is found');
+	like($turn, qr/\Q&subs::_voice_new_conversation_asked\E/,
+		'the reset branch uses the whole-line matcher');
+	unlike($turn, qr/forget\\s\+\(\?:that\|this\|it\)/,
+		'the loose inline "forget that" regex is gone');
 }
 
 # ---------------------------------------------------------------- prompt block

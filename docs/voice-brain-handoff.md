@@ -91,8 +91,10 @@ the turn records it in `guide_turn` with `surface => 'voice'` and
 so a follow-up and an answer to the Guide's own question are in context.
 
 - **Reset and recall.** "new topic", "start over" and "forget that" rotate the
-  conversation key before the turn is recorded; "what did I just ask" answers
-  from the newest question in the ledger without calling a model.
+  conversation key before the turn is recorded, when that is the whole
+  utterance; "forget that rule" and "start over with the music" stay with the
+  guide, which can read them. "what did I just ask" answers from the newest
+  question in the ledger without calling a model.
 - **Learning.** An action that landed is written with `verdict => 1`, so
   `guide_turn_lessons` and `guide_turn_action_hint` teach from voice as they do
   from the screen. A plain read is recorded for the conversation and the audit

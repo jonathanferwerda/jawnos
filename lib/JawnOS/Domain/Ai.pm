@@ -2233,6 +2233,23 @@ sub _voice_health_surface {
 	return 'voice';
 }
 
+# "New topic", "start over" and a bare "forget that" end the thread on purpose.
+# The whole line is matched, as the screens match it: "forget that rule" is a
+# request about a rule and "start over with the music" is a media command, and
+# neither may rotate the conversation. An utterance that carries a reset phrase
+# plus a question is left to the guide, which can read the question.
+sub _voice_new_conversation_asked {
+	my ($text) = @_;
+	return 0 unless defined $text && length $text;
+	my $said = lc $text;
+	$said =~ s/[\x{2018}\x{2019}]/'/g;
+	$said =~ s/[^a-z0-9' ]+/ /g;
+	$said =~ s/\s+/ /g;
+	$said =~ s/\A\s+|\s+\z//g;
+	return 0 unless length $said;
+	return $said =~ /\A(?:(?:ok|okay|alright|hey jawn|jawn) )?(?:(?:let'?s|lets) )?(?:new (?:topic|conversation|thread)|start (?:over|fresh|again)|fresh (?:start|conversation)|forget (?:that|this|it))(?: (?:please|now))?\z/ ? 1 : 0;
+}
+
 sub _voice_brain_turn {
 	# The voice assistant's brain: an utterance addressed to us that is not a
 	# plain start/stop command goes to the guide's action vocabulary, so a spoken
@@ -2430,8 +2447,9 @@ sub _voice_brain_turn {
 	# A conversation can be ended on purpose. "new topic", "start over" and
 	# "forget that" rotate the speaker's conversation key; the turn itself is
 	# recorded under the new conversation, so the next thing said is a fresh
-	# start.
-	if ($text =~ /\b(?:new\s+(?:topic|conversation)|start\s+over|forget\s+(?:that|this|it))\b/i) {
+	# start. The whole line must be the reset, so "forget that rule" still
+	# reaches the rule action.
+	if (&subs::_voice_new_conversation_asked($text)) {
 		$meta->{'conversation'} = &subs::voice_conversation_for($meta, { force_new => 1 });
 		my $speech = 'Okay, a fresh conversation.';
 		$reply->($speech);
