@@ -241,9 +241,10 @@ function stageMixerSceneOptions(picker) {
 		select.append($('<option>', { value: scene.name, text: label }));
 	});
 	if (chosen) { select.val(chosen); }
-	// Keep the Run button's state honest when the list lands under it.
-	var run = select.closest('.stage_mixer_toolbar').find('.stage_mixer_run').first();
-	if (run.length) { run.prop('disabled', !select.val()); }
+	// Keep the Run and Capture buttons' state honest when the list lands.
+	var buttons = select.closest('.stage_mixer_toolbar')
+		.find('.stage_mixer_run, .stage_mixer_capture');
+	if (buttons.length) { buttons.prop('disabled', !select.val()); }
 }
 
 // One sentence for a run answered here: what the steps did, with a named
@@ -276,6 +277,132 @@ function stageMixerRunSpeech(response, name) {
 	return text;
 }
 
+// The mixer as it stands, spelled as mixer steps: every patch source's gain
+// (and mute, when the engine reports one), every unmuted patch route's gain
+// (and pan away from centre), each house channel's volume (and mute), and
+// each app's level away from passive. Defaults that carry no information -
+// a centred pan, an unmuted strip, a passive app - are left out, so running
+// the scene sets exactly what was captured and nothing it did not mention. A
+// muted route is skipped whole: its gain/pan cannot be set while it is muted,
+// and it passes nothing either way.
+function stageMixerCaptureSteps(reading, planStatus) {
+	var steps = [];
+	function num(value, fallback) {
+		var number = Number(value);
+		return isFinite(number) ? number : fallback;
+	}
+	if (planStatus && planStatus.plan) {
+		var plan = planStatus.plan || {};
+		var effects = (planStatus.engine && planStatus.engine.source_effects) || [];
+		(plan.sources || []).forEach(function (source, index) {
+			steps.push({
+				type: 'mixer', target: 'patch_source', index: index,
+				param: 'gain', value: num(source && source.gain, 1),
+			});
+			var fx = null;
+			for (var e = 0; e < effects.length; e++) {
+				if (effects[e] && source && effects[e].id === source.id) { fx = effects[e]; break; }
+			}
+			if (!fx && effects[index]) { fx = effects[index]; }
+			if (fx && fx.mute) {
+				steps.push({
+					type: 'mixer', target: 'patch_source', index: index,
+					param: 'mute', value: 1,
+				});
+			}
+		});
+		(plan.routes || []).forEach(function (route, index) {
+			if (route && route.mute) { return; }
+			var pan = num(route && route.pan, 0);
+			steps.push({
+				type: 'mixer', target: 'patch_route', index: index,
+				param: 'gain', value: num(route && route.gain, 1),
+			});
+			if (pan !== 0) {
+				steps.push({
+					type: 'mixer', target: 'patch_route', index: index,
+					param: 'pan', value: pan,
+				});
+			}
+		});
+	}
+	if (reading) {
+		var channels = reading.channels || {};
+		Object.keys(channels).forEach(function (name) {
+			var channel = channels[name];
+			if (!channel) { return; }
+			steps.push({
+				type: 'mixer', target: 'channel', name: name,
+				param: 'volume', value: num(channel.volume, 0),
+			});
+			if (channel.muted) {
+				steps.push({
+					type: 'mixer', target: 'channel', name: name,
+					param: 'mute', value: 1,
+				});
+			}
+		});
+		(reading.apps || []).forEach(function (app) {
+			if (!app || !app.name) { return; }
+			var level = String(app.level || 'passive');
+			if (level === 'passive') { return; }
+			steps.push({
+				type: 'mixer', target: 'app', name: app.name,
+				param: 'level', value: level,
+			});
+		});
+	}
+	return steps;
+}
+
+// Capture the rack into the picked scene: its old mixer steps are replaced by
+// the snapshot (its other steps keep their places) and the scene is saved
+// whole through the scene route, version and all. The scene list reloads so
+// the Scenes pill and this picker agree afterwards.
+function stageMixerCapture(sceneName) {
+	var scene = (typeof stageFindScene === 'function') ? stageFindScene(sceneName) : null;
+	if (!scene) {
+		stageMixerNotice(stageMixerT('Choose a scene first.'));
+		return;
+	}
+	var captured = stageMixerCaptureSteps(stageMixerReading, stageMixerPlan);
+	if (!captured.length) {
+		stageMixerNotice(stageMixerT('There is no mixer to capture yet.'));
+		return;
+	}
+	var kept = (scene.steps || []).filter(function (step) {
+		return !(step && step.type === 'mixer');
+	});
+	var payload = {
+		name: scene.name,
+		room: scene.room || '',
+		kind: scene.kind || 'home',
+		mode: scene.mode || 'movie',
+		modes: scene.modes || [],
+		params: scene.params || [],
+		steps: kept.concat(captured),
+	};
+	if (scene.version !== undefined && scene.version !== null) {
+		payload.version = scene.version;
+	}
+	$.ajax({
+		url: '/manager/stage/scene', type: 'POST', dataType: 'json',
+		data: { scene: JSON.stringify(payload) },
+	}).done(function (response) {
+		if (!response || !response.ok) {
+			stageMixerNotice((response && response.error)
+				|| stageMixerT('That change did not take.'));
+			return;
+		}
+		stageMixerNotice(stageMixerT('Mixer captured into')
+			+ ' ' + String(sceneName).replace(/_/g, ' ')
+			+ ' (' + captured.length + ').');
+		if (typeof stageLoad === 'function') { stageLoad(); }
+	}).fail(function () {
+		stageMixerNotice(stageMixerT('That change did not take.'));
+	});
+}
+
 // ----------------------------------------------------------------- rendering
 
 function stageMixerRender() {
@@ -302,9 +429,18 @@ function stageMixerRender() {
 	var run = $('<button>', {
 		type: 'button', 'class': 'stage_mixer_run', text: stageMixerT('Run scene'),
 	});
+	var capture = $('<button>', {
+		type: 'button', 'class': 'stage_mixer_capture', text: stageMixerT('Capture mixer'),
+	});
 	stageMixerSceneOptions(picker);
-	run.prop('disabled', !picker.val());
-	picker.on('change', function () { run.prop('disabled', !$(this).val()); });
+	function syncSceneButtons() {
+		var off = !picker.val();
+		run.prop('disabled', off);
+		capture.prop('disabled', off);
+	}
+	syncSceneButtons();
+	picker.on('change', syncSceneButtons);
+	capture.on('click', function () { stageMixerCapture(picker.val()); });
 	run.on('click', function () {
 		var name = picker.val();
 		if (!name) {
@@ -322,7 +458,7 @@ function stageMixerRender() {
 			stageMixerNotice(stageMixerT('That change did not take.'));
 		});
 	});
-	toolbar.append(picker).append(run);
+	toolbar.append(picker).append(run).append(capture);
 	container.append(toolbar);
 	container.append($('<div>', { 'class': 'stage_mixer_note', text: stageMixerNotes || '' }));
 

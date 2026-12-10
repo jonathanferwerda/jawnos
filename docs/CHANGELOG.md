@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5098 - stage: Capture mixer snapshots the standing mix into a scene
 - v0.1.5097 - guide: a general settings read for every app, and the cascade behind it
 - v0.1.5096 - Handbook Today: summary-first dashboard
 - v0.1.5095 - office: submenu context menus everywhere, sheet structure editing, unlimited grid, print, pie/scatter/group charts

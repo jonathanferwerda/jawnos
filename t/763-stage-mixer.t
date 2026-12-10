@@ -69,6 +69,17 @@ like($js, qr/stage_mixer_scene/, 'the toolbar carries the scene picker that conn
 like($js, qr/stage_mixer_run/, 'and its Run scene button');
 like($js, qr{url:\s*'/manager/stage/run'}, 'which runs the scene through the Stage run route');
 like($js, qr/stageMixerSceneOptions/, 'and the picker refills when the scene list lands');
+like($js, qr/stage_mixer_capture/, 'the toolbar carries Capture mixer beside Run scene');
+like($js, qr/function stageMixerCaptureSteps\s*\(/, 'the standing mix is spelled as mixer steps');
+like($js, qr/target:\s*'patch_source'/, 'capturing each patch source gain');
+like($js, qr/target:\s*'patch_route'/, 'and each patch route');
+like($js, qr/source_effects/, 'with a source mute read back from the engine when it reports one');
+like($js, qr/route\.mute/, 'while a muted route is skipped whole');
+like($js, qr/target:\s*'channel'/, 'and every house channel');
+like($js, qr/target:\s*'app'/, 'with each non-passive app level');
+like($js, qr/function stageMixerCapture\s*\(/, 'a capture writes the picked scene');
+like($js, qr{url:\s*'/manager/stage/scene'}, 'through the scene save route');
+like($js, qr/step\.type === 'mixer'/, 'replacing only the scene\'s earlier mixer steps');
 like($js, qr/'stage_mixer_number'/, 'the strip carries its number');
 
 # ------------------------------------------------------ the Studio channel

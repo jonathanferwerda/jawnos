@@ -18,6 +18,11 @@
 > Run-from-Mixer picker, and the Remote handset gained hold-to-repeat on its continuous keys, a
 > climate LCD that echoes accepted presses, and a drawn-but-disabled face when no emitter is
 > attached. The page's "first slice" footer is gone.
+>
+> **2026-12-10 (later) — capture.** The Mixer toolbar's Capture mixer snapshots the standing mix
+> (patch source gains and reported mutes, unmuted route gains/pans, house channel volumes/mutes,
+> non-passive app levels) into the picker-selected scene as `mixer` steps, replacing that scene's
+> earlier mixer steps and keeping its other steps in place.
 > This started as a roadmap and now has a working first slice. It reuses the audio patchbay, the
 > video engine, Music's remote routes, the embedded IR/GPIO framework and Studio's console; it
 > adds the missing centre: **scenes**, a **device registry**, and a **lighting path**.
