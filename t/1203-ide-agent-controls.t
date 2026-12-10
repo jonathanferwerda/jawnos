@@ -1,4 +1,4 @@
-# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl
+# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl perl/help.pl templates/configure/plat_setting_list.html.ep
 # covers:    the IDE agent's per-conversation model, thinking, working folder and
 #           host; the archive/trash rail; the collapsible file and conversation
 #           sidebars; and the cacheable prompt shape the coding run sends.
@@ -46,6 +46,7 @@ my $host_ctrl  = source('lib/JawnOS/Controller/manager_agent_host.pm');
 my $misc_rts   = source('lib/JawnOS/Routes/manager_misc11.pm');
 my $host_rts   = source('lib/JawnOS/Routes/manager_agent_host.pm');
 my $help       = source('perl/help/topics_apps.pl');
+my $help_prompt = source('perl/help.pl');
 
 # ---- the pane's per-conversation controls -----------------------------------
 like($agent_tpl, qr/class="ide_agent_model"/, 'the chat carries a model picker');
@@ -142,6 +143,17 @@ like($job, qr/coding_time_line\(\)/, 'the clock rides the tail, not the prefix')
 like($ai2, qr/sub ai_wire_cache_mark\b/, 'the wire marks a conversation cache breakpoint');
 like($ai2, qr/cache_control => \{ type => 'ephemeral' \}/, 'with the provider\'s ephemeral marker');
 like($ai2, qr/ai_wire_cache_mark\(\$provider, \$real, \\\@wire\)/, 'and it is applied to every call');
+
+# ---- the coding agent's own workflow instructions --------------------------
+like($help_prompt, qr/Before the commit, run the tests for every file you changed/, 'the prompt sends the agent to the scoped tests before commit');
+like($help_prompt, qr/"tests_for --staged" before the commit/, 'and warns that --staged sees nothing before the commit action');
+like($help_prompt, qr/bounded number of turns/, 'and states that the turn budget is finite');
+my $plat = source('templates/configure/plat_setting_list.html.ep');
+like($plat, qr/Turns per run/, 'Plat offers the coding run turn budget');
+like($plat, qr/setting="coding_turns"/, 'and saves it as coding_turns');
+like($loader, qr/coding_run_turn_max/, 'the turn budget helper is in the domain map');
+like($coding, qr/coding_run_turns = 24/, 'the default budget is 24 turns');
+like($coding, qr/turn budget without finishing/, 'a capped run says it ran out rather than finishing silently');
 
 # ---- the help topic keeps up with the controls -----------------------------
 like($help, qr/'Model', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');

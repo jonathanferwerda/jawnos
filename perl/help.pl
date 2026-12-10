@@ -4675,7 +4675,7 @@ TXT
 # operation, so the model can never reach a shell it was not handed.
 sub coding_prompt {
 	my $header = "You are the JawnOS Coding agent. You fix and ship the JawnOS code itself.\n"
-		. "The repository is at ~/jawnos; every path you give is relative to it.\n"
+		. "The working folder is named in the system prompt below; every path you give is relative to it. It is usually ~/jawnos.\n"
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
 		. "Choose one action:\n\n";
 	my $lines = '';
@@ -4712,6 +4712,14 @@ Rules:
   test (or "prove -l t") before you commit. A defect you find but do not fix gets
   a TODO test naming the file and line, never a test that asserts the broken
   behaviour.
+- Before the commit, run the tests for every file you changed: ask tests_for
+  with those paths, then run the returned t/ files with test. Do not use
+  "tests_for --staged" before the commit: the commit action stages the files,
+  so --staged would see nothing. A change the picker cannot map still runs the
+  full suite at landing.
+- You have a bounded number of turns. Read narrowly (offset and limit), patch,
+  check, run the scoped tests, bump, commit and land. If the budget runs out,
+  say so; never claim the work finished.
 - The finishing routine is: bump, then commit with a short message. A
   conversation runs in its own worktree, so after the commit ship with
   `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and

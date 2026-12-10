@@ -54,8 +54,22 @@ our $coding_step_view_bytes = 1200;
 # How much of the model's reasoning the panel keeps beside a step.
 our $coding_reasoning_view_bytes = 4000;
 
-# The number of model turns one run gets, the same cap the old request had.
-our $coding_run_turns = 12;
+# The number of model turns one run gets. A full fix, scoped test and landing
+# needs more than the old request's twelve; the Plat coding rows can choose any
+# number in the clamped range below.
+our $coding_run_turns = 24;
+
+# The configured turn budget: Configure -> Plat -> Coding -> Turns per run. A
+# missing, empty or non-numeric value uses the default, and the low/high ends are
+# clamped so a typo cannot make a run tiny or unbounded.
+sub coding_run_turn_max {
+	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_turns' });
+	return $coding_run_turns unless defined $n && "$n" =~ /^\d+$/;
+	$n = $n + 0;
+	return 6 if $n < 6;
+	return 40 if $n > 40;
+	return $n;
+}
 
 # How many turns a child one parent hands a task to may take, and how many
 # children one run may use. A subagent is bounded on purpose: it is an
@@ -1827,7 +1841,8 @@ sub coding_run_job {
 			return $text if length($text) <= $coding_live_bytes;
 			return '…' . substr($text, -$coding_live_bytes);
 		};
-		while ($tries++ < $coding_run_turns) {
+		my $turn_max = &coding_run_turn_max();
+		while ($tries++ < $turn_max) {
 			# The master owns this process. If it was SIGKILLed, there is
 			# nobody left to report to; stop between steps rather than keep
 			# changing the tree for a house that is gone.
@@ -2054,6 +2069,12 @@ sub coding_run_job {
 				$final = $action->{'text'} // '';
 				last;
 			}
+		}
+		# A run that used its whole budget without a final answer is not a
+		# success: say so, or the panel would show the last step as if the work
+		# had finished cleanly.
+		if (!length $final && !length $error && $tries > $turn_max) {
+			$error = "the run used its $turn_max-turn budget without finishing; the worktree may hold a partial change";
 		}
 		push @{$remembered}, { role => 'user', content => $task };
 		# The transcript is the next turn's memory, so it must not say "done"

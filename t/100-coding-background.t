@@ -94,7 +94,7 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered) = @_;
+	my ($responder, $execute, $remembered, $turn_max) = @_;
 	my %state;
 	my $calls = 0;
 	my $prompt = '';
@@ -103,6 +103,7 @@ sub run_fake_job {
 		no warnings 'redefine';
 		local *subs::rightNow = sub { 123 };
 		local *subs::setting_grabber = sub { 'fake-model' };
+		local *subs::coding_run_turn_max = sub { $turn_max } if defined $turn_max;
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my (undef, undef, $messages) = @_;
@@ -164,6 +165,28 @@ sub run_fake_job {
 	is($state->{'state'}, 'failed', 'a model error fails the run');
 	like($state->{'error'} // '', qr/500/, 'the reason is kept for the panel');
 	ok($job->{'done'} && $job->{'error'}, 'the Minion job is failed too');
+}
+
+# --- the turn budget ---------------------------------------------------------
+{
+	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '99' : undef };
+	is(&subs::coding_run_turn_max(), 40, 'a turn budget above forty is clamped to forty');
+}
+{
+	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '1' : undef };
+	is(&subs::coding_run_turn_max(), 6, 'a turn budget below six is clamped up');
+}
+{
+	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? 'x' : undef };
+	is(&subs::coding_run_turn_max(), 24, 'a non-numeric turn budget falls back to the default');
+}
+{
+	my ($state, $job, $calls) = run_fake_job(sub {
+		return ('{"action":"read","path":"AGENTS.md"}', undef);
+	}, undef, undef, 1);
+	is($state->{'state'}, 'failed', 'a run that uses its whole turn budget fails loudly');
+	like($state->{'error'} // '', qr/turn budget/, 'and says the budget ran out');
+	is($calls, 1, 'it still took the turn it had');
 }
 
 # --- the model context is bounded, the store is not --------------------------
