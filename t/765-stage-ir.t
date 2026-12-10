@@ -277,6 +277,17 @@ subtest 'a NEC address and command save as a raw sequence' => sub {
 		'9000,4500,560,560,560,40000,9000,2250,560',
 		'an extra repeat is the 40000us gap and the repeat frame');
 
+	# Sony SIRC is the second protocol the raw sender carries.
+	is(JawnOS::Stage::Remote::stage_ir_sirc_seq(1, 21, 12, 0),
+		'2400,600,1200,600,600,600,1200,600,600,600,1200,600,600,600,600,600,1200,600,600,600,600,600,600,600,600,600,600',
+		'Sony12 power (device 1, command 21) is the SIRC frame');
+	is(scalar(split /,/, JawnOS::Stage::Remote::stage_ir_sirc_seq(1, 21, 12, 0)), 27,
+		'12 SIRC bits plus the leader and trailing mark make 27 legs');
+	is(scalar(split /,/, JawnOS::Stage::Remote::stage_ir_sirc_seq(1, 21, 15, 0)), 33,
+		'15-bit SIRC has 15 bits');
+	is(scalar(split /,/, JawnOS::Stage::Remote::stage_ir_sirc_seq(1, 21, 20, 3)), 43,
+		'20-bit SIRC has 20 bits');
+
 	my $c = FakeStageIrC->new({
 		endpoint => 'watch:w1', name => 'nec power',
 		protocol => 'NEC', address => 4, command => 8, bits => 32, repeats => 2,

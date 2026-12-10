@@ -382,6 +382,38 @@ sub stage_ir_nec_seq {
 	return join(',', @legs);
 }
 
+# Sony SIRC is a second protocol the watch's raw sender can carry: a 2400/600
+# leader, then command bits (7 for 12-bit, 8 for 15/20-bit) LSB first, 5 device
+# bits LSB first, and the extended bits of a 15/20-bit frame. A 0 bit is a 600us
+# mark, a 1 bit a 1200us mark, every bit followed by a 600us space. The trailing
+# mark matches the NEC frame's shape so the RMT builder pairs the halves the same
+# way. The carrier is 40 kHz; the send path asks the watch for 38 kHz, which the
+# Sony receiver's band accepts.
+sub stage_ir_sirc_seq {
+	my ($device, $command, $bits, $extended) = @_;
+	$bits = 0 + ($bits // 12);
+	$bits = 12 unless $bits == 12 || $bits == 15 || $bits == 20;
+	$device = (0 + ($device // 0)) & 0x1F;
+	$command = (0 + ($command // 0)) & 0xFF;
+	$extended = 0 + ($extended // 0);
+	my $command_bits = $bits == 12 ? 7 : 8;
+	my $extended_bits = $bits == 12 ? 0 : ($bits == 15 ? 2 : 7);
+	$extended &= (1 << $extended_bits) - 1 if $extended_bits;
+
+	my @legs = ( 2400, 600 );
+	for my $i ( 0 .. $command_bits - 1 ) {
+		push @legs, (($command >> $i) & 1) ? 1200 : 600, 600;
+	}
+	for my $i ( 0 .. 4 ) {
+		push @legs, (($device >> $i) & 1) ? 1200 : 600, 600;
+	}
+	for my $i ( 0 .. $extended_bits - 1 ) {
+		push @legs, (($extended >> $i) & 1) ? 1200 : 600, 600;
+	}
+	push @legs, 600;                            # trailing mark
+	return join(',', @legs);
+}
+
 # Read a NEC address/command out of the request. The converter clamps bits and
 # repeats to their ranges, but a caller here is refused for a value that is not
 # a whole number or is out of range, rather than silently corrected.

@@ -276,6 +276,45 @@ my @setup_buttons = (
 	is($remotes->{'input_hdmi1'}, 'Acme HDMI 1', 'the input key rides in the saved remotes');
 }
 
+# A Sony source stores its SIRC frame, not a NEC one.
+{
+	my $endpoint = {
+		id => 'pico', kind => 'blaster', configured => 1,
+		edt => 'edt', chip_id => 'chip', pins => [17],
+	};
+	my $sony_button = {
+		name => 'Power', label => 'Power', canonical => 1,
+		protocol => 'SIRC', address => 1, subaddress => 0, command => 21,
+		bits => 12, repeats => 1,
+		seq => JawnOS::Stage::Remote::stage_ir_sirc_seq(1, 21, 12, 0),
+	};
+	local *JawnOS::Stage::Codes::stage_code_source = sub {
+		return {
+			ok => 1, uuid => 'src_sony', id => 'src_sony',
+			brand => 'Sony', kind => 'TV', buttons => [$sony_button],
+		};
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub { return $endpoint };
+	my @stored;
+	local *subs::remote_store_add = sub {
+		my ($data) = @_;
+		push @stored, $data->{'seq'};
+		return { ok => 1, name => $data->{'name'} };
+	};
+	local *JawnOS::Stage::Devices::stage_device_get = sub {
+		return { name => 'Sony TV', remotes => {} };
+	};
+	local *JawnOS::Stage::Devices::stage_device_save = sub { return { ok => 1 } };
+
+	my $setup = JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => 'pico', source => 'src_sony', device => 'Sony TV',
+	});
+	ok($setup->{'ok'}, 'a Sony source sets up');
+	is($setup->{'skin'}, 'tv', 'a TV source gets the TV skin');
+	is_deeply($stored[0], $sony_button->{'seq'}, 'the stored sequence is the SIRC frame');
+	like($stored[0], qr/^2400,600,/, 'the SIRC leader is stored');
+}
+
 # `names` narrows the probable set.
 {
 	local *JawnOS::Stage::Codes::stage_code_source = sub {

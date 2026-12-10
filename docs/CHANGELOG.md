@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5085 - stage: parse Sony SIRC and send it as a raw sequence
 - v0.1.5084 - thejawn slice 8: utility job, speech tint, size choice, speech bubble
 - v0.1.5083 - guide: keep an associate's z-index on a phone across a reload too
 - v0.1.5082 - guide: read and set misc settings from a roster intent

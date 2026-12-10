@@ -177,6 +177,19 @@ my %CANONICAL = (
 	'key_source'            => 'Input',
 	'band'                  => 'Input',
 	'tuner'                 => 'Input',
+	'power on/off'          => 'Power',
+	'power on'              => 'Power',
+	'power off'             => 'Power',
+	'cursor up'             => 'Up',
+	'cursor down'           => 'Down',
+	'cursor left'           => 'Left',
+	'cursor right'          => 'Right',
+	'cursor enter'          => 'OK',
+	'guide'                 => 'Menu',
+	'clear'                 => 'Back',
+	'input'                 => 'Input',
+	'input tv tuner'        => 'Input',
+	'input scroll'          => 'Input',
 );
 
 my %HANDSET = map { $_ => 1 } values %CANONICAL;
@@ -201,7 +214,7 @@ sub _canonical {
 	my ($raw) = @_;
 	my $key = lc _text($raw);
 	$key =~ s/\s+/ /g;
-	return $1 if $key =~ /^(?:key_)?([0-9])$/;
+	return $1 if $key =~ /^(?:key[_ ]*)?([0-9])$/;
 	return $CANONICAL{$key} // '';
 }
 
@@ -217,18 +230,20 @@ sub _label {
 }
 
 sub _button {
-	my ($raw, $address, $command) = @_;
+	my ($raw, $address, $command, $protocol, $subaddress, $bits, $seq) = @_;
 	my $canonical = _canonical($raw);
 	return {
 		'raw_name'  => _text($raw),
 		'name'      => length $canonical ? $canonical : _label($raw),
 		'label'     => length $canonical ? $canonical : _label($raw),
 		'canonical' => length $canonical ? 1 : 0,
-		'protocol'  => 'NEC',
+		'protocol'  => $protocol || 'NEC',
 		'address'   => 0 + $address,
+		'subaddress'=> defined $subaddress ? 0 + $subaddress : 0,
 		'command'   => 0 + $command,
-		'bits'      => 32,
+		'bits'      => $bits || 32,
 		'repeats'   => 1,
+		'seq'       => _text($seq),
 	};
 }
 
@@ -245,8 +260,16 @@ sub _parse_irdb_csv {
 		my @field = split /,/, $line, -1;
 		next unless scalar @field >= 5;
 		my ($raw, $protocol, $device, $subdevice, $function) = @field[0 .. 4];
-		next unless $protocol =~ /^NEC/i;
+		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
+		next unless $sony || $protocol =~ /^NEC/i;
 		next unless $device =~ /^\d+$/ && $function =~ /^\d+$/;
+		if ($sony) {
+			my $extended = (defined $subdevice && $subdevice =~ /^-?\d+$/ && $subdevice >= 0)
+				? 0 + $subdevice : 0;
+			push @buttons, _button($raw, $device, $function, 'SIRC', $extended, $sony,
+				JawnOS::Stage::Remote::stage_ir_sirc_seq($device, $function, $sony, $extended));
+			next;
+		}
 		my $address = 0 + $device;
 		$address |= (0 + $subdevice) << 8
 			if defined $subdevice && $subdevice =~ /^-?\d+$/ && $subdevice >= 0;
@@ -268,11 +291,19 @@ sub _parse_lirc_xml {
 		my ($decoding) = $body =~ /<decoding\b([^>]*)\/?>/s;
 		next unless defined $decoding;
 		my ($protocol) = $decoding =~ /\bprotocol="([^"]*)"/;
-		next unless defined $protocol && $protocol =~ /^NEC$/i;
+		next unless defined $protocol;
+		my $sony = $protocol =~ /^Sony(12|15|20)\b/i ? $1 : '';
+		next unless $sony || $protocol =~ /^NEC$/i;
 		my ($device) = $decoding =~ /\bdevice="(-?\d+)"/;
 		my ($subdevice) = $decoding =~ /\bsubdevice="(-?\d+)"/;
 		my ($command) = $decoding =~ /\bobc="(-?\d+)"/;
 		next unless defined $device && $device >= 0 && defined $command && $command >= 0;
+		if ($sony) {
+			my $extended = (defined $subdevice && $subdevice >= 0) ? 0 + $subdevice : 0;
+			push @buttons, _button($raw, $device, $command, 'SIRC', $extended, $sony,
+				JawnOS::Stage::Remote::stage_ir_sirc_seq($device, $command, $sony, $extended));
+			next;
+		}
 		my $address = 0 + $device;
 		$address |= (0 + $subdevice) << 8
 			if defined $subdevice && $subdevice >= 0;
@@ -585,7 +616,7 @@ sub stage_code_source {
 	unless (scalar @{$parsed}) {
 		return {
 			'ok' => 0, %{ _public_row($row) }, 'buttons' => [],
-			'error' => 'the source named no NEC codes',
+			'error' => 'the source named no codes this watch can send (NEC or Sony SIRC)',
 		};
 	}
 	_store_codes($row, $parsed);
@@ -712,7 +743,7 @@ sub stage_code_paste {
 
 	my $buttons = stage_code_parse($source, $text);
 	unless (scalar @{$buttons}) {
-		return { 'ok' => 0, 'error' => 'no NEC codes were found in that file' };
+		return { 'ok' => 0, 'error' => 'no NEC or Sony SIRC codes were found in that file' };
 	}
 	my $row = {
 		'uuid' => 'paste_' . &subs::random_string_creator(18),
@@ -776,10 +807,11 @@ sub _save_buttons {
 	my $pin = $endpoint->{'pins'}->[0];
 	my (@saved, @errors, %stored);
 	for my $button ( @{$picked} ) {
-		my $seq = JawnOS::Stage::Remote::stage_ir_nec_seq(
+		my $seq = _text($button->{'seq'});
+		$seq = JawnOS::Stage::Remote::stage_ir_nec_seq(
 			$button->{'address'}, $button->{'command'},
 			$button->{'bits'} // 32, $button->{'repeats'} // 1,
-		);
+		) unless length $seq;
 		my $write_name = $name_for->($button);
 		my $added = &subs::remote_store_add({
 			'edt'     => $endpoint->{'edt'},
