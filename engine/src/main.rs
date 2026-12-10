@@ -3393,6 +3393,16 @@ fn validate_serve(options: &Options) -> Result<(), String> {
         })?;
         peer::parse_session_key(key).map_err(|error| format!("--session-key-hex: {error}"))?;
     }
+    // JACK has no serve path at all -- every play, listen, patch and transport
+    // role refuses it -- so refuse it here, at startup, rather than serving a
+    // socket whose every command fails. `--run --backend jack` and
+    // `--loopback --backend jack` keep working; they are not serve.
+    if options.backend == BackendKind::Jack {
+        return Err(
+            "--serve does not support the JACK backend; use --backend alsa, pipewire or null"
+                .to_string(),
+        );
+    }
     // A backend that cannot capture is a configuration mistake, so say it at
     // startup rather than when the first take is armed.
     record_support(options.backend)
@@ -4307,6 +4317,32 @@ mod tests {
         validate_clock_options(&no_key).expect("serve still reaches its own key check");
         let error = validate_serve(&no_key).expect_err("no key");
         assert!(error.contains("uplink needs a session key"), "{error}");
+    }
+
+    #[test]
+    fn serve_refuses_the_jack_backend_at_startup_but_run_keeps_it() {
+        let parse = |words: &[&str]| {
+            let mut options = default_options();
+            parse_arguments(&mut options, words.iter().map(|word| word.to_string()))
+                .expect("a parse");
+            options
+        };
+
+        // Every serve role refuses JACK, so the socket must never come up for
+        // it: a recording on JACK would otherwise fall through to an ALSA PCM
+        // literally named "jack".
+        let serve = parse(&["--serve", "--backend", "jack"]);
+        let error = validate_serve(&serve).expect_err("serve on jack");
+        assert!(
+            error.contains("--serve does not support the JACK backend"),
+            "{error}"
+        );
+
+        // The probe modes that genuinely use JACK are untouched.
+        let run = parse(&["--run", "--backend", "jack"]);
+        validate_run(&run).expect("--run on jack stays a probe, not a serve");
+        let loopback = parse(&["--loopback", "--backend", "jack"]);
+        validate_run(&loopback).expect("--loopback on jack stays a probe, not a serve");
     }
 
     #[test]

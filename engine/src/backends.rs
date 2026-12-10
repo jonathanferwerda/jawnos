@@ -191,7 +191,11 @@ pub fn prose(available: &Availability) -> String {
     out.push_str(&format!(
         "jack: {}\n",
         if available.jack {
-            "yes (built with --features jack)"
+            // `--backends` is a CLI probe, not the serve advertisement: the
+            // compiled-in JACK paths are `--run` and `--loopback`. `--serve`
+            // refuses the backend at startup, so say so here rather than
+            // implying a served socket could use it.
+            "yes (built with --features jack; --run and --loopback only, not --serve)"
         } else {
             "no (built without --features jack)"
         }
@@ -294,6 +298,26 @@ mod tests {
             assert_eq!(line, "oboe: yes (built with --features oboe)");
         } else {
             assert_eq!(line, "oboe: no (built without --features oboe)");
+        }
+    }
+
+    #[test]
+    fn the_prose_says_jack_is_a_probe_not_a_serve_backend() {
+        // The compiled-in JACK paths are the `--run`/`--loopback` probes.
+        // `--serve` refuses the backend at startup, so the report must not
+        // read as a serve advertisement.
+        let text = prose(&availability());
+        let line = text
+            .lines()
+            .find(|line| line.starts_with("jack:"))
+            .unwrap_or_else(|| panic!("no jack line in {text}"));
+        if cfg!(feature = "jack") {
+            assert_eq!(
+                line,
+                "jack: yes (built with --features jack; --run and --loopback only, not --serve)"
+            );
+        } else {
+            assert_eq!(line, "jack: no (built without --features jack)");
         }
     }
 

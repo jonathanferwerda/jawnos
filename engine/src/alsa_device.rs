@@ -360,7 +360,7 @@ pub fn run_file_playback_guarded<S: crate::playback::RenderSource>(
     if let Some(guard) = guard {
         guard.arm();
     }
-    let stream = open(device, Direction::Playback, rate, period, buffer, 2)?;
+    let mut stream = open(device, Direction::Playback, rate, period, buffer, 2)?;
     if let Some(guard) = guard {
         guard.verify()?;
     }
@@ -371,10 +371,8 @@ pub fn run_file_playback_guarded<S: crate::playback::RenderSource>(
         ));
     }
     let channels = stream.channels;
-    let io = stream
-        .pcm
-        .io_i16()
-        .map_err(|error| format!("{device}: S16 stream: {error}"))?;
+    // No held `IO` borrow: `write_stereo` opens its own per call, so a lost
+    // link can replace `stream` with a reopened PCM below.
 
     let frames = stream.period.max(1);
     // The source sizes its scratch from the granted shape before the first
@@ -395,18 +393,51 @@ pub fn run_file_playback_guarded<S: crate::playback::RenderSource>(
             *out = to_i16(*sample);
         }
 
-        // `writei` counts frames; a partial write is normal near the end of a
-        // block, and an underrun is recovered and counted like `--run` does.
-        let mut written = 0usize;
-        while written < samples {
-            match io.writei(&pcm[written..samples]) {
-                Ok(0) => break,
-                Ok(count) => written += count * channels,
+        // `write_stereo` recovers an underrun in place and returns the ALSA
+        // error it cannot repair. A lost PipeWire link comes back as EIO,
+        // which `snd_pcm_recover` cannot repair: reopen the PCM (the target
+        // is still `PIPEWIRE_NODE` when guarded) and write the same block
+        // again, riding out a WirePlumber re-link instead of ending the
+        // pass -- the same path `run_playback_with_system` takes. Any other
+        // error, or a link still lost when the window closes, is the
+        // historical write failure.
+        let mut lost_at: Option<Instant> = None;
+        let mut last_note: Option<String> = None;
+        'write: loop {
+            match stream.write_stereo(&pcm[..samples], &mut xruns) {
+                Ok(()) => break,
                 Err(error) => {
-                    let message = format!("{error}");
-                    match stream.pcm.try_recover(error, true) {
-                        Ok(()) => xruns += 1,
-                        Err(_) => return Err(format!("{device}: write: {message}")),
+                    let lost_at = *lost_at.get_or_insert_with(Instant::now);
+                    loop {
+                        if !reopen_after_link_loss(
+                            error.errno(),
+                            lost_at.elapsed().as_millis() as u64,
+                        ) {
+                            let suffix = last_note
+                                .map(|note| format!(" (reopen: {note})"))
+                                .unwrap_or_default();
+                            return Err(format!("{device}: write: {error}{suffix}"));
+                        }
+                        // Let the server settle before making a new stream.
+                        std::thread::sleep(Duration::from_millis(
+                            crate::pipewire_guard::LINK_LOST_RETRY_MS,
+                        ));
+                        match reopen_playback(device, rate, period, buffer, frames, guard) {
+                            Ok(next) => {
+                                stream = next;
+                                continue 'write;
+                            }
+                            // A fresh stream that lands on the captured sink is
+                            // the feedback refusal, not a playback failure. A
+                            // stream that is merely not linked yet is retried.
+                            Err(note)
+                                if note.starts_with(FEEDBACK_PREFIX)
+                                    && !awaiting_link(&note) =>
+                            {
+                                return Err(note)
+                            }
+                            Err(note) => last_note = Some(note),
+                        }
                     }
                 }
             }

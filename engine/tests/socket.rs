@@ -503,6 +503,103 @@ fn the_socket_arms_places_and_finishes_a_take() {
 }
 
 #[test]
+fn a_command_line_past_64kib_but_under_the_limit_is_accepted_and_status_names_the_protocol() {
+    // The synth-clip cap is 4096 notes in one command line, far more than the
+    // old 64 KiB bound held. A harmless status padded past 64 KiB (and well
+    // under 4 MiB) proves the larger line is parsed, not refused, and that
+    // the status it earns carries the protocol version at its head.
+    let server = Server::start("long-line");
+    let mut client = server.connect();
+
+    let line = format!("{{\"cmd\":\"status\",\"pad\":\"{}\"}}", "x".repeat(200_000));
+    assert!(line.len() > 64 * 1024, "the padded line must pass 64 KiB");
+    assert!(line.len() < 4 * 1024 * 1024, "and stay under the limit");
+    let reply = client.ask(&line);
+    assert!(reply.contains("\"ok\":true"), "long line: {reply}");
+    assert!(
+        reply.starts_with("{\"ok\":true,\"protocol\":1,"),
+        "status head: {reply}"
+    );
+
+    // The connection is unharmed by the long line.
+    let status = client.ask("{\"cmd\":\"status\"}");
+    assert!(status.contains("\"ok\":true"), "status after: {status}");
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, _) = server.finish();
+    assert!(output.status.success());
+}
+
+#[test]
+fn a_command_line_over_the_limit_is_refused_and_the_next_client_is_served() {
+    let server = Server::start("over-line");
+    let mut client = server.connect();
+
+    // No newline: the bound is what stops a client that never sends one.
+    let over = "x".repeat(4 * 1024 * 1024 + 1);
+    client
+        .stream
+        .write_all(over.as_bytes())
+        .expect("send the over-limit line");
+    client.stream.flush().expect("flush the over-limit line");
+    let reply = client.reply();
+    assert!(reply.contains("\"ok\":false"), "over-limit: {reply}");
+    assert!(
+        reply.contains("a command line is limited to 4194304 bytes"),
+        "over-limit: {reply}"
+    );
+    drop(client);
+
+    // A fresh client is served normally afterwards. The engine may not have
+    // noticed the drop yet and refuses the first reconnect as a second
+    // client, so ask again rather than racing it (as the second-engine test does).
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let mut client = server.connect();
+    loop {
+        let status = client.ask("{\"cmd\":\"status\"}");
+        if status.contains("\"ok\":true") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the engine never served a fresh client: {status}"
+        );
+        drop(client);
+        std::thread::sleep(Duration::from_millis(20));
+        client = server.connect();
+    }
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, _) = server.finish();
+    assert!(output.status.success());
+}
+
+#[test]
+fn serve_refuses_the_jack_backend_at_startup() {
+    // JACK has no serve path, so `--serve --backend jack` is a startup
+    // refusal (exit 2), never a socket whose every command fails -- and a
+    // record on it can never fall through to an ALSA PCM named "jack".
+    let socket = std::env::temp_dir().join(format!(
+        "jawn-audio-sock-{}-jack-serve.sock",
+        std::process::id()
+    ));
+    let _ = fs::remove_file(&socket);
+    let output = Command::new(env!("CARGO_BIN_EXE_jawn-audio"))
+        .args(["--serve", "--backend", "jack", "--socket"])
+        .arg(&socket)
+        .output()
+        .expect("run --serve on jack");
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", String::from_utf8_lossy(&output.stderr));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("--serve does not support the JACK backend"),
+        "stderr: {stderr}"
+    );
+    assert!(!socket.exists(), "a refused serve must not bind a socket");
+}
+
+#[test]
 fn a_two_track_record_reports_both_and_status_carries_them() {
     let server = Server::start("tracks");
     let mut client = server.connect();

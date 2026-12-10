@@ -194,7 +194,14 @@ const PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const SOCKET_WATCH: Duration = Duration::from_millis(250);
 
 /// A command is one object; this bounds a client that never sends a newline.
-const MAX_LINE: usize = 64 * 1024;
+/// It must also fit the largest legitimate command: a synth clip carries up to
+/// `MAX_SYNTH_CLIP_NOTES` (4096) notes in one line, which is well past 64 KiB,
+/// so the bound is 4 MiB rather than the old 64 KiB that refused such a clip.
+const MAX_LINE: usize = 4 * 1024 * 1024;
+
+/// The control socket's protocol version, reported as `"protocol"` at the head
+/// of every status line so a client can tell which wire it is talking to.
+const PROTOCOL_VERSION: u32 = 1;
 
 /// A value may hold an object (a take's `tracks` plan or a source insert's
 /// `controls` map), so the plan's own nesting is allowed: this bounds a caller
@@ -1774,7 +1781,7 @@ impl Server {
                 client.pending.clear();
                 if !send(
                     &mut client.stream,
-                    &error_line("a command line is limited to 65536 bytes"),
+                    &error_line(&format!("a command line is limited to {MAX_LINE} bytes")),
                 ) {
                     return Ok(false);
                 }
@@ -5563,7 +5570,7 @@ fn listen(&mut self, object: &Object) -> String {
         // plan state adds `machine` and `plan`/`plan_error` on top, and the
         // monitor adds its `stream` object and `streaming` flag.
         let control = self.monitor.control();
-        self.add_boot(add_monitor(add_config(line, &self.config), &control))
+        self.add_boot(add_monitor(add_config(add_protocol(line), &self.config), &control))
     }
 
     /// `{"cmd":"unpatch"}`: end the patchbay and nothing else.
@@ -5729,6 +5736,16 @@ fn listen(&mut self, object: &Object) -> String {
 
 fn idle_line() -> String {
 	"{\"ok\":true,\"take\":0,\"state\":\"idle\"}".to_string()
+}
+
+/// Put `"protocol":N` at the head of a status object, right after `"ok"`.
+/// Every other key keeps its existing order and bytes; only this one key is
+/// inserted, so a client that does not know it still reads the same line.
+fn add_protocol(line: String) -> String {
+    match line.find(',') {
+        Some(pos) => format!("{},\"protocol\":{PROTOCOL_VERSION}{}", &line[..pos], &line[pos..]),
+        None => line,
+    }
 }
 
 /// Append the configuration the engine actually serves with to a status
@@ -8319,6 +8336,18 @@ fn transport_hardware<S: RenderSource>(
     source: S,
     _control: &TransportControl,
 ) -> Result<(), String> {
+    // A PipeWire transport gets the same guard the listen path builds: armed
+    // on the named output before the PCM opens, verified after it exists. It
+    // is built only when a system source is configured, exactly as the patch,
+    // listen and play sites build theirs only when they capture that source;
+    // `PlaybackGuard::new` refuses an empty source or a `default` target, so
+    // a PipeWire engine with no system mix keeps the unguarded pass it had.
+    let guard = match (config.system_device.as_deref(), config.backend) {
+        (Some(source), BackendKind::PipeWire) => {
+            Some(PlaybackGuard::new(config.target.as_deref(), source)?)
+        }
+        _ => None,
+    };
     jawn_audio::alsa_device::run_file_playback_guarded(
         &config.device,
         config.rate,
@@ -8326,7 +8355,7 @@ fn transport_hardware<S: RenderSource>(
         config.buffer,
         u64::MAX,
         source,
-        None,
+        guard.as_ref(),
     )
     .map(|_| ())
     .map_err(|error| {
@@ -10718,6 +10747,20 @@ break"}"#).is_err());
         };
         assert!(matches!(get(uplink, "state"), Some(Value::Str(state)) if state == "off"));
         assert!(matches!(get(uplink, "bind"), Some(Value::Str(bind)) if bind.is_empty()));
+    }
+
+    /// Every status line names the socket protocol version at its head, so a
+    /// client can tell which wire it is talking to without guessing.
+    #[test]
+    fn every_status_line_carries_the_protocol_version_at_its_head() {
+        let mut server = socket_server();
+        let line = server.status_line();
+        assert!(
+            line.starts_with(&format!("{{\"ok\":true,\"protocol\":{PROTOCOL_VERSION},")),
+            "status head: {line}"
+        );
+        let object = parse_object(&line).expect("the status parses");
+        assert!(matches!(get(&object, "protocol"), Some(Value::Num(1.0))));
     }
 
     #[test]
