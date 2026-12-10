@@ -111,9 +111,13 @@ use jawn_audio::{
     PlayTrack, Playback, Producer, TransportClip, TransportControl, TransportLive, TransportPlan,
     TransportSource, MASTER_ORDER,
 };
-use jawn_audio::playback::{AppRoute, DrumChart, SynthClip, SynthNote, SynthPlan, TransportHit, TransportNote};
+use jawn_audio::playback::{
+    AppRoute, DrumChart, PreparedAppStrips, PreparedClipMixer, PreparedDrumRender,
+    PreparedStart, PreparedSynthClips, SynthClip, SynthNote, SynthPlan, TransportHit,
+    TransportNote,
+};
 use jawn_drums::{Kit, Performance, Player, Style, Voice};
-use jawn_synth::{Engine as SynthEngine, Envelope, FilterKind, Patch, Wave};
+use jawn_synth::{Engine as SynthEngine, Envelope, FilterKind, Patch, Synth, Wave};
 use jawn_audio::uplink::{Uplink, UplinkConfig, UplinkSourceSpec, UplinkStatus};
 
 use crate::patchbay::{PatchSummary, Patchbay};
@@ -4591,9 +4595,9 @@ fn listen(&mut self, object: &Object) -> String {
         // next block. This is the responsive path the page's knobs use.
         if let Some(session) = self.transport.as_mut() {
             if session.is_playing() {
-                // Strips are built for the render thread, so a different take set
-                // needs a new thread and therefore a stop. Tempo and loop changes
-                // ride on without one.
+                // A start never replaces the placement (that is `update`'s
+                // job, which carries prepared strips); tempo and loop changes
+                // ride on without a stop.
                 if !clips.is_empty() {
                     return error_line(
                         "the transport is playing; stop it before changing its clips",
@@ -4611,6 +4615,30 @@ fn listen(&mut self, object: &Object) -> String {
                 if drums.is_some() || sends_changed || synth_clips_requested {
                     let chart = drums.as_ref().map(|chart| chart.clone());
                     let clip_count = synth_clips.as_ref().map(|clips| clips.len());
+                    // Build ahead of time here (the control thread) unless the
+                    // running transport already has this kit / this clip plan:
+                    // a same-kit chart edit and an unchanged clip plan build
+                    // nothing on the render thread either.
+                    let prepared_drums = drums.as_ref().and_then(|chart| {
+                        (chart.kit_name() != session.drum_kit).then(|| {
+                            PreparedDrumRender::build(
+                                chart,
+                                session.rate,
+                                session.period,
+                            )
+                        })
+                    });
+                    let prepared_synth_clips = synth_clips.as_ref().and_then(|clips| {
+                        (*clips != session.synth_clips_sig).then(|| {
+                            PreparedSynthClips::build(
+                                clips,
+                                session.rate,
+                                session.period,
+                                bpm.to_bits(),
+                            )
+                        })
+                    });
+                    let synth_clips_sig = synth_clips.clone();
                     let plan = TransportPlan {
                         clips: None,
                         master: None,
@@ -4626,6 +4654,9 @@ fn listen(&mut self, object: &Object) -> String {
                         } else {
                             None
                         },
+                        prepared_drums,
+                        prepared_synth_clips,
+                        prepared_clip_mixer: None,
                     };
                     if session.plan_tx.send(plan).is_err() {
                         return error_line(
@@ -4634,6 +4665,9 @@ fn listen(&mut self, object: &Object) -> String {
                     }
                     if let Some(count) = clip_count {
                         session.synth_clips = count;
+                    }
+                    if let Some(sig) = synth_clips_sig {
+                        session.synth_clips_sig = sig;
                     }
                     if let Some(chart) = drums {
                         session.drums = chart.length;
@@ -4719,6 +4753,36 @@ fn listen(&mut self, object: &Object) -> String {
             .map(|chart| chart.kit_name().to_string())
             .unwrap_or_else(|| "off".to_string());
         let synth_clip_count = synth_clips.as_ref().map(|clips| clips.len()).unwrap_or(0);
+        // Build the expensive half of this start here, on the control thread:
+        // the drum kit's rendered voices, one synth per scheduled clip, and
+        // every clip's strip. The render thread then only assembles and
+        // prepares at `prepared`, before its first block. A build the device
+        // shape somehow refuses is rebuilt there; see `Prepared*` in playback.
+        let clip_sig: Vec<(String, Vec<PlanInsert>)> = clips
+            .iter()
+            .map(|clip| (clip.path.clone(), clip.inserts.clone()))
+            .collect();
+        let prepared_clip_mixer = if clips.is_empty() {
+            None
+        } else {
+            Some(PreparedClipMixer::build(
+                &clips,
+                self.config.rate,
+                self.config.period,
+            ))
+        };
+        let prepared_drums = drums.as_ref().map(|chart| {
+            PreparedDrumRender::build(chart, self.config.rate, self.config.period)
+        });
+        let prepared_synth_clips = synth_clips.as_ref().map(|clips| {
+            PreparedSynthClips::build(
+                clips,
+                self.config.rate,
+                self.config.period,
+                spec.bpm.to_bits(),
+            )
+        });
+        let synth_clips_sig = synth_clips.clone().unwrap_or_default();
         let control = Arc::new(TransportControl::new(spec, position, loop_start, loop_end));
         control.set_playing(true);
         let error = Arc::new(Mutex::new(String::new()));
@@ -4740,6 +4804,8 @@ fn listen(&mut self, object: &Object) -> String {
         // at a block edge. Clips and a plan never share it, so a stomp cannot
         // wait behind a plan and a plan cannot drop a stomp.
         let params = Arc::new(ParamQueue::new());
+        let prepared_start =
+            PreparedStart::new(prepared_drums, prepared_synth_clips, prepared_clip_mixer);
         let spawned = {
             let control = Arc::clone(&control);
             let error = Arc::clone(&error);
@@ -4766,6 +4832,7 @@ fn listen(&mut self, object: &Object) -> String {
                         // quiet; only an explicit stop ends it.
                         0,
                         params,
+                        prepared_start,
                         monitor,
                     )
                 })
@@ -4784,6 +4851,10 @@ fn listen(&mut self, object: &Object) -> String {
             clips: clip_count,
             strips,
             master: master_count,
+            clip_sig,
+            synth_clips_sig,
+            synth_built: false,
+            synth_routing_sig: Vec::new(),
             sends: sends_count,
             drums: drum_count,
             drum_kit,
@@ -4890,6 +4961,60 @@ fn listen(&mut self, object: &Object) -> String {
                     .map(|clip| (clip.channel, clip.inserts.clone()))
                     .collect()
             });
+        // Build the expensive half of this update here, on the control
+        // thread, unless the running transport already has it: a same-kit
+        // chart edit swaps steps in place, an unchanged scheduled-clip plan
+        // rebuilds nothing, and a placement-only clip move keeps its strips
+        // (and tails) — in each case the render thread's own check is the
+        // authority and the hints here only spare a wasted build. The kit
+        // render, the per-clip synths and the clip strips are the three
+        // allocations a mid-playback edit used to pay between blocks.
+        let period = self.config.period;
+        let current_kit = self
+            .transport
+            .as_ref()
+            .map(|session| session.drum_kit.clone())
+            .unwrap_or_else(|| "off".to_string());
+        let prepared_drums = drums.as_ref().and_then(|chart| {
+            (chart.kit_name() != current_kit)
+                .then(|| PreparedDrumRender::build(chart, rate, period))
+        });
+        let bpm_bits = self
+            .transport
+            .as_ref()
+            .map(|session| session.control.bpm().to_bits())
+            .unwrap_or(120.0f64.to_bits());
+        let prepared_synth_clips = synth_clips.as_ref().and_then(|clips| {
+            let unchanged = self
+                .transport
+                .as_ref()
+                .map(|session| *clips == session.synth_clips_sig)
+                .unwrap_or(false);
+            (!unchanged).then(|| PreparedSynthClips::build(clips, rate, period, bpm_bits))
+        });
+        let prepared_clip_mixer = clips.as_ref().and_then(|new_clips| {
+            let placement_only = self
+                .transport
+                .as_ref()
+                .map(|session| {
+                    new_clips.len() == session.clip_sig.len()
+                        && new_clips
+                            .iter()
+                            .zip(session.clip_sig.iter())
+                            .all(|(clip, (path, inserts))| {
+                                &clip.path == path && &clip.inserts == inserts
+                            })
+                })
+                .unwrap_or(false);
+            (!placement_only).then(|| PreparedClipMixer::build(new_clips, rate, period))
+        });
+        let clip_sig_after = clips.as_ref().map(|clips| {
+            clips
+                .iter()
+                .map(|clip| (clip.path.clone(), clip.inserts.clone()))
+                .collect::<Vec<_>>()
+        });
+        let synth_clips_sig_after = synth_clips.clone();
         let plan = TransportPlan {
             clips,
             master,
@@ -4898,6 +5023,9 @@ fn listen(&mut self, object: &Object) -> String {
             synth: None,
             synth_clips,
             sends,
+            prepared_drums,
+            prepared_synth_clips,
+            prepared_clip_mixer,
         };
         let session = match self.transport.as_mut() {
             Some(session) => session,
@@ -4915,6 +5043,12 @@ fn listen(&mut self, object: &Object) -> String {
         }
         if let Some(strips) = strips {
             session.strips = strips;
+        }
+        if let Some(sig) = clip_sig_after {
+            session.clip_sig = sig;
+        }
+        if let Some(sig) = synth_clips_sig_after {
+            session.synth_clips_sig = sig;
         }
         if let Some(count) = master_count {
             session.master = count;
@@ -4989,6 +5123,23 @@ fn listen(&mut self, object: &Object) -> String {
             Err(error) => return error_line(&error),
         };
         let voices = patch.voices as usize;
+        // Only the first patch builds a synth (64 voices' buffers); later
+        // patches retune the loaded one with `set_patch`, which allocates
+        // nothing worth moving. So build ahead of time exactly while this
+        // session has sent no patch yet. `patch` is `Copy`, so the plan
+        // below still carries it.
+        let synth_built = self
+            .transport
+            .as_ref()
+            .map(|session| session.synth_built)
+            .unwrap_or(false);
+        let prepared_synth = if synth_built {
+            None
+        } else {
+            let mut synth = Synth::new(patch, self.config.rate as f32);
+            synth.prepare(self.config.period);
+            Some(synth)
+        };
         let session = match self.transport.as_mut() {
             Some(session) if session.is_playing() => session,
             _ => {
@@ -5005,9 +5156,14 @@ fn listen(&mut self, object: &Object) -> String {
             synth: Some(SynthPlan {
                 patch: Some(patch),
                 routing: None,
+                prepared_synth,
+                prepared_routing: None,
             }),
             synth_clips: None,
             sends: None,
+            prepared_drums: None,
+            prepared_synth_clips: None,
+            prepared_clip_mixer: None,
         };
         if session.plan_tx.send(plan).is_err() {
             return error_line("the transport's render thread is no longer accepting plans");
@@ -5015,6 +5171,7 @@ fn listen(&mut self, object: &Object) -> String {
         // The patch's own voice cap is the status line's `synth` value, exactly
         // as the page shows the knob rather than the live voice count.
         session.synth = voices;
+        session.synth_built = true;
         self.transport_status()
     }
 
@@ -5030,6 +5187,18 @@ fn listen(&mut self, object: &Object) -> String {
             Ok(routing) => routing,
             Err(error) => return error_line(&error),
         };
+        // Chain the strips here unless this routing is the one already sent:
+        // an unchanged routing reconciles on the render thread (ramps only,
+        // tails kept) and builds nothing anywhere.
+        let unchanged = self
+            .transport
+            .as_ref()
+            .map(|session| routing == session.synth_routing_sig)
+            .unwrap_or(false);
+        let prepared_routing = (!unchanged).then(|| {
+            PreparedAppStrips::build(&routing, self.config.rate, self.config.period)
+        });
+        let routing_sig = routing.clone();
         let session = match self.transport.as_mut() {
             Some(session) if session.is_playing() => session,
             _ => {
@@ -5047,14 +5216,20 @@ fn listen(&mut self, object: &Object) -> String {
             synth: Some(SynthPlan {
                 patch: None,
                 routing: Some(routing),
+                prepared_synth: None,
+                prepared_routing,
             }),
             synth_clips: None,
             sends: None,
+            prepared_drums: None,
+            prepared_synth_clips: None,
+            prepared_clip_mixer: None,
         };
         if session.plan_tx.send(plan).is_err() {
             return error_line("the transport's render thread is no longer accepting plans");
         }
         session.synth_routes = count;
+        session.synth_routing_sig = routing_sig;
         self.transport_status()
     }
 
@@ -5272,6 +5447,12 @@ fn listen(&mut self, object: &Object) -> String {
         }
         let drum_kit = chart.kit_name().to_string();
         let drum_routes = chart.routing.len();
+        // Render the kit here, before the device opens, like a transport start.
+        let prepared_drums = PreparedDrumRender::build(
+            &chart,
+            self.config.rate,
+            self.config.period,
+        );
         let spec = match ClickSpec::new(120.0, 4, 0.0) {
             Ok(spec) => spec,
             Err(error) => return error_line(&error),
@@ -5288,6 +5469,7 @@ fn listen(&mut self, object: &Object) -> String {
         // A backstop for a page that went away: the device is released after a
         // quiet minute even if no `close` ever arrives.
         let live_idle = self.config.rate as u64 * LIVE_KIT_IDLE_SECONDS;
+        let prepared_start = PreparedStart::new(Some(prepared_drums), None, None);
         let spawned = {
             let control = Arc::clone(&control);
             let error = Arc::clone(&error);
@@ -5312,6 +5494,7 @@ fn listen(&mut self, object: &Object) -> String {
                         hit_rx,
                         live_idle,
                         params,
+                        prepared_start,
                         monitor,
                     )
                 })
@@ -5330,6 +5513,10 @@ fn listen(&mut self, object: &Object) -> String {
             clips: 0,
             strips: Vec::new(),
             master: master_count,
+            clip_sig: Vec::new(),
+            synth_clips_sig: Vec::new(),
+            synth_built: false,
+            synth_routing_sig: Vec::new(),
             sends: sends_count,
             drums: 1,
             drum_kit,
@@ -8283,6 +8470,26 @@ struct TransportSession {
     strips: Vec<(Option<usize>, Vec<PlanInsert>)>,
     /// How many mastering inserts are armed on the clip mix. Zero is a dry sum.
     master: usize,
+    /// The last clip placement this thread sent, as (path, inserts) per slot.
+    /// Only a hint for building the next plan's strips ahead of time: it
+    /// predicts the render thread's placement-only check so a move or trim
+    /// does not build strips that would be thrown away. The render thread
+    /// re-checks against the clips it actually holds and is correct when
+    /// this drifts; it only costs a wasted build or a fallback build.
+    clip_sig: Vec<(String, Vec<PlanInsert>)>,
+    /// The last scheduled synth-clip plan this thread sent. The same kind of
+    /// hint as `clip_sig`: an unchanged plan rebuilds nothing on either
+    /// thread, so its renders are not built ahead of time either.
+    synth_clips_sig: Vec<SynthClip>,
+    /// Whether a synth patch has been sent to this transport, so its synth
+    /// exists (or is about to, from the prepared build sent with the first
+    /// patch). Only the first patch builds a synth ahead of time; later
+    /// patches retune the loaded one.
+    synth_built: bool,
+    /// The last synth routing this thread sent, so an unchanged routing is
+    /// reconciled (tails kept, nothing built) rather than rebuilt ahead of
+    /// time. Same hint-only status as `clip_sig`.
+    synth_routing_sig: Vec<AppRoute>,
     /// How many output cords the session follows. Zero is no graph, so every
     /// source sums straight into the master bus.
     sends: usize,
@@ -8521,6 +8728,10 @@ fn run_transport(
     // A live kit's quiet budget in frames; zero for the song transport.
     live_idle: u64,
     params: Arc<ParamQueue>,
+    // Work the control thread built before this thread spawned (kit voices,
+    // clip synths, clip strips). Each is refused in `prepared` if it was
+    // built for another device shape, never installed at the wrong one.
+    prepared: PreparedStart,
     monitor: MonitorControl,
 ) {
     let mut source = TransportSource::new(Arc::clone(&control))
@@ -8538,6 +8749,7 @@ fn run_transport(
     if let Some(chart) = drums {
         source = source.with_drums(chart);
     }
+    source = source.with_prepared_start(prepared);
     // The tap wraps the finished source, so it copies the same block the room
     // hears: the clip mix after the master rack, plus the click. The ring push
     // is lock-free and never waits for a controller.
@@ -12381,6 +12593,10 @@ break"}"#).is_err());
             clips: 0,
             strips: Vec::new(),
             master: 0,
+            clip_sig: Vec::new(),
+            synth_clips_sig: Vec::new(),
+            synth_built: false,
+            synth_routing_sig: Vec::new(),
             sends: 0,
             drums: 0,
             drum_kit: "off".to_string(),

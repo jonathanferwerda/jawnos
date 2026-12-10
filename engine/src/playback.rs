@@ -51,7 +51,7 @@ use crate::graph::pan_coefficients;
 use crate::mixer::{send_order, Mixer, ParamQueue};
 use crate::plan::PlanInsert;
 use crate::monbus::Consumer;
-use crate::stream_clip::StreamSource;
+use crate::stream_clip::{SourceReaper, StreamSource};
 use crate::wav_read::{read_wav, WavAudio};
 
 /// One file and the strip it plays through.
@@ -1124,6 +1124,67 @@ fn build_app_strips(routing: &[AppRoute], rate: u32, period: usize) -> Vec<AppSt
         .collect()
 }
 
+/// Routing strips built ahead of time by the plan-building thread, ready to
+/// install at a block edge. Building a strip allocates its insert chain and
+/// prepares it for the block, which is the work this moves off the render
+/// thread; installing still reconciles per strip (see
+/// [`PreparedAppStrips::install`]), so a strip whose inserts did not change
+/// keeps its tail.
+pub struct PreparedAppStrips {
+    strips: Vec<AppStrip>,
+    rate: u32,
+    period: usize,
+}
+
+impl PreparedAppStrips {
+    /// Build the strips for `routing` at `rate`/`period`. Call this on the
+    /// control (socket) thread, before the plan is queued.
+    pub fn build(routing: &[AppRoute], rate: u32, period: usize) -> Self {
+        PreparedAppStrips {
+            strips: build_app_strips(routing, rate, period),
+            rate,
+            period,
+        }
+    }
+
+    /// Whether these strips were built for exactly this routing length at
+    /// this device shape. A mismatch is not an error: the caller falls back
+    /// to reconciling (building at the block edge) as it always did.
+    fn matches(&self, routing_len: usize, rate: u32, period: usize) -> bool {
+        self.rate == rate && self.period == period && self.strips.len() == routing_len
+    }
+
+    /// Install into `current` at a plan edge. A strip whose insert list is
+    /// unchanged keeps its sounding chain and only takes the new fader and
+    /// pan (the [`AppStrip::reconcile`] path, which builds nothing); a strip
+    /// whose inserts changed takes the prepared one. A changed entry count
+    /// takes the prepared list whole, exactly as a rebuild would. Prepared
+    /// strips this drops without installing are freed here; that only happens
+    /// for a routing that turned out unchanged, which the socket's mirror
+    /// normally keeps it from building at all.
+    fn install(self, current: &mut Vec<AppStrip>, routing: &[AppRoute], rate: u32, period: usize) {
+        if current.len() != routing.len() {
+            *current = self.strips;
+            return;
+        }
+        // `matches` has already pinned the lengths equal, so index i of the
+        // prepared list is the strip for routing[i]. Taking by index (rather
+        // than swapping with a placeholder) installs the prepared strip
+        // without building a second one here to take its place.
+        let mut prepared: Vec<Option<AppStrip>> =
+            self.strips.into_iter().map(Some).collect();
+        for (index, route) in routing.iter().enumerate() {
+            if current[index].inserts == route.inserts {
+                current[index].reconcile(route, rate, period);
+                continue;
+            }
+            if let Some(strip) = prepared[index].take() {
+                current[index] = strip;
+            }
+        }
+    }
+}
+
 /// Bring existing strips up to a new routing without rebuilding the ones
 /// whose insert list did not change. A changed entry count is a new routing
 /// shape and rebuilds the list, exactly as before.
@@ -1390,6 +1451,46 @@ impl DrumRender {
     }
 }
 
+/// A drum machine built ahead of time by the plan-building thread: the kit's
+/// voices rendered and the routing strips chained, at a known rate and
+/// period. `load_kit` renders every voice, which is the expensive half of a
+/// kit change; building it on the socket thread leaves the render thread a
+/// swap plus the `align_to` arithmetic (which depends on the song position
+/// only the render thread knows).
+pub struct PreparedDrumRender {
+    render: DrumRender,
+    /// The chart this machine was built from, kept whole: the render thread
+    /// refuses a machine built from any other chart, because the chart's
+    /// steps and routing are what the installed render would play. (A
+    /// same-kit step edit never reaches this install path — it swaps steps
+    /// into the loaded machine — so exactness here costs nothing.)
+    chart: DrumChart,
+    rate: u32,
+    period: usize,
+}
+
+impl PreparedDrumRender {
+    /// Build the machine for `chart` at `rate`/`period`. Call this on the
+    /// control (socket) thread, before the plan is queued.
+    pub fn build(chart: &DrumChart, rate: u32, period: usize) -> Self {
+        PreparedDrumRender {
+            render: DrumRender::new(chart.clone(), rate, period),
+            chart: chart.clone(),
+            rate,
+            period,
+        }
+    }
+
+    /// Whether this machine was built from exactly `chart` at this shape.
+    fn matches(&self, chart: &DrumChart, rate: u32, period: usize) -> bool {
+        self.chart == *chart && self.rate == rate && self.period == period
+    }
+
+    fn into_render(self) -> DrumRender {
+        self.render
+    }
+}
+
 /// Frames one beat lasts at the transport's tempo. A missing or nonsense BPM
 /// falls back to 120, which is the transport's own default, so a clip still
 /// plays rather than vanishing.
@@ -1415,6 +1516,45 @@ fn build_clip_renders(
         .iter()
         .map(|clip| SynthClipRender::new(clip, rate, period, bpm_bits))
         .collect()
+}
+
+/// The scheduled-clip renders built ahead of time by the plan-building
+/// thread: one synth (all its voice buffers) and strip per clip, with the
+/// note schedule already converted for the tempo the builder knew. Building
+/// them is the allocation-heavy half of a synth-clip plan change; installing
+/// is a swap. The clip plan it was built from rides along so the render
+/// thread can refuse it if the plan it actually applies is a different one
+/// (a superseded or retargeted plan), rather than trusting the pairing.
+pub struct PreparedSynthClips {
+    renders: Vec<SynthClipRender>,
+    clips: Vec<SynthClip>,
+    rate: u32,
+    period: usize,
+}
+
+impl PreparedSynthClips {
+    /// Build the renders for `clips` at `rate`/`period` and `bpm_bits` (the
+    /// transport control's tempo bits). Call this on the control (socket)
+    /// thread, before the plan is queued. A tempo that has moved by install
+    /// time is not a mismatch: each render retunes on its first block from
+    /// the notes it already holds.
+    pub fn build(clips: &[SynthClip], rate: u32, period: usize, bpm_bits: u64) -> Self {
+        PreparedSynthClips {
+            renders: build_clip_renders(clips, rate, period, bpm_bits),
+            clips: clips.to_vec(),
+            rate,
+            period,
+        }
+    }
+
+    /// Whether these renders were built from exactly `clips` at this shape.
+    fn matches(&self, clips: &[SynthClip], rate: u32, period: usize) -> bool {
+        self.rate == rate && self.period == period && self.clips == clips
+    }
+
+    fn into_renders(self) -> Vec<SynthClipRender> {
+        self.renders
+    }
 }
 
 /// One scheduled synth clip's live state: its own synth, its channel strip and
@@ -1691,21 +1831,44 @@ pub struct TransportPlan {
     /// turn does not reset a reverb or a limiter's gain.
     pub master_values: Option<Vec<(String, f32)>>,
     /// A replacement drum chart, or `None` to leave the playing chart alone.
-    /// A chart or kit change rebuilds the machine here, at a block edge; the
-    /// device stays open.
+    /// A chart or kit change installs at a block edge; the device stays open.
+    /// The machine itself arrives built in `prepared_drums` when the caller
+    /// built it ahead of time.
     pub drums: Option<DrumChart>,
     /// A synth patch to load, or `None` to leave the playing synth alone. A
     /// transport that already has a synth retunes it in place, so held notes
-    /// keep sounding; otherwise the render thread builds one here.
+    /// keep sounding; otherwise the first build installs the prepared synth
+    /// when one rides along, and builds here only as a fallback.
     pub synth: Option<SynthPlan>,
     /// A replacement scheduled-synth-clip plan, or `None` to leave the running
-    /// clips alone. A clip or patch change rebuilds the per-clip synths here,
-    /// at a block edge; the device stays open.
+    /// clips alone. A clip or patch change installs at a block edge; the
+    /// device stays open. The per-clip synths arrive built in
+    /// `prepared_synth_clips` when the caller built them ahead of time.
     pub synth_clips: Option<Vec<SynthClip>>,
     /// A replacement output-cord plan, as `(from, to)` channel pairs. `None`
     /// leaves the current graph alone; the socket has already refused a self
     /// edge, a second destination for one source and a cycle.
     pub sends: Option<Vec<(usize, usize)>>,
+    /// The drum machine for `drums`, already built (kit rendered, routing
+    /// strips chained) by the plan-building thread at the device rate and
+    /// period. `None` keeps the block-edge build, which is the fallback for a
+    /// caller that only sends the chart and for a rate or period the prepared
+    /// machine was not built for. A prepared machine for another kit is never
+    /// installed over a same-kit chart edit: that path keeps its strips.
+    pub prepared_drums: Option<PreparedDrumRender>,
+    /// The scheduled-clip renders for `synth_clips`, already built (one synth
+    /// and strip per clip) by the plan-building thread. `None` keeps the
+    /// block-edge build. Installed only when it was built from exactly this
+    /// clip plan at this rate and period; a tempo the builder did not know is
+    /// repaired by the clip's own retune on its first block.
+    pub prepared_synth_clips: Option<PreparedSynthClips>,
+    /// The clip strips and voice buffers for a replacement `clips` placement,
+    /// already built by the plan-building thread. `None` keeps the block-edge
+    /// build. Consulted only on the rebuild path (never on a placement-only
+    /// move, whose strips keep their tails), and only at the rate and period
+    /// it was built for; the master rack is still assembled and prepared here
+    /// (see `assemble_clip_mixer`).
+    pub prepared_clip_mixer: Option<PreparedClipMixer>,
 }
 
 /// A patch and/or routing for the transport's native synth, applied at a
@@ -1725,6 +1888,19 @@ pub struct SynthPlan {
     /// Studio sends this because the synth app does not know which channel it
     /// feeds.
     pub routing: Option<Vec<AppRoute>>,
+    /// A synth already built for `patch` by the plan-building thread, at the
+    /// device rate and period. Only the first patch needs it: a loaded synth
+    /// takes later patches with `set_patch`, which allocates nothing worth
+    /// moving, so the socket builds this only while no synth is loaded and
+    /// the render thread drops it uninstalled if one somehow is. `None` (or a
+    /// rate/period mismatch) keeps the block-edge build.
+    pub prepared_synth: Option<Synth>,
+    /// The routing strips for `routing`, already chained and prepared by the
+    /// plan-building thread. `None` keeps the block-edge reconcile. When
+    /// present, a strip whose insert list did not change keeps the sounding
+    /// strip (and its tail) and only its fader/pan move; the prepared strip
+    /// replaces only a strip whose inserts changed.
+    pub prepared_routing: Option<PreparedAppStrips>,
 }
 
 /// One scheduled synth note, in beats from its clip's start.
@@ -1943,6 +2119,18 @@ pub struct TransportSource {
     /// clip count or insert set can rebuild the strips on the render thread.
     rate: u32,
     period: usize,
+    /// Where replaced stream clips go to be dropped. A `StreamSource` drop
+    /// kills and joins its `ffmpeg` child, so it must never run on this
+    /// (render) thread between blocks; every site that replaces a clip hands
+    /// the old stream here instead (see `retire_clips`). The thread spawns
+    /// lazily on the first retirement.
+    stream_reaper: SourceReaper<StreamSource>,
+    /// Renders built by the plan-building thread for a plan that arrived
+    /// before the device opened, consumed once by `prepared`. A plan that
+    /// arrives while playing carries its prepared work on the plan itself.
+    prepared_drums: Option<PreparedDrumRender>,
+    prepared_synth_clips: Option<PreparedSynthClips>,
+    prepared_clip_mixer: Option<PreparedClipMixer>,
     /// The clip timeline's absolute frame, advanced in step with the click.
     clip_position: u64,
     clip_loop: (u64, u64),
@@ -1992,6 +2180,10 @@ impl TransportSource {
             live_quiet_frames: 0,
             rate: 0,
             period: 0,
+            stream_reaper: SourceReaper::new(),
+            prepared_drums: None,
+            prepared_synth_clips: None,
+            prepared_clip_mixer: None,
             clip_position: 0,
             clip_loop: (0, 0),
             seek_seq: 0,
@@ -2006,7 +2198,8 @@ impl TransportSource {
     /// device opens, so a missing or wrong-shaped file is a refusal from
     /// `transport start`, never a silent gap in the audio.
     pub fn with_clips(mut self, clips: Vec<TransportClip>) -> Self {
-        self.clips = clips;
+        let old = std::mem::replace(&mut self.clips, clips);
+        self.retire_clips(old);
         self
     }
 
@@ -2065,6 +2258,58 @@ impl TransportSource {
     pub fn with_synth_clips(mut self, clips: Vec<SynthClip>) -> Self {
         self.synth_clips = clips;
         self
+    }
+
+    /// The drum machine for `with_drums`' chart, already built by the caller
+    /// (the socket thread, before this transport's thread spawned). Consumed
+    /// by `prepared`; a machine built for another rate or period is refused
+    /// there and rebuilt, never installed at the wrong shape.
+    pub fn with_prepared_drums(mut self, prepared: PreparedDrumRender) -> Self {
+        self.prepared_drums = Some(prepared);
+        self
+    }
+
+    /// The scheduled-clip renders for `with_synth_clips`, already built by
+    /// the caller. Consumed by `prepared` under the same refusal rule.
+    pub fn with_prepared_synth_clips(mut self, prepared: PreparedSynthClips) -> Self {
+        self.prepared_synth_clips = Some(prepared);
+        self
+    }
+
+    /// The clip strips and voice buffers for `with_clips`, already built by
+    /// the caller. Consumed by `prepared` under the same refusal rule.
+    pub fn with_prepared_clip_mixer(mut self, prepared: PreparedClipMixer) -> Self {
+        self.prepared_clip_mixer = Some(prepared);
+        self
+    }
+
+    /// Everything the caller built ahead of time for this transport's start,
+    /// in one bundle (see [`PreparedStart`]). Consumed by `prepared`.
+    pub fn with_prepared_start(mut self, prepared: PreparedStart) -> Self {
+        self.prepared_drums = prepared.drums;
+        self.prepared_synth_clips = prepared.synth_clips;
+        self.prepared_clip_mixer = prepared.clip_mixer;
+        self
+    }
+
+    /// Hand one replaced clip's decoder to the reaper thread. The clip itself
+    /// (an `Arc` of samples, or an empty shell for a stream clip) drops here;
+    /// only the stream — whose drop kills and joins an `ffmpeg` child — goes
+    /// to the reaper. A memory clip has no stream and retires nothing.
+    fn retire_clip(&mut self, mut clip: TransportClip) {
+        if let Some(stream) = clip.stream.take() {
+            self.stream_reaper.retire(stream);
+        }
+    }
+
+    /// Retire every stream in a replaced clip set. Called wherever this
+    /// thread replaces `self.clips` or drops a plan it will not apply, so no
+    /// `StreamSource` is ever dropped on the render thread: the `take` here
+    /// is what keeps the following drop of the clip shells cheap.
+    fn retire_clips(&mut self, clips: Vec<TransportClip>) {
+        for clip in clips {
+            self.retire_clip(clip);
+        }
     }
 
     /// Attach the take's live input before the device opens. A take that starts
@@ -2157,10 +2402,17 @@ impl TransportSource {
     /// moves the start, in-point, length, fades, loop, gain and pan in place: the
     /// strips keep their insert tails, so a move or a trim does not reset a
     /// reverb or delay mid-phrase. A different number of takes, a different file
-    /// or a different insert set rebuilds the strips and voices once, here on the
-    /// render thread (an insert need not be `Send`); that rebuild does reset the
-    /// tails, exactly as a seek does. `clip_position` is never reset, so the new
-    /// placement is heard from where the transport already is.
+    /// or a different insert set rebuilds the strips and voices once, here on
+    /// the render thread; that rebuild does reset the tails, exactly as a
+    /// seek does. The heavy half of every rebuild — kit voices rendered, a
+    /// synth's voice buffers, clip strips built — now happens on the
+    /// plan-building thread and arrives on the plan (`prepared_*`); this
+    /// thread installs it and keeps only the bounded assembly described at
+    /// `assemble_clip_mixer`, with the old block-edge builds as the fallback
+    /// whenever a prepared value is absent or was built for another shape.
+    /// Replaced stream clips are retired to the reaper thread, never dropped
+    /// here. `clip_position` is never reset, so the new placement is heard
+    /// from where the transport already is.
     fn apply_plan(&mut self, plan: TransportPlan) {
         let TransportPlan {
             clips,
@@ -2170,6 +2422,9 @@ impl TransportSource {
             synth,
             synth_clips,
             sends,
+            prepared_drums,
+            prepared_synth_clips,
+            prepared_clip_mixer,
         } = plan;
         // The destination strips and the source-to-channel map are rebuilt once
         // here when either half of the routing moved; a values-only or
@@ -2182,7 +2437,8 @@ impl TransportSource {
             }
         }
         // A patch change retunes a loaded synth (its voices keep sounding) or
-        // builds one here, at the block edge; the device stays open.
+        // installs the prepared first build, at the block edge; the device
+        // stays open.
         if let Some(synth) = synth {
             let before = self.synth_routes.clone();
             self.apply_synth_plan(synth);
@@ -2190,7 +2446,7 @@ impl TransportSource {
                 routing_dirty = true;
             }
         }
-        // A chart or kit change builds (or reloads) the machine here, at the
+        // A chart or kit change installs (or reloads) the machine at the
         // block edge; the device stays open and the clip strips are untouched.
         if let Some(chart) = drums {
             let before = self
@@ -2198,7 +2454,7 @@ impl TransportSource {
                 .as_ref()
                 .map(|chart| chart.routing.clone())
                 .unwrap_or_default();
-            self.apply_drum_chart(chart);
+            self.apply_drum_chart(chart, prepared_drums);
             let after = self
                 .drums
                 .as_ref()
@@ -2208,12 +2464,13 @@ impl TransportSource {
                 routing_dirty = true;
             }
         }
-        // A scheduled-clip replacement rebuilds the per-clip synths here, at
-        // the block edge; the device stays open. A plan that repeats the same
-        // clips rebuilds nothing, so an unrelated knob turn never cuts a note.
+        // A scheduled-clip replacement installs the prepared per-clip synths
+        // (building them here only as a fallback), at the block edge; the
+        // device stays open. A plan that repeats the same clips rebuilds
+        // nothing, so an unrelated knob turn never cuts a note.
         if let Some(clip_plan) = synth_clips {
             if clip_plan != self.synth_clips {
-                self.apply_synth_clips(clip_plan);
+                self.apply_synth_clips(clip_plan, prepared_synth_clips);
                 routing_dirty = true;
             }
         }
@@ -2260,11 +2517,15 @@ impl TransportSource {
                     track.channel.set("gain", clip.gain);
                     track.channel.set("pan", clip.pan);
                 }
-                self.clips[index] = clip;
+                // The replaced clip's decoder goes to the reaper: dropping it
+                // here would kill and join its ffmpeg between blocks.
+                let old = std::mem::replace(&mut self.clips[index], clip);
+                self.retire_clip(old);
             }
         } else {
-            self.clips = clips;
-            self.rebuild_strips();
+            let old = std::mem::replace(&mut self.clips, clips);
+            self.retire_clips(old);
+            self.rebuild_strips(prepared_clip_mixer);
         }
         if routing_dirty {
             self.rebuild_send_strips();
@@ -2275,18 +2536,36 @@ impl TransportSource {
     ///
     /// A synth that is already loaded takes the patch with
     /// [`Synth::set_patch`], so a page that keeps editing the patch never cuts
-    /// a held note; the first patch builds the synth here, which is the only
-    /// allocation this path performs. The two halves are independent: a patch
+    /// a held note; the first patch installs the prepared synth when the
+    /// plan carries one (the usual socket path), building here only as a
+    /// fallback. The two halves are independent: a patch
     /// plan leaves the routing alone, and a routing plan (the synth's own
     /// `routing` command) never touches the patch or the sounding voices.
     fn apply_synth_plan(&mut self, plan: SynthPlan) {
-        if let Some(patch) = plan.patch {
+        let SynthPlan {
+            patch,
+            routing,
+            prepared_synth,
+            prepared_routing,
+        } = plan;
+        if let Some(patch) = patch {
             match self.synth.as_mut() {
                 Some(synth) => synth.set_patch(patch),
                 None if self.period > 0 && self.rate > 0 => {
-                    let mut synth = Synth::new(patch, self.rate as f32);
-                    synth.prepare(self.period);
-                    self.synth = Some(synth);
+                    // The first build is the only one that allocates (64
+                    // voices' delay lines); the plan-building thread has
+                    // usually made it already. A prepared synth at another
+                    // rate or block drops here and the build falls back to
+                    // this thread, exactly as before prepared plans existed.
+                    let prepared = prepared_synth.filter(|synth| {
+                        synth.sample_rate() == self.rate as f32
+                            && synth.block_len() == self.period
+                    });
+                    self.synth = Some(prepared.unwrap_or_else(|| {
+                        let mut synth = Synth::new(patch, self.rate as f32);
+                        synth.prepare(self.period);
+                        synth
+                    }));
                 }
                 // A plan that arrives before `prepared` only records the patch;
                 // the synth is built when the device rate and period are known.
@@ -2294,15 +2573,27 @@ impl TransportSource {
             }
             self.synth_patch = Some(patch);
         }
-        if let Some(routing) = plan.routing {
+        if let Some(routing) = routing {
             self.synth_routes = routing;
             if self.period > 0 {
-                reconcile_app_strips(
-                    &mut self.synth_strips,
-                    &self.synth_routes,
-                    self.rate,
-                    self.period,
-                );
+                match prepared_routing.filter(|prepared| {
+                    prepared.matches(self.synth_routes.len(), self.rate, self.period)
+                }) {
+                    Some(prepared) => {
+                        prepared.install(
+                            &mut self.synth_strips,
+                            &self.synth_routes,
+                            self.rate,
+                            self.period,
+                        );
+                    }
+                    None => reconcile_app_strips(
+                        &mut self.synth_strips,
+                        &self.synth_routes,
+                        self.rate,
+                        self.period,
+                    ),
+                }
             }
         }
     }
@@ -2338,11 +2629,11 @@ impl TransportSource {
     ///
     /// Every outgoing clip's voices are released with the normal envelope and
     /// its render is kept in `retired_clips` until the tail is silent, so a
-    /// clip edit or removal never cuts a note or clicks. The new clips build
-    /// their synths and buffers here, which is the only allocation this path
-    /// performs; the device stays open. A plan that names the same clips again
-    /// is a no-op.
-    fn apply_synth_clips(&mut self, clips: Vec<SynthClip>) {
+    /// clip edit or removal never cuts a note or clicks. The new clips'
+    /// synths and buffers arrive prepared from the plan-building thread and
+    /// install here (building here is the fallback when none match); the
+    /// device stays open. A plan that names the same clips again is a no-op.
+    fn apply_synth_clips(&mut self, clips: Vec<SynthClip>, prepared: Option<PreparedSynthClips>) {
         if clips == self.synth_clips {
             return;
         }
@@ -2351,10 +2642,23 @@ impl TransportSource {
             render.finished = true;
             self.retired_clips.push(render);
         }
+        // Refuse a prepared set built from any other plan (or at another
+        // device shape): installing the wrong clips silently would be worse
+        // than building these here, which is the pre-prepared behaviour.
+        let prepared = prepared.filter(|prepared| {
+            prepared.matches(&clips, self.rate, self.period)
+        });
         self.synth_clips = clips;
         if self.rate > 0 && self.period > 0 {
-            self.clip_renders =
-                build_clip_renders(&self.synth_clips, self.rate, self.period, self.bpm_bits);
+            self.clip_renders = match prepared {
+                Some(prepared) => prepared.into_renders(),
+                None => build_clip_renders(
+                    &self.synth_clips,
+                    self.rate,
+                    self.period,
+                    self.bpm_bits,
+                ),
+            };
         }
     }
 
@@ -2398,11 +2702,12 @@ impl TransportSource {
         }
     }
 
-    /// Replace the drum chart at a plan edge. A different kit rebuilds the
-    /// machine (and renders its voices) once here; a same-kit chart swaps the
-    /// rows in place, so an edit never allocates on the audio thread. The
-    /// cursor keeps its place unless the new chart is shorter than it.
-    fn apply_drum_chart(&mut self, chart: DrumChart) {
+    /// Replace the drum chart at a plan edge. A different kit installs the
+    /// prepared machine (its voices already rendered off this thread), or
+    /// rebuilds it here as a fallback; a same-kit chart swaps the rows in
+    /// place, so an edit never allocates on the audio thread. The cursor
+    /// keeps its place unless the new chart is shorter than it.
+    fn apply_drum_chart(&mut self, chart: DrumChart, prepared: Option<PreparedDrumRender>) {
         let rate = self.rate;
         let period = self.period;
         // A rebuilt or re-lengthed chart starts on the song's sixteenth grid at
@@ -2440,7 +2745,14 @@ impl TransportSource {
                 render.finished = false;
             }
         } else if period > 0 && rate > 0 {
-            let mut render = DrumRender::new(chart.clone(), rate, period);
+            // A prepared machine (kit already rendered off this thread) is a
+            // swap plus the alignment only this thread can do; anything else
+            // — no machine offered, another kit, another shape — builds here
+            // exactly as before.
+            let mut render = match prepared.filter(|p| p.matches(&chart, rate, period)) {
+                Some(prepared) => prepared.into_render(),
+                None => DrumRender::new(chart.clone(), rate, period),
+            };
             render.align_to(position, q);
             self.drum_render = Some(render);
         }
@@ -2552,17 +2864,32 @@ impl TransportSource {
     /// Rebuild the clip strips and voices for the current plan. Called from
     /// `prepared` and from a plan update that changes the clip count or insert
     /// set; the short buffer is reused when only the master rack changed.
-    fn rebuild_strips(&mut self) {
+    fn rebuild_strips(&mut self, prepared: Option<PreparedClipMixer>) {
         if self.period == 0 {
             return;
         }
-        let (mixer, voices) = build_clip_mixer(
-            &self.clips,
-            &self.master,
-            &self.master_values,
-            self.rate,
-            self.period,
-        );
+        let (mixer, voices) = match prepared
+            .filter(|prepared| prepared.matches(self.clips.len(), self.rate, self.period))
+        {
+            Some(prepared) => {
+                let (channels, voices) = prepared.into_parts();
+                assemble_clip_mixer(
+                    channels,
+                    voices,
+                    &self.master,
+                    &self.master_values,
+                    self.rate,
+                    self.period,
+                )
+            }
+            None => build_clip_mixer(
+                &self.clips,
+                &self.master,
+                &self.master_values,
+                self.rate,
+                self.period,
+            ),
+        };
         self.mixer = mixer;
         self.voices = voices;
         // Replacement stream clips (a rack change while playing) need their pop
@@ -2678,6 +3005,28 @@ impl TransportSource {
     }
 }
 
+impl Drop for TransportSource {
+    /// Retire the streams still in the clip list, then let the fields drop:
+    /// the reaper field's own drop closes its channel and joins its thread,
+    /// so every decoder is finished before this drop returns. This runs at
+    /// teardown (the device loop has already ended), where that join may
+    /// block — the one place it is allowed to.
+    fn drop(&mut self) {
+        let clips = std::mem::take(&mut self.clips);
+        self.retire_clips(clips);
+        // Plans queued but never applied still hold their clips; retire
+        // those streams too rather than letting the receiver's field drop
+        // take them on this thread.
+        if let Some(plans) = self.plan_rx.take() {
+            while let Ok(plan) = plans.try_recv() {
+                if let Some(clips) = plan.clips {
+                    self.retire_clips(clips);
+                }
+            }
+        }
+    }
+}
+
 /// Build the strips and voice buffers for a clip plan. Everything here
 /// allocates, so it runs in `prepared` or at a plan update, never in the steady
 /// state block loop.
@@ -2688,13 +3037,42 @@ fn build_clip_mixer(
     rate: u32,
     period: usize,
 ) -> (Mixer, Vec<Vec<f32>>) {
-    let inputs: Vec<usize> = (0..clips.len()).collect();
-    let labels: Vec<String> = (1..=clips.len()).map(|n| format!("c{n}")).collect();
+    let channels: Vec<Channel> = clips
+        .iter()
+        .map(|clip| channel_from_plan(clip.gain, clip.pan.clamp(-1.0, 1.0), &clip.inserts))
+        .collect();
+    let voices = vec![vec![0.0; period]; clips.len()];
+    assemble_clip_mixer(channels, voices, master, master_values, rate, period)
+}
+
+/// Assemble a clip mixer from already-built channels and voice buffers: the
+/// track shells, the master rack, and the one `prepare`.
+///
+/// This is the split that lets the plan-building thread do the per-clip work
+/// (building every insert object) ahead of time — [`PreparedClipMixer`] —
+/// while this thread keeps the parts that need its own state: the effective
+/// master rack (which a plan may leave unchanged, so the socket cannot know
+/// it) and the sizing `prepare`. What remains on the render thread at a
+/// rebuild is therefore bounded and small: track shells and labels for at
+/// most 32 clips, at most five master slots built, and one `prepare` pass
+/// that sizes each insert for one period (192 frames at the live block;
+/// buffers are period-sized and a reverb's models are lazy since the
+/// all-models build was removed). No insert is constructed, no kit is
+/// rendered and no file is read here.
+fn assemble_clip_mixer(
+    channels: Vec<Channel>,
+    voices: Vec<Vec<f32>>,
+    master: &[InsertKind],
+    master_values: &[(String, f32)],
+    rate: u32,
+    period: usize,
+) -> (Mixer, Vec<Vec<f32>>) {
+    let inputs: Vec<usize> = (0..channels.len()).collect();
+    let labels: Vec<String> = (1..=channels.len()).map(|n| format!("c{n}")).collect();
     let label_refs: Vec<&str> = labels.iter().map(|label| label.as_str()).collect();
     let mut mixer = Mixer::new(&inputs, &label_refs);
-    for (index, clip) in clips.iter().enumerate() {
-        mixer.tracks_mut()[index].channel =
-            channel_from_plan(clip.gain, clip.pan.clamp(-1.0, 1.0), &clip.inserts);
+    for (index, channel) in channels.into_iter().enumerate() {
+        mixer.tracks_mut()[index].channel = channel;
     }
     for kind in master {
         mixer.push_master(*kind);
@@ -2706,8 +3084,73 @@ fn build_clip_mixer(
         mixer.set_master(name, *value);
     }
     mixer.prepare(rate, period);
-    let voices = vec![vec![0.0; period]; clips.len()];
     (mixer, voices)
+}
+
+/// Clip strips and voice buffers built ahead of time by the plan-building
+/// thread, ready for [`assemble_clip_mixer`]. The channels carry every clip's
+/// insert objects (built, with their knobs); their `prepare` still runs in
+/// the assembly, once, beside the master rack it shares the period with.
+pub struct PreparedClipMixer {
+    channels: Vec<Channel>,
+    voices: Vec<Vec<f32>>,
+    rate: u32,
+    period: usize,
+}
+
+impl PreparedClipMixer {
+    /// Build the channels and voices for `clips` at `rate`/`period`. Call
+    /// this on the control (socket) thread, before the plan is queued. The
+    /// clips' samples are not touched — the socket already decoded them
+    /// there — only their strips are built.
+    pub fn build(clips: &[TransportClip], rate: u32, period: usize) -> Self {
+        PreparedClipMixer {
+            channels: clips
+                .iter()
+                .map(|clip| {
+                    channel_from_plan(clip.gain, clip.pan.clamp(-1.0, 1.0), &clip.inserts)
+                })
+                .collect(),
+            voices: vec![vec![0.0; period]; clips.len()],
+            rate,
+            period,
+        }
+    }
+
+    /// Whether these channels were built for a clip set of this size at this
+    /// device shape.
+    fn matches(&self, clips_len: usize, rate: u32, period: usize) -> bool {
+        self.rate == rate && self.period == period && self.channels.len() == clips_len
+    }
+
+    fn into_parts(self) -> (Vec<Channel>, Vec<Vec<f32>>) {
+        (self.channels, self.voices)
+    }
+}
+
+/// The ahead-of-time builds for one transport start, bundled so a start
+/// carries them as a single value: the drum machine, the scheduled-clip
+/// renders and the clip strips, each optional and each refused by
+/// `prepared` if built for another device shape.
+#[derive(Default)]
+pub struct PreparedStart {
+    pub drums: Option<PreparedDrumRender>,
+    pub synth_clips: Option<PreparedSynthClips>,
+    pub clip_mixer: Option<PreparedClipMixer>,
+}
+
+impl PreparedStart {
+    pub fn new(
+        drums: Option<PreparedDrumRender>,
+        synth_clips: Option<PreparedSynthClips>,
+        clip_mixer: Option<PreparedClipMixer>,
+    ) -> Self {
+        PreparedStart {
+            drums,
+            synth_clips,
+            clip_mixer,
+        }
+    }
 }
 
 /// The fader and inserts each channel number carries, in first-seen order.
@@ -2793,15 +3236,35 @@ impl RenderSource for TransportSource {
             self.loop_bounds.1,
         ));
         // Every clip runs through the same kind of strip a playback uses, so a
-        // take's gain, pan and inserts read the same here as there. The strips
-        // are built on the render thread: an insert need not be `Send`.
-        let (mixer, voices) = build_clip_mixer(
-            &self.clips,
-            &self.master,
-            &self.master_values,
-            rate,
-            period,
-        );
+        // take's gain, pan and inserts read the same here as there. The caller
+        // (the socket thread, before this thread spawned) has usually built
+        // the strips already; `assemble_clip_mixer` still runs the one
+        // `prepare` beside the master rack, and a prepared set built for
+        // another shape is refused rather than installed.
+        let (mixer, voices) = match self
+            .prepared_clip_mixer
+            .take()
+            .filter(|prepared| prepared.matches(self.clips.len(), rate, period))
+        {
+            Some(prepared) => {
+                let (channels, voices) = prepared.into_parts();
+                assemble_clip_mixer(
+                    channels,
+                    voices,
+                    &self.master,
+                    &self.master_values,
+                    rate,
+                    period,
+                )
+            }
+            None => build_clip_mixer(
+                &self.clips,
+                &self.master,
+                &self.master_values,
+                rate,
+                period,
+            ),
+        };
         self.mixer = mixer;
         self.voices = voices;
         // A stream clip's pop buffer is sized here, so the audio thread never
@@ -2818,10 +3281,23 @@ impl RenderSource for TransportSource {
         // only renders.
         self.drum_block = vec![0.0; period.saturating_mul(2)];
         self.drum_stereo = vec![0.0; period.saturating_mul(2)];
-        self.drum_render = self
-            .drums
-            .as_ref()
-            .map(|chart| DrumRender::new(chart.clone(), rate, period));
+        self.drum_render = match self
+            .prepared_drums
+            .take()
+            .filter(|prepared| {
+                self.drums
+                    .as_ref()
+                    .map(|chart| prepared.matches(chart, rate, period))
+                    .unwrap_or(false)
+            })
+            .map(PreparedDrumRender::into_render)
+        {
+            Some(render) => Some(render),
+            None => self
+                .drums
+                .as_ref()
+                .map(|chart| DrumRender::new(chart.clone(), rate, period)),
+        };
         // The chart follows the song's absolute sixteenth grid, so a transport
         // that starts part-way through a song (or after its clips staged) joins
         // the beat the metronome is on instead of restarting off-beat.
@@ -2851,7 +3327,15 @@ impl RenderSource for TransportSource {
         // The scheduled synth clips build one synth per clip here; a plan that
         // arrived before the device opened is heard from the start.
         self.retired_clips.clear();
-        self.clip_renders = build_clip_renders(&self.synth_clips, rate, period, self.bpm_bits);
+        self.clip_renders = match self
+            .prepared_synth_clips
+            .take()
+            .filter(|prepared| prepared.matches(&self.synth_clips, rate, period))
+            .map(PreparedSynthClips::into_renders)
+        {
+            Some(renders) => renders,
+            None => build_clip_renders(&self.synth_clips, rate, period, self.bpm_bits),
+        };
         // The output-cord destination strips are built from the clips and taps
         // that arrived before the device opened. Their blocks are sized for the
         // prepared period, so a re-prepare rebuilds them rather than reusing a
@@ -2907,17 +3391,23 @@ impl RenderSource for TransportSource {
         // or added) replaces the placement at this block edge. The plan carries
         // decoded takes, so the render thread reads nothing from disk; only the
         // newest queued plan is applied, because each one is the whole set.
-        let pending = match self.plan_rx.as_ref() {
-            Some(plans) => {
-                let mut latest = None;
-                while let Ok(plan) = plans.try_recv() {
-                    latest = Some(plan);
-                }
-                latest
+        let mut pending: Vec<TransportPlan> = Vec::new();
+        if let Some(plans) = self.plan_rx.as_ref() {
+            while let Ok(plan) = plans.try_recv() {
+                pending.push(plan);
             }
-            None => None,
-        };
-        if let Some(plan) = pending {
+        }
+        if let Some(plan) = pending.pop() {
+            // Every plan but the newest is superseded without being heard.
+            // Its clips may carry stream decoders (and its prepared work,
+            // built on the socket thread, is freed here); retire the streams
+            // to the reaper so no ffmpeg join runs between blocks, and let
+            // the rest of the superseded plan drop as ordinary frees.
+            for superseded in pending {
+                if let Some(clips) = superseded.clips {
+                    self.retire_clips(clips);
+                }
+            }
             self.apply_plan(plan);
         }
 
@@ -4652,6 +5142,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the moved plan");
         let mut second = vec![0.0f32; 8];
@@ -4675,6 +5168,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the trimmed plan");
         let mut third = vec![0.0f32; 8];
@@ -4712,6 +5208,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the empty plan");
         let mut second = vec![0.0f32; 8];
@@ -4884,6 +5383,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the knob plan");
         let mut second = vec![0.0f32; 800];
@@ -5317,6 +5819,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the chart update");
         let second = left_channel(&drum_block(&mut source, 1_000));
@@ -5528,6 +6033,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the step-only update");
         let second = drum_block(&mut source, 4_096);
@@ -5964,6 +6472,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -5987,11 +6498,16 @@ mod tests {
 
                         channel: None,
                     }]),
+                    prepared_synth: None,
+                    prepared_routing: None,
                 }),
 
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the routing");
         let muted = drum_block(&mut source, 256);
@@ -6017,6 +6533,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the second patch");
         let still_muted = drum_block(&mut source, 256);
@@ -6070,6 +6589,8 @@ mod tests {
         SynthPlan {
             patch: Some(patch),
             routing: None,
+            prepared_synth: None,
+            prepared_routing: None,
         }
     }
 
@@ -6108,6 +6629,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -6137,6 +6661,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -6180,6 +6707,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -6218,6 +6748,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -6237,6 +6770,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the second patch");
         let out = drum_block(&mut source, 1_000);
@@ -6272,6 +6808,9 @@ mod tests {
                 sends: None,
 
                 synth_clips: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the patch");
         note_on(&notes, 60);
@@ -6616,6 +7155,9 @@ mod tests {
                 synth: None,
                 synth_clips: Some(vec![replacement]),
                 sends: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
             })
             .expect("send the replacement plan");
         let second = block_once(&mut source, 1_000);
@@ -6626,5 +7168,201 @@ mod tests {
         );
         assert_eq!(source.synth_clips.len(), 1, "the plan did not replace the clip set");
         assert_eq!(source.clip_renders.len(), 1, "one synth per scheduled clip");
+    }
+
+    // --- prepared plans: built off the render thread, installed at the edge --
+    //
+    // Each test below leaves a white-box marker in the prepared work that a
+    // fallback build (on this thread, from the same specs) would not have, so
+    // sounding audio alone is not taken as proof the prepared value installed.
+
+    #[test]
+    fn a_prepared_synth_clip_set_installs_instead_of_building_at_the_edge() {
+        let first = scheduled_clip(vec![scheduled_note(60, 0.0, 0.1, 0.9)], 0.0, 1.0, false);
+        let control = Arc::new(TransportControl::new(click_spec(120.0, 4, 0.0), 0, 0, 0));
+        let (plans, plans_rx) = std::sync::mpsc::channel();
+        let mut source = TransportSource::new(Arc::clone(&control))
+            .with_synth_clips(vec![first])
+            .with_plan_rx(plans_rx);
+        source.prepared(8_000, 1_000).expect("prepare");
+        assert!(peak(&block_once(&mut source, 1_000)) > 1e-4, "the first clip never sounded");
+
+        let replacement =
+            scheduled_clip(vec![scheduled_note(67, 0.25, 0.25, 0.9)], 0.0, 2.0, false);
+        let mut prepared = PreparedSynthClips::build(
+            std::slice::from_ref(&replacement),
+            8_000,
+            1_000,
+            120.0f64.to_bits(),
+        );
+        // Marker: a fallback build would compute 8_000 here (2 beats at
+        // 8 kHz/120 bpm); only the prepared render carries this value, and
+        // its tempo matches, so no retune overwrites it.
+        prepared.renders[0].length_frames = 12_345;
+        plans
+            .send(TransportPlan {
+                clips: None,
+                master: None,
+                master_values: None,
+                drums: None,
+                synth: None,
+                synth_clips: Some(vec![replacement]),
+                sends: None,
+                prepared_drums: None,
+                prepared_synth_clips: Some(prepared),
+                prepared_clip_mixer: None,
+            })
+            .expect("send the prepared replacement");
+        let second = block_once(&mut source, 1_000);
+        assert!(peak(&second) > 1e-4, "the prepared replacement did not sound");
+        assert_eq!(
+            source.clip_renders[0].length_frames, 12_345,
+            "the renders were rebuilt at the edge instead of installing the prepared set"
+        );
+    }
+
+    #[test]
+    fn a_prepared_set_for_another_clip_plan_is_refused_and_the_plan_plays() {
+        let control = Arc::new(TransportControl::new(click_spec(120.0, 4, 0.0), 0, 0, 0));
+        let (plans, plans_rx) = std::sync::mpsc::channel();
+        let mut source = TransportSource::new(Arc::clone(&control)).with_plan_rx(plans_rx);
+        source.prepared(8_000, 1_000).expect("prepare");
+
+        let replacement =
+            scheduled_clip(vec![scheduled_note(60, 0.0, 0.25, 0.9)], 0.0, 1.0, false);
+        let other = scheduled_clip(vec![scheduled_note(67, 0.0, 0.25, 0.9)], 0.0, 1.0, false);
+        let prepared = PreparedSynthClips::build(
+            std::slice::from_ref(&other),
+            8_000,
+            1_000,
+            120.0f64.to_bits(),
+        );
+        plans
+            .send(TransportPlan {
+                clips: None,
+                master: None,
+                master_values: None,
+                drums: None,
+                synth: None,
+                synth_clips: Some(vec![replacement]),
+                sends: None,
+                prepared_drums: None,
+                prepared_synth_clips: Some(prepared),
+                prepared_clip_mixer: None,
+            })
+            .expect("send the mismatched prepared plan");
+        assert!(peak(&block_once(&mut source, 1_000)) > 1e-4, "the plan's clip never sounded");
+        assert_eq!(
+            source.clip_renders[0].clip.notes[0].note, 60,
+            "the prepared set for a different plan was installed"
+        );
+    }
+
+    #[test]
+    fn a_prepared_drum_machine_installs_and_plays_its_chart() {
+        let (plans, _, _, mut source) = app_transport(None, Vec::new(), Vec::new(), 1_000);
+        let chart = drum_chart(Kit::Acoustic, 4, true, &[(Voice::Kick, &[100, 0, 0, 0])]);
+        let mut prepared = PreparedDrumRender::build(&chart, 8_000, 1_000);
+        // Marker: alignment leaves `steps_played` alone, so the first block
+        // (one boundary, step 0) takes it from 41 to 42 only if this machine
+        // is the one installed; a fallback build starts at 0 and reaches 1.
+        prepared.render.steps_played = 41;
+        plans
+            .send(TransportPlan {
+                clips: None,
+                master: None,
+                master_values: None,
+                drums: Some(chart),
+                synth: None,
+                synth_clips: None,
+                sends: None,
+                prepared_drums: Some(prepared),
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
+            })
+            .expect("send the prepared chart");
+        let block = left_channel(&drum_block(&mut source, 1_000));
+        assert!(
+            first_audible(&block, 1e-6).is_some(),
+            "the prepared machine's kick never sounded"
+        );
+        let render = source.drum_render.as_ref().expect("a drum machine");
+        assert_eq!(render.machine.kit(), Some(Kit::Acoustic));
+        assert_eq!(render.steps_played, 42, "the machine was rebuilt at the edge");
+    }
+
+    #[test]
+    fn a_prepared_clip_mixer_installs_on_a_rebuild_plan() {
+        let (plans, _, mut source) = clip_transport_with_plan(Vec::new(), 8);
+        let replacement = clip(vec![1.0; 8], 0, 8, false);
+        let mut prepared = PreparedClipMixer::build(
+            std::slice::from_ref(&replacement),
+            8_000,
+            8,
+        );
+        // Marker: a fallback rebuild sizes one voice buffer per clip; the
+        // prepared set carries this extra one through assembly untouched.
+        prepared.voices.push(vec![0.0; 8]);
+        plans
+            .send(TransportPlan {
+                clips: Some(vec![replacement]),
+                master: None,
+                master_values: None,
+                drums: None,
+                synth: None,
+                synth_clips: None,
+                sends: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: Some(prepared),
+            })
+            .expect("send the prepared placement");
+        let out = block_once(&mut source, 8);
+        assert!(
+            (left_channel(&out)[0] - 1.0).abs() < 1e-6,
+            "the prepared clip did not sound hard left: {:?}",
+            left_channel(&out)
+        );
+        assert_eq!(
+            source.voices.len(),
+            2,
+            "the mixer was rebuilt at the edge instead of installing the prepared one"
+        );
+    }
+
+    #[test]
+    fn a_prepared_synth_installs_on_the_first_patch() {
+        let (plans, _, _, mut source) = app_transport(None, Vec::new(), Vec::new(), 256);
+        let patch = synth_patch_plan(4_000.0).patch.expect("a patch");
+        let mut prepared = Synth::new(patch, 8_000.0);
+        prepared.prepare(256);
+        // Marker: a voice already sounding in the prepared synth. No note
+        // edge is sent, so only an installed prepared synth can sound.
+        prepared.note_on(60, 0.9);
+        plans
+            .send(TransportPlan {
+                clips: None,
+                master: None,
+                master_values: None,
+                drums: None,
+                synth: Some(SynthPlan {
+                    patch: Some(patch),
+                    routing: None,
+                    prepared_synth: Some(prepared),
+                    prepared_routing: None,
+                }),
+                synth_clips: None,
+                sends: None,
+                prepared_drums: None,
+                prepared_synth_clips: None,
+                prepared_clip_mixer: None,
+            })
+            .expect("send the first patch");
+        let out = drum_block(&mut source, 256);
+        assert!(
+            peak(&out) > 1e-4,
+            "the prepared synth's voice never sounded: no install happened"
+        );
+        assert!(source.synth.is_some(), "no synth was installed");
     }
 }

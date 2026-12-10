@@ -43,10 +43,33 @@
 //! overflow (which drops the newest audio), the reader only reads while the
 //! ring has room; the pipe and ffmpeg's own writes then throttle. A reader that
 //! never gets room simply sleeps, and a stop wakes it by killing the child.
+//!
+//! # Dropping a clip is not the render thread's job
+//!
+//! [`StreamSource::finish`] kills the child, waits for it, and joins the
+//! reader: correct, but a thread join with a process wait inside it. When the
+//! transport replaces a clip mid-playback that drop used to land between two
+//! device blocks on the render thread, where a wedged decoder could overrun a
+//! 4 ms period. [`SourceReaper`] is the hand-off: the owner sends the source
+//! over a channel and the reaper thread drops it, so the join happens there.
+//!
+//! The one ordering question is whether a replacement decoder may start while
+//! the old one is still finishing. It may, and it already did: the socket
+//! builds the replacement clip (which spawns its `ffmpeg` and waits for its
+//! cushion) while the old clip is still playing on the render thread, so the
+//! two decoders overlapped before this reaper existed. Nothing load-bearing
+//! serialises them — `ffmpeg` opens the file read-only, writes no output
+//! file, takes no port and has no lock to take, and its stdout pipe is its
+//! own. The reaper only stretches that overlap by one kill/wait/join, which
+//! is bounded by the `SIGKILL` it sends first. The reaper is FIFO and
+//! single-threaded, so a burst of replacements finishes in the order they
+//! were retired; each finish is a kill followed by a reap, never a wait on a
+//! live decoder.
 
 use std::io::{ErrorKind, Read};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -277,6 +300,101 @@ impl Drop for StreamSource {
     }
 }
 
+/// A one-thread queue that drops what it is handed, off the handing thread.
+///
+/// [`SourceReaper::retire`] only sends: it never runs the item's `Drop`, so a
+/// drop that kills a process, waits for it and joins a reader (a
+/// [`StreamSource`]) costs the caller a channel send. The thread is spawned
+/// lazily on the first retire, so an owner that never retires anything runs no
+/// extra thread. Items drop in FIFO order on that thread.
+///
+/// Dropping the reaper closes the channel and joins the thread, so every
+/// queued item has finished dropping by the time the drop returns. That join
+/// is process teardown (a transport stopping), where blocking is acceptable;
+/// it must never be reached from a steady-state block.
+pub struct SourceReaper<T> {
+    tx: Option<Sender<T>>,
+    /// Held only until the lazy spawn; `None` once the thread owns it.
+    rx: Option<Receiver<T>>,
+    handle: Option<JoinHandle<()>>,
+}
+
+impl<T> SourceReaper<T> {
+    pub fn new() -> Self {
+        let (tx, rx) = channel();
+        SourceReaper {
+            tx: Some(tx),
+            rx: Some(rx),
+            handle: None,
+        }
+    }
+
+    /// Hand `item` to the reaper thread and return at once. `true` means the
+    /// reaper now owns it. `false` means the item was dropped here instead —
+    /// the thread could not spawn, or the channel is already closed — which
+    /// keeps the item's teardown correct at the price of doing it on this
+    /// thread; that path is a failed spawn, not a routine one.
+    pub fn retire(&mut self, mut item: T) -> bool
+    where
+        T: Send + 'static,
+    {
+        if self.handle.is_none() {
+            let Some(rx) = self.rx.take() else {
+                drop(item);
+                return false;
+            };
+            match thread::Builder::new()
+                .name("jawn-audio-reaper".to_string())
+                .spawn(move || {
+                    while let Ok(queued) = rx.recv() {
+                        drop(queued);
+                    }
+                }) {
+                Ok(handle) => self.handle = Some(handle),
+                Err(_) => {
+                    drop(item);
+                    return false;
+                }
+            }
+        }
+        let tx = match self.tx.as_ref() {
+            Some(tx) => tx,
+            None => {
+                drop(item);
+                return false;
+            }
+        };
+        match tx.send(item) {
+            Ok(()) => true,
+            Err(error) => {
+                // The receiver is gone (the thread ended); the send hands the
+                // item back, so drop it here rather than lose it silently.
+                item = error.0;
+                drop(item);
+                false
+            }
+        }
+    }
+}
+
+impl<T> Default for SourceReaper<T> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<T> Drop for SourceReaper<T> {
+    fn drop(&mut self) {
+        // Closing the sender is the thread's exit signal: it drains what is
+        // queued, sees the channel close, and returns for the join.
+        self.tx.take();
+        self.rx.take();
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Read `s16le` stereo from `reader` into `producer` until EOF or `stop`.
 ///
 /// Returns `true` on the pipe's own end, `false` when `stop` asked it to finish.
@@ -391,6 +509,79 @@ mod tests {
         assert_eq!(consumer.pop(&mut out), 1);
         assert!((out[0] - 0.125).abs() < 1e-6);
         assert!((out[1] + 0.125).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_retired_item_drops_on_the_reaper_thread_without_blocking_the_caller() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc::{channel, Receiver, Sender};
+
+        // A stand-in for a StreamSource whose finish wedges: its Drop reports
+        // the thread it runs on, signals that it started, then blocks until
+        // the test releases it. Retiring it must return anyway — the retire
+        // below only completes (program order) before the release is sent,
+        // which is what keeps a wedged finish off the evidence thread.
+        struct Wedged {
+            entered: Sender<()>,
+            release: Receiver<()>,
+            dropped_on: Arc<Mutex<Option<thread::ThreadId>>>,
+            finished: Arc<AtomicUsize>,
+        }
+        impl Drop for Wedged {
+            fn drop(&mut self) {
+                *self
+                    .dropped_on
+                    .lock()
+                    .unwrap_or_else(|poison| poison.into_inner()) =
+                    Some(thread::current().id());
+                let _ = self.entered.send(());
+                let _ = self.release.recv();
+                self.finished.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let (entered_tx, entered_rx) = channel();
+        let (release_tx, release_rx) = channel();
+        let dropped_on = Arc::new(Mutex::new(None));
+        let finished = Arc::new(AtomicUsize::new(0));
+        let caller = thread::current().id();
+        let mut reaper = SourceReaper::new();
+        assert!(
+            reaper.retire(Wedged {
+                entered: entered_tx,
+                release: release_rx,
+                dropped_on: Arc::clone(&dropped_on),
+                finished: Arc::clone(&finished),
+            }),
+            "the reaper took the item"
+        );
+        entered_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the reaper started the wedged drop");
+        let on = *dropped_on
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let on = on.expect("the wedged drop recorded its thread");
+        assert_ne!(on, caller, "the drop ran on the retiring thread");
+        assert_eq!(
+            finished.load(Ordering::SeqCst),
+            0,
+            "the wedged drop finished before its release"
+        );
+
+        release_tx.send(()).expect("release the wedged drop");
+        drop(reaper);
+        assert_eq!(
+            finished.load(Ordering::SeqCst),
+            1,
+            "dropping the reaper returned before the queued drop finished"
+        );
+    }
+
+    #[test]
+    fn a_reaper_that_never_retires_spawns_no_thread_and_drops_cleanly() {
+        let reaper: SourceReaper<StreamSource> = SourceReaper::new();
+        drop(reaper);
     }
 
     #[test]
