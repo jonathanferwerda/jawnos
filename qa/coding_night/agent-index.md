@@ -81,7 +81,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-66 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+67 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
 - agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
 - agent_run (16): id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
 - agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
@@ -143,6 +143,7 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 - tickets (30): uuid, warranty, name, projects, accounts, timestamp, server_time, url, image, privilege, status, verification, duration, app, password, browser_tab_id, project, port, ip, secret, nic, suds, debriefer, approval_rating, information, ost, access_log, person_uuid, peer_signatorial, crest_uuid
 - tunnels (19): server_time, ost, device, timestamp, ip, in_port, out_port, name, warranty, priority, status, process_id, signatorial, direction, uuid, batch_uuid, domain, host, failures
 - usage_sessions (13): uuid, device, kind, key_name, started_at, ended_at, idle_ms, source, hostname, title, url, server_time, ost
+- voice_profile (11): uuid, person_uuid, embedding, dim, model, mic, source, created, timestamp, server_time, ost
 - warehouse (19): timestamp, server_time, item, model, options, uuid, ost, device, quantity, unit, data, serial_number, batch_uuid, app_uuid, place, type, project, account, warranty
 - websites (9): url, content, illegal_content, app, internal_url, server_time, warranty, uuid, ost
 - websocket_messages (13): timestamp, server_time, message, destination, origin, status, app, environment, sent_count, uuid, tally, ost, patience
@@ -164,7 +165,7 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 ## helpers
 
 789 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4254 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+4271 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

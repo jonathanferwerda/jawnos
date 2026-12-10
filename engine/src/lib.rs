@@ -42,6 +42,9 @@ pub mod reverb;
 pub mod roundtrip;
 pub mod sender;
 pub mod session;
+// The pure comparison maths for a speaker match. Always compiled: it needs no
+// C library, so the default suite tests it (docs/voice-speaker.md).
+pub mod speaker_math;
 pub mod stream;
 pub mod stream_clip;
 pub mod uplink;
@@ -60,6 +63,10 @@ pub mod oboe_device;
 // (docs/engine-asr.md).
 #[cfg(feature = "sherpa")]
 pub mod sherpa;
+// Speaker embeddings through the same prebuilt sherpa-onnx C API. Off by
+// default for the same reason: only `jawn-speaker` links it (docs/voice-speaker.md).
+#[cfg(feature = "sherpa")]
+pub mod speaker;
 
 pub use auth::{mac_tag, tags_match, MAC_LEN};
 pub use backends::{availability, Availability, BackendKind, RunReport};
