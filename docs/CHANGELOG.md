@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5110 - office: Present-mode keys work at document level (focus survives re-render)
 - v0.1.5109 - ledger: bump the tool count for ripgrep
 - ledger: declare ripgrep, added deliberately in v0.1.5105
 - voice: cut BLE prompt latency (parts, framer flush, WiFi proof)

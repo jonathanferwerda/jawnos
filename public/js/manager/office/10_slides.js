@@ -2242,7 +2242,9 @@ $(document).on('input', '#office_slides_mount textarea.office_slides_title, #off
 	}
 });
 
-$(document).on('keydown', '#office_slides_mount', function(e) {
+// Document-level while presenting: re-rendering the mount drops focus to
+// the body, so mount-scoped keys would go dead after the first slide change.
+$(document).on('keydown', function(e) {
 	var state = officeSlidesEdit;
 	if (!state || !state.presenting) { return; }
 	if (e.key === 'Escape' || e.keyCode === 27) {
