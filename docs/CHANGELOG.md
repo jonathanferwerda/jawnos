@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5102 - guide: answer the current volume and voice, and land hallucinated apps on their capability
 - v0.1.5101 - audio: guard the deck uplink rate and re-feed ASR lead silence
 - v0.1.5100 - office: grouped shapes drag individually, and the slide rail becomes a strip on phones
 - v0.1.5099 - thejawn slice 10: edge-aware bubble input, double-click talks, breath-proof voice retrieval

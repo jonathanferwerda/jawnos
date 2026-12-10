@@ -524,6 +524,22 @@ sub guide_resolve_action {
 		$out{'app'} = $app if defined $app && !ref $app && length "$app";
 		return \%out;
 	}
+	# The model sometimes names a capability's verb under an app that does
+	# not carry it ({app:"settings", do:"setting_read"} for the configure
+	# capability): that shape only fails closed. When the do it named
+	# belongs to exactly one app in the registry, that app is what it
+	# meant; a do several apps carry stays as written and fails closed.
+	if ($a eq 'app' && length($action->{'app'} // '') && length($action->{'do'} // '')) {
+		my %owner;
+		my $fallback_rows = \@gb::app_actions_fallback;
+		my $runtime_rows = \@gb::app_actions;
+		foreach my $row (@{$fallback_rows}, @{$runtime_rows}) {
+			next unless ref $row eq 'HASH' && ($row->{'do'} // '') eq $action->{'do'};
+			$owner{ $row->{'app'} } = 1 if length($row->{'app'} // '');
+		}
+		my @owners = keys %owner;
+		$action->{'app'} = $owners[0] if @owners == 1;
+	}
 	my %needs = map { $_ => 1 } qw/open_app update stop delete/;
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;

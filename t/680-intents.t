@@ -183,6 +183,12 @@ subs::db_query('delete from guide_turn');
 		'"whole house" moves every room');
 	is(help::media_intent_plan('set the volume to 3'), undef,
 		'an out-of-range level stays with the model');
+	is_deeply(help::media_intent_plan('what is the currently volume?'),
+		{ action => 'app', app => 'sound', do => 'volume', final => 1 },
+		'a current-volume question reads the volume capability');
+	is_deeply(help::media_intent_plan('what volume am I at?'),
+		{ action => 'app', app => 'sound', do => 'volume', final => 1 },
+		'...in the at shape too');
 }
 
 # ---- completion acknowledgments --------------------------------------------
@@ -329,6 +335,12 @@ subs::db_query('delete from guide_turn');
 			params => { action => 'play' } }),
 		{ action => 'app', app => 'music', do => 'transport', params => { action => 'play' } },
 		'another app do is untouched');
+	is_deeply(
+		subs::guide_resolve_action({ action => 'app', app => 'settings', do => 'setting_read',
+			params => { app => 'music', setting => 'volume' } }),
+		{ action => 'app', app => 'configure', do => 'setting_read',
+			params => { app => 'music', setting => 'volume' } },
+		'a do only one app carries lands on that app, not a hallucinated one');
 }
 
 # ---- birthdays: the seed config, the count, and the save --------------------
@@ -436,6 +448,12 @@ subs::db_query('delete from guide_turn');
 	is($got && $got->{'value'}, 'piper-jonathan', 'use the X voice reads too');
 	is(help::speech_voice_plan('use the health window'), undef,
 		'a use that names no held voice stays with the model');
+	$got = help::speech_voice_plan('what tts voice am I using?');
+	is($got && $got->{'action'}, 'say', 'the current-voice question is answered straight');
+	is($got && $got->{'text'}, 'You are using LibriTTS-R - US. Fallback is Alba - UK female.',
+		'...naming the pick and the fallback, no panel opened');
+	$got = help::speech_voice_plan('which voice are you using?');
+	like($got && $got->{'text'}, qr/^You are using LibriTTS-R/, 'the which-voice shape reads too');
 }
 
 # A general analytical question never takes the timeofday-only branch.

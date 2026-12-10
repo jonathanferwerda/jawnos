@@ -3367,6 +3367,14 @@ sub _volume_intent_plan {
 	return undef unless defined $norm && length $norm;
 	my $target = ($norm =~ /(?<![a-z0-9])(?:house|whole\s+house)(?![a-z0-9])/) ? 'all' : 'self';
 	my $sound = { action => 'app', app => 'sound', do => 'set_volume', final => 1 };
+	# "what is the currently volume?", "what volume am I at": the read
+	# capability, answered here so the model cannot invent an app for it
+	# (it tried {app:settings, do:setting_read} and failed closed).
+	if ($norm =~ /(?<![a-z0-9])what\s+(?:is\s+)?(?:the\s+)?(?:currently\s+|current\s+)?volume\b/
+		|| $norm =~ /(?<![a-z0-9])how\s+loud\s+(?:is\s+it|am\s+i)\b/
+		|| $norm =~ /(?<![a-z0-9])volume\s+(?:level|at)\b/) {
+		return { action => 'app', app => 'sound', do => 'volume', final => 1 };
+	}
 	# Absolute levels come first so "up to 43%" is not read as "up by 10". Each
 	# regex is checked in order; the first that names a level wins.
 	foreach my $re (
@@ -3462,6 +3470,39 @@ sub speech_voice_plan {
 		}
 		return { action => 'say', final => 1, text => $text };
 	};
+	# "what tts voice am I using?", "which voice are you using?": the current
+	# pick, said straight. Without this shape the model filed a tool request
+	# for a binding instead of reading the setting it already could.
+	if ($norm =~ /(?<![a-z0-9])what\s+(?:tts\s+)?voice\s+(?:am\s+i\s+using|are\s+you\s+using|is\s+(?:the\s+)?house\s+using)\b/
+		|| $norm =~ /(?<![a-z0-9])which\s+(?:tts\s+)?voice\s+(?:am\s+i\s+using|are\s+you\s+using)\b/) {
+		my $current = eval { &subs::misc_setting('say_voice') };
+		my $label;
+		if (defined $current && length $current) {
+			my ($mine) = grep { ($_->{'value'} // '') eq $current } @voices;
+			$label = $mine->{'label'} if ref $mine eq 'HASH';
+			if (!defined $label) {
+				my $spec = eval { &subs::say_voice_spec($current) };
+				$label = $spec->{'label'} if ref $spec eq 'HASH' && length($spec->{'label'} // '');
+			}
+			$label = $current unless defined $label;
+		}
+		my $text;
+		if (defined $label) {
+			$text = 'You are using ' . $label . '.';
+		}
+		else {
+			my $default = eval { &subs::say_default_voice() } || '';
+			my ($mine) = grep { ($_->{'value'} // '') eq $default } @voices;
+			$text = 'No speech voice is set; the default is '
+				. (ref $mine eq 'HASH' ? $mine->{'label'} : 'the house default') . '.';
+		}
+		my $fallback = eval { &subs::misc_setting('say_voice_fallback') };
+		if (defined $fallback && length $fallback) {
+			my ($backup) = grep { ($_->{'value'} // '') eq $fallback } @voices;
+			$text .= ' Fallback is ' . $backup->{'label'} . '.' if ref $backup eq 'HASH';
+		}
+		return { action => 'say', final => 1, text => $text };
+	}
 	# "what other voices can I choose?", "which voices are there?" read the
 	# list. The model answered these with "I don't have a way to list the
 	# models" although the list is one call away.
