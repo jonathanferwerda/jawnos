@@ -998,6 +998,65 @@ push @gb::app_actions_fallback, (
 		},
 	},
 	{
+		# One rostered Misc panel setting (subs::misc_setting_roster), written
+		# through the panel's own route. The deterministic intent in help.pl
+		# validates exact shapes server-side with no confirmation; this row is
+		# the model path when the Guide is scoped to Configure, so it carries
+		# the roster in its setting prose (t/780 pins that copy to the roster)
+		# and the normal write confirm. There is no read row: no JSON route
+		# exposes subs::misc_setting's signatorial/class/all cascade (the
+		# setting_grabber route reads the class row only and the list page is
+		# HTML the executor cannot speak), so reads stay with the intent.
+		app => 'configure', do => 'set_misc_setting', kind => 'write',
+		method => 'post', route => '/manager/configure/misc_setting',
+		params => {
+			setting => 'one of the rostered Misc settings: language (Language); title_font (Font); corner_radius (Corner Radius); window_effects (Window Effects); indexed_windows (Indexed Windows); texture (Texture); icon_set (Icon Set); cursor_set (Cursor Set); cursor_size (Cursor Size); start_menu_icon (Start Button); photo_size (Photo Size); scan_size (Scan Size); thumbnail_size (Thumbnail Size); dock_position (Dock Position); taskbar_position (Taskbar Position); search_placement (Search Bar); dock_icons (Dock Icons); dock_transparent (Transparent Dock); dock_windows (Open Windows on Dock); clock_format (Clock Format); taskbar_height (Taskbar Height); navbar_height (Navbar Height); window_border (Window Border); button_border (Button Border); clothesline_height (Clothesline Height); say_prosody (Voice Mood) (required)',
+			value   => 'the value for that setting: a held option word for a select setting, or a number in its range for a range setting (required)',
+			device  => 'computer, server or mobile for this machine (also writes this machine own row), or all for every machine; language takes all (required)',
+		},
+		required => {
+			setting => 'the Misc setting name',
+			value   => 'the value for it',
+			device  => 'the machine kind (computer, server, mobile) or all',
+		},
+		confirm => 'I can set that Misc setting. Confirm it and I will.',
+		desc => 'set a Misc panel setting on Configure',
+		speech => sub {
+			my ($d, $p) = @_;
+			my $row = {};
+			if (ref $d eq 'ARRAY' && @{$d}) {
+				$row = $d->[-1] if ref $d->[-1] eq 'HASH';
+			}
+			elsif (ref $d eq 'HASH') {
+				$row = $d;
+			}
+			$p = {} unless ref $p eq 'HASH';
+			my $setting = length($p->{'setting'} // '') ? $p->{'setting'} : ($row->{'setting'} // '');
+			my $value = length($p->{'value'} // '') ? $p->{'value'} : ($row->{'value'} // '');
+			my $label = $setting;
+			$label =~ s/_/ /g;
+			$label = ucfirst $label;
+			my $shown = $value;
+			my $roster = eval { &subs::misc_setting_roster() };
+			if (ref $roster eq 'ARRAY') {
+				foreach my $e (@{$roster}) {
+					next unless ref $e eq 'HASH' && ($e->{'setting'} // '') eq $setting;
+					$label = $e->{'label'} if length($e->{'label'} // '');
+					if (($e->{'kind'} // '') eq 'select' && length($value // '')) {
+						foreach my $o (@{ ref $e->{'options'} eq 'ARRAY' ? $e->{'options'} : [] }) {
+							next unless ref $o eq 'HASH' && defined $o->{'value'} && $o->{'value'} eq $value;
+							$shown = $o->{'label'} if length($o->{'label'} // '');
+							last;
+						}
+					}
+					last;
+				}
+			}
+			return $label . ' could not be set.' unless length $setting;
+			return $label . ' set to ' . (length($shown // '') ? $shown : '(blank)') . '.';
+		},
+	},
+	{
 		app => 'security', do => 'restart', kind => 'write',
 		method => 'post', route => '/manager/president/restart',
 		params => { json => '1 to answer with JSON instead of plain text' },

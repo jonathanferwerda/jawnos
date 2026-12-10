@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Misc.pm lib/JawnOS/Domain/Loader.pm perl/help.pl lib/JawnOS/Controller/manager_help.pm templates/configure/misc_setting_list.html.ep
+# tests-for: lib/JawnOS/Domain/Misc.pm lib/JawnOS/Domain/Loader.pm perl/help.pl lib/JawnOS/Controller/manager_help.pm templates/configure/misc_setting_list.html.ep perl/gb/11_voice_actions_system.pl perl/gb/app_actions.jawncode t/fixtures/jawncode-app-actions.json
 # covers:    misc_setting_roster (subs::misc_setting_roster in Domain/Misc.pm,
 #           mapped in Domain/Loader.pm) declares the Misc panel's select and
 #           range settings with their options from the template's own sources;
@@ -11,7 +11,14 @@
 #           on-step number, answering with the valid choices instead of a
 #           guessed write. The act controller (action_34818) writes a valid
 #           plan through setting_setter on the signatorial/'all' row per scope
-#           and answers as a final intent say.
+#           and answers as a final intent say. The Guide model path is the
+#           configure/set_misc_setting app action (perl/gb/11_voice_actions_system.pl,
+#           emitted to perl/gb/app_actions.jawncode): its setting slot prose
+#           enumerates the roster, pinned below in the source, the fallback
+#           row and the fixture, so a roster setting added without the
+#           capability (or vice versa) fails here. There is no read
+#           capability: no JSON route exposes the misc_setting cascade, so
+#           reads stay with the intent (TODO below).
 
 use strict;
 use warnings;
@@ -24,6 +31,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(encode_json);
+use JSON::PP ();
 use JawnOSTest;
 
 require './perl/help.pl';
@@ -401,6 +409,99 @@ sub act_misc {
 		'an invalid value is refused in words');
 	ok(!$saved, 'an invalid value writes nothing');
 	is($calls, 0, 'the model is not called for the refusal');
+}
+
+# ---- the jawncode capability: roster <-> declaration drift -------------------
+{
+	my $source_text = read_file(root() . '/perl/gb/app_actions.jawncode');
+	my ($form) = $source_text =~ /(\(define-capability \(configure_set_misc_setting\)\n.*?\n\))\n/s;
+	ok($form, 'app_actions.jawncode declares configure_set_misc_setting');
+	my ($setting_desc) = defined $form ? ($form =~ /\(setting string "([^"]*)" required/) : ();
+	ok(defined $setting_desc && length $setting_desc, 'its setting slot carries prose');
+	$setting_desc //= '';
+	my %enum;
+	while ($setting_desc =~ /([a-z][a-z0-9_]*) \(([^)]+)\)/g) {
+		$enum{$1} = $2;
+	}
+	is_deeply([sort keys %enum], [sort keys %by_setting],
+		'the setting slot enumerates exactly the roster settings')
+		or diag('enumerated but not rostered: '
+			. join(', ', grep { !$by_setting{$_} } sort keys %enum));
+	my @label_mismatch = grep { ($enum{$_} // '') ne ($by_setting{$_}{'label'} // '') }
+		sort keys %by_setting;
+	is_deeply(\@label_mismatch, [], 'the setting slot labels match the roster labels')
+		or diag('label mismatch: ' . join(', ', @label_mismatch));
+	like($form // '', qr/\(route "\/manager\/configure\/misc_setting"\)/,
+		'the capability posts to the Misc panel route');
+	like($form // '', qr/\(method "post"\)/, 'and it posts');
+	like($form // '', qr/\(confirm "I can set that Misc setting\. Confirm it and I will\."\)/,
+		'the write carries its confirm line');
+	like($form // '', qr/\(does \(app "configure" "set_misc_setting" \(device \$device\) \(setting \$setting\) \(value \$value\)\)\)/,
+		'the capability calls configure/set_misc_setting with device, setting and value');
+
+	# The pinned fixture carries the same declaration.
+	my $fixture_bytes = read_file(root() . '/t/fixtures/jawncode-app-actions.json');
+	my $fixture = eval { JSON::PP->new->decode($fixture_bytes) };
+	ok(ref $fixture eq 'HASH', 'the app-action fixture decodes') or diag("fixture error: $@");
+	my ($record) = grep { ref $_ eq 'HASH' && ($_->{'name'} // '') eq 'configure_set_misc_setting' }
+		@{ ref $fixture eq 'HASH' ? ($fixture->{'app_actions'} || []) : [] };
+	ok($record, 'the app-action fixture holds configure_set_misc_setting');
+	is($record && $record->{'app'}, 'configure', 'and it is the configure app');
+	is($record && $record->{'do'}, 'set_misc_setting', 'and the set_misc_setting action');
+	my @missing_from_fixture = grep { index($record->{'source'} // '', $_) < 0 }
+		sort keys %by_setting;
+	is_deeply(\@missing_from_fixture, [],
+		'the fixture source enumerates every roster setting')
+		or diag('missing from the fixture: ' . join(', ', @missing_from_fixture));
+
+	# The hand-written fallback row is the emitter's other side of the pin.
+	my ($fb) = grep { ref $_ eq 'HASH'
+			&& ($_->{'app'} // '') eq 'configure'
+			&& ($_->{'do'} // '') eq 'set_misc_setting' }
+		@gb::app_actions_fallback;
+	ok($fb, 'the hand-written fallback holds configure/set_misc_setting');
+	is($fb && $fb->{'kind'}, 'write', 'the fallback row is a write');
+	is($fb && $fb->{'method'}, 'post', 'the fallback row posts');
+	is($fb && $fb->{'route'}, '/manager/configure/misc_setting', 'to the Misc panel route');
+	is_deeply([sort keys %{ $fb ? ($fb->{'required'} || {}) : {} }],
+		[qw(device setting value)], 'the fallback requires setting, value and device');
+	ok($fb && ref $fb->{'speech'} eq 'CODE', 'the fallback carries the speech coderef');
+	my %fb_enum;
+	while (($fb->{'params'}{'setting'} // '') =~ /([a-z][a-z0-9_]*) \(([^)]+)\)/g) {
+		$fb_enum{$1} = $2;
+	}
+	is_deeply([sort keys %fb_enum], [sort keys %by_setting],
+		'the fallback setting prose enumerates exactly the roster settings');
+
+	# The speech coderef speaks the routed answer by its roster label.
+	my $speech = $fb && ref $fb->{'speech'} eq 'CODE' ? $fb->{'speech'} : undef;
+	is($speech && $speech->([ { setting => 'language', value => 'de' } ],
+			{ setting => 'language', value => 'de' }),
+		'Language set to German.', 'the speech names a language by its name');
+	is($speech && $speech->([ { setting => 'cursor_size', value => '40' } ],
+			{ setting => 'cursor_size', value => '40' }),
+		'Cursor Size set to 40.', 'the speech names a range value');
+	like($speech && $speech->([], {}) || '', qr/could not be set/,
+		'an empty answer is spoken as a refusal, not a set');
+
+	# Reads stay with the deterministic intent: no JSON route exposes the
+	# subs::misc_setting cascade the intent reads through (signatorial, then
+	# class, then 'all'). GET /manager/setting_grabber
+	# (manager_misc13.pm action_45278) never passes a device, so it reads the
+	# class row only and misses both the signatorial writes above and the
+	# house-wide language; GET /manager/configure/misc_setting_list
+	# (manager_configure.pm action_9391) renders HTML the app-action
+	# executor refuses (Part29 app_action_execute wants JSON), and POST
+	# /manager/configure/misc_setting is a write. A JSON read route over
+	# subs::misc_setting would unblock a configure/misc_setting read row.
+	{
+		local $TODO = 'read capability blocked: no JSON route over subs::misc_setting (see manager_misc13.pm action_45278, manager_configure.pm action_9391 in this file)';
+		ok(scalar grep { ref $_ eq 'HASH'
+				&& ($_->{'app'} // '') eq 'configure'
+				&& ($_->{'do'} // '') eq 'misc_setting' }
+			@gb::app_actions_fallback,
+			'a configure/misc_setting read capability exists');
+	}
 }
 
 done_testing();

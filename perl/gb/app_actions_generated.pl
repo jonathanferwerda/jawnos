@@ -2107,6 +2107,26 @@ our @app_actions_generated = (
 		speaks => 1,
 	},
 	{
+		app => 'configure',
+		do => 'set_misc_setting',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/configure/misc_setting',
+		desc => 'set a Misc panel setting on Configure',
+		params => {
+			'device' => 'computer, server or mobile for this machine (also writes this machine own row), or all for every machine; language takes all (required)',
+			'setting' => 'one of the rostered Misc settings: language (Language); title_font (Font); corner_radius (Corner Radius); window_effects (Window Effects); indexed_windows (Indexed Windows); texture (Texture); icon_set (Icon Set); cursor_set (Cursor Set); cursor_size (Cursor Size); start_menu_icon (Start Button); photo_size (Photo Size); scan_size (Scan Size); thumbnail_size (Thumbnail Size); dock_position (Dock Position); taskbar_position (Taskbar Position); search_placement (Search Bar); dock_icons (Dock Icons); dock_transparent (Transparent Dock); dock_windows (Open Windows on Dock); clock_format (Clock Format); taskbar_height (Taskbar Height); navbar_height (Navbar Height); window_border (Window Border); button_border (Button Border); clothesline_height (Clothesline Height); say_prosody (Voice Mood) (required)',
+			'value' => 'the value for that setting: a held option word for a select setting, or a number in its range for a range setting (required)',
+		},
+		required => {
+			'device' => 'the machine kind (computer, server, mobile) or all',
+			'setting' => 'the Misc setting name',
+			'value' => 'the value for it',
+		},
+		confirm => 'I can set that Misc setting. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
 		app => 'security',
 		do => 'restart',
 		kind => 'write',
