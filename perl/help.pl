@@ -3507,12 +3507,11 @@ sub media_intent_plan {
 	if ($norm =~ /\Awhere am i(?: now)?\z/) {
 		return { action => 'travel', mode => 'where', when => 'now', final => 1 };
 	}
-	# "what was the last thing I watched in Music?": the media last read, not
-	# a surrender ("I don't have a record") or a repeat of the last answer.
-	if ($norm =~ /(?<![a-z0-9])(?:last|latest)\s+(?:thing\s+)?(?:i\s+)?(?:watched|played|heard|listened\s+to)\b.*\bmusic\b/
-		|| $norm =~ /\bmusic\b.*\b(?:last|latest)\s+(?:thing\s+)?(?:i\s+)?(?:watched|played|heard)\b/) {
-		return { action => 'media', mode => 'last', final => 1 };
-	}
+	# NOTE: no last-watched intent here, deliberately. The media route's
+	# mode=last means PLAY the last episode of a scoped show
+	# (MediaVoice::_media_last_answer), not "tell me what I last watched" -
+	# wiring a question to it would start playback unprompted. A true
+	# last-played read needs play-history state shaped as a read first.
 	my $transport = _media_transport_intent($norm);
 	return $transport if $transport;
 	my $seek = _media_seek_intent($norm, $question);
