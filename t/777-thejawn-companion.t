@@ -86,6 +86,9 @@ like($companion, qr/^function thejawnCompanionGazeIdle\s*\(/m, 'a still pointer 
 like($companion, qr/^function thejawnCompanionNear\s*\(/m, 'the shake is judged near him, not only on top of him');
 like($companion, qr/^function thejawnCompanionRefreshAttentive\s*\(/m, 'hover or an open bubble suspends the idle repertoire');
 like($companion, qr/state\.opts\.attentive/, 'the idle repertoire listens to attentiveness');
+like($companion, qr/^function thejawnCompanionNoteActivity\s*\(/m, 'screen input re-anchors the idle clock');
+like($companion, qr/state\.opts\.idleBase/, 'the face waits for an idle screen before acting');
+like($companion, qr/keydown pointerdown wheel touchstart input/, 'keys, wheel and touch count as screen activity');
 like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the keyboard');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
 

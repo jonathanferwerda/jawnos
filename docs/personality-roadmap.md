@@ -167,14 +167,15 @@ mouth aperture), `attention` (gaze target, head tilt), plus `posture` (tilt, squ
 | focused | narrowed | flat | minimal motion |
 | playful | one squint | lopsided | tilt, bob |
 
-**Idle life.** Blink on a 3–7 s jitter, breathe at ~0.25 Hz (±1–2% scale), drift the gaze, and
-every 20 seconds play one short act from a fixed repertoire — look around, stretch, yawn, wink,
-dance, close his eyes for a while — suspended while he is hovered, dragged or holding a bubble.
-Acts last 3.5 seconds; a doze lasts six. Between acts his mouth rests shut on its own slow cycle,
-and a doze shuts it with his eyes. A hover eases to curious and raises a pair of arms; a pointer
-still for 2.5 seconds glides the gaze back to centre, at the person, slower than it followed. The
-body is shaded and grounded so it reads as a rounded object. Honour `prefers-reduced-motion`: still
-moods, no bob, no acts, no shake.
+**Idle life.** Blink on a 3–7 s jitter, breathe at ~0.25 Hz (±1–2% scale) and drift the gaze. Once
+the screen has had no pointer, key, wheel or touch input for **30 seconds**, he starts his idle
+repertoire: one short act every 20 seconds — look around, stretch, yawn, wink, dance, close his eyes
+for a while — suspended while hovered, dragged or holding a bubble, and stopped at once by any
+input. Acts last 3.5 seconds; a doze lasts six. Between acts his mouth rests shut on its own slow
+cycle, and a doze shuts it with his eyes. A hover eases to curious and raises a pair of arms; a
+pointer still for 2.5 seconds glides the gaze back to centre, at the person, slower than it
+followed. The body is shaded and grounded so it reads as a rounded object. Honour
+`prefers-reduced-motion`: still moods, no bob, no acts, no shake.
 
 **Inputs.** The persona's own expressed mood (below), conversation events (a landing action, a
 refusal, a greeting), the person's affect from the existing prosody/mood reading used as a *gentle
@@ -739,8 +740,12 @@ snapping a pose on.
 **He has a life.** Outside hover, drag and an open bubble, `thejawnFaceState` plays a deterministic
 idle repertoire — look around, stretch, yawn, wink, dance, doze — one act every 20 seconds for
 3.5 seconds (a doze runs six), driven by the slot number alone (no `Math.random`, so a test finds
-every act). Between acts his mouth rests shut on a slower cycle, and a doze shuts it with his eyes.
-`opts.attentive` suspends the repertoire while the person is with him.
+every act). The floating companion passes `opts.idleBase`, the mount-clock time of the last pointer,
+key, wheel or touch event; nothing acts (and the mouth stays as it was) until 30 quiet seconds have
+passed, and the act clock then starts at zero so the first act lands on a quiet beat. Any input
+re-anchors that clock and stops an act at once. Between acts his mouth rests shut on a slower
+cycle, and a doze shuts it with his eyes. `opts.attentive` also suspends the repertoire while the
+person is with him.
 
 **He looks back.** A still pointer for 2.5 seconds glides the gaze back to centre. Following the
 pointer and returning to the person use different easing steps, so the return is a visible glance

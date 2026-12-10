@@ -440,6 +440,26 @@ function thejawnCompanionRefreshAttentive() {
 		thejawnCompanionHovering || !!(bubble.length && !bubble.attr('hidden')));
 }
 
+/* The screen's last input. The face's idle clock is re-anchored here, so the
+   repertoire (and the resting mouth) waits for 30 seconds without a pointer,
+   key, wheel or touch event; persona_face.js owns that threshold. */
+function thejawnCompanionFaceNow(state) {
+	var now = (typeof performance !== 'undefined' && performance.now)
+		? performance.now() / 1000 : Date.now() / 1000;
+	var start = Number(state && state.start);
+	return isFinite(start) ? now - start : 0;
+}
+
+function thejawnCompanionNoteActivity() {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	var svg = el.find('svg')[0];
+	var state = svg && svg.__thejawnFace;
+	if (!state) { return; }
+	state.opts = state.opts || {};
+	state.opts.idleBase = thejawnCompanionFaceNow(state);
+}
+
 /* The double-click opens the associate in conversation mode — the same
    panel the taskbar button and the window ? open, mic live and reopening
    after each answer. No second chat backend, no second voice. */
@@ -1110,6 +1130,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionJitter = 0;
 		thejawnCompanionRestore(el);
 		thejawnCompanionRefreshAttentive();
+		thejawnCompanionNoteActivity();
 		thejawnBubbleStart();
 		thejawnCompanionAvoidStart();
 		thejawnCompanionAvoid();
@@ -1202,8 +1223,16 @@ function thejawnCompanionReflow() {
 }
 
 /* The eyes follow the pointer anywhere on the desktop, and a shake near him is
-   counted here. One listener, armed once with the module. */
-$(document).on('pointermove', function (e) { thejawnCompanionTrackPointer(e); });
+   counted here. Any pointer, key, wheel or touch input also re-anchors the idle
+   clock, so the repertoire waits for 30 quiet seconds. One arming with the
+   module. */
+$(document).on('pointermove', function (e) {
+	thejawnCompanionNoteActivity();
+	thejawnCompanionTrackPointer(e);
+});
+$(document).on('keydown pointerdown wheel touchstart input', function () {
+	thejawnCompanionNoteActivity();
+});
 $(window).on('resize', thejawnCompanionReflow);
 $(window).on('orientationchange', thejawnCompanionReflow);
 if (typeof window !== 'undefined' && window.visualViewport && window.visualViewport.addEventListener) {

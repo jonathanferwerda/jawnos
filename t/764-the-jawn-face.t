@@ -222,6 +222,15 @@ check(state('calm', 9, { attentive: true }).act === '', 'a hovered face keeps st
 check(state('calm', 9, { attentive: true }).mouthClose === 0, 'a hovered face keeps its mouth as it was');
 check(state('calm', 9, { reducedMotion: true }).act === '', 'reduced motion suppresses the idle acts');
 
+/* the floating companion passes idleBase: nothing acts until the screen has
+   been quiet for 30 seconds, then the act clock starts from zero */
+check(state('calm', 20, { idleBase: 0 }).act === '', 'acts wait for 30 seconds of screen idleness');
+check(state('calm', 20, { idleBase: 0 }).mouthClose === 0, 'the resting mouth waits for the screen to be idle');
+check(state('calm', 29, { idleBase: 0 }).act === '', 'twenty-nine quiet seconds is not enough');
+check(state('calm', 40, { idleBase: 0 }).act !== '', 'an act begins once the screen has been idle past the threshold');
+check(state('calm', 100, { idleBase: 90 }).act === '', 'a fresh input event re-anchors the idle clock');
+check(state('calm', 100, { idleBase: 90 }).mouthClose === 0, 'a fresh input also keeps the mouth from resting');
+
 /* the curious face opens its arms; the resting face keeps them down */
 check(state('curious', 0, { reducedMotion: true }).arms > 0.5, 'curious raises the arms');
 check(state('calm', 0, { reducedMotion: true }).arms === 0, 'calm keeps the arms down');

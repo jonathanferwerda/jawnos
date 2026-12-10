@@ -214,6 +214,12 @@ var THEJAWN_FACE_ACT_SLOT = 20;
 var THEJAWN_FACE_ACT_START = 7;
 var THEJAWN_FACE_ACT_LENGTH = 3.5;
 
+/* A host that wants the repertoire to wait for real idleness passes
+   opts.idleBase, the t at which the screen last saw input. Nothing acts until
+   this many seconds have passed with no input, and the act clock then starts at
+   zero so the first act begins on a quiet beat, not mid-yawn. */
+var THEJAWN_FACE_IDLE_ACT_DELAY = 30;
+
 function thejawnFaceActAt(t, mood) {
 	var seconds = Number(t);
 	if (!isFinite(seconds) || seconds < 0) { return null; }
@@ -251,13 +257,25 @@ function thejawnFaceMouthRest(t, mood) {
 /* Pure: mood + seconds + opts -> every parameter the rig reads.
    opts.reducedMotion keeps the mood but removes the bob, blink and gaze drift,
    so the same call at any t returns the same still face. opts.attentive stops the
-   idle acts (he is being used), and opts.act/actPhase force one for a caller. */
+   idle acts (he is being used); opts.idleBase waits for the screen to be idle
+   before any act; and opts.act/actPhase force one for a caller. */
 function thejawnFaceState(mood, t, opts) {
 	opts = opts || {};
 	var seconds = (typeof t === 'number' && isFinite(t)) ? t : 0;
 	var reduced = !!opts.reducedMotion;
 	var params = thejawnFacePreset(mood);
 	var seed = thejawnFaceHash(params.mood);
+
+	/* The idle clock: either the mount clock, or the time since the screen has
+	   been still for the delay the host asked for. */
+	var idleBase = (typeof opts.idleBase === 'number' && isFinite(opts.idleBase)) ? opts.idleBase : null;
+	var actClock = seconds;
+	var idleReady = true;
+	if (idleBase !== null) {
+		actClock = seconds - idleBase - THEJAWN_FACE_IDLE_ACT_DELAY;
+		idleReady = actClock >= 0;
+		if (actClock < 0) { actClock = 0; }
+	}
 
 	var breath = reduced ? 0 : Math.sin(2 * Math.PI * 0.25 * seconds);
 	var blink = reduced ? 0 : thejawnFaceBlink(seconds, params.mood);
@@ -279,8 +297,8 @@ function thejawnFaceState(mood, t, opts) {
 	if (!reduced && !opts.attentive) {
 		if (typeof opts.act === 'string' && opts.act) {
 			act = { name: opts.act, phase: thejawnFaceClamp(opts.actPhase, 0, 1), dir: 1 };
-		} else if (opts.act !== false) {
-			act = thejawnFaceActAt(seconds, params.mood);
+		} else if (opts.act !== false && idleReady) {
+			act = thejawnFaceActAt(actClock, params.mood);
 		}
 	}
 	if (act) {
@@ -327,8 +345,8 @@ function thejawnFaceState(mood, t, opts) {
 
 	/* The mouth rests shut in the quiet gaps, and while he dozes. An act that
 	   opens the mouth (a yawn, a dance) keeps it open. */
-	var mouthRest = (!reduced && !act && !opts.attentive)
-		? thejawnFaceMouthRest(seconds, params.mood) : 0;
+	var mouthRest = (!reduced && !act && !opts.attentive && idleReady)
+		? thejawnFaceMouthRest(actClock, params.mood) : 0;
 	if (act && act.name === 'doze') { mouthRest = Math.max(mouthRest, arc); }
 	params.mouthClose = thejawnFaceClamp(mouthRest, 0, 1);
 
