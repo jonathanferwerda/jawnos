@@ -4,7 +4,7 @@
 <div id="denial_window"<% if ($private_denial) { %> class="denial_private"<% } %>>
 	<%= include 'denial_image' %>
 	<% if ($private_denial) { %>
-		<% $c->stash(no_denial_image => 1, quiet_denial => 1, mode => 'private', target => '', fingerprint => 1, open_app => $denial_app, open_timestamp => $denial_timestamp); %>
+		<% $c->stash(no_denial_image => 1, mode => 'private', target => '', fingerprint => 1, open_app => $denial_app, open_timestamp => $denial_timestamp); %>
 		<%= include 'padlock' %>
 	<% } %>
 </div>
@@ -32,7 +32,6 @@
 	width:min(300px, 94%) !important;
 }
 #denial_window.denial_private .padlock_frame h1 { font-size:16px; margin:0 0 2px; }
-#denial_window.denial_private .padlock_message { font-size:15px; line-height:1.25; margin:4px 0 2px; }
 #denial_window.denial_private .padlock_emblem { min-height:64px; }
 #denial_window.denial_private .padlock_emblem .denial_image { display:none; }
 #denial_window.denial_private .padlock_ask_phone,

@@ -82,8 +82,11 @@ like($security, qr/gallery\|music\|folders\|private\|health/,
 	'the media lock route accepts health');
 
 my $padlock = slurp('templates/padlock.html.ep');
-like($padlock, qr/gallery\|music\|folders\|health/,
-	'a Health padlock says the app is locked');
+like($padlock, qr/gallery\|music\|folders\|health\|private/,
+	'the in-app padlock modes are named');
+like($padlock, qr/unless \(\$frame_mode =~ \/\^\(\?:gallery\|music\|folders\|health\|private\)\$\//,
+	'an app padlock shows the art and the ways in, without the message text');
+like($padlock, qr/The house is locked\./, 'the full lock screen keeps its message');
 
 # --- the page -----------------------------------------------------------------
 my $template = slurp('templates/apps/health.html.ep');
