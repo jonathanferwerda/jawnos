@@ -227,6 +227,15 @@ pub fn lead_silence(rate: i32) -> Vec<f32> {
     silence(rate, LEAD_SILENCE_SECONDS)
 }
 
+/// Silence to feed after an endpoint reset, before the next utterance in the
+/// same stream — the same pad, at the same rate, as [`lead_silence`] at
+/// stream start. A reset restarts the streaming front-end, so the next
+/// utterance loses its opening words exactly as an unpadded first take does
+/// unless the lead silence is fed again.
+pub fn lead_silence_after_reset(rate: i32) -> Vec<f32> {
+    lead_silence(rate)
+}
+
 /// Silence to feed after a take at `rate`, so its last word is not clipped.
 pub fn tail_silence(rate: i32) -> Vec<f32> {
     silence(rate, TAIL_SILENCE_SECONDS)
@@ -473,5 +482,17 @@ mod tests {
         // A nonsense rate must not ask for a huge or negative pad.
         assert!(lead_silence(-1).is_empty());
         assert!(tail_silence(0).is_empty());
+    }
+
+    #[test]
+    fn an_endpoint_reset_gets_the_same_lead_silence_as_a_fresh_stream() {
+        // The pad after a reset is the pad at stream start, sample for
+        // sample and at whatever rate the take runs: a reset front-end drops
+        // opening words without it, just like an unpadded stream (above).
+        assert_eq!(lead_silence_after_reset(16_000), lead_silence(16_000));
+        assert_eq!(lead_silence_after_reset(16_000).len(), 8_000);
+        assert_eq!(lead_silence_after_reset(8_000), lead_silence(8_000));
+        assert!(lead_silence_after_reset(16_000).iter().all(|sample| *sample == 0.0));
+        assert!(lead_silence_after_reset(-1).is_empty());
     }
 }

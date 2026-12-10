@@ -91,6 +91,19 @@ pub const MAX_SAMPLES_PER_DATAGRAM: usize = MAX_FRAMES_PER_DATAGRAM * 2;
 /// the conversion once.
 pub const PCM16K_RATIO: usize = 3;
 
+/// The only master rate a 16 kHz stream may be expanded onto: 48 kHz, the
+/// timeline [`PCM16K_RATIO`] and the deck's own position stamps declare.
+///
+/// The expansion is the fixed integer factor above, and the deck
+/// (`jt/jt_17_audio_uplink.ino`) stamps every block at capture position ×3 on
+/// a master clock it fitted in that same 48 kHz domain — so at any other
+/// engine rate both the stamps and the expanded pitch would be silently
+/// wrong, and a receiver-side-only resample could not repair the stamps.
+/// Until the sender negotiates a different master timeline, a receiver
+/// therefore refuses `Pcm16k` at any other rate ([`BearerError::MasterRate`])
+/// instead of playing it at the wrong pitch.
+pub const PCM16K_MASTER_RATE: u32 = 48_000;
+
 /// The most 16 kHz frames one datagram may carry. Its expanded span must stay
 /// within one master block ([`MAX_FRAMES_PER_DATAGRAM`]).
 pub const MAX_PCM16K_FRAMES_PER_DATAGRAM: usize = MAX_FRAMES_PER_DATAGRAM / PCM16K_RATIO;
@@ -162,6 +175,41 @@ pub enum BearerError {
     PendingFull,
     /// The caller's transport failed.
     Io(std::io::ErrorKind),
+    /// A 16 kHz stream arrived for a master timeline that is not the 48 kHz
+    /// one its ×3 expansion and stamps declare (`required` is
+    /// [`PCM16K_MASTER_RATE`], `actual` the configured master rate).
+    MasterRate {
+        required: u32,
+        actual: u32,
+    },
+}
+
+impl std::fmt::Display for BearerError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BearerError::Proto(error) => write!(f, "undecodable header ({error:?})"),
+            BearerError::Shape => write!(f, "bad stream shape"),
+            BearerError::TooManyFrames(frames) => {
+                write!(f, "{frames} frames exceeds one datagram")
+            }
+            BearerError::Stream(stream) => {
+                write!(f, "stream {stream:#06x} is not an audio stream")
+            }
+            BearerError::Session(session) => {
+                write!(f, "datagram belongs to session {session}")
+            }
+            BearerError::Short => write!(f, "datagram too short"),
+            BearerError::BadTag => write!(f, "datagram tag does not match"),
+            BearerError::Output => write!(f, "output buffer too small"),
+            BearerError::Window => write!(f, "datagram outside the jitter window"),
+            BearerError::PendingFull => write!(f, "resampler input budget is full"),
+            BearerError::Io(kind) => write!(f, "transport error ({kind:?})"),
+            BearerError::MasterRate { required, actual } => write!(
+                f,
+                "pcm16k audio is expanded x3 onto a {required} Hz master timeline, so it is refused at the engine's {actual} Hz rate"
+            ),
+        }
+    }
 }
 
 /// The sender's counters. One per datagram handed to the transport.
@@ -514,6 +562,9 @@ pub struct AudioReceiver {
     /// The first authenticated datagram's codec. `None` until audio arrives; a
     /// session cannot change rates midway without a new receiver.
     codec: Option<Codec>,
+    /// The master rate this receiver places audio on. `Pcm16k` is only
+    /// accepted at [`PCM16K_MASTER_RATE`]; see that constant for why.
+    master_rate: u32,
     window_frames: usize,
     samples: Vec<i16>,
     valid: Vec<bool>,
@@ -529,7 +580,8 @@ pub struct AudioReceiver {
 }
 
 impl AudioReceiver {
-    /// A receiver for one stream, session and channel count.
+    /// A receiver for one stream, session and channel count, on the house
+    /// 48 kHz master timeline ([`PCM16K_MASTER_RATE`]).
     ///
     /// `window_frames` is the jitter window in frames; it must be at least one
     /// datagram ([`MAX_FRAMES_PER_DATAGRAM`]). [`DEFAULT_JITTER_FRAMES`] is the
@@ -540,6 +592,30 @@ impl AudioReceiver {
         stream: u16,
         channels: u8,
         window_frames: usize,
+    ) -> Result<Self, BearerError> {
+        Self::new_with_master_rate(
+            key,
+            session,
+            stream,
+            channels,
+            window_frames,
+            PCM16K_MASTER_RATE,
+        )
+    }
+
+    /// A receiver on a master timeline running at `master_rate` Hz.
+    ///
+    /// This is [`AudioReceiver::new`] with the rate stated instead of assumed:
+    /// a `Pcm16k` datagram is refused with [`BearerError::MasterRate`] at any
+    /// rate other than [`PCM16K_MASTER_RATE`], while master-rate `Pcm16`
+    /// audio is placed exactly as usual.
+    pub fn new_with_master_rate(
+        key: [u8; 32],
+        session: u32,
+        stream: u16,
+        channels: u8,
+        window_frames: usize,
+        master_rate: u32,
     ) -> Result<Self, BearerError> {
         if (channels != 1 && channels != 2) || !is_audio_stream(stream) {
             return Err(BearerError::Shape);
@@ -553,6 +629,7 @@ impl AudioReceiver {
             stream,
             channels,
             codec: None,
+            master_rate,
             window_frames,
             samples: vec![0i16; window_frames * channels as usize],
             valid: vec![false; window_frames],
@@ -574,6 +651,11 @@ impl AudioReceiver {
     /// authenticated datagram.
     pub fn codec(&self) -> Option<Codec> {
         self.codec
+    }
+
+    /// The master rate this receiver places audio on.
+    pub fn master_rate(&self) -> u32 {
+        self.master_rate
     }
 
     /// The next master position `pull` will return.
@@ -695,6 +777,17 @@ impl AudioReceiver {
                 return Err(error);
             }
         };
+        // Authenticated and well-shaped, but a 16 kHz stream expanded ×3 only
+        // lands on the 48 kHz timeline it was stamped for (see
+        // PCM16K_MASTER_RATE). Refuse it here — before it locks the codec or
+        // places a single frame — rather than play it at the wrong pitch.
+        if header.codec == Codec::Pcm16k && self.master_rate != PCM16K_MASTER_RATE {
+            self.counters.rejected += 1;
+            return Err(BearerError::MasterRate {
+                required: PCM16K_MASTER_RATE,
+                actual: self.master_rate,
+            });
+        }
         if self.codec.is_none() {
             self.codec = Some(header.codec);
         }
@@ -1273,6 +1366,83 @@ mod tests {
             ),
             Err(BearerError::Shape)
         );
+    }
+
+    #[test]
+    fn a_16k_stream_is_refused_at_any_other_master_rate() {
+        let session = 13;
+        let stream = AUDIO_STREAM_BASE;
+        let mut bearer = AudioBearer::new(key(), session);
+        let mut datagram = [0u8; MAX_DATAGRAM_LEN];
+        let length = bearer
+            .encode_datagram_as(Codec::Pcm16k, &mut datagram, stream, 1, &[0i16, 300, 600], 100)
+            .expect("encode 16k");
+
+        // The ×3 expansion and the sender's stamps declare a 48 kHz master,
+        // so at 44.1 kHz the datagram is refused before it locks the codec or
+        // places a frame — never expanded onto the wrong timeline.
+        let mut receiver = AudioReceiver::new_with_master_rate(
+            key(),
+            session,
+            stream,
+            1,
+            DEFAULT_JITTER_FRAMES,
+            44_100,
+        )
+        .expect("receiver");
+        assert_eq!(receiver.master_rate(), 44_100);
+        let error = receiver
+            .accept(&datagram[..length])
+            .expect_err("pcm16k at 44.1 kHz is refused");
+        assert_eq!(
+            error,
+            BearerError::MasterRate {
+                required: PCM16K_MASTER_RATE,
+                actual: 44_100
+            }
+        );
+        // The refusal is one sentence naming both rates.
+        let sentence = error.to_string();
+        assert!(sentence.contains("48000"), "{sentence}");
+        assert!(sentence.contains("44100"), "{sentence}");
+        assert_eq!(receiver.counters().rejected, 1);
+        assert_eq!(receiver.codec(), None, "nothing locked to the refused codec");
+        assert!(!receiver.started());
+
+        // The same datagram is accepted on the declared 48 kHz timeline,
+        // which is also what the rate-less constructor assumes.
+        let mut house =
+            AudioReceiver::new(key(), session, stream, 1, DEFAULT_JITTER_FRAMES).expect("receiver");
+        assert_eq!(house.master_rate(), PCM16K_MASTER_RATE);
+        assert_eq!(house.accept(&datagram[..length]), Ok(Accepted::Buffered));
+    }
+
+    #[test]
+    fn a_master_rate_stream_is_placed_at_any_master_rate() {
+        // The guard is specific to the 16 kHz expansion: plain PCM16 carries
+        // no assumed ratio, so it is placed at whatever rate was declared.
+        let session = 14;
+        let stream = AUDIO_STREAM_BASE;
+        let mut bearer = AudioBearer::new(key(), session);
+        let mut datagram = [0u8; MAX_DATAGRAM_LEN];
+        let length = bearer
+            .encode_datagram(&mut datagram, stream, 1, &[10i16, -20, 30], 7)
+            .expect("encode pcm16");
+
+        let mut receiver = AudioReceiver::new_with_master_rate(
+            key(),
+            session,
+            stream,
+            1,
+            DEFAULT_JITTER_FRAMES,
+            44_100,
+        )
+        .expect("receiver");
+        assert_eq!(receiver.accept(&datagram[..length]), Ok(Accepted::Buffered));
+        let mut pulled = [0i16; 3];
+        let report = receiver.pull(&mut pulled, 3);
+        assert_eq!(report.master_sample, 7);
+        assert_eq!(pulled, [10, -20, 30]);
     }
 
     #[test]

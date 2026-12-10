@@ -70,13 +70,16 @@ fn transcribe_file<W: Write>(
         }
         if stream.is_endpoint() {
             // A file may hold several utterances. Endpoint detection closes
-            // each one; report it as final and start a fresh stream state.
+            // each one; report it as final and start a fresh stream state,
+            // then feed the same lead silence as at stream start: a reset
+            // front-end drops the next utterance's opening words without it.
             let text = stream.text();
             if !text.is_empty() {
                 emit(out, &text, true)?;
                 wrote = true;
             }
             stream.reset();
+            stream.accept_at(rate, &asr_args::lead_silence_after_reset(rate));
             last.clear();
         }
     }
@@ -149,6 +152,9 @@ fn transcribe_stdin<W: Write>(recognizer: &Recognizer, out: &mut W) -> Result<()
                 wrote = true;
             }
             stream.reset();
+            // Same lead silence as before the first block, so a later
+            // utterance in this stream keeps its opening words.
+            stream.accept_16k(&asr_args::lead_silence_after_reset(asr_args::SAMPLE_RATE));
             last.clear();
         }
     }

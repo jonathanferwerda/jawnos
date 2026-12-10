@@ -14,10 +14,9 @@ use std::time::{Duration, Instant};
 
 use jawn_audio::monbus;
 use jawn_audio::{
-    audio_stream, decode_welcome, encode_hello, Accepted, AudioBearer, BearerError,
-    ClockMaster, ControlReply, ManualClock, Offer, Uplink, UplinkConfig, UplinkSource,
-    UplinkSourceSpec, UplinkStatus, DEADLINE_GUARD_FRAMES, MAX_DATAGRAM_LEN, PULL_BUFFER_FRAMES,
-    PULL_FRAMES,
+    audio_stream, decode_welcome, encode_hello, Accepted, AudioBearer, BearerError, ClockMaster,
+    Codec, ControlReply, ManualClock, Offer, Uplink, UplinkConfig, UplinkSource, UplinkSourceSpec,
+    UplinkStatus, DEADLINE_GUARD_FRAMES, MAX_DATAGRAM_LEN, PULL_BUFFER_FRAMES, PULL_FRAMES,
 };
 
 fn key(seed: u8) -> [u8; 32] {
@@ -38,6 +37,18 @@ fn other_signal(frames: usize) -> Vec<i16> {
     (0..frames)
         .map(|index| ((index as i32 * 31) % 3001 - 1500) as i16)
         .collect()
+}
+
+/// Packetize a mono 16 kHz block the way a deck sends it (`pcm16k`).
+fn datagrams16k(bearer: &mut AudioBearer, stream: u16, frames: &[i16], master: u64) -> Vec<Vec<u8>> {
+    let mut collected = Vec::new();
+    bearer
+        .packetize_as(Codec::Pcm16k, stream, 1, frames, master, |datagram| {
+            collected.push(datagram.to_vec());
+            Ok(())
+        })
+        .expect("packetize 16k");
+    collected
 }
 
 /// Packetize a mono block into the datagrams a peer would send.
@@ -994,6 +1005,121 @@ fn an_audio_stream_with_no_peer_source_is_counted_not_mixed() {
     assert_eq!(snapshot.sources[0].received, 0, "nothing was mixed");
     let mut out = vec![0.0f32; 2];
     assert_eq!(consumer.pop(&mut out), 0);
+    uplink.stop();
+}
+
+#[test]
+fn a_deck_stream_is_refused_at_claim_when_the_engine_is_not_48k() {
+    let session_key = key(0x6D);
+    let (producer, consumer) = monbus::new(monbus::MIN_FRAMES);
+    // A source built for a 44.1 kHz engine — the rate the deck's ×3-expanded,
+    // 48 kHz-stamped pcm16k cannot be placed on.
+    let mut source = UplinkSource::with_latency(1, "deck".to_string(), producer, 0.0, 44_100)
+        .expect("source");
+    assert_eq!(source.rate(), 44_100);
+    let stream = source.stream();
+
+    // The deck's 16 kHz block (160 frames = one 10 ms deck datagram) claiming
+    // its stream is refused at claim time, naming both rates, and claims
+    // nothing: no receiver, no codec, nothing in the ring.
+    let mut bearer = AudioBearer::new(session_key, 21);
+    let sent = datagrams16k(&mut bearer, stream, &signal(160), 0);
+    let refused = source.offer(
+        session_key,
+        21,
+        loopback_origin(9401),
+        false,
+        true,
+        Some(stream),
+        &sent[0],
+    );
+    let Offer::Refused(error) = refused else {
+        panic!("pcm16k at 44.1 kHz must be refused, got {refused:?}");
+    };
+    assert_eq!(
+        error,
+        BearerError::MasterRate {
+            required: 48_000,
+            actual: 44_100
+        }
+    );
+    let sentence = error.to_string();
+    assert!(sentence.contains("48000"), "{sentence}");
+    assert!(sentence.contains("44100"), "{sentence}");
+    assert!(!source.has_session(), "the refused deck claimed no stream");
+    assert_eq!(source.session(), None);
+    assert_eq!(source.status().codec, "");
+    assert_eq!(source.status().received, 0);
+    let mut out = vec![0.0f32; 2];
+    assert_eq!(consumer.pop(&mut out), 0, "nothing reached the ring");
+
+    // The guard is codec-specific: a master-rate pcm16 peer at the same
+    // engine rate still claims its stream and plays.
+    let mut bearer = AudioBearer::new(session_key, 22);
+    let sent = datagrams(&mut bearer, stream, &signal(480), 0);
+    assert_eq!(
+        source.offer(session_key, 22, loopback_origin(9402), false, true, Some(stream), &sent[0]),
+        Offer::Taken(Accepted::Buffered),
+        "pcm16 is not rate-guarded"
+    );
+    assert_eq!(source.status().codec, "pcm16");
+
+    // And at the declared 48 kHz the very same deck block is taken.
+    let (producer, _consumer) = monbus::new(monbus::MIN_FRAMES);
+    let mut house = UplinkSource::with_latency(1, "deck".to_string(), producer, 0.0, 48_000)
+        .expect("source");
+    let mut bearer = AudioBearer::new(session_key, 21);
+    let sent = datagrams16k(&mut bearer, stream, &signal(160), 0);
+    assert_eq!(
+        house.offer(session_key, 21, loopback_origin(9401), false, true, Some(stream), &sent[0]),
+        Offer::Taken(Accepted::Buffered)
+    );
+    assert_eq!(house.status().codec, "pcm16k");
+}
+
+#[test]
+fn a_deck_at_44_1k_is_counted_and_never_reaches_the_ring() {
+    let session_key = key(0x6E);
+    let status = Arc::new(Mutex::new(UplinkStatus::idle()));
+    let (producer, consumer) = monbus::new(monbus::MIN_FRAMES);
+    let config = UplinkConfig {
+        bind: "127.0.0.1:0".parse().expect("loopback"),
+        key: session_key,
+    };
+    // The production wiring: Uplink::start carries the engine rate into each
+    // source spec, here a non-48 kHz engine with one deck source.
+    let mut uplink = Uplink::start(
+        &config,
+        44_100,
+        Arc::clone(&status),
+        vec![UplinkSourceSpec {
+            index: 0,
+            id: "deck".to_string(),
+            producer,
+            latency_ms: 0.0,
+            buffer_ms: None,
+        }],
+    )
+    .expect("the uplink binds loopback");
+    let started = Instant::now();
+    let address = uplink.local_addr();
+    let stream = audio_stream(0).expect("stream 0");
+
+    let deck = peer_socket();
+    let session = handshake_session(&deck, address, &session_key, 81, Some(stream));
+    let mut bearer = AudioBearer::new(session_key, session);
+    for datagram in datagrams16k(&mut bearer, stream, &signal(160), stamp(&started)) {
+        deck.send_to(&datagram, address).expect("deck audio");
+    }
+
+    // The refusal takes the ordinary uplink path: counted in rejected, the
+    // source stays sessionless, and its ring stays empty.
+    wait_for(|| status.lock().expect("status").rejected >= 1);
+    let snapshot = status.lock().expect("status").clone();
+    assert_eq!(snapshot.sources[0].received, 0, "nothing was placed");
+    assert_eq!(snapshot.sources[0].codec, "", "no codec locked");
+    let mut out = vec![0.0f32; 2];
+    assert_eq!(consumer.pop(&mut out), 0, "the refused deck reached no ring");
     uplink.stop();
 }
 

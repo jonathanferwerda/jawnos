@@ -64,6 +64,15 @@
 //! yet; the plan's `latency_ms` on any other kind is ignored rather than
 //! refused.
 //!
+//! # The deck's master rate
+//!
+//! A `pcm16k` stream is expanded ×3 onto the 48 kHz timeline its sender
+//! stamped ([`PCM16K_MASTER_RATE`]), so a source built for any other engine
+//! rate refuses that codec at claim time — counted in `status.rejected` like
+//! every other refusal, and never placed at the wrong pitch. Master-rate
+//! `pcm16` peers are unaffected at any rate. See `bearing.rs` for why the
+//! expansion is not rate-generic.
+//!
 //! # Pacing
 //!
 //! The thread reads a playback head that trails the master clock by each
@@ -87,7 +96,7 @@ use std::time::Duration;
 
 use crate::bearing::{
     audio_stream, is_audio_stream, Accepted, AudioReceiver, BearerError, PullReport, RecvCounters,
-    DEFAULT_JITTER_FRAMES, MAX_DATAGRAM_LEN,
+    DEFAULT_JITTER_FRAMES, MAX_DATAGRAM_LEN, PCM16K_MASTER_RATE,
 };
 use crate::peer::{Clock, ClockMaster, InstantClock, STREAM_CLOCK_HELLO, STREAM_CLOCK_PING};
 use crate::proto;
@@ -330,6 +339,11 @@ pub struct UplinkSource {
     /// window, so a path that delivers late datagrams still has them placed
     /// instead of concealed.
     buffer_frames: usize,
+    /// The engine's master rate when this source was built. A candidate
+    /// receiver is constructed at this rate, so a `pcm16k` datagram is refused
+    /// ([`BearerError::MasterRate`]) here at claim time rather than expanded
+    /// onto a timeline other than the 48 kHz one it declares.
+    rate: u32,
     /// The same buffer in milliseconds, after the floor and ceiling are
     /// applied: what `status` reports, so a plan that asked for less than the
     /// floor says what it actually got.
@@ -390,8 +404,11 @@ fn buffer_frames(buffer_ms: f64, rate: u32) -> usize {
 impl UplinkSource {
     /// A source for plan index `index`, fed to `producer`. Its stream id is
     /// [`audio_stream(index)`], which is exactly `AUDIO_STREAM_BASE + index`.
+    /// No rate is stated, so it assumes the house 48 kHz timeline
+    /// ([`PCM16K_MASTER_RATE`]); a caller running another rate uses
+    /// [`UplinkSource::with_latency`] so the `pcm16k` guard sees it.
     pub fn new(index: usize, id: String, producer: Producer) -> Result<Self, String> {
-        Self::build(index, id, producer, 0.0, 0, PULL_BUFFER_FRAMES, 0.0)
+        Self::build(index, id, producer, 0.0, 0, PULL_BUFFER_FRAMES, 0.0, PCM16K_MASTER_RATE)
     }
 
     /// A source that is `latency_ms` late, placed `latency_ms` earlier on the
@@ -422,7 +439,7 @@ impl UplinkSource {
         let shift = latency_frames(latency_ms, rate);
         let frames = buffer_frames(buffer_ms.unwrap_or(0.0), rate);
         let effective_ms = frames as f64 * 1_000.0 / f64::from(rate);
-        Self::build(index, id, producer, latency_ms, shift, frames, effective_ms)
+        Self::build(index, id, producer, latency_ms, shift, frames, effective_ms, rate)
     }
 
     fn build(
@@ -433,6 +450,7 @@ impl UplinkSource {
         shift_frames: u64,
         buffer_frames: usize,
         buffer_ms: f64,
+        rate: u32,
     ) -> Result<Self, String> {
         let stream = audio_stream(index)
             .ok_or_else(|| format!("peer source {id} at index {index} has no audio stream id"))?;
@@ -445,6 +463,7 @@ impl UplinkSource {
             shift_frames,
             buffer_frames,
             buffer_ms,
+            rate,
             receiver: None,
             session: None,
             origin: None,
@@ -485,6 +504,11 @@ impl UplinkSource {
     /// The read buffer this source runs, in milliseconds.
     pub fn buffer_ms(&self) -> f64 {
         self.buffer_ms
+    }
+
+    /// The engine master rate this source was built at.
+    pub fn rate(&self) -> u32 {
+        self.rate
     }
 
     /// The receiver window this source allocates. It covers the read buffer
@@ -562,12 +586,16 @@ impl UplinkSource {
                 }
             }
         }
-        let mut candidate = match AudioReceiver::new(
+        // Built at this source's engine rate: a pcm16k datagram that declares
+        // the 48 kHz timeline is refused by the candidate (and counted by the
+        // thread like any other refusal) instead of claiming the stream.
+        let mut candidate = match AudioReceiver::new_with_master_rate(
             key,
             session,
             self.stream,
             1,
             self.window_frames(),
+            self.rate,
         ) {
             Ok(receiver) => receiver,
             Err(error) => return Offer::Refused(error),

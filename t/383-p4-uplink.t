@@ -111,7 +111,7 @@ like( $uplink, qr/self\.session == Some\(session\)/, 'the owning session is the 
 like( $uplink, qr/past: RecvCounters/, 'a rebuilt receiver leaves its totals in a baseline' );
 like( $uplink, qr/fn add_counters/, 'the totals are summed field by field' );
 like( $uplink, qr/self\.past = add_counters/, 'a new session folds the outgoing receiver in' );
-like( $uplink, qr/AudioReceiver::new\(/, 'a source owns a receiver' );
+like( $uplink, qr/AudioReceiver::new_with_master_rate\(/, 'a source owns a receiver, built at the engine rate' );
 like( $uplink, qr/fn with_latency/, 'a source can be built with a declared latency' );
 like( $uplink, qr/fn with_latency_and_buffer/, 'a source can be built with its own read buffer' );
 like( $uplink, qr/fn latency_frames/, 'the declaration is converted to master frames' );
