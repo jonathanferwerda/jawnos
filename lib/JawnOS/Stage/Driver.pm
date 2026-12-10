@@ -1,7 +1,7 @@
 package JawnOS::Stage::Driver;
 
 # Stage's closed driver contract and its real drivers: IR, sound, network,
-# pin/relay/light.
+# video, pin/relay/light.
 #
 # A scene step names a device and a capability, never a protocol:
 #
@@ -21,6 +21,9 @@ package JawnOS::Stage::Driver;
 #            short-timeout Mojo::UserAgent request against `address` (:port).
 #            When the device's `protocol` is `yamaha`, the vendor adapter talks
 #            YXC to the receiver and reads Basic_Status back after a write.
+#   video    the JawnOS picture on a screen: the `screen` capability arms the
+#            named host's on/off (and, when declared, its quality cap) in
+#            Music's own `mvo` map. Physical power and input stay IR.
 #   pin      one digital output on an embedded board: the device names the pin
 #   relay    and component (a relay or an LED), and subs::embedded_toggle()
 #   light    sends the on/off command. `light` defaults to the board's LED.
@@ -37,14 +40,16 @@ package JawnOS::Stage::Driver;
 # why it did not. A missing device, an undeclared capability, a missing address
 # or a writer that refused returns ok => 0 with a named error.
 #
-# Only the IR, sound, network and pin/relay/light drivers are implemented. A
-# device may be registered with pwm, music, video, cec or DMX, but a step that
-# reaches one of those returns unsupported rather than pretending to run it.
-# The driver name is the closed vocabulary; a new protocol is code and follows
-# the proposal path, not a scene write.
+# Only the IR, sound, network, video and pin/relay/light drivers are
+# implemented. A device may be registered with pwm, music, cec or DMX, but a
+# step that reaches one of those returns unsupported rather than pretending to
+# run it. The driver name is the closed vocabulary; a new protocol is code and
+# follows the proposal path, not a scene write.
 
 use strict;
 use warnings;
+
+use Mojo::JSON qw(decode_json encode_json);
 
 require JawnOS::Stage::Devices;
 require JawnOS::Stage::Dsp;
@@ -691,6 +696,261 @@ sub _sound_dsp_result {
 	$speech .= "; " . scalar(@{ $applied }) . ' other capability applied' if @{ $applied } == 1;
 	$speech .= "; " . scalar(@{ $applied }) . ' other capabilities applied' if @{ $applied } > 1;
 	$result{'speech'} = $speech;
+	return \%result;
+}
+
+# ----------------------------------------------------------------------- video
+#
+# The video driver is the JawnOS picture on a screen, not the screen's power or
+# input: those stay IR and a separate device. Music already keeps one `mvo` map
+# of every screen's on/off and quality cap, keyed by the peer's fqdn/ip and by
+# 'me' for this machine. A `screen` step writes that map through Music's own
+# setting, so the Remote video toggle and a scene agree about what is on. The
+# step arms the picture and is reported as armed, not applied: nothing here can
+# prove the panel lit up.
+
+# The quality caps Music understands. A device only gets a `cap` step when it
+# declares the capability; the list is the same closed ladder the engine uses.
+my %VIDEO_CAP = map { $_ => 1 } qw(auto high medium low lowest);
+
+# The on/off spellings a step may use. Anything else is refused rather than
+# guessed, so `screen => 'maybe'` cannot quietly leave a screen off.
+sub _video_on {
+	my ($value) = @_;
+	my $v = lc _text($value);
+	return 1 if $v eq 'on' || $v eq 'true' || $v eq '1';
+	return 0 if $v eq 'off' || $v eq 'false' || $v eq '0';
+	return undef;
+}
+
+# An `mvo` entry read the way Music reads it: the legacy 'on'/'off' string or
+# the { on => 0|1, cap => ... } object. A missing entry is off.
+sub _video_entry {
+	my ($value) = @_;
+	my ($enabled, $cap) = (0, 'auto');
+	if (ref $value eq 'HASH') {
+		my $on = $value->{'on'};
+		$enabled = ($on && $on ne 'off' && $on ne '0') ? 1 : 0;
+		$cap = $value->{'cap'}
+			if defined $value->{'cap'} && !ref $value->{'cap'} && $VIDEO_CAP{ $value->{'cap'} };
+	}
+	elsif (defined $value && !ref $value) {
+		$enabled = ($value eq 'on') ? 1 : 0;
+	}
+	return ($enabled, $cap);
+}
+
+# The value written back to `mvo`, built by Music's own helper when it is loaded
+# (`Manager::music_video_entry_value`, installed by Music.pl at Manager start),
+# with a local copy of the same shape as the fallback for a caller without the
+# Manager. `can` is safe here because this sub is a real one, not one of the
+# lazy helpers AUTOLOAD installs on first call.
+sub _video_entry_value {
+	my ($on, $cap) = @_;
+	$cap = 'auto' unless defined $cap && !ref $cap && $VIDEO_CAP{$cap};
+	my $builder = Manager->can('music_video_entry_value');
+	my $value = $builder ? eval { $builder->($on ? 1 : 0, $cap) } : undef;
+	return $value if defined $value && (!ref $value || ref $value eq 'HASH');
+	return $cap eq 'auto' ? ($on ? 'on' : 'off') : { on => ($on ? 1 : 0), cap => $cap };
+}
+
+# Empty or this machine is the local screen, keyed 'me'. The hostname read goes
+# through the lazy domain loader, so it is in eval.
+sub _video_is_local {
+	my ($host) = @_;
+	$host = _text($host);
+	return 1 unless length $host;
+	return 1 if lc($host) eq 'me';
+	my $own = eval { &subs::machine_hostname() };
+	$own = _text($own);
+	return length $own && lc($host) eq lc($own) ? 1 : 0;
+}
+
+# The peer row a `host` names, matched the way Manager::remote_machine_by_words
+# matches: the machine's hostname, fqdn or ip, with a leading "the"/"my" and a
+# domain suffix allowed. Both lookups go through lazy loaders, so they are in
+# eval; the direct match below is the fallback when the Manager helper is not
+# loaded.
+sub _video_peer_row {
+	my ($host) = @_;
+	my $rows = eval { &subs::remote_machine_lister() };
+	$rows = ref $rows eq 'ARRAY' ? $rows : [];
+	return undef unless @{$rows};
+
+	my $uuid = eval { &Manager::remote_machine_by_words($host) };
+	$uuid = _text($uuid);
+	if (length $uuid) {
+		for my $rm ( @{$rows} ) {
+			next unless ref $rm eq 'HASH';
+			return $rm if _text($rm->{'uuid'}) eq $uuid;
+		}
+	}
+
+	my $want = lc _text($host);
+	$want =~ s/^\s*(?:the|my|a|an)\s+//;
+	$want =~ s/\s+$//;
+	return undef unless length $want;
+	my $fuzzy;
+	for my $rm ( @{$rows} ) {
+		next unless ref $rm eq 'HASH';
+		my @names = grep { defined && length }
+			( lc($rm->{'hostname'} // ''), lc($rm->{'fqdn'} // ''), lc($rm->{'ip'} // '') );
+		my @labels = map { my $x = $_; $x =~ s/\s*\(mirror\)$//; $x =~ s/\..*$//; $x } @names;
+		return $rm if grep { $_ eq $want } (@names, @labels);
+		$fuzzy ||= $rm if !$fuzzy && grep { index($_, $want) >= 0 || index($want, $_) >= 0 } @labels;
+	}
+	return $fuzzy;
+}
+
+# One video step. A `screen` capability names on/off; a declared `cap` narrows
+# the quality. The map is keyed for the peer as Music keys it (fqdn, else ip,
+# plus the row's hostname and ip when they differ, so a row whose address moved
+# is still found) and 'me' for this machine. Every other key in the map is kept.
+sub _video_step {
+	my ($type, $device, $step, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $stored_name = _text($device->{'name'});
+
+	my $set = ref $step->{'set'} eq 'HASH' ? $step->{'set'} : {};
+	my @keys = sort keys %{ $set };
+	return _fail($type, $stored_name, '', '', '', undef,
+		'the step names no capability', 'video')
+		unless @keys;
+
+	my %declared = map { _key($_) => 1 }
+		grep { !ref $_ }
+		@{ ref $device->{'capabilities'} eq 'ARRAY' ? $device->{'capabilities'} : [] };
+
+	my ($screen_given, $on, $cap_given, $cap);
+	for my $raw_cap (@keys) {
+		my $capability = _key($raw_cap);
+		next unless length $capability;
+
+		unless ($declared{$capability}) {
+			return _fail($type, $stored_name, $capability, _text($set->{$raw_cap}), '',
+				undef,
+				"device '$stored_name' does not declare capability '$capability'", 'video');
+		}
+
+		if ($capability eq 'screen') {
+			my $value = _text($set->{$raw_cap});
+			my $parsed = _video_on($value);
+			unless (defined $parsed) {
+				return _fail($type, $stored_name, 'screen', $value, '', undef,
+					"device '$stored_name' needs on or off for capability 'screen'", 'video');
+			}
+			$screen_given = 1;
+			$on = $parsed;
+			next;
+		}
+
+		if ($capability eq 'cap') {
+			my $value = lc _text($set->{$raw_cap});
+			unless ($VIDEO_CAP{$value}) {
+				return _fail($type, $stored_name, 'cap', $value, '', undef,
+					"device '$stored_name' needs auto, high, medium, low or lowest for capability 'cap'",
+					'video');
+			}
+			$cap_given = 1;
+			$cap = $value;
+			next;
+		}
+
+		my %result = %{ _fail($type, $stored_name, $capability, _text($set->{$raw_cap}), '',
+			undef,
+			"the video driver does not implement capability '$capability' on device '$stored_name'",
+			'video') };
+		$result{'unsupported'} = 1;
+		return \%result;
+	}
+
+	my $host = _text($device->{'host'});
+	my $local = _video_is_local($host);
+	my ($row, @entry_keys);
+	if ($local) {
+		@entry_keys = ('me');
+	}
+	else {
+		$row = _video_peer_row($host);
+		unless ($row) {
+			return _fail($type, $stored_name, '', '', '', undef,
+				"device '$stored_name' names host '$host', which is not in remote_machines",
+				'video');
+		}
+		my $primary = _text($row->{'fqdn'}) || _text($row->{'ip'});
+		unless (length $primary) {
+			return _fail($type, $stored_name, '', '', '', undef,
+				"device '$stored_name' names host '$host', whose machine row has no fqdn or ip",
+				'video');
+		}
+		my %seen;
+		for my $alias ( $primary, $row->{'hostname'}, $row->{'ip'} ) {
+			my $key = _text($alias);
+			next unless length $key;
+			next if $seen{$key}++;
+			push @entry_keys, $key;
+		}
+	}
+
+	my $raw_mvo = eval { &subs::setting_grabber({ app => 'music', setting => 'mvo' }) };
+	my $mvo = (defined $raw_mvo && !ref $raw_mvo && length $raw_mvo)
+		? eval { decode_json($raw_mvo) } : {};
+	$mvo = {} unless ref $mvo eq 'HASH';
+
+	# A step that names only a cap keeps the screen where it is; a step that
+	# names only on/off keeps the cap the screen already had, so turning a screen
+	# off does not quietly widen its quality on the next run.
+	my $current;
+	for my $key (@entry_keys) {
+		next unless defined $mvo->{$key};
+		$current = $mvo->{$key};
+		last;
+	}
+	my ($was_on, $was_cap) = _video_entry($current);
+	$on = $was_on unless $screen_given;
+	$cap = $was_cap unless $cap_given;
+
+	my $entry = _video_entry_value($on, $cap);
+	$mvo->{$_} = $entry for @entry_keys;
+	my $encoded = encode_json($mvo);
+
+	my ($written, $write_error);
+	eval { $written = &subs::setting_setter({ app => 'music', setting => 'mvo', value => $encoded }); 1 }
+		or $write_error = $@;
+	my $refused = ref $written eq 'HASH' ? $written->{'refused'} : !$written;
+	if ($write_error || $refused) {
+		$write_error =~ s/\s+\z// if defined $write_error;
+		my $error = "device '$stored_name' could not arm the screen on '"
+			. ($local ? 'me' : $entry_keys[0]) . "': the Music mvo setting was not written"
+			. ($write_error ? " ($write_error)" : '');
+		return _fail($type, $stored_name, 'screen', _text($set->{'screen'}), '', undef,
+			$error, 'video');
+	}
+
+	my $target = $local ? 'this machine'
+		: (_text($row->{'hostname'}) || _text($row->{'fqdn'}) || _text($row->{'ip'}) || $host);
+	my $speech = 'armed the screen ' . ($on ? 'on' : 'off') . " on $target";
+	$speech .= " with a $cap quality cap" if $cap ne 'auto';
+	$speech .= '; power and input stay with IR';
+
+	my %result = (
+		type       => 'device',
+		step_type  => $type,
+		ok         => 1,
+		applied    => 0,
+		armed      => 1,
+		assumed    => 0,
+		skipped    => 0,
+		device     => $stored_name,
+		capability => 'screen',
+		value      => $entry,
+		host       => $entry_keys[0],
+		cap        => $cap,
+		driver     => 'video',
+		mvo        => $encoded,
+		speech     => $speech,
+	);
+	$result{'keys'} = [ @entry_keys ] if @entry_keys > 1;
 	return \%result;
 }
 
@@ -1588,6 +1848,7 @@ sub stage_apply_step {
 		return $result;
 	}
 	return _sound_step($type, $device, $step, $opts) if $driver eq 'sound';
+	return _video_step($type, $device, $step, $opts) if $driver eq 'video';
 	return _pin_step($type, $device, $step)
 		if $driver eq 'pin' || $driver eq 'relay' || $driver eq 'light';
 	if ($driver ne 'ir') {
