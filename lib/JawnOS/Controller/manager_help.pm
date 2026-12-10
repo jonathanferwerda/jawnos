@@ -1147,7 +1147,15 @@ sub action_34818 {
 	if (my $narrow = help->can('prompt_tool_set')) {
 		$only = eval { $narrow->($question, $surface, $prompt_app, $page_available) };
 	}
-	my $relation = &subs::the_jawn_relation_for({ privilege => eval { $c->session('privilege') } || '' });
+	# The session knows the person behind the screen; passing the row (not only the
+	# privilege) lets the persona name them and the relation follow who they are.
+	my $person_row = (defined $person && length $person)
+		? eval { &subs::db_select('people', undef, { uuid => $person, status => 'active' })->hash }
+		: undef;
+	my $relation = &subs::the_jawn_relation_for({
+		privilege => eval { $c->session('privilege') } || '',
+		person    => $person_row,
+	});
 	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation) . "\n\n";
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
@@ -1162,6 +1170,8 @@ sub action_34818 {
 	my $house_zone = &subs::clock_zone_house();
 	$system .= 'Right now it is ' . &subs::clock_zone_text(&subs::rightNow(), $house_zone, '%A, %B %d %Y, %I:%M%P %Z')
 		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
+	$system .= 'You are speaking with ' . $person_row->{'name'} . ".\n"
+		if ref $person_row eq 'HASH' && (($person_row->{'name'} // '') ne '');
 	# The saved birthday, never the shipped seed config value: the seed
 	# answered "January 1st" to a person born in December.
 	my $own_bday_text = eval { &subs::guide_own_birthday_text() } || '';

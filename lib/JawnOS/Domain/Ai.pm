@@ -2034,7 +2034,13 @@ sub voice_conversation_for($meta, $opts = undef) {
 	$opts ||= {};
 	my $given = $meta->{'conversation'} // '';
 	return $given if length $given && !$opts->{'force_new'};
-	my $speaker = ($meta->{'chip_id'} // '') ne ''
+	# A voice match names a person across a person's devices: the watch and the
+	# phone then share one thread. A turn with no match keeps its device key.
+	my $person_uuid = (ref $meta->{'speaker'} eq 'HASH')
+		? ($meta->{'speaker'}{'person_uuid'} // '') : '';
+	my $speaker = (defined $person_uuid && !ref $person_uuid && length $person_uuid)
+		? ('person:' . $person_uuid)
+		: ($meta->{'chip_id'} // '') ne ''
 		? ('chip:' . $meta->{'chip_id'})
 		: (($meta->{'edt'} // '') ne '' ? ('edt:' . $meta->{'edt'}) : 'voice');
 	my $key = substr(md5_sum('voice_conversation|' . $speaker), 0, 24);
@@ -2164,8 +2170,11 @@ sub voice_brain {
 			# No app result (undo/stop): keep the ledger's own word.
 			$outcome = 'worked';
 		}
-		# The speaker the paired device belongs to; only the person id is kept.
-		my $person = eval { &subs::person_for_device($meta->{'chip_id'}) };
+		# The speaker the paired device belongs to; only the person id is kept. A
+		# voice match, when one was taken, is the person for this turn instead.
+		my $person = (ref $meta->{'speaker'} eq 'HASH' && ($meta->{'speaker'}{'person_uuid'} // '') ne '')
+			? eval { &subs::db_select('people', undef, { uuid => $meta->{'speaker'}{'person_uuid'}, status => 'active' })->hash }
+			: eval { &subs::person_for_device($meta->{'chip_id'}) };
 		my $person_uuid = (ref $person eq 'HASH'
 			&& defined $person->{'uuid'} && !ref $person->{'uuid'} && length $person->{'uuid'})
 			? $person->{'uuid'} : undef;
@@ -2662,9 +2671,14 @@ sub _voice_brain_turn {
 	if (ref $controls eq 'HASH') {
 		$verbs = { map { $_ => 1 } grep { !$voice_unhandled{$_} && &subs::voice_verb_allowed($controls, $_) } keys %{$verbs} };
 	}
-	# The House persona needs to know who is speaking: the watch's own person
-	# (with their privilege) or unknown when the device has nobody assigned.
-	my $jawn_person = eval { &subs::person_for_device($meta->{'chip_id'}) };
+	# The House persona needs to know who is speaking: a voice match when one was
+	# taken, else the watch's own person (with their privilege), else unknown.
+	my $jawn_person;
+	if (ref $meta->{'speaker'} eq 'HASH' && ($meta->{'speaker'}{'person_uuid'} // '') ne '') {
+		$jawn_person = eval { &subs::db_select('people', undef, { uuid => $meta->{'speaker'}{'person_uuid'}, status => 'active' })->hash };
+	}
+	$jawn_person = eval { &subs::person_for_device($meta->{'chip_id'}) }
+		unless ref $jawn_person eq 'HASH';
 	my $jawn_relation = &subs::the_jawn_relation_for({ person => $jawn_person, privilege => ($jawn_person ? &subs::person_privilege($jawn_person) : '') });
 	my $system = &help::actions_prompt($verbs, 0, $text, 1, 'voice',
 		($scope && $scope->{'ok'}) ? ($scope->{'app'} // '') : '', $jawn_relation) . "\n\n";
@@ -2674,6 +2688,11 @@ sub _voice_brain_turn {
 		. "to your own question; when the intent is clear, act or answer. Keep spoken answers to one "
 		. "or two short sentences.\n";
 	$system .= 'Right now it is ' . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . ".\n";
+	$system .= &subs::voice_speaker_prompt($meta);
+	if (!(ref $meta->{'speaker'} eq 'HASH' && (($meta->{'speaker'}{'speaker'} // '') ne ''))
+		&& ref $jawn_person eq 'HASH' && (($jawn_person->{'name'} // '') ne '')) {
+		$system .= 'You are speaking with ' . $jawn_person->{'name'} . ".\n";
+	}
 	$system .= &subs::voice_funnel_prompt_block($scope, $controls);
 	$system .= &subs::voice_conversation_prompt($meta->{'conversation'}, $text);
 	$system .= &subs::voice_lessons_prompt($scope, $text);
@@ -3347,6 +3366,16 @@ sub voice_ingest {
 			# so an unspoken low day can be noticed later.
 			eval { &subs::health_prosody_log($p, $meta) };
 		}
+	}
+	# Who is speaking: a hint from the whole clip, never a gate. It runs only
+	# when a profile is enrolled and the embedder is staged, and a score below
+	# the threshold names nobody. The house lock already refused the clip above,
+	# and the policy gate still decides what the turn may do (docs/voice-speaker.md).
+	if ($source ne 'stream' && defined $raw && length $raw && substr($raw, 0, 4) eq 'RIFF'
+		&& eval { &subs::voice_speaker_enabled() }) {
+		my $match = eval { &subs::voice_speaker_measure($raw) };
+		$meta->{'speaker'} = $match
+			if ref $match eq 'HASH' && $match->{'ok'} && ($match->{'profiles'} // 0) > 0;
 	}
 	# The watch's Rec button records a memo, not a command: file it in Notes and
 	# stop. It is the one path that turns speech into a note now.

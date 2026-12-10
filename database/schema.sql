@@ -193,6 +193,20 @@ CREATE TABLE IF NOT EXISTS people (
 	till_token_at VARCHAR(25)
 );
 CREATE INDEX IF NOT EXISTS idx3_people on people (till_token_hash);
+CREATE TABLE IF NOT EXISTS voice_profile (
+	uuid VARCHAR(255) unique,
+	person_uuid VARCHAR(255),
+	embedding LONGTEXT,
+	dim INTEGER,
+	model VARCHAR(255),
+	mic VARCHAR(255),
+	source VARCHAR(25),
+	created VARCHAR(25),
+	timestamp VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_voice_profile on voice_profile (person_uuid);
 CREATE TABLE IF NOT EXISTS roles (
 	uuid VARCHAR(255) unique,
 	name VARCHAR(255),

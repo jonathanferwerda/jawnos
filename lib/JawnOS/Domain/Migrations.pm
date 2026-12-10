@@ -1354,7 +1354,21 @@ sub update_database($data) {
 			ost VARCHAR(25)
 		)',
 		'create index if not exists idx1_office_asset on office_asset (document_uuid)',
-		'create index if not exists idx2_office_asset on office_asset (sha256)'
+		'create index if not exists idx2_office_asset on office_asset (sha256)',
+		'create table if not exists voice_profile (
+			uuid VARCHAR(255) unique,
+			person_uuid VARCHAR(255),
+			embedding LONGTEXT,
+			dim INTEGER,
+			model VARCHAR(255),
+			mic VARCHAR(255),
+			source VARCHAR(25),
+			created VARCHAR(25),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_voice_profile on voice_profile (person_uuid)'
 	];
 	foreach my $t ( qw/model option option_category subcategory/) {
 		foreach my $h ( qw/month day hour wday/ ) {

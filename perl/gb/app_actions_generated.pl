@@ -2760,7 +2760,7 @@ our @app_actions_generated = (
 	{
 		app => 'office_app',
 		do => 'export',
-		kind => 'read',
+		kind => 'write',
 		method => 'post',
 		route => '/manager/office_app/export',
 		desc => 'export a spreadsheet document as CSV or TSV text',
@@ -2771,6 +2771,7 @@ our @app_actions_generated = (
 		required => {
 			'uuid' => 'the spreadsheet document to export',
 		},
+		confirm => 'I can export that spreadsheet. Confirm it and I will.',
 		speaks => 1,
 	},
 );

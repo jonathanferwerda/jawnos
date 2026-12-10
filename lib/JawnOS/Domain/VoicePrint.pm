@@ -1,0 +1,393 @@
+package subs;
+
+# Speaker identity from a voice turn.
+#
+# The embedder is the separate `jawn-speaker` binary (engine/, built with the
+# same sherpa-onnx C API as jawn-asr); this module owns the profiles and the
+# comparison, so the model stays out of the server process. A profile is one
+# sealed embedding vector per person and microphone; matching is a cosine
+# similarity, reported as a hint and never as proof. It never raises privilege:
+# the policy gate is still the door (docs/voice-speaker.md).
+#
+# Everything here is a hint. The Guide may address the person by the matched
+# name and a low-confidence match must not be named at all, or a recording of
+# someone becomes that someone.
+
+use strict;
+use warnings;
+use Mojo::JSON qw(encode_json decode_json);
+use IPC::Open3 qw(open3);
+use Symbol qw(gensym);
+
+our $VOICE_SPEAKER_DEFAULT_MODEL = 'wespeaker_en_voxceleb_CAM++.onnx';
+our $VOICE_SPEAKER_DEFAULT_THRESHOLD = 0.55;
+our $VOICE_PRINT_SCHEMA;
+
+sub voice_speaker_bin {
+	my $given = $ENV{'JAWNOS_SPEAKER_BIN'};
+	return $given if defined $given && length $given;
+	return 'perl/audio/jawn-speaker';
+}
+
+sub voice_speaker_model {
+	my $given = $ENV{'JAWNOS_SPEAKER_MODEL'};
+	return $given if defined $given && length $given;
+	my $setting = eval { &setting_grabber({ app => 'voice', setting => 'speaker_model' }) };
+	return $setting if defined $setting && !ref $setting && length $setting;
+	my $dir = eval { &home('~/.local/share/jawnos/speaker') };
+	$dir = (($ENV{'HOME'} // '') . '/.local/share/jawnos/speaker')
+		unless defined $dir && length $dir;
+	return $dir . '/' . $VOICE_SPEAKER_DEFAULT_MODEL;
+}
+
+sub voice_speaker_threshold {
+	my $setting = eval { &setting_grabber({ app => 'voice', setting => 'speaker_threshold' }) };
+	my $value = (defined $setting && !ref $setting && $setting =~ /^0?\.[0-9]+$|^1(?:\.0+)?$/)
+		? 0 + $setting : $VOICE_SPEAKER_DEFAULT_THRESHOLD;
+	return $value;
+}
+
+sub voice_speaker_available {
+	my $bin = &voice_speaker_bin();
+	my $model = &voice_speaker_model();
+	return 0 unless defined $bin && length $bin && -x $bin;
+	return 0 unless defined $model && length $model && -s $model;
+	return 1;
+}
+
+# One embedding from a WAV. The binary is a separate process for the same
+# reason the recogniser is: a model load or a C library fault cannot take the
+# manager with it. `JAWNOS_SPEAKER_BIN`/`JAWNOS_SPEAKER_MODEL` let a test use a
+# stand-in binary without the model or the libraries.
+sub voice_speaker_embed {
+	my ($wav, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	return { ok => 0, error => 'no audio to embed' }
+		unless defined $wav && !ref $wav && length $wav && -f $wav;
+	my $bin = (defined $opts->{'bin'} && length !ref $opts->{'bin'})
+		? $opts->{'bin'} : &voice_speaker_bin();
+	my $model = (defined $opts->{'model'} && length !ref $opts->{'model'})
+		? $opts->{'model'} : &voice_speaker_model();
+	return { ok => 0, missing => 1, error => 'the speaker embedder is not staged' }
+		unless defined $bin && length $bin && -x $bin;
+	return { ok => 0, missing => 1, error => 'no speaker embedding model is installed' }
+		unless defined $model && length $model && -s $model;
+
+	my ($in, $out, $pid);
+	my $err = gensym;
+	my $spawned = eval {
+		$pid = open3($in, $out, $err, $bin, '--model', $model, '--file', $wav);
+		1;
+	};
+	return { ok => 0, error => 'could not run the speaker embedder' }
+		unless $spawned && $pid;
+	close $in;
+	local $/;
+	my $stdout = <$out> // '';
+	my $stderr = <$err> // '';
+	waitpid($pid, 0);
+	my $status = $? >> 8;
+	if ($status) {
+		$stderr =~ s/^\s+|\s+$//g;
+		return { ok => 0, status => $status,
+			error => (length $stderr ? $stderr : 'the speaker embedder failed') };
+	}
+	my $data = eval { decode_json($stdout) };
+	unless (ref $data eq 'HASH' && ref $data->{'embedding'} eq 'ARRAY'
+		&& scalar @{ $data->{'embedding'} }) {
+		return { ok => 0, error => 'the speaker embedder returned no embedding' };
+	}
+	my @values = map { 0 + $_ } @{ $data->{'embedding'} };
+	return {
+		ok        => 1,
+		dim       => scalar @values,
+		embedding => \@values,
+		rate      => 0 + ($data->{'rate'} // 0),
+		seconds   => 0 + ($data->{'seconds'} // 0),
+	};
+}
+
+sub voice_print_cosine {
+	my ($a, $b) = @_;
+	return undef unless ref $a eq 'ARRAY' && ref $b eq 'ARRAY';
+	return undef unless @{$a} && @{$a} == @{$b};
+	my ($dot, $norm_a, $norm_b) = (0, 0, 0);
+	for my $i (0 .. $#{ $a }) {
+		my $x = 0 + $a->[$i];
+		my $y = 0 + $b->[$i];
+		$dot += $x * $y;
+		$norm_a += $x * $x;
+		$norm_b += $y * $y;
+	}
+	return undef if $norm_a <= 0 || $norm_b <= 0;
+	return $dot / (sqrt($norm_a) * sqrt($norm_b));
+}
+
+# The model's cosine, shown as a fraction. Not a calibrated posterior: the
+# prompt and the docs call it a similarity.
+sub voice_print_probability {
+	my ($score) = @_;
+	return 0 unless defined $score && !ref $score && $score == $score;
+	return $score < 0 ? 0 : $score > 1 ? 1 : $score;
+}
+
+sub _voice_print_ensure_schema {
+	return 1 if $VOICE_PRINT_SCHEMA;
+	if (eval { &db_query('select 1 from voice_profile limit 1') }) {
+		$VOICE_PRINT_SCHEMA = 1;
+		return 1;
+	}
+	eval {
+		&db_query('create table if not exists voice_profile (
+			uuid VARCHAR(255) unique,
+			person_uuid VARCHAR(255),
+			embedding LONGTEXT,
+			dim INTEGER,
+			model VARCHAR(255),
+			mic VARCHAR(255),
+			source VARCHAR(25),
+			created VARCHAR(25),
+			timestamp VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)');
+		&db_query('create index if not exists idx1_voice_profile on voice_profile (person_uuid)');
+	};
+	$VOICE_PRINT_SCHEMA = 1;
+	return 1;
+}
+
+sub _voice_print_open_embedding {
+	my ($sealed) = @_;
+	return [] unless defined $sealed && length $sealed;
+	my $plain = eval { &secret_open($sealed) };
+	$plain = $sealed unless defined $plain && length $plain;
+	my $values = eval { decode_json($plain) };
+	return ref $values eq 'ARRAY' ? $values : [];
+}
+
+# The enrolled people, newest first, without their vectors: a picker or a
+# status line asks only for who is enrolled.
+sub voice_print_list {
+	&_voice_print_ensure_schema();
+	my $rows = eval {
+		&db_query('select v.uuid, v.person_uuid, v.dim, v.model, v.mic, v.source, v.created, p.name
+			from voice_profile v left join people p on p.uuid = v.person_uuid
+			order by v.rowid desc')->hashes
+	} || [];
+	return [ map {
+		{
+			uuid        => $_->{'uuid'} // '',
+			person_uuid => $_->{'person_uuid'} // '',
+			name        => $_->{'name'} // '',
+			dim         => 0 + ($_->{'dim'} // 0),
+			model       => $_->{'model'} // '',
+			mic         => $_->{'mic'} // '',
+			source      => $_->{'source'} // '',
+			created     => $_->{'created'} // '',
+		}
+	} @{$rows} ];
+}
+
+sub _voice_print_rows_with_embedding {
+	&_voice_print_ensure_schema();
+	my $rows = eval {
+		&db_query('select v.uuid, v.person_uuid, v.embedding, v.dim, v.model, v.mic, p.name
+			from voice_profile v left join people p on p.uuid = v.person_uuid
+			order by v.rowid desc')->hashes
+	} || [];
+	my @out;
+	for my $row (@{$rows}) {
+		my $embedding = &_voice_print_open_embedding($row->{'embedding'});
+		next unless @{$embedding};
+		push @out, {
+			uuid        => $row->{'uuid'} // '',
+			person_uuid => $row->{'person_uuid'} // '',
+			name        => $row->{'name'} // '',
+			dim         => 0 + ($row->{'dim'} // scalar @{$embedding}),
+			mic         => $row->{'mic'} // '',
+			embedding   => $embedding,
+		};
+	}
+	return \@out;
+}
+
+# Enrol one embedding for a person (or one WAV to embed first). The row is
+# written only on an explicit call: a profile is a biometric template, so this
+# is the opt-in, and `voice_print_delete` is the way back out.
+sub voice_print_enroll {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	&_voice_print_ensure_schema();
+	my $person;
+	my $uuid = $args->{'person_uuid'} // '';
+	$uuid = '' if ref $uuid;
+	if (length $uuid) {
+		$person = eval { &db_select('people', undef, { uuid => $uuid, status => 'active' })->hash };
+	}
+	elsif (defined $args->{'name'} && !ref $args->{'name'} && length $args->{'name'}) {
+		my $name = $args->{'name'};
+		$person = eval {
+			&db_query('select * from people where status = ? and lower(name) = lower(?) limit 1', 'active', $name)->hash
+		};
+		unless ($person) {
+			my $app = eval { &unformat_name($name) } || '';
+			$person = eval {
+				&db_query('select * from people where status = ? and app = ? limit 1', 'active', $app)->hash
+			} if length $app;
+		}
+	}
+	return { ok => 0, error => 'no such active person' } unless ref $person eq 'HASH';
+	my $embedding = $args->{'embedding'};
+	if (ref $embedding ne 'ARRAY' && defined $args->{'wav'} && length $args->{'wav'}) {
+		my $measured = &voice_speaker_embed($args->{'wav'}, $args);
+		return $measured unless $measured->{'ok'};
+		$embedding = $measured->{'embedding'};
+	}
+	return { ok => 0, error => 'an enrollment needs an embedding or a WAV' }
+		unless ref $embedding eq 'ARRAY' && @{$embedding};
+	my @values = map { 0 + $_ } @{$embedding};
+	my $plain = encode_json(\@values);
+	my $sealed = eval { &secret_seal($plain) };
+	$sealed = $plain unless defined $sealed && length $sealed;
+	my $row_uuid = eval { &random_string_creator(25) } || ('voice' . time());
+	my $now = eval { &rightNow() } || (time() * 1000);
+	&db_insert('voice_profile', {
+		uuid        => $row_uuid,
+		person_uuid => $person->{'uuid'},
+		embedding   => $sealed,
+		dim         => scalar @values,
+		model       => (($args->{'model'} // '') . ''),
+		mic         => (($args->{'mic'} // '') . ''),
+		source      => (($args->{'source'} // 'file') . ''),
+		created     => $now,
+		timestamp   => $now,
+		server_time => $now,
+		ost         => $now,
+	});
+	return {
+		ok          => 1,
+		uuid        => $row_uuid,
+		person_uuid => $person->{'uuid'},
+		name        => $person->{'name'} // '',
+		dim         => scalar @values,
+	};
+}
+
+# Remove a profile by its own uuid, or every profile a person has.
+sub voice_print_delete {
+	my ($args) = @_;
+	$args = {} unless ref $args eq 'HASH';
+	&_voice_print_ensure_schema();
+	my $where;
+	if (defined $args->{'uuid'} && !ref $args->{'uuid'} && length $args->{'uuid'}) {
+		$where = { uuid => $args->{'uuid'} };
+	}
+	elsif (defined $args->{'person_uuid'} && !ref $args->{'person_uuid'} && length $args->{'person_uuid'}) {
+		$where = { person_uuid => $args->{'person_uuid'} };
+	}
+	else {
+		return { ok => 0, error => 'name a profile uuid or a person uuid' };
+	}
+	eval { &db_delete('voice_profile', $where) };
+	return { ok => 1 };
+}
+
+# Compare one embedding to the enrolled profiles (or a caller-supplied list,
+# which is how a standalone measurement runs without reading the house's rows).
+# The best score is always reported; `speaker` is named only at or above the
+# threshold, so a stranger is not turned into somebody.
+sub voice_print_match {
+	my ($embedding, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $threshold = (defined $opts->{'threshold'} && !ref $opts->{'threshold'})
+		? 0 + $opts->{'threshold'} : &voice_speaker_threshold();
+	my $rows;
+	if (ref $opts->{'profiles'} eq 'ARRAY') {
+		$rows = [ map {
+			{
+				uuid        => $_->{'uuid'} // '',
+				person_uuid => $_->{'person_uuid'} // '',
+				name        => $_->{'name'} // '',
+				mic         => $_->{'mic'} // '',
+				embedding   => (ref $_->{'embedding'} eq 'ARRAY' ? $_->{'embedding'} : []),
+			}
+		} grep { ref $_ eq 'HASH' && ref $_->{'embedding'} eq 'ARRAY' && @{ $_->{'embedding'} } } @{ $opts->{'profiles'} } ];
+	}
+	else {
+		$rows = &_voice_print_rows_with_embedding();
+	}
+	my $best;
+	for my $row (@{$rows}) {
+		my $score = &voice_print_cosine($embedding, $row->{'embedding'});
+		next unless defined $score;
+		next if defined $best && $score <= $best->{'similarity'};
+		$best = {
+			uuid        => $row->{'uuid'},
+			person_uuid => $row->{'person_uuid'},
+			name        => $row->{'name'},
+			mic         => $row->{'mic'},
+			similarity  => $score,
+		};
+	}
+	unless ($best) {
+		return { ok => 1, speaker => undef, probability => 0, percent => 0,
+			threshold => $threshold, profiles => scalar @{$rows} };
+	}
+	my $probability = &voice_print_probability($best->{'similarity'});
+	my $named = (length($best->{'name'} // '') && $best->{'similarity'} >= $threshold)
+		? $best->{'name'} : undef;
+	return {
+		ok          => 1,
+		speaker     => $named,
+		nearest     => $best->{'name'},
+		person_uuid => $best->{'person_uuid'},
+		similarity  => $best->{'similarity'},
+		probability => $probability,
+		percent     => int(0.5 + 100 * $probability),
+		threshold   => $threshold,
+		profiles    => scalar @{$rows},
+	};
+}
+
+sub voice_speaker_measure {
+	my ($wav, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $embedded = &voice_speaker_embed($wav, $opts);
+	return $embedded unless $embedded->{'ok'};
+	my $match = &voice_print_match($embedded->{'embedding'}, $opts);
+	return {
+		%{$match},
+		dim     => $embedded->{'dim'},
+		seconds => $embedded->{'seconds'},
+		rate    => $embedded->{'rate'},
+	};
+}
+
+# Whether a voice turn should look: a profile exists, the embedder is staged,
+# and nobody has switched it off. The house lock is checked by the caller.
+sub voice_speaker_enabled {
+	my $value = eval { &setting_grabber({ app => 'voice', setting => 'speaker_id' }) };
+	return 0 if defined $value && !ref $value && $value eq 'off';
+	return 0 unless &voice_speaker_available();
+	my $row = eval { &db_query('select count(*) as n from voice_profile')->hash };
+	return ($row && (0 + ($row->{'n'} // 0)) > 0) ? 1 : 0;
+}
+
+# The one line the Guide's prompt gets. Only a match at or above the threshold
+# names anybody; a near miss is silence, not a guess.
+sub voice_speaker_prompt {
+	my ($meta) = @_;
+	my $speaker = (ref $meta eq 'HASH' && ref $meta->{'speaker'} eq 'HASH')
+		? $meta->{'speaker'} : undef;
+	return '' unless $speaker;
+	my $name = $speaker->{'speaker'} // '';
+	return '' unless defined $name && length $name;
+	my $percent = defined $speaker->{'percent'}
+		? 0 + $speaker->{'percent'}
+		: int(0.5 + 100 * &voice_print_probability($speaker->{'similarity'}));
+	return 'The voice sounds like ' . $name . ' (similarity ' . $percent . '%). '
+		. 'Treat that as a hint from the voice, not proof: if the words name a different person, trust the words.' . "\n";
+}
+
+1;

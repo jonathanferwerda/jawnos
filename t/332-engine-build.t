@@ -173,6 +173,9 @@ if [ "$1" = "build" ]; then
 		asr="$CARGO_TARGET_DIR/$profile/jawn-asr"
 		printf '#!/bin/sh\necho "fake-asr-%s"\n' "$profile" > "$asr" || exit 1
 		chmod 0755 "$asr" || exit 1
+		speaker="$CARGO_TARGET_DIR/$profile/jawn-speaker"
+		printf '#!/bin/sh\necho "fake-speaker-%s"\n' "$profile" > "$speaker" || exit 1
+		chmod 0755 "$speaker" || exit 1
 		;;
 	esac
 	exit 0
@@ -402,6 +405,7 @@ SH
 		like( $out . $err, qr/needs SHERPA_ONNX_LIB_DIR/,
 			'and names the variable instead of building a smaller engine' );
 		ok( !-e "$dir/perl/audio/jawn-asr", 'and stages no recogniser' );
+		ok( !-e "$dir/perl/audio/jawn-speaker", 'and no speaker embedder' );
 	}
 
 	{
@@ -410,6 +414,7 @@ SH
 		is( $status, 0, 'a sherpa build with the libraries stages' )
 			or diag( $out . $err );
 		ok( -x "$dir/perl/audio/jawn-asr", 'the recogniser is staged executable' );
+		ok( -x "$dir/perl/audio/jawn-speaker", 'the speaker embedder is staged executable' );
 		ok( -f "$dir/perl/audio/libsherpa-onnx-c-api.so",
 			'and its sibling libsherpa-onnx-c-api.so' );
 		ok( -f "$dir/perl/audio/libonnxruntime.so",
@@ -455,6 +460,7 @@ SH
 		like( $out . $err, qr/JAWNOS_ALLOW_SHERPA_VERSION=1/,
 			'and names the override' );
 		ok( !-e "$dir/perl/audio/jawn-asr", 'and stages no recogniser' );
+		ok( !-e "$dir/perl/audio/jawn-speaker", 'and no speaker embedder' );
 	}
 
 	{
@@ -463,6 +469,7 @@ SH
 		is( $status, 0, 'JAWNOS_ALLOW_SHERPA_VERSION=1 allows 9.9.9' )
 			or diag( $out . $err );
 		ok( -x "$dir/perl/audio/jawn-asr", 'and stages the recogniser' );
+		ok( -x "$dir/perl/audio/jawn-speaker", 'and the speaker embedder' );
 	}
 }
 

@@ -382,10 +382,10 @@ if ( !copy( $binary, $tmp ) || !chmod( 0755, $tmp ) || !rename( $tmp, $out ) ) {
 }
 print "built: $out\n";
 
-# A sherpa build also stages the recogniser and the shared libraries it loads.
-# The `$ORIGIN` rpath added before the build makes the siblings independent of
-# the caller's LD_LIBRARY_PATH; a manual cargo build needs that variable
-# instead (docs/engine-asr.md).
+# A sherpa build also stages the recogniser, the speaker embedder and the
+# shared libraries they load. The `$ORIGIN` rpath added before the build makes
+# the siblings independent of the caller's LD_LIBRARY_PATH; a manual cargo build
+# needs that variable instead (docs/engine-asr.md, docs/voice-speaker.md).
 if ( defined $sherpa_lib_dir ) {
 	my $asr = File::Spec->catfile( $target, $profile, 'jawn-asr' );
 	die "cargo reported success but $asr is missing: sherpa was requested\n"
@@ -393,11 +393,17 @@ if ( defined $sherpa_lib_dir ) {
 	my $staged_asr = File::Spec->catfile( $audio_dir, 'jawn-asr' );
 	stage_file( $asr, $staged_asr, 0755 );
 	print "built: $staged_asr\n";
+	my $speaker = File::Spec->catfile( $target, $profile, 'jawn-speaker' );
+	die "cargo reported success but $speaker is missing: sherpa was requested\n"
+		unless -x $speaker;
+	my $staged_speaker = File::Spec->catfile( $audio_dir, 'jawn-speaker' );
+	stage_file( $speaker, $staged_speaker, 0755 );
+	print "built: $staged_speaker\n";
 	for my $lib ( sherpa_libs($sherpa_lib_dir) ) {
 		stage_file( File::Spec->catfile( $sherpa_lib_dir, $lib ),
 			File::Spec->catfile( $audio_dir, $lib ), 0644 );
 	}
-	print "staged: sherpa-onnx shared libraries beside jawn-asr\n";
+	print "staged: sherpa-onnx shared libraries beside jawn-asr and jawn-speaker\n";
 }
 
 # The NDK a cross-build uses: an explicit --ndk, then the conventional

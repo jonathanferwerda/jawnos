@@ -27,6 +27,13 @@ name = "jawn-asr"
 path = "src/bin/jawn_asr.rs"
 required-features = ["sherpa"]
 
+# The speaker embedder is its own process for the same reason as the recogniser:
+# one model load and no C library in the default engine (docs/voice-speaker.md).
+[[bin]]
+name = "jawn-speaker"
+path = "src/bin/jawn_speaker.rs"
+required-features = ["sherpa"]
+
 # Device backends are optional so the suite, and every machine that cannot
 # build against ALSA or JACK, still gets the null device and the protocol.
 # `--features alsa`, `--features jack`, or both, add the real hardware seam

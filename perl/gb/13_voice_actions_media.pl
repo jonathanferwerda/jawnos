@@ -524,13 +524,14 @@ push @gb::app_actions_fallback, (
 		},
 	},
 	{
-		app => 'office_app', do => 'export', kind => 'read',
+		app => 'office_app', do => 'export', kind => 'write',
 		method => 'post', route => '/manager/office_app/export',
 		params => {
 			uuid => 'the spreadsheet document uuid',
 			format => 'csv or tsv, optional',
 		},
 		required => { uuid => 'the spreadsheet document to export' },
+		confirm => 'I can export that spreadsheet. Confirm it and I will.',
 		desc => 'export a spreadsheet document as CSV or TSV text',
 		speech => sub {
 			my ($d) = @_;
