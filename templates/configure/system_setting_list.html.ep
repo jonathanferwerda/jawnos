@@ -240,6 +240,51 @@
 		</div>
 	</details>
 
+	<%# The engine supervisors: what perl/Audio.pl and perl/Video.pl last wrote
+	    to ~/.president/audio.json and video.json. Read-only, from those files
+	    alone - no socket probe - so a wedged engine cannot hold the panel open,
+	    and a crash loop's restarts and backoff are visible here. %>
+	<details class="cfg-acc" data-acc="sys-engines">
+		<summary><%= &subs::ui('Engines') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note"><%= &subs::ui('The audio and video engine supervisors on this machine, from the status files they write after every start and exit. This panel only reads them; it does not start or stop an engine. Reload the Sys panel to refresh this.') %></p>
+			<% my $engine_rows = $engines; %>
+			<% $engine_rows = &subs::engine_status_report() unless ref $engine_rows eq 'ARRAY'; %>
+			<% foreach my $e ( @{$engine_rows} ) { %>
+				<% if ($e->{'corrupt'}) { %>
+					<p class="cfg-note" data-reading="configure.system.engines.<%= $e->{'kind'} %>.running">
+					<% my $bad_line = &subs::ui('The {0} engine supervisor status file could not be read.'); $bad_line =~ s/\{0\}/$e->{'name'}/; %>
+					<%= $bad_line %>
+					</p>
+				<% } elsif (!$e->{'present'}) { %>
+					<p class="cfg-note" data-reading="configure.system.engines.<%= $e->{'kind'} %>.running">
+					<% my $gone_line = &subs::ui('The {0} engine supervisor is not running on this machine.'); $gone_line =~ s/\{0\}/$e->{'name'}/; %>
+					<%= $gone_line %>
+					</p>
+				<% } else { %>
+					<p class="cfg-note" data-reading="configure.system.engines.<%= $e->{'kind'} %>.running">
+					<% my $state_line = &subs::ui($e->{'running'} ? 'The {0} engine supervisor is running.' : 'The {0} engine supervisor is not running.'); $state_line =~ s/\{0\}/$e->{'name'}/; %>
+					<%= $state_line %>
+					<% if ($e->{'adopted'}) { %> <%= &subs::ui('It adopted an engine it did not start.') %><% } %>
+					<% if ($e->{'stale'}) { %> <%= &subs::ui('Its status file is stale: the supervisor has not written it lately.') %><% } %>
+					</p>
+					<p class="cfg-note">
+					<% if (defined $e->{'pid'}) { %><span data-reading="configure.system.engines.<%= $e->{'kind'} %>.pid"><%= &subs::ui('engine pid') %> <%= $e->{'pid'} %></span> &middot; <% } %>
+					<% if (defined $e->{'restarts'}) { %><span data-reading="configure.system.engines.<%= $e->{'kind'} %>.restarts"><%= &subs::ui('restarts') %> <%= $e->{'restarts'} %></span> &middot; <% } %>
+					<% if (defined $e->{'backoff'} && $e->{'backoff'}) { %><%= &subs::ui('backoff') %> <%= $e->{'backoff'} %>s &middot; <% } %>
+					<% if (defined $e->{'backend'}) { %><%= &subs::ui('backend') %> <%= $e->{'backend'} %> &middot; <% } %>
+					<% if (defined $e->{'device'}) { %><%= &subs::ui('device') %> <%= $e->{'device'} %> &middot; <% } %>
+					<% if (defined $e->{'socket'}) { %><%= &subs::ui('socket') %> <%= $e->{'socket'} %> &middot; <% } %>
+					<% if (defined $e->{'age_seconds'}) { %><% my $age_line = &subs::ui('status written {0} seconds ago'); $age_line =~ s/\{0\}/$e->{'age_seconds'}/; %><%= $age_line %><% } %>
+					</p>
+					<% if (defined $e->{'last_quit_reason'}) { %><p class="cfg-note"><b><%= &subs::ui('Last asked to quit') %>:</b> <%= $e->{'last_quit_reason'} %></p><% } %>
+					<% if (defined $e->{'last_exit'}) { %><p class="cfg-note"><b><%= &subs::ui('Last exit') %>:</b> <%= $e->{'last_exit'} %></p><% } %>
+					<% if (defined $e->{'last_error'}) { %><p class="cfg-note"><b><%= &subs::ui('Last error') %>:</b> <%= $e->{'last_error'} %></p><% } %>
+				<% } %>
+			<% } %>
+		</div>
+	</details>
+
 <details class="cfg-acc" data-acc="sys-pph">
 	<summary><%= &subs::ui('PPH comparator') %></summary>
 	<p class="cfg-note"><%= &subs::ui('Discharging drain grouped by the lock that produced each sample. Needs a few hours in each state; it fills in as the phone runs.') %></p>

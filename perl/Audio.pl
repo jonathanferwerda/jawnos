@@ -229,7 +229,7 @@ engine is adopted), adopted (true while an engine found at start is answering),
 adopted_since (when that adoption began), supervisor_pid, socket, binary,
 backend, device, period, buffer, plan, machine, system_device,
 handset_device, started_at, engine_started_at, restarts, last_exit,
-consecutive_restarts, backoff and updated_at.
+last_quit_reason, consecutive_restarts, backoff and updated_at.
 USAGE
 }
 
@@ -342,14 +342,28 @@ sub adopted_engine_is_stale {
 	return ($running[0] == $disk[0] && $running[1] == $disk[1]) ? 0 : 1;
 }
 
+# Why this supervisor last asked its engine to quit, in one human sentence.
+# Declared here, before the first quit site that sets it; `write_status`
+# (below) carries it into ~/.president/audio.json, so a clean `exit 0` in
+# `last_exit` can be explained after the supervisor's stdout is gone.
+my $last_quit_reason;
+sub note_quit_reason {
+	my ($why) = @_;
+	return unless defined $why && length $why;
+	$last_quit_reason = $why;
+	write_status();
+}
+
 # Quit an adopted engine that runs a replaced binary, through the same clean
 # path an orphan gets: ask over the socket first, then the `/proc` identity
 # scan and TERM/KILL ladder in `clear_orphans`. Returns what `clear_orphans`
 # returns; a 0 means the engine would not leave and no second one may start.
 sub quit_stale_engine {
 	my ($pid, $path, $engine_binary) = @_;
-	print "audio supervisor: the engine on $path runs a replaced binary"
-		. " (pid $pid); asking it to quit and starting the staged one\n";
+	my $why = "the engine on $path runs a replaced binary (pid $pid);"
+		. " asking it to quit and starting the staged one";
+	print "audio supervisor: $why\n";
+	note_quit_reason($why);
 	engine_command($path, { cmd => 'quit' });
 	return clear_orphans($path, $engine_binary);
 }
@@ -624,6 +638,7 @@ sub write_status {
 		engine_started_at    => defined $child_started ? int($child_started) : undef,
 		restarts             => $restarts,
 		last_exit            => $last_exit,
+		last_quit_reason     => $last_quit_reason,
 		consecutive_restarts => $consecutive_restarts,
 		backoff              => $backoff,
 		updated_at           => int(time),
@@ -784,8 +799,10 @@ sub clear_orphans {
 	my ($socket, $binary) = @_;
 	my @orphans = orphan_engines($socket, $binary);
 	return 1 unless @orphans;
-	print "audio supervisor: found engine " . join(' ', @orphans)
-		. " already serving $socket but not as my child; asking it to quit\n";
+	my $why = "found engine " . join(' ', @orphans)
+		. " already serving $socket but not as my child; asking it to quit";
+	print "audio supervisor: $why\n";
+	note_quit_reason($why);
 	engine_command($socket, { cmd => 'quit' });
 	my $deadline = time + $ORPHAN_GRACE;
 	my @alive = @orphans;
@@ -1159,8 +1176,10 @@ sub check_playback_loop {
 		return unless pactl_playback_loop($sink);
 		if (!defined $loop_quit_token || $loop_quit_token ne $token) {
 			$loop_quit_token = $token;
-			print "audio supervisor: the engine's output is playing into $sink,\n"
-				. " the sink it captures; ending it\n";
+			my $why = "the engine's output is playing into $sink,"
+				. " the sink it captures; ending it";
+			print "audio supervisor: $why\n";
+			note_quit_reason($why);
 			engine_command($socket, { cmd => 'quit' });
 		}
 		return;
@@ -1177,8 +1196,9 @@ sub check_playback_loop {
 			$broke = 0 unless system('pw-link', '-d', $out, $in) == 0;
 		}
 		if (!$broke) {
-			print "audio supervisor: the loop into $sink could not be broken;"
-				. " ending the engine\n";
+			my $why = "the loop into $sink could not be broken; ending the engine";
+			print "audio supervisor: $why\n";
+			note_quit_reason($why);
 			$loop_quit_token = $token;
 			engine_command($socket, { cmd => 'quit' });
 		}
@@ -1188,7 +1208,9 @@ sub check_playback_loop {
 	# The same plan, still linked: the break did not hold.
 	if (!defined $loop_quit_token || $loop_quit_token ne $token) {
 		$loop_quit_token = $token;
-		print "audio supervisor: the loop into $sink re-formed; ending the engine\n";
+		my $why = "the loop into $sink re-formed; ending the engine";
+		print "audio supervisor: $why\n";
+		note_quit_reason($why);
 		engine_command($socket, { cmd => 'quit' });
 	}
 }
@@ -1222,7 +1244,9 @@ sub sync_system_mix {
 			my $pid = $engine && defined $engine->{'pid'} ? $engine->{'pid'} : $child_pid;
 			if ( !defined $failed_quit_pid || !defined $pid || $failed_quit_pid ne $pid ) {
 				$failed_quit_pid = $pid;
-				print "audio supervisor: $error; ending the engine so it respawns\n";
+				my $why = "$error; ending the engine so it respawns";
+				print "audio supervisor: $why\n";
+				note_quit_reason($why);
 				engine_command( $socket, { cmd => 'quit' } );
 			}
 			return;
@@ -1272,8 +1296,10 @@ sub sync_system_mix {
 			my $reason = $engine && defined $engine->{'error'} && length $engine->{'error'}
 				? $engine->{'error'}
 				: 'the playback output could not be verified';
-			print "audio supervisor: $reason; handing the machine back and restarting"
-				. " the engine without the mix source\n";
+			my $why = "$reason; handing the machine back and restarting"
+				. " the engine without the mix source";
+			print "audio supervisor: $why\n";
+			note_quit_reason($why);
 			engine_command($socket, { cmd => 'quit' });
 		}
 		return;
@@ -1292,8 +1318,10 @@ sub sync_system_mix {
 				if ($stranded) {
 					$system_quit_token   = $token;
 					$child_system_source = undef;
-					print "audio supervisor: the engine cannot capture the system mix;"
-						. " handing the machine back and restarting it without that source\n";
+					my $why = "the engine cannot capture the system mix;"
+						. " handing the machine back and restarting it without that source";
+					print "audio supervisor: $why\n";
+					note_quit_reason($why);
 					engine_command($socket, { cmd => 'quit' });
 				}
 			}
@@ -1681,7 +1709,9 @@ sub follow_plan {
 		}
 	}
 	return unless defined $note;
-	print "audio supervisor: $note; asking it to restart on the saved choice\n";
+	my $why = "$note; asking it to restart on the saved choice";
+	print "audio supervisor: $why\n";
+	note_quit_reason($why);
 	engine_command($socket, { cmd => 'quit' });
 }
 
@@ -1745,6 +1775,7 @@ sub report_missing {
 # needed, which is the only case that can still cut the output.
 sub quiet_stop_engine {
 	return 0 unless defined $child_pid || $adopted;
+	$last_quit_reason = 'the supervisor is stopping';
 	# One request, and a reply is the promise the engine keeps: it answers after
 	# its worker threads have stopped and the device has been released. An
 	# engine that does not answer in time is not waited on - it has made no
@@ -1799,6 +1830,7 @@ sub quiet_stop_engine {
 }
 
 sub stop_supervisor {
+	$last_quit_reason = 'the supervisor is stopping';
 	# The engine lets go first; only then is the sink taken away. A stop that
 	# is cut short between the two (the tree's sweep gives the supervisor a
 	# short grace) leaves the mix in place for the next supervisor to remove,

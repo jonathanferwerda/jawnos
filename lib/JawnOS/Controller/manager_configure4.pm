@@ -510,6 +510,7 @@ sub action_19179 {
 		guide_audit_enabled => &subs::guide_audit_enabled(),
 		guide_audit_cadence => &subs::guide_audit_cadence(),
 		guide_audit_next => &subs::guide_audit_next(),
+		engines => &subs::engine_status_report(),
 		settings => $settings,
 		last_restart => $last_restart,
 		device => $device

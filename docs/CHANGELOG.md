@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5050 - system: show audio/video engine supervisors on the Sys panel, with Audio's last quit reason in its status file
 - v0.1.5049 - guide: announce turns to peers at once, and finish the voice shapes
 - v0.1.5048 - office: real slide tables and charts, PDF export, and LibreOffice-clean PPTX/DOCX exports
 - v0.1.5047 - persona: mild behaviour-only friction in the coding read
