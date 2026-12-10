@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Domain/Device2.pm
+# tests-for: lib/JawnOS/Domain/Evaluation.pm lib/JawnOS/Domain/Device2.pm lib/JawnOS/Domain/Say.pm templates/configure/misc_setting_list.html.ep perl/help/topics_configure.pl
 # covers:    The pure text-to-speech registry and request builder - which models
 #           each provider offers, the OpenAI-compatible and Cloudflare payload
 #           shapes, the base64 audio decode, and the audio-gen task mapping.
@@ -13,6 +13,7 @@ use FindBin;
 use lib "$FindBin::Bin/../lib";
 use Test::More;
 use MIME::Base64 qw(encode_base64);
+use File::Slurp qw(read_file);
 
 require JawnOS::Domain::Device2;
 require JawnOS::Domain::Evaluation;
@@ -114,6 +115,14 @@ my %fixture = (
 		local *subs::settings_grabber = sub { return {} };
 		is_deeply( subs::ai_tts_options(), [], 'no keys means no speech options' );
 	}
+
+	# --- the label the Misc panel shows for a saved model ----------------------
+	is( subs::ai_tts_label('groq:playai-tts'), 'Groq · Orpheus v1 English',
+		'a retired PlayAI value is labelled as the Orpheus model that answers' );
+	is( subs::ai_tts_label('cloudflare:@cf/deepgram/aura-2-en'), 'Cloudflare · Deepgram Aura 2 English',
+		'and an Aura-2 value gets its picker label' );
+	is( subs::ai_tts_label('tts-1'), 'OpenAI · TTS 1', 'a bare OpenAI model too' );
+	is( subs::ai_tts_label(''), '', 'no model has no label' );
 }
 
 # --- decoding the response body ---------------------------------------------
@@ -153,5 +162,16 @@ is( join('+', subs::ai_model_caps_by_task('tts')), 'audio-gen',
 	'and the short tts task' );
 is( join('+', subs::ai_model_caps_by_task('speech recognition')), 'audio',
 	'plain speech recognition is still speech-in' );
+
+# --- the fallback is named, and a provider failure is logged -----------------
+my $ui = read_file('templates/configure/misc_setting_list.html.ep');
+like($ui, qr/<b>Fallback voice<\/b>/, 'Misc names the fallback voice');
+like($ui, qr/subs::ai_tts_label\(\$reply_fallback\)/, 'including the reply cloud fallback label');
+like($ui, qr/misc_voice_note/, 'with a note on what a cloud failure falls back to');
+my $say = read_file('lib/JawnOS/Domain/Say.pm');
+like($say, qr/voice: cloud .* failed:/, 'the desktop logs why a cloud voice fell back');
+like($say, qr/voice: chosen cloud .* failed:/, 'and so does the reply path');
+my $help = read_file('perl/help/topics_configure.pl');
+like($help, qr/Fallback voice names this machine/, 'the Help topic explains it too');
 
 done_testing();

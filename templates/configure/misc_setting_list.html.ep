@@ -531,6 +531,21 @@
 					<% } %>
 				</select>
 			</label>
+			<% my $local_spec = &subs::say_voice_spec(&subs::say_default_voice()); %>
+			<% my $reply_fallback = &subs::reply_speech_model(); %>
+			<% my $reply_fallback_label = length $reply_fallback ? &subs::ai_tts_label($reply_fallback) : ''; %>
+			<label>
+				<b>Fallback voice</b>
+				<span class="misc_voice_fallback">
+					<%= $local_spec ? $local_spec->{'label'} : 'Piper' %> (this machine)
+					<% if (length $reply_fallback_label) { %>
+						&middot; reply cloud fallback: <%= $reply_fallback_label %>
+					<% } else { %>
+						&middot; no reply cloud fallback
+					<% } %>
+				</span>
+				<small class="misc_voice_note">A cloud voice that cannot answer falls back to this machine's Piper (or a peer's), then to the reply cloud fallback. The desktop preview always uses this machine's Piper.</small>
+			</label>
 			<% my $prosody_chosen = &subs::misc_setting('say_prosody', $dt) || 'off'; %>
 			<label>
 				<b>Voice mood</b>

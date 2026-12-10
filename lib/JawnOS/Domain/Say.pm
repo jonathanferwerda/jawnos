@@ -597,6 +597,12 @@ sub say_speak {
 		}
 		# the cloud voice failed (no key, no credit, provider down): speak with
 		# the house's local voice instead of going silent.
+		if ($log) {
+			my $why = $err || 'the speech model returned nothing';
+			$why =~ s/\s+/ /g;
+			$log->info('voice: cloud ' . ($spec->{'model'} // '') . ' failed: '
+				. substr($why, 0, 400) . '; falling back to the house voice');
+		}
 		$pick = &subs::say_default_voice();
 		$spec = &subs::say_voice_spec($pick) || $spec;
 	}
@@ -1281,8 +1287,13 @@ sub _cloud_pcm_stream {
 		eval { Mojo::IOLoop->reset };
 		binmode $ff_in;
 		local $SIG{'PIPE'} = 'IGNORE';   # ffmpeg may quit before the provider does
-		my ($ok, undef) = &subs::ai_text_to_speech_stream($text, $model, $opts,
+		my ($ok, $serr) = &subs::ai_text_to_speech_stream($text, $model, $opts,
 			sub { print {$ff_in} $_[0] });
+		if (!$ok && $log) {
+			my $why = $serr || 'nothing returned';
+			$why =~ s/\s+/ /g;
+			$log->info('voice: cloud stream ' . $model . ' failed: ' . substr($why, 0, 400));
+		}
 		close $ff_in;
 		require POSIX;
 		POSIX::_exit($ok ? 0 : 1);
@@ -1320,6 +1331,12 @@ sub reply_pcm_8k {
 		if (defined $bytes && length $bytes) {
 			my $pcm = &transcode_pcm_8k($bytes);
 			return ($pcm, 'cloud:' . $chosen->{'model'}, undef) if defined $pcm && length $pcm;
+		}
+		if ($log) {
+			my $why = $err || 'nothing returned';
+			$why =~ s/\s+/ /g;
+			$log->info('voice: chosen cloud ' . $chosen->{'model'} . ' failed: '
+				. substr($why, 0, 400) . '; trying piper');
 		}
 	}
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
@@ -1382,6 +1399,7 @@ sub reply_pcm_8k_stream {
 			&subs::say_cloud_mood_options($chosen->{'model'}, &subs::say_prosody_profile()),
 			8000, $emit);
 		return ('cloud:' . $chosen->{'model'}, undef) if $emitted;
+		$log->info('voice: chosen cloud ' . $chosen->{'model'} . ' produced no audio; trying piper') if $log;
 	}
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
 	unless ($argv && $model) {

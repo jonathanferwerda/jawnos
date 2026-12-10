@@ -1082,6 +1082,22 @@ sub ai_tts_options {
 	return ref $options eq 'ARRAY' ? $options : [];
 }
 
+# The human label for a saved speech model, from the same options list the
+# pickers use. A retired Groq PlayAI setting maps to its current Orpheus model,
+# so the label names what will actually answer; an option the house does not
+# currently offer (no key) still gets the provider's own model name.
+sub ai_tts_label {
+	my ($model) = @_;
+	return '' unless defined $model && length $model;
+	my ($provider, $real) = &ai_tts_provider($model);
+	return $model unless $provider && defined $real && length $real;
+	foreach my $opt ( @{ &ai_tts_options() } ) {
+		my ($p, $m) = split /:/, $opt->{'value'}, 2;
+		return $opt->{'label'} if defined $p && defined $m && $p eq $provider && $m eq $real;
+	}
+	return $real;
+}
+
 # The request an OpenAI-compatible /audio/speech endpoint expects. Kept apart
 # from the call so the shape can be tested without a provider or a key: the
 # voice reply asks for a WAV, but the transcode accepts whatever it sends.
@@ -1200,7 +1216,20 @@ sub ai_text_to_speech_result {
 	return (undef, undef, "no $provider key is set (Configure, Plat, Provider access)") unless ref $req eq 'HASH';
 	my $ua = Mojo::UserAgent->new(connect_timeout => 6, inactivity_timeout => 20, request_timeout => 25);
 	my $tx = $ua->post($req->{'url'} => $req->{'headers'} => json => $req->{'payload'});
-	return (undef, undef, 'could not reach ' . $req->{'provider'} . ': ' . $tx->error->{'message'}) if $tx->error;
+	if ($tx->error) {
+		# A provider error (429, 400, 410) arrives through $tx->error too. Keep
+		# the response body: it names the reason (rate limit, a retired model,
+		# a rejected voice) and the fallback log can say why it fell back.
+		my $detail = '';
+		my $res = $tx->res;
+		if ($res && !$res->is_success && length($res->body || '')) {
+			my $body = $res->body;
+			$body =~ s/\s+/ /g;
+			$detail = ': ' . substr($body, 0, 300);
+		}
+		return (undef, undef, 'could not reach ' . $req->{'provider'} . ': '
+			. $tx->error->{'message'} . $detail);
+	}
 	my $res = $tx->res;
 	return (undef, undef, 'the speech model answered ' . $res->code . ': ' . substr(($res->body || ''), 0, 200))
 		unless $res->is_success;
@@ -1249,8 +1278,17 @@ sub ai_text_to_speech_stream {
 		$write->($chunk);
 	});
 	$ua->start($tx);
-	return (undef, 'could not reach ' . $req->{'provider'} . ': ' . $tx->error->{'message'})
-		if $tx->error;
+	if ($tx->error) {
+		my $detail = '';
+		my $res = $tx->res;
+		if ($res && !$res->is_success && length($res->body || '')) {
+			my $body = $res->body;
+			$body =~ s/\s+/ /g;
+			$detail = ': ' . substr($body, 0, 300);
+		}
+		return (undef, 'could not reach ' . $req->{'provider'} . ': '
+			. $tx->error->{'message'} . $detail);
+	}
 	my $res = $tx->res;
 	unless ($res->is_success) {
 		return (undef, 'the speech model answered ' . $res->code . ': '
