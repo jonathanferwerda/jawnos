@@ -65,4 +65,26 @@ SKIP: {
 	is( $cs->{'model'}, 'openai:tts-1', 'and keeps the provider:model form' );
 }
 
+# ---- the fallback voice -------------------------------------------------------
+SKIP: {
+	eval { require(root() . '/lib/JawnOS/Domain/Resolve.pm') };
+	skip 'Resolve not loadable in this test', 3 unless defined &subs::say_voices && defined &subs::say_fallback_voice;
+	# Stage one model file in the sandbox voices dir the helper reads.
+	open(my $fh, '>', sandbox() . '/en_US-jonathan-medium.onnx') or die $!;
+	close $fh;
+	local *subs::voices_dir = sub { sandbox() };
+	{
+		local *subs::misc_setting = sub { my ($s) = @_; return $s eq 'say_voice_fallback' ? 'piper-jonathan' : undef };
+		is(subs::say_fallback_voice(), 'piper-jonathan', 'a staged fallback voice is honoured');
+	}
+	{
+		local *subs::misc_setting = sub { return 'piper-nope' };
+		is(subs::say_fallback_voice(), subs::say_default_voice(), 'an unknown fallback is the house default');
+	}
+	{
+		local *subs::misc_setting = sub { return undef };
+		is(subs::say_fallback_voice(), subs::say_default_voice(), 'no fallback set means the house default');
+	}
+}
+
 done_testing;

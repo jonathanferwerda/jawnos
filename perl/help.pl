@@ -3370,6 +3370,11 @@ sub speech_voice_plan {
 			my ($mine) = grep { ($_->{'value'} // '') eq $current } @voices;
 			$text .= ' Yours is set to ' . $mine->{'label'} . '.' if ref $mine eq 'HASH';
 		}
+		my $fallback = eval { &subs::misc_setting('say_voice_fallback') };
+		if (defined $fallback && length $fallback) {
+			my ($backup) = grep { ($_->{'value'} // '') eq $fallback } @voices;
+			$text .= ' Fallback is ' . $backup->{'label'} . '.' if ref $backup eq 'HASH';
+		}
 		return { action => 'say', final => 1, text => $text };
 	};
 	# "what other voices can I choose?", "which voices are there?" read the
@@ -3389,6 +3394,22 @@ sub speech_voice_plan {
 		return { action => 'say', final => 1,
 			text => 'Yes - ' . $v->{'label'} . ' is one of the speech voices.' } if ref $v eq 'HASH';
 		return $say_list->('No, there is not one called that.');
+	}
+	# "set the fallback voice to jonathan", "use alba when aura fails": the
+	# local voice for a cloud failure. Only a held piper voice can be the
+	# fallback; an unknown name gets the list, never a guessed set.
+	if ($norm =~ /(?<![a-z0-9])(?:fallback|backup)(?:\s+voice|\s+speech)?\s+(?:voice\s+)?(?:to|is)\s+(.+)$/
+		|| $norm =~ /(?<![a-z0-9])(?:use|set)\s+(.+?)\s+(?:as|for)\s+(?:the\s+)?(?:fallback|backup)(?:\s+voice)?(?![a-z0-9])/
+		|| $norm =~ /(?<![a-z0-9])use\s+(.+?)\s+when\s+(?:the\s+)?(?:cloud|aura\w*|speech\s+voice)\s+(?:fails|is\s+down|429\w*)(?![a-z0-9])/
+		|| $norm =~ /(?<![a-z0-9])when\s+(?:the\s+)?(?:cloud|aura\w*|speech\s+voice)\s+(?:fails|is\s+down|429\w*)\s+use\s+(.+)$/) {
+		my $rest = $1;
+		my @cands = $candidates_of->($rest);
+		my ($v) = grep { ref $_ eq 'HASH' && (($_->{'engine'} || '') eq 'piper') }
+			map { $match_voice->($_) } @cands;
+		if (ref $v eq 'HASH') {
+			return { action => 'set_speech_fallback', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
+		}
+		return $say_list->('There is no local speech voice called "' . ($cands[0] // '') . '" here.');
 	}
 	# "try setting it to jonathan": the pronoun shape carries no speech word,
 	# so it only fires when the name-first candidate is a voice the house

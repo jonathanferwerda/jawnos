@@ -45,4 +45,10 @@ ok( index($src, "\$fi->{'remote_f'} = \$file;") >= 0,
 ok( index($src, "\$fi->{'remote_peer'} = (") >= 0,
 	'and that machine\'s name');
 
+# A peer file list can carry bare strings (legacy paths, or uuids left by a
+# machine that has gone): the merge dereferences every entry, so one string
+# used to kill the whole pull - and every table behind it - on every pass.
+ok( index($src, "ref \$_ eq 'HASH' ? \$_ : (m{[/\\\\]} ? { f => \$_ } : ())") >= 0,
+	'bare string file entries are normalised at decode, not dereferenced' );
+
 done_testing();

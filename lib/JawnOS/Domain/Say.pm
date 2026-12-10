@@ -64,6 +64,22 @@ sub say_voice_spec {
 	return undef;
 }
 
+# The local voice spoken when the chosen voice cannot answer (a cloud voice
+# rate-limited or down): the misc say_voice_fallback setting when it names a
+# staged piper voice, else the house default. An unset, unknown or unstaged
+# fallback is the default, never silence.
+sub say_fallback_voice {
+	my $pick = eval { &subs::misc_setting('say_voice_fallback') };
+	if (defined $pick && length $pick) {
+		my $spec = &subs::say_voice_spec($pick);
+		if ($spec && (($spec->{'engine'} || '') eq 'piper')) {
+			my $model = &subs::voices_dir() . '/' . $spec->{'model'} . '.onnx';
+			return $pick if -e $model;
+		}
+	}
+	return &subs::say_default_voice();
+}
+
 # Where the piper binary is on this device. It is arch-specific, so the voice
 # sync never carries it - only the models (which are arch-independent). The
 # dependency step's copy wins, then a piper on PATH; the repo's own bundle is the
@@ -603,7 +619,7 @@ sub say_speak {
 			$log->info('voice: cloud ' . ($spec->{'model'} // '') . ' failed: '
 				. substr($why, 0, 400) . '; falling back to the house voice');
 		}
-		$pick = &subs::say_default_voice();
+		$pick = &subs::say_fallback_voice();
 		$spec = &subs::say_voice_spec($pick) || $spec;
 	}
 	# Piper first, on every device, so the voice is uniform wherever it can
@@ -1343,7 +1359,7 @@ sub reply_pcm_8k {
 	# A cloud (or unset) voice leaves no piper spec; still speak locally with the
 	# house's default voice rather than falling all the way to the cloud again.
 	unless ($argv && $model) {
-		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_default_voice());
+		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_fallback_voice());
 	}
 	if ($argv && $model) {
 		# Warm first: it skips the model load the one-shot pays on every call.
@@ -1403,7 +1419,7 @@ sub reply_pcm_8k_stream {
 	}
 	my ($argv, $espeak, $model, $rate) = &subs::say_piper_parts();
 	unless ($argv && $model) {
-		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_default_voice());
+		($argv, $espeak, $model, $rate) = &subs::say_piper_parts(&subs::say_fallback_voice());
 	}
 	if ($argv && $model) {
 		my $profile = &subs::say_prosody_profile();

@@ -776,18 +776,24 @@ sub action_34818 {
 		# browser action: save it here and answer in words, so a model turn
 		# cannot claim there is no switch (or claim one it did not flip).
 		my $voice_plan = eval { &help::speech_voice_plan($question) };
-		if (ref $voice_plan eq 'HASH' && ($voice_plan->{'action'} // '') eq 'set_speech_voice'
+		if (ref $voice_plan eq 'HASH'
+			&& (($voice_plan->{'action'} // '') eq 'set_speech_voice' || ($voice_plan->{'action'} // '') eq 'set_speech_fallback')
 			&& length($voice_plan->{'value'} // '')) {
 			# misc_setting reads this machine's signatorial row first (the row
 			# Configure writes), so a class-row write would be shadowed by an
 			# older signatorial value and the voice would not change.
+			my $voice_setting = ($voice_plan->{'action'} // '') eq 'set_speech_fallback'
+				? 'say_voice_fallback' : 'say_voice';
 			my $voice_device = eval { &subs::signatorial_designer() } || '';
 			my $saved = eval { &subs::setting_setter({
-				app => 'misc', setting => 'say_voice', value => $voice_plan->{'value'},
+				app => 'misc', setting => $voice_setting, value => $voice_plan->{'value'},
 				($voice_device ? (device => $voice_device) : ()),
 			}) };
 			if ($saved) {
-				my $text = 'Speech voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'}) . '.';
+				my $text = ($voice_setting eq 'say_voice_fallback'
+					? 'Fallback voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'})
+						. ' - used when the cloud voice cannot answer.'
+					: 'Speech voice set to ' . ($voice_plan->{'label'} // $voice_plan->{'value'}) . '.');
 				my $turn = &subs::guide_turn_open({
 					surface => 'act',
 					path => 'intent',

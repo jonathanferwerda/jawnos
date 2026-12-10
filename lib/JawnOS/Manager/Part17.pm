@@ -557,6 +557,14 @@ sub merge_table_rows {
 									my $h_files = eval { return decode_json $h->{'file'} } || [];
 									if (eval { $files->{'f'} }) { $files = [ $files ]; }
 									if (eval { $h_files->{'f'} }) { $h_files = [ $h_files ]; }
+									# A peer can carry a legacy file list whose entries are bare
+									# strings (paths, or uuids left by a machine that has gone):
+									# the merge below dereferences every entry, so one string used
+									# to kill the whole pull - and every table behind it - on
+									# every pass. A path keeps its legacy meaning as {f}; a bare
+									# token is not a file this machine can fetch, so it drops here.
+									$files = [ map { ref $_ eq 'HASH' ? $_ : (m{[/\\]} ? { f => $_ } : ()) } @{$files} ];
+									$h_files = [ map { ref $_ eq 'HASH' ? $_ : (m{[/\\]} ? { f => $_ } : ()) } @{$h_files} ];
 									if ($q eq 'appointments') {
 										$universal_settings->{$r->{'app'}}->{'enc'} = &subs::setting_grabber({ app => $r->{'app'}, device => $device, benign => 1 }) unless $universal_settings->{$r->{'app'}}->{'enc'};
 										if ($universal_settings->{$r->{'app'}}->{'enc'} eq 'on' && !$r->{'encryption_standard'} && $r->{'server_time'} > &subs::ago_calc('10m', &subs::rightNow()) && scalar @{$files} > 0) {

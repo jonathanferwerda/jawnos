@@ -379,13 +379,16 @@ subs::db_query('delete from guide_turn');
 {
 	local *subs::say_voices = sub {
 		return (
-			{ value => 'piper-libritts', label => 'LibriTTS-R - US' },
-			{ value => 'piper-ljspeech', label => 'LJSpeech - US female' },
-			{ value => 'piper-alba', label => 'Alba - UK female' },
-			{ value => 'piper-jonathan', label => 'Jonathan - US male' },
+			{ value => 'piper-libritts', label => 'LibriTTS-R - US', engine => 'piper', model => 'en_US-libritts_r-medium' },
+			{ value => 'piper-ljspeech', label => 'LJSpeech - US female', engine => 'piper', model => 'en_US-ljspeech-medium' },
+			{ value => 'piper-alba', label => 'Alba - UK female', engine => 'piper', model => 'en_GB-alba-medium' },
+			{ value => 'piper-jonathan', label => 'Jonathan - US male', engine => 'piper', model => 'en_US-jonathan-medium' },
 		);
 	};
-	local *subs::misc_setting = sub { return 'piper-libritts' };
+	local *subs::misc_setting = sub {
+		my ($s) = @_;
+		return $s eq 'say_voice_fallback' ? 'piper-alba' : 'piper-libritts';
+	};
 	my $got = help::speech_voice_plan('change the speech back to aura2 or libritts');
 	is($got && $got->{'action'}, 'set_speech_voice',
 		'a known voice later in the spoken list is picked');
@@ -412,6 +415,15 @@ subs::db_query('delete from guide_turn');
 	$got = help::speech_voice_plan('try setting it to jonathan');
 	is($got && $got->{'value'}, 'piper-jonathan',
 		'setting it to a held voice sets it, pronoun shape included');
+	like(help::speech_voice_plan('what other voices can I choose?')->{'text'},
+		qr/Fallback is Alba - UK female/, 'the readout names the fallback in use');
+	$got = help::speech_voice_plan('set the fallback voice to jonathan');
+	is($got && $got->{'action'}, 'set_speech_fallback', 'the fallback shape names its own write');
+	is($got && $got->{'value'}, 'piper-jonathan', 'jonathan can be the fallback when aura is down');
+	$got = help::speech_voice_plan('use jonathan when aura fails');
+	is($got && $got->{'value'}, 'piper-jonathan', 'the use-when-it-fails shape reads too');
+	$got = help::speech_voice_plan('set the fallback voice to aura2');
+	is($got && $got->{'action'}, 'say', 'a cloud name cannot be the local fallback');
 }
 
 # A general analytical question never takes the timeofday-only branch.

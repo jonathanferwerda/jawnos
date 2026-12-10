@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5056 - sync: survive legacy string file entries; speech: a fallback voice that can be jonathan
 - v0.1.5055 - studio: bounce through the audio engine when it can
 - v0.1.5053 - office: chart-data editing and free shape positioning on slides
 - v0.1.5052 - persona: brace its delivery on the person's low week
