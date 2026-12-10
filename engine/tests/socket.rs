@@ -370,6 +370,26 @@ fn bounce_finish(client: &mut Conversation, job: f64) -> String {
     }
 }
 
+/// Poll `transport status` until the fragment carries `needle` (a state, say
+/// `playing` or `stopped`), returning that reply. A `start` answers
+/// `starting` at once now; its build lands through this poll, exactly as a
+/// bounce job's outcome lands through `bounce_finish`.
+fn transport_until(client: &mut Conversation, needle: &str) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = client.ask("{\"cmd\":\"transport\",\"action\":\"status\"}");
+        assert!(status.contains("\"ok\":true"), "transport status: {status}");
+        if status.contains(needle) {
+            return status;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the transport never reached {needle}: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
@@ -2445,8 +2465,12 @@ fn the_transport_carries_a_clip_plan_and_reports_it() {
         take.text()
     ));
     assert!(start.contains("\"ok\":true"), "start: {start}");
-    assert!(start.contains("\"state\":\"playing\""), "start: {start}");
+    // The ack is immediate and the build lands through `status`: the socket
+    // never waited on the decode.
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
     assert!(start.contains("\"clips\":1"), "start: {start}");
+    let playing = transport_until(&mut client, "\"state\":\"playing\"");
+    assert!(playing.contains("\"clips\":1"), "playing: {playing}");
 
     // A different take set needs a new render thread: the running transport
     // refuses it rather than mixing two plans.
@@ -2477,13 +2501,152 @@ fn the_transport_carries_a_clip_plan_and_reports_it() {
     assert!(stopped.contains("\"state\":\"stopped\""), "stop: {stopped}");
     assert!(stopped.contains("\"clips\":1"), "stop: {stopped}");
 
+    // The rate check needs the decode, so it is the worker's finding now:
+    // the start acks `starting` and the refusal lands as the stopped
+    // transport's error, named with both rates.
     let refused = client.ask(&format!(
         "{{\"cmd\":\"transport\",\"action\":\"start\",\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
         other.text()
     ));
-    assert!(refused.contains("\"ok\":false"), "rate: {refused}");
-    assert!(refused.contains("44100"), "rate: {refused}");
+    assert!(refused.contains("\"state\":\"starting\""), "rate ack: {refused}");
+    let settled = transport_until(&mut client, "\"state\":\"stopped\"");
+    assert!(settled.contains("\"error\""), "rate: {settled}");
+    assert!(settled.contains("44100"), "rate: {settled}");
 
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
+
+/// Whether an `ffmpeg` is on PATH for the stream-clip builds below. The
+/// slow start they need is eight decoder spawns; without ffmpeg there is
+/// no slow build to cancel, so those tests have nothing to prove.
+fn ffmpeg_present() -> bool {
+    Command::new("ffmpeg")
+        .arg("-version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// One start line carrying `count` stream clips of the same media file.
+/// Spawning a decoder per clip keeps the start worker busy far longer than
+/// the round trips between a test's commands, which is the window a stop,
+/// a seek refusal and a superseding restart are exercised in.
+fn slow_stream_start(path: &str, count: usize) -> String {
+    let clips = (0..count)
+        .map(|_| format!(r#"{{"stream":{{"file":"{path}"}},"start":0,"gain":1,"pan":0}}"#))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!(r#"{{"cmd":"transport","action":"start","position":0,"bpm":120,"clips":[{clips}]}}"#)
+}
+
+#[test]
+fn a_transport_start_acks_starting_and_stop_cancels_the_build() {
+    if !ffmpeg_present() {
+        return;
+    }
+    let clip = TempFile::new("transport-async-cancel");
+    write_silent_wav(&clip.path, 4_800);
+
+    let server = Server::start("transport-async-cancel");
+    let mut client = server.connect();
+
+    // The ack is immediate and carries the plan at `starting` while the
+    // worker spawns its decoders; seek and update refuse by name meanwhile.
+    let start = client.ask(&slow_stream_start(clip.text(), 8));
+    assert!(start.contains("\"ok\":true"), "start: {start}");
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    assert!(start.contains("\"clips\":8"), "start: {start}");
+
+    let seek = client.ask("{\"cmd\":\"transport\",\"action\":\"seek\",\"position\":1}");
+    assert!(seek.contains("\"ok\":false"), "seek: {seek}");
+    assert!(seek.contains("the transport is starting"), "seek: {seek}");
+    let update = client.ask(
+        "{\"cmd\":\"transport\",\"action\":\"update\",\"master_values\":[]}",
+    );
+    assert!(update.contains("\"ok\":false"), "update: {update}");
+    assert!(
+        update.contains("the transport is starting"),
+        "update: {update}"
+    );
+
+    // Stop cancels the build: stopped at the requested position, no error,
+    // and the worker's late outcome changes nothing afterwards.
+    let stopped = client.ask("{\"cmd\":\"transport\",\"action\":\"stop\"}");
+    assert!(stopped.contains("\"state\":\"stopped\""), "stop: {stopped}");
+    assert!(!stopped.contains("\"error\""), "stop: {stopped}");
+    assert!(
+        stopped.contains("\"position\":0.000000"),
+        "stop: {stopped}"
+    );
+    std::thread::sleep(Duration::from_millis(250));
+    let status = client.ask("{\"cmd\":\"transport\",\"action\":\"status\"}");
+    assert!(status.contains("\"state\":\"stopped\""), "status: {status}");
+    assert!(!status.contains("\"error\""), "status: {status}");
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
+
+#[test]
+fn a_failed_start_surfaces_as_stopped_error_and_a_restart_supersedes() {
+    if !ffmpeg_present() {
+        return;
+    }
+    let clip = TempFile::new("transport-async-supersede");
+    write_silent_wav(&clip.path, 4_800);
+
+    let server = Server::start("transport-async-supersede");
+    let mut client = server.connect();
+
+    // A missing WAV is a decode-time finding: the start acks `starting`,
+    // then the build's refusal settles as the stopped transport's error.
+    let missing = TempFile::new("transport-async-missing");
+    let start = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        missing.text()
+    ));
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    let settled = transport_until(&mut client, "\"state\":\"stopped\"");
+    assert!(settled.contains("\"error\""), "settled: {settled}");
+    assert!(settled.contains("cannot read"), "settled: {settled}");
+
+    // A clip-carrying restart supersedes the slow build in flight: the
+    // first worker is cancelled and its plan never installs.
+    let slow = client.ask(&slow_stream_start(clip.text(), 8));
+    assert!(slow.contains("\"state\":\"starting\""), "slow: {slow}");
+    assert!(slow.contains("\"clips\":8"), "slow: {slow}");
+    let restart = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        clip.text()
+    ));
+    assert!(
+        restart.contains("\"state\":\"starting\""),
+        "restart: {restart}"
+    );
+    assert!(restart.contains("\"clips\":1"), "restart: {restart}");
+    let playing = transport_until(&mut client, "\"state\":\"playing\"");
+    assert!(playing.contains("\"clips\":1"), "playing: {playing}");
+    assert!(!playing.contains("\"error\""), "playing: {playing}");
+
+    let stopped = client.ask("{\"cmd\":\"transport\",\"action\":\"stop\"}");
+    assert!(stopped.contains("\"state\":\"stopped\""), "stop: {stopped}");
     let reply = client.ask("{\"cmd\":\"quit\"}");
     assert_eq!(reply, "{\"ok\":true}");
     let (output, socket_left) = server.finish();
@@ -2511,7 +2674,8 @@ fn a_monitorless_take_records_beside_the_playing_transport() {
         clip.text()
     ));
     assert!(start.contains("\"ok\":true"), "start: {start}");
-    assert!(start.contains("\"state\":\"playing\""), "start: {start}");
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    let _playing = transport_until(&mut client, "\"state\":\"playing\"");
 
     // A take's own monitor files or click need an output of its own, so those
     // still refuse while the transport plays. Its live input is the exception
@@ -2586,7 +2750,8 @@ fn a_live_take_monitors_beside_the_playing_transport() {
         "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
         clip.text()
     ));
-    assert!(start.contains("\"state\":\"playing\""), "start: {start}");
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    let _playing = transport_until(&mut client, "\"state\":\"playing\"");
 
     let take = TempFile::new("transport-live-take");
     let reply = client.ask(&format!(
@@ -2643,7 +2808,8 @@ fn a_listen_rides_a_playing_transport_and_stops_alone() {
         "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
         clip.text()
     ));
-    assert!(start.contains("\"state\":\"playing\""), "start: {start}");
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    let _playing = transport_until(&mut client, "\"state\":\"playing\"");
 
     let listen = client.ask("{\"cmd\":\"listen\",\"channel\":0,\"system\":false}");
     assert!(listen.contains("\"ok\":true"), "listen: {listen}");

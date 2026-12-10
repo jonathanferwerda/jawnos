@@ -148,12 +148,13 @@ sub audio_engine_command {
 	# The engine serves one client at a time and refuses a second connection
 	# before it reads the line. The command therefore never ran, so a bounded
 	# retry is safe and keeps a poller from losing a turn to the previous
-	# client's close. A long command (a transport start is issued with a
-	# 180-second timeout elsewhere) can hold the engine far longer than one
+	# client's close. A long command (a transport update still decodes its
+	# takes on the control thread) can hold the engine far longer than one
 	# round trip, so a status or transport poll waits about a second
 	# (20 attempts, 50 ms apart) before it reports busy; that one refusal is
 	# the only answer ever retried, because only it proves the command
-	# never ran.
+	# never ran. A transport *start* no longer holds the socket at all: it
+	# acks `starting` from its worker (see `audio_engine_transport_start`).
 	my $reply;
 	for my $attempt (1 .. 20) {
 		$reply = _audio_engine_command_once($request, $timeout);
@@ -455,6 +456,47 @@ sub audio_engine_transport {
 		}
 	}
 	return audio_engine_command($request, $timeout);
+}
+
+# Start a transport and wait until it plays: the start command itself acks
+# `starting` at once (its WAV decodes, stream decoders and prepared renders
+# build on an engine worker, so the control socket stays responsive), and
+# this polls `transport status` until the build settles. The reply keeps
+# the shape the synchronous start always had, so callers do not change: a
+# playing transport fragment on success, and a plain `{ ok => 0, error }`
+# -- the build's own refusal text, or the stop that cancelled it -- on
+# failure. The ack gets a short timeout (the engine answers it as soon as
+# the cheap validation passes; 30 seconds leaves room for its device
+# probe); the overall deadline is the caller's second argument, the
+# timeout its old synchronous start carried (180 at the Music and Studio
+# call sites). A start the engine already plays (a retune) or any reply
+# without a `starting` state is returned untouched, so an older engine
+# behaves exactly as it did.
+sub audio_engine_transport_start {
+	my ($fields, $overall_timeout) = @_;
+	$overall_timeout = 180
+		unless defined $overall_timeout && $overall_timeout =~ /\A\d+\z/ && $overall_timeout > 0;
+	my $ack_timeout = $overall_timeout < 30 ? $overall_timeout : 30;
+	my $reply = audio_engine_transport('start', $fields, $ack_timeout);
+	return $reply unless ref $reply eq 'HASH' && $reply->{'ok'};
+	my $transport = $reply->{'transport'};
+	return $reply
+		unless ref $transport eq 'HASH' && ($transport->{'state'} // '') eq 'starting';
+	my $deadline = time + $overall_timeout;
+	while (time < $deadline) {
+		select undef, undef, undef, 0.1;
+		my $status = eval { audio_engine_transport('status', undef, 5) };
+		next unless ref $status eq 'HASH' && $status->{'ok'}
+			&& ref $status->{'transport'} eq 'HASH';
+		my $state = $status->{'transport'}{'state'} // '';
+		return $status if $state eq 'playing';
+		next if $state eq 'starting';
+		my $error = $status->{'transport'}{'error'};
+		$error = 'the transport was stopped while it was starting'
+			unless defined $error && !ref $error && length $error;
+		return { ok => 0, error => $error };
+	}
+	return { ok => 0, error => 'the audio engine did not answer in time' };
 }
 
 # The engine's live voices, carried by the running transport: the Synth app

@@ -3,7 +3,9 @@
 #            timeout that is reported rather than hung, a missing engine that is
 #            an answer), Studio's take route (start/status/stop, a server-
 #            chosen path under misc/rec_location, and no path from the request),
-#            and Sound's patch-source fader and multi-input monitor route.
+#            Sound's patch-source fader and multi-input monitor route, and
+#            `audio_engine_transport_start` polling a `starting` ack to its
+#            settled playing or stopped state.
 
 use strict;
 use warnings;
@@ -872,6 +874,72 @@ sub run_sound_param {
 	is($retune->{'status'}, 200, 'a retune is 200');
 	is_deeply(\@order, [ 'status', 'start' ],
 		'a retune leaves a riding Listen alone');
+}
+
+# --- transport_start polls a building start to its settled state ------------
+# The engine acks `starting` and builds on a worker; the client helper polls
+# `status` until playing (returned untouched), a stopped failure (the plain
+# refusal shape), or a clean stop (the cancelled refusal). An ack that is
+# already playing -- a retune -- and a refused ack never poll at all.
+{
+	my @calls;
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action, $fields, $timeout) = @_;
+		push @calls, [ $action, $timeout ];
+		if ($action eq 'start') {
+			return { ok => 1, transport => { state => 'starting', clips => 2 } };
+		}
+		return { ok => 1, transport => { state => 'starting', clips => 2 } }
+			if @calls < 3;
+		return { ok => 1, transport => { state => 'playing', clips => 2 } };
+	};
+	my $playing = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($playing->{'transport'}{'state'}, 'playing', 'a building start settles at playing');
+	is_deeply([ map { $_->[0] } @calls ], [ 'start', 'status', 'status' ],
+		'by polling the transport status');
+	is($calls[0][1], 30, 'the start ack itself gets the short 30-second timeout');
+
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'starting' } } if $action eq 'start';
+		return { ok => 1, transport => { state => 'stopped', error => 'cannot read /x.wav: gone' } };
+	};
+	my $failed = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($failed->{'ok'}, 0, 'a failed build is a refusal');
+	is($failed->{'error'}, 'cannot read /x.wav: gone', 'with the build refusal text');
+
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'starting' } } if $action eq 'start';
+		return { ok => 1, transport => { state => 'stopped' } };
+	};
+	my $cancelled = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($cancelled->{'ok'}, 0, 'a start stopped while building is a refusal');
+	like($cancelled->{'error'}, qr/stopped while it was starting/, 'saying it was cancelled');
+
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'playing' } };
+	};
+	my $retune = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 90 }, 180);
+	is($retune->{'transport'}{'state'}, 'playing', 'a retune ack is returned as it came');
+	is_deeply(\@calls, [ 'start' ], 'without polling');
+
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 0, error => 'bad shape' };
+	};
+	my $refused = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 0 }, 180);
+	is($refused->{'error'}, 'bad shape', 'a refused start is returned as it came');
+	is_deeply(\@calls, [ 'start' ], 'without polling');
 }
 
 # --- a take releases a running Listen ---------------------------------------

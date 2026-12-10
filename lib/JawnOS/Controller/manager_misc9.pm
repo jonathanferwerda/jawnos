@@ -2055,8 +2055,12 @@ sub action_44033 {
 
 	if ($action eq 'status') {
 		my $answer = &JawnOS::Audio::Engine::audio_engine_transport('status');
+		# A transport still starting is busy exactly like a playing one: its
+		# build will own the output, so the house mixer stays suspended
+		# until it settles stopped or playing.
 		my $playing = (ref $answer eq 'HASH' && ref $answer->{'transport'} eq 'HASH'
-			&& ($answer->{'transport'}{'state'} // '') eq 'playing');
+			&& (($answer->{'transport'}{'state'} // '') eq 'playing'
+				|| ($answer->{'transport'}{'state'} // '') eq 'starting'));
 		# A stopped transport owes the house mixer back, but a take that still
 		# records owns the engine: only an idle engine re-arms the plan. The
 		# engine status is fetched once here and handed to the restore so the
@@ -2101,8 +2105,13 @@ sub action_44033 {
 		# re-arms its Listen on the running transport; the engine's own answer is
 		# still the one relayed below.
 		my $current = &JawnOS::Audio::Engine::audio_engine_transport('status');
+		# A start still building counts as playing here: the Listen was
+		# already stopped and the mixer already suspended for it, and this
+		# start retunes or supersedes that build rather than taking the
+		# output again.
 		my $playing = (ref $current eq 'HASH' && ref $current->{'transport'} eq 'HASH'
-			&& ($current->{'transport'}{'state'} // '') eq 'playing');
+			&& (($current->{'transport'}{'state'} // '') eq 'playing'
+				|| ($current->{'transport'}{'state'} // '') eq 'starting'));
 		eval { &JawnOS::Audio::Engine::audio_engine_listen_stop() } unless $playing;
 		my $suspended = 0;
 		unless ($playing) {
@@ -2110,7 +2119,11 @@ sub action_44033 {
 			my $put = eval { &subs::audio_take_patch_suspend() };
 			$suspended = (ref $put eq 'HASH' && $put->{'suspended'}) ? 1 : 0;
 		}
-		my $answer = &JawnOS::Audio::Engine::audio_engine_transport($action, $fields);
+		# The engine acks `starting` at once and builds off-socket; poll
+		# here so the page still receives the one playing fragment it
+		# always saw (its apply drops any other state). 180 seconds is the
+		# deadline the Music transport starts carry.
+		my $answer = &JawnOS::Audio::Engine::audio_engine_transport_start($fields, 180);
 		# The start never happened, so nothing is playing and no take owns the
 		# engine: pick the plan up at once. A failure here is still the engine's
 		# answer, never a refusal of its own.

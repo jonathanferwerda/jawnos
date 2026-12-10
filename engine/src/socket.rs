@@ -99,7 +99,7 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitCode, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -1283,6 +1283,19 @@ struct Server {
     /// without a monitor can record beside it, because the two use different
     /// device streams.
     transport: Option<TransportSession>,
+    /// A transport start whose expensive build (take decodes, stream decoder
+    /// spawns, prepared renders) is running on its worker thread. The socket
+    /// loop answers `starting` for it and installs the session when the
+    /// worker's outcome is polled (see `poll_transport_start`), so a long
+    /// build never holds the control socket. At most one start is in flight:
+    /// a clip-carrying `start` supersedes it, a scalar-only `start` retunes
+    /// it in place, and a `stop` cancels it, all through the generation and
+    /// cancel flag the worker checks.
+    transport_starting: Option<TransportStarting>,
+    /// The next transport-start generation. Every spawn takes one, so a
+    /// superseded worker's outcome can never be mistaken for the start that
+    /// replaced it.
+    next_transport_start: u64,
     /// The live kit: a transport-shaped render with no clips, no click and a
     /// silent one-step chart, opened by `drums open` so a pad sounds on the
     /// engine's own output while the song transport is stopped. It is not the
@@ -1435,6 +1448,8 @@ impl Server {
             patch: None,
             bus_take: None,
             transport: None,
+            transport_starting: None,
+            next_transport_start: 1,
             live_kit: None,
             take_cache: TakeCache::default(),
             stop,
@@ -1688,6 +1703,12 @@ impl Server {
     /// WAV unwritten, a device held, or an orphan behind. Every step takes its
     /// handle, so a second call changes nothing.
     fn shutdown(&mut self) {
+        // A start build still running is cancelled and its receiver dropped;
+        // the worker is detached and dies with the process, its half-built
+        // clips dropped with it.
+        if let Some(starting) = self.transport_starting.take() {
+            starting.cancel.store(true, Ordering::Relaxed);
+        }
         if let Some(running) = &self.current {
             running.stop.store(true, Ordering::SeqCst);
         }
@@ -1735,6 +1756,7 @@ impl Server {
         let listener_fd = listener.as_raw_fd();
         loop {
             self.gateway.tick();
+            self.poll_transport_start();
             if self.stopping() {
                 self.shutdown();
                 return Ok(());
@@ -1789,6 +1811,7 @@ impl Server {
         let mut scratch = [0u8; 8192];
         loop {
             self.gateway.tick();
+            self.poll_transport_start();
             if self.stopping() {
                 self.shutdown();
                 return Ok(true);
@@ -1874,6 +1897,10 @@ impl Server {
     }
 
     fn handle(&mut self, line: &str) -> Action {
+        // A finished start build installs before this command is answered, so
+        // no caller ever has to know whether the worker or the socket thread
+        // won the race to this line.
+        self.poll_transport_start();
         let object = match parse_object(line) {
             Ok(object) => object,
             Err(error) => return Action::Reply(error_line(&error)),
@@ -2825,6 +2852,13 @@ fn listen(&mut self, object: &Object) -> String {
             .as_ref()
             .map(TransportSession::is_playing)
             .unwrap_or(false);
+        // A start in flight will own the output when it installs; a listen
+        // opened beside it would race that install for a second device.
+        if self.is_transport_starting() {
+            return error_line(
+                "the transport is starting; stop it before listening. Sharing the transport's output with a listen is the next stage",
+            );
+        }
         // One capture stream, one owner: a take cannot also feed the monitor
         // yet. Sharing one capture between listen and record is the next step.
         if let Some(running) = &self.current {
@@ -3327,6 +3361,11 @@ fn listen(&mut self, object: &Object) -> String {
         // The patchbay owns the capture and the outputs; a live kit holding the
         // output for pad auditions must hand the UM2 back first.
         self.close_live_kit();
+        if self.is_transport_starting() {
+            return Err(
+                "the transport is starting; stop it before patching. Sharing the transport's output with the patchbay is the next stage".to_string(),
+            );
+        }
         if let Some(session) = &self.transport {
             if session.is_playing() {
                 return Err(
@@ -4366,7 +4405,13 @@ fn listen(&mut self, object: &Object) -> String {
         // takes it back rather than refusing a role the person asked for.
         self.close_live_kit();
         // A transport owns the output exactly as a playback does; sharing one
-        // device between them is the punch stage, not this one.
+        // device between them is the punch stage, not this one. A start in
+        // flight owns it too: its session installs on this socket thread.
+        if self.is_transport_starting() {
+            return error_line(
+                "the transport is starting; stop it before starting a playback. Sharing the transport's output with a playback is the next stage",
+            );
+        }
         if let Some(session) = &self.transport {
             if session.is_playing() {
                 return error_line(
@@ -4552,6 +4597,21 @@ fn listen(&mut self, object: &Object) -> String {
     /// per source, no self edge, no cycle); a clip or an app tap that names a
     /// `channel` follows its cord, and one that does not sums straight into the
     /// master. Both `start` and `update` carry it.
+    ///
+    /// A start that creates a transport is asynchronous: every cheap field
+    /// (scalars, master, drums, synth clips, sends and the clips' shape) is
+    /// validated here and refused at once, but the expensive build -- WAV
+    /// decodes, stream decoder spawns, prepared renders -- runs on one start
+    /// worker, and this command answers `state:"starting"` at once. The
+    /// socket thread installs the session from the worker's outcome when it
+    /// next polls (before a command, in the serve loops beside the gateway
+    /// tick, and in `transport status`), so the control socket stays
+    /// responsive throughout. A build failure installs a stopped session
+    /// whose `error` carries the refusal, and the socket loop itself never
+    /// waits on a decode. What stays synchronous: the validation above, the
+    /// output-conflict refusals, the device probe, closing the live kit and
+    /// finishing the previous (already stopped) transport, and a retune of
+    /// an already-playing transport, which carries no clips to decode.
     fn transport_command(&mut self, object: &Object) -> String {
         let action = match get(object, "action") {
             Some(Value::Str(action)) => action.as_str(),
@@ -4601,12 +4661,21 @@ fn listen(&mut self, object: &Object) -> String {
                 "transport \"loop_end\" must be greater than \"loop_start\", or 0 for no loop",
             );
         }
-        // The takes to render are read before any device opens, so a missing or
-        // wrong-shaped file is this command's refusal, not a silent gap. The
-        // decoded samples are cached by path, so a restart-led update re-reads
-        // only what changed.
-        let clips = match transport_clips(object, self.config.rate, &mut self.take_cache) {
-            Ok(clips) => clips,
+        // The clip plan's *shape* is validated here, on the control thread:
+        // every entry an object with an absolute `file`, numeric placement
+        // fields, parseable inserts and channel, and a well-shaped `stream`
+        // object. What is NOT done here is the expensive half a long start
+        // used to pay before replying -- decoding whole WAV takes into the
+        // cache and spawning each stream clip's ffmpeg -- because that held
+        // the one control socket hostage while every other client (the
+        // supervisor's clock feed, Studio polls, bounce jobs) starved. The
+        // requests (cheap, pure validation) instead ride to the start worker
+        // below, which decodes and builds off-thread and hands the result
+        // back for this thread to install; a decode or spawn failure then
+        // surfaces as the transport's `error` at `stopped`, not as this
+        // command's refusal, exactly as a bounce job's failures do.
+        let clip_requests = match transport_clip_requests(object, self.config.rate) {
+            Ok(requests) => requests,
             Err(error) => return error_line(&error),
         };
         // The mastering rack is the same shape a take arms. It is built on the
@@ -4657,7 +4726,7 @@ fn listen(&mut self, object: &Object) -> String {
                 // A start never replaces the placement (that is `update`'s
                 // job, which carries prepared strips); tempo and loop changes
                 // ride on without a stop.
-                if !clips.is_empty() {
+                if !clip_requests.is_empty() {
                     return error_line(
                         "the transport is playing; stop it before changing its clips",
                     );
@@ -4677,7 +4746,13 @@ fn listen(&mut self, object: &Object) -> String {
                     // Build ahead of time here (the control thread) unless the
                     // running transport already has this kit / this clip plan:
                     // a same-kit chart edit and an unchanged clip plan build
-                    // nothing on the render thread either.
+                    // nothing on the render thread either. These prepared
+                    // builds stay synchronous on purpose: this branch retunes
+                    // a transport that already owns the device (its clips were
+                    // refused above, so no WAV decode hides here), and the
+                    // plan must reach the render thread whole at the next
+                    // block. Only a *new* transport's build moved to the
+                    // start worker below.
                     let prepared_drums = drums.as_ref().and_then(|chart| {
                         (chart.kit_name() != session.drum_kit).then(|| {
                             PreparedDrumRender::build(
@@ -4738,6 +4813,31 @@ fn listen(&mut self, object: &Object) -> String {
             }
         }
 
+        // A scalar-only start while a build is in flight retunes that build
+        // in place, exactly as it retunes a playing transport above: tempo,
+        // loop and position live on the control block the installed session
+        // will reuse, so they can be applied before the first block. This is
+        // the page's knob path (its retune carries scalars only), and
+        // refusing or superseding it would discard the very plan being
+        // built. A start carrying a plan change (drums, sends or scheduled
+        // clips) cannot ride the in-flight build that way, so it is refused
+        // here; once the transport plays, the branch above takes it as a
+        // plan. A start carrying clips is a restart and supersedes, below.
+        if clip_requests.is_empty() && self.transport_starting.is_some() {
+            let sends_changed = get(object, "sends").is_some();
+            if drums.is_some() || sends_changed || synth_clips_requested {
+                return error_line(
+                    "the transport is starting; stop it before changing its plan",
+                );
+            }
+            if let Some(starting) = &self.transport_starting {
+                starting.control.set_tempo(bpm, beats_per_bar, gain);
+                starting.control.set_loop(loop_start, loop_end);
+                starting.control.seek(position);
+            }
+            return self.transport_status();
+        }
+
         // A take may be recording beside the transport: it owns only the
         // capture stream, and the transport owns the output. A take's monitor,
         // however, lives in the playback slot, so the check below still refuses
@@ -4794,14 +4894,32 @@ fn listen(&mut self, object: &Object) -> String {
         if let Some(mut previous) = self.transport.take() {
             previous.finish();
         }
-        let clip_count = clips.len();
-        // A live knob names the clip's Studio channel, so the session keeps
-        // each strip's channel and Out chain for validation. The insert set is
-        // what the render thread builds, so a bypass is refused before it is
-        // queued rather than silently dropped at a block edge.
-        let strips: Vec<(Option<usize>, Vec<PlanInsert>)> = clips
+        // Supersede a start still in flight (a scalar-only retune was handled
+        // above, in place): this clip-carrying restart wins and the old
+        // worker is cancelled (its flag is checked between clips and again
+        // before its outcome is sent, and its receiver is dropped, so a
+        // superseded build is discarded whole -- decoded samples, stream
+        // decoders and prepared renders alike). A start this command refused
+        // above never reaches here, so a bad restart cannot cancel a good
+        // start already building. Superseding rather than refusing matches
+        // the restart-the-transport call sites, which stop+start anyway and
+        // would only see a refusal for the crime of racing their own build.
+        if let Some(superseded) = self.cancel_transport_start() {
+            drop(superseded);
+        }
+        let generation = self.next_transport_start;
+        self.next_transport_start = self.next_transport_start.wrapping_add(1).max(1);
+        let clip_count = clip_requests.len();
+        // The session metadata the `starting` fragment (and a resting
+        // stopped session, if the build fails or is cancelled) reports. All
+        // of it is known from the validated requests, before any decode.
+        let strips: Vec<(Option<usize>, Vec<PlanInsert>)> = clip_requests
             .iter()
-            .map(|clip| (clip.channel, clip.inserts.clone()))
+            .map(|request| (request.channel, request.inserts.clone()))
+            .collect();
+        let clip_sig: Vec<(String, Vec<PlanInsert>)> = clip_requests
+            .iter()
+            .map(|request| (request.path.clone(), request.inserts.clone()))
             .collect();
         let master_count = master.len();
         let sends_count = sends.len();
@@ -4812,130 +4930,80 @@ fn listen(&mut self, object: &Object) -> String {
             .map(|chart| chart.kit_name().to_string())
             .unwrap_or_else(|| "off".to_string());
         let synth_clip_count = synth_clips.as_ref().map(|clips| clips.len()).unwrap_or(0);
-        // Build the expensive half of this start here, on the control thread:
-        // the drum kit's rendered voices, one synth per scheduled clip, and
-        // every clip's strip. The render thread then only assembles and
-        // prepares at `prepared`, before its first block. A build the device
-        // shape somehow refuses is rebuilt there; see `Prepared*` in playback.
-        let clip_sig: Vec<(String, Vec<PlanInsert>)> = clips
-            .iter()
-            .map(|clip| (clip.path.clone(), clip.inserts.clone()))
-            .collect();
-        let prepared_clip_mixer = if clips.is_empty() {
-            None
-        } else {
-            Some(PreparedClipMixer::build(
-                &clips,
-                self.config.rate,
-                self.config.period,
-            ))
-        };
-        let prepared_drums = drums.as_ref().map(|chart| {
-            PreparedDrumRender::build(chart, self.config.rate, self.config.period)
-        });
-        let prepared_synth_clips = synth_clips.as_ref().map(|clips| {
-            PreparedSynthClips::build(
-                clips,
-                self.config.rate,
-                self.config.period,
-                spec.bpm.to_bits(),
-            )
-        });
         let synth_clips_sig = synth_clips.clone().unwrap_or_default();
+        // The control block exists from the ack on: the `starting` fragment
+        // reports the requested tempo, loop and position from it, and the
+        // installed session reuses the same block, so a seek landing the
+        // moment the build finishes is never lost between two blocks.
         let control = Arc::new(TransportControl::new(spec, position, loop_start, loop_end));
-        control.set_playing(true);
-        let error = Arc::new(Mutex::new(String::new()));
-        // The live monitor tap is attached before the device opens: the
-        // transport pushes every finished block into its ring, and `monitor
-        // start` only has to begin serving that ring.
-        let monitor = self.monitor.control();
-        // The control thread sends replacement plans; the render thread receives
-        // them at a block edge. Nothing is shared under a lock, so a plan never
-        // stalls the device. A take's live input rides its own channel and the
-        // same block edge, so attaching one never stops or reopens the device.
-        let (plan_tx, plan_rx) = std::sync::mpsc::channel();
-        let (live_tx, live_rx) = std::sync::mpsc::channel();
-        // Synth notes and audition hits ride their own channels, so neither
-        // waits behind a plan or a live attach at the block edge.
-        let (note_tx, note_rx) = std::sync::mpsc::channel();
-        let (hit_tx, hit_rx) = std::sync::mpsc::channel();
-        // The transport's live knob ring: the socket pushes, the render drains
-        // at a block edge. Clips and a plan never share it, so a stomp cannot
-        // wait behind a plan and a plan cannot drop a stomp.
-        let params = Arc::new(ParamQueue::new());
-        let prepared_start =
-            PreparedStart::new(prepared_drums, prepared_synth_clips, prepared_clip_mixer);
+        let (result_tx, result_rx) = std::sync::mpsc::channel();
+        let cancel = Arc::new(AtomicBool::new(false));
+        // The worker decodes into its own clone of the take cache (the
+        // bounce workers' pattern: a cache is a map of `Arc` samples, so the
+        // clone shares every decode already paid for). On a successful
+        // install this thread takes the worker's cache back, so a later
+        // update still reuses it; a superseded or failed build's cache is
+        // dropped with the build.
+        let worker_cache = self.take_cache.clone();
+        let rate = self.config.rate;
+        let period = self.config.period;
         let spawned = {
-            let control = Arc::clone(&control);
-            let error = Arc::clone(&error);
-            let params = Arc::clone(&params);
-            let config = self.config.clone();
+            let cancel = Arc::clone(&cancel);
             thread::Builder::new()
-                .name("jawn-audio-transport".to_string())
+                .name(format!("jawn-audio-transport-start-{generation}"))
                 .spawn(move || {
-                    run_transport(
-                        config,
-                        control,
-                        error,
-                        clips,
+                    Self::transport_start_worker(
+                        generation,
+                        clip_requests,
+                        rate,
+                        period,
                         master,
                         master_values,
                         drums,
                         synth_clips.unwrap_or_default(),
+                        synth_clips_requested,
                         sends,
-                        plan_rx,
-                        live_rx,
-                        note_rx,
-                        hit_rx,
-                        // The song transport never releases its own device on
-                        // quiet; only an explicit stop ends it.
-                        0,
-                        params,
-                        prepared_start,
-                        monitor,
+                        spec.bpm.to_bits(),
+                        worker_cache,
+                        cancel,
+                        result_tx,
                     )
                 })
         };
-        let handle = match spawned {
-            Ok(handle) => handle,
-            Err(error) => {
-                control.set_playing(false);
-                return error_line(&format!("cannot start the transport thread: {error}"));
-            }
-        };
-        self.transport = Some(TransportSession {
+        if let Err(error) = spawned {
+            return error_line(&format!("cannot start the transport start worker: {error}"));
+        }
+        self.transport_starting = Some(TransportStarting {
+            generation,
+            cancel,
+            result_rx,
             control,
-            handle: Some(handle),
-            error,
             clips: clip_count,
             strips,
-            master: master_count,
             clip_sig,
+            master: master_count,
             synth_clips_sig,
-            synth_built: false,
-            synth_routing_sig: Vec::new(),
             sends: sends_count,
             drums: drum_count,
             drum_kit,
-            // A start carries no synth patch; the page sends one with a
-            // `synth` command once the transport is playing.
-            synth: 0,
             synth_clips: synth_clip_count,
             drum_routes,
-            synth_routes: 0,
-            plan_tx,
-            live_tx,
-            note_tx,
-            hit_tx,
-            params,
-            live_owner: None,
-            monitor_input: false,
-            monitor_gain: None,
             buffer: self.config.buffer,
             period: self.config.period,
             rate: self.config.rate,
         });
-        self.transport_status()
+        // Answered at once, before the build: the caller polls `status` for
+        // `playing` (the Perl routes do, so the page still sees only the
+        // fragment it always saw). Formatted directly, not through
+        // `transport_status`, so a worker that somehow already finished
+        // cannot turn this ack into `playing` on a race.
+        match &self.transport_starting {
+            Some(starting) => format!(
+                "{{\"ok\":true,\"transport\":{}}}",
+                starting.fragment()
+            ),
+            None => self.transport_status(),
+        }
     }
 
     /// `{"cmd":"transport","action":"update","clips":[...],"master":[...],
@@ -4949,6 +5017,9 @@ fn listen(&mut self, object: &Object) -> String {
     /// holding a plan no thread will apply. Every field is optional, but an
     /// update must carry at least one of them.
     fn transport_update(&mut self, object: &Object) -> String {
+        if self.is_transport_starting() {
+            return error_line("the transport is starting; update it once it is playing");
+        }
         let rate = self.config.rate;
         // Refuse before reading any file, so an update against a stopped
         // transport is one clear sentence and no disk work.
@@ -5616,6 +5687,9 @@ fn listen(&mut self, object: &Object) -> String {
 
     /// Whether the live kit may open the output: no other role may own it.
     fn live_output_free(&self) -> Result<(), String> {
+        if self.is_transport_starting() {
+            return Err("the transport is starting; it will own the output".to_string());
+        }
         if self.transport_playing() {
             return Err(
                 "the transport is playing; it already owns the output".to_string(),
@@ -5675,6 +5749,9 @@ fn listen(&mut self, object: &Object) -> String {
             }
             _ => return error_line("seek needs \"position\": a number of seconds on the song timeline"),
         };
+        if self.is_transport_starting() {
+            return error_line("the transport is starting; seek it once it is playing");
+        }
         match &self.transport {
             Some(session) => {
                 session.control.seek(position);
@@ -5688,6 +5765,15 @@ fn listen(&mut self, object: &Object) -> String {
     /// render thread. The session stays, so a following `status` still reports
     /// where it stopped and a `start` can resume from there.
     fn transport_stop(&mut self) -> String {
+        // A start still building is cancelled, not joined: the worker drops
+        // its half-built clips at the next check and the resting session
+        // reports stopped at the requested position with no error, exactly
+        // as a stop that lands just after a finished install would.
+        if self.is_transport_starting() {
+            let starting = self.cancel_transport_start().expect("starting checked");
+            self.transport = Some(self.resting_transport_session(&starting, String::new()));
+            return self.transport_status();
+        }
         // A listen riding this transport has no output of its own, so ending
         // the transport would leave its capture loop pushing into a ring nobody
         // reads. Signal it first (while the transport still exists to report
@@ -5722,11 +5808,341 @@ fn listen(&mut self, object: &Object) -> String {
     /// The dedicated transport status: state, seconds, tempo, signature and the
     /// loop bounds. The historical `status` command keeps its own shape.
     fn transport_status(&mut self) -> String {
+        // A status answer is where a polling caller learns the build
+        // finished, so poll here as well as at the top of `handle`.
+        self.poll_transport_start();
         self.reconcile_transport_monitor();
+        if let Some(starting) = &self.transport_starting {
+            return format!(
+                "{{\"ok\":true,\"transport\":{}}}",
+                starting.fragment()
+            );
+        }
         match &self.transport {
             Some(session) => session.line(self.config.rate),
             None => default_transport_line(),
         }
+    }
+
+    /// Whether a transport start build is in flight on its worker. While it
+    /// is, the transport owns the output-to-be: roles that need the device
+    /// refuse rather than race the install.
+    fn is_transport_starting(&self) -> bool {
+        self.transport_starting.is_some()
+    }
+
+    /// Take the in-flight start, if any, and flag its worker to abandon the
+    /// build. Used by `stop` (which then reports the resting stopped
+    /// session), by a superseding `start`, by the global stop and by
+    /// shutdown. Dropping the returned value drops the outcome receiver, so
+    /// even a worker that finishes its build anyway has nowhere to send it.
+    fn cancel_transport_start(&mut self) -> Option<TransportStarting> {
+        let starting = self.transport_starting.take()?;
+        starting.cancel.store(true, Ordering::Relaxed);
+        Some(starting)
+    }
+
+    /// Install a finished start build, if one is ready. This runs only on
+    /// the socket thread: the worker builds a plain `Send` payload (clips,
+    /// parsed fields, prepared renders, its take cache) and this thread
+    /// spawns the render thread and owns the session from there, exactly as
+    /// the synchronous start did. A failed build installs a stopped session
+    /// carrying the refusal in its `error`, so no half session ever shows
+    /// and the socket loop never dies with the worker.
+    fn poll_transport_start(&mut self) {
+        let outcome = {
+            let Some(starting) = &self.transport_starting else {
+                return;
+            };
+            match starting.result_rx.try_recv() {
+                Ok(outcome) => outcome,
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    // The worker vanished without sending (a panic in the
+                    // build). Report it as the build's failure.
+                    (starting.generation, Err("the transport start worker stopped without a result".to_string()))
+                }
+            }
+        };
+        let Some(starting) = self.transport_starting.take() else {
+            return;
+        };
+        if outcome.0 != starting.generation {
+            return;
+        }
+        match outcome.1 {
+            Ok(built) => self.install_transport_start(starting, built),
+            Err(error) => {
+                self.transport = Some(self.resting_transport_session(&starting, error));
+            }
+        }
+    }
+
+    /// The session a start leaves behind when no render thread will run:
+    /// stopped at the requested position, carrying `error` (empty for a
+    /// cancel), with no handle to join. Its plan/live channels have no
+    /// receiver, which is fine: every command that would use them refuses a
+    /// stopped transport first.
+    fn resting_transport_session(
+        &self,
+        starting: &TransportStarting,
+        error: String,
+    ) -> TransportSession {
+        let (plan_tx, _plan_rx) = std::sync::mpsc::channel();
+        let (live_tx, _live_rx) = std::sync::mpsc::channel();
+        let (note_tx, _note_rx) = std::sync::mpsc::channel();
+        let (hit_tx, _hit_rx) = std::sync::mpsc::channel();
+        TransportSession {
+            control: Arc::clone(&starting.control),
+            handle: None,
+            error: Arc::new(Mutex::new(error)),
+            clips: starting.clips,
+            strips: starting.strips.clone(),
+            master: starting.master,
+            clip_sig: starting.clip_sig.clone(),
+            synth_clips_sig: starting.synth_clips_sig.clone(),
+            synth_built: false,
+            synth_routing_sig: Vec::new(),
+            sends: starting.sends,
+            drums: starting.drums,
+            drum_kit: starting.drum_kit.clone(),
+            synth: 0,
+            synth_clips: starting.synth_clips,
+            drum_routes: starting.drum_routes,
+            synth_routes: 0,
+            plan_tx,
+            live_tx,
+            note_tx,
+            hit_tx,
+            params: Arc::new(ParamQueue::new()),
+            live_owner: None,
+            monitor_input: false,
+            monitor_gain: None,
+            buffer: starting.buffer,
+            period: starting.period,
+            rate: starting.rate,
+        }
+    }
+
+    /// Spawn the render thread for a built transport and seat its session,
+    /// on this (socket) thread. Mirrors the install the synchronous start
+    /// used to do inline; a thread-spawn failure leaves the resting stopped
+    /// session with the refusal instead of a playing lie.
+    fn install_transport_start(&mut self, starting: TransportStarting, built: BuiltTransport) {
+        // The worker's cache carries every decode this build paid for (and
+        // every decode it reused from the pre-spawn clone), so a later
+        // update still skips re-reading the takes.
+        self.take_cache = built.cache;
+        if let Some(mut previous) = self.transport.take() {
+            previous.finish();
+        }
+        let strips: Vec<(Option<usize>, Vec<PlanInsert>)> = built
+            .clips
+            .iter()
+            .map(|clip| (clip.channel, clip.inserts.clone()))
+            .collect();
+        let clip_sig: Vec<(String, Vec<PlanInsert>)> = built
+            .clips
+            .iter()
+            .map(|clip| (clip.path.clone(), clip.inserts.clone()))
+            .collect();
+        let master_count = built.master.len();
+        let sends_count = built.sends.len();
+        let drum_count = built.drums.as_ref().map(|chart| chart.length).unwrap_or(0);
+        let drum_routes = built.drums.as_ref().map(|chart| chart.routing.len()).unwrap_or(0);
+        let drum_kit = built
+            .drums
+            .as_ref()
+            .map(|chart| chart.kit_name().to_string())
+            .unwrap_or_else(|| "off".to_string());
+        let synth_clip_count = built.synth_clips.len();
+        let control = Arc::clone(&starting.control);
+        control.set_playing(true);
+        let error = Arc::new(Mutex::new(String::new()));
+        let monitor = self.monitor.control();
+        let (plan_tx, plan_rx) = std::sync::mpsc::channel();
+        let (live_tx, live_rx) = std::sync::mpsc::channel();
+        let (note_tx, note_rx) = std::sync::mpsc::channel();
+        let (hit_tx, hit_rx) = std::sync::mpsc::channel();
+        let params = Arc::new(ParamQueue::new());
+        let prepared_start = PreparedStart::new(
+            built.prepared_drums,
+            built.prepared_synth_clips,
+            built.prepared_clip_mixer,
+        );
+        let spawned = {
+            let control = Arc::clone(&control);
+            let error = Arc::clone(&error);
+            let params = Arc::clone(&params);
+            let config = self.config.clone();
+            thread::Builder::new()
+                .name("jawn-audio-transport".to_string())
+                .spawn(move || {
+                    run_transport(
+                        config,
+                        control,
+                        error,
+                        built.clips,
+                        built.master,
+                        built.master_values,
+                        built.drums,
+                        built.synth_clips,
+                        built.sends,
+                        plan_rx,
+                        live_rx,
+                        note_rx,
+                        hit_rx,
+                        0,
+                        params,
+                        prepared_start,
+                        monitor,
+                    )
+                })
+        };
+        let handle = match spawned {
+            Ok(handle) => Some(handle),
+            Err(spawn_error) => {
+                control.set_playing(false);
+                let message = format!("cannot start the transport thread: {spawn_error}");
+                self.transport = Some(self.resting_transport_session(&starting, message));
+                return;
+            }
+        };
+        self.transport = Some(TransportSession {
+            control,
+            handle,
+            error,
+            clips: starting.clips,
+            strips,
+            master: master_count,
+            clip_sig,
+            synth_clips_sig: starting.synth_clips_sig,
+            synth_built: false,
+            synth_routing_sig: Vec::new(),
+            sends: sends_count,
+            drums: drum_count,
+            drum_kit,
+            synth: 0,
+            synth_clips: synth_clip_count,
+            drum_routes,
+            synth_routes: 0,
+            plan_tx,
+            live_tx,
+            note_tx,
+            hit_tx,
+            params,
+            live_owner: None,
+            monitor_input: false,
+            monitor_gain: None,
+            buffer: self.config.buffer,
+            period: self.config.period,
+            rate: self.config.rate,
+        });
+    }
+
+    /// One transport start worker: decode the clips into its own take cache,
+    /// spawn any stream decoders, build the prepared renders, and send the
+    /// whole bundle back for the socket thread to install. The cancel flag
+    /// is checked between clips and between build stages, and again before
+    /// sending, so a build superseded or stopped mid-way drops its clips
+    /// (and kills their decoders) instead of installing over its successor.
+    /// A failure is sent as the outcome's `Err`; a cancelled worker sends
+    /// nothing, because its receiver is already gone.
+    #[allow(clippy::too_many_arguments)]
+    fn transport_start_worker(
+        generation: u64,
+        requests: Vec<ClipRequest>,
+        rate: u32,
+        period: usize,
+        master: Vec<InsertKind>,
+        master_values: Vec<(String, f32)>,
+        drums: Option<DrumChart>,
+        synth_clips: Vec<SynthClip>,
+        synth_clips_requested: bool,
+        sends: Vec<(usize, usize)>,
+        bpm_bits: u64,
+        mut cache: TakeCache,
+        cancel: Arc<AtomicBool>,
+        result_tx: Sender<(u64, Result<BuiltTransport, String>)>,
+    ) {
+        let built = Self::build_transport_start(
+            &requests,
+            rate,
+            period,
+            master,
+            master_values,
+            drums,
+            synth_clips,
+            synth_clips_requested,
+            sends,
+            bpm_bits,
+            &mut cache,
+            &cancel,
+        );
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        let outcome = match built {
+            Ok(mut built) => {
+                built.cache = cache;
+                Ok(built)
+            }
+            Err(error) => Err(error),
+        };
+        let _ = result_tx.send((generation, outcome));
+    }
+
+    /// The build half of one start, on the worker thread: clips decoded (or
+    /// streams spawned) through `cache`, then the prepared drum render, the
+    /// per-clip synth renders and the clip strips -- the same three builds
+    /// the synchronous start paid on the control thread.
+    #[allow(clippy::too_many_arguments)]
+    fn build_transport_start(
+        requests: &[ClipRequest],
+        rate: u32,
+        period: usize,
+        master: Vec<InsertKind>,
+        master_values: Vec<(String, f32)>,
+        drums: Option<DrumChart>,
+        synth_clips: Vec<SynthClip>,
+        synth_clips_requested: bool,
+        sends: Vec<(usize, usize)>,
+        bpm_bits: u64,
+        cache: &mut TakeCache,
+        cancel: &AtomicBool,
+    ) -> Result<BuiltTransport, String> {
+        let clips = build_transport_clips(requests, rate, cache, Some(cancel))?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err("the transport start was cancelled".to_string());
+        }
+        let prepared_clip_mixer = if clips.is_empty() {
+            None
+        } else {
+            Some(PreparedClipMixer::build(&clips, rate, period))
+        };
+        let prepared_drums = drums.as_ref().map(|chart| {
+            PreparedDrumRender::build(chart, rate, period)
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return Err("the transport start was cancelled".to_string());
+        }
+        // Mirrors the synchronous start: a present (even empty) synth_clips
+        // field built a prepared bundle, an absent one built none.
+        let prepared_synth_clips = synth_clips_requested.then(|| {
+            PreparedSynthClips::build(&synth_clips, rate, period, bpm_bits)
+        });
+        Ok(BuiltTransport {
+            clips,
+            master,
+            master_values,
+            drums,
+            synth_clips,
+            sends,
+            prepared_clip_mixer,
+            prepared_drums,
+            prepared_synth_clips,
+            cache: TakeCache::default(),
+        })
     }
 
     /// `{"cmd":"bounce","song":{...},"path":"/abs/out.wav","start":0.5,
@@ -6193,6 +6609,7 @@ fn listen(&mut self, object: &Object) -> String {
     }
 
     fn status_line(&mut self) -> String {
+        self.poll_transport_start();
         self.reconcile_transport_monitor();
         // A take that is recording is the transport, so its line leads and the
         // monitor reports beside it. An engine transport may be playing beside
@@ -6313,6 +6730,13 @@ fn listen(&mut self, object: &Object) -> String {
             .as_ref()
             .map(TransportSession::is_playing)
             .unwrap_or(false);
+        // The global stop cancels a start still building, like `transport
+        // stop` does: its resting session is the one reported below.
+        let was_starting = self.is_transport_starting();
+        if was_starting {
+            let starting = self.cancel_transport_start().expect("starting checked");
+            self.transport = Some(self.resting_transport_session(&starting, String::new()));
+        }
         // Signal every worker before joining any: a join waits for a loop that
         // has already been told to stop, so neither worker can hold the other
         // past its block.
@@ -6391,7 +6815,7 @@ fn listen(&mut self, object: &Object) -> String {
                 return running.line_with_roles(self.playback.as_ref(), transport);
             }
         }
-        if was_transport {
+        if was_transport || was_starting {
             return self.transport_status();
         }
         if let Some(session) = &self.playback {
@@ -6866,8 +7290,10 @@ struct CachedTake {
 /// same path is noticed. Entries the current plan no longer names are evicted
 /// after each successful plan, so a long session cannot grow without bound.
 /// The cache lives on the control thread; the render thread receives `Arc`
-/// clones and never touches it.
-#[derive(Default)]
+/// clones and never touches it. An async transport start clones it for its
+/// worker (the samples are `Arc`s, so the clone shares every decode already
+/// paid for), and the socket thread takes the worker's copy back on install.
+#[derive(Clone, Default)]
 struct TakeCache {
     entries: HashMap<String, (TakeStamp, CachedTake)>,
     /// Real disk reads, so a test can prove a repeated plan reused the decode.
@@ -6919,22 +7345,63 @@ impl TakeCache {
 ///
 /// Every entry is an object with an absolute WAV `file`, a timeline `start`,
 /// a source `offset`, an optional `duration`, `gain`, `pan`, `loop` and the
-/// two crossfade lengths. The whole set is read and checked against the device
-/// rate before any thread or device exists, so a bad take is a refusal from
-/// `start` rather than a missing voice in a running transport.
+/// two crossfade lengths.
+///
+/// Validation and building are split in two, because a transport `start`
+/// validates on the control thread and builds on its worker: parsing a
+/// [`ClipRequest`] checks the whole shape (objects, absolute paths, finite
+/// numbers, insert and channel words, the stream object's shape) and reads
+/// nothing, while building one decodes its WAV through the cache or spawns
+/// its stream decoder. `update` and `bounce` parse and build in one call
+/// ([`transport_clips`]), so their refusals keep the synchronous shape they
+/// always had.
 fn transport_clips(
     object: &Object,
     rate: u32,
     cache: &mut TakeCache,
 ) -> Result<Vec<TransportClip>, String> {
+    let requests = transport_clip_requests(object, rate)?;
+    build_transport_clips(&requests, rate, cache, None)
+}
+
+/// The `clips` field parsed, with nothing read: the cheap half of
+/// [`transport_clips`], for the synchronous side of an async start. Absent
+/// or null means no clips, exactly as the builder reads it.
+fn transport_clip_requests(
+    object: &Object,
+    rate: u32,
+) -> Result<Vec<ClipRequest>, String> {
     let values = match get(object, "clips") {
         None | Some(Value::Null) => return Ok(Vec::new()),
         Some(Value::Arr(values)) => values,
         _ => return Err("transport \"clips\" must be an array of clip objects".to_string()),
     };
-    let mut clips = Vec::with_capacity(values.len());
+    let mut requests = Vec::with_capacity(values.len());
     for value in values {
-        clips.push(transport_clip(value, rate, cache)?);
+        requests.push(parse_transport_clip_request(value, rate)?);
+    }
+    Ok(requests)
+}
+
+/// Build every clip request: decode each WAV through `cache` (a stream clip
+/// spawns its decoder instead), refusing the first failure by name. When
+/// `cancel` is given (the async start worker), it is checked between clips
+/// so a superseded build stops instead of decoding a plan nobody will play.
+/// A successful set retains only the decodes it names, as a plan always has.
+fn build_transport_clips(
+    requests: &[ClipRequest],
+    rate: u32,
+    cache: &mut TakeCache,
+    cancel: Option<&AtomicBool>,
+) -> Result<Vec<TransportClip>, String> {
+    let mut clips = Vec::with_capacity(requests.len());
+    for request in requests {
+        if let Some(cancel) = cancel {
+            if cancel.load(Ordering::Relaxed) {
+                return Err("the transport start was cancelled".to_string());
+            }
+        }
+        clips.push(build_transport_clip(request, rate, cache)?);
     }
     // A plan is the whole set, so anything it no longer names is dead weight.
     let live: std::collections::HashSet<&str> = clips.iter().map(|clip| clip.path.as_str()).collect();
@@ -6956,9 +7423,47 @@ fn transport_clips_plan(
     }
 }
 
-/// One clip object. Missing knobs default to a wire, and a `duration` of zero
-/// means the rest of the file after `offset`.
-fn transport_clip(value: &Value, rate: u32, cache: &mut TakeCache) -> Result<TransportClip, String> {
+/// One validated clip, not yet built: every field the builder needs, parsed
+/// and converted to device frames, with nothing read from disk and no
+/// decoder spawned. `start`/`offset`/`duration`/fades are frames at the
+/// device rate, as [`TransportClip`] holds them.
+#[derive(Clone)]
+struct ClipRequest {
+    /// The clip's file: its WAV path, or a stream clip's media path.
+    path: String,
+    /// Timeline frame where the clip begins (may be negative).
+    start: i64,
+    /// Source frame the clip begins at.
+    offset: u64,
+    /// Length on the timeline in frames; zero is the rest of the file.
+    duration: u64,
+    gain: f32,
+    pan: f32,
+    looped: bool,
+    fade_in: u64,
+    fade_out: u64,
+    inserts: Vec<PlanInsert>,
+    /// The Studio channel this clip follows, 1..=32, if it named one.
+    channel: Option<usize>,
+    /// A live decoder request, when this clip carries a `stream` object.
+    stream: Option<StreamClipRequest>,
+}
+
+/// The validated `stream` half of a clip: where its decoder begins and
+/// which side of the source it carries. Spawning it is the builder's work.
+#[derive(Clone, Copy)]
+struct StreamClipRequest {
+    start: f64,
+    side: StreamChannel,
+}
+
+/// Parse one clip object into a [`ClipRequest`]: the cheap validation a
+/// start answers with at once. Missing knobs default to a wire, and a
+/// `duration` of zero means the rest of the file after `offset`.
+fn parse_transport_clip_request(
+    value: &Value,
+    rate: u32,
+) -> Result<ClipRequest, String> {
     let fields = match value {
         Value::Obj(fields) => fields,
         _ => return Err("each transport clip must be an object".to_string()),
@@ -7050,60 +7555,98 @@ fn transport_clip(value: &Value, rate: u32, cache: &mut TakeCache) -> Result<Tra
             )
         }
     };
-    if let Some(obj) = stream_obj {
-        // A live decoder: no file is read here, so no whole-track cost. The
-        // start is the second the decoder begins at (the route restarts the
-        // clip at the playhead on a seek).
-        let start = match get(obj, "start") {
-            None | Some(Value::Null) => 0.0,
-            Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 => *value,
-            _ => {
-                return Err(
-                    "a stream clip \"start\" must be a non-negative number of seconds"
-                        .to_string(),
-                )
-            }
-        };
-        let word = match get(obj, "channel") {
-            None | Some(Value::Null) => "mono",
-            Some(Value::Str(word)) => word.as_str(),
-            _ => {
-                return Err(
-                    "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\""
-                        .to_string(),
-                )
-            }
-        };
-        let side = StreamChannel::parse(word).ok_or_else(|| {
-            "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\"".to_string()
-        })?;
-        let source = StreamSource::new(&path, start, side, rate)?;
-        let mut clip = TransportClip::from_stream(path, rate, source, gain, pan, inserts);
-        clip.channel = channel;
-        return Ok(clip);
-    }
-    let take = cache.decode(&path)?;
-    if take.rate != rate {
-        return Err(format!(
-            "{} is {} Hz and the transport runs at {} Hz; every clip must share the device rate",
-            path, take.rate, rate
-        ));
-    }
-    let mut clip = TransportClip::from_samples(
+    let stream = match stream_obj {
+        None => None,
+        Some(obj) => {
+            // Validation only: the decoder is spawned by the builder, on
+            // the start worker, never on the control thread.
+            let start = match get(obj, "start") {
+                None | Some(Value::Null) => 0.0,
+                Some(Value::Num(value)) if value.is_finite() && *value >= 0.0 => *value,
+                _ => {
+                    return Err(
+                        "a stream clip \"start\" must be a non-negative number of seconds"
+                            .to_string(),
+                    )
+                }
+            };
+            let word = match get(obj, "channel") {
+                None | Some(Value::Null) => "mono",
+                Some(Value::Str(word)) => word.as_str(),
+                _ => {
+                    return Err(
+                        "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\""
+                            .to_string(),
+                    )
+                }
+            };
+            let side = StreamChannel::parse(word).ok_or_else(|| {
+                "a stream clip \"channel\" must be \"left\", \"right\" or \"mono\"".to_string()
+            })?;
+            Some(StreamClipRequest { start, side })
+        }
+    };
+    Ok(ClipRequest {
         path,
-        take.rate,
-        take.samples,
         start,
         offset,
         duration,
+        fade_in,
+        fade_out,
         gain,
         pan,
         looped,
-        fade_in,
-        fade_out,
         inserts,
+        channel,
+        stream,
+    })
+}
+
+/// Build one validated clip: decode its WAV through `cache` (checking the
+/// device rate), or spawn its stream decoder. This is the half of a start
+/// that reads whole files and spawns ffmpeg, so it runs where the caller
+/// puts it -- the control thread for `update`/`bounce`, the start worker
+/// for an async `transport start`.
+fn build_transport_clip(
+    request: &ClipRequest,
+    rate: u32,
+    cache: &mut TakeCache,
+) -> Result<TransportClip, String> {
+    if let Some(stream) = &request.stream {
+        let source = StreamSource::new(&request.path, stream.start, stream.side, rate)?;
+        let mut clip = TransportClip::from_stream(
+            request.path.clone(),
+            rate,
+            source,
+            request.gain,
+            request.pan,
+            request.inserts.clone(),
+        );
+        clip.channel = request.channel;
+        return Ok(clip);
+    }
+    let take = cache.decode(&request.path)?;
+    if take.rate != rate {
+        return Err(format!(
+            "{} is {} Hz and the transport runs at {} Hz; every clip must share the device rate",
+            request.path, take.rate, rate
+        ));
+    }
+    let mut clip = TransportClip::from_samples(
+        request.path.clone(),
+        take.rate,
+        take.samples,
+        request.start,
+        request.offset,
+        request.duration,
+        request.gain,
+        request.pan,
+        request.looped,
+        request.fade_in,
+        request.fade_out,
+        request.inserts.clone(),
     )?;
-    clip.channel = channel;
+    clip.channel = request.channel;
     Ok(clip)
 }
 
@@ -8685,6 +9228,74 @@ enum LiveInputOwner {
     Listen,
 }
 
+/// A transport start in flight: the build runs on its worker thread and the
+/// socket thread holds only this -- the generation and cancel flag guarding
+/// it, the outcome channel it built, the control block the eventual session
+/// will reuse, and the metadata its `starting` fragment (and, on failure or
+/// cancel, its resting stopped session) reports. Everything here is known
+/// before the worker decodes a frame.
+struct TransportStarting {
+    generation: u64,
+    cancel: Arc<AtomicBool>,
+    result_rx: Receiver<(u64, Result<BuiltTransport, String>)>,
+    control: Arc<TransportControl>,
+    clips: usize,
+    strips: Vec<(Option<usize>, Vec<PlanInsert>)>,
+    clip_sig: Vec<(String, Vec<PlanInsert>)>,
+    master: usize,
+    synth_clips_sig: Vec<SynthClip>,
+    sends: usize,
+    drums: usize,
+    drum_kit: String,
+    synth_clips: usize,
+    drum_routes: usize,
+    buffer: usize,
+    period: usize,
+    rate: u32,
+}
+
+impl TransportStarting {
+    /// The transport object while the build runs: the requested tempo, loop
+    /// bounds and position, at `starting`. Pollers wait for `playing`; the
+    /// control block has not advanced, so the position is the start's.
+    fn fragment(&self) -> String {
+        transport_fragment(
+            "starting",
+            &self.control,
+            "",
+            self.clips,
+            self.master,
+            self.sends,
+            self.drums,
+            &self.drum_kit,
+            0,
+            self.synth_clips,
+            self.drum_routes,
+            false,
+            1.0,
+            self.buffer,
+            self.period,
+            self.rate,
+        )
+    }
+}
+
+/// What one start worker built, sent back to the socket thread for install:
+/// the clips (decoded, or with their stream decoders spawned), the parsed
+/// song fields, the prepared renders, and the worker's take cache.
+struct BuiltTransport {
+    clips: Vec<TransportClip>,
+    master: Vec<InsertKind>,
+    master_values: Vec<(String, f32)>,
+    drums: Option<DrumChart>,
+    synth_clips: Vec<SynthClip>,
+    sends: Vec<(usize, usize)>,
+    prepared_clip_mixer: Option<PreparedClipMixer>,
+    prepared_drums: Option<PreparedDrumRender>,
+    prepared_synth_clips: Option<PreparedSynthClips>,
+    cache: TakeCache,
+}
+
 /// The server's handle to one transport's render thread. The control block is
 /// the same one the socket writes: seek, tempo and loop changes are atomic and
 /// take effect at the next block.
@@ -8873,9 +9484,7 @@ impl TransportSession {
     /// The transport's own object, without the `ok` wrapper. `status` uses it
     /// beside a recording take so one line can carry both roles.
     fn fragment(&self, rate: u32) -> String {
-        let control = &self.control;
-        let rate = rate.max(1) as f64;
-        let state = if control.is_playing() {
+        let state = if self.control.is_playing() {
             "playing"
         } else {
             "stopped"
@@ -8885,32 +9494,20 @@ impl TransportSession {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone();
-        let error = if error.is_empty() {
-            String::new()
-        } else {
-            format!(
-                ",\"error\":\"{}\"",
-                jawn_audio::loopback::json_escape(&error)
-            )
-        };
         let monitor_gain = self
             .monitor_gain
             .as_ref()
             .map(|gain| f32::from_bits(gain.load(Ordering::Acquire)))
             .unwrap_or(1.0);
-        format!(
-            "{{\"state\":\"{}\",\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"sends\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
+        transport_fragment(
             state,
-            control.position() as f64 / rate,
-            control.bpm(),
-            control.beats_per_bar(),
-            control.loop_start() as f64 / rate,
-            control.loop_end() as f64 / rate,
+            &self.control,
+            &error,
             self.clips,
             self.master,
             self.sends,
             self.drums,
-            jawn_audio::loopback::json_escape(&self.drum_kit),
+            &self.drum_kit,
             self.synth,
             self.synth_clips,
             self.drum_routes + self.synth_routes,
@@ -8918,10 +9515,65 @@ impl TransportSession {
             monitor_gain,
             self.buffer,
             self.period,
-            self.rate.max(1),
-            error
+            rate,
         )
     }
+}
+
+/// The transport object both a session and a start in flight report: one
+/// shape, so `starting` differs from `playing`/`stopped` only in `state`
+/// (and the empty error it carries). Positions are seconds at `rate`.
+#[allow(clippy::too_many_arguments)]
+fn transport_fragment(
+    state: &str,
+    control: &TransportControl,
+    error: &str,
+    clips: usize,
+    master: usize,
+    sends: usize,
+    drums: usize,
+    drum_kit: &str,
+    synth: usize,
+    synth_clips: usize,
+    apps: usize,
+    monitor_input: bool,
+    monitor_gain: f32,
+    buffer: usize,
+    period: usize,
+    rate: u32,
+) -> String {
+    let rate = rate.max(1) as f64;
+    let error = if error.is_empty() {
+        String::new()
+    } else {
+        format!(
+            ",\"error\":\"{}\"",
+            jawn_audio::loopback::json_escape(error)
+        )
+    };
+    format!(
+        "{{\"state\":\"{}\",\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"sends\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
+        state,
+        control.position() as f64 / rate,
+        control.bpm(),
+        control.beats_per_bar(),
+        control.loop_start() as f64 / rate,
+        control.loop_end() as f64 / rate,
+        clips,
+        master,
+        sends,
+        drums,
+        jawn_audio::loopback::json_escape(drum_kit),
+        synth,
+        synth_clips,
+        apps,
+        monitor_input,
+        monitor_gain,
+        buffer,
+        period,
+        rate as u32,
+        error
+    )
 }
 
 /// The transport before it was ever started: stopped at zero, at the page's
@@ -11516,7 +12168,8 @@ break"}"#).is_err());
         }
         assert!(server.monitor.control().is_streaming(), "the client connected");
 
-        let playing = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let playing = transport_playing(&mut server);
         assert!(playing.contains("\"state\":\"playing\""), "{playing}");
         let mut bytes = [0u8; 16];
         client.read_exact(&mut bytes).expect("the monitor wrote PCM");
@@ -11565,7 +12218,8 @@ break"}"#).is_err());
         }
         assert!(server.monitor.control().is_streaming(), "the client connected");
 
-        let playing = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let playing = transport_playing(&mut server);
         assert!(playing.contains("\"state\":\"playing\""), "{playing}");
         let mut bytes = [0u8; 16];
         client.read_exact(&mut bytes).expect("the transport fed the monitor");
@@ -11656,6 +12310,26 @@ break"}"#).is_err());
         match action {
             Action::Reply(line) => line,
             Action::Quit(_) => panic!("expected a param reply"),
+        }
+    }
+
+    /// Poll `transport status` until a start's worker has installed its
+    /// session, returning the first `playing` fragment. A start answers
+    /// `starting` at once now, so a test that needs the running transport
+    /// (an update, a synth command, a monitor feed) waits here instead of
+    /// racing the worker.
+    fn transport_playing(server: &mut Server) -> String {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let line = reply(server.handle(r#"{"cmd":"transport","action":"status"}"#));
+            if line.contains("\"state\":\"playing\"") {
+                return line;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the transport never started playing: {line}"
+            );
+            thread::sleep(Duration::from_millis(1));
         }
     }
 
@@ -12891,9 +13565,10 @@ break"}"#).is_err());
     #[test]
     fn a_transport_starts_and_stops_on_the_null_device() {
         let mut server = socket_server();
-        let line = reply(server.handle(
+        let _ack = reply(server.handle(
             r#"{"cmd":"transport","action":"start","position":0,"bpm":120,"beats_per_bar":4,"gain":0.5,"loop_start":0,"loop_end":0}"#,
         ));
+        let line = transport_playing(&mut server);
         assert!(line.contains("\"transport\":{\"state\":\"playing\""), "{line}");
 
         let stopped = reply(server.handle(r#"{"cmd":"transport","action":"stop"}"#));
@@ -12901,6 +13576,126 @@ break"}"#).is_err());
             stopped.contains("\"transport\":{\"state\":\"stopped\""),
             "{stopped}"
         );
+    }
+
+    #[test]
+    fn a_start_answers_starting_and_a_decode_failure_surfaces_as_stopped_error() {
+        // The ack carries the requested plan at `starting`; the missing WAV
+        // is only discovered by the worker's decode, so it lands as the
+        // stopped session's error, never as the start command's refusal.
+        let mut server = socket_server();
+        let missing = temp_take("missing-start");
+        let _ = std::fs::remove_file(&missing);
+        let started = reply(server.handle(&format!(
+            r#"{{"cmd":"transport","action":"start","position":0,"clips":[{{"file":"{missing}","start":0}}]}}"#
+        )));
+        assert!(started.contains("\"ok\":true"), "{started}");
+        assert!(started.contains("\"state\":\"starting\""), "{started}");
+        assert!(started.contains("\"clips\":1"), "{started}");
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let status = reply(server.handle(r#"{"cmd":"transport","action":"status"}"#));
+            if status.contains("\"state\":\"stopped\"") {
+                assert!(status.contains("cannot read"), "{status}");
+                assert!(status.contains("missing-start"), "{status}");
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the failed start never settled: {status}"
+            );
+            thread::sleep(Duration::from_millis(1));
+        }
+        assert!(server.transport_starting.is_none());
+        let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
+    }
+
+    /// Eight stream clips of one small WAV: the worker spawns a decoder per
+    /// clip, so the build stays in flight far longer than the microseconds
+    /// between the ack and the next command -- the window the cancel,
+    /// retune and supersede tests act in, without any timing assertion.
+    fn slow_stream_start_line(path: &str) -> String {
+        let clips = (0..8)
+            .map(|_| {
+                format!(
+                    r#"{{"stream":{{"file":"{path}"}},"start":0,"gain":1,"pan":0}}"#
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(",");
+        format!(
+            r#"{{"cmd":"transport","action":"start","position":0,"bpm":120,"clips":[{clips}]}}"#
+        )
+    }
+
+    #[test]
+    fn stop_during_starting_cancels_the_build() {
+        let mut server = socket_server();
+        let path = temp_take("slow-stream");
+        write_wav(&path, 4_800);
+        let started = reply(server.handle(&slow_stream_start_line(&path)));
+        assert!(started.contains("\"state\":\"starting\""), "{started}");
+        assert!(started.contains("\"clips\":8"), "{started}");
+        // No poll has run since the ack, so the build is still in flight
+        // however fast the worker is: installs happen only on this thread.
+        assert!(server.is_transport_starting());
+
+        let stopped = reply(server.handle(r#"{"cmd":"transport","action":"stop"}"#));
+        assert!(stopped.contains("\"state\":\"stopped\""), "{stopped}");
+        assert!(!stopped.contains("\"error\""), "{stopped}");
+        assert!(stopped.contains("\"position\":0.000000"), "{stopped}");
+        assert!(!server.is_transport_starting());
+
+        // The cancelled worker's late outcome has nowhere to land.
+        thread::sleep(Duration::from_millis(50));
+        let status = reply(server.handle(r#"{"cmd":"transport","action":"status"}"#));
+        assert!(status.contains("\"state\":\"stopped\""), "{status}");
+        assert!(!status.contains("\"error\""), "{status}");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn a_start_while_starting_retunes_scalars_and_a_clip_start_supersedes() {
+        let mut server = socket_server();
+        let path = temp_take("slow-stream-supersede");
+        write_wav(&path, 4_800);
+        let started = reply(server.handle(&slow_stream_start_line(&path)));
+        assert!(started.contains("\"state\":\"starting\""), "{started}");
+        assert!(server.is_transport_starting());
+
+        // Seek and update refuse by name while the build runs; they never
+        // reach a file or a plan channel.
+        let seek = reply(server.handle(r#"{"cmd":"transport","action":"seek","position":1}"#));
+        assert!(seek.contains("\"ok\":false"), "{seek}");
+        assert!(seek.contains("the transport is starting"), "{seek}");
+        let update = reply(server.handle(
+            r#"{"cmd":"transport","action":"update","master_values":[]}"#,
+        ));
+        assert!(update.contains("\"ok\":false"), "{update}");
+        assert!(update.contains("the transport is starting"), "{update}");
+
+        // A scalar-only start retunes the in-flight build's control block:
+        // same worker, same plan, new tempo in the next fragment.
+        let retuned = reply(server.handle(
+            r#"{"cmd":"transport","action":"start","position":0,"bpm":90}"#,
+        ));
+        assert!(retuned.contains("\"ok\":true"), "{retuned}");
+        assert!(retuned.contains("\"state\":\"starting\""), "{retuned}");
+        assert!(retuned.contains("\"bpm\":90"), "{retuned}");
+        assert!(server.is_transport_starting());
+
+        // A clip-carrying start is a restart: it supersedes the build. The
+        // one-clip replacement installs and plays with its own plan.
+        let restarted = reply(server.handle(&format!(
+            r#"{{"cmd":"transport","action":"start","position":0,"bpm":120,"clips":[{{"file":"{path}","start":0}}]}}"#
+        )));
+        assert!(restarted.contains("\"state\":\"starting\""), "{restarted}");
+        assert!(restarted.contains("\"clips\":1"), "{restarted}");
+        let playing = transport_playing(&mut server);
+        assert!(playing.contains("\"clips\":1"), "{playing}");
+        let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -12914,7 +13709,8 @@ break"}"#).is_err());
         assert!(line.contains("not playing"), "{line}");
 
         // Stopped: the session still exists, but no render thread is running.
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
         let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
         let line = reply(server.handle(
@@ -12936,7 +13732,8 @@ break"}"#).is_err());
             writer.finish().expect("finish the WAV");
         }
 
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
         assert!(started.contains("\"clips\":0"), "{started}");
 
@@ -13097,7 +13894,8 @@ break"}"#).is_err());
     #[test]
     fn a_master_values_update_reaches_a_running_transport() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let line = reply(server.handle(
@@ -13114,7 +13912,8 @@ break"}"#).is_err());
     #[test]
     fn a_master_values_update_refuses_unknown_names_and_shapes() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         for (line, needle) in [
@@ -13154,10 +13953,11 @@ break"}"#).is_err());
     #[test]
     fn a_transport_start_accepts_a_send_graph_and_an_update_can_replace_it() {
         let mut server = socket_server();
-        let line = reply(server.handle(
+        let _ack = reply(server.handle(
             r#"{"cmd":"transport","action":"start","position":0,"sends":[{"from":1,"to":2},{"from":2,"to":3}]}"#,
         ));
-        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(_ack.contains("\"ok\":true"), "{_ack}");
+        let line = transport_playing(&mut server);
         assert!(line.contains("\"state\":\"playing\""), "{line}");
 
         let line = reply(server.handle(
@@ -13249,10 +14049,11 @@ break"}"#).is_err());
     #[test]
     fn a_transport_start_carries_a_drum_chart() {
         let mut server = socket_server();
-        let line = reply(server.handle(
+        let _ack = reply(server.handle(
             r#"{"cmd":"transport","action":"start","position":0,"drums":{"kit":"metal","length":16,"loop":1,"steps":{"kick":[70],"snare":[0,90]}}}"#,
         ));
-        assert!(line.contains("\"ok\":true"), "{line}");
+        assert!(_ack.contains("\"ok\":true"), "{_ack}");
+        let line = transport_playing(&mut server);
         assert!(line.contains("\"state\":\"playing\""), "{line}");
         assert!(line.contains("\"drums\":16"), "{line}");
         assert!(line.contains("\"drum_kit\":\"metal\""), "{line}");
@@ -13486,6 +14287,7 @@ break"}"#).is_err());
         let started = reply(server.handle(&line));
         assert!(started.contains("\"ok\":true"), "{started}");
         assert!(started.contains("\"synth_clips\":2"), "{started}");
+        let _playing = transport_playing(&mut server);
 
         // A tempo-only `start` (no clips array) is accepted and leaves the
         // running plan alone. A `start` with a replacement counts the new set.
@@ -13515,6 +14317,7 @@ break"}"#).is_err());
     fn a_synth_clip_plan_alone_is_a_valid_update() {
         let mut server = socket_server();
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"ok\":true"), "{started}");
         assert!(started.contains("\"synth_clips\":0"), "{started}");
 
@@ -13536,6 +14339,7 @@ break"}"#).is_err());
     fn a_drum_only_update_reaches_a_running_transport() {
         let mut server = socket_server();
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"drums\":0"), "{started}");
         assert!(started.contains("\"drum_kit\":\"off\""), "{started}");
 
@@ -13568,6 +14372,7 @@ break"}"#).is_err());
     fn a_drum_routing_plan_parses_and_reports_the_strip_count() {
         let mut server = socket_server();
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"apps\":0"), "{started}");
 
         // A playing `start` carries the chart, routing included, as a plan.
@@ -13606,6 +14411,7 @@ break"}"#).is_err());
         assert!(server.transport.is_none(), "a routing action started a transport");
 
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"ok\":true"), "{started}");
 
         let line = reply(server.handle(
@@ -13628,7 +14434,8 @@ break"}"#).is_err());
     #[test]
     fn an_app_routing_refuses_each_bad_shape_by_path() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let too_many = format!(
@@ -13707,6 +14514,7 @@ break"}"#).is_err());
     fn a_synth_patch_plan_sets_the_status_voices() {
         let mut server = socket_server();
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"synth\":0"), "{started}");
 
         // A partial patch is enough: an absent field keeps the crate default.
@@ -13737,7 +14545,8 @@ break"}"#).is_err());
     #[test]
     fn a_synth_note_and_all_off_reach_a_running_transport() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         for line in [
@@ -13757,7 +14566,8 @@ break"}"#).is_err());
     #[test]
     fn a_synth_patch_refuses_a_malformed_field_by_name() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         for (line, needle) in [
@@ -13841,7 +14651,8 @@ break"}"#).is_err());
     #[test]
     fn a_synth_note_refuses_bad_shapes_by_name() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         for (line, needle) in [
@@ -13889,7 +14700,8 @@ break"}"#).is_err());
     #[test]
     fn a_drum_hit_refuses_bad_shapes_by_name() {
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         // A hit parses even without a chart: the render thread drops it, which
@@ -13960,7 +14772,8 @@ break"}"#).is_err());
         }
 
         // Stopped: the session still exists, but no render thread reads it.
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
         let _ = server.handle(r#"{"cmd":"transport","action":"stop"}"#);
         for line in commands {
@@ -14073,7 +14886,8 @@ break"}"#).is_err());
         assert!(opened.contains("\"live\":\"open\""), "{opened}");
         assert!(server.live_kit.is_some(), "the live kit did not open");
 
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
         assert!(
             server.live_kit.is_none(),
@@ -14096,6 +14910,7 @@ break"}"#).is_err());
         // slot is visible in the session's own count.
         let mut server = socket_server();
         let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _playing = transport_playing(&mut server);
         assert!(started.contains("\"master\":0"), "{started}");
 
         let added = reply(server.handle(
@@ -14238,9 +15053,10 @@ break"}"#).is_err());
         // it. One stop joins both.
         let mut server = socket_server();
         server.current = Some(running(take_status("tone"), Arc::new(ParamQueue::new())));
-        let line = reply(server.handle(
+        let _ack = reply(server.handle(
             r#"{"cmd":"transport","action":"start","position":0}"#,
         ));
+        let line = transport_playing(&mut server);
         assert!(line.contains("\"state\":\"playing\""), "{line}");
         assert!(server.transport.is_some());
         let stopped = reply(server.handle(r#"{"cmd":"stop"}"#));
@@ -14281,7 +15097,8 @@ break"}"#).is_err());
         // chain instead of opening a second device. This is the one monitor a
         // take may carry while the transport plays.
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let out = temp_take("transport-live");
@@ -14325,7 +15142,8 @@ break"}"#).is_err());
         // `monitor_input` off parked its ring, so the trim must attach that ring
         // to the transport instead of opening a playback the transport forbids.
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let out = temp_take("transport-armed-later");
@@ -14373,7 +15191,8 @@ break"}"#).is_err());
         // the transport's render through the same live slot a take uses, so no
         // second output opens. A scoped stop detaches only the listen.
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let listening = reply(server.handle(r#"{"cmd":"listen","channel":0}"#));
@@ -14466,7 +15285,8 @@ break"}"#).is_err());
         // transport must end that listen too, rather than leave its capture
         // pushing into a ring whose reader has gone.
         let mut server = socket_server();
-        let started = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let _ack = reply(server.handle(r#"{"cmd":"transport","action":"start","position":0}"#));
+        let started = transport_playing(&mut server);
         assert!(started.contains("\"state\":\"playing\""), "{started}");
 
         let listening = reply(server.handle(r#"{"cmd":"listen","channel":0}"#));

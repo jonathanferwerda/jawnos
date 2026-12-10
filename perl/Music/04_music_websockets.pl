@@ -856,15 +856,19 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			? 0 + $pos : ($st->{'audio_time'} // 0);
 	};
 
-	# True while this route's transport is already playing. A resume from the
-	# player is not a reason to start the sound again: the overlay sends one
-	# after its start and its seek anchor, and a second start while the stream
-	# plays is refused (which used to flip the whole run to the WAV/mux fallback).
+	# True while this route's transport is already playing (or its start is
+	# still building on the engine worker: a resume then needs no second
+	# start either, and the build it waits for is already this route's). A
+	# resume from the player is not a reason to start the sound again: the
+	# overlay sends one after its start and its seek anchor, and a second
+	# start while the stream plays is refused (which used to flip the whole
+	# run to the WAV/mux fallback).
 	my $audio_playing = sub {
 		return 0 unless $st->{'audio_started'};
 		my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
 		return (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH'
-			&& ($status->{'transport'}{'state'} // '') eq 'playing') ? 1 : 0;
+			&& (($status->{'transport'}{'state'} // '') eq 'playing'
+				|| ($status->{'transport'}{'state'} // '') eq 'starting')) ? 1 : 0;
 	};
 
 	# Start the transport on two streaming clips. The engine spawns an ffmpeg per
@@ -889,7 +893,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$request->{'master'} = $master if @$master;
 		$request->{'master_values'} = $values if @$values;
 		my $reply = eval {
-			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
+			&JawnOS::Audio::Engine::audio_engine_transport_start($request, 180);
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			$st->{'audio_stream_off'} = 1;
@@ -936,7 +940,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$request->{'master'} = $master if @$master;
 		$request->{'master_values'} = $values if @$values;
 		my $reply = eval {
-			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
+			&JawnOS::Audio::Engine::audio_engine_transport_start($request, 180);
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			if ($st->{'audio_started'}) {
@@ -980,7 +984,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		$request->{'master'} = $master if @$master;
 		$request->{'master_values'} = $values if @$values;
 		my $reply = eval {
-			&JawnOS::Audio::Engine::audio_engine_transport('start', $request, 180);
+			&JawnOS::Audio::Engine::audio_engine_transport_start($request, 180);
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			if ($st->{'audio_started'}) {
@@ -1603,8 +1607,11 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			my $available = eval { require JawnOS::Audio::Engine; &JawnOS::Audio::Engine::audio_engine_available() };
 			if ($available) {
 				my $status = eval { &JawnOS::Audio::Engine::audio_engine_transport('status', undef, 5) };
+				# A transport still starting is busy too: its build will own
+				# the output, and only an owner of this route may take it over.
 				my $busy = (ref $status eq 'HASH' && ref $status->{'transport'} eq 'HASH'
-					&& ($status->{'transport'}{'state'} // '') eq 'playing') ? 1 : 0;
+					&& (($status->{'transport'}{'state'} // '') eq 'playing'
+						|| ($status->{'transport'}{'state'} // '') eq 'starting')) ? 1 : 0;
 				# A switch closes the old Music socket before this hello. If that
 				# route still owns the transport, take it over now: its own finish
 				# is fenced out by the owner token. A Studio transport (no Music

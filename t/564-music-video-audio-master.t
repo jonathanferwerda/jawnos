@@ -45,8 +45,10 @@ like($route, qr/channelsplit=channel_layout=stereo/,
 	'left and right are split into two mono clips');
 like($route, qr/sub music_video_audio_master_clips/,
 	'the clips are built once');
-like($route, qr/audio_engine_transport\('start'/,
-	'the transport starts at the playhead');
+like($route, qr/audio_engine_transport_start\(\$request, 180\)/,
+	'the transport starts at the playhead, acked starting and polled to playing');
+like($audio, qr/sub audio_engine_transport_start[\s\S]{0,1200}?state.*starting/,
+	'the client polls a starting transport until it settles');
 like($route, qr/audio_engine_transport\('seek'/,
 	'a seek moves the sound with the picture');
 like($route, qr/audio_engine_transport\('stop'/,

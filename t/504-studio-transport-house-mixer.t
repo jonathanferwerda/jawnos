@@ -1,7 +1,9 @@
 # tests-for: lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Audio/Engine.pm
 # covers:    the transport route borrowing the house mixer (suspend before a
 #            start, restore on a refused start, on stop, and on an idle status
-#            poll), the live-kit open forwarding the master rack and output
+#            poll; a start acked `starting` is polled to playing or to its
+#            stopped error before the route answers), the live-kit open
+#            forwarding the master rack and output
 #            cords, the bounded busy retry in the engine client, and a take
 #            plan's bypassed insert object.
 
@@ -229,6 +231,85 @@ sub run_drums {
 	is($fake->{'json'}{'ok'}, 1, 'a playing start is relayed');
 	is_deeply(\@order, [ 'transport:status', 'listen_stop', 'suspend', 'transport:start' ],
 		'a start that plays leaves the plan suspended for the stop to restore');
+}
+
+# A start that builds on the engine worker acks `starting`; the route polls
+# it to `playing` before answering, so the page receives the one fragment
+# it always saw, and the mixer stays down throughout.
+{
+	my @order;
+	my $status_calls = 0;
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @order, "transport:$action";
+		if ($action eq 'status') {
+			$status_calls++;
+			return { ok => 1, transport => { state => 'stopped' } } if $status_calls == 1;
+			return { ok => 1, transport => { state => 'starting' } } if $status_calls == 2;
+			return { ok => 1, transport => { state => 'playing', position => 0 } };
+		}
+		return { ok => 1, transport => { state => 'starting', clips => 1 } };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_listen_stop = sub {
+		push @order, 'listen_stop';
+		return { ok => 1 };
+	};
+	local *subs::audio_take_patch_suspend = sub {
+		push @order, 'suspend';
+		return { ok => 1, suspended => 1 };
+	};
+	local *subs::audio_take_patch_restore = sub {
+		push @order, 'restore';
+		return { ok => 1, restored => 1 };
+	};
+
+	my $fake = run_transport(action => 'start', bpm => '120');
+	is($fake->{'json'}{'transport'}{'state'}, 'playing',
+		'a building start answers with the playing fragment, as before');
+	is_deeply(
+		\@order,
+		[ 'transport:status', 'listen_stop', 'suspend', 'transport:start', 'transport:status', 'transport:status' ],
+		'the route polls the building transport to playing and never restores the mixer',
+	);
+}
+
+# A build that fails settles stopped with the refusal; the route relays
+# that refusal in the plain error shape and puts the house mixer back.
+{
+	my @order;
+	my $status_calls = 0;
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @order, "transport:$action";
+		if ($action eq 'status') {
+			$status_calls++;
+			return { ok => 1, transport => { state => 'stopped' } } if $status_calls == 1;
+			return { ok => 1, transport => { state => 'stopped', error => 'cannot read /gone.wav: no such file' } };
+		}
+		return { ok => 1, transport => { state => 'starting', clips => 1 } };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_listen_stop = sub {
+		push @order, 'listen_stop';
+		return { ok => 1 };
+	};
+	local *subs::audio_take_patch_suspend = sub {
+		push @order, 'suspend';
+		return { ok => 1, suspended => 1 };
+	};
+	local *subs::audio_take_patch_restore = sub {
+		push @order, 'restore';
+		return { ok => 1, restored => 1 };
+	};
+
+	my $fake = run_transport(action => 'start', bpm => '120');
+	is($fake->{'json'}{'ok'}, 0, 'a failed build is the route refusal');
+	is($fake->{'json'}{'error'}, 'cannot read /gone.wav: no such file',
+		'with the worker refusal text unchanged');
+	is_deeply(
+		\@order,
+		[ 'transport:status', 'listen_stop', 'suspend', 'transport:start', 'transport:status', 'restore' ],
+		'and the suspended mixer is restored at once',
+	);
 }
 
 # A retune and a seek never touch the mixer.

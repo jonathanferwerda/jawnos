@@ -498,12 +498,12 @@ like(
 );
 like(
 	$controller,
-	qr/\$action eq 'start'[\s\S]{0,700}?audio_engine_listen_stop[\s\S]{0,400}?audio_engine_transport\(\$action, \$fields\)/,
+	qr/\$action eq 'start'[\s\S]{0,1400}?audio_engine_listen_stop[\s\S]{0,1200}?audio_engine_transport_start\(\$fields, 180\)/,
 	'Play stops a standalone Listen before starting the transport'
 );
 like(
 	$controller,
-	qr/\$playing[\s\S]{0,200}?listen_stop\(\) \} unless \$playing/,
+	qr/\$playing[\s\S]{0,900}?listen_stop\(\) \} unless \$playing/,
 	'and a transport already playing only retunes, leaving a riding Listen alone'
 );
 

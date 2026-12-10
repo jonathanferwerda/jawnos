@@ -687,7 +687,10 @@ sub take_with_transport {
 		loop_end      => 0,
 	};
 	$fields->{clips} = $args{clips} if exists $args{clips};
-	my $transport = JawnOS::Audio::Engine::audio_engine_transport('start', $fields);
+	# The start acks `starting` and builds on a worker; wait for `playing`
+	# so the take below really runs beside the sound, with the 180-second
+	# deadline the route starts carry.
+	my $transport = JawnOS::Audio::Engine::audio_engine_transport_start($fields, 180);
 	unless ($transport->{ok}) {
 		stop_everything();
 		return {
