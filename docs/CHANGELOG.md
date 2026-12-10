@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5059 - stage: give Remote a per-device face and remotes map
 - v0.1.5058 - stage video: resolve a peer host from the domain lister's collection
 - v0.1.5057 - thejawn companion: draggable desktop face from Health, click opens the associate
 - v0.1.5056 - sync: survive legacy string file entries; speech: a fallback voice that can be jonathan

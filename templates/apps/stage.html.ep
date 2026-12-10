@@ -116,6 +116,67 @@
 		box-shadow: inset 0 0 0 1px rgba(0,0,0,.4);
 		pointer-events: none;
 	}
+	/* A stereo remote is slimmer and silver over a dark foot; a heat pump's is a
+	   cream wall unit with an LCD. Both keep the television face's crown, plate,
+	   screen, keys and arm, only recoloured and re-proportioned. */
+	#stage .stage_remote_body_stereo {
+		width: 214px; padding: 15px 14px 13px; border-radius: 30px / 26px;
+		background:
+			radial-gradient(120% 60% at 50% -14%, rgba(255,255,255,.5), rgba(255,255,255,0) 62%),
+			linear-gradient(158deg, #b9c0c7 0%, #8b939b 38%, #464c53 69%, #1d2024 100%);
+	}
+	#stage .stage_remote_body_stereo::before {
+		content: ''; position: absolute; inset: 6px; border-radius: 24px / 21px;
+		border: 1px solid rgba(255,255,255,.16);
+		box-shadow: inset 0 0 0 1px rgba(0,0,0,.3);
+		pointer-events: none;
+	}
+	#stage .stage_remote_body_stereo .stage_remote_handset_brand { color: rgba(20,23,26,.8); text-shadow: 0 1px 0 rgba(255,255,255,.24); }
+	#stage .stage_remote_body_stereo .stage_remote_brand_plate { background: linear-gradient(180deg, rgba(255,255,255,.34), rgba(0,0,0,.1)); box-shadow: inset 0 1px 2px rgba(0,0,0,.24), 0 1px 0 rgba(255,255,255,.28); }
+	#stage .stage_remote_body_stereo .stage_remote_key {
+		background: linear-gradient(180deg, #f2f4f6 0%, #c9ced3 48%, #9aa1a8 100%);
+		color: #23272c; border-color: rgba(0,0,0,.5);
+		box-shadow: 0 2px 0 rgba(0,0,0,.4), 0 3px 5px rgba(0,0,0,.2), inset 0 1px 0 rgba(255,255,255,.8), inset 0 -2px 3px rgba(0,0,0,.18);
+	}
+	#stage .stage_remote_body_stereo .stage_remote_key.is_power { background: radial-gradient(circle at 50% 30%, #d2615a, #7d1f1c 78%); color: #fff; border-color: #4a0f0d; }
+	#stage .stage_remote_body_stereo .stage_remote_rocker { background: linear-gradient(180deg, rgba(0,0,0,.3), rgba(255,255,255,.22)); }
+	#stage .stage_remote_body_stereo .stage_remote_rocker_label { color: rgba(23,26,29,.8); text-shadow: 0 1px 0 rgba(255,255,255,.3); }
+	#stage .stage_remote_body_heatpump {
+		width: 236px; padding: 16px 16px 14px; border-radius: 26px / 22px;
+		background:
+			radial-gradient(120% 60% at 50% -14%, #fffdf8, rgba(255,255,255,0) 62%),
+			linear-gradient(158deg, #fbf8f0 0%, #ece6d8 52%, #d3cab5 100%);
+		border-color: #b6ad98; color: #2c2a25;
+		box-shadow: 0 26px 48px rgba(40,36,28,.3), 0 2px 5px rgba(0,0,0,.4), inset 0 1px 0 #fff, inset 0 -12px 22px rgba(120,110,90,.18);
+	}
+	#stage .stage_remote_body_heatpump::before {
+		content: ''; position: absolute; inset: 7px; border-radius: 20px / 17px;
+		border: 1px solid rgba(120,110,90,.28);
+		pointer-events: none;
+	}
+	#stage .stage_remote_body_heatpump .stage_remote_handset_brand { color: #5b5445; text-shadow: 0 1px 0 rgba(255,255,255,.8); }
+	#stage .stage_remote_body_heatpump .stage_remote_brand_plate { background: linear-gradient(180deg, rgba(255,255,255,.55), rgba(0,0,0,.06)); box-shadow: inset 0 1px 2px rgba(0,0,0,.12), 0 1px 0 #fff; }
+	#stage .stage_remote_body_heatpump .stage_remote_screen { background: linear-gradient(180deg, #eef4de, #dbe6c4); border-color: #b7c39d; }
+	#stage .stage_remote_body_heatpump .stage_remote_screen_title { color: #3d4a28; }
+	#stage .stage_remote_body_heatpump .stage_remote_screen_sub { color: #5a6842; }
+	#stage .stage_remote_body_heatpump .stage_remote_device,
+	#stage .stage_remote_body_heatpump .stage_remote_target { background: #fbf8f0; color: #2c2a25; border-color: #b9b09b; }
+	#stage .stage_remote_body_heatpump .stage_remote_key {
+		background: linear-gradient(180deg, #ffffff, #f1ece0 55%, #ddd5c4);
+		color: #2c2a25; border-color: #b9b09b;
+		box-shadow: 0 2px 0 #b0a68f, 0 3px 5px rgba(80,70,50,.22), inset 0 1px 0 #fff, inset 0 -2px 3px rgba(120,110,90,.18);
+	}
+	#stage .stage_remote_body_heatpump .stage_remote_key.is_power { background: radial-gradient(circle at 50% 30%, #e07a72, #a5312c 78%); color: #fff; border-color: #7d1f1c; }
+	#stage .stage_remote_body_heatpump .stage_remote_key.is_temp { min-height: 52px; font-size: 18px; font-weight: 700; border-radius: 16px; }
+	#stage .stage_remote_hp_display {
+		display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+		margin: 2px 2px 4px; padding: 8px 12px; border-radius: 10px;
+		background: linear-gradient(180deg, #eaf1d8, #d8e2bd); border: 1px solid #aeba92;
+		box-shadow: inset 0 2px 5px rgba(60,70,40,.28), inset 0 1px 0 rgba(255,255,255,.6);
+		color: #33402a; font-variant-numeric: tabular-nums;
+	}
+	#stage .stage_remote_hp_display_mode { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; }
+	#stage .stage_remote_hp_display_temp { font-size: 22px; font-weight: 700; line-height: 1; }
 	#stage .stage_remote_crown { position: relative; display: flex; align-items: center; justify-content: center; gap: 10px; height: 18px; margin-bottom: 7px; }
 	#stage .stage_remote_emitter {
 		width: 56px; height: 12px; border-radius: 6px;
@@ -150,6 +211,8 @@
 	#stage .stage_remote_screen_title { font-size: 12px; font-weight: 700; color: #9fe0bd; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	#stage .stage_remote_screen_sub { font-size: 9px; color: #79b99a; line-height: 1.25; margin-top: 2px; }
 	#stage .stage_remote_target { width: 100%; margin-bottom: 9px; font: inherit; font-size: 11px; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); background: #23262b; color: #f4f5f7; }
+	#stage .stage_remote_device_field { display: block; margin-bottom: 8px; font-size: 9px; letter-spacing: .12em; text-transform: uppercase; color: rgba(242,244,247,.72); }
+	#stage .stage_remote_device { width: 100%; margin-top: 2px; font: inherit; font-size: 11px; letter-spacing: normal; text-transform: none; padding: 3px 5px; border-radius: 6px; border: 1px solid rgba(255,255,255,.14); background: #23262b; color: #f4f5f7; }
 	#stage .stage_remote_keys { position: relative; display: flex; flex-direction: column; gap: 8px; }
 	#stage .stage_remote_key_row { display: flex; gap: 6px; align-items: stretch; justify-content: center; }
 	#stage .stage_remote_key {
@@ -277,6 +340,8 @@
 		#stage .stage_remote_handset_wrap { min-height: 520px; justify-content: center; }
 		#stage .stage_remote_arm { right: -60px; opacity: .7; }
 		#stage .stage_remote_handset { width: 230px; }
+		#stage .stage_remote_body_stereo { width: 200px; }
+		#stage .stage_remote_body_heatpump { width: 214px; }
 		#stage .stage_remote_dpad { width: 128px; height: 128px; }
 	}
 	</style>
@@ -382,9 +447,18 @@
 			<label><%= &subs::ui('Room') %> <input type="text" class="stage_device_room_input"></label>
 			<label><%= &subs::ui('Kind') %>
 				<select class="stage_device_kind_input">
-				% for my $kind (qw(receiver tv screen amp speaker lights player ir-blaster relay dmx-node)) {
+				% for my $kind (qw(receiver tv screen amp speaker lights player ir-blaster relay dmx-node heat-pump)) {
 					<option value="<%= $kind %>"><%= $kind %></option>
 				% }
+				</select>
+			</label>
+			<label><%= &subs::ui('Brand') %> <input type="text" class="stage_device_brand_input" placeholder="Toshiba"></label>
+			<label><%= &subs::ui('Skin') %>
+				<select class="stage_device_skin_input">
+					<option value=""><%= &subs::ui('auto') %></option>
+					<option value="tv">tv</option>
+					<option value="stereo">stereo</option>
+					<option value="heatpump">heatpump</option>
 				</select>
 			</label>
 			<label><%= &subs::ui('Driver') %>

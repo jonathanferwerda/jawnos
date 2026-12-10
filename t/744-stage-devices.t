@@ -214,6 +214,23 @@ is($speaker->{'device'}{'address'}, 'alsa_output.kitchen',
 is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 4,
 	'four devices are stored');
 
+# A heat pump is a device kind in its own right. Its brand and skin ride in the
+# payload, and the handset map is keyed by the handset name.
+my $heatpump = JawnOS::Stage::Devices::stage_device_save({
+	name => 'Hall Heat Pump', room => 'Hall', kind => 'Heat-Pump', driver => 'ir',
+	brand => 'Polaroid', skin => 'heatpump',
+	capabilities => [ 'power', 'mode', 'temperature' ],
+	remotes => { 'temp up' => 'Polaroid Temp Up', mode => 'Polaroid Mode' },
+});
+ok($heatpump->{'ok'}, 'a heat pump saves as a kind');
+is($heatpump->{'device'}{'kind'}, 'heat-pump', 'the kind keeps its hyphen');
+is($heatpump->{'device'}{'brand'}, 'Polaroid', 'the brand rides in the payload');
+is($heatpump->{'device'}{'skin'}, 'heatpump', 'and so does the skin');
+is($heatpump->{'device'}{'remotes'}{'temp_up'}, 'Polaroid Temp Up',
+	'a spaced handset key is normalized to the stored key');
+is(scalar @{ JawnOS::Stage::Devices::stage_device_list() }, 5,
+	'five devices are stored');
+
 # --------------------------------------------------------------- the IR send
 my @sent;
 {

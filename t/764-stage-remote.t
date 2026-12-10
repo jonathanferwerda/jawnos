@@ -54,7 +54,45 @@ like($js, qr/stage_remote_brand_plate/, 'and an engraved brand plate');
 like($js, qr/text:\s*skin\.brand/, 'the plate is named from the skin brand');
 like($js, qr/wrap\.append\(stageRemoteArmSvg\(\)\)/,
 	'the forearm and watch are drawn behind the handset');
+like($js, qr/wrap\.append\(stageRemoteArmSvg\(\)\)[\s\S]*?stageRemoteRenderLayout\(skin\.layout/,
+	'on every face, before the keys');
 like($js, qr/stageRemoteSend\s*\(/, 'the keys still send through the same path');
+
+# ------------------------------------------------------------ the device list
+# The pill reads the same registry the Devices pane edits; the chosen device
+# drives the face and brand while the emitter still stores and sends the codes.
+like($js, qr{url:\s*'/manager/stage/devices'}, 'it reads the Stage device list once');
+like($js, qr/stageRemoteCandidateDevices/, 'it offers only a remote-capable device');
+like($js, qr/stageRemoteDefaultDeviceId/, 'the default device matches the emitter label, else the first');
+like($js, qr/'Remote for'/, 'the handset has a Remote for selector');
+like($js, qr/stage_remote_device/, 'with its own class');
+like($js, qr/'Generic remote'/, 'and a generic choice');
+like($js, qr/heat-pump/, 'a heat pump is a candidate kind');
+
+# ------------------------------------------------------------- the three faces
+like($js, qr/stageRemoteSkinFaces = \['tv', 'stereo', 'heatpump'\]/, 'the three faces are named');
+like($js, qr/stage_remote_body_stereo/, 'the stereo face has its own body');
+like($js, qr/stage_remote_body_heatpump/, 'and the heat-pump face too');
+like($js, qr/stageRemoteLayout/, 'the keys come from a layout');
+like($js, qr/name: 'Play'/, 'the stereo layout has Play');
+like($js, qr/name: 'Pause'/, 'and Pause');
+like($js, qr/name: 'Previous'/, 'Previous');
+like($js, qr/name: 'Next'/, 'and Next');
+like($js, qr/name: 'Mode'/, 'the heat-pump layout has Mode');
+like($js, qr/name: 'Fan'/, 'Fan');
+like($js, qr/name: 'Temp Up'/, 'Temp Up');
+like($js, qr/name: 'Temp Down'/, 'Temp Down');
+like($js, qr/name: 'Swing'/, 'Swing');
+like($js, qr/name: 'Timer'/, 'and Timer');
+like($js, qr/stage_remote_hp_display/, 'the heat-pump face has a display strip');
+
+# ------------------------------------------------------- per-device remotes
+like($js, qr/device\.remotes/, 'a device carries its remotes map');
+like($js, qr/stageRemoteMapKey/, 'the handset key is normalized for the map');
+like($js, qr{replace\(/\\s\+/g, '_'\)}, 'a space and an underscore are one key');
+like($js, qr/stageRemoteMappedName/, 'the map gives the stored name');
+like($js, qr/stored\[sendName\]/, 'the enabled check uses the mapped name');
+like($js, qr/stageRemoteSend\(stageRemoteId\(target\), sendName/, 'and the send uses it too');
 
 # ---------------------------------------------------------------- the four writes
 like($js, qr{'/manager/stage/ir/learn'}, 'it posts /manager/stage/ir/learn');

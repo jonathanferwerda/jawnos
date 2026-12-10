@@ -7,14 +7,19 @@
 //
 // The handset is drawn for the right hand: it sits against the right edge of
 // the pane with a forearm and a watch behind it, so the wrist that emits the IR
-// is the one holding the screen. The keys are disabled until their remote name
-// exists on the selected emitter, so an imported or learned button is the only
-// one that presses.
+// is the one holding the screen. The face is a television, a stereo or a heat
+// pump, chosen by the Stage device the person picks; the keys are disabled until
+// their remote name exists on the selected emitter, so an imported or learned
+// button is the only one that presses.
 
 var stageRemoteData = null;
 var stageRemoteCatalog = null;
 var stageRemoteFetched = {};
 var stageRemoteTarget = '';
+// The device registry the pill reads for its face and brand, and the device the
+// person chose. `null` means "not chosen yet": the first render picks a default.
+var stageRemoteDevices = [];
+var stageRemoteDeviceId = null;
 var stageRemoteLearnState = null;
 var stageRemoteNotes = '';
 var stageRemoteSearchQuery = '';
@@ -119,6 +124,7 @@ function stageRemoteInit() {
 	container.append($('<div>', {
 		'class': 'stage_remote_note', text: stageRemoteT('Reading the remotes...'),
 	}));
+	stageRemoteLoadDevices();
 	stageRemoteLoad();
 }
 
@@ -160,6 +166,107 @@ function stageRemoteLoadCatalog() {
 				stageRemoteRender();
 			}
 		});
+}
+
+// The device registry is the same store the Devices pill edits. One read is
+// enough: a device selects the face and brand, while the emitter still stores
+// and sends the codes. A registry this pill cannot read leaves the generic
+// television face in place; it is not an error worth a note.
+function stageRemoteLoadDevices() {
+	$.ajax({ url: '/manager/stage/devices', type: 'GET', dataType: 'json' })
+		.done(function (response) {
+			if (!response || !response.ok || !Array.isArray(response.devices)) { return; }
+			stageRemoteDevices = response.devices;
+			if (stageRemoteData) { stageRemoteRender(); }
+		});
+}
+
+// Only a device that can own a handset is offered: one that names a skin or a
+// brand, or whose kind is a television, a sound system or a heat pump. A lamp,
+// a relay or a DMX node is not a remote.
+var stageRemoteDeviceKinds = ['tv', 'screen', 'receiver', 'amp', 'speaker', 'heat-pump'];
+
+function stageRemoteCandidateDevices() {
+	return stageRemoteDevices.filter(function (device) {
+		if (!device || typeof device !== 'object') { return false; }
+		if (stageRemoteTrim(device.skin) || stageRemoteTrim(device.brand)) { return true; }
+		var kind = stageRemoteTrim(device.kind).toLowerCase();
+		return $.inArray(kind, stageRemoteDeviceKinds) >= 0;
+	});
+}
+
+// The registry keys a device by its name (a save and a delete do the same), so
+// the select's value is the name. A uuid is only a fallback for an odd row.
+function stageRemoteDeviceKey(device) {
+	return stageRemoteTrim(device && device.name) || stageRemoteTrim(device && device.uuid);
+}
+
+function stageRemoteDeviceLabel(device) {
+	var name = stageRemoteTrim(device && device.name).replace(/_+/g, ' ');
+	if (name) { return name; }
+	return stageRemoteTrim(device && device.brand) || stageRemoteT('Device');
+}
+
+// Names are stored as the house's keys (lower case, underscores), so compare
+// them the same way. A brand and a name are both allowed to match the emitter
+// label, which is how a "Living Room TV" emitter finds its device.
+function stageRemoteFold(value) {
+	return stageRemoteTrim(value).toLowerCase().replace(/_+/g, ' ').replace(/\s+/g, ' ');
+}
+
+function stageRemoteDefaultDeviceId(devices) {
+	var endpoint = stageRemoteTargetEndpoint();
+	var label = endpoint ? stageRemoteFold(stageRemoteLabel(endpoint, 0)) : '';
+	if (label) {
+		for (var i = 0; i < devices.length; i++) {
+			var brand = stageRemoteFold(devices[i].brand);
+			var name = stageRemoteFold(devices[i].name);
+			if (brand && label.indexOf(brand) >= 0) { return stageRemoteDeviceKey(devices[i]); }
+			if (name && (label.indexOf(name) >= 0 || name.indexOf(label) >= 0)) {
+				return stageRemoteDeviceKey(devices[i]);
+			}
+		}
+	}
+	return devices.length ? stageRemoteDeviceKey(devices[0]) : '';
+}
+
+function stageRemoteSelectedDevice() {
+	var devices = stageRemoteCandidateDevices();
+	if (!devices.length) { return null; }
+	if (stageRemoteDeviceId === null) { stageRemoteDeviceId = stageRemoteDefaultDeviceId(devices); }
+	if (!stageRemoteDeviceId) { return null; }
+	for (var i = 0; i < devices.length; i++) {
+		if (stageRemoteDeviceKey(devices[i]) === stageRemoteDeviceId) { return devices[i]; }
+	}
+	return null;
+}
+
+// A device's `remotes` map is handset key -> the name the emitter stored. The
+// key is normalized the way Devices.pm `_key` does it, so `volume up`,
+// `volume_up` and `Volume Up` are one name. With no map, the canonical key is
+// the stored name, exactly as before.
+function stageRemoteMapKey(name) {
+	var key = stageRemoteTrim(name).toLowerCase();
+	key = key.replace(/[\x00-\x1f\x7f]+/g, '');
+	key = key.replace(/\s+/g, '_').replace(/_+/g, '_');
+	return key.replace(/^_+|_+$/g, '');
+}
+
+function stageRemoteDeviceRemotes(device) {
+	var map = {};
+	if (!device || !device.remotes || typeof device.remotes !== 'object'
+		|| $.isArray(device.remotes)) { return map; }
+	$.each(device.remotes, function (raw, value) {
+		var key = stageRemoteMapKey(raw);
+		var name = stageRemoteTrim(value);
+		if (key && name) { map[key] = name; }
+	});
+	return map;
+}
+
+function stageRemoteMappedName(device, name) {
+	var map = stageRemoteDeviceRemotes(device);
+	return map[stageRemoteMapKey(name)] || name;
 }
 
 function stageRemoteUnavailable(detail) {
@@ -263,48 +370,146 @@ function stageRemoteRender() {
 
 // ---------------------------------------------------------------- the skin
 
-// The brands a Stage emitter label may name. A skin is a small descriptor the
-// handset draws itself from; only the television face exists today, and a
-// stereo or heat-pump face is another descriptor reusing the same canonical
-// keys, so the send path never learns about it.
+// The brands a Stage emitter label or device name may carry. A skin is a small
+// descriptor the handset draws itself from: the face is the body and the layout
+// is data, so a stereo or heat-pump face reuses the same canonical keys and the
+// send path never learns about it.
 var stageRemoteSkinBrands = ['Toshiba', 'Polaroid', 'Samsung', 'Sony', 'LG'];
+var stageRemoteSkinFaces = ['tv', 'stereo', 'heatpump'];
+var stageRemoteSkinBodies = {
+	tv: 'stage_remote_body_tv',
+	stereo: 'stage_remote_body_stereo',
+	heatpump: 'stage_remote_body_heatpump'
+};
 
-function stageRemoteSkin(target) {
-	var label = stageRemoteTrim(target && target.label);
-	var brand = '';
+// The canonical brand spelling when a piece of text names one, or '' when it
+// does not. Only a device's own `brand` may be an unknown maker; a name or an
+// emitter label must match this list to name the plate.
+function stageRemoteBrandMatch(value) {
+	var text = stageRemoteTrim(value);
+	if (!text) { return ''; }
 	for (var i = 0; i < stageRemoteSkinBrands.length; i++) {
 		var name = stageRemoteSkinBrands[i];
 		var pattern = new RegExp('(^|\\W)' + name + '(\\W|$)', 'i');
-		if (pattern.test(label)) { brand = name; break; }
+		if (pattern.test(text)) { return name; }
 	}
+	return '';
+}
+
+function stageRemoteSkinFace(device) {
+	var face = stageRemoteTrim(device && device.skin).toLowerCase();
+	if (face === 'heat-pump') { face = 'heatpump'; }
+	if ($.inArray(face, stageRemoteSkinFaces) >= 0) { return face; }
+	var kind = stageRemoteTrim(device && device.kind).toLowerCase();
+	if (kind === 'screen' || kind === 'tv') { return 'tv'; }
+	if (kind === 'receiver' || kind === 'amp' || kind === 'speaker') { return 'stereo'; }
+	if (kind === 'heat-pump') { return 'heatpump'; }
+	return 'tv';
+}
+
+function stageRemoteSkin(target, device) {
+	var face = stageRemoteSkinFace(device);
+	var brand = stageRemoteTrim(device && device.brand);
+	var known = stageRemoteBrandMatch(brand);
+	if (known) { brand = known; }
+	if (!brand) { brand = stageRemoteBrandMatch(device && device.name); }
+	if (!brand) { brand = stageRemoteBrandMatch(target && target.label); }
 	return {
-		id: 'tv',
-		face: 'tv',
-		// The plate names the television when its label does; otherwise the
-		// house mark the handset has always carried.
+		id: face,
+		face: face,
+		// The plate names the device, its maker, or the mark the handset has
+		// always carried; the order is device.brand, the name, the emitter label.
 		brand: brand || (stageRemoteT('JawnOS') + ' \u00b7 ' + stageRemoteT('Remote')),
-		device: brand,
-		body: 'stage_remote_body_tv',
-		numbers: true,
-		rockers: true,
-		dpad: true,
-		speaker: true,
+		device: device || null,
+		body: stageRemoteSkinBodies[face] || stageRemoteSkinBodies.tv,
+		layout: stageRemoteLayout(face),
 	};
 }
 
+// Each row is data: a plain row of keys, a rocker pair, the directional pad,
+// the number pad, or the heat-pump display strip. The key names are the
+// canonical names the library, the emitter and the send route already use.
+function stageRemoteLayout(face) {
+	if (face === 'stereo') {
+		return [
+			{ kind: 'row', keys: [
+				{ name: 'Power', label: 'Power', cls: 'is_power' },
+				{ name: 'Input', label: 'Input' },
+				{ name: 'Mute', label: 'Mute' }
+			] },
+			{ kind: 'rockers', slots: [
+				{ rocker: { label: 'Vol', up: 'Volume Up', down: 'Volume Down' } },
+				{ key: { name: 'Play', label: 'Play' } },
+				{ key: { name: 'Pause', label: 'Pause' } }
+			] },
+			{ kind: 'row', keys: [
+				{ name: 'Previous', label: 'Previous' },
+				{ name: 'Next', label: 'Next' }
+			] }
+		];
+	}
+	if (face === 'heatpump') {
+		return [
+			{ kind: 'display' },
+			{ kind: 'row', keys: [
+				{ name: 'Power', label: 'Power', cls: 'is_power' },
+				{ name: 'Mode', label: 'Mode' },
+				{ name: 'Fan', label: 'Fan' }
+			] },
+			{ kind: 'row', keys: [
+				{ name: 'Temp Up', label: '\u25b2', cls: 'is_temp' },
+				{ name: 'Temp Down', label: '\u25bc', cls: 'is_temp' }
+			] },
+			{ kind: 'row', keys: [
+				{ name: 'Swing', label: 'Swing' },
+				{ name: 'Timer', label: 'Timer' }
+			] }
+		];
+	}
+	return [
+		{ kind: 'row', keys: [
+			{ name: 'Power', label: 'Power', cls: 'is_power' },
+			{ name: 'Input', label: 'Input' },
+			{ name: 'Mute', label: 'Mute' }
+		] },
+		{ kind: 'rockers', slots: [
+			{ rocker: { label: 'Vol', up: 'Volume Up', down: 'Volume Down' } },
+			{ key: { name: 'OK', label: 'OK', cls: 'is_ok is_wide' } },
+			{ rocker: { label: 'Ch', up: 'Channel Up', down: 'Channel Down' } }
+		] },
+		{ kind: 'dpad', cells: [
+			null,
+			{ name: 'Up', label: '\u25b2', cls: 'is_slim' },
+			null,
+			{ name: 'Left', label: '\u25c0', cls: 'is_slim' },
+			{ name: 'OK', label: '\u25cf', cls: 'is_ok' },
+			{ name: 'Right', label: '\u25b6', cls: 'is_slim' },
+			null,
+			{ name: 'Down', label: '\u25bc', cls: 'is_slim' },
+			null
+		] },
+		{ kind: 'row', keys: [
+			{ name: 'Menu', label: 'Menu' },
+			{ name: 'Back', label: 'Back' }
+		] },
+		{ kind: 'numbers', digits: ['1', '2', '3', '4', '5', '6', '7', '8', '9', null, '0', null] }
+	];
+}
+
 // A right-hand handset: the forearm and watch sit behind it on the right, so
-// the wrist that emits the IR is the one holding the screen. The body is a
-// moulded television remote; the keys are drawn from the same canonical names
-// the library and the handset use.
+// the wrist that emits the IR is the one holding the screen. The body and the
+// keys come from the skin descriptor, so every face keeps the same arm, crown,
+// plate and status screen.
 function stageRemoteHandset() {
 	var wrap = $('<div>', { 'class': 'stage_remote_handset_wrap' });
 	wrap.append(stageRemoteArmSvg());
 
 	var target = stageRemoteTargetEndpoint();
-	var skin = stageRemoteSkin(target);
+	var device = stageRemoteSelectedDevice();
+	var skin = stageRemoteSkin(target, device);
 
 	var handset = $('<div>', { 'class': 'stage_remote_handset ' + skin.body });
-	handset.attr('data-skin', skin.id);
+	handset.attr('data-skin', skin.face);
 
 	// The crown carries the recessed IR window and the speaker/mic grille.
 	var crown = $('<div>', { 'class': 'stage_remote_crown' });
@@ -312,7 +517,7 @@ function stageRemoteHandset() {
 	crown.append($('<span>', { 'class': 'stage_remote_mic', 'aria-hidden': 'true' }));
 	handset.append(crown);
 
-	// The engraved brand plate names the television when the label does.
+	// The engraved brand plate names the device, the maker, or the house mark.
 	handset.append($('<div>', {
 		'class': 'stage_remote_handset_brand stage_remote_brand_plate',
 		text: skin.brand,
@@ -340,6 +545,34 @@ function stageRemoteHandset() {
 	screen.append($('<div>', { 'class': 'stage_remote_screen_sub', text: subtitle }));
 	handset.append(screen);
 
+	// The device chooses the face and brand; the emitter below chooses where the
+	// codes are stored and sent. Generic is the shape with no device behind it.
+	var devices = stageRemoteCandidateDevices();
+	if (devices.length) {
+		var picker = $('<label>', { 'class': 'stage_remote_device_field' });
+		picker.append($('<span>', {
+			'class': 'stage_remote_device_label', text: stageRemoteT('Remote for'),
+		}));
+		var choose = $('<select>', { 'class': 'stage_remote_device' });
+		choose.append($('<option>', { value: '', text: stageRemoteT('Generic remote') }));
+		devices.forEach(function (item) {
+			var option = $('<option>', {
+				value: stageRemoteDeviceKey(item),
+				text: stageRemoteDeviceLabel(item),
+			});
+			if (device && stageRemoteDeviceKey(device) === stageRemoteDeviceKey(item)) {
+				option.prop('selected', true);
+			}
+			choose.append(option);
+		});
+		choose.on('change', function () {
+			stageRemoteDeviceId = String($(this).val() || '');
+			stageRemoteRender();
+		});
+		picker.append(choose);
+		handset.append(picker);
+	}
+
 	var blasters = stageRemoteBlasters();
 	if (blasters.length > 1) {
 		var select = $('<select>', { 'class': 'stage_remote_target' });
@@ -358,55 +591,7 @@ function stageRemoteHandset() {
 		handset.append(select);
 	}
 
-	var keys = $('<div>', { 'class': 'stage_remote_keys' });
-
-	var top = $('<div>', { 'class': 'stage_remote_key_row' });
-	top.append(stageRemoteKey(stageRemoteT('Power'), 'Power', 'is_power', stored, target));
-	top.append(stageRemoteKey(stageRemoteT('Input'), 'Input', '', stored, target));
-	top.append(stageRemoteKey(stageRemoteT('Mute'), 'Mute', '', stored, target));
-	keys.append(top);
-
-	var rockers = $('<div>', { 'class': 'stage_remote_key_row stage_remote_rockers' });
-	var volume = $('<div>', { 'class': 'stage_remote_rocker' });
-	volume.append(stageRemoteKey('\u25b2', 'Volume Up', 'is_slim', stored, target));
-	volume.append($('<span>', { 'class': 'stage_remote_rocker_label', text: stageRemoteT('Vol') }));
-	volume.append(stageRemoteKey('\u25bc', 'Volume Down', 'is_slim', stored, target));
-	rockers.append(volume);
-	rockers.append(stageRemoteKey(stageRemoteT('OK'), 'OK', 'is_ok is_wide', stored, target));
-	var channel = $('<div>', { 'class': 'stage_remote_rocker' });
-	channel.append(stageRemoteKey('\u25b2', 'Channel Up', 'is_slim', stored, target));
-	channel.append($('<span>', { 'class': 'stage_remote_rocker_label', text: stageRemoteT('Ch') }));
-	channel.append(stageRemoteKey('\u25bc', 'Channel Down', 'is_slim', stored, target));
-	rockers.append(channel);
-	keys.append(rockers);
-
-	var dpad = $('<div>', { 'class': 'stage_remote_dpad' });
-	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	dpad.append(stageRemoteKey('\u25b2', 'Up', 'is_slim', stored, target));
-	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	dpad.append(stageRemoteKey('\u25c0', 'Left', 'is_slim', stored, target));
-	dpad.append(stageRemoteKey('\u25cf', 'OK', 'is_ok', stored, target));
-	dpad.append(stageRemoteKey('\u25b6', 'Right', 'is_slim', stored, target));
-	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	dpad.append(stageRemoteKey('\u25bc', 'Down', 'is_slim', stored, target));
-	dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	keys.append(dpad);
-
-	var menuRow = $('<div>', { 'class': 'stage_remote_key_row' });
-	menuRow.append(stageRemoteKey(stageRemoteT('Menu'), 'Menu', '', stored, target));
-	menuRow.append(stageRemoteKey(stageRemoteT('Back'), 'Back', '', stored, target));
-	keys.append(menuRow);
-
-	var numbers = $('<div>', { 'class': 'stage_remote_numbers' });
-	['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (digit) {
-		numbers.append(stageRemoteKey(digit, digit, 'is_number', stored, target));
-	});
-	numbers.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	numbers.append(stageRemoteKey('0', '0', 'is_number', stored, target));
-	numbers.append($('<span>', { 'class': 'stage_remote_spacer' }));
-	keys.append(numbers);
-
-	handset.append(keys);
+	handset.append(stageRemoteRenderLayout(skin.layout, stored, target, device));
 	handset.append($('<div>', {
 		'class': 'stage_remote_handset_watch',
 		text: target && target.source === 'watch'
@@ -417,14 +602,107 @@ function stageRemoteHandset() {
 	return wrap;
 }
 
-function stageRemoteKey(label, name, extraClass, stored, target) {
+// Draw the chosen face's row data. A missing stored remote disables its key;
+// nothing here knows which face is on screen.
+function stageRemoteRenderLayout(layout, stored, target, device) {
+	var keys = $('<div>', { 'class': 'stage_remote_keys' });
+	(layout || []).forEach(function (row) {
+		if (!row) { return; }
+		if (row.kind === 'display') {
+			keys.append(stageRemoteDisplay(device));
+			return;
+		}
+		if (row.kind === 'numbers') {
+			var numbers = $('<div>', { 'class': 'stage_remote_numbers' });
+			(row.digits || []).forEach(function (digit) {
+				if (digit === null || digit === undefined) {
+					numbers.append($('<span>', { 'class': 'stage_remote_spacer' }));
+					return;
+				}
+				numbers.append(stageRemoteKey(String(digit), String(digit), 'is_number', stored, target, device));
+			});
+			keys.append(numbers);
+			return;
+		}
+		if (row.kind === 'dpad') {
+			var dpad = $('<div>', { 'class': 'stage_remote_dpad' });
+			(row.cells || []).forEach(function (cell) {
+				if (!cell) {
+					dpad.append($('<span>', { 'class': 'stage_remote_spacer' }));
+					return;
+				}
+				dpad.append(stageRemoteSpecKey(cell, stored, target, device));
+			});
+			keys.append(dpad);
+			return;
+		}
+		if (row.kind === 'rockers') {
+			var rockers = $('<div>', { 'class': 'stage_remote_key_row stage_remote_rockers' });
+			(row.slots || []).forEach(function (slot) {
+				if (!slot) { return; }
+				if (slot.rocker) {
+					var rocker = $('<div>', { 'class': 'stage_remote_rocker' });
+					rocker.append(stageRemoteKey('\u25b2', slot.rocker.up, 'is_slim', stored, target, device));
+					rocker.append($('<span>', {
+						'class': 'stage_remote_rocker_label',
+						text: stageRemoteT(slot.rocker.label),
+					}));
+					rocker.append(stageRemoteKey('\u25bc', slot.rocker.down, 'is_slim', stored, target, device));
+					rockers.append(rocker);
+				}
+				else if (slot.key) {
+					rockers.append(stageRemoteSpecKey(slot.key, stored, target, device));
+				}
+			});
+			keys.append(rockers);
+			return;
+		}
+		var line = $('<div>', { 'class': 'stage_remote_key_row' });
+		(row.keys || []).forEach(function (spec) {
+			if (spec) { line.append(stageRemoteSpecKey(spec, stored, target, device)); }
+		});
+		keys.append(line);
+	});
+	return keys;
+}
+
+function stageRemoteSpecKey(spec, stored, target, device) {
+	return stageRemoteKey(stageRemoteT(spec.label), spec.name, spec.cls || '', stored, target, device);
+}
+
+// The heat-pump face's little LCD. A device that already carries a state shows
+// its mode and setpoint; otherwise the strip is the idle face, not a reading.
+function stageRemoteDisplay(device) {
+	var state = (device && device.state && typeof device.state === 'object') ? device.state : {};
+	var mode = stageRemoteTrim(state.mode || state.hvac_mode);
+	var temp = stageRemoteTrim(state.temperature);
+	if (!temp) { temp = stageRemoteTrim(state.setpoint); }
+	if (!temp) { temp = stageRemoteTrim(state.temp); }
+	if (temp && !/\u00b0/.test(temp)) { temp += '\u00b0'; }
+	var strip = $('<div>', { 'class': 'stage_remote_hp_display', 'aria-hidden': 'true' });
+	strip.append($('<span>', {
+		'class': 'stage_remote_hp_display_mode',
+		text: mode || stageRemoteT('Auto'),
+	}));
+	strip.append($('<span>', {
+		'class': 'stage_remote_hp_display_temp',
+		text: temp || '--\u00b0',
+	}));
+	return strip;
+}
+
+// A handset key sends the name its device's `remotes` map gives it, and is
+// disabled until that name is stored on the emitter. No map keeps the
+// canonical name, so an emitter with no device behind it behaves as before.
+function stageRemoteKey(label, name, extraClass, stored, target, device) {
+	var sendName = stageRemoteMappedName(device, name);
 	var button = $('<button>', {
 		type: 'button',
 		'class': 'stage_remote_key ' + (extraClass || ''),
 		text: label,
 	});
-	button.attr('data-remote-name', name);
-	var has = !!(stored && stored[name]);
+	button.attr('data-remote-name', sendName);
+	var has = !!(stored && stored[sendName]);
 	if (!has) {
 		button.prop('disabled', true);
 		button.attr('title', stageRemoteT('Add or learn this button first'));
@@ -435,7 +713,7 @@ function stageRemoteKey(label, name, extraClass, stored, target) {
 			return;
 		}
 		stageRemoteFlash(button, false);
-		stageRemoteSend(stageRemoteId(target), name, function () {
+		stageRemoteSend(stageRemoteId(target), sendName, function () {
 			stageRemoteFlash(button, true);
 		});
 	});

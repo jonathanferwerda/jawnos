@@ -76,7 +76,7 @@ sub _ensure_schema {
 # with a driver that is not implemented yet (network, pin, DMX); the driver
 # contract returns `unsupported` when a scene reaches it.
 my %DEVICE_KIND = map { $_ => 1 } qw(
-	receiver tv screen amp speaker lights player ir-blaster relay dmx-node
+	receiver tv screen amp speaker lights player ir-blaster relay dmx-node heat-pump
 );
 my %DEVICE_DRIVER = map { $_ => 1 } qw(
 	ir sound pin relay pwm network music video light cec

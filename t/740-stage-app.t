@@ -59,6 +59,15 @@ like($page, qr/class="stage_scene_edit"/, 'an edit control on each scene');
 like($page, qr/class="stage_device_edit"/, 'an edit control on each device');
 like($page, qr/class="stage_scene_editor"/, 'a scene editor');
 like($page, qr/class="stage_device_editor"/, 'a device editor');
+like($page, qr/stage_device_kind_input[\s\S]*heat-pump/, 'the kind list offers a heat pump');
+like($page, qr/class="stage_device_brand_input"/, 'the device editor has a brand field');
+like($page, qr/class="stage_device_skin_input"/, 'and a skin select');
+like($page, qr/<option value="stereo">stereo<\/option>/, 'with the stereo face');
+like($page, qr/<option value="heatpump">heatpump<\/option>/, 'and the heat-pump face');
+my $device_js = js_source('public/js/manager/stage/03_device_editor.js');
+like($device_js, qr/stage_device_brand_input/, 'the editor reads the brand field');
+like($device_js, qr/stage_device_skin_input/, 'and the skin select');
+like($device_js, qr/'brand', 'skin'/, 'both are basic fields, not advanced JSON');
 
 # A pill bar over four panes: Mixer, Scenes, Devices and Remote. Scenes is the
 # pane a reader lands on; Mixer and Remote hold the empty containers their own
