@@ -3286,7 +3286,7 @@ sub _data_plan_next_time {
 	}
 	$tail =~ s/\s+\z//g;
 	$tail =~ s/\s+(?:please|now)$//;
-	$tail =~ s/^(?:seeing|see|meeting|meet|with|visit|visiting)\s+//;
+	$tail =~ s/^(?:i\s+)?(?:seeing|see|meeting|meet|with|visit|visiting)\s+//;
 	return undef unless length $tail;
 	my ($app, $label, @allowed);
 	my $resolved = eval { &subs::guide_resolve_target($tail, kind => 'person') };

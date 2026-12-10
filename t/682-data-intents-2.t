@@ -302,6 +302,12 @@ is(plan('when is the last time dorinda hoornweg smoked a cigarette?'), undef,
 	my $got = plan('when is my next dinner?');
 	like($got && $got->{'text'}, qr/^Your next appointment for dinner is /, 'an app tail reads by app');
 }
+{
+	my $got = plan('how long til i see brian?');
+	like($got && $got->{'text'}, qr/^Your next appointment with Brian Coulbeck is /,
+		'the i-see shape strips before resolving');
+	like($got && $got->{'text'}, qr/in 14 days\.$/, '...with the same computed wait');
+}
 is(plan('how long until I see Brian and Carol?'), undef,
 	'a tail naming two people stays with the model');
 
