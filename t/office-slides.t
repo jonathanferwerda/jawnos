@@ -70,6 +70,10 @@ var addMarker = ctx.officeSlidesAddMarkerImage;
 var sanitize = ctx.officeSlidesSanitize;
 var ensureLayout = ctx.officeSlidesEnsureLayoutShapes;
 var modelIsBlank = ctx.officeModelIsBlank;
+var addTable = ctx.officeSlidesAddTable;
+var deleteShape = ctx.officeSlidesDeleteShape;
+var chartMax = ctx.officeSlidesChartMax;
+var contentBands = ctx.officeSlidesContentBands;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -163,6 +167,32 @@ eq(modelIsBlank('sheet', { schema: 1, sheets: [ { name: 'S', rows: [ ['x'] ] } ]
 eq(modelIsBlank('writer', { blocks: [ { type: 'p', runs: [] } ] }), true, 'a fresh page counts as blank');
 eq(modelIsBlank('writer', { blocks: [ { type: 'p', runs: [ { t: 'hi' } ] } ] }), false, 'a typed page does not');
 eq(modelIsBlank('slides', { slides: [] }), false, 'a slideless model is not a reusable blank');
+
+// tables, charts, bands
+var tm = blank();
+var tblShape = addTable(tm, 0);
+ok(tblShape && tblShape.type === 'table' && tblShape.rows.length === 2 && tblShape.rows[0].length === 2, 'Add table makes a 2x2 table shape');
+eq(addTable(tm, 99), null, 'Add table on a missing slide is refused');
+eq(deleteShape(tm, 0, tblShape.id), true, 'Delete shape removes it');
+eq(deleteShape(tm, 0, tblShape.id), false, 'deleting twice does nothing');
+eq(chartMax({ series: [ { values: [3, -7, 2] } ] }), 7, 'chart scale is the largest absolute value');
+eq(chartMax({ series: [] }), 1, 'an empty chart scales to 1');
+var bandModel = { slides: [ { id: 's1', shapes: [
+	{ id: 'x1', type: 'title', text: 'T' },
+	{ id: 'x2', type: 'image', src: 'data:image/png;base64,AA==' },
+	{ id: 'x3', type: 'table', rows: [] },
+	{ id: 'x4', type: 'chart', chart: 'bar', categories: [], series: [] } ] } ] };
+var bands = contentBands(bandModel.slides[0]);
+ok(bands.x2 && bands.x3 && bands.x4, 'every content shape gets a band');
+ok(bands.x2.y < bands.x3.y && bands.x3.y < bands.x4.y, 'bands stack in shape order without overlap');
+ok(Math.abs((bands.x4.y + bands.x4.h) - 0.92) < 1e-9, 'bands end at the content area foot');
+var dirtyTable = sanitize({ slides: [ { shapes: [ { type: 'table', rows: [ [ { text: 'a', colour: 'red' }, { text: 'b' } ] ] },
+	{ type: 'chart', chart: 'pie', categories: [ 'A' ], series: [ { name: 'S', values: [ 'lots', 2 ] } ] } ] } ] });
+var keptShapes = dirtyTable.slides[0].shapes;
+eq(keptShapes[0].rows[0][0].text, 'a', 'sanitize keeps table cell text');
+ok(!('colour' in keptShapes[0].rows[0][0]), 'and drops unknown cell keys');
+eq(keptShapes[1].chart, 'bar', 'an unknown chart kind falls back to bar');
+eq(keptShapes[1].series[0].values[0], 0, 'a non-numeric chart value becomes 0 in the editor');
 
 console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 process.exit(fail ? 1 : 0);

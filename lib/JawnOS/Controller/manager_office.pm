@@ -933,7 +933,7 @@ sub action_99964 {
 			return;
 		}
 		my %slide_layouts = map { $_ => 1 } qw(title title-body blank);
-		my %slide_shape_types = map { $_ => 1 } qw(title text image);
+		my %slide_shape_types = map { $_ => 1 } qw(title text image table chart);
 		my $total_text_len = 0;
 		my $bad_text = sub {
 			my ($value, $cap) = @_;
@@ -989,6 +989,95 @@ sub action_99964 {
 					if (exists $shape->{'text'} && $bad_text->($shape->{'text'}, 10000)) {
 						$office_fail->($c, 400, 'invalid', 'slide text is too long');
 						return;
+					}
+					next;
+				}
+				if ($stype eq 'table') {
+					# A real slide table: rows of plain-text cells, capped like
+					# the Writer table cells but smaller (a slide is not a page).
+					unless (ref $shape->{'rows'} eq 'ARRAY' && @{ $shape->{'rows'} } >= 1) {
+						$office_fail->($c, 400, 'invalid', 'a table shape needs rows');
+						return;
+					}
+					if (@{ $shape->{'rows'} } > 100) {
+						$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
+						return;
+					}
+					for my $row (@{ $shape->{'rows'} }) {
+						unless (ref $row eq 'ARRAY' && @{ $row } >= 1 && @{ $row } <= 20) {
+							$office_fail->($c, 400, 'invalid', 'a table row needs between 1 and 20 cells');
+							return;
+						}
+						for my $cell (@{ $row }) {
+							unless (ref $cell eq 'HASH') {
+								$office_fail->($c, 400, 'invalid', 'a table cell must be an object');
+								return;
+							}
+							for my $key (keys %{ $cell }) {
+								unless ($key eq 'text') {
+									$office_fail->($c, 400, 'invalid', 'a table cell has an unknown key');
+									return;
+								}
+							}
+							if (exists $cell->{'text'} && $bad_text->($cell->{'text'}, 2000)) {
+								$office_fail->($c, 400, 'invalid', 'table cell text is too long');
+								return;
+							}
+						}
+					}
+					next;
+				}
+				if ($stype eq 'chart') {
+					# A native chart shape: bar or line, cached categories and
+					# numeric series (the same data the PPTX chart part carries).
+					my $ctype = $shape->{'chart'};
+					unless (defined $ctype && !ref $ctype && ($ctype eq 'bar' || $ctype eq 'line')) {
+						$office_fail->($c, 400, 'invalid', 'a chart shape needs chart bar or line');
+						return;
+					}
+					if (exists $shape->{'title'} && $bad_text->($shape->{'title'}, 200)) {
+						$office_fail->($c, 400, 'invalid', 'a chart title is too long');
+						return;
+					}
+					unless (ref $shape->{'categories'} eq 'ARRAY' && @{ $shape->{'categories'} } >= 1 && @{ $shape->{'categories'} } <= 50) {
+						$office_fail->($c, 400, 'invalid', 'a chart needs 1 to 50 categories');
+						return;
+					}
+					for my $cat (@{ $shape->{'categories'} }) {
+						if ($bad_text->($cat, 100)) {
+							$office_fail->($c, 400, 'invalid', 'a chart category is too long');
+							return;
+						}
+					}
+					unless (ref $shape->{'series'} eq 'ARRAY' && @{ $shape->{'series'} } >= 1 && @{ $shape->{'series'} } <= 10) {
+						$office_fail->($c, 400, 'invalid', 'a chart needs 1 to 10 series');
+						return;
+					}
+					for my $ser (@{ $shape->{'series'} }) {
+						unless (ref $ser eq 'HASH') {
+							$office_fail->($c, 400, 'invalid', 'a chart series must be an object');
+							return;
+						}
+						for my $key (keys %{ $ser }) {
+							unless ($key eq 'name' || $key eq 'values') {
+								$office_fail->($c, 400, 'invalid', 'a chart series has an unknown key');
+								return;
+							}
+						}
+						if (exists $ser->{'name'} && $bad_text->($ser->{'name'}, 100)) {
+							$office_fail->($c, 400, 'invalid', 'a chart series name is too long');
+							return;
+						}
+						unless (ref $ser->{'values'} eq 'ARRAY' && @{ $ser->{'values'} } >= 1 && @{ $ser->{'values'} } <= 50) {
+							$office_fail->($c, 400, 'invalid', 'a chart series needs 1 to 50 values');
+							return;
+						}
+						for my $v (@{ $ser->{'values'} }) {
+							unless (defined $v && !ref $v && "$v" =~ /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/) {
+								$office_fail->($c, 400, 'invalid', 'a chart value must be a number');
+								return;
+							}
+						}
 					}
 					next;
 				}

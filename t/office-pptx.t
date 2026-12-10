@@ -63,7 +63,8 @@ my %parts = (
 		. qq{<Override PartName="/ppt/presentation.xml" ContentType="$CT.presentation.main+xml"/>}
 		. qq{<Override PartName="/ppt/slides/slide1.xml" ContentType="$CT.slide+xml"/>}
 		. qq{<Override PartName="/ppt/slides/slide2.xml" ContentType="$CT.slide+xml"/>}
-		. qq{<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="$CT.notesSlide+xml"/></Types>},
+		. qq{<Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="$CT.notesSlide+xml"/>}
+		. qq{<Override PartName="/ppt/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/></Types>},
 	'_rels/.rels' => $decl . qq{<Relationships xmlns="$REL"><Relationship Id="rId1" Type="$R/officeDocument" Target="ppt/presentation.xml"/></Relationships>},
 	'ppt/presentation.xml' => $decl . qq{<p:presentation xmlns:p="$P" xmlns:r="$R"><p:sldIdLst>}
 		. qq{<p:sldId id="256" r:id="rId5"/><p:sldId id="257" r:id="rId6"/></p:sldIdLst>}
@@ -89,7 +90,17 @@ my %parts = (
 		. qq{<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="4" name="Chart 1"/></p:nvGraphicFramePr>}
 		. qq{<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart"><c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" r:id="rId9"/></a:graphicData></a:graphic></p:graphicFrame>}
 		. qq{</p:spTree></p:cSld></p:sld>},
-	'ppt/slides/_rels/slide1.xml.rels' => $decl . qq{<Relationships xmlns="$REL"/>},
+	'ppt/slides/_rels/slide1.xml.rels' => $decl . qq{<Relationships xmlns="$REL">}
+		. qq{<Relationship Id="rId9" Type="$R/chart" Target="../charts/chart1.xml"/></Relationships>},
+	'ppt/charts/chart1.xml' => $decl
+		. qq{<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" xmlns:a="$A" xmlns:r="$R">}
+		. qq{<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:r><a:t>Regional sales</a:t></a:r></a:p></c:rich></c:tx></c:title>}
+		. qq{<c:plotArea><c:barChart><c:barDir val="col"/><c:grouping val="clustered"/>}
+		. qq{<c:ser><c:idx val="0"/><c:order val="0"/>}
+		. qq{<c:tx><c:strRef><c:f>Sheet1!\$B\$1</c:f><c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>Sales</c:v></c:pt></c:strCache></c:strRef></c:tx>}
+		. qq{<c:cat><c:strRef><c:f>Sheet1!\$A\$2:\$A\$3</c:f><c:strCache><c:ptCount val="2"/><c:pt idx="0"><c:v>North</c:v></c:pt><c:pt idx="1"><c:v>South</c:v></c:pt></c:strCache></c:strRef></c:cat>}
+		. qq{<c:val><c:numRef><c:f>Sheet1!\$B\$2:\$B\$3</c:f><c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="2"/><c:pt idx="0"><c:v>42</c:v></c:pt><c:pt idx="1"><c:v>17</c:v></c:pt></c:numCache></c:numRef></c:val>}
+		. qq{</c:ser></c:barChart></c:plotArea></c:chart></c:chartSpace>},
 	'ppt/notesSlides/notesSlide1.xml' => $decl . qq{<p:notes xmlns:p="$P" xmlns:a="$A" xmlns:r="$R"><p:cSld><p:spTree>}
 		. sp_shape('body', 'Notes', 'Say hello to Ada')
 		. qq{</p:spTree></p:cSld></p:notes>},
@@ -153,13 +164,24 @@ async function run() {
 	eq(img && img.alt, 'Cover sketch', 'the picture descr rides as alt text');
 	eq(s1.notes, 'Say hello to Ada', 'speaker notes import');
 	var s2 = m.slides[1];
-	eq(shapeOf(s2, 'text', 0) && shapeOf(s2, 'text', 0).text, 'Region | Sales\nNorth | 42', 'a table converts to pipe-joined text');
-	eq(shapeOf(s2, 'text', 1) && shapeOf(s2, 'text', 1).text, '[Chart dropped on import]', 'a chart becomes a labelled placeholder, not silent loss');
+	eq(shapeOf(s2, 'text', 0), null, 'the table no longer flattens to a text shape');
+	var tbl = shapeOf(s2, 'table');
+	ok(tbl && Array.isArray(tbl.rows) && tbl.rows.length === 2, 'a table imports as a real table shape');
+	eq(tbl && tbl.rows[0][0].text, 'Region', 'its header cell carries over');
+	eq(tbl && tbl.rows[1][1].text, '42', 'and its data cells');
+	var cht = shapeOf(s2, 'chart');
+	ok(cht && cht.chart === 'bar', 'a bar chart imports as a real chart shape');
+	eq(cht && cht.title, 'Regional sales', 'the chart title carries over');
+	eq(cht && cht.categories.join(','), 'North,South', 'chart categories come from the cache');
+	eq(cht && cht.series[0].name, 'Sales', 'the series name carries over');
+	eq(cht && cht.series[0].values.join(','), '42,17', 'and its values');
 	var rep = m.importReport || {};
 	ok(rep.converted && rep.converted.slides === 2, 'the report counts converted slides');
 	ok(rep.converted && rep.converted.images === 1, 'and the embedded image');
 	ok(rep.converted && rep.converted.notes === 1, 'and the notes');
-	ok(rep.dropped && rep.dropped.charts === 1, 'and the dropped chart');
+	ok(rep.converted && rep.converted.charts === 1, 'and the imported chart');
+	ok(rep.converted && rep.converted.tables === 1, 'and the imported table');
+	ok(!rep.dropped || !rep.dropped.charts, 'nothing chart-shaped was dropped');
 	var ids = [];
 	m.slides.forEach(function (s) { ids.push(s.id); s.shapes.forEach(function (sh) { ids.push(sh.id); }); });
 	eq(new Set(ids).size, ids.length, 'imported ids are unique');
@@ -177,6 +199,8 @@ async function run() {
 	ok(built.bytes && built.bytes.length > 1000, 'export builds pptx bytes');
 	eq(built.report.imagesEmbedded, 1, 'export embeds the picture');
 	eq(built.report.notesWritten, 1, 'export writes the notes slide');
+	eq(built.report.tablesWritten, 1, 'export writes a real table part');
+	eq(built.report.chartsWritten, 1, 'export writes a real chart part with its workbook');
 	var zip2 = await JSZip.loadAsync(built.bytes);
 	var res2 = await ctx.officePptxParse(zip2);
 	ok(!res2.error, 'the export reparses: ' + (res2.error || ''));
@@ -187,7 +211,11 @@ async function run() {
 		eq(shapeOf(m2.slides[0], 'text') && shapeOf(m2.slides[0], 'text').text, 'First point\nSecond point', 'round-trip keeps body text');
 		ok(shapeOf(m2.slides[0], 'image'), 'round-trip keeps the picture');
 		eq(m2.slides[0].notes, 'Say hello to Ada', 'round-trip keeps the notes');
-		eq(shapeOf(m2.slides[1], 'text', 0) && shapeOf(m2.slides[1], 'text', 0).text, 'Region | Sales\nNorth | 42', 'round-trip keeps the table text');
+		var tbl2 = shapeOf(m2.slides[1], 'table');
+		eq(tbl2 && tbl2.rows[1][1].text, '42', 'round-trip keeps the table as a table');
+		var cht2 = shapeOf(m2.slides[1], 'chart');
+		eq(cht2 && cht2.series[0].values.join(','), '42,17', 'round-trip keeps the chart data');
+		eq(cht2 && cht2.title, 'Regional sales', 'and its title');
 	}
 
 	// a marker shape the builder cannot resolve is counted, not crashed on

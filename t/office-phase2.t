@@ -579,6 +579,25 @@ is( $deck_two_sources->{'status'}, 400, 'an image shape with two sources is refu
 my $deck_long_text = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
 	model => office_slides_model([ { shapes => [ { type => 'text', text => 'x' x 10001 } ] } ]) });
 is( $deck_long_text->{'status'}, 400, 'over-long slide text is refused' );
+my $deck_table = office_call(99964, { uuid => '', kind => 'slides', title => 'Table deck',
+	model => office_slides_model([ { shapes => [ { type => 'table', rows => [
+		[ { text => 'Region' }, { text => 'Sales' } ], [ { text => 'North' }, { text => '42' } ] ] } ] } ]) });
+is( $deck_table->{'json'}->{'status'}, 'ok', 'a deck with a real table shape is accepted' );
+my $deck_bad_cell = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'table', rows => [ [ { text => 'a', colour => 'red' } ] ] } ] } ]) });
+is( $deck_bad_cell->{'status'}, 400, 'a table cell with an unknown key is refused' );
+my $deck_chart = office_call(99964, { uuid => '', kind => 'slides', title => 'Chart deck',
+	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'bar', title => 'Sales',
+		categories => [ 'North', 'South' ], series => [ { name => 'Sales', values => [ 42, 17 ] } ] } ] } ]) });
+is( $deck_chart->{'json'}->{'status'}, 'ok', 'a deck with a real chart shape is accepted' );
+my $deck_bad_chart_value = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'bar', categories => [ 'A' ],
+		series => [ { name => 'S', values => [ 'lots' ] } ] } ] } ]) });
+is( $deck_bad_chart_value->{'status'}, 400, 'a non-numeric chart value is refused (stored verbatim as a string)' );
+my $deck_pie = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'pie', categories => [ 'A' ],
+		series => [ { name => 'S', values => [ 1 ] } ] } ] } ]) });
+is( $deck_pie->{'status'}, 400, 'an unsupported chart kind is refused' );
 
 # --- a working Writer document through the routes --------------------------------
 # The blank page New makes, opened, typed in and saved again: the server half

@@ -103,8 +103,57 @@ function officeSlidesSanitize(model) {
 		slide.shapes.forEach(function(shape) {
 			if (!shape || typeof shape !== 'object' || Array.isArray(shape)) { return; }
 			if (typeof shape.id !== 'string' || !shape.id) { shape.id = officeSlidesNextId(model, 'x'); }
-			if (shape.type !== 'title' && shape.type !== 'text' && shape.type !== 'image') {
+			if (shape.type !== 'title' && shape.type !== 'text' && shape.type !== 'image' &&
+					shape.type !== 'table' && shape.type !== 'chart') {
 				shape.type = 'text';
+			}
+			if (shape.type === 'table') {
+				var cleanRows = [];
+				(Array.isArray(shape.rows) ? shape.rows : []).slice(0, 100).forEach(function(rowIn) {
+					if (!Array.isArray(rowIn)) { return; }
+					var cells = rowIn.slice(0, 20).map(function(cellIn) {
+						var text = (cellIn && typeof cellIn.text === 'string') ? cellIn.text : '';
+						return { text: text.slice(0, 2000) };
+					});
+					if (cells.length) { cleanRows.push(cells); }
+				});
+				if (!cleanRows.length) { return; }
+				shape.rows = cleanRows;
+				delete shape.text;
+				delete shape.marker;
+				delete shape.src;
+				delete shape.asset;
+				kept.push(shape);
+				return;
+			}
+			if (shape.type === 'chart') {
+				if (shape.chart !== 'bar' && shape.chart !== 'line') { shape.chart = 'bar'; }
+				if (typeof shape.title !== 'string') { shape.title = ''; }
+				shape.title = shape.title.slice(0, 200);
+				if (!Array.isArray(shape.categories)) { shape.categories = []; }
+				shape.categories = shape.categories.slice(0, 50).map(function(cat) {
+					return String(cat === null || cat === undefined ? '' : cat).slice(0, 100);
+				});
+				if (!Array.isArray(shape.series)) { shape.series = []; }
+				var cleanSeries = [];
+				shape.series.slice(0, 10).forEach(function(ser) {
+					if (!ser || typeof ser !== 'object') { return; }
+					var values = (Array.isArray(ser.values) ? ser.values : []).slice(0, 50).map(function(v) {
+						var n = Number(v);
+						return isFinite(n) ? n : 0;
+					});
+					if (values.length) {
+						cleanSeries.push({ name: String(ser.name || '').slice(0, 100), values: values });
+					}
+				});
+				shape.series = cleanSeries;
+				if (!shape.categories.length || !shape.series.length) { return; }
+				delete shape.text;
+				delete shape.marker;
+				delete shape.src;
+				delete shape.asset;
+				kept.push(shape);
+				return;
 			}
 			if (shape.type === 'image') {
 				if (typeof shape.alt !== 'string') { shape.alt = ''; }
@@ -231,6 +280,67 @@ function officeSlidesAddMarkerImage(model, slideIndex, marker) {
 	};
 	slide.shapes.push(shape);
 	return shape;
+}
+
+// A fresh 2x2 table shape on a slide (the Add table button).
+function officeSlidesAddTable(model, slideIndex) {
+	if (!model || !Array.isArray(model.slides)) { return null; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	if (!slide) { return null; }
+	if (!Array.isArray(slide.shapes)) { slide.shapes = []; }
+	if (slide.shapes.length >= 50) { return null; }
+	var shape = {
+		id: officeSlidesNextId(model, 'x'),
+		type: 'table',
+		rows: [
+			[ { text: 'Region' }, { text: 'Sales' } ],
+			[ { text: '' }, { text: '' } ]
+		]
+	};
+	slide.shapes.push(shape);
+	return shape;
+}
+
+function officeSlidesDeleteShape(model, slideIndex, shapeId) {
+	if (!model || !Array.isArray(model.slides)) { return false; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	if (!slide || !Array.isArray(slide.shapes)) { return false; }
+	for (var i = 0; i < slide.shapes.length; i++) {
+		if (slide.shapes[i] && String(slide.shapes[i].id) === String(shapeId)) {
+			slide.shapes.splice(i, 1);
+			return true;
+		}
+	}
+	return false;
+}
+
+function officeSlidesChartMax(shape) {
+	var max = 0;
+	var series = (shape && Array.isArray(shape.series)) ? shape.series : [];
+	series.forEach(function(ser) {
+		(Array.isArray(ser.values) ? ser.values : []).forEach(function(v) {
+			var n = Math.abs(Number(v) || 0);
+			if (n > max) { max = n; }
+		});
+	});
+	return max > 0 ? max : 1;
+}
+
+var officeSlidesChartColours = ['#3b7ddd', '#ed7d31', '#a5a5a5', '#ffc000', '#5b9bd5', '#70ad47'];
+
+// Content shapes (image/table/chart) share the content band in order — the
+// same bands the PPTX exporter and PDF export use, so WYSIWYG holds.
+function officeSlidesContentBands(slide) {
+	var bands = {};
+	var shapes = (slide && Array.isArray(slide.shapes)) ? slide.shapes : [];
+	var content = shapes.filter(function(s) {
+		return s && (s.type === 'image' || s.type === 'table' || s.type === 'chart');
+	});
+	var n = Math.max(1, content.length);
+	content.forEach(function(shape, i) {
+		bands[String(shape.id)] = { y: 0.28 + (0.64 / n) * i, h: 0.64 / n };
+	});
+	return bands;
 }
 
 function officeSlidesEnsureLayoutShapes(model, slide) {
@@ -538,6 +648,113 @@ function officeSlidesShapeImageSrc(shape) {
 	return '';
 }
 
+function officeSlidesDeleteShapeButton(shape) {
+	var btn = document.createElement('button');
+	btn.type = 'button';
+	btn.className = 'hover office_slides_delete_shape';
+	btn.textContent = jawnosT('Delete shape');
+	btn.setAttribute('hint', jawnosT('Delete shape'));
+	btn.setAttribute('data-shape-id', String(shape.id));
+	return btn;
+}
+
+function officeSlidesSvgEl(tag, attrs) {
+	var el = document.createElementNS('http://www.w3.org/2000/svg', tag);
+	Object.keys(attrs || {}).forEach(function(key) { el.setAttribute(key, String(attrs[key])); });
+	return el;
+}
+
+// Draw a house chart shape as inline SVG (bars, or lines for a line chart).
+function officeSlidesRenderChart(shape, editable, band) {
+	var holder = document.createElement('div');
+	holder.className = 'office_slide_shape office_slide_chart_shape';
+	holder.setAttribute('data-shape-id', String(shape.id));
+	if (band) {
+		holder.style.top = (band.y * 100) + '%';
+		holder.style.height = (band.h * 100) + '%';
+	}
+	var svg = officeSlidesSvgEl('svg', { viewBox: '0 0 640 360', role: 'img', 'aria-label': jawnosT('Chart') });
+	if (shape.title) {
+		var titleText = officeSlidesSvgEl('text', { x: 320, y: 22, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: 'currentColor' });
+		titleText.textContent = String(shape.title);
+		svg.appendChild(titleText);
+	}
+	else if (editable) {
+		var titleArea = document.createElement('textarea');
+		titleArea.className = 'office_slides_chart_title';
+		titleArea.setAttribute('data-shape-id', String(shape.id));
+		titleArea.setAttribute('hint', jawnosT('Chart title'));
+		titleArea.setAttribute('aria-label', jawnosT('Chart title'));
+		titleArea.placeholder = jawnosT('Chart title');
+		holder.appendChild(titleArea);
+	}
+	var cats = Array.isArray(shape.categories) ? shape.categories : [];
+	var series = Array.isArray(shape.series) ? shape.series : [];
+	var max = officeSlidesChartMax(shape);
+	var plotX = 36;
+	var plotY = 34;
+	var plotW = 588;
+	var plotH = 272;
+	var baseY = plotY + plotH;
+	var axis = officeSlidesSvgEl('line', { x1: plotX, y1: baseY, x2: plotX + plotW, y2: baseY, stroke: 'currentColor', 'stroke-width': 1 });
+	svg.appendChild(axis);
+	var count = Math.max(cats.length, 1);
+	var slotW = plotW / count;
+	if (shape.chart === 'line') {
+		series.forEach(function(ser, si) {
+			var pts = ser.values.map(function(v, vi) {
+				var x = plotX + slotW * (vi + 0.5);
+				var y = baseY - (Math.abs(Number(v) || 0) / max) * plotH * (Number(v) < 0 ? -1 : 1);
+				if (Number(v) < 0) { y = baseY + (Math.abs(Number(v)) / max) * plotH; }
+				return x.toFixed(1) + ',' + y.toFixed(1);
+			}).join(' ');
+			var colour = officeSlidesChartColours[si % officeSlidesChartColours.length];
+			svg.appendChild(officeSlidesSvgEl('polyline', { points: pts, fill: 'none', stroke: colour, 'stroke-width': 3 }));
+			ser.values.forEach(function(v, vi) {
+				var x = plotX + slotW * (vi + 0.5);
+				var cy = baseY - (Math.abs(Number(v) || 0) / max) * plotH * (Number(v) < 0 ? -1 : 1);
+				if (Number(v) < 0) { cy = baseY + (Math.abs(Number(v)) / max) * plotH; }
+				svg.appendChild(officeSlidesSvgEl('circle', { cx: x, cy: cy, r: 3.5, fill: colour }));
+			});
+		});
+	}
+	else {
+		var barW = Math.max(4, slotW / Math.max(1, series.length) * 0.72);
+		series.forEach(function(ser, si) {
+			var colour = officeSlidesChartColours[si % officeSlidesChartColours.length];
+			ser.values.forEach(function(v, vi) {
+				var hgt = (Math.abs(Number(v) || 0) / max) * plotH;
+				var x = plotX + slotW * vi + (slotW - barW * series.length) / 2 + si * barW;
+				var y = Number(v) < 0 ? baseY : baseY - hgt;
+				svg.appendChild(officeSlidesSvgEl('rect', { x: x, y: y, width: barW, height: Math.max(1, hgt), fill: colour }));
+			});
+		});
+	}
+	cats.forEach(function(cat, ci) {
+		var label = officeSlidesSvgEl('text', { x: plotX + slotW * (ci + 0.5), y: baseY + 18, 'text-anchor': 'middle', 'font-size': 11, fill: 'currentColor' });
+		var text = String(cat === null || cat === undefined ? '' : cat);
+		label.textContent = text.length > 12 ? text.slice(0, 11) + '…' : text;
+		svg.appendChild(label);
+	});
+	holder.appendChild(svg);
+	if (editable) {
+		var legend = document.createElement('div');
+		legend.className = 'office_slides_chart_legend';
+		series.forEach(function(ser, si) {
+			var chip = document.createElement('span');
+			var dot = document.createElement('span');
+			dot.className = 'office_slides_chart_dot';
+			dot.style.background = officeSlidesChartColours[si % officeSlidesChartColours.length];
+			chip.appendChild(dot);
+			chip.appendChild(document.createTextNode(String(ser.name || '')));
+			legend.appendChild(chip);
+		});
+		holder.appendChild(legend);
+		holder.appendChild(officeSlidesDeleteShapeButton(shape));
+	}
+	return holder;
+}
+
 function officeSlidesRenderStage(stageWrap, editable) {
 	var state = officeSlidesEdit;
 	var slide = state.model.slides[state.activeSlide] || {};
@@ -548,6 +765,7 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	canvas.style.color = (state.model.theme && officeSlidesIsColour(state.model.theme.ink)) ? state.model.theme.ink : '#111827';
 	if (slide.layout !== 'blank') {
 		var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
+		var contentBands = officeSlidesContentBands(slide);
 		shapes.forEach(function(shape) {
 			if (!shape || typeof shape !== 'object') { return; }
 			if (shape.type === 'title' || shape.type === 'text') {
@@ -581,6 +799,11 @@ function officeSlidesRenderStage(stageWrap, editable) {
 				var figure = document.createElement('figure');
 				figure.className = 'office_slide_shape office_slide_image_shape';
 				figure.setAttribute('data-shape-id', String(shape.id));
+				var imgBand = contentBands[String(shape.id)];
+				if (imgBand) {
+					figure.style.top = (imgBand.y * 100) + '%';
+					figure.style.height = (imgBand.h * 100) + '%';
+				}
 				var img = document.createElement('img');
 				img.setAttribute('src', officeSlidesShapeImageSrc(shape));
 				img.setAttribute('alt', String(shape.alt || ''));
@@ -590,7 +813,48 @@ function officeSlidesRenderStage(stageWrap, editable) {
 					caption.textContent = String(shape.alt);
 					figure.appendChild(caption);
 				}
+				if (editable) { figure.appendChild(officeSlidesDeleteShapeButton(shape)); }
 				canvas.appendChild(figure);
+			}
+			else if (shape.type === 'table') {
+				var tableHolder = document.createElement('div');
+				tableHolder.className = 'office_slide_shape office_slide_table_shape';
+				tableHolder.setAttribute('data-shape-id', String(shape.id));
+				var tableBand = contentBands[String(shape.id)];
+				if (tableBand) {
+					tableHolder.style.top = (tableBand.y * 100) + '%';
+					tableHolder.style.height = (tableBand.h * 100) + '%';
+				}
+				var table = document.createElement('table');
+				table.className = 'office_slides_table';
+				(Array.isArray(shape.rows) ? shape.rows : []).forEach(function(row, ri) {
+					var tr = document.createElement('tr');
+					(row || []).forEach(function(cell, ci) {
+						var td = document.createElement(ri === 0 ? 'th' : 'td');
+						if (editable) {
+							var cellArea = document.createElement('textarea');
+							cellArea.className = 'office_slides_cell';
+							cellArea.value = String((cell && cell.text) || '');
+							cellArea.setAttribute('data-shape-id', String(shape.id));
+							cellArea.setAttribute('data-row', String(ri));
+							cellArea.setAttribute('data-col', String(ci));
+							cellArea.setAttribute('hint', jawnosT('Table cell'));
+							cellArea.setAttribute('aria-label', jawnosT('Table cell'));
+							td.appendChild(cellArea);
+						}
+						else {
+							td.textContent = String((cell && cell.text) || '');
+						}
+						tr.appendChild(td);
+					});
+					table.appendChild(tr);
+				});
+				tableHolder.appendChild(table);
+				if (editable) { tableHolder.appendChild(officeSlidesDeleteShapeButton(shape)); }
+				canvas.appendChild(tableHolder);
+			}
+			else if (shape.type === 'chart') {
+				canvas.appendChild(officeSlidesRenderChart(shape, editable, contentBands[String(shape.id)]));
 			}
 		});
 	}
@@ -722,6 +986,7 @@ function officeSlidesRender() {
 		var del = officeSlidesButton('office_slides_delete', jawnosT('Delete slide'));
 		del.disabled = state.model.slides.length <= 1;
 		toolbar.appendChild(del);
+		toolbar.appendChild(officeSlidesButton('office_slides_add_table', jawnosT('Add table')));
 		var layout = document.createElement('select');
 		layout.className = 'office_slides_layout';
 		layout.setAttribute('aria-label', jawnosT('Slide layout'));
@@ -740,6 +1005,9 @@ function officeSlidesRender() {
 		var exportBtn = officeSlidesButton('office_slides_export', jawnosT('Export PPTX'));
 		exportBtn.disabled = !!state.exporting;
 		toolbar.appendChild(exportBtn);
+		var pdfBtn = officeSlidesButton('office_slides_export_pdf', jawnosT('Export PDF'));
+		pdfBtn.disabled = !!state.exporting;
+		toolbar.appendChild(pdfBtn);
 		var attachBtn = officeSlidesButton('office_slides_attach', jawnosT('Attach to email'));
 		attachBtn.disabled = !!state.exporting;
 		toolbar.appendChild(attachBtn);
@@ -840,6 +1108,51 @@ $(document).on('click', '#office_slides_mount .office_slides_delete', function()
 	if (state.activeSlide >= state.model.slides.length) { state.activeSlide = state.model.slides.length - 1; }
 	officeSlidesMarkDirty();
 	officeSlidesRender();
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_add_table', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesAddTable(state.model, state.activeSlide);
+	if (!shape) {
+		officeStatus(jawnosT('This slide is full.'), true);
+		return;
+	}
+	officeSlidesMarkDirty();
+	officeSlidesRender();
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_delete_shape', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesDeleteShape(state.model, state.activeSlide, $(this).attr('data-shape-id'))) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+});
+
+$(document).on('input', '#office_slides_mount textarea.office_slides_cell', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var slide = state.model.slides[state.activeSlide];
+	var shape = slide ? officeSlidesFindShape(slide, $(this).attr('data-shape-id')) : null;
+	var r = Math.floor(Number($(this).attr('data-row')));
+	var c = Math.floor(Number($(this).attr('data-col')));
+	if (shape && shape.type === 'table' && Array.isArray(shape.rows) && shape.rows[r] && shape.rows[r][c]) {
+		shape.rows[r][c].text = String($(this).val() || '');
+		officeSlidesMarkDirty();
+	}
+});
+
+$(document).on('input', '#office_slides_mount textarea.office_slides_chart_title', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var slide = state.model.slides[state.activeSlide];
+	var shape = slide ? officeSlidesFindShape(slide, $(this).attr('data-shape-id')) : null;
+	if (shape && shape.type === 'chart') {
+		shape.title = String($(this).val() || '');
+		officeSlidesMarkDirty();
+	}
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_thumb', function() {
@@ -1135,6 +1448,7 @@ function officeSlidesPptxFilename(title) {
 function officeSlidesExportNote(report) {
 	var parts = [];
 	if (report && report.imagesDropped > 0) { parts.push(report.imagesDropped + ' ' + jawnosT('images dropped')); }
+	if (report && report.chartsDropped > 0) { parts.push(report.chartsDropped + ' ' + jawnosT('charts dropped')); }
 	if (!parts.length) { return ''; }
 	return ' ' + jawnosT('Some features were dropped:') + ' ' + parts.join(', ') + '.';
 }
@@ -1355,6 +1669,263 @@ function officeSlidesAttachEmail() {
 
 $(document).on('click', '#office_slides_mount .office_slides_export', function() {
 	officeSlidesExportPptx();
+});
+
+// --- PDF export ------------------------------------------------------------------
+// Each slide is drawn to a canvas (text wrapped, tables ruled, charts drawn,
+// pictures fitted) and embedded full-page with pdf-lib — the same library the
+// PDF surface writes with. Marker images resolve to data URLs first, exactly
+// as for PPTX export.
+
+function officeSlidesPdfWrap(ctx2d, text, maxW) {
+	var lines = [];
+	String(text || '').split('\n').forEach(function(paragraph) {
+		var words = String(paragraph).split(/\s+/).filter(function(w) { return w.length; });
+		if (!words.length) { lines.push(''); return; }
+		var line = '';
+		words.forEach(function(word) {
+			var trial = line ? line + ' ' + word : word;
+			if (ctx2d.measureText(trial).width <= maxW || !line) { line = trial; }
+			else { lines.push(line); line = word; }
+		});
+		if (line) { lines.push(line); }
+	});
+	return lines.length ? lines : [''];
+}
+
+function officeSlidesPdfLoadImage(src) {
+	return new Promise(function(resolve) {
+		var img = new Image();
+		img.onload = function() { resolve(img); };
+		img.onerror = function() { resolve(null); };
+		img.src = src;
+	});
+}
+
+async function officeSlidesDrawPdfSlide(canvas, model, slide) {
+	var ctx2d = canvas.getContext('2d');
+	var W = canvas.width;
+	var H = canvas.height;
+	var scale = H / 720;
+	var background = (slide && slide.background) || (model.theme && model.theme.background) || '#ffffff';
+	ctx2d.fillStyle = officeSlidesIsColour(background) ? background : '#ffffff';
+	ctx2d.fillRect(0, 0, W, H);
+	var ink = (model.theme && officeSlidesIsColour(model.theme.ink)) ? model.theme.ink : '#111827';
+	ctx2d.fillStyle = ink;
+	ctx2d.textBaseline = 'top';
+	if (!slide || slide.layout === 'blank') { return; }
+	var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
+	var pdfBands = officeSlidesContentBands(slide);
+	for (var si = 0; si < shapes.length; si++) {
+		var shape = shapes[si];
+		if (!shape) { continue; }
+		if (shape.type === 'title' || shape.type === 'text') {
+			var isTitle = shape.type === 'title';
+			ctx2d.font = (isTitle ? '700 ' : '') + Math.round(H * (isTitle ? 0.068 : 0.032)) + 'px system-ui, sans-serif';
+			ctx2d.fillStyle = ink;
+			var centred = isTitle && slide.layout === 'title';
+			ctx2d.textAlign = centred ? 'center' : 'left';
+			var tx = centred ? W / 2 : W * 0.06;
+			var ty = H * (isTitle ? (centred ? 0.38 : 0.08) : 0.34);
+			var lineH = Math.round(H * (isTitle ? 0.085 : 0.045));
+			officeSlidesPdfWrap(ctx2d, shape.text || '', W * 0.88).forEach(function(line) {
+				ctx2d.fillText(line, tx, ty);
+				ty += lineH;
+			});
+			ctx2d.textAlign = 'left';
+		}
+		else if (shape.type === 'image') {
+			var src = officeSlidesShapeImageSrc(shape);
+			if (!src) { continue; }
+			var img = await officeSlidesPdfLoadImage(src);
+			if (!img || !img.naturalWidth) { continue; }
+			var imgBand = pdfBands[String(shape.id)] || { y: 0.28, h: 0.62 };
+			var boxW = W * 0.88;
+			var boxH = H * imgBand.h;
+			var fit = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
+			var dw = img.naturalWidth * fit;
+			var dh = img.naturalHeight * fit;
+			ctx2d.drawImage(img, W * 0.06 + (boxW - dw) / 2, H * imgBand.y + (boxH - dh) / 2, dw, dh);
+		}
+		else if (shape.type === 'table') {
+			var rows = Array.isArray(shape.rows) ? shape.rows : [];
+			var cols = 0;
+			rows.forEach(function(r) { if (Array.isArray(r)) { cols = Math.max(cols, r.length); } });
+			if (!rows.length || !cols) { continue; }
+			var tableBand = pdfBands[String(shape.id)] || { y: 0.3, h: 0.62 };
+			var tX = W * 0.06;
+			var tY = H * tableBand.y;
+			var tW = W * 0.88;
+			var rowH = Math.min((H * tableBand.h) / rows.length, 44 * scale);
+			var colW = tW / cols;
+			ctx2d.font = Math.round(17 * scale) + 'px system-ui, sans-serif';
+			ctx2d.textAlign = 'left';
+			rows.forEach(function(row, ri) {
+				var ry = tY + ri * rowH;
+				if (ri === 0) {
+					ctx2d.fillStyle = '#d9e2f3';
+					ctx2d.fillRect(tX, ry, tW, rowH);
+					ctx2d.fillStyle = ink;
+				}
+				for (var ci = 0; ci < cols; ci++) {
+					var cx = tX + ci * colW;
+					ctx2d.strokeStyle = '#8a8a8a';
+					ctx2d.strokeRect(cx, ry, colW, rowH);
+					var cellText = String((row && row[ci] && row[ci].text) || '');
+					var cellLines = officeSlidesPdfWrap(ctx2d, cellText, colW - 10 * scale);
+					var maxLines = Math.max(1, Math.floor(rowH / (19 * scale)));
+					ctx2d.fillStyle = ink;
+					cellLines.slice(0, maxLines).forEach(function(line, li) {
+						ctx2d.fillText(line, cx + 5 * scale, ry + 4 * scale + li * 19 * scale);
+					});
+				}
+			});
+		}
+		else if (shape.type === 'chart') {
+			var cats = Array.isArray(shape.categories) ? shape.categories : [];
+			var series = Array.isArray(shape.series) ? shape.series : [];
+			var max = officeSlidesChartMax(shape);
+			var chartBand = pdfBands[String(shape.id)] || { y: 0.3, h: 0.62 };
+			if (shape.title) {
+				ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
+				ctx2d.textAlign = 'center';
+				ctx2d.fillStyle = ink;
+				ctx2d.fillText(String(shape.title), W / 2, H * chartBand.y);
+				ctx2d.textAlign = 'left';
+			}
+			var pX = W * 0.1;
+			var pY = H * chartBand.y + H * chartBand.h * 0.12;
+			var pW = W * 0.84;
+			var pH = H * chartBand.h * 0.72;
+			var baseY = pY + pH;
+			ctx2d.strokeStyle = ink;
+			ctx2d.beginPath();
+			ctx2d.moveTo(pX, baseY);
+			ctx2d.lineTo(pX + pW, baseY);
+			ctx2d.stroke();
+			var count = Math.max(1, cats.length);
+			var slotW = pW / count;
+			ctx2d.font = Math.round(13 * scale) + 'px system-ui, sans-serif';
+			if (shape.chart === 'line') {
+				series.forEach(function(ser, sIdx) {
+					var colour = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
+					ctx2d.strokeStyle = colour;
+					ctx2d.fillStyle = colour;
+					ctx2d.lineWidth = Math.max(1, 3 * scale);
+					ctx2d.beginPath();
+					ser.values.forEach(function(v, vi) {
+						var px = pX + slotW * (vi + 0.5);
+						var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
+						if (vi === 0) { ctx2d.moveTo(px, py); } else { ctx2d.lineTo(px, py); }
+					});
+					ctx2d.stroke();
+					ser.values.forEach(function(v, vi) {
+						var px = pX + slotW * (vi + 0.5);
+						var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
+						ctx2d.beginPath();
+						ctx2d.arc(px, py, Math.max(1.5, 4 * scale), 0, Math.PI * 2);
+						ctx2d.fill();
+					});
+				});
+			}
+			else {
+				var barW = Math.max(3, slotW / Math.max(1, series.length) * 0.72);
+				series.forEach(function(ser, sIdx) {
+					ctx2d.fillStyle = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
+					ser.values.forEach(function(v, vi) {
+						var bh = (Math.abs(Number(v) || 0) / max) * pH;
+						var bx = pX + slotW * vi + (slotW - barW * series.length) / 2 + sIdx * barW;
+						var by = Number(v) < 0 ? baseY : baseY - bh;
+						ctx2d.fillRect(bx, by, barW, Math.max(1, bh));
+					});
+				});
+			}
+			ctx2d.fillStyle = ink;
+			ctx2d.textAlign = 'center';
+			cats.forEach(function(cat, ci) {
+				var text = String(cat === null || cat === undefined ? '' : cat);
+				if (text.length > 14) { text = text.slice(0, 13) + '…'; }
+				ctx2d.fillText(text, pX + slotW * (ci + 0.5), baseY + 8 * scale);
+			});
+			ctx2d.textAlign = 'left';
+		}
+	}
+}
+
+function officeSlidesExportPdf() {
+	var state = officeSlidesEdit;
+	if (!state || state.exporting) { return; }
+	officeSlidesSetExporting(true);
+	var finish = function() { officeSlidesSetExporting(false); };
+	var proceed = function() {
+		var live = officeSlidesEdit;
+		if (!live || !live.model || typeof officeEnsurePdfLib != 'function' || typeof PDFLib === 'undefined') {
+			officeStatus(jawnosT('The PDF export library did not load.'), true);
+			finish();
+			return;
+		}
+		var modelCopy = null;
+		try { modelCopy = JSON.parse(JSON.stringify(live.model)); }
+		catch (e) { modelCopy = null; }
+		if (!modelCopy) {
+			officeStatus(jawnosT('The presentation could not be exported as PDF.'), true);
+			finish();
+			return;
+		}
+		officeSlidesResolveMarkerImages(modelCopy, function() {
+			officeEnsurePdfLib(async function() {
+				try {
+					var docSize = (modelCopy.size && typeof modelCopy.size === 'object') ? modelCopy.size : {};
+					var cw = Math.max(320, Math.min(3840, Math.round(Number(docSize.w) || 1280)));
+					var ch = Math.max(180, Math.min(2160, Math.round(Number(docSize.h) || 720)));
+					var pdf = await PDFLib.PDFDocument.create();
+					var slides = Array.isArray(modelCopy.slides) ? modelCopy.slides : [];
+					for (var i = 0; i < slides.length; i++) {
+						var canvas = document.createElement('canvas');
+						canvas.width = cw;
+						canvas.height = ch;
+						await officeSlidesDrawPdfSlide(canvas, modelCopy, slides[i]);
+						var dataUrl = canvas.toDataURL('image/png');
+						var b64 = String(dataUrl).split(',')[1] || '';
+						var bin = atob(b64);
+						var bytes = new Uint8Array(bin.length);
+						for (var bi = 0; bi < bin.length; bi++) { bytes[bi] = bin.charCodeAt(bi); }
+						var embedded = await pdf.embedPng(bytes);
+						var page = pdf.addPage([cw * 0.75, ch * 0.75]);
+						page.drawImage(embedded, { x: 0, y: 0, width: cw * 0.75, height: ch * 0.75 });
+					}
+					var pdfBytes = await pdf.save();
+					var blob = new Blob([pdfBytes], { type: 'application/pdf' });
+					var link = document.createElement('a');
+					link.href = URL.createObjectURL(blob);
+					link.download = officeSlidesPptxFilename(live.title || '').replace(/\.pptx$/i, '.pdf');
+					document.body.appendChild(link);
+					link.click();
+					link.remove();
+					setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+					officeStatus(jawnosT('Exported PDF.'));
+				}
+				catch (e) {
+					officeStatus(jawnosT('The presentation could not be exported as PDF.'), true);
+				}
+				finish();
+			}, function() {
+				officeStatus(jawnosT('The PDF export library did not load.'), true);
+				finish();
+			});
+		});
+	};
+	var current = officeSlidesEdit;
+	if (current && current.dirty && !current.conflict) {
+		officeSlidesSave(true, function() { proceed(); });
+	}
+	else {
+		proceed();
+	}
+}
+
+$(document).on('click', '#office_slides_mount .office_slides_export_pdf', function() {
+	officeSlidesExportPdf();
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_attach', function() {
