@@ -7855,7 +7855,22 @@ fn run_bus_take(
         for (sample, out) in block[..got * 2].iter().zip(pcm[..got * 2].iter_mut()) {
             *out = to_i16(*sample);
         }
-        disk_dropped += disk.push(&pcm[..got * 2]) as u64;
+        match disk.push(&pcm[..got * 2]) {
+            Ok(dropped) => disk_dropped += dropped as u64,
+            Err(error) => {
+                // The writer thread is gone: abort the take now with that
+                // error instead of recording to nowhere until the deadline.
+                tap.detach();
+                let _ = disk.finish();
+                let mut current = status
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                current.dropped = disk_dropped + got as u64 + ring_dropped.load(Ordering::Relaxed);
+                current.state = State::Failed;
+                current.error = format!("the bus take's disk writer is gone: {error}");
+                return;
+            }
+        }
         frames += got as u64;
         let mut current = status
             .lock()
@@ -9893,7 +9908,9 @@ fn capture_null(
             for (out, sample) in pcm[..samples].iter_mut().zip(&stereo[track][..samples]) {
                 *out = to_i16(*sample);
             }
-            disks[track].push(&pcm[..samples]);
+            disks[track]
+                .push(&pcm[..samples])
+                .map_err(|error| format!("track {} disk writer is gone: {error}", track + 1))?;
         }
         if let Some(producer) = live {
             push_if_armed(producer, armed, &live_block[..samples]);
@@ -10029,7 +10046,9 @@ impl jawn_audio::alsa_device::CaptureSink for ServeSink<'_> {
             for (out, sample) in self.pcm[..samples].iter_mut().zip(&self.stereo[track][..samples]) {
                 *out = to_i16(*sample);
             }
-            self.disks[track].push(&self.pcm[..samples]);
+            self.disks[track]
+                .push(&self.pcm[..samples])
+                .map_err(|error| format!("track {} disk writer is gone: {error}", track + 1))?;
         }
         if let Some(producer) = self.live {
             push_if_armed(producer, self.armed, &self.live_block[..samples]);

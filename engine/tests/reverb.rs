@@ -86,6 +86,50 @@ fn it_is_the_web_reverbs_impulse_with_the_web_knobs() {
 }
 
 #[test]
+fn a_lazily_built_model_convolves_its_impulse_exactly() {
+    // `prepare` builds only the selected (Plate) bank; switching to the
+    // Cave builds its bank on demand. The built Cave must still be the
+    // exact convolver its impulse describes — direct head and first FFT
+    // partition alike — not a bank that exists but is never quite used.
+    let mut reverb = prepared();
+    assert!(reverb.set("model", 4.0));
+    let mut boundary = vec![0.0f32; PARTITION];
+    reverb.process(&mut boundary);
+    assert_eq!(reverb.model_name(), "Cave");
+
+    let ir: Vec<f32> = reverb.impulse().to_vec();
+    assert_eq!(
+        ir.len(),
+        (RATE as f32 * MODEL_SECONDS[4]).round() as usize,
+        "the lazily built bank holds the Cave impulse"
+    );
+    let wet = reverb.wet_gain();
+    let dry = reverb.dry_gain();
+
+    reverb.reset();
+    let mut buffer = vec![0.0f32; 8_192];
+    buffer[0] = 1.0;
+    reverb.process(&mut buffer);
+    assert!(
+        (buffer[0] - (dry + wet * ir[0])).abs() < 1e-6,
+        "sample 0 is {}, expected {}",
+        buffer[0],
+        dry + wet * ir[0]
+    );
+    // Past the first partition the FFT path takes over; both must agree
+    // with the impulse sample for sample.
+    for index in 1..buffer.len() {
+        let error = (buffer[index] - wet * ir[index]).abs();
+        assert!(
+            error < 1e-5,
+            "sample {index} is {}, the impulse says {}",
+            buffer[index],
+            wet * ir[index]
+        );
+    }
+}
+
+#[test]
 fn mix_zero_settles_into_the_dry_signal() {
     let mut reverb = prepared();
     reverb.set_mix(0.0);

@@ -66,7 +66,7 @@ fn every_block_reaches_the_file_in_order_with_an_honest_header() {
     let mut disk =
         DiskWriter::spawn(temp.path(), RATE, CHANNELS, period, blocks as usize).expect("spawn");
     for index in 0..blocks {
-        assert_eq!(disk.push(&block(period * 2, index)), 0, "block {index}");
+        assert_eq!(disk.push(&block(period * 2, index)), Ok(0), "block {index}");
     }
     assert_eq!(disk.dropped_frames(), 0);
     let frames = disk.finish().expect("finish");
@@ -107,11 +107,11 @@ fn a_short_final_block_is_written_exactly_not_padded() {
     let temp = TempWav::new("short-final");
     let period = 8usize;
     let mut disk = DiskWriter::spawn(temp.path(), RATE, CHANNELS, period, 4).expect("spawn");
-    disk.push(&block(period * 2, 0));
-    disk.push(&block(period * 2, 1));
+    assert_eq!(disk.push(&block(period * 2, 0)), Ok(0));
+    assert_eq!(disk.push(&block(period * 2, 1)), Ok(0));
     // Three frames, six samples: the take ends mid-period.
     let tail = block(3 * 2, 2);
-    assert_eq!(disk.push(&tail), 0);
+    assert_eq!(disk.push(&tail), Ok(0));
 
     let frames = disk.finish().expect("finish");
     assert_eq!(frames, (2 * period + 3) as u64);
@@ -137,7 +137,10 @@ fn a_small_queue_drops_blocks_but_the_file_still_accounts_for_every_frame() {
     let mut disk = DiskWriter::spawn(temp.path(), RATE, CHANNELS, period, 1).expect("spawn");
     let pushed = (blocks * period) as u64;
     for index in 0..blocks {
-        disk.push(&block(period * 2, index as i16));
+        // A full queue drops (Ok(dropped)); only a dead writer is Err, and
+        // the writer here is alive, so the count below still accounts for
+        // every frame.
+        let _ = disk.push(&block(period * 2, index as i16));
     }
     let dropped = disk.dropped_frames();
     assert!(dropped <= pushed, "cannot drop more than was pushed");

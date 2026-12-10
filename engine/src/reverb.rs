@@ -49,12 +49,19 @@
 //! The generated lengths are in [`MODEL_SECONDS`] and the names in
 //! [`MODEL_NAMES`]; the order is shared with the browser.
 //!
-//! Every model's impulse and its partition spectra are built in `prepare`, so
-//! `set("model", ...)` only swaps an index at the next 1024-sample boundary:
-//! no allocation and no FFT work on the audio thread. The bank costs about
-//! 18 MB at 48 kHz (the six-second Cave alone is 4.6 MB of spectra). That memory
-//! is the price of a model switch that cannot glitch, and it is paid once per
-//! prepared reverb.
+//! Only the selected model's impulse and partition spectra are built in
+//! `prepare`, lazily and cached by model index: a prepared reverb retains
+//! the bank of the model it plays, not all five. At 48 kHz the default Plate
+//! bank is about 6.4 MB (0.4 MB impulse, 1.6 MB spectra, and the
+//! input-window ring, sized for the longest model — see below) against
+//! about 18 MB for all five (the six-second Cave alone is 4.4 MB of
+//! spectra). `set("model", ...)` builds the requested model on the caller's
+//! thread if it is absent — the mixer's apply path, between blocks — and
+//! caches it, so the switch itself still only swaps an index at the next
+//! 1024-sample boundary and the per-sample loop allocates nothing. A take
+//! that switches through every model caches each one it visits, so retained
+//! memory never exceeds the old all-five bank; a take that stays on one
+//! model pays for one.
 //!
 //! # Why there is no latency
 //!
@@ -90,9 +97,13 @@
 //! and a ten-second full-scale run, both single channel), about 6-8% of one core
 //! at 48 kHz.
 //!
-//! Memory is the impulse spectra plus the input-window ring,
-//! `(2 * partitions - 1) * 2048` complex f32 ≈ 3.7 MB at 48 kHz, about 4.2 MB
-//! with the impulse and the FFT scratch.
+//! Memory is the built model's impulse spectra plus the input-window ring.
+//! The ring is sized at `prepare` for the longest model's partition count
+//! (computed from the model lengths, no impulse built), because it holds
+//! input history rather than a tail: a mid-stream switch to a longer model
+//! convolves that history exactly as the all-five bank did, instead of
+//! starting its tail from an empty ring. At 48 kHz the ring is
+//! `281 * 2048` complex f32 ≈ 4.4 MB, shared by every model.
 //!
 //! # What it matches, and what it does not
 //!
@@ -782,25 +793,92 @@ fn one_pole_block(seconds: f32, rate: u32, frames: usize) -> f64 {
     1.0 - (-(frames as f64) / (f64::from(seconds) * f64::from(rate))).exp()
 }
 
+/// One model's built bank: its effective impulse, the first partition in
+/// time-domain (reversed) form, and every later partition's spectrum packed
+/// as `partition * FFT_LEN` (partition 0's slot stays zero; the head does
+/// that work directly).
+struct ModelBank {
+    impulse: Vec<f32>,
+    head: Vec<f32>,
+    spectra: Vec<Cpx>,
+    partitions: usize,
+}
+
+/// How many partitions a model's impulse needs at `rate`, from its length
+/// alone. This is the count [`build_model_bank`] arrives at from the built
+/// impulse, in closed form — prepare uses it for every model so the
+/// input-window ring can be sized for the longest tail without building
+/// every impulse.
+fn model_partitions(rate: u32, model: usize) -> usize {
+    let model = model.min(MODEL_COUNT - 1);
+    let seconds = MODEL_SECONDS[model];
+    let length = ((f64::from(rate.max(1)) * f64::from(seconds)).round() as usize).max(1);
+    ((length + PARTITION - 1) / PARTITION).max(2)
+}
+
+/// Build one model's bank at `rate`: simulate its impulse, apply the
+/// convolver's normalization, split off the reversed head, and FFT every
+/// later partition. Setup-thread work (a tank simulation plus a few hundred
+/// FFTs for the Cave); never called from the per-sample loop for a model
+/// `set_model` has already built.
+fn build_model_bank(fft: &Fft, rate: u32, model: usize) -> ModelBank {
+    let model = model.min(MODEL_COUNT - 1);
+    let mut impulse = model_impulse(rate, model);
+    let scale = normalization_scale(&impulse, rate);
+    for sample in &mut impulse {
+        *sample *= scale;
+    }
+    let partitions = ((impulse.len() + PARTITION - 1) / PARTITION).max(2);
+
+    let mut head = vec![0.0f32; PARTITION];
+    for (index, sample) in impulse.iter().take(PARTITION).enumerate() {
+        head[PARTITION - 1 - index] = *sample;
+    }
+
+    let mut spectra = vec![Cpx::ZERO; partitions * FFT_LEN];
+    let mut work = vec![Cpx::ZERO; FFT_LEN];
+    for partition in 1..partitions {
+        work.fill(Cpx::ZERO);
+        let start = partition * PARTITION;
+        let end = (start + PARTITION).min(impulse.len());
+        for index in start..end {
+            work[index - start].re = impulse[index];
+        }
+        fft.run(&mut work, false);
+        let base = partition * FFT_LEN;
+        spectra[base..base + FFT_LEN].copy_from_slice(&work);
+    }
+
+    ModelBank {
+        impulse,
+        head,
+        spectra,
+        partitions,
+    }
+}
+
 /// Studio's `reverb2`: the generated 2.4 s impulse, convolved with no added
 /// latency, mixed wet/dry with the same gains as the page.
 ///
 /// Build it with [`Reverb::new`] and then [`prepare`](Effect::prepare) it at the
-/// device rate. From then on [`process`](Effect::process) allocates nothing,
-/// takes no lock and cannot panic; the knobs move through [`set_mix`](Reverb::set_mix)
+/// device rate, which builds only the selected model's bank. From then on
+/// [`process`](Effect::process) allocates nothing for a built model, takes no
+/// lock and cannot panic; an unbuilt model is built by
+/// [`set_model`](Reverb::set_model) when the knob moves, between blocks. The
+/// knobs move through [`set_mix`](Reverb::set_mix)
 /// and [`set_volume`](Reverb::set_volume) and are smoothed once per 1024-sample
 /// block, so a moved knob cannot click and the output does not depend on how the
 /// host chops its calls.
 pub struct Reverb {
-    /// Every model's effective impulse, so `impulse()` answers for the model
-    /// that is actually convolving. About 2.7 MB of the bank at 48 kHz.
-    impulses: Vec<Vec<f32>>,
-    /// Each model's first partition, reversed, contiguous:
-    /// `model * PARTITION .. (model + 1) * PARTITION`.
-    heads: Vec<f32>,
-    /// All models' spectra, packed: `spectra_at[model] + partition * FFT_LEN`.
-    spectra: Vec<Cpx>,
-    spectra_at: [usize; MODEL_COUNT],
+    /// Each model's bank, built lazily and cached by model index: `prepare`
+    /// builds only the selected model, and switching builds the requested
+    /// one on demand. An unbuilt model is `None` and retains nothing.
+    banks: Vec<Option<ModelBank>>,
+    /// The rate the banks were built at, so a later switch builds at the
+    /// same rate. Zero until the first `prepare`.
+    rate: u32,
+    /// Every model's partition count at `rate`, computed from the model
+    /// lengths at `prepare` whether or not that model's bank is built.
     partition_counts: [usize; MODEL_COUNT],
     /// The frequency-domain delay line: the last `ring_len` two-block input
     /// windows, indexed by `block % ring_len`. The ring is model-independent
@@ -842,10 +920,8 @@ impl Reverb {
         let wet = MIX_DEFAULT * WET_SCALE;
         let dry = 1.0 - MIX_DEFAULT * DRY_SCALE;
         Reverb {
-            impulses: Vec::new(),
-            heads: Vec::new(),
-            spectra: Vec::new(),
-            spectra_at: [0; MODEL_COUNT],
+            banks: (0..MODEL_COUNT).map(|_| None).collect(),
+            rate: 0,
             partition_counts: [2; MODEL_COUNT],
             windows: Vec::new(),
             buf: Vec::new(),
@@ -871,13 +947,36 @@ impl Reverb {
     }
 
     /// Select a model, quantised from the slider. The switch happens at the
-    /// next 1024-sample boundary, so the bank is pre-built and this method only
-    /// writes a target: it allocates nothing and does no FFT work.
+    /// next 1024-sample boundary; if the model's bank is not built yet it is
+    /// built here, on the caller's thread (the mixer's apply path runs
+    /// between blocks), and cached by model index. A model already built
+    /// costs this method one index write. Before `prepare` it only records
+    /// the target, which `prepare` then builds.
     pub fn set_model(&mut self, value: f32) {
         if !value.is_finite() {
             return;
         }
         self.target_model = (value.round() as i32).clamp(0, MODEL_COUNT as i32 - 1) as usize;
+        if self.prepared {
+            let target = self.target_model;
+            self.ensure_model(target);
+        }
+    }
+
+    /// Build `model`'s bank at the prepared rate if it is absent, and cache
+    /// it. Does nothing before the first `prepare`, which has no rate to
+    /// build at and builds its selected model itself.
+    fn ensure_model(&mut self, model: usize) {
+        let model = model.min(MODEL_COUNT - 1);
+        while self.banks.len() <= model {
+            self.banks.push(None);
+        }
+        if self.banks[model].is_some() || self.rate == 0 {
+            return;
+        }
+        let bank = build_model_bank(&self.fft, self.rate, model);
+        self.partition_counts[model] = bank.partitions;
+        self.banks[model] = Some(bank);
     }
 
     /// The model whose tail is convolving now.
@@ -921,9 +1020,10 @@ impl Reverb {
     /// and decay, the model's shaping and the convolver's normalization. Empty
     /// before `prepare`.
     pub fn impulse(&self) -> &[f32] {
-        self.impulses
+        self.banks
             .get(self.model)
-            .map(Vec::as_slice)
+            .and_then(Option::as_ref)
+            .map(|bank| bank.impulse.as_slice())
             .unwrap_or(&[])
     }
 
@@ -942,11 +1042,27 @@ impl Reverb {
     /// performance; only the block already assembled with the old model's
     /// spectra is dropped. A 21 ms seam is preferable to keeping every model's
     /// running state alive at once.
+    ///
+    /// `set_model` builds an absent bank when the knob moves, so by the time
+    /// the switch lands here the bank exists and this is only the index
+    /// swap. The `ensure_model` below is the backstop for a target recorded
+    /// before `prepare`: if its bank somehow is still absent the old model
+    /// keeps playing this block rather than indexing a missing bank.
     fn sync_model(&mut self) {
         if !self.prepared || self.target_model == self.model {
             return;
         }
-        self.model = self.target_model;
+        let target = self.target_model.min(MODEL_COUNT - 1);
+        self.ensure_model(target);
+        if self
+            .banks
+            .get(target)
+            .and_then(Option::as_ref)
+            .is_none()
+        {
+            return;
+        }
+        self.model = target;
         self.partitions = self.partition_counts[self.model];
         self.acc.fill(Cpx::ZERO);
         self.out_part.fill(0.0);
@@ -996,12 +1112,18 @@ impl Reverb {
             *value = Cpx::ZERO;
         }
         let next = finished + 1;
-        let spectra_at = self.spectra_at[self.model];
         for partition in 1..self.partitions {
             // Partition `k` multiplies the window ending at block `next - k`.
             let window_slot = (next + ring_len - (partition % ring_len)) % ring_len;
-            let base = spectra_at + partition * n;
-            let h = &self.spectra[base..base + n];
+            let base = partition * n;
+            // The current model's bank was built by `prepare` or by
+            // `set_model` before the switch landed, so it is present; the
+            // `let else` keeps the audio path panic-free if that ever stops
+            // holding, by leaving the assembled block silent (zeroed above).
+            let Some(bank) = self.banks[self.model].as_ref() else {
+                return;
+            };
+            let h = &bank.spectra[base..base + n];
             let w = &self.windows[window_slot * n..(window_slot + 1) * n];
             let acc = &mut self.acc[..n];
             for index in 0..n {
@@ -1033,67 +1155,43 @@ impl Default for Reverb {
 impl Effect for Reverb {
     fn prepare(&mut self, rate: u32, _max_frames: usize) {
         let rate = rate.max(1);
+        self.rate = rate;
         self.fft = Fft::new(FFT_LEN);
 
-        // Build every model here, on the setup thread, where an allocation and
-        // a few hundred FFTs are allowed. `set("model", ...)` then swaps an
-        // index at a block boundary: no allocation and no impulse generation on
-        // the audio thread.
-        let mut impulses: Vec<Vec<f32>> = Vec::with_capacity(MODEL_COUNT);
-        let mut partition_counts = [2usize; MODEL_COUNT];
-        let mut total_partitions = 0usize;
+        // Build only the selected model here, on the setup thread, where an
+        // allocation and a few hundred FFTs are allowed. Every other model
+        // stays unbuilt (`None`) until `set("model", ...)` asks for it, at
+        // which point it is built on that caller's thread and cached.
+        // Re-preparing at a new rate discards the old banks outright.
         for model in 0..MODEL_COUNT {
-            let mut impulse = model_impulse(rate, model);
-            let scale = normalization_scale(&impulse, rate);
-            for sample in &mut impulse {
-                *sample *= scale;
-            }
-            partition_counts[model] = ((impulse.len() + PARTITION - 1) / PARTITION).max(2);
-            total_partitions += partition_counts[model];
-            impulses.push(impulse);
+            self.partition_counts[model] = model_partitions(rate, model);
         }
+        self.banks = (0..MODEL_COUNT).map(|_| None).collect();
+        let selected = self.target_model.min(MODEL_COUNT - 1);
+        self.ensure_model(selected);
 
-        let mut spectra = vec![Cpx::ZERO; total_partitions * FFT_LEN];
-        let mut heads = vec![0.0; MODEL_COUNT * PARTITION];
-        let mut spectra_at = [0usize; MODEL_COUNT];
-        let mut work = vec![Cpx::ZERO; FFT_LEN];
-        let mut offset = 0usize;
-        for model in 0..MODEL_COUNT {
-            spectra_at[model] = offset;
-            let impulse = &impulses[model];
-            for (index, sample) in impulse.iter().take(PARTITION).enumerate() {
-                heads[model * PARTITION + PARTITION - 1 - index] = *sample;
-            }
-            for partition in 1..partition_counts[model] {
-                work.fill(Cpx::ZERO);
-                let start = partition * PARTITION;
-                let end = (start + PARTITION).min(impulse.len());
-                for index in start..end {
-                    work[index - start].re = impulse[index];
-                }
-                self.fft.run(&mut work, false);
-                let base = offset + partition * FFT_LEN;
-                spectra[base..base + FFT_LEN].copy_from_slice(&work);
-            }
-            offset += partition_counts[model] * FFT_LEN;
-        }
-
-        self.impulses = impulses;
-        self.heads = heads;
-        self.spectra = spectra;
-        self.spectra_at = spectra_at;
-        self.partition_counts = partition_counts;
         // The ring holds input windows, not tails, so one ring sized for the
-        // longest model serves every model. It is still indexed by `ring_len`
-        // below, which keeps the wrap arithmetic valid for a shorter model.
-        self.ring_len = partition_counts.iter().copied().max().unwrap_or(2) - 1;
+        // longest model serves every model — including one built later by a
+        // switch, whose tail then convolves the full input history exactly
+        // as it did when all five banks were pre-built. The counts above
+        // give that size from the model lengths alone; no impulse for an
+        // unselected model is built to learn it. It is still indexed by
+        // `ring_len` below, which keeps the wrap arithmetic valid for a
+        // shorter model.
+        self.ring_len = self
+            .partition_counts
+            .iter()
+            .copied()
+            .max()
+            .unwrap_or(2)
+            - 1;
         self.windows = vec![Cpx::ZERO; self.ring_len * FFT_LEN];
         self.acc = vec![Cpx::ZERO; FFT_LEN];
         self.scratch = vec![Cpx::ZERO; FFT_LEN];
         self.buf = vec![0.0; 2 * PARTITION];
         self.out_part = vec![0.0; PARTITION];
 
-        self.model = self.target_model.min(MODEL_COUNT - 1);
+        self.model = selected;
         self.partitions = self.partition_counts[self.model];
         self.smooth = one_pole_block(SMOOTH_SECONDS, rate, PARTITION) as f32;
         self.prepared = true;
@@ -1101,10 +1199,18 @@ impl Effect for Reverb {
     }
 
     fn process(&mut self, block: &mut [f32]) {
+        // A built bank for the current model is part of "prepared": without
+        // one there is no head to convolve with, and the wire-through below
+        // (returning untouched) is the honest fallback.
         if !self.prepared
             || self.buf.len() < 2 * PARTITION
             || self.out_part.len() < PARTITION
-            || self.heads.len() < MODEL_COUNT * PARTITION
+            || self
+                .banks
+                .get(self.model)
+                .and_then(Option::as_ref)
+                .map(|bank| bank.head.len())
+                != Some(PARTITION)
         {
             return;
         }
@@ -1120,11 +1226,12 @@ impl Effect for Reverb {
 
             // Partition 0, in the time domain: every tap up to and including the
             // current sample, which is why no block of latency is added.
-            let head = self.model * PARTITION;
             let start = self.phase + 1;
             let mut direct = 0.0f32;
-            for tap in 0..PARTITION {
-                direct += self.heads[head + tap] * self.buf[start + tap];
+            if let Some(bank) = self.banks[self.model].as_ref() {
+                for tap in 0..PARTITION {
+                    direct += bank.head[tap] * self.buf[start + tap];
+                }
             }
 
             let wet_part = direct + self.out_part[self.phase];
@@ -1535,6 +1642,53 @@ mod tests {
         let mut second = input.clone();
         reverb.process(&mut second);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn prepare_builds_only_the_selected_model_and_switching_builds_on_demand() {
+        let built = |reverb: &Reverb| {
+            reverb
+                .banks
+                .iter()
+                .filter(|bank| bank.is_some())
+                .count()
+        };
+
+        // The default: prepare builds the Plate bank and no other.
+        let mut reverb = Reverb::new();
+        assert_eq!(built(&reverb), 0, "nothing is built before prepare");
+        reverb.prepare(48_000, 512);
+        assert_eq!(built(&reverb), 1, "prepare built more than the selected model");
+        assert!(reverb.banks[DEFAULT_MODEL].is_some());
+
+        // Moving the model knob builds the requested bank on the spot (the
+        // caller's thread, between blocks) and caches it; the switch itself
+        // still lands at the next block edge in `process`.
+        assert!(reverb.set("model", 4.0));
+        assert_eq!(built(&reverb), 2, "the Cave bank was not built on demand");
+        let mut block = vec![0.0f32; PARTITION];
+        reverb.process(&mut block);
+        assert_eq!(reverb.model(), 4);
+        assert_eq!(
+            reverb.partitions,
+            reverb.partition_counts[4],
+            "the built Cave agrees with its analytic partition count"
+        );
+
+        // Switching back to a cached model builds nothing new.
+        assert!(reverb.set("model", DEFAULT_MODEL as f32));
+        assert_eq!(built(&reverb), 2, "a cached model was rebuilt");
+        let mut block = vec![0.0f32; PARTITION];
+        reverb.process(&mut block);
+        assert_eq!(reverb.model(), DEFAULT_MODEL);
+
+        // A model selected before prepare is the one prepare builds.
+        let mut preselected = Reverb::new();
+        preselected.set_model(0.0);
+        preselected.prepare(48_000, 512);
+        assert_eq!(built(&preselected), 1);
+        assert!(preselected.banks[0].is_some(), "the Room, not the Plate");
+        assert_eq!(preselected.model(), 0);
     }
 
     #[test]

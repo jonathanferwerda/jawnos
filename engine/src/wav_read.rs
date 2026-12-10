@@ -6,11 +6,13 @@
 //! file and what was found, because a 24-bit take or a float file played as if
 //! it were 16-bit is loud noise, not a degraded take.
 //!
-//! The whole file is read into memory. A take is a handful of minutes of
-//! stereo, which is what makes the timeline simple; [`WavAudio::frames`] and
-//! the interleaved `samples` are all a mixer needs. The sizes in the header are
-//! what the reader trusts, so a file cut short is a clean [`WavReadError`],
-//! never a slice past the end.
+//! The whole file is read into memory, but only up to [`MAX_FRAMES`]: a take
+//! is a handful of minutes of stereo, which is what makes the timeline simple,
+//! and a larger file is refused by name before its samples are allocated
+//! rather than decoding it whole and taking the engine down with it. Long
+//! media has a streaming path (`stream_clip`); this reader is for takes. The
+//! sizes in the header are what the reader trusts, so a file cut short is a
+//! clean [`WavReadError`], never a slice past the end.
 
 use std::fmt;
 use std::fs;
@@ -24,6 +26,44 @@ pub const FORMAT_PCM: u16 = 1;
 /// WAVE format tag 0xFFFE: WAVE_FORMAT_EXTENSIBLE, whose SubFormat GUID names
 /// the real format. ffmpeg writes this header for many ordinary PCM files.
 pub const FORMAT_EXTENSIBLE: u16 = 0xFFFE;
+
+/// The most frames this reader will decode whole into memory: 67,108,864
+/// frames, about 23 minutes at 48 kHz.
+///
+/// The bound is set by what a decoded take is retained as. Playback downmixes
+/// to one mono `f32` per frame, so at this cap the retained timeline is
+/// `MAX_FRAMES * 4` bytes = 256 MiB — a few hundred megabytes at most, held
+/// once per distinct take in the transport cache. The transient peaks are the
+/// same order because they never coexist three-way: while reading, the file
+/// bytes and the `i16` samples are two buffers of at most 256 MiB each
+/// (stereo), and the file bytes are gone before the `f32` conversion builds
+/// its own 256 MiB beside the `i16` ones. Anything larger is refused before
+/// the sample allocation, so an over-long file is an error message naming
+/// this limit, not an out-of-memory kill and a supervisor respawn loop.
+pub const MAX_FRAMES: u64 = 64 * 1024 * 1024;
+
+/// The largest `data` chunk in bytes: [`MAX_FRAMES`] stereo frames at two
+/// bytes per channel, the biggest frame this reader accepts. A mono claim
+/// over the frame cap is caught separately by [`frames_within_cap`], this
+/// byte bound is the format-free early refusal.
+const MAX_DATA_BYTES: u64 = MAX_FRAMES * 4;
+
+/// The largest file [`read_wav`] will read at all: the largest playable
+/// `data` chunk plus a megabyte of header and ancillary chunks. Checked from
+/// the file's metadata, so an over-long file is refused without allocating
+/// its bytes first.
+const MAX_FILE_BYTES: u64 = MAX_DATA_BYTES + 1024 * 1024;
+
+/// The frame count in `data_bytes` of `block_align`-byte frames, when it is
+/// within [`MAX_FRAMES`]. Pure, so the cap is testable without a file holding
+/// the claimed frames.
+fn frames_within_cap(data_bytes: u64, block_align: u64) -> Option<u64> {
+    if block_align == 0 {
+        return None;
+    }
+    let frames = data_bytes / block_align;
+    (frames <= MAX_FRAMES).then_some(frames)
+}
 
 /// One decoded WAV: its shape and its interleaved samples.
 #[derive(Debug, Clone, PartialEq)]
@@ -97,8 +137,27 @@ impl std::error::Error for WavReadError {
 }
 
 /// Read `path` as an uncompressed 16-bit PCM WAV with one or two channels.
+///
+/// A file over [`MAX_FILE_BYTES`] is refused from its metadata, before a byte
+/// of it is read; a file whose `data` chunk claims more than [`MAX_FRAMES`]
+/// frames is refused from that header, before its samples are allocated.
 pub fn read_wav(path: impl AsRef<Path>) -> Result<WavAudio, WavReadError> {
     let path = path.as_ref();
+    let metadata = fs::metadata(path).map_err(|error| WavReadError::Io {
+        path: path.to_path_buf(),
+        error,
+    })?;
+    if metadata.len() > MAX_FILE_BYTES {
+        return Err(WavReadError::Refused {
+            path: path.to_path_buf(),
+            reason: format!(
+                "it is {} bytes, over the {MAX_FILE_BYTES}-byte limit for a take decoded \
+                 whole into memory ({MAX_FRAMES} frames at most); stream long media \
+                 instead of decoding it",
+                metadata.len()
+            ),
+        });
+    }
     let bytes = fs::read(path).map_err(|error| WavReadError::Io {
         path: path.to_path_buf(),
         error,
@@ -166,6 +225,37 @@ fn parse(bytes: &[u8], path: &Path) -> Result<WavAudio, WavReadError> {
                 String::from_utf8_lossy(id)
             ))
         })?;
+        // The cap is checked from the chunk header, before the truncated
+        // check below can claim the bytes are merely missing: a header
+        // claiming more than MAX_FRAMES frames is refused by size whether
+        // or not the file really holds them, and nothing has been allocated
+        // for the samples yet. With the format already read the claim is
+        // counted in frames; before it, stereo bytes are the worst frame.
+        if id == b"data" && data.is_none() {
+            let reason = match &format {
+                Some(known) if known.block_align > 0 => {
+                    let frames = size as u64 / known.block_align as u64;
+                    (frames > MAX_FRAMES).then(|| {
+                        format!(
+                            "its `data` chunk claims {frames} frames ({size} bytes), over \
+                             the {MAX_FRAMES}-frame limit for a take decoded whole into \
+                             memory; stream long media instead of decoding it"
+                        )
+                    })
+                }
+                _ => ((size as u64) > MAX_DATA_BYTES).then(|| {
+                    format!(
+                        "its `data` chunk claims {size} bytes, over the \
+                         {MAX_DATA_BYTES}-byte limit for a take decoded whole into \
+                         memory ({MAX_FRAMES} frames at most); stream long media \
+                         instead of decoding it"
+                    )
+                }),
+            };
+            if let Some(reason) = reason {
+                return Err(refused(reason));
+            }
+        }
         if end > bytes.len() {
             return Err(truncated(format!(
                 "its `{}` chunk ends {} bytes past the end of the file",
@@ -192,7 +282,17 @@ fn parse(bytes: &[u8], path: &Path) -> Result<WavAudio, WavReadError> {
         )));
     }
 
-    let frames = (size / format.block_align) as u64;
+    // Backstop for a `data` chunk that preceded `fmt `: the format-free check
+    // in the walk could only bound bytes, so the frame count is capped here,
+    // still before the sample allocation below.
+    let frames = frames_within_cap(size as u64, format.block_align as u64).ok_or_else(|| {
+        refused(format!(
+            "its `data` chunk claims {} frames ({size} bytes), over the \
+             {MAX_FRAMES}-frame limit for a take decoded whole into memory; \
+             stream long media instead of decoding it",
+            size as u64 / format.block_align as u64
+        ))
+    })?;
     let mut samples = Vec::with_capacity(size / 2);
     for pair in bytes[start..start + size].chunks_exact(2) {
         samples.push(i16::from_le_bytes([pair[0], pair[1]]));
@@ -461,6 +561,81 @@ mod tests {
         let error = read_wav(&temp.path).expect_err("float must be refused");
         let message = error.to_string();
         assert!(message.contains("IEEE float"), "{message}");
+    }
+
+    /// A minimal PCM WAV header whose `data` chunk claims `claimed` bytes,
+    /// followed by only two frames of real samples: the claim is the point,
+    /// the bytes behind it deliberately are not there.
+    fn wav_header_claiming(channels: u16, claimed: u32) -> Vec<u8> {
+        let block_align = u32::from(channels) * 2;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&36u32.wrapping_add(claimed).to_le_bytes());
+        bytes.extend_from_slice(b"WAVE");
+        bytes.extend_from_slice(b"fmt ");
+        bytes.extend_from_slice(&16u32.to_le_bytes());
+        bytes.extend_from_slice(&FORMAT_PCM.to_le_bytes());
+        bytes.extend_from_slice(&channels.to_le_bytes());
+        bytes.extend_from_slice(&48_000u32.to_le_bytes());
+        bytes.extend_from_slice(&(48_000 * block_align).to_le_bytes());
+        bytes.extend_from_slice(&(block_align as u16).to_le_bytes());
+        bytes.extend_from_slice(&BITS_PER_SAMPLE.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&claimed.to_le_bytes());
+        bytes.extend_from_slice(&[0u8; 8]);
+        bytes
+    }
+
+    #[test]
+    fn the_frame_cap_counts_frames_for_each_shape() {
+        // Stereo: MAX_FRAMES frames is exactly MAX_DATA_BYTES of samples.
+        assert_eq!(
+            frames_within_cap(MAX_DATA_BYTES, 4),
+            Some(MAX_FRAMES),
+            "the cap itself decodes"
+        );
+        assert_eq!(frames_within_cap(MAX_DATA_BYTES + 4, 4), None);
+        // Mono: the same frame cap is half the bytes, so a mono claim is
+        // refused on frames long before it reaches the stereo byte bound.
+        assert_eq!(
+            frames_within_cap(MAX_FRAMES * 2, 2),
+            Some(MAX_FRAMES)
+        );
+        assert_eq!(frames_within_cap(MAX_FRAMES * 2 + 2, 2), None);
+        assert_eq!(frames_within_cap(0, 0), None, "no frame size, no frames");
+    }
+
+    #[test]
+    fn an_over_cap_data_claim_is_refused_by_the_limit_not_by_truncation() {
+        // Stereo claim one frame past the byte cap, mono claim one frame
+        // past the frame cap: neither file holds the claimed bytes, so a
+        // reader that checked lengths first would call both truncated. The
+        // cap refuses them by the limit, before any sample allocation.
+        for (name, channels, claimed) in [
+            ("over-cap-stereo", 2u16, (MAX_DATA_BYTES + 4) as u32),
+            ("over-cap-mono", 1u16, ((MAX_FRAMES + 1) * 2) as u32),
+        ] {
+            let temp = TempWav::new(name);
+            fs::write(&temp.path, wav_header_claiming(channels, claimed)).expect("write");
+            let error = read_wav(&temp.path).expect_err("over the cap must be refused");
+            let message = error.to_string();
+            assert!(
+                matches!(error, WavReadError::Refused { .. }),
+                "{name}: {message}"
+            );
+            assert!(
+                message.contains(&MAX_FRAMES.to_string()),
+                "{name}: the sentence names the limit: {message}"
+            );
+            assert!(
+                message.contains("stream long media"),
+                "{name}: {message}"
+            );
+            assert!(
+                !message.contains("truncated"),
+                "{name}: refused by size, not by missing bytes: {message}"
+            );
+        }
     }
 
     #[test]
