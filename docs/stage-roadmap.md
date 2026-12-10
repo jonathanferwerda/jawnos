@@ -882,6 +882,9 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4999** | Remote pill: right-hand handset sending through the watch, online Toshiba/Polaroid code library, and the Pico learn capture flow (checklist 0c). |
 | **v0.1.5011** | Remote code store: `stage_code_source`/`stage_remote_code` tables, brand lookup across LIRC/IRDB, pasted code files, and the phone-BLE `relay_host` fallback (checklist 0c/0d). |
 | **v0.1.5020** | The watch relay runs: `remote_relay_send` no longer guards on lazy `defined &` subs (a fresh worker skipped every relay); live proof `Polaroid Power` -> `ir_result ok:1`. |
+| **v0.1.5033** | Remote pill: the handset is drawn as a moulded physical television remote (crown, IR window, brand plate, bevelled keys, rocker housings and a round D-pad), with a skin descriptor ready for stereo and heat-pump faces. |
+| **v0.1.5035** | Stage `video` driver, first slice: a declared `screen` on/off (and a declared quality cap) arms the named host's entry in Music's `mvo` map; power and input stay IR. |
+| **v0.1.5038** | Stage video: the `mvo` entry is written under every alias the reader checks (uuid, fqdn/ip, ip, hostname), so a stale uuid cannot shadow a moved row. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -955,7 +958,8 @@ both decks together.
 scrolling strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mounted beside Scenes,
 Devices and Remote, each strip drawn as the Studio console's channel (`v0.1.4966`). The page is a
 fitted flex item of the window (2026-12-09), so the rack scrolls inside the frame instead of painting
-past it. The Remote pill now draws a right-hand handset with a watch and forearm behind it, a code
+past it. The Remote pill now draws a right-hand handset, shaped as a moulded television remote,
+with a watch and forearm behind it, a code
 store that searches or pastes any brand/type (Toshiba and Polaroid seeded), and a Pico learn bench
 (2026-12-09); a watch paired to the phone is reached through the phone's BLE bridge by the
 `relay_host` path (2026-12-09). The full audio/video decks and cue row remain open.
@@ -1106,9 +1110,13 @@ reached the watch (`ir_result ok:1`, 34 symbols at 38 kHz). The first checks fai
 Laptop's peer roster was crash-damaged (the `dev` and `Phone` rows held a sync payload's bytes)
 and its bridge refused the signed envelope; the database was rebuilt with `.recover` and the rows
 repaired. The sender also guarded on lazy `defined &` subs, which skipped every relay in a fresh
-worker; it now calls the resolver and falls back to the peer list (`t/775`). The Polaroid's video
-driver is next. Receivers, lighting and other vendor adapters wait until a scene changes one of
-those real outputs.
+worker; it now calls the resolver and falls back to the peer list (`t/775`). The Polaroid's
+`video` driver is in the tree (`v0.1.5035`/`v0.1.5038`): a `screen` step arms the `Table` host's
+`mvo` entry, and the Remote pill's handset is drawn as a moulded television remote (`v0.1.5033`).
+What remains in this group is the per-device remote set: the Polaroid's stored button is
+`Polaroid Power`, which does not light the handset's canonical `Power` key, and the handset takes
+its brand from the emitter's label rather than the screen it controls. Receivers, lighting and
+other vendor adapters wait until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1153,8 +1161,11 @@ The remaining work, in order (check an item when it lands):
         `POST /manager/stage/device`.
   - [x] Add the Mixer and Remote pill scripts (`v0.1.4932`): the Sound strip rack and the IR
         endpoint cards.
-  - [ ] Complete the control data: the Polaroid's `video` driver (or a separate IR device); the
-        Toshiba's codes and watch chip id are in.
+  - [x] Implement the Polaroid's `video` driver (`v0.1.5035`/`v0.1.5038`): a `screen` on/off (with a
+        declared quality cap) arms the `Table` host's `mvo` entry; power and input stay IR.
+  - [ ] Complete the control data: a per-device remote set so the Polaroid's `Polaroid Power` lights
+        the handset's `Power` key, and a brand/device selector on the handset; the Toshiba's codes
+        and watch chip id are in.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
   - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a

@@ -387,12 +387,28 @@ still decides whether a sound step runs at all.
 The store is the table-backed `stage_device` collection; the sound driver does
 not add a table of its own.
 
-The IR, Sound, HTTP `network` and digital `pin`/`relay`/`light` drivers are
-implemented; the network command map is documented in
+The IR, Sound, HTTP `network`, `video` and digital `pin`/`relay`/`light`
+drivers are implemented; the network command map is documented in
 `docs/stage-network-driver.md`, and the Yamaha YXC adapter in
 `docs/stage-yamaha.md`. A `dsp => 'receiver'` device uses its own `presets` map
 on that path (`docs/stage-dsp.md`). PWM, other vendor adapters, DMX and lighting
 deliberately return unsupported in this slice.
+
+### The video driver
+
+A `video` device is the JawnOS picture on a screen, not the panel's power or
+input: those stay IR and a separate device. Its `screen` capability takes
+`on`/`off` (also `true`/`false`/`1`/`0`), and a declared `cap` capability takes
+`auto`, `high`, `medium`, `low` or `lowest`; a step that names only one keeps
+the other at its stored value. The step writes Music's own per-screen map
+(`settings` `app=music`, `setting=mvo`) for the device's `host` — `me` when the
+host is this machine, otherwise every alias Music's reader checks (`uuid`,
+`fqdn || ip`, `ip`, `hostname`), preserving the other screens. The value is the
+same `on`/`off` string or `{ on, cap }` object the Audio drawer writes, so the
+Remote video toggle and a scene agree. The step is reported `armed`, not
+`applied`: the map is the intent the engine reads, and nothing here can prove
+the panel lit. An unknown host is a named refusal, and a device with no `screen`
+capability keeps the closed-driver refusal.
 
 ### The pin/relay/light driver
 
@@ -523,7 +539,12 @@ box, and the signed relay to the Laptop's bridge delivered `Polaroid Power` (the
 watch answered `ir_result ok:1`, 34 symbols at 38 kHz). The first checks failed
 because the Laptop's peer roster had been torn by a crash (its `dev` and `Phone`
 rows held a sync payload's bytes), so its bridge refused the signed request; the
-database was rebuilt with `.recover` and the two rows repaired. The next engine-shaped
-changes are PWM/light cues and another vendor adapter behind the same contract. The `stage_device`
-table and its delete/tombstone path have landed; the alias index and the IR
-driver do not need to move.
+database was rebuilt with `.recover` and the two rows repaired. The Polaroid's `video`
+driver is in the tree (`v0.1.5035`/`v0.1.5038`): a `screen` step arms the named host's
+`mvo` entry (and a declared quality cap) and is reported as armed, not applied; power and
+input stay IR. The Remote pill's handset is drawn as a moulded television remote
+(`v0.1.5033`). Still open: a per-device remote set (the Polaroid's `Polaroid Power` does
+not light the canonical `Power` key) and a brand selector for the handset. The next
+engine-shaped changes are PWM/light cues and another vendor adapter behind the same
+contract. The `stage_device` table and its delete/tombstone path have landed; the alias
+index and the IR driver do not need to move.

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5041 - docs(stage): record the video driver and the moulded remote handset
 - v0.1.5040 - guide: twin timer dedupe, a working close_windows, and the speech voice switch
 - guide: deterministic answers for today's usual-time, dining-out and birthday turns
 - v0.1.5039 - engines: retry a timed-out video stop once, gate publish frame sizes, abort takes on a gone disk writer, and follow stopped seeks in the preview
