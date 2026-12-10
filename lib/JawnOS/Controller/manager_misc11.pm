@@ -687,6 +687,37 @@ sub action_37573 {
 	$c->render(json => { ok => 1, config => $config });
 }
 
+# A note the nightly selected as work for the Coding agent becomes an IDE
+# thread. The note is the JawnOS category and is still open; its conversation is
+# note-<uuid>, so the next night finds the same thread rather than making a
+# second. The run completes the note when it finishes cleanly.
+# POST /manager/coding/note
+sub action_37575 {
+	my $c = shift;
+	my $uuid = $c->param('uuid') // '';
+	$uuid =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { ok => 0, error => 'a note uuid is required' }) unless length $uuid;
+	my ($note) = eval { &subs::db_select('notes', ['uuid', 'text', 'category', 'status', 'ost'], { uuid => $uuid })->hashes };
+	if (ref $note ne 'HASH') {
+		$c->render(json => { ok => 0, error => 'no such note' });
+		return;
+	}
+	if (($note->{'ost'} // '') eq 'deleting') {
+		$c->render(json => { ok => 1, skipped => 'deleted', conversation => 'note-' . $uuid });
+		return;
+	}
+	if (lc($note->{'category'} // '') ne 'jawnos') {
+		$c->render(json => { ok => 1, skipped => 'not for coding', conversation => 'note-' . $uuid });
+		return;
+	}
+	if (&subs::notes_status_effective($note->{'status'}) eq 'completed') {
+		$c->render(json => { ok => 1, skipped => 'completed', conversation => 'note-' . $uuid });
+		return;
+	}
+	my $text = $note->{'text'} // '';
+	$c->render(json => &subs::coding_note_thread($uuid, $text));
+}
+
 # The models this conversation may choose. Built once per catalogue signature:
 # the picker opens far more often than the catalogue changes, and building it
 # probes the providers. `thinks` is per model, so the pane can disable the level

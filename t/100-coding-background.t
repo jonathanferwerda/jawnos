@@ -94,16 +94,18 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute, $remembered, $turn_max) = @_;
+	my ($responder, $execute, $remembered, $turn_max, $note_uuid) = @_;
 	my %state;
 	my $calls = 0;
 	my $prompt = '';
+	my $note_seen = '';
 	my $job = FakeJob->new;
 	{
 		no warnings 'redefine';
 		local *subs::rightNow = sub { 123 };
 		local *subs::setting_grabber = sub { 'fake-model' };
 		local *subs::coding_run_turn_max = sub { $turn_max } if defined $turn_max;
+		local *subs::notes_status_set = sub { $note_seen = $_[0]; return 1 };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my (undef, undef, $messages) = @_;
@@ -136,9 +138,11 @@ sub run_fake_job {
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
-		&subs::coding_run_job($job, { task => 'do it', conversation => 'selftest' });
+		my %data = ( task => 'do it', conversation => 'selftest' );
+	$data{'note_uuid'} = $note_uuid if defined $note_uuid && length $note_uuid;
+	&subs::coding_run_job($job, \%data);
 		}
-		return ( $state{999} || {}, $job, $calls, $prompt );
+		return ( $state{999} || {}, $job, $calls, $prompt, $note_seen );
 	}
 
 {
@@ -167,18 +171,33 @@ sub run_fake_job {
 	ok($job->{'done'} && $job->{'error'}, 'the Minion job is failed too');
 }
 
+# --- a note's IDE run completes the note only on a clean finish ------------
+{
+	my ($state, $job, $calls, $prompt, $note_seen) = run_fake_job(sub {
+		return ('{"action":"done","text":"all done"}', undef);
+	}, undef, undef, undef, 'note-abc');
+	is($state->{'note_uuid'}, 'note-abc', 'the run carries the note id');
+	is($note_seen, 'note-abc', 'a clean run completes the note');
+}
+{
+	my ($state, $job, $calls, $prompt, $note_seen) = run_fake_job(sub {
+		return (undef, 'the model answered 500');
+	}, undef, undef, undef, 'note-fail');
+	is($note_seen, '', 'a failed run leaves the note open');
+}
+
 # --- the turn budget ---------------------------------------------------------
 {
-	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '99' : undef };
-	is(&subs::coding_run_turn_max(), 40, 'a turn budget above forty is clamped to forty');
+	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '999' : undef };
+	is(&subs::coding_run_turn_max(), 200, 'a turn budget above two hundred is clamped to two hundred');
 }
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? '1' : undef };
-	is(&subs::coding_run_turn_max(), 6, 'a turn budget below six is clamped up');
+	is(&subs::coding_run_turn_max(), 8, 'a turn budget below eight is clamped up');
 }
 {
 	local *subs::setting_grabber = sub { my ($a) = @_; return $a->{'setting'} eq 'coding_turns' ? 'x' : undef };
-	is(&subs::coding_run_turn_max(), 24, 'a non-numeric turn budget falls back to the default');
+	is(&subs::coding_run_turn_max(), 60, 'a non-numeric turn budget falls back to the default');
 }
 {
 	my ($state, $job, $calls) = run_fake_job(sub {

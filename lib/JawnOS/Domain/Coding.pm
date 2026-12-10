@@ -57,7 +57,7 @@ our $coding_reasoning_view_bytes = 4000;
 # The number of model turns one run gets. A full fix, scoped test and landing
 # needs more than the old request's twelve; the Plat coding rows can choose any
 # number in the clamped range below.
-our $coding_run_turns = 24;
+our $coding_run_turns = 60;
 
 # The configured turn budget: Configure -> Plat -> Coding -> Turns per run. A
 # missing, empty or non-numeric value uses the default, and the low/high ends are
@@ -66,8 +66,8 @@ sub coding_run_turn_max {
 	my $n = &subs::setting_grabber({ app => 'mail', setting => 'coding_turns' });
 	return $coding_run_turns unless defined $n && "$n" =~ /^\d+$/;
 	$n = $n + 0;
-	return 6 if $n < 6;
-	return 40 if $n > 40;
+	return 8 if $n < 8;
+	return 200 if $n > 200;
 	return $n;
 }
 
@@ -356,11 +356,13 @@ sub coding_run_state_load {
 # Queue a run and remember it against the conversation, so a panel that opens
 # later finds the newest run without knowing its id.
 sub coding_run_enqueue {
-	my ($task, $conversation) = @_;
+	my ($task, $conversation, $note_uuid) = @_;
 	$task = '' unless defined $task;
 	$conversation = 'coding' unless defined $conversation && length $conversation;
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	$note_uuid = '' unless defined $note_uuid;
+	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
 	# One writer per conversation: a second ask while a run is in flight would
 	# race the first for the worktree, so it is refused before it is queued. A
 	# finished, failed or stale run does not block a new one.
@@ -370,8 +372,10 @@ sub coding_run_enqueue {
 		if $in_flight eq 'queued' || $in_flight eq 'active' || $in_flight eq 'thinking'
 			|| $in_flight eq 'subagents' || $in_flight eq 'awaiting_approval';
 	my $minion = &coding_minion();
+	my %job_data = ( task => $task, conversation => $conversation );
+	$job_data{'note_uuid'} = $note_uuid if length $note_uuid;
 	my $id = $minion->enqueue(
-		coding_run => [ { task => $task, conversation => $conversation } ],
+		coding_run => [ \%job_data ],
 		{ queue => 'coding', attempts => 1 }
 	);
 	&coding_run_state_save($id, {
@@ -380,6 +384,7 @@ sub coding_run_enqueue {
 		task         => $task,
 		state        => 'queued',
 		steps        => [],
+		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
 		queued       => &subs::rightNow(),
 		updated      => &subs::rightNow(),
 	});
@@ -389,6 +394,40 @@ sub coding_run_enqueue {
 		value   => $id,
 	});
 	return $id;
+}
+
+# Turn one open JawnOS note into a coding thread. The conversation name is the
+# note's stable identity, so a second night finds the same rail row instead of a
+# new one. A run still in flight is left alone; a finished or failed run may be
+# asked again, which is what reopening a note is for.
+sub coding_note_thread {
+	my ($uuid, $text) = @_;
+	$uuid = '' unless defined $uuid;
+	$uuid =~ s/[^A-Za-z0-9_-]//g;
+	$text = '' unless defined $text;
+	$text =~ s/^\s+|\s+$//g;
+	return { ok => 0, error => 'a note uuid and its words are required' }
+		unless length $uuid && length $text;
+	my $conversation = 'note-' . $uuid;
+	my $current = &coding_run_current($conversation);
+	my $state = ($current->{'state'} // '');
+	if ($state eq 'queued' || $state eq 'active' || $state eq 'thinking'
+		|| $state eq 'subagents' || $state eq 'awaiting_approval') {
+		return {
+			ok => 1, skipped => 'running',
+			run => ($current->{'run'} // 0), conversation => $conversation,
+		};
+	}
+	my $run = eval { &coding_run_enqueue($text, $conversation, $uuid) };
+	if ($@) {
+		my $why = $@;
+		$why =~ s/\s+/ /g;
+		return { ok => 0, error => $why || 'the coding queue could not be written' };
+	}
+	# The run's own end titles the thread; this makes the rail row visible while
+	# it is still queued. A title failure must not lose the run.
+	eval { &Manager::agent_registry_note('coding', $conversation, [ { role => 'user', content => $text } ]) };
+	return { ok => 1, run => $run, conversation => $conversation };
 }
 
 # The run the panel for `$conversation` should show: the newest one asked for,
@@ -1783,12 +1822,15 @@ sub coding_run_job {
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
 	my $task = $data->{'task'} // '';
+	my $note_uuid = $data->{'note_uuid'} // '';
+	$note_uuid =~ s/[^A-Za-z0-9_-]//g;
 	my $state = {
 		run          => $id + 0,
 		conversation => $conversation,
 		task         => $task,
 		state        => 'active',
 		steps        => [],
+		( length $note_uuid ? ( note_uuid => $note_uuid ) : () ),
 		started      => &subs::rightNow(),
 		updated      => &subs::rightNow(),
 	};
@@ -2102,6 +2144,11 @@ sub coding_run_job {
 	$state->{'error'} = $error if length $error;
 	$state->{'version'} = &subs::jawn_version();
 	$state->{'state'} = length $error ? 'failed' : 'finished';
+	# A note that asked for this work is completed only when the run finished
+	# cleanly; a failed or stopped run leaves it open so the nightly can try again.
+	if (!length $error && !$state->{'cancel'} && length $note_uuid) {
+		$state->{'note_completed'} = eval { &subs::notes_status_set($note_uuid, 'completed') } ? 1 : 0;
+	}
 	$state->{'finished'} = &subs::rightNow();
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);

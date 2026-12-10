@@ -272,13 +272,13 @@
 					</div>
 					<%
 						my $turns = &subs::setting_grabber({ app => 'mail', setting => 'coding_turns' });
-						$turns = 24 unless defined $turns && $turns =~ /^\d+$/;
-						$turns = 6 if $turns < 6;
-						$turns = 40 if $turns > 40;
+						$turns = 60 unless defined $turns && $turns =~ /^\d+$/;
+						$turns = 8 if $turns < 8;
+						$turns = 200 if $turns > 200;
 					%>
 					<div class="cfg-row">
 						<label><%= &subs::ui('Turns per run') %></label>
-						<input type="number" min="6" max="40" class="configure_input" data-reading="configure.plat.coding_turns" app="mail" setting="coding_turns" value="<%= $turns %>" hint="<%= &subs::ui('How many model turns one coding run gets before it stops; the default is 24') %>">
+						<input type="number" min="8" max="200" class="configure_input" data-reading="configure.plat.coding_turns" app="mail" setting="coding_turns" value="<%= $turns %>" hint="<%= &subs::ui('How many model turns one coding run gets before it stops; the default is 60') %>">
 					</div>
 					<% if ($setting eq 'coding_assistant') {
 						my $review = &subs::setting_grabber({ app => 'mail', setting => 'coding_review' });

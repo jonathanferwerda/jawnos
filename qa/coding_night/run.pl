@@ -94,11 +94,14 @@ my %opt = (
 	repair_attempts => 2,
 	ignore_device => 0,
 	lanes         => undef,
+	note_lane     => 'ide',
 );
 my @argv = @ARGV;
 while (my $arg = shift @argv) {
 	if ($arg eq '--dry-run')      { $opt{'dry_run'} = 1; next }
 	if ($arg eq '--ignore-device'){ $opt{'ignore_device'} = 1; next }
+	if ($arg eq '--note-lane')   { $opt{'note_lane'} = shift @argv // 'ide'; next }
+	if ($arg =~ /^--note-lane=(.*)$/) { $opt{'note_lane'} = $1; next }
 	if ($arg eq '--lanes')        { $opt{'lanes'} = shift @argv; next }
 	if ($arg =~ /^--lanes=(.*)$/) { $opt{'lanes'} = $1; next }
 	if ($arg eq '--limit')        { $opt{'limit'} = shift @argv; next }
@@ -201,6 +204,9 @@ my $queue = eval {
 my $note_error = $@;
 $queue = [] unless ref $queue eq 'ARRAY';
 
+my $note_lane = lc($opt{'note_lane'} // 'ide');
+$opt{'note_lane'} = $note_lane eq 'agent' ? 'agent' : 'ide';
+
 if ($opt{'dry_run'}) {
 	print "qa/coding_night dry run - nothing is fetched, created, pushed or posted\n";
 	print "  repo: $repo\n";
@@ -216,11 +222,17 @@ if ($opt{'dry_run'}) {
 	my $n = 0;
 	for my $note ( @{$queue} ) {
 		$n++;
-		my $app   = (($note->{'source'} || 'notes') eq 'notes') && CodingNight::is_app_note($note);
+		my $is_note = (($note->{'source'} || 'notes') eq 'notes');
+		my $app   = $is_note && CodingNight::is_app_note($note);
+		print '    ' . $n . '. [' . $note->{'id'} . '] (' . ($note->{'source'} || 'notes') . ') ' . $note->{'title'} . "\n";
+		if ($is_note && !$app && $opt{'note_lane'} eq 'ide') {
+			print '       lane:     ide (the manager coding queue)' . "\n";
+			print '       thread:   note-' . $note->{'id'} . " (IDE)\n";
+			next;
+		}
 		my $paths = $app
 			? CodingNight::plan_app_paths($root, $stamp, $n)
 			: CodingNight::plan_paths($root, $stamp, $n);
-		print '    ' . $n . '. [' . $note->{'id'} . '] (' . ($note->{'source'} || 'notes') . ') ' . $note->{'title'} . "\n";
 		print '       lane:     ' . ($app ? 'app (' . CodingNight::app_repo_dir() . ')' : 'repo') . "\n";
 		print '       worktree: ' . $paths->{'worktree'} . "\n";
 		print '       branch:   ' . $paths->{'branch'} . "\n";
@@ -312,6 +324,37 @@ for my $note ( @{$queue} ) {
 	push @{$report->{'runs'}}, \%run;
 
 	print '  [' . $n . '] ' . $note->{'title'} . "\n";
+
+	# --- the IDE lane -----------------------------------------------------
+	# A JawnOS note is work for the Coding agent. Hand it to the manager's own
+	# coding queue as an IDE thread with a stable name; the run owns its worktree,
+	# tests, commit and landing, and completes the note when it finishes cleanly.
+	# The app lane (Android notes) and the report lanes keep the external agent.
+	if ($is_note && $opt{'note_lane'} eq 'ide' && !CodingNight::is_app_note($note)) {
+		my $json = eval {
+			post_coding_note(
+				live_url => live_url($repo, $opt{'live_url'}),
+				ticket   => ticket_url($repo, $opt{'ticket'}),
+				note_id  => $note->{'id'},
+				text     => $note->{'text'},
+			);
+		};
+		if ($@) {
+			$run{'status'} = 'thread_failed';
+			$run{'error'}  = $@;
+			$failed = 1;
+			last;
+		}
+		$run{'lane'}       = 'ide';
+		$run{'status'}     = $json->{'skipped'} ? 'thread_running' : 'threaded';
+		$run{'thread'}     = $json->{'conversation'} // ('note-' . $note->{'id'});
+		$run{'thread_run'} = $json->{'run'} // 0;
+		$run{'branch'}     = '';
+		$run{'worktree'}   = '';
+		print '    IDE thread ' . $run{'thread'}
+			. ($json->{'run'} ? " (run $json->{'run'})" : '') . "\n";
+		next;
+	}
 
 	# --- the app lane -----------------------------------------------------
 	# An Android note is built, committed and published in the app checkout.
@@ -1390,6 +1433,30 @@ sub post_note {
 	die "note_save answered " . ($tx->res->code // 'no answer') . "\n"
 		unless $tx->res->is_success;
 	my $json = eval { $tx->res->json } || {};
+	return $json;
+}
+
+# The nightly's one write for a note is now the manager's own coding route: it
+# creates the IDE thread and queues the run. This is not a SQL write, so the
+# fenced runner keeps its single live surface.
+sub post_coding_note {
+	my (%a) = @_;
+	require Mojo::UserAgent;
+	my $ua = Mojo::UserAgent->new(insecure => 1, max_redirects => 5, request_timeout => 30);
+	if (defined $a{'ticket'} && length $a{'ticket'}) {
+		my $tx = $ua->get($a{'ticket'});
+		die "the ticket did not mint a session (" . ($tx->res->code // 'no answer') . ")\n"
+			unless $tx->res->is_success;
+	}
+	my $tx = $ua->post($a{'live_url'} . '/manager/coding/note' => form => {
+		uuid => $a{'note_id'},
+		text => (defined $a{'text'} ? $a{'text'} : ''),
+	});
+	die "coding/note answered " . ($tx->res->code // 'no answer') . "\n"
+		unless $tx->res->is_success;
+	my $json = eval { $tx->res->json } || {};
+	die "coding/note answered with no JSON\n" unless ref $json eq 'HASH';
+	die "coding/note refused: " . ($json->{'error'} // 'no reason') . "\n" unless $json->{'ok'};
 	return $json;
 }
 

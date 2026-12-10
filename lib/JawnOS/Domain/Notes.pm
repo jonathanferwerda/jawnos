@@ -221,6 +221,23 @@ sub notes_status_effective ($status) {
 # not a note the person filed, so it belongs to no category. A note with no
 # category of its own is uncategorized; the old journal backfill still shows in
 # the rows it stamped, but nothing new is silently called a journal note.
+# Mark one note completed (or another valid status). The Coding run calls this
+# when a note's IDE thread finishes cleanly; a failed or stopped run leaves the
+# note open so the nightly can try again. Returns 1 when a row was written.
+sub notes_status_set ($uuid, $status) {
+	$uuid = '' unless defined $uuid;
+	$uuid =~ s/^\s+|\s+$//g;
+	my $valid = &notes_status_valid($status);
+	return 0 unless length $uuid && length $valid;
+	my $ok = eval {
+		&subs::db_update('notes',
+			{ status => $valid, server_time => &subs::rightNow() },
+			{ uuid => $uuid });
+		1;
+	};
+	return $ok ? 1 : 0;
+}
+
 sub notes_category_effective ($category, $app) {
 	my $valid = &notes_category_valid($category);
 	return $valid if length $valid;

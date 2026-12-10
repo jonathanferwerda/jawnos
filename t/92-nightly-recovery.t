@@ -340,6 +340,8 @@ QA
 
 sub run_runner {
 	my ($env, @args) = @_;
+	push @args, ('--note-lane', 'agent')
+		unless grep { $_ eq '--note-lane' || $_ =~ /^--note-lane=/ } @args;
 	my $pid = open(my $fh, '-|');
 	defined $pid or die "fork: $!";
 	if (!$pid) {

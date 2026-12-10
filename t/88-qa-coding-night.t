@@ -478,6 +478,10 @@ QA
 
 sub run_runner {
 	my ($env, @args) = @_;
+	# These cases exercise the external-agent lane; the IDE note lane has its
+	# own case below. A caller can still ask for the IDE lane explicitly.
+	push @args, ('--note-lane', 'agent')
+		unless grep { $_ eq '--note-lane' || $_ =~ /^--note-lane=/ } @args;
 	my $script = "$root/qa/coding_night/run.pl";
 	my $pid = open(my $fh, '-|');
 	defined $pid or die "fork: $!";
@@ -553,6 +557,7 @@ while (my $c = $srv->accept) {
 		? (0 + ($ENV{'FAKE_HEALTH_STATUS'} // 200))
 		: (0 + ($ENV{'FAKE_NOTE_STATUS'} // 200));
 	my $payload = (defined $path && $path =~ m{/note_save}) ? '{"uuid":"posted"}' : '{"ok":1}';
+	$payload = '{"ok":1,"run":7,"conversation":"note-ide-1"}' if defined $path && $path =~ m{/manager/coding/note};
 	print $c "HTTP/1.1 $status Result\r\nContent-Type: application/json\r\n"
 		. "Content-Length: " . length($payload) . "\r\nConnection: close\r\n\r\n$payload";
 	close $c;
@@ -966,5 +971,38 @@ like($runner_source, qr/'--kind=coding'/, 'the panel report names the coding kin
 like($runner_source, qr/'--schedule=nightly'/, 'the panel report is nightly');
 like($runner_source, qr/--table=Notes:/, 'the panel report carries the notes table');
 like($runner_source, qr/--root=\$root/, 'the panel report uses the runner root');
+
+# A JawnOS note is handed to the manager's coding queue as an IDE thread; no
+# worktree, branch or suite is made by the nightly for it.
+SKIP: {
+	skip 'git is not installed', 9 unless $have_git;
+	my $ide = fake_repo();
+	my ($idb, $idir, $idbh) = make_db();
+	add_note($idbh, uuid => 'ide-1', timestamp => '2000',
+		text => "Fix the IDE note\nwith a test");
+	$idbh->disconnect;
+	my $ide_root = "$ide->{'dir'}/qa-root";
+	my ($ipid, $iport) = app_server($ide->{'dir'});
+	my ($irc, $iout) = run_runner(
+		{ 'JAWNOS_CODING_AGENT' => "$^X /bin/true" },
+		'--ignore-device', '--note-lane', 'ide', '--repo', $ide->{'repo'},
+		'--root', $ide_root, '--db', $idb, '--stamp', 'ide01', '--limit', '1',
+		'--live-url', "http://127.0.0.1:$iport", '--ticket', '');
+	kill 'KILL', $ipid;
+	waitpid($ipid, 0);
+
+	is($irc, 0, 'a note handed to the IDE thread exits 0');
+	like($iout, qr/IDE thread note-ide-1/, 'the night names the IDE thread it made');
+	my $req = -f "$ide->{'dir'}/requests.log" ? read_file("$ide->{'dir'}/requests.log") : '';
+	like($req, qr{POST /manager/coding/note .*uuid=ide-1}, 'the note is handed to the coding route');
+	my $rep = report_for($ide_root, 'ide01');
+	my $run = (ref $rep eq 'HASH' ? $rep->{'runs'}->[0] : undef) || {};
+	is($run->{'status'}, 'threaded', 'the report records the thread');
+	is($run->{'thread'}, 'note-ide-1', 'the thread is the note id');
+	is($run->{'thread_run'}, 7, 'the run id is recorded');
+	ok(!-e "$ide_root/work/ide01-1", 'no worktree is made for an IDE note');
+	ok(!has_branch($ide->{'repo'}, 'qa/nightly-ide01-1'), 'no branch is made for an IDE note');
+	is(note_status($idb, 'ide-1'), 'open', 'the note stays open until the IDE run finishes');
+}
 
 done_testing();

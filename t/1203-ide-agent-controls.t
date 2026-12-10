@@ -152,7 +152,7 @@ my $plat = source('templates/configure/plat_setting_list.html.ep');
 like($plat, qr/Turns per run/, 'Plat offers the coding run turn budget');
 like($plat, qr/setting="coding_turns"/, 'and saves it as coding_turns');
 like($loader, qr/coding_run_turn_max/, 'the turn budget helper is in the domain map');
-like($coding, qr/coding_run_turns = 24/, 'the default budget is 24 turns');
+like($coding, qr/coding_run_turns = 60/, 'the default budget is 60 turns');
 like($coding, qr/turn budget without finishing/, 'a capped run says it ran out rather than finishing silently');
 
 # ---- the help topic keeps up with the controls -----------------------------
