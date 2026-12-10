@@ -98,6 +98,10 @@ function jawnosShellNormalize(layout) {
 		if (!ws.id) { ws.id = 'ws-' + i + '-' + Date.now().toString(36); }
 		if (!ws.name) { ws.name = i ? ('Workspace ' + (i + 1)) : 'Main'; }
 		if (!ws.kind) { ws.kind = 'local'; }
+		// The machine that hosts the desk. Empty is an unclaimed desk (the first
+		// machine to open it takes it); the name is only for the panel and help.
+		if (typeof ws.host != 'string') { ws.host = ''; }
+		if (typeof ws.host_name != 'string') { ws.host_name = ''; }
 		if (ws.room && typeof ws.room != 'object') { delete ws.room; }
 		if (ws.peer && typeof ws.peer != 'object') { delete ws.peer; }
 		if (!Array.isArray(ws.bars)) { ws.bars = []; }
@@ -145,13 +149,85 @@ function jawnosShellNormalize(layout) {
 	return layout;
 }
 
+// This machine's own name in the house record: the signatorial it writes as,
+// and the name the person sees for it.
+function jawnosShellLocalHost() {
+	return {
+		sig: (typeof signatorial != 'undefined') ? String(signatorial) : '',
+		name: (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings && jawnos_bar_settings.machine_hostname)
+			? String(jawnos_bar_settings.machine_hostname)
+			: ''
+	};
+}
+
+// The house's copy of the workspaces: the row every machine reads, written
+// with device 'all'. Null when the house has never saved one. A copy, so a
+// caller normalizing the desks cannot rewrite the setting it was handed.
+function jawnosShellHouse() {
+	var raw = (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) ? jawnos_bar_settings.house_workspace : null;
+	var parsed = jawnosShellParse(raw);
+	return parsed ? JSON.parse(JSON.stringify(parsed)) : null;
+}
+
 function jawnosShellLayout() {
 	if (!jawnosShell.layout) {
-		var raw = (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) ? jawnos_bar_settings.shell_layout : null;
-		jawnosShell.layout = jawnosShellNormalize(jawnosShellParse(raw) || jawnosShellSeed());
+		var local = (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) ? jawnos_bar_settings.shell_layout : null;
+		var local_layout = jawnosShellParse(local);
+		// The desktops and their bars are the house's; which desk is in front is
+		// this machine's own and stays in the local copy.
+		var house = jawnosShellHouse();
+		var source = (house && Array.isArray(house.workspaces) && house.workspaces.length)
+			? JSON.parse(JSON.stringify(house)) : null;
+		jawnosShell.layout = jawnosShellNormalize(source || local_layout || jawnosShellSeed());
+		if (local_layout && local_layout.active) { jawnosShell.layout.active = local_layout.active; }
+		jawnosShellNormalize(jawnosShell.layout);
+		// The primary pair's place is the house's too. Seed the legacy per-machine
+		// settings from it, or jawnosShellPrimarySync would compare the house edge
+		// with this machine's old taskbar_position and rewrite the shared place on
+		// every load.
+		if (source && typeof jawnosBars != 'undefined' && jawnosBars) {
+			$.each(jawnosShell.layout.workspaces, function (i, ws) {
+				$.each(ws.bars, function (j, bar) {
+					if (!bar.primary) { return; }
+					jawnosBars[bar.kind] = (bar.mode == 'floating') ? 'floating' : (bar.edge || 'bottom');
+				});
+			});
+		}
+		// What the house already holds, so a desk switch (which changes only the
+		// local active desk) does not post the whole row again.
+		if (source) {
+			jawnosShell.house_struct = JSON.stringify({ version: 1, workspaces: jawnosShell.layout.workspaces });
+		}
 	}
 	jawnosShellNormalize(jawnosShell.layout);
 	return jawnosShell.layout;
+}
+
+// The house copy: identical to the layout except that the desk in front is not
+// shared, and every desk carries the machine that hosts it.
+function jawnosShellHouseRecord() {
+	var layout = jawnosShellLayout();
+	var house = JSON.parse(JSON.stringify(layout));
+	delete house.active;
+	house.version = 1;
+	house.updated = Date.now();
+	house.signatorial = jawnosShellLocalHost().sig;
+	return house;
+}
+
+function jawnosShellHouseSave() {
+	var layout = jawnosShellLayout();
+	// Only a change to the desks or their bars is written: the desk in front is
+	// local, and a switch must not post the whole house row again. `updated` and
+	// the writer's signatorial are stamped only when a write really happens, so
+	// they cannot defeat this comparison.
+	var struct = JSON.stringify({ version: 1, workspaces: layout.workspaces });
+	if (jawnosShell.house_struct === struct) { return; }
+	jawnosShell.house_struct = struct;
+	var house = jawnosShellHouseRecord();
+	var text = JSON.stringify(house);
+	if (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) { jawnos_bar_settings.house_workspace = house; }
+	if (typeof jawnosTaskbarSave == 'function') { jawnosTaskbarSave('workspace_house', text, 'all'); }
 }
 
 function jawnosShellSave() {
@@ -159,6 +235,7 @@ function jawnosShellSave() {
 	var text = JSON.stringify(layout);
 	if (typeof jawnos_bar_settings != 'undefined' && jawnos_bar_settings) { jawnos_bar_settings.shell_layout = text; }
 	if (typeof jawnosTaskbarSave == 'function') { jawnosTaskbarSave('shell_layout', text); }
+	jawnosShellHouseSave();
 }
 
 function jawnosShellActiveWorkspace() {
@@ -282,18 +359,24 @@ function jawnosShellPlace(el, desc) {
 	}
 	el.css({ left: '', right: '', top: '', bottom: '', width: '', height: '', transform: '' });
 	if (mode == 'floating') {
-		var w = parseInt(desc.w, 10) || (desc.kind == 'taskbar' ? 560 : 360);
-		var h = parseInt(desc.h, 10) || (desc.kind == 'taskbar' ? 44 : 120);
-		var x = (typeof desc.x == 'number') ? desc.x : Math.max(8, ($(window).width() - w) / 2);
-		var y = (typeof desc.y == 'number') ? desc.y : Math.max(8, ($(window).height() - h) / 2);
+		var vw = $(window).width() || 1024;
+		var vh = $(window).height() || 768;
+		var w = Math.min(parseInt(desc.w, 10) || (desc.kind == 'taskbar' ? 560 : 360), vw);
+		var h = Math.min(parseInt(desc.h, 10) || (desc.kind == 'taskbar' ? 44 : 120), vh);
+		var x = (typeof desc.x == 'number') ? desc.x : Math.max(8, (vw - w) / 2);
+		var y = (typeof desc.y == 'number') ? desc.y : Math.max(8, (vh - h) / 2);
+		// A box placed on a larger screen must still fit this one: keep it wholly
+		// on screen instead of letting its right or bottom edge run past the glass.
+		x = Math.min(Math.max(0, x), Math.max(0, vw - w));
+		y = Math.min(Math.max(0, y), Math.max(0, vh - h));
 		el.attr('position', 'floating');
 		el.css({
-			left: Math.max(0, x) + 'px',
-			top: Math.max(0, y) + 'px',
+			left: x + 'px',
+			top: y + 'px',
 			right: 'auto',
 			bottom: 'auto',
-			width: Math.min(w, $(window).width()) + 'px',
-			height: Math.min(h, $(window).height()) + 'px'
+			width: w + 'px',
+			height: h + 'px'
 		});
 		return;
 	}
@@ -525,10 +608,13 @@ function jawnosShellWorkspaceAdd(kind, extra) {
 	var layout = jawnosShellLayout();
 	if (layout.workspaces.length >= jawnosShellMaxWorkspaces) { return null; }
 	var n = layout.workspaces.length + 1;
+	var local = jawnosShellLocalHost();
 	var ws = {
 		id: 'ws-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
 		name: 'Workspace ' + n,
 		kind: kind || 'local',
+		host: local.sig,
+		host_name: local.name,
 		bars: jawnosShellWorkspaceCloneBars(jawnosShellActiveWorkspace())
 	};
 	if (extra) {

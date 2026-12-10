@@ -330,14 +330,16 @@ function jawnosTaskbarOrderSave() {
 }
 
 // Write a misc setting the way the configure panel does, and re-lay the bars.
-function jawnosTaskbarSave(setting, value) {
+// `device_scope` names the row to write: the machine's own (or its class) by
+// default, or 'all' for a value the whole house shares.
+function jawnosTaskbarSave(setting, value, device_scope) {
 	$.ajax({
 		url: '/manager/configure/misc_setting',
 		type: 'POST',
 		data: {
 			setting: setting,
 			value: value,
-			device: (typeof device != 'undefined') ? device : '',
+			device: device_scope || ((typeof device != 'undefined') ? device : ''),
 			timestamp: Date.now()
 		}
 	});

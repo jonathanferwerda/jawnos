@@ -178,6 +178,32 @@ like($stack, qr/delete open_windows\[app \+ '\|' \+ instance\]/, 'closing one of
 like($store, qr/jawnosWindowRestoreKey\(app, v\)/, 'the stored shell is found under the instance key too');
 like($shell, qr/jawnosWorkspaceWindowIds\(win\)/, 'removing a desk drops it from a window set');
 
+# --- the desks are the house's, the desk in front is this machine's ---------
+like($shell, qr/function jawnosShellHouse\(\)/,
+	'the house keeps one copy of the workspaces');
+like($shell, qr/function jawnosShellHouseSave\(\)/,
+	'and the shell can save it');
+like($shell, qr/delete house\.active;/,
+	'the desk in front is left out of the shared copy');
+like($shell, qr/jawnosTaskbarSave\('workspace_house', text, 'all'\)/,
+	'which is written as workspace_house for the whole house');
+like($shell, qr/function jawnosShellLayout\(\) \{[\s\S]*?var house = jawnosShellHouse\(\)[\s\S]*?house\.workspaces\.length/,
+	'the layout prefers the house\'s desks');
+like($shell, qr/jawnos_bar_settings\.house_workspace/,
+	'which are read from the workspace_house setting');
+like($shell, qr/var local = jawnosShellLocalHost\(\);/,
+	'a new desk computes the host once');
+like($shell, qr/host: local\.sig,/,
+	'and records the machine that hosts it');
+like($shell, qr/x = Math\.min\(Math\.max\(0, x\), Math\.max\(0, vw - w\)\)/,
+	'a floating bar is clamped to the viewport');
+like($edit, qr/function jawnosTaskbarSave\(setting, value, device_scope\)[\s\S]*?device: device_scope \|\|/,
+	'the save takes a device scope and writes to it');
+like($layout, qr/house_workspace: <%== encode_json\(eval \{ decode_json\(&subs::misc_setting\('workspace_house'\)\) \} \|\| undef\) %>/,
+	'the page embeds the house workspaces');
+like($layout, qr/machine_hostname: <%== encode_json\(&subs::machine_hostname\(\)\) %>/,
+	'and this machine\'s name for a desk\'s host_name');
+
 # --- the switcher widget ----------------------------------------------------
 like($edit, qr/workspaces: \{ hint: 'Workspaces'/, 'Workspaces is a taskbar widget');
 like($edit, qr/w == 'workspaces'/, 'and builds its slot glyph');
