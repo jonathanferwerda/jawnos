@@ -442,11 +442,13 @@ function thejawnFaceApply(svg, params, opts) {
 	var bob = Number(params.bob) || 0;
 	var sway = Number(params.sway) || 0;
 	var scale = 1 + (Number(params.breath) || 0) * 0.012;
+	var lookDown = params.gaze ? thejawnFaceClamp(Number(params.gaze.y) || 0, 0, 1) : 0;
 	if (rig) {
 		/* sway is the dance beat; everything turns about the same centre so the
-		   ground shadow stays put and the face never leaves the viewBox. */
+		   ground shadow stays put and the face never leaves the viewBox. A gaze
+		   below him also dips the whole face a little, so looking down reads. */
 		rig.setAttribute('transform',
-			'translate(0 ' + bob.toFixed(2) + ') '
+			'translate(0 ' + (bob + lookDown * 1.6).toFixed(2) + ') '
 			+ 'translate(100 140) rotate(' + (tilt + sway).toFixed(2) + ') scale(' + scale.toFixed(4) + ') translate(-100 -140)');
 	}
 
@@ -483,13 +485,14 @@ function thejawnFaceApply(svg, params, opts) {
 		var pupil = thejawnFaceById(svg, 'thejawn-pupil-' + side);
 		if (pupil) {
 			pupil.setAttribute('transform',
-				'translate(' + (gazeX * 5).toFixed(2) + ' ' + (gazeY * 4).toFixed(2) + ')');
+				'translate(' + (gazeX * 5).toFixed(2) + ' ' + (gazeY * 5).toFixed(2) + ')');
 		}
 		var dot = thejawnFaceById(svg, 'thejawn-pupil-dot-' + side);
 		if (dot) { dot.setAttribute('r', pupilR.toFixed(2)); }
 		var lid = thejawnFaceById(svg, 'thejawn-lid-' + side);
 		if (lid) {
 			var eyeLidY = ((wink === 1 && side === 'left') || (wink === 2 && side === 'right')) ? 0 : lidY;
+			if (gazeY > 0) { eyeLidY += gazeY * 18; }
 			lid.setAttribute('transform', 'translate(0 ' + eyeLidY.toFixed(2) + ')');
 		}
 		var brow = thejawnFaceById(svg, 'thejawn-brow-' + side);

@@ -140,11 +140,14 @@
 	<% my $companion_size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' }); %>
 	<% $companion_size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) unless defined $companion_size && !ref $companion_size && length $companion_size; %>
 	<% $companion_size = 'medium' unless defined $companion_size && !ref $companion_size
-		&& ($companion_size eq 'small' || $companion_size eq 'medium' || $companion_size eq 'large' || $companion_size eq 'xl'); %>
+		&& ($companion_size eq 'small' || $companion_size eq 'medium' || $companion_size eq 'large' || $companion_size eq 'xl'
+			|| $companion_size eq 'gigantic' || $companion_size eq 'humungous'); %>
 	<% my $companion_compact = (&subs::device_setter() eq 'mobile') ? 1 : 0; %>
 	<% my %companion_dims = $companion_compact
-		? (small => [44, 53], medium => [56, 67], large => [72, 86], xl => [96, 115])
-		: (small => [56, 67], medium => [72, 86], large => [96, 115], xl => [128, 154]); %>
+		? (small => [44, 53], medium => [56, 67], large => [72, 86], xl => [96, 115],
+			gigantic => [128, 154], humungous => [160, 192])
+		: (small => [56, 67], medium => [72, 86], large => [96, 115], xl => [128, 154],
+			gigantic => [192, 230], humungous => [256, 307]); %>
 	<% my $companion_dim = $companion_dims{$companion_size}; %>
 	<style>
 	#thejawn_companion { cursor: var(--jawnos-cursor-grab, grab); touch-action: none; user-select: none; -webkit-user-select: none; }
@@ -195,6 +198,20 @@
 		border-bottom: 2px solid var(--line);
 	}
 	#thejawn_companion .thejawn_bubble_text { font-size: 13px; line-height: 1.4; overflow-wrap: break-word; }
+	/* The in-place chat: one question and one answer at a time. */
+	#thejawn_companion .thejawn_bubble_chat {
+		display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px;
+		max-height: 40vh; overflow-y: auto;
+	}
+	#thejawn_companion .thejawn_bubble_chat[hidden] { display: none; }
+	#thejawn_companion .thejawn_bubble_you,
+	#thejawn_companion .thejawn_bubble_reply {
+		max-width: 86%; padding: 4px 8px; border-radius: 9px;
+		font-size: 13px; line-height: 1.35; overflow-wrap: break-word;
+		white-space: pre-wrap; border: 1px solid var(--line);
+	}
+	#thejawn_companion .thejawn_bubble_you { align-self: flex-end; background: var(--chat-bubble-me, var(--panel-2)); }
+	#thejawn_companion .thejawn_bubble_reply { align-self: flex-start; background: var(--chat-bubble-them, var(--panel-2)); }
 	#thejawn_companion .thejawn_bubble_actions { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; align-items: center; }
 	#thejawn_companion .thejawn_bubble_actions button {
 		font: inherit; font-size: 12px; padding: 3px 8px; border-radius: 999px;
@@ -230,6 +247,10 @@
 		<%= include 'persona/face' %>
 		<div class="thejawn_bubble" hidden>
 			<div class="thejawn_bubble_text"></div>
+			<div class="thejawn_bubble_chat" hidden>
+				<div class="thejawn_bubble_you"></div>
+				<div class="thejawn_bubble_reply"></div>
+			</div>
 			<div class="thejawn_bubble_row">
 				<input type="text" class="thejawn_bubble_input" placeholder="<%= &subs::ui('Ask') %> <%= $companion_name %>…" aria-label="<%= &subs::ui('Ask Jawn') %>">
 				<button type="button" class="thejawn_bubble_open" aria-label="<%= &subs::ui('Open the Guide chat') %>" hint="<%= &subs::ui('Open the Guide chat') %>">⤢</button>

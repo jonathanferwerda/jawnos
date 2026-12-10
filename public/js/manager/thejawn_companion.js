@@ -165,16 +165,19 @@ function thejawnCompanionAvoidSpot(o) {
 	return { left: thejawnNumClamp(posLeft, 0, maxLeft), top: thejawnNumClamp(posTop, limit, maxTop), free: false };
 }
 
-/* The gaze vector from his face to a pointer, in the rig's -1..1 range. */
+/* The gaze vector from his face to a pointer, in the rig's -1..1 range.
+   Normalised against a local span, not half the glass: a pointer just below
+   him used to move the pupil by a fraction of a pixel and read as a straight
+   stare, so he never seemed to look down. */
 function thejawnCompanionGaze(rect, px, py, vw, vh) {
 	rect = rect || {};
 	var cx = thejawnCompanionNum(rect.left, 0) + thejawnCompanionNum(rect.width, 0) / 2;
 	var cy = thejawnCompanionNum(rect.top, 0) + thejawnCompanionNum(rect.height, 0) / 2;
-	var halfW = Math.max(60, thejawnCompanionNum(vw, 0) / 2);
-	var halfH = Math.max(60, thejawnCompanionNum(vh, 0) / 2);
+	var spanX = Math.max(140, Math.min(thejawnCompanionNum(vw, 0) * 0.22, 380));
+	var spanY = Math.max(90, Math.min(thejawnCompanionNum(vh, 0) * 0.14, 240));
 	return {
-		x: thejawnNumClamp((thejawnCompanionNum(px, cx) - cx) / halfW * thejawnCompanionGazeScale, -1, 1),
-		y: thejawnNumClamp((thejawnCompanionNum(py, cy) - cy) / halfH * thejawnCompanionGazeScale, -1, 1)
+		x: thejawnNumClamp((thejawnCompanionNum(px, cx) - cx) / spanX * thejawnCompanionGazeScale, -1, 1),
+		y: thejawnNumClamp((thejawnCompanionNum(py, cy) - cy) / spanY * thejawnCompanionGazeScale, -1, 1)
 	};
 }
 
@@ -246,20 +249,23 @@ function thejawnGreetingLine(state) {
 
 /* How big he is drawn, chosen in Health's Guide pill (per-machine
    health/thejawn_companion_size). Heights keep the rig's 200:240 shape. A
-   phone's sizes are one step down, so Medium is the old Small and even Extra
-   large leaves room for the keyboard. */
+   phone's sizes are one step down, so Medium is the old Small. */
 var THEJAWN_COMPANION_SIZES = {
 	small: [56, 67],
 	medium: [72, 86],
 	large: [96, 115],
-	xl: [128, 154]
+	xl: [128, 154],
+	gigantic: [192, 230],
+	humungous: [256, 307]
 };
 
 var THEJAWN_COMPANION_SIZES_COMPACT = {
 	small: [44, 53],
 	medium: [56, 67],
 	large: [72, 86],
-	xl: [96, 115]
+	xl: [96, 115],
+	gigantic: [128, 154],
+	humungous: [160, 192]
 };
 
 function thejawnCompanionSizePx(size, compact) {
@@ -669,9 +675,95 @@ function thejawnBubbleEl() {
 	return $('#thejawn_companion .thejawn_bubble');
 }
 
-function thejawnBubbleHide() {
+var thejawnBubbleChatOpen = false;
+var thejawnBubbleChatSeq = 0;
+
+/* Clear the in-place chat so the next bubble is an initiative line or a
+   greeting. A pending answer is invalidated with the sequence. */
+function thejawnBubbleChatClear(bubble) {
+	bubble = bubble || thejawnBubbleEl();
+	thejawnBubbleChatOpen = false;
+	thejawnBubbleChatSeq++;
+	if (!bubble || !bubble.length) { return; }
+	var chat = bubble.find('.thejawn_bubble_chat');
+	if (chat.length) {
+		chat.attr('hidden', 'hidden');
+		chat.find('.thejawn_bubble_you, .thejawn_bubble_reply').text('');
+	}
+	bubble.find('.thejawn_bubble_text').removeAttr('hidden');
+}
+
+function thejawnBubbleChatShow(bubble) {
+	var chat = bubble.find('.thejawn_bubble_chat');
+	if (!chat.length) { return; }
+	bubble.find('.thejawn_bubble_text').attr('hidden', 'hidden');
+	bubble.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
+	chat.removeAttr('hidden');
+	thejawnBubbleChatOpen = true;
+}
+
+function thejawnBubbleChatReply(text) {
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length) { return; }
+	bubble.find('.thejawn_bubble_chat .thejawn_bubble_reply').text(String(text || ''));
+	thejawnBubblePlace(thejawnCompanionEl());
+}
+
+/* Settle a server initiative line the person answered in the bubble without
+   hiding the bubble (the ack helper closes it, which would lose the chat). */
+function thejawnBubbleConsumeLine() {
+	var id = thejawnBubbleShownId;
+	if (!id) { return; }
+	$.ajax({
+		url: '/manager/thejawn/bubble/ack',
+		type: 'POST',
+		dataType: 'json',
+		data: { op: 'seen', id: id }
+	});
+	thejawnBubbleHiddenId = id;
+	if (thejawnPendingNotice && thejawnPendingNotice.id === id) { thejawnPendingNotice = null; }
+	thejawnBubbleShownId = '';
+}
+
+/* Ask the Guide one line and show the answer in the bubble. This uses the
+   prose ask endpoint, not the action one: the bubble is a chat, never a place
+   that runs a write or confirms a staged action. The open arrow is there for
+   anything that needs the full Guide. */
+function thejawnBubbleAsk(said, seq) {
+	var model = $.trim($('.assistant_model').first().text() || '');
+	if (!model && $('#help_model').length) { model = $('#help_model').val() || ''; }
+	var context = (typeof helpContextNow == 'function') ? helpContextNow() : {};
+	$.ajax({
+		url: '/manager/help/ask',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			question: said,
+			context: JSON.stringify(context || {}),
+			topic: '',
+			conversation: '',
+			model: model
+		},
+		success: function (r) {
+			if (seq !== thejawnBubbleChatSeq) { return; }
+			var reply = '';
+			if (r && r.answer) { reply = String(r.answer); }
+			else if (r && r.error) { reply = String(r.error); }
+			else { reply = thejawnGreetingWord('I did not get an answer.'); }
+			thejawnBubbleChatReply(reply);
+		},
+		error: function () {
+			if (seq !== thejawnBubbleChatSeq) { return; }
+			thejawnBubbleChatReply(thejawnGreetingWord('I could not reach the Guide just now.'));
+		}
+	});
+}
+
+function thejawnBubbleHide(force) {
+	if (thejawnBubbleChatOpen && !force) { return; }
 	var bubble = thejawnBubbleEl();
 	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
+	thejawnBubbleChatClear(bubble);
 	thejawnCompanionRefreshAttentive();
 }
 
@@ -712,6 +804,7 @@ var thejawnBubbleHiddenId = '';
 
 function thejawnBubbleShow(bubble, focusInput) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
+	if (thejawnBubbleChatOpen) { return; }
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
 	var id = String(bubble.id || '');
@@ -719,6 +812,7 @@ function thejawnBubbleShow(bubble, focusInput) {
 	if (thejawnBubbleHiddenId === id) { return; }
 	if (thejawnBubbleShownId === id && !el.attr('hidden')) { return; }
 	thejawnBubbleShownId = id;
+	thejawnBubbleChatClear(el);
 	var kind = String(bubble.kind || 'agenda');
 	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
 	el.attr('data-bubble-id', id);
@@ -745,6 +839,7 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	if (!el.length) { return; }
 	thejawnBubbleShownId = '';
 	thejawnBubbleHiddenId = '';
+	thejawnBubbleChatClear(el);
 	el.find('.thejawn_bubble_text').text(String(text || ''));
 	el.attr('data-bubble-id', '');
 	el.attr('data-kind', 'local');
@@ -781,7 +876,7 @@ function thejawnBubbleToggle() {
 	if (el.length && !el.attr('hidden')) {
 		thejawnBubbleHiddenId = thejawnBubbleShownId;
 		if (thejawnPendingNotice && thejawnPendingNotice.id === thejawnBubbleShownId) { thejawnPendingNotice = null; }
-		thejawnBubbleHide();
+		thejawnBubbleHide(true);
 		return;
 	}
 	$.ajax({
@@ -926,8 +1021,10 @@ function thejawnBubblePoll() {
 		dataType: 'json',
 		success: function (r) {
 			if (r && r.bubble) {
-				thejawnBubbleMaybeSpeak(r.bubble);
-				thejawnBubbleShow(r.bubble);
+				if (!thejawnBubbleChatOpen) {
+					thejawnBubbleMaybeSpeak(r.bubble);
+					thejawnBubbleShow(r.bubble);
+				}
 			}
 			else { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
 		}
@@ -954,7 +1051,7 @@ function thejawnBubbleStop() {
 		thejawnPresenceOn = false;
 		$.ajax({ url: '/manager/thejawn/presence', type: 'POST', dataType: 'json', data: { on: '0' } });
 	}
-	thejawnBubbleHide();
+	thejawnBubbleHide(true);
 }
 
 function thejawnBubbleAck(op) {
@@ -970,37 +1067,36 @@ function thejawnBubbleAck(op) {
 		if (r && r.ok) {
 			thejawnBubbleHiddenId = id;
 			if (thejawnPendingNotice && thejawnPendingNotice.id === id) { thejawnPendingNotice = null; }
-			thejawnBubbleHide();
+			thejawnBubbleHide(true);
 			thejawnBubbleShownId = '';
 		}
 	});
 	return req;
 }
 
-/* Send what was typed in the bubble, the way the opened guide would: the
-   associate panel opens and the words go as its next turn. The open icon
-   just opens that panel, caret ready, for whatever comes next. */
+/* Send what was typed in the bubble as an in-place chat. The associate does
+   not open: the question and the answer stay in the bubble, one pair at a
+   time. A new message replaces the previous question at once, and the
+   previous answer is replaced as the new one arrives. */
 function thejawnBubbleSend(text) {
 	var said = $.trim(String(text || ''));
 	if (!said) { return; }
-	/* The words are sent; the bubble's own input goes blank with them, so
-	   the next bubble does not reopen on what was just said. */
-	thejawnBubbleEl().find('.thejawn_bubble_input').val('');
-	thejawnBubbleAck('seen');
-	thejawnBubbleHide();
-	thejawnBubbleShownId = '';
-	if (typeof assistantOpen != 'function') { thejawnCompanionOpen(); return; }
-	var panel = assistantOpen();
-	if (panel && panel.length && typeof assistantAsk == 'function') {
-		panel.find('.assistant_question').first().val(said);
-		if (typeof assistantGrowInput == 'function') { assistantGrowInput(panel.find('.assistant_question').first()); }
-		assistantAsk(panel);
-	}
+	var bubble = thejawnBubbleEl();
+	if (!bubble.length) { return; }
+	bubble.find('.thejawn_bubble_input').val('');
+	thejawnBubbleConsumeLine();
+	var chat = bubble.find('.thejawn_bubble_chat');
+	if (!chat.length) { return; }
+	chat.find('.thejawn_bubble_you').text(said);
+	thejawnBubbleChatShow(bubble);
+	thejawnBubblePlace(thejawnCompanionEl());
+	var seq = ++thejawnBubbleChatSeq;
+	thejawnBubbleAsk(said, seq);
 }
 
 function thejawnBubbleOpen() {
 	thejawnBubbleAck('seen');
-	thejawnBubbleHide();
+	thejawnBubbleHide(true);
 	thejawnBubbleShownId = '';
 	thejawnCompanionOpen();
 }
@@ -1018,7 +1114,7 @@ $(document).on('keydown', '.thejawn_bubble_input', function (e) {
 	}
 	else if (e.key === 'Escape' || e.which === 27) {
 		e.stopPropagation();
-		thejawnBubbleHide();
+		thejawnBubbleHide(true);
 	}
 });
 $(document).on('click', '.thejawn_bubble_more', function (e) {
@@ -1032,7 +1128,7 @@ $(document).on('click', '.thejawn_bubble_less', function (e) {
 $(document).on('click', '.thejawn_bubble_close', function (e) {
 	e.stopPropagation();
 	/* A local greeting bubble has no server row to settle. */
-	if (!thejawnBubbleShownId) { thejawnBubbleHide(); return; }
+	if (!thejawnBubbleShownId) { thejawnBubbleHide(true); return; }
 	thejawnBubbleAck('seen');
 });
 
@@ -1286,7 +1382,7 @@ $(document).on('click', '#thejawn_companion', function (e) {
 		clearTimeout(thejawnCompanionClickTimer);
 		thejawnCompanionClickTimer = null;
 		thejawnCompanionClickAt = 0;
-		thejawnBubbleHide();
+		thejawnBubbleHide(true);
 		thejawnCompanionConverse();
 		return;
 	}

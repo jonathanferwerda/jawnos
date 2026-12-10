@@ -49,8 +49,12 @@ my $controller = read_file($controller_path);
 my $help = read_file($help_path);
 
 # ---------------------------------------------------------------- the script
-like($companion, qr/thejawnBubbleEl\(\)\.find\('\.thejawn_bubble_input'\)\.val\(''\)/,
+like($companion, qr/find\('\.thejawn_bubble_input'\)\.val\(''\)/,
 	'sending from the bubble clears its input, so a sent line does not reopen');
+like($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble asks the Guide directly');
+like($companion, qr/thejawn_bubble_chat/, 'the bubble carries an in-place chat');
+like($companion, qr/function thejawnBubbleChatReply\s*\(/, 'the answer is written into the bubble');
+unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer opens the associate to send');
 like($companion, qr/^function thejawnCompanionClampPos\s*\(/m, 'the clamp helper is top-level');
 like($companion, qr/^function thejawnCompanionMoved\s*\(/m, 'the drag-threshold helper is top-level');
 like($companion, qr/^function thejawnCompanionSet\s*\(/m, 'the live show/hide entry point exists');
@@ -165,6 +169,10 @@ var quiet = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,
 check(quiet && quiet.free === false && quiet.activity === 0, 'a full desktop takes the quietest cell');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);
 check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
+var below = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 273, 800, 600);
+check(below.y > 0.3, 'a pointer below him makes him look down: ' + JSON.stringify(below));
+var above = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 213, 800, 600);
+check(above.y < -0.3, 'a pointer above him makes him look up: ' + JSON.stringify(above));
 check(sandbox.thejawnCompanionIsRapid(30, 0, 10) === true, 'a fast sample is a shake');
 check(sandbox.thejawnCompanionIsRapid(3, 0, 10) === false, 'a slow sample is not');
 /* a fast stroke that crosses him counts, and a sample far away does not */
@@ -208,7 +216,10 @@ like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the scri
 like($manager_ep, qr/data-compact=/, 'the shell marks a phone for the smaller size map');
 like($manager_ep, qr/small => \[44, 53\], medium => \[56, 67\]/, 'the shell compact map matches the phone size map');
 unlike($manager_ep, qr/hint="[^"]*Drag Jawn/, 'the companion carries no hover hint');
-like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
+	like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
+	like($manager_ep, qr/thejawn_bubble_chat/, 'the shell ships the in-place chat');
+	like($manager_ep, qr/thejawn_bubble_you/, 'the chat keeps the person line');
+	like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
 like($manager_ep, qr/the_jawn_mood_name/, 'the shell seeds his mood from the house mood');
 
 # ---------------------------------------------------------------- the bundle
@@ -224,6 +235,10 @@ unlike($core, qr/\]\s*,\s*\n\s*\w+\s*=>\s*\[qw\([^)]*thejawn_companion/m,
 # ------------------------------------------------------------- Health's pill
 like($health_ep, qr/id="health_thejawn_companion"/, 'the Guide pill carries the switch');
 like($health_ep, qr/Show Jawn on the desktop/, 'the switch is labelled for the person');
+like($health_ep, qr/value="gigantic"/, 'the size select offers Gigantic');
+like($health_ep, qr/value="humungous"/, 'the size select offers Humungous');
+like($controller, qr/'gigantic'/, 'the size reader accepts gigantic');
+like($controller, qr/'humungous'/, 'the size reader accepts humungous');
 like($health_ep, qr/\$thejawn_companion/, 'the switch reads its stash value');
 like($controller, qr/^sub _health_thejawn_companion_on\b/m, 'the controller reads the switch');
 like($controller, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the switch is read for this machine');

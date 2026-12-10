@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782-persona-safeguards.t`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`) — and slice 15's living desktop companion: a shorter conversational hello, a real frown and shake when shaken, eyes that come back to the person, an idle repertoire, an eased hover that opens his arms, a phone keyboard he steps above, and a rounder, shaded face (`t/764`, `t/777`, `t/778`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`) — and slice 15's living desktop companion: a shorter conversational hello, a real frown and shake when shaken, eyes that come back to the person, an idle repertoire, an eased hover that opens his arms, a phone keyboard he steps above, and a rounder, shaded face (`t/764`, `t/777`, `t/778`) — and slice 16's in-place bubble chat, a downward gaze and the Gigantic and Humungous sizes (`t/777`, `t/779`, `t/781`). Still ahead:
 the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
@@ -609,14 +609,15 @@ never to a question, gated by the persona's warmth (pleased) or humor (playful) 
 hourly. Factual lines, numbers and questions are byte-identical to before — the tint is his
 delivery, never his facts.
 
-**Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large,
-per-machine `health/thejawn_companion_size`) sets the companion's drawn size on this machine; a
-house-wide row from before the split is the fallback. The shell renders the initial size and the
-tab that changed it resizes him live. A phone draws each size one step down — Medium is the old
-Small, Extra large is the old Large — so he leaves room for the keyboard. The switch and the size
-are keyed by the signatorial, so two computers can differ; `@gb::machine_setting_pairs` scopes just
-these two settings while the rest of Health keeps its device-class rows. The initiative tick reads
-the same machine row before deciding whether a speakerless screen needs a bubble.
+**Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large/Gigantic/
+Humungous, per-machine `health/thejawn_companion_size`) sets the companion's drawn size on this
+machine; a house-wide row from before the split is the fallback. The shell renders the initial size
+and the tab that changed it resizes him live. Gigantic is 192×230 and Humungous 256×307 (the rig's
+200:240 shape). A phone draws each size one step down — Medium is the old Small, Extra large is the
+old Large, Gigantic is the old Extra large — so he leaves room for the keyboard. The switch and the
+size are keyed by the signatorial, so two computers can differ; `@gb::machine_setting_pairs` scopes
+just these two settings while the rest of Health keeps its device-class rows. The initiative tick
+reads the same machine row before deciding whether a speakerless screen needs a bubble.
 
 **The speech bubble.** When the initiative tick has a line — the rest hint or an agenda line,
 under the same padlock, waking-window, mute, claim and learned-budget gates as speech — it now
@@ -760,6 +761,11 @@ with him.
 pointer and returning to the person use different easing steps, so the return is a visible glance
 rather than a snap; a test pins that the return step is the slower one.
 
+**He looks down.** The pointer aim is normalised against a local span rather than half the glass,
+so a pointer below him turns the pupils down (five pixels) and lowers the lids a little instead of
+reading as a straight stare; the body dips 1.6px with it. A test pins that a nearby pointer below
+produces a real downward gaze.
+
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on
 `visualViewport` resize or scroll. When any other text field takes focus on a touch screen the
@@ -770,6 +776,19 @@ cannot open the associate after the single-tap timer has already shown the bubbl
 
 **The hello is shorter.** `thejawnGreetingLine` is now a conversational opener plus the day's
 agenda line; it no longer names him, explains what he is, or gives the old drag instruction.
+
+### Slice 16 — the bubble answers in place
+
+The speech bubble is now a small chat of its own. Pressing Enter sends the line to
+`/manager/help/ask` — the prose endpoint, not the action one — and the answer appears in the same
+bubble; the associate panel does not open. The bubble keeps **one question and one answer**: a new
+message replaces the previous question at once, and the new answer replaces the previous answer as
+it arrives. A sequence number drops an answer that a newer message has overtaken. The open arrow
+still opens the full Guide when something needs a window or a confirmation, and the bubble never
+runs an action or confirms a staged write itself.
+
+The two largest sizes, **Gigantic** and **Humungous** (spelled as the person asked), join the
+picker at 192×230 and 256×307; a phone draws them one step down. The help topic says both.
 
 ### Slice 13 — learning from what you give it (the journal first)
 

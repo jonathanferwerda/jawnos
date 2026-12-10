@@ -2,8 +2,9 @@
 # covers:    Slice 10 of the personality roadmap: the speech bubble knows
 #             the glass edge (nudged sideways, flipped below near the top),
 #             the bubble is ready for input (focused on click-to-show,
-#             Enter sends through the associate, an open icon replaces
-#             Tell me more), the tired greeting opener is plain, a
+#             Enter asks the Guide in place — the panel stays closed and only
+#             the latest question and answer are kept — an open icon still
+#             opens the full chat), the tired greeting opener is plain, a
 #             double-click starts a live conversation, and voice retrieval
 #             waits out a breath — a 1.7s recorder hangover plus a
 #             continuation merge several holds deep.
@@ -39,10 +40,15 @@ like($companion, qr/thejawn_bubble_below/, 'the bubble knows the below flip');
 like($companion, qr/function thejawnCompanionConverse\s*\(/, 'the double-click converse path exists');
 like($companion, qr/assistantConversationOn\(panel\)/, 'double-click starts the conversation');
 like($companion, qr/assistantConversationListen\(panel\)/, 'and opens the mic at once');
-like($companion, qr/function thejawnBubbleSend\s*\(/, 'the bubble input sends through the associate');
+like($companion, qr/function thejawnBubbleSend\s*\(/, 'the bubble input sends in place');
+like($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble asks the Guide directly');
+unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer sends through the associate panel');
 like($companion, qr/function thejawnBubbleOpen\s*\(/, 'the open icon path exists');
 unlike($companion, qr/thejawn_bubble_talk/, 'Tell me more is gone');
 like($manager_ep, qr/thejawn_bubble_input/, 'the bubble carries its input');
+like($manager_ep, qr/thejawn_bubble_chat/, 'the bubble carries the in-place chat');
+like($manager_ep, qr/thejawn_bubble_you/, 'the chat carries the person line');
+like($manager_ep, qr/thejawn_bubble_reply/, 'and the reply line');
 like($manager_ep, qr/thejawn_bubble_open/, 'the bubble carries the open icon');
 like($manager_ep, qr/thejawn_bubble_below/, 'the shell styles the below flip');
 unlike($manager_ep, qr/hint="[^"]*double-click to talk/, 'no hover hint teaches the double-click');

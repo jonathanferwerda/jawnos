@@ -153,7 +153,8 @@ sub _health_thejawn_companion_size {
 	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) }
 		unless defined $value && !ref $value && length $value;
 	$value = 'medium' unless defined $value && !ref $value
-		&& ($value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl');
+		&& ($value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl'
+			|| $value eq 'gigantic' || $value eq 'humungous');
 	return "$value";
 }
 
@@ -901,7 +902,8 @@ sub action_92331 {
 	# How big he is drawn on the desktop: a closed size set, medium default.
 	if ($op eq 'thejawn_companion_size') {
 		my $value = $c->param('value') || 'medium';
-		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl';
+		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl'
+			|| $value eq 'gigantic' || $value eq 'humungous';
 		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value });
 		$c->render(json => { ok => 1, value => $value });
 		return;

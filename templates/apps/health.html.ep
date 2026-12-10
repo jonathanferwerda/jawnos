@@ -572,6 +572,8 @@
 				<option value="medium"<% if (($thejawn_companion_size || 'medium') eq 'medium') { %> selected<% } %>><%= &subs::ui('Medium') %></option>
 				<option value="large"<% if (($thejawn_companion_size || 'medium') eq 'large') { %> selected<% } %>><%= &subs::ui('Large') %></option>
 				<option value="xl"<% if (($thejawn_companion_size || 'medium') eq 'xl') { %> selected<% } %>><%= &subs::ui('Extra large') %></option>
+				<option value="gigantic"<% if (($thejawn_companion_size || 'medium') eq 'gigantic') { %> selected<% } %>><%= &subs::ui('Gigantic') %></option>
+				<option value="humungous"<% if (($thejawn_companion_size || 'medium') eq 'humungous') { %> selected<% } %>><%= &subs::ui('Humungous') %></option>
 			</select>
 		</label>
 		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface: turns, landed, liked of rated, latency and model. This reads the existing Guide turns; it is not a new record.') %></div>
