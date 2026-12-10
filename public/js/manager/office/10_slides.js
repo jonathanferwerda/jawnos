@@ -360,6 +360,25 @@ function officeSlidesAddMarkerImage(model, slideIndex, marker) {
 	return shape;
 }
 
+// Insert an uploaded house asset as an image shape: the model keeps the
+// office_asset id and the view/export resolve its bytes through 99977.
+function officeSlidesAddAssetImage(model, slideIndex, assetId, alt) {
+	if (!model || !Array.isArray(model.slides)) { return null; }
+	if (typeof assetId !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(assetId)) { return null; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	if (!slide) { return null; }
+	if (!Array.isArray(slide.shapes)) { slide.shapes = []; }
+	if (slide.shapes.length >= 50) { return null; }
+	var shape = {
+		id: officeSlidesNextId(model, 'x'),
+		type: 'image',
+		alt: String(alt || '').slice(0, 512),
+		asset: assetId
+	};
+	slide.shapes.push(shape);
+	return shape;
+}
+
 // A fresh 2x2 table shape on a slide (the Add table button).
 function officeSlidesAddTable(model, slideIndex) {
 	if (!model || !Array.isArray(model.slides)) { return null; }
@@ -952,7 +971,8 @@ function officeSlidesResolve(text) {
 function officeSlidesShapeImageSrc(shape) {
 	if (!shape) { return ''; }
 	if (shape.marker && typeof shape.marker.image === 'string') { return shape.marker.image; }
-	if (typeof shape.src === 'string') { return shape.src; }
+	if (typeof shape.src === 'string' && shape.src) { return shape.src; }
+	if (typeof shape.asset === 'string' && shape.asset) { return officeAssetUrl(shape.asset); }
 	return '';
 }
 
@@ -1668,6 +1688,7 @@ function officeSlidesRender() {
 		var heading = document.createElement('h3');
 		heading.textContent = jawnosT('Insert a Marker image');
 		panel.appendChild(heading);
+		panel.appendChild(officeSlidesButton('office_slides_image_upload', jawnosT('Upload image')));
 		var grid = document.createElement('div');
 		grid.className = 'office_slides_marker_grid';
 		panel.appendChild(grid);
@@ -2224,6 +2245,34 @@ $(document).on('click', '#office_slides_mount .office_slides_marker_item', funct
 	officeStatus(jawnosT('Inserted the Marker image.'));
 });
 
+$(document).on('click', '#office_slides_mount .office_slides_image_upload', function() {
+	var state = officeSlidesEdit;
+	if (!state || !state.uuid) { return; }
+	var input = document.createElement('input');
+	input.type = 'file';
+	input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+	input.style.display = 'none';
+	document.body.appendChild(input);
+	input.addEventListener('change', function() {
+		var file = input.files && input.files[0];
+		input.remove();
+		if (!file) { return; }
+		officeAssetUpload(file, state.uuid, function(assetId) {
+			if (!assetId) { return; }
+			var shape = officeSlidesAddAssetImage(state.model, state.activeSlide, assetId, file.name);
+			if (!shape) {
+				officeStatus(jawnosT('That image could not be inserted.'), true);
+				return;
+			}
+			state.markerOpen = false;
+			officeSlidesMarkDirty();
+			officeSlidesRender();
+			officeStatus(jawnosT('Inserted the image.'));
+		});
+	});
+	input.click();
+});
+
 $(document).on('input', '#office_slides_mount textarea.office_slides_notes_text', function() {
 	var state = officeSlidesEdit;
 	if (!state) { return; }
@@ -2471,25 +2520,34 @@ function officeSlidesResolveMarkerImages(model, onDone) {
 	var targets = [];
 	(model.slides || []).forEach(function(slide) {
 		(slide.shapes || []).forEach(function(shape) {
-			if (shape && shape.type === 'image' && shape.marker && typeof shape.marker.image === 'string' && shape.marker.image) {
-				targets.push(shape);
+			if (!shape || shape.type !== 'image') { return; }
+			if (shape.marker && typeof shape.marker.image === 'string' && shape.marker.image) {
+				targets.push({ shape: shape, field: 'marker', image: shape.marker.image });
+			}
+			else if (typeof shape.asset === 'string' && shape.asset && typeof shape.src !== 'string') {
+				targets.push({ shape: shape, field: 'asset', image: officeAssetUrl(shape.asset) });
 			}
 		});
 	});
 	var step = function(index) {
 		if (index >= targets.length) { onDone(); return; }
-		var shape = targets[index];
-		var image = shape.marker.image;
+		var target = targets[index];
+		var shape = target.shape;
+		var image = target.image;
+		var settle = function(src) {
+			if (!src) { return; }
+			shape.src = src;
+			if (target.field === 'marker') { delete shape.marker; }
+			else { delete shape.asset; }
+		};
 		if (/^data:/i.test(image)) {
-			shape.src = image;
-			delete shape.marker;
+			settle(image);
 			step(index + 1);
 			return;
 		}
 		officeSlidesFetchDataUrl(image, function(dataUrl) {
 			if (dataUrl && /^data:image\//i.test(dataUrl) && dataUrl.length <= 2 * 1024 * 1024) {
-				shape.src = dataUrl;
-				delete shape.marker;
+				settle(dataUrl);
 			}
 			step(index + 1);
 		});

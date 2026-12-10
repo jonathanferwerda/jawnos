@@ -13,7 +13,9 @@ use warnings;
 # route that resolves a sheet's text against its document context
 # (docs/office-roadmap.md §9.3) and an email-compose route that attaches
 # an xlsx upload to a new mail, and a remember route holding the surface and
-# house document the person left off on. The original loose file is never written.
+# house document the person left off on. The asset routes (99976/99977) store
+# an embedded image as a house file and serve its bytes back to the document
+# that names it. The original loose file is never written.
 sub routes {
 	return (
 	[99960, 'get', '/manager/office_app', 'action_99960'],
@@ -32,6 +34,8 @@ sub routes {
 	[99973, 'post', '/manager/office_app/replace_attachment', 'action_99973'],
 	[99974, 'post', '/manager/office_app/privacy', 'action_99974'],
 	[99975, 'post', '/manager/office_app/sealed_export', 'action_99975'],
+	[99976, 'post', '/manager/office_app/asset', 'action_99976'],
+	[99977, 'get', '/manager/office_app/asset', 'action_99977'],
 	);
 }
 

@@ -2695,6 +2695,84 @@ our @app_actions_generated = (
 		confirm => 'I can ask Marker to change the open drawing with AI. Confirm it and I will.',
 		speaks => 1,
 	},
+	{
+		app => 'office_app',
+		do => 'documents',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/office_app/documents',
+		desc => 'list the house Office documents, optionally of one kind',
+		params => {
+			'kind' => 'writer, sheet or slides, optional',
+		},
+		speaks => 1,
+	},
+	{
+		app => 'office_app',
+		do => 'variables',
+		kind => 'read',
+		method => 'get',
+		route => '/manager/office_app/variables',
+		desc => 'read the variables a document can resolve, to fill a template',
+		params => {
+			'uuid' => 'the document uuid',
+		},
+		required => {
+			'uuid' => 'the document to read',
+		},
+		speaks => 1,
+	},
+	{
+		app => 'office_app',
+		do => 'create',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/office_app/document',
+		desc => 'create a blank house Office document as a writer page, spreadsheet or presentation',
+		params => {
+			'kind' => 'writer, sheet or slides',
+			'title' => 'the document title, optional',
+		},
+		required => {
+			'kind' => 'the kind of document (writer, sheet or slides)',
+		},
+		confirm => 'I can create that Office document. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
+		app => 'office_app',
+		do => 'import',
+		kind => 'write',
+		method => 'post',
+		route => '/manager/office_app/import',
+		desc => 'import a CSV or TSV file as a house spreadsheet document',
+		params => {
+			'file' => 'the CSV or TSV file path',
+			'format' => 'csv or tsv, optional',
+			'title' => 'the document title, optional',
+		},
+		required => {
+			'file' => 'the file to import',
+		},
+		confirm => 'I can import that file into Office. Confirm it and I will.',
+		speaks => 1,
+	},
+	{
+		app => 'office_app',
+		do => 'export',
+		kind => 'read',
+		method => 'post',
+		route => '/manager/office_app/export',
+		desc => 'export a spreadsheet document as CSV or TSV text',
+		params => {
+			'format' => 'csv or tsv, optional',
+			'uuid' => 'the spreadsheet document uuid',
+		},
+		required => {
+			'uuid' => 'the spreadsheet document to export',
+		},
+		speaks => 1,
+	},
 );
 
 1;

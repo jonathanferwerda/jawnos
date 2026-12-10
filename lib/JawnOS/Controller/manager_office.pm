@@ -14,6 +14,7 @@ use utf8;
 use Cwd qw(abs_path);
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_NOFOLLOW);
 use File::Slurp qw(read_file);
+use Digest::SHA qw(sha256_hex);
 use MIME::Base64 qw(decode_base64);
 use Mojo::JSON qw(decode_json);
 
@@ -50,6 +51,73 @@ my $office_file_activity = sub {
 		1;
 	};
 	return 1;
+};
+
+# Embedded images (docs/office-roadmap.md §4.5, §5.1): the model names an
+# office_asset row and the bytes live under document_location/Office/assets.
+# Only these picture types are accepted, and the bytes themselves decide which
+# one they are (a mislabeled upload cannot make the house serve HTML). A
+# private document's asset is unreadable while the private grant is closed,
+# exactly as its model text is on the variables route.
+my %OFFICE_ASSET_MIME = (
+	'image/png'  => 'png',
+	'image/jpeg' => 'jpg',
+	'image/gif'  => 'gif',
+	'image/webp' => 'webp',
+);
+
+my $office_asset_sniff = sub {
+	my ($bytes) = @_;
+	return undef unless defined $bytes && length $bytes >= 12;
+	return 'image/png'  if substr($bytes, 0, 8) eq "\x89PNG\r\n\x1a\n";
+	return 'image/jpeg' if substr($bytes, 0, 3) eq "\xFF\xD8\xFF";
+	return 'image/gif'  if substr($bytes, 0, 6) eq 'GIF87a' || substr($bytes, 0, 6) eq 'GIF89a';
+	return 'image/webp' if substr($bytes, 0, 4) eq 'RIFF' && substr($bytes, 8, 4) eq 'WEBP';
+	return undef;
+};
+
+my $office_asset_private = sub {
+	my ($doc) = @_;
+	return 0 unless ref $doc eq 'HASH' && (($doc->{'visibility'} // '') eq 'private');
+	return 0 if eval { &subs::private_revealed() } && eval { &subs::private_reachable_now() };
+	return 1;
+};
+
+my $office_asset_dir = sub {
+	my ($document_uuid) = @_;
+	my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
+	$base = &subs::home($base || '~') . '/Office/assets';
+	return $base . '/' . $document_uuid;
+};
+
+# A blank house document for a Guide/voice create, which names a kind and a
+# title but cannot carry a model through the bridge's one-line parameters.
+my $office_blank_model = sub {
+	my ($kind) = @_;
+	$kind = '' unless defined $kind && !ref $kind;
+	if ($kind eq 'writer') {
+		return {
+			schema => 1,
+			page   => { wMm => 210, hMm => 297, marginMm => { t => 20, r => 20, b => 20, l => 20 } },
+			header => [], footer => [],
+			blocks => [ { id => 'b1', type => 'p', runs => [] } ],
+		};
+	}
+	if ($kind eq 'sheet') {
+		return { schema => 1, sheets => [ { name => 'Sheet 1', rows => [] } ] };
+	}
+	if ($kind eq 'slides') {
+		return {
+			schema => 1,
+			size   => { w => 1280, h => 720 },
+			theme  => { background => '#ffffff', ink => '#111827', accent => '#3b7ddd' },
+			slides => [ {
+				id => 's1', layout => 'title-body', background => '', notes => '',
+				shapes => [ { id => 'x1', type => 'title', text => '' }, { id => 'x2', type => 'text', text => '' } ],
+			} ],
+		};
+	}
+	return undef;
 };
 
 # GET /manager/office_app
@@ -378,11 +446,26 @@ sub action_99964 {
 	my $title = $c->param('title') // '';
 	my $summary = $c->param('summary') // '';
 	my $raw_model = $c->param('model') // '';
-	if (!ref $raw_model && length $raw_model > 8 * 1024 * 1024) {
+	$raw_model = '' if ref $raw_model;
+	if (length $raw_model > 8 * 1024 * 1024) {
 		$office_fail->($c, 413, 'too_large', 'the model is too large');
 		return;
 	}
-	my $model = $office_decode_model->($raw_model);
+	my %kinds = map { $_ => 1 } qw(writer sheet slides);
+	# A Guide/voice create names only a kind and a title (the bridge passes
+	# one-line parameters, not a JSON model), so a create with no model gets
+	# the same blank the ribbon's New builds. A save still needs its model.
+	my $model;
+	if (!length $raw_model && !length $uuid) {
+		unless (!ref $kind && $kinds{$kind}) {
+			$office_fail->($c, 400, 'invalid', 'a create needs kind writer, sheet or slides');
+			return;
+		}
+		$model = $office_blank_model->($kind);
+	}
+	else {
+		$model = $office_decode_model->($raw_model);
+	}
 	unless ($model) {
 		$office_fail->($c, 400, 'invalid', 'the model must be a JSON object');
 		return;
@@ -391,7 +474,6 @@ sub action_99964 {
 		$office_fail->($c, 400, 'invalid', 'the model schema must be 1 or 2');
 		return;
 	}
-	my %kinds = map { $_ => 1 } qw(writer sheet slides);
 	if (length $uuid) {
 		unless (JawnOS::Office::Store::office_document_get($uuid)) {
 			$office_fail->($c, 404, 'not_found', 'no such document');
@@ -2082,6 +2164,183 @@ sub action_99975 {
 		name => (split '/', $target)[-1],
 		size => -s $target || 0,
 	});
+}
+
+# POST /manager/office_app/asset — store one embedded picture as a house file
+# and an office_asset row (§4.5, §5.1). The document must exist and be one the
+# caller may write; the bytes must be a PNG, JPEG, GIF or WebP under the Writer
+# image cap. The path is server-chosen under document_location/Office/assets,
+# written temp-file + rename at mode 0600, and the row carries its sha256. The
+# model keeps only the asset id; the bytes travel by the file relay.
+sub action_99976 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	$uuid = '' if ref $uuid;
+	unless (length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	if ($office_asset_private->($doc)) {
+		$office_fail->($c, 403, 'denied', 'this document is private');
+		return;
+	}
+	my ($bytes, $mime);
+	my $data = $c->param('data');
+	if (defined $data && !ref $data && length $data) {
+		my ($declared, $b64) = $data =~ /^data:(image\/(?:png|jpe?g|gif|webp));base64,([A-Za-z0-9+\/=]+)$/;
+		unless (defined $declared && defined $b64) {
+			$office_fail->($c, 400, 'invalid', 'the image must be a PNG, JPEG, GIF or WebP data URL');
+			return;
+		}
+		$mime = $declared eq 'image/jpg' ? 'image/jpeg' : $declared;
+		$bytes = eval { decode_base64($b64) };
+	}
+	else {
+		my @uploads = eval { @{ $c->req->uploads } };
+		my $upload = $uploads[0];
+		unless ($upload) {
+			$office_fail->($c, 400, 'invalid', 'an image is required');
+			return;
+		}
+		my $declared = lc($upload->headers->content_type // '');
+		$declared =~ s/;.*//;
+		$declared = 'image/jpeg' if $declared eq 'image/jpg';
+		unless ($OFFICE_ASSET_MIME{$declared}) {
+			$office_fail->($c, 400, 'invalid', 'the image must be a PNG, JPEG, GIF or WebP');
+			return;
+		}
+		$mime = $declared;
+		$bytes = eval { read_file($upload->asset->path, binmode => ':raw') };
+	}
+	unless (defined $bytes && length $bytes) {
+		$office_fail->($c, 400, 'invalid', 'the image could not be read');
+		return;
+	}
+	if (length $bytes > 2 * 1024 * 1024) {
+		$office_fail->($c, 413, 'too_large', 'that image is over 2 MB');
+		return;
+	}
+	# The bytes decide: every accepted type has a signature, so a file that
+	# merely claims to be a PNG is refused rather than served as one.
+	my $sniffed = $office_asset_sniff->($bytes);
+	unless ($sniffed) {
+		$office_fail->($c, 400, 'invalid', 'the image must be a PNG, JPEG, GIF or WebP');
+		return;
+	}
+	if (defined $mime && $mime ne $sniffed) {
+		$office_fail->($c, 400, 'invalid', 'the image is not the type it names');
+		return;
+	}
+	$mime = $sniffed;
+	my $ext = $OFFICE_ASSET_MIME{$mime};
+	my $asset_uuid = &subs::random_string_creator(21);
+	unless (defined $asset_uuid && $asset_uuid =~ /^[A-Za-z0-9_-]{1,64}$/) {
+		$office_fail->($c, 500, 'error', 'the image could not be stored');
+		return;
+	}
+	my $dir = $office_asset_dir->($uuid);
+	eval { require File::Path; File::Path::make_path($dir) } unless -d $dir;
+	unless (-d $dir && &subs::media_path_allowed($dir)) {
+		$office_fail->($c, 500, 'error', 'the Office asset folder is not available');
+		return;
+	}
+	my $target = $dir . '/' . $asset_uuid . '.' . $ext;
+	my $temp = $target . '.part.' . &subs::random_string_creator(12);
+	my $wrote = eval {
+		open my $fh, '>:raw', $temp or die 'cannot stage asset';
+		print {$fh} $bytes or die 'cannot write asset';
+		close $fh or die 'cannot close asset';
+		chmod 0600, $temp or die 'cannot mode asset';
+		rename $temp, $target or die 'cannot place asset';
+		1;
+	};
+	unless ($wrote) {
+		unlink $temp if -e $temp;
+		unlink $target if -e $target;
+		$office_fail->($c, 500, 'error', 'the image could not be stored');
+		return;
+	}
+	my $sha = sha256_hex($bytes);
+	my $row = JawnOS::Office::Store::office_asset_put({
+		uuid          => $asset_uuid,
+		document_uuid => $uuid,
+		file          => $target,
+		mime          => $mime,
+		size          => length($bytes),
+		sha256        => $sha,
+	});
+	unless ($row->{'ok'}) {
+		unlink $target if -e $target;
+		$office_fail->($c, 500, 'error', $row->{'error'} || 'the image could not be stored');
+		return;
+	}
+	$office_file_activity->($c, 'asset', $uuid);
+	$c->render(json => {
+		status => 'ok',
+		uuid   => $asset_uuid,
+		mime   => $mime,
+		size   => length($bytes),
+		url    => '/manager/office_app/asset?uuid=' . $asset_uuid,
+	});
+}
+
+# GET /manager/office_app/asset — serve the bytes of one embedded picture to
+# the document that names it. The same private-document guard as the model
+# routes applies; a sealed name is never served, and the path must stay inside
+# the house roots. No listing, no guessing: only a row that exists.
+sub action_99977 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	$uuid = '' if ref $uuid;
+	my $asset = length $uuid ? JawnOS::Office::Store::office_asset_get($uuid) : undef;
+	unless ($asset) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($asset->{'document_uuid'});
+	unless ($doc) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	if ($office_asset_private->($doc)) {
+		$c->render(text => 'forbidden', status => 403);
+		return;
+	}
+	my $mime = $asset->{'mime'} // '';
+	unless ($OFFICE_ASSET_MIME{$mime}) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	my $file = $asset->{'file'} // '';
+	my $real = length $file ? eval { abs_path($file) } : undef;
+	unless (defined $real && -f $real && &subs::media_path_allowed($real) && $real !~ /\.enc$/i) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	my $bytes = eval { read_file($real, binmode => ':raw') };
+	unless (defined $bytes) {
+		$c->render(text => 'not found', status => 404);
+		return;
+	}
+	$c->res->headers->header('Content-Type' => $mime);
+	$c->res->headers->header('Content-Length' => length $bytes);
+	$c->res->headers->header('Cache-Control' => 'private, no-store');
+	$c->res->headers->header('X-Content-Type-Options' => 'nosniff');
+	$c->res->headers->header('Content-Disposition' => 'inline');
+	$c->render(data => $bytes);
 }
 
 1;

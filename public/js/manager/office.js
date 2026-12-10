@@ -27,6 +27,127 @@ var officeSelected = null;
 var officeSurfaceFilter = '';
 var officeAppointmentUuid = '';
 
+// --- embedded image assets ---------------------------------------------------
+// An image inserted into a house document is a file the house keeps, named by
+// an office_asset row; the model carries only the id. The same route serves
+// the bytes for display and for the export resolvers below.
+function officeAssetUrl(uuid) {
+	return '/manager/office_app/asset?uuid=' + encodeURIComponent(String(uuid || ''));
+}
+
+// Upload one picked image against the open house document. onDone(assetUuid)
+// is called with an empty value on failure (and the reason is shown).
+function officeAssetUpload(file, documentUuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (!file || !documentUuid) { done(''); return; }
+	if (!/^image\/(?:png|jpe?g|gif|webp)$/i.test(String(file.type || ''))) {
+		officeStatus(jawnosT('Choose a PNG, JPEG, GIF or WebP image.'), true);
+		done('');
+		return;
+	}
+	if (file.size > 2 * 1024 * 1024) {
+		officeStatus(jawnosT('That image is over 2 MB.'), true);
+		done('');
+		return;
+	}
+	var reader = new FileReader();
+	reader.onload = function() {
+		var data = (typeof reader.result === 'string') ? reader.result : '';
+		if (!/^data:image\//i.test(data)) {
+			officeStatus(jawnosT('That image could not be read.'), true);
+			done('');
+			return;
+		}
+		$.ajax({
+			url: '/manager/office_app/asset',
+			type: 'POST',
+			dataType: 'json',
+			data: { uuid: documentUuid, data: data },
+			success: function(response) {
+				if (!response || response.status !== 'ok' || !response.uuid) {
+					officeStatus((response && response.error) || jawnosT('The image could not be stored.'), true);
+					done('');
+					return;
+				}
+				done(response.uuid);
+			},
+			error: function(xhr) {
+				var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The image could not be stored.');
+				officeStatus(message, true);
+				done('');
+			}
+		});
+	};
+	reader.onerror = function() {
+		officeStatus(jawnosT('That image could not be read.'), true);
+		done('');
+	};
+	try { reader.readAsDataURL(file); }
+	catch (e) {
+		officeStatus(jawnosT('That image could not be read.'), true);
+		done('');
+	}
+}
+
+// Resolve asset-backed images on a model COPY to data URLs for an exporter
+// that only embeds `src` (DOCX/PPTX/PDF). onDone(modelCopy); the source model
+// is never changed, so the saved document keeps its asset ids.
+function officeAssetResolveForExport(model, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	var copy = null;
+	try { copy = JSON.parse(JSON.stringify(model)); }
+	catch (e) { copy = null; }
+	if (!copy || typeof copy != 'object') { done(model); return; }
+	var targets = [];
+	var walk = function(node, depth) {
+		if (!node || typeof node != 'object' || depth > 20) { return; }
+		if (Array.isArray(node)) {
+			node.forEach(function(child) { walk(child, depth + 1); });
+			return;
+		}
+		if (node.type === 'image' && typeof node.asset === 'string' && node.asset && typeof node.src !== 'string') {
+			targets.push(node);
+		}
+		Object.keys(node).forEach(function(key) {
+			if (key === 'asset') { return; }
+			walk(node[key], depth + 1);
+		});
+	};
+	['blocks', 'header', 'footer', 'slides'].forEach(function(key) {
+		if (copy[key]) { walk(copy[key], 0); }
+	});
+	if (!targets.length) { done(copy); return; }
+	var fetchDataUrl = function(uuid, cb) {
+		var request = new XMLHttpRequest();
+		request.open('GET', officeAssetUrl(uuid), true);
+		request.responseType = 'blob';
+		request.onload = function() {
+			if (request.status !== 200 || !request.response) { cb(null); return; }
+			var reader = new FileReader();
+			reader.onload = function() {
+				cb((typeof reader.result === 'string') ? reader.result : null);
+			};
+			reader.onerror = function() { cb(null); };
+			try { reader.readAsDataURL(request.response); }
+			catch (e) { cb(null); }
+		};
+		request.onerror = function() { cb(null); };
+		request.send();
+	};
+	var step = function(index) {
+		if (index >= targets.length) { done(copy); return; }
+		var node = targets[index];
+		fetchDataUrl(node.asset, function(dataUrl) {
+			if (dataUrl && /^data:image\//i.test(dataUrl) && dataUrl.length <= 2 * 1024 * 1024) {
+				node.src = dataUrl;
+				delete node.asset;
+			}
+			step(index + 1);
+		});
+	};
+	step(0);
+}
+
 $(document).on('click', '#office_toggle, .office_toggle', function() {
 	officeOpener();
 });

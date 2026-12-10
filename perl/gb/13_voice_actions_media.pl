@@ -448,6 +448,98 @@ push @gb::app_actions_fallback, (
 		},
 	},
 
+	# ---- Office ----------------------------------------------------------
+	{
+		app => 'office_app', do => 'documents', kind => 'read',
+		method => 'get', route => '/manager/office_app/documents',
+		params => {
+			kind => 'writer, sheet or slides, optional',
+		},
+		desc => 'list the house Office documents, optionally of one kind',
+		speech => sub {
+			my ($d) = @_;
+			my $docs = (ref $d->{'documents'} eq 'ARRAY') ? $d->{'documents'} : [];
+			my $n = scalar @{$docs};
+			return 'There are no saved Office documents.' unless $n;
+			my @names;
+			foreach my $doc ( @{$docs} ) {
+				last if @names >= 3;
+				next unless ref $doc eq 'HASH';
+				my $title = $doc->{'title'} // '';
+				push @names, $title if length $title;
+			}
+			my $say = ucfirst($n . ' saved Office document' . ($n == 1 ? '' : 's'));
+			$say .= ': ' . join(', ', @names) if @names;
+			return $say . '.';
+		},
+	},
+	{
+		app => 'office_app', do => 'variables', kind => 'read',
+		method => 'get', route => '/manager/office_app/variables',
+		params => {
+			uuid => 'the document uuid',
+		},
+		required => { uuid => 'the document to read' },
+		desc => 'read the variables a document can resolve, to fill a template',
+		speech => sub {
+			my ($d) = @_;
+			my $list = (ref $d->{'variables'} eq 'ARRAY') ? $d->{'variables'} : [];
+			my $n = scalar @{$list};
+			return 'That document has no variables I can fill.' unless $n;
+			return 'I can fill ' . $n . ' variable' . ($n == 1 ? '' : 's') . ' in that document.';
+		},
+	},
+	{
+		app => 'office_app', do => 'create', kind => 'write',
+		method => 'post', route => '/manager/office_app/document',
+		params => {
+			kind => 'writer, sheet or slides',
+			title => 'the document title, optional',
+		},
+		required => { kind => 'the kind of document (writer, sheet or slides)' },
+		confirm => 'I can create that Office document. Confirm it and I will.',
+		desc => 'create a blank house Office document as a writer page, spreadsheet or presentation',
+		speech => sub {
+			my ($d, $p) = @_;
+			my $kind = (ref $p eq 'HASH') ? ($p->{'kind'} // '') : '';
+			my %word = (writer => 'document', sheet => 'spreadsheet', slides => 'presentation');
+			return 'Created the ' . ($word{$kind} || 'Office document') . '.';
+		},
+	},
+	{
+		app => 'office_app', do => 'import', kind => 'write',
+		method => 'post', route => '/manager/office_app/import',
+		params => {
+			file => 'the CSV or TSV file path',
+			format => 'csv or tsv, optional',
+			title => 'the document title, optional',
+		},
+		required => { file => 'the file to import' },
+		confirm => 'I can import that file into Office. Confirm it and I will.',
+		desc => 'import a CSV or TSV file as a house spreadsheet document',
+		speech => sub {
+			my ($d) = @_;
+			my $n = 0 + ($d->{'rows'} // 0);
+			return 'Imported the spreadsheet' . ($n ? ' with ' . $n . ' row' . ($n == 1 ? '' : 's') : '') . '.';
+		},
+	},
+	{
+		app => 'office_app', do => 'export', kind => 'read',
+		method => 'post', route => '/manager/office_app/export',
+		params => {
+			uuid => 'the spreadsheet document uuid',
+			format => 'csv or tsv, optional',
+		},
+		required => { uuid => 'the spreadsheet document to export' },
+		desc => 'export a spreadsheet document as CSV or TSV text',
+		speech => sub {
+			my ($d) = @_;
+			my $name = $d->{'filename'} // '';
+			$name = 'the spreadsheet' unless length $name;
+			return 'Exported ' . $name . '.';
+		},
+	},
+
 );
 
 # This is the last app-action part, so the fallback rows are complete here. Build

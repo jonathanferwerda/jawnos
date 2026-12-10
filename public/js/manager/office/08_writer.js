@@ -401,10 +401,13 @@ function officeWriterRenderBlock(block, editable) {
 		el = document.createElement('div');
 		el.className = 'office_writer_placeholder office_writer_image_placeholder';
 		if (entry.id !== undefined && entry.id !== null) { el.setAttribute('data-block-id', String(entry.id)); }
-		if (typeof entry.src == 'string' && entry.src) {
+		var imageSrc = (typeof entry.src == 'string' && entry.src)
+			? entry.src
+			: ((typeof entry.asset == 'string' && entry.asset) ? officeAssetUrl(entry.asset) : '');
+		if (imageSrc) {
 			var img = document.createElement('img');
 			img.className = 'office_writer_image';
-			img.setAttribute('src', entry.src);
+			img.setAttribute('src', imageSrc);
 			img.setAttribute('alt', (entry.alt !== undefined && entry.alt !== null) ? String(entry.alt) : '');
 			el.appendChild(img);
 		}
@@ -1104,6 +1107,39 @@ $(document).on('contextmenu', '#office_writer_mount [data-block-id]', function(e
 							officeWriterRender();
 						}
 					}
+				},
+				{
+					label: jawnosT('Image'),
+					pick: function() {
+						var live = officeWriterEdit;
+						if (!live || !live.uuid) {
+							officeStatus(jawnosT('Save the document first.'), true);
+							return;
+						}
+						var input = document.createElement('input');
+						input.type = 'file';
+						input.accept = 'image/png,image/jpeg,image/gif,image/webp';
+						input.style.display = 'none';
+						document.body.appendChild(input);
+						input.addEventListener('change', function() {
+							var file = input.files && input.files[0];
+							input.remove();
+							if (!file) { return; }
+							officeAssetUpload(file, live.uuid, function(assetId) {
+								if (!assetId) { return; }
+								var imageBlock = {
+									id: officeWriterNextBlockId(), type: 'image',
+									asset: assetId, alt: String(file.name || '')
+								};
+								if (insertAfter(imageBlock)) {
+									officeWriterMarkDirty();
+									officeWriterRender();
+									officeStatus(jawnosT('Image inserted.'));
+								}
+							});
+						});
+						input.click();
+					}
 				}
 			]
 		},
@@ -1438,22 +1474,24 @@ function officeWriterBuildDocxBytes(onDone) {
 			done(null, null);
 			return;
 		}
-		officeEnsureZip(function() {
-			try {
-				officeDocxBuildBytes(live.model, live.title || '', window.JSZip, function(bytes, report) {
-					if (!bytes) {
-						officeStatus(jawnosT('The document could not be exported.'), true);
-					}
-					done(bytes || null, report || null);
-				});
-			}
-			catch (e) {
-				officeStatus(jawnosT('The document could not be exported.'), true);
+		officeAssetResolveForExport(live.model, function(exportModel) {
+			officeEnsureZip(function() {
+				try {
+					officeDocxBuildBytes(exportModel, live.title || '', window.JSZip, function(bytes, report) {
+						if (!bytes) {
+							officeStatus(jawnosT('The document could not be exported.'), true);
+						}
+						done(bytes || null, report || null);
+					});
+				}
+				catch (e) {
+					officeStatus(jawnosT('The document could not be exported.'), true);
+					done(null, null);
+				}
+			}, function() {
+				officeStatus(jawnosT('The ZIP library did not load.'), true);
 				done(null, null);
-			}
-		}, function() {
-			officeStatus(jawnosT('The ZIP library did not load.'), true);
-			done(null, null);
+			});
 		});
 	};
 	var current = officeWriterEdit;
@@ -1601,7 +1639,9 @@ async function officeWriterBuildPdfBytes(onDone) {
 		officeEnsurePdfLib(async function() {
 			try {
 				if (typeof PDFLib === 'undefined') { throw new Error('pdf-lib missing'); }
-				var model = live.model;
+				var model = await new Promise(function(resolve) {
+					officeAssetResolveForExport(live.model, function(exportModel) { resolve(exportModel); });
+				});
 				var pageInfo = officeWriterPageOf(model);
 				var mmToPt = 72 / 25.4;
 				var pageW = pageInfo.wMm * mmToPt;

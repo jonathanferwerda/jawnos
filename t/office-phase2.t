@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Office/Store.pm lib/JawnOS/Office/Csv.pm lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm public/js/manager/office.js public/js/manager/office/04_sheet.js public/js/manager/office/06_grid.js templates/apps/office_app.html.ep perl/help/topics_apps.pl
+# tests-for: lib/JawnOS/Office/Store.pm lib/JawnOS/Office/Csv.pm lib/JawnOS/Controller/manager_office.pm lib/JawnOS/Routes/manager_office.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm public/js/manager/office.js public/js/manager/office/04_sheet.js public/js/manager/office/06_grid.js public/js/manager/office/08_writer.js public/js/manager/office/10_slides.js templates/apps/office_app.html.ep perl/help/topics_apps.pl
 # covers:    Office phase 2 first slice - the document core: house documents
 #            with version-checked saves, conflict copies on a stale save,
 #            restore, revisions, and a CSV import/export round-trip through
@@ -15,6 +15,8 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file write_file);
 use File::Path qw(make_path);
+use Digest::SHA qw(sha256_hex);
+use MIME::Base64 qw(decode_base64);
 use Mojo::JSON qw(encode_json decode_json);
 use JawnOSTest;
 use RepoSource qw(repo_root js_source);
@@ -204,6 +206,74 @@ my $asset = JawnOS::Office::Store::office_asset_put({
 ok( $asset->{'ok'}, 'an asset row is stored' );
 is( JawnOS::Office::Store::office_asset_get($asset->{'uuid'})->{'mime'}, 'image/png', 'and read back' );
 is( scalar @{ JawnOS::Office::Store::office_asset_list($uuid) }, 1, 'listed under its document' );
+
+# --- the asset upload/read routes ---------------------------------------------
+# The model keeps an asset id; the route stores the bytes as a house file and
+# serves them back. The bytes (not the label) decide the picture type.
+my $png_b64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+my $png_bytes = decode_base64($png_b64);
+my $uploaded = office_call(99976, { uuid => $uuid, data => "data:image/png;base64,$png_b64" });
+is( $uploaded->{'json'}->{'status'}, 'ok', 'an image upload lands' );
+my $asset_uuid = $uploaded->{'json'}->{'uuid'} || '';
+ok( length $asset_uuid, 'and names the asset row' );
+is( $uploaded->{'json'}->{'mime'}, 'image/png', 'with its sniffed type' );
+my $asset_row = JawnOS::Office::Store::office_asset_get($asset_uuid);
+ok( $asset_row && -f $asset_row->{'file'}, 'the bytes live in a house file' );
+is( $asset_row->{'size'}, length $png_bytes, 'the row records the decoded size' );
+is( $asset_row->{'sha256'}, sha256_hex($png_bytes), 'and its sha256' );
+my $served = office_call(99977, { uuid => $asset_uuid });
+is( $served->{'status'}, 200, 'the asset is served' );
+is( $served->{'rendered'}->{'data'}, $png_bytes, 'the bytes come back unchanged' );
+my $not_image = office_call(99976, { uuid => $uuid, data => 'data:image/png;base64,bm90IGFuIGltYWdl' });
+is( $not_image->{'status'}, 400, 'a non-image is refused' );
+my $unknown_asset = office_call(99977, { uuid => 'no-such-asset' });
+is( $unknown_asset->{'status'}, 404, 'an unknown asset is 404' );
+
+# A private document hides its pictures while the grant is closed, the same
+# rule the variables route applies to its model text.
+my $made_private = office_call(99974, { uuid => $uuid, visibility => 'private' });
+is( $made_private->{'json'}->{'status'}, 'ok', 'the document becomes private' );
+{
+	local *subs::private_revealed = sub { 0 };
+	local *subs::private_reachable_now = sub { 0 };
+	my $hidden = office_call(99977, { uuid => $asset_uuid });
+	is( $hidden->{'status'}, 403, 'a private document asset is hidden while the grant is closed' );
+	my $blocked_upload = office_call(99976, { uuid => $uuid, data => "data:image/png;base64,$png_b64" });
+	is( $blocked_upload->{'status'}, 403, 'and no image can be uploaded to it' );
+}
+{
+	local *subs::private_revealed = sub { 1 };
+	local *subs::private_reachable_now = sub { 1 };
+	my $revealed = office_call(99977, { uuid => $asset_uuid });
+	is( $revealed->{'status'}, 200, 'the grant reveals the asset' );
+}
+office_call(99974, { uuid => $uuid, visibility => 'public' });
+
+# --- a Guide/voice create names a kind, not a model ----------------------------
+my $blank_writer = office_call(99964, { kind => 'writer', title => 'Blank letter' });
+is( $blank_writer->{'json'}->{'status'}, 'ok', 'a create with only a kind lands' );
+my $blank_writer_doc = JawnOS::Office::Store::office_document_get($blank_writer->{'json'}->{'uuid'});
+is( ref $blank_writer_doc->{'model'}->{'blocks'}, 'ARRAY', 'with a blank writer model' );
+my $blank_sheet = office_call(99964, { kind => 'sheet' });
+my $blank_sheet_doc = JawnOS::Office::Store::office_document_get($blank_sheet->{'json'}->{'uuid'});
+is( ref $blank_sheet_doc->{'model'}->{'sheets'}, 'ARRAY', 'a blank sheet model' );
+my $blank_slides = office_call(99964, { kind => 'slides' });
+my $blank_slides_doc = JawnOS::Office::Store::office_document_get($blank_slides->{'json'}->{'uuid'});
+is( ref $blank_slides_doc->{'model'}->{'slides'}, 'ARRAY', 'a blank deck model' );
+my $save_without_model = office_call(99964, { uuid => $blank_writer->{'json'}->{'uuid'}, version => 1 });
+is( $save_without_model->{'status'}, 400, 'a save still needs its model' );
+
+# The client half exists in the shipped sources: one upload helper, and the
+# export path resolves asset ids to bytes before a DOCX/PPTX/PDF is built.
+like( js_source('public/js/manager/office.js'), qr/function officeAssetUpload\(/,
+	'the client uploads an image through its route' );
+like( js_source('public/js/manager/office/08_writer.js'), qr/officeAssetResolveForExport\(live\.model/,
+	'Writer resolves asset images before export' );
+like( js_source('public/js/manager/office/10_slides.js'), qr/officeSlidesAddAssetImage/,
+	'Presentation inserts an uploaded image as an asset shape' );
+like( read_file("$root/lib/JawnOS/Routes/manager_office.pm"), qr{/manager/office_app/asset},
+	'the asset upload/read route is declared' );
+
 
 # --- CSV import and export ------------------------------------------------------
 my $csv_file = "$dir/people.csv";

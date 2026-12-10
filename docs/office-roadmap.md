@@ -15,7 +15,9 @@ app by reference) — is in the tree on top of those, and loose `.pptx` now impo
 house deck and exports back out, with real slide tables and bar/line charts (native
 chart parts with embedded workbooks) and a client-side PDF export; exports are validated
 in LibreOffice on the table machine. The ribbon's New makes a blank document on the surface on screen, and a plain
-open starts on a blank page of the surface last used (remembered server-side).
+open starts on a blank page of the surface last used (remembered server-side). Asset-backed images
+(`office_asset` upload and read routes) and the Office app actions the Guide and Coding agent may call
+are in the tree on top of that.
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -670,8 +672,16 @@ width) and downloads it or attaches it to a composed email through the generalis
 caps beside the sheet caps); nothing is evaluated. `t/office-writer.t` drives the importer
 and exporter against a hand-built fixture workbook in a bare node vm; opening the export in
 real Word/LibreOffice remains a manual check (none on this box). Still open in Phase 3:
-asset-backed images (`office_asset` upload path), worker-side parsing, and the remaining
-fidelity edges (floating images stay inline, comments are read-only notes).
+worker-side parsing and the remaining fidelity edges (floating images stay inline, comments
+are read-only notes).
+
+**Asset-backed images (2026-12-10).** `POST /manager/office_app/asset` (99976) stores one
+picked PNG/JPEG/GIF/WebP under `document_location/Office/assets` (server-chosen path, temp
+file + rename, mode 0600, sniffed type, 2 MB cap) as an `office_asset` row, and
+`GET /manager/office_app/asset` (99977) serves its bytes back to the document that names it;
+a private document's pictures follow the same grant as its model. Writer’s Insert ▸ Image
+and the deck’s Upload image insert by asset id, and DOCX/PPTX/PDF exports resolve the ids to
+data URLs on a copy, so the saved model keeps the id and the export embeds the bytes.
 
 **Replace attachment (2026-12-10).** The confirmed second press now exists as
 `POST /manager/office_app/replace_attachment` (99973): export a fresh copy as a revision, then
@@ -811,8 +821,9 @@ exception — LO’s scatter import misreads even literal caches, while the expo
 schema-correct with caches and embedded workbook); the PDF surface pages offline (vendored
 PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy with marks and
 form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
-mode runs full-screen. **Phase 4 is complete.** Remaining named work lives in Phase 3
-(Replace attachment, asset-backed image uploads) and Phase 5 (trust/privacy/sync/agent).
+mode runs full-screen. **Phase 4 is complete.** Phase 3's Replace attachment and
+asset-backed image uploads are in the tree; remaining named work lives in Phase 5
+(sync/conflict review, search/templates and asset GC).
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
@@ -825,7 +836,10 @@ close-out note above.)*
 - Sync and remote reads; conflict review in the window.
 - Search across documents and their text; templates.
 - Guide/Coding capabilities: create a document, fill a template, import a file, export a copy.
-  Import remains sandboxed; the agent never bypasses the trust gate.
+  Import remains sandboxed; the agent never bypasses the trust gate. *(Landed 2026-12-10:
+  five `office_app` app actions — `documents`, `variables`, `create`, `import`, `export` — with
+  a blank model for a create that names only a kind, declared in jawncode and pinned by the
+  registry tests.)*
 - Revision retention settings and asset GC.
 
 **Done when:** a private document is invisible while locked and sealed at rest; two devices
@@ -925,12 +939,12 @@ t/office-revisions.t                     version checks and conflicts
 3. **Phase 2's document core, CSV round-trip, editable grid, formula engine (Group A,
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
-   Next: Writer's remaining Phase 3 edges (Replace attachment, asset-backed images);
+   Writer's remaining Phase 3 edges (Replace attachment, asset-backed images) have landed;
    charts/pivots remain open. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
    Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
-   Present mode, and nested groups verified. Next, concretely: Phase 3's Replace attachment and
-   asset-backed image uploads, then Phase 5 (trust/privacy/sync/agent capabilities).
+   Present mode, and nested groups verified. Next, concretely: Phase 5
+   (sync/conflict review, search/templates, the Guide actions' live behaviour, and asset GC).
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

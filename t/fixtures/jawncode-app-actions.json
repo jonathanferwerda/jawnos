@@ -709,6 +709,36 @@
          "source" : "(define-capability (notifications_seen)\n  (words \"mark the house notices as read\")\n  (desc \"mark the house notices as read\")\n  (effect :write)\n  (group :house)\n  (route \"/manager/notifications/seen\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you mark the house notices as read?\" \"please mark the house notices as read\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can mark the notices as seen. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (seen string \"the moment the notices were read, in milliseconds\")\n  )\n  (does (app \"notifications\" \"seen\" (seen $seen)))\n)\n"
       },
       {
+         "app" : "office_app",
+         "do" : "create",
+         "name" : "office_app_create",
+         "source" : "(define-capability (office_app_create)\n  (words \"create a blank house Office document as a writer page, spreadsheet or presentation\")\n  (desc \"create a blank house Office document as a writer page, spreadsheet or presentation\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/office_app/document\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you create a blank house Office document as a writer page, spreadsheet or presentation?\" \"please create a blank house Office document as a writer page, spreadsheet or presentation\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can create that Office document. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (kind string \"writer, sheet or slides\" required \"the kind of document (writer, sheet or slides)\")\n    (title string \"the document title, optional\")\n  )\n  (does (app \"office_app\" \"create\" (kind $kind) (title $title)))\n)\n"
+      },
+      {
+         "app" : "office_app",
+         "do" : "documents",
+         "name" : "office_app_documents",
+         "source" : "(define-capability (office_app_documents)\n  (words \"list the house Office documents, optionally of one kind\")\n  (desc \"list the house Office documents, optionally of one kind\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/office_app/documents\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you list the house Office documents, optionally of one kind?\" \"please list the house Office documents, optionally of one kind\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (kind string \"writer, sheet or slides, optional\")\n  )\n  (does (app \"office_app\" \"documents\" (kind $kind)))\n)\n"
+      },
+      {
+         "app" : "office_app",
+         "do" : "export",
+         "name" : "office_app_export",
+         "source" : "(define-capability (office_app_export)\n  (words \"export a spreadsheet document as CSV or TSV text\")\n  (desc \"export a spreadsheet document as CSV or TSV text\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/office_app/export\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you export a spreadsheet document as CSV or TSV text?\" \"please export a spreadsheet document as CSV or TSV text\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (format string \"csv or tsv, optional\")\n    (uuid string \"the spreadsheet document uuid\" required \"the spreadsheet document to export\")\n  )\n  (does (app \"office_app\" \"export\" (format $format) (uuid $uuid)))\n)\n"
+      },
+      {
+         "app" : "office_app",
+         "do" : "import",
+         "name" : "office_app_import",
+         "source" : "(define-capability (office_app_import)\n  (words \"import a CSV or TSV file as a house spreadsheet document\")\n  (desc \"import a CSV or TSV file as a house spreadsheet document\")\n  (effect :write)\n  (group :records)\n  (route \"/manager/office_app/import\")\n  (method \"post\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON result after it runs; never say the write happened before it does\")\n  (answers \"can you import a CSV or TSV file as a house spreadsheet document?\" \"please import a CSV or TSV file as a house spreadsheet document\")\n  (cost :fast)\n  (scope :local)\n  (confirm \"I can import that file into Office. Confirm it and I will.\")\n  (speech builtin)\n  (slots\n    (file string \"the CSV or TSV file path\" required \"the file to import\")\n    (format string \"csv or tsv, optional\")\n    (title string \"the document title, optional\")\n  )\n  (does (app \"office_app\" \"import\" (file $file) (format $format) (title $title)))\n)\n"
+      },
+      {
+         "app" : "office_app",
+         "do" : "variables",
+         "name" : "office_app_variables",
+         "source" : "(define-capability (office_app_variables)\n  (words \"read the variables a document can resolve, to fill a template\")\n  (desc \"read the variables a document can resolve, to fill a template\")\n  (effect :read)\n  (group :records)\n  (route \"/manager/office_app/variables\")\n  (method \"get\")\n  (surfaces :voice :guide :associate :script)\n  (returns \"the route's JSON answer, spoken as a sentence\")\n  (answers \"can you read the variables a document can resolve, to fill a template?\" \"please read the variables a document can resolve, to fill a template\")\n  (cost :fast)\n  (scope :local)\n  (speech builtin)\n  (slots\n    (uuid string \"the document uuid\" required \"the document to read\")\n  )\n  (does (app \"office_app\" \"variables\" (uuid $uuid)))\n)\n"
+      },
+      {
          "app" : "packages",
          "do" : "install",
          "name" : "packages_install",
