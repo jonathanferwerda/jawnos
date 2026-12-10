@@ -99,6 +99,10 @@ my $body = {
 	guide_feel => 0,
 	feel_coding => [],
 	guide_monitor => { turns => 0, surfaces => [] },
+	voice_ready => 1,
+	voice_why => '',
+	voice_look => 1,
+	voice_profiles => [],
 	health_logic => {
 		ok => 1,
 		facts => [

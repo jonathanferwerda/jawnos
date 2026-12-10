@@ -31,6 +31,14 @@ part of the design, not a later review.
   voice, not proof: if the words name a different person, trust the words.`
 - The browser/Help Guide was already told the session's privilege; it now gets
   the session's person too and adds `You are speaking with <name>.`
+- The Health window's Guide pill enrols a voice from its own microphone: a few
+  seconds are converted to one 16 kHz mono WAV and embedded in the off-request
+  child, and the parent writes one sealed profile for the person chosen in the
+  picker (`persona_voice.js`, `action_92355`). The pill also lists the enrolled
+  profiles and forgets one, and carries the switch below. When the recorder or
+  the model is missing the pill says which, and offers no button.
+- `voice/speaker_id` = `off` stops every naming without deleting a profile; the
+  pill's switch writes it. The threshold still has no UI.
 - `voice_profile` (schema + migration) holds one sealed embedding per person
   and microphone. Nothing else is stored; the clip is still dropped after
   transcription.
@@ -92,8 +100,16 @@ perl scripts/voice_speaker.pl --delete --person-uuid UUID
 `probability` is the model's cosine similarity shown as a fraction, not a
 calibrated posterior; `percent` is the same number for display. The threshold
 defaults to 0.55 and can be set house-wide in the `voice/speaker_threshold`
-setting (0.x) or per call with `--threshold`. `voice/speaker_id` = `off` turns
-the look off; there is no UI for either setting yet.
+setting (0.x) or per call with `--threshold`; it has no UI yet. `voice/speaker_id`
+= `off` turns the naming off from the Guide pill's switch (or the setting by
+hand) and keeps the profiles.
+
+In Health, the Guide pill's **Recognise your voice** does the same enrolment
+from the window's microphone: choose the person, name the microphone, press
+**Record and enrol**, and speak for a few seconds. The clip is converted,
+measured and dropped; only the sealed vector is written. Each profile is listed
+with its microphone and day and **Forget** removes it. **Let the Guide tell who
+is speaking from the voice** is the `voice/speaker_id` switch.
 
 **Measured on the public sample speakers** from the same release, one enrolment
 clip per speaker and a different test clip: same speaker 0.83 and 0.75, the
@@ -106,9 +122,9 @@ other speaker 0.34 and 0.39. That is the separation the 0.55 default sits in.
   not raise privilege, unlock, or satisfy a confirmation. The policy gate is
   still the door.
 - **Enrolment is the opt-in.** A profile is written only by the explicit
-  `--enroll` (or a future UI that says so). It is sealed with the session's
-  suds/house key (`secret_seal`), listed without its vector, and deletable per
-  person or per row. The audio itself is not kept.
+  `--enroll` or the Health pill's **Record and enrol**, both of which say so. It
+  is sealed with the session's suds/house key (`secret_seal`), listed without its
+  vector, and deletable per person or per row. The audio itself is not kept.
 - **Per-microphone.** A watch's close mic and a room mic are different
   channels. Enrol and measure on the same channel; the profile's `mic` column
   exists so a later slice can filter by it. Measure on the house's own clips
@@ -144,5 +160,7 @@ enrol/list/measure/delete against a sandbox database, the threshold's refusal to
 name a stranger, the person-keyed conversation, the prompt line and the two
 wiring points. `t/voice-speaker-desk.t` covers the dictation path: the client's
 narrowed parameter, the prompt merge, the act action's clamp and the client
-forwarding. The Rust maths is tested by the default `cargo test`; the binary
-itself is exercised on a real model and on the table's loopback.
+forwarding. `t/health-voice.t` covers the Health pill: the clip conversion, the
+route's enrol/forget/switch, its refusals and the two states it renders. The Rust
+maths is tested by the default `cargo test`; the binary itself is exercised on a
+real model and on the table's loopback.

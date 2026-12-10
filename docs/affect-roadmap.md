@@ -180,9 +180,10 @@ voice turn measures itself when a profile exists — from the watch, the deck, o
 soft-keyboard dictation, whose match the Guide/associate turn then consumes as a prompt hint. The
 conversation is keyed to the matched person, and the Guide's prompt carries the name and score.
 The browser Guide now receives the session's person as well as the privilege. Enrolment and
-measurement are `scripts/voice_speaker.pl`; `docs/voice-speaker.md` is the operational and design
-record. Diarization and a calibrated posterior are still open, and a match remains a hint, never a
-credential.
+measurement are `scripts/voice_speaker.pl`, and the Health window's Guide pill enrols, lists and
+forgets a profile from its own microphone and carries the naming switch; `docs/voice-speaker.md`
+is the operational and design record. Diarization and a calibrated posterior are still open, and a
+match remains a hint, never a credential.
 
 ## Reading the person from the work — the IDE and coding agent (first slice built)
 

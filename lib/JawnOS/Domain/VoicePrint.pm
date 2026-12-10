@@ -55,6 +55,40 @@ sub voice_speaker_available {
 	return 1;
 }
 
+# Whether the person has left the voice hint on. Enrolling is the opt-in for a
+# profile; this switch is the separate way to stop naming anybody without
+# throwing the profile away. A missing or unreadable row is on, which is the
+# behaviour every house had before the switch existed.
+sub voice_speaker_look_on {
+	my $value = eval { &setting_grabber({ app => 'voice', setting => 'speaker_id' }) };
+	return !(defined $value && !ref $value && $value eq 'off');
+}
+
+# One recorded clip - whatever the recorder produced - as one 16 kHz mono WAV
+# file, because the embedder reads a 16-bit PCM WAV and a browser hands back
+# webm/opus or mp4/aac. The caller owns the file and unlinks it: a profile is a
+# vector, and the clip is never kept (docs/voice-speaker.md).
+sub voice_clip_wav_file {
+	my ($bytes) = @_;
+	return { ok => 0, error => 'no audio to measure' }
+		unless defined $bytes && !ref $bytes && length $bytes;
+	require File::Temp;
+	my ($in_fh, $in) = File::Temp::tempfile('jawn-enrol-XXXXXX', TMPDIR => 1, UNLINK => 0);
+	return { ok => 0, error => 'the clip could not be written down' } unless $in_fh;
+	binmode $in_fh;
+	print {$in_fh} $bytes;
+	close $in_fh;
+	my $out = $in . '.wav';
+	my $ran = system('ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
+		'-i', $in, '-ac', '1', '-ar', '16000', '-f', 'wav', $out);
+	unlink $in;
+	unless ($ran == 0 && -s $out) {
+		unlink $out;
+		return { ok => 0, error => 'the recording could not be read' };
+	}
+	return { ok => 1, path => $out };
+}
+
 # One embedding from a WAV. The binary is a separate process for the same
 # reason the recogniser is: a model load or a C library fault cannot take the
 # manager with it. `JAWNOS_SPEAKER_BIN`/`JAWNOS_SPEAKER_MODEL` let a test use a
@@ -367,8 +401,7 @@ sub voice_speaker_measure {
 # Whether a voice turn should look: a profile exists, the embedder is staged,
 # and nobody has switched it off. The house lock is checked by the caller.
 sub voice_speaker_enabled {
-	my $value = eval { &setting_grabber({ app => 'voice', setting => 'speaker_id' }) };
-	return 0 if defined $value && !ref $value && $value eq 'off';
+	return 0 unless &voice_speaker_look_on();
 	return 0 unless &voice_speaker_available();
 	my $row = eval { &db_query('select count(*) as n from voice_profile')->hash };
 	return ($row && (0 + ($row->{'n'} // 0)) > 0) ? 1 : 0;

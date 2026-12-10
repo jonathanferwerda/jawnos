@@ -227,6 +227,7 @@ our @manager_bundle_files = qw(
 	/js/manager/health_wardrobe.js
 	/js/manager/health_search.js
 	/js/manager/persona_editor.js
+	/js/manager/persona_voice.js
 	/js/manager/clock.js
 	/js/manager/help.js
 	/js/manager/page_agent.js
@@ -290,7 +291,7 @@ our %manager_app_scripts = (
 	# persona_face.js is core, not in this chunk: the desktop companion
 	# (thejawn_companion.js) mounts the same rig outside Health, so the module
 	# cannot wait for the Health chunk to arrive.
-	health          => [qw(/js/manager/health.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js /js/manager/health_profile.js /js/manager/health_wardrobe.js /js/manager/health_search.js /js/manager/persona_editor.js)],
+	health          => [qw(/js/manager/health.js /js/manager/health_history.js /js/manager/health_appointments.js /js/manager/health_wear.js /js/manager/health_profile.js /js/manager/health_wardrobe.js /js/manager/health_search.js /js/manager/persona_editor.js /js/manager/persona_voice.js)],
 	display         => [qw(/js/manager/display.js)],
 );
 

@@ -31,6 +31,9 @@ function jawnClipSend(blob, opts) {
 		}
 	} catch (e) {}
 	if (!blob || !blob.size) { if (opts.status) { opts.status('I did not catch any audio.'); } if (opts.onFail) { opts.onFail('empty'); } return; }
+	// A caller that wants the clip itself (the Health window's voice enrolment)
+	// takes it here instead of sending it for a transcript.
+	if (typeof opts.onBlob === 'function') { opts.onBlob(blob); return; }
 	if (!opts.provisional && opts.status) { opts.status('Transcribing…'); }
 	$.ajax({
 		url: '/manager/help/listen' + (opts.provisional ? '?provisional=1' : ''),

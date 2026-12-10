@@ -82,6 +82,12 @@ my $body = {
 	guide_feel => 1,
 	feel_coding => [],
 	guide_monitor => { turns => 2, surfaces => [ { surface => 'guide', turns => 2, ok => 1, latency_ms => 120, model => 'test-model' } ] },
+	voice_ready => 1,
+	voice_why => '',
+	voice_look => 1,
+	voice_profiles => [
+		{ uuid => 'vp1', name => 'Jonathan Ferwerda', mic => 'desk', source => 'health', created => 1764000000000, when => 'Sun Nov 24 2024 - 01:20:00PM' },
+	],
 };
 
 # Bare Mojo::Template has no app helpers, so the padlock include is stubbed;
@@ -104,6 +110,10 @@ like($html // '', qr/data-pill="guide"/, 'the Guide pill is drawn');
 like($html // '', qr/id="health_guide"/, 'the Guide panel is drawn');
 like($html // '', qr/id="health_guide_feel"[^>]*checked/, 'the Guide mood switch is drawn and starts checked');
 like($html // '', qr/id="health_guide_face"/, 'the Guide pill keeps its portrait');
+like($html // '', qr/id="health_voice_record"/, 'the voice enrol button is drawn');
+like($html // '', qr/id="health_voice_person"/, 'with the person picker');
+like($html // '', qr/id="health_voice_look"[^>]*checked/, 'and the naming switch starts checked');
+like($html // '', qr/class="health_remove health_voice_forget" data-uuid="vp1"/, 'an enrolled profile is listed with Forget');
 unlike($html // '', qr/id="health_thejawn"/, 'the duplicate portrait is gone from Now');
 like($html // '', qr/id="persona_name"[^>]*value="Jawn"/, 'the persona name is editable');
 like($html // '', qr/id="persona_self_description"/, 'the self description is editable');

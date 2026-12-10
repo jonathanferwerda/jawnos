@@ -274,6 +274,49 @@ sub _health_guide_monitor {
 	return { turns => $total, rated => $total_rated, liked => $total_liked, surfaces => \@rows };
 }
 
+# Whether this machine can make a voice profile at all, and why not when it
+# cannot. The embedder is a separate binary and its model is a download, so a
+# bare house answers honestly instead of offering a button that cannot work.
+sub _health_voice_ready {
+	my $bin = eval { &subs::voice_speaker_bin() } || '';
+	my $model = eval { &subs::voice_speaker_model() } || '';
+	return (0, 'A voice profile needs the speaker recorder, which is not staged on this machine.')
+		unless length $bin && -x $bin;
+	return (0, 'A voice profile needs a speaker model, which is not installed on this machine.')
+		unless length $model && -s $model;
+	return (1, '');
+}
+
+# The enrolled profiles as the pill draws them: the list without vectors, plus
+# the day in words for the row. `created` rides along for the script, which
+# rebuilds the same row after an enrol or a forget.
+sub _health_voice_profiles {
+	my $list = eval { &subs::voice_print_list() } || [];
+	my @out;
+	for my $row ( @{$list} ) {
+		next unless ref $row eq 'HASH';
+		my $when = '';
+		if (($row->{'created'} || '') =~ /^\d{10,16}$/) {
+			$when = eval { &subs::formatted_time($row->{'created'}) } || '';
+		}
+		push @out, { %{$row}, when => $when };
+	}
+	return \@out;
+}
+
+# The Guide pill's voice profile: whether it can be recorded here, why not when
+# it cannot, who is enrolled, and whether the hint is switched on. Read-only; the
+# write is action_92355.
+sub _health_voice_state {
+	my ($ready, $why) = _health_voice_ready();
+	return {
+		ready    => $ready,
+		why      => $why,
+		look     => (eval { &subs::voice_speaker_look_on() } ? 1 : 0),
+		profiles => _health_voice_profiles(),
+	};
+}
+
 # The persona, its versions, the active uuid, the mood and the doing line, with
 # every read guarded: a persona failure must never take the Health page down.
 sub _health_persona_state {
@@ -433,6 +476,11 @@ sub action_92311 {
 		? _health_persona_state()
 		: { persona => {}, versions => [], active_uuid => '', mood => 'calm', doing => '' };
 	my $guide_monitor = $permissive ? _health_guide_monitor() : { turns => 0, surfaces => [] };
+	# The Guide pill's voice profile: whether this machine can record one, who is
+	# enrolled and whether the hint is on. Locked, the section draws nothing.
+	my $voice_state = $permissive
+		? _health_voice_state()
+		: { ready => 0, why => '', look => 1, profiles => [] };
 	my $content = $c->render_to_string(
 		template => 'apps/health',
 		locked => ($permissive ? 0 : 1),
@@ -469,6 +517,10 @@ sub action_92311 {
 		persona_grants => ($permissive ? _health_persona_grants_view(_health_persona_principal()) : []),
 		persona_principal => _health_persona_principal(),
 		guide_monitor => $guide_monitor,
+		voice_ready => $voice_state->{'ready'},
+		voice_why => $voice_state->{'why'},
+		voice_look => $voice_state->{'look'},
+		voice_profiles => $voice_state->{'profiles'},
 		now => &subs::rightNow(),
 	);
 	my $contents = &window_maker({
@@ -574,6 +626,102 @@ sub action_92351 {
 	my $result = eval { &subs::the_jawn_persona_revert($uuid, $may->{'actor'}) };
 	$result = { ok => 0, error => 'no version could be reverted to' } unless ref $result eq 'HASH';
 	$c->render(json => { %{$result}, state => _health_persona_state() });
+}
+
+# POST /manager/wellness/voice
+# The Guide pill's voice profile. `enroll` takes the recorded clip as the body,
+# turns it into one mono WAV and one embedding in the off-request child (the
+# model load must not hold this worker), and writes one sealed profile for the
+# chosen person with the microphone's label. `forget` removes one profile, which
+# is the way back out of a biometric template. `look` is the switch that stops
+# naming anybody without throwing the profile away. Enrolling is the opt-in, and
+# the clip is never kept; docs/voice-speaker.md.
+sub action_92355 {
+	my $c = shift;
+	unless (media_unlock_open($c, 'health')) {
+		$c->render(json => { ok => 0, error => 'locked' });
+		return;
+	}
+	my $op = $c->param('op') || '';
+	if ($op eq 'look') {
+		my $value = ($c->param('value') || '') eq 'off' ? 'off' : 'on';
+		&subs::setting_setter({ app => 'voice', setting => 'speaker_id', value => $value });
+		$c->render(json => { ok => 1, value => $value, look => ($value eq 'on' ? 1 : 0) });
+		return;
+	}
+	if ($op eq 'forget') {
+		my $uuid = $c->param('uuid') || '';
+		unless ($uuid =~ /^[A-Za-z0-9_-]{1,80}$/) {
+			$c->render(json => { ok => 0, error => 'no such voice profile' });
+			return;
+		}
+		my $gone = eval { &subs::voice_print_delete({ uuid => $uuid }) };
+		$gone = { ok => 0, error => 'the profile could not be removed' } unless ref $gone eq 'HASH';
+		$c->render(json => { %{$gone}, profiles => _health_voice_profiles() });
+		return;
+	}
+	if ($op ne 'enroll') {
+		$c->render(json => { ok => 0, error => 'bad op' });
+		return;
+	}
+	my $person = _health_person_app($c->param('person') || '');
+	my $person_row = length $person
+		? eval { (&subs::db_select('people', undef, { app => $person, status => 'active' }))->hash }
+		: undef;
+	unless (ref $person_row eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'no such person' });
+		return;
+	}
+	my ($ready, $why) = _health_voice_ready();
+	unless ($ready) {
+		$c->render(json => { ok => 0, missing => 1, error => $why });
+		return;
+	}
+	my $mic = _health_text($c->param('mic'), 40);
+	my $raw = $c->req->body;
+	$raw = $raw->slurp if ref $raw;
+	unless (defined $raw && length $raw) {
+		$c->render(json => { ok => 0, error => 'no-audio' });
+		return;
+	}
+	my $bin = &subs::voice_speaker_bin();
+	my $model = &subs::voice_speaker_model();
+	&subs::render_in_subprocess($c, sub {
+		my $wav = &subs::voice_clip_wav_file($raw);
+		return $wav unless $wav->{'ok'};
+		my $embedded = eval { &subs::voice_speaker_embed($wav->{'path'}, { bin => $bin, model => $model }) };
+		# The clip lived only long enough to be measured.
+		unlink $wav->{'path'};
+		return $embedded if ref $embedded eq 'HASH';
+		return { ok => 0, error => 'the speaker embedder could not be run' };
+	}, sub {
+		my ($c, $r) = @_;
+		$r = { ok => 0, error => 'the recording could not be measured' } unless ref $r eq 'HASH';
+		unless ($r->{'ok'} && ref $r->{'embedding'} eq 'ARRAY') {
+			$c->render(json => {
+				ok => 0,
+				missing => ($r->{'missing'} ? 1 : 0),
+				error => $r->{'error'} || 'the recording could not be measured',
+			});
+			return;
+		}
+		# The profile is written here, in the parent, because it needs the house's
+		# key and a database handle the child must not hold.
+		my $saved = eval {
+			&subs::voice_print_enroll({
+				embedding   => $r->{'embedding'},
+				person_uuid => $person_row->{'uuid'},
+				model       => $model,
+				mic         => $mic,
+				source      => 'health',
+			});
+		};
+		$saved = { ok => 0, error => 'the profile could not be saved' } unless ref $saved eq 'HASH';
+		$c->render(json => {
+			%{$saved},
+			profiles => _health_voice_profiles(),
+		});
+	});
 }
 
 # POST /manager/wellness/experiences

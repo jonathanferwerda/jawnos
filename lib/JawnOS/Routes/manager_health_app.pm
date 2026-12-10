@@ -23,6 +23,9 @@ sub routes {
 	[92343, 'post', '/manager/wellness/persona/preview', 'action_92343'],
 	[92347, 'post', '/manager/wellness/persona/promote', 'action_92347'],
 	[92351, 'post', '/manager/wellness/persona/revert', 'action_92351'],
+	# The Guide pill's voice profile: enrol a few seconds of the person's voice,
+	# forget a profile, and the switch that stops the Guide naming anybody.
+	[92355, 'post', '/manager/wellness/voice', 'action_92355'],
 	);
 }
 
