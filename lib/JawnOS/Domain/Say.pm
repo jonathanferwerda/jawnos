@@ -690,6 +690,47 @@ sub say_it {
 	}, { name => 'say it', fork => 1, args => { text => $text, voice => $voice_override } });
 }
 
+# Where a device proved itself on the LAN: one small file per chip under
+# ~/.president/watch-wifi-proof/, written whenever the device itself talks to
+# this machine over WiFi (a WiFi clip's source address, a /watch/reply poll).
+# A BLE clip carries no peer address, so without this the reply decision fell
+# back to the device list alone - whose address for a watch seen mostly over
+# BLE can be absent or a neighbour table's stale copy - and a watch that had
+# shipped WiFi clips minutes earlier still took the slow BLE parts. The proof
+# is only ever a probe target: freshness does not skip the board-server probe
+# below, and nothing about authorization changes (the reply id stays the
+# capability, the polls keep their Now Me pair). The window is an hour, the
+# same span a Now Me pair stays valid (see /watch/reply_audio in watch.pl):
+# a device here an hour ago is on this LAN until a DHCP lease says otherwise,
+# and the probe settles that either way.
+sub device_wifi_proof_file {
+	my ($chip) = @_;
+	return '' unless defined $chip && length $chip;
+	my $dir = &subs::home('~/.president/watch-wifi-proof');
+	eval { File::Path::make_path($dir) } unless -d $dir;
+	return $dir . '/' . &subs::path_name($chip) . '.json';
+}
+
+sub device_wifi_proof_note {
+	my ($chip, $ip) = @_;
+	return unless defined $chip && length $chip && defined $ip
+		&& $ip =~ /^(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/;
+	my $file = &subs::device_wifi_proof_file($chip);
+	return unless length $file;
+	eval { write_file($file, encode_json({ ip => $ip, ts => &subs::rightNow() })) };
+	return;
+}
+
+sub device_wifi_proof {
+	my ($chip) = @_;
+	my $file = &subs::device_wifi_proof_file($chip);
+	return '' unless length $file && -e $file;
+	my $d = eval { decode_json(read_file($file) // '') };
+	return '' unless ref $d eq 'HASH' && ($d->{'ip'} || '') =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+	return '' unless $d->{'ts'} && &subs::rightNow() - $d->{'ts'} <= 3600000;
+	return $d->{'ip'};
+}
+
 # Is the device on WiFi and reachable? Its own web server on the board port is the
 # test: an off-LAN or powered-down device fails the connect at once, which is
 # what lets the reply go to Bluetooth without waiting for a timeout. Returns
@@ -702,19 +743,38 @@ sub device_wifi_reply {
 	# address, even when the device list has no IP for it (a watch seen only over
 	# BLE). That is proof the device is on this network right now, so its board
 	# server is not probed: the probe stays for the BLE path, where the request's
-	# source is the bridge rather than the device.
+	# source is the bridge rather than the device. The address is also noted as
+	# proof, so the next turn - whose clip may ride BLE and name no address -
+	# still knows where the device is.
 	my $peer = $meta->{'peer_ip'} || '';
 	my $dev_ip = $peer =~ /^(?:10\.\d{1,3}|192\.168|172\.(?:1[6-9]|2\d|3[01]))\.\d{1,3}\.\d{1,3}$/
 		? $peer : '';
 	if (!length $dev_ip) {
+		# Probe targets, freshest proof first: the address the device itself
+		# last proved here, then the device list's. Either may be stale (a
+		# neighbour table outlives a DHCP move), so the board-server probe
+		# still decides - but a missing or stale list address no longer sends
+		# a WiFi-capable device down the BLE road by default.
+		my @candidates;
+		my $proof = &subs::device_wifi_proof($meta->{'chip_id'});
+		push @candidates, $proof if length $proof;
 		my $dev = &subs::device_lister(&subs::rightNow(), $edt, undef, $meta->{'chip_id'});
-		$dev_ip = $dev->{'ip'};
-		return undef unless $dev_ip && $dev_ip =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+		my $listed = ref $dev eq 'HASH' ? ($dev->{'ip'} || '') : '';
+		push @candidates, $listed if length $listed && $listed ne $proof;
+		return undef unless @candidates;
 		require IO::Socket::INET;
-		my $sock = IO::Socket::INET->new(PeerAddr => $dev_ip, PeerPort => ($ENV{PORT_BOARD} || 3000), Proto => 'tcp', Timeout => 0.7);
-		return undef unless $sock;
-		close $sock;
+		$dev_ip = '';
+		foreach my $try (@candidates) {
+			next unless $try =~ /^\d{1,3}(?:\.\d{1,3}){3}$/;
+			my $sock = IO::Socket::INET->new(PeerAddr => $try, PeerPort => ($ENV{PORT_BOARD} || 3000), Proto => 'tcp', Timeout => 0.7);
+			next unless $sock;
+			close $sock;
+			$dev_ip = $try;
+			last;
+		}
+		return undef unless length $dev_ip;
 	}
+	&subs::device_wifi_proof_note($meta->{'chip_id'}, $dev_ip);
 	# the server's own address on the device's subnet: a fallback machine may
 	# differ from the homebase the device still has stored
 	my $addrs = &subs::network_interface_reporter();
@@ -1729,6 +1789,12 @@ sub watch_reply_stream {
 	# through bluetooth_sender, one message at a time, which is the path the
 	# text already takes. Slower, but the deck buffers to the last part anyway.
 	$log->info('voice: no stream client; sending reply audio part by part') if !$bt && $log;
+	# The stream pipe is block-buffered by default: a part printed here can sit
+	# in this process's buffer until 4 KB of parts accumulate, which on a slow
+	# synth (the cloud path) is the first sound arriving by bufferfuls instead
+	# of as it is made. Flush per print: each part already goes out as its own
+	# line the moment the synthesizer hands it over.
+	if ($bt) { eval { my $sel = select($bt); $| = 1; select($sel); }; }
 	my $send = sub {
 		my ($data) = @_;
 		if ($bt) {
@@ -1755,13 +1821,28 @@ sub watch_reply_stream {
 	my $parts = 0;
 	my $total = 0;
 	my $buf = '';
-	# 512 bytes of PCM per part (~700 bytes base64, under 1 KB of JSON): the
-	# watch's BLE reassembler and JSON parser are smaller than the deck's, and a
-	# 4 KB part (a ~5.5 KB line) reached it as text only - the parts were dropped.
+	# 768 bytes of PCM per part (~1 KB base64, ~1.1 KB of JSON) - the largest
+	# part both firmwares decode whole. The deck's decoder writes into a fixed
+	# 768-byte static buffer and silently truncates anything longer (jt_15
+	# say_audio_add), so 768 is its hard ceiling; the watch sizes its decode
+	# buffer from the part's own length (jw_05_loop2), so it takes the same
+	# part without complaint. The old 512 made a 30 s answer 937 bridge
+	# messages; 768 makes it 625, and every message costs the daemon a fresh
+	# framed-write run (and, off the stream client, a fresh client process).
+	# Anything larger is not safe on the deployed deck firmware: a 4 KB part
+	# was seen to arrive as text only and be dropped.
+	my $part_bytes = 768;
+	# How much sound the device should hold before it starts speaking, named
+	# beside the clip estimate: the firmwares' own preload floor
+	# (SAY_PRELOAD_MIN, 12000 bytes = 0.75 s at 8 kHz on both boards). Current
+	# firmware derives its preload from `total` alone (clamped to 2 s) and
+	# ignores this field; it is sent now so a firmware that reads it can start
+	# at the floor instead of waiting for a full two seconds of cushion.
+	my $preload = 12000;
 	my $flush = sub {
-		while (length($buf) >= 512) {
-			my $chunk = substr($buf, 0, 512, '');
-			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, audio => MIME::Base64::encode_base64($chunk, '') } });
+		while (length($buf) >= $part_bytes) {
+			my $chunk = substr($buf, 0, $part_bytes, '');
+			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, pre => $preload, audio => MIME::Base64::encode_base64($chunk, '') } });
 			$seq++;
 			$parts++;
 		}
@@ -1773,12 +1854,12 @@ sub watch_reply_stream {
 	});
 	if ($total) {
 		if (length $buf) {
-			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, audio => MIME::Base64::encode_base64($buf, '') } });
+			$send->({ type => 'say_audio', data => { seq => $seq, last => 0, rate => 8000, total => $estimate, pre => $preload, audio => MIME::Base64::encode_base64($buf, '') } });
 			$seq++;
 			$parts++;
 			$buf = '';
 		}
-		$send->({ type => 'say_audio', data => { seq => $seq, last => 1, rate => 8000, total => $estimate, audio => '' } });
+		$send->({ type => 'say_audio', data => { seq => $seq, last => 1, rate => 8000, total => $estimate, pre => $preload, audio => '' } });
 		my $streamed = $bt ? 1 : 0;
 		close $bt if $bt;
 		$log->info('voice: reply audio ' . $source . ' ' . $total . ' bytes in ' . $parts

@@ -41,19 +41,25 @@ sub embeddedAuthorizer($c) {
 get '/watch/reply_audio' => sub($c) {
 	# A WiFi device pulls the answer here instead of taking it in BLE parts. The
 	# id is the capability: 32 random characters, handed to the device on its
-	# authenticated BLE link, and the file is one-shot (deleted once the body is
-	# sent). Do not also require the Now Me pair here. Now Me rotates that pair on
-	# every push, and a device that missed a rotation still has a valid old one
-	# for only an hour; the reply fetch then answered 403 and the answer stayed
-	# silent on both the watch and the t-deck. The id is unguessable and this
-	# route serves nothing else, so possession of it is enough.
+	# authenticated BLE link. Do not also require the Now Me pair here. Now Me
+	# rotates that pair on every push, and a device that missed a rotation still
+	# has a valid old one for only an hour; the reply fetch then answered 403
+	# and the answer stayed silent on both the watch and the t-deck. The id is
+	# unguessable and this route serves nothing else, so possession of it is
+	# enough.
+	#
+	# The file is NOT deleted when the body is sent. Deleting on finish made a
+	# fetch that died mid-transfer (the watch's download timing out) lose the
+	# answer for good: the server had already chosen the WiFi road and sent no
+	# BLE parts behind it. Keeping the file for the sweep window below lets a
+	# re-fetch of the same id succeed; device_reply_wav removes reply files
+	# older than ten minutes on the next render, which bounds the grace.
 	my $id = $c->param('id') || '';
 	return $c->rendered(400) unless $id =~ /^[A-Za-z0-9]{16,40}$/;
 	my $path = &subs::home('~/.president/reply_' . $id . '.wav');
 	return $c->rendered(404) unless -s $path;
 	$c->res->headers->content_type('audio/wav');
 	$c->res->headers->header('Cache-Control' => 'no-store');
-	$c->on(finish => sub { unlink $path });
 	$c->res->content->asset(Mojo::Asset::File->new(path => $path));
 	$c->rendered(200);
 };
@@ -205,6 +211,16 @@ post '/watch/voice' => sub($c) {
 		require MIME::Base64;
 		$raw = MIME::Base64::decode_base64($b64) // '';
 	}
+	# The stream route bounds every chunk and session (Domain/Ai.pm
+	# voice_stream_chunk: 512 KB a chunk, 4 MB a session); the whole-clip POST
+	# had no bound at all, so one endless upload rode straight into memory and
+	# whisper. 4 MB of clip is generous (over two minutes at the watch's
+	# rates). Refuse it before ingest: the watch's own retry/BLE fallback then
+	# delivers the clip the bounded way instead of this one being swallowed.
+	if (length($raw) > 4 * 1024 * 1024) {
+		$log->info('voice: wifi clip too large (' . length($raw) . ' bytes); refused chip=' . ($chip_id // '-')) if $log;
+		return $c->rendered(413);
+	}
 	# The decisive arrival line: the bytes reached this route, in this mode, and
 	# what they look like (container/rate/non-zero samples). whisper's stock
 	# hallucination cannot tell "never arrived" from "arrived silent".
@@ -244,6 +260,11 @@ get '/watch/reply' => sub($c) {
 	# once and the rendered WAV id once, then the entry is cleared.
 	my $chip_id = $c->param('chip_id');
 	if (my $watch_settings = &embeddedAuthorizer($c)) {
+		# An authenticated poll from the device itself proves where it is on
+		# the LAN, even when its next clip arrives over BLE without an
+		# address: note it, so the reply decision can find the WiFi road
+		# (see device_wifi_proof in Domain/Say.pm).
+		&subs::device_wifi_proof_note($chip_id, $c->tx->remote_address);
 		$c->render(json => &subs::watch_pending_reply_take($chip_id));
 	}
 	else { $c->render(json => { ok => 0 }, status => 403); }

@@ -290,6 +290,19 @@ sub whisper_server_stop_orphans {
 sub whisper_server_wav {
 	my ($raw) = @_;
 	return '' unless defined $raw && length $raw;
+	# Already the exact WAV both servers read (16 kHz mono s16le PCM): hand it
+	# over as-is instead of paying an ffmpeg spawn to rewrite it. Anything
+	# else - the watch's IMA ADPCM clips, 8 kHz PCM, a webm - still converts.
+	# Header layout: audioFormat u16 LE at 20, channels at 22, rate u32 at 24,
+	# bits per sample u16 at 34.
+	if (length($raw) >= 44 && substr($raw, 0, 4) eq 'RIFF' && substr($raw, 8, 4) eq 'WAVE'
+		&& substr($raw, 12, 4) eq 'fmt '
+		&& unpack('v', substr($raw, 20, 2)) == 1
+		&& unpack('v', substr($raw, 22, 2)) == 1
+		&& unpack('V', substr($raw, 24, 4)) == 16000
+		&& unpack('v', substr($raw, 34, 2)) == 16) {
+		return $raw;
+	}
 	require IPC::Open3;
 	require Symbol;
 	my ($in, $out, $err);
@@ -320,6 +333,16 @@ sub whisper_server_transcribe {
 	# Ask for the warm server even though this request may fall back to the CLI
 	# while the model loads: the next clip is the one that finds it up.
 	&whisper_server_wanted(1);
+	# A cold machine (the first clip after ten quiet minutes) has no server
+	# listening yet, and the caller falls back to the one-shot CLI - which
+	# converts with its own ffmpeg. Converting here first only to fail the
+	# POST paid that ffmpeg twice on exactly the clips that already wait
+	# longest. A refused loopback connect answers at once; a listening-but-
+	# loading server still accepts, so this costs the warm path one connect.
+	require IO::Socket::INET;
+	my $probe = IO::Socket::INET->new(PeerAddr => '127.0.0.1', PeerPort => &whisper_server_port(), Proto => 'tcp', Timeout => 0.5);
+	return '' unless $probe;
+	close $probe;
 	my $ua = Mojo::UserAgent->new(connect_timeout => 2, inactivity_timeout => 30, request_timeout => 45);
 	my $wav = &whisper_server_wav($raw);
 	my $form = {

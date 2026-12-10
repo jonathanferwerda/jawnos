@@ -80,7 +80,9 @@ like($say, qr/device_reply_wav\(\$text\)[\s\S]{0,400}?watch_pending_reply_put\([
 
 my $watch = read_file("$root/perl/watch.pl");
 like($watch, qr/get '\/watch\/reply' =>/, 'the watch reply route exists');
-like($watch, qr/embeddedAuthorizer[\s\S]{0,200}?watch_pending_reply_take/,
+# the window covers the WiFi-proof note the poll now leaves between the
+# authorizer and the take (t/782): auth still comes first, the handing over last
+like($watch, qr/embeddedAuthorizer[\s\S]{0,600}?watch_pending_reply_take/,
 	'and is authorized like the clip route before it hands anything over');
 
 done_testing();
