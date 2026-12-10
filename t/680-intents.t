@@ -189,6 +189,12 @@ subs::db_query('delete from guide_turn');
 	is_deeply(help::media_intent_plan('what volume am I at?'),
 		{ action => 'app', app => 'sound', do => 'volume', final => 1 },
 		'...in the at shape too');
+	is_deeply(help::media_intent_plan('what was the last thing I watched in Music?'),
+		{ action => 'media', mode => 'last', final => 1 },
+		'the last watched thing reads the media last mode, not a surrender');
+	is_deeply(help::media_intent_plan('where am I?'),
+		{ action => 'travel', mode => 'where', when => 'now', final => 1 },
+		'where am I reads the travel where at now');
 }
 
 # ---- completion acknowledgments --------------------------------------------

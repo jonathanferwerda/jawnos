@@ -3182,6 +3182,39 @@ sub _data_plan_duration_followup {
 	return _data_plan_duration_say($plan, $display);
 }
 
+# Whether a last/next-time tail carries nothing beyond the verb, the
+# app or person it names, and filler words. A tail naming someone else
+# ("dorinda hoornweg emailed me", "seeing brian and carol") must not be
+# answered by a read that silently drops the extra name.
+sub _data_plan_tail_clean {
+	my ($tail, $allowed) = @_;
+	return 0 unless defined $tail && length $tail && ref $allowed eq 'ARRAY';
+	my %filler = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL, %DATA_PLAN_WRITE);
+	$filler{$_} = 1 for qw(
+		i me my we us our you your he she him her they them his hers their
+		to with from at on in for of last next recent lately today yesterday
+		tonight morning afternoon evening night am is are was were be been
+		being did do does have has had having start starts started starting
+		begin begins began begun beginning eat eats ate eaten eating
+		go goes went gone going get gets got gotten getting wake wakes
+		woke woken waking drink drinks drank drunk drinking take takes
+		took taken taking play plays played playing read reads reading
+		watch watches watched watching use uses used using work works
+		worked working sleep sleeps slept sleeping see sees saw seen
+		seeing meet meets met meeting call calls called calling talk talks
+		talked talking speak speaks spoke spoken speaking visit visits
+		visited visiting smoke smokes smoked smoking
+		see seeing meet meeting next upcoming coming
+	);
+	my %word = map { $_ => 1 } grep { length $_ } @{$allowed};
+	foreach my $token ( split /\s+/, $tail ) {
+		next unless length($token) > 1 && $token !~ /^\d+$/;
+		next if $word{$token} || $filler{$token};
+		return 0;
+	}
+	return 1;
+}
+
 # "when is/was the last time I <verb> <app>" and "when did I last <verb> <app>".
 # The latest past row is the answer; the timestamp is read in the house zone. An
 # app the house does not know is left to the model.
@@ -3205,30 +3238,8 @@ sub _data_plan_last_time {
 	# emailed me") names a person the app-only read would silently drop: the
 	# latest email overall is not the latest email from her. Leave those to
 	# the model, which can resolve the person.
-	{
-		my %filler = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL, %DATA_PLAN_WRITE);
-		$filler{$_} = 1 for qw(
-			i me my we us our you your he she him her they them his hers their
-			to with from at on in for of last recent lately today yesterday
-			tonight morning afternoon evening night am is are was were be been
-			being did do does have has had having start starts started starting
-			begin begins began begun beginning eat eats ate eaten eating
-			go goes went gone going get gets got gotten getting wake wakes
-			woke woken waking drink drinks drank drunk drinking take takes
-			took taken taking play plays played playing read reads reading
-			watch watches watched watching use uses used using work works
-			worked working sleep sleeps slept sleeping see sees saw seen
-			seeing meet meets met meeting call calls called calling talk talks
-			talked talking speak speaks spoke spoken speaking visit visits
-			visited visiting smoke smokes smoked smoking
-		);
-		my %app_word = map { $_ => 1 } grep { length $_ } split /_/, lc $app;
-		foreach my $token ( split /\s+/, $tail ) {
-			next unless length($token) > 1 && $token !~ /^\d+$/;
-			next if $app_word{$token} || $filler{$token};
-			return undef;
-		}
-	}
+	return undef unless _data_plan_tail_clean($tail,
+		[ grep { length $_ } split /_/, lc $app ]);
 	my $cols = _data_plan_columns('appointments');
 	return undef unless $cols->{'app'} && $cols->{'timestamp'};
 	my $now = eval { &subs::rightNow() };
@@ -3253,6 +3264,129 @@ sub _data_plan_last_time {
 	my $date = eval { &subs::clock_zone_text($ts, $zone, '%B %d, %Y') };
 	return undef unless defined $date && length $date;
 	return { action => 'say', text => "You last had $app on $date.", final => 1 };
+}
+
+# "how long until I see <person>", "when is my next <app>": the next future
+# row for that person or app, with the wait computed here in the house zone.
+# The model answered one of these by mental arithmetic and was ten hours out
+# ("3:00pm - just over five hours" for a 15-hour wait); a countdown is not
+# narration. A tail naming more than the resolved person/app stays with
+# the model (the _data_plan_tail_clean guard, as for last-time).
+sub _data_plan_next_time {
+	my ($norm) = @_;
+	my $tail;
+	if ($norm =~ /(?<![a-z0-9])how\s+long\s+(?:do\s+i\s+have\s+)?(?:until|til|till)\s+(.+)\z/
+		|| $norm =~ /(?<![a-z0-9])when\s+is\s+my\s+next\s+(.+)\z/
+		|| $norm =~ /(?<![a-z0-9])when\s+do\s+i\s+(?:next\s+)?(?:see|meet)\s+(.+)\z/) {
+		$tail = $1;
+	}
+	else {
+		return undef;
+	}
+	$tail =~ s/\s+\z//g;
+	$tail =~ s/\s+(?:please|now)$//;
+	$tail =~ s/^(?:seeing|see|meeting|meet|with|visit|visiting)\s+//;
+	return undef unless length $tail;
+	my ($app, $label, @allowed);
+	my $resolved = eval { &subs::guide_resolve_target($tail, kind => 'person') };
+	if (ref $resolved eq 'HASH' && $resolved->{'ok'} && ref $resolved->{'target'} eq 'HASH'
+		&& length($resolved->{'target'}->{'app'} // '')) {
+		$app = $resolved->{'target'}->{'app'};
+		$label = 'with ' . ($resolved->{'target'}->{'name'} || $tail);
+		@allowed = split /\s+/, lc $tail;
+	}
+	else {
+		$app = _data_plan_app_from_text($tail);
+		return undef unless defined $app && length $app;
+		my $spaced = lc $app;
+		$spaced =~ s/_/ /g;
+		$label = 'for ' . $spaced;
+		@allowed = grep { length $_ } split /_/, lc $app;
+	}
+	return undef unless _data_plan_tail_clean($tail, \@allowed);
+	my $cols = _data_plan_columns('appointments');
+	return undef unless $cols->{'app'} && $cols->{'timestamp'};
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $plan = {
+		table   => 'appointments',
+		metric  => 'rows',
+		filters => [ { column => 'app', op => '=', value => $app } ],
+		range   => { column => 'timestamp', from => $now },
+		order   => { column => 'timestamp', dir => 'asc' },
+		limit   => 1,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	if (!@{$rows} || ref $rows->[0] ne 'HASH') {
+		return { action => 'say', text => "You have nothing coming up $label.", final => 1 };
+	}
+	my $ts = $rows->[0]{'timestamp'};
+	return undef unless defined $ts && $ts =~ /^-?\d+$/ && $ts >= $now;
+	my $zone = eval { &subs::clock_zone_house() };
+	$zone = 'America/New_York' unless defined $zone && length $zone;
+	my $when = eval { &subs::clock_zone_text($ts, $zone, '%A, %B %d at %I:%M%P') };
+	return undef unless defined $when && length $when;
+	my $diff = $ts - $now;
+	my $wait;
+	if ($diff >= 48 * 3600 * 1000) {
+		$wait = 'in ' . int($diff / 86400000) . ' days';
+	}
+	elsif ($diff >= 3600 * 1000) {
+		$wait = 'in ' . _data_plan_duration_text($diff);
+	}
+	else {
+		$wait = 'in ' . int(($diff + 59999) / 60000) . ' minutes';
+	}
+	return { action => 'say', text => "Your next appointment $label is $when, $wait.", final => 1 };
+}
+
+# A period summary ("summarize this week"): the day rollup summed per app,
+# said as the top activities. The model hand-built data plans for this and
+# every one was refused; the planner builds the grouped plan itself.
+sub _data_plan_summary_say {
+	my ($period, $from, $to) = @_;
+	my $cols = _data_plan_columns('appointments_daily');
+	return undef unless $cols->{'day'} && $cols->{'app'} && $cols->{'total_ms'};
+	my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
+	my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
+	$day_from = $from unless defined $day_from;
+	$day_to = $to unless defined $day_to;
+	my $plan = {
+		table   => 'appointments_daily',
+		metric  => 'sum',
+		column  => 'total_ms',
+		group   => ['app'],
+		range   => { column => 'day', from => $day_from, to => $day_to },
+		order   => { column => 'sum_total_ms', dir => 'desc' },
+		limit   => 5,
+	};
+	my $r = eval { &subs::data_query_run($plan) };
+	return undef unless ref $r eq 'HASH' && $r->{'ok'};
+	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
+	my $phrase = (defined $period->{'display'} && length $period->{'display'})
+		? $period->{'display'} : ($period->{'phrase'} // 'that period');
+	my @parts;
+	foreach my $row (@{$rows}) {
+		next unless ref $row eq 'HASH';
+		my $ms = $row->{'sum_total_ms'};
+		next unless defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
+		my $app = $row->{'app'} // '';
+		$app =~ s/_/ /g;
+		next unless length $app;
+		push @parts, $app . ' (' . _data_plan_duration_text($ms) . ')';
+		last if @parts >= 5;
+	}
+	unless (@parts) {
+		return { action => 'say', text => 'Nothing is logged for ' . $phrase . '.', final => 1 };
+	}
+	my $lead = ucfirst $phrase;
+	return {
+		action => 'say', final => 1,
+		text => $lead . ' you spent most time on ' . $parts[0]
+			. (@parts > 1 ? ', then ' . join(', ', @parts[1 .. $#parts]) : '') . '.',
+	};
 }
 
 # "how many <noun> <period>" where the noun is an appointment app (singular,
@@ -3329,6 +3463,18 @@ sub media_intent_plan {
 	# "volume". Answer the clear shapes here instead.
 	my $volume = _volume_intent_plan($norm);
 	return $volume if $volume;
+	# "where am I (now)?": the travel read at the current moment - answered
+	# as a continuation of the previous question once ("Which app tracked
+	# your Twirl score?") because no intent claimed it.
+	if ($norm =~ /\Awhere am i(?: now)?\z/) {
+		return { action => 'travel', mode => 'where', when => 'now', final => 1 };
+	}
+	# "what was the last thing I watched in Music?": the media last read, not
+	# a surrender ("I don't have a record") or a repeat of the last answer.
+	if ($norm =~ /(?<![a-z0-9])(?:last|latest)\s+(?:thing\s+)?(?:i\s+)?(?:watched|played|heard|listened\s+to)\b.*\bmusic\b/
+		|| $norm =~ /\bmusic\b.*\b(?:last|latest)\s+(?:thing\s+)?(?:i\s+)?(?:watched|played|heard)\b/) {
+		return { action => 'media', mode => 'last', final => 1 };
+	}
 	my $transport = _media_transport_intent($norm);
 	return $transport if $transport;
 	my $seek = _media_seek_intent($norm, $question);
@@ -4090,6 +4236,8 @@ sub data_plan_question {
 	# reads one row; a since-an-event span reads the raw log from that instant.
 	my $last = _data_plan_last_time($norm);
 	return $last if ref $last eq 'HASH';
+	my $next = _data_plan_next_time($norm);
+	return $next if ref $next eq 'HASH';
 	my $since = _data_plan_duration_since($norm, $window_app);
 	return $since if ref $since eq 'HASH';
 	# A bare "since <event>?" is the previous line's app asked again with a new
@@ -4108,6 +4256,14 @@ sub data_plan_question {
 	$text =~ s/(?<![a-z0-9])\Q$period->{'phrase'}\E(?![a-z0-9])/ /;
 	$text =~ s/\s+/ /g;
 	$text =~ s/^\s+|\s+$//g;
+
+	# "summarize this week / today / this month": the day rollup grouped
+	# per app, said server-side. The model hand-built these data plans
+	# and every one was refused by the executor.
+	if ($norm =~ /(?<![a-z0-9])summar(?:ize|ise|y)\b/) {
+		my $summary = _data_plan_summary_say($period, $from, $to);
+		return $summary if ref $summary eq 'HASH';
+	}
 
 	if (_data_plan_time_question($text)) {
 		my $plan = _data_plan_duration($text, $from, $to, $window_app);

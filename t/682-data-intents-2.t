@@ -96,9 +96,20 @@ sub fake_query {
 	$LAST_QUERY_PLAN = $plan;
 	my $table = $plan->{'table'} // '';
 	my $metric = $plan->{'metric'} // '';
+	if ($table eq 'appointments_daily' && ref $plan->{'group'} eq 'ARRAY' && @{$plan->{'group'}}) {
+		return { ok => 1, columns => ['app', 'sum_total_ms'], rows => [
+			{ app => 'programming', sum_total_ms => 334620000 },
+			{ app => 'music', sum_total_ms => 36000000 },
+		], row_count => 2 };
+	}
 	if ($table eq 'appointments' && $metric eq 'rows') {
 		my ($app) = map { $_->{'value'} } grep { ($_->{'column'} // '') eq 'app' } @{ $plan->{'filters'} || [] };
-		my $stamp = ($app // '') eq 'dinner' ? ts(2026, 12, 5, 18, 0, 0) : ts(2026, 12, 3, 9, 0, 0);
+		my $asc = (($plan->{'order'} || {})->{'dir'} // '') eq 'asc';
+		my $stamp = $asc ? ts(2026, 12, 20, 15, 0, 0)
+			: (($app // '') eq 'dinner' ? ts(2026, 12, 5, 18, 0, 0) : ts(2026, 12, 3, 9, 0, 0));
+		if (defined $plan->{'range'} && defined $plan->{'range'}{'from'} && $stamp < $plan->{'range'}{'from'}) {
+			return { ok => 1, columns => ['app', 'timestamp', 'stop_timestamp'], rows => [], row_count => 0 };
+		}
 		my %row = (app => $app, timestamp => $stamp);
 		$row{'stop_timestamp'} = ts(2026, 12, 5, 18, 30, 0) if ($app // '') eq 'dinner';
 		return { ok => 1, columns => [ 'app', 'timestamp', 'stop_timestamp' ], rows => [ \%row ], row_count => 1 };
@@ -142,6 +153,12 @@ sub plan {
 	};
 	local *subs::appointment_names = sub {
 		return { music => 1, programming => 1, cigarette => 1, vape => 1, dinner => 1, walk => 1 };
+	};
+	local *subs::guide_resolve_target = sub {
+		my ($text) = @_;
+		return { ok => 1, target => { app => 'brian_coulbeck', name => 'Brian Coulbeck' } }
+			if lc($text // '') eq 'brian';
+		return { ok => 0, reason => 'none' };
 	};
 	local *subs::guide_aka_read = sub { {} };
 	local *subs::guide_aliases_read = sub { {} };
@@ -260,6 +277,32 @@ is(plan('when is the last time dorinda hoornweg smoked a cigarette?'), undef,
 	my $got = plan('when was the last cigarette?');
 	is($got && $got->{'text'}, 'You last had cigarette on December 03, 2026.',
 		'the bare "when was the last <app>" shape reads the same row');
+}
+
+# ---- the next time -------------------------------------------------------------
+{
+	my $got = plan('how long do I have til seeing Brian?');
+	is($got && $got->{'action'}, 'say', 'the next-appointment count is a said answer');
+	like($got && $got->{'text'}, qr/^Your next appointment with Brian Coulbeck is /,
+		'...naming the person it resolved');
+	like($got && $got->{'text'}, qr/in 14 days\.$/,
+		'...with the wait computed (Dec 6 noon to Dec 20 3pm)');
+	is($LAST_QUERY_PLAN->{'order'}{'dir'}, 'asc', 'the next read is soonest first');
+}
+{
+	my $got = plan('when is my next dinner?');
+	like($got && $got->{'text'}, qr/^Your next appointment for dinner is /, 'an app tail reads by app');
+}
+is(plan('how long until I see Brian and Carol?'), undef,
+	'a tail naming two people stays with the model');
+
+# ---- a period summary ------------------------------------------------------------
+{
+	my $got = plan('how would you summarize this week?');
+	is($got && $got->{'action'}, 'say', 'a summary is a said answer, not four failed data plans');
+	is($got && $got->{'text'},
+		'This week you spent most time on programming (92h 57m), then music (10h 0m).',
+		'the week grouped per app from the day rollup');
 }
 
 # ---- a span: the whole-day rollup and a since-event raw read ---------------
