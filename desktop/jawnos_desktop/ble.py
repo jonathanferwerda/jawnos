@@ -50,6 +50,7 @@ blocking ``time.sleep`` loop, so a large send on one link cannot stall another.
 
 import argparse
 import json
+import math
 import os
 import re
 import socket
@@ -122,8 +123,36 @@ MAX_LINKS = _max_links()
 CONNECT_AFTER_DISCOVERY_MS = 400
 # A multi-part write yields to the GLib loop between parts. The old code slept
 # 15 ms inside the write, which blocked every other link for the duration of a
-# large room push.
-TX_PART_INTERVAL_MS = 15
+# large room push; the GLib pump kept that 15 ms as a fixed per-part delay,
+# which capped a link at one part per 15 ms whatever the part size (~33 KB/s
+# at MTU 512, ~1.2 KB/s at MTU 23 -- a 30 s voice reply took ~28 s on the wire).
+# Pacing is by bytes instead: each part budgets len/TX_BYTES_PER_SEC seconds
+# from when its write started (the D-Bus write time counts towards the budget,
+# so the GLib loop is never asked to spin), with a one-part burst after an idle
+# gap and TX_MIN_PART_INTERVAL_MS as the floor so a small-MTU link does not
+# busy-wait the loop. 120 KB/s sustained is several times the old ceiling at
+# MTU 512 while still leaving BlueZ and the peripheral a bounded queue: writes
+# are Write Without Response, so anything overrunning the air capacity queues
+# in bluetoothd/the controller instead of backing off, and a part the
+# peripheral drops holes the stream, which its reassembly rejects whole (the
+# caller then falls back) rather than playing corrupt audio.
+TX_BYTES_PER_SEC = 120000
+TX_MIN_PART_INTERVAL_MS = 2
+
+
+def tx_part_step_s(part_len):
+    """Seconds one framed part of *part_len* bytes budgets before the next."""
+    return max(part_len / TX_BYTES_PER_SEC, TX_MIN_PART_INTERVAL_MS / 1000.0)
+
+
+def tx_next_due(prev_due, started_at, part_len):
+    """When the next part may start, given this part started at *started_at*.
+
+    Both times are ``time.monotonic()`` seconds. The budget runs from the
+    later of the previous due time and this write's start, so a slow write
+    shortens the following wait instead of adding to it, and an idle gap
+    earns no burst beyond the one part already in hand."""
+    return max(prev_due, started_at) + tx_part_step_s(part_len)
 # A send aimed at a link that is not up yet is queued, but only briefly: the
 # caller (usually the tree's retry tick) gets a clear "not connected" if the
 # link never comes up.
@@ -354,6 +383,10 @@ class Link(object):
         self.tx_parts = []
         self.tx_index = 0
         self.tx_item = None
+        # monotonic(): the next framed part may not start before this time
+        # (see tx_next_due). 0.0 is long past, so a fresh link's first part
+        # goes at once.
+        self.tx_due_at = 0.0
 
     def connected(self):
         return bool(self.write_char and self.device_path)
@@ -1156,8 +1189,18 @@ class Bridge(object):
             link.tx_parts = []
             link.tx_index = 0
             return False
+        # Byte-rate pacing (see TX_BYTES_PER_SEC): a part does not start
+        # before the time the previous part budgeted. This also spaces the
+        # first part of the next queued message behind the last part of the
+        # one before it, so the rate holds across message boundaries.
+        wait = link.tx_due_at - time.monotonic()
+        if wait > 0:
+            GLib.timeout_add(max(1, math.ceil(wait * 1000)), self._pump_step, link)
+            return False
+        part = link.tx_parts[link.tx_index]
+        started_at = time.monotonic()
         try:
-            self._write_part(link, link.tx_parts[link.tx_index])
+            self._write_part(link, part)
         except dbus.exceptions.DBusException as exc:
             link.tx_active = False
             link.tx_item = None
@@ -1166,9 +1209,11 @@ class Bridge(object):
             self.emit_error("write: %s" % exc, mac=link.mac)
             GLib.idle_add(self._pump_tx, link)
             return False
+        link.tx_due_at = tx_next_due(link.tx_due_at, started_at, len(part))
         link.tx_index += 1
         if link.tx_index < len(link.tx_parts):
-            GLib.timeout_add(TX_PART_INTERVAL_MS, self._pump_step, link)
+            wait_ms = max(1, math.ceil((link.tx_due_at - time.monotonic()) * 1000))
+            GLib.timeout_add(wait_ms, self._pump_step, link)
             return False
         item = link.tx_item
         link.tx_active = False
