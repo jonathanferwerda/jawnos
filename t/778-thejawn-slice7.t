@@ -87,6 +87,7 @@ for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_
 }
 like($face_ep, qr/data-accessory="tie"/, 'the rig carries the tie accessory');
 like($face_js, qr/THEJAWN_OUTFIT_ACCESSORIES\[outfit\]/, 'the apply step wears an outfit\'s accessory');
+like($face_js, qr/opts\.gaze/, 'the apply step honours a caller gaze');
 like($companion, qr/thejawnOutfitForDay\(thejawnDayIndex\(\)\)/, 'the desktop companion wears the day outfit');
 like($editorjs, qr/thejawnOutfitToday\(\)/, 'the Guide faces wear the day outfit');
 like($editorjs, qr/#health_guide_room_face svg/, 'the room face is mounted by the editor');
@@ -136,6 +137,7 @@ eq(sandbox.thejawnOutfitForDay(4), 'scarf', 'day 4 is the scarf');
 eq(sandbox.thejawnOutfitForDay(-1), 'cowboy_hat', 'a negative day wraps from the end');
 eq(sandbox.thejawnOutfitForDay('junk'), 'plain', 'a junk day falls back to plain');
 check(sandbox.THEJAWN_OUTFITS.indexOf(sandbox.thejawnOutfitToday()) >= 0, 'today outfit is in the pool');
+check(sandbox.THEJAWN_FACE_PRESETS && sandbox.THEJAWN_FACE_PRESETS.annoyed, 'the annoyed mood is a preset');
 eq(sandbox.thejawnOutfitForDay(5), 'suit', 'day 5 is the suit');
 eq(sandbox.thejawnOutfitForDay(6), 'jeans', 'day 6 is the jeans');
 eq(sandbox.thejawnOutfitForDay(7), 'leather_jacket', 'day 7 is the leather jacket');

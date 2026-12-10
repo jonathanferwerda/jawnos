@@ -579,6 +579,9 @@ portrait keeps the doctor. The suit brings a tie. No stored state — the day nu
 **His room.** The Guide pill's stage no longer draws the body outline: a large Jawn stands in
 the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,
 night window, lamp, rug, clothesline and watch props from the screensaver's own prop lists).
+On the desktop his eyes follow the pointer; a rapid shake over him draws a moment of annoyance,
+and a window that opens or moves onto him sends him to the nearest clear spot, or the quietest
+one when the desktop is full.
 The figure rests hidden, geometry intact, and returns on every other pill.
 
 ### Slice 8 — he keeps himself informed, and occasionally speaks first

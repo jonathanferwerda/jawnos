@@ -79,6 +79,12 @@ var THEJAWN_FACE_PRESETS = {
 		posture: -0.3, tilt: -8, mouthAperture: 0.04, mouthCurve: -0.35,
 		gaze: { x: -0.55, y: 0.20 }, pupil: 0.65, colorTemperature: -0.35,
 		browRaise: 0.00, lidDroop: 0.15
+	},
+	annoyed: {
+		valence: -0.55, arousal: 0.65, openness: 0.20, attention: 0.95,
+		posture: -0.1, tilt: -4, mouthAperture: 0.10, mouthCurve: -0.75,
+		gaze: { x: 0.0, y: 0.0 }, pupil: 0.75, colorTemperature: -0.20,
+		browRaise: 0.00, lidDroop: 0.00
 	}
 };
 
@@ -266,6 +272,11 @@ function thejawnFaceApply(svg, params, opts) {
 
 	var gazeX = params.gaze ? params.gaze.x : 0;
 	var gazeY = params.gaze ? params.gaze.y : 0;
+	if (opts.gaze) {
+		var gx = Number(opts.gaze.x), gy = Number(opts.gaze.y);
+		if (isFinite(gx)) { gazeX = thejawnFaceClamp(gx, -1, 1); }
+		if (isFinite(gy)) { gazeY = thejawnFaceClamp(gy, -1, 1); }
+	}
 	var pupilR = 4.5 * (Number(params.pupil) || 1);
 	var lidY = -34 + (Number(params.lidDroop) || 0) * 14 + (Number(params.blink) || 0) * 34;
 	var sides = ['left', 'right'];

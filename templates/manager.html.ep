@@ -158,6 +158,7 @@
 	<style>
 	#thejawn_companion { cursor: var(--jawnos-cursor-grab, grab); touch-action: none; user-select: none; -webkit-user-select: none; }
 	#thejawn_companion.thejawn_companion_dragging { cursor: var(--jawnos-cursor-grabbing, grabbing); }
+	#thejawn_companion.thejawn_companion_moving { transition: left .28s ease, top .28s ease; }
 	#thejawn_companion svg { display: block; width: 100%; height: 100%; pointer-events: none; }
 	/* His speech bubble: the unprompted line, with quick replies. It rides
 	   above the face and never starts a drag. */

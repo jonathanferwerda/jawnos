@@ -6,8 +6,11 @@
 #            drag that remembers its spot in the panels store and never
 #            counts as a click, a click/Enter that toggles his speech
 #            bubble, and a double-click that opens the existing Guide
-#            associate (slice 9). Plus the audit fix it shipped with: more than
-#            one example pair now reaches the persona block.
+#            associate (slice 9), and the living-desktop manners: the eyes follow
+#            the pointer, a rapid shake draws a moment of annoyance, and a window
+#            that covers him sends him to the nearest free spot (or the quietest
+#            one when the desktop is full). Plus the audit fix it shipped with:
+#            more than one example pair now reaches the persona block.
 
 use strict;
 use warnings;
@@ -63,6 +66,15 @@ like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the d
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
 like($companion, qr/mouseenter.*curious/s, 'a hover lifts him to curious');
+like($companion, qr/^function thejawnCompanionAvoidSpot\s*\(/m, 'the window-avoidance picker is top-level');
+like($companion, qr/^function thejawnCompanionGaze\s*\(/m, 'the pointer gaze helper is top-level');
+like($companion, qr/^function thejawnCompanionIsRapid\s*\(/m, 'the rapid-shake test is top-level');
+like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer tracker is top-level');
+like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
+like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts with him');
+like($companion, qr/querySelectorAll\('\.wind'\)/, 'the avoidance reads the shell windows');
+like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
+like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
 
 # --- the pure helpers, driven in node like the face rig ---------------------
@@ -113,6 +125,22 @@ check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 9, y: 0 }) === true, 'n
 check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 6, y: 6 }) === true, 'a diagonal past the threshold is a drag');
 check(sandbox.thejawnCompanionMoved({ x: 5, y: 5 }, { x: 5, y: 5 }) === false, 'no travel is a tap');
 check(sandbox.thejawnCompanionMoved(null, null) === false, 'missing points do not throw');
+
+/* the room reader: free spots, the quiet fallback, the pointer aim */
+check(sandbox.thejawnCompanionOverlaps({left:0,top:0,right:10,bottom:10},{left:5,top:5,right:20,bottom:20},0) === true, 'overlapping boxes overlap');
+check(sandbox.thejawnCompanionOverlaps({left:0,top:0,right:10,bottom:10},{left:20,top:0,right:30,bottom:10},0) === false, 'separate boxes do not');
+check(sandbox.thejawnCompanionGap({left:0,top:0,right:10,bottom:10},{left:14,top:0,right:20,bottom:10}) === 4, 'the gap is the space between boxes');
+var spot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:700,top:400}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[{left:680,top:380,right:790,bottom:500}] });
+check(spot && spot.free === true, 'a free spot is found when a window covers him');
+check(!(spot.left < 790 && spot.left + 72 > 680 && spot.top < 500 && spot.top + 86 > 380), 'the free spot clears the window');
+check(spot.distance < 200, 'the free spot is near where he stood');
+var quietAct = { cols:4, rows:3, values:[10,10,0,10,10,10,10,10,10,10,10,10] };
+var quiet = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[{left:0,top:0,right:800,bottom:600}], activity: quietAct });
+check(quiet && quiet.free === false && quiet.activity === 0, 'a full desktop takes the quietest cell');
+var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);
+check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
+check(sandbox.thejawnCompanionIsRapid(30, 0, 10) === true, 'a fast sample is a shake');
+check(sandbox.thejawnCompanionIsRapid(3, 0, 10) === false, 'a slow sample is not');
 
 if (bad.length) {
 	console.log(bad.join('\n'));
