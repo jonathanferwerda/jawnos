@@ -264,8 +264,19 @@
 	#office .office_file_meta { font-size: 11px; opacity: .66; }
 	#office .office_empty { font-size: 12px; opacity: .66; }
 	@media (max-width: 760px) {
+		#office { padding: 6px; gap: 6px; }
 		#office .office_body { flex-direction: column; }
-		#office .office_side { flex: 0 0 auto; max-height: 34%; border-left: 0; border-top: 1px solid var(--line); padding: 6px 0 0; }
+		#office.files_open .office_side { width: min(300px, 94vw); right: 4px; top: 52px; max-height: 62%; }
+		#office .office_selected { flex-wrap: wrap; }
+		#office .office_ribbon { flex-wrap: nowrap; overflow-x: auto; padding: 4px; }
+		#office .office_ribbon button { flex: 0 0 auto; font-size: 0; padding: 7px 9px; }
+		#office .office_ribbon_icon { margin-right: 0; height: 18px; width: 18px; }
+		#office select.office_saved_open { flex: 0 0 auto; max-width: 36vw; }
+		#office .office_slides_body { padding: 6px; gap: 6px; }
+		#office .office_slides_rail { flex-basis: 104px; }
+		#office .office_slides_chart_editor { overflow-x: auto; }
+		#office .office_grid_col_handle { width: 16px; }
+		#office .office_slides_delete_shape, #office .office_slides_move_handle, #office .office_slides_resize_handle { padding: 4px 8px; }
 	}
 </style>
 	<div class="office_ribbon" role="toolbar" aria-label="<%= &subs::ui('Office') %>">

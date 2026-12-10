@@ -219,6 +219,8 @@ like( $template, qr/id="office_new"/, 'the ribbon has a New button' );
 like( $template, qr/id="office_saved_open"/, 'the ribbon has the Saved documents picker' );
 like( $template, qr/id="office_save"/, 'the ribbon has a Save button' );
 like( $template, qr/data-start-surface=/, 'the window carries where to start' );
+like( $template, qr/\@media \(max-width: 760px\)/, 'the window has a narrow/phone layout' );
+like( $template, qr/office_ribbon \{ flex-wrap: nowrap/, 'the ribbon scrolls sideways on a narrow window instead of wrapping' );
 
 # --- the client draws locally, with no write path ---------------------------
 my $js = js_source('public/js/manager/office.js');

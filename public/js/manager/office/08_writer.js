@@ -814,6 +814,173 @@ $(document).on('focusout', '#office_writer_mount [contenteditable="true"]', func
 	if (officeWriterEditing && officeWriterEditing.el === this) { officeWriterCommitActive(); }
 });
 
+// --- Enter: split the block at the caret ---------------------------------------
+// Enter makes a new block (a heading's continuation becomes a paragraph, a
+// list item splits in two, an empty item outdents or leaves the list);
+// Shift+Enter keeps the browser's in-block line break. The caret lands at
+// the start of the new block/item.
+
+function officeWriterLocateBlock(id) {
+	var state = officeWriterEdit;
+	if (!state || !state.model || id === null || id === undefined || id === '') { return null; }
+	var search = function(blocks) {
+		if (!Array.isArray(blocks)) { return null; }
+		for (var i = 0; i < blocks.length; i++) {
+			var block = blocks[i];
+			if (!block || typeof block !== 'object') { continue; }
+			if (block.id !== undefined && block.id !== null && String(block.id) === String(id)) {
+				return { block: block, container: blocks, index: i };
+			}
+			if (block.type === 'table' && Array.isArray(block.rows)) {
+				for (var r = 0; r < block.rows.length; r++) {
+					var row = block.rows[r];
+					if (!Array.isArray(row)) { continue; }
+					for (var c = 0; c < row.length; c++) {
+						var cell = row[c];
+						if (cell && Array.isArray(cell.blocks)) {
+							var found = search(cell.blocks);
+							if (found) { return found; }
+						}
+						else if (Array.isArray(cell)) {
+							var foundArr = search(cell);
+							if (foundArr) { return foundArr; }
+						}
+					}
+				}
+			}
+		}
+		return null;
+	};
+	var roots = [state.model.blocks, state.model.header, state.model.footer];
+	for (var k = 0; k < roots.length; k++) {
+		var hit = search(roots[k]);
+		if (hit) { return hit; }
+	}
+	return null;
+}
+
+function officeWriterNextBlockId() {
+	var state = officeWriterEdit;
+	var max = 0;
+	var scan = function(blocks) {
+		if (!Array.isArray(blocks)) { return; }
+		blocks.forEach(function(block) {
+			if (!block || typeof block !== 'object') { return; }
+			var m = /^b(\d+)$/.exec(String(block.id || ''));
+			if (m) { max = Math.max(max, parseInt(m[1], 10) || 0); }
+			if (block.type === 'table' && Array.isArray(block.rows)) {
+				block.rows.forEach(function(row) {
+					if (!Array.isArray(row)) { return; }
+					row.forEach(function(cell) {
+						if (cell && Array.isArray(cell.blocks)) { scan(cell.blocks); }
+						else if (Array.isArray(cell)) { scan(cell); }
+					});
+				});
+			}
+		});
+	};
+	if (state && state.model) {
+		scan(state.model.blocks);
+		scan(state.model.header);
+		scan(state.model.footer);
+	}
+	return 'b' + (max + 1);
+}
+
+function officeWriterCaretOffset(el) {
+	try {
+		var sel = window.getSelection();
+		if (!sel || !sel.rangeCount) { return null; }
+		var range = sel.getRangeAt(0);
+		if (!el.contains(range.startContainer)) { return null; }
+		var pre = document.createRange();
+		pre.setStart(el, 0);
+		pre.setEnd(range.startContainer, range.startOffset);
+		return pre.toString().length;
+	}
+	catch (e) { return null; }
+}
+
+function officeWriterMoveCaretToStart(el) {
+	if (!el) { return; }
+	try {
+		el.focus();
+		var range = document.createRange();
+		range.selectNodeContents(el);
+		range.collapse(true);
+		var selection = window.getSelection();
+		if (selection) {
+			selection.removeAllRanges();
+			selection.addRange(range);
+		}
+	}
+	catch (e) {}
+}
+
+function officeWriterEnter() {
+	var ed = officeWriterEditing;
+	if (!ed || !ed.el) { return; }
+	var offset = officeWriterCaretOffset(ed.el);
+	var blockId = ed.blockId;
+	var itemIndex = ed.itemIndex;
+	officeWriterCommitActive();
+	var state = officeWriterEdit;
+	if (!state || !state.model) { return; }
+	var loc = officeWriterLocateBlock(blockId);
+	if (!loc) { return; }
+	var block = loc.block;
+	var beginAt = function(el) {
+		if (el) {
+			officeWriterBeginEdit(el);
+			officeWriterMoveCaretToStart(el);
+		}
+	};
+	var findEditable = function(selector) {
+		return document.querySelector('#office_writer_mount ' + selector);
+	};
+	if (block.type === 'list' && itemIndex >= 0 && Array.isArray(block.items) && block.items[itemIndex]) {
+		var item = block.items[itemIndex];
+		var parts = officeDocxSplitRuns(item.runs || [], offset === null ? 0 : offset);
+		var leftEmpty = !parts.left.some(function(r) { return r.t; });
+		var rightEmpty = !parts.right.some(function(r) { return r.t; });
+		if (leftEmpty && rightEmpty) {
+			if ((Number(item.level) || 0) > 0) {
+				item.level = (Number(item.level) || 0) - 1;
+				officeWriterMarkDirty();
+				officeWriterRender();
+				beginAt(findEditable('[data-block-id="' + blockId + '"][data-item-index="' + itemIndex + '"]'));
+				return;
+			}
+			block.type = 'p';
+			block.runs = [];
+			delete block.items;
+			delete block.ordered;
+			officeWriterMarkDirty();
+			officeWriterRender();
+			beginAt(findEditable('[data-block-id="' + blockId + '"][data-editable="1"]'));
+			return;
+		}
+		item.runs = parts.left;
+		block.items.splice(itemIndex + 1, 0, { level: item.level || 0, runs: parts.right });
+		officeWriterMarkDirty();
+		officeWriterRender();
+		beginAt(findEditable('[data-block-id="' + blockId + '"][data-item-index="' + (itemIndex + 1) + '"]'));
+		return;
+	}
+	if (block.type === 'list' || block.type === 'table' || block.type === 'image' ||
+			block.type === 'break' || block.type === 'placeholder') {
+		return;
+	}
+	var splitParts = officeDocxSplitRuns(block.runs || [], offset === null ? 0 : offset);
+	block.runs = splitParts.left;
+	var newType = /^h[1-6]$/.test(String(block.type || '')) ? 'p' : (block.type || 'p');
+	var newBlock = { id: officeWriterNextBlockId(), type: newType, runs: splitParts.right };
+	loc.container.splice(loc.index + 1, 0, newBlock);
+	officeWriterMarkDirty();
+	officeWriterRender();
+	beginAt(findEditable('[data-block-id="' + newBlock.id + '"][data-editable="1"]'));
+}
+
 $(document).on('keydown', '#office_writer_mount [contenteditable="true"]', function(e) {
 	if (e.key === 'Escape' || e.keyCode === 27) {
 		e.preventDefault();
@@ -822,12 +989,11 @@ $(document).on('keydown', '#office_writer_mount [contenteditable="true"]', funct
 		return;
 	}
 	if (e.key === 'Enter' || e.keyCode === 13) {
+		// Shift+Enter keeps the browser's in-block line break; plain Enter
+		// splits the block at the caret and starts a new one.
+		if (e.shiftKey) { return; }
 		e.preventDefault();
-		var current = this;
-		officeWriterCommitActive();
-		var editables = $('#office_writer_mount [data-editable="1"]').toArray();
-		var idx = editables.indexOf(current);
-		if (idx >= 0 && idx + 1 < editables.length) { officeWriterBeginEdit(editables[idx + 1]); }
+		officeWriterEnter();
 	}
 });
 

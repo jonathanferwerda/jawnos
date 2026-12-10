@@ -187,6 +187,23 @@ async function main() {
 			for (var k = 0; k < back.model.blocks.length; k++) { if (back.model.blocks[k].type === 'table') t2 = back.model.blocks[k]; }
 			ok(!!t2, 'the table round-trips');
 		}
+		// Enter split: runs divide at the caret with formatting kept per segment
+		var runs = [ { t: 'Hello ' }, { t: 'bold', b: true }, { t: ' world' } ];
+		var mid = ctx.officeDocxSplitRuns(runs, 8);
+		eq(mid.left.map(function (r) { return r.t; }).join(''), 'Hello bo', 'split left keeps text before the caret');
+		eq(mid.right.map(function (r) { return r.t; }).join(''), 'ld world', 'split right keeps the rest');
+		ok(mid.left[1] && mid.left[1].b === true && mid.left[1].t === 'bo', 'the bold run splits inside its formatting');
+		ok(mid.right[0] && mid.right[0].b === true && mid.right[0].t === 'ld', 'and the continuation stays bold');
+		var atStart = ctx.officeDocxSplitRuns(runs, 0);
+		eq(atStart.left.length, 0, 'split at 0 leaves an empty left');
+		eq(atStart.right.map(function (r) { return r.t; }).join(''), 'Hello bold world', 'and everything on the right');
+		var atEnd = ctx.officeDocxSplitRuns(runs, 999);
+		eq(atEnd.right.length, 0, 'split past the end leaves an empty right');
+		eq(atEnd.left.map(function (r) { return r.t; }).join(''), 'Hello bold world', 'and everything on the left');
+		var merged = ctx.officeDocxSplitRuns([ { t: 'ab', b: true }, { t: 'cd', b: true } ], 3);
+		eq(merged.left.length, 1, 'adjacent equal runs merge back together');
+		eq(merged.left[0].t, 'abc', 'with their text joined');
+
 		console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 		process.exit(fail ? 1 : 0);
 	});

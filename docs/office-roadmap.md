@@ -757,7 +757,17 @@ in both surfaces. Ctrl+wheel/trackpad-pinch zooms the Writer page and the slide 
 row/column extension with a minimum clickable grid (a trimmed save no longer strands mouse
 users in column A), pointer drag range selection (Shift+arrows too) with range copy/cut/paste/
 delete, touch long-press cell menu, and right-click while editing (the menu handler also
-accepts the editor overlay). Still open in Phase 4: pie/scatter charts and group shapes.
+accepts the editor overlay).
+
+**Phone layout and Writer Enter slice (2026-12-10).** Under 760px the ribbon becomes a
+single sideways-scrolling row of icon-only buttons, the Files panel caps to the viewport
+width, the slide rail narrows, chart-data panels scroll sideways, and sheet column grips
+widen for thumbs — Office is now usable in a phone-width window, not just a squeezed desktop
+one. Writer Enter now splits the block at the caret (new paragraph; a heading continues as a
+paragraph; list items split, an empty item outdents or leaves the list) via a pure
+`officeDocxSplitRuns` helper, with Shift+Enter keeping the in-block line break; previously
+Enter only moved the caret to the next existing block, so a document could not grow by typing.
+Still open in Phase 4: pie/scatter charts and group shapes.
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is

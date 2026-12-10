@@ -693,6 +693,49 @@ function officeDocxRunFormat(runNode) {
 	return fmt;
 }
 
+// Split a run list at a character offset (Writer Enter): left keeps the
+// text before the caret, right the rest, formatting preserved per segment
+// and adjacent equal-flag segments merged. Pure, host-free.
+function officeDocxSplitRuns(runs, offset) {
+	var list = Array.isArray(runs) ? runs : [];
+	var total = 0;
+	list.forEach(function(run) { total += String((run && run.t) || '').length; });
+	var cut = Math.max(0, Math.min(Math.floor(Number(offset) || 0), total));
+	var pushSeg = function(out, run, text) {
+		if (!text) { return; }
+		var seg = { t: text };
+		['b', 'i', 'u', 's', 'sup', 'sub', 'link'].forEach(function(key) {
+			if (run && run[key]) { seg[key] = run[key]; }
+		});
+		var last = out.length ? out[out.length - 1] : null;
+		if (last &&
+				!!last.b == !!seg.b && !!last.i == !!seg.i && !!last.u == !!seg.u &&
+				!!last.s == !!seg.s && !!last.sup == !!seg.sup && !!last.sub == !!seg.sub &&
+				(last.link || '') == (seg.link || '')) {
+			last.t += seg.t;
+			return;
+		}
+		out.push(seg);
+	};
+	var left = [];
+	var right = [];
+	var seen = 0;
+	list.forEach(function(run) {
+		var text = String((run && run.t) || '');
+		var start = seen;
+		var end = seen + text.length;
+		seen = end;
+		if (end <= cut) { pushSeg(left, run, text); }
+		else if (start >= cut) { pushSeg(right, run, text); }
+		else {
+			var at = cut - start;
+			pushSeg(left, run, text.slice(0, at));
+			pushSeg(right, run, text.slice(at));
+		}
+	});
+	return { left: left, right: right };
+}
+
 function officeDocxEmptyParaBlock() {
 	return { type: 'p', runs: [] };
 }
