@@ -42,17 +42,30 @@ const PIPELINE: &str = "filesrc name=src ! decodebin ! videoconvert \
 /// The decode shape is fixed at construction: the caller gives the width,
 /// height and frame rate, usually from [`GstSource::probe`]. The source is
 /// open-ended in the [`Source`] sense (`frame_count: None`); the file's end
-/// returns `Ok(None)`. A seek is a flushing `KEY_UNIT` seek on the pipeline, so
-/// the next sample comes from the keyframe at or before the target. Dropping
-/// the source sets the pipeline to `NULL`, which stops every element and its
-/// threads.
+/// returns `Ok(None)`. A frame's `pts` is its buffer's real presentation
+/// time, falling back to the index-derived time only when the buffer's `pts`
+/// is undefined (`NONE`).
+///
+/// A seek is a flushing `KEY_UNIT` seek on the pipeline, so the pipeline
+/// lands on the keyframe at or before the target and may deliver that
+/// keyframe (and the frames after it, still before the target) first.
+/// [`Source::next_frame`] discards every pulled frame whose `pts` is before
+/// the seek target and returns the first frame at or after it; a frame
+/// exactly at the target is kept. Reaching the end of the stream while still
+/// discarding returns `Ok(None)`. Dropping the source sets the pipeline to
+/// `NULL`, which stops every element and its threads.
 pub struct GstSource {
     pipeline: gst::Pipeline,
     appsink: AppSink,
     width: u32,
     height: u32,
     fps: FrameRate,
+    /// Count of pulled frames, seeded by a seek, used only to synthesize a
+    /// `pts` for a buffer whose own `pts` is undefined.
     index: u64,
+    /// Set by a seek, cleared by the first kept frame: while it is set,
+    /// frames pulled with a `pts` before it are discarded.
+    seek_target: Option<i64>,
     finished: bool,
 }
 
@@ -114,6 +127,7 @@ impl GstSource {
             height,
             fps,
             index: 0,
+            seek_target: None,
             finished: false,
         })
     }
@@ -195,85 +209,106 @@ impl Source for GstSource {
             return Ok(None);
         }
 
-        let sample = match self.appsink.try_pull_sample(PULL_TIMEOUT) {
-            Some(sample) => sample,
-            None if self.appsink.is_eos() => {
-                self.finished = true;
-                return Ok(None);
-            }
-            None => {
-                if let Some(error) = self.bus_error() {
+        // Loop only to discard the frames a `KEY_UNIT` seek lands before the
+        // target (see `seek_to`); a normal pull returns on the first pass.
+        // Each pull keeps the bounded `PULL_TIMEOUT` wait.
+        loop {
+            let sample = match self.appsink.try_pull_sample(PULL_TIMEOUT) {
+                Some(sample) => sample,
+                None if self.appsink.is_eos() => {
+                    // EOS before any frame at or after a seek target also
+                    // lands here: the source is finished either way.
                     self.finished = true;
-                    return Err(error);
+                    self.seek_target = None;
+                    return Ok(None);
                 }
-                return Err(SourceError::Io(
-                    "timed out waiting for a frame from GStreamer".to_string(),
-                ));
-            }
-        };
+                None => {
+                    if let Some(error) = self.bus_error() {
+                        self.finished = true;
+                        self.seek_target = None;
+                        return Err(error);
+                    }
+                    return Err(SourceError::Io(
+                        "timed out waiting for a frame from GStreamer".to_string(),
+                    ));
+                }
+            };
 
-        let buffer = sample.buffer().ok_or_else(|| {
-            SourceError::Io("GStreamer produced a sample with no buffer".to_string())
-        })?;
-        let caps = sample.caps().ok_or_else(|| {
-            SourceError::Io("GStreamer produced a sample with no caps".to_string())
-        })?;
-        let info = VideoInfo::from_caps(caps).map_err(|error| {
-            SourceError::Io(format!("GStreamer produced unusable video info: {error}"))
-        })?;
-
-        if info.format() != VideoFormat::Rgba {
-            return Err(SourceError::Io(format!(
-                "GStreamer produced {:?} where RGBA was requested",
-                info.format()
-            )));
-        }
-        if info.width() != self.width || info.height() != self.height {
-            return Err(SourceError::InvalidConfig(format!(
-                "GStreamer decoded {}x{} but the source was built for {}x{}",
-                info.width(),
-                info.height(),
-                self.width,
-                self.height
-            )));
-        }
-
-        let stride = match info.stride().first() {
-            Some(&stride) if stride > 0 => stride as usize,
-            _ => {
-                return Err(SourceError::Io(
-                    "GStreamer produced a frame with no usable stride".to_string(),
-                ));
-            }
-        };
-        let minimum = self.width as usize * BYTES_PER_PIXEL;
-        if stride < minimum {
-            return Err(SourceError::Io(format!(
-                "GStreamer produced stride {stride}, smaller than a {minimum}-byte row"
-            )));
-        }
-        let need = stride
-            .checked_mul(self.height as usize)
-            .ok_or_else(|| SourceError::Io("GStreamer frame size overflowed".to_string()))?;
-
-        let map = buffer.map_readable().map_err(|error| {
-            SourceError::Io(format!("could not map the GStreamer buffer: {error}"))
-        })?;
-        let bytes = map.as_slice();
-        if bytes.len() < need {
-            return Err(SourceError::Io(format!(
-                "GStreamer gave {} bytes for a {need}-byte frame",
-                bytes.len()
-            )));
-        }
-
-        let pts = self.fps.frame_duration_ns(self.index);
-        let frame = Frame::from_rgba(self.width, self.height, stride, pts, bytes[..need].to_vec())
-            .map_err(|error| {
-                SourceError::InvalidConfig(format!("GStreamer produced an unusable frame: {error}"))
+            let buffer = sample.buffer().ok_or_else(|| {
+                SourceError::Io("GStreamer produced a sample with no buffer".to_string())
             })?;
-        self.index += 1;
-        Ok(Some(frame))
+            let caps = sample.caps().ok_or_else(|| {
+                SourceError::Io("GStreamer produced a sample with no caps".to_string())
+            })?;
+            let info = VideoInfo::from_caps(caps).map_err(|error| {
+                SourceError::Io(format!("GStreamer produced unusable video info: {error}"))
+            })?;
+
+            if info.format() != VideoFormat::Rgba {
+                return Err(SourceError::Io(format!(
+                    "GStreamer produced {:?} where RGBA was requested",
+                    info.format()
+                )));
+            }
+            if info.width() != self.width || info.height() != self.height {
+                return Err(SourceError::InvalidConfig(format!(
+                    "GStreamer decoded {}x{} but the source was built for {}x{}",
+                    info.width(),
+                    info.height(),
+                    self.width,
+                    self.height
+                )));
+            }
+
+            let stride = match info.stride().first() {
+                Some(&stride) if stride > 0 => stride as usize,
+                _ => {
+                    return Err(SourceError::Io(
+                        "GStreamer produced a frame with no usable stride".to_string(),
+                    ));
+                }
+            };
+            let minimum = self.width as usize * BYTES_PER_PIXEL;
+            if stride < minimum {
+                return Err(SourceError::Io(format!(
+                    "GStreamer produced stride {stride}, smaller than a {minimum}-byte row"
+                )));
+            }
+            let need = stride
+                .checked_mul(self.height as usize)
+                .ok_or_else(|| SourceError::Io("GStreamer frame size overflowed".to_string()))?;
+
+            let map = buffer.map_readable().map_err(|error| {
+                SourceError::Io(format!("could not map the GStreamer buffer: {error}"))
+            })?;
+            let bytes = map.as_slice();
+            if bytes.len() < need {
+                return Err(SourceError::Io(format!(
+                    "GStreamer gave {} bytes for a {need}-byte frame",
+                    bytes.len()
+                )));
+            }
+
+            // The buffer's real `pts` decides both the frame's timestamp and
+            // the seek discard below; the index only supplies a timestamp
+            // when the buffer has none, and it counts every pulled frame,
+            // kept or discarded, so a fallback stays in stream position.
+            let pts = resolve_pts(buffer.pts(), self.fps, self.index);
+            self.index += 1;
+            if seek_discards(pts, self.seek_target) {
+                continue;
+            }
+            self.seek_target = None;
+
+            let frame =
+                Frame::from_rgba(self.width, self.height, stride, pts, bytes[..need].to_vec())
+                    .map_err(|error| {
+                        SourceError::InvalidConfig(format!(
+                            "GStreamer produced an unusable frame: {error}"
+                        ))
+                    })?;
+            return Ok(Some(frame));
+        }
     }
 
     fn describe(&self) -> SourceInfo {
@@ -289,10 +324,16 @@ impl Source for GstSource {
     /// Flush and seek the pipeline to `pts_ns`.
     ///
     /// `FLUSH` discards the queued samples from the old position and
-    /// `KEY_UNIT` lands on the nearest decodable keyframe, so the next pull
-    /// returns a frame at or shortly after the target. The frame index is
-    /// restored to the target so the derived `pts` follows the seek; a target
-    /// at or before zero restarts from the beginning.
+    /// `KEY_UNIT` lands on the nearest decodable keyframe at or before the
+    /// target. That keyframe can be up to a GOP before the target, so the
+    /// seek itself is not the landing guarantee: `next_frame` records the
+    /// target here and discards pulled frames with a `pts` before it, so the
+    /// first frame returned after a seek is the first one at or after the
+    /// target (a frame exactly at the target is kept), or `Ok(None)` if the
+    /// stream ends first. The frame index is restored to the target so the
+    /// synthesized fallback `pts` (for buffers with no `pts` of their own)
+    /// follows the seek; a target at or before zero restarts from the
+    /// beginning.
     fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
         let target = pts_ns.max(0);
         let position = gst::ClockTime::from_nseconds(target as u64);
@@ -303,6 +344,7 @@ impl Source for GstSource {
             )
             .map_err(|error| SourceError::Io(format!("GStreamer could not seek: {error}")))?;
         self.index = self.fps.index_at_pts_ns(target);
+        self.seek_target = Some(target);
         self.finished = false;
         Ok(())
     }
@@ -346,6 +388,27 @@ fn fraction_to_rate(numerator: i32, denominator: i32) -> Result<FrameRate, Sourc
     Ok(FrameRate::new(numerator as u32, denominator as u32))
 }
 
+/// The `pts` a pulled buffer carries: its real presentation time when the
+/// buffer has one, and only then the index-derived fallback.
+///
+/// `buffer.pts()` is `None` exactly when the buffer's `pts` is the undefined
+/// sentinel. A defined value saturates at [`i64::MAX`] rather than wrapping,
+/// matching [`FrameRate::frame_duration_ns`].
+fn resolve_pts(buffer_pts: Option<gst::ClockTime>, fps: FrameRate, index: u64) -> i64 {
+    match buffer_pts {
+        Some(pts) => i64::try_from(pts.nseconds()).unwrap_or(i64::MAX),
+        None => fps.frame_duration_ns(index),
+    }
+}
+
+/// Whether a pulled frame at `pts` must be discarded after a seek: only
+/// frames strictly before the target are discarded, so a frame exactly at
+/// the target is the first kept frame, and with no seek pending nothing is
+/// discarded.
+fn seek_discards(pts: i64, seek_target: Option<i64>) -> bool {
+    matches!(seek_target, Some(target) if pts < target)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,6 +443,98 @@ mod tests {
             let error = fraction_to_rate(numerator, denominator).expect_err("no usable rate");
             assert!(matches!(error, SourceError::InvalidConfig(_)));
         }
+    }
+
+    #[test]
+    fn a_defined_buffer_pts_wins_over_the_index_derived_one() {
+        // Index 999 at 30 fps would synthesize ~33 s; the buffer's own
+        // timestamp is the one that must reach the frame.
+        let pts = resolve_pts(
+            Some(gst::ClockTime::from_nseconds(123_456_789)),
+            FrameRate::hz(30),
+            999,
+        );
+        assert_eq!(pts, 123_456_789);
+    }
+
+    #[test]
+    fn an_undefined_buffer_pts_falls_back_to_the_index_derived_one() {
+        assert_eq!(resolve_pts(None, FrameRate::hz(30), 0), 0);
+        assert_eq!(resolve_pts(None, FrameRate::hz(30), 3), 100_000_000);
+        assert_eq!(resolve_pts(None, FrameRate::hz(2), 3), 1_500_000_000);
+    }
+
+    #[test]
+    fn a_buffer_pts_beyond_i64_saturates_instead_of_wrapping() {
+        assert_eq!(
+            resolve_pts(Some(gst::ClockTime::MAX), FrameRate::hz(30), 0),
+            i64::MAX
+        );
+    }
+
+    #[test]
+    fn only_frames_strictly_before_a_seek_target_are_discarded() {
+        let target = Some(1_000_000_000);
+        assert!(seek_discards(999_999_999, target));
+        assert!(!seek_discards(1_000_000_000, target), "exactly at the target");
+        assert!(!seek_discards(1_000_000_001, target));
+        assert!(!seek_discards(0, None), "no seek pending");
+    }
+
+    #[test]
+    fn a_seek_discards_pulled_frames_until_the_first_at_or_after_the_target() {
+        // A fake pull seam: run the same `resolve_pts`/`seek_discards` state
+        // `next_frame` runs over the buffer timestamps a `KEY_UNIT` seek to
+        // `target` would deliver, and report the first kept `pts` — or
+        // `None` when the pull ends (EOS) before the target is reached.
+        fn pull_until_kept(
+            pulled: &[Option<gst::ClockTime>],
+            fps: FrameRate,
+            target: i64,
+        ) -> Option<i64> {
+            let mut index = fps.index_at_pts_ns(target);
+            let mut seek_target = Some(target);
+            for buffer_pts in pulled {
+                let pts = resolve_pts(*buffer_pts, fps, index);
+                index += 1;
+                if seek_discards(pts, seek_target) {
+                    continue;
+                }
+                // First kept frame: `next_frame` clears its `seek_target`
+                // here before returning it.
+                return Some(pts);
+            }
+            assert!(seek_target.is_some(), "EOS before the target");
+            None
+        }
+
+        let at = |ns: u64| Some(gst::ClockTime::from_nseconds(ns));
+        let pulled = [
+            at(0),
+            at(500_000_000),
+            at(1_000_000_000),
+            at(1_500_000_000),
+        ];
+        // Exactly at the target: kept, not discarded.
+        assert_eq!(
+            pull_until_kept(&pulled, FrameRate::hz(2), 1_000_000_000),
+            Some(1_000_000_000)
+        );
+        // Between frames: the keyframe run before the target is discarded
+        // and the first frame at or after it is kept.
+        assert_eq!(
+            pull_until_kept(&pulled, FrameRate::hz(2), 1_250_000_000),
+            Some(1_500_000_000)
+        );
+        // EOS before the target: nothing is kept.
+        assert_eq!(pull_until_kept(&pulled, FrameRate::hz(2), 10_000_000_000), None);
+        // With no buffer timestamps the synthesized fallback decides the
+        // discard: seeking to 600 ms at 2 fps starts at index 1 (500 ms,
+        // discarded) and keeps the next synthesized frame at 1 s.
+        assert_eq!(
+            pull_until_kept(&[None, None, None], FrameRate::hz(2), 600_000_000),
+            Some(1_000_000_000)
+        );
     }
 
     #[test]

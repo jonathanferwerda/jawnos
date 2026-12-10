@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 
-use jawn_video::{GstSource, Source};
+use jawn_video::{FrameRate, GstSource, Source};
 
 /// Run `program -version` (or an equivalent cheap probe) and report success.
 fn command_available(program: &str) -> bool {
@@ -57,6 +57,30 @@ fn h264_decoder_available() -> bool {
         .any(|element| element_available(element))
 }
 
+/// True when this machine can build and decode the tiny MP4 fixture. A false
+/// result has already printed the skip reason.
+fn gst_fixture_available() -> bool {
+    if !command_available("ffmpeg") {
+        eprintln!("skipping: ffmpeg is not on PATH");
+        return false;
+    }
+    if !gst_inspect_available() {
+        eprintln!("skipping: gst-inspect-1.0 is not on PATH");
+        return false;
+    }
+    for element in ["decodebin", "videoconvert", "appsink"] {
+        if !element_available(element) {
+            eprintln!("skipping: GStreamer element {element} is not installed");
+            return false;
+        }
+    }
+    if !h264_decoder_available() {
+        eprintln!("skipping: no GStreamer H.264 decoder is installed");
+        return false;
+    }
+    true
+}
+
 /// A temp directory that removes itself even if an assertion panics.
 struct TempDir {
     path: PathBuf,
@@ -83,39 +107,13 @@ impl Drop for TempDir {
     }
 }
 
-#[test]
-fn probe_and_decode_a_tiny_mp4_when_gstreamer_is_installed() {
-    if !command_available("ffmpeg") {
-        eprintln!("skipping: ffmpeg is not on PATH");
-        return;
-    }
-    if !gst_inspect_available() {
-        eprintln!("skipping: gst-inspect-1.0 is not on PATH");
-        return;
-    }
-    for element in ["decodebin", "videoconvert", "appsink"] {
-        if !element_available(element) {
-            eprintln!("skipping: GStreamer element {element} is not installed");
-            return;
-        }
-    }
-    if !h264_decoder_available() {
-        eprintln!("skipping: no GStreamer H.264 decoder is installed");
-        return;
-    }
-
-    let dir = TempDir::new("mp4");
-    let clip = dir.path.join("clip.mp4");
+/// Build a `duration_secs`-second, 2 fps, 4x4 H.264 MP4 in `dir`, or `None`
+/// when ffmpeg cannot (the caller then skips, as the fixture is optional).
+fn build_tiny_mp4(dir: &TempDir, duration_secs: u32) -> Option<PathBuf> {
+    let clip = dir.path.join(format!("clip-{duration_secs}s.mp4"));
+    let source = format!("testsrc=size=4x4:rate=2:duration={duration_secs}");
     let status = Command::new("ffmpeg")
-        .args([
-            "-y",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc=size=4x4:rate=2:duration=1",
-            "-pix_fmt",
-            "yuv420p",
-        ])
+        .args(["-y", "-f", "lavfi", "-i", &source, "-pix_fmt", "yuv420p"])
         .arg(&clip)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -124,8 +122,21 @@ fn probe_and_decode_a_tiny_mp4_when_gstreamer_is_installed() {
         .expect("run ffmpeg to build the mp4 fixture");
     if !status.success() {
         eprintln!("skipping: ffmpeg could not build the mp4 fixture");
+        return None;
+    }
+    Some(clip)
+}
+
+#[test]
+fn probe_and_decode_a_tiny_mp4_when_gstreamer_is_installed() {
+    if !gst_fixture_available() {
         return;
     }
+
+    let dir = TempDir::new("mp4");
+    let Some(clip) = build_tiny_mp4(&dir, 1) else {
+        return;
+    };
 
     let info = GstSource::probe(&clip).expect("probe the fixture");
     assert_eq!(info.width, 4);
@@ -153,4 +164,106 @@ fn probe_and_decode_a_tiny_mp4_when_gstreamer_is_installed() {
         }
     }
     assert!(count >= 1, "no frames decoded from {}", clip.display());
+}
+
+#[test]
+fn frames_carry_the_buffer_pts_not_an_index_derived_one() {
+    if !gst_fixture_available() {
+        return;
+    }
+
+    let dir = TempDir::new("pts");
+    let Some(clip) = build_tiny_mp4(&dir, 2) else {
+        return;
+    };
+
+    let info = GstSource::probe(&clip).expect("probe the fixture");
+    // Build the source at a deliberately wrong rate (30 fps for a 2 fps
+    // file): an index-derived `pts` would step ~33 ms per frame, while the
+    // buffers carry the file's real ~500 ms steps.
+    let mut source =
+        GstSource::new(clip.as_path(), info.width, info.height, FrameRate::hz(30))
+            .expect("build the source");
+    let mut pts = Vec::new();
+    while let Some(frame) = source.next_frame().expect("decode a frame") {
+        pts.push(frame.pts());
+    }
+    assert!(pts.len() >= 3, "expected several frames, got {pts:?}");
+    // No assertion on the absolute start: this MP4's buffers start at a
+    // nonzero offset on this ffmpeg build. The step alone distinguishes
+    // buffer timestamps (~500 ms) from the 30 fps index synthesis (~33 ms)
+    // the wrong rate above would have produced.
+    for step in pts.windows(2) {
+        let delta = step[1] - step[0];
+        assert!(
+            (400_000_000..=600_000_000).contains(&delta),
+            "buffer pts should step ~500 ms at 2 fps, got step {delta} ns in {pts:?}"
+        );
+    }
+}
+
+#[test]
+fn a_seek_discards_the_frames_before_the_target() {
+    if !gst_fixture_available() {
+        return;
+    }
+
+    let dir = TempDir::new("seek");
+    let Some(clip) = build_tiny_mp4(&dir, 2) else {
+        return;
+    };
+
+    let info = GstSource::probe(&clip).expect("probe the fixture");
+    let mut source =
+        GstSource::new(clip.as_path(), info.width, info.height, info.fps).expect("build the source");
+
+    // Pull one frame first: this prerolls the pipeline (a seek before the
+    // first frame fails on this pipeline) and learns the stream's base
+    // timestamp, which this MP4 offsets from zero. All targets below are
+    // relative to it.
+    let base = source
+        .next_frame()
+        .expect("decode the first frame")
+        .expect("the first frame")
+        .pts();
+
+    // Seek one frame step past the base. `KEY_UNIT` lands on the keyframe at
+    // the base, so that frame must be discarded and the first frame returned
+    // must be the first at or after the target (the frame exactly at the
+    // target, within one 2 fps step).
+    let target = base + 500_000_000;
+    source.seek_to(target).expect("seek one step forward");
+    let first = source
+        .next_frame()
+        .expect("decode after the seek")
+        .expect("a frame at or after the seek target");
+    assert!(
+        first.pts() >= target,
+        "first frame after a seek to {target} ns must not precede the target, got {} ns",
+        first.pts()
+    );
+    assert!(
+        first.pts() < target + 500_000_000,
+        "first frame after a seek to {target} ns should be within one frame step, got {} ns",
+        first.pts()
+    );
+    let second = source
+        .next_frame()
+        .expect("decode the frame after the seek landing")
+        .expect("the frame after the seek landing");
+    assert!(
+        second.pts() > first.pts(),
+        "frames after a seek keep advancing: {} then {} ns",
+        first.pts(),
+        second.pts()
+    );
+
+    // A seek past the end reaches EOS while still discarding: clean end.
+    source
+        .seek_to(base + 10_000_000_000)
+        .expect("seek past the end");
+    assert!(
+        source.next_frame().expect("decode past the end").is_none(),
+        "seeking past the end should end cleanly, not hand back a pre-target frame"
+    );
 }
