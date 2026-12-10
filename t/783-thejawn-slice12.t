@@ -30,7 +30,7 @@ unlike($companion, qr/setInterval\(thejawnBubblePoll, 60000\)/, 'the fixed minut
 like($companion, qr/function thejawnBubbleMaybeSpeak\s*\(/, 'the notice speech gate exists');
 like($companion, qr/kind === 'rest' \|\| kind === 'agenda'/, 'initiative kinds join the gap speech when the tick yields (slice 13)');
 like($companion, qr/thejawnBubbleTalkingClip/, 'speech waits while a clip records');
-like($companion, qr/thejawnPendingNotice = \{ id: id/, 'a mid-utterance notice is held pending');
+like($companion, qr/thejawnBubbleHold\(notice\)/, 'a mid-utterance notice is held pending');
 like($companion, qr/function thejawnBubbleFlushPending\s*\(/, 'the pending flush exists');
 like($companion, qr/assistantSpeak\(text\)/, 'the interjection uses the associate voice path');
 like($converse, qr/thejawnBubbleFlushPending\(\)/, 'the flush runs at the turn boundary');

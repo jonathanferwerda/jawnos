@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782-persona-safeguards.t`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — and slice 13's conversation-owned initiative voice (`t/784`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`). Still ahead:
 the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
@@ -460,6 +460,10 @@ still open.
     speaks house-wide as before and stamps the bubble `voiced`, so no screen speaks it twice.
     The companion's gap-speech now covers rest/agenda kinds too, gated by that stamp and an
     eight-second settle so the tick's own voice is never doubled.
+14. **He takes the hint. — built.** An interjection deferred at two consecutive turn
+    boundaries is left in the bubble and never spoken: the companion counts deferrals at the
+    flush point, preserves the count when a poll re-holds the same bubble, and resets it for
+    a new one (`t/785`).
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -696,6 +700,15 @@ from another room. Without a fresh presence it speaks house-wide as before and s
 bubble `voiced`. **No doubling.** The companion's gap-speech now covers rest/agenda kinds
 too, gated by that stamp plus an eight-second settle while the tick's own speak lands, and
 the flush at the turn boundary honours the same settle. Notices are unchanged.
+
+### Slice 14 — he takes the hint
+
+A pending interjection that cannot get in at a turn boundary — a clip still recording, or an
+initiative line inside its eight-second settle — increments a deferral counter on the pending
+notice. Re-holding the same bubble on subsequent polls keeps that counter (a new bubble id
+starts fresh). At the **second consecutive deferral** the id is marked spoken, the pending
+notice is dropped, and the words stay in the bubble: he takes the hint instead of pushing in a
+third time. The pure `thejawnBubbleTakeHint` rule (`t/785`) pins the two-turn limit.
 
 ### Slice 13 — learning from what you give it (the journal first)
 

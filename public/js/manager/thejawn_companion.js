@@ -444,6 +444,16 @@ function thejawnBubbleTalkingClip() {
 var thejawnBubbleSpokenId = '';
 var thejawnPendingNotice = null;
 
+/* He takes the hint: an interjection deferred at two consecutive turn
+   boundaries goes bubble-only — the words stay on screen, but he stops
+   trying to speak them. Pure, so the count is testable. */
+var THEJAWN_BUBBLE_IGNORE_LIMIT = 2;
+
+function thejawnBubbleTakeHint(ignored) {
+	var n = thejawnCompanionNum(ignored, 0);
+	return n >= THEJAWN_BUBBLE_IGNORE_LIMIT;
+}
+
 function thejawnBubbleSpeakNotice(notice) {
 	var id = String((notice && notice.id) || '');
 	var text = String((notice && notice.text) || '');
@@ -453,11 +463,23 @@ function thejawnBubbleSpeakNotice(notice) {
 	if (typeof assistantSpeak == 'function') { assistantSpeak(text); }
 }
 
+function thejawnBubbleHold(notice) {
+	/* A poll can re-hold the same bubble while a clip is still recording;
+	   keep its deferral count rather than giving it fresh chances forever. */
+	var prior = (thejawnPendingNotice && thejawnPendingNotice.id === notice.id) ? thejawnPendingNotice : null;
+	thejawnPendingNotice = {
+		id: notice.id, text: notice.text, kind: notice.kind,
+		ts: thejawnCompanionNum(notice.ts, 0),
+		deferred: prior ? thejawnCompanionNum(prior.deferred, 0) : 0
+	};
+}
+
 function thejawnBubbleMaybeSpeak(bubble) {
 	if (!bubble) { return; }
 	var kind = String(bubble.kind || '');
 	var id = String(bubble.id || '');
 	if (!id || id === thejawnBubbleSpokenId) { return; }
+	var notice = { id: id, text: String(bubble.text || ''), kind: kind, ts: thejawnCompanionNum(bubble.ts, 0) };
 	if (kind === 'rest' || kind === 'agenda') {
 		/* The tick speaks these house-wide — unless a conversation is live,
 		   in which case this screen owns the voice. Its voiced stamp says
@@ -465,18 +487,15 @@ function thejawnBubbleMaybeSpeak(bubble) {
 		   than risk doubling its voice. */
 		if (bubble.voiced === 1 || bubble.voiced === '1') { thejawnBubbleSpokenId = id; return; }
 		var age = Date.now() - thejawnCompanionNum(bubble.ts, 0);
-		if (!(age >= 8000)) {
-			thejawnPendingNotice = { id: id, text: String(bubble.text || ''), kind: kind, ts: Number(bubble.ts) || 0 };
-			return;
-		}
+		if (!(age >= 8000)) { thejawnBubbleHold(notice); return; }
 	}
 	else if (kind !== 'notice') { return; }
 	if (thejawnBubbleTalkingClip()) {
 		/* Mid-utterance: hold it for the gap, like a polite interruption. */
-		thejawnPendingNotice = { id: id, text: String(bubble.text || ''), kind: kind, ts: Number(bubble.ts) || 0 };
+		thejawnBubbleHold(notice);
 		return;
 	}
-	thejawnBubbleSpeakNotice(bubble);
+	thejawnBubbleSpeakNotice(notice);
 }
 
 /* Called at the turn boundary: the person's words are in, the guide has not
@@ -484,11 +503,22 @@ function thejawnBubbleMaybeSpeak(bubble) {
    is recording (a held segment is still their sentence). */
 function thejawnBubbleFlushPending() {
 	if (!thejawnPendingNotice) { return; }
-	if (thejawnBubbleTalkingClip()) { return; }
-	/* An initiative line younger than its tick's voiced stamp can land
-	   waits for the next gap, exactly as the poll-side gate waits. */
 	var pending = thejawnPendingNotice;
-	if ((pending.kind === 'rest' || pending.kind === 'agenda') && pending.ts && Date.now() - pending.ts < 8000) { return; }
+	/* Still recording, or an initiative line younger than its tick's voiced
+	   stamp: this turn could not take it. Count it — two in a row means he
+	   takes the hint and leaves it in the bubble instead of pushing in a
+	   third time. */
+	var blocked = thejawnBubbleTalkingClip()
+		|| ((pending.kind === 'rest' || pending.kind === 'agenda') && pending.ts && Date.now() - pending.ts < 8000);
+	if (blocked) {
+		var deferred = thejawnCompanionNum(pending.deferred, 0) + 1;
+		if (thejawnBubbleTakeHint(deferred)) {
+			thejawnBubbleSpokenId = pending.id;
+			thejawnPendingNotice = null;
+		}
+		else { pending.deferred = deferred; }
+		return;
+	}
 	thejawnBubbleSpeakNotice(pending);
 }
 
