@@ -355,6 +355,9 @@ var startMenuIconApps = {
 	internet_toggle: 'internet', search_app_toggle: 'search', folders_toggle: 'folders',
 	budget: 'budget', travel_toggle: 'travel', relational_toggle: 'relational', people_toggle: 'people',
 	mailbox_toggle: 'mailbox', email_toggle: 'email', chat_toggle: 'chat', music_toggle: 'music',
+	// LoRa opens Chat on its LoRa section (it has no app of its own yet), so a
+	// private Chat hides the shortcut with the Chat icon.
+	pen_toggle: 'pen', lora_toggle: 'chat',
 	embedded_toggle: 'embedded', controllers_toggle: 'controllers', ticketmaker: 'box_office', cards_toggle: 'cards',
 	backup_now: 'backup', security_toggle: 'security', terminal_toggle: 'terminal', network_toggle: 'network',
 	ide_toggle: 'ide', image_toggle: 'gallery', camera_toggle: 'camera', phone_toggle: 'phone',

@@ -165,6 +165,7 @@ our $known_appts = {
 	gallery => { icon => "/images/decipherable/gallery.png" },
 	synth => { icon => "/images/decipherable/piano.png" },
 	editor => { icon => "/images/decipherable/love letter.png" },
+	pen => { icon => "/images/decipherable/love letter.png" },
 	marker => { icon => "/images/decipherable/marker.png" },
 	twirl => { icon => "/images/decipherable/tetris.png" },
 	studio => { icon => "/images/decipherable/mixer.png" },

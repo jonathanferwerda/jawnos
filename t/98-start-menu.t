@@ -1,4 +1,4 @@
-# tests-for: templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/search.js public/js/manager/manager/08_handbook.js public/css/manager.css lib/JawnOS/Manager/Part11.pm perl/language.pl perl/help/topics_features.pl public/js/manager/taskbar.js
+# tests-for: templates/start_menu/start_menu.html.ep public/js/manager/manager/05_start_menu.js public/js/manager/search.js public/js/manager/manager/08_handbook.js public/css/manager.css lib/JawnOS/Manager/Part11.pm perl/language.pl perl/help/topics_features.pl public/js/manager/taskbar.js perl/gb/02_labels_and_collectives.pl
 # covers:    the running list lists open sessions only, Internet is the one web entry
 #            point, and every catalog-driven app label reads as a capitalised name
 
@@ -97,6 +97,13 @@ ok((grep { $_ eq 'later' } @up_apps), 'a real future appointment is still listed
 like($template, qr/id="keyboard_toggle"/, 'the keyboard is a start-menu app');
 like($template, qr/id="calculator_toggle"/, 'and the calculator');
 
+# Pen is an app of its own, and LoRa is a shortcut into Chat's section of the
+# same name until it has a window of its own. Both launchers must be drawn.
+like($template, qr/id="pen_toggle"/, 'the Pen has a start-menu icon');
+like($template, qr/id="lora_toggle"/, 'and LoRa, which opens Chat on its section');
+my $labels = read_file(root() . '/perl/gb/02_labels_and_collectives.pl');
+like($labels, qr/\bpen\s*=>\s*\{\s*icon\s*=>/, 'the Pen is a known app with an icon');
+
 # Every launcher that opens a window (or a window-shaped panel) needs an app
 # key, or the press-time window preview has no app to match its origin to.
 # stop_all and upload are actions, not apps, and stay out of the map.
@@ -109,7 +116,8 @@ my %launchers = (
 	keyboard_toggle => 'keyboard', calculator_toggle => 'calculator',
 	weather_toggle => 'weather', power_toggle => 'power', sound_toggle => 'sound',
 	twirl_toggle => 'twirl', scan_toggle => 'scan', studio_toggle => 'studio',
-	pipedream_toggle => 'pipedream', minesweeper_toggle => 'minesweeper'
+	pipedream_toggle => 'pipedream', minesweeper_toggle => 'minesweeper',
+	pen_toggle => 'pen', lora_toggle => 'chat'
 );
 for my $id (sort keys %launchers) {
 	is($icon_apps{$id}, $launchers{$id}, "$id names its app");

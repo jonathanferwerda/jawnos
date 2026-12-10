@@ -27,6 +27,29 @@ $(document).on('click', '#chat_toggle', function () {
 	});
 });
 
+// The LoRa start-menu icon is a shortcut into Chat's LoRa section: LoRa has no
+// window of its own yet, so the press opens Chat already switched there (the
+// same incoming_data subsection the SMS launcher sends). Keep this beside the
+// chat launcher so its socket and dressing stay in step.
+$(document).on('click', '#lora_toggle', function () {
+	$.ajax({
+		url: '/manager/chat',
+		type: 'GET',
+		data: {
+			timestamp: Date.now(),
+			window_maker: 'yes',
+			incoming_data: JSON.stringify({ settings: [{ setting: 'subsection', value: 'lora' }] })
+		},
+		success: function (response) {
+			windowMaker(response);
+			if (typeof chatDressMessages === 'function') { chatDressMessages(); }
+			if (typeof mailWebSocketStart === 'function') { mailWebSocketStart(); }
+			if (typeof chatTransportOptions === 'function') { chatTransportOptions(); }
+			if (typeof mailScrollBottom === 'function') { mailScrollBottom('load'); }
+		}
+	});
+});
+
 // The in-window chat (an appointment window that swapped to the chat) keeps the
 // person's name on the window, so a fresh chat render inside it shows the back
 // button again - the window still owes that appointment.

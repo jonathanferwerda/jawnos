@@ -140,9 +140,10 @@ sub action_27049 {
 	my $html = $menu->{'html'} || '';
 	# The handful of icons whose id is not <app>_toggle: the ticket maker is
 	# Box Office, budget has a bare id, the gallery wears image_toggle, the
-	# gear is Configure, the Search app's icon carries search_app_toggle, and
-	# Office's window key is office_app though its icon is office_toggle.
-	my %special = ( ticketmaker => 'box_office', budget => 'budget', image_toggle => 'gallery', main_logo => 'configure', search_app_toggle => 'search', office_toggle => 'office_app' );
+	# gear is Configure, the Search app's icon carries search_app_toggle,
+	# Office's window key is office_app though its icon is office_toggle, and
+	# LoRa has no app yet so its icon opens Chat on that section.
+	my %special = ( ticketmaker => 'box_office', budget => 'budget', image_toggle => 'gallery', main_logo => 'configure', search_app_toggle => 'search', office_toggle => 'office_app', lora_toggle => 'chat' );
 	# Things that are actions or tools, not apps the launcher opens.
 	my %skip = map { $_ => 1 } qw( home_toggle torch_toggle sms_list_check
 		now_toggle site_type_toggle admin_console_toggle browser_toggle dos_game_toggle );

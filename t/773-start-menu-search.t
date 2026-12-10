@@ -27,6 +27,7 @@ my %special = (
 	main_logo        => 'configure',
 	search_app_toggle => 'search',
 	office_toggle    => 'office_app',
+	lora_toggle      => 'chat',
 );
 my %skip = map { $_ => 1 } qw(
 	home_toggle torch_toggle sms_list_check browser_toggle
@@ -76,12 +77,16 @@ for my $app (@menu_apps) {
 }
 ok($builtin{'stage'}, 'Stage is searchable before it has a settings row');
 ok($builtin{'office_app'}, 'Office is searchable under the key its window uses');
+ok($builtin{'pen'}, 'Pen is searchable before it has a settings row');
+ok(!$builtin{'lora'}, 'LoRa has no key of its own; it opens Chat');
 
 # /apps/start reads the same grid for the native launcher. It must map the same
 # ids to the same keys, including the class-only icons and Office.
 my $apps_route = read_file("$root/lib/JawnOS/Controller/apps_misc.pm");
 like($apps_route, qr/office_toggle => 'office_app'/,
 	'/apps/start maps the Office icon to office_app');
+like($apps_route, qr/lora_toggle => 'chat'/,
+	'/apps/start maps the LoRa icon to Chat');
 like($apps_route, qr/my \(\$class\) = \$attr =~ \/\\bclass="/,
 	'/apps/start reads the class of an icon with no id');
 like($apps_route, qr/dos_game_toggle/, '/apps/start leaves the DOS game rows out of the app list');
