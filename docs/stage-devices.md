@@ -52,8 +52,8 @@ vocabulary. The stored shape is:
 | `name` | The stored key, in the house spelling (`living_room_tv`). |
 | `uuid` | Optional stable identity. It rides in the payload and is preserved. |
 | `room` | The place the device belongs to, as a key (`living_room`). |
-| `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`. |
-| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. `ir`, `sound`, `network` (generic HTTP or Yamaha YXC) and the digital `pin`/`relay`/`light` path are implemented; `pwm`, `music`, `video` and `cec` are not. |
+| `kind` | A label from the closed list: `receiver`, `tv`, `screen`, `amp`, `speaker`, `lights`, `player`, `ir-blaster`, `relay`, `dmx-node`, `heat-pump`. |
+| `driver` | How to talk to it: `ir`, `sound`, `pin`, `relay`, `pwm`, `network`, `music`, `video`, `light`, `cec`. `ir`, `sound`, `network` (generic HTTP or Yamaha YXC), `video` and the digital `pin`/`relay`/`light` path are implemented; `pwm`, `music` and `cec` are not. |
 | `host` | The machine or board that executes the driver. |
 | `address` | The device's address on that host; for the IR driver it is the board's chip id unless `chip_id` is given. For the sound driver it is the Sound output id (or the input id when `sound_kind` is `input`). |
 | `sound_kind` | The sound driver's side of the machine's audio: `output` (the default, an output sink) or `input` (a source). |
@@ -69,7 +69,14 @@ vocabulary. The stored shape is:
 
 A device may carry driver-specific fields. This slice uses:
 
-- `remotes` — the IR driver's `{ capability => learned remote name }` map.
+- `remotes` — the IR driver's `{ capability => learned remote name }` map, and
+  the Remote pill's `{ handset key => stored remote name }` map (they share
+  `power`/`input`/`volume`; a heat pump adds `mode`, `fan`, `temp_up`,
+  `swing`). Values keep their captured spelling.
+- `brand` — the maker the Remote pill prints on the handset (for example
+  `Toshiba`, `Polaroid`); kept verbatim.
+- `skin` — the handset face: `tv`, `stereo` or `heatpump`; absent means infer it
+  from `kind`.
 - `remote` — one default learned remote for every capability.
 - `edt` — the board app that owns the learned remote; defaults to
   `microcontroller`.
@@ -209,7 +216,10 @@ The IR path maps the capability to a learned remote:
 - then the device's `remote` default;
 
 and sends it through
-`subs::remote_send({ edt => ..., chip_id => ..., name => ... })`.
+`subs::remote_send({ edt => ..., chip_id => ..., name => ... })`. The Remote
+pill reads the same `remotes` map to decide which handset key is live and which
+stored name it sends, so a device's `Polaroid Power` code lights the `Power`
+key.
 
 A watch (`host` naming a watch, or an `ir-blaster` kind) is different: its
 `address` is the LAN host and `port` the relay (3000 by default), its `edt`
@@ -408,7 +418,9 @@ same `on`/`off` string or `{ on, cap }` object the Audio drawer writes, so the
 Remote video toggle and a scene agree. The step is reported `armed`, not
 `applied`: the map is the intent the engine reads, and nothing here can prove
 the panel lit. An unknown host is a named refusal, and a device with no `screen`
-capability keeps the closed-driver refusal.
+capability keeps the closed-driver refusal. The peer lookup accepts the domain
+lister's `Mojo::Collection` (a blessed arrayref) as well as a plain list; the
+first live run refused `Table` until that was fixed (`v0.1.5058`).
 
 ### The pin/relay/light driver
 
@@ -543,8 +555,11 @@ database was rebuilt with `.recover` and the two rows repaired. The Polaroid's `
 driver is in the tree (`v0.1.5035`/`v0.1.5038`): a `screen` step arms the named host's
 `mvo` entry (and a declared quality cap) and is reported as armed, not applied; power and
 input stay IR. The Remote pill's handset is drawn as a moulded television remote
-(`v0.1.5033`). Still open: a per-device remote set (the Polaroid's `Polaroid Power` does
-not light the canonical `Power` key) and a brand selector for the handset. The next
-engine-shaped changes are PWM/light cues and another vendor adapter behind the same
-contract. The `stage_device` table and its delete/tombstone path have landed; the alias
+(`v0.1.5033`). The per-device remote set is in (`v0.1.5059`): `brand`,
+`skin` and a `remotes` map light the handset from the device's own stored
+names, and the live `watch_polaroid` scene runs — `polaroid_ir` power
+(`assumed`, `Polaroid Power`) then `polaroid_tv` screen (`armed`), with the
+Table's `mvo` aliases on and the watch acking `ir_result ok:1` (2026-12-10).
+The next engine-shaped changes are PWM/light cues and another vendor adapter
+behind the same contract. The `stage_device` table and its delete/tombstone path have landed; the alias
 index and the IR driver do not need to move.

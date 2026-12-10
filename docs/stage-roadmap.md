@@ -885,6 +885,8 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.5033** | Remote pill: the handset is drawn as a moulded physical television remote (crown, IR window, brand plate, bevelled keys, rocker housings and a round D-pad), with a skin descriptor ready for stereo and heat-pump faces. |
 | **v0.1.5035** | Stage `video` driver, first slice: a declared `screen` on/off (and a declared quality cap) arms the named host's entry in Music's `mvo` map; power and input stay IR. |
 | **v0.1.5038** | Stage video: the `mvo` entry is written under every alias the reader checks (uuid, fqdn/ip, ip, hostname), so a stale uuid cannot shadow a moved row. |
+| **v0.1.5058** | Stage video: resolve the peer host from the domain lister's `Mojo::Collection` (a blessed arrayref), so a cross-machine `screen` step no longer refuses its host. |
+| **v0.1.5059** | Remote pill: a "Remote for" device selector, `brand`/`skin` fields, a per-device `remotes` map (canonical key -> stored name), and TV, stereo and heat-pump faces; `heat-pump` joins the device kinds. |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -959,7 +961,8 @@ scrolling strip rack fed by `/manager/sound/apps` and `/manager/sound/plan`, mou
 Devices and Remote, each strip drawn as the Studio console's channel (`v0.1.4966`). The page is a
 fitted flex item of the window (2026-12-09), so the rack scrolls inside the frame instead of painting
 past it. The Remote pill now draws a right-hand handset, shaped as a moulded television remote,
-with a watch and forearm behind it, a code
+with a watch and forearm behind it; a "Remote for" selector gives it a TV, stereo or heat-pump
+face and the device's `remotes` map, and a code
 store that searches or pastes any brand/type (Toshiba and Polaroid seeded), and a Pico learn bench
 (2026-12-09); a watch paired to the phone is reached through the phone's BLE bridge by the
 `relay_host` path (2026-12-09). The full audio/video decks and cue row remain open.
@@ -1113,10 +1116,13 @@ repaired. The sender also guarded on lazy `defined &` subs, which skipped every 
 worker; it now calls the resolver and falls back to the peer list (`t/775`). The Polaroid's
 `video` driver is in the tree (`v0.1.5035`/`v0.1.5038`): a `screen` step arms the `Table` host's
 `mvo` entry, and the Remote pill's handset is drawn as a moulded television remote (`v0.1.5033`).
-What remains in this group is the per-device remote set: the Polaroid's stored button is
-`Polaroid Power`, which does not light the handset's canonical `Power` key, and the handset takes
-its brand from the emitter's label rather than the screen it controls. Receivers, lighting and
-other vendor adapters wait until a scene changes one of those real outputs.
+The per-device remote set and faces are now in the tree (`v0.1.5059`): the Remote pill has a
+"Remote for" selector, `brand`/`skin` fields, and a `remotes` map (canonical key -> stored name),
+so the Polaroid's `Polaroid Power` lights the `Power` key; the TV, stereo and heat-pump faces are
+descriptors over the same keys. The live `watch_polaroid` scene runs (`v0.1.5058` fixed the peer
+lookup): the IR step sends `Polaroid Power` (`assumed`) and the video step arms the Table's
+`mvo` entry (`armed`). Receivers, lighting and other vendor adapters wait until a scene changes
+one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1163,9 +1169,12 @@ The remaining work, in order (check an item when it lands):
         endpoint cards.
   - [x] Implement the Polaroid's `video` driver (`v0.1.5035`/`v0.1.5038`): a `screen` on/off (with a
         declared quality cap) arms the `Table` host's `mvo` entry; power and input stay IR.
-  - [ ] Complete the control data: a per-device remote set so the Polaroid's `Polaroid Power` lights
-        the handset's `Power` key, and a brand/device selector on the handset; the Toshiba's codes
-        and watch chip id are in.
+  - [x] Complete the control data (`v0.1.5059`): a per-device `remotes` map (`brand`/`skin` plus
+        canonical key -> stored name) lights the Polaroid's `Polaroid Power` from the `Power` key,
+        and the Remote pill has a "Remote for" selector and TV, stereo and heat-pump faces.
+  - [x] Wire the live Polaroid scene (`watch_polaroid`, 2026-12-10): `polaroid_ir` power on
+        (`assumed`, `Polaroid Power`) then `polaroid_tv` screen on (`armed`); the Table's `mvo`
+        aliases turn on and the watch acks `ir_result ok:1`.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
   - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a
