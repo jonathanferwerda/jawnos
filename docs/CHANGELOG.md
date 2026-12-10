@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5082 - guide: read and set misc settings from a roster intent
 - v0.1.5081 - audio: start the transport without holding the control socket
 - v0.1.5080 - guide roster (slice 3): remember seen controls per app and cite them in scoped prompts
 - v0.1.5079 - docs(stage): record the one-press source setup and the climate vocabulary

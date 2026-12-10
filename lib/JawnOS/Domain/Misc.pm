@@ -330,6 +330,156 @@ sub misc_setting_list {
     return $settings;
 }
 
+# The misc settings the Guide may read and set without opening Configure, as a
+# declarative roster over the Misc panel
+# (templates/configure/misc_setting_list.html.ep): each entry is a select or a
+# range the template offers, with the label a person would say. Options come
+# from the same sources the template reads, evaluated at call time and
+# eval-guarded, so a missing source drops the entry instead of inventing
+# choices. Scope is where Configure writes this machine's choice:
+# 'signatorial' (its Me row) or 'all' (the house-wide language). Free-text,
+# folder, colour, checkbox, number-input and theme-override settings are not
+# rostered, and say_voice/say_voice_fallback stay with speech_voice_plan;
+# t/779 pins this list against the template so a new panel setting cannot
+# drift past unexamined.
+sub misc_setting_roster {
+	my $pairs = sub {
+		return [ map { { value => $_->[0], label => $_->[1] } } @{ $_[0] } ];
+	};
+	my $select = sub {
+		my ($setting, $label, $scope, $options) = @_;
+		return undef unless ref $options eq 'ARRAY' && @{$options};
+		return {
+			setting => $setting, label => $label, kind => 'select',
+			options => $options, scope => $scope,
+		};
+	};
+	my $range = sub {
+		my ($setting, $label, $min, $max, $step) = @_;
+		return {
+			setting => $setting, label => $label, kind => 'range',
+			min => $min, max => $max, step => $step, scope => 'signatorial',
+		};
+	};
+	my @roster;
+	my $push = sub { push @roster, $_[0] if ref $_[0] eq 'HASH' };
+
+	# Language: the one house-wide ('all') choice, from the same list the
+	# template reads.
+	my @languages = eval { &subs::language_list() };
+	@languages = eval { @language::languages } unless @languages;
+	$push->($select->('language', 'Language', 'all', $pairs->([
+		map { [ $_->{'code'}, $_->{'name'} // $_->{'code'} ] }
+			grep { ref $_ eq 'HASH' && length($_->{'code'} // '') } @languages
+	])));
+
+	# Font: the template's own @fonts list for title_font, copied verbatim;
+	# t/779 compares the two so this copy cannot drift.
+	my @fonts = (
+		'system-ui, sans-serif',
+		'Arial, sans-serif',
+		'Helvetica, sans-serif',
+		'Georgia, serif',
+		'Times New Roman, serif',
+		'Courier New, monospace',
+		'Verdana, sans-serif',
+		'Trebuchet MS, sans-serif',
+		'Comic Sans MS, cursive',
+		'Impact, sans-serif'
+	);
+	$push->($select->('title_font', 'Font', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } @fonts ])));
+
+	$push->($range->('corner_radius', 'Corner Radius', 0, 28, 1));
+
+	$push->($select->('window_effects', 'Window Effects', 'signatorial', $pairs->([
+		[ 'off', 'Off' ], [ 'light', 'Light' ], [ 'medium', 'Medium' ], [ 'maximum', 'Maximum' ],
+	])));
+
+	$push->($select->('indexed_windows', 'Indexed Windows', 'signatorial', $pairs->([
+		[ 'off', 'Off' ], [ 'open', 'On open' ], [ 'all', 'Everything' ],
+	])));
+
+	# Texture, icon set and cursor set: the desk's own (no-theme) settings.
+	# The '' option is the template's own first choice (Default/System icons
+	# and cursors); a theme's *_override variants are not rostered.
+	my @textures = eval { @gb::textures };
+	my %texture_labels = eval { %gb::texture_labels };
+	$push->($select->('texture', 'Texture', 'signatorial',
+		$pairs->([ map { [ $_, $texture_labels{$_} // $_ ] } @textures ])));
+
+	my @icon_sets = eval { @gb::icon_sets };
+	my %icon_set_labels = eval { %gb::icon_set_labels };
+	$push->($select->('icon_set', 'Icon Set', 'signatorial', $pairs->([
+		[ '', 'Default' ],
+		map { [ $_, $icon_set_labels{$_} // $_ ] } @icon_sets
+	])));
+
+	my @cursor_sets = eval { @gb::cursor_sets };
+	my %cursor_set_labels = eval { %gb::cursor_set_labels };
+	$push->($select->('cursor_set', 'Cursor Set', 'signatorial', $pairs->([
+		[ '', 'System' ],
+		map { [ $_, $cursor_set_labels{$_} // $_ ] } @cursor_sets
+	])));
+
+	$push->($range->('cursor_size', 'Cursor Size', 16, 48, 8));
+
+	# Start button picture: the files the template globs from jbuttons/.
+	my @jbuttons;
+	foreach my $root ('.', eval { &subs::install_dir() }) {
+		next unless defined $root && length $root;
+		my @files = eval { glob("$root/public/images/jbuttons/*") };
+		next unless @files;
+		@jbuttons = map { my $f = $_; $f =~ s|.*/||; $f }
+			grep { /\.(png|svg|jpe?g)$/i } @files;
+		last if @jbuttons;
+	}
+	$push->($select->('start_menu_icon', 'Start Button', 'signatorial',
+		$pairs->([ map { [ "/images/jbuttons/$_", $_ ] } sort @jbuttons ])));
+
+	# Photo/scan/thumb sizes: the blank first option is the template's unset
+	# choice, spoken as '(blank)'.
+	my $photo_sizes = eval { $gb::photo_sizes };
+	$photo_sizes = [] unless ref $photo_sizes eq 'ARRAY';
+	my $thumbnail_sizes = eval { $gb::thumbnail_sizes };
+	$thumbnail_sizes = [] unless ref $thumbnail_sizes eq 'ARRAY';
+	my $size_pairs = sub {
+		my ($values) = @_;
+		return $pairs->([ map { [ $_, length $_ ? $_ : '(blank)' ] } ('', @{$values}) ]);
+	};
+	$push->($select->('photo_size', 'Photo Size', 'signatorial', $size_pairs->($photo_sizes)));
+	$push->($select->('scan_size', 'Scan Size', 'signatorial', $size_pairs->($photo_sizes)));
+	$push->($select->('thumbnail_size', 'Thumbnail Size', 'signatorial', $size_pairs->($thumbnail_sizes)));
+
+	# The per-device bars, hardcoded in the template's @bars table.
+	$push->($select->('dock_position', 'Dock Position', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(bottom top left right hidden) ])));
+	$push->($select->('taskbar_position', 'Taskbar Position', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(bottom top hidden) ])));
+	$push->($select->('search_placement', 'Search Bar', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(dock taskbar start_menu) ])));
+	$push->($select->('dock_icons', 'Dock Icons', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(shown hidden) ])));
+	$push->($select->('dock_transparent', 'Transparent Dock', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(off on) ])));
+	$push->($select->('dock_windows', 'Open Windows on Dock', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(on off) ])));
+	$push->($select->('clock_format', 'Clock Format', 'signatorial',
+		$pairs->([ map { [ $_, $_ ] } qw(24 12) ])));
+	$push->($range->('taskbar_height', 'Taskbar Height', 24, 72, 4));
+	$push->($range->('navbar_height', 'Navbar Height', 28, 64, 4));
+	$push->($range->('window_border', 'Window Border', 0, 8, 1));
+	$push->($range->('button_border', 'Button Border', 0, 8, 1));
+	$push->($range->('clothesline_height', 'Clothesline Height', 20, 120, 4));
+
+	# Voice mood (say_prosody): the template's mood list, labelled ucfirst
+	# (its Persona option reads the same word in English).
+	$push->($select->('say_prosody', 'Voice Mood', 'signatorial',
+		$pairs->([ map { [ $_, ucfirst $_ ] } qw(off persona natural warm calm excited sad) ])));
+
+	return \@roster;
+}
+
 sub ocr_reader($c,$filename) {
 	my $text_file = $filename;
 	# OCR is a convenience, never a condition of the capture. A device without

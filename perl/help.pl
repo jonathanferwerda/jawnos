@@ -3503,6 +3503,141 @@ sub speech_voice_plan {
 	return $say_list->('There is no speech voice called "' . $candidates[0] . '" here.');
 }
 
+# ---- misc settings ---------------------------------------------------------
+# "what is the cursor size?", "cursor size setting?", "set the window effects
+# to light" are closed shapes over subs::misc_setting_roster (the select and
+# range settings Configure's Misc panel offers). A named setting with a value
+# the roster does not hold gets the valid choices said back, never a guessed
+# or clamped write; a turn naming no roster setting, or two at once, stays
+# with the model. The write itself is the controller's, like the speech voice
+# save; this plan only names the setting and the validated value.
+sub misc_setting_intent_plan {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $norm = _data_plan_normal($question);
+	return undef unless length $norm;
+	my $roster = eval { &subs::misc_setting_roster() };
+	return undef unless ref $roster eq 'ARRAY' && @{$roster};
+
+	my $norm_of = sub { _data_plan_normal($_[0] // '') };
+	my $padded = " $norm ";
+	my (@matched, %phrases_of);
+	foreach my $entry (@{$roster}) {
+		next unless ref $entry eq 'HASH' && length($entry->{'setting'} // '');
+		my $words = $entry->{'setting'};
+		$words =~ s/_/ /g;
+		my %seen;
+		my @phrases = grep { length $_ && !$seen{$_}++ }
+			map { $norm_of->($_) } (($entry->{'label'} // ''), $words);
+		next unless @phrases;
+		$phrases_of{ $entry->{'setting'} } = \@phrases;
+		push @matched, $entry
+			if grep { index($padded, " $_ ") >= 0 } @phrases;
+	}
+	# No roster setting named, or more than one at once: not this intent.
+	return undef unless @matched == 1;
+	my $entry = $matched[0];
+	my $label = $entry->{'label'} // $entry->{'setting'};
+	my @phrases = sort { length($b) <=> length($a) || $a cmp $b }
+		@{ $phrases_of{ $entry->{'setting'} } };
+	my $phrase_re = join('|', map { quotemeta($_) } @phrases);
+	my $scope = (($entry->{'scope'} // '') eq 'all') ? 'all' : 'signatorial';
+	my $is_range = (($entry->{'kind'} // '') eq 'range');
+
+	my $say_invalid = sub {
+		my ($intro) = @_;
+		if ($is_range) {
+			return { action => 'say', final => 1,
+				text => $intro . ' ' . $label . ' must be between '
+					. ($entry->{'min'} // '') . ' and ' . ($entry->{'max'} // '')
+					. ' (step ' . ($entry->{'step'} // 1) . ').' };
+		}
+		my @options = grep { ref $_ eq 'HASH' } @{ $entry->{'options'} || [] };
+		my $text = $intro . ' The valid options for ' . $label . ' are: '
+			. join('; ', map { $_->{'label'} // $_->{'value'} // '' } @options) . '.';
+		return { action => 'say', final => 1, text => $text };
+	};
+
+	# "set/change/switch <setting> to <value>": the value is validated against
+	# the roster here, so the controller only ever writes a held choice.
+	if ($norm =~ /^(?:please\s+)?(?:set|change|switch|put)\s+(?:the\s+|my\s+|your\s+)?(?:$phrase_re)(?:\s+setting)?\s+to\s+(.+)$/) {
+		my $cand = $1;
+		$cand =~ s/^\s+|\s+$//g;
+		$cand =~ s/\s+please$//;
+		if ($is_range) {
+			my ($num) = $cand =~ /^(\d+(?:\.\d+)?)(?:\s*(?:px|pixels?))?$/;
+			if (defined $num) {
+				$num = 0 + $num;
+				my $min = $entry->{'min'} // 0;
+				my $max = $entry->{'max'} // $num;
+				my $step = $entry->{'step'} // 1;
+				my $steps = $step ? (($num - $min) / $step) : 0;
+				if ($num >= $min && $num <= $max && abs($steps - int($steps + 0.5)) < 0.000001) {
+					$num = int($num) if $num == int($num);
+					return {
+						action => 'set_misc_setting',
+						setting => $entry->{'setting'},
+						value => "$num",
+						scope => $scope,
+						label => $label,
+						final => 1,
+					};
+				}
+			}
+			return $say_invalid->($label . ' cannot be set to "' . $cand . '".');
+		}
+		my @options = grep { ref $_ eq 'HASH' } @{ $entry->{'options'} || [] };
+		my @exact = grep {
+			$norm_of->($_->{'value'}) eq $cand || $norm_of->($_->{'label'}) eq $cand
+		} @options;
+		my @pool = @exact;
+		unless (@pool) {
+			# A spoken short form ("georgia", "hand drawn") names an option
+			# only when its words are a prefix of exactly one option's.
+			my @ct = split / /, $cand;
+			my $prefix_of = sub {
+				my ($text) = @_;
+				my @ot = split / /, $norm_of->($text);
+				return 0 unless @ct && @ct <= @ot;
+				foreach my $i (0 .. $#ct) {
+					return 0 unless $ct[$i] eq $ot[$i];
+				}
+				return 1;
+			};
+			@pool = grep { $prefix_of->($_->{'value'}) || $prefix_of->($_->{'label'}) } @options;
+		}
+		if (@pool == 1 && defined $pool[0]{'value'}) {
+			return {
+				action => 'set_misc_setting',
+				setting => $entry->{'setting'},
+				value => $pool[0]{'value'},
+				scope => $scope,
+				label => $label,
+				final => 1,
+			};
+		}
+		return $say_invalid->($label . ' cannot be set to "' . $cand . '".');
+	}
+
+	# "what is the <setting>?" and the bare "<setting> setting?" read the
+	# stored value; unset is said as unset, never as a guessed default.
+	if ($norm =~ /^what(?:\s+s)?\s+(?:is|are)\s+(?:the\s+|my\s+|your\s+)?(?:$phrase_re)(?:\s+(?:setting|value))?$/
+		|| $norm =~ /^(?:$phrase_re)(?:\s+(?:setting|value))?$/) {
+		my $current = eval { &subs::misc_setting($entry->{'setting'}) };
+		unless (defined $current && length "$current") {
+			return { action => 'say', final => 1, text => $label . ' is not set.' };
+		}
+		my $shown = $current;
+		if (!$is_range) {
+			my ($mine) = grep { ref $_ eq 'HASH' && defined $_->{'value'} && $_->{'value'} eq $current }
+				grep { ref $_ eq 'HASH' } @{ $entry->{'options'} || [] };
+			$shown = $mine->{'label'} if ref $mine eq 'HASH' && length($mine->{'label'} // '');
+		}
+		return { action => 'say', final => 1, text => $label . ' is ' . $shown . '.' };
+	}
+	return undef;
+}
+
 # ---- transport -------------------------------------------------------------
 # A bare control ("play", "pause", "resume"/"unpause", "stop", "next",
 # "previous") is the player's transport step, not a search. "next/previous

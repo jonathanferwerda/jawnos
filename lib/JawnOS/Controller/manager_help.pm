@@ -851,6 +851,87 @@ sub action_34818 {
 			});
 			return;
 		}
+		# A misc setting change is a setting write, not a browser action: save
+		# it here and answer in words, like the speech voice above. The plan's
+		# scope says which row Configure would write for this machine: its
+		# signatorial (Me) row, or the house-wide 'all' row.
+		my $misc_plan = eval { &help::misc_setting_intent_plan($question) };
+		if (ref $misc_plan eq 'HASH'
+			&& ($misc_plan->{'action'} // '') eq 'set_misc_setting'
+			&& length($misc_plan->{'setting'} // '')
+			&& defined $misc_plan->{'value'} && !ref $misc_plan->{'value'}) {
+			my $misc_device = (($misc_plan->{'scope'} // '') eq 'all')
+				? 'all'
+				: ((eval { &subs::signatorial_designer() } || eval { &subs::device_setter() }) || '');
+			my $saved = eval { &subs::setting_setter({
+				app => 'misc', setting => $misc_plan->{'setting'}, value => $misc_plan->{'value'},
+				($misc_device ? (device => $misc_device) : ()),
+			}) };
+			if ($saved) {
+				my $value_label = $misc_plan->{'value'};
+				my $roster = eval { &subs::misc_setting_roster() };
+				if (ref $roster eq 'ARRAY') {
+					my ($mine) = grep { ref $_ eq 'HASH' && ($_->{'setting'} // '') eq $misc_plan->{'setting'} } @{$roster};
+					if (ref $mine eq 'HASH') {
+						my ($opt) = grep { ref $_ eq 'HASH' && defined $_->{'value'} && $_->{'value'} eq $misc_plan->{'value'} }
+							grep { ref $_ eq 'HASH' } @{ $mine->{'options'} || [] };
+						$value_label = $opt->{'label'}
+							if ref $opt eq 'HASH' && length($opt->{'label'} // '');
+					}
+				}
+				my $text = ($misc_plan->{'label'} // $misc_plan->{'setting'}) . ' set to ' . $value_label . '.';
+				my $turn = &subs::guide_turn_open({
+					surface => 'act',
+					path => 'intent',
+					device => $device,
+					person => $person,
+					conversation => $conversation,
+					topic => $topic,
+					window_app => $window_app,
+					question => $question,
+					answer => $text,
+					model => 'intent',
+					latency_ms => &subs::rightNow() - $started,
+					action => 'say',
+					action_ok => 1,
+					outcome => 'ran',
+				});
+				&subs::guide_turn_prune() if int(rand(25)) == 0;
+				$c->render(json => {
+					action => { action => 'say', text => $text },
+					turn => $turn,
+					final => 1,
+				});
+				return;
+			}
+		}
+		elsif (ref $misc_plan eq 'HASH' && ($misc_plan->{'action'} // '') eq 'say'
+			&& length($misc_plan->{'text'} // '')) {
+			my $text = $misc_plan->{'text'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'ran',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		# A last-time or a span read runs its own query and answers with a said
 		# line. It sits before the cache and the learned fast path so a stale
 		# cached failure or a learned recall cannot preempt the deterministic read.
