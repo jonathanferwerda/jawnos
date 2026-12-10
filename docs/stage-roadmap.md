@@ -105,7 +105,7 @@ The store now has the first two rows — `polaroid_tv` and `toshiba_tv` — and 
 
 | Device | Where it lives | Control path today | Reports state? | Next |
 |---|---|---|---|---|
-| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware: GPIO 2, NEC or learned raw over BLE (`v0.1.4925`) and HTTP `/relay` on port 3000 (`v0.1.4934`); the Stage IR backend (`v0.1.4935`) can reach it once the device row names a `chip_id`/address and learned remotes, and the Remote pill saves a pasted raw sequence or a NEC address/command as a named remote. The Remote pill's code store now searches or pastes any brand/type and fills those remotes, and a `relay_host` (`Phone`) carries the same `ir` message over the phone's BLE bridge when the watch is not on the LAN | Unknown | Set the watch's `chip_id` and/or literal LAN `address`, `port` 3000, `edt` and learned `remotes`; flash the `/relay` image. |
+| T-Watch S3 (LilyGo) | Standalone wearable remote | IR send landed in the `jw` firmware: GPIO 2, NEC or learned raw over BLE (`v0.1.4925`) and HTTP `/relay` on port 3000 (`v0.1.4934`); the Stage IR backend (`v0.1.4935`) can reach it once the device row names a `chip_id`/address and learned remotes, and the Remote pill saves a pasted raw sequence or a NEC address/command as a named remote. The Remote pill's code store now searches or pastes any brand/type and fills those remotes, and a `relay_host` (`Phone`) carries the same `ir` message over the phone's BLE bridge when the watch is not on the LAN | Unknown | The row is configured and 45 Toshiba codes are imported; connect the watch to a named BLE bridge (or give its current LAN address) and flash/stage the `/relay` image, then confirm a Power send. |
 | Polaroid TV | Connected to the `Table` machine | Row `polaroid_tv`: `kind => 'screen'`, `driver => 'video'`, capability `screen`; the video driver is not implemented | Unknown | Build the `video` driver; add power/input through IR as a separate device only if the set needs it. |
 | Toshiba TV | Standalone, house | Row `toshiba_tv`: `kind => 'tv'`, `driver => 'ir'`, `host => 'T-Watch S3'`, capabilities `power`/`input`/`volume`; the Stage IR backend and Remote UI are in the tree, but the row has no `chip_id`/address/port/remotes | Unknown | Add the learned remotes and watch chip id/address; then the Stage send path reaches the watch. |
 | Everything else | Attached to a peer in `remote_machines` | The peer's existing Music/Sound/Video routes, relayed by machine | Per host | Name the host on every `music`, `video` and `sound` step; do not add a manager-local device for hardware that lives on a peer. |
@@ -880,6 +880,7 @@ Before the Stage page, land the decisions in §2.2:
 | **v0.1.4970** | Remote pill saves a NEC address/command (or a pasted raw sequence) as a named IR remote. |
 | **v0.1.4992** | Search index names every start-menu app (Stage included) and the Mixer page fits its window (checklist 0b). |
 | **v0.1.4999** | Remote pill: right-hand handset sending through the watch, online Toshiba/Polaroid code library, and the Pico learn capture flow (checklist 0c). |
+| **v0.1.5011** | Remote code store: `stage_code_source`/`stage_remote_code` tables, brand lookup across LIRC/IRDB, pasted code files, and the phone-BLE `relay_host` fallback (checklist 0c/0d). |
 
 ### Phase 0 — Inventory and contract (1 week)
 
@@ -1096,9 +1097,12 @@ T-Watch, and everything hosted on a `remote_machines` peer. The pill shell, Mixe
 the tree (`v0.1.4932`/`v0.1.4944`), the dock/start-menu search now names every app the start-menu
 grid draws, Stage included (2026-12-09), the Remote pill's code store searches or pastes any
 brand/type and its handset and Pico learn bench are in the tree (2026-12-09), and the phone-BLE
-relay is in the tree (2026-12-09). The watch row is configured with its chip id/address and the
-`Phone` relay; the Polaroid's video driver is next. Receivers, lighting and other vendor adapters
-wait until a scene changes one of those real outputs.
+relay is in the tree (2026-12-09). The `toshiba_tv` row is configured with the watch id/address and
+the `Phone, Laptop, Table` relay hosts, and the Toshiba code set (45 remotes) is imported. At the
+first live check the direct LAN address was not routable from the lab box and all three named BLE
+bridges refused the relay, so the watch must be connected/awake on one of them (and the `/relay`
+image staged) before a Power send lands. The Polaroid's video driver is next. Receivers, lighting
+and other vendor adapters wait until a scene changes one of those real outputs.
 
 The remaining work, in order (check an item when it lands):
 
@@ -1128,19 +1132,20 @@ The remaining work, in order (check an item when it lands):
         `/manager/stage/ir` endpoints and learn/save/send/delete for the Pico and the watch. The
         Remote pill saves a pasted raw sequence or a NEC address/command (built server-side as the
         firmware's frame) as an ordinary named remote.
-  - [ ] Configure the watch endpoint: `chip_id` and/or a literal LAN `address`, `port` 3000, `edt`
-        and learned `remotes`; flash the `/relay` image. The scene IR driver now hands a watch's
-        `address`/`port` to `remote_send()` (and defaults a watch `edt`), so a configured row reaches
-        the watch's HTTP relay exactly as the Remote pill does. Because a blaster cannot learn, the
-        Remote pill gives it a raw-code form for a named sequence, or a NEC address and command from
-        a code chart built into that same sequence.
+  - [x] Configure the watch endpoint row: the chip id/LAN address, `port` 3000, `edt` watch, the
+        `Phone, Laptop, Table` relay hosts, and the Toshiba code set (45 remotes) imported through the
+        Stage routes.
+  - [ ] Connect the watch to the phone (or laptop/table) and flash/stage the `/relay` image, then
+        confirm a Power send reaches the set. At the first live check the direct address was not
+        routable from the lab box and all three named BLE bridges refused the relay, so the watch was
+        not connected/awake on them.
   - [x] Add the first `stage_device` rows: `polaroid_tv` (`screen` on `Table`, `video`) and
         `toshiba_tv` (`power`/`input`/`volume`, `ir`, host `T-Watch S3`), through
         `POST /manager/stage/device`.
   - [x] Add the Mixer and Remote pill scripts (`v0.1.4932`): the Sound strip rack and the IR
         endpoint cards.
-  - [ ] Complete the control data: the Polaroid's `video` driver (or a separate IR device), and the
-        Toshiba's learned remotes and watch chip id.
+  - [ ] Complete the control data: the Polaroid's `video` driver (or a separate IR device); the
+        Toshiba's codes and watch chip id are in.
   - [ ] Record each device's address (IR blob/chip id or LAN host), capability set and whether
         it reports state.
   - [ ] Name every peer-hosted endpoint by its host in `remote_machines`; do not create a

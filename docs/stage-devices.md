@@ -509,10 +509,12 @@ board pin or relay, and maps a mode either to the engine's master rack
 (`dsp => 'engine'`) or to the receiver's own preset (`dsp => 'receiver'`). The
 first device records are the Polaroid and Toshiba TVs (IR first, the generic HTTP
 network driver when a set answers), then the peer-hosted endpoints named by host
-(`docs/stage-roadmap.md` §2.3). The Remote pill's online library (Toshiba TV,
-Polaroid DVP-1000) and the Pico learn bench fill the watch's named remotes;
-configuring the watch endpoint (address/chip id, port 3000) is the step that
-lets a scene send reach the set. The next engine-shaped changes are PWM/light
-cues and another vendor adapter behind the same contract. The `stage_device`
+(`docs/stage-roadmap.md` §2.3). The Remote pill's code store and the Pico learn
+bench fill the watch's named remotes; the `toshiba_tv` row is configured with
+the watch id/address and the `Phone, Laptop, Table` relay hosts, and 45 Toshiba
+codes are imported. The remaining check is the live BLE link (the direct LAN
+address was not routable from the lab box, and all three named bridges refused
+the relay at the first check) and the `/relay` flash. The next engine-shaped
+changes are PWM/light cues and another vendor adapter behind the same contract. The `stage_device`
 table and its delete/tombstone path have landed; the alias index and the IR
 driver do not need to move.
