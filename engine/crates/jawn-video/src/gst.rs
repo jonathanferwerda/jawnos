@@ -28,6 +28,9 @@ use crate::{Frame, PixelFormat, BYTES_PER_PIXEL};
 /// How long `next_frame` waits for a sample before calling the pipeline stalled.
 const PULL_TIMEOUT: gst::ClockTime = gst::ClockTime::from_seconds(10);
 
+/// How long a forced preroll (see `seek_to`) may take before the seek retry.
+const PREROLL_TIMEOUT: gst::ClockTime = gst::ClockTime::from_seconds(10);
+
 /// How long the discoverer may spend probing a file.
 const DISCOVER_TIMEOUT: gst::ClockTime = gst::ClockTime::from_seconds(10);
 
@@ -333,16 +336,32 @@ impl Source for GstSource {
     /// stream ends first. The frame index is restored to the target so the
     /// synthesized fallback `pts` (for buffers with no `pts` of their own)
     /// follows the seek; a target at or before zero restarts from the
-    /// beginning.
+    /// beginning. A seek landing before the freshly built pipeline has
+    /// prerolled (straight after construction, before any pull) is refused
+    /// by the pipeline, so it is retried once after a forced preroll.
     fn seek_to(&mut self, pts_ns: i64) -> Result<(), SourceError> {
         let target = pts_ns.max(0);
         let position = gst::ClockTime::from_nseconds(target as u64);
-        self.pipeline
-            .seek_simple(
-                gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT,
-                position,
-            )
-            .map_err(|error| SourceError::Io(format!("GStreamer could not seek: {error}")))?;
+        let seek_flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
+        if let Err(first_error) = self.pipeline.seek_simple(seek_flags, position) {
+            // A freshly built pipeline has not prerolled yet: `new` set it
+            // PLAYING asynchronously, so `decodebin` may not have linked (or
+            // the sink may not have caps) when a seek lands straight after
+            // construction, before any pull, and the seek is refused.
+            // Force the preroll -- PAUSED waits for the first buffer, then
+            // PLAYING resumes -- and retry the seek exactly once. A source
+            // that has already been pulled never takes this path, so the
+            // sequential path is untouched.
+            let _ = self.pipeline.set_state(gst::State::Paused);
+            let _ = self.pipeline.state(PREROLL_TIMEOUT);
+            let _ = self.pipeline.set_state(gst::State::Playing);
+            let _ = self.pipeline.state(PREROLL_TIMEOUT);
+            self.pipeline.seek_simple(seek_flags, position).map_err(|error| {
+                SourceError::Io(format!(
+                    "GStreamer could not seek: {error} (first attempt: {first_error})"
+                ))
+            })?;
+        }
         self.index = self.fps.index_at_pts_ns(target);
         self.seek_target = Some(target);
         self.finished = false;

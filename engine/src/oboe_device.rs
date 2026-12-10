@@ -1125,7 +1125,7 @@ pub(crate) fn drain_ring(
     loop {
         let got = consumer.pop(&mut stereo);
         if got > 0 {
-            push_block(&mut disk, &mut strip, &mut mono, &stereo, got);
+            push_block(&mut disk, &mut strip, &mut mono, &stereo, got)?;
             continue;
         }
         if stop.load(Ordering::Acquire) {
@@ -1139,7 +1139,7 @@ pub(crate) fn drain_ring(
         if got == 0 {
             break;
         }
-        push_block(&mut disk, &mut strip, &mut mono, &stereo, got);
+        push_block(&mut disk, &mut strip, &mut mono, &stereo, got)?;
     }
     match disk {
         Some(writer) => {
@@ -1167,11 +1167,24 @@ fn push_block(
     mono: &mut [i16],
     stereo: &[f32],
     got: usize,
-) {
+) -> Result<(), crate::wav::WavError> {
     strip.process(stereo, mono, got);
     if let Some(writer) = disk.as_mut() {
-        writer.push(&mono[..got]);
+        // A full queue is a counted drop inside `DiskWriter`, not an error
+        // here. A gone writer is not a drop: abort the take with that named
+        // error (the `main.rs`/`socket.rs` record sites' pattern) rather
+        // than draining the ring to nowhere until the deadline. Both
+        // `drain_ring` callers wrap this as "cannot finish the take: ...".
+        writer
+            .push(&mono[..got])
+            .map_err(|error| {
+                crate::wav::WavError::Io(std::io::Error::new(
+                    std::io::ErrorKind::Other,
+                    format!("the disk writer is gone: {error}"),
+                ))
+            })?;
     }
+    Ok(())
 }
 
 /// f32 back to S16. The strip in `plan` owns this conversion; the Oboe module

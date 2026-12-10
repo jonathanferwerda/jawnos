@@ -103,12 +103,19 @@ impl PublishCatalog {
         Self::default()
     }
 
-    /// Add or replace one camera. Dimensions are not checked here: [`PublishHub::install`]
-    /// validates every entry (and refuses the whole catalog) before a listener
-    /// is bound or a running slot is reconfigured, so ingest never allocates
-    /// for an unchecked shape.
-    pub fn insert(&mut self, id: impl Into<String>, config: PublishConfig) {
-        self.entries.insert(id.into(), config);
+    /// Add or replace one camera.
+    ///
+    /// Dimensions are checked here, before anything is stored: an oversized
+    /// or zero shape is refused (in `install`'s wording) and the catalog is
+    /// left unchanged, so no catalog a caller can build carries a shape
+    /// ingest would allocate for unchecked. [`PublishHub::install`] still
+    /// validates the whole catalog before binding or reconfiguring.
+    pub fn insert(&mut self, id: impl Into<String>, config: PublishConfig) -> Result<(), String> {
+        let id = id.into();
+        validate_dimensions(config.width, config.height)
+            .map_err(|error| format!("publish source {id:?}: {error}"))?;
+        self.entries.insert(id, config);
+        Ok(())
     }
 
     /// The configuration for `id`, if the plan names it.
@@ -254,7 +261,11 @@ impl PublishHub {
     pub fn catalog(&self) -> PublishCatalog {
         let mut catalog = PublishCatalog::new();
         for (id, slot) in lock(&self.slots).iter() {
-            catalog.insert(id.clone(), lock(&slot.state.config).clone());
+            // A slot only ever holds a config `install`/`bind` validated, so
+            // `insert` cannot refuse it here; its signature has no error to
+            // propagate into, and a refusal would mean a slot was corrupted
+            // by a path outside those gates.
+            let _ = catalog.insert(id.clone(), lock(&slot.state.config).clone());
         }
         catalog
     }
@@ -457,7 +468,9 @@ mod tests {
     fn install(hub: &PublishHub, entries: &[(&str, PublishConfig)]) -> BTreeMap<String, u16> {
         let mut catalog = PublishCatalog::new();
         for (id, config) in entries {
-            catalog.insert(*id, config.clone());
+            catalog
+                .insert(*id, config.clone())
+                .expect("a valid test config inserts");
         }
         hub.install(&catalog).expect("bind the test listeners")
     }
@@ -613,21 +626,25 @@ mod tests {
     }
 
     #[test]
-    fn an_oversized_publish_config_is_refused_and_binds_nothing() {
+    fn insert_refuses_an_oversized_config_and_leaves_the_catalog_unchanged() {
         // (width, height, phrase the refusal must carry): the side ceiling,
         // the pixel ceiling and zero, the same checks `serve` makes on the
         // wire, applied here to a programmatically built config.
+        let mut catalog = PublishCatalog::new();
+        catalog
+            .insert("cam", config(2, 2, VideoPlan::new()))
+            .expect("a valid config inserts");
+
         for (width, height, phrase) in [
             (MAX_PUBLISH_DIMENSION + 1, 1, "16384"),
             (MAX_PUBLISH_DIMENSION, 8192, "pixel limit"),
             (0, 2, "non-zero"),
         ] {
-            let hub = PublishHub::new();
-            let mut catalog = PublishCatalog::new();
-            catalog.insert("cam", config(width, height, VideoPlan::new()));
-            let error = hub
-                .install(&catalog)
-                .expect_err("an oversized publish config must be refused");
+            // An oversized replacement for the existing id is refused and
+            // does not clobber the stored, valid config.
+            let error = catalog
+                .insert("cam", config(width, height, VideoPlan::new()))
+                .expect_err("insert must refuse an oversized config");
             assert!(
                 error.contains(phrase),
                 "the refusal names the limit ({width}x{height}): {error}"
@@ -635,6 +652,51 @@ mod tests {
             assert!(
                 error.contains("publish source"),
                 "the refusal names the source: {error}"
+            );
+            assert_eq!(catalog.len(), 1, "no entry added for {width}x{height}");
+            let stored = catalog.get("cam").expect("the valid config survives");
+            assert_eq!(
+                (stored.width, stored.height),
+                (2, 2),
+                "the refused replacement for {width}x{height} left the catalog unchanged"
+            );
+
+            // And a refused insert under a fresh id adds nothing at all.
+            let error = catalog
+                .insert("bad", config(width, height, VideoPlan::new()))
+                .expect_err("insert must refuse an oversized config under a new id");
+            assert!(
+                error.contains("publish source \"bad\""),
+                "the refusal names the refused id: {error}"
+            );
+            assert!(catalog.get("bad").is_none(), "no entry for {width}x{height}");
+        }
+    }
+
+    #[test]
+    fn an_oversized_publish_config_is_refused_and_binds_nothing() {
+        // (width, height, phrase the refusal must carry): the side ceiling,
+        // the pixel ceiling and zero, the same checks `serve` makes on the
+        // wire, applied here to a programmatically built config. `insert`
+        // refuses it, so the (still empty) catalog handed to `install`
+        // binds nothing.
+        for (width, height, phrase) in [
+            (MAX_PUBLISH_DIMENSION + 1, 1, "16384"),
+            (MAX_PUBLISH_DIMENSION, 8192, "pixel limit"),
+            (0, 2, "non-zero"),
+        ] {
+            let hub = PublishHub::new();
+            let mut catalog = PublishCatalog::new();
+            let error = catalog
+                .insert("cam", config(width, height, VideoPlan::new()))
+                .expect_err("an oversized publish config must be refused at insert");
+            assert!(
+                error.contains(phrase),
+                "the refusal names the limit ({width}x{height}): {error}"
+            );
+            assert!(
+                hub.install(&catalog).expect("the empty catalog installs").is_empty(),
+                "nothing is bound for {width}x{height}"
             );
             assert!(hub.ports().is_empty(), "nothing is bound for {width}x{height}");
             assert!(hub.stats("cam").is_none(), "no listener survives for {width}x{height}");
@@ -654,11 +716,22 @@ mod tests {
         let hub = PublishHub::new();
         let ports = install(&hub, &[("cam", config(2, 2, VideoPlan::new()))]);
 
-        let mut catalog = PublishCatalog::new();
-        catalog.insert("cam", config(MAX_PUBLISH_DIMENSION + 1, 1, VideoPlan::new()));
+        // The oversized reconfiguration is refused at `insert`, so the
+        // catalog still carries the running 2x2 config and reinstalling it
+        // leaves the listener exactly as it was.
+        let mut catalog = hub.catalog();
         assert!(
-            hub.install(&catalog).is_err(),
+            catalog
+                .insert(
+                    "cam",
+                    config(MAX_PUBLISH_DIMENSION + 1, 1, VideoPlan::new())
+                )
+                .is_err(),
             "the oversized reconfiguration is refused"
+        );
+        assert!(
+            hub.install(&catalog).is_ok(),
+            "reinstalling the unchanged catalog succeeds"
         );
         assert_eq!(
             hub.ports().get("cam"),

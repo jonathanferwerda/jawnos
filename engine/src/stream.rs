@@ -249,6 +249,14 @@ fn run_monitor(
                     client = None;
                     listener = None;
                     streaming.store(false, Ordering::Release);
+                    // Trust boundary: while enabled, this listener serves
+                    // the engine's live final PCM to the first client that
+                    // connects (the accept below takes one client; later
+                    // connections wait). The bind is loopback-only
+                    // (127.0.0.1), so nothing off-host can reach it, but any
+                    // same-host process running as this uid can connect and
+                    // receive the stream -- there is no authentication.
+                    // Enable it only while a controller actually needs it.
                     match TcpListener::bind(("127.0.0.1", wanted)) {
                         Ok(bound) => {
                             let _ = bound.set_nonblocking(true);
@@ -282,6 +290,8 @@ fn run_monitor(
         }
 
         if let Some(bound) = listener.as_ref() {
+            // First client wins (see the trust boundary at the bind above):
+            // while one is connected, further connections are not accepted.
             if client.is_none() {
                 match bound.accept() {
                     Ok((socket, _)) => {

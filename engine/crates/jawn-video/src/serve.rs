@@ -2027,7 +2027,7 @@ fn parse_publish_sources(plan: &Map<String, Value>) -> Result<PublishCatalog, St
         // bounded shape before a listener or a source is built from it.
         validate_dimensions(config.width, config.height)
             .map_err(|error| format!("publish source {id:?}: {error}"))?;
-        catalog.insert(id.clone(), config);
+        catalog.insert(id.clone(), config)?;
     }
     Ok(catalog)
 }

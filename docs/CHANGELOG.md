@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5074 - engines: clear the flagged leftovers
 - v0.1.5073 - studio: export a selection through the audio engine
 - v0.1.5072 - stage: one-press remote setup and climate handset vocabulary
 - v0.1.5071 - stage: set up a remote from a code source, and widen the climate face

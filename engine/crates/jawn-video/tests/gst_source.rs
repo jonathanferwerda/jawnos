@@ -217,10 +217,10 @@ fn a_seek_discards_the_frames_before_the_target() {
     let mut source =
         GstSource::new(clip.as_path(), info.width, info.height, info.fps).expect("build the source");
 
-    // Pull one frame first: this prerolls the pipeline (a seek before the
-    // first frame fails on this pipeline) and learns the stream's base
-    // timestamp, which this MP4 offsets from zero. All targets below are
-    // relative to it.
+    // Pull one frame first to learn the stream's base timestamp, which this
+    // MP4 offsets from zero. All targets below are relative to it. (A seek
+    // before any pull is covered separately by
+    // `a_seek_immediately_after_construction_works_before_any_pull`.)
     let base = source
         .next_frame()
         .expect("decode the first frame")
@@ -265,5 +265,60 @@ fn a_seek_discards_the_frames_before_the_target() {
     assert!(
         source.next_frame().expect("decode past the end").is_none(),
         "seeking past the end should end cleanly, not hand back a pre-target frame"
+    );
+}
+
+#[test]
+fn a_seek_immediately_after_construction_works_before_any_pull() {
+    if !gst_fixture_available() {
+        return;
+    }
+
+    let dir = TempDir::new("seek-first");
+    let Some(clip) = build_tiny_mp4(&dir, 2) else {
+        return;
+    };
+
+    let info = GstSource::probe(&clip).expect("probe the fixture");
+
+    // Learn this fixture's start offset from a separate sequential source:
+    // its buffers may not start at zero on this ffmpeg/GStreamer build, and
+    // the tolerance below is quoted against that base, exactly as in
+    // `a_seek_discards_the_frames_before_the_target`. The source under test
+    // must not pull a frame before it seeks.
+    let base = {
+        let mut probe_source =
+            GstSource::new(clip.as_path(), info.width, info.height, info.fps)
+                .expect("build the probe source");
+        probe_source
+            .next_frame()
+            .expect("decode the first frame")
+            .expect("the first frame")
+            .pts()
+    };
+
+    let mut source =
+        GstSource::new(clip.as_path(), info.width, info.height, info.fps).expect("build the source");
+    // No `next_frame` has been pulled on this source yet: a seek straight
+    // after construction (before any pull/preroll) must succeed.
+    let target: i64 = 1_000_000_000;
+    source
+        .seek_to(target)
+        .expect("seek to 1s immediately after construction, before any pull");
+    let first = source
+        .next_frame()
+        .expect("decode after the seek-first seek")
+        .expect("a frame at or after the seek target");
+    assert!(
+        first.pts() >= target,
+        "first frame after a seek to {target} ns must not precede the target, got {} ns",
+        first.pts()
+    );
+    // Within one 2 fps step of the target, plus the fixture's own start
+    // offset (`base`), which shifts every buffer timestamp.
+    assert!(
+        first.pts() < target + 500_000_000 + base,
+        "first frame after a seek to {target} ns should land within one step (plus the {base} ns start offset), got {} ns",
+        first.pts()
     );
 }
