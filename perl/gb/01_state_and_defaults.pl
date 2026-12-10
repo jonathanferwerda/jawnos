@@ -232,6 +232,15 @@ our %priority_relay_paths = (
 # signatorial, which is the identity a machine keeps across restores.
 our @machine_setting_apps = qw/music music_folder_toggle/;
 
+# Settings that belong to one machine even though their app is normally shared
+# by device class. The desktop companion's switch and size are the screen's own:
+# two computers can differ. Keyed by app and setting together, so the rest of
+# Health keeps the device-class scope it already had.
+our @machine_setting_pairs = (
+	[ 'health', 'thejawn_companion' ],
+	[ 'health', 'thejawn_companion_size' ],
+);
+
 our @misc_settings = qw/homepage homepage_content manager start_menu gate configure store store_header soundroom_sidebar_container mail_sidebar_container ide_sidebar_container pseudonym pseudonym_home box_office notifications console keyboard calculator walkboy delorean controller remote_control /;
 
 # selectable pseudonym icon sets; each maps to public/icons/sets/<key>/*.svg.

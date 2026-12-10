@@ -134,10 +134,10 @@ sub _health_feel_coding {
 }
 
 # The draggable Jawn on the desktop is opt-in like the spoken hint: off until
-# the person turns it on in the Guide pill. The switch is this device's own, so a
+# the person turns it on in the Guide pill. The switch is this machine's own, so a
 # desktop and a phone can differ; the manager shell reads it on render and the
 # toggle updates the tab it was pressed in at once. A house-wide row from before
-# the split is read as the fallback until this device writes its own.
+# the split is read as the fallback until this machine writes its own.
 sub _health_thejawn_companion_on {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) };
 	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) }
@@ -146,8 +146,8 @@ sub _health_thejawn_companion_on {
 }
 
 # How big the desktop companion is drawn: a closed set of sizes, medium the
-# default every older screen already has. Per device like the switch itself;
-# a house-wide row is the fallback for a device that has not chosen yet.
+# default every older screen already has. Per machine like the switch itself;
+# a house-wide row is the fallback for a machine that has not chosen yet.
 sub _health_thejawn_companion_size {
 	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' }) };
 	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) }

@@ -124,7 +124,7 @@
 		<span class="thejawn_persona_agenda" style="display:none;"><%== $assistant_persona_agenda %></span>
 		<span class="assistant_trash_icon" style="display:none;"><%= &subs::icon_path('trash', '/icons/trash.png') %></span>
 	</div>
-<%# The draggable Jawn: Health's Guide pill turns him on for this device
+<%# The draggable Jawn: Health's Guide pill turns him on for this machine
     (health/thejawn_companion, off by default; a house-wide row from before
     the split is the fallback). thejawn_companion.js shows, moves and remembers
     him, and a click that was not a drag opens the Guide associate above. The
@@ -134,7 +134,7 @@
 	<% my $companion_on = (defined $companion_on_value && !ref $companion_on_value && $companion_on_value eq 'on') ? 1 : 0; %>
 	<% my $companion_mood = eval { &subs::the_jawn_mood_name(&subs::the_jawn_mood_read()) } || 'calm'; %>
 	<% my $companion_name = eval { &subs::the_jawn_persona({})->{'name'} } || 'Jawn'; %>
-	<%# How big he is drawn on this device, from the Guide pill's size choice
+	<%# How big he is drawn on this machine, from the Guide pill's size choice
 	    (closed set, medium default — the same map thejawnCompanionSizePx carries). %>
 	<% my $companion_size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' }); %>
 	<% $companion_size = &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) unless defined $companion_size && !ref $companion_size && length $companion_size; %>

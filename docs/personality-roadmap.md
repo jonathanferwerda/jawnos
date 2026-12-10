@@ -415,7 +415,7 @@ still open.
    recorded `handoff` tool and the Configure → System card (cadence, Run audit now, the banked
    report) are built. Still open: the remaining boundary fixtures.
 6. **The companion on the desktop. — built.** Health's Guide pill gains **Show Jawn on the
-   desktop** (per-device `health/thejawn_companion`, off by default, the same opt-in shape as the
+   desktop** (per-machine `health/thejawn_companion`, off by default, the same opt-in shape as the
    spoken rest hint; a house-wide row from before the split is read as the fallback). On, the
    manager shell mounts the same face rig outside Health — `persona_face.js`
    is core now, not a Health chunk (`t/764`, `t/777`) — at the spot the person left him (the
@@ -610,11 +610,12 @@ hourly. Factual lines, numbers and questions are byte-identical to before — th
 delivery, never his facts.
 
 **Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large,
-per-device `health/thejawn_companion_size`) sets the companion's drawn size on this device; a
+per-machine `health/thejawn_companion_size`) sets the companion's drawn size on this machine; a
 house-wide row from before the split is the fallback. The shell renders the initial size and the
-tab that changed it resizes him live. The switch and the size travel with the device, so a phone
-and a desktop can differ; the initiative tick reads the same device row before deciding whether a
-speakerless screen needs a bubble.
+tab that changed it resizes him live. The switch and the size are keyed by the signatorial, so two
+computers can differ; `@gb::machine_setting_pairs` scopes just these two settings while the rest of
+Health keeps its device-class rows. The initiative tick reads the same machine row before deciding
+whether a speakerless screen needs a bubble.
 
 **The speech bubble.** When the initiative tick has a line — the rest hint or an agenda line,
 under the same padlock, waking-window, mute, claim and learned-budget gates as speech — it now

@@ -259,6 +259,18 @@ sub setting_app_is_machine($app) {
 	return scalar grep { $_ eq $app } @gb::machine_setting_apps;
 }
 
+# Whether one setting belongs to the machine even though its app normally does
+# not. The companion's switch and size are the screen's own, so they ride the
+# signatorial while the rest of Health stays on the device class.
+sub setting_is_machine($app, $setting) {
+	return 1 if &setting_app_is_machine($app);
+	return 0 unless defined $app && defined $setting;
+	return scalar grep {
+		ref $_ eq 'ARRAY' && defined $_->[0] && defined $_->[1]
+			&& $_->[0] eq $app && $_->[1] eq $setting
+	} @gb::machine_setting_pairs;
+}
+
 sub setting_machine_device() {
 	my $signatorial = &signatorial_designer();
 	return (defined $signatorial && length $signatorial) ? $signatorial : &device_setter();
@@ -416,7 +428,7 @@ sub setting_setter {
 	# as ours.
 	my $dev = $settings->{'device'};
 	unless (defined $dev && length $dev) {
-		$dev = (!$sync && &setting_app_is_machine($app)) ? &setting_machine_device() : &device_setter();
+		$dev = (!$sync && &setting_is_machine($app, $setting)) ? &setting_machine_device() : &device_setter();
 	}
 	# A warranty is one value for the house (warranty_device), so a local write
 	# lands on the house row every machine reads. A peer replay keeps the device
@@ -805,7 +817,7 @@ sub setting_grabber {
 	# for the house, like a warranty, so a read with no device of its own asks
 	# the house row.
 	my $studio_house = (&studio_shared_setting($app, $settings->{'setting'}) && !$device_defined);
-	my $machine = (!$device_defined && !$warranty_house && !$studio_house && &setting_app_is_machine($app));
+	my $machine = (!$device_defined && !$warranty_house && !$studio_house && &setting_is_machine($app, $settings->{'setting'}));
 	$settings->{'device'} = $settings->{'device'} || ($machine ? &setting_machine_device() : &device_setter());
 	$settings->{'device'} = &warranty_device() if $warranty_house || $studio_house;
 	my $returner;

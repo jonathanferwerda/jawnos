@@ -1,6 +1,6 @@
 # tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl
 # covers:    The draggable desktop Jawn (personality roadmap slice 6): the
-#            Health Guide pill's opt-in switch (per-device health/
+#            Health Guide pill's opt-in switch (per-machine health/
 #            thejawn_companion, off by default), the face mounted on the
 #            manager shell by the same persona rig Health uses, a pointer
 #            drag that remembers its spot in the panels store and never
@@ -194,8 +194,8 @@ else {
 like($manager_ep, qr/id="thejawn_companion"/, 'the manager shell ships the companion element');
 like($manager_ep, qr/include 'persona\/face'/, 'the companion wears the persona face rig');
 like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the companion setting');
-like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell reads the switch for this device');
-like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this device');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell reads the switch for this machine');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this machine');
 like($manager_ep, qr/app\s*=>\s*'health'/, 'the companion setting lives under the health app');
 like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the script');
 like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
@@ -216,16 +216,16 @@ like($health_ep, qr/id="health_thejawn_companion"/, 'the Guide pill carries the 
 like($health_ep, qr/Show Jawn on the desktop/, 'the switch is labelled for the person');
 like($health_ep, qr/\$thejawn_companion/, 'the switch reads its stash value');
 like($controller, qr/^sub _health_thejawn_companion_on\b/m, 'the controller reads the switch');
-like($controller, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the switch is read for this device');
+like($controller, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the switch is read for this machine');
 like($controller, qr/setting\s*=>\s*'thejawn_companion',\s*device\s*=>\s*'all'/,
 	'a legacy house-wide switch row is still read');
 unlike($controller, qr/\$op eq 'thejawn_companion'[^}]*device\s*=>\s*'all'/s,
-	'the switch writes this device');
-like($controller, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the size is read for this device');
+	'the switch writes this machine');
+like($controller, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the size is read for this machine');
 like($controller, qr/setting\s*=>\s*'thejawn_companion_size',\s*device\s*=>\s*'all'/,
 	'a legacy house-wide size row is still read');
 unlike($controller, qr/\$op eq 'thejawn_companion_size'[^}]*device\s*=>\s*'all'/s,
-	'the size writes this device');
+	'the size writes this machine');
 like($controller, qr/thejawn_companion\s*=>\s*\(\$permissive \? _health_thejawn_companion_on\(\)/,
 	'the page hands the switch state to the template');
 like($controller, qr/\$op eq 'thejawn_companion'/, 'the wellness write route handles the switch');

@@ -401,7 +401,7 @@ sub health_initiative_speak_tick {
 	# Speech needs a speaker machine; the bubble needs only this device showing
 	# the companion. Either opens the turn — and the bubble below is written
 	# either way, so a speakerless desktop still sees the line. The companion
-	# switch is per device; a house-wide row from before the split is the
+	# switch is per machine; a house-wide row from before the split is the
 	# fallback, so a machine that has not chosen yet keeps what it showed.
 	my $can_speak = eval { &health_initiative_speaks_here() } ? 1 : 0;
 	my $bubble_on = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) };

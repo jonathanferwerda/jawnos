@@ -148,6 +148,28 @@ is(&$get('music', 'shuffle', 'computer')->{'value'}, 'off', 'a synced peer row k
 &subs::setting_setter({ app => 'gallery', setting => 'sort', value => 'name', timestamp => $now });
 ok(&$get('gallery', 'sort', 'computer'), 'an unlisted app stays on the device class');
 
+# The companion's switch and size are one setting each on the machine, while
+# the rest of Health keeps the device class it had.
+ok(&subs::setting_is_machine('health', 'thejawn_companion'), 'the companion switch is a machine setting');
+ok(&subs::setting_is_machine('health', 'thejawn_companion_size'), 'so is the companion size');
+ok(!&subs::setting_is_machine('health', 'guide_feel'), 'other Health settings stay on the device class');
+$put->('health', 'thejawn_companion', 'on', 'computer', $now);
+is(&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }), 'on',
+	'a machine with no companion row falls back to the class row');
+&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => 'off', timestamp => $now });
+is(&$get('health', 'thejawn_companion', $machine)->{'value'}, 'off',
+	'a local switch write lands on the machine row');
+is(&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }), 'off',
+	'and the machine switch wins over the class');
+is(&$get('health', 'thejawn_companion', 'computer')->{'value'}, 'on',
+	'while the class row is left alone');
+$put->('health', 'thejawn_companion_size', 'small', 'computer', $now);
+is(&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' }), 'small',
+	'a machine with no size row falls back to the class row');
+&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => 'xl', timestamp => $now });
+is(&$get('health', 'thejawn_companion_size', $machine)->{'value'}, 'xl',
+	'and a size write is the machine\'s too');
+
 # ------------------------------------------------------- read: machine first
 $put->('music', 'layout', 'grid', $machine, $now - 2000);
 $put->('music', 'layout', 'list', 'computer', $now + 2000);
