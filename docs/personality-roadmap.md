@@ -269,12 +269,13 @@ and a light tint in wording. It is *its* mood, not a mirror of the person's; the
 may soften or brace it, never dictate it. A pure, golden-tested module owns the transition; Datalog
 is not needed for a decay curve. A built fourth input (first slice) is the IDE and coding agent,
 which `docs/affect-roadmap.md` owns: the person's work reading goes to Health, and the persona stays
-separate — it may brace its delivery on that reading, never mirror its valence.
+separate — it *mirrors* their delivery (gentler on a low week, warmer on a bright one), never their
+valence.
 
-**Built (brace).** `the_jawn_brace` reads the person's own week (`health_person_low`: their logged
-feel valence and the voice's low hint) and, only for the principal, appends a delivery note that softens
-and shortens it. It is a note, not a claim and not a capability change; the persona's own mood is
-unchanged.
+**Built (mirror).** `the_jawn_mirror` reads the person's own week (`health_person_reading`: their
+logged feel valence and the voice's low hint) and, only for the principal, appends a delivery note —
+softer and shorter on a low week, warmer and lighter on a bright one. It is a note, not a claim and
+not a capability change; the persona's own mood is unchanged.
 
 **Built (wording).** `the_jawn_mood_words_for($state)` is the pure map from the named mood to a
 short delivery instruction, and `the_jawn_mood_words()` is the clock-and-hour read the prose seams

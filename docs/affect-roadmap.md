@@ -168,17 +168,20 @@ intensity 55) marked `basis: behaviour`; explicit words always win, and a single
 enough. The history is counts and outcomes only — never the code, never the task text. Still open: a
 model tone read and the persona's brace.
 
-**Mirror, precisely.** The persona's own mood (`__president/the_jawn_mood`) is not this reading
-and does not mirror it; the honesty floor keeps that. What the person's reading may do is *brace*
-the persona's delivery — quieter, shorter, less playful when the person's week is low — never
-dictate its valence and never become a claim about the person.
+**Mirror, precisely.** People pick up the affect of the people around them — that is the model, not
+"the persona is a mirror." Its own mood (`__president/the_jawn_mood`) is still its own and does not
+become the person's valence, but its *delivery* reflects the person's week: gentler and briefer on a
+low week, a little warmer and lighter on a bright one. The reading is never a claim about the person,
+never changes what the persona may do, and reaches only the principal.
 
-**Built (brace).** `health_person_low` reads the person's own week from the feel rows (their
-polarity, at least three rows) and the voice's `low` hint, memoized for a minute. `the_jawn_brace({
-relation })` turns that into a short delivery note — gentler, briefer, no jokes, never "you seem
-low" — and returns it only for the principal; it rides after the persona block on the action and
-plain-answer prompts. It never changes the persona's valence or what it may do. The open question is
-now how strongly it should brace, not whether.
+**Built (mirror).** `health_person_reading` reads the person's own week from the feel rows (their
+polarity, at least three rows) and the voice's `low` hint, memoized for a minute, and answers `low`,
+`high` or neither. Valence comes from the words; a low week also accepts the voice's flat hint,
+because a loud voice is not a happy one. `the_jawn_mirror({ relation })` turns that into one short
+delivery note — gentler and briefer on a low week, warmer and lighter on a bright one, never "you seem
+low" and never a comment on their mood — and returns it only for the principal. It rides after the
+persona block on the action and plain-answer prompts, so the block stays deterministic. The open
+question is now the strength of the mirror, not whether to have one.
 
 ## What is still open (ordered)
 
@@ -291,9 +294,9 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
   records at once (speaking it is the act).
 - Which surface gets the next native pilot — the voice path or the Self window — and does
   anticipation speak first or wait to be asked?
-- **How strongly should the brace go?** The first cut is one line: gentler, briefer, no jokes, for
-  the principal only, when the week's valence or the voice reads low. Is that enough, and should a
-  raised week sharpen the delivery (a compliment the other way), or is softening the only direction?
+- **How strongly should the mirror go?** The first cut is one line each way: gentler and briefer on a
+  low week, warmer and lighter on a bright one, for the principal only. Is that enough, and should the
+  voice's energy mirror *arousal* too (livelier on an energetic week), or is valence the whole story?
 - **Which coding read?** The first slice uses one feeling per conversation per day and a small rule
   set, with a mild `basis: behaviour` reading after two friction signals in an hour. Is a model tone
   read of the person's turns worth the cost now that behaviour covers the silent sessions? The model

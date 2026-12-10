@@ -4192,11 +4192,11 @@ TXT
 	# unreadable mood simply adds nothing.
 	my $affect = eval { &subs::the_jawn_mood_words() };
 	$prompt .= "\n" . $affect if defined $affect && length $affect;
-	# The person's own reading braces the delivery when their week is low. It is
+	# The mirror: the person's own week turns the delivery gentler or warmer. It is
 	# a separate line, after the block, so the block stays deterministic; it is
 	# empty for every relation but the principal.
-	my $brace = eval { &subs::the_jawn_brace({ relation => $relation }) };
-	$prompt .= "\n" . $brace if defined $brace && length $brace;
+	my $mirror = eval { &subs::the_jawn_mirror({ relation => $relation }) };
+	$prompt .= "\n" . $mirror if defined $mirror && length $mirror;
 	return $prompt;
 }
 

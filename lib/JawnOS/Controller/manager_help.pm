@@ -184,10 +184,11 @@ sub action_34687 {
 	# deterministic; a plain-answer turn is where wording shows most.
 	my $affect = eval { &subs::the_jawn_mood_words() };
 	$system .= $affect . "\n" if defined $affect && length $affect;
-	# The brace: the person's low week turns the delivery gentler and briefer,
-	# without claiming their feeling. A separate line, for the principal only.
-	my $brace = eval { &subs::the_jawn_brace({ relation => $relation }) };
-	$system .= $brace . "\n" if defined $brace && length $brace;
+	# The mirror: the person's low week turns the delivery gentler and briefer, a
+	# bright one warms it, without claiming their feeling. A separate line, for the
+	# principal only.
+	my $mirror = eval { &subs::the_jawn_mirror({ relation => $relation }) };
+	$system .= $mirror . "\n" if defined $mirror && length $mirror;
 	# The learning loop: earlier answers that worked for this topic or question are
 	# appended last and bounded, so they teach style and facts without crowding out
 	# the topic material above them.
