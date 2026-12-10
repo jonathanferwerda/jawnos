@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5122 - handbook: venting is mood, and two deterministic house-fact readers
 - v0.1.5121 - thejawn: clear the bubble input when its reply is sent
 - v0.1.5120 - voice: pace BLE sends by bytes, not by 15 ms chunks
 - v0.1.5119 - thejawn slice 13: the talking screen owns the initiative voice

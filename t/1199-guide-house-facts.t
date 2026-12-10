@@ -1,0 +1,192 @@
+# tests-for: lib/JawnOS/Manager/Part26.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm templates/handbook/today.html.ep public/js/manager/manager/08_handbook.js public/css/manager.css perl/help/topics_configure.pl
+# covers:    phase 2 of the Guide learning from the journal and house records:
+#            a venting entry counts as feeling only (no facts from a rant),
+#            and the two deterministic adapters - appointments/durations and
+#            budget/store aggregates - behind their own opt-in ticks, the
+#            padlock/principal doors, and time/money relevance at the prompt.
+
+use strict;
+use warnings;
+use utf8;
+no warnings 'once';
+no warnings 'redefine';
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
+use Test::More;
+use Mojo::JSON qw(encode_json decode_json);
+use File::Slurp qw(read_file);
+use JawnOSTest;
+
+local $ENV{HOME} = sandbox();
+
+subs::preload($_) for qw(
+	setting_grabber setting_setter setting_deleter
+	secret_seal secret_open secret_setting_read
+	rightNow device_setter update_database db_query db_insert
+	duration_sayer format_name price_formatter
+	ai_role_thinking_effective evaluation_model_call_role health_feel_write
+);
+require(root() . '/lib/JawnOS/Manager/Part26.pm');
+
+ok(Manager->can('handbook_house_facts_appointments'), 'the appointments adapter is loaded from Part26');
+ok(Manager->can('handbook_house_facts_money'), 'the budget/store adapter is loaded from Part26');
+
+my $NOW = 1_800_000_000_000;
+local $subs::device = 'house-facts-test';
+
+subs::setting_setter({ app => '__president', setting => 'schema_version', value => 'house-facts-test' });
+subs::update_database({});
+subs::db_query('delete from settings where app = ?', 'handbook');
+subs::db_query('delete from appointments');
+subs::db_query('delete from warehouse');
+subs::setting_setter({ app => 'mail', setting => 'help_assistant', value => 'test-model' });
+
+my $DAY = 86_400_000;
+my $evening = int($NOW / $DAY) * $DAY + 19 * 3600_000;
+my $at = sub { my ($days_ago) = @_; return $evening - $days_ago * $DAY; };
+
+sub seed_appointment {
+	my ($app, $type, $ts, $duration) = @_;
+	subs::db_insert('appointments', {
+		app => $app, type => $type, timestamp => "$ts", duration => "$duration",
+		uuid => "seed-$app-$ts-$duration", device => 'house-facts-test',
+	});
+}
+seed_appointment('music',   'note',    $at->(1), 3600000);
+seed_appointment('music',   'note',    $at->(2), 3600000);
+seed_appointment('music',   'note',    $at->(3), 1800000);
+seed_appointment('music',   'note',    $at->(5), 600000);
+seed_appointment('music',   'note',    $at->(6), 600000);
+seed_appointment('music',   'note',    $at->(7), 600000);
+seed_appointment('music',   'note',    $at->(8), 600000);
+seed_appointment('music',   'note',    $at->(9), 600000);
+seed_appointment('video',   'note',    $at->(1), 7200000);
+seed_appointment('video',   'note',    $at->(4), 7200000);
+seed_appointment('journal', 'note',    $at->(1), 5000);
+seed_appointment('weather', 'measure', $at->(1), 999999999);
+
+subs::db_insert('appointments', {
+	app => 'store', type => 'sale', timestamp => '' . $at->(2),
+	data => encode_json({ numbers => { total => 42.50 }, register => { items => [ {}, {} ] } }),
+	uuid => 'seed-sale-1', device => 'house-facts-test',
+});
+subs::db_insert('appointments', {
+	app => 'store', type => 'sale', timestamp => '' . $at->(3),
+	data => encode_json({ numbers => { total => 7.50 }, register => { items => [ {} ] } }),
+	uuid => 'seed-sale-2', device => 'house-facts-test',
+});
+
+sub seed_money {
+	my ($movement, $vendor, $total, $days_ago, $item) = @_;
+	subs::db_insert('warehouse', {
+		kind => 'money', type => 'transaction', movement => $movement,
+		vendor => $vendor, total => "$total", item => $item || '',
+		timestamp => '' . $at->($days_ago), uuid => "seed-money-$movement-$vendor-$total-$days_ago",
+	});
+}
+seed_money('expense', 'testing market', -120.50, 2, 'groceries');
+seed_money('expense', 'testing market', -30, 5, 'snacks');
+seed_money('payment', 'landlord', -900, 6, 'rent');
+seed_money('income', '', 2000, 4, 'pay');
+seed_money('payable', 'testing market', -80, 1, 'bill not yet due');
+
+subtest 'the appointments adapter totals durations, apps and daypart' => sub {
+	local *subs::rightNow = sub { $NOW };
+	my $lines = Manager::handbook_house_facts_appointments();
+	my $text = join("\n", @{$lines});
+	like($text, qr/across 10 sessions in 2 apps/, 'journal notes and measures stay out of the count');
+	like($text, qr/Most time went to Video \(4\.0h\), Music \(3\.3h\)/, 'hours by app, biggest first');
+	like($text, qr/Longest single session: Video/, 'the longest stint is named');
+	like($text, qr/Most sessions start in the evening/, 'a clear daypart majority is stated');
+};
+
+subtest 'the budget adapter totals out, in, vendors and store sales' => sub {
+	local *subs::rightNow = sub { $NOW };
+	my $lines = Manager::handbook_house_facts_money();
+	my $text = join("\n", @{$lines});
+	like($text, qr/went out and .* came in across 4 money records/, 'outflow and income over the month, payables excluded');
+	like($text, qr/Biggest outflows went to landlord/, 'the biggest outflow vendor leads');
+	like($text, qr/testing market/, 'and the grocer follows');
+	like($text, qr/Largest single outflow: landlord/, 'the largest single outflow is named');
+	like($text, qr/Store sales in the last 30 days: 2 sales totalling .*50.* \(3 items\)/, 'till sales total with their item count');
+};
+
+subtest 'house lines reach the Guide only ticked-on, relevant, and current' => sub {
+	local *subs::rightNow = sub { $NOW };
+	subs::db_query('delete from settings where app = ?', 'handbook');
+
+	is(Manager::handbook_journal_profile_block('how do I spend my time?', 1), '', 'appointments tick off: no time lines');
+	is(Manager::handbook_journal_profile_block('how much did I spend?', 1), '', 'budget tick off: no money lines');
+
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_appointments', value => 'on' });
+	my $time = Manager::handbook_journal_profile_block('how do I usually spend my time?', 1);
+	like($time, qr/HOUSE RECORDS/, 'appointments tick on: house lines arrive');
+	like($time, qr/Video/, 'with the time totals');
+	is(Manager::handbook_journal_profile_block('how much did I spend?', 1), '', 'but money stays gated by its own tick');
+
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_money', value => 'on' });
+	my $money = Manager::handbook_journal_profile_block('what did I spend this month?', 1);
+	like($money, qr/Store sales/, 'budget tick on: money lines arrive, store included');
+	like($money, qr/testing market/, 'with the outflow vendors');
+
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_appointments', value => 'off' });
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_money', value => 'off' });
+	is(Manager::handbook_journal_profile_block('how do I spend my time?', 1), '', 'unticking stops the read at once, cache notwithstanding');
+};
+
+subtest 'a venting entry is feeling evidence only, never identity facts' => sub {
+	local *subs::rightNow = sub { $NOW };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	Manager::handbook_journal_profile_forget();
+
+	local *subs::health_feel_write = sub { return { ok => 1 } };
+	local *subs::evaluation_model_call_role = sub {
+		return ('{"feeling":{"label":"furious","intensity":90,"polarity":10,"evidence":"everything is broken","venting":true},"facts":[{"kind":"value","text":"Hates mornings"}]}', undef);
+	};
+	my $r = Manager::handbook_journal_learn({}, 'Everything is broken and I hate mornings and everyone.', 'vent-1', $NOW - 3600_000);
+	ok($r->{'ok'}, 'the venting entry is learned from');
+	is($r->{'venting'}, 1, 'marked as venting');
+	is($r->{'facts'}, 0, 'but no facts are taken from a rant');
+	is($r->{'feeling'}, 'furious', 'the feeling itself is still recorded');
+	my $profile = Manager::handbook_journal_profile_load();
+	is($profile->{'feeling'}->{'venting'}, 1, 'venting rides on the stored feeling');
+	is(scalar @{ $profile->{'facts'} }, 0, 'and the profile holds no rant facts');
+
+	my $block = Manager::handbook_journal_profile_block('how am I feeling?', 1);
+	like($block, qr/venting/, 'the Guide is told it was venting');
+	like($block, qr/furious/, 'with the feeling named');
+	is(Manager::handbook_journal_profile_block('tell me about me', 1), '', 'a who-they-are question gets nothing from a rant');
+
+	local *subs::evaluation_model_call_role = sub {
+		return ('{"feeling":{"label":"glad","intensity":60,"polarity":80,"evidence":"the deck held","venting":false},"facts":[{"kind":"project","text":"The deck is finished"}]}', undef);
+	};
+	my $r2 = Manager::handbook_journal_learn({}, 'The deck is finished and it held. I am glad.', 'glad-1', $NOW);
+	is($r2->{'venting'}, 0, 'a glad entry is not venting');
+	is($r2->{'facts'}, 1, 'and its durable fact is kept');
+	like(Manager::handbook_journal_profile_block('tell me about me', 1), qr/The deck is finished/, 'for a who-they-are question');
+};
+
+subtest 'the ticks, script and topic are wired together' => sub {
+	my $root = root();
+	my $template = read_file("$root/templates/handbook/today.html.ep");
+	like($template, qr/id="handbook_today_learn_appointments"/, 'the appointments tick is on the Journal card');
+	like($template, qr/id="handbook_today_learn_money"/, 'the budget tick is beside it');
+	like($template, qr/\$t->\{'journal_learn_appointments'\}/, 'and each starts from its remembered tick');
+
+	my $js = read_file("$root/public/js/manager/manager/08_handbook.js");
+	like($js, qr#url: '/manager/setting_setter'#, 'ticking a household read posts through the settings route');
+	like($js, qr/guide_learn_appointments/, 'with the appointments setting');
+	like($js, qr/guide_learn_money/, 'and the budget setting');
+
+	my $part27 = read_file("$root/lib/JawnOS/Manager/Part27.pm");
+	like($part27, qr/journal_learn_appointments => /, 'Today carries the appointments tick');
+	like($part27, qr/journal_learn_money => /, 'and the budget tick');
+
+	my $topic = read_file("$root/perl/help/topics_configure.pl");
+	like($topic, qr/Let the Guide read your appointments and how long they ran/, 'the Handbook topic names the read');
+	like($topic, qr/mood in the moment, not your settled view/, 'and says how venting is read');
+};
+
+done_testing();

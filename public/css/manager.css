@@ -3073,6 +3073,7 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 #handbook_today_journal_status.error { color: #d33; opacity: 1; }
 .handbook_today_hint { margin-top: 6px; font-size: 11px; opacity: .6; }
 .handbook_today_journal_learn { display: inline-flex; gap: 4px; align-items: center; font-size: 12px; cursor: var(--jawnos-cursor-pointer, pointer); }
+.handbook_today_journal_house { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
 .handbook_today_device_status { margin-left: 8px; font-size: 11px; font-weight: normal; opacity: .75; }
 .handbook_today_device_status.error { color: #d33; opacity: 1; }
 .handbook_today_device_toggle {

@@ -470,6 +470,25 @@ $(document).on('click', '#handbook_today_plant', function() {
 	handbookPlant();
 });
 
+function handbookHouseLearnToggle(setting, on) {
+	$.ajax({
+		url: '/manager/setting_setter',
+		type: 'POST',
+		data: { app: 'handbook', setting: setting, value: on ? 'on' : 'off' },
+		dataType: 'json'
+	}).fail(function() {
+		handbookJournalStatus(handbookTodayT('Could not save the setting.'), true);
+	});
+}
+
+$(document).on('change', '#handbook_today_learn_appointments', function() {
+	handbookHouseLearnToggle('guide_learn_appointments', $(this).is(':checked'));
+});
+
+$(document).on('change', '#handbook_today_learn_money', function() {
+	handbookHouseLearnToggle('guide_learn_money', $(this).is(':checked'));
+});
+
 $(document).on('click', '#handbook_today_journal_forget', function() {
 	var day = $('#handbook_today_date').val() || 'today';
 	$.ajax({

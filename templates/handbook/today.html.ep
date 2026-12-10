@@ -271,6 +271,10 @@
 			<div class="handbook_today_planted_result" id="handbook_today_planted_result"></div>
 			<div class="handbook_today_hint"><%= &subs::ui('The Guide reads the journal and plants ideas, plans and dreams on the days they belong to.') %></div>
 			<div class="handbook_today_hint"><%= &subs::ui('Ticked, saving also tells the Guide how you said you feel and durable things you stated, kept below as a short summary you can forget. The entry goes to the configured Guide model; unticked, it stays only in the journal.') %></div>
+			<div class="handbook_today_journal_house">
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_appointments"<% if ($t->{'journal_learn_appointments'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read your appointments and how long they ran') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_money"<% if ($t->{'journal_learn_money'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read your budget, buys and store sales') %></label>
+			</div>
 		</div>
 		<% if (scalar @{$t->{'journal'}}) { %>
 			<details class="handbook_today_detail">
@@ -295,6 +299,7 @@
 					<% if (ref $profile->{'feeling'} eq 'HASH') { %>
 						<li class="handbook_today_row">
 							<span class="handbook_today_row_name"><%= $profile->{'feeling'}->{'label'} %></span>
+							<% if ($profile->{'feeling'}->{'venting'}) { %><span class="handbook_today_row_note"><%= &subs::ui('venting') %></span><% } %>
 							<% if ($profile->{'feeling'}->{'evidence'}) { %><span class="handbook_today_row_note"><%= $profile->{'feeling'}->{'evidence'} %></span><% } %>
 							<span class="handbook_today_when time" mode="fixed" timestamp="<%= $profile->{'feeling'}->{'ts'} %>"></span>
 						</li>
@@ -305,6 +310,18 @@
 							<span class="handbook_today_row_note"><%= &subs::format_name($fact->{'kind'} || 'value') %></span>
 							<span class="handbook_today_when time" mode="fixed" timestamp="<%= $fact->{'ts'} %>"></span>
 						</li>
+					<% } %>
+					<% if (ref $profile->{'house'} eq 'HASH') { %>
+						<% foreach my $house_key (qw(appointments money)) { %>
+							<% if (ref $profile->{'house'}->{$house_key} eq 'HASH') { %>
+								<% foreach my $house_line ( @{$profile->{'house'}->{$house_key}->{'lines'} || []} ) { %>
+									<li class="handbook_today_row">
+										<span class="handbook_today_row_name"><%= $house_line %></span>
+										<span class="handbook_today_row_note"><%= $house_key eq 'appointments' ? &subs::ui('Appointments') : &subs::ui('Budget and store') %></span>
+									</li>
+								<% } %>
+							<% } %>
+						<% } %>
 					<% } %>
 				</ul>
 				<div class="handbook_today_actions">

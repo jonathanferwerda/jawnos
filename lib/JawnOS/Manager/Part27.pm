@@ -206,6 +206,8 @@ sub handbook_today {
 	# Journal card can show both and forget the summary in one place.
 	my $journal_profile = eval { &handbook_journal_profile_load() } || undef;
 	my $journal_learn = (&subs::setting_grabber({ app => 'handbook', setting => 'journal_guide_learn' }) || '') eq 'on' ? 1 : 0;
+	my $journal_learn_appointments = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_appointments' }) || '') eq 'on' ? 1 : 0;
+	my $journal_learn_money = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_money' }) || '') eq 'on' ? 1 : 0;
 
 	# --- measures ---------------------------------------------------------
 	# The person's own readings matter more than the machine's feeds (a currency
@@ -509,6 +511,8 @@ sub handbook_today {
 		journal => $journal,
 		journal_profile => $journal_profile,
 		journal_learn => $journal_learn,
+		journal_learn_appointments => $journal_learn_appointments,
+		journal_learn_money => $journal_learn_money,
 		measures => \@measures_shown,
 		today_measures => \@today_measures,
 		running => $running,
