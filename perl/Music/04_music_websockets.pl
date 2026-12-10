@@ -411,24 +411,118 @@ sub music_video_audio_master_cached {
 	return ($left, $right, undef);
 }
 
+# The longest a single extraction may run, plus grace. The child's own `timeout`
+# stops ffmpeg at 300 s, so a marker or temp file older than this cannot belong
+# to a live extraction and is reclaimed. Without this an abandoned temp sat for
+# good: the wrapper was signalled, its ffmpeg grandchild kept writing, and no
+# rename or unlink ever ran.
+our $music_video_audio_extract_max_age = 360;
+
+# Signal an extraction by its process group first, then by pid alone. The child
+# calls setpgid(0, 0), so `-$pid` reaches the `timeout`/`ffmpeg` grandchild a
+# plain pid signal would leave running. Mirrors perl/Video.pl's signal_engine.
+sub music_video_audio_extract_signal {
+	my ($sig, $pid) = @_;
+	return 0 unless defined $sig && defined $pid
+		&& $pid =~ /\A[0-9]+\z/ && $pid > 0;
+	my $sent = kill $sig, -$pid;
+	$sent = kill $sig, $pid unless $sent;
+	return $sent;
+}
+
+# One extraction per cache key. A reconnect or a second Music window would
+# otherwise fork a second full-length decode of the same track.
+sub music_video_audio_extract_marker {
+	my ($left) = @_;
+	return "$left.extracting";
+}
+
+# True when no live extraction owns `$marker`: it is gone, malformed, older than
+# the bound, or names a pid that no longer exists. An empty marker younger than
+# a few seconds is the claim between `sysopen` and the parent writing the pid.
+sub music_video_audio_extract_marker_stale {
+	my ($marker) = @_;
+	my @st = stat($marker);
+	return 1 unless @st;
+	my $age = time - ($st[9] // 0);
+	return 1 if $age > $music_video_audio_extract_max_age;
+	open(my $fh, '<', $marker) or return 1;
+	my $line = <$fh>;
+	close $fh;
+	my ($pid) = (defined $line && $line =~ /\A\s*([0-9]+)/) ? ($1) : ();
+	return $age > 5 ? 1 : 0 unless defined $pid && $pid > 0;
+	return 0 if $pid == $$;
+	return kill(0, $pid) ? 0 : 1;
+}
+
+# Remove temp WAVs an interrupted extraction left behind. Only the
+# `<final>.wav.<pid>` shape the child writes is touched, and only when it is
+# older than the bound above, so a live decode is never disturbed.
+sub music_video_audio_extract_sweep {
+	my ($dir) = @_;
+	return 0 unless defined $dir && length $dir && -d $dir;
+	opendir(my $dh, $dir) or return 0;
+	my $now = time;
+	my $removed = 0;
+	for my $name (readdir($dh)) {
+		next unless $name =~ /\.wav\.[0-9]+\z/;
+		my $file = "$dir/$name";
+		my @st = stat($file);
+		next unless @st && -f _;
+		next unless $now - ($st[9] // 0) > $music_video_audio_extract_max_age;
+		$removed++ if unlink($file);
+	}
+	closedir($dh);
+	return $removed;
+}
+
 # Start the extraction in a child and return its pid. The child writes two temp
 # files and renames them, so a reader never sees half a WAV; the route polls the
 # pid and starts the transport only when the child exits 0. A cached extraction
-# returns no pid and the paths.
+# returns no pid and the paths. One extraction per key runs at a time; a second
+# caller is told to fall back to the muxed stream rather than decode the same
+# track again.
 sub music_video_audio_master_extract {
 	my ($path) = @_;
 	my ($left, $right, $why) = music_video_audio_master_paths($path);
 	return (undef, undef, $why, undef) if defined $why;
 	return ($left, $right, undef, undef) if -s $left && -s $right;
 	my $rate = music_video_audio_master_rate();
+	my $dir = $left;
+	$dir =~ s{/[^/]+\z}{};
+	music_video_audio_extract_sweep($dir);
+	my $marker = music_video_audio_extract_marker($left);
+	unlink $marker if music_video_audio_extract_marker_stale($marker);
+	my $fh;
+	unless (sysopen($fh, $marker, O_WRONLY | O_CREAT | O_EXCL, 0600)) {
+		return ($left, $right, 'the source audio is already being extracted', undef)
+			if -e $marker;
+		return (undef, undef, 'the audio extraction could not be started', undef);
+	}
 	my $pid = fork();
-	return (undef, undef, 'the audio extraction could not be started', undef)
-		unless defined $pid;
+	if (!defined $pid) {
+		close $fh;
+		unlink $marker;
+		return (undef, undef, 'the audio extraction could not be started', undef);
+	}
 	if (!$pid) {
+		close $fh;
 		# The child's own pid names the temp files, so two extractions for one
 		# track (a quick seek during the first) cannot collide.
 		my $tmp_l = "$left.$$";
 		my $tmp_r = "$right.$$";
+		# Own process group, and a handler that unlinks the temps: a TERM must
+		# take the `timeout`/`ffmpeg` grandchild with it and remove what it
+		# wrote. Without both, the wrapper died, ffmpeg finished the episode
+		# into a temp file, and the 500 MB pair sat there for good.
+		POSIX::setpgid(0, 0);
+		my $cleanup = sub {
+			unlink $tmp_l, $tmp_r, $marker;
+			POSIX::_exit(1);
+		};
+		$SIG{TERM} = $cleanup;
+		$SIG{INT}  = $cleanup;
+		$SIG{HUP}  = $cleanup;
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>', '/dev/null');
 		unlink $tmp_l, $tmp_r;
@@ -440,11 +534,15 @@ sub music_video_audio_master_extract {
 		if ($ok == 0 && -s $tmp_l && -s $tmp_r) {
 			rename $tmp_l, $left;
 			rename $tmp_r, $right;
+			unlink $marker;
 			POSIX::_exit(0);
 		}
 		unlink $tmp_l, $tmp_r;
+		unlink $marker;
 		POSIX::_exit(1);
 	}
+	print {$fh} "$pid ", time, "\n";
+	close $fh;
 	return ($left, $right, undef, $pid);
 }
 
@@ -795,7 +893,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# started is what keeps a Studio transport out of a Music viewer's reach.
 	my $audio_stop = sub {
 		if (my $pid = delete $st->{'audio_extract_pid'}) {
-			eval { kill 'TERM', $pid; };
+			# The group, not the wrapper: the wrapper's `timeout`/`ffmpeg` child
+			# must die too, or it finishes the whole episode into a temp that no
+			# live process will rename or unlink.
+			eval { music_video_audio_extract_signal('TERM', $pid); };
 		}
 		return unless $st->{'audio_started'};
 		$st->{'audio_started'} = 0;
@@ -897,6 +998,12 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		};
 		unless (ref $reply eq 'HASH' && $reply->{'ok'}) {
 			$st->{'audio_stream_off'} = 1;
+			# The fallback is a full-length extraction; log why the fast path
+			# was refused so a fallback that never recovers is diagnosable.
+			my $refusal = (ref $reply eq 'HASH' && defined $reply->{'error'}
+				&& !ref $reply->{'error'} && length $reply->{'error'})
+				? $reply->{'error'} : 'the audio engine refused the stream';
+			eval { $c->app->log->warn("music video: audio stream refused: $refusal"); };
 			# A refused start must not leave an older transport playing under a
 			# picture that is about to mux its own sound - but only this route's
 			# own transport is its to stop.

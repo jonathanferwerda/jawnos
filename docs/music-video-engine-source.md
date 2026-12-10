@@ -450,8 +450,18 @@ position stays the master clock. `start` carries the playhead; a `seek` restarts
 resume starts a fresh decoder. A rack change restarts the stream at the current second so the picture and the new
 decoders stay together. If the engine has no `ffmpeg`, or cannot decode the file, it refuses the stream and the route
 falls back to the older extracted-WAV path (the source is split into a left and right mono WAV with `channelsplit`
-and cached by path, size and mtime under `~/.president/music_audio`), which is kept only as that fallback. The
-engine's transport `gain` is the metronome (click) trim, not the music level, so the transport always starts with `gain` 0 and the player's
+and cached by path, size and mtime under `~/.president/music_audio`), which is kept only as that fallback.
+
+An abandoned extraction must not leak. The child leads its own process group (`setpgid`) and installs
+TERM/INT/HUP handlers that unlink both temp WAVs and its `…wav.extracting` marker; the route signals the
+whole group, so the `timeout`/`ffmpeg` grandchild dies with the wrapper instead of finishing the episode
+into a temp nobody renames. Before a new extraction, temps older than the 300 s decode bound are swept, and
+a marker naming a dead pid (or one older than the bound) is reclaimed. The marker also makes the extraction
+one per cache key: a reconnect or a second Music window joins the in-flight decode (or, when it cannot
+wait, keeps the muxed sound for that run) instead of forking a second full-length one. A refused stream
+start is logged with the engine's own sentence, so a fallback that never recovers is diagnosable.
+
+The engine's transport `gain` is the metronome (click) trim, not the music level, so the transport always starts with `gain` 0 and the player's
 level moves the clips' Studio channel 1 through the transport's `param` command — the same route a live volume or
 mute change takes, so Music is click-free at any level. Music's equalizer and normalization become the engine's
 master rack (`master_eq`'s ten bands, plus a bass shelf on 64 Hz, and `master_maximizer`), and the Audio drawer's

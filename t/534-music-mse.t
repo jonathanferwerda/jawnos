@@ -99,6 +99,120 @@ my $loaded = do "$root/perl/Music/04_music_websockets.pl";
 is($@, '', 'the websocket file compiles');
 ok($loaded, 'the websocket file loads');
 
+# --- extraction cleanup: stale temps, per-key markers, a group signal --------
+{
+	my $cache = tempdir(CLEANUP => 1);
+	my $old = "$cache/track-L-48000.wav.111";
+	my $fresh = "$cache/track-L-48000.wav.222";
+	my $final = "$cache/track-L-48000.wav";
+	my $other = "$cache/notes.txt";
+	for my $pair ([ $old, 'old' ], [ $fresh, 'new' ], [ $final, 'done' ], [ $other, 'x' ]) {
+		open my $fh, '>', $pair->[0] or die "create $pair->[0]: $!";
+		print {$fh} $pair->[1];
+		close $fh;
+	}
+	local $Manager::music_video_audio_extract_max_age = 60;
+	my $now = time;
+	utime($now - 120, $now - 120, $old);
+	utime($now, $now, $fresh);
+	is(Manager::music_video_audio_extract_sweep($cache), 1,
+		'the sweep removes one stale temp WAV');
+	ok(!-e $old, 'an abandoned temp is gone');
+	ok(-e $fresh, 'a fresh temp is kept');
+	ok(-e $final, 'a completed cache is kept');
+	ok(-e $other, 'an unrelated file is kept');
+}
+
+# --- a marker names a live extraction; a dead or old one is reclaimed --------
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $marker = "$dir/track-L-48000.wav.extracting";
+	local $Manager::music_video_audio_extract_max_age = 60;
+	ok(Manager::music_video_audio_extract_marker_stale($marker),
+		'a missing marker is stale');
+	open my $fh, '>', $marker or die "create $marker: $!";
+	print {$fh} "$$ ", time, "\n";
+	close $fh;
+	ok(!Manager::music_video_audio_extract_marker_stale($marker),
+		'a marker naming this process is live');
+	my $dead = fork();
+	if (defined $dead && !$dead) { POSIX::_exit(0); }
+	waitpid($dead, 0) if defined $dead;
+	open $fh, '>', $marker or die "rewrite $marker: $!";
+	print {$fh} "$dead ", time, "\n";
+	close $fh;
+	ok(Manager::music_video_audio_extract_marker_stale($marker),
+		'a marker naming a reaped pid is stale');
+	open $fh, '>', $marker or die "rewrite $marker: $!";
+	print {$fh} "$$ ", time, "\n";
+	close $fh;
+	my $old = time - 120;
+	utime($old, $old, $marker);
+	ok(Manager::music_video_audio_extract_marker_stale($marker),
+		'an old marker is stale even with a live pid');
+}
+
+# --- a live marker stops a second decode of the same key --------------------
+{
+	my $home = tempdir(CLEANUP => 1);
+	local $ENV{HOME} = $home;
+	my $media = "$home/clip.avi";
+	open my $fh, '>', $media or die "create $media: $!";
+	print {$fh} "\0" x 64;
+	close $fh;
+	my ($left, $right, $why) = Manager::music_video_audio_master_paths($media);
+	is($why, undef, 'the cache paths resolve');
+	my $marker = Manager::music_video_audio_extract_marker($left);
+	open $fh, '>', $marker or die "create $marker: $!";
+	print {$fh} "$$ ", time, "\n";
+	close $fh;
+	my ($l, $r, $second_why, $pid) = Manager::music_video_audio_master_extract($media);
+	is($second_why, 'the source audio is already being extracted',
+		'a live marker makes the second caller fall back');
+	ok(!defined $pid, 'and forks no second decoder');
+	ok(!-e $left, 'no WAV was written');
+}
+
+# --- the group signal reaches the grandchild --------------------------------
+{
+	my $dir = tempdir(CLEANUP => 1);
+	my $seen = "$dir/grandchild";
+	my $pid = fork();
+	if (!defined $pid) {
+		fail('fork the group-signal child');
+	} elsif (!$pid) {
+		POSIX::setpgid(0, 0);
+		my $grand = fork();
+		if (!$grand) {
+			open my $g, '>', $seen;
+			print {$g} "$$\n";
+			close $g;
+			select undef, undef, undef, 30;
+			POSIX::_exit(0);
+		}
+		select undef, undef, undef, 30;
+		POSIX::_exit(0);
+	}
+	my $deadline = time + 5;
+	until (-e $seen || time > $deadline) {
+		select undef, undef, undef, 0.02;
+	}
+	ok(-e $seen, 'the grandchild of the extraction group started');
+	my $grand = 0;
+	if (open my $g, '<', $seen) { $grand = <$g>; close $g; }
+	$grand = 0 + ($grand // 0);
+	ok($grand > 0, 'the grandchild named its pid');
+	ok(Manager::music_video_audio_extract_signal('KILL', $pid),
+		'the whole extraction group is signalled');
+	waitpid($pid, 0);
+	for (1 .. 100) {
+		last unless $grand > 0 && kill(0, $grand);
+		select undef, undef, undef, 0.02;
+	}
+	ok($grand > 0 && !kill(0, $grand),
+		'the grandchild died with the group, not just the wrapper');
+}
+
 # The probe reads a real file through ffprobe; this route test uses a 128-byte
 # placeholder, so the facts are stubbed. The wire frame and the split from
 # start are what this file proves; the probe itself is t/553.

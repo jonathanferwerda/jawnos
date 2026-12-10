@@ -185,4 +185,26 @@ like($route, qr/\$st->\{'audio_started'\} = 0;.*?audio_engine_transport\('stop'/
 like($help, qr/It streams the track/,
 	'the help says the sound streams instead of being extracted');
 
+# --- an abandoned extraction cleans up and one key decodes once -------------
+like($route, qr/sub music_video_audio_extract_signal/,
+	'an extraction is signalled by its process group');
+like($route, qr/kill \$sig, -\$pid/,
+	'with a pid-only kill as the fallback');
+like($route, qr/POSIX::setpgid\(0, 0\)/,
+	'the extraction child leads its own group');
+like($route, qr/\$SIG\{TERM\} = \$cleanup/,
+	'and a TERM unlinks its temp WAVs');
+like($route, qr/unlink \$tmp_l, \$tmp_r, \$marker/,
+	'including the per-key marker');
+like($route, qr/sub music_video_audio_extract_sweep/,
+	'stale temp WAVs are swept before a new extraction');
+like($route, qr/sub music_video_audio_extract_marker_stale/,
+	'a dead extraction marker is reclaimed');
+like($route, qr/sysopen\(\$fh, \$marker/,
+	'one extraction claims the key atomically');
+like($route, qr/already being extracted/,
+	'a second caller falls back instead of decoding twice');
+like($route, qr/audio stream refused/,
+	'and the stream fallback is logged with the engine sentence');
+
 done_testing();
