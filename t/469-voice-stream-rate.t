@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Ble2.pm jw/jw_01_globals.ino jw/jw_07_house_audio.ino jw/jw_08_voice.ino jw/jw_09_voice_ship.ino
+# tests-for: lib/JawnOS/Domain/Ai.pm lib/JawnOS/Domain/Ble2.pm jw/jw_01_globals.ino jw/jw_05_loop2.ino jw/jw_07_house_audio.ino jw/jw_08_voice.ino jw/jw_09_voice_ship.ino jw/jw_10_playback.ino
 # covers:    A streamed watch clip carries its capture rate: adpcm_wav_wrap writes
 #           it into the WAV header (and still defaults to 8 kHz for an older watch),
 #           and Ble2 forwards the voice_stream message's rate to that wrapper. The
@@ -148,4 +148,17 @@ like($house, qr/com_stream_begin\(clip_ts\)/, 'the Com capture starts the upload
 like($house, qr/rec_ship_streamed = com_stream_end\(\)/, 'and records whether the house has the whole clip');
 like($house, qr/via=wifi-stream/, 'a streamed command skips the whole-file POST');
 
-done_testing();
+# ---------------------------------------------- the watch's spoken reply stream
+# The reply is played as it arrives. The playback task breaks at once when the
+# empty last part lands and the buffer is drained (instead of waiting out the
+# stall timeout), and the BLE path decodes parts into a static buffer so a long
+# reply does not fragment the heap one 400-byte allocation at a time.
+my $play = read_file('jw/jw_10_playback.ino');
+like($play, qr/if \(say_stream_last && \(!say_stream \|\| xStreamBufferIsEmpty\(say_stream\)\)\)/,
+	'a drained last part ends playback immediately');
+like($play, qr/underruns %u, max write %u ms/, 'and the log names underruns and the slowest write');
+my $loop2 = read_file('jw/jw_05_loop2.ino');
+like($loop2, qr/static uint8_t say_dec\[768\];/, 'reply parts decode into a static buffer');
+like($loop2, qr/\[say\] part %d took %u ms/, 'a slow part is timed for the serial log');
+
+ done_testing();

@@ -484,9 +484,19 @@ void loop2(void * pvParameters) {
                 }
               }
               if (say_stream && !say_stream_dead && a.length()) {
+                uint32_t t0 = millis();
                 size_t cap = (a.length() * 3) / 4 + 8;
-                uint8_t *buf = (uint8_t *)ps_malloc(cap);
-                if (!buf) { buf = (uint8_t *)malloc(cap); }
+                // The sender's part is 512 bytes (a 768-byte decode); keep a
+                // static buffer so a reply does not fragment the heap part by
+                // part. An older/larger part still gets a temporary one.
+                static uint8_t say_dec[768];
+                uint8_t *tmp = nullptr;
+                uint8_t *buf = say_dec;
+                if (cap > sizeof(say_dec)) {
+                  tmp = (uint8_t *)ps_malloc(cap);
+                  if (!tmp) { tmp = (uint8_t *)malloc(cap); }
+                  buf = tmp;
+                }
                 if (buf) {
                   size_t olen = 0;
                   int rc = mbedtls_base64_decode(buf, cap, &olen, (const unsigned char *)a.c_str(), a.length());
@@ -509,7 +519,13 @@ void loop2(void * pvParameters) {
                   else {
                     Serial.printf("[say] audio part decode failed rc=%d\n", rc);
                   }
-                  free(buf);
+                  if (tmp) { free(tmp); }
+                }
+                uint32_t dt = millis() - t0;
+                if (dt > 25) {
+                  Serial.printf("[say] part %d took %u ms (%u bytes, %u queued)\n",
+                                seq, (unsigned)dt, (unsigned)a.length(),
+                                (unsigned)(say_stream ? xStreamBufferBytesAvailable(say_stream) : 0));
                 }
               }
               if (last) { say_stream_last = true; }

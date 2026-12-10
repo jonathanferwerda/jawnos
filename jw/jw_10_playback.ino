@@ -69,12 +69,19 @@ void say_playback_task(void *pvParameters) {
          && millis() - waited < 4000 && !say_stream_dead) {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
-  Serial.printf("[say] preload %u/%u bytes\n", say_stream ? (unsigned)xStreamBufferBytesAvailable(say_stream) : 0, (unsigned)say_stream_preload);
+  uint32_t preload = say_stream ? (unsigned)xStreamBufferBytesAvailable(say_stream) : 0;
+  Serial.printf("[say] preload %u/%u bytes\n", (unsigned)preload, (unsigned)say_stream_preload);
   uint8_t buf[512];
   uint32_t started = millis();
-  uint32_t bytes = 0;
+  uint32_t first_at = 0;
+  uint32_t bytes = 0, underruns = 0, max_write = 0;
   bool starved = false;
   while (true) {
+    // The last part is empty by design: once it has arrived and the buffer is
+    // drained, stop now instead of waiting out the stall timeout.
+    if (say_stream_last && (!say_stream || xStreamBufferIsEmpty(say_stream))) {
+      break;   // the answer has arrived and played
+    }
     size_t n = say_stream ? xStreamBufferReceive(say_stream, buf, sizeof(buf), pdMS_TO_TICKS(SAY_STREAM_STALL_MS)) : 0;
     if (!n) {
       if (say_stream_last && (say_stream ? xStreamBufferIsEmpty(say_stream) : true)) {
@@ -82,14 +89,23 @@ void say_playback_task(void *pvParameters) {
       }
       // nothing for a while and more is promised: wait, but not forever
       if (millis() - say_stream_at > 6000) { starved = true; break; }
+      underruns++;
       continue;
     }
-    if (!codec->write(buf, n)) { break; }
+    uint32_t w0 = millis();
+    bool ok = codec->write(buf, n);
+    uint32_t wms = millis() - w0;
+    if (wms > max_write) { max_write = wms; }
+    if (!ok) { break; }
+    if (!first_at) { first_at = millis(); }
     bytes += n;
   }
   codec->close();
   uint32_t spent = millis() - started;
-  Serial.printf("[say] played %u bytes in %u ms%s\n", (unsigned)bytes, (unsigned)spent, starved ? " (starved)" : "");
+  Serial.printf("[say] played %u bytes in %u ms%s (preload %u, first %u ms, underruns %u, max write %u ms)\n",
+                (unsigned)bytes, (unsigned)spent, starved ? " (starved)" : "",
+                (unsigned)preload, (unsigned)(first_at ? first_at - started : 0),
+                (unsigned)underruns, (unsigned)max_write);
   // Nothing is listening any more: let any part still being pushed give up
   // instead of waiting on a buffer nobody drains, and clear what is left.
   say_stream_dead = true;
