@@ -120,7 +120,7 @@ use crate::patchbay::{PatchSummary, Patchbay};
 use jawn_audio::stream::{MonitorControl, MonitorTap};
 use jawn_audio::stream_clip::{StreamChannel, StreamSource};
 use jawn_audio::pipewire_guard::{PlaybackGuard, FEEDBACK_PREFIX};
-use jawn_audio::playback::{RenderSource, StandaloneClick};
+use jawn_audio::playback::{render_transport_offline, RenderSource, StandaloneClick};
 
 use crate::{alignment_json, take_frames, Alignment, MAX_CHANNELS, MAX_TRACKS, TAKE_CHANNELS};
 
@@ -1827,6 +1827,7 @@ impl Server {
             "listen" => Action::Reply(self.listen(&object)),
             "patch" => Action::Reply(self.patch(&object)),
             "transport" => Action::Reply(self.transport_command(&object)),
+            "bounce" => Action::Reply(self.bounce(&object)),
             "monitor" => Action::Reply(self.monitor_command(&object)),
             "synth" => Action::Reply(self.synth_command(&object)),
             "drums" => Action::Reply(self.drums_command(&object)),
@@ -5479,6 +5480,260 @@ fn listen(&mut self, object: &Object) -> String {
         match &self.transport {
             Some(session) => session.line(self.config.rate),
             None => default_transport_line(),
+        }
+    }
+
+    /// `{"cmd":"bounce","song":{...},"path":"/abs/out.wav","start":0.5,
+    /// "duration":2.0}`: render a transport song offline to a WAV through
+    /// the exact graph the transport plays — the same clips, strips, sends,
+    /// master rack, drum chart and synth clips a `transport start` carries —
+    /// so the printed mix is the monitored mix, not the browser graph's.
+    ///
+    /// `song` is the object a transport `start` accepts (`clips`, `master`,
+    /// `master_values`, `drums`, `synth_clips`, `sends`, `bpm`, `gain`,
+    /// `position`, `loop_start`, `loop_end`), and every field is parsed and
+    /// refused exactly as `start` parses it, before any file exists. The
+    /// same fields are also accepted flat on the command itself: nesting
+    /// adds a level to the parser's object depth, which a clip insert's
+    /// `controls` object would exceed, so a caller with knobbed inserts
+    /// sends the flat shape.
+    ///
+    /// `start` is seconds into the song, on top of the song's own
+    /// `position`, and the render begins there the way a transport seek
+    /// lands there (strips reset, a synth note already sounding is not
+    /// retriggered). `duration` is seconds to render; without one the
+    /// bounce stops at the song's content end (see
+    /// [`jawn_audio::playback::transport_content_end`]), and a song with no
+    /// end — a loop, a looping chart — refuses rather than rendering
+    /// forever, and a stream clip is refused outright, with or without a
+    /// duration: its decoder feeds at playback pace, and an offline pump
+    /// would outrun it. `path` must be absolute and is created or
+    /// truncated exactly as a take's `out` is (the caller reserves the
+    /// file); a path naming one of the clips being rendered is refused, so
+    /// a bounce can never overwrite its own source.
+    ///
+    /// The reply is synchronous: this command renders the whole bounce on
+    /// the socket loop before answering, so no other command is served
+    /// meanwhile (a playing transport, on its own thread, is unaffected).
+    /// A caller must pass a timeout sized to the song, not the usual
+    /// status-probe timeout. Blocks stream to the WAV through
+    /// [`jawn_audio::WavWriter`], whose header is rewritten after every
+    /// block, so a bounce that fails or is cut still leaves a valid WAV of
+    /// the frames that reached the disk.
+    fn bounce(&mut self, object: &Object) -> String {
+        let path = match get(object, "path") {
+            Some(Value::Str(path)) if !path.is_empty() => path.clone(),
+            _ => return error_line("bounce needs \"path\": an absolute WAV path"),
+        };
+        if !Path::new(&path).is_absolute() {
+            return error_line("bounce needs \"path\" to be an absolute path");
+        }
+        let rate = self.config.rate.max(1);
+        let song: &Object = match get(object, "song") {
+            None | Some(Value::Null) => object,
+            Some(Value::Obj(song)) => song,
+            Some(_) => {
+                return error_line(
+                    "bounce \"song\" must be an object: the fields a transport start accepts",
+                )
+            }
+        };
+        let has_song = ["clips", "drums", "synth_clips"]
+            .iter()
+            .any(|key| matches!(get(song, key), Some(value) if !matches!(value, Value::Null)));
+        if !has_song {
+            return error_line(
+                "bounce needs \"song\": a transport song with \"clips\", \"drums\" or \"synth_clips\"",
+            );
+        }
+        let start_frames = match transport_frames(object, "start", 0.0, rate) {
+            Ok(frames) => frames,
+            Err(error) => return error_line(&error),
+        };
+        let duration_frames: Option<u64> = match get(object, "duration") {
+            None | Some(Value::Null) => None,
+            Some(Value::Num(value)) if value.is_finite() && *value > 0.0 => {
+                let frames = (*value * f64::from(rate)).round();
+                if !frames.is_finite() || frames > u64::MAX as f64 || frames < 1.0 {
+                    return error_line(
+                        "bounce \"duration\" must be a finite number of seconds greater than zero",
+                    );
+                }
+                Some(frames as u64)
+            }
+            _ => {
+                return error_line(
+                    "bounce \"duration\" must be a finite number of seconds greater than zero",
+                )
+            }
+        };
+        // The song itself, parsed exactly as `transport start` parses it and
+        // refused by the same sentences, before any output file exists.
+        let bpm = match transport_bpm(song) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let beats_per_bar = match transport_beats_per_bar(song) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let gain = match transport_gain(song) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let position = match transport_frames(song, "position", 0.0, rate) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let loop_start = match transport_frames(song, "loop_start", 0.0, rate) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        let loop_end = match transport_frames(song, "loop_end", 0.0, rate) {
+            Ok(value) => value,
+            Err(error) => return error_line(&error),
+        };
+        if loop_end > 0 && loop_end <= loop_start {
+            return error_line(
+                "transport \"loop_end\" must be greater than \"loop_start\", or 0 for no loop",
+            );
+        }
+        // A stream clip is fed by a live decoder at playback pace; pumping
+        // it offline would outrun the decoder and print gaps where the ring
+        // ran dry. Refused here, before `transport_clips` spawns one.
+        let has_stream_clip = matches!(
+            get(song, "clips"),
+            Some(Value::Arr(values))
+                if values.iter().any(|value| matches!(
+                    value,
+                    Value::Obj(fields)
+                        if matches!(get(fields, "stream"), Some(stream) if !matches!(stream, Value::Null))
+                ))
+        );
+        if has_stream_clip {
+            return error_line(
+                "bounce cannot render a stream clip offline yet; stage the take as a WAV clip first",
+            );
+        }
+        let clips = match transport_clips(song, rate, &mut self.take_cache) {
+            Ok(clips) => clips,
+            Err(error) => return error_line(&error),
+        };
+        let master = match parse_master(get(song, "master")) {
+            Ok(master) => master,
+            Err(error) => return error_line(&error),
+        };
+        let master_values = match parse_master_values(get(song, "master_values")) {
+            Ok(values) => values.unwrap_or_default(),
+            Err(error) => return error_line(&error),
+        };
+        let drums = match parse_drums(get(song, "drums")) {
+            Ok(drums) => drums,
+            Err(error) => return error_line(&error),
+        };
+        let synth_clips = match parse_synth_clips(get(song, "synth_clips")) {
+            Ok(SynthClipsField::Absent) | Ok(SynthClipsField::Touch) => Vec::new(),
+            Ok(SynthClipsField::Replace(clips)) => clips,
+            Err(error) => return error_line(&error),
+        };
+        let sends = match parse_sends(get(song, "sends")) {
+            Ok(sends) => sends.unwrap_or_default(),
+            Err(error) => return error_line(&error),
+        };
+        let spec = match ClickSpec::new(bpm, beats_per_bar, gain) {
+            Ok(spec) => spec,
+            Err(error) => return error_line(&error),
+        };
+        if clips
+            .iter()
+            .any(|clip| Path::new(&clip.path) == Path::new(&path))
+        {
+            return error_line("bounce \"path\" must not overwrite a clip it renders");
+        }
+        // How much to render, settled before the file is created: the
+        // explicit duration, or from the start to the song's content end.
+        let start_frame = position.saturating_add(start_frames);
+        let total_frames = match duration_frames {
+            Some(frames) => frames,
+            None => {
+                if loop_end > loop_start {
+                    return error_line(
+                        "bounce needs \"duration\": a looped song never ends",
+                    );
+                }
+                match jawn_audio::playback::transport_content_end(
+                    &clips,
+                    drums.as_ref(),
+                    &synth_clips,
+                    bpm,
+                    rate,
+                ) {
+                    Some(end) if end > start_frame => end - start_frame,
+                    Some(_) => {
+                        return error_line(
+                            "bounce \"start\" is at or after the end of the song",
+                        )
+                    }
+                    None => {
+                        return error_line(
+                            "bounce needs \"duration\": this song never ends (a looping or streamed clip, chart or synth clip)",
+                        )
+                    }
+                }
+            }
+        };
+        let period = if self.config.period > 0 {
+            self.config.period
+        } else {
+            1024
+        };
+        let mut writer = match jawn_audio::WavWriter::create(&path, rate, 2, period) {
+            Ok(writer) => writer,
+            Err(error) => return error_line(&format!("cannot write {path}: {error}")),
+        };
+        let control = Arc::new(TransportControl::new(
+            spec,
+            start_frame,
+            loop_start,
+            loop_end,
+        ));
+        let mut source = TransportSource::new(Arc::clone(&control))
+            .with_clips(clips)
+            .with_master(master)
+            .with_master_values(master_values)
+            .with_synth_clips(synth_clips)
+            .with_sends(sends);
+        if let Some(chart) = drums {
+            source = source.with_drums(chart);
+        }
+        let rendered = render_transport_offline(
+            &mut source,
+            rate,
+            period,
+            total_frames,
+            &mut |block: &[f32]| {
+                writer
+                    .write_f32(block)
+                    .map_err(|error| error.to_string())
+            },
+        );
+        match rendered {
+            Ok(_) => match writer.finish() {
+                Ok(frames) => format!(
+                    "{{\"ok\":true,\"cmd\":\"bounce\",\"path\":\"{}\",\"frames\":{},\"rate\":{},\"channels\":2,\"start\":{},\"duration\":{}}}",
+                    jawn_audio::loopback::json_escape(&path),
+                    frames,
+                    rate,
+                    start_frame as f64 / f64::from(rate),
+                    total_frames as f64 / f64::from(rate),
+                ),
+                Err(error) => {
+                    error_line(&format!("cannot finish the bounce WAV {path}: {error}"))
+                }
+            },
+            Err(error) => error_line(&format!(
+                "bounce of {path} failed: {error} (the WAV holds the frames rendered so far)"
+            )),
         }
     }
 

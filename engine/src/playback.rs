@@ -3245,6 +3245,113 @@ impl RenderSource for TransportSource {
     }
 }
 
+/// The last timeline frame a transport song sounds, or `None` when the song
+/// has no end an offline bounce can stop at: a looping clip, chart or synth
+/// clip, a stream clip (whose length the decoder has not reached), or a song
+/// with no content at all. A click alone never ends, so it contributes
+/// nothing here; a bounce that wants the click past the last clip passes an
+/// explicit duration. A drum chart's end is its length in sixteenth steps
+/// from the timeline's zero, the position a song transport starts from; a
+/// synth clip's notes contribute their last note-off, and a clip its span
+/// plus the audible half-crossfade past it. Effect tails past these ends are
+/// the caller's to extend with a longer duration, exactly as a transport
+/// seek cuts them.
+pub fn transport_content_end(
+    clips: &[TransportClip],
+    drums: Option<&DrumChart>,
+    synth_clips: &[SynthClip],
+    bpm: f64,
+    rate: u32,
+) -> Option<u64> {
+    let rate = f64::from(rate.max(1));
+    let mut end: Option<u64> = None;
+    let mut note = |frame: u64| {
+        end = Some(end.map_or(frame, |known| known.max(frame)));
+    };
+    for clip in clips {
+        if clip.looped || clip.is_stream() {
+            return None;
+        }
+        let last = clip
+            .start
+            .saturating_add(clip.duration as i64)
+            .saturating_add(clip.fade_out as i64);
+        note(last.max(0) as u64);
+    }
+    let beats_frame = |beats: f64| -> Option<u64> {
+        if bpm.is_finite() && bpm > 0.0 {
+            Some((beats * (60.0 / bpm) * rate).round().max(0.0) as u64)
+        } else {
+            None
+        }
+    };
+    if let Some(chart) = drums {
+        if chart.looped {
+            return None;
+        }
+        // Sixteenth steps: a chart of `length` steps spans that many
+        // quarter-beats from the timeline's zero.
+        note(beats_frame(chart.length as f64 / 4.0)?);
+    }
+    for clip in synth_clips {
+        if clip.looped {
+            return None;
+        }
+        let start = clip.start * rate;
+        if clip.notes.is_empty() {
+            note(start.round().max(0.0) as u64);
+            continue;
+        }
+        for note_on in &clip.notes {
+            let last = start + (note_on.t + note_on.d) * (60.0 / bpm) * rate;
+            if !last.is_finite() {
+                return None;
+            }
+            note(last.round().max(0.0) as u64);
+        }
+    }
+    end
+}
+
+/// Render `frames` frames from a transport source offline, streaming each
+/// prepared block to `sink` as it is rendered: no device, no pacing, and the
+/// song is never held twice in memory. The source must already carry its
+/// clips, master rack, chart and scheduled clips (the builders
+/// [`TransportSource::with_clips`] and friends), and its control must already
+/// name the start position — `prepared` anchors the click, the chart and the
+/// clip timeline there, which is what makes a bounce from mid-song hear the
+/// same place a transport seek lands on.
+///
+/// Blocks are the prepared `period`: a transport's strips, voices and synth
+/// buffers are sized for one period in `prepared` and a longer block is
+/// refused there, so the caller picks the period a live transport would run
+/// at and this loops it as fast as the mix renders. The last, partial block
+/// is rendered at its own length. Returns the frames handed to `sink`; a
+/// render or sink error stops the bounce and the frames already sunk stay
+/// sunk, so a streaming writer's file is a valid prefix of the song.
+pub fn render_transport_offline(
+    source: &mut TransportSource,
+    rate: u32,
+    period: usize,
+    frames: u64,
+    sink: &mut dyn FnMut(&[f32]) -> Result<(), String>,
+) -> Result<u64, String> {
+    if period == 0 {
+        return Err("an offline bounce block must hold at least one frame".to_string());
+    }
+    source.prepared(rate, period)?;
+    let mut out = vec![0.0f32; period.saturating_mul(2)];
+    let mut done: u64 = 0;
+    while done < frames {
+        let take = (frames - done).min(period as u64) as usize;
+        let block = &mut out[..take.saturating_mul(2)];
+        source.block(block)?;
+        sink(block)?;
+        done += take as u64;
+    }
+    Ok(done)
+}
+
 /// A running playback: the sources, their strips, and where on the shared
 /// timeline the next block starts.
 pub struct Playback {
@@ -4297,6 +4404,46 @@ mod tests {
             "the gain change did not silence the next block"
         );
         assert_eq!(control.position(), 8_000);
+    }
+
+    #[test]
+    fn an_offline_bounce_renders_by_period_blocks_and_knows_the_content_end() {
+        // The content end is the clips' last frame; a looping clip has none,
+        // which is what makes a durationless bounce of it a refusal.
+        let clips = vec![clip(vec![0.5; 8_000], 0, 8_000, false)];
+        assert_eq!(
+            transport_content_end(&clips, None, &[], 120.0, 8_000),
+            Some(8_000)
+        );
+        let looping = vec![clip(vec![0.5; 8_000], 0, 8_000, true)];
+        assert_eq!(transport_content_end(&looping, None, &[], 120.0, 8_000), None);
+        assert_eq!(transport_content_end(&[], None, &[], 120.0, 8_000), None);
+
+        // Six thousand frames at a 4000-frame period: one full block and one
+        // partial, streamed to the sink, the clip audible hard left.
+        let control = Arc::new(TransportControl::new(
+            click_spec(120.0, 4, 0.0),
+            0,
+            0,
+            0,
+        ));
+        let mut source = TransportSource::new(Arc::clone(&control)).with_clips(clips);
+        let mut sunk = Vec::new();
+        let frames = render_transport_offline(
+            &mut source,
+            8_000,
+            4_000,
+            6_000,
+            &mut |block| {
+                sunk.extend_from_slice(block);
+                Ok(())
+            },
+        )
+        .expect("render offline");
+        assert_eq!(frames, 6_000);
+        assert_eq!(sunk.len(), 12_000, "interleaved stereo frames");
+        assert!(peak(&sunk) > 0.1, "the bounced clip is silent");
+        assert_eq!(control.position(), 6_000);
     }
 
     // --- transport clips: recorded takes on the same timeline ----------------

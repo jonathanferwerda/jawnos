@@ -2639,3 +2639,143 @@ fn a_listen_rides_a_playing_transport_and_stops_alone() {
     );
     assert!(!socket_left, "a clean quit must unlink the socket");
 }
+
+#[test]
+fn a_bounce_renders_a_transport_song_to_a_wav_offline() {
+    // A 0.1 s mono take at a steady level, the same fixture the transport
+    // test uses; the bounce must print it through the transport graph to a
+    // stereo WAV at the device rate.
+    let take = TempFile::new("bounce-clip");
+    let mut writer =
+        jawn_audio::WavWriter::create(&take.path, 48_000, 1, 512).expect("create the take");
+    writer.write_f32(&vec![0.5f32; 4_800]).expect("write");
+    writer.finish().expect("finish the take");
+
+    let server = Server::start("bounce");
+    let mut client = server.connect();
+    let song = format!(
+        "{{\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0,\"offset\":0,\"gain\":1,\"pan\":-1}}]}}",
+        take.text()
+    );
+
+    // An explicit duration renders exactly that many frames, audibly.
+    let out = TempFile::new("bounce-out");
+    let reply = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
+        out.text()
+    ));
+    assert!(reply.contains("\"ok\":true"), "bounce: {reply}");
+    assert!(reply.contains("\"cmd\":\"bounce\""), "bounce: {reply}");
+    assert_eq!(json_number(&reply, "frames"), 4_800.0, "bounce: {reply}");
+    assert_eq!(json_number(&reply, "rate"), 48_000.0, "bounce: {reply}");
+    assert_eq!(json_number(&reply, "channels"), 2.0, "bounce: {reply}");
+    assert_wav(&out.path, 4_800);
+    let bytes = fs::read(&out.path).expect("read the bounce");
+    let data = &bytes[44..];
+    assert!(
+        data.chunks_exact(2).any(|pair| {
+            let sample = i16::from_le_bytes([pair[0], pair[1]]);
+            sample.abs() > 1_000
+        }),
+        "the bounced WAV is silent"
+    );
+
+    // Without a duration the bounce stops at the song's content end, and a
+    // start inside the song renders only what is left of it.
+    let whole = TempFile::new("bounce-whole");
+    let reply = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"song\":{song}}}",
+        whole.text()
+    ));
+    assert!(reply.contains("\"ok\":true"), "whole: {reply}");
+    assert_eq!(json_number(&reply, "frames"), 4_800.0, "whole: {reply}");
+    assert_wav(&whole.path, 4_800);
+
+    let tail = TempFile::new("bounce-tail");
+    let reply = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":0.05,\"song\":{song}}}",
+        tail.text()
+    ));
+    assert!(reply.contains("\"ok\":true"), "tail: {reply}");
+    assert_eq!(json_number(&reply, "frames"), 2_400.0, "tail: {reply}");
+    assert_wav(&tail.path, 2_400);
+
+    // The flat shape (the transport fields on the command itself) renders
+    // the same song.
+    let flat = TempFile::new("bounce-flat");
+    let reply = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0,\"gain\":1,\"pan\":-1}}]}}",
+        flat.text(),
+        take.text()
+    ));
+    assert!(reply.contains("\"ok\":true"), "flat: {reply}");
+    assert_wav(&flat.path, 4_800);
+
+    // Refusals leave no file behind.
+    let relative = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"bounce-relative.wav\",\"duration\":0.1,\"song\":{song}}}"
+    ));
+    assert!(relative.contains("\"ok\":false"), "relative: {relative}");
+    assert!(relative.contains("absolute"), "relative: {relative}");
+    assert!(!Path::new("bounce-relative.wav").exists(), "relative path created a file");
+
+    let missing_out = TempFile::new("bounce-missing");
+    let missing = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\"}}",
+        missing_out.text()
+    ));
+    assert!(missing.contains("\"ok\":false"), "missing: {missing}");
+    assert!(missing.contains("song"), "missing: {missing}");
+    assert!(!missing_out.path.exists(), "a missing song created a file");
+
+    let zero_out = TempFile::new("bounce-zero");
+    let zero = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0,\"song\":{song}}}",
+        zero_out.text()
+    ));
+    assert!(zero.contains("\"ok\":false"), "zero: {zero}");
+    assert!(zero.contains("duration"), "zero: {zero}");
+    assert!(!zero_out.path.exists(), "a zero duration created a file");
+
+    let past_out = TempFile::new("bounce-past");
+    let past = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":1,\"song\":{song}}}",
+        past_out.text()
+    ));
+    assert!(past.contains("\"ok\":false"), "past: {past}");
+    assert!(past.contains("at or after the end"), "past: {past}");
+    assert!(!past_out.path.exists(), "a start past the end created a file");
+
+    // A stream clip's decoder feeds at playback pace, so a bounce refuses
+    // it before any decoder is spawned, duration or not.
+    let stream_out = TempFile::new("bounce-stream");
+    let streamed = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"clips\":[{{\"file\":\"{}\",\"stream\":{{\"file\":\"{}\"}}}}]}}",
+        stream_out.text(),
+        take.text(),
+        take.text()
+    ));
+    assert!(streamed.contains("\"ok\":false"), "stream: {streamed}");
+    assert!(streamed.contains("stream clip"), "stream: {streamed}");
+    assert!(!stream_out.path.exists(), "a stream clip created a file");
+
+    // The output may not overwrite a clip it is rendering, and the take
+    // behind it survives the refusal untouched.
+    let onto_source = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
+        take.text()
+    ));
+    assert!(onto_source.contains("\"ok\":false"), "onto source: {onto_source}");
+    assert!(onto_source.contains("overwrite"), "onto source: {onto_source}");
+    assert_eq!(fs::metadata(&take.path).expect("the take").len(), 44 + 4_800 * 2);
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
