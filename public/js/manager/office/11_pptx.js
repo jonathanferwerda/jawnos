@@ -371,7 +371,9 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 		target.push(ordered);
 	};
 
-	var walkShapes = async function(tree, targetList) {
+	var walkShapes = async function(tree, targetList, unitW, unitH) {
+		var emuW = unitW || ctx.slideEmuW;
+		var emuH = unitH || ctx.slideEmuH;
 		var children = (tree && tree.children) || [];
 		for (var i = 0; i < children.length; i++) {
 			var node = children[i];
@@ -384,11 +386,11 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 				var trimmed = text.replace(/^\s+|\s+$/g, '');
 				if (!trimmed && !isTitle) { continue; }
 				pushShape({ type: isTitle ? 'title' : 'text', text: trimmed,
-					pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
+					pos: officePptxShapePos(node, emuW, emuH) || undefined }, targetList);
 			}
 			else if (node.name === 'pic') {
 				var image = await officePptxLoadImage('', node, ctx, rels, slidesBaseDir);
-				image.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
+				image.pos = officePptxShapePos(node, emuW, emuH) || undefined;
 				pushShape(image, targetList);
 			}
 			else if (node.name === 'graphicFrame') {
@@ -396,20 +398,20 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 				if (tbl) {
 					var tableShape = officePptxTableShape(tbl, ctx);
 					if (tableShape) {
-						tableShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
+						tableShape.pos = officePptxShapePos(node, emuW, emuH) || undefined;
 						pushShape(tableShape, targetList);
 					}
 				}
 				else if (officeDocxFindFirst(node, 'chart')) {
 					var chartShape = await officePptxParseChart(node, ctx, rels, slidesBaseDir);
 					if (chartShape) {
-						chartShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
+						chartShape.pos = officePptxShapePos(node, emuW, emuH) || undefined;
 						pushShape(chartShape, targetList);
 					}
 					else {
 						ctx.incDrop('charts');
 						pushShape({ type: 'text', text: '[Chart dropped on import]',
-							pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
+							pos: officePptxShapePos(node, emuW, emuH) || undefined }, targetList);
 					}
 				}
 				else {
@@ -419,10 +421,29 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 			}
 			else if (node.name === 'grpSp') {
 				var groupKids = [];
-				await walkShapes(node, groupKids);
+				// Children live in the group's child coordinate space
+				// (chOff/chExt), so their positions divide by those dims.
+				var childUnitW = emuW;
+				var childUnitH = emuH;
+				var grpXfrm = officeDocxFindFirst(node, 'xfrm');
+				var chExt = grpXfrm ? officeDocxChildByLocal(grpXfrm, 'chExt') : null;
+				var grpExt = grpXfrm ? officeDocxChildByLocal(grpXfrm, 'ext') : null;
+				var chW = Number(chExt ? officeDocxAttr(chExt, 'cx') : NaN);
+				var chH = Number(chExt ? officeDocxAttr(chExt, 'cy') : NaN);
+				if (isFinite(chW) && chW > 0) { childUnitW = chW; }
+				else if (grpExt) {
+					var ew = Number(officeDocxAttr(grpExt, 'cx'));
+					if (isFinite(ew) && ew > 0) { childUnitW = ew; }
+				}
+				if (isFinite(chH) && chH > 0) { childUnitH = chH; }
+				else if (grpExt) {
+					var eh = Number(officeDocxAttr(grpExt, 'cy'));
+					if (isFinite(eh) && eh > 0) { childUnitH = eh; }
+				}
+				await walkShapes(node, groupKids, childUnitW, childUnitH);
 				if (groupKids.length) {
 					pushShape({ type: 'group', children: groupKids,
-						pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
+						pos: officePptxShapePos(node, emuW, emuH) || undefined }, targetList);
 				}
 			}
 			else {

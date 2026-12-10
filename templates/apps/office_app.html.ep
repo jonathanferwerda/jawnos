@@ -89,6 +89,8 @@
 	#office .office_slides_move_handle { left: 2px; top: 2px; cursor: var(--jawnos-cursor-grab, grab); }
 	#office .office_slides_move_handle:active { cursor: var(--jawnos-cursor-grabbing, grabbing); }
 	#office .office_slides_resize_handle { right: 2px; bottom: 2px; cursor: var(--jawnos-cursor-nwse-resize, nwse-resize); }
+	#office .office_slide_group_shape .office_slide_shape .office_slides_move_handle,
+	#office .office_slide_group_shape .office_slide_shape .office_slides_resize_handle { z-index: 8; }
 	#office .office_slides_chart_editor { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
 	#office .office_slides_chart_editor h3 { margin: 0 0 6px; font-size: 13px; }
 	#office table.office_slides_chart_grid { border-collapse: collapse; font-size: 13px; }

@@ -286,6 +286,9 @@ async function run() {
 		ok(kGroup && Array.isArray(kGroup.children) && kGroup.children.length === 1, 'the group round-trips as a group with its child');
 		eq(kGroup && kGroup.children[0] && kGroup.children[0].text, 'Grouped', 'the group child text survives');
 		ok(kGroup && kGroup.pos && Math.abs(kGroup.pos.x - 0.06) < 0.01 && Math.abs(kGroup.pos.w - 0.5) < 0.01, 'the group pos round-trips');
+		var kChildPos = kGroup && kGroup.children[0] && kGroup.children[0].pos;
+		ok(kChildPos && Math.abs(kChildPos.w - 1) < 0.01 && Math.abs(kChildPos.h - 1) < 0.01,
+			'the child pos round-trips group-relative, not slide-relative: ' + JSON.stringify(kChildPos));
 	}
 
 	console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
