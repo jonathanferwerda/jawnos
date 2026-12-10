@@ -5,6 +5,8 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5190 - persona voice: forget through the house dialog, not the browser box
+- warehouse: a task write with no matching uuid leaves the list alone
 - v0.1.5189 - shell: the house keeps the workspaces, and each screen fits them
 - v0.1.5188 - ide: regenerate the agent index and use the house confirm for delete
 - v0.1.5187 - navigation: an early plate starts the planned appointment, not a twin

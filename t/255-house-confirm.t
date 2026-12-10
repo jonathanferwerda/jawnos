@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/dialog.js templates/manager.html.ep public/js/manager/keyboard/03_editor_switcher.js public/js/manager/configure/03_platform_misc.js public/js/manager/marker/02_input_panel.js public/js/manager/manager/10_appointment_edit.js public/js/manager/manager/12_cards.js public/js/manager/configure/01_update_controls.js public/js/manager/configure/05_database_records.js public/js/manager/configure/06_watch_pay.js public/js/manager/network/01_wifi_vpn_android.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/taskbar_network.js public/js/manager/security/01_house_key.js public/js/manager/twirl/01_twirl_game.js public/js/manager/budget/01_reconcile_payables.js public/js/manager/warehouse.js public/js/manager/internet.js public/js/manager/marker.js public/js/manager/transaction/01_record_crypto.js public/js/manager/market.js public/js/manager/phone.js public/js/manager/email.js public/js/manager/configure/04_currency_backup.js public/js/manager/configure/15_agent_tools.js public/js/manager/stage/01_results.js
+# tests-for: public/js/manager/dialog.js templates/manager.html.ep public/js/manager/keyboard/03_editor_switcher.js public/js/manager/configure/03_platform_misc.js public/js/manager/marker/02_input_panel.js public/js/manager/manager/10_appointment_edit.js public/js/manager/manager/12_cards.js public/js/manager/configure/01_update_controls.js public/js/manager/configure/05_database_records.js public/js/manager/configure/06_watch_pay.js public/js/manager/network/01_wifi_vpn_android.js public/js/manager/network/02_tabs_bluetooth_remote.js public/js/manager/taskbar_network.js public/js/manager/security/01_house_key.js public/js/manager/twirl/01_twirl_game.js public/js/manager/budget/01_reconcile_payables.js public/js/manager/warehouse.js public/js/manager/internet.js public/js/manager/marker.js public/js/manager/transaction/01_record_crypto.js public/js/manager/market.js public/js/manager/phone.js public/js/manager/email.js public/js/manager/configure/04_currency_backup.js public/js/manager/configure/15_agent_tools.js public/js/manager/stage/01_results.js public/js/manager/persona_voice.js
 # covers:    a dialog is the house's own Alert shell - a message, a question with
 #           OK and Cancel, or a question with one line of text - so the engine's
 #           confirm(), alert() and prompt() (a Qt box in the live image, an
@@ -133,6 +133,8 @@ for my $rel (sort keys %house) {
 }
 like(read_file("$root/public/js/manager/network/01_wifi_vpn_android.js"), qr/jawnosPasswordPrompt\(/,
 	'the Network app asks for a Wi-Fi passphrase in the password dialog');
+like(read_file("$root/public/js/manager/persona_voice.js"), qr/jawnosConfirm\(ask, forget\)/,
+	'the voice profile forget asks the house');
 
 my @native;
 find(sub {

@@ -153,7 +153,6 @@ $(document).on('click', '.health_voice_forget', function () {
 	};
 	var ask = healthT('Forget this voice profile') + (name ? (' - ' + name) : '') + '?';
 	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, forget); }
-	else if (typeof window.confirm === 'function' && window.confirm(ask)) { forget(); }
 	else { forget(); }
 });
 
