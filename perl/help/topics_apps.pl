@@ -56,7 +56,7 @@ $topic{'folders'} = {
 	};
 $topic{'clock'} = {
 		title => 'Clock', category => 'apps', app => 'clock',
-		templates => [ 'templates/apps/clock.html.ep', 'templates/apps/clock/body.html.ep', 'public/js/manager/clock.js', 'templates/manager.html.ep' ],
+		templates => [ 'templates/apps/clock.html.ep', 'templates/apps/clock/body.html.ep', 'public/js/manager/clock.js', 'templates/apps/clock/nav.html.ep' ],
 		controls => [ 'Show the alarms', 'Add an alarm to the list', 'Start counting up', 'Add this countdown', 'Mute', 'Chime', 'Say it', 'Reminder', 'Repeat', 'First at', 'Speak the name', 'Shared with', 'Every machine', 'Add a city or time zone', 'Clear the linked appointment' ],
 		verified => '2026-12-10',
 		summary => 'Alarms, a stopwatch, timers, world clocks, the time machine and sessions, with alarms and timers that can start and stop appointments.',
