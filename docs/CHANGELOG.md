@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5038 - Stage video: write every mvo alias, including the uuid
 - v0.1.5037 - voice: show the fallback voice, log a cloud failure, and clear the trunk gate
 - v0.1.5036 - office: PPTX import/export for Presentation, and a verified working Writer document
 - v0.1.5035 - Stage: implement the video driver's first slice (screen on/off)

@@ -3,8 +3,9 @@
 #            arms the named host's picture on or off in Music's own `mvo` map.
 #            The Music setting is localized, so nothing touches a real row.
 #            Covers the local screen ('me' and an empty host), a peer host
-#            written under its fqdn, hostname and ip, the other mvo keys
-#            surviving, a declared quality cap (and its preservation on an
+#            written under every alias the reader checks (uuid, fqdn,
+#            hostname and ip), a pre-existing uuid entry being updated, the
+#            other mvo keys surviving, a declared quality cap (and its preservation on an
 #            off step), a setter that did not write, the named unknown-host
 #            refusal, an unreadable screen value, an unknown cap, and a device
 #            that does not declare `screen`.
@@ -146,19 +147,31 @@ like($on->{'speech'}, qr/power and input stay with IR/i, 'and leaves power to IR
 }
 
 # --------------------------------------------------------------- a peer host
-$mvo_raw = encode_json({ me => 'off', 'someone.else' => 'on' });
+# The house mvo map can already carry the peer's uuid from Music's own writer;
+# the reader checks uuid first, so a write to the address keys alone would be
+# shadowed by the old value. Every alias must receive the new entry.
+$mvo_raw = encode_json({
+	me => 'off', 'uuid-table' => 'off', 'someone.else' => 'on',
+});
 my $peer = video_step('device', $tv->{'device'}, { set => { screen => 'on' } }, {});
 ok($peer->{'ok'}, 'a peer host step succeeds');
-is($peer->{'host'}, 'table.local', 'the fqdn is the map key');
+is($peer->{'host'}, 'table.local', 'the fqdn is the reported host');
 is($peer->{'value'}, 'on', 'the stored entry is on');
 my $peer_map = last_value();
+is($peer_map->{'uuid-table'}, 'on', 'the pre-existing uuid entry is updated');
 is($peer_map->{'table.local'}, 'on', 'the fqdn key is written');
 is($peer_map->{'table'}, 'on', 'the hostname key is written too');
 is($peer_map->{'192.0.2.10'}, 'on', 'and the ip key');
 is($peer_map->{'me'}, 'off', 'the local key survives');
 is($peer_map->{'someone.else'}, 'on', 'and an unrelated key survives');
-is_deeply($peer->{'keys'}, [ 'table.local', 'table', '192.0.2.10' ],
+is_deeply($peer->{'keys'}, [ 'uuid-table', 'table.local', '192.0.2.10', 'table' ],
 	'the result names every key it wrote');
+# The reader's first alias is the uuid; what it reads back must be the new
+# value, not the old 'off' the row held before this step.
+my ($first_alias) = grep { defined $peer_map->{$_} }
+	('uuid-table', 'table.local', '192.0.2.10', 'table');
+is($first_alias, 'uuid-table', 'the reader checks the uuid first');
+is($peer_map->{$first_alias}, $peer->{'value'}, 'and reads back the new entry');
 
 # The host may name this machine, which is the local 'me' screen.
 $mvo_raw = '';

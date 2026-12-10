@@ -803,9 +803,11 @@ sub _video_peer_row {
 }
 
 # One video step. A `screen` capability names on/off; a declared `cap` narrows
-# the quality. The map is keyed for the peer as Music keys it (fqdn, else ip,
-# plus the row's hostname and ip when they differ, so a row whose address moved
-# is still found) and 'me' for this machine. Every other key in the map is kept.
+# the quality. The map is keyed for the peer under every alias Music's reader
+# checks (uuid, fqdn || ip, ip, hostname), deduplicated and skipping empties,
+# so a stale uuid entry cannot override a write to the address keys while a row
+# whose address moved is still found. 'me' is this machine. Every other key in
+# the map is kept.
 sub _video_step {
 	my ($type, $device, $step, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -866,7 +868,7 @@ sub _video_step {
 
 	my $host = _text($device->{'host'});
 	my $local = _video_is_local($host);
-	my ($row, @entry_keys);
+	my ($row, $primary, @entry_keys);
 	if ($local) {
 		@entry_keys = ('me');
 	}
@@ -877,20 +879,21 @@ sub _video_step {
 				"device '$stored_name' names host '$host', which is not in remote_machines",
 				'video');
 		}
-		my $primary = _text($row->{'fqdn'}) || _text($row->{'ip'});
+		$primary = _text($row->{'fqdn'}) || _text($row->{'ip'});
 		unless (length $primary) {
 			return _fail($type, $stored_name, '', '', '', undef,
 				"device '$stored_name' names host '$host', whose machine row has no fqdn or ip",
 				'video');
 		}
 		my %seen;
-		for my $alias ( $primary, $row->{'hostname'}, $row->{'ip'} ) {
+		for my $alias ( $row->{'uuid'}, $primary, $row->{'ip'}, $row->{'hostname'} ) {
 			my $key = _text($alias);
 			next unless length $key;
 			next if $seen{$key}++;
 			push @entry_keys, $key;
 		}
 	}
+	my $host_key = $local ? 'me' : $primary;
 
 	my $raw_mvo = eval { &subs::setting_grabber({ app => 'music', setting => 'mvo' }) };
 	my $mvo = (defined $raw_mvo && !ref $raw_mvo && length $raw_mvo)
@@ -921,7 +924,7 @@ sub _video_step {
 	if ($write_error || $refused) {
 		$write_error =~ s/\s+\z// if defined $write_error;
 		my $error = "device '$stored_name' could not arm the screen on '"
-			. ($local ? 'me' : $entry_keys[0]) . "': the Music mvo setting was not written"
+			. ($local ? 'me' : $host_key) . "': the Music mvo setting was not written"
 			. ($write_error ? " ($write_error)" : '');
 		return _fail($type, $stored_name, 'screen', _text($set->{'screen'}), '', undef,
 			$error, 'video');
@@ -944,7 +947,7 @@ sub _video_step {
 		device     => $stored_name,
 		capability => 'screen',
 		value      => $entry,
-		host       => $entry_keys[0],
+		host       => $host_key,
 		cap        => $cap,
 		driver     => 'video',
 		mvo        => $encoded,
