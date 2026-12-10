@@ -17,6 +17,7 @@ package JawnOS::Office::Store;
 use strict;
 use warnings;
 
+use Cwd qw(abs_path);
 use Mojo::JSON qw(decode_json encode_json);
 
 my @SCHEMA = (
@@ -360,6 +361,9 @@ sub office_asset_put {
 	return { ok => 0, error => 'an asset must be an object' } unless ref $asset eq 'HASH';
 	_ensure_schema();
 	my $now = _now();
+	my $timestamp = (defined $asset->{'timestamp'} && !ref $asset->{'timestamp'} && $asset->{'timestamp'} =~ /^\d+$/)
+		? 0 + $asset->{'timestamp'}
+		: $now;
 	my $uuid = (defined $asset->{'uuid'} && !ref $asset->{'uuid'} && length $asset->{'uuid'}) ? $asset->{'uuid'} : _uuid();
 	my $ok = eval {
 		&subs::db_insert('office_asset', {
@@ -369,7 +373,7 @@ sub office_asset_put {
 			mime          => $asset->{'mime'} // '',
 			size          => 0 + ($asset->{'size'} // 0),
 			sha256        => $asset->{'sha256'} // '',
-			timestamp     => $now,
+			timestamp     => $timestamp,
 			server_time   => $now,
 			ost           => $now,
 		});
@@ -392,6 +396,157 @@ sub office_asset_list {
 	return [] unless defined $document_uuid && length $document_uuid;
 	my $rows = eval { &subs::db_query('select * from office_asset where document_uuid = ? order by rowid desc', $document_uuid)->hashes } || [];
 	return $rows;
+}
+
+# Collect assets no model references (§4.5, §5.4). Every current document model
+# and every revision model is scanned for an `asset` id; an asset row that no
+# model names is garbage, and so is its house file. A young unreferenced asset
+# is kept: an upload lands a row before its first save, and the document may
+# still be in the browser. Files outside document_location/Office/assets (an
+# older row, a test fixture) are never unlinked. Dry by default: pass
+# apply => 1 to delete. Returns the plan either way, so a caller can report it.
+sub office_asset_gc {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	_ensure_schema();
+	my $apply = $opts->{'apply'} ? 1 : 0;
+	my $min_age_ms;
+	if (defined $opts->{'min_age_ms'} && !ref $opts->{'min_age_ms'} && $opts->{'min_age_ms'} =~ /^\d+$/) {
+		$min_age_ms = 0 + $opts->{'min_age_ms'};
+	}
+	else {
+		my $hours = (defined $opts->{'min_age_hours'} && !ref $opts->{'min_age_hours'} && $opts->{'min_age_hours'} =~ /^\d+(?:\.\d+)?$/)
+			? 0 + $opts->{'min_age_hours'}
+			: 24;
+		$hours = 0 if $hours < 0;
+		$min_age_ms = int($hours * 3600000);
+	}
+	my $now = _now();
+
+	# Every id any head or revision names. The walk is deliberately generous:
+	# any `asset` string key counts, so a future shape is not collected by a
+	# scan that only knew today's image shapes.
+	my %referenced;
+	my $collect_refs = sub {
+		my ($model) = @_;
+		return unless ref $model eq 'HASH' || ref $model eq 'ARRAY';
+		my $walk;
+		$walk = sub {
+			my ($value, $depth) = @_;
+			return if $depth > 20;
+			if (ref $value eq 'ARRAY') {
+				$walk->($_, $depth + 1) for @{$value};
+				return;
+			}
+			return unless ref $value eq 'HASH';
+			my $asset = $value->{'asset'};
+			if (defined $asset && !ref $asset && $asset =~ /^[A-Za-z0-9_-]{1,64}$/) {
+				$referenced{$asset} = 1;
+			}
+			$walk->($value->{$_}, $depth + 1) for keys %{$value};
+		};
+		$walk->($model, 0);
+	};
+	my $docs = eval { &subs::db_query('select model from office_document')->hashes } || [];
+	$collect_refs->(_decode_model($_->{'model'})) for @{$docs};
+	my $revs = eval { &subs::db_query('select model from office_revision')->hashes } || [];
+	$collect_refs->(_decode_model($_->{'model'})) for @{$revs};
+
+	my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
+	$base = &subs::home($base || '~') . '/Office/assets';
+	$base =~ s{/+\z}{};
+	my $base_real = eval { abs_path($base) };
+
+	my $assets = eval { &subs::db_query('select * from office_asset order by rowid asc')->hashes } || [];
+	my (@items, @skipped, @errors);
+	my ($kept_ref, $kept_young, $files_deleted, $rows_deleted) = (0, 0, 0, 0);
+	for my $row ( @{$assets} ) {
+		my $uuid = $row->{'uuid'} // '';
+		next unless length $uuid;
+		if ($referenced{$uuid}) {
+			$kept_ref++;
+			next;
+		}
+		my $timestamp = 0 + ($row->{'timestamp'} // 0);
+		if ($min_age_ms > 0 && $timestamp && ($now - $timestamp) < $min_age_ms) {
+			$kept_young++;
+			push @skipped, { uuid => $uuid, reason => 'young', timestamp => $timestamp };
+			next;
+		}
+		my $file = $row->{'file'} // '';
+		my $managed = 0;
+		if (length $file) {
+			my $real = eval { abs_path($file) };
+			if (defined $real && -e $real) {
+				unless (defined $base_real && index($real, $base_real . '/') == 0) {
+					push @skipped, { uuid => $uuid, reason => 'unmanaged file', file => $file };
+					next;
+				}
+				if ($real =~ /\.enc\z/i) {
+					push @skipped, { uuid => $uuid, reason => 'sealed file', file => $file };
+					next;
+				}
+				$managed = 1;
+				if ($apply) {
+					unless (unlink $real) {
+						push @errors, { uuid => $uuid, file => $file, error => 'the file could not be removed' };
+						next;
+					}
+					$files_deleted++;
+				}
+			}
+			elsif (-e $file) {
+				# Exists but did not resolve (a broken link); leave it to a person.
+				push @skipped, { uuid => $uuid, reason => 'unresolved file', file => $file };
+				next;
+			}
+		}
+		push @items, {
+			uuid          => $uuid,
+			document_uuid => $row->{'document_uuid'} // '',
+			file          => $file,
+			mime          => $row->{'mime'} // '',
+			size          => 0 + ($row->{'size'} // 0),
+			timestamp     => $timestamp,
+			managed       => $managed,
+		};
+		if ($apply) {
+			my $deleted = eval { &subs::db_delete('office_asset', { uuid => $uuid }); 1 };
+			if ($deleted) { $rows_deleted++; }
+			else { push @errors, { uuid => $uuid, error => 'the row could not be removed' }; }
+		}
+	}
+
+	# A per-document folder left empty by the collection goes too.
+	my $dirs_removed = 0;
+	if ($apply && defined $base_real && -d $base_real) {
+		if (opendir(my $dh, $base_real)) {
+			for my $entry ( readdir $dh ) {
+				next if $entry eq '.' || $entry eq '..';
+				my $dir = $base_real . '/' . $entry;
+				next unless -d $dir && !-l $dir;
+				$dirs_removed++ if eval { rmdir $dir; 1 };
+			}
+			closedir $dh;
+		}
+	}
+
+	return {
+		ok            => 1,
+		apply         => $apply,
+		min_age_ms    => $min_age_ms,
+		scanned       => scalar @{$assets},
+		referenced    => scalar keys %referenced,
+		kept_referenced => $kept_ref,
+		kept_young    => $kept_young,
+		collected     => scalar @items,
+		files_deleted => $files_deleted,
+		rows_deleted  => $rows_deleted,
+		dirs_removed  => $dirs_removed,
+		items         => \@items,
+		skipped       => \@skipped,
+		errors        => \@errors,
+	};
 }
 
 1;

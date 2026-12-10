@@ -210,7 +210,11 @@ Presentation pages to PDF. The existing text and pictures are not reflowed or ed
 Embedded images and other media are stored as house files with stable ids and referenced from the
 model; they are not base64 blobs inside the JSON. Export inlines them into the target file.
 External image URLs are never fetched; the import report names them. Assets are garbage-collected
-when no revision references them.
+when no current or revision model references them: `scripts/office_asset_gc.pl` (dry run by default)
+deletes the `office_asset` row and its house file under `document_location/Office/assets`, keeps a
+recent unreferenced row behind an age floor (24 hours by default) so an upload waiting for its first
+save is safe, never unlinks a file outside that folder, and removes a per-document folder it leaves
+empty. `lib/JawnOS/Office/Store.pm` (`office_asset_gc`) is the rule `t/office-asset-gc.t` pins.
 
 ## 5. Storage, sync and privacy
 
@@ -840,7 +844,8 @@ close-out note above.)*
   five `office_app` app actions — `documents`, `variables`, `create`, `import`, `export` — with
   a blank model for a create that names only a kind, declared in jawncode and pinned by the
   registry tests.)*
-- Revision retention settings and asset GC.
+- Revision retention settings. *(Asset GC landed 2026-12-10 as the dry-run script
+  `scripts/office_asset_gc.pl`; the 50-revision retain count is still the fixed default.)*
 
 **Done when:** a private document is invisible while locked and sealed at rest; two devices
 produce a conflict revision instead of losing one; the Guide creates a document without ever
@@ -912,7 +917,8 @@ public/js/manager/office/06_import.js
 public/js/manager/office/07_export.js
 public/js/manager/office/08_formula.js
 
-lib/JawnOS/Office/Store.pm               tables, revisions, assets
+lib/JawnOS/Office/Store.pm               tables, revisions, assets, asset GC
+scripts/office_asset_gc.pl               the dry-run/apply asset collection
 lib/JawnOS/Office/Model.pm               envelope and schema versions
 lib/JawnOS/Office/Import.pm              container dispatch and sandbox hand-off
 lib/JawnOS/Office/Export.pm              format writers and verification
@@ -943,8 +949,10 @@ t/office-revisions.t                     version checks and conflicts
    charts/pivots remain open. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
    Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
-   Present mode, and nested groups verified. Next, concretely: Phase 5
-   (sync/conflict review, search/templates, the Guide actions' live behaviour, and asset GC).
+   Present mode, and nested groups verified. Asset GC landed as a dry-run script
+   (`scripts/office_asset_gc.pl`). Next, concretely: Phase 5's remaining work
+   (sync/conflict review, search/templates, revision-retention settings, and the Guide actions'
+   live behaviour).
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.
