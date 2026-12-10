@@ -90,8 +90,17 @@ const SOFT_KNEE: f32 = 0.891_250_94;
 /// approaches −32767 rather than `i16::MIN`: −32768 has no positive
 /// counterpart, and the asymmetry would put a one-LSB DC offset in every take.
 pub fn to_i16(sample: f32) -> i16 {
+    (soft_knee(sample) * i16::MAX as f32).round() as i16
+}
+
+/// The soft-ceiling shaping [`to_i16`] applies, before any scaling: linear
+/// below [`SOFT_KNEE`], then the same tanh saturation toward ±1.0 above it,
+/// with the sign restored. `NaN` shapes to 0, exactly as [`to_i16`] has
+/// always quantised it. Exposed crate-wide so the take strip's wet path
+/// (`plan.rs`) can share the knee without sharing `to_i16`'s ×32767 scale.
+pub(crate) fn soft_knee(sample: f32) -> f32 {
     if sample.is_nan() {
-        return 0;
+        return 0.0;
     }
     let magnitude = sample.abs();
     let shaped = if magnitude <= SOFT_KNEE {
@@ -99,8 +108,11 @@ pub fn to_i16(sample: f32) -> i16 {
     } else {
         SOFT_KNEE + (1.0 - SOFT_KNEE) * ((magnitude - SOFT_KNEE) / (1.0 - SOFT_KNEE)).tanh()
     };
-    let signed = if sample < 0.0 { -shaped } else { shaped };
-    (signed * i16::MAX as f32).round() as i16
+    if sample < 0.0 {
+        -shaped
+    } else {
+        shaped
+    }
 }
 
 /// The 44-byte header for a take of `data_len` bytes.

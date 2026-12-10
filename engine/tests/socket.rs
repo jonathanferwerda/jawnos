@@ -2659,6 +2659,173 @@ fn a_failed_start_surfaces_as_stopped_error_and_a_restart_supersedes() {
 }
 
 #[test]
+fn transport_generations_follow_the_start_that_built_them() {
+    // Every fragment of one start carries that start's generation: the
+    // `starting` ack, the playing session it installs, a scalar retune of
+    // it, and its stop. A second clip-carrying start takes the next
+    // generation, and a build that fails settles stopped on the generation
+    // that was refused, carrying its error — so a poller can tell its own
+    // start's outcome from a newer one's.
+    let clip = TempFile::new("transport-generation-clip");
+    write_silent_wav(&clip.path, 4_800);
+
+    let server = Server::start("transport-generation");
+    let mut client = server.connect();
+
+    let idle = client.ask("{\"cmd\":\"transport\",\"action\":\"status\"}");
+    assert_eq!(json_number(&idle, "generation"), 0.0, "idle: {idle}");
+
+    let start = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        clip.text()
+    ));
+    assert!(start.contains("\"state\":\"starting\""), "start: {start}");
+    let first = json_number(&start, "generation");
+    assert_eq!(first, 1.0, "the first start takes generation 1: {start}");
+
+    let playing = transport_until(&mut client, "\"state\":\"playing\"");
+    assert_eq!(
+        json_number(&playing, "generation"),
+        first,
+        "playing: {playing}"
+    );
+
+    // A scalar-only retune rides the playing transport: same generation.
+    let retune = client.ask("{\"cmd\":\"transport\",\"action\":\"start\",\"bpm\":90}");
+    assert!(retune.contains("\"state\":\"playing\""), "retune: {retune}");
+    assert_eq!(
+        json_number(&retune, "generation"),
+        first,
+        "retune: {retune}"
+    );
+
+    // Stop keeps the generation it stopped.
+    let stopped = client.ask("{\"cmd\":\"transport\",\"action\":\"stop\"}");
+    assert!(stopped.contains("\"state\":\"stopped\""), "stop: {stopped}");
+    assert_eq!(
+        json_number(&stopped, "generation"),
+        first,
+        "stop: {stopped}"
+    );
+
+    // A second clip-carrying start bumps it, through starting to playing.
+    let second_start = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        clip.text()
+    ));
+    assert!(
+        second_start.contains("\"state\":\"starting\""),
+        "second start: {second_start}"
+    );
+    let second = json_number(&second_start, "generation");
+    assert_eq!(second, first + 1.0, "second start: {second_start}");
+    let playing = transport_until(&mut client, "\"state\":\"playing\"");
+    assert_eq!(
+        json_number(&playing, "generation"),
+        second,
+        "playing: {playing}"
+    );
+    let stopped = client.ask("{\"cmd\":\"transport\",\"action\":\"stop\"}");
+    assert_eq!(
+        json_number(&stopped, "generation"),
+        second,
+        "stop: {stopped}"
+    );
+
+    // A failed build settles stopped with its error on its own generation.
+    let missing = TempFile::new("transport-generation-missing");
+    let failed_start = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        missing.text()
+    ));
+    assert!(
+        failed_start.contains("\"state\":\"starting\""),
+        "failed start: {failed_start}"
+    );
+    let failed = json_number(&failed_start, "generation");
+    assert_eq!(failed, second + 1.0, "failed start: {failed_start}");
+    let settled = transport_until(&mut client, "\"state\":\"stopped\"");
+    assert!(settled.contains("\"error\""), "settled: {settled}");
+    assert_eq!(
+        json_number(&settled, "generation"),
+        failed,
+        "settled: {settled}"
+    );
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
+
+#[test]
+fn a_superseding_start_bumps_the_generation_and_a_retune_keeps_it() {
+    if !ffmpeg_present() {
+        return;
+    }
+    let clip = TempFile::new("transport-generation-supersede");
+    write_silent_wav(&clip.path, 4_800);
+
+    let server = Server::start("transport-generation-supersede");
+    let mut client = server.connect();
+
+    // The slow build is in flight: a scalar-only start retunes it in place,
+    // keeping its generation, while a clip-carrying start supersedes it and
+    // takes the next one — the race a poller holding the first ack must lose
+    // as superseded rather than read as its own playing fragment.
+    let slow = client.ask(&slow_stream_start(clip.text(), 8));
+    assert!(slow.contains("\"state\":\"starting\""), "slow: {slow}");
+    let first = json_number(&slow, "generation");
+
+    let retune = client.ask("{\"cmd\":\"transport\",\"action\":\"start\",\"bpm\":91}");
+    assert_eq!(
+        json_number(&retune, "generation"),
+        first,
+        "the retune of a building start: {retune}"
+    );
+
+    let restart = client.ask(&format!(
+        "{{\"cmd\":\"transport\",\"action\":\"start\",\"position\":0,\"bpm\":120,\"clips\":[{{\"file\":\"{}\",\"start\":0}}]}}",
+        clip.text()
+    ));
+    assert!(
+        restart.contains("\"state\":\"starting\""),
+        "restart: {restart}"
+    );
+    let second = json_number(&restart, "generation");
+    assert_eq!(second, first + 1.0, "restart: {restart}");
+
+    let playing = transport_until(&mut client, "\"state\":\"playing\"");
+    assert_eq!(
+        json_number(&playing, "generation"),
+        second,
+        "playing: {playing}"
+    );
+
+    let stopped = client.ask("{\"cmd\":\"transport\",\"action\":\"stop\"}");
+    assert_eq!(
+        json_number(&stopped, "generation"),
+        second,
+        "stop: {stopped}"
+    );
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
+
+#[test]
 fn a_monitorless_take_records_beside_the_playing_transport() {
     // The transport owns the output and the take owns only the capture stream,
     // so the two can run at once. This is the same split `record` and `play`

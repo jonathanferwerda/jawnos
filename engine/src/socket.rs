@@ -1294,7 +1294,13 @@ struct Server {
     transport_starting: Option<TransportStarting>,
     /// The next transport-start generation. Every spawn takes one, so a
     /// superseded worker's outcome can never be mistaken for the start that
-    /// replaced it.
+    /// replaced it. The generation a spawn took is also the `generation`
+    /// every fragment of that start reports — its `starting` ack, its
+    /// playing session, and the resting stopped session a failed or
+    /// cancelled build leaves behind — so a poller holding the ack's
+    /// generation can refuse a newer start's fragment as superseded. It is
+    /// taken only here, at a spawn: a scalar retune (of a playing transport
+    /// or of the build in flight) and a stop never reach this counter.
     next_transport_start: u64,
     /// The live kit: a transport-shaped render with no clips, no click and a
     /// silent one-step chart, opened by `drums open` so a pad sounds on the
@@ -5640,6 +5646,7 @@ fn listen(&mut self, object: &Object) -> String {
             control,
             handle: Some(handle),
             error,
+            generation: 0,
             clips: 0,
             strips: Vec::new(),
             master: master_count,
@@ -5896,6 +5903,7 @@ fn listen(&mut self, object: &Object) -> String {
             control: Arc::clone(&starting.control),
             handle: None,
             error: Arc::new(Mutex::new(error)),
+            generation: starting.generation,
             clips: starting.clips,
             strips: starting.strips.clone(),
             master: starting.master,
@@ -6012,6 +6020,7 @@ fn listen(&mut self, object: &Object) -> String {
             control,
             handle,
             error,
+            generation: starting.generation,
             clips: starting.clips,
             strips,
             master: master_count,
@@ -9261,6 +9270,7 @@ impl TransportStarting {
     fn fragment(&self) -> String {
         transport_fragment(
             "starting",
+            self.generation,
             &self.control,
             "",
             self.clips,
@@ -9305,6 +9315,12 @@ struct TransportSession {
     /// The worker's failure, empty while healthy. A stopped transport can still
     /// report why it stopped.
     error: Arc<Mutex<String>>,
+    /// The start generation that built (or, for a resting session, failed to
+    /// build) this session: the `generation` its fragment reports, carried
+    /// from the `starting` ack through `playing` and on to `stopped`. Zero
+    /// for a session no transport start built (the live kit, whose fragment
+    /// is never reported as a transport).
+    generation: u64,
     /// How many recorded takes this transport renders. Zero is the click-only
     /// clock the page used before its takes moved into the engine.
     clips: usize,
@@ -9501,6 +9517,7 @@ impl TransportSession {
             .unwrap_or(1.0);
         transport_fragment(
             state,
+            self.generation,
             &self.control,
             &error,
             self.clips,
@@ -9522,10 +9539,13 @@ impl TransportSession {
 
 /// The transport object both a session and a start in flight report: one
 /// shape, so `starting` differs from `playing`/`stopped` only in `state`
-/// (and the empty error it carries). Positions are seconds at `rate`.
+/// (and the empty error it carries). `generation` is the start that built
+/// the session (0 before any start), identical on the `starting` fragment
+/// and on the fragments that follow it. Positions are seconds at `rate`.
 #[allow(clippy::too_many_arguments)]
 fn transport_fragment(
     state: &str,
+    generation: u64,
     control: &TransportControl,
     error: &str,
     clips: usize,
@@ -9552,8 +9572,9 @@ fn transport_fragment(
         )
     };
     format!(
-        "{{\"state\":\"{}\",\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"sends\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
+        "{{\"state\":\"{}\",\"generation\":{},\"position\":{:.6},\"bpm\":{},\"beats_per_bar\":{},\"loop_start\":{:.6},\"loop_end\":{:.6},\"clips\":{},\"master\":{},\"sends\":{},\"drums\":{},\"drum_kit\":\"{}\",\"synth\":{},\"synth_clips\":{},\"apps\":{},\"monitor_input\":{},\"monitor_gain\":{},\"buffer\":{},\"period\":{},\"rate\":{}{}}}",
         state,
+        generation,
         control.position() as f64 / rate,
         control.bpm(),
         control.beats_per_bar(),
@@ -9580,7 +9601,7 @@ fn transport_fragment(
 /// default tempo and signature, with no loop. The route always has a shape to
 /// answer with, exactly as an idle `status` does.
 fn default_transport_line() -> String {
-    "{\"ok\":true,\"transport\":{\"state\":\"stopped\",\"position\":0.000000,\"bpm\":120,\"beats_per_bar\":4,\"loop_start\":0.000000,\"loop_end\":0.000000,\"clips\":0,\"master\":0,\"drums\":0,\"drum_kit\":\"off\",\"synth\":0,\"synth_clips\":0,\"apps\":0,\"monitor_input\":false,\"monitor_gain\":1}}"
+    "{\"ok\":true,\"transport\":{\"state\":\"stopped\",\"generation\":0,\"position\":0.000000,\"bpm\":120,\"beats_per_bar\":4,\"loop_start\":0.000000,\"loop_end\":0.000000,\"clips\":0,\"master\":0,\"drums\":0,\"drum_kit\":\"off\",\"synth\":0,\"synth_clips\":0,\"apps\":0,\"monitor_input\":false,\"monitor_gain\":1}}"
         .to_string()
 }
 
@@ -13498,6 +13519,8 @@ break"}"#).is_err());
             control,
             handle: None,
             error: Arc::new(Mutex::new(String::new())),
+            // A hand-built stand-in for a session the first start built.
+            generation: 1,
             clips: 0,
             strips: Vec::new(),
             master: 0,

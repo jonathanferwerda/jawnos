@@ -940,6 +940,68 @@ sub run_sound_param {
 	my $refused = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 0 }, 180);
 	is($refused->{'error'}, 'bad shape', 'a refused start is returned as it came');
 	is_deeply(\@calls, [ 'start' ], 'without polling');
+
+	# The ack's generation pins the poller to its own start: fragments that
+	# repeat it settle exactly as the no-generation cases above, and a
+	# failed build settles stopped on the same generation with its error.
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'starting', generation => 7 } }
+			if $action eq 'start';
+		return { ok => 1, transport => { state => 'starting', generation => 7 } }
+			if @calls < 3;
+		return { ok => 1, transport => { state => 'playing', generation => 7 } };
+	};
+	my $pinned = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($pinned->{'transport'}{'state'}, 'playing',
+		'a start whose fragments keep its generation settles at playing');
+	is($pinned->{'transport'}{'generation'}, 7, 'and the fragment carries it back');
+
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'starting', generation => 7 } }
+			if $action eq 'start';
+		return { ok => 1, transport => { state => 'stopped', generation => 7,
+			error => 'cannot read /x.wav: gone' } };
+	};
+	my $pinned_failed = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($pinned_failed->{'error'}, 'cannot read /x.wav: gone',
+		'a failed build on the ack generation is the build refusal, not a supersede');
+
+	# A status on any other generation is a newer start's fragment: even a
+	# playing one must not be read as this start's success.
+	for my $state (qw(playing starting)) {
+		@calls = ();
+		local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+			my ($action) = @_;
+			push @calls, $action;
+			return { ok => 1, transport => { state => 'starting', generation => 7 } }
+				if $action eq 'start';
+			return { ok => 1, transport => { state => $state, generation => 8 } };
+		};
+		my $superseded = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+		is($superseded->{'ok'}, 0, "a $state fragment on a newer generation is a refusal");
+		is($superseded->{'error'}, 'the transport was superseded by a newer start',
+			'saying a newer start superseded it');
+		is_deeply(\@calls, [ 'start', 'status' ], 'as soon as the newer fragment is seen');
+	}
+
+	# An ack without a generation (an older engine) skips the check: a status
+	# generation, whatever it says, cannot supersede a start that named none.
+	@calls = ();
+	local *JawnOS::Audio::Engine::audio_engine_transport = sub {
+		my ($action) = @_;
+		push @calls, $action;
+		return { ok => 1, transport => { state => 'starting' } } if $action eq 'start';
+		return { ok => 1, transport => { state => 'playing', generation => 8 } };
+	};
+	my $legacy = JawnOS::Audio::Engine::audio_engine_transport_start({ bpm => 120 }, 180);
+	is($legacy->{'transport'}{'state'}, 'playing',
+		'an ack with no generation keeps the old behaviour');
 }
 
 # --- a take releases a running Listen ---------------------------------------

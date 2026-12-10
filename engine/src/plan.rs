@@ -155,6 +155,11 @@ pub struct Strip {
     /// The frame sample this strip reads: the plan's `channel`. A plan that
     /// named none reads 0, exactly as the strip always did.
     input: usize,
+    /// Whether the plan carries an insert that is not bypassed. Fixed at
+    /// build time: nothing mutates this strip's channel afterwards, so the
+    /// footswitch (a plan knob) cannot change it under a running take. This
+    /// is the wet/dry split for the output conversion below.
+    wet: bool,
     left: Vec<f32>,
 }
 
@@ -162,6 +167,9 @@ impl Strip {
     pub fn new(plan: Option<ChannelPlan>, rate: u32, period: usize) -> Self {
         let period = period.max(1);
         let input = plan.as_ref().map_or(0, |plan| plan.input);
+        let wet = plan.as_ref().map_or(false, |plan| {
+            plan.inserts.iter().any(|insert| !insert.is_bypassed())
+        });
         let channel = plan.map(|plan| {
             let mut channel = plan.channel();
             channel.prepare(rate, period);
@@ -170,8 +178,16 @@ impl Strip {
         Strip {
             channel,
             input,
+            wet,
             left: vec![0.0f32; period],
         }
+    }
+
+    /// True when an active (non-bypassed) insert runs on this strip, so its
+    /// output samples take the wet conversion (the soft knee) rather than the
+    /// dry one (the bit-exact ×32768 clamp).
+    pub fn has_active_inserts(&self) -> bool {
+        self.wet
     }
 
     /// True when a plan built a channel; false on the raw path.
@@ -193,15 +209,39 @@ impl Strip {
             let _ = channel.process_mono(&mut self.left[..got]);
         }
         for (slot, value) in mono.iter_mut().zip(&self.left[..got]) {
-            *slot = to_s16(*value);
+            *slot = if self.wet {
+                to_s16_wet(*value)
+            } else {
+                to_s16(*value)
+            };
         }
     }
 }
 
 /// f32 back to S16 exactly as the capture divided by 32768: multiplying by the
-/// same undoes it for every i16 value, so the raw path is bit-exact.
+/// same undoes it for every i16 value, so the raw path is bit-exact. This is
+/// the dry conversion, and it stays untouched: a bypassed or insert-less strip
+/// at unity trim is the identity, and the identity must round-trip, −32768
+/// included (the clamp's asymmetric low end is exactly that sample).
 fn to_s16(value: f32) -> i16 {
     (value * 32768.0).round().clamp(-32768.0, 32767.0) as i16
+}
+
+/// f32 back to S16 on the wet path: the same soft knee as `wav::to_i16`
+/// (shared via [`crate::wav::soft_knee`]), then this strip's own ×32768
+/// scale. Wet output is new material, but it is still written into the take
+/// on the capture's ÷32768 grid, so keeping ×32768 here means a below-knee
+/// wet sample lands bit-identically to the dry conversion of the same level
+/// — the ×32767 the wav path uses would shift every such sample by up to
+/// 1 LSB for no gain (above the knee the two scales differ by 0.003%). The
+/// ceiling is clamped symmetric at ±32767 instead of the dry clamp's
+/// −32768: the knee asymptotes at ±1.0, which ×32768 would put at
+/// `i16::MIN`, a one-LSB negative peak with no positive counterpart, so a
+/// wet peak never exceeds 1.0 FS in ×32767 terms.
+fn to_s16_wet(value: f32) -> i16 {
+    (crate::wav::soft_knee(value) * 32768.0)
+        .round()
+        .clamp(-32767.0, 32767.0) as i16
 }
 
 /// Read one plan. `None` is the raw path: a null pointer, an empty/blank
@@ -818,6 +858,137 @@ mod tests {
             let value = f32::from(sample) / 32768.0;
             assert_eq!(to_s16(value), sample, "{sample} did not round trip");
         }
+    }
+
+    #[test]
+    fn a_dry_unity_strip_round_trips_the_s16_extremes_bit_exactly() {
+        // Dry means no plan at all, and also a plan whose only insert is
+        // bypassed at unity trim: both are the identity, so every captured
+        // i16 comes back unchanged — including the edges. The dry clamp is
+        // asymmetric by design (`to_s16`): −32768 comes back as −32768 and
+        // +32767 as +32767, which the wet path deliberately does not promise.
+        let bypassed = parse_plan(Some(
+            r#"{"gain":1,"inserts":[{"name":"tone","bypass":true}]}"#,
+        ))
+        .expect("valid")
+        .expect("not raw");
+        for (label, mut strip) in [
+            ("raw", Strip::new(None, 48_000, 8)),
+            (
+                "bypassed",
+                Strip::new(Some(bypassed.clone()), 48_000, 8),
+            ),
+        ] {
+            assert!(!strip.has_active_inserts(), "{label}: a bypassed insert is dry");
+            for sample in [i16::MIN, -32767, -1, 0, 1, 12345, i16::MAX] {
+                let value = f32::from(sample) / 32768.0;
+                let stereo = [value, value];
+                let mut mono = [0i16; 8];
+                strip.process(&stereo, &mut mono, 1);
+                assert_eq!(mono[0], sample, "{sample} did not round trip dry");
+            }
+        }
+    }
+
+    #[test]
+    fn the_wet_conversion_matches_the_dry_one_below_the_knee_and_bounds_above_it() {
+        // Below the knee (0.89125094, -1 dBFS) the wet conversion is the dry
+        // one at the same level, bit for bit, because both scale by 32768
+        // and the knee is the identity there. At and above the knee the wet
+        // curve is monotonic, never passes ±32767, and only reaches the
+        // rails at ±∞ (the knee's asymptote, clamped symmetric).
+        for value in [-0.891_250_94f32, -0.5, 0.0, 0.25, 0.891_250_94] {
+            assert_eq!(
+                to_s16_wet(value),
+                to_s16(value),
+                "{value} below the knee changed on the wet path"
+            );
+        }
+        let mut previous = i16::MIN;
+        for step in -200..=200 {
+            let value = step as f32 / 100.0;
+            let wet = to_s16_wet(value);
+            assert!(wet >= previous, "{value} went backwards through the knee");
+            assert!(
+                (-32767..=32767).contains(&wet),
+                "{value} passed the wet ceiling: {wet}"
+            );
+            previous = wet;
+        }
+        assert_eq!(to_s16_wet(f32::INFINITY), i16::MAX);
+        assert_eq!(to_s16_wet(f32::NEG_INFINITY), -i16::MAX);
+        assert_eq!(to_s16_wet(f32::NAN), 0);
+        // Full-scale input lands inside the ceiling, not on it: a hot wet
+        // signal at exactly 0 dBFS must not hard-clip to the rail.
+        assert!(to_s16_wet(1.0) < i16::MAX, "0 dBFS wet clipped hard");
+        assert!(to_s16_wet(-1.0) > -i16::MAX, "0 dBFS wet clipped hard");
+    }
+
+    #[test]
+    fn a_wet_strip_below_the_knee_matches_the_dry_strip_at_the_same_level() {
+        // The stereo panner is a mono pass-through (its pan stage is not part
+        // of `process_mono`), so an active one isolates the conversion: same
+        // samples in, and below the knee the wet strip writes exactly what
+        // the dry strip writes.
+        let plan = parse_plan(Some(r#"{"gain":1,"stereo_panner":{"depth":0}}"#))
+            .expect("valid")
+            .expect("not raw");
+        let mut wet = Strip::new(Some(plan), 48_000, 8);
+        assert!(wet.has_active_inserts(), "an active insert makes the strip wet");
+        let mut dry = Strip::new(None, 48_000, 8);
+        let levels = [0.25f32, -0.5, 0.891_250_94, -0.891_250_94, 0.0];
+        let mut stereo = Vec::with_capacity(levels.len() * 2);
+        for level in &levels {
+            stereo.push(*level);
+            stereo.push(*level);
+        }
+        let mut wet_out = [0i16; 8];
+        let mut dry_out = [0i16; 8];
+        wet.process(&stereo, &mut wet_out, levels.len());
+        dry.process(&stereo, &mut dry_out, levels.len());
+        assert_eq!(&wet_out[..levels.len()], &dry_out[..levels.len()]);
+    }
+
+    #[test]
+    fn a_hot_wet_strip_soft_saturates_instead_of_hard_clipping() {
+        // The same mono pass-through insert, now with the strip trim driving
+        // it hot: trim 4.0 over inputs that land at 0.95..1.20 FS after the
+        // trim. The dry conversion would pin every ≥1.0 FS sample to the
+        // rail; the wet knee must stay monotonic, stay inside ±32767, and
+        // keep rising through 1.0 FS instead of plateauing there.
+        let plan = parse_plan(Some(
+            r#"{"gain":4,"stereo_panner":{"depth":0}}"#,
+        ))
+        .expect("valid")
+        .expect("not raw");
+        let mut strip = Strip::new(Some(plan), 48_000, 8);
+        assert!(strip.has_active_inserts());
+        let mut outputs = Vec::new();
+        for post_trim in [0.95f32, 1.0, 1.05, 1.2] {
+            let value = post_trim / 4.0;
+            let stereo = [value, value];
+            let mut mono = [0i16; 8];
+            strip.process(&stereo, &mut mono, 1);
+            outputs.push(mono[0]);
+        }
+        assert!(
+            outputs.windows(2).all(|pair| pair[1] > pair[0]),
+            "the wet knee plateaued or went backwards: {outputs:?}"
+        );
+        assert!(
+            outputs.iter().all(|sample| *sample <= i16::MAX),
+            "a wet sample passed full scale: {outputs:?}"
+        );
+        assert!(
+            outputs[1] < i16::MAX,
+            "1.0 FS wet clipped to the rail instead of bending: {outputs:?}"
+        );
+        // The negative side is symmetric: never the dry path's −32768.
+        let stereo = [-0.25f32, -0.25];
+        let mut mono = [0i16; 8];
+        strip.process(&stereo, &mut mono, 1);
+        assert_eq!(mono[0], -outputs[1], "the wet knee is not symmetric");
+        assert!(mono[0] > -i16::MAX, "−1.0 FS wet reached the dry rail");
     }
 
     #[test]

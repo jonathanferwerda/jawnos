@@ -471,7 +471,13 @@ sub audio_engine_transport {
 # timeout its old synchronous start carried (180 at the Music and Studio
 # call sites). A start the engine already plays (a retune) or any reply
 # without a `starting` state is returned untouched, so an older engine
-# behaves exactly as it did.
+# behaves exactly as it did. The `starting` ack also carries the start's
+# `generation`, and every fragment of that start repeats it (playing, and
+# the stopped session a failed build settles on): a status whose generation
+# is not the ack's belongs to a newer start that superseded this one, so
+# the poller reports the supersede instead of mistaking the newer start's
+# playing fragment for its own. An ack without a generation comes from an
+# older engine and skips the check, exactly as before.
 sub audio_engine_transport_start {
 	my ($fields, $overall_timeout) = @_;
 	$overall_timeout = 180
@@ -482,12 +488,23 @@ sub audio_engine_transport_start {
 	my $transport = $reply->{'transport'};
 	return $reply
 		unless ref $transport eq 'HASH' && ($transport->{'state'} // '') eq 'starting';
+	my $generation = $transport->{'generation'};
+	$generation = undef
+		if defined $generation && (ref $generation || "$generation" !~ /\A\d+\z/);
 	my $deadline = time + $overall_timeout;
 	while (time < $deadline) {
 		select undef, undef, undef, 0.1;
 		my $status = eval { audio_engine_transport('status', undef, 5) };
 		next unless ref $status eq 'HASH' && $status->{'ok'}
 			&& ref $status->{'transport'} eq 'HASH';
+		if (defined $generation) {
+			my $seen = $status->{'transport'}{'generation'};
+			$seen = undef if defined $seen && (ref $seen || "$seen" !~ /\A\d+\z/);
+			if (!defined $seen || $seen != $generation) {
+				return { ok => 0,
+					error => 'the transport was superseded by a newer start' };
+			}
+		}
 		my $state = $status->{'transport'}{'state'} // '';
 		return $status if $state eq 'playing';
 		next if $state eq 'starting';
