@@ -21,6 +21,13 @@
 # It never rewrites the owner's branch and never pushes the trunk. One attempt
 # per ticket; --retry allows another. The report is a Markdown file beside the
 # worktrees, so a person can pick it up without an inbox.
+#
+# It only rescues an ORPHAN: a refused ticket nobody has touched for --grace
+# seconds (default one hour). Most of the time the agent that enqueued it is
+# still watching land_status and fixes it in minutes; the warden is for the
+# dead of night, when that agent is gone. It also stands down while the
+# coordinator is draining, so a rescue suite never competes with a landing
+# suite for the box's shared test slots.
 
 use strict;
 use warnings;
@@ -39,6 +46,7 @@ my %opt = (
 	'max'    => 1,
 	'jobs'   => LandQueue::suite_jobs(),
 	'timeout' => 1800,
+	'grace'   => 3600,
 	'report' => undef,
 	'trunk'  => 'main',
 	'dry_run' => 0,
@@ -50,6 +58,7 @@ GetOptions(
 	'max=s'     => \$opt{'max'},
 	'jobs=s'    => \$opt{'jobs'},
 	'timeout=s' => \$opt{'timeout'},
+	'grace=s'   => \$opt{'grace'},
 	'report=s'  => \$opt{'report'},
 	'trunk=s'   => \$opt{'trunk'},
 	'dry-run'   => \$opt{'dry_run'},
@@ -61,6 +70,7 @@ usage(0) if $opt{'help'};
 usage(2) unless $opt{'max'} =~ /^\d+$/ && $opt{'max'} > 0;
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
 usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
+usage(2) unless $opt{'grace'} =~ /^\d+$/;
 $opt{'ticket'} = sprintf('%08d', $opt{'ticket'}) if defined $opt{'ticket'} && $opt{'ticket'} =~ /^\d+$/;
 
 my ($root, $common) = eval { LandQueue::repo() };
@@ -92,6 +102,14 @@ if (!$opt{'dry_run'}) {
 	}
 	make_path($work_root) unless -d $work_root;
 	make_path($report_dir) unless -d $report_dir;
+}
+
+# Two land-role suites on one box oversubscribe the shared slot pool and slow
+# both, so a rescue waits for a quiet minute. The coordinator never rescues a
+# refused ticket, so standing down costs nothing; the next timer tick tries again.
+if (!$opt{'dry_run'} && coordinator_busy($common)) {
+	print "land_warden: the coordinator is draining; standing down this tick\n";
+	exit 0;
 }
 
 my @tickets = @{ LandQueue::tickets($dir) };
@@ -141,6 +159,14 @@ sub is_stranded {
 	my ($t) = @_;
 	my $s = $t->{'state'} // '';
 	return 0 unless $s eq 'refused' || $s eq 'blocked';
+	# A conflict worktree a person has finished is not an orphan: they just acted,
+	# so pick it up without waiting out the grace period.
+	return 1 if resumable($t);
+	# An orphan is a refusal nobody has touched for the grace period. finished_at
+	# is set when the coordinator refused it; fall back to submitted_at for a
+	# ticket that never ran. A zero timestamp is treated as old, not fresh.
+	my $since = ($t->{'finished_at'} // 0) > 0 ? int($t->{'finished_at'}) : int($t->{'submitted_at'} // 0);
+	return 0 if $since > 0 && (time - $since) < $opt{'grace'};
 	my $class = (ref $t->{'result'} eq 'HASH')
 		? ($t->{'result'}{'reason_class'} // '') : '';
 	return 0 if $class eq 'guard';
@@ -549,6 +575,20 @@ sub ticket_url {
 	return $url;
 }
 
+# Is a coordinator drain running right now? It holds land-coordinator.lock with
+# LOCK_EX for its whole run, so a shared probe that fails means "busy". We take
+# the shared lock only long enough to test and release it at once: holding it
+# would block the coordinator's own LOCK_EX. The race - a coordinator starting
+# in the microseconds we hold the probe - costs it at most one 60 s timer tick.
+sub coordinator_busy {
+	my ($common) = @_;
+	open(my $fh, '>>', "$common/land-coordinator.lock") or return 0;
+	my $free = flock($fh, LOCK_SH | LOCK_NB);
+	flock($fh, LOCK_UN) if $free;
+	close $fh;
+	return $free ? 0 : 1;
+}
+
 sub git_in {
 	my ($cwd, @cmd) = @_;
 	return LandQueue::run_in($cwd, 'git', @cmd);
@@ -569,7 +609,10 @@ sub usage {
 land_warden.pl - rescue a refused ticket into a worktree
   perl scripts/land_warden.pl [--once] [--ticket ID] [--max 1]
                               [--jobs 6] [--timeout 1800]
-                              [--report DIR] [--trunk main] [--retry] [--dry-run]
+                              [--report DIR] [--trunk main] [--grace 3600]
+                              [--retry] [--dry-run]
+  Only a refused ticket older than --grace seconds (default one hour) is rescued,
+  and none at all while the coordinator is draining.
   Runs on the authority, where the queue is. It leaves the owner's branch and
   the primary checkout alone; its worktrees live under $JAWNOS_QA_ROOT/warden.
 USAGE

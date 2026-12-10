@@ -17,6 +17,7 @@ use lib "$FindBin::Bin/lib", "t/lib";
 use File::Path qw(make_path);
 use File::Slurp qw(read_file write_file);
 use File::Temp qw(tempdir);
+use Fcntl qw(:flock);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
 use Symbol qw(gensym);
@@ -202,6 +203,9 @@ sub enqueue_wait {
 
 sub warden {
 	my ($f, @args) = @_;
+	# These subtests mean "rescue now"; the grace rule has its own subtest.
+	unshift @args, '--grace', '0'
+		unless grep { $_ eq '--grace' || $_ =~ /^--grace=/ } @args;
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
 	my $cwd = getcwd();
@@ -703,6 +707,62 @@ subtest 'the warden reports a red ticket and tries it once' => sub {
 	my ($wrc2, $wout2) = warden($f);
 	is($wrc2, 0, 'the second run is quiet');
 	like($wout2, qr/no stranded ticket/, 'it does not retry the same ticket');
+};
+
+subtest 'the warden waits for the grace period before rescuing' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: a fresh refusal');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+	my $t = ticket_json($eout);
+	# refuse_ticket leaves finished_at at 0, so the grace clock reads submitted_at
+	# (just now): this is a fresh refusal, not an orphan.
+	refuse_ticket($f, $t);
+
+	my ($wrc, $wout) = warden($f, '--grace', '3600');
+	is($wrc, 0, 'the warden exits cleanly') or diag($wout);
+	like($wout, qr/no stranded ticket/, 'a fresh refusal is left to the agent');
+	my (undef, $s0) = status($f, '--branch', 'agent/one');
+	ok(!$s0->{'ticket'}{'warden'}, 'no rescue was recorded for the fresh refusal');
+
+	# An hour later the same ticket is an orphan nobody is watching.
+	my $path = "$f->{'primary'}/.git/land-queue/$t->{'id'}.json";
+	my $rec = JSON::PP->new->decode(read_file($path));
+	$rec->{'finished_at'} = time - 7200;
+	write_file($path, JSON::PP->new->canonical->encode($rec));
+
+	my ($wrc2, $wout2) = warden($f, '--grace', '3600');
+	is($wrc2, 0, 'the warden runs the second time') or diag($wout2);
+	like($wout2, qr/enqueued/, 'an orphan past the grace period is rescued');
+};
+
+subtest 'the warden stands down while the coordinator drains' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: an old refusal');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+	my $t = ticket_json($eout);
+	my $path = "$f->{'primary'}/.git/land-queue/$t->{'id'}.json";
+	my $rec = JSON::PP->new->decode(read_file($path));
+	$rec->{'state'} = 'refused';
+	$rec->{'finished_at'} = time - 7200;
+	$rec->{'result'} = { code => 1, reason_class => 'suite', message => 'fixture: refused for the warden' };
+	write_file($path, JSON::PP->new->canonical->encode($rec));
+
+	# Hold the lock the way a draining coordinator does, then run the warden.
+	my $lockpath = "$f->{'primary'}/.git/land-coordinator.lock";
+	open(my $held, '>>', $lockpath) or die "open $lockpath: $!";
+	flock($held, LOCK_EX | LOCK_NB) or die 'cannot hold the coordinator lock';
+
+	my ($wrc, $wout) = warden($f, '--grace', '3600');
+
+	flock($held, LOCK_UN);
+	close $held;
+
+	is($wrc, 0, 'the warden exits cleanly while the coordinator runs') or diag($wout);
+	like($wout, qr/standing down/, 'it stands down instead of running a suite');
+	my (undef, $s0) = status($f, '--branch', 'agent/one');
+	ok(!$s0->{'ticket'}{'warden'}, 'it did not rescue during the drain');
 };
 
 # --- working and the promotion to main -------------------------------------

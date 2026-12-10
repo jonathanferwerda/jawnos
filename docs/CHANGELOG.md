@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5022 - landing: the warden rescues orphans only, after an hour, and stands down for a drain
 - v0.1.5021 - docs(stage): the watch relay is proven live; note the lazy-guard fix
 - v0.1.5020 - stage: the watch relay no longer skips a lazy Manager helper
 - v0.1.5019 - office: Writer block model with DOCX import, editing and export
