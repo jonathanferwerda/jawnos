@@ -734,7 +734,7 @@ like( $js, qr{/manager/upload_file}, 'attach-to-email uploads through the house 
 like( $js, qr{/manager/office_app/email_compose}, 'then opens the preset compose window' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970 99971 99972)) {
+for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970 99971 99972 99973 99974 99975)) {
 	like( $routes, qr/\[$row,/, "route $row is registered" );
 }
 like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,
@@ -757,5 +757,66 @@ for my $control (qw(Import_XLSX Export_XLSX Export_DOCX)) {
 }
 like( read_file("$root/perl/help/topics_apps.pl"), qr/'Attach to email'/,
 	'the help topic names the attach-to-email control' );
+
+# --- Phase 3 Replace attachment + Phase 5 privacy/sealed export ----------------
+{
+	no warnings 'redefine';
+	my $linked = office_call(99964, {
+		uuid => '', kind => 'sheet', title => 'Linked letter', appointment_uuid => 'appt_replace_1',
+		model => office_model([ [ 'a', 'b' ], [ '1', '2' ] ]),
+	});
+	is( $linked->{'json'}->{'status'}, 'ok', 'a linked document creates for the replace test' );
+	my $linked_uuid = $linked->{'json'}->{'uuid'} || '';
+	ok( &subs::db_insert('appointments', {
+		uuid => 'appt_replace_1', app => 'office_app', type => 'file',
+		file => encode_json([ { f => "$dir/old.csv", uuid => 'oldfile1', type => 'software' } ]),
+	}) , 'the source appointment is stored' );
+	my $bad_version = office_call(99973, {
+		uuid => $linked_uuid, expected_version => 99, file_uuid => 'newfile1', file => "$dir/new.csv",
+	});
+	is( $bad_version->{'status'}, 409, 'replace with a stale version is refused' );
+	my $unknown_file = office_call(99973, {
+		uuid => $linked_uuid, expected_version => 1, file_uuid => 'missing1', file => "$dir/new.csv",
+	});
+	is( $unknown_file->{'status'}, 404, 'replace with an unknown file is refused' );
+	write_file("$dir/new.csv", "a,b\n3,4\n");
+	# The upload route puts a descriptor on the appointment before the
+	# confirmed press; seed both the old and the new one the same way.
+	my $appt = &subs::db_select('appointments', undef, { uuid => 'appt_replace_1' })->hash;
+	my $files = decode_json($appt->{'file'});
+	push @$files, { f => "$dir/new.csv", uuid => 'newfile1', type => 'software' };
+	&subs::db_update('appointments', { file => encode_json($files) }, { uuid => 'appt_replace_1' });
+	my $replaced = office_call(99973, {
+		uuid => $linked_uuid, expected_version => 1, file_uuid => 'newfile1', file => "$dir/new.csv",
+	});
+	is( $replaced->{'json'}->{'status'}, 'ok', 'a confirmed replace lands' );
+	is( $replaced->{'json'}->{'replaced'}, 1, 'and reports that the old descriptor was replaced' );
+	my $after = &subs::db_select('appointments', undef, { uuid => 'appt_replace_1' })->hash;
+	my $filesAfter = decode_json($after->{'file'});
+	ok( scalar(grep { $_->{'uuid'} eq 'newfile1' } @$filesAfter), 'the appointment now names the new export' );
+	ok( scalar(grep { $_->{'uuid'} eq 'oldfile1' } @$filesAfter), 'and the previous descriptor is kept, not deleted' );
+	ok( scalar(grep { $_->{'replaces'} } @$filesAfter), 'the replacement records what it replaced' );
+
+	my $private = office_call(99974, { uuid => $linked_uuid, visibility => 'private' });
+	is( $private->{'json'}->{'status'}, 'ok', 'a document becomes private' );
+	my $stored = JawnOS::Office::Store::office_document_get($linked_uuid);
+	is( $stored->{'visibility'}, 'private', 'the envelope carries private visibility' );
+	my $bad_visibility = office_call(99974, { uuid => $linked_uuid, visibility => 'secret' });
+	is( $bad_visibility->{'status'}, 400, 'an unknown visibility is refused' );
+
+	local *subs::session_suds = sub { return 'test-house-key'; };
+	my $sealed = office_call(99975, { uuid => $linked_uuid, format => 'csv' });
+	is( $sealed->{'json'}->{'status'}, 'ok', 'a private document exports sealed' );
+	like( $sealed->{'json'}->{'name'}, qr/\.csv\.enc$/, 'the sealed file is named .enc' );
+	ok( -f $sealed->{'json'}->{'file'}, 'the sealed file exists on disk' );
+	ok( -s $sealed->{'json'}->{'file'} > 0, 'and carries bytes' );
+	unlink $sealed->{'json'}->{'file'} if $sealed->{'json'}->{'file'};
+	my $public_again = office_call(99974, { uuid => $linked_uuid, visibility => 'public' });
+	is( $public_again->{'json'}->{'status'}, 'ok', 'a document becomes public again' );
+	my $not_private = office_call(99975, { uuid => $linked_uuid, format => 'csv' });
+	is( $not_private->{'status'}, 400, 'a public document cannot use the sealed export' );
+}
+like( read_file("$root/lib/JawnOS/Office/Store.pm"), qr/office_document_note_revision/,
+	'the store records explicit attachment-replace revisions' );
 
 done_testing();

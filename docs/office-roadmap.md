@@ -670,9 +670,23 @@ width) and downloads it or attaches it to a composed email through the generalis
 caps beside the sheet caps); nothing is evaluated. `t/office-writer.t` drives the importer
 and exporter against a hand-built fixture workbook in a bare node vm; opening the export in
 real Word/LibreOffice remains a manual check (none on this box). Still open in Phase 3:
-**Replace attachment** as a confirmed action, asset-backed images (`office_asset` upload
-path), worker-side parsing, and the remaining fidelity edges (floating images stay inline,
-comments are read-only notes).
+asset-backed images (`office_asset` upload path), worker-side parsing, and the remaining
+fidelity edges (floating images stay inline, comments are read-only notes).
+
+**Replace attachment (2026-12-10).** The confirmed second press now exists as
+`POST /manager/office_app/replace_attachment` (99973): export a fresh copy as a revision, then
+re-read `appointments.file` at write time, keep the previous descriptor in the document’s
+revision history, and swap only the named entry — a stale version is refused (409) and a
+descriptor not on the appointment is refused (404). The ribbon Replace button arms for five
+seconds and asks for the second press.
+
+**Phase 5 privacy slice (2026-12-10).** `POST /manager/office_app/privacy` (99974) marks a
+document private/public in its envelope; the window clears the remembered private document and
+the variables route refuses its model while the private grant is closed (reusing the house’s
+`app_private_now`/`private_revealed`/`private_reachable_now` rules). `POST /manager/office_app/
+sealed_export` (99975) writes a private document’s CSV/TSV under `document_location/Office`
+through a server-chosen path and temp file, sealed with `seal_file` and the session suds
+(the house key, no second path). The ribbon Private button arms for five seconds to confirm.
 
 - The block document model and page view.
 - `.docx` import and export under the fidelity contract.

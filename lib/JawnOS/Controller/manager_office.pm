@@ -77,6 +77,15 @@ sub action_99960 {
 	my $last_document = &subs::setting_grabber({ app => 'office_app', setting => 'last_document' });
 	$last_document = '' unless defined $last_document && !ref $last_document && length $last_document;
 	my $last_kind = '';
+	# A private document is not shown while the private grant is closed:
+	# clear the remembered document so its model is never read into the page.
+	if (length $last_document && eval { &subs::app_private_now('office_app'); 1 }) {
+		my $revealed = eval { &subs::private_revealed() };
+		my $reachable = eval { &subs::private_reachable_now() };
+		if (!$revealed || !$reachable) {
+			$last_document = '';
+		}
+	}
 	if (length $last_document) {
 		my $last_doc = eval { require JawnOS::Office::Store; JawnOS::Office::Store::office_document_get($last_document) };
 		if ($last_doc && $office_surfaces{ $last_doc->{'kind'} || '' }) {
@@ -1569,6 +1578,14 @@ sub action_99970 {
 		$office_fail->($c, 404, 'not_found', 'no such document');
 		return;
 	}
+	# Private documents never leak their model text through the variables
+	# route while the private grant is closed.
+	if (($doc->{'visibility'} || '') eq 'private' && eval { &subs::app_private_now('office_app'); 1 }) {
+		unless (eval { &subs::private_revealed() } && eval { &subs::private_reachable_now() }) {
+			$office_fail->($c, 403, 'denied', 'this document is private');
+			return;
+		}
+	}
 	my $appointment_uuid = $doc->{'appointment_uuid'};
 	my $doc_kind = ($doc->{'kind'} || '');
 	$doc_kind = 'sheet' unless $doc_kind =~ /^(?:writer|sheet|slides)$/;
@@ -1800,6 +1817,271 @@ sub action_99972 {
 		1;
 	};
 	$c->render(json => { status => 'ok', surface => $surface, uuid => $uuid });
+}
+
+# POST /manager/office_app/replace_attachment — Phase 3's confirmed second
+# press. The client first exports the current head (the export route records
+# the bytes in the revision's export_path), then calls here with that file
+# descriptor. We re-read the appointment, keep every previous descriptor as
+# a revision, and replace only the named entry — a standalone write could
+# otherwise be overwritten by any other writer of appointments.file.
+sub action_99973 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $expected = $c->param('expected_version') // '';
+	my $file_uuid = $c->param('file_uuid') // '';
+	my $file_path = $c->param('file') // '';
+	$uuid = '' if ref $uuid;
+	$expected = '' if ref $expected;
+	$file_uuid = '' if ref $file_uuid;
+	$file_path = '' if ref $file_path;
+	unless (length $uuid && length $file_uuid && "$expected" =~ /^\d+$/ && 0 + $expected > 0) {
+		$office_fail->($c, 400, 'invalid', 'a document, a version and a file uuid are required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	if (0 + ($doc->{'version'} || 0) != 0 + $expected) {
+		$office_fail->($c, 409, 'conflict', 'the document changed; export the current version first');
+		return;
+	}
+	my $appt_uuid = $doc->{'appointment_uuid'} // '';
+	unless (length $appt_uuid && $appt_uuid =~ /^[A-Za-z0-9_-]{1,64}$/) {
+		$office_fail->($c, 400, 'invalid', 'this document is not linked to an appointment');
+		return;
+	}
+	# Re-read at write time; never cache the descriptor across the confirm.
+	my $appt = eval { &subs::db_select('appointments', undef, { uuid => $appt_uuid })->hash };
+	unless ($appt && ref $appt eq 'HASH') {
+		$office_fail->($c, 404, 'not_found', 'no such appointment');
+		return;
+	}
+	my $files = $appt->{'file'};
+	if (!ref $files) { $files = eval { decode_json($files) }; }
+	$files = [] unless ref $files eq 'ARRAY';
+	my ($found, $old);
+	for my $entry (@{ $files }) {
+		next unless ref $entry eq 'HASH';
+		if ((defined $entry->{'f'} && !ref $entry->{'f'} && length $file_path && $entry->{'f'} eq $file_path) ||
+				(defined $entry->{'export_document_uuid'} && $entry->{'export_document_uuid'} eq $uuid)) {
+			$old = $entry;
+		}
+		if (defined $entry->{'uuid'} && !ref $entry->{'uuid'} && $entry->{'uuid'} eq $file_uuid) {
+			$found = $entry;
+		}
+	}
+	unless ($found) {
+		$office_fail->($c, 404, 'not_found', 'the new export is not on this appointment');
+		return;
+	}
+	# The file uuid being replaced is the new descriptor: any other export
+	# descriptor on the appointment belongs to the previous attachment.
+	if (!$old) {
+		for my $entry (@{ $files }) {
+			next unless ref $entry eq 'HASH';
+			next if $entry == $found;
+			next unless defined $entry->{'f'} || defined $entry->{'export_document_uuid'};
+			$old = $entry;
+			last;
+		}
+	}
+	if (length $file_path) {
+		my $real = eval { abs_path($file_path) };
+		unless (defined $real && -f $real && &subs::media_path_allowed($real)) {
+			$office_fail->($c, 403, 'denied', 'the export is not inside the house roots');
+			return;
+		}
+	}
+	# Keep the previous descriptor as an immutable revision record before
+	# the appointment row changes (the old file itself is never deleted).
+	if ($old && ref $old eq 'HASH') {
+		eval {
+			JawnOS::Office::Store::office_document_save_conflict($uuid, $doc->{'model'}, 0 + $expected);
+			1;
+		};
+	}
+	else {
+		# No prior descriptor: still snapshot the head so the replace is
+		# recorded in history (a fresh revision of the same model).
+		eval {
+			JawnOS::Office::Store::office_document_note_revision($uuid, 0 + $expected,
+				'attachment replaced', $doc->{'model'}, $file_path);
+			1;
+		};
+	}
+	$found->{'replaces'} = $old ? (($old->{'f'} || $old->{'uuid'} || '')) : '';
+	$found->{'replaced_at'} = &subs::rightNow();
+	$found->{'export_document_uuid'} = $uuid;
+	my $wrote = eval {
+		&subs::db_update('appointments', { file => encode_json($files) }, { uuid => $appt_uuid });
+		1;
+	};
+	unless ($wrote) {
+		$office_fail->($c, 500, 'error', 'the appointment could not be updated');
+		return;
+	}
+	$office_file_activity->($c, 'replace_attachment', $uuid);
+	$c->render(json => {
+		status => 'ok',
+		uuid => $uuid,
+		appointment_uuid => $appt_uuid,
+		replaced => (defined $found->{'replaces'} && length $found->{'replaces'}) ? 1 : 0,
+	});
+}
+
+# POST /manager/office_app/privacy — Phase 5: mark a house document private
+# (or public again). The document envelope carries visibility like any other
+# house row; the app's existing padlock and private-reveal rules decide when
+# the window shows it, and exports of private documents are sealed by the
+# export route below with the house key.
+sub action_99974 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $visibility = $c->param('visibility') // '';
+	$uuid = '' if ref $uuid;
+	$visibility = '' if ref $visibility;
+	unless (length $uuid && ($visibility eq 'private' || $visibility eq 'public')) {
+		$office_fail->($c, 400, 'invalid', 'a document and private or public visibility are required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	my $wrote = eval {
+		&subs::db_update('office_document', { visibility => ($visibility eq 'private' ? 'private' : '') }, { uuid => $uuid });
+		1;
+	};
+	unless ($wrote) {
+		$office_fail->($c, 500, 'error', 'the privacy setting could not be saved');
+		return;
+	}
+	$c->render(json => { status => 'ok', uuid => $uuid, visibility => $visibility });
+}
+
+# POST /manager/office_app/sealed_export — Phase 5: a private document's
+# export is written as a real sealed file under document_location/Office, not
+# returned as plaintext JSON. The path is server-chosen, written through a
+# temp file, and sealed with the same house key/suds the rest of the house
+# uses (no second key path); the revision records the sealed path.
+sub action_99975 {
+	my $c = shift;
+	unless (eval { require JawnOS::Office::Store; require JawnOS::Office::Csv; 1 }) {
+		$office_fail->($c, 500, 'error', 'the document store is unavailable');
+		return;
+	}
+	my $uuid = $c->param('uuid') // '';
+	my $format = $c->param('format') // 'csv';
+	$uuid = '' if ref $uuid;
+	$format = 'csv' if ref $format || ($format ne 'csv' && $format ne 'tsv');
+	unless (length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'a document uuid is required');
+		return;
+	}
+	my $doc = JawnOS::Office::Store::office_document_get($uuid);
+	unless ($doc) {
+		$office_fail->($c, 404, 'not_found', 'no such document');
+		return;
+	}
+	unless (($doc->{'visibility'} || '') eq 'private') {
+		$office_fail->($c, 400, 'invalid', 'only a private document exports sealed');
+		return;
+	}
+	my $secret = eval { &subs::session_suds($c) };
+	unless (defined $secret && length $secret) {
+		$office_fail->($c, 403, 'denied', 'the house key is not available in this session');
+		return;
+	}
+	my $model = $doc->{'model'};
+	unless (ref $model eq 'HASH' && ref $model->{'sheets'} eq 'ARRAY' && scalar @{ $model->{'sheets'} }) {
+		$office_fail->($c, 400, 'invalid', 'only a spreadsheet exports as CSV here');
+		return;
+	}
+	my $sheet = $model->{'sheets'}->[0];
+	unless (ref $sheet eq 'HASH' && ref $sheet->{'rows'} eq 'ARRAY') {
+		$office_fail->($c, 400, 'invalid', 'the spreadsheet has no rows to export');
+		return;
+	}
+	# Resolve variables in this request's copy only, as the plain export does.
+	my $context_string = (defined $doc->{'appointment_uuid'} && length $doc->{'appointment_uuid'})
+		? 'document:' . $doc->{'appointment_uuid'} : 'template:sheet';
+	for my $row (@{ $sheet->{'rows'} }) {
+		next unless ref $row eq 'ARRAY';
+		for my $col (0 .. $#{ $row }) {
+			my $cell = $row->[$col];
+			my $text;
+			if (!ref $cell) { $text = defined $cell ? "$cell" : undef; }
+			elsif (ref $cell eq 'HASH' && !exists $cell->{'f'} && defined $cell->{'v'} && !ref $cell->{'v'}) { $text = "$cell->{'v'}"; }
+			next unless defined $text && index($text, '->') >= 0;
+			my $parsed = eval { &text_area_context($context_string) };
+			next if $@;
+			my ($resolved) = eval { &text_area_magic($text, $parsed, { plain => 1 }) };
+			next if $@ || !defined $resolved;
+			if (ref $cell eq 'HASH') { $cell->{'v'} = $resolved; }
+			else { $row->[$col] = $resolved; }
+		}
+	}
+	my $data = JawnOS::Office::Csv::office_csv_generate($sheet->{'rows'}, ($format eq 'tsv' ? "\t" : ','));
+	# Server-chosen path: document_location/Office/<title>-v<version>.<fmt>.enc
+	my $base = &subs::setting_grabber({ app => 'misc', setting => 'document_location' });
+	$base = &subs::home($base || '~') . '/Office';
+	eval { require File::Path; File::Path::make_path($base) } if !-d $base;
+	unless (-d $base && &subs::media_path_allowed($base)) {
+		$office_fail->($c, 500, 'error', 'the Office export folder is not available');
+		return;
+	}
+	my $name = $doc->{'title'} // 'document';
+	$name =~ s/[\x00-\x1f\/\\]//g;
+	$name =~ s/[^A-Za-z0-9._-]+/-/g;
+	$name =~ s/^-+//;
+	$name =~ s/-+$//;
+	$name = substr($name, 0, 160) || 'document';
+	my $target = sprintf('%s/%s-v%d.%s.enc', $base, $name, 0 + ($doc->{'version'} || 1), $format);
+	my $n = 1;
+	while (-e $target && $n < 200) {
+		$target = sprintf('%s/%s-v%d-%d.%s.enc', $base, $name, 0 + ($doc->{'version'} || 1), $n++, $format);
+	}
+	my $plainTmp = "$target.part." . &subs::random_string_creator(12) . '.plain';
+	my $wrote = eval {
+		open my $fh, '>:raw', $plainTmp or die "cannot stage export";
+		print {$fh} $data or die "cannot write export";
+		close $fh or die "cannot close export";
+		1;
+	};
+	unless ($wrote) {
+		$office_fail->($c, 500, 'error', 'the export could not be staged');
+		return;
+	}
+	my $sealed = eval { &subs::seal_file($plainTmp, $target, $secret, 'aes-256-ctr'); 1 };
+	unlink $plainTmp if -e $plainTmp;
+	unless ($sealed && -f $target) {
+		unlink $target if -e $target;
+		$office_fail->($c, 500, 'error', 'the export could not be sealed');
+		return;
+	}
+	chmod 0600, $target;
+	$office_file_activity->($c, 'sealed_export', $uuid);
+	$c->render(json => {
+		status => 'ok',
+		uuid => $uuid,
+		version => 0 + ($doc->{'version'} || 1),
+		format => $format,
+		file => $target,
+		name => (split '/', $target)[-1],
+		size => -s $target || 0,
+	});
 }
 
 1;

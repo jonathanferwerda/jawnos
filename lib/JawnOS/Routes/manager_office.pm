@@ -29,6 +29,9 @@ sub routes {
 	[99970, 'get', '/manager/office_app/variables', 'action_99970'],
 	[99971, 'get', '/manager/office_app/email_compose', 'action_99971'],
 	[99972, 'post', '/manager/office_app/remember', 'action_99972'],
+	[99973, 'post', '/manager/office_app/replace_attachment', 'action_99973'],
+	[99974, 'post', '/manager/office_app/privacy', 'action_99974'],
+	[99975, 'post', '/manager/office_app/sealed_export', 'action_99975'],
 	);
 }
 

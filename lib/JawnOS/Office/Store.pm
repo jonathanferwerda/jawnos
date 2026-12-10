@@ -347,6 +347,14 @@ sub office_document_restore {
 	);
 }
 
+# Append an explicit revision row without advancing the head. The confirmed
+# Replace attachment press records what it replaced here; the document model
+# itself is unchanged (the export is the new file, not a new head version).
+sub office_document_note_revision {
+	my ($uuid, $version, $summary, $model, $export_path) = @_;
+	return _revision_insert($uuid, $version, $summary, $model, $export_path);
+}
+
 sub office_asset_put {
 	my ($asset) = @_;
 	return { ok => 0, error => 'an asset must be an object' } unless ref $asset eq 'HASH';

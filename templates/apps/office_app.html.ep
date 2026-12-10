@@ -304,6 +304,8 @@
 		</select>
 		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" alt=""><%= &subs::ui('Save') %></button>
 		<button id="office_files_toggle" class="hover office_files_toggle" hint="<%= &subs::ui('Files') %>" aria-expanded="false"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/folder.png') %>" alt=""><%= &subs::ui('Files') %></button>
+		<button id="office_privacy" class="hover" hint="<%= &subs::ui('Make private') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/padlock.png') %>" alt=""><%= &subs::ui('Private') %></button>
+		<button id="office_replace" class="hover" hint="<%= &subs::ui('Replace attachment') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/attach.png') %>" alt=""><%= &subs::ui('Replace') %></button>
 		<button id="office_print" class="hover" hint="<%= &subs::ui('Print') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" alt=""><%= &subs::ui('Print') %></button>
 		<span class="office_ribbon_spacer"></span>
 		<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/download.png') %>" alt=""><%= &subs::ui('Download') %></button>
