@@ -2361,6 +2361,7 @@ function officeGridKeydown(e) {
 // a drag from collapsing the range it just made.
 var officeGridMouseDrag = null;
 var officeGridSuppressClickUntil = 0;
+var officeGridLastCellClick = null;
 
 $(document).on('pointerdown.office_grid_mouse', '.office_grid_cell', function(e) {
 	if (!officeSheetEdit) { return; }
@@ -2419,7 +2420,25 @@ $(document).on('pointerdown.office_grid_mouse', '.office_grid_cell', function(e)
 		if (drag.timer) { clearTimeout(drag.timer); drag.timer = null; }
 		if (drag.dragging || drag.longFired) {
 			officeGridSuppressClickUntil = Date.now() + 600;
+			officeGridLastCellClick = null;
 			officeGridFocusGrid();
+		}
+		else if (officeSheetEdit && !officeSheetEdit.editing) {
+			// Manual double-click: some engines (and synthetic input) never
+			// deliver a dblclick event, so two quick presses on one cell
+			// enter edit here; the native dblclick handler may also fire,
+			// which is harmless (StartEdit on an editing cell is a no-reset
+			// focus-and-select... guarded by the editing check).
+			var now = Date.now();
+			var last = officeGridLastCellClick;
+			if (last && last.r === anchorR && last.c === anchorC && now - last.time < 600) {
+				officeGridLastCellClick = null;
+				officeGridSelect(anchorR, anchorC);
+				officeGridStartEdit();
+			}
+			else {
+				officeGridLastCellClick = { r: anchorR, c: anchorC, time: now };
+			}
 		}
 		if (officeGridMouseDrag === drag) { officeGridMouseDrag = null; }
 	};
