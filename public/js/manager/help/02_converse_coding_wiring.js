@@ -396,6 +396,10 @@ function helpTranscriptWindow(n) {
 }
 
 function helpAgentStep(n, run) {
+	// The speaker measured by the dictation that fed this turn, carried for the
+	// whole run and dropped once the first step has read it.
+	var speaker = (run && run.speaker) || jawnos_help_turn_speaker || null;
+	if (n === 0) { jawnos_help_turn_speaker = null; }
 	if (n >= 6) {
 		// A failed retry must not erase an earlier success: answer with the last
 		// successful observation when there is one.
@@ -410,20 +414,23 @@ function helpAgentStep(n, run) {
 		helpChatAdd('guide', 'I did not finish that in a few steps — here is where I got to. Try naming the app, or ask me a question about it.');
 		return;
 	}
+	var data = {
+		transcript: JSON.stringify(helpTranscriptWindow(12)),
+		context: JSON.stringify(helpContextNow()),
+		topic: jawnos_help_topic_current || '',
+		conversation: helpConversationId(),
+		model: helpWindowFor().find('#help_model').val(),
+		// The front window's own media unlock, so the server can apply the
+		// same padlock to a health turn. Empty when the page is locked.
+		unlock: (helpContextNow() || {}).unlock || ''
+	};
+	// A dictation just measured the voice; the same hint rides the whole run.
+	if (speaker) { data.speaker = JSON.stringify(speaker); }
 	$.ajax({
 		url: '/manager/help/act',
 		type: 'POST',
 		dataType: 'json',
-		data: {
-			transcript: JSON.stringify(helpTranscriptWindow(12)),
-			context: JSON.stringify(helpContextNow()),
-			topic: jawnos_help_topic_current || '',
-			conversation: helpConversationId(),
-			model: helpWindowFor().find('#help_model').val(),
-			// The front window's own media unlock, so the server can apply the
-			// same padlock to a health turn. Empty when the page is locked.
-			unlock: (helpContextNow() || {}).unlock || ''
-		},
+		data: data,
 		success: function (r) {
 			if (r && r.error) { helpChatAdd('step', r.error); return; }
 			if (r && r.thinking) { helpChatThinking(r.thinking); }
@@ -490,7 +497,7 @@ function helpAgentStep(n, run) {
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
-				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk });
+				helpAgentStep(n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, null);
 		},
 		error: function () { helpChatAdd('step', 'The guide could not be reached.'); }

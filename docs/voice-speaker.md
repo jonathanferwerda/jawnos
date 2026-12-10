@@ -14,6 +14,14 @@ part of the design, not a later review.
   measured, when at least one profile is enrolled and the embedder is staged
   (`lib/JawnOS/Domain/Ai.pm`, `voice_ingest`). The match rides on the turn's
   meta as `speaker`; a score below the threshold names nobody.
+- The desktop/dictation microphone follows the same measurement. `/manager/dictate`
+  embeds the prosody WAV in its off-request child (no database handle there) and
+  matches in the parent, returning the match hash as `speaker`. The Guide and the
+  window associate forward that hash on the next `/manager/help/act` turn, and the
+  action merges `voice_speaker_prompt` into the system prompt; a near miss is
+  silent. The client's `speaker` is narrowed to a few scalars and can never raise
+  the relation or change the tool list. The audio is not kept, and a missing model
+  leaves the transcript untouched.
 - The voice conversation is keyed to the matched person when there is one
   (`voice_conversation_for`), so a person's watch and phone share one thread.
   A turn with no match keeps its device key.
@@ -134,5 +142,7 @@ the same microphone that will hear them later.
 `t/voice-speaker.t` covers the cosine/probability maths, a stand-in embedder,
 enrol/list/measure/delete against a sandbox database, the threshold's refusal to
 name a stranger, the person-keyed conversation, the prompt line and the two
-wiring points. The Rust maths is tested by the default `cargo test`; the binary
+wiring points. `t/voice-speaker-desk.t` covers the dictation path: the client's
+narrowed parameter, the prompt merge, the act action's clamp and the client
+forwarding. The Rust maths is tested by the default `cargo test`; the binary
 itself is exercised on a real model and on the table's loopback.

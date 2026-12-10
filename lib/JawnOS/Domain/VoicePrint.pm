@@ -390,4 +390,35 @@ sub voice_speaker_prompt {
 		. 'Treat that as a hint from the voice, not proof: if the words name a different person, trust the words.' . "\n";
 }
 
+# The fields a browser may forward from a measurement. A hint, never a
+# credential: only these scalars survive, the hash is bounded, and an unknown,
+# non-scalar or malformed value becomes the empty meta (no line, no person).
+our @VOICE_SPEAKER_META_FIELDS = qw(
+	speaker similarity probability percent person_uuid threshold
+);
+our $VOICE_SPEAKER_META_MAX_FIELDS = 12;
+our $VOICE_SPEAKER_META_MAX_LENGTH = 200;
+
+# Parse the optional `speaker` parameter a client may send with a dictation
+# turn. The result is the inner hash voice_speaker_prompt reads; a bad value
+# is the empty hash, so a forged or truncated body changes nothing.
+sub voice_speaker_meta_from_json {
+	my ($json) = @_;
+	return {} unless defined $json && !ref $json && length $json;
+	my $data = eval { decode_json($json) };
+	return {} unless ref $data eq 'HASH';
+	return {} if scalar(keys %{$data}) > $VOICE_SPEAKER_META_MAX_FIELDS;
+	my %keep;
+	for my $key (@VOICE_SPEAKER_META_FIELDS) {
+		my $value = $data->{$key};
+		next unless defined $value && !ref $value;
+		next if length($value) > $VOICE_SPEAKER_META_MAX_LENGTH;
+		# The name is the one field that reaches the prompt as words: a
+		# newline would start a line the client wrote, so it is dropped.
+		next if $key eq 'speaker' && $value =~ /[\x00-\x1f\x7f]/;
+		$keep{$key} = $value;
+	}
+	return \%keep;
+}
+
 1;

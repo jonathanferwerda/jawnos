@@ -519,6 +519,12 @@ sub action_34818 {
 				if ref $row eq 'HASH' && defined $row->{'uuid'} && !ref $row->{'uuid'} && length $row->{'uuid'};
 		}
 	}
+	# A dictation turn may forward the measurement it just made. It is a hint
+	# from the client, so it is narrowed to a few scalars and can never change
+	# the tool list or the privilege; the person below is used for the persona
+	# only when it does not raise the relation above the session's own.
+	my $speaker = &subs::voice_speaker_meta_from_json($c->param('speaker'));
+	$speaker = {} unless ref $speaker eq 'HASH';
 	my $conversation = $c->param('conversation') || $c->param('conversation_uuid') || $c->param('thread') || '';
 	# The page agent: a window the person attached the Guide to. Its visible form
 	# is described below, keyed the way page_agent.js wrote it onto the elements, so
@@ -1149,13 +1155,37 @@ sub action_34818 {
 	}
 	# The session knows the person behind the screen; passing the row (not only the
 	# privilege) lets the persona name them and the relation follow who they are.
+	my $session_privilege = eval { $c->session('privilege') } || '';
 	my $person_row = (defined $person && length $person)
 		? eval { &subs::db_select('people', undef, { uuid => $person, status => 'active' })->hash }
 		: undef;
 	my $relation = &subs::the_jawn_relation_for({
-		privilege => eval { $c->session('privilege') } || '',
+		privilege => $session_privilege,
 		person    => $person_row,
 	});
+	# A named voice may be a different person from the session. Prefer that
+	# person for the persona and the name line, but never let the client's hint
+	# raise the relation: one higher than the session's own is ignored, so the
+	# tool list and the principal-only blocks are untouched.
+	my $speaker_person = $speaker->{'person_uuid'} // '';
+	my $speaker_named = $speaker->{'speaker'} // '';
+	if (defined $speaker_named && !ref $speaker_named && length $speaker_named
+		&& defined $speaker_person && !ref $speaker_person && length $speaker_person) {
+		my $speaker_row = eval {
+			&subs::db_select('people', undef, { uuid => $speaker_person, status => 'active' })->hash
+		};
+		if (ref $speaker_row eq 'HASH') {
+			my $speaker_relation = &subs::the_jawn_relation_for({
+				privilege => $session_privilege,
+				person    => $speaker_row,
+			});
+			my %rank = (principal => 5, household => 4, trusted => 3, guest => 2, unknown => 1, enemy => 0);
+			if (($rank{$speaker_relation} // 0) <= ($rank{$relation} // 0)) {
+				$person_row = $speaker_row;
+				$relation = $speaker_relation;
+			}
+		}
+	}
 	my $system = &help::actions_prompt($only, $page_available, $rule_text, undef, $surface, $prompt_app, $relation) . "\n\n";
 	# A dropped element is one thing on the person's screen. If it is not a
 	# control the guide can name and operate, do not invent an edit: admit it
@@ -1172,6 +1202,10 @@ sub action_34818 {
 		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
 	$system .= 'You are speaking with ' . $person_row->{'name'} . ".\n"
 		if ref $person_row eq 'HASH' && (($person_row->{'name'} // '') ne '');
+	# The voice's own hint, only when the match named someone. A near miss is
+	# silence here, exactly as on the watch.
+	my $speaker_line = &subs::voice_speaker_prompt({ speaker => $speaker });
+	$system .= $speaker_line if defined $speaker_line && length $speaker_line;
 	# The saved birthday, never the shipped seed config value: the seed
 	# answered "January 1st" to a person born in December.
 	my $own_bday_text = eval { &subs::guide_own_birthday_text() } || '';

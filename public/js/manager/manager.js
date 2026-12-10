@@ -922,7 +922,9 @@ function assistantAsk(panel) {
 		assistantConversationStartFresh(panel);
 		return;
 	}
-	input.val('');
+	var speaker = input.data('jawn_dictate_speaker') || null;
+	input.val('').removeData('jawn_dictate_speaker');
+	panel.data('turn_speaker', speaker);
 	assistantButtonLabel(panel);
 	assistantGrowInput(input);
 	// an associate scoped to an app keeps that app's topic for every turn; a plain
@@ -976,6 +978,10 @@ function assistantActionSig(a) {
 }
 
 function assistantGuideStep(panel, n, run) {
+	// The speaker measured by the dictation that fed this turn, carried for the
+	// whole run and dropped once the first step has read it.
+	var speaker = (run && run.speaker) || panel.data('turn_speaker') || null;
+	if (n === 0) { panel.removeData('turn_speaker'); }
 	if (n >= 6) {
 		// A failed retry must not erase an earlier success: answer with the last
 		// successful observation when there is one.
@@ -1012,6 +1018,8 @@ function assistantGuideStep(panel, n, run) {
 		conversation: assistantConversation(panel),
 		model: assistantModel(panel)
 	};
+	// A dictation just measured the voice; the same hint rides the whole run.
+	if (speaker) { data.speaker = JSON.stringify(speaker); }
 	// page mode: hand the guide the visible form it was attached to, so it can
 	// read a value and fill the field in one turn
 	if (typeof pageAgentMode === 'function' && pageAgentMode(panel)) {
@@ -1100,7 +1108,7 @@ function assistantGuideStep(panel, n, run) {
 				}
 				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
 					? { obs: obs, turn: r && r.turn } : (run && run.lastOk);
-				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk });
+				assistantGuideStep(panel, n + 1, { sig: sig, obs: obs, result: result, turn: r && r.turn, lastOk: nextOk, speaker: speaker });
 			}, r && r.turn, panel);
 		},
 		error: function () { assistantChatAdd(panel, 'step', 'The guide could not be reached.'); }

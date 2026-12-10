@@ -665,6 +665,11 @@ function softKbDictateQueue() {
 			jawnDictate.sending = false;
 			if (r && r.text) {
 				softKbDictationAppend(item.target, r.text);
+				// A dictation into the Guide's composer carries who the voice
+				// sounded like to the next turn; the field keeps the hint until asked.
+				if (r.speaker && item.target) {
+					try { $(item.target).data('jawn_dictate_speaker', r.speaker); } catch (err) {}
+				}
 				if (jawnSoftListening) { softKbDictateHint(softKbLabel('Listening…')); }
 			}
 			else if (r && r.error) { softKbDictateHint(softKbDictateErrorText(r.error)); }

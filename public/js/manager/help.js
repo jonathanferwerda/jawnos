@@ -27,6 +27,9 @@
 
 var jawnos_help_topic_current = null;
 var jawnos_help_source = null;
+// The dictation hint for the turn now being asked, set by helpAsk and read by
+// the act step; it is consumed at the first step so a later turn cannot inherit it.
+var jawnos_help_turn_speaker = null;
 
 // Open the Help window, optionally on a topic.
 function helpOpener(topic) {

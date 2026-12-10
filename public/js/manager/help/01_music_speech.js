@@ -121,7 +121,9 @@ function helpAsk(el) {
 		helpConversationStartFresh(win);
 		return;
 	}
-	win.find('.help_question').val('');
+	var speaker = win.find('.help_question').data('jawn_dictate_speaker') || null;
+	win.find('.help_question').val('').removeData('jawn_dictate_speaker');
+	jawnos_help_turn_speaker = speaker;
 	helpShowChat(true, win);
 	jawnos_help_chat.push({ role: 'user', content: q });
 	helpChatAdd('user', q);

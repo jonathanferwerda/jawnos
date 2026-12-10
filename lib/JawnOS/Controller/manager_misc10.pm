@@ -841,6 +841,17 @@ sub action_34739 {
 	my $device = '';
 	eval { $device = $c->session('app_device') || $c->session('device_uuid') || ''; };
 	$device = '' unless defined $device && !ref $device;
+	# Whether to look for the speaker is a parent decision: the child has no safe
+	# database handle, so voice_speaker_enabled(), the house lock and the model
+	# path are resolved here. The child only embeds; the parent compares.
+	my ($measure_speaker, $speaker_bin, $speaker_model) = (0);
+	if (eval { &subs::voice_speaker_enabled() }) {
+		if (!eval { &Manager::padlock_global_locked() }) {
+			$measure_speaker = 1;
+			$speaker_bin = &subs::voice_speaker_bin();
+			$speaker_model = &subs::voice_speaker_model();
+		}
+	}
 	&subs::render_in_subprocess($c, sub {
 		my $text = &subs::whisper_transcribe($raw, $lang, 'keyboard');
 		return { error => 'unreadable' } unless defined $text && length $text;
@@ -851,13 +862,38 @@ sub action_34739 {
 			$fixed = $clean if defined $clean && length $clean;
 		}
 		# The soft keyboard is a whole clip, so it carries the acoustic half too.
-		# Analyze in the child (no database handle); the parent files the reading.
-		my $prosody;
+		# Analyze in the child (no database handle); the parent files the reading
+		# and, when a profile is enrolled, matches the voice there.
+		my ($prosody, $speaker_embedding);
 		eval {
 			my $wav = &subs::voice_prosody_wav($raw);
 			if (defined $wav && length $wav) {
 				my $p = &subs::voice_prosody($wav);
 				$prosody = $p if ref $p eq 'HASH' && $p->{'ok'};
+				# The embedder reads a file: write the same WAV once, embed it,
+				# and drop it. No clip is kept. A missing model is not an error.
+				if ($measure_speaker) {
+					my $tmp;
+					eval {
+						require File::Temp;
+						my ($fh, $path) = File::Temp::tempfile(
+							'jawn-speaker-XXXXXX', TMPDIR => 1, SUFFIX => '.wav', UNLINK => 0);
+						$tmp = $path if defined $path;
+						if ($fh && defined $path) {
+							binmode($fh);
+							print {$fh} $wav;
+							close $fh;
+							my $embedded = &subs::voice_speaker_embed($path, {
+								bin => $speaker_bin, model => $speaker_model,
+							});
+							$speaker_embedding = $embedded->{'embedding'}
+								if ref $embedded eq 'HASH' && $embedded->{'ok'}
+									&& ref $embedded->{'embedding'} eq 'ARRAY';
+						}
+						1;
+					};
+					unlink $tmp if defined $tmp && length $tmp;
+				}
 			}
 			1;
 		};
@@ -866,6 +902,7 @@ sub action_34739 {
 			raw => $raw_text,
 			punctuated => (defined $fixed && length $fixed ? 1 : 0),
 			prosody => $prosody,
+			speaker_embedding => $speaker_embedding,
 			chip => $device,
 		};
 	}, sub {
@@ -877,6 +914,13 @@ sub action_34739 {
 				prosody_source => 'keyboard',
 			}) };
 		}
+		# The match reads the profiles, so it runs here in the parent. A failed
+		# measurement leaves the transcript alone; the hint is optional.
+		if (ref $r eq 'HASH' && ref $r->{'speaker_embedding'} eq 'ARRAY') {
+			my $match = eval { &subs::voice_print_match($r->{'speaker_embedding'}) };
+			$r->{'speaker'} = $match if ref $match eq 'HASH' && $match->{'ok'};
+		}
+		delete $r->{'speaker_embedding'} if ref $r eq 'HASH';
 		delete $r->{'prosody'} if ref $r eq 'HASH';
 		$c->render(json => $r);
 	});
