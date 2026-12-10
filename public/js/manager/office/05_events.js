@@ -1,7 +1,49 @@
+// The ribbon and the file list. A surface tab narrows the file list and —
+// when no loose file is being previewed — lands on that surface itself: the
+// editor you were in, or a blank page of that kind. New always makes a fresh
+// blank on the surface on screen; the Saved picker reopens any house document;
+// Save writes whichever editor is open.
 $(document).on('click', '.office_tab', function() {
-	officeSurfaceFilter = $(this).attr('data-surface') || '';
+	var kind = $(this).attr('data-surface') || '';
+	officeSurfaceFilter = kind;
 	officeTabsPaint();
 	officeFileFilter();
+	if (officeSurfaceKind(kind)) { officeRemember(kind); }
+	if (officeSelected && officeSelected.file) { return; }
+	if (officeActiveKind() === kind) { return; }
+	officeOpenStartFor(kind);
+});
+
+$(document).on('click', '#office_new', function() {
+	officeNewBlank(officeSurfaceFilter || officeActiveKind());
+});
+
+$(document).on('change', '#office_saved_open', function() {
+	var uuid = $(this).val();
+	if (!uuid) { return; }
+	var kind = $(this).find('option:selected').attr('data-kind') || '';
+	// The picker is an opener, not a state: reset it so choosing the same
+	// document again still fires.
+	$(this).val('');
+	officeFlushActiveEdits();
+	officeOpenHouseDocument(uuid, kind);
+});
+
+$(document).on('click', '#office_save', function() {
+	if (typeof officeSlidesEdit !== 'undefined' && officeSlidesEdit && typeof officeSlidesSave == 'function') {
+		officeSlidesSave(true);
+	}
+	else if (typeof officeWriterEdit !== 'undefined' && officeWriterEdit && typeof officeWriterSave == 'function') {
+		if (typeof officeWriterCommitActive == 'function') { officeWriterCommitActive(); }
+		officeWriterSave(true);
+	}
+	else if (typeof officeSheetEdit !== 'undefined' && officeSheetEdit && typeof officeGridSave == 'function') {
+		if (typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+		officeGridSave(true);
+	}
+	else {
+		officeStatus(jawnosT('Nothing to save yet. Press New to start a blank document, or choose a file on the side.'), true);
+	}
 });
 
 $(document).on('click', '.office_file_row', function() {

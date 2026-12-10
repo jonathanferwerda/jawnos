@@ -166,6 +166,22 @@ is( $bad_save->{'status'}, 400, 'the save route refuses a non-PDF body' );
 	my $empty_args = $empty->{'template_args'} || {};
 	ok( !defined $empty_args->{'selected'}, 'a start-menu open selects no file' );
 	ok( scalar @{ $empty_args->{'files'} || [] } >= 2, 'a start-menu open lists the folder\'s office files' );
+	is( $empty_args->{'start_surface'}, 'sheet', 'a plain open with nothing remembered starts on the spreadsheet' );
+	is( $empty_args->{'last_document'} || '', '', 'and names no last document' );
+
+	{
+		no warnings 'redefine';
+		no warnings 'once';
+		local *subs::setting_grabber = sub {
+			my ($args) = @_;
+			return 'slides' if (($args->{'setting'} || '') eq 'last_surface');
+			return '';
+		};
+		my $remembered = OfficeTestController->new({ timestamp => 1, user_agent => 'test' });
+		Manager::action_99960($remembered);
+		is( $remembered->{'template_args'}->{'start_surface'}, 'slides',
+			'a plain open starts on the surface the person left off on' );
+	}
 
 	my $bad = OfficeTestController->new({ file => $txt, timestamp => 1, user_agent => 'test' });
 	Manager::action_99960($bad);
@@ -196,6 +212,11 @@ like( $template, qr/id="office_preview_body"/, 'the preview has its own body' );
 like( $template, qr/class="office_file_row/, 'the file list has rows' );
 like( $template, qr/id="office_download"/, 'there is a Download control' );
 like( $template, qr/id="office_open_with"/, 'there is an Open with control' );
+like( $template, qr/class="office_ribbon"/, 'the ribbon along the top is there' );
+like( $template, qr/id="office_new"/, 'the ribbon has a New button' );
+like( $template, qr/id="office_saved_open"/, 'the ribbon has the Saved documents picker' );
+like( $template, qr/id="office_save"/, 'the ribbon has a Save button' );
+like( $template, qr/data-start-surface=/, 'the window carries where to start' );
 
 # --- the client draws locally, with no write path ---------------------------
 my $js = js_source('public/js/manager/office.js');

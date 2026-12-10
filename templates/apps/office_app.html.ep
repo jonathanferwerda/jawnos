@@ -24,6 +24,9 @@
 	data-type="<%= $sel->{'type'} || '' %>"
 	data-surface="<%= $sel->{'surface'} || '' %>"
 	data-size="<%= $sel->{'size'} || 0 %>"
+	data-start-surface="<%= $start_surface || 'sheet' %>"
+	data-last-document="<%= $last_document || '' %>"
+	data-last-kind="<%= $last_kind || '' %>"
 	data-folder="<%= $folder || '' %>">
 <style>
 	#office {
@@ -47,6 +50,55 @@
 	#office .office_actions button:hover, #office .office_tab:hover, #office .office_file_row:hover { border-color: var(--accent, #3b7ddd); }
 	#office .office_tabs { display: flex; gap: 6px; flex-wrap: wrap; flex: 0 0 auto; }
 	#office .office_tab.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_ribbon {
+		display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 0 0 auto;
+		padding: 6px; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .6);
+		background: var(--panel-2, var(--panel));
+	}
+	#office .office_ribbon button, #office .office_ribbon select {
+		border: 1px solid var(--line); background: var(--panel); color: var(--ink);
+		border-radius: calc(var(--jawnos-corner, 12px) * .5);
+		padding: 5px 10px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	#office .office_ribbon button:hover, #office .office_ribbon select:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_ribbon button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	#office .office_ribbon_new { font-weight: 600; }
+	#office .office_ribbon_spacer { flex: 1 1 auto; }
+	#office select.office_saved_open { max-width: 16em; }
+	#office #office_slides_mount { display: flex; flex-direction: column; height: 100%; min-height: 0; box-sizing: border-box; }
+	#office .office_slides_toolbar { position: sticky; top: 0; z-index: 5; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; padding: 4px; background: var(--panel); border-bottom: 1px solid var(--line); flex: 0 0 auto; }
+	#office .office_slides_toolbar button, #office .office_slides_toolbar select { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); color: var(--ink); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_slides_toolbar button:hover { border-color: var(--accent, #3b7ddd); }
+	#office .office_slides_toolbar button:disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	#office .office_slides_body { flex: 1 1 auto; min-height: 0; display: flex; gap: 8px; padding: 8px; box-sizing: border-box; }
+	#office .office_slides_rail { flex: 0 0 170px; min-width: 0; display: flex; flex-direction: column; gap: 4px; overflow: auto; }
+	#office .office_slides_thumb { text-align: left; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 6px; padding: 6px 8px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
+	#office .office_slides_thumb.active { border-color: var(--accent, #3b7ddd); box-shadow: 0 0 0 1px var(--accent, #3b7ddd); font-weight: 600; }
+	#office .office_slides_thumb span { display: block; font-size: 11px; opacity: .72; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+	#office .office_slides_stage_wrap { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; }
+	#office .office_slide_canvas { position: relative; width: 100%; max-width: 960px; aspect-ratio: 16 / 9; margin: 0 auto; box-sizing: border-box; border: 1px solid var(--line); border-radius: 6px; box-shadow: 0 1px 6px rgba(0,0,0,.25); overflow: hidden; background: #fff; color: #111; flex: 0 0 auto; }
+	#office .office_slide_shape { position: absolute; left: 6%; right: 6%; box-sizing: border-box; }
+	#office .office_slide_title_shape { top: 8%; }
+	#office .office_slide_text_shape { top: 34%; bottom: 18%; }
+	#office .office_slide_canvas textarea { width: 100%; box-sizing: border-box; border: 0; background: transparent; color: inherit; font: inherit; resize: none; outline: none; padding: 4px; }
+	#office .office_slide_canvas textarea.office_slides_title { font-size: 2em; font-weight: 700; line-height: 1.2; text-align: inherit; min-height: 2.4em; }
+	#office .office_slide_canvas textarea.office_slides_text { font-size: 1.15em; line-height: 1.45; height: 100%; }
+	#office .office_slides_title_text { font-size: 2em; font-weight: 700; line-height: 1.2; margin: 0; }
+	#office .office_slides_body_text { font-size: 1.15em; line-height: 1.45; white-space: pre-wrap; margin: 0; }
+	#office .office_slide_image_shape { top: 30%; text-align: center; }
+	#office .office_slide_image_shape img { max-width: 100%; max-height: 60%; object-fit: contain; }
+	#office .office_slide_image_shape figcaption { font-size: 12px; opacity: .72; margin-top: 2px; }
+	#office .office_slides_canvas_title_slide .office_slide_title_shape { top: 38%; text-align: center; }
+	#office .office_slides_notes { flex: 0 0 auto; }
+	#office .office_slides_notes label { display: block; font-size: 12px; opacity: .72; margin-bottom: 2px; }
+	#office .office_slides_notes textarea { width: 100%; min-height: 3.5em; box-sizing: border-box; font: inherit; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); padding: 6px 8px; }
+	#office .office_slides_marker_panel { flex: 0 0 auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 8px; }
+	#office .office_slides_marker_panel h3 { margin: 0 0 6px; font-size: 13px; }
+	#office .office_slides_marker_grid { display: flex; flex-wrap: wrap; gap: 6px; }
+	#office .office_slides_marker_item { border: 1px solid var(--line); background: var(--panel-2, var(--panel)); border-radius: 6px; padding: 4px; font: inherit; color: var(--ink); cursor: var(--jawnos-cursor-pointer, pointer); max-width: 150px; }
+	#office .office_slides_marker_item img { display: block; width: 140px; height: 90px; object-fit: cover; background: #fff; }
+	#office .office_slides_marker_item span { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
+	#office .office_slides_present .office_slide_canvas { max-width: none; height: 100%; }
 	#office .office_error { margin: 0; color: var(--danger, #b3261e); flex: 0 0 auto; }
 	#office .office_body { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; }
 	#office .office_main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }
@@ -191,17 +243,21 @@
 	<div class="office_head">
 		<div class="office_title">
 			<h2><%= &subs::ui('Office') %></h2>
-			<div class="office_trust"><%= &subs::ui('Previews are read-only. A PDF can be marked up; Save writes a new copy and never changes this file.') %></div>
-		</div>
-		<div class="office_actions">
-			<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><%= &subs::ui('Download') %></button>
-			<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><%= &subs::ui('Open with') %></button>
+			<div class="office_trust"><%= &subs::ui('Previews are read-only. A PDF can be marked up; Save writes a new copy and never changes this file. New makes a blank document on the surface you choose, and Office reopens on the surface you last used.') %></div>
 		</div>
 	</div>
-	<div class="office_tabs">
+	<div class="office_ribbon" role="toolbar" aria-label="<%= &subs::ui('Office') %>">
+		<button id="office_new" class="hover office_ribbon_new" hint="<%= &subs::ui('New blank document') %>"><%= &subs::ui('New') %></button>
 		<button class="office_tab hover" data-surface="writer" hint="<%= &subs::ui('Writer') %>"><%= &subs::ui('Writer') %></button>
 		<button class="office_tab hover" data-surface="sheet" hint="<%= &subs::ui('Spreadsheet') %>"><%= &subs::ui('Spreadsheet') %></button>
 		<button class="office_tab hover" data-surface="slides" hint="<%= &subs::ui('Presentation') %>"><%= &subs::ui('Presentation') %></button>
+		<select id="office_saved_open" class="office_saved_open hover" aria-label="<%= &subs::ui('Saved documents') %>" hint="<%= &subs::ui('Saved documents') %>">
+			<option value=""><%= &subs::ui('Saved documents…') %></option>
+		</select>
+		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><%= &subs::ui('Save') %></button>
+		<span class="office_ribbon_spacer"></span>
+		<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><%= &subs::ui('Download') %></button>
+		<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><%= &subs::ui('Open with') %></button>
 	</div>
 	<% if (defined $error && length $error) { %>
 		<p class="office_error"><%= &subs::ui($error) %></p>

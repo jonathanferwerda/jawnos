@@ -521,6 +521,192 @@ function officeSheetVariablesPopulate() {
 	});
 }
 
+// A fresh blank workbook: one sheet, one empty cell. New (and a plain open
+// that left off on the Spreadsheet) creates it through the document route
+// and opens it with officeSheetBlankOpen below.
+function officeSheetBlankModel() {
+	return { schema: 1, sheets: [ { name: 'Sheet 1', rows: [ [''] ] } ] };
+}
+
+// Open a house spreadsheet with no loose file behind it: the grid shell the
+// file preview builds (tabs bar + mount), minus the file-only Preview mode.
+// Save/Recalculate/Variables/Export XLSX/Attach to email work as there.
+function officeSheetBlankOpen(uuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (typeof officeGridClose == 'function') { officeGridClose(); }
+	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
+	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
+	officeSheetDocument = '';
+	officeSheetMode = 'edit';
+	var body = officePreviewBody();
+	body.empty();
+	var tabs = $('<div class="office_sheet_tabs office_grid_mode"></div>');
+	var saveButton = $('<button class="hover office_sheet_save"></button>')
+		.text(jawnosT('Save'))
+		.attr('hint', jawnosT('Save'))
+		.prop('disabled', true)
+		.on('click', function() { if (typeof officeGridSave == 'function') { officeGridSave(true); } })
+		.appendTo(tabs);
+	var recalculateButton = $('<button class="hover office_sheet_recalculate"></button>')
+		.text(jawnosT('Recalculate'))
+		.attr('hint', jawnosT('Recalculate'))
+		.prop('disabled', true)
+		.on('click', function() {
+			if (typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+			if (typeof officeGridRecalculate == 'function') { officeGridRecalculate(); }
+		})
+		.appendTo(tabs);
+	var variablesButton = $('<button class="hover office_sheet_variables"></button>')
+		.text(jawnosT('Variables'))
+		.attr('hint', jawnosT('Variables'))
+		.prop('disabled', true)
+		.appendTo(tabs);
+	var reloadButton = $('<button class="hover office_sheet_reload"></button>')
+		.text(jawnosT('Reload'))
+		.attr('hint', jawnosT('Reload'))
+		.hide()
+		.on('click', function() { if (typeof officeGridReload == 'function') { officeGridReload(); } })
+		.appendTo(tabs);
+	var xlsxExportButton = $('<button class="hover office_sheet_export_xlsx"></button>')
+		.text(jawnosT('Export XLSX'))
+		.attr('hint', jawnosT('Export XLSX'))
+		.prop('disabled', true)
+		.appendTo(tabs);
+	var xlsxAttachButton = $('<button class="hover office_sheet_attach_email"></button>')
+		.text(jawnosT('Attach to email'))
+		.attr('hint', jawnosT('Attach to email'))
+		.prop('disabled', true)
+		.appendTo(tabs);
+	var variablesPanel = $('<div class="office_sheet_variables_panel"></div>').hide().appendTo(tabs);
+	variablesButton.on('mousedown', function(e) { e.preventDefault(); });
+	variablesButton.on('click', function() {
+		if (!officeSheetEdit) { return; }
+		if (variablesPanel.is(':visible')) { variablesPanel.hide(); return; }
+		officeSheetVariablesPopulate();
+		variablesPanel.show();
+		var loadedFor = (typeof officeSheetVariablesUuid !== 'undefined') ? officeSheetVariablesUuid : '';
+		if (loadedFor !== officeSheetEdit.uuid && typeof officeGridFetchVariables == 'function') {
+			officeGridFetchVariables(officeSheetEdit.uuid);
+		}
+	});
+	var setButtons = function(enabled) {
+		saveButton.prop('disabled', !enabled);
+		recalculateButton.prop('disabled', !enabled);
+		variablesButton.prop('disabled', !enabled);
+		xlsxExportButton.prop('disabled', !enabled);
+		xlsxAttachButton.prop('disabled', !enabled);
+	};
+	xlsxExportButton.on('click', function() {
+		if (!officeSheetDocument) { return; }
+		setButtons(false);
+		officeSheetBuildXlsxBytes(function(buf, filename) {
+			setButtons(true);
+			if (!buf) { return; }
+			var blob = new Blob([buf], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+			var link = document.createElement('a');
+			link.href = URL.createObjectURL(blob);
+			link.download = filename || 'spreadsheet.xlsx';
+			document.body.appendChild(link);
+			link.click();
+			link.remove();
+			setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+			var exportText = jawnosT('Exported XLSX.');
+			if (officeSheetXlsxStyledCells > 0) { exportText += ' ' + jawnosT('Styles stay in the Office document, not the XLSX file.'); }
+			officeStatus(exportText);
+		});
+	});
+	xlsxAttachButton.on('click', function() {
+		if (!officeSheetDocument) { return; }
+		setButtons(false);
+		officeSheetBuildXlsxBytes(function(buf, filename) {
+			if (!buf) { setButtons(true); return; }
+			var blobFile = null;
+			try {
+				blobFile = new File([buf], filename || 'spreadsheet.xlsx', { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+			}
+			catch (e) {
+				setButtons(true);
+				officeStatus(jawnosT('The workbook could not be attached to an email.'), true);
+				return;
+			}
+			var form = new FormData();
+			form.append('blob', blobFile);
+			form.append('app', 'office_app');
+			form.append('timestamp', String(Date.now()));
+			form.append('type', 'sheet');
+			$.ajax({
+				url: '/manager/upload_file',
+				type: 'POST',
+				data: form,
+				dataType: 'json',
+				processData: false,
+				contentType: false,
+				success: function(response) {
+					var fileUuid = '';
+					try {
+						var entries = (response && response.file) ? JSON.parse(response.file) : [];
+						if (Array.isArray(entries) && entries.length && entries[0]) { fileUuid = entries[0].uuid || ''; }
+						else if (entries && entries.uuid) { fileUuid = entries.uuid; }
+					}
+					catch (e) { fileUuid = ''; }
+					if (!fileUuid) {
+						setButtons(true);
+						officeStatus((response && response.error) || jawnosT('The workbook could not be attached to an email.'), true);
+						return;
+					}
+					var email = '';
+					try { email = localStorage.getItem('mail_email') || ''; }
+					catch (e) { email = ''; }
+					$.ajax({
+						url: '/manager/office_app/email_compose',
+						type: 'GET',
+						dataType: 'json',
+						data: { appt_uuid: response.uuid, file_uuid: fileUuid, doc_uuid: officeSheetDocument, email: email },
+						success: function(composeResponse) {
+							setButtons(true);
+							if (officeSheetXlsxStyledCells > 0) {
+								officeStatus(jawnosT('Styles stay in the Office document, not the XLSX file.'));
+							}
+							if (typeof windowDrawerOpener == 'function' && composeResponse && composeResponse.html) {
+								windowDrawerOpener('office_app', composeResponse.html);
+							}
+							else {
+								officeStatus((composeResponse && composeResponse.error) || jawnosT('The email could not be composed.'), true);
+							}
+						},
+						error: function(xhr) {
+							setButtons(true);
+							officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The email could not be composed.'), true);
+						}
+					});
+				},
+				error: function(xhr) {
+					setButtons(true);
+					officeStatus((xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('The workbook could not be attached to an email.'), true);
+				}
+			});
+		});
+	});
+	var mount = $('<div id="office_grid_mount"></div>');
+	body.append(tabs).append(mount);
+	if (typeof officeGridLoadDocument != 'function') {
+		officeStatus(jawnosT('The saved sheet could not be loaded.'), true);
+		done(false);
+		return;
+	}
+	officeGridLoadDocument(uuid, function(ok) {
+		if (!ok) { done(false); return; }
+		setButtons(true);
+		if (officeSheetEdit && officeSheetEdit.conflict) { reloadButton.show(); }
+		if (typeof officeSetHouseSelection == 'function') {
+			officeSetHouseSelection('sheet', officeSheetEdit ? officeSheetEdit.title : '');
+		}
+		if (typeof officeGridRender == 'function') { officeGridRender(); }
+		else { officeStatus(jawnosT('The spreadsheet grid could not be drawn.'), true); }
+		done(true);
+	});
+}
+
 function officeSheetPreview(file) {
 	officeSheetDocument = '';
 	officeSheetMode = 'preview';

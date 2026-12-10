@@ -8,12 +8,17 @@
    07_formula.js
    08_writer.js
    09_docx.js
+   10_slides.js
 [[/js-split]] */
 // The Office app. Phase 1 previews Word and spreadsheet files read-only. A PDF
 // is drawn by PDF.js and can be marked up, have its form fields filled, and have
 // pages rotated, moved or left out; Save writes a new copy beside the original
-// and never changes the original. A presentation shows a placeholder until the
-// Presentation surface lands.
+// and never changes the original. House documents edit in place: a blank
+// spreadsheet grid, a Writer page, or a Presentation deck (slides with Marker
+// images, 10_slides.js). The ribbon's New makes a blank document on the surface
+// you choose; a plain open starts on a blank page of the surface you last used
+// (the server remembers it, action_99960/99972), reusing the previous blank
+// while it is still untouched.
 
 var officeVendor = { writer: '', sheet: '', pdf: '', pdflib: '', zip: '' };
 var officeVendorWait = { writer: [], sheet: [], pdf: [], pdflib: [], zip: [] };
@@ -96,17 +101,282 @@ function officeBind() {
 		name: root.attr('data-name') || '',
 		size: root.attr('data-size') || ''
 	};
-	officeSurfaceFilter = officeSelected.surface || '';
+	officeSurfaceFilter = officeSelected.surface || root.attr('data-start-surface') || '';
 	root.attr('data-appointment_uuid', officeAppointmentUuid || '');
 	officeTabsPaint();
 	officeFileFilter();
 	officeHeaderPaint();
+	officeSavedPopulate();
 	if (officeSelected.file) {
 		officePreviewLoad(officeSelected.file, officeSelected.type, officeSelected.surface, officeSelected.name, officeSelected.size);
 	}
 	else {
-		officeStatus(jawnosT('Choose a document below, or open one from Folders.'));
+		// Where the person left off: a blank page of that surface (a blank
+		// spreadsheet, a blank page, or a blank deck), not the file list.
+		officeOpenStartFor(officeSurfaceFilter);
 	}
+}
+
+function officeSurfaceKind(kind) {
+	return (kind === 'writer' || kind === 'sheet' || kind === 'slides') ? kind : '';
+}
+
+// Fire-and-forget: tell the server the surface (and house document, when one
+// is open) to remember for the next open. Failure only costs the memory.
+function officeRemember(surface, uuid) {
+	var data = {};
+	if (officeSurfaceKind(surface)) { data.surface = surface; }
+	if (uuid) { data.uuid = uuid; }
+	if (!Object.keys(data).length) { return; }
+	$.ajax({
+		url: '/manager/office_app/remember',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		error: function() {}
+	});
+}
+
+function officeActiveKind() {
+	if (typeof officeSlidesEdit !== 'undefined' && officeSlidesEdit) { return 'slides'; }
+	if (typeof officeWriterEdit !== 'undefined' && officeWriterEdit) { return 'writer'; }
+	if (typeof officeSheetEdit !== 'undefined' && officeSheetEdit) { return 'sheet'; }
+	return officeSurfaceFilter || '';
+}
+
+// Best-effort flush of the open editor's dirty edits before a surface switch
+// or a New, so leaving a blank page does not strand its text. The save POST
+// already in flight still lands server-side if the editor closes first.
+function officeFlushActiveEdits() {
+	if (typeof officeSlidesEdit !== 'undefined' && officeSlidesEdit && officeSlidesEdit.dirty && !officeSlidesEdit.conflict && typeof officeSlidesSave == 'function') {
+		officeSlidesSave(false);
+	}
+	else if (typeof officeWriterEdit !== 'undefined' && officeWriterEdit && officeWriterEdit.dirty && !officeWriterEdit.conflict && typeof officeWriterSave == 'function') {
+		if (typeof officeWriterCommitActive == 'function') { officeWriterCommitActive(); }
+		officeWriterSave(false);
+	}
+	else if (typeof officeSheetEdit !== 'undefined' && officeSheetEdit && officeSheetEdit.dirty && !officeSheetEdit.conflict && typeof officeGridSave == 'function') {
+		if (typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+		officeGridSave(false);
+	}
+}
+
+function officeSetHouseSelection(kind, title) {
+	officeSelected = {
+		file: '',
+		type: 'office',
+		surface: kind || '',
+		name: title || '',
+		size: ''
+	};
+	$('#office').attr({
+		'data-file': '',
+		'data-name': officeSelected.name,
+		'data-type': 'office',
+		'data-surface': officeSelected.surface,
+		'data-size': ''
+	});
+	officeSurfaceFilter = officeSelected.surface || officeSurfaceFilter;
+	officeTabsPaint();
+	officeFileFilter();
+	officeHeaderPaint();
+	officeStatus('');
+}
+
+// Is this house model still the blank it was created as? A plain open reuses
+// an untouched blank instead of minting a new empty document every time.
+function officeModelIsBlank(kind, model) {
+	if (!model || typeof model !== 'object') { return false; }
+	if (kind === 'sheet') {
+		if (!Array.isArray(model.sheets) || model.sheets.length !== 1) { return false; }
+		var sheet = model.sheets[0];
+		if (!sheet || !Array.isArray(sheet.rows) || (Array.isArray(sheet.merges) && sheet.merges.length)) { return false; }
+		for (var r = 0; r < sheet.rows.length; r++) {
+			var row = sheet.rows[r] || [];
+			for (var c = 0; c < row.length; c++) {
+				var cell = row[c];
+				if (cell === '' || cell === null || cell === undefined) { continue; }
+				if (cell && typeof cell === 'object' && !cell.f && (cell.v === '' || cell.v === null || cell.v === undefined) && !cell.style) { continue; }
+				return false;
+			}
+		}
+		return true;
+	}
+	if (kind === 'writer') {
+		var textLen = 0;
+		var walk = function(blocks) {
+			if (!Array.isArray(blocks)) { return; }
+			blocks.forEach(function(block) {
+				if (!block || typeof block !== 'object') { return; }
+				if (Array.isArray(block.runs)) {
+					block.runs.forEach(function(run) { textLen += String((run && run.t) || '').length; });
+				}
+				if (Array.isArray(block.items)) {
+					block.items.forEach(function(item) {
+						if (item && Array.isArray(item.runs)) {
+							item.runs.forEach(function(run) { textLen += String((run && run.t) || '').length; });
+						}
+					});
+				}
+				if (block.type === 'image' || block.type === 'table') { textLen += 1; }
+				if (Array.isArray(block.rows)) {
+					block.rows.forEach(function(row) {
+						if (Array.isArray(row)) { row.forEach(function(cell) { if (cell && Array.isArray(cell.blocks)) { walk(cell.blocks); } }); }
+					});
+				}
+			});
+		};
+		walk(model.blocks);
+		walk(model.header);
+		walk(model.footer);
+		return textLen === 0;
+	}
+	if (kind === 'slides') {
+		if (!Array.isArray(model.slides) || model.slides.length !== 1) { return false; }
+		var slide = model.slides[0] || {};
+		if (String(slide.notes || '').trim()) { return false; }
+		var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
+		for (var i = 0; i < shapes.length; i++) {
+			var shape = shapes[i] || {};
+			if (shape.type === 'image' || shape.marker || shape.src || shape.asset) { return false; }
+			if (String(shape.text || '').trim()) { return false; }
+		}
+		return true;
+	}
+	return false;
+}
+
+function officeBlankModelFor(kind) {
+	if (kind === 'sheet' && typeof officeSheetBlankModel == 'function') { return officeSheetBlankModel(); }
+	if (kind === 'writer' && typeof officeWriterBlankModel == 'function') { return officeWriterBlankModel(); }
+	if (kind === 'slides' && typeof officeSlidesBlankModel == 'function') { return officeSlidesBlankModel(); }
+	return null;
+}
+
+// Open a house document straight into its editor (no loose file behind it).
+function officeOpenHouseDocument(uuid, kind) {
+	kind = officeSurfaceKind(kind) || officeActiveKind();
+	if (!uuid || !kind) { return; }
+	if (typeof officePdfRelease == 'function') { officePdfRelease(); }
+	officeSurfaceFilter = kind;
+	officeTabsPaint();
+	officeFileFilter();
+	if (kind === 'sheet' && typeof officeSheetBlankOpen == 'function') {
+		officeSheetBlankOpen(uuid);
+	}
+	else if (kind === 'writer' && typeof officeWriterBlankOpen == 'function') {
+		officeWriterBlankOpen(uuid);
+	}
+	else if (kind === 'slides' && typeof officeSlidesOpen == 'function') {
+		officeSlidesOpen(uuid);
+	}
+	else {
+		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+	}
+}
+
+// New: a blank house document on the surface asked for (default: the surface
+// on screen), created through the document route and opened in its editor.
+function officeNewBlank(kind) {
+	kind = officeSurfaceKind(kind) || officeSurfaceKind(officeActiveKind()) || 'sheet';
+	var model = officeBlankModelFor(kind);
+	if (!model) {
+		officeStatus(jawnosT('A blank document could not be made.'), true);
+		return;
+	}
+	officeFlushActiveEdits();
+	var titles = {
+		writer: jawnosT('Untitled document'),
+		sheet: jawnosT('Untitled spreadsheet'),
+		slides: jawnosT('Untitled presentation')
+	};
+	var modelJson = '';
+	try { modelJson = JSON.stringify(model); }
+	catch (e) {
+		officeStatus(jawnosT('A blank document could not be made.'), true);
+		return;
+	}
+	$.ajax({
+		url: '/manager/office_app/document',
+		type: 'POST',
+		dataType: 'json',
+		data: {
+			uuid: '',
+			kind: kind,
+			title: titles[kind],
+			model: modelJson,
+			summary: jawnosT('new blank document'),
+			source: 'new'
+		},
+		success: function(response) {
+			if (!response || response.status !== 'ok' || !response.uuid) {
+				officeStatus((response && response.error) || jawnosT('A blank document could not be made.'), true);
+				return;
+			}
+			officeRemember(kind, response.uuid);
+			officeSavedPopulate();
+			officeOpenHouseDocument(response.uuid, kind);
+		},
+		error: function(xhr) {
+			var message = (xhr && xhr.responseJSON && xhr.responseJSON.error) || jawnosT('A blank document could not be made.');
+			officeStatus(message, true);
+		}
+	});
+}
+
+// The plain-open landing: reuse the last document while it is still the
+// blank it was created as, otherwise start a fresh blank of this surface.
+function officeOpenStartFor(kind) {
+	kind = officeSurfaceKind(kind) || 'sheet';
+	officeSurfaceFilter = kind;
+	officeTabsPaint();
+	officeFileFilter();
+	officeRemember(kind);
+	var root = $('#office');
+	var lastUuid = root.attr('data-last-document') || '';
+	var lastKind = root.attr('data-last-kind') || '';
+	if (lastUuid && lastKind === kind) {
+		$.ajax({
+			url: '/manager/office_app/document',
+			type: 'GET',
+			dataType: 'json',
+			data: { uuid: lastUuid },
+			success: function(response) {
+				if (response && response.status === 'ok' && officeModelIsBlank(kind, response.model)) {
+					officeOpenHouseDocument(lastUuid, kind);
+				}
+				else {
+					officeNewBlank(kind);
+				}
+			},
+			error: function() { officeNewBlank(kind); }
+		});
+		return;
+	}
+	officeNewBlank(kind);
+}
+
+function officeSavedPopulate() {
+	var picker = $('#office_saved_open');
+	if (!picker.length) { return; }
+	$.ajax({
+		url: '/manager/office_app/documents',
+		type: 'GET',
+		dataType: 'json',
+		success: function(response) {
+			if (!response || response.status !== 'ok' || !Array.isArray(response.documents)) { return; }
+			var labels = { writer: jawnosT('Word document'), sheet: jawnosT('Spreadsheet'), slides: jawnosT('Presentation') };
+			picker.empty();
+			picker.append($('<option></option>').val('').text(jawnosT('Saved documents…')));
+			response.documents.forEach(function(doc) {
+				if (!doc || !doc.uuid) { return; }
+				var label = (labels[doc.kind] || jawnosT('Office document')) + ': ' + (doc.title || doc.uuid);
+				if (doc.version !== undefined) { label += ' (v' + doc.version + ')'; }
+				picker.append($('<option></option>').val(doc.uuid).attr('data-kind', doc.kind || '').text(label));
+			});
+		},
+		error: function() {}
+	});
 }
 
 function officeSize(bytes) {
@@ -166,6 +436,7 @@ function officePreviewLoad(file, type, surface, name, size) {
 	officePdfRelease();
 	if (typeof officeGridClose == 'function') { officeGridClose(); }
 	if (typeof officeWriterClose == 'function') { officeWriterClose(); }
+	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
 	officeSelected = {
 		file: file || '',
 		type: type || 'office',
@@ -184,6 +455,7 @@ function officePreviewLoad(file, type, surface, name, size) {
 	officeTabsPaint();
 	officeFileFilter();
 	officeHeaderPaint();
+	if (officeSurfaceKind(officeSelected.surface)) { officeRemember(officeSelected.surface); }
 	officePreviewBody().empty();
 	officeStatus(jawnosT('Loading preview...'));
 	if (/\.enc$/i.test(officeSelected.file)) {
@@ -204,7 +476,12 @@ function officePreviewLoad(file, type, surface, name, size) {
 		return;
 	}
 	if (officeSelected.surface === 'slides') {
-		officeUnavailable('Presentation previews arrive with the Presentation surface. Download the file or open it with another app.');
+		if (typeof officeSlidesPreview == 'function') {
+			officeSlidesPreview(officeSelected.file);
+		}
+		else {
+			officeUnavailable('Presentation files open read-only here. Press New for a blank deck you can edit.');
+		}
 		return;
 	}
 	officeUnavailable('This format has no preview yet. Download it or open it with another app.');

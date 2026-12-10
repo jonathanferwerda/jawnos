@@ -517,6 +517,69 @@ is( $attached_doc->{'appointment_uuid'}, 'appt123', 'linked to its appointment' 
 		'a docx compose with an unknown file is refused' );
 }
 
+# --- presentation decks: shape-checked saves and the Marker feed ----------------
+sub office_slides_model {
+	my ($slides) = @_;
+	return encode_json({ schema => 1, slides => $slides });
+}
+my $deck = office_call(99964, {
+	uuid => '', kind => 'slides', title => 'Launch deck',
+	model => office_slides_model([
+		{ id => 's1', layout => 'title-body', background => '', notes => 'welcome',
+			shapes => [
+				{ id => 'x1', type => 'title', text => 'Launch' },
+				{ id => 'x2', type => 'text', text => 'What is new' },
+				{ id => 'x3', type => 'image', alt => 'Sketch',
+					marker => { app => 'marker', app_uuid => 'appt1', file_uuid => 'file1', image => '/file_open?file=%2Ftmp%2Fsketch.png&app=marker&timestamp=123', timestamp => '123' } },
+			] },
+	]),
+});
+is( $deck->{'json'}->{'status'}, 'ok', 'a deck with a Marker image shape is accepted' );
+my $deck_uuid = $deck->{'json'}->{'uuid'} || '';
+ok( length $deck_uuid, 'the deck create mints a uuid' );
+is( &subs::setting_grabber({ app => 'office_app', setting => 'last_surface' }), 'slides',
+	'a deck create remembers the slides surface' );
+is( &subs::setting_grabber({ app => 'office_app', setting => 'last_document' }), $deck_uuid,
+	'and the deck itself as the last document' );
+my $deck_saved = office_call(99964, {
+	uuid => $deck_uuid, version => 1, kind => 'slides', title => 'Launch deck',
+	model => office_slides_model([ { id => 's1', layout => 'title', shapes => [ { id => 'x1', type => 'title', text => 'Launch v2' } ] } ]),
+});
+is( $deck_saved->{'json'}->{'status'}, 'ok', 'a version-checked deck save lands' );
+is( $deck_saved->{'json'}->{'version'}, 2, 'at the next version' );
+
+my $deck_no_slides = office_call(99964, { uuid => '', kind => 'slides', title => 'x', model => encode_json({ schema => 1 }) });
+is( $deck_no_slides->{'status'}, 400, 'a deck without a slides list is refused' );
+my $deck_bad_shape = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'video', text => 'x' } ] } ]) });
+is( $deck_bad_shape->{'status'}, 400, 'an unknown slide shape type is refused' );
+my $deck_bad_marker_url = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'image', marker => { file_uuid => 'f1', image => 'https://example.test/x.png' } } ] } ]) });
+is( $deck_bad_marker_url->{'status'}, 400, 'a marker image from off the house is refused' );
+my $deck_marker_no_id = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'image', marker => { image => '/file_open?file=%2Ftmp%2Fx.png' } } ] } ]) });
+is( $deck_marker_no_id->{'status'}, 400, 'a marker image naming no drawing is refused' );
+my $deck_two_sources = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'image', src => 'data:image/png;base64,iVBORw0KGgo=', marker => { session_uuid => 's1', image => 'data:image/png;base64,iVBORw0KGgo=' } } ] } ]) });
+is( $deck_two_sources->{'status'}, 400, 'an image shape with two sources is refused' );
+my $deck_long_text = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'text', text => 'x' x 10001 } ] } ]) });
+is( $deck_long_text->{'status'}, 400, 'over-long slide text is refused' );
+
+# --- remember: where the person left off -----------------------------------------
+my $bad_surface = office_call(99972, { surface => 'banana' });
+is( $bad_surface->{'status'}, 400, 'an unknown surface is refused by remember' );
+my $nothing = office_call(99972, {});
+is( $nothing->{'status'}, 400, 'remember with nothing to say is refused' );
+my $ghost = office_call(99972, { uuid => 'no-such-document' });
+is( $ghost->{'status'}, 404, 'remembering a missing document is refused' );
+my $remembered_sheet = office_call(99972, { surface => 'sheet' });
+is( $remembered_sheet->{'json'}->{'status'}, 'ok', 'remembering a surface answers ok' );
+is( &subs::setting_grabber({ app => 'office_app', setting => 'last_surface' }), 'sheet',
+	'the remembered surface is stored for the next open' );
+my $remembered_doc = office_call(99972, { uuid => $deck_uuid });
+is( $remembered_doc->{'json'}->{'surface'}, 'slides', 'remembering a document fills in its surface' );
+
 # --- the client, routes, schema and help pin the slice --------------------------
 my $js = js_source('public/js/manager/office.js');
 like( $js, qr/function officeSheetImport\(/, 'the sheet bar can import' );
@@ -545,7 +608,7 @@ like( $js, qr{/manager/upload_file}, 'attach-to-email uploads through the house 
 like( $js, qr{/manager/office_app/email_compose}, 'then opens the preset compose window' );
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_office.pm");
-for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970 99971)) {
+for my $row (qw(99963 99964 99965 99966 99967 99968 99969 99970 99971 99972)) {
 	like( $routes, qr/\[$row,/, "route $row is registered" );
 }
 like( read_file("$root/database/schema.sql"), qr/CREATE TABLE IF NOT EXISTS office_document/,

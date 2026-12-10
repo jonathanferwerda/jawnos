@@ -9,7 +9,11 @@ of that, text/date functions with number formats, a cell context menu and
 textarea-upgrader variables on top of those, lookups, variable formula operands and
 XLSX import/export (download or attach to email) on top of those, and cell styles, merged
 cells, freeze panes and column widths on top of those, and the Writer block model with
-DOCX import/edit/export on top of those. The PPTX preview is Phase 4.
+DOCX import/edit/export on top of those. Phase 4's first slice — the house deck editor
+(title/text/image slides, speaker notes, present mode, images inserted from the Marker
+app by reference) — is in the tree on top of those; loose `.pptx` import/export is still
+to come. The ribbon's New makes a blank document on the surface on screen, and a plain
+open starts on a blank page of the surface last used (remembered server-side).
 **Entry point:** `docs/roadmap.md`.
 **Working rule:** this document is updated in the same landing as any Office work. A change that
 moves a phase, a trust rule, the file map or a landing note edits this file before it is queued.
@@ -689,6 +693,22 @@ draws the page, pdf-lib writes page order/rotation/deletion, form values and the
 `<name> edited.pdf` through `POST /manager/office_app/pdf_save`. The original is never written.
 Text reflow remains a non-goal. `t/office-phase1.t` covers the route guard and the copy.
 
+**Deck editor first slice (2026-12-10).** A house deck (`kind: slides`) now edits in place
+(`public/js/manager/office/10_slides.js`): slides with a Title / Title and text / Blank layout,
+title and text shapes typed on the canvas, speaker notes, add/delete slides, autosave through
+the same version-checked document route as the grid and Writer (with conflict copies), and a
+Present mode (Previous/Next, arrow keys, Escape). **Marker feeds Presentation by reference:**
+Insert Marker image lists Marker gallery drawings (`/manager/marker/gallery`) and saved Marker
+sessions (`/manager/marker/session/list`); inserting one stores `{marker:{file_uuid|session_uuid,
+image}}` — the `/file_open` picture URL or the session thumbnail — never copied pixels, and the
+server shape-checks that source on save alongside `src` data-URL and `asset` images. The ribbon
+(New, the surface tabs, Saved documents, Save) is the one toolbar for all three surfaces, every
+control carries its Help label, and a plain open starts on a blank page of the remembered surface
+(`last_surface`/`last_document` settings; an untouched blank is reused). Still open in Phase 4:
+`.pptx` import/export, image placement beyond the stacked layout, tables/charts on slides, and
+PDF export from a deck. `t/office-slides.t` pins the model helpers and the Marker feed;
+`t/office-phase2.t` pins the server-side deck validation and the remember route.
+
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
 byte-identical; presentation mode runs full-screen without the browser chrome.
@@ -800,7 +820,8 @@ t/office-revisions.t                     version checks and conflicts
    text/date, lookups), number formats, cell menu, XLSX import/export and grid features
    (styles, merges, freeze, column widths) are in the tree** (see the Phase 2 slice notes).
    Next: Writer's remaining Phase 3 edges (Replace attachment, asset-backed images);
-   charts/pivots remain open.
+   charts/pivots remain open. Phase 4's deck editor first slice (above) is also in the tree;
+   next there is `.pptx` import/export.
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

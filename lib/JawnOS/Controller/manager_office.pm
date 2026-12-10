@@ -63,12 +63,33 @@ sub action_99960 {
 	$folder = $real_folder if defined $real_folder && -d $real_folder;
 	$folder = &subs::home('~') unless -d $folder && &subs::media_path_allowed($folder);
 
+	# Where the person left off: the last surface and the last house document
+	# on it. A plain open (no file handed over by Folders or the IDE) starts on
+	# that surface with a blank page of its kind — a blank spreadsheet after
+	# the Spreadsheet, a blank deck after Presentation — reusing the previous
+	# blank document while it is still untouched, so peeking costs no row. The
+	# last edited document is one press away in the ribbon's Saved picker.
+	# An explicit file still wins and previews as before; last_file is kept
+	# up to date on that path but no longer autoplays on a plain open.
+	my %office_surfaces = map { $_ => 1 } qw(writer sheet slides);
+	my $start_surface = &subs::setting_grabber({ app => 'office_app', setting => 'last_surface' });
+	$start_surface = 'sheet' unless defined $start_surface && !ref $start_surface && $office_surfaces{$start_surface};
+	my $last_document = &subs::setting_grabber({ app => 'office_app', setting => 'last_document' });
+	$last_document = '' unless defined $last_document && !ref $last_document && length $last_document;
+	my $last_kind = '';
+	if (length $last_document) {
+		my $last_doc = eval { require JawnOS::Office::Store; JawnOS::Office::Store::office_document_get($last_document) };
+		if ($last_doc && $office_surfaces{ $last_doc->{'kind'} || '' }) {
+			$last_kind = $last_doc->{'kind'};
+			$start_surface = $last_kind if $last_doc->{'kind'};
+		}
+		else {
+			$last_document = '';
+		}
+	}
+
 	my $given = $c->param('file') // '';
 	my $file = $given;
-	unless (length $file) {
-		my $last = &subs::setting_grabber({ app => 'office_app', setting => 'last_file' });
-		$file = $last if defined $last && length $last && -f $last && &subs::media_path_allowed($last);
-	}
 
 	my ($selected, $error);
 	if (length $file) {
@@ -94,6 +115,10 @@ sub action_99960 {
 					size => (-s $file || 0)
 				};
 				&subs::setting_setter({ app => 'office_app', setting => 'last_file', value => $file });
+				if ($selected->{'surface'} && $office_surfaces{ $selected->{'surface'} }) {
+					$start_surface = $selected->{'surface'};
+					eval { &subs::setting_setter({ app => 'office_app', setting => 'last_surface', value => $start_surface }) };
+				}
 				my @parts = split '/', $file;
 				pop @parts;
 				my $dir = join '/', @parts;
@@ -137,6 +162,9 @@ sub action_99960 {
 			folder => $folder,
 			folder_label => $folder_label,
 			error => $error,
+			start_surface => $start_surface,
+			last_document => $last_document,
+			last_kind => $last_kind,
 		);
 		&window_maker({
 			user_agent => $c->param('user_agent'),
@@ -881,6 +909,176 @@ sub action_99964 {
 			return if $writer_failed;
 		}
 	}
+	if ($effective_kind eq 'slides') {
+		# Presentation models are shape-checked only, like Writer: the server
+		# stores them verbatim and never renders them. A deck is slides with
+		# title/text/image shapes; an image shape carries exactly one source —
+		# a Marker drawing (its /file_open URL plus the ids that name it, so
+		# Presentation feeds from the Marker app), a data: picture under the
+		# Writer image cap, or a house asset id.
+		unless (ref $model->{'slides'} eq 'ARRAY') {
+			$office_fail->($c, 400, 'invalid', 'a presentation model needs a slides list');
+			return;
+		}
+		if (exists $model->{'size'} && ref $model->{'size'} ne 'HASH') {
+			$office_fail->($c, 400, 'invalid', 'a presentation size must be an object');
+			return;
+		}
+		if (exists $model->{'theme'} && ref $model->{'theme'} ne 'HASH') {
+			$office_fail->($c, 400, 'invalid', 'a presentation theme must be an object');
+			return;
+		}
+		if (@{ $model->{'slides'} } > 200) {
+			$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
+			return;
+		}
+		my %slide_layouts = map { $_ => 1 } qw(title title-body blank);
+		my %slide_shape_types = map { $_ => 1 } qw(title text image);
+		my $total_text_len = 0;
+		my $bad_text = sub {
+			my ($value, $cap) = @_;
+			return 1 unless defined $value && !ref $value && length $value <= $cap;
+			$total_text_len += length $value;
+			return 0;
+		};
+		for my $slide (@{ $model->{'slides'} }) {
+			unless (ref $slide eq 'HASH') {
+				$office_fail->($c, 400, 'invalid', 'a slide must be an object');
+				return;
+			}
+			if (exists $slide->{'id'} && !(defined $slide->{'id'} && !ref $slide->{'id'} && $slide->{'id'} =~ /^[\x20-\x7e]{1,64}$/)) {
+				$office_fail->($c, 400, 'invalid', 'a slide id is not recognised');
+				return;
+			}
+			if (exists $slide->{'layout'} && !(defined $slide->{'layout'} && !ref $slide->{'layout'} && $slide_layouts{ $slide->{'layout'} })) {
+				$office_fail->($c, 400, 'invalid', 'a slide layout is not recognised');
+				return;
+			}
+			if (exists $slide->{'background'} && !(defined $slide->{'background'} && !ref $slide->{'background'} && ($slide->{'background'} eq '' || $slide->{'background'} =~ /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/))) {
+				$office_fail->($c, 400, 'invalid', 'a slide background is not recognised');
+				return;
+			}
+			if (exists $slide->{'notes'} && $bad_text->($slide->{'notes'}, 10000)) {
+				$office_fail->($c, 400, 'invalid', 'speaker notes are too long');
+				return;
+			}
+			my $shapes = exists $slide->{'shapes'} ? $slide->{'shapes'} : [];
+			unless (ref $shapes eq 'ARRAY') {
+				$office_fail->($c, 400, 'invalid', 'a slide shapes list is required');
+				return;
+			}
+			if (@{ $shapes } > 50) {
+				$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
+				return;
+			}
+			for my $shape (@{ $shapes }) {
+				unless (ref $shape eq 'HASH') {
+					$office_fail->($c, 400, 'invalid', 'a slide shape must be an object');
+					return;
+				}
+				my $stype = $shape->{'type'};
+				unless (defined $stype && !ref $stype && $slide_shape_types{$stype}) {
+					$office_fail->($c, 400, 'invalid', 'a slide shape type is not recognised');
+					return;
+				}
+				if (exists $shape->{'id'} && !(defined $shape->{'id'} && !ref $shape->{'id'} && $shape->{'id'} =~ /^[\x20-\x7e]{1,64}$/)) {
+					$office_fail->($c, 400, 'invalid', 'a shape id is not recognised');
+					return;
+				}
+				if ($stype eq 'title' || $stype eq 'text') {
+					if (exists $shape->{'text'} && $bad_text->($shape->{'text'}, 10000)) {
+						$office_fail->($c, 400, 'invalid', 'slide text is too long');
+						return;
+					}
+					next;
+				}
+				# image shape: exactly one source (marker, src data URL, asset id)
+				my $sources = 0;
+				$sources++ if exists $shape->{'marker'};
+				$sources++ if exists $shape->{'src'};
+				$sources++ if exists $shape->{'asset'};
+				unless ($sources == 1) {
+					$office_fail->($c, 400, 'invalid', 'an image shape needs exactly one source');
+					return;
+				}
+				if (exists $shape->{'alt'} && !(defined $shape->{'alt'} && !ref $shape->{'alt'} && length $shape->{'alt'} <= 512)) {
+					$office_fail->($c, 400, 'invalid', 'image alt text is too long');
+					return;
+				}
+				if (exists $shape->{'marker'}) {
+					my $marker = $shape->{'marker'};
+					unless (ref $marker eq 'HASH') {
+						$office_fail->($c, 400, 'invalid', 'a marker image must be an object');
+						return;
+					}
+					for my $key (keys %{ $marker }) {
+						unless ($key eq 'app' || $key eq 'app_uuid' || $key eq 'file_uuid' || $key eq 'session_uuid' || $key eq 'image' || $key eq 'timestamp') {
+							$office_fail->($c, 400, 'invalid', 'a marker image has an unknown key');
+							return;
+						}
+					}
+					for my $key (qw(app app_uuid file_uuid session_uuid)) {
+						if (exists $marker->{$key} && !(defined $marker->{$key} && !ref $marker->{$key} && $marker->{$key} =~ /^[A-Za-z0-9_-]{1,64}$/)) {
+							$office_fail->($c, 400, 'invalid', 'a marker image id is not recognised');
+							return;
+						}
+					}
+					if (exists $marker->{'timestamp'} && !(defined $marker->{'timestamp'} && !ref $marker->{'timestamp'} && $marker->{'timestamp'} =~ /^\d{1,16}$/)) {
+						$office_fail->($c, 400, 'invalid', 'a marker image timestamp is not recognised');
+						return;
+					}
+					my $image = $marker->{'image'};
+					my $image_ok = defined $image && !ref $image && (
+						($image =~ /^\/file_open\?[\x20-\x7e]{1,2048}$/)
+						|| ($image =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/ && length $image <= 2 * 1024 * 1024)
+					);
+					unless ($image_ok) {
+						$office_fail->($c, 400, 'invalid', 'a marker image source is not recognised');
+						return;
+					}
+					unless ((exists $marker->{'file_uuid'} || exists $marker->{'session_uuid'})) {
+						$office_fail->($c, 400, 'invalid', 'a marker image needs the drawing it came from');
+						return;
+					}
+				}
+				elsif (exists $shape->{'src'}) {
+					my $src = $shape->{'src'};
+					unless (defined $src && !ref $src && $src =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/) {
+						$office_fail->($c, 400, 'invalid', 'an image source is not recognised');
+						return;
+					}
+					if (length $src > 2 * 1024 * 1024) {
+						$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
+						return;
+					}
+				}
+				else {
+					my $asset = $shape->{'asset'};
+					unless (defined $asset && !ref $asset && $asset =~ /^[A-Za-z0-9_-]{1,64}$/) {
+						$office_fail->($c, 400, 'invalid', 'an image asset is not recognised');
+						return;
+					}
+				}
+			}
+			if ($total_text_len > 1000000) {
+				$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
+				return;
+			}
+		}
+	}
+	# Remember where the person left off whenever a document lands: the
+	# surface and the document, so the next open starts there (blank).
+	my $office_remember_doc = sub {
+		my ($kind, $uuid) = @_;
+		eval {
+			&subs::setting_setter({ app => 'office_app', setting => 'last_surface', value => $kind })
+				if defined $kind && $kind =~ /^(?:writer|sheet|slides)$/;
+			&subs::setting_setter({ app => 'office_app', setting => 'last_document', value => $uuid })
+				if defined $uuid && !ref $uuid && length $uuid;
+			1;
+		};
+		return 1;
+	};
 	unless (length $uuid) {
 		my $source = $c->param('source') // '';
 		$source = 'new' unless !ref $source && $source =~ /^(?:new|file|attachment|email|import)$/;
@@ -899,6 +1097,7 @@ sub action_99964 {
 			return;
 		}
 		$office_file_activity->($c, 'create', $result->{'uuid'});
+		$office_remember_doc->($kind, $result->{'uuid'});
 		$c->render(json => { status => 'ok', uuid => $result->{'uuid'}, version => 0 + $result->{'version'}, created => 1 });
 		return;
 	}
@@ -932,6 +1131,7 @@ sub action_99964 {
 		return;
 	}
 	$office_file_activity->($c, 'save', $uuid);
+	$office_remember_doc->($effective_kind, $uuid);
 	$c->render(json => { status => 'ok', uuid => $uuid, version => 0 + $result->{'version'}, created => 0 });
 }
 
@@ -1389,6 +1589,46 @@ sub action_99971 {
 		magic_vars => length $doc_uuid ? 'document:' . $doc_uuid : ''
 	);
 	$c->render(json => { html => $content });
+}
+
+# POST /manager/office_app/remember — where the person left off: the surface
+# they are on and (when a house document is open) that document. The window
+# action reads both on the next plain open and starts on a blank page of that
+# surface. Either field may be sent alone; a uuid must name a real document.
+sub action_99972 {
+	my $c = shift;
+	my $surface = $c->param('surface') // '';
+	my $uuid = $c->param('uuid') // '';
+	$surface = '' if ref $surface;
+	$uuid = '' if ref $uuid;
+	unless (!length $surface || $surface =~ /^(?:writer|sheet|slides)$/) {
+		$office_fail->($c, 400, 'invalid', 'a surface must be writer, sheet or slides');
+		return;
+	}
+	unless (length $surface || length $uuid) {
+		$office_fail->($c, 400, 'invalid', 'nothing to remember');
+		return;
+	}
+	if (length $uuid) {
+		unless (eval { require JawnOS::Office::Store; 1 }) {
+			$office_fail->($c, 500, 'error', 'the document store is unavailable');
+			return;
+		}
+		my $doc = JawnOS::Office::Store::office_document_get($uuid);
+		unless ($doc) {
+			$office_fail->($c, 404, 'not_found', 'no such document');
+			return;
+		}
+		if (!length $surface && ($doc->{'kind'} || '') =~ /^(?:writer|sheet|slides)$/) {
+			$surface = $doc->{'kind'};
+		}
+	}
+	eval {
+		&subs::setting_setter({ app => 'office_app', setting => 'last_surface', value => $surface }) if length $surface;
+		&subs::setting_setter({ app => 'office_app', setting => 'last_document', value => $uuid }) if length $uuid;
+		1;
+	};
+	$c->render(json => { status => 'ok', surface => $surface, uuid => $uuid });
 }
 
 1;

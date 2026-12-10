@@ -76,6 +76,7 @@ function officeWriterLoadDocument(uuid, onDone) {
 			};
 			var picker = $('.office_writer_docs');
 			if (picker.length) { picker.val(officeWriterEdit.uuid); }
+			if (typeof officeRemember == 'function') { officeRemember('writer', officeWriterEdit.uuid); }
 			done(true);
 		},
 		error: function(xhr) {
@@ -83,6 +84,43 @@ function officeWriterLoadDocument(uuid, onDone) {
 			officeStatus(message, true);
 			done(false);
 		}
+	});
+}
+
+// A fresh blank page: A4-ish setup and one empty paragraph to type in. New
+// (and a plain open that left off on Writer) creates it through the document
+// route and opens it with officeWriterBlankOpen below.
+function officeWriterBlankModel() {
+	return {
+		schema: 1,
+		page: { wMm: 210, hMm: 297, marginMm: { t: 20, r: 20, b: 20, l: 20 } },
+		header: [],
+		footer: [],
+		blocks: [ { id: 'b1', type: 'p', runs: [] } ]
+	};
+}
+
+// Open a house Writer document with no loose file behind it: just the editor
+// mount the page renders into.
+function officeWriterBlankOpen(uuid, onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	if (typeof officeGridClose == 'function') { officeGridClose(); }
+	if (typeof officeSlidesClose == 'function') { officeSlidesClose(); }
+	var body = officePreviewBody();
+	body.empty();
+	body.append($('<div id="office_writer_mount"></div>'));
+	if (typeof officeWriterLoadDocument != 'function') {
+		officeStatus(jawnosT('The saved document could not be loaded.'), true);
+		done(false);
+		return;
+	}
+	officeWriterLoadDocument(uuid, function(ok) {
+		if (!ok) { done(false); return; }
+		if (typeof officeSetHouseSelection == 'function') {
+			officeSetHouseSelection('writer', officeWriterEdit ? officeWriterEdit.title : '');
+		}
+		if (typeof officeWriterRender == 'function') { officeWriterRender(); }
+		done(true);
 	});
 }
 
@@ -384,38 +422,41 @@ function officeWriterPageOf(model) {
 	};
 }
 
+// label arrives already translated (jawnosT at the call site), so every
+// Writer control is a fixed label the Guide inventory can read.
 function officeWriterToolbarButton(cls, label) {
 	var btn = document.createElement('button');
 	btn.type = 'button';
 	btn.className = 'hover ' + cls;
-	btn.textContent = jawnosT(label);
+	btn.textContent = label;
+	btn.setAttribute('hint', label);
 	return btn;
 }
 
 function officeWriterRenderToolbar() {
 	var bar = document.createElement('div');
 	bar.className = 'office_writer_toolbar';
-	bar.appendChild(officeWriterToolbarButton('office_writer_mode_preview', 'Preview'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_mode_preview', jawnosT('Preview')));
 	var select = document.createElement('select');
 	select.className = 'office_writer_style';
 	select.setAttribute('aria-label', jawnosT('Style'));
-	[['p', 'Paragraph'], ['h1', 'Heading 1'], ['h2', 'Heading 2'], ['h3', 'Heading 3'], ['quote', 'Quote'], ['code', 'Code'], ['list', 'List']].forEach(function(pair) {
+	[['p', jawnosT('Paragraph')], ['h1', jawnosT('Heading 1')], ['h2', jawnosT('Heading 2')], ['h3', jawnosT('Heading 3')], ['quote', jawnosT('Quote')], ['code', jawnosT('Code')], ['list', jawnosT('List')]].forEach(function(pair) {
 		var option = document.createElement('option');
 		option.value = pair[0];
-		option.textContent = jawnosT(pair[1]);
+		option.textContent = pair[1];
 		select.appendChild(option);
 	});
 	select.value = 'p';
 	bar.appendChild(select);
-	bar.appendChild(officeWriterToolbarButton('office_writer_bold', 'Bold'));
-	bar.appendChild(officeWriterToolbarButton('office_writer_italic', 'Italic'));
-	bar.appendChild(officeWriterToolbarButton('office_writer_underline', 'Underline'));
-	bar.appendChild(officeWriterToolbarButton('office_writer_save', 'Save'));
-	var reload = officeWriterToolbarButton('office_writer_reload', 'Reload');
+	bar.appendChild(officeWriterToolbarButton('office_writer_bold', jawnosT('Bold')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_italic', jawnosT('Italic')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_underline', jawnosT('Underline')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_save', jawnosT('Save')));
+	var reload = officeWriterToolbarButton('office_writer_reload', jawnosT('Reload'));
 	if (!(officeWriterEdit && officeWriterEdit.conflict)) { reload.style.display = 'none'; }
 	bar.appendChild(reload);
-	bar.appendChild(officeWriterToolbarButton('office_writer_export', 'Export DOCX'));
-	bar.appendChild(officeWriterToolbarButton('office_writer_attach', 'Attach to email'));
+	bar.appendChild(officeWriterToolbarButton('office_writer_export', jawnosT('Export DOCX')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_attach', jawnosT('Attach to email')));
 	return bar;
 }
 
@@ -720,6 +761,9 @@ $(document).on('click', '#office_writer_mount .office_writer_mode_preview', func
 	var state = officeWriterEdit;
 	if (state && state.dirty && !state.conflict) { officeWriterSave(false); }
 	var body = officePreviewBody();
+	// A document opened blank (New, Saved picker) has no loose-file preview
+	// behind it: Preview there is just a save, never a hidden editor.
+	if (!body.find('.office_writer_preview_holder').length) { return; }
 	body.find('#office_writer_mount').hide();
 	body.find('.office_writer_preview_holder').show();
 	body.find('.office_writer_toolbar_preview').show();

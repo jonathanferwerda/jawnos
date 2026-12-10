@@ -678,6 +678,7 @@ function officeGridLoadDocument(uuid, onDone) {
 				editing: false
 			};
 			if (typeof officeSheetDocument !== 'undefined') { officeSheetDocument = officeSheetEdit.uuid; }
+			if (typeof officeRemember == 'function') { officeRemember('sheet', officeSheetEdit.uuid); }
 			var picker = $('.office_sheet_docs');
 			if (picker.length) { picker.val(officeSheetEdit.uuid); }
 			var loadedState = officeSheetEdit;
