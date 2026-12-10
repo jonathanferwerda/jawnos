@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5134 - handbook: the Guide's learned facts become a typed datalog store
 - v0.1.5133 - docs: a bench checklist for the voice firmware follow-ups
 - v0.1.5132 - voice: a conversation reset is the whole utterance
 - v0.1.5131 - thejawn: design a suit, jeans, leather jacket, top hat, ball cap, toque, glasses and sunglasses, and rotate them into his daily clothes

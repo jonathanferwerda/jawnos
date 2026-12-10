@@ -1232,6 +1232,31 @@ sub handbook_journal_profile_block {
 	};
 	my @sections;
 	my $profile = &handbook_journal_profile_load();
+	my $want_appointments = ($time_turn && &handbook_house_learn_enabled('guide_learn_appointments')) ? 1 : 0;
+	my $want_money = ($money_turn && &handbook_house_learn_enabled('guide_learn_money')) ? 1 : 0;
+	my $want_comms = ($comms_turn && &handbook_house_learn_enabled('guide_learn_communication')) ? 1 : 0;
+	my $want_agents = ($agents_turn && &handbook_house_learn_enabled('guide_learn_agents')) ? 1 : 0;
+	my $want_place = ($place_turn && &handbook_house_learn_enabled('guide_learn_place')) ? 1 : 0;
+	my $house = $profile;
+	if ($want_appointments || $want_money || $want_comms || $want_agents || $want_place) {
+		$house = eval { &handbook_house_facts_refresh() } || $profile;
+	}
+
+	# Ask the typed fact store first: the question's topics select the facts,
+	# the declared rules dedupe, decay and answer over them, and the same line
+	# wording comes back. Its output is used only when it succeeds and yields
+	# lines; otherwise the line builders below are the fallback.
+	my %topics;
+	$topics{'feelings'} = 1 if $feeling_turn;
+	$topics{'identity'} = 1 if $identity_turn;
+	$topics{'time'} = 1 if $want_appointments;
+	$topics{'money'} = 1 if $want_money;
+	$topics{'communication'} = 1 if $want_comms;
+	$topics{'agents'} = 1 if $want_agents;
+	$topics{'place'} = 1 if $want_place;
+	my $rules = eval { &subs::guide_facts_render($house, { now => $now, topics => \%topics }) };
+	return $rules if defined $rules && length $rules;
+
 	if (($feeling_turn || $identity_turn) && $profile) {
 		my @lines;
 		if ($feeling_turn && ref $profile->{'feeling'} eq 'HASH') {
@@ -1260,13 +1285,7 @@ sub handbook_journal_profile_block {
 			push @sections, "FROM THEIR JOURNAL (they opted in to this summary; dated, in their own words - a self-report, not a diagnosis. A line marked venting is mood in the moment, not their settled view: acknowledge it briefly, do not adopt it as fact. Use only for this question, and do not quote it back at length):\n" . join("\n", @lines) . "\n";
 		}
 	}
-	my $want_appointments = ($time_turn && &handbook_house_learn_enabled('guide_learn_appointments')) ? 1 : 0;
-	my $want_money = ($money_turn && &handbook_house_learn_enabled('guide_learn_money')) ? 1 : 0;
-	my $want_comms = ($comms_turn && &handbook_house_learn_enabled('guide_learn_communication')) ? 1 : 0;
-	my $want_agents = ($agents_turn && &handbook_house_learn_enabled('guide_learn_agents')) ? 1 : 0;
-	my $want_place = ($place_turn && &handbook_house_learn_enabled('guide_learn_place')) ? 1 : 0;
 	if ($want_appointments || $want_money || $want_comms || $want_agents || $want_place) {
-		my $house = eval { &handbook_house_facts_refresh() } || $profile;
 		my @lines;
 		if ($want_appointments && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'appointments'} eq 'HASH') {
 			foreach my $line (@{ $house->{'house'}->{'appointments'}->{'lines'} || []}) {

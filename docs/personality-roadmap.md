@@ -753,10 +753,23 @@ same sealed profile under `house`, shown on Today, and forgotten with it.
 The profile block builder reads a section only while its tick is on, the
 padlock is open, the speaker is the principal, and the question is about
 time, money, communication, the agents or place — reverting a tick stops
-the read at once even though cached lines remain in store. Sorting across
-adapters is still plain bounded lines, not datalog rules yet; the datalog
-fact store below remains the design for when the family grows past a handful
-of sections.
+the read at once even though cached lines remain in store. The store is now
+typed: `lib/JawnOS/Domain/GuideFacts.pm` turns the sealed profile into dated
+facts with provenance — predicate, typed arguments (digests, enums, numbers),
+source adapter, scope, date/ts and an evidence pointer (the entry uuid or the
+Handbook setting/section) — and never the raw journal, Notes or message text,
+which stays in the profile and is resolved only when a line is rendered. The
+rules are declared in `perl/gb/guide_facts.jawncode` and read by the bounded
+`datalog_read`/`datalog_eval`: a feeling decays after seven days, a house
+section after thirty, identity is durable; only the question's asked topics
+select facts; one predicate/value/date is one selected line however many
+sources saw it, with corroboration kept; and a venting feeling is mood-only,
+tied by its entry pointer, so it can never become a durable identity fact.
+`guide_facts_explain` runs `datalog_explain` over the same program and EDB, so
+"why does the Guide think that?" answers with a proof chain back to the
+observed pointer. `handbook_journal_profile_block` asks the rule path first and
+uses its lines only when it succeeds and yields them; the line builders below
+remain the fallback, and both render the same prompt text.
 
 **The long haul.** The journal is the first of a family of input adapters, one
 per kind of input the person gives the house: where they are (place fixes and
@@ -782,11 +795,13 @@ to the same bounded extraction, with the same venting rule, the same sealed
 profile and the same forget. Place joins the deterministic family: *Let the
 Guide read where you have been* summarises the last 30 days of the person's
 location fixes and the home plates they sit near, read from the fixes and the
-plates' own coordinates and names. The named adapters are now built.
-What remains from the long haul is a free-text source that needs its own
-opt-in shape — message bodies, which stay sealed until a source is chosen —
-and the datalog fact store below, which becomes the design when the family
-grows past a handful of sections.
+plates' own coordinates and names. The named adapters are now built, and the
+datalog fact store is built with them: the adapters' dated facts are evaluated
+by the declared rules, explained through `guide_facts_explain`, and rendered
+with the line builders kept as the fallback, so the prompt is unchanged while
+the rule path is proven. What remains from the long haul is a free-text source
+that needs its own opt-in shape — message bodies, which stay sealed until a
+source is chosen.
 
 ## Open questions
 

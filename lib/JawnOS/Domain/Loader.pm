@@ -243,6 +243,12 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 # over closed ground terms. It reads a source with the jawncode reader; it
 # never eval's rule text, reads no DB and keeps two hard budgets.
 $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Datalog' for qw(datalog_read datalog_eval datalog_explain _datalog_reader _datalog_fail _datalog_scalar_node _datalog_term_node _datalog_goal_node _datalog_rule_node _datalog_skey _datalog_key _datalog_looks_number _datalog_cmp _datalog_int _datalog_is_builtin _datalog_match _datalog_instantiate _datalog_resolve _datalog_builtin_ok _datalog_scc _datalog_comp_key _datalog_proof);
+# The Guide's learned-fact store on top of it: the sealed profile's adapters
+# become typed, dated facts with provenance, the rules in
+# perl/gb/guide_facts.jawncode dedupe, decay and answer over them, and the
+# explain path is answerable. The private helpers are mapped because AUTOLOAD
+# is the only way a domain name is reached (t/91 pins both directions).
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::GuideFacts' for qw(guide_facts_program guide_facts_from_profile guide_facts_derive guide_facts_explain guide_facts_render _guide_facts_load _guide_facts_text _guide_facts_number _guide_facts_day _guide_facts_digest _guide_facts_program_path _guide_facts_terms);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Target' for qw(target_resolve target_fanout target_label target_type_words target_device_applies target_filter_applies);
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::PinAction' for qw(pin_prompt_compile pin_action_run pin_action_fill _pin_prompt_builtin _pin_prompt_model _pin_action_valid _pin_volume_action _pin_transport_action _pin_target_spec);
 # The Health derivation on top of it: a pure fact builder plus a thin wrapper

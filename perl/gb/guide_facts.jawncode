@@ -1,0 +1,93 @@
+; Guide learned-fact rules, read by subs::datalog_read into the bounded,
+; stratified evaluator (lib/JawnOS/Domain/Datalog.pm). These are data, never
+; code: the only terms here are `fact` and `rule`, so this source carries no
+; capability and the jawncode registry emitters leave it alone (the emitter
+; reads only app_actions/guide_tools/capability_policy).
+;
+; Ground terms are injected by lib/JawnOS/Domain/GuideFacts.pm from the sealed
+; handbook/journal_guide_profile:
+;   (observed PRED ARG SCOPE SOURCE TS REF)
+;   (entry REF UUID)           - a journal fact's evidence pointer
+;   (cutoff SCOPE MS)          - scope's freshness floor (feeling: 7 days,
+;                               house: 30 days, identity: 0 = durable)
+;   (asked TOPIC)              - the question's enabled, relevant topics
+;   (vented_ref REF)           - a heat-of-the-moment feeling's pointer
+;   (vented_entry UUID)        - the entry a venting feeling came from
+;
+; Declared adapters: the predicate each source may contribute, and its scope.
+(fact (adapter journal identity identity))
+(fact (adapter journal feeling feeling))
+(fact (adapter appointments schedule house))
+(fact (adapter money money house))
+(fact (adapter communication contact house))
+(fact (adapter agents agent house))
+(fact (adapter place place house))
+
+; Declared question topics: which predicate answers which kind of question.
+(fact (topic_pred feelings feeling))
+(fact (topic_pred feelings feeling_venting))
+(fact (topic_pred identity identity))
+(fact (topic_pred time schedule))
+(fact (topic_pred money money))
+(fact (topic_pred communication contact))
+(fact (topic_pred agents agent))
+(fact (topic_pred place place))
+
+; Decay. A fact older than its scope's cutoff expires and cannot be selected.
+(rule (expired ?p ?a ?scope ?d ?r)
+  (observed ?p ?a ?scope ?s ?d ?r)
+  (cutoff ?scope ?c)
+  (lt ?d ?c))
+
+; A fresh fact keeps its source, so the same value from two adapters can be
+; compared by provenance instead of being buried in prompt prose.
+(rule (fresh ?p ?a ?scope ?d ?r ?s)
+  (observed ?p ?a ?scope ?s ?d ?r)
+  (cutoff ?scope ?c)
+  (ge ?d ?c))
+
+(rule (usable ?p ?a ?scope ?d ?r ?s)
+  (fresh ?p ?a ?scope ?d ?r ?s))
+
+; A venting feeling is still readable as mood in the moment (marked venting in
+; its arguments), but its pointer is recorded as mood-only.
+(rule (mood_only ?a ?scope ?d ?r ?s)
+  (vented_ref ?r)
+  (fresh ?p ?a ?scope ?d ?r ?s))
+
+; The same entry that produced a venting feeling can never also produce a
+; durable identity fact: the evidence pointer ties the two, so heat-of-the-
+; moment words cannot harden into who the person is, whatever the adapter took.
+(rule (identity_denied ?a ?d ?r)
+  (vented_entry ?u)
+  (entry ?r ?u)
+  (usable identity ?a ?scope ?d ?r ?s))
+
+(rule (durable identity ?a ?d ?r ?s)
+  (usable identity ?a ?scope ?d ?r ?s)
+  (not (identity_denied ?a ?d ?r)))
+
+; Relevance. Only an asked topic selects facts, and a denied identity never
+; answers even when its raw observation is still in the store.
+(rule (answers ?p ?a ?scope ?d ?r ?s)
+  (asked ?topic)
+  (topic_pred ?topic ?p)
+  (usable ?p ?a ?scope ?d ?r ?s)
+  (not (identity_denied ?a ?d ?r)))
+
+; Dedupe: one predicate/value/scope/date is one selected line however many
+; sources saw it. The lowest stable ref is the one rendered, so the choice is
+; deterministic; corroboration records that more than one source saw it.
+(rule (superseded_answer ?p ?a ?scope ?d ?r)
+  (answers ?p ?a ?scope ?d ?r ?s)
+  (answers ?p ?a ?scope ?d ?r2 ?s2)
+  (lt ?r2 ?r))
+
+(rule (selected ?p ?a ?scope ?d ?r)
+  (answers ?p ?a ?scope ?d ?r ?s)
+  (not (superseded_answer ?p ?a ?scope ?d ?r)))
+
+(rule (corroborated ?p ?a ?scope ?d)
+  (answers ?p ?a ?scope ?d ?r1 ?s1)
+  (answers ?p ?a ?scope ?d ?r2 ?s2)
+  (ne ?s1 ?s2))

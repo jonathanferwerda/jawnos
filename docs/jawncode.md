@@ -597,7 +597,13 @@ stratum), hard-bounded (`max_steps` 50,000, `max_facts` 20,000, both fail closed
 and never `eval`s rule or expression text; there are no function symbols and no
 `cut`. The Health derivation (`lib/JawnOS/Domain/HealthLogic.pm`) is the first
 caller: it emits ground facts from stored feelings and the calendar, then derives
-`flat`, `suggest_rest` and `recur`. The reader is shared; the compilers are not.
+`flat`, `suggest_rest` and `recur`. The Guide's learned-fact store
+(`lib/JawnOS/Domain/GuideFacts.pm`) is the second: it emits typed, dated facts
+with provenance from the sealed Handbook profile and reads its rules from
+`perl/gb/guide_facts.jawncode`. That file is a Datalog program, not a registry
+source — the jawncode emitters read only `app_actions`, `guide_tools` and
+`capability_policy` — so it needs no generated companion. The reader is shared;
+the compilers are not.
 
 ## Compiler API (`lib/JawnOS/Domain/CapabilityLang.pm`)
 
