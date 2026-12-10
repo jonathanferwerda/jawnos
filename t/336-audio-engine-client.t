@@ -70,8 +70,8 @@ sub start_mock {
 		while (1) {
 			my $client = $listener->accept or next;
 			my $line   = <$client>;
-			# `available` connects and closes without a request: that is a liveness
-			# probe, not a command.
+			# A probe that connects and closes without a request is no command:
+			# `available` itself now asks `status`, so this is only the race.
 			unless (defined $line) { close $client; next }
 			chomp $line;
 			my $request = eval { decode_json($line) } || {};
@@ -155,13 +155,15 @@ my %reply = (
 	ok($quit->{'ok'}, 'quit is acknowledged');
 
 	my @seen = logged_requests($log);
-	is_deeply([ map { $_->{'cmd'} } @seen ], [qw(record status stop listen quit)],
-		'each wrapper sends its own cmd, in order');
-	is($seen[0]{'out'}, $out, 'record sends the output path');
-	is($seen[0]{'seconds'}, 10, 'and the length');
-	is($seen[0]{'start_at'}, 96000, 'and the start sample');
-	is($seen[3]{'cmd'}, 'listen', 'listen stop sends the listen command');
-	is($seen[3]{'action'}, 'stop', 'with the scoped stop action');
+	# `available` opens with its own status probe, before the record.
+	is_deeply([ map { $_->{'cmd'} } @seen ], [qw(status record status stop listen quit)],
+		'each wrapper sends its own cmd, in order, after the availability probe');
+	is($seen[0]{'cmd'}, 'status', 'the availability probe asks for status');
+	is($seen[1]{'out'}, $out, 'record sends the output path');
+	is($seen[1]{'seconds'}, 10, 'and the length');
+	is($seen[1]{'start_at'}, 96000, 'and the start sample');
+	is($seen[4]{'cmd'}, 'listen', 'listen stop sends the listen command');
+	is($seen[4]{'action'}, 'stop', 'with the scoped stop action');
 
 	waitpid($pid, 0);
 	$server_pids[-1] = undef;
@@ -193,6 +195,12 @@ my %reply = (
 	is($answer->{'ok'}, 0, 'it answers ok false');
 	like($answer->{'error'}, qr/did not answer in time/, 'and names the timeout');
 	cmp_ok($elapsed, '<', 4, 'the read is bounded by the alarm');
+
+	# Availability is the same probe, not a bare connect: a listener that
+	# never answers is not an available engine, and does not die either.
+	my $avail = eval { JawnOS::Audio::Engine::audio_engine_available() };
+	is($@, '', 'availability against a silent engine does not die');
+	is($avail, 0, 'a silent listening socket is not available');
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);
@@ -1185,6 +1193,23 @@ sub run_sound_param {
 	is($answer->{ok}, 1, 'a busy first connection is retried');
 	is($answer->{state}, 'recording', 'and the retried command is the one that answers');
 	is(scalar logged_requests($log), 2, 'exactly two attempts reach the wire');
+}
+
+# --- a busy engine is available, on one probe --------------------------------
+# The availability probe uses the once-command path: a busy refusal proves
+# the engine is alive (the probe never ran), so it counts at once without
+# spending the busy-retry window on a second attempt.
+{
+	my ($path, $log, $pid) = start_mock(busy_once => 1, replies => \%reply);
+	local $ENV{JAWNOS_AUDIO_SOCKET} = $path;
+	my $avail = eval { JawnOS::Audio::Engine::audio_engine_available() };
+	is($@, '', 'availability against a busy engine does not die');
+	is($avail, 1, 'a busy refusal means a live engine is available');
+	is(scalar logged_requests($log), 1, 'on exactly one probe, with no busy retry');
+
+	JawnOS::Audio::Engine::audio_engine_quit();
+	waitpid($pid, 0);
+	$server_pids[-1] = undef;
 }
 
 done_testing();

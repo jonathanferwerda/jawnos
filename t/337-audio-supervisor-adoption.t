@@ -189,7 +189,18 @@ sub start_fake_engine {
 				close $client;
 				last;
 			}
-			print {$client} qq({"ok":true,"take":0,"state":"idle","backend":"$backend","device":"$device"}\n);
+			# A partial status line, held open: the probe must time out on it
+			# rather than wait forever for the rest of the line.
+			if ($opt{'partial'}) {
+				print {$client} qq({"ok":true,"take":0);
+				sleep 30;
+				close $client;
+				next;
+			}
+			# `pid` opts into the modern status spelling, in which the engine
+			# names itself; without it the reply is the old engine's.
+			my $pid_part = $opt{'pid'} ? qq(,"pid":$$) : '';
+			print {$client} qq({"ok":true,"take":0,"state":"idle","backend":"$backend","device":"$device"$pid_part}\n);
 			close $client;
 		}
 		close $listener;
@@ -758,6 +769,118 @@ ENGINE
 		'and the log shows the ladder, not a refusal');
 	like($text, qr/engine \Q$orphan\E is gone/, 'with the engine gone');
 	unlike($text, qr/not starting a second one/, 'and no refusal to spawn');
+}
+
+# --- an adopted engine running a replaced binary is quit, not adopted --------
+# The fake names its own pid in status. Its /proc/<pid>/exe is this test's
+# Perl, never the staged script the supervisor would spawn, so the inode
+# comparison reads it as a restaged engine: the supervisor must ask it to
+# quit and start the staged binary instead of adopting the replaced image.
+{
+	my $dir  = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	make_path("$home/.president");
+	local $ENV{HOME} = $home;
+	my $mark = "$dir/engine.pid";
+	local $ENV{AUDIO_TEST_ENGINE_MARK} = $mark;
+	local $ENV{JAWNOS_AUDIO_BINARY} = write_script("$dir/engine", <<'ENGINE');
+my $mark = $ENV{AUDIO_TEST_ENGINE_MARK} || '';
+open(my $fh, '>', $mark) or exit 7;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+
+	my $sockpath = "$dir/replaced.sock";
+	my $fake = start_fake_engine($sockpath, "$dir/fake.ready", pid => 1);
+	ok(wait_for(sub { -s "$dir/fake.ready" }, 5), 'the replaced fake engine is listening');
+	is(read_text("$dir/fake.ready"), "$fake\n", 'and names the pid its status will report');
+
+	my $status = "$home/.president/audio.json";
+	my $log    = "$dir/supervisor.log";
+	my $sup = start_supervisor(
+		log  => $log,
+		args => ['--backend', 'null', '--device', 'hw:1,0', '--socket', $sockpath],
+	);
+
+	my $s = wait_for(sub {
+		my $data = read_status($status);
+		return 0 unless $data && defined $data->{'pid'} && -s $mark;
+		return $data;
+	}, 15);
+	ok($s, 'a replaced-binary engine is not adopted: the supervisor starts its own')
+		or diag('status: ' . read_text($status) . ' log: ' . read_text($log));
+	ok($s && !$s->{'adopted'}, 'and the status file does not say adopted') if $s;
+	ok(wait_for(sub { reap_child($fake) }, 10),
+		'the replaced engine was asked to quit') or diag('log: ' . read_text($log));
+
+	my $engine_pid = read_text($mark);
+	$engine_pid =~ s/\s+//g;
+	push @children, 0 + $engine_pid if length $engine_pid;
+	is($s->{'pid'}, 0 + $engine_pid, 'the status file names the staged engine it started') if $s;
+
+	my $code = stop_supervisor($sup);
+	is($code, 0, 'the replaced-engine supervisor stops cleanly');
+	ok(!-e $status, 'and removes the status file');
+	ok($engine_pid && !kill(0, 0 + $engine_pid), 'its staged child is gone with it');
+
+	my $text = read_text($log);
+	like($text, qr/runs a replaced binary/,
+		'and the log says the engine ran a replaced binary');
+	like($text, qr/asking it to quit and starting the staged one/,
+		'and that it was quit for the staged one');
+	unlike($text, qr/adopting the engine already serving/,
+		'and never adopted the replaced engine');
+}
+
+# --- a partial-line status answer times out instead of hanging the probe -----
+# The fake sends half a status line and holds the connection open. The old
+# one-can_read-then-readline probe waited for the rest of that line for
+# ever; the bounded read must fail the probe, clear the way and spawn.
+{
+	my $dir  = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	make_path("$home/.president");
+	local $ENV{HOME} = $home;
+	my $mark = "$dir/engine.pid";
+	local $ENV{AUDIO_TEST_ENGINE_MARK} = $mark;
+	local $ENV{JAWNOS_AUDIO_BINARY} = write_script("$dir/engine", <<'ENGINE');
+my $mark = $ENV{AUDIO_TEST_ENGINE_MARK} || '';
+open(my $fh, '>', $mark) or exit 7;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+
+	my $sockpath = "$dir/partial.sock";
+	my $fake = start_fake_engine($sockpath, "$dir/fake.ready", partial => 1);
+	ok(wait_for(sub { -s "$dir/fake.ready" }, 5), 'the partial-line fake engine is listening');
+
+	my $status = "$home/.president/audio.json";
+	my $sup = start_supervisor(
+		log  => "$dir/supervisor.log",
+		args => ['--backend', 'null', '--socket', $sockpath],
+	);
+
+	my $s = wait_for(sub {
+		my $data = read_status($status);
+		return 0 unless $data && defined $data->{'pid'} && -s $mark;
+		return $data;
+	}, 15);
+	ok($s, 'a partial-line answer fails the probe and the supervisor starts its own')
+		or diag('status: ' . read_text($status) . ' log: ' . read_text("$dir/supervisor.log"));
+	ok($s && !$s->{'adopted'}, 'and nothing was adopted from the partial answer') if $s;
+
+	my $engine_pid = read_text($mark);
+	$engine_pid =~ s/\s+//g;
+	push @children, 0 + $engine_pid if length $engine_pid;
+
+	my $code = stop_supervisor($sup);
+	is($code, 0, 'the partial-line supervisor stops cleanly');
+	ok($engine_pid && !kill(0, 0 + $engine_pid), 'its engine child is gone with it');
+
+	kill 'KILL', $fake;
+	waitpid($fake, 0);
 }
 
 # --- a process this supervisor cannot identify is left alone -----------------

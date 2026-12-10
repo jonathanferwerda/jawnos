@@ -334,6 +334,45 @@ SH
 	is( $status, 0, '--if-stale builds after an engine source changes' ) or diag( $stdout . $stderr );
 	like( $stdout, qr/^built: /m, 'and reports the new build' );
 	isnt( ( stat $out )[1], $first, 'and stages a new binary' );
+
+	# The binary links the path crates, so a pull touching only one of them
+	# must not read as fresh either. Reset every known source to the past,
+	# establish a fresh baseline with both crates present, then touch each
+	# crate in turn.
+	utime( time - 100, time - 100, "$dir/engine/src/lib.rs" ) or die "utime: $!";
+	make_path( "$dir/engine/crates/jawn-synth/src", "$dir/engine/crates/jawn-drums/src" );
+	for my $crate ( qw(jawn-synth jawn-drums) ) {
+		open( my $cfh, '>', "$dir/engine/crates/$crate/src/lib.rs" ) or die $!;
+		print {$cfh} "pub fn fixture() {}\n";
+		close $cfh;
+		utime( time - 100, time - 100, "$dir/engine/crates/$crate/src/lib.rs" )
+			or die "utime crate: $!";
+	}
+	$first = ( stat $out )[1];
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale accepts the binary with both path crates old' )
+		or diag( $stdout . $stderr );
+	like( $stdout, qr/^fresh: /m, 'and says fresh: with an untouched synth crate' );
+	is( ( stat $out )[1], $first, 'and leaves the same binary in place' );
+
+	utime( $future, $future, "$dir/engine/crates/jawn-synth/src/lib.rs" )
+		or die "utime synth: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale builds after a jawn-synth source changes' )
+		or diag( $stdout . $stderr );
+	like( $stdout, qr/^built: /m, 'and reports the synth-triggered build' );
+	isnt( ( stat $out )[1], $first, 'and stages a new binary for the synth change' );
+
+	utime( time - 100, time - 100, "$dir/engine/crates/jawn-synth/src/lib.rs" )
+		or die "utime synth reset: $!";
+	$first = ( stat $out )[1];
+	utime( $future, $future, "$dir/engine/crates/jawn-drums/src/lib.rs" )
+		or die "utime drums: $!";
+	( $status, $stdout, $stderr ) = run_in( $dir, '--if-stale' );
+	is( $status, 0, '--if-stale builds after a jawn-drums source changes' )
+		or diag( $stdout . $stderr );
+	like( $stdout, qr/^built: /m, 'and reports the drums-triggered build' );
+	isnt( ( stat $out )[1], $first, 'and stages a new binary for the drums change' );
 }
 
 # --- a requested sherpa is staged with its libraries, or fails loudly -------

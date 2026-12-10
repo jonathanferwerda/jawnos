@@ -280,6 +280,105 @@ sub git_watcher_check {
 	# once when sudo needs no password; otherwise left as a request the manager
 	# puts to a person after the restart.
 	&subs::install_system_dependencies('.');
+	# Restage one staged engine binary, bounded and loud about failure. The
+	# build runs in its own session with stdout and stderr merged into a
+	# pipe; the pipe is drained until EOF or a generous deadline (900s,
+	# JAWNOS_GIT_RESTAGE_TIMEOUT to override), when the whole process group
+	# is killed so a wedged cargo cannot freeze the pull nor orphan itself
+	# onto the pipe. A `built:`/`fresh:` line is logged exactly as before;
+	# a failed or timed-out build logs its exit status and the tail of its
+	# output through the same logfile, instead of the pull restarting onto
+	# the old binary in silence. An anonymous sub, so the domain loader's
+	# name map is untouched.
+	my $restage_engine = sub {
+		my ($label, @cmd) = @_;
+		my $timeout = (defined $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'}
+			&& $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} =~ /\A[1-9][0-9]*\z/)
+			? $ENV{'JAWNOS_GIT_RESTAGE_TIMEOUT'} : 900;
+		pipe(my $restage_r, my $restage_w) or return;
+		my $restage_pid = fork();
+		return unless defined $restage_pid;
+		if (!$restage_pid) {
+			close $restage_r;
+			eval { POSIX::setsid() };
+			open(STDOUT, '>&', $restage_w) or POSIX::_exit(127);
+			open(STDERR, '>&', $restage_w) or POSIX::_exit(127);
+			close $restage_w;
+			exec @cmd or POSIX::_exit(127);
+		}
+		close $restage_w;
+		require IO::Select;
+		my $select   = IO::Select->new($restage_r);
+		my $buffer   = '';
+		my @out;
+		my $deadline = time + $timeout;
+		my $timed_out = 0;
+		while (1) {
+			my $remaining = $deadline - time;
+			if ($remaining <= 0) { $timed_out = 1; last }
+			my @ready = $select->can_read($remaining < 5 ? $remaining : 5);
+			next unless @ready;
+			my $chunk = '';
+			my $read  = sysread($restage_r, $chunk, 8192);
+			next unless defined $read;
+			last if $read == 0;
+			$buffer .= $chunk;
+			while ($buffer =~ s/\A(.*?)\n//s) {
+				push @out, $1;
+				shift @out if @out > 200;
+			}
+		}
+		push @out, $buffer if length $buffer;
+		close $restage_r;
+		my $status;
+		if ($timed_out) {
+			kill 'TERM', -$restage_pid, $restage_pid;
+			my $grace  = time + 5;
+			my $reaped = 0;
+			while (time < $grace) {
+				my $got = waitpid($restage_pid, POSIX::WNOHANG());
+				if ($got == $restage_pid) { $status = $?; $reaped = 1; last }
+				select undef, undef, undef, 0.05;
+			}
+			unless ($reaped) {
+				kill 'KILL', -$restage_pid, $restage_pid;
+				waitpid($restage_pid, 0);
+				$status = $?;
+			}
+		}
+		else {
+			waitpid($restage_pid, 0);
+			$status = $?;
+		}
+		my @tail_lines = grep { /\S/ } @out;
+		my @last_lines = @tail_lines > 3 ? @tail_lines[-3 .. -1] : @tail_lines;
+		my $tail = @tail_lines
+			? substr(join(' ', map { my $l = $_; $l =~ s/^\s+|\s+$//g; $l } @last_lines), 0, 400)
+			: '(no output)';
+		my $log_restage = sub {
+			my ($text) = @_;
+			return unless $subs::logfile;
+			if (open(my $fh, '>>', $subs::logfile)) {
+				print $fh &subs::rightNow() . " $label: $text\n";
+				close $fh;
+			}
+		};
+		if ($timed_out) {
+			$log_restage->("build failed (timed out after ${timeout}s, killed): $tail");
+			return;
+		}
+		if (!defined $status || $status != 0) {
+			my $why = defined $status && POSIX::WIFEXITED($status)
+				? 'exit ' . POSIX::WEXITSTATUS($status)
+				: defined $status && POSIX::WIFSIGNALED($status)
+					? 'signal ' . POSIX::WTERMSIG($status)
+					: "status $status";
+			$log_restage->("build failed ($why): $tail");
+			return;
+		}
+		my ($engine_line) = reverse grep { /^(?:built|fresh):/ } @out;
+		$log_restage->($engine_line) if defined $engine_line;
+	};
 	# The audio engine is a build artifact like the desktop install: a pull that
 	# changes engine/ must restage perl/audio/jawn-audio, or the restart below
 	# boots the old binary. Only machines that can use it (a sound card, or a
@@ -287,17 +386,7 @@ sub git_watcher_check {
 	# supervisor's own check is the fallback for a hand pull.
 	if ( ( -x './perl/audio/jawn-audio' || -e '/proc/asound/cards' )
 		&& -f './scripts/build_engine.pl' && -f './engine/Cargo.toml' ) {
-		my $engine_pid = open(my $engine_fh, '-|', $^X, './scripts/build_engine.pl', '--if-stale');
-		if ($engine_pid) {
-			my @engine_out = <$engine_fh>;
-			close $engine_fh;
-			my ($engine_line) = reverse grep { /^(?:built|fresh):/ } @engine_out;
-			if ($subs::logfile && defined $engine_line) {
-				open(my $fh, '>>', $subs::logfile);
-				print $fh &subs::rightNow() . " audio engine: $engine_line";
-				close $fh;
-			}
-		}
+		$restage_engine->('audio engine', $^X, './scripts/build_engine.pl', '--if-stale');
 	}
 	# The video engine is the same kind of build artifact, and optional in the
 	# same way: only a machine that already has a staged binary restages it, so
@@ -305,17 +394,7 @@ sub git_watcher_check {
 	# the crate did not move.
 	if ( -x './perl/video/jawn-video'
 		&& -f './scripts/build_video.pl' && -f './engine/Cargo.toml' ) {
-		my $video_pid = open(my $video_fh, '-|', $^X, './scripts/build_video.pl', '--if-stale');
-		if ($video_pid) {
-			my @video_out = <$video_fh>;
-			close $video_fh;
-			my ($video_line) = reverse grep { /^(?:built|fresh):/ } @video_out;
-			if ($subs::logfile && defined $video_line) {
-				open(my $fh, '>>', $subs::logfile);
-				print $fh &subs::rightNow() . " video engine: $video_line";
-				close $fh;
-			}
-		}
+		$restage_engine->('video engine', $^X, './scripts/build_video.pl', '--if-stale');
 	}
 	# The first page load after a pull used to pay for three things a browser does
 	# not need to wait on: the stylesheet/script gzip sidecars, the `?string=`

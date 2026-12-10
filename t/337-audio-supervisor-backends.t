@@ -1132,6 +1132,12 @@ like($audio_src, qr/ensure_engine_fresh\(\);[\s\S]*?unless \(-f \$binary/,
 	'before the missing-binary check, so the first run can build it');
 like($audio_src, qr/return if defined \$given\{'binary'\}[\s\S]*?JAWNOS_AUDIO_BINARY/,
 	'a hand-run supervisor never rebuilds a binary it was given');
+like($audio_src, qr/my \$BUILD_TIMEOUT\s+= 600;/,
+	'the engine build wait is bounded at 600 seconds');
+like($audio_src, qr/sub kill_build_child[\s\S]*?kill 'TERM', -\$pid, \$pid[\s\S]*?kill 'KILL', -\$pid, \$pid/,
+	'a wedged build child and its group get TERM then KILL');
+like($audio_src, qr/engine build did not finish[\s\S]*?\$\{BUILD_TIMEOUT\}s; killed it/,
+	'and the expiry is logged instead of freezing the supervisor');
 
 # An orphan the socket cannot reach is taken down by the same ladder as our own
 # child, and only after its identity is read again; a spawn it refuses is a

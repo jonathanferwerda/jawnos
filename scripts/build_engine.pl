@@ -18,9 +18,10 @@
 # --if-stale is what a pull and a supervisor start call: the staged binary is a
 # build artifact, and a tree that moved must not boot the previous engine. It
 # answers `fresh:` (exit 0) when the binary is at least as new as every file
-# that affects the binary (Cargo.toml, Cargo.lock and engine/src), and otherwise
-# builds exactly as a normal run does. tests do not affect the binary and are
-# not compared.
+# that affects the binary (Cargo.toml, Cargo.lock, build.rs, engine/src and
+# the path crates engine/crates/jawn-synth and jawn-drums it links), and
+# otherwise builds exactly as a normal run does. tests do not affect the
+# binary and are not compared.
 #
 # The default feature set is `alsa,jack`. A build that cannot find the headers
 # or library for one of them is not fatal: the script retries with no features,
@@ -150,7 +151,8 @@ sub newest_source_mtime {
 	my $newest = 0;
 	my @roots = grep { -e $_ }
 		( "$root/engine/Cargo.toml", "$root/engine/Cargo.lock",
-		  "$root/engine/build.rs", "$root/engine/src" );
+		  "$root/engine/build.rs", "$root/engine/src",
+		  "$root/engine/crates/jawn-synth", "$root/engine/crates/jawn-drums" );
 	foreach my $path (@roots) {
 		if ( -d $path ) {
 			File::Find::find(

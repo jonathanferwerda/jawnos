@@ -434,18 +434,18 @@ sub run_drums {
 	ok(!$reply->{'ok'}, 'a busy engine is still reported busy after the bounded wait');
 	like($reply->{'error'}, qr/already connected/, 'with the same refusal');
 	my @requests = logged_requests($log);
-	is(scalar @requests, 6, 'the busy reply is retried six times in total');
-	cmp_ok($elapsed, '>=', 0.1, 'the retries are spaced out, not immediate');
-	cmp_ok($elapsed, '<', 1.0, 'and the total wait is bounded well under a second');
+	is(scalar @requests, 20, 'the busy reply is retried twenty times in total');
+	cmp_ok($elapsed, '>=', 0.5, 'the retries are spaced out, not immediate');
+	cmp_ok($elapsed, '<', 2.0, 'and the total wait is bounded around a second');
 	stop_mock($pid);
 }
 
 {
 	my $engine_src = read_file("$root/lib/JawnOS/Audio/Engine.pm");
-	like($engine_src, qr/for my \$attempt \(1 \.\. 6\)/,
-		'the busy retry loop is pinned at six attempts');
-	like($engine_src, qr/select undef, undef, undef, 0\.025;/,
-		'and each retry waits about 25 ms');
+	like($engine_src, qr/for my \$attempt \(1 \.\. 20\)/,
+		'the busy retry loop is pinned at twenty attempts');
+	like($engine_src, qr/select undef, undef, undef, 0\.05;/,
+		'and each retry waits about 50 ms');
 }
 
 # --- a take plan keeps a bypassed insert object -----------------------------

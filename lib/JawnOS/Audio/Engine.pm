@@ -123,16 +123,21 @@ sub audio_engine_binary {
 	return File::Spec->catfile($root, 'perl', 'audio', 'jawn-audio');
 }
 
-# A live engine is a socket a connect reaches. A stale socket file left by a
-# crash is not available, and `-S` alone would call it one.
+# A live engine answers a `status` probe. A bare connect proves only that
+# something listens -- the supervisor makes the same point for its own probe --
+# and a stale socket file left by a crash, or a wedged listener, would pass
+# it. So availability is one status request through the once-command path
+# (no busy retry) with a one-second timeout: an ok answer is available, and
+# so is the busy refusal, because a busy engine is alive and its refusal
+# means the probe never ran. A timeout, a closed connection or any other
+# refusal is not available. The `{ ok, error }` never-die contract holds:
+# every failure above is read as a plain 0.
 sub audio_engine_available {
-	my $path = audio_engine_socket();
-	return 0 unless defined $path && length $path && -S $path;
-	require IO::Socket::UNIX;
-	my $socket = eval { IO::Socket::UNIX->new(Type => SOCK_STREAM, Peer => $path) };
-	return 0 unless $socket;
-	close $socket;
-	return 1;
+	my $reply = eval { _audio_engine_command_once({ cmd => 'status' }, 1) };
+	return 0 unless ref $reply eq 'HASH';
+	return 1 if $reply->{ok};
+	return 1 if ($reply->{error} // '') eq 'a client is already connected';
+	return 0;
 }
 
 # One request, one reply. The reply is whatever the engine wrote as one JSON
@@ -141,19 +146,22 @@ sub audio_engine_available {
 sub audio_engine_command {
 	my ($request, $timeout) = @_;
 	# The engine serves one client at a time and refuses a second connection
-	# before it reads the line. The command therefore never ran, so a short
-	# bounded retry is safe and keeps a poller from losing a turn to the
-	# previous client's close. A take can hold the engine longer than one round
-	# trip, so a status or transport poll waits about 150 ms before it reports
-	# busy; that one refusal is the only answer ever retried.
+	# before it reads the line. The command therefore never ran, so a bounded
+	# retry is safe and keeps a poller from losing a turn to the previous
+	# client's close. A long command (a transport start is issued with a
+	# 180-second timeout elsewhere) can hold the engine far longer than one
+	# round trip, so a status or transport poll waits about a second
+	# (20 attempts, 50 ms apart) before it reports busy; that one refusal is
+	# the only answer ever retried, because only it proves the command
+	# never ran.
 	my $reply;
-	for my $attempt (1 .. 6) {
+	for my $attempt (1 .. 20) {
 		$reply = _audio_engine_command_once($request, $timeout);
 		last unless ref $reply eq 'HASH'
 			&& !$reply->{ok}
 			&& ($reply->{error} // '') eq 'a client is already connected';
-		last if $attempt == 6;
-		select undef, undef, undef, 0.025;
+		last if $attempt == 20;
+		select undef, undef, undef, 0.05;
 	}
 	return $reply;
 }

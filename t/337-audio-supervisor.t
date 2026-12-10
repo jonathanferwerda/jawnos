@@ -429,12 +429,41 @@ PACTL
 	local $ENV{HOME} = $home;
 	my $mark = "$dir/engine.pid";
 	local $ENV{AUDIO_TEST_ENGINE_MARK} = $mark;
+	# The engine answers `status` on its socket, because --check now
+	# requires a status answer from our own child too (alive is not enough).
+	# It writes its mark only after binding, which is what the wait below
+	# synchronises on.
 	local $ENV{JAWNOS_AUDIO_BINARY} = write_script("$dir/alive-engine", <<'ENGINE');
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use JSON::PP ();
+my %arg;
+for (my $i = 0; $i < @ARGV; $i++) {
+	$arg{$ARGV[$i]} = $ARGV[$i + 1] if $ARGV[$i] =~ /^--/;
+}
+unlink $arg{'--socket'} if defined $arg{'--socket'} && -e $arg{'--socket'};
+my $listener = IO::Socket::UNIX->new(
+	Local => $arg{'--socket'}, Type => SOCK_STREAM, Listen => 5,
+) or exit 1;
 my $mark = $ENV{AUDIO_TEST_ENGINE_MARK} || '';
 open(my $fh, '>', $mark) or exit 7;
 print {$fh} "$$\n";
 close $fh;
-sleep 600;
+while (my $client = $listener->accept) {
+	$client->autoflush(1);
+	my $line = <$client>;
+	my $obj = eval { JSON::PP->new->decode($line) };
+	my $cmd = ref $obj eq 'HASH' ? ($obj->{'cmd'} // '') : '';
+	if ($cmd eq 'quit') {
+		print {$client} "{\"ok\":true}\n";
+		close $client;
+		last;
+	}
+	print {$client} "{\"ok\":true,\"take\":0,\"state\":\"idle\",\"backend\":\"null\",\"device\":\"hw:1,0\"}\n";
+	close $client;
+}
+close $listener;
+unlink $arg{'--socket'};
 ENGINE
 
 	# The environment disagrees with the flags on purpose: the flags must win.
@@ -473,7 +502,8 @@ ENGINE
 	ok(defined $s->{'started_at'}, 'the status file records when the supervisor started') if $s;
 
 	my ($check_code, $check_out, $check_err) = run_cli('--check');
-	is($check_code, 0, '--check is 0 while the child is alive') or diag($check_err);
+	is($check_code, 0, '--check is 0 while the child is alive and answering status')
+		or diag($check_err);
 
 	my ($status_code, $status_out, $status_err) = run_cli('--status');
 	is($status_code, 0, '--status exits 0') or diag($status_err);
@@ -488,6 +518,50 @@ ENGINE
 
 	my ($after_code) = run_cli('--check');
 	is($after_code, 1, '--check is 1 once the supervisor has stopped');
+}
+
+# --- a wedged own child fails --check even though it is alive ----------------
+# The child runs but never binds or answers its socket: pid_alive alone used
+# to pass this, so --check now also demands a status answer.
+{
+	my $dir  = tempdir(CLEANUP => 1);
+	my $home = "$dir/home";
+	make_path("$home/.president");
+	local $ENV{HOME} = $home;
+	my $mark = "$dir/engine.pid";
+	local $ENV{AUDIO_TEST_ENGINE_MARK} = $mark;
+	local $ENV{JAWNOS_AUDIO_BINARY} = write_script("$dir/wedged-engine", <<'ENGINE');
+my $mark = $ENV{AUDIO_TEST_ENGINE_MARK} || '';
+open(my $fh, '>', $mark) or exit 7;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+
+	my $status = "$home/.president/audio.json";
+	my $sup = start_supervisor(
+		log  => "$dir/supervisor.log",
+		args => ['--backend', 'null', '--socket', "$dir/wedged.sock"],
+	);
+	my $s = wait_for(sub {
+		my $data = read_status($status);
+		return 0 unless $data && $data->{'pid'};
+		return -s $mark ? $data : 0;
+	}, 10);
+	ok($s, 'the supervisor started the wedged engine');
+	my $engine_pid = read_text($mark);
+	$engine_pid =~ s/\s+//g;
+	push @children, 0 + $engine_pid if length $engine_pid;
+	ok($engine_pid && kill(0, 0 + $engine_pid), 'and the wedged child really is alive') if $s;
+
+	my ($check_code, undef, $check_err) = run_cli('--check');
+	is($check_code, 1, '--check is 1 while our own child is alive but never answers status')
+		or diag($check_err);
+
+	my $code = stop_supervisor($sup);
+	is($code, 0, 'the wedged-child supervisor still stops cleanly');
+	ok(!-e $status, 'and removes the status file');
+	ok($engine_pid && !kill(0, 0 + $engine_pid), 'the wedged child is gone with it');
 }
 
 # --- a second supervisor refuses the lock and leaves the first alone ---------

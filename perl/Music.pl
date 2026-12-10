@@ -84,7 +84,41 @@ if ($music_engine_ready) { $playable_suffix{$_} = 1 for qw/avi mpg mpeg mkv/; }
 if ($music_engine_ready) { $playable_suffix{$_} = 1 for qw/ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob/; }
 my %cover_suffix = map { $_ => 1 } qw/jpg png/;
 
+# The gate above is load-time only, and a worker lives for a long time:
+# autobuilding the video engine after this worker loaded must list its
+# containers without a recycle, and deleting the binary must unlist them.
+# So the predicate is re-read whenever the staged binary's identity changes.
+# The cache key is its path plus dev/ino/size/mtime from stat (a missing
+# binary is its own key), with PATH alongside because readiness also needs
+# ffmpeg/ffprobe there. An unchanged key costs one stat per lookup and keeps
+# the suffix set exactly as the load-time gate left it.
+my $music_engine_ready_key;
+sub music_engine_ready_now {
+	my $binary = 'perl/video/jawn-video';
+	my @st = stat($binary);
+	my $key = @st
+		? join(':', $binary, @st[0], @st[1], @st[7], @st[9], ($ENV{'PATH'} // ''))
+		: join(':', $binary, 'missing', ($ENV{'PATH'} // ''));
+	return $music_engine_ready
+		if defined $music_engine_ready_key && $music_engine_ready_key eq $key;
+	$music_engine_ready_key = $key;
+	$music_engine_ready = &music_video_engine_ready() ? 1 : 0;
+	if ($music_engine_ready) {
+		$playable_suffix{$_} = 1 for qw/avi mpg mpeg mkv/;
+		$playable_suffix{$_} = 1 for qw/ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob/;
+	}
+	else {
+		delete $playable_suffix{$_}
+			for qw/avi mpg mpeg mkv ts m2ts mts 3gp 3g2 ogv flv asf qt m2v vob/;
+	}
+	return $music_engine_ready;
+}
+
 sub playable_name($name) {
+	# Refresh the load-time gate when the staged binary changed. The guard
+	# keeps this body usable on its own (a probe that lifts it verbatim has
+	# no refresh helper beside it and installs its own suffix set instead).
+	music_engine_ready_now() if defined &music_engine_ready_now;
 	return 0 unless defined $name && !ref $name;
 	my $ext = ($name =~ /\.([A-Za-z0-9]+)\z/) ? lc $1 : '';
 	return 0 unless length $ext;

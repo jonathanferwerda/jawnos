@@ -23,8 +23,12 @@
 #            speaks this protocol and is healthy. The status file then names no
 #            child pid and says adopted true, and the socket is polled. The
 #            supervisor spawns its own engine only once the adopted one stops
-#            answering. A socket file with nothing behind it is a stale crash
-#            remnant: it is removed and an engine is started as usual.
+#            answering. The one exception: a status that names a pid whose
+#            /proc/<pid>/exe is no longer the staged binary (a restage swapped
+#            it) -- that engine is asked to quit and the staged one started
+#            instead of adopting the replaced image. A socket file with
+#            nothing behind it is a stale crash remnant: it is removed and an
+#            engine is started as usual.
 #   orphan   a socket that does not answer can still have an older or wedged
 #            engine behind it. Before spawning, /proc/<pid>/cmdline is scanned
 #            for this binary with `--serve` on this socket. Such a process is
@@ -78,7 +82,20 @@ my $STOP_GRACE     = 5;
 my $POLL           = 0.25;
 # A live engine answers in microseconds; one second is long enough to tell a
 # healthy engine from a wedged one without making a crash take long to notice.
+# It bounds the connect. A reply already arriving (above all a `quit`, which
+# the engine answers only after its threads have stopped) gets the read
+# deadline below, so a partial line from a wedged peer fails instead of
+# holding this supervisor for ever.
 my $PROBE_TIMEOUT  = 1;
+my $READ_TIMEOUT   = 5;
+# How long one engine build (`build_engine.pl --if-stale`, run from
+# `ensure_engine_fresh`) may run before its child is killed. A real cargo
+# build is minutes, not seconds; the bound only exists so a wedged build
+# cannot freeze the supervisor. JAWNOS_AUDIO_BUILD_TIMEOUT overrides it.
+my $BUILD_TIMEOUT  = 600;
+$BUILD_TIMEOUT = $ENV{'JAWNOS_AUDIO_BUILD_TIMEOUT'}
+	if defined $ENV{'JAWNOS_AUDIO_BUILD_TIMEOUT'}
+		&& $ENV{'JAWNOS_AUDIO_BUILD_TIMEOUT'} =~ /\A[1-9][0-9]*\z/;
 my $ADOPT_POLL     = 1;
 # How long a supervisor waits for an engine it found but did not start to leave
 # before deciding it cannot safely spawn a second one.
@@ -254,16 +271,41 @@ sub engine_command {
 		return undef;
 	}
 
-	my $reply;
-	my $select = IO::Select->new($socket);
-	if ($select->can_read($PROBE_TIMEOUT)) {
-		local $/ = "\n";
-		$reply = <$socket>;
+	# Accumulate until the newline, EOF or the read deadline. One can_read
+	# followed by a blocking readline would wait for ever on a peer that
+	# sends part of a line and then wedges, which is exactly the engine this
+	# probe exists to distrust. Chunks are accumulated without any line-size
+	# assumption, and a timeout is a failed command even when the bytes so
+	# far happen to parse: only a newline or EOF completes a reply.
+	my $buffer    = '';
+	my $complete  = 0;
+	my $select    = IO::Select->new($socket);
+	my $deadline  = time + ($READ_TIMEOUT > 0 ? $READ_TIMEOUT : 5);
+	while (1) {
+		my $remaining = $deadline - time;
+		last if $remaining <= 0;
+		my @ready = $select->can_read($remaining);
+		last unless @ready;
+		my $chunk = '';
+		my $read  = sysread($socket, $chunk, 8192);
+		if (!defined $read) {
+			last;
+		}
+		if ($read == 0) {
+			$complete = 1 if length $buffer;
+			last;
+		}
+		$buffer .= $chunk;
+		if ($buffer =~ /\n/) {
+			$complete = 1;
+			last;
+		}
 	}
 	close $socket;
-	return undef unless defined $reply && length $reply;
+	return undef unless $complete && length $buffer;
+	$buffer =~ s/\n.*\z//s;
 
-	my $data = eval { JSON::PP->new->decode($reply) };
+	my $data = eval { JSON::PP->new->decode($buffer) };
 	return ref $data eq 'HASH' ? $data : undef;
 }
 
@@ -275,6 +317,41 @@ sub engine_answers {
 	my $reply = engine_command($path, { cmd => 'status' });
 	return 0 unless $reply && $reply->{'ok'};
 	return $reply;
+}
+
+# True when the engine behind a status reply is not running the staged file:
+# its executable link reads as "<path> (deleted)" after a restage, or
+# resolves to another inode. This is the video supervisor's
+# `adopted_engine_is_stale`, adapted: the audio engine reports its own pid in
+# status, so no socket-owner lookup is needed. A reply with no pid (an older
+# engine) is adopted exactly as before, and a machine with no staged binary
+# keeps the running engine rather than kill the only one it has. Off Linux
+# there is no /proc/<pid>/exe to judge by, so nothing is ever stale there.
+sub adopted_engine_is_stale {
+	my ($pid, $engine_binary) = @_;
+	return 0 unless defined $pid && !ref $pid && $pid =~ /\A[0-9]+\z/;
+	return 0 unless $^O eq 'linux';
+	my $staged = abs_path($engine_binary);
+	return 0 unless defined $staged && -e $staged;
+	my $exe = readlink("/proc/$pid/exe");
+	return 1 unless defined $exe && length $exe;
+	return 1 if $exe =~ / \(deleted\)\z/;
+	my @running = stat($exe);
+	my @disk    = stat($staged);
+	return 1 unless @running && @disk;
+	return ($running[0] == $disk[0] && $running[1] == $disk[1]) ? 0 : 1;
+}
+
+# Quit an adopted engine that runs a replaced binary, through the same clean
+# path an orphan gets: ask over the socket first, then the `/proc` identity
+# scan and TERM/KILL ladder in `clear_orphans`. Returns what `clear_orphans`
+# returns; a 0 means the engine would not leave and no second one may start.
+sub quit_stale_engine {
+	my ($pid, $path, $engine_binary) = @_;
+	print "audio supervisor: the engine on $path runs a replaced binary"
+		. " (pid $pid); asking it to quit and starting the staged one\n";
+	engine_command($path, { cmd => 'quit' });
+	return clear_orphans($path, $engine_binary);
 }
 
 # --- command line -------------------------------------------------------------
@@ -452,13 +529,17 @@ if ($mode eq 'check') {
 	my $data = read_status() or exit 1;
 	# The supervisor must be the one that wrote the file. An adopted engine has
 	# no child pid, so liveness there is the socket's answer rather than a kill.
+	# Our own child gets the same rule: alive is not enough, because a
+	# wedged-but-alive engine passes a bare kill check while saying nothing.
+	# Both branches therefore require a successful status probe.
 	exit 1 unless pid_alive($data->{'supervisor_pid'});
+	my $path = $data->{'socket'};
+	$path = $socket unless defined $path && length $path;
 	if ($data->{'adopted'}) {
-		my $path = $data->{'socket'};
-		$path = $socket unless defined $path && length $path;
 		exit(engine_answers($path) ? 0 : 1);
 	}
-	exit(pid_alive($data->{'pid'}) ? 0 : 1);
+	exit 1 unless pid_alive($data->{'pid'});
+	exit(engine_answers($path) ? 0 : 1);
 }
 
 # --- one supervisor per machine ----------------------------------------------
@@ -1261,6 +1342,25 @@ sub sync_system_mix {
 }
 
 my $engine_build_at = 0;
+
+# TERM then KILL a build child and its process group (the build script runs
+# in its own session, so cargo goes with it rather than orphaning onto the
+# pipe). Returns the raw wait status, or undef when there was no child.
+sub kill_build_child {
+	my ($pid) = @_;
+	return undef unless defined $pid && $pid =~ /\A[0-9]+\z/ && $pid > 0;
+	kill 'TERM', -$pid, $pid;
+	my $deadline = time + 5;
+	while (time < $deadline) {
+		my $got = waitpid($pid, POSIX::WNOHANG());
+		return $? if $got == $pid;
+		sleep 0.05;
+	}
+	kill 'KILL', -$pid, $pid;
+	waitpid($pid, 0);
+	return $?;
+}
+
 sub ensure_engine_fresh {
 	# The staged binary is a build artifact. A pull can change engine/ without
 	# restaging it, so the supervisor asks the one build script whether the
@@ -1275,13 +1375,59 @@ sub ensure_engine_fresh {
 	# step. A real engine change is noticed within a minute.
 	return if $engine_build_at && time - $engine_build_at < 60;
 	$engine_build_at = time;
-	my $pid = open(my $fh, '-|', $^X, $script, '--if-stale');
-	return unless $pid;
-	my $summary = '';
-	while (my $line = <$fh>) {
-		$summary = $line if $line =~ /^(?:fresh|built):/;
+	# Read the build to EOF, but bounded: a wedged cargo must not freeze the
+	# supervisor, and a TERM while the build runs is honoured between polls
+	# (the select sleeps at most a second at a time). The child leads its own
+	# process group so the kill above takes cargo with the script.
+	pipe(my $build_r, my $build_w) or return;
+	my $pid = fork();
+	return unless defined $pid;
+	if (!$pid) {
+		close $build_r;
+		eval { POSIX::setsid() };
+		open(STDOUT, '>&', $build_w) or POSIX::_exit(127);
+		close $build_w;
+		exec $^X, $script, '--if-stale' or POSIX::_exit(127);
 	}
-	close $fh;
+	close $build_w;
+	require IO::Select;
+	my $select   = IO::Select->new($build_r);
+	my $buffer   = '';
+	my $summary  = '';
+	my $deadline = time + $BUILD_TIMEOUT;
+	my $killed_for;
+	while (1) {
+		if ($stop) { $killed_for = 'stop'; last }
+		my $remaining = $deadline - time;
+		if ($remaining <= 0) { $killed_for = 'timeout'; last }
+		my @ready = $select->can_read($remaining < 1 ? $remaining : 1);
+		next unless @ready;
+		my $chunk = '';
+		my $read  = sysread($build_r, $chunk, 8192);
+		next unless defined $read;
+		last if $read == 0;
+		$buffer .= $chunk;
+		while ($buffer =~ s/\A(.*?)\n//s) {
+			my $line = $1;
+			$summary = $line if $line =~ /^(?:fresh|built):/;
+		}
+	}
+	if ($killed_for) {
+		kill_build_child($pid);
+		close $build_r;
+		if ($killed_for eq 'timeout') {
+			print STDERR "audio supervisor: the engine build did not finish"
+				. " within ${BUILD_TIMEOUT}s; killed it (pid $pid)\n";
+		}
+		else {
+			print STDERR "audio supervisor: stopped while the engine build"
+				. " was running; killed it (pid $pid)\n";
+		}
+		return;
+	}
+	$summary = $buffer if length $buffer && $buffer =~ /^(?:fresh|built):/;
+	close $build_r;
+	waitpid($pid, 0);
 	return unless $? == 0 && length $summary;
 	chomp $summary;
 	print "audio supervisor: engine $summary\n";
@@ -1671,34 +1817,60 @@ sub stop_supervisor {
 # serving. A stale file is the only thing removed here.
 if (-S $socket) {
 	if (my $engine = engine_answers($socket)) {
-		$adopted          = 1;
-		$adopted_since    = time;
-		$adopted_mismatch = 0;
-		$adopted_note     = undef;
-		# This engine's source was chosen by whatever started it, not by us.
-		$child_system_source = undef;
-		$next_probe       = time + $ADOPT_POLL;
-		my $engine_backend = $engine->{'backend'};
-		my $engine_device  = $engine->{'device'};
-		# An engine too old to report its configuration cannot be judged, so it
-		# is adopted exactly as before rather than accused of a mismatch.
-		# The device only matters when the engine actually opens one: a null-backend
-		# engine reports `device: "null"`, and comparing that with a configured
-		# `hw:1,0` would flag a mismatch that cannot matter.
-		my $device_differs = defined $engine_device && $engine_backend ne 'null'
-			&& $engine_device ne $device;
-		if (defined $engine_backend && defined $engine_device
-			&& ($engine_backend ne $backend || $device_differs)) {
-			$adopted_mismatch = 1;
-			$adopted_note = "adopted engine is backend $engine_backend on device $engine_device;"
-				. " this supervisor is configured for backend $backend on device $device";
-			print "audio supervisor: adopting the engine already serving $socket although it runs"
-				. " backend $engine_backend on device $engine_device, not the configured"
-				. " backend $backend on device $device\n";
+		my $engine_pid = $engine->{'pid'};
+		if (defined $engine_pid && adopted_engine_is_stale($engine_pid, $binary)) {
+			# The engine answers but runs a replaced binary: a restage swapped
+			# the staged file under it, and adopting it would keep the old
+			# engine for the life of this supervisor. Quit it through the
+			# clean path and fall through to spawning the staged one. An
+			# engine whose status carries no pid is too old to judge and is
+			# adopted exactly as before.
+			if (quit_stale_engine($engine_pid, $socket, $binary)) {
+				if (!-S $socket) {
+					print "audio supervisor: the socket $socket is free\n";
+				}
+				elsif (unlink $socket) {
+					print "audio supervisor: removed the stale socket $socket\n";
+				}
+				else {
+					print STDERR "audio supervisor: cannot remove the stale socket $socket: $!\n";
+				}
+			}
+			else {
+				print STDERR "audio supervisor: leaving $socket to the engine that would not quit;"
+					. " not starting a second one\n";
+			}
 		}
 		else {
-			print "audio supervisor: adopting the engine already serving $socket"
-				. " instead of starting a second one\n";
+			$adopted          = 1;
+			$adopted_since    = time;
+			$adopted_mismatch = 0;
+			$adopted_note     = undef;
+			# This engine's source was chosen by whatever started it, not by us.
+			$child_system_source = undef;
+			$next_probe       = time + $ADOPT_POLL;
+			my $engine_backend = $engine->{'backend'};
+			my $engine_device  = $engine->{'device'};
+			# An engine too old to report its configuration cannot be judged, so it
+			# is adopted exactly as before rather than accused of a mismatch.
+			# The device only matters when the engine actually opens one: a null-backend
+			# engine reports `device: "null"`, and comparing that with a configured
+			# `hw:1,0` would flag a mismatch that cannot matter.
+			my $device_differs = defined $engine_device && $engine_backend ne 'null'
+				&& $engine_device ne $device;
+			if (defined $engine_backend && defined $engine_device
+				&& ($engine_backend ne $backend || $device_differs)) {
+				$adopted_mismatch = 1;
+				$adopted_note = "adopted engine is backend $engine_backend on device $engine_device;"
+					. " this supervisor is configured for backend $backend on device $device";
+				print "audio supervisor: adopting the engine already serving $socket although it runs"
+					. " backend $engine_backend on device $engine_device, not the configured"
+					. " backend $backend on device $device\n";
+			}
+			else {
+				print "audio supervisor: adopting the engine already serving $socket"
+					. " instead of starting a second one\n";
+			}
 		}
 	}
 	elsif (clear_orphans($socket, $binary)) {
