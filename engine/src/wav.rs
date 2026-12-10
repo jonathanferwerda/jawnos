@@ -67,12 +67,40 @@ impl From<io::Error> for WavError {
     }
 }
 
-/// Quantise one `f32` sample to 16-bit PCM, clamping out-of-range input.
+/// Soft-ceiling knee for [`to_i16`]: −1 dBFS (`10^(-1/20)`).
+const SOFT_KNEE: f32 = 0.891_250_94;
+
+/// Quantise one `f32` sample to 16-bit PCM behind a gentle soft ceiling.
 ///
-/// `-1.0` maps to `-32767` rather than `i16::MIN`: `-32768` has no positive
+/// Below the knee (`SOFT_KNEE`, −1 dBFS) this is exactly the old conversion,
+/// bit-identical: `(sample * 32767).round()`. Above it the excess saturates
+/// smoothly toward full scale instead of hard-clipping:
+///
+/// `y = sign(x) * (T + (1 − T) · tanh((|x| − T) / (1 − T)))`
+///
+/// The curve is C1 at the knee (its slope there is 1, matching the linear
+/// section), it asymptotes at ±1.0 and never exceeds it, so a hot mix
+/// (unbounded sums, per-strip gain up to 4.0) degrades into soft saturation
+/// rather than square-wave clipping. Full-scale input therefore lands at
+/// ≈0.974 (−0.23 dB), not at the rails; only far-over input reaches them.
+/// `NaN` quantises to 0 (the old float→int cast behaviour); ±∞ saturates to
+/// ±`i16::MAX` through the formula's limit (`tanh(±∞) = ±1`).
+///
+/// Scaling stays by `i16::MAX` (32767), never 32768, so the negative peak
+/// approaches −32767 rather than `i16::MIN`: −32768 has no positive
 /// counterpart, and the asymmetry would put a one-LSB DC offset in every take.
 pub fn to_i16(sample: f32) -> i16 {
-    (sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
+    if sample.is_nan() {
+        return 0;
+    }
+    let magnitude = sample.abs();
+    let shaped = if magnitude <= SOFT_KNEE {
+        magnitude
+    } else {
+        SOFT_KNEE + (1.0 - SOFT_KNEE) * ((magnitude - SOFT_KNEE) / (1.0 - SOFT_KNEE)).tanh()
+    };
+    let signed = if sample < 0.0 { -shaped } else { shaped };
+    (signed * i16::MAX as f32).round() as i16
 }
 
 /// The 44-byte header for a take of `data_len` bytes.
@@ -440,8 +468,73 @@ mod tests {
             let written = i16::from_le_bytes([data[index * 2], data[index * 2 + 1]]);
             assert_eq!(written, to_i16(*expected), "sample {index}");
         }
-        assert_eq!(to_i16(2.0), i16::MAX, "clamped above full scale");
-        assert_eq!(to_i16(-2.0), -i16::MAX, "clamped below full scale");
+        // The soft knee's asymptote is full scale: at 2× the excess is so far
+        // into tanh saturation (≈1) that rounding still lands on the rail.
+        // (This replaced the old hard-clamp assertion at the same values.)
+        assert_eq!(to_i16(2.0), i16::MAX, "soft-saturated above full scale");
+        assert_eq!(to_i16(-2.0), -i16::MAX, "soft-saturated below full scale");
+    }
+
+    #[test]
+    fn below_the_knee_the_conversion_is_bit_identical_to_the_old_one() {
+        // (x * 32767).round(), with exact values: 0.5 * 32767 = 16383.5 rounds
+        // away from zero, and SOFT_KNEE * 32767 ≈ 29203.62 rounds to 29204.
+        assert_eq!(to_i16(0.0), 0);
+        assert_eq!(to_i16(0.5), 16_384);
+        assert_eq!(to_i16(-0.5), -16_384);
+        assert_eq!(to_i16(SOFT_KNEE), 29_204);
+        assert_eq!(to_i16(-SOFT_KNEE), -29_204);
+    }
+
+    #[test]
+    fn above_the_knee_the_curve_soft_saturates_and_never_exceeds_full_scale() {
+        // At exactly full scale the soft curve gives
+        // T + (1 − T)·tanh(1) ≈ 0.974079, i.e. 31917 — the old hard clip gave
+        // ±32767 here; a full-scale sine peak now lands ≈0.23 dB under the
+        // rail instead of flattening into a square wave. The curve is
+        // symmetric, so −1.0 gives −31917, not the old clip's −32767; the
+        // scaling asymmetry that survives is ×32767, never ×32768 / i16::MIN.
+        assert_eq!(to_i16(1.0), 31_917, "full scale through the soft knee");
+        assert_eq!(to_i16(-1.0), -31_917, "full scale through the soft knee");
+        assert!(to_i16(1.0) < i16::MAX);
+        // Monotonic non-decreasing across the knee, bounded by ±i16::MAX,
+        // for inputs far beyond a hot mix's reach and for ±∞.
+        let mut previous = i16::MIN;
+        for step in -80i32..=80 {
+            let value = to_i16(step as f32 / 20.0);
+            assert!(value >= previous, "not monotonic at step {step}");
+            assert!(i32::from(value).abs() <= i32::from(i16::MAX));
+            previous = value;
+        }
+        assert_eq!(to_i16(f32::INFINITY), i16::MAX);
+        assert_eq!(to_i16(f32::NEG_INFINITY), -i16::MAX);
+        assert_eq!(to_i16(4.0), i16::MAX, "4× asymptote reaches the rail");
+        assert_eq!(to_i16(-4.0), -i16::MAX);
+    }
+
+    #[test]
+    fn the_knee_is_continuous_with_the_linear_section() {
+        // Just above T the soft curve tracks the linear extrapolation to
+        // within 1 LSB (its slope at T is 1, so there is no kink to hear).
+        for delta in [0.0001f32, 0.001, 0.01] {
+            let x = SOFT_KNEE + delta;
+            let linear = (x * i16::MAX as f32).round() as i32;
+            let shaped = i32::from(to_i16(x));
+            assert!(
+                (shaped - linear).abs() <= 1,
+                "at T+{delta}: shaped {shaped}, linear {linear}"
+            );
+            let shaped_neg = i32::from(to_i16(-x));
+            assert!(
+                (shaped_neg + linear).abs() <= 1,
+                "at −(T+{delta}): shaped {shaped_neg}, linear {linear}"
+            );
+        }
+    }
+
+    #[test]
+    fn nan_quantises_to_zero_as_the_old_cast_did() {
+        assert_eq!(to_i16(f32::NAN), 0);
     }
 
     #[test]

@@ -437,12 +437,15 @@ mod tests {
         }
         assert!(control.is_streaming(), "the client was accepted");
 
+        // Drive below the soft knee (0.891…) so this wire-format test stays
+        // sample-exact: at ±1.0 the shared conversion now soft-saturates to
+        // ±31917 instead of the old hard clip's ±32767 (see wav::to_i16).
         control
             .producer()
-            .push(&[1.0f32, -1.0, 0.5, -0.5]);
+            .push(&[0.25f32, -0.25, 0.5, -0.5]);
         let bytes = read_exact(&mut client, 8);
-        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), i16::MAX);
-        assert_eq!(i16::from_le_bytes([bytes[2], bytes[3]]), -i16::MAX);
+        assert_eq!(i16::from_le_bytes([bytes[0], bytes[1]]), 8_192);
+        assert_eq!(i16::from_le_bytes([bytes[2], bytes[3]]), -8_192);
         assert_eq!(i16::from_le_bytes([bytes[4], bytes[5]]), 16_384);
         assert_eq!(i16::from_le_bytes([bytes[6], bytes[7]]), -16_384);
         assert!(control.frames() >= 2, "the monitor counted its frames");

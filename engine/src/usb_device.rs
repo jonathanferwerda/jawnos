@@ -3291,11 +3291,16 @@ mod tests {
         assert_eq!(left, crate::wav::to_i16(0.25), "frame 4, not frame 0, leads");
 
         let mut fifo = OutFifo::new(96, 96);
-        let short: Vec<f32> = (0..10).flat_map(|_| [1.0f32, 1.0]).collect();
+        // Drive at 0.5 (below the soft knee): this test is about underrun
+        // padding, not conversion — at 1.0 the shared conversion now
+        // soft-saturates to 31917 instead of the old hard clip's 32767
+        // (see wav::to_i16), which would couple the padding assertion to
+        // the knee's exact value.
+        let short: Vec<f32> = (0..10).flat_map(|_| [0.5f32, 0.5]).collect();
         fifo.push(&short);
         let mut packet = [0x7fu8; 48 * 4];
         assert_eq!(fifo.fill_packet(48, &mut packet), 10, "an underrun is short");
-        assert_eq!(i16::from_le_bytes([packet[9 * 4], packet[9 * 4 + 1]]), 32767);
+        assert_eq!(i16::from_le_bytes([packet[9 * 4], packet[9 * 4 + 1]]), 16_384);
         assert_eq!(packet[10 * 4], 0, "the rest is silence, not a stale tail");
         assert_eq!(packet[48 * 4 - 1], 0);
     }

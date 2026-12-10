@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5070 - audio: soft safety ceiling at the i16 boundary
 - v0.1.5069 - thejawn slice 7: persona-voiced greeting, house grounding, daily wardrobe, his room
 - v0.1.5068 - office: start the sheet edit after the trailing click, not before it
 - v0.1.5067 - guide: read the voices and bare-pick a voice without opening Configure

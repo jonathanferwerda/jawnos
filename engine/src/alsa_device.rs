@@ -20,6 +20,7 @@ use crate::monbus::Consumer;
 use crate::pipewire_guard::{
     awaiting_link, reopen_after_link_loss, PlaybackGuard, FEEDBACK_PREFIX,
 };
+use crate::wav::to_i16;
 
 /// A patch-cable loopback is the interface's stereo pair: the click leaves one
 /// output and comes back on one input, so the measurement is stereo by nature
@@ -112,10 +113,6 @@ fn open(
         buffer,
         channels: granted,
     })
-}
-
-fn to_i16(sample: f32) -> i16 {
-    (sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16
 }
 
 impl Stream {
