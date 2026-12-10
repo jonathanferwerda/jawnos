@@ -399,6 +399,8 @@ $(document).on('focus click', '.clock_alarm_app, .clock_timer_app', function () 
 
 $(document).on('input', '.clock_alarm_app, .clock_timer_app', function () {
 	$(this).attr('data-app', '');
+	// An emptied field has nothing to take off, so the cross goes with the text.
+	$(this).siblings('.clock_app_clear').toggle(!!($(this).val() || '').length);
 	if ($(this).hasClass('clock_alarm_app')) {
 		jawnosClockNfcVisibility($(this).closest('.clock_alarm'), jawnosClockState);
 	}
@@ -424,6 +426,22 @@ $(document).on('click', '.clock_app_choice', function () {
 	var label = $(this).attr('data-label') || $(this).find('.clock_app_choice_label').first().text();
 	if (!label) { label = $(this).find('span').last().text(); }
 	input.attr('data-app', app).attr('data-label', label || '').val(app ? label : '');
+	input.siblings('.clock_app_clear').toggle(app != '');
+	if (input.hasClass('clock_alarm_app')) {
+		jawnosClockNfcVisibility(input.closest('.clock_alarm'), jawnosClockState);
+	}
+	jawnosClockAppsHide();
+	input.trigger('change');
+});
+
+// The picker only ever adds a link. The cross beside the field takes one off,
+// and it saves through the same change event every other field uses.
+$(document).on('click', '.clock_app_clear', function (e) {
+	e.preventDefault();
+	e.stopPropagation();
+	var input = $(this).siblings('input').first();
+	input.attr('data-app', '').attr('data-label', '').val('');
+	$(this).hide();
 	if (input.hasClass('clock_alarm_app')) {
 		jawnosClockNfcVisibility(input.closest('.clock_alarm'), jawnosClockState);
 	}
@@ -525,7 +543,9 @@ function jawnosClockAlarmHtml(alarm, state) {
 	html += '<button type="button" class="clock_alarm_delete" hint="' + jawnosClockEsc(jawnosT('delete')) + '" aria-label="' + jawnosClockEsc(jawnosT('delete')) + '">✕</button>';
 	html += '</div>';
 	html += '<div class="clock_alarm_extra">';
-	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('link_appointment')) + '</span><div class="clock_app_picker"><input type="text" class="clock_alarm_app" autocomplete="off" data-app="' + jawnosClockEsc(alarm.app || '') + '" value="' + jawnosClockEsc(jawnosClockAppLabel(alarm.app)) + '" placeholder="' + jawnosClockEsc(jawnosT('no_appointment')) + '"><button type="button" class="clock_app_toggle" tabindex="-1" aria-label="' + jawnosClockEsc(jawnosT('link_appointment')) + '">▾</button></div></label>';
+	html += '<label class="clock_field"><span>' + jawnosClockEsc(jawnosT('link_appointment')) + '</span><div class="clock_app_picker"><input type="text" class="clock_alarm_app" autocomplete="off" data-app="' + jawnosClockEsc(alarm.app || '') + '" value="' + jawnosClockEsc(jawnosClockAppLabel(alarm.app)) + '" placeholder="' + jawnosClockEsc(jawnosT('no_appointment')) + '">';
+	html += '<button type="button" class="clock_app_clear" aria-label="' + jawnosClockEsc(jawnosT('Clear the linked appointment')) + '" hint="' + jawnosClockEsc(jawnosT('Clear the linked appointment')) + '"' + (alarm.app ? '' : ' style="display:none;"') + '>✕</button>';
+	html += '<button type="button" class="clock_app_toggle" tabindex="-1" aria-label="' + jawnosClockEsc(jawnosT('link_appointment')) + '">▾</button></div></label>';
 	var nfc_tags = (state && state.nfc_apps) || {};
 	var nfc_tag = (alarm.app && nfc_tags[alarm.app]) ? 1 : 0;
 	var nfc_on = alarm.nfc ? 1 : 0;

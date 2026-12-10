@@ -119,6 +119,7 @@
 	.clock_app_picker { position:relative; display:flex; align-items:center; gap:3px; }
 	.clock_app_picker input { flex:1 1 auto; }
 	.clock_app_toggle { flex:0 0 auto; font:inherit; font-size:11px; line-height:1; width:22px; height:22px; padding:0; cursor:var(--jawnos-cursor-pointer, pointer); color:inherit; border:1px solid var(--line); border-radius:5px; background:var(--panel); }
+	.clock_app_clear { flex:0 0 auto; font:inherit; font-size:11px; line-height:1; width:22px; height:22px; padding:0; cursor:var(--jawnos-cursor-pointer, pointer); color:#c94f4f; border:1px solid var(--line); border-radius:5px; background:var(--panel); }
 	#clock_app_menu { position:fixed; z-index:40000; display:none; max-height:280px; overflow-y:auto; min-width:220px; padding:4px;
 		border:1px solid var(--line); border-radius:calc(var(--jawnos-corner, 12px) * .45); background:var(--window, var(--panel)); box-shadow:0 8px 24px rgba(0,0,0,.28); }
 	#clock_app_menu.open { display:block; }

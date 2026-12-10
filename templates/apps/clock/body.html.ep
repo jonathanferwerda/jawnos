@@ -73,6 +73,7 @@
 								<span><%= &subs::lang('link_appointment') %></span>
 								<div class="clock_app_picker">
 									<input type="text" class="clock_alarm_app" autocomplete="off" data-app="<%= $alarm->{'app'} %>" value="<%= $alarm->{'app'} ? &subs::format_name($alarm->{'app'}) : '' %>" placeholder="<%= &subs::lang('no_appointment') %>">
+									<button type="button" class="clock_app_clear" aria-label="<%= &subs::ui('Clear the linked appointment') %>" hint="<%= &subs::ui('Clear the linked appointment') %>"<%= $alarm->{'app'} ? '' : ' style="display:none;"' %>>✕</button>
 									<button type="button" class="clock_app_toggle" tabindex="-1" aria-label="<%= &subs::lang('link_appointment') %>">▾</button>
 								</div>
 							</label>
