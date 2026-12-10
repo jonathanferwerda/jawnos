@@ -674,9 +674,23 @@ function thejawnCompanionUndodgeKeyboard() {
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return false; }
 	if (Math.abs(left - to.left) > 3 || Math.abs(top - to.top) > 3) { return false; }
+	var g = thejawnCompanionGlass(el);
+	var geometry = {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+		windows: thejawnCompanionWindows(),
+		controls: thejawnCompanionControls(true),
+		margin: thejawnCompanionAvoidMargin,
+		controlMargin: thejawnCompanionControlMargin
+	};
+	/* The keyboard was an interruption, not a new place: go back to the usual
+	   spot when it is clear, and only to the spot he left when it is not. */
+	var target = (thejawnCompanionHomeSpot
+		&& thejawnCompanionFreeSpot(thejawnCompanionHomeSpot, geometry)) || from;
 	el.addClass('thejawn_companion_moving');
-	thejawnCompanionPlace(el, from);
+	thejawnCompanionPlace(el, target);
 	thejawnCompanionSave(el);
+	thejawnCompanionReturnSpot = { left: target.left, top: target.top };
+	thejawnCompanionDisplaced = false;
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
 	return true;

@@ -12,7 +12,8 @@
 #            one when the desktop is full). Slice 15 adds the living desktop: a
 #            short conversational hello, a shake judged over a margin around him,
 #            idle acts suspended by hover, eyes that return when the pointer rests,
-#            and a visual-viewport step above a phone's soft keyboard. Plus the
+#            and a visual-viewport step above a phone's soft keyboard, returning
+#            to his usual spot when it closes. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
 #            a drop and returns to the most-used one whenever it is clear, even
@@ -119,6 +120,9 @@ like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the 
 like($companion, qr/^function thejawnCompanionDodgeKeyboard\s*\(/m, 'a phone text field moves him clear of the keyboard');
 like($companion, qr/^function thejawnCompanionTextInputFocused\s*\(/m, 'the dodge excludes the bubble input');
 like($companion, qr/thejawnCompanionUndodgeKeyboard/, 'he returns after the keyboard closes');
+my ($undodge) = $companion =~ /(function thejawnCompanionUndodgeKeyboard\b.*?\n\})/s;
+ok(defined $undodge, 'the keyboard-undodge function is readable');
+like($undodge, qr/thejawnCompanionHomeSpot/, 'the keyboard dodge returns to the home spot');
 like($companion, qr/focusin focusout/, 'input focus schedules the dodge');
 like($companion, qr/THEJAWN_COMPANION_SIZES_COMPACT/, 'a phone has a smaller size map');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
