@@ -19,7 +19,7 @@ roadmap remains the design, and this file records what is built.
   `POST /manager/stage/device/command` and `POST /manager/stage/delete`, with the
   page listing devices.
 - `GET /manager/stage/ir`, `POST /manager/stage/ir/{learn,save,send,delete}`,
-  `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste}`,
+  `GET /manager/stage/ir/codes`, `POST /manager/stage/ir/codes/{import,refresh,paste,setup}`,
   with the Remote pill's right-hand handset, online code library and Pico learn bench.
 - `t/744-stage-devices.t`, `t/745-stage-alias.t`, `t/747-stage-engine-driver.t`,
   `t/751-stage-dsp.t`, `t/752-stage-dsp-arming.t`, `t/774-stage-codes.t` and
@@ -292,6 +292,14 @@ fixed to them:
   page asks for a source row (uuid or curated id), never a URL, so a request
   cannot aim the house's HTTP client at another host. A failed fetch or an empty
   parse is a named error with no buttons.
+- `stage_code_skin($kind)` chooses the handset face from the source kind: TV,
+  projector or display -> `tv`; AC, heat pump, dehumidifier, climate or fan ->
+  `heatpump`; stereo, audio, amp or receiver -> `stereo`.
+- `stage_code_setup($data)` is the one-press path: the source's probable buttons
+  (the canonical set the handset draws), imported under a brand namespace
+  (`Toshiba Power`, `Sony Volume Up`) so two brands share one emitter, and the
+  device's `brand`, `skin` and merged `remotes` map saved through the device
+  store. The response carries `added`, `buttons`, `map`, `saved` and `errors`.
 
 An IRDB row is `functionname,protocol,device,subdevice,function`; a LIRC
 `<code>` carries `<decoding protocol="NEC" device=".." subdevice=".."
@@ -299,13 +307,20 @@ obc="..">`. Both parsers keep only NEC rows, use `device` (and a non-negative
 `subdevice`) as the address and `function`/`obc` as the command, and map the
 source's own button names onto the handset's names (`POWER`/`KEY_POWER` →
 `Power`, `VOLUME +`/`KEY_VOLUMEUP` → `Volume Up`, `ENTER` → `OK`, `EXIT` →
-`Back`, the cursor codes → `Up`/`Down`/`Left`/`Right`, digits unchanged). A
-button with no canonical match keeps a readable label and is still importable
-from the endpoint list.
+`Back`, the cursor codes → `Up`/`Down`/`Left`/`Right`, digits unchanged). The
+climate aliases cover `TEMP +`/`TEMP -` → `Temp Up`/`Temp Down`, `FAN SPEED` →
+`Fan`, `HUMIDITY +`/`-` → `Humidity Up`/`Humidity Down`, `SWING V` → `Swing`,
+`TIMER`, `TURBO`, `ECO` and `SLEEP`; `auto`/`heat`/`cool`/`dry` are modes, not
+the cycle key. A button with no canonical match keeps a readable label and is
+still importable from the endpoint list.
 
 `POST /manager/stage/ir/codes/import` takes an endpoint, a source key and an
 optional comma-separated `names` list (empty means the whole source) and saves
-each button as an ordinary named remote. The NEC sequence is built by
+each button as an ordinary named remote, under the source's own (canonical)
+names. `POST /manager/stage/ir/codes/setup` is the device-aware variant: it
+imports the probable set under a brand namespace and saves the device's
+`brand`/`skin`/`remotes`, so the same emitter can hold a Toshiba and a Sony set
+without one overwriting the other. The NEC sequence is built by
 `JawnOS::Stage::Remote::stage_ir_nec_seq`, the same frame the watch firmware
 sends, so a library code, a typed code-chart value and a learned capture all
 replay through the same send path. The endpoint must be a configured blaster:
@@ -506,6 +521,7 @@ and runs.
 | `/manager/stage/ir/codes/import` | POST | save chosen library buttons on a blaster (`endpoint`, `source`, optional `names`) |
 | `/manager/stage/ir/codes/refresh` | POST | record the public tree's model files for one brand (`brand`) |
 | `/manager/stage/ir/codes/paste` | POST | store a pasted LIRC XML/IRDB CSV file (`brand`, `kind`, `model`, `source`, `text`) |
+| `/manager/stage/ir/codes/setup` | POST | import a source's probable buttons under a brand namespace and save the device's brand/skin/remotes (`endpoint`, `source`, optional `device`, `names`) |
 
 The page lists each stored device's name, room, kind and capabilities, with
 Edit, Command and Delete controls, and says `No devices yet` when the registry is
@@ -560,6 +576,11 @@ input stay IR. The Remote pill's handset is drawn as a moulded television remote
 names, and the live `watch_polaroid` scene runs — `polaroid_ir` power
 (`assumed`, `Polaroid Power`) then `polaroid_tv` screen (`armed`), with the
 Table's `mvo` aliases on and the watch acking `ir_result ok:1` (2026-12-10).
+A live "Set up remote" of the Toshiba TV source on the watch imported 24 probable
+buttons as `Toshiba Power`, `Toshiba Volume Up` and so on, leaving the older
+`Power` and `Polaroid Power` in place (2026-12-10). The Sony TV tree is SIRC, so
+that source carries no NEC rows; the watch's library path is NEC/raw, and a
+non-NEC set (Sony SIRC, RC5/RC6) needs the Pico learn bench or a protocol slice.
 The next engine-shaped changes are PWM/light cues and another vendor adapter
 behind the same contract. The `stage_device` table and its delete/tombstone path have landed; the alias
 index and the IR driver do not need to move.
