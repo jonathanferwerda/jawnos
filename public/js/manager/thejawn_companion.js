@@ -20,11 +20,10 @@ var thejawnCompanionMovedPx = 0;
 var thejawnCompanionHomeMood = 'calm';
 var thejawnCompanionAreaRadius = 72;
 var thejawnCompanionAreaMax = 3;
+var thejawnCompanionWeekMs = 7 * 24 * 60 * 60 * 1000;
+var thejawnCompanionDropsMax = 60;
 var thejawnCompanionControlMargin = 4;
 var thejawnCompanionSuppressClickUntil = 0;
-var thejawnCompanionDisplaced = false;
-var thejawnCompanionReturnSpot = null;
-var thejawnCompanionHomeSpot = null;
 var thejawnCompanionAreas = [];
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
@@ -85,27 +84,61 @@ function thejawnCompanionSpotValid(spot) {
 		&& isFinite(Number(spot.left)) && isFinite(Number(spot.top)));
 }
 
-function thejawnCompanionAreasStored(raw) {
+/* One area, with only the drops inside the last week kept. A stored area
+   without a `drops` list is the old shape: its count is treated as that many
+   drops at its last time (or now, when it had no time at all). */
+function thejawnCompanionAreaNormalize(area, now, weekMs) {
+	if (!thejawnCompanionSpotValid(area)) { return null; }
+	var at = thejawnCompanionNum(now, Date.now());
+	var week = Math.max(1, thejawnCompanionNum(weekMs, thejawnCompanionWeekMs));
+	var cutoff = at - week;
+	var drops = [];
+	if (Array.isArray(area.drops)) {
+		for (var i = 0; i < area.drops.length; i++) {
+			var t = Number(area.drops[i]);
+			if (isFinite(t) && t >= cutoff) { drops.push(t); }
+		}
+	}
+	else {
+		var last = thejawnCompanionNum(area.last, 0);
+		var legacy = Math.max(0, Math.round(thejawnCompanionNum(area.count, 0)));
+		if (!last && legacy) { last = at; }
+		if (last >= cutoff) { for (var k = 0; k < legacy; k++) { drops.push(last); } }
+	}
+	drops.sort(function (a, b) { return a - b; });
+	if (drops.length > thejawnCompanionDropsMax) {
+		drops = drops.slice(drops.length - thejawnCompanionDropsMax);
+	}
+	return {
+		left: Math.round(Number(area.left)), top: Math.round(Number(area.top)),
+		drops: drops,
+		count: drops.length,
+		last: drops.length ? drops[drops.length - 1] : 0
+	};
+}
+
+function thejawnCompanionAreasStored(raw, now, weekMs) {
 	var data = raw;
 	if (typeof raw === 'string' && raw.length) {
 		try { data = JSON.parse(raw); } catch (e) { data = null; }
 	}
+	var at = thejawnCompanionNum(now, Date.now());
 	var areas = [], spot = null;
 	if (data && typeof data === 'object') {
 		if (Array.isArray(data.areas)) {
 			for (var i = 0; i < data.areas.length; i++) {
-				var a = data.areas[i];
-				if (!thejawnCompanionSpotValid(a)) { continue; }
-				areas.push({
-					left: Math.round(Number(a.left)), top: Math.round(Number(a.top)),
-					count: Math.max(0, thejawnCompanionNum(a.count, 0)),
-					last: Math.max(0, thejawnCompanionNum(a.last, 0))
-				});
+				var area = thejawnCompanionAreaNormalize(data.areas[i], at, weekMs);
+				if (area) { areas.push(area); }
 			}
 		}
 		if (thejawnCompanionSpotValid(data)) {
 			spot = { left: Math.round(Number(data.left)), top: Math.round(Number(data.top)) };
-			if (!areas.length) { areas.push({ left: spot.left, top: spot.top, count: 1, last: 0 }); }
+			if (!areas.length) {
+				var legacy = thejawnCompanionAreaNormalize(
+					{ left: spot.left, top: spot.top, count: 1, last: thejawnCompanionNum(data.last, at) },
+					at, weekMs);
+				if (legacy) { areas.push(legacy); }
+			}
 		}
 	}
 	areas.sort(function (a, b) {
@@ -117,38 +150,37 @@ function thejawnCompanionAreasStored(raw) {
 	return { areas: areas, spot: spot };
 }
 
-function thejawnCompanionRememberArea(areas, spot, now, radius, max) {
-	if (!thejawnCompanionSpotValid(spot)) {
-		return Array.isArray(areas) ? areas.slice() : [];
-	}
-	var limit = Math.max(1, thejawnCompanionNum(radius, thejawnCompanionAreaRadius));
-	var keep = Math.max(1, Math.round(thejawnCompanionNum(max, thejawnCompanionAreaMax)));
-	var at = { left: Math.round(Number(spot.left)), top: Math.round(Number(spot.top)) };
+function thejawnCompanionRememberArea(areas, spot, now, radius, max, weekMs) {
+	var at = thejawnCompanionNum(now, Date.now());
 	var list = [];
 	if (Array.isArray(areas)) {
 		for (var i = 0; i < areas.length; i++) {
-			var a = areas[i];
-			if (!thejawnCompanionSpotValid(a)) { continue; }
-			list.push({
-				left: Math.round(Number(a.left)), top: Math.round(Number(a.top)),
-				count: thejawnCompanionNum(a.count, 0),
-				last: thejawnCompanionNum(a.last, 0)
-			});
+			var area = thejawnCompanionAreaNormalize(areas[i], at, weekMs);
+			if (area) { list.push(area); }
 		}
 	}
+	if (!thejawnCompanionSpotValid(spot)) { return list; }
+	var limit = Math.max(1, thejawnCompanionNum(radius, thejawnCompanionAreaRadius));
+	var keep = Math.max(1, Math.round(thejawnCompanionNum(max, thejawnCompanionAreaMax)));
+	var point = { left: Math.round(Number(spot.left)), top: Math.round(Number(spot.top)) };
 	var best = -1, bestDistance = Infinity;
 	for (var j = 0; j < list.length; j++) {
-		var dx = list[j].left - at.left, dy = list[j].top - at.top;
+		var dx = list[j].left - point.left, dy = list[j].top - point.top;
 		var distance = Math.sqrt(dx * dx + dy * dy);
 		if (distance <= limit && distance < bestDistance) { best = j; bestDistance = distance; }
 	}
 	if (best >= 0) {
-		list[best].left = at.left;
-		list[best].top = at.top;
-		list[best].count = thejawnCompanionNum(list[best].count, 0) + 1;
-		list[best].last = thejawnCompanionNum(now, 0);
-	} else {
-		list.push({ left: at.left, top: at.top, count: 1, last: thejawnCompanionNum(now, 0) });
+		list[best].left = point.left;
+		list[best].top = point.top;
+		list[best].drops.push(at);
+		if (list[best].drops.length > thejawnCompanionDropsMax) {
+			list[best].drops = list[best].drops.slice(list[best].drops.length - thejawnCompanionDropsMax);
+		}
+		list[best].count = list[best].drops.length;
+		list[best].last = at;
+	}
+	else {
+		list.push({ left: point.left, top: point.top, drops: [at], count: 1, last: at });
 	}
 	list.sort(function (a, b) {
 		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
@@ -526,7 +558,7 @@ function thejawnCompanionPlace(el, pos) {
 
 function thejawnCompanionRestore(el) {
 	var raw = (typeof jawnosPanelSpotGet == 'function') ? jawnosPanelSpotGet('thejawn_companion') : null;
-	var stored = thejawnCompanionAreasStored(raw);
+	var stored = thejawnCompanionAreasStored(raw, Date.now(), thejawnCompanionWeekMs);
 	thejawnCompanionAreas = stored.areas;
 	var g = thejawnCompanionGlass(el);
 	var o = {
@@ -536,23 +568,15 @@ function thejawnCompanionRestore(el) {
 		margin: thejawnCompanionAvoidMargin,
 		controlMargin: thejawnCompanionControlMargin
 	};
-	/* The most-used spot is the home he wants to stand in; the clear-spot pick
-	   only decides where he starts when that home is covered. The avoidance step
-	   then moves him home as soon as it is clear, displaced or not. */
-	var best = thejawnCompanionAreaBest(thejawnCompanionAreas) || stored.spot;
-	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o) || best;
+	/* The most-used spot that is clear now; otherwise the most-used one anyway,
+	   and the avoidance step will move him aside until it clears. */
+	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o)
+		|| thejawnCompanionAreaBest(thejawnCompanionAreas)
+		|| stored.spot;
 	if (spot) {
-		var placed = thejawnCompanionPlace(el, spot);
-		thejawnCompanionHomeSpot = best
-			? { left: Math.round(Number(best.left)), top: Math.round(Number(best.top)) }
-			: { left: placed.left, top: placed.top };
-		thejawnCompanionReturnSpot = { left: placed.left, top: placed.top };
-		return placed;
+		return thejawnCompanionPlace(el, spot);
 	}
-	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
-	thejawnCompanionHomeSpot = { left: fallback.left, top: fallback.top };
-	thejawnCompanionReturnSpot = { left: fallback.left, top: fallback.top };
-	return fallback;
+	return thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
 }
 
 function thejawnCompanionSave(el) {
@@ -571,10 +595,7 @@ function thejawnCompanionRecordArea(el) {
 	if (!isFinite(left) || !isFinite(top)) { return; }
 	thejawnCompanionAreas = thejawnCompanionRememberArea(
 		thejawnCompanionAreas, { left: left, top: top }, Date.now(),
-		thejawnCompanionAreaRadius, thejawnCompanionAreaMax);
-	thejawnCompanionReturnSpot = { left: Math.round(left), top: Math.round(top) };
-	thejawnCompanionHomeSpot = { left: Math.round(left), top: Math.round(top) };
-	thejawnCompanionDisplaced = false;
+		thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
 	thejawnCompanionSave(el);
 }
 
@@ -682,15 +703,12 @@ function thejawnCompanionUndodgeKeyboard() {
 		margin: thejawnCompanionAvoidMargin,
 		controlMargin: thejawnCompanionControlMargin
 	};
-	/* The keyboard was an interruption, not a new place: go back to the usual
-	   spot when it is clear, and only to the spot he left when it is not. */
-	var target = (thejawnCompanionHomeSpot
-		&& thejawnCompanionFreeSpot(thejawnCompanionHomeSpot, geometry)) || from;
+	/* The keyboard was an interruption, not a new place: go to the highest-ranked
+	   usual spot that is clear, and only to the spot he left when none is. */
+	var target = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry) || from;
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, target);
 	thejawnCompanionSave(el);
-	thejawnCompanionReturnSpot = { left: target.left, top: target.top };
-	thejawnCompanionDisplaced = false;
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
 	return true;
@@ -1471,39 +1489,22 @@ function thejawnCompanionAvoid() {
 		margin: thejawnCompanionAvoidMargin, controlMargin: thejawnCompanionControlMargin
 	};
 	if (!blocked) {
-		var target = null;
-		if (thejawnCompanionHomeSpot
-			&& thejawnCompanionFreeSpot(thejawnCompanionHomeSpot, geometry)) {
-			target = thejawnCompanionHomeSpot;
-		}
-		else if (thejawnCompanionDisplaced) {
-			target = thejawnCompanionFreeSpot(thejawnCompanionReturnSpot, geometry)
-				|| thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
-		}
+		/* The ranking cascade: the highest-ranked usual spot that is clear wins,
+		   then the second, then the third; with none clear he stays where he is.
+		   When the first clears while he is in the second or third, this moves him
+		   up on the next tick. */
+		var target = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
 		if (!target) { return false; }
-		/* Already home (or at the clear fallback): nothing to do, and a displaced
-		   flag has served its purpose. */
 		if (isFinite(left) && isFinite(top)
 			&& Math.abs(target.left - left) < 2 && Math.abs(target.top - top) < 2) {
-			thejawnCompanionDisplaced = false;
-			thejawnCompanionReturnSpot = { left: Math.round(left), top: Math.round(top) };
 			return false;
 		}
 		el.addClass('thejawn_companion_moving');
 		thejawnCompanionPlace(el, target);
 		thejawnCompanionSave(el);
-		thejawnCompanionReturnSpot = { left: target.left, top: target.top };
-		thejawnCompanionDisplaced = false;
 		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 		setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
 		return true;
-	}
-	if (!thejawnCompanionDisplaced) {
-		thejawnCompanionDisplaced = true;
-		thejawnCompanionReturnSpot = {
-			left: Math.round(isFinite(left) ? left : rect.left),
-			top: Math.round(isFinite(top) ? top : rect.top)
-		};
 	}
 	var spot = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
@@ -1640,7 +1641,6 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionLastMoveAt = 0;
 		thejawnCompanionPointer = null;
 		thejawnCompanionJitter = 0;
-		thejawnCompanionDisplaced = false;
 		thejawnCompanionRestore(el);
 		thejawnCompanionRefreshAttentive();
 		thejawnCompanionNoteActivity();
@@ -1656,9 +1656,6 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionDodgeTimer = null;
 		thejawnCompanionDodgeFrom = null;
 		thejawnCompanionDodgeTo = null;
-		thejawnCompanionDisplaced = false;
-		thejawnCompanionReturnSpot = null;
-		thejawnCompanionHomeSpot = null;
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionControlsCache = { at: 0, boxes: [] };
 		var svg = el.find('svg')[0];

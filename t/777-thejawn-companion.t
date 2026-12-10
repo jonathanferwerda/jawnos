@@ -16,8 +16,9 @@
 #            to his usual spot when it closes. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
-#            a drop and returns to the most-used one whenever it is clear, even
-#            when he was not displaced, keeps clear of text, buttons and inputs
+#            a drop, ranked by the drops in the last week; the highest-ranked
+#            clear spot is the home, then the second and third, and he moves up
+#            when a higher one clears. It keeps clear of text, buttons and inputs
 #            where it can, and a drag never opens the bubble.
 
 use strict;
@@ -96,10 +97,8 @@ like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored us
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
 like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
-like($companion, qr/thejawnCompanionDisplaced/, 'a step aside is remembered for the return');
-like($companion, qr/thejawnCompanionHomeSpot/, 'the home spot is kept independently of a step aside');
-like($companion, qr/if \(thejawnCompanionHomeSpot\s*\n\s*&& thejawnCompanionFreeSpot\(thejawnCompanionHomeSpot, geometry\)\)/,
-	'a clear home is returned to even without a displacement');
+like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
+like($companion, qr/var target = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the highest clear usual spot is the target');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
@@ -122,7 +121,7 @@ like($companion, qr/^function thejawnCompanionTextInputFocused\s*\(/m, 'the dodg
 like($companion, qr/thejawnCompanionUndodgeKeyboard/, 'he returns after the keyboard closes');
 my ($undodge) = $companion =~ /(function thejawnCompanionUndodgeKeyboard\b.*?\n\})/s;
 ok(defined $undodge, 'the keyboard-undodge function is readable');
-like($undodge, qr/thejawnCompanionHomeSpot/, 'the keyboard dodge returns to the home spot');
+like($undodge, qr/thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\) \|\| from/, 'the keyboard dodge returns to the highest clear usual spot');
 like($companion, qr/focusin focusout/, 'input focus schedules the dodge');
 like($companion, qr/THEJAWN_COMPANION_SIZES_COMPACT/, 'a phone has a smaller size map');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
@@ -188,21 +187,40 @@ check(areas.length === 3, 'three usual spots are kept');
 areas = sandbox.thejawnCompanionRememberArea(areas, { left: 520, top: 220 }, 5000);
 check(areas.length === 3, 'a fourth spot still keeps only three');
 check(!areas.some(function (a) { return a.left === 700; }), 'the least-used, then oldest, spot falls off');
-var legacy = sandbox.thejawnCompanionAreasStored('{"left":12,"top":34}');
+var legacy = sandbox.thejawnCompanionAreasStored('{"left":12,"top":34}', 1000);
 check(legacy.areas.length === 1 && legacy.spot.left === 12, 'the old single spot reads as one usual spot');
 var many = sandbox.thejawnCompanionAreasStored(JSON.stringify({ areas: [
 	{ left: 3, top: 4, count: 1, last: 9 }, { left: 1, top: 2, count: 2, last: 5 }
-] }));
+] }), 10000);
 check(many.areas.length === 2 && many.areas[0].left === 1, 'the stored spots are kept most-used first');
 check(sandbox.thejawnCompanionAreasStored('not json').areas.length === 0, 'a broken value has no spots');
+/* only the last week counts */
+var week = 7 * 24 * 60 * 60 * 1000;
+var recent = [];
+recent = sandbox.thejawnCompanionRememberArea(recent, { left: 100, top: 100 }, 1000, 72, 3, week);
+recent = sandbox.thejawnCompanionRememberArea(recent, { left: 100, top: 100 }, 2000, 72, 3, week);
+check(recent[0].count === 2, 'two drops in the week count twice');
+recent = sandbox.thejawnCompanionRememberArea(recent, { left: 100, top: 100 }, 2000 + week + 1, 72, 3, week);
+check(recent[0].count === 1, 'a drop more than a week old no longer counts');
+var old = sandbox.thejawnCompanionAreasStored(JSON.stringify({ areas: [
+	{ left: 10, top: 10, drops: [1000, 2000] }, { left: 300, top: 300, drops: [9000] }
+] }), 9000 + week - 1, week);
+check(old.areas.length === 2, 'an expired area is still remembered as a fallback');
+check(old.areas[0].left === 300 && old.areas[0].count === 1, 'the area with a recent drop ranks first');
 var controlBox = { left: 100, top: 100, right: 180, bottom: 180 };
 check(sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, controls: [controlBox] }) === null,
 	'a control under the point makes it taken');
 var clear = sandbox.thejawnCompanionFreeSpot({ left: 300, top: 300 }, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, controls: [controlBox] });
 check(clear && clear.left === 300 && clear.top === 300, 'a clear point is returned clamped');
-var homeAreas = [ { left: 100, top: 100, count: 3, last: 3 }, { left: 300, top: 300, count: 1, last: 1 } ];
-var home = sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ { left: 80, top: 80, right: 200, bottom: 200 } ] });
-check(home && home.left === 300, 'the most-used spot that is clear wins the return');
+var homeAreas = [ { left: 100, top: 100, count: 3, last: 3 }, { left: 300, top: 300, count: 2, last: 2 }, { left: 500, top: 500, count: 1, last: 1 } ];
+var homeGeo = { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40 };
+check(sandbox.thejawnCompanionAreaHome(homeAreas, homeGeo).left === 100, 'the most-used clear spot wins the return');
+var firstBox = { left: 80, top: 80, right: 200, bottom: 200 };
+var secondBox = { left: 280, top: 280, right: 400, bottom: 400 };
+check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ firstBox ] }).left === 300,
+	'the second spot is used while the first is covered');
+check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ firstBox, secondBox ] }).left === 500,
+	'the third spot is used while the first two are covered');
 check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ { left: 0, top: 0, right: 800, bottom: 600 } ] }) === null,
 	'no clear usual spot means no return');
 
