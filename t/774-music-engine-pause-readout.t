@@ -56,8 +56,14 @@ like($js, qr/return !buffered \|\| buffered\.length === 0;/,
 	'and so is one whose buffer was dropped');
 like($js, qr/if \(action == 'pause' && !m\.anchored\) \{ return; \}/,
 	'a pause still waits for the anchor, but a resume reaches the engine');
-like($js, qr/if \(typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale\(\)\) \{\s*\n\s*musicVideoMseReconnect\(\);/s,
-	'the overlay play rebuilds a run that has no picture');
+like($js, qr/var stale = \(typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale\(\)\);/,
+	'the overlay play asks the stale test once');
+like($js, qr/if \(stale\) \{ musicVideoMseReconnect\(\); \}/,
+	'and rebuilds a run that has no picture');
+like($js, qr/if \(m\.anchoring \|\| m\.overlay\.seeking\) \{ return false; \}/,
+	'the anchor\'s own prime is not a stale picture');
+like($js, qr/if \(m\.anchoring\) \{ return; \}/,
+	'and its prime seek sends no engine seek');
 like($js, qr/if \(m\.awaiting \|\| m\.reconnect_timer\) \{ return; \}/,
 	'a reset\'s own pause does not clear the play intent');
 
@@ -84,6 +90,8 @@ SKIP: {
 		. "var unanchored = Object.assign({}, base, { anchored:false });\n"
 		. "var awaiting = Object.assign({}, base, { awaiting:true });\n"
 		. "var reconnecting = Object.assign({}, base, { reconnect_timer:1 });\n"
+		. "var anchoring = Object.assign({}, base, { anchoring:true });\n"
+		. "var seeking = Object.assign({}, base, { overlay:Object.assign({}, base.overlay, { seeking:true }) });\n"
 		. "var no_frame = Object.assign({}, base, { overlay:{ currentTime:12.5, readyState:1, buffered:{ length:1 } } });\n"
 		. "var no_buffer = Object.assign({}, base, { overlay:{ currentTime:12.5, readyState:3, buffered:{ length:0 } } });\n"
 		. "console.log(JSON.stringify({\n"
@@ -96,7 +104,9 @@ SKIP: {
 		. "\tstale_awaiting: stale(awaiting),\n"
 		. "\tstale_reconnecting: stale(reconnecting),\n"
 		. "\tstale_no_frame: stale(no_frame),\n"
-		. "\tstale_no_buffer: stale(no_buffer)\n"
+		. "\tstale_no_buffer: stale(no_buffer),\n"
+		. "\tstale_anchoring: stale(anchoring),\n"
+		. "\tstale_seeking: stale(seeking)\n"
 		. "}));\n";
 	my $dir = tempdir(CLEANUP => 1);
 	my $tmp = "$dir/pause-readout.js";
@@ -117,6 +127,8 @@ SKIP: {
 	ok(!$got->{'stale_reconnecting'}, 'nor one already reconnecting');
 	ok($got->{'stale_no_frame'}, 'an anchored run with no frame is stale');
 	ok($got->{'stale_no_buffer'}, 'and an empty buffer is stale');
+	ok(!$got->{'stale_anchoring'}, 'an anchor\'s own play is not stale');
+	ok(!$got->{'stale_seeking'}, 'nor a prime seek still in flight');
 }
 
 done_testing();

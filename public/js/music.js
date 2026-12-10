@@ -13184,6 +13184,10 @@ function musicVideoMseListen() {
 		var oh = {};
 		oh.seeking = function() {
 			if (!musicVideoPrimary() || !m.anchored) { return; }
+			// The anchor parks the element onto its buffered start; that prime is
+			// the engine's own placement, not the person seeking, so it must not
+			// send another engine seek.
+			if (m.anchoring) { return; }
 			musicVideoMseSeek();
 		};
 		oh.seeked = oh.seeking;
@@ -13195,9 +13199,11 @@ function musicVideoMseListen() {
 			// relay die while the client keeps the element, and a reset can leave it
 			// unanchored. The element's clock then runs over a black cover while the
 			// subtitles advance. Rebuild the run at the paused second instead.
-			if (typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale()) {
-				musicVideoMseReconnect();
-			}
+			var stale = (typeof musicVideoMsePictureStale == 'function' && musicVideoMsePictureStale());
+			// This play may be the anchor's own prime; it is settled now, so a later
+			// play is a real person action and must take the stale test again.
+			m.anchoring = false;
+			if (stale) { musicVideoMseReconnect(); }
 			else { musicVideoMseTransport('resume'); }
 			musicVideoPlayGlyph(true);
 			if (typeof musicVideoGraphAttach == 'function') { try { musicVideoGraphAttach(); } catch (e) {} }
@@ -14206,10 +14212,15 @@ function musicVideoMseMessage(raw) {
 // it unanchored; in both the overlay's clock may run on over a black cover
 // while the subtitles advance. A run still anchoring, or a reconnect already
 // in flight, is not stale: it is being rebuilt.
-function musicVideoMsePictureStale() {
+	function musicVideoMsePictureStale() {
 	var m = music_video_mse;
 	if (!m || !m.active || !m.overlay || !m.started) { return false; }
 	if (m.awaiting || m.reconnect_timer || !m.anchored) { return false; }
+	// The anchor's own prime parks the element and can drop readyState below
+	// HAVE_CURRENT_DATA for a moment. That is the run placing its first frame,
+	// not a dead picture; reconnecting here rebuilt the run at every anchor
+	// (a one-frame flash, then black, forever).
+	if (m.anchoring || m.overlay.seeking) { return false; }
 	if ((m.overlay.readyState || 0) < 2) { return true; }
 	var buffered = null;
 	try { buffered = m.overlay.buffered; } catch (e) { return true; }
