@@ -9,6 +9,7 @@ package subs;
 # docs/personality-roadmap.md (slice 4, "Affect and initiative").
 use strict;
 use warnings;
+use utf8;
 use JSON::PP ();
 
 my $THE_JAWN_MOOD_NEUTRAL_AROUSAL = 0.30;
@@ -267,6 +268,65 @@ sub the_jawn_mood_voice {
 		the_jawn_mood_voice_for($state);
 	};
 	return (defined $voice && length $voice) ? $voice : 'natural';
+}
+
+# The canned-speech tint: the deterministic registry replies (perl/gb speech
+# coderefs) never pass through a model, so their wording cannot carry the
+# persona block. This is the small deterministic substitute — a mood-coloured
+# tag appended to short, digit-free statements only, gated by the persona's
+# own axes, so a factual line ("Volume is 40 percent.") is never decorated and
+# a question is never answered with a flourish. Pure: opts carry the mood,
+# the axes and the rotation seed; the live wrapper reads the house state.
+my %the_jawn_speech_tags = (
+	pleased  => [ 'There we go.', 'Done and done.' ],
+	playful  => [ 'Easy.', 'There — done.', 'Nice and simple.' ],
+);
+
+sub the_jawn_speech_tint {
+	my ($text, $opts) = @_;
+	return $text unless defined $text && !ref $text && length $text;
+	return $text if length($text) > 140;
+	return $text if $text =~ /\d/;
+	return $text if $text =~ /\?\s*$/;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $mood = (defined $opts->{'mood'} && !ref $opts->{'mood'}) ? lc "$opts->{'mood'}" : '';
+	my $tags = $the_jawn_speech_tags{$mood};
+	return $text unless $tags;
+	my $gate_axis = $mood eq 'playful' ? 'humor' : 'warmth';
+	my $gate_min = $mood eq 'playful' ? 0.35 : 0.6;
+	my $axis = $opts->{$gate_axis};
+	return $text unless defined $axis && !ref $axis && "$axis" =~ /^-?\d+(?:\.\d+)?$/ && $axis + 0 >= $gate_min;
+	my $seed = $opts->{'seed'};
+	$seed = 0 unless defined $seed && !ref $seed && "$seed" =~ /^-?\d+$/;
+	my $tag = $tags->[ abs($seed) % scalar(@{$tags}) ];
+	my $base = $text;
+	$base =~ s/\s+$//;
+	$base .= '.' unless $base =~ /[.!]$/;
+	return $base . ' ' . $tag;
+}
+
+# The live tint: the current mood (the same clock-and-hour read the wording
+# line uses), the active persona's axes, and an hourly seed so the tag
+# rotates without varying inside the hour. Any unreadable part leaves the
+# canned line exactly as the registry wrote it.
+sub the_jawn_speech_tint_live {
+	my ($text) = @_;
+	my $tinted = eval {
+		my $ms = eval { &subs::rightNow() };
+		my $moment = defined $ms ? $ms / 1000 : time();
+		$moment = 0 unless defined $moment && "$moment" =~ /^-?\d+(?:\.\d+)?$/;
+		my $hour = (localtime(int($moment)))[2];
+		my $state = the_jawn_mood_read($moment, $hour);
+		my $persona = eval { &subs::the_jawn_persona({}) };
+		my $axes = (ref $persona eq 'HASH' && ref $persona->{'axes'} eq 'HASH') ? $persona->{'axes'} : {};
+		the_jawn_speech_tint($text, {
+			mood => the_jawn_mood_name($state),
+			warmth => $axes->{'warmth'},
+			humor => $axes->{'humor'},
+			seed => int($moment / 3600),
+		});
+	};
+	return (defined $tinted && !ref $tinted && length $tinted) ? $tinted : $text;
 }
 
 # The production read of the wording line: the same clock-and-hour read the

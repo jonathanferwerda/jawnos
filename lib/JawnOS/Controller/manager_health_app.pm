@@ -136,6 +136,15 @@ sub _health_thejawn_companion_on {
 	return (defined $value && $value eq 'on') ? 1 : 0;
 }
 
+# How big the desktop companion is drawn: a closed set of sizes, medium the
+# default every older screen already has. House-wide like the switch itself.
+sub _health_thejawn_companion_size {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) };
+	$value = 'medium' unless defined $value && !ref $value
+		&& ($value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl');
+	return "$value";
+}
+
 # The once-a-day hint's machine choice per person: a house-wide JSON map of
 # person app -> machine name. Absent, or an empty entry, means any speaker
 # machine. The save is house data, so read that row first and fall back to a
@@ -208,15 +217,24 @@ sub _health_persona_mood {
 sub _health_guide_monitor {
 	my $turns = eval { &subs::guide_turn_recent({ limit => 200 }) };
 	$turns = [] unless ref $turns eq 'ARRAY';
-	my (%surface, $total);
+	my (%surface, $total, $total_rated, $total_liked);
 	$total = 0;
+	$total_rated = 0;
+	$total_liked = 0;
 	for my $row ( @{$turns} ) {
 		next unless ref $row eq 'HASH';
 		my $name = (defined $row->{'surface'} && !ref $row->{'surface'} && length $row->{'surface'}) ? "$row->{'surface'}" : 'guide';
-		my $s = $surface{$name} ||= { surface => $name, turns => 0, ok => 0, latency => 0, latency_n => 0, model => '' };
+		my $s = $surface{$name} ||= { surface => $name, turns => 0, ok => 0, rated => 0, liked => 0, latency => 0, latency_n => 0, model => '' };
 		$s->{'turns'}++;
 		$total++;
 		my $verdict = $row->{'verdict'};
+		# The person's own thumbs, counted apart from landed: rated is every
+		# turn somebody judged, liked is the good ones among them.
+		if (defined $verdict && !ref $verdict && ($verdict eq '0' || $verdict eq '1')) {
+			$s->{'rated'}++;
+			$total_rated++;
+			if ($verdict eq '1') { $s->{'liked'}++; $total_liked++; }
+		}
 		my $outcome = $row->{'outcome'};
 		$s->{'ok'}++ if (defined $verdict && $verdict eq '1')
 			|| (defined $outcome && ($outcome eq 'confirmed' || $outcome eq 'verified'));
@@ -234,11 +252,13 @@ sub _health_guide_monitor {
 			surface => $s->{'surface'},
 			turns => $s->{'turns'},
 			ok => $s->{'ok'},
+			rated => $s->{'rated'},
+			liked => $s->{'liked'},
 			latency_ms => $s->{'latency_n'} ? int($s->{'latency'} / $s->{'latency_n'}) : undef,
 			model => $s->{'model'},
 		}
 	} sort keys %surface;
-	return { turns => $total, surfaces => \@rows };
+	return { turns => $total, rated => $total_rated, liked => $total_liked, surfaces => \@rows };
 }
 
 # The persona, its versions, the active uuid, the mood and the doing line, with
@@ -421,6 +441,7 @@ sub action_92311 {
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
 		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
+		thejawn_companion_size => ($permissive ? _health_thejawn_companion_size() : 'medium'),
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
@@ -854,6 +875,14 @@ sub action_92331 {
 	if ($op eq 'thejawn_companion') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# How big he is drawn on the desktop: a closed size set, medium default.
+	if ($op eq 'thejawn_companion_size') {
+		my $value = $c->param('value') || 'medium';
+		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl';
+		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

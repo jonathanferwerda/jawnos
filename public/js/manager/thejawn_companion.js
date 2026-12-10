@@ -99,6 +99,31 @@ function thejawnGreetingLine(state) {
 	return text;
 }
 
+/* How big he is drawn, chosen in Health's Guide pill (house-wide
+   health/thejawn_companion_size). Heights keep the rig's 200:240 shape. */
+var THEJAWN_COMPANION_SIZES = {
+	small: [56, 67],
+	medium: [72, 86],
+	large: [96, 115],
+	xl: [128, 154]
+};
+
+function thejawnCompanionSizePx(size) {
+	var key = String(size || 'medium').toLowerCase();
+	var dims = THEJAWN_COMPANION_SIZES[key] || THEJAWN_COMPANION_SIZES.medium;
+	return { w: dims[0], h: dims[1] };
+}
+
+/* A bubble is current for a day from when the tick wrote it; older lines
+   are history, not something to say now. Pure, like the clamp helpers. */
+function thejawnBubbleFresh(bubble, nowMs) {
+	if (!bubble || typeof bubble !== 'object') { return false; }
+	var ts = Number(bubble.ts);
+	var now = thejawnCompanionNum(nowMs, 0);
+	if (!isFinite(ts) || !now) { return false; }
+	return ts >= now - 86400000 && ts <= now + 60000;
+}
+
 /* The calendar day number the outfit rotation and the agenda rotation share. */
 function thejawnDayIndex(date) {
 	var d = (date instanceof Date) ? date : new Date();
@@ -182,6 +207,8 @@ function thejawnCompanionArmDrag(el) {
 	el.attr('data-armed', '1');
 	var press = null;
 	el.on('pointerdown', function (e) {
+		/* The bubble's own buttons press; they never start a drag. */
+		if ($(e.target).closest('.thejawn_bubble').length) { return; }
 		if (e.button !== undefined && e.button !== 0) { return; }
 		var box = el[0].getBoundingClientRect();
 		press = {
@@ -221,6 +248,122 @@ function thejawnCompanionArmDrag(el) {
 	el.on('dragstart', function (e) { e.preventDefault(); });
 }
 
+/* Resize him where he stands (Health's size select calls this live), then
+   re-clamp against the glass at the new size and keep the spot. */
+function thejawnCompanionSize(size) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	var px = thejawnCompanionSizePx(size);
+	el.attr('data-size', String(size || 'medium').toLowerCase());
+	el.css({ width: px.w + 'px', height: px.h + 'px' });
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (isFinite(left) && isFinite(top)) {
+		thejawnCompanionPlace(el, { left: left, top: top });
+		thejawnCompanionSave(el);
+	}
+}
+
+/* --- the speech bubble -----------------------------------------------------
+   When he has something unprompted to say, the initiative tick writes the
+   bubble row (after its claim, budget and padlock gates — never needy, at
+   most the learned lines a day). This polls it while he is shown and offers
+   the quick replies: Tell me more opens the associate on that line, More
+   like this / Less often are the learned verdicts, × just settles it. */
+var thejawnBubbleTimer = null;
+var thejawnBubbleShownId = '';
+
+function thejawnBubbleEl() {
+	return $('#thejawn_companion .thejawn_bubble');
+}
+
+function thejawnBubbleHide() {
+	var bubble = thejawnBubbleEl();
+	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
+}
+
+function thejawnBubbleShow(bubble) {
+	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
+	var el = thejawnBubbleEl();
+	if (!el.length) { return; }
+	var id = String(bubble.id || '');
+	if (!id) { return; }
+	if (thejawnBubbleShownId === id && !el.attr('hidden')) { return; }
+	thejawnBubbleShownId = id;
+	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
+	el.attr('data-bubble-id', id);
+	el.removeAttr('hidden');
+}
+
+function thejawnBubblePoll() {
+	$.ajax({
+		url: '/manager/thejawn/bubble',
+		type: 'GET',
+		dataType: 'json',
+		success: function (r) {
+			if (r && r.bubble) { thejawnBubbleShow(r.bubble); }
+			else { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
+		}
+	});
+}
+
+function thejawnBubbleStart() {
+	if (thejawnBubbleTimer) { return; }
+	thejawnBubblePoll();
+	thejawnBubbleTimer = setInterval(thejawnBubblePoll, 60000);
+}
+
+function thejawnBubbleStop() {
+	if (thejawnBubbleTimer) { clearInterval(thejawnBubbleTimer); thejawnBubbleTimer = null; }
+	thejawnBubbleHide();
+}
+
+function thejawnBubbleAck(op) {
+	var id = thejawnBubbleShownId;
+	if (!id) { return null; }
+	var req = $.ajax({
+		url: '/manager/thejawn/bubble/ack',
+		type: 'POST',
+		dataType: 'json',
+		data: { op: op, id: id }
+	});
+	req.done(function (r) {
+		if (r && r.ok) { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
+	});
+	return req;
+}
+
+function thejawnBubbleTalk() {
+	var text = thejawnBubbleEl().find('.thejawn_bubble_text').text() || '';
+	thejawnBubbleAck('seen');
+	thejawnBubbleHide();
+	thejawnBubbleShownId = '';
+	if (typeof assistantOpen != 'function') { thejawnCompanionOpen(); return; }
+	var panel = assistantOpen();
+	if (panel && panel.length && typeof assistantAsk == 'function') {
+		var question = 'You just said: "' + text + '" — tell me more about that.';
+		panel.find('.assistant_question').first().val(question);
+		if (typeof assistantGrowInput == 'function') { assistantGrowInput(panel.find('.assistant_question').first()); }
+		assistantAsk(panel);
+	}
+}
+
+$(document).on('click', '.thejawn_bubble_talk', function (e) {
+	e.stopPropagation();
+	thejawnBubbleTalk();
+});
+$(document).on('click', '.thejawn_bubble_more', function (e) {
+	e.stopPropagation();
+	thejawnBubbleAck('accept');
+});
+$(document).on('click', '.thejawn_bubble_less', function (e) {
+	e.stopPropagation();
+	thejawnBubbleAck('dismiss');
+});
+$(document).on('click', '.thejawn_bubble_close', function (e) {
+	e.stopPropagation();
+	thejawnBubbleAck('seen');
+});
+
 /* Show or hide him, live: the Health toggle calls this in the tab it was
    pressed in, and the server-rendered data-on decides every fresh load. */
 function thejawnCompanionSet(on) {
@@ -231,7 +374,9 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionArmDrag(el);
 		el.css('display', '');
 		thejawnCompanionRestore(el);
+		thejawnBubbleStart();
 	} else {
+		thejawnBubbleStop();
 		var svg = el.find('svg')[0];
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
@@ -244,12 +389,16 @@ $(function () {
 	if (el.attr('data-on') === 'on') { thejawnCompanionSet(true); }
 });
 
-$(document).on('click', '#thejawn_companion', function () {
+$(document).on('click', '#thejawn_companion', function (e) {
+	/* A bubble button already handled its own press. */
+	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
 	thejawnCompanionOpen();
 });
 
 $(document).on('keydown', '#thejawn_companion', function (e) {
+	/* Enter/Space on a bubble button is that button's press, not his. */
+	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
 		e.preventDefault();
 		thejawnCompanionOpen();

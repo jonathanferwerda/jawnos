@@ -2931,5 +2931,67 @@ sub _guide_music_now_block {
 	return $block;
 }
 
+# The persona's speech bubble: the unprompted line the initiative tick wrote
+# for the desktop companion, read by every screen showing him. One bubble at
+# a time, gone after a day, and gone for good once its id is in the seen row —
+# an ack from any screen settles it everywhere. GET /manager/thejawn/bubble
+sub _thejawn_bubble_current {
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_bubble', device => 'all' }) };
+	return undef unless defined $raw && !ref $raw && length $raw;
+	my $bubble = eval { decode_json($raw) };
+	return undef unless ref $bubble eq 'HASH';
+	my $id = $bubble->{'id'} // '';
+	my $text = $bubble->{'text'} // '';
+	my $ts = $bubble->{'ts'};
+	return undef unless !ref $id && $id =~ /^[A-Za-z0-9:_-]{1,80}$/;
+	return undef unless !ref $text && length $text && length($text) <= 500;
+	return undef unless defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/;
+	my $now = eval { &subs::rightNow() } || 0;
+	return undef if $ts < $now - 24 * 3600 * 1000;
+	my $seen = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_bubble_seen', device => 'all' }) };
+	return undef if defined $seen && !ref $seen && "$seen" eq $id;
+	my $kind = $bubble->{'kind'} // 'agenda';
+	$kind = 'agenda' unless !ref $kind && ($kind eq 'rest' || $kind eq 'agenda');
+	return { id => $id, text => "$text", kind => $kind, ts => $ts + 0 };
+}
+
+sub action_37723 {
+	my $c = shift;
+	my $bubble = eval { _thejawn_bubble_current() };
+	$c->render(json => { ok => 1, bubble => $bubble });
+}
+
+# POST /manager/thejawn/bubble/ack
+# op is the quick reply: 'accept' and 'dismiss' are the learned initiative
+# verdicts (the same budget the Health Mood panel writes); 'seen' only
+# settles this bubble everywhere. All three require the current bubble's id,
+# so a stale tap on a replaced bubble changes nothing.
+sub action_37724 {
+	my $c = shift;
+	my $op = $c->param('op') || '';
+	my $id = $c->param('id') || '';
+	$op = '' unless !ref $op && ($op eq 'seen' || $op eq 'accept' || $op eq 'dismiss');
+	$id = '' unless !ref $id && $id =~ /^[A-Za-z0-9:_-]{1,80}$/;
+	unless (length $op && length $id) {
+		$c->render(json => { ok => 0, error => 'bad ack' });
+		return;
+	}
+	my $bubble = eval { _thejawn_bubble_current() };
+	unless (ref $bubble eq 'HASH' && $bubble->{'id'} eq $id) {
+		$c->render(json => { ok => 0, error => 'stale bubble' });
+		return;
+	}
+	my $result = { ok => 1 };
+	if ($op ne 'seen') {
+		$result = eval { &subs::health_initiative_ack($op, &subs::rightNow()) };
+		$result = { ok => 0, error => 'the verdict could not be saved' } unless ref $result eq 'HASH';
+	}
+	my $marked = eval {
+		&subs::setting_setter({ app => '__president', setting => 'the_jawn_bubble_seen', device => 'all', value => $id });
+		1;
+	};
+	$c->render(json => { %{$result}, ok => ($result->{'ok'} && $marked) ? 1 : 0, seen => $marked ? 1 : 0 });
+}
+
 1;
 

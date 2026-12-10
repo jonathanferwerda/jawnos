@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
 read-only `scripts/persona_audit.pl` — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — and slice 8's utility job, speech tint, size choice and speech bubble (`t/779`). Still ahead:
 charter-enforcement fixtures for the remaining boundary cases and the human-handoff and dependency
 safeguards.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
@@ -413,6 +413,12 @@ persona change; the persona block is asserted after the action contract.
    outfits rotate by calendar day on the desktop companion and the Guide faces (Now keeps the
    doctor), and the Guide pill's stage is his screensaver house room with the large Jawn in it,
    the body outline resting hidden. Detail under the audit's slice-7 note (`t/778`).
+8. **He keeps himself informed, and occasionally speaks first. — built.** A slow-loop utility job
+   refreshes the grounding cache every 15 minutes; registry speech gets his mood tint at the one
+   dispatch site; his drawn size is a Guide-pill choice; and the initiative tick's line also
+   lands as a speech bubble over the companion with quick replies (tell me more / more like
+   this / less often), under the same learned budget as speech. The monitor shows liked-of-rated.
+   Detail under the audit's slice-8 note (`t/779`).
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -528,6 +534,39 @@ portrait keeps the doctor. No stored state — the day number is the state.
 the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,
 night window, lamp, rug, clothesline and watch props from the screensaver's own prop lists).
 The figure rests hidden, geometry intact, and returns on every other pill.
+
+### Slice 8 — he keeps himself informed, and occasionally speaks first
+
+**The utility job.** Yes: a slow-loop job (`thejawn utility` in `perl/jobs.pl`, every 15 minutes)
+runs `the_jawn_utility_tick`, which reads the slow grounding facts once and banks them in
+`__president/the_jawn_grounding`. Prompt turns read the cache while it is under 20 minutes old
+and fall back to the live readers when it is missing or stale, so keeping himself informed costs
+one pass a quarter hour, not a continent cluster per utterance. Throttled by its own last-run
+row; a failed pass leaves the previous cache standing.
+
+**The canned-speech tint (audit leak 1, scoped).** Registry speech coderefs still compose their
+own facts, but the dispatch site (`app_action_execute`) now tints the finished line through
+`the_jawn_speech_tint`: a short mood tag appended only to digit-free statements under 140 chars,
+never to a question, gated by the persona's warmth (pleased) or humor (playful) axis, rotating
+hourly. Factual lines, numbers and questions are byte-identical to before — the tint is his
+delivery, never his facts.
+
+**Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large,
+house-wide `health/thejawn_companion_size`) sets the companion's drawn size on every screen;
+the shell renders the initial size and the tab that changed it resizes him live.
+
+**The speech bubble.** When the initiative tick has a line — the rest hint or an agenda line,
+under the same padlock, waking-window, mute, claim and learned-budget gates as speech — it now
+also writes `__president/the_jawn_bubble`. Every screen showing the companion polls it
+(`GET /manager/thejawn/bubble`, a day's currency) and shows the line over his face with quick
+replies: **Tell me more** opens the associate on that line, **More like this** / **Less often**
+are the learned budget verdicts, × just settles it (`POST /manager/thejawn/bubble/ack`). A
+speakerless machine with the companion on can bubble without speaking; a bubbled line counts as
+delivered, so no screen repeats it. He is not needier for it: the budget is the same learned
+0–3 a day, and a dismissal still silences him.
+
+**The monitor.** The Guide pill monitor now shows liked-of-rated per surface from the same
+`guide_turn` verdicts (audit leak 5's display half; inviting more thumbs is still open).
 
 ## Open questions
 

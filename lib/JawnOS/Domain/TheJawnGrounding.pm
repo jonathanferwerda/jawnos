@@ -8,13 +8,22 @@ package subs;
 # that is not private, and the watch's steps today. Every fact is read behind
 # its own eval and simply absent when its source has nothing, so a missing
 # table, a locked house or a stale fix degrades to a shorter line, never to a
-# wrong one. The composer is pure; the wrapper is the only impure part. See
-# docs/personality-roadmap.md slice 7.
+# wrong one. The composer is pure.
+#
+# The slow facts (everything but the clock) are read by the utility job
+# (the_jawn_utility_tick, on the slow loop every 15 minutes) into a
+# house-wide cache setting; a prompt turn reads the cache while it is fresh
+# and only falls back to the live readers when it is missing or stale, so
+# keeping himself informed costs the house one pass a quarter hour instead
+# of a continent cluster per utterance. See docs/personality-roadmap.md
+# slices 7-8.
 use strict;
 use warnings;
 use JSON::PP ();
 
 my $THE_JAWN_GROUNDING_CAP = 260;
+my $THE_JAWN_GROUNDING_CACHE_MS = 1200_000;
+my $THE_JAWN_UTILITY_EVERY_MS = 900_000;
 
 my @the_jawn_grounding_weekdays = qw(Sunday Monday Tuesday Wednesday Thursday Friday Saturday);
 
@@ -50,29 +59,12 @@ sub the_jawn_grounding_words_for {
 	return $line;
 }
 
-# Read the facts. Principal only: place, next appointment and movement are
-# the principal's own ground, and the relation line in the persona block
-# already says who may be familiar with what. Anything unreadable is absent.
-sub the_jawn_grounding_words {
-	my ($relation) = @_;
-	return '' unless defined $relation && !ref $relation && $relation eq 'principal';
-
+# The slow facts: place, ledger top app, next appointment, watch steps.
+# Every source behind its own eval; a dead source is an absent fact.
+sub the_jawn_grounding_slow_facts {
+	my ($now_ms) = @_;
+	return {} unless defined $now_ms && !ref $now_ms && "$now_ms" =~ /^\d+(?:\.\d+)?$/;
 	my %facts;
-	my $now_ms = eval { &subs::rightNow() };
-	return '' unless defined $now_ms && !ref $now_ms && "$now_ms" =~ /^\d+(?:\.\d+)?$/;
-	my $now = $now_ms / 1000;
-
-	# The clock: the same local read the mood words use.
-	my $clock = eval { [localtime(int($now))] };
-	if (ref $clock eq 'ARRAY') {
-		my $wday = $clock->[6];
-		$facts{'weekday'} = $the_jawn_grounding_weekdays[$wday]
-			if defined $wday && $wday =~ /^\d$/ && $the_jawn_grounding_weekdays[$wday];
-		my $hour = $clock->[2];
-		if (defined $hour && "$hour" =~ /^\d+$/) {
-			$facts{'daypart'} = $hour < 5 ? 'night' : $hour < 12 ? 'morning' : $hour < 18 ? 'afternoon' : 'evening';
-		}
-	}
 
 	# The place: the clothesline's answer from the continent fixes, but only
 	# while a fix is fresh — its own fallback is the newest fix ever held,
@@ -181,7 +173,90 @@ sub the_jawn_grounding_words {
 	};
 	$facts{'steps'} = $steps if defined $steps;
 
+	return \%facts;
+}
+
+# The cached slow facts, or undef when the row is absent, malformed or older
+# than the cache window. Field shapes are the composer's concern; this only
+# bounds the age and the keys.
+my $the_jawn_grounding_cached = sub {
+	my ($now_ms) = @_;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_grounding', device => 'all' }) };
+	return undef unless defined $raw && !ref $raw && length $raw;
+	my $data = eval { JSON::PP::decode_json($raw) };
+	return undef unless ref $data eq 'HASH' && ref $data->{'facts'} eq 'HASH';
+	my $ts = $data->{'ts'};
+	return undef unless defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/;
+	return undef if $ts < $now_ms - $THE_JAWN_GROUNDING_CACHE_MS || $ts > $now_ms + 60_000;
+	my %facts;
+	for my $key (qw(place top_app next_title next_when steps)) {
+		my $value = $data->{'facts'}{$key};
+		next unless defined $value && !ref $value;
+		$facts{$key} = $value;
+	}
+	return \%facts;
+};
+
+# Read the facts. Principal only: place, next appointment and movement are
+# the principal's own ground, and the relation line in the persona block
+# already says who may be familiar with what. The clock is always live; the
+# slow facts come from the utility job's cache while it is fresh.
+sub the_jawn_grounding_words {
+	my ($relation) = @_;
+	return '' unless defined $relation && !ref $relation && $relation eq 'principal';
+
+	my %facts;
+	my $now_ms = eval { &subs::rightNow() };
+	return '' unless defined $now_ms && !ref $now_ms && "$now_ms" =~ /^\d+(?:\.\d+)?$/;
+	my $now = $now_ms / 1000;
+
+	# The clock: the same local read the mood words use.
+	my $clock = eval { [localtime(int($now))] };
+	if (ref $clock eq 'ARRAY') {
+		my $wday = $clock->[6];
+		$facts{'weekday'} = $the_jawn_grounding_weekdays[$wday]
+			if defined $wday && $wday =~ /^\d$/ && $the_jawn_grounding_weekdays[$wday];
+		my $hour = $clock->[2];
+		if (defined $hour && "$hour" =~ /^\d+$/) {
+			$facts{'daypart'} = $hour < 5 ? 'night' : $hour < 12 ? 'morning' : $hour < 18 ? 'afternoon' : 'evening';
+		}
+	}
+
+	my $slow = $the_jawn_grounding_cached->($now_ms) || &the_jawn_grounding_slow_facts($now_ms);
+	%facts = (%facts, %{$slow}) if ref $slow eq 'HASH';
+
 	return the_jawn_grounding_words_for(\%facts);
+}
+
+# The utility job: keep the grounding cache warm. Throttled by its own
+# last-run row (the slow loop asks every 15 minutes; the throttle keeps two
+# loops or a manual run from doubling the reads), and a failure anywhere
+# leaves the previous cache in place for the prompt to fall back from.
+sub the_jawn_utility_tick {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $now_ms = $opts->{'now'};
+	if (!(defined $now_ms && !ref $now_ms && "$now_ms" =~ /^\d+(?:\.\d+)?$/)) {
+		$now_ms = eval { &subs::rightNow() };
+	}
+	return { ok => 0, skipped => 'no_clock' }
+		unless defined $now_ms && !ref $now_ms && "$now_ms" =~ /^\d+(?:\.\d+)?$/;
+	if (!$opts->{'force'}) {
+		my $last = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_utility_last', device => 'all' }) };
+		if (defined $last && !ref $last && "$last" =~ /^\d+(?:\.\d+)?$/ && $last > $now_ms - $THE_JAWN_UTILITY_EVERY_MS) {
+			return { ok => 1, skipped => 'throttled' };
+		}
+	}
+	my $facts = eval { &the_jawn_grounding_slow_facts($now_ms) };
+	$facts = {} unless ref $facts eq 'HASH';
+	my $json = eval { JSON::PP::encode_json({ ts => $now_ms + 0, facts => $facts }) };
+	return { ok => 0, skipped => 'encode_failed' } unless defined $json && length $json;
+	my $wrote = eval {
+		&subs::setting_setter({ app => '__president', setting => 'the_jawn_grounding', device => 'all', value => $json });
+		&subs::setting_setter({ app => '__president', setting => 'the_jawn_utility_last', device => 'all', value => "$now_ms" });
+		1;
+	};
+	return { ok => $wrote ? 1 : 0, skipped => ($wrote ? undef : 'write_failed'), facts => $facts };
 }
 
 1;

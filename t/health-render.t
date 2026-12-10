@@ -54,6 +54,7 @@ my $body = {
 	prosody_sources => [qw(keyboard guide recording call other)],
 	initiative_voice => 1,
 	thejawn_companion => 0,
+	thejawn_companion_size => 'medium',
 	initiative_budget => { daily => 1 },
 	initiative_machines => [ 'Laptop', 'Kitchen' ],
 	initiative_machine => 'Kitchen',

@@ -112,6 +112,10 @@ sub job_slow_loops {
 		# The tick owns every gate (opt-in, padlock, waking day, speaker, the house
 		# day marker), so this row only has to ask it.
 		{ name => 'health rest hint', first => 120, every => 1800, run => sub { &subs::health_initiative_speak_tick(); } },
+		# The persona's utility pass: refresh the grounding cache the prompts
+		# read (place, ledger top app, next appointment, watch steps) so a turn
+		# never has to cluster the continent itself. Throttled inside the tick.
+		{ name => 'thejawn utility', first => 90, every => 900, run => sub { &subs::the_jawn_utility_tick(); } },
 		# An opt-in pass over the house's own liveness: a quiet gap longer than the
 		# card's setting becomes a question, never an automatic budget change.
 		{ name => 'vacation detect', first => 120, every => 600, run => sub { &subs::vacation_detect_tick(); } },

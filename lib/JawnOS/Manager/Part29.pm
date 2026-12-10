@@ -2803,6 +2803,9 @@ sub app_action_execute($c, $action, $opts) {
 	$speech = eval { $entry->{'speech'}->($data, \%vals) } || ''
 		if ref $entry->{'speech'} eq 'CODE';
 	$speech = ($entry->{'desc'} || 'Done') . '.' unless length $speech;
+	# The canned line carries the persona's mood, deterministically: a short
+	# axis-gated tag for pleased/playful moods, never on a factual line.
+	$speech = &subs::the_jawn_speech_tint_live($speech);
 	my $result = {
 		ok => 1, speech => $speech, data => $data,
 		app => $entry->{'app'}, do => $entry->{'do'},

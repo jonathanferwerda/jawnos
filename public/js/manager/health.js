@@ -1009,6 +1009,15 @@ $(document).on('change', '#health_thejawn_companion', function() {
 	});
 });
 
+// How big he is drawn on the desktop. House-wide like the switch; this tab
+// resizes him at once when the server accepts the size.
+$(document).on('change', '#health_thejawn_size', function() {
+	var size = $(this).val() || 'medium';
+	healthWellnessPost({ op: 'thejawn_companion_size', value: size }, function(r) {
+		if (r && r.ok && typeof thejawnCompanionSize === 'function') { thejawnCompanionSize(r.value || size); }
+	});
+});
+
 // The person's machine choice for the once-a-day hint. The server normalises the
 // person and the machine name, saves the house-wide map and returns it.
 $(document).on('change', '#health_initiative_machine', function() {

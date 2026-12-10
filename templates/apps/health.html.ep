@@ -567,14 +567,22 @@
 			<%= &subs::ui('Show Jawn on the desktop') %>
 		</label>
 		<div class="health_note"><%= &subs::ui('Drag him around the screen; click him to chat with the Guide, or press Converse in his panel to talk.') %></div>
-		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface. This reads the existing Guide turns; it is not a new record.') %></div>
+		<label class="health_persona_field"><span><%= &subs::ui('Jawn size on the desktop') %></span>
+			<select id="health_thejawn_size" class="health_input">
+				<option value="small"<% if (($thejawn_companion_size || 'medium') eq 'small') { %> selected<% } %>><%= &subs::ui('Small') %></option>
+				<option value="medium"<% if (($thejawn_companion_size || 'medium') eq 'medium') { %> selected<% } %>><%= &subs::ui('Medium') %></option>
+				<option value="large"<% if (($thejawn_companion_size || 'medium') eq 'large') { %> selected<% } %>><%= &subs::ui('Large') %></option>
+				<option value="xl"<% if (($thejawn_companion_size || 'medium') eq 'xl') { %> selected<% } %>><%= &subs::ui('Extra large') %></option>
+			</select>
+		</label>
+		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface: turns, landed, liked of rated, latency and model. This reads the existing Guide turns; it is not a new record.') %></div>
 		<div class="health_guide_monitor" id="health_guide_monitor">
 <% if (@gsurfaces) { %>
 			<table>
-				<thead><tr><th><%= &subs::ui('Surface') %></th><th><%= &subs::ui('Turns') %></th><th><%= &subs::ui('Landed') %></th><th><%= &subs::ui('Latency') %></th><th><%= &subs::ui('Model') %></th></tr></thead>
+				<thead><tr><th><%= &subs::ui('Surface') %></th><th><%= &subs::ui('Turns') %></th><th><%= &subs::ui('Landed') %></th><th><%= &subs::ui('Liked') %></th><th><%= &subs::ui('Latency') %></th><th><%= &subs::ui('Model') %></th></tr></thead>
 				<tbody>
 <% foreach my $gs ( @gsurfaces ) { next unless ref $gs eq 'HASH'; %>
-					<tr><td><%= $gs->{surface} || '' %></td><td><%= $gs->{turns} || 0 %></td><td><%= $gs->{ok} || 0 %></td><td><%= defined $gs->{latency_ms} ? $gs->{latency_ms} . ' ms' : '-' %></td><td><%= $gs->{model} || '-' %></td></tr>
+					<tr><td><%= $gs->{surface} || '' %></td><td><%= $gs->{turns} || 0 %></td><td><%= $gs->{ok} || 0 %></td><td><%= $gs->{rated} ? ($gs->{liked} || 0) . '/' . $gs->{rated} : '-' %></td><td><%= defined $gs->{latency_ms} ? $gs->{latency_ms} . ' ms' : '-' %></td><td><%= $gs->{model} || '-' %></td></tr>
 <% } %>
 				</tbody>
 			</table>

@@ -398,7 +398,13 @@ sub health_initiative_speak_tick {
 			|| (defined $id && length $id && $id eq $chosen);
 	}
 
-	return 0 unless &health_initiative_speaks_here();
+	# Speech needs a speaker machine; the bubble needs only a screen showing
+	# the companion. Either opens the turn — and the bubble below is written
+	# either way, so a speakerless desktop still sees the line.
+	my $can_speak = eval { &health_initiative_speaks_here() } ? 1 : 0;
+	my $bubble_on = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) };
+	$bubble_on = (defined $bubble_on && !ref $bubble_on && $bubble_on eq 'on') ? 1 : 0;
+	return 0 unless $can_speak || $bubble_on;
 	return 0 if eval { &subs::sound_muted_for('speech') };
 
 	# One speaker turn per machine at a time. The slow loop can start again while
@@ -429,6 +435,7 @@ sub health_initiative_speak_tick {
 		# It stays once a day even under a learned budget, so it is not repeated;
 		# the extra lines past the first are the persona's agenda.
 		my $line = '';
+		my $from_hint = 0;
 		if ($health_on && $spoken_count < 1) {
 			my $hint = eval {
 				&health_initiative_hint({ allow => 1, now => $now, day_of => \&subs::day_key });
@@ -436,10 +443,12 @@ sub health_initiative_speak_tick {
 			if (ref $hint eq 'HASH' && $hint->{'ok'}
 				&& defined $hint->{'text'} && length $hint->{'text'}) {
 				$line = $hint->{'text'};
+				$from_hint = 1;
 			}
 		}
 		$line = &_initiative_agenda_line($day, $spoken_count) if !length $line && $persona_on;
 		return 0 unless length $line;
+		my $kind = $from_hint ? 'rest' : 'agenda';
 
 		# The house-wide claim, staked before the words are spoken. Settings reach
 		# a peer asynchronously, so the day marker alone cannot keep two speaker
@@ -456,10 +465,27 @@ sub health_initiative_speak_tick {
 		my ($seen_day, $seen_machine) = &_hint_claim_parts($seen);
 		return 0 unless defined $seen_day && $seen_day eq $day && &_hint_claim_is_mine($seen_machine);
 
-		# Mark the day only after the speaker accepted the words; a failed speak
-		# is retried on the next slot. The count carries the learned budget; the
-		# plain day marker stays for an older reader and a mid-day upgrade.
-		unless (eval { &subs::say_it($line); 1 }) {
+		# The speech bubble: the same line on every screen showing the
+		# companion, with quick replies there. Written only after the claim
+		# is won, so two machines never bubble the same line twice. It is a
+		# delivery in its own right where a companion can see it.
+		my $bubble_written = eval {
+			my $json = encode_json({ id => join(':', $day, $spoken_count), text => $line, kind => $kind, ts => $now + 0 });
+			return 0 unless defined $json && length $json;
+			&subs::setting_setter({ app => '__president', setting => 'the_jawn_bubble', device => 'all', value => $json });
+			1;
+		} ? 1 : 0;
+
+		# Mark the day only after the line was delivered — spoken by a speaker
+		# machine, or bubbled where the companion is on. A failed speak with
+		# no visible bubble clears the claim for a retry on the next slot.
+		# The count carries the learned budget; the plain day marker stays
+		# for an older reader and a mid-day upgrade.
+		my $said = 0;
+		if ($can_speak) {
+			$said = eval { &subs::say_it($line); 1 } ? 1 : 0;
+		}
+		unless ($said || ($bubble_written && $bubble_on)) {
 			eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => '' }) };
 			return 0;
 		}
