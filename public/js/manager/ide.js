@@ -162,15 +162,53 @@ function ideScrollBind() {
 	}
 }
 
+// ---- sidebar ------------------------------------------------------------
+// The file tree is a sidebar on a wide window and the whole pane on a phone.
+// The menu button hides it on a computer and opens it on a phone; the choice is
+// remembered per browser, so the next visit opens the way this one was left.
+function ideSidebarStored() {
+	try {
+		var v = localStorage.getItem('ide_sidebar_files');
+		return (v === 'open' || v === 'closed') ? v : '';
+	}
+	catch (e) { return ''; }
+}
+
+function ideSidebarNarrow() {
+	return (window.innerWidth || 0) <= 760;
+}
+
+function ideSidebarOpen() {
+	return ($('#ide').attr('data-ide-sidebar') || '') === 'open';
+}
+
+function ideSidebarSet(open) {
+	open = !!open;
+	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+	try { localStorage.setItem('ide_sidebar_files', open ? 'open' : 'closed'); } catch (e) { /* remembering is a nicety */ }
+	if (open) { ideListScrollApply(); }
+}
+
+function ideSidebarToggle() {
+	if (typeof ideAgentSidebarToggle === 'function' && $('#ide_agent').length) { ideAgentSidebarToggle(); return; }
+	ideSidebarSet(!ideSidebarOpen());
+}
+
+function ideSidebarInit() {
+	var stored = ideSidebarStored();
+	var open = stored ? (stored === 'open') : !ideSidebarNarrow();
+	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+}
+
 function ideViewShow(which) {
+	// Both panes are in the DOM; the sidebar state decides which is visible.
+	// A phone shows one at a time, a computer shows both unless the tree is hidden.
 	if (which == 'editor') {
-		$('#ide_list').hide();
-		$('#ide_main_window').show();
+		if (ideSidebarNarrow()) { ideSidebarSet(false); }
 		ideEditorScrollApply($('#ide_content').attr('file'));
 	}
 	else {
-		$('#ide_main_window').hide();
-		$('#ide_list').show();
+		ideSidebarSet(true);
 		ideListScrollApply();
 	}
 }
@@ -200,7 +238,7 @@ $(document).on('click', '#ide_toggle', function() {
 });
 
 $(document).on('click', '#ide_hamburger', function() {
-	ideViewChoose($('#ide_list').is(':visible') ? 'editor' : 'list');
+	ideSidebarToggle();
 });
 
 $(document).on('click', '.ide_file', function(e) {

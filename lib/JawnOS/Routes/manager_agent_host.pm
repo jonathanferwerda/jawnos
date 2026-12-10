@@ -18,6 +18,9 @@ sub routes {
 	[41207, 'post', '/manager/agent/host/forget', 'action_41207'],
 	[41208, 'get', '/manager/agent/host/thread', 'action_41208'],
 	[41209, 'get', '/manager/agent/host/agents', 'action_41209'],
+	[41210, 'post', '/manager/agent/host/archive', 'action_41210'],
+	[41211, 'post', '/manager/agent/host/delete', 'action_41211'],
+	[41212, 'post', '/manager/agent/host/config', 'action_41212'],
 	);
 }
 

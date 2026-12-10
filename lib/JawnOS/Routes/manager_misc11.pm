@@ -19,6 +19,7 @@ sub routes {
 	[37212, 'get', '/manager/agents/resume', 'action_37212'],
 	[37223, 'post', '/manager/agents/save', 'action_37223'],
 	[37256, 'post', '/manager/agents/delete', 'action_37256'],
+	[37257, 'post', '/manager/agents/archive', 'action_37257'],
 	[37270, 'post', '/manager/assistant/say', 'action_37270'],
 	[37291, 'post', '/manager/coding/heal', 'action_37291'],
 	[37338, 'post', '/manager/coding/forget', 'action_37338'],
@@ -44,6 +45,8 @@ sub routes {
 	[37570, 'post', '/manager/coding/cancel', 'action_37570'],
 	[37571, 'post', '/manager/coding/approve', 'action_37571'],
 	[37572, 'post', '/manager/coding/reject', 'action_37572'],
+	[37573, 'post', '/manager/coding/config', 'action_37573'],
+	[37574, 'get', '/manager/agents/models', 'action_37574'],
 	[37578, 'post', '/manager/js_error', 'action_37578'],
 
 	[40591, 'get', '/manager/telephony', 'action_40591'],

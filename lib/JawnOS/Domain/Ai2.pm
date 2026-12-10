@@ -778,6 +778,36 @@ sub ai_system_payload {
 	];
 }
 
+# The conversation cache breakpoint, for the two transports that need it said
+# out loud (Anthropic, and a Claude model on OpenRouter). The final message is
+# the caller's instruction and changes every turn; the largest earlier message
+# is the history the Coding run appends to. Marking that prefix lets each turn
+# read the conversation at the cached rate instead of paying for it again.
+# Other providers cache a prefix automatically, so their messages are untouched.
+sub ai_wire_cache_mark {
+	my ($provider, $real, $wire) = @_;
+	return $wire unless ref $wire eq 'ARRAY' && scalar(@{$wire}) >= 2;
+	my $explicit = ($provider eq 'anthropic')
+		|| ($provider eq 'openrouter' && ($real // '') =~ /anthropic|claude/i);
+	return $wire unless $explicit;
+	my $best;
+	for my $i ( 0 .. $#$wire - 1 ) {
+		my $m = $wire->[$i];
+		next unless ref $m eq 'HASH';
+		my $role = $m->{'role'} // '';
+		next unless $role eq 'user' || $role eq 'assistant';
+		next if ref $m->{'content'};
+		my $len = length($m->{'content'} // '');
+		next if $len < 2000;
+		$best = $i if !defined($best) || $len > length($wire->[$best]{'content'} // '');
+	}
+	return $wire unless defined $best;
+	$wire->[$best]{'content'} = [
+		{ type => 'text', text => $wire->[$best]{'content'}, cache_control => { type => 'ephemeral' } },
+	];
+	return $wire;
+}
+
 # Cloudflare's Workers AI chat API defaults max_tokens to 256. That is enough for
 # a one-line answer, but a full evaluation report needs more, and a reasoning
 # model can spend the whole 256 on its reasoning and return no final text at all
@@ -1116,6 +1146,10 @@ sub ai_chat_raw {
 		else { push @msgs, $m; }
 	}
 	my @wire = map { &ai_wire_message($provider, $_) } @msgs;
+	# The history is a breakpoint of its own for the providers that need one; the
+	# system prompt's marker alone would still bill the growing conversation at
+	# the full input rate.
+	&ai_wire_cache_mark($provider, $real, \@wire);
 
 	# A caller that passes a sink wants the tokens as they arrive. A peer's own
 	# Ollama and Cloudflare are relayed or answered whole, so they never stream.

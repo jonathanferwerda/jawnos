@@ -74,11 +74,15 @@
 	.ide_close_tab:hover { opacity: 1; background: var(--panel-2); }
 
 	#ide_list {
-		display: none; flex: 1 1 auto; min-height: 0; box-sizing: border-box;
-		width: 100%; overflow: auto; padding: 10px;
+		display: flex; flex-direction: column;
+		flex: 0 0 clamp(200px, 26%, 320px);
+		min-width: 0; min-height: 0; box-sizing: border-box;
+		overflow: auto; padding: 8px;
+		border-right: 1px solid var(--line);
 		background: var(--panel);
 	}
-	.ide_list_head { position: sticky; top: -10px; z-index: 2; padding: 2px 0 8px; background: var(--panel); }
+	#ide[data-ide-sidebar="closed"] #ide_list { display: none; }
+	.ide_list_head { position: sticky; top: -8px; z-index: 2; padding: 2px 0 8px; background: var(--panel); }
 	#ide_folder_selector, #ide_search {
 		display: block; box-sizing: border-box; width: 100%; height: 34px;
 		margin: 0 0 7px; padding: 0 10px;
@@ -108,15 +112,27 @@
 	.ide_file:hover .ide_file_delete { opacity: .5; }
 	.ide_file_delete:hover { opacity: 1; }
 
-	#ide_main_window { flex: 1 1 auto; min-height: 0; box-sizing: border-box; width: 100%; padding: 10px; }
+	#ide_body { display: flex; flex: 1 1 auto; min-height: 0; width: 100%; overflow: hidden; }
+	#ide_main_window { flex: 1 1 auto; min-width: 0; min-height: 0; box-sizing: border-box; padding: 10px; }
 	#ide_editor {
 		position: relative; box-sizing: border-box; width: 100%; height: 100%;
 		overflow: hidden; border: 1px solid var(--line); border-radius: 10px;
 		background: var(--panel);
 	}
+	/* A phone (or any narrow window) gives the tree the whole width while it is
+	   open and leaves the editor underneath; a wide window shows them side by
+	   side, and the menu button hides the tree entirely. */
+	@media (max-width: 760px) {
+		#ide_list {
+			position: absolute; left: 0; right: 0; top: 50px; bottom: 0;
+			z-index: 6; flex-basis: auto; width: 100%; border-right: 0;
+			box-shadow: 0 8px 30px rgba(0,0,0,.22);
+		}
+		#ide[data-ide-sidebar="open"] #ide_main_window { display: none; }
+	}
 </style>
 
-<div id="ide" class="theme_surface" data-ide-mode="<%= $ide_mode %>" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
+<div id="ide" class="theme_surface" data-ide-mode="<%= $ide_mode %>" data-ide-sidebar="open" data-ide-folder="<%= $settings->{'folder_selector'} %>" style="background-color:<%= $background_colour || 'var(--panel)' %>;">
 	<div id="ide_navbar">
 		<span class="ide_tools">
 			<img id="ide_hamburger" class="ide_icon hover" src="<%= &subs::icon_for('/images/make believe/burger.png') %>" hint="Menu">
@@ -139,6 +155,7 @@
 		</span>
 	</div>
 	<% if ($ide_mode eq 'files') { %>
+	<div id="ide_body">
 	<div id="ide_list">
 		<div class="ide_list_head">
 			<select id="ide_folder_selector" value="<%= $settings->{'folder_selector'} %>">
@@ -163,6 +180,7 @@
 			<textarea id="ide_content" wrap="off" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off" upgradeable="no"></textarea>
 		</div>
 	</div>
+	</div>
 	<%= include 'apps/coding_chat', mount => 'ide', label => 'Coding agent (editor)' %>
 	<% } else { %>
 	<%= include 'apps/ide_agent' %>
@@ -176,6 +194,7 @@
 	ideView = <%== $view_json %>;
 	if (ideMode === 'files') {
 		ideSearchActive = ($('#ide_search').val() || '') !== '';
+		ideSidebarInit();
 		ideScrollInit(<%== $list_scroll_json %>, <%== $editor_scroll_json %>);
 		ideOpenInit(<%== $open_folders_json %>);
 		ideScrollBind();

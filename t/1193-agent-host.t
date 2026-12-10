@@ -101,7 +101,7 @@ ok(
 
 require JawnOS::Routes::manager_agent_host;
 my @rows = JawnOS::Routes::manager_agent_host->routes;
-is(scalar @rows, 9, 'the peer host group has nine routes');
+is(scalar @rows, 12, 'the peer host group has twelve routes');
 
 my %route_at = map { $_->[2] => $_ } @rows;
 my %expected = (
@@ -114,6 +114,9 @@ my %expected = (
 	'/manager/agent/host/forget'  => 'post',
 	'/manager/agent/host/thread'  => 'get',
 	'/manager/agent/host/agents'  => 'get',
+	'/manager/agent/host/archive' => 'post',
+	'/manager/agent/host/delete'  => 'post',
+	'/manager/agent/host/config'  => 'post',
 );
 is_deeply([ sort keys %route_at ], [ sort keys %expected ], 'every peer path is present exactly once');
 for my $path ( sort keys %expected ) {
@@ -140,6 +143,7 @@ for my $row (@rows) {
 my $peer_heal = sub_body($peer_ctrl, 'action_41202');
 like($peer_heal, qr/coding_run_enqueue/, 'the peer heal enqueues the run');
 unlike($peer_heal, qr/coding_assistant/, 'the peer heal does not demand a local model');
+like($peer_heal, qr/coding_conversation_config_set/, 'the peer heal takes the gateway\'s choices');
 
 # The host's agent list is shaped like the local list's rows: state and host,
 # the peer gate untouched, and no local model required.
@@ -178,10 +182,22 @@ for my $action ( sort keys %forwards ) {
 # Local behaviour is untouched: heal still checks the local model and enqueues,
 # and only the remote branch skips the check.
 my $browser_heal = sub_body($misc11, 'action_37291');
-like($browser_heal, qr/coding_assistant/, 'the browser heal keeps the local model check');
+like($browser_heal, qr/coding_conversation_config/, 'the browser heal checks the conversation model');
 like($browser_heal, qr/coding_run_enqueue/, 'the browser heal keeps the local enqueue');
 like($browser_heal, qr/agent_host_set/, 'a successful remote heal stores the conversation host');
 like($browser_heal, qr/agent_host_run_set/, 'a successful remote heal stores the run host');
+
+# The archive and config actions reach a peer that owns the conversation.
+for my $pair (
+	[ 'action_37257', '/manager/agent/host/archive' ],
+	[ 'action_37256', '/manager/agent/host/delete' ],
+	[ 'action_37573', '/manager/agent/host/config' ],
+) {
+	my ($action, $path) = @$pair;
+	my $body = sub_body($misc11, $action);
+	like($body, qr/agent_host_resolve/, "$action resolves the host");
+	like($body, qr#\Q$path\E#, "$action forwards to $path");
+}
 
 # --- the agents list exposes state and host -------------------------------
 my $list = sub_body($misc11, 'action_37193');

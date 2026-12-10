@@ -27,7 +27,10 @@ sub action_41201 {
 
 # POST /manager/agent/host/heal
 # The host enforces its own model setting, so this route never looks for a
-# local model: the point of a remote host is that the laptop has none.
+# local model: the point of a remote host is that the laptop has none. The
+# caller may carry the conversation's model and thinking choices; they land in
+# this host's settings before the run is queued, so the host runs what the
+# person chose on the device they are holding.
 sub action_41202 {
 	my $c = shift;
 	my $signatorial = $c->param('signatorial');
@@ -39,6 +42,12 @@ sub action_41202 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	my %set;
+	foreach my $key (qw(model thinking thinking_level folder)) {
+		my $value = $c->param($key);
+		$set{$key} = $value if defined $value;
+	}
+	&subs::coding_conversation_config_set($conversation, \%set) if scalar keys %set;
 	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
 	unless ($run) {
 		my $why = $@ || 'the coding queue could not be written';
@@ -158,7 +167,8 @@ sub action_41208 {
 	$name =~ s/[^A-Za-z0-9_-]//g;
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
-	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns });
+	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
+	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config });
 }
 
 # GET /manager/agent/host/agents
@@ -189,10 +199,72 @@ sub action_41209 {
 			updated => ($r->{'updated'} || $r->{'created'} || 0),
 			state => $state,
 			host => $me,
+			archived => ($kind eq 'coding' ? &subs::coding_conversation_archived($name) : 0),
 		};
 	}
 	@out = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @out;
 	$c->render(json => { agents => \@out });
+}
+
+# POST /manager/agent/host/archive
+# A gateway archived or restored a conversation that lives on this host. The
+# flag is house-wide here too, so the same thread reads the same way wherever it
+# is opened.
+sub action_41210 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
+	my $name = $c->param('name') // '';
+	$name =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { error => 'no such conversation' }) unless length $name;
+	my $archived = ($c->param('archived') // '') =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
+	if ($kind eq 'coding') { $archived = &subs::coding_conversation_archived_set($name, $archived); }
+	else { &subs::setting_setter({ app => '__president', setting => 'agent_archived_guide_' . $name, value => $archived, device => 'all' }); }
+	$c->render(json => { ok => 1, kind => $kind, name => $name, archived => $archived });
+}
+
+# POST /manager/agent/host/delete
+sub action_41211 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
+	my $name = $c->param('name') // '';
+	$name =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { error => 'no such conversation' }) unless length $name;
+	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
+	if ($kind eq 'coding') {
+		foreach my $key (qw(model thinking thinking_level folder)) {
+			&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name });
+		}
+		&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
+		&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name });
+	}
+	&agent_registry_forget($kind, $name);
+	$c->render(json => { ok => 1, kind => $kind, name => $name });
+}
+
+# POST /manager/agent/host/config
+# The gateway changed a conversation's model, thinking switch or level. The run
+# happens here, so the choice is stored here before the next task arrives.
+sub action_41212 {
+	my $c = shift;
+	my $signatorial = $c->param('signatorial');
+	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
+	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
+	my $conversation = $c->param('conversation') || 'coding';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	my %set;
+	foreach my $key (qw(model thinking thinking_level folder)) {
+		my $value = $c->param($key);
+		$set{$key} = $value if defined $value;
+	}
+	my $config = &subs::coding_conversation_config_set($conversation, \%set);
+	$c->render(json => { ok => 1, config => $config });
 }
 
 1;

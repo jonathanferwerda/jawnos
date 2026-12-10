@@ -21,6 +21,194 @@ function ideAgentT(text) {
 	return (typeof jawnosT === 'function') ? jawnosT.apply(null, arguments) : text;
 }
 
+var ide_agent_models = [];
+var ide_agent_model_defaults = {};
+var ide_agent_trash = 0;
+var ide_agent_menu = null;
+var ide_agent_config = null;
+
+// ---- the rail as a sidebar ------------------------------------------------
+// A wide window shows the conversation rail beside the chat; a phone hides it,
+// and the menu button (or the Conversations button on the empty pane) brings it
+// back. Selecting a conversation on a phone puts the chat in front again. The
+// wide-window choice is remembered per browser.
+function ideAgentSidebarNarrow() {
+	return (window.innerWidth || 0) <= 760;
+}
+
+function ideAgentSidebarOpen() {
+	return ($('#ide').attr('data-ide-sidebar') || '') === 'open';
+}
+
+function ideAgentSidebarSet(open) {
+	open = !!open;
+	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+	try { localStorage.setItem('ide_sidebar_agent', open ? 'open' : 'closed'); } catch (e) { /* a nicety */ }
+	if (open) { ideAgentRefresh(); }
+}
+
+function ideAgentSidebarToggle() {
+	ideAgentSidebarSet(!ideAgentSidebarOpen());
+}
+
+function ideAgentSidebarInit() {
+	var stored = '';
+	try { stored = localStorage.getItem('ide_sidebar_agent') || ''; } catch (e) { stored = ''; }
+	var open = (stored === 'open' || stored === 'closed') ? (stored === 'open') : !ideAgentSidebarNarrow();
+	$('#ide').attr('data-ide-sidebar', open ? 'open' : 'closed');
+}
+
+// The model and thinking choices belong to the conversation, not the pane: a new
+// thread starts on the house's choices and keeps whatever it is given. The
+// pickers write only the field that changed, so one cannot reset another.
+function ideAgentConfigApply(config) {
+	if (!config || typeof config !== 'object') { return; }
+	ide_agent_config = config;
+	var panel = ideAgentPanel();
+	if (panel.length) {
+		panel.data('coding_model', config.model || '');
+		panel.data('coding_thinking', config.thinking || 'off');
+		panel.data('coding_thinking_level', config.thinking_level || '');
+		panel.data('coding_thinks', config.thinks ? 1 : 0);
+		panel.data('coding_folder', config.folder || '');
+	}
+	var model = $('#ide_agent .ide_agent_model');
+	if (model.length && config.model) {
+		if (!model.find('option').filter(function () { return $(this).val() === config.model; }).length) {
+			model.append($('<option></option>').val(config.model).text(config.model));
+		}
+		model.val(config.model);
+	}
+	$('#ide_agent .ide_agent_think').val(config.thinking === 'on' ? 'on' : 'off');
+	$('#ide_agent .ide_agent_think_level').val(config.thinking_level || '');
+	var folder = $('#ide_agent .ide_agent_folder');
+	if (folder.length && config.folder) { folder.val(config.folder); }
+	ideAgentConfigControls();
+}
+
+// A model that cannot reason has nothing to switch on, so both thinking controls
+// are disabled rather than offering an effort a call would have to drop.
+function ideAgentConfigControls() {
+	var thinks = false;
+	var model = $('#ide_agent .ide_agent_model');
+	if (model.length) {
+		var opt = model.find('option:selected');
+		thinks = (opt.attr('data-thinks') || '0') === '1';
+	}
+	else if (ide_agent_config) { thinks = !!ide_agent_config.thinks; }
+	var think = $('#ide_agent .ide_agent_think');
+	var level = $('#ide_agent .ide_agent_think_level');
+	think.prop('disabled', !thinks);
+	level.prop('disabled', !thinks || think.val() !== 'on');
+	$('#ide_agent .ide_agent_level_wrap').css('opacity', (!thinks || think.val() !== 'on') ? '.5' : '1');
+}
+
+function ideAgentConfigSave(fields) {
+	var panel = ideAgentPanel();
+	var conversation = panel.attr('conversation') || '';
+	if (!conversation) { return; }
+	var data = { conversation: conversation };
+	$.each(fields || {}, function (k, v) { data[k] = v; });
+	$.ajax({
+		url: '/manager/coding/config',
+		type: 'POST',
+		dataType: 'json',
+		data: data,
+		success: function (r) {
+			var p = ideAgentPanel();
+			if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
+			if (r && r.config) { ideAgentConfigApply(r.config); }
+		},
+		error: function () {}
+	});
+}
+
+// Build the model picker once per boot. Options keep the catalogue's provider
+// grouping, and data-thinks is what decides whether the thinking controls are
+// live for the chosen model. The currently chosen model is kept as an option
+// even when it is not offered right now, so a sleeping provider does not silently
+// move the conversation to another model.
+function ideAgentModelsShow(models, defaults) {
+	ide_agent_models = (models && models.length) ? models : [];
+	ide_agent_model_defaults = defaults || {};
+	var list = $('#ide_agent_folder_list');
+	if (list.length) {
+		list.empty();
+		$.each((defaults && defaults.folders) || [], function (i, f) {
+			if (!f || !f.path) { return; }
+			list.append($('<option></option>').val(f.path).text(f.label || f.path));
+		});
+	}
+	var folder = $('#ide_agent .ide_agent_folder');
+	if (folder.length && !folder.val() && defaults && defaults.default_folder) { folder.val(defaults.default_folder); }
+	var pick = $('#ide_agent .ide_agent_model');
+	if (!pick.length) { return; }
+	pick.empty();
+	var groups = {}, order = [];
+	ide_agent_models.forEach(function (m) {
+		var group = m.group || '';
+		if (!groups[group]) { groups[group] = []; order.push(group); }
+		groups[group].push(m);
+	});
+	order.forEach(function (group) {
+		var holder = pick;
+		if (group) { holder = $('<optgroup></optgroup>').attr('label', group); pick.append(holder); }
+		groups[group].forEach(function (m) {
+			var label = m.name || m.short || m.value || '';
+			if (m.trial) { label = label + ' · ' + ideAgentT('free trial'); }
+			holder.append($('<option></option>').val(m.value || '').attr('data-thinks', m.thinks ? '1' : '0').text(label));
+		});
+	});
+	var want = (ide_agent_config && ide_agent_config.model)
+		|| (ideAgentPanel().data('coding_model') || '')
+		|| (defaults && defaults.default_model) || '';
+	if (want) {
+		if (!pick.find('option').filter(function () { return $(this).val() === want; }).length) {
+			pick.append($('<option></option>').val(want).attr('data-thinks', '0').text(want));
+		}
+		pick.val(want);
+	}
+	ideAgentConfigControls();
+}
+
+function ideAgentModelChanged() {
+	var model = $('#ide_agent .ide_agent_model');
+	var value = model.val() || '';
+	var thinks = (model.find('option:selected').attr('data-thinks') || '0') === '1';
+	var panel = ideAgentPanel();
+	if (panel.length) { panel.data('coding_model', value).data('coding_thinks', thinks ? 1 : 0); }
+	if (!thinks) {
+		$('#ide_agent .ide_agent_think').val('off');
+		ideAgentConfigSave({ model: value, thinking: 'off' });
+	}
+	else {
+		ideAgentConfigSave({ model: value });
+	}
+	ideAgentConfigControls();
+}
+
+function ideAgentThinkChanged() {
+	var on = $('#ide_agent .ide_agent_think').val() === 'on';
+	ideAgentPanel().data('coding_thinking', on ? 'on' : 'off');
+	ideAgentConfigSave({ thinking: on ? 'on' : 'off' });
+	ideAgentConfigControls();
+}
+
+function ideAgentLevelChanged() {
+	var level = $('#ide_agent .ide_agent_think_level').val() || '';
+	ideAgentPanel().data('coding_thinking_level', level);
+	ideAgentConfigSave({ thinking_level: level });
+}
+
+// The folder is typed or picked from the configured locations. A path that does
+// not exist leaves the previous choice in place; the config reply carries the
+// folder the next run will really use, so the box settles on the truth.
+function ideAgentFolderChanged() {
+	var folder = $.trim($('#ide_agent .ide_agent_folder').val() || '');
+	ideAgentPanel().data('coding_folder', folder);
+	ideAgentConfigSave({ folder: folder });
+}
+
 function ideAgentPanel() {
 	return $('#coding_chat_ide_agent');
 }
@@ -62,7 +250,9 @@ function ideAgentRow(agent) {
 	var name = agent.name || '';
 	var host = agent.host || 'local';
 	var state = agent.state || 'none';
-	var row = $('<div class="ide_agent_row hover"></div>').attr('data-name', name).attr('data-host', host);
+	var archived = agent.archived ? 1 : 0;
+	var row = $('<div class="ide_agent_row hover"></div>').attr('data-name', name).attr('data-host', host).attr('data-archived', archived ? '1' : '0');
+	if (archived) { row.addClass('archived'); }
 	if (ide_agent_selected && ide_agent_selected.name === name && (ide_agent_selected.host || 'local') === host) {
 		row.addClass('active');
 	}
@@ -76,6 +266,12 @@ function ideAgentRow(agent) {
 	var when = ideAgentWhen(agent.updated);
 	if (when) { meta.append($('<span class="ide_agent_row_updated"></span>').text(when)); }
 	row.append(meta);
+	// A menu on every row (also reachable by right-click / long-press), and an
+	// explicit Delete inside the trash so throwing a thread away is one press.
+	row.append($('<button type="button" class="ide_agent_row_menu hover" hint="Conversation menu">⋯</button>').attr('data-name', name).attr('data-host', host));
+	if (archived) {
+		row.append($('<button type="button" class="ide_agent_row_delete hover" hint="Delete this conversation">Delete</button>').attr('data-name', name).attr('data-host', host));
+	}
 	return row;
 }
 
@@ -129,6 +325,7 @@ function ideAgentRefresh() {
 		ideAgentHostsShow(r && r.hosts, r && r.default_host);
 		var agents = (r && r.agents) || [];
 		agents = agents.filter(function (a) { return (a.kind || 'coding') === 'coding'; });
+		agents = agents.filter(function (a) { return ide_agent_trash ? !!a.archived : !a.archived; });
 		agents.sort(function (a, b) {
 			var ar = ideAgentIsRunning(a.state) ? 1 : 0;
 			var br = ideAgentIsRunning(b.state) ? 1 : 0;
@@ -136,8 +333,11 @@ function ideAgentRefresh() {
 			return (b.updated || 0) - (a.updated || 0);
 		});
 		rows.empty();
+		if (ide_agent_trash) {
+			rows.append($('<div class="ide_agent_trash_head"></div>').text(ideAgentT('Archived conversations — Delete removes one for good.')));
+		}
 		if (!agents.length) {
-			rows.append($('<div class="ide_agent_none"></div>').text(ideAgentT('No conversations yet.')));
+			rows.append($('<div class="ide_agent_none"></div>').text(ide_agent_trash ? ideAgentT('The trash is empty.') : ideAgentT('No conversations yet.')));
 			return;
 		}
 		agents.forEach(function (a) { rows.append(ideAgentRow(a)); });
@@ -205,11 +405,15 @@ function ideAgentSelect(name, host, title) {
 	$('#ide_agent .ide_agent_row').removeClass('active');
 	row.addClass('active');
 	ideAgentRemember({ name: name, host: host });
+	// A phone picks a thread and goes straight into it; the rail comes back with
+	// the menu button or the Conversations button on an empty pane.
+	if (ideAgentSidebarNarrow()) { ideAgentSidebarSet(false); }
 
 	$.get('/manager/agents/thread', { kind: 'coding', name: name, host: host }, function (r) {
 		var p = ideAgentPanel();
 		if (!p.length || (p.attr('conversation') || '') !== name) { return; }
 		if (r && r.title) { ideAgentTitleShow(r.title, name); }
+		if (r && r.config) { ideAgentConfigApply(r.config); }
 		var transcript = (r && r.transcript) || [];
 		var shown = 0;
 		transcript.forEach(function (m) {
@@ -230,7 +434,11 @@ function ideAgentSelect(name, host, title) {
 
 function ideAgentNew() {
 	var host = $('#ide_agent .ide_agent_host_pick').val() || 'local';
-	ideAgentSelect('ide_agent_' + Date.now(), host, ideAgentT('New conversation'));
+	var name = 'ide_agent_' + Date.now();
+	ideAgentSelect(name, host, ideAgentT('New conversation'));
+	// The thread route answers a brand-new name with the house defaults and a
+	// local host; persist the host chosen beside + New so the two agree.
+	ideAgentConfigSave({ host: host });
 }
 
 // The words go to the same route the floating panel uses; `host` is carried so
@@ -264,7 +472,15 @@ function ideAgentSend() {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: conversation, host: host },
+		data: {
+			task: task,
+			conversation: conversation,
+			host: host,
+			model: panel.data('coding_model') || '',
+			thinking: panel.data('coding_thinking') || '',
+			thinking_level: panel.data('coding_thinking_level') || '',
+			folder: panel.data('coding_folder') || '',
+		},
 		success: function (r) {
 			var p = ideAgentPanel();
 			if (!p.length || (p.attr('conversation') || '') !== conversation) { return; }
@@ -329,6 +545,80 @@ function ideAgentForget() {
 	});
 }
 
+// ---- archive and trash ---------------------------------------------------
+// Archiving keeps a thread but takes it out of the working list; Delete, only
+// offered inside the trash, removes its turns for good. The menu opens on a
+// right-click (or long-press) anywhere in a row and from the row's ⋯ button.
+function ideAgentMenuClose() {
+	if (ide_agent_menu) { ide_agent_menu.remove(); ide_agent_menu = null; }
+}
+
+function ideAgentMenuShow(x, y, name, host, archived) {
+	ideAgentMenuClose();
+	var menu = $('<div class="ide_agent_menu" role="menu"></div>');
+	var archive = $('<button type="button" role="menuitem"></button>')
+		.text(archived ? ideAgentT('Restore') : ideAgentT('Archive'))
+		.on('click', function (e) {
+			e.stopPropagation();
+			ideAgentMenuClose();
+			ideAgentArchive(name, host, !archived);
+		});
+	menu.append(archive);
+	var del = $('<button type="button" role="menuitem" class="ide_agent_menu_danger"></button>')
+		.text(ideAgentT('Delete'))
+		.on('click', function (e) {
+			e.stopPropagation();
+			ideAgentMenuClose();
+			ideAgentDelete(name, host);
+		});
+	menu.append(del);
+	$('body').append(menu);
+	var w = menu.outerWidth() || 160;
+	var h = menu.outerHeight() || 80;
+	var left = Math.max(6, Math.min(x, (window.innerWidth || 0) - w - 6));
+	var top = Math.max(6, Math.min(y, (window.innerHeight || 0) - h - 6));
+	menu.css({ left: left + 'px', top: top + 'px' });
+	ide_agent_menu = menu;
+}
+
+function ideAgentArchive(name, host, archived) {
+	$.ajax({
+		url: '/manager/agents/archive',
+		type: 'POST',
+		dataType: 'json',
+		data: { kind: 'coding', name: name, host: host, archived: archived ? 1 : 0 },
+		success: function () { ideAgentRefresh(); },
+		error: function () {}
+	});
+}
+
+function ideAgentDelete(name, host) {
+	var ask = ideAgentT('Delete this conversation for good? Its turns are removed.');
+	var run = function () {
+		$.ajax({
+			url: '/manager/agents/delete',
+			type: 'POST',
+			dataType: 'json',
+			data: { kind: 'coding', name: name, host: host },
+			success: function () {
+				var panel = ideAgentPanel();
+				if (panel.length && (panel.attr('conversation') || '') === name) { ideAgentEmptyShow(); }
+				ideAgentRefresh();
+			},
+			error: function () {}
+		});
+	};
+	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, run); }
+	else if (typeof window.confirm === 'function' && window.confirm(ask)) { run(); }
+}
+
+function ideAgentTrashToggle() {
+	ide_agent_trash = ide_agent_trash ? 0 : 1;
+	$('#ide_agent .ide_agent_trash').toggleClass('active', !!ide_agent_trash)
+		.text(ide_agent_trash ? ideAgentT('Back') : ideAgentT('Trash'));
+	ideAgentRefresh();
+}
+
 // The switch saves the mode first, then lets the IDE's own refresh redraw the
 // window. That refresh replaces the window contents without running the new
 // template's script, so boot is nudged in once the agent pane is actually there.
@@ -379,8 +669,44 @@ function ideAgentBoot() {
 		// Direct handlers on the pane, so the document-level coding_chat_*
 		// handlers do not also fire for this panel (that is what the extra
 		// ide_agent_* classes are for).
-		root.on('click.ide_agent', '.ide_agent_row', function () {
+		root.on('click.ide_agent', '.ide_agent_row', function (e) {
+			if ($(e.target).closest('.ide_agent_row_menu, .ide_agent_row_delete').length) { return; }
 			ideAgentSelect($(this).attr('data-name'), $(this).attr('data-host'));
+		});
+		root.on('click.ide_agent', '.ide_agent_row_menu', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			var r = $(this);
+			var box = this.getBoundingClientRect();
+			ideAgentMenuShow(box.left, box.bottom + 2, r.attr('data-name'), r.attr('data-host'), r.closest('.ide_agent_row').attr('data-archived') === '1');
+		});
+		root.on('contextmenu.ide_agent', '.ide_agent_row', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			var r = $(this);
+			ideAgentMenuShow(e.clientX || 0, e.clientY || 0, r.attr('data-name'), r.attr('data-host'), r.attr('data-archived') === '1');
+		});
+		root.on('click.ide_agent', '.ide_agent_row_delete', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentDelete($(this).attr('data-name'), $(this).attr('data-host'));
+		});
+		root.on('click.ide_agent', '.ide_agent_trash', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentTrashToggle();
+		});
+		root.on('click.ide_agent', '.ide_agent_empty_open', function (e) {
+			e.preventDefault();
+			e.stopPropagation();
+			ideAgentSidebarSet(true);
+		});
+		root.on('change.ide_agent', '.ide_agent_model', function () { ideAgentModelChanged(); });
+		root.on('change.ide_agent', '.ide_agent_think', function () { ideAgentThinkChanged(); });
+		root.on('change.ide_agent', '.ide_agent_think_level', function () { ideAgentLevelChanged(); });
+		root.on('change.ide_agent', '.ide_agent_folder', function () { ideAgentFolderChanged(); });
+		root.on('keydown.ide_agent', '.ide_agent_folder', function (e) {
+			if (e.key === 'Enter') { e.preventDefault(); ideAgentFolderChanged(); }
 		});
 		root.on('click.ide_agent', '.ide_agent_new', function (e) {
 			e.preventDefault();
@@ -411,6 +737,9 @@ function ideAgentBoot() {
 				ideAgentRemember({ name: ide_agent_selected.name, host: host });
 			}
 			$('#ide_agent .ide_agent_host_indicator').attr('data-host', host);
+			// The host this conversation runs on is a choice of its own, saved at
+			// once rather than only when the next task is sent.
+			ideAgentConfigSave({ host: host });
 		});
 		root.on('keydown.ide_agent', '.ide_agent_input', function (e) {
 			if (e.key === 'Enter' && !e.shiftKey) {
@@ -421,7 +750,14 @@ function ideAgentBoot() {
 		});
 	}
 
+	ideAgentSidebarInit();
 	ideAgentRefresh();
+	// The catalogue is read once per boot: the picker opens far more often than a
+	// provider adds a model. A failure leaves the picker with the conversation's
+	// own model, which is still usable.
+	$.get('/manager/agents/models', function (r) {
+		ideAgentModelsShow((r && r.models) || [], r || {});
+	}).fail(function () { ideAgentModelsShow([], {}); });
 	var selected = ideAgentStored();
 	if (selected && selected.name) { ideAgentSelect(selected.name, selected.host || 'local'); }
 	else { ideAgentEmptyShow(); }
@@ -436,6 +772,16 @@ function ideAgentBoot() {
 		ideAgentRefresh();
 	}, 3000);
 }
+
+$(document).on('click', function (e) {
+	if (ide_agent_menu && !$(e.target).closest('.ide_agent_menu').length) { ideAgentMenuClose(); }
+});
+$(document).on('keydown', function (e) {
+	if (e.key === 'Escape' && ide_agent_menu) { ideAgentMenuClose(); }
+});
+$(window).on('resize', function () {
+	if (ide_agent_menu) { ideAgentMenuClose(); }
+});
 
 $(document).on('click', '.ide_mode_button', function (e) {
 	e.preventDefault();

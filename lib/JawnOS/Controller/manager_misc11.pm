@@ -312,6 +312,7 @@ sub action_37193 {
 			updated => ($r->{'updated'} || $r->{'created'} || 0),
 			state => $state,
 			host => $host,
+			archived => ($kind eq 'coding' ? &subs::coding_conversation_archived($name) : 0),
 		};
 	}
 	# Every host may own a conversation: the house default first, then any host a
@@ -373,6 +374,7 @@ sub action_37193 {
 					updated => ($row->{'updated'} || 0),
 					state => ($row->{'state'} || 'none'),
 					host => $host,
+					archived => (($row->{'archived'} || 0) ? 1 : 0),
 				};
 				if (exists $index{$key}) {
 					# the newer of two rows from different peers is kept
@@ -424,7 +426,8 @@ sub action_37211 {
 	}
 	my $turns = $kind eq 'coding' ? coding_conversation_load($name) : guide_conversation_load($name);
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{ &agent_registry() };
-	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns });
+	my $config = $kind eq 'coding' ? &subs::coding_conversation_config($name) : undef;
+	$c->render(json => { kind => $kind, name => $name, title => ($row ? ($row->{'title'} || '') : ''), transcript => $turns, config => $config });
 }
 
 # A guide associate's turns, saved as it goes so the history list knows where
@@ -464,17 +467,56 @@ sub action_37223 {
 	$c->render(json => { ok => 1, title => ($row->{'title'} || ''), name => $name, kind => $kind });
 }
 
-# Throw an archived conversation away: its turns and its row in the registry.
-# POST /manager/agents/delete
+# Throw an archived conversation away: its turns, its registry row and the
+# choices it remembered. POST /manager/agents/delete
 sub action_37256 {
 	my $c = shift;
 	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
 	my $name = $c->param('name') // '';
 	$name =~ s/[^A-Za-z0-9_-]//g;
 	return $c->render(json => { error => 'no such conversation' }) unless length $name;
+	my ($host, $rm) = &subs::agent_host_resolve($name, undef, undef);
+	if ($kind eq 'coding' && $host ne 'local' && $rm) {
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/delete', { kind => $kind, name => $name }));
+		return;
+	}
 	&subs::setting_setter({ app => '__president', setting => ($kind eq 'coding' ? 'coding_conversation_' : 'guide_conversation_') . $name, value => encode_json([]) });
+	# The conversation is gone, so its per-conversation choices must not haunt a
+	# future thread that happens to reuse the name.
+	foreach my $key (qw(model thinking thinking_level folder)) {
+		&subs::setting_deleter({ app => '__president', setting => 'coding_' . $key . '_' . $name })
+			if $kind eq 'coding';
+	}
+	&subs::setting_deleter({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' }) if $kind eq 'coding';
+	&subs::setting_deleter({ app => '__president', setting => 'agent_host_' . $name }) if $kind eq 'coding';
 	&agent_registry_forget($kind, $name);
 	$c->render(json => { ok => 1, kind => $kind, name => $name });
+}
+
+# Put a conversation in the trash, or bring it back. The flag is house-wide so
+# the phone that archived it and the laptop that opens the rail agree.
+# POST /manager/agents/archive
+sub action_37257 {
+	my $c = shift;
+	my $kind = ($c->param('kind') // '') eq 'coding' ? 'coding' : 'guide';
+	my $name = $c->param('name') // '';
+	$name =~ s/[^A-Za-z0-9_-]//g;
+	return $c->render(json => { error => 'no such conversation' }) unless length $name;
+	my ($host, $rm) = &subs::agent_host_resolve($name, undef, undef);
+	if ($kind eq 'coding' && $host ne 'local' && $rm) {
+		$c->render(json => &subs::agent_host_forward($host, 'post', '/manager/agent/host/archive', {
+			kind => $kind, name => $name, archived => ($c->param('archived') // ''),
+		}));
+		return;
+	}
+	my $archived = ($c->param('archived') // '') =~ /^(?:1|on|yes|true)$/i ? 1 : 0;
+	if ($kind eq 'coding') {
+		$archived = &subs::coding_conversation_archived_set($name, $archived);
+	}
+	else {
+		&subs::setting_setter({ app => '__president', setting => 'agent_archived_guide_' . $name, value => $archived, device => 'all' });
+	}
+	$c->render(json => { ok => 1, kind => $kind, name => $name, archived => $archived });
 }
 
 # The associate's replies, spoken: the same house voice the watch's answers use
@@ -515,6 +557,15 @@ sub action_37291 {
 	my $conversation = $c->param('conversation') || 'coding';
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# The pane sends the model and thinking it is showing with the task, so a
+	# change is effective even if the settings write that saved it is still in
+	# flight. Only the fields present are touched.
+	my %config_set;
+	foreach my $key (qw(model thinking thinking_level folder)) {
+		my $value = $c->param($key);
+		$config_set{$key} = $value if defined $value;
+	}
+	&subs::coding_conversation_config_set($conversation, \%config_set) if scalar keys %config_set;
 	# A remote host does the work; this machine is only the gateway, so it must
 	# not insist on a local model. The host enforces its own model setting.
 	my ($host, $rm, $host_err) = &subs::agent_host_resolve($conversation, undef, $c->param('host'));
@@ -523,7 +574,15 @@ sub action_37291 {
 		return;
 	}
 	if ($host ne 'local' && $rm) {
-		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/heal', { task => $task, conversation => $conversation });
+		my $config = &subs::coding_conversation_config($conversation);
+		my $reply = &subs::agent_host_forward($host, 'post', '/manager/agent/host/heal', {
+			task => $task,
+			conversation => $conversation,
+			model => $config->{'model'},
+			thinking => $config->{'thinking'},
+			thinking_level => $config->{'thinking_level'},
+			folder => $config->{'folder'},
+		});
 		if (ref $reply eq 'HASH' && !($reply->{'error'} // '')) {
 			&subs::agent_host_set($conversation, $host);
 			&subs::agent_host_run_set($reply->{'run'}, $host) if ($reply->{'run'} // '') =~ /^[0-9]+$/;
@@ -535,9 +594,9 @@ sub action_37291 {
 		$c->render(json => $reply);
 		return;
 	}
-	my $model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' })
-		|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
-	unless ($model) { $c->render(json => { error => "No Coding model is set (Configure \x{2192} Platform)." }); return; }
+	my $config = &subs::coding_conversation_config($conversation);
+	my $model = $config->{'model'};
+	unless (length($model // '')) { $c->render(json => { error => "No Coding model is set (Configure \x{2192} Platform)." }); return; }
 	my $run = eval { &subs::coding_run_enqueue($task, $conversation) };
 	unless ($run) {
 		my $why = $@ || 'the coding queue could not be written';
@@ -603,6 +662,89 @@ sub action_37570 {
 	$c->render(json => { ok => 1, run => $id + 0 });
 }
 
+# Remember a conversation's host, model, thinking switch or thinking level. The
+# agent pane sends only what changed, so one picker cannot reset another. The run
+# reads these settings when it starts; a change mid-run waits for the next task.
+# POST /manager/coding/config
+sub action_37573 {
+	my $c = shift;
+	my $conversation = $c->param('conversation') || 'coding';
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	my %set;
+	foreach my $key (qw(model thinking thinking_level host folder)) {
+		my $value = $c->param($key);
+		$set{$key} = $value if defined $value;
+	}
+	my $config = &subs::coding_conversation_config_set($conversation, \%set);
+	# A remote host must run the choice too, or the next task there would use the
+	# model and thinking it held before this picker was touched.
+	my ($host, $rm) = &subs::agent_host_resolve($conversation, undef, undef);
+	if ($host ne 'local' && $rm) {
+		my %forward = (conversation => $conversation, %set);
+		&subs::agent_host_forward($host, 'post', '/manager/agent/host/config', \%forward);
+	}
+	$c->render(json => { ok => 1, config => $config });
+}
+
+# The models this conversation may choose. Built once per catalogue signature:
+# the picker opens far more often than the catalogue changes, and building it
+# probes the providers. `thinks` is per model, so the pane can disable the level
+# picker for a model that cannot reason.
+# GET /manager/agents/models
+sub action_37574 {
+	my $c = shift;
+	my $sig = eval { &subs::ai_catalogue_signature() } // '';
+	my $hit = eval { &subs::cache_get({ app => 'mail', context => 'coding_models', subcontext => $sig }) };
+	my $models;
+	if (ref $hit eq 'HASH' && ref $hit->{'models'} eq 'ARRAY') { $models = $hit->{'models'}; }
+	else {
+		my $flat = &subs::pen_model_choices(
+			&subs::ai_catalogue_available(&subs::ai_model_catalogue('chat'))
+		);
+		$models = [
+			map {
+				{
+					value  => ($_->{'model'} // ''),
+					name   => ($_->{'name'} // $_->{'model'} // ''),
+					short  => ($_->{'short'} // ''),
+					group  => ($_->{'group'} // ''),
+					trial  => ($_->{'trial'} ? 1 : 0),
+					thinks => (&subs::ai_model_thinks($_->{'model'}) ? 1 : 0),
+				}
+			} grep { length($_->{'model'} // '') } @{$flat}
+		];
+		eval { &subs::cache_set({ app => 'mail', context => 'coding_models', subcontext => $sig, warranty => '-10m' }, { models => $models }) }
+			if scalar @{$models};
+	}
+	my ($house_model, $house_fallback) = &subs::ai_role_models('coding_assistant');
+	my $house_level = &subs::ai_role_thinking_effective('coding_assistant');
+	# The folders the pane may pick from: this tree plus every location the person
+	# has configured for this device. The input still accepts a typed path.
+	my @folders = ( { label => 'This tree', path => &subs::home('~/jawnos') } );
+	my %seen_folder = ( &subs::home('~/jawnos') => 1 );
+	my $misc = eval { &subs::misc_setting_list() } || {};
+	my $device = &subs::device_setter();
+	my $rows = (ref $misc eq 'HASH' && ref $misc->{$device} eq 'HASH') ? $misc->{$device} : {};
+	foreach my $name ( sort grep { /_location$/ } keys %{$rows} ) {
+		my $path = $rows->{$name};
+		next unless defined $path && length $path;
+		$path = &subs::home($path);
+		next unless -d $path;
+		next if $seen_folder{$path}++;
+		(my $label = $name) =~ s/_location$//;
+		push @folders, { label => &subs::format_name($label), path => $path };
+	}
+	$c->render(json => {
+		models => $models,
+		default_model => ($house_model // ''),
+		fallback => ($house_fallback // ''),
+		default_thinking => (length($house_level // '') ? 'on' : 'off'),
+		default_thinking_level => &subs::ai_thinking_level($house_level),
+		folders => \@folders,
+		default_folder => &subs::home('~/jawnos'),
+	});
+}
 # Approve or reject the commit a paused run is waiting on. The worker is asleep
 # between two polls; it takes the answer off its own setting and either runs the
 # commit it already showed or stops without one. The verdict is not written into

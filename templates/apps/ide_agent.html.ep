@@ -17,12 +17,13 @@
 	.ide_agent_rail {
 		display: flex;
 		flex-direction: column;
-		flex: 0 0 clamp(180px, 30%, 300px);
+		flex: 0 0 clamp(200px, 28%, 300px);
 		min-height: 0;
 		border-right: 1px solid var(--line);
 		background: var(--panel-2);
 		overflow: hidden;
 	}
+	#ide[data-ide-sidebar="closed"] .ide_agent_rail { display: none; }
 	.ide_agent_rail_head {
 		display: flex;
 		align-items: center;
@@ -69,6 +70,50 @@
 		opacity: 1;
 	}
 	.ide_agent_host_pick:hover { border-color: var(--ide-accent); }
+	.ide_agent_trash {
+		flex: 0 0 auto;
+		box-sizing: border-box;
+		height: 30px;
+		padding: 0 8px;
+		border: 1px solid var(--line);
+		border-radius: 8px;
+		background: var(--panel);
+		color: var(--ink-muted);
+		font-family: inherit;
+		font-size: 12px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_trash:hover, .ide_agent_trash.active { border-color: var(--ide-accent); color: var(--ink); }
+	.ide_agent_row { position: relative; padding-right: 30px; }
+	.ide_agent_row_menu {
+		position: absolute; top: 6px; right: 4px;
+		border: 0; background: transparent; color: var(--ink-muted);
+		font-size: 16px; line-height: 1; padding: 2px 6px; border-radius: 8px;
+		cursor: var(--jawnos-cursor-pointer, pointer); opacity: .45;
+	}
+	.ide_agent_row_menu:hover, .ide_agent_row:hover .ide_agent_row_menu { opacity: 1; background: var(--panel-2); }
+	.ide_agent_row_delete {
+		border: 1px solid var(--line); border-radius: 7px; background: transparent;
+		color: var(--ink-muted); font-family: inherit; font-size: 11px; padding: 1px 6px;
+		cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_row_delete:hover { border-color: #d9534f; color: #d9534f; }
+	.ide_agent_trash_head {
+		padding: 4px 6px 8px; font-size: 12px; opacity: .65;
+		border-bottom: 1px solid var(--line); margin-bottom: 4px;
+	}
+	.ide_agent_menu {
+		position: fixed; z-index: 4000; min-width: 150px; padding: 4px;
+		background: var(--panel); border: 1px solid var(--line); border-radius: 9px;
+		box-shadow: 0 8px 26px rgba(0,0,0,.28);
+	}
+	.ide_agent_menu button {
+		display: block; width: 100%; box-sizing: border-box; text-align: left;
+		border: 0; background: transparent; color: var(--ink); font-family: inherit;
+		font-size: 13px; padding: 7px 9px; border-radius: 6px; cursor: var(--jawnos-cursor-pointer, pointer);
+	}
+	.ide_agent_menu button:hover { background: var(--panel-2); }
+	.ide_agent_menu button.ide_agent_menu_danger:hover { background: rgba(217,83,79,.16); color: #d9534f; }
 
 	.ide_agent_rows {
 		flex: 1 1 auto;
@@ -133,6 +178,41 @@
 		padding: 10px;
 		box-sizing: border-box;
 	}
+	.ide_agent_config {
+		display: flex; flex-wrap: wrap; align-items: center; gap: 6px;
+		padding: 6px 8px; border-bottom: 1px solid var(--line);
+		background: var(--panel-2);
+	}
+	.ide_agent_cfg { display: inline-flex; align-items: center; gap: 4px; min-width: 0; font-size: 12px; color: var(--ink-muted); }
+	.ide_agent_cfg select {
+		box-sizing: border-box; height: 28px; max-width: 180px; padding: 0 5px;
+		border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+		color: var(--ink); font-family: inherit; font-size: 12px;
+	}
+	.ide_agent_cfg input {
+		box-sizing: border-box; height: 28px; max-width: 240px; padding: 0 6px;
+		border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+		color: var(--ink); font-family: inherit; font-size: 12px;
+	}
+	.ide_agent_cfg input:focus { outline: none; border-color: var(--ide-accent); }
+	.ide_agent_cfg select:disabled { opacity: .45; }
+	.ide_agent_cfg_model { flex: 1 1 210px; }
+	.ide_agent_cfg_model select { flex: 1 1 auto; max-width: none; }
+	.ide_agent_empty_open { margin-top: 8px; }
+	@media (max-width: 760px) {
+		.ide_agent_rail {
+			position: absolute; left: 0; right: 0; top: 50px; bottom: 0;
+			z-index: 6; flex-basis: auto; width: 100%; border-right: 0;
+			box-shadow: 0 8px 30px rgba(0,0,0,.22);
+		}
+		#ide[data-ide-sidebar="open"] .ide_agent_main { display: none; }
+		.ide_agent_main { padding: 6px; }
+		.ide_agent_config { gap: 4px; padding: 5px 6px; }
+		.ide_agent_cfg_model { flex-basis: 100%; }
+		.ide_agent_cfg_folder { flex: 1 1 100%; }
+		.ide_agent_cfg_folder input { flex: 1 1 auto; max-width: none; }
+		.ide_agent_cfg select { max-width: none; }
+	}
 	.ide_agent_empty {
 		display: flex;
 		flex: 1 1 auto;
@@ -156,6 +236,7 @@
 			<select class="ide_agent_host_indicator ide_agent_host_pick" hint="The machine this agent runs on">
 				<option value="local">This machine</option>
 			</select>
+			<button type="button" class="ide_agent_trash hover" hint="Archived conversations">Trash</button>
 		</div>
 		<div class="ide_agent_rows" aria-live="polite"></div>
 	</aside>
@@ -163,6 +244,7 @@
 		<div class="ide_agent_empty">
 			<p>Choose a conversation, or start a new one.</p>
 			<p class="ide_agent_empty_hint">The agent edits this repo, checks the change and reports each step here.</p>
+			<button type="button" class="ide_agent_empty_open hover" hint="Conversations">Conversations</button>
 		</div>
 		<div class="coding_chat" id="coding_chat_ide_agent" mount="ide_agent" conversation="" inline="1"
 			style="position:static;display:none;flex-direction:column;width:100%;max-width:100%;height:100%;box-sizing:border-box;background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden;">
@@ -170,6 +252,29 @@
 				<span class="ide_agent_chat_title" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:bold;opacity:.85;">Agent</span>
 				<span class="coding_chat_stop ide_agent_stop hover" hint="Stop after the step it is on" style="display:none;cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">stop</span>
 				<span class="coding_chat_forget ide_agent_forget hover" hint="Forget this conversation" style="cursor:var(--jawnos-cursor-pointer, pointer);font-size:12px;opacity:.6;">forget</span>
+			</div>
+			<div class="ide_agent_config" aria-label="Conversation settings">
+				<label class="ide_agent_cfg ide_agent_cfg_model" hint="The model this conversation uses">Model
+					<select class="ide_agent_model" hint="The model this conversation uses"></select>
+				</label>
+				<label class="ide_agent_cfg ide_agent_cfg_folder" hint="The folder this conversation works in">Folder
+					<input class="ide_agent_folder" list="ide_agent_folder_list" placeholder="~/jawnos" spellcheck="false" autocomplete="off" hint="The folder this conversation works in">
+				</label>
+				<datalist id="ide_agent_folder_list"></datalist>
+				<label class="ide_agent_cfg" hint="Thinking mode for this conversation">Think
+					<select class="ide_agent_think" hint="Thinking mode for this conversation">
+						<option value="off">Off</option>
+						<option value="on">On</option>
+					</select>
+				</label>
+				<label class="ide_agent_cfg ide_agent_level_wrap" hint="How much this conversation thinks">Level
+					<select class="ide_agent_think_level" hint="How much this conversation thinks">
+						<option value="">Default</option>
+						<option value="low">Low</option>
+						<option value="high">High</option>
+						<option value="max">Max</option>
+					</select>
+				</label>
 			</div>
 			<div class="coding_chat_log" style="flex:1;min-height:0;overflow-y:auto;padding:8px;"></div>
 			<div class="coding_chat_composer" style="display:flex;gap:6px;align-items:flex-end;padding:6px;border-top:1px solid var(--line);">

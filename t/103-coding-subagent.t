@@ -415,7 +415,11 @@ sub run_fake_job {
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my ($model, $fallback, $messages, $thinking, $role, $opt) = @_;
-			my $prompt = ($messages && @$messages) ? ($messages->[-1]{'content'} // '') : '';
+			# The history and the instruction are two messages; a child is told
+			# apart by its task line in the history, which is the first one.
+			my $prompt = ref $messages eq 'ARRAY'
+				? join("\n", map { ref $_ eq 'HASH' ? ($_->{'content'} // '') : '' } @$messages)
+				: '';
 			if ($prompt =~ /SUBAGENT TASK:/) {
 				# a child: say which process it is, write once, then finish
 				if (open(my $fh, '>>', $ENV{'SUBPID_LOG'})) { print $fh "$$\n"; close $fh; }

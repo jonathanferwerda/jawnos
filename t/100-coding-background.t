@@ -54,6 +54,20 @@ is_deeply(
 	'a JSON object wrapped in prose still parses'
 );
 
+is_deeply(
+	&subs::coding_parse_action('{"action":"grep","path":"a"}{"action":"read","path":"b"}'),
+	{ action => 'grep', path => 'a' },
+	'the first of several actions in one reply is taken'
+);
+
+{
+	my $bytes = "\xe2\x86\x92";	# an arrow, as it sits in the file
+	my $chars = &subs::coding_text_chars($bytes);
+	ok(utf8::is_utf8($chars), 'a UTF-8 read is decoded to characters');
+	is($chars, "\x{2192}", 'so the model sees the arrow, not mojibake');
+	is(&subs::coding_text_chars("plain ascii"), "plain ascii", 'plain text is unchanged');
+}
+
 is(&subs::coding_parse_action('I could not find that file.'), undef, 'prose is not an action');
 is(&subs::coding_parse_action(''), undef, 'an empty answer is not an action');
 is(&subs::coding_parse_action('{"action":""}'), undef, 'an action without a verb is refused');
@@ -92,7 +106,12 @@ sub run_fake_job {
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
 			my (undef, undef, $messages) = @_;
-			$prompt = $messages->[-1]{'content'} if ref $messages eq 'ARRAY' && @{$messages};
+			# The run sends the history and its instruction as two user messages so
+			# the history is a stable cache prefix; the checks below read the
+			# history, which is the first of them.
+			if (ref $messages eq 'ARRAY' && @{$messages}) {
+				$prompt = join "\n", map { ref $_ eq 'HASH' ? ($_->{'content'} // '') : '' } @{$messages};
+			}
 			$calls++;
 			my ($text, $err) = $responder->($calls);
 			return (undef, $err) if $err;
@@ -117,9 +136,9 @@ sub run_fake_job {
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
 		&subs::coding_run_job($job, { task => 'do it', conversation => 'selftest' });
+		}
+		return ( $state{999} || {}, $job, $calls, $prompt );
 	}
-	return ( $state{999} || {}, $job, $calls, $prompt );
-}
 
 {
 	my $n = 0;
@@ -249,8 +268,12 @@ like($domain, qr/never falls back to the primary checkout|It never falls back/,
 	my ($repo) = $domain =~ /our \$coding_conversation_repo\s*=\s*sub\s*\{(.*?)\n\};/s;
 	$repo = '' unless defined $repo;
 	like($repo, qr/'fetch', 'origin', 'working'/, 'it refreshes origin/working best-effort');
-	like($repo, qr{'worktree', 'add', \$path, '-b', \$branch, 'origin/working'},
-		'and adds the worktree from origin/working');
+	like($repo, qr/\$base_ref = 'origin\/working'/, 'the default tree branches from origin/working');
+	like($repo, qr/'worktree', 'add', \$path, '-b', \$branch,\s*\$base_ref/s,
+		'and adds the worktree from the base ref it chose');
+	like($repo, qr/rev-parse', '--show-toplevel'/, 'a chosen folder is resolved to its repository');
+	like($repo, qr/return \$folder unless/, 'a folder that is not a repository is worked in place');
+	like($repo, qr/\$folder = &coding_conversation_folder\(\$conversation\)/, 'the conversation names its working folder');
 	like($repo, qr/die "could not create the worktree/, 'failing to create one is a clear error');
 }
 {

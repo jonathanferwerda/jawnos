@@ -101,6 +101,215 @@ sub coding_review_setting {
 	return lc($v) eq 'off' ? 0 : 1;
 }
 
+# The clock line the run puts in the *instruction* beside its history, never in
+# the system prompt: a changing line at the head of a request makes every
+# provider's prefix cache miss, and the whole conversation behind it is
+# re-read at the full rate. Kept out here so the system prompt stays byte-identical
+# from one turn to the next.
+sub coding_time_line {
+	my $line = POSIX::strftime('%A, %B %d %Y, %I:%M%p', localtime(&subs::rightNow() / 1000));
+	$line =~ s/\b(AM|PM)\b/lc($1)/e;
+	return 'Right now it is ' . $line . '.';
+}
+
+# A conversation name keyed the same way every other coding setting keys it.
+sub coding_conversation_key {
+	my ($conversation) = @_;
+	$conversation = '' unless defined $conversation;
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	return length $conversation ? $conversation : 'coding';
+}
+
+# One conversation's model, thinking and host choices. A conversation that never
+# chose any of them answers with the house's coding role, so an old thread keeps
+# behaving as it did and only a deliberate choice departs from the default.
+# `thinking` is the explicit on/off switch; `thinking_level` is the rung the
+# switch uses ('' means the model's own default, and the run asks for `high` when
+# the switch is on but no rung was chosen).
+# Normalise a thinking rung without reaching into Ai2: this module's config
+# helper is called by tests that load only it, and `none` means "send no level".
+sub coding_thinking_level {
+	my ($v) = @_;
+	return '' unless defined $v && length $v;
+	return $v if $v =~ /^(?:low|high|max)$/;
+	return '';
+}
+
+# The folder a conversation works in. The default is this tree, so every old
+# thread keeps behaving as it did. A path is expanded, resolved and required to
+# exist; a missing or bad value falls back to the default rather than letting a
+# run loose in the wrong place.
+sub coding_conversation_folder {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $default = &subs::home('~/jawnos');
+	my $chosen = &subs::setting_grabber({ app => '__president', setting => 'coding_folder_' . $name });
+	return $default unless defined $chosen && length $chosen;
+	my $path = &subs::home($chosen);
+	my $abs = eval { Cwd::abs_path($path) };
+	return (defined $abs && length $abs && -d $abs) ? $abs : $default;
+}
+
+# A folder the pane may choose: absolute after expansion, resolved, and a real
+# directory. '' clears the choice back to the default. Returns the stored folder
+# or '' when the path is not usable, so the caller can say why.
+sub coding_conversation_folder_set {
+	my ($conversation, $folder) = @_;
+	my $name = &coding_conversation_key($conversation);
+	$folder = '' unless defined $folder;
+	$folder =~ s/^\s+|\s+$//g;
+	unless (length $folder) {
+		&subs::setting_deleter({ app => '__president', setting => 'coding_folder_' . $name });
+		return &coding_conversation_folder($name);
+	}
+	$folder = &subs::home($folder);
+	my $abs = eval { Cwd::abs_path($folder) };
+	return '' unless defined $abs && length $abs && -d $abs;
+	&subs::setting_setter({ app => '__president', setting => 'coding_folder_' . $name, value => $abs });
+	return $abs;
+}
+
+# Whether a model reasons before it answers. This mirrors Ai2's test by name,
+# kept local so reading a conversation's settings never lazy-loads the transport
+# module (a unit test may have localized the model call it replaces).
+sub coding_model_thinks {
+	my ($model) = @_;
+	return 0 unless defined $model && length $model;
+	my $v = lc $model;
+	$v =~ s/^\@cf\///;
+	$v =~ s/^ollama_cloud://;
+	foreach my $p (qw(openai anthropic google xai mistral cohere groq openrouter deepseek opencode alibaba)) {
+		if ($v =~ /^\Q$p\E:(.*)$/) { $v = $1; last; }
+	}
+	return 1 if $v =~ /(?:^|[-_.\/])(?:o1|o3|o4|gpt-5|qwq|qwen3|magistral|gpt-oss|deepseek-(?:r1|reasoner|v4-pro|v4(?:\.\d+)?-flash|flash)|reason|thinking)(?:$|[-_.:\/])/;
+	return 1 if $v =~ /^claude/ && $v =~ /(?:3[.-]7|[4-9])/;
+	return 1 if $v =~ /^(?:gemini-(?:2\.5|3)|grok-(?:3|4))/;
+	return 0;
+}
+
+# The role's thinking rung with this device's off switch applied, read straight
+# from settings for the same reason as coding_model_thinks.
+sub coding_role_thinking_effective {
+	my $level = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_thinking' });
+	$level = &subs::setting_grabber({ app => 'mail', setting => 'coding_thinking' })
+		unless defined $level && length $level;
+	$level = '' unless defined $level;
+	my $switch = &subs::setting_grabber({ app => 'misc', setting => 'thinking_off' });
+	foreach my $off ( split /[,\s]+/, ($switch // '') ) {
+		return '' if length $off && $off eq 'coding_assistant';
+	}
+	return '' if ((&subs::setting_grabber({ app => 'mail', setting => 'coding_thinking_off' }) // '') eq 'off');
+	return &coding_thinking_level($level);
+}
+
+sub coding_conversation_config {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $house_model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' });
+	$house_model = &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' })
+		unless defined $house_model && length $house_model;
+	my $house_fallback = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' });
+	my $chosen = &subs::setting_grabber({ app => '__president', setting => 'coding_model_' . $name });
+	my $model = (defined $chosen && length $chosen) ? $chosen : ($house_model // '');
+	my $house_level = &coding_role_thinking_effective();
+	my $chosen_think = &subs::setting_grabber({ app => '__president', setting => 'coding_thinking_' . $name });
+	my $chosen_level = &subs::setting_grabber({ app => '__president', setting => 'coding_thinking_level_' . $name });
+	my $level = defined $chosen_level
+		? &coding_thinking_level($chosen_level)
+		: &coding_thinking_level($house_level);
+	my $thinking;
+	if (defined $chosen_think && length $chosen_think) {
+		$thinking = (lc($chosen_think) eq 'on') ? 'on' : 'off';
+	}
+	else {
+		$thinking = length($house_level // '') ? 'on' : 'off';
+	}
+	my $house_host = &subs::setting_grabber({ app => '__president', setting => 'agent_host_' . $name });
+	$house_host = '' unless defined $house_host;
+	$house_host =~ s/[^A-Za-z0-9_-]//g;
+	$house_host = 'local' if !length $house_host || lc($house_host) eq 'local';
+	return {
+		conversation  => $name,
+		model         => $model,
+		fallback      => ($house_fallback // ''),
+		thinking      => $thinking,
+		thinking_level => $level,
+		thinks        => (&coding_model_thinks($model) ? 1 : 0),
+		house_model   => ($house_model // ''),
+		house_thinking => (length($house_level // '') ? 'on' : 'off'),
+		house_thinking_level => &coding_thinking_level($house_level),
+		host          => $house_host,
+		folder        => &coding_conversation_folder($name),
+	};
+}
+
+# The level the next turn actually carries: nothing when thinking is off or the
+# model cannot reason, the chosen rung when there is one, and `high` when the
+# switch was turned on without choosing a rung (a bare `on` has to become a
+# concrete effort, or a reasoning model is left to its own default).
+sub coding_conversation_thinking {
+	my ($config) = @_;
+	return '' unless ref $config eq 'HASH';
+	return '' unless ($config->{'thinking'} // '') eq 'on';
+	return '' unless $config->{'thinks'};
+	my $level = &coding_thinking_level($config->{'thinking_level'});
+	return length $level ? $level : 'high';
+}
+
+# Remember the choices a conversation made. Only the keys the caller names are
+# touched, so the model picker cannot reset the thinking switch and vice versa.
+# `model` '' deliberately means the house role again, and host goes through the
+# host module so a remote choice is read by every route that resolves a host.
+sub coding_conversation_config_set {
+	my ($conversation, $opt) = @_;
+	my $name = &coding_conversation_key($conversation);
+	$opt = {} unless ref $opt eq 'HASH';
+	if (exists $opt->{'model'}) {
+		my $model = defined $opt->{'model'} ? "$opt->{'model'}" : '';
+		$model =~ s/[\x00-\x1f\x7f]//g;
+		$model =~ s/^\s+|\s+$//g;
+		&subs::setting_setter({ app => '__president', setting => 'coding_model_' . $name, value => $model });
+	}
+	if (exists $opt->{'thinking'}) {
+		my $on = (defined $opt->{'thinking'} && lc("$opt->{'thinking'}") eq 'on') ? 'on' : 'off';
+		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_' . $name, value => $on });
+	}
+	if (exists $opt->{'thinking_level'}) {
+		my $level = &coding_thinking_level($opt->{'thinking_level'});
+		&subs::setting_setter({ app => '__president', setting => 'coding_thinking_level_' . $name, value => $level });
+	}
+	if (exists $opt->{'folder'}) {
+		# An unusable path leaves the stored choice as it was; the config the route
+		# answers with still reports the folder the next run will really use.
+		&coding_conversation_folder_set($name, $opt->{'folder'});
+	}
+	if (exists $opt->{'host'}) {
+		my $host = defined $opt->{'host'} ? "$opt->{'host'}" : '';
+		$host =~ s/^\s+|\s+$//g;
+		$host =~ s/[^A-Za-z0-9_-]//g;
+		$host = 'local' if !length $host || lc($host) eq 'local';
+		&subs::setting_setter({ app => '__president', setting => 'agent_host_' . $name, value => $host });
+	}
+	return &coding_conversation_config($name);
+}
+
+# The archive flag. Unlike the model/host choices this is one value for the
+# house, not one per device: an archived thread is archived on the phone that
+# pressed Archive and on the laptop that opens the rail next.
+sub coding_conversation_archived {
+	my ($conversation) = @_;
+	my $name = &coding_conversation_key($conversation);
+	my $v = &subs::setting_grabber({ app => '__president', setting => 'coding_archived_' . $name, device => 'all' });
+	return (defined $v && $v =~ /^(?:1|on|yes|true)$/i) ? 1 : 0;
+}
+
+sub coding_conversation_archived_set {
+	my ($conversation, $on) = @_;
+	my $name = &coding_conversation_key($conversation);
+	&subs::setting_setter({ app => '__president', setting => 'coding_archived_' . $name, value => ($on ? 1 : 0), device => 'all' });
+	return ($on ? 1 : 0);
+}
+
 # Snapshot a run for the panel. `steps` is the whole list, so a poller can
 # render only the new tail; observations in it are already trimmed. The setting
 # stays the live snapshot the panel polls; the table is the durable history.
@@ -265,10 +474,30 @@ sub coding_parse_action {
 	my ($text) = @_;
 	return undef unless defined $text && length $text;
 	my $action = eval { decode_json $text };
-	unless (ref $action eq 'HASH' && ($action->{'action'} // '') ne '') {
-		if ($text =~ /(\{.*\})/s) { $action = eval { decode_json $1 }; }
+	return $action if ref $action eq 'HASH' && ($action->{'action'} // '') ne '';
+	# A model sometimes emits several JSON actions in one reply, or prose around
+	# them. Scan for the first complete object and take that one: the loop is
+	# one action per turn, and the rest of the reply is not a final answer.
+	my ($depth, $start, $in_string, $escape) = (0, -1, 0, 0);
+	for my $i ( 0 .. length($text) - 1 ) {
+		my $ch = substr($text, $i, 1);
+		if ($in_string) {
+			if ($escape) { $escape = 0; next; }
+			if ($ch eq '\\') { $escape = 1; next; }
+			$in_string = 0 if $ch eq '"';
+			next;
+		}
+		if ($ch eq '"') { $in_string = 1; next; }
+		if ($ch eq '{') { $start = $i if $start < 0; $depth++; next; }
+		next unless $ch eq '}' && $depth > 0;
+		$depth--;
+		next unless $depth == 0 && $start >= 0;
+		my $candidate = substr($text, $start, $i - $start + 1);
+		my $obj = eval { decode_json $candidate };
+		return $obj if ref $obj eq 'HASH' && ($obj->{'action'} // '') ne '';
+		$start = -1;
 	}
-	return (ref $action eq 'HASH' && ($action->{'action'} // '') ne '') ? $action : undef;
+	return undef;
 }
 
 sub coding_step_view {
@@ -464,7 +693,7 @@ sub coding_run_subagent {
 	}
 	my %touched;
 	eval {
-		my $system = &Manager::coding_system_prompt()
+		my $system = &Manager::coding_system_prompt($opt->{'conversation'})
 			. "\n\nYou are a subagent. Do only the task below. Do not bump, commit, push or restart, and do not ask for another agent. Read what you need. When done, reply with done and a short summary.";
 		my $prompt = 'PARENT TASK: ' . ($opt->{'parent_task'} // '') . "\n"
 			. 'SUBAGENT TASK: ' . $task . "\n"
@@ -480,7 +709,8 @@ sub coding_run_subagent {
 			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 				$opt->{'model'}, $opt->{'fallback'},
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => join("\n", @lines) . "\n\nReply with the single next JSON action." } ],
+				  { role => 'user', content => join("\n", @lines) },
+				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
 				$opt->{'thinking'}, 'coding_assistant'
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');
@@ -1052,6 +1282,18 @@ sub coding_child_live_saver {
 # match only, unique unless "all" is set, so a small change stays small and a
 # miss is reported rather than guessed at. Returns ($new_text, $line, $count) or
 # (undef, 0, 0, $why).
+# A source file is bytes on disk and characters in the model's context. Decode a
+# valid UTF-8 read so a comment's arrow is the arrow, not the two mojibake
+# characters; invalid bytes are left as they came. Writes stay byte-safe in
+# coding_write_file, so the round trip preserves the file's UTF-8.
+sub coding_text_chars {
+	my ($text) = @_;
+	return '' unless defined $text;
+	return $text if utf8::is_utf8($text);
+	my $copy = $text;
+	return utf8::decode($copy) ? $copy : $text;
+}
+
 sub coding_patch_text {
 	my ($text, $old, $new, $all) = @_;
 	$text = '' unless defined $text;
@@ -1442,9 +1684,21 @@ our $coding_conversation_slug = sub {
 our $coding_conversation_repo = sub {
 	my ($conversation) = @_;
 	my $slug = $coding_conversation_slug->($conversation);
-	my $primary = &subs::home('~/jawnos');
+	my $folder = &coding_conversation_folder($conversation);
+	# A folder that is not a git repository has no history to branch from, so the
+	# run works in it directly. A git folder (or a subfolder of one) gets a
+	# worktree from that repository, which is the collision protection.
+	my ($primary, $is_git) = $coding_git_run->('git', '-C', $folder, 'rev-parse', '--show-toplevel');
+	$primary = '' unless defined $primary;
+	$primary =~ s/^\s+|\s+$//g;
+	return $folder unless $is_git && length $primary && -d $primary;
+	my $default_repo = &subs::home('~/jawnos');
+	# The nightly tree branches from origin/working. Another repository has no such
+	# remote convention, so its worktree starts at the commit it is on now.
+	my $default = ($primary eq $default_repo) ? 1 : 0;
+	my $scope = $default ? '' : '-' . substr(Digest::SHA::sha1_hex($primary), 0, 8);
 	my $base = "$primary/.worktrees";
-	my $path = "$base/coding-$slug";
+	my $path = "$base/coding-$slug$scope";
 	# A worktree added earlier is reused as it is: its branch may hold work that
 	# has not landed yet, and throwing it away would lose it.
 	return $path if -e "$path/.git";
@@ -1452,7 +1706,7 @@ our $coding_conversation_repo = sub {
 		File::Path::make_path($base);
 	}
 	die "could not create the worktree folder $base\n" unless -d $base;
-	my $branch = "agent/coding-$slug";
+	my $branch = "agent/coding-$slug$scope";
 	# Two jobs may start conversations at the same moment; git's own locks make
 	# a concurrent `worktree add` fail, so creation waits on one small lock. A
 	# read-only base just proceeds without it rather than refusing the work.
@@ -1469,8 +1723,21 @@ our $coding_conversation_repo = sub {
 		}
 		return $path;
 	}
-	# Best effort: a fetch that cannot reach the network must not stop the run.
-	$coding_git_run->('git', '-C', $primary, 'fetch', 'origin', 'working');
+	my $base_ref = 'HEAD';
+	if ($default) {
+		# Best effort: a fetch that cannot reach the network must not stop the run.
+		$coding_git_run->('git', '-C', $primary, 'fetch', 'origin', 'working');
+		$base_ref = 'origin/working';
+	}
+	else {
+		# A repository with no commit yet has nothing to branch from; work in it in
+		# place rather than refusing the task.
+		my (undef, $has_head) = $coding_git_run->('git', '-C', $primary, 'rev-parse', '--verify', 'HEAD');
+		if (!$has_head) {
+			if ($lock_fh) { eval { flock($lock_fh, Fcntl::LOCK_UN()) }; close $lock_fh; }
+			return $folder;
+		}
+	}
 	my (undef, $have_branch) = $coding_git_run->(
 		'git', '-C', $primary, 'show-ref', '--verify', '--quiet', "refs/heads/$branch");
 	my ($out, $ok);
@@ -1479,7 +1746,7 @@ our $coding_conversation_repo = sub {
 	}
 	else {
 		($out, $ok) = $coding_git_run->(
-			'git', '-C', $primary, 'worktree', 'add', $path, '-b', $branch, 'origin/working');
+			'git', '-C', $primary, 'worktree', 'add', $path, '-b', $branch, $base_ref);
 	}
 	if ($lock_fh) {
 		eval { flock($lock_fh, Fcntl::LOCK_UN()) };
@@ -1526,11 +1793,15 @@ sub coding_run_job {
 		my $child_note = $child_max > 0
 			? "\nYou may use at most $child_max subagents in this run; use them only for self-contained work."
 			: "\nDo not use subagents in this run.";
-		my $model = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant' })
-			|| &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' });
-		die "No Coding model is set (Configure \x{2192} Platform).\n" unless $model;
-		my $fallback = &subs::setting_grabber({ app => 'mail', setting => 'coding_assistant_fallback' });
-		my $thinking = &subs::ai_role_thinking_effective('coding_assistant');
+		my $config = &subs::coding_conversation_config($conversation);
+		my $model = $config->{'model'} // '';
+		my $fallback = $config->{'fallback'} // '';
+		my $thinking = &subs::coding_conversation_thinking($config);
+		die "No Coding model is set (Configure \x{2192} Platform).\n" unless length $model;
+		# The system prompt is built once for the run. Its only changing line used
+		# to be the clock; that moved to the instruction beside the history, so the
+		# prefix every turn sends is byte-identical and a provider can cache it.
+		my $system = &Manager::coding_system_prompt($conversation) . $child_note;
 		my $remembered = &Manager::coding_conversation_load($conversation);
 		my @lines;
 		# The store keeps up to 200 turns; the prompt only needs the recent thread,
@@ -1563,7 +1834,6 @@ sub coding_run_job {
 			if ($master && !kill(0, $master)) { $error = 'the master that owns this worker is gone'; last; }
 			my $fresh = &coding_run_state_load($id);
 			if ($fresh->{'cancel'}) { $final = 'Stopped at your request.'; last; }
-			my $system = &Manager::coding_system_prompt() . $child_note;
 			# What the poller shows while the model is answering.
 			$live_text = '';
 			$live_reasoning = '';
@@ -1590,10 +1860,15 @@ sub coding_run_job {
 			$state->{'updated'} = &subs::rightNow();
 			&coding_run_state_save($id, $state);
 			&coding_run_push($id, $conversation);
+			# History and the reply instruction are two messages on purpose: the
+			# history grows only at its tail each turn, so it is a strict prefix of
+			# the next turn's request and the provider's cache reaches it. The
+			# instruction carries the clock and stays outside that prefix.
 			my ($parts, $err) = &subs::ai_chat_parts_with_fallback(
 				$model, $fallback,
 				[ { role => 'system', content => $system },
-				  { role => 'user', content => join("\n", @lines) . "\n\nReply with the single next JSON action." } ],
+				  { role => 'user', content => join("\n", @lines) },
+				  { role => 'user', content => "Reply with the single next JSON action.\n\n" . &coding_time_line() } ],
 				$thinking, 'coding_assistant', { on_delta => $sink }
 			);
 			my $text = &subs::ai_parts_text($parts, 'text');

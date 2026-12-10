@@ -2987,7 +2987,7 @@ sub coding_execute($c, $action, $touched) {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;
-		my $text = eval { read_file($abs) } // '';
+		my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
 		$text =~ s/\x00//g;
 		# A symbol lives in a range, not in a whole part: let the agent ask for
 		# the lines where.pl pointed it instead of paying for the file.
@@ -3028,6 +3028,7 @@ sub coding_execute($c, $action, $touched) {
 			push @args, '--', $pattern, $abs;
 		}
 		my ($out) = $coding_tool_run->(\@args, 30);
+		$out = &subs::coding_text_chars($out);
 		$out = $coding_tool_cap->($out);
 		return $out =~ /\S/ ? $out : '(no matches)';
 	}
@@ -3134,7 +3135,7 @@ sub coding_execute($c, $action, $touched) {
 		my $abs = coding_path($action->{'path'});
 		return 'refused: that path is outside the repo or not allowed' unless $abs;
 		return 'no such file' unless -f $abs;
-		my $text = eval { read_file($abs) } // '';
+		my $text = &subs::coding_text_chars(eval { read_file($abs) } // '');
 		$text =~ s/\x00//g;
 		my ($patched, $at, $count, $why) = &subs::coding_patch_text(
 			$text, $action->{'old'}, $action->{'new'}, $action->{'all'});
@@ -3184,6 +3185,7 @@ sub coding_execute($c, $action, $touched) {
 		my $repo = coding_repo();
 		my $out = `cd "$repo" && $cmd 2>&1`;
 		$out = '' unless defined $out;
+		$out = &subs::coding_text_chars($out);
 		if (length $out > 8000) { $out = substr($out, 0, 8000) . "\n... [trimmed]"; }
 		return $out =~ /\S/ ? $out : '(no output)';
 	}
@@ -3289,22 +3291,39 @@ sub coding_execute($c, $action, $touched) {
 	return 'unknown action: ' . $a;
 }
 
+our %coding_protocols_cache;
+
 sub coding_system_prompt {
+	my ($conversation) = @_;
 	my $system = &help::coding_prompt();
+	my $folder = eval { &subs::coding_conversation_folder($conversation) };
+	$folder = &subs::home('~/jawnos') unless defined $folder && length $folder;
 	my $repo = &subs::home('~/jawnos');
-	my $path = -f "$repo/docs/coding_agent_protocols.md" ? "$repo/docs/coding_agent_protocols.md"
-		: (-f "$repo/AGENTS.md" ? "$repo/AGENTS.md" : '');
+	# The chosen folder's own rules come first; this tree's are the fallback for
+	# a folder that keeps none, so an agent working elsewhere is still bounded by
+	# the house's protocols.
+	my $path = -f "$folder/docs/coding_agent_protocols.md" ? "$folder/docs/coding_agent_protocols.md"
+		: (-f "$folder/AGENTS.md" ? "$folder/AGENTS.md" : '');
+	unless (length $path) {
+		$path = -f "$repo/docs/coding_agent_protocols.md" ? "$repo/docs/coding_agent_protocols.md"
+			: (-f "$repo/AGENTS.md" ? "$repo/AGENTS.md" : '');
+	}
 	if (length $path) {
 		my $mtime = (stat($path))[9] // 0;
-		if (!defined $coding_protocols || ($coding_protocols_mtime // 0) != $mtime) {
+		my $hit = $coding_protocols_cache{$path};
+		if (!$hit || ($hit->{'mtime'} // 0) != $mtime) {
 			my $text = eval { read_file($path) } // '';
 			if (length $text > 20000) { $text = substr($text, 0, 20000) . "\n... [trimmed]"; }
-			$coding_protocols = $text;
-			$coding_protocols_mtime = $mtime;
+			$hit = { mtime => $mtime, text => $text };
+			$coding_protocols_cache{$path} = $hit;
 		}
-		$system .= "\n\nCodebase protocols (follow these):\n" . $coding_protocols . "\n";
+		$system .= "\n\nCodebase protocols (follow these):\n" . $hit->{'text'} . "\n";
 	}
-	$system .= "\nRight now it is " . localtime(&subs::rightNow() / 1000)->strftime('%A, %B %d %Y, %I:%M%P') . '.';
+	$system .= "\nWorking folder: $folder.";
+	$system .= "\nIf that folder is a git repository, do your work in the worktree the run made for this conversation; if it is not a repository, work in the folder directly and skip the worktree step.";
+	# No clock here: a changing line at the head of a request invalidates the
+	# whole prefix cache. The run appends coding_time_line to its instruction,
+	# after the history, where it costs nothing to change.
 	return $system;
 }
 

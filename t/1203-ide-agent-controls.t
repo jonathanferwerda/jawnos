@@ -1,0 +1,151 @@
+# tests-for: templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js templates/ide.html.ep public/js/manager/ide.js lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Ai2.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Controller/manager_misc11.pm lib/JawnOS/Controller/manager_agent_host.pm lib/JawnOS/Routes/manager_misc11.pm lib/JawnOS/Routes/manager_agent_host.pm perl/help/topics_apps.pl
+# covers:    the IDE agent's per-conversation model, thinking, working folder and
+#           host; the archive/trash rail; the collapsible file and conversation
+#           sidebars; and the cacheable prompt shape the coding run sends.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/../lib";
+use File::Slurp qw(read_file);
+use Test::More;
+
+my $root = "$FindBin::Bin/..";
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+sub js_source {
+	my ($rel) = @_;
+	my $index = "$root/$rel";
+	my @files = -f $index ? ($index) : ();
+	(my $dir = $index) =~ s{\.js$}{};
+	push @files, sort grep { -f } glob("$dir/*.js") if -d $dir;
+	return join '', map { read_file($_) } @files;
+}
+
+sub sub_body {
+	my ($text, $name) = @_;
+	my ($body) = $text =~ /sub\s+\Q$name\E\s*(?:\([^)]*\))?\s*\{(.*?)\n\}/s;
+	return defined $body ? $body : '';
+}
+
+my $agent_tpl  = source('templates/apps/ide_agent.html.ep');
+my $agent_js   = js_source('public/js/manager/ide_agent.js');
+my $files_tpl  = source('templates/ide.html.ep');
+my $files_js   = js_source('public/js/manager/ide.js');
+my $coding     = source('lib/JawnOS/Domain/Coding.pm');
+my $ai2        = source('lib/JawnOS/Domain/Ai2.pm');
+my $loader     = source('lib/JawnOS/Domain/Loader.pm');
+my $misc_ctrl  = source('lib/JawnOS/Controller/manager_misc11.pm');
+my $host_ctrl  = source('lib/JawnOS/Controller/manager_agent_host.pm');
+my $misc_rts   = source('lib/JawnOS/Routes/manager_misc11.pm');
+my $host_rts   = source('lib/JawnOS/Routes/manager_agent_host.pm');
+my $help       = source('perl/help/topics_apps.pl');
+
+# ---- the pane's per-conversation controls -----------------------------------
+like($agent_tpl, qr/class="ide_agent_model"/, 'the chat carries a model picker');
+like($agent_tpl, qr/class="ide_agent_think"/, 'and a thinking on/off switch');
+like($agent_tpl, qr/class="ide_agent_think_level"/, 'and a thinking level picker');
+like($agent_tpl, qr/class="ide_agent_folder"/, 'and a working-folder box');
+like($agent_tpl, qr/id="ide_agent_folder_list"/, 'the folder box offers the configured locations');
+like($agent_tpl, qr/class="ide_agent_trash[ "]/s, 'the rail has a trash button');
+like($agent_tpl, qr/Choose a conversation, or start a new one/, 'an empty pane still points at the rail');
+like($agent_tpl, qr/class="ide_agent_empty_open/, 'and offers a Conversations button for a phone');
+
+like($agent_js, qr/function ideAgentModelsShow\b/, 'the model catalogue renders into the picker');
+like($agent_js, qr/function ideAgentConfigSave\b/, 'a change is saved against the conversation');
+like($agent_js, qr/function ideAgentFolderChanged\b/, 'the working folder has its own save');
+like($agent_js, qr/function ideAgentArchive\b/, 'a conversation can be archived');
+like($agent_js, qr/function ideAgentDelete\b/, 'and deleted from the trash');
+like($agent_js, qr/function ideAgentTrashToggle\b/, 'the trash is a view of the rail');
+like($agent_js, qr{/manager/coding/config}, 'the pane writes the conversation config route');
+like($agent_js, qr{/manager/agents/archive}, 'and the archive route');
+like($agent_js, qr{/manager/agents/models}, 'and reads the model catalogue');
+like($agent_js, qr/model: panel\.data\('coding_model'\)/, 'a task carries the chosen model');
+like($agent_js, qr/folder: panel\.data\('coding_folder'\)/, 'and the chosen working folder');
+
+# ---- the collapsible sidebars ----------------------------------------------
+like($files_tpl, qr/id="ide_body"/, 'the file tree and editor share a body');
+like($files_tpl, qr/data-ide-sidebar="open"/, 'the window records whether the sidebar is open');
+like($files_tpl, qr/\@media \(max-width: 760px\)/, 'a phone breakpoint exists for the tree');
+like($files_js, qr/function ideSidebarSet\b/, 'the file sidebar can be hidden');
+like($files_js, qr/function ideSidebarToggle\b/, 'the menu button toggles it');
+like($agent_tpl, qr{\@media \(max-width: 760px\)}, 'the agent rail follows the same breakpoint');
+
+# ---- routes and the peer half ----------------------------------------------
+like($misc_rts, qr{\[37257, 'post', '/manager/agents/archive', 'action_37257'\]}, 'the archive route is registered');
+like($misc_rts, qr{\[37573, 'post', '/manager/coding/config', 'action_37573'\]}, 'the conversation config route is registered');
+like($misc_rts, qr{\[37574, 'get', '/manager/agents/models', 'action_37574'\]}, 'the model catalogue route is registered');
+like($host_rts, qr{/manager/agent/host/archive}, 'the host can archive its own thread');
+like($host_rts, qr{/manager/agent/host/delete}, 'and delete it');
+like($host_rts, qr{/manager/agent/host/config}, 'and receive the gateway\'s choices');
+
+like($misc_ctrl, qr/sub action_37257\b/, 'the archive action exists');
+like($misc_ctrl, qr/sub action_37573\b/, 'the config action exists');
+like($misc_ctrl, qr/sub action_37574\b/, 'the models action exists');
+like($misc_ctrl, qr/coding_conversation_archived/, 'the list carries the archive flag');
+like($misc_ctrl, qr/agent_host_forward\(\$host, 'post', '\/manager\/agent\/host\/config'/, 'a remote host receives the config');
+like($misc_ctrl, qr/folder => \$config->\{'folder'\}/, 'the task forwards the working folder to the host');
+
+like($host_ctrl, qr/sub action_41210\b/, 'the host archive action exists');
+like($host_ctrl, qr/sub action_41211\b/, 'the host delete action exists');
+like($host_ctrl, qr/sub action_41212\b/, 'the host config action exists');
+
+# ---- the conversation settings and the worktree ----------------------------
+my $config = sub_body($coding, 'coding_conversation_config');
+like($config, qr/coding_model_/, 'the model is stored per conversation');
+like($config, qr/coding_thinking_/, 'so is the thinking switch');
+like($config, qr/coding_thinking_level_/, 'and its level');
+like($config, qr/folder\s*=>/, 'the answer names the working folder');
+like($config, qr/thinks\s*=>/, 'and whether the model can reason');
+
+my $folder = sub_body($coding, 'coding_conversation_folder');
+like($folder, qr/coding_folder_/, 'the working folder is stored per conversation');
+like($folder, qr/Cwd::abs_path/, 'the path is resolved');
+like($folder, qr/-d \$abs/, 'and must be a real directory');
+
+my $set = sub_body($coding, 'coding_conversation_config_set');
+like($set, qr/folder/, 'the setter accepts a folder');
+like($set, qr/coding_thinking_level_/, 'and writes the level');
+like($set, qr/agent_host_/, 'and the host');
+
+my $repo = $coding;
+like($repo, qr/coding_conversation_folder\(\$conversation\)/, 'the worktree is rooted at the chosen folder');
+like($repo, qr/rev-parse', '--show-toplevel'/, 'a git folder is resolved to its repository');
+like($repo, qr/return \$folder unless/, 'a folder that is not a git repository is worked in place');
+like($repo, qr/\$base_ref = 'origin\/working'/, 'this tree still branches from origin/working');
+like($repo, qr/\$base_ref = 'HEAD'/, 'another repository branches from its current commit');
+
+like($loader, qr/coding_conversation_folder\b/, 'the folder helper is in the domain map');
+like($loader, qr/coding_conversation_config\b/, 'the config helper is in the domain map');
+like($loader, qr/coding_model_thinks\b/, 'the model test is in the domain map');
+like($loader, qr/ai_wire_cache_mark\b/, 'the message cache marker is in the transport map');
+
+# ---- the cacheable prompt shape --------------------------------------------
+my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+my $system = sub_body($part29, 'coding_system_prompt');
+unlike($system, qr/Right now it is/, 'the system prompt no longer carries a clock');
+like($part29, qr/Working folder:/, 'it names the folder the run is in');
+like($part29, qr/coding_conversation_folder/, 'read from the conversation');
+
+my $job = sub_body($coding, 'coding_run_job');
+like($job, qr/my \$system = &Manager::coding_system_prompt\(\$conversation\)/, 'one system prompt is built for the run');
+like($job, qr/\{ role => 'user', content => join\("\\n", \@lines\) \}/, 'the history is its own message so it can be cached');
+like($job, qr/Reply with the single next JSON action/, 'the instruction is the volatile tail');
+like($job, qr/coding_time_line\(\)/, 'the clock rides the tail, not the prefix');
+
+like($ai2, qr/sub ai_wire_cache_mark\b/, 'the wire marks a conversation cache breakpoint');
+like($ai2, qr/cache_control => \{ type => 'ephemeral' \}/, 'with the provider\'s ephemeral marker');
+like($ai2, qr/ai_wire_cache_mark\(\$provider, \$real, \\\@wire\)/, 'and it is applied to every call');
+
+# ---- the help topic keeps up with the controls -----------------------------
+like($help, qr/'Model', 'Think', 'Level', 'Trash'/, 'the IDE topic names the new controls');
+like($help, qr/'Folder'/, 'and the working folder');
+like($agent_tpl, qr/Archived conversations/, 'the trash is described in the on-screen words');
+
+done_testing();

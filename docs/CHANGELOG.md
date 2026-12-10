@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5169 - ide: per-conversation model, thinking and working folder; archive and trash; collapsible sidebars; cacheable coding prompt
 - v0.1.5168 - fix mobile taskbar notification glyph size to fill its plate
 - v0.1.5167 - voice: measure who is speaking, and let the Guide know
 - office: export is a write, not a read
