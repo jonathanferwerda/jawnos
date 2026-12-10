@@ -120,7 +120,7 @@
 			<g data-outfit="doctor">
 				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
+				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 235 L 112 235 C 125 219 127 198 120 180 C 135 187 143 181 145 166 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 80 180 L 92 206 M 120 180 L 108 206"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
@@ -154,7 +154,7 @@
 			<g data-outfit="suit" style="display:none">
 				<path d="M 28 166 C 18 190 24 216 46 228 L 76 228 L 74 196 L 64 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 160 166 C 170 190 164 216 142 228 L 112 228 L 114 196 L 124 178 Z"
+				<path d="M 145 166 C 146 186 138 204 128 216 C 120 224 112 230 106 233 L 112 228 L 114 196 L 124 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 74 182 L 114 182 L 114 214 L 94 205 L 74 214 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
@@ -163,26 +163,26 @@
 			</g>
 			<%# Jeans: a waistband and two denim legs, below the mouth. %>
 			<g data-outfit="jeans" style="display:none">
-				<path d="M 58 181 Q 100 175 142 181 L 142 192 Q 100 186 58 192 Z"
+				<path d="M 52 181 Q 94 175 136 181 L 136 192 Q 94 186 52 192 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 60 190 L 96 190 L 94 235 L 64 235 Z M 104 190 L 140 190 L 134 235 L 106 235 Z"
+				<path d="M 54 190 L 90 190 L 88 235 L 72 235 Z M 98 190 L 134 190 C 126 212 114 226 102 235 L 100 235 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 100 190 L 100 207 M 96 190 Q 100 200 104 190"
+				<path d="M 94 190 L 94 207 M 90 190 Q 94 200 98 190"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
-				<path d="M 68 193 Q 76 198 84 195 M 132 193 Q 124 198 116 195"
+				<path d="M 62 193 Q 70 198 78 195 M 126 193 Q 118 198 110 195"
 				      fill="none" stroke="var(--thejawn-yellow, #fbea00)" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/>
 			</g>
 			<%# The leather jacket: dark panels with side collars, a zip and a belt. %>
 			<g data-outfit="leather_jacket" style="display:none">
 				<path d="M 30 168 C 22 190 28 214 48 224 L 78 224 L 76 196 L 68 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 158 168 C 166 190 160 214 140 224 L 110 224 L 112 196 L 120 180 Z"
+				<path d="M 145 168 C 146 186 138 204 128 216 C 120 224 110 230 104 231 L 110 224 L 112 196 L 120 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 68 180 L 48 167 L 66 173 L 66 185 Z M 120 180 L 140 167 L 122 173 L 122 185 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 94 184 L 94 224" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="2.5" stroke-linecap="round"/>
 				<circle cx="94" cy="187" r="2.6" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
-				<path d="M 56 214 Q 94 208 132 214 L 132 222 Q 94 216 56 222 Z"
+				<path d="M 56 214 Q 94 208 126 214 L 126 222 Q 94 216 56 222 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The top hat: a tall crown, a wide brim and a yellow band. %>

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5149 - thejawn: tuck the suit, leather jacket, doctor and jeans onto the body
 - v0.1.5148 - thejawn: round the sweater's right edge and tuck its shoulder
 - v0.1.5147 - thejawn: tuck the sweater's right side onto the body and lower the collar
 - v0.1.5145 - handbook: a message tick switches the learning utility
