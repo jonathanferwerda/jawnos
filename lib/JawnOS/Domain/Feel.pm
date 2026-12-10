@@ -907,4 +907,77 @@ sub health_prosody_summary {
 	};
 }
 
+# --- is the person's week low? ------------------------------------------------
+# The brace reads the person's own week, never the persona's mood. A week is low
+# when the voice's energy sits below the person's own baseline (the summary's
+# `low` hint) or when the feelings they logged (and the coding readings) average
+# below the low threshold over at least three rows. A short memo keeps a burst
+# of Guide or voice turns from re-reading the appointments. Guarded: a missing
+# table or database is never low.
+
+our %PERSON_LOW_MEMO;
+my $PERSON_LOW_TTL = 60_000;
+my $PERSON_LOW_WINDOW_MS = 7 * 24 * 3600 * 1000;
+my $PERSON_LOW_POLARITY = 42;
+my $PERSON_LOW_MIN_ROWS = 3;
+
+sub _feel_mean_polarity {
+	my ($rows) = @_;
+	my ($sum, $n) = (0, 0);
+	for my $row ( @{ ref $rows eq 'ARRAY' ? $rows : [] } ) {
+		next unless ref $row eq 'HASH';
+		my $p = $row->{'polarity'};
+		next unless defined $p && !ref $p && "$p" =~ /^\d+(?:\.\d+)?$/;
+		$sum += 0 + $p;
+		$n++;
+	}
+	return { n => $n, mean => $n ? $sum / $n : 50 };
+}
+
+# The pure threshold: a low voice hint is enough, or a low mean over enough rows.
+# Fewer than three rows is a moment, not a week.
+sub _health_person_low_from {
+	my ($mean, $prosody_low) = @_;
+	return 1 if $prosody_low;
+	$mean = {} unless ref $mean eq 'HASH';
+	my $n = $mean->{'n'} || 0;
+	my $avg = defined $mean->{'mean'} ? $mean->{'mean'} : 50;
+	return ($n >= $PERSON_LOW_MIN_ROWS && $avg < $PERSON_LOW_POLARITY) ? 1 : 0;
+}
+
+sub health_person_low {
+	my ($person, $now) = @_;
+	my $who = (defined $person && !ref $person) ? "$person" : '';
+	$who =~ s/[^a-z0-9_]//g;
+	$now = &subs::rightNow() unless defined $now && "$now" =~ /^\d+$/;
+	my $key = length $who ? $who : '*';
+	my $memo = $PERSON_LOW_MEMO{$key};
+	return $memo->{'low'} ? 1 : 0 if $memo && $memo->{'at'} > $now - $PERSON_LOW_TTL;
+	my $since = $now - $PERSON_LOW_WINDOW_MS;
+	my $sql = "select measures from appointments where pos = 'feel' and cast(timestamp as integer) >= ?";
+	my @bind = ($since);
+	if (length $who) {
+		$sql .= " and coalesce(data, '') like ?";
+		push @bind, '%"person":"' . $who . '"%';
+	}
+	$sql .= " order by cast(timestamp as integer) desc limit 200";
+	my $rows = eval { &subs::db_raw($sql, @bind) } || [];
+	my @polarity;
+	for my $row ( @$rows ) {
+		next unless ref $row eq 'HASH';
+		my $measures = eval { decode_json($row->{'measures'} // '') } || [];
+		next unless ref $measures eq 'ARRAY' && ref $measures->[0] eq 'HASH';
+		push @polarity, { polarity => $measures->[0]{'polarity'} };
+	}
+	my $mean = _feel_mean_polarity(\@polarity);
+	my $prosody_low = 0;
+	if (length $who) {
+		my $summary = eval { health_prosody_summary($since, $who) };
+		$prosody_low = (ref $summary eq 'HASH' && $summary->{'low'}) ? 1 : 0;
+	}
+	my $low = _health_person_low_from($mean, $prosody_low);
+	$PERSON_LOW_MEMO{$key} = { at => $now, low => $low };
+	return $low;
+}
+
 1;

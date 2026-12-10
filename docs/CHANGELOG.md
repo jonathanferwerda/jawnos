@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5052 - persona: brace its delivery on the person's low week
 - v0.1.5051 - landing: scope agent_land and the promoter with the release tier
 - v0.1.5050 - system: show audio/video engine supervisors on the Sys panel, with Audio's last quit reason in its status file
 - v0.1.5049 - guide: announce turns to peers at once, and finish the voice shapes

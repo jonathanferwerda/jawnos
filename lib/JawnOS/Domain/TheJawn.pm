@@ -391,6 +391,25 @@ sub the_jawn_block {
 	return $block;
 }
 
+# The brace: when the person's own week reads low, the delivery turns gentler and
+# briefer. It is a delivery note, not a claim about them and not a change to the
+# persona's own valence or to what it may do; the person's reading never enters
+# the block, so the block stays deterministic. Only the principal gets it, and
+# only the reading says so - a guest or an enemy never hears the house's read of
+# the owner.
+my $THE_JAWN_BRACE = "The person's recent reading is low. Keep your delivery gentle and brief: fewer flourishes, no jokes, and do not bring up that they seem low unless they do. This changes how you speak, never what you may do.";
+
+sub the_jawn_brace {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $relation = (defined $opts->{'relation'} && !ref $opts->{'relation'}) ? lc "$opts->{'relation'}" : '';
+	return '' unless $relation eq 'principal';
+	my $person = (defined $opts->{'person'} && !ref $opts->{'person'}) ? "$opts->{'person'}" : '';
+	$person = eval { &subs::health_subject() } unless length $person;
+	my $low = eval { &subs::health_person_low($person) };
+	return $low ? $THE_JAWN_BRACE : '';
+}
+
 # Every stored version, newest first, with its JSON columns decoded. A row that
 # does not decode gets an empty structure rather than breaking the list, so the
 # editor still opens.

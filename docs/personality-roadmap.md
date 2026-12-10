@@ -270,6 +270,11 @@ is not needed for a decay curve. A built fourth input (first slice) is the IDE a
 which `docs/affect-roadmap.md` owns: the person's work reading goes to Health, and the persona stays
 separate — it may brace its delivery on that reading, never mirror its valence.
 
+**Built (brace).** `the_jawn_brace` reads the person's own week (`health_person_low`: their logged
+feel valence and the voice's low hint) and, only for the principal, appends a delivery note that softens
+and shortens it. It is a note, not a claim and not a capability change; the persona's own mood is
+unchanged.
+
 **Built (wording).** `the_jawn_mood_words_for($state)` is the pure map from the named mood to a
 short delivery instruction, and `the_jawn_mood_words()` is the clock-and-hour read the prose seams
 call. The line says its mood is a designed affect and forbids announcing it or claiming a feeling,

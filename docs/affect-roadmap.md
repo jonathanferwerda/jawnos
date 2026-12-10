@@ -171,8 +171,14 @@ model tone read and the persona's brace.
 **Mirror, precisely.** The persona's own mood (`__president/the_jawn_mood`) is not this reading
 and does not mirror it; the honesty floor keeps that. What the person's reading may do is *brace*
 the persona's delivery — quieter, shorter, less playful when the person's week is low — never
-dictate its valence and never become a claim about the person. Whether to build that brace is the
-open "mirror" question below.
+dictate its valence and never become a claim about the person.
+
+**Built (brace).** `health_person_low` reads the person's own week from the feel rows (their
+polarity, at least three rows) and the voice's `low` hint, memoized for a minute. `the_jawn_brace({
+relation })` turns that into a short delivery note — gentler, briefer, no jokes, never "you seem
+low" — and returns it only for the principal; it rides after the persona block on the action and
+plain-answer prompts. It never changes the persona's valence or what it may do. The open question is
+now how strongly it should brace, not whether.
 
 ## What is still open (ordered)
 
@@ -285,9 +291,9 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
   records at once (speaking it is the act).
 - Which surface gets the next native pilot — the voice path or the Self window — and does
   anticipation speak first or wait to be asked?
-- **What does "mirror" mean?** The House reading already reflects you. The persona's own mood is
-  deliberately separate; should its *delivery* brace (quieter when your week is low), and how
-  strongly, or should the mirror stay a chart and never a tone?
+- **How strongly should the brace go?** The first cut is one line: gentler, briefer, no jokes, for
+  the principal only, when the week's valence or the voice reads low. Is that enough, and should a
+  raised week sharpen the delivery (a compliment the other way), or is softening the only direction?
 - **Which coding read?** The first slice uses one feeling per conversation per day and a small rule
   set, with a mild `basis: behaviour` reading after two friction signals in an hour. Is a model tone
   read of the person's turns worth the cost now that behaviour covers the silent sessions? The model
