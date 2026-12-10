@@ -129,7 +129,9 @@ bare-repo guard. The path is only how the script is found; it still works on the
    for the push, so the pre-push hook does not run it a second time. A failure refuses the landing;
    nothing is pushed. **A change no test observes — `docs/`, a `.md`, `LICENSE` — skips the suite**:
    `tests_for.pl` answers "nothing", and the queue's `--suite-scope auto` treats a prose-only wave the
-   same way. A path the picker cannot map still runs everything, so the fast path only spares prose.
+   same way. This lone-agent lander still runs everything for a path the picker cannot map; the
+   queue's working gate instead uses the picker's `--gate` mode (next section down), because the
+   promotion to `main` runs the full suite in any case.
    The gate's suite is the non-nightly one: tests marked `# suite: nightly` — the Rust/hardware
    gates — are skipped here and named explicitly run anyway; the nightly `qa/run.pl --profile full`
    passes `--nightly` (with `$HOME/.cargo/bin` on PATH) to cover them. The promotion to `main` runs
@@ -230,12 +232,18 @@ checkout and the master — the authority:
   drops each branch's `VERSION` hunk, bumps once per branch, regenerates the generated indexes at the
   tip, runs the tests that claim the wave's changed files once on the integrated tree, and pushes
   that tree as one fast-forward (on `working`, where a release then restarts the app).
-  `scripts/tests_for.pl` does the picking; it fails safe — an unclaimed path, a `t/lib` change, or no
-  picker means the full suite — and a wave whose files no test observes skips the suite. It leaves
+  `scripts/tests_for.pl --gate` does the picking (`LandQueue::suite_scope_for`): a registry/map
+  file (`Domain/Loader.pm`, the Manager maps, the route rows, the language/help registries) selects
+  only its pin tests instead of the hundreds of tests that list it as a dependency; a new file whose
+  directory-mates are claimed selects those claimants (capped); whole-tree audit tests (`t/93`,
+  `t/96-where*`, `t/97`, `t/99`, ...) are deferred; and a still-unmapped path selects the `t/00-load.t`
+  pin and is named in the wave event (`gate_unmapped`, with the test count in `tests`) rather than
+  forcing 1,200 tests - while a `t/lib` change, no picker, or an older picker without `--gate` still
+  means the full suite, and a wave whose files no test observes skips the suite. It leaves
   `# suite: nightly` files out of the working selection; the nightly/promotion run passes `--nightly`
-  and covers them. The release
-  promotion always runs the full suite. The worktrees themselves are left to `worktree_gc`; a landed
-  branch is recognized by the subject a rebase preserves.
+  and covers them. The release promotion always runs the full suite, so the working gate is a scoped
+  integration gate and never the only gate on a release. The worktrees themselves are left to
+  `worktree_gc`; a landed branch is recognized by the subject a rebase preserves.
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,
   `Domain/Loader.pm`, the route rows) and the help/language tables are the conflict class; a second
   hot ticket waits for the next wave.
@@ -252,13 +260,20 @@ checkout and the master — the authority:
   `qa/coding_night/agent-index.md` and `docs/coding_agent_protocols.md` are regenerated at the tip;
   a branch hunk that conflicts on only those is resolved in the trunk's favour. `database/initial.enc`
   is not in that set, so a conflict there is a real refusal.
-- **Waves coalesce.** A drain starts immediately (the enqueue kick), then waits until the queued
-  tickets have been quiet `--coalesce-quiet` seconds (default 2), capped at `--coalesce` seconds
-  (default 10): a lone ticket waits ~2 s, a burst batches after the last arrival. After a drain the
+- **Waves coalesce.** A drain starts immediately (the enqueue kick), then before **every** wave
+  waits until the queued tickets have been quiet `--coalesce-quiet` seconds (default 2), capped at
+  `--coalesce` seconds (default 10): a lone ticket waits ~2 s, a burst batches after the last
+  arrival, and tickets that queued during the previous suite are already quiet and start at once.
+  After a drain the
   timer re-arms `OnUnitInactiveSec=10s` — ten seconds after the service goes inactive — so a ticket
   enqueued during the last wave is picked up quickly. A red multi-ticket wave splits only itself (no
   sticky single-file mode), so near-simultaneous enqueues share one suite instead of each paying for
   its own.
+- **A drain exits when the lander changes.** The coordinator stamps its own script files at start;
+  after any wave that finds them changed on disk (a landing or a code sync moved the primary), it
+  exits the drain, so the timer/kick starts a fresh process on the new code. A drain that loops
+  while the queue is non-empty otherwise runs the lander it loaded at start for hours, and waves
+  get refused by rules the new code no longer has.
 - **A refusal carries the failure.** The refused ticket and its event include a capped `excerpt`,
   and `land_status.pl` prints it; `--stats` adds the red rate, the top failing tests and the push
   classes. A timeout and a boot death no longer read as "failed with no assertions".
@@ -275,7 +290,10 @@ checkout and the master — the authority:
   `jawnos-land-warden.timer`, every fifteen minutes) takes one refused ticket the coordinator left,
   recreates a `warden/land-<id>-<stamp>` branch from its commit or its origin branch under
   `$JAWNOS_QA_ROOT/warden/<id>`, rebases it onto `origin/working` (the warden's `--trunk`) and runs
-  the suite. Green: it pushes the warden branch and enqueues it. Red or
+  the gate-scoped suite for the branch's files (not the full suite - the coordinator re-runs that
+  selection on the integrated tree), as an iterate-role suite. While a landing gate holds the gate
+  lease it defers without spending its one attempt, and resumes on the next tick. Green: it pushes
+  the warden branch and enqueues it. Red or
   conflicted: it leaves the worktree and writes `ticket-<id>.md` beside it. A worktree left for a
   conflict is resumed on the next tick once the rebase is finished and the tree is clean; a ticket
   whose patches are already on the trunk is marked `superseded` without a suite. It never touches

@@ -28,6 +28,17 @@
 # path segment, `**` across segments, `?` one character, a trailing `/` means
 # everything under that directory.
 #
+# --gate is the landing coordinator's (and warden's) mode, for the working
+# branch only. The promotion to main still runs the full suite, so the gate
+# trades breadth for minutes: a registry/map file (Domain/Loader.pm, the
+# Manager maps, the route rows, language/help registries) selects only its
+# pin tests instead of the ~200 tests that list it as a dependency; a new
+# file in a directory whose other files are claimed selects those claimants
+# (sibling fallback, capped) instead of the full suite; whole-tree audit
+# tests (the locator/test-map/agent-index audits) are deferred to promotion;
+# and a path still unmapped selects the t/00-load pin rather than 1,200
+# tests. Without --gate none of this applies and the fail-safe above stands.
+#
 # A path no header claims is looked up again through scripts/agent_help.pl: the
 # file is an app's page or script, and the tests that claim that app's other
 # files are the ones to run. The full suite is still the answer when even that
@@ -42,7 +53,7 @@ use Getopt::Long qw(GetOptions);
 
 my $root = abs_path("$FindBin::Bin/..");
 
-my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly);
+my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate);
 my ($jobs, $serial, $slots, $no_pool, $nice, $quiet, $max_ratio);
 GetOptions(
 	'staged'     => \$staged,
@@ -60,6 +71,7 @@ GetOptions(
 	'nice=s'     => \$nice,
 	'quiet'      => \$quiet,
 	'nightly'    => \$nightly,
+	'gate'       => \$gate,
 	'max-ratio=s' => \$max_ratio,
 	'help|h'     => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
@@ -162,6 +174,85 @@ sub tests_for_path {
 	return @hit;
 }
 
+# --- the landing gate (--gate) ----------------------------------------------
+# Registry/map files are listed as a dependency by every test that preloads
+# the layer (189 tests name Domain/Loader.pm alone), so a one-line map change
+# used to select hundreds of feature tests. In gate mode they select their
+# pin tests - the tests written to check the map itself - plus whatever the
+# wave's other files claim. The full feature sweep still runs at promotion.
+my %REGISTRY_PINS = (
+	'lib/JawnOS/Domain/Loader.pm'        => [qw(t/91-domain-loader-qa.t t/00-load.t)],
+	'lib/JawnOS/Manager/Index.pm'        => [qw(t/54-manager-split.t t/00-load.t)],
+	'lib/JawnOS/Manager/Declarations.pm' => [qw(t/54-manager-split.t t/00-load.t)],
+	'perl/language.pl'                   => [qw(t/10-language.t)],
+	'perl/help.pl'                       => [qw(t/11-help.t)],
+);
+
+sub registry_pins {
+	my $path = shift;
+	return $REGISTRY_PINS{$path} if exists $REGISTRY_PINS{$path};
+	if ($path eq 'lib/JawnOS/Routes.pm' || index($path, 'lib/JawnOS/Routes/') == 0) {
+		return [qw(t/58-route-contract.t t/00-load.t)];
+	}
+	return [qw(t/11-help.t)] if index($path, 'perl/help/topics_') == 0;
+	return undef;
+}
+
+# Whole-tree audits: valuable, slow (tens of seconds each under load), and
+# blind to which file changed. The gate defers them to the promotion's full
+# suite; a change to the audit test itself still runs it here.
+sub gate_deferred {
+	my $test = shift;
+	return 1 if $test =~ m{^t/96-where};
+	return 1 if grep { $test eq $_ }
+		qw(t/93-test-map.t t/97-agent-help.t t/98-help-audit.t t/99-untested.t t/107-where-audit.t);
+	return 0;
+}
+
+my @tracked_files;
+sub tracked_files {
+	return @tracked_files if @tracked_files;
+	@tracked_files = git_lines('ls-files', '--cached', '--others', '--exclude-standard');
+	return @tracked_files;
+}
+
+# Header-claims only (the body-mention tier is what made registries explode,
+# and a sibling's own body mention of the new file would be circular anyway).
+sub header_tests_for_path {
+	my $path = shift;
+	my @hit;
+	for my $test (sort keys %globs) {
+		for my $glob (@{ $globs{$test} }) {
+			my $re = $glob_re{$glob} ||= glob_to_re($glob);
+			if ($path =~ $re) { push @hit, $test; last }
+		}
+	}
+	return @hit;
+}
+
+# A new split file (jt/jt_15_*.ino) is claimed by nobody yet, and used to
+# force the full suite. Its directory-mates are claimed by the firmware
+# tests; selecting those is the honest scope. Capped, and only for a small
+# directory: in a directory with hundreds of files the union is the suite.
+sub sibling_tests {
+	my $path = shift;
+	return () unless $path =~ m{^(.*)/[^/]+$};
+	my $dir = $1;
+	my @siblings = grep {
+		$_ ne $path && $_ =~ m{^(.*)/[^/]+$} && $1 eq $dir
+	} tracked_files();
+	return () if @siblings > 80;
+	my %seen;
+	my @hit;
+	for my $sib (@siblings) {
+		for my $t (header_tests_for_path($sib)) {
+			push @hit, $t unless $seen{$t}++;
+		}
+	}
+	return () if @hit > 40;
+	return @hit;
+}
+
 # --- the change --------------------------------------------------------------
 
 sub git_lines {
@@ -258,13 +349,16 @@ my @NOT_TESTED = (
 
 sub not_tested {
 	my $path = shift;
+	# The lander bumps VERSION itself at the tip; a branch's own VERSION hunk
+	# claims nothing (dozens of tests merely mention the file).
+	return 1 if $gate && $path =~ m{(?:^|/)VERSION$};
 	for my $re (@NOT_TESTED) {
 		return 1 if $path =~ $re;
 	}
 	return 0;
 }
 
-my (%selected, %path_tests, %path_app, @unmapped, @ignored);
+my (%selected, %path_tests, %path_app, %path_sibling, @unmapped, @gate_unmapped, @ignored);
 for my $path (@changed) {
 	if ($path =~ m{^t/([^/]+)\.t$}) {
 		# A deleted test cannot run. It selects nothing, and it does not force
@@ -289,14 +383,36 @@ for my $path (@changed) {
 		$path_tests{$path} = '(not tested)';
 		next;
 	}
+	# Gate mode: a registry/map file selects its pins, not its dependents.
+	# When no pin exists in this tree (a fixture repo), fall through to the
+	# normal claiming below, which keeps the old fail-safe there.
+	if ($gate && (my $pins = registry_pins($path))) {
+		my @hit = grep { -e "$root/$_" } @$pins;
+		if (@hit) {
+			$selected{$_} = 1 for @hit;
+			$path_tests{$path} = \@hit;
+			next;
+		}
+	}
 	my @hit = tests_for_path($path);
 	unless (@hit) {
 		@hit = derived_tests($path);
 		$path_app{$path} = join(', ', agent_help::app_for_path($path)) if @hit;
 	}
+	unless (@hit) {
+		@hit = sibling_tests($path) if $gate;
+		$path_sibling{$path} = 1 if @hit;
+	}
 	if (@hit) {
 		$selected{$_} = 1 for @hit;
 		$path_tests{$path} = \@hit;
+	}
+	elsif ($gate && -e "$root/t/00-load.t") {
+		# Still unmapped: the gate runs the smoke pin and leaves the path
+		# named for the wave event; promotion's full suite is the backstop.
+		push @gate_unmapped, $path;
+		$selected{'t/00-load.t'} = 1;
+		$path_tests{$path} = 'gate-unmapped (t/00-load.t)';
 	}
 	else {
 		push @unmapped, $path;
@@ -313,6 +429,21 @@ my $full  = $all ? 1 : (@unmapped ? 1 : 0);
 # promotion runs pass --nightly, where cargo and the hardware are present.
 if (!$nightly) {
 	@tests = grep { !$nightly{$_} } @tests;
+}
+
+# Gate mode defers the whole-tree audits to promotion (see gate_deferred),
+# unless the wave itself edited that audit test.
+my @deferred;
+if ($gate && !$all) {
+	my %changed_test;
+	for my $c (@changed) {
+		$changed_test{"t/$1.t"} = 1 if $c =~ m{^t/([^/]+)\.t$};
+	}
+	@deferred = grep { gate_deferred($_) && !$changed_test{$_} } @tests;
+	if (@deferred) {
+		my %drop = map { $_ => 1 } @deferred;
+		@tests = grep { !$drop{$_} } @tests;
+	}
 }
 
 # How broad is this "scoped" run, really? A hot path (loader, routes) can select
@@ -335,7 +466,10 @@ my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
 	if ($json) {
 		my $q = sub { join(',', map { qq{"$_"} } @_) };
 		print '{"changed":[' . $q->(@changed) . '],"tests":[' . $q->(@tests) . '],'
-			. '"unmapped":[' . $q->(@unmapped) . '],'
+			. '"unmapped":[' . $q->(@unmapped, @gate_unmapped) . '],'
+			. '"gate":' . ($gate ? 1 : 0) . ','
+			. '"deferred":[' . $q->(@deferred) . '],'
+			. '"sibling":[' . $q->(sort keys %path_sibling) . '],'
 			. '"derived":[' . $q->(sort keys %path_app) . '],'
 			. '"full":' . ($full ? 1 : 0) . ','
 			. '"ratio":' . $ratio . ','
@@ -360,6 +494,13 @@ else {
 		print "UNMAPPED: $_ (no test declares it)\n" for @unmapped;
 		print "running the full suite; add a `tests-for:` line to the test that covers it\n"
 			unless $strict;
+	}
+	if (@gate_unmapped) {
+		print "GATE-UNMAPPED: $_ (no test declares it; t/00-load.t pin only, promotion runs the full suite)\n"
+			for @gate_unmapped;
+	}
+	if (@deferred) {
+		print "DEFERRED to promotion: $_\n" for @deferred;
 	}
 	if (!@tests) {
 		print "no test needs to run for this change\n";
@@ -399,6 +540,10 @@ Usage: perl scripts/tests_for.pl [options] [path...]
   --max-ratio F    if the selection exceeds F (0..1) of every test, run them all;
                    default 1.0 is off
   --strict         exit 2 rather than falling back to the full suite
+  --gate           the working landing gate: registry files select their pin
+                   tests, a new file selects its directory siblings' claimants
+                   (capped), whole-tree audits are deferred to promotion, and
+                   an unmapped path selects t/00-load.t instead of everything
 
 A path is claimed by a `# tests-for:` glob in a test's first 40 lines, or by
 the test spelling the path out. A path neither names is looked up through

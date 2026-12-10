@@ -13,7 +13,8 @@
 #   rescue    create warden/land-<id>-<stamp> from the ticket's commit or its
 #             origin branch, in $JAWNOS_QA_ROOT/warden/<id>, and rebase onto
 #             origin/main
-#   test      run scripts/run_tests.pl --jobs N in that worktree
+#   test      run the gate-scoped suite for the branch's files (the same
+#             selection the coordinator will run on the integrated tree)
 #   green     push the warden branch and enqueue it; the coordinator lands it
 #   red       leave the worktree and write the failing lines to the report
 #   conflict  leave the rebase in place and name the conflicted files
@@ -317,16 +318,30 @@ sub finish_branch {
 		return;
 	}
 
+	# A landing gate is running: do not compete with it. Deferring here
+	# writes no report and spends no attempt - the rebased worktree stays
+	# and the next tick resumes it (resume_existing -> finish_branch).
+	if (TestBudget::gate_active()) {
+		print STDERR "land_warden: a landing gate is running; deferring ticket $id to the next tick\n";
+		return;
+	}
+
+	# The gate-scoped selection for this branch's files, not the full
+	# suite: the coordinator re-runs the same selection on the integrated
+	# tree before it pushes, so a full suite here is minutes spent twice
+	# and - as role=land - a second gate competing with the real one.
+	# The iterate role also makes the shared slot pool yield to a gate
+	# that starts while this suite runs.
+	my @changed = LandQueue::changed_files($wt, "origin/$opt{'trunk'}", 'HEAD');
+	my ($scope, $tests) = LandQueue::suite_scope_for($wt, \@changed);
 	my $log = "$work_root/$id-suite.log";
-	my ($src, $sout);
-	{
-		# The warden is rescuing a refused landing; ask for the runner's reserved
-		# land role and leave the children at the caller's priority.
-		local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
-		my @role = LandQueue::suite_role_args("$wt/scripts/run_tests.pl");
+	my ($src, $sout) = (0, '');
+	if ($scope ne 'none') {
+		local $ENV{'JAWNOS_TEST_ROLE'} = 'iterate';
+		my @targs = $scope eq 'paths' ? @$tests : ();
 		($src, $sout) = LandQueue::run_in($wt,
 			'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
-			'--jobs', $opt{'jobs'}, '--nice', '0', @role);
+			'--jobs', $opt{'jobs'}, '--nice', '0', @targs);
 	}
 	write_file($log, $sout);
 	if ($src != 0) {

@@ -235,4 +235,61 @@ subtest 'nightly tests are left to the nightly gate' => sub {
 		'and opts the nightly test back in');
 };
 
+subtest 'gate mode narrows a registry file to its pins' => sub {
+	# 189 tests list Domain/Loader.pm as a dependency (they preload through
+	# it), so the default picker selects 200+ tests for a one-line map
+	# change. The gate runs the map's own pins; promotion runs the rest.
+	my ($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--json');
+	is($rc, 0, 'the picker runs');
+	my ($default) = $out =~ /"tests":\[(.*?)\]/;
+	my $default_n = scalar(() = ($default // '') =~ /t\/[^"]+\.t/g);
+	cmp_ok($default_n, '>', 100, 'the default selection is the dependent flood');
+
+	($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--gate', '--json');
+	is($rc, 0, 'the gate runs');
+	like($out, qr/"gate":1/, 'and says so');
+	like($out, qr/"tests":\["t\/00-load\.t","t\/91-domain-loader-qa\.t"\]/,
+		'the gate selects only the loader pins');
+	unlike($out, qr/"full":1/, 'and not the full suite');
+};
+
+subtest 'gate mode selects siblings for a new split file' => sub {
+	# Built, not written (see the cart case above): a literal path in this
+	# body would claim the file for this test and hide the fallback.
+	my $new = join('/', 'jt', 'jt_15_voice' . '_activation.ino');
+	my ($out, $rc) = run_tests_for('--files', $new, '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"full":1/, 'a new firmware split file is not the full suite');
+	like($out, qr/"sibling":\["\Q$new\E"\]/, 'and the sibling fallback is named');
+	like($out, qr/t\/545-deck-watch-parity\.t/,
+		'and the claimants of its directory-mates are selected');
+};
+
+subtest 'gate mode defers whole-tree audits to promotion' => sub {
+	my ($out, $rc) = run_tests_for('--files', 'scripts/agent_help.pl', '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"deferred":\[[^\]]*"t\/97-agent-help\.t"/,
+		'the agent-index audit is deferred, by name');
+	unlike($out, qr/"tests":\[[^\]]*"t\/97-agent-help\.t"/,
+		'and is not in the gate run list');
+	like($out, qr/"tests":\[[^\]]*"t\/171-agent-land\.t"/,
+		'while the feature tests for the file still run');
+
+	# Editing the audit itself runs it: deferral is not a way to skip
+	# the test that is actually changing.
+	($out, $rc) = run_tests_for('--files', 't/97-agent-help.t', '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"tests":\["t\/97-agent-help\.t"\]/,
+		'a changed audit test selects itself');
+};
+
+subtest 'gate mode pins an unmapped path instead of running everything' => sub {
+	my $vendor = join('/', 'public', 'js', 'jquery-ui' . '.js');
+	my ($out, $rc) = run_tests_for('--files', $vendor, '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"full":1/, 'not the full suite');
+	like($out, qr/"tests":\["t\/00-load\.t"\]/, 'the smoke pin only');
+	like($out, qr/"unmapped":\["\Q$vendor\E"\]/, 'and the path is still named');
+};
+
 done_testing();

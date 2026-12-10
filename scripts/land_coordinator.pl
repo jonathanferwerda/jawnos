@@ -105,6 +105,14 @@ if (!$root) {
 my $dir = LandQueue::queue_dir($common);
 my $primary = primary_checkout($root);
 
+# This process loaded its code once, at start. A drain can run for hours
+# (it loops while the queue is non-empty), and the primary checkout moves
+# under it - so stamp the lander files now and exit the drain after a wave
+# that finds them changed, letting the timer/kick start a fresh process on
+# the new code instead of landing waves with a stale lander.
+my @lander_files = map { "$FindBin::Bin/$_" } qw(land_coordinator.pl land_lib.pl);
+my $lander_stamp = LandQueue::lander_stamp(@lander_files);
+
 my $clock;
 open($clock, '>>', "$common/land-coordinator.lock") or do {
 	logit("cannot open $common/land-coordinator.lock: $!");
@@ -124,7 +132,6 @@ logit('requeued dead running ticket(s): ' . join(', ', @reaped)) if @reaped;
 git_in($root, 'fetch', 'origin', '--quiet');
 
 my $split_left = 0;
-my $coalesced = 0;
 my $waves = 0;
 my $landed = 0;
 while (1) {
@@ -136,15 +143,15 @@ while (1) {
 		last;
 	}
 
-	# Agents enqueue in bursts. Settle once, before the first wave, so a lone
-	# ticket waits about the quiet window and a burst waits for its last arrival
-	# instead of every ticket paying for its own suite.
-	if (!$coalesced) {
-		$coalesced = 1;
-		wait_for_queue_to_settle($dir, $opt{'coalesce'}, $opt{'coalesce_quiet'});
-		$wave = select_wave($root, $dir, $split_left ? 1 : $opt{'train_size'});
-		last unless @$wave;
-	}
+	# Agents enqueue in bursts. Settle before EVERY wave, not once per drain:
+	# a drain that lands a first wave in a minute and then immediately starts
+	# the next single ticket wastes a whole suite per ticket, when the next
+	# burst member is seconds away. The settle waits only until the newest
+	# queued ticket is quiet (tickets that queued during the last suite are
+	# already old and start at once), capped by --coalesce.
+	wait_for_queue_to_settle($dir, $opt{'coalesce'}, $opt{'coalesce_quiet'});
+	$wave = select_wave($root, $dir, $split_left ? 1 : $opt{'train_size'});
+	last unless @$wave;
 
 	my $result = run_wave($root, $common, $primary, $dir, $wave, \%opt);
 	$waves++;
@@ -166,6 +173,11 @@ while (1) {
 	}
 	elsif ($split_left) {
 		$split_left--;
+	}
+
+	if (LandQueue::lander_changed($lander_stamp, @lander_files)) {
+		logit('the lander changed on disk during this drain; exiting so the next drain runs the new code');
+		last;
 	}
 
 	last if $opt{'once'};
@@ -357,10 +369,26 @@ sub run_wave {
 	my $integrate_ms = int((time - $integrate_start) * 1000);
 	regenerate($root, $tmp);
 	# The tickets name what the wave changed; the picker maps that to the tests
-	# that claim those files. It fails safe (an unclaimed path means the full
-	# suite), and the release promotion still runs everything on main, so a fast
-	# working gate cannot become the only gate on a release.
-	my ($scope, $scoped) = suite_scope($tmp, \@scope_paths, $opt);
+	# that claim those files, in gate mode (see LandQueue::suite_scope_for):
+	# registry files select their pins, a new file its directory siblings,
+	# and whole-tree audits are deferred - the release promotion still runs
+	# everything on main, so a fast working gate cannot become the only gate
+	# on a release.
+	my ($scope, $scoped, $sel) = suite_scope($tmp, \@scope_paths, $opt);
+	my $test_count = $scope eq 'paths' ? scalar(@$scoped)
+		: $scope eq 'full' && $sel && ref $sel->{'tests'} eq 'ARRAY'
+			? scalar(@{ $sel->{'tests'} }) : undef;
+	my @gate_unmapped = ($sel && ref $sel->{'unmapped'} eq 'ARRAY' && $scope ne 'full')
+		? @{ $sel->{'unmapped'} } : ();
+	my %scope_event = (
+		(defined $test_count ? (tests => $test_count) : ()),
+		(@gate_unmapped ? (gate_unmapped => [@gate_unmapped]) : ()),
+	);
+	if (@gate_unmapped) {
+		logit('gate selection left ' . scalar(@gate_unmapped)
+			. ' path(s) to the t/00-load pin (promotion runs the full suite): '
+			. join(', ', @gate_unmapped[0 .. ($#gate_unmapped > 4 ? 4 : $#gate_unmapped)]));
+	}
 	my $scope_note = $scope eq 'full' ? "the wave's suite is the full suite"
 		: $scope eq 'none' ? 'no test observes this wave; the suite is skipped'
 		: 'the wave\'s suite is scoped to ' . scalar(@$scoped) . ' test(s)';
@@ -439,7 +467,7 @@ sub run_wave {
 				tickets => [ map { $_->{'id'} } @$wave ],
 				integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 				jobs => $opt->{'jobs'}, suite => $scope, result => 'red', retries => $attempts,
-				suite_class => $suite_class, failed_tests => \@failed_record,
+				suite_class => $suite_class, failed_tests => \@failed_record, %scope_event,
 			});
 			logit("the integrated suite is red; splitting the wave and retrying one branch at a time");
 			return { result => 'red' };
@@ -454,7 +482,7 @@ sub run_wave {
 			tickets => [ map { $_->{'id'} } @$wave ],
 			integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 			jobs => $opt->{'jobs'}, suite => $scope, result => 'red', retries => $attempts,
-			suite_class => $suite_class, failed_tests => \@failed_record,
+			suite_class => $suite_class, failed_tests => \@failed_record, %scope_event,
 		});
 		return { result => 'red' };
 	}
@@ -474,7 +502,7 @@ sub run_wave {
 			integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 			jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
 			push_class => $class, push_message => $msg, retries => $attempts,
-			suite_class => $suite_class, failed_tests => \@failed_record,
+			suite_class => $suite_class, failed_tests => \@failed_record, %scope_event,
 			($suite_reused ? (suite_reused => 1) : ()),
 		});
 	};
@@ -634,7 +662,7 @@ sub run_wave {
 		tickets => [ map { $_->{'ticket'}{'id'} } @integrated ],
 		integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 		jobs => $opt->{'jobs'}, suite => $scope, result => 'landed', retries => $attempts,
-		suite_class => $suite_class, failed_tests => \@failed_record,
+		suite_class => $suite_class, failed_tests => \@failed_record, %scope_event,
 		($suite_reused ? (suite_reused => 1) : ()),
 		apply => $opt->{'apply'} ? ($applied ? 'ok' : 'blocked') : 'skipped', restart => $restart,
 	});
@@ -805,27 +833,13 @@ sub run_suite {
 	return ($rc == 0, $out);
 }
 
-# Which tests observe this wave. The tickets name the files they changed; the
-# picker maps them to the tests that claim those files (its own fail-safe: an
-# unclaimed path means the full suite). Returns (scope, tests): 'full' with
-# undef, 'none' with [], or 'paths' with the list. No picker, a bad answer or a
-# change under t/lib all mean full.
+# Which tests observe this wave: LandQueue::suite_scope_for (the shared
+# gate-mode picker), unless --suite-scope full pins every wave to the whole
+# suite. Returns (scope, tests, selection).
 sub suite_scope {
 	my ($tmp, $paths, $opt) = @_;
-	return ('full', undef) if ($opt->{'suite_scope'} // 'auto') eq 'full';
-	my %seen;
-	my @files = grep { length && !$seen{$_}++ } @$paths;
-	return ('full', undef) unless @files;
-	return ('full', undef) unless -f "$tmp/scripts/tests_for.pl";
-	my ($rc, $out) = LandQueue::run_in($tmp, $^X, "$tmp/scripts/tests_for.pl",
-		'--files', @files, '--json');
-	my ($line) = ($out // '') =~ /(\{[^\n]*\})/;
-	my $sel = $line ? eval { JSON::PP->new->decode($line) } : undef;
-	return ('full', undef) unless $rc == 0 && ref $sel eq 'HASH';
-	return ('full', undef) if $sel->{'full'};
-	my @tests = @{ $sel->{'tests'} || [] };
-	return ('none', []) unless @tests;
-	return ('paths', \@tests);
+	return ('full', undef, undef) if ($opt->{'suite_scope'} // 'auto') eq 'full';
+	return LandQueue::suite_scope_for($tmp, $paths);
 }
 
 
@@ -1011,8 +1025,8 @@ land_coordinator.pl - drain the landing queue in waves
                                    [--dry-run]
   Run it from the primary checkout. One instance per repository.
   --suite-scope auto picks the tests that claim the wave's files; full runs
-  every test. --coalesce N caps the one-time settle wait before the first
-  wave; --coalesce-quiet N is the quiet window (default 2), so a lone ticket
+  every test. --coalesce N caps the settle wait before each wave;
+  --coalesce-quiet N is the quiet window (default 2), so a lone ticket
   waits about N seconds and a burst waits for its last arrival (0 disables the
   wait). --no-reuse-tested-tree makes a moved trunk re-run the wave's suite
   even when its new commits miss every tested path. --promote-now promotes

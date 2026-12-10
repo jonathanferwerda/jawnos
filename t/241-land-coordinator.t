@@ -5,8 +5,9 @@
 #           cap, the red-wave split into single tickets, landed-ticket records,
 #           skipping a commit already on the trunk, the bounded enqueue wait,
 #           the refused-ticket board, dead-running reaping, the status/stats
-#           reader, push-failure classification, generated-file conflicts and
-#           the one-time coalesce pause
+#           reader, push-failure classification, generated-file conflicts, the
+#           per-wave settle pause, and the drain exiting when the lander
+#           changes on disk under it
 
 use strict;
 use warnings;
@@ -209,6 +210,9 @@ sub warden {
 		unless grep { $_ eq '--grace' || $_ =~ /^--grace=/ } @args;
 	local $ENV{'LAND_TEST_DIR'} = $f->{'marker'};
 	local $ENV{'JAWNOS_QA_ROOT'} = $f->{'qa'};
+	# The warden defers while a gate lease is live; isolate the slots dir so
+	# a real landing gate on this box cannot defer a fixture rescue.
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$f->{'marker'}/slots";
 	my $cwd = getcwd();
 	chdir $f->{'primary'} or die "chdir primary: $!";
 	my ($rc, $out) = sh($^X, 'scripts/land_warden.pl', '--once', @args);
@@ -337,6 +341,10 @@ my $warden_src = read_file("$real/scripts/land_warden.pl");
 my $promote_src = read_file("$real/scripts/land_promote.pl");
 like($warden_src, qr/'--trunk',\s*\$opt\{'trunk'\}/,
 	'the warden hands its own trunk to the enqueue, not the default');
+like($warden_src, qr/suite_scope_for/,
+	'the warden runs the gate-scoped selection, not the full suite');
+like($warden_src, qr/gate_active/,
+	'and the warden defers while a landing gate holds the lease');
 like($promote_src, qr/JAWNOS_LAND_PROMOTE/,
 	'the promoter marks its main push for the hook');
 
@@ -1484,6 +1492,45 @@ subtest 'two tickets settle on the later arrival and share one wave' => sub {
 	is($wave->{'size'}, 2, 'both tickets land in one wave');
 	my @suite = lines("$f->{'marker'}/suite");
 	is(scalar @suite, 1, 'the shared wave ran the suite once');
+};
+
+subtest 'the settle runs before every wave, not once per drain' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	commit_file($f->{'wt2'}, 'two.txt', "two\n", 'two: add another');
+	my (undef, $o1) = enqueue($f, $f->{'wt1'});
+	my (undef, $o2) = enqueue($f, $f->{'wt2'});
+
+	# Ticket one is fresh; ticket two's clock is a few seconds ahead, so the
+	# second wave's settle has something to wait on even after wave one ran.
+	my $now = Time::HiRes::time();
+	set_submitted($f, ticket_json($o1)->{'id'}, $now);
+	set_submitted($f, ticket_json($o2)->{'id'}, $now + 2.5);
+
+	my ($rc, $out) = coordinator($f, '--coalesce', '6', '--coalesce-quiet', '1',
+		'--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	is(scalar(() = $out =~ /settling the queue/g), 2,
+		'one settle per wave in a single drain');
+	my (undef, $s1) = status($f, '--branch', 'agent/one');
+	my (undef, $s2) = status($f, '--branch', 'agent/two');
+	is($s1->{'ticket'}{'state'}, 'landed', 'the first ticket lands');
+	is($s2->{'ticket'}{'state'}, 'landed', 'and so does the second');
+};
+
+subtest 'the lander stamp notices a lander file changing under a drain' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $dir = tempdir(CLEANUP => 1);
+	my $lander = "$dir/land_coordinator.pl";
+	write_file($lander, "# v1\n");
+	my $stamp = LandQueue::lander_stamp($lander);
+	ok(!LandQueue::lander_changed($stamp, $lander), 'unchanged at stamp time');
+	write_file($lander, "# v2, a longer lander\n");
+	utime(time + 5, time + 5, $lander);
+	ok(LandQueue::lander_changed($stamp, $lander),
+		'a rewritten lander file reads as changed, so the drain exits');
+	ok(LandQueue::lander_changed($stamp, "$dir/no-such.pl"),
+		'and a vanished lander file reads as changed too');
 };
 
 # --- a failed push is retried without paying for the suite again -----------

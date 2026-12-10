@@ -217,7 +217,9 @@ translatable in the same change:
   **Prose is not a behaviour change:** a change that only touches `docs/`, a `.md` file or `LICENSE`
   ships no test, and a landing whose changed paths are all prose skips the suite (`agent_land.pl` and
   the queue both ask `tests_for.pl`). Any path the picker cannot map still runs the full suite (the
-  landing's fail-safe).
+  landing's fail-safe) - except the queue's working gate, which asks with `--gate` (registry pins,
+  sibling fallback, audits deferred to promotion, unmapped pinned to `t/00-load.t`): promotion to
+  `main` runs the full suite regardless.
 - **A Guide capability is declared in jawncode.** A new or changed app action or guide tool edits
   `perl/gb/app_actions.jawncode` or `perl/gb/guide_tools.jawncode`; a cross-cutting policy capability
   edits `%CAPABILITY_POLICY` in `perl/help.pl`, and the emitter writes its

@@ -366,6 +366,65 @@ sub suite_role_args {
 	return $src =~ /--role\b|role=s|JAWNOS_TEST_ROLE/ ? ('--role', 'land') : ();
 }
 
+# The working gate's narrower picker mode (--gate in tests_for.pl), handed
+# over only when the integrated tree's picker supports it - a train built on
+# an older trunk keeps the old claiming instead of failing on a bad switch.
+sub suite_gate_args {
+	my ($picker) = @_;
+	return () unless defined $picker && length $picker && -f $picker;
+	open(my $fh, '<', $picker) or return ();
+	local $/;
+	my $src = <$fh> // '';
+	close $fh;
+	return $src =~ /'gate'\s*=>|--gate\b/ ? ('--gate') : ();
+}
+
+# Which tests observe a set of changed files in tree $tmp, through that
+# tree's own picker in gate mode. Shared by the coordinator (the wave gate)
+# and the warden (its rescue check), so both pay for the tests that claim
+# the change and neither pays for the full suite. Returns
+# (scope, tests, selection): 'full' with undef tests (run the bare suite),
+# 'none' with [], or 'paths' with the list. No picker, a bad answer, or a
+# full selection all mean 'full' - the picker's own fail-safe, unchanged.
+sub suite_scope_for {
+	my ($tmp, $paths) = @_;
+	my %seen;
+	my @files = grep { length && !$seen{$_}++ } @{ $paths || [] };
+	return ('full', undef, undef) unless @files;
+	my $picker = "$tmp/scripts/tests_for.pl";
+	return ('full', undef, undef) unless -f $picker;
+	my @gate = suite_gate_args($picker);
+	my ($rc, $out) = run_in($tmp, $^X, $picker, '--files', @files, '--json', @gate);
+	my ($line) = ($out // '') =~ /(\{[^\n]*\})/;
+	my $sel = $line ? eval { json()->decode($line) } : undef;
+	return ('full', undef, undef) unless $rc == 0 && ref $sel eq 'HASH';
+	return ('full', undef, $sel) if $sel->{'full'};
+	my @tests = @{ $sel->{'tests'} || [] };
+	return ('none', [], $sel) unless @tests;
+	return ('paths', \@tests, $sel);
+}
+
+# A coordinator drain is one long-lived process, and the primary checkout's
+# scripts change under it whenever a landing (or the code sync) moves the
+# tree. Without a check, a drain started before the lander fix keeps running
+# the old code for hours - every wave it refuses is blamed on the new code
+# that is not actually running. The stamp names the lander files as they
+# were at process start; lander_changed says the tree moved since.
+sub lander_stamp {
+	my @files = @_;
+	my @parts;
+	for my $f (@files) {
+		my @st = stat($f);
+		push @parts, @st ? "$f:$st[9]:$st[7]" : "$f:missing";
+	}
+	return join("\n", @parts);
+}
+
+sub lander_changed {
+	my ($stamp, @files) = @_;
+	return lander_stamp(@files) ne ($stamp // '');
+}
+
 # The suite's job count for a landing comes from the shared test budget. It
 # sizes the suite from the box's cores, leaves the house its headroom, clamps to
 # the pool's capacity and honors JAWNOS_LAND_JOBS, so a bigger box gets more than
