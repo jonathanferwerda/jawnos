@@ -2433,8 +2433,17 @@ $(document).on('pointerdown.office_grid_mouse', '.office_grid_cell', function(e)
 			var last = officeGridLastCellClick;
 			if (last && last.r === anchorR && last.c === anchorC && now - last.time < 600) {
 				officeGridLastCellClick = null;
-				officeGridSelect(anchorR, anchorC);
-				officeGridStartEdit();
+				// The click event for this press fires right after pointerup
+				// and would commit/cancel a just-started edit, so suppress
+				// it and start editing on the next tick, after it has passed.
+				officeGridSuppressClickUntil = Date.now() + 600;
+				var dblR = anchorR;
+				var dblC = anchorC;
+				setTimeout(function() {
+					if (!officeSheetEdit || officeSheetEdit.editing) { return; }
+					officeGridSelect(dblR, dblC);
+					officeGridStartEdit();
+				}, 0);
 			}
 			else {
 				officeGridLastCellClick = { r: anchorR, c: anchorC, time: now };

@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5068 - office: start the sheet edit after the trailing click, not before it
 - v0.1.5067 - guide: read the voices and bare-pick a voice without opening Configure
 - v0.1.5066 - office: double-click edit on the sheet grid without relying on a synthesized dblclick
 - v0.1.5065 - voice: keep only live TTS models and refresh them daily
