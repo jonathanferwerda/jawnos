@@ -1193,6 +1193,9 @@ function studioEngineTransportSync() {
 }
 
 function studioEngineTransportStop() {
+	// The transport stop freezes the video preview on its last frame; the
+	// preview itself keeps running for the next play.
+	studioVideoTransportPause();
 	studioEngineTransportPollStop();
 	studioEngineClipsCancel();
 	studioEngineClock.valid = false;
@@ -1278,6 +1281,46 @@ function studioEngineTransportApply(transport, rttMs) {
 	}
 }
 
+// ---- video preview on the transport ----------------------------------------
+// The running video preview follows this transport, never the other way: a
+// play or resume seeks the picture to the transport position and then resumes
+// it (the order a bounce uses), a seek moves it, and a stop freezes it on its
+// last frame without stopping the preview. A bounce's silent recording owns
+// the engine, so nothing here drives it while that flag is set.
+
+function studioVideoTransportPosition(pos) {
+	var at = (pos === undefined || pos === null)
+		? ((mixer && mixer['time']) ? Number(mixer['time']['position']) : NaN)
+		: Number(pos);
+	return (isFinite(at) && at >= 0) ? at : null;
+}
+
+function studioVideoTransportDrives() {
+	return (typeof studioVideoEngineRunning !== 'undefined' && studioVideoEngineRunning)
+		&& (typeof studioVideoEngineSilentRecording === 'undefined' || !studioVideoEngineSilentRecording)
+		&& typeof studioVideoEngineSeek === 'function'
+		&& typeof studioVideoEnginePause === 'function';
+}
+
+function studioVideoTransportSeek(pos) {
+	if (!studioVideoTransportDrives()) { return false; }
+	var at = studioVideoTransportPosition(pos);
+	if (at === null) { return false; }
+	return studioVideoEngineSeek(at);
+}
+
+function studioVideoTransportPlay(pos) {
+	if (!studioVideoTransportDrives()) { return false; }
+	var at = studioVideoTransportPosition(pos);
+	if (at !== null) { studioVideoEngineSeek(at); }
+	return studioVideoEnginePause(false);
+}
+
+function studioVideoTransportPause() {
+	if (!studioVideoTransportDrives()) { return false; }
+	return studioVideoEnginePause(true);
+}
+
 // Begin (or restart) the transport at a transport position, anchored to now.
 function studioClockStart(pos, fromEngine) {
 	var ctx = studioContext();
@@ -1293,6 +1336,9 @@ function studioClockStart(pos, fromEngine) {
 	studioAudio.clickSeg = studioSegmentCopy(seg);
 	studioAudio.clickKey = studioClickKey();
 	mixer['time']['position'] = pos;
+	// A play, a resume and a seek while playing all re-anchor the clock here;
+	// an engine-drift re-anchor (fromEngine) never commands anything again.
+	if (!fromEngine) { studioVideoTransportPlay(pos); }
 	if (!fromEngine && typeof studioEngineTransportStart === 'function') { studioEngineTransportStart(pos); }
 	studioScheduleTick();
 }

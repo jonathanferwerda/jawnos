@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5027 - studio video: cap preview, fence Music runs, live replan and transport drive
 - v0.1.5026 - video: bound stop join, unbound test pattern, ceiling source sizes, linear MJPEG scan
 - v0.1.5025 - agentic mode: per-conversation worktrees, nightly-box default, shared rail
 - v0.1.5024 - office: ribbon with New, remembered-surface blank start, and a Presentation editor fed by Marker

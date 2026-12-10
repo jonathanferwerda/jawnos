@@ -17,7 +17,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
-use File::Temp qw(tempdir);
+use File::Temp qw(tempdir tempfile);
 use File::Path qw(make_path);
 
 use JawnOSTest;
@@ -79,6 +79,9 @@ make_path($home);
 		close $fh;
 		return 1;
 	};
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @calls, [@_];
 		return { ok => 1, overlay => { width => 2, height => 1, x => 12, y => -3, opacity => 75 }, running => 1 };
@@ -110,6 +113,9 @@ make_path($home);
 {
 	local $subs::home_dir = $home;
 	my $answered = 0;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		$answered++;
 		return { ok => 1 };
@@ -134,6 +140,9 @@ make_path($home);
 	local $subs::home_dir = $home;
 	local $Manager::studio_video_overlay_max_bytes = 16;
 	my $answered = 0;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub { $answered++; return { ok => 1 }; };
 
 	my $reply = Manager::studio_video_command('overlay', { png => $DATA_URL });
@@ -147,6 +156,9 @@ make_path($home);
 	local $subs::home_dir = $home;
 	local $Manager::studio_video_overlay_max_dimension = 1;
 	my $answered = 0;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub { $answered++; return { ok => 1 }; };
 
 	my $reply = Manager::studio_video_command('overlay', { png => $DATA_URL });
@@ -160,6 +172,9 @@ make_path($home);
 	local $subs::home_dir = $home;
 	local *Manager::studio_video_overlay_convert = sub { return 0 };
 	my $answered = 0;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub { $answered++; return { ok => 1 }; };
 
 	my $reply = Manager::studio_video_command('overlay', { png => $DATA_URL });
@@ -172,6 +187,9 @@ make_path($home);
 {
 	local $subs::home_dir = $home;
 	my @calls;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @calls, [@_];
 		return { ok => 1, overlay => undef, running => 0 };
@@ -194,6 +212,9 @@ SKIP: {
 
 	local $subs::home_dir = $home;
 	my @calls;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		my ($request) = @_;
 		push @calls, $request;

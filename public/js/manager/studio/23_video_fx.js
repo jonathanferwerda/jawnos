@@ -1333,31 +1333,12 @@ function studioVideoFxCurrentSource() {
 	return null;
 }
 
-// Read and store the rack, then restart the current preview so the engine takes
-// the new plan without a source switch. With no preview running the values wait
-// for the next start.
-function studioVideoFxApply(source) {
-	// Apply edits the board the person is looking at, not the program's track:
-	// a preview camera and the program may be different tracks. The restart's
-	// plan reads every displayed camera's stored board, so this save is enough.
-	var ch = studioVideoFxChannel || studioVideoFxSourceChannel(source || studioVideoFxCurrentSource());
-	var state = studioVideoFxReadState();
-	studioVideoFxState = state;
-	studioVideoFxSave(ch, state);
-	if (typeof studioSaver === 'function') { studioSaver(); }
-
-	var current = source || studioVideoFxCurrentSource();
-	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
-	if (!running || !current || typeof studioVideoEngineStart !== 'function') {
-		// No engine applies the plan, so each camera preview shows its own track's
-		// colour and geometry approximation and the values wait for the next start.
-		studioVideoFxBrowserApplyAll(state);
-		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
-		return false;
-	}
-	// The restart rebuilds the engine's broadcast sink, and the stop hook below
-	// closes the viewer. Remember whether this window was watching so Apply can
-	// reopen the same viewer once the new plan is on air.
+// The full restart a replan refusal falls back to: stop the preview, plan and
+// start the current source again. The restart rebuilds the engine's broadcast
+// sink, and the stop hook closes the viewer, so whether this window was
+// watching is remembered first and the same viewer reopens once the new plan
+// is on air.
+function studioVideoFxRestart(current, state) {
 	var watching = ((typeof studioVideoBroadcastRunning !== 'undefined') && studioVideoBroadcastRunning)
 		|| ((typeof studioVideoBroadcastSocket !== 'undefined') && !!studioVideoBroadcastSocket);
 	if (typeof studioVideoEngineStop === 'function') { studioVideoEngineStop(); }
@@ -1384,6 +1365,52 @@ function studioVideoFxApply(source) {
 	}
 	studioVideoFxStatus(studioVideoFxText('FX applied'));
 	return true;
+}
+
+// Read and store the rack, then apply it to the running preview. A live replan
+// keeps the position and the viewer; only a rebind or a refusal pays for the
+// restart above. With no preview running the values wait for the next start.
+function studioVideoFxApply(source) {
+	// Apply edits the board the person is looking at, not the program's track:
+	// a preview camera and the program may be different tracks. The restart's
+	// plan reads every displayed camera's stored board, so this save is enough.
+	var ch = studioVideoFxChannel || studioVideoFxSourceChannel(source || studioVideoFxCurrentSource());
+	var state = studioVideoFxReadState();
+	studioVideoFxState = state;
+	studioVideoFxSave(ch, state);
+	if (typeof studioSaver === 'function') { studioSaver(); }
+
+	var current = source || studioVideoFxCurrentSource();
+	var running = (typeof studioVideoEngineRunning !== 'undefined') && studioVideoEngineRunning;
+	if (!running || !current || typeof studioVideoEngineStart !== 'function') {
+		// No engine applies the plan, so each camera preview shows its own track's
+		// colour and geometry approximation and the values wait for the next start.
+		studioVideoFxBrowserApplyAll(state);
+		studioVideoFxStatus(studioVideoFxText(STUDIO_VIDEO_FX_BROWSER_STATUS));
+		return false;
+	}
+	// A bounce recording silently owns the engine (its seek, pause and resume),
+	// so Apply never replans under it; the restart below is the old behaviour.
+	var silent = (typeof studioVideoEngineSilentRecording !== 'undefined') && studioVideoEngineSilentRecording;
+	if (!silent && typeof studioVideoEngineReplan === 'function'
+		&& typeof studioVideoEnginePlanExtras === 'function') {
+		var sent = studioVideoEngineReplan(studioVideoEnginePlanExtras(current), {
+			ok: function (reply) {
+				if (reply && reply.ok && !reply.rebind) {
+					// Applied live: the position and the viewer never moved, so
+					// only the browser fallback is cleared, as a restart clears it.
+					studioVideoFxBrowserClear();
+					studioVideoFxStatus(studioVideoFxText('FX applied'));
+				}
+				else {
+					studioVideoFxRestart(current, state);
+				}
+			},
+			fail: function () { studioVideoFxRestart(current, state); }
+		});
+		if (sent) { return true; }
+	}
+	return studioVideoFxRestart(current, state);
 }
 
 // --- wiring ------------------------------------------------------------------

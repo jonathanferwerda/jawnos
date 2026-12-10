@@ -8,8 +8,9 @@
 #            exact engine insert and geometry wire names and their order, stage
 #            omission, the always-on pedals' lit LED and their control-less
 #            fields row, the wipe-edge inputs the switcher still reads (no
-#            timeline op emitted), the Apply restart of the current source and
-#            its broadcast viewer reopen, clamping of invalid control values, and
+#            timeline op emitted), the Apply replan of the running preview (and
+#            its stop/start restart fallback and broadcast viewer reopen),
+#            clamping of invalid control values, and
 #            the browser fallback that maps colour and geometry to CSS while
 #            omitting the inserts it cannot draw.
 
@@ -138,6 +139,14 @@ like($fx, qr/function studioVideoFxBrowserApply\(/, 'the fallback paints the cam
 like($fx, qr/function studioVideoFxBrowserClear\(/, 'a started engine clears the fallback');
 like($fx, qr/The browser is showing a colour and geometry approximation[\s\S]*?the video engine draws the full effect/,
 	'Apply says the browser is approximating the full effect');
+like($fx, qr/studioVideoEngineReplan\(studioVideoEnginePlanExtras\(current\), \{/,
+	'Apply tries a live replan with the plan extras first');
+like($fx, qr/reply\.ok && !reply\.rebind/,
+	'a replan answered ok without a rebind counts as applied');
+like($fx, qr/fail: function \(\) \{ studioVideoFxRestart\(current, state\); \}/,
+	'a refused replan falls back to the stop/start restart');
+like($fx, qr/studioVideoEngineSilentRecording/,
+	'a silent bounce recording is never replanned under');
 
 # --- Apply reopens the broadcast viewer it had -------------------------------
 like($fx, qr/var watching = [\s\S]*?studioVideoBroadcastRunning[\s\S]*?studioVideoBroadcastSocket/,
@@ -754,6 +763,57 @@ check('Apply restarts the current source with the new plan', function () {
 check('a started engine clears the browser approximation', function () {
   return monitor.style.clipPath === '' && monitor.style.objectFit === ''
     && monitor.style.transform === '' && monitor.style.filter === '';
+});
+
+var replanCalls = [];
+var replanMode = 'ok0';
+var replanSent = true;
+sandbox.studioVideoEngineReplan = function (extras, handlers) {
+  replanCalls.push({ extras: extras, handlers: handlers });
+  if (!replanSent) { return false; }
+  if (replanMode === 'ok0' && handlers && handlers.ok) { handlers.ok({ ok: 1, rebind: 0 }); }
+  else if (replanMode === 'rebind' && handlers && handlers.ok) { handlers.ok({ ok: 1, rebind: 1 }); }
+  else if (replanMode === 'fail' && handlers && handlers.fail) { handlers.fail('refused'); }
+  return true;
+};
+check('Apply replans a running preview live without a restart', function () {
+  var stops = stopCalls, starts = startCalls;
+  replanMode = 'ok0'; replanSent = true; replanCalls.length = 0;
+  var applied = sandbox.studioVideoFxApply({ kind: 'test' });
+  return applied === true && replanCalls.length === 1
+    && replanCalls[0].extras && typeof replanCalls[0].extras === 'object'
+    && stopCalls === stops && startCalls === starts;
+});
+check('a rebind replans falls back to the restart', function () {
+  var stops = stopCalls, starts = startCalls;
+  replanMode = 'rebind'; replanCalls.length = 0;
+  var applied = sandbox.studioVideoFxApply({ kind: 'test' });
+  return applied === true && replanCalls.length === 1
+    && stopCalls === stops + 1 && startCalls === starts + 1;
+});
+check('a refused replan falls back to the restart', function () {
+  var stops = stopCalls, starts = startCalls;
+  replanMode = 'fail'; replanCalls.length = 0;
+  var applied = sandbox.studioVideoFxApply({ kind: 'test' });
+  return applied === true && replanCalls.length === 1
+    && stopCalls === stops + 1 && startCalls === starts + 1;
+});
+check('an unsent replan falls back to the restart', function () {
+  var stops = stopCalls, starts = startCalls;
+  replanSent = false; replanCalls.length = 0;
+  var applied = sandbox.studioVideoFxApply({ kind: 'test' });
+  replanSent = true;
+  return applied === true && replanCalls.length === 1
+    && stopCalls === stops + 1 && startCalls === starts + 1;
+});
+check('a silent bounce recording is not replanned under', function () {
+  var stops = stopCalls, starts = startCalls;
+  sandbox.studioVideoEngineSilentRecording = true;
+  replanCalls.length = 0;
+  var applied = sandbox.studioVideoFxApply({ kind: 'test' });
+  sandbox.studioVideoEngineSilentRecording = false;
+  return applied === true && replanCalls.length === 0
+    && stopCalls === stops + 1 && startCalls === starts + 1;
 });
 
 sandbox.mixer = {

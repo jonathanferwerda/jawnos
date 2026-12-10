@@ -60,6 +60,9 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 
 {
 	my @calls;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @calls, [@_];
 		return { ok => 1, queued => 1, source => 'test' };
@@ -88,6 +91,9 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 		return { ok => 1, queued => 1 };
 	};
 
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	Manager::studio_video_command('switch', { source => { kind => 'publish', id => 'cam2' } });
 	is_deeply($calls[0][0]{source}, { kind => 'publish', id => 'cam2' },
 		'a camera can be the program: its id is the source and no path is resolved');
@@ -100,6 +106,9 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 		return { ok => 1, queued => 1 };
 	};
 
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	Manager::studio_video_command('switch', {
 		source     => { kind => 'test' },
 		transition => { kind => 'wipe', duration_ms => 800, direction => 'right', feather => 6 },
@@ -135,6 +144,9 @@ my $test_source = { kind => 'test', width => 320, height => 240, fps => 15, fram
 
 {
 	my @calls;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @calls, [@_];
 		return { ok => 1, queued => 1 };
@@ -222,6 +234,9 @@ package main;
 
 {
 	my @calls;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @calls, [@_];
 		return { ok => 1, queued => 1 };

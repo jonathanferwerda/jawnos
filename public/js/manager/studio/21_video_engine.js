@@ -155,6 +155,25 @@ function studioVideoEngineOverlay(png, handlers) {
 	return true;
 }
 
+// Change the running program's rack in place: the engine applies it live, or
+// answers rebind when the output size changed and the caller must restart. It
+// rides the same FIFO as a switch, so the handlers hear the one reply that
+// answers it; an extra never replaces the action.
+function studioVideoEngineReplan(extras, handlers) {
+	if (studioVideoEnginePlanPending || studioVideoEngineRequestPending('replan')) { return false; }
+	var socket = studioVideoEngineSocket;
+	if (!socket || socket.readyState !== 1) { return false; }
+	var message = { action: 'replan' };
+	if (extras && typeof extras === 'object') {
+		for (var key in extras) {
+			if (Object.prototype.hasOwnProperty.call(extras, key) && key !== 'action') { message[key] = extras[key]; }
+		}
+	}
+	if (!studioVideoEngineSend(message)) { return false; }
+	studioVideoEngineRequests.push({ kind: 'replan', handlers: handlers || {} });
+	return true;
+}
+
 function studioVideoEngineRecordButton(recording) {
 	studioVideoEngineRecording = !!recording;
 	var button = $('#studio_video_record');

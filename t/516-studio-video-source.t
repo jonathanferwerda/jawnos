@@ -283,6 +283,9 @@ subs::archive_root();
 	local *subs::setting_grabber = sub { return undef };
 	local $gb::tmp_dir = $media;
 
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_plan = sub {
 		my ($plan) = @_;
 		return { ok => 1, plan => $plan };
@@ -297,6 +300,13 @@ subs::archive_root();
 		{ kind => 'preview',   port => 0 },
 		{ kind => 'broadcast', port => 0, format => 'jvid' },
 	], 'the plan asks for a preview and a broadcast sink, raw JVID by default');
+	is($reply->{'plan'}{'max_height'}, 720, 'the source plan defaults to a 720 height cap');
+	is($reply->{'plan'}{'max_fps'}, 30, 'and a 30 fps cap');
+
+	$reply = Manager::studio_video_command('plan', {
+		source => { kind => 'path', path => $video }, max_height => 360,
+	});
+	is($reply->{'plan'}{'max_height'}, 360, 'a client-sent height cap wins over the default');
 
 	$reply = Manager::studio_video_command('plan',
 		{ source => { kind => 'path', path => $video }, broadcast_format => 'mjpeg' });

@@ -1,4 +1,4 @@
-# tests-for: templates/studio/markup.html.ep public/js/manager/studio/21_video_engine.js perl/help/topics_apps.pl
+# tests-for: templates/studio/markup.html.ep public/js/manager/studio/21_video_engine.js public/js/manager/studio/01_transport.js perl/help/topics_apps.pl
 # covers:    The Studio video engine preview: its hidden canvas, the green screen
 #            toggle beside Camera, the Record button and its engine commands, the
 #            WebSocket to /manager/studio/video that sends plan/start/stop/record
@@ -30,6 +30,7 @@ $root =~ s{/t$}{};
 my $markup = slurp("$root/templates/studio/markup.html.ep");
 my $index  = slurp("$root/public/js/manager/studio.js");
 my $engine = slurp("$root/public/js/manager/studio/21_video_engine.js");
+my $transport = slurp("$root/public/js/manager/studio/01_transport.js");
 my ($video_panel) = $markup =~ /(id="studio_video_panel"[\s\S]*?)(?=id="studio_open_dialog")/;
 
 # --- the markup --------------------------------------------------------------
@@ -167,5 +168,36 @@ like($controls, qr/Record the program to a video take/,
 	'the help controls name the record hint');
 like($body, qr/Record writes the engine's program/,
 	'the help body explains what Record writes');
+
+# --- the live replan -----------------------------------------------------------
+like($engine, qr/function studioVideoEngineReplan\(extras, handlers\)/,
+	'the replan helper takes the plan extras and its handlers');
+like($engine, qr/action:\s*'replan'/, 'the replan sends the replan action');
+like($engine, qr/kind:\s*'replan'/, 'the replan reply joins the request FIFO as a replan');
+like($engine, qr/studioVideoEngineReplan\(extras, handlers\) \{[\s\S]*?studioVideoEnginePlanPending/,
+	'the replan waits out a pending plan');
+like($engine, qr/studioVideoEngineRequestPending\('replan'\)/,
+	'and a replan already in flight');
+like($engine, qr/key !== 'action'/, 'an extra never replaces the replan action');
+
+# --- the transport drives the picture -------------------------------------------
+like($transport, qr/function studioVideoTransportPlay\(pos\)/,
+	'the transport has a play drive for the video preview');
+like($transport, qr/function studioVideoTransportSeek\(pos\)/,
+	'and a seek drive');
+like($transport, qr/function studioVideoTransportPause\(\)/,
+	'and a pause drive');
+like($transport, qr/studioVideoEngineRunning[\s\S]*?studioVideoEngineSilentRecording/,
+	'the drives run only for a running preview, never a silent bounce recording');
+like($transport, qr/studioVideoEngineSeek\(at\);[\s\S]*?studioVideoEnginePause\(false\)/,
+	'a transport play seeks before it resumes, like a bounce');
+like($transport, qr/studioVideoEnginePause\(true\)/,
+	'a transport pause/stop freezes the picture');
+like($transport, qr/mixer\['time'\]\['position'\]/,
+	'the position comes from the transport clock');
+like($transport, qr/function studioClockStart\(pos, fromEngine\) \{[\s\S]*?if \(!fromEngine\) \{ studioVideoTransportPlay\(pos\); \}/,
+	'a clock start (play, resume, seek while playing) drives the preview');
+like($transport, qr/function studioEngineTransportStop\(\) \{[\s\S]*?studioVideoTransportPause\(\);/,
+	'and the transport stop freezes it without stopping the preview');
 
 done_testing();

@@ -2843,6 +2843,16 @@ sub studio_video_plan_merge {
 	return $plan;
 }
 
+# Whether the running program is Music's, by its stream sink. Music refuses to
+# hijack a Studio run the same way (its start checks this sink by name); a
+# Studio preview or broadcast is never a Music run, and a stopped engine is
+# nobody's.
+sub studio_video_engine_is_music_run {
+	my $status = eval { &JawnOS::Video::Engine::video_engine_status() };
+	return 0 unless ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'};
+	return studio_video_has_stream_sink($status) ? 1 : 0;
+}
+
 # The browser's text is a command, never pixels. The engine's reply is relayed
 # unchanged: it already carries `ok`, and a failure is one sentence the caller
 # can show. Fully qualified calls keep the test free to replace one function.
@@ -2865,9 +2875,15 @@ sub studio_video_command {
 			}
 			my ($error, $spec) = studio_video_source_resolve($d->{'source'});
 			return { ok => 0, error => $error } if defined $error;
+			return { ok => 0, error => 'the video engine is busy with another program' }
+				if studio_video_engine_is_music_run();
 			my $plan = {
 				source => $spec,
 				inserts => [],
+				# Preview caps by default, so a raw JVID program is never
+				# uncapped; a client-sent cap still wins through the merge.
+				max_height => 720,
+				max_fps    => 30,
 				# One preview for this Studio window, one broadcast the program
 				# route relays to any other window on this machine. Each viewer
 				# dials the broadcast loopback itself; the manager keeps no
@@ -2902,6 +2918,8 @@ sub studio_video_command {
 		# on its next frame. The source is resolved exactly as a plan resolves it.
 		my ($error, $spec) = studio_video_source_resolve($d->{'source'});
 		return { ok => 0, error => $error } if defined $error;
+		return { ok => 0, error => 'the video engine is busy with another program' }
+			if studio_video_engine_is_music_run();
 		return &JawnOS::Video::Engine::video_engine_command({
 			cmd        => 'video',
 			action     => 'switch',
@@ -2909,12 +2927,26 @@ sub studio_video_command {
 			transition => studio_video_switch_transition($d->{'transition'}),
 		});
 	}
+	if ($action eq 'replan') {
+		# The same mergeable fields a plan accepts, and nothing else: the
+		# engine applies the rack live, or answers rebind for a restart.
+		my $plan = {};
+		studio_video_plan_merge($plan, $d);
+		return &JawnOS::Video::Engine::video_engine_replan($plan);
+	}
 	return &JawnOS::Video::Engine::video_engine_start()
 		if $action eq 'start';
-	return studio_video_overlay_command($d)
-		if $action eq 'overlay';
-	return studio_video_record_command($d)
-		if $action eq 'record';
+	if ($action eq 'overlay') {
+		return { ok => 0, error => 'the video engine is busy with another program' }
+			if studio_video_engine_is_music_run();
+		return studio_video_overlay_command($d);
+	}
+	if ($action eq 'record') {
+		my $on = studio_video_record_on($d->{'on'});
+		return { ok => 0, error => 'the video engine is busy with another program' }
+			if defined $on && $on && studio_video_engine_is_music_run();
+		return studio_video_record_command($d);
+	}
 	return &JawnOS::Video::Engine::video_engine_stop()
 		if $action eq 'stop';
 	# A bounce pauses on the seeked frame, arms the record, then resumes, so the
@@ -3129,7 +3161,14 @@ Manager::app->routes->websocket('/manager/studio/video' => sub ($c) {
 				}
 			});
 			$stream->on(close => sub {
-				$st->{'preview'} = undef if $st->{'preview'} == $stream;
+				return unless defined $st->{'preview'} && $st->{'preview'} == $stream;
+				$st->{'preview'} = undef;
+				# A stop (or a browser leaving) closed this session first and
+				# announced itself; only an engine-side close is told once.
+				return if $st->{'closed'};
+				$st->{'closed'} = 1;
+				$st->{'buffer'} = '';
+				$reply->({ ok => 0, error => 'the video preview stopped' });
 			});
 		});
 	};

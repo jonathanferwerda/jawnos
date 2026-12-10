@@ -188,6 +188,9 @@ ok($loaded, 'the websocket file loads');
 # --- an empty overlay still clears -------------------------------------------
 {
 	my @sent;
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @sent, $_[0];
 		return { ok => 1 };
@@ -215,6 +218,9 @@ SKIP: {
 		return (undef, '/tmp/studio-overlay.rgba', 320, 200);
 	};
 	local *JawnOS::Video::Overlay::cleanup = sub { $cleaned = $_[0]; return 1 };
+	local *JawnOS::Video::Engine::video_engine_status = sub {
+		return { ok => 1, running => 0, sinks => [] };
+	};
 	local *JawnOS::Video::Engine::video_engine_command = sub {
 		push @sent, $_[0];
 		return { ok => 1, overlay => 1 };
