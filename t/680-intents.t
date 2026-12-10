@@ -424,6 +424,18 @@ subs::db_query('delete from guide_turn');
 	is($got && $got->{'value'}, 'piper-jonathan', 'the use-when-it-fails shape reads too');
 	$got = help::speech_voice_plan('set the fallback voice to aura2');
 	is($got && $got->{'action'}, 'say', 'a cloud name cannot be the local fallback');
+	$got = help::speech_voice_plan('what are the voices?');
+	is($got && $got->{'action'}, 'say', 'the readout shape with are-the is read');
+	like($got && $got->{'text'}, qr/Jonathan - US male/, 'and names every voice there is');
+	$got = help::speech_voice_plan('list the voices please');
+	is($got && $got->{'action'}, 'say', 'the list-me-the-voices shape is read');
+	$got = help::speech_voice_plan('use jonathan');
+	is($got && $got->{'action'}, 'set_speech_voice', 'the bare use shape sets the voice itself');
+	is($got && $got->{'value'}, 'piper-jonathan', 'use jonathan picks the jonathan voice');
+	$got = help::speech_voice_plan('use the jonathan voice');
+	is($got && $got->{'value'}, 'piper-jonathan', 'use the X voice reads too');
+	is(help::speech_voice_plan('use the health window'), undef,
+		'a use that names no held voice stays with the model');
 }
 
 # A general analytical question never takes the timeofday-only branch.

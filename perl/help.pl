@@ -3380,9 +3380,10 @@ sub speech_voice_plan {
 	# "what other voices can I choose?", "which voices are there?" read the
 	# list. The model answered these with "I don't have a way to list the
 	# models" although the list is one call away.
-	if ($norm =~ /(?<![a-z0-9])what\s+(?:other\s+)?voices?\b/
+	if ($norm =~ /(?<![a-z0-9])what\s+(?:are\s+the\s+|is\s+the\s+|other\s+|are\s+|is\s+)?voices?\b/
 		|| $norm =~ /(?<![a-z0-9])which\s+voices?\b/
-		|| $norm =~ /(?<![a-z0-9])voices?\s+(?:can\s+i\s+choose|are\s+there|do\s+i\s+have|available)\b/
+		|| $norm =~ /(?<![a-z0-9])(?:list|show|read|name)\s+(?:me\s+)?(?:the\s+)?(?:speech\s+)?voices?\b/
+		|| $norm =~ /(?<![a-z0-9])voices?\s+(?:list|readout|options|can\s+i\s+choose|are\s+there|do\s+i\s+have|available)\b/
 		|| $norm =~ /(?<![a-z0-9])how\s+many\s+voices?\b/) {
 		return $say_list->('Here they are.');
 	}
@@ -3420,6 +3421,15 @@ sub speech_voice_plan {
 			return { action => 'set_speech_voice', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
 		}
 		return undef;
+	}
+	# "use jonathan", "let's use the alba voice": the bare pick. It only fires
+	# when the words name a held voice, so "use the health window" - and the
+	# model's narrated "Jonathan it is" with nothing written - cannot happen.
+	if ($norm =~ /\A(?:lets\s+|let\s+us\s+)?use\s+(.+?)(?:\s+voice)?\s*\z/) {
+		my ($v) = grep { ref $_ eq 'HASH' } map { $match_voice->($_) } $candidates_of->($1);
+		if (ref $v eq 'HASH') {
+			return { action => 'set_speech_voice', value => $v->{'value'}, label => ($v->{'label'} // $v->{'value'}), final => 1 };
+		}
 	}
 	return undef unless $norm =~ /(?<![a-z0-9])(?:change|switch|set|put)\s+(?:the\s+|my\s+)?(?:speech(?:\s+voice)?|voice)\s+(?:back\s+)?to\s+(.+)$/;
 	my @candidates = $candidates_of->($1);
