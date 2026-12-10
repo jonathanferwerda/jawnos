@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5195 - Jawn companion: clear the bubble's old reply before asking
 - v0.1.5194 - thejawn companion: three-tier desktop obstacles
 - v0.1.5193 - shell: a desk remembers its windows, and the machine that runs it hosts it
 - v0.1.5192 - Guide: let Jawn's speech bubble act, and prefer a named person's app

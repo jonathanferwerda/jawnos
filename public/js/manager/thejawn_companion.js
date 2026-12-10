@@ -1499,6 +1499,10 @@ function thejawnBubbleSend(text) {
 	if (!chat.length) { return; }
 	chat.find('.thejawn_bubble_you').text(said);
 	thejawnBubbleChatShow(bubble);
+	// A new line is not answered yet. Clear the old reply at once, so a turn
+	// that cannot reach the model can never leave the previous "saved" line
+	// looking like this answer.
+	thejawnBubbleChatReply((typeof jawnosT === 'function') ? jawnosT('Thinking…') : 'Thinking…');
 	thejawnBubblePlace(thejawnCompanionEl());
 	var seq = ++thejawnBubbleChatSeq;
 	thejawnBubbleAsk(said, seq);
