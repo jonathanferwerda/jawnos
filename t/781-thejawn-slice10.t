@@ -28,7 +28,7 @@ my $recorder = read_file("$root/public/js/manager/help/01_music_speech.js");
 my $topic = read_file("$root/perl/help/topics_apps.pl");
 
 # ------------------------------------------------------------------- shape
-like($recorder, qr/Date\.now\(\) - quiet_since > 1700/, 'the conversation hangover waits out a breath (1.7s)');
+like($recorder, qr/thejawnQuietLimitMs\(provisional\)/, 'the conversation hangover waits out a breath, variably (slice 11)');
 like($converse, qr/^function thejawnSpeechIncomplete\s*\(/m, 'the continuation judge is top-level');
 like($converse, qr/held_words/, 'a held segment is kept on the panel');
 like($converse, qr/removeData\('held_words'\)/, 'ending a conversation drops the held words');

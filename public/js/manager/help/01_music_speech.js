@@ -343,6 +343,11 @@ function jawnClipListen(opts) {
 				// is the safety net when a fan sits above the floor it was given
 				var peak_ratio = 2.5;
 				var heard = false, run = 0, quiet_since = 0, peak = 0, win = [], recent = [], tick = 0;
+				// Rolling provisional transcription: while the clip keeps
+				// recording, snapshots go for a provisional read every few
+				// seconds, so the hangover can vary with whether the
+				// sentence is actually finished (thejawnQuietLimitMs).
+				var provisional = '', prov_at = Date.now(), prov_count = 0, prov_chunks = 0;
 				// diagnosing a room that will not go quiet: set jawn_room_debug=on
 				// in the console and the level, floor and thresholds print once a second
 				var debug_room = false;
@@ -396,12 +401,31 @@ function jawnClipListen(opts) {
 						return;
 					}
 					if (rms > peak) { peak = rms; }
+					if (heard && prov_count < 8 && Date.now() - prov_at >= 3000
+						&& jawn_clip.chunks.length > prov_chunks && typeof jawnClipSend == 'function') {
+						prov_at = Date.now();
+						prov_count++;
+						prov_chunks = jawn_clip.chunks.length;
+						var snap = new Blob(jawn_clip.chunks.slice(), { type: rec.mimeType || 'audio/webm' });
+						if (snap.size > 4000) {
+							jawnClipSend(snap, {
+								provisional: true,
+								status: function () {},
+								onFail: function () {},
+								onText: function (text) {
+									provisional = String(text || '');
+									if (opts.onProvisional) { try { opts.onProvisional(provisional); } catch (e) {} }
+								}
+							});
+						}
+					}
 					// the pause is read against the room and against the turn's own
 					// peak, so a room that reads high or low still lets go
 					var hushed = (peak > fallback && level * peak_ratio < peak);
 					if (!quiet && !hushed) { quiet_since = 0; return; }
 					if (!quiet_since) { quiet_since = Date.now(); return; }
-					if (Date.now() - quiet_since > 1700) { jawnClipStop(); }
+					var quiet_limit = (typeof thejawnQuietLimitMs == 'function') ? thejawnQuietLimitMs(provisional) : 1700;
+					if (Date.now() - quiet_since > quiet_limit) { jawnClipStop(); }
 				}, 120);
 			}
 			// a clip with no analyser still needs its cap

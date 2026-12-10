@@ -31,9 +31,9 @@ function jawnClipSend(blob, opts) {
 		}
 	} catch (e) {}
 	if (!blob || !blob.size) { if (opts.status) { opts.status('I did not catch any audio.'); } if (opts.onFail) { opts.onFail('empty'); } return; }
-	if (opts.status) { opts.status('Transcribing…'); }
+	if (!opts.provisional && opts.status) { opts.status('Transcribing…'); }
 	$.ajax({
-		url: '/manager/help/listen',
+		url: '/manager/help/listen' + (opts.provisional ? '?provisional=1' : ''),
 		type: 'POST',
 		data: blob,
 		processData: false,
@@ -68,6 +68,11 @@ function helpListenToggle(onText, el) {
 			selfWords: self_words,
 			onEcho: function () { if (jawnos_help_talking) { helpConversationListen(); } },
 			onText: fill,
+			onProvisional: function (text) {
+				if (!text) { return; }
+				var box = win.find('.help_question');
+				if (box.length && !$.trim(box.val() || '')) { box.val(text); }
+			},
 			status: function (msg) { helpChatAdd('step', msg); },
 			onFail: function (reason) { if (jawnos_help_talking && reason !== 'microphone' && reason !== 'no microphone') { helpConversationListen(); } },
 			onstart: function () { win.find('.help_ask').text('Stop'); },
@@ -115,6 +120,10 @@ function helpListenToggle(onText, el) {
 // Converse (or an empty Send) simply starts listening.
 var jawnos_help_talking = false;
 var jawnos_help_converse_timer = null;
+// A breath mid-sentence held for the next clip, as in the associate
+// (thejawnSpeechIncomplete, slice 10): joined before it becomes a turn.
+var jawnos_help_held_words = '';
+var jawnos_help_held_segments = 0;
 
 function helpConversationBye(q) {
 	return /^(?:bye|goodbye|good ?night|that'?s all|that is all|we'?re done)[,!. ]+jawn\b/i.test(q || '');
@@ -127,6 +136,8 @@ function jawnConversationEnd() { helpConversationEnd(); }
 function helpConversationOn() {
 	if (jawnos_help_talking) { return; }
 	jawnos_help_talking = true;
+	jawnos_help_held_words = '';
+	jawnos_help_held_segments = 0;
 	// a new conversation reads the room afresh
 	if (typeof jawnRoomReset === 'function') { jawnRoomReset(); }
 	$('#help_converse').text('End').css({ 'border-color': '#e23b3b', 'color': '#e23b3b' }).attr('hint', 'End the conversation');
@@ -136,6 +147,8 @@ function helpConversationOn() {
 function helpConversationEnd() {
 	if (!jawnos_help_talking) { return; }
 	jawnos_help_talking = false;
+	jawnos_help_held_words = '';
+	jawnos_help_held_segments = 0;
 	if (jawnos_help_converse_timer) { clearTimeout(jawnos_help_converse_timer); jawnos_help_converse_timer = null; }
 	if (jawnClipListening()) { jawnClipStop(true); }
 	$('#help_converse').text('Converse').css({ 'border-color': 'var(--line)', 'color': '' })
@@ -164,6 +177,18 @@ function helpConversationListen() {
 			var q = $.trim(text || '');
 			if (!q) { helpConversationListen(); return; }
 			if (helpConversationBye(q)) { helpConversationEnd(); return; }
+			/* Join a held segment, as the associate does: a mid-thought
+			   pause held open, the next words complete the same turn. */
+			var joined = jawnos_help_held_words ? (jawnos_help_held_words + ' ' + q) : q;
+			if (jawnos_help_held_segments < 3 && typeof thejawnSpeechIncomplete == 'function' && thejawnSpeechIncomplete(joined)) {
+				jawnos_help_held_words = joined;
+				jawnos_help_held_segments++;
+				helpConversationListen();
+				return;
+			}
+			jawnos_help_held_words = '';
+			jawnos_help_held_segments = 0;
+			q = joined;
 			helpShowChat(true);
 			jawnos_help_chat.push({ role: 'user', content: q });
 			helpChatAdd('user', q);

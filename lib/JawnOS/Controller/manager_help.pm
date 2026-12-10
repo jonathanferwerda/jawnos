@@ -245,6 +245,10 @@ sub action_34775 {
 	# associate), so it is tagged `guide`. The tag is what the source selector
 	# gates the acoustic log on.
 	my $src = $c->param('source') || '';
+	# A provisional read is a rolling snapshot taken while the clip is still
+	# recording (variable endpointing): same transcript work, but it must
+	# never file a prosody row — the final clip files the turn's one reading.
+	my $provisional = ($c->param('provisional') || '') eq '1' ? 1 : 0;
 	my $raw = $c->req->body;
 	$raw = $raw->slurp if ref $raw;
 	unless (defined $raw && length $raw) {
@@ -284,7 +288,7 @@ sub action_34775 {
 		my ($c, $r) = @_;
 		my $text = (ref $r eq 'HASH') ? $r->{'text'} : $r;
 		# The child did no database work; file the acoustic half here.
-		if (ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
+		if (!$provisional && ref $r eq 'HASH' && ref $r->{'prosody'} eq 'HASH') {
 			eval { &subs::health_prosody_log($r->{'prosody'}, {
 				ts => &subs::rightNow(), chip_id => ($r->{'chip'} // ''),
 				prosody_source => ($src eq 'keyboard' ? 'keyboard' : 'guide'),

@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — and slice 10's edge-aware bubble input and fluid conversation (`t/781`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — and slice 10's edge-aware bubble input and fluid conversation (`t/781`) — and slice 11's variable endpointing and barge-in (`t/782`). Still ahead:
 a recorded handoff capability and the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
@@ -437,6 +437,14 @@ recorded handoff capability and the remaining boundary fixtures are still open.
     live conversation. Voice retrieval waits out a breath twice over: a 1.7s recorder hangover
     plus a continuation merge that holds mid-thought segments and joins the next words into
     the same turn. Detail under the audit's slice-10 note (`t/781`).
+11. **Variable endpointing; interruption recognised. — built.** The continuation merge also
+    runs in the Help window's converse loop. While a clip is still recording, rolling
+    provisional transcriptions (snapshots every few seconds, never filing prosody) make the
+    hangover variable — 2.6s while the sentence is still going, 0.9s once it reads finished,
+    1.7s before any provisional lands — and fill the composer as they arrive. On the associate,
+    the mic now opens up to 1.8s before the estimated end of speech; real words arriving in
+    that window are recognised as barge-in (noted once, echo-checked) instead of being lost,
+    and the scheduled re-listen stands down because the turn is already in flight.
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -622,6 +630,30 @@ conjunction, comma or dangling preposition — reopens the mic at once and joins
 into the same turn (up to three holds) before anything is submitted
 (`01_assistant_conversation.js`, shared by the browser recorder and the phone recogniser paths
 through `assistantConversationHeard`). A complete imperative never waits.
+
+### Slice 11 — variable endpointing, and interruption recognised
+
+**The merge everywhere.** The Help window's converse loop holds and joins mid-thought
+segments exactly as the associate does (same judge, same three-hold cap), cleared on
+conversation start/end.
+
+**Not stopping to transcribe.** In conversation mode the recorder no longer waits for silence
+to learn what was said: while the clip is still recording it snapshots the audio every few
+seconds (at most eight per clip) to the existing listen route with `provisional=1`, which
+transcribes without filing a prosody row — the final clip still files the turn's one reading.
+The provisional words fill an empty composer as they arrive, like the phone recogniser's
+partials. Endpointing becomes variable (`thejawnQuietLimitMs`): no provisional yet, the
+standing 1.7s; provisional still mid-sentence, 2.6s; provisional reading finished, a prompt
+0.9s — so long thinking pauses stop costing dead air once the words are done.
+
+**Barge-in.** The associate's mic used to open 250ms before the estimated end of speech, so
+anything said over the answer was simply lost. It now opens up to 1.8s early; words arriving
+while `speaking_until` is still ahead are recognised as interruption (noted once per answer),
+echo-checked against the guide's own last words as before, and treated as the next turn in
+flight — the scheduled re-listen stands down instead of doubling. The house voice itself is a
+server-side fork the page cannot stop, so recognition replaces interruption of playback: his
+words finish, hers are already heard. The Help window already reopened its mic the moment an
+answer landed, so it needed only the merge, not the early open.
 
 ## Open questions
 

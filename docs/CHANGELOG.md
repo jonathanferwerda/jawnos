@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5107 - thejawn slice 11: variable endpointing by provisional transcription, barge-in, Help merge
 - v0.1.5106 - guide: next-appointment countdowns, media-last, where-am-I and period summaries
 - v0.1.5105 - agentic mode: durable agent store, coding tools, ripgrep dependency
 - v0.1.5104 - persona: the handoff and dependency safeguards

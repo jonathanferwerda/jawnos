@@ -29,6 +29,9 @@ function assistantConversationEnd(panel) {
 	if (!assistantTalking(panel)) { return; }
 	panel.removeData('held_words');
 	panel.removeData('held_segments');
+	panel.removeData('speaking_until');
+	panel.removeData('barged_at');
+	panel.removeData('barge_noted');
 	panel.removeAttr('talking');
 	if (typeof jawn_clip !== 'undefined' && jawn_clip.owner && jawn_clip.owner === panel[0]) { jawnClipStop(true); }
 	// the phone's own recogniser, if this panel's turn was on it, stops too
@@ -63,6 +66,17 @@ function assistantConversationListen(panel, spoken) {
 					selfWords: assistantLastWords(panel),
 					status: function (msg) { assistantChatAdd(panel, 'step', msg); },
 					onText: function (text) { assistantConversationHeard(panel, text); },
+					onProvisional: function (text) {
+						/* Rolling words while still listening: they fill an
+						   empty composer like the phone recogniser's
+						   partials do, never overwriting typed words. */
+						if (!text) { return; }
+						var box = panel.find('.assistant_question');
+						if (box && box.length && !$.trim(box.val() || '')) {
+							box.val(text);
+							if (typeof assistantGrowInput === 'function') { assistantGrowInput(box); }
+						}
+					},
 					onEcho: function () { assistantConversationListen(panel); },
 					onFail: function (reason) {
 						if (!assistantTalking(panel)) { return; }
@@ -115,19 +129,30 @@ function assistantConversationListen(panel, spoken) {
 	};
 	if (spoken && spoken.done) {
 		// The house speaks in a fork of its own, so the page cannot hear it
-		// finish; the estimate is a ceiling. Open the mic at that end, less the
-		// recogniser's measured warm-up, so it is ready as the voice stops -
-		// opening earlier cut the answer off.
+		// finish; the estimate is a ceiling. The mic opens before that end —
+		// at most 1.8s early — so a person talking over the tail is heard
+		// (barge-in); the echo check on the way through separates their
+		// words from the guide's own, and a trailing run of new words is
+		// kept. If they already barged in, this scheduled opening is moot:
+		// their words are in flight as a turn of their own.
+		var barged_recently = function () {
+			var at = panel.data('barged_at');
+			return !!(at && Date.now() - at < 3000);
+		};
 		spoken.done(function (r) {
 			var secs = parseFloat((r && r.seconds) || 0) || 0;
 			var warm = (typeof jawnSpeechOemWarmup === 'function') ? jawnSpeechOemWarmup() : 250;
+			warm = Math.max(warm, Math.min(1800, 1000 * secs * 0.3));
+			panel.data('speaking_until', Date.now() + 1000 * secs);
+			panel.removeData('barged_at');
+			panel.removeData('barge_noted');
 			var lead = Math.max(0, 1000 * secs - warm);
 			if (lead > 0) {
-				setTimeout(function () { if (assistantTalking(panel)) { begin(); } }, lead);
+				setTimeout(function () { if (assistantTalking(panel) && !barged_recently()) { begin(); } }, lead);
 			}
-			else { begin(); }
+			else if (!barged_recently()) { begin(); }
 		});
-		spoken.fail(function () { begin(); });
+		spoken.fail(function () { if (!barged_recently()) { begin(); } });
 	}
 	else { begin(); }
 }
@@ -162,11 +187,33 @@ function thejawnSpeechIncomplete(text) {
 	return !!dangling[last];
 }
 
+/* The variable hangover: with no provisional words yet, a breath is waited
+   out at the standing 1.7s; once the rolling transcription shows the
+   sentence is still going, the wait stretches to 2.6s, and a finished
+   sentence lets go promptly at 0.9s instead of dead time. */
+function thejawnQuietLimitMs(provisional) {
+	var said = String(provisional || '').replace(/^\s+|\s+$/g, '');
+	if (!said) { return 1700; }
+	return thejawnSpeechIncomplete(said) ? 2600 : 900;
+}
+
 function assistantConversationHeard(panel, text) {
 	if (!assistantTalking(panel)) { return; }
 	var q = $.trim(text || '');
 	if (!q) { assistantConversationListen(panel); return; }
 	if (helpConversationBye(q)) { assistantConversationEnd(panel); return; }
+	/* Barge-in recognition: real words while the guide is still speaking
+	   (the mic opened early on purpose) are the person talking over the
+	   tail — noted once per answer; the scheduled re-listen stands down
+	   because their turn is already in flight (see the spoken branch). */
+	var speaking_until = panel.data('speaking_until') || 0;
+	if (speaking_until && Date.now() < speaking_until) {
+		panel.data('barged_at', Date.now());
+		if (!panel.data('barge_noted')) {
+			panel.data('barge_noted', 1);
+			assistantChatAdd(panel, 'step', 'I heard you — go on.');
+		}
+	}
 	/* Join a held segment: the person paused mid-thought and kept talking
 	   into the very next clip. Up to three holds, then the joined words go
 	   as one turn whatever they still lack. */
