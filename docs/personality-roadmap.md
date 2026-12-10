@@ -168,11 +168,13 @@ mouth aperture), `attention` (gaze target, head tilt), plus `posture` (tilt, squ
 | playful | one squint | lopsided | tilt, bob |
 
 **Idle life.** Blink on a 3–7 s jitter, breathe at ~0.25 Hz (±1–2% scale), drift the gaze, and
-every 26 seconds play one short act from a fixed repertoire — look around, stretch, yawn, wink,
-dance, lie down — suspended while he is hovered, dragged or holding a bubble. A hover eases to
-curious and raises a pair of arms; a pointer still for 2.5 seconds returns the gaze to centre, at
-the person. The body is shaded and grounded so it reads as a rounded object. Honour
-`prefers-reduced-motion`: still moods, no bob, no acts, no shake.
+every 20 seconds play one short act from a fixed repertoire — look around, stretch, yawn, wink,
+dance, close his eyes for a while — suspended while he is hovered, dragged or holding a bubble.
+Acts last 3.5 seconds; a doze lasts six. Between acts his mouth rests shut on its own slow cycle,
+and a doze shuts it with his eyes. A hover eases to curious and raises a pair of arms; a pointer
+still for 2.5 seconds glides the gaze back to centre, at the person, slower than it followed. The
+body is shaded and grounded so it reads as a rounded object. Honour `prefers-reduced-motion`: still
+moods, no bob, no acts, no shake.
 
 **Inputs.** The persona's own expressed mood (below), conversation events (a landing action, a
 refusal, a greeting), the person's affect from the existing prosody/mood reading used as a *gentle
@@ -735,12 +737,14 @@ shake.
 snapping a pose on.
 
 **He has a life.** Outside hover, drag and an open bubble, `thejawnFaceState` plays a deterministic
-idle repertoire — look around, stretch, yawn, wink, dance, lie down — one act every 26 seconds for
-3.5 seconds, driven by the slot number alone (no `Math.random`, so a test finds every act).
-`opts.attentive` suspends it while the person is with him.
+idle repertoire — look around, stretch, yawn, wink, dance, doze — one act every 20 seconds for
+3.5 seconds (a doze runs six), driven by the slot number alone (no `Math.random`, so a test finds
+every act). Between acts his mouth rests shut on a slower cycle, and a doze shuts it with his eyes.
+`opts.attentive` suspends the repertoire while the person is with him.
 
-**He looks back.** A still pointer for 2.5 seconds returns the gaze to centre, and the mount eases
-the gaze toward its target, so both following and returning glide.
+**He looks back.** A still pointer for 2.5 seconds glides the gaze back to centre. Following the
+pointer and returning to the person use different easing steps, so the return is a visible glance
+rather than a snap; a test pins that the return step is the slower one.
 
 **A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
 keyboard animation and steps him — and the bubble above him — back into the visible band on

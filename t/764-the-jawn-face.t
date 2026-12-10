@@ -143,7 +143,7 @@ try {
 var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded']; 
 var keys = ['mood', 'valence', 'arousal', 'openness', 'attention', 'posture', 'tilt',
 	'blink', 'breath', 'bob', 'mouthAperture', 'mouthCurve', 'gaze', 'pupil',
-	'colorTemperature', 'browRaise', 'lidDroop', 'arms', 'sway', 'lie', 'wink',
+	'colorTemperature', 'browRaise', 'lidDroop', 'arms', 'sway', 'mouthClose', 'wink',
 	'browFurrow', 'eyeNarrow', 'act', 'actPhase', 'outfit', 'accessories'];
 var bad = [];
 function check(cond, msg) { if (!cond) { bad.push(msg); } }
@@ -193,18 +193,33 @@ var smile = sandbox.thejawnFaceMouthPath(93, 170, 0.2, 0.8);
 var frown = sandbox.thejawnFaceMouthPath(93, 170, 0.2, -0.8);
 check(cornerY(smile) < 170, 'a positive curve lifts the mouth corners');
 check(cornerY(frown) > 170, 'a negative curve drops the mouth corners (an actual frown)');
+check(sandbox.thejawnFaceMouthPath(93, 170, 0.2, 0.3, 0)
+	!== sandbox.thejawnFaceMouthPath(93, 170, 0.2, 0.3, 1),
+	'the mouth can be shut between its corners');
 
 /* the idle repertoire: every act appears, and attentiveness or reduced motion
    suspends it */
 var seen = {};
-for (var ti = 0; ti < 200; ti += 0.25) {
+var dozeClosed = false;
+var mouthShut = false;
+for (var ti = 0; ti < 220; ti += 0.25) {
 	var ap = state('calm', ti);
 	if (ap.act) { seen[ap.act] = true; }
+	if (ap.act === 'doze' && ap.actPhase > 0.4 && ap.actPhase < 0.6 && ap.blink > 0.8) {
+		dozeClosed = true;
+	}
+	if (!ap.act && ap.mouthClose > 0.8) { mouthShut = true; }
 }
-['look', 'stretch', 'yawn', 'wink', 'dance', 'lay'].forEach(function (name) {
+['look', 'stretch', 'yawn', 'wink', 'dance', 'doze'].forEach(function (name) {
 	check(seen[name] === true, 'the idle schedule never plays ' + name);
 });
+check(seen.lay !== true, 'the lie-down act is gone');
+check(dozeClosed, 'the doze act closes his eyes');
+check(mouthShut, 'the resting mouth closes between acts');
+check(sandbox.thejawnFaceMouthRest(8, 'calm') >= 0 && sandbox.thejawnFaceMouthRest(8, 'calm') <= 1,
+	'the mouth rest stays in range');
 check(state('calm', 9, { attentive: true }).act === '', 'a hovered face keeps still instead of acting');
+check(state('calm', 9, { attentive: true }).mouthClose === 0, 'a hovered face keeps its mouth as it was');
 check(state('calm', 9, { reducedMotion: true }).act === '', 'reduced motion suppresses the idle acts');
 
 /* the curious face opens its arms; the resting face keeps them down */
@@ -221,6 +236,15 @@ check(blend.mouthCurve > state('calm', 1, { reducedMotion: true }).mouthCurve
 	'the blend lands the mouth between the two moods');
 check(sandbox.thejawnFaceBlend(state('calm', 1, { reducedMotion: true }),
 	state('playful', 1, { reducedMotion: true }), 1).mood === 'playful', 'the blend reaches the target mood');
+
+/* the eyes return to the person slowly when the pointer has rested */
+var follow = sandbox.thejawnFaceGazeStep(0.3, 0, false);
+var back = sandbox.thejawnFaceGazeStep(0.3, 0, true);
+check(back > follow && back < 0.3, 'returning the gaze is a visible glide, slower than following');
+check(sandbox.thejawnFaceGazeStep(0, 1, false) === sandbox.THEJAWN_FACE_GAZE_FOLLOW,
+	'following moves by the follow step');
+check(sandbox.thejawnFaceGazeStep(0, 1, true) === sandbox.THEJAWN_FACE_GAZE_RETURN,
+	'returning moves by the slower return step');
 
 if (bad.length) {
 	console.log(bad.join('\n'));
