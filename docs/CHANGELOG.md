@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5185 - thejawn: a clear manual drop holds until it is covered
 - v0.1.5184 - thejawn: count only a clear drop as a usual spot
 - v0.1.5183 - clothesline: a future appointment is not the step in hand
 - v0.1.5182 - remote coding: peer-Ollama fix, shared conversation host and choices, restart-safe polling

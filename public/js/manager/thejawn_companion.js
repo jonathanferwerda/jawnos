@@ -25,6 +25,7 @@ var thejawnCompanionDropsMax = 60;
 var thejawnCompanionControlMargin = 4;
 var thejawnCompanionSuppressClickUntil = 0;
 var thejawnCompanionAreas = [];
+var thejawnCompanionManualSpot = null;
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
 function thejawnCompanionNum(value, fallback) {
@@ -123,8 +124,11 @@ function thejawnCompanionAreasStored(raw, now, weekMs) {
 		try { data = JSON.parse(raw); } catch (e) { data = null; }
 	}
 	var at = thejawnCompanionNum(now, Date.now());
-	var areas = [], spot = null;
+	var areas = [], spot = null, manual = null;
 	if (data && typeof data === 'object') {
+		if (thejawnCompanionSpotValid(data.manual)) {
+			manual = { left: Math.round(Number(data.manual.left)), top: Math.round(Number(data.manual.top)) };
+		}
 		if (Array.isArray(data.areas)) {
 			for (var i = 0; i < data.areas.length; i++) {
 				var area = thejawnCompanionAreaNormalize(data.areas[i], at, weekMs);
@@ -147,7 +151,7 @@ function thejawnCompanionAreasStored(raw, now, weekMs) {
 	});
 	if (areas.length > thejawnCompanionAreaMax) { areas = areas.slice(0, thejawnCompanionAreaMax); }
 	if (!spot && areas.length) { spot = { left: areas[0].left, top: areas[0].top }; }
-	return { areas: areas, spot: spot };
+	return { areas: areas, spot: spot, manual: manual };
 }
 
 function thejawnCompanionRememberArea(areas, spot, now, radius, max, weekMs) {
@@ -244,6 +248,17 @@ function thejawnCompanionAreaHome(areas, o) {
 		if (spot) { return spot; }
 	}
 	return null;
+}
+
+/* Where he should stand now. A clear manual drop holds, even when a more-used
+   spot is free, so preferred spots can drift as he is placed differently over
+   the weeks. Once that drop is covered, the ranking takes over: most-used
+   clear, then second, then third, then nothing (out of the way). */
+function thejawnCompanionHomeTarget(manualSpot, areas, o) {
+	var manual = thejawnCompanionSpotValid(manualSpot)
+		? thejawnCompanionFreeSpot(manualSpot, o) : null;
+	if (manual) { return { spot: manual, manual: manual }; }
+	return { spot: thejawnCompanionAreaHome(areas, o), manual: null };
 }
 
 /* --- reading the room ------------------------------------------------------
@@ -568,24 +583,32 @@ function thejawnCompanionRestore(el) {
 		margin: thejawnCompanionAvoidMargin,
 		controlMargin: thejawnCompanionControlMargin
 	};
-	/* The most-used spot that is clear now; otherwise the most-used one anyway,
-	   and the avoidance step will move him aside until it clears. */
-	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o)
+	/* A clear manual drop holds; otherwise the weekly ranking decides. */
+	var plan = thejawnCompanionHomeTarget(stored.manual, thejawnCompanionAreas, o);
+	thejawnCompanionManualSpot = plan.manual;
+	var spot = plan.spot
 		|| thejawnCompanionAreaBest(thejawnCompanionAreas)
 		|| stored.spot;
 	if (spot) {
-		return thejawnCompanionPlace(el, spot);
+		var placed = thejawnCompanionPlace(el, spot);
+		/* A saved manual spot that is no longer clear is released here, so a
+		   later load does not resurrect it. */
+		if (stored.manual && !plan.manual) { thejawnCompanionSave(el); }
+		return placed;
 	}
-	return thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	thejawnCompanionManualSpot = null;
+	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	if (stored.manual) { thejawnCompanionSave(el); }
+	return fallback;
 }
 
 function thejawnCompanionSave(el) {
 	if (typeof jawnosPanelSpotSet != 'function') { return; }
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
-	jawnosPanelSpotSet('thejawn_companion', JSON.stringify({
-		left: Math.round(left), top: Math.round(top), areas: thejawnCompanionAreas
-	}));
+	var payload = { left: Math.round(left), top: Math.round(top), areas: thejawnCompanionAreas };
+	if (thejawnCompanionManualSpot) { payload.manual = thejawnCompanionManualSpot; }
+	jawnosPanelSpotSet('thejawn_companion', JSON.stringify(payload));
 }
 
 /* A person's drop is a usual spot only when it lands on clear space:
@@ -607,6 +630,10 @@ function thejawnCompanionRecordArea(el) {
 		thejawnCompanionAreas = thejawnCompanionRememberArea(
 			thejawnCompanionAreas, { left: left, top: top }, Date.now(),
 			thejawnCompanionAreaRadius, thejawnCompanionAreaMax, thejawnCompanionWeekMs);
+		thejawnCompanionManualSpot = { left: clear.left, top: clear.top };
+	}
+	else {
+		thejawnCompanionManualSpot = null;
 	}
 	thejawnCompanionSave(el);
 }
@@ -682,6 +709,9 @@ function thejawnCompanionDodgeKeyboard() {
 		top: Math.max(48, Math.round(view.h * 0.18))
 	});
 	thejawnCompanionDodgeTo = { left: to.left, top: to.top };
+	/* The keyboard is a kick: the manual place no longer holds, and the
+	   undodge returns to the ranking's highest clear spot. */
+	thejawnCompanionManualSpot = null;
 	thejawnCompanionSave(el);
 	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
@@ -1501,11 +1531,18 @@ function thejawnCompanionAvoid() {
 		margin: thejawnCompanionAvoidMargin, controlMargin: thejawnCompanionControlMargin
 	};
 	if (!blocked) {
-		/* The ranking cascade: the highest-ranked usual spot that is clear wins,
-		   then the second, then the third; with none clear he stays where he is.
-		   When the first clears while he is in the second or third, this moves him
-		   up on the next tick. */
-		var target = thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
+		/* A clear manual drop holds, even when a more-used spot is free. Once
+		   that drop is covered, the weekly ranking takes over: first, then
+		   second, then third, then staying out of the way. */
+		var plan = thejawnCompanionHomeTarget(thejawnCompanionManualSpot, thejawnCompanionAreas, geometry);
+		if (plan.manual) {
+			thejawnCompanionManualSpot = { left: plan.manual.left, top: plan.manual.top };
+		}
+		else if (thejawnCompanionManualSpot) {
+			thejawnCompanionManualSpot = null;
+			thejawnCompanionSave(el);
+		}
+		var target = plan.spot;
 		if (!target) { return false; }
 		if (isFinite(left) && isFinite(top)
 			&& Math.abs(target.left - left) < 2 && Math.abs(target.top - top) < 2) {
@@ -1517,6 +1554,11 @@ function thejawnCompanionAvoid() {
 		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 		setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
 		return true;
+	}
+	/* A window or a control pushed him out: the manual preference is over. */
+	if (thejawnCompanionManualSpot) {
+		thejawnCompanionManualSpot = null;
+		thejawnCompanionSave(el);
 	}
 	var spot = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
@@ -1668,6 +1710,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionDodgeTimer = null;
 		thejawnCompanionDodgeFrom = null;
 		thejawnCompanionDodgeTo = null;
+		thejawnCompanionManualSpot = null;
 		thejawnCompanionSuppressClickUntil = 0;
 		thejawnCompanionControlsCache = { at: 0, boxes: [] };
 		var svg = el.find('svg')[0];

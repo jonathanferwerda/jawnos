@@ -17,10 +17,10 @@
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
 #            a clear drop, ranked by the drops in the last week; a drop over a
-#            window or control only saves the position and does not vote. The
-#            highest-ranked clear spot is the home, then the second and third, and
-#            he moves up when a higher one clears. It keeps clear of text, buttons
-#            and inputs where it can, and a drag never opens the bubble.
+#            window or control only saves the position and does not vote. A clear
+#            manual drop holds until something covers it; after a kick the ranking
+#            chooses, highest clear first, then second and third. It keeps clear of
+#            text, buttons and inputs where it can, and a drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -99,7 +99,10 @@ like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
 like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
 like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
-like($companion, qr/var target = thejawnCompanionAreaHome\(thejawnCompanionAreas, geometry\);/, 'the highest clear usual spot is the target');
+like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target');
+like($companion, qr/^function thejawnCompanionHomeTarget\s*\(/m, 'the manual-versus-ranking chooser is top-level');
+like($companion, qr/thejawnCompanionManualSpot/, 'a clear manual drop is remembered');
+like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManualSpot, thejawnCompanionAreas, geometry\)/, 'the avoidance prefers the manual spot');
 my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\})/s;
 ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
@@ -228,6 +231,17 @@ check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 6
 	'the third spot is used while the first two are covered');
 check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ { left: 0, top: 0, right: 800, bottom: 600 } ] }) === null,
 	'no clear usual spot means no return');
+var manualSpot = { left: 300, top: 300 };
+var plan = sandbox.thejawnCompanionHomeTarget(manualSpot, homeAreas, homeGeo);
+check(plan && plan.spot.left === 300 && plan.manual && plan.manual.left === 300,
+	'a clear manual drop holds over a more-used clear spot');
+var coveredManual = { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40,
+	windows: [ { left: 280, top: 280, right: 400, bottom: 400 } ] };
+plan = sandbox.thejawnCompanionHomeTarget(manualSpot, homeAreas, coveredManual);
+check(plan && plan.spot.left === 100 && plan.manual === null,
+	'a covered manual drop hands over to the ranking');
+plan = sandbox.thejawnCompanionHomeTarget(null, homeAreas, homeGeo);
+check(plan && plan.spot.left === 100 && plan.manual === null, 'no manual drop uses the ranking');
 
 /* the room reader: free spots, the quiet fallback, the pointer aim */
 check(sandbox.thejawnCompanionOverlaps({left:0,top:0,right:10,bottom:10},{left:5,top:5,right:20,bottom:20},0) === true, 'overlapping boxes overlap');
