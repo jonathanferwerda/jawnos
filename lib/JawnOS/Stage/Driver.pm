@@ -774,13 +774,19 @@ sub _video_is_local {
 sub _video_peer_row {
 	my ($host) = @_;
 	my $rows = eval { &subs::remote_machine_lister() };
-	$rows = ref $rows eq 'ARRAY' ? $rows : [];
-	return undef unless @{$rows};
+	# The domain lister answers a Mojo::Collection (a blessed arrayref) for a
+	# whole list, and a plain hash for `limit => 1`. `ref eq 'ARRAY'` is false
+	# for the collection, which emptied this list and made every peer host look
+	# unknown in a live worker.
+	my @rows;
+	if (ref $rows eq 'HASH') { @rows = ($rows) }
+	elsif (ref $rows) { @rows = eval { @{$rows} } }
+	return undef unless @rows;
 
 	my $uuid = eval { &Manager::remote_machine_by_words($host) };
 	$uuid = _text($uuid);
 	if (length $uuid) {
-		for my $rm ( @{$rows} ) {
+		for my $rm ( @rows ) {
 			next unless ref $rm eq 'HASH';
 			return $rm if _text($rm->{'uuid'}) eq $uuid;
 		}
@@ -791,7 +797,7 @@ sub _video_peer_row {
 	$want =~ s/\s+$//;
 	return undef unless length $want;
 	my $fuzzy;
-	for my $rm ( @{$rows} ) {
+	for my $rm ( @rows ) {
 		next unless ref $rm eq 'HASH';
 		my @names = grep { defined && length }
 			( lc($rm->{'hostname'} // ''), lc($rm->{'fqdn'} // ''), lc($rm->{'ip'} // '') );

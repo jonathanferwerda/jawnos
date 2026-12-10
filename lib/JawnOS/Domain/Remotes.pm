@@ -243,7 +243,11 @@ sub _relay_machine_uuid {
 	$want =~ s/\s+$//;
 	return '' unless length $want;
 	my $rows = &subs::remote_machine_lister();
-	my @rows = ref $rows eq q{ARRAY} ? @{$rows} : (ref $rows eq q{HASH} ? ($rows) : ());
+	# A whole list is a Mojo::Collection (a blessed arrayref); `limit => 1`
+	# answers a plain hash. Accept both, as the live domain lister does.
+	my @rows;
+	if (ref $rows eq 'HASH') { @rows = ($rows) }
+	elsif (ref $rows) { @rows = eval { @{$rows} } }
 	foreach my $rm ( @rows ) {
 		next unless ref $rm eq 'HASH';
 		my @names = grep { defined && length } (

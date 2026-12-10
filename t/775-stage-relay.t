@@ -15,6 +15,7 @@ use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use File::Slurp qw(read_file);
 use Mojo::JSON qw(decode_json);
+use Mojo::Collection;
 use JawnOSTest;
 use JawnOS::Stage::Remote ();
 
@@ -158,6 +159,30 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 	is(scalar @{ $ua->{'calls'} }, 1, 'the host is matched from the peer list');
 	is($ua->{'calls'}[0]{'url'}, 'https://laptop.example/manager/ble/relay',
 		'and the envelope goes to the BLE relay route');
+}
+
+# A live lister answers a Mojo::Collection (a blessed arrayref), not a plain
+# ARRAY; the fallback must read it as a list all the same.
+{
+	my $ua = FakeRelayUA->new;
+	local *Manager::remote_machine_by_words;
+	local *subs::remote_machine_lister = sub {
+		my ($data) = @_;
+		my $row = {
+			uuid => 'laptop-uuid', signatorial => 'laptop-sig',
+			hostname => 'Laptop', ip => '100.64.0.3', port => 45545,
+		};
+		return $row if ref $data eq 'HASH' && $data->{'limit'};
+		return Mojo::Collection->new($row);
+	};
+	local *subs::remote_useragent_maker = sub {
+		return { ua => $ua, manager => 'https://laptop.example' };
+	};
+	my $sent = subs::remote_relay_send({
+		chip_id => '4929592', seq => '1,2,3', relay_host => 'Laptop',
+	});
+	is($sent, 1, 'the fallback matches a host from a Mojo::Collection');
+	is(scalar @{ $ua->{'calls'} }, 1, 'and dials it once');
 }
 
 my $remotes = read_file("$root/lib/JawnOS/Domain/Remotes.pm");

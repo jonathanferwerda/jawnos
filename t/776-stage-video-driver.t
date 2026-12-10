@@ -19,6 +19,7 @@ use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
 use Test::More;
 use Mojo::JSON qw(decode_json encode_json);
+use Mojo::Collection;
 
 use JawnOSTest;
 use JawnOS::Stage::Devices ();
@@ -238,6 +239,20 @@ is_deeply(last_value()->{'me'}, { on => 0, cap => 'low' },
 	is($not_written->{'ok'}, 0, 'a setter that did not write is a failure');
 	like($not_written->{'error'}, qr/mvo setting was not written/, 'and says what did not happen');
 	is(mvo()->{'me'}, 'on', 'while the map is left alone');
+}
+
+# The running domain lister answers a Mojo::Collection (a blessed arrayref)
+# for a whole list; `ref eq 'ARRAY'` is false for it. A live screen step must
+# still resolve its peer host from that shape.
+{
+	local *subs::remote_machine_lister = sub {
+		return Mojo::Collection->new(map { { %{ $_ } } } @rows);
+	};
+	$mvo_raw = encode_json({ me => 'off' });
+	my $collection = video_step('device', $tv->{'device'}, { set => { screen => 'on' } }, {});
+	ok($collection->{'ok'}, 'a peer host resolves from a Mojo::Collection');
+	is($collection->{'armed'}, 1, 'and the screen is armed');
+	is(last_value()->{'table.local'}, 'on', 'the peer key is written');
 }
 
 done_testing();
