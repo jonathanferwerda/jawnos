@@ -4,8 +4,9 @@
 #            thejawn_companion, off by default), the face mounted on the
 #            manager shell by the same persona rig Health uses, a pointer
 #            drag that remembers its spot in the panels store and never
-#            counts as a click, and a click/Enter that opens the existing
-#            Guide associate. Plus the audit fix it shipped with: more than
+#            counts as a click, a click/Enter that toggles his speech
+#            bubble, and a double-click that opens the existing Guide
+#            associate (slice 9). Plus the audit fix it shipped with: more than
 #            one example pair now reaches the persona block.
 
 use strict;
@@ -52,8 +53,11 @@ like($companion, qr/jawnosPanelSpotSet\('thejawn_companion'/, 'the drop spot is 
 like($companion, qr/jawnosPanelSpotGet\('thejawn_companion'\)/, 'the remembered spot is restored');
 like($companion, qr/#thejawn_companion/, 'the click is bound to the companion element');
 like($companion, qr/thejawnCompanionMovedPx\s*>\s*thejawnCompanionDragPixels/, 'a finished drag is not a click');
-like($companion, qr/function thejawnCompanionOpen/, 'a tap has its own opener');
-like($companion, qr/assistantOpen\(\)/, 'a tap opens the existing Guide associate');
+like($companion, qr/function thejawnCompanionOpen/, 'the double-click has its own opener');
+like($companion, qr/assistantOpen\(\)/, 'a double-click opens the existing Guide associate');
+like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
+like($companion, qr/dblclick.*#thejawn_companion/s, 'the double-click is bound to the companion');
+like($companion, qr/thejawnCompanionClickTimer/, 'a single click waits out the double-click beat');
 like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
 like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
 like($companion, qr/mouseenter.*curious/s, 'a hover lifts him to curious');

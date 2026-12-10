@@ -197,7 +197,7 @@
 	#thejawn_companion .thejawn_bubble_actions .thejawn_bubble_close { margin-left: auto; padding: 3px 7px; }
 	</style>
 	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
-		hint="<%= &subs::ui('Drag Jawn around the screen; click him to chat with the Guide') %>"
+		hint="<%= &subs::ui('Drag Jawn around the screen; click him for his bubble, double-click to chat with the Guide') %>"
 		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>" data-size="<%= $companion_size %>"
 		style="position:fixed;right:16px;bottom:64px;width:<%= $companion_dim->[0] %>px;height:<%= $companion_dim->[1] %>px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
 		<%= include 'persona/face' %>

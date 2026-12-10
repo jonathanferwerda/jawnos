@@ -72,7 +72,7 @@ my $ground_at2 = index($help_ctl, 'the_jawn_grounding_words($relation)');
 ok($mirror_at2 >= 0 && $ground_at2 > $mirror_at2, 'the grounding rides after the mirror on plain answers');
 
 like($companion, qr/^function thejawnGreetingLine\s*\(/m, 'the greeting composer is top-level');
-unlike($companion, qr/thejawn_persona_agenda/, 'the greeting composer stays pure: manager.js reads the spans, the companion only composes');
+like($companion, qr/function thejawnCompanionPersonaState/, 'the companion reads the shipped spans for its click bubble (slice 9); the greeting composer itself stays pure');
 like($managerjs, qr/thejawnGreetingLine\(\{/, 'the associate greeting is composed, not stocked');
 like($managerjs, qr/thejawn_persona_agenda/, 'the greeting reads the shipped agenda');
 like($managerjs, qr/thejawnDayIndex/, 'the greeting rotation shares the day index');

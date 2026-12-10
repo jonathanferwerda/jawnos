@@ -2948,11 +2948,18 @@ sub _thejawn_bubble_current {
 	return undef unless defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/;
 	my $now = eval { &subs::rightNow() } || 0;
 	return undef if $ts < $now - 24 * 3600 * 1000;
+	# A notice carries its own expiry (an appointment notice dies at the
+	# appointment); an expired one is history, not a bubble.
+	my $until = $bubble->{'until'};
+	$until = undef unless defined $until && !ref $until && "$until" =~ /^\d+(?:\.\d+)?$/;
+	return undef if defined $until && $until < $now;
 	my $seen = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_bubble_seen', device => 'all' }) };
 	return undef if defined $seen && !ref $seen && "$seen" eq $id;
 	my $kind = $bubble->{'kind'} // 'agenda';
-	$kind = 'agenda' unless !ref $kind && ($kind eq 'rest' || $kind eq 'agenda');
-	return { id => $id, text => "$text", kind => $kind, ts => $ts + 0 };
+	$kind = 'agenda' unless !ref $kind && ($kind eq 'rest' || $kind eq 'agenda' || $kind eq 'notice');
+	my %out = (id => $id, text => "$text", kind => $kind, ts => $ts + 0);
+	$out{'until'} = $until + 0 if defined $until;
+	return \%out;
 }
 
 sub action_37723 {
@@ -2965,7 +2972,8 @@ sub action_37723 {
 # op is the quick reply: 'accept' and 'dismiss' are the learned initiative
 # verdicts (the same budget the Health Mood panel writes); 'seen' only
 # settles this bubble everywhere. All three require the current bubble's id,
-# so a stale tap on a replaced bubble changes nothing.
+# so a stale tap on a replaced bubble changes nothing. A notice bubble has
+# no budget verdict — every ack on it is a settle.
 sub action_37724 {
 	my $c = shift;
 	my $op = $c->param('op') || '';
@@ -2982,7 +2990,7 @@ sub action_37724 {
 		return;
 	}
 	my $result = { ok => 1 };
-	if ($op ne 'seen') {
+	if ($op ne 'seen' && ($bubble->{'kind'} // '') ne 'notice') {
 		$result = eval { &subs::health_initiative_ack($op, &subs::rightNow()) };
 		$result = { ok => 0, error => 'the verdict could not be saved' } unless ref $result eq 'HASH';
 	}

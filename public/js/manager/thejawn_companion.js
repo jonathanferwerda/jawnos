@@ -4,8 +4,9 @@
    Opt-in, from Health's Guide pill (the house-wide `health/thejawn_companion`
    setting, off until the person turns it on). When it is on, the manager shell
    ships the face hidden; this file shows it, remembers where it was left (the
-   same window_places store the floating panels use), and opens the associate
-   on a click that was not a drag. Dragging him onto a picture or a control is
+   same window_places store the floating panels use), toggles his speech
+   bubble on a click that was not a drag, and opens the associate on a
+   double-click. Dragging him onto a picture or a control is
    NOT wired here: the associate's own anchor icon already does that job
    (assistantIconInitializer), and a second drop gesture would fight it.
 
@@ -121,6 +122,11 @@ function thejawnBubbleFresh(bubble, nowMs) {
 	var ts = Number(bubble.ts);
 	var now = thejawnCompanionNum(nowMs, 0);
 	if (!isFinite(ts) || !now) { return false; }
+	/* A notice carries its own expiry; past it the words are history. */
+	if (bubble.until !== undefined && bubble.until !== null && String(bubble.until).length) {
+		var until = Number(bubble.until);
+		if (isFinite(until) && until < now) { return false; }
+	}
 	return ts >= now - 86400000 && ts <= now + 60000;
 }
 
@@ -194,9 +200,9 @@ function thejawnCompanionSetFaceMood(el, mood) {
 	if (svg && typeof thejawnFaceSetMood == 'function') { thejawnFaceSetMood(svg, mood); }
 }
 
-/* A tap opens the associate — the same panel the taskbar button and the
-   window ? open, with its chat, Converse microphone and drag-to-learn anchor.
-   No second chat backend, no second voice. */
+/* The double-click opens the associate — the same panel the taskbar button
+   and the window ? open, with its chat, Converse microphone and
+   drag-to-learn anchor. No second chat backend, no second voice. */
 function thejawnCompanionOpen() {
 	if (typeof assistantOpen == 'function') { assistantOpen(); return; }
 	if (typeof appWindowOpener == 'function') { appWindowOpener('help', Date.now(), { visible: 'yes' }); }
@@ -281,17 +287,79 @@ function thejawnBubbleHide() {
 	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
 }
 
+var thejawnBubbleHiddenId = '';
+
 function thejawnBubbleShow(bubble) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
 	var id = String(bubble.id || '');
 	if (!id) { return; }
+	if (thejawnBubbleHiddenId === id) { return; }
 	if (thejawnBubbleShownId === id && !el.attr('hidden')) { return; }
 	thejawnBubbleShownId = id;
+	var kind = String(bubble.kind || 'agenda');
 	el.find('.thejawn_bubble_text').text(String(bubble.text || ''));
 	el.attr('data-bubble-id', id);
+	el.attr('data-kind', kind);
+	/* Notices and local words carry no budget verdict to give. */
+	var verdicts = (kind === 'rest' || kind === 'agenda');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
+}
+
+/* His own words, locally composed: the greeting line from the persona the
+   shell shipped with the associate panel. No server id, so the verdict
+   buttons stay hidden and Tell me more simply opens the conversation. */
+function thejawnBubbleShowLocal(text) {
+	var el = thejawnBubbleEl();
+	if (!el.length) { return; }
+	thejawnBubbleShownId = '';
+	thejawnBubbleHiddenId = '';
+	el.find('.thejawn_bubble_text').text(String(text || ''));
+	el.attr('data-bubble-id', '');
+	el.attr('data-kind', 'local');
+	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
+	el.removeAttr('hidden');
+}
+
+function thejawnCompanionPersonaState() {
+	var panel = $('.assistant_view').first();
+	var agenda = [];
+	try { agenda = JSON.parse(panel.find('.thejawn_persona_agenda').first().text() || '[]') || []; } catch (e) { agenda = []; }
+	var now = new Date();
+	return {
+		name: panel.find('.thejawn_persona_name').first().text() || 'Jawn',
+		selfDescription: panel.find('.thejawn_persona_self').first().text() || '',
+		agenda: agenda,
+		mood: (thejawnCompanionEl().attr('data-mood') || 'calm'),
+		hour: now.getHours(),
+		daySeed: thejawnDayIndex(now)
+	};
+}
+
+/* A click toggles the bubble: a fresh server bubble when there is one,
+   his greeting bubble otherwise. Hiding by click is remembered for this
+   screen, so the next poll does not resurrect it. */
+function thejawnBubbleToggle() {
+	var el = thejawnBubbleEl();
+	if (el.length && !el.attr('hidden')) {
+		thejawnBubbleHiddenId = thejawnBubbleShownId;
+		thejawnBubbleHide();
+		return;
+	}
+	$.ajax({
+		url: '/manager/thejawn/bubble',
+		type: 'GET',
+		dataType: 'json',
+		success: function (r) {
+			if (r && r.bubble) { thejawnBubbleShow(r.bubble); }
+			else { thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState())); }
+		},
+		error: function () {
+			thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()));
+		}
+	});
 }
 
 function thejawnBubblePoll() {
@@ -327,7 +395,7 @@ function thejawnBubbleAck(op) {
 		data: { op: op, id: id }
 	});
 	req.done(function (r) {
-		if (r && r.ok) { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
+		if (r && r.ok) { thejawnBubbleHiddenId = id; thejawnBubbleHide(); thejawnBubbleShownId = ''; }
 	});
 	return req;
 }
@@ -361,6 +429,8 @@ $(document).on('click', '.thejawn_bubble_less', function (e) {
 });
 $(document).on('click', '.thejawn_bubble_close', function (e) {
 	e.stopPropagation();
+	/* A local greeting bubble has no server row to settle. */
+	if (!thejawnBubbleShownId) { thejawnBubbleHide(); return; }
 	thejawnBubbleAck('seen');
 });
 
@@ -389,10 +459,30 @@ $(function () {
 	if (el.attr('data-on') === 'on') { thejawnCompanionSet(true); }
 });
 
+/* One click is his bubble; a second click inside the beat is the chat.
+   The wait mirrors the associate button's own single/double disambiguation
+   in manager.js, so a double-click never flashes the bubble first. */
+var thejawnCompanionClickTimer = null;
+
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
+	clearTimeout(thejawnCompanionClickTimer);
+	thejawnCompanionClickTimer = setTimeout(function () {
+		thejawnCompanionClickTimer = null;
+		thejawnBubbleToggle();
+	}, 260);
+});
+
+$(document).on('dblclick', '#thejawn_companion', function (e) {
+	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
+	if (thejawnCompanionClickTimer) {
+		clearTimeout(thejawnCompanionClickTimer);
+		thejawnCompanionClickTimer = null;
+	}
+	thejawnBubbleHide();
 	thejawnCompanionOpen();
 });
 
@@ -401,7 +491,7 @@ $(document).on('keydown', '#thejawn_companion', function (e) {
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
 	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
 		e.preventDefault();
-		thejawnCompanionOpen();
+		thejawnBubbleToggle();
 	}
 });
 

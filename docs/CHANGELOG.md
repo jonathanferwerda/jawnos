@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5092 - thejawn slice 9: noticed things earn bubbles; click is the bubble, double-click the chat
 - v0.1.5091 - audio: wet-path safety knee and a transport start generation
 - v0.1.5090 - docs(stage): record Sony SIRC support and the live Sony setup
 - v0.1.5089 - persona: a Configure System card for the audit

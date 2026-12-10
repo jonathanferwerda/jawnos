@@ -132,6 +132,12 @@ sub the_jawn_grounding_slow_facts {
 		}
 		$facts{'next_title'} = $title if length $title;
 		my $ts = $next->{'timestamp'};
+		# The raw instant and row id ride along for the notice picker (an
+		# appointment starting soon earns a bubble); the composer ignores
+		# both, and the cache carries them like the display strings.
+		$facts{'next_ts'} = $ts + 0 if defined $ts && !ref $ts && "$ts" =~ /^\d+$/;
+		my $next_uuid = $next->{'uuid'} // '';
+		$facts{'next_uuid'} = "$next_uuid" if !ref $next_uuid && $next_uuid =~ /^[A-Za-z0-9_-]{1,90}$/;
 		if (defined $ts && !ref $ts && "$ts" =~ /^\d+$/ && length $title) {
 			my $when = eval { localtime(int($ts / 1000))->strftime('%l:%M%P') };
 			if (defined $when && !ref $when && length $when) {
@@ -189,7 +195,7 @@ my $the_jawn_grounding_cached = sub {
 	return undef unless defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/;
 	return undef if $ts < $now_ms - $THE_JAWN_GROUNDING_CACHE_MS || $ts > $now_ms + 60_000;
 	my %facts;
-	for my $key (qw(place top_app next_title next_when steps)) {
+	for my $key (qw(place top_app next_title next_when next_ts next_uuid steps)) {
 		my $value = $data->{'facts'}{$key};
 		next unless defined $value && !ref $value;
 		$facts{$key} = $value;
@@ -228,6 +234,69 @@ sub the_jawn_grounding_words {
 	return the_jawn_grounding_words_for(\%facts);
 }
 
+# What he noticed, in priority order: an appointment starting within 15
+# minutes, a change of place against the previous cache, or 5,000 steps
+# today. Pure given (now, previous facts, facts, day): the tick owns the
+# gates, the dedupe map and the bubble write. Each notice carries its id
+# (the dedupe key), its words and its expiry instant.
+my $the_jawn_notice_pick = sub {
+	my ($now_ms, $prev, $facts, $day) = @_;
+	$prev = {} unless ref $prev eq 'HASH';
+	$facts = {} unless ref $facts eq 'HASH';
+	if (defined $facts->{'next_ts'} && !ref $facts->{'next_ts'} && "$facts->{'next_ts'}" =~ /^\d+$/
+		&& defined $facts->{'next_title'} && !ref $facts->{'next_title'} && length $facts->{'next_title'}) {
+		my $delta = $facts->{'next_ts'} - $now_ms;
+		if ($delta > 0 && $delta <= 900_000) {
+			my $mins = int(($delta + 59_999) / 60_000);
+			$mins = 1 if $mins < 1;
+			my $key = (defined $facts->{'next_uuid'} && !ref $facts->{'next_uuid'} && length $facts->{'next_uuid'})
+				? $facts->{'next_uuid'} : "$facts->{'next_ts'}";
+			return {
+				id => "notice:appt:$key:$facts->{'next_ts'}",
+				text => "$facts->{'next_title'} starts in $mins minute" . ($mins == 1 ? '' : 's') . '.',
+				until => $facts->{'next_ts'} + 0,
+			};
+		}
+	}
+	my $place = $facts->{'place'} // '';
+	my $was = $prev->{'place'} // '';
+	if (($place eq 'home' || $place eq 'away') && ($was eq 'home' || $was eq 'away') && $place ne $was) {
+		return {
+			id => "notice:place:$day:$place",
+			text => ($place eq 'home' ? 'Welcome home.' : 'Heading out — noted.'),
+			until => $now_ms + 3 * 3600 * 1000,
+		};
+	}
+	my $steps = $facts->{'steps'};
+	if (defined $steps && !ref $steps && "$steps" =~ /^\d+(?:\.\d+)?$/ && $steps + 0 >= 5000) {
+		my $shown = int($steps + 0);
+		$shown =~ s/(\d)(?=(\d{3})+$)/$1,/g;
+		return {
+			id => "notice:steps:$day:5000",
+			text => "$shown steps today.",
+			until => $now_ms + 3 * 3600 * 1000,
+		};
+	}
+	return undef;
+};
+
+# The seen-notice map: notice id -> when it bubbled. Read, pruned to a week
+# and written back by the tick; absent or malformed is an empty map.
+my $the_jawn_notices_seen = sub {
+	my ($now_ms) = @_;
+	my $raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_notices_seen', device => 'all' }) };
+	my $data = (defined $raw && !ref $raw && length $raw) ? eval { JSON::PP::decode_json($raw) } : undef;
+	return {} unless ref $data eq 'HASH';
+	my %seen;
+	for my $id (keys %{$data}) {
+		my $ts = $data->{$id};
+		next unless defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/;
+		next if $ts < $now_ms - 7 * 24 * 3600 * 1000;
+		$seen{$id} = $ts + 0;
+	}
+	return \%seen;
+};
+
 # The utility job: keep the grounding cache warm. Throttled by its own
 # last-run row (the slow loop asks every 15 minutes; the throttle keeps two
 # loops or a manual run from doubling the reads), and a failure anywhere
@@ -247,6 +316,9 @@ sub the_jawn_utility_tick {
 			return { ok => 1, skipped => 'throttled' };
 		}
 	}
+	# The previous cache, read before it is overwritten: a place change is
+	# only visible against what he believed last pass.
+	my $prev = eval { $the_jawn_grounding_cached->($now_ms) } || {};
 	my $facts = eval { &the_jawn_grounding_slow_facts($now_ms) };
 	$facts = {} unless ref $facts eq 'HASH';
 	my $json = eval { JSON::PP::encode_json({ ts => $now_ms + 0, facts => $facts }) };
@@ -256,7 +328,62 @@ sub the_jawn_utility_tick {
 		&subs::setting_setter({ app => '__president', setting => 'the_jawn_utility_last', device => 'all', value => "$now_ms" });
 		1;
 	};
-	return { ok => $wrote ? 1 : 0, skipped => ($wrote ? undef : 'write_failed'), facts => $facts };
+
+	# Noticed things earn a bubble too — through the same bubble row the
+	# initiative tick writes, behind the same house gates (a padlock that
+	# cannot be read is locked; muted speech is a quiet house). Deduped by
+	# the seen map, and never over a bubble the house just wrote, except an
+	# appointment that is about to start: that one is the point.
+	my $notice_id;
+	if ($wrote) {
+		my $locked = eval {
+			require JawnOS::Manager::Part31 unless defined &Manager::padlock_global_locked;
+			Manager::padlock_global_locked();
+		};
+		my $muted = eval { &subs::sound_muted_for('speech') };
+		if (defined $locked && !$locked && !$muted) {
+			my $day = eval { localtime(int($now_ms / 1000))->strftime('%Y-%m-%d') } || '';
+			my $pick = eval { $the_jawn_notice_pick->($now_ms, $prev, $facts, $day) };
+			if (ref $pick eq 'HASH' && length($pick->{'id'} // '') && length($pick->{'text'} // '')) {
+				my $seen = eval { $the_jawn_notices_seen->($now_ms) } || {};
+				if (!$seen->{ $pick->{'id'} }) {
+					my $current_fresh = 0;
+					my $current_raw = eval { &subs::setting_grabber({ app => '__president', setting => 'the_jawn_bubble', device => 'all' }) };
+					my $current = (defined $current_raw && !ref $current_raw && length $current_raw)
+						? eval { JSON::PP::decode_json($current_raw) } : undef;
+					if (ref $current eq 'HASH' && defined $current->{'ts'} && !ref $current->{'ts'}
+						&& "$current->{'ts'}" =~ /^\d+(?:\.\d+)?$/ && $current->{'ts'} >= $now_ms - 900_000) {
+						my $until = $current->{'until'};
+						$current_fresh = 1 unless defined $until && !ref $until && "$until" =~ /^\d+(?:\.\d+)?$/ && $until < $now_ms;
+					}
+					my $is_appt = $pick->{'id'} =~ /^notice:appt:/;
+					if ($is_appt || !$current_fresh) {
+						my $bubble_json = eval {
+							JSON::PP::encode_json({
+								id => $pick->{'id'}, text => $pick->{'text'}, kind => 'notice',
+								ts => $now_ms + 0, until => ($pick->{'until'} // ($now_ms + 3600 * 1000)) + 0,
+							});
+						};
+						my $bubbled = eval {
+							return 0 unless defined $bubble_json && length $bubble_json;
+							&subs::setting_setter({ app => '__president', setting => 'the_jawn_bubble', device => 'all', value => $bubble_json });
+							1;
+						} ? 1 : 0;
+						if ($bubbled) {
+							$notice_id = $pick->{'id'};
+							$seen->{ $pick->{'id'} } = $now_ms + 0;
+							eval {
+								my $seen_json = JSON::PP::encode_json($seen);
+								&subs::setting_setter({ app => '__president', setting => 'the_jawn_notices_seen', device => 'all', value => $seen_json })
+									if defined $seen_json && length $seen_json;
+							};
+						}
+					}
+				}
+			}
+		}
+	}
+	return { ok => $wrote ? 1 : 0, skipped => ($wrote ? undef : 'write_failed'), facts => $facts, notice => $notice_id };
 }
 
 1;

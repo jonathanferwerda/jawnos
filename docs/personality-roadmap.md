@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
 read-only `scripts/persona_audit.pl` — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — and slice 8's utility job, speech tint, size choice and speech bubble (`t/779`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — and slice 9's notices and click-means-bubble (`t/780`). Still ahead:
 charter-enforcement fixtures for the remaining boundary cases and the human-handoff and dependency
 safeguards.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
@@ -419,6 +419,11 @@ persona change; the persona block is asserted after the action contract.
    lands as a speech bubble over the companion with quick replies (tell me more / more like
    this / less often), under the same learned budget as speech. The monitor shows liked-of-rated.
    Detail under the audit's slice-8 note (`t/779`).
+9. **Noticed things, and a click means the bubble. — built.** The utility pass evaluates what it
+   read — an appointment starting within 15 minutes, a change of place, 5,000 steps — and earns
+   a deduped, expiring `notice` bubble behind the same gates. A single click on the companion
+   toggles the bubble (server line, or his greeting when nothing is pending); a double-click
+   opens the chat. Detail under the audit's slice-9 note (`t/780`).
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -567,6 +572,19 @@ delivered, so no screen repeats it. He is not needier for it: the budget is the 
 
 **The monitor.** The Guide pill monitor now shows liked-of-rated per surface from the same
 `guide_turn` verdicts (audit leak 5's display half; inviting more thumbs is still open).
+
+### Slice 9 — noticed things, and a click means the bubble
+
+**Notices.** The utility pass now also evaluates what it just read: an appointment starting
+within 15 minutes, a change of place against the previous cache, and 5,000 steps today earn a
+`notice` bubble (deduped in `__president/the_jawn_notices_seen`, expiring at the appointment or
+three hours on, behind the same padlock and mute gates, never over a just-written bubble except
+the appointment itself). Notice acks settle only — no budget verdict rides on factual news.
+
+**Click means bubble.** A single click (or Enter) on the companion toggles his speech bubble:
+a fresh server bubble when there is one, his greeting bubble otherwise. A double-click opens
+the Guide associate chat, as before — the 260ms beat between them mirrors the associate
+button's own single/double disambiguation, so the bubble never flashes first.
 
 ## Open questions
 
