@@ -575,6 +575,9 @@ function thejawnBubbleAck(op) {
 function thejawnBubbleSend(text) {
 	var said = $.trim(String(text || ''));
 	if (!said) { return; }
+	/* The words are sent; the bubble's own input goes blank with them, so
+	   the next bubble does not reopen on what was just said. */
+	thejawnBubbleEl().find('.thejawn_bubble_input').val('');
 	thejawnBubbleAck('seen');
 	thejawnBubbleHide();
 	thejawnBubbleShownId = '';

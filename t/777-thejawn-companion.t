@@ -42,6 +42,8 @@ my $controller = read_file($controller_path);
 my $help = read_file($help_path);
 
 # ---------------------------------------------------------------- the script
+like($companion, qr/thejawnBubbleEl\(\)\.find\('\.thejawn_bubble_input'\)\.val\(''\)/,
+	'sending from the bubble clears its input, so a sent line does not reopen');
 like($companion, qr/^function thejawnCompanionClampPos\s*\(/m, 'the clamp helper is top-level');
 like($companion, qr/^function thejawnCompanionMoved\s*\(/m, 'the drag-threshold helper is top-level');
 like($companion, qr/^function thejawnCompanionSet\s*\(/m, 'the live show/hide entry point exists');
