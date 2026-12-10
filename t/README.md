@@ -272,7 +272,11 @@ started from inside a test bypasses it automatically. The pool is role-aware:
 `JAWNOS_TEST_ROLE=iterate` (the default) may lock `capacity - reserve` slots,
 while `land` may lock any, so the lander's reserved slots survive a busy agent.
 `JAWNOS_TEST_RESERVE` defaults to a third of the capacity, clamped to
-`capacity - 1`. Children run at nice 10 by default (`--nice 0` disables), and the
+`capacity - 1`. A landing wave writes a gate lease beside the pool; while it is
+live an iterate suite starts no new child beyond `capacity - jobs`, and a
+running child finishes rather than being killed. A red wave's suite is retried
+once, on only the files the first run named as failed. Children run at nice
+10 by default (`--nice 0` disables), and the
 lander passes `--nice 0` so the gate wins over the agents it serializes. A test
 that spawns a compiler or a process tree asks for several slots with
 `# suite: slots N` instead of serialising the whole suite. A test whose process

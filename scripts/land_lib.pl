@@ -538,6 +538,20 @@ sub suite_failure_summary {
 	return 'the suite failed: ' . join('; ', @parts) . $extra;
 }
 
+# The files a failed run named, for a retry that runs only them. The fork
+# runner prints one `--- <test> failed` block per failing file (finish_test and
+# the summary), so that block is the whole answer. Order is the runner's order
+# and a block can repeat; a runner that died names nothing and the caller falls
+# back to the full selection.
+sub suite_failed_tests {
+	my ($out) = @_;
+	my (@tests, %seen);
+	while (($out // '') =~ /^--- (\S+) failed$/mg) {
+		push @tests, $1 unless $seen{$1}++;
+	}
+	return @tests;
+}
+
 sub event {
 	my ($dir, $entry) = @_;
 	$entry->{'at'} = time unless defined $entry->{'at'};

@@ -10,13 +10,18 @@ use warnings;
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib";
+use File::Path qw(make_path);
+use File::Spec ();
+use File::Temp qw(tempdir);
 use IPC::Open3 qw(open3);
 use JSON::PP ();
+use POSIX ();
 use Symbol qw(gensym);
 use Test::More;
 
 my $budget = "$FindBin::Bin/../scripts/test_budget.pl";
 my $runner = "$FindBin::Bin/../scripts/run_tests.pl";
+require "$FindBin::Bin/../scripts/test_budget.pl";
 
 # Every check runs the script in a child with a scrubbed budget environment, so
 # the suite that runs this file cannot decide what these numbers are.
@@ -150,5 +155,92 @@ like($out, qr/--jobs 12\b/, 'a 16-core box runs the suite at 12 jobs');
 
 ($rc, $out) = runner_dry(4);
 like($out, qr/--jobs 3\b/, 'a 4-core box runs the suite at 3 jobs');
+
+# --- the slot directory and the gate lease ----------------------------------
+
+subtest 'slots_dir honours its precedence' => sub {
+	local %ENV = %ENV;
+	my $uid = $<;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = '/explicit/slots';
+	$ENV{'HOME'} = '/home/someone';
+	$ENV{'XDG_RUNTIME_DIR'} = '/run/user/1';
+	is(TestBudget::slots_dir(), '/explicit/slots', 'JAWNOS_TEST_SLOTS_DIR wins outright');
+
+	delete $ENV{'JAWNOS_TEST_SLOTS_DIR'};
+	is(TestBudget::slots_dir(), "/home/someone/.president/jawnos-test-slots-$uid",
+		'HOME beats XDG_RUNTIME_DIR when both are set');
+
+	delete $ENV{'HOME'};
+	is(TestBudget::slots_dir(), "/run/user/1/jawnos-test-slots-$uid",
+		'XDG_RUNTIME_DIR is the next fallback');
+
+	delete $ENV{'XDG_RUNTIME_DIR'};
+	is(TestBudget::slots_dir(), File::Spec->tmpdir . "/jawnos-test-slots-$uid",
+		'the system temp dir is the last fallback');
+};
+
+subtest 'the lease round-trips and clears' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	local %ENV = %ENV;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+
+	ok(TestBudget::gate_write(3), 'the lease is written');
+	my $lease = TestBudget::gate_read();
+	ok($lease, 'and reads back');
+	is($lease->{'pid'}, $$, 'with this process pid');
+	is($lease->{'jobs'}, 3, 'and the job count');
+	ok(TestBudget::gate_active(), 'a fresh lease from a live pid is active');
+
+	TestBudget::gate_clear();
+	is(TestBudget::gate_read(), undef, 'the lease file is gone');
+	ok(!TestBudget::gate_active(), 'and it is no longer active');
+};
+
+subtest 'a lease past its age is ignored' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	local %ENV = %ENV;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+	$ENV{'JAWNOS_GATE_LEASE_MAX'} = 60;
+
+	open(my $old, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+	print $old "$$ " . (int(time()) - 120) . " 2\n";
+	close $old;
+	is(TestBudget::gate_active(), undef, 'a lease older than the max is ignored');
+
+	open(my $fresh, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+	print $fresh "$$ " . int(time()) . " 2\n";
+	close $fresh;
+	ok(TestBudget::gate_active(), 'a fresh lease under the same max is active');
+};
+
+subtest 'a lease whose writer is gone is ignored' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	local %ENV = %ENV;
+	$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+
+	my $pid = fork();
+	die "fork: $!" unless defined $pid;
+	POSIX::_exit(0) if !$pid;
+	waitpid($pid, 0);
+
+	open(my $fh, '>', "$dir/gate.lease") or die "$dir/gate.lease: $!";
+	print $fh "$pid " . int(time()) . " 1\n";
+	close $fh;
+	is(TestBudget::gate_active(), undef, 'a lease from a dead pid is ignored');
+};
+
+subtest 'gate_write refuses an unwritable directory' => sub {
+	my $base = tempdir(CLEANUP => 1);
+	my $dir = "$base/readonly";
+	make_path($dir);
+	chmod 0555, $dir or die "chmod $dir: $!";
+	SKIP: {
+		skip 'the owner may write anyway (root or a permissive fs)', 1 if -w $dir;
+		local %ENV = %ENV;
+		$ENV{'JAWNOS_TEST_SLOTS_DIR'} = $dir;
+		ok(!TestBudget::gate_write(2), 'the lease is refused on a read-only directory');
+	}
+	chmod 0755, $dir or die "chmod $dir: $!";
+};
 
 done_testing;

@@ -57,15 +57,15 @@ make_path($qdir);
 # Two landed, two red, two push_rejected: the red rate is 2/6. The red excerpts
 # name t/01-a.t three times and t/02-b.t twice, so the first is the top test.
 my @events = (
-	{ event => 'wave', result => 'landed', size => 2, suite_ms => 1000 },
-	{ event => 'wave', result => 'landed', size => 1, suite_ms => 1200 },
-	{ event => 'wave', result => 'red', size => 2, suite_ms => 900,
+	{ event => 'wave', result => 'landed', size => 2, suite_ms => 1000, suite_class => 'pass' },
+	{ event => 'wave', result => 'landed', size => 1, suite_ms => 1200, suite_class => 'pass' },
+	{ event => 'wave', result => 'red', size => 2, suite_ms => 900, suite_class => 'deterministic',
 		excerpt => "t/01-a.t FAIL 10 ms\n--- t/01-a.t failed\n  # at t/01-a.t line 3" },
-	{ event => 'wave', result => 'red', size => 1, suite_ms => 1100,
+	{ event => 'wave', result => 'red', size => 1, suite_ms => 1100, suite_class => 'unknown',
 		excerpt => "--- t/02-b.t failed\n  # at t/02-b.t line 9" },
-	{ event => 'wave', result => 'push_rejected', size => 1,
+	{ event => 'wave', result => 'push_rejected', size => 1, suite_class => 'pass',
 		push_class => 'guard', push_message => 'the guard refused the push' },
-	{ event => 'wave', result => 'push_rejected', size => 1,
+	{ event => 'wave', result => 'push_rejected', size => 1, suite_class => 'pass',
 		push_class => 'trunk', push_message => 'the trunk moved under us' },
 	{ event => 'landed', id => '00000001', wait_s => 12 },
 );
@@ -96,6 +96,9 @@ is($j->{'top_failing'}[0]{'count'}, 3, 'with its count');
 is($j->{'push_classes'}{'trunk'}, 1, 'the JSON counts the trunk rejection');
 is($j->{'push_classes'}{'guard'}, 1, 'and the guard rejection');
 is($j->{'results'}{'red'}, 2, 'the JSON keeps the result counts');
+is_deeply($j->{'suite_classes'},
+	{ pass => 4, load => 0, deterministic => 1, unknown => 1 },
+	'the JSON aggregates suite_class into four fixed keys');
 
 # An old ledger with none of the new text fields must not error or print an
 # empty section: only the lines it can fill.
@@ -110,6 +113,11 @@ is($orc, 0, 'an old ledger still gives stats') or diag($oout);
 like($oout, qr/^waves: 1$/m, 'the wave is counted');
 unlike($oout, qr/^top failing tests:/m, 'with no text the section is omitted');
 unlike($oout, qr/^push classes:/m, 'and so is the push classes line');
+unlike($oout, qr/^suite classes:/m, 'and the suite classes line');
+my ($ojrc, $ojout) = run_status($old, '--stats', '--json');
+is($ojrc, 0, 'the old ledger gives JSON too') or diag($ojout);
+my $oj = eval { JSON::PP->new->decode($ojout) } || {};
+ok(!exists $oj->{'suite_classes'}, 'an old ledger omits suite_classes from the JSON');
 
 # A refused ticket carries the suite excerpt, and --id prints it under result.
 my $id = '00000001';

@@ -33,19 +33,43 @@ my $dir = $ENV{'LAND_TEST_DIR'} || die "no LAND_TEST_DIR\n";
 open(my $fh, '>>', "$dir/suite") or die $!;
 print $fh "@ARGV\n";
 close $fh;
+# The test arguments this invocation was handed, so a test can prove the retry
+# ran only the failed files rather than the whole selection.
+open(my $tests_fh, '>>', "$dir/tests") or die $!;
+my $targs = join(' ', grep { m{^t/} } @ARGV);
+print $tests_fh (length $targs ? $targs : '<none>'), "\n";
+close $tests_fh;
 open(my $cwd_fh, '>>', "$dir/cwd") or die $!;
 print $cwd_fh getcwd(), "\n";
 close $cwd_fh;
+# Count invocations so a load fixture can fail once and pass on the retry.
+my $n = 0;
+if (open(my $cf, '<', "$dir/suite-count")) { $n = <$cf> // 0; close $cf; $n =~ s/\D+//g; $n = 0 unless length $n }
+$n++;
+if (open(my $cfw, '>', "$dir/suite-count")) { print $cfw $n; close $cfw }
+# The coordinator leases the box before its suite; record whether this run saw
+# the lease live, so a test can prove the lease spans the run.
+if (defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'}) {
+	my $live = 0;
+	$live = 1 if eval { require './scripts/test_budget.pl'; TestBudget::gate_active() };
+	$live = 1 if !$live && -e "$ENV{'JAWNOS_TEST_SLOTS_DIR'}/gate.lease";
+	open(my $lfh, '>>', "$dir/lease") or die $!;
+	print $lfh "$live\n";
+	close $lfh;
+}
 # The train worktree is the cwd, so a branch that adds BREAK makes this red.
 if (-e 'BREAK') {
-	# run_tests_fork's shape: the failing file, the assertion, and its line.
-	print "t/999-fixture.t                  FAIL     10 ms\n";
-	print "--- t/999-fixture.t failed\n";
-	print "  not ok 1 - the fixture breaks\n";
-	print "  #   Failed test 'the fixture breaks'\n";
-	print "  #   at t/999-fixture.t line 7.\n";
-	print "Result: FAIL (1 test file(s))\n";
-	exit 1;
+	my $mode = $ENV{'LAND_SUITE_MODE'} || 'always';
+	if ($mode ne 'first' || $n == 1) {
+		# run_tests_fork's shape: the failing file, the assertion, and its line.
+		print "t/999-fixture.t                  FAIL     10 ms\n";
+		print "--- t/999-fixture.t failed\n";
+		print "  not ok 1 - the fixture breaks\n";
+		print "  #   Failed test 'the fixture breaks'\n";
+		print "  #   at t/999-fixture.t line 7.\n";
+		print "Result: FAIL (1 test file(s))\n";
+		exit 1;
+	}
 }
 exit 0;
 PL
@@ -261,6 +285,17 @@ sub lines {
 	return grep { length } split /\n/, read_file($path);
 }
 
+sub wave_event {
+	my ($f, $result) = @_;
+	$result = 'landed' unless defined $result;
+	my $ledger = "$f->{'primary'}/.git/land-queue/land.jsonl";
+	my ($line) = grep {
+		my $e = eval { JSON::PP->new->decode($_) } || {};
+		($e->{'event'} // '') eq 'wave' && ($e->{'result'} // '') eq $result;
+	} lines($ledger);
+	return eval { JSON::PP->new->decode($line // '') } || {};
+}
+
 # --- one wave, one suite, one restart --------------------------------------
 
 # --- the tools name the trunk they move ----------------------------------------
@@ -378,6 +413,81 @@ subtest 'a red wave splits and lands the branches that pass' => sub {
 		'and the line inside it');
 	my (undef, $s2) = status($f, '--branch', 'agent/two');
 	is($s2->{'ticket'}{'state'}, 'landed', 'the good ticket is landed');
+};
+
+# --- the retry is targeted at the files that failed ------------------------
+
+subtest 'a first-run failure retries only the failed file and lands' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'BREAK', "1\n", 'one: break once under load');
+	enqueue($f, $f->{'wt1'});
+
+	# The first invocation fails, the targeted retry passes: the tree is fine
+	# and the first run lost to load.
+	local $ENV{'LAND_SUITE_MODE'} = 'first';
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the suite ran twice: the full selection, then the retry');
+	my @tests = lines("$f->{'marker'}/tests");
+	is(scalar @tests, 2, 'both invocations recorded their test arguments');
+	is($tests[0], '<none>', 'the first run was handed no test arguments (the full selection)');
+	is($tests[1], 't/999-fixture.t', 'the retry ran only the file that failed');
+
+	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:BREAK');
+	is($one, '1', 'the ticket lands once the retry passes');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket records it');
+
+	my $wave = wave_event($f, 'landed');
+	is($wave->{'suite_class'}, 'load', 'the wave classifies the retry as load');
+	is_deeply($wave->{'failed_tests'}, ['t/999-fixture.t'],
+		'and the event names the file that first failed');
+};
+
+subtest 'a repeat failure retries only the named file and refuses' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'BREAK', "1\n", 'one: break the suite');
+	enqueue($f, $f->{'wt1'});
+
+	# The retry fails too: the tree is broken, not the box.
+	local $ENV{'LAND_SUITE_MODE'} = 'always';
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the initial run and the retry');
+	my @tests = lines("$f->{'marker'}/tests");
+	is(scalar @tests, 2, 'both invocations recorded their test arguments');
+	is($tests[1], 't/999-fixture.t', 'the retry ran only the named file');
+
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'suite', 'with the suite class');
+	like($st->{'ticket'}{'result'}{'message'}, qr/t\/999-fixture\.t/,
+		'and names the failed file');
+
+	my $wave = wave_event($f, 'red');
+	is($wave->{'suite_class'}, 'deterministic', 'the wave classifies the repeat as deterministic');
+	is_deeply($wave->{'failed_tests'}, ['t/999-fixture.t'], 'and keeps the failed file');
+};
+
+subtest 'the wave leases the box while its suite runs' => sub {
+	my $f = fixture();
+	my $slots = tempdir(CLEANUP => 1);
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: a green branch');
+	enqueue($f, $f->{'wt1'});
+
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = $slots;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @lease = lines("$f->{'marker'}/lease");
+	ok(@lease, 'the suite recorded its lease view');
+	is_deeply([ grep { $_ ne '1' } @lease ], [],
+		'the gate lease was live for every suite invocation') or diag(join(',', @lease));
+	ok(!-e "$slots/gate.lease", 'the lease is cleared after the drain');
 };
 
 # --- one hot-file branch per wave -----------------------------------------

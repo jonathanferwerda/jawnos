@@ -254,9 +254,11 @@ checkout and the master — the authority:
 - **A refusal carries the failure.** The refused ticket and its event include a capped `excerpt`,
   and `land_status.pl` prints it; `--stats` adds the red rate, the top failing tests and the push
   classes. A timeout and a boot death no longer read as "failed with no assertions".
-- **A red wave is split, not retried forever.** The suite is retried once; if it is still red, the
-  wave becomes single-ticket waves. The bad branch is refused with its failing lines and the rest
-  land.
+- **A red wave is split, not retried forever.** The suite is retried once, but only the files the first
+  run named as failed (`--- t/<file> failed`): a passing retry is a `load` transient, a second failure
+  is `deterministic`. If it is still red, the wave becomes single-ticket waves. The bad branch is
+  refused with its focused failing lines and the rest land; the wave event records `suite_class` and
+  `failed_tests`.
 - **The refused board.** `land_status.pl --refused` lists every ticket that did not land, with its
   class and the message the coordinator left; `--check` exits 1 while one is waiting (a monitor's
   signal), and `--all` includes the landed tickets. This is the read-only answer to "what is
@@ -331,8 +333,19 @@ so a killed runner cannot leak one.
   `--nice 0`: the gate must beat the agents it is serializing, not lose to them.
 - `scripts/tests_for.pl --run` forwards `--jobs`, `--serial`, `--slots`, `--no-pool`, `--nice` and
   `--quiet` to the runner. It runs as `iterate`, so it leaves the lander's reserve alone.
-- The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else
-  `~/.president/jawnos-test-slots-<uid>`. They are empty files; deleting the directory is harmless.
+- The slots live in `$JAWNOS_TEST_SLOTS_DIR`, else `~/.president/jawnos-test-slots-<uid>`, else
+  `$XDG_RUNTIME_DIR/jawnos-test-slots-<uid>`, else the system temp dir. They are empty files; deleting
+  the directory is harmless.
+
+### Gate lease
+
+A landing wave writes `gate.lease` in the same slot directory before its suite and clears it after
+(including when the suite dies). An `iterate` suite outside `JAWNOS_IN_SUITE` reads it and starts no
+new child beyond `capacity - jobs` while it is live: children already running finish, only new starts
+yield, so the gate begins on a box it controls. A lease older than `JAWNOS_GATE_LEASE_MAX` (default
+3600 s) or whose pid is dead is ignored, so a killed coordinator cannot wedge iterate work forever.
+The slot directory prefers `~/.president` over `XDG_RUNTIME_DIR` so the systemd lander's lease and the
+agents' pool always meet in one place.
 
 This is the machine-wide answer to the contention measured in `t/README.md` - the flakes tracked job
 count, not load - so the individual races are still fixed where they race. The pool bounds the

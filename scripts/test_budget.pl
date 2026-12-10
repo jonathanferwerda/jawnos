@@ -33,11 +33,27 @@
 #   JAWNOS_TEST_SLOTS      the pool's capacity
 #   JAWNOS_TEST_RESERVE    slots only the lander may lock
 #   JAWNOS_LAND_JOBS       the lander's suite job count
+#
+# The gate lease. A landing wave writes a small file in the slot directory
+# (gate_write) before its suite starts. An iterate runner outside a suite reads
+# it (gate_active) and starts no new child beyond capacity - jobs while the lease
+# is live, so the gate begins on a box it controls instead of three agents
+# saturating it. Children already running finish; only new starts yield. A lease
+# older than JAWNOS_GATE_LEASE_MAX (default 3600 s), or whose pid is gone, is
+# ignored, so a killed coordinator cannot wedge iterate work forever. The slot
+# directory prefers HOME/.president -- the stable path every suite shares,
+# including the systemd lander -- over XDG_RUNTIME_DIR, so the lander's lease and
+# the agents' pool always meet in one place; XDG_RUNTIME_DIR and /tmp are
+# fallbacks.
 
 package TestBudget;
 
 use strict;
 use warnings;
+
+use Errno ();
+use File::Path ();
+use File::Spec ();
 
 sub cores {
 	my $env = $ENV{'JAWNOS_TEST_CORES'};
@@ -134,6 +150,78 @@ sub plan {
 		lander_jobs  => lander_jobs($capacity),
 		iterate_jobs => iterate_jobs($capacity),
 	};
+}
+
+# --- the gate lease ----------------------------------------------------------
+
+# The lease lives beside the slot pool, in the same per-user directory the runner
+# uses, so a test that overrides JAWNOS_TEST_SLOTS_DIR moves both together.
+# HOME wins over XDG_RUNTIME_DIR on purpose: the systemd lander has HOME but no
+# XDG_RUNTIME_DIR while an agent shell has both, and HOME/.president is the one
+# path every suite resolves.
+sub slots_dir {
+	return $ENV{'JAWNOS_TEST_SLOTS_DIR'}
+		if defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'};
+	return "$ENV{'HOME'}/.president/jawnos-test-slots-$<"
+		if defined $ENV{'HOME'} && length $ENV{'HOME'};
+	my $base = defined $ENV{'XDG_RUNTIME_DIR'} && length $ENV{'XDG_RUNTIME_DIR'}
+		? $ENV{'XDG_RUNTIME_DIR'}
+		: File::Spec->tmpdir;
+	return "$base/jawnos-test-slots-$<";
+}
+
+sub gate_path {
+	return slots_dir() . '/gate.lease';
+}
+
+# Write the lease atomically: a temp file in the same directory, then rename over
+# the old one, so an iterate runner never reads a half-written record. Returns
+# false if the directory cannot be made or written (read-only /tmp, no
+# permission); the caller carries on without the lease rather than failing the
+# landing.
+sub gate_write {
+	my ($jobs) = @_;
+	return 0 unless defined $jobs && $jobs =~ /^\s*\d+\s*$/;
+	my $dir = slots_dir();
+	eval { File::Path::make_path($dir) unless -d $dir };
+	return 0 unless -d $dir && -w $dir;
+	my $tmp = "$dir/gate.lease.$$";
+	open(my $fh, '>', $tmp) or return 0;
+	print {$fh} "$$ " . time() . " " . ($jobs + 0) . "\n";
+	close $fh or do { unlink $tmp; return 0 };
+	rename($tmp, gate_path()) or do { unlink $tmp; return 0 };
+	return 1;
+}
+
+# The lease record: "<pid> <epoch-seconds> <jobs>", or undef when missing or
+# malformed.
+sub gate_read {
+	open(my $fh, '<', gate_path()) or return undef;
+	my $line = <$fh>;
+	close $fh;
+	return undef unless defined $line && $line =~ /^\s*(\d+)\s+(\d+)\s+(\d+)\s*$/;
+	return { pid => $1 + 0, at => $2 + 0, jobs => $3 + 0 };
+}
+
+# The lease only counts while it is young and its writer is still alive. The
+# owner may be a different uid in a shared /tmp, where kill(0, $pid) returns 0
+# and sets EPERM: that still means live.
+sub gate_active {
+	my $lease = gate_read();
+	return undef unless $lease;
+	my $max = 3600;
+	if (defined $ENV{'JAWNOS_GATE_LEASE_MAX'} && $ENV{'JAWNOS_GATE_LEASE_MAX'} =~ /^\s*(\d+)\s*$/) {
+		$max = $1 + 0;
+	}
+	return undef if time() - $lease->{'at'} > $max;
+	return undef unless $lease->{'pid'} > 0;
+	return undef if kill(0, $lease->{'pid'}) == 0 && $! != Errno::EPERM();
+	return $lease;
+}
+
+sub gate_clear {
+	unlink gate_path();
+	return;
 }
 
 unless (caller) {

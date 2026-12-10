@@ -306,15 +306,67 @@ sub run_wave {
 		: 'the wave\'s suite is scoped to ' . scalar(@$scoped) . ' test(s)';
 	logit($scope_note) if $scope ne 'full' || !$opt->{'apply'};
 	my $suite_start = time;
-	my ($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped);
-
+	my $suite_class = 'pass';
+	my @failed;
 	my $attempts = 0;
-	while (!$sok && $attempts < $opt->{'suite_retries'}) {
-		$attempts++;
-		logit("the suite failed; retrying once before splitting the wave ($attempts)");
+
+	# Claim the box for the wave. The live lease is what stops iterate suites
+	# from starting new children while the landing gate is running, and the
+	# retry below lives under it too. It is an optimization, so a refused write
+	# is a warning and the suite runs anyway.
+	my $leased = eval { TestBudget::gate_write($opt->{'jobs'}) };
+	logit('could not take the suite gate lease; the suite runs anyway')
+		unless $leased;
+
+	my ($sok, $sout);
+	# The eval is only there to clear the lease: a die in the suite must not
+	# leave iterate suites waiting on a coordinator that is gone.
+	my $suite_ran = eval {
 		($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped);
-	}
+		if (!$sok) {
+			# Name the files first: a targeted retry is both cheaper and the
+			# honest test of whether the box was busy or the tree is broken.
+			@failed = LandQueue::suite_failed_tests($sout);
+			if ($opt->{'suite_retries'} > 0) {
+				if (@failed) {
+					logit('retrying only ' . scalar(@failed) . ' failed test(s)');
+					my ($rok, $rout) = run_suite($root, $tmp, $opt->{'jobs'}, \@failed);
+					$attempts++;
+					if ($rok) {
+						# The tree is fine; the first run lost to load.
+						$sok = 1;
+						$suite_class = 'load';
+					}
+					else {
+						# Refuse with the focused output, not the whole run.
+						$sout = $rout;
+						$suite_class = 'deterministic';
+					}
+				}
+				else {
+					# No per-file answer (the runner died): the old whole-selection
+					# retry, still bounded by --suite-retries.
+					while (!$sok && $attempts < $opt->{'suite_retries'}) {
+						$attempts++;
+						logit("the suite named no failing file; retrying the whole selection ($attempts)");
+						($sok, $sout) = run_suite($root, $tmp, $opt->{'jobs'}, $scoped);
+					}
+					$suite_class = $sok ? 'load' : 'unknown';
+				}
+			}
+			else {
+				$suite_class = @failed ? 'deterministic' : 'unknown';
+			}
+		}
+		1;
+	};
+	my $suite_err = $@;
+	TestBudget::gate_clear();
+	die $suite_err if !$suite_ran;
+
 	my $suite_ms = int((time - $suite_start) * 1000);
+	# The record keeps a readable sample; the retry already named them all.
+	my @failed_record = @failed > 20 ? @failed[0 .. 19] : @failed;
 
 	if (!$sok) {
 		my $tail = LandQueue::suite_failure_summary($sout);
@@ -327,6 +379,7 @@ sub run_wave {
 				tickets => [ map { $_->{'id'} } @$wave ],
 				integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 				jobs => $opt->{'jobs'}, suite => $scope, result => 'red', retries => $attempts,
+				suite_class => $suite_class, failed_tests => \@failed_record,
 			});
 			logit("the integrated suite is red; splitting the wave and retrying one branch at a time");
 			return { result => 'red' };
@@ -341,6 +394,7 @@ sub run_wave {
 			tickets => [ map { $_->{'id'} } @$wave ],
 			integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 			jobs => $opt->{'jobs'}, suite => $scope, result => 'red', retries => $attempts,
+			suite_class => $suite_class, failed_tests => \@failed_record,
 		});
 		return { result => 'red' };
 	}
@@ -356,7 +410,8 @@ sub run_wave {
 				tickets => [ map { $_->{'id'} } @$wave ],
 				integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 				jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
-				push_class => $class, push_message => $msg,
+				push_class => $class, push_message => $msg, retries => $attempts,
+				suite_class => $suite_class, failed_tests => \@failed_record,
 			});
 		};
 
@@ -466,6 +521,7 @@ sub run_wave {
 		tickets => [ map { $_->{'ticket'}{'id'} } @integrated ],
 		integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 		jobs => $opt->{'jobs'}, suite => $scope, result => 'landed', retries => $attempts,
+		suite_class => $suite_class, failed_tests => \@failed_record,
 		apply => $opt->{'apply'} ? ($applied ? 'ok' : 'blocked') : 'skipped', restart => $restart,
 	});
 	my $n = scalar @integrated;

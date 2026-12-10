@@ -351,6 +351,34 @@ subtest 'a weighted test holds all the slots it asks for' => sub {
 	is(max_concurrency($log), 2, 'two two-slot tests fill a four-slot pool');
 };
 
+# 7h. a live gate lease caps an iterate run's new starts to capacity - jobs, so
+# the landing wave finds the box clear. Children already running finish; only
+# new starts yield. Clearing the lease restores the role's allowance.
+subtest 'an active gate lease caps an iterate suite' => sub {
+	my $dir = tempdir(CLEANUP => 1);
+	my $log = "$dir/pool.log";
+	my @tests = map { write_pool_test("$dir/g$_.t", undef) } 1 .. 3;
+
+	local $ENV{POOL_LOG} = $log;
+	local $ENV{JAWNOS_IN_SUITE} = '';
+	local $ENV{JAWNOS_TEST_SLOTS_DIR} = $dir;
+	local $ENV{JAWNOS_TEST_SLOTS} = 4;
+	local $ENV{JAWNOS_TEST_ROLE} = 'iterate';
+	local $ENV{JAWNOS_TEST_RESERVE} = 1;
+
+	ok(TestBudget::gate_write(3), 'the lease claims three of the four slots');
+	unlink $log;
+	my ($rc, $out) = run_engine('--jobs', 3, @tests);
+	is($rc, 0, 'the run passes under the lease');
+	is(max_concurrency($log), 1, 'only one child starts while the 3-job lease is live');
+
+	TestBudget::gate_clear();
+	unlink $log;
+	($rc, $out) = run_engine('--jobs', 3, @tests);
+	is($rc, 0, 'the run passes once the lease is cleared');
+	is(max_concurrency($log), 3, 'the same tests reach three without the lease');
+};
+
 # 8. the engine actually runs tests, and a failure is a failure
 subtest 'the fork engine reports pass and failure' => sub {
 	my $dir = tempdir(CLEANUP => 1);

@@ -60,6 +60,15 @@
 # (`R = min(reserve, capacity - 1)`) that only the lander may lock, so an agent
 # holding every iterate slot still cannot starve a landing suite.
 #
+# The gate lease makes that yield dynamic. Before its suite runs, the lander
+# writes a lease (TestBudget::gate_write()) naming its job count. An iterate
+# runner outside a suite reads it and starts no new child beyond
+# `capacity - jobs` while the lease is live and its pid alive: children already
+# running finish, but new starts leave the box to the gate, so a landing wave
+# begins on a stable box instead of three agents saturating it at once. A lease
+# older than JAWNOS_GATE_LEASE_MAX (default 3600 s) or whose pid is gone is
+# ignored, so a killed coordinator cannot wedge iterate work.
+#
 # A test may ask for more than one slot with `# suite: slots N` in its first 40
 # lines; the request is clamped to the pool, and the child holds all N for its
 # whole life (or runs unweighted without a pool). `# suite: exclusive` means all
@@ -445,16 +454,24 @@ sub run_batch {
 	my ($limit, @batch) = @_;
 	my @queue = @batch;
 	while (@queue || keys %running) {
+		my $gate_blocked = 0;
 		while (@queue && keys(%running) < $limit) {
 			my $slots = $pool_on ? acquire_slots(test_slot_need($queue[0])) : undef;
-			last if $pool_on && !defined $slots;
+			if ($pool_on && !defined $slots) {
+				$gate_blocked = 1
+					if $role eq 'iterate' && !$ENV{'JAWNOS_IN_SUITE'} && TestBudget::gate_active();
+				last;
+			}
 			start_test(shift @queue, $slots);
 		}
 
 		# No child of ours is running but tests remain: every slot is held by another
-		# suite. Give it a moment and try again instead of spinning.
+		# suite, or the gate lease has capped us below what it is holding. Give it a
+		# moment and try again instead of spinning. While a landing gate is active,
+		# wait longer: the lease is not going anywhere, and a hot spin only burns the
+		# box the gate is trying to keep stable.
 		if (!keys %running) {
-			sleep 0.05;
+			sleep($gate_blocked ? 0.2 : 0.05);
 			next;
 		}
 
@@ -704,18 +721,11 @@ sub write_hints {
 
 # --- the shared slot pool ----------------------------------------------------
 
-# Where the per-user pool lives. JAWNOS_TEST_SLOTS_DIR overrides it (the tests
-# use this); otherwise the user runtime dir, then ~/.president, then /tmp. The
-# uid suffix keeps a shared /tmp from mixing users.
+# Where the per-user pool lives. TestBudget::slots_dir() owns the path (it is
+# also where the gate lease is written); the name stays for the call sites and
+# the tests.
 sub test_slots_dir {
-	return $ENV{'JAWNOS_TEST_SLOTS_DIR'}
-		if defined $ENV{'JAWNOS_TEST_SLOTS_DIR'} && length $ENV{'JAWNOS_TEST_SLOTS_DIR'};
-	my $base = defined $ENV{'XDG_RUNTIME_DIR'} && length $ENV{'XDG_RUNTIME_DIR'}
-		? $ENV{'XDG_RUNTIME_DIR'}
-		: defined $ENV{'HOME'} && length $ENV{'HOME'}
-			? "$ENV{'HOME'}/.president"
-			: File::Spec->tmpdir;
-	return "$base/jawnos-test-slots-$<";
+	return TestBudget::slots_dir();
 }
 
 sub open_slot {
@@ -736,10 +746,25 @@ sub open_slot {
 # be handed the same slot.
 sub acquire_slots {
 	my ($n) = @_;
-	$n = $allowed_count if !defined $n || $n > $allowed_count;
+	# A live gate lease caps an iterate runner outside a suite to capacity minus
+	# the lander's jobs (never above its role's allowance). Zero means wait: the
+	# caller sleeps and retries once a running child ends. A land runner, or a
+	# nested suite, ignores the lease.
+	my $allowed = $allowed_count;
+	if ($role eq 'iterate' && !$ENV{'JAWNOS_IN_SUITE'}) {
+		my $lease = TestBudget::gate_active();
+		if ($lease) {
+			my $cap = $capacity - $lease->{'jobs'};
+			$cap = 0 if $cap < 0;
+			$cap = $allowed if $cap > $allowed;
+			$allowed = $cap;
+		}
+	}
+	return undef if $allowed <= 0;
+	$n = $allowed if !defined $n || $n > $allowed;
 	$n = 1 if $n < 1;
 	my @got;
-	for my $i (0 .. $allowed_count - 1) {
+	for my $i (0 .. $allowed - 1) {
 		next if $held_slot{$i};
 		next unless $slot_fh[$i];
 		if (flock($slot_fh[$i], LOCK_EX | LOCK_NB)) {
