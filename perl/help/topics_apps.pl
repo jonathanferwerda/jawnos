@@ -557,7 +557,7 @@ $topic{'notifications'} = {
 		title => 'Notifications', category => 'apps', app => 'notifications',
 		templates => [ 'templates/apps/notifications.html.ep', 'templates/configure/app_notification.html.ep', 'public/js/manager/notifications.js', 'public/js/manager/notifications_toast.js', 'public/js/manager/taskbar_notifications.js', 'templates/notification.html.ep' ],
 		controls => [ 'Type to filter the list', 'Show only one app in the list', 'Clear every notice the filter shows', 'Remove this notice', 'Choose the budget statuses that announce', 'Choose the budget types that announce', 'Choose the devices that play this appointment\'s notification sound', 'Type an appointment name and press Enter to let it announce notifications', 'Stop this appointment from announcing notifications', 'Reload the reminders', 'Delete this reminder' ],
-		verified => '2026-12-08',
+		verified => '2026-12-10',
 		summary => 'The house\'s notices, with a search, an app filter, the future Clock reminders, and the taskbar bell.',
 		body => [
 			'Notifications lists what the house has told you, newest first: a payment, an alarm, a request to pair, a plan that was applied, and anything else an app announces. Each row names its app and its time, and its X removes that notice. Press a row to open that app\'s appointment window.',
