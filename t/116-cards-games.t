@@ -92,7 +92,11 @@ like($js, qr/pointerdown', '#cards_solitaire/, 'a touch on the table starts the 
 like($js, qr/function cardsDragCancel/, 'a cancelled or lost drag can drop its ghost');
 like($js, qr/pointercancel[\s\S]*?cardsDragCancel/, 'a cancelled pointer clears the ghost');
 like($js, qr/e\.pointerType !== 'touch'[\s\S]*?cardsDragCancel/, 'a return with no button ends a missed drag');
-like($js, qr/pointerdown', '#cards_solitaire[\s\S]*?cardsDragCancel\(\)/, 'a new press clears a ghost a lost pointer left');
+my ($session_press) = $js =~ /(\$\(document\)\.on\('pointerdown', '#cards_solitaire, #cards_spider, #cards_mahjong, #cards_blackjack', function\(\) \{.*?\n\t\}\);)/s;
+unlike($session_press // '', qr/cardsDragCancel/,
+	'the session press leaves the drag it just began alone (a bubble-phase cancel wiped it)');
+like($js, qr/document\.addEventListener\('pointerdown',[\s\S]{0,400}?cardsDragCancel\(\)[\s\S]{0,160}?\}, true\)/,
+	'a new press clears a lost ghost in the capture phase, before the drag begins');
 unlike($js, qr/on\('dblclick'/, 'not from a dblclick on the node the redraw replaced');
 my ($fh, $harness) = tempfile(SUFFIX => '.js', UNLINK => 1);
 print $fh <<'JS';

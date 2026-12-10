@@ -2353,15 +2353,23 @@ if (typeof jQuery !== 'undefined') {
 	});
 
 	// The first touch in a game starts its play appointment; later touches keep
-	// it alive and one idle minute pauses it. A new press also drops a ghost a
-	// lost pointer may have left behind before the card drag below begins.
+	// it alive and one idle minute pauses it.
 	$(document).on('pointerdown', '#cards_solitaire, #cards_spider, #cards_mahjong, #cards_blackjack', function() {
-		cardsDragCancel();
 		if (typeof jawnosGameSessionStart !== 'function') { return; }
 		var variant = (this.id || '').replace(/^cards_/, '');
 		var game = cardsGameName(variant);
 		if (game) { jawnosGameSessionStart(game, cardsGameScreen(this.id)); }
 	});
+
+	// A new press drops a ghost a lost pointer may have left behind. A capture
+	// listener does it before the card's own pointerdown below starts a fresh
+	// drag: delegated handlers on document run target-first, so cancelling here
+	// in the bubble phase wiped the drag the card handler had just begun.
+	document.addEventListener('pointerdown', function(e) {
+		if (e.target && e.target.closest && e.target.closest('#cards_solitaire, #cards_spider, #cards_mahjong, #cards_blackjack')) {
+			cardsDragCancel();
+		}
+	}, true);
 
 	// A pointer can end without a pointerup on this page (released outside the
 	// window, an app switch, a window hidden mid-drag). Drop the ghost then, so

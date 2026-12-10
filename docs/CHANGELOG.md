@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5152 - cards: keep the solitaire drag alive on pointerdown
 - v0.1.5151 - thejawn: follow the pointer, get annoyed, and step around windows
 - v0.1.5150 - music video: the anchor's own prime is not a stale picture
 - v0.1.5149 - thejawn: tuck the suit, leather jacket, doctor and jeans onto the body
