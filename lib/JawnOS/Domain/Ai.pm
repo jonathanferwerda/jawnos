@@ -1613,6 +1613,8 @@ sub voice_stream_chunk {
 	# Returns { status => 'ok', ... } for a chunk, { status => 'complete', wav =>
 	# $bytes, ... } for the last one, and a non-'ok' status the route can turn into
 	# a 4xx (so the watch keeps the whole-clip fallback) for anything unusable.
+	# Chunks must run seq 0, 1, 2, ... with no gap or repeat ('bad_seq'): a
+	# holed assembly would otherwise be wrapped and ingested as a whole clip.
 	my ($chunk, $meta) = @_;
 	$meta ||= {};
 	my $chip = defined $meta->{'chip_id'} ? $meta->{'chip_id'} : '';
@@ -1640,7 +1642,20 @@ sub voice_stream_chunk {
 		}
 		closedir $dh;
 	}
+	my $opened = 0;
 	if ($seq == 0) {
+		# A second seq 0 for a session that already holds chunks is a repeat,
+		# not a fresh start: truncating and restarting here would silently
+		# drop the earlier chunks and assemble the tail as a whole clip.
+		# Refuse it (the route answers 400, so the watch keeps its whole-file
+		# fallback) and drop the poisoned session with it.
+		my $existing = (-f $part && -f $meta_path)
+			? eval { decode_json(read_file($meta_path)) } : undef;
+		if ($existing && ($existing->{'chunks'} || 0) > 0) {
+			unlink $part;
+			unlink $meta_path;
+			return { status => 'bad_seq', bytes => ($existing->{'bytes'} || 0) };
+		}
 		write_file($part, { binmode => ':raw' }, '');
 		write_file($meta_path, encode_json({
 			rate => $rate,
@@ -1651,10 +1666,22 @@ sub voice_stream_chunk {
 			bytes => 0,
 			chunks => 0,
 		}));
+		$opened = 1;
 	}
 	return { status => 'no_session' } unless -f $part;
 	my $info = eval { decode_json(read_file($meta_path)) } || {};
 	my $have = -s $part || 0;
+	# Chunks must arrive in the order their seq numbers name: the meta's chunk
+	# count is the next expected seq (seq 0 was chunks 0 -> 1 on acceptance).
+	# A gap or a repeat appended blindly would assemble a holed/duplicated
+	# clip that reads as whole, so refuse it - the 400 keeps the watch's
+	# whole-file fallback alive - and drop the session.
+	my $expected = $opened ? 0 : (0 + ($info->{'chunks'} || 0));
+	if ($seq != $expected) {
+		unlink $part;
+		unlink $meta_path;
+		return { status => 'bad_seq', bytes => $have };
+	}
 	if ($have + length($chunk) > 4 * 1024 * 1024) {
 		# The session is over the cap: drop it now instead of holding the bytes
 		# until the idle sweep, and answer 4xx so the watch falls back to the file.

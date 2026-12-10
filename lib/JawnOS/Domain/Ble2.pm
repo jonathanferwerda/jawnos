@@ -315,6 +315,25 @@ sub ble_message_processor {
 		my $rec = $gb::voice_rx->{$key};
 		if ($rec) {
 			$rec->{'at'} = $now;
+			# The parts carry a sequence number, and it must run 0, 1, 2, ...:
+			# a framed part the bridge dropped (the framer above logs those)
+			# otherwise leaves a hole the assembly cannot see, and the holed
+			# clip is ingested as if whole - worse, voice_ingest claims the
+			# clip before whisper, so the good whole-file copy behind it is
+			# then dropped as a duplicate. A gap or a repeat discards the
+			# stream instead: no wrap, no ack, no claim, and the whole-clip
+			# copy (which the watch still holds) remains the fallback. A
+			# later part for this key finds no rec and is ignored, and only
+			# a fresh seq 0 opens a new stream.
+			my $expected = $rec->{'next_seq'} // 0;
+			unless ($seq == $expected) {
+				$log->info('voice: streamed clip for ' . $chip_id . ' dropped (seq ' . $seq
+					. ', expected ' . $expected . '); the whole-clip copy remains the fallback')
+					if $log;
+				delete $gb::voice_rx->{$key};
+				return;
+			}
+			$rec->{'next_seq'} = $expected + 1;
 			my $raw = $msg->{'audio'} ? eval { decode_base64 $msg->{'audio'} } : '';
 			$rec->{'data'} .= ($raw // '');
 			if ($msg->{'last'}) {

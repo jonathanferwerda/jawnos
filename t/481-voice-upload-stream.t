@@ -5,7 +5,9 @@
 #           silent capture is distinguishable from a clip that never arrived.
 #           voice_stream_chunk assembles per-session chunks under a bounded home
 #           directory, wraps raw IMA ADPCM once, and refuses a bad session, an
-#           oversized chunk, or a session that was never opened. /watch/voice now
+#           oversized chunk, a session that was never opened, and a chunk whose
+#           seq gaps or repeats (bad_seq - a holed assembly must never read as a
+#           whole clip; the route's 400 keeps the whole-file fallback). /watch/voice now
 #           refuses (403/400) instead of answering a false 200, and
 #           /watch/voice/stream runs the assembly and hands the last chunk to
 #           voice_ingest as source=stream. The reply transport stamps a timing
@@ -100,6 +102,45 @@ sub pcm_wav {
 	my $dir = "$home/.president/voice-stream";
 	my @left = -d $dir ? do { opendir(my $dh, $dir); grep { !/^\.\.?\z/ } readdir $dh } : ();
 	is_deeply(\@left, [], 'a completed session leaves no part or meta file behind');
+}
+
+# ------------------------------------------------------------ chunk order
+# A seq that gaps or repeats must not be appended: the assembly would wrap and
+# ingest a holed clip as whole (and claim it, blocking the whole-file copy).
+{
+	my $home = tempdir('jawnos-voice-stream-seq-XXXXXX', TMPDIR => 1, CLEANUP => 1);
+	local $ENV{'HOME'} = $home;
+	local $subs::home_dir = $home;
+
+	my $A = 'A' x 1024;
+	my $B = 'B' x 1024;
+	my %base = (chip_id => 'watch-chip', ts => 1_700_000_100, session => 'seq-test',
+		voice => 'command', rate => 8000);
+
+	is(subs::voice_stream_chunk($A, { %base, seq => 0 })->{'status'}, 'ok',
+		'seq 0 opens the session');
+	is(subs::voice_stream_chunk($B, { %base, seq => 2, last => 1 })->{'status'}, 'bad_seq',
+		'a chunk that skips seq 1 is refused, not appended');
+	is(subs::voice_stream_chunk($B, { %base, seq => 1 })->{'status'}, 'no_session',
+		'and the poisoned session is dropped with it');
+
+	# A repeated seq 0 mid-session must not truncate what is already assembled.
+	%base = (chip_id => 'watch-chip', ts => 1_700_000_200, session => 'seq-dupe',
+		voice => 'command', rate => 8000);
+	is(subs::voice_stream_chunk($A, { %base, seq => 0 })->{'status'}, 'ok',
+		'a fresh session opens at seq 0');
+	is(subs::voice_stream_chunk($A, { %base, seq => 0 })->{'status'}, 'bad_seq',
+		'a second seq 0 for the open session is refused');
+	is(subs::voice_stream_chunk($B, { %base, seq => 1 })->{'status'}, 'no_session',
+		'and the refused repeat leaves no session behind');
+
+	# A repeated middle chunk is refused the same way.
+	%base = (chip_id => 'watch-chip', ts => 1_700_000_300, session => 'seq-mid',
+		voice => 'command', rate => 8000);
+	subs::voice_stream_chunk($A, { %base, seq => 0 });
+	subs::voice_stream_chunk($B, { %base, seq => 1 });
+	is(subs::voice_stream_chunk($B, { %base, seq => 1, last => 1 })->{'status'}, 'bad_seq',
+		'a repeated seq 1 is refused instead of closing a duplicated clip');
 }
 
 # ------------------------------------------------------------ refusals

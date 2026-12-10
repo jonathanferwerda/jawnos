@@ -3,6 +3,9 @@
 #           it into the WAV header (and still defaults to 8 kHz for an older watch),
 #           and Ble2 forwards the voice_stream message's rate to that wrapper. The
 #           IMA ADPCM block layout stays 1024 bytes / 2041 samples at either rate.
+#           The BLE stream's parts must run seq 0, 1, 2, ...: a gap or a repeat
+#           (a framed part the bridge dropped) discards the stream unwrapped, so
+#           a holed clip is never ingested or claimed ahead of the whole file.
 
 use strict;
 use warnings;
@@ -98,6 +101,52 @@ is(subs::adpcm_wav_wrap($audio, 8000), subs::adpcm_wav_wrap($audio),
 	is($rates[0], 16000, 'a 16 kHz stream reaches the wrapper as 16000');
 	is($rates[1], 8000, 'an 8 kHz stream reaches it as 8000');
 	ok(!defined $rates[2], 'no rate in the message reaches it as absent, so 8 kHz is the default');
+}
+
+# ------------------------------------------------------------ Ble2 drops a holed stream
+# Feed seq 0, then a part that skips (or repeats) a number, marked last: the
+# assembly must never reach the wrapper. A clean 0,1 run is the control.
+{
+	local $gb::voice_rx = {};
+	my @wrapped;
+	{
+		no warnings 'redefine';
+		local *subs::ble_link_key = sub { return '' };
+		local *subs::ble_device_record = sub { };
+		local *subs::voice_clip_fresh = sub { return 1 };
+		local *subs::adpcm_wav_wrap = sub {
+			my ($bytes, $rate) = @_;
+			push @wrapped, $bytes;
+			return 'WAV';
+		};
+		local *subs::bluetooth_sender_async = sub { };
+		local *subs::subprocessor = sub { };
+
+		my $part = encode_base64('A' x 200, '');
+		my $send = sub {
+			my ($ts, $seq, $last) = @_;
+			subs::ble_message_processor(encode_json({
+				type => 'voice_stream', chip_id => 'watch-1', edt => 'watch',
+				ts => $ts, voice => 'vad', seq => $seq, last => $last,
+				rate => 8000, audio => $part,
+			}), '');
+		};
+
+		$send->(11, 0, 0);
+		$send->(11, 2, 1);
+		is(scalar @wrapped, 0, 'a stream that skips seq 1 is never wrapped');
+		$send->(11, 3, 1);
+		is(scalar @wrapped, 0, 'and its later parts stay discarded');
+
+		$send->(12, 0, 0);
+		$send->(12, 1, 0);
+		$send->(12, 1, 1);
+		is(scalar @wrapped, 0, 'a repeated seq is never wrapped either');
+
+		$send->(13, 0, 0);
+		$send->(13, 1, 1);
+		is(scalar @wrapped, 1, 'a clean 0,1 stream still wraps exactly once');
+	}
 }
 
 # ------------------------------------------------------------ the watch's choice

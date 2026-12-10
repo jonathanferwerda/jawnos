@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5094 - voice streams: refuse a holed chunk assembly instead of ingesting it
 - v0.1.5093 - stage+sound: live engine levels, scene mixer steps, patchbay graph, remote hold-repeat
 - v0.1.5092 - thejawn slice 9: noticed things earn bubbles; click is the bubble, double-click the chat
 - v0.1.5091 - audio: wet-path safety knee and a transport start generation
