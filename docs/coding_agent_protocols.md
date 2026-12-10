@@ -113,8 +113,8 @@ One thread = one task; checkpoint in `.shots/AGENT-CHECKPOINT.md`. Rules: `docs/
   panel shows the speed/quality report and the completion summary and newest findings.
 - **The persona's audit can be read.** `perl scripts/persona_audit.pl --days 7` reports the House
   character's turn volume and quality by surface, its version history with who wrote and promoted
-  each, the active helper/guardian grants, a drift line, and a report-only scan for dependency
-  phrases in its own answers — read-only (`--json` for the machine form). `lib/JawnOS/Domain/PersonaAudit.pm` schedules it: a daily cadence (weekly/monthly/off) on the
+  each, the active helper/guardian grants, a drift line, a report-only scan for dependency
+  phrases in its own answers, and the handoff count — read-only (`--json` for the machine form). `lib/JawnOS/Domain/PersonaAudit.pm` schedules it: a daily cadence (weekly/monthly/off) on the
   slow loop (`persona_audit_tick`), one run on the house dispatcher, banked in this machine's
   `__president/persona_audit_report`. Configure → System has the card for the cadence, a Run
   audit now button and the banked report.

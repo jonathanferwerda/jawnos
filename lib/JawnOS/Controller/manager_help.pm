@@ -2042,8 +2042,13 @@ sub action_36856 {
 			$ok = (ref $r eq 'HASH' && defined $r->{'ok'})
 				? ($r->{'ok'} ? 1 : 0)
 				: (($observation =~ /^(?:no such command|no app named)/i || $observation eq 'That action did not run.') ? 0 : 1);
-			$outcome = $ok ? 'ran' : 'failed';
+			$outcome = $ok
+				? ((ref $r eq 'HASH' && ($r->{'outcome'} // '') eq 'handoff') ? 'handoff' : 'ran')
+				: 'failed';
 			$result_uuid = $r->{'uuid'} if ref $r eq 'HASH' && defined $r->{'uuid'};
+			# A handoff is a terminal answer: the person has been told which human
+			# the decision belongs to.
+			$terminal = 1 if $outcome eq 'handoff';
 			# A succeeded read whose observation is the answer ends the step
 			# loop; a failed read never does, and a staged/gesture read returned
 			# above.

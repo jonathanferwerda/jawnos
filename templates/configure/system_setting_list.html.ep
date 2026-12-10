@@ -277,7 +277,8 @@
 				<%= &subs::ui('liked') %> <%= $pa->{'liked'} || 0 %> &middot;
 				<%= &subs::ui('rate') %> <%= $pa->{'rate'} || 0 %>% &middot;
 				<%= &subs::ui('drift') %> <%= scalar @{ $pa->{'drift'} || [] } %> &middot;
-				<%= &subs::ui('neediness') %> <%= $pa->{'neediness'}{'hits'} || 0 %>
+				<%= &subs::ui('neediness') %> <%= $pa->{'neediness'}{'hits'} || 0 %> &middot;
+				<%= &subs::ui('handoffs') %> <%= $pa->{'handoffs'} || 0 %>
 				</p>
 				<% my $pp = $pa->{'persona'} || {}; %>
 				<p class="cfg-note">

@@ -96,8 +96,8 @@ sub persona_audit_report {
 	my $days = _persona_audit_number($opts->{'days'});
 	$days = 7 unless defined $days && $days > 0;
 
-	my (%surface, $turns, $rated, $liked);
-	$turns = $rated = $liked = 0;
+	my (%surface, $turns, $rated, $liked, $handoffs);
+	$turns = $rated = $liked = $handoffs = 0;
 	for my $row ( @$rows ) {
 		next unless ref $row eq 'HASH';
 		my $ts = _persona_audit_number($row->{'timestamp'});
@@ -113,6 +113,7 @@ sub persona_audit_report {
 		$s->{'turns'}++;
 		my $verdict = $row->{'verdict'};
 		my $outcome = $row->{'outcome'};
+		$handoffs++ if defined $outcome && !ref $outcome && $outcome eq 'handoff';
 		$s->{'landed'}++ if (defined $row->{'action_ok'} && "$row->{'action_ok'}" eq '1')
 			|| (defined $outcome && ($outcome eq 'confirmed' || $outcome eq 'verified'));
 		if (defined $verdict && !ref $verdict && "$verdict" =~ /^[01]$/) {
@@ -184,6 +185,7 @@ sub persona_audit_report {
 		rated => $rated,
 		liked => $liked,
 		rate => _persona_audit_pct($liked, $rated),
+		handoffs => $handoffs,
 		surfaces => \@surfaces,
 		drift => \@drift,
 		persona => {
@@ -207,6 +209,7 @@ sub _persona_audit_print {
 		. '  rated: ' . ($report->{'rated'} || 0)
 		. '  liked: ' . ($report->{'liked'} || 0)
 		. '  rate: ' . ($report->{'rate'} || 0) . "%\n";
+	print 'handoffs: ' . ($report->{'handoffs'} || 0) . "\n" if ($report->{'handoffs'} || 0) > 0;
 	my @surfaces = @{ $report->{'surfaces'} || [] };
 	if (@surfaces) {
 		print "by surface:\n";

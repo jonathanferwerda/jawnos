@@ -1276,6 +1276,34 @@ sub guide_notification_action($action, $text) {
 	return $action;
 }
 
+# Record a handoff to a human: the Guide says what it cannot answer and names
+# the person, and the turn's outcome becomes `handoff`. It never impersonates,
+# never guesses and writes no appointment; the ledger row is the record.
+sub guide_handoff {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $to = (defined $opts->{'to'} && !ref $opts->{'to'}) ? "$opts->{'to'}" : '';
+	$to =~ s/^\s+|\s+$//g;
+	my $reason = (defined $opts->{'reason'} && !ref $opts->{'reason'}) ? "$opts->{'reason'}" : '';
+	$reason =~ s/[\x00-\x1f\x7f]+/ /g;
+	$reason =~ s/\s+/ /g;
+	$reason =~ s/^\s+|\s+$//g;
+	$reason = substr($reason, 0, 200);
+	my $label = '';
+	if (!length $to || $to =~ /^(?:the\s+)?principal$/i || $to =~ /^(?:me|myself)$/i) {
+		my $me = eval { &subs::voice_funnel_self_app() } || '';
+		$label = length $me ? &subs::format_name($me) : &subs::ui('the principal');
+	}
+	else {
+		my $app = eval { &subs::health_person_app(&subs::unformat_name($to)) } || '';
+		$label = length $app ? &subs::format_name($app) : substr($to, 0, 80);
+	}
+	my $speech = length $reason
+		? "This one needs $label, not me: $reason. Please take it to them."
+		: "This one needs $label, not me. Please take it to them.";
+	return { ok => 1, outcome => 'handoff', to => $label, speech => $speech };
+}
+
 # ---- the Guide's turn ledger -------------------------------------------------
 # One row per answer: the question, the answer (or the error), the model and how
 # long it took, and - for an acting turn - the verb it chose and what came back.

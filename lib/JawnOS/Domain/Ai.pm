@@ -1944,7 +1944,7 @@ our %VOICE_ACTION_GROUP = (
 );
 
 our %VOICE_VERB_GROUP = (
-	say => 'always', ask => 'always', done => 'always', help => 'always', app => 'always',
+	say => 'always', ask => 'always', done => 'always', handoff => 'always', help => 'always', app => 'always',
 	program => 'always',
 	find => 'records', lookup => 'records', weather => 'records', history => 'records',
 	person => 'records', place => 'records', note => 'records', task => 'records',

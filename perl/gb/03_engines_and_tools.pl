@@ -112,6 +112,8 @@ our @guide_tools_fallback = (
 	  desc => 'ask the person a question, then stop' },
 	{ name => 'done', peer => 1, args => { text => '...' }, example => '{"action":"done","text":"..."}',
 	  desc => 'you have finished; say briefly what you did' },
+	{ name => 'handoff', args => { to => 'the person or role to hand to', reason => 'why, in their words' }, example => '{"action":"handoff","to":"the principal","reason":"this needs a doctor"}',
+	  desc => 'hand a decision to a human: use it when the stakes are high (health, money, safety, the law), when you are unsure, or when the person should hear it from a person. Say briefly that you have handed it over; never guess or sign for someone' },
 	{ name => 'program', args => { steps => [ { action => 'play_music', query => '...' } ] },
 	  example => '{"action":"program","steps":[{"action":"play_music","query":"star trek voyager"},{"action":"say","text":"Enjoy."}]}',
 	  desc => 'run several actions from one request, in order. Set "steps" to the ordered list of action objects, each exactly as you would reply on its own (app, play_music, create, remind, say, ...). Use it when one sentence asks for more than one thing, in the person\'s order. A program with a write is proposed once for the whole list; after the person\'s yes every step runs in order and it stops at the first step that fails. Never nest a program inside a program.' },

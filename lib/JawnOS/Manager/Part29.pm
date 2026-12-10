@@ -920,6 +920,14 @@ sub guide_verb_execute($c, $action, $opts = undef) {
 		$text = '' if ref $text;
 		return $text;
 	}
+	# A handoff is the safety answer: it names the human and records the outcome,
+	# and it is terminal like say/ask. It writes no appointment.
+	if ($name eq 'handoff') {
+		my %p;
+		$p{'to'} = $action->{'to'} if defined $action->{'to'} && !ref $action->{'to'};
+		$p{'reason'} = $action->{'reason'} if defined $action->{'reason'} && !ref $action->{'reason'};
+		return &subs::guide_handoff(\%p);
+	}
 	# A find is a read over the same search a definition's find term uses. Route
 	# it to the one primitive executor so there is no second search path.
 	if ($name eq 'find') {

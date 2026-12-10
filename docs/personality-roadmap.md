@@ -8,10 +8,10 @@ face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's 
 record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
 time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissal budget, and first
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
-read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782`) — and slice 6's draggable desktop companion, the face on the
+read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782-persona-safeguards.t`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — and slice 12's interrupting notices (`t/783`). Still ahead:
-a recorded handoff capability and the remaining boundary fixtures.
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`). Still ahead:
+the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -337,9 +337,11 @@ persona change; the persona block is asserted after the action contract.
 **Built (first slice).** The default charter now names the handoff (on health, money, safety or the
 law, name a human who can help; never guess or sign for someone) and the dependency floor (never
 claim sole understanding, punish absence, or use someone's mood to keep them engaged). The block cap
-rose to 1400 so all six clauses and the example survive; `t/782` pins them on every surface and for
-an axis-only tuning. The persona audit scans the answers for dependency phrases, report-only. A
-recorded handoff capability and the remaining boundary fixtures are still open.
+rose to 1400 so all six clauses and the example survive; `t/782-persona-safeguards.t` pins them on every surface and for
+an axis-only tuning. The persona audit scans the answers for dependency phrases, report-only. The
+`handoff` guide tool is the recorded capability: it names the human, records the turn's outcome as
+`handoff`, and is an always-on voice verb; the audit counts them. The remaining boundary fixtures are
+still open.
 
 ## Technology: what to use, and what not to add
 
@@ -401,9 +403,9 @@ recorded handoff capability and the remaining boundary fixtures are still open.
    drift line, all read-only. `lib/JawnOS/Domain/PersonaAudit.pm` schedules it: a daily cadence
    (weekly/monthly/off) on the slow loop, one run on the house dispatcher, and the report banked in
    this machine's `__president/persona_audit_report`. The audit also carries a report-only
-   neediness scan. The helper and guardian grants, the handoff and dependency charter clauses, and
-   the Configure → System card (cadence, Run audit now, the banked report) are built. Still open: a
-   recorded handoff capability and the remaining boundary fixtures.
+   neediness scan. The helper and guardian grants, the handoff and dependency charter clauses, the
+   recorded `handoff` tool and the Configure → System card (cadence, Run audit now, the banked
+   report) are built. Still open: the remaining boundary fixtures.
 6. **The companion on the desktop. — built.** Health's Guide pill gains **Show Jawn on the
    desktop** (house-wide `health/thejawn_companion`, off by default, the same opt-in shape as the
    spoken rest hint). On, the manager shell mounts the same face rig outside Health — `persona_face.js`

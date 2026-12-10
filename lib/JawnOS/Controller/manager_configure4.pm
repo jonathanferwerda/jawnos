@@ -860,6 +860,7 @@ sub action_19402 {
 		rate   => $report->{'rate'} || 0,
 		grants => scalar @{ $report->{'grants'} || [] },
 		neediness => ($report->{'neediness'}{'hits'} || 0),
+		handoffs => ($report->{'handoffs'} || 0),
 		error  => $report->{'error'} || '',
 	});
 }
