@@ -345,6 +345,19 @@ sub task_writer {
 	my $value = $data->{'value'};
 	my $colour = $data->{'colour'};
 	my $tasks = eval { return decode_json &subs::setting_grabber({ app => $app, setting => 'tasks' }) } || [];
+	$tasks = [] unless ref $tasks eq 'ARRAY';
+
+	# A write names the entry it changes. A request that arrives without a name
+	# or a uuid (a stale tab, a peer replay, a usual row with no entry) used to
+	# compare them anyway: every comparison warned, and the missing entry sent
+	# the parent walk back through the same list forever (2026-12-10).
+	return $tasks unless defined $name && length $name;
+	return $tasks unless defined $uuid && length $uuid;
+	$value = '' unless defined $value;
+	# A task chain is a few levels deep; a cycle in the data must not recurse
+	# forever.
+	my $depth = $data->{'depth'} || 0;
+	return $tasks if $depth > 32;
 
 	if ($name eq 'duration') {
 		$value = &subs::time_abbrev_translator($value);
@@ -374,17 +387,23 @@ sub task_writer {
 		};
 	}
 	else {
-		my @task = grep { $_->{'uuid'} eq $uuid } @{$tasks};
+		my ($task) = grep { ref $_ eq 'HASH' && defined $_->{'uuid'} && $_->{'uuid'} eq $uuid } @{$tasks};
+		# The uuid names no entry: leave the list exactly as it was.
+		return $tasks unless $task;
 
-
-		my $task = $task[0];
 		$task->{$name} = $value;
-		my @tasks = grep { $_->{'uuid'} ne $uuid } @{$tasks};
+		my @tasks = grep { !(ref $_ eq 'HASH' && defined $_->{'uuid'} && $_->{'uuid'} eq $uuid) } @{$tasks};
 		push @tasks, $task;
 		@{$tasks} = @tasks;
-		my $parent_task = eval { return decode_json &subs::setting_grabber({ app => $task->{'task'}, setting => 'tasks' }) } || [];
+		my $parent_task = [];
+		if (defined $task->{'task'} && length "$task->{'task'}") {
+			$parent_task = eval { return decode_json &subs::setting_grabber({ app => $task->{'task'}, setting => 'tasks' }) } || [];
+		}
 		foreach my $pt ( @{$parent_task} ) {
-			my $tasks = &subs::task_writer($c,{
+			next unless ref $pt eq 'HASH';
+			next unless defined $pt->{'uuid'} && length "$pt->{'uuid'}";
+			next unless defined $pt->{'task'} && length "$pt->{'task'}";
+			&subs::task_writer($c,{
 				papp => $papp,
 				app => $pt->{'task'},
 				timestamp => $timestamp,
@@ -396,6 +415,7 @@ sub task_writer {
 				completed_at => $data->{'completed_at'},
 				parent_uuid => $data->{'parent_uuid'},
 				quiet_child => $data->{'quiet_child'},
+				depth => $depth + 1,
 			});
 		}
 		if ($name eq 'completed' && $value eq 'on') {
@@ -412,7 +432,7 @@ sub task_writer {
 			$task->{'last_completed'} = (defined $data->{'completed_at'} && length "$data->{'completed_at'}")
 				? $data->{'completed_at'}
 				: &subs::rightNow();
-			if ($task->{'appt'} eq 'on') {
+			if (($task->{'appt'} || '') eq 'on') {
 				my $settings = &subs::settings_grabber({ app => $task->{'task'} });
 				my $duration;
 				if ($task->{'duration'} && $task->{'duration'} =~ /[0-9]/gi) {
@@ -468,7 +488,7 @@ sub task_writer {
 			}
 
 		}
-		elsif ($name eq 'completed' && $task->{'appt'} eq 'on' && $value eq 'off') {
+		elsif ($name eq 'completed' && ($task->{'appt'} || '') eq 'on' && ($value || '') eq 'off') {
 			&Manager::delete_app($task->{'task'},$task->{'last_appt_uuid'},$task->{'server_time'},'task');
 		}
 	}
