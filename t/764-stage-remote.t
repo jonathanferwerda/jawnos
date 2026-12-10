@@ -84,7 +84,29 @@ like($js, qr/name: 'Temp Up'/, 'Temp Up');
 like($js, qr/name: 'Temp Down'/, 'Temp Down');
 like($js, qr/name: 'Swing'/, 'Swing');
 like($js, qr/name: 'Timer'/, 'and Timer');
+like($js, qr/name: 'Humidity Up'/, 'Humidity Up');
+like($js, qr/name: 'Humidity Down'/, 'Humidity Down');
+like($js, qr/name: 'Turbo'/, 'Turbo');
+like($js, qr/name: 'Eco'/, 'Eco');
+like($js, qr/name: 'Sleep'/, 'and Sleep');
+like($js, qr/is_humidity/, 'the humidity keys are large and marked');
+like($js, qr/is_minor/, 'the Turbo, Eco and Sleep row is small');
 like($js, qr/stage_remote_hp_display/, 'the heat-pump face has a display strip');
+
+# ------------------------------------------------------------- set up remote
+# One press imports the source's probable buttons, sets the device's brand and
+# face and writes its remotes map; it needs a configured emitter and a device.
+like($js, qr{'/manager/stage/ir/codes/setup'}, 'it posts /manager/stage/ir/codes/setup');
+like($js, qr/\bdevice:\s*deviceName\b/, 'the setup names the chosen device');
+like($js, qr/stage_remote_library_setup/, 'the setup button has its own class');
+like($js, qr/'Set up remote'/, 'and its on-screen name');
+like($js, qr/'Choose or add a device first'/, 'with a title when no device is chosen');
+like($js, qr/response\.brand/, 'the device brand comes from the setup response');
+like($js, qr/response\.skin/, 'and its face');
+like($js, qr/response\.map/, 'and its remotes map');
+like($js, qr/stageRemoteLoadDevices/, 'the device list refreshes after setup');
+like($js, qr/stageRemoteProbableLabels/, 'a fetched card counts its probable buttons');
+like($js, qr/stageRemoteCanonicalLabels/, 'using the canonical handset labels');
 
 # ------------------------------------------------------- per-device remotes
 like($js, qr/device\.remotes/, 'a device carries its remotes map');

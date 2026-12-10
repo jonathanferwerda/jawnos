@@ -168,6 +168,9 @@
 	}
 	#stage .stage_remote_body_heatpump .stage_remote_key.is_power { background: radial-gradient(circle at 50% 30%, #e07a72, #a5312c 78%); color: #fff; border-color: #7d1f1c; }
 	#stage .stage_remote_body_heatpump .stage_remote_key.is_temp { min-height: 52px; font-size: 18px; font-weight: 700; border-radius: 16px; }
+	#stage .stage_remote_body_heatpump .stage_remote_key.is_humidity { font-size: 14px; }
+	#stage .stage_remote_key_row.is_minor { gap: 5px; }
+	#stage .stage_remote_body_heatpump .stage_remote_key_row.is_minor .stage_remote_key { min-height: 26px; font-size: 10px; border-radius: 9px; }
 	#stage .stage_remote_hp_display {
 		display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
 		margin: 2px 2px 4px; padding: 8px 12px; border-radius: 10px;
@@ -292,8 +295,10 @@
 	#stage .stage_remote_library_model { font-size: 11px; opacity: .72; margin-top: 1px; }
 	#stage .stage_remote_library_source { font-size: 11px; line-height: 1.35; opacity: .7; margin: 3px 0 7px; }
 	#stage .stage_remote_library_count { font-size: 11px; opacity: .75; margin: 4px 0; }
+	#stage .stage_remote_library_probable { font-size: 11px; opacity: .7; margin: 2px 0 4px; }
 	#stage .stage_remote_library_fetch,
 	#stage .stage_remote_library_add,
+	#stage .stage_remote_library_setup,
 	#stage .stage_remote_learn_button,
 	#stage .stage_remote_save_button,
 	#stage .stage_remote_code_button,
@@ -302,12 +307,15 @@
 	#stage .stage_remote_delete_button { font: inherit; font-size: 12px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel-2, var(--panel)); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 	#stage .stage_remote_library_fetch:disabled,
 	#stage .stage_remote_library_add:disabled,
+	#stage .stage_remote_library_setup:disabled,
 	#stage .stage_remote_library_button:disabled { opacity: .45; cursor: var(--jawnos-cursor-not-allowed, not-allowed); }
 	#stage .stage_remote_library_buttons { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 7px; }
 	#stage .stage_remote_library_button { font: inherit; font-size: 11px; padding: 2px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel-2, var(--panel)); color: inherit; cursor: var(--jawnos-cursor-pointer, pointer); }
 	#stage .stage_remote_library_fetch,
-	#stage .stage_remote_library_add { margin-top: 6px; }
-	#stage .stage_remote_library_add { margin-left: 6px; }
+	#stage .stage_remote_library_add,
+	#stage .stage_remote_library_setup { margin-top: 6px; }
+	#stage .stage_remote_library_add,
+	#stage .stage_remote_library_setup { margin-left: 6px; }
 	#stage .stage_remote_learn_card { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; }
 	#stage .stage_remote_learn_card .stage_remote_learn_title { flex: 1 1 100%; }
 	#stage .stage_remote_learn_wait { font-size: 12px; color: var(--runway-good, #2f7d4f); }

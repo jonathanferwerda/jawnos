@@ -128,7 +128,7 @@ function stageRemoteInit() {
 	stageRemoteLoad();
 }
 
-function stageRemoteLoad() {
+function stageRemoteLoad(onDone) {
 	var container = stageRemoteContainer();
 	if (!container.length) { return; }
 
@@ -136,22 +136,26 @@ function stageRemoteLoad() {
 		.done(function (response) {
 			if (!response || !response.ok || !Array.isArray(response.endpoints)) {
 				stageRemoteUnavailable((response && response.error) || '');
-				return;
 			}
-			stageRemoteData = response;
-			if (!stageRemoteTarget) {
-				var target = stageRemoteTargetEndpoint();
-				if (target) { stageRemoteTarget = stageRemoteId(target); }
+			else {
+				stageRemoteData = response;
+				if (!stageRemoteTarget) {
+					var target = stageRemoteTargetEndpoint();
+					if (target) { stageRemoteTarget = stageRemoteId(target); }
+				}
+				stageRemoteLoadCatalog();
+				stageRemoteRender();
 			}
-			stageRemoteLoadCatalog();
-			stageRemoteRender();
+			if (typeof onDone === 'function') { onDone(response); }
 		})
 		.fail(function (xhr) {
 			if (xhr && (xhr.status === 404 || xhr.status === 405)) {
 				stageRemoteUnavailable('');
-				return;
 			}
-			stageRemoteError(stageRemoteT('I could not read the remotes.'));
+			else {
+				stageRemoteError(stageRemoteT('I could not read the remotes.'));
+			}
+			if (typeof onDone === 'function') { onDone(null); }
 		});
 }
 
@@ -172,12 +176,17 @@ function stageRemoteLoadCatalog() {
 // enough: a device selects the face and brand, while the emitter still stores
 // and sends the codes. A registry this pill cannot read leaves the generic
 // television face in place; it is not an error worth a note.
-function stageRemoteLoadDevices() {
+function stageRemoteLoadDevices(onDone) {
 	$.ajax({ url: '/manager/stage/devices', type: 'GET', dataType: 'json' })
 		.done(function (response) {
-			if (!response || !response.ok || !Array.isArray(response.devices)) { return; }
-			stageRemoteDevices = response.devices;
-			if (stageRemoteData) { stageRemoteRender(); }
+			if (response && response.ok && Array.isArray(response.devices)) {
+				stageRemoteDevices = response.devices;
+				if (stageRemoteData) { stageRemoteRender(); }
+			}
+			if (typeof onDone === 'function') { onDone(response); }
+		})
+		.fail(function () {
+			if (typeof onDone === 'function') { onDone(null); }
 		});
 }
 
@@ -461,8 +470,17 @@ function stageRemoteLayout(face) {
 				{ name: 'Temp Down', label: '\u25bc', cls: 'is_temp' }
 			] },
 			{ kind: 'row', keys: [
+				{ name: 'Humidity Up', label: 'Humid \u25b2', cls: 'is_temp is_humidity' },
+				{ name: 'Humidity Down', label: 'Humid \u25bc', cls: 'is_temp is_humidity' }
+			] },
+			{ kind: 'row', keys: [
 				{ name: 'Swing', label: 'Swing' },
 				{ name: 'Timer', label: 'Timer' }
+			] },
+			{ kind: 'row', cls: 'is_minor', keys: [
+				{ name: 'Turbo', label: 'Turbo' },
+				{ name: 'Eco', label: 'Eco' },
+				{ name: 'Sleep', label: 'Sleep' }
 			] }
 		];
 	}
@@ -494,6 +512,29 @@ function stageRemoteLayout(face) {
 		] },
 		{ kind: 'numbers', digits: ['1', '2', '3', '4', '5', '6', '7', '8', '9', null, '0', null] }
 	];
+}
+
+// The canonical labels every face draws, with the TV, stereo and climate keys
+// the backend's setup route understands. A fetched source's probable buttons
+// are the ones whose names match this list; the climate keys cover a heat pump,
+// an air conditioner and a dehumidifier alike.
+var stageRemoteCanonicalLabels = [
+	'Power', 'Mode', 'Fan', 'Temp Up', 'Temp Down',
+	'Humidity Up', 'Humidity Down', 'Swing', 'Timer', 'Turbo', 'Eco', 'Sleep',
+	'Input', 'Mute', 'Volume Up', 'Volume Down', 'Channel Up', 'Channel Down',
+	'Up', 'Down', 'Left', 'Right', 'OK', 'Menu', 'Back',
+	'Play', 'Pause', 'Previous', 'Next',
+	'0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
+];
+
+function stageRemoteProbableLabels(buttons) {
+	var present = {};
+	(buttons || []).forEach(function (button) {
+		if (button && button.name) { present[stageRemoteMapKey(button.name)] = true; }
+	});
+	return stageRemoteCanonicalLabels.filter(function (label) {
+		return !!present[stageRemoteMapKey(label)];
+	});
 }
 
 // A right-hand handset: the forearm and watch sit behind it on the right, so
@@ -657,7 +698,9 @@ function stageRemoteRenderLayout(layout, stored, target, device) {
 			keys.append(rockers);
 			return;
 		}
-		var line = $('<div>', { 'class': 'stage_remote_key_row' });
+		var line = $('<div>', {
+			'class': 'stage_remote_key_row' + (row.cls ? ' ' + row.cls : ''),
+		});
 		(row.keys || []).forEach(function (spec) {
 			if (spec) { line.append(stageRemoteSpecKey(spec, stored, target, device)); }
 		});
@@ -822,6 +865,7 @@ function stageRemoteLibraryPanel() {
 		var fetched = stageRemoteFetched[key];
 		if (source.loaded && !fetched) {
 			card.append(stageRemoteAddAllButton(key, ready));
+			card.append(stageRemoteSetupButton(key, ready));
 		}
 		if (!fetched) {
 			var lookup = $('<button>', {
@@ -857,7 +901,18 @@ function stageRemoteLibraryPanel() {
 				text: stageRemoteT('Codes:') + ' ' + names.length
 					+ (fetched.cached ? ' \u00b7 ' + stageRemoteT('cached') : ''),
 			}));
+			var probable = stageRemoteProbableLabels(buttons);
+			if (probable.length) {
+				card.append($('<div>', {
+					'class': 'stage_remote_library_probable',
+					text: stageRemoteT('Probable buttons:') + ' ' + probable.length
+						+ ' \u00b7 ' + probable.slice(0, 6).join(', ')
+						+ (probable.length > 6 ? ' \u2026' : ''),
+					title: probable.join(', '),
+				}));
+			}
 			card.append(stageRemoteAddAllButton(key, ready));
+			card.append(stageRemoteSetupButton(key, ready));
 
 			var list = $('<div>', { 'class': 'stage_remote_library_buttons' });
 			names.forEach(function (name) {
@@ -884,6 +939,28 @@ function stageRemoteAddAllButton(key, ready) {
 	add.prop('disabled', !ready);
 	add.on('click', function () { stageRemoteImport(key, [], add); });
 	return add;
+}
+
+// One press for the whole face: the backend imports the source's probable
+// buttons onto the emitter, names the device's brand and skin, and writes its
+// remotes map. It needs both a configured emitter and the device the handset is
+// for, so it stays disabled and says why until the person chooses a device.
+function stageRemoteSetupButton(key, ready) {
+	var device = stageRemoteSelectedDevice();
+	var hasDevice = !!stageRemoteDeviceKey(device);
+	var setup = $('<button>', {
+		type: 'button', 'class': 'stage_remote_library_setup',
+		text: stageRemoteT('Set up remote'),
+	});
+	setup.prop('disabled', !ready || !hasDevice);
+	if (!hasDevice) {
+		setup.attr('title', stageRemoteT('Choose or add a device first'));
+	}
+	else if (!ready) {
+		setup.attr('title', stageRemoteT('Choose a configured emitter first'));
+	}
+	setup.on('click', function () { stageRemoteSetup(key, setup); });
+	return setup;
 }
 
 function stageRemoteSearch(query) {
@@ -1049,6 +1126,90 @@ function stageRemoteImport(sourceId, names, button) {
 			stageRemoteError(message || stageRemoteT('The request failed.'));
 			button.prop('disabled', false);
 		});
+}
+
+// Set up remote: import the source's probable buttons, then refresh both the
+// emitter (so the mapped keys light) and the device list (so the chosen device
+// carries the response's brand, skin and remotes map). The last of the two
+// renders applies what the response named and then reports the count.
+function stageRemoteSetup(sourceId, button) {
+	var target = stageRemoteTargetEndpoint();
+	var device = stageRemoteSelectedDevice();
+	if (!target || !target.configured) {
+		stageRemoteError(stageRemoteT('Choose a configured emitter first.'));
+		return;
+	}
+	if (!device) {
+		stageRemoteError(stageRemoteT('Choose or add a device first.'));
+		return;
+	}
+	var deviceName = stageRemoteDeviceKey(device);
+	button.prop('disabled', true).text(stageRemoteT('Setting up...'));
+	$.ajax({
+		url: '/manager/stage/ir/codes/setup', type: 'POST', dataType: 'json',
+		data: {
+			endpoint: stageRemoteId(target),
+			source: sourceId,
+			device: deviceName,
+		},
+	})
+		.done(function (response) {
+			if (!response || !response.ok) {
+				stageRemoteError((response && response.error) || stageRemoteT('That did not take.'));
+				button.prop('disabled', false).text(stageRemoteT('Set up remote'));
+				return;
+			}
+			var added = (typeof response.added === 'number')
+				? response.added
+				: (Array.isArray(response.saved) ? response.saved.length : 0);
+			var label = stageRemoteTrim(response.device) || deviceName;
+			var text = stageRemoteT('Added') + ' ' + added + ' '
+				+ stageRemoteT('buttons to') + ' ' + label;
+			if (Array.isArray(response.errors) && response.errors.length) {
+				text += ' ' + stageRemoteT('Some buttons did not save:') + ' '
+					+ response.errors.join('; ');
+			}
+			stageRemoteSetupRefresh(response, deviceName, text);
+		})
+		.fail(function (xhr) {
+			var message = '';
+			if (xhr && xhr.responseJSON && xhr.responseJSON.error) {
+				message = xhr.responseJSON.error;
+			}
+			stageRemoteError(message || stageRemoteT('The request failed.'));
+			button.prop('disabled', false).text(stageRemoteT('Set up remote'));
+		});
+}
+
+function stageRemoteSetupRefresh(response, deviceName, text) {
+	var pending = 2;
+	function settle() {
+		pending--;
+		if (pending > 0) { return; }
+		if (stageRemoteTrim(response && response.device)) {
+			stageRemoteDeviceId = stageRemoteTrim(response.device);
+		}
+		else if (deviceName) {
+			stageRemoteDeviceId = deviceName;
+		}
+		var device = stageRemoteSelectedDevice();
+		if (device) {
+			if (stageRemoteTrim(response && response.brand)) {
+				device.brand = stageRemoteTrim(response.brand);
+			}
+			if (stageRemoteTrim(response && response.skin)) {
+				device.skin = stageRemoteTrim(response.skin);
+			}
+			if (response && response.map && typeof response.map === 'object'
+				&& !$.isArray(response.map)) {
+				device.remotes = response.map;
+			}
+		}
+		stageRemoteRender();
+		stageRemoteNotice(text);
+	}
+	stageRemoteLoad(settle);
+	stageRemoteLoadDevices(settle);
 }
 
 // The Pico learning bench. A receiver captures a burst and /watch/ir stores it
