@@ -204,6 +204,22 @@ async function main() {
 		eq(merged.left.length, 1, 'adjacent equal runs merge back together');
 		eq(merged.left[0].t, 'abc', 'with their text joined');
 
+		// PDF layout helpers: segments and wrapping
+		var segs = ctx.officeDocxPdfSegments([ { t: 'Hello ' }, { t: 'bold', b: true }, { t: ' again', b: true }, { t: ' plain', i: true } ]);
+		eq(segs.length, 3, 'segments merge adjacent equal fonts');
+		eq(segs[1].text, 'bold again', 'merged bold text joins');
+		eq(segs[1].font, 'bold', 'bold segment font');
+		eq(segs[2].font, 'italic', 'italic segment font');
+		var measure = function(text) { return String(text).length * 5; };
+		var wrapped = ctx.officeDocxPdfWrapLines(segs, 50, measure);
+		ok(wrapped.length >= 2, 'long text wraps at the measure width');
+		ok(wrapped.every(function(line) { return line.map(function(s) { return s.text; }).join('').length * 5 <= 50 + 5; }), 'wrapped lines fit the width');
+		var hardBroken = ctx.officeDocxPdfWrapLines([{ text: 'abcdefghij', font: 'regular' }], 25, measure);
+		eq(hardBroken.map(function(l) { return l[0].text; }).join('|'), 'abcde|fghij', 'an overlong word hard-breaks by characters');
+		var withBreaks = ctx.officeDocxPdfWrapLines([{ text: 'one\ntwo three', font: 'regular' }], 500, measure);
+		eq(withBreaks.length, 2, 'explicit newlines break lines');
+		eq(withBreaks[1].map(function(s) { return s.text; }).join(''), 'two three', 'after the break the words continue');
+
 		console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 		process.exit(fail ? 1 : 0);
 	});

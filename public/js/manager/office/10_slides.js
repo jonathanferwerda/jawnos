@@ -1959,6 +1959,16 @@ $(document).on('click', '#office_slides_mount .office_slides_present', function(
 	state.presenting = true;
 	state.markerOpen = false;
 	officeSlidesRender();
+	// Full-screen without the browser chrome where the engine allows it;
+	// exiting fullscreen (Esc) returns to editing via fullscreenchange.
+	var mount = document.querySelector('#office_slides_mount');
+	if (mount && mount.requestFullscreen) {
+		try {
+			var pending = mount.requestFullscreen();
+			if (pending && typeof pending.catch == 'function') { pending.catch(function() {}); }
+		}
+		catch (e) {}
+	}
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_exit_present', function() {
@@ -1966,7 +1976,24 @@ $(document).on('click', '#office_slides_mount .office_slides_exit_present', func
 	if (!state) { return; }
 	state.presenting = false;
 	officeSlidesRender();
+	if (document.exitFullscreen) {
+		try {
+			var exiting = document.exitFullscreen();
+			if (exiting && typeof exiting.catch == 'function') { exiting.catch(function() {}); }
+		}
+		catch (e) {}
+	}
 });
+
+if (typeof document !== 'undefined' && document.addEventListener) {
+	document.addEventListener('fullscreenchange', function() {
+		var state = officeSlidesEdit;
+		if (!document.fullscreenElement && state && state.presenting) {
+			state.presenting = false;
+			officeSlidesRender();
+		}
+	});
+}
 
 $(document).on('change', '#office_slides_mount .office_slides_layout', function() {
 	var state = officeSlidesEdit;

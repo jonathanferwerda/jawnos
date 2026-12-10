@@ -122,6 +122,8 @@
 	#office .office_slides_marker_item img { display: block; width: 140px; height: 90px; object-fit: cover; background: #fff; }
 	#office .office_slides_marker_item span { display: block; font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; }
 	#office .office_slides_present .office_slide_canvas { max-width: none; height: 100%; }
+	#office #office_slides_mount:fullscreen { background: var(--panel); height: 100%; }
+	#office #office_slides_mount:fullscreen .office_slides_body { flex: 1 1 auto; }
 	#office .office_error { margin: 0; color: var(--danger, #b3261e); flex: 0 0 auto; }
 	#office .office_body { flex: 1 1 auto; min-height: 0; display: flex; gap: 10px; }
 	#office .office_main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 6px; }

@@ -786,9 +786,24 @@ drag and resize individually (deltas measured against the group holder, position
 group-relative; the chart-data panel and delete also reach grouped shapes), and under 760px
 the slide rail becomes a horizontal strip along the top with the canvas full-width below it.
 
+**Phase 4 close-out (2026-12-10).** The remaining Phase 4 gaps closed: Writer **Export PDF**
+(pdf-lib text-flow layout over the house model — paragraphs/headings/lists/tables/images with
+pagination and header/footer blocks, pure wrap/segment helpers in `09_docx.js`); Present mode
+now enters true full-screen (`requestFullscreen` on the deck mount, `fullscreenchange`/Esc
+return to editing) where the engine allows it; and nested group shapes (depth 2+) are verified
+round-tripping through PPTX with group-relative positions intact. Against the done-when list:
+the `.pptx` fixture round-trips under the contract (LibreOffice-validated, with one documented
+exception — LO’s scatter import misreads even literal caches, while the exported scatter XML is
+schema-correct with caches and embedded workbook); the PDF surface pages offline (vendored
+PDF.js, no network) on desktop and phone; a marked-up PDF saves a second copy with marks and
+form values, original byte-identical (Phase 1, pinned in `t/office-phase1.t`); and presentation
+mode runs full-screen. **Phase 4 is complete.** Remaining named work lives in Phase 3
+(Replace attachment, asset-backed image uploads) and Phase 5 (trust/privacy/sync/agent).
+
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
-byte-identical; presentation mode runs full-screen without the browser chrome.
+byte-identical; presentation mode runs full-screen without the browser chrome. *(Met — see the
+close-out note above.)*
 
 ### Phase 5 — Trust, privacy, sync and the agent
 
@@ -899,6 +914,9 @@ t/office-revisions.t                     version checks and conflicts
    Next: Writer's remaining Phase 3 edges (Replace attachment, asset-backed images);
    charts/pivots remain open. Phase 4's deck editor, `.pptx` import/export, and tables/charts/PDF
    slices (above) are also in the tree, with chart-data editing and free shape placement on top.
+   Phase 4 is closed out (see the Phase 4 close-out note): Writer PDF export, true full-screen
+   Present mode, and nested groups verified. Next, concretely: Phase 3's Replace attachment and
+   asset-backed image uploads, then Phase 5 (trust/privacy/sync/agent capabilities).
 
 The first landing is safe on its own: a person with a `.docx` in Folders gets a read-only notice
 instead of mojibake, and Save cannot write it.

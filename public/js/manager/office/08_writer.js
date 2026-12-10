@@ -488,6 +488,7 @@ function officeWriterRenderToolbar() {
 	if (!(officeWriterEdit && officeWriterEdit.conflict)) { reload.style.display = 'none'; }
 	bar.appendChild(reload);
 	bar.appendChild(officeWriterToolbarButton('office_writer_export', jawnosT('Export DOCX')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_export_pdf', jawnosT('Export PDF')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_attach', jawnosT('Attach to email')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_variables', jawnosT('Variables')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_print', jawnosT('Print')));
@@ -605,7 +606,7 @@ function officeWriterSyncToolbar() {
 		}
 	}
 	$('#office_writer_mount .office_writer_save').prop('disabled', !state || !!state.saving);
-	$('#office_writer_mount .office_writer_export, #office_writer_mount .office_writer_attach')
+	$('#office_writer_mount .office_writer_export, #office_writer_mount .office_writer_attach, #office_writer_mount .office_writer_export_pdf')
 		.prop('disabled', !state || !!state.exporting);
 	$('#office_writer_mount .office_writer_bold, #office_writer_mount .office_writer_italic, #office_writer_mount .office_writer_underline')
 		.prop('disabled', !officeWriterEditing);
@@ -1571,3 +1572,357 @@ function officeWriterAttachEmail() {
 		});
 	});
 }
+
+// --- PDF export ------------------------------------------------------------------
+// A fresh PDF from the house model via pdf-lib (the same library the PDF
+// surface writes with): text blocks flow and paginate, tables rule, images
+// embed. Variables resolve for print, exactly as on screen.
+
+function officeWriterPdfFilename(title) {
+	return officeWriterDocxFilename(title).replace(/\.docx$/i, '.pdf');
+}
+
+async function officeWriterBuildPdfBytes(onDone) {
+	var done = (typeof onDone == 'function') ? onDone : function() {};
+	officeWriterCommitActive();
+	var state = officeWriterEdit;
+	if (!state || !state.model) {
+		officeStatus(jawnosT('The document could not be exported as PDF.'), true);
+		done(null);
+		return;
+	}
+	var proceed = function() {
+		var live = officeWriterEdit;
+		if (!live || !live.model || typeof officeEnsurePdfLib != 'function') {
+			officeStatus(jawnosT('The PDF export library did not load.'), true);
+			done(null);
+			return;
+		}
+		officeEnsurePdfLib(async function() {
+			try {
+				if (typeof PDFLib === 'undefined') { throw new Error('pdf-lib missing'); }
+				var model = live.model;
+				var pageInfo = officeWriterPageOf(model);
+				var mmToPt = 72 / 25.4;
+				var pageW = pageInfo.wMm * mmToPt;
+				var pageH = pageInfo.hMm * mmToPt;
+				var mTop = pageInfo.marginMm.t * mmToPt;
+				var mRight = pageInfo.marginMm.r * mmToPt;
+				var mBottom = pageInfo.marginMm.b * mmToPt;
+				var mLeft = pageInfo.marginMm.l * mmToPt;
+				var bodyW = Math.max(72, pageW - mLeft - mRight);
+				var pdf = await PDFLib.PDFDocument.create();
+				var fonts = {
+					regular: await pdf.embedFont(PDFLib.StandardFonts.Helvetica),
+					bold: await pdf.embedFont(PDFLib.StandardFonts.HelveticaBold),
+					italic: await pdf.embedFont(PDFLib.StandardFonts.HelveticaOblique),
+					boldItalic: await pdf.embedFont(PDFLib.StandardFonts.HelveticaBoldOblique),
+					code: await pdf.embedFont(PDFLib.StandardFonts.Courier)
+				};
+				var ink = PDFLib.rgb(0.07, 0.07, 0.07);
+				var grey = PDFLib.rgb(0.42, 0.42, 0.42);
+				var resolve = function(text) {
+					return (typeof officeVarResolveText == 'function')
+						? officeVarResolveText(text, (officeWriterVariables && officeWriterVariables.tokens) || {})
+						: String(text || '');
+				};
+				var plainText = function(runs) {
+					return resolve((Array.isArray(runs) ? runs : []).map(function(r) { return String((r && r.t) || ''); }).join(''));
+				};
+				var measureAt = function(size) {
+					return function(text, fontKey) {
+						var font = fonts[fontKey] || fonts.regular;
+						return font.widthOfTextAtSize(String(text || ''), size);
+					};
+				};
+				var page = null;
+				var y = 0;
+				var headerLines = [];
+				var collectHeaderFooter = function(blocks) {
+					var lines = [];
+					(Array.isArray(blocks) ? blocks : []).forEach(function(block) {
+						if (block && Array.isArray(block.runs)) {
+							lines.push(plainText(block.runs));
+						}
+					});
+					return lines;
+				};
+				headerLines = collectHeaderFooter(model.header);
+				var footerLines = collectHeaderFooter(model.footer);
+				var bodyTopY = function() {
+					return pageH - mTop - (headerLines.length ? 16 : 0);
+				};
+				var newPage = function() {
+					page = pdf.addPage([pageW, pageH]);
+					headerLines.forEach(function(line, idx) {
+						page.drawText(line, { x: mLeft, y: pageH - mTop + 4 - idx * 12, size: 9, font: fonts.regular, color: grey });
+					});
+					footerLines.forEach(function(line, idx) {
+						page.drawText(line, { x: mLeft, y: Math.max(14, mBottom - 14 - (footerLines.length - 1 - idx) * 12), size: 9, font: fonts.regular, color: grey });
+					});
+					y = bodyTopY();
+					return page;
+				};
+				var ensureSpace = function(h) {
+					if (!page) { newPage(); return; }
+					if (y - h < mBottom + 14) { newPage(); }
+				};
+				var drawSegments = function(segments, size, x0, maxW, color, fontOverride) {
+					var segs = segments.map(function(seg) {
+						return { text: seg.text, font: fontOverride || seg.font };
+					});
+					var lines = officeDocxPdfWrapLines(segs, maxW, measureAt(size));
+					var lineH = size * 1.45;
+					lines.forEach(function(line) {
+						ensureSpace(lineH);
+						var x = x0;
+						line.forEach(function(seg) {
+							var font = fonts[seg.font] || fonts.regular;
+							page.drawText(seg.text, { x: x, y: y - size, size: size, font: font, color: color || ink });
+							x += font.widthOfTextAtSize(seg.text, size);
+						});
+						y -= lineH;
+					});
+					return lines.length * lineH;
+				};
+				var drawBlockText = function(block, size, indent, fontOverride) {
+					var segs = officeDocxPdfSegments(block.runs || []).map(function(seg) {
+						return { text: resolve(seg.text), font: seg.font };
+					});
+					var h = drawSegments(segs, size, mLeft + indent, bodyW - indent, ink, fontOverride);
+					y -= size * 0.55;
+					return h;
+				};
+				var sizeFor = function(type) {
+					if (type === 'h1') { return 20; }
+					if (type === 'h2') { return 17; }
+					if (type === 'h3') { return 15; }
+					if (type === 'h4') { return 13; }
+					return 11;
+				};
+				var drawList = function(block) {
+					var items = Array.isArray(block.items) ? block.items : [];
+					var counter = 0;
+					items.forEach(function(item) {
+						var entry = (item && typeof item === 'object') ? item : {};
+						var level = Math.max(0, Math.floor(Number(entry.level) || 0));
+						var indent = level * 18;
+						counter++;
+						var marker = block.ordered ? (counter + '. ') : '• ';
+						var markerW = fonts.regular.widthOfTextAtSize(marker, 11);
+						var segs = officeDocxPdfSegments(entry.runs || []).map(function(seg) {
+							return { text: resolve(seg.text), font: seg.font };
+						});
+						var lines = officeDocxPdfWrapLines(segs, bodyW - indent - markerW, measureAt(11));
+						if (!lines.length) { lines = [[]]; }
+						ensureSpace(16);
+						page.drawText(marker, { x: mLeft + indent, y: y - 11, size: 11, font: fonts.regular, color: ink });
+						lines.forEach(function(line, li) {
+							ensureSpace(16);
+							var x = mLeft + indent + markerW;
+							line.forEach(function(seg) {
+								var font = fonts[seg.font] || fonts.regular;
+								page.drawText(seg.text, { x: x, y: y - 11, size: 11, font: font, color: ink });
+								x += font.widthOfTextAtSize(seg.text, 11);
+							});
+							y -= 16;
+						});
+					});
+					y -= 5;
+				};
+				var embeddedBySrc = {};
+				var embedImage = async function(src) {
+					if (embeddedBySrc[src]) { return embeddedBySrc[src]; }
+					var decoded = (typeof officeDocxDecodeDataUrl == 'function') ? officeDocxDecodeDataUrl(src) : null;
+					if (!decoded || !decoded.bytes) { return null; }
+					var embedded = null;
+					try {
+						if (decoded.mime === 'image/png') { embedded = await pdf.embedPng(decoded.bytes); }
+						else if (decoded.mime === 'image/jpeg') { embedded = await pdf.embedJpg(decoded.bytes); }
+					}
+					catch (e) { embedded = null; }
+					if (embedded) { embeddedBySrc[src] = embedded; }
+					return embedded;
+				};
+				var cellText = function(cell) {
+					if (Array.isArray(cell)) {
+						return cell.map(function(b) { return (b && Array.isArray(b.runs)) ? plainText(b.runs) : ''; }).join(' ');
+					}
+					if (cell && Array.isArray(cell.blocks)) {
+						return cell.blocks.map(function(b) { return (b && Array.isArray(b.runs)) ? plainText(b.runs) : ''; }).join(' ');
+					}
+					if (cell && Array.isArray(cell.runs)) { return plainText(cell.runs); }
+					return (cell && typeof cell.text === 'string') ? resolve(cell.text) : '';
+				};
+				var drawTable = function(block) {
+					var rowsIn = Array.isArray(block.rows) ? block.rows : [];
+					if (!rowsIn.length) { return; }
+					var cols = 0;
+					rowsIn.forEach(function(r) { if (Array.isArray(r)) { cols = Math.max(cols, r.length); } });
+					if (!cols) { return; }
+					var widths = [];
+					var colSpecs = Array.isArray(block.cols) ? block.cols : [];
+					var totalSpec = 0;
+					for (var ci0 = 0; ci0 < cols; ci0++) {
+						var spec = colSpecs[ci0];
+						var mm = (typeof spec === 'number') ? spec : (spec && typeof spec === 'object' ? Number(spec.wMm !== undefined ? spec.wMm : spec.width) : NaN);
+						widths.push(isFinite(mm) && mm > 0 ? mm : 0);
+						totalSpec += widths[widths.length - 1];
+					}
+					var colWs = widths.map(function(w) {
+						return totalSpec > 0 ? bodyW * (w / totalSpec) : bodyW / cols;
+					});
+					var isHeader = function(ri) {
+						if (block.header === true) { return ri === 0; }
+						if (typeof block.header === 'number') { return ri < block.header; }
+						if (Array.isArray(block.header)) { return ri === 0; }
+						return false;
+					};
+					var drawRow = function(row, ri, repeat) {
+						var cells = Array.isArray(row) ? row : [];
+						var cellLines = [];
+						var maxLines = 1;
+						for (var ci = 0; ci < cols; ci++) {
+							var text = cellText(cells[ci]);
+							var lines = officeDocxPdfWrapLines([{ text: text, font: 'regular' }], Math.max(24, colWs[ci] - 10), measureAt(11));
+							if (!lines.length) { lines = [[]]; }
+							cellLines.push(lines);
+							maxLines = Math.max(maxLines, lines.length);
+						}
+						var rowH = maxLines * 16 + 7;
+						ensureSpace(rowH);
+						var x = mLeft;
+						var topY = y;
+						for (var ci2 = 0; ci2 < cols; ci2++) {
+							if (isHeader(ri)) {
+								page.drawRectangle({ x: x, y: topY - rowH, width: colWs[ci2], height: rowH, color: PDFLib.rgb(0.85, 0.89, 0.96) });
+							}
+							page.drawRectangle({ x: x, y: topY - rowH, width: colWs[ci2], height: rowH, borderColor: PDFLib.rgb(0.6, 0.6, 0.6), borderWidth: 0.75 });
+							cellLines[ci2].forEach(function(line, li) {
+								var lx = x + 5;
+								line.forEach(function(seg) {
+									var font = (isHeader(ri) ? fonts.bold : fonts.regular);
+									page.drawText(seg.text, { x: lx, y: topY - 14 - li * 16, size: 11, font: font, color: ink });
+									lx += font.widthOfTextAtSize(seg.text, 11);
+								});
+							});
+							x += colWs[ci2];
+						}
+						y = topY - rowH;
+					};
+					rowsIn.forEach(function(row, ri) {
+						drawRow(row, ri, false);
+					});
+					y -= 6;
+				};
+				var drawBlocks = async function(blocks) {
+					for (var bi = 0; bi < (blocks || []).length; bi++) {
+						var block = blocks[bi];
+						if (!block || typeof block !== 'object') { continue; }
+						var type = String(block.type || 'p');
+						if (type === 'break') {
+							newPage();
+						}
+						else if (type === 'list') {
+							drawList(block);
+						}
+						else if (type === 'table') {
+							drawTable(block);
+						}
+						else if (type === 'image') {
+							var embedded = null;
+							if (typeof block.src === 'string' && block.src) { embedded = await embedImage(block.src); }
+							if (embedded) {
+								var iw = Math.min(bodyW, embedded.width);
+								var ih = embedded.height * (iw / embedded.width);
+								var maxH = bodyTopY() - mBottom - 20;
+								if (ih > maxH) {
+									ih = maxH;
+									iw = embedded.width * (ih / embedded.height);
+								}
+								ensureSpace(ih + 16);
+								page.drawImage(embedded, { x: mLeft + (bodyW - iw) / 2, y: y - ih, width: iw, height: ih });
+								y -= ih + 4;
+								if (block.alt) {
+									drawSegments([{ text: resolve(String(block.alt)), font: 'italic' }], 9, mLeft, bodyW, grey);
+								}
+								y -= 5;
+							}
+							else {
+								drawSegments([{ text: resolve(String(block.alt || '[Image]')), font: 'italic' }], 11, mLeft, bodyW, grey);
+								y -= 5;
+							}
+						}
+						else if (type === 'placeholder') {
+							drawSegments([{ text: resolve(String(block.text || block.kind || '')), font: 'italic' }], 11, mLeft, bodyW, grey);
+							y -= 5;
+						}
+						else if (type === 'code') {
+							var codeSegs = [{ text: plainText(block.runs || []), font: 'code' }];
+							drawSegments(codeSegs, 10, mLeft, bodyW, ink, 'code');
+							y -= 4;
+						}
+						else if (type === 'quote') {
+							drawBlockText(block, 11, 14);
+						}
+						else {
+							// p, h1-h6 and anything with runs.
+							var size = sizeFor(type);
+							var segs = officeDocxPdfSegments(block.runs || []).map(function(seg) {
+								var font = seg.font;
+								if (/^h[1-6]$/.test(type)) {
+									font = (seg.font === 'italic') ? 'boldItalic' : 'bold';
+								}
+								return { text: resolve(seg.text), font: font };
+							});
+							var usedH = drawSegments(segs, size, mLeft, bodyW, ink);
+							y -= size * 0.55;
+							void usedH;
+						}
+					}
+				};
+				newPage();
+				await drawBlocks(model.blocks);
+				var bytes = await pdf.save();
+				done(bytes);
+			}
+			catch (e) {
+				officeStatus(jawnosT('The document could not be exported as PDF.'), true);
+				done(null);
+			}
+		}, function() {
+			officeStatus(jawnosT('The PDF export library did not load.'), true);
+			done(null);
+		});
+	};
+	var current = officeWriterEdit;
+	if (current && current.dirty && !current.conflict) {
+		officeWriterSave(true, function() { proceed(); });
+	}
+	else {
+		proceed();
+	}
+}
+
+function officeWriterExportPdf() {
+	var state = officeWriterEdit;
+	if (!state || state.exporting) { return; }
+	officeWriterSetExporting(true);
+	officeWriterBuildPdfBytes(function(bytes) {
+		officeWriterSetExporting(false);
+		if (!bytes) { return; }
+		var blob = new Blob([bytes], { type: 'application/pdf' });
+		var link = document.createElement('a');
+		link.href = URL.createObjectURL(blob);
+		link.download = officeWriterPdfFilename(state.title || '');
+		document.body.appendChild(link);
+		link.click();
+		link.remove();
+		setTimeout(function() { URL.revokeObjectURL(link.href); }, 0);
+		officeStatus(jawnosT('Exported PDF.'));
+	});
+}
+
+$(document).on('click', '#office_writer_mount .office_writer_export_pdf', function() {
+	officeWriterExportPdf();
+});

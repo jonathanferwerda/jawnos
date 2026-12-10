@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5108 - office: close out Phase 4 — Writer PDF export, full-screen Present, nested groups verified
 - v0.1.5107 - thejawn slice 11: variable endpointing by provisional transcription, barge-in, Help merge
 - v0.1.5106 - guide: next-appointment countdowns, media-last, where-am-I and period summaries
 - v0.1.5105 - agentic mode: durable agent store, coding tools, ripgrep dependency

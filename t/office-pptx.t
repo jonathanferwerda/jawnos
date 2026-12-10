@@ -291,6 +291,25 @@ async function run() {
 			'the child pos round-trips group-relative, not slide-relative: ' + JSON.stringify(kChildPos));
 	}
 
+	// nested groups (depth 2) round-trip
+	var nestedModel = { schema: 1, size: { w: 1280, h: 720 }, slides: [ { id: 's1', layout: 'blank', notes: '', shapes: [
+		{ id: 'x1', type: 'group', pos: { x: 0.1, y: 0.1, w: 0.8, h: 0.6 }, children: [
+			{ id: 'x2', type: 'group', pos: { x: 0.1, y: 0.1, w: 0.5, h: 0.5 }, children: [
+				{ id: 'x3', type: 'text', text: 'Deep caption', pos: { x: 0, y: 0, w: 1, h: 1 } } ] } ] } ] } ] };
+	var built5 = await new Promise(function (resolve) {
+		ctx.officePptxBuildBytes(nestedModel, 'Nested deck', JSZip, function (bytes, report) { resolve({ bytes: bytes, report: report }); });
+	});
+	var zip5 = await JSZip.loadAsync(built5.bytes);
+	var res5 = await ctx.officePptxParse(zip5);
+	ok(!res5.error, 'the nested-group export reparses: ' + (res5.error || ''));
+	if (!res5.error) {
+		var nOuter = res5.model.slides[0].shapes.filter(function(s) { return s.type === 'group'; })[0];
+		var nInner = nOuter && nOuter.children && nOuter.children.filter(function(s) { return s.type === 'group'; })[0];
+		var nLeaf = nInner && nInner.children && nInner.children[0];
+		eq(nLeaf && nLeaf.text, 'Deep caption', 'a depth-2 group child survives the round-trip');
+		ok(nInner && nInner.pos && Math.abs(nInner.pos.w - 0.5) < 0.01, 'the inner group pos stays relative to its parent');
+	}
+
 	console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 	process.exit(fail ? 1 : 0);
 }

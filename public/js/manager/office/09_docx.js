@@ -736,6 +736,83 @@ function officeDocxSplitRuns(runs, offset) {
 	return { left: left, right: right };
 }
 
+// Flatten runs to styled segments for the PDF writer (08_writer.js):
+// adjacent equal-font runs merge; font is regular/bold/italic/boldItalic.
+function officeDocxPdfSegments(runs) {
+	var out = [];
+	(Array.isArray(runs) ? runs : []).forEach(function(run) {
+		if (!run || typeof run !== 'object') { return; }
+		var text = (run.t !== undefined && run.t !== null) ? String(run.t) : '';
+		if (!text) { return; }
+		var font = run.b && run.i ? 'boldItalic' : run.b ? 'bold' : run.i ? 'italic' : 'regular';
+		var last = out.length ? out[out.length - 1] : null;
+		if (last && last.font === font) { last.text += text; }
+		else { out.push({ text: text, font: font }); }
+	});
+	return out;
+}
+
+// Greedy word wrap over styled segments. measure(text, fontKey) returns the
+// width at the caller's chosen size. Returns lines of {text,font} segments
+// (trailing spaces trimmed); explicit newlines in the text break lines, and
+// a word wider than the line is hard-broken by characters.
+function officeDocxPdfWrapLines(segments, maxW, measure) {
+	var lines = [];
+	var cur = [];
+	var curW = 0;
+	var flush = function() {
+		if (!cur.length) { return; }
+		var lastSeg = cur[cur.length - 1];
+		lastSeg.text = lastSeg.text.replace(/ +$/, '');
+		if (lastSeg.text) { lines.push(cur); }
+		cur = [];
+		curW = 0;
+	};
+	var pushText = function(word, font) {
+		var sep = cur.length ? measure(' ', font) : 0;
+		var w = measure(word, font);
+		if (cur.length && curW + sep + w > maxW) {
+			flush();
+			sep = 0;
+		}
+		if (!cur.length && w > maxW) {
+			var rest = word;
+			while (rest.length > 1 && measure(rest, font) > maxW) {
+				var cut = 1;
+				while (cut < rest.length && measure(rest.slice(0, cut + 1), font) <= maxW) { cut++; }
+				lines.push([{ text: rest.slice(0, cut), font: font }]);
+				rest = rest.slice(cut);
+			}
+			if (rest) {
+				cur = [{ text: rest, font: font }];
+				curW = measure(rest, font);
+			}
+			return;
+		}
+		var piece = (cur.length && sep) ? ' ' + word : word;
+		var lastSeg2 = cur.length ? cur[cur.length - 1] : null;
+		if (lastSeg2 && lastSeg2.font === font) {
+			lastSeg2.text += piece;
+		}
+		else {
+			cur.push({ text: piece, font: font });
+		}
+		curW += (cur.length === 1 && !sep ? 0 : sep) + w;
+		if (cur.length === 1 && cur[0].text === piece) { curW = w; }
+	};
+	(segments || []).forEach(function(seg) {
+		var parts = String(seg.text || '').split('\n');
+		parts.forEach(function(part, pi) {
+			if (pi > 0) { flush(); }
+			String(part).split(' ').forEach(function(word) {
+				if (word) { pushText(word, seg.font); }
+			});
+		});
+	});
+	flush();
+	return lines;
+}
+
 function officeDocxEmptyParaBlock() {
 	return { type: 'p', runs: [] };
 }
