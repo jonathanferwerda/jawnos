@@ -150,50 +150,82 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
 			</g>
-			<%# The suit: a dark jacket with notched lapels and matching trousers. %>
+			<%# The suit: a dark jacket, a white shirt and a tie, open below the mouth. %>
 			<g data-outfit="suit" style="display:none">
-				<path d="M 56 158 C 46 176 48 200 64 208 L 136 208 C 152 200 154 176 144 158 Z"
+				<path d="M 34 166 C 24 190 30 216 52 228 L 82 228 L 80 196 L 70 178 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 78 158 L 80 232 M 122 158 L 120 232"
-				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linecap="round"/>
-				<path d="M 92 148 L 99 130 L 108 148 Z M 108 148 L 115 130 L 92 158 Z"
+				<path d="M 166 166 C 176 190 170 216 148 228 L 118 228 L 120 196 L 130 178 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 80 178 L 120 178 L 120 212 L 100 203 L 80 212 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 95 185 L 105 185 L 108 219 L 100 227 L 92 219 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 80 196 L 70 178 M 120 196 L 130 178"
+				      fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="1.5" stroke-linecap="round"/>
+				<circle cx="92" cy="222" r="1.7" fill="var(--thejawn-yellow, #fbea00)"/>
+				<circle cx="108" cy="222" r="1.7" fill="var(--thejawn-yellow, #fbea00)"/>
 			</g>
-			<%# Jeans: denim trousers with a seam down each leg. %>
+			<%# Jeans: a waistband and two denim legs, below the mouth. %>
 			<g data-outfit="jeans" style="display:none">
-				<path d="M 76 170 C 84 190 94 196 106 190 L 116 170 C 128 180 130 200 122 206 L 124 234 C 114 228 100 224 90 218 L 88 234 C 80 228 72 220 78 214 Z"
+				<path d="M 58 181 Q 100 175 142 181 L 142 192 Q 100 186 58 192 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 86 170 L 88 200 M 112 170 L 110 200"
+				<path d="M 60 190 L 96 190 L 94 235 L 64 235 Z M 104 190 L 140 190 L 134 235 L 106 235 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 100 190 L 100 207 M 96 190 Q 100 200 104 190"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+				<path d="M 68 193 Q 76 198 84 195 M 132 193 Q 124 198 116 195"
+				      fill="none" stroke="var(--thejawn-yellow, #fbea00)" stroke-width="1.5" stroke-dasharray="3 2" stroke-linecap="round"/>
 			</g>
-			<%# The leather jacket: a dark jacket over the torso, no trousers. %>
+			<%# The leather jacket: dark panels with side collars, a zip and a belt. %>
 			<g data-outfit="leather_jacket" style="display:none">
-				<path d="M 44 150 C 34 172 36 196 52 204 L 148 204 C 164 196 166 172 156 150 Z"
+				<path d="M 36 168 C 28 190 34 214 54 224 L 84 224 L 82 196 L 74 180 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 76 150 L 82 132 L 124 132 L 130 150 Z"
+				<path d="M 164 168 C 172 190 166 214 146 224 L 116 224 L 118 196 L 126 180 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 74 180 L 54 167 L 72 173 L 72 185 Z M 126 180 L 146 167 L 128 173 L 128 185 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+				<path d="M 100 184 L 100 224" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="2.5" stroke-linecap="round"/>
+				<circle cx="100" cy="187" r="2.6" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+				<path d="M 62 214 Q 100 208 138 214 L 138 222 Q 100 216 62 222 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
-			<%# The top hat: a tall crown, a wide flat brim and a band. %>
+			<%# The top hat: a tall crown, a wide brim and a yellow band. %>
 			<g data-outfit="top_hat" style="display:none">
-				<path d="M 72 52 Q 93 30 114 52 L 118 66 C 114 68 72 68 68 66 Z"
+				<path d="M 62 54 Q 100 46 138 54 Q 146 60 138 64 Q 100 58 62 64 Q 54 60 62 54 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<ellipse cx="93" cy="66" rx="28" ry="7"
-				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
-				<rect x="86" y="66" width="14" height="4" fill="var(--thejawn-yellow, #fbea00)"/>
+				<path d="M 82 54 C 82 30 86 12 100 8 C 114 12 118 30 118 54 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 46 Q 100 42 118 46 L 118 54 Q 100 50 82 54 Z"
+				      fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
 			</g>
-			<%# The ball cap: a rounded crown, a curved brim and a button on top. %>
+			<%# The cowboy hat: a wide curled brim and a pinched crown. %>
+			<g data-outfit="cowboy_hat" style="display:none">
+				<path d="M 48 58 Q 70 44 100 44 Q 130 44 152 58 Q 162 66 150 72 Q 140 66 130 64 Q 116 60 100 60 Q 84 60 70 64 Q 60 66 50 72 Q 38 66 48 58 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 52 C 82 34 86 18 100 12 C 114 18 118 34 118 52 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 82 44 Q 100 40 118 44 L 118 52 Q 100 48 82 52 Z"
+				      fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+				<rect x="97" y="44" width="6" height="6" rx="1" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="1.5"/>
+			</g>
+			<%# The ball cap: a rounded dome, a forward brim and a button. %>
 			<g data-outfit="ballcap" style="display:none">
-				<path d="M 66 56 C 86 26 122 24 142 52 L 138 66 C 110 50 76 50 68 64 Z"
+				<path d="M 66 60 C 68 34 86 22 108 24 C 130 26 146 40 148 58 L 144 64 C 126 50 100 46 78 58 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 142 52 Q 168 64 150 82" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="5" stroke-linecap="round"/>
-				<circle cx="93" cy="34" r="5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path d="M 144 58 Q 176 66 164 80 Q 150 72 138 66 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<circle cx="106" cy="26" r="4.5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path d="M 108 24 Q 104 44 100 62" fill="none" stroke="var(--thejawn-ink)" stroke-width="1.5" opacity="0.6"/>
 			</g>
 			<%# The toque: a knit beanie with a folded cuff and a pom. %>
 			<g data-outfit="toque" style="display:none">
-				<path d="M 70 52 Q 93 30 116 52 L 118 66 C 114 68 72 68 68 66 Z"
+				<path d="M 68 62 C 66 36 84 22 104 22 C 124 22 142 36 140 62 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 70 66 Q 93 74 116 66" fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
-				<circle cx="93" cy="30" r="5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path d="M 66 60 Q 104 72 142 60 L 142 70 Q 104 82 66 70 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 84 30 L 82 60 M 96 26 L 95 58 M 112 26 L 113 58 M 124 30 L 126 60"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="1.3" opacity="0.5"/>
+				<circle cx="104" cy="18" r="6" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
 			</g>
 		</g>
 
@@ -204,21 +236,20 @@
 				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
-			<%# Glasses: thin wire frames over the eyes. %>
+			<%# Glasses: thin wire frames centred on the eyes. %>
 			<g data-accessory="glasses" style="display:none">
-				<path d="M 72 106 Q 86 100 100 106 M 72 106 L 70 112 M 100 106 L 102 112"
+				<circle cx="86" cy="103" r="8.5" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<circle cx="104" cy="103" r="8.5" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<path d="M 94.5 103 L 95.5 103 M 77.5 103 L 71 99 M 112.5 103 L 119 99"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
-				<circle cx="79" cy="104" r="7" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
-				<circle cx="111" cy="104" r="7" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
-				<path d="M 86 104 L 104 104" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
 			</g>
-			<%# Sunglasses: dark lenses over the eyes. %>
+			<%# Sunglasses: dark lenses centred on the eyes. %>
 			<g data-accessory="sunglasses" style="display:none">
-				<path d="M 72 106 Q 86 100 100 106 M 72 106 L 70 112 M 100 106 L 102 112"
+				<ellipse cx="86" cy="103" rx="9" ry="10" fill="var(--thejawn-ink)"/>
+				<ellipse cx="104" cy="103" rx="9" ry="10" fill="var(--thejawn-ink)"/>
+				<path d="M 77 103 L 71 99 M 113 103 L 119 99"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linecap="round"/>
-				<rect x="72" y="98" width="12" height="12" fill="var(--thejawn-ink)"/>
-				<rect x="106" y="98" width="12" height="12" fill="var(--thejawn-ink)"/>
-				<path d="M 84 104 L 106 104" fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
+				<path d="M 81 99 L 84 96" fill="none" stroke="var(--thejawn-white, #fff)" stroke-width="1.5" opacity="0.45" stroke-linecap="round"/>
 			</g>
 		</g>
 	</g>

@@ -86,10 +86,17 @@ var THEJAWN_FACE_PRESETS = {
    day number alone, so every surface showing him on the same day agrees and
    tomorrow is a different coat without any state being stored. The doctor
    is in the pool but no longer the everyday default — Health's Now portrait
-   still asks for him by name, because there he is with the patient. Hats and
-   glasses are drawn on top of the J, while suits, jeans and jackets dress the
-   body beneath. */
-var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque'];
+   still asks for him by name, because there he is with the patient. Hats are
+   drawn on top of the J, while suits, jeans and jackets dress the body
+   beneath. */
+var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque', 'cowboy_hat'];
+
+/* Accessories that belong to one outfit rather than every day. The apply step
+   shows these until a caller passes an accessory list of its own. */
+var THEJAWN_OUTFIT_ACCESSORIES = {
+	suit: ['glasses'],
+	leather_jacket: ['sunglasses']
+};
 
 function thejawnOutfitForDay(dayIndex) {
 	var n = Number(dayIndex);
@@ -294,6 +301,9 @@ function thejawnFaceApply(svg, params, opts) {
 	}
 
 	var accessories = opts.accessories || params.accessories || [];
+	if (!accessories.length && THEJAWN_OUTFIT_ACCESSORIES[outfit]) {
+		accessories = THEJAWN_OUTFIT_ACCESSORIES[outfit];
+	}
 	var props = svg.querySelectorAll ? svg.querySelectorAll('[data-accessory]') : [];
 	for (var a = 0; a < props.length; a++) {
 		var name = props[a].getAttribute('data-accessory');

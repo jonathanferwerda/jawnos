@@ -4,7 +4,7 @@
 #             the principal-only house grounding line (clock, clothesline
 #             place on a fresh continent fix, the ledger's top app, the next
 #             non-private appointment, the watch's steps) riding after the
-#             persona block and mirror on both prose seams, the five-outfit
+#             persona block and mirror on both prose seams, the twelve-outfit
 #             daily wardrobe, and the Guide pill stage becoming his room
 #             (the screensaver house scene) with the large Jawn in it.
 
@@ -82,11 +82,12 @@ like($managerep, qr/the_jawn_persona\(\{\}\)/, 'the shell resolves the persona f
 like($face_js, qr/THEJAWN_OUTFITS/, 'the wardrobe pool is declared');
 like($face_js, qr/^function thejawnOutfitForDay\s*\(/m, 'the day rotation is a top-level function');
 like($face_js, qr/^function thejawnOutfitToday\s*\(/m, 'today outfit helper exists');
-for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque)) {
+for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque cowboy_hat)) {
 	like($face_ep, qr/data-outfit="\Q$outfit\E"/, "the rig carries the $outfit outfit");
 }
 like($face_ep, qr/data-accessory="glasses"/, 'the rig carries the glasses accessory');
 like($face_ep, qr/data-accessory="sunglasses"/, 'the rig carries the sunglasses accessory');
+like($face_js, qr/THEJAWN_OUTFIT_ACCESSORIES\[outfit\]/, 'the apply step wears an outfit\'s accessory');
 like($companion, qr/thejawnOutfitForDay\(thejawnDayIndex\(\)\)/, 'the desktop companion wears the day outfit');
 like($editorjs, qr/thejawnOutfitToday\(\)/, 'the Guide faces wear the day outfit');
 like($editorjs, qr/#health_guide_room_face svg/, 'the room face is mounted by the editor');
@@ -133,7 +134,7 @@ eq(sandbox.thejawnOutfitForDay(1), 'sweater', 'day 1 is the sweater');
 eq(sandbox.thejawnOutfitForDay(2), 'doctor', 'day 2 is the doctor');
 eq(sandbox.thejawnOutfitForDay(3), 'cap', 'day 3 is the cap');
 eq(sandbox.thejawnOutfitForDay(4), 'scarf', 'day 4 is the scarf');
-eq(sandbox.thejawnOutfitForDay(-1), 'toque', 'a negative day wraps from the end');
+eq(sandbox.thejawnOutfitForDay(-1), 'cowboy_hat', 'a negative day wraps from the end');
 eq(sandbox.thejawnOutfitForDay('junk'), 'plain', 'a junk day falls back to plain');
 check(sandbox.THEJAWN_OUTFITS.indexOf(sandbox.thejawnOutfitToday()) >= 0, 'today outfit is in the pool');
 eq(sandbox.thejawnOutfitForDay(5), 'suit', 'day 5 is the suit');
@@ -142,7 +143,10 @@ eq(sandbox.thejawnOutfitForDay(7), 'leather_jacket', 'day 7 is the leather jacke
 eq(sandbox.thejawnOutfitForDay(8), 'top_hat', 'day 8 is the top hat');
 eq(sandbox.thejawnOutfitForDay(9), 'ballcap', 'day 9 is the ball cap');
 eq(sandbox.thejawnOutfitForDay(10), 'toque', 'day 10 is the toque');
-eq(sandbox.thejawnOutfitForDay(11), 'plain', 'day 11 wraps to plain');
+eq(sandbox.thejawnOutfitForDay(11), 'cowboy_hat', 'day 11 is the cowboy hat');
+eq(sandbox.thejawnOutfitForDay(12), 'plain', 'day 12 wraps to plain');
+check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.suit.indexOf('glasses') >= 0, 'the suit wears glasses');
+check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.leather_jacket.indexOf('sunglasses') >= 0, 'the leather jacket wears sunglasses');
 
 /* the greeting is composed from the persona record */
 function greet(state) { return sandbox.thejawnGreetingLine(state); }
