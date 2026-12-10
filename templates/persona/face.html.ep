@@ -97,27 +97,59 @@
 			</g>
 		</g>
 
-		<%# 4. The doctor outfit first: coat, head mirror, stethoscope. Each
-		    outfit is a group keyed by data-outfit, so a new one is another
-		    group and the body/eyes/mouth need no change. %>
-		<g id="thejawn-outfit" data-outfit="doctor">
-			<%# The open coat, white panels either side of the mouth. %>
-			<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
-			      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-			<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
-			      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-			<path d="M 80 180 L 92 206 M 120 180 L 108 206"
-			      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
-			<%# The head mirror: a strap across the brow and the mirror on the left. %>
-			<path d="M 50 50 C 84 32 130 30 160 44"
-			      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="8" stroke-linecap="round"/>
-			<circle cx="66" cy="53" r="17" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2"/>
-			<circle cx="66" cy="53" r="6" fill="var(--thejawn-yellow, #fbea00)"
-			        stroke="var(--thejawn-ink)" stroke-width="2"/>
-			<%# The stethoscope, a tube over the coat and its chest piece. %>
-			<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
-			      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
-			<circle cx="144" cy="197" r="8" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+		<%# 4. The wardrobe, one outfit a day (persona_face.js THEJAWN_OUTFITS
+		    and thejawnOutfitForDay pick the day's). Each outfit is a group
+		    keyed by data-outfit, so a new one is another group and the
+		    body/eyes/mouth need no change. The doctor renders first and
+		    visible because he is the static default; the rig re-dresses him
+		    on mount. %>
+		<g id="thejawn-outfit">
+			<%# Plain: just the J, bare. An empty group is the outfit. %>
+			<g data-outfit="plain" style="display:none"></g>
+			<%# The sweater: the coat's panels in the accent colour, a collar
+			    band, no instruments. %>
+			<g data-outfit="sweater" style="display:none">
+				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 72 168 C 92 156 112 156 130 166 L 128 180 C 110 171 92 171 74 180 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			<%# The doctor: coat, head mirror, stethoscope. %>
+			<g data-outfit="doctor">
+				<path d="M 34 166 C 22 196 34 228 64 235 L 88 235 C 75 219 73 198 80 180 C 65 187 47 181 34 166 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 166 166 C 178 196 166 228 136 235 L 112 235 C 125 219 127 198 120 180 C 135 187 153 181 166 166 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 80 180 L 92 206 M 120 180 L 108 206"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
+				<path d="M 50 50 C 84 32 130 30 160 44"
+				      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="8" stroke-linecap="round"/>
+				<circle cx="66" cy="53" r="17" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<circle cx="66" cy="53" r="6" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="2"/>
+				<path d="M 130 124 C 116 140 118 162 128 178 C 134 186 138 190 142 194"
+				      fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="4" stroke-linecap="round"/>
+				<circle cx="144" cy="197" r="8" fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+			</g>
+			<%# The cap: a crown over the hook of the J and a brim. %>
+			<g data-outfit="cap" style="display:none">
+				<path d="M 60 54 C 82 24 130 20 162 42 L 158 54 C 128 36 92 38 64 62 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<ellipse cx="172" cy="52" rx="30" ry="9" transform="rotate(-10 172 52)"
+				         fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<circle cx="112" cy="30" r="6" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="2"/>
+			</g>
+			<%# The scarf: a band at the neck and a tail down the front. %>
+			<g data-outfit="scarf" style="display:none">
+				<path d="M 52 158 C 88 146 128 146 162 160 L 160 180 C 126 168 86 168 56 178 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 138 170 L 162 174 L 168 218 L 144 212 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+			</g>
 		</g>
 
 		<%# 5. Optional accessories. persona_face.js shows a group when its name

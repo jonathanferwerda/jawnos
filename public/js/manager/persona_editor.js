@@ -35,13 +35,22 @@ function personaEditorNote(text) {
 }
 
 function personaEditorFace(mood) {
-	var svg = document.querySelector('#health_guide_face svg');
-	if (!svg || typeof thejawnFaceMount !== 'function') { return; }
+	if (typeof thejawnFaceMount !== 'function') { return; }
 	mood = mood || 'calm';
-	if (!svg.__thejawnFace) {
-		thejawnFaceMount(svg, { mood: mood, outfit: 'doctor' });
-	} else if (svg.__thejawnFace.setMood) {
-		svg.__thejawnFace.setMood(mood);
+	/* Both Guide faces wear the day's outfit (persona_face.js rotation):
+	   the small portrait in the panel and the large one standing in his
+	   room on the stage. The Now portrait keeps the doctor — he is with
+	   the patient there. */
+	var outfit = (typeof thejawnOutfitToday === 'function') ? thejawnOutfitToday() : 'doctor';
+	var svgs = ['#health_guide_face svg', '#health_guide_room_face svg'];
+	for (var i = 0; i < svgs.length; i++) {
+		var svg = document.querySelector(svgs[i]);
+		if (!svg) { continue; }
+		if (!svg.__thejawnFace) {
+			thejawnFaceMount(svg, { mood: mood, outfit: outfit });
+		} else if (svg.__thejawnFace.setMood) {
+			svg.__thejawnFace.setMood(mood);
+		}
 	}
 }
 
@@ -136,6 +145,7 @@ function personaEditorWords(state) {
 	if (state.mood) {
 		$('#health_guide_mood').text(state.mood);
 		$('#health_guide_face').attr('data-mood', state.mood);
+		$('#health_guide_room_face').attr('data-mood', state.mood);
 		personaEditorFace(state.mood);
 	}
 	var doing = state.doing || persona.self_description || '';

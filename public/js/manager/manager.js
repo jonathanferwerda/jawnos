@@ -719,7 +719,25 @@ function assistantOpenPanel(panel) {
 	if (!panel || !panel.length) { return $(); }
 	if (!panel.data('greeted')) {
 		panel.data('greeted', 1);
-		assistantChatAdd(panel, 'guide', "Hello — I'm the Guide's associate. Ask me something, or drag my button: onto a picture and I'll look, onto an icon or a control and I'll explain it.");
+		// His greeting, in his own voice: composed from the persona the shell
+		// shipped with him (thejawn_companion.js thejawnGreetingLine) — name,
+		// today's agenda line, the hour and the house mood. The stock hello
+		// is only the fallback for a panel that arrived without it.
+		var greeting = "Hello — I'm the Guide's associate. Ask me something, or drag my button: onto a picture and I'll look, onto an icon or a control and I'll explain it.";
+		if (typeof thejawnGreetingLine == 'function') {
+			var agenda = [];
+			try { agenda = JSON.parse(panel.find('.thejawn_persona_agenda').first().text() || '[]') || []; } catch (e) { agenda = []; }
+			var now = new Date();
+			greeting = thejawnGreetingLine({
+				name: panel.find('.thejawn_persona_name').first().text() || 'Jawn',
+				selfDescription: panel.find('.thejawn_persona_self').first().text() || '',
+				agenda: agenda,
+				mood: ($('#thejawn_companion').attr('data-mood') || 'calm'),
+				hour: now.getHours(),
+				daySeed: (typeof thejawnDayIndex == 'function') ? thejawnDayIndex(now) : Math.floor(now.getTime() / 86400000)
+			});
+		}
+		assistantChatAdd(panel, 'guide', greeting);
 	}
 	if (!panel.is(':visible')) {
 		// measure behind visibility, not display: none - a hidden element has no

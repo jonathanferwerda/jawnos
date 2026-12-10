@@ -189,6 +189,10 @@ sub action_34687 {
 	# principal only.
 	my $mirror = eval { &subs::the_jawn_mirror({ relation => $relation }) };
 	$system .= $mirror . "\n" if defined $mirror && length $mirror;
+	# The house ground, as on the action prompt: one bounded principal-only
+	# line from the clock, place, ledger, next appointment and watch steps.
+	my $ground = eval { &subs::the_jawn_grounding_words($relation) };
+	$system .= $ground . "\n" if defined $ground && length $ground;
 	# The learning loop: earlier answers that worked for this topic or question are
 	# appended last and bounded, so they teach style and facts without crowding out
 	# the topic material above them.

@@ -130,6 +130,16 @@
 			<div class="assistant_staged_list" style="flex:1;overflow-y:auto;padding:8px 10px;box-sizing:border-box;"></div>
 		</div>
 		<span class="assistant_model" style="display:none;"><%= &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) %></span>
+		<%# The persona the greeting speaks in (thejawn_companion.js
+		    thejawnGreetingLine): name, self line and agenda, shipped with the
+		    panel so a first-open greeting is his words, never a stock hello. %>
+		<% my $assistant_persona = eval { &subs::the_jawn_persona({}) } || {}; %>
+		<% my $assistant_persona_name = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'name'} && length $assistant_persona->{'name'}) ? $assistant_persona->{'name'} : 'Jawn'; %>
+		<% my $assistant_persona_self = (ref $assistant_persona eq 'HASH' && defined $assistant_persona->{'self_description'} && !ref $assistant_persona->{'self_description'}) ? $assistant_persona->{'self_description'} : ''; %>
+		<% my $assistant_persona_agenda = (ref $assistant_persona eq 'HASH' && ref $assistant_persona->{'agenda'} eq 'ARRAY') ? encode_json($assistant_persona->{'agenda'}) : '[]'; $assistant_persona_agenda =~ s{<}{\\u003c}g; %>
+		<span class="thejawn_persona_name" style="display:none;"><%= $assistant_persona_name %></span>
+		<span class="thejawn_persona_self" style="display:none;"><%= $assistant_persona_self %></span>
+		<span class="thejawn_persona_agenda" style="display:none;"><%== $assistant_persona_agenda %></span>
 		<span class="assistant_trash_icon" style="display:none;"><%= &subs::icon_path('trash', '/icons/trash.png') %></span>
 	</div>
 <%# The draggable Jawn: Health's Guide pill turns him on (house-wide

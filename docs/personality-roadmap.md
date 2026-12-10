@@ -9,7 +9,8 @@ record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, 
 time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissal budget, and first
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
 read-only `scripts/persona_audit.pl` — and slice 6's draggable desktop companion, the face on the
-desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below. Still ahead:
+desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`). Still ahead:
 charter-enforcement fixtures for the remaining boundary cases, the human-handoff and dependency
 safeguards, and wiring the audit to the nightly schedule.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
@@ -402,6 +403,14 @@ persona change; the persona block is asserted after the action contract.
    click or Enter opens the existing Guide associate: same thread, same Converse microphone, same
    confirmation gates. No second chat, no second voice, no capability of his own — the honesty
    floor applies to the picture too.
+7. **His voice, his ground, his clothes, his room. — built.** The associate's stock greeting is
+   gone: the first line is composed from the persona record (name, agenda rotation, hour, mood).
+   A bounded principal-only grounding line (`TheJawnGrounding`) follows the persona block on the
+   action and plain-answer prompts — clock, clothesline place on a fresh continent fix, the week's
+   top Guide app from the ledger, the next non-private appointment, the watch's steps today. Five
+   outfits rotate by calendar day on the desktop companion and the Guide faces (Now keeps the
+   doctor), and the Guide pill's stage is his screensaver house room with the large Jawn in it,
+   the body outline resting hidden. Detail under the audit's slice-7 note (`t/778`).
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -484,6 +493,39 @@ surface in the Guide pill monitor from the same `guide_turn` rows (leak 5). (c) 
 projection for face/scene/prompt (leak 4). (d) Editor placeholders for agenda lines (leak 6).
 (e) Decide the canned-speech tint (leak 1) — a policy call, not a code call. (f) Exercise the
 voice surface deliberately before tuning its register (leak 7).
+
+### Slice 7 built on the audit (2026-12-10)
+
+Leak 2's greeting half is done: the associate no longer opens with the stock hello. Its first
+line is composed client-side from the persona the shell ships with the panel — name, today's
+agenda rotation, the hour, the house mood (`thejawnGreetingLine` in
+`public/js/manager/thejawn_companion.js`, pure and `t/778`-pinned) — so the greeting is his
+current doings in his register, changing day to day. The canned-speech tint (leak 1) and the
+monitor's rated fraction (leak 5) stay open.
+
+**What reaches him now, per source.** `TheJawnGrounding` (`lib/JawnOS/Domain/TheJawnGrounding.pm`)
+appends one bounded principal-only line after the persona block and mood words on the action
+prompt and the plain-answer prompt. The mapping it joins:
+
+| Source | Already reached him through | Grounding adds |
+|---|---|---|
+| Evaluations (`guide_turn` verdicts, lessons, action hints) | `guide_turn_lessons` / `guide_turn_action_hint` appended per turn; `persona_audit.pl` offline | The week's top window app, so he knows what you've been asking about without being told |
+| Appointments | On-demand tools (`find`, `recall`, `data`, records) and the clothesline's learned day | The next non-private appointment, reduced the Health way |
+| Previous conversations | Associate thread window (last 12 user exchanges), server recall, `guide_turn` archive | Nothing new — lessons already carry the rated-good wording; noted so it is not rebuilt |
+| Clothesline | Anticipatory rail, learned-day model, `clothesline_current_place` for the jawncode tick | Home/away word from the same place answer, only on a fix fresher than 48h |
+| Watch movement | Measure rows on the person's app (`{steps, speed}` in `measures`) feeding `measure walk` | Today's step total as one movement clause |
+| Continent | The fixes clothesline clusters into place; the weather home plate it measures against | Nothing direct — coordinates never enter a prompt; the place word is the whole of it |
+| Health feelings/prosody | `health_logic_projection` golden facts per surface; the mirror line (person reading) | Nothing — affect stays in its own projection, persona mood stays its own |
+
+**The wardrobe.** Five outfits (`plain`, `sweater`, `doctor`, `cap`, `scarf`) in
+`templates/persona/face.html.ep`, rotated by calendar day in `persona_face.js`
+(`thejawnOutfitForDay`): desktop companion and both Guide-pill faces wear the day's, the Now
+portrait keeps the doctor. No stored state — the day number is the state.
+
+**His room.** The Guide pill's stage no longer draws the body outline: a large Jawn stands in
+the cartoon screensaver's house scene rebuilt in static CSS (striped wallpaper, board floor,
+night window, lamp, rug, clothesline and watch props from the screensaver's own prop lists).
+The figure rests hidden, geometry intact, and returns on every other pill.
 
 ## Open questions
 

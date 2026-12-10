@@ -913,6 +913,13 @@ function healthShowPill(pill) {
 		.filter('[data-pill="' + pill + '"]').addClass('health_pill_on');
 	$('#health_now, #health_history, #health_designate, #health_wardrobe, #health_appointments, #health_mood, #health_guide').attr('hidden', 'hidden');
 	$('#health_' + pill).removeAttr('hidden');
+	// The Guide pill's stage is his room, not the body outline: the figure
+	// rests (hidden, not un-drawn, so its geometry survives) and the large
+	// face stands in the screensaver house scene instead.
+	var guideStage = (pill === 'guide');
+	$('#health_body, #health .health_scene, #health .health_view_chips, #health_zone_hint').css('visibility', guideStage ? 'hidden' : '');
+	if (guideStage) { $('#health_guide_room').removeAttr('hidden'); }
+	else { $('#health_guide_room').attr('hidden', 'hidden'); }
 	if (typeof healthPillChanged === 'function') { healthPillChanged(pill); }
 	if (pill === 'history') { healthRenderHistory(); }
 	if (pill === 'designate') { healthRenderDesignate(); }

@@ -64,6 +64,47 @@ function thejawnCompanionMoved(from, to, threshold) {
 	return Math.sqrt(dx * dx + dy * dy) > limit;
 }
 
+/* His greeting, in his own voice: built from the persona record the manager
+   shell ships with the panel (name, self description, agenda), the day's
+   rotation through that agenda, the hour and the house mood. Deterministic
+   for a fixed state — the same morning opens the same way — and the agenda
+   line changes day to day, so the first words are his current doings, not a
+   stock hello. Pure: a test drives it in a node sandbox. */
+function thejawnGreetingLine(state) {
+	state = state || {};
+	var name = String(state.name || 'Jawn').replace(/^\s+|\s+$/g, '') || 'Jawn';
+	var agenda = [];
+	if (typeof Array !== 'undefined' && Array.isArray && Array.isArray(state.agenda)) {
+		for (var i = 0; i < state.agenda.length; i++) {
+			var line = String(state.agenda[i] == null ? '' : state.agenda[i]).replace(/^\s+|\s+$/g, '');
+			if (line) { agenda.push(line); }
+		}
+	}
+	var seed = thejawnCompanionNum(state.daySeed, 0);
+	var doing = agenda.length ? agenda[Math.abs(Math.floor(seed)) % agenda.length]
+		: String(state.selfDescription || '').replace(/^\s+|\s+$/g, '');
+	var hour = thejawnCompanionNum(state.hour, 12);
+	var mood = String(state.mood || 'calm').toLowerCase();
+	var opener;
+	if (mood === 'tired' || hour < 5) { opener = 'Here, quietly — ' + name + ' here.'; }
+	else if (hour < 12) { opener = 'Morning — ' + name + ' here.'; }
+	else if (hour < 18) { opener = name + ' here.'; }
+	else { opener = 'Evening — ' + name + ' here.'; }
+	var text = opener;
+	if (doing) {
+		text += ' ' + doing.charAt(0).toUpperCase() + doing.slice(1);
+		if (!/[.!?]$/.test(doing)) { text += '.'; }
+	}
+	text += ' Drag my button onto a picture or a control and I will look at it with you.';
+	return text;
+}
+
+/* The calendar day number the outfit rotation and the agenda rotation share. */
+function thejawnDayIndex(date) {
+	var d = (date instanceof Date) ? date : new Date();
+	return Math.floor(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86400000);
+}
+
 function thejawnCompanionEl() {
 	return $('#thejawn_companion');
 }
@@ -116,7 +157,10 @@ function thejawnCompanionMountFace(el) {
 	thejawnCompanionHomeMood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
 	if (typeof thejawnFaceMount != 'function') { return; }
 	if (!svg.__thejawnFace) {
-		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood });
+		/* A different coat a day, shared with the Guide pill's faces: the
+		   calendar day alone decides, so every surface agrees. */
+		var outfit = (typeof thejawnOutfitForDay == 'function') ? thejawnOutfitForDay(thejawnDayIndex()) : undefined;
+		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood, outfit: outfit });
 	}
 }
 

@@ -82,6 +82,28 @@ var THEJAWN_FACE_PRESETS = {
 	}
 };
 
+/* The wardrobe he rotates through: one outfit a day, chosen by the calendar
+   day number alone, so every surface showing him on the same day agrees and
+   tomorrow is a different coat without any state being stored. The doctor
+   is in the pool but no longer the everyday default — Health's Now portrait
+   still asks for him by name, because there he is with the patient. */
+var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf'];
+
+function thejawnOutfitForDay(dayIndex) {
+	var n = Number(dayIndex);
+	if (!isFinite(n)) { return 'plain'; }
+	var i = Math.floor(n) % THEJAWN_OUTFITS.length;
+	if (i < 0) { i += THEJAWN_OUTFITS.length; }
+	return THEJAWN_OUTFITS[i];
+}
+
+/* Today's outfit, from the reader's own calendar day. */
+function thejawnOutfitToday() {
+	var now = new Date();
+	var day = Math.floor(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()) / 86400000);
+	return thejawnOutfitForDay(day);
+}
+
 function thejawnFaceClamp(value, low, high) {
 	var n = Number(value);
 	if (!isFinite(n)) { return low; }

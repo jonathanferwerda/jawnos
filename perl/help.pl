@@ -4207,6 +4207,11 @@ TXT
 	# empty for every relation but the principal.
 	my $mirror = eval { &subs::the_jawn_mirror({ relation => $relation }) };
 	$prompt .= "\n" . $mirror if defined $mirror && length $mirror;
+	# The house ground rides last of the persona lines: clock, clothesline
+	# place, the week's ledger, the next appointment and the watch's steps.
+	# One bounded line, principal only, absent whenever a source has nothing.
+	my $ground = eval { &subs::the_jawn_grounding_words($relation) };
+	$prompt .= "\n" . $ground if defined $ground && length $ground;
 	return $prompt;
 }
 

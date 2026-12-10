@@ -225,6 +225,10 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_pers
 # The persona's bounded mood: pure transition functions plus the one settings
 # row the Guide events feed. The voice setting reads the mapped profile.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawnMood' for qw(the_jawn_mood_neutral the_jawn_mood_normalize the_jawn_mood_decay the_jawn_mood_step the_jawn_mood_name the_jawn_mood_voice_for the_jawn_mood_words_for the_jawn_mood_hour_bias the_jawn_mood_read the_jawn_mood_write the_jawn_mood_event the_jawn_mood_voice the_jawn_mood_words);
+# The persona's house ground: one bounded, principal-only line from the
+# clock, the clothesline place, the Guide ledger, the next appointment and
+# the watch's steps. Pure composer plus guarded readers.
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::TheJawnGrounding' for qw(the_jawn_grounding_words the_jawn_grounding_words_for);
 
 # The bounded Datalog evaluator: pure join, stratified negation and fixpoint
 # over closed ground terms. It reads a source with the jawncode reader; it

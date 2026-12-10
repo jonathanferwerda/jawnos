@@ -87,6 +87,68 @@
 	overflow: hidden;
 	border-radius: 10px;
 }
+/* The Guide pill's stage: his room, from the cartoon screensaver's house
+   scene (public/js/screensaver.js) — striped wallpaper, board floor, a
+   night window with its moon, the rug. Static CSS, no canvas: he stands in
+   it large while the body outline rests. */
+#health .health_guide_room {
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	background:
+		repeating-linear-gradient(90deg, rgba(180,160,130,0.20) 0 26px, rgba(255,255,255,0.13) 26px 52px),
+		linear-gradient(#d9cdb6 0%, #d9cdb6 72%, #9c6d3f 72%, #6d4728 100%);
+}
+#health .health_guide_room[hidden] { display: none; }
+#health .health_guide_window {
+	position: absolute;
+	left: 8%; top: 10%;
+	width: 26%; height: 34%;
+	background: linear-gradient(#122245, #35558a);
+	border: 5px solid #f7f1e4;
+	box-sizing: border-box;
+}
+#health .health_guide_window::before {
+	content: "";
+	position: absolute;
+	right: 18%; top: 16%;
+	width: 14px; height: 14px;
+	border-radius: 50%;
+	background: #ffe9a6;
+}
+#health .health_guide_window::after {
+	content: "";
+	position: absolute;
+	left: 50%; top: 0; bottom: 0;
+	width: 4px;
+	background: #f7f1e4;
+}
+#health .health_guide_lamp {
+	position: absolute;
+	right: 10%; top: 12%;
+	width: 13%; aspect-ratio: 1;
+	border-radius: 50%;
+	background: radial-gradient(circle, rgba(255,230,150,0.85) 0%, rgba(255,230,150,0.25) 45%, rgba(255,230,150,0) 70%);
+}
+#health .health_guide_prop { position: absolute; width: 44px; height: 44px; object-fit: contain; opacity: 0.92; }
+#health .health_guide_prop_left { left: 5%; bottom: 9%; }
+#health .health_guide_prop_right { right: 5%; bottom: 9%; }
+#health .health_guide_rug {
+	position: absolute;
+	left: 50%; bottom: 3%;
+	transform: translateX(-50%);
+	width: 62%; height: 12%;
+	border-radius: 50%;
+	background: rgba(150,70,60,0.5);
+}
+#health .health_guide_room_face {
+	position: absolute;
+	left: 50%; bottom: 4%;
+	transform: translateX(-50%);
+	height: 88%;
+	aspect-ratio: 200 / 240;
+}
+#health .health_guide_room_face svg { display: block; width: 100%; height: 100%; }
 /* The scene is a mood, not a picture per feeling: a gradient and drifting
    motes that interpolate between a bright day and a dark wood. */
 #health .health_scene {
@@ -297,6 +359,16 @@
 	<div class="health_stage">
 		<div class="health_scene" data-mood="calm"></div>
 		<svg id="health_body" viewBox="0 0 220 460" preserveAspectRatio="xMidYMid meet" aria-label="<%= &subs::ui('Body') %>"></svg>
+		<div id="health_guide_room" class="health_guide_room" hidden>
+			<div class="health_guide_window"></div>
+			<div class="health_guide_lamp"></div>
+			<img class="health_guide_prop health_guide_prop_left" src="<%= &subs::icon_for('/images/decipherable/clothesline.png') %>" alt="">
+			<img class="health_guide_prop health_guide_prop_right" src="<%= &subs::icon_for('/images/decipherable/watch.png') %>" alt="">
+			<div class="health_guide_rug"></div>
+			<div id="health_guide_room_face" class="health_guide_room_face" data-mood="calm">
+				<%= include 'persona/face' %>
+			</div>
+		</div>
 		<div class="health_view_chips">
 			<button type="button" class="health_chip health_chip_on" data-view="front"><%= &subs::ui('Front') %></button>
 			<button type="button" class="health_chip" data-view="back"><%= &subs::ui('Back') %></button>
