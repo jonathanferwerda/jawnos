@@ -3818,12 +3818,16 @@ pub fn transport_content_end(
 /// at and this loops it as fast as the mix renders. The last, partial block
 /// is rendered at its own length. Returns the frames handed to `sink`; a
 /// render or sink error stops the bounce and the frames already sunk stay
-/// sunk, so a streaming writer's file is a valid prefix of the song.
+/// sunk, so a streaming writer's file is a valid prefix of the song. When
+/// `cancel` is given it is checked between blocks: once set, the render
+/// stops before the next block and returns the error `cancelled`, leaving
+/// the sunk prefix as the render's result so far.
 pub fn render_transport_offline(
     source: &mut TransportSource,
     rate: u32,
     period: usize,
     frames: u64,
+    cancel: Option<&AtomicBool>,
     sink: &mut dyn FnMut(&[f32]) -> Result<(), String>,
 ) -> Result<u64, String> {
     if period == 0 {
@@ -3833,6 +3837,11 @@ pub fn render_transport_offline(
     let mut out = vec![0.0f32; period.saturating_mul(2)];
     let mut done: u64 = 0;
     while done < frames {
+        if let Some(flag) = cancel {
+            if flag.load(Ordering::Relaxed) {
+                return Err("cancelled".to_string());
+            }
+        }
         let take = (frames - done).min(period as u64) as usize;
         let block = &mut out[..take.saturating_mul(2)];
         source.block(block)?;
@@ -4924,6 +4933,7 @@ mod tests {
             8_000,
             4_000,
             6_000,
+            None,
             &mut |block| {
                 sunk.extend_from_slice(block);
                 Ok(())

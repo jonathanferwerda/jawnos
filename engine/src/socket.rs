@@ -1211,6 +1211,51 @@ fn listen_strip(object: &Object) -> Result<Option<usize>, String> {
     }
 }
 
+/// How many offline bounces may render at once. Each worker holds its
+/// song's decoded clips in memory, so the cap bounds that cost; a further
+/// `bounce` is refused before any thread or file exists.
+const MAX_BOUNCE_JOBS: usize = 4;
+
+/// One offline bounce job: the progress its worker publishes and the flag
+/// `bounce_abort` sets. The worker stops at the next block once the flag is
+/// set, closes its WAV, and marks the job cancelled.
+struct BounceJob {
+    state: Arc<Mutex<BounceJobState>>,
+    cancel: Arc<AtomicBool>,
+}
+
+/// A bounce job's published state. `Done` carries what the old synchronous
+/// bounce reply carried; `Cancelled` keeps the frames that reached the WAV.
+#[derive(Clone)]
+enum BounceJobState {
+    Running { frames: u64 },
+    Done { frames: u64, rate: u32, start: f64, duration: f64 },
+    Error { error: String },
+    Cancelled { frames: u64 },
+}
+
+impl BounceJobState {
+    fn running(&self) -> bool {
+        matches!(self, BounceJobState::Running { .. })
+    }
+}
+
+fn set_bounce_state(state: &Arc<Mutex<BounceJobState>>, next: BounceJobState) {
+    *state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+}
+
+/// The `job` a bounce command names: a whole, non-negative number.
+fn bounce_job_id(object: &Object) -> Option<u64> {
+    match get(object, "job") {
+        Some(Value::Num(value))
+            if value.is_finite() && *value >= 0.0 && value.fract() == 0.0 =>
+        {
+            Some(*value as u64)
+        }
+        _ => None,
+    }
+}
+
 struct Server {
     config: Config,
     /// The most recent take. It stays after the worker ends, so `status` can
@@ -1258,6 +1303,16 @@ struct Server {
     /// loop, so it runs beside a patch and says `off` until the first bind.
     gateway: Gateway,
     next_take: u64,
+    /// The offline bounce jobs in flight or finished but not yet reported.
+    /// A job's worker thread owns its render; this registry only carries the
+    /// progress each worker publishes and the cancel flag `bounce_abort`
+    /// sets. Terminal entries are dropped when `bounce_status` reports them
+    /// (once), and opportunistically on later bounce calls, so a job nobody
+    /// polls again does not leak its entry. The threads are detached: a
+    /// `quit` with jobs running kills them with the process, leaving any
+    /// partial WAV for the caller to remove.
+    bounce_jobs: HashMap<u64, BounceJob>,
+    next_bounce: u64,
     /// The plan the engine is running (the boot restore's, or a live `patch`'s)
     /// or the reason there is none, reported on every status line as `plan` or
     /// `plan_error` beside `machine`.
@@ -1386,6 +1441,8 @@ impl Server {
             wake,
             gateway: Gateway::off(capable),
             next_take: 1,
+            bounce_jobs: HashMap::new(),
+            next_bounce: 1,
             boot: BootPlan::Error("no audio plan file configured".to_string()),
             monitor: MonitorTap::new(),
             uplink,
@@ -1832,6 +1889,8 @@ impl Server {
             "patch" => Action::Reply(self.patch(&object)),
             "transport" => Action::Reply(self.transport_command(&object)),
             "bounce" => Action::Reply(self.bounce(&object)),
+            "bounce_status" => Action::Reply(self.bounce_status(&object)),
+            "bounce_abort" => Action::Reply(self.bounce_abort(&object)),
             "monitor" => Action::Reply(self.monitor_command(&object)),
             "synth" => Action::Reply(self.synth_command(&object)),
             "drums" => Action::Reply(self.drums_command(&object)),
@@ -5699,15 +5758,20 @@ fn listen(&mut self, object: &Object) -> String {
     /// file); a path naming one of the clips being rendered is refused, so
     /// a bounce can never overwrite its own source.
     ///
-    /// The reply is synchronous: this command renders the whole bounce on
-    /// the socket loop before answering, so no other command is served
-    /// meanwhile (a playing transport, on its own thread, is unaffected).
-    /// A caller must pass a timeout sized to the song, not the usual
-    /// status-probe timeout. Blocks stream to the WAV through
-    /// [`jawn_audio::WavWriter`], whose header is rewritten after every
-    /// block, so a bounce that fails or is cut still leaves a valid WAV of
-    /// the frames that reached the disk.
+    /// The reply is asynchronous: this command validates only the cheap
+    /// shape (an absolute `path`, a `song` object carrying content, numeric
+    /// `start`/`duration`), allocates a job id and spawns a worker thread
+    /// that builds the song and pumps the render, then answers at once with
+    /// the job number. Everything else the synchronous bounce refused --
+    /// the song's fields, a stream clip, a looped song with no duration --
+    /// surfaces as that job's `error` state through `bounce_status`, before
+    /// any file exists for those refusals. At most [`MAX_BOUNCE_JOBS`]
+    /// renders run at once; beyond that this refuses without spawning.
+    /// Blocks stream to the WAV through [`jawn_audio::WavWriter`], whose
+    /// header is rewritten after every block, so a bounce that fails or is
+    /// cut still leaves a valid WAV of the frames that reached the disk.
     fn bounce(&mut self, object: &Object) -> String {
+        self.reap_finished_bounces();
         let path = match get(object, "path") {
             Some(Value::Str(path)) if !path.is_empty() => path.clone(),
             _ => return error_line("bounce needs \"path\": an absolute WAV path"),
@@ -5754,35 +5818,219 @@ fn listen(&mut self, object: &Object) -> String {
                 )
             }
         };
-        // The song itself, parsed exactly as `transport start` parses it and
-        // refused by the same sentences, before any output file exists.
-        let bpm = match transport_bpm(song) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
+        if self
+            .bounce_jobs
+            .values()
+            .filter(|job| {
+                job.state
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                    .running()
+            })
+            .count()
+            >= MAX_BOUNCE_JOBS
+        {
+            return error_line("too many bounces are already running");
+        }
+        let job_id = self.next_bounce;
+        self.next_bounce = self.next_bounce.wrapping_add(1).max(1);
+        let period = if self.config.period > 0 {
+            self.config.period
+        } else {
+            1024
         };
-        let beats_per_bar = match transport_beats_per_bar(song) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
+        let state = Arc::new(Mutex::new(BounceJobState::Running { frames: 0 }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.bounce_jobs.insert(
+            job_id,
+            BounceJob {
+                state: Arc::clone(&state),
+                cancel: Arc::clone(&cancel),
+            },
+        );
+        let song_owned: Object = song.clone();
+        let thread_path = path.clone();
+        let worker = thread::Builder::new()
+            .name(format!("bounce-{job_id}"))
+            .spawn(move || {
+                Self::bounce_worker(
+                    song_owned,
+                    thread_path,
+                    rate,
+                    period,
+                    start_frames,
+                    duration_frames,
+                    state,
+                    cancel,
+                );
+            });
+        if let Err(error) = worker {
+            self.bounce_jobs.remove(&job_id);
+            return error_line(&format!("cannot start the bounce worker: {error}"));
+        }
+        format!(
+            "{{\"ok\":true,\"cmd\":\"bounce\",\"job\":{job_id},\"path\":\"{}\"}}",
+            jawn_audio::loopback::json_escape(&path)
+        )
+    }
+
+    /// Drop every registry entry whose worker has finished. A finished job
+    /// nobody polls is reaped here; one a caller is about to poll can be
+    /// reaped too, which is the contract: `bounce_status` reports a terminal
+    /// job once, promptly, and the entry is gone after that report.
+    fn reap_finished_bounces(&mut self) {
+        self.bounce_jobs.retain(|_, job| {
+            job.state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .running()
+        });
+    }
+
+    /// `{"cmd":"bounce_status","job":N}`: a job's progress or outcome. A
+    /// terminal job's state is returned once and its registry entry dropped
+    /// with the report; polling it again answers `no such bounce job`, as
+    /// does a job that never existed.
+    fn bounce_status(&mut self, object: &Object) -> String {
+        let Some(job_id) = bounce_job_id(object) else {
+            return error_line("bounce_status needs \"job\": a bounce job number");
         };
-        let gain = match transport_gain(song) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
+        let snapshot = {
+            let Some(job) = self.bounce_jobs.get(&job_id) else {
+                return error_line("no such bounce job");
+            };
+            job.state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone()
         };
-        let position = match transport_frames(song, "position", 0.0, rate) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
+        match snapshot {
+            BounceJobState::Running { frames } => {
+                self.reap_finished_bounces();
+                format!(
+                    "{{\"ok\":true,\"cmd\":\"bounce_status\",\"job\":{job_id},\"state\":\"running\",\"frames\":{frames}}}"
+                )
+            }
+            BounceJobState::Done {
+                frames,
+                rate,
+                start,
+                duration,
+            } => {
+                self.bounce_jobs.remove(&job_id);
+                format!(
+                    "{{\"ok\":true,\"cmd\":\"bounce_status\",\"job\":{job_id},\"state\":\"done\",\"frames\":{frames},\"rate\":{rate},\"channels\":2,\"start\":{start},\"duration\":{duration}}}"
+                )
+            }
+            BounceJobState::Error { error } => {
+                self.bounce_jobs.remove(&job_id);
+                format!(
+                    "{{\"ok\":true,\"cmd\":\"bounce_status\",\"job\":{job_id},\"state\":\"error\",\"error\":\"{}\"}}",
+                    jawn_audio::loopback::json_escape(&error)
+                )
+            }
+            BounceJobState::Cancelled { frames } => {
+                self.bounce_jobs.remove(&job_id);
+                format!(
+                    "{{\"ok\":true,\"cmd\":\"bounce_status\",\"job\":{job_id},\"state\":\"cancelled\",\"frames\":{frames},\"error\":\"cancelled\"}}"
+                )
+            }
+        }
+    }
+
+    /// `{"cmd":"bounce_abort","job":N}`: ask a running bounce to stop at its
+    /// next block. An unknown job is an error (`no such bounce job`); a
+    /// finished job answers ok, because aborting what already ended changes
+    /// nothing and its outcome is still reported once by `bounce_status`.
+    fn bounce_abort(&mut self, object: &Object) -> String {
+        let Some(job_id) = bounce_job_id(object) else {
+            return error_line("bounce_abort needs \"job\": a bounce job number");
         };
-        let loop_start = match transport_frames(song, "loop_start", 0.0, rate) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
+        let Some(job) = self.bounce_jobs.get(&job_id) else {
+            return error_line("no such bounce job");
         };
-        let loop_end = match transport_frames(song, "loop_end", 0.0, rate) {
-            Ok(value) => value,
-            Err(error) => return error_line(&error),
-        };
+        let running = job
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .running();
+        if running {
+            job.cancel.store(true, Ordering::Relaxed);
+        }
+        format!("{{\"ok\":true,\"cmd\":\"bounce_abort\",\"job\":{job_id}}}")
+    }
+
+    /// One bounce worker: render the job's song to its WAV on this thread
+    /// and publish the outcome. The song is parsed here, with this job's own
+    /// take cache, so the socket loop never waits on a decode or a render;
+    /// every refusal the synchronous bounce raised while parsing surfaces
+    /// here as the job's `error` state instead.
+    fn bounce_worker(
+        song: Object,
+        path: String,
+        rate: u32,
+        period: usize,
+        start_frames: u64,
+        duration_frames: Option<u64>,
+        state: Arc<Mutex<BounceJobState>>,
+        cancel: Arc<AtomicBool>,
+    ) {
+        match Self::bounce_render(
+            &song,
+            &path,
+            rate,
+            period,
+            start_frames,
+            duration_frames,
+            &state,
+            &cancel,
+        ) {
+            Ok((frames, start, duration)) => {
+                set_bounce_state(&state, BounceJobState::Done {
+                    frames,
+                    rate,
+                    start,
+                    duration,
+                });
+            }
+            Err(error) => {
+                if cancel.load(Ordering::Relaxed) {
+                    let frames = match &*state.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) {
+                        BounceJobState::Running { frames } => *frames,
+                        _ => 0,
+                    };
+                    set_bounce_state(&state, BounceJobState::Cancelled { frames });
+                } else {
+                    set_bounce_state(&state, BounceJobState::Error { error });
+                }
+            }
+        }
+    }
+
+    /// Build the song and pump its offline render, returning the finished
+    /// WAV's frames with the render's start and duration in seconds. The
+    /// song is parsed exactly as `transport start` parses it and refused by
+    /// the same sentences, before the output file is created.
+    fn bounce_render(
+        song: &Object,
+        path: &str,
+        rate: u32,
+        period: usize,
+        start_frames: u64,
+        duration_frames: Option<u64>,
+        state: &Arc<Mutex<BounceJobState>>,
+        cancel: &Arc<AtomicBool>,
+    ) -> Result<(u64, f64, f64), String> {
+        let bpm = transport_bpm(song)?;
+        let beats_per_bar = transport_beats_per_bar(song)?;
+        let gain = transport_gain(song)?;
+        let position = transport_frames(song, "position", 0.0, rate)?;
+        let loop_start = transport_frames(song, "loop_start", 0.0, rate)?;
+        let loop_end = transport_frames(song, "loop_end", 0.0, rate)?;
         if loop_end > 0 && loop_end <= loop_start {
-            return error_line(
-                "transport \"loop_end\" must be greater than \"loop_start\", or 0 for no loop",
+            return Err(
+                "transport \"loop_end\" must be greater than \"loop_start\", or 0 for no loop"
+                    .to_string(),
             );
         }
         // A stream clip is fed by a live decoder at playback pace; pumping
@@ -5798,44 +6046,27 @@ fn listen(&mut self, object: &Object) -> String {
                 ))
         );
         if has_stream_clip {
-            return error_line(
-                "bounce cannot render a stream clip offline yet; stage the take as a WAV clip first",
+            return Err(
+                "bounce cannot render a stream clip offline yet; stage the take as a WAV clip first"
+                    .to_string(),
             );
         }
-        let clips = match transport_clips(song, rate, &mut self.take_cache) {
-            Ok(clips) => clips,
-            Err(error) => return error_line(&error),
+        let mut cache = TakeCache::default();
+        let clips = transport_clips(song, rate, &mut cache)?;
+        let master = parse_master(get(song, "master"))?;
+        let master_values = parse_master_values(get(song, "master_values"))?.unwrap_or_default();
+        let drums = parse_drums(get(song, "drums"))?;
+        let synth_clips = match parse_synth_clips(get(song, "synth_clips"))? {
+            SynthClipsField::Absent | SynthClipsField::Touch => Vec::new(),
+            SynthClipsField::Replace(clips) => clips,
         };
-        let master = match parse_master(get(song, "master")) {
-            Ok(master) => master,
-            Err(error) => return error_line(&error),
-        };
-        let master_values = match parse_master_values(get(song, "master_values")) {
-            Ok(values) => values.unwrap_or_default(),
-            Err(error) => return error_line(&error),
-        };
-        let drums = match parse_drums(get(song, "drums")) {
-            Ok(drums) => drums,
-            Err(error) => return error_line(&error),
-        };
-        let synth_clips = match parse_synth_clips(get(song, "synth_clips")) {
-            Ok(SynthClipsField::Absent) | Ok(SynthClipsField::Touch) => Vec::new(),
-            Ok(SynthClipsField::Replace(clips)) => clips,
-            Err(error) => return error_line(&error),
-        };
-        let sends = match parse_sends(get(song, "sends")) {
-            Ok(sends) => sends.unwrap_or_default(),
-            Err(error) => return error_line(&error),
-        };
-        let spec = match ClickSpec::new(bpm, beats_per_bar, gain) {
-            Ok(spec) => spec,
-            Err(error) => return error_line(&error),
-        };
+        let sends = parse_sends(get(song, "sends"))?.unwrap_or_default();
+        let spec = ClickSpec::new(bpm, beats_per_bar, gain)?;
         if clips
             .iter()
-            .any(|clip| Path::new(&clip.path) == Path::new(&path))
+            .any(|clip| Path::new(&clip.path) == Path::new(path))
         {
-            return error_line("bounce \"path\" must not overwrite a clip it renders");
+            return Err("bounce \"path\" must not overwrite a clip it renders".to_string());
         }
         // How much to render, settled before the file is created: the
         // explicit duration, or from the start to the song's content end.
@@ -5844,9 +6075,7 @@ fn listen(&mut self, object: &Object) -> String {
             Some(frames) => frames,
             None => {
                 if loop_end > loop_start {
-                    return error_line(
-                        "bounce needs \"duration\": a looped song never ends",
-                    );
+                    return Err("bounce needs \"duration\": a looped song never ends".to_string());
                 }
                 match jawn_audio::playback::transport_content_end(
                     &clips,
@@ -5857,27 +6086,21 @@ fn listen(&mut self, object: &Object) -> String {
                 ) {
                     Some(end) if end > start_frame => end - start_frame,
                     Some(_) => {
-                        return error_line(
-                            "bounce \"start\" is at or after the end of the song",
+                        return Err(
+                            "bounce \"start\" is at or after the end of the song".to_string()
                         )
                     }
                     None => {
-                        return error_line(
-                            "bounce needs \"duration\": this song never ends (a looping or streamed clip, chart or synth clip)",
+                        return Err(
+                            "bounce needs \"duration\": this song never ends (a looping or streamed clip, chart or synth clip)"
+                                .to_string(),
                         )
                     }
                 }
             }
         };
-        let period = if self.config.period > 0 {
-            self.config.period
-        } else {
-            1024
-        };
-        let mut writer = match jawn_audio::WavWriter::create(&path, rate, 2, period) {
-            Ok(writer) => writer,
-            Err(error) => return error_line(&format!("cannot write {path}: {error}")),
-        };
+        let mut writer = jawn_audio::WavWriter::create(path, rate, 2, period)
+            .map_err(|error| format!("cannot write {path}: {error}"))?;
         let control = Arc::new(TransportControl::new(
             spec,
             start_frame,
@@ -5893,34 +6116,45 @@ fn listen(&mut self, object: &Object) -> String {
         if let Some(chart) = drums {
             source = source.with_drums(chart);
         }
+        let progress = Arc::clone(state);
+        let mut sunk: u64 = 0;
         let rendered = render_transport_offline(
             &mut source,
             rate,
             period,
             total_frames,
+            Some(cancel),
             &mut |block: &[f32]| {
+                sunk += (block.len() / 2) as u64;
+                set_bounce_state(&progress, BounceJobState::Running { frames: sunk });
                 writer
                     .write_f32(block)
                     .map_err(|error| error.to_string())
             },
         );
         match rendered {
-            Ok(_) => match writer.finish() {
-                Ok(frames) => format!(
-                    "{{\"ok\":true,\"cmd\":\"bounce\",\"path\":\"{}\",\"frames\":{},\"rate\":{},\"channels\":2,\"start\":{},\"duration\":{}}}",
-                    jawn_audio::loopback::json_escape(&path),
+            Ok(_) => {
+                let frames = writer
+                    .finish()
+                    .map_err(|error| format!("cannot finish the bounce WAV {path}: {error}"))?;
+                Ok((
                     frames,
-                    rate,
                     start_frame as f64 / f64::from(rate),
                     total_frames as f64 / f64::from(rate),
-                ),
-                Err(error) => {
-                    error_line(&format!("cannot finish the bounce WAV {path}: {error}"))
+                ))
+            }
+            Err(error) => {
+                if cancel.load(Ordering::Relaxed) {
+                    // Close the WAV so its header names the frames that
+                    // reached it; the worker marks the job cancelled.
+                    let _ = writer.finish();
+                    Err("cancelled".to_string())
+                } else {
+                    Err(format!(
+                        "bounce of {path} failed: {error} (the WAV holds the frames rendered so far)"
+                    ))
                 }
-            },
-            Err(error) => error_line(&format!(
-                "bounce of {path} failed: {error} (the WAV holds the frames rendered so far)"
-            )),
+            }
         }
     }
 

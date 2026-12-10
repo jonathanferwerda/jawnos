@@ -97,6 +97,17 @@ function studioVideoBounceBusyRender(on) {
 	}
 }
 function studioVideoBounceCancelRequest() {
+	// An engine bounce polling in studioBounceEngineRender is cancellable
+	// through the same button: flag it (its poll loop aborts the job and
+	// throws cancelled) and abort now, best-effort. A video bounce cannot
+	// be running at the same time, so this never steals its cancel.
+	if (typeof studioBounceEnginePending !== 'undefined' && studioBounceEnginePending) {
+		studioBounceEngineCancel = true;
+		studioBounceStatus(studioBounceText('Cancelling the bounce\u2026'));
+		if (typeof studioBounceEngineAbort === 'function') {
+			studioBounceEngineAbort(studioBounceEnginePending.job, studioBounceEnginePending.path);
+		}
+	}
 	if (!studioVideoBounceActive || studioVideoBounceCancel) { return; }
 	studioVideoBounceCancel = true;
 	studioVideoBouncePhase = studioBounceText('Cancelling the bounce\u2026');
@@ -239,23 +250,68 @@ async function studioBounceSpan(c, takes, start, end) {
 
 // Render a span through the audio engine instead of an OfflineAudioContext:
 // the transport song a `start` would send (studioEngineTransportSongFields),
-// posted to the manager, which reserves a take WAV and asks the engine to
-// bounce it offline. `builder`, when given, reshapes that song before it is
-// sent (see studioBounceEngineChannelSong); with no builder the song is the
-// full transport mix. Position is the bounce start and the loop is off --
+// posted to the manager, which reserves a take WAV and starts an engine
+// bounce job. `builder`, when given, reshapes that song before it is sent
+// (see studioBounceEngineChannelSong); with no builder the song is the full
+// transport mix. Position is the bounce start and the loop is off --
 // loop_start/loop_end 0/0 is how a transport start encodes no loop, and a
 // looped song never ends for the engine to stop at. The start is NOT also
 // sent as its own field: the engine adds `start` on top of the song's
 // position, so sending both would render from twice the start. Gain and
-// click ride whatever the builder emits. Returns the manager's answer on
-// success, or null on any refusal, timeout or unavailable engine, so the
-// caller falls back to the browser render unchanged.
-async function studioBounceEngineRender(start, duration, builder) {
+// click ride whatever the builder emits; `status_text`, when given, is the
+// already-translated status shown while the job renders (the export doors
+// pass their own rendering sentence).
+//
+// The start answers with the job at once; this polls bounce_status once a
+// second until the job leaves `running`. Returns the manager's done answer
+// ({path,src,frames,rate,duration,start}) on success, or null on any
+// refusal, job error, unavailable engine or overall deadline (the job is
+// aborted first), so the caller falls back to the browser render unchanged.
+// The one throw is a user cancel: the bounce Cancel button flags the
+// pending job, the poll loop aborts it and throws a `cancelled` error, so
+// a selection bounce can stop instead of falling back into a second render.
+var studioBounceEnginePending = null;
+var studioBounceEngineCancel = false;
+
+async function studioBounceEnginePost(action, fields) {
+	var body = new URLSearchParams();
+	body.append('action', action);
+	Object.keys(fields || {}).forEach(function (key) {
+		if (fields[key] !== undefined && fields[key] !== null) { body.append(key, String(fields[key])); }
+	});
+	var response = await fetch('/manager/studio/take', {
+		method: 'POST',
+		headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+		body: body.toString()
+	});
+	try { return await response.json(); }
+	catch (e) { return null; }
+}
+
+// Abort one engine bounce job and remove its reserved file, best-effort:
+// the manager answers ok whether or not the job was still running.
+async function studioBounceEngineAbort(job, path) {
+	if (job === undefined || job === null) { return; }
+	try {
+		await studioBounceEnginePost('bounce_abort', { job: job, path: path || '' });
+	}
+	catch (e) {}
+}
+
+function studioBounceEngineCancelRender(on) {
+	if (typeof $ !== 'function') { return; }
+	var button = $('#studio_selection_bounce_cancel');
+	if (!button.length) { return; }
+	button.prop('disabled', false);
+	if (on) { button.show(); } else { button.hide(); }
+}
+
+async function studioBounceEngineRender(start, duration, builder, status_text) {
 	if (typeof studioEngineTransportSongFields !== 'function') { return null; }
 	var from = Math.max(0, studioBounceNumber(start, 0));
 	var span = studioBounceNumber(duration, NaN);
 	try {
-		studioBounceStatus(studioBounceText('Printing the pedal chain\u2026'));
+		studioBounceStatus(status_text || studioBounceText('Printing the pedal chain\u2026'));
 		var song = await studioEngineTransportSongFields(from);
 		if (typeof builder === 'function') { song = (await builder(song)) || song; }
 		if (!song || typeof song !== 'object') { return null; }
@@ -272,22 +328,56 @@ async function studioBounceEngineRender(start, duration, builder) {
 		delete song.path;
 		delete song.song;
 		delete song.start;
-		var body = new URLSearchParams();
-		body.append('action', 'bounce_engine');
-		body.append('song_json', JSON.stringify(song));
-		if (isFinite(span) && span > 0) { body.append('duration', String(span)); }
-		var response = await fetch('/manager/studio/take', {
-			method: 'POST',
-			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
-			body: body.toString()
-		});
-		var result = null;
-		try { result = await response.json(); } catch (e) { result = null; }
-		if (!result || result.ok !== 1 || result.fallback) { return null; }
-		if (!result.src) { return null; }
-		return result;
+		var start_fields = { song_json: JSON.stringify(song) };
+		if (isFinite(span) && span > 0) { start_fields.duration = span; }
+		var ack = await studioBounceEnginePost('bounce_engine', start_fields);
+		if (!ack || ack.ok !== 1 || ack.fallback) { return null; }
+		if (ack.job === undefined || ack.job === null || !ack.path) { return null; }
+		var job = ack.job;
+		var path = ack.path;
+		studioBounceEngineCancel = false;
+		studioBounceEnginePending = { job: job, path: path };
+		studioBounceEngineCancelRender(true);
+		try {
+			// Overall deadline: at least five minutes, and six times the
+			// span plus five minutes when the span is known -- the engine
+			// renders offline far faster than realtime, so this is slack
+			// for a heavy graph, not a progress estimate.
+			var budget_ms = 300 * 1000;
+			if (isFinite(span) && span > 0) {
+				budget_ms = Math.max(budget_ms, (span * 6 + 300) * 1000);
+			}
+			var deadline = Date.now() + budget_ms;
+			while (true) {
+				if (studioBounceEngineCancel || studioVideoBounceCancel) {
+					await studioBounceEngineAbort(job, path);
+					var cancelled = new Error(studioBounceText('Bounce cancelled.'));
+					cancelled.cancelled = true;
+					throw cancelled;
+				}
+				if (Date.now() > deadline) {
+					await studioBounceEngineAbort(job, path);
+					return null;
+				}
+				var status = await studioBounceEnginePost('bounce_status', { job: job, path: path });
+				if (!status || status.ok !== 1 || status.fallback) { return null; }
+				if (status.state === 'done') {
+					if (!status.src) { return null; }
+					return status;
+				}
+				if (status.state !== 'running') { return null; }
+				await studioVideoBounceWait(1000);
+			}
+		}
+		finally {
+			studioBounceEnginePending = null;
+			studioBounceEngineCancelRender(false);
+		}
 	}
-	catch (e) { return null; }
+	catch (e) {
+		if (e && e.cancelled) { throw e; }
+		return null;
+	}
 }
 
 // The song builder for one channel of a selection bounce: only that
@@ -1105,6 +1195,7 @@ async function studioBounceSelection(start, end, channels) {
 	// Render first, while every take is still on the timeline.
 	var renders = [];
 	var videoJobs = [];
+	var engine_cancelled = false;
 	for (var i = 0; i < keys.length; i++) {
 		var ch = keys[i];
 		var c = studioChannelEngine(ch);
@@ -1138,9 +1229,19 @@ async function studioBounceSelection(start, end, channels) {
 				}
 			}
 		}
-		catch (e) { continue; }
+		catch (e) {
+			// A cancelled engine job stops the whole bounce: no browser
+			// fallback render, and the renders gathered so far are dropped
+			// below before anything is placed on the timeline.
+			if (e && e.cancelled) { engine_cancelled = true; break; }
+			continue;
+		}
 	}
 
+	if (engine_cancelled) {
+		studioBounceStatus(studioBounceText('Bounce cancelled.'));
+		return 0;
+	}
 	if (!renders.length && !videoJobs.length) {
 		studioBounceStatus(studioBounceText('There is no pedal chain to print on this track.'));
 		return 0;

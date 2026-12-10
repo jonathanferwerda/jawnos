@@ -554,6 +554,12 @@ function studioSelectionEntries(sel) {
 	});
 }
 
+// Deliberately browser-only, unlike the whole-mix export: this renders only
+// the selected channels and slices that render between sel.start and
+// sel.end. The engine bounce renders the full transport mix from its start
+// (strips reset at the seek), so it would print unselected channels and cut
+// the tails a whole-render slice keeps. Wiring it needs a multi-channel
+// filtered song builder, not the full-mix door the mix export uses.
 async function studioSelectionExport() {
 	var sel = studioSelection;
 	if (!sel || studioSelectionExporting) { return; }

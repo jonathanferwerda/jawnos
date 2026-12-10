@@ -224,25 +224,65 @@ function studioExportOffline(entries, includeMaster) {
 	return { ctx: off, inputs: inputs, duration: songEnd, rate: rate };
 }
 
+// The engine's mix for an export-shaped WAV, or null when the engine path
+// cannot render this song (no engine helper, a blocked plan, a refused or
+// timed-out job): the caller then takes the browser render below. The span
+// is the same one studioExportOffline lays its context out to, computed
+// without building that context. The master checkbox is the one export
+// choice the monitored mix does not already carry, so it rides as a builder
+// that drops the rack when the box is off. This prints the monitored mix --
+// armed channels through their strips, sends and master -- where the
+// browser path below prints every channel with takes at its fader; a song
+// that leans on the difference keeps its browser export by falling out here.
+async function studioExportEngineWav(entries, includeMaster) {
+	if (typeof studioBounceEngineRender !== 'function') { return null; }
+	var takes = [];
+	(entries || []).forEach(function (entry) {
+		(entry.takes || []).forEach(function (take) { takes.push(take); });
+	});
+	var span = studioExportDuration(takes, (mixer && mixer['time']) ? mixer['time']['duration'] : 0);
+	var engine = null;
+	try {
+		engine = await studioBounceEngineRender(0, span, function (song) {
+			if (!includeMaster) { delete song.master; delete song.master_values; }
+			return song;
+		}, studioExportText('Rendering the mix\u2026'));
+	}
+	catch (e) { engine = null; }
+	if (!engine || !engine.src) { return null; }
+	try {
+		var response = await fetch(engine.src);
+		if (!response.ok) { return null; }
+		return new Blob([await response.arrayBuffer()], { type: 'audio/wav' });
+	}
+	catch (e) { return null; }
+}
+
 // Schedule every take of every channel into its channel's input, render the
 // song once, encode one WAV, and attach it to the song under the song's name.
+// The engine renders the mix offline first when it can; the browser graph
+// below is the fallback, and the encode/format/master posting is the same
+// either way.
 async function studioExportMix(entries, uuid, songName, format, bitrate, includeMaster) {
-	var offline = studioExportOffline(entries, includeMaster);
-	for (var i = 0; i < offline.inputs.length; i++) {
-		var input = offline.inputs[i];
-		for (var j = 0; j < input.takes.length; j++) {
-			var take = input.takes[j];
-			if (!take || take.status == 'recording') { continue; }
-			if (studioExportTakeIsVideo(take)) { continue; }
-			var buffer = await studioExportTakeBuffer(offline.ctx, take);
-			if (!buffer) { continue; }
-			var destination = (take.printed && input.dry) ? input.dry : input.input;
-			studioExportSchedule(offline.ctx, destination, take, buffer, offline.duration);
+	var wav = await studioExportEngineWav(entries, includeMaster);
+	if (!wav) {
+		var offline = studioExportOffline(entries, includeMaster);
+		for (var i = 0; i < offline.inputs.length; i++) {
+			var input = offline.inputs[i];
+			for (var j = 0; j < input.takes.length; j++) {
+				var take = input.takes[j];
+				if (!take || take.status == 'recording') { continue; }
+				if (studioExportTakeIsVideo(take)) { continue; }
+				var buffer = await studioExportTakeBuffer(offline.ctx, take);
+				if (!buffer) { continue; }
+				var destination = (take.printed && input.dry) ? input.dry : input.input;
+				studioExportSchedule(offline.ctx, destination, take, buffer, offline.duration);
+			}
 		}
-	}
 
-	var rendered = await offline.ctx.startRendering();
-	var wav = studioBufferToWav(rendered);
+		var rendered = await offline.ctx.startRendering();
+		wav = studioBufferToWav(rendered);
+	}
 
 	var form = new FormData();
 	form.append('uuid', uuid);

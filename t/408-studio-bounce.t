@@ -155,9 +155,9 @@ like($sel, qr/uuid: null,/, 'the new take is a fresh file');
 like($sel, qr/return bounced;/, 'the channel count is returned');
 
 # --- the engine bounce: selection first, browser span as fallback -----------
-like($bounce, qr/async function studioBounceEngineRender\(start, duration, builder\)/,
+like($bounce, qr/async function studioBounceEngineRender\(start, duration, builder, status_text\)/,
 	'the engine bounce is one helper');
-my ($engine_render) = $bounce =~ /async function studioBounceEngineRender\(start, duration, builder\) \{(.*?)\n\}/s;
+my ($engine_render) = $bounce =~ /async function studioBounceEngineRender\(start, duration, builder, status_text\) \{(.*?)\n\}/s;
 ok(defined $engine_render, 'the engine render helper is found');
 $engine_render = '' unless defined $engine_render;
 like($engine_render, qr/await studioEngineTransportSongFields\(from\)/,
@@ -167,13 +167,28 @@ like($engine_render, qr/song\.position = from;/, 'the bounce start is the song p
 like($engine_render, qr/song\.loop_start = 0;/, 'the song loop start is off for a bounce');
 like($engine_render, qr/song\.loop_end = 0;/, 'and the song loop end too');
 like($engine_render, qr/delete song\.start;/, 'no separate start rides beside the position');
-unlike($engine_render, qr/body\.append\('start',/, 'the start is not posted on top of the position');
-like($engine_render, qr/body\.append\('action', 'bounce_engine'\)/, 'the engine bounce action is posted');
-like($engine_render, qr/body\.append\('song_json', JSON\.stringify\(song\)\)/, 'the song rides as song_json');
-like($engine_render, qr/result\.ok !== 1 \|\| result\.fallback/, 'a refusal or fallback answer yields null');
+unlike($engine_render, qr/start_fields\.start/, 'the start is not posted on top of the position');
+like($engine_render, qr/studioBounceEnginePost\('bounce_engine', start_fields\)/,
+	'the engine bounce start is posted');
+like($engine_render, qr/song_json: JSON\.stringify\(song\)/, 'the song rides as song_json');
+like($engine_render, qr/ack\.ok !== 1 \|\| ack\.fallback/, 'a refusal or fallback ack yields null');
+like($engine_render, qr/studioBounceEnginePost\('bounce_status', \{ job: job, path: path \}\)/,
+	'the job is polled by status');
+like($engine_render, qr/studioVideoBounceWait\(1000\)/, 'the poll waits a second between status calls');
+like($engine_render, qr/status\.state === 'done'/, 'a done job resolves the render');
+like($engine_render, qr/budget_ms = Math\.max\(budget_ms, \(span \* 6 \+ 300\) \* 1000\)/,
+	'the poll deadline grows with the span past the five minute floor');
+like($engine_render, qr/Date\.now\(\) > deadline\) \{[\s\S]{0,120}studioBounceEngineAbort\(job, path\);[\s\S]{0,60}return null;/,
+	'an exceeded deadline aborts the job and falls back');
+like($engine_render, qr/cancelled\.cancelled = true;/, 'a user cancel throws cancelled instead of falling back');
 like($engine_render, qr/if \(!has_clips && !has_synth\) \{ return null; \}/,
 	'a song narrowed to nothing is refused rather than printed as silence');
 like($engine_render, qr/Printing the pedal chain/, 'the existing bounce status is shown while it renders');
+like($bounce, qr/async function studioBounceEngineAbort\(job, path\)/, 'one abort helper serves cancel and deadline');
+like($bounce, qr/studioBounceEnginePending[\s\S]{0,300}studioBounceEngineCancel = true;/,
+	'the shared cancel request flags a pending engine job');
+like($sel, qr/e\.cancelled\) \{ engine_cancelled = true; break; \}/,
+	'a cancelled engine job stops the selection without a browser fallback');
 
 like($transport, qr/async function studioEngineTransportSongFields\(pos, gain_override\)/,
 	'the transport song builder is shared with a start');

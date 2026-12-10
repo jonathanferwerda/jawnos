@@ -154,6 +154,18 @@ like($code, qr/studio_export_ffmpeg/, 'a missing encoder is refused cleanly');
 like($export, qr/new OfflineAudioContext\(2,/, 'the mix renders in one stereo OfflineAudioContext');
 like($export, qr/async function studioExportMix\(/, 'the whole song is rendered and uploaded once');
 like($export, qr/studioBufferToWav\(rendered\)/, 'the rendered buffer becomes a WAV');
+like($export, qr/async function studioExportEngineWav\(entries, includeMaster\)/,
+	'the mix export tries an engine render first');
+like($export, qr/studioBounceEngineRender\(0, span, function \(song\)/,
+	'the engine render spans the whole song from zero');
+like($export, qr/if \(!includeMaster\) \{ delete song\.master; delete song\.master_values; \}/,
+	'the master checkbox still gates the rack on the engine path');
+like($export, qr/studioExportDuration\(takes,/, 'the engine span is the offline context span');
+like($export, qr/fetch\(engine\.src\)[\s\S]{0,200}new Blob\(\[await response\.arrayBuffer\(\)\]/,
+	'the engine WAV is fetched back as the upload blob');
+like($export, qr/var wav = await studioExportEngineWav\(entries, includeMaster\);[\s\S]{0,120}if \(!wav\) \{[\s\S]{0,120}studioExportOffline\(entries, includeMaster\)/,
+	'the browser render runs only when the engine path yields nothing');
+like($export, qr/catch \(e\) \{ engine = null; \}/, 'a failed engine job falls back to the browser render');
 like($export, qr/c\.outInserts\) \|\| \[\]/, 'a song without an output chain passes through');
 like($export, qr/studioMasterChain\(off\)/, 'the mastering rack is built on the offline context');
 like($export, qr/studioMasterSave\(\)/, 'the rack comes from the song, not a second copy');

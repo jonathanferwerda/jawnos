@@ -332,6 +332,44 @@ fn json_number(text: &str, key: &str) -> f64 {
         .unwrap_or_else(|_| panic!("{key} is not a number in {text}"))
 }
 
+/// Start one bounce and return its job id from the acknowledgement, which
+/// carries the job and path but no frames: those arrive with `done`.
+fn bounce_job(client: &mut Conversation, line: &str) -> f64 {
+    let reply = client.ask(line);
+    assert!(reply.contains("\"ok\":true"), "bounce start: {reply}");
+    assert!(reply.contains("\"cmd\":\"bounce\""), "bounce start: {reply}");
+    assert!(!reply.contains("\"frames\""), "bounce start is an ack: {reply}");
+    json_number(&reply, "job")
+}
+
+/// Poll `bounce_status` until the job leaves `running`, returning the first
+/// terminal reply (a terminal job is reported once, then reaped).
+fn bounce_finish(client: &mut Conversation, job: f64) -> String {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let status = client.ask(&format!(
+            "{{\"cmd\":\"bounce_status\",\"job\":{}}}",
+            job as u64
+        ));
+        assert!(status.contains("\"ok\":true"), "bounce_status: {status}");
+        if status.contains("\"state\":\"done\"")
+            || status.contains("\"state\":\"error\"")
+            || status.contains("\"state\":\"cancelled\"")
+        {
+            return status;
+        }
+        assert!(
+            status.contains("\"state\":\"running\""),
+            "bounce_status: {status}"
+        );
+        assert!(
+            Instant::now() < deadline,
+            "the bounce job never finished: {status}"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 fn u16_at(bytes: &[u8], offset: usize) -> u16 {
     u16::from_le_bytes([bytes[offset], bytes[offset + 1]])
 }
@@ -2658,17 +2696,31 @@ fn a_bounce_renders_a_transport_song_to_a_wav_offline() {
         take.text()
     );
 
-    // An explicit duration renders exactly that many frames, audibly.
+    // An explicit duration renders exactly that many frames, audibly. The
+    // start answers with the job at once; the render's outcome arrives
+    // through bounce_status, and a done job is reported exactly once.
     let out = TempFile::new("bounce-out");
-    let reply = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
-        out.text()
-    ));
-    assert!(reply.contains("\"ok\":true"), "bounce: {reply}");
-    assert!(reply.contains("\"cmd\":\"bounce\""), "bounce: {reply}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
+            out.text()
+        ),
+    );
+    let reply = bounce_finish(&mut client, job);
+    assert!(reply.contains("\"state\":\"done\""), "bounce: {reply}");
     assert_eq!(json_number(&reply, "frames"), 4_800.0, "bounce: {reply}");
     assert_eq!(json_number(&reply, "rate"), 48_000.0, "bounce: {reply}");
     assert_eq!(json_number(&reply, "channels"), 2.0, "bounce: {reply}");
+    let again = client.ask(&format!(
+        "{{\"cmd\":\"bounce_status\",\"job\":{}}}",
+        job as u64
+    ));
+    assert!(again.contains("\"ok\":false"), "reported twice: {again}");
+    assert!(again.contains("no such bounce job"), "reported twice: {again}");
+    let unknown = client.ask("{\"cmd\":\"bounce_status\",\"job\":999999}");
+    assert!(unknown.contains("\"ok\":false"), "unknown: {unknown}");
+    assert!(unknown.contains("no such bounce job"), "unknown: {unknown}");
     assert_wav(&out.path, 4_800);
     let bytes = fs::read(&out.path).expect("read the bounce");
     let data = &bytes[44..];
@@ -2683,35 +2735,48 @@ fn a_bounce_renders_a_transport_song_to_a_wav_offline() {
     // Without a duration the bounce stops at the song's content end, and a
     // start inside the song renders only what is left of it.
     let whole = TempFile::new("bounce-whole");
-    let reply = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"song\":{song}}}",
-        whole.text()
-    ));
-    assert!(reply.contains("\"ok\":true"), "whole: {reply}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"song\":{song}}}",
+            whole.text()
+        ),
+    );
+    let reply = bounce_finish(&mut client, job);
+    assert!(reply.contains("\"state\":\"done\""), "whole: {reply}");
     assert_eq!(json_number(&reply, "frames"), 4_800.0, "whole: {reply}");
     assert_wav(&whole.path, 4_800);
 
     let tail = TempFile::new("bounce-tail");
-    let reply = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":0.05,\"song\":{song}}}",
-        tail.text()
-    ));
-    assert!(reply.contains("\"ok\":true"), "tail: {reply}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":0.05,\"song\":{song}}}",
+            tail.text()
+        ),
+    );
+    let reply = bounce_finish(&mut client, job);
+    assert!(reply.contains("\"state\":\"done\""), "tail: {reply}");
     assert_eq!(json_number(&reply, "frames"), 2_400.0, "tail: {reply}");
     assert_wav(&tail.path, 2_400);
 
     // The flat shape (the transport fields on the command itself) renders
     // the same song.
     let flat = TempFile::new("bounce-flat");
-    let reply = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0,\"gain\":1,\"pan\":-1}}]}}",
-        flat.text(),
-        take.text()
-    ));
-    assert!(reply.contains("\"ok\":true"), "flat: {reply}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0,\"gain\":1,\"pan\":-1}}]}}",
+            flat.text(),
+            take.text()
+        ),
+    );
+    let reply = bounce_finish(&mut client, job);
+    assert!(reply.contains("\"state\":\"done\""), "flat: {reply}");
     assert_wav(&flat.path, 4_800);
 
-    // Refusals leave no file behind.
+    // Cheap-shape refusals answer at once; worker refusals arrive as the
+    // job's error below. Either way they leave no file behind.
     let relative = client.ask(&format!(
         "{{\"cmd\":\"bounce\",\"path\":\"bounce-relative.wav\",\"duration\":0.1,\"song\":{song}}}"
     ));
@@ -2737,37 +2802,137 @@ fn a_bounce_renders_a_transport_song_to_a_wav_offline() {
     assert!(zero.contains("duration"), "zero: {zero}");
     assert!(!zero_out.path.exists(), "a zero duration created a file");
 
+    // A start past the content end is settled in the worker, so it arrives
+    // as the job's error, still before any file exists.
     let past_out = TempFile::new("bounce-past");
-    let past = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":1,\"song\":{song}}}",
-        past_out.text()
-    ));
-    assert!(past.contains("\"ok\":false"), "past: {past}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"start\":1,\"song\":{song}}}",
+            past_out.text()
+        ),
+    );
+    let past = bounce_finish(&mut client, job);
+    assert!(past.contains("\"state\":\"error\""), "past: {past}");
     assert!(past.contains("at or after the end"), "past: {past}");
     assert!(!past_out.path.exists(), "a start past the end created a file");
 
     // A stream clip's decoder feeds at playback pace, so a bounce refuses
     // it before any decoder is spawned, duration or not.
     let stream_out = TempFile::new("bounce-stream");
-    let streamed = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"clips\":[{{\"file\":\"{}\",\"stream\":{{\"file\":\"{}\"}}}}]}}",
-        stream_out.text(),
-        take.text(),
-        take.text()
-    ));
-    assert!(streamed.contains("\"ok\":false"), "stream: {streamed}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"clips\":[{{\"file\":\"{}\",\"stream\":{{\"file\":\"{}\"}}}}]}}",
+            stream_out.text(),
+            take.text(),
+            take.text()
+        ),
+    );
+    let streamed = bounce_finish(&mut client, job);
+    assert!(streamed.contains("\"state\":\"error\""), "stream: {streamed}");
     assert!(streamed.contains("stream clip"), "stream: {streamed}");
     assert!(!stream_out.path.exists(), "a stream clip created a file");
 
     // The output may not overwrite a clip it is rendering, and the take
     // behind it survives the refusal untouched.
-    let onto_source = client.ask(&format!(
-        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
-        take.text()
-    ));
-    assert!(onto_source.contains("\"ok\":false"), "onto source: {onto_source}");
+    let job = bounce_job(
+        &mut client,
+        &format!(
+            "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":0.1,\"song\":{song}}}",
+            take.text()
+        ),
+    );
+    let onto_source = bounce_finish(&mut client, job);
+    assert!(onto_source.contains("\"state\":\"error\""), "onto source: {onto_source}");
     assert!(onto_source.contains("overwrite"), "onto source: {onto_source}");
     assert_eq!(fs::metadata(&take.path).expect("the take").len(), 44 + 4_800 * 2);
+
+    let reply = client.ask("{\"cmd\":\"quit\"}");
+    assert_eq!(reply, "{\"ok\":true}");
+    let (output, socket_left) = server.finish();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(!socket_left, "a clean quit must unlink the socket");
+}
+
+#[test]
+fn a_bounce_job_aborts_and_the_running_cap_refuses_a_fifth() {
+    // A 0.1 s clip rendered for 600 s: long enough that no worker can finish
+    // before the abort lands, short enough that the partial WAVs stay small.
+    let take = TempFile::new("bounce-cap-clip");
+    let mut writer =
+        jawn_audio::WavWriter::create(&take.path, 48_000, 1, 512).expect("create the take");
+    writer.write_f32(&vec![0.5f32; 4_800]).expect("write");
+    writer.finish().expect("finish the take");
+
+    let server = Server::start("bounce-cap");
+    let mut client = server.connect();
+    let song = format!(
+        "{{\"bpm\":120,\"beats_per_bar\":4,\"gain\":0,\"clips\":[{{\"file\":\"{}\",\"start\":0,\"offset\":0,\"gain\":1,\"pan\":0}}]}}",
+        take.text()
+    );
+
+    let mut jobs = Vec::new();
+    let mut outs = Vec::new();
+    for _ in 0..4 {
+        let out = TempFile::new("bounce-cap-out");
+        let job = bounce_job(
+            &mut client,
+            &format!(
+                "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":600,\"song\":{song}}}",
+                out.text()
+            ),
+        );
+        jobs.push(job);
+        outs.push(out);
+    }
+
+    // A fifth running bounce is refused before any thread or file exists.
+    let fifth_out = TempFile::new("bounce-cap-fifth");
+    let fifth = client.ask(&format!(
+        "{{\"cmd\":\"bounce\",\"path\":\"{}\",\"duration\":600,\"song\":{song}}}",
+        fifth_out.text()
+    ));
+    assert!(fifth.contains("\"ok\":false"), "fifth: {fifth}");
+    assert!(fifth.contains("too many bounces"), "fifth: {fifth}");
+    assert!(!fifth_out.path.exists(), "the refused fifth created a file");
+
+    // Aborting an unknown job is an error; aborting a running one stops it,
+    // and aborting it again while it winds down still answers ok.
+    let unknown = client.ask("{\"cmd\":\"bounce_abort\",\"job\":999999}");
+    assert!(unknown.contains("\"ok\":false"), "abort unknown: {unknown}");
+    assert!(unknown.contains("no such bounce job"), "abort unknown: {unknown}");
+    let aborted = client.ask(&format!(
+        "{{\"cmd\":\"bounce_abort\",\"job\":{}}}",
+        jobs[0] as u64
+    ));
+    assert!(aborted.contains("\"ok\":true"), "abort: {aborted}");
+    let again = client.ask(&format!(
+        "{{\"cmd\":\"bounce_abort\",\"job\":{}}}",
+        jobs[0] as u64
+    ));
+    assert!(again.contains("\"ok\":true"), "abort again: {again}");
+
+    let first = bounce_finish(&mut client, jobs[0]);
+    assert!(first.contains("\"state\":\"cancelled\""), "first: {first}");
+    assert!(first.contains("\"error\":\"cancelled\""), "first: {first}");
+
+    for job in &jobs[1..] {
+        let aborted = client.ask(&format!(
+            "{{\"cmd\":\"bounce_abort\",\"job\":{}}}",
+            *job as u64
+        ));
+        assert!(aborted.contains("\"ok\":true"), "abort: {aborted}");
+        let finished = bounce_finish(&mut client, *job);
+        assert!(
+            finished.contains("\"state\":\"cancelled\""),
+            "job {job}: {finished}"
+        );
+    }
 
     let reply = client.ask("{\"cmd\":\"quit\"}");
     assert_eq!(reply, "{\"ok\":true}");

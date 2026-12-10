@@ -1601,6 +1601,14 @@ sub action_44023 {
 		&studio_engine_take_bounce($c);
 		return;
 	}
+	if ($action eq 'bounce_status') {
+		&studio_engine_bounce_status($c);
+		return;
+	}
+	if ($action eq 'bounce_abort') {
+		&studio_engine_bounce_abort($c);
+		return;
+	}
 
 	# Montage: trim several takes onto one canvas and concatenate them, with
 	# black gaps, into one temporary video the browser records through the
@@ -3394,9 +3402,11 @@ sub studio_video_take_bounce {
 # can name the output or the command. The output is reserved with
 # studio_take_path, the same take reserve a recorded take uses, so it is a
 # direct child of the recording folder the take_file route serves. The
-# engine answers only when the render is done, so the socket timeout is
-# sized from the duration; any refusal unlinks the reservation and answers
-# fallback, so the page renders in the browser instead.
+# engine renders asynchronously: this action sends the bounce with a short
+# timeout, answers the job number at once, and the outcome arrives through
+# `action=bounce_status`. A cheap-shape refusal at the ack unlinks the
+# reservation and answers fallback, so the page renders in the browser
+# instead.
 sub studio_engine_take_bounce {
 	my ($c) = @_;
 
@@ -3451,50 +3461,186 @@ sub studio_engine_take_bounce {
 	$command{'start'} = $start if defined $start;
 	$command{'duration'} = $duration if defined $duration;
 
-	my $timeout = 600;
-	if (defined $duration) {
-		$timeout = $duration * 2 + 60;
-		$timeout = 120 if $timeout < 120;
-		$timeout = 1800 if $timeout > 1800;
-		$timeout = int($timeout + 0.5);
-	}
-
 	require JawnOS::Audio::Engine;
-	my $answer = eval { &JawnOS::Audio::Engine::audio_engine_command(\%command, $timeout) };
+	# The ack only covers the cheap validation and the worker spawn; the
+	# render itself is reported by bounce_status, so this wait is short
+	# however long the song is.
+	my $answer = eval { &JawnOS::Audio::Engine::audio_engine_command(\%command, 30) };
 	$answer = { ok => 0, error => 'the audio engine did not answer' }
 		unless ref $answer eq 'HASH';
 
-	unless ($answer->{'ok'} && -f $path && (-s $path) > 0) {
+	my $job = $answer->{'ok'} ? &studio_engine_bounce_job($answer->{'job'}) : undef;
+	unless (defined $job) {
 		unlink $path;
 		unlink @{$reserved} if ref $reserved eq 'ARRAY' && @{$reserved};
 		my $error = (defined $answer->{'error'} && !ref $answer->{'error'} && length $answer->{'error'})
 			? $answer->{'error'}
 			: 'the audio engine could not bounce';
-		my $status = (($error // '') eq ($JawnOS::Audio::Engine::audio_engine_not_running // "\0"))
-			? 503 : 502;
-		$c->render(json => { ok => 0, error => $error, fallback => 1 }, status => $status);
+		&studio_engine_bounce_fail($c, $error);
 		return;
 	}
 
-	my $frames = &studio_transport_decimal($answer->{'frames'});
-	my $rate = &studio_transport_decimal($answer->{'rate'});
-	my $rendered = &studio_transport_decimal($answer->{'duration'});
-	$rendered = ($frames / $rate) if !defined $rendered && defined $frames && defined $rate && $rate > 0;
-	$rendered = $duration unless defined $rendered;
-	my $render_start = &studio_transport_decimal($answer->{'start'});
-	$render_start = $start unless defined $render_start;
-	$render_start = &studio_transport_decimal($song->{'position'}) unless defined $render_start;
-	$render_start = 0 unless defined $render_start;
-
 	$c->render(json => {
-		ok       => 1,
-		path     => $path,
-		src      => '/manager/studio/take_file?file=' . uri_encode($path),
-		frames   => defined $frames ? $frames + 0 : 0,
-		rate     => defined $rate ? $rate + 0 : 0,
-		duration => defined $rendered ? $rendered + 0 : 0,
-		start    => $render_start + 0,
+		ok   => 1,
+		job  => $job,
+		path => $path,
+		src  => '/manager/studio/take_file?file=' . uri_encode($path),
 	});
+}
+
+# A bounce job number: a whole, non-negative count, as the engine allocates.
+sub studio_engine_bounce_job {
+	my ($value) = @_;
+	return undef unless defined $value && !ref $value && $value =~ /\A\d+\z/;
+	return $value + 0;
+}
+
+# The failure every bounce action shares: the engine's sentence when it
+# gave one, 503 when the engine itself is not running and 502 for every
+# other refusal, always flagged fallback so the page keeps its browser
+# render. Callers unlink the reservation first where they own one.
+sub studio_engine_bounce_fail {
+	my ($c, $error) = @_;
+	$error = 'the audio engine could not bounce'
+		unless defined $error && !ref $error && length $error;
+	my $status = ($error eq ($JawnOS::Audio::Engine::audio_engine_not_running // "\0"))
+		? 503 : 502;
+	$c->render(json => { ok => 0, error => $error, fallback => 1 }, status => $status);
+}
+
+# The reserved bounce file a status or abort call may stat or unlink. The
+# client names the path the start reserved, but the route re-derives it:
+# the basename must be a `studio-take-<epoch>-<n>.wav` exactly as
+# studio_take_path names the single-track reserve, and its parent must
+# resolve to the recording folder itself. Anything else -- a traversal, a
+# bare name, another folder -- is refused, so these actions can never
+# unlink or stat an arbitrary client path. Returns (error, absolute path
+# rebuilt from the folder and the validated basename).
+sub studio_engine_bounce_file {
+	my ($folder, $path) = @_;
+	return ('a bounce needs "path": the reserved bounce take file', undef)
+		unless defined $path && !ref $path && length $path;
+	my ($volume, $dir, $base) = File::Spec->splitpath($path);
+	return ('that is not a reserved bounce take file', undef)
+		unless defined $base && $base =~ /\Astudio-take-\d+-\d+\.wav\z/;
+	my $root = Cwd::abs_path($folder);
+	my $parent = (defined $dir && length $dir) ? Cwd::abs_path($dir) : undef;
+	return ('that is not a reserved bounce take file', undef)
+		unless defined $parent && defined $root && $parent eq $root;
+	return (undef, File::Spec->catfile($root, $base));
+}
+
+# POST /manager/studio/take `action=bounce_status`: poll one bounce job.
+# Running relays its frame count; done verifies the reserved file is a
+# real WAV (exists, larger than its 44-byte header) and reports it; an
+# errored or cancelled job -- and an engine that stops answering mid-poll
+# -- unlinks the reservation and answers fallback. The engine reports a
+# terminal job once through this call, so the page polls until it leaves
+# `running` and then stops.
+sub studio_engine_bounce_status {
+	my ($c) = @_;
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a bounce has nowhere to go', fallback => 1 }, status => 503);
+		return;
+	}
+	my $job = &studio_engine_bounce_job($c->param('job'));
+	unless (defined $job) {
+		$c->render(json => { ok => 0, error => 'a bounce status needs "job": the bounce job number', fallback => 1 }, status => 400);
+		return;
+	}
+	my $raw_path = $c->param('path');
+	$raw_path = $c->param('file') unless defined $raw_path && length $raw_path;
+	my ($file_error, $path) = &studio_engine_bounce_file($folder, $raw_path);
+	if (defined $file_error) {
+		$c->render(json => { ok => 0, error => $file_error, fallback => 1 }, status => 400);
+		return;
+	}
+
+	require JawnOS::Audio::Engine;
+	my $answer = eval {
+		&JawnOS::Audio::Engine::audio_engine_command({ cmd => 'bounce_status', job => $job }, 30)
+	};
+	$answer = { ok => 0, error => 'the audio engine did not answer' }
+		unless ref $answer eq 'HASH';
+
+	my $state = ($answer->{'ok'} && defined $answer->{'state'} && !ref $answer->{'state'})
+		? $answer->{'state'} : '';
+	if ($state eq 'running') {
+		my $frames = &studio_transport_decimal($answer->{'frames'});
+		$c->render(json => {
+			ok     => 1,
+			state  => 'running',
+			job    => $job,
+			frames => defined $frames ? $frames + 0 : 0,
+		});
+		return;
+	}
+	if ($state eq 'done') {
+		unless (defined $path && -f $path && (-s $path) > 44) {
+			unlink $path if defined $path;
+			&studio_engine_bounce_fail($c, 'the bounced take is missing or empty');
+			return;
+		}
+		my $frames = &studio_transport_decimal($answer->{'frames'});
+		my $rate = &studio_transport_decimal($answer->{'rate'});
+		my $rendered = &studio_transport_decimal($answer->{'duration'});
+		$rendered = ($frames / $rate)
+			if !defined $rendered && defined $frames && defined $rate && $rate > 0;
+		my $render_start = &studio_transport_decimal($answer->{'start'});
+		$c->render(json => {
+			ok       => 1,
+			state    => 'done',
+			job      => $job,
+			path     => $path,
+			src      => '/manager/studio/take_file?file=' . uri_encode($path),
+			frames   => defined $frames ? $frames + 0 : 0,
+			rate     => defined $rate ? $rate + 0 : 0,
+			duration => defined $rendered ? $rendered + 0 : 0,
+			start    => defined $render_start ? $render_start + 0 : 0,
+		});
+		return;
+	}
+
+	# Errored, cancelled, unknown to the engine, or the engine stopped
+	# answering: the reservation is no take, so it goes.
+	unlink $path;
+	my $error = (defined $answer->{'error'} && !ref $answer->{'error'} && length $answer->{'error'})
+		? $answer->{'error'}
+		: ($state eq 'cancelled' ? 'cancelled' : 'the bounce failed');
+	&studio_engine_bounce_fail($c, $error);
+}
+
+# POST /manager/studio/take `action=bounce_abort`: stop one bounce job.
+# Best-effort on the engine (its answer is ignored: the job may already
+# have finished), then the validated reservation is unlinked. The page
+# fires this when its bounce is cancelled or its polling deadline passes.
+sub studio_engine_bounce_abort {
+	my ($c) = @_;
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a bounce has nowhere to go', fallback => 1 }, status => 503);
+		return;
+	}
+	my $job = &studio_engine_bounce_job($c->param('job'));
+	unless (defined $job) {
+		$c->render(json => { ok => 0, error => 'a bounce abort needs "job": the bounce job number', fallback => 1 }, status => 400);
+		return;
+	}
+	my $raw_path = $c->param('path');
+	$raw_path = $c->param('file') unless defined $raw_path && length $raw_path;
+	my ($file_error, $path) = &studio_engine_bounce_file($folder, $raw_path);
+	if (defined $file_error) {
+		$c->render(json => { ok => 0, error => $file_error, fallback => 1 }, status => 400);
+		return;
+	}
+
+	require JawnOS::Audio::Engine;
+	eval { &JawnOS::Audio::Engine::audio_engine_command({ cmd => 'bounce_abort', job => $job }, 30) };
+	unlink $path if defined $path && -f $path;
+	$c->render(json => { ok => 1, job => $job });
 }
 
 # One finite seconds value from a decoded JSON segment. A number or a numeric
