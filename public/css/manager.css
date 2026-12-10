@@ -5405,8 +5405,8 @@ body.full_app_mode .wind.full_app_window .window_contents { padding-top:0 !impor
 	display: flex;
 	align-items: center;
 	justify-content: center;
-	width: calc(var(--taskbar_h, 44px) * 0.38);
-	height: calc(var(--taskbar_h, 44px) * 0.38);
+	width: calc(var(--taskbar_h, 44px) - 16px);
+	height: calc(var(--taskbar_h, 44px) - 16px);
 }
 .taskbar_notifications_glyph img { width: 100%; height: 100%; object-fit: contain; }
 .taskbar_notifications_badge {

@@ -127,6 +127,8 @@ my $bell = read_file("$root/public/js/manager/taskbar_notifications.js");
 like($bell, qr{/manager/notifications/status}, 'the notification widget reads the notice status');
 like($bell, qr/jawnosTaskbarPanelToggle\('taskbar_notifications_panel'/, 'and opens a panel of its own');
 like($css, qr/\.taskbar_notifications_badge/, 'the bell carries a count badge');
+like($css, qr/\.taskbar_notifications_glyph\s*\{[^}]*width:\s*calc\(var\(--taskbar_h, 44px\) - 16px\)[^}]*height:\s*calc\(var\(--taskbar_h, 44px\) - 16px\)/s,
+	'the bell glyph fills its plate at every bar height');
 ok(-e "$root/public/icons/notifications.svg", 'the notifications icon exists');
 
 like($power, qr/jawnosTaskbarPanelToggle\('taskbar_power_panel'/, 'the battery widget opens its panel');
