@@ -46,10 +46,11 @@ my $REL = 'http://schemas.openxmlformats.org/package/2006/relationships';
 my $CT = 'application/vnd.openxmlformats-officedocument.presentationml';
 
 sub sp_shape {
-	my ($ph, $name, $text) = @_;
+	my ($ph, $name, $text, $xfrm) = @_;
 	my $phxml = $ph ? qq{<p:ph type="$ph"/>} : '';
 	my $paras = join '', map { qq{<a:p><a:r><a:t>$_</a:t></a:r></a:p>} } split /\n/, $text;
-	return qq{<p:sp><p:nvSpPr><p:cNvPr id="2" name="$name"/><p:cNvSpPr/><p:nvPr>$phxml</p:nvPr></p:nvSpPr><p:txBody><a:bodyPr/><a:lstStyle/>$paras</p:txBody></p:sp>};
+	my $spPr = $xfrm ? qq{<p:spPr>$xfrm</p:spPr>} : '';
+	return qq{<p:sp><p:nvSpPr><p:cNvPr id="2" name="$name"/><p:cNvSpPr/><p:nvPr>$phxml</p:nvPr></p:nvSpPr>$spPr<p:txBody><a:bodyPr/><a:lstStyle/>$paras</p:txBody></p:sp>};
 }
 sub tc {
 	my ($text) = @_;
@@ -74,7 +75,8 @@ my %parts = (
 		. qq{<Relationship Id="rId6" Type="$R/slide" Target="slides/slide1.xml"/></Relationships>},
 	'ppt/slides/slide2.xml' => $decl . qq{<p:sld xmlns:p="$P" xmlns:a="$A" xmlns:r="$R"><p:cSld><p:spTree>}
 		. qq{<p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>}
-		. sp_shape('title', 'Title 1', 'Quarterly launch')
+		. sp_shape('title', 'Title 1', 'Quarterly launch',
+			'<a:xfrm><a:off x="1219200" y="685800"/><a:ext cx="10972800" cy="1371600"/></a:xfrm>')
 		. sp_shape('body', 'Text 2', "First point\nSecond point")
 		. qq{<p:pic><p:nvPicPr><p:cNvPr id="5" name="Picture 1" descr="Cover sketch"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId2"/></p:blipFill><p:spPr/></p:pic>}
 		. qq{</p:spTree></p:cSld></p:sld>},
@@ -158,6 +160,10 @@ async function run() {
 	eq(m.size.h, 720, 'slide height carries over');
 	var s1 = m.slides[0];
 	eq(shapeOf(s1, 'title') && shapeOf(s1, 'title').text, 'Quarterly launch', 'sldIdLst order wins (slide2 first) and its title placeholder maps to a title shape');
+	var tPos = shapeOf(s1, 'title') && shapeOf(s1, 'title').pos;
+	ok(tPos && Math.abs(tPos.x - 0.1) < 0.001 && Math.abs(tPos.y - 0.1) < 0.001 && Math.abs(tPos.w - 0.9) < 0.001 && Math.abs(tPos.h - 0.2) < 0.001,
+		'the title xfrm imports as a free pos: ' + JSON.stringify(tPos));
+	ok(!(shapeOf(s1, 'text') && shapeOf(s1, 'text').pos), 'a shape with no xfrm of its own carries no pos');
 	eq(shapeOf(s1, 'text') && shapeOf(s1, 'text').text, 'First point\nSecond point', 'body paragraphs join with newlines');
 	var img = shapeOf(s1, 'image');
 	ok(img && typeof img.src === 'string' && img.src.indexOf('data:image/png;base64,') === 0, 'the embedded picture becomes a data URL image shape');
@@ -227,6 +233,31 @@ async function run() {
 	ok(built2.bytes, 'a marker-only deck still builds');
 	eq(built2.report.imagesDropped, 1, 'the unresolved marker image is counted dropped');
 	eq(built2.report.imagesEmbedded, 0, 'and nothing pretends to embed');
+
+	// free positions survive export -> reparse on every shape kind
+	var posModel = { schema: 1, size: { w: 1280, h: 720 }, slides: [ { id: 's1', layout: 'title-body', notes: '', shapes: [
+		{ id: 'x1', type: 'title', text: 'Placed', pos: { x: 0.1, y: 0.05, w: 0.7, h: 0.18 } },
+		{ id: 'x2', type: 'table', rows: [ [ { text: 'A' } ] ], pos: { x: 0.06, y: 0.3, w: 0.4, h: 0.25 } },
+		{ id: 'x3', type: 'chart', chart: 'line', title: 'Trend', categories: [ 'Q1', 'Q2' ],
+			series: [ { name: 'Sales', values: [ 5, 9 ] } ], pos: { x: 0.52, y: 0.3, w: 0.42, h: 0.5 } } ] } ] };
+	var built3 = await new Promise(function (resolve) {
+		ctx.officePptxBuildBytes(posModel, 'Placed deck', JSZip, function (bytes, report) { resolve({ bytes: bytes, report: report }); });
+	});
+	var zip3 = await JSZip.loadAsync(built3.bytes);
+	var res3 = await ctx.officePptxParse(zip3);
+	ok(!res3.error, 'the positioned export reparses: ' + (res3.error || ''));
+	if (!res3.error) {
+		var pm2 = res3.model.slides[0];
+		var near = function(pos, x, y, w, h) {
+			return pos && Math.abs(pos.x - x) < 0.01 && Math.abs(pos.y - y) < 0.01 &&
+				Math.abs(pos.w - w) < 0.01 && Math.abs(pos.h - h) < 0.01;
+		};
+		ok(near(shapeOf(pm2, 'title') && shapeOf(pm2, 'title').pos, 0.1, 0.05, 0.7, 0.18), 'title pos round-trips');
+		ok(near(shapeOf(pm2, 'table') && shapeOf(pm2, 'table').pos, 0.06, 0.3, 0.4, 0.25), 'table pos round-trips');
+		var pmChart = shapeOf(pm2, 'chart');
+		ok(pmChart && pmChart.chart === 'line', 'a line chart round-trips as a line chart');
+		ok(near(pmChart && pmChart.pos, 0.52, 0.3, 0.42, 0.5), 'chart pos round-trips');
+	}
 
 	console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 	process.exit(fail ? 1 : 0);

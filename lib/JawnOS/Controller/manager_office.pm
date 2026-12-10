@@ -985,6 +985,35 @@ sub action_99964 {
 					$office_fail->($c, 400, 'invalid', 'a shape id is not recognised');
 					return;
 				}
+				# Free positioning: an optional pos of slide fractions
+				# ({x,y,w,h} in 0..1, the shape inside the slide). Absent means
+				# the surface's default band for that shape kind.
+				if (exists $shape->{'pos'}) {
+					my $pos = $shape->{'pos'};
+					my $bad_pos = ref $pos ne 'HASH';
+					my %pos_vals;
+					unless ($bad_pos) {
+						for my $key (keys %{ $pos }) {
+							$bad_pos = 1 unless $key eq 'x' || $key eq 'y' || $key eq 'w' || $key eq 'h';
+						}
+						for my $key (qw(x y w h)) {
+							if (!exists $pos->{$key}) { $bad_pos = 1; next; }
+							my $v = $pos->{$key};
+							if (!defined $v || ref $v || "$v" !~ /^\d+(?:\.\d+)?$/) { $bad_pos = 1; next; }
+							$pos_vals{$key} = 0 + $v;
+							$bad_pos = 1 if $pos_vals{$key} < 0 || $pos_vals{$key} > 1;
+						}
+						unless ($bad_pos) {
+							$bad_pos = 1 if $pos_vals{'w'} <= 0 || $pos_vals{'h'} <= 0;
+							$bad_pos = 1 if $pos_vals{'x'} + $pos_vals{'w'} > 1.001;
+							$bad_pos = 1 if $pos_vals{'y'} + $pos_vals{'h'} > 1.001;
+						}
+					}
+					if ($bad_pos) {
+						$office_fail->($c, 400, 'invalid', 'a shape position must be fractions inside the slide');
+						return;
+					}
+				}
 				if ($stype eq 'title' || $stype eq 'text') {
 					if (exists $shape->{'text'} && $bad_text->($shape->{'text'}, 10000)) {
 						$office_fail->($c, 400, 'invalid', 'slide text is too long');

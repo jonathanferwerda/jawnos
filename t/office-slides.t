@@ -74,6 +74,15 @@ var addTable = ctx.officeSlidesAddTable;
 var deleteShape = ctx.officeSlidesDeleteShape;
 var chartMax = ctx.officeSlidesChartMax;
 var contentBands = ctx.officeSlidesContentBands;
+var clampPos = ctx.officeSlidesClampPos;
+var shapeBox = ctx.officeSlidesShapeBox;
+var setShapePos = ctx.officeSlidesSetShapePos;
+var addChart = ctx.officeSlidesAddChart;
+var chartAddCategory = ctx.officeSlidesChartAddCategory;
+var chartAddSeries = ctx.officeSlidesChartAddSeries;
+var chartDeleteCategory = ctx.officeSlidesChartDeleteCategory;
+var chartDeleteSeries = ctx.officeSlidesChartDeleteSeries;
+var chartSetValue = ctx.officeSlidesChartSetValue;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -193,6 +202,52 @@ eq(keptShapes[0].rows[0][0].text, 'a', 'sanitize keeps table cell text');
 ok(!('colour' in keptShapes[0].rows[0][0]), 'and drops unknown cell keys');
 eq(keptShapes[1].chart, 'bar', 'an unknown chart kind falls back to bar');
 eq(keptShapes[1].series[0].values[0], 0, 'a non-numeric chart value becomes 0 in the editor');
+
+// free positioning
+eq(clampPos(null), null, 'clamp refuses a missing pos');
+eq(clampPos({ x: 'a', y: 0, w: 1, h: 1 }), null, 'clamp refuses non-numeric fractions');
+var clamped = clampPos({ x: 0.95, y: -0.5, w: 0.5, h: 0.02 });
+eq(clamped.x, 0.5, 'clamp pulls x back inside the slide');
+eq(clamped.y, 0, 'clamp floors y at the top');
+eq(clamped.h, 0.04, 'clamp keeps a minimum height');
+var pm = blank();
+var pTitle = pm.slides[0].shapes[0];
+var pBox = shapeBox(pm.slides[0], pTitle);
+eq(pBox.y, 0.08, 'a title shape rides its default box without pos');
+var savedPos = setShapePos(pm, 0, pTitle.id, { x: 0.2, y: 0.3, w: 0.5, h: 0.2 });
+eq(savedPos.x, 0.2, 'SetShapePos stores the box');
+eq(shapeBox(pm.slides[0], pTitle).y, 0.3, 'ShapeBox prefers the explicit pos');
+eq(setShapePos(pm, 0, 'no-such-shape', { x: 0, y: 0, w: 1, h: 1 }), null, 'SetShapePos refuses an unknown shape');
+var posBands = contentBands({ shapes: [
+	{ id: 'a', type: 'image', pos: { x: 0, y: 0, w: 0.5, h: 0.5 } },
+	{ id: 'b', type: 'table', rows: [] } ] });
+ok(!posBands.a && posBands.b && posBands.b.y === 0.28, 'positioned shapes take no band space');
+
+// chart-data editing helpers
+var cm = blank();
+var cht = addChart(cm, 0);
+ok(cht && cht.type === 'chart' && cht.chart === 'bar', 'Add chart makes a bar chart shape');
+eq(cht.categories.join(','), 'Category 1,Category 2', 'with two starter categories');
+eq(chartAddCategory(cm, 0, cht.id), true, 'add category works');
+eq(cht.categories.length, 3, 'the category landed');
+eq(cht.series[0].values.length, 3, 'and every series grew a zero');
+eq(chartAddSeries(cm, 0, cht.id), true, 'add series works');
+eq(cht.series[1].values.join(','), '0,0,0', 'the new series starts at zero per category');
+eq(chartSetValue(cm, 0, cht.id, 1, 2, '25'), true, 'set value parses numeric text');
+eq(cht.series[1].values[2], 25, 'and stores the number');
+eq(chartSetValue(cm, 0, cht.id, 1, 2, 'lots'), true, 'set value accepts the edit');
+eq(cht.series[1].values[2], 0, 'but stores 0 for non-numeric text');
+eq(chartSetValue(cm, 0, cht.id, 9, 0, 1), false, 'an out-of-range series is refused');
+eq(chartDeleteCategory(cm, 0, cht.id, 2), true, 'delete category works');
+eq(cht.series[0].values.length, 2, 'values shrink with it');
+eq(chartDeleteSeries(cm, 0, cht.id, 1), true, 'delete series works');
+eq(chartDeleteSeries(cm, 0, cht.id, 0), false, 'the last series cannot be deleted');
+eq(chartDeleteCategory(cm, 0, cht.id, 0), true, 'delete down to one category');
+eq(chartDeleteCategory(cm, 0, cht.id, 0), false, 'the last category cannot be deleted');
+var posSan = sanitize({ slides: [ { shapes: [ { type: 'text', text: 'hi', pos: { x: 2, y: 0, w: 0.5, h: 0.5 } },
+	{ type: 'text', text: 'bye', pos: { x: 'a', y: 0, w: 1, h: 1 } } ] } ] });
+eq(posSan.slides[0].shapes[0].pos.x, 0.5, 'sanitize clamps an out-of-range pos');
+ok(!posSan.slides[0].shapes[1].pos, 'and drops a non-numeric pos');
 
 console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 process.exit(fail ? 1 : 0);

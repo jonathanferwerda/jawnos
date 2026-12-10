@@ -107,6 +107,11 @@ function officeSlidesSanitize(model) {
 					shape.type !== 'table' && shape.type !== 'chart') {
 				shape.type = 'text';
 			}
+			if (shape.pos) {
+				var clampedPos = officeSlidesClampPos(shape.pos);
+				if (clampedPos) { shape.pos = clampedPos; }
+				else { delete shape.pos; }
+			}
 			if (shape.type === 'table') {
 				var cleanRows = [];
 				(Array.isArray(shape.rows) ? shape.rows : []).slice(0, 100).forEach(function(rowIn) {
@@ -330,17 +335,155 @@ var officeSlidesChartColours = ['#3b7ddd', '#ed7d31', '#a5a5a5', '#ffc000', '#5b
 
 // Content shapes (image/table/chart) share the content band in order — the
 // same bands the PPTX exporter and PDF export use, so WYSIWYG holds.
+// Shapes with an explicit pos keep it and take no band space.
 function officeSlidesContentBands(slide) {
 	var bands = {};
 	var shapes = (slide && Array.isArray(slide.shapes)) ? slide.shapes : [];
 	var content = shapes.filter(function(s) {
-		return s && (s.type === 'image' || s.type === 'table' || s.type === 'chart');
+		return s && !s.pos && (s.type === 'image' || s.type === 'table' || s.type === 'chart');
 	});
 	var n = Math.max(1, content.length);
 	content.forEach(function(shape, i) {
 		bands[String(shape.id)] = { y: 0.28 + (0.64 / n) * i, h: 0.64 / n };
 	});
 	return bands;
+}
+
+// --- free positioning --------------------------------------------------------
+// shape.pos is {x,y,w,h} as fractions of the slide (inside it). Without it a
+// shape sits in its surface default box: title/text bands, and content
+// shapes share the content bands above. ClampPos is the one repair point
+// (editor, sanitizer and drag all go through it); it returns null for a
+// missing or non-numeric box so callers can drop the pos instead.
+
+function officeSlidesClampPos(pos) {
+	if (!pos || typeof pos !== 'object') { return null; }
+	var out = {};
+	var keys = ['x', 'y', 'w', 'h'];
+	for (var i = 0; i < keys.length; i++) {
+		var n = Number(pos[keys[i]]);
+		if (!isFinite(n)) { return null; }
+		out[keys[i]] = n;
+	}
+	out.w = Math.max(0.05, Math.min(1, out.w));
+	out.h = Math.max(0.04, Math.min(1, out.h));
+	out.x = Math.max(0, Math.min(1 - out.w, out.x));
+	out.y = Math.max(0, Math.min(1 - out.h, out.y));
+	out.x = Math.round(out.x * 10000) / 10000;
+	out.y = Math.round(out.y * 10000) / 10000;
+	out.w = Math.round(out.w * 10000) / 10000;
+	out.h = Math.round(out.h * 10000) / 10000;
+	return out;
+}
+
+function officeSlidesShapeBox(slide, shape) {
+	if (!slide || !shape) { return { x: 0.06, y: 0.28, w: 0.88, h: 0.62 }; }
+	if (shape.pos) {
+		var clamped = officeSlidesClampPos(shape.pos);
+		if (clamped) { return clamped; }
+	}
+	if (shape.type === 'title') {
+		return { x: 0.06, y: slide.layout === 'title' ? 0.38 : 0.08, w: 0.88, h: 0.22 };
+	}
+	if (shape.type === 'text') {
+		return { x: 0.06, y: 0.34, w: 0.88, h: 0.58 };
+	}
+	var band = officeSlidesContentBands(slide)[String(shape.id)];
+	if (band) { return { x: 0.06, y: band.y, w: 0.88, h: band.h }; }
+	return { x: 0.06, y: 0.28, w: 0.88, h: 0.62 };
+}
+
+function officeSlidesSetShapePos(model, slideIndex, shapeId, pos) {
+	if (!model || !Array.isArray(model.slides)) { return null; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	var shape = slide ? officeSlidesFindShape(slide, shapeId) : null;
+	var clamped = shape ? officeSlidesClampPos(pos) : null;
+	if (!shape || !clamped) { return null; }
+	shape.pos = clamped;
+	return clamped;
+}
+
+function officeSlidesApplyBox(holder, box) {
+	if (!holder || !box) { return; }
+	holder.style.left = (box.x * 100) + '%';
+	holder.style.top = (box.y * 100) + '%';
+	holder.style.width = (box.w * 100) + '%';
+	holder.style.height = (box.h * 100) + '%';
+	holder.style.right = 'auto';
+	holder.style.bottom = 'auto';
+}
+
+// --- chart data ----------------------------------------------------------------
+// The data editor mutates through these helpers only (the panel and the
+// tests share them). Caps match the server's chart caps.
+
+function officeSlidesFindChart(model, slideIndex, shapeId) {
+	if (!model || !Array.isArray(model.slides)) { return null; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	var shape = slide ? officeSlidesFindShape(slide, shapeId) : null;
+	return (shape && shape.type === 'chart') ? shape : null;
+}
+
+function officeSlidesAddChart(model, slideIndex) {
+	if (!model || !Array.isArray(model.slides)) { return null; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	if (!slide) { return null; }
+	if (!Array.isArray(slide.shapes)) { slide.shapes = []; }
+	if (slide.shapes.length >= 50) { return null; }
+	var shape = {
+		id: officeSlidesNextId(model, 'x'),
+		type: 'chart',
+		chart: 'bar',
+		title: '',
+		categories: ['Category 1', 'Category 2'],
+		series: [ { name: 'Series 1', values: [10, 20] } ]
+	};
+	slide.shapes.push(shape);
+	return shape;
+}
+
+function officeSlidesChartAddCategory(model, slideIndex, shapeId) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	if (!shape || !Array.isArray(shape.categories) || shape.categories.length >= 50) { return false; }
+	shape.categories.push('Category ' + (shape.categories.length + 1));
+	shape.series.forEach(function(ser) { ser.values.push(0); });
+	return true;
+}
+
+function officeSlidesChartAddSeries(model, slideIndex, shapeId) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	if (!shape || !Array.isArray(shape.series) || shape.series.length >= 10) { return false; }
+	var values = [];
+	for (var i = 0; i < shape.categories.length; i++) { values.push(0); }
+	shape.series.push({ name: 'Series ' + (shape.series.length + 1), values: values });
+	return true;
+}
+
+function officeSlidesChartDeleteCategory(model, slideIndex, shapeId, categoryIndex) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	var index = Math.floor(Number(categoryIndex));
+	if (!shape || !isFinite(index) || index < 0 || index >= shape.categories.length || shape.categories.length <= 1) { return false; }
+	shape.categories.splice(index, 1);
+	shape.series.forEach(function(ser) { ser.values.splice(index, 1); });
+	return true;
+}
+
+function officeSlidesChartDeleteSeries(model, slideIndex, shapeId, seriesIndex) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	var index = Math.floor(Number(seriesIndex));
+	if (!shape || !isFinite(index) || index < 0 || index >= shape.series.length || shape.series.length <= 1) { return false; }
+	shape.series.splice(index, 1);
+	return true;
+}
+
+function officeSlidesChartSetValue(model, slideIndex, shapeId, seriesIndex, pointIndex, value) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	var si = Math.floor(Number(seriesIndex));
+	var pi = Math.floor(Number(pointIndex));
+	if (!shape || !isFinite(si) || !isFinite(pi) || !shape.series[si] || pi < 0 || pi >= shape.series[si].values.length) { return false; }
+	var n = Number(value);
+	shape.series[si].values[pi] = isFinite(n) ? n : 0;
+	return true;
 }
 
 function officeSlidesEnsureLayoutShapes(model, slide) {
@@ -665,14 +808,80 @@ function officeSlidesSvgEl(tag, attrs) {
 }
 
 // Draw a house chart shape as inline SVG (bars, or lines for a line chart).
-function officeSlidesRenderChart(shape, editable, band) {
+// Drag/resize grips on every editable shape: pointer-down on Move or Resize
+// drags the shape's box (fractions of the canvas), clamped inside the slide.
+// Dropping a shape that had no explicit pos re-renders, because its siblings
+// regain the band space it leaves; dropping an already-positioned shape
+// just marks dirty (the live styles already show the new box).
+function officeSlidesAttachShapeHandles(holder, shape) {
+	var makeButton = function(cls, label) {
+		var btn = document.createElement('button');
+		btn.type = 'button';
+		btn.className = 'hover ' + cls;
+		btn.textContent = label;
+		btn.setAttribute('hint', label);
+		btn.setAttribute('aria-label', label);
+		btn.setAttribute('data-shape-id', String(shape.id));
+		return btn;
+	};
+	var moveBtn = makeButton('office_slides_move_handle', jawnosT('Move'));
+	var resizeBtn = makeButton('office_slides_resize_handle', jawnosT('Resize'));
+	holder.appendChild(moveBtn);
+	holder.appendChild(resizeBtn);
+	var startDrag = function(ev, mode) {
+		ev.preventDefault();
+		ev.stopPropagation();
+		var state = officeSlidesEdit;
+		if (!state) { return; }
+		var slide = state.model.slides[state.activeSlide];
+		if (!slide) { return; }
+		var canvasEl = holder.closest ? holder.closest('.office_slide_canvas') : null;
+		if (!canvasEl) { return; }
+		var rect = canvasEl.getBoundingClientRect();
+		if (!rect.width || !rect.height) { return; }
+		var startBox = officeSlidesShapeBox(slide, shape);
+		var hadPos = !!shape.pos;
+		var pending = startBox;
+		var startX = ev.clientX;
+		var startY = ev.clientY;
+		var onMove = function(e2) {
+			var dx = (e2.clientX - startX) / rect.width;
+			var dy = (e2.clientY - startY) / rect.height;
+			if (mode === 'move') {
+				pending = officeSlidesClampPos({ x: startBox.x + dx, y: startBox.y + dy, w: startBox.w, h: startBox.h });
+			}
+			else {
+				pending = officeSlidesClampPos({ x: startBox.x, y: startBox.y, w: startBox.w + dx, h: startBox.h + dy });
+			}
+			if (pending) { officeSlidesApplyBox(holder, pending); }
+		};
+		var onUp = function() {
+			window.removeEventListener('pointermove', onMove);
+			window.removeEventListener('pointerup', onUp);
+			if (!pending || JSON.stringify(pending) === JSON.stringify(startBox)) {
+				officeSlidesApplyBox(holder, startBox);
+				return;
+			}
+			var saved = officeSlidesSetShapePos(state.model, state.activeSlide, shape.id, pending);
+			if (!saved) {
+				officeSlidesApplyBox(holder, startBox);
+				return;
+			}
+			officeSlidesMarkDirty();
+			if (!hadPos) { officeSlidesRender(); }
+		};
+		window.addEventListener('pointermove', onMove);
+		window.addEventListener('pointerup', onUp);
+	};
+	moveBtn.addEventListener('pointerdown', function(e) { startDrag(e, 'move'); });
+	resizeBtn.addEventListener('pointerdown', function(e) { startDrag(e, 'resize'); });
+}
+
+function officeSlidesRenderChart(shape, editable, box) {
 	var holder = document.createElement('div');
 	holder.className = 'office_slide_shape office_slide_chart_shape';
 	holder.setAttribute('data-shape-id', String(shape.id));
-	if (band) {
-		holder.style.top = (band.y * 100) + '%';
-		holder.style.height = (band.h * 100) + '%';
-	}
+	if (box) { officeSlidesApplyBox(holder, box); }
 	var svg = officeSlidesSvgEl('svg', { viewBox: '0 0 640 360', role: 'img', 'aria-label': jawnosT('Chart') });
 	if (shape.title) {
 		var titleText = officeSlidesSvgEl('text', { x: 320, y: 22, 'text-anchor': 'middle', 'font-size': 18, 'font-weight': 700, fill: 'currentColor' });
@@ -751,8 +960,133 @@ function officeSlidesRenderChart(shape, editable, band) {
 		});
 		holder.appendChild(legend);
 		holder.appendChild(officeSlidesDeleteShapeButton(shape));
+		officeSlidesAttachShapeHandles(holder, shape);
 	}
 	return holder;
+}
+
+// The chart-data panel under the canvas (one per chart shape on the slide):
+// category and series-name inputs, value inputs, add/delete row and series
+// buttons, and the bar/line switch. Values commit on change (blur/Enter) and
+// redraw the chart; names and categories write the model as they are typed.
+function officeSlidesRenderChartEditors(stageWrap, slide) {
+	var shapes = (slide && Array.isArray(slide.shapes)) ? slide.shapes : [];
+	shapes.filter(function(s) { return s && s.type === 'chart'; }).forEach(function(shape) {
+		var panel = document.createElement('div');
+		panel.className = 'office_slides_chart_editor';
+		panel.setAttribute('data-shape-id', String(shape.id));
+		var heading = document.createElement('h3');
+		heading.textContent = jawnosT('Chart data');
+		panel.appendChild(heading);
+		var typeRow = document.createElement('div');
+		var typeSelect = document.createElement('select');
+		typeSelect.className = 'office_slides_chart_type';
+		typeSelect.setAttribute('data-shape-id', String(shape.id));
+		typeSelect.setAttribute('aria-label', jawnosT('Chart type'));
+		typeSelect.setAttribute('hint', jawnosT('Chart type'));
+		[['bar', jawnosT('Bar')], ['line', jawnosT('Line')]].forEach(function(pair) {
+			var option = document.createElement('option');
+			option.value = pair[0];
+			option.textContent = pair[1];
+			typeSelect.appendChild(option);
+		});
+		typeSelect.value = (shape.chart === 'line') ? 'line' : 'bar';
+		typeRow.appendChild(typeSelect);
+		var titleInput = document.createElement('input');
+		titleInput.type = 'text';
+		titleInput.className = 'office_slides_chart_title_input';
+		titleInput.setAttribute('data-shape-id', String(shape.id));
+		titleInput.setAttribute('hint', jawnosT('Chart title'));
+		titleInput.setAttribute('aria-label', jawnosT('Chart title'));
+		titleInput.placeholder = jawnosT('Chart title');
+		titleInput.value = String(shape.title || '');
+		typeRow.appendChild(titleInput);
+		panel.appendChild(typeRow);
+
+		var grid = document.createElement('table');
+		grid.className = 'office_slides_chart_grid';
+		var head = document.createElement('tr');
+		var corner = document.createElement('th');
+		corner.textContent = jawnosT('Category');
+		head.appendChild(corner);
+		shape.series.forEach(function(ser, si) {
+			var th = document.createElement('th');
+			var nameInput = document.createElement('input');
+			nameInput.type = 'text';
+			nameInput.className = 'office_slides_chart_series';
+			nameInput.setAttribute('data-shape-id', String(shape.id));
+			nameInput.setAttribute('data-series', String(si));
+			nameInput.setAttribute('hint', jawnosT('Series name'));
+			nameInput.setAttribute('aria-label', jawnosT('Series name'));
+			nameInput.value = String(ser.name || '');
+			th.appendChild(nameInput);
+			var delSeries = document.createElement('button');
+			delSeries.type = 'button';
+			delSeries.className = 'hover office_slides_chart_delete_series';
+			delSeries.setAttribute('data-shape-id', String(shape.id));
+			delSeries.setAttribute('data-series', String(si));
+			delSeries.setAttribute('hint', jawnosT('Delete series'));
+			delSeries.setAttribute('aria-label', jawnosT('Delete series'));
+			delSeries.textContent = '×';
+			th.appendChild(delSeries);
+			head.appendChild(th);
+		});
+		var headEnd = document.createElement('th');
+		head.appendChild(headEnd);
+		grid.appendChild(head);
+		shape.categories.forEach(function(cat, ci) {
+			var tr = document.createElement('tr');
+			var catTd = document.createElement('td');
+			var catInput = document.createElement('input');
+			catInput.type = 'text';
+			catInput.className = 'office_slides_chart_cat';
+			catInput.setAttribute('data-shape-id', String(shape.id));
+			catInput.setAttribute('data-index', String(ci));
+			catInput.setAttribute('hint', jawnosT('Chart category'));
+			catInput.setAttribute('aria-label', jawnosT('Chart category'));
+			catInput.value = String(cat === null || cat === undefined ? '' : cat);
+			catTd.appendChild(catInput);
+			tr.appendChild(catTd);
+			shape.series.forEach(function(ser, si) {
+				var td = document.createElement('td');
+				var valInput = document.createElement('input');
+				valInput.type = 'text';
+				valInput.inputMode = 'decimal';
+				valInput.className = 'office_slides_chart_val';
+				valInput.setAttribute('data-shape-id', String(shape.id));
+				valInput.setAttribute('data-series', String(si));
+				valInput.setAttribute('data-index', String(ci));
+				valInput.setAttribute('hint', jawnosT('Chart value'));
+				valInput.setAttribute('aria-label', jawnosT('Chart value'));
+				valInput.value = String(ci < ser.values.length ? ser.values[ci] : 0);
+				td.appendChild(valInput);
+				tr.appendChild(td);
+			});
+			var delTd = document.createElement('td');
+			var delRow = document.createElement('button');
+			delRow.type = 'button';
+			delRow.className = 'hover office_slides_chart_delete_cat';
+			delRow.setAttribute('data-shape-id', String(shape.id));
+			delRow.setAttribute('data-index', String(ci));
+			delRow.setAttribute('hint', jawnosT('Delete row'));
+			delRow.setAttribute('aria-label', jawnosT('Delete row'));
+			delRow.textContent = '×';
+			delTd.appendChild(delRow);
+			tr.appendChild(delTd);
+			grid.appendChild(tr);
+		});
+		panel.appendChild(grid);
+		var actions = document.createElement('div');
+		actions.className = 'office_slides_chart_actions';
+		var addCat = officeSlidesButton('office_slides_chart_add_cat', jawnosT('Add category'));
+		addCat.setAttribute('data-shape-id', String(shape.id));
+		actions.appendChild(addCat);
+		var addSer = officeSlidesButton('office_slides_chart_add_series', jawnosT('Add series'));
+		addSer.setAttribute('data-shape-id', String(shape.id));
+		actions.appendChild(addSer);
+		panel.appendChild(actions);
+		stageWrap.appendChild(panel);
+	});
 }
 
 function officeSlidesRenderStage(stageWrap, editable) {
@@ -765,13 +1099,13 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	canvas.style.color = (state.model.theme && officeSlidesIsColour(state.model.theme.ink)) ? state.model.theme.ink : '#111827';
 	if (slide.layout !== 'blank') {
 		var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
-		var contentBands = officeSlidesContentBands(slide);
 		shapes.forEach(function(shape) {
 			if (!shape || typeof shape !== 'object') { return; }
 			if (shape.type === 'title' || shape.type === 'text') {
 				var holder = document.createElement('div');
 				holder.className = 'office_slide_shape ' + (shape.type === 'title' ? 'office_slide_title_shape' : 'office_slide_text_shape');
 				holder.setAttribute('data-shape-id', String(shape.id));
+				officeSlidesApplyBox(holder, officeSlidesShapeBox(slide, shape));
 				if (editable) {
 					var area = document.createElement('textarea');
 					area.className = shape.type === 'title' ? 'office_slides_title' : 'office_slides_text';
@@ -793,17 +1127,14 @@ function officeSlidesRenderStage(stageWrap, editable) {
 					para.textContent = String(shape.text || '');
 					holder.appendChild(para);
 				}
+				if (editable) { officeSlidesAttachShapeHandles(holder, shape); }
 				canvas.appendChild(holder);
 			}
 			else if (shape.type === 'image') {
 				var figure = document.createElement('figure');
 				figure.className = 'office_slide_shape office_slide_image_shape';
 				figure.setAttribute('data-shape-id', String(shape.id));
-				var imgBand = contentBands[String(shape.id)];
-				if (imgBand) {
-					figure.style.top = (imgBand.y * 100) + '%';
-					figure.style.height = (imgBand.h * 100) + '%';
-				}
+				officeSlidesApplyBox(figure, officeSlidesShapeBox(slide, shape));
 				var img = document.createElement('img');
 				img.setAttribute('src', officeSlidesShapeImageSrc(shape));
 				img.setAttribute('alt', String(shape.alt || ''));
@@ -813,18 +1144,17 @@ function officeSlidesRenderStage(stageWrap, editable) {
 					caption.textContent = String(shape.alt);
 					figure.appendChild(caption);
 				}
-				if (editable) { figure.appendChild(officeSlidesDeleteShapeButton(shape)); }
+				if (editable) {
+					figure.appendChild(officeSlidesDeleteShapeButton(shape));
+					officeSlidesAttachShapeHandles(figure, shape);
+				}
 				canvas.appendChild(figure);
 			}
 			else if (shape.type === 'table') {
 				var tableHolder = document.createElement('div');
 				tableHolder.className = 'office_slide_shape office_slide_table_shape';
 				tableHolder.setAttribute('data-shape-id', String(shape.id));
-				var tableBand = contentBands[String(shape.id)];
-				if (tableBand) {
-					tableHolder.style.top = (tableBand.y * 100) + '%';
-					tableHolder.style.height = (tableBand.h * 100) + '%';
-				}
+				officeSlidesApplyBox(tableHolder, officeSlidesShapeBox(slide, shape));
 				var table = document.createElement('table');
 				table.className = 'office_slides_table';
 				(Array.isArray(shape.rows) ? shape.rows : []).forEach(function(row, ri) {
@@ -850,15 +1180,21 @@ function officeSlidesRenderStage(stageWrap, editable) {
 					table.appendChild(tr);
 				});
 				tableHolder.appendChild(table);
-				if (editable) { tableHolder.appendChild(officeSlidesDeleteShapeButton(shape)); }
+				if (editable) {
+					tableHolder.appendChild(officeSlidesDeleteShapeButton(shape));
+					officeSlidesAttachShapeHandles(tableHolder, shape);
+				}
 				canvas.appendChild(tableHolder);
 			}
 			else if (shape.type === 'chart') {
-				canvas.appendChild(officeSlidesRenderChart(shape, editable, contentBands[String(shape.id)]));
+				canvas.appendChild(officeSlidesRenderChart(shape, editable, officeSlidesShapeBox(slide, shape)));
 			}
 		});
 	}
 	stageWrap.appendChild(canvas);
+	if (editable) {
+		officeSlidesRenderChartEditors(stageWrap, slide);
+	}
 	if (editable) {
 		var notes = document.createElement('div');
 		notes.className = 'office_slides_notes';
@@ -987,6 +1323,7 @@ function officeSlidesRender() {
 		del.disabled = state.model.slides.length <= 1;
 		toolbar.appendChild(del);
 		toolbar.appendChild(officeSlidesButton('office_slides_add_table', jawnosT('Add table')));
+		toolbar.appendChild(officeSlidesButton('office_slides_add_chart', jawnosT('Add chart')));
 		var layout = document.createElement('select');
 		layout.className = 'office_slides_layout';
 		layout.setAttribute('aria-label', jawnosT('Slide layout'));
@@ -1141,6 +1478,120 @@ $(document).on('input', '#office_slides_mount textarea.office_slides_cell', func
 	if (shape && shape.type === 'table' && Array.isArray(shape.rows) && shape.rows[r] && shape.rows[r][c]) {
 		shape.rows[r][c].text = String($(this).val() || '');
 		officeSlidesMarkDirty();
+	}
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_add_chart', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesAddChart(state.model, state.activeSlide);
+	if (!shape) {
+		officeStatus(jawnosT('This slide is full.'), true);
+		return;
+	}
+	officeSlidesMarkDirty();
+	officeSlidesRender();
+});
+
+$(document).on('input', '#office_slides_mount .office_slides_chart_title_input', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesFindChart(state.model, state.activeSlide, $(this).attr('data-shape-id'));
+	if (shape) {
+		shape.title = String($(this).val() || '');
+		officeSlidesMarkDirty();
+	}
+});
+
+$(document).on('input', '#office_slides_mount .office_slides_chart_cat', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesFindChart(state.model, state.activeSlide, $(this).attr('data-shape-id'));
+	var index = Math.floor(Number($(this).attr('data-index')));
+	if (shape && isFinite(index) && shape.categories[index] !== undefined) {
+		shape.categories[index] = String($(this).val() || '');
+		officeSlidesMarkDirty();
+	}
+});
+
+$(document).on('input', '#office_slides_mount .office_slides_chart_series', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesFindChart(state.model, state.activeSlide, $(this).attr('data-shape-id'));
+	var index = Math.floor(Number($(this).attr('data-series')));
+	if (shape && isFinite(index) && shape.series[index]) {
+		shape.series[index].name = String($(this).val() || '');
+		officeSlidesMarkDirty();
+	}
+});
+
+$(document).on('change', '#office_slides_mount .office_slides_chart_val', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartSetValue(state.model, state.activeSlide, $(this).attr('data-shape-id'),
+			$(this).attr('data-series'), $(this).attr('data-index'), $(this).val())) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+});
+
+$(document).on('change', '#office_slides_mount .office_slides_chart_type', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	var shape = officeSlidesFindChart(state.model, state.activeSlide, $(this).attr('data-shape-id'));
+	var val = String($(this).val() || '');
+	if (shape && (val === 'bar' || val === 'line')) {
+		shape.chart = val;
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_chart_add_cat', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartAddCategory(state.model, state.activeSlide, $(this).attr('data-shape-id'))) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+	else {
+		officeStatus(jawnosT('A chart keeps at most 50 categories.'), true);
+	}
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_chart_add_series', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartAddSeries(state.model, state.activeSlide, $(this).attr('data-shape-id'))) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+	else {
+		officeStatus(jawnosT('A chart keeps at most 10 series.'), true);
+	}
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_chart_delete_cat', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartDeleteCategory(state.model, state.activeSlide, $(this).attr('data-shape-id'), $(this).attr('data-index'))) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+	else {
+		officeStatus(jawnosT('A chart keeps at least one category.'), true);
+	}
+});
+
+$(document).on('click', '#office_slides_mount .office_slides_chart_delete_series', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartDeleteSeries(state.model, state.activeSlide, $(this).attr('data-shape-id'), $(this).attr('data-series'))) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+	else {
+		officeStatus(jawnosT('A chart keeps at least one series.'), true);
 	}
 });
 
@@ -1715,20 +2166,21 @@ async function officeSlidesDrawPdfSlide(canvas, model, slide) {
 	ctx2d.textBaseline = 'top';
 	if (!slide || slide.layout === 'blank') { return; }
 	var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
-	var pdfBands = officeSlidesContentBands(slide);
 	for (var si = 0; si < shapes.length; si++) {
 		var shape = shapes[si];
 		if (!shape) { continue; }
 		if (shape.type === 'title' || shape.type === 'text') {
 			var isTitle = shape.type === 'title';
-			ctx2d.font = (isTitle ? '700 ' : '') + Math.round(H * (isTitle ? 0.068 : 0.032)) + 'px system-ui, sans-serif';
+			var textBox = officeSlidesShapeBox(slide, shape);
+			var fontPx = Math.min(H * (isTitle ? 0.068 : 0.032), textBox.h * H * (isTitle ? 0.36 : 0.2));
+			ctx2d.font = (isTitle ? '700 ' : '') + Math.round(fontPx) + 'px system-ui, sans-serif';
 			ctx2d.fillStyle = ink;
 			var centred = isTitle && slide.layout === 'title';
 			ctx2d.textAlign = centred ? 'center' : 'left';
-			var tx = centred ? W / 2 : W * 0.06;
-			var ty = H * (isTitle ? (centred ? 0.38 : 0.08) : 0.34);
-			var lineH = Math.round(H * (isTitle ? 0.085 : 0.045));
-			officeSlidesPdfWrap(ctx2d, shape.text || '', W * 0.88).forEach(function(line) {
+			var tx = centred ? W / 2 : textBox.x * W;
+			var ty = textBox.y * H;
+			var lineH = Math.min(H * (isTitle ? 0.085 : 0.045), textBox.h * H * (isTitle ? 0.42 : 0.24));
+			officeSlidesPdfWrap(ctx2d, shape.text || '', textBox.w * W).forEach(function(line) {
 				ctx2d.fillText(line, tx, ty);
 				ty += lineH;
 			});
@@ -1739,24 +2191,24 @@ async function officeSlidesDrawPdfSlide(canvas, model, slide) {
 			if (!src) { continue; }
 			var img = await officeSlidesPdfLoadImage(src);
 			if (!img || !img.naturalWidth) { continue; }
-			var imgBand = pdfBands[String(shape.id)] || { y: 0.28, h: 0.62 };
-			var boxW = W * 0.88;
-			var boxH = H * imgBand.h;
+			var imgBox = officeSlidesShapeBox(slide, shape);
+			var boxW = W * imgBox.w;
+			var boxH = H * imgBox.h;
 			var fit = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
 			var dw = img.naturalWidth * fit;
 			var dh = img.naturalHeight * fit;
-			ctx2d.drawImage(img, W * 0.06 + (boxW - dw) / 2, H * imgBand.y + (boxH - dh) / 2, dw, dh);
+			ctx2d.drawImage(img, imgBox.x * W + (boxW - dw) / 2, imgBox.y * H + (boxH - dh) / 2, dw, dh);
 		}
 		else if (shape.type === 'table') {
 			var rows = Array.isArray(shape.rows) ? shape.rows : [];
 			var cols = 0;
 			rows.forEach(function(r) { if (Array.isArray(r)) { cols = Math.max(cols, r.length); } });
 			if (!rows.length || !cols) { continue; }
-			var tableBand = pdfBands[String(shape.id)] || { y: 0.3, h: 0.62 };
-			var tX = W * 0.06;
-			var tY = H * tableBand.y;
-			var tW = W * 0.88;
-			var rowH = Math.min((H * tableBand.h) / rows.length, 44 * scale);
+			var tableBox = officeSlidesShapeBox(slide, shape);
+			var tX = tableBox.x * W;
+			var tY = tableBox.y * H;
+			var tW = tableBox.w * W;
+			var rowH = Math.min((H * tableBox.h) / rows.length, 44 * scale);
 			var colW = tW / cols;
 			ctx2d.font = Math.round(17 * scale) + 'px system-ui, sans-serif';
 			ctx2d.textAlign = 'left';
@@ -1785,18 +2237,18 @@ async function officeSlidesDrawPdfSlide(canvas, model, slide) {
 			var cats = Array.isArray(shape.categories) ? shape.categories : [];
 			var series = Array.isArray(shape.series) ? shape.series : [];
 			var max = officeSlidesChartMax(shape);
-			var chartBand = pdfBands[String(shape.id)] || { y: 0.3, h: 0.62 };
+			var chartBox = officeSlidesShapeBox(slide, shape);
 			if (shape.title) {
 				ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
 				ctx2d.textAlign = 'center';
 				ctx2d.fillStyle = ink;
-				ctx2d.fillText(String(shape.title), W / 2, H * chartBand.y);
+				ctx2d.fillText(String(shape.title), chartBox.x * W + chartBox.w * W / 2, chartBox.y * H);
 				ctx2d.textAlign = 'left';
 			}
-			var pX = W * 0.1;
-			var pY = H * chartBand.y + H * chartBand.h * 0.12;
-			var pW = W * 0.84;
-			var pH = H * chartBand.h * 0.72;
+			var pX = chartBox.x * W + chartBox.w * W * 0.05;
+			var pY = chartBox.y * H + chartBox.h * H * 0.12;
+			var pW = chartBox.w * W * 0.9;
+			var pH = chartBox.h * H * 0.72;
 			var baseY = pY + pH;
 			ctx2d.strokeStyle = ink;
 			ctx2d.beginPath();

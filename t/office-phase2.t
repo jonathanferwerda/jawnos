@@ -598,6 +598,18 @@ my $deck_pie = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
 	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'pie', categories => [ 'A' ],
 		series => [ { name => 'S', values => [ 1 ] } ] } ] } ]) });
 is( $deck_pie->{'status'}, 400, 'an unsupported chart kind is refused' );
+my $deck_placed = office_call(99964, { uuid => '', kind => 'slides', title => 'Placed deck',
+	model => office_slides_model([ { shapes => [
+		{ type => 'title', text => 'Placed', pos => { x => 0.1, y => 0.05, w => 0.7, h => 0.18 } },
+		{ type => 'table', rows => [ [ { text => 'A' } ] ], pos => { x => 0.06, y => 0.3, w => 0.4, h => 0.25 } },
+	] } ]) });
+is( $deck_placed->{'json'}->{'status'}, 'ok', 'free shape positions inside the slide are accepted' );
+my $deck_off_slide = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'text', text => 'x', pos => { x => 0.8, y => 0, w => 0.5, h => 0.5 } } ] } ]) });
+is( $deck_off_slide->{'status'}, 400, 'a shape hanging off the slide is refused' );
+my $deck_bad_pos = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'text', text => 'x', pos => { x => 0, y => 0, w => 0, h => 0.5 } } ] } ]) });
+is( $deck_bad_pos->{'status'}, 400, 'a zero-width position is refused' );
 
 # --- a working Writer document through the routes --------------------------------
 # The blank page New makes, opened, typed in and saved again: the server half

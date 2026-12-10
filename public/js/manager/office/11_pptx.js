@@ -252,6 +252,31 @@ async function officePptxParseChart(frameNode, ctx, slideRels, baseDir) {
 	return { type: 'chart', chart: kind, title: title, categories: categories.slice(0, 50), series: series };
 }
 
+// A shape's concrete position as slide fractions, from its xfrm (spPr for
+// shapes/pictures, direct xfrm for graphic frames). Null when the shape
+// inherits its layout placeholder position (no xfrm of its own).
+function officePptxShapePos(node, emuW, emuH) {
+	if (!node || !emuW || !emuH) { return null; }
+	var xfrm = officeDocxFindFirst(node, 'xfrm');
+	if (!xfrm) { return null; }
+	var off = officeDocxChildByLocal(xfrm, 'off');
+	var ext = officeDocxChildByLocal(xfrm, 'ext');
+	if (!off || !ext) { return null; }
+	var x = Number(officeDocxAttr(off, 'x')) / emuW;
+	var y = Number(officeDocxAttr(off, 'y')) / emuH;
+	var w = Number(officeDocxAttr(ext, 'cx')) / emuW;
+	var h = Number(officeDocxAttr(ext, 'cy')) / emuH;
+	if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h)) { return null; }
+	if (w <= 0 || h <= 0 || x < -0.01 || y < -0.01 || x + w > 1.01 || y + h > 1.01) { return null; }
+	var round4 = function(n) { return Math.round(n * 10000) / 10000; };
+	return {
+		x: Math.max(0, round4(x)),
+		y: Math.max(0, round4(y)),
+		w: Math.min(1, round4(w)),
+		h: Math.min(1, round4(h))
+	};
+}
+
 function officePptxSlideBackground(cSld) {
 	if (!cSld) { return ''; }
 	var bg = officeDocxChildByLocal(cSld, 'bg');
@@ -310,6 +335,7 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 			ordered.text = shape.text;
 			ctx.incConv('textShapes');
 		}
+		if (shape.pos) { ordered.pos = shape.pos; }
 		shapes.push(ordered);
 	};
 
@@ -325,26 +351,33 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 				var isTitle = (phType === 'title' || phType === 'ctrTitle');
 				var trimmed = text.replace(/^\s+|\s+$/g, '');
 				if (!trimmed && !isTitle) { continue; }
-				pushShape({ type: isTitle ? 'title' : 'text', text: trimmed });
+				pushShape({ type: isTitle ? 'title' : 'text', text: trimmed,
+					pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined });
 			}
 			else if (node.name === 'pic') {
 				var image = await officePptxLoadImage('', node, ctx, rels, slidesBaseDir);
+				image.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
 				pushShape(image);
 			}
 			else if (node.name === 'graphicFrame') {
 				var tbl = officeDocxFindFirst(node, 'tbl');
 				if (tbl) {
 					var tableShape = officePptxTableShape(tbl, ctx);
-					if (tableShape) { pushShape(tableShape); }
+					if (tableShape) {
+						tableShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
+						pushShape(tableShape);
+					}
 				}
 				else if (officeDocxFindFirst(node, 'chart')) {
 					var chartShape = await officePptxParseChart(node, ctx, rels, slidesBaseDir);
 					if (chartShape) {
+						chartShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
 						pushShape(chartShape);
 					}
 					else {
 						ctx.incDrop('charts');
-						pushShape({ type: 'text', text: '[Chart dropped on import]' });
+						pushShape({ type: 'text', text: '[Chart dropped on import]',
+							pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined });
 					}
 				}
 				else {
@@ -463,6 +496,8 @@ async function officePptxParseInner(zip, opts) {
 	if (sldSz) {
 		var cx = Number(officeDocxAttr(sldSz, 'cx'));
 		var cy = Number(officeDocxAttr(sldSz, 'cy'));
+		if (isFinite(cx) && cx > 0) { ctx.slideEmuW = cx; }
+		if (isFinite(cy) && cy > 0) { ctx.slideEmuH = cy; }
 		if (isFinite(cx) && cx > 0) { size.w = Math.max(320, Math.min(3840, Math.round(cx / officePptxEmuPerPx))); }
 		if (isFinite(cy) && cy > 0) { size.h = Math.max(180, Math.min(2160, Math.round(cy / officePptxEmuPerPx))); }
 	}
@@ -542,7 +577,7 @@ async function officePptxParse(zip, opts) {
 function officePptxContentBands(shapes) {
 	var bands = {};
 	var content = (Array.isArray(shapes) ? shapes : []).filter(function(s) {
-		return s && (s.type === 'image' || s.type === 'table' || s.type === 'chart');
+		return s && !s.pos && (s.type === 'image' || s.type === 'table' || s.type === 'chart');
 	});
 	var n = Math.max(1, content.length);
 	content.forEach(function(shape, i) {
@@ -975,6 +1010,25 @@ function officePptxRelsXml(rels) {
 		'<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' + body + '</Relationships>';
 }
 
+// A shape's explicit position as clamped slide fractions (the same clamps
+// the editor uses), or null when the shape rides its default band.
+function officePptxPosFrac(shape) {
+	var pos = (shape && shape.pos && typeof shape.pos === 'object') ? shape.pos : null;
+	if (!pos) { return null; }
+	var out = {};
+	var keys = ['x', 'y', 'w', 'h'];
+	for (var i = 0; i < keys.length; i++) {
+		var n = Number(pos[keys[i]]);
+		if (!isFinite(n)) { return null; }
+		out[keys[i]] = n;
+	}
+	out.w = Math.max(0.05, Math.min(1, out.w));
+	out.h = Math.max(0.04, Math.min(1, out.h));
+	out.x = Math.max(0, Math.min(1 - out.w, out.x));
+	out.y = Math.max(0, Math.min(1 - out.h, out.y));
+	return out;
+}
+
 function officePptxBuildPartsFull(modelIn, titleIn) {
 	var model = (modelIn && typeof modelIn === 'object') ? modelIn : {};
 	var slides = Array.isArray(model.slides) ? model.slides.slice(0, officePptxMaxSlides) : [];
@@ -1044,6 +1098,13 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				var w = officePptxEmu(Math.round(slideW * 0.88));
 				var y = officePptxEmu(Math.round(slideH * (isTitle ? (centred ? 0.38 : 0.08) : 0.34)));
 				var h = officePptxEmu(Math.round(slideH * (isTitle ? 0.22 : 0.58)));
+				var textPos = officePptxPosFrac(shape);
+				if (textPos) {
+					x = officePptxEmu(Math.round(slideW * textPos.x));
+					y = officePptxEmu(Math.round(slideH * textPos.y));
+					w = officePptxEmu(Math.round(slideW * textPos.w));
+					h = officePptxEmu(Math.round(slideH * textPos.h));
+				}
 				shapeXml.push(officePptxTextShapeXml(shape, numId++, isTitle ? 'Title ' + numId : 'Text ' + numId,
 					x, y, w, h, isTitle ? 4000 : 2000, centred, isTitle ? 'title' : 'body'));
 			}
@@ -1061,10 +1122,17 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				// (centred), so a portrait photo or a tiny marker drawing is
 				// never stretched and never sits on a table or chart.
 				var band = bands[String(shape.id)] || { y: 0.28, h: 0.62 };
+				var imagePos = officePptxPosFrac(shape);
 				var boxXPx = slideW * 0.06;
 				var boxYPx = slideH * band.y;
 				var boxWPx = slideW * 0.88;
 				var boxHPx = slideH * band.h;
+				if (imagePos) {
+					boxXPx = slideW * imagePos.x;
+					boxYPx = slideH * imagePos.y;
+					boxWPx = slideW * imagePos.w;
+					boxHPx = slideH * imagePos.h;
+				}
 				var iwPx = boxWPx;
 				var ihPx = boxHPx;
 				if (entry.dims && entry.dims.w > 0 && entry.dims.h > 0) {
@@ -1082,13 +1150,19 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				var tableRows = Array.isArray(shape.rows) ? shape.rows : [];
 				if (!tableRows.length) { return; }
 				var tableBand = bands[String(shape.id)] || { y: 0.3, h: 0.62 };
-				var wantHPx = Math.min(slideH * tableBand.h, tableRows.length * 36);
-				var tableH = officePptxEmu(Math.max(Math.round(wantHPx), tableRows.length * 20));
+				var tablePos = officePptxPosFrac(shape);
+				var wantHPx = Math.min(slideH * (tablePos ? tablePos.h : tableBand.h), tableRows.length * 36);
+				var tableH = tablePos
+					? officePptxEmu(Math.round(slideH * tablePos.h))
+					: officePptxEmu(Math.max(Math.round(wantHPx), tableRows.length * 20));
+				var tableX = tablePos ? tablePos.x : 0.06;
+				var tableY = tablePos ? tablePos.y : tableBand.y;
+				var tableW = tablePos ? tablePos.w : 0.88;
 				shapeXml.push(officePptxTableXml(shape, numId++,
 					'Table ' + numId,
-					officePptxEmu(Math.round(slideW * 0.06)),
-					officePptxEmu(Math.round(slideH * tableBand.y)),
-					officePptxEmu(Math.round(slideW * 0.88)),
+					officePptxEmu(Math.round(slideW * tableX)),
+					officePptxEmu(Math.round(slideH * tableY)),
+					officePptxEmu(Math.round(slideW * tableW)),
 					tableH));
 				report.tablesWritten++;
 			}
@@ -1110,12 +1184,17 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 					'<Override PartName="/ppt/charts/chart' + chartCounter + '.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>' +
 					'<Override PartName="/ppt/embeddings/Microsoft_Excel_Workbook' + chartCounter + '.xlsx" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"/>');
 				var chartBand = bands[String(shape.id)] || { y: 0.3, h: 0.62 };
+				var chartPos = officePptxPosFrac(shape);
+				var chartX = chartPos ? chartPos.x : 0.06;
+				var chartY = chartPos ? chartPos.y : chartBand.y;
+				var chartW = chartPos ? chartPos.w : 0.88;
+				var chartH = chartPos ? chartPos.h : chartBand.h;
 				shapeXml.push(officePptxChartFrameXml(numId++,
 					'Chart ' + numId, chartRelId,
-					officePptxEmu(Math.round(slideW * 0.06)),
-					officePptxEmu(Math.round(slideH * chartBand.y)),
-					officePptxEmu(Math.round(slideW * 0.88)),
-					officePptxEmu(Math.round(slideH * chartBand.h))));
+					officePptxEmu(Math.round(slideW * chartX)),
+					officePptxEmu(Math.round(slideH * chartY)),
+					officePptxEmu(Math.round(slideW * chartW)),
+					officePptxEmu(Math.round(slideH * chartH))));
 				report.chartsWritten++;
 			}
 			else {
