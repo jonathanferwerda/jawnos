@@ -933,13 +933,233 @@ sub action_99964 {
 			return;
 		}
 		my %slide_layouts = map { $_ => 1 } qw(title title-body blank);
-		my %slide_shape_types = map { $_ => 1 } qw(title text image table chart);
+		my %slide_shape_types = map { $_ => 1 } qw(title text image table chart group);
 		my $total_text_len = 0;
 		my $bad_text = sub {
 			my ($value, $cap) = @_;
 			return 1 unless defined $value && !ref $value && length $value <= $cap;
 			$total_text_len += length $value;
 			return 0;
+		};
+		# One recursive shape checker (groups nest shapes): renders the
+		# failure itself and latches $slides_failed for the caller to return on.
+		my $slides_failed = 0;
+		my $slide_shape_total = 0;
+		my $check_shape;
+		$check_shape = sub {
+			my ($shape, $depth) = @_;
+			my $fail = sub {
+				my ($code, $message) = @_;
+				$office_fail->($c, $code, $code == 413 ? 'too_large' : 'invalid', $message);
+				$slides_failed = 1;
+				return 0;
+			};
+			if (++$slide_shape_total > 200) {
+				return $fail->(413, 'the presentation is over the save cap');
+			}
+			unless (ref $shape eq 'HASH') {
+				return $fail->(400, 'a slide shape must be an object');
+			}
+			my $stype = $shape->{'type'};
+			unless (defined $stype && !ref $stype && $slide_shape_types{$stype}) {
+				return $fail->(400, 'a slide shape type is not recognised');
+			}
+			if (exists $shape->{'id'} && !(defined $shape->{'id'} && !ref $shape->{'id'} && $shape->{'id'} =~ /^[\x20-\x7e]{1,64}$/)) {
+				return $fail->(400, 'a shape id is not recognised');
+			}
+			# Free positioning: an optional pos of slide fractions
+			# ({x,y,w,h} in 0..1, the shape inside the slide — for a group
+			# child, fractions of the group). Absent means the surface's
+			# default band for that shape kind.
+			if (exists $shape->{'pos'}) {
+				my $pos = $shape->{'pos'};
+				my $bad_pos = ref $pos ne 'HASH';
+				my %pos_vals;
+				unless ($bad_pos) {
+					for my $key (keys %{ $pos }) {
+						$bad_pos = 1 unless $key eq 'x' || $key eq 'y' || $key eq 'w' || $key eq 'h';
+					}
+					for my $key (qw(x y w h)) {
+						if (!exists $pos->{$key}) { $bad_pos = 1; next; }
+						my $v = $pos->{$key};
+						if (!defined $v || ref $v || "$v" !~ /^\d+(?:\.\d+)?$/) { $bad_pos = 1; next; }
+						$pos_vals{$key} = 0 + $v;
+						$bad_pos = 1 if $pos_vals{$key} < 0 || $pos_vals{$key} > 1;
+					}
+					unless ($bad_pos) {
+						$bad_pos = 1 if $pos_vals{'w'} <= 0 || $pos_vals{'h'} <= 0;
+						$bad_pos = 1 if $pos_vals{'x'} + $pos_vals{'w'} > 1.001;
+						$bad_pos = 1 if $pos_vals{'y'} + $pos_vals{'h'} > 1.001;
+					}
+				}
+				if ($bad_pos) {
+					return $fail->(400, 'a shape position must be fractions inside the slide');
+				}
+			}
+			if ($stype eq 'title' || $stype eq 'text') {
+				if (exists $shape->{'text'} && $bad_text->($shape->{'text'}, 10000)) {
+					return $fail->(400, 'slide text is too long');
+				}
+				return 1;
+			}
+			if ($stype eq 'group') {
+				if ($depth > 3) {
+					return $fail->(400, 'a shape group is nested too deeply');
+				}
+				my $children = $shape->{'children'};
+				unless (ref $children eq 'ARRAY' && @{ $children } >= 1) {
+					return $fail->(400, 'a group shape needs children');
+				}
+				if (@{ $children } > 50) {
+					return $fail->(413, 'the presentation is over the save cap');
+				}
+				for my $child (@{ $children }) {
+					return 0 unless $check_shape->($child, $depth + 1);
+					return 0 if $slides_failed;
+				}
+				return 1;
+			}
+			if ($stype eq 'table') {
+				# A real slide table: rows of plain-text cells, capped like
+				# the Writer table cells but smaller (a slide is not a page).
+				unless (ref $shape->{'rows'} eq 'ARRAY' && @{ $shape->{'rows'} } >= 1) {
+					return $fail->(400, 'a table shape needs rows');
+				}
+				if (@{ $shape->{'rows'} } > 100) {
+					return $fail->(413, 'the presentation is over the save cap');
+				}
+				for my $row (@{ $shape->{'rows'} }) {
+					unless (ref $row eq 'ARRAY' && @{ $row } >= 1 && @{ $row } <= 20) {
+						return $fail->(400, 'a table row needs between 1 and 20 cells');
+					}
+					for my $cell (@{ $row }) {
+						unless (ref $cell eq 'HASH') {
+							return $fail->(400, 'a table cell must be an object');
+						}
+						for my $key (keys %{ $cell }) {
+							unless ($key eq 'text') {
+								return $fail->(400, 'a table cell has an unknown key');
+							}
+						}
+						if (exists $cell->{'text'} && $bad_text->($cell->{'text'}, 2000)) {
+							return $fail->(400, 'table cell text is too long');
+						}
+					}
+				}
+				return 1;
+			}
+			if ($stype eq 'chart') {
+				# A native chart shape: bar, line, pie or scatter, with cached
+				# categories and numeric series (scatter series may carry
+				# xvalues alongside values).
+				my $ctype = $shape->{'chart'};
+				unless (defined $ctype && !ref $ctype && ($ctype eq 'bar' || $ctype eq 'line' || $ctype eq 'pie' || $ctype eq 'scatter')) {
+					return $fail->(400, 'a chart shape needs chart bar, line, pie or scatter');
+				}
+				if (exists $shape->{'title'} && $bad_text->($shape->{'title'}, 200)) {
+					return $fail->(400, 'a chart title is too long');
+				}
+				unless (ref $shape->{'categories'} eq 'ARRAY' && @{ $shape->{'categories'} } >= 1 && @{ $shape->{'categories'} } <= 50) {
+					return $fail->(400, 'a chart needs 1 to 50 categories');
+				}
+				for my $cat (@{ $shape->{'categories'} }) {
+					if ($bad_text->($cat, 100)) {
+						return $fail->(400, 'a chart category is too long');
+					}
+				}
+				unless (ref $shape->{'series'} eq 'ARRAY' && @{ $shape->{'series'} } >= 1 && @{ $shape->{'series'} } <= 10) {
+					return $fail->(400, 'a chart needs 1 to 10 series');
+				}
+				for my $ser (@{ $shape->{'series'} }) {
+					unless (ref $ser eq 'HASH') {
+						return $fail->(400, 'a chart series must be an object');
+					}
+					for my $key (keys %{ $ser }) {
+						unless ($key eq 'name' || $key eq 'values' || $key eq 'xvalues') {
+							return $fail->(400, 'a chart series has an unknown key');
+						}
+					}
+					if (exists $ser->{'name'} && $bad_text->($ser->{'name'}, 100)) {
+						return $fail->(400, 'a chart series name is too long');
+					}
+					unless (ref $ser->{'values'} eq 'ARRAY' && @{ $ser->{'values'} } >= 1 && @{ $ser->{'values'} } <= 50) {
+						return $fail->(400, 'a chart series needs 1 to 50 values');
+					}
+					for my $v (@{ $ser->{'values'} }) {
+						unless (defined $v && !ref $v && "$v" =~ /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/) {
+							return $fail->(400, 'a chart value must be a number');
+						}
+					}
+					if (exists $ser->{'xvalues'}) {
+						unless (ref $ser->{'xvalues'} eq 'ARRAY' && @{ $ser->{'xvalues'} } >= 1 && @{ $ser->{'xvalues'} } <= 50) {
+							return $fail->(400, 'a chart xvalues list needs 1 to 50 numbers');
+						}
+						for my $xv (@{ $ser->{'xvalues'} }) {
+							unless (defined $xv && !ref $xv && "$xv" =~ /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/) {
+								return $fail->(400, 'a chart xvalue must be a number');
+							}
+						}
+					}
+				}
+				return 1;
+			}
+			# image shape: exactly one source (marker, src data URL, asset id)
+			my $sources = 0;
+			$sources++ if exists $shape->{'marker'};
+			$sources++ if exists $shape->{'src'};
+			$sources++ if exists $shape->{'asset'};
+			unless ($sources == 1) {
+				return $fail->(400, 'an image shape needs exactly one source');
+			}
+			if (exists $shape->{'alt'} && !(defined $shape->{'alt'} && !ref $shape->{'alt'} && length $shape->{'alt'} <= 512)) {
+				return $fail->(400, 'image alt text is too long');
+			}
+			if (exists $shape->{'marker'}) {
+				my $marker = $shape->{'marker'};
+				unless (ref $marker eq 'HASH') {
+					return $fail->(400, 'a marker image must be an object');
+				}
+				for my $key (keys %{ $marker }) {
+					unless ($key eq 'app' || $key eq 'app_uuid' || $key eq 'file_uuid' || $key eq 'session_uuid' || $key eq 'image' || $key eq 'timestamp') {
+						return $fail->(400, 'a marker image has an unknown key');
+					}
+				}
+				for my $key (qw(app app_uuid file_uuid session_uuid)) {
+					if (exists $marker->{$key} && !(defined $marker->{$key} && !ref $marker->{$key} && $marker->{$key} =~ /^[A-Za-z0-9_-]{1,64}$/)) {
+						return $fail->(400, 'a marker image id is not recognised');
+					}
+				}
+				if (exists $marker->{'timestamp'} && !(defined $marker->{'timestamp'} && !ref $marker->{'timestamp'} && $marker->{'timestamp'} =~ /^\d{1,16}$/)) {
+					return $fail->(400, 'a marker image timestamp is not recognised');
+				}
+				my $image = $marker->{'image'};
+				my $image_ok = defined $image && !ref $image && (
+					($image =~ /^\/file_open\?[\x20-\x7e]{1,2048}$/)
+					|| ($image =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/ && length $image <= 2 * 1024 * 1024)
+				);
+				unless ($image_ok) {
+					return $fail->(400, 'a marker image source is not recognised');
+				}
+				unless ((exists $marker->{'file_uuid'} || exists $marker->{'session_uuid'})) {
+					return $fail->(400, 'a marker image needs the drawing it came from');
+				}
+			}
+			elsif (exists $shape->{'src'}) {
+				my $src = $shape->{'src'};
+				unless (defined $src && !ref $src && $src =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/) {
+					return $fail->(400, 'an image source is not recognised');
+				}
+				if (length $src > 2 * 1024 * 1024) {
+					return $fail->(413, 'the presentation is over the save cap');
+				}
+			}
+			else {
+				my $asset = $shape->{'asset'};
+				unless (defined $asset && !ref $asset && $asset =~ /^[A-Za-z0-9_-]{1,64}$/) {
+					return $fail->(400, 'an image asset is not recognised');
+				}
+			}
+			return 1;
 		};
 		for my $slide (@{ $model->{'slides'} }) {
 			unless (ref $slide eq 'HASH') {
@@ -971,212 +1191,10 @@ sub action_99964 {
 				$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
 				return;
 			}
+			$slide_shape_total = 0;
 			for my $shape (@{ $shapes }) {
-				unless (ref $shape eq 'HASH') {
-					$office_fail->($c, 400, 'invalid', 'a slide shape must be an object');
-					return;
-				}
-				my $stype = $shape->{'type'};
-				unless (defined $stype && !ref $stype && $slide_shape_types{$stype}) {
-					$office_fail->($c, 400, 'invalid', 'a slide shape type is not recognised');
-					return;
-				}
-				if (exists $shape->{'id'} && !(defined $shape->{'id'} && !ref $shape->{'id'} && $shape->{'id'} =~ /^[\x20-\x7e]{1,64}$/)) {
-					$office_fail->($c, 400, 'invalid', 'a shape id is not recognised');
-					return;
-				}
-				# Free positioning: an optional pos of slide fractions
-				# ({x,y,w,h} in 0..1, the shape inside the slide). Absent means
-				# the surface's default band for that shape kind.
-				if (exists $shape->{'pos'}) {
-					my $pos = $shape->{'pos'};
-					my $bad_pos = ref $pos ne 'HASH';
-					my %pos_vals;
-					unless ($bad_pos) {
-						for my $key (keys %{ $pos }) {
-							$bad_pos = 1 unless $key eq 'x' || $key eq 'y' || $key eq 'w' || $key eq 'h';
-						}
-						for my $key (qw(x y w h)) {
-							if (!exists $pos->{$key}) { $bad_pos = 1; next; }
-							my $v = $pos->{$key};
-							if (!defined $v || ref $v || "$v" !~ /^\d+(?:\.\d+)?$/) { $bad_pos = 1; next; }
-							$pos_vals{$key} = 0 + $v;
-							$bad_pos = 1 if $pos_vals{$key} < 0 || $pos_vals{$key} > 1;
-						}
-						unless ($bad_pos) {
-							$bad_pos = 1 if $pos_vals{'w'} <= 0 || $pos_vals{'h'} <= 0;
-							$bad_pos = 1 if $pos_vals{'x'} + $pos_vals{'w'} > 1.001;
-							$bad_pos = 1 if $pos_vals{'y'} + $pos_vals{'h'} > 1.001;
-						}
-					}
-					if ($bad_pos) {
-						$office_fail->($c, 400, 'invalid', 'a shape position must be fractions inside the slide');
-						return;
-					}
-				}
-				if ($stype eq 'title' || $stype eq 'text') {
-					if (exists $shape->{'text'} && $bad_text->($shape->{'text'}, 10000)) {
-						$office_fail->($c, 400, 'invalid', 'slide text is too long');
-						return;
-					}
-					next;
-				}
-				if ($stype eq 'table') {
-					# A real slide table: rows of plain-text cells, capped like
-					# the Writer table cells but smaller (a slide is not a page).
-					unless (ref $shape->{'rows'} eq 'ARRAY' && @{ $shape->{'rows'} } >= 1) {
-						$office_fail->($c, 400, 'invalid', 'a table shape needs rows');
-						return;
-					}
-					if (@{ $shape->{'rows'} } > 100) {
-						$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
-						return;
-					}
-					for my $row (@{ $shape->{'rows'} }) {
-						unless (ref $row eq 'ARRAY' && @{ $row } >= 1 && @{ $row } <= 20) {
-							$office_fail->($c, 400, 'invalid', 'a table row needs between 1 and 20 cells');
-							return;
-						}
-						for my $cell (@{ $row }) {
-							unless (ref $cell eq 'HASH') {
-								$office_fail->($c, 400, 'invalid', 'a table cell must be an object');
-								return;
-							}
-							for my $key (keys %{ $cell }) {
-								unless ($key eq 'text') {
-									$office_fail->($c, 400, 'invalid', 'a table cell has an unknown key');
-									return;
-								}
-							}
-							if (exists $cell->{'text'} && $bad_text->($cell->{'text'}, 2000)) {
-								$office_fail->($c, 400, 'invalid', 'table cell text is too long');
-								return;
-							}
-						}
-					}
-					next;
-				}
-				if ($stype eq 'chart') {
-					# A native chart shape: bar or line, cached categories and
-					# numeric series (the same data the PPTX chart part carries).
-					my $ctype = $shape->{'chart'};
-					unless (defined $ctype && !ref $ctype && ($ctype eq 'bar' || $ctype eq 'line')) {
-						$office_fail->($c, 400, 'invalid', 'a chart shape needs chart bar or line');
-						return;
-					}
-					if (exists $shape->{'title'} && $bad_text->($shape->{'title'}, 200)) {
-						$office_fail->($c, 400, 'invalid', 'a chart title is too long');
-						return;
-					}
-					unless (ref $shape->{'categories'} eq 'ARRAY' && @{ $shape->{'categories'} } >= 1 && @{ $shape->{'categories'} } <= 50) {
-						$office_fail->($c, 400, 'invalid', 'a chart needs 1 to 50 categories');
-						return;
-					}
-					for my $cat (@{ $shape->{'categories'} }) {
-						if ($bad_text->($cat, 100)) {
-							$office_fail->($c, 400, 'invalid', 'a chart category is too long');
-							return;
-						}
-					}
-					unless (ref $shape->{'series'} eq 'ARRAY' && @{ $shape->{'series'} } >= 1 && @{ $shape->{'series'} } <= 10) {
-						$office_fail->($c, 400, 'invalid', 'a chart needs 1 to 10 series');
-						return;
-					}
-					for my $ser (@{ $shape->{'series'} }) {
-						unless (ref $ser eq 'HASH') {
-							$office_fail->($c, 400, 'invalid', 'a chart series must be an object');
-							return;
-						}
-						for my $key (keys %{ $ser }) {
-							unless ($key eq 'name' || $key eq 'values') {
-								$office_fail->($c, 400, 'invalid', 'a chart series has an unknown key');
-								return;
-							}
-						}
-						if (exists $ser->{'name'} && $bad_text->($ser->{'name'}, 100)) {
-							$office_fail->($c, 400, 'invalid', 'a chart series name is too long');
-							return;
-						}
-						unless (ref $ser->{'values'} eq 'ARRAY' && @{ $ser->{'values'} } >= 1 && @{ $ser->{'values'} } <= 50) {
-							$office_fail->($c, 400, 'invalid', 'a chart series needs 1 to 50 values');
-							return;
-						}
-						for my $v (@{ $ser->{'values'} }) {
-							unless (defined $v && !ref $v && "$v" =~ /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/) {
-								$office_fail->($c, 400, 'invalid', 'a chart value must be a number');
-								return;
-							}
-						}
-					}
-					next;
-				}
-				# image shape: exactly one source (marker, src data URL, asset id)
-				my $sources = 0;
-				$sources++ if exists $shape->{'marker'};
-				$sources++ if exists $shape->{'src'};
-				$sources++ if exists $shape->{'asset'};
-				unless ($sources == 1) {
-					$office_fail->($c, 400, 'invalid', 'an image shape needs exactly one source');
-					return;
-				}
-				if (exists $shape->{'alt'} && !(defined $shape->{'alt'} && !ref $shape->{'alt'} && length $shape->{'alt'} <= 512)) {
-					$office_fail->($c, 400, 'invalid', 'image alt text is too long');
-					return;
-				}
-				if (exists $shape->{'marker'}) {
-					my $marker = $shape->{'marker'};
-					unless (ref $marker eq 'HASH') {
-						$office_fail->($c, 400, 'invalid', 'a marker image must be an object');
-						return;
-					}
-					for my $key (keys %{ $marker }) {
-						unless ($key eq 'app' || $key eq 'app_uuid' || $key eq 'file_uuid' || $key eq 'session_uuid' || $key eq 'image' || $key eq 'timestamp') {
-							$office_fail->($c, 400, 'invalid', 'a marker image has an unknown key');
-							return;
-						}
-					}
-					for my $key (qw(app app_uuid file_uuid session_uuid)) {
-						if (exists $marker->{$key} && !(defined $marker->{$key} && !ref $marker->{$key} && $marker->{$key} =~ /^[A-Za-z0-9_-]{1,64}$/)) {
-							$office_fail->($c, 400, 'invalid', 'a marker image id is not recognised');
-							return;
-						}
-					}
-					if (exists $marker->{'timestamp'} && !(defined $marker->{'timestamp'} && !ref $marker->{'timestamp'} && $marker->{'timestamp'} =~ /^\d{1,16}$/)) {
-						$office_fail->($c, 400, 'invalid', 'a marker image timestamp is not recognised');
-						return;
-					}
-					my $image = $marker->{'image'};
-					my $image_ok = defined $image && !ref $image && (
-						($image =~ /^\/file_open\?[\x20-\x7e]{1,2048}$/)
-						|| ($image =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/ && length $image <= 2 * 1024 * 1024)
-					);
-					unless ($image_ok) {
-						$office_fail->($c, 400, 'invalid', 'a marker image source is not recognised');
-						return;
-					}
-					unless ((exists $marker->{'file_uuid'} || exists $marker->{'session_uuid'})) {
-						$office_fail->($c, 400, 'invalid', 'a marker image needs the drawing it came from');
-						return;
-					}
-				}
-				elsif (exists $shape->{'src'}) {
-					my $src = $shape->{'src'};
-					unless (defined $src && !ref $src && $src =~ /^data:image\/(?:png|jpe?g|gif|webp);base64,[A-Za-z0-9+\/=]+$/) {
-						$office_fail->($c, 400, 'invalid', 'an image source is not recognised');
-						return;
-					}
-					if (length $src > 2 * 1024 * 1024) {
-						$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');
-						return;
-					}
-				}
-				else {
-					my $asset = $shape->{'asset'};
-					unless (defined $asset && !ref $asset && $asset =~ /^[A-Za-z0-9_-]{1,64}$/) {
-						$office_fail->($c, 400, 'invalid', 'an image asset is not recognised');
-						return;
-					}
-				}
+				$check_shape->($shape, 0);
+				return if $slides_failed;
 			}
 			if ($total_text_len > 1000000) {
 				$office_fail->($c, 413, 'too_large', 'the presentation is over the save cap');

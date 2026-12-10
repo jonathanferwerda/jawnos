@@ -569,8 +569,10 @@ function officeGridDims() {
 		sheet: sheet,
 		rows: rows,
 		width: officeGridSheetWidth(sheet),
-		rowCount: Math.max(Math.max(rows.length, maxR2 + 1) + 1, Math.max(Number(cell.r) || 0, 0) + 1, 20),
-		colCount: Math.max(Math.max(1, officeGridSheetWidth(sheet), (Number(cell.c) || 0) + 1, officeGridColWidthsFloor(sheet), maxC2 + 1) + 1, 8)
+		rowCount: Math.max(Math.max(rows.length, maxR2 + 1) + 1, Math.max(Number(cell.r) || 0, 0) + 1, 1000,
+			(officeSheetEdit && Number(officeSheetEdit.virtualRows)) || 0),
+		colCount: Math.max(Math.max(1, officeGridSheetWidth(sheet), (Number(cell.c) || 0) + 1, officeGridColWidthsFloor(sheet), maxC2 + 1) + 1, 100,
+			(officeSheetEdit && Number(officeSheetEdit.virtualCols)) || 0)
 	};
 }
 
@@ -1252,6 +1254,34 @@ function officeGridOnScroll() {
 	scroll.scrollLeft(officeGridGutterW + officeGridPrefixAt(resolved, anchorCol) + anchorColOffset);
 }
 
+// The grid is effectively unlimited: scrolling near the bottom/right edge
+// grows the virtual extent in chunks (to the server caps), so there is
+// always more grid to scroll into. Only the visible window renders.
+function officeGridGrowExtentOnScroll() {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var scrollEl = document.querySelector('#office_grid_mount .office_grid_scroll');
+	if (!scrollEl) { return; }
+	var grew = false;
+	var maxTop = scrollEl.scrollHeight - scrollEl.clientHeight;
+	if (maxTop > 0 && scrollEl.scrollTop > maxTop - scrollEl.clientHeight * 1.5) {
+		var curRows = Number(state.virtualRows) || 0;
+		if (curRows < 50000) {
+			state.virtualRows = Math.min(50000, Math.max(curRows, officeGridDims().rowCount) + 500);
+			grew = true;
+		}
+	}
+	var maxLeft = scrollEl.scrollWidth - scrollEl.clientWidth;
+	if (maxLeft > 0 && scrollEl.scrollLeft > maxLeft - scrollEl.clientWidth * 1.5) {
+		var curCols = Number(state.virtualCols) || 0;
+		if (curCols < 500) {
+			state.virtualCols = Math.min(500, Math.max(curCols, officeGridDims().colCount) + 50);
+			grew = true;
+		}
+	}
+	if (grew) { officeGridResizeCanvas(); }
+}
+
 function officeGridScheduleRenderPanes() {
 	if (officeGridFrame) { return; }
 	var raf = null;
@@ -1320,7 +1350,10 @@ function officeGridRender() {
 	editor.on('click mousedown', function(e) { e.stopPropagation(); });
 	canvas.append(corner).append(header).append(gutter).append(cells).append(frozenRowsPane).append(frozenColsPane).append(frozenCornerPane).append(frozenRowheadPane).append(frozenColheadPane).append(editor);
 	scroll.append(canvas);
-	scroll.on('scroll.officegrid', function() { officeGridScheduleRenderPanes(); });
+	scroll.on('scroll.officegrid', function() {
+		officeGridGrowExtentOnScroll();
+		officeGridScheduleRenderPanes();
+	});
 	mount.append(toolbar).append(scroll);
 	if (oldTop || oldLeft) {
 		scroll.scrollTop(oldTop);
@@ -1836,6 +1869,178 @@ function officeGridDeleteActive() {
 	officeGridRenderPanes();
 }
 
+// Insert/delete whole rows and columns (the context menu's Insert/Delete
+// submenus). Merges spanning the cut expand (insert) or shrink/shift
+// (delete); freeze counts follow; the active cell and selection shift with
+// the data. Formula references are not rewritten (as elsewhere, formulas
+// keep their text), then everything recalculates.
+
+function officeGridShiftSelectionRows(at, delta, isDelete) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var shiftOne = function(v) {
+		if (isDelete) { return v > at ? v - 1 : v; }
+		return v >= at ? v + delta : v;
+	};
+	if (state.activeCell) { state.activeCell.r = shiftOne(Number(state.activeCell.r) || 0); }
+	if (state.selectionAnchor) { state.selectionAnchor.r = shiftOne(Number(state.selectionAnchor.r) || 0); }
+	if (state.selectionCorner) { state.selectionCorner.r = shiftOne(Number(state.selectionCorner.r) || 0); }
+	if (state.selection) {
+		var sel = state.selection;
+		if (isDelete) {
+			if (sel.r1 > at) { sel.r1--; sel.r2--; }
+			else if (sel.r2 >= at) { sel.r2--; if (sel.r2 < sel.r1) { sel.r2 = sel.r1; } }
+		}
+		else {
+			if (sel.r1 >= at) { sel.r1 += delta; sel.r2 += delta; }
+			else if (sel.r2 >= at) { sel.r2 += delta; }
+		}
+	}
+}
+
+function officeGridShiftSelectionCols(at, delta, isDelete) {
+	var state = officeSheetEdit;
+	if (!state) { return; }
+	var shiftOne = function(v) {
+		if (isDelete) { return v > at ? v - 1 : v; }
+		return v >= at ? v + delta : v;
+	};
+	if (state.activeCell) { state.activeCell.c = shiftOne(Number(state.activeCell.c) || 0); }
+	if (state.selectionAnchor) { state.selectionAnchor.c = shiftOne(Number(state.selectionAnchor.c) || 0); }
+	if (state.selectionCorner) { state.selectionCorner.c = shiftOne(Number(state.selectionCorner.c) || 0); }
+	if (state.selection) {
+		var sel = state.selection;
+		if (isDelete) {
+			if (sel.c1 > at) { sel.c1--; sel.c2--; }
+			else if (sel.c2 >= at) { sel.c2--; if (sel.c2 < sel.c1) { sel.c2 = sel.c1; } }
+		}
+		else {
+			if (sel.c1 >= at) { sel.c1 += delta; sel.c2 += delta; }
+			else if (sel.c2 >= at) { sel.c2 += delta; }
+		}
+	}
+}
+
+function officeGridAfterStructureChange() {
+	officeGridMarkDirty();
+	if (typeof officeGridRecalculate == 'function') { officeGridRecalculate(); }
+	else { officeGridRender(); }
+}
+
+function officeGridInsertRows(at) {
+	var state = officeSheetEdit;
+	var sheet = state ? officeGridActiveSheet() : null;
+	if (!state || !sheet || !Array.isArray(sheet.rows)) { return false; }
+	var rowAt = Math.max(0, Math.min(Math.floor(Number(at) || 0), sheet.rows.length));
+	if (sheet.rows.length + 1 > 50000) {
+		officeStatus(jawnosT('This sheet already has as many rows as it can hold.'), true);
+		return false;
+	}
+	var newRow = [];
+	for (var wc = 0; wc < officeGridSheetWidth(sheet); wc++) { newRow.push(''); }
+	sheet.rows.splice(rowAt, 0, newRow);
+	if (Array.isArray(sheet.merges)) {
+		sheet.merges.forEach(function(m) {
+			if (m.r1 >= rowAt) { m.r1++; m.r2++; }
+			else if (m.r2 >= rowAt) { m.r2++; }
+		});
+	}
+	if (sheet.freeze && typeof sheet.freeze === 'object' && rowAt <= (Number(sheet.freeze.rows) || 0)) {
+		sheet.freeze.rows = Math.min(20, (Number(sheet.freeze.rows) || 0) + 1);
+	}
+	officeGridShiftSelectionRows(rowAt, 1, false);
+	officeGridAfterStructureChange();
+	return true;
+}
+
+function officeGridDeleteRows(at) {
+	var state = officeSheetEdit;
+	var sheet = state ? officeGridActiveSheet() : null;
+	if (!state || !sheet || !Array.isArray(sheet.rows)) { return false; }
+	var rowAt = Math.floor(Number(at) || 0);
+	if (rowAt < 0 || rowAt >= sheet.rows.length) { return false; }
+	sheet.rows.splice(rowAt, 1);
+	if (Array.isArray(sheet.merges)) {
+		var keptMerges = [];
+		sheet.merges.forEach(function(m) {
+			if (m.r2 < rowAt) { keptMerges.push(m); return; }
+			if (m.r1 > rowAt) { m.r1--; m.r2--; keptMerges.push(m); return; }
+			// The cut row is inside the merge: shrink it by one row.
+			m.r2--;
+			if (m.r2 >= m.r1 && !(m.r1 === m.r2 && m.c1 === m.c2)) { keptMerges.push(m); }
+		});
+		sheet.merges = keptMerges;
+	}
+	if (sheet.freeze && typeof sheet.freeze === 'object' && rowAt < (Number(sheet.freeze.rows) || 0)) {
+		sheet.freeze.rows = Math.max(0, (Number(sheet.freeze.rows) || 0) - 1);
+	}
+	officeGridShiftSelectionRows(rowAt, 1, true);
+	officeGridAfterStructureChange();
+	return true;
+}
+
+function officeGridInsertCols(at) {
+	var state = officeSheetEdit;
+	var sheet = state ? officeGridActiveSheet() : null;
+	if (!state || !sheet || !Array.isArray(sheet.rows)) { return false; }
+	var width = officeGridSheetWidth(sheet);
+	var colAt = Math.max(0, Math.min(Math.floor(Number(at) || 0), width));
+	if (width + 1 > 500) {
+		officeStatus(jawnosT('This sheet already has as many columns as it can hold.'), true);
+		return false;
+	}
+	sheet.rows.forEach(function(row) {
+		if (!Array.isArray(row)) { return; }
+		while (row.length < colAt) { row.push(''); }
+		row.splice(colAt, 0, '');
+	});
+	if (Array.isArray(sheet.merges)) {
+		sheet.merges.forEach(function(m) {
+			if (m.c1 >= colAt) { m.c1++; m.c2++; }
+			else if (m.c2 >= colAt) { m.c2++; }
+		});
+	}
+	if (Array.isArray(sheet.colWidths) && sheet.colWidths.length > colAt) {
+		sheet.colWidths.splice(colAt, 0, null);
+	}
+	if (sheet.freeze && typeof sheet.freeze === 'object' && colAt <= (Number(sheet.freeze.cols) || 0)) {
+		sheet.freeze.cols = Math.min(20, (Number(sheet.freeze.cols) || 0) + 1);
+	}
+	officeGridShiftSelectionCols(colAt, 1, false);
+	officeGridAfterStructureChange();
+	return true;
+}
+
+function officeGridDeleteCols(at) {
+	var state = officeSheetEdit;
+	var sheet = state ? officeGridActiveSheet() : null;
+	if (!state || !sheet || !Array.isArray(sheet.rows)) { return false; }
+	var colAt = Math.floor(Number(at) || 0);
+	if (colAt < 0 || colAt >= officeGridSheetWidth(sheet)) { return false; }
+	sheet.rows.forEach(function(row) {
+		if (Array.isArray(row) && colAt < row.length) { row.splice(colAt, 1); }
+	});
+	if (Array.isArray(sheet.merges)) {
+		var keptMerges = [];
+		sheet.merges.forEach(function(m) {
+			if (m.c2 < colAt) { keptMerges.push(m); return; }
+			if (m.c1 > colAt) { m.c1--; m.c2--; keptMerges.push(m); return; }
+			m.c2--;
+			if (m.c2 >= m.c1 && !(m.r1 === m.r2 && m.c1 === m.c2)) { keptMerges.push(m); }
+		});
+		sheet.merges = keptMerges;
+	}
+	if (Array.isArray(sheet.colWidths) && colAt < sheet.colWidths.length) {
+		sheet.colWidths.splice(colAt, 1);
+	}
+	if (sheet.freeze && typeof sheet.freeze === 'object' && colAt < (Number(sheet.freeze.cols) || 0)) {
+		sheet.freeze.cols = Math.max(0, (Number(sheet.freeze.cols) || 0) - 1);
+	}
+	officeGridShiftSelectionCols(colAt, 1, true);
+	officeGridAfterStructureChange();
+	return true;
+}
+
 function officeGridRewrapCell(raw, patch) {
 	var p = patch || {};
 	var isFormula = !!(raw && typeof raw === 'object' && !Array.isArray(raw) && typeof raw.f === 'string');
@@ -2085,7 +2290,14 @@ function officeGridFormatPresetsFallback() {
 	];
 }
 
+var officeGridContextMenuCloseFn = null;
+
 function officeGridContextClose() {
+	if (officeGridContextMenuCloseFn) {
+		var genericClose = officeGridContextMenuCloseFn;
+		officeGridContextMenuCloseFn = null;
+		try { genericClose(); } catch (e) {}
+	}
 	if (officeGridContextMenuEl) {
 		try { officeGridContextMenuEl.remove(); } catch (e) {}
 		officeGridContextMenuEl = null;
@@ -2124,64 +2336,6 @@ function officeGridOpenContextMenu(r, c, clientX, clientY) {
 	var isMergeSlave = !!(activeMerge && !(r === activeMerge.r1 && c === activeMerge.c1));
 	var currentStyle = (raw && typeof raw === 'object' && raw.style && typeof raw.style === 'object' && !Array.isArray(raw.style)) ? raw.style : {};
 	var freezeNow = officeGridFreezeOf(activeSheetNow);
-	var menu = $('<div class="office_grid_context_menu" role="menu"></div>');
-	$('<span class="office_grid_context_head"></span>').text(jawnosT('Number format')).appendTo(menu);
-	officeGridFormatPresetsFallback().forEach(function(preset) {
-		var fmt = (preset && typeof preset.fmt === 'string') ? preset.fmt : '';
-		var label = (preset && preset.name) ? String(preset.name) : fmt;
-		var item = $('<button type="button" class="office_grid_context_item"></button>')
-			.text(label)
-			.attr('data-fmt', fmt)
-			.toggleClass('active', currentFmt === fmt)
-			.toggleClass('disabled', isMergeSlave);
-		if (isMergeSlave) { item.attr('aria-disabled', 'true'); }
-		item.on('click', function() {
-			var wasDisabled = item.hasClass('disabled');
-			officeGridContextClose();
-			if (wasDisabled) { return; }
-			officeGridApplyFormat(fmt);
-		});
-		menu.append(item);
-	});
-	$('<span class="office_grid_context_head"></span>').text(jawnosT('Style')).appendTo(menu);
-	var addStyleItem = function(label, active, disabled, onPick) {
-		var styleItem = $('<button type="button" class="office_grid_context_item"></button>')
-			.text(label)
-			.toggleClass('active', !!active)
-			.toggleClass('disabled', !!disabled);
-		if (disabled) { styleItem.attr('aria-disabled', 'true'); }
-		styleItem.on('click', function() {
-			var wasDisabled = styleItem.hasClass('disabled');
-			officeGridContextClose();
-			if (wasDisabled) { return; }
-			onPick();
-		});
-		menu.append(styleItem);
-		return styleItem;
-	};
-	[
-		{ key: 'b', label: jawnosT('Bold') },
-		{ key: 'i', label: jawnosT('Italic') },
-		{ key: 'u', label: jawnosT('Underline') },
-		{ key: 'strike', label: jawnosT('Strikethrough') }
-	].forEach(function(toggle) {
-		var key = toggle.key;
-		addStyleItem(toggle.label, !!currentStyle[key], isMergeSlave, function() {
-			var patch = {};
-			patch[key] = currentStyle[key] ? null : true;
-			officeGridApplyStyle(patch);
-		});
-	});
-	[
-		{ align: 'left', label: jawnosT('Align left') },
-		{ align: 'center', label: jawnosT('Align center') },
-		{ align: 'right', label: jawnosT('Align right') }
-	].forEach(function(alignItem) {
-		var alignValue = alignItem.align;
-		addStyleItem(alignItem.label, currentStyle.align === alignValue, isMergeSlave, function() {
-			officeGridApplyStyle({ align: alignValue });
-		});
-	});
 	var colorInputValue = function(value) {
 		if (typeof value === 'string' && /^#[0-9a-fA-F]{6}$/.test(value)) { return value; }
 		if (typeof value === 'string' && /^#[0-9a-fA-F]{3}$/.test(value)) {
@@ -2189,115 +2343,140 @@ function officeGridOpenContextMenu(r, c, clientX, clientY) {
 		}
 		return '#FFFFFF';
 	};
-	var addColorRow = function(label, styleKey) {
-		var rowEl = $('<div class="office_grid_context_color"></div>');
-		$('<span></span>').text(label).appendTo(rowEl);
-		var input = $('<input type="color">');
-		input.val(colorInputValue(currentStyle[styleKey]));
-		if (isMergeSlave) { input.prop('disabled', true); }
-		input.on('change', function() {
-			var value = $(this).val();
-			officeGridContextClose();
-			var patch = {};
-			patch[styleKey] = value;
-			officeGridApplyStyle(patch);
-		});
-		rowEl.append(input);
-		menu.append(rowEl);
+	var colourItem = function(label, styleKey) {
+		return {
+			custom: function(rowEl) {
+				rowEl.className = 'office_grid_context_color';
+				var labelEl = document.createElement('span');
+				labelEl.textContent = label;
+				rowEl.appendChild(labelEl);
+				var input = document.createElement('input');
+				input.type = 'color';
+				input.value = colorInputValue(currentStyle[styleKey]);
+				if (isMergeSlave) { input.disabled = true; }
+				input.addEventListener('change', function() {
+					var value = input.value;
+					officeCloseContextMenus();
+					var patch = {};
+					patch[styleKey] = value;
+					officeGridApplyStyle(patch);
+				});
+				rowEl.appendChild(input);
+			}
+		};
 	};
-	addColorRow(jawnosT('Fill colour'), 'fill');
-	addColorRow(jawnosT('Text colour'), 'color');
-	addStyleItem(jawnosT('Clear style'), false, isMergeSlave, function() {
-		officeGridApplyStyle('clear');
-	});
-	menu.append($('<div class="office_grid_context_sep"></div>'));
 	var canReadSystem = (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.readText);
 	var pasteDisabled = (!officeGridClipboardHas() && !canReadSystem) || isMergeSlave;
-	var addAction = function(label, action, disabled) {
-		var item = $('<button type="button" class="office_grid_context_item"></button>')
-			.text(label)
-			.attr('data-action', action);
-		if (disabled) {
-			item.addClass('disabled').attr('aria-disabled', 'true');
-		}
-		item.on('click', function() {
-			var isDisabled = item.hasClass('disabled');
-			officeGridContextClose();
-			if (isDisabled) { return; }
-			if (action === 'copy') { officeGridCopyAction(false); }
-			else if (action === 'cut') { officeGridCopyAction(true); }
-			else if (action === 'paste') { officeGridPasteAction(); }
-			else if (action === 'delete') { officeGridDeleteActive(); }
-			else if (action === 'merge_right') {
-				var mergedRight;
-				if (activeMerge && r === activeMerge.r1 && c === activeMerge.c1) {
-					mergedRight = officeGridTryMerge(activeMerge.r1, activeMerge.c1, activeMerge.r2, activeMerge.c2 + 1);
-				}
-				else { mergedRight = officeGridTryMerge(r, c, r, c + 1); }
-				if (!mergedRight) { officeStatus(jawnosT('Those cells cannot be merged.'), true); }
-			}
-			else if (action === 'merge_down') {
-				var mergedDown;
-				if (activeMerge && r === activeMerge.r1 && c === activeMerge.c1) {
-					mergedDown = officeGridTryMerge(activeMerge.r1, activeMerge.c1, activeMerge.r2 + 1, activeMerge.c2);
-				}
-				else { mergedDown = officeGridTryMerge(r, c, r + 1, c); }
-				if (!mergedDown) { officeStatus(jawnosT('Those cells cannot be merged.'), true); }
-			}
-			else if (action === 'unmerge') { officeGridUnmerge(r, c); }
-			else if (action === 'freeze') { officeGridApplyFreeze(); }
-			else if (action === 'unfreeze') { officeGridClearFreeze(); }
-		});
-		menu.append(item);
-	};
-	addAction(jawnosT('Copy'), 'copy', false);
-	addAction(jawnosT('Cut'), 'cut', isMergeSlave);
-	addAction(jawnosT('Paste'), 'paste', pasteDisabled);
-	addAction(jawnosT('Delete'), 'delete', isMergeSlave);
-	menu.append($('<div class="office_grid_context_sep"></div>'));
 	var mergeRightDisabled = isMergeSlave || c >= 499 || (activeMerge && activeMerge.c2 >= 499);
 	var mergeDownDisabled = isMergeSlave || r >= 49999 || (activeMerge && activeMerge.r2 >= 49999);
-	addAction(jawnosT('Merge right'), 'merge_right', mergeRightDisabled);
-	addAction(jawnosT('Merge down'), 'merge_down', mergeDownDisabled);
-	addAction(jawnosT('Unmerge'), 'unmerge', !activeMerge);
 	var freezeDisabled = isMergeSlave || r > 20 || c > 20 || (r === 0 && c === 0);
-	addAction(jawnosT('Freeze panes'), 'freeze', freezeDisabled);
-	addAction(jawnosT('Unfreeze'), 'unfreeze', isMergeSlave || !(freezeNow.rows || freezeNow.cols));
-	$('body').append(menu);
-	officeGridContextMenuEl = menu;
-	$(document).on('pointerdown.office_grid_context', function(e) {
-		if (!officeGridContextMenuEl) { return; }
-		var target = e.target;
-		if (target && officeGridContextMenuEl[0] && officeGridContextMenuEl[0].contains(target)) { return; }
-		officeGridContextClose();
-	});
-	$(document).on('keydown.office_grid_context', function(e) {
-		if (!officeGridContextMenuEl) { return; }
-		if (e.key === 'Escape' || e.keyCode === 27 || e.which === 27) {
-			officeGridContextClose();
-		}
-	});
-	$(window).on('scroll.office_grid_context', function() { officeGridContextClose(); });
-	$(window).on('resize.office_grid_context', function() { officeGridContextClose(); });
-	// True capture-phase dismissal: an inner scroll (the grid's own scroller)
-	// does not bubble to window, and an outside pointerdown should close
-	// before the click it precedes. Removed by officeGridContextClose.
-	officeGridContextPointerHandler = function(e) {
-		if (!officeGridContextMenuEl) { return; }
-		var target = e.target;
-		if (target && officeGridContextMenuEl[0] && officeGridContextMenuEl[0].contains(target)) { return; }
-		officeGridContextClose();
+	var styleToggleItem = function(key, label) {
+		return {
+			label: label,
+			active: !!currentStyle[key],
+			disabled: isMergeSlave,
+			pick: function() {
+				var patch = {};
+				patch[key] = currentStyle[key] ? null : true;
+				officeGridApplyStyle(patch);
+			}
+		};
 	};
-	officeGridContextScrollHandler = function() { officeGridContextClose(); };
-	try { document.addEventListener('pointerdown', officeGridContextPointerHandler, true); } catch (e) {}
-	try { window.addEventListener('scroll', officeGridContextScrollHandler, true); } catch (e) {}
-	var menuW = (menu[0] && menu[0].offsetWidth) || 170;
-	var menuH = (menu[0] && menu[0].offsetHeight) || 200;
-	var vw = (typeof window !== 'undefined' && window.innerWidth) || 0;
-	var vh = (typeof window !== 'undefined' && window.innerHeight) || 0;
-	var x = Math.min(Math.max(Number(clientX) || 0, 6), Math.max(6, vw - menuW - 6));
-	var y = Math.min(Math.max(Number(clientY) || 0, 6), Math.max(6, vh - menuH - 6));
-	menu.css({ left: x + 'px', top: y + 'px' });
+	var spec = [
+		{ label: jawnosT('Copy'), pick: function() { officeGridCopyAction(false); } },
+		{ label: jawnosT('Cut'), disabled: isMergeSlave, pick: function() { officeGridCopyAction(true); } },
+		{ label: jawnosT('Paste'), disabled: pasteDisabled, pick: function() { officeGridPasteAction(); } },
+		{ sep: true },
+		{
+			label: jawnosT('Format'),
+			children: [
+				{
+					label: jawnosT('Number format'),
+					children: officeGridFormatPresetsFallback().map(function(preset) {
+						var fmt = (preset && typeof preset.fmt === 'string') ? preset.fmt : '';
+						return {
+							label: (preset && preset.name) ? String(preset.name) : fmt,
+							active: currentFmt === fmt,
+							disabled: isMergeSlave,
+							pick: function() { officeGridApplyFormat(fmt); }
+						};
+					})
+				},
+				styleToggleItem('b', jawnosT('Bold')),
+				styleToggleItem('i', jawnosT('Italic')),
+				styleToggleItem('u', jawnosT('Underline')),
+				styleToggleItem('strike', jawnosT('Strikethrough')),
+				{
+					label: jawnosT('Align'),
+					children: [
+						{ label: jawnosT('Align left'), active: currentStyle.align === 'left', disabled: isMergeSlave, pick: function() { officeGridApplyStyle({ align: 'left' }); } },
+						{ label: jawnosT('Align center'), active: currentStyle.align === 'center', disabled: isMergeSlave, pick: function() { officeGridApplyStyle({ align: 'center' }); } },
+						{ label: jawnosT('Align right'), active: currentStyle.align === 'right', disabled: isMergeSlave, pick: function() { officeGridApplyStyle({ align: 'right' }); } }
+					]
+				},
+				colourItem(jawnosT('Fill colour'), 'fill'),
+				colourItem(jawnosT('Text colour'), 'color'),
+				{ label: jawnosT('Clear style'), disabled: isMergeSlave, pick: function() { officeGridApplyStyle('clear'); } }
+			]
+		},
+		{
+			label: jawnosT('Insert'),
+			children: [
+				{ label: jawnosT('Row above'), pick: function() { officeGridInsertRows(r); } },
+				{ label: jawnosT('Row below'), pick: function() { officeGridInsertRows(r + 1); } },
+				{ label: jawnosT('Column left'), pick: function() { officeGridInsertCols(c); } },
+				{ label: jawnosT('Column right'), pick: function() { officeGridInsertCols(c + 1); } }
+			]
+		},
+		{
+			label: jawnosT('Delete'),
+			children: [
+				{ label: jawnosT('Selection'), disabled: isMergeSlave, pick: function() { officeGridDeleteActive(); } },
+				{ label: jawnosT('Row'), pick: function() { officeGridDeleteRows(r); } },
+				{ label: jawnosT('Column'), pick: function() { officeGridDeleteCols(c); } }
+			]
+		},
+		{
+			label: jawnosT('Merge'),
+			children: [
+				{
+					label: jawnosT('Merge right'),
+					disabled: mergeRightDisabled,
+					pick: function() {
+						var mergedRight;
+						if (activeMerge && r === activeMerge.r1 && c === activeMerge.c1) {
+							mergedRight = officeGridTryMerge(activeMerge.r1, activeMerge.c1, activeMerge.r2, activeMerge.c2 + 1);
+						}
+						else { mergedRight = officeGridTryMerge(r, c, r, c + 1); }
+						if (!mergedRight) { officeStatus(jawnosT('Those cells cannot be merged.'), true); }
+					}
+				},
+				{
+					label: jawnosT('Merge down'),
+					disabled: mergeDownDisabled,
+					pick: function() {
+						var mergedDown;
+						if (activeMerge && r === activeMerge.r1 && c === activeMerge.c1) {
+							mergedDown = officeGridTryMerge(activeMerge.r1, activeMerge.c1, activeMerge.r2 + 1, activeMerge.c2);
+						}
+						else { mergedDown = officeGridTryMerge(r, c, r + 1, c); }
+						if (!mergedDown) { officeStatus(jawnosT('Those cells cannot be merged.'), true); }
+					}
+				},
+				{ label: jawnosT('Unmerge'), disabled: !activeMerge, pick: function() { officeGridUnmerge(r, c); } }
+			]
+		},
+		{
+			label: jawnosT('Freeze'),
+			children: [
+				{ label: jawnosT('Freeze panes'), disabled: freezeDisabled, pick: function() { officeGridApplyFreeze(); } },
+				{ label: jawnosT('Unfreeze'), disabled: isMergeSlave || !(freezeNow.rows || freezeNow.cols), pick: function() { officeGridClearFreeze(); } }
+			]
+		}
+	];
+	var handle = officeOpenContextMenu(clientX, clientY, spec);
+	officeGridContextMenuEl = $(handle.el);
+	officeGridContextMenuCloseFn = handle.close;
 }
 
 function officeGridKeydown(e) {

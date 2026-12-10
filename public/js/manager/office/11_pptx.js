@@ -208,6 +208,8 @@ async function officePptxParseChart(frameNode, ctx, slideRels, baseDir) {
 	var kind = '';
 	if (officeDocxFindFirst(plotArea, 'barChart')) { kind = 'bar'; }
 	else if (officeDocxFindFirst(plotArea, 'lineChart')) { kind = 'line'; }
+	else if (officeDocxFindFirst(plotArea, 'pieChart')) { kind = 'pie'; }
+	else if (officeDocxFindFirst(plotArea, 'scatterChart')) { kind = 'scatter'; }
 	else { return null; }
 	var title = '';
 	var titleEl = chartEl ? officeDocxChildByLocal(chartEl, 'title') : null;
@@ -218,7 +220,10 @@ async function officePptxParseChart(frameNode, ctx, slideRels, baseDir) {
 	}
 	var series = [];
 	var categories = [];
-	var serNodes = officeDocxChildrenByLocal(plotArea, 'barChart').concat(officeDocxChildrenByLocal(plotArea, 'lineChart'));
+	var serNodes = officeDocxChildrenByLocal(plotArea, 'barChart')
+		.concat(officeDocxChildrenByLocal(plotArea, 'lineChart'))
+		.concat(officeDocxChildrenByLocal(plotArea, 'pieChart'))
+		.concat(officeDocxChildrenByLocal(plotArea, 'scatterChart'));
 	// ser elements live inside the chart-type element; collect them there.
 	var serList = [];
 	serNodes.forEach(function(group) {
@@ -240,12 +245,29 @@ async function officePptxParseChart(frameNode, ctx, slideRels, baseDir) {
 			if (isFinite(n) && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(String(rawVals[vi]).trim())) { values.push(n); }
 		}
 		if (!values.length) { continue; }
+		var xvalues = null;
+		if (kind === 'scatter') {
+			var xNode = officeDocxChildByLocal(ser, 'xVal');
+			var rawX = officePptxCacheValues(xNode);
+			xvalues = [];
+			for (var xi = 0; xi < rawX.length && xvalues.length < 50; xi++) {
+				var xn = Number(rawX[xi]);
+				if (isFinite(xn) && /^-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(String(rawX[xi]).trim())) { xvalues.push(xn); }
+			}
+			if (!xvalues.length) { xvalues = null; }
+		}
 		if (!categories.length) {
 			var catNode = officeDocxChildByLocal(ser, 'cat');
 			var rawCats = officePptxCacheValues(catNode);
 			categories = rawCats.slice(0, 50).map(function(c) { return String(c).slice(0, 100); });
+			if (!categories.length && xvalues) {
+				categories = xvalues.map(function(xv) { return String(xv); });
+			}
 		}
-		series.push({ name: name, values: values });
+		var cleanSer = { name: name, values: values };
+		if (xvalues) { cleanSer.xvalues = xvalues; }
+		series.push(cleanSer);
+		if (kind === 'pie') { break; }
 	}
 	if (!series.length) { return null; }
 	while (categories.length < series[0].values.length) { categories.push(String(categories.length + 1)); }
@@ -299,8 +321,14 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 	var shapes = [];
 	var nextShapeId = 1;
 
-	var pushShape = function(shape) {
-		if (shapes.length >= officePptxMaxShapesPerSlide) {
+	var shapeTotal = 0;
+	var pushShape = function(shape, targetList) {
+		var target = Array.isArray(targetList) ? targetList : shapes;
+		if (target === shapes && shapes.length >= officePptxMaxShapesPerSlide) {
+			ctx.incDrop('shapes');
+			return;
+		}
+		if (++shapeTotal > 200) {
 			ctx.incDrop('shapes');
 			return;
 		}
@@ -331,15 +359,19 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 			ordered.series = shape.series;
 			ctx.incConv('charts');
 		}
+		else if (shape.type === 'group') {
+			ordered.children = shape.children;
+			ctx.incConv('groups');
+		}
 		else {
 			ordered.text = shape.text;
 			ctx.incConv('textShapes');
 		}
 		if (shape.pos) { ordered.pos = shape.pos; }
-		shapes.push(ordered);
+		target.push(ordered);
 	};
 
-	var walkShapes = async function(tree) {
+	var walkShapes = async function(tree, targetList) {
 		var children = (tree && tree.children) || [];
 		for (var i = 0; i < children.length; i++) {
 			var node = children[i];
@@ -352,12 +384,12 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 				var trimmed = text.replace(/^\s+|\s+$/g, '');
 				if (!trimmed && !isTitle) { continue; }
 				pushShape({ type: isTitle ? 'title' : 'text', text: trimmed,
-					pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined });
+					pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
 			}
 			else if (node.name === 'pic') {
 				var image = await officePptxLoadImage('', node, ctx, rels, slidesBaseDir);
 				image.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
-				pushShape(image);
+				pushShape(image, targetList);
 			}
 			else if (node.name === 'graphicFrame') {
 				var tbl = officeDocxFindFirst(node, 'tbl');
@@ -365,36 +397,40 @@ async function officePptxParseSlide(ctx, slidePath, slidesBaseDir) {
 					var tableShape = officePptxTableShape(tbl, ctx);
 					if (tableShape) {
 						tableShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
-						pushShape(tableShape);
+						pushShape(tableShape, targetList);
 					}
 				}
 				else if (officeDocxFindFirst(node, 'chart')) {
 					var chartShape = await officePptxParseChart(node, ctx, rels, slidesBaseDir);
 					if (chartShape) {
 						chartShape.pos = officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined;
-						pushShape(chartShape);
+						pushShape(chartShape, targetList);
 					}
 					else {
 						ctx.incDrop('charts');
 						pushShape({ type: 'text', text: '[Chart dropped on import]',
-							pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined });
+							pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
 					}
 				}
 				else {
 					ctx.incDrop('graphics');
-					pushShape({ type: 'text', text: '[Diagram dropped on import]' });
+					pushShape({ type: 'text', text: '[Diagram dropped on import]' }, targetList);
 				}
 			}
 			else if (node.name === 'grpSp') {
-				ctx.incConv('groups');
-				await walkShapes(node);
+				var groupKids = [];
+				await walkShapes(node, groupKids);
+				if (groupKids.length) {
+					pushShape({ type: 'group', children: groupKids,
+						pos: officePptxShapePos(node, ctx.slideEmuW, ctx.slideEmuH) || undefined }, targetList);
+				}
 			}
 			else {
 				ctx.incDrop('otherShapes');
 			}
 		}
 	};
-	await walkShapes(spTree);
+	await walkShapes(spTree, shapes);
 
 	// Speaker notes ride on a notesSlide rel from this slide.
 	var notes = '';
@@ -535,12 +571,16 @@ async function officePptxParseInner(zip, opts) {
 	var usedShapeIds = {};
 	slides.forEach(function(slide, index) {
 		slide.id = 's' + (index + 1);
-		slide.shapes.forEach(function(shape) {
-			var n = 1;
-			while (usedShapeIds['x' + n]) { n++; }
-			shape.id = 'x' + n;
-			usedShapeIds[shape.id] = true;
-		});
+		var renumber = function(list) {
+			(list || []).forEach(function(shape) {
+				var n = 1;
+				while (usedShapeIds['x' + n]) { n++; }
+				shape.id = 'x' + n;
+				usedShapeIds[shape.id] = true;
+				if (shape.type === 'group') { renumber(shape.children); }
+			});
+		};
+		renumber(slide.shapes);
 	});
 
 	var model = {
@@ -806,7 +846,18 @@ function officePptxChartData(shape) {
 			var n = Number(v);
 			values.push(isFinite(n) ? n : 0);
 		});
-		if (values.length) { series.push({ name: String(ser.name || '').slice(0, 100), values: values }); }
+		var xvalues = null;
+		if (Array.isArray(ser.xvalues)) {
+			xvalues = ser.xvalues.slice(0, 50).map(function(v) {
+				var n = Number(v);
+				return isFinite(n) ? n : 0;
+			});
+		}
+		if (values.length) {
+			var cleaned = { name: String(ser.name || '').slice(0, 100), values: values };
+			if (xvalues && xvalues.length) { cleaned.xvalues = xvalues; }
+			series.push(cleaned);
+		}
 	});
 	while (cats.length && cats.length < 50 && series.length && cats.length < Math.max.apply(null, series.map(function(s) { return s.values.length; }))) {
 		cats.push(String(cats.length + 1));
@@ -837,22 +888,30 @@ function officePptxWorkbookBytes(shape) {
 		}
 		return '<c r="' + ref + '"><v>' + value + '</v></c>';
 	};
+	var isScatter = (shape.chart === 'scatter');
+	var colOf = function(si, isX) {
+		return isScatter ? (2 + si * 2 + (isX ? 0 : 1)) : (si + 2);
+	};
 	var rows = [];
 	var head = '';
 	data.series.forEach(function(ser, si) {
-		head += cell(officePptxColLetter(si + 2) + '1', ser.name, true);
+		head += cell(officePptxColLetter(colOf(si, false)) + '1', ser.name, true);
 	});
 	rows.push('<row r="1">' + head + '</row>');
 	data.categories.forEach(function(cat, ci) {
 		var rowXml = cell('A' + (ci + 2), cat, true);
 		data.series.forEach(function(ser, si) {
+			if (isScatter) {
+				var xv = (ser.xvalues && ci < ser.xvalues.length) ? ser.xvalues[ci] : ci + 1;
+				rowXml += cell(officePptxColLetter(colOf(si, true)) + (ci + 2), xv, false);
+			}
 			if (ci < ser.values.length) {
-				rowXml += cell(officePptxColLetter(si + 2) + (ci + 2), ser.values[ci], false);
+				rowXml += cell(officePptxColLetter(colOf(si, false)) + (ci + 2), ser.values[ci], false);
 			}
 		});
 		rows.push('<row r="' + (ci + 2) + '">' + rowXml + '</row>');
 	});
-	var lastCol = officePptxColLetter(data.series.length + 1);
+	var lastCol = officePptxColLetter(isScatter ? (1 + data.series.length * 2) : (data.series.length + 1));
 	var lastRow = data.categories.length + 1;
 	var sheet = officePptxXmlDecl +
 		'<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">' +
@@ -903,12 +962,13 @@ function officePptxChartNumXml(v) {
 function officePptxChartPart(shape) {
 	var C = 'http://schemas.openxmlformats.org/drawingml/2006/chart';
 	var data = officePptxChartData(shape);
-	var kind = (shape.chart === 'line') ? 'line' : 'bar';
+	var kind = (shape.chart === 'line' || shape.chart === 'pie' || shape.chart === 'scatter') ? shape.chart : 'bar';
 	var catRef = 'Sheet1!$A$2:$A$' + (data.categories.length + 1);
 	var catCache = '<c:strCache><c:ptCount val="' + data.categories.length + '"/>' +
 		data.categories.map(function(cat, i) { return '<c:pt idx="' + i + '"><c:v>' + officeDocxEscapeXmlText(cat) + '</c:v></c:pt>'; }).join('') + '</c:strCache>';
-	var sers = data.series.map(function(ser, si) {
-		var col = officePptxColLetter(si + 2);
+	var serList = (kind === 'pie') ? data.series.slice(0, 1) : data.series;
+	var sers = serList.map(function(ser, si) {
+		var col = officePptxColLetter(kind === 'scatter' ? (si * 2 + 3) : (si + 2));
 		var colour = officePptxChartColours[si % officePptxChartColours.length];
 		var tx = '<c:tx><c:strRef><c:f>Sheet1!$' + col + '$1</c:f>' +
 			'<c:strCache><c:ptCount val="1"/><c:pt idx="0"><c:v>' + officeDocxEscapeXmlText(ser.name) + '</c:v></c:pt></c:strCache></c:strRef></c:tx>';
@@ -919,6 +979,27 @@ function officePptxChartPart(shape) {
 		var val = '<c:val><c:numRef><c:f>Sheet1!$' + col + '$2:$' + col + '$' + (ser.values.length + 1) + '</c:f>' +
 			'<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="' + ser.values.length + '"/>' + valPts + '</c:numCache></c:numRef></c:val>';
 		var styled;
+		if (kind === 'scatter') {
+			var xCol = officePptxColLetter(si * 2 + 2);
+			var xvalues = (Array.isArray(ser.xvalues) && ser.xvalues.length) ? ser.xvalues : ser.values.map(function(_, idx) { return idx + 1; });
+			var xPts = xvalues.map(function(v, vi) {
+				return '<c:pt idx="' + vi + '"><c:v>' + officePptxChartNumXml(v) + '</c:v></c:pt>';
+			}).join('');
+			var xVal = '<c:xVal><c:numRef><c:f>Sheet1!$' + xCol + '$2:$' + xCol + '$' + (xvalues.length + 1) + '</c:f>' +
+				'<c:numCache><c:formatCode>General</c:formatCode><c:ptCount val="' + xvalues.length + '"/>' + xPts + '</c:numCache></c:numRef></c:xVal>';
+			styled = '<c:spPr><a:ln><a:solidFill><a:srgbClr val="' + colour + '"/></a:solidFill></a:ln></c:spPr>' +
+				'<c:marker><c:symbol val="circle"/><c:spPr><a:solidFill><a:srgbClr val="' + colour + '"/></a:solidFill>' +
+				'<a:ln><a:solidFill><a:srgbClr val="' + colour + '"/></a:solidFill></a:ln></c:spPr></c:marker>';
+			return '<c:ser><c:idx val="' + si + '"/><c:order val="' + si + '"/>' + tx + styled + xVal + val + '</c:ser>';
+		}
+		if (kind === 'pie') {
+			var dPts = ser.values.map(function(v, vi) {
+				var pointColour = officePptxChartColours[vi % officePptxChartColours.length];
+				return '<c:dPt><c:idx val="' + vi + '"/><c:invertIfNegative val="0"/>' +
+					'<c:spPr><a:solidFill><a:srgbClr val="' + pointColour + '"/></a:solidFill></c:spPr></c:dPt>';
+			}).join('');
+			return '<c:ser><c:idx val="' + si + '"/><c:order val="' + si + '"/>' + tx + dPts + cat + val + '</c:ser>';
+		}
 		if (kind === 'line') {
 			styled = '<c:marker><c:symbol val="circle"/></c:marker>' +
 				'<c:spPr><a:ln w="28000"><a:solidFill><a:srgbClr val="' + colour + '"/></a:solidFill></a:ln></c:spPr>';
@@ -931,7 +1012,14 @@ function officePptxChartPart(shape) {
 			(kind === 'line' ? '<c:smooth val="0"/>' : '') + '</c:ser>';
 	}).join('');
 	var chartKind;
-	if (kind === 'line') {
+	if (kind === 'pie') {
+		chartKind = '<c:pieChart><c:varyColors val="1"/>' + sers + '<c:firstSliceAng val="0"/></c:pieChart>';
+	}
+	else if (kind === 'scatter') {
+		chartKind = '<c:scatterChart><c:scatterStyle val="markerOnly"/><c:varyColors val="0"/>' + sers +
+			'<c:axId val="100000001"/><c:axId val="100000002"/></c:scatterChart>';
+	}
+	else if (kind === 'line') {
 		chartKind = '<c:lineChart><c:grouping val="standard"/><c:varyColors val="0"/>' + sers +
 			'<c:marker val="1"/><c:axId val="100000001"/><c:axId val="100000002"/></c:lineChart>';
 	}
@@ -939,18 +1027,33 @@ function officePptxChartPart(shape) {
 		chartKind = '<c:barChart><c:barDir val="col"/><c:grouping val="clustered"/><c:varyColors val="0"/>' + sers +
 			'<c:gapWidth val="150"/><c:overlap val="-27"/><c:axId val="100000001"/><c:axId val="100000002"/></c:barChart>';
 	}
-	var axes =
-		'<c:catAx><c:axId val="100000001"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
-		'<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>' +
-		'<c:crossAx val="100000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>' +
-		'<c:valAx><c:axId val="100000002"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
-		'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>' +
-		'<c:crossAx val="100000001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>';
+	var axes;
+	if (kind === 'pie') {
+		axes = '';
+	}
+	else if (kind === 'scatter') {
+		axes =
+			'<c:valAx><c:axId val="100000001"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
+			'<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>' +
+			'<c:crossAx val="100000002"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>' +
+			'<c:valAx><c:axId val="100000002"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
+			'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>' +
+			'<c:crossAx val="100000001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>';
+	}
+	else {
+		axes =
+			'<c:catAx><c:axId val="100000001"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
+			'<c:delete val="0"/><c:axPos val="b"/><c:tickLblPos val="nextTo"/>' +
+			'<c:crossAx val="100000002"/><c:crosses val="autoZero"/><c:auto val="1"/><c:lblAlgn val="ctr"/><c:lblOffset val="100"/></c:catAx>' +
+			'<c:valAx><c:axId val="100000002"/><c:scaling><c:orientation val="minMax"/></c:scaling>' +
+			'<c:delete val="0"/><c:axPos val="l"/><c:majorGridlines/><c:tickLblPos val="nextTo"/>' +
+			'<c:crossAx val="100000001"/><c:crosses val="autoZero"/><c:crossBetween val="between"/></c:valAx>';
+	}
 	var titleText = String(shape.title || '');
 	var titleXml = titleText ?
 		'<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr/></a:pPr>' +
 		'<a:r><a:rPr lang="en-US"/><a:t>' + officeDocxEscapeXmlText(titleText) + '</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title>' : '';
-	var legend = data.series.length > 1 ?
+	var legend = (data.series.length > 1 || (kind === 'pie' && data.categories.length > 1)) ?
 		'<c:legend><c:legendPos val="b"/><c:layout/><c:overlay val="0"/></c:legend>' : '';
 	return officePptxXmlDecl +
 		'<c:chartSpace xmlns:c="' + C + '" xmlns:a="' + officePptxANs + '" xmlns:r="' + officePptxRNs + '">' +
@@ -1089,23 +1192,31 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 		var numId = 2;
 		var layout = String(slide.layout || 'title-body');
 		var bands = officePptxContentBands(shapes);
-		shapes.forEach(function(shape) {
+		var shapeXmlFor = function(shape, boxFrac, out, unitW, unitH) {
+			var unitWPx = unitW || slideW;
+			var unitHPx = unitH || slideH;
 			if (!shape || typeof shape !== 'object') { return; }
 			if (shape.type === 'title' || shape.type === 'text') {
 				var isTitle = shape.type === 'title';
 				var centred = isTitle && layout === 'title';
-				var x = officePptxEmu(Math.round(slideW * 0.06));
-				var w = officePptxEmu(Math.round(slideW * 0.88));
-				var y = officePptxEmu(Math.round(slideH * (isTitle ? (centred ? 0.38 : 0.08) : 0.34)));
-				var h = officePptxEmu(Math.round(slideH * (isTitle ? 0.22 : 0.58)));
+				var x = officePptxEmu(Math.round(unitWPx * 0.06));
+				var w = officePptxEmu(Math.round(unitWPx * 0.88));
+				var y = officePptxEmu(Math.round(unitHPx * (isTitle ? (centred ? 0.38 : 0.08) : 0.34)));
+				var h = officePptxEmu(Math.round(unitHPx * (isTitle ? 0.22 : 0.58)));
 				var textPos = officePptxPosFrac(shape);
 				if (textPos) {
-					x = officePptxEmu(Math.round(slideW * textPos.x));
-					y = officePptxEmu(Math.round(slideH * textPos.y));
-					w = officePptxEmu(Math.round(slideW * textPos.w));
-					h = officePptxEmu(Math.round(slideH * textPos.h));
+					x = officePptxEmu(Math.round(unitWPx * textPos.x));
+					y = officePptxEmu(Math.round(unitHPx * textPos.y));
+					w = officePptxEmu(Math.round(unitWPx * textPos.w));
+					h = officePptxEmu(Math.round(unitHPx * textPos.h));
 				}
-				shapeXml.push(officePptxTextShapeXml(shape, numId++, isTitle ? 'Title ' + numId : 'Text ' + numId,
+				if (boxFrac) {
+					x = officePptxEmu(Math.round(unitWPx * boxFrac.x));
+					y = officePptxEmu(Math.round(unitHPx * boxFrac.y));
+					w = officePptxEmu(Math.round(unitWPx * boxFrac.w));
+					h = officePptxEmu(Math.round(unitHPx * boxFrac.h));
+				}
+				out.push(officePptxTextShapeXml(shape, numId++, isTitle ? 'Title ' + numId : 'Text ' + numId,
 					x, y, w, h, isTitle ? 4000 : 2000, centred, isTitle ? 'title' : 'body'));
 			}
 			else if (shape.type === 'image') {
@@ -1123,15 +1234,21 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				// never stretched and never sits on a table or chart.
 				var band = bands[String(shape.id)] || { y: 0.28, h: 0.62 };
 				var imagePos = officePptxPosFrac(shape);
-				var boxXPx = slideW * 0.06;
-				var boxYPx = slideH * band.y;
-				var boxWPx = slideW * 0.88;
-				var boxHPx = slideH * band.h;
+				var boxXPx = unitWPx * 0.06;
+				var boxYPx = unitHPx * band.y;
+				var boxWPx = unitWPx * 0.88;
+				var boxHPx = unitHPx * band.h;
 				if (imagePos) {
-					boxXPx = slideW * imagePos.x;
-					boxYPx = slideH * imagePos.y;
-					boxWPx = slideW * imagePos.w;
-					boxHPx = slideH * imagePos.h;
+					boxXPx = unitWPx * imagePos.x;
+					boxYPx = unitHPx * imagePos.y;
+					boxWPx = unitWPx * imagePos.w;
+					boxHPx = unitHPx * imagePos.h;
+				}
+				if (boxFrac) {
+					boxXPx = unitWPx * boxFrac.x;
+					boxYPx = unitHPx * boxFrac.y;
+					boxWPx = unitWPx * boxFrac.w;
+					boxHPx = unitHPx * boxFrac.h;
 				}
 				var iwPx = boxWPx;
 				var ihPx = boxHPx;
@@ -1144,27 +1261,67 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				var iy = officePptxEmu(Math.round(boxYPx + (boxHPx - ihPx) / 2));
 				var iw = officePptxEmu(Math.round(iwPx));
 				var ih = officePptxEmu(Math.round(ihPx));
-				shapeXml.push(officePptxPicShapeXml(numId++, 'Picture ' + numId, shape.alt || '', relId, ix, iy, iw, ih));
+				out.push(officePptxPicShapeXml(numId++, 'Picture ' + numId, shape.alt || '', relId, ix, iy, iw, ih));
 			}
 			else if (shape.type === 'table') {
 				var tableRows = Array.isArray(shape.rows) ? shape.rows : [];
 				if (!tableRows.length) { return; }
 				var tableBand = bands[String(shape.id)] || { y: 0.3, h: 0.62 };
 				var tablePos = officePptxPosFrac(shape);
-				var wantHPx = Math.min(slideH * (tablePos ? tablePos.h : tableBand.h), tableRows.length * 36);
+				var wantHPx = Math.min(unitHPx * (tablePos ? tablePos.h : tableBand.h), tableRows.length * 36);
 				var tableH = tablePos
-					? officePptxEmu(Math.round(slideH * tablePos.h))
+					? officePptxEmu(Math.round(unitHPx * tablePos.h))
 					: officePptxEmu(Math.max(Math.round(wantHPx), tableRows.length * 20));
 				var tableX = tablePos ? tablePos.x : 0.06;
 				var tableY = tablePos ? tablePos.y : tableBand.y;
 				var tableW = tablePos ? tablePos.w : 0.88;
-				shapeXml.push(officePptxTableXml(shape, numId++,
+				if (boxFrac) {
+					tableX = boxFrac.x;
+					tableY = boxFrac.y;
+					tableW = boxFrac.w;
+					tableH = officePptxEmu(Math.round(unitHPx * boxFrac.h));
+				}
+				out.push(officePptxTableXml(shape, numId++,
 					'Table ' + numId,
-					officePptxEmu(Math.round(slideW * tableX)),
-					officePptxEmu(Math.round(slideH * tableY)),
-					officePptxEmu(Math.round(slideW * tableW)),
+					officePptxEmu(Math.round(unitWPx * tableX)),
+					officePptxEmu(Math.round(unitHPx * tableY)),
+					officePptxEmu(Math.round(unitWPx * tableW)),
 					tableH));
 				report.tablesWritten++;
+			}
+			else if (shape.type === 'group') {
+				var gPos = boxFrac || officePptxPosFrac(shape);
+				var gBand = bands[String(shape.id)] || { y: 0.28, h: 0.62 };
+				var gBox = gPos || { x: 0.06, y: gBand.y, w: 0.88, h: gBand.h };
+				var gEmuX = officePptxEmu(Math.round(unitWPx * gBox.x));
+				var gEmuY = officePptxEmu(Math.round(unitHPx * gBox.y));
+				var gEmuW = officePptxEmu(Math.round(unitWPx * gBox.w));
+				var gEmuH = officePptxEmu(Math.round(unitHPx * gBox.h));
+				var groupChildren = Array.isArray(shape.children) ? shape.children : [];
+				var childBands = officePptxContentBands(groupChildren);
+				var childBoxOf = function(child) {
+					var cp = officePptxPosFrac(child);
+					if (cp) { return cp; }
+					if (child.type === 'title') {
+						return { x: 0.06, y: layout === 'title' ? 0.38 : 0.08, w: 0.88, h: 0.22 };
+					}
+					if (child.type === 'text') {
+						return { x: 0.06, y: 0.34, w: 0.88, h: 0.58 };
+					}
+					var cb = childBands[String(child.id)];
+					return cb ? { x: 0.06, y: cb.y, w: 0.88, h: cb.h } : { x: 0.06, y: 0.28, w: 0.88, h: 0.62 };
+				};
+				var childXml = [];
+				groupChildren.forEach(function(child) {
+					if (!child || typeof child !== 'object') { return; }
+					shapeXmlFor(child, childBoxOf(child), childXml, gBox.w * unitWPx, gBox.h * unitHPx);
+				});
+				out.push('<p:grpSp><p:nvGrpSpPr><p:cNvPr id="' + (numId++) + '" name="Group ' + numId + '"/>' +
+					'<p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr>' +
+					'<p:grpSpPr><a:xfrm><a:off x="' + gEmuX + '" y="' + gEmuY + '"/>' +
+					'<a:ext cx="' + gEmuW + '" cy="' + gEmuH + '"/>' +
+					'<a:chOff x="0" y="0"/><a:chExt cx="' + gEmuW + '" cy="' + gEmuH + '"/></a:xfrm></p:grpSpPr>' +
+					childXml.join('') + '</p:grpSp>');
 			}
 			else if (shape.type === 'chart') {
 				var chartShapeData = officePptxChartData(shape);
@@ -1189,16 +1346,28 @@ function officePptxBuildPartsFull(modelIn, titleIn) {
 				var chartY = chartPos ? chartPos.y : chartBand.y;
 				var chartW = chartPos ? chartPos.w : 0.88;
 				var chartH = chartPos ? chartPos.h : chartBand.h;
-				shapeXml.push(officePptxChartFrameXml(numId++,
+				if (boxFrac) {
+					chartX = boxFrac.x;
+					chartY = boxFrac.y;
+					chartW = boxFrac.w;
+					chartH = boxFrac.h;
+				}
+				out.push(officePptxChartFrameXml(numId++,
 					'Chart ' + numId, chartRelId,
-					officePptxEmu(Math.round(slideW * chartX)),
-					officePptxEmu(Math.round(slideH * chartY)),
-					officePptxEmu(Math.round(slideW * chartW)),
-					officePptxEmu(Math.round(slideH * chartH))));
+					officePptxEmu(Math.round(unitWPx * chartX)),
+					officePptxEmu(Math.round(unitHPx * chartY)),
+					officePptxEmu(Math.round(unitWPx * chartW)),
+					officePptxEmu(Math.round(unitHPx * chartH))));
 				report.chartsWritten++;
 			}
 			else {
 				report.imagesDropped++;
+			}
+		};
+
+		shapes.forEach(function(shape) {
+			if (shape && typeof shape === 'object') {
+				shapeXmlFor(shape, null, shapeXml);
 			}
 		});
 		var bgHex = (typeof slide.background === 'string' && /^#[0-9a-fA-F]{6}$/.test(slide.background))

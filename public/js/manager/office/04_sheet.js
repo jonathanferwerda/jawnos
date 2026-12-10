@@ -528,6 +528,99 @@ function officeSheetBlankModel() {
 	return { schema: 1, sheets: [ { name: 'Sheet 1', rows: [ [''] ] } ] };
 }
 
+// The sheet print document: the used range as a ruled table (merged ranges
+// keep their spans), sized from the sheet's column widths.
+function officeSheetPrintHtml() {
+	var state = officeSheetEdit;
+	if (!state || !state.model) { return null; }
+	if (state.editing && typeof officeGridCommitActive == 'function') { officeGridCommitActive(); }
+	state = officeSheetEdit;
+	if (!state || !state.model) { return null; }
+	var sheet = (typeof officeGridActiveSheet == 'function')
+		? officeGridActiveSheet()
+		: (state.model.sheets && state.model.sheets[state.activeSheet || 0]);
+	if (!sheet || !Array.isArray(sheet.rows)) { return null; }
+	var esc = (typeof officeDocxEscapeXmlText == 'function')
+		? officeDocxEscapeXmlText
+		: function(t) { return String(t || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); };
+	var merges = Array.isArray(sheet.merges) ? sheet.merges : [];
+	var anchorByKey = {};
+	var slaveKeys = {};
+	merges.forEach(function(m) {
+		if (!m) { return; }
+		anchorByKey[m.r1 + ',' + m.c1] = m;
+		for (var mr = m.r1; mr <= m.r2; mr++) {
+			for (var mc = m.c1; mc <= m.c2; mc++) {
+				if (!(mr === m.r1 && mc === m.c1)) { slaveKeys[mr + ',' + mc] = true; }
+			}
+		}
+	});
+	var maxR = -1;
+	var maxC = -1;
+	sheet.rows.forEach(function(row, r) {
+		if (!Array.isArray(row)) { return; }
+		row.forEach(function(cell, c) {
+			var empty = cell === '' || cell === null || cell === undefined ||
+				(cell && typeof cell === 'object' && !Array.isArray(cell) && !cell.f && (cell.v === '' || cell.v === null || cell.v === undefined) && !cell.style);
+			if (!empty) {
+				maxR = Math.max(maxR, r);
+				maxC = Math.max(maxC, c);
+			}
+		});
+	});
+	merges.forEach(function(m) {
+		maxR = Math.max(maxR, m.r2);
+		maxC = Math.max(maxC, m.c2);
+	});
+	var style = '<style>' +
+		'@page { margin: 10mm; size: A4 ' + (maxC >= 8 ? 'landscape' : 'portrait') + '; }' +
+		'body { font-family: system-ui, sans-serif; font-size: 10pt; margin: 0; }' +
+		'table { border-collapse: collapse; }' +
+		'td, th { border: 1px solid #999; padding: 2px 5px; vertical-align: top; }' +
+		'</style>';
+	if (maxR < 0) {
+		return '<!DOCTYPE html><html><head><meta charset="utf-8">' + style + '</head><body><p>This sheet is empty.</p></body></html>';
+	}
+	var cols = '';
+	for (var cc0 = 0; cc0 <= maxC; cc0++) {
+		var wpx = (Array.isArray(sheet.colWidths) && Number(sheet.colWidths[cc0])) || 112;
+		cols += '<col style="width:' + Math.round(wpx * 0.75) + 'pt">';
+	}
+	var rowsHtml = '';
+	for (var r2 = 0; r2 <= maxR; r2++) {
+		rowsHtml += '<tr>';
+		for (var c2 = 0; c2 <= maxC; c2++) {
+			var key = r2 + ',' + c2;
+			if (slaveKeys[key]) { continue; }
+			var raw = (sheet.rows[r2] && Array.isArray(sheet.rows[r2])) ? sheet.rows[r2][c2] : '';
+			var text = (typeof officeGridDisplayText == 'function')
+				? officeGridDisplayText(raw, r2, c2)
+				: String((raw && typeof raw === 'object') ? (raw.v === undefined ? '' : raw.v) : (raw || ''));
+			var mStamp = anchorByKey[key];
+			var spanAttrs = '';
+			if (mStamp) {
+				var rowSpan = mStamp.r2 - mStamp.r1 + 1;
+				var colSpan = mStamp.c2 - mStamp.c1 + 1;
+				if (rowSpan > 1) { spanAttrs += ' rowspan="' + rowSpan + '"'; }
+				if (colSpan > 1) { spanAttrs += ' colspan="' + colSpan + '"'; }
+			}
+			rowsHtml += '<td' + spanAttrs + '>' + esc(text) + '</td>';
+		}
+		rowsHtml += '</tr>';
+	}
+	return '<!DOCTYPE html><html><head><meta charset="utf-8">' + style + '</head><body>' +
+		'<table><colgroup>' + cols + '</colgroup>' + rowsHtml + '</table></body></html>';
+}
+
+function officeSheetPrint() {
+	var html = officeSheetPrintHtml();
+	if (!html) {
+		officeStatus(jawnosT('There is no sheet to print yet.'), true);
+		return;
+	}
+	if (typeof officePrintHtml == 'function') { officePrintHtml(html); }
+}
+
 // Open a house spreadsheet with no loose file behind it: the grid shell the
 // file preview builds (tabs bar + mount), minus the file-only Preview mode.
 // Save/Recalculate/Variables/Export XLSX/Attach to email work as there.
@@ -577,6 +670,12 @@ function officeSheetBlankOpen(uuid, onDone) {
 		.attr('hint', jawnosT('Attach to email'))
 		.prop('disabled', true)
 		.appendTo(tabs);
+	var printButton = $('<button class="hover office_sheet_print"></button>')
+		.text(jawnosT('Print'))
+		.attr('hint', jawnosT('Print'))
+		.prop('disabled', true)
+		.on('click', function() { officeSheetPrint(); })
+		.appendTo(tabs);
 	var variablesPanel = $('<div class="office_sheet_variables_panel"></div>').hide().appendTo(tabs);
 	variablesButton.on('mousedown', function(e) { e.preventDefault(); });
 	variablesButton.on('click', function() {
@@ -595,6 +694,7 @@ function officeSheetBlankOpen(uuid, onDone) {
 		variablesButton.prop('disabled', !enabled);
 		xlsxExportButton.prop('disabled', !enabled);
 		xlsxAttachButton.prop('disabled', !enabled);
+		printButton.prop('disabled', !enabled);
 	};
 	xlsxExportButton.on('click', function() {
 		if (!officeSheetDocument) { return; }
@@ -773,9 +873,16 @@ function officeSheetPreview(file) {
 					.text(jawnosT('Attach to email'))
 					.prop('disabled', true)
 					.appendTo(tabs);
+				var printButton = $('<button class="hover office_sheet_print"></button>')
+					.text(jawnosT('Print'))
+					.attr('hint', jawnosT('Print'))
+					.prop('disabled', true)
+					.on('click', function() { officeSheetPrint(); })
+					.appendTo(tabs);
 				var setXlsxButtonsEnabled = function(enabled) {
 					xlsxExportButton.prop('disabled', !enabled);
 					xlsxAttachButton.prop('disabled', !enabled);
+					printButton.prop('disabled', !enabled);
 				};
 				var picker = $('<select class="office_sheet_docs"></select>')
 					.attr('aria-label', jawnosT('Saved sheets'))

@@ -476,6 +476,191 @@ function officeFetchVariables(uuid, onDone) {
 	});
 }
 
+// One context-menu implementation for every surface: a flat list where an
+// item may carry children (a fly-out submenu, opened on hover or tap) or a
+// custom row (built by item.custom(el), e.g. a colour input). A leaf click
+// closes the menu, then item.pick() runs. Outside pointerdown, scroll, and
+// Escape close it. Spec item: {label, active, disabled, children, custom, sep, pick}.
+var officeContextMenuCloseCurrent = null;
+
+function officeCloseContextMenus() {
+	if (officeContextMenuCloseCurrent) {
+		var close = officeContextMenuCloseCurrent;
+		officeContextMenuCloseCurrent = null;
+		try { close(); } catch (e) {}
+	}
+}
+
+function officeOpenContextMenu(clientX, clientY, spec) {
+	officeCloseContextMenus();
+	var menu = document.createElement('div');
+	menu.className = 'office_context_menu';
+	menu.setAttribute('role', 'menu');
+	var closed = false;
+	var close = function() {
+		if (closed) { return; }
+		closed = true;
+		try { menu.remove(); } catch (e) {}
+		try { document.removeEventListener('pointerdown', onOutside, true); } catch (e) {}
+		try { window.removeEventListener('scroll', onScroll, true); } catch (e) {}
+		try { document.removeEventListener('keydown', onKey, true); } catch (e) {}
+		if (officeContextMenuCloseCurrent === close) { officeContextMenuCloseCurrent = null; }
+	};
+	var onOutside = function(e) {
+		if (!menu.contains(e.target)) { close(); }
+	};
+	var onScroll = function() { close(); };
+	var onKey = function(e) {
+		if (e.key === 'Escape' || e.keyCode === 27) { close(); }
+	};
+	var hideFlyouts = function(except) {
+		Array.prototype.slice.call(menu.querySelectorAll('.office_context_submenu')).forEach(function(fly) {
+			if (fly !== except) { fly.style.display = 'none'; }
+		});
+	};
+	var showFlyout = function(btn) {
+		var fly = btn._officeFlyout;
+		if (!fly) { return; }
+		hideFlyouts(fly);
+		fly.style.display = 'block';
+		var left = btn.offsetLeft + btn.offsetWidth - 2;
+		var top = btn.offsetTop - 4;
+		if (left + fly.offsetWidth > (window.innerWidth || 0) - 6) {
+			left = btn.offsetLeft - fly.offsetWidth + 2;
+		}
+		if (left < 6) { left = 6; }
+		fly.style.left = left + 'px';
+		fly.style.top = top + 'px';
+	};
+	var buildItems = function(container, items) {
+		(items || []).forEach(function(item) {
+			if (!item) { return; }
+			if (item.sep) {
+				var sep = document.createElement('div');
+				sep.className = 'office_context_sep';
+				container.appendChild(sep);
+				return;
+			}
+			if (typeof item.custom == 'function') {
+				var customRow = document.createElement('div');
+				customRow.className = 'office_context_custom';
+				item.custom(customRow);
+				container.appendChild(customRow);
+				return;
+			}
+			var btn = document.createElement('button');
+			btn.type = 'button';
+			btn.className = 'office_context_item' + (item.active ? ' active' : '') + (item.disabled ? ' disabled' : '');
+			if (item.disabled) { btn.setAttribute('aria-disabled', 'true'); }
+			btn.textContent = String(item.label || '');
+			if (Array.isArray(item.children) && item.children.length) {
+				var arrow = document.createElement('span');
+				arrow.className = 'office_context_arrow';
+				arrow.textContent = '▸';
+				btn.appendChild(arrow);
+				var fly = document.createElement('div');
+				fly.className = 'office_context_submenu';
+				fly.setAttribute('role', 'menu');
+				buildItems(fly, item.children);
+				fly.style.display = 'none';
+				btn._officeFlyout = fly;
+				menu.appendChild(fly);
+				btn.addEventListener('mouseenter', function() { showFlyout(btn); });
+			}
+			btn.addEventListener('click', function(ev) {
+				if (item.disabled) { return; }
+				if (Array.isArray(item.children) && item.children.length) {
+					ev.preventDefault();
+					if (btn._officeFlyout && btn._officeFlyout.style.display === 'block') {
+						btn._officeFlyout.style.display = 'none';
+					}
+					else {
+						showFlyout(btn);
+					}
+					return;
+				}
+				close();
+				if (typeof item.pick == 'function') { item.pick(); }
+			});
+			container.appendChild(btn);
+		});
+	};
+	buildItems(menu, spec);
+	document.body.appendChild(menu);
+	var menuW = menu.offsetWidth || 180;
+	var menuH = menu.offsetHeight || 200;
+	var vw = window.innerWidth || 0;
+	var vh = window.innerHeight || 0;
+	var x = Math.min(Math.max(Number(clientX) || 0, 6), Math.max(6, vw - menuW - 6));
+	var y = Math.min(Math.max(Number(clientY) || 0, 6), Math.max(6, vh - menuH - 6));
+	menu.style.left = x + 'px';
+	menu.style.top = y + 'px';
+	try { document.addEventListener('pointerdown', onOutside, true); } catch (e) {}
+	try { window.addEventListener('scroll', onScroll, true); } catch (e) {}
+	try { document.addEventListener('keydown', onKey, true); } catch (e) {}
+	officeContextMenuCloseCurrent = close;
+	return { el: menu, close: close };
+}
+
+// Print the active surface through a throwaway iframe (the manager desktop
+// around the Office window must not print). Each surface builds a complete
+// print document: officeWriterPrintHtml / officeSlidesPrint / officeSheetPrint.
+function officePrintHtml(html) {
+	if (!html) { return false; }
+	var iframe = document.createElement('iframe');
+	iframe.className = 'office_print_frame';
+	iframe.setAttribute('aria-hidden', 'true');
+	iframe.style.cssText = 'position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0.01;';
+	document.body.appendChild(iframe);
+	var printed = false;
+	var finish = function() {
+		if (printed) { return; }
+		printed = true;
+		try {
+			iframe.contentWindow.focus();
+			iframe.contentWindow.print();
+		}
+		catch (e) {}
+		setTimeout(function() {
+			try { iframe.remove(); } catch (e) {}
+		}, 1000);
+	};
+	try {
+		var doc = iframe.contentDocument;
+		doc.open();
+		doc.write(html);
+		doc.close();
+	}
+	catch (e) {
+		try { iframe.remove(); } catch (ignored) {}
+		return false;
+	}
+	if (iframe.contentDocument && iframe.contentDocument.readyState === 'complete') {
+		setTimeout(finish, 60);
+	}
+	else {
+		iframe.onload = function() { setTimeout(finish, 60); };
+		setTimeout(finish, 800);
+	}
+	return true;
+}
+
+function officePrintActive() {
+	var kind = officeActiveKind();
+	if (kind === 'writer' && typeof officeWriterPrint == 'function') {
+		officeWriterPrint();
+	}
+	else if (kind === 'slides' && typeof officeSlidesPrint == 'function') {
+		officeSlidesPrint();
+	}
+	else if (kind === 'sheet' && typeof officeSheetPrint == 'function') {
+		officeSheetPrint();
+	}
+	else {
+		officeStatus(jawnosT('Open a document first, then print it.'), true);
+	}
+}
+
 function officeSize(bytes) {
 	var n = Number(bytes) || 0;
 	if (n >= 1048576) { return (n / 1048576).toFixed(1) + ' MB'; }

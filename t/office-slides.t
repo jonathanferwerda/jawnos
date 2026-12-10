@@ -85,6 +85,9 @@ var chartDeleteSeries = ctx.officeSlidesChartDeleteSeries;
 var chartSetValue = ctx.officeSlidesChartSetValue;
 var varResolve = ctx.officeVarResolveText;
 var varCanonical = ctx.officeVarCanonical;
+var chartSetXValue = ctx.officeSlidesChartSetXValue;
+var duplicateSlide = ctx.officeSlidesDuplicateSlide;
+var moveShape = ctx.officeSlidesMoveShape;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -198,7 +201,7 @@ ok(bands.x2 && bands.x3 && bands.x4, 'every content shape gets a band');
 ok(bands.x2.y < bands.x3.y && bands.x3.y < bands.x4.y, 'bands stack in shape order without overlap');
 ok(Math.abs((bands.x4.y + bands.x4.h) - 0.92) < 1e-9, 'bands end at the content area foot');
 var dirtyTable = sanitize({ slides: [ { shapes: [ { type: 'table', rows: [ [ { text: 'a', colour: 'red' }, { text: 'b' } ] ] },
-	{ type: 'chart', chart: 'pie', categories: [ 'A' ], series: [ { name: 'S', values: [ 'lots', 2 ] } ] } ] } ] });
+	{ type: 'chart', chart: 'doughnut', categories: [ 'A' ], series: [ { name: 'S', values: [ 'lots', 2 ] } ] } ] } ] });
 var keptShapes = dirtyTable.slides[0].shapes;
 eq(keptShapes[0].rows[0][0].text, 'a', 'sanitize keeps table cell text');
 ok(!('colour' in keptShapes[0].rows[0][0]), 'and drops unknown cell keys');
@@ -259,6 +262,32 @@ eq(varResolve('Lasts $cigarette->duration; today', varTokens), 'Lasts 5 minutes 
 eq(varResolve('Dear ${Self}->name;', varTokens), 'Dear Ada', 'braced mixed-case tokens resolve too');
 eq(varResolve('Costs $unknown->thing;', varTokens), 'Costs $unknown->thing;', 'an unknown token stays verbatim');
 eq(varResolve('plain text', varTokens), 'plain text', 'text without tokens is untouched');
+
+// scatter x values, duplicate slide, shape reorder, group sanitize
+var sm = blank();
+var sc = addChart(sm, 0);
+sc.chart = 'scatter';
+eq(chartSetXValue(sm, 0, sc.id, 0, 1, '7.5'), true, 'set x value works');
+eq(sc.series[0].xvalues[1], 7.5, 'and stores the number');
+eq(sc.series[0].xvalues[0], 1, 'untouched x slots default to their index');
+eq(chartAddCategory(sm, 0, sc.id), true, 'add category on scatter works');
+eq(sc.series[0].xvalues.length, 3, 'and grows x values with it');
+var dupIndex = duplicateSlide(sm, 0);
+eq(dupIndex, 1, 'duplicate slide returns the new index');
+ok(sm.slides[1].id !== sm.slides[0].id, 'the copy has a fresh slide id');
+var firstIds = {};
+sm.slides[0].shapes.forEach(function(s) { firstIds[s.id] = true; });
+ok(sm.slides[1].shapes.every(function(s) { return !firstIds[s.id]; }), 'copied shapes get fresh ids');
+eq(moveShape(sm, 0, sm.slides[0].shapes[0].id, true), true, 'move shape to front works');
+eq(sm.slides[0].shapes[sm.slides[0].shapes.length - 1].type, 'title', 'the moved shape is last (on top)');
+var grpSan = sanitize({ slides: [ { shapes: [ { type: 'group', children: [
+	{ type: 'chart', chart: 'doughnut', categories: [ 'A' ], series: [ { name: 'S', values: [ 'lots', 3 ] } ] },
+	{ type: 'text', text: 'kid' } ] } ] } ] });
+var grp = grpSan.slides[0].shapes[0];
+eq(grp.type, 'group', 'a group survives sanitize');
+eq(grp.children[0].chart, 'bar', 'group children are cleaned like top-level shapes');
+eq(grp.children[0].series[0].values[0], 0, 'including chart value repair');
+eq(grp.children[1].text, 'kid', 'and plain text children');
 
 console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 process.exit(fail ? 1 : 0);

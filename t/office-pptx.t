@@ -259,6 +259,35 @@ async function run() {
 		ok(near(pmChart && pmChart.pos, 0.52, 0.3, 0.42, 0.5), 'chart pos round-trips');
 	}
 
+	// pie, scatter and group shapes round-trip as themselves
+	var kindsModel = { schema: 1, size: { w: 1280, h: 720 }, slides: [ { id: 's1', layout: 'title-body', notes: '', shapes: [
+		{ id: 'x1', type: 'chart', chart: 'pie', title: 'Share', categories: [ 'A', 'B', 'C' ],
+			series: [ { name: 'All', values: [ 50, 30, 20 ] } ], pos: { x: 0.05, y: 0.28, w: 0.42, h: 0.55 } },
+		{ id: 'x2', type: 'chart', chart: 'scatter', title: 'Plot', categories: [ 'p1', 'p2' ],
+			series: [ { name: 'Pts', values: [ 2, 4 ], xvalues: [ 1, 3 ] } ], pos: { x: 0.53, y: 0.28, w: 0.42, h: 0.55 } },
+		{ id: 'x3', type: 'group', pos: { x: 0.06, y: 0.06, w: 0.5, h: 0.2 }, children: [
+			{ id: 'x4', type: 'title', text: 'Grouped', pos: { x: 0, y: 0, w: 1, h: 1 } } ] } ] } ] };
+	var built4 = await new Promise(function (resolve) {
+		ctx.officePptxBuildBytes(kindsModel, 'Kinds deck', JSZip, function (bytes, report) { resolve({ bytes: bytes, report: report }); });
+	});
+	eq(built4.report.chartsWritten, 2, 'export writes pie and scatter chart parts');
+	var zip4 = await JSZip.loadAsync(built4.bytes);
+	var res4 = await ctx.officePptxParse(zip4);
+	ok(!res4.error, 'the kinds export reparses: ' + (res4.error || ''));
+	if (!res4.error) {
+		var km = res4.model.slides[0];
+		var kPie = shapeOf(km, 'chart', 0);
+		var kScatter = shapeOf(km, 'chart', 1);
+		eq(kPie && kPie.chart, 'pie', 'the pie chart round-trips as pie');
+		eq(kPie && kPie.series[0].values.join(','), '50,30,20', 'with its values');
+		eq(kScatter && kScatter.chart, 'scatter', 'the scatter chart round-trips as scatter');
+		eq(kScatter && kScatter.series[0].xvalues.join(','), '1,3', 'with its x values');
+		var kGroup = shapeOf(km, 'group', 0);
+		ok(kGroup && Array.isArray(kGroup.children) && kGroup.children.length === 1, 'the group round-trips as a group with its child');
+		eq(kGroup && kGroup.children[0] && kGroup.children[0].text, 'Grouped', 'the group child text survives');
+		ok(kGroup && kGroup.pos && Math.abs(kGroup.pos.x - 0.06) < 0.01 && Math.abs(kGroup.pos.w - 0.5) < 0.01, 'the group pos round-trips');
+	}
+
 	console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 	process.exit(fail ? 1 : 0);
 }

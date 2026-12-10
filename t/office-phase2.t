@@ -618,7 +618,24 @@ is( $deck_bad_chart_value->{'status'}, 400, 'a non-numeric chart value is refuse
 my $deck_pie = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
 	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'pie', categories => [ 'A' ],
 		series => [ { name => 'S', values => [ 1 ] } ] } ] } ]) });
-is( $deck_pie->{'status'}, 400, 'an unsupported chart kind is refused' );
+is( $deck_pie->{'json'}->{'status'}, 'ok', 'a pie chart shape is accepted' );
+my $deck_scatter = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'scatter', categories => [ 'A', 'B' ],
+		series => [ { name => 'S', values => [ 2, 4 ], xvalues => [ 1, 3 ] } ] } ] } ]) });
+is( $deck_scatter->{'json'}->{'status'}, 'ok', 'a scatter chart shape with xvalues is accepted' );
+my $deck_doughnut = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'chart', chart => 'doughnut', categories => [ 'A' ],
+		series => [ { name => 'S', values => [ 1 ] } ] } ] } ]) });
+is( $deck_doughnut->{'status'}, 400, 'an unsupported chart kind is refused' );
+my $deck_group = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'group', children => [
+		{ type => 'text', text => 'inside', pos => { x => 0.1, y => 0.1, w => 0.5, h => 0.3 } },
+		{ type => 'image', src => 'data:image/png;base64,iVBORw0KGgo=' } ] } ] } ]) });
+is( $deck_group->{'json'}->{'status'}, 'ok', 'a group shape with children is accepted' );
+my $deck_bad_group = office_call(99964, { uuid => '', kind => 'slides', title => 'x',
+	model => office_slides_model([ { shapes => [ { type => 'group', children => [
+		{ type => 'chart', chart => 'pie', categories => [ 'A' ], series => [ { name => 'S', values => [ 'lots' ] } ] } ] } ] } ]) });
+is( $deck_bad_group->{'status'}, 400, 'an invalid group child is refused' );
 my $deck_placed = office_call(99964, { uuid => '', kind => 'slides', title => 'Placed deck',
 	model => office_slides_model([ { shapes => [
 		{ type => 'title', text => 'Placed', pos => { x => 0.1, y => 0.05, w => 0.7, h => 0.18 } },
@@ -710,7 +727,9 @@ like( $js, qr/office_sheet_variables/, 'the Variables button is in the sheet bar
 like( $js, qr/jawnosT\('Number format'\)/, 'the context menu names its format section' );
 like( $js, qr/function officeSheetXlsxModel\(/, 'loose workbooks map to house models in one place' );
 like( $js, qr/function officeSheetBuildXlsxBytes\(/, 'workbooks are built for export in one place' );
-like( $js, qr/office_grid_context_menu/, 'the cell context menu has its own chrome' );
+like( $js, qr/officeOpenContextMenu/, 'the cell context menu opens through the shared submenu helper' );
+like( $js, qr/officeGridInsertRows/, 'the menu can insert rows' );
+like( $js, qr/officeGridDeleteCols/, 'the menu can delete columns' );
 like( $js, qr{/manager/upload_file}, 'attach-to-email uploads through the house upload route' );
 like( $js, qr{/manager/office_app/email_compose}, 'then opens the preset compose window' );
 

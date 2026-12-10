@@ -490,6 +490,7 @@ function officeWriterRenderToolbar() {
 	bar.appendChild(officeWriterToolbarButton('office_writer_export', jawnosT('Export DOCX')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_attach', jawnosT('Attach to email')));
 	bar.appendChild(officeWriterToolbarButton('office_writer_variables', jawnosT('Variables')));
+	bar.appendChild(officeWriterToolbarButton('office_writer_print', jawnosT('Print')));
 	var variablesPanel = document.createElement('div');
 	variablesPanel.className = 'office_writer_variables_panel office_sheet_variables_panel';
 	variablesPanel.style.display = 'none';
@@ -535,6 +536,49 @@ function officeWriterInsertVariable(name) {
 	try { document.execCommand('insertText', false, String(name || '')); }
 	catch (e) {}
 	officeWriterSyncToolbar();
+}
+
+$(document).on('click', '#office_writer_mount .office_writer_print', function() {
+	officeWriterPrint();
+});
+
+// The print document: the page as rendered (variables resolved), with the
+// writer page typography inlined (the print iframe sees no manager CSS).
+function officeWriterPrintHtml() {
+	officeWriterCommitActive();
+	var page = document.querySelector('#office_writer_mount .office_writer_page');
+	if (!page) { return null; }
+	var clone = page.cloneNode(true);
+	clone.removeAttribute('style');
+	var style = '<style>' +
+		'@page { margin: 14mm; }' +
+		'body { font-family: system-ui, -apple-system, "Segoe UI", sans-serif; line-height: 1.5; color: #111; margin: 0; }' +
+		'.office_writer_page { background: #fff; color: #111; }' +
+		'.office_writer_header, .office_writer_footer { color: #555; font-size: .85em; }' +
+		'.office_writer_footer { margin-top: 2em; }' +
+		'.office_writer_p { margin: 0 0 .5em; }' +
+		'h1, h2, h3, h4, h5, h6 { margin: .6em 0 .3em; line-height: 1.25; }' +
+		'h1 { font-size: 1.7em; } h2 { font-size: 1.45em; } h3 { font-size: 1.25em; } h4 { font-size: 1.1em; }' +
+		'.office_writer_quote { margin: 0 0 .5em; padding-left: 1em; border-left: 3px solid #999; color: #333; font-style: italic; }' +
+		'.office_writer_code { margin: 0 0 .5em; padding: 6px 8px; background: #f4f4f4; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre-wrap; }' +
+		'.office_writer_list { margin: 0 0 .5em; padding-left: 1.6em; }' +
+		'table.office_writer_table { border-collapse: collapse; margin: 0 0 .5em; }' +
+		'table.office_writer_table th, table.office_writer_table td { border: 1px solid #bbb; padding: 4px 6px; vertical-align: top; }' +
+		'.office_writer_image { max-width: 100%; }' +
+		'.office_writer_placeholder { color: #777; font-style: italic; margin: 0 0 .5em; }' +
+		'.office_writer_break { text-align: center; color: #888; font-size: .85em; margin: .8em 0; }' +
+		'a { color: #1a4f9c; }' +
+		'</style>';
+	return '<!DOCTYPE html><html><head><meta charset="utf-8">' + style + '</head><body>' + clone.outerHTML + '</body></html>';
+}
+
+function officeWriterPrint() {
+	var html = officeWriterPrintHtml();
+	if (!html) {
+		officeStatus(jawnosT('There is no document page to print yet.'), true);
+		return;
+	}
+	if (typeof officePrintHtml == 'function') { officePrintHtml(html); }
 }
 
 $(document).on('click', '#office_writer_mount .office_writer_variables', function() {
@@ -980,6 +1024,139 @@ function officeWriterEnter() {
 	officeWriterRender();
 	beginAt(findEditable('[data-block-id="' + newBlock.id + '"][data-editable="1"]'));
 }
+
+// Right-click a block: Style / Insert / Block submenus (the shared menu in
+// office.js). The clicked block becomes the active block first.
+$(document).on('contextmenu', '#office_writer_mount [data-block-id]', function(e) {
+	var state = officeWriterEdit;
+	if (!state || typeof officeOpenContextMenu != 'function') { return; }
+	if (e.preventDefault) { e.preventDefault(); }
+	var blockId = $(this).attr('data-block-id') || '';
+	var itemIndex = parseInt($(this).attr('data-item-index') || '-1', 10);
+	state.activeBlockId = blockId;
+	officeWriterSyncToolbar();
+	var insertAfter = function(newBlock) {
+		var loc = officeWriterLocateBlock(blockId);
+		if (!loc) { return false; }
+		loc.container.splice(loc.index + 1, 0, newBlock);
+		return true;
+	};
+	var styleItem = function(label, style) {
+		return { label: label, pick: function() { officeWriterApplyStyle(style); } };
+	};
+	var varItems = (officeWriterVariables && Array.isArray(officeWriterVariables.list)) ? officeWriterVariables.list : [];
+	var spec = [
+		{
+			label: jawnosT('Style'),
+			children: [
+				styleItem(jawnosT('Paragraph'), 'p'),
+				styleItem(jawnosT('Heading 1'), 'h1'),
+				styleItem(jawnosT('Heading 2'), 'h2'),
+				styleItem(jawnosT('Heading 3'), 'h3'),
+				styleItem(jawnosT('Quote'), 'quote'),
+				styleItem(jawnosT('Code'), 'code'),
+				styleItem(jawnosT('List'), 'list')
+			]
+		},
+		{
+			label: jawnosT('Insert'),
+			children: [
+				{
+					label: jawnosT('Variable'),
+					children: varItems.map(function(item) {
+						var tokenName = String(item.name || '');
+						return {
+							label: tokenName,
+							pick: function() {
+								var el = document.querySelector('#office_writer_mount [data-block-id="' + blockId + '"][data-editable="1"]');
+								if (!el) {
+									officeStatus(jawnosT('That block cannot take a variable.'), true);
+									return;
+								}
+								officeWriterBeginEdit(el);
+								officeWriterInsertVariable(tokenName);
+							}
+						};
+					})
+				},
+				{
+					label: jawnosT('Page break'),
+					pick: function() {
+						if (insertAfter({ id: officeWriterNextBlockId(), type: 'break' })) {
+							officeWriterMarkDirty();
+							officeWriterRender();
+						}
+					}
+				},
+				{
+					label: jawnosT('Table'),
+					pick: function() {
+						var idCounter = parseInt(String(officeWriterNextBlockId()).slice(1), 10) || 1;
+						var freshId = function() { return 'b' + (idCounter++); };
+						var cell = function() { return { blocks: [ { id: freshId(), type: 'p', runs: [] } ] }; };
+						var tableBlock = {
+							id: freshId(), type: 'table', header: true,
+							rows: [ [cell(), cell()], [cell(), cell()] ]
+						};
+						if (insertAfter(tableBlock)) {
+							officeWriterMarkDirty();
+							officeWriterRender();
+						}
+					}
+				}
+			]
+		},
+		{
+			label: jawnosT('Block'),
+			children: [
+				{
+					label: jawnosT('Duplicate block'),
+					pick: function() {
+						var loc = officeWriterLocateBlock(blockId);
+						if (!loc) { return; }
+						var clone = null;
+						try { clone = JSON.parse(JSON.stringify(loc.block)); }
+						catch (err) { clone = null; }
+						if (!clone) { return; }
+						var dupCounter = parseInt(String(officeWriterNextBlockId()).slice(1), 10) || 1;
+						var renumber = function(node) {
+							if (!node || typeof node !== 'object') { return; }
+							if (Array.isArray(node)) {
+								node.forEach(renumber);
+								return;
+							}
+							if (typeof node.type === 'string' && node.id !== undefined) {
+								node.id = 'b' + (dupCounter++);
+							}
+							Object.keys(node).forEach(function(key) {
+								if (key !== 'id') { renumber(node[key]); }
+							});
+						};
+						renumber(clone);
+						loc.container.splice(loc.index + 1, 0, clone);
+						officeWriterMarkDirty();
+						officeWriterRender();
+					}
+				},
+				{
+					label: jawnosT('Delete block'),
+					pick: function() {
+						if (officeWriterEditing) { officeWriterCommitActive(); }
+						var loc = officeWriterLocateBlock(blockId);
+						if (!loc) { return; }
+						loc.container.splice(loc.index, 1);
+						if (!loc.container.length) {
+							loc.container.push({ id: officeWriterNextBlockId(), type: 'p', runs: [] });
+						}
+						officeWriterMarkDirty();
+						officeWriterRender();
+					}
+				}
+			]
+		}
+	];
+	officeOpenContextMenu(e.clientX || 0, e.clientY || 0, spec);
+});
 
 $(document).on('keydown', '#office_writer_mount [contenteditable="true"]', function(e) {
 	if (e.key === 'Escape' || e.keyCode === 27) {

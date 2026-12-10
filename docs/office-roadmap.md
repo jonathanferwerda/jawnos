@@ -767,7 +767,21 @@ one. Writer Enter now splits the block at the caret (new paragraph; a heading co
 paragraph; list items split, an empty item outdents or leaves the list) via a pure
 `officeDocxSplitRuns` helper, with Shift+Enter keeping the in-block line break; previously
 Enter only moved the caret to the next existing block, so a document could not grow by typing.
-Still open in Phase 4: pie/scatter charts and group shapes.
+**Menus, structure and print slice (2026-12-10).** All three surfaces share one submenu-capable
+context menu (`officeOpenContextMenu`): the sheet menu regroups into Format (number formats,
+styles, alignment, colours), Insert and Delete (rows/columns), Merge and Freeze; Writer blocks
+get Style/Insert/Block menus (variables, page break, table, duplicate/delete block); slides get
+Slide/Insert/Shape menus (duplicate slide, layout, marker/table/chart/variable insertion,
+bring-to-front/send-to-back). The sheet gained insert/delete rows and columns (merges, freeze
+counts, selection and active cell shifting with the data) and an effectively unlimited grid —
+1000×100 clickable floor with on-scroll growth to the server caps (50,000 rows × 500 columns),
+virtualised so only the visible window renders. Charts gained Pie (per-point colours) and
+Scatter (editable x values) in editor, PPTX import/export (native chart parts) and PDF; group
+shapes import/export/render/PDF recursively (children keep relative positions; only the group
+itself drags in v1). Print arrived on every surface: a ribbon Print button plus per-surface
+toolbar buttons, printing through a throwaway iframe (Writer page clone with inlined typography,
+slide canvas snapshots, sheet used-range table with merge spans). On phones the chart-data panel
+spans the stage width and drag handles grow touch padding under 760px.
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is

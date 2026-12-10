@@ -22,6 +22,10 @@ $(document).on('click', '#office_files_toggle', function() {
 	$(this).attr('aria-expanded', open ? 'true' : 'false');
 });
 
+$(document).on('click', '#office_print', function() {
+	if (typeof officePrintActive == 'function') { officePrintActive(); }
+});
+
 $(document).on('click', '#office_new', function() {
 	officeNewBlank(officeSurfaceFilter || officeActiveKind());
 });

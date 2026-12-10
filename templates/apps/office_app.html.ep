@@ -209,6 +209,15 @@
 	.office_grid_context_item.active { font-weight: bold; }
 	.office_grid_context_item.disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
 	.office_grid_context_head { display: block; padding: 4px 8px 2px; font-size: 11px; opacity: .72; }
+	.office_context_menu { position: fixed; z-index: 60000; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 4px; min-width: 180px; max-width: 80vw; max-height: 86vh; overflow: auto; color: var(--ink); font-size: 13px; border-radius: 6px; }
+	.office_context_item { display: block; width: 100%; text-align: left; border: 0; background: transparent; color: var(--ink); padding: 5px 10px; font: inherit; cursor: var(--jawnos-cursor-pointer, pointer); border-radius: 4px; }
+	.office_context_item:hover { background: var(--panel-2, var(--panel)); }
+	.office_context_item.active { font-weight: bold; }
+	.office_context_item.disabled { opacity: .45; cursor: var(--jawnos-cursor-default, default); }
+	.office_context_arrow { float: right; opacity: .6; margin-left: 12px; }
+	.office_context_sep { height: 1px; background: var(--line); margin: 4px 2px; }
+	.office_context_submenu { position: absolute; z-index: 60001; background: var(--panel); border: 1px solid var(--line); box-shadow: 0 4px 18px rgba(0,0,0,.25); padding: 4px; min-width: 170px; max-width: 82vw; max-height: 80vh; overflow: auto; border-radius: 6px; }
+	.office_context_custom { padding: 4px 10px; }
 	.office_grid_context_sep { height: 1px; background: var(--line); margin: 4px 2px; }
 	#office .office_sheet_tabs .office_sheet_variables_panel { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
 	.office_sheet_variables_panel { flex: 1 1 100%; display: flex; flex-wrap: wrap; gap: 4px; padding: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
@@ -289,6 +298,7 @@
 		</select>
 		<button id="office_save" class="hover" hint="<%= &subs::ui('Save') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/diskette.png') %>" alt=""><%= &subs::ui('Save') %></button>
 		<button id="office_files_toggle" class="hover office_files_toggle" hint="<%= &subs::ui('Files') %>" aria-expanded="false"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/folder.png') %>" alt=""><%= &subs::ui('Files') %></button>
+		<button id="office_print" class="hover" hint="<%= &subs::ui('Print') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/file.png') %>" alt=""><%= &subs::ui('Print') %></button>
 		<span class="office_ribbon_spacer"></span>
 		<button id="office_download" class="hover" hint="<%= &subs::ui('Download') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/download.png') %>" alt=""><%= &subs::ui('Download') %></button>
 		<button id="office_open_with" class="hover" hint="<%= &subs::ui('Open with') %>"><img class="office_ribbon_icon" src="<%= &subs::icon_for('/images/decipherable/windows.png') %>" alt=""><%= &subs::ui('Open with') %></button>

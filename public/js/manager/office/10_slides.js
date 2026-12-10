@@ -105,8 +105,36 @@ function officeSlidesSanitize(model) {
 			if (!shape || typeof shape !== 'object' || Array.isArray(shape)) { return; }
 			if (typeof shape.id !== 'string' || !shape.id) { shape.id = officeSlidesNextId(model, 'x'); }
 			if (shape.type !== 'title' && shape.type !== 'text' && shape.type !== 'image' &&
-					shape.type !== 'table' && shape.type !== 'chart') {
+					shape.type !== 'table' && shape.type !== 'chart' && shape.type !== 'group') {
 				shape.type = 'text';
+			}
+			if (shape.type === 'group') {
+				if (shape.pos) {
+					var groupPos = officeSlidesClampPos(shape.pos);
+					if (groupPos) { shape.pos = groupPos; }
+					else { delete shape.pos; }
+				}
+				if (!Array.isArray(shape.children)) { return; }
+				// Clean children through the same sanitizer on a scratch model,
+				// then re-home any ids that collide with the outer model.
+				var fakeModel = officeSlidesSanitize({ slides: [ { shapes: shape.children } ] });
+				var cleanKids = fakeModel.slides[0].shapes.slice(0, 50);
+				var outerIds = officeSlidesCollectIds(model, {});
+				cleanKids.forEach(function(kid) {
+					if (kid.id && outerIds[String(kid.id)]) {
+						kid.id = officeSlidesNextId(model, 'x');
+					}
+					if (kid.id) { outerIds[String(kid.id)] = true; }
+				});
+				if (!cleanKids.length) { return; }
+				shape.children = cleanKids;
+				delete shape.text;
+				delete shape.rows;
+				delete shape.marker;
+				delete shape.src;
+				delete shape.asset;
+				kept.push(shape);
+				return;
 			}
 			if (shape.pos) {
 				var clampedPos = officeSlidesClampPos(shape.pos);
@@ -133,7 +161,7 @@ function officeSlidesSanitize(model) {
 				return;
 			}
 			if (shape.type === 'chart') {
-				if (shape.chart !== 'bar' && shape.chart !== 'line') { shape.chart = 'bar'; }
+				if (shape.chart !== 'bar' && shape.chart !== 'line' && shape.chart !== 'pie' && shape.chart !== 'scatter') { shape.chart = 'bar'; }
 				if (typeof shape.title !== 'string') { shape.title = ''; }
 				shape.title = shape.title.slice(0, 200);
 				if (!Array.isArray(shape.categories)) { shape.categories = []; }
@@ -148,8 +176,17 @@ function officeSlidesSanitize(model) {
 						var n = Number(v);
 						return isFinite(n) ? n : 0;
 					});
+					var xvalues = null;
+					if (Array.isArray(ser.xvalues)) {
+						xvalues = ser.xvalues.slice(0, 50).map(function(v) {
+							var n = Number(v);
+							return isFinite(n) ? n : 0;
+						});
+					}
 					if (values.length) {
-						cleanSeries.push({ name: String(ser.name || '').slice(0, 100), values: values });
+						var cleanSer = { name: String(ser.name || '').slice(0, 100), values: values };
+						if (xvalues && xvalues.length) { cleanSer.xvalues = xvalues; }
+						cleanSeries.push(cleanSer);
 					}
 				});
 				shape.series = cleanSeries;
@@ -447,7 +484,23 @@ function officeSlidesChartAddCategory(model, slideIndex, shapeId) {
 	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
 	if (!shape || !Array.isArray(shape.categories) || shape.categories.length >= 50) { return false; }
 	shape.categories.push('Category ' + (shape.categories.length + 1));
-	shape.series.forEach(function(ser) { ser.values.push(0); });
+	shape.series.forEach(function(ser) {
+		ser.values.push(0);
+		if (Array.isArray(ser.xvalues)) { ser.xvalues.push(0); }
+	});
+	return true;
+}
+
+function officeSlidesChartSetXValue(model, slideIndex, shapeId, seriesIndex, pointIndex, value) {
+	var shape = officeSlidesFindChart(model, slideIndex, shapeId);
+	var si = Math.floor(Number(seriesIndex));
+	var pi = Math.floor(Number(pointIndex));
+	if (!shape || !isFinite(si) || !isFinite(pi) || !shape.series[si] || pi < 0 || pi >= shape.series[si].values.length) { return false; }
+	if (!Array.isArray(shape.series[si].xvalues)) {
+		shape.series[si].xvalues = shape.series[si].values.map(function(_, idx) { return idx + 1; });
+	}
+	var n = Number(value);
+	shape.series[si].xvalues[pi] = isFinite(n) ? n : 0;
 	return true;
 }
 
@@ -456,7 +509,9 @@ function officeSlidesChartAddSeries(model, slideIndex, shapeId) {
 	if (!shape || !Array.isArray(shape.series) || shape.series.length >= 10) { return false; }
 	var values = [];
 	for (var i = 0; i < shape.categories.length; i++) { values.push(0); }
-	shape.series.push({ name: 'Series ' + (shape.series.length + 1), values: values });
+	var newSeries = { name: 'Series ' + (shape.series.length + 1), values: values };
+	if (shape.chart === 'scatter') { newSeries.xvalues = values.slice(); }
+	shape.series.push(newSeries);
 	return true;
 }
 
@@ -465,7 +520,10 @@ function officeSlidesChartDeleteCategory(model, slideIndex, shapeId, categoryInd
 	var index = Math.floor(Number(categoryIndex));
 	if (!shape || !isFinite(index) || index < 0 || index >= shape.categories.length || shape.categories.length <= 1) { return false; }
 	shape.categories.splice(index, 1);
-	shape.series.forEach(function(ser) { ser.values.splice(index, 1); });
+	shape.series.forEach(function(ser) {
+		ser.values.splice(index, 1);
+		if (Array.isArray(ser.xvalues)) { ser.xvalues.splice(index, 1); }
+	});
 	return true;
 }
 
@@ -485,6 +543,50 @@ function officeSlidesChartSetValue(model, slideIndex, shapeId, seriesIndex, poin
 	var n = Number(value);
 	shape.series[si].values[pi] = isFinite(n) ? n : 0;
 	return true;
+}
+
+function officeSlidesDuplicateSlide(model, slideIndex) {
+	if (!model || !Array.isArray(model.slides) || model.slides.length >= 200) { return -1; }
+	var index = Math.floor(Number(slideIndex));
+	if (!isFinite(index) || index < 0 || index >= model.slides.length) { return -1; }
+	var clone = null;
+	try { clone = JSON.parse(JSON.stringify(model.slides[index])); }
+	catch (e) { clone = null; }
+	if (!clone) { return -1; }
+	var used = officeSlidesCollectIds(model, {});
+	var fresh = function(prefix) {
+		var n = 1;
+		while (used[prefix + n]) { n++; }
+		var id = prefix + n;
+		used[id] = true;
+		return id;
+	};
+	clone.id = fresh('s');
+	var renumber = function(list) {
+		(list || []).forEach(function(shape) {
+			if (!shape || typeof shape !== 'object') { return; }
+			shape.id = fresh('x');
+			if (shape.type === 'group') { renumber(shape.children); }
+		});
+	};
+	renumber(clone.shapes);
+	model.slides.splice(index + 1, 0, clone);
+	return index + 1;
+}
+
+function officeSlidesMoveShape(model, slideIndex, shapeId, toEnd) {
+	if (!model || !Array.isArray(model.slides)) { return false; }
+	var slide = model.slides[Math.floor(Number(slideIndex))];
+	if (!slide || !Array.isArray(slide.shapes)) { return false; }
+	for (var i = 0; i < slide.shapes.length; i++) {
+		if (slide.shapes[i] && String(slide.shapes[i].id) === String(shapeId)) {
+			var held = slide.shapes.splice(i, 1)[0];
+			if (toEnd) { slide.shapes.push(held); }
+			else { slide.shapes.unshift(held); }
+			return true;
+		}
+	}
+	return false;
 }
 
 function officeSlidesEnsureLayoutShapes(model, slide) {
@@ -930,7 +1032,57 @@ function officeSlidesRenderChart(shape, editable, box) {
 	svg.appendChild(axis);
 	var count = Math.max(cats.length, 1);
 	var slotW = plotW / count;
-	if (shape.chart === 'line') {
+	if (shape.chart === 'pie' && series.length) {
+		var pieValues = series[0].values.map(function(v) { return Math.abs(Number(v) || 0); });
+		var pieTotal = pieValues.reduce(function(a, b) { return a + b; }, 0);
+		if (pieTotal > 0) {
+			var pcx = 320;
+			var pcy = 190;
+			var pr = 128;
+			if (pieValues.filter(function(v) { return v > 0; }).length === 1) {
+				svg.appendChild(officeSlidesSvgEl('circle', { cx: pcx, cy: pcy, r: pr, fill: officeSlidesChartColours[0] }));
+			}
+			else {
+				var ang = -Math.PI / 2;
+				pieValues.forEach(function(v, vi) {
+					if (!(v > 0)) { return; }
+					var sweep = (v / pieTotal) * Math.PI * 2;
+					var end = ang + sweep;
+					var x1 = pcx + pr * Math.cos(ang);
+					var y1 = pcy + pr * Math.sin(ang);
+					var x2 = pcx + pr * Math.cos(end);
+					var y2 = pcy + pr * Math.sin(end);
+					var largeArc = sweep > Math.PI ? 1 : 0;
+					var path = 'M ' + pcx + ' ' + pcy + ' L ' + x1.toFixed(1) + ' ' + y1.toFixed(1) +
+						' A ' + pr + ' ' + pr + ' 0 ' + largeArc + ' 1 ' + x2.toFixed(1) + ' ' + y2.toFixed(1) + ' Z';
+					svg.appendChild(officeSlidesSvgEl('path', { d: path, fill: officeSlidesChartColours[vi % officeSlidesChartColours.length] }));
+					ang = end;
+				});
+			}
+		}
+	}
+	else if (shape.chart === 'scatter') {
+		var xMax = 0;
+		series.forEach(function(ser) {
+			(ser.xvalues || []).forEach(function(xv) { xMax = Math.max(xMax, Math.abs(Number(xv) || 0)); });
+		});
+		if (!xMax) { xMax = Math.max(1, count); }
+		series.forEach(function(ser, si) {
+			var colour = officeSlidesChartColours[si % officeSlidesChartColours.length];
+			ser.values.forEach(function(v, vi) {
+				var xv = (ser.xvalues && vi < ser.xvalues.length) ? Number(ser.xvalues[vi]) : vi + 1;
+				var px = plotX + (Math.abs(xv) / xMax) * plotW;
+				var py = Number(v) < 0
+					? baseY + (Math.abs(Number(v)) / max) * plotH
+					: baseY - (Math.abs(Number(v)) / max) * plotH;
+				svg.appendChild(officeSlidesSvgEl('circle', { cx: px, cy: py, r: 4, fill: colour }));
+			});
+		});
+		var xLabel = officeSlidesSvgEl('text', { x: plotX + plotW, y: baseY + 18, 'text-anchor': 'end', 'font-size': 11, fill: 'currentColor' });
+		xLabel.textContent = String(xMax);
+		svg.appendChild(xLabel);
+	}
+	else if (shape.chart === 'line') {
 		series.forEach(function(ser, si) {
 			var pts = ser.values.map(function(v, vi) {
 				var x = plotX + slotW * (vi + 0.5);
@@ -1005,13 +1157,13 @@ function officeSlidesRenderChartEditors(stageWrap, slide) {
 		typeSelect.setAttribute('data-shape-id', String(shape.id));
 		typeSelect.setAttribute('aria-label', jawnosT('Chart type'));
 		typeSelect.setAttribute('hint', jawnosT('Chart type'));
-		[['bar', jawnosT('Bar')], ['line', jawnosT('Line')]].forEach(function(pair) {
+		[['bar', jawnosT('Bar')], ['line', jawnosT('Line')], ['pie', jawnosT('Pie')], ['scatter', jawnosT('Scatter')]].forEach(function(pair) {
 			var option = document.createElement('option');
 			option.value = pair[0];
 			option.textContent = pair[1];
 			typeSelect.appendChild(option);
 		});
-		typeSelect.value = (shape.chart === 'line') ? 'line' : 'bar';
+		typeSelect.value = (shape.chart === 'line' || shape.chart === 'pie' || shape.chart === 'scatter') ? shape.chart : 'bar';
 		typeRow.appendChild(typeSelect);
 		var titleInput = document.createElement('input');
 		titleInput.type = 'text';
@@ -1070,6 +1222,19 @@ function officeSlidesRenderChartEditors(stageWrap, slide) {
 			tr.appendChild(catTd);
 			shape.series.forEach(function(ser, si) {
 				var td = document.createElement('td');
+				if (shape.chart === 'scatter') {
+					var xInput = document.createElement('input');
+					xInput.type = 'text';
+					xInput.inputMode = 'decimal';
+					xInput.className = 'office_slides_chart_xval';
+					xInput.setAttribute('data-shape-id', String(shape.id));
+					xInput.setAttribute('data-series', String(si));
+					xInput.setAttribute('data-index', String(ci));
+					xInput.setAttribute('hint', jawnosT('Chart x value'));
+					xInput.setAttribute('aria-label', jawnosT('Chart x value'));
+					xInput.value = String((ser.xvalues && ci < ser.xvalues.length) ? ser.xvalues[ci] : ci + 1);
+					td.appendChild(xInput);
+				}
 				var valInput = document.createElement('input');
 				valInput.type = 'text';
 				valInput.inputMode = 'decimal';
@@ -1110,6 +1275,115 @@ function officeSlidesRenderChartEditors(stageWrap, slide) {
 	});
 }
 
+function officeSlidesAppendShape(parentEl, slide, shape, editable) {
+		if (!shape || typeof shape !== 'object') { return; }
+		if (shape.type === 'title' || shape.type === 'text') {
+			var holder = document.createElement('div');
+			holder.className = 'office_slide_shape ' + (shape.type === 'title' ? 'office_slide_title_shape' : 'office_slide_text_shape');
+			holder.setAttribute('data-shape-id', String(shape.id));
+			officeSlidesApplyBox(holder, officeSlidesShapeBox(slide, shape));
+			if (editable) {
+				var area = document.createElement('textarea');
+				area.className = shape.type === 'title' ? 'office_slides_title' : 'office_slides_text';
+				area.value = String(shape.text || '');
+				area.setAttribute('data-shape-id', String(shape.id));
+				if (shape.type === 'title') {
+					area.setAttribute('hint', jawnosT('Slide title'));
+					area.setAttribute('aria-label', jawnosT('Slide title'));
+				}
+				else {
+					area.setAttribute('hint', jawnosT('Slide text'));
+					area.setAttribute('aria-label', jawnosT('Slide text'));
+				}
+				holder.appendChild(area);
+			}
+			else {
+				var para = document.createElement('p');
+				para.className = shape.type === 'title' ? 'office_slides_title_text' : 'office_slides_body_text';
+				para.textContent = officeSlidesResolve(shape.text || '');
+				holder.appendChild(para);
+			}
+			if (editable) { officeSlidesAttachShapeHandles(holder, shape); }
+			parentEl.appendChild(holder);
+		}
+		else if (shape.type === 'image') {
+			var figure = document.createElement('figure');
+			figure.className = 'office_slide_shape office_slide_image_shape';
+			figure.setAttribute('data-shape-id', String(shape.id));
+			officeSlidesApplyBox(figure, officeSlidesShapeBox(slide, shape));
+			var img = document.createElement('img');
+			img.setAttribute('src', officeSlidesShapeImageSrc(shape));
+			img.setAttribute('alt', String(shape.alt || ''));
+			figure.appendChild(img);
+			if (shape.alt) {
+				var caption = document.createElement('figcaption');
+				caption.textContent = String(shape.alt);
+				figure.appendChild(caption);
+			}
+			if (editable) {
+				figure.appendChild(officeSlidesDeleteShapeButton(shape));
+				officeSlidesAttachShapeHandles(figure, shape);
+			}
+			parentEl.appendChild(figure);
+		}
+		else if (shape.type === 'table') {
+			var tableHolder = document.createElement('div');
+			tableHolder.className = 'office_slide_shape office_slide_table_shape';
+			tableHolder.setAttribute('data-shape-id', String(shape.id));
+			officeSlidesApplyBox(tableHolder, officeSlidesShapeBox(slide, shape));
+			var table = document.createElement('table');
+			table.className = 'office_slides_table';
+			(Array.isArray(shape.rows) ? shape.rows : []).forEach(function(row, ri) {
+				var tr = document.createElement('tr');
+				(row || []).forEach(function(cell, ci) {
+					var td = document.createElement(ri === 0 ? 'th' : 'td');
+					if (editable) {
+						var cellArea = document.createElement('textarea');
+						cellArea.className = 'office_slides_cell';
+						cellArea.value = String((cell && cell.text) || '');
+						cellArea.setAttribute('data-shape-id', String(shape.id));
+						cellArea.setAttribute('data-row', String(ri));
+						cellArea.setAttribute('data-col', String(ci));
+						cellArea.setAttribute('hint', jawnosT('Table cell'));
+						cellArea.setAttribute('aria-label', jawnosT('Table cell'));
+						td.appendChild(cellArea);
+					}
+					else {
+						td.textContent = officeSlidesResolve((cell && cell.text) || '');
+					}
+					tr.appendChild(td);
+				});
+				table.appendChild(tr);
+			});
+			tableHolder.appendChild(table);
+			if (editable) {
+				tableHolder.appendChild(officeSlidesDeleteShapeButton(shape));
+				officeSlidesAttachShapeHandles(tableHolder, shape);
+			}
+			parentEl.appendChild(tableHolder);
+		}
+		else if (shape.type === 'group') {
+		var groupHolder = document.createElement('div');
+		groupHolder.className = 'office_slide_shape office_slide_group_shape';
+		groupHolder.setAttribute('data-shape-id', String(shape.id));
+		officeSlidesApplyBox(groupHolder, officeSlidesShapeBox(slide, shape));
+		var fakeSlide = { layout: slide.layout, shapes: Array.isArray(shape.children) ? shape.children : [] };
+		fakeSlide.shapes.forEach(function(child) {
+			if (child && typeof child === 'object') {
+				officeSlidesAppendShape(groupHolder, fakeSlide, child, editable);
+			}
+		});
+		if (editable) {
+			groupHolder.appendChild(officeSlidesDeleteShapeButton(shape));
+			officeSlidesAttachShapeHandles(groupHolder, shape);
+		}
+		parentEl.appendChild(groupHolder);
+	}
+	else if (shape.type === 'chart') {
+			parentEl.appendChild(officeSlidesRenderChart(shape, editable, officeSlidesShapeBox(slide, shape)));
+		}
+}
+
 function officeSlidesRenderStage(stageWrap, editable) {
 	var state = officeSlidesEdit;
 	var slide = state.model.slides[state.activeSlide] || {};
@@ -1125,94 +1399,8 @@ function officeSlidesRenderStage(stageWrap, editable) {
 	if (slide.layout !== 'blank') {
 		var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
 		shapes.forEach(function(shape) {
-			if (!shape || typeof shape !== 'object') { return; }
-			if (shape.type === 'title' || shape.type === 'text') {
-				var holder = document.createElement('div');
-				holder.className = 'office_slide_shape ' + (shape.type === 'title' ? 'office_slide_title_shape' : 'office_slide_text_shape');
-				holder.setAttribute('data-shape-id', String(shape.id));
-				officeSlidesApplyBox(holder, officeSlidesShapeBox(slide, shape));
-				if (editable) {
-					var area = document.createElement('textarea');
-					area.className = shape.type === 'title' ? 'office_slides_title' : 'office_slides_text';
-					area.value = String(shape.text || '');
-					area.setAttribute('data-shape-id', String(shape.id));
-					if (shape.type === 'title') {
-						area.setAttribute('hint', jawnosT('Slide title'));
-						area.setAttribute('aria-label', jawnosT('Slide title'));
-					}
-					else {
-						area.setAttribute('hint', jawnosT('Slide text'));
-						area.setAttribute('aria-label', jawnosT('Slide text'));
-					}
-					holder.appendChild(area);
-				}
-				else {
-					var para = document.createElement('p');
-					para.className = shape.type === 'title' ? 'office_slides_title_text' : 'office_slides_body_text';
-					para.textContent = officeSlidesResolve(shape.text || '');
-					holder.appendChild(para);
-				}
-				if (editable) { officeSlidesAttachShapeHandles(holder, shape); }
-				canvas.appendChild(holder);
-			}
-			else if (shape.type === 'image') {
-				var figure = document.createElement('figure');
-				figure.className = 'office_slide_shape office_slide_image_shape';
-				figure.setAttribute('data-shape-id', String(shape.id));
-				officeSlidesApplyBox(figure, officeSlidesShapeBox(slide, shape));
-				var img = document.createElement('img');
-				img.setAttribute('src', officeSlidesShapeImageSrc(shape));
-				img.setAttribute('alt', String(shape.alt || ''));
-				figure.appendChild(img);
-				if (shape.alt) {
-					var caption = document.createElement('figcaption');
-					caption.textContent = String(shape.alt);
-					figure.appendChild(caption);
-				}
-				if (editable) {
-					figure.appendChild(officeSlidesDeleteShapeButton(shape));
-					officeSlidesAttachShapeHandles(figure, shape);
-				}
-				canvas.appendChild(figure);
-			}
-			else if (shape.type === 'table') {
-				var tableHolder = document.createElement('div');
-				tableHolder.className = 'office_slide_shape office_slide_table_shape';
-				tableHolder.setAttribute('data-shape-id', String(shape.id));
-				officeSlidesApplyBox(tableHolder, officeSlidesShapeBox(slide, shape));
-				var table = document.createElement('table');
-				table.className = 'office_slides_table';
-				(Array.isArray(shape.rows) ? shape.rows : []).forEach(function(row, ri) {
-					var tr = document.createElement('tr');
-					(row || []).forEach(function(cell, ci) {
-						var td = document.createElement(ri === 0 ? 'th' : 'td');
-						if (editable) {
-							var cellArea = document.createElement('textarea');
-							cellArea.className = 'office_slides_cell';
-							cellArea.value = String((cell && cell.text) || '');
-							cellArea.setAttribute('data-shape-id', String(shape.id));
-							cellArea.setAttribute('data-row', String(ri));
-							cellArea.setAttribute('data-col', String(ci));
-							cellArea.setAttribute('hint', jawnosT('Table cell'));
-							cellArea.setAttribute('aria-label', jawnosT('Table cell'));
-							td.appendChild(cellArea);
-						}
-						else {
-							td.textContent = officeSlidesResolve((cell && cell.text) || '');
-						}
-						tr.appendChild(td);
-					});
-					table.appendChild(tr);
-				});
-				tableHolder.appendChild(table);
-				if (editable) {
-					tableHolder.appendChild(officeSlidesDeleteShapeButton(shape));
-					officeSlidesAttachShapeHandles(tableHolder, shape);
-				}
-				canvas.appendChild(tableHolder);
-			}
-			else if (shape.type === 'chart') {
-				canvas.appendChild(officeSlidesRenderChart(shape, editable, officeSlidesShapeBox(slide, shape)));
+			if (shape && typeof shape === 'object') {
+				officeSlidesAppendShape(canvas, slide, shape, editable);
 			}
 		});
 	}
@@ -1387,6 +1575,9 @@ function officeSlidesRender() {
 		var pdfBtn = officeSlidesButton('office_slides_export_pdf', jawnosT('Export PDF'));
 		pdfBtn.disabled = !!state.exporting;
 		toolbar.appendChild(pdfBtn);
+		var printBtn = officeSlidesButton('office_slides_print', jawnosT('Print'));
+		printBtn.disabled = !!state.exporting;
+		toolbar.appendChild(printBtn);
 		var attachBtn = officeSlidesButton('office_slides_attach', jawnosT('Attach to email'));
 		attachBtn.disabled = !!state.exporting;
 		toolbar.appendChild(attachBtn);
@@ -1602,6 +1793,16 @@ $(document).on('input', '#office_slides_mount .office_slides_chart_series', func
 	}
 });
 
+$(document).on('change', '#office_slides_mount .office_slides_chart_xval', function() {
+	var state = officeSlidesEdit;
+	if (!state) { return; }
+	if (officeSlidesChartSetXValue(state.model, state.activeSlide, $(this).attr('data-shape-id'),
+			$(this).attr('data-series'), $(this).attr('data-index'), $(this).val())) {
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	}
+});
+
 $(document).on('change', '#office_slides_mount .office_slides_chart_val', function() {
 	var state = officeSlidesEdit;
 	if (!state) { return; }
@@ -1617,7 +1818,7 @@ $(document).on('change', '#office_slides_mount .office_slides_chart_type', funct
 	if (!state) { return; }
 	var shape = officeSlidesFindChart(state.model, state.activeSlide, $(this).attr('data-shape-id'));
 	var val = String($(this).val() || '');
-	if (shape && (val === 'bar' || val === 'line')) {
+	if (shape && (val === 'bar' || val === 'line' || val === 'pie' || val === 'scatter')) {
 		shape.chart = val;
 		officeSlidesMarkDirty();
 		officeSlidesRender();
@@ -1743,9 +1944,7 @@ $(document).on('click', '#office_slides_mount .office_slides_variables_toggle', 
 // Insert the token at the caret of the focused slide text box (title, text,
 // table cell, chart title or notes). The input event writes it to the model
 // through the existing delegated handlers, tokens and all.
-$(document).on('click', '#office_slides_mount .office_slides_variable_chip', function() {
-	var name = String($(this).attr('data-name') || '');
-	if (!name) { return; }
+function officeSlidesInsertVariableToken(name) {
 	var el = document.activeElement;
 	var inMount = el && document.querySelector('#office_slides_mount') &&
 		document.querySelector('#office_slides_mount').contains(el) &&
@@ -1762,6 +1961,172 @@ $(document).on('click', '#office_slides_mount .office_slides_variable_chip', fun
 	}
 	el.dispatchEvent(new Event('input', { bubbles: true }));
 	el.focus();
+}
+
+$(document).on('click', '#office_slides_mount .office_slides_variable_chip', function() {
+	officeSlidesInsertVariableToken(String($(this).attr('data-name') || ''));
+});
+
+// Right-click a slide or shape: Slide / Insert / Shape submenus.
+$(document).on('contextmenu', '#office_slides_mount .office_slide_canvas', function(e) {
+	var state = officeSlidesEdit;
+	if (!state || state.presenting || typeof officeOpenContextMenu != 'function') { return; }
+	if (e.preventDefault) { e.preventDefault(); }
+	var shape = null;
+	var shapeId = '';
+	var shapeEl = e.target && e.target.closest ? e.target.closest('[data-shape-id]') : null;
+	if (shapeEl) {
+		shapeId = shapeEl.getAttribute('data-shape-id') || '';
+		var slideNow = state.model.slides[state.activeSlide];
+		shape = slideNow ? officeSlidesFindShape(slideNow, shapeId) : null;
+	}
+	var doAddSlide = function() {
+		var index = officeSlidesAddSlide(state.model);
+		if (index < 0) {
+			officeStatus(jawnosT('This deck is over the slide limit.'), true);
+			return;
+		}
+		state.activeSlide = index;
+		officeSlidesMarkDirty();
+		officeSlidesRender();
+	};
+	var layoutItem = function(label, layout) {
+		return {
+			label: label,
+			pick: function() {
+				var slide = state.model.slides[state.activeSlide];
+				if (!slide) { return; }
+				slide.layout = layout;
+				officeSlidesEnsureLayoutShapes(state.model, slide);
+				officeSlidesMarkDirty();
+				officeSlidesRender();
+			}
+		};
+	};
+	var varItems = (officeSlidesVariables && Array.isArray(officeSlidesVariables.list)) ? officeSlidesVariables.list : [];
+	var shapeChildren = shape ? [
+		{
+			label: jawnosT('Delete shape'),
+			pick: function() {
+				if (officeSlidesDeleteShape(state.model, state.activeSlide, shapeId)) {
+					officeSlidesMarkDirty();
+					officeSlidesRender();
+				}
+			}
+		},
+		{
+			label: jawnosT('Bring to front'),
+			pick: function() {
+				if (officeSlidesMoveShape(state.model, state.activeSlide, shapeId, true)) {
+					officeSlidesMarkDirty();
+					officeSlidesRender();
+				}
+			}
+		},
+		{
+			label: jawnosT('Send to back'),
+			pick: function() {
+				if (officeSlidesMoveShape(state.model, state.activeSlide, shapeId, false)) {
+					officeSlidesMarkDirty();
+					officeSlidesRender();
+				}
+			}
+		}
+	] : [];
+	var spec = [
+		{
+			label: jawnosT('Slide'),
+			children: [
+				{ label: jawnosT('Add slide'), pick: doAddSlide },
+				{
+					label: jawnosT('Duplicate slide'),
+					pick: function() {
+						var index = officeSlidesDuplicateSlide(state.model, state.activeSlide);
+						if (index >= 0) {
+							state.activeSlide = index;
+							officeSlidesMarkDirty();
+							officeSlidesRender();
+						}
+					}
+				},
+				{
+					label: jawnosT('Delete slide'),
+					disabled: state.model.slides.length <= 1,
+					pick: function() {
+						if (officeSlidesDeleteSlide(state.model, state.activeSlide)) {
+							if (state.activeSlide >= state.model.slides.length) { state.activeSlide = state.model.slides.length - 1; }
+							officeSlidesMarkDirty();
+							officeSlidesRender();
+						}
+					}
+				},
+				{
+					label: jawnosT('Layout'),
+					children: [
+						layoutItem(jawnosT('Title'), 'title'),
+						layoutItem(jawnosT('Title and text'), 'title-body'),
+						layoutItem(jawnosT('Blank'), 'blank')
+					]
+				}
+			]
+		},
+		{
+			label: jawnosT('Insert'),
+			children: [
+				{
+					label: jawnosT('Marker image'),
+					pick: function() {
+						state.markerOpen = true;
+						officeSlidesRender();
+						officeSlidesMarkerLoad();
+					}
+				},
+				{
+					label: jawnosT('Table'),
+					pick: function() {
+						if (!officeSlidesAddTable(state.model, state.activeSlide)) {
+							officeStatus(jawnosT('This slide is full.'), true);
+							return;
+						}
+						officeSlidesMarkDirty();
+						officeSlidesRender();
+					}
+				},
+				{
+					label: jawnosT('Chart'),
+					pick: function() {
+						if (!officeSlidesAddChart(state.model, state.activeSlide)) {
+							officeStatus(jawnosT('This slide is full.'), true);
+							return;
+						}
+						officeSlidesMarkDirty();
+						officeSlidesRender();
+					}
+				},
+				{
+					label: jawnosT('Variable'),
+					children: varItems.map(function(item) {
+						var tokenName = String(item.name || '');
+						return {
+							label: tokenName,
+							pick: function() {
+								var area = shapeEl ? shapeEl.querySelector('textarea, input') : null;
+								if (area) {
+									area.focus();
+									try { area.setSelectionRange(area.value.length, area.value.length); } catch (err) {}
+								}
+								officeSlidesInsertVariableToken(tokenName);
+							}
+						};
+					})
+				}
+			]
+		}
+	];
+	if (shapeChildren.length) {
+		spec.push({ label: jawnosT('Shape'), children: shapeChildren });
+	}
+	officeOpenContextMenu(e.clientX || 0, e.clientY || 0, spec);
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_marker_toggle', function() {
@@ -2261,6 +2626,234 @@ function officeSlidesPdfLoadImage(src) {
 	});
 }
 
+async function officeSlidesDrawPdfShape(ctx2d, model, slide, shape, W, H, scale, ink, absBox) {
+	if (!shape) { return; }
+	if (shape.type === 'title' || shape.type === 'text') {
+		var isTitle = shape.type === 'title';
+		var textBox = (absBox || officeSlidesShapeBox(slide, shape));
+		var fontPx = Math.min(H * (isTitle ? 0.068 : 0.032), textBox.h * H * (isTitle ? 0.36 : 0.2));
+		ctx2d.font = (isTitle ? '700 ' : '') + Math.round(fontPx) + 'px system-ui, sans-serif';
+		ctx2d.fillStyle = ink;
+		var centred = isTitle && slide.layout === 'title';
+		ctx2d.textAlign = centred ? 'center' : 'left';
+		var tx = centred ? W / 2 : textBox.x * W;
+		var ty = textBox.y * H;
+		var lineH = Math.min(H * (isTitle ? 0.085 : 0.045), textBox.h * H * (isTitle ? 0.42 : 0.24));
+		officeSlidesPdfWrap(ctx2d, shape.text || '', textBox.w * W).forEach(function(line) {
+			ctx2d.fillText(line, tx, ty);
+			ty += lineH;
+		});
+		ctx2d.textAlign = 'left';
+	}
+	else if (shape.type === 'image') {
+		var src = officeSlidesShapeImageSrc(shape);
+		if (!src) { return; }
+		var img = await officeSlidesPdfLoadImage(src);
+		if (!img || !img.naturalWidth) { return; }
+		var imgBox = (absBox || officeSlidesShapeBox(slide, shape));
+		var boxW = W * imgBox.w;
+		var boxH = H * imgBox.h;
+		var fit = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
+		var dw = img.naturalWidth * fit;
+		var dh = img.naturalHeight * fit;
+		ctx2d.drawImage(img, imgBox.x * W + (boxW - dw) / 2, imgBox.y * H + (boxH - dh) / 2, dw, dh);
+	}
+	else if (shape.type === 'table') {
+		var rows = Array.isArray(shape.rows) ? shape.rows : [];
+		var cols = 0;
+		rows.forEach(function(r) { if (Array.isArray(r)) { cols = Math.max(cols, r.length); } });
+		if (!rows.length || !cols) { return; }
+		var tableBox = (absBox || officeSlidesShapeBox(slide, shape));
+		var tX = tableBox.x * W;
+		var tY = tableBox.y * H;
+		var tW = tableBox.w * W;
+		var rowH = Math.min((H * tableBox.h) / rows.length, 44 * scale);
+		var colW = tW / cols;
+		ctx2d.font = Math.round(17 * scale) + 'px system-ui, sans-serif';
+		ctx2d.textAlign = 'left';
+		rows.forEach(function(row, ri) {
+			var ry = tY + ri * rowH;
+			if (ri === 0) {
+				ctx2d.fillStyle = '#d9e2f3';
+				ctx2d.fillRect(tX, ry, tW, rowH);
+				ctx2d.fillStyle = ink;
+			}
+			for (var ci = 0; ci < cols; ci++) {
+				var cx = tX + ci * colW;
+				ctx2d.strokeStyle = '#8a8a8a';
+				ctx2d.strokeRect(cx, ry, colW, rowH);
+				var cellText = String((row && row[ci] && row[ci].text) || '');
+				var cellLines = officeSlidesPdfWrap(ctx2d, cellText, colW - 10 * scale);
+				var maxLines = Math.max(1, Math.floor(rowH / (19 * scale)));
+				ctx2d.fillStyle = ink;
+				cellLines.slice(0, maxLines).forEach(function(line, li) {
+					ctx2d.fillText(line, cx + 5 * scale, ry + 4 * scale + li * 19 * scale);
+				});
+			}
+		});
+	}
+	else if (shape.type === 'group') {
+		var gBox = absBox || officeSlidesShapeBox(slide, shape);
+		var fakeSlide = { layout: slide.layout, shapes: Array.isArray(shape.children) ? shape.children : [] };
+		for (var gi = 0; gi < fakeSlide.shapes.length; gi++) {
+			var child = fakeSlide.shapes[gi];
+			if (!child || typeof child !== 'object') { continue; }
+			var childBox = officeSlidesShapeBox(fakeSlide, child);
+			var childAbs = {
+				x: gBox.x + childBox.x * gBox.w,
+				y: gBox.y + childBox.y * gBox.h,
+				w: childBox.w * gBox.w,
+				h: childBox.h * gBox.h
+			};
+			await officeSlidesDrawPdfShape(ctx2d, model, fakeSlide, child, W, H, scale, ink, childAbs);
+		}
+	}
+	else if (shape.type === 'pie') {
+		var pieBox = absBox || officeSlidesShapeBox(slide, shape);
+		var pieSeries = (Array.isArray(shape.series) && shape.series.length) ? shape.series[0] : null;
+		if (pieSeries) {
+			var pcx = (pieBox.x + pieBox.w / 2) * W;
+			var pcy = (pieBox.y + pieBox.h / 2) * H;
+			var prad = Math.min(pieBox.w * W, pieBox.h * H) / 2 * 0.92;
+			var ptotal = 0;
+			pieSeries.values.forEach(function(v) { ptotal += Math.abs(Number(v) || 0); });
+			if (shape.title) {
+				ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
+				ctx2d.textAlign = 'center';
+				ctx2d.fillStyle = ink;
+				ctx2d.fillText(officeSlidesResolve(shape.title), pcx, pieBox.y * H);
+				ctx2d.textAlign = 'left';
+			}
+			if (ptotal > 0) {
+				var pang = -Math.PI / 2;
+				pieSeries.values.forEach(function(v, vi) {
+					var av = Math.abs(Number(v) || 0);
+					if (!(av > 0)) { return; }
+					var sweep = (av / ptotal) * Math.PI * 2;
+					ctx2d.beginPath();
+					ctx2d.moveTo(pcx, pcy);
+					ctx2d.arc(pcx, pcy, prad, pang, pang + sweep);
+					ctx2d.closePath();
+					ctx2d.fillStyle = officeSlidesChartColours[vi % officeSlidesChartColours.length];
+					ctx2d.fill();
+					pang += sweep;
+				});
+			}
+		}
+	}
+	else if (shape.type === 'scatter') {
+		var scBox = absBox || officeSlidesShapeBox(slide, shape);
+		var scSeries = Array.isArray(shape.series) ? shape.series : [];
+		var scMax = officeSlidesChartMax(shape);
+		var scXMax = 0;
+		scSeries.forEach(function(ser) {
+			(ser.xvalues || []).forEach(function(xv) { scXMax = Math.max(scXMax, Math.abs(Number(xv) || 0)); });
+		});
+		if (!scXMax) { scXMax = Math.max(1, Array.isArray(shape.categories) ? shape.categories.length : 0); }
+		if (shape.title) {
+			ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
+			ctx2d.textAlign = 'center';
+			ctx2d.fillStyle = ink;
+			ctx2d.fillText(officeSlidesResolve(shape.title), scBox.x * W + scBox.w * W / 2, scBox.y * H);
+			ctx2d.textAlign = 'left';
+		}
+		var scPX = scBox.x * W + scBox.w * W * 0.08;
+		var scPY = scBox.y * H + scBox.h * H * 0.14;
+		var scPW = scBox.w * W * 0.88;
+		var scPH = scBox.h * H * 0.68;
+		var scBase = scPY + scPH;
+		ctx2d.strokeStyle = ink;
+		ctx2d.beginPath();
+		ctx2d.moveTo(scPX, scBase);
+		ctx2d.lineTo(scPX + scPW, scBase);
+		ctx2d.stroke();
+		scSeries.forEach(function(ser, sIdx) {
+			ctx2d.fillStyle = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
+			ser.values.forEach(function(v, vi) {
+				var xv = (ser.xvalues && vi < ser.xvalues.length) ? Number(ser.xvalues[vi]) : vi + 1;
+				var px = scPX + (Math.abs(xv) / scXMax) * scPW;
+				var py = Number(v) < 0 ? scBase + (Math.abs(Number(v)) / scMax) * scPH : scBase - (Math.abs(Number(v)) / scMax) * scPH;
+				ctx2d.beginPath();
+				ctx2d.arc(px, py, Math.max(1.5, 4 * scale), 0, Math.PI * 2);
+				ctx2d.fill();
+			});
+		});
+		ctx2d.fillStyle = ink;
+		ctx2d.font = Math.round(13 * scale) + 'px system-ui, sans-serif';
+		ctx2d.textAlign = 'right';
+		ctx2d.fillText(String(scXMax), scPX + scPW, scBase + 20 * scale);
+		ctx2d.textAlign = 'left';
+	}
+	else if (shape.type === 'chart') {
+		var cats = Array.isArray(shape.categories) ? shape.categories : [];
+		var series = Array.isArray(shape.series) ? shape.series : [];
+		var max = officeSlidesChartMax(shape);
+		var chartBox = (absBox || officeSlidesShapeBox(slide, shape));
+		if (shape.title) {
+			ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
+			ctx2d.textAlign = 'center';
+			ctx2d.fillStyle = ink;
+			ctx2d.fillText(String(shape.title), chartBox.x * W + chartBox.w * W / 2, chartBox.y * H);
+			ctx2d.textAlign = 'left';
+		}
+		var pX = chartBox.x * W + chartBox.w * W * 0.05;
+		var pY = chartBox.y * H + chartBox.h * H * 0.12;
+		var pW = chartBox.w * W * 0.9;
+		var pH = chartBox.h * H * 0.72;
+		var baseY = pY + pH;
+		ctx2d.strokeStyle = ink;
+		ctx2d.beginPath();
+		ctx2d.moveTo(pX, baseY);
+		ctx2d.lineTo(pX + pW, baseY);
+		ctx2d.stroke();
+		var count = Math.max(1, cats.length);
+		var slotW = pW / count;
+		ctx2d.font = Math.round(13 * scale) + 'px system-ui, sans-serif';
+		if (shape.chart === 'line') {
+			series.forEach(function(ser, sIdx) {
+				var colour = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
+				ctx2d.strokeStyle = colour;
+				ctx2d.fillStyle = colour;
+				ctx2d.lineWidth = Math.max(1, 3 * scale);
+				ctx2d.beginPath();
+				ser.values.forEach(function(v, vi) {
+					var px = pX + slotW * (vi + 0.5);
+					var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
+					if (vi === 0) { ctx2d.moveTo(px, py); } else { ctx2d.lineTo(px, py); }
+				});
+				ctx2d.stroke();
+				ser.values.forEach(function(v, vi) {
+					var px = pX + slotW * (vi + 0.5);
+					var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
+					ctx2d.beginPath();
+					ctx2d.arc(px, py, Math.max(1.5, 4 * scale), 0, Math.PI * 2);
+					ctx2d.fill();
+				});
+			});
+		}
+		else {
+			var barW = Math.max(3, slotW / Math.max(1, series.length) * 0.72);
+			series.forEach(function(ser, sIdx) {
+				ctx2d.fillStyle = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
+				ser.values.forEach(function(v, vi) {
+					var bh = (Math.abs(Number(v) || 0) / max) * pH;
+					var bx = pX + slotW * vi + (slotW - barW * series.length) / 2 + sIdx * barW;
+					var by = Number(v) < 0 ? baseY : baseY - bh;
+					ctx2d.fillRect(bx, by, barW, Math.max(1, bh));
+				});
+			});
+		}
+		ctx2d.fillStyle = ink;
+		ctx2d.textAlign = 'center';
+		cats.forEach(function(cat, ci) {
+			var text = String(cat === null || cat === undefined ? '' : cat);
+			if (text.length > 14) { text = text.slice(0, 13) + '…'; }
+			ctx2d.fillText(text, pX + slotW * (ci + 0.5), baseY + 8 * scale);
+		});
+		ctx2d.textAlign = 'left';
+	}
+}
+
 async function officeSlidesDrawPdfSlide(canvas, model, slide) {
 	var ctx2d = canvas.getContext('2d');
 	var W = canvas.width;
@@ -2276,138 +2869,8 @@ async function officeSlidesDrawPdfSlide(canvas, model, slide) {
 	var shapes = Array.isArray(slide.shapes) ? slide.shapes : [];
 	for (var si = 0; si < shapes.length; si++) {
 		var shape = shapes[si];
-		if (!shape) { continue; }
-		if (shape.type === 'title' || shape.type === 'text') {
-			var isTitle = shape.type === 'title';
-			var textBox = officeSlidesShapeBox(slide, shape);
-			var fontPx = Math.min(H * (isTitle ? 0.068 : 0.032), textBox.h * H * (isTitle ? 0.36 : 0.2));
-			ctx2d.font = (isTitle ? '700 ' : '') + Math.round(fontPx) + 'px system-ui, sans-serif';
-			ctx2d.fillStyle = ink;
-			var centred = isTitle && slide.layout === 'title';
-			ctx2d.textAlign = centred ? 'center' : 'left';
-			var tx = centred ? W / 2 : textBox.x * W;
-			var ty = textBox.y * H;
-			var lineH = Math.min(H * (isTitle ? 0.085 : 0.045), textBox.h * H * (isTitle ? 0.42 : 0.24));
-			officeSlidesPdfWrap(ctx2d, shape.text || '', textBox.w * W).forEach(function(line) {
-				ctx2d.fillText(line, tx, ty);
-				ty += lineH;
-			});
-			ctx2d.textAlign = 'left';
-		}
-		else if (shape.type === 'image') {
-			var src = officeSlidesShapeImageSrc(shape);
-			if (!src) { continue; }
-			var img = await officeSlidesPdfLoadImage(src);
-			if (!img || !img.naturalWidth) { continue; }
-			var imgBox = officeSlidesShapeBox(slide, shape);
-			var boxW = W * imgBox.w;
-			var boxH = H * imgBox.h;
-			var fit = Math.min(boxW / img.naturalWidth, boxH / img.naturalHeight);
-			var dw = img.naturalWidth * fit;
-			var dh = img.naturalHeight * fit;
-			ctx2d.drawImage(img, imgBox.x * W + (boxW - dw) / 2, imgBox.y * H + (boxH - dh) / 2, dw, dh);
-		}
-		else if (shape.type === 'table') {
-			var rows = Array.isArray(shape.rows) ? shape.rows : [];
-			var cols = 0;
-			rows.forEach(function(r) { if (Array.isArray(r)) { cols = Math.max(cols, r.length); } });
-			if (!rows.length || !cols) { continue; }
-			var tableBox = officeSlidesShapeBox(slide, shape);
-			var tX = tableBox.x * W;
-			var tY = tableBox.y * H;
-			var tW = tableBox.w * W;
-			var rowH = Math.min((H * tableBox.h) / rows.length, 44 * scale);
-			var colW = tW / cols;
-			ctx2d.font = Math.round(17 * scale) + 'px system-ui, sans-serif';
-			ctx2d.textAlign = 'left';
-			rows.forEach(function(row, ri) {
-				var ry = tY + ri * rowH;
-				if (ri === 0) {
-					ctx2d.fillStyle = '#d9e2f3';
-					ctx2d.fillRect(tX, ry, tW, rowH);
-					ctx2d.fillStyle = ink;
-				}
-				for (var ci = 0; ci < cols; ci++) {
-					var cx = tX + ci * colW;
-					ctx2d.strokeStyle = '#8a8a8a';
-					ctx2d.strokeRect(cx, ry, colW, rowH);
-					var cellText = String((row && row[ci] && row[ci].text) || '');
-					var cellLines = officeSlidesPdfWrap(ctx2d, cellText, colW - 10 * scale);
-					var maxLines = Math.max(1, Math.floor(rowH / (19 * scale)));
-					ctx2d.fillStyle = ink;
-					cellLines.slice(0, maxLines).forEach(function(line, li) {
-						ctx2d.fillText(line, cx + 5 * scale, ry + 4 * scale + li * 19 * scale);
-					});
-				}
-			});
-		}
-		else if (shape.type === 'chart') {
-			var cats = Array.isArray(shape.categories) ? shape.categories : [];
-			var series = Array.isArray(shape.series) ? shape.series : [];
-			var max = officeSlidesChartMax(shape);
-			var chartBox = officeSlidesShapeBox(slide, shape);
-			if (shape.title) {
-				ctx2d.font = '700 ' + Math.round(22 * scale) + 'px system-ui, sans-serif';
-				ctx2d.textAlign = 'center';
-				ctx2d.fillStyle = ink;
-				ctx2d.fillText(String(shape.title), chartBox.x * W + chartBox.w * W / 2, chartBox.y * H);
-				ctx2d.textAlign = 'left';
-			}
-			var pX = chartBox.x * W + chartBox.w * W * 0.05;
-			var pY = chartBox.y * H + chartBox.h * H * 0.12;
-			var pW = chartBox.w * W * 0.9;
-			var pH = chartBox.h * H * 0.72;
-			var baseY = pY + pH;
-			ctx2d.strokeStyle = ink;
-			ctx2d.beginPath();
-			ctx2d.moveTo(pX, baseY);
-			ctx2d.lineTo(pX + pW, baseY);
-			ctx2d.stroke();
-			var count = Math.max(1, cats.length);
-			var slotW = pW / count;
-			ctx2d.font = Math.round(13 * scale) + 'px system-ui, sans-serif';
-			if (shape.chart === 'line') {
-				series.forEach(function(ser, sIdx) {
-					var colour = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
-					ctx2d.strokeStyle = colour;
-					ctx2d.fillStyle = colour;
-					ctx2d.lineWidth = Math.max(1, 3 * scale);
-					ctx2d.beginPath();
-					ser.values.forEach(function(v, vi) {
-						var px = pX + slotW * (vi + 0.5);
-						var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
-						if (vi === 0) { ctx2d.moveTo(px, py); } else { ctx2d.lineTo(px, py); }
-					});
-					ctx2d.stroke();
-					ser.values.forEach(function(v, vi) {
-						var px = pX + slotW * (vi + 0.5);
-						var py = Number(v) < 0 ? baseY + (Math.abs(Number(v)) / max) * pH : baseY - (Math.abs(Number(v)) / max) * pH;
-						ctx2d.beginPath();
-						ctx2d.arc(px, py, Math.max(1.5, 4 * scale), 0, Math.PI * 2);
-						ctx2d.fill();
-					});
-				});
-			}
-			else {
-				var barW = Math.max(3, slotW / Math.max(1, series.length) * 0.72);
-				series.forEach(function(ser, sIdx) {
-					ctx2d.fillStyle = officeSlidesChartColours[sIdx % officeSlidesChartColours.length];
-					ser.values.forEach(function(v, vi) {
-						var bh = (Math.abs(Number(v) || 0) / max) * pH;
-						var bx = pX + slotW * vi + (slotW - barW * series.length) / 2 + sIdx * barW;
-						var by = Number(v) < 0 ? baseY : baseY - bh;
-						ctx2d.fillRect(bx, by, barW, Math.max(1, bh));
-					});
-				});
-			}
-			ctx2d.fillStyle = ink;
-			ctx2d.textAlign = 'center';
-			cats.forEach(function(cat, ci) {
-				var text = String(cat === null || cat === undefined ? '' : cat);
-				if (text.length > 14) { text = text.slice(0, 13) + '…'; }
-				ctx2d.fillText(text, pX + slotW * (ci + 0.5), baseY + 8 * scale);
-			});
-			ctx2d.textAlign = 'left';
+		if (shape && typeof shape === 'object') {
+			await officeSlidesDrawPdfShape(ctx2d, model, slide, shape, W, H, scale, ink, null);
 		}
 	}
 }
@@ -2486,6 +2949,70 @@ function officeSlidesExportPdf() {
 
 $(document).on('click', '#office_slides_mount .office_slides_export_pdf', function() {
 	officeSlidesExportPdf();
+});
+
+// Print every slide full-page: the same canvas drawing as Export PDF, one
+// image per page in the print iframe.
+function officeSlidesPrint() {
+	var state = officeSlidesEdit;
+	if (!state || state.exporting) { return; }
+	officeSlidesSetExporting(true);
+	var finish = function() { officeSlidesSetExporting(false); };
+	var proceed = function() {
+		var live = officeSlidesEdit;
+		if (!live || !live.model) {
+			officeStatus(jawnosT('There is no presentation to print yet.'), true);
+			finish();
+			return;
+		}
+		var modelCopy = null;
+		try { modelCopy = JSON.parse(JSON.stringify(live.model)); }
+		catch (e) { modelCopy = null; }
+		if (!modelCopy) {
+			officeStatus(jawnosT('The presentation could not be printed.'), true);
+			finish();
+			return;
+		}
+		officeSlidesResolveMarkerImages(modelCopy, async function() {
+			try {
+				var docSize = (modelCopy.size && typeof modelCopy.size === 'object') ? modelCopy.size : {};
+				var cw = Math.max(320, Math.min(3840, Math.round(Number(docSize.w) || 1280)));
+				var ch = Math.max(180, Math.min(2160, Math.round(Number(docSize.h) || 720)));
+				var pages = '';
+				var slides = Array.isArray(modelCopy.slides) ? modelCopy.slides : [];
+				for (var i = 0; i < slides.length; i++) {
+					var canvas = document.createElement('canvas');
+					canvas.width = cw;
+					canvas.height = ch;
+					await officeSlidesDrawPdfSlide(canvas, modelCopy, slides[i]);
+					pages += '<div class="office_print_page"><img src="' + canvas.toDataURL('image/png') + '" alt=""></div>';
+				}
+				var landscape = cw > ch;
+				var html = '<!DOCTYPE html><html><head><meta charset="utf-8"><style>' +
+					'@page { margin: 8mm; size: A4 ' + (landscape ? 'landscape' : 'portrait') + '; }' +
+					'body { margin: 0; } .office_print_page { page-break-after: always; }' +
+					'.office_print_page:last-child { page-break-after: auto; }' +
+					'img { width: 100%; display: block; }' +
+					'</style></head><body>' + pages + '</body></html>';
+				if (typeof officePrintHtml == 'function') { officePrintHtml(html); }
+			}
+			catch (e) {
+				officeStatus(jawnosT('The presentation could not be printed.'), true);
+			}
+			finish();
+		});
+	};
+	var current = officeSlidesEdit;
+	if (current && current.dirty && !current.conflict) {
+		officeSlidesSave(true, function() { proceed(); });
+	}
+	else {
+		proceed();
+	}
+}
+
+$(document).on('click', '#office_slides_mount .office_slides_print', function() {
+	officeSlidesPrint();
 });
 
 $(document).on('click', '#office_slides_mount .office_slides_attach', function() {
