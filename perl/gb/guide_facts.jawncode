@@ -13,6 +13,9 @@
 ;   (asked TOPIC)              - the question's enabled, relevant topics
 ;   (vented_ref REF)           - a heat-of-the-moment feeling's pointer
 ;   (vented_entry UUID)        - the entry a venting feeling came from
+;   (source_allowed SOURCE)    - a source the person has opted in to now: the
+;                               ticked house sections and journal topics, and
+;                               only the named mail/chat/phone message sources
 ;
 ; Declared adapters: the predicate each source may contribute, and its scope.
 (fact (adapter journal identity identity))
@@ -22,11 +25,15 @@
 (fact (adapter communication contact house))
 (fact (adapter agents agent house))
 (fact (adapter place place house))
+(fact (adapter mail message_fact identity))
+(fact (adapter chat message_fact identity))
+(fact (adapter phone message_fact identity))
 
 ; Declared question topics: which predicate answers which kind of question.
 (fact (topic_pred feelings feeling))
 (fact (topic_pred feelings feeling_venting))
 (fact (topic_pred identity identity))
+(fact (topic_pred identity message_fact))
 (fact (topic_pred time schedule))
 (fact (topic_pred money money))
 (fact (topic_pred communication contact))
@@ -67,12 +74,15 @@
   (usable identity ?a ?scope ?d ?r ?s)
   (not (identity_denied ?a ?d ?r)))
 
-; Relevance. Only an asked topic selects facts, and a denied identity never
-; answers even when its raw observation is still in the store.
+; Relevance. Only an asked topic selects facts, a source must be allowed now
+; (a message source that was not ticked can never answer, even while its facts
+; remain in the sealed profile), and a denied identity never answers even when
+; its raw observation is still in the store.
 (rule (answers ?p ?a ?scope ?d ?r ?s)
   (asked ?topic)
   (topic_pred ?topic ?p)
   (usable ?p ?a ?scope ?d ?r ?s)
+  (source_allowed ?s)
   (not (identity_denied ?a ?d ?r)))
 
 ; Dedupe: one predicate/value/scope/date is one selected line however many

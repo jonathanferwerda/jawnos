@@ -649,6 +649,46 @@ sub action_34561 {
 	$c->render(json => { ok => $forgot ? 1 : 0 });
 }
 
+# Turn one message-body source (mail, chat, phone) on or off. The helper records
+# `_since` on the off->on transition, so opting in never reads the mailbox's
+# past. POST /manager/handbook/messages/toggle
+sub action_34562 {
+	my $c = shift;
+	my $source = lc($c->param('source') // '');
+	my $on = (($c->param('on') // '') =~ /^(?:on|1|yes|true)$/i) ? 1 : 0;
+	my $ok = eval { &handbook_message_source_set($source, $on) };
+	$c->render(json => {
+		ok => $ok ? 1 : 0, source => $source, on => $on,
+		($ok ? () : (error => &subs::ui('That is not a message source.'))),
+	});
+}
+
+# Forget only one source's derived message facts; the other sources, the tick
+# and the source's `_since` are untouched. POST /manager/handbook/messages/forget
+sub action_34563 {
+	my $c = shift;
+	my $source = lc($c->param('source') // '');
+	my $ok = eval { &handbook_messages_forget($source) };
+	$c->render(json => { ok => $ok ? 1 : 0 });
+}
+
+# Learn now from the ticked sources without waiting for a Guide turn. A locked
+# house reads nothing. POST /manager/handbook/messages/learn
+sub action_34564 {
+	my $c = shift;
+	if (eval { &padlock_global_locked($c) }) {
+		$c->render(json => { ok => 0, error => &subs::ui('Unlock the house first.') });
+		return;
+	}
+	my $result = eval { &handbook_messages_learn({}) } || { ok => 0, error => 'failed' };
+	$c->render(json => {
+		ok => $result->{'ok'} ? 1 : 0,
+		learned => $result->{'learned'} || 0,
+		sources => $result->{'sources'} || {},
+		error => $result->{'error'} || '',
+	});
+}
+
 # The Guide reads the journal and plants what points forward: an idea, a plan or a
 # dream, each written as a quiet appointment on the day it belongs to. They are
 # real rows (not a model's private memo), so they survive the mesh, appear on that

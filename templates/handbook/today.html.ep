@@ -279,6 +279,16 @@
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_notes"<% if ($t->{'journal_learn_notes'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from your notes') %></label>
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_place"<% if ($t->{'journal_learn_place'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read where you have been') %></label>
 			</div>
+			<div class="handbook_today_journal_house">
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_mail"<% if ($t->{'journal_learn_mail'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from your email') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_chat"<% if ($t->{'journal_learn_chat'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from your chat messages') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_phone"<% if ($t->{'journal_learn_phone'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from your texts and calls') %></label>
+			</div>
+			<div class="handbook_today_actions">
+				<button id="handbook_today_messages_learn"><%= &subs::ui('Learn now from your messages') %></button>
+				<span id="handbook_today_messages_status"></span>
+			</div>
+			<div class="handbook_today_hint"><%= &subs::ui('A ticked source sends only new messages — never your past mailbox — to the configured Guide model, which keeps a short dated fact and never the message itself. Unticking stops future learning at once; what was learned stays until you forget it.') %></div>
 		</div>
 		<% if (scalar @{$t->{'journal'}}) { %>
 			<details class="handbook_today_detail">
@@ -333,6 +343,40 @@
 					<button id="handbook_today_journal_forget"><%= &subs::ui('Forget what the Guide learned from the journal') %></button>
 				</div>
 			</details>
+		<% } %>
+		<% if (ref $t->{'journal_profile'} eq 'HASH' && ref $t->{'journal_profile'}->{'messages'} eq 'HASH') { %>
+			<% my $messages = $t->{'journal_profile'}->{'messages'}; %>
+			<% my @message_sources = grep { ref $messages->{$_} eq 'HASH' && scalar @{ $messages->{$_}->{'facts'} || [] } } qw(mail chat phone); %>
+			<% if (scalar @message_sources) { %>
+				<% my $message_total = 0; $message_total += scalar @{ $messages->{$_}->{'facts'} || [] } for @message_sources; %>
+				<details class="handbook_today_detail handbook_today_message_profile">
+					<summary><%= &subs::ui('What the Guide learned from your messages') %> <span class="handbook_today_detail_count"><%= $message_total %></span></summary>
+					<% my %message_label = ( mail => &subs::ui('email'), chat => &subs::ui('chat'), phone => &subs::ui('texts and calls') ); %>
+					<% foreach my $source ( @message_sources ) { %>
+						<div class="handbook_today_message_source" data-source="<%= $source %>">
+							<div class="handbook_today_caption"><%= sprintf(&subs::ui('What the Guide learned from your %s'), $message_label{$source}) %></div>
+							<ul class="handbook_today_list">
+								<% foreach my $fact ( @{ $messages->{$source}->{'facts'} || [] } ) { %>
+									<li class="handbook_today_row">
+										<span class="handbook_today_row_name"><%= $fact->{'text'} %></span>
+										<span class="handbook_today_row_note"><%= &subs::format_name($fact->{'kind'} || 'value') %></span>
+										<span class="handbook_today_when time" mode="fixed" timestamp="<%= $fact->{'ts'} %>"></span>
+									</li>
+								<% } %>
+							</ul>
+							<div class="handbook_today_actions">
+								<% if ($source eq 'mail') { %>
+									<button class="handbook_today_message_forget" source="mail"><%= &subs::ui('Forget what the Guide learned from your email') %></button>
+								<% } elsif ($source eq 'chat') { %>
+									<button class="handbook_today_message_forget" source="chat"><%= &subs::ui('Forget what the Guide learned from your chat') %></button>
+								<% } else { %>
+									<button class="handbook_today_message_forget" source="phone"><%= &subs::ui('Forget what the Guide learned from your texts and calls') %></button>
+								<% } %>
+							</div>
+						</div>
+					<% } %>
+				</details>
+			<% } %>
 		<% } %>
 	</section>
 

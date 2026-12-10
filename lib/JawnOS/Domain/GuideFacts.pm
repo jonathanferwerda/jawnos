@@ -153,6 +153,26 @@ sub _guide_facts_terms {
 	push @terms, [ 'cutoff', 'identity', 0 ];
 	my $topics = ref $opts->{'topics'} eq 'HASH' ? $opts->{'topics'} : {};
 	push @terms, [ 'asked', $_ ] for sort keys %{$topics};
+
+	# The source gate. A fact may answer only from a source the person has
+	# opted in to *now*: the ticked house sections and journal question, and
+	# only the named mail/chat/phone message sources. A pure seam that supplies
+	# no allowed set keeps the old behaviour by allowing every source present.
+	my $allowed = $opts->{'allowed_sources'};
+	my %allowed_seen;
+	if (ref $allowed eq 'HASH' || ref $allowed eq 'ARRAY') {
+		for my $source (ref $allowed eq 'HASH' ? sort keys %{$allowed} : @{$allowed}) {
+			next unless defined $source && !ref $source && length $source;
+			push @terms, [ 'source_allowed', $source ] unless $allowed_seen{$source}++;
+		}
+	}
+	else {
+		for my $fact (@{ $facts || [] }) {
+			next unless ref $fact eq 'HASH';
+			my $source = $fact->{'source'} || 'unknown';
+			push @terms, [ 'source_allowed', $source ] unless $allowed_seen{$source}++;
+		}
+	}
 	return \@terms;
 }
 
@@ -222,6 +242,40 @@ sub guide_facts_from_profile {
 				date => _guide_facts_day($ts), ts => $ts,
 				evidence => { uuid => $uuid }, ref => $ref,
 			}, [ $line ]);
+		}
+	}
+
+	# Message bodies the person opted in to per source: mail, chat and phone.
+	# The sealed profile keeps only the derived fact (kind, text, date, source
+	# and the message pointer); the body itself is never stored. The source
+	# names the gate, and the declared rule refuses a fact whose source is not
+	# ticked now even while it stays in the profile.
+	if (ref $profile->{'messages'} eq 'HASH') {
+		for my $source (qw(mail chat phone)) {
+			my $box = $profile->{'messages'}->{$source};
+			next unless ref $box eq 'HASH' && ref $box->{'facts'} eq 'ARRAY';
+			for my $item (@{ $box->{'facts'} }) {
+				next unless ref $item eq 'HASH';
+				my $text = _guide_facts_text($item->{'text'}, 200);
+				my $ts = _guide_facts_number($item->{'ts'}, 0);
+				next unless length $text && $ts;
+				next if defined $now && $ts > $now + $DAY_MS;
+				my $kind = _guide_facts_text($item->{'kind'}, 20) || 'value';
+				my $uuid = _guide_facts_text($item->{'uuid'}, 80);
+				my $thread = _guide_facts_text($item->{'thread'}, 120);
+				my $digest = _guide_facts_digest($text);
+				my $ref = 'message:' . $source . ':' . ($uuid || $digest) . ':' . $digest;
+				my $line = '- (' . $kind . ', from ' . $source . ') ' . $text
+					. ' (dated ' . _guide_facts_day($ts) . ')';
+				$push->({
+					pred => 'message_fact',
+					args => [ { type => 'enum', value => $kind }, { type => 'digest', value => $digest } ],
+					source => $source, scope => 'identity',
+					date => _guide_facts_day($ts), ts => $ts,
+					evidence => { uuid => $uuid, source => $source, ($thread ? (thread => $thread) : ()) },
+					ref => $ref,
+				}, [ $line ]);
+			}
 		}
 	}
 
@@ -332,14 +386,20 @@ sub guide_facts_render {
 		($order{ $a->[5] } // 1_000_000) <=> ($order{ $b->[5] } // 1_000_000)
 			|| ($a->[5] // '') cmp ($b->[5] // '')
 	} @{ $derive->{'selected'} };
-	my (@journal, @house);
+	my (@journal, @messages, @house);
 	my $identity_shown = 0;
+	my $messages_shown = 0;
 	for my $fact (@selected) {
-		my ($pred, $arg, $scope, $date, $ref) = @$fact;
+		my (undef, $pred, $arg, $scope, $date, $ref) = @$fact;
 		my $lines = $display->{$ref};
 		next unless ref $lines eq 'ARRAY' && @$lines;
 		if (($scope || '') eq 'house') {
 			push @house, @$lines;
+		}
+		elsif (($pred || '') eq 'message_fact') {
+			next if $messages_shown >= 12;
+			push @messages, @$lines;
+			$messages_shown += @$lines;
 		}
 		elsif (($pred || '') eq 'identity') {
 			next if $identity_shown >= 8;
@@ -350,11 +410,15 @@ sub guide_facts_render {
 			push @journal, @$lines;
 		}
 	}
-	return '' unless @journal || @house;
+	return '' unless @journal || @messages || @house;
 	my @sections;
 	if (@journal) {
 		push @sections, "FROM THEIR JOURNAL (they opted in to this summary; dated, in their own words - a self-report, not a diagnosis. A line marked venting is mood in the moment, not their settled view: acknowledge it briefly, do not adopt it as fact. Use only for this question, and do not quote it back at length):\n"
 			. join("\n", @journal) . "\n";
+	}
+	if (@messages) {
+		push @sections, "FROM THEIR MESSAGES (they opted in per source to this read; dated, derived facts only - not the message text. Use only for this question):\n"
+			. join("\n", @messages) . "\n";
 	}
 	if (@house) {
 		push @sections, "HOUSE RECORDS (last 30 days; they opted in to this read - deterministic totals, not a judgement. Use only for this question):\n"

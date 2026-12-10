@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5140 - handbook: the Guide learns from message bodies, per source
 - v0.1.5139 - music audio: keep the extraction decoder in the wrapper's group
 - v0.1.5138 - thejawn: redraw the wardrobe, centre the glasses, and add a cowboy hat
 - v0.1.5137 - office: collect unreferenced assets with a dry-run script

@@ -799,9 +799,25 @@ plates' own coordinates and names. The named adapters are now built, and the
 datalog fact store is built with them: the adapters' dated facts are evaluated
 by the declared rules, explained through `guide_facts_explain`, and rendered
 with the line builders kept as the fallback, so the prompt is unchanged while
-the rule path is proven. What remains from the long haul is a free-text source
-that needs its own opt-in shape — message bodies, which stay sealed until a
-source is chosen.
+the rule path is proven.
+
+**Built (message bodies).** Message bodies are the last of the long haul, and
+the most private: three independent, off-by-default ticks — *Let the Guide learn
+from your email*, *Let the Guide learn from your chat messages* and *Let the
+Guide learn from your texts and calls* — each recorded with the moment it was
+turned on, so opting in reads only messages that arrive after it and never the
+mailbox's past. A body stays sealed in `mailbox` / `appointments`; the house
+opens one only for a ticked source, transiently, and keeps only a derived fact
+(kind, text, date, source and the message pointer) in its own `messages` map
+inside the sealed profile, never the body. The model read is the journal's
+bounded shape (no quote, no diagnosis, at most three durable facts), and a
+venting message teaches nothing. The Datalog program now injects
+`(source_allowed <source>)` for the ticked sections and message sources, and its
+`answers` rule requires it, so a mail fact cannot answer while only chat is
+ticked even though it stays in the profile. *Learn now from your messages* reads
+only what is new; Today lists each source under *What the Guide learned from your
+messages* with its own Forget, which removes only that source's facts. Unticking
+stops new learning at once and leaves the cached facts until forgotten.
 
 ## Open questions
 

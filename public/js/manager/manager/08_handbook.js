@@ -505,6 +505,84 @@ $(document).on('change', '#handbook_today_learn_place', function() {
 	handbookHouseLearnToggle('guide_learn_place', $(this).is(':checked'));
 });
 
+function handbookMessagesStatus(text, is_error) {
+	$('#handbook_today_messages_status').text(text || '').toggleClass('error', !!is_error);
+}
+
+function handbookMessageLearnToggle(source, on) {
+	$.ajax({
+		url: '/manager/handbook/messages/toggle',
+		type: 'POST',
+		data: { source: source, on: on ? 'on' : 'off' },
+		dataType: 'json'
+	}).done(function(response) {
+		if (!response || !response.ok) {
+			handbookMessagesStatus(handbookTodayT('Could not save the setting.'), true);
+		}
+	}).fail(function() {
+		handbookMessagesStatus(handbookTodayT('Could not save the setting.'), true);
+	});
+}
+
+$(document).on('change', '#handbook_today_learn_mail', function() {
+	handbookMessageLearnToggle('mail', $(this).is(':checked'));
+});
+
+$(document).on('change', '#handbook_today_learn_chat', function() {
+	handbookMessageLearnToggle('chat', $(this).is(':checked'));
+});
+
+$(document).on('change', '#handbook_today_learn_phone', function() {
+	handbookMessageLearnToggle('phone', $(this).is(':checked'));
+});
+
+$(document).on('click', '#handbook_today_messages_learn', function() {
+	var button = $(this);
+	var day = $('#handbook_today_date').val() || 'today';
+	button.prop('disabled', true);
+	handbookMessagesStatus(handbookTodayT('Reading your new messages...'));
+	$.ajax({
+		url: '/manager/handbook/messages/learn',
+		type: 'POST',
+		dataType: 'json'
+	}).done(function(response) {
+		if (response && response.ok) {
+			var learned = response.learned || 0;
+			handbookMessagesStatus(learned
+				? handbookTodayT('Learned a new fact from your messages.')
+				: handbookTodayT('There was nothing new to learn.'));
+			handbookTodayGo(day);
+		}
+		else {
+			handbookMessagesStatus((response && response.error) || handbookTodayT('The Guide could not read your messages.'), true);
+		}
+	}).fail(function() {
+		handbookMessagesStatus(handbookTodayT('The Guide could not read your messages.'), true);
+	}).always(function() {
+		button.prop('disabled', false);
+	});
+});
+
+$(document).on('click', '.handbook_today_message_forget', function() {
+	var source = $(this).attr('source');
+	var day = $('#handbook_today_date').val() || 'today';
+	$.ajax({
+		url: '/manager/handbook/messages/forget',
+		type: 'POST',
+		data: { source: source },
+		dataType: 'json'
+	}).done(function(response) {
+		if (response && response.ok) {
+			handbookTodayGo(day);
+		}
+		else {
+			handbookMessagesStatus(handbookTodayT('Could not forget.'), true);
+		}
+	}).fail(function() {
+		handbookMessagesStatus(handbookTodayT('Could not forget.'), true);
+	});
+});
+
 $(document).on('click', '#handbook_today_journal_forget', function() {
 	var day = $('#handbook_today_date').val() || 'today';
 	$.ajax({
