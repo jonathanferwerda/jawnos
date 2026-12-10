@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5087 - docs: record the verified Android oboe compile command
 - v0.1.5086 - ai: keep OpenCode's model list current from its public catalogue
 - v0.1.5085 - stage: parse Sony SIRC and send it as a raw sequence
 - v0.1.5084 - thejawn slice 8: utility job, speech tint, size choice, speech bubble

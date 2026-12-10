@@ -30,11 +30,28 @@ Evidence gathered on this machine:
 | `cargo test --offline -j 2 -- --test-threads=1` | green |
 | `perl scripts/build_engine.pl --android --out-dir ...` with the NDK | green; staged `libjawn_audio.so` |
 | Cross-compiled artifact | `arm64-v8a/libjawn_audio.so`, 963,096 bytes, ELF aarch64, **for Android 26**, built by NDK r30; `NEEDED` only `liblog.so`, `libOpenSLES.so`, `libdl.so`, `libm.so`, `libc.so` (the C++ runtime is static) |
+| Compile re-verified (2026-12-10) | `cargo check`/`build --lib` with `--features oboe --target aarch64-linux-android` green, incl. the `push_block` `WriterGone` hunk; see the command below. A host-target check (`--features oboe` without `--target`) fails in `oboe-sys` because the `cc` crate passes NDK clang flags (`-Wshadow-field`) to the host `c++` — that is an invocation error, not a code error. Combining `oboe,alsa` for Android also fails in `alsa-sys` (`pkg-config` cannot cross-compile); ALSA stays desktop-only. |
 | Exported C ABI | `jawn_audio_start`, `jawn_audio_stop`, `jawn_audio_status`, `jawn_audio_free`; the pushed-PCM exports below are additive and compiled without the `oboe` feature |
 
 The Linux/suite contract is `t/428-oboe-backend.t`: `oboe:false`, the prose
 sentence, and the rebuild refusal. The feature-on build is a compile check on
 Linux and a real stream only on the phone (section 9).
+
+The verified Android-target check on this machine (NDK r30, API 26 wrappers;
+the dashed `CC_aarch64-linux-android` names must go through `env`, not shell
+prefix assignment):
+
+```sh
+NDK=$HOME/android-sdk/ndk/30.0.16248370; BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+env ANDROID_NDK_HOME=$NDK CARGO_TARGET_DIR=/home/jawn/jawnos/engine/target \
+  TARGET_CC=$BIN/aarch64-linux-android26-clang TARGET_CXX=$BIN/aarch64-linux-android26-clang++ \
+  TARGET_AR=$BIN/llvm-ar CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER=$BIN/aarch64-linux-android26-clang \
+  'CC_aarch64-linux-android='$BIN/aarch64-linux-android26-clang \
+  'CXX_aarch64-linux-android='$BIN/aarch64-linux-android26-clang++ \
+  'AR_aarch64-linux-android='$BIN/llvm-ar \
+  cargo check --offline -j 4 --manifest-path engine/Cargo.toml -p jawn-audio \
+  --features oboe --target aarch64-linux-android
+```
 
 ### 0.0 Pushed PCM — a BLE microphone (2026-11-27)
 
