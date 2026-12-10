@@ -42,6 +42,7 @@ use strict;
 no warnings;
 use Mojo::Util qw(xml_escape);
 use Mojo::JSON ();
+use Time::Local ();
 
 # The date every topic is considered vetted as of, unless it carries its own
 # `verified`. The auditor compares this against the git history of the app's
@@ -3347,36 +3348,73 @@ sub _data_plan_next_time {
 # every one was refused; the planner builds the grouped plan itself.
 sub _data_plan_summary_say {
 	my ($period, $from, $to) = @_;
-	my $cols = _data_plan_columns('appointments_daily');
-	return undef unless $cols->{'day'} && $cols->{'app'} && $cols->{'total_ms'};
-	my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
-	my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
-	$day_from = $from unless defined $day_from;
-	$day_to = $to unless defined $day_to;
-	my $plan = {
-		table   => 'appointments_daily',
-		metric  => 'sum',
-		column  => 'total_ms',
-		group   => ['app'],
-		range   => { column => 'day', from => $day_from, to => $day_to },
-		order   => { column => 'sum_total_ms', dir => 'desc' },
-		limit   => 5,
-	};
-	my $r = eval { &subs::data_query_run($plan) };
-	return undef unless ref $r eq 'HASH' && $r->{'ok'};
-	my $rows = ref $r->{'rows'} eq 'ARRAY' ? $r->{'rows'} : [];
 	my $phrase = (defined $period->{'display'} && length $period->{'display'})
 		? $period->{'display'} : ($period->{'phrase'} // 'that period');
 	my @parts;
-	foreach my $row (@{$rows}) {
-		next unless ref $row eq 'HASH';
-		my $ms = $row->{'sum_total_ms'};
-		next unless defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
-		my $app = $row->{'app'} // '';
-		$app =~ s/_/ /g;
-		next unless length $app;
-		push @parts, $app . ' (' . _data_plan_duration_text($ms) . ')';
-		last if @parts >= 5;
+	my $collect = sub {
+		my ($rows, $key) = @_;
+		foreach my $row (@{$rows}) {
+			next unless ref $row eq 'HASH';
+			my $ms = $row->{$key};
+			next unless defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
+			my $app = $row->{'app'} // '';
+			$app =~ s/_/ /g;
+			next unless length $app;
+			push @parts, $app . ' (' . _data_plan_duration_text($ms) . ')';
+			last if @parts >= 5;
+		}
+	};
+	my $cols = _data_plan_columns('appointments_daily');
+	if ($cols->{'day'} && $cols->{'app'} && $cols->{'total_ms'}) {
+		my $day_from = ($from =~ /^\d{10,}$/) ? _data_plan_date($from) : $from;
+		my $day_to   = ($to   =~ /^\d{10,}$/) ? _data_plan_date($to)   : $to;
+		$day_from = $from unless defined $day_from;
+		$day_to = $to unless defined $day_to;
+		my $plan = {
+			table   => 'appointments_daily',
+			metric  => 'sum',
+			column  => 'total_ms',
+			group   => ['app'],
+			range   => { column => 'day', from => $day_from, to => $day_to },
+			order   => { column => 'sum_total_ms', dir => 'desc' },
+			limit   => 5,
+		};
+		my $r = eval { &subs::data_query_run($plan) };
+		if (ref $r eq 'HASH' && $r->{'ok'} && ref $r->{'rows'} eq 'ARRAY') {
+			$collect->($r->{'rows'}, 'sum_total_ms');
+		}
+	}
+	unless (@parts) {
+		# The rollup is built per machine and has no server_time column, so
+		# it never syncs: a machine whose rollup was never built (the
+		# laptop's is empty while its log holds thousands of rows) reads
+		# the raw log grouped instead of reporting an empty period.
+		my ($from_ms, $to_ms);
+		if ($from =~ /^\d{10,}$/ && $to =~ /^\d{10,}$/) {
+			($from_ms, $to_ms) = ($from, $to);
+		}
+		elsif ($from =~ /^(\d{4})-(\d{2})-(\d{2})$/ && $to =~ /^(\d{4})-(\d{2})-(\d{2})$/) {
+			my ($fY, $fM, $fD) = ($from =~ /^(\d{4})-(\d{2})-(\d{2})$/);
+			my ($tY, $tM, $tD) = ($to   =~ /^(\d{4})-(\d{2})-(\d{2})$/);
+			my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+			$from_ms = eval { Time::Local::timelocal(0, 0, 0, $fD, $fM - 1, $fY) * 1000 };
+			$to_ms   = eval { (Time::Local::timelocal(0, 0, 0, $tD, $tM - 1, $tY) + 86399) * 1000 + 999 };
+			$restore->() if ref $restore eq 'CODE';
+		}
+		if (defined $from_ms && defined $to_ms) {
+			my $raw = {
+				table   => 'appointments',
+				metric  => 'duration',
+				group   => ['app'],
+				range   => { column => 'timestamp', from => $from_ms, to => $to_ms },
+				order   => { column => 'duration_ms', dir => 'desc' },
+				limit   => 5,
+			};
+			my $rr = eval { &subs::data_query_run($raw) };
+			if (ref $rr eq 'HASH' && $rr->{'ok'} && ref $rr->{'rows'} eq 'ARRAY') {
+				$collect->($rr->{'rows'}, 'duration_ms');
+			}
+		}
 	}
 	unless (@parts) {
 		return { action => 'say', text => 'Nothing is logged for ' . $phrase . '.', final => 1 };

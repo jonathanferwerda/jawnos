@@ -97,9 +97,18 @@ sub fake_query {
 	my $table = $plan->{'table'} // '';
 	my $metric = $plan->{'metric'} // '';
 	if ($table eq 'appointments_daily' && ref $plan->{'group'} eq 'ARRAY' && @{$plan->{'group'}}) {
+		return { ok => 1, columns => ['app', 'sum_total_ms'], rows => [], row_count => 0 }
+			if $main::DAILY_EMPTY;
 		return { ok => 1, columns => ['app', 'sum_total_ms'], rows => [
 			{ app => 'programming', sum_total_ms => 334620000 },
 			{ app => 'music', sum_total_ms => 36000000 },
+		], row_count => 2 };
+	}
+	if ($table eq 'appointments' && $metric eq 'duration'
+		&& ref $plan->{'group'} eq 'ARRAY' && @{$plan->{'group'}}) {
+		return { ok => 1, columns => ['app', 'duration_ms'], rows => [
+			{ app => 'programming', duration_ms => 334620000 },
+			{ app => 'music', duration_ms => 36000000 },
 		], row_count => 2 };
 	}
 	if ($table eq 'appointments' && $metric eq 'rows') {
@@ -303,6 +312,16 @@ is(plan('how long until I see Brian and Carol?'), undef,
 	is($got && $got->{'text'},
 		'This week you spent most time on programming (92h 57m), then music (10h 0m).',
 		'the week grouped per app from the day rollup');
+}
+{
+	# The rollup is per-machine and never syncs: a machine whose rollup was
+	# never built (the laptop's is empty) groups the raw log instead of
+	# reporting an empty week.
+	local $main::DAILY_EMPTY = 1;
+	my $got = plan('how would you summarize this week?');
+	is($got && $got->{'text'},
+		'This week you spent most time on programming (92h 57m), then music (10h 0m).',
+		'an empty day rollup falls back to the raw grouped log');
 }
 
 # ---- a span: the whole-day rollup and a since-event raw read ---------------
