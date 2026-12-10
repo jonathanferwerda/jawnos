@@ -608,8 +608,7 @@ function ideAgentDelete(name, host) {
 			error: function () {}
 		});
 	};
-	if (typeof jawnosConfirm === 'function') { jawnosConfirm(ask, run); }
-	else if (typeof window.confirm === 'function' && window.confirm(ask)) { run(); }
+	if (typeof jawnosConfirm === "function") { jawnosConfirm(ask, run); }
 }
 
 function ideAgentTrashToggle() {
