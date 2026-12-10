@@ -111,9 +111,9 @@
 			<g data-outfit="sweater" style="display:none">
 				<path d="M 24 166 C 12 196 24 228 54 235 L 78 235 C 65 219 63 198 70 180 C 55 187 37 181 24 166 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 156 166 C 168 196 156 228 126 235 L 102 235 C 115 219 117 198 110 180 C 125 187 143 181 156 166 Z"
+				<path d="M 154 166 C 162 192 128 222 120 235 L 102 235 C 115 219 117 198 110 180 C 125 187 143 181 154 166 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
-				<path d="M 62 189 C 82 181 102 181 120 189 L 118 201 C 100 194 82 194 64 201 Z"
+				<path d="M 62 193 C 82 185 102 185 120 193 L 118 205 C 100 198 82 198 64 205 Z"
 				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 			</g>
 			<%# The doctor: coat, head mirror, stethoscope. %>
