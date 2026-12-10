@@ -2047,6 +2047,10 @@ sub guide_stage_appointment($c, $params) {
 	my $type = $params->{'type'} || 'stop';
 	$type = 'stop' if $type eq 'usual';
 	my $timestamp = &guide_when_ms($params->{'timestamp'});
+	# A proposed moment still ahead has nothing to stop: a create that named no
+	# type is a start the alarm fires then. Left as "stop", the writer found no
+	# open session, wrote nothing, and promote still answered "saved".
+	$type = 'start' if $type eq 'stop' && !$params->{'type'} && $timestamp > $now + 60_000;
 	# A reminder's standalone Clock alarm now carries the moment it is for, so it
 	# can fire on any day; the house-zone day is still handed back so a caller can
 	# say which day it is, but it no longer decides whether an alarm is set. Decide
@@ -2112,7 +2116,14 @@ sub guide_promote_staged($c, $uuid) {
 	$appt->{'data'} = $row->{'data'} if defined $row->{'data'} && $row->{'data'} =~ /^\s*[\[\{]/;
 	# the length the person gave rides through as the negative accrual the tree stores
 	$appt->{'duration'} = $row->{'duration'} if defined $row->{'duration'} && $row->{'duration'} =~ /^-?[0-9]+$/ && $row->{'duration'} != 0;
-	&Manager::appointment_writer($c, $appt);
+	my $written = &Manager::appointment_writer($c, $appt);
+	# A stop with no open session - or one the replay guard dropped - writes no row
+	# and returns an empty hash. Do not mark that promoted or answer "saved": the
+	# person would look for an appointment that was never written.
+	if (ref $written eq 'HASH' && !scalar keys %{$written}) {
+		return { error => 'nothing was written: there is no open '
+			. (&subs::format_name($row->{'app'}) || 'appointment') . ' session to stop' };
+	}
 	&subs::db_update('staged_appointments', { status => 'promoted' }, { uuid => $uuid });
 	return { promoted => $uuid, uuid => $real_uuid, app => $row->{'app'} };
 }

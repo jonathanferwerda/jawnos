@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5191 - Guide: keep a create's named moment and type, and stop promote lying
 - v0.1.5190 - persona voice: forget through the house dialog, not the browser box
 - warehouse: a task write with no matching uuid leaves the list alone
 - v0.1.5189 - shell: the house keeps the workspaces, and each screen fits them

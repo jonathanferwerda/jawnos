@@ -507,6 +507,25 @@ sub guide_resolve_action {
 	my ($action) = @_;
 	return $action unless ref $action eq 'HASH';
 	my $a = $action->{'action'} || '';
+	# The model sometimes names a write's moment "start" (or "at"/"date"/"time")
+	# and its title "name". Read those into the canonical "when"/"title" here,
+	# before the browser executor sees the action: the create and remind routes
+	# post only "when", so an unread "start" silently landed the appointment at
+	# now instead of the moment the person named.
+	if ($a =~ /^(?:create|remind|update)$/) {
+		unless (defined $action->{'when'} && !ref $action->{'when'} && length "$action->{'when'}") {
+			foreach my $alias (qw(start at date time)) {
+				my $v = $action->{$alias};
+				next unless defined $v && !ref $v && length "$v";
+				$action->{'when'} = $v;
+				last;
+			}
+		}
+		if ((!defined $action->{'title'} || ref $action->{'title'} || !length "$action->{'title'}")
+			&& defined $action->{'name'} && !ref $action->{'name'} && length "$action->{'name'}") {
+			$action->{'title'} = $action->{'name'};
+		}
+	}
 	# The model sometimes reaches a records read through the app verb
 	# ({action:app, app:X, do:recall, params:{mode,period}}). No app action
 	# is named recall, so that shape only fails and the loop retries it;
