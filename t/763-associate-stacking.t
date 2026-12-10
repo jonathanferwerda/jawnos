@@ -11,7 +11,11 @@
 #            half drag-out returns the free size it started with, and minimize
 #            leaves the thread, pile and half in place. The associate lives in
 #            #browser with the windows, so a free one shares their z order and a
-#            window press can cover it again. Its bar is a window top_navbar in
+#            window press can cover it again. A reload keeps that order: a
+#            free member is a layer at its own z when the piles are laid out
+#            again, the pile map carries each pile's depth on the z scale, and
+#            a press or scroll sees an associate over a window as not-front.
+#            Its bar is a window top_navbar in
 #            the Help window's own theme colour, and its drag crosses the desk
 #            edges like a window's rather than pinning the whole panel inside
 #            the glass.
@@ -28,6 +32,8 @@ use RepoSource qw(repo_root js_source help_source template_source);
 
 my $root    = repo_root();
 my $windows = js_source('public/js/manager/windows.js');
+my $storage = js_source('public/js/manager/windows/01_storage.js');
+my $stackjs = js_source('public/js/manager/windows/03_stack.js');
 my $manager = js_source('public/js/manager/manager.js');
 my $app_back = js_source('public/js/manager/manager/09_app_back.js');
 my $window_events = js_source('public/js/manager/taskbar_edit/01_window_events.js');
@@ -120,6 +126,26 @@ like($manager, qr/var half = windowHalfRect\(s\.view\);/,
 	'and measures the half afresh on this screen');
 like($manager, qr/if \(p\.attr\('view'\) === 'left' \|\| p\.attr\('view'\) === 'right'\) \{ p\.removeAttr\('view'\); \}/,
 	'a hand resize releases the half');
+
+# ------------------------------------------- a reload keeps the depth order
+like($windows, qr/var free = \[\];/,
+	'a member with no slot is collected as a free layer');
+like($windows, qr/free\.push\(\{ el: this, z: z \}\);/,
+	'a free member lays out at the z it wears');
+like($windows, qr/layers\.push\(\{ key: windowTiledStackTouch\[id\], members: stacks\[id\] \}\);/,
+	'a pile is a layer at its touch depth');
+like($windows, qr/layers\.push\(\{ key: f\.z, members: \[/,
+	'a free member is a layer at its own z, sorted in with the piles');
+like($windows, qr/\$\('\.wind, \.assistant_view'\)\.each\(function\(\) \{\s*if \(\$\(this\)\.attr\('always_on_top'\) == 'yes'\) \{ return; \}\s*var z = parseInt\(\$\(this\)\.css\('z-index'\), 10\);/,
+	'the layout base counts the z of an associate too');
+like($storage, qr/pile_map\.push\(\{ id: p\.id, at: p\.at, z: isFinite\(p\.z\) \? p\.z : null, members: keys \}\);/,
+	'the pile map saves each pile\'s depth');
+like($windows, qr/windowTiledStackTouch\[stack\] = !isNaN\(saved_z\) \? saved_z :/,
+	'the restore seeds a pile\'s depth from its saved z, on the z scale');
+like($stackjs, qr/function windowIsFront\(win\) \{[\s\S]*?\$\('\.wind, \.assistant_view'\)\.each\(function\(\) \{/,
+	'a window an associate covers is not at the front');
+like($stackjs, qr/\$\('\.wind, \.assistant_view'\)\.each\(function\(i,v\) \{[\s\S]{0,200}if \(z > top_level_now\)/,
+	'a window press keeps the counter step with the associates too');
 
 # ------------------------------------------------------------- the words
 like($help, qr/drag it over a window or another associate and it joins that pile/,

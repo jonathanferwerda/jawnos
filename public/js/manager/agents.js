@@ -142,6 +142,10 @@ function jawnosAgentOpenForget(key) {
 function jawnosAgentOpenRestore() {
 	var list = jawnosAgentOpenList();
 	if (!list.length) { return; }
+	// a reload pass, not a press: associates opened here keep the z their
+	// saved place carries (manager.js), so the counter they would be raised
+	// to before the windows arrive cannot bury them under those windows
+	if (typeof jawnos_assistant_restoring != 'undefined') { jawnos_assistant_restoring += 1; }
 	var open = jawnosAgentsOpenPanels();
 	list.forEach(function (key) {
 		var bits = key.split(':');
@@ -164,6 +168,7 @@ function jawnosAgentOpenRestore() {
 		if (open[key]) { return; }
 		if (kind === 'coding' && typeof codingChatOpenConversation === 'function') { codingChatOpenConversation(name); open[key] = 1; }
 	});
+	if (typeof jawnos_assistant_restoring != 'undefined' && jawnos_assistant_restoring > 0) { jawnos_assistant_restoring -= 1; }
 }
 
 function jawnosAgentsLoad(panel) {

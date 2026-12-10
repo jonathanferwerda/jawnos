@@ -125,7 +125,10 @@ function windowSaver(skip_act) {
 	$.each(pile_list, function(i, p) {
 		var keys = [];
 		$.each(p.members, function(k, m) { keys.push(m.key); });
-		pile_map.push({ id: p.id, at: p.at, members: keys });
+		// the pile's own depth rides with it: the restore seeds the pile's
+		// touch from it, on the same scale as a free member's z, so the
+		// front-to-back order between piles and free panels survives
+		pile_map.push({ id: p.id, at: p.at, z: isFinite(p.z) ? p.z : null, members: keys });
 	});
 	storage['window_stacks'] = { piles: pile_map };
 

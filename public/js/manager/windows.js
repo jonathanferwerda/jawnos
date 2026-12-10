@@ -1301,16 +1301,28 @@ function windowTiledRelayout(stack) {
 // the slot order, so the bottom step wears the highest z, and a window dragged
 // or pressed into the middle is behind the ones below it. A restore leaves the
 // order alone; windowTiledStackRaise is the one that names the pile worked in.
+// A member with no slot is a layer at its own z between the piles, so laying
+// out again never lifts a pile over a free associate that was left above it.
 function windowTiledFront() {
 	if (windowPhoneChecker()) { return; }
 	var stacks = {};
+	var free = [];
 	var any = false;
 	windowTileMembers().each(function() {
 		var slot = windowTiledSlot(this);
-		if (slot < 0) { return; }
+		var z = parseInt($(this).css('z-index'), 10) || 0;
+		if (slot < 0) {
+			// a member with no slot (a free associate over a window, a pinned
+			// or half window) is a layer of its own at the z it wears: laying
+			// the piles out again - a reload's settle above all - must keep it
+			// over or under the same piles, not renumber every pile above it
+			if ($(this).attr('always_on_top') == 'yes') { return; }
+			free.push({ el: this, z: z });
+			return;
+		}
 		var id = windowTiledStackId(this);
 		if (!stacks[id]) { stacks[id] = []; }
-		stacks[id].push({ el: this, slot: slot, z: parseInt($(this).css('z-index'), 10) || 0 });
+		stacks[id].push({ el: this, slot: slot, z: z });
 		any = true;
 	});
 	if (!any) { return; }
@@ -1329,16 +1341,26 @@ function windowTiledFront() {
 		if (ta !== tb) { return ta - tb; }
 		return (a < b) ? -1 : ((a > b) ? 1 : 0);
 	});
+	// piles and free members in one depth order: a pile's key is its touch
+	// (its saved z on a reload, the press that worked in it since), a free
+	// member's key is the z it wears, so the fresh numbers keep every layer
+	// where it stood relative to the others
+	var layers = [];
+	$.each(ids, function(i, id) {
+		stacks[id].sort(function(a, b) { return a.slot - b.slot; });
+		layers.push({ key: windowTiledStackTouch[id], members: stacks[id] });
+	});
+	$.each(free, function(i, f) { layers.push({ key: f.z, members: [{ el: f.el }] }); });
+	layers.sort(function(a, b) { return a.key - b.key; });
 	var base = Number(top_level_now) || 100;
-	$('.wind').each(function() {
+	$('.wind, .assistant_view').each(function() {
 		if ($(this).attr('always_on_top') == 'yes') { return; }
 		var z = parseInt($(this).css('z-index'), 10);
 		if (!isNaN(z) && z > base) { base = z; }
 	});
 	var z = base;
-	$.each(ids, function(i, id) {
-		stacks[id].sort(function(a, b) { return a.slot - b.slot; });
-		$.each(stacks[id], function(k, w) {
+	$.each(layers, function(i, layer) {
+		$.each(layer.members, function(k, w) {
 			z++;
 			var win = $(w.el);
 			win.css({ 'z-index': z, '--frame_z': Math.max(2147483000, z + 3) });
@@ -1461,9 +1483,16 @@ function windowStacksApply() {
 			found++;
 		});
 		if (!found) { return; }
-		// the map runs back to front, so a later pile is the front one
+		// the map runs back to front, so a later pile is the front one. Its
+		// depth is seeded from the z the saver wrote for it (else the z its
+		// restored members wear, else its place in the map): windowTiledFront
+		// sorts piles against free members by that depth, so it must be on
+		// the z scale, not a bare 1..n, or a free associate left over a pile
+		// would come back under it
 		raised++;
-		windowTiledStackTouch[stack] = raised;
+		var saved_z = parseInt(pile.z, 10);
+		var top_z = windowTiledStackTopZ(stack);
+		windowTiledStackTouch[stack] = !isNaN(saved_z) ? saved_z : ((top_z > -Infinity) ? top_z : raised);
 	});
 	// a slow opener (or a window that was closed after the save) can leave a
 	// member out; try again a few times, then let the desk stand

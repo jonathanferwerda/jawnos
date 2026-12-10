@@ -393,6 +393,10 @@ var jawnos_assistant_last = null;
 // live desk raises a free associate through top_level_now instead.
 var jawnos_assistant_top = 990000;
 var jawnos_assistant_click_timer = null;
+// Non-zero while a reload is putting remembered associates back (agents.js):
+// an associate opened in that pass keeps the z its place was saved at instead
+// of being raised over a desk whose windows have not arrived yet.
+var jawnos_assistant_restoring = 0;
 
 // Which panel a bubble, a drop or the taskbar button aims at: the one it was
 // asked from, the last one touched, or the first (the taskbar's own). A spawned
@@ -578,6 +582,13 @@ function jawnosPanelPosSave(key, panel) {
 	if (view === 'left' || view === 'right') { spot.view = view; }
 	var free = panel.attr('free_dimensions');
 	if (free) { spot.free = free; }
+	// The layer rides with the place: a free Guide associate shares the
+	// windows' z order, so its z is what puts it over or under the window it
+	// overlaps. Without it a reload brought the panel back at its spot but at
+	// whatever z the restore happened to hand it, under windows it had been
+	// left on top of. Only an inline z counts, the same rule as the size.
+	var z = parseInt(panel.css('z-index'), 10);
+	if (inline.zIndex && !isNaN(z)) { spot.z = z; }
 	jawnosPanelSpotSet(key, JSON.stringify(spot));
 }
 function jawnosPanelPosRestore(key, panel) {
@@ -587,6 +598,15 @@ function jawnosPanelPosRestore(key, panel) {
 	var s = null;
 	try { s = JSON.parse(raw); } catch (e) { return false; }
 	if (!s || typeof s.left !== 'number' || typeof s.top !== 'number') { return false; }
+	// A Guide associate comes back at the z it was left at, over or under the
+	// same windows. The counter is pulled up to it so the next raise (a
+	// window's or an associate's) lands above it instead of under it. Other
+	// panels keep their own bands and do not move the window counter.
+	if (typeof key == 'string' && key.indexOf('guide:') === 0 && typeof s.z == 'number' && isFinite(s.z)) {
+		panel.css('z-index', s.z);
+		panel.data('restored_z', s.z);
+		if (typeof top_level_now != 'undefined' && s.z > (Number(top_level_now) || 0)) { top_level_now = s.z; }
+	}
 	var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
 	// a panel is held under the same ceiling its drag obeys, so a place saved on a
 	// larger screen cannot put its header behind a top taskbar or the clothesline
@@ -710,13 +730,19 @@ function assistantRaise(panel) {
 	if (typeof top_level_now != 'undefined') {
 		top_level_now = (Number(top_level_now) || 100) + 1;
 		panel.css('z-index', top_level_now);
+		// a press that only raises (no drag or resize after it) still leaves
+		// the new layer in the panel's saved place, so a reload keeps it
+		if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 		return;
 	}
 	panel.css('z-index', ++jawnos_assistant_top);
+	if (typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 }
 
 function assistantOpenPanel(panel) {
 	if (!panel || !panel.length) { return $(); }
+	// only a place restored by this opening may keep its saved z (below)
+	panel.removeData('restored_z');
 	if (!panel.data('greeted')) {
 		panel.data('greeted', 1);
 		// His greeting, in his own voice: composed from the persona the shell
@@ -768,7 +794,16 @@ function assistantOpenPanel(panel) {
 		if (!tiled && typeof jawnosPanelPosSave == 'function') { jawnosPanelPosSave('guide:' + (panel.attr('conversation') || 'assistant'), panel); }
 	}
 	panel.find('.assistant_question').each(function () { assistantGrowInput(this); });
-	assistantRaise(panel);
+	// A reload opening (jawnos_assistant_restoring) keeps the layer it was
+	// left at: raising here would hand it whatever the counter has reached
+	// before the saved windows arrive, and the windows then land over it -
+	// and a tiled associate's raise would bring its whole pile forward over
+	// piles it was left behind. An opening with no saved z (a place saved
+	// before z rode with it) still raises, which also saves a z for the
+	// next reload.
+	var restoring = (typeof jawnos_assistant_restoring != 'undefined' && jawnos_assistant_restoring > 0);
+	var keep_saved_layer = restoring && (panel.data('restored_z') || (typeof windowTiledSlot == 'function' && windowTiledSlot(panel) >= 0));
+	if (!keep_saved_layer) { assistantRaise(panel); }
 	// showing an associate is what the browser remembers: a reload brings this
 	// conversation back, wherever it was opened from (the taskbar, a window's
 	// question mark, a spawned panel). Closing it forgets it again.

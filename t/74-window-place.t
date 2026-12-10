@@ -539,6 +539,26 @@ let z2 = Number(pile[2].style['z-index']);
 eq(z1 > z0 && z2 > z1, true, 'z climbs with the slot, so the foot of the pile is in front');
 eq(focus_calls > 0, true, 'the front title-bar cue follows the pile');
 
+// A member with no slot is a layer at its own z: laying the pile out again
+// (a reload's settle) keeps a free associate over the pile it was left over,
+// and under the pile it was left under, instead of renumbering the pile
+// above it either way.
+ctx.windowTiledStackTouch = {};
+let assoc_desk = desk([
+	{ id: 'window_a', top: 0, left: 0 },
+	{ id: 'window_b', top: 40, left: 50 }
+]);
+assoc_desk[0].style['z-index'] = 400;
+assoc_desk[1].style['z-index'] = 401;
+var assoc_free = new El('assistant_view', { 'data-tile-kind': 'assistant', conversation: 'assistant' }, { 'z-index': 900 });
+dom.push(assoc_free);
+ctx.windowTiledFront();
+eq(Number(assoc_free.style['z-index']) > Number(assoc_desk[1].style['z-index']), true, 'a free associate over a pile stays over it when the pile is laid out again');
+ctx.windowTiledStackTouch = {};
+assoc_free.style['z-index'] = 10;
+ctx.windowTiledFront();
+eq(Number(assoc_free.style['z-index']) < Number(assoc_desk[1].style['z-index']), true, 'and one left under a pile stays under it');
+
 let bumped = desk([
 	{ id: 'window_a', top: 0, left: 0 },
 	{ id: 'window_b', top: 40, left: 50 },

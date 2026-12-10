@@ -381,7 +381,9 @@ $(document).on('wheel', '.wind', function() {
 function windowIsFront(win) {
 	var z = parseInt(win.css('z-index'), 10) || 0;
 	var front = true;
-	$('.wind').each(function() {
+	// a free associate shares the order, so one over the window means the
+	// window is not at the front either
+	$('.wind, .assistant_view').each(function() {
 		if (this !== win[0] && jawnosWindowOnScreen(this) && (parseInt($(this).css('z-index'), 10) || 0) > z) {
 			front = false;
 			return false;
@@ -454,7 +456,9 @@ function topLevelNow(win) {
 
 	if (win.length > 0) {
 		if (win.find('.window_contents')) {
-			$('.wind').each(function(i,v) {
+			// the counter keeps step with the whole band, associates included,
+			// so a press brings the window over the topmost of them too
+			$('.wind, .assistant_view').each(function(i,v) {
 				if ($(v).attr('always_on_top') == 'yes') { return; }
 				var z = numeral($(v).css('z-index')).value();
 				if (z > top_level_now) {

@@ -8,7 +8,9 @@
 #            with the windows, so its z-index orders with theirs instead of a
 #            band above every window. An associate that was open is remembered
 #            by the browser, so a reload brings the same conversation back in
-#            the same place, like a window. An associate opens at a fresh
+#            the same place, like a window - at the same z, over or under the
+#            same windows, whether the raise came from a press or a drag.
+#            An associate opens at a fresh
 #            window's size (480x640), clamps to the glass on a small screen, and
 #            shares the press order: a press raises it over the other panels. Its composer grows to five wrapped lines and then
 #            scrolls, and the log above follows the grown row.
@@ -51,6 +53,30 @@ like($manager, qr/var limit = \(typeof panelTopLimit == 'function'\) \? panelTop
 	'the panel place is held under the clothesline ceiling');
 like($manager, qr/var top = Math\.max\(limit, Math\.min\(s\.top, \$\(window\)\.height\(\) - h - bar\)\);/,
 	'a saved spot never puts the header behind a top taskbar or the clothesline');
+
+# --- the spot keeps the layer, and a reload puts it back ---------------------
+like($manager, qr/if \(inline\.zIndex && !isNaN\(z\)\) \{ spot\.z = z; \}/,
+	'the inline z of the panel rides with its saved place');
+like($manager, qr/key\.indexOf\('guide:'\) === 0 && typeof s\.z == 'number'/,
+	'only the saved z of a Guide associate is laid back on the panel');
+like($manager, qr/panel\.css\('z-index', s\.z\);/,
+	'a restored associate wears the z it was left at');
+like($manager, qr/if \(typeof top_level_now != 'undefined' && s\.z > \(Number\(top_level_now\) \|\| 0\)\) \{ top_level_now = s\.z; \}/,
+	'the raise counter is pulled up to the restored z, so the next raise lands over it');
+like($manager, qr/panel\.data\('restored_z', s\.z\);/,
+	'the restore marks the panel so its opening keeps that z');
+like($manager, qr/panel\.css\('z-index', top_level_now\);[\s\S]{0,400}jawnosPanelPosSave\('guide:' \+ \(panel\.attr\('conversation'\)/,
+	'a raise saves the new layer at once, so a press alone (no drag) still leaves it saved');
+like($manager, qr/panel\.removeData\('restored_z'\);/,
+	'an opening clears the mark, so only a place restored by that opening keeps its z');
+like($manager, qr/var keep_saved_layer = restoring && \(panel\.data\('restored_z'\) \|\| \(typeof windowTiledSlot == 'function' && windowTiledSlot\(panel\) >= 0\)\);/,
+	'a reload opening keeps its saved layer, free or tiled');
+like($manager, qr/if \(!keep_saved_layer\) \{ assistantRaise\(panel\); \}/,
+	'a reload opening is not raised over a desk whose windows have not arrived yet');
+like($agents, qr/jawnos_assistant_restoring \+= 1;/,
+	'the reload restore marks the pass it puts remembered panels back in');
+like($help, qr/a reload puts it back in that same order/,
+	'the agents topic says a reload keeps the front-to-back order');
 
 # --- a panel opened from the taskbar keeps its header in reach ---------------
 like($manager, qr/function assistantOpenPanel\(panel\)/, 'the associate opener exists');

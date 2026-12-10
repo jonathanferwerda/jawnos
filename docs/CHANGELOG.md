@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5077 - guide: keep an associate's z-index over its windows across a reload
 - v0.1.5076 - persona: a model tone read and a nightly audit cadence
 - v0.1.5075 - stage: namespace one-press setup remotes by brand
 - v0.1.5074 - engines: clear the flagged leftovers
