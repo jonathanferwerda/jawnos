@@ -719,21 +719,24 @@ stamp so forgetting a summary cannot be undone by cache. Today shows the
 summary under *What the Guide learned from your journal* with a forget button.
 The raw entry is never copied into the profile and never enters a prompt.
 
-**Built (phase 2: venting, then both deterministic adapters).** Two more
+**Built (phase 2: venting, then the deterministic adapters).** More
 remembered ticks beside the journal tick, each its own opt-in, read the house
 records deterministically (no model): *appointments and how long they ran*
 summarises the last 30 days of sessions by app, longest session and usual
 start daypart; *budget, buys and store sales* summarises the ledger's money
 out and in, biggest outflows and largest single outflow, plus till sales
-(`type=sale` appointments: count, total, items). `handbook_house_facts_*`
+(`type=sale` appointments: count, total, items); *communication metadata*
+summarises the same month of email, texts and calls by person — how often,
+by which road, and the most recent contact — from the appointment rows the
+Mail, Chat and Phone apps write, never a message's words. `handbook_house_facts_*`
 (Manager Part26) produces the bounded lines, cached six-hourly inside the
 same sealed profile under `house`, shown on Today, and forgotten with it.
 The profile block builder reads a section only while its tick is on, the
 padlock is open, the speaker is the principal, and the question is about
-time or money — reverting a tick stops the read at once even though cached
-lines remain in store. Sorting across adapters is still plain bounded lines,
-not datalog rules yet; the datalog fact store below remains the design for
-when the family grows past a handful of sections.
+time, money or communication — reverting a tick stops the read at once even
+though cached lines remain in store. Sorting across adapters is still plain
+bounded lines, not datalog rules yet; the datalog fact store below remains
+the design for when the family grows past a handful of sections.
 
 **The long haul.** The journal is the first of a family of input adapters, one
 per kind of input the person gives the house: where they are (place fixes and
@@ -751,12 +754,12 @@ stuffing raw records into prompts. These gates carry to every adapter:
 per-source opt-in, remembered; house padlock; principal only; relevance at
 the prompt; and a visible, per-source forget. The grounding line (clock,
 place, next appointment, steps) is the seed of the deterministic adapters.
-Appointment/duration and ledger/store adapters are built (phase 2 above).
-Next by privacy risk: communication metadata (who and how often, never
-content beyond an opted-in source), then the agents' own turn ledgers, then
-any further free-text source through the journal's bounded-extraction shape
-(with its venting rule). Place beyond the grounding seed can join the
-deterministic family whenever its read is bounded the same way.
+Appointment/duration, ledger/store and communication-metadata adapters are
+built (phase 2 above).
+Next by privacy risk: the agents' own turn ledgers, then any further
+free-text source through the journal's bounded-extraction shape (with its
+venting rule). Place beyond the grounding seed can join the deterministic
+family whenever its read is bounded the same way.
 
 ## Open questions
 

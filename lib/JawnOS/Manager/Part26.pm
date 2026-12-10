@@ -787,12 +787,14 @@ sub handbook_journal_learn {
 }
 
 # --- deterministic house adapters -------------------------------------------
-# Two model-free readers over house records, each behind its own remembered
+# Three model-free readers over house records, each behind its own remembered
 # opt-in tick (Handbook) and the same padlock/principal/relevance doors as the
-# journal profile: appointments and how long they ran, and the budget (money
-# out/in, biggest outflows) with store sales. Each returns a few bounded
-# plain lines over the last 30 days; the cache in the profile keeps a Guide
-# turn from re-aggregating the month, refreshed at most every six hours.
+# journal profile: appointments and how long they ran, the budget (money
+# out/in, biggest outflows) with store sales, and communication metadata (who
+# the house wrote to or heard from, how often, by email, text or call). Each
+# returns a few bounded plain lines over the last 30 days; the cache in the
+# profile keeps a Guide turn from re-aggregating the month, refreshed at most
+# every six hours.
 
 sub handbook_house_learn_enabled {
 	my ($setting) = @_;
@@ -917,6 +919,96 @@ sub handbook_house_facts_money {
 	return \@lines;
 }
 
+# Communication is metadata only: which people the house wrote to or heard
+# from, how often and by which road (email, text, call). The rows are the same
+# appointment records the Mail, Chat and Phone apps write, read for their app,
+# type and time - a body, subject or sealed note is never selected.
+sub handbook_house_facts_communication {
+	my $now = eval { &subs::rightNow() } || 0;
+	return [] unless $now;
+	my $from = $now - 30 * 86_400_000;
+	my $rows = eval {
+		&subs::db_query(
+			"select app,type,subtype,account,duration,timestamp,data from appointments"
+				. " where (type in ('email','sms') or subtype = 'phone')"
+				. ' and cast(timestamp as integer) >= ? and cast(timestamp as integer) < ?'
+				. ' order by cast(timestamp as integer) limit 5000',
+			$from, $now + 86_400_000,
+		)->hashes;
+	} || [];
+	my (%email, %text, %call);
+	my ($email_total, $text_total, $call_total, $answered, $missed, $talk_ms) = (0, 0, 0, 0, 0, 0);
+	my ($last_ts, $last_who, $last_road) = (0, '', '');
+	foreach my $row (@{$rows}) {
+		my $type = $row->{'type'} || '';
+		my $subtype = $row->{'subtype'} || '';
+		my $road;
+		my $label = $journal_profile_clean->(&subs::format_name($row->{'app'} || ''), 60);
+		if ($type eq 'email') {
+			$road = 'email';
+		}
+		elsif ($type eq 'sms') {
+			$road = 'text';
+		}
+		elsif ($subtype eq 'phone') {
+			$road = 'call';
+			# A blocked number never rang: the desk files the refusal as a
+			# cancelled appointment, and it is not a call to count. An open
+			# (still ringing) call is not finished either.
+			my $data = eval { decode_json($row->{'data'} || '') } || {};
+			next if ref $data eq 'HASH' && $data->{'blocked'};
+			next unless $type eq 'stop' || $type eq 'cancel';
+			$label = $journal_profile_clean->($row->{'account'} || '', 60)
+				if !length($label) || lc($label) eq 'phone';
+		}
+		else { next; }
+		$label = 'a number' unless length $label;
+		if ($road eq 'email') { $email{$label}++; $email_total++; }
+		elsif ($road eq 'text') { $text{$label}++; $text_total++; }
+		else {
+			$call{$label}++;
+			$call_total++;
+			if ($type eq 'stop') {
+				$answered++;
+				$talk_ms += abs($row->{'duration'} || 0);
+			}
+			else { $missed++; }
+		}
+		my $ts = 0 + ($row->{'timestamp'} || 0);
+		if ($ts > $last_ts) { $last_ts = $ts; $last_who = $label; $last_road = $road; }
+	}
+	my $top = sub {
+		my ($counts) = @_;
+		my @top = sort { $counts->{$b} <=> $counts->{$a} || $a cmp $b } keys %{$counts};
+		@top = @top[0 .. 2] if scalar @top > 3;
+		return join(', ', map { $_ . ' (' . $counts->{$_} . ')' } @top);
+	};
+	my @lines;
+	my $people = sub { my ($n) = @_; return $n == 1 ? '1 person' : "$n people"; };
+	if ($email_total) {
+		push @lines, sprintf('In the last 30 days they exchanged %d email%s with %s.',
+			$email_total, ($email_total == 1 ? '' : 's'), $people->(scalar keys %email));
+		push @lines, 'Most email with ' . $top->(\%email) . '.';
+	}
+	if ($text_total) {
+		push @lines, sprintf('They exchanged %d text%s with %s.',
+			$text_total, ($text_total == 1 ? '' : 's'), $people->(scalar keys %text));
+		push @lines, 'Most texts with ' . $top->(\%text) . '.';
+	}
+	if ($call_total) {
+		my $talk = $talk_ms >= 60_000 ? ', ' . &subs::duration_sayer(int($talk_ms / 1000)) . ' talking' : '';
+		push @lines, sprintf('They made or took %d call%s (%d answered, %d missed%s).',
+			$call_total, ($call_total == 1 ? '' : 's'), $answered, $missed, $talk);
+		push @lines, 'Most calls with ' . $top->(\%call) . '.';
+	}
+	if ($last_ts && length $last_who) {
+		my $when = eval { POSIX::strftime('%Y-%m-%d', localtime(int($last_ts / 1000))) } || '';
+		my $road = $last_road eq 'email' ? 'an email' : "a $last_road";
+		push @lines, 'The most recent contact was ' . $road . ' with ' . $last_who . (length $when ? ' on ' . $when : '') . '.';
+	}
+	return \@lines;
+}
+
 # Refresh whichever house sections are opted in and stale (six hours), inside
 # the same sealed profile as the journal summary, and return the profile.
 # A section whose tick has been turned off keeps its cached lines in store
@@ -927,8 +1019,9 @@ sub handbook_house_facts_refresh {
 	my $now = eval { &subs::rightNow() } || 0;
 	my $changed = 0;
 	foreach my $section (
-		[ appointments => 'guide_learn_appointments', \&handbook_house_facts_appointments ],
-		[ money        => 'guide_learn_money',        \&handbook_house_facts_money ],
+		[ appointments  => 'guide_learn_appointments',  \&handbook_house_facts_appointments ],
+		[ money         => 'guide_learn_money',         \&handbook_house_facts_money ],
+		[ communication => 'guide_learn_communication', \&handbook_house_facts_communication ],
 	) {
 		my ($key, $setting, $build) = @{$section};
 		next unless &handbook_house_learn_enabled($setting);
@@ -949,9 +1042,9 @@ sub handbook_house_facts_refresh {
 # (the house padlock open, the principal speaking); this builder holds the
 # relevance door: a feeling line only for a feelings question and only while
 # it is fresh (seven days), stated facts only for a who-they-are question,
-# and the deterministic house lines only for time or money questions with
-# their own tick on. A venting feeling is marked as such: mood in the
-# moment, never the person's settled view.
+# and the deterministic house lines only for time, money or communication
+# questions with their own tick on. A venting feeling is marked as such: mood
+# in the moment, never the person's settled view.
 sub handbook_journal_profile_block {
 	my ($question, $allow) = @_;
 	return '' unless $allow;
@@ -961,7 +1054,8 @@ sub handbook_journal_profile_block {
 	my $time_turn = $question =~ /\b(?:my (?:day|week|schedule|habits?|routine|time)|what do i do|how do i spend|spend my time|usually|normally|routine|hours?\b.*(?:spend|at|on)|busy)\b/i ? 1 : 0;
 	$time_turn = 1 if $question =~ /\b(?:appointments?|sessions?|how long)\b/i;
 	my $money_turn = $question =~ /\b(?:spend\w*|budget|buy|bought|money|cost|paid|bills?|income|earn\w*|sell|sold|sales|store|expensive|cheap|price)\b/i ? 1 : 0;
-	return '' unless $feeling_turn || $identity_turn || $time_turn || $money_turn;
+	my $comms_turn = $question =~ /\b(?:who (?:have|did|do) i (?:talk|text|email|call|message|speak|contact|hear)|talk(?:ed|ing)? (?:to|with)|speak(?:ing)? (?:to|with)|contact(?:ed)?|communicat\w*|(?:texts?|emails?|calls?|messages?)|hear from|reach(?:ed)? out|keep in touch)\b/i ? 1 : 0;
+	return '' unless $feeling_turn || $identity_turn || $time_turn || $money_turn || $comms_turn;
 	my $now = eval { &subs::rightNow() } || 0;
 	my $day_of = sub {
 		my ($ts) = @_;
@@ -1000,7 +1094,8 @@ sub handbook_journal_profile_block {
 	}
 	my $want_appointments = ($time_turn && &handbook_house_learn_enabled('guide_learn_appointments')) ? 1 : 0;
 	my $want_money = ($money_turn && &handbook_house_learn_enabled('guide_learn_money')) ? 1 : 0;
-	if ($want_appointments || $want_money) {
+	my $want_comms = ($comms_turn && &handbook_house_learn_enabled('guide_learn_communication')) ? 1 : 0;
+	if ($want_appointments || $want_money || $want_comms) {
 		my $house = eval { &handbook_house_facts_refresh() } || $profile;
 		my @lines;
 		if ($want_appointments && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'appointments'} eq 'HASH') {
@@ -1011,6 +1106,12 @@ sub handbook_journal_profile_block {
 		}
 		if ($want_money && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'money'} eq 'HASH') {
 			foreach my $line (@{ $house->{'house'}->{'money'}->{'lines'} || []}) {
+				my $clean = $journal_profile_clean->($line, 300);
+				push @lines, $clean if length $clean;
+			}
+		}
+		if ($want_comms && ref $house eq 'HASH' && ref $house->{'house'} eq 'HASH' && ref $house->{'house'}->{'communication'} eq 'HASH') {
+			foreach my $line (@{ $house->{'house'}->{'communication'}->{'lines'} || []}) {
 				my $clean = $journal_profile_clean->($line, 300);
 				push @lines, $clean if length $clean;
 			}

@@ -1,9 +1,10 @@
 # tests-for: lib/JawnOS/Manager/Part26.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm templates/handbook/today.html.ep public/js/manager/manager/08_handbook.js public/css/manager.css perl/help/topics_configure.pl
 # covers:    phase 2 of the Guide learning from the journal and house records:
 #            a venting entry counts as feeling only (no facts from a rant),
-#            and the two deterministic adapters - appointments/durations and
-#            budget/store aggregates - behind their own opt-in ticks, the
-#            padlock/principal doors, and time/money relevance at the prompt.
+#            and the deterministic adapters - appointments/durations,
+#            budget/store aggregates, and communication metadata (who, how
+#            often, by which road, never a body) - behind their own opt-in
+#            ticks, the padlock/principal doors, and per-question relevance.
 
 use strict;
 use warnings;
@@ -31,6 +32,7 @@ require(root() . '/lib/JawnOS/Manager/Part26.pm');
 
 ok(Manager->can('handbook_house_facts_appointments'), 'the appointments adapter is loaded from Part26');
 ok(Manager->can('handbook_house_facts_money'), 'the budget/store adapter is loaded from Part26');
+ok(Manager->can('handbook_house_facts_communication'), 'the communication adapter is loaded from Part26');
 
 my $NOW = 1_800_000_000_000;
 local $subs::device = 'house-facts-test';
@@ -135,6 +137,54 @@ subtest 'house lines reach the Guide only ticked-on, relevant, and current' => s
 	is(Manager::handbook_journal_profile_block('how do I spend my time?', 1), '', 'unticking stops the read at once, cache notwithstanding');
 };
 
+subtest 'the communication adapter counts who, how often and by which road' => sub {
+	local *subs::rightNow = sub { $NOW };
+	# Seeded after the earlier subtests, so the time adapter's session count
+	# above is untouched. The sealed notes stand for message bodies: the
+	# adapter must never read them.
+	my $seed_comm = sub {
+		my ($app, $type, $subtype, $account, $ts, $duration, $data) = @_;
+		subs::db_insert('appointments', {
+			app => $app, type => $type, subtype => $subtype, account => $account,
+			timestamp => "$ts", duration => "$duration",
+			data => $data ? encode_json($data) : undef,
+			notes => 'SEALED-SECRET-BODY',
+			uuid => 'seed-comm-' . $app . '-' . $type . '-' . $ts,
+			device => 'house-facts-test',
+		});
+	};
+	$seed_comm->('email_test',   'email',  '',      '',           $at->(2),   2000,   undef);
+	$seed_comm->('email_test',   'email',  '',      '',           $at->(6),   2000,   undef);
+	$seed_comm->('email_tester', 'sms',    '',      '',           $at->(0.5), 5000,   undef);
+	$seed_comm->('email_tester', 'sms',    '',      '',           $at->(3),   5000,   undef);
+	$seed_comm->('email_tester', 'sms',    '',      '',           $at->(7),   5000,   undef);
+	$seed_comm->('testing',      'stop',   'phone', '5199188319', $at->(1),   120000, { direction => 'incoming' });
+	$seed_comm->('testing',      'stop',   'phone', '5199188319', $at->(5),   60000,  { direction => 'outgoing' });
+	$seed_comm->('testing',      'cancel', 'phone', '5199188319', $at->(4),   0,      { direction => 'incoming' });
+	$seed_comm->('testing',      'cancel', 'phone', '5199188319', $at->(2),   0,      { direction => 'incoming', blocked => 'yes' });
+	$seed_comm->('testing',      'start',  'phone', '5199188319', $at->(0),   0,      { direction => 'incoming', live => 1 });
+
+	my $lines = Manager::handbook_house_facts_communication();
+	my $text = join("\n", @{$lines});
+	like($text, qr/exchanged 2 emails with 1 person/, 'email is counted per person');
+	like($text, qr/exchanged 3 texts with 1 person/, 'texts are counted per person');
+	like($text, qr/made or took 3 calls \(2 answered, 1 missed, 3m talking\)/, 'calls split answered and missed, with talk time');
+	like($text, qr/Most calls with Testing \(3\)/, 'the person is named from the contact app');
+	like($text, qr/most recent contact was a text with Email Tester/, 'the latest contact names the road and the person');
+	unlike($text, qr/SEALED-SECRET-BODY/, 'no message body is ever read');
+	unlike($text, qr/made or took 4 calls/, 'a blocked call is not counted');
+
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	is(Manager::handbook_journal_profile_block('who have I been talking to?', 1), '', 'communication tick off: no lines');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_communication', value => 'on' });
+	my $block = Manager::handbook_journal_profile_block('who have I been talking to?', 1);
+	like($block, qr/Email Test/i, 'tick on: the lines reach a communication question');
+	like($block, qr/Most calls with Testing/, 'with the call half too');
+	is(Manager::handbook_journal_profile_block('what did I spend this month?', 1), '', 'a money question does not read communication');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_communication', value => 'off' });
+	is(Manager::handbook_journal_profile_block('who have I been talking to?', 1), '', 'unticking stops the read at once');
+};
+
 subtest 'a venting entry is feeling evidence only, never identity facts' => sub {
 	local *subs::rightNow = sub { $NOW };
 	local *subs::ai_role_thinking_effective = sub { 0 };
@@ -173,19 +223,23 @@ subtest 'the ticks, script and topic are wired together' => sub {
 	my $template = read_file("$root/templates/handbook/today.html.ep");
 	like($template, qr/id="handbook_today_learn_appointments"/, 'the appointments tick is on the Journal card');
 	like($template, qr/id="handbook_today_learn_money"/, 'the budget tick is beside it');
+	like($template, qr/id="handbook_today_learn_communication"/, 'and the communication tick');
 	like($template, qr/\$t->\{'journal_learn_appointments'\}/, 'and each starts from its remembered tick');
 
 	my $js = read_file("$root/public/js/manager/manager/08_handbook.js");
 	like($js, qr#url: '/manager/setting_setter'#, 'ticking a household read posts through the settings route');
 	like($js, qr/guide_learn_appointments/, 'with the appointments setting');
 	like($js, qr/guide_learn_money/, 'and the budget setting');
+	like($js, qr/guide_learn_communication/, 'and the communication setting');
 
 	my $part27 = read_file("$root/lib/JawnOS/Manager/Part27.pm");
 	like($part27, qr/journal_learn_appointments => /, 'Today carries the appointments tick');
 	like($part27, qr/journal_learn_money => /, 'and the budget tick');
+	like($part27, qr/journal_learn_communication => /, 'and the communication tick');
 
 	my $topic = read_file("$root/perl/help/topics_configure.pl");
 	like($topic, qr/Let the Guide read your appointments and how long they ran/, 'the Handbook topic names the read');
+	like($topic, qr/Let the Guide read who you talk with and how often/, 'and the communication read');
 	like($topic, qr/mood in the moment, not your settled view/, 'and says how venting is read');
 };
 

@@ -487,6 +487,7 @@ sub handbook_journal_profile_forget;
 sub handbook_journal_profile_load;
 sub handbook_journal_profile_save;
 sub handbook_house_facts_appointments;
+sub handbook_house_facts_communication;
 sub handbook_house_facts_money;
 sub handbook_house_facts_refresh;
 sub handbook_house_learn_enabled;

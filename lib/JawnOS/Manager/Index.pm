@@ -265,6 +265,7 @@ our %SUB = (
 	'handbook_journal_profile_load'          => 'JawnOS/Manager/Part26.pm',
 	'handbook_journal_profile_save'          => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_appointments'      => 'JawnOS/Manager/Part26.pm',
+	'handbook_house_facts_communication'     => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_money'             => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_refresh'           => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_learn_enabled'           => 'JawnOS/Manager/Part26.pm',

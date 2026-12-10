@@ -489,6 +489,10 @@ $(document).on('change', '#handbook_today_learn_money', function() {
 	handbookHouseLearnToggle('guide_learn_money', $(this).is(':checked'));
 });
 
+$(document).on('change', '#handbook_today_learn_communication', function() {
+	handbookHouseLearnToggle('guide_learn_communication', $(this).is(':checked'));
+});
+
 $(document).on('click', '#handbook_today_journal_forget', function() {
 	var day = $('#handbook_today_date').val() || 'today';
 	$.ajax({
