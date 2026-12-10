@@ -148,22 +148,23 @@ eq(sandbox.thejawnOutfitForDay(11), 'cowboy_hat', 'day 11 is the cowboy hat');
 eq(sandbox.thejawnOutfitForDay(12), 'plain', 'day 12 wraps to plain');
 check(sandbox.THEJAWN_OUTFIT_ACCESSORIES.suit.indexOf('tie') >= 0, 'the suit wears a tie');
 
-/* the greeting is composed from the persona record */
+/* the greeting is short and conversational, never a statement about him */
 function greet(state) { return sandbox.thejawnGreetingLine(state); }
 var agenda = ['Sorting the pantry.', 'Reading the week.'];
 eq(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0, mood: 'calm' }),
-	'Morning — Jawn here. Sorting the pantry. Drag my button onto a picture or a control and I will look at it with you.',
+	'Morning! Sorting the pantry.',
 	'day seed 0 takes the first agenda line');
 eq(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 1, mood: 'calm' }),
-	'Morning — Jawn here. Reading the week. Drag my button onto a picture or a control and I will look at it with you.',
+	'Morning! Reading the week.',
 	'day seed 1 rotates the agenda');
-check(greet({ name: 'Jawn', agenda: agenda, hour: 14, daySeed: 0 }).indexOf('Jawn here.') === 0, 'afternoon opens plain');
-check(greet({ name: 'Jawn', agenda: agenda, hour: 20, daySeed: 0 }).indexOf('Evening — Jawn here.') === 0, 'evening opens as evening');
-check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0, mood: 'tired' }).indexOf('Jawn here.') === 0, 'a tired mood opens plainly, with no special opener (slice 10)');
-check(greet({ name: 'Juno', selfDescription: 'i keep the house in order', hour: 9, daySeed: 0 }).indexOf('Morning — Juno here. I keep the house in order. Drag') === 0, 'no agenda falls back to the self line, capitalised and named');
+check(greet({ name: 'Jawn', agenda: agenda, hour: 14, daySeed: 0 }).indexOf('Hey there.') === 0, 'afternoon opens with a relaxed hello');
+check(greet({ name: 'Jawn', agenda: agenda, hour: 20, daySeed: 0 }).indexOf('Evening!') === 0, 'evening opens as evening');
+check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0, mood: 'tired' }).indexOf('Hey.') === 0, 'a tired mood opens plainly');
+check(greet({ name: 'Juno', selfDescription: 'i keep the house in order', hour: 9, daySeed: 0 }) === 'Morning!', 'no agenda does not fall back to a statement about what he is');
 var bare = greet({ hour: 9, daySeed: 3 });
-check(bare.indexOf('undefined') < 0 && bare.indexOf('Jawn here.') >= 0, 'an empty persona still greets as Jawn, never undefined');
-check(greet({ name: 'Jawn', agenda: ['no ending'], hour: 9, daySeed: 0 }).indexOf('No ending. Drag') >= 0, 'a doing line without a stop gains one');
+check(bare === 'Morning!', 'an empty persona still greets conversationally, never undefined');
+check(greet({ name: 'Jawn', agenda: ['no ending'], hour: 9, daySeed: 0 }) === 'Morning! No ending.', 'a doing line without a stop gains one');
+check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0 }).indexOf('Drag') < 0, 'the old drag instruction is gone');
 check(sandbox.thejawnDayIndex(new Date(Date.UTC(2026, 11, 10))) === Math.floor(Date.UTC(2026, 11, 10) / 86400000), 'the day index is the UTC calendar day');
 
 if (bad.length) { console.log(bad.join('\n')); process.exit(1); }

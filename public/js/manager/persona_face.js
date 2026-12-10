@@ -27,6 +27,14 @@ var THEJAWN_FACE_DEFAULTS = {
 	colorTemperature: 0,
 	browRaise: 0.1,
 	lidDroop: 0.1,
+	arms: 0,
+	sway: 0,
+	lie: 0,
+	wink: 0,
+	browFurrow: 0,
+	eyeNarrow: 0,
+	act: '',
+	actPhase: 0,
 	outfit: 'doctor',
 	accessories: []
 };
@@ -42,13 +50,13 @@ var THEJAWN_FACE_PRESETS = {
 		valence: 0.55, arousal: 0.45, openness: 0.85, attention: 0.85,
 		posture: 0.4, tilt: 6, mouthAperture: 0.32, mouthCurve: 0.15,
 		gaze: { x: 0.45, y: -0.35 }, pupil: 1.15, colorTemperature: 0.10,
-		browRaise: 0.55, lidDroop: 0.00
+		browRaise: 0.55, lidDroop: 0.00, arms: 0.90
 	},
 	pleased: {
 		valence: 0.90, arousal: 0.45, openness: 0.70, attention: 0.60,
 		posture: 0.2, tilt: 3, mouthAperture: 0.40, mouthCurve: 0.85,
 		gaze: { x: 0.10, y: -0.05 }, pupil: 1.05, colorTemperature: 0.30,
-		browRaise: 0.30, lidDroop: 0.00
+		browRaise: 0.30, lidDroop: 0.00, arms: 0.50
 	},
 	tired: {
 		valence: -0.15, arousal: 0.05, openness: 0.30, attention: 0.20,
@@ -72,7 +80,7 @@ var THEJAWN_FACE_PRESETS = {
 		valence: 0.85, arousal: 0.75, openness: 0.90, attention: 0.70,
 		posture: 0.5, tilt: 9, mouthAperture: 0.50, mouthCurve: 0.95,
 		gaze: { x: 0.55, y: -0.20 }, pupil: 1.20, colorTemperature: 0.35,
-		browRaise: 0.45, lidDroop: 0.00
+		browRaise: 0.45, lidDroop: 0.00, arms: 0.80
 	},
 	guarded: {
 		valence: -0.35, arousal: 0.50, openness: 0.15, attention: 0.75,
@@ -81,10 +89,10 @@ var THEJAWN_FACE_PRESETS = {
 		browRaise: 0.00, lidDroop: 0.15
 	},
 	annoyed: {
-		valence: -0.55, arousal: 0.65, openness: 0.20, attention: 0.95,
-		posture: -0.1, tilt: -4, mouthAperture: 0.10, mouthCurve: -0.75,
-		gaze: { x: 0.0, y: 0.0 }, pupil: 0.75, colorTemperature: -0.20,
-		browRaise: 0.00, lidDroop: 0.00
+		valence: -0.70, arousal: 0.70, openness: 0.15, attention: 0.95,
+		posture: -0.05, tilt: -3, mouthAperture: 0.16, mouthCurve: -1.00,
+		gaze: { x: 0.0, y: 0.0 }, pupil: 0.80, colorTemperature: -0.25,
+		browRaise: 0.90, lidDroop: 0.00, browFurrow: 0.90, eyeNarrow: 0.40
 	}
 };
 
@@ -195,9 +203,36 @@ function thejawnFaceBlink(t, mood) {
 	return 0;
 }
 
+/* The idle repertoire. He is not a looping animation: every so often he does
+   something to himself — looks around, stretches, yawns, winks, dances, lies
+   down — and then goes back to breathing. The schedule is deterministic: each
+   26-second slot plays one act for 3.5 seconds, and the slot number walks the
+   list. No Math.random, so a test can find every act at a known t. */
+var THEJAWN_FACE_ACTS = ['look', 'stretch', 'yawn', 'wink', 'dance', 'lay'];
+var THEJAWN_FACE_ACT_SLOT = 26;
+var THEJAWN_FACE_ACT_START = 7;
+var THEJAWN_FACE_ACT_LENGTH = 3.5;
+
+function thejawnFaceActAt(t, mood) {
+	var seconds = Number(t);
+	if (!isFinite(seconds) || seconds < 0) { return null; }
+	var slot = Math.floor(seconds / THEJAWN_FACE_ACT_SLOT);
+	var into = seconds - slot * THEJAWN_FACE_ACT_SLOT;
+	if (into < THEJAWN_FACE_ACT_START) { return null; }
+	var phase = (into - THEJAWN_FACE_ACT_START) / THEJAWN_FACE_ACT_LENGTH;
+	if (phase > 1) { return null; }
+	var offset = thejawnFaceHash(thejawnFaceMoodName(mood)) % THEJAWN_FACE_ACTS.length;
+	return {
+		name: THEJAWN_FACE_ACTS[(slot + offset) % THEJAWN_FACE_ACTS.length],
+		phase: phase,
+		dir: (slot % 2) ? 1 : -1
+	};
+}
+
 /* Pure: mood + seconds + opts -> every parameter the rig reads.
    opts.reducedMotion keeps the mood but removes the bob, blink and gaze drift,
-   so the same call at any t returns the same still face. */
+   so the same call at any t returns the same still face. opts.attentive stops the
+   idle acts (he is being used), and opts.act/actPhase force one for a caller. */
 function thejawnFaceState(mood, t, opts) {
 	opts = opts || {};
 	var seconds = (typeof t === 'number' && isFinite(t)) ? t : 0;
@@ -213,30 +248,118 @@ function thejawnFaceState(mood, t, opts) {
 	params.breath = breath;
 	params.blink = blink;
 	params.bob = params.posture + (reduced ? 0 : breath * 1.2);
+	/* A host's own gaze target (the pointer) replaces the preset's, but the idle
+	   drift and any act's glance still ride on top of it. */
+	var baseGaze = opts.gazeBase || opts.gaze || params.gaze;
 	params.gaze = {
-		x: thejawnFaceClamp(params.gaze.x + driftX, -1, 1),
-		y: thejawnFaceClamp(params.gaze.y + driftY, -1, 1)
+		x: thejawnFaceClamp(baseGaze.x + driftX, -1, 1),
+		y: thejawnFaceClamp(baseGaze.y + driftY, -1, 1)
 	};
+
+	var act = null;
+	if (!reduced && !opts.attentive) {
+		if (typeof opts.act === 'string' && opts.act) {
+			act = { name: opts.act, phase: thejawnFaceClamp(opts.actPhase, 0, 1), dir: 1 };
+		} else if (opts.act !== false) {
+			act = thejawnFaceActAt(seconds, params.mood);
+		}
+	}
+	if (act) {
+		var phase = thejawnFaceClamp(act.phase, 0, 1);
+		var arc = Math.sin(Math.PI * phase);
+		var dir = act.dir < 0 ? -1 : 1;
+		if (act.name === 'look') {
+			params.gaze.x = thejawnFaceClamp(params.gaze.x + dir * 0.62 * arc, -1, 1);
+			params.gaze.y = thejawnFaceClamp(params.gaze.y - 0.22 * arc, -1, 1);
+		} else if (act.name === 'stretch') {
+			params.arms = Math.max(params.arms, arc);
+			params.bob -= 5.5 * arc;
+			params.tilt += dir * 2 * arc;
+			params.mouthAperture = Math.max(params.mouthAperture, 0.10 + 0.12 * arc);
+		} else if (act.name === 'yawn') {
+			params.mouthAperture = Math.max(params.mouthAperture, 0.22 + 0.62 * arc);
+			params.lidDroop = Math.max(params.lidDroop, 0.28 + 0.50 * arc);
+			params.tilt -= 4 * arc;
+			params.gaze.y = thejawnFaceClamp(params.gaze.y - 0.28 * arc, -1, 1);
+			params.arms = Math.max(params.arms, 0.70 * arc);
+		} else if (act.name === 'wink') {
+			params.wink = arc > 0.25 ? (dir > 0 ? 2 : 1) : 0;
+			params.mouthCurve = Math.max(params.mouthCurve, 0.55 + 0.30 * arc);
+			params.tilt += dir * 3 * arc;
+			params.arms = Math.max(params.arms, 0.35 * arc);
+		} else if (act.name === 'dance') {
+			var beat = Math.sin(2 * Math.PI * 3 * phase);
+			params.sway = 8 * beat * arc;
+			params.bob += 2.5 * Math.abs(beat) * arc;
+			params.tilt += 2.5 * beat * arc;
+			params.mouthCurve = Math.max(params.mouthCurve, 0.70);
+			params.mouthAperture = Math.max(params.mouthAperture, 0.25);
+			params.arms = Math.max(params.arms, 0.55 * arc);
+		} else if (act.name === 'lay') {
+			params.lie = arc;
+			params.lidDroop = Math.max(params.lidDroop, 0.55 * arc);
+			params.gaze.y = thejawnFaceClamp(params.gaze.y + 0.22 * arc, -1, 1);
+			params.arms = Math.max(params.arms, 0.25 * arc);
+		}
+	}
+
 	params.mouthAperture = thejawnFaceClamp(params.mouthAperture, 0, 1);
 	params.mouthCurve = thejawnFaceClamp(params.mouthCurve, -1, 1);
 	params.lidDroop = thejawnFaceClamp(params.lidDroop, 0, 1);
 	params.browRaise = thejawnFaceClamp(params.browRaise, 0, 1);
+	params.arms = thejawnFaceClamp(params.arms, 0, 1);
+	params.sway = thejawnFaceClamp(params.sway, -20, 20);
+	params.lie = thejawnFaceClamp(params.lie, 0, 1);
+	params.wink = params.wink === 1 || params.wink === 2 ? params.wink : 0;
+	params.browFurrow = thejawnFaceClamp(params.browFurrow, 0, 1);
+	params.eyeNarrow = thejawnFaceClamp(params.eyeNarrow, 0, 1);
+	params.act = act ? act.name : '';
+	params.actPhase = act ? thejawnFaceClamp(act.phase, 0, 1) : 0;
 	params.reducedMotion = reduced;
 	return params;
 }
 
-/* The counter: a lens whose width and height come from the aperture and whose
-   centre line bows with the curve. Positive curve is a smile (the opening bows
-   down between the corners), negative a frown. */
+/* A smooth 0..1 ease, so a mood change settles instead of snapping. */
+function thejawnFaceSmooth(k) {
+	k = thejawnFaceClamp(k, 0, 1);
+	return k * k * (3 - 2 * k);
+}
+
+/* Blend two complete parameter sets. Numbers interpolate, the gaze pairs
+   interpolate component-wise, and everything categorical (mood, outfit,
+   accessories, act) comes from `to` so the destination always wins. */
+function thejawnFaceBlend(from, to, k) {
+	if (!from || !to) { return to; }
+	var t = thejawnFaceClamp(k, 0, 1);
+	var out = {};
+	for (var key in to) {
+		if (!Object.prototype.hasOwnProperty.call(to, key)) { continue; }
+		var a = from[key], b = to[key];
+		if (typeof a === 'number' && typeof b === 'number') {
+			out[key] = a + (b - a) * t;
+		} else if (key === 'gaze' && a && b && typeof a.x === 'number' && typeof b.x === 'number') {
+			out[key] = { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+		} else {
+			out[key] = b;
+		}
+	}
+	return out;
+}
+
+/* The counter: a lens whose size comes from the aperture and whose whole shape
+   bends with the curve. Positive curve lifts the corners and bows the middle
+   down (a smile); negative does the reverse (a frown). Previously the bend moved
+   the lens without tilting it, so an angry preset read almost like a calm one. */
 function thejawnFaceMouthPath(cx, cy, aperture, curve) {
 	var a = thejawnFaceClamp(aperture, 0, 1);
 	var c = thejawnFaceClamp(curve, -1, 1);
 	var halfW = 18 + 12 * a;
-	var halfH = 9 + 26 * a;
-	var bend = c * 7;
-	return 'M ' + (cx - halfW).toFixed(2) + ' ' + cy.toFixed(2)
-		+ ' Q ' + cx.toFixed(2) + ' ' + (cy - halfH + bend).toFixed(2) + ' ' + (cx + halfW).toFixed(2) + ' ' + cy.toFixed(2)
-		+ ' Q ' + cx.toFixed(2) + ' ' + (cy + halfH + bend).toFixed(2) + ' ' + (cx - halfW).toFixed(2) + ' ' + cy.toFixed(2)
+	var halfH = 8 + 24 * a;
+	var bend = c * (5 + 7 * a);
+	var cornerY = cy - bend * 0.55;
+	return 'M ' + (cx - halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
+		+ ' Q ' + cx.toFixed(2) + ' ' + (cy - halfH + bend).toFixed(2) + ' ' + (cx + halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
+		+ ' Q ' + cx.toFixed(2) + ' ' + (cy + halfH + bend).toFixed(2) + ' ' + (cx - halfW).toFixed(2) + ' ' + cornerY.toFixed(2)
 		+ ' Z';
 }
 
@@ -251,13 +374,23 @@ function thejawnFaceApply(svg, params, opts) {
 	opts = opts || {};
 
 	var rig = thejawnFaceById(svg, 'thejawn-rig');
+	var tilt = Number(params.tilt) || 0;
+	var bob = Number(params.bob) || 0;
+	var sway = Number(params.sway) || 0;
+	var lie = thejawnFaceClamp(Number(params.lie) || 0, 0, 1);
+	var scale = (1 + (Number(params.breath) || 0) * 0.012) * (1 - 0.28 * lie);
 	if (rig) {
-		var tilt = Number(params.tilt) || 0;
-		var bob = Number(params.bob) || 0;
-		var scale = 1 + (Number(params.breath) || 0) * 0.012;
+		/* sway is the dance beat, lie is a slow topple onto his side. Both ride the
+		   same centre so the ground shadow stays put and the face never leaves the
+		   viewBox. */
 		rig.setAttribute('transform',
-			'translate(0 ' + bob.toFixed(2) + ') '
-			+ 'translate(100 140) rotate(' + tilt.toFixed(2) + ') scale(' + scale.toFixed(4) + ') translate(-100 -140)');
+			'translate(0 ' + (bob + 22 * lie).toFixed(2) + ') '
+			+ 'translate(100 140) rotate(' + (tilt + sway + 90 * lie).toFixed(2) + ') scale(' + scale.toFixed(4) + ') translate(-100 -140)');
+	}
+	var ground = thejawnFaceById(svg, 'thejawn-ground');
+	if (ground) {
+		ground.setAttribute('rx', (54 + 12 * lie).toFixed(2));
+		ground.setAttribute('opacity', (1 - 0.15 * lie).toFixed(3));
 	}
 
 	var mouth = thejawnFaceById(svg, 'thejawn-mouth');
@@ -279,9 +412,17 @@ function thejawnFaceApply(svg, params, opts) {
 	}
 	var pupilR = 4.5 * (Number(params.pupil) || 1);
 	var lidY = -34 + (Number(params.lidDroop) || 0) * 14 + (Number(params.blink) || 0) * 34;
+	var narrow = thejawnFaceClamp(Number(params.eyeNarrow) || 0, 0, 1);
+	var scleraRy = 11 * (1 - 0.42 * narrow);
+	var wink = Number(params.wink) || 0;
+	var furrow = thejawnFaceClamp(Number(params.browFurrow) || 0, 0, 1);
 	var sides = ['left', 'right'];
 	for (var i = 0; i < sides.length; i++) {
 		var side = sides[i];
+		var sclera = thejawnFaceById(svg, 'thejawn-sclera-' + side);
+		if (sclera) { sclera.setAttribute('ry', scleraRy.toFixed(2)); }
+		var scleraOutline = thejawnFaceById(svg, 'thejawn-sclera-outline-' + side);
+		if (scleraOutline) { scleraOutline.setAttribute('ry', scleraRy.toFixed(2)); }
 		var pupil = thejawnFaceById(svg, 'thejawn-pupil-' + side);
 		if (pupil) {
 			pupil.setAttribute('transform',
@@ -290,16 +431,32 @@ function thejawnFaceApply(svg, params, opts) {
 		var dot = thejawnFaceById(svg, 'thejawn-pupil-dot-' + side);
 		if (dot) { dot.setAttribute('r', pupilR.toFixed(2)); }
 		var lid = thejawnFaceById(svg, 'thejawn-lid-' + side);
-		if (lid) { lid.setAttribute('transform', 'translate(0 ' + lidY.toFixed(2) + ')'); }
+		if (lid) {
+			var eyeLidY = ((wink === 1 && side === 'left') || (wink === 2 && side === 'right')) ? 0 : lidY;
+			lid.setAttribute('transform', 'translate(0 ' + eyeLidY.toFixed(2) + ')');
+		}
 		var brow = thejawnFaceById(svg, 'thejawn-brow-' + side);
 		if (brow) {
 			var bx = side === 'left' ? 86 : 104;
-			var angle = (side === 'left' ? 1 : -1) * (Number(params.valence) || 0) * 5;
-			var lift = -(Number(params.browRaise) || 0) * 5;
+			var angle = (side === 'left' ? 1 : -1)
+				* ((Number(params.valence) || 0) * 5 + furrow * 14);
+			var lift = -(Number(params.browRaise) || 0) * 5 + furrow * 3;
 			brow.setAttribute('transform',
 				'translate(0 ' + lift.toFixed(2) + ') rotate(' + angle.toFixed(2) + ' ' + bx + ' 88)');
 			brow.setAttribute('opacity', (0.35 + 0.65 * (Number(params.browRaise) || 0)).toFixed(2));
 		}
+	}
+
+	/* The arms open from their resting sling to a small hug as `arms` rises. */
+	var arms = thejawnFaceClamp(Number(params.arms) || 0, 0, 1);
+	var armsGroup = thejawnFaceById(svg, 'thejawn-arms');
+	if (armsGroup) {
+		armsGroup.setAttribute('opacity', arms.toFixed(3));
+		armsGroup.setAttribute('transform', 'translate(0 ' + (-5 * arms).toFixed(2) + ')');
+		var armLeft = thejawnFaceById(svg, 'thejawn-arm-left');
+		if (armLeft) { armLeft.setAttribute('transform', 'rotate(' + (145 * arms).toFixed(2) + ' 58 166)'); }
+		var armRight = thejawnFaceById(svg, 'thejawn-arm-right');
+		if (armRight) { armRight.setAttribute('transform', 'rotate(' + (-145 * arms).toFixed(2) + ' 142 166)'); }
 	}
 
 	var outfit = opts.outfit || params.outfit || 'doctor';
@@ -357,20 +514,74 @@ function thejawnFaceMount(svg, opts) {
 	if (existing && existing.raf) { cancelAnimationFrame(existing.raf); }
 	var state = existing || (svg.__thejawnFace = {});
 	state.mood = thejawnFaceMoodName(opts.mood || svg.getAttribute('data-mood'));
+	state.moodFrom = null;
+	state.moodAt = null;
+	state.lastSeconds = 0;
+	state.gaze = null;
 	state.opts = opts;
 	state.reduced = reduced;
 	state.start = (typeof opts.time === 'number') ? opts.time
 		: ((typeof performance !== 'undefined' && performance.now) ? performance.now() / 1000 : Date.now() / 1000);
+	/* A mood change eases over this long instead of snapping: a hover opens him up
+	   (and raises his arms) over about half a second. */
+	state.transition = (typeof opts.moodTransitionMs === 'number' && isFinite(opts.moodTransitionMs))
+		? Math.max(0, opts.moodTransitionMs) : 420;
+
+	/* One draw's options: the mount options, plus the gaze eased toward whatever
+	   target the host last set, so aiming and returning to centre both glide. */
+	function drawOptions() {
+		var out = {};
+		for (var key in state.opts) {
+			if (Object.prototype.hasOwnProperty.call(state.opts, key)) { out[key] = state.opts[key]; }
+		}
+		out.reducedMotion = state.reduced;
+		if (state.opts.gaze) {
+			var gx = Number(state.opts.gaze.x), gy = Number(state.opts.gaze.y);
+			if (!state.gaze) {
+				state.gaze = { x: isFinite(gx) ? gx : 0, y: isFinite(gy) ? gy : 0 };
+			} else {
+				if (isFinite(gx)) { state.gaze.x += (gx - state.gaze.x) * 0.18; }
+				if (isFinite(gy)) { state.gaze.y += (gy - state.gaze.y) * 0.18; }
+			}
+			/* gazeBase, not gaze: the act's look-around and yawn still add on top. */
+			out.gazeBase = { x: state.gaze.x, y: state.gaze.y };
+		} else {
+			state.gaze = null;
+		}
+		return out;
+	}
 
 	function draw(seconds) {
-		var params = thejawnFaceState(state.mood, seconds, { reducedMotion: state.reduced });
-		thejawnFaceApply(svg, params, state.opts);
+		state.lastSeconds = seconds;
+		var drawOpts = drawOptions();
+		var params = thejawnFaceState(state.mood, seconds, drawOpts);
+		if (state.moodFrom && state.moodAt !== null) {
+			var elapsed = seconds - state.moodAt;
+			var span = state.transition / 1000;
+			if (span > 0 && elapsed >= 0 && elapsed < span) {
+				var k = thejawnFaceSmooth(elapsed / span);
+				params = thejawnFaceBlend(
+					thejawnFaceState(state.moodFrom, seconds, drawOpts), params, k);
+			} else {
+				state.moodFrom = null;
+				state.moodAt = null;
+			}
+		}
+		thejawnFaceApply(svg, params, drawOpts);
 	}
 
 	state.setMood = function (mood) {
-		state.mood = thejawnFaceMoodName(mood);
+		var next = thejawnFaceMoodName(mood);
+		if (next === state.mood) { return; }
+		state.moodFrom = state.mood;
+		state.moodAt = (typeof state.lastSeconds === 'number') ? state.lastSeconds : 0;
+		state.mood = next;
 		svg.setAttribute('data-mood', state.mood);
-		if (state.reduced) { draw(0); }
+		if (state.reduced) {
+			state.moodFrom = null;
+			state.moodAt = null;
+			draw(0);
+		}
 	};
 
 	state.stop = function () {

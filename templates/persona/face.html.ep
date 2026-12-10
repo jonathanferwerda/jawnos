@@ -37,7 +37,28 @@
 		<clipPath id="thejawn-eye-clip-right" clipPathUnits="userSpaceOnUse">
 			<ellipse cx="104" cy="103" rx="8" ry="11"/>
 		</clipPath>
+		<%# Depth, not a flat sticker: a shade down one side, a sheen on the other,
+		    and a soft ground shadow under him. All are fills of the one body path so
+		    the silhouette stays canonical; a theme's tokens still colour the J. %>
+		<linearGradient id="thejawn-body-shade" x1="0" y1="0" x2="1" y2="1">
+			<stop offset="0" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="0.52" stop-color="#000000" stop-opacity="0"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0.30"/>
+		</linearGradient>
+		<radialGradient id="thejawn-body-sheen" cx="0.30" cy="0.18" r="0.48">
+			<stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/>
+			<stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+		</radialGradient>
+		<radialGradient id="thejawn-ground-shade" cx="0.5" cy="0.5" r="0.5">
+			<stop offset="0" stop-color="#000000" stop-opacity="0.26"/>
+			<stop offset="1" stop-color="#000000" stop-opacity="0"/>
+		</radialGradient>
 	</defs>
+
+	<%# Outside the rig: the ground shadow stays put while the body tilts, dances
+	    or lies down. %>
+	<ellipse id="thejawn-ground" cx="100" cy="232" rx="54" ry="7"
+	         fill="url(#thejawn-ground-shade)" pointer-events="none"/>
 
 	<g id="thejawn-rig">
 		<%# 1. The J. The mask cuts the mouth counter through it. %>
@@ -54,6 +75,12 @@
 		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
 		<use id="thejawn-cool" href="#thejawn-body-path" fill="var(--line, #3a3f47)"
 		     stroke="none" mask="url(#thejawn-mouth-mask)" opacity="0" pointer-events="none"/>
+		<%# The light and dark passes that give the slab a rounded face. Kept under
+		    the rim and the eyes so they never dim the expression. %>
+		<use id="thejawn-shade" href="#thejawn-body-path" fill="url(#thejawn-body-shade)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
+		<use id="thejawn-sheen" href="#thejawn-body-path" fill="url(#thejawn-body-sheen)"
+		     stroke="none" mask="url(#thejawn-mouth-mask)" pointer-events="none"/>
 		<%# 2. The mouth rim, following the same counter so the hole keeps its ink line. %>
 		<path id="thejawn-mouth-rim" data-cx="93" data-cy="170"
 		      d="M 73 170 Q 93 156 113 170 Q 93 184 73 170 Z"
@@ -62,7 +89,7 @@
 		<%# 3. Eyes: sclera, pupil on a gaze target, upper lid, brow. %>
 		<g id="thejawn-eyes">
 			<g class="thejawn-eye" id="thejawn-eye-left">
-				<ellipse class="thejawn-sclera" cx="86" cy="103" rx="8" ry="11"
+				<ellipse id="thejawn-sclera-left" class="thejawn-sclera" cx="86" cy="103" rx="8" ry="11"
 				         fill="var(--thejawn-white, #fff)"/>
 				<g clip-path="url(#thejawn-eye-clip-left)">
 					<g id="thejawn-pupil-left">
@@ -72,14 +99,14 @@
 					<rect id="thejawn-lid-left" x="76" y="81" width="20" height="34"
 					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
 				</g>
-				<ellipse class="thejawn-sclera-outline" cx="86" cy="103" rx="8" ry="11"
+				<ellipse id="thejawn-sclera-outline-left" class="thejawn-sclera-outline" cx="86" cy="103" rx="8" ry="11"
 				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
 				<path id="thejawn-brow-left" d="M 79 88 Q 86 84 93 88"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
 				      stroke-linecap="round" opacity="0.35"/>
 			</g>
 			<g class="thejawn-eye" id="thejawn-eye-right">
-				<ellipse class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
+				<ellipse id="thejawn-sclera-right" class="thejawn-sclera" cx="104" cy="103" rx="8" ry="11"
 				         fill="var(--thejawn-white, #fff)"/>
 				<g clip-path="url(#thejawn-eye-clip-right)">
 					<g id="thejawn-pupil-right">
@@ -89,7 +116,7 @@
 					<rect id="thejawn-lid-right" x="94" y="81" width="20" height="34"
 					      fill="var(--thejawn-yellow, #fbea00)" transform="translate(0 -34)"/>
 				</g>
-				<ellipse class="thejawn-sclera-outline" cx="104" cy="103" rx="8" ry="11"
+				<ellipse id="thejawn-sclera-outline-right" class="thejawn-sclera-outline" cx="104" cy="103" rx="8" ry="11"
 				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2"/>
 				<path id="thejawn-brow-right" d="M 97 88 Q 104 84 111 88"
 				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"
@@ -238,6 +265,29 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
 				<path d="M 89 186 L 99 186 L 96 194 L 92 194 Z"
 				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="1.5" stroke-linejoin="round"/>
+			</g>
+		</g>
+
+		<%# 6. Arms. Slung down along the body at rest and rotated up together as
+		    `arms` rises (persona_face.js), so a hover reads as him opening up to
+		    you instead of a pose snapping on. Hidden by default for every still
+		    surface (Health, the editor) that never asks for them. %>
+		<g id="thejawn-arms" opacity="0" pointer-events="none">
+			<g id="thejawn-arm-left">
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="var(--thejawn-ink)" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 58 166 C 46 178 42 192 46 204" fill="none"
+				      stroke="var(--thejawn-yellow, #fbea00)" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="46" cy="204" r="9" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="3"/>
+			</g>
+			<g id="thejawn-arm-right">
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="var(--thejawn-ink)" stroke-width="19" stroke-linecap="round"/>
+				<path d="M 142 166 C 154 178 158 192 154 204" fill="none"
+				      stroke="var(--thejawn-yellow, #fbea00)" stroke-width="15" stroke-linecap="round"/>
+				<circle cx="154" cy="204" r="9" fill="var(--thejawn-yellow, #fbea00)"
+				        stroke="var(--thejawn-ink)" stroke-width="3"/>
 			</g>
 		</g>
 	</g>

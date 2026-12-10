@@ -93,7 +93,8 @@ check(isFinite(junk.left) && typeof junk.below === 'boolean', 'junk geometry sti
 
 /* the greeting opener is plain for tired and early hours */
 var greet = comp.thejawnGreetingLine({ name: 'Jawn', agenda: ['Reading the week.'], hour: 3, daySeed: 0, mood: 'tired' });
-check(greet.indexOf('Jawn here.') === 0, 'a tired 3am greeting opens plainly: ' + greet);
+check(greet.indexOf('Hey.') === 0, 'a tired 3am greeting opens conversationally: ' + greet);
+check(greet.indexOf('Jawn here') < 0, 'the greeting never introduces what he is');
 check(greet.indexOf('quietly') < 0, 'and never says quietly');
 
 /* the continuation judge */

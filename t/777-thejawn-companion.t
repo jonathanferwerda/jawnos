@@ -7,10 +7,14 @@
 #            counts as a click, a click/Enter that toggles his speech
 #            bubble, and a double-click that opens the existing Guide
 #            associate (slice 9), and the living-desktop manners: the eyes follow
-#            the pointer, a rapid shake draws a moment of annoyance, and a window
+#            the pointer, a rapid shake near him draws a moment of annoyance, and a window
 #            that covers him sends him to the nearest free spot (or the quietest
-#            one when the desktop is full). Plus the audit fix it shipped with:
-#            more than one example pair now reaches the persona block.
+#            one when the desktop is full). Slice 15 adds the living desktop: a
+#            short conversational hello, a shake judged over a margin around him,
+#            idle acts suspended by hover, eyes that return when the pointer rests,
+#            and a visual-viewport step above a phone's soft keyboard. Plus the
+#            audit fix it shipped with: more than one example pair now reaches the
+#            persona block.
 
 use strict;
 use warnings;
@@ -75,6 +79,14 @@ like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts 
 like($companion, qr/querySelectorAll\('\.wind'\)/, 'the avoidance reads the shell windows');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
+like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
+like($companion, qr/visualViewport/, 'the glass is the visual viewport, keyboard included');
+like($companion, qr/^function thejawnCompanionKeepVisible\s*\(/m, 'he steps clear of a soft keyboard');
+like($companion, qr/^function thejawnCompanionGazeIdle\s*\(/m, 'a still pointer returns his gaze to centre');
+like($companion, qr/^function thejawnCompanionNear\s*\(/m, 'the shake is judged near him, not only on top of him');
+like($companion, qr/^function thejawnCompanionRefreshAttentive\s*\(/m, 'hover or an open bubble suspends the idle repertoire');
+like($companion, qr/state\.opts\.attentive/, 'the idle repertoire listens to attentiveness');
+like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the keyboard');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
 
 # --- the pure helpers, driven in node like the face rig ---------------------
@@ -141,6 +153,15 @@ var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 8
 check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
 check(sandbox.thejawnCompanionIsRapid(30, 0, 10) === true, 'a fast sample is a shake');
 check(sandbox.thejawnCompanionIsRapid(3, 0, 10) === false, 'a slow sample is not');
+/* a fast stroke that crosses him counts, and a sample far away does not */
+var faceBox = { left: 100, top: 100, right: 172, bottom: 186 };
+check(sandbox.thejawnCompanionNear(faceBox, 92, 140, 26) === true, 'a pointer just beside him is near');
+check(sandbox.thejawnCompanionNear(faceBox, 60, 140, 26) === false, 'a pointer across the glass is not near');
+check(sandbox.thejawnCompanionNear(null, 0, 0, 26) === false, 'a missing box is not near');
+/* once the pointer has been still, he looks back at the person */
+check(sandbox.thejawnCompanionGazeIdle(10000, 7000, 2500) === true, 'a still pointer makes him look back');
+check(sandbox.thejawnCompanionGazeIdle(10000, 9000, 2500) === false, 'a recent pointer keeps his eyes on it');
+check(sandbox.thejawnCompanionGazeIdle(0, 0, 2500) === false, 'no samples yet does not settle the gaze');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

@@ -1,10 +1,12 @@
 # tests-for: templates/persona/face.html.ep templates/persona/face_demo.html.ep public/js/manager/persona_face.js templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Manager/Core1_tables_hooks.pm
 # covers:    Jawn's face is a parametric SVG rig built from the logo, not an
 #            image: the template compiles and renders the J body, the masked
-#            mouth, the eyes and the doctor outfit in that order; the JS module
-#            is valid, deterministic at a fixed t, complete for every preset,
-#            still under prefers-reduced-motion, and the Health app mounts the
-#            portrait from the scene mood it already computes.
+#            mouth, the eyes and the doctor outfit in that order, plus the depth
+#            shade, sheen, ground shadow and arms; the JS module is valid,
+#            deterministic at a fixed t, complete for every preset, still under
+#            prefers-reduced-motion, bends the mouth into a real smile or frown,
+#            plays every idle act on a fixed schedule, and the Health app mounts
+#            the portrait from the scene mood it already computes.
 
 use strict;
 use warnings;
@@ -104,6 +106,15 @@ ok($at{'mouth rim'} < $at{'eyes'}, 'the mouth paints before the eyes');
 ok($at{'eyes'} < $at{'outfit'}, 'the eyes paint before the outfit');
 ok($at{'outfit'} < $at{'accessories'}, 'the outfit paints before accessories');
 
+# --- depth and the attentive pose -------------------------------------------
+like($rendered, qr/id="thejawn-shade"/, 'the body carries a depth shade');
+like($rendered, qr/id="thejawn-sheen"/, 'the body carries a highlight sheen');
+like($rendered, qr/id="thejawn-ground"/, 'a soft ground shadow sits under him');
+like($rendered, qr/id="thejawn-arms"[^>]*opacity="0"/, 'the arms start hidden for still surfaces');
+like($rendered, qr/id="thejawn-arm-left"/, 'the rig has a left arm');
+like($rendered, qr/id="thejawn-arm-right"/, 'the rig has a right arm');
+like($rendered, qr/id="thejawn-sclera-left"/, 'the sclera is addressable for a narrowed look');
+
 # --- theme tokens and no forbidden ones -------------------------------------
 for my $token (qw(--thejawn-yellow --thejawn-ink --thejawn-white --accent --line)) {
 	like($face, qr/\Q$token\E/, "the rig uses $token");
@@ -129,10 +140,11 @@ try {
 	console.log('the module did not evaluate: ' + e.message);
 	process.exit(1);
 }
-var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded'];
+var moods = ['calm', 'curious', 'pleased', 'tired', 'concerned', 'focused', 'playful', 'guarded']; 
 var keys = ['mood', 'valence', 'arousal', 'openness', 'attention', 'posture', 'tilt',
 	'blink', 'breath', 'bob', 'mouthAperture', 'mouthCurve', 'gaze', 'pupil',
-	'colorTemperature', 'browRaise', 'lidDroop', 'outfit', 'accessories'];
+	'colorTemperature', 'browRaise', 'lidDroop', 'arms', 'sway', 'lie', 'wink',
+	'browFurrow', 'eyeNarrow', 'act', 'actPhase', 'outfit', 'accessories'];
 var bad = [];
 function check(cond, msg) { if (!cond) { bad.push(msg); } }
 function state(mood, t, opts) { return sandbox.thejawnFaceState(mood, t, opts); }
@@ -167,12 +179,48 @@ moods.forEach(function (mood) {
 	check(a.bob === a.posture, mood + ' bobs under reduced motion');
 });
 
-/* the mouth morphs */
+/* the mouth morphs, and the curve reads as a smile or a frown */
 var calm = state('calm', 0, { reducedMotion: true });
 var playful = state('playful', 0, { reducedMotion: true });
 check(sandbox.thejawnFaceMouthPath(96, 172, calm.mouthAperture, calm.mouthCurve)
 	!== sandbox.thejawnFaceMouthPath(96, 172, playful.mouthAperture, playful.mouthCurve),
 	'the mouth path does not change between presets');
+function cornerY(d) {
+	var m = /^M [-0-9.]+ ([-0-9.]+)/.exec(d);
+	return m ? Number(m[1]) : NaN;
+}
+var smile = sandbox.thejawnFaceMouthPath(93, 170, 0.2, 0.8);
+var frown = sandbox.thejawnFaceMouthPath(93, 170, 0.2, -0.8);
+check(cornerY(smile) < 170, 'a positive curve lifts the mouth corners');
+check(cornerY(frown) > 170, 'a negative curve drops the mouth corners (an actual frown)');
+
+/* the idle repertoire: every act appears, and attentiveness or reduced motion
+   suspends it */
+var seen = {};
+for (var ti = 0; ti < 200; ti += 0.25) {
+	var ap = state('calm', ti);
+	if (ap.act) { seen[ap.act] = true; }
+}
+['look', 'stretch', 'yawn', 'wink', 'dance', 'lay'].forEach(function (name) {
+	check(seen[name] === true, 'the idle schedule never plays ' + name);
+});
+check(state('calm', 9, { attentive: true }).act === '', 'a hovered face keeps still instead of acting');
+check(state('calm', 9, { reducedMotion: true }).act === '', 'reduced motion suppresses the idle acts');
+
+/* the curious face opens its arms; the resting face keeps them down */
+check(state('curious', 0, { reducedMotion: true }).arms > 0.5, 'curious raises the arms');
+check(state('calm', 0, { reducedMotion: true }).arms === 0, 'calm keeps the arms down');
+check(state('annoyed', 0, { reducedMotion: true }).browFurrow > 0.5, 'annoyed furrows the brows');
+check(state('annoyed', 0, { reducedMotion: true }).mouthCurve < -0.5, 'annoyed frowns');
+
+/* a mood change blends: halfway between calm and playful stays between them */
+var blend = sandbox.thejawnFaceBlend(state('calm', 1, { reducedMotion: true }),
+	state('playful', 1, { reducedMotion: true }), 0.5);
+check(blend.mouthCurve > state('calm', 1, { reducedMotion: true }).mouthCurve
+	&& blend.mouthCurve < state('playful', 1, { reducedMotion: true }).mouthCurve,
+	'the blend lands the mouth between the two moods');
+check(sandbox.thejawnFaceBlend(state('calm', 1, { reducedMotion: true }),
+	state('playful', 1, { reducedMotion: true }), 1).mood === 'playful', 'the blend reaches the target mood');
 
 if (bad.length) {
 	console.log(bad.join('\n'));

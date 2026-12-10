@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782-persona-safeguards.t`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — slice 12's interrupting notices (`t/783`) — and the recorded handoff tool (`handoff`, `t/783-persona-handoff.t`) — slice 13's conversation-owned initiative voice (`t/784`) — and slice 14's takes-the-hint interjections (`t/785`) — and slice 15's living desktop companion: a shorter conversational hello, a real frown and shake when shaken, eyes that come back to the person, an idle repertoire, an eased hover that opens his arms, a phone keyboard he steps above, and a rounder, shaded face (`t/764`, `t/777`, `t/778`). Still ahead:
 the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
@@ -168,7 +168,11 @@ mouth aperture), `attention` (gaze target, head tilt), plus `posture` (tilt, squ
 | playful | one squint | lopsided | tilt, bob |
 
 **Idle life.** Blink on a 3–7 s jitter, breathe at ~0.25 Hz (±1–2% scale), drift the gaze, and
-occasionally glance at the focused window. Honour `prefers-reduced-motion`: still moods, no bob.
+every 26 seconds play one short act from a fixed repertoire — look around, stretch, yawn, wink,
+dance, lie down — suspended while he is hovered, dragged or holding a bubble. A hover eases to
+curious and raises a pair of arms; a pointer still for 2.5 seconds returns the gaze to centre, at
+the person. The body is shaded and grounded so it reads as a rounded object. Honour
+`prefers-reduced-motion`: still moods, no bob, no acts, no shake.
 
 **Inputs.** The persona's own expressed mood (below), conversation events (a landing action, a
 refusal, a greeting), the person's affect from the existing prosody/mood reading used as a *gentle
@@ -713,6 +717,37 @@ notice. Re-holding the same bubble on subsequent polls keeps that counter (a new
 starts fresh). At the **second consecutive deferral** the id is marked spoken, the pending
 notice is dropped, and the words stay in the bubble: he takes the hint instead of pushing in a
 third time. The pure `thejawnBubbleTakeHint` rule (`t/785`) pins the two-turn limit.
+
+### Slice 15 — the living desktop companion
+
+**He reads better.** The mouth path now bends as a whole: a positive curve lifts the corners and
+bows the middle down, a negative one frowns, so `annoyed` no longer renders almost like `calm`.
+The body gains a shade, a sheen and a soft ground shadow, and the companion carries a CSS drop
+shadow, so he reads as a rounded object rather than a sticker.
+
+**Anger is legible.** A stroke across him is judged over a 26px margin, not only on top of the
+small box, needs four rapid samples at 1.0px/ms, and the companion shakes for a moment while the
+face narrows its eyes, furrows its brows and frowns. Reduced motion keeps the face and drops the
+shake.
+
+**Hover is a transition.** `thejawnFaceMount` blends the previous mood into the new one over
+420ms; `curious` raises a pair of arms drawn down the body, so hovering opens him up rather than
+snapping a pose on.
+
+**He has a life.** Outside hover, drag and an open bubble, `thejawnFaceState` plays a deterministic
+idle repertoire — look around, stretch, yawn, wink, dance, lie down — one act every 26 seconds for
+3.5 seconds, driven by the slot number alone (no `Math.random`, so a test finds every act).
+`opts.attentive` suspends it while the person is with him.
+
+**He looks back.** A still pointer for 2.5 seconds returns the gaze to centre, and the mount eases
+the gaze toward its target, so both following and returning glide.
+
+**A phone has a keyboard.** The glass is the visual viewport. A focused bubble waits out the
+keyboard animation and steps him — and the bubble above him — back into the visible band on
+`visualViewport` resize or scroll.
+
+**The hello is shorter.** `thejawnGreetingLine` is now a conversational opener plus the day's
+agenda line; it no longer names him, explains what he is, or gives the old drag instruction.
 
 ### Slice 13 — learning from what you give it (the journal first)
 

@@ -78,10 +78,12 @@ var thejawnCompanionAvoidStep = 24;
 var thejawnCompanionAvoidMargin = 8;
 var thejawnCompanionActivityCols = 16;
 var thejawnCompanionActivityRows = 10;
-var thejawnCompanionAnnoySpeed = 1.3;   /* pixels per millisecond */
-var thejawnCompanionAnnoyBurst = 8;     /* rapid samples before he snaps */
+var thejawnCompanionAnnoySpeed = 1.0;   /* pixels per millisecond */
+var thejawnCompanionAnnoyBurst = 4;     /* rapid samples before he snaps */
 var thejawnCompanionAnnoyHoldMs = 3200;
+var thejawnCompanionAnnoyMargin = 26;  /* a stroke that crosses him counts */
 var thejawnCompanionGazeScale = 1.4;
+var thejawnCompanionGazeIdleMs = 2500;
 
 function thejawnCompanionBox(left, top, w, h) {
 	return { left: left, top: top, right: left + w, bottom: top + h };
@@ -183,15 +185,42 @@ function thejawnCompanionIsRapid(dx, dy, dt, threshold) {
 	return dist > 6 && dist / ms > thejawnCompanionNum(threshold, thejawnCompanionAnnoySpeed);
 }
 
-/* His greeting, in his own voice: built from the persona record the manager
-   shell ships with the panel (name, self description, agenda), the day's
-   rotation through that agenda, the hour and the house mood. Deterministic
-   for a fixed state — the same morning opens the same way — and the agenda
-   line changes day to day, so the first words are his current doings, not a
-   stock hello. Pure: a test drives it in a node sandbox. */
+/* Near enough to count: a fast mouse stroke that crosses him spends only a few
+   samples inside the small box, so the shake is judged over a margin around him
+   rather than only on top of him. */
+function thejawnCompanionNear(rect, x, y, margin) {
+	if (!rect) { return false; }
+	rect = rect || {};
+	var m = Math.max(0, thejawnCompanionNum(margin, 0));
+	var px = thejawnCompanionNum(x, 0), py = thejawnCompanionNum(y, 0);
+	return px >= thejawnCompanionNum(rect.left, 0) - m
+		&& px <= thejawnCompanionNum(rect.right, thejawnCompanionNum(rect.left, 0)) + m
+		&& py >= thejawnCompanionNum(rect.top, 0) - m
+		&& py <= thejawnCompanionNum(rect.bottom, thejawnCompanionNum(rect.top, 0)) + m;
+}
+
+/* True once the pointer has been still long enough that he should stop
+   following it and look straight back at the person. */
+function thejawnCompanionGazeIdle(nowMs, lastMs, idleMs) {
+	var now = thejawnCompanionNum(nowMs, 0);
+	var last = thejawnCompanionNum(lastMs, 0);
+	if (!now || !last) { return false; }
+	return now - last >= Math.max(0, thejawnCompanionNum(idleMs, thejawnCompanionGazeIdleMs));
+}
+
+/* His greeting, in his own voice: a short, conversational opener. The day's
+   rotation through the agenda may follow as what he is up to, but the words no
+   longer introduce him or explain what he is — the face and the surface already
+   say that — and the old drag instruction is gone. Deterministic for a fixed
+   state, and pure: a test drives it in a node sandbox. */
+/* A greeting word goes through the page translator when there is one; the
+   node sandbox that drives this pure helper has none and gets the English. */
+function thejawnGreetingWord(text) {
+	return (typeof jawnosT === 'function') ? jawnosT(text) : text;
+}
+
 function thejawnGreetingLine(state) {
 	state = state || {};
-	var name = String(state.name || 'Jawn').replace(/^\s+|\s+$/g, '') || 'Jawn';
 	var agenda = [];
 	if (typeof Array !== 'undefined' && Array.isArray && Array.isArray(state.agenda)) {
 		for (var i = 0; i < state.agenda.length; i++) {
@@ -200,21 +229,18 @@ function thejawnGreetingLine(state) {
 		}
 	}
 	var seed = thejawnCompanionNum(state.daySeed, 0);
-	var doing = agenda.length ? agenda[Math.abs(Math.floor(seed)) % agenda.length]
-		: String(state.selfDescription || '').replace(/^\s+|\s+$/g, '');
+	var doing = agenda.length ? agenda[Math.abs(Math.floor(seed)) % agenda.length] : '';
 	var hour = thejawnCompanionNum(state.hour, 12);
 	var mood = String(state.mood || 'calm').toLowerCase();
-	var opener;
-	if (mood === 'tired' || hour < 5) { opener = name + ' here.'; }
-	else if (hour < 12) { opener = 'Morning — ' + name + ' here.'; }
-	else if (hour < 18) { opener = name + ' here.'; }
-	else { opener = 'Evening — ' + name + ' here.'; }
-	var text = opener;
+	var text;
+	if (mood === 'tired' || hour < 5) { text = thejawnGreetingWord('Hey.'); }
+	else if (hour < 12) { text = thejawnGreetingWord('Morning!'); }
+	else if (hour < 18) { text = thejawnGreetingWord('Hey there.'); }
+	else { text = thejawnGreetingWord('Evening!'); }
 	if (doing) {
 		text += ' ' + doing.charAt(0).toUpperCase() + doing.slice(1);
 		if (!/[.!?]$/.test(doing)) { text += '.'; }
 	}
-	text += ' Drag my button onto a picture or a control and I will look at it with you.';
 	return text;
 }
 
@@ -278,14 +304,33 @@ function thejawnCompanionEl() {
 	return $('#thejawn_companion');
 }
 
+/* The glass the person can actually see: the visual viewport when the browser
+   exposes one, so a phone's soft keyboard shortens the room he (and his bubble)
+   must stay inside, and a pinch-zoom offset still leaves him reachable. */
+function thejawnCompanionVisualViewport() {
+	var vv = (typeof window !== 'undefined' && window.visualViewport) ? window.visualViewport : null;
+	var fallbackW = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
+	var fallbackH = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
+	if (vv && vv.width && vv.height) {
+		return {
+			w: Math.max(1, vv.width),
+			h: Math.max(1, vv.height),
+			top: thejawnCompanionNum(vv.offsetTop, 0),
+			left: thejawnCompanionNum(vv.offsetLeft, 0)
+		};
+	}
+	return { w: Math.max(1, fallbackW), h: Math.max(1, fallbackH), top: 0, left: 0 };
+}
+
 function thejawnCompanionGlass(el) {
 	var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
 	var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+	var view = thejawnCompanionVisualViewport();
 	return {
 		w: el.outerWidth() || 72,
 		h: el.outerHeight() || 86,
-		vw: $(window).width(),
-		vh: $(window).height(),
+		vw: view.w,
+		vh: view.h,
 		limit: limit,
 		bar: bar
 	};
@@ -318,6 +363,36 @@ function thejawnCompanionSave(el) {
 	jawnosPanelSpotSet('thejawn_companion', JSON.stringify({ left: Math.round(left), top: Math.round(top) }));
 }
 
+/* Keep him out of a soft keyboard: when the visible band shrinks (a phone's
+   keyboard opens, a zoom changes the offset) nudge him up or down into it. The
+   bubble rides above him, so this is also what keeps the bubble's input on
+   screen. Guarded against a band shorter than he is, where nudging would
+   oscillate. */
+function thejawnCompanionKeepVisible(el) {
+	if (!el || !el.length || !el[0] || el[0].style.display === 'none') { return false; }
+	var view = thejawnCompanionVisualViewport();
+	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
+	if (!rect || rect.height < 2) { return false; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return false; }
+	var pad = 8;
+	var safeTop = view.top + pad;
+	var safeBottom = view.top + view.h - pad;
+	var dy = 0;
+	if (safeBottom - safeTop >= rect.height) {
+		if (rect.top < safeTop) { dy = safeTop - rect.top; }
+		else if (rect.bottom > safeBottom) { dy = safeBottom - rect.bottom; }
+	}
+	else if (rect.top > safeTop) { dy = safeTop - rect.top; }
+	if (!dy) { return false; }
+	el.addClass('thejawn_companion_moving');
+	thejawnCompanionPlace(el, { left: left, top: top + dy });
+	thejawnCompanionSave(el);
+	if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+	setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+	return true;
+}
+
 /* Mount the face rig once. persona_face.js is core now, so this is normally
    present; without it the static SVG still shows, just still. */
 function thejawnCompanionMountFace(el) {
@@ -336,6 +411,33 @@ function thejawnCompanionMountFace(el) {
 function thejawnCompanionSetFaceMood(el, mood) {
 	var svg = el.find('svg')[0];
 	if (svg && typeof thejawnFaceSetMood == 'function') { thejawnFaceSetMood(svg, mood); }
+}
+
+/* Is the person using him right now? A hover or an open bubble suspends the
+   idle repertoire; the eyes still follow the pointer. */
+var thejawnCompanionHovering = false;
+
+/* A finger has no hover: on a touch-only screen a tap must not latch the
+   attentive state and freeze the idle repertoire. */
+function thejawnCompanionCanHover() {
+	return !(typeof window !== 'undefined' && window.matchMedia
+		&& window.matchMedia('(hover: none)').matches);
+}
+
+function thejawnCompanionSetAttentive(el, on) {
+	var svg = (el && el.find) ? el.find('svg')[0] : null;
+	var state = svg && svg.__thejawnFace;
+	if (!state) { return; }
+	state.opts = state.opts || {};
+	state.opts.attentive = !!on;
+}
+
+function thejawnCompanionRefreshAttentive() {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	var bubble = thejawnBubbleEl();
+	thejawnCompanionSetAttentive(el,
+		thejawnCompanionHovering || !!(bubble.length && !bubble.attr('hidden')));
 }
 
 /* The double-click opens the associate in conversation mode — the same
@@ -370,6 +472,7 @@ function thejawnCompanionArmDrag(el) {
 		};
 		thejawnCompanionMovedPx = 0;
 		el.removeClass('thejawn_companion_moving');
+		thejawnCompanionSetAttentive(el, true);
 		try { el[0].setPointerCapture(e.pointerId); } catch (err) {}
 		e.preventDefault();
 	});
@@ -390,6 +493,7 @@ function thejawnCompanionArmDrag(el) {
 		var wasMoved = press.moved;
 		press = null;
 		el.removeClass('thejawn_companion_dragging');
+		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		if (wasMoved) {
 			thejawnCompanionSave(el);
 			/* A bubble left hanging where he was dragged to may now hang
@@ -435,21 +539,35 @@ function thejawnBubbleEl() {
 function thejawnBubbleHide() {
 	var bubble = thejawnBubbleEl();
 	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
+	thejawnCompanionRefreshAttentive();
 }
 
 /* Hang the bubble without leaving the glass: centred on his face where it
    fits, nudged at the edges, below him near the top. Called on show, after
-   a drag and on resize; a hidden bubble has nothing to place. */
+   a drag and on resize; a hidden bubble has nothing to place. The glass is the
+   visual viewport, so a phone keyboard's shorter pane counts as the edge. */
 function thejawnBubblePlace(el) {
 	var bubble = el.find('.thejawn_bubble');
 	if (!bubble.length || bubble.attr('hidden')) { return; }
+	var view = thejawnCompanionVisualViewport();
 	var rect = el[0].getBoundingClientRect();
 	var placed = thejawnBubblePlacement(
-		{ left: rect.left, top: rect.top, w: rect.width, h: rect.height },
-		$(window).width(), $(window).height(),
+		{ left: rect.left - view.left, top: rect.top - view.top, w: rect.width, h: rect.height },
+		view.w, view.h,
 		bubble.outerWidth() || 230, bubble.outerHeight() || 110);
 	bubble.css({ left: placed.left + 'px', transform: 'none' });
 	bubble.toggleClass('thejawn_bubble_below', placed.below);
+}
+
+/* The keyboard animates in after focus; wait it out, then step him above it. */
+function thejawnBubbleSettle() {
+	setTimeout(function () {
+		var el = thejawnCompanionEl();
+		if (el.length) {
+			thejawnCompanionKeepVisible(el);
+			thejawnBubblePlace(el);
+		}
+	}, 280);
 }
 
 $(window).on('resize', function () {
@@ -477,9 +595,13 @@ function thejawnBubbleShow(bubble, focusInput) {
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
 	thejawnBubblePlace(thejawnCompanionEl());
+	thejawnCompanionRefreshAttentive();
 	/* Ready for input when he was clicked to it — a poll that merely
 	   appears never steals the caret. */
-	if (focusInput) { el.find('.thejawn_bubble_input').first().focus(); }
+	if (focusInput) {
+		el.find('.thejawn_bubble_input').first().focus();
+		thejawnBubbleSettle();
+	}
 }
 
 /* His own words, locally composed: the greeting line from the persona the
@@ -496,7 +618,11 @@ function thejawnBubbleShowLocal(text, focusInput) {
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	el.removeAttr('hidden');
 	thejawnBubblePlace(thejawnCompanionEl());
-	if (focusInput) { el.find('.thejawn_bubble_input').first().focus(); }
+	thejawnCompanionRefreshAttentive();
+	if (focusInput) {
+		el.find('.thejawn_bubble_input').first().focus();
+		thejawnBubbleSettle();
+	}
 }
 
 function thejawnCompanionPersonaState() {
@@ -786,9 +912,11 @@ var thejawnCompanionActivity = { cols: thejawnCompanionActivityCols, rows: theja
 var thejawnCompanionAvoidTimer = null;
 var thejawnCompanionPointer = null;
 var thejawnCompanionJitter = 0;
+var thejawnCompanionShakeInside = false;
 var thejawnCompanionAnnoyedUntil = 0;
 var thejawnCompanionAnnoyTimer = null;
 var thejawnCompanionLastAnnoy = 0;
+var thejawnCompanionLastMoveAt = 0;
 
 function thejawnCompanionActivityReset() {
 	var n = thejawnCompanionActivityCols * thejawnCompanionActivityRows;
@@ -797,9 +925,8 @@ function thejawnCompanionActivityReset() {
 }
 
 function thejawnCompanionViewport() {
-	var w = (typeof window !== 'undefined' && window.innerWidth) ? window.innerWidth : $(window).width();
-	var h = (typeof window !== 'undefined' && window.innerHeight) ? window.innerHeight : $(window).height();
-	return { w: Math.max(1, w), h: Math.max(1, h) };
+	var view = thejawnCompanionVisualViewport();
+	return { w: view.w, h: view.h };
 }
 
 function thejawnCompanionActivityBump(x, y) {
@@ -868,6 +995,23 @@ function thejawnCompanionAvoid() {
 
 function thejawnCompanionAvoidTick() {
 	thejawnCompanionActivityDecay();
+	/* A shake that has stopped decays; a still pointer lets him look back at
+	   the person instead of freezing on the last place it touched. */
+	if (thejawnCompanionJitter > 0
+		&& Date.now() - thejawnCompanionLastMoveAt > 400) {
+		thejawnCompanionJitter = Math.max(0, thejawnCompanionJitter - 1);
+		if (!thejawnCompanionJitter) { thejawnCompanionShakeInside = false; }
+	}
+	if (thejawnCompanionGazeIdle(Date.now(), thejawnCompanionLastMoveAt, thejawnCompanionGazeIdleMs)) {
+		var el = thejawnCompanionEl();
+		var svg = el.length ? el.find('svg')[0] : null;
+		var state = svg && svg.__thejawnFace;
+		if (state) {
+			state.opts = state.opts || {};
+			var gaze = state.opts.gaze;
+			if (!gaze || gaze.x !== 0 || gaze.y !== 0) { state.opts.gaze = { x: 0, y: 0 }; }
+		}
+	}
 	thejawnCompanionAvoid();
 }
 
@@ -887,7 +1031,12 @@ function thejawnCompanionAnnoy(el) {
 	thejawnCompanionLastAnnoy = now;
 	thejawnCompanionAnnoyedUntil = now + thejawnCompanionAnnoyHoldMs;
 	thejawnCompanionJitter = 0;
+	thejawnCompanionShakeInside = false;
 	thejawnCompanionSetFaceMood(el, 'annoyed');
+	/* A short shake of the whole companion, so the anger reads even at the
+	   smallest size; the class removes itself and reduced motion skips it. */
+	el.addClass('thejawn_companion_angry');
+	setTimeout(function () { el.removeClass('thejawn_companion_angry'); }, 620);
 	if (typeof thejawnBubbleShowLocal == 'function') {
 		var bubble = thejawnBubbleEl();
 		if (!bubble.length || bubble.is('[hidden]')) {
@@ -904,13 +1053,15 @@ function thejawnCompanionAnnoy(el) {
 }
 
 /* One pointer sample: bump the activity cell, aim the eyes, and count a shake
-   over him. */
+   near him. A fast stroke crosses the small box in only a few samples, so the
+   shake is judged over a margin around him and needs only a few rapid beats. */
 function thejawnCompanionTrackPointer(e) {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return; }
 	var x = thejawnCompanionNum(e && e.clientX, 0);
 	var y = thejawnCompanionNum(e && e.clientY, 0);
 	thejawnCompanionActivityBump(x, y);
+	thejawnCompanionLastMoveAt = Date.now();
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect) { return; }
 	var svg = el[0].querySelector ? el[0].querySelector('svg') : null;
@@ -921,15 +1072,26 @@ function thejawnCompanionTrackPointer(e) {
 		state.opts.gaze = thejawnCompanionGaze(rect, x, y, v.w, v.h);
 	}
 	var now = (e && typeof e.timeStamp === 'number' && e.timeStamp) ? e.timeStamp : Date.now();
+	var near = thejawnCompanionNear(rect, x, y, thejawnCompanionAnnoyMargin);
 	var inside = x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
 	var last = thejawnCompanionPointer;
-	thejawnCompanionPointer = { x: x, y: y, t: now, inside: inside };
-	if (!inside || !last || !last.inside) { return; }
-	if (thejawnCompanionIsRapid(x - last.x, y - last.y, now - last.t, thejawnCompanionAnnoySpeed)) {
-		thejawnCompanionJitter++;
-		if (thejawnCompanionJitter >= thejawnCompanionAnnoyBurst) { thejawnCompanionAnnoy(el); }
-	} else if (thejawnCompanionJitter > 0) {
+	thejawnCompanionPointer = { x: x, y: y, t: now, near: near };
+	if (!near) {
+		if (thejawnCompanionJitter > 1) { thejawnCompanionJitter--; }
+		else { thejawnCompanionJitter = 0; thejawnCompanionShakeInside = false; }
+		return;
+	}
+	if (last && thejawnCompanionIsRapid(x - last.x, y - last.y, now - last.t, thejawnCompanionAnnoySpeed)) {
+		thejawnCompanionJitter = Math.min(thejawnCompanionAnnoyBurst + 2, thejawnCompanionJitter + 1);
+		if (inside) { thejawnCompanionShakeInside = true; }
+		if (thejawnCompanionJitter >= thejawnCompanionAnnoyBurst && thejawnCompanionShakeInside) {
+			thejawnCompanionAnnoy(el);
+		}
+	} else if (thejawnCompanionJitter > 1) {
 		thejawnCompanionJitter--;
+	} else {
+		thejawnCompanionJitter = 0;
+		thejawnCompanionShakeInside = false;
 	}
 }
 
@@ -942,13 +1104,19 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionMountFace(el);
 		thejawnCompanionArmDrag(el);
 		el.css('display', '');
+		thejawnCompanionHovering = false;
+		thejawnCompanionLastMoveAt = 0;
+		thejawnCompanionPointer = null;
+		thejawnCompanionJitter = 0;
 		thejawnCompanionRestore(el);
+		thejawnCompanionRefreshAttentive();
 		thejawnBubbleStart();
 		thejawnCompanionAvoidStart();
 		thejawnCompanionAvoid();
 	} else {
 		thejawnCompanionAvoidStop();
 		thejawnBubbleStop();
+		thejawnCompanionHovering = false;
 		var svg = el.find('svg')[0];
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
@@ -997,24 +1165,48 @@ $(document).on('keydown', '#thejawn_companion', function (e) {
 	}
 });
 
-/* He notices you: a hover lifts him to curious, leaving settles him back to
-   whatever mood the house mood named. Reduced motion is the rig's affair. */
+/* He notices you: a hover eases him up to curious with his arms opening, and
+   leaving settles him back to whatever mood the house mood named. The mood
+   blend in persona_face.js is what makes both directions gradual rather than a
+   snap. Attentiveness also suspends the idle repertoire while you are with him. */
 $(document).on('mouseenter', '#thejawn_companion', function () {
-	if (Date.now() < thejawnCompanionAnnoyedUntil) { return; }
+	thejawnCompanionHovering = thejawnCompanionCanHover();
+	thejawnCompanionRefreshAttentive();
+	if (!thejawnCompanionHovering || Date.now() < thejawnCompanionAnnoyedUntil) { return; }
 	thejawnCompanionSetFaceMood($(this), 'curious');
 });
 $(document).on('mouseleave', '#thejawn_companion', function () {
+	thejawnCompanionHovering = false;
+	thejawnCompanionRefreshAttentive();
 	if (Date.now() < thejawnCompanionAnnoyedUntil) { return; }
 	thejawnCompanionSetFaceMood($(this), thejawnCompanionHomeMood);
 });
 
-/* The eyes follow the pointer anywhere on the desktop, and a shake over him is
-   counted here. One listener, armed once with the module. */
-$(document).on('pointermove', function (e) { thejawnCompanionTrackPointer(e); });
-$(window).on('resize', function () {
+/* A focused bubble input is the person using him on a phone: keep the bubble
+   and the face above the soft keyboard as it opens and if the pane moves. */
+$(document).on('focusin', '#thejawn_companion .thejawn_bubble_input', function () {
+	thejawnCompanionRefreshAttentive();
+	thejawnBubbleSettle();
+});
+
+/* One reflow for every viewport change: the browser window, the keyboard and a
+   pinch-zoom all shrink or move the visual viewport. */
+function thejawnCompanionReflow() {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (isFinite(left) && isFinite(top)) { thejawnCompanionPlace(el, { left: left, top: top }); }
+	thejawnBubblePlace(el);
+	thejawnCompanionKeepVisible(el);
 	thejawnCompanionAvoid();
-});
+}
+
+/* The eyes follow the pointer anywhere on the desktop, and a shake near him is
+   counted here. One listener, armed once with the module. */
+$(document).on('pointermove', function (e) { thejawnCompanionTrackPointer(e); });
+$(window).on('resize', thejawnCompanionReflow);
+$(window).on('orientationchange', thejawnCompanionReflow);
+if (typeof window !== 'undefined' && window.visualViewport && window.visualViewport.addEventListener) {
+	window.visualViewport.addEventListener('resize', thejawnCompanionReflow);
+	window.visualViewport.addEventListener('scroll', thejawnCompanionReflow);
+}

@@ -746,9 +746,10 @@ function assistantOpenPanel(panel) {
 	if (!panel.data('greeted')) {
 		panel.data('greeted', 1);
 		// His greeting, in his own voice: composed from the persona the shell
-		// shipped with him (thejawn_companion.js thejawnGreetingLine) — name,
-		// today's agenda line, the hour and the house mood. The stock hello
-		// is only the fallback for a panel that arrived without it.
+		// shipped with him (thejawn_companion.js thejawnGreetingLine) — a short
+		// conversational opener plus today's agenda line, the hour and the house
+		// mood. The stock hello is only the fallback for a panel that arrived
+		// without it.
 		var greeting = "Hello — I'm the Guide's associate. Ask me something, or drag my button: onto a picture and I'll look, onto an icon or a control and I'll explain it.";
 		if (typeof thejawnGreetingLine == 'function') {
 			var agenda = [];
