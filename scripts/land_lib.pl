@@ -251,6 +251,17 @@ sub find_ticket {
 	return $found;
 }
 
+# Read one ticket by id, without scanning the queue. The wait loops poll
+# this every couple of seconds for up to half an hour, per waiting agent;
+# going through find_ticket/tickets() rescanned and decoded every ticket
+# file in the queue (2,600+) on every poll. A non-numeric id is never a
+# path: it reads as undef.
+sub ticket_by_id {
+	my ($dir, $id) = @_;
+	return undef unless defined $id && $id =~ /^\d+$/;
+	return read_ticket(ticket_path($dir, $id));
+}
+
 sub live {
 	my ($t) = @_;
 	my $s = $t->{'state'} // 'queued';

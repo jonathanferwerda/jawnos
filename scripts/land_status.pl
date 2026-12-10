@@ -118,8 +118,9 @@ if ($opt{'all'} || $opt{'refused'}) {
 	exit(($opt{'check'} && $bad) ? 1 : 0);
 }
 
-my $t = LandQueue::find_ticket($dir,
-	defined $opt{'id'} ? (id => $opt{'id'}) : (branch => $opt{'branch'}));
+my $t = defined $opt{'id'}
+	? LandQueue::ticket_by_id($dir, $opt{'id'})
+	: LandQueue::find_ticket($dir, branch => $opt{'branch'});
 if (!$t && (defined $opt{'id'} || defined $opt{'branch'})) {
 	print STDERR "land_status: no ticket for " . ($opt{'id'} // $opt{'branch'}) . "\n";
 	exit 2;
@@ -129,7 +130,9 @@ if ($t && $opt{'wait'}) {
 	my $deadline = time + $opt{'timeout'};
 	while (LandQueue::live($t) && time < $deadline) {
 		sleep 2;
-		$t = LandQueue::find_ticket($dir, id => $t->{'id'}) || $t;
+		# One ticket file per poll, not a scan of the whole queue: waiters
+		# poll for up to --timeout seconds each, and the queue only grows.
+		$t = LandQueue::ticket_by_id($dir, $t->{'id'}) || $t;
 	}
 	if (LandQueue::live($t)) {
 		print STDERR "land_status: ticket $t->{'id'} is still " . ($t->{'state'} // 'queued')

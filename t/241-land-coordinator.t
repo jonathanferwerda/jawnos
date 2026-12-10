@@ -347,6 +347,9 @@ like($warden_src, qr/gate_active/,
 	'and the warden defers while a landing gate holds the lease');
 like($promote_src, qr/JAWNOS_LAND_PROMOTE/,
 	'the promoter marks its main push for the hook');
+my $status_src = read_file("$real/scripts/land_status.pl");
+like($status_src, qr/ticket_by_id/,
+	'the status wait loop reads one ticket file, not the whole queue');
 
 subtest 'two branches land in one wave, with one suite and one restart' => sub {
 	my $f = fixture();
@@ -1333,6 +1336,19 @@ subtest 'a push failure is classified, so a guard is never requeued' => sub {
 		'network', 'an unreadable remote is a network failure');
 	is(LandQueue::push_failure_class('error: something nobody has seen before'),
 		'other', 'an unknown failure is other');
+};
+
+subtest 'a ticket can be read by id without scanning the queue' => sub {
+	require "$real/scripts/land_lib.pl";
+	my $d = tempdir(CLEANUP => 1);
+	LandQueue::write_ticket($d, {
+		id => '00001234', branch => 'agent/x', state => 'queued',
+		submitted_at => 1000,
+	});
+	is(LandQueue::ticket_by_id($d, '00001234')->{'branch'}, 'agent/x',
+		'reads the one ticket file');
+	ok(!LandQueue::ticket_by_id($d, '00009999'), 'a missing id reads as undef');
+	ok(!LandQueue::ticket_by_id($d, '../etc'), 'a non-id reads as undef, never a path');
 };
 
 subtest 'a guard refusal is refused once and the drain moves on' => sub {
