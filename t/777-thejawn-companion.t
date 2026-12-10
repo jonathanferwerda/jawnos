@@ -17,10 +17,13 @@
 #            audit fix it shipped with: more than one example pair now reaches the
 #            persona block. The companion also learns up to three usual spots from
 #            a clear drop, ranked by the drops in the last week; a drop over a
-#            window or control only saves the position and does not vote. A clear
-#            manual drop holds until something covers it; after a kick the ranking
-#            chooses, highest clear first, then second and third. It keeps clear of
-#            text, buttons and inputs where it can, and a drag never opens the bubble.
+#            window, a clickable control, text or a picture only saves the position
+#            and does not vote. A clear manual drop holds until something covers it;
+#            after a kick the ranking chooses, highest clear first, then second and
+#            third. Clickables (buttons, links, desktop icons) are never stood on;
+#            text and pictures are stepped off when a clear spot exists; an idle
+#            text field may be stood on, and pushes him away the moment it is used.
+#            A drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -99,7 +102,15 @@ like($companion, qr/querySelectorAll\('\.wind'\)/, 'the avoidance reads the shel
 like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
 like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
 like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
-like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
+like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'the hard obstacle reader is top-level');
+like($companion, qr/^function thejawnCompanionObstacles\s*\(/m, 'the three-tier obstacle reader is top-level');
+like($companion, qr/thejawnCompanionClickSelector/, 'clickables are the hard tier');
+like($companion, qr/thejawnCompanionSoftSelector/, 'text and pictures are the soft tier');
+like($companion, qr/thejawnCompanionInputSelector/, 'text fields are read apart from clickables');
+like($companion, qr/input && !thejawnCompanionFocused\(n\)/, 'an idle text field is not an obstacle');
+like($companion, qr/thejawnCompanionFocused\(n\)/, 'a focused text field becomes hard');
+like($companion, qr/soft: obstacles\.soft/, 'the avoidance carries the soft tier');
+like($companion, qr/thejawnCompanionObstaclesCache = \{ at: 0, controls: \[\], soft: \[\] \}/, 'a focus change clears the obstacle cache');
 like($companion, qr/thejawnCompanionWeekMs/, 'the ranking counts the drops in the last week');
 like($companion, qr/var target = plan\.spot;/, 'the chooser supplies the target');
 like($companion, qr/^function thejawnCompanionHomeTarget\s*\(/m, 'the manual-versus-ranking chooser is top-level');
@@ -108,7 +119,7 @@ like($companion, qr/var plan = thejawnCompanionHomeTarget\(thejawnCompanionManua
 my ($record_area) = $companion =~ /(function thejawnCompanionRecordArea\b.*?\n\})/s;
 ok(defined $record_area, 'the drop recorder is readable');
 like($record_area, qr/thejawnCompanionFreeSpot\(/, 'a drop is checked for clear space');
-like($record_area, qr/if \(clear\) \{[\s\S]*thejawnCompanionRememberArea/, 'only a clear drop joins the usual spots');
+like($record_area, qr/if \(clear && !clear\.soft\) \{[\s\S]*thejawnCompanionRememberArea/, 'only a clear drop joins the usual spots');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
@@ -260,7 +271,27 @@ var controlSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:
 check(controlSpot && controlSpot.free === true, 'a control is avoided like a window');
 check(!(controlSpot.left < 220 && controlSpot.left + 72 > 80 && controlSpot.top < 220 && controlSpot.top + 86 > 80), 'the free spot clears the control');
 var partial = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], controls:[{left:0,top:0,right:800,bottom:600}] });
-check(partial && partial.free === false && partial.control === true, 'with every spot on a control, a window-free one is still better');
+check(partial && partial.free === false && partial.control === true, 'a spot that only exists on clickables is never reported free');
+/* text and pictures are soft: stepped off when clear, allowed when not */
+var textBox = { left: 80, top: 80, right: 220, bottom: 220 };
+var softSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
+check(softSpot && softSpot.free === true, 'text is stepped off when a clear spot exists');
+check(!(softSpot.left < 220 && softSpot.left + 72 > 80 && softSpot.top < 220 && softSpot.top + 86 > 80), 'the free spot clears the text');
+var softOnly = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}] });
+check(softOnly && softOnly.free === false && softOnly.soft === true && !softOnly.control, 'with text everywhere, he may stand on it');
+var clickUnderSoft = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}], controls:[{left:0,top:0,right:40,bottom:40}] });
+check(clickUnderSoft && clickUnderSoft.control !== true, 'a clickable is preferred over text but never stood on when any other cell exists');
+var textUnderPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], soft:[textBox] });
+check(textUnderPoint && textUnderPoint.soft === true, 'a text-covered spot is soft, not taken');
+var clearPoint = sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[] });
+check(clearPoint && clearPoint.soft === false, 'a spot with no obstacle is clear');
+var softAreas = [ { left: 100, top: 100, count: 9, last: 9 }, { left: 500, top: 500, count: 1, last: 1 } ];
+var pickSoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
+check(pickSoft && pickSoft.left === 500 && pickSoft.soft === false, 'a clear area beats a more-used soft one');
+var onlySoft = sandbox.thejawnCompanionAreaHome(softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[{left:0,top:0,right:800,bottom:600}] });
+check(onlySoft && onlySoft.left === 100 && onlySoft.soft === true, 'the most-used soft area is used when nothing is clear');
+var softManual = sandbox.thejawnCompanionHomeTarget({left:100,top:100}, softAreas, { w:72,h:86,vw:800,vh:600,limit:0,bar:40, soft:[textBox] });
+check(softManual && softManual.spot.left === 500 && softManual.manual === null, 'a manual drop on text yields to a clear area');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);
 check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
 var below = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 273, 800, 600);

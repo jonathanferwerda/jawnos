@@ -510,6 +510,7 @@ $topic{'health'} = {
 			'Tick Read my mood from the Guide to let a feeling you state to the Guide appear in Health, or untick it to stop; Read my mood from the coding agent does the same for the IDE agent\'s finished work.',
 			'Open Guide to see the character and its turns, change the fields and sliders, press Save draft, then Preview to read the block each surface would get, then Promote to make the draft the active voice. Revert restores the version you choose.',
 			'Tick Show Jawn on the desktop to put him on the screen, and choose his size under Jawn size on the desktop. Drag him where you want him; he remembers up to three usual spots over the last week and goes to the most-used one that is clear, and only a drop on clear space counts, with a clear drop staying put until something covers it. Click him - not a drag - for his bubble, double-click him to talk to him, or open his panel and press Converse. If a speech bubble appears over him, type in it and press Enter - he can act on what you type, and a saved write asks for your yes first - or press its open icon for the full chat.',
+			'He keeps his manners on the desktop. He never sits on a button, a link, a desktop icon or another thing you would click: he steps off at once, and a spot on one is never treated as free. He may rest on a text field, but the moment you use it he moves away. Text and pictures come next: he steps off them when there is clear space, and stands on them only when the screen leaves him nowhere else.',
 		],
 		related => [ 'gallery', 'security' ]
 	};
