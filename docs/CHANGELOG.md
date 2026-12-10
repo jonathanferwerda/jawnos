@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5033 - stage remote: draw the handset as a moulded physical remote
 - v0.1.5032 - landing: gate the working queue by pins, settle every wave, and exit stale drains
 - v0.1.5031 - video: refuse a second engine, bound the control loop, and harden the supervisor
 - v0.1.5030 - audio: raise the socket line limit, version the status, refuse JACK serve, and reopen a lost PipeWire link

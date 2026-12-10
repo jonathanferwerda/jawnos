@@ -261,19 +261,63 @@ function stageRemoteRender() {
 	container.append(stageRemoteEndpointSection(endpoints));
 }
 
+// ---------------------------------------------------------------- the skin
+
+// The brands a Stage emitter label may name. A skin is a small descriptor the
+// handset draws itself from; only the television face exists today, and a
+// stereo or heat-pump face is another descriptor reusing the same canonical
+// keys, so the send path never learns about it.
+var stageRemoteSkinBrands = ['Toshiba', 'Polaroid', 'Samsung', 'Sony', 'LG'];
+
+function stageRemoteSkin(target) {
+	var label = stageRemoteTrim(target && target.label);
+	var brand = '';
+	for (var i = 0; i < stageRemoteSkinBrands.length; i++) {
+		var name = stageRemoteSkinBrands[i];
+		var pattern = new RegExp('(^|\\W)' + name + '(\\W|$)', 'i');
+		if (pattern.test(label)) { brand = name; break; }
+	}
+	return {
+		id: 'tv',
+		face: 'tv',
+		// The plate names the television when its label does; otherwise the
+		// house mark the handset has always carried.
+		brand: brand || (stageRemoteT('JawnOS') + ' \u00b7 ' + stageRemoteT('Remote')),
+		device: brand,
+		body: 'stage_remote_body_tv',
+		numbers: true,
+		rockers: true,
+		dpad: true,
+		speaker: true,
+	};
+}
+
 // A right-hand handset: the forearm and watch sit behind it on the right, so
-// the wrist that emits the IR is the one holding the screen. The keys are
-// drawn from the same canonical names the library and the handset use.
+// the wrist that emits the IR is the one holding the screen. The body is a
+// moulded television remote; the keys are drawn from the same canonical names
+// the library and the handset use.
 function stageRemoteHandset() {
 	var wrap = $('<div>', { 'class': 'stage_remote_handset_wrap' });
 	wrap.append(stageRemoteArmSvg());
 
-	var handset = $('<div>', { 'class': 'stage_remote_handset' });
+	var target = stageRemoteTargetEndpoint();
+	var skin = stageRemoteSkin(target);
+
+	var handset = $('<div>', { 'class': 'stage_remote_handset ' + skin.body });
+	handset.attr('data-skin', skin.id);
+
+	// The crown carries the recessed IR window and the speaker/mic grille.
+	var crown = $('<div>', { 'class': 'stage_remote_crown' });
+	crown.append($('<span>', { 'class': 'stage_remote_emitter', 'aria-hidden': 'true' }));
+	crown.append($('<span>', { 'class': 'stage_remote_mic', 'aria-hidden': 'true' }));
+	handset.append(crown);
+
+	// The engraved brand plate names the television when the label does.
 	handset.append($('<div>', {
-		'class': 'stage_remote_handset_brand', text: stageRemoteT('JawnOS') + ' \u00b7 ' + stageRemoteT('Remote'),
+		'class': 'stage_remote_handset_brand stage_remote_brand_plate',
+		text: skin.brand,
 	}));
 
-	var target = stageRemoteTargetEndpoint();
 	var stored = stageRemoteStoredNames(target);
 	var screen = $('<div>', { 'class': 'stage_remote_screen' });
 	screen.append($('<div>', {

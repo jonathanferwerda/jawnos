@@ -40,6 +40,22 @@ like($js, qr{url:\s*'/manager/stage/ir'}, 'it reads GET /manager/stage/ir');
 like($js, qr/response\.endpoints/, 'it reads the endpoints array');
 like($js, qr/stageRemoteCard/, 'it renders one card per endpoint');
 
+# ------------------------------------------------------------- the handset skin
+# The handset is a small skin model drawn as a moulded television remote; the
+# forearm and watch stay behind it, and the keys keep their canonical names.
+like($js, qr/function stageRemoteSkin\s*\(/, 'it defines a skin model for the handset');
+like($js, qr/stageRemoteSkinBrands/, 'with a list of plausible brands');
+like($js, qr/'Toshiba'/, 'that names Toshiba');
+like($js, qr/'Polaroid'/, 'and Polaroid');
+like($js, qr/stage_remote_body_tv/, 'the default face is a moulded television body');
+like($js, qr/stage_remote_crown/, 'its crown carries the emitter and grille');
+like($js, qr/stage_remote_emitter/, 'with a recessed IR window');
+like($js, qr/stage_remote_brand_plate/, 'and an engraved brand plate');
+like($js, qr/text:\s*skin\.brand/, 'the plate is named from the skin brand');
+like($js, qr/wrap\.append\(stageRemoteArmSvg\(\)\)/,
+	'the forearm and watch are drawn behind the handset');
+like($js, qr/stageRemoteSend\s*\(/, 'the keys still send through the same path');
+
 # ---------------------------------------------------------------- the four writes
 like($js, qr{'/manager/stage/ir/learn'}, 'it posts /manager/stage/ir/learn');
 like($js, qr{'/manager/stage/ir/save'},  'it posts /manager/stage/ir/save');
