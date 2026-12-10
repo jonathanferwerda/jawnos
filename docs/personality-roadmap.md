@@ -818,6 +818,12 @@ only what is new; Today lists each source under *What the Guide learned from you
 messages* with its own Forget, which removes only that source's facts. Unticking
 stops new learning at once and leaves the cached facts until forgotten.
 
+Learning no longer waits for a Guide turn: `guide_learn_messages` is a
+fast-pool utility job (`perl/gb/01_state_and_defaults.pl`,
+`perl/utility_jobs.pl`) that runs the same bounded learner every quarter hour
+when any source is ticked; with none ticked it returns before loading the
+learner or calling a model.
+
 ## Open questions
 
 - **The name.** Jawn is the default and editable; a helper may not change it without the

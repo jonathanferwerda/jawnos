@@ -50,6 +50,9 @@ our $utility_pass_cap = 2;
 # utility_functions would close when that sub returns, releasing the lock it just
 # took; this keeps it for the life of the process.
 our $utility_lock;
+# One message-learning pass at a time: a slow model read must not overlap the
+# next tick's pass over the same sealed profile.
+our $guide_learn_messages_running = 0;
 # The master pid the launcher exported into this tree, or '-' for a tree started
 # by hand. Only the first tick names it (see utility_runner): two first ticks
 # with different master pids are two masters; the same one is a replay or a
@@ -722,6 +725,29 @@ sub utility_functions() {
 
 		$gb::timeouts->{'email_receiver'}->{'subroutine'} = sub {
 			eval { &subs::email_receiver('auto'); }
+		};
+
+		# The Guide's message learning rides the utility scheduler instead of
+		# waiting for a Guide turn or the Handbook button. The per-source ticks
+		# are the real gate: with none ticked this returns before loading the
+		# learner, so a fresh machine pays nothing. A pass reads at most eight
+		# new messages and keeps its own floor and uuid dedupe in the sealed
+		# profile, so a restart or a second tick never re-reads a body.
+		$gb::timeouts->{'guide_learn_messages'}->{'subroutine'} = sub {
+			return undef if $guide_learn_messages_running;
+			my @ticked = grep {
+				(&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_' . $_ }) || '') eq 'on'
+			} qw(mail chat phone);
+			return undef unless @ticked;
+			$guide_learn_messages_running = 1;
+			my $out = eval {
+				require 'JawnOS/Manager/Part26.pm' unless Manager->can('handbook_messages_learn');
+				my $r = Manager::handbook_messages_learn({});
+				return undef unless ref $r eq 'HASH' && $r->{'ok'} && $r->{'learned'};
+				return 'learned ' . $r->{'learned'} . ' message fact' . ($r->{'learned'} == 1 ? '' : 's');
+			};
+			$guide_learn_messages_running = 0;
+			return $out;
 		};
 
 		$gb::timeouts->{'tunnels'}->{'subroutine'} = sub {

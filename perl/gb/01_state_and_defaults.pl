@@ -116,6 +116,11 @@ our $timeouts = {
 	'telephone_check' => { interval => 1 * 60 * 5, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_sender' => { interval => 1 * 30, toggle => 'off', timeout => 90, group => 'fast' },
 	'email_receiver' => { interval => 5 * 60, toggle => 'off', timeout => 390, group => 'fast' },
+	# The Guide's message learning: a ticked mail, chat or phone source is read
+	# on the fast pool's quarter-hour beat, one bounded pass at a time. The job
+	# starts on but the three per-source ticks are the real gate - with none
+	# ticked the task returns before it loads the learner or calls a model.
+	'guide_learn_messages' => { interval => 15 * 60, toggle => 'on', timeout => 600, group => 'fast' },
 	'tunnels' => { interval => (2 * 60), interval_divider => 10, last_run => &subs::rightNow(), ip_addresses => [], network => {}, toggle => 'off', timeout => 390, group => 'fast' },
 	# The Android app's embedded tailnet can lose its TUN while its status file
 	# still says connected. This reads the app's report and asks the app to start
