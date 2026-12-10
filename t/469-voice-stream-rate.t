@@ -237,4 +237,25 @@ like($loop2, qr/while \(say_playback_active && millis\(\) - w0 < 500\) \{\s*esp_
 unlike($loop2, qr/while \(say_playback_active && millis\(\) - w0 < 2000\)/,
 	'and no longer blocks core 0 for two seconds');
 
+# ---------------------------------- the capture does not count its own chime
+# The opening wake chime is a loud burst that arrives right after the natural
+# pause following "hey jawn". Counted in the end-of-speech logic it tripped the
+# VOICE_GAP_MS test (command_seen) and then its trailing quiet ended the capture
+# about a second later - the closing chime heard "before you could say anything".
+# The capture skips its own chime frames entirely (they are not the command, not
+# silence, and not written into the clip).
+like($ship, qr/if \(recording && voiceAckPlaying\) \{\s*continue;/,
+	'the capture skips its own opening chime, so it is neither command nor silence');
+
+# A longer trailing-silence window lets a few sayings be stacked into one command
+# with pauses between them; the max grows to hold them, and the no-command lead
+# stays above the silence window so a pause after the phrase is not the end.
+my ($silence) = $voice =~ /#define VOICE_SILENCE_MS\s+(\d+)/;
+my ($maxms)   = $voice =~ /#define VOICE_MAX_MS\s+(\d+)/;
+my ($lead)    = $voice =~ /#define VOICE_LEAD_MS\s+(\d+)/;
+ok(defined $silence && $silence >= 1000, "the trailing-silence window is at least a second (" . ($silence // 'undef') . " ms)");
+ok(defined $maxms && $maxms >= 10000, "a capture can run long enough to stack sayings (" . ($maxms // 'undef') . " ms)");
+ok(defined $lead && defined $silence && $lead > $silence,
+	"the no-command lead (" . ($lead // 'undef') . " ms) outlasts the silence window (" . ($silence // 'undef') . " ms)");
+
  done_testing();

@@ -384,6 +384,20 @@ static void voiceListenTask(void *pv) {
         voice_stream_begin();
         Serial.println("[voice] speech detected, recording");
       }
+      // The watch's own opening chime is playing on the speaker and the microphone
+      // hears it. It is neither the command nor silence: counted, the chime (a loud
+      // burst arriving right after the natural pause that follows "hey jawn")
+      // tripped the VOICE_GAP_MS test below and set command_seen, and then its
+      // trailing quiet ended the capture about a second later - the closing chime
+      // you heard "before you could say anything", shipping a clip of the phrase
+      // and the beep and nothing else. Skip these frames entirely while the chime
+      // plays: they are not written into the clip (so the server never transcribes
+      // the watch's own tone) and they do not advance the silence/command clock. The
+      // chime is only ever set in wake mode and only at the start of a capture, so a
+      // VAD capture and the body of a wake capture are untouched.
+      if (recording && voiceAckPlaying) {
+        continue;
+      }
       // The file's rate was chosen when the capture committed: 16 kHz when WiFi
       // will POST the whole clip, folded to 8 kHz when BLE must carry it (half
       // the notifications, and a far better chance of arriving whole). The live

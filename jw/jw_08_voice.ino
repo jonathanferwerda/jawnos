@@ -11,8 +11,8 @@
 #define VOICE_FRAME_MS 30
 #define VOICE_FRAME_SAMPLES ((int)(MIC_I2S_SAMPLE_RATE / 1000 * VOICE_FRAME_MS))
 #define VOICE_ONSET_FRAMES 4         // held-energy frames before a capture commits (a lone loud frame is the room, not a word)
-#define VOICE_SILENCE_MS 450         // trailing quiet that ends a command
-#define VOICE_MAX_MS 6000            // a command, not a lecture
+#define VOICE_SILENCE_MS 1200        // trailing quiet that ends a command: long enough to pause between sayings ("... and then ...") so a stack of them lands in one capture instead of ending between them
+#define VOICE_MAX_MS 12000           // a command, not a lecture - but long enough to stack a few sayings with pauses between them
 #define VOICE_MIN_MS 300             // shorter than a word is a cough
 #define VOICE_WAKE_RMS_FLOOR 400     // fallback end floor, for the first frames before the room has been read
 #define VOICE_AUTO_MARGIN 120        // the 'auto' floor holds at least this far above the room it read
@@ -21,7 +21,7 @@
 #define VOICE_FLOOR_MAX 12000        // a very loud room must not push the floor past a shout
 #define VOICE_COMMAND_MS 900         // a burst this long is the phrase and the command run together, not the phrase alone
 #define VOICE_GAP_MS 200             // a burst that begins after this much quiet is the command, not the tail of the phrase
-#define VOICE_LEAD_MS 2000           // a wake capture with no command at all gives up after this much quiet
+#define VOICE_LEAD_MS 4000           // a wake capture that never reaches a command waits this long before giving up: generous, so a pause after "hey jawn" - or a moment to start - is not the end
 #define VOICE_BLE_CHUNK 384          // base64 chars per notify; with the "<i>/<n>:" prefix and the JSON head this stays under the MTU-3 notify limit
 #define VOICE_BLE_PACE_MS 20         // between parts: the fastest pace with an in-tree ESP32 precedent (the deck ships whole clips at 20 ms with larger parts, jt_14; the live voice stream below paces 25 ms at ~501 bytes) - see voice_ble_notify
 #define VOICE_SAMPLE_RATE 8000       // the BLE/live-stream rate: half the mic's, for the slow path

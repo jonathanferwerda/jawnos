@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5179 - watch: the capture never counts its own chime, and pauses between sayings hold
 - v0.1.5178 - health: enrol a voice from the Guide pill
 - v0.1.5177 - thejawn: return home after the keyboard dodge
 - v0.1.5176 - thejawn: go home whenever the usual spot is clear
