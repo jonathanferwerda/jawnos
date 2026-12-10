@@ -132,6 +132,24 @@
 		<span class="assistant_model" style="display:none;"><%= &subs::setting_grabber({ app => 'mail', setting => 'help_assistant' }) %></span>
 		<span class="assistant_trash_icon" style="display:none;"><%= &subs::icon_path('trash', '/icons/trash.png') %></span>
 	</div>
+<%# The draggable Jawn: Health's Guide pill turns him on (house-wide
+    health/thejawn_companion, off by default); thejawn_companion.js shows,
+    moves and remembers him, and a click that was not a drag opens the Guide
+    associate above. The face is the same persona rig Health mounts. %>
+	<% my $companion_on = ((&subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) // '') eq 'on') ? 1 : 0; %>
+	<% my $companion_mood = eval { &subs::the_jawn_mood_name(&subs::the_jawn_mood_read()) } || 'calm'; %>
+	<% my $companion_name = eval { &subs::the_jawn_persona({})->{'name'} } || 'Jawn'; %>
+	<style>
+	#thejawn_companion { cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+	#thejawn_companion.thejawn_companion_dragging { cursor: grabbing; }
+	#thejawn_companion svg { display: block; width: 100%; height: 100%; pointer-events: none; }
+	</style>
+	<div id="thejawn_companion" role="button" tabindex="0" aria-label="<%= $companion_name %>"
+		hint="<%= &subs::ui('Drag Jawn around the screen; click him to chat with the Guide') %>"
+		data-on="<%= $companion_on ? 'on' : 'off' %>" data-mood="<%= $companion_mood %>"
+		style="position:fixed;right:16px;bottom:64px;width:72px;height:86px;z-index:990000;display:<%= $companion_on ? '' : 'none' %>;">
+		<%= include 'persona/face' %>
+	</div>
 <!-- the menu hangs off the corner itself rather than out of the button box: it
      must stand over the dock and the taskbar, which the box it used to live in
      sits under -->

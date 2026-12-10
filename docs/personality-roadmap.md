@@ -8,9 +8,10 @@ face rig, with the doctor portrait in Health's Now pill (`t/764`) — slice 3's 
 record and Health Guide pill (`persona` table, `t/772`) — and slice 4's mood, voice, greeting and
 time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissal budget, and first
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
-read-only `scripts/persona_audit.pl`. Still ahead: charter-enforcement fixtures for the remaining
-boundary cases, the human-handoff and dependency safeguards, and wiring the audit to the nightly
-schedule.
+read-only `scripts/persona_audit.pl` — and slice 6's draggable desktop companion, the face on the
+desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below. Still ahead:
+charter-enforcement fixtures for the remaining boundary cases, the human-handoff and dependency
+safeguards, and wiring the audit to the nightly schedule.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
 speaks.
@@ -392,6 +393,96 @@ persona change; the persona block is asserted after the action contract.
    drift line, all read-only. The helper and guardian grants are built. Still open: charter
    enforcement fixtures for every boundary case, the human-handoff and dependency safeguards, and
    the audit on the nightly cadence.
+6. **The companion on the desktop. — built.** Health's Guide pill gains **Show Jawn on the
+   desktop** (house-wide `health/thejawn_companion`, off by default, the same opt-in shape as the
+   spoken rest hint). On, the manager shell mounts the same face rig outside Health — `persona_face.js`
+   is core now, not a Health chunk (`t/764`, `t/777`) — at the spot the person left him (the
+   panels' `window_places` store). He drags by pointer, a drag never counts as a click, and a
+   click or Enter opens the existing Guide associate: same thread, same Converse microphone, same
+   confirmation gates. No second chat, no second voice, no capability of his own — the honesty
+   floor applies to the picture too.
+
+## Audit 2026-12-10 — how personable is it, really?
+
+Read at audit time, in order: `scripts/persona_audit.pl` and `scripts/guide_audit.pl --days 7`
+(read-only), then the four prompt seams, the speech coderefs, and the face's mounts.
+
+**The live numbers.** 821 Guide turns in seven days; 49 rated, 28 liked (57%). By surface the
+ledger says `act` 819 and `voice` 2 — so almost everything we know about "how it sounds" comes
+from short screen text inside a JSON action, almost nothing from speech. And `persona_audit`
+reports the active character as **v0**: the built-in default in `TheJawn.pm`, no promoted row.
+The editor, grants and preview are built and the house still runs the factory character.
+
+**What is genuinely one system (keep).**
+
+- **One composer.** `subs::the_jawn_block` (`lib/JawnOS/Domain/TheJawn.pm:386`) is deterministic,
+  capped, and byte-identical in its core across guide/associate/voice/peer/wrist; relation and
+  register are a tail. It lands after the action rules on both prose seams (`perl/help.pl`
+  `actions_prompt`, `manager_help.pm` plain answers), so personality demonstrably cannot move
+  what the model may do (`t/763` measures this, it is not just promised).
+- **One mood, three honest exits.** `TheJawnMood` (bounded valence/arousal, 45-min half-life)
+  reaches wording (`the_jawn_mood_words`), the face presets, and — when the person opts in —
+  the existing Piper/cloud delivery profiles. No second TTS, no claimed feelings.
+- **jawncode stayed out of prose, correctly.** Capabilities, policy and effect lattice are
+  compiled, golden-compared and runtime-flipped (`docs/jawncode.md`); the persona is a versioned
+  record projected into prompts. The remaining hand-written pockets are named in jawncode's own
+  peer/wrist table (the peer flag, `qa_*` machine branches, `%voice_unhandled`, the wrist's
+  on/off words) and each has a stated reason. This layer is not duct tape any more; do not
+  re-tape it by putting voice text in `.jawncode` files.
+
+**Where it is still duct tape (the leaks, worst first).**
+
+1. **Canned speech bypasses the character.** The `@gb::app_actions` speech coderefs
+   (`perl/gb/03`, `09..13`, carried as `(speech builtin)`) return fixed templates that never pass
+   through the persona block or the mood — so "pause music" sounds like the registry, not like
+   Jawn, on the most repeated turns in the house (pause/resume/play are the top three questions
+   in the guide audit). The fast lanes have the same shape: `voice_command_parse`'s wrist lane,
+   the greeting-only health hint, the clothesline "Rest?" pill appended to replies. Reliability
+   wants templates; personality wants one voice. The fix is not to free-write those lines — it is
+   to let the *wording* of the canned line be tinted by the same mood words and axes, behind the
+   same honesty floor, or to accept the split openly per surface.
+2. **The first thing a person reads is not the persona.** The associate's greeting is a hard-coded
+   string in `assistantOpenPanel` (`public/js/manager/manager.js:722`) — "I'm the Guide's
+   associate" — not the persona's name, temperament or mood. Same for the spawn label and
+   "Alright — I will be here." The composer governs model replies; the chrome around them speaks
+   in an older voice. Cheapest real-personality win available: name and greeting from
+   `the_jawn_persona` (the shell already reads persona fields elsewhere), canned lines left canned.
+3. **Only one example pair ever reached a prompt.** The editor's *Add example* worked, the merge
+   kept every pair, and `$the_jawn_core` read `examples->[0]` only. Fixed with slice 6: up to two
+   pairs ride in the block, truncated from the end under the same cap (`t/777`). A one-pair voice
+   is a mannerism; two pairs is a character the model can actually imitate.
+4. **Three mood vocabularies, one hand-written bridge.** Health scene moods
+   (joy/low/anxious/unwell), the persona's eight face presets, and `the_jawn_mood_name`'s output
+   are mapped by a `switch` in the browser (`healthPersonaMood`, `public/js/manager/health.js:751`).
+   It is the only un-projected cross-surface mapping left — the health-logic projection exists
+   precisely to stop this pattern. It should be a server projection (one name per surface,
+   golden-compared), not a switch that silently defaults unknown moods to calm.
+5. **The feedback loop is built but not watched.** Health's monitor shows turns/landed/latency/
+   model by surface; the thumbs live in the associate and Help window; `persona_audit.pl` joins
+   them (rated/liked per surface, drift) — but the join is a script nobody opens, and 772 of 821
+   turns are unrated. "Sounds like them?" exists as a button; nothing invites its use per surface,
+   and the Guide pill does not show the rated fraction next to the monitor it already draws.
+6. **Its own life is empty by default.** `agenda => []` in the built-in persona: the initiative
+   machinery, the learned budget and the "what I'm doing" line all work, and the character has
+   nothing to say until the owner writes lines. That is the honest default, but the editor gives
+   no starting-point examples, so most houses will never fill it.
+7. **Voice is the least-tested surface carrying the most personality weight.** Persona voice
+   delivery is opt-in (unset = Off) and cloud voices carry mood unevenly (OpenAI speed/
+   instructions; Aura-2 wording only). With 2 voice turns a week in the ledger, tuning the
+   spoken register from thumbs on screen text is measuring the wrong surface.
+
+**What slice 6 does and deliberately does not do.** It puts the existing face where a clippy
+would be — visible, draggable, click-to-open — reusing the associate, the rig, the mood and the
+panels store, so there is exactly one character to keep honest. It does not add a floating chat
+window, a wake word, proactive popups, or a second greeting: initiation stays opt-in, learned
+and silent-mode-safe (slice 4), and a companion that interrupts would break the "never needy"
+rule the persona record already states.
+
+**Next, in order.** (a) Persona-name the associate chrome (leak 2). (b) Show rated/liked by
+surface in the Guide pill monitor from the same `guide_turn` rows (leak 5). (c) One server mood
+projection for face/scene/prompt (leak 4). (d) Editor placeholders for agenda lines (leak 6).
+(e) Decide the canned-speech tint (leak 1) — a policy call, not a code call. (f) Exercise the
+voice surface deliberately before tuning its register (leak 7).
 
 ## Open questions
 
@@ -405,6 +496,8 @@ persona change; the persona block is asserted after the action contract.
 - **The silent-mode source of truth.** The sound profile (`mute` / `silence`) is the current
   candidate; a per-device do-not-disturb may be a better gate.
 - **How public is the mood?** Shown only in Health, or on the face wherever it appears?
+  Slice 6 puts the face on the desktop (opt-in), seeded with the house mood name; whether the
+  mood should follow him live while he sits there is still open.
 - **The wardrobe.** The doctor is the first outfit; what else, and does context choose it?
 - **Should Persona become the default?** Voice mood is opt-in today (unset stays Off). Once the
   mood is tuned, should a fresh device follow the persona until the person chooses otherwise?

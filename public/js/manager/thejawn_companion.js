@@ -1,0 +1,222 @@
+/* The draggable Jawn on the desktop — the clippy-shaped front door to the
+   Guide associate, with a real model behind it.
+
+   Opt-in, from Health's Guide pill (the house-wide `health/thejawn_companion`
+   setting, off until the person turns it on). When it is on, the manager shell
+   ships the face hidden; this file shows it, remembers where it was left (the
+   same window_places store the floating panels use), and opens the associate
+   on a click that was not a drag. Dragging him onto a picture or a control is
+   NOT wired here: the associate's own anchor icon already does that job
+   (assistantIconInitializer), and a second drop gesture would fight it.
+
+   The drag is plain Pointer Events, not jQuery UI: the companion is not a
+   window, joins no tile pile, and must never be moved by the window manager.
+   The pure helpers at the top (clamp, moved, default spot) touch no DOM, so a
+   test can drive them in a node sandbox the way persona_face.js is driven. */
+
+var thejawnCompanionDragPixels = 8;
+var thejawnCompanionMovedPx = 0;
+var thejawnCompanionHomeMood = 'calm';
+
+/* A finite number, or the fallback. Mirrors the face module's clamp. */
+function thejawnCompanionNum(value, fallback) {
+	var n = Number(value);
+	return isFinite(n) ? n : fallback;
+}
+
+/* Keep a box of w x h inside a vw x vh glass, never above `limit` (the
+   taskbar/clothesline ceiling the panels obey) and never under the taskbar
+   box `barHeight`. A box bigger than the glass pins to the near edge. */
+function thejawnCompanionClampPos(pos, w, h, vw, vh, limit, barHeight) {
+	pos = pos || {};
+	var width = Math.max(0, thejawnCompanionNum(w, 0));
+	var height = Math.max(0, thejawnCompanionNum(h, 0));
+	var glassW = Math.max(width, thejawnCompanionNum(vw, width));
+	var glassH = Math.max(height, thejawnCompanionNum(vh, height));
+	var topLimit = Math.max(0, thejawnCompanionNum(limit, 0));
+	var bottomBar = Math.max(0, thejawnCompanionNum(barHeight, 0));
+	var maxLeft = Math.max(0, glassW - width);
+	var maxTop = Math.max(topLimit, glassH - height - bottomBar);
+	var left = thejawnNumClamp(thejawnCompanionNum(pos.left, maxLeft), 0, maxLeft);
+	var top = thejawnNumClamp(thejawnCompanionNum(pos.top, maxTop), topLimit, maxTop);
+	return { left: Math.round(left), top: Math.round(top) };
+}
+
+function thejawnNumClamp(value, low, high) {
+	return value < low ? low : (value > high ? high : value);
+}
+
+/* Where he sits the first time: bottom-right, just above the taskbar. */
+function thejawnCompanionDefaultPos(w, h, vw, vh, limit, barHeight) {
+	var width = Math.max(0, thejawnCompanionNum(w, 72));
+	var height = Math.max(0, thejawnCompanionNum(h, 86));
+	return thejawnCompanionClampPos(
+		{ left: thejawnCompanionNum(vw, 0) - width - 16, top: thejawnCompanionNum(vh, 0) - height - thejawnCompanionNum(barHeight, 0) - 16 },
+		width, height, vw, vh, limit, barHeight);
+}
+
+/* True when a press travelled past the drag threshold, so the click that
+   follows a drag is not mistaken for a tap. Euclidean, in pixels. */
+function thejawnCompanionMoved(from, to, threshold) {
+	var dx = thejawnCompanionNum(to && to.x, 0) - thejawnCompanionNum(from && from.x, 0);
+	var dy = thejawnCompanionNum(to && to.y, 0) - thejawnCompanionNum(from && from.y, 0);
+	var limit = thejawnCompanionNum(threshold, thejawnCompanionDragPixels);
+	return Math.sqrt(dx * dx + dy * dy) > limit;
+}
+
+function thejawnCompanionEl() {
+	return $('#thejawn_companion');
+}
+
+function thejawnCompanionGlass(el) {
+	var bar = (typeof jawnosTaskbarHeight == 'function') ? jawnosTaskbarHeight() : 0;
+	var limit = (typeof panelTopLimit == 'function') ? panelTopLimit() : 0;
+	return {
+		w: el.outerWidth() || 72,
+		h: el.outerHeight() || 86,
+		vw: $(window).width(),
+		vh: $(window).height(),
+		limit: limit,
+		bar: bar
+	};
+}
+
+function thejawnCompanionPlace(el, pos) {
+	var g = thejawnCompanionGlass(el);
+	var clamped = thejawnCompanionClampPos(pos, g.w, g.h, g.vw, g.vh, g.limit, g.bar);
+	el.css({ left: clamped.left + 'px', top: clamped.top + 'px', right: 'auto', bottom: 'auto' });
+	return clamped;
+}
+
+function thejawnCompanionRestore(el) {
+	var raw = (typeof jawnosPanelSpotGet == 'function') ? jawnosPanelSpotGet('thejawn_companion') : null;
+	var spot = null;
+	if (raw) {
+		try { spot = JSON.parse(raw); } catch (e) { spot = null; }
+	}
+	if (spot && typeof spot.left == 'number' && typeof spot.top == 'number') {
+		return thejawnCompanionPlace(el, spot);
+	}
+	var g = thejawnCompanionGlass(el);
+	return thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+}
+
+function thejawnCompanionSave(el) {
+	if (typeof jawnosPanelSpotSet != 'function') { return; }
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return; }
+	jawnosPanelSpotSet('thejawn_companion', JSON.stringify({ left: Math.round(left), top: Math.round(top) }));
+}
+
+/* Mount the face rig once. persona_face.js is core now, so this is normally
+   present; without it the static SVG still shows, just still. */
+function thejawnCompanionMountFace(el) {
+	var svg = el.find('svg')[0];
+	if (!svg) { return; }
+	thejawnCompanionHomeMood = el.attr('data-mood') || svg.getAttribute('data-mood') || 'calm';
+	if (typeof thejawnFaceMount != 'function') { return; }
+	if (!svg.__thejawnFace) {
+		thejawnFaceMount(svg, { mood: thejawnCompanionHomeMood });
+	}
+}
+
+function thejawnCompanionSetFaceMood(el, mood) {
+	var svg = el.find('svg')[0];
+	if (svg && typeof thejawnFaceSetMood == 'function') { thejawnFaceSetMood(svg, mood); }
+}
+
+/* A tap opens the associate — the same panel the taskbar button and the
+   window ? open, with its chat, Converse microphone and drag-to-learn anchor.
+   No second chat backend, no second voice. */
+function thejawnCompanionOpen() {
+	if (typeof assistantOpen == 'function') { assistantOpen(); return; }
+	if (typeof appWindowOpener == 'function') { appWindowOpener('help', Date.now(), { visible: 'yes' }); }
+}
+
+function thejawnCompanionArmDrag(el) {
+	if (el.attr('data-armed') === '1') { return; }
+	el.attr('data-armed', '1');
+	var press = null;
+	el.on('pointerdown', function (e) {
+		if (e.button !== undefined && e.button !== 0) { return; }
+		var box = el[0].getBoundingClientRect();
+		press = {
+			x: e.clientX, y: e.clientY,
+			left: box.left, top: box.top,
+			moved: false
+		};
+		thejawnCompanionMovedPx = 0;
+		try { el[0].setPointerCapture(e.pointerId); } catch (err) {}
+		e.preventDefault();
+	});
+	el.on('pointermove', function (e) {
+		if (!press) { return; }
+		var dx = e.clientX - press.x, dy = e.clientY - press.y;
+		thejawnCompanionMovedPx = Math.sqrt(dx * dx + dy * dy);
+		if (!press.moved && thejawnCompanionMoved({ x: press.x, y: press.y }, { x: e.clientX, y: e.clientY })) {
+			press.moved = true;
+			el.addClass('thejawn_companion_dragging');
+		}
+		if (press.moved) {
+			thejawnCompanionPlace(el, { left: press.left + dx, top: press.top + dy });
+		}
+	});
+	var finish = function (e) {
+		if (!press) { return; }
+		var wasMoved = press.moved;
+		press = null;
+		el.removeClass('thejawn_companion_dragging');
+		if (wasMoved) {
+			thejawnCompanionSave(el);
+			// the click that ends a drag must not open the associate
+			setTimeout(function () { thejawnCompanionMovedPx = 0; }, 0);
+		}
+	};
+	el.on('pointerup pointercancel', finish);
+	/* A face is a picture; dragging it must move him, not drag an image. */
+	el.on('dragstart', function (e) { e.preventDefault(); });
+}
+
+/* Show or hide him, live: the Health toggle calls this in the tab it was
+   pressed in, and the server-rendered data-on decides every fresh load. */
+function thejawnCompanionSet(on) {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	if (on) {
+		thejawnCompanionMountFace(el);
+		thejawnCompanionArmDrag(el);
+		el.css('display', '');
+		thejawnCompanionRestore(el);
+	} else {
+		var svg = el.find('svg')[0];
+		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
+		el.css('display', 'none');
+	}
+}
+
+$(function () {
+	var el = thejawnCompanionEl();
+	if (!el.length) { return; }
+	if (el.attr('data-on') === 'on') { thejawnCompanionSet(true); }
+});
+
+$(document).on('click', '#thejawn_companion', function () {
+	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
+	thejawnCompanionOpen();
+});
+
+$(document).on('keydown', '#thejawn_companion', function (e) {
+	if (e.key === 'Enter' || e.key === ' ' || e.which === 13 || e.which === 32) {
+		e.preventDefault();
+		thejawnCompanionOpen();
+	}
+});
+
+/* He notices you: a hover lifts him to curious, leaving settles him back to
+   whatever mood the house mood named. Reduced motion is the rig's affair. */
+$(document).on('mouseenter', '#thejawn_companion', function () {
+	thejawnCompanionSetFaceMood($(this), 'curious');
+});
+$(document).on('mouseleave', '#thejawn_companion', function () {
+	thejawnCompanionSetFaceMood($(this), thejawnCompanionHomeMood);
+});

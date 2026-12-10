@@ -331,15 +331,20 @@ my $the_jawn_core = sub {
 	my $temp = (defined $persona->{'temperament'} && !ref $persona->{'temperament'}) ? "$persona->{'temperament'}" : '';
 	my $speech = $the_jawn_speech_line->($persona->{'axes'});
 	my @charter = grep { defined $_ && !ref $_ && length "$_" } @{ (ref $persona->{'charter'} eq 'ARRAY') ? $persona->{'charter'} : [] };
-	my @example;
+	# Up to two example pairs ride in the block: one pair is a mannerism, two
+	# are a voice. The editor has always allowed more, but only the first ever
+	# reached a prompt, so pairs past the first were decoration. Truncation
+	# below drops pairs from the end one at a time before it touches the
+	# charter, so a long second pair costs itself, not the first.
+	my @example_pairs;
 	my $examples = (ref $persona->{'examples'} eq 'ARRAY') ? $persona->{'examples'} : [];
-	if (ref $examples->[0] eq 'HASH') {
-		my $yes = (defined $examples->[0]{'yes'} && !ref $examples->[0]{'yes'} && length "$examples->[0]{'yes'}") ? "$examples->[0]{'yes'}" : '';
-		my $no  = (defined $examples->[0]{'no'}  && !ref $examples->[0]{'no'}  && length "$examples->[0]{'no'}")  ? "$examples->[0]{'no'}"  : '';
-		if (length $yes && length $no) {
-			push @example, 'In this voice: "' . $yes . '"';
-			push @example, 'Not this voice: "' . $no . '"';
-		}
+	for my $example_row ( @{$examples} ) {
+		last if @example_pairs >= 2;
+		next unless ref $example_row eq 'HASH';
+		my $yes = (defined $example_row->{'yes'} && !ref $example_row->{'yes'} && length "$example_row->{'yes'}") ? "$example_row->{'yes'}" : '';
+		my $no  = (defined $example_row->{'no'}  && !ref $example_row->{'no'}  && length "$example_row->{'no'}")  ? "$example_row->{'no'}"  : '';
+		next unless length $yes && length $no;
+		push @example_pairs, [ $yes, $no ];
 	}
 	my $build = sub {
 		my @lines = ($character);
@@ -350,14 +355,18 @@ my $the_jawn_core = sub {
 			push @lines, 'Never:';
 			push @lines, map { '- ' . $_ } @charter;
 		}
-		push @lines, @example;
+		for my $pair ( @example_pairs ) {
+			push @lines, 'In this voice: "' . $pair->[0] . '"';
+			push @lines, 'Not this voice: "' . $pair->[1] . '"';
+		}
 		return join "\n", @lines;
 	};
 	my $core = $build->();
-	# Truncate in the documented order: the example pair, then trailing charter
-	# lines, then the temperament. A final hard trim guarantees the cap.
-	if (length($core) > $cap && @example) {
-		@example = ();
+	# Truncate in the documented order: example pairs from the end, then
+	# trailing charter lines, then the temperament. A final hard trim
+	# guarantees the cap.
+	while (length($core) > $cap && @example_pairs) {
+		pop @example_pairs;
 		$core = $build->();
 	}
 	while (length($core) > $cap && @charter) {

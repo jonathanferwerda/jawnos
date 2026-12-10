@@ -490,6 +490,11 @@
 				<div class="health_guide_doing" id="health_guide_doing"><%= $gdoing %></div>
 			</div>
 		</div>
+		<label class="health_source_toggle" for="health_thejawn_companion">
+			<input type="checkbox" id="health_thejawn_companion"<% if ($thejawn_companion) { %> checked<% } %>>
+			<%= &subs::ui('Show Jawn on the desktop') %>
+		</label>
+		<div class="health_note"><%= &subs::ui('Drag him around the screen; click him to chat with the Guide, or press Converse in his panel to talk.') %></div>
 		<div class="health_note"><%= &subs::ui('How the Guide has been doing, by surface. This reads the existing Guide turns; it is not a new record.') %></div>
 		<div class="health_guide_monitor" id="health_guide_monitor">
 <% if (@gsurfaces) { %>

@@ -125,6 +125,17 @@ sub _health_feel_coding {
 	return \@out;
 }
 
+# The draggable Jawn on the desktop is opt-in like the spoken hint: off until
+# the person turns it on in the Guide pill. House-wide, so every screen of the
+# house agrees; the manager shell reads it on render and the toggle updates
+# the tab it was pressed in at once.
+sub _health_thejawn_companion_on {
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) }
+		unless defined $value && length $value;
+	return (defined $value && $value eq 'on') ? 1 : 0;
+}
+
 # The once-a-day hint's machine choice per person: a house-wide JSON map of
 # person app -> machine name. Absent, or an empty entry, means any speaker
 # machine. The save is house data, so read that row first and fall back to a
@@ -409,6 +420,7 @@ sub action_92311 {
 		initiative_voice => ($permissive ? _health_initiative_voice_on() : 1),
 		coding_feel => ($permissive ? _health_coding_feel_on() : 0),
 		feel_coding => ($permissive ? _health_feel_coding($mood_since) : []),
+		thejawn_companion => ($permissive ? _health_thejawn_companion_on() : 0),
 		initiative_budget => ($permissive ? &subs::health_initiative_budget(&subs::rightNow()) : { daily => 1, until => 0, accepts => 0, dismissals => 0, active => 0 }),
 		initiative_machines => $initiative_machines,
 		initiative_machine => $initiative_machine,
@@ -835,6 +847,13 @@ sub action_92331 {
 	if ($op eq 'coding_feel') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
 		&subs::setting_setter({ app => 'health', setting => 'coding_feel', value => $value, device => 'all' });
+		$c->render(json => { ok => 1, value => $value });
+		return;
+	}
+	# The Guide pill's desktop companion switch: same shape, same house row.
+	if ($op eq 'thejawn_companion') {
+		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
+		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => $value, device => 'all' });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}

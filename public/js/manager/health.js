@@ -993,6 +993,15 @@ $(document).on('change', '#health_coding_feel', function() {
 	healthWellnessPost({ op: 'coding_feel', value: $(this).is(':checked') ? 'on' : 'off' });
 });
 
+// The Guide pill's companion switch. The setting is house-wide, so every
+// screen shows him; this tab also moves him at once, without a reload.
+$(document).on('change', '#health_thejawn_companion', function() {
+	var on = $(this).is(':checked');
+	healthWellnessPost({ op: 'thejawn_companion', value: on ? 'on' : 'off' }, function(r) {
+		if (r && r.ok && typeof thejawnCompanionSet === 'function') { thejawnCompanionSet(on); }
+	});
+});
+
 // The person's machine choice for the once-a-day hint. The server normalises the
 // person and the machine name, saves the house-wide map and returns it.
 $(document).on('change', '#health_initiative_machine', function() {

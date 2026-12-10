@@ -1,0 +1,202 @@
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl
+# covers:    The draggable desktop Jawn (personality roadmap slice 6): the
+#            Health Guide pill's opt-in switch (house-wide health/
+#            thejawn_companion, off by default), the face mounted on the
+#            manager shell by the same persona rig Health uses, a pointer
+#            drag that remembers its spot in the panels store and never
+#            counts as a click, and a click/Enter that opens the existing
+#            Guide associate. Plus the audit fix it shipped with: more than
+#            one example pair now reaches the persona block.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+my $companion_js_path = "$root/public/js/manager/thejawn_companion.js";
+my $manager_ep_path   = "$root/templates/manager.html.ep";
+my $core_path         = "$root/lib/JawnOS/Manager/Core1_tables_hooks.pm";
+my $health_ep_path    = "$root/templates/apps/health.html.ep";
+my $health_js_path    = "$root/public/js/manager/health.js";
+my $controller_path   = "$root/lib/JawnOS/Controller/manager_health_app.pm";
+my $help_path         = "$root/perl/help/topics_apps.pl";
+
+ok(-f $_, "the file exists: $_") for
+	$companion_js_path, $manager_ep_path, $core_path, $controller_path;
+
+my $companion = read_file($companion_js_path);
+my $manager_ep = read_file($manager_ep_path);
+my $core = read_file($core_path);
+my $health_ep = read_file($health_ep_path);
+my $health_js = read_file($health_js_path);
+my $controller = read_file($controller_path);
+my $help = read_file($help_path);
+
+# ---------------------------------------------------------------- the script
+like($companion, qr/^function thejawnCompanionClampPos\s*\(/m, 'the clamp helper is top-level');
+like($companion, qr/^function thejawnCompanionMoved\s*\(/m, 'the drag-threshold helper is top-level');
+like($companion, qr/^function thejawnCompanionSet\s*\(/m, 'the live show/hide entry point exists');
+like($companion, qr/pointerdown/, 'the drag starts on pointerdown');
+like($companion, qr/pointermove/, 'the drag follows pointermove');
+like($companion, qr/pointerup pointercancel/, 'the drag ends on pointerup/cancel');
+like($companion, qr/setPointerCapture/, 'the drag captures the pointer');
+like($companion, qr/jawnosPanelSpotSet\('thejawn_companion'/, 'the drop spot is remembered with the panels');
+like($companion, qr/jawnosPanelSpotGet\('thejawn_companion'\)/, 'the remembered spot is restored');
+like($companion, qr/#thejawn_companion/, 'the click is bound to the companion element');
+like($companion, qr/thejawnCompanionMovedPx\s*>\s*thejawnCompanionDragPixels/, 'a finished drag is not a click');
+like($companion, qr/function thejawnCompanionOpen/, 'a tap has its own opener');
+like($companion, qr/assistantOpen\(\)/, 'a tap opens the existing Guide associate');
+like($companion, qr/appWindowOpener\('help'/, 'without an associate it falls back to the Help window');
+like($companion, qr/thejawnFaceMount\(/, 'the face rig is mounted when he shows');
+like($companion, qr/mouseenter.*curious/s, 'a hover lifts him to curious');
+unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
+
+# --- the pure helpers, driven in node like the face rig ---------------------
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my $check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var file = process.argv[2];
+var sandbox = {
+	document: {},
+	$: function () { return { on: function () { return this; }, attr: function () { return ''; }, length: 0 }; }
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+try {
+	vm.runInContext(fs.readFileSync(file, 'utf8'), sandbox, { filename: file });
+} catch (e) {
+	console.log('the module did not evaluate: ' + e.message);
+	process.exit(1);
+}
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+function eq(got, want, msg) { check(JSON.stringify(got) === JSON.stringify(want), msg + ': got ' + JSON.stringify(got) + ' want ' + JSON.stringify(want)); }
+
+/* clamped inside the glass, above the taskbar bar */
+eq(sandbox.thejawnCompanionClampPos({ left: -50, top: 9999 }, 72, 86, 800, 600, 0, 40),
+	{ left: 0, top: 474 }, 'an off-glass spot clamps to the near edges');
+/* never above the ceiling the panels obey */
+eq(sandbox.thejawnCompanionClampPos({ left: 10, top: 5 }, 72, 86, 800, 600, 80, 40),
+	{ left: 10, top: 80 }, 'a spot under the ceiling clamps down to it');
+/* a missing spot defaults to the far corner, not to 0,0 */
+eq(sandbox.thejawnCompanionClampPos({}, 72, 86, 800, 600, 0, 40),
+	{ left: 728, top: 474 }, 'a missing spot defaults inside the glass');
+/* first sit: bottom-right, clear of the taskbar */
+eq(sandbox.thejawnCompanionDefaultPos(72, 86, 800, 600, 0, 40),
+	{ left: 712, top: 458 }, 'the default spot is bottom-right above the taskbar');
+/* a box bigger than the glass pins, never negative */
+var big = sandbox.thejawnCompanionClampPos({ left: 100, top: 100 }, 900, 700, 800, 600, 0, 40);
+check(big.left === 0 && big.top === 0, 'an oversized box pins to the origin: ' + JSON.stringify(big));
+/* garbage in, finite out */
+var junk = sandbox.thejawnCompanionClampPos({ left: 'x', top: null }, 'y', undefined, NaN, null, 'z', {});
+check(isFinite(junk.left) && isFinite(junk.top), 'non-numeric input still clamps to finite numbers');
+
+/* the drag threshold decides tap vs drag */
+check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 7, y: 0 }) === false, 'seven pixels is still a tap');
+check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 9, y: 0 }) === true, 'nine pixels is a drag');
+check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 6, y: 6 }) === true, 'a diagonal past the threshold is a drag');
+check(sandbox.thejawnCompanionMoved({ x: 5, y: 5 }, { x: 5, y: 5 }) === false, 'no travel is a tap');
+check(sandbox.thejawnCompanionMoved(null, null) === false, 'missing points do not throw');
+
+if (bad.length) {
+	console.log(bad.join('\n'));
+	process.exit(1);
+}
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $check;
+	close $ch;
+	my $out = `$node "$checker" "$companion_js_path" 2>&1`;
+	is($? >> 8, 0, 'the pure helpers clamp, default and judge drags correctly')
+		or diag($out);
+	my $syn_out = `$node --check "$companion_js_path" 2>&1`;
+	is($? >> 8, 0, 'node --check parses the companion script') or diag($syn_out);
+}
+else {
+	diag('node is not installed; the JS runtime checks are skipped');
+	like($companion, qr/function thejawnCompanionClampPos\s*\(/, 'the module declares the clamp helper');
+}
+
+# ------------------------------------------------------------ the shell page
+like($manager_ep, qr/id="thejawn_companion"/, 'the manager shell ships the companion element');
+like($manager_ep, qr/include 'persona\/face'/, 'the companion wears the persona face rig');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the house companion setting');
+like($manager_ep, qr/app\s*=>\s*'health'/, 'the companion setting lives under the health app');
+like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the script');
+like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
+like($manager_ep, qr/the_jawn_mood_name/, 'the shell seeds his mood from the house mood');
+
+# ---------------------------------------------------------------- the bundle
+my @bundle_mentions = $core =~ m{/js/manager/thejawn_companion\.js}g;
+is(scalar(@bundle_mentions), 1, 'the companion is in the bundle list once');
+my ($bundle_block) = $core =~ /our \@manager_bundle_files = qw\((.*?)\)\s*;/s;
+like($bundle_block // '', qr{/js/manager/thejawn_companion\.js}, 'the companion loads with the core bundle');
+like($bundle_block // '', qr{/js/manager/persona_face\.js\s+/js/manager/thejawn_companion\.js},
+	'the face module loads before the companion');
+unlike($core, qr/\]\s*,\s*\n\s*\w+\s*=>\s*\[qw\([^)]*thejawn_companion/m,
+	'the companion is not deferred to a lazy app chunk');
+
+# ------------------------------------------------------------- Health's pill
+like($health_ep, qr/id="health_thejawn_companion"/, 'the Guide pill carries the switch');
+like($health_ep, qr/Show Jawn on the desktop/, 'the switch is labelled for the person');
+like($health_ep, qr/\$thejawn_companion/, 'the switch reads its stash value');
+like($controller, qr/^sub _health_thejawn_companion_on\b/m, 'the controller reads the switch');
+like($controller, qr/setting\s*=>\s*'thejawn_companion'.*device\s*=>\s*'all'/s,
+	'the switch is house-wide (device all)');
+like($controller, qr/thejawn_companion\s*=>\s*\(\$permissive \? _health_thejawn_companion_on\(\)/,
+	'the page hands the switch state to the template');
+like($controller, qr/\$op eq 'thejawn_companion'/, 'the wellness write route handles the switch');
+like($health_js, qr/#health_thejawn_companion/, 'the switch is wired in health.js');
+like($health_js, qr/op:\s*'thejawn_companion'/, 'the switch posts its op');
+like($health_js, qr/thejawnCompanionSet\(on\)/, 'the switch moves him in this tab at once');
+like($help, qr/'Show Jawn on the desktop'/, 'the Health help topic claims the switch');
+like($help, qr/Drag him around the screen/s, 'the topic explains the drag and the click');
+
+# ------------------------------------- audit fix: a second voice example ------
+require "$root/lib/JawnOS/Domain/TheJawn.pm";
+require "$root/lib/JawnOS/Domain/TheJawnMood.pm";
+{
+	no warnings 'redefine';
+	local *subs::setting_grabber = sub { return undef; };
+	my $persona = {
+		name => 'Jawn',
+		examples => [
+			{ yes => 'FIRSTVOICE stays.', no => 'first avoided.' },
+			{ yes => 'SECONDVOICE lands.', no => 'second avoided.' },
+			{ yes => 'THIRDVOICE never ships.', no => 'third avoided.' },
+		],
+	};
+	my $block = subs::the_jawn_block('guide', { persona => $persona, relation => 'principal' });
+	like($block, qr/FIRSTVOICE stays/, 'the first example pair reaches the block');
+	like($block, qr/SECONDVOICE lands/, 'the second example pair now reaches the block too');
+	unlike($block, qr/THIRDVOICE/, 'a third pair stays out of the block (the two-pair bound)');
+	cmp_ok(length($block), '<=', 1100, 'two pairs still fit the cap');
+
+	# Long pairs truncate from the end: the second goes, the first stays.
+	# The first pair is short enough to fit beside the default charter; the
+	# second is long enough on its own to push the core over the cap.
+	my $long = {
+		name => 'Jawn',
+		examples => [
+			{ yes => ('a' x 60), no => ('b' x 60) },
+			{ yes => ('c' x 300), no => ('d' x 300) },
+		],
+	};
+	my $trimmed = subs::the_jawn_block('guide', { persona => $long, relation => 'principal' });
+	cmp_ok(length($trimmed), '<=', 1100, 'long pairs still cap at 1100');
+	like($trimmed, qr/In this voice: "a+/, 'the first pair survives truncation');
+	unlike($trimmed, qr/In this voice: "c+/, 'the second pair is the one truncated away');
+}
+
+done_testing();

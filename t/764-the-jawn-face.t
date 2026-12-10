@@ -220,11 +220,14 @@ like($health_js, qr/thejawnFaceMount\(/, 'health.js calls the face mount');
 like($health_js, qr/healthPersonaInit\(\);/, 'health.js calls the mount while drawing the figure');
 
 # --- the bundle / lazy maps --------------------------------------------------
+# The face module is core since the desktop companion (t/777): he mounts the
+# rig outside Health, so it cannot wait for the Health chunk. The Health
+# chunk keeps only the Health app's own scripts.
 like($core, qr{/js/manager/persona_face\.js}, 'the bundle list names the face module');
 my ($health_apps) = $core =~ /health\s*=>\s*\[qw\(([^)]*)\)\]/;
 ok(defined $health_apps, 'the Health app chunk is in the lazy map');
-like($health_apps // '', qr{/js/manager/persona_face\.js}, 'the Health chunk loads the face module');
-like($health_apps // '', qr{/js/manager/persona_face\.js\s+/js/manager/health\.js},
-	'the face module loads before health.js');
+unlike($health_apps // '', qr{persona_face\.js}, 'the face module is core, not in the Health chunk');
+unlike($core, qr/health\s*=>\s*\[qw\([^)]*persona_face\.js/, 'no lazy map claims the face module');
+like($core, qr{/js/manager/thejawn_companion\.js}, 'the bundle list names the desktop companion');
 
 done_testing();
