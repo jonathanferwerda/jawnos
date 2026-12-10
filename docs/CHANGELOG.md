@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5174 - thejawn: three usual spots, clear of controls, bubble on click
 - v0.1.5173 - deck: the listener never re-arms on its own ack beep
 - v0.1.5172 - voice: measure the dictation microphone and hand its speaker to the Guide
 - v0.1.5171 - coding: a 24-turn default budget, a loud cap, and the pre-commit test order

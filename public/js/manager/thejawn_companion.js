@@ -18,6 +18,13 @@
 var thejawnCompanionDragPixels = 8;
 var thejawnCompanionMovedPx = 0;
 var thejawnCompanionHomeMood = 'calm';
+var thejawnCompanionAreaRadius = 72;
+var thejawnCompanionAreaMax = 3;
+var thejawnCompanionControlMargin = 4;
+var thejawnCompanionSuppressClickUntil = 0;
+var thejawnCompanionDisplaced = false;
+var thejawnCompanionReturnSpot = null;
+var thejawnCompanionAreas = [];
 
 /* A finite number, or the fallback. Mirrors the face module's clamp. */
 function thejawnCompanionNum(value, fallback) {
@@ -63,6 +70,147 @@ function thejawnCompanionMoved(from, to, threshold) {
 	var dy = thejawnCompanionNum(to && to.y, 0) - thejawnCompanionNum(from && from.y, 0);
 	var limit = thejawnCompanionNum(threshold, thejawnCompanionDragPixels);
 	return Math.sqrt(dx * dx + dy * dy) > limit;
+}
+
+/* --- the three usual spots ------------------------------------------------
+   A drop is a place the person likes him. Up to three are kept: a drop inside
+   the radius of one refines that one (and bumps its count), a distant drop
+   adds a new one, and past three the least-used, then the oldest, falls off.
+   The stored value is still the panels store, so the old {left,top} shape
+   reads as one place. All of this is pure and tested in t/777. */
+
+function thejawnCompanionSpotValid(spot) {
+	return !!(spot && typeof spot === 'object'
+		&& isFinite(Number(spot.left)) && isFinite(Number(spot.top)));
+}
+
+function thejawnCompanionAreasStored(raw) {
+	var data = raw;
+	if (typeof raw === 'string' && raw.length) {
+		try { data = JSON.parse(raw); } catch (e) { data = null; }
+	}
+	var areas = [], spot = null;
+	if (data && typeof data === 'object') {
+		if (Array.isArray(data.areas)) {
+			for (var i = 0; i < data.areas.length; i++) {
+				var a = data.areas[i];
+				if (!thejawnCompanionSpotValid(a)) { continue; }
+				areas.push({
+					left: Math.round(Number(a.left)), top: Math.round(Number(a.top)),
+					count: Math.max(0, thejawnCompanionNum(a.count, 0)),
+					last: Math.max(0, thejawnCompanionNum(a.last, 0))
+				});
+			}
+		}
+		if (thejawnCompanionSpotValid(data)) {
+			spot = { left: Math.round(Number(data.left)), top: Math.round(Number(data.top)) };
+			if (!areas.length) { areas.push({ left: spot.left, top: spot.top, count: 1, last: 0 }); }
+		}
+	}
+	areas.sort(function (a, b) {
+		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
+		return d !== 0 ? d : thejawnCompanionNum(b.last, 0) - thejawnCompanionNum(a.last, 0);
+	});
+	if (areas.length > thejawnCompanionAreaMax) { areas = areas.slice(0, thejawnCompanionAreaMax); }
+	if (!spot && areas.length) { spot = { left: areas[0].left, top: areas[0].top }; }
+	return { areas: areas, spot: spot };
+}
+
+function thejawnCompanionRememberArea(areas, spot, now, radius, max) {
+	if (!thejawnCompanionSpotValid(spot)) {
+		return Array.isArray(areas) ? areas.slice() : [];
+	}
+	var limit = Math.max(1, thejawnCompanionNum(radius, thejawnCompanionAreaRadius));
+	var keep = Math.max(1, Math.round(thejawnCompanionNum(max, thejawnCompanionAreaMax)));
+	var at = { left: Math.round(Number(spot.left)), top: Math.round(Number(spot.top)) };
+	var list = [];
+	if (Array.isArray(areas)) {
+		for (var i = 0; i < areas.length; i++) {
+			var a = areas[i];
+			if (!thejawnCompanionSpotValid(a)) { continue; }
+			list.push({
+				left: Math.round(Number(a.left)), top: Math.round(Number(a.top)),
+				count: thejawnCompanionNum(a.count, 0),
+				last: thejawnCompanionNum(a.last, 0)
+			});
+		}
+	}
+	var best = -1, bestDistance = Infinity;
+	for (var j = 0; j < list.length; j++) {
+		var dx = list[j].left - at.left, dy = list[j].top - at.top;
+		var distance = Math.sqrt(dx * dx + dy * dy);
+		if (distance <= limit && distance < bestDistance) { best = j; bestDistance = distance; }
+	}
+	if (best >= 0) {
+		list[best].left = at.left;
+		list[best].top = at.top;
+		list[best].count = thejawnCompanionNum(list[best].count, 0) + 1;
+		list[best].last = thejawnCompanionNum(now, 0);
+	} else {
+		list.push({ left: at.left, top: at.top, count: 1, last: thejawnCompanionNum(now, 0) });
+	}
+	list.sort(function (a, b) {
+		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
+		return d !== 0 ? d : thejawnCompanionNum(b.last, 0) - thejawnCompanionNum(a.last, 0);
+	});
+	return list.slice(0, keep);
+}
+
+function thejawnCompanionAreaBest(areas) {
+	if (!Array.isArray(areas) || !areas.length) { return null; }
+	var best = null;
+	for (var i = 0; i < areas.length; i++) {
+		var a = areas[i];
+		if (!thejawnCompanionSpotValid(a)) { continue; }
+		if (!best
+			|| thejawnCompanionNum(a.count, 0) > thejawnCompanionNum(best.count, 0)
+			|| (thejawnCompanionNum(a.count, 0) === thejawnCompanionNum(best.count, 0)
+				&& thejawnCompanionNum(a.last, 0) > thejawnCompanionNum(best.last, 0))) {
+			best = a;
+		}
+	}
+	return best ? { left: Math.round(Number(best.left)), top: Math.round(Number(best.top)) } : null;
+}
+
+/* The clamped point when he may stand there: no window and no control inside
+   the margin. Null when the spot is taken. */
+function thejawnCompanionFreeSpot(spot, o) {
+	o = o || {};
+	if (!thejawnCompanionSpotValid(spot)) { return null; }
+	var w = Math.max(0, thejawnCompanionNum(o.w, 72));
+	var h = Math.max(0, thejawnCompanionNum(o.h, 86));
+	var vw = Math.max(w, thejawnCompanionNum(o.vw, w));
+	var vh = Math.max(h, thejawnCompanionNum(o.vh, h));
+	var limit = Math.max(0, thejawnCompanionNum(o.limit, 0));
+	var bar = Math.max(0, thejawnCompanionNum(o.bar, 0));
+	var margin = Math.max(0, thejawnCompanionNum(o.margin, thejawnCompanionAvoidMargin));
+	var controlMargin = Math.max(0, thejawnCompanionNum(o.controlMargin, thejawnCompanionControlMargin));
+	var maxLeft = Math.max(0, vw - w), maxTop = Math.max(limit, vh - h - bar);
+	var left = thejawnNumClamp(Math.round(Number(spot.left)), 0, maxLeft);
+	var top = thejawnNumClamp(Math.round(Number(spot.top)), limit, maxTop);
+	var box = thejawnCompanionBox(left, top, w, h);
+	var windows = o.windows || [], controls = o.controls || [], i;
+	for (i = 0; i < windows.length; i++) {
+		if (thejawnCompanionOverlaps(box, windows[i], margin)) { return null; }
+	}
+	for (i = 0; i < controls.length; i++) {
+		if (thejawnCompanionOverlaps(box, controls[i], controlMargin)) { return null; }
+	}
+	return { left: left, top: top };
+}
+
+/* The most-used usual spot that is clear now, for a return or a fresh load. */
+function thejawnCompanionAreaHome(areas, o) {
+	if (!Array.isArray(areas) || !areas.length) { return null; }
+	var list = areas.slice().sort(function (a, b) {
+		var d = thejawnCompanionNum(b.count, 0) - thejawnCompanionNum(a.count, 0);
+		return d !== 0 ? d : thejawnCompanionNum(b.last, 0) - thejawnCompanionNum(a.last, 0);
+	});
+	for (var i = 0; i < list.length; i++) {
+		var spot = thejawnCompanionFreeSpot(list[i], o);
+		if (spot) { return spot; }
+	}
+	return null;
 }
 
 /* --- reading the room ------------------------------------------------------
@@ -115,9 +263,12 @@ function thejawnCompanionActivityAt(activity, x, y, vw, vh) {
 	return isFinite(value) ? value : 0;
 }
 
-/* Where to stand when a window covers him. Free spots win; among them the one
-   the nearest, then the most clearance, so he steps just clear of the window. With no free spot, the least-active cell wins, then clearance,
-   then distance. Always inside the same glass the rest of him obeys. */
+/* Where to stand when a window or a control covers him. A fully free spot
+   (no window, no control) wins; among them the nearest, then the most window
+   clearance, so he steps just clear of the window. If every window-free spot
+   also touches a control, the nearest such spot still beats standing on a
+   window; only when every spot touches a window does the least-active cell
+   win, then clearance, then distance. Always inside the same glass. */
 function thejawnCompanionAvoidSpot(o) {
 	o = o || {};
 	var w = Math.max(0, thejawnCompanionNum(o.w, 72));
@@ -128,28 +279,40 @@ function thejawnCompanionAvoidSpot(o) {
 	var bar = Math.max(0, thejawnCompanionNum(o.bar, 0));
 	var step = Math.max(8, thejawnCompanionNum(o.step, thejawnCompanionAvoidStep));
 	var margin = Math.max(0, thejawnCompanionNum(o.margin, thejawnCompanionAvoidMargin));
+	var controlMargin = Math.max(0, thejawnCompanionNum(o.controlMargin, thejawnCompanionControlMargin));
 	var windows = o.windows || [];
+	var controls = o.controls || [];
 	var pos = o.pos || {};
 	var posLeft = thejawnCompanionNum(pos.left, vw - w);
 	var posTop = thejawnCompanionNum(pos.top, vh - h - bar);
 	var maxLeft = Math.max(0, vw - w);
 	var maxTop = Math.max(limit, vh - h - bar);
 	var bestFree = null, freeClear = -1, freeDist = Infinity;
+	var bestWindow = null, windowClear = -1, windowDist = Infinity;
 	var bestQuiet = null, quietAct = Infinity, quietClear = -1, quietDist = Infinity;
 	for (var left = 0; left <= maxLeft + 0.5; left += step) {
 		for (var top = limit; top <= maxTop + 0.5; top += step) {
 			var box = thejawnCompanionBox(left, top, w, h);
-			var clear = Infinity, hit = false;
+			var clear = Infinity, hitWindow = false, hitControl = false;
 			for (var i = 0; i < windows.length; i++) {
-				if (thejawnCompanionOverlaps(box, windows[i], margin)) { hit = true; }
+				if (thejawnCompanionOverlaps(box, windows[i], margin)) { hitWindow = true; }
 				var gap = thejawnCompanionGap(box, windows[i]);
 				if (gap < clear) { clear = gap; }
 			}
+			for (var c = 0; c < controls.length; c++) {
+				if (thejawnCompanionOverlaps(box, controls[c], controlMargin)) { hitControl = true; break; }
+			}
 			if (!isFinite(clear)) { clear = 0; }
 			var dist = Math.sqrt((left - posLeft) * (left - posLeft) + (top - posTop) * (top - posTop));
-			if (!hit && (dist < freeDist - 0.01 || (Math.abs(dist - freeDist) <= 0.01 && clear > freeClear))) {
+			if (!hitWindow && !hitControl
+				&& (dist < freeDist - 0.01 || (Math.abs(dist - freeDist) <= 0.01 && clear > freeClear))) {
 				freeClear = clear; freeDist = dist;
 				bestFree = { left: left, top: top, free: true, clearance: clear, distance: dist };
+			}
+			if (!hitWindow
+				&& (dist < windowDist - 0.01 || (Math.abs(dist - windowDist) <= 0.01 && clear > windowClear))) {
+				windowClear = clear; windowDist = dist;
+				bestWindow = { left: left, top: top, free: false, control: hitControl, clearance: clear, distance: dist };
 			}
 			var act = thejawnCompanionActivityAt(o.activity, left + w / 2, top + h / 2, vw, vh);
 			if (act < quietAct - 0.001
@@ -161,6 +324,7 @@ function thejawnCompanionAvoidSpot(o) {
 		}
 	}
 	if (bestFree) { return bestFree; }
+	if (bestWindow) { return bestWindow; }
 	if (bestQuiet) { return bestQuiet; }
 	return { left: thejawnNumClamp(posLeft, 0, maxLeft), top: thejawnNumClamp(posTop, limit, maxTop), free: false };
 }
@@ -361,22 +525,51 @@ function thejawnCompanionPlace(el, pos) {
 
 function thejawnCompanionRestore(el) {
 	var raw = (typeof jawnosPanelSpotGet == 'function') ? jawnosPanelSpotGet('thejawn_companion') : null;
-	var spot = null;
-	if (raw) {
-		try { spot = JSON.parse(raw); } catch (e) { spot = null; }
-	}
-	if (spot && typeof spot.left == 'number' && typeof spot.top == 'number') {
-		return thejawnCompanionPlace(el, spot);
-	}
+	var stored = thejawnCompanionAreasStored(raw);
+	thejawnCompanionAreas = stored.areas;
 	var g = thejawnCompanionGlass(el);
-	return thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	var o = {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+		windows: thejawnCompanionWindows(),
+		controls: thejawnCompanionControls(true),
+		margin: thejawnCompanionAvoidMargin,
+		controlMargin: thejawnCompanionControlMargin
+	};
+	/* The best usual spot that is clear now; otherwise the best one anyway, and
+	   the avoidance step will move him aside until it clears. */
+	var spot = thejawnCompanionAreaHome(thejawnCompanionAreas, o)
+		|| thejawnCompanionAreaBest(thejawnCompanionAreas)
+		|| stored.spot;
+	if (spot) {
+		var placed = thejawnCompanionPlace(el, spot);
+		thejawnCompanionReturnSpot = { left: placed.left, top: placed.top };
+		return placed;
+	}
+	var fallback = thejawnCompanionPlace(el, thejawnCompanionDefaultPos(g.w, g.h, g.vw, g.vh, g.limit, g.bar));
+	thejawnCompanionReturnSpot = { left: fallback.left, top: fallback.top };
+	return fallback;
 }
 
 function thejawnCompanionSave(el) {
 	if (typeof jawnosPanelSpotSet != 'function') { return; }
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
 	if (!isFinite(left) || !isFinite(top)) { return; }
-	jawnosPanelSpotSet('thejawn_companion', JSON.stringify({ left: Math.round(left), top: Math.round(top) }));
+	jawnosPanelSpotSet('thejawn_companion', JSON.stringify({
+		left: Math.round(left), top: Math.round(top), areas: thejawnCompanionAreas
+	}));
+}
+
+/* A person's drop is a usual spot; programmatic steps (a window, a keyboard)
+   are not. This is the only caller that grows the three spots. */
+function thejawnCompanionRecordArea(el) {
+	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	if (!isFinite(left) || !isFinite(top)) { return; }
+	thejawnCompanionAreas = thejawnCompanionRememberArea(
+		thejawnCompanionAreas, { left: left, top: top }, Date.now(),
+		thejawnCompanionAreaRadius, thejawnCompanionAreaMax);
+	thejawnCompanionReturnSpot = { left: Math.round(left), top: Math.round(top) };
+	thejawnCompanionDisplaced = false;
+	thejawnCompanionSave(el);
 }
 
 /* Keep him out of a soft keyboard: when the visible band shrinks (a phone's
@@ -610,6 +803,9 @@ function thejawnCompanionArmDrag(el) {
 			moved: false
 		};
 		thejawnCompanionMovedPx = 0;
+		/* A fresh press is a fresh tap: a new pointerdown is the one thing a
+		   synthesised post-drag click never has, so it ends the suppression. */
+		thejawnCompanionSuppressClickUntil = 0;
 		el.removeClass('thejawn_companion_moving');
 		thejawnCompanionSetAttentive(el, true);
 		try { el[0].setPointerCapture(e.pointerId); } catch (err) {}
@@ -634,12 +830,16 @@ function thejawnCompanionArmDrag(el) {
 		el.removeClass('thejawn_companion_dragging');
 		if (!thejawnCompanionHovering) { thejawnCompanionRefreshAttentive(); }
 		if (wasMoved) {
-			thejawnCompanionSave(el);
+			/* A drop is one of the three usual spots, and it is where he will
+			   return to when a window that covered it moves away. */
+			thejawnCompanionRecordArea(el);
 			/* A bubble left hanging where he was dragged to may now hang
 			   off the glass; re-place it at the new edge. */
 			if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
-			// the click that ends a drag must not open the associate
-			setTimeout(function () { thejawnCompanionMovedPx = 0; }, 0);
+			/* The click a touch browser synthesises after a drag must not open
+			   the bubble. The distance is left standing (a new press clears it),
+			   and this window covers the click either way. */
+			thejawnCompanionSuppressClickUntil = Date.now() + 350;
 		}
 	};
 	el.on('pointerup pointercancel', finish);
@@ -1191,8 +1391,40 @@ function thejawnCompanionWindows() {
 	return out;
 }
 
-/* If a visible window covers him, step to the best free spot (or the quietest
-   when the desktop is full). Returns true when he moved. */
+/* Visible controls and text outside a window (a window is already avoided as a
+   whole, so its own controls are covered by its box): buttons, inputs, links,
+   editable fields, the start-menu icons, and desktop headings and labels. His
+   own face and bubble are never obstacles. A short cache keeps the 300 ms
+   avoidance tick from reading every rect several times a second. */
+var thejawnCompanionControlsCache = { at: 0, boxes: [] };
+
+function thejawnCompanionControls(force) {
+	var now = Date.now();
+	if (!force && now - thejawnCompanionControlsCache.at < 700) {
+		return thejawnCompanionControlsCache.boxes;
+	}
+	var out = [];
+	if (typeof document !== 'undefined' && document.querySelectorAll) {
+		var v = thejawnCompanionViewport();
+		var nodes = document.querySelectorAll('input, textarea, select, button, a[href], [contenteditable="true"], [role="button"], [role="textbox"], .jonathan, p, h1, h2, h3, h4, h5, h6, label');
+		for (var i = 0; i < nodes.length; i++) {
+			var n = nodes[i];
+			if (!n || !n.getBoundingClientRect) { continue; }
+			if (n.closest && n.closest('#thejawn_companion, .thejawn_bubble, .wind')) { continue; }
+			var r = n.getBoundingClientRect();
+			if (!r || r.width < 8 || r.height < 8) { continue; }
+			if (r.right < 0 || r.bottom < 0 || r.left > v.w || r.top > v.h) { continue; }
+			out.push({ left: r.left, top: r.top, right: r.right, bottom: r.bottom });
+		}
+	}
+	thejawnCompanionControlsCache = { at: now, boxes: out };
+	return out;
+}
+
+/* If a visible window or a control covers him, step to the best free spot (or
+   the nearest window-free one, or the quietest when the desktop is full). When
+   the spot he left is clear again he steps back to it, or to a clear usual
+   spot. Returns true when he moved. */
 function thejawnCompanionAvoid() {
 	var el = thejawnCompanionEl();
 	if (!el.length || !el[0] || el[0].style.display === 'none') { return false; }
@@ -1200,20 +1432,57 @@ function thejawnCompanionAvoid() {
 	var rect = el[0].getBoundingClientRect ? el[0].getBoundingClientRect() : null;
 	if (!rect || rect.width < 2 || rect.height < 2) { return false; }
 	var windows = thejawnCompanionWindows();
+	var controls = thejawnCompanionControls();
 	var me = { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
-	var covered = false;
-	for (var i = 0; i < windows.length; i++) {
-		if (thejawnCompanionOverlaps(me, windows[i], thejawnCompanionAvoidMargin)) { covered = true; break; }
+	var blocked = false, i;
+	for (i = 0; i < windows.length; i++) {
+		if (thejawnCompanionOverlaps(me, windows[i], thejawnCompanionAvoidMargin)) { blocked = true; break; }
 	}
-	if (!covered) { return false; }
+	if (!blocked) {
+		for (i = 0; i < controls.length; i++) {
+			if (thejawnCompanionOverlaps(me, controls[i], thejawnCompanionControlMargin)) { blocked = true; break; }
+		}
+	}
 	var g = thejawnCompanionGlass(el);
 	var left = parseFloat(el.css('left')), top = parseFloat(el.css('top'));
+	var geometry = {
+		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
+		windows: windows, controls: controls,
+		margin: thejawnCompanionAvoidMargin, controlMargin: thejawnCompanionControlMargin
+	};
+	if (!blocked) {
+		if (!thejawnCompanionDisplaced) { return false; }
+		var home = thejawnCompanionFreeSpot(thejawnCompanionReturnSpot, geometry)
+			|| thejawnCompanionAreaHome(thejawnCompanionAreas, geometry);
+		if (!home) { return false; }
+		el.addClass('thejawn_companion_moving');
+		thejawnCompanionPlace(el, home);
+		thejawnCompanionSave(el);
+		thejawnCompanionReturnSpot = { left: home.left, top: home.top };
+		thejawnCompanionDisplaced = false;
+		if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
+		setTimeout(function () { el.removeClass('thejawn_companion_moving'); }, 340);
+		return true;
+	}
+	if (!thejawnCompanionDisplaced) {
+		thejawnCompanionDisplaced = true;
+		thejawnCompanionReturnSpot = {
+			left: Math.round(isFinite(left) ? left : rect.left),
+			top: Math.round(isFinite(top) ? top : rect.top)
+		};
+	}
 	var spot = thejawnCompanionAvoidSpot({
 		pos: { left: isFinite(left) ? left : g.vw - g.w - 16, top: isFinite(top) ? top : g.vh - g.h - g.bar - 16 },
 		w: g.w, h: g.h, vw: g.vw, vh: g.vh, limit: g.limit, bar: g.bar,
-		windows: windows, activity: thejawnCompanionActivity
+		windows: windows, controls: controls, activity: thejawnCompanionActivity
 	});
 	if (!spot) { return false; }
+	/* No fully free spot and he is already at the best partial one: stay put
+	   rather than twitching against the same control every tick. */
+	if (isFinite(left) && isFinite(top)
+		&& Math.abs(spot.left - left) < 2 && Math.abs(spot.top - top) < 2) {
+		return false;
+	}
 	el.addClass('thejawn_companion_moving');
 	thejawnCompanionPlace(el, spot);
 	thejawnCompanionSave(el);
@@ -1337,6 +1606,7 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionLastMoveAt = 0;
 		thejawnCompanionPointer = null;
 		thejawnCompanionJitter = 0;
+		thejawnCompanionDisplaced = false;
 		thejawnCompanionRestore(el);
 		thejawnCompanionRefreshAttentive();
 		thejawnCompanionNoteActivity();
@@ -1352,6 +1622,10 @@ function thejawnCompanionSet(on) {
 		thejawnCompanionDodgeTimer = null;
 		thejawnCompanionDodgeFrom = null;
 		thejawnCompanionDodgeTo = null;
+		thejawnCompanionDisplaced = false;
+		thejawnCompanionReturnSpot = null;
+		thejawnCompanionSuppressClickUntil = 0;
+		thejawnCompanionControlsCache = { at: 0, boxes: [] };
 		var svg = el.find('svg')[0];
 		if (svg && svg.__thejawnFace && svg.__thejawnFace.stop) { svg.__thejawnFace.stop(); }
 		el.css('display', 'none');
@@ -1376,6 +1650,9 @@ var thejawnCompanionDoubleMs = 320;
 $(document).on('click', '#thejawn_companion', function (e) {
 	/* A bubble button already handled its own press. */
 	if ($(e.target).closest('.thejawn_bubble').length) { return; }
+	/* A drag never opens the bubble, even when a phone synthesises a click at
+	   the end of it. The distance guard is the second half of the same rule. */
+	if (Date.now() < thejawnCompanionSuppressClickUntil) { return; }
 	if (thejawnCompanionMovedPx > thejawnCompanionDragPixels) { return; }
 	var now = Date.now();
 	if (thejawnCompanionClickTimer && now - thejawnCompanionClickAt <= thejawnCompanionDoubleMs) {

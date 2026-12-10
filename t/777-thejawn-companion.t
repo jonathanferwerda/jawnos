@@ -14,7 +14,9 @@
 #            idle acts suspended by hover, eyes that return when the pointer rests,
 #            and a visual-viewport step above a phone's soft keyboard. Plus the
 #            audit fix it shipped with: more than one example pair now reaches the
-#            persona block.
+#            persona block. The companion also learns up to three usual spots from
+#            a drop and returns to one when it is clear, keeps clear of text,
+#            buttons and inputs where it can, and a drag never opens the bubble.
 
 use strict;
 use warnings;
@@ -66,6 +68,11 @@ like($companion, qr/jawnosPanelSpotSet\('thejawn_companion'/, 'the drop spot is 
 like($companion, qr/jawnosPanelSpotGet\('thejawn_companion'\)/, 'the remembered spot is restored');
 like($companion, qr/#thejawn_companion/, 'the click is bound to the companion element');
 like($companion, qr/thejawnCompanionMovedPx\s*>\s*thejawnCompanionDragPixels/, 'a finished drag is not a click');
+like($companion, qr/thejawnCompanionSuppressClickUntil/, 'a drag suppresses the click a phone synthesises after it');
+like($companion, qr/thejawnCompanionSuppressClickUntil = 0;/, 'a fresh press clears the drag suppression');
+unlike($companion, qr/setTimeout\(function \(\) \{ thejawnCompanionMovedPx = 0; \}, 0\)/,
+	'a drag no longer clears its distance before the click');
+like($companion, qr/areas: thejawnCompanionAreas/, 'the usual spots ride the panels store');
 like($companion, qr/function thejawnCompanionOpen/, 'the double-click has its own opener');
 like($companion, qr/assistantOpen\(\)/, 'a double-click opens the existing Guide associate');
 like($companion, qr/function thejawnBubbleToggle/, 'a single click toggles the bubble');
@@ -83,6 +90,11 @@ like($companion, qr/^function thejawnCompanionTrackPointer\s*\(/m, 'the pointer 
 like($companion, qr/^function thejawnCompanionAvoid\s*\(/m, 'the avoidance step is top-level');
 like($companion, qr/thejawnCompanionAvoidStart\(\)/, 'the avoidance poll starts with him');
 like($companion, qr/querySelectorAll\('\.wind'\)/, 'the avoidance reads the shell windows');
+like($companion, qr/^function thejawnCompanionAreasStored\s*\(/m, 'the stored usual spots are parsed');
+like($companion, qr/^function thejawnCompanionRememberArea\s*\(/m, 'a drop joins the three usual spots');
+like($companion, qr/^function thejawnCompanionAreaHome\s*\(/m, 'a clear usual spot is the way back');
+like($companion, qr/^function thejawnCompanionControls\s*\(/m, 'controls and desktop text are read too');
+like($companion, qr/thejawnCompanionDisplaced/, 'a step aside is remembered for the return');
 like($companion, qr/state\.opts\.gaze/, 'the pointer aim reaches the face rig');
 like($companion, qr/'annoyed'/, 'a rapid shake lifts him to annoyed');
 like($companion, qr/thejawn_companion_angry/, 'the anger also shakes the companion');
@@ -156,6 +168,36 @@ check(sandbox.thejawnCompanionMoved({ x: 0, y: 0 }, { x: 6, y: 6 }) === true, 'a
 check(sandbox.thejawnCompanionMoved({ x: 5, y: 5 }, { x: 5, y: 5 }) === false, 'no travel is a tap');
 check(sandbox.thejawnCompanionMoved(null, null) === false, 'missing points do not throw');
 
+/* the usual spots: nearby drops refine one, distant drops add one of three */
+var areas = [];
+areas = sandbox.thejawnCompanionRememberArea(areas, { left: 100, top: 100 }, 1000);
+check(areas.length === 1 && areas[0].count === 1, 'a first drop is one usual spot');
+areas = sandbox.thejawnCompanionRememberArea(areas, { left: 110, top: 104 }, 2000);
+check(areas.length === 1 && areas[0].count === 2 && areas[0].left === 110, 'a nearby drop refines the same spot');
+areas = sandbox.thejawnCompanionRememberArea(areas, { left: 700, top: 400 }, 3000);
+areas = sandbox.thejawnCompanionRememberArea(areas, { left: 50, top: 50 }, 4000);
+check(areas.length === 3, 'three usual spots are kept');
+areas = sandbox.thejawnCompanionRememberArea(areas, { left: 520, top: 220 }, 5000);
+check(areas.length === 3, 'a fourth spot still keeps only three');
+check(!areas.some(function (a) { return a.left === 700; }), 'the least-used, then oldest, spot falls off');
+var legacy = sandbox.thejawnCompanionAreasStored('{"left":12,"top":34}');
+check(legacy.areas.length === 1 && legacy.spot.left === 12, 'the old single spot reads as one usual spot');
+var many = sandbox.thejawnCompanionAreasStored(JSON.stringify({ areas: [
+	{ left: 3, top: 4, count: 1, last: 9 }, { left: 1, top: 2, count: 2, last: 5 }
+] }));
+check(many.areas.length === 2 && many.areas[0].left === 1, 'the stored spots are kept most-used first');
+check(sandbox.thejawnCompanionAreasStored('not json').areas.length === 0, 'a broken value has no spots');
+var controlBox = { left: 100, top: 100, right: 180, bottom: 180 };
+check(sandbox.thejawnCompanionFreeSpot({ left: 110, top: 110 }, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, controls: [controlBox] }) === null,
+	'a control under the point makes it taken');
+var clear = sandbox.thejawnCompanionFreeSpot({ left: 300, top: 300 }, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, controls: [controlBox] });
+check(clear && clear.left === 300 && clear.top === 300, 'a clear point is returned clamped');
+var homeAreas = [ { left: 100, top: 100, count: 3, last: 3 }, { left: 300, top: 300, count: 1, last: 1 } ];
+var home = sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ { left: 80, top: 80, right: 200, bottom: 200 } ] });
+check(home && home.left === 300, 'the most-used spot that is clear wins the return');
+check(sandbox.thejawnCompanionAreaHome(homeAreas, { w: 72, h: 86, vw: 800, vh: 600, limit: 0, bar: 40, windows: [ { left: 0, top: 0, right: 800, bottom: 600 } ] }) === null,
+	'no clear usual spot means no return');
+
 /* the room reader: free spots, the quiet fallback, the pointer aim */
 check(sandbox.thejawnCompanionOverlaps({left:0,top:0,right:10,bottom:10},{left:5,top:5,right:20,bottom:20},0) === true, 'overlapping boxes overlap');
 check(sandbox.thejawnCompanionOverlaps({left:0,top:0,right:10,bottom:10},{left:20,top:0,right:30,bottom:10},0) === false, 'separate boxes do not');
@@ -167,6 +209,11 @@ check(spot.distance < 200, 'the free spot is near where he stood');
 var quietAct = { cols:4, rows:3, values:[10,10,0,10,10,10,10,10,10,10,10,10] };
 var quiet = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[{left:0,top:0,right:800,bottom:600}], activity: quietAct });
 check(quiet && quiet.free === false && quiet.activity === 0, 'a full desktop takes the quietest cell');
+var controlSpot = sandbox.thejawnCompanionAvoidSpot({ pos:{left:100,top:100}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], controls:[{left:80,top:80,right:220,bottom:220}] });
+check(controlSpot && controlSpot.free === true, 'a control is avoided like a window');
+check(!(controlSpot.left < 220 && controlSpot.left + 72 > 80 && controlSpot.top < 220 && controlSpot.top + 86 > 80), 'the free spot clears the control');
+var partial = sandbox.thejawnCompanionAvoidSpot({ pos:{left:10,top:10}, w:72,h:86,vw:800,vh:600,limit:0,bar:40, windows:[], controls:[{left:0,top:0,right:800,bottom:600}] });
+check(partial && partial.free === false && partial.control === true, 'with every spot on a control, a window-free one is still better');
 var gaze = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 800, 600, 800, 600);
 check(gaze.x === 1 && gaze.y === 1, 'a pointer at the corner looks all the way');
 var below = sandbox.thejawnCompanionGaze({left:300,top:200,width:72,height:86}, 336, 273, 800, 600);
