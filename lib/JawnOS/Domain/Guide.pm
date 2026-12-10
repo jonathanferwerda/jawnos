@@ -11,6 +11,7 @@ use feature 'signatures';
 no warnings 'experimental::signatures';
 
 use Date::Parse qw(str2time);
+use Time::Local ();
 use Fcntl qw(:flock);
 use File::Path ();
 use JawnOS::Platform::Paths ();
@@ -506,6 +507,23 @@ sub guide_resolve_action {
 	my ($action) = @_;
 	return $action unless ref $action eq 'HASH';
 	my $a = $action->{'action'} || '';
+	# The model sometimes reaches a records read through the app verb
+	# ({action:app, app:X, do:recall, params:{mode,period}}). No app action
+	# is named recall, so that shape only fails and the loop retries it;
+	# shaped like the recall verb's own params, it is that verb.
+	if ($a eq 'app' && lc($action->{'do'} // '') eq 'recall') {
+		my $params = ref $action->{'params'} eq 'HASH' ? $action->{'params'} : {};
+		my %out = (action => 'recall');
+		foreach my $key (qw(mode when period person)) {
+			my $v = $params->{$key};
+			$out{$key} = $v if defined $v && !ref $v && length "$v";
+		}
+		my $app = $params->{'app'};
+		$app = $action->{'app'}
+			unless defined $app && !ref $app && length "$app";
+		$out{'app'} = $app if defined $app && !ref $app && length "$app";
+		return \%out;
+	}
 	my %needs = map { $_ => 1 } qw/open_app update stop delete/;
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;
@@ -531,6 +549,155 @@ sub guide_resolve_action {
 	# simply does nothing, and an app may exist that the index does not list yet.
 	return $action if $a eq 'open_app' && $r->{'reason'} eq 'none';
 	return &guide_ask_candidates($text, $r->{'candidates'} || []);
+}
+
+# The person's own birthday as saved text, or '' when the house holds none.
+# The saved list's "Me" line wins; the config value is used only when it is
+# not the shipped seed ("Jan. 1 2000 12pm" in config.json, "Oct. 1 2022 5pm"
+# in the example). A seed birthday answered "January 1st" to a person born
+# in December, and the prompt carried it as fact.
+sub guide_own_birthday_text {
+	my $dir = eval { &birthday_directory() };
+	if (ref $dir eq 'HASH') {
+		my $me = $dir->{'me'};
+		return $me if defined $me && !ref $me && $me =~ /\S/;
+	}
+	my $cfg = (ref $config eq 'HASH') ? ($config->{'birthday'} // '') : '';
+	return '' unless defined $cfg && !ref $cfg && $cfg =~ /\S/;
+	my $norm = lc "$cfg";
+	$norm =~ s/\s+/ /g;
+	$norm =~ s/^\s+|\s+$//g;
+	return '' if $norm eq 'jan. 1 2000 12pm' || $norm eq 'oct. 1 2022 5pm';
+	return $cfg;
+}
+
+# Days from today (the house zone) to the next month/day, 0 when it is today.
+sub _guide_birthday_days_until {
+	my ($month, $day) = @_;
+	return undef unless defined $month && defined $day
+		&& $month =~ /^\d+$/ && $month >= 1 && $month <= 12
+		&& $day =~ /^\d+$/ && $day >= 1 && $day <= 31;
+	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my @lt = localtime(int($now / 1000));
+	my $today = eval { Time::Local::timelocal(0, 0, 0, $lt[3], $lt[4], $lt[5]) };
+	my $cand = eval { Time::Local::timelocal(0, 0, 0, $day, $month - 1, $lt[5]) };
+	if (defined $today && defined $cand && $cand < $today) {
+		$cand = eval { Time::Local::timelocal(0, 0, 0, $day, $month - 1, $lt[5] + 1) };
+	}
+	$restore->() if ref $restore eq 'CODE';
+	return undef unless defined $today && defined $cand;
+	return int(($cand - $today) / 86400);
+}
+
+# "December 23" and the day count for a saved birthday text, or undef when
+# the text does not resolve to a month and day.
+sub _guide_birthday_when {
+	my ($text) = @_;
+	return undef unless defined $text && !ref $text && $text =~ /\S/;
+	my $now = eval { &subs::rightNow() };
+	$now = time * 1000 unless defined $now && $now =~ /^\d+$/;
+	my $ms = eval { &resolve_when($text, $now) };
+	if (!defined $ms || $ms !~ /^-?\d+$/) {
+		my $t = eval { str2time($text) };
+		$ms = (defined $t) ? $t * 1000 : undef;
+	}
+	return undef unless defined $ms && $ms =~ /^-?\d+$/;
+	my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+	my @lt = localtime(int($ms / 1000));
+	$restore->() if ref $restore eq 'CODE';
+	my $days = &_guide_birthday_days_until($lt[4] + 1, $lt[3]);
+	return undef unless defined $days;
+	my @month = qw(January February March April May June July August September October November December);
+	return { days => $days, month => $month[$lt[4]], day => $lt[3] };
+}
+
+sub _guide_birthday_line {
+	my ($label, $when) = @_;
+	my $on = $when->{'month'} . ' ' . $when->{'day'};
+	return "$label is today, on $on." if $when->{'days'} == 0;
+	return "$label is tomorrow, on $on." if $when->{'days'} == 1;
+	return "$label is in $when->{'days'} days, on $on.";
+}
+
+# The birthday shapes the model kept answering from the seed config or by
+# miscounting ("how many days til christmas" was out by two; "my birthday is
+# december 23rd" was noted in words and saved nowhere):
+#   "my birthday is <date>"                 - save it, then say the count
+#   "how many days until my birthday"       - the saved date, counted here
+#   "how many days until <name>'s birthday" - the saved directory, counted
+#   "how many days til christmas"           - December 25, counted here
+# Anything else, and any birthday the house does not hold, returns undef so
+# the model keeps the turn.
+sub guide_birthday_intent {
+	my ($question) = @_;
+	return undef unless defined $question && length "$question";
+	my $raw = "$question";
+	my $low = lc $raw;
+	$low =~ s/[\x{2018}\x{2019}]/'/g;
+	$low =~ s/[?!]+\s*$//;
+	$low =~ s/^\s+|\s+$//g;
+	if ($low =~ /\bmy\s+birthday\s+is\s+(.+)$/) {
+		my $date_text = $1;
+		$date_text =~ s/^\s+|\s+$//g;
+		$date_text =~ s/[.!]+\s*$//;
+		return undef unless length $date_text;
+		my $when = &_guide_birthday_when($date_text);
+		return undef unless ref $when eq 'HASH';
+		my $existing = eval { &subs::setting_grabber({ app => 'me', setting => 'birthdays' }) };
+		$existing = '' unless defined $existing && !ref $existing;
+		my @lines = grep { /\S/ && !/^\s*me\s*=/i } split /\n/, $existing;
+		push @lines, 'Me = ' . $date_text;
+		# A failed save must not be reported as noted.
+		my $saved = eval { &subs::setting_setter({ app => 'me', setting => 'birthdays', value => join("\n", @lines) }) };
+		return undef unless $saved;
+		return {
+			action => 'say', final => 1, saved => 1,
+			text => 'Noted - your birthday is ' . $when->{'month'} . ' ' . $when->{'day'}
+				. '. That is ' . ($when->{'days'} == 0 ? 'today.' : $when->{'days'} == 1 ? 'tomorrow.' : 'in ' . $when->{'days'} . ' days.'),
+		};
+	}
+	my $what;
+	if ($low =~ /\bhow\s+many\s+days?\s+(?:until|til|till|to)\s+(.+)$/) {
+		$what = $1;
+	}
+	elsif ($low =~ /\bdays?\s+(?:until|til|till)\s+(christmas|my\s+birthday)\s*$/) {
+		$what = $1;
+	}
+	return undef unless defined $what && length $what;
+	$what =~ s/^\s+|\s+$//g;
+	if ($what =~ /\bchristmas\b/) {
+		my $days = &_guide_birthday_days_until(12, 25);
+		return undef unless defined $days;
+		return { action => 'say', final => 1,
+			text => &_guide_birthday_line('Christmas', { days => $days, month => 'December', day => 25 }) };
+	}
+	if ($what =~ /\bmy\s+birthday\b/) {
+		my $when = &_guide_birthday_when(&guide_own_birthday_text());
+		return undef unless ref $when eq 'HASH';
+		return { action => 'say', final => 1,
+			text => &_guide_birthday_line('Your birthday', $when) };
+	}
+	if ($raw =~ /(.+?)['\x{2019}]s\s+birthday\s*[?!]*\s*$/i) {
+		my $name = $1;
+		$name =~ s/^\s+|\s+$//g;
+		$name =~ s/^(?:how\s+many\s+days?\s+(?:until|til|till|to)\s+)//i;
+		$name =~ s/^\s+|\s+$//g;
+		# The saved directory is the only source here: a name the house does
+		# not hold stays with the model rather than a guessed date.
+		my $ms = eval { &saved_birthday_ms($name) };
+		return undef unless defined $ms && $ms =~ /^-?\d+$/;
+		my $restore = eval { &subs::clock_zone_adopt(&subs::clock_zone_house()) };
+		my @lt = localtime(int($ms / 1000));
+		$restore->() if ref $restore eq 'CODE';
+		my $when = &_guide_birthday_when(sprintf('%04d-%02d-%02d', $lt[5] + 1900, $lt[4] + 1, $lt[3]));
+		return undef unless ref $when eq 'HASH';
+		my $label = join(' ', map { ucfirst lc $_ } split /\s+/, $name);
+		return { action => 'say', final => 1,
+			text => &_guide_birthday_line($label . "'s birthday", $when) };
+	}
+	return undef;
 }
 
 sub guide_alias_remove {

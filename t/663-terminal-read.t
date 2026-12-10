@@ -95,6 +95,14 @@ sub run_read {
 	my $wiring = read_file(root() . '/public/js/manager/help/02_converse_coding_wiring.js');
 	like($wiring, qr/result\.terminal\s*&&\s*result\.ok/,
 		'the step loop stops to answer when the read is terminal');
+
+	# A friendly read (recall and its kin) speaks its observation and stops;
+	# the turn must still carry that answer, or the ledger shows an empty
+	# answer on a turn that answered.
+	like($wiring, qr/obs === friendly/,
+		'the friendly branch recognises a read speaking its own observation');
+	like($wiring, qr/answer: friendly, outcome: 'ran'/,
+		'and reports the shown answer on the turn');
 }
 
 done_testing();

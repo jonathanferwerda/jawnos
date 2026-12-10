@@ -738,6 +738,35 @@ sub action_34818 {
 			});
 			return;
 		}
+		# The birthday count and the save run here, so neither the seed config
+		# birthday nor the model's own day arithmetic can answer them.
+		my $bday = eval { &subs::guide_birthday_intent($question) };
+		if (ref $bday eq 'HASH' && ($bday->{'action'} // '') eq 'say' && length($bday->{'text'} // '')) {
+			my $text = $bday->{'text'};
+			my $turn = &subs::guide_turn_open({
+				surface => 'act',
+				path => 'intent',
+				device => $device,
+				person => $person,
+				conversation => $conversation,
+				topic => $topic,
+				window_app => $window_app,
+				question => $question,
+				answer => $text,
+				model => 'intent',
+				latency_ms => &subs::rightNow() - $started,
+				action => 'say',
+				action_ok => 1,
+				outcome => 'ran',
+			});
+			&subs::guide_turn_prune() if int(rand(25)) == 0;
+			$c->render(json => {
+				action => { action => 'say', text => $text },
+				turn => $turn,
+				final => 1,
+			});
+			return;
+		}
 		# A last-time or a span read runs its own query and answers with a said
 		# line. It sits before the cache and the learned fast path so a stale
 		# cached failure or a learned recall cannot preempt the deterministic read.
@@ -953,7 +982,10 @@ sub action_34818 {
 	my $house_zone = &subs::clock_zone_house();
 	$system .= 'Right now it is ' . &subs::clock_zone_text(&subs::rightNow(), $house_zone, '%A, %B %d %Y, %I:%M%P %Z')
 		. ' in ' . $house_zone . ". A day starts at midnight in that zone; read 'today', 'yesterday' and 'tomorrow' on it.\n";
-	$system .= 'Their birthday is ' . $config->{'birthday'} . ".\n" if $config->{'birthday'};
+	# The saved birthday, never the shipped seed config value: the seed
+	# answered "January 1st" to a person born in December.
+	my $own_bday_text = eval { &subs::guide_own_birthday_text() } || '';
+	$system .= 'Their birthday is ' . $own_bday_text . ".\n" if length $own_bday_text;
 	$system .= 'The reader opened help for: ' . ($t ? $t->{'title'} : 'the Help index') . ".\n";
 	$system .= &help::briefing($topic) . "\n" if $topic;
 	$system .= &help::inventory($topic) . "\n" if $topic;

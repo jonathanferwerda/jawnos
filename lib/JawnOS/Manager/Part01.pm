@@ -714,7 +714,8 @@ sub guide_time_machine {
 			my $found = &help_search(join(' ', @words));
 			$dossier = 'Here is what their records show for "' . join(' ', @words) . '": ' . &help_search_summary($found) . '. ';
 		}
-		my $birthday = ($config->{'birthday'} ? ('Their birthday is ' . $config->{'birthday'} . '. ') : '');
+		my $own_bday = eval { &subs::guide_own_birthday_text() } || '';
+		my $birthday = (length $own_bday ? ('Their birthday is ' . $own_bday . '. ') : '');
 		my $system;
 		if ($time_only) {
 			$system = 'You are the time machine inside JawnOS. The person typed a phrase that names a moment. '

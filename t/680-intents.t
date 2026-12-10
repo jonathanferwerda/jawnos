@@ -1,4 +1,4 @@
-# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm public/js/manager/help/02_converse_coding_wiring.js
+# tests-for: perl/help.pl lib/JawnOS/Controller/manager_help.pm lib/JawnOS/Domain/Guide.pm lib/JawnOS/Domain/Loader.pm public/js/manager/help/02_converse_coding_wiring.js
 # covers:    The deterministic intents that replaced the model on the confounded
 #           live turns. media_intent_plan turns "open music and play X" into one
 #           play_music action (never open_app alone) and "next/previous chapter,
@@ -30,7 +30,9 @@ use JawnOSTest;
 require './perl/help.pl';
 
 subs::preload($_) for qw(
-	guide_turn_open update_database
+	guide_turn_open update_database guide_resolve_action
+	guide_birthday_intent guide_own_birthday_text
+	birthday_directory saved_birthday_ms resolve_when clock_zone_adopt
 );
 require(root() . '/lib/JawnOS/Controller/manager_help.pm');
 
@@ -260,6 +262,8 @@ subs::db_query('delete from guide_turn');
 	is($got->{'text'}, 'You usually have lunch around 18:30.', 'eat is said as have');
 	$got = help::data_plan_question('what time do I usually drink coffee');
 	is($got->{'text'}, 'You usually drink coffee around 18:30.', 'drink is read too');
+	$got = help::data_plan_question('what times do I usually drink coffee');
+	is($got->{'text'}, 'You usually drink coffee around 18:30.', 'the plural times shape is read too');
 	$got = help::data_plan_question('what time do I usually go to bed');
 	is($got->{'text'}, 'You usually go to bed around 18:30.', 'go to keeps its preposition');
 	$got = help::data_plan_question('what is my usual lunch time');
@@ -311,6 +315,64 @@ subs::db_query('delete from guide_turn');
 	local *subs::data_query_run = sub { return { ok => 1, rows => [], row_count => 0, columns => [] } };
 	is(help::data_plan_question('what time do I usually start dinner'), undef,
 		'an empty read leaves the question to the model');
+}
+
+# ---- an app recall is the recall verb ---------------------------------------
+{
+	is_deeply(
+		subs::guide_resolve_action({ action => 'app', app => 'programming', do => 'recall',
+			params => { mode => 'pace', period => 'this week' } }),
+		{ action => 'recall', mode => 'pace', period => 'this week', app => 'programming' },
+		'app do=recall with recall params becomes the recall verb');
+	is_deeply(
+		subs::guide_resolve_action({ action => 'app', app => 'music', do => 'transport',
+			params => { action => 'play' } }),
+		{ action => 'app', app => 'music', do => 'transport', params => { action => 'play' } },
+		'another app do is untouched');
+}
+
+# ---- birthdays: the seed config, the count, and the save --------------------
+{
+	local *subs::rightNow = sub { ts(2026, 12, 9, 16, 0, 0) };
+	local *subs::clock_zone_house = sub { 'UTC' };
+	local *subs::clock_zone_adopt = sub { return undef };
+	local *subs::birthday_directory = sub { return { mom => 'August 26 1961' } };
+	local *subs::saved_birthday_ms = sub {
+		my ($name) = @_;
+		return ts(1961, 8, 26, 12, 0, 0) if lc($name // '') eq 'mom';
+		return undef;
+	};
+	local $subs::config = { birthday => 'Jan. 1 2000 12pm' };
+
+	is(subs::guide_own_birthday_text(), '', 'the seed config birthday is not treated as theirs');
+	my $got = subs::guide_birthday_intent('how many days til christmas?');
+	is($got && $got->{'text'}, 'Christmas is in 16 days, on December 25.',
+		'the christmas count is computed, not guessed');
+	is(subs::guide_birthday_intent('how many days until my birthday?'), undef,
+		'with only the seed config, the my-birthday count stays with the model');
+	is(subs::guide_birthday_intent("how many days until mark twain's birthday?"), undef,
+		'a birthday the house does not hold stays with the model');
+	$got = subs::guide_birthday_intent("how many days until mom's birthday?");
+	is($got && $got->{'text'}, "Mom's birthday is in 260 days, on August 26.",
+		'a saved birthday is counted from the directory');
+
+	my $saved;
+	{
+		local *subs::setting_grabber = sub { return '' };
+		local *subs::setting_setter = sub { my ($a) = @_; $saved = $a; return 1 };
+		$got = subs::guide_birthday_intent('my birthday is december 23rd');
+	}
+	is($got && $got->{'text'}, 'Noted - your birthday is December 23. That is in 14 days.',
+		'saying my birthday saves it and answers with the count');
+	is($saved && $saved->{'app'}, 'me', 'the save lands on the me birthdays list');
+	like($saved && $saved->{'value'}, qr/Me = december 23rd/, 'and keeps the date as spoken');
+
+	local *subs::birthday_directory = sub { return { me => 'December 23', mom => 'August 26 1961' } };
+	is(subs::guide_own_birthday_text(), 'December 23',
+		'the saved birthday wins over the seed config');
+	$got = subs::guide_birthday_intent('how many days until my birthday?');
+	is($got && $got->{'text'}, 'Your birthday is in 14 days, on December 23.',
+		'my birthday counts from the saved date');
 }
 
 # A general analytical question never takes the timeofday-only branch.
@@ -380,6 +442,9 @@ sub act {
 		local *subs::data_query_run = sub {
 			return { ok => 1, rows => [ { avg_start_min => 1110 } ], row_count => 1, columns => ['app'] };
 		};
+		# The cluster read runs off the snapshot's real appointments; stubbed
+		# away here so the rollup mean above is the answer under test.
+		local *subs::usual_times_for = sub { return () };
 		Manager::action_34818($c);
 	}
 	return ($c->{'rendered'}, $model_calls);

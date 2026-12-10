@@ -3116,6 +3116,34 @@ sub _data_plan_last_time {
 	return undef unless length $tail;
 	my $app = _data_plan_app_from_text($tail);
 	return undef unless defined $app && length $app;
+	# A tail carrying more than the verb and the app ("dorinda hoornweg
+	# emailed me") names a person the app-only read would silently drop: the
+	# latest email overall is not the latest email from her. Leave those to
+	# the model, which can resolve the person.
+	{
+		my %filler = (%DATA_PLAN_STOP, %DATA_PLAN_ANALYTICAL, %DATA_PLAN_WRITE);
+		$filler{$_} = 1 for qw(
+			i me my we us our you your he she him her they them his hers their
+			to with from at on in for of last recent lately today yesterday
+			tonight morning afternoon evening night am is are was were be been
+			being did do does have has had having start starts started starting
+			begin begins began begun beginning eat eats ate eaten eating
+			go goes went gone going get gets got gotten getting wake wakes
+			woke woken waking drink drinks drank drunk drinking take takes
+			took taken taking play plays played playing read reads reading
+			watch watches watched watching use uses used using work works
+			worked working sleep sleeps slept sleeping see sees saw seen
+			seeing meet meets met meeting call calls called calling talk talks
+			talked talking speak speaks spoke spoken speaking visit visits
+			visited visiting smoke smokes smoked smoking
+		);
+		my %app_word = map { $_ => 1 } grep { length $_ } split /_/, lc $app;
+		foreach my $token ( split /\s+/, $tail ) {
+			next unless length($token) > 1 && $token !~ /^\d+$/;
+			next if $app_word{$token} || $filler{$token};
+			return undef;
+		}
+	}
 	my $cols = _data_plan_columns('appointments');
 	return undef unless $cols->{'app'} && $cols->{'timestamp'};
 	my $now = eval { &subs::rightNow() };
@@ -3534,7 +3562,7 @@ sub _data_plan_timeofday {
 	# "your usual lunch time". "go to bed" keeps its preposition.
 	my $verb_re = qr/(?:start|begin|have|eat|do|go\s+to|go|get\s+up|wake\s+up|drink|take|play|read|watch|use|work\s+on|sleep)/;
 	my ($verb, $app_text);
-	if ($norm =~ /(?<![a-z0-9])what\s+time\s+do\s+i\s+(?:(?:usually|normally|typically)\s+)?($verb_re)\s+(.+)$/) {
+	if ($norm =~ /(?<![a-z0-9])what\s+times?\s+do\s+i\s+(?:(?:usually|normally|typically)\s+)?($verb_re)\s+(.+)$/) {
 		($verb, $app_text) = ($1, $2);
 	}
 	elsif ($norm =~ /(?<![a-z0-9])when\s+do\s+i\s+(?:(?:usually|normally|typically)\s+)?($verb_re)\s+(.+)$/) {

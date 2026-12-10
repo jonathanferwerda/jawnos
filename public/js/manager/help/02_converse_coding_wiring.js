@@ -393,6 +393,13 @@ function helpAgentStep(n, run) {
 				if (friendly) {
 					jawnos_help_chat.push({ role: 'assistant', content: friendly });
 					helpGuideAnswer(friendly, r && r.turn);
+					// A read that speaks its observation as its own friendly
+					// line (recall, records, ...) ends here; report it so the
+					// ledger turn carries the answer that was shown instead
+					// of an empty answer and no outcome.
+					if ((r && r.turn) && obs === friendly && !(result && result.staged)) {
+						$.post('/manager/help/outcome', { turn: r.turn, ok: 1, answer: friendly, outcome: 'ran' });
+					}
 					return;
 				}
 				// Stop on a held write, a read-back that matched, or a page action

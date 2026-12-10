@@ -254,6 +254,8 @@ is(plan('how many laundry items since last christmas?'), undef,
 }
 is(plan('when did I last use a thingamajig?'), undef,
 	'a last-time question naming no known app stays with the model');
+is(plan('when is the last time dorinda hoornweg smoked a cigarette?'), undef,
+	'a last-time question naming a person stays with the model: the app-only read would drop her');
 
 # ---- a span: the whole-day rollup and a since-event raw read ---------------
 {
