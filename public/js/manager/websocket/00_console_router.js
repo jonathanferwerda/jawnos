@@ -191,6 +191,7 @@ var jawnosConsoleCommands = {
 	},
 	startMenuRefresh: function () {
 		jawnosContinentAt = 0;
+		if (typeof startMenuLiveRefresh === 'function') { startMenuLiveRefresh(); return; }
 		if (typeof startMenuHtmlFlush === 'function') { startMenuHtmlFlush(); }
 	},
 	startMenuToggle: function (a) {

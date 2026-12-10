@@ -330,6 +330,21 @@ function startMenuHtmlFlush() {
 	startMenuHtml = {};
 }
 
+// A write landed. If the menu is open on a page read from live appointment
+// rows (Running, Upcoming, Expiring), fetch that page again and swap it in
+// place; otherwise just drop the kept markup so the next open is fresh.
+function startMenuLiveRefresh() {
+	var menu = localStorage.getItem('start_menu_menu') || '';
+	if (!jawnosStartMenuOpen($('#start_menu')) || !startMenuLivePage(menu)) {
+		startMenuHtmlFlush();
+		return;
+	}
+	startMenuHtmlFlush();
+	// A named source keeps the menu open and refetches the current page instead
+	// of toggling it shut.
+	startMenuToggle({ source: 'refresh' });
+}
+
 // A press anywhere but the menu - the button that opens it, the house search's
 // own dropdown, or the soft keyboard that types into the search - puts the menu
 // away.

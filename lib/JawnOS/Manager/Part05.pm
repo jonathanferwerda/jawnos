@@ -585,6 +585,12 @@ sub appointment_writer($c,$app) {
 	&Websocket::send('tab', { console => &Websocket::console_command('calculator')});
 	&Websocket::send('tab', { console => &Websocket::console_command('appointmentDetailGrabber', $app->{'app'}, $app->{'uuid'})});
 	&Websocket::send('tab', { console => &Websocket::console_command('continentRecord', { uuid => $app->{'uuid'}, app => $app->{'app'}, purpose => 'app', timestamp => $app->{'timestamp'}, navigation => 'once' })});
+	# Running, Upcoming and Expiring read live appointment rows. Tell an open start
+	# menu to refetch its page, so the row this write just made appears without
+	# the person closing and reopening the menu. A measure is a reading, not an
+	# event, and writes far more often than the menu changes - skip it.
+	&Websocket::send('tab', { console => &Websocket::console_command('startMenuRefresh')})
+		unless (($app->{'type'} || '') eq 'measure');
 	# The header went out as soon as the row was written. The window render is the
 	# slow half; fork it so the writer - and the default model and option sessions
 	# it starts - does not wait for a full redraw.

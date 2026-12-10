@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5197 - Start menu: refresh an open live page when an appointment is written
 - v0.1.5196 - IDE agent: realtime WebSocket frames and windowed history
 - v0.1.5195 - Jawn companion: clear the bubble's old reply before asking
 - v0.1.5194 - thejawn companion: three-tier desktop obstacles
