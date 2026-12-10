@@ -572,9 +572,27 @@ static void say_audio_add(JSONVar d) {
     say_stream_dead = false;
     say_stream_started = false;
     say_stream_rate = rate;
-    uint32_t pre = total ? total : SAY_PRELOAD_MIN;
-    if (pre < SAY_PRELOAD_MIN) { pre = SAY_PRELOAD_MIN; }
-    if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+    // The sender names the cushion itself (`pre`, its 12000-byte floor), so
+    // honour a numeric one instead of deriving two seconds from `total`.
+    // Sanity bounds for a named value: 1000 bytes (~62 ms at 8 kHz) low, so a
+    // bogus near-zero cannot start playback on almost nothing, and
+    // SAY_PRELOAD_MAX (the existing ~2 s cushion bound the playback wait is
+    // built around) high. Absent/invalid (an older sender) keeps the
+    // total-based derivation unchanged.
+    uint32_t pre = 0;
+    if (d.hasOwnProperty("pre")) {
+      int named = (int)d["pre"];
+      if (named > 0) { pre = (uint32_t)named; }
+    }
+    if (pre) {
+      if (pre < 1000) { pre = 1000; }
+      if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+    }
+    else {
+      pre = total ? total : SAY_PRELOAD_MIN;
+      if (pre < SAY_PRELOAD_MIN) { pre = SAY_PRELOAD_MIN; }
+      if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+    }
     say_stream_preload = pre;
     say_stream_at = millis();
   }

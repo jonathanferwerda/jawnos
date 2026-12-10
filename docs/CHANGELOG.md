@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5125 - firmware: honour the sender preload, retry the reply fetch, header auth
 - v0.1.5124 - padlock: drop the message text from the app windows' padlocks
 - v0.1.5123 - handbook: communication metadata, who and how often
 - v0.1.5122 - handbook: venting is mood, and two deterministic house-fact readers

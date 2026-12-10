@@ -190,11 +190,53 @@ static void say_fetch_task(void *pv) {
   String* req = (String *)pv;
   String url = req ? *req : String();
   delete req;
+  bool superseded = false;
   if (url.length()) {
-    https_download(FFat, url, "/reply.wav");
-    File f = FFat.open("/reply.wav");
-    if (f && f.size() > 44) { say_wifi_ready = true; }
-    if (f) { f.close(); }
+    // Three attempts, with a short backoff between them: one refused or
+    // timed-out GET used to lose the whole spoken reply even though the
+    // server keeps the reply file for minutes (its refetch window), so a
+    // retry a moment later usually lands it. https_download removes
+    // /reply.wav before each attempt, so a failed attempt leaves no stale
+    // file behind for the next one to append to. The success test is the
+    // existing one (a file with more than a header in it).
+    for (int attempt = 1; attempt <= 3 && !say_wifi_ready; attempt++) {
+      if (attempt > 1) {
+        // A newer reply announced itself while we retry (its URL sits in
+        // say_fetch_req and loop() can only start it once we finish): stop
+        // retrying the stale one and let that fetch have the task.
+        if (say_fetch_pending) { superseded = true; break; }
+        vTaskDelay(pdMS_TO_TICKS(attempt == 2 ? 500 : 1500));
+        if (say_fetch_pending) { superseded = true; break; }
+      }
+      Serial.printf("[say] WiFi audio fetch attempt %d/3\n", attempt);
+      https_download(FFat, url, "/reply.wav");
+      File f = FFat.open("/reply.wav");
+      if (f && f.size() > 44) { say_wifi_ready = true; }
+      if (f) { f.close(); }
+      if (!say_wifi_ready && attempt < 3) {
+        Serial.printf("[say] WiFi audio fetch attempt %d failed\n", attempt);
+      }
+    }
+    if (superseded) {
+      Serial.println("[say] WiFi fetch superseded by a newer reply; stopping retries");
+    }
+    else if (!say_wifi_ready) {
+      // Final failure. The server does not resend the BLE parts for a reply
+      // whose WiFi fetch failed (there is no such request), so there is
+      // nothing to fall through to but a clean state: drop any partial file
+      // and release the reply hold (the same clear the playback tasks do on
+      // their failure exits), rather than leaving say_wifi_ready false and
+      // voiceAwaitingReply set until its 30 s timeout - the next reply
+      // starts either way, but the listener and the screen are held until
+      // then. isPlaying/say_wifi_playing are untouched: this task never set
+      // them (loop() sets them only when a ready file plays).
+      FFat.remove("/reply.wav");
+      if (!say_fetch_pending && voiceAwaitingReply) {
+        voiceAwaitingReply = false;
+        buttonMillis = millis();
+      }
+      Serial.println("[say] WiFi audio fetch failed after 3 attempts; giving up");
+    }
     Serial.printf("[say] WiFi audio %s\n", say_wifi_ready ? "ready" : "fetch failed");
   }
   say_fetch_running = false;

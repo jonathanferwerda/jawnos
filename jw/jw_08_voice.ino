@@ -23,7 +23,7 @@
 #define VOICE_GAP_MS 200             // a burst that begins after this much quiet is the command, not the tail of the phrase
 #define VOICE_LEAD_MS 2000           // a wake capture with no command at all gives up after this much quiet
 #define VOICE_BLE_CHUNK 384          // base64 chars per notify; with the "<i>/<n>:" prefix and the JSON head this stays under the MTU-3 notify limit
-#define VOICE_BLE_PACE_MS 45         // between parts: ~one per connection interval, so the controller queue does not overflow and drop parts
+#define VOICE_BLE_PACE_MS 20         // between parts: the fastest pace with an in-tree ESP32 precedent (the deck ships whole clips at 20 ms with larger parts, jt_14; the live voice stream below paces 25 ms at ~501 bytes) - see voice_ble_notify
 #define VOICE_SAMPLE_RATE 8000       // the BLE/live-stream rate: half the mic's, for the slow path
 
 // The frame RMS a wake capture holds above once the voice has stopped: the room's
@@ -186,11 +186,26 @@ static bool voice_ble_notify(String &part) {
   // that part. VOICE_BLE_CHUNK is sized so the JSON head in part 0 still fits.
   //
   // Bluedroid gives us no backpressure (notify() is void and the controller's
-  // per-connection packet count is not exported to the Arduino core), so pace
-  // the parts out generously instead: one part per connection interval or so,
-  // which is why a 20 ms pace used to outrun the link and leave parts missing
-  // ("never arrived"). A whole clip a touch slower beats a fast holed one. If a
-  // clip still arrives incomplete the caller retries it whole.
+  // per-connection packet count is not exported to the Arduino core), so the
+  // parts are paced by delay. This was 45 ms (one per connection interval)
+  // after a 20 ms pace holed clips in the v0.1.91 era; 20 ms is defensible
+  // now only because the conditions around it changed: the deck already
+  // ships whole clips at this pace with larger framed parts (501 bytes at
+  // MTU 512, jt_14), the live voice stream paces 25 ms at the same size, and
+  // the bridges reassemble fill-by-index (a lost part is logged by index,
+  // not fatal to the parts in hand) with a 5 s expiry for partials
+  // (desktop ble.py RX path). No bounded-window ack exists to key off - the
+  // only ack is voice_recv for the reassembled clip - so a fixed pace it
+  // stays, and no faster: 15 ms has no ESP32-notify precedent in the tree
+  // (the desktop's BLE pump paces a different queue, not this one).
+  // Arithmetic at 8 kHz ADPCM (384 base64 chars/part here): a 6 s listener
+  // clip is 86 parts - 3.9 s of pacing at 45 ms, 1.7 s at 20 ms; 10 s is
+  // 143 parts (6.4 s -> 2.9 s); 30 s is 420 (18.9 s -> 8.4 s). A clip that
+  // still arrives holed costs one ship round (the listener's ack loop
+  // re-sends it whole inside its 45 s window; a holed live stream likewise
+  // falls back to this whole-file path), so an overrun degrades to
+  // slower-but-correct rather than lost - but only just, which is why the
+  // pace stops at the proven 20 ms instead of chasing the daemon's 15 ms.
   pTxCharacteristic->setValue((uint8_t *)part.c_str(), part.length());
   pTxCharacteristic->notify();
   delay(VOICE_BLE_PACE_MS);
@@ -522,6 +537,10 @@ static bool com_stream_post(WiFiClientSecure &client, const uint8_t *data, unsig
   https.setConnectTimeout(12000);
   bool ok = false;
   if (https.begin(client, url)) {
+    // The token rides the header, not com_stream_base's query, so it stays
+    // out of access logs - the same fix as the whole-clip POST above.
+    // embedded_authorizer reads this header first on this route too.
+    https.addHeader("X-Jawn-Authorization", authorization);
     https.addHeader("Content-Type", "application/octet-stream");
     int code = (data && len) ? https.POST((uint8_t *)data, len) : https.POST((uint8_t *)"", 0);
     ok = (code >= 200 && code < 300);
@@ -601,9 +620,11 @@ static void com_stream_begin(long ts) {
   // The session id must match [A-Za-z0-9_.-]{1,64}: the clip's epoch, a dash,
   // and the boot millis in hex.
   com_stream_session = String(ts) + "-" + String((unsigned long)millis(), HEX);
+  // No authorization in the query: com_stream_post sends it as the
+  // X-Jawn-Authorization header (embedded_authorizer accepts it there), so
+  // the token never lands in an access log.
   com_stream_base = "https://" + homebaseIP + "/watch/voice/stream?edt=watch"
     + "&chip_id=" + chip_id_maker()
-    + "&authorization=" + urlEncode(authorization)
     + "&voice=" + COMMAND_MODE
     + "&timestamp=" + String(ts)
     + "&session=" + com_stream_session;

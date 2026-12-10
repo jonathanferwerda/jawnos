@@ -495,15 +495,33 @@ void loop2(void * pvParameters) {
                   say_stream_last = false;
                   say_stream_dead = false;
                   say_stream_rate = (rate > 4000 && rate < 96000) ? (uint32_t)rate : 8000;
-                  // The sender's estimate of the whole clip decides how much to
-                  // hold back before speaking. Hold the lot when the answer is
-                  // short enough to fit (the common case - then it cannot pause
-                  // at all), and two seconds of it otherwise: enough cushion to
-                  // ride out the link's jitter, which is what a pause is.
+                  // How much to hold back before speaking. The sender now names
+                  // the cushion itself (`pre`, its SAY_PRELOAD_MIN floor of
+                  // 12000 bytes = 0.75 s), so honour a numeric one instead of
+                  // deriving two seconds from the clip estimate below. Sanity
+                  // bounds for a named value: 1000 bytes (~62 ms at 8 kHz) at
+                  // the low end, so a bogus near-zero cannot start playback on
+                  // almost nothing, and SAY_PRELOAD_MAX (= SAY_STREAM_BYTES,
+                  // 32768 - the stream buffer created above can never hold
+                  // more than that, so a larger preload could only ever be
+                  // the playback task's 4 s wait expiring) at the high end.
+                  // Absent/invalid (an older sender) keeps the derivation:
+                  // the whole clip when it fits, two seconds otherwise.
                   uint32_t total = (uint32_t)json_int(btMsg["data"]["total"]);
-                  uint32_t pre = total ? total : SAY_PRELOAD_MIN;
-                  if (pre < SAY_PRELOAD_MIN) { pre = SAY_PRELOAD_MIN; }
-                  if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+                  uint32_t pre = 0;
+                  if (btMsg["data"].hasOwnProperty("pre")) {
+                    int named = json_int(btMsg["data"]["pre"]);
+                    if (named > 0) { pre = (uint32_t)named; }
+                  }
+                  if (pre) {
+                    if (pre < 1000) { pre = 1000; }
+                    if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+                  }
+                  else {
+                    pre = total ? total : SAY_PRELOAD_MIN;
+                    if (pre < SAY_PRELOAD_MIN) { pre = SAY_PRELOAD_MIN; }
+                    if (pre > SAY_PRELOAD_MAX) { pre = SAY_PRELOAD_MAX; }
+                  }
                   say_stream_total = total;
                   say_stream_preload = pre;
                   say_stream_start = true;

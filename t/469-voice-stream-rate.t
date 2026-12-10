@@ -182,7 +182,9 @@ like($house, qr/voice_compress_clip\(src, packed, true, MIC_I2S_SAMPLE_RATE \/ 2
 # While Com is held, its 8 kHz IMA ADPCM goes up block by block over WiFi; the
 # whole-file POST stays the fallback, and a note is never streamed.
 like($voice, qr{/watch/voice/stream}, 'a Com capture streams to the stream route');
-like($voice, qr{authorization=" \+ urlEncode\(authorization\)}, 'the upload carries the authorization');
+like($voice, qr{static bool com_stream_post\(.*?https\.addHeader\("X-Jawn-Authorization", authorization\)}s,
+    'the upload carries the authorization in a header, not the query');
+unlike($voice, qr{com_stream_base\s*=\s*"https[^;]*authorization=}, 'and not in the stream URL');
 like($voice, qr{voice=" \+ COMMAND_MODE}, 'and is tagged as a command');
 like($voice, qr{session=" \+ com_stream_session}, 'with a per-capture session id');
 like($voice, qr{seq=" \+ String\(com_stream_seq\)}, 'a per-chunk sequence number');

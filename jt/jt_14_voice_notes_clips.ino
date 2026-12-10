@@ -541,7 +541,13 @@ static void deckVoiceShipTask(void *pv) {
   (void)pv;
   long ts = deck_voice_ts;
   String wav = deck_voice_wav;
-  bool ok = deck_voice_ship_retried(wav, ts, "vad");
+  // A manual Rec (or JAWNREC) clip is a memo, exactly like the watch's Rec:
+  // ship it as "note" (the watch's REC_NOTE_MODE) and the house files it in
+  // Notes with no wake phrase needed, instead of "vad", which the house reads
+  // as a hands-free capture that is unaddressed without "hey jawn" in the
+  // transcript. The listener path (jt_15) ships voice_mode_name separately
+  // and is untouched.
+  bool ok = deck_voice_ship_retried(wav, ts, "note");
   deckLog("[voice] clip ts=%ld %s", ts, ok ? "shipped (acked)" : "NOT shipped");
   vTaskDelete(NULL);
 }

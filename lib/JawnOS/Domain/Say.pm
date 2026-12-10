@@ -1834,10 +1834,10 @@ sub watch_reply_stream {
 	my $part_bytes = 768;
 	# How much sound the device should hold before it starts speaking, named
 	# beside the clip estimate: the firmwares' own preload floor
-	# (SAY_PRELOAD_MIN, 12000 bytes = 0.75 s at 8 kHz on both boards). Current
-	# firmware derives its preload from `total` alone (clamped to 2 s) and
-	# ignores this field; it is sent now so a firmware that reads it can start
-	# at the floor instead of waiting for a full two seconds of cushion.
+	# (SAY_PRELOAD_MIN, 12000 bytes = 0.75 s at 8 kHz on both boards). Both
+	# firmwares now honour this field, clamped to their own bounds, and fall
+	# back to deriving from `total` (clamped to 2 s) when it is absent, so an
+	# answer starts at its floor instead of a full two seconds of cushion.
 	my $preload = 12000;
 	my $flush = sub {
 		while (length($buf) >= $part_bytes) {
