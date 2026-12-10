@@ -216,7 +216,7 @@ $DOMAIN_MODULE{$_} = 'JawnOS::Domain::Accounting' for qw(backfills purchase_sour
 
 # Feel: the shared feeling writer, so the voice brain files a feeling without
 # loading the Health controller or carrying a media-padlock token.
-$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences _feel_fit health_feel_calibration health_prosody_log health_call_prosody health_call_person_from_index health_dictate_mic health_prosody_recent health_prosody_summary _prosody_log_append _prosody_log_person health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark);
+$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Feel' for qw(health_feel_write health_person_app health_subject health_zone_names health_kind_names health_zone_alias _feel_text _feel_number _feel_clamp _feel_slug _feel_experiences _feel_fit health_feel_calibration health_prosody_log health_call_prosody health_call_person_from_index health_dictate_mic health_prosody_recent health_prosody_summary _prosody_log_append _prosody_log_person health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record);
 
 # The House persona: one character resolved once and projected to every
 # surface, with a bounded block and a house-wide settings override.

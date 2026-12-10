@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5047 - persona: mild behaviour-only friction in the coding read
 - v0.1.5046 - audio: retire replaced stream clips on a reaper thread and build synth, kit and clip-strip work on the control thread
 - v0.1.5045 - video: present the seek landing frame, stop per-frame output clones, report pid/protocol
 - v0.1.5044 - audio: bare-bones via the engine (offline bounce)

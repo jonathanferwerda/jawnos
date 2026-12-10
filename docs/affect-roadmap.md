@@ -158,8 +158,15 @@ person's follow-up turns and the run's outcome with a small rule set (`_coding_f
 frustration or praise, never the task text), and writes one `source=coding` feeling per conversation
 per day, carrying `followups`, `frustration`, `praise`, `outcome` and `hour` as `signals` on the row.
 The Mood panel has the switch and the chart draws the coding readings as a dashed Work line on the
-valence lane. Still open from this design: behaviour-only friction (retries, cancellations), a model
-tone read, and the persona's brace.
+valence lane.
+
+**Behaviour-only friction (built).** A run with no emotional words can still be rough. The same call
+keeps a bounded per-conversation history (`health/coding_friction`, seven days, twenty entries) of
+`failed`, `cancelled` and `retry` signals, where a retry is the same task signature after a failed or
+stopped run. **Two friction signals inside an hour** write a mild `stuck` reading (polarity 42,
+intensity 55) marked `basis: behaviour`; explicit words always win, and a single bad run is not
+enough. The history is counts and outcomes only — never the code, never the task text. Still open: a
+model tone read and the persona's brace.
 
 **Mirror, precisely.** The persona's own mood (`__president/the_jawn_mood`) is not this reading
 and does not mirror it; the honesty floor keeps that. What the person's reading may do is *brace*
@@ -179,10 +186,10 @@ open "mirror" question below.
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The learned daily count and its day marker are the
    final per-day guard.
-3. **The person's work reading is text-only so far.** One `source=coding` feeling per conversation
-   per day is built from the person's follow-up words and the run outcome. Behaviour-only friction
-   (retries, cancellations without a comment), a model tone read, and the persona's brace are still
-   open; see "Reading the person from the work" above.
+3. **The person's work reading is words and pattern so far.** One `source=coding` feeling per
+   conversation per day comes from the person's follow-up words or, when those are neutral, two
+   friction signals in an hour (a failure or stop and a retry, `basis: behaviour`). A model tone read
+   and the persona's brace are still open; see "Reading the person from the work" above.
 
 ## The Prolog / logic question — the resolver, first slice built
 
@@ -282,9 +289,9 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
   deliberately separate; should its *delivery* brace (quieter when your week is low), and how
   strongly, or should the mirror stay a chart and never a tone?
 - **Which coding read?** The first slice uses one feeling per conversation per day and a small rule
-  set; is a model tone read of the person's turns worth the cost, and should behaviour-only friction
-  (a cancellation, a retry) count without a comment? The model would see messages, never file
-  contents.
+  set, with a mild `basis: behaviour` reading after two friction signals in an hour. Is a model tone
+  read of the person's turns worth the cost now that behaviour covers the silent sessions? The model
+  would see messages, never file contents.
 - **A coding lane or one valence line?** The first slice draws both: the words stay violet and the
   coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
   should work get its own lane?

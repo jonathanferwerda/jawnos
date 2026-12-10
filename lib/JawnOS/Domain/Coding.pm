@@ -1797,10 +1797,11 @@ sub coding_run_job {
 	$state->{'updated'} = &subs::rightNow();
 	&coding_run_state_save($id, $state);
 	&coding_run_push($id, $conversation);
-	# A finished or failed run is the moment the work can be read as a feeling. It
-	# is off unless the person turned the source on, and it never reads the code:
-	# only the person's follow-up words and the outcome. Guarded: a mood failure
-	# must never take the worker down after its work is done.
+	# A finished, failed or stopped run is the moment the work can be read as a
+	# feeling. It is off unless the person turned the source on, and it never reads
+	# the code: only the person's follow-up words, the outcome and the run history.
+	# Guarded: a mood failure must never take the worker down after its work is
+	# done.
 	eval {
 		require JawnOS::Domain::Feel unless defined &subs::health_coding_feel;
 		# The transcript was just saved, so reload it here rather than reach into
@@ -1809,9 +1810,11 @@ sub coding_run_job {
 		$thread = [] unless ref $thread eq 'ARRAY';
 		&subs::health_coding_feel({
 			conversation => $conversation,
+			task => $task,
 			messages => $thread,
 			ok => (length $error ? 0 : 1),
 			failed => (length $error ? 1 : 0),
+			cancelled => ($state->{'cancel'} ? 1 : 0),
 			now => &subs::rightNow(),
 		});
 	};

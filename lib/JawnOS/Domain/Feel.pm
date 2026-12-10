@@ -415,6 +415,112 @@ sub _coding_feel_derive {
 	};
 }
 
+my $CODING_FRICTION_WINDOW_MS = 60 * 60 * 1000;
+my $CODING_FRICTION_KEEP_MS = 7 * 24 * 3600 * 1000;
+my $CODING_FRICTION_MAX = 20;
+my $CODING_FRICTION_CONVERSATIONS = 50;
+
+my %coding_task_stop = map { $_ => 1 } qw(
+	the a an and or but if then that this these those is are was were be been being
+	do does did to of in on at for with from by about into over after before under above
+	as so such not no yes can could would should will may might must how what when where
+	why who which please
+);
+
+# A task signature: lowercase, punctuation gone, short filler dropped, first
+# eight words. Two runs with the same signature are the person asking for the
+# same thing again.
+sub _coding_friction_signature {
+	my ($task) = @_;
+	return '' unless defined $task && !ref $task && length $task;
+	my $q = lc "$task";
+	$q =~ s/[^a-z0-9\s]//g;
+	my @words = grep { length($_) > 1 && !$coding_task_stop{$_} } split /\s+/, $q;
+	return '' unless @words;
+	@words = @words[0 .. 7] if @words > 8;
+	return join(' ', @words);
+}
+
+# The behaviour-only read: how rough the last hour of this conversation was.
+# `prior` is the recorded signals (oldest first); the current run is judged
+# against them. A retry counts only when the run before it failed, was stopped
+# or was itself a retry, so asking for the same thing twice after a success is
+# not friction. Two friction signals inside the hour are the mild threshold.
+sub _coding_friction_derive {
+	my ($prior, $opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	$prior = [] unless ref $prior eq 'ARRAY';
+	my $now = (defined $opts->{'now'} && "$opts->{'now'}" =~ /^\d+$/) ? 0 + $opts->{'now'} : 0;
+	my $sig = (defined $opts->{'sig'} && !ref $opts->{'sig'}) ? "$opts->{'sig'}" : '';
+	my @recent = grep {
+		ref $_ eq 'HASH' && defined $_->{'at'} && "$_->{'at'}" =~ /^\d+$/
+			&& (0 + $_->{'at'}) <= $now && (0 + $_->{'at'}) >= $now - $CODING_FRICTION_WINDOW_MS
+	} @$prior;
+	my $failed = $opts->{'failed'} ? 1 : 0;
+	my $cancelled = $opts->{'cancelled'} ? 1 : 0;
+	my $retry = 0;
+	if (length $sig && @recent) {
+		my $latest = $recent[-1];
+		my $k = defined $latest->{'kind'} ? "$latest->{'kind'}" : '';
+		$retry = 1 if (($latest->{'sig'} // '') eq $sig)
+			&& ($k eq 'failed' || $k eq 'cancelled' || $k eq 'retry');
+	}
+	my $kind = $cancelled ? 'cancelled' : $failed ? 'failed' : $retry ? 'retry' : 'done';
+	my ($count, $n_failed, $n_cancel, $n_retry) = (0, 0, 0, 0);
+	for my $e (@recent) {
+		my $k = defined $e->{'kind'} ? "$e->{'kind'}" : '';
+		next unless $k eq 'failed' || $k eq 'cancelled' || $k eq 'retry';
+		$count++;
+		$n_failed++ if $k eq 'failed';
+		$n_cancel++ if $k eq 'cancelled';
+		$n_retry++ if $k eq 'retry';
+	}
+	$count++ if $failed || $cancelled || $retry;
+	$n_failed++ if $failed;
+	$n_cancel++ if $cancelled;
+	$n_retry++ if $retry;
+	return {
+		kind => $kind,
+		count => $count,
+		failed => $n_failed,
+		cancels => $n_cancel,
+		retries => $n_retry,
+		friction => ($count >= 2 ? 1 : 0),
+	};
+}
+
+my $coding_friction_map = sub {
+	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_friction', device => 'all' }) };
+	my $map = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : undef;
+	return ref $map eq 'HASH' ? $map : {};
+};
+
+# Append this run to the conversation's bounded history. Entries older than a
+# week, beyond twenty, or in a conversation beyond the newest fifty are dropped.
+sub _coding_friction_record {
+	my ($map, $conversation, $entry, $now) = @_;
+	$map = {} unless ref $map eq 'HASH';
+	my $keep_since = (defined $now && "$now" =~ /^\d+$/) ? 0 + $now - $CODING_FRICTION_KEEP_MS : 0;
+	my $prior = ref $map->{$conversation} eq 'ARRAY' ? $map->{$conversation} : [];
+	my @keep = grep {
+		ref $_ eq 'HASH' && defined $_->{'at'} && "$_->{'at'}" =~ /^\d+$/
+			&& (0 + $_->{'at'}) >= $keep_since
+	} @$prior;
+	push @keep, $entry;
+	@keep = @keep[-$CODING_FRICTION_MAX .. -1] if @keep > $CODING_FRICTION_MAX;
+	$map->{$conversation} = \@keep;
+	my @conv = sort {
+		my $am = (ref $map->{$a} eq 'ARRAY' && ref $map->{$a}[-1] eq 'HASH') ? (0 + ($map->{$a}[-1]{'at'} || 0)) : 0;
+		my $bm = (ref $map->{$b} eq 'ARRAY' && ref $map->{$b}[-1] eq 'HASH') ? (0 + ($map->{$b}[-1]{'at'} || 0)) : 0;
+		$bm <=> $am;
+	} keys %$map;
+	splice(@conv, $CODING_FRICTION_CONVERSATIONS) if @conv > $CODING_FRICTION_CONVERSATIONS;
+	my %keep_map = map { $_ => $map->{$_} } @conv;
+	my $json = eval { encode_json(\%keep_map) };
+	eval { &subs::setting_setter({ app => 'health', setting => 'coding_friction', device => 'all', value => $json }) } if defined $json;
+	return \%keep_map;
+}
+
 my $coding_feel_day_map = sub {
 	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_feel_day', device => 'all' }) };
 	my $map = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : undef;
@@ -439,9 +545,11 @@ sub _coding_feel_day_mark {
 	return 1;
 }
 
-# One reading per conversation per day, when the source is on and the person's
-# own words carry a tone. A neutral run does not spend the day, so a later
-# reaction can still be read. Everything is guarded and returns a hash.
+# One reading per conversation per day, when the source is on and either the
+# person's own words carry a tone or the last hour was rough. A neutral run does
+# not spend the day, so a later reaction can still be read. The run is recorded
+# in the conversation's friction history on every read, whether or not it writes.
+# Everything is guarded and returns a hash.
 sub health_coding_feel {
 	my ($opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -455,12 +563,32 @@ sub health_coding_feel {
 		? "$opts->{'day'}" : &subs::day_key($now);
 	return { ok => 0, skipped => 'read' } if &_coding_feel_day_taken($conversation, $day);
 	my $hour = (localtime(int($now / 1000)))[2];
-	my $read = &_coding_feel_derive($opts->{'messages'}, {
+	my $sig = &_coding_friction_signature($opts->{'task'});
+	my $friction_map = $coding_friction_map->();
+	my $prior = ref $friction_map->{$conversation} eq 'ARRAY' ? $friction_map->{$conversation} : [];
+	my $word = &_coding_feel_derive($opts->{'messages'}, {
 		failed => $opts->{'failed'}, ok => $opts->{'ok'}, hour => $hour,
 	});
-	return { ok => 0, skipped => 'neutral' } unless ref $read eq 'HASH' && length($read->{'feeling'} // '');
+	my $friction = &_coding_friction_derive($prior, {
+		now => $now, sig => $sig,
+		failed => $opts->{'failed'}, cancelled => $opts->{'cancelled'},
+	});
+	# Record the run for the next one before deciding: a single rough run is not
+	# a reading, but it is half of the pattern the next run completes.
+	&_coding_friction_record($friction_map, $conversation, {
+		at => int($now), kind => $friction->{'kind'}, sig => $sig,
+	}, $now);
+	my $read = (ref $word eq 'HASH' && length($word->{'feeling'} // '')) ? $word : undef;
+	my $basis = 'words';
+	if (!defined $read && $friction->{'friction'}) {
+		$read = { feeling => 'stuck', intensity => 55, polarity => 42 };
+		$basis = 'behaviour';
+	}
+	return { ok => 0, skipped => 'neutral' } unless defined $read;
 	my $subject = &health_subject();
-	my $reason = 'coding: ' . $read->{'feeling'} . ' after ' . $read->{'followups'} . ' follow-up(s)';
+	my $reason = $basis eq 'behaviour'
+		? 'coding: a rough session (' . $friction->{'count'} . ' signals in an hour)'
+		: 'coding: ' . $read->{'feeling'} . ' after ' . ($read->{'followups'} || 0) . ' follow-up(s)';
 	my $r = eval {
 		&health_feel_write(&subs::controller_builder(), {
 			feeling => $read->{'feeling'},
@@ -471,17 +599,21 @@ sub health_coding_feel {
 			notes => $reason,
 			source => 'coding',
 			signals => {
-				followups => $read->{'followups'},
-				frustration => $read->{'frustration'},
-				praise => $read->{'praise'},
-				outcome => $read->{'failed'} ? 'failed' : 'finished',
-				hour => $read->{'hour'},
+				basis => $basis,
+				followups => ($read->{'followups'} || 0),
+				frustration => ($read->{'frustration'} || 0),
+				praise => ($read->{'praise'} || 0),
+				outcome => $opts->{'failed'} ? 'failed' : ($opts->{'cancelled'} ? 'cancelled' : 'finished'),
+				failed => $friction->{'failed'},
+				cancels => $friction->{'cancels'},
+				retries => $friction->{'retries'},
+				hour => $hour,
 			},
 		});
 	};
 	return { ok => 0, skipped => 'write failed' } unless ref $r eq 'HASH' && $r->{'ok'};
 	&_coding_feel_day_mark($conversation, $day);
-	return { ok => 1, feeling => $read->{'feeling'}, appointment => $r->{'appointment'} };
+	return { ok => 1, feeling => $read->{'feeling'}, basis => $basis, appointment => $r->{'appointment'} };
 }
 
 my $PROSODY_LOG_MAX = 240;

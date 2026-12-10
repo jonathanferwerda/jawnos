@@ -68,6 +68,40 @@ my $late = subs::_coding_feel_derive([
 cmp_ok($late->{'intensity'}, '<', $angry->{'intensity'}, 'a late hour quiets the intensity');
 is($late->{'polarity'}, $angry->{'polarity'}, 'a late hour leaves the valence alone');
 
+# ------------------------------------------------- behaviour-only friction
+
+my $sig = subs::_coding_friction_signature('Fix the broken login build');
+is($sig, 'fix broken login build', 'a task signature drops filler and punctuation');
+is(subs::_coding_friction_signature('fix the broken login build'), $sig, 'the same task signs the same');
+
+my $f_now = 1_700_000_000_000;
+my $single = subs::_coding_friction_derive([], { now => $f_now, sig => $sig, failed => 1 });
+is($single->{'count'}, 1, 'one failed run is one signal');
+is($single->{'friction'}, 0, 'one signal is not enough');
+
+my $prior_failed = [ { at => $f_now - 600_000, kind => 'failed', sig => $sig } ];
+my $pair = subs::_coding_friction_derive($prior_failed, { now => $f_now, sig => $sig, failed => 1 });
+is($pair->{'count'}, 2, 'two failed runs in the hour are two signals');
+is($pair->{'friction'}, 1, 'two signals pass the threshold');
+is($pair->{'failed'}, 2, 'both failures are counted');
+
+my $retry = subs::_coding_friction_derive($prior_failed, { now => $f_now, sig => $sig, ok => 1 });
+is($retry->{'retries'}, 1, 'the same task after a failure is a retry');
+is($retry->{'friction'}, 1, 'a failure and a retry pass the threshold');
+
+my $benign = subs::_coding_friction_derive(
+	[ { at => $f_now - 600_000, kind => 'done', sig => $sig } ],
+	{ now => $f_now, sig => $sig, ok => 1 }
+);
+is($benign->{'retries'}, 0, 'the same task after a success is not a retry');
+is($benign->{'friction'}, 0, 'a repeated successful task is not friction');
+
+my $stale = subs::_coding_friction_derive(
+	[ { at => $f_now - 3_700_000, kind => 'failed', sig => $sig } ],
+	{ now => $f_now, sig => $sig, failed => 1 }
+);
+is($stale->{'count'}, 1, 'a signal older than the hour is ignored');
+
 # ---------------------------------------------------------------- the switch + write
 
 my %SETTINGS;
@@ -140,6 +174,44 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 	});
 	is($again->{'skipped'}, 'read', 'a second run the same day is not read again');
 
+	# Behaviour-only: a failure, then a retry within the hour, is a mild reading
+	# even with no emotional words.
+	$captured = undef;
+	$SETTINGS{ setting_key('health', 'coding_friction') } = JSON::PP::encode_json({
+		ide_3 => [ { at => $f_now - 600_000, kind => 'failed', sig => subs::_coding_friction_signature($task) } ],
+	});
+	my $behav = subs::health_coding_feel({
+		conversation => 'ide_3',
+		task => $task,
+		messages => [ { role => 'user', content => $task } ],
+		ok => 1,
+		now => $f_now,
+	});
+	ok($behav->{'ok'}, 'a rough hour writes a behaviour reading');
+	is($behav->{'basis'}, 'behaviour', 'the reading is marked behaviour');
+	is($behav->{'feeling'}, 'stuck', 'the behaviour reading is a mild stuck');
+	is($captured->{'polarity'}, 42, 'the behaviour reading is mild');
+	is($captured->{'signals'}{'basis'}, 'behaviour', 'the signals carry the basis');
+	is($captured->{'signals'}{'retries'}, 1, 'the retry is counted');
+	is($captured->{'signals'}{'failed'}, 1, 'the past failure is counted');
+	my $hist = eval { JSON::PP::decode_json($SETTINGS{ setting_key('health', 'coding_friction') }) } || {};
+	is(scalar @{ $hist->{'ide_3'} || [] }, 2, 'the run history grew to two');
+
+	# Explicit words win over behaviour when both are present.
+	$captured = undef;
+	$SETTINGS{ setting_key('health', 'coding_friction') } = JSON::PP::encode_json({
+		ide_4 => [ { at => $f_now - 600_000, kind => 'failed', sig => subs::_coding_friction_signature($task) } ],
+	});
+	my $words_win = subs::health_coding_feel({
+		conversation => 'ide_4',
+		task => $task,
+		messages => [ { role => 'user', content => $task }, { role => 'user', content => 'still not working, ugh' } ],
+		failed => 1,
+		now => $f_now,
+	});
+	is($words_win->{'basis'}, 'words', 'explicit words win over behaviour');
+	is($captured->{'signals'}{'basis'}, 'words', 'the signals say words');
+
 	# Another conversation still has its own day.
 	my $other = subs::health_coding_feel({
 		conversation => 'ide_2',
@@ -184,7 +256,7 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 # ---------------------------------------------------------------- loader
 
 unless (defined &subs::provides) { require JawnOS::Domain::Loader }
-for my $sub (qw(health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark)) {
+for my $sub (qw(health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record)) {
 	ok(subs::provides($sub), "$sub is registered in the domain loader");
 }
 
@@ -193,7 +265,8 @@ for my $sub (qw(health_coding_feel health_coding_feel_on _coding_feel_derive _co
 use File::Slurp qw(read_file);
 my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
 like($coding_src, qr/health_coding_feel\(\{/, 'the run reads a feeling when it ends');
-like($coding_src, qr/conversation => \$conversation/, 'the read names the conversation');
+like($coding_src, qr/cancelled => \(/, 'the run reports whether it was stopped');
+like($coding_src, qr/task => \$task/, 'the run reports the task for the retry check');
 
 my $controller_src = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
 like($controller_src, qr/\$op eq 'coding_feel'/, 'the controller saves the source switch');
