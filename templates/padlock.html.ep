@@ -24,7 +24,13 @@
 <% my $open_app = $c->stash('open_app') || ''; %>
 <% my $open_timestamp = $c->stash('open_timestamp') || ''; %>
 <% my $compact = $c->stash('compact') ? 1 : 0; %>
-<div class="padlock_frame<% if ($compact) { %> padlock_compact<% } %>" mode="<%= $frame_mode %>" target="<%= $frame_target %>" data-open-app="<%= &subs::html_text($open_app) %>" data-open-timestamp="<%= &subs::html_text($open_timestamp) %>" style="background-color:<%= &subs::random_colour_grabber() %>;">
+<%# the frame is drawn on a theme colour, and its text is inked for that colour:
+    the old value had no leading hash, so the browser dropped it for some colours
+    (the frame went transparent) and the status text kept a fixed near-black on
+    whatever was behind it (unreadable over a dark window or a dark theme) %>
+<% my $frame_colour = '#' . &subs::random_colour_grabber(); %>
+<% my $frame_ink = &subs::contrast_ink($frame_colour); %>
+<div class="padlock_frame<% if ($compact) { %> padlock_compact<% } %>" mode="<%= $frame_mode %>" target="<%= $frame_target %>" data-open-app="<%= &subs::html_text($open_app) %>" data-open-timestamp="<%= &subs::html_text($open_timestamp) %>" style="background-color:<%= $frame_colour %>;color:<%= $frame_ink %>;">
 	<h1 id="padlock_taunts"></h1>
 	<%# An app window's padlock (Gallery, Music, Folders, Health, or a private
 	    app's denial) is the art and the ways in; the message above them was
@@ -71,6 +77,19 @@
 			width: 300px;
 			text-align: center;
 		}
+		/* An app's padlock (a window, an overlay or a denial) must stay inside the
+		   box that holds it: cap the frame and let its own ways in scroll. Centring
+		   a taller frame left the first button above the top edge and the last
+		   below the foot. The full lock screen (mode locker) keeps its taunt line,
+		   which deliberately runs wider than the frame. */
+		.padlock_frame:not([mode="locker"]) {
+			max-width: calc(100% - 16px);
+			max-height: calc(100% - 16px);
+			box-sizing: border-box;
+			overflow-x: hidden;
+			overflow-y: auto;
+			-webkit-overflow-scrolling: touch;
+		}
 		/* a short window (a phone, or a small tablet) cannot fit the emblem
 		   and the buttons: cap the picture so the ways in stay on screen */
 		@media screen and (max-height: 760px) {
@@ -116,7 +135,8 @@
 		.padlock_message {
 			font-size: 18px;
 			line-height: 1.4;
-			color: #111;
+			/* the frame's own ink, inked for its random background */
+			color: inherit;
 			margin: 8px 0;
 		}
 		.padlock_ask_phone,
@@ -147,7 +167,9 @@
 			min-height: 18px;
 			margin-top: 4px;
 			font-size: 14px;
-			color: #111;
+			/* "Fingerprint not accepted." must read on the frame, not be black
+			   on a dark theme or a dark colour the frame picked */
+			color: inherit;
 		}
 		.padlock_phone_key {
 			display: none;

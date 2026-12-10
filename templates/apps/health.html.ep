@@ -329,7 +329,9 @@
 </style>
 <% if ($locked) { %>
 	<div id="health_lock">
-		<%= include 'padlock', mode => 'health', fingerprint => 1 %>
+		<%# the same compact padlock as Gallery, Folders and Music: a small emblem
+		    keeps the ways in above the window's foot on a phone %>
+		<%= include 'padlock', mode => 'health', fingerprint => 1, compact => 1 %>
 	</div>
 <% } else { %>
 	<div class="health_bar" role="tablist">

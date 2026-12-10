@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5160 - padlock: fit the frame to its window and ink its text for its colour
 - v0.1.5159 - notifications help: re-vet after the reminders change
 - v0.1.5158 - clock: move the taskbar menu into a fragment
 - v0.1.5157 - thejawn: hold the idle acts until the screen has been quiet for 30 seconds

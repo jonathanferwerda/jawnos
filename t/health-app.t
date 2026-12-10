@@ -89,12 +89,23 @@ like($padlock, qr/gallery\|music\|folders\|health\|private/,
 like($padlock, qr/unless \(\$frame_mode =~ \/\^\(\?:gallery\|music\|folders\|health\|private\)\$\//,
 	'an app padlock shows the art and the ways in, without the message text');
 like($padlock, qr/The house is locked\./, 'the full lock screen keeps its message');
+# The shared padlock must fit the window it is centred in and ink its text for
+# the colour it picked: otherwise a short window left the first and last way in
+# above and below the frame, and the fingerprint refusal was black on a dark
+# theme (or on the dark colour the frame picked).
+like($padlock, qr/max-height:\s*calc\(100%\s*-\s*16px\)/, 'a tall padlock is capped to its box');
+like($padlock, qr/overflow-y:\s*auto/, 'and its own ways in scroll rather than spill out');
+like($padlock, qr/my \$frame_colour = '#'.*?random_colour_grabber/s, 'the frame gets a valid theme colour');
+like($padlock, qr/my \$frame_ink = .*?contrast_ink/s, 'with ink that contrasts it');
+like($padlock, qr/background-color:<%=\s*\$frame_colour %>;color:<%=\s*\$frame_ink %>;/, 'and both are inline on the frame');
+like($padlock, qr/\.padlock_fingerprint_status\s*\{[^}]*color:\s*inherit/s, 'the refusal inherits the frame ink, not a fixed black');
 
 # --- the page -----------------------------------------------------------------
 my $template = slurp('templates/apps/health.html.ep');
 like($template, qr/id="health"/, 'the app root is #health');
 like($template, qr/data-profile=/, 'the profile reaches the browser');
 like($template, qr/include 'padlock',\s*mode => 'health'/, 'a locked page shows the padlock');
+like($template, qr/include 'padlock',\s*mode => 'health',\s*fingerprint => 1,\s*compact => 1/, 'Health uses the compact padlock, so its ways in fit a phone window');
 like($template, qr/data-pill="now"/, 'the Now pill exists');
 like($template, qr/data-pill="history"/, 'the History pill exists');
 like($template, qr/data-pill="designate"/, 'the Designate pill exists');
