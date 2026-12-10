@@ -5,7 +5,7 @@ JawnOS installs six ways: the Linux desktop app, a headless server (Docker), the
 ## Requirements
 
 - Perl 5 with the CPAN modules the app uses (`Mojolicious`, `Mojo::SQLite`, `Minion`, `Sereal`, `Crypt::Simple` and friends).
-- A handful of command-line tools: `ffmpeg`, `imagemagick`, `tesseract`, `sqlite3`, `qrencode`, `zbar`, `espeak`, `curl`, `rsync`, `openssl`, `sshpass` and `autossh`.
+- A handful of command-line tools: `ffmpeg`, `imagemagick`, `tesseract`, `sqlite3`, `qrencode`, `zbar`, `espeak`, `curl`, `rsync`, `openssl`, `sshpass`, `ripgrep` and `autossh`.
 - Optional, for the full feature set: `ollama` (local AI models), and a `whisper.cpp` build with the base model (audio transcription).
 - Optional, for the Linux desktop app (`../desktop/`, the phone's dashboard and BLE bridge on a computer): `python3-gi`, `python3-dbus`, BlueZ, **PySide6 with Qt WebEngine** and the Qt **Wayland** platform plugin; a **colour emoji font** (Noto Color Emoji) so Chat's SMS emoji draw; and the **VA-API driver for your GPU** — without it video decodes in software (choppy, and heavy on the CPU). See [`../desktop/README.md`](../desktop/README.md#media-and-video).
 
@@ -71,7 +71,7 @@ termux-setup-storage
 
 pkg install openssh termux-api espeak build-essential \
 perl tesseract imagemagick zip sqlite sshpass openssh \
-curl sox iproute2 libqrencode rsync zbar ffmpeg tmux \
+curl sox iproute2 libqrencode rsync zbar ffmpeg ripgrep tmux \
 autossh android-tools ollama termux-services
 
 cpan App::cpanminus
@@ -124,7 +124,7 @@ sudo apt update; sudo apt upgrade;
 sudo apt install lib32z1-dev cpanminus \
 ssh espeak build-essential zip openssl libssl-dev \
 perl tesseract-ocr imagemagick sqlite3 sshpass \
-ssh curl sox iproute2 qrencode rsync ffmpeg libbarcode-zbar-perl \
+ssh curl sox iproute2 qrencode rsync ffmpeg ripgrep libbarcode-zbar-perl \
 tmux autossh net-tools ollama
 
 # For the Linux desktop app (desktop/): the Qt WebEngine view (the only engine)
@@ -181,7 +181,7 @@ cd jawnos
 
 ```
 sudo pacman -Syu
-sudo pacman -S base-devel cpanminus sqlite3 \
+sudo pacman -S base-devel cpanminus sqlite3 ripgrep \
 chromium xclip rsync sshpass certbot zip \
 imagemagick espeak-ng tesseract xsane sox \
 net-tools xdotool qrencode zbar fprintd \

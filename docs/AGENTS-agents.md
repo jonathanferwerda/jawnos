@@ -51,7 +51,9 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   `guide_turn_lessons` appends the successful answers. `docs/guide-learning.md` records the loop, the
   six-step cap and the PDL decision.
 - **Coding** — `public/js/manager/coding.js`, `templates/apps/coding_chat.html.ep`. Edits the repo,
-  compiles, bumps/commits/pushes, restarts. The IDE's **Agent** mode
+  compiles, bumps/commits/pushes, restarts. Investigates with read-only tools — path-scoped `grep`,
+  `git` diff/show/blame/log, `where.pl`/`agent_help.pl` (`locate`/`help`) and `tests_for`/`test` —
+  never a raw shell. The IDE's **Agent** mode
   (`templates/apps/ide_agent.html.ep`, `public/js/manager/ide_agent.js`) is the
   whole-window surface for the same run: a conversation rail and inline chat,
   with a machine picker. A conversation names a host (`local` or a peer

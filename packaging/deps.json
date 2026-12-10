@@ -69,6 +69,7 @@
     "perl":             { "deb": "perl",                "arch": "perl" },
     "python3":          { "deb": "python3",             "arch": "python" },
     "qrencode":         { "deb": "qrencode",            "arch": "qrencode" },
+    "rg":               { "deb": "ripgrep",             "arch": "ripgrep" },
     "rsync":            { "deb": "rsync",               "arch": "rsync" },
     "sox":              { "deb": "sox",                 "arch": "sox" },
     "sqlite3":          { "deb": "sqlite3",             "arch": "sqlite" },

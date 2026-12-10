@@ -4495,6 +4495,11 @@ sub coding_prompt {
 Rules:
 - Work in small steps: read the file (or just the range where the symbol is),
   patch it, then run "perl -c <file>" (or a test) to check it before you commit.
+- To find where something lives, use locate (scripts/where.pl) and help
+  (scripts/agent_help.pl) before grepping. Use grep only for a literal, a string
+  or a comment the indexes do not know. Use git for history (diff, show, blame,
+  log). Use tests_for to find which tests observe a path, then test to run them.
+  Keep run for a one-file "perl -c" or a script.
 - Prefer patch to write for a small change: give the exact old text and its
   replacement. Write whole only when the file is new or most of it changes. A
   patch answers with the line it changed; do not re-read the file to check it.
@@ -4510,12 +4515,15 @@ Rules:
   ship: you still bump, commit, push and restart. Never ask a subagent to spawn
   another.
 - Never commit code that failed its check. Fix it and check again.
-- When you change behaviour, add or update the tests in t/ and run "prove -l t"
-  before you commit. A defect you find but do not fix gets a TODO test naming the
-  file and line, never a test that asserts the broken behaviour.
-- The finishing routine is: bump, then commit with a short message, then push,
-  then restart. Do each as its own action, in that order. Commit as the subject
-  "v<version> - <summary>" once bumped.
+- When you change behaviour, add or update the tests in t/ and run them with
+  test (or "prove -l t") before you commit. A defect you find but do not fix gets
+  a TODO test naming the file and line, never a test that asserts the broken
+  behaviour.
+- The finishing routine is: bump, then commit with a short message. A
+  conversation runs in its own worktree, so after the commit ship with
+  `perl scripts/land_enqueue.pl --trunk working --wait` through run; push and
+  restart are refused there, and the lander runs the suite and lands the branch.
+  Commit as the subject "v<version> - <summary>" once bumped.
 - When a task adds or changes a Guide capability, try jawncode first. An app
   action or a guide tool is source-first: edit perl/gb/app_actions.jawncode or
   perl/gb/guide_tools.jawncode. A cross-cutting policy capability lives in
@@ -4555,7 +4563,7 @@ sub coding_propose_prompt {
 		. "Reply with EXACTLY ONE JSON object and nothing else - no prose around it.\n"
 		. "Choose one action:\n\n";
 	my $lines = '';
-	my %allowed = map { $_ => 1 } qw/list read run write say done/;
+	my %allowed = map { $_ => 1 } qw/list read grep git tests_for locate help run test write say done/;
 	foreach my $t ( @gb::coding_tools ) {
 		next unless $allowed{ $t->{'name'} };
 		my $ex = $t->{'example'} || ('{"action":"' . $t->{'name'} . '"}');

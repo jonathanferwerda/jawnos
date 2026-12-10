@@ -50,9 +50,11 @@ require "$root/scripts/agent_help.pl";
 	# so its name rides here too; leave room for the next test that claims a
 	# Configure file.
 	# The clothesline hangs test claims the schema, so its name joins the brief too.
-	# The device-forget test is one more name under Configure.
-	cmp_ok(length $text, '<', 11_800, 'the default brief stays small');
-	like($text, qr/^routes \(141\)$/m, 'it counts every route');
+	# The device-forget test is one more name under Configure. The Handbook Today
+	# summary and the thejawn bubble/voice slices add route and source names, so
+	# the ceiling carries those too.
+	cmp_ok(length $text, '<', 13_000, 'the default brief stays small');
+	like($text, qr/^routes \(142\)$/m, 'it counts every route');
 	like($text, qr/brace form: .*means/, 'and explains the shorthand');
 	like($text, qr{^  get\s+/manager/configure$}m, 'a parent route is printed whole');
 	like($text, qr{^  get\s+/manager\{/configure/\{}m,
@@ -129,8 +131,9 @@ is(agent_help::brief('definitely-not-an-app'), undef, 'an unknown name has no br
 		like($generated, qr/^## \Q$section\E$/m, "the index has a $section section");
 	}
 	# The Guide pill's persona editor and its source add a row to the index; the
-	# ceiling carries one more app surface.
-	cmp_ok(length $generated, '<=', 17 * 1024, 'the index fits the nightly context budget');
+	# ceiling carries one more app surface. The agentic-mode store adds four
+	# conversation/run tables, so the budget carries those too.
+	cmp_ok(length $generated, '<=', 18 * 1024, 'the index fits the nightly context budget');
 	unlike($generated, qr{/home/}, 'and carries no absolute home path');
 	like($generated, qr/^- appointments \(\d+\): app, timestamp/m,
 		'the tables section carries the schema, not just the names');

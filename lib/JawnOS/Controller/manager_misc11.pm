@@ -314,14 +314,37 @@ sub action_37193 {
 			host => $host,
 		};
 	}
-	# The house's default host is the nightly coding box. Conversations started
-	# there by another device live only in the host's own registry, so this list
-	# asks it once and merges what it has. A local row wins a name clash (it may
-	# carry a stored host); otherwise the newer row is kept. A peer that is down
-	# returns an error and the local rows stand alone - one bounded call, never
-	# a hang.
+	# Every host may own a conversation: the house default first, then any host a
+	# stored conversation already names. Only `agent_host_<conversation>` settings
+	# carry a host; `agent_run_host_<run>` does not start with that prefix. A host
+	# is asked through the memoised fetch coderef, so the rail's 3s poll does not
+	# dial every peer on every request and a slow or sleeping peer answers [] for
+	# the window instead of stacking calls. The set is capped so one refresh
+	# cannot fan out to an unbounded list of peers.
 	my $default_host = &subs::agent_host_default();
-	if ($default_host ne 'local') {
+	my $me = &subs::agent_host_sig();
+	my @host_order;
+	push @host_order, $default_host if $default_host ne 'local';
+	my $host_setting_rows = eval {
+		my $q = &subs::db_query(q{select setting, value from settings where app = ? and setting like ?}, '__president', 'agent_host_%');
+		$q ? $q->hashes : [];
+	} || [];
+	foreach my $srow ( @{$host_setting_rows} ) {
+		my $value = &subs::_agent_host_name($srow->{'value'});
+		next if !length $value || $value eq 'local';
+		next if length $me && $value eq $me;
+		push @host_order, $value;
+	}
+	my %seen_host;
+	my @merge_hosts;
+	foreach my $h ( @host_order ) {
+		next if !length $h || $h eq 'local';
+		next if length $me && $h eq $me;
+		next if $seen_host{$h}++;
+		push @merge_hosts, $h;
+	}
+	@merge_hosts = @merge_hosts[0 .. 7] if @merge_hosts > 8;
+	if (@merge_hosts && ref $subs::agent_host_agents_fetch eq 'CODE') {
 		my %index;
 		my %local_row;
 		for my $i ( 0 .. $#out ) {
@@ -329,9 +352,10 @@ sub action_37193 {
 			$index{$key} = $i;
 			$local_row{$key} = 1;
 		}
-		my $host_list = &subs::agent_host_forward($default_host, 'get', '/manager/agent/host/agents', {});
-		if (ref $host_list eq 'HASH' && !($host_list->{'error'} // '') && ref $host_list->{'agents'} eq 'ARRAY') {
-			foreach my $row ( @{ $host_list->{'agents'} } ) {
+		foreach my $host ( @merge_hosts ) {
+			my $rows = $subs::agent_host_agents_fetch->($host);
+			next unless ref $rows eq 'ARRAY';
+			foreach my $row ( @{$rows} ) {
 				next unless ref $row eq 'HASH';
 				my $kind = (($row->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
 				my $name = ($row->{'name'} || '');
@@ -348,10 +372,10 @@ sub action_37193 {
 					preview => ($row->{'preview'} || ''),
 					updated => ($row->{'updated'} || 0),
 					state => ($row->{'state'} || 'none'),
-					host => $default_host,
+					host => $host,
 				};
 				if (exists $index{$key}) {
-					# otherwise the newer of two rows from the host is kept
+					# the newer of two rows from different peers is kept
 					my $at = $index{$key};
 					$out[$at] = $fresh if ($fresh->{'updated'} || 0) > ($out[$at]{'updated'} || 0);
 					next;

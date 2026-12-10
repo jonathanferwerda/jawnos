@@ -75,6 +75,22 @@ my $host_rows = sub_body($agenthost, 'agent_host_rows');
 like($host_rows, qr/agent_host_default/, 'the host rows read the default');
 like($host_rows, qr/default'\}\s*=\s*1/, 'the matching row is marked default');
 
+# --- a host's agent list is fetched through a memoised coderef -------------
+# A named sub would need a loader map the other agent owns, so the cache is a
+# package coderef: it bounds a slow peer to one call per window and never dies.
+like($agenthost, qr/our\s+%agent_host_agents_memo/, 'AgentHost declares the per-host memo');
+like($agenthost, qr/our\s+\$agent_host_agents_fetch\s*=\s*sub/, 'AgentHost declares the fetch coderef');
+unlike($agenthost, qr/sub\s+agent_host_agents_fetch\b/, 'the cache is not a named sub the loader must map');
+my ($fetch_body) = $agenthost =~ /our\s+\$agent_host_agents_fetch\s*=\s*sub\s*\{(.*?)\n\};/s;
+ok(length $fetch_body, 'the fetch coderef has a body');
+like($fetch_body, qr/agent_host_forward/, 'the coderef forwards to the host');
+like($fetch_body, qr{/manager/agent/host/agents}, 'the coderef asks the host agent registry');
+like($fetch_body, qr/<\s*5\b/, 'the memo expires after five seconds');
+like($fetch_body, qr/\{ at =>/, 'the memo records when it was filled');
+like($fetch_body, qr/rows =>/, 'the memo stores the shaped rows');
+like($fetch_body, qr/return \[\]/, 'a failed or local fetch degrades to an empty list');
+like($fetch_body, qr/eval/, 'the fetch cannot die');
+
 # --- the route group is registered ----------------------------------------
 require JawnOS::Routes;
 no warnings 'once';
@@ -176,8 +192,14 @@ like($list, qr/coding_run_current/, 'a local conversation state comes from the r
 like($list, qr/agent_host_forward/, 'a remote conversation state comes from the host');
 like($list, qr/agent_host_default/, 'the list reads the default host');
 like($list, qr/default_host\s*=>/, 'the response carries default_host');
-like($list, qr{agent_host_forward\(\s*\$default_host[^)]*/manager/agent/host/agents}, 'the default host is asked once for its agents');
+like($list, qr/setting like \?/, 'the host set is read from a settings prefix query');
+like($list, qr/'agent_host_%'/, 'the list scans agent_host_* settings');
+like($list, qr/\[0 \.\. 7\][^\n]*> 8|\@merge_hosts > 8/, 'the host set is capped at eight');
+like($list, qr/agent_host_agents_fetch->\(\$host\)/, 'each host is asked through the cache coderef');
+unlike($list, qr/agent_host_forward\(\s*\$default_host/, 'the list no longer calls the default host directly for agents');
 like($list, qr/default'\}\s*=\s*1/, 'the default host row is marked');
-like($list, qr/host => \$default_host/, 'merged rows name the default host');
+like($list, qr/host => \$host/, 'merged rows name their host');
+like($list, qr/\$kind \. ':' \. \$name/, 'peer rows dedupe by kind:name');
+like($list, qr/local_row\{\$key\}/, 'a local row wins a name clash');
 
 done_testing();

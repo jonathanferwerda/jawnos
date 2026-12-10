@@ -81,8 +81,12 @@ Counts only: `perl scripts/agent_help.pl <app>` names every file, route, table, 
 
 ## tables
 
-62 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+66 tables (database/schema.sql). Columns are inline; `perl scripts/agent_help.pl --schema <table>` adds the apps that use one.
+- agent_conversation (11): uuid, kind, name, title, preview, host, turns, created_at, updated_at, server_time, ost
+- agent_run (16): id, kind, name, host, state, task, model, started, updated, finished, final, error, version, state_json, server_time, ost
+- agent_step (10): uuid, run_id, seq, action_json, observation, reasoning, subagent_json, created_at, server_time, ost
 - agent_tools (30): uuid, created_at, updated_at, server_time, ost, name, words, desc, kind, status, scope, device, app, spec, files, test_path, test_status, test_log, base_version, base_commit, spec_hash, requested_by, requested_turn, model, reviewed_by, reviewed_at, merged_at, merged_device, merged_version, note
+- agent_turn (11): uuid, conversation_uuid, kind, name, role, content, run_id, warranty, created_at, server_time, ost
 - ai_balance_reading (5): uuid, data, timestamp, server_time, ost
 - appointments (59): app, timestamp, data, type, account, amount, unit, duration, status, notes, start_notes, end_notes, vendor, tax, quantity, total, item, server_time, file, device, project, pos, club, warranty, source, formulas, position, toggle, uuid, ticket_uuid, browser_tab_id, seen, model, option, movement, aux, aux_description, state, has_tax, has_totes, ost, balance, measures, manufacturer, encryption_standard, options, source_uuid, currency, stop_seen, stop_timestamp, duties, next_duty, subtype, app_uuid, autostop, taxes, tax_exemption, refund_of, refund_direction
 - appointments_daily (7): day, app, type, count, total_ms, first_ts, last_ts
@@ -159,8 +163,8 @@ One app: `perl scripts/agent_help.pl <app>` prints its full operator contract.
 
 ## helpers
 
-764 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
-4210 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
+766 Manager helpers across 38 parts: `lib/JawnOS/Manager/Index.pm` (%SUB) is the name map, `t/54-manager-split.t` keeps it complete.
+4231 domain subs in subs::, mapped by `lib/JawnOS/Domain/Loader.pm` (%DOMAIN_MODULE); `t/91-domain-loader-qa.t` keeps it complete.
 One helper: `perl scripts/where.pl app_release_sync`.
 
 ## firmware

@@ -202,6 +202,27 @@ sub agent_host_forward {
 	return { error => 'the peer did not return JSON', status => $res->code };
 }
 
+# A host's shaped agent rows, memoised for a few seconds. The rail calls
+# /manager/agents/list every 3s; without a cache each poll dials every peer that
+# might hold a conversation. Five seconds keeps a conversation that just started
+# on a host visible promptly while bounding a slow or sleeping peer to one call
+# per window. A failed call is remembered too (as an empty list) so a down host
+# cannot stack requests. Never dies: a caller always gets an arrayref.
+our %agent_host_agents_memo;
+our $agent_host_agents_fetch = sub {
+	my ($host) = @_;
+	my $host_name = &_agent_host_name($host);
+	return [] if !length $host_name || $host_name eq 'local';
+	my $now = time;
+	my $memo = $agent_host_agents_memo{$host_name};
+	return $memo->{'rows'} if $memo && defined $memo->{'at'} && ($now - $memo->{'at'}) < 5;
+	my $reply = eval { &agent_host_forward($host_name, 'get', '/manager/agent/host/agents', {}) };
+	my $rows = (ref $reply eq 'HASH' && !($reply->{'error'} // '') && ref $reply->{'agents'} eq 'ARRAY')
+		? $reply->{'agents'} : [];
+	$agent_host_agents_memo{$host_name} = { at => $now, rows => $rows };
+	return $rows;
+};
+
 # A conversation name keyed the same way coding_run_current keys it, so the
 # host setting and the run setting always name the same thread.
 sub _agent_host_clean {

@@ -24,7 +24,7 @@ Depends: ${misc:Depends},
  libtext-unidecode-perl,
  libtime-duration-perl, libtimedate-perl, liburi-db-perl, liburi-encode-perl,
  libwww-mechanize-perl,
- libwww-perl, hostname, nodejs, openssh-client, openssl, perl, python3, qrencode, rsync, sox,
+ libwww-perl, hostname, nodejs, openssh-client, openssl, perl, python3, qrencode, ripgrep, rsync, sox,
  sqlite3, tesseract-ocr, tmux, tzdata, zbar-tools, zip, libyaml-libyaml-perl
 Recommends: bluez, fonts-noto-color-emoji, python3-dbus, python3-gi,
  python3-pyside6.qtwebenginewidgets

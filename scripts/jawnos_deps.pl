@@ -274,6 +274,9 @@ my @tools = (
 	{ cmd => 'zip',       apt => 'zip',              pacman => 'zip',            termux => 'zip',              label => 'zip' },
 	{ cmd => 'cpanm',     apt => 'cpanminus',        pacman => 'cpanminus',      termux => 'perl',             label => 'cpanminus', cpanm => 'App::cpanminus' },
 	{ cmd => 'git',       apt => 'git',              pacman => 'git',            termux => 'git',              label => 'git' },
+	# The Coding agent's grep tool uses rg when it is present and falls back to
+	# grep; install it so a conversation gets the faster search by default.
+	{ cmd => 'rg',        apt => 'ripgrep',          pacman => 'ripgrep',        termux => 'ripgrep',          label => 'ripgrep (coding agent search)' },
 	{ cmd => 'node',      apt => 'nodejs',           pacman => 'nodejs',         termux => 'nodejs',           label => 'Node.js', alt => 'nodejs' },
 	# The archive drive's own filesystem watch prefers inotifywait. Without it
 	# the hourly digest check still notices every change, so this is optional and

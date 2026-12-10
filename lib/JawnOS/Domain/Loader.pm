@@ -134,6 +134,12 @@ our %DOMAIN_MODULE;
 	# rail that forwards a coding call to it (agentic mode, phase 3).
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentHost' for qw(agent_host_sig agent_host_local agent_host_default agent_host_rows agent_host_for agent_host_set agent_host_run_set agent_host_run_get agent_host_resolve agent_host_forward _agent_host_clean _agent_host_name);
 
+	# The durable store for coding and guide conversations and for coding runs:
+	# four main-DB tables that replace the truncated settings blobs (agentic mode,
+	# phase 5). The private helpers are mapped too because AUTOLOAD is the only
+	# way a domain name is reached (t/91 pins both directions).
+	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::AgentStore' for qw(agent_store_ready agent_store_available agent_store_turns agent_store_save_turns agent_store_registry agent_store_registry_note agent_store_registry_forget agent_store_run_save agent_store_run_load agent_store_migrate _agent_store_kind _agent_store_name _agent_store_now _agent_store_uuid _agent_store_reason _agent_store_log _agent_store_view _agent_store_turns_summary _agent_store_conversation_row _agent_store_conversation_upsert _agent_store_turns_write);
+
 	# Store: the cash register's money and its open orders. Kept in the domain
 	# layer so the route, the template and the test all add up the same way.
 	$DOMAIN_MODULE{$_} = 'JawnOS::Domain::Store' for qw(store_register_payment_methods store_register_payment_valid store_register_payment_label store_register_denominations store_register_number store_register_totals store_register_change store_register_change_breakdown store_register_orders store_register_order store_register_order_open store_register_order_line store_register_order_customer store_register_order_seat store_register_order_add store_register_order_quantity store_register_order_remove store_register_order_cancel store_register_order_reset store_order_hours store_order_archive_stale store_register_sale_data store_floorplan store_floorplan_save store_floorplan_images store_numbering_series store_numbering_format store_numbering_row store_numbering_hub store_numbering_relay store_numbering_mint_local store_numbering_block_reserve_local store_numbering_block_rows store_numbering_block_remaining store_numbering_block_take store_numbering_block_ensure store_numbering_mint store_numbering_status store_document_lines store_document_stock_lines store_document_item_label);

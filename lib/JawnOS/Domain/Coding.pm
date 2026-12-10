@@ -102,7 +102,8 @@ sub coding_review_setting {
 }
 
 # Snapshot a run for the panel. `steps` is the whole list, so a poller can
-# render only the new tail; observations in it are already trimmed.
+# render only the new tail; observations in it are already trimmed. The setting
+# stays the live snapshot the panel polls; the table is the durable history.
 sub coding_run_state_save {
 	my ($id, $state) = @_;
 	return 0 unless defined $id && $id =~ /^[0-9]+$/ && ref $state eq 'HASH';
@@ -111,6 +112,9 @@ sub coding_run_state_save {
 		setting => 'coding_run_' . $id,
 		value   => encode_json($state),
 	});
+	# Dual-write. A missing or malformed table must never fail the live run, so
+	# the durable copy is best-effort and its own module swallows the reason.
+	eval { &subs::agent_store_run_save($id, $state) };
 	return 1;
 }
 
@@ -119,7 +123,11 @@ sub coding_run_state_load {
 	return {} unless defined $id && $id =~ /^[0-9]+$/;
 	my $raw = &subs::setting_grabber({ app => '__president', setting => 'coding_run_' . $id });
 	my $state = eval { decode_json $raw } if defined $raw && length $raw;
-	return ref $state eq 'HASH' ? $state : {};
+	return $state if ref $state eq 'HASH';
+	# The setting is the live snapshot; when it is gone the durable table is the
+	# history a re-opened panel can still show.
+	my $stored = eval { &subs::agent_store_run_load($id) };
+	return ref $stored eq 'HASH' ? $stored : {};
 }
 
 # Queue a run and remember it against the conversation, so a panel that opens
@@ -1525,7 +1533,12 @@ sub coding_run_job {
 		my $thinking = &subs::ai_role_thinking_effective('coding_assistant');
 		my $remembered = &Manager::coding_conversation_load($conversation);
 		my @lines;
-		foreach my $m ( @{$remembered} ) {
+		# The store keeps up to 200 turns; the prompt only needs the recent thread,
+		# so an old conversation cannot grow the model call without bound.
+		my $context = scalar @{$remembered} > 40
+			? [ @{$remembered}[ -40 .. -1 ] ]
+			: $remembered;
+		foreach my $m ( @{$context} ) {
 			next unless $m->{'content'};
 			push @lines, (($m->{'role'} || 'user') eq 'user' ? 'USER: ' : 'AGENT: ') . $m->{'content'};
 		}

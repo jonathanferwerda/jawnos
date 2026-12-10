@@ -69,9 +69,9 @@ our %ACCESS_CORE = map { $_ => 1 } qw(
 	lock_session notifications ollama_chat ollama_models palette past_life_recall
 	president qrcode_generator random_word register_grabber relay reset resolve
 	rsync_pack rsync_unpack say_it search search_engine_grabber search_index
-	self_deploy setting_deleter setting_grabber setting_setter settings_grabber
+	self_deploy setting_deleter setting_grabber setting_setter settings settings_grabber
 	share silence snapshot_save sound_status start_menu sync_buckets
-	sync_history sync_rows sync_tombstones torch translate update_database
+	sync_history sync_rows sync_tombstones thejawn torch translate update_database
 	upload_file usage version voice_download voice_release volume_control
 	window_closer window_maker window_retriever windows_update ws ws_close
 );

@@ -750,6 +750,72 @@ CREATE INDEX IF NOT EXISTS idx1_agent_tools ON agent_tools (status, created_at);
 CREATE INDEX IF NOT EXISTS idx2_agent_tools ON agent_tools (kind, status);
 CREATE INDEX IF NOT EXISTS idx3_agent_tools ON agent_tools (name);
 
+-- The agentic-mode durable store (phase 5). Before this a conversation lived in
+-- one settings blob truncated to 20 turns and a run's steps lived only in
+-- coding_run_<id>. These four tables keep up to 200 turns per conversation and
+-- every step of every run; the live run snapshot stays in settings for the
+-- panel, and the old settings remain the fallback until the one-way migration
+-- has run. Every row carries ost and server_time, so the sync rail discovers it.
+CREATE TABLE IF NOT EXISTS agent_conversation (
+	uuid VARCHAR(255) unique,
+	kind VARCHAR(25),
+	name VARCHAR(255),
+	title VARCHAR(500),
+	preview LONGTEXT,
+	host VARCHAR(255),
+	turns INTEGER,
+	created_at VARCHAR(25),
+	updated_at VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx1_agent_conversation ON agent_conversation (kind, name);
+CREATE TABLE IF NOT EXISTS agent_turn (
+	uuid VARCHAR(255) unique,
+	conversation_uuid VARCHAR(255),
+	kind VARCHAR(25),
+	name VARCHAR(255),
+	role VARCHAR(25),
+	content LONGTEXT,
+	run_id VARCHAR(255),
+	warranty VARCHAR(25),
+	created_at VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_agent_turn ON agent_turn (kind, name, created_at);
+CREATE TABLE IF NOT EXISTS agent_run (
+	id VARCHAR(25) unique,
+	kind VARCHAR(25),
+	name VARCHAR(255),
+	host VARCHAR(255),
+	state VARCHAR(25),
+	task LONGTEXT,
+	model VARCHAR(255),
+	started VARCHAR(25),
+	updated VARCHAR(25),
+	finished VARCHAR(25),
+	final LONGTEXT,
+	error LONGTEXT,
+	version VARCHAR(25),
+	state_json LONGTEXT,
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE TABLE IF NOT EXISTS agent_step (
+	uuid VARCHAR(255) unique,
+	run_id VARCHAR(25),
+	seq INTEGER,
+	action_json LONGTEXT,
+	observation LONGTEXT,
+	reasoning LONGTEXT,
+	subagent_json LONGTEXT,
+	created_at VARCHAR(25),
+	server_time VARCHAR(255),
+	ost VARCHAR(25)
+);
+CREATE INDEX IF NOT EXISTS idx1_agent_step ON agent_step (run_id, seq);
+
 -- The jawncode index (docs/jawncode-index.md): a machine-local, derived compact
 -- copy of the merged definition rows. It is NOT synced or backed up - both
 -- tables are named in $gb::forbidden - because a peer's agent_tools rows are the

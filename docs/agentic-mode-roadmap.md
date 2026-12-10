@@ -136,8 +136,8 @@ Host default and continuity:
   every device, so a conversation picked up on the tablet reaches the host.
 - `[x]` Help and the roadmap say the agents run on the chosen host; sleeping a
   laptop does not stop them.
-- `[ ]` Follow-up: merge every host's registry (not only the default) and cache
-  the default-host merge so a slow peer cannot delay the rail.
+- `[x]` Follow-up: merge every host's registry (not only the default) and cache
+  the merge so a slow peer cannot delay the rail.
 - Touch: `lib/JawnOS/Domain/AgentHost.pm`,
   `lib/JawnOS/Controller/manager_misc11.pm`,
   `lib/JawnOS/Controller/manager_agent_host.pm`,
@@ -145,14 +145,40 @@ Host default and continuity:
   `public/js/manager/coding.js`, `public/js/manager/coding/02_panels.js`,
   `perl/help/topics_apps.pl`, `t/1193`, `t/1194`.
 
-### Phase 5 — durable store and tools `[ ]`
+### Phase 5 — durable store and tools `[x]`
 
-- `[ ]` Move conversations, runs, steps and events to `~/.president/agent.db`
-  (or a documented per-run file layout); lift the 20-turn cap.
-- `[ ]` Add `grep`/`rg`, read-only git (`diff`, `show`, `blame`, `log`), a
-  scoped test runner, and the locator as agent actions.
-- `[ ]` Optional: an ACP adapter in front of the host API so Zed can drive the
-  same host.
+Store:
+
+- `[x]` New main-DB tables `agent_conversation`, `agent_turn`, `agent_run`,
+  `agent_step`, each carrying `ost` and `server_time`; added to
+  `database/schema.sql` and `lib/JawnOS/Domain/Migrations.pm`.
+- `[x]` Migrate the `coding_conversation_*`, `guide_conversation_*` and
+  `agent_conversations` settings on first use; keep a settings fallback for an
+  unmigrated host.
+- `[x]` Lift the 20-turn cap: store up to 200 turns per conversation; the model
+  context keeps the last 40.
+- `[x]` Dual-write the live run snapshot into `agent_run`/`agent_step` so the
+  history survives, while the panel keeps the settings snapshot for now.
+- `[x]` Keep the Guide's per-turn warranty in `agent_turn`, so expiry still
+  filters a stored thread.
+- Touch: `lib/JawnOS/Domain/AgentStore.pm`, `Coding.pm`, `Part29.pm`
+  (conversation/registry functions only), `Loader.pm`, `database/schema.sql`,
+  `Migrations.pm`, `t/100`, `t/1196`.
+
+Tools:
+
+- `[x]` `grep` (rg/grep, path-scoped, capped), `git` (read-only
+  diff/show/blame/log), `test` and `tests_for` (scoped runner), `locate` and
+  `help` (where.pl / agent_help.pl).
+- `[x]` Describe them in `@gb::coding_tools` and the coding prompt; keep the
+  error-watch propose prompt read-only.
+- Touch: `perl/gb/03_engines_and_tools.pl`, `perl/help.pl`,
+  `lib/JawnOS/Manager/Part29.pm` (coding_execute), `t/1197`.
+
+Follow-ups: refresh a landed conversation's worktree branch; make `agent_step`
+an append-only stream if the snapshot is not enough; an optional ACP adapter.
+`rg` 14.1.1 is installed and declared as a dependency
+(`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`, `docs/THIRD-PARTY.md`).
 
 ## Contracts
 
@@ -258,3 +284,13 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   t/11, t/63, t/58, t/91, t/99, t/54. Two parallel-run flakes (t/26-ai-balance,
   t/279-note-reseal) passed serially. Follow-ups: merge every host's registry,
   cache the default-host merge, refresh a landed conversation's worktree.
+- 2026-12-09 — Phase 5 implemented in `agent/agentic-phase5`: `AgentStore.pm`
+  with `agent_conversation`/`agent_turn`/`agent_run`/`agent_step`, a one-way
+  settings migration, 200 stored turns, a 40-turn prompt context, and a
+  dual-written run history (the Guide warranty is preserved). The coding tool
+  surface gained `grep`, read-only `git`, `tests_for`/`test`, `locate` and
+  `help`, all list-form and capped. The all-host rail merge and its 5s cache
+  landed too. Installed ripgrep 14.1.1 and declared it a dependency
+  (`scripts/jawnos_deps.pl`, `docs/install.md`, `Dockerfile`,
+  `docs/THIRD-PARTY.md`). Gate green: the targeted Phase 5 set and the full
+  picker (385 files, 34,178 assertions).

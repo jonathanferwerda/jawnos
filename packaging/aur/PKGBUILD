@@ -17,7 +17,7 @@ depends=(
 	'perl-sereal-decoder' 'perl-sereal-encoder' 'perl-sql-abstract'
 	'perl-sql-abstract-pg' 'perl-text-unidecode' 'perl-time-duration' 'perl-timedate'
 	'perl-uri-db' 'perl-uri-encode'
-	'perl-www-mechanize' 'python' 'qrencode' 'rsync' 'sox' 'sqlite' 'tesseract'
+	'perl-www-mechanize' 'python' 'qrencode' 'ripgrep' 'rsync' 'sox' 'sqlite' 'tesseract'
 	'tmux' 'tzdata' 'zbar' 'zip' 'perl-yaml-libyaml'
 )
 optdepends=(

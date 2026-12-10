@@ -91,7 +91,7 @@ RUN apt-get update \
       net-tools iproute2 inotify-tools \
       ffmpeg imagemagick tesseract-ocr qrencode zbar-tools \
       espeak sox zip unzip tmux \
-      git \
+      git ripgrep \
       libssl3 zlib1g libzstd1 libsqlite3-0 libexpat1 \
  && rm -rf /var/lib/apt/lists/*
 

@@ -1,0 +1,358 @@
+# tests-for: lib/JawnOS/Domain/AgentStore.pm lib/JawnOS/Domain/Coding.pm lib/JawnOS/Domain/Loader.pm lib/JawnOS/Manager/Part29.pm database/schema.sql lib/JawnOS/Domain/Migrations.pm
+# covers:    the durable main-DB store for coding/guide conversations and coding
+#            runs: the four tables, the 200-turn cap and the 40-turn model
+#            context, stable turn uuids, the one-way settings migration, the
+#            registry rows, the run/step dual-write, and the settings fallback
+#            when a table is missing.
+
+use strict;
+use warnings;
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use Mojo::JSON qw(decode_json encode_json);
+
+require JawnOS::Domain::Loader;
+
+my $root = "$FindBin::Bin/..";
+
+sub source {
+	my ($rel) = @_;
+	return read_file("$root/$rel");
+}
+
+sub sub_body {
+	my ($text, $name) = @_;
+	my ($body) = $text =~ /sub\s+\Q$name\E\s*(?:\([^)]*\))?\s*\{(.*?)\n\}/s;
+	return $body // '';
+}
+
+# Load every module before a local stub replaces its sub: a later `require` would
+# recompile the definition over the stub.
+subs::preload($_) for qw(
+	agent_store_ready agent_store_available agent_store_turns agent_store_save_turns
+	agent_store_registry agent_store_registry_note agent_store_registry_forget
+	agent_store_run_save agent_store_run_load agent_store_migrate
+	db_select db_insert db_update db_delete
+	setting_grabber setting_setter rightNow agent_host_for log_writer
+	coding_step_view coding_reasoning_view
+);
+
+# ---- an in-memory stand-in for the database ---------------------------------
+# Nothing here opens the live database; every row lives in these hashes for the
+# length of the block.
+
+package FakeResult;
+
+sub new {
+	my ($class, $rows) = @_;
+	return bless { rows => $rows }, $class;
+}
+
+sub hashes { return [ map { { %{$_} } } @{ $_[0]->{'rows'} } ] }
+sub hash   { return $_[0]->{'rows'}->[0] }
+
+package main;
+
+my (%TABLES, %SETTINGS);
+my $uuid_seq = 0;
+my $clock = 1000;
+my @LOGS;
+
+sub fake_match {
+	my ($row, $params) = @_;
+	for my $key ( sort keys %{ $params || {} } ) {
+		my $want = $params->{$key};
+		if (defined $want) {
+			return 0 unless defined $row->{$key} && "$row->{$key}" eq "$want";
+		}
+		else {
+			return 0 if defined $row->{$key};
+		}
+	}
+	return 1;
+}
+
+sub fake_rows {
+	my ($table, $params) = @_;
+	my @out = grep { fake_match($_, $params) } @{ $TABLES{$table} || [] };
+	return FakeResult->new(\@out);
+}
+
+{
+	no warnings 'redefine';
+	local *subs::db_select = sub {
+		my ($table, $columns, $params) = @_;
+		return fake_rows($table, $params);
+	};
+	local *subs::db_insert = sub {
+		my ($table, $data) = @_;
+		my %row = %{ $data || {} };
+		$row{'uuid'} = 'uuid' . (++$uuid_seq) unless defined $row{'uuid'} && length $row{'uuid'};
+		$row{'ost'} = $clock unless defined $row{'ost'};
+		$row{'server_time'} = $clock unless defined $row{'server_time'};
+		push @{ $TABLES{$table} ||= [] }, \%row;
+		return 1;
+	};
+	local *subs::db_update = sub {
+		my ($table, $data, $params) = @_;
+		my $changed = 0;
+		for my $row ( @{ $TABLES{$table} || [] } ) {
+			next unless fake_match($row, $params);
+			$row->{$_} = $data->{$_} for sort keys %{ $data || {} };
+			$changed++;
+		}
+		return $changed;
+	};
+	local *subs::db_delete = sub {
+		my ($table, $params) = @_;
+		my $before = scalar @{ $TABLES{$table} || [] };
+		$TABLES{$table} = [ grep { !fake_match($_, $params) } @{ $TABLES{$table} || [] } ];
+		return $before - scalar @{ $TABLES{$table} };
+	};
+	local *subs::setting_grabber = sub {
+		my ($settings) = @_;
+		my $key = join("\0", $settings->{'app'} // '', $settings->{'setting'} // '', $settings->{'device'} // '');
+		return $SETTINGS{$key};
+	};
+	local *subs::setting_setter = sub {
+		my ($settings) = @_;
+		my $key = join("\0", $settings->{'app'} // '', $settings->{'setting'} // '', $settings->{'device'} // '');
+		$SETTINGS{$key} = $settings->{'value'};
+		return 1;
+	};
+	local *subs::rightNow = sub { return ++$clock };
+	local *subs::agent_host_for = sub { return 'peerbox' };
+	local *subs::log_writer = sub { push @LOGS, $_[0]; return 1 };
+
+	# A clean slate, then the old settings as a machine would still have them.
+	$TABLES{$_} = [] for qw(agent_conversation agent_turn agent_run agent_step);
+	$TABLES{'settings'} = [
+		{ app => '__president', setting => 'coding_conversation_ide' },
+		{ app => '__president', setting => 'guide_conversation_assistant' },
+	];
+	$SETTINGS{"__president\0agent_conversations\0"} = encode_json([
+		{ kind => 'coding', name => 'ide', title => 'Fix the parser', preview => 'fix it', turns => 3, updated => 100, created => 10 },
+		{ kind => 'guide', name => 'assistant', title => 'House helper', preview => 'hello', turns => 2, updated => 200, created => 20 },
+	]);
+	my @coding_turns = (
+		{ role => 'user', content => 'one', created_at => 3001 },
+		{ role => 'assistant', content => 'two', created_at => 3002 },
+		{ role => 'user', content => 'three', created_at => 3003 },
+	);
+	my @guide_turns = (
+		{ role => 'user', content => 'hello', created_at => 3101 },
+		{ role => 'assistant', content => 'hi', created_at => 3102, warranty => 9_999_999_999_999 },
+	);
+	$SETTINGS{"__president\0coding_conversation_ide\0"} = encode_json(\@coding_turns);
+	$SETTINGS{"__president\0guide_conversation_assistant\0"} = encode_json(\@guide_turns);
+
+	local $subs::agent_store_ready;
+	local $subs::agent_store_available;
+	local %subs::agent_store_logged;
+
+	# ---- migration --------------------------------------------------------
+	ok(subs::agent_store_ready(), 'the store migrates on first use');
+	is($SETTINGS{"__president\0agent_store_migrated\0"}, 1, 'the one-way migration marker is set');
+	is(scalar @{ $TABLES{'agent_conversation'} }, 2, 'both conversation settings became registry rows');
+	is(scalar @{ $TABLES{'agent_turn'} }, 5, 'every old turn became an agent_turn row');
+
+	my @coding = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'ide' } @{ $TABLES{'agent_turn'} };
+	is(scalar @coding, 3, 'the coding conversation kept its three turns');
+	is($coding[0]{'content'}, 'one', 'the turns are stored in order');
+	is($coding[0]{'conversation_uuid'}, ($TABLES{'agent_conversation'}[0]{'uuid'} // $coding[0]{'conversation_uuid'}),
+		'a turn points at its conversation uuid');
+
+	my $turns = subs::agent_store_turns('coding', 'ide');
+	is_deeply([ map { $_->{'content'} } @{$turns} ], [ 'one', 'two', 'three' ],
+		'agent_store_turns reads the ordered transcript');
+
+	my $registry = subs::agent_store_registry();
+	is(scalar @{$registry}, 2, 'the registry lists both conversations');
+	my ($ide) = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'ide' } @{$registry};
+	is($ide->{'title'}, 'Fix the parser', 'the old registry title is carried over');
+	is($ide->{'host'}, 'peerbox', 'a coding row records its host');
+	is($ide->{'turns'}, 3, 'the turn count is the stored turns');
+	my ($guide) = grep { $_->{'kind'} eq 'guide' && $_->{'name'} eq 'assistant' } @{$registry};
+	is($guide->{'host'}, '', 'a guide row has no host');
+
+	# ---- the 200-turn cap and stable uuids --------------------------------
+	my @many = map {
+		{ role => ($_ % 2 ? 'assistant' : 'user'), content => "save $_", created_at => 2000 + $_ }
+	} 1 .. 250;
+	ok(subs::agent_store_save_turns('coding', 'big', \@many), 'a 250-turn save succeeds');
+	my @big = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'big' } @{ $TABLES{'agent_turn'} };
+	is(scalar @big, 200, 'the store keeps only the newest 200 turns');
+	my @sorted = sort { $a->{'created_at'} <=> $b->{'created_at'} } @big;
+	is($sorted[0]{'content'}, 'save 51', 'the oldest 50 turns are dropped');
+	my ($big_row) = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'big' } @{ $TABLES{'agent_conversation'} };
+	is($big_row->{'turns'}, 200, 'the conversation row counts 200');
+	is($big_row->{'host'}, 'peerbox', 'the coding host is recorded on save');
+	my %before = map { $_->{'uuid'} => 1 } @big;
+	is(scalar keys %before, 200, 'every turn has its own uuid');
+	my $capped = subs::agent_store_registry_note('coding', 'big', \@many, 'Big');
+	is($capped->{'turns'}, 200, 'a registry note counts at most 200 turns too');
+
+	subs::agent_store_save_turns('coding', 'big', \@many);
+	my @again = grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'big' } @{ $TABLES{'agent_turn'} };
+	is(scalar @again, 200, 'a retried save replaces rather than duplicates');
+	my %after = map { $_->{'uuid'} => 1 } @again;
+	is_deeply([ sort keys %before ], [ sort keys %after ], 'turn uuids are stable across a retry');
+
+	subs::agent_store_save_turns('guide', 'helper', [ { role => 'user', content => 'hi' } ]);
+	my ($guide_row) = grep { $_->{'kind'} eq 'guide' && $_->{'name'} eq 'helper' } @{ $TABLES{'agent_conversation'} };
+	is($guide_row->{'host'}, '', 'a guide save stores an empty host');
+
+	# ---- registry note and forget ----------------------------------------
+	my @thread = (
+		{ role => 'user', content => 'name this thread please' },
+		{ role => 'assistant', content => 'ok' },
+	);
+	my $noted = subs::agent_store_registry_note('coding', 'noted', \@thread, 'A Chosen Title');
+	is($noted->{'title'}, 'A Chosen Title', 'the caller names the thread');
+	is($noted->{'turns'}, 2, 'the note carries the turn count');
+	is($noted->{'preview'}, 'name this thread please', 'the preview is the person\'s last words');
+	ok(subs::agent_store_registry_forget('coding', 'noted'), 'forget removes the conversation');
+	ok(!scalar(grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_conversation'} }),
+		'the conversation row is gone');
+	ok(!scalar(grep { $_->{'kind'} eq 'coding' && $_->{'name'} eq 'noted' } @{ $TABLES{'agent_turn'} }),
+		'and so are its turns');
+
+	# ---- run and step dual-write -----------------------------------------
+	my $state = {
+		run          => 77,
+		conversation => 'runny',
+		task         => 'do it',
+		state        => 'finished',
+		started      => 10,
+		updated      => 20,
+		finished     => 21,
+		final        => 'done',
+		error        => '',
+		version      => '9.9.9',
+		model        => 'fake-model',
+		steps        => [
+			{
+				action      => { action => 'read', path => 'a' },
+				observation => ('x' x 5000),
+				reasoning   => ('y' x 5000),
+				subagent    => { name => 'kid' },
+			},
+			{ action => { action => 'done', text => 'ok' }, observation => 'short' },
+		],
+	};
+	ok(subs::agent_store_run_save(77, $state), 'a run snapshot is stored');
+	my ($run) = grep { $_->{'id'} eq '77' } @{ $TABLES{'agent_run'} };
+	is($run->{'state'}, 'finished', 'the summary state is stored');
+	is($run->{'name'}, 'runny', 'the conversation is the run name');
+	is($run->{'version'}, '9.9.9', 'the version is stored');
+	is_deeply(decode_json($run->{'state_json'}), $state, 'the whole snapshot round-trips');
+	my @steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
+	is(scalar @steps, 2, 'one agent_step per step');
+	is($steps[0]{'seq'}, 0, 'steps are numbered from zero');
+	ok(length($steps[0]{'observation'}) <= 1210, 'the observation is capped to the panel view');
+	ok(length($steps[0]{'reasoning'}) <= 4010, 'the reasoning is capped to the panel view');
+	is(decode_json($steps[0]{'action_json'})->{'path'}, 'a', 'the action is stored as JSON');
+	is(decode_json($steps[0]{'subagent_json'})->{'name'}, 'kid', 'the subagent is stored as JSON');
+
+	$state->{'steps'} = [ $state->{'steps'}[0] ];
+	subs::agent_store_run_save(77, $state);
+	@steps = grep { $_->{'run_id'} eq '77' } @{ $TABLES{'agent_step'} };
+	is(scalar @steps, 1, 'a second save replaces the step rows');
+	is_deeply(subs::agent_store_run_load(77), $state, 'the durable state loads back');
+	is_deeply(subs::agent_store_run_load(999), {}, 'an unknown run is empty');
+	is(subs::agent_store_run_save('x', {}), 0, 'a non-numeric run id is refused');
+
+	# ---- a missing table falls back, it does not die ---------------------
+	{
+		local $subs::agent_store_ready;
+		local $subs::agent_store_available;
+		local %subs::agent_store_logged;
+		local *subs::db_select = sub {
+			my ($table, $columns, $params) = @_;
+			die "no such table: $table\n" if $table eq 'agent_conversation';
+			return fake_rows($table, $params);
+		};
+		my $saved_marker = $SETTINGS{"__president\0agent_store_migrated\0"};
+		$SETTINGS{"__president\0agent_store_migrated\0"} = undef;
+		@LOGS = ();
+		ok(!subs::agent_store_available(), 'a missing table reports unavailable');
+		ok(!subs::agent_store_ready(), 'ready refuses to migrate without the table');
+		ok(!subs::agent_store_save_turns('coding', 'fallback', [ { role => 'user', content => 'x' } ]),
+			'a save falls back to the caller when the table is missing');
+		ok(scalar @LOGS, 'and says why in one log line');
+		$SETTINGS{"__president\0agent_store_migrated\0"} = $saved_marker;
+	}
+}
+
+# ---- the source carries the tables, the map and the wiring ------------------
+{
+	my $schema = source('database/schema.sql');
+	like($schema, qr/CREATE TABLE IF NOT EXISTS agent_conversation \(/,
+		'schema.sql carries agent_conversation');
+	like($schema, qr/CREATE TABLE IF NOT EXISTS agent_turn \(/,
+		'schema.sql carries agent_turn');
+	like($schema, qr/CREATE TABLE IF NOT EXISTS agent_run \(/,
+		'schema.sql carries agent_run');
+	like($schema, qr/CREATE TABLE IF NOT EXISTS agent_step \(/,
+		'schema.sql carries agent_step');
+	like($schema, qr/idx1_agent_conversation ON agent_conversation \(kind, name\)/i,
+		'the conversation index is unique on kind and name');
+	like($schema, qr/idx1_agent_turn ON agent_turn \(kind, name, created_at\)/i,
+		'the turn index orders a conversation by time');
+	like($schema, qr/idx1_agent_step ON agent_step \(run_id, seq\)/i,
+		'the step index orders a run');
+
+	my $migrations = source('lib/JawnOS/Domain/Migrations.pm');
+	like($migrations, qr/create table if not exists agent_conversation/,
+		'the migration list creates agent_conversation');
+	like($migrations, qr/create table if not exists agent_turn/,
+		'the migration list creates agent_turn');
+	like($migrations, qr/create table if not exists agent_run/,
+		'the migration list creates agent_run');
+	like($migrations, qr/create table if not exists agent_step/,
+		'the migration list creates agent_step');
+	like($migrations, qr/create unique index if not exists idx1_agent_conversation/,
+		'the migration list creates the conversation index');
+
+	my $loader = source('lib/JawnOS/Domain/Loader.pm');
+	like($loader, qr/JawnOS::Domain::AgentStore' for qw\([^)]*\bagent_store_run_save\b/,
+		'the loader maps the store');
+	ok(subs::provides('agent_store_turns'), 'the loader provides agent_store_turns');
+	ok(subs::provides('_agent_store_turns_write'), 'the loader provides the private helpers too');
+
+	my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+	my $cload = sub_body($part29, 'coding_conversation_load');
+	like($cload, qr/agent_store_turns\('coding'/, 'the coding load reads the store first');
+	like($cload, qr/setting_grabber/, 'and keeps the setting fallback');
+	my $csave = sub_body($part29, 'coding_conversation_save');
+	like($csave, qr/agent_store_save_turns\('coding'/, 'the coding save writes the store');
+	like($csave, qr/scalar\(\@\{\$rows\}\) - 200/, 'the settings fallback caps at 200, not 20');
+	my $gload = sub_body($part29, 'guide_conversation_load');
+	like($gload, qr/agent_store_turns\('guide'/, 'the guide load reads the store first');
+	my $gsave = sub_body($part29, 'guide_conversation_save');
+	like($gsave, qr/agent_store_save_turns\('guide'/, 'the guide save writes the store');
+	like($gsave, qr/scalar\(\@\{\$rows\}\) - 200/, 'the guide fallback caps at 200, not 40');
+	like(sub_body($part29, 'agent_registry'), qr/agent_store_registry\(\)/,
+		'the registry reads the store');
+	my $note = sub_body($part29, 'agent_registry_note');
+	like($note, qr/agent_store_registry_note/, 'the note writes the store');
+	like($note, qr/agent_title\(\$kind, \$first\)/, 'the naming model call stays in Part29');
+	like(sub_body($part29, 'agent_registry_forget'), qr/agent_store_registry_forget/,
+		'forget deletes the store row');
+	unlike($part29, qr/- 20 if/, 'the 20-turn truncation is gone');
+	unlike($part29, qr/- 40 if/, 'the 40-turn truncation is gone');
+
+	my $coding = source('lib/JawnOS/Domain/Coding.pm');
+	like(sub_body($coding, 'coding_run_state_save'), qr/agent_store_run_save\(\$id, \$state\)/,
+		'the run snapshot is dual-written');
+	like(sub_body($coding, 'coding_run_state_load'), qr/agent_store_run_load\(\$id\)/,
+		'a missing snapshot falls back to the store');
+	like(sub_body($coding, 'coding_run_job'), qr/-40 \.\. -1/,
+		'the model context keeps the newest 40 remembered turns');
+}
+
+done_testing();

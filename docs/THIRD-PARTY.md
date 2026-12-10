@@ -256,6 +256,7 @@ programs, each under its own licence:
 - openssl — **Apache-2.0**; sqlite3 — **public domain**; curl — **curl licence**
 - OpenSSH — **BSD**; zip — **Info-ZIP**; xz — **public domain**; zstd — **BSD**
 - ImageMagick — **ImageMagick licence**
+- ripgrep — **MIT or Unlicense**
 
 The corresponding source for each program is the Termux recipe and the upstream
 release at the version named in the pin

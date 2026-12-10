@@ -2861,6 +2861,105 @@ sub coding_rel($rel) {
 	return $rel;
 }
 
+# Run an argv list with no shell, merge stdout and stderr, and bound it. This is
+# the one runner the read-only tools share; a pattern, a ref or a test filename
+# is always its own word, so none of them can become part of a command. A
+# non-zero timeout kills the child, and a run with a cwd wraps itself in a tiny
+# exec so `scripts/run_tests.pl` still finds its sibling script while the caller's
+# working directory is left alone. Returns the merged text, whether it succeeded,
+# and whether the bound fired.
+our $coding_tool_run = sub {
+	my ($args, $timeout, $cwd) = @_;
+	require IPC::Open3;
+	require Symbol;
+	require IO::Select;
+	my @cmd = @{$args || []};
+	return ('no command to run', 0, 0) unless @cmd;
+	if (defined $cwd && length $cwd) {
+		@cmd = ($^X, '-e',
+			'chdir $ARGV[0] or die "chdir $ARGV[0]: $!"; exec { $ARGV[1] } @ARGV[1..$#ARGV];',
+			$cwd, @cmd);
+	}
+	my $out = Symbol::gensym();
+	my $err = Symbol::gensym();
+	my ($in, $pid);
+	$pid = eval { IPC::Open3::open3($in, $out, $err, @cmd) };
+	return ('could not start ' . ($cmd[0] // 'command'), 0, 0) unless $pid;
+	close $in if $in;
+	my $sel = IO::Select->new($out, $err);
+	my $buf = '';
+	my $deadline = $timeout ? time() + $timeout : 0;
+	my ($timed_out, $exited) = (0, 0);
+	while (1) {
+		if ($sel->count) {
+			my $wait = 1;
+			if ($deadline) {
+				my $left = $deadline - time();
+				$wait = $left > 0 ? ($left < 1 ? $left : 1) : 0;
+			}
+			for my $fh ($wait ? $sel->can_read($wait) : ()) {
+				my $n = sysread($fh, my $chunk, 65536);
+				if (!defined $n || $n == 0) { $sel->remove($fh); next; }
+				$buf .= $chunk;
+				# A runaway producer cannot exhaust memory before the cap runs.
+				if (length $buf > 2_000_000) { $timed_out = 1; last; }
+			}
+		}
+		else {
+			# No open stream: poll rather than block past the bound.
+			if (waitpid($pid, 1) == $pid) { $exited = 1; last; }
+			select(undef, undef, undef, 0.05);
+		}
+		last if $timed_out;
+		if ($deadline && time() >= $deadline) { $timed_out = 1; last; }
+	}
+	unless ($exited) {
+		if ($timed_out) {
+			kill('TERM', $pid);
+			select(undef, undef, undef, 0.1);
+			kill('KILL', $pid);
+		}
+		waitpid($pid, 0);
+	}
+	my $ok = (!$timed_out && $? == 0) ? 1 : 0;
+	close $out;
+	close $err;
+	return ($buf, $ok, $timed_out);
+};
+
+# Cap what a tool hands back to the model: a bounded number of lines and bytes,
+# with a marker so the agent knows the answer was cut. An empty answer is left
+# empty for the caller to name (no matches / no output), not padded here.
+our $coding_tool_cap = sub {
+	my ($text, $max_bytes, $max_lines) = @_;
+	$max_bytes = 8000 unless defined $max_bytes;
+	$max_lines = 200 unless defined $max_lines;
+	$text = '' unless defined $text;
+	$text =~ s/\x00//g;
+	$text =~ s/\r\n/\n/g;
+	my @lines = split /\n/, $text, -1;
+	my $trimmed = 0;
+	if (@lines > $max_lines) { @lines = @lines[0 .. $max_lines - 1]; $trimmed = 1; }
+	my $joined = join("\n", @lines);
+	if (length $joined > $max_bytes) { $joined = substr($joined, 0, $max_bytes); $trimmed = 1; }
+	$joined .= "\n... [trimmed]" if $trimmed;
+	return $joined;
+};
+
+# The first executable named $name on PATH, or ''. The tools are optional: rg may
+# not be installed, and the fallback is grep. A PATH scan keeps the check off a
+# shell; where the tool is absent the caller falls back rather than failing.
+our $coding_which = sub {
+	my ($name) = @_;
+	return '' unless defined $name && length $name && $name !~ m{/};
+	for my $dir ( split /:/, ($ENV{'PATH'} // ''), -1 ) {
+		next unless length $dir;
+		my $cand = "$dir/$name";
+		return $cand if -f $cand && -x $cand;
+	}
+	return '';
+};
+
 # Run one coding action and hand back its observation as plain text. The verbs
 # are the same ones help::coding_prompt offers (gb::coding_tools).
 sub coding_execute($c, $action, $touched) {
@@ -2889,6 +2988,139 @@ sub coding_execute($c, $action, $touched) {
 		}
 		if (length $text > 40000) { $text = substr($text, 0, 40000) . "\n... [trimmed]"; }
 		return length($text) ? $text : '(empty file)';
+	}
+	if ($a eq 'grep') {
+		my $pattern = $action->{'pattern'};
+		return 'refused: grep needs a "pattern"' unless defined $pattern && length $pattern;
+		my $abs = coding_path($action->{'path'} // '.');
+		return 'refused: that path is outside the repo or not allowed' unless $abs;
+		my $glob = $action->{'glob'} // '';
+		if (length $glob) {
+			return 'refused: that glob is not allowed'
+				unless $glob =~ m{^[A-Za-z0-9_.*?/-]+$} && $glob !~ /\.\./;
+		}
+		my $fixed = $action->{'fixed'} ? 1 : 0;
+		my @args;
+		my $rg = $coding_which->('rg');
+		if (length $rg) {
+			# rg is recursive by default and respects .gitignore; a literal is
+			# --fixed-strings, and the pattern is its own argv word after --.
+			@args = ($rg, '-n', '--no-heading', '--color', 'never');
+			push @args, '--fixed-strings' if $fixed;
+			push @args, '--glob', $glob if length $glob;
+			push @args, '--', $pattern, $abs;
+		}
+		else {
+			# grep recurses hidden folders that coding_path only guards as a direct
+			# target, so keep the credential and state stores out of a root search.
+			@args = ('grep', '-rn', '--exclude-dir=.git', '--exclude-dir=.secrets',
+				'--exclude-dir=.president', '--exclude-dir=.shots',
+				'--exclude-dir=releases', '--exclude-dir=voices');
+			push @args, '--fixed-strings' if $fixed;
+			push @args, '--', $pattern, $abs;
+		}
+		my ($out) = $coding_tool_run->(\@args, 30);
+		$out = $coding_tool_cap->($out);
+		return $out =~ /\S/ ? $out : '(no matches)';
+	}
+	if ($a eq 'git') {
+		my $sub = $action->{'sub'} // '';
+		return 'refused: git sub must be diff, show, blame or log'
+			unless $sub =~ /^(?:diff|show|blame|log)$/;
+		my $ref = $action->{'ref'};
+		$ref = 'HEAD' unless defined $ref && length $ref;
+		# A leading dash is an option, not a ref: git diff --output=… writes a file
+		# and --ext-diff can run a program, so no ref may look like a switch.
+		return 'refused: that ref is not allowed'
+			if $ref =~ /^-/ || $ref !~ m{^[A-Za-z0-9_./^~-]+$};
+		my $repo = coding_repo();
+		my @args = ('git', '-C', $repo);
+		if ($sub eq 'log') {
+			my $n = $action->{'lines'};
+			$n = 30 unless defined $n && $n =~ /^\d+$/;
+			$n = 1 if $n < 1;
+			$n = 200 if $n > 200;
+			push @args, 'log', '--oneline', '-n', $n, $ref;
+		}
+		else {
+			push @args, $sub, $ref;
+		}
+		if (defined $action->{'path'} && length $action->{'path'}) {
+			my $abs = coding_path($action->{'path'});
+			return 'refused: that path is outside the repo or not allowed' unless $abs;
+			# git resolves a pathspec against -C's tree, so hand it the relative
+			# name rather than an absolute one.
+			my $repo_real = &subs::coding_real_path($repo);
+			my $rel = $abs;
+			$rel =~ s{^\Q$repo_real\E/+}{} if length $repo_real;
+			push @args, '--', $rel;
+		}
+		my ($out) = $coding_tool_run->(\@args, 30);
+		$out = $coding_tool_cap->($out);
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
+	if ($a eq 'tests_for') {
+		my $paths = $action->{'paths'};
+		$paths = [ $paths ] if defined $paths && ref $paths ne 'ARRAY';
+		return 'refused: tests_for needs "paths", a list of repo paths'
+			unless ref $paths eq 'ARRAY' && @{$paths};
+		my @abs;
+		for my $p ( @{$paths} ) {
+			my $abs = coding_path($p);
+			return 'refused: that path is outside the repo or not allowed' unless $abs;
+			push @abs, $abs;
+		}
+		my $repo = coding_repo();
+		my ($out) = $coding_tool_run->(
+			[ $^X, "$repo/scripts/tests_for.pl", @abs ], 120, $repo);
+		$out = $coding_tool_cap->($out);
+		return $out =~ /\S/ ? $out : '(no test needs to run for this change)';
+	}
+	if ($a eq 'test') {
+		my $files = $action->{'files'};
+		$files = [ $files ] if defined $files && ref $files ne 'ARRAY';
+		return 'refused: test needs "files", a list of test files under t/'
+			unless ref $files eq 'ARRAY' && @{$files};
+		my $repo = coding_repo();
+		my $repo_real = &subs::coding_real_path($repo);
+		my @rel;
+		for my $f ( @{$files} ) {
+			my $abs = coding_path($f);
+			return 'refused: that path is outside the repo or not allowed' unless $abs;
+			my $rel = $abs;
+			$rel =~ s{^\Q$repo_real\E/+}{} if length $repo_real;
+			$rel =~ s{^/+}{};
+			return 'refused: test only runs files under t/'
+				unless $rel =~ m{^t/.+\.t$};
+			return 'no such test file: ' . $f unless -f $abs;
+			push @rel, $rel;
+		}
+		my ($out, $test_ok, $timed_out) = $coding_tool_run->(
+			[ $^X, "$repo/scripts/run_tests.pl", '--jobs', '2', @rel ], 300, $repo);
+		$out = $coding_tool_cap->($out);
+		$out .= "\n... [timed out after 300s]" if $timed_out;
+		return $out =~ /\S/ ? $out : '(no output)';
+	}
+	if ($a eq 'locate') {
+		my $name = $action->{'name'} // '';
+		# A leading dash would be read as a where.pl switch, not a name.
+		return 'refused: locate needs a "name"'
+			if $name =~ /^-/ || $name !~ m{^[A-Za-z0-9_./:@-]+$};
+		my $repo = coding_repo();
+		my @args = ($^X, "$repo/scripts/where.pl", $name);
+		push @args, '--body' if $action->{'body'};
+		my ($out) = $coding_tool_run->(\@args, 30, $repo);
+		$out = $coding_tool_cap->($out);
+		return $out =~ /\S/ ? $out : '(not found)';
+	}
+	if ($a eq 'help') {
+		my $app = $action->{'app'} // '';
+		return 'refused: help needs an app name' unless $app =~ /^[a-z][a-z0-9_]*$/;
+		my $repo = coding_repo();
+		my ($out) = $coding_tool_run->(
+			[ $^X, "$repo/scripts/agent_help.pl", $app ], 30, $repo);
+		$out = $coding_tool_cap->($out);
+		return $out =~ /\S/ ? $out : '(no such app)';
 	}
 	if ($a eq 'patch') {
 		my $abs = coding_path($action->{'path'});
@@ -3068,16 +3300,23 @@ sub coding_system_prompt {
 	return $system;
 }
 
-# A named conversation's recent turns, kept in one setting so the agent remembers
-# what it did last time without a table of its own.
+# A named conversation's recent turns. The durable store keeps up to 200; the
+# old setting remains as the fallback for an unmigrated or unreadable database.
 sub coding_conversation_load($name) {
-	my $rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'coding_conversation_' . $name }) } || [];
-	return ref $rows eq 'ARRAY' ? $rows : [];
+	my $rows = eval { &subs::agent_store_turns('coding', $name) };
+	return $rows if ref $rows eq 'ARRAY' && scalar @{$rows};
+	my $old = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'coding_conversation_' . $name }) } || [];
+	return ref $old eq 'ARRAY' ? $old : [];
 }
 
 sub coding_conversation_save($name, $rows) {
-	splice @{$rows}, 0, scalar(@{$rows}) - 20 if scalar @{$rows} > 20;
+	my $stored = eval { &subs::agent_store_save_turns('coding', $name, $rows) };
+	return 1 if $stored;
+	# The table is missing or unreadable: keep the old setting working, with the
+	# same 200-turn cap the store keeps.
+	splice @{$rows}, 0, scalar(@{$rows}) - 200 if scalar @{$rows} > 200;
 	&subs::setting_setter({ app => '__president', setting => 'coding_conversation_' . $name, value => encode_json $rows });
+	return 1;
 }
 
 sub guide_message_warranty($name) {
@@ -3089,7 +3328,11 @@ sub guide_message_warranty($name) {
 # The Guide associate's threads, the same way (the Coding agent's thread is
 # saved by its own route; both kinds land in the one registry below).
 sub guide_conversation_load($name) {
-	my $rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'guide_conversation_' . $name }) } || [];
+	my $rows = eval { &subs::agent_store_turns('guide', $name) };
+	$rows = undef unless ref $rows eq 'ARRAY' && scalar @{$rows};
+	unless (defined $rows) {
+		$rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'guide_conversation_' . $name }) } || [];
+	}
 	$rows = [] unless ref $rows eq 'ARRAY';
 	my $now = &subs::rightNow();
 	my @live = grep {
@@ -3100,19 +3343,24 @@ sub guide_conversation_load($name) {
 }
 
 sub guide_conversation_save($name, $rows) {
-	splice @{$rows}, 0, scalar(@{$rows}) - 40 if scalar @{$rows} > 40;
+	my $stored = eval { &subs::agent_store_save_turns('guide', $name, $rows) };
+	return 1 if $stored;
+	splice @{$rows}, 0, scalar(@{$rows}) - 200 if scalar @{$rows} > 200;
 	&subs::setting_setter({ app => '__president', setting => 'guide_conversation_' . $name, value => encode_json $rows });
+	return 1;
 }
 
 # ---- the agents list ---------------------------------------------------------
 # Every named conversation - the Coding agent's threads and the Guide
-# associate's - leaves a row in one registry setting: what to call it, when it
-# last spoke, how long it is, and a line of what it is about. The registry is
-# one setting so it syncs with the rest; the turns stay in the conversation's
-# own setting. The list is opened by double-pressing the Assistant button.
+# associate's - has a row in the durable `agent_conversation` table: what to
+# call it, when it last spoke, how long it is, and a line of what it is about.
+# The old one-setting registry is still the fallback for a database that has not
+# migrated yet. The list is opened by double-pressing the Assistant button.
 sub agent_registry {
-	my $rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'agent_conversations' }) } || [];
-	return ref $rows eq 'ARRAY' ? $rows : [];
+	my $rows = eval { &subs::agent_store_registry() };
+	return $rows if ref $rows eq 'ARRAY' && scalar @{$rows};
+	my $old = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'agent_conversations' }) } || [];
+	return ref $old eq 'ARRAY' ? $old : [];
 }
 
 sub agent_registry_write {
@@ -3153,22 +3401,30 @@ sub agent_title {
 
 # Note a conversation: upsert its registry row. A row that has no title yet
 # gets one made from the thread's own words; every note carries the turn count
-# and a line of the last thing said.
+# and a line of the last thing said. The naming stays here so a non-Manager
+# caller of the store never spends a model call.
 sub agent_registry_note {
 	my ($kind, $name, $turns) = @_;
 	return {} unless length($name || '');
 	my $list = ref $turns eq 'ARRAY' ? $turns : [];
+	my $count = scalar @{$list};
+	$count = 200 if $count > 200;
 	my @said = grep { ($_->{'role'} || '') eq 'user' && length($_->{'content'} || '') && ($_->{'content'} || '') !~ /^\(/ } @{$list};
 	my $first = @said ? $said[0]->{'content'} : '';
 	my $last = @said ? $said[-1]->{'content'} : '';
 	my $rows = &agent_registry;
 	my ($row) = grep { ($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name } @{$rows};
+	my $title = $row ? ($row->{'title'} || '') : '';
+	if (!length $title && length $first) { $title = &agent_title($kind, $first); }
+	my $noted = eval { &subs::agent_store_registry_note($kind, $name, $list, $title) };
+	return $noted if ref $noted eq 'HASH' && scalar keys %{$noted};
+	# No table: keep the old one-setting registry working.
 	if (!$row) {
 		$row = { kind => $kind, name => $name, title => '', created => &subs::rightNow(), turns => 0 };
 		push @{$rows}, $row;
 	}
-	if (!length($row->{'title'} || '') && length $first) { $row->{'title'} = &agent_title($kind, $first); }
-	$row->{'turns'} = scalar @{$list};
+	if (!length($row->{'title'} || '') && length $title) { $row->{'title'} = $title; }
+	$row->{'turns'} = $count;
 	$row->{'updated'} = &subs::rightNow();
 	$row->{'preview'} = substr(($last || $first || ''), 0, 120);
 	&agent_registry_write($rows);
@@ -3177,9 +3433,14 @@ sub agent_registry_note {
 
 sub agent_registry_forget {
 	my ($kind, $name) = @_;
-	my $rows = &agent_registry;
-	my @keep = grep { !(($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name) } @{$rows};
-	&agent_registry_write(\@keep);
+	eval { &subs::agent_store_registry_forget($kind, $name) };
+	# Prune the fallback too, or a forgotten thread reappears when the table is
+	# empty and the old registry is read.
+	my $rows = eval { decode_json &subs::setting_grabber({ app => '__president', setting => 'agent_conversations' }) };
+	if (ref $rows eq 'ARRAY') {
+		my @keep = grep { !(($_->{'kind'} || '') eq $kind && ($_->{'name'} || '') eq $name) } @{$rows};
+		&agent_registry_write(\@keep) if scalar @keep != scalar @{$rows};
+	}
 }
 
 1;

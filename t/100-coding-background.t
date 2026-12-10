@@ -80,9 +80,10 @@ like($why, qr/…$/, 'the reasoning trim is marked');
 }
 
 sub run_fake_job {
-	my ($responder, $execute) = @_;
+	my ($responder, $execute, $remembered) = @_;
 	my %state;
 	my $calls = 0;
+	my $prompt = '';
 	my $job = FakeJob->new;
 	{
 		no warnings 'redefine';
@@ -90,6 +91,8 @@ sub run_fake_job {
 		local *subs::setting_grabber = sub { 'fake-model' };
 		local *subs::ai_role_thinking_effective = sub { '' };
 		local *subs::ai_chat_parts_with_fallback = sub {
+			my (undef, undef, $messages) = @_;
+			$prompt = $messages->[-1]{'content'} if ref $messages eq 'ARRAY' && @{$messages};
 			$calls++;
 			my ($text, $err) = $responder->($calls);
 			return (undef, $err) if $err;
@@ -108,14 +111,14 @@ sub run_fake_job {
 		# The job sets the repo override from this helper; a real worktree would
 		# touch git, so point it at the tree the test already reads.
 		local $subs::coding_conversation_repo = sub { $root };
-		local *Manager::coding_conversation_load = sub { [] };
+		local *Manager::coding_conversation_load = sub { ref $remembered eq 'ARRAY' ? [ @{$remembered} ] : [] };
 		local *Manager::coding_conversation_save = sub { 1 };
 		local *Manager::coding_system_prompt = sub { 'system' };
 		local *Manager::coding_execute = $execute || sub { 'read 42 bytes' };
 		local *Manager::agent_registry_note = sub { { title => 'A title' } };
 		&subs::coding_run_job($job, { task => 'do it', conversation => 'selftest' });
 	}
-	return ( $state{999} || {}, $job, $calls );
+	return ( $state{999} || {}, $job, $calls, $prompt );
 }
 
 {
@@ -142,6 +145,17 @@ sub run_fake_job {
 	is($state->{'state'}, 'failed', 'a model error fails the run');
 	like($state->{'error'} // '', qr/500/, 'the reason is kept for the panel');
 	ok($job->{'done'} && $job->{'error'}, 'the Minion job is failed too');
+}
+
+# --- the model context is bounded, the store is not --------------------------
+{
+	my @turns = map { { role => 'user', content => "turn $_" } } 1 .. 50;
+	my ($state, $job, $calls, $prompt) = run_fake_job(sub {
+		return ('{"action":"done","text":"ok"}', undef);
+	}, undef, \@turns);
+	like($prompt, qr/USER: turn 11\b/, 'the model context keeps the newest 40 remembered turns');
+	unlike($prompt, qr/USER: turn 10\b/, 'older remembered turns are left out of the model call');
+	like($prompt, qr/USER: turn 50\b/, 'the newest remembered turn still reaches the model');
 }
 
 # --- the worker --------------------------------------------------------------
@@ -172,6 +186,41 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($body, qr/coding_run_state_load\(\$id\)/, 'the cancel flag is read between model turns');
 	like($body, qr/coding_conversation_save/, 'the finished turn joins the remembered conversation');
 	like($body, qr/agent_registry_note/, 'the agents list learns the run');
+	like($body, qr/\-40 \.\. \-1/, 'the model context is bounded to the last 40 remembered turns');
+}
+
+# --- the live snapshot is dual-written to the durable store ------------------
+{
+	my $body = sub_body($domain, 'coding_run_state_save');
+	like($body, qr/agent_store_run_save\(\$id,\s*\$state\)/,
+		'the live snapshot is dual-written to agent_run/agent_step');
+	like($body, qr/eval \{ &subs::agent_store_run_save/,
+		'and a store failure cannot fail the live save');
+}
+{
+	my $body = sub_body($domain, 'coding_run_state_load');
+	like($body, qr/agent_store_run_load\(\$id\)/, 'a missing live snapshot falls back to the durable store');
+}
+{
+	my @stored;
+	local *subs::setting_setter = sub { 1 };
+	local *subs::agent_store_run_save = sub { push @stored, [ @_ ]; 1 };
+	is(&subs::coding_run_state_save(5, { run => 5, state => 'active' }), 1, 'the state save succeeds');
+	is(scalar @stored, 1, 'the live snapshot is written to the run store too');
+	is($stored[0][0], 5, 'the durable row is keyed by the run id');
+	is($stored[0][1]{'state'}, 'active', 'and carries the snapshot');
+}
+{
+	local *subs::setting_grabber = sub { undef };
+	local *subs::agent_store_run_load = sub { { run => 5, state => 'finished' } };
+	is_deeply(&subs::coding_run_state_load(5), { run => 5, state => 'finished' },
+		'a missing live snapshot falls back to the durable run store');
+}
+{
+	local *subs::setting_grabber = sub { '{"run":5,"state":"active"}' };
+	local *subs::agent_store_run_load = sub { die 'the store must not be read when the setting exists' };
+	is_deeply(&subs::coding_run_state_load(5), { run => 5, state => 'active' },
+		'the live snapshot still wins over the durable copy');
 }
 
 # --- one worktree per conversation, one writer per conversation ----------------

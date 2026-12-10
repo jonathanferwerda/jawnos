@@ -1086,6 +1086,69 @@ sub update_database($data) {
 		'create index if not exists idx1_agent_tools on agent_tools (status, created_at)',
 		'create index if not exists idx2_agent_tools on agent_tools (kind, status)',
 		'create index if not exists idx3_agent_tools on agent_tools (name)',
+		# The agentic-mode durable store (phase 5): conversations, their turns, and
+		# the run/step history the old settings blob could not keep. Every row
+		# carries server_time and ost, so the sync rail discovers the tables. Same
+		# column order as database/schema.sql (t/245 compares the data store).
+		'create table if not exists agent_conversation (
+			uuid VARCHAR(255) unique,
+			kind VARCHAR(25),
+			name VARCHAR(255),
+			title VARCHAR(500),
+			preview LONGTEXT,
+			host VARCHAR(255),
+			turns INTEGER,
+			created_at VARCHAR(25),
+			updated_at VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create unique index if not exists idx1_agent_conversation on agent_conversation (kind, name)',
+		'create table if not exists agent_turn (
+			uuid VARCHAR(255) unique,
+			conversation_uuid VARCHAR(255),
+			kind VARCHAR(25),
+			name VARCHAR(255),
+			role VARCHAR(25),
+			content LONGTEXT,
+			run_id VARCHAR(255),
+			warranty VARCHAR(25),
+			created_at VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_agent_turn on agent_turn (kind, name, created_at)',
+		'create table if not exists agent_run (
+			id VARCHAR(25) unique,
+			kind VARCHAR(25),
+			name VARCHAR(255),
+			host VARCHAR(255),
+			state VARCHAR(25),
+			task LONGTEXT,
+			model VARCHAR(255),
+			started VARCHAR(25),
+			updated VARCHAR(25),
+			finished VARCHAR(25),
+			final LONGTEXT,
+			error LONGTEXT,
+			version VARCHAR(25),
+			state_json LONGTEXT,
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create table if not exists agent_step (
+			uuid VARCHAR(255) unique,
+			run_id VARCHAR(25),
+			seq INTEGER,
+			action_json LONGTEXT,
+			observation LONGTEXT,
+			reasoning LONGTEXT,
+			subagent_json LONGTEXT,
+			created_at VARCHAR(25),
+			server_time VARCHAR(255),
+			ost VARCHAR(25)
+		)',
+		'create index if not exists idx1_agent_step on agent_step (run_id, seq)',
 		# The machine-local jawncode index and its meta (docs/jawncode-index.md): a
 		# compact copy derived from the merged agent_tools rows. Both carry
 		# server_time, so the sync rail would otherwise discover them; they are
