@@ -563,6 +563,26 @@ sub guide_resolve_action {
 	my $text = $action->{'app'} || '';
 	return $action unless length $text;
 	return $action unless $needs{$a} || $a eq 'create' || $a eq 'generate';
+	# A create or remind whose title is exactly a person's name is that person's
+	# own appointment. The model sometimes guesses a different app (a music
+	# appointment for "start a Brian Coulbeck appointment"); the title is the
+	# stronger signal, so take the person's app when it resolves cleanly.
+	if ($a eq 'create' || $a eq 'remind') {
+		my $title = $action->{'title'} // '';
+		if (!ref $title && length $title) {
+			my $tr = &guide_resolve_target($title, kind => 'app');
+			my $target = $tr->{'target'};
+			if ($tr->{'ok'} && ref $target eq 'HASH'
+				&& ($target->{'kind'} // '') eq 'person'
+				&& defined $target->{'app'} && !ref $target->{'app'} && length $target->{'app'}
+				&& &guide_name_normalize($target->{'name'} // '') eq &guide_name_normalize($title)) {
+				$action->{'app'} = $target->{'app'};
+				$action->{'app_uuid'} = $target->{'uuid'} if length($target->{'uuid'} // '');
+				$action->{'app_label'} = &guide_target_label($target);
+				$text = $action->{'app'};
+			}
+		}
+	}
 	my $r = &guide_resolve_target($text, kind => 'app');
 	if ($r->{'ok'}) {
 		$action->{'app'} = $r->{'target'}->{'app'};

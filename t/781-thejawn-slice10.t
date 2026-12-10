@@ -41,7 +41,8 @@ like($companion, qr/function thejawnCompanionConverse\s*\(/, 'the double-click c
 like($companion, qr/assistantConversationOn\(panel\)/, 'double-click starts the conversation');
 like($companion, qr/assistantConversationListen\(panel\)/, 'and opens the mic at once');
 like($companion, qr/function thejawnBubbleSend\s*\(/, 'the bubble input sends in place');
-like($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble asks the Guide directly');
+like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide action turn');
+unlike($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble no longer stops at the prose answer');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer sends through the associate panel');
 like($companion, qr/function thejawnBubbleOpen\s*\(/, 'the open icon path exists');
 unlike($companion, qr/thejawn_bubble_talk/, 'Tell me more is gone');

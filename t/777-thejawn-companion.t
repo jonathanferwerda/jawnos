@@ -57,7 +57,9 @@ my $help = read_file($help_path);
 # ---------------------------------------------------------------- the script
 like($companion, qr/find\('\.thejawn_bubble_input'\)\.val\(''\)/,
 	'sending from the bubble clears its input, so a sent line does not reopen');
-like($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble asks the Guide directly');
+like($companion, qr{url:\s*'/manager/help/act'}, 'the bubble runs the Guide action turn');
+like($companion, qr/helpDoAction\(a,/, 'and executes it through the shared whitelist');
+unlike($companion, qr{url:\s*'/manager/help/ask'}, 'the bubble no longer stops at the prose answer');
 like($companion, qr/thejawn_bubble_chat/, 'the bubble carries an in-place chat');
 like($companion, qr/function thejawnBubbleChatReply\s*\(/, 'the answer is written into the bubble');
 unlike($companion, qr/assistantAsk\(panel\)/, 'the bubble no longer opens the associate to send');

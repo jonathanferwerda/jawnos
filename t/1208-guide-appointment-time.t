@@ -117,4 +117,35 @@ subs::preload($_) for qw(
 	&subs::db_update('staged_appointments', { status => 'discarded' }, { uuid => $uuid });
 }
 
+# ---------------------------------------------------------------- the app
+# The model guessed "music" for "start a Brian Coulbeck appointment"; the
+# title is the person's whole name, so take their own app.
+{
+	local *subs::guide_resolve_target = sub {
+		my ($text) = @_;
+		my $t = lc($text // '');
+		if ($t eq 'brian coulbeck' || $t eq 'brian_coulbeck') {
+			return { ok => 1, target => { app => 'brian_coulbeck', uuid => 'person-uuid',
+				kind => 'person', name => 'Brian Coulbeck' } };
+		}
+		if ($t eq 'music') {
+			return { ok => 1, target => { app => 'music', uuid => 'music-uuid',
+				kind => 'app', name => 'Music' } };
+		}
+		return { ok => 1, target => { app => $t, uuid => 'u', kind => 'app', name => $text } };
+	};
+
+	my $a = &subs::guide_resolve_action({
+		action => 'create', app => 'music', name => 'Brian Coulbeck',
+		start => '2027-01-14T15:00:00-05:00',
+	});
+	is($a->{'app'}, 'brian_coulbeck', 'an exactly-named person wins over a guessed app');
+	like($a->{'app_label'}, qr/Brian Coulbeck/, 'and carries the person label');
+
+	my $b = &subs::guide_resolve_action({
+		action => 'create', app => 'music', title => 'evening sit', when => 'in 3 hours',
+	});
+	is($b->{'app'}, 'music', 'a title that is not a whole person name leaves the app alone');
+}
+
 done_testing();

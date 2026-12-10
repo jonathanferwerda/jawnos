@@ -964,6 +964,10 @@ function thejawnBubbleChatClear(bubble) {
 	bubble = bubble || thejawnBubbleEl();
 	thejawnBubbleChatOpen = false;
 	thejawnBubbleChatSeq++;
+	// A fresh bubble is a fresh subject: drop the last thread and the proposal
+	// it was holding, so an unprompted line never inherits them.
+	thejawnBubbleThread = [];
+	thejawnBubbleStore = {};
 	if (!bubble || !bubble.length) { return; }
 	var chat = bubble.find('.thejawn_bubble_chat');
 	if (chat.length) {
@@ -1005,32 +1009,108 @@ function thejawnBubbleConsumeLine() {
 	thejawnBubbleShownId = '';
 }
 
-/* Ask the Guide one line and show the answer in the bubble. This uses the
-   prose ask endpoint, not the action one: the bubble is a chat, never a place
-   that runs a write or confirms a staged action. The open arrow is there for
-   anything that needs the full Guide. */
+/* The bubble runs the same acting turn as the Guide's associate: the action
+   endpoint, the same whitelisted executor, and the same staged proposal a
+   "yes" saves. The prose ask route could only tell the person how to do
+   something, never do it. */
+var thejawnBubbleThread = [];
+var thejawnBubbleStore = {};
+var thejawnBubblePanel = {
+	data: function (key, value) {
+		if (arguments.length > 1) { thejawnBubbleStore[key] = value; return this; }
+		return thejawnBubbleStore[key];
+	},
+	removeData: function (key) { delete thejawnBubbleStore[key]; return this; }
+};
+
+/* The last twelve USER lines and everything after them, the same window the
+   associate sends, so a follow-up like "yes" still carries what it answers. */
+function thejawnBubbleWindow() {
+	var out = [], users = 0;
+	for (var i = thejawnBubbleThread.length - 1; i >= 0; i--) {
+		var m = thejawnBubbleThread[i] || {};
+		if (m.role === 'user') {
+			users++;
+			if (users > 12) { break; }
+		}
+		out.unshift(m);
+	}
+	return out;
+}
+
 function thejawnBubbleAsk(said, seq) {
+	thejawnBubbleThread.push({ role: 'user', content: String(said || '') });
+	thejawnBubbleThread.splice(0, Math.max(0, thejawnBubbleThread.length - 60));
+	thejawnBubbleStep(0, seq, null);
+}
+
+function thejawnBubbleStep(n, seq, run) {
+	if (seq !== thejawnBubbleChatSeq) { return; }
+	if (n >= 6) {
+		thejawnBubbleChatReply((run && run.obs) || 'I did not finish that in a few steps.');
+		return;
+	}
+	if (typeof helpDoAction !== 'function') {
+		thejawnBubbleChatReply('The Guide is not ready in this window.');
+		return;
+	}
 	var model = $.trim($('.assistant_model').first().text() || '');
 	if (!model && $('#help_model').length) { model = $('#help_model').val() || ''; }
-	var context = (typeof helpContextNow == 'function') ? helpContextNow() : {};
+	var context = (typeof helpContextNow === 'function') ? helpContextNow() : {};
 	$.ajax({
-		url: '/manager/help/ask',
+		url: '/manager/help/act',
 		type: 'POST',
 		dataType: 'json',
 		data: {
-			question: said,
+			transcript: JSON.stringify(thejawnBubbleWindow()),
 			context: JSON.stringify(context || {}),
 			topic: '',
-			conversation: '',
-			model: model
+			conversation: 'assistant',
+			model: model,
+			unlock: (context || {}).unlock || ''
 		},
 		success: function (r) {
 			if (seq !== thejawnBubbleChatSeq) { return; }
-			var reply = '';
-			if (r && r.answer) { reply = String(r.answer); }
-			else if (r && r.error) { reply = String(r.error); }
-			else { reply = thejawnGreetingWord('I did not get an answer.'); }
-			thejawnBubbleChatReply(reply);
+			if (r && r.error) { thejawnBubbleChatReply(String(r.error)); return; }
+			var a = (r && r.action) || {};
+			if (a.action === 'say' || a.action === 'ask' || a.action === 'done') {
+				var text = a.text || '';
+				thejawnBubbleThread.push({ role: 'assistant', content: text });
+				thejawnBubbleChatReply(text || thejawnGreetingWord('I did not get an answer.'));
+				return;
+			}
+			// The same action twice is not a new attempt: answer with what the
+			// first one observed rather than looping.
+			var sig = (typeof helpActionSig === 'function') ? helpActionSig(a) : JSON.stringify(a);
+			if (run && run.sig === sig) {
+				thejawnBubbleChatReply(run.obs || 'I already tried that.');
+				return;
+			}
+			thejawnBubbleThread.push({ role: 'assistant', content: JSON.stringify(a) });
+			helpDoAction(a, function (obs, friendly, result) {
+				if (seq !== thejawnBubbleChatSeq) { return; }
+				result = result || { ok: false };
+				obs = obs || '';
+				thejawnBubbleThread.push({ role: 'tool', content: obs });
+				if (friendly) {
+					thejawnBubbleThread.push({ role: 'assistant', content: friendly });
+					thejawnBubbleChatReply(friendly);
+					return;
+				}
+				var final = !!(r && r.final);
+				// A staged write waits for the person's yes; a verified, terminal
+				// or finalized action has done its work; anything else may be a
+				// step on the way, so let the model name the next one.
+				if (result.staged || result.verified
+					|| (result.terminal && result.ok)
+					|| (final && result.ok)) {
+					thejawnBubbleChatReply(obs || 'Done.');
+					return;
+				}
+				var nextOk = (result.ok && result.outcome !== 'unverified' && obs)
+					? { obs: obs } : (run && run.lastOk);
+				thejawnBubbleStep(n + 1, seq, { sig: sig, obs: obs, result: result, lastOk: nextOk });
+			}, r && r.turn, thejawnBubblePanel);
 		},
 		error: function () {
 			if (seq !== thejawnBubbleChatSeq) { return; }
