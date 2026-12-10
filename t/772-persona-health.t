@@ -269,7 +269,7 @@ is_deeply(\@missing, [], 'the persona table has every column the slice needs')
 	for my $surface (qw(guide associate voice peer wrist)) {
 		ok(defined $blocks->{$surface} && length $blocks->{$surface}, "the $surface preview is built");
 		like($blocks->{$surface}, qr/CHARACTER - you are Preview/, "the $surface preview uses the draft name");
-		cmp_ok(length($blocks->{$surface}), '<=', 1100, "the $surface preview stays under the cap");
+		cmp_ok(length($blocks->{$surface}), '<=', 1400, "the $surface preview stays under the cap");
 	}
 	is(subs::the_jawn_persona({ persona => { name => 'Direct' } })->{'name'}, 'Direct',
 		'an explicit persona hashref overrides the table');

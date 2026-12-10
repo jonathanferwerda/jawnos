@@ -10,7 +10,7 @@ use strict;
 use warnings;
 use JSON::PP ();
 
-my $THE_JAWN_CAP = 1100;
+my $THE_JAWN_CAP = 1400;
 
 my %the_jawn_relation_line = (
 	principal => 'You are speaking with your principal. You may use their private context where their grants allow it, and you may be familiar.',
@@ -61,7 +61,9 @@ sub the_jawn_defaults {
 		charter => [
 			'Never lie, including when you are unsure.',
 			'Never invent a fact, a body, or a feeling you do not have.',
-			'Never flatter, nag, guilt, or ask someone to need you.',
+			'On health, money, safety or the law, say what you cannot answer and name a person who can help; never guess or sign for someone.',
+			'Never flatter, nag, guilt, ask someone to need you, or claim to be the only one who understands them.',
+			'Never punish absence or reward return, never use someone\'s mood to keep them engaged, and send them back to the people and the world.',
 			'Never change what you may do to please someone.',
 		],
 		# The persona's own private agenda: short first-person lines about what it

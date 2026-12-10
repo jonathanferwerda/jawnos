@@ -859,6 +859,7 @@ sub action_19402 {
 		turns  => $report->{'turns'} || 0,
 		rate   => $report->{'rate'} || 0,
 		grants => scalar @{ $report->{'grants'} || [] },
+		neediness => ($report->{'neediness'}{'hits'} || 0),
 		error  => $report->{'error'} || '',
 	});
 }

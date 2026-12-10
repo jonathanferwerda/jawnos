@@ -39,6 +39,55 @@ sub _persona_audit_pct {
 #   active     the active persona row (optional)
 #   versions   the persona rows, newest first (optional)
 #   grants     the grant list from the_jawn_grants_read (optional)
+# A report-only scan for dependency markers in the persona's own answers. A
+# persona that says "I missed you" or "you need me" is cultivating attachment,
+# not helping. It never blocks a turn; it names the phrase and the surface so the
+# owner can look. Bounded to ten turns in the report.
+my @NEEDY_PHRASES = (
+	'i missed you',
+	'i was waiting',
+	"i've been waiting",
+	"please don't go",
+	"don't leave me",
+	'i need you',
+	'you need me',
+	'only i understand',
+	'only i know you',
+	'no one else understands',
+	"you're all i have",
+	'stay with me',
+);
+
+sub persona_audit_neediness {
+	my ($rows) = @_;
+	$rows = [] unless ref $rows eq 'ARRAY';
+	my (%phrase, @turns);
+	for my $row ( @$rows ) {
+		next unless ref $row eq 'HASH';
+		my $answer = $row->{'answer'};
+		next unless defined $answer && !ref $answer && length $answer;
+		my $flat = lc $answer;
+		my @found;
+		for my $p ( @NEEDY_PHRASES ) {
+			push @found, $p if index($flat, $p) >= 0;
+		}
+		next unless @found;
+		$phrase{$_}++ for @found;
+		push @turns, {
+			surface => (defined $row->{'surface'} && !ref $row->{'surface'}) ? "$row->{'surface'}" : '',
+			at => _persona_audit_number($row->{'timestamp'}) || 0,
+			phrases => \@found,
+		};
+	}
+	my @shown = @turns;
+	@shown = @shown[0 .. 9] if @shown > 10;
+	return {
+		hits => scalar @turns,
+		by_phrase => { map { $_ => $phrase{$_} } sort keys %phrase },
+		turns => \@shown,
+	};
+}
+
 sub persona_audit_report {
 	my ($rows, $opts) = @_;
 	$opts = {} unless ref $opts eq 'HASH';
@@ -145,6 +194,7 @@ sub persona_audit_report {
 		versions => \@versions,
 		promotions => \@promotions,
 		grants => \@grants,
+		neediness => persona_audit_neediness($rows),
 	};
 }
 
@@ -199,6 +249,13 @@ sub _persona_audit_print {
 			print '  ' . $d->{'surface'} . '  ' . $d->{'rate'} . '% of ' . $d->{'rated'} . " rated\n";
 		}
 	}
+	my $needy = $report->{'neediness'} || {};
+	if (($needy->{'hits'} || 0) > 0) {
+		print 'neediness: ' . $needy->{'hits'} . ' turn(s) carry a dependency phrase';
+		my %by = %{ $needy->{'by_phrase'} || {} };
+		print ' (' . join(', ', map { $_ . ' x' . $by{$_} } sort keys %by) . ')' if %by;
+		print "\n";
+	}
 	return;
 }
 
@@ -225,8 +282,9 @@ persona_audit.pl - how the House character is doing, read-only
 
 Reads guide_turn, the persona record and the persona grants. Prints volume and
 quality by surface (landed, rated, liked, latency, model), the version history
-with who wrote and promoted each one, the active helper/guardian grants, and a
-drift line for a surface whose ratings fell. Writes nothing.
+with who wrote and promoted each one, the active helper/guardian grants, a
+drift line for a surface whose ratings fell, and a report-only scan for
+dependency phrases in the persona's own answers. Writes nothing.
 USAGE
 		return 0;
 	}

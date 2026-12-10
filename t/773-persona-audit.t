@@ -75,6 +75,24 @@ is(scalar @{ $report->{'promotions'} }, 2, 'both promoted versions are listed');
 is(scalar @{ $report->{'versions'} }, 2, 'every version is listed');
 is(scalar @{ $report->{'grants'} }, 1, 'a revoked grant is not reported as active');
 is($report->{'grants'}[0]{'role'}, 'helper', 'the active grant keeps its role');
+is($report->{'neediness'}{'hits'}, 0, 'the report carries a clean neediness scan');
+
+# The neediness scan: a report-only look for dependency phrases in the persona's
+# own answers.
+my $needy = persona_audit_neediness([
+	{ surface => 'voice', answer => "I missed you. Please don't go.", timestamp => $now },
+	{ surface => 'guide', answer => 'Here is the answer.' },
+]);
+is($needy->{'hits'}, 1, 'one answer carries a dependency phrase');
+is($needy->{'by_phrase'}{'i missed you'}, 1, 'the phrase is counted');
+is($needy->{'by_phrase'}{"please don't go"}, 1, 'each phrase is counted');
+is(scalar @{ $needy->{'turns'} }, 1, 'the turn is named');
+is($needy->{'turns'}[0]{'surface'}, 'voice', 'the surface is named');
+is_deeply($needy->{'turns'}[0]{'phrases'}, [ 'i missed you', "please don't go" ], 'both phrases are listed');
+
+my $clean = persona_audit_neediness([ { answer => 'The lights are down and the kettle is on.' } ]);
+is($clean->{'hits'}, 0, 'a warm, ordinary answer is not neediness');
+is_deeply(persona_audit_neediness([]), { hits => 0, by_phrase => {}, turns => [] }, 'an empty scan is clean');
 
 # A surface with fewer than three ratings is not called drift.
 my $thin = persona_audit_report(

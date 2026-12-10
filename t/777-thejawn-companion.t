@@ -185,7 +185,7 @@ require "$root/lib/JawnOS/Domain/TheJawnMood.pm";
 	like($block, qr/FIRSTVOICE stays/, 'the first example pair reaches the block');
 	like($block, qr/SECONDVOICE lands/, 'the second example pair now reaches the block too');
 	unlike($block, qr/THIRDVOICE/, 'a third pair stays out of the block (the two-pair bound)');
-	cmp_ok(length($block), '<=', 1100, 'two pairs still fit the cap');
+	cmp_ok(length($block), '<=', 1400, 'two pairs still fit the cap');
 
 	# Long pairs truncate from the end: the second goes, the first stays.
 	# The first pair is short enough to fit beside the default charter; the
@@ -198,7 +198,7 @@ require "$root/lib/JawnOS/Domain/TheJawnMood.pm";
 		],
 	};
 	my $trimmed = subs::the_jawn_block('guide', { persona => $long, relation => 'principal' });
-	cmp_ok(length($trimmed), '<=', 1100, 'long pairs still cap at 1100');
+	cmp_ok(length($trimmed), '<=', 1400, 'long pairs still cap at 1400');
 	like($trimmed, qr/In this voice: "a+/, 'the first pair survives truncation');
 	unlike($trimmed, qr/In this voice: "c+/, 'the second pair is the one truncated away');
 }

@@ -154,6 +154,7 @@ like($tpl, qr/Persona audit/, 'the Sys panel draws the card');
 like($tpl, qr/persona_audit_enabled/, 'the card draws the switch');
 like($tpl, qr/persona_audit_cadence/, 'the card draws the cadence');
 like($tpl, qr/persona_audit_run/, 'the card draws Run audit now');
+like($tpl, qr/neediness/, 'the card shows the neediness scan');
 
 my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
 like($js, qr/\.persona_audit_run/, 'the script posts a run');

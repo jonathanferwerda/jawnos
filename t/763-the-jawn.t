@@ -36,7 +36,7 @@ for my $surface (qw(guide associate voice peer wrist)) {
 	my $block = subs::the_jawn_block($surface, { relation => 'principal' });
 	ok(length $block, "$surface block is non-empty");
 	like($block, qr/Jawn/, "$surface block names Jawn");
-	cmp_ok(length($block), '<=', 1100, "$surface block is at most 1100 characters");
+	cmp_ok(length($block), '<=', 1400, "$surface block is at most 1400 characters");
 }
 
 # The core is everything before the relation line and the register line. It is
@@ -104,7 +104,7 @@ isnt($principal, $unknown, 'the relation changes the block');
 	});
 	local *subs::setting_grabber = sub { return $huge };
 	my $block = subs::the_jawn_block('guide', { relation => 'principal' });
-	cmp_ok(length($block), '<=', 1100, 'a huge settings override still caps at 1100');
+	cmp_ok(length($block), '<=', 1400, 'a huge settings override still caps at 1400');
 	like($block, qr/You are speaking with your principal/,
 		'the relation line survives the hard cap');
 }
