@@ -117,6 +117,63 @@ week's facts derive.
 **One vocabulary.** The body zones, ailments and old-zone aliases live in `Domain::Feel`; the
 controller asks for them at the point of use (`t/738` pins this).
 
+## Who is speaking — findings (2026-12-10)
+
+The house answers "who is talking" for the device the words were spoken into, and does not
+answer it for a shared microphone. The two cases need different work. This is a finding, not a
+settled decision; the privacy rule below has to be settled before any of it is built.
+
+**What is already true.** A watch or deck clip carries `chip_id`; `person_for_device`
+(`lib/JawnOS/Domain/Crest.pm:735`) turns it into the active `people` row. The voice turn writes
+that person into `guide_turn` (`lib/JawnOS/Domain/Ai.pm:2168`) and gives the persona their
+relation (`Ai.pm:2667`, `Domain/TheJawn.pm:268`: principal, household, trusted, guest). The
+conversation window is keyed by the device, not the person (`voice_conversation_for`,
+`Ai.pm:2032`). The browser/Help Guide knows the session's privilege and derives the same
+relation from it (`Controller/manager_help.pm:1150`), but not the person behind the session. A
+kept screened call already resolves the caller through the name row and files their prosody
+under their name (`health_call_prosody`, `health_call_person_from_index`). So device identity is
+built; person identity across the browser and the room is not.
+
+**Why prosody is not enough.** `voice_prosody` keeps RMS, peak, zero-crossing rate, F0, speaking
+rate and voiced ratio, and `health_prosody_log` keeps them per person. They read energy and
+affect well and are not speaker-discriminative: two people with a similar pitch and pace are
+indistinguishable, and the same person changes both with mood and distance. Identification needs
+an embedding trained for it, not a feature we already compute.
+
+**Can we? Yes, and the dependency is already vendored.** `vendor/sherpa-onnx-v2.0.3-linux-x64-shared`
+is the same Apache-2.0 library `jawn-asr` links. Its C API carries
+`SherpaOnnxSpeakerEmbeddingExtractor*` (one vector per clip, cosine-compared to a profile) and
+`SherpaOnnxOfflineSpeakerDiarization*` (segments a multi-speaker clip), and the vendor tree ships
+`sherpa-onnx-offline-speaker-identification` and `sherpa-onnx-offline-speaker-diarization`. A
+`jawn-speaker` binary in `engine/` behind the existing `sherpa` feature would follow `jawn-asr`
+exactly: separate process, model as an argument, absent from the default build. The model is a
+download-and-stage (tens of MB; the WeSpeaker and 3D-Speaker families are the candidates, and the
+licence is reviewed in `docs/THIRD-PARTY.md` before adoption), not a new runtime.
+
+**The smallest first slice is not the model.** Unify the voice conversation key on the person
+when `person_for_device` knows one, so a person's watch and phone share one thread, and pass the
+session person — not only the privilege — into the browser Guide's prompt. That makes the house
+address the right person with no new dependency.
+
+**Then enrollment, then identification.** The labelled turns already exist: watch and deck clips
+are attributed by device, dictated keyboard clips by the session's paired device, kept calls by
+the caller index. Each such turn could compute an embedding at ingest and bank a bounded,
+per-person, per-mic profile; a shared mic then compares an utterance's embedding (cosine over a
+threshold) and names the person. Diarization is the later step for a clip with several voices: it
+labels local speakers, which then match the same profiles.
+
+**What must be true before it is built.**
+
+- **Never authentication.** A voice can be recorded. A match may choose a name for the reply, the
+  persona relation and the Health attribution; it may not raise privilege, unlock, or satisfy a
+  confirmation. The policy gate stays the door.
+- **Opt-in, sealed, audio never kept.** A profile is a biometric template. It is written only with
+  the person's yes, stored behind the house key and the private gate, and deletable per person;
+  the clip is still dropped after transcription, as it is today.
+- **Per-microphone profiles.** A watch's close mic and a room mic are different channels, and the
+  cross-channel equal-error rate is the real risk. Enrol and match on the same channel, and
+  measure on the house's own clips before trusting a threshold.
+
 ## Reading the person from the work — the IDE and coding agent (first slice built)
 
 Today the person's mood has several inputs: the words typed into Health, the acoustic half of the

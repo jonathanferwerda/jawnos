@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5164 - affect: record the who-is-speaking findings
 - v0.1.5163 - thejawn: key the companion switch and size to the signatorial
 - v0.1.5162 - start menu: give Pen and LoRa their icons
 - v0.1.5161 - thejawn: per-device companion settings and no acting in a background window
