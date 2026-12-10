@@ -492,6 +492,31 @@ function jawnosShellWorkspaceSet(id) {
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
 }
 
+// A new desk inherits the places of the bars on the desk in front: an edge,
+// its anchor, or a floating box, and the same size. Only the ids are new and
+// the primary flag is left behind, so the page's own pair stays the one every
+// other bar is copied from.
+function jawnosShellWorkspaceCloneBars(source) {
+	var bars = [];
+	$.each((source && source.bars) || [], function (i, bar) {
+		if (!bar || (bar.kind != 'taskbar' && bar.kind != 'dock')) { return; }
+		var copy = {
+			id: jawnosShellNewId(bar.kind),
+			kind: bar.kind,
+			mode: bar.mode == 'floating' ? 'floating' : 'edge',
+			edge: bar.edge || 'bottom'
+		};
+		if (bar.kind == 'dock') { copy.align = bar.align || 'center'; }
+		if (copy.mode == 'floating') {
+			$.each(['x', 'y', 'w', 'h'], function (k, key) {
+				if (typeof bar[key] == 'number') { copy[key] = bar[key]; }
+			});
+		}
+		bars.push(copy);
+	});
+	return bars;
+}
+
 // Add a desk. `kind` names the source a later layer will fill: a local desk, a
 // room recalled from the console, or a peer's Manager. `extra` carries its name
 // and its room/peer record. The cap is shared by the widget, the menu and this
@@ -504,7 +529,7 @@ function jawnosShellWorkspaceAdd(kind, extra) {
 		id: 'ws-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6),
 		name: 'Workspace ' + n,
 		kind: kind || 'local',
-		bars: []
+		bars: jawnosShellWorkspaceCloneBars(jawnosShellActiveWorkspace())
 	};
 	if (extra) {
 		if (extra.name) { ws.name = extra.name; }
@@ -512,13 +537,17 @@ function jawnosShellWorkspaceAdd(kind, extra) {
 		if (extra.room) { ws.room = extra.room; }
 		if (extra.peer) { ws.peer = extra.peer; }
 	}
-	ws.bars.push({ id: jawnosShellNewId('taskbar'), kind: 'taskbar', mode: 'edge', edge: 'bottom' });
-	ws.bars.push({
-		id: jawnosShellNewId('dock'), kind: 'dock', mode: 'floating',
-		x: Math.max(8, ($(window).width() - 360) / 2),
-		y: Math.max(8, $(window).height() - 180),
-		w: 360, h: 120
-	});
+	// A source desk always carries the page's pair, but a hand-set layout can
+	// leave one bare; keep a way to open an app on the new desk in that case.
+	if (!ws.bars.length) {
+		ws.bars.push({ id: jawnosShellNewId('taskbar'), kind: 'taskbar', mode: 'edge', edge: 'bottom' });
+		ws.bars.push({
+			id: jawnosShellNewId('dock'), kind: 'dock', mode: 'floating',
+			x: Math.max(8, ($(window).width() - 360) / 2),
+			y: Math.max(8, $(window).height() - 180),
+			w: 360, h: 120
+		});
+	}
 	layout.workspaces.push(ws);
 	layout.active = ws.id;
 	jawnosShellSave();
@@ -544,6 +573,16 @@ function jawnosShellWorkspaceRemove(id) {
 	$('.wind').each(function () {
 		var win = $(this);
 		if (win.attr('workspace') == going.id) { win.attr('workspace', keep); }
+		// A window shown on several desks drops only this one; one with no desk
+		// left falls back to the first. The primary follows the set.
+		var ids = (typeof jawnosWorkspaceWindowIds == 'function') ? jawnosWorkspaceWindowIds(win) : null;
+		if (ids && $.inArray(going.id, ids) >= 0) {
+			ids = $.grep(ids, function (other) { return other != going.id; });
+			if (!ids.length) { ids = [keep]; }
+			if ($.inArray(win.attr('workspace'), ids) < 0) { win.attr('workspace', ids[0]); }
+			if (ids.length > 1) { win.attr('workspaces', ids.join(' ')); }
+			else { win.removeAttr('workspaces'); }
+		}
 	});
 	layout.workspaces.splice(at, 1);
 	if (layout.active == id) { layout.active = keep; }

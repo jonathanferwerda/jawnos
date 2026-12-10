@@ -47,7 +47,13 @@ function windowSaver(skip_act) {
 			special_configuration = 1;
 		}
 
-		storage[app] = {
+		// A window is saved under its app, unless it is one of several of that app
+		// (a Terminal session, a second Folders window): then its own instance keeps
+		// the records apart, so every desk's windows can come back on a reload.
+		var instance = $(v).attr('data-terminal-id') || $(v).attr('data-window-id') || '';
+		var storage_key = instance ? (app + '|' + instance) : app;
+		var shown_on = (typeof jawnosWorkspaceWindowIds == 'function') ? jawnosWorkspaceWindowIds($(v)) : null;
+		storage[storage_key] = {
 			type: 'window',
 			visible: visible,
 			// a launcher app that filled the glass: a restore must put it back in
@@ -78,10 +84,13 @@ function windowSaver(skip_act) {
 			stack_at: $(v).attr('stack_at'),
 			free: $(v).attr('free'),
 			terminal_id: $(v).attr('data-terminal-id') || '',
+			window_id: $(v).attr('data-window-id') || '',
 			browser_tab_id: bti,
-			// the desk the window belongs to, and the state its own minimise left
-			// it in; the switcher reads both back when the desk returns
+			// the desk the window belongs to, the state its own minimise left it in,
+			// and every desk that shows the same window (a set of ids; empty unless
+			// the person put it on more than one desk)
 			workspace: (typeof jawnosWorkspaceActiveId == 'function') ? ($(v).attr('workspace') || jawnosWorkspaceActiveId()) : ($(v).attr('workspace') || ''),
+			workspaces: (shown_on && shown_on.length > 1) ? shown_on.join(' ') : '',
 			ws_visible: $(v).hasClass('jawnos_ws_away') ? ($(v).attr('ws_visible') || 'no') : ($(v).is(':visible') ? 'yes' : 'no'),
 			// always-on-top is a window's own state, not a place: a reload brings it
 			// back above the ordinary windows instead of letting the saved z decide
@@ -181,8 +190,20 @@ function windowRetriever(saved) {
 	// window with no slot (pinned, or saved by a build before slots) keeps its
 	// stored order.
 	var restoring = [];
+	// An app saved under instance keys (a Terminal session, a Folders window) may
+	// still carry one plain record from a build that saved only the last of them;
+	// drop that record rather than restore a duplicate of a window already coming.
+	var instance_apps = {};
 	$.each(storage, function(i,v) {
-		if (v.type == 'window') { restoring.push({ app: i, v: v }); }
+		if (v.type == 'window' && String(i).indexOf('|') >= 0) { instance_apps[v.app || String(i).split('|')[0]] = true; }
+	});
+	$.each(storage, function(i,v) {
+		if (v.type != 'window') { return; }
+		var key = String(i);
+		if (key.indexOf('|') < 0 && instance_apps[key]) { return; }
+		// A record saved under an instance key names its app itself; a plain one
+		// is keyed by the app. Either way the app, not the key, opens the window.
+		restoring.push({ app: v.app || key.split('|')[0], v: v });
 	});
 	restoring.sort(function(a, b) {
 		var sa = String(a.v.stack || '0');
@@ -209,11 +230,16 @@ function windowRetriever(saved) {
 	if (windowPhoneChecker()) {
 		var saved = {};
 		$.each(storage, function(i,v) {
-			if (v.type == 'window') { saved[i] = { z: v.zindex, h: v.height, w: v.width }; }
+			if (v.type == 'window') {
+				saved[i] = { app: v.app || String(i).split('|')[0], terminal_id: v.terminal_id || '',
+					window_id: v.window_id || '', z: v.zindex, h: v.height, w: v.width };
+			}
 		});
 		setTimeout(function() {
-			$.each(saved, function(app, s) {
-				var w = $('.wind[app="' + app + '"]');
+			$.each(saved, function(key, s) {
+				var w = s.terminal_id ? $('.wind[data-terminal-id="' + s.terminal_id + '"]')
+					: s.window_id ? $('.wind[data-window-id="' + s.window_id + '"]')
+					: $('.wind[app="' + s.app + '"]');
 				if (!w.length) { return; }
 				if (s.z) { w.css('z-index', s.z); }
 				if (s.h) { w.css('height', s.h); }
@@ -227,12 +253,14 @@ function windowRetriever(saved) {
 }
 
 function appWindowLoader(i,v) {
+	if (v && v.app) { i = v.app; }
 	if (!i) {
 		return;
 	}
 	var json_storage = storage || sessionStorage.getItem('window_storage');
 	var storage = JSON.parse(json_storage) ? JSON.parse(json_storage) : {};
 	if (!v) { v = storage[i] };
+	if (!v) { return; }
 	appWindowOpener(i, jawnosWindowTimestamp(), v);
 }
 
@@ -282,20 +310,25 @@ function appWindowOpenerNow(i,timestamp,v) {
 	// A press on an app that is open on another desk goes to that desk; a
 	// restore must not, or every saved window would move the desk in turn.
 	// Terminal, Folders and Now open another window of their own on this desk;
-	// a single-window app that is open elsewhere takes the person there.
+	// a single-window app that is open elsewhere takes the person there - unless
+	// the same window is already shown on this desk too.
 	var multi = (i == 'terminal' || i == 'folders' || i == 'now');
 	if (!multi && (!v || v.type != 'window') && typeof jawnosWorkspaceActiveId == 'function') {
 		var elsewhere = $('.wind').filter(function() { return $(this).attr('app') === i; }).first();
 		var here = jawnosWorkspaceActiveId();
 		var there = elsewhere.length ? (elsewhere.attr('workspace') || '') : '';
-		if (there && there != here && typeof jawnosShellWorkspaceSet == 'function') { jawnosShellWorkspaceSet(there); }
+		var already_here = elsewhere.length && (typeof jawnosWorkspaceWindowOn == 'function')
+			? jawnosWorkspaceWindowOn(elsewhere, here) : (there == here);
+		if (there && !already_here && typeof jawnosShellWorkspaceSet == 'function') { jawnosShellWorkspaceSet(there); }
 	}
 	// a restore carries the pile and slot (or the fact that it had been dragged
 	// out of the tile) it held in the last session; hand it to windowReorganizer,
 	// which runs while the rendered window is being appended. A fresh open carries
-	// neither and joins the default pile.
-	if (v.tile !== undefined || v.stack !== undefined || v.free == 1) { windowTiledRestore[i] = v; }
-	else { delete windowTiledRestore[i]; }
+	// neither and joins the default pile. One of several windows of an app waits
+	// under its own instance, so two Terminal sessions do not take each other's.
+	var restore_key = (typeof jawnosWindowRestoreKey == 'function') ? jawnosWindowRestoreKey(i, v) : i;
+	if (v.tile !== undefined || v.stack !== undefined || v.free == 1) { windowTiledRestore[restore_key] = v; }
+	else { delete windowTiledRestore[restore_key]; }
 	// Every window the guide opens is one it may want to look over: if the app's
 	// name does not match its part of speech, the guide sets the right one. The
 	// server marks what it has seen, so this is a no-op after the first time and
@@ -510,7 +543,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 					}
 					windowFit(window);
 					if (v.ontop && typeof jawnosWindowAlwaysOnTopSet == 'function') { jawnosWindowAlwaysOnTopSet(window, true); }
-					delete windowTiledRestore[i];
+					delete windowTiledRestore[restore_key];
 
 				},
 				error: function(e) {
@@ -548,7 +581,7 @@ function appWindowOpenerNow(i,timestamp,v) {
 				}
 				windowFit(window);
 				if (v.ontop && typeof jawnosWindowAlwaysOnTopSet == 'function') { jawnosWindowAlwaysOnTopSet(window, true); }
-				delete windowTiledRestore[i];
+				delete windowTiledRestore[restore_key];
 
 				if (refresh_jopen) {
 					windowjOpener(window, { jopen: refresh_jopen, scrollTop: v.scrollTop });

@@ -1,4 +1,4 @@
-# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/01_storage.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl
+# tests-for: public/js/manager/shell_layout.js public/js/manager/shell_workspaces.js public/js/manager/taskbar.js public/js/manager/taskbar_edit.js public/js/manager/taskbar_edit/01_window_events.js public/js/manager/keyboard.js public/js/manager/windows.js public/js/manager/windows/00_store.js public/js/manager/windows/01_storage.js public/js/manager/windows/03_stack.js public/css/manager.css templates/manager.html.ep templates/pseudonyms.html.ep templates/layouts/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm lib/JawnOS/Routes/manager_misc13.pm lib/JawnOS/Controller/manager_misc13.pm public/icons/workspaces.svg perl/help/topics_features.pl
 # suite: slots 2
 # covers:    More than one workspace, taskbar and dock. A bar added in edit mode
 #            takes the next free edge; every bar can be dragged by the grip on
@@ -133,6 +133,8 @@ like($taskbar, qr/jawnosBars\.dock == 'floating'/, 'a floating dock reserves no 
 # --- each workspace owns its windows and its piles --------------------------
 my $windows = read_file("$root/public/js/manager/windows.js");
 my $storage = read_file("$root/public/js/manager/windows/01_storage.js");
+my $store = read_file("$root/public/js/manager/windows/00_store.js");
+my $stack = read_file("$root/public/js/manager/windows/03_stack.js");
 my $space = read_file("$root/public/js/manager/shell_workspaces.js");
 like($space, qr/function jawnosWorkspaceApplyWindows/, 'switching lays out the windows of the desk it reaches');
 like($space, qr/function jawnosWorkspaceWindowApplyOne/, 'a window is laid back on its desk');
@@ -150,6 +152,31 @@ like($space, qr/function jawnosWorkspaceWindowRestore/, 'a restored window takes
 like($storage, qr/jawnosWorkspaceWindowRestore\(window, v\)/, 'and the openers call it');
 like($storage, qr/function windowRetriever\(saved\)/, 'a room can hand its own windows to the retriever');
 like($dock, qr/jawnosWorkspaceWindowHere/, 'the dock lists only this desk\'s windows');
+
+# --- a new desk keeps the bar places, and a window can stand on several desks
+like($shell, qr/function jawnosShellWorkspaceCloneBars\(source\)/, 'a new desk clones the bars of the desk in front');
+like($shell, qr/bars: jawnosShellWorkspaceCloneBars\(jawnosShellActiveWorkspace\(\)\)/, 'so its taskbars and docks open where they were');
+like($shell, qr/mode: bar\.mode == 'floating' \? 'floating' : 'edge'/, 'an edge stays an edge');
+like($shell, qr/copy\.align = bar\.align \|\| 'center'/, 'a dock keeps its anchor');
+like($shell, qr/typeof bar\[key\] == 'number'/, 'a floating box keeps its place and size');
+like($space, qr/function jawnosWorkspaceWindowIds\(win\)/, 'a window reads back the desks that show it');
+like($space, qr/function jawnosWorkspaceWindowOn\(win, id\)/, 'where it stands is a membership, not one id');
+like($space, qr/jawnosWorkspaceWindowOn\(win, jawnosWorkspaceActiveId\(\)\)/, 'the desk in front asks the same');
+like($space, qr/function jawnosWorkspaceWindowShow\(win, id, on\)/, 'the window menu can add or drop a desk');
+like($space, qr/windowTiledLeave\(win, true\)/, 'a window on several desks floats free of their piles');
+like($space, qr/removeAttr\('workspaces'\)/, 'moving it to a desktop leaves that one only');
+like($events, qr/act="win_ws_show"/, 'the window menu offers Show on desktops');
+like($events, qr/jawnosWorkspaceWindowOn\(wind, desk\)/, 'each desk is ticked where the window shows');
+like($storage, qr/workspaces: \(shown_on && shown_on\.length > 1\)/, 'the saved record keeps the set of desks');
+like($storage, qr/var storage_key = instance \? \(app \+ '\|' \+ instance\) : app;/, 'several windows of one app are saved apart');
+like($storage, qr/window_id: \$\(v\)\.attr\('data-window-id'\)/, 'with the instance that names it');
+like($windows, qr/function jawnosWindowRestoreKey\(app, v\)/, 'a restore record waits under its instance too');
+like($windows, qr/windowTiledRestore\[restore_key\]/, 'the tiler consumes the same key');
+like($storage, qr/restore_key = \(typeof jawnosWindowRestoreKey/, 'a restored window hands its record under that key');
+like($storage, qr/instance_apps\[key\]/, 'a plain record left by an older build is not restored twice');
+like($stack, qr/delete open_windows\[app \+ '\|' \+ instance\]/, 'closing one of several windows drops its own record');
+like($store, qr/jawnosWindowRestoreKey\(app, v\)/, 'the stored shell is found under the instance key too');
+like($shell, qr/jawnosWorkspaceWindowIds\(win\)/, 'removing a desk drops it from a window set');
 
 # --- the switcher widget ----------------------------------------------------
 like($edit, qr/workspaces: \{ hint: 'Workspaces'/, 'Workspaces is a taskbar widget');

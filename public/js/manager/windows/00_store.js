@@ -737,7 +737,10 @@ function jawnosWindowsShellRestore(app, timestamp, v) {
 	// path a window takes, not just how fast it paints.
 	var saved = {};
 	try { saved = JSON.parse(sessionStorage.getItem('window_storage') || '{}') || {}; } catch (e) { saved = {}; }
-	if (!saved || !saved[app]) { return false; }
+	// A Terminal session or Folders window is saved under its instance key, not
+	// its app name; either record means the desk did save this window.
+	var saved_key = (typeof jawnosWindowRestoreKey == 'function') ? jawnosWindowRestoreKey(app, v) : app;
+	if (!saved || (!saved[saved_key] && !saved[app])) { return false; }
 	var identity = jawnosWindowsIdentity(app, v);
 	if (jawnosWindowsHasWindow(identity)) { return false; }
 	jawnosWindowsGet(identity).then(function (row) {

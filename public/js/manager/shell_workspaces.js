@@ -41,6 +41,21 @@ function jawnosWorkspaceWindowStack(win) {
 	return jawnosWorkspaceStackDefault($(win).attr('workspace') || jawnosWorkspaceActiveId());
 }
 
+// A window may be shown on more than one desk. The set rides in `workspaces`
+// (space-separated ids); `workspace` stays the primary - the desk whose pile it
+// joins - so a window with no set is on its one desk only.
+function jawnosWorkspaceIdsFrom(raw) {
+	if (!raw) { return null; }
+	var ids = $.isArray(raw) ? raw.slice() : String(raw).split(/[\s,]+/);
+	ids = $.grep(ids, function (id) { return !!id; });
+	return ids.length ? ids : null;
+}
+
+function jawnosWorkspaceWindowIds(win) {
+	win = (win && win.jquery) ? win : $(win);
+	return jawnosWorkspaceIdsFrom(win.attr('workspaces'));
+}
+
 // A window carries the desk it was opened on. The stored record is the truth
 // for a restored window; a fresh one belongs to the desk in front.
 function jawnosWorkspaceWindowTag(win, id) {
@@ -58,6 +73,15 @@ function jawnosWorkspaceWindowTag(win, id) {
 	return id;
 }
 
+// The saved record for a window being restored. A Terminal session or a Folders
+// window is one of several of its app and was saved under its own instance;
+// every other app has one record under its name.
+function jawnosWorkspaceStoredRecord(all, win) {
+	var app = win.attr('app') || '';
+	var instance = win.attr('data-terminal-id') || win.attr('data-window-id') || '';
+	return (instance ? all[app + '|' + instance] : null) || all[app] || {};
+}
+
 // Read the saved record for a window that is being restored. A window opened
 // for the first time has none and takes the desk in front; a saved one carries
 // its desk and its pile, including a legacy main-desk stack that has to be
@@ -68,10 +92,13 @@ function jawnosWorkspaceWindowNew(win) {
 	var stored = {};
 	try {
 		var all = JSON.parse(sessionStorage.getItem('window_storage') || '{}') || {};
-		stored = all[win.attr('app') || ''] || {};
+		stored = jawnosWorkspaceStoredRecord(all, win);
 	}
 	catch (e) { stored = {}; }
+	var set = jawnosWorkspaceIdsFrom(stored.workspaces);
 	var id = stored.workspace || jawnosWorkspaceActiveId();
+	// A restored set is the truth: the primary is one of its desks.
+	if (set && $.inArray(String(id), set) < 0) { id = set[0]; }
 	if (stored.stack !== undefined && stored.stack !== null && stored.stack !== ''
 		&& String(stored.stack) != windowTiledDefaultStack) {
 		win.attr('stack', String(stored.stack));
@@ -80,6 +107,7 @@ function jawnosWorkspaceWindowNew(win) {
 		win.attr('stack', jawnosWorkspaceStackDefault(id));
 	}
 	jawnosWorkspaceWindowTag(win, id);
+	if (set) { win.attr('workspaces', set.join(' ')); }
 	if (stored.ws_visible == 'yes' || stored.ws_visible == 'no') {
 		win.attr('ws_visible', stored.ws_visible);
 	}
@@ -92,8 +120,11 @@ function jawnosWorkspaceWindowNew(win) {
 function jawnosWorkspaceWindowRestore(win, v) {
 	win = (win && win.jquery) ? win : $(win);
 	if (!win.length) { return; }
+	var set = jawnosWorkspaceIdsFrom(v && v.workspaces);
 	var id = (v && v.workspace) || win.attr('workspace') || jawnosWorkspaceActiveId();
+	if (set && $.inArray(String(id), set) < 0) { id = set[0]; }
 	win.attr('workspace', id);
+	if (set) { win.attr('workspaces', set.join(' ')); }
 	if (v && (v.ws_visible == 'yes' || v.ws_visible == 'no')) {
 		win.attr('ws_visible', v.ws_visible);
 	}
@@ -110,12 +141,20 @@ function jawnosWorkspaceWindowRestore(win, v) {
 	jawnosWorkspaceWindowApplyOne(win);
 }
 
-// Is this window's desk the one in front? A window with no desk yet belongs to
+// Is this window shown on that desk? A window with a set is on every desk in
+// it; one with a single desk only there. A window with no desk yet belongs to
 // the one in front, which is what a restore of an old record means.
+function jawnosWorkspaceWindowOn(win, id) {
+	win = (win && win.jquery) ? win : $(win);
+	if (!id) { return false; }
+	var ids = jawnosWorkspaceWindowIds(win);
+	if (ids) { return $.inArray(String(id), ids) >= 0; }
+	return (win.attr('workspace') || jawnosWorkspaceActiveId()) == id;
+}
+
 function jawnosWorkspaceWindowHere(win) {
 	win = (win && win.jquery) ? win : $(win);
-	var id = win.attr('workspace') || jawnosWorkspaceActiveId();
-	return id == jawnosWorkspaceActiveId();
+	return jawnosWorkspaceWindowOn(win, jawnosWorkspaceActiveId());
 }
 
 // Put one window in the state its desk and its own minimise say it should be.
@@ -172,7 +211,7 @@ function jawnosWorkspaceWindowMove(win, target) {
 		|| (typeof windowPlaceIsLocked == 'function' && windowPlaceIsLocked(win));
 	// Close the slot it held on the desk it is leaving.
 	if (typeof windowTiledLeave == 'function') { windowTiledLeave(win, free); }
-	win.attr('workspace', to.id).attr('ws_visible', state);
+	win.attr('workspace', to.id).removeAttr('workspaces').attr('ws_visible', state);
 	win.removeAttr('tile').removeAttr('stack_at');
 	if (keep) {
 		win.removeAttr('stack');
@@ -189,6 +228,38 @@ function jawnosWorkspaceWindowMove(win, target) {
 	// It is on the other desk now, and waits there in the state it had.
 	win.addClass('jawnos_ws_away').hide();
 	if (typeof jawnosWorkspaceApplyWindows == 'function') { jawnosWorkspaceApplyWindows(); }
+	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
+	if (typeof jawnosDockWindowsRender == 'function') { jawnosDockWindowsRender(); }
+	if (typeof windowSaver == 'function') { windowSaver(); }
+	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+}
+
+// Show or hide a window on one desk. A window about to stand on more than one
+// desk floats free of any single desk's pile, so it keeps the place the person
+// sees; its own minimise still decides whether it shows. A window is never left
+// with no desk at all.
+function jawnosWorkspaceWindowShow(win, id, on) {
+	win = (win && win.jquery) ? win : $(win);
+	if (!win.length || !id) { return; }
+	id = String(id);
+	var ids = jawnosWorkspaceWindowIds(win);
+	if (!ids) { ids = [String(win.attr('workspace') || jawnosWorkspaceActiveId())]; }
+	if (on) {
+		if ($.inArray(id, ids) < 0) { ids.push(id); }
+	}
+	else {
+		ids = $.grep(ids, function (other) { return other != id; });
+	}
+	if (!ids.length) { return; }
+	if ($.inArray(String(win.attr('workspace')), ids) < 0) { win.attr('workspace', ids[0]); }
+	if (ids.length > 1) {
+		if (win.attr('free') != '1' && typeof windowTiledLeave == 'function') { windowTiledLeave(win, true); }
+		win.attr('workspaces', ids.join(' '));
+	}
+	else {
+		win.removeAttr('workspaces');
+	}
+	jawnosWorkspaceWindowApplyOne(win);
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	if (typeof jawnosDockWindowsRender == 'function') { jawnosDockWindowsRender(); }
 	if (typeof windowSaver == 'function') { windowSaver(); }

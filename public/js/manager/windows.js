@@ -524,6 +524,14 @@ function windowMaker(response, fragment) {
 
 
 					var view = JSON.parse(window_saver) || {};
+					// A Terminal session or Folders window is saved under its own
+					// instance, not its app name; the record for this one decides
+					// whether its contents were showing.
+					var view_record = view[window_app];
+					if (!view_record) {
+						var view_instance = window_terminal_id || window_instance_id || '';
+						if (view_instance) { view_record = view[window_app + '|' + view_instance]; }
+					}
 					wind_el.find('script').remove();
 					var blci = wind_el.find('.budget_current_information');
 					if (app_attr == 'video' || app_attr == 'screen' || app_attr == 'camera') {
@@ -540,7 +548,7 @@ function windowMaker(response, fragment) {
 					if (new_v.attr('pre_dimensioned') != 1) {
 					//	new_v.css({ 'top': view[window_app].top, 'left': (view[window_app].left), 'height': view[window_app].height, 'width': view[window_app].width});
 					}
-					if (view[window_app].wc == false) {
+					if (view_record && view_record.wc == false) {
 						$('#window_contents_' + timestamp).hide();
 					}
 					// Reopening the app brings it to the top; a background refresh
@@ -928,6 +936,15 @@ function windowTiledIdentity(el) {
 	var instance = node.attr('data-terminal-id') || node.attr('data-window-id')
 		|| (associate ? (node.attr('conversation') || 'assistant') : '');
 	return app + '|' + instance;
+}
+
+// The key a restore record waits under until its window is laid into a pile.
+// The app alone for a single-window app; app plus the instance for one of
+// several (a Terminal session, a Folders window), so two of them do not take
+// each other's saved place. The window itself computes the same key.
+function jawnosWindowRestoreKey(app, v) {
+	var instance = (v && (v.terminal_id || v.window_id)) || '';
+	return instance ? (String(app) + '|' + String(instance)) : String(app);
 }
 
 // A window that joins a pile takes the size a fresh window opens at. The two
@@ -1852,8 +1869,11 @@ function windowReorganizer(window_id) {
 		// reload (or the fact that it had been dragged out of the tile); a fresh
 		// press brings the slot reserved when it was pressed
 		var window_stamp = String(window_id).replace(/^window_/, '');
-		var restored = windowTiledRestore[window_app];
-		delete windowTiledRestore[window_app];
+		var restore_key = (typeof jawnosWindowRestoreKey == 'function')
+			? jawnosWindowRestoreKey(window_app, { terminal_id: win.attr('data-terminal-id') || '', window_id: win.attr('data-window-id') || '' })
+			: window_app;
+		var restored = windowTiledRestore[restore_key];
+		delete windowTiledRestore[restore_key];
 		var pending = windowTiledPending[window_stamp];
 		if (!pending) {
 			// some bespoke openers render with a timestamp of their own, not the one

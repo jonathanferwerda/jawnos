@@ -38,7 +38,10 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 			if (multi) { return true; }
 			var clash = false;
 			$('.wind').each(function () {
-				if ($(this).attr('app') == app && $(this).attr('workspace') == ws.id) { clash = true; }
+				var other = $(this);
+				var on_desk = (typeof jawnosWorkspaceWindowOn == 'function')
+					? jawnosWorkspaceWindowOn(other, ws.id) : (other.attr('workspace') == ws.id);
+				if (other.attr('app') == app && on_desk) { clash = true; }
 			});
 			return !clash;
 		});
@@ -53,6 +56,26 @@ function jawnosWindowContextBuild(app, timestamp, win) {
 				context.append($('<div class="taskbar_context_selection" act="win_ws"></div>')
 					.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
 					.append($('<span></span>').text(name)));
+			});
+		}
+	}
+	// One window can be shown on several desks, not only moved to one: a row per
+	// local or saved desk, checked where the window already shows. A peer desk
+	// runs another Manager and never holds this desk's window.
+	if (app != 'dialog' && win.length && typeof jawnosShellLayout == 'function') {
+		var desks = $.grep(jawnosShellLayout().workspaces || [], function (ws) {
+			return ws && ws.kind != 'peer';
+		});
+		if (desks.length > 1) {
+			context.append($('<div class="taskbar_context_label"></div>').text(jawnosT('Show on desktops')));
+			$.each(desks, function (i, ws) {
+				var on = (typeof jawnosWorkspaceWindowOn == 'function') ? jawnosWorkspaceWindowOn(win, ws.id) : false;
+				var name = ws.name || jawnosT('Workspace');
+				if (ws.kind == 'room') { name += ' — ' + jawnosT('Saved'); }
+				context.append($('<div class="taskbar_context_selection" act="win_ws_show"></div>')
+					.attr('app', app).attr('ws', ws.id).attr('timestamp', stamp)
+					.append($('<span></span>').text(name))
+					.append('<span class="taskbar_context_check">' + selected(on) + '</span>'));
 			});
 		}
 	}
@@ -312,6 +335,21 @@ $(document).on('click', '.taskbar_context_selection', function () {
 			jawnosWorkspaceWindowMove(wind, $(this).attr('ws'));
 		}
 		jawnosTaskbarContextClose();
+	}
+	else if (act == 'win_ws_show') {
+		// Add or drop one desk from the window's set, and leave the menu open so
+		// the person can pick more than one. The tick follows what really stuck:
+		// a window is never left with no desk at all.
+		var wts = $(this).attr('timestamp') || '';
+		var wapp = $(this).attr('app') || '';
+		var wind = ctx_win.length ? ctx_win : (wts ? $('#window_' + wts) : $('.wind[app="' + wapp + '"]').first());
+		if (wind.length && typeof jawnosWorkspaceWindowShow == 'function') {
+			var desk = $(this).attr('ws');
+			var on = !(typeof jawnosWorkspaceWindowOn == 'function' && jawnosWorkspaceWindowOn(wind, desk));
+			jawnosWorkspaceWindowShow(wind, desk, on);
+			var shown = (typeof jawnosWorkspaceWindowOn == 'function') ? jawnosWorkspaceWindowOn(wind, desk) : on;
+			$(this).find('.taskbar_context_check').text(shown ? '✓' : '');
+		}
 	}
 });
 
