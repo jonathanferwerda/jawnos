@@ -51,7 +51,7 @@ my $page = read_file("$root/templates/apps/stage.html.ep");
 like($page, qr/<div id="stage" app="stage">/, 'the page carries the app mount');
 like($page, qr/&subs::ui\('Stage'\)/, 'and the heading');
 like($page, qr/&subs::ui\('Scenes'\)/, 'it lists the stored scenes');
-like($page, qr/&subs::ui\('The first slice'\)/, 'and says this is the first slice');
+unlike($page, qr/The first slice/, 'and no longer calls itself the first slice');
 unlike($page, qr/<script\b/, 'no JavaScript rides the page');
 like($page, qr/class="stage_new_scene"/, 'the page offers a new-scene control');
 like($page, qr/class="stage_scene_run"/, 'a run control on each scene');

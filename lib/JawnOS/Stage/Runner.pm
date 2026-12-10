@@ -12,6 +12,12 @@ package JawnOS::Stage::Runner;
 # Step vocabulary in this slice:
 #
 #   music          the structured named-play relay; a refusal fails the step
+#   mixer          one fader of the house mix: a patch source trim or insert,
+#                  a patch route gain/pan, a house channel volume/mute, or an
+#                  app level, written through the same routes the Sound app
+#                  uses (the engine's patch params, sound_apps_set). A running
+#                  engine's refusal is a named skip, never an applied change;
+#                  a step that names no such target fails with its reason.
 #   mode/volume    the resolved values are recorded (applied => 0, skipped => 1
 #                  until a receiver/engine driver exists)
 #   device/ir/pin  handed to JawnOS::Stage::Driver::stage_apply_step when that
@@ -213,6 +219,12 @@ sub _run_step {
 	elsif ($type eq 'mode' || $type eq 'volume') {
 		$result = _mode_step($type, $resolution);
 	}
+	elsif ($type eq 'mixer' && $policy_stop) {
+		$result = _policy_skip_step($type, $resolution);
+	}
+	elsif ($type eq 'mixer') {
+		$result = _mixer_step($c, $resolved_step);
+	}
 	elsif ($type eq 'delay') {
 		$result = _delay_step($resolved_step);
 	}
@@ -265,9 +277,10 @@ sub _mode_step {
 # understood and recorded (with its resolved values), but nothing is applied.
 sub _policy_skip_step {
 	my ($type, $resolution) = @_;
+	my $noun = ($type // '') eq 'mixer' ? 'mixer' : 'device';
 	my $speech = $resolution->{'blocked'}
-		? 'the house is blocking sound, so the device step did not run'
-		: 'a call is holding the sound, so the device step did not run';
+		? "the house is blocking sound, so the $noun step did not run"
+		: "a call is holding the sound, so the $noun step did not run";
 	return {
 		type     => $type,
 		ok       => 1,
@@ -277,6 +290,193 @@ sub _policy_skip_step {
 		deferred => $resolution->{'deferred'} ? 1 : 0,
 		speech   => $speech,
 	};
+}
+
+# One fader of the house mix, in the Sound app's own spelling. A step is
+# { type => 'mixer', target => ..., param => ..., value => ... } plus `index`
+# for a patch source/route or `name` for a channel/app:
+#
+#   patch_source   name/gain/mute/<insert>.<control> through the engine
+#   patch_route    gain/pan through the engine (target `route` is accepted)
+#   channel        volume/mute of a house channel through sound_apps_set
+#   app            level/volume of one app through sound_apps_set
+#
+# The engine is the authority on the patch: a refusal (no engine running, a
+# muted route, an insert the source did not arm) is a named skip with ok => 1,
+# exactly the DSP driver's contract, so a scene recorded for a house whose
+# engine is off reports what did not happen instead of failing every later
+# step. A step that names no such target, channel or app fails: that is the
+# scene's own mistake, and the run must say so.
+sub _mixer_step {
+	my ($c, $step) = @_;
+	$step = {} unless ref $step eq 'HASH';
+	my $target = lc _text($step->{'target'});
+	$target = 'patch_route' if $target eq 'route';
+	my $param = _text($step->{'param'});
+	# A patch source may spell its fader `name` (the route's spelling); a
+	# channel or app step's `name` is the channel or app itself, never a fader.
+	$param = _text($step->{'name'})
+		if !length $param && $target eq 'patch_source';
+	$param = lc $param;
+	my $value = $step->{'value'};
+	my $value_text = _text($value);
+
+	my $fail = sub {
+		my ($error) = @_;
+		return {
+			type    => 'mixer',
+			ok      => 0,
+			applied => 0,
+			skipped => 0,
+			target  => $target,
+			param   => $param,
+			error   => $error,
+			speech  => $error,
+		};
+	};
+	my $skip = sub {
+		my ($error) = @_;
+		return {
+			type    => 'mixer',
+			ok      => 1,
+			applied => 0,
+			skipped => 1,
+			target  => $target,
+			param   => $param,
+			error   => $error,
+			speech  => "$error, so the mixer change was not applied",
+		};
+	};
+
+	if ($target eq 'patch_source' || $target eq 'patch_route') {
+		my $index = _text($step->{'index'} // $step->{'source'} // $step->{'route'});
+		return $fail->('a mixer step for a patch source or route needs its number')
+			unless $index =~ /\A\d+\z/;
+		my $param_ok = $target eq 'patch_source'
+			? ($param eq 'gain' || $param eq 'mute'
+				|| $param =~ /\A[a-z][a-z0-9_]*\.[a-z][a-z0-9_]*\z/)
+			: ($param eq 'gain' || $param eq 'pan');
+		return $fail->($target eq 'patch_source'
+			? 'a patch source fader is named gain, mute or <insert>.<control>'
+			: 'a patch route fader is named gain or pan')
+			unless $param_ok;
+		return $fail->('a mixer value is a finite number')
+			unless _mixer_finite($value_text);
+
+		my $ready = eval { require JawnOS::Audio::Engine; 1 };
+		my $available = $ready
+			&& eval { JawnOS::Audio::Engine::audio_engine_available() ? 1 : 0 };
+		return $skip->('the audio engine is not running on this machine')
+			unless $available;
+
+		my $reply = eval {
+			$target eq 'patch_source'
+				? JawnOS::Audio::Engine::audio_engine_patch_source_param(
+					$index + 0, $param, $value_text + 0)
+				: JawnOS::Audio::Engine::audio_engine_patch_param(
+					$index + 0, $param, $value_text + 0);
+		};
+		if (ref $reply eq 'HASH' && $reply->{'ok'}) {
+			my $what = $target eq 'patch_source'
+				? "patch source $index" : "patch route $index";
+			return {
+				type    => 'mixer',
+				ok      => 1,
+				applied => 1,
+				skipped => 0,
+				target  => $target,
+				index   => $index + 0,
+				param   => $param,
+				value   => $value_text + 0,
+				speech  => "set $what $param to $value_text through the audio engine",
+			};
+		}
+		my $error = (ref $reply eq 'HASH' && length _text($reply->{'error'}))
+			? _text($reply->{'error'})
+			: 'the audio engine refused the fader';
+		return $skip->($error);
+	}
+
+	if ($target eq 'channel' || $target eq 'app') {
+		my $name = _text($step->{'name'} // ($target eq 'channel'
+			? $step->{'channel'} : $step->{'app'}));
+		return $fail->("a mixer step for a $target names no $target")
+			unless length $name;
+		my ($volume, $muted, $level);
+		if ($target eq 'channel') {
+			return $fail->('a house channel fader is named volume or mute')
+				unless $param eq 'volume' || $param eq 'mute';
+			if ($param eq 'volume') {
+				return $fail->('a channel volume is a number from 0 to 100')
+					unless _mixer_finite($value_text)
+						&& $value_text + 0 >= 0 && $value_text + 0 <= 100;
+				$volume = $value_text + 0;
+			}
+			else {
+				$muted = _mixer_onoff($value_text);
+				return $fail->('a channel mute is on or off')
+					unless defined $muted;
+			}
+		}
+		else {
+			return $fail->('an app fader is named level or volume')
+				unless $param eq 'level' || $param eq 'volume';
+			if ($param eq 'level') {
+				return $fail->('an app level needs a value such as quiet')
+					unless length $value_text;
+				$level = lc $value_text;
+			}
+			else {
+				return $fail->('an app volume is a number from 0 to 100')
+					unless _mixer_finite($value_text)
+						&& $value_text + 0 >= 0 && $value_text + 0 <= 100;
+				$volume = $value_text + 0;
+			}
+		}
+
+		my $reply = eval {
+			&subs::sound_apps_set($target, $name, undef, $volume, $muted, $level)
+		};
+		if (ref $reply eq 'HASH' && $reply->{'ok'}) {
+			return {
+				type    => 'mixer',
+				ok      => 1,
+				applied => 1,
+				skipped => 0,
+				target  => $target,
+				name    => $name,
+				param   => $param,
+				value   => $value_text,
+				speech  => $target eq 'channel'
+					? "set the $name channel $param to $value_text through Sound"
+					: "set the $name app $param to $value_text through Sound",
+			};
+		}
+		my $error = (ref $reply eq 'HASH' && length _text($reply->{'error'}))
+			? _text($reply->{'error'})
+			: 'the Sound app did not answer';
+		return $fail->($error);
+	}
+
+	return $fail->("unknown mixer target '$target'"
+		. ' (patch_source, patch_route, channel or app)');
+}
+
+# A finite decimal as the sound routes spell one. The text is already the
+# placeholder-resolved value, so `{volume}` arrives here as its number.
+sub _mixer_finite {
+	my ($value) = @_;
+	return 0 unless defined $value && !ref $value;
+	return "$value" =~ /\A[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?\z/ ? 1 : 0;
+}
+
+# A mute as the routes spell one: 1/0, yes/no, on/off, true/false.
+sub _mixer_onoff {
+	my ($value) = @_;
+	$value = lc _text($value);
+	return 1 if $value =~ /\A(?:1|yes|on|true)\z/;
+	return 0 if $value =~ /\A(?:0|no|off|false)\z/;
+	return undef;
 }
 
 sub _delay_step {

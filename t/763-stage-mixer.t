@@ -60,7 +60,15 @@ like($js, qr/stage_mixer_fader/, 'each strip has a fader');
 like($js, qr/stage_mixer_mute/, 'and a mute where the data has one');
 like($js, qr/stage_mixer_pan/, 'and a pan where the plan has one');
 like($js, qr/stage_mixer_meter/, 'the strip has a meter-ish bar');
-like($js, qr/not a live meter/, 'the bar is labelled as the set level, not a live meter');
+like($js, qr/Live level from the audio engine/, 'a patch strip meter is labelled with the engine\'s live level');
+like($js, qr/function stageMixerApplyLevels\s*\(/, 'a levels applier lights the patch strips from the engine peaks');
+like($js, qr/levels\.sources/, 'from the status levels\' sources');
+like($js, qr/levels\.routes/, 'and its routes');
+like($js, qr/setInterval/, 'on a clock while the pill is open');
+like($js, qr/stage_mixer_scene/, 'the toolbar carries the scene picker that connects scenes to the mixer');
+like($js, qr/stage_mixer_run/, 'and its Run scene button');
+like($js, qr{url:\s*'/manager/stage/run'}, 'which runs the scene through the Stage run route');
+like($js, qr/stageMixerSceneOptions/, 'and the picker refills when the scene list lands');
 like($js, qr/'stage_mixer_number'/, 'the strip carries its number');
 
 # ------------------------------------------------------ the Studio channel

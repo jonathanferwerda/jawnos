@@ -23,6 +23,11 @@ var stageRemoteDeviceId = null;
 var stageRemoteLearnState = null;
 var stageRemoteNotes = '';
 var stageRemoteSearchQuery = '';
+// The heat-pump face's own LCD memory: the setpoint, mode and humidity the
+// last successful presses sent, shown until the device reports its state or
+// the person picks another device or emitter. A real climate handset's
+// display is exactly this: what you set, echoed back.
+var stageRemoteHpEcho = null;
 
 function stageRemoteT(text) {
 	if (typeof stageT === 'function') { return stageT(text); }
@@ -365,10 +370,14 @@ function stageRemoteRender() {
 
 	var endpoints = stageRemoteEndpoints();
 	if (!endpoints.length) {
-		note.text(stageRemoteT('No IR endpoints are attached.'));
-		return;
+		// No emitter yet: the handset still draws (every key disabled, the
+		// screen saying so) with the library under it, so the page reads as
+		// the remote it will become instead of a bare sentence.
+		note.text(stageRemoteT('No IR endpoints are attached. Add a blaster or the watch in Setup, then import or learn its buttons below.'));
 	}
-	note.text(stageRemoteNotes || stageRemoteT('The handset sends through the chosen emitter; the library and the Pico learn into it.'));
+	else {
+		note.text(stageRemoteNotes || stageRemoteT('The handset sends through the chosen emitter; the library and the Pico learn into it.'));
+	}
 
 	container.append(stageRemoteHandset());
 	container.append(stageRemoteLibraryPanel());
@@ -608,6 +617,7 @@ function stageRemoteHandset() {
 		});
 		choose.on('change', function () {
 			stageRemoteDeviceId = String($(this).val() || '');
+			stageRemoteHpEcho = null;
 			stageRemoteRender();
 		});
 		picker.append(choose);
@@ -627,6 +637,7 @@ function stageRemoteHandset() {
 		});
 		select.on('change', function () {
 			stageRemoteTarget = String($(this).val() || '');
+			stageRemoteHpEcho = null;
 			stageRemoteRender();
 		});
 		handset.append(select);
@@ -714,14 +725,26 @@ function stageRemoteSpecKey(spec, stored, target, device) {
 }
 
 // The heat-pump face's little LCD. A device that already carries a state shows
-// its mode and setpoint; otherwise the strip is the idle face, not a reading.
+// its mode and setpoint; a successful Temp, Mode, Fan or Humidity press then
+// echoes on the strip (stageRemoteHpEcho) until the device reports again.
+// With neither, the strip is the idle face, not a reading.
 function stageRemoteDisplay(device) {
 	var state = (device && device.state && typeof device.state === 'object') ? device.state : {};
-	var mode = stageRemoteTrim(state.mode || state.hvac_mode);
-	var temp = stageRemoteTrim(state.temperature);
+	var echo = stageRemoteHpEcho || {};
+	var mode = stageRemoteTrim(echo.mode || state.mode || state.hvac_mode);
+	var temp = echo.temp !== undefined && echo.temp !== null
+		? String(echo.temp)
+		: stageRemoteTrim(state.temperature);
 	if (!temp) { temp = stageRemoteTrim(state.setpoint); }
 	if (!temp) { temp = stageRemoteTrim(state.temp); }
+	var tempNumber = parseFloat(temp);
+	temp = isFinite(tempNumber) ? String(Math.round(tempNumber * 10) / 10) : '';
 	if (temp && !/\u00b0/.test(temp)) { temp += '\u00b0'; }
+	var humidity = echo.humidity !== undefined && echo.humidity !== null
+		? String(echo.humidity)
+		: stageRemoteTrim(state.humidity);
+	var humidityNumber = parseFloat(humidity);
+	humidity = isFinite(humidityNumber) ? (Math.round(humidityNumber) + '%') : '';
 	var strip = $('<div>', { 'class': 'stage_remote_hp_display', 'aria-hidden': 'true' });
 	strip.append($('<span>', {
 		'class': 'stage_remote_hp_display_mode',
@@ -731,12 +754,70 @@ function stageRemoteDisplay(device) {
 		'class': 'stage_remote_hp_display_temp',
 		text: temp || '--\u00b0',
 	}));
+	if (humidity) {
+		strip.append($('<span>', {
+			'class': 'stage_remote_hp_display_hum',
+			text: humidity,
+		}));
+	}
 	return strip;
+}
+
+// After a climate key's send is answered, move the LCD the way the press
+// asked: Temp/Fan up and down by a step, Mode around its cycle. Only a press
+// the server accepted echoes; a refusal leaves the strip as it was.
+function stageRemoteHpPress(name, device) {
+	var canonical = stageRemoteMapKey(name);
+	if (canonical !== 'temp_up' && canonical !== 'temp_down'
+		&& canonical !== 'mode' && canonical !== 'fan'
+		&& canonical !== 'humidity_up' && canonical !== 'humidity_down') {
+		return;
+	}
+	var state = (device && device.state && typeof device.state === 'object') ? device.state : {};
+	var echo = stageRemoteHpEcho || {};
+	var modes = ['Auto', 'Cool', 'Dry', 'Fan', 'Heat'];
+	function shownTemp() {
+		if (echo.temp !== undefined && echo.temp !== null) { return Number(echo.temp); }
+		var raw = parseFloat(state.temperature || state.setpoint || state.temp || '');
+		return isFinite(raw) ? raw : 24;
+	}
+	if (canonical === 'temp_up') { echo.temp = shownTemp() + 1; }
+	else if (canonical === 'temp_down') { echo.temp = shownTemp() - 1; }
+	else if (canonical === 'humidity_up' || canonical === 'humidity_down') {
+		var current = echo.humidity !== undefined && echo.humidity !== null
+			? Number(echo.humidity) : parseFloat(state.humidity || '');
+		if (!isFinite(current)) { current = 50; }
+		echo.humidity = Math.max(0, Math.min(100,
+			current + (canonical === 'humidity_up' ? 5 : -5)));
+	}
+	else if (canonical === 'mode') {
+		var mode = stageRemoteTrim(echo.mode || state.mode || state.hvac_mode || 'Auto');
+		var at = $.inArray(mode, modes);
+		echo.mode = modes[at < 0 ? 1 : (at + 1) % modes.length];
+	}
+	// A Fan press cycles fan speed, which this strip does not show; the key's
+	// own flash is its feedback.
+	if (echo.temp !== undefined && echo.temp !== null) {
+		echo.temp = Math.max(10, Math.min(35, Math.round(echo.temp * 10) / 10));
+	}
+	stageRemoteHpEcho = echo;
+	var strip = $('.stage_remote_hp_display').first();
+	if (strip.length && device) {
+		strip.replaceWith(stageRemoteDisplay(device));
+	}
+}
+
+// The keys a held handset repeats, as a thumb held on Volume or Temp does on
+// a real remote: the continuous keys only, by their canonical (unmapped) name.
+function stageRemoteRepeatable(name) {
+	return /^(Volume|Channel|Temp|Humidity) (Up|Down)$/.test(stageRemoteTrim(name));
 }
 
 // A handset key sends the name its device's `remotes` map gives it, and is
 // disabled until that name is stored on the emitter. No map keeps the
 // canonical name, so an emitter with no device behind it behaves as before.
+// A press sends once; holding a continuous key keeps sending it, the way a
+// thumb held on a real handset does, and releasing the key stops the repeat.
 function stageRemoteKey(label, name, extraClass, stored, target, device) {
 	var sendName = stageRemoteMappedName(device, name);
 	var button = $('<button>', {
@@ -750,7 +831,9 @@ function stageRemoteKey(label, name, extraClass, stored, target, device) {
 		button.prop('disabled', true);
 		button.attr('title', stageRemoteT('Add or learn this button first'));
 	}
-	button.on('click', function () {
+	var repeatTimers = null;
+	var pressedByPointer = false;
+	function pressOnce() {
 		if (!target) {
 			stageRemoteError(stageRemoteT('Choose an emitter in Setup first.'));
 			return;
@@ -758,7 +841,44 @@ function stageRemoteKey(label, name, extraClass, stored, target, device) {
 		stageRemoteFlash(button, false);
 		stageRemoteSend(stageRemoteId(target), sendName, function () {
 			stageRemoteFlash(button, true);
+			stageRemoteHpPress(name, device);
 		});
+	}
+	function stopRepeat() {
+		if (!repeatTimers) { return; }
+		clearTimeout(repeatTimers.delay);
+		clearInterval(repeatTimers.every);
+		repeatTimers = null;
+	}
+	if (has && stageRemoteRepeatable(name)) {
+		button.on('pointerdown', function (event) {
+			if (event.originalEvent && event.originalEvent.button) { return; }
+			pressedByPointer = true;
+			pressOnce();
+			stopRepeat();
+			repeatTimers = {
+				delay: setTimeout(function () {
+					if (!repeatTimers) { return; }
+					repeatTimers.every = setInterval(pressOnce, 160);
+				}, 420),
+				every: null,
+			};
+			event.preventDefault();
+		});
+		button.on('pointerup pointerleave pointercancel', function () {
+			stopRepeat();
+		});
+	}
+	button.on('click', function () {
+		// A pointer press already sent (and repeats while held); the click
+		// that follows it must not send a second time. A keyboard press
+		// arrives as a click with no pointer press, and sends here.
+		if (pressedByPointer) {
+			pressedByPointer = false;
+			stopRepeat();
+			return;
+		}
+		pressOnce();
 	});
 	return button;
 }

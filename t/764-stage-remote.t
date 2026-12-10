@@ -168,6 +168,15 @@ like($js, qr/IR routes are not available yet/, 'a missing route reads as a clear
 like($js, qr/xhr\.status === 404/, 'a 404 is treated as the route being absent');
 like($js, qr/stage_remote_unavailable/, 'the note has its own class');
 
+# ------------------------------------------------------- held keys and the LCD
+like($js, qr/function stageRemoteRepeatable\s*\(/, 'the continuous keys are named for hold-to-repeat');
+like($js, qr/pointerdown/, 'holding a key starts the repeat');
+like($js, qr/setInterval\(pressOnce, 160\)/, 'at a thumb\'s pace');
+like($js, qr/pointerup pointerleave pointercancel/, 'and letting go stops it');
+like($js, qr/stageRemoteHpPress\s*\(/, 'an accepted climate press echoes on the display');
+like($js, qr/stage_remote_hp_display_hum/, 'the humidity reads on the strip too');
+like($js, qr/No IR endpoints are attached/, 'with no emitter the handset still draws, keys disabled');
+
 # ------------------------------------------------------------------ the bundle
 my $core = read_file("$root/lib/JawnOS/Manager/Core1_tables_hooks.pm");
 like($core, qr{/js/manager/stage_remote\.js}, 'the manager bundle loads the Remote script');

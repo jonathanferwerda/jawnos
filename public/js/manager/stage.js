@@ -147,6 +147,9 @@ function stageRenderScenes() {
 		row.append(actions);
 		list.append(row);
 	});
+	// The Mixer pill's scene picker reads the same list; refill it when the
+	// list lands after the mixer was drawn.
+	if (typeof stageMixerSceneOptions === 'function') { stageMixerSceneOptions(); }
 }
 
 function stageRenderDevices() {

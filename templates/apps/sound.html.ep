@@ -78,6 +78,20 @@
 #sound .sound_patch_add { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 #sound .sound_patch_add input[type=text], #sound .sound_patch_add input[type=number] { width: 110px; }
 #sound .sound_patch_save { margin-top: 10px; }
+#sound .sound_patch_graph { margin: 10px 0 14px; padding: 10px 12px; border: 1px solid var(--line); border-radius: calc(var(--jawnos-corner, 12px) * .8); background: var(--panel-2, var(--panel)); }
+#sound .sound_patch_graph_head { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; font-size: 13px; opacity: .85; }
+#sound .sound_patch_graph_head .sound_patch_level { flex: 1 1 auto; width: auto; }
+#sound .sound_patch_graph_cols { display: flex; flex-wrap: wrap; gap: 14px; }
+#sound .sound_patch_graph_col { flex: 1 1 180px; min-width: 0; }
+#sound .sound_patch_graph_col h5 { margin: 0 0 6px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; opacity: .7; }
+#sound .sound_patch_graph_node { display: flex; align-items: center; gap: 8px; padding: 3px 0; }
+#sound .sound_patch_graph_node_name { flex: 1 1 80px; min-width: 0; overflow-wrap: anywhere; }
+#sound .sound_patch_graph_node_facts { font-size: 12px; opacity: .7; }
+#sound .sound_patch_level { flex: 0 0 84px; width: 84px; height: 8px; border: 1px solid var(--line); border-radius: 999px; background: color-mix(in srgb, var(--ink) 10%, transparent); overflow: hidden; display: inline-block; }
+#sound .sound_patch_level_fill { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--runway-good, #2f7d4f), #d6b24a 70%, var(--runway-bad, #b3453f)); }
+#sound .sound_patch_graph_edges { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 10px; }
+#sound .sound_patch_graph_edge { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+#sound .sound_patch_graph_edge .sound_patch_level { flex-basis: 56px; width: 56px; }
 #sound .sound_apps_body > .sound_subsection + .sound_subsection { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 #sound .sound_apps_row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
 #sound .sound_apps_head { flex: 1 1 220px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }

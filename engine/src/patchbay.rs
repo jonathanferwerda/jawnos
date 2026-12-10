@@ -49,7 +49,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use jawn_audio::graph::{mix_mono_into_stereo, Strip};
+use jawn_audio::graph::{mix_mono_into_stereo, peak, Strip};
 use jawn_audio::listen::ListenSink;
 use jawn_audio::mixer::{ParamName, ParamQueue};
 use jawn_audio::monbus::{Consumer, Producer};
@@ -203,6 +203,52 @@ pub struct SourceEffects {
     /// True when the source is muted by a live `patch_source` param.
     pub mute: bool,
     pub inserts: Vec<String>,
+}
+
+/// The peaks the running patch actually rendered, since the last take: one
+/// entry per source, route (in plan order), bus and sink, plus the final
+/// output. A meter reads these and then asks again; the values are the
+/// loudest absolute sample each stage passed, never a fader position, so a
+/// silent source reads 0.0 however high its fader stands.
+#[derive(Clone, Debug, Default)]
+pub struct PatchLevels {
+    pub sources: Vec<f32>,
+    pub routes: Vec<f32>,
+    pub buses: Vec<f32>,
+    pub sinks: Vec<f32>,
+    pub output: f32,
+}
+
+fn level_list(values: &[f32]) -> String {
+    values
+        .iter()
+        .map(|value| {
+            if value.is_finite() {
+                format!("{value:.6}")
+            } else {
+                "0.000000".to_string()
+            }
+        })
+        .collect::<Vec<String>>()
+        .join(",")
+}
+
+impl PatchLevels {
+    /// The JSON fragment `status` splices into its line, under `levels`.
+    pub fn json(&self) -> String {
+        format!(
+            "\"levels\":{{\"sources\":[{}],\"routes\":[{}],\"buses\":[{}],\"sinks\":[{}],\"output\":{:.6}}}",
+            level_list(&self.sources),
+            level_list(&self.routes),
+            level_list(&self.buses),
+            level_list(&self.sinks),
+            if self.output.is_finite() {
+                self.output
+            } else {
+                0.0
+            }
+        )
+    }
 }
 
 /// What a plan compiled into, for `status` and a CLI report.
@@ -416,6 +462,19 @@ pub struct Patchbay {
     /// exactly as the transport's tap follows its source, so the stream hears
     /// what the room hears. `None` for a CLI `--patch`, which has no monitor.
     monitor: Option<Arc<Producer>>,
+    /// Peak levels since the last [`Patchbay::take_levels`], one slot per
+    /// source, route (plan order), bus and sink. The block loop only ever
+    /// raises a slot, so taking them is a clone and a fill with silence.
+    source_levels: Vec<f32>,
+    route_levels: Vec<f32>,
+    bus_levels: Vec<f32>,
+    sink_levels: Vec<f32>,
+    output_level: f32,
+    /// This block's per-source peaks, filled by the source loop and read by
+    /// the route-level pass right after it, before the next block overwrites.
+    block_source_peaks: Vec<f32>,
+    /// This block's per-bus peaks, the same arrangement for the bus sends.
+    block_bus_peaks: Vec<f32>,
 }
 
 /// One WAV writer's attachment to one compiled bus.
@@ -963,6 +1022,7 @@ impl Patchbay {
         let bus_count = buses.len();
         let sink_count = sinks.len();
         let source_count = sources.len();
+        let route_count = strips.len();
         Ok(Patchbay {
             channels: config_channels,
             period: 0,
@@ -997,11 +1057,38 @@ impl Patchbay {
             tap: Arc::new(BusTap::new(bus_count)),
             tap_active: None,
             monitor: None,
+            source_levels: vec![0.0; source_count],
+            route_levels: vec![0.0; route_count],
+            bus_levels: vec![0.0; bus_count],
+            sink_levels: vec![0.0; sink_count],
+            output_level: 0.0,
+            block_source_peaks: vec![0.0; source_count],
+            block_bus_peaks: vec![0.0; bus_count],
         })
     }
 
     pub fn summary(&self) -> &PatchSummary {
         &self.summary
+    }
+
+    /// The peak levels rendered since the last take, resetting every slot to
+    /// silence. `status` takes them once a block, so a meter that polls sees
+    /// roughly an audio block of history, and a meter that polls slowly sees
+    /// the last block rather than a stale maximum.
+    pub fn take_levels(&mut self) -> PatchLevels {
+        let levels = PatchLevels {
+            sources: self.source_levels.clone(),
+            routes: self.route_levels.clone(),
+            buses: self.bus_levels.clone(),
+            sinks: self.sink_levels.clone(),
+            output: self.output_level,
+        };
+        self.source_levels.fill(0.0);
+        self.route_levels.fill(0.0);
+        self.bus_levels.fill(0.0);
+        self.sink_levels.fill(0.0);
+        self.output_level = 0.0;
+        levels
     }
 
     /// Whether the plan declares a `handset` source on this machine. The
@@ -1605,6 +1692,8 @@ impl Patchbay {
         // The mix is the sink sum for *this* block; it must start at silence or
         // a second block accumulates onto the first.
         self.mix[..stereo].fill(0.0);
+        self.block_source_peaks.fill(0.0);
+        self.block_bus_peaks.fill(0.0);
 
         // A PipeWire input has its own stream. Pop it once per block and write
         // it into the plan's channel, so the source loop below reads it exactly
@@ -1665,6 +1754,7 @@ impl Patchbay {
                         .process(&mut self.mono[..frames])
                         .map_err(|error| format!("source {index} inserts: {error:?}"))?;
                 }
+                self.block_source_peaks[index] = peak(&self.mono[..frames]);
                 for route in &source.routes {
                     match route {
                         SourceRoute::Bus { index, strip } => {
@@ -1712,6 +1802,7 @@ impl Patchbay {
                     self.source_stereo[frame * 2] = self.source_left[frame];
                     self.source_stereo[frame * 2 + 1] = self.source_right[frame];
                 }
+                self.block_source_peaks[index] = peak(&self.source_stereo[..stereo]);
                 for route in &source.routes {
                     match route {
                         SourceRoute::Bus { index, strip } => {
@@ -1755,6 +1846,7 @@ impl Patchbay {
                     self.source_stereo[frame * 2] = self.source_left[frame];
                     self.source_stereo[frame * 2 + 1] = self.source_right[frame];
                 }
+                self.block_source_peaks[index] = peak(&self.source_stereo[..stereo]);
                 for route in &source.routes {
                     match route {
                         SourceRoute::Bus { index, strip } => {
@@ -1807,6 +1899,7 @@ impl Patchbay {
                     self.source_stereo[frame * 2] = self.source_left[frame];
                     self.source_stereo[frame * 2 + 1] = self.source_right[frame];
                 }
+                self.block_source_peaks[index] = peak(&self.source_stereo[..stereo]);
                 for route in &source.routes {
                     match route {
                         SourceRoute::Bus { index, strip } => {
@@ -1853,6 +1946,7 @@ impl Patchbay {
                         .process(&mut self.mono[..frames])
                         .map_err(|error| format!("source {index} inserts: {error:?}"))?;
                 }
+                self.block_source_peaks[index] = peak(&self.mono[..frames]);
                 for route in &source.routes {
                     match route {
                         SourceRoute::Bus { index, strip } => {
@@ -1882,6 +1976,40 @@ impl Patchbay {
             }
         }
 
+        // Levels: fold this block's source peaks into the since-take slots,
+        // and each source route's contribution (its source peak through the
+        // strip's own gain and pan) into its route slot. A route with no
+        // strip (muted or unbound) passes nothing and reads silence.
+        for (index, source) in self.sources.iter().enumerate() {
+            let source_peak = self.block_source_peaks[index];
+            let slot = &mut self.source_levels[index];
+            if source_peak.is_finite() && source_peak > *slot {
+                *slot = source_peak;
+            }
+            if source_peak == 0.0 {
+                continue;
+            }
+            let mono = source.channel.is_some() || source.peer;
+            for route in &source.routes {
+                let strip_index = match route {
+                    SourceRoute::Bus { strip, .. } | SourceRoute::Sink { strip, .. } => *strip,
+                };
+                let Some(strip) = &self.strips[strip_index] else {
+                    continue;
+                };
+                let (left, right) = if mono {
+                    strip.coefficients()
+                } else {
+                    balance(strip.gain.get(), strip.pan.get())
+                };
+                let heard = source_peak * left.abs().max(right.abs());
+                let slot = &mut self.route_levels[strip_index];
+                if heard.is_finite() && heard > *slot {
+                    *slot = heard;
+                }
+            }
+        }
+
         // Then the buses in topological order, so an upstream bus is final
         // before it is added to a downstream one. A send reads its strip's
         // gain and pan every block, as a stereo balance (centre = unity).
@@ -1892,6 +2020,30 @@ impl Patchbay {
                 };
                 let (left, right) = balance(strip.gain.get(), strip.pan.get());
                 add_bus(&mut self.buses, bus, send.from, left, right)?;
+            }
+        }
+
+        // Bus levels, and each bus send's contribution through its strip,
+        // now that every bus is final.
+        for (bus, buffer) in self.buses.iter().enumerate() {
+            self.block_bus_peaks[bus] = peak(&buffer[..stereo]);
+            let heard = self.block_bus_peaks[bus];
+            let slot = &mut self.bus_levels[bus];
+            if heard.is_finite() && heard > *slot {
+                *slot = heard;
+            }
+        }
+        for sends in self.bus_routes.iter().chain(self.sink_bus_routes.iter()) {
+            for send in sends {
+                let Some(strip) = &self.strips[send.strip] else {
+                    continue;
+                };
+                let (left, right) = balance(strip.gain.get(), strip.pan.get());
+                let heard = self.block_bus_peaks[send.from] * left.abs().max(right.abs());
+                let slot = &mut self.route_levels[send.strip];
+                if heard.is_finite() && heard > *slot {
+                    *slot = heard;
+                }
             }
         }
 
@@ -1918,6 +2070,15 @@ impl Patchbay {
                     target[0] += sample[0] * left;
                     target[1] += sample[1] * right;
                 }
+            }
+        }
+
+        // Sink levels: what each sink gathered this block.
+        for (sink, buffer) in self.sink_buffers.iter().enumerate() {
+            let heard = peak(&buffer[..stereo]);
+            let slot = &mut self.sink_levels[sink];
+            if heard.is_finite() && heard > *slot {
+                *slot = heard;
             }
         }
 
@@ -1966,6 +2127,11 @@ impl Patchbay {
             if let Some(click) = tap.click.as_mut() {
                 click.render_into(&mut self.mix[..stereo]);
             }
+        }
+
+        let heard = peak(&self.mix[..stereo]);
+        if heard.is_finite() && heard > self.output_level {
+            self.output_level = heard;
         }
 
         // The live monitor hears the room: the same block the device plays,
@@ -2489,7 +2655,7 @@ pub fn run_null(
     total: Option<u64>,
     tone: Option<f32>,
     stop: &std::sync::atomic::AtomicBool,
-    mut progress: impl FnMut(u64),
+    mut progress: impl FnMut(u64, &mut Patchbay),
 ) -> Result<u64, String> {
     if period == 0 {
         return Err("a patch block must hold at least one frame".to_string());
@@ -2523,7 +2689,7 @@ pub fn run_null(
         let samples = want * channels;
         patchbay.block_f32(&source[..samples], &mut stereo[..want * 2])?;
         frames += want as u64;
-        progress(frames);
+        progress(frames, patchbay);
         // Let a client polling `status` run between blocks.
         std::thread::yield_now();
     }
@@ -2607,6 +2773,39 @@ mod tests {
             assert!((frame[0] - expected).abs() < 1e-5, "{frame:?}");
             assert!((frame[1] - expected).abs() < 1e-5, "{frame:?}");
         }
+    }
+
+    #[test]
+    fn the_levels_report_each_stage_of_the_graph() {
+        let mut patchbay = prepared(TWO_INTO_ONE);
+        let input = [0.5f32, 0.25, 0.5, 0.25, 0.5, 0.25, 0.5, 0.25];
+        let mut output = [0.0f32; 8];
+        patchbay.block_f32(&input, &mut output).expect("run");
+
+        let levels = patchbay.take_levels();
+        let centre = std::f32::consts::FRAC_1_SQRT_2;
+        assert_eq!(levels.sources.len(), 2);
+        assert!((levels.sources[0] - 0.5).abs() < 1e-6, "{levels:?}");
+        assert!((levels.sources[1] - 0.25).abs() < 1e-6, "{levels:?}");
+        assert_eq!(levels.routes.len(), 3);
+        assert!((levels.routes[0] - 0.5 * centre).abs() < 1e-5, "{levels:?}");
+        assert!((levels.routes[1] - 0.25 * centre).abs() < 1e-5, "{levels:?}");
+        assert!((levels.routes[2] - 0.75 * centre).abs() < 1e-5, "{levels:?}");
+        assert_eq!(levels.buses.len(), 1);
+        assert!((levels.buses[0] - 0.75 * centre).abs() < 1e-5, "{levels:?}");
+        assert_eq!(levels.sinks.len(), 1);
+        assert!((levels.sinks[0] - 0.75 * centre).abs() < 1e-5, "{levels:?}");
+        assert!((levels.output - 0.75 * centre).abs() < 1e-5, "{levels:?}");
+
+        // A take resets: silence since the last take reads silence, and the
+        // JSON fragment names every slot in plan order.
+        let taken = patchbay.take_levels();
+        assert!(taken.sources.iter().all(|level| *level == 0.0), "{taken:?}");
+        assert!(taken.routes.iter().all(|level| *level == 0.0), "{taken:?}");
+        assert_eq!(taken.output, 0.0);
+        let fragment = levels.json();
+        assert!(fragment.starts_with("\"levels\":{\"sources\":[0.500000,0.250000]"), "{fragment}");
+        assert!(fragment.contains("\"output\":"), "{fragment}");
     }
 
     #[test]
@@ -3228,7 +3427,7 @@ mod tests {
             Some(300),
             Some(440.0),
             &stop,
-            |_| {},
+            |_, _| {},
         )
         .expect("run");
         assert_eq!(frames, 300);

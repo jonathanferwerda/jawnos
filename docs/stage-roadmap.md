@@ -1,12 +1,23 @@
 # Stage — the house's AV console, scenes and shows
 
-> **Entry point:** `docs/roadmap.md`. **Status:** under way, 2026-12-08. The Stage page,
+> **Entry point:** `docs/roadmap.md`. **Status:** under way, 2026-12-10. The Stage page,
 > `run_scene` capability, table-backed scene/mode/run and device stores with delete/tombstone,
 > IR, Sound, HTTP network and Yamaha YXC drivers, the receiver preset adapter, the pin/relay/light
 > digital driver, the opt-in engine DSP mapping with per-machine next-transport arming and live
 > patch recall, the native patchbay master rack, scene alias index and step runner are in the tree;
 > PWM/light cues, the lighting engine, other vendor adapters, console decks and show cues are still
 > open.
+>
+> **2026-12-10 — mixer connected, meters real.** The audio engine now measures per-source,
+> per-route, per-bus, per-sink and output peaks in its block loop and reports them in `status`
+> (`levels`); Stage's Mixer pill lights its patch strips from those live peaks while it is open
+> (the house-channel/app/stream strips keep set-level LEDs, as no signal is reported for them),
+> Sound's Patchbay gained the matching plan graph with live bars and a poll that never overwrites
+> unsaved edits, scenes gained a `mixer` step (patch source/route, house channel or app level,
+> through Sound's own routes, engine refusals reported as named skips) with editor fields and a
+> Run-from-Mixer picker, and the Remote handset gained hold-to-repeat on its continuous keys, a
+> climate LCD that echoes accepted presses, and a drawn-but-disabled face when no emitter is
+> attached. The page's "first slice" footer is gone.
 > This started as a roadmap and now has a working first slice. It reuses the audio patchbay, the
 > video engine, Music's remote routes, the embedded IR/GPIO framework and Studio's console; it
 > adds the missing centre: **scenes**, a **device registry**, and a **lighting path**.

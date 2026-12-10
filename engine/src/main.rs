@@ -2779,7 +2779,7 @@ fn run_patch(options: &Options) -> Result<ExitCode, String> {
             total,
             options.tone,
             &stop,
-            |_| {},
+            |_, _| {},
         )
         .map(|frames| PatchRun {
             frames,

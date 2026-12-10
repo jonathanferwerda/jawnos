@@ -8,6 +8,10 @@ var soundPlan = { sources: [], buses: [], sinks: [], routes: [], master: [] };
 var soundAudio = null;
 var soundPatchFaderTimers = {};
 var soundPatchFaderErrorShown = false;
+var soundPatchTimer = null;
+// The fraction each graph meter is showing, so silence lets a bar fall
+// instead of snapping between polls.
+var soundPatchShownLevel = {};
 
 // The master rack is the house's fixed five-slot output chain. A person arms
 // the slots here; Stage's mode map then moves their knobs on a running patch.
@@ -342,6 +346,174 @@ function soundPatchRouteRow(route, index, ids) {
 	return row;
 }
 
+// The graph at the head of the matrix: the plan drawn as it sounds, sources
+// into buses into sinks with every route named between them, and a level bar
+// on each stage. The bars are the engine's own peaks (its status `levels`),
+// driven by the poll below; with no engine running they rest at silence,
+// which is the truthful picture of a plan nobody is hearing yet.
+function soundPatchLevelBar(kind, index) {
+	var bar = $('<span class="sound_patch_level" aria-hidden="true"></span>');
+	bar.append($('<span class="sound_patch_level_fill"></span>')
+		.attr('data-level-kind', kind)
+		.attr('data-level-index', index));
+	return bar;
+}
+
+function soundPatchGraphNode(kind, index, node) {
+	var cell = $('<div class="sound_patch_graph_node"></div>');
+	cell.append($('<span class="sound_patch_graph_node_name"></span>')
+		.text(node.label || node.id || ''));
+	if (node.kind) {
+		cell.append($('<span class="sound_patch_graph_node_facts"></span>').text(node.kind));
+	}
+	cell.append(soundPatchLevelBar(kind, index));
+	return cell;
+}
+
+function soundPatchGraphColumn(title, kind, nodes) {
+	var column = $('<div class="sound_patch_graph_col"></div>');
+	column.append($('<h5></h5>').text(title));
+	if (!nodes.length) {
+		column.append($('<p class="sound_empty"></p>').text(jawnosT('none yet')));
+	}
+	$.each(nodes, function(index, node) {
+		if (node) { column.append(soundPatchGraphNode(kind, index, node)); }
+	});
+	return column;
+}
+
+function soundPatchGraph() {
+	var graph = $('<div class="sound_patch_graph"></div>');
+	var head = $('<div class="sound_patch_graph_head"></div>');
+	head.append($('<span></span>').text(jawnosT('Live levels from the engine')));
+	head.append($('<span></span>').text(jawnosT('Output')));
+	head.append(soundPatchLevelBar('output', 0));
+	graph.append(head);
+	var columns = $('<div class="sound_patch_graph_cols"></div>');
+	columns.append(soundPatchGraphColumn(jawnosT('Sources'), 'source', soundPlan.sources || []));
+	columns.append(soundPatchGraphColumn(jawnosT('Buses'), 'bus', soundPlan.buses || []));
+	columns.append(soundPatchGraphColumn(jawnosT('Sinks'), 'sink', soundPlan.sinks || []));
+	graph.append(columns);
+	var edges = $('<div class="sound_patch_graph_edges"></div>');
+	$.each(soundPlan.routes || [], function(index, route) {
+		if (!route) { return; }
+		var edge = $('<span class="sound_patch_graph_edge"></span>');
+		edge.append(document.createTextNode((route.from || '') + ' \u2192 ' + (route.to || '')));
+		edge.append(soundPatchLevelBar('route', index));
+		edges.append(edge);
+	});
+	if ((soundPlan.routes || []).length) { graph.append(edges); }
+	return graph;
+}
+
+// The engine's peaks, by plan order, onto the graph's bars. A stage the
+// engine does not report decays to silence with the rest.
+function soundPatchApplyLevels(levels) {
+	var box = $('#sound_patch_matrix');
+	if (!box.length || !levels) { return; }
+	var byKind = {
+		source: levels.sources || [],
+		route: levels.routes || [],
+		bus: levels.buses || [],
+		sink: levels.sinks || []
+	};
+	box.find('.sound_patch_level_fill').each(function() {
+		var fill = $(this);
+		var kind = fill.attr('data-level-kind');
+		var index = Number(fill.attr('data-level-index'));
+		var value = 0;
+		if (kind == 'output') {
+			value = Number(levels.output) || 0;
+		}
+		else if (byKind[kind] && index >= 0 && index < byKind[kind].length) {
+			value = Number(byKind[kind][index]) || 0;
+		}
+		var key = kind + ':' + index;
+		var shown = Math.max(0, Math.min(1, value));
+		shown = Math.max(shown, (soundPatchShownLevel[key] || 0) * 0.75);
+		soundPatchShownLevel[key] = shown;
+		fill.css('width', (shown * 100).toFixed(1) + '%');
+	});
+}
+
+// The engine's state line, built from the last reading. The render and the
+// poll both speak through here, so the line a poll refreshes is the line the
+// render drew.
+function soundPatchEngineStateText() {
+	var engine = (soundAudio && soundAudio.engine) || null;
+	if (!soundAudio || !soundAudio.manage) {
+		return jawnosT('The engine does not own this machine');
+	}
+	if (!soundAudio.engine_available) {
+		return jawnosT('The engine is not running on this machine');
+	}
+	if (!engine || !engine.state) {
+		return jawnosT('The engine is running, but this plan is not patched');
+	}
+	var stateWord = engine.state;
+	if (stateWord == 'patching') { stateWord = jawnosT('patching'); }
+	else if (stateWord == 'idle') { stateWord = jawnosT('idle'); }
+	else if (stateWord == 'done') { stateWord = jawnosT('done'); }
+	var state = jawnosT('The engine is') + ' ' + stateWord + ' \u2014 '
+		+ (parseInt(engine.frames, 10) || 0) + ' ' + jawnosT('frames');
+	if (engine.xruns != null) {
+		state += ' \u00b7 ' + (parseInt(engine.xruns, 10) || 0) + ' ' + jawnosT('xruns');
+	}
+	if (engine.rate != null && engine.period != null) {
+		state += ' \u00b7 ' + engine.rate + ' Hz / ' + engine.period;
+	}
+	else if (engine.rate != null) {
+		state += ' \u00b7 ' + engine.rate + ' Hz';
+	}
+	else if (engine.period != null) {
+		state += ' \u00b7 ' + jawnosT('period') + ' ' + engine.period;
+	}
+	var silent = (engine.silent && engine.silent.length) || 0;
+	if (silent) { state += ' \u00b7 ' + silent + ' ' + jawnosT('silent'); }
+	if (engine.machine) { state += ' \u00b7 ' + engine.machine; }
+	if (engine.backend) {
+		state += ' \u00b7 ' + engine.backend + ' ' + (engine.device || '');
+	}
+	return state;
+}
+
+function soundPatchSectionActive() {
+	var section = $('#sound_section_patchbay');
+	return !!section.length && section.hasClass('is-active');
+}
+
+// One clock for the patchbay, like the Apps pill's: it runs while the
+// Patchbay section is the one on screen and stops itself on the next tick
+// after the person leaves it. A tick moves only the engine's live word -
+// the state line, the uplink line and the graph's bars. The plan in the
+// editor is unsaved work and a poll must never overwrite it, so the reading's
+// plan is deliberately not taken here.
+function soundPatchPoll() {
+	if (soundPatchTimer) { clearInterval(soundPatchTimer); soundPatchTimer = null; }
+	if (!soundPatchSectionActive()) { return; }
+	soundPatchTimer = setInterval(function() {
+		if (!soundPatchSectionActive()) { soundPatchPoll(); return; }
+		$.ajax({
+			url: '/manager/sound/plan',
+			type: 'GET',
+			cache: false,
+			success: function(audio) {
+				if (!audio) { return; }
+				if (!soundAudio) { soundAudio = {}; }
+				soundAudio.engine = audio.engine || null;
+				soundAudio.engine_available = audio.engine_available;
+				soundAudio.manage = audio.manage;
+				$('#sound_manage').prop('checked', !!audio.manage);
+				$('#sound_engine_state').text(soundPatchEngineStateText());
+				soundPatchUplinkRender();
+				if (audio.engine && audio.engine.levels) {
+					soundPatchApplyLevels(audio.engine.levels);
+				}
+			}
+		});
+	}, 1000);
+}
+
 function soundPatchRender(audio) {
 	if (audio) {
 		soundAudio = audio;
@@ -355,6 +527,7 @@ function soundPatchRender(audio) {
 	if (!box.length) { return; }
 	box.empty();
 	var latency = (soundAudio && soundAudio.latency) || {};
+	box.append(soundPatchGraph());
 	box.append(soundPatchGroup('sources', jawnosT('Sources')));
 	box.append(soundPatchGroup('buses', jawnosT('Buses')));
 	box.append(soundPatchGroup('sinks', jawnosT('Sinks'), latency));
@@ -380,46 +553,11 @@ function soundPatchRender(audio) {
 	});
 
 	$('#sound_manage').prop('checked', !!(soundAudio && soundAudio.manage));
-	var engine = (soundAudio && soundAudio.engine) || null;
-	var state = '';
-	if (!soundAudio || !soundAudio.manage) {
-		state = jawnosT('The engine does not own this machine');
-	}
-	else if (!soundAudio.engine_available) {
-		state = jawnosT('The engine is not running on this machine');
-	}
-	else if (engine && engine.state) {
-		var stateWord = engine.state;
-		if (stateWord == 'patching') { stateWord = jawnosT('patching'); }
-		else if (stateWord == 'idle') { stateWord = jawnosT('idle'); }
-		else if (stateWord == 'done') { stateWord = jawnosT('done'); }
-		state = jawnosT('The engine is') + ' ' + stateWord + ' \u2014 '
-			+ (parseInt(engine.frames, 10) || 0) + ' ' + jawnosT('frames');
-		if (engine.xruns != null) {
-			state += ' \u00b7 ' + (parseInt(engine.xruns, 10) || 0) + ' ' + jawnosT('xruns');
-		}
-		if (engine.rate != null && engine.period != null) {
-			state += ' \u00b7 ' + engine.rate + ' Hz / ' + engine.period;
-		}
-		else if (engine.rate != null) {
-			state += ' \u00b7 ' + engine.rate + ' Hz';
-		}
-		else if (engine.period != null) {
-			state += ' \u00b7 ' + jawnosT('period') + ' ' + engine.period;
-		}
-		var silent = (engine.silent && engine.silent.length) || 0;
-		if (silent) { state += ' \u00b7 ' + silent + ' ' + jawnosT('silent'); }
-		if (engine.machine) { state += ' \u00b7 ' + engine.machine; }
-		if (engine.backend) {
-			state += ' \u00b7 ' + engine.backend + ' ' + (engine.device || '');
-		}
-	}
-	else {
-		state = jawnosT('The engine is running, but this plan is not patched');
-	}
-	$('#sound_engine_state').text(state);
+	$('#sound_engine_state').text(soundPatchEngineStateText());
 	soundPatchDeviceRender();
 	soundPatchUplinkRender();
+	var engine_now = (soundAudio && soundAudio.engine) || null;
+	if (engine_now && engine_now.levels) { soundPatchApplyLevels(engine_now.levels); }
 }
 
 function soundPatchLoad() {

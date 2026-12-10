@@ -2,8 +2,13 @@
 // and the saved patch. The strip is the Studio console's channel: the same
 // knob artwork, the same vertical console fader with its scale and LED meter,
 // and an M under it. It reads the Sound apps and the audio plan and writes each
-// change back through /manager/sound/app or /manager/sound/param. The LEDs show
-// the level the fader sets, never a live meter it does not have.
+// change back through /manager/sound/app or /manager/sound/param. The patch
+// strips' LEDs are live: while the pill is open the engine's own per-source
+// and per-route peaks (reported in its status `levels`) light them, with the
+// fall smoothing HTML meters use. The house-channel, app and stream strips
+// have no signal the server reports, so their LEDs keep showing the level the
+// fader sets. The toolbar also runs a scene: a scene's mixer steps move these
+// very faders, and the rack reloads to show where they landed.
 
 var stageMixerReading = null;
 var stageMixerPlan = null;
@@ -11,6 +16,10 @@ var stageMixerNotes = '';
 var stageMixerSourceMute = {};
 var stageMixerKnobDrag = null;
 var stageMixerKnobReadout = null;
+var stageMixerLevelsTimer = null;
+// The fraction each patch strip's meter is showing, so a poll that reports
+// silence lets the LEDs fall instead of snapping off between blocks.
+var stageMixerShownLevel = {};
 
 // The Studio strip's fader is a percentage of its height; the scale is printed
 // beside it. A strip that sets a percentage prints its percentage, a patch gain
@@ -71,6 +80,57 @@ function stageMixerInit() {
 	container.empty();
 	container.append($('<div>', { 'class': 'stage_mixer_note', text: stageMixerT('Reading the mixer...') }));
 	stageMixerLoad();
+	stageMixerLevelsStart();
+}
+
+// The live levels clock. It belongs to the Mixer pill: the interval is started
+// once, at init, and each tick first checks the pill is the one on screen, so
+// a hidden mixer costs no requests. A tick only lights LEDs; it never
+// re-renders the rack, so a fader under the hand is never stolen.
+function stageMixerLevelsStart() {
+	if (stageMixerLevelsTimer) { return; }
+	stageMixerLevelsTimer = setInterval(function () {
+		var container = stageMixerContainer();
+		if (!container.length) {
+			clearInterval(stageMixerLevelsTimer);
+			stageMixerLevelsTimer = null;
+			return;
+		}
+		var pane = container.closest('.stage_pane');
+		if (pane.length && !pane.hasClass('is-active')) { return; }
+		$.ajax({ url: '/manager/sound/plan', type: 'GET', dataType: 'json', cache: false })
+			.done(function (response) {
+				var levels = response && response.engine && response.engine.levels;
+				if (levels) { stageMixerApplyLevels(levels); }
+			});
+	}, 800);
+}
+
+function stageMixerShowLevel(strip, fraction) {
+	var key = (strip.attr('data-kind') || '') + ':' + (strip.attr('data-index') || '');
+	var shown = Math.max(0, Math.min(1, stageMixerNumber(fraction, 0)));
+	var previous = stageMixerShownLevel[key] || 0;
+	shown = Math.max(shown, previous * 0.75);
+	stageMixerShownLevel[key] = shown;
+	var lit = Math.round(shown * stageMixerLedCount);
+	strip.find('.stage_mixer_meter .studio_strip_led').each(function () {
+		$(this).toggleClass('lit', Number($(this).attr('data-led')) < lit);
+	});
+}
+
+// The engine's peaks, by plan order: sources[kind=patch_source][index] and
+// routes[kind=route][index]. A strip the plan no longer has decays to silence.
+function stageMixerApplyLevels(levels) {
+	stageMixerContainer()
+		.find('.stage_mixer_strip[data-kind="patch_source"], .stage_mixer_strip[data-kind="route"]')
+		.each(function () {
+			var strip = $(this);
+			var index = Number(strip.attr('data-index'));
+			var list = strip.attr('data-kind') === 'patch_source'
+				? (levels.sources || []) : (levels.routes || []);
+			stageMixerShowLevel(strip,
+				(index >= 0 && index < list.length) ? list[index] : 0);
+		});
 }
 
 function stageMixerLoad() {
@@ -159,6 +219,63 @@ function stageMixerNotice(text) {
 	}
 }
 
+// The scene picker's choices, from the page's own scene list. Called with the
+// picker while the toolbar is built, and without one when the Scenes pill's
+// list lands after the mixer was already drawn.
+function stageMixerSceneOptions(picker) {
+	var select = picker && picker.length ? picker
+		: stageMixerContainer().find('.stage_mixer_scene').first();
+	if (!select || !select.length) { return; }
+	var chosen = select.val() || '';
+	var scenes = (typeof stageScenes !== 'undefined' && stageScenes) || [];
+	select.empty();
+	if (!scenes.length) {
+		select.append($('<option>', { value: '', text: stageMixerT('No scenes yet') }));
+		return;
+	}
+	select.append($('<option>', { value: '', text: stageMixerT('Choose a scene') }));
+	scenes.forEach(function (scene) {
+		if (!scene || !scene.name) { return; }
+		var label = String(scene.name).replace(/_/g, ' ');
+		if (scene.room) { label += ' (' + scene.room + ')'; }
+		select.append($('<option>', { value: scene.name, text: label }));
+	});
+	if (chosen) { select.val(chosen); }
+	// Keep the Run button's state honest when the list lands under it.
+	var run = select.closest('.stage_mixer_toolbar').find('.stage_mixer_run').first();
+	if (run.length) { run.prop('disabled', !select.val()); }
+}
+
+// One sentence for a run answered here: what the steps did, with a named
+// failure or skip spelled out rather than folded into a count.
+function stageMixerRunSpeech(response, name) {
+	var label = String(name || '').replace(/_/g, ' ');
+	if (!response || response.ok === null || response.ok === undefined) {
+		return stageMixerT('That change did not take.');
+	}
+	if (response.error) { return response.error; }
+	var steps = response.steps || [];
+	var applied = 0, skipped = 0, failed = 0, detail = '';
+	steps.forEach(function (step) {
+		if (!step) { return; }
+		if (step.ok === false || step.ok === 0) {
+			failed++;
+			if (!detail && step.error) { detail = step.error; }
+		}
+		else if (step.skipped) {
+			skipped++;
+			if (!detail && step.error) { detail = step.error; }
+		}
+		else if (step.applied) { applied++; }
+	});
+	var text = stageMixerT('Ran') + ' ' + label + ': '
+		+ applied + ' ' + stageMixerT('applied') + ', '
+		+ skipped + ' ' + stageMixerT('skipped') + ', '
+		+ failed + ' ' + stageMixerT('failed') + '.';
+	if (detail) { text += ' ' + detail; }
+	return text;
+}
+
 // ----------------------------------------------------------------- rendering
 
 function stageMixerRender() {
@@ -173,6 +290,39 @@ function stageMixerRender() {
 	});
 	refresh.on('click', function () { stageMixerLoad(); });
 	toolbar.append(refresh);
+
+	// A scene runs from here too: its mixer steps move these faders, and the
+	// rack reloads when the run answers so the new positions are the ones on
+	// screen. The picker is filled from the same scene list the Scenes pill
+	// reads, and refilled when that list lands (stageMixerSceneOptions).
+	var picker = $('<select>', {
+		'class': 'stage_mixer_scene',
+		'aria-label': stageMixerT('Scene'),
+	});
+	var run = $('<button>', {
+		type: 'button', 'class': 'stage_mixer_run', text: stageMixerT('Run scene'),
+	});
+	stageMixerSceneOptions(picker);
+	run.prop('disabled', !picker.val());
+	picker.on('change', function () { run.prop('disabled', !$(this).val()); });
+	run.on('click', function () {
+		var name = picker.val();
+		if (!name) {
+			stageMixerNotice(stageMixerT('Choose a scene first.'));
+			return;
+		}
+		var scene = (typeof stageFindScene === 'function') ? stageFindScene(name) : null;
+		$.ajax({
+			url: '/manager/stage/run', type: 'POST', dataType: 'json',
+			data: { scene: name, room: scene ? (scene.room || '') : '' },
+		}).done(function (response) {
+			stageMixerNotice(stageMixerRunSpeech(response, name));
+			stageMixerLoad();
+		}).fail(function () {
+			stageMixerNotice(stageMixerT('That change did not take.'));
+		});
+	});
+	toolbar.append(picker).append(run);
 	container.append(toolbar);
 	container.append($('<div>', { 'class': 'stage_mixer_note', text: stageMixerNotes || '' }));
 
@@ -249,7 +399,7 @@ function stageMixerStrip(config) {
 		knobs.forEach(function (knob) { knobCol.append(knob); });
 		body.append(knobCol);
 	}
-	body.append(stageMixerFaderColumn(config.fader, config.meter));
+	body.append(stageMixerFaderColumn(config.fader, config.meter, config.meterTitle));
 	strip.append(body);
 
 	var buttons = $('<div>', { 'class': 'studio_strip_mute_solo' });
@@ -285,8 +435,9 @@ function stageMixerStrip(config) {
 }
 
 // The fader half of a strip: a scale, a vertical range and the LED meter. The
-// LEDs light to the level the fader sets; they are not a live signal meter.
-function stageMixerFaderColumn(faderConfig, meterValue) {
+// LEDs light to the level the fader sets until the live-levels clock replaces
+// them, for the patch strips, with the peaks the engine reports.
+function stageMixerFaderColumn(faderConfig, meterValue, meterTitle) {
 	var control = $('<div>', { 'class': 'studio_strip_control' });
 	var group = $('<div>', { 'class': 'studio_strip_fader_group' });
 	var faderBox = $('<span>', { 'class': 'channel_fader' });
@@ -294,7 +445,7 @@ function stageMixerFaderColumn(faderConfig, meterValue) {
 	var meter = $('<span>', {
 		'class': 'studio_strip_meter stage_mixer_meter',
 		'aria-hidden': 'true',
-		title: stageMixerT('Set level, not a live meter'),
+		title: meterTitle ? stageMixerT(meterTitle) : stageMixerT('Set level'),
 	});
 	for (var led = 0; led < stageMixerLedCount; led++) {
 		meter.append($('<span>', {
@@ -590,6 +741,7 @@ function stageMixerSourceStrips(sources, counter, engineAvailable) {
 			subtitle: (source && source.kind) || '',
 			number: ++counter.n,
 			meter: (gain / 4) * 100,
+			meterTitle: stageMixerT('Live level from the audio engine'),
 			fader: {
 				min: 0, max: 4, step: 0.01, value: gain, disabled: !engineAvailable,
 				scale: stageMixerGainScale, label: stageMixerT('Gain'),
@@ -638,6 +790,7 @@ function stageMixerRouteStrips(routes, counter, engineAvailable) {
 			subtitle: (route && route.mute) ? stageMixerT('muted in the saved plan') : '',
 			number: ++counter.n,
 			meter: gain * 100,
+			meterTitle: stageMixerT('Live level from the audio engine'),
 			fader: {
 				min: 0, max: 1, step: 0.01, value: gain, disabled: !engineAvailable,
 				scale: stageMixerUnitScale, label: stageMixerT('Gain'),

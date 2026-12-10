@@ -33,6 +33,11 @@ function soundSectionShow(name, remember) {
 	$('#sound .sound_section').each(function() {
 		$(this).toggleClass('is-active', $(this).attr('data-section') == name);
 	});
+	// The Patchbay's live clock (engine state and graph levels) belongs to
+	// its section, like the Apps pill's two-second clock.
+	if (name == 'patchbay' && typeof soundPatchPoll === 'function') {
+		setTimeout(soundPatchPoll, 0);
+	}
 	// The Remote pill shares the Sound widget's machine memory, so its roster is
 	// read again when the section comes into view.
 	if (name == 'remote' && typeof jawnosSoundTaskbarMusicLoad === 'function') {

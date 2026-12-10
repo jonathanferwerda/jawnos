@@ -648,4 +648,140 @@ is(subs::access_app_for_path('/manager/stage/delete'), 'stage',
 	like($bad->{'json'}{'error'}, qr/unknown kind 'toaster'/, 'naming the kind');
 }
 
+# ------------------------------------------------------------- mixer steps
+# A mixer step writes through Sound's own routes: the engine's patch params
+# for patch source/route faders, subs::sound_apps_set for channels and apps.
+# The engine subs and the apps writer are stubbed here, as t/344 stubs the
+# engine for the patchbay.
+require JawnOS::Audio::Engine;
+{
+	my $scene = {
+		name  => 'mixer_probe',
+		room  => 'den',
+		mode  => 'movie',
+		steps => [
+			{ type => 'mixer', target => 'patch_route', index => 2, param => 'gain', value => '0.5' },
+			{ type => 'mixer', target => 'patch_source', index => 1, param => 'gain', value => 2 },
+			{ type => 'mixer', target => 'channel', name => 'music', param => 'volume', value => '{volume}' },
+			{ type => 'mixer', target => 'app', name => 'music', param => 'level', value => 'quiet' },
+		],
+	};
+	my (@engine_calls, @apps_calls);
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
+	local *JawnOS::Audio::Engine::audio_engine_patch_param = sub {
+		my ($route, $name, $value) = @_;
+		push @engine_calls, [ 'route', $route, $name, $value ];
+		return { ok => 1 };
+	};
+	local *JawnOS::Audio::Engine::audio_engine_patch_source_param = sub {
+		my ($source, $name, $value) = @_;
+		push @engine_calls, [ 'source', $source, $name, $value ];
+		return { ok => 1 };
+	};
+	local *subs::sound_apps_set = sub {
+		my ($kind, $name, $id, $volume, $muted, $level) = @_;
+		push @apps_calls, [ $kind, $name, $volume, $muted, $level ];
+		return { ok => 1 };
+	};
+
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), $scene, {});
+	ok($run->{'ok'}, 'a scene of mixer steps runs');
+	is(scalar @{ $run->{'steps'} }, 4, 'with four step results');
+	is_deeply([ map { $_->{'applied'} } @{ $run->{'steps'} } ], [ 1, 1, 1, 1 ],
+		'and every fader applied');
+	is_deeply($engine_calls[0], [ 'route', 2, 'gain', 0.5 ],
+		'the route fader posts route, name and value to the engine');
+	is_deeply($engine_calls[1], [ 'source', 1, 'gain', 2 ],
+		'the source fader posts source, name and value to the engine');
+	is_deeply($apps_calls[0], [ 'channel', 'music', $run->{'resolved'}{'volume'}, undef, undef ],
+		'the channel fader writes the resolved {volume} through sound_apps_set');
+	is_deeply($apps_calls[1], [ 'app', 'music', undef, undef, 'quiet' ],
+		'the app fader writes its level through sound_apps_set');
+	like($run->{'steps'}[0]{'speech'}, qr/patch route 2 gain to 0\.5/,
+		'and says what it set');
+}
+
+# With no engine running a patch fader is a named skip, never an applied
+# change, and the scene still answers ok (the DSP driver's contract).
+{
+	my $scene = {
+		name => 'mixer_off_probe', room => 'den', mode => 'movie',
+		steps => [
+			{ type => 'mixer', target => 'patch_route', index => 0, param => 'pan', value => '0.25' },
+		],
+	};
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 0 };
+	local *JawnOS::Audio::Engine::audio_engine_patch_param = sub {
+		die 'the engine must not be asked while it is off';
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), $scene, {});
+	ok($run->{'ok'}, 'a scene whose engine is off still answers ok');
+	my $step = $run->{'steps'}[0];
+	is($step->{'skipped'}, 1, 'the patch fader is skipped');
+	is($step->{'applied'}, 0, 'and not applied');
+	like($step->{'error'}, qr/engine is not running/, 'with the reason named');
+}
+
+# An engine refusal (a muted route) is the same named skip.
+{
+	my $scene = {
+		name => 'mixer_refused_probe', room => 'den', mode => 'movie',
+		steps => [
+			{ type => 'mixer', target => 'route', index => 0, param => 'gain', value => '0.5' },
+		],
+	};
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
+	local *JawnOS::Audio::Engine::audio_engine_patch_param = sub {
+		return { ok => 0, error => 'route 0 is muted' };
+	};
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), $scene, {});
+	my $step = $run->{'steps'}[0];
+	is($step->{'ok'}, 1, 'a refused fader still answers ok');
+	is($step->{'skipped'}, 1, 'as a skip');
+	is($step->{'error'}, 'route 0 is muted', 'carrying the engine\'s reason');
+}
+
+# A step that names no such fader fails, and the run says so.
+{
+	my $scene = {
+		name => 'mixer_bad_probe', room => 'den', mode => 'movie',
+		steps => [
+			{ type => 'mixer', target => 'toaster', param => 'gain', value => '1' },
+			{ type => 'mixer', target => 'patch_route', index => 0, param => 'volume', value => '1' },
+			{ type => 'mixer', target => 'channel', name => 'music', param => 'volume', value => 'loud' },
+		],
+	};
+	local *subs::sound_house_level = sub { return 'sound' };
+	local *JawnOS::Audio::Engine::audio_engine_available = sub { return 1 };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), $scene, {});
+	is($run->{'ok'}, 0, 'a scene with malformed mixer steps fails');
+	like($run->{'steps'}[0]{'error'}, qr/unknown mixer target 'toaster'/, 'naming the target');
+	like($run->{'steps'}[1]{'error'}, qr/named gain or pan/, 'naming the route faders');
+	like($run->{'steps'}[2]{'error'}, qr/number from 0 to 100/, 'and the channel value');
+}
+
+# A blocked house skips the mixer step like every other sound step, and a
+# `{volume}` placeholder resolves to the scene's effective volume.
+{
+	my $scene = {
+		name => 'mixer_blocked_probe', room => 'den', mode => 'movie',
+		steps => [
+			{ type => 'mixer', target => 'channel', name => 'music', param => 'volume', value => '{volume}' },
+		],
+	};
+	my @apps_calls;
+	local *subs::sound_apps_set = sub { push @apps_calls, 1; return { ok => 1 } };
+	local *subs::sound_house_level = sub { return 'mute' };
+	my $run = JawnOS::Stage::Runner::stage_run_scene(FakeStageStoreC->new(), $scene, {});
+	my $step = $run->{'steps'}[0];
+	is($step->{'skipped'}, 1, 'a blocked house skips the mixer step');
+	is($step->{'blocked'}, 1, 'and says it was blocked');
+	is(scalar @apps_calls, 0, 'without writing the channel');
+	like($run->{'resolved'}{'steps'}[0]{'value'}, qr/^\{volume\}$|^\d+$/,
+		'while the record carries the step as resolved');
+}
+
 done_testing();

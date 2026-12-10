@@ -6,6 +6,7 @@ function stageStepTypeChanged(row) {
 	row.find('.stage_step_device, .stage_step_capability, .stage_step_value, .stage_step_delay, .stage_step_fade').toggle(deviceStep);
 	row.find('.stage_step_query, .stage_step_machine').toggle(type === 'music');
 	row.find('.stage_step_ms').toggle(type === 'delay');
+	row.find('.stage_step_mixer_target, .stage_step_mixer_name, .stage_step_mixer_param, .stage_step_mixer_value').toggle(type === 'mixer');
 }
 
 function stageStepRow(step) {
@@ -17,7 +18,7 @@ function stageStepRow(step) {
 	if (type === 'volume') { type = 'mode'; }
 
 	var typeSelect = $('<select>', { 'class': 'stage_step_type' });
-	['device', 'music', 'delay', 'mode', 'noop', 'ir', 'pin'].forEach(function (value) {
+	['device', 'music', 'delay', 'mode', 'mixer', 'noop', 'ir', 'pin'].forEach(function (value) {
 		typeSelect.append($('<option>', { value: value, text: value }));
 	});
 	typeSelect.val(type);
@@ -64,6 +65,39 @@ function stageStepRow(step) {
 	msInput.val(step.ms || '');
 	row.append(msInput);
 
+	// One fader of the house mix: where it lives (a patch route or source by
+	// number, a house channel or an app by name), which control, and its
+	// value. The runner writes it through the Sound app's own routes.
+	var mixerTarget = $('<select>', { 'class': 'stage_step_mixer_target' });
+	['patch_route', 'patch_source', 'channel', 'app'].forEach(function (value) {
+		mixerTarget.append($('<option>', { value: value, text: value }));
+	});
+	mixerTarget.val(step.target === 'route' ? 'patch_route' : (step.target || 'patch_route'));
+	row.append(mixerTarget);
+
+	var mixerName = $('<input>', {
+		type: 'text', 'class': 'stage_step_mixer_name',
+		placeholder: stageT('Route, source, channel or app'),
+	});
+	mixerName.val(step.name !== undefined && step.name !== null ? step.name
+		: (step.index !== undefined && step.index !== null ? step.index
+			: (step.route !== undefined && step.route !== null ? step.route
+				: (step.source !== undefined && step.source !== null ? step.source : ''))));
+	row.append(mixerName);
+
+	var mixerParam = $('<select>', { 'class': 'stage_step_mixer_param' });
+	['gain', 'pan', 'mute', 'volume', 'level'].forEach(function (value) {
+		mixerParam.append($('<option>', { value: value, text: value }));
+	});
+	mixerParam.val(step.param || 'gain');
+	row.append(mixerParam);
+
+	var mixerValue = $('<input>', {
+		type: 'text', 'class': 'stage_step_mixer_value', placeholder: stageT('Value'),
+	});
+	mixerValue.val(step.value === undefined || step.value === null ? '' : step.value);
+	row.append(mixerValue);
+
 	row.append(stageButton('stage_step_remove', 'Remove'));
 	row.data('step', step);
 	row.data('originalCapability', originalCapability);
@@ -97,6 +131,19 @@ function stageCollectStep(row) {
 	else if (type === 'delay') {
 		var ms = Number(row.find('.stage_step_ms').val() || 0);
 		step.ms = isNaN(ms) ? 0 : ms;
+	}
+	else if (type === 'mixer') {
+		var target = row.find('.stage_step_mixer_target').val();
+		var who = $.trim(row.find('.stage_step_mixer_name').val() || '');
+		step.target = target;
+		step.param = row.find('.stage_step_mixer_param').val();
+		step.value = $.trim(row.find('.stage_step_mixer_value').val() || '');
+		if (target === 'patch_route' || target === 'patch_source') {
+			step.index = who;
+		}
+		else if (who) {
+			step.name = who;
+		}
 	}
 	return step;
 }

@@ -408,7 +408,7 @@ like($page, qr/&subs::ui\('No devices yet'\)/, 'and says No devices yet for an e
 like($page, qr/stage_device_name/, 'it renders each device name');
 like($page, qr/stage_device_capabilities/, 'and each device\'s capabilities');
 like($page, qr/&subs::ui\('Scenes'\)/, 'it still lists the stored scenes');
-like($page, qr/&subs::ui\('The first slice'\)/, 'and still says this is the first slice');
+unlike($page, qr/The first slice/, 'and still does not call itself the first slice');
 unlike($page, qr/<script\b/, 'no JavaScript rides the page');
 
 # A page with no devices still gets an empty list.

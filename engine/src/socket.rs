@@ -120,7 +120,7 @@ use jawn_drums::{Kit, Performance, Player, Style, Voice};
 use jawn_synth::{Engine as SynthEngine, Envelope, FilterKind, Patch, Synth, Wave};
 use jawn_audio::uplink::{Uplink, UplinkConfig, UplinkSourceSpec, UplinkStatus};
 
-use crate::patchbay::{PatchSummary, Patchbay};
+use crate::patchbay::{PatchLevels, PatchSummary, Patchbay};
 use jawn_audio::stream::{MonitorControl, MonitorTap};
 use jawn_audio::stream_clip::{StreamChannel, StreamSource};
 use jawn_audio::pipewire_guard::{PlaybackGuard, FEEDBACK_PREFIX};
@@ -1633,6 +1633,7 @@ impl Server {
             } else {
                 "off".to_string()
             },
+            levels: PatchLevels::default(),
             error: String::new(),
         }));
         let stop = Arc::new(AtomicBool::new(false));
@@ -10171,6 +10172,10 @@ struct PatchStatus {
     /// `system_route` (`routed`/`fallback`), so a decoder that keeps the last
     /// duplicate cannot mistake the route for the capture state.
     system: String,
+    /// The peaks the patch rendered on its last block, per source, route,
+    /// bus and sink. The worker rewrites them every block and `status`
+    /// reports the latest, so a meter polling `status` sees real audio.
+    levels: PatchLevels,
     error: String,
 }
 
@@ -10261,13 +10266,14 @@ impl PatchSession {
 fn patch_line(status: &PatchStatus) -> String {
     let ok = status.state != State::Failed;
     format!(
-        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",{},\"error\":\"{}\"}}",
+        "{{\"ok\":{},\"state\":\"{}\",\"frames\":{},\"xruns\":{},\"system\":\"{}\",{},{},\"error\":\"{}\"}}",
         ok,
         status.state.name(),
         status.frames,
         status.xruns,
         jawn_audio::loopback::json_escape(&status.system),
         status.summary.json(),
+        status.levels.json(),
         jawn_audio::loopback::json_escape(&status.error)
     )
 }
@@ -10328,11 +10334,12 @@ fn patch_null(
         None,
         None,
         stop,
-        |frames| {
+        |frames, patchbay| {
             let mut current = status
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
             current.frames = frames;
+            current.levels = patchbay.take_levels();
         },
     )?;
     Ok((frames, 0))
@@ -10390,6 +10397,7 @@ impl SocketPatchSink<'_> {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         current.frames = self.frames;
+        current.levels = self.patchbay.take_levels();
     }
 }
 
@@ -13127,6 +13135,7 @@ break"}"#).is_err());
                         player: "off",
                     },
                     system: capture.to_string(),
+                    levels: PatchLevels::default(),
                     error: String::new(),
                 };
                 let line = patch_line(&status);

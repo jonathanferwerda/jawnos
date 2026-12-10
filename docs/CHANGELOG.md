@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5093 - stage+sound: live engine levels, scene mixer steps, patchbay graph, remote hold-repeat
 - v0.1.5092 - thejawn slice 9: noticed things earn bubbles; click is the bubble, double-click the chat
 - v0.1.5091 - audio: wet-path safety knee and a transport start generation
 - v0.1.5090 - docs(stage): record Sony SIRC support and the live Sony setup
