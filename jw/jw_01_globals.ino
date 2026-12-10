@@ -206,6 +206,17 @@ static volatile long voice_done_ts = -1;
 // (so the task stops retrying) and voice_done after it is transcribed and filed
 // (so loop() deletes the file). loop2 sets both.
 static volatile long voice_acked_ts = -1;
+// Reply-stream interruption (packet fw-playback-retry): loop2 bumps the
+// generation on every seq-0 say_audio part, and say_stream_play() hands the
+// generation to the playback task it creates. A task whose generation no
+// longer matches has been superseded by a newer reply: it stops at the next
+// chunk/poll, closes the codec and leaves the stream buffer, dead flag and
+// reply hold alone (the producer owns them now). say_playback_active is set
+// by the starter before the task is created and cleared LAST by the task at
+// every exit, so the producer can wait (bounded) for the old task to be
+// fully out before resetting the buffer for the new reply.
+static volatile uint32_t say_stream_gen = 0;
+static volatile bool say_playback_active = false;
 // The one clip file the capture writes and the server's ack deletes.
 static String VOICE_WAV_PATH = "/voice.wav";
 // The same clip compacted to an IMA ADPCM WAV (~4:1) before it ships: the BLE

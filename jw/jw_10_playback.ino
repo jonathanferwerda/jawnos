@@ -50,14 +50,29 @@ void audio_playback_loop_task(void *pvParameters) {
 // own task rather than the generator one because there is no file here: the
 // samples are still being synthesized on the other machine.
 void say_playback_task(void *pvParameters) {
+  // The generation this task was started for (say_stream_play). A seq-0 part
+  // bumps say_stream_gen; a mismatch means a newer reply has taken over and
+  // this task must stop without touching the stream state the producer now
+  // owns (see jw_05's seq-0 handling).
+  uint32_t my_gen = (uint32_t)(uintptr_t)pvParameters;
+  if (say_stream_gen != my_gen) {
+    // Superseded before it even started: nothing was opened, nothing to undo.
+    Serial.println("[say] superseded before starting; exiting");
+    isPlaying = false;
+    say_playback_active = false;
+    vTaskDelete(NULL);
+  }
   AudioOutputIf *codec = watch.getAudioOutput();
   uint32_t rate = say_stream_rate;
   if (!codec || !codec->open(16, 1, rate)) {
     Serial.println("[say] codec open failed");
-    if (say_stream) { xStreamBufferReset(say_stream); }
-    say_stream_dead = true;
+    if (say_stream_gen == my_gen) {
+      if (say_stream) { xStreamBufferReset(say_stream); }
+      say_stream_dead = true;
+      if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    }
     isPlaying = false;
-    if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    say_playback_active = false;
     vTaskDelete(NULL);
   }
   codec->setVolume(volumeLevel);
@@ -66,7 +81,7 @@ void say_playback_task(void *pvParameters) {
   // has sent everything): speaking too early is what made the playback stutter.
   uint32_t waited = millis();
   while (!say_stream_last && say_stream && xStreamBufferBytesAvailable(say_stream) < say_stream_preload
-         && millis() - waited < 4000 && !say_stream_dead) {
+         && millis() - waited < 4000 && !say_stream_dead && say_stream_gen == my_gen) {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
   uint32_t preload = say_stream ? (unsigned)xStreamBufferBytesAvailable(say_stream) : 0;
@@ -76,22 +91,36 @@ void say_playback_task(void *pvParameters) {
   uint32_t first_at = 0;
   uint32_t bytes = 0, underruns = 0, max_write = 0;
   bool starved = false;
+  bool interrupted = false;
+  bool stall_counted = false;   // this gap already raised the underrun count
   while (true) {
+    // A newer reply (seq 0) superseded this one: stop at the next chunk.
+    // The producer in loop2 is waiting for say_playback_active to clear.
+    if (say_stream_gen != my_gen) { interrupted = true; break; }
     // The last part is empty by design: once it has arrived and the buffer is
     // drained, stop now instead of waiting out the stall timeout.
     if (say_stream_last && (!say_stream || xStreamBufferIsEmpty(say_stream))) {
       break;   // the answer has arrived and played
     }
-    size_t n = say_stream ? xStreamBufferReceive(say_stream, buf, sizeof(buf), pdMS_TO_TICKS(SAY_STREAM_STALL_MS)) : 0;
+    // Poll in short slices so interruption is prompt; the stall accounting
+    // below keeps the old meaning (one underrun per >= SAY_STREAM_STALL_MS
+    // gap, starved when nothing has landed for 6 s). An underrun does NOT
+    // restart the preload cushion: playback simply carries on when the
+    // next part lands.
+    size_t n = say_stream ? xStreamBufferReceive(say_stream, buf, sizeof(buf), pdMS_TO_TICKS(50)) : 0;
     if (!n) {
       if (say_stream_last && (say_stream ? xStreamBufferIsEmpty(say_stream) : true)) {
         break;   // the answer has arrived and played
       }
       // nothing for a while and more is promised: wait, but not forever
       if (millis() - say_stream_at > 6000) { starved = true; break; }
-      underruns++;
+      if (!stall_counted && millis() - say_stream_at >= SAY_STREAM_STALL_MS) {
+        underruns++;
+        stall_counted = true;
+      }
       continue;
     }
+    stall_counted = false;
     uint32_t w0 = millis();
     bool ok = codec->write(buf, n);
     uint32_t wms = millis() - w0;
@@ -103,16 +132,23 @@ void say_playback_task(void *pvParameters) {
   codec->close();
   uint32_t spent = millis() - started;
   Serial.printf("[say] played %u bytes in %u ms%s (preload %u, first %u ms, underruns %u, max write %u ms)\n",
-                (unsigned)bytes, (unsigned)spent, starved ? " (starved)" : "",
+                (unsigned)bytes, (unsigned)spent, starved ? " (starved)" : (interrupted ? " (interrupted)" : ""),
                 (unsigned)preload, (unsigned)(first_at ? first_at - started : 0),
                 (unsigned)underruns, (unsigned)max_write);
-  // Nothing is listening any more: let any part still being pushed give up
-  // instead of waiting on a buffer nobody drains, and clear what is left.
-  say_stream_dead = true;
-  if (say_stream) { xStreamBufferReset(say_stream); }
+  bool superseded = (say_stream_gen != my_gen);
+  if (!superseded) {
+    // Nothing is listening any more: let any part still being pushed give up
+    // instead of waiting on a buffer nobody drains, and clear what is left.
+    // A superseded task leaves these alone: the producer that bumped the
+    // generation owns the reset/dead flags for the new reply now.
+    say_stream_dead = true;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+  }
   isPlaying = false;
-  // the answer has been said: the screen may time out again from now
-  if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+  // the answer has been said: the screen may time out again from now (not
+  // on interruption: the newer reply is still to come)
+  if (!superseded && voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+  say_playback_active = false;   // last: the producer waits on this
   vTaskDelete(NULL);
 }
 
@@ -129,12 +165,18 @@ static void say_stream_play() {
   if (!say_stream) { return; }
   say_stream_dead = false;
   isPlaying = true;
+  // Set before creation (a seq-0 part next door keys its interrupt wait off
+  // it) and cleared by the task at every exit; the task also gets the
+  // generation it was started for, so a superseded not-yet-started task
+  // exits at once instead of playing the new reply by accident.
+  say_playback_active = true;
   // If the playback task cannot be created, isPlaying would stay set with nothing
   // left to clear it - and the listener steps aside for any playback, so voice
   // would go quietly deaf until the next reboot. Clear it here instead.
-  if (xTaskCreatePinnedToCore(say_playback_task, "SayTask", 4096, NULL, 2, NULL, 1) != pdPASS) {
+  if (xTaskCreatePinnedToCore(say_playback_task, "SayTask", 4096, (void *)(uintptr_t)say_stream_gen, 2, NULL, 1) != pdPASS) {
     Serial.println("[say] playback task could not start");
     isPlaying = false;
+    say_playback_active = false;
     say_stream_dead = true;
     if (say_stream) { xStreamBufferReset(say_stream); }
   }
@@ -521,7 +563,7 @@ void mb3(lv_event_t *e) {
   before_me = JSON.stringify(bm);
 }
 void mb4(lv_event_t *e) {
-  if (b4_toggle = 0) {
+  if (b4_toggle == 0) {
     b4_toggle = 1;
   } else {
     b4_toggle = 0;

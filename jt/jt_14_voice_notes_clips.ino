@@ -453,15 +453,96 @@ static bool deck_voice_ship(const String &path, long ts, const char *mode) {
   return false;
 }
 
-// The shipping task: compress the clip and hand it off, then release the
-// microphone to the next recording.
+// ---- ship retry: hold the clip until the house acks it whole ----------------
+// The watch's listener (jw_09) holds its clip file and re-ships it until the
+// server's voice_recv ack matches the clip's timestamp or a 45 s cap runs
+// out; a clip that never lands is simply left for the next pass. The deck
+// shipped once and dropped the clip on any transport hiccup (one lost BLE
+// frame, a WiFi POST refused while the radio settled). This mirrors the
+// watch: compress once (under the ship mutex, so the one fixed ADPCM path
+// is never written by two shippers at once), then round after round --
+// deck_voice_ship picks the transport each round (WiFi POST /watch/voice?
+// edt=teletype first, BLE "voice" framer message when WiFi is down/marked
+// down/refused), wait up to 6 s for the voice_recv/voice_done ack the house
+// sends over the BLE bridge for both transports (Ble2.pm on BLE reassembly,
+// watch.pl on the WiFi POST), and back off 0.5 s doubling to 4 s between
+// rounds, all inside the 45 s cap. True only when the ack landed.
+// The queue is one clip: deck_ship_pending_ts names the newest committed
+// clip, a shipper waiting on the mutex or mid-retry sees its timestamp
+// stop matching and gives up, and the newest clip then ships. The listener
+// path (jt_15) and the manual-recording ship task below are the two
+// committers; both funnel through deck_voice_ship_retried.
+static volatile long deck_ship_pending_ts = 0;
+static SemaphoreHandle_t deck_ship_mutex = nullptr;
+static portMUX_TYPE deck_ship_mux = portMUX_INITIALIZER_UNLOCKED;
+
+// Take the ship mutex in 100 ms slices so a superseded clip stops waiting
+// instead of queueing behind the 45 s retry of the clip it replaces.
+static bool deck_ship_acquire(long ts) {
+  if (!deck_ship_mutex) {
+    portENTER_CRITICAL(&deck_ship_mux);
+    if (!deck_ship_mutex) { deck_ship_mutex = xSemaphoreCreateMutex(); }
+    portEXIT_CRITICAL(&deck_ship_mux);
+  }
+  if (!deck_ship_mutex) { return false; }
+  uint32_t t0 = millis();
+  while (xSemaphoreTake(deck_ship_mutex, pdMS_TO_TICKS(100)) != pdTRUE) {
+    if (deck_ship_pending_ts != ts) { return false; }   // replaced while waiting
+    if (millis() - t0 > 45000) { return false; }
+  }
+  return true;
+}
+
+static bool deck_voice_ship_retried(const String &wav_path, long ts, const char *mode) {
+  deck_ship_pending_ts = ts;
+  if (!deck_ship_acquire(ts)) {
+    deckLog("[voice] clip ts=%ld not shipped (replaced/busy)", ts);
+    return false;
+  }
+  String ship_path = wav_path;
+  if (deck_voice_compress(wav_path, "/jawn/voice.adpcm")) { ship_path = "/jawn/voice.adpcm"; }
+  bool acked = (deck_voice_acked_ts == ts);
+  uint32_t started = millis();
+  uint32_t backoff = 500;
+  while (!acked && deck_ship_pending_ts == ts && millis() - started < 45000) {
+    if (deck_voice_ship(ship_path, ts, mode)) {
+      // Sent on some transport: give the bridge ack its round trip (the
+      // watch waits the same 6 s) before deciding the round was lost.
+      uint32_t sent_at = millis();
+      while (deck_ship_pending_ts == ts && deck_voice_acked_ts != ts
+             && millis() - sent_at < 6000) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+      }
+    }
+    acked = (deck_voice_acked_ts == ts);
+    if (acked || deck_ship_pending_ts != ts) { break; }
+    // Backoff between rounds, still watching for the ack / a replacement.
+    uint32_t gap_end = millis() + backoff;
+    while (deck_ship_pending_ts == ts && deck_voice_acked_ts != ts
+           && (int32_t)(millis() - gap_end) < 0) {
+      vTaskDelay(pdMS_TO_TICKS(50));
+    }
+    acked = (deck_voice_acked_ts == ts);
+    backoff = backoff * 2;
+    if (backoff > 4000) { backoff = 4000; }
+  }
+  xSemaphoreGive(deck_ship_mutex);
+  if (deck_ship_pending_ts != ts) {
+    deckLog("[voice] clip ts=%ld superseded by a newer clip; retry stopped", ts);
+  } else if (!acked) {
+    deckLog("[voice] clip ts=%ld unacked after 45 s; left for the next pass", ts);
+  }
+  return acked;
+}
+
+// The shipping task: compress the clip and hand it off (with the ack retry
+// above), then release the microphone to the next recording.
 static void deckVoiceShipTask(void *pv) {
   (void)pv;
   long ts = deck_voice_ts;
-  String cls = deck_voice_wav;
-  if (deck_voice_compress(deck_voice_wav, "/jawn/voice.adpcm")) { cls = "/jawn/voice.adpcm"; }
-  bool ok = deck_voice_ship(cls, ts, "vad");
-  deckLog("[voice] clip ts=%ld %s", ts, ok ? "shipped" : "NOT shipped");
+  String wav = deck_voice_wav;
+  bool ok = deck_voice_ship_retried(wav, ts, "vad");
+  deckLog("[voice] clip ts=%ld %s", ts, ok ? "shipped (acked)" : "NOT shipped");
   vTaskDelete(NULL);
 }
 

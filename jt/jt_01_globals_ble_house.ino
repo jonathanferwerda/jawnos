@@ -137,6 +137,13 @@ static volatile uint32_t voiceAckUntil = 0;
 // comes gives up after a long wait (see loop()).
 static volatile bool voiceAwaitingReply = false;
 static volatile uint32_t voiceAwaitingSince = 0;
+// The house acks a shipped clip twice over: voice_recv the moment it arrives
+// whole (Ble2.pm on BLE reassembly, watch.pl on the WiFi POST -- both routed
+// to this deck's edt/chip over the BLE bridge) and voice_done once it is
+// transcribed. jt_05's dispatch sets this on either; the ship-retry in jt_14
+// holds the clip until it matches, exactly as the watch holds its file until
+// voice_acked_ts matches (jw_05/jw_09).
+static volatile long deck_voice_acked_ts = -1;
 // The Guide's answer, shown on the deck's own screen: the words arrive as a
 // {type:'say'} message, are drawn on the top layer, and are faded by loop() after
 // SAY_TEXT_MS. Declared up here because loop() reads them; the label is built in
@@ -173,6 +180,15 @@ static volatile bool say_stream_last = false;
 static volatile bool say_stream_dead = false;
 static volatile bool say_stream_active = false;
 static volatile bool say_stream_started = false;
+// Reply-stream interruption (packet fw-playback-retry, the watch's jw_01
+// pair): say_audio_add bumps the generation on every seq-0 part and hands it
+// to the playback task it creates. A task whose generation no longer matches
+// stops at its next poll/chunk and leaves the stream state to the producer.
+// say_playback_active is set by the starter before creation and cleared LAST
+// by the task at every exit, so the producer (loop(), in say_audio_add) can
+// wait bounded for the old task to be fully out before resetting the buffer.
+static volatile uint32_t say_stream_gen = 0;
+static volatile bool say_playback_active = false;
 static volatile uint32_t say_stream_rate = 8000;
 static volatile uint32_t say_stream_at = 0;
 static volatile uint32_t say_stream_preload = SAY_PRELOAD_MIN;

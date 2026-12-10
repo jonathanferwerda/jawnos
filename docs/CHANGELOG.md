@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5113 - firmware: prompt interruption, deck ship retry, preload start
 - v0.1.5112 - guide: summarize from the raw log when the day rollup was never built
 - v0.1.5111 - landing: read one ticket file in the status wait loop, not the whole queue
 - v0.1.5110 - office: Present-mode keys work at document level (focus survives re-render)

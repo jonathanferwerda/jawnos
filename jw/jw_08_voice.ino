@@ -103,8 +103,8 @@ static bool voice_post_clip(const String &path, long ts, const char *mode) {
     Serial.printf("[voice] post mode=%s skipped: clip open failed (%s)\n", mode, path.c_str());
     return false;
   }
-  // The body's size and the mode are the whole request; the URL carries the
-  // authorization token, so it is never printed.
+  // The body's size and the mode are the whole request; the authorization
+  // token rides a header (below), so it is never printed.
   Serial.printf("[voice] post mode=%s ts=%ld bytes=%u\n", mode, ts, (unsigned)f.size());
   // TLS checks the leaf against time(); the C library starts at 1970.
   clock_sync_system();
@@ -113,9 +113,11 @@ static bool voice_post_clip(const String &path, long ts, const char *mode) {
   Serial.printf("[voice] post mode=%s host=%s local=%s heap free=%u max=%u\n", mode,
                 homebaseIP.c_str(), WiFi.localIP().toString().c_str(),
                 (unsigned)ESP.getFreeHeap(), (unsigned)ESP.getMaxAllocHeap());
+  // The token rides the X-Jawn-Authorization header (embedded_authorizer
+  // accepts it there), not the URL query, so it stays out of access logs.
+  // Header only: the query fallback is deliberately not sent as well.
   String url = "https://" + homebaseIP + "/watch/voice?edt=watch"
     + "&chip_id=" + chip_id_maker()
-    + "&authorization=" + urlEncode(authorization)
     + "&voice=" + String(mode)
     + "&timestamp=" + String(ts);
   bool ok = false;
@@ -135,6 +137,7 @@ static bool voice_post_clip(const String &path, long ts, const char *mode) {
     https.setTimeout(12000);
     https.setConnectTimeout(12000);
     if (https.begin(client, url)) {
+      https.addHeader("X-Jawn-Authorization", authorization);
       https.addHeader("Content-Type", "application/octet-stream");
       int code = https.sendRequest("POST", &f, (size_t)f.size());
       Serial.printf("[voice] post mode=%s -> %d (wifi=%d, attempt %d)\n",

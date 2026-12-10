@@ -309,6 +309,16 @@ void jawn_loop() {
           // the first one and drains them into the speaker while more arrive
           say_audio_add(btMsg["data"]);
         }
+        else if (mtype == "voice_recv" || mtype == "voice_done") {
+          // The house has the clip (voice_recv: arrived whole; voice_done:
+          // transcribed and filed). The ship-retry in jt_14 holds the clip
+          // until this matches its timestamp. (Added by fw-playback-retry:
+          // the deck had no ack handler, so no retry could ever stop on an
+          // ack arriving over the bridge.)
+          long t = btMsg["ts"];
+          deck_voice_acked_ts = t;
+          deckLog("[voice] %s ack ts=%ld", mtype.c_str(), t);
+        }
         else if (mtype == "say_audio_ready") {
           // the answer is on the server: pull the one WAV over WiFi. The server
           // only sends this after the deck's web server answered, but WiFi can

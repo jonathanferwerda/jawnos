@@ -461,10 +461,36 @@ void loop2(void * pvParameters) {
                 Serial.println("[say] audio without a part number (older sender) ignored");
               }
               else if (seq <= 0) {
+                // A new reply supersedes one already playing: bump the
+                // generation so the playback task stops at its next poll
+                // (it polls every 20-50 ms and between codec writes), then
+                // wait -- bounded -- for it to close the codec and clear
+                // say_playback_active before the buffer is reset for this
+                // reply. Resetting under it (the old behaviour) starved the
+                // old task for up to 6 s and the starter then marked this
+                // stream dead, dropping the new reply entirely.
+                say_stream_gen++;
+                bool say_drop_new = false;
+                if (say_playback_active) {
+                  uint32_t w0 = millis();
+                  while (say_playback_active && millis() - w0 < 2000) {
+                    vTaskDelay(pdMS_TO_TICKS(10));
+                  }
+                  if (say_playback_active) {
+                    // The old task is wedged in the codec: drop the new
+                    // reply (dead stops the push below) rather than reset a
+                    // buffer a live task is still draining.
+                    say_drop_new = true;
+                    say_stream_dead = true;
+                    Serial.println("[say] interruption timeout; new reply dropped");
+                  } else {
+                    Serial.println("[say] previous reply interrupted by a new one");
+                  }
+                }
                 if (!say_stream) {
                   say_stream = xStreamBufferCreate(SAY_STREAM_BYTES, 128);
                 }
-                if (say_stream) {
+                if (say_stream && !say_drop_new) {
                   xStreamBufferReset(say_stream);
                   say_stream_last = false;
                   say_stream_dead = false;

@@ -314,31 +314,66 @@ static bool deck_audio_rebuild() {
 }
 
 static void say_playback_task(void *pv) {
+  // The generation this task was started for. A seq-0 part bumps
+  // say_stream_gen; a mismatch means a newer reply has taken over (the
+  // producer in say_audio_add is waiting for say_playback_active to clear)
+  // and this task must stop without touching the stream state it now owns.
+  uint32_t my_gen = (uint32_t)(uintptr_t)pv;
+  if (say_stream_gen != my_gen) {
+    // Superseded before it even started: nothing was released or opened.
+    deckLog("%s", "[say] superseded before starting; exiting");
+    isPlaying = false;
+    say_stream_started = false;
+    say_playback_active = false;
+    vTaskDelete(NULL);
+  }
   uint32_t rate = say_stream_rate ? say_stream_rate : 8000;
   // Hold back until the cushion the first part named is in hand (or the sender
   // has sent everything): speaking too early is what made the watch stutter.
   uint32_t waited = millis();
   while (!say_stream_last && say_stream &&
          xStreamBufferBytesAvailable(say_stream) < say_stream_preload &&
-         millis() - waited < 4000 && !say_stream_dead) {
+         millis() - waited < 4000 && !say_stream_dead && say_stream_gen == my_gen) {
     vTaskDelay(pdMS_TO_TICKS(20));
   }
   uint32_t preload = say_stream ? xStreamBufferBytesAvailable(say_stream) : 0;
+  if (say_stream_gen != my_gen) {
+    // Interrupted during the cushion wait, before the Audio object was
+    // touched: nothing to rebuild, and the new reply's state is the
+    // producer's to reset.
+    deckLog("[say] interrupted in preload (preload %u bytes)", (unsigned)preload);
+    isPlaying = false;
+    say_stream_started = false;
+    say_playback_active = false;
+    vTaskDelete(NULL);
+  }
   // loop() owns every other audio call, so it takes the Audio object down at a
   // safe point; this task waits for that acknowledgement before touching I2S0.
   say_release_requested = true;
   uint32_t rwait = millis();
-  while (!say_audio_released && millis() - rwait < 2500 && !say_stream_dead) {
+  while (!say_audio_released && millis() - rwait < 2500 && !say_stream_dead
+         && say_stream_gen == my_gen) {
     vTaskDelay(pdMS_TO_TICKS(10));
   }
-  if (!say_audio_released) {
-    deckLog("[say] playback release timeout");
-    say_stream_dead = true;
+  if (!say_audio_released || say_stream_gen != my_gen) {
+    bool superseded = (say_stream_gen != my_gen);
+    if (superseded) {
+      deckLog("%s", "[say] interrupted while awaiting Audio release");
+      // loop() may already have taken the Audio object down for us: put it
+      // back so the deck is not left audioless, then clear the release flags.
+      if (say_audio_released || say_stream_active) { deck_audio_rebuild(); }
+    } else {
+      deckLog("[say] playback release timeout");
+      say_stream_dead = true;
+      if (say_stream) { xStreamBufferReset(say_stream); }
+    }
     say_release_requested = false;
+    say_audio_released = false;
+    say_stream_active = false;
     isPlaying = false;
     say_stream_started = false;
-    if (say_stream) { xStreamBufferReset(say_stream); }
-    if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    if (!superseded && voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    say_playback_active = false;   // last: the producer waits on this
     vTaskDelete(NULL);
   }
   uint32_t released = say_release_ms;
@@ -346,16 +381,20 @@ static void say_playback_task(void *pv) {
   bool opened = say_i2s_open(rate);
   uint32_t open_ms = millis() - t0;
   if (!opened) {
+    bool superseded = (say_stream_gen != my_gen);
     deckLog("[say] i2s open failed rate=%u (release %u ms)", (unsigned)rate, (unsigned)released);
-    say_stream_dead = true;
     deck_audio_rebuild();
     say_stream_active = false;
     say_audio_released = false;
     say_release_requested = false;
     isPlaying = false;
     say_stream_started = false;
-    if (say_stream) { xStreamBufferReset(say_stream); }
-    if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    if (!superseded) {
+      say_stream_dead = true;
+      if (say_stream) { xStreamBufferReset(say_stream); }
+      if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+    }
+    say_playback_active = false;   // last: the producer waits on this
     vTaskDelete(NULL);
   }
   uint8_t mono[512];
@@ -364,21 +403,35 @@ static void say_playback_task(void *pv) {
   uint32_t first_at = 0;
   uint32_t bytes = 0, underruns = 0, max_write = 0;
   bool starved = false;
+  bool interrupted = false;
+  bool stall_counted = false;   // this gap already raised the underrun count
   while (true) {
+    // A newer reply (seq 0) superseded this one: stop at the next chunk.
+    // say_audio_add (in loop()) is waiting for say_playback_active to clear.
+    if (say_stream_gen != my_gen) { interrupted = true; break; }
     // The last part is empty by design: when it has arrived and the buffer is
     // drained, stop now instead of waiting out the stall timeout.
     if (say_stream_last && (!say_stream || xStreamBufferIsEmpty(say_stream))) {
       break;   // the answer has arrived and played
     }
-    size_t n = say_stream ? xStreamBufferReceive(say_stream, mono, sizeof(mono), pdMS_TO_TICKS(SAY_STREAM_STALL_MS)) : 0;
+    // Poll in short slices so interruption is prompt; the stall accounting
+    // below keeps the old meaning (one underrun per >= SAY_STREAM_STALL_MS
+    // gap, starved when nothing has landed for 6 s). An underrun does NOT
+    // restart the preload cushion: playback carries on when the next part
+    // lands.
+    size_t n = say_stream ? xStreamBufferReceive(say_stream, mono, sizeof(mono), pdMS_TO_TICKS(50)) : 0;
     if (!n) {
       if (say_stream_last && (say_stream ? xStreamBufferIsEmpty(say_stream) : true)) {
         break;   // the answer has arrived and played
       }
       if (millis() - say_stream_at > 6000) { starved = true; break; }
-      underruns++;
+      if (!stall_counted && millis() - say_stream_at >= SAY_STREAM_STALL_MS) {
+        underruns++;
+        stall_counted = true;
+      }
       continue;
     }
+    stall_counted = false;
     size_t frames = n / 2;
     int gain = volumeLevel;
     if (gain < 0) { gain = 0; }
@@ -409,17 +462,23 @@ static void say_playback_task(void *pv) {
   deck_audio_rebuild();
   uint32_t spent = millis() - started;
   deckLog("[say] played %u bytes in %u ms%s (preload %u, first %u ms, underruns %u, max write %u ms, release %u, open %u)",
-          (unsigned)bytes, (unsigned)spent, starved ? " starved" : "",
+          (unsigned)bytes, (unsigned)spent, starved ? " starved" : (interrupted ? " interrupted" : ""),
           (unsigned)preload, (unsigned)(first_at ? first_at - started : 0),
           (unsigned)underruns, (unsigned)max_write, (unsigned)released, (unsigned)open_ms);
-  say_stream_dead = true;
-  if (say_stream) { xStreamBufferReset(say_stream); }
+  bool superseded = (say_stream_gen != my_gen);
+  if (!superseded) {
+    // A superseded task leaves dead/reset alone: say_audio_add owns the
+    // stream state for the new reply now.
+    say_stream_dead = true;
+    if (say_stream) { xStreamBufferReset(say_stream); }
+  }
   say_stream_started = false;
   say_stream_active = false;
   say_audio_released = false;
   say_release_requested = false;
   isPlaying = false;
-  if (voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+  if (!superseded && voiceAwaitingReply) { voiceAwaitingReply = false; buttonMillis = millis(); }
+  say_playback_active = false;   // last: the producer waits on this
   vTaskDelete(NULL);
 }
 
@@ -440,12 +499,16 @@ static void say_stream_play() {
   if (audio.isRunning()) { audio.stopSong(); }
   say_stream_dead = false;
   isPlaying = true;
+  // Set before creation (say_audio_add's seq-0 wait keys off it) with the
+  // generation as the task parameter, as on the watch.
+  say_playback_active = true;
   // If the task cannot be created, isPlaying would stay set with nothing left
   // to clear it - and the listener stands aside for any playback, so voice
   // would go quietly deaf until the next reboot. Clear it here instead.
-  if (xTaskCreatePinnedToCore(say_playback_task, "SayStream", 5120, NULL, 2, NULL, 1) != pdPASS) {
+  if (xTaskCreatePinnedToCore(say_playback_task, "SayStream", 5120, (void *)(uintptr_t)say_stream_gen, 2, NULL, 1) != pdPASS) {
     deckLog("%s", "[say] playback task could not start");
     isPlaying = false;
+    say_playback_active = false;
     say_stream_dead = true;
     if (say_stream) { xStreamBufferReset(say_stream); }
   }
@@ -458,6 +521,31 @@ static void say_audio_add(JSONVar d) {
   int seq = (int)d["seq"];
   bool last = ((int)d["last"]) != 0;
   uint32_t t0 = millis();
+  if (seq <= 0) {
+    // A new reply supersedes one already playing: bump the generation so
+    // the playback task stops at its next poll (20-50 ms, and between I2S
+    // writes), then wait -- bounded -- for it to close its channel, rebuild
+    // the Audio object and clear say_playback_active before the buffer is
+    // reset/grown for this reply below. Resetting under it (the old
+    // behaviour) starved the old task for up to 6 s, and say_stream_play()
+    // then marked this stream dead, dropping the new reply entirely. This
+    // runs in loop(), so the wait also covers a task still awaiting the
+    // Audio release that only loop() can grant: such a task sees the
+    // generation change in its release wait and bails out on its own.
+    say_stream_gen++;
+    if (say_playback_active) {
+      uint32_t w0 = millis();
+      while (say_playback_active && millis() - w0 < 3000) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+      if (say_playback_active) {
+        deckLog("%s", "[say] interruption timeout; new stream dropped");
+        say_stream_dead = true;
+        return;   // dead drops this and the following parts of this reply
+      }
+      deckLog("%s", "[say] previous reply interrupted by a new one");
+    }
+  }
   if (seq <= 0 || !say_stream) {
     size_t cap = total ? (size_t)total : 262144;
     if (cap < SAY_STREAM_MIN_BYTES) { cap = SAY_STREAM_MIN_BYTES; }
@@ -767,12 +855,12 @@ static void deckVoiceListenTask(void *pv) {
         // listening has finished: acknowledge with the high-then-low chime
         if (wake_mode) { voice_ack(false); }
         deckLog("[voice] clip %u bytes ts=%ld -> bridge", (unsigned)pcm_bytes, (long)deck_voice_ts);
-        // Compact it first: ffmpeg reads IMA ADPCM WAV natively, so the link
-        // carries a quarter of the bytes and the server reads an identical file.
-        String ship_path = VOICE_CAPTURE_PATH;
-        if (deck_voice_compress(VOICE_CAPTURE_PATH, "/jawn/voice.adpcm")) { ship_path = "/jawn/voice.adpcm"; }
-        if (!deck_voice_ship(ship_path, deck_voice_ts, voice_mode_name)) {
-          deckLog("%s", "[voice] clip NOT shipped (no radio?)");
+        // Compact and ship with the ack retry (jt_14): the clip is held and
+        // re-sent (WiFi POST or BLE, whichever is up that round) until the
+        // house's voice_recv matches or the 45 s cap runs out, instead of
+        // one attempt that a single dropped frame silently loses.
+        if (!deck_voice_ship_retried(VOICE_CAPTURE_PATH, deck_voice_ts, voice_mode_name)) {
+          deckLog("%s", "[voice] clip NOT shipped (no ack in 45 s / replaced)");
         }
         else {
           // hold the screen on until the Guide answers
