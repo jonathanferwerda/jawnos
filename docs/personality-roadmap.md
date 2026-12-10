@@ -822,7 +822,8 @@ Learning no longer waits for a Guide turn: `guide_learn_messages` is a
 fast-pool utility job (`perl/gb/01_state_and_defaults.pl`,
 `perl/utility_jobs.pl`) that runs the same bounded learner every quarter hour
 when any source is ticked; with none ticked it returns before loading the
-learner or calling a model.
+learner or calling a model. Ticking a source also switches that job on, and
+unticking the last one switches it off.
 
 ## Open questions
 

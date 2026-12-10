@@ -433,4 +433,28 @@ subtest 'the ticks, script, routes, flags and topic are wired together' => sub {
 	like($topic, qr/What the Guide learned from your messages/, 'and the labelled section');
 };
 
+subtest 'a source tick switches the learning utility with it' => sub {
+	local *subs::rightNow = sub { $NOW };
+	local *subs::signatorial_designer = sub { return 'a' x 32 };
+	my @applied;
+	local *subs::utility_control_apply = sub {
+		my ($arg) = @_;
+		push @applied, { %$arg };
+		return { ok => 1, %$arg };
+	};
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	Manager::handbook_journal_profile_forget();
+	Manager::handbook_message_source_set('mail', 1);
+	is($applied[-1]->{'control'}, 'guide_learn_messages', 'the first source names the utility');
+	is($applied[-1]->{'setting'}, 'toggle', 'it writes the switch');
+	is($applied[-1]->{'value'}, 'on', 'and turns it on');
+	is($applied[-1]->{'device'}, 'a' x 32, 'for this machine');
+	Manager::handbook_message_source_set('chat', 1);
+	is($applied[-1]->{'value'}, 'on', 'a second source leaves it on');
+	Manager::handbook_message_source_set('mail', 0);
+	is($applied[-1]->{'value'}, 'on', 'one source still ticked keeps it on');
+	Manager::handbook_message_source_set('chat', 0);
+	is($applied[-1]->{'value'}, 'off', 'the last source turns it off');
+};
+
 done_testing();

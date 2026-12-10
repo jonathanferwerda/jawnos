@@ -857,6 +857,18 @@ sub handbook_message_source_set {
 		});
 	};
 	&handbook_message_source_since($source, $now) if $on && !$was;
+	# The utility job is the tick's engine: any source on keeps it on, and the
+	# last source off switches it off. Best effort - an old runtime without the
+	# job still has the no-op default, and the tick above is already saved.
+	my $any = grep { &handbook_message_source_enabled($_) } qw(mail chat phone);
+	eval {
+		&subs::utility_control_apply({
+			device  => &subs::signatorial_designer(),
+			control => 'guide_learn_messages',
+			setting => 'toggle',
+			value   => $any ? 'on' : 'off',
+		});
+	};
 	return 1;
 }
 

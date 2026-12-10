@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5145 - handbook: a message tick switches the learning utility
 - v0.1.5144 - handbook: message learning rides the utility tick
 - v0.1.5143 - thejawn: lower the sweater collar and nudge the sweater left
 - v0.1.5142 - music video: announce the encoder's H.264 profile and log the relay
