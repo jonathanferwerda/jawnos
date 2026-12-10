@@ -1,12 +1,13 @@
 [Unit]
-Description=JawnOS landing coordinator every minute
+Description=JawnOS landing coordinator after each drain
 
 [Timer]
-# The service is oneshot: this fires again a minute after the last drain ends,
-# not while one is still running. The queue is on disk, so a missed minute is
-# just a later wave.
+# The service is oneshot, so this re-arms ten seconds after the previous drain
+# ends, not while one is still running: a ticket enqueued during a wave is
+# picked up without waiting a minute. The enqueue kick still starts the first
+# drain immediately; the queue is on disk, so a missed tick is just a later wave.
 OnBootSec=2min
-OnUnitActiveSec=60s
+OnUnitInactiveSec=10s
 Persistent=true
 Unit=jawnos-land-coordinator.service
 

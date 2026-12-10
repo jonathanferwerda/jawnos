@@ -23,6 +23,7 @@ use JSON::PP ();
 use Symbol qw(gensym);
 use Sys::Hostname qw(hostname);
 use Test::More;
+use Time::HiRes ();
 
 my $real = abs_path("$FindBin::Bin/..");
 
@@ -287,6 +288,31 @@ sub lines {
 	my ($path) = @_;
 	return () unless -f $path;
 	return grep { length } split /\n/, read_file($path);
+}
+
+# Rewrite a queued ticket's submitted_at. The settle clock is that field, so a
+# test can make a ticket old or exactly fresh without racing the second tick.
+sub set_submitted {
+	my ($f, $id, $at) = @_;
+	my $path = "$f->{'primary'}/.git/land-queue/$id.json";
+	my $t = JSON::PP->new->decode(read_file($path));
+	$t->{'submitted_at'} = $at;
+	write_file($path, JSON::PP->new->canonical->encode($t));
+}
+
+# Install a pre-push hook on the trunk. The train worktree checks out the trunk,
+# so a hook committed and pushed here is the one its push runs.
+sub install_hook {
+	my ($f, $hook, $subject) = @_;
+	# Only a trunk push concerns these fixtures; the coordinator also pushes to
+	# delete a landed branch, and that must not trip the fail-once counters.
+	$hook =~ s{\A(\#![^\n]*\n)}{${1}if ! grep 'refs/heads/main' >/dev/null; then exit 0; fi\n};
+	write_file("$f->{'primary'}/.git-hooks/pre-push", $hook);
+	chmod 0755, "$f->{'primary'}/.git-hooks/pre-push" or die "chmod pre-push: $!";
+	git($f->{'primary'}, 'add', '.git-hooks/pre-push');
+	my ($rc, $out) = git($f->{'primary'}, 'commit', '-m', $subject);
+	die "hook commit: $out" if $rc != 0;
+	git($f->{'primary'}, 'push', '--no-verify', 'origin', 'main');
 }
 
 sub wave_event {
@@ -559,7 +585,10 @@ subtest 'enqueue can wait for the verdict, bounded' => sub {
 	# returns 2 and leaves the ticket queued: a timeout is a pause, not a loss.
 	my ($rc, $out) = enqueue_wait($f, $f->{'wt1'}, '--timeout', '1');
 	is($rc, 2, 'a queued ticket with no coordinator gives no verdict');
-	like($out, qr/is still queued|waiting up to 1s/, 'the wait is bounded and says so');
+	like($out, qr/is still queued after 1 s|waiting up to 1s for the verdict/,
+		'the wait is bounded and says so');
+	unlike($out, qr/settling the queue/,
+		'enqueue does not wait on the coordinator settle; it has no coordinator');
 	my (undef, $st) = status($f, '--branch', 'agent/one');
 	is($st->{'ticket'}{'state'}, 'queued', 'the ticket is still queued, not lost');
 
@@ -1158,7 +1187,7 @@ subtest 'the systemd units run the coordinator and point the timer at it' => sub
 	like($service, qr{^TimeoutStartSec=4h}m, 'a wave may serve several branches');
 	like($service, qr{^Environment=JAWNOS_QA_ROOT=}m, 'the unit pins the QA root for the train');
 	like($timer, qr{^Unit=jawnos-land-coordinator\.service}m, 'the timer fires the service');
-	like($timer, qr{OnUnitActiveSec=60s}, 'and re-arms a minute after the drain ends');
+	like($timer, qr{OnUnitInactiveSec=10s}, 'and re-arms ten seconds after the drain ends');
 	like($wservice, qr/ExecStart=.*land_warden\.pl --once --max 1 --trunk working/,
 		'the warden runs one ticket, sized by the box budget');
 	unlike($wservice, qr/^CPUQuota=/m, 'and the unit does not pin a CPU quota');
@@ -1381,9 +1410,302 @@ subtest '--coalesce 0 parses and leaves the drain immediate' => sub {
 	my ($rc, $out) = coordinator($f, '--coalesce', '0', '--train-size', '1', '--jobs', '1',
 		'--no-restart');
 	is($rc, 0, 'the coordinator accepts --coalesce 0') or diag($out);
-	unlike($out, qr/waiting up to/, 'it did not pause for more tickets');
+	unlike($out, qr/settling the queue/, 'it did not pause for more tickets');
 	my (undef, $st) = status($f, '--branch', 'agent/one');
 	is($st->{'ticket'}{'state'}, 'landed', 'and the ticket still lands');
+};
+
+# --- the settle is adaptive, not a fixed pause ------------------------------
+
+subtest 'a lone ticket with a fresh timestamp waits about the quiet window' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	# Stamp it fresh as a float so the wait does not race the integer second.
+	set_submitted($f, ticket_json($eout)->{'id'}, Time::HiRes::time());
+
+	my $start = Time::HiRes::time();
+	my ($rc, $out) = coordinator($f, '--coalesce', '5', '--coalesce-quiet', '1',
+		'--train-size', '1', '--jobs', '1', '--no-restart');
+	my $elapsed = Time::HiRes::time() - $start;
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	like($out, qr/settling the queue for up to 5 s \(quiet 1 s\)/,
+		'it logs the settle window');
+	is(scalar(() = $out =~ /settling the queue/g), 1, 'exactly once per drain');
+	cmp_ok($elapsed, '>=', 0.8, 'a fresh lone ticket waits about the quiet window');
+	cmp_ok($elapsed, '<', 3, 'and the wait is bounded');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'the ticket still lands');
+};
+
+subtest 'an old queued ticket starts immediately despite the coalesce cap' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	# A ticket that has waited 100 s is already settled: no quiet window to add.
+	set_submitted($f, ticket_json($eout)->{'id'}, time - 100);
+
+	my $start = Time::HiRes::time();
+	my ($rc, $out) = coordinator($f, '--coalesce', '5', '--coalesce-quiet', '2',
+		'--train-size', '1', '--jobs', '1', '--no-restart');
+	my $elapsed = Time::HiRes::time() - $start;
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	cmp_ok($elapsed, '<', 1.5, 'an old ticket does not wait the two-second quiet window');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'and it lands');
+};
+
+subtest 'two tickets settle on the later arrival and share one wave' => sub {
+	my $f = fixture();
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+	commit_file($f->{'wt2'}, 'two.txt', "two\n", 'two: add another');
+	my (undef, $o1) = enqueue($f, $f->{'wt1'});
+	Time::HiRes::sleep(0.5);
+	my (undef, $o2) = enqueue($f, $f->{'wt2'});
+
+	# The older ticket is five seconds old; only the later arrival should hold
+	# the wave open. Waiting on the older one is the failure this catches.
+	my $now = Time::HiRes::time();
+	set_submitted($f, ticket_json($o1)->{'id'}, $now - 5);
+	set_submitted($f, ticket_json($o2)->{'id'}, $now);
+
+	my $start = Time::HiRes::time();
+	my ($rc, $out) = coordinator($f, '--coalesce', '5', '--coalesce-quiet', '1',
+		'--train-size', '2', '--jobs', '1', '--no-restart');
+	my $elapsed = Time::HiRes::time() - $start;
+	is($rc, 0, 'the coordinator drains') or diag($out);
+	cmp_ok($elapsed, '>=', 0.7, 'the settle waited on the later arrival');
+	cmp_ok($elapsed, '<', 3, 'and the wait is bounded');
+	my $wave = wave_event($f, 'landed');
+	is($wave->{'size'}, 2, 'both tickets land in one wave');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the shared wave ran the suite once');
+};
+
+# --- a failed push is retried without paying for the suite again -----------
+
+subtest 'a network blip re-pushes the same HEAD without a second suite' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "if [ ! -e $count.once ]; then\n"
+		. "  : > $count.once\n"
+		. "  echo 'fatal: could not read from remote repository' >&2\n"
+		. "  exit 1\n"
+		. "fi\n"
+		. "exit 0\n";
+	install_hook($f, $hook, 'test: the network fails once');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the suite ran once: the retry reused the tested tree');
+	is(scalar(lines($count)), 2, 'the push ran twice: the failure and the retry');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'the ticket landed on the retry');
+	my $rec = JSON::PP->new->decode(read_file("$f->{'primary'}/.git/land-queue/tested.json"));
+	ok(!$rec->{'reused'}, 'a network retry did not mark the suite reused');
+};
+
+subtest 'a disjoint trunk move reuses the tested tree and records reused' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	my $moved = "$f->{'marker'}/trunk-moved";
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	# The first push moves the trunk with an unrelated file and loses the race;
+	# the second push is the coordinator's, against the moved trunk.
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "if [ ! -e $moved ]; then\n"
+		. "  : > $moved\n"
+		. "  git push --no-verify origin refs/heads/main:refs/heads/main >/dev/null 2>&1\n"
+		. "  echo ' ! [rejected]        main -> main (non-fast-forward)' >&2\n"
+		. "  exit 1\n"
+		. "fi\n"
+		. "exit 0\n";
+	install_hook($f, $hook, 'test: the trunk moves on the first push');
+	commit_file($f->{'primary'}, 'docs/note.md', "note\n", 'trunk: an unrelated move');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the disjoint move kept the tested tree: the suite ran once');
+	is(scalar(lines($count)), 2, 'the push failed once and then succeeded');
+	my $wave = wave_event($f, 'landed');
+	is($wave->{'suite_class'}, 'reused', 'the landed wave records the reused suite');
+	is($wave->{'suite_reused'}, 1, 'and its reuse flag');
+	my $rec = JSON::PP->new->decode(read_file("$f->{'primary'}/.git/land-queue/tested.json"));
+	is($rec->{'reused'}, 1, 'tested.json records the reuse');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'the ticket landed');
+	my (undef, $one) = git($f->{'primary'}, 'show', 'origin/main:one.txt');
+	is($one, 'one', 'its work is on the trunk');
+};
+
+subtest 'a trunk move touching a tested path requeues and re-runs the suite' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	my $moved = "$f->{'marker'}/trunk-moved";
+
+	# A base file with two regions, so each side can change the same path cleanly.
+	write_file("$f->{'primary'}/one.txt", "a\nb\nc\n");
+	git($f->{'primary'}, 'add', '--', 'one.txt');
+	git($f->{'primary'}, 'commit', '-m', 'base: add a file');
+	git($f->{'primary'}, 'push', 'origin', 'main');
+	git($f->{'wt1'}, 'fetch', 'origin');
+	git($f->{'wt1'}, 'checkout', '-B', 'agent/one', 'origin/main');
+	commit_file($f->{'wt1'}, 'one.txt', "A\nb\nc\n", 'one: change the first line');
+
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "if [ ! -e $moved ]; then\n"
+		. "  : > $moved\n"
+		. "  git push --no-verify origin refs/heads/main:refs/heads/main >/dev/null 2>&1\n"
+		. "  echo ' ! [rejected]        main -> main (non-fast-forward)' >&2\n"
+		. "  exit 1\n"
+		. "fi\n"
+		. "exit 0\n";
+	install_hook($f, $hook, 'test: the trunk moves on the first push');
+	# The trunk changes the other region of the file the wave touched.
+	commit_file($f->{'primary'}, 'one.txt', "a\nb\nC\n", 'trunk: change the third line');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	like($out, qr/requeued to re-run the suite/, 'the overlap requeued instead of reusing');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the retry ran the suite again');
+
+	# The requeue shows as a trunk push_rejected wave; the coordinator's own
+	# result for that wave is the retry it runs next.
+	my $ledger = "$f->{'primary'}/.git/land-queue/land.jsonl";
+	my ($retry) = grep {
+		my $e = eval { JSON::PP->new->decode($_) } || {};
+		($e->{'event'} // '') eq 'wave' && ($e->{'push_class'} // '') eq 'trunk';
+	} lines($ledger);
+	ok($retry, 'the wave event records the trunk retry');
+	my $wave = wave_event($f, 'landed');
+	isnt($wave->{'suite_class'}, 'reused', 'the landed wave did not reuse the stale suite');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'the ticket landed after the retry');
+	is($st->{'ticket'}{'push_retries'}, 1, 'the ticket recorded its trunk retry');
+};
+
+subtest '--no-reuse-tested-tree requeues even a disjoint trunk move' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	my $moved = "$f->{'marker'}/trunk-moved";
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "if [ ! -e $moved ]; then\n"
+		. "  : > $moved\n"
+		. "  git push --no-verify origin refs/heads/main:refs/heads/main >/dev/null 2>&1\n"
+		. "  echo ' ! [rejected]        main -> main (non-fast-forward)' >&2\n"
+		. "  exit 1\n"
+		. "fi\n"
+		. "exit 0\n";
+	install_hook($f, $hook, 'test: the trunk moves on the first push');
+	commit_file($f->{'primary'}, 'docs/note.md', "note\n", 'trunk: an unrelated move');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--no-reuse-tested-tree', '--train-size', '1',
+		'--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	like($out, qr/--no-reuse-tested-tree is set/, 'the opt-out names itself');
+	like($out, qr/requeued to re-run the suite/, 'and requeues');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the suite ran again rather than reusing');
+	my $rec = JSON::PP->new->decode(read_file("$f->{'primary'}/.git/land-queue/tested.json"));
+	ok(!$rec->{'reused'}, 'the final landing did not record a reuse');
+	my $wave = wave_event($f, 'landed');
+	isnt($wave->{'suite_class'}, 'reused', 'the landed wave did not reuse the suite');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'landed', 'the ticket landed after the requeue');
+};
+
+subtest 'a network that never recovers refuses the ticket as blocked after three attempts' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "echo 'fatal: could not read from remote repository' >&2\n"
+		. "exit 1\n";
+	install_hook($f, $hook, 'test: the network never recovers');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	is(scalar(lines($count)), 3, 'the push was attempted three times');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the suite ran once across the retries');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'blocked', 'as blocked, not a transient failure');
+	like($st->{'ticket'}{'result'}{'message'}, qr/after 3 attempts/,
+		'and names the attempt count');
+};
+
+subtest 'a trunk that never fast-forwards refuses the ticket as blocked after two retries' => sub {
+	my $f = fixture();
+	my $count = "$f->{'marker'}/push-count";
+	commit_file($f->{'wt1'}, 'one.txt', "one\n", 'one: add a branch');
+
+	my $hook = "#!/bin/sh\n"
+		. "echo x >> $count\n"
+		. "echo ' ! [rejected]        main -> main (non-fast-forward)' >&2\n"
+		. "exit 1\n";
+	install_hook($f, $hook, 'test: the trunk never fast-forwards');
+
+	my ($erc, $eout) = enqueue($f, $f->{'wt1'});
+	is($erc, 0, 'the branch enqueues') or diag($eout);
+
+	local $ENV{'JAWNOS_LAND_RETRY_SCALE'} = 0;
+	my ($rc, $out) = coordinator($f, '--train-size', '1', '--jobs', '1', '--no-restart');
+	is($rc, 0, 'the coordinator drains') or diag($out);
+
+	is(scalar(lines($count)), 3, 'the initial push and its two retries');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the suite ran once across the retries');
+	my (undef, $st) = status($f, '--branch', 'agent/one');
+	is($st->{'ticket'}{'state'}, 'refused', 'the ticket is refused');
+	is($st->{'ticket'}{'result'}{'reason_class'}, 'blocked', 'as blocked');
+	is($st->{'ticket'}{'push_retries'}, 2, 'the ticket spent its two trunk retries');
+	like($st->{'ticket'}{'result'}{'message'}, qr/kept moving/,
+		'and the message names the moving trunk');
 };
 
 done_testing();

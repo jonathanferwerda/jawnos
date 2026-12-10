@@ -239,18 +239,26 @@ checkout and the master — the authority:
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,
   `Domain/Loader.pm`, the route rows) and the help/language tables are the conflict class; a second
   hot ticket waits for the next wave.
-- **A push failure is classified, not retried blindly.** `LandQueue::push_failure_class` separates
-  `trunk` (non-fast-forward: requeue and re-integrate, at most twice), `guard` (`verify_change` or
-  `help_audit`: refuse that ticket and keep draining), `network` (back off, then `blocked`) and
-  `other` (treated as deterministic). A guard refusal carries a capped `excerpt` of the failing
-  output and never requeues, so one broken guard cannot spin the queue.
+- **A push failure is classified, and retried in place where it can be.** `LandQueue::push_failure_class`
+  separates `trunk` (non-fast-forward), `guard` (`verify_change` or `help_audit`: refuse that ticket and
+  keep draining), `network` (retry the push with backoff and no suite re-run) and `other` (treated as
+  deterministic). A `trunk` failure rebases the tested tree in place: when the new trunk commits touch
+  none of the wave's changed files it retries the push without re-running the suite and records
+  `suite_class=reused`; when they do, it requeues and the next drain runs the suite, and a conflict
+  falls back to requeue. `--no-reuse-tested-tree` forces that old requeue/re-suite path. A guard
+  refusal carries a capped `excerpt` of the failing output and never requeues, so one broken guard
+  cannot spin the queue.
 - **Generated files belong to the lander.** `VERSION`, `docs/CHANGELOG.md`,
   `qa/coding_night/agent-index.md` and `docs/coding_agent_protocols.md` are regenerated at the tip;
   a branch hunk that conflicts on only those is resolved in the trunk's favour. `database/initial.enc`
   is not in that set, so a conflict there is a real refusal.
-- **Waves coalesce.** A drain waits `--coalesce 10` seconds once before its first wave, and a red
-  multi-ticket wave splits only itself (no sticky single-file mode), so near-simultaneous enqueues
-  share one suite instead of each paying for its own.
+- **Waves coalesce.** A drain starts immediately (the enqueue kick), then waits until the queued
+  tickets have been quiet `--coalesce-quiet` seconds (default 2), capped at `--coalesce` seconds
+  (default 10): a lone ticket waits ~2 s, a burst batches after the last arrival. After a drain the
+  timer re-arms `OnUnitInactiveSec=10s` — ten seconds after the service goes inactive — so a ticket
+  enqueued during the last wave is picked up quickly. A red multi-ticket wave splits only itself (no
+  sticky single-file mode), so near-simultaneous enqueues share one suite instead of each paying for
+  its own.
 - **A refusal carries the failure.** The refused ticket and its event include a capped `excerpt`,
   and `land_status.pl` prints it; `--stats` adds the red rate, the top failing tests and the push
   classes. A timeout and a boot death no longer read as "failed with no assertions".

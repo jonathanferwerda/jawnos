@@ -43,6 +43,15 @@ use Time::HiRes qw(time);
 
 require "$FindBin::Bin/land_lib.pl";
 
+# Test-only: shrink the in-place retry backoff for t/241 and a constrained CI.
+# Production uses the real schedule (scale 1); a bad value falls back to 1.
+my $retry_scale = 1;
+my $scale_env = $ENV{'JAWNOS_LAND_RETRY_SCALE'};
+if (defined $scale_env) {
+	$scale_env =~ s/^\s+|\s+$//g;
+	$retry_scale = $scale_env + 0 if $scale_env =~ /^(?:\d+(?:\.\d*)?|\.\d+)$/;
+}
+
 my %opt = (
 	'trunk'         => 'main',
 	'train_size'    => 1,
@@ -50,6 +59,8 @@ my %opt = (
 	'suite_retries' => 1,
 	'suite_scope'   => 'auto',
 	'coalesce'      => 10,
+	'coalesce_quiet' => 2,
+	'no_reuse_tested_tree' => 0,
 	'restart'       => 1,
 	'apply'         => 1,
 	'promote_now'   => 0,
@@ -63,7 +74,9 @@ GetOptions(
 	'suite-retries=s'=> \$opt{'suite_retries'},
 	'suite-scope=s' => \$opt{'suite_scope'},
 	'coalesce=s'    => \$opt{'coalesce'},
+	'coalesce-quiet=s' => \$opt{'coalesce_quiet'},
 	'no-restart'     => sub { $opt{'restart'} = 0 },
+	'no-reuse-tested-tree' => sub { $opt{'no_reuse_tested_tree'} = 1 },
 	'no-apply'       => sub { $opt{'apply'} = 0 },
 	'promote-now'    => sub { $opt{'promote_now'} = 1 },
 	'wait=s'         => \$opt{'wait'},
@@ -77,6 +90,7 @@ usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 
 usage(2) unless $opt{'suite_retries'} =~ /^\d+$/ && $opt{'suite_retries'} <= 3;
 usage(2) unless $opt{'suite_scope'} =~ /^(?:auto|full)$/;
 usage(2) unless $opt{'coalesce'} =~ /^\d+$/;
+usage(2) unless $opt{'coalesce_quiet'} =~ /^\d+$/;
 usage(2) unless $opt{'wait'} =~ /^\d+$/;
 
 $ENV{'GIT_EDITOR'} = 'true';
@@ -122,16 +136,15 @@ while (1) {
 		last;
 	}
 
-	# Agents enqueue in bursts; a short, one-time pause lets the tickets that are
-	# a second apart share one suite instead of each paying for its own.
-	if (!$coalesced && $opt{'coalesce'} > 0) {
+	# Agents enqueue in bursts. Settle once, before the first wave, so a lone
+	# ticket waits about the quiet window and a burst waits for its last arrival
+	# instead of every ticket paying for its own suite.
+	if (!$coalesced) {
 		$coalesced = 1;
-		logit("waiting up to $opt{'coalesce'} s for near-simultaneous enqueues to join the wave");
-		sleep($opt{'coalesce'});
+		wait_for_queue_to_settle($dir, $opt{'coalesce'}, $opt{'coalesce_quiet'});
 		$wave = select_wave($root, $dir, $split_left ? 1 : $opt{'train_size'});
 		last unless @$wave;
 	}
-	$coalesced = 1;
 
 	my $result = run_wave($root, $common, $primary, $dir, $wave, \%opt);
 	$waves++;
@@ -188,6 +201,50 @@ sub select_wave {
 		push @pick, $t;
 	}
 	return \@pick;
+}
+
+sub newest_submitted {
+	my ($tickets) = @_;
+	my $newest;
+	for my $t (@$tickets) {
+		my $at = $t->{'submitted_at'};
+		next unless defined $at && $at =~ /^\d+(?:\.\d+)?$/;
+		$newest = $at if !defined $newest || $at > $newest;
+	}
+	return $newest;
+}
+
+# Wait for the queue to go quiet instead of sleeping a fixed time. The newest
+# queued ticket's submitted_at is the clock: a lone ticket waits about $quiet
+# seconds, a burst waits $quiet after its last arrival, and the cap bounds how
+# long a continuous stream can hold the first wave. A ticket without a
+# timestamp is not something to wait on.
+sub wait_for_queue_to_settle {
+	my ($dir, $cap, $quiet) = @_;
+	return if ($cap // 0) <= 0;
+	my @queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets($dir) };
+	return unless @queued;
+	my $newest = newest_submitted(\@queued);
+	return unless defined $newest;
+
+	logit("settling the queue for up to $cap s (quiet $quiet s)");
+	my $start = time;
+	while (1) {
+		my $now = time;
+		return if $now - $newest >= $quiet;
+		return if $now - $start >= $cap;
+		select(undef, undef, undef, 0.25);
+		my @now_queued = grep { ($_->{'state'} // '') eq 'queued' } @{ LandQueue::tickets($dir) };
+		$newest = newest_submitted(\@now_queued);
+		return unless defined $newest;
+	}
+}
+
+# Tests set JAWNOS_LAND_RETRY_SCALE to shrink these waits; 0 is immediate.
+sub retry_delay {
+	my ($s) = @_;
+	my $d = int($s * $retry_scale);
+	return $d > 0 ? $d : 0;
 }
 
 sub run_wave {
@@ -263,6 +320,9 @@ sub run_wave {
 	}
 
 	my (undef, $prev) = git_in($tmp, 'rev-parse', 'HEAD');
+	# The trunk tip the wave starts from. An in-place trunk retry diffs the new
+	# trunk against it to decide whether the tested tree is still valid.
+	my $wave_base = $prev;
 	my @integrated;
 	my @scope_paths;
 	my $integrate_start = time;
@@ -401,87 +461,140 @@ sub run_wave {
 
 	local $ENV{'JAWNOS_SUITE_ALREADY_RUN'} = 1;
 	my ($prc, $pout) = git_in($tmp, 'push', 'origin', "HEAD:refs/heads/$opt->{'trunk'}");
-	if ($prc != 0) {
-		my $class = LandQueue::push_failure_class($pout);
-		my $msg   = push_message($pout);
-		my $emit = sub {
-			LandQueue::event($dir, {
-				event => 'wave', size => scalar(@$wave),
-				tickets => [ map { $_->{'id'} } @$wave ],
-				integrate_ms => $integrate_ms, suite_ms => $suite_ms,
-				jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
-				push_class => $class, push_message => $msg, retries => $attempts,
-				suite_class => $suite_class, failed_tests => \@failed_record,
-			});
-		};
+	my $push_class   = '';
+	my $push_msg     = '';
+	my $suite_reused = 0;
+	my $net_tries    = 0;
 
-		if ($class eq 'trunk') {
-			# The trunk moved under us: a short retry re-fetches and re-integrates.
-			# Two retries per wave, then the tickets are refused as blocked so a
-			# continually moving trunk cannot spin the drain.
+	my $emit_wave = sub {
+		my ($class, $msg) = @_;
+		LandQueue::event($dir, {
+			event => 'wave', size => scalar(@$wave),
+			tickets => [ map { $_->{'id'} } @$wave ],
+			integrate_ms => $integrate_ms, suite_ms => $suite_ms,
+			jobs => $opt->{'jobs'}, suite => $scope, result => 'push_rejected',
+			push_class => $class, push_message => $msg, retries => $attempts,
+			suite_class => $suite_class, failed_tests => \@failed_record,
+			($suite_reused ? (suite_reused => 1) : ()),
+		});
+	};
+
+	# The land lock is held and the tested tree is still in $tmp, so a failed
+	# push can be retried here. A network blip or a moved trunk does not
+	# invalidate the suite; only a rebase that changes a tested path does.
+	while ($prc != 0) {
+		$push_class = LandQueue::push_failure_class($pout);
+		$push_msg   = push_message($pout);
+
+		if ($push_class eq 'network') {
+			# Back off 30 s, then 60 s; the third failure is refused as blocked.
+			$net_tries++;
+			last if $net_tries >= 3;
+			my $delay = retry_delay($net_tries == 1 ? 30 : 60);
+			logit("the push hit a network failure; retrying in ${delay}s: $push_msg");
+			select(undef, undef, undef, $delay);
+			($prc, $pout) = git_in($tmp, 'push', 'origin', "HEAD:refs/heads/$opt->{'trunk'}");
+			next;
+		}
+
+		if ($push_class eq 'trunk') {
+			# Two in-place retries. The cap is the ticket's push_retries, so a
+			# wave requeued by a conflict still stops after the same count.
 			my $tries = 0;
 			for my $t (@$wave) {
 				$tries = $t->{'push_retries'} // 0 if ($t->{'push_retries'} // 0) > $tries;
 			}
-			if ($tries >= 2) {
-				for my $i (@integrated) {
-					refuse_ticket($dir, $i->{'ticket'}, 'blocked',
-						"the trunk kept moving during the push ($msg); enqueue again", $pout);
-				}
-				cleanup_train($root, $tmp, $parent);
-				release($lock);
-				$emit->();
-				logit('the trunk moved through two retries; the tickets were refused as blocked');
-				return { result => 'push_rejected', stop => 0 };
-			}
+			last if $tries >= 2;
 			for my $t (@$wave) {
 				next unless ($t->{'state'} // '') eq 'running';
 				$t->{'push_retries'} = ($t->{'push_retries'} // 0) + 1;
 				LandQueue::write_ticket($dir, $t);
 			}
-			requeue($dir, $wave, 10);
-			cleanup_train($root, $tmp, $parent);
-			release($lock);
-			$emit->();
-			logit("the trunk moved under the wave; requeued for a short retry: $msg");
-			return { result => 'retry', stop => 0, delay => 10 };
-		}
 
-		if ($class eq 'network') {
-			# Back off 30 s, then 60 s; the third failure is refused as blocked.
-			my $tries = 0;
-			for my $t (@$wave) {
-				$tries = $t->{'attempts'} // 0 if ($t->{'attempts'} // 0) > $tries;
+			my ($frc, $fout) = git_in($tmp, 'fetch', 'origin', '--quiet');
+			my ($rrc, $rout);
+			if ($frc != 0) {
+				($rrc, $rout) = (1, "fetch failed: $fout");
 			}
-			if ($tries >= 3) {
-				for my $i (@integrated) {
-					refuse_ticket($dir, $i->{'ticket'}, 'blocked',
-						"the push kept failing on the network after $tries attempts ($msg)", $pout);
-				}
+			else {
+				($rrc, $rout) = git_in($tmp, 'rebase', "origin/$opt->{'trunk'}");
+				git_in($tmp, 'rebase', '--abort') if $rrc != 0;
+			}
+			if ($rrc != 0) {
+				requeue($dir, $wave, retry_delay(10));
 				cleanup_train($root, $tmp, $parent);
 				release($lock);
-				$emit->();
-				logit("the network push failed $tries times; the tickets were refused as blocked");
-				return { result => 'push_rejected', stop => 0 };
+				$emit_wave->('trunk', $push_msg);
+				logit("the trunk moved under the wave; requeued for a short retry: $rout");
+				return { result => 'retry', stop => 0, delay => retry_delay(10) };
 			}
-			my $delay = $tries >= 2 ? 60 : 30;
-			requeue($dir, $wave, $delay);
+
+			# The rebase was clean. If it changed a file the wave was tested
+			# against, the suite no longer covers this tree, so the next drain
+			# must re-run it. A disjoint trunk change leaves the suite valid.
+			my ($drc, $trunk_diff) = git_in($tmp, 'diff', '--name-only',
+				"$wave_base..origin/$opt->{'trunk'}");
+			my %scope = map { $_ => 1 } @scope_paths;
+			my @overlap = grep { length && $scope{$_} } split /\n/, ($trunk_diff // '');
+			if ($opt->{'no_reuse_tested_tree'} || $drc != 0 || @overlap) {
+				requeue($dir, $wave, retry_delay(10));
+				cleanup_train($root, $tmp, $parent);
+				release($lock);
+				$emit_wave->('trunk', $push_msg);
+				my $why = $opt->{'no_reuse_tested_tree'}
+					? '--no-reuse-tested-tree is set'
+					: $drc != 0 ? "could not diff the new trunk: $trunk_diff"
+					: 'the new trunk changed ' . join(', ', @overlap);
+				logit("the trunk moved and $why; requeued to re-run the suite");
+				return { result => 'retry', stop => 0, delay => retry_delay(10) };
+			}
+
+			$suite_class  = 'reused';
+			$suite_reused = 1;
+			($prc, $pout) = git_in($tmp, 'push', 'origin', "HEAD:refs/heads/$opt->{'trunk'}");
+			next;
+		}
+
+		last;
+	}
+
+	if ($prc != 0) {
+		if ($push_class eq 'trunk') {
+			# Two retries spent; refuse as blocked so a continually moving
+			# trunk cannot spin the drain.
+			for my $i (@integrated) {
+				refuse_ticket($dir, $i->{'ticket'}, 'blocked',
+					"the trunk kept moving during the push ($push_msg); enqueue again", $pout);
+			}
 			cleanup_train($root, $tmp, $parent);
 			release($lock);
-			$emit->();
-			logit("the push hit a network failure; requeued in ${delay}s: $msg");
-			return { result => 'retry', stop => 0, delay => $delay };
+			$emit_wave->('trunk', $push_msg);
+			logit('the trunk moved through two retries; the tickets were refused as blocked');
+			return { result => 'push_rejected', stop => 0 };
+		}
+
+		if ($push_class eq 'network') {
+			# Three network attempts in this drain; refuse as blocked.
+			for my $i (@integrated) {
+				refuse_ticket($dir, $i->{'ticket'}, 'blocked',
+					"the push kept failing on the network after $net_tries attempts ($push_msg)", $pout);
+			}
+			cleanup_train($root, $tmp, $parent);
+			release($lock);
+			$emit_wave->('network', $push_msg);
+			logit("the network push failed $net_tries times; the tickets were refused as blocked");
+			return { result => 'push_rejected', stop => 0 };
 		}
 
 		# guard or other: deterministic. Refusing every integrated ticket and
 		# continuing keeps one broken guard from holding the queue 379 times.
 		for my $i (@integrated) {
-			refuse_ticket($dir, $i->{'ticket'}, 'guard', $msg, $pout);
+			refuse_ticket($dir, $i->{'ticket'}, 'guard', $push_msg, $pout);
 		}
 		cleanup_train($root, $tmp, $parent);
 		release($lock);
-		$emit->();
-		logit("the push guard refused the wave; the tickets are refused and the drain continues: $msg");
+		$emit_wave->($push_class, $push_msg);
+		logit("the push guard refused the wave; the tickets are refused and the drain continues: $push_msg");
 		return { result => 'push_rejected', stop => 0 };
 	}
 
@@ -491,7 +604,7 @@ sub run_wave {
 	# record as a release gate (it runs --nightly itself).
 	LandQueue::tested_write($dir, $tested,
 		trunk => $opt->{'trunk'}, size => scalar(@integrated), scope => $scope,
-		nightly => 0);
+		nightly => 0, ($suite_reused ? (reused => 1) : ()));
 	for my $i (@integrated) {
 		my $t = $i->{'ticket'};
 		my $wait = ($t->{'started_at'} // $finished) - ($t->{'submitted_at'} // $finished);
@@ -522,6 +635,7 @@ sub run_wave {
 		integrate_ms => $integrate_ms, suite_ms => $suite_ms,
 		jobs => $opt->{'jobs'}, suite => $scope, result => 'landed', retries => $attempts,
 		suite_class => $suite_class, failed_tests => \@failed_record,
+		($suite_reused ? (suite_reused => 1) : ()),
 		apply => $opt->{'apply'} ? ($applied ? 'ok' : 'blocked') : 'skipped', restart => $restart,
 	});
 	my $n = scalar @integrated;
@@ -890,13 +1004,18 @@ sub usage {
 land_coordinator.pl - drain the landing queue in waves
   perl scripts/land_coordinator.pl [--train-size 1] [--jobs N] [--once]
                                    [--suite-retries 1] [--suite-scope auto|full]
-                                   [--coalesce 10] [--no-restart] [--no-apply]
+                                   [--coalesce 10] [--coalesce-quiet 2]
+                                   [--no-reuse-tested-tree]
+                                   [--no-restart] [--no-apply]
                                    [--promote-now] [--trunk main] [--wait 0]
                                    [--dry-run]
   Run it from the primary checkout. One instance per repository.
   --suite-scope auto picks the tests that claim the wave's files; full runs
-  every test. --coalesce waits up to N seconds once before the first wave so
-  near-simultaneous enqueues share a suite (0 disables). --promote-now promotes
+  every test. --coalesce N caps the one-time settle wait before the first
+  wave; --coalesce-quiet N is the quiet window (default 2), so a lone ticket
+  waits about N seconds and a burst waits for its last arrival (0 disables the
+  wait). --no-reuse-tested-tree makes a moved trunk re-run the wave's suite
+  even when its new commits miss every tested path. --promote-now promotes
   when a drain lands (the release timer and land_promote.pl --once are the other
   ways to move main). --jobs defaults to the box's lander budget from
   scripts/test_budget.pl.

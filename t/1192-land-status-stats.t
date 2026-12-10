@@ -54,11 +54,13 @@ is($ic, 0, 'a temp repo is initialised') or diag($iout);
 my $qdir = "$dir/.git/land-queue";
 make_path($qdir);
 
-# Two landed, two red, two push_rejected: the red rate is 2/6. The red excerpts
-# name t/01-a.t three times and t/02-b.t twice, so the first is the top test.
+# Two landed, one reused, two red, two push_rejected: the red rate is 2/7. The
+# red excerpts name t/01-a.t three times and t/02-b.t twice, so the first is the
+# top test.
 my @events = (
 	{ event => 'wave', result => 'landed', size => 2, suite_ms => 1000, suite_class => 'pass' },
 	{ event => 'wave', result => 'landed', size => 1, suite_ms => 1200, suite_class => 'pass' },
+	{ event => 'wave', result => 'landed', size => 1, suite_ms => 1300, suite_class => 'reused' },
 	{ event => 'wave', result => 'red', size => 2, suite_ms => 900, suite_class => 'deterministic',
 		excerpt => "t/01-a.t FAIL 10 ms\n--- t/01-a.t failed\n  # at t/01-a.t line 3" },
 	{ event => 'wave', result => 'red', size => 1, suite_ms => 1100, suite_class => 'unknown',
@@ -73,8 +75,8 @@ write_file("$qdir/land.jsonl", join('', map { event_line(%$_) } @events));
 
 my ($rc, $out) = run_status($dir, '--stats');
 is($rc, 0, '--stats succeeds') or diag($out);
-like($out, qr/^waves: 6$/m, 'the wave count is kept');
-like($out, qr/^red rate: 33\.3% \(2\/6 waves\)$/m, 'the red rate is red waves over all waves');
+like($out, qr/^waves: 7$/m, 'the wave count is kept');
+like($out, qr/^red rate: 28\.6% \(2\/7 waves\)$/m, 'the red rate is red waves over all waves');
 like($out, qr/^top failing tests:$/m, 'the top failing tests section is shown');
 like($out, qr/^\s+3\s+t\/01-a\.t$/m, 'the most-named test leads with its count');
 like($out, qr/^\s+2\s+t\/02-b\.t$/m, 'the next test follows');
@@ -82,23 +84,25 @@ like($out, qr/^push classes: trunk 1, guard 1, network 0, other 0$/m,
 	'the push classes count each class, including the empty ones');
 like($out, qr/^wait \(s\): p50 12\.0/m, 'the wait line is kept');
 like($out, qr/^suite \(s\): p50 /m, 'the suite line is kept');
+like($out, qr/^suite classes: pass 4, load 0, deterministic 1, unknown 1, reused 1$/m,
+	'the suite classes count the reused wave');
 like($out, qr/^wave size: /m, 'the wave size line is kept');
 
 # The monitor reads the same numbers as one object.
 my ($jrc, $jout) = run_status($dir, '--stats', '--json');
 is($jrc, 0, '--stats --json succeeds') or diag($jout);
 my $j = eval { JSON::PP->new->decode($jout) } || {};
-is($j->{'waves'}, 6, 'the JSON wave count matches');
+is($j->{'waves'}, 7, 'the JSON wave count matches');
 is($j->{'red'}, 2, 'the JSON red count matches');
-is(sprintf('%.1f', $j->{'red_rate'} // 0), '33.3', 'the JSON red rate matches');
+is(sprintf('%.1f', $j->{'red_rate'} // 0), '28.6', 'the JSON red rate matches');
 is($j->{'top_failing'}[0]{'test'}, 't/01-a.t', 'the JSON names the top test');
 is($j->{'top_failing'}[0]{'count'}, 3, 'with its count');
 is($j->{'push_classes'}{'trunk'}, 1, 'the JSON counts the trunk rejection');
 is($j->{'push_classes'}{'guard'}, 1, 'and the guard rejection');
 is($j->{'results'}{'red'}, 2, 'the JSON keeps the result counts');
 is_deeply($j->{'suite_classes'},
-	{ pass => 4, load => 0, deterministic => 1, unknown => 1 },
-	'the JSON aggregates suite_class into four fixed keys');
+	{ pass => 4, load => 0, deterministic => 1, unknown => 1, reused => 1 },
+	'the JSON aggregates suite_class into five fixed keys');
 
 # An old ledger with none of the new text fields must not error or print an
 # empty section: only the lines it can fill.
