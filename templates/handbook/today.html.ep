@@ -276,6 +276,8 @@
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_money"<% if ($t->{'journal_learn_money'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read your budget, buys and store sales') %></label>
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_communication"<% if ($t->{'journal_learn_communication'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read who you talk with and how often') %></label>
 				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_agents"<% if ($t->{'journal_learn_agents'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read what the house\'s agents have been doing') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_notes"<% if ($t->{'journal_learn_notes'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from your notes') %></label>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_learn_place"<% if ($t->{'journal_learn_place'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide read where you have been') %></label>
 			</div>
 		</div>
 		<% if (scalar @{$t->{'journal'}}) { %>
@@ -314,8 +316,8 @@
 						</li>
 					<% } %>
 					<% if (ref $profile->{'house'} eq 'HASH') { %>
-						<% my %house_label = ( appointments => &subs::ui('Appointments'), money => &subs::ui('Budget and store'), communication => &subs::ui('Communication'), agents => &subs::ui('Agents') ); %>
-						<% foreach my $house_key (qw(appointments money communication agents)) { %>
+						<% my %house_label = ( appointments => &subs::ui('Appointments'), money => &subs::ui('Budget and store'), communication => &subs::ui('Communication'), agents => &subs::ui('Agents'), place => &subs::ui('Places') ); %>
+						<% foreach my $house_key (qw(appointments money communication agents place)) { %>
 							<% if (ref $profile->{'house'}->{$house_key} eq 'HASH') { %>
 								<% foreach my $house_line ( @{$profile->{'house'}->{$house_key}->{'lines'} || []} ) { %>
 									<li class="handbook_today_row">

@@ -490,6 +490,7 @@ sub handbook_house_facts_appointments;
 sub handbook_house_facts_agents;
 sub handbook_house_facts_communication;
 sub handbook_house_facts_money;
+sub handbook_house_facts_place;
 sub handbook_house_facts_refresh;
 sub handbook_house_learn_enabled;
 sub handbook_today;

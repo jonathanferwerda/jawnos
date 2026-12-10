@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5128 - handbook: the Notes app and place join the Guide's learning
 - v0.1.5127 - thejawn: interjections take the hint after two missed turns
 - v0.1.5126 - handbook agents ledger; health: the Guide notes stated feelings, and Now drops the portrait
 - v0.1.5125 - firmware: honour the sender preload, retry the reply fetch, header auth

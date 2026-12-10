@@ -743,16 +743,18 @@ summarises the same month of email, texts and calls by person — how often,
 by which road, and the most recent contact — from the appointment rows the
 Mail, Chat and Phone apps write, never a message's words; *the agents' own
 turn ledgers* summarise the Guide's answers (count, landed, failed, staged,
-ratings, average latency and model) and the coding agent's conversations.
-`handbook_house_facts_*`
+ratings, average latency and model) and the coding agent's conversations;
+*place* summarises the person's location fixes and the home plates they sit
+near. `handbook_house_facts_*`
 (Manager Part26) produces the bounded lines, cached six-hourly inside the
 same sealed profile under `house`, shown on Today, and forgotten with it.
 The profile block builder reads a section only while its tick is on, the
 padlock is open, the speaker is the principal, and the question is about
-time, money, communication or the agents — reverting a tick stops the read
-at once even though cached lines remain in store. Sorting across adapters is
-still plain bounded lines, not datalog rules yet; the datalog fact store
-below remains the design for when the family grows past a handful of sections.
+time, money, communication, the agents or place — reverting a tick stops
+the read at once even though cached lines remain in store. Sorting across
+adapters is still plain bounded lines, not datalog rules yet; the datalog
+fact store below remains the design for when the family grows past a handful
+of sections.
 
 **The long haul.** The journal is the first of a family of input adapters, one
 per kind of input the person gives the house: where they are (place fixes and
@@ -770,12 +772,19 @@ stuffing raw records into prompts. These gates carry to every adapter:
 per-source opt-in, remembered; house padlock; principal only; relevance at
 the prompt; and a visible, per-source forget. The grounding line (clock,
 place, next appointment, steps) is the seed of the deterministic adapters.
-Appointment/duration, ledger/store, communication-metadata and agent-turn
-ledger adapters are built (phase 2 above).
-Next by privacy risk: any further free-text source through the journal's
-bounded-extraction shape (with its venting rule), then place beyond the
-grounding seed. Place can join the deterministic family whenever its read is
-bounded the same way.
+
+**Built (the free-text and place slices).** The Notes app is the next
+free-text source, through the journal's own shape: tick *Let the Guide learn
+from your notes* and saving a note sends its words (never the editor's HTML)
+to the same bounded extraction, with the same venting rule, the same sealed
+profile and the same forget. Place joins the deterministic family: *Let the
+Guide read where you have been* summarises the last 30 days of the person's
+location fixes and the home plates they sit near, read from the fixes and the
+plates' own coordinates and names. The named adapters are now built.
+What remains from the long haul is a free-text source that needs its own
+opt-in shape — message bodies, which stay sealed until a source is chosen —
+and the datalog fact store below, which becomes the design when the family
+grows past a handful of sections.
 
 ## Open questions
 

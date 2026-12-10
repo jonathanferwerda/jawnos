@@ -210,6 +210,8 @@ sub handbook_today {
 	my $journal_learn_money = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_money' }) || '') eq 'on' ? 1 : 0;
 	my $journal_learn_communication = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_communication' }) || '') eq 'on' ? 1 : 0;
 	my $journal_learn_agents = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_agents' }) || '') eq 'on' ? 1 : 0;
+	my $journal_learn_notes = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_notes' }) || '') eq 'on' ? 1 : 0;
+	my $journal_learn_place = (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_place' }) || '') eq 'on' ? 1 : 0;
 
 	# --- measures ---------------------------------------------------------
 	# The person's own readings matter more than the machine's feeds (a currency
@@ -517,6 +519,8 @@ sub handbook_today {
 		journal_learn_money => $journal_learn_money,
 		journal_learn_communication => $journal_learn_communication,
 		journal_learn_agents => $journal_learn_agents,
+		journal_learn_notes => $journal_learn_notes,
+		journal_learn_place => $journal_learn_place,
 		measures => \@measures_shown,
 		today_measures => \@today_measures,
 		running => $running,

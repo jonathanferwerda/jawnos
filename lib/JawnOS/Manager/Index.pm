@@ -268,6 +268,7 @@ our %SUB = (
 	'handbook_house_facts_agents'            => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_communication'     => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_money'             => 'JawnOS/Manager/Part26.pm',
+	'handbook_house_facts_place'             => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_facts_refresh'           => 'JawnOS/Manager/Part26.pm',
 	'handbook_house_learn_enabled'           => 'JawnOS/Manager/Part26.pm',
 	'handbook_money_number'                  => 'JawnOS/Manager/Part26.pm',

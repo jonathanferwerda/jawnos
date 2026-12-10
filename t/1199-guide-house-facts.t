@@ -1,11 +1,12 @@
-# tests-for: lib/JawnOS/Manager/Part26.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm templates/handbook/today.html.ep public/js/manager/manager/08_handbook.js public/css/manager.css perl/help/topics_configure.pl
+# tests-for: lib/JawnOS/Manager/Part26.pm lib/JawnOS/Manager/Part27.pm lib/JawnOS/Manager/Index.pm lib/JawnOS/Manager/Declarations.pm lib/JawnOS/Controller/manager_misc6.pm templates/handbook/today.html.ep public/js/manager/manager/08_handbook.js public/css/manager.css perl/help/topics_configure.pl perl/help/topics_people.pl
 # covers:    phase 2 of the Guide learning from the journal and house records:
 #            a venting entry counts as feeling only (no facts from a rant),
-#            and the deterministic adapters - appointments/durations,
+#            the deterministic adapters - appointments/durations,
 #            budget/store aggregates, communication metadata (who, how often,
-#            by which road, never a body), and the agents' own turn ledgers -
-#            behind their own opt-in ticks, the padlock/principal doors, and
-#            per-question relevance.
+#            by which road, never a body), the agents' own turn ledgers, and
+#            place matched to home plates - behind their own opt-in ticks, the
+#            padlock/principal doors, and per-question relevance; and the Notes
+#            app as the next free-text source through the same bounded shape.
 
 use strict;
 use warnings;
@@ -26,7 +27,7 @@ subs::preload($_) for qw(
 	setting_grabber setting_setter setting_deleter
 	secret_seal secret_open secret_setting_read
 	rightNow device_setter update_database db_query db_insert
-	duration_sayer format_name price_formatter
+	duration_sayer format_name price_formatter plate_anchor plate_distance_km
 	ai_role_thinking_effective evaluation_model_call_role health_feel_write
 );
 require(root() . '/lib/JawnOS/Manager/Part26.pm');
@@ -35,6 +36,7 @@ ok(Manager->can('handbook_house_facts_appointments'), 'the appointments adapter 
 ok(Manager->can('handbook_house_facts_money'), 'the budget/store adapter is loaded from Part26');
 ok(Manager->can('handbook_house_facts_communication'), 'the communication adapter is loaded from Part26');
 ok(Manager->can('handbook_house_facts_agents'), 'the agent-ledger adapter is loaded from Part26');
+ok(Manager->can('handbook_house_facts_place'), 'the place adapter is loaded from Part26');
 
 my $NOW = 1_800_000_000_000;
 local $subs::device = 'house-facts-test';
@@ -269,6 +271,75 @@ subtest 'a venting entry is feeling evidence only, never identity facts' => sub 
 	like(Manager::handbook_journal_profile_block('tell me about me', 1), qr/The deck is finished/, 'for a who-they-are question');
 };
 
+subtest 'a note saved in the Notes app learns through the same shape' => sub {
+	local *subs::rightNow = sub { $NOW };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	local *subs::health_feel_write = sub { return { ok => 1 } };
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	Manager::handbook_journal_profile_forget();
+	my $system_seen = '';
+	local *subs::evaluation_model_call_role = sub {
+		my ($role, $system) = @_;
+		$system_seen = $system;
+		return ('{"feeling":null,"facts":[{"kind":"preference","text":"Prefers the quiet trail"}]}', undef);
+	};
+	my $r = Manager::handbook_journal_learn({}, 'The quiet trail is the one I like best.', 'note-1', $NOW, 'note');
+	ok($r->{'ok'}, 'the note is learned from');
+	is($r->{'kind'}, 'note', 'marked as a note');
+	like($system_seen, qr/private note/, 'the model is told it reads a note');
+	unlike($system_seen, qr/journal entry/, 'not a journal entry');
+	is($r->{'facts'}, 1, 'its durable fact is kept');
+	like(Manager::handbook_journal_profile_block('tell me about me', 1), qr/quiet trail/, 'and reaches a who-they-are question');
+
+	local *subs::evaluation_model_call_role = sub {
+		return ('{"feeling":{"label":"furious","intensity":90,"polarity":10,"evidence":"","venting":true},"facts":[{"kind":"value","text":"Hates mondays"}]}', undef);
+	};
+	my $vent = Manager::handbook_journal_learn({}, 'Mondays are awful and I hate them.', 'note-2', $NOW, 'note');
+	is($vent->{'venting'}, 1, 'a venting note is marked');
+	is($vent->{'facts'}, 0, 'and learns no facts');
+};
+
+subtest 'the place adapter matches the person to the home plates' => sub {
+	local *subs::rightNow = sub { $NOW };
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	subs::db_query('delete from settings where app = ?', 'me');
+	subs::db_query('delete from continent');
+	subs::setting_setter({ app => 'me', setting => 'name', value => 'Home' });
+	subs::setting_setter({ app => 'me', setting => 'home_plate', value => encode_json({
+		kind => 'area',
+		areas => [ { lat => '43.000000', lon => '-82.000000', radius_m => '200', shape => 'circle' } ],
+	}) });
+	my $seed_fix = sub {
+		my ($lat, $lon, $days_ago) = @_;
+		subs::db_insert('continent', {
+			uuid => 'seed-fix-' . $lat . '-' . $lon . '-' . $days_ago,
+			app => 'me', type => 'home_plate',
+			latitude => $lat, longitude => $lon,
+			timestamp => '' . $at->($days_ago),
+		});
+	};
+	$seed_fix->('43.0001', '-82.0001', 1);
+	$seed_fix->('43.0002', '-82.0002', 2);
+	$seed_fix->('44.5000', '-83.5000', 3);
+	$seed_fix->('42.0000', '-81.0000', 0.5);
+
+	my $lines = Manager::handbook_house_facts_place();
+	my $text = join("\n", @{$lines});
+	like($text, qr/recorded 4 location fixes/, 'the fixes are counted');
+	like($text, qr/Most were near Home \(2\)/, 'the plates name the fixes');
+	like($text, qr/last fix was away from every home plate/, 'the newest fix is the far one');
+	like($text, qr/Home plates: Home/, 'the plates are listed');
+
+	subs::db_query('delete from settings where app = ?', 'handbook');
+	is(Manager::handbook_journal_profile_block('where have I been?', 1), '', 'place tick off: no lines');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_place', value => 'on' });
+	my $block = Manager::handbook_journal_profile_block('where have I been?', 1);
+	like($block, qr/Home plates: Home/, 'tick on: the place lines reach a place question');
+	is(Manager::handbook_journal_profile_block('what did I spend this month?', 1), '', 'a money question does not read place');
+	subs::setting_setter({ app => 'handbook', setting => 'guide_learn_place', value => 'off' });
+	is(Manager::handbook_journal_profile_block('where have I been?', 1), '', 'unticking stops the read at once');
+};
+
 subtest 'the ticks, script and topic are wired together' => sub {
 	my $root = root();
 	my $template = read_file("$root/templates/handbook/today.html.ep");
@@ -276,6 +347,8 @@ subtest 'the ticks, script and topic are wired together' => sub {
 	like($template, qr/id="handbook_today_learn_money"/, 'the budget tick is beside it');
 	like($template, qr/id="handbook_today_learn_communication"/, 'and the communication tick');
 	like($template, qr/id="handbook_today_learn_agents"/, 'and the agent-ledger tick');
+	like($template, qr/id="handbook_today_learn_notes"/, 'and the notes tick');
+	like($template, qr/id="handbook_today_learn_place"/, 'and the place tick');
 	like($template, qr/\$t->\{'journal_learn_appointments'\}/, 'and each starts from its remembered tick');
 
 	my $js = read_file("$root/public/js/manager/manager/08_handbook.js");
@@ -284,18 +357,27 @@ subtest 'the ticks, script and topic are wired together' => sub {
 	like($js, qr/guide_learn_money/, 'and the budget setting');
 	like($js, qr/guide_learn_communication/, 'and the communication setting');
 	like($js, qr/guide_learn_agents/, 'and the agent-ledger setting');
+	like($js, qr/guide_learn_notes/, 'and the notes setting');
+	like($js, qr/guide_learn_place/, 'and the place setting');
 
 	my $part27 = read_file("$root/lib/JawnOS/Manager/Part27.pm");
 	like($part27, qr/journal_learn_appointments => /, 'Today carries the appointments tick');
 	like($part27, qr/journal_learn_money => /, 'and the budget tick');
 	like($part27, qr/journal_learn_communication => /, 'and the communication tick');
 	like($part27, qr/journal_learn_agents => /, 'and the agent-ledger tick');
+	like($part27, qr/journal_learn_notes => /, 'and the notes tick');
+	like($part27, qr/journal_learn_place => /, 'and the place tick');
 
 	my $topic = read_file("$root/perl/help/topics_configure.pl");
 	like($topic, qr/Let the Guide read your appointments and how long they ran/, 'the Handbook topic names the read');
 	like($topic, qr/Let the Guide read who you talk with and how often/, 'and the communication read');
 	like($topic, qr/Let the Guide read what the house..s agents have been doing/, 'and the agent-ledger read');
+	like($topic, qr/Let the Guide learn from your notes/, 'and the notes read');
+	like($topic, qr/Let the Guide read where you have been/, 'and the place read');
 	like($topic, qr/mood in the moment, not your settled view/, 'and says how venting is read');
+	my $notes_controller = read_file("$root/lib/JawnOS/Controller/manager_misc6.pm");
+	like($notes_controller, qr/guide_learn_notes/, 'the Notes save asks the tick');
+	like($notes_controller, qr/handbook_journal_learn\([^)]*'note'/, 'and learns through the same bounded read');
 };
 
 done_testing();

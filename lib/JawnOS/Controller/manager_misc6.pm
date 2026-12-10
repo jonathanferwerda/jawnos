@@ -370,6 +370,18 @@ sub action_24950 {
 		});
 		$created = 1;
 	}
+	# A note saved in the Notes app can teach the Guide the same bounded summary
+	# the journal does, when the person has ticked it. The words are sent, never
+	# the editor's HTML; a model failure never loses the note.
+	if ($has_text && $text =~ /\S/ && (&subs::setting_grabber({ app => 'handbook', setting => 'guide_learn_notes' }) || '') eq 'on') {
+		my $plain = $text;
+		$plain =~ s/<br\s*\/?>/\n/gi;
+		$plain =~ s/<[^>]+>//g;
+		$plain =~ s/&nbsp;/ /g;
+		$plain =~ s/[ \t]+/ /g;
+		$plain =~ s/^\s+|\s+$//g;
+		eval { &handbook_journal_learn($c, $plain, $uuid, $now, 'note') } if length $plain;
+	}
 	&Websocket::send('tab', { console => &Websocket::console_command('notesReload')});
 	$c->render(json => { uuid => $uuid, text => $text, category => $category, status => $status, created => $created });
 }

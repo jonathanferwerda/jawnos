@@ -497,6 +497,14 @@ $(document).on('change', '#handbook_today_learn_agents', function() {
 	handbookHouseLearnToggle('guide_learn_agents', $(this).is(':checked'));
 });
 
+$(document).on('change', '#handbook_today_learn_notes', function() {
+	handbookHouseLearnToggle('guide_learn_notes', $(this).is(':checked'));
+});
+
+$(document).on('change', '#handbook_today_learn_place', function() {
+	handbookHouseLearnToggle('guide_learn_place', $(this).is(':checked'));
+});
+
 $(document).on('click', '#handbook_today_journal_forget', function() {
 	var day = $('#handbook_today_date').val() || 'today';
 	$.ajax({
