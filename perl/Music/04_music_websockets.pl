@@ -452,6 +452,9 @@ sub music_video_audio_extract_marker_stale {
 	my ($pid) = (defined $line && $line =~ /\A\s*([0-9]+)/) ? ($1) : ();
 	return $age > 5 ? 1 : 0 unless defined $pid && $pid > 0;
 	return 0 if $pid == $$;
+	# The extraction group is the wrapper's pid (setpgid). Any member still
+	# alive keeps the key claimed, even if the wrapper itself has gone.
+	return 0 if kill(0, -$pid);
 	return kill(0, $pid) ? 0 : 1;
 }
 
@@ -526,7 +529,11 @@ sub music_video_audio_master_extract {
 		open(STDOUT, '>', '/dev/null');
 		open(STDERR, '>', '/dev/null');
 		unlink $tmp_l, $tmp_r;
-		my $ok = system('timeout', '300', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
+		# `--foreground` is load-bearing: GNU timeout otherwise calls setpgid
+		# itself and moves timeout/ffmpeg into their own group, escaping the
+		# group the parent signals and orphaning a decoder when the wrapper
+		# dies. In this group the TERM reaches ffmpeg too.
+		my $ok = system('timeout', '--foreground', '300', 'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'error', '-y',
 			'-vn', '-i', $path,
 			'-filter_complex', '[0:a]aformat=channel_layouts=stereo,channelsplit=channel_layout=stereo[l][r]',
 			'-map', '[l]', '-c:a', 'pcm_s16le', '-ar', "$rate", '-f', 'wav', $tmp_l,

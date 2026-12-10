@@ -455,7 +455,10 @@ and cached by path, size and mtime under `~/.president/music_audio`), which is k
 An abandoned extraction must not leak. The child leads its own process group (`setpgid`) and installs
 TERM/INT/HUP handlers that unlink both temp WAVs and its `…wav.extracting` marker; the route signals the
 whole group, so the `timeout`/`ffmpeg` grandchild dies with the wrapper instead of finishing the episode
-into a temp nobody renames. Before a new extraction, temps older than the 300 s decode bound are swept, and
+into a temp nobody renames. `timeout --foreground` is part of that: plain GNU `timeout` calls `setpgid`
+itself, moving the decoder out of the wrapper's group, so the group signal left it running while the
+wrapper and its cleanup died. The marker's liveness asks the whole group, so an orphan keeps the key
+claimed rather than letting the next reconnect start another decode. Before a new extraction, temps older than the 300 s decode bound are swept, and
 a marker naming a dead pid (or one older than the bound) is reclaimed. The marker also makes the extraction
 one per cache key: a reconnect or a second Music window joins the in-flight decode (or, when it cannot
 wait, keeps the muxed sound for that run) instead of forking a second full-length one. A refused stream

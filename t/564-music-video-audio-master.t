@@ -192,6 +192,8 @@ like($route, qr/kill \$sig, -\$pid/,
 	'with a pid-only kill as the fallback');
 like($route, qr/POSIX::setpgid\(0, 0\)/,
 	'the extraction child leads its own group');
+like($route, qr/'timeout', '--foreground', '300'/,
+	'and timeout stays in that group instead of escaping it');
 like($route, qr/\$SIG\{TERM\} = \$cleanup/,
 	'and a TERM unlinks its temp WAVs');
 like($route, qr/unlink \$tmp_l, \$tmp_r, \$marker/,
@@ -200,6 +202,8 @@ like($route, qr/sub music_video_audio_extract_sweep/,
 	'stale temp WAVs are swept before a new extraction');
 like($route, qr/sub music_video_audio_extract_marker_stale/,
 	'a dead extraction marker is reclaimed');
+like($route, qr/kill\(0, -\$pid\)/,
+	'and its liveness asks the whole extraction group');
 like($route, qr/sysopen\(\$fh, \$marker/,
 	'one extraction claims the key atomically');
 like($route, qr/already being extracted/,
