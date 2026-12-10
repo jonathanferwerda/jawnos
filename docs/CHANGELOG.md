@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5142 - music video: announce the encoder's H.264 profile and log the relay
 - v0.1.5141 - thejawn: clear the mouth, nudge the jackets left, and swap glasses for a tie
 - v0.1.5140 - handbook: the Guide learns from message bodies, per source
 - v0.1.5139 - music audio: keep the extraction decoder in the wrapper's group

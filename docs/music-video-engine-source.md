@@ -443,7 +443,9 @@ The route streams the source's first audio stream through an engine-spawned `ffm
 A stream clip (`engine/src/stream_clip.rs`) carries `{stream: {file, start, channel}}`: the engine runs one decoder
 per side at the requested second, reads `s16le` at the device rate into a bounded ring, and the render thread pops
 a block per period. A 45-minute film therefore costs a two-second ring, not a gigabyte, and there is no extraction
-to wait for. The two clips are panned hard left/right, which reconstructs the stereo pair from the engine's mono
+to wait for. The browser builds its SourceBuffer from the announced `avc1` string, so that string follows the
+encoder's profile — Baseline for the software encoder, High for the hardware encoders — while the height ladder
+picks only the level; a stream whose SPS disagrees with the announced profile is refused as a black picture. The two clips are panned hard left/right, which reconstructs the stereo pair from the engine's mono
 strips. A stream clip is **live**, not placed on the timeline: its samples are "now", in order, and the transport
 position stays the master clock. `start` carries the playhead; a `seek` restarts both decoders at the new second
 (the transport restarts at the same position, so the clock follows); `pause`/`stop` silence the transport and a

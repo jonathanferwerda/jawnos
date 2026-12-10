@@ -881,6 +881,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	# Refusing closes the browser's socket with one sentence, and nothing else.
 	my $refuse = sub {
 		my ($sentence) = @_;
+		eval { $c->app->log->warn("music video: refusing: $sentence"); };
 		$error->($sentence);
 		$st->{'closed'} = 1;
 		eval { $c->finish; };
@@ -1320,11 +1321,22 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 		my $src_h = ($st->{'probe'} && $st->{'probe'}{'height'}) ? 0 + $st->{'probe'}{'height'} : 0;
 		my $cap = $st->{'quality'} || 720;
 		my $out_h = ($src_h > 0 && $src_h < $cap) ? $src_h : $cap;
-		my $video_codec = ($out_h > 2160) ? 'avc1.42C03C'
-			: ($out_h > 1440) ? 'avc1.42C033'
-			: ($out_h > 1080) ? 'avc1.42C032'
-			: ($out_h > 720)  ? 'avc1.42C028'
-			:                   'avc1.42C01F';
+		# The sink's H.264 profile follows the encoder: the software encoder pins
+		# Baseline (sink.rs), while the hardware ones (VAAPI/QSV/NVENC) default to
+		# High. The browser builds its SourceBuffer from this string, and a stream
+		# whose SPS profile disagrees with it is refused as a black picture, so
+		# announce the profile the engine actually emits. The level stays the
+		# source/quality ceiling; the decoder reads the true level from the SPS.
+		# The start/poll status replies already carry the engine's cached
+		# `hwaccel.encoder`, so this adds no extra control round trip.
+		my $encoder = $st->{'hwaccel_encoder'} // '';
+		my $profile = ($encoder eq 'software' || !length $encoder) ? '42C0' : '6400';
+		my $level = ($out_h > 2160) ? '3C'
+			: ($out_h > 1440) ? '33'
+			: ($out_h > 1080) ? '32'
+			: ($out_h > 720)  ? '28'
+			:                   '1F';
+		my $video_codec = 'avc1.' . $profile . $level;
 		my $mime = 'video/mp4; codecs="' . $video_codec
 			. ($audio_codec ? ', ' . $audio_codec : '') . '"';
 		my %frame = (
@@ -1416,6 +1428,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				return;
 			}
 			$st->{'stream'} = $stream;
+			eval { $c->app->log->info("music video: relay open port $port"); };
 			# A legitimate hold must not let the loopback's idle timeout close the
 			# relay at 15 s; the browser watchdog is what gives up on a hold.
 			eval { $stream->timeout(0); };
@@ -1425,6 +1438,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 				return if $st->{'closed'};
 				# A fresh fragment means the seek's clears reached the worker.
 				$stop_clears->();
+				unless ($st->{'relay_read'}) {
+					$st->{'relay_read'} = 1;
+					eval { $c->app->log->info('music video: relay first ' . length($bytes) . ' bytes'); };
+				}
 				# A viewer that cannot keep up must not buffer the whole stream.
 				return if length($c->tx->{write} // '') > 8 * 1024 * 1024;
 				eval { $c->tx->send({binary => $bytes}); };
@@ -1432,6 +1449,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			$stream->on(close => sub {
 				return unless $st->{'stream'} && $st->{'stream'} == $stream;
 				$st->{'stream'} = undef;
+				eval { $c->app->log->info('music video: relay closed'); };
 				return if $st->{'closed'};
 				# A clean end of the file closes the loopback too. The read-ahead
 				# makes the worker finish a few seconds before the browser's buffered
@@ -1455,6 +1473,7 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 							|| (!$status->{'running'}
 								&& !(defined $status->{'last_error'} && length $status->{'last_error'})));
 					if ($clean) {
+						eval { $c->app->log->info('music video: relay clean end'); };
 						$reply->({ type => 'end' });
 						$stop_engine->();
 						return;
@@ -1463,6 +1482,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 						$st->{'end_timer'} = Mojo::IOLoop->timer(0.05 => $tick);
 						return;
 					}
+					eval { $c->app->log->warn('music video: relay lost running='
+						. ((ref $status eq 'HASH' && defined $status->{'running'}) ? ($status->{'running'} ? 1 : 0) : '?')
+						. ' end=' . ((ref $status eq 'HASH') ? ($status->{'end_reason'} // '?') : '?')
+						. ' err=' . ((ref $status eq 'HASH') ? ($status->{'last_error'} // '?') : '?')); };
 					$error->('the video stream stopped');
 					$st->{'closed'} = 1;
 					$stop_engine->();
@@ -1484,7 +1507,10 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 	$poll_stream = sub {
 		my ($gen, $tries) = @_;
 		return if $st->{'closed'} || $gen != $st->{'gen'} || $st->{'stream'};
-		my $port = studio_video_stream_port(&JawnOS::Video::Engine::video_engine_status());
+		my $status = &JawnOS::Video::Engine::video_engine_status();
+		$st->{'hwaccel_encoder'} = $status->{'hwaccel'}{'encoder'}
+			if ref $status eq 'HASH' && ref $status->{'hwaccel'} eq 'HASH';
+		my $port = studio_video_stream_port($status);
 		if ($port) { $open_stream->($gen, $port, 1); return; }
 		if ($tries >= $Manager::studio_video_poll_tries) {
 			$fail->('the video stream is not running');
@@ -1808,6 +1834,8 @@ Manager::app->routes->websocket('/manager/music/video/mse' => sub ($c) {
 			# MSE run is this route's to replace; a Studio preview or broadcast
 			# is another program and is never killed.
 			my $status = &JawnOS::Video::Engine::video_engine_status();
+			$st->{'hwaccel_encoder'} = $status->{'hwaccel'}{'encoder'}
+				if ref $status eq 'HASH' && ref $status->{'hwaccel'} eq 'HASH';
 			if (ref $status eq 'HASH' && $status->{'ok'} && $status->{'running'}) {
 				if (studio_video_has_stream_sink($status)) {
 					$close_stream->();

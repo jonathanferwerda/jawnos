@@ -211,4 +211,11 @@ like($route, qr/already being extracted/,
 like($route, qr/audio stream refused/,
 	'and the stream fallback is logged with the engine sentence');
 
+# --- the announced codec follows the encoder, and the relay is observable ---
+like($route, qr/\? '42C0' : '6400'/,
+	'the announced profile follows the engine encoder');
+like($route, qr/music video: relay open port/, 'the relay logs when it opens');
+like($route, qr/music video: relay first/, 'and its first fragment');
+like($route, qr/music video: relay (?:clean end|lost)/, 'and how it ended');
+
 done_testing();
