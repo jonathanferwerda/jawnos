@@ -531,6 +531,31 @@ function studioEngineTransportLoop() {
 	return { start: 0, end: 0 };
 }
 
+// The whole transport song a `start` would send, in the engine's own field
+// shapes (decoded clips, sends, drums, synth_clips, master and
+// master_values, not the *_json strings the transport route posts). The
+// fields come from the same builders studioEngineTransportStart assembles
+// -- studioEngineTransportFields plus the clip, drum, synth-clip, send and
+// master plans -- so an offline bounce prints the monitored mix, not a
+// second serializer. Every clip file is staged first, exactly as a start
+// stages them. A blocked plan (a take the engine cannot render) throws, so
+// a caller can fall back whole rather than print a partial mix.
+async function studioEngineTransportSongFields(pos, gain_override) {
+	var plan = studioEngineClipPlan();
+	if (plan.blocked > 0) { throw new Error('the audio engine cannot render every take'); }
+	var fields = studioEngineTransportFields(pos, gain_override);
+	fields.clips = await studioEngineClipStageAll(plan);
+	fields.sends = studioEngineSends();
+	var drums = studioEngineDrumPlan();
+	if (drums) { fields.drums = drums; }
+	fields.synth_clips = studioEngineSynthClipPlan();
+	var master = studioEngineMasterList();
+	if (master.length) { fields.master = master; }
+	var values = studioEngineMasterValues();
+	if (values.length) { fields.master_values = values; }
+	return fields;
+}
+
 // Build the engine's clip plan from the armed takes. Each clip carries the
 // same timeline start, in-point, length and crossfade the browser scheduler
 // would use, plus the channel fader and pan folded into its strip, and the

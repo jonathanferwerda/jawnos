@@ -146,11 +146,64 @@ like($sel, qr/m\.media\.out\.push\(printed\);/, 'one printed take joins the chan
 like($sel, qr/printed: true/, 'the new take is marked printed');
 like($sel, qr/startTime: from,/, 'the new take starts at the range start');
 like($sel, qr/duration: to - from,/, 'the new take spans the range');
-like($sel, qr/buffer: render\.buffer,/, 'the new take carries the rendered buffer');
-like($sel, qr/data: render\.data,/, 'the new take carries its WAV blob');
+like($sel, qr/buffer: render\.buffer \|\| null,/, 'the new take carries the rendered buffer, or null for a server file');
+like($sel, qr/data: render\.data \|\| null,/, 'the new take carries its WAV blob, or null for a server file');
+like($sel, qr/src: render\.src \|\| null,/, 'an engine render lands as a server-file take');
+like($sel, qr/studioTakeRequestBuffer\(printed\)/, 'a server-file printed take is decoded like a loaded take');
 like($sel, qr/encoding: 'audio\/wav',/, 'the new take is encoded as WAV');
 like($sel, qr/uuid: null,/, 'the new take is a fresh file');
 like($sel, qr/return bounced;/, 'the channel count is returned');
+
+# --- the engine bounce: selection first, browser span as fallback -----------
+like($bounce, qr/async function studioBounceEngineRender\(start, duration, builder\)/,
+	'the engine bounce is one helper');
+my ($engine_render) = $bounce =~ /async function studioBounceEngineRender\(start, duration, builder\) \{(.*?)\n\}/s;
+ok(defined $engine_render, 'the engine render helper is found');
+$engine_render = '' unless defined $engine_render;
+like($engine_render, qr/await studioEngineTransportSongFields\(from\)/,
+	'the song comes from the transport builder');
+like($engine_render, qr/await builder\(song\)/, 'a caller builder reshapes the song');
+like($engine_render, qr/song\.position = from;/, 'the bounce start is the song position');
+like($engine_render, qr/song\.loop_start = 0;/, 'the song loop start is off for a bounce');
+like($engine_render, qr/song\.loop_end = 0;/, 'and the song loop end too');
+like($engine_render, qr/delete song\.start;/, 'no separate start rides beside the position');
+unlike($engine_render, qr/body\.append\('start',/, 'the start is not posted on top of the position');
+like($engine_render, qr/body\.append\('action', 'bounce_engine'\)/, 'the engine bounce action is posted');
+like($engine_render, qr/body\.append\('song_json', JSON\.stringify\(song\)\)/, 'the song rides as song_json');
+like($engine_render, qr/result\.ok !== 1 \|\| result\.fallback/, 'a refusal or fallback answer yields null');
+like($engine_render, qr/if \(!has_clips && !has_synth\) \{ return null; \}/,
+	'a song narrowed to nothing is refused rather than printed as silence');
+like($engine_render, qr/Printing the pedal chain/, 'the existing bounce status is shown while it renders');
+
+like($transport, qr/async function studioEngineTransportSongFields\(pos, gain_override\)/,
+	'the transport song builder is shared with a start');
+my ($song_fields) = $transport =~ /async function studioEngineTransportSongFields\(pos, gain_override\) \{(.*?)\n\}/s;
+ok(defined $song_fields, 'the transport song wrapper is found');
+$song_fields = '' unless defined $song_fields;
+like($song_fields, qr/var fields = studioEngineTransportFields\(pos, gain_override\);/,
+	'the wrapper starts from the transport fields');
+like($song_fields, qr/fields\.clips = await studioEngineClipStageAll\(plan\);/,
+	'the wrapper stages the clip plan files');
+like($song_fields, qr/fields\.sends = studioEngineSends\(\);/, 'the wrapper carries the sends');
+like($song_fields, qr/fields\.drums = drums;/, 'the wrapper carries the drum chart');
+like($song_fields, qr/fields\.synth_clips = studioEngineSynthClipPlan\(\);/, 'the wrapper carries the synth clips');
+like($song_fields, qr/plan\.blocked > 0/, 'a blocked clip plan refuses whole');
+
+like($bounce, qr/function studioBounceEngineChannelSong\(ch\)/,
+	'a selection channel narrows the song to itself');
+my ($channel_song) = $bounce =~ /function studioBounceEngineChannelSong\(ch\) \{(.*?)\n\}/s;
+ok(defined $channel_song, 'the channel song builder is found');
+$channel_song = '' unless defined $channel_song;
+like($channel_song, qr/Number\(clip\.channel\) === channel/, 'only this channel\'s clips ride');
+like($channel_song, qr/delete song\.drums;/, 'the drum chart does not print into one channel');
+like($channel_song, qr/delete song\.master;/, 'the master rack does not print into one channel');
+like($channel_song, qr/song\.gain = 0;/, 'no click prints into a printed channel take');
+
+like($sel, qr/await studioBounceEngineRender\(from, to - from, studioBounceEngineChannelSong\(ch\)\)/,
+	'the selection tries the engine per channel first');
+like($sel, qr/engine\.src[\s\S]{0,200}renders\.push/, 'an engine answer joins the renders as a server file');
+like($bounce, qr/single-take bounce[\s\S]{0,120}stays in the browser/,
+	'the single-take bounce stays a browser render');
 
 my ($clear) = $bounce =~ /function studioBounceClearSpan\(ch, start, end, videoOnly, mediaOnly\) \{(.*?)\n\}/s;
 ok(defined $clear, 'the span clearing helper is found');

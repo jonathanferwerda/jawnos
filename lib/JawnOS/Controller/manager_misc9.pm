@@ -1597,6 +1597,10 @@ sub action_44023 {
 		&studio_video_take_bounce($c);
 		return;
 	}
+	if ($action eq 'bounce_engine') {
+		&studio_engine_take_bounce($c);
+		return;
+	}
 
 	# Montage: trim several takes onto one canvas and concatenate them, with
 	# black gaps, into one temporary video the browser records through the
@@ -3375,6 +3379,121 @@ sub studio_video_take_bounce {
 		path     => $out,
 		type     => $studio_take_content_type{$ext} || 'video/webm',
 		duration => $seconds,
+	});
+}
+
+# POST /manager/studio/take `action=bounce_engine`: render a transport song
+# offline through the audio engine to a reserved take WAV. `song_json` is the
+# object a transport start accepts -- clips, sends, drums, synth_clips,
+# master, master_values, bpm, gain, position and the loop bounds -- in the
+# engine's own shapes, and `start`/`duration` are optional seconds. The song
+# rides FLAT on the bounce command, not nested under `song`: nesting adds a
+# parser depth level a clip insert's controls object would exceed. Any
+# client-sent cmd, path, song, start or duration in the song is stripped,
+# and cmd/path/start/duration are set here alone, so no field in the song
+# can name the output or the command. The output is reserved with
+# studio_take_path, the same take reserve a recorded take uses, so it is a
+# direct child of the recording folder the take_file route serves. The
+# engine answers only when the render is done, so the socket timeout is
+# sized from the duration; any refusal unlinks the reservation and answers
+# fallback, so the page renders in the browser instead.
+sub studio_engine_take_bounce {
+	my ($c) = @_;
+
+	my $folder = &studio_take_folder();
+	unless (length $folder) {
+		$c->render(json => { ok => 0, error => 'no recording folder is set, so a bounce has nowhere to go', fallback => 1 }, status => 503);
+		return;
+	}
+	require File::Path;
+	my $ready = eval { File::Path::make_path($folder); 1 };
+	unless ($ready && -d $folder) {
+		$c->render(json => { ok => 0, error => 'the recording folder could not be created', fallback => 1 }, status => 503);
+		return;
+	}
+
+	my $raw_song = $c->param('song_json');
+	$raw_song = $c->param('song') unless defined $raw_song && length $raw_song;
+	my $song = (defined $raw_song && !ref $raw_song) ? eval { decode_json $raw_song } : undef;
+	unless (ref $song eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'a bounce needs "song_json": the transport song fields as JSON', fallback => 1 }, status => 400);
+		return;
+	}
+
+	my ($start, $duration);
+	my $raw_start = $c->param('start');
+	if (defined $raw_start && !ref $raw_start && length $raw_start) {
+		$start = &studio_transport_decimal($raw_start);
+		unless (defined $start && $start >= 0) {
+			$c->render(json => { ok => 0, error => 'a bounce "start" must be a finite number of seconds, not negative', fallback => 1 }, status => 400);
+			return;
+		}
+	}
+	my $raw_duration = $c->param('duration');
+	if (defined $raw_duration && !ref $raw_duration && length $raw_duration) {
+		$duration = &studio_transport_decimal($raw_duration);
+		unless (defined $duration && $duration > 0) {
+			$c->render(json => { ok => 0, error => 'a bounce "duration" must be a finite number of seconds greater than zero', fallback => 1 }, status => 400);
+			return;
+		}
+	}
+
+	my ($reserve_error, $path, $reserved) = &studio_take_path($folder, undef, 1);
+	if (defined $reserve_error) {
+		$c->render(json => { ok => 0, error => $reserve_error, fallback => 1 }, status => 503);
+		return;
+	}
+
+	my %command = %{$song};
+	delete @command{qw(cmd path song start duration)};
+	$command{'cmd'} = 'bounce';
+	$command{'path'} = $path;
+	$command{'start'} = $start if defined $start;
+	$command{'duration'} = $duration if defined $duration;
+
+	my $timeout = 600;
+	if (defined $duration) {
+		$timeout = $duration * 2 + 60;
+		$timeout = 120 if $timeout < 120;
+		$timeout = 1800 if $timeout > 1800;
+		$timeout = int($timeout + 0.5);
+	}
+
+	require JawnOS::Audio::Engine;
+	my $answer = eval { &JawnOS::Audio::Engine::audio_engine_command(\%command, $timeout) };
+	$answer = { ok => 0, error => 'the audio engine did not answer' }
+		unless ref $answer eq 'HASH';
+
+	unless ($answer->{'ok'} && -f $path && (-s $path) > 0) {
+		unlink $path;
+		unlink @{$reserved} if ref $reserved eq 'ARRAY' && @{$reserved};
+		my $error = (defined $answer->{'error'} && !ref $answer->{'error'} && length $answer->{'error'})
+			? $answer->{'error'}
+			: 'the audio engine could not bounce';
+		my $status = (($error // '') eq ($JawnOS::Audio::Engine::audio_engine_not_running // "\0"))
+			? 503 : 502;
+		$c->render(json => { ok => 0, error => $error, fallback => 1 }, status => $status);
+		return;
+	}
+
+	my $frames = &studio_transport_decimal($answer->{'frames'});
+	my $rate = &studio_transport_decimal($answer->{'rate'});
+	my $rendered = &studio_transport_decimal($answer->{'duration'});
+	$rendered = ($frames / $rate) if !defined $rendered && defined $frames && defined $rate && $rate > 0;
+	$rendered = $duration unless defined $rendered;
+	my $render_start = &studio_transport_decimal($answer->{'start'});
+	$render_start = $start unless defined $render_start;
+	$render_start = &studio_transport_decimal($song->{'position'}) unless defined $render_start;
+	$render_start = 0 unless defined $render_start;
+
+	$c->render(json => {
+		ok       => 1,
+		path     => $path,
+		src      => '/manager/studio/take_file?file=' . uri_encode($path),
+		frames   => defined $frames ? $frames + 0 : 0,
+		rate     => defined $rate ? $rate + 0 : 0,
+		duration => defined $rendered ? $rendered + 0 : 0,
+		start    => $render_start + 0,
 	});
 }
 

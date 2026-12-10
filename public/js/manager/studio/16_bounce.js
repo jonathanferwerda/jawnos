@@ -8,8 +8,10 @@
 //
 // Rendering is an OfflineAudioContext, the same graph the export builds: the
 // channel's takes feed the channel's Out chain and the chain's tail goes to the
-// destination. Nothing on the live transport changes; the take that is replaced
-// keeps its slot on the timeline, it just carries wet audio now.
+// destination. The selection bounce tries the audio engine first (see
+// studioBounceEngineRender) and falls back to that render on any refusal.
+// Nothing on the live transport changes; the take that is replaced keeps its
+// slot on the timeline, it just carries wet audio now.
 
 function studioBounceNumber(value, fallback) {
 	var n = parseFloat(value);
@@ -235,9 +237,95 @@ async function studioBounceSpan(c, takes, start, end) {
 	return await off.startRendering();
 }
 
+// Render a span through the audio engine instead of an OfflineAudioContext:
+// the transport song a `start` would send (studioEngineTransportSongFields),
+// posted to the manager, which reserves a take WAV and asks the engine to
+// bounce it offline. `builder`, when given, reshapes that song before it is
+// sent (see studioBounceEngineChannelSong); with no builder the song is the
+// full transport mix. Position is the bounce start and the loop is off --
+// loop_start/loop_end 0/0 is how a transport start encodes no loop, and a
+// looped song never ends for the engine to stop at. The start is NOT also
+// sent as its own field: the engine adds `start` on top of the song's
+// position, so sending both would render from twice the start. Gain and
+// click ride whatever the builder emits. Returns the manager's answer on
+// success, or null on any refusal, timeout or unavailable engine, so the
+// caller falls back to the browser render unchanged.
+async function studioBounceEngineRender(start, duration, builder) {
+	if (typeof studioEngineTransportSongFields !== 'function') { return null; }
+	var from = Math.max(0, studioBounceNumber(start, 0));
+	var span = studioBounceNumber(duration, NaN);
+	try {
+		studioBounceStatus(studioBounceText('Printing the pedal chain\u2026'));
+		var song = await studioEngineTransportSongFields(from);
+		if (typeof builder === 'function') { song = (await builder(song)) || song; }
+		if (!song || typeof song !== 'object') { return null; }
+		// A song the builder narrowed to nothing would bounce as silence;
+		// that is a refusal here, so the browser render prints the span.
+		var has_clips = Array.isArray(song.clips) && song.clips.length > 0;
+		var has_synth = !!(song.synth_clips && Array.isArray(song.synth_clips.clips)
+			&& song.synth_clips.clips.length > 0);
+		if (!has_clips && !has_synth) { return null; }
+		song.position = from;
+		song.loop_start = 0;
+		song.loop_end = 0;
+		delete song.cmd;
+		delete song.path;
+		delete song.song;
+		delete song.start;
+		var body = new URLSearchParams();
+		body.append('action', 'bounce_engine');
+		body.append('song_json', JSON.stringify(song));
+		if (isFinite(span) && span > 0) { body.append('duration', String(span)); }
+		var response = await fetch('/manager/studio/take', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+			body: body.toString()
+		});
+		var result = null;
+		try { result = await response.json(); } catch (e) { result = null; }
+		if (!result || result.ok !== 1 || result.fallback) { return null; }
+		if (!result.src) { return null; }
+		return result;
+	}
+	catch (e) { return null; }
+}
+
+// The song builder for one channel of a selection bounce: only that
+// channel's clips (and its synth clips) ride, through the same Out inserts
+// the clip plan arms, with no drums, sends or master rack -- the browser
+// span prints one channel through its own chain onto the destination. A
+// printed take plays back through the print bus at the channel fader and
+// pan, so those stay at unity/centre here instead of being baked in twice,
+// and the click stays out of a printed channel take. With no builder the
+// engine render is the full monitored mix, for a whole-song bounce.
+function studioBounceEngineChannelSong(ch) {
+	return function (song) {
+		var channel = Number(ch);
+		song.clips = (song.clips || []).filter(function (clip) {
+			return clip && Number(clip.channel) === channel;
+		});
+		song.clips.forEach(function (clip) { clip.gain = 1; clip.pan = 0; });
+		if (song.synth_clips && Array.isArray(song.synth_clips.clips)) {
+			song.synth_clips.clips = song.synth_clips.clips.filter(function (clip) {
+				return clip && Number(clip.channel) === channel;
+			});
+			song.synth_clips.clips.forEach(function (clip) { clip.gain = 1; });
+		}
+		song.gain = 0;
+		delete song.drums;
+		delete song.sends;
+		delete song.master;
+		delete song.master_values;
+		return song;
+	};
+}
+
 // Print one take through its channel's Out chain. The take stays where it is;
 // its source is replaced by the rendered WAV and it is marked printed so the
-// dry playback path stops applying the pedals to it.
+// dry playback path stops applying the pedals to it. This single-take bounce
+// stays in the browser: it prints only this take, in place, keeping its slot
+// and in-point, which is not a transport song -- the engine bounce renders a
+// span of the song, so it serves the selection bounce below instead.
 async function studioBounceTake(ch, take) {
 	if (!take || take.status == 'recording') { return false; }
 	if (take.encoding && String(take.encoding).indexOf('video') !== -1) {
@@ -1032,9 +1120,22 @@ async function studioBounceSelection(start, end, channels) {
 		if (!c || !c.outInserts || !c.outInserts.length) { continue; }
 		if (!takes.some(function (take) { return studioBounceTakeOverlaps(take, from, to); })) { continue; }
 		try {
-			var rendered = await studioBounceSpan(c, takes, from, to);
-			if (rendered) {
-				renders.push({ ch: ch, buffer: rendered, data: studioBufferToWav(rendered) });
+			// The engine renders this channel's span offline first; any
+			// refusal, timeout or unavailable engine falls back to the
+			// browser span render below, unchanged.
+			var engine = await studioBounceEngineRender(from, to - from, studioBounceEngineChannelSong(ch));
+			if (engine && engine.src) {
+				renders.push({
+					ch: ch, src: engine.src, path: engine.path || null,
+					duration: engine.duration || (to - from), start: engine.start,
+					buffer: null, data: null
+				});
+			}
+			else {
+				var rendered = await studioBounceSpan(c, takes, from, to);
+				if (rendered) {
+					renders.push({ ch: ch, buffer: rendered, data: studioBufferToWav(rendered) });
+				}
 			}
 		}
 		catch (e) { continue; }
@@ -1067,15 +1168,21 @@ async function studioBounceSelection(start, end, channels) {
 			offset: 0,
 			duration: to - from,
 			status: 'stop',
-			src: null,
+			src: render.src || null,
 			encoding: 'audio/wav',
 			loop: false,
-			buffer: render.buffer,
-			data: render.data,
+			buffer: render.buffer || null,
+			data: render.data || null,
 			printed: true,
 			track: el
 		};
+		if (render.path) { printed.serverPath = render.path; }
 		m.media.out.push(printed);
+		// An engine render is a server file with no decoded buffer yet; fetch
+		// and decode it like a loaded take, so it plays and draws at once.
+		if (render.src && typeof studioTakeRequestBuffer === 'function') {
+			studioTakeRequestBuffer(printed);
+		}
 		mixer['time']['duration'] = Math.max(mixer['time']['duration'] || 0, printed.startTime + printed.duration);
 		studioReindexTakes(ch);
 		studioDrawChannel(ch);
