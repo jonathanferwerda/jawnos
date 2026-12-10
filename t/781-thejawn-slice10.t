@@ -1,0 +1,135 @@
+# tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js perl/help/topics_apps.pl
+# covers:    Slice 10 of the personality roadmap: the speech bubble knows
+#             the glass edge (nudged sideways, flipped below near the top),
+#             the bubble is ready for input (focused on click-to-show,
+#             Enter sends through the associate, an open icon replaces
+#             Tell me more), the tired greeting opener is plain, a
+#             double-click starts a live conversation, and voice retrieval
+#             waits out a breath — a 1.7s recorder hangover plus a
+#             continuation merge several holds deep.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $manager_ep = read_file("$root/templates/manager.html.ep");
+my $converse = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $recorder = read_file("$root/public/js/manager/help/01_music_speech.js");
+my $topic = read_file("$root/perl/help/topics_apps.pl");
+
+# ------------------------------------------------------------------- shape
+like($recorder, qr/Date\.now\(\) - quiet_since > 1700/, 'the conversation hangover waits out a breath (1.7s)');
+like($converse, qr/^function thejawnSpeechIncomplete\s*\(/m, 'the continuation judge is top-level');
+like($converse, qr/held_words/, 'a held segment is kept on the panel');
+like($converse, qr/removeData\('held_words'\)/, 'ending a conversation drops the held words');
+unlike($companion, qr/Here, quietly/, 'the quietly opener is gone');
+like($companion, qr/function thejawnBubblePlacement\s*\(/, 'the placement helper exists');
+like($companion, qr/function thejawnBubblePlace\s*\(/, 'the bubble is placed on show');
+like($companion, qr/thejawn_bubble_below/, 'the bubble knows the below flip');
+like($companion, qr/function thejawnCompanionConverse\s*\(/, 'the double-click converse path exists');
+like($companion, qr/assistantConversationOn\(panel\)/, 'double-click starts the conversation');
+like($companion, qr/assistantConversationListen\(panel\)/, 'and opens the mic at once');
+like($companion, qr/function thejawnBubbleSend\s*\(/, 'the bubble input sends through the associate');
+like($companion, qr/function thejawnBubbleOpen\s*\(/, 'the open icon path exists');
+unlike($companion, qr/thejawn_bubble_talk/, 'Tell me more is gone');
+like($manager_ep, qr/thejawn_bubble_input/, 'the bubble carries its input');
+like($manager_ep, qr/thejawn_bubble_open/, 'the bubble carries the open icon');
+like($manager_ep, qr/thejawn_bubble_below/, 'the shell styles the below flip');
+like($manager_ep, qr/double-click to talk/, 'the hint teaches double-click conversation');
+like($topic, qr/double-click him to talk/, 'the topic teaches double-click conversation');
+like($topic, qr/Open the Guide chat/, 'the topic claims the open icon');
+
+# ------------------------------------------------------------- pure helpers
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my $check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+function sandboxWith() {
+	var s = {
+		document: {},
+		$: function () {
+			return {
+				on: function () { return this; },
+				attr: function () { return ''; },
+				length: 0,
+				find: function () { return this; },
+				trim: function (t) { return String(t == null ? '' : t).replace(/^\s+|\s+$/g, ''); }
+			};
+		}
+	};
+	s.window = s;
+	vm.createContext(s);
+	return s;
+}
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+
+/* bubble placement against the glass */
+var comp = sandboxWith();
+try { vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), comp); }
+catch (e) { console.log('companion did not evaluate: ' + e.message); process.exit(1); }
+function place(face, vw, vh, bw, bh) { return comp.thejawnBubblePlacement(face, vw, vh, bw, bh); }
+var mid = place({ left: 400, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
+check(mid.left === -79 && mid.below === false, 'a centred bubble hangs over his face: ' + JSON.stringify(mid));
+var leftEdge = place({ left: 0, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
+check(leftEdge.left === 8, 'at the left edge the bubble nudges in to the margin: ' + JSON.stringify(leftEdge));
+var rightEdge = place({ left: 928, top: 300, w: 72, h: 86 }, 1000, 700, 230, 110);
+check(rightEdge.left === -166, 'at the right edge the bubble nudges in from the right: ' + JSON.stringify(rightEdge));
+var topEdge = place({ left: 400, top: 20, w: 72, h: 86 }, 1000, 700, 230, 110);
+check(topEdge.below === true, 'near the top the bubble flips below');
+var junk = place({ left: 'x', top: null }, NaN, undefined, 'y', null);
+check(isFinite(junk.left) && typeof junk.below === 'boolean', 'junk geometry still places finitely');
+
+/* the greeting opener is plain for tired and early hours */
+var greet = comp.thejawnGreetingLine({ name: 'Jawn', agenda: ['Reading the week.'], hour: 3, daySeed: 0, mood: 'tired' });
+check(greet.indexOf('Jawn here.') === 0, 'a tired 3am greeting opens plainly: ' + greet);
+check(greet.indexOf('quietly') < 0, 'and never says quietly');
+
+/* the continuation judge */
+var conv = sandboxWith();
+try { vm.runInContext(fs.readFileSync(process.argv[3], 'utf8'), conv); }
+catch (e) { console.log('conversation module did not evaluate: ' + e.message); process.exit(1); }
+var inc = conv.thejawnSpeechIncomplete;
+check(typeof inc === 'function', 'the incomplete judge loaded');
+check(inc('turn on the lights and') === true, 'a trailing conjunction waits');
+check(inc('play some music,') === true, 'a trailing comma waits');
+check(inc('i want to') === true, 'a dangling to waits');
+check(inc('remind me about the thing with') === true, 'a dangling with waits');
+check(inc('turn it on') === false, 'a complete imperative does not wait');
+check(inc('what time is it') === false, 'a plain question does not wait');
+check(inc('pause the music.') === false, 'a finished sentence does not wait');
+check(inc('') === false, 'empty does not wait');
+check(inc('yes') === false, 'a short answer does not wait');
+
+if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $check;
+	close $ch;
+	my $out = `$node "$checker" "$root/public/js/manager/thejawn_companion.js" "$root/public/js/manager/manager/01_assistant_conversation.js" 2>&1`;
+	is($? >> 8, 0, 'placement, plain greeting and the continuation judge are correct')
+		or diag($out);
+	for my $file (qw(public/js/manager/thejawn_companion.js public/js/manager/manager/01_assistant_conversation.js public/js/manager/help/01_music_speech.js)) {
+		my $syn_out = `$node --check "$root/$file" 2>&1`;
+		is($? >> 8, 0, 'node --check parses ' . $file) or diag($syn_out);
+	}
+}
+else {
+	diag('node is not installed; the JS runtime checks are skipped');
+	like($companion, qr/function thejawnBubblePlacement\s*\(/, 'the module declares the placement helper');
+	like($converse, qr/function thejawnSpeechIncomplete\s*\(/, 'the module declares the continuation judge');
+}
+
+done_testing();

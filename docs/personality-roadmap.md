@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants and its
 read-only `scripts/persona_audit.pl` — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — and slice 9's notices and click-means-bubble (`t/780`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — and slice 10's edge-aware bubble input and fluid conversation (`t/781`). Still ahead:
 charter-enforcement fixtures for the remaining boundary cases and the human-handoff and dependency
 safeguards.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
@@ -424,6 +424,12 @@ persona change; the persona block is asserted after the action contract.
    a deduped, expiring `notice` bubble behind the same gates. A single click on the companion
    toggles the bubble (server line, or his greeting when nothing is pending); a double-click
    opens the chat. Detail under the audit's slice-9 note (`t/780`).
+10. **Edge-aware bubble input; fluid conversation. — built.** The bubble stays on the glass
+    (nudged at the edges, flipped below near the top), carries a ready input and an open icon
+    instead of Tell-me-more, and the tired greeting opener is plain. Double-click starts a
+    live conversation. Voice retrieval waits out a breath twice over: a 1.7s recorder hangover
+    plus a continuation merge that holds mid-thought segments and joins the next words into
+    the same turn. Detail under the audit's slice-10 note (`t/781`).
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -585,6 +591,30 @@ the appointment itself). Notice acks settle only — no budget verdict rides on 
 a fresh server bubble when there is one, his greeting bubble otherwise. A double-click opens
 the Guide associate chat, as before — the 260ms beat between them mirrors the associate
 button's own single/double disambiguation, so the bubble never flashes first.
+
+### Slice 10 — the bubble knows the edge; conversation stops cutting breaths
+
+**Edge-aware bubble.** `thejawnBubblePlacement` keeps the bubble on the glass: centred on his
+face where it fits, nudged sideways at the left/right edges, and flipped below him near the top
+(tail up). Re-placed on show, after a drag and on resize.
+
+**Ready for input.** The bubble carries its own input, focused when he was clicked to it (a
+poll appearance never steals the caret): Enter sends the words as the associate's next turn
+through the same panel, the ⤢ icon just opens that panel, Escape settles the bubble. There is
+no Tell-me-more button any more. The "Here, quietly" greeting opener is gone — tired and
+early-morning openings are the plain name line.
+
+**Double-click talks.** A double-click opens the associate in conversation mode
+(`assistantConversationOn` + listen), mic live between answers, instead of a silent panel.
+
+**Fluid voice retrieval.** Two layers, because neither alone is enough. The recorder's
+conversation hangover rises from 1.1s to 1.7s of quiet
+(`public/js/manager/help/01_music_speech.js`), so an ordinary breath no longer ends the clip.
+And when a clip still ends mid-thought, `thejawnSpeechIncomplete` holds the segment — trailing
+conjunction, comma or dangling preposition — reopens the mic at once and joins the next words
+into the same turn (up to three holds) before anything is submitted
+(`01_assistant_conversation.js`, shared by the browser recorder and the phone recogniser paths
+through `assistantConversationHeard`). A complete imperative never waits.
 
 ## Open questions
 

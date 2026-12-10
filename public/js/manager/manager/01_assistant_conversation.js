@@ -27,6 +27,8 @@ function assistantConversationOn(panel) {
 
 function assistantConversationEnd(panel) {
 	if (!assistantTalking(panel)) { return; }
+	panel.removeData('held_words');
+	panel.removeData('held_segments');
 	panel.removeAttr('talking');
 	if (typeof jawn_clip !== 'undefined' && jawn_clip.owner && jawn_clip.owner === panel[0]) { jawnClipStop(true); }
 	// the phone's own recogniser, if this panel's turn was on it, stops too
@@ -141,11 +143,45 @@ function assistantLastWords(panel) {
 	return '';
 }
 
+/* A breath mid-sentence is not a turn boundary. The recorder already waits
+   out a long quiet (1.7s) before ending a clip, but a thinking pause can
+   still outlast it: a segment that ends on a conjunction, a trailing comma
+   or a dangling preposition is held, the mic opens again at once, and the
+   next words join it before anything is submitted. Pure and conservative —
+   a complete imperative ("turn it on") never waits. */
+function thejawnSpeechIncomplete(text) {
+	var said = String(text || '').replace(/^\s+|\s+$/g, '');
+	if (!said) { return false; }
+	if (/[,…-]\s*$/.test(said)) { return true; }
+	var words = said.toLowerCase().replace(/[.!?]+$/, '').split(/\s+/);
+	var last = words[words.length - 1] || '';
+	var dangling = {
+		and: 1, or: 1, but: 1, so: 1, because: 1, when: 1, if: 1, then: 1,
+		that: 1, to: 1, of: 1, the: 1, a: 1, an: 1, with: 1, for: 1, about: 1
+	};
+	return !!dangling[last];
+}
+
 function assistantConversationHeard(panel, text) {
 	if (!assistantTalking(panel)) { return; }
 	var q = $.trim(text || '');
 	if (!q) { assistantConversationListen(panel); return; }
 	if (helpConversationBye(q)) { assistantConversationEnd(panel); return; }
+	/* Join a held segment: the person paused mid-thought and kept talking
+	   into the very next clip. Up to three holds, then the joined words go
+	   as one turn whatever they still lack. */
+	var held = panel.data('held_words') || '';
+	var segments = panel.data('held_segments') || 0;
+	var joined = held ? (held + ' ' + q) : q;
+	if (segments < 3 && thejawnSpeechIncomplete(joined)) {
+		panel.data('held_words', joined);
+		panel.data('held_segments', segments + 1);
+		assistantConversationListen(panel);
+		return;
+	}
+	panel.removeData('held_words');
+	panel.removeData('held_segments');
+	q = joined;
 	panel.find('.assistant_question').val('');
 	assistantButtonLabel(panel);
 	if (typeof assistantGrowInput === 'function') { assistantGrowInput(panel.find('.assistant_question')); }

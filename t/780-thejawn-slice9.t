@@ -43,7 +43,7 @@ like($companion, qr/function thejawnBubbleShowLocal/, 'the greeting bubble exist
 like($companion, qr/dblclick/, 'the double-click chat path exists');
 like($companion, qr/thejawnCompanionClickTimer/, 'single and double click are disambiguated');
 like($companion, qr/thejawnBubbleHiddenId/, 'a click-hidden bubble stays hidden across polls');
-like($manager_ep, qr/double-click to chat/, 'the hint teaches the click split');
+like($manager_ep, qr/double-click to talk/, 'the hint teaches the click split (slice 10 wording)');
 like($topic, qr/double-click him/, 'the topic teaches the click split');
 like($topic, qr/Things he notices earn a bubble/, 'the topic explains notices');
 

@@ -87,7 +87,7 @@ function thejawnGreetingLine(state) {
 	var hour = thejawnCompanionNum(state.hour, 12);
 	var mood = String(state.mood || 'calm').toLowerCase();
 	var opener;
-	if (mood === 'tired' || hour < 5) { opener = 'Here, quietly — ' + name + ' here.'; }
+	if (mood === 'tired' || hour < 5) { opener = name + ' here.'; }
 	else if (hour < 12) { opener = 'Morning — ' + name + ' here.'; }
 	else if (hour < 18) { opener = name + ' here.'; }
 	else { opener = 'Evening — ' + name + ' here.'; }
@@ -128,6 +128,26 @@ function thejawnBubbleFresh(bubble, nowMs) {
 		if (isFinite(until) && until < now) { return false; }
 	}
 	return ts >= now - 86400000 && ts <= now + 60000;
+}
+
+/* Where the bubble hangs so it never leaves the glass: centred on his face
+   where it fits, nudged sideways at the edges, and below him when there is
+   no headroom above. Pure: face rect and viewport in, relative left and the
+   below flag out. `left` is measured from his own left edge. */
+function thejawnBubblePlacement(face, vw, vh, bubbleW, bubbleH) {
+	face = face || {};
+	var faceLeft = thejawnCompanionNum(face.left, 0);
+	var faceTop = thejawnCompanionNum(face.top, 0);
+	var faceW = Math.max(0, thejawnCompanionNum(face.w, 72));
+	var glassW = Math.max(0, thejawnCompanionNum(vw, faceLeft + faceW));
+	var glassH = Math.max(0, thejawnCompanionNum(vh, faceTop));
+	var bw = Math.max(0, thejawnCompanionNum(bubbleW, 230));
+	var bh = Math.max(0, thejawnCompanionNum(bubbleH, 110));
+	var margin = 8;
+	var maxAbsLeft = Math.max(margin, glassW - bw - margin);
+	var absLeft = thejawnNumClamp(faceLeft + faceW / 2 - bw / 2, margin, maxAbsLeft);
+	var below = (faceTop - bh - 12) < margin;
+	return { left: Math.round(absLeft - faceLeft), below: below };
 }
 
 /* The calendar day number the outfit rotation and the agenda rotation share. */
@@ -200,9 +220,17 @@ function thejawnCompanionSetFaceMood(el, mood) {
 	if (svg && typeof thejawnFaceSetMood == 'function') { thejawnFaceSetMood(svg, mood); }
 }
 
-/* The double-click opens the associate — the same panel the taskbar button
-   and the window ? open, with its chat, Converse microphone and
-   drag-to-learn anchor. No second chat backend, no second voice. */
+/* The double-click opens the associate in conversation mode — the same
+   panel the taskbar button and the window ? open, mic live and reopening
+   after each answer. No second chat backend, no second voice. */
+function thejawnCompanionConverse() {
+	if (typeof assistantOpen != 'function') { thejawnCompanionOpen(); return; }
+	var panel = assistantOpen();
+	if (panel && panel.length && typeof assistantConversationOn == 'function') {
+		assistantConversationOn(panel);
+		if (typeof assistantConversationListen == 'function') { assistantConversationListen(panel); }
+	}
+}
 function thejawnCompanionOpen() {
 	if (typeof assistantOpen == 'function') { assistantOpen(); return; }
 	if (typeof appWindowOpener == 'function') { appWindowOpener('help', Date.now(), { visible: 'yes' }); }
@@ -245,6 +273,9 @@ function thejawnCompanionArmDrag(el) {
 		el.removeClass('thejawn_companion_dragging');
 		if (wasMoved) {
 			thejawnCompanionSave(el);
+			/* A bubble left hanging where he was dragged to may now hang
+			   off the glass; re-place it at the new edge. */
+			if (typeof thejawnBubblePlace == 'function') { thejawnBubblePlace(el); }
 			// the click that ends a drag must not open the associate
 			setTimeout(function () { thejawnCompanionMovedPx = 0; }, 0);
 		}
@@ -287,9 +318,29 @@ function thejawnBubbleHide() {
 	if (bubble.length) { bubble.attr('hidden', 'hidden'); }
 }
 
+/* Hang the bubble without leaving the glass: centred on his face where it
+   fits, nudged at the edges, below him near the top. Called on show, after
+   a drag and on resize; a hidden bubble has nothing to place. */
+function thejawnBubblePlace(el) {
+	var bubble = el.find('.thejawn_bubble');
+	if (!bubble.length || bubble.attr('hidden')) { return; }
+	var rect = el[0].getBoundingClientRect();
+	var placed = thejawnBubblePlacement(
+		{ left: rect.left, top: rect.top, w: rect.width, h: rect.height },
+		$(window).width(), $(window).height(),
+		bubble.outerWidth() || 230, bubble.outerHeight() || 110);
+	bubble.css({ left: placed.left + 'px', transform: 'none' });
+	bubble.toggleClass('thejawn_bubble_below', placed.below);
+}
+
+$(window).on('resize', function () {
+	var el = thejawnCompanionEl();
+	if (el.length && el.css('display') !== 'none') { thejawnBubblePlace(el); }
+});
+
 var thejawnBubbleHiddenId = '';
 
-function thejawnBubbleShow(bubble) {
+function thejawnBubbleShow(bubble, focusInput) {
 	if (!thejawnBubbleFresh(bubble, Date.now())) { return; }
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
@@ -306,12 +357,16 @@ function thejawnBubbleShow(bubble) {
 	var verdicts = (kind === 'rest' || kind === 'agenda');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', verdicts ? '' : 'none');
 	el.removeAttr('hidden');
+	thejawnBubblePlace(thejawnCompanionEl());
+	/* Ready for input when he was clicked to it — a poll that merely
+	   appears never steals the caret. */
+	if (focusInput) { el.find('.thejawn_bubble_input').first().focus(); }
 }
 
 /* His own words, locally composed: the greeting line from the persona the
    shell shipped with the associate panel. No server id, so the verdict
    buttons stay hidden and Tell me more simply opens the conversation. */
-function thejawnBubbleShowLocal(text) {
+function thejawnBubbleShowLocal(text, focusInput) {
 	var el = thejawnBubbleEl();
 	if (!el.length) { return; }
 	thejawnBubbleShownId = '';
@@ -321,6 +376,8 @@ function thejawnBubbleShowLocal(text) {
 	el.attr('data-kind', 'local');
 	el.find('.thejawn_bubble_more, .thejawn_bubble_less').css('display', 'none');
 	el.removeAttr('hidden');
+	thejawnBubblePlace(thejawnCompanionEl());
+	if (focusInput) { el.find('.thejawn_bubble_input').first().focus(); }
 }
 
 function thejawnCompanionPersonaState() {
@@ -353,11 +410,11 @@ function thejawnBubbleToggle() {
 		type: 'GET',
 		dataType: 'json',
 		success: function (r) {
-			if (r && r.bubble) { thejawnBubbleShow(r.bubble); }
-			else { thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState())); }
+			if (r && r.bubble) { thejawnBubbleShow(r.bubble, true); }
+			else { thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), true); }
 		},
 		error: function () {
-			thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()));
+			thejawnBubbleShowLocal(thejawnGreetingLine(thejawnCompanionPersonaState()), true);
 		}
 	});
 }
@@ -400,24 +457,46 @@ function thejawnBubbleAck(op) {
 	return req;
 }
 
-function thejawnBubbleTalk() {
-	var text = thejawnBubbleEl().find('.thejawn_bubble_text').text() || '';
+/* Send what was typed in the bubble, the way the opened guide would: the
+   associate panel opens and the words go as its next turn. The open icon
+   just opens that panel, caret ready, for whatever comes next. */
+function thejawnBubbleSend(text) {
+	var said = $.trim(String(text || ''));
+	if (!said) { return; }
 	thejawnBubbleAck('seen');
 	thejawnBubbleHide();
 	thejawnBubbleShownId = '';
 	if (typeof assistantOpen != 'function') { thejawnCompanionOpen(); return; }
 	var panel = assistantOpen();
 	if (panel && panel.length && typeof assistantAsk == 'function') {
-		var question = 'You just said: "' + text + '" — tell me more about that.';
-		panel.find('.assistant_question').first().val(question);
+		panel.find('.assistant_question').first().val(said);
 		if (typeof assistantGrowInput == 'function') { assistantGrowInput(panel.find('.assistant_question').first()); }
 		assistantAsk(panel);
 	}
 }
 
-$(document).on('click', '.thejawn_bubble_talk', function (e) {
+function thejawnBubbleOpen() {
+	thejawnBubbleAck('seen');
+	thejawnBubbleHide();
+	thejawnBubbleShownId = '';
+	thejawnCompanionOpen();
+}
+
+$(document).on('click', '.thejawn_bubble_open', function (e) {
 	e.stopPropagation();
-	thejawnBubbleTalk();
+	thejawnBubbleOpen();
+});
+
+$(document).on('keydown', '.thejawn_bubble_input', function (e) {
+	if (e.key === 'Enter' || e.which === 13) {
+		e.preventDefault();
+		e.stopPropagation();
+		thejawnBubbleSend($(this).val());
+	}
+	else if (e.key === 'Escape' || e.which === 27) {
+		e.stopPropagation();
+		thejawnBubbleHide();
+	}
 });
 $(document).on('click', '.thejawn_bubble_more', function (e) {
 	e.stopPropagation();
@@ -483,7 +562,7 @@ $(document).on('dblclick', '#thejawn_companion', function (e) {
 		thejawnCompanionClickTimer = null;
 	}
 	thejawnBubbleHide();
-	thejawnCompanionOpen();
+	thejawnCompanionConverse();
 });
 
 $(document).on('keydown', '#thejawn_companion', function (e) {

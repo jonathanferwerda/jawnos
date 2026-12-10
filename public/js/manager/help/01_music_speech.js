@@ -337,7 +337,8 @@ function jawnClipListen(opts) {
 				// median-loud tick is a voice that held
 				var onset_frames = 1;
 				var fallback = has_room ? JAWN_ROOM_FALLBACK : 0.02;
-				// a conversation waits 1.1s before it lets go, so it can afford to
+				// a conversation waits 1.7s before it lets go (a breath or a
+				// thinking pause mid-sentence is not the end of a turn), so it can afford to
 				// read a drop further under the turn's peak than dictation does; this
 				// is the safety net when a fan sits above the floor it was given
 				var peak_ratio = 2.5;
@@ -400,7 +401,7 @@ function jawnClipListen(opts) {
 					var hushed = (peak > fallback && level * peak_ratio < peak);
 					if (!quiet && !hushed) { quiet_since = 0; return; }
 					if (!quiet_since) { quiet_since = Date.now(); return; }
-					if (Date.now() - quiet_since > 1100) { jawnClipStop(); }
+					if (Date.now() - quiet_since > 1700) { jawnClipStop(); }
 				}, 120);
 			}
 			// a clip with no analyser still needs its cap

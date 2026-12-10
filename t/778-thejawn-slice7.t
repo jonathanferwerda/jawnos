@@ -146,7 +146,7 @@ eq(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 1, mood: 'calm' }),
 	'day seed 1 rotates the agenda');
 check(greet({ name: 'Jawn', agenda: agenda, hour: 14, daySeed: 0 }).indexOf('Jawn here.') === 0, 'afternoon opens plain');
 check(greet({ name: 'Jawn', agenda: agenda, hour: 20, daySeed: 0 }).indexOf('Evening — Jawn here.') === 0, 'evening opens as evening');
-check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0, mood: 'tired' }).indexOf('Here, quietly — Jawn here.') === 0, 'a tired mood softens the opener');
+check(greet({ name: 'Jawn', agenda: agenda, hour: 9, daySeed: 0, mood: 'tired' }).indexOf('Jawn here.') === 0, 'a tired mood opens plainly, with no special opener (slice 10)');
 check(greet({ name: 'Juno', selfDescription: 'i keep the house in order', hour: 9, daySeed: 0 }).indexOf('Morning — Juno here. I keep the house in order. Drag') === 0, 'no agenda falls back to the self line, capitalised and named');
 var bare = greet({ hour: 9, daySeed: 3 });
 check(bare.indexOf('undefined') < 0 && bare.indexOf('Jawn here.') >= 0, 'an empty persona still greets as Jawn, never undefined');
