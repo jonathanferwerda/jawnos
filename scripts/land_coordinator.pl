@@ -372,8 +372,8 @@ sub run_wave {
 	# that claim those files, in gate mode (see LandQueue::suite_scope_for):
 	# registry files select their pins, a new file its directory siblings,
 	# and whole-tree audits are deferred - the release promotion still runs
-	# everything on main, so a fast working gate cannot become the only gate
-	# on a release.
+	# its release tier on main, so a fast working gate cannot become the
+	# only gate on a release.
 	my ($scope, $scoped, $sel) = suite_scope($tmp, \@scope_paths, $opt);
 	my $test_count = $scope eq 'paths' ? scalar(@$scoped)
 		: $scope eq 'full' && $sel && ref $sel->{'tests'} eq 'ARRAY'

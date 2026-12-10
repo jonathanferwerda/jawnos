@@ -39,6 +39,11 @@
 # and a path still unmapped selects the t/00-load pin rather than 1,200
 # tests. Without --gate none of this applies and the fail-safe above stands.
 #
+# --release is the same narrowing for a gate that lands on main directly
+# (agent_land.pl, land_promote.pl), where no later full gate exists: the
+# deferred audits run, and nightly tests claimed by the change run. It
+# implies --gate for registry/sibling/unmapped handling.
+#
 # A path no header claims is looked up again through scripts/agent_help.pl: the
 # file is an app's page or script, and the tests that claim that app's other
 # files are the ones to run. The full suite is still the answer when even that
@@ -53,7 +58,7 @@ use Getopt::Long qw(GetOptions);
 
 my $root = abs_path("$FindBin::Bin/..");
 
-my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate);
+my ($staged, $range, $all, $run, $json, $strict, $list_for, $files_flag, $nightly, $gate, $release);
 my ($jobs, $serial, $slots, $no_pool, $nice, $quiet, $max_ratio);
 GetOptions(
 	'staged'     => \$staged,
@@ -72,6 +77,7 @@ GetOptions(
 	'quiet'      => \$quiet,
 	'nightly'    => \$nightly,
 	'gate'       => \$gate,
+	'release'    => \$release,
 	'max-ratio=s' => \$max_ratio,
 	'help|h'     => sub { usage(); exit 0 },
 ) or do { usage(); exit 2 };
@@ -100,6 +106,9 @@ push @runner, '--no-pool' if $no_pool;
 push @runner, '--nice', $nice if defined $nice;
 push @runner, '--quiet' if $quiet;
 push @runner, '--nightly' if $nightly;
+
+# The release tier narrows like the gate; only its deferrals differ (below).
+$gate = 1 if $release;
 
 # Leftover arguments are paths, so `tests_for.pl lib/Foo.pm` works.
 my @given = @ARGV;
@@ -427,14 +436,14 @@ my $full  = $all ? 1 : (@unmapped ? 1 : 0);
 # The working gate is the non-nightly suite. A change that touches a
 # `# suite: nightly` file must not pull it into that gate; the nightly and
 # promotion runs pass --nightly, where cargo and the hardware are present.
-if (!$nightly) {
+if (!$nightly && !$release) {
 	@tests = grep { !$nightly{$_} } @tests;
 }
 
 # Gate mode defers the whole-tree audits to promotion (see gate_deferred),
 # unless the wave itself edited that audit test.
 my @deferred;
-if ($gate && !$all) {
+if ($gate && !$all && !$release) {
 	my %changed_test;
 	for my $c (@changed) {
 		$changed_test{"t/$1.t"} = 1 if $c =~ m{^t/([^/]+)\.t$};
@@ -468,6 +477,7 @@ my $command = join(' ', $^X, 'scripts/run_tests.pl', @runner, @tests);
 		print '{"changed":[' . $q->(@changed) . '],"tests":[' . $q->(@tests) . '],'
 			. '"unmapped":[' . $q->(@unmapped, @gate_unmapped) . '],'
 			. '"gate":' . ($gate ? 1 : 0) . ','
+			. '"release":' . ($release ? 1 : 0) . ','
 			. '"deferred":[' . $q->(@deferred) . '],'
 			. '"sibling":[' . $q->(sort keys %path_sibling) . '],'
 			. '"derived":[' . $q->(sort keys %path_app) . '],'
@@ -544,6 +554,8 @@ Usage: perl scripts/tests_for.pl [options] [path...]
                    tests, a new file selects its directory siblings' claimants
                    (capped), whole-tree audits are deferred to promotion, and
                    an unmapped path selects t/00-load.t instead of everything
+  --release        like --gate, but for a gate landing on main directly: the
+                   audits run and nightly tests claimed by the change run
 
 A path is claimed by a `# tests-for:` glob in a test's first 40 lines, or by
 the test spelling the path out. A path neither names is looked up through

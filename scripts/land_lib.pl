@@ -380,20 +380,38 @@ sub suite_gate_args {
 }
 
 # Which tests observe a set of changed files in tree $tmp, through that
-# tree's own picker in gate mode. Shared by the coordinator (the wave gate)
-# and the warden (its rescue check), so both pay for the tests that claim
-# the change and neither pays for the full suite. Returns
+# tree's own picker. Shared by the coordinator (the wave gate), the warden
+# (its rescue check), agent_land.pl and land_promote.pl (the release gates
+# that land on main), so every caller pays for the tests that claim the
+# change and none pays for the full suite. Returns
 # (scope, tests, selection): 'full' with undef tests (run the bare suite),
 # 'none' with [], or 'paths' with the list. No picker, a bad answer, or a
 # full selection all mean 'full' - the picker's own fail-safe, unchanged.
+#
+# $mode is 'gate' (default: the working gate, audits deferred) or 'release'
+# (the same narrowing, but audits and claimed nightly tests included). A
+# tree whose picker predates --release falls back to 'full', never to the
+# narrower gate: a release caller must not silently get the working tier.
 sub suite_scope_for {
-	my ($tmp, $paths) = @_;
+	my ($tmp, $paths, $mode) = @_;
+	$mode = 'gate' unless defined $mode && $mode eq 'release';
 	my %seen;
 	my @files = grep { length && !$seen{$_}++ } @{ $paths || [] };
 	return ('full', undef, undef) unless @files;
 	my $picker = "$tmp/scripts/tests_for.pl";
 	return ('full', undef, undef) unless -f $picker;
-	my @gate = suite_gate_args($picker);
+	my @gate;
+	if ($mode eq 'release') {
+		open(my $fh, '<', $picker) or return ('full', undef, undef);
+		local $/;
+		my $src = <$fh> // '';
+		close $fh;
+		return ('full', undef, undef) unless $src =~ /'release'\s*=>|--release\b/;
+		@gate = ('--release');
+	}
+	else {
+		@gate = suite_gate_args($picker);
+	}
 	my ($rc, $out) = run_in($tmp, $^X, $picker, '--files', @files, '--json', @gate);
 	my ($line) = ($out // '') =~ /(\{[^\n]*\})/;
 	my $sel = $line ? eval { json()->decode($line) } : undef;

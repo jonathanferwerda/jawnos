@@ -292,4 +292,30 @@ subtest 'gate mode pins an unmapped path instead of running everything' => sub {
 	like($out, qr/"unmapped":\["\Q$vendor\E"\]/, 'and the path is still named');
 };
 
+subtest 'release mode narrows like the gate but keeps audits and nightly' => sub {
+	my ($out, $rc) = run_tests_for('--files', 'lib/JawnOS/Domain/Loader.pm', '--release', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"release":1/, 'and says so');
+	like($out, qr/"tests":\["t\/00-load\.t","t\/91-domain-loader-qa\.t"\]/,
+		'the loader still selects only its pins, not its dependents');
+
+	($out, $rc) = run_tests_for('--files', 'scripts/agent_help.pl', '--release', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"deferred":\[\]/, 'no audit is deferred in release mode');
+	like($out, qr/"tests":\[[^\]]*"t\/97-agent-help\.t"/,
+		'and the agent-index audit runs');
+
+	# Built, not written, for the same mention-tier reason as the cart case.
+	my $engine = join('/', 'engine', 'crates', 'jawn-drums', 'src', 'lib' . '.rs');
+	($out, $rc) = run_tests_for('--files', $engine, '--release', '--json');
+	is($rc, 0, 'the picker runs');
+	like($out, qr/"t\/332-engine-build-real-crate\.t"/,
+		'a nightly test claimed by the change runs in release mode');
+
+	($out, $rc) = run_tests_for('--files', $engine, '--gate', '--json');
+	is($rc, 0, 'the picker runs');
+	unlike($out, qr/"tests":\[[^\]]*"t\/332-engine-build-real-crate\.t"/,
+		'but the working gate still leaves it out');
+};
+
 done_testing();

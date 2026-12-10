@@ -864,6 +864,8 @@ subtest 'a red working branch does not move main' => sub {
 	like($out, qr/red/, 'it reports the red suite');
 	my (undef, $after) = git($f->{'primary'}, 'rev-parse', 'origin/main');
 	is($after, $before, 'main did not move');
+	my @suite = lines("$f->{'marker'}/suite");
+	is(scalar @suite, 2, 'the named failure was retried once, targeted, before refusing');
 };
 
 subtest 'a diverged main is refused' => sub {
@@ -1001,11 +1003,12 @@ subtest 'a scoped working gate is not trusted for the release' => sub {
 
 	my ($prc, $pout) = promoter($f);
 	is($prc, 0, 'the promoter runs') or diag($pout);
-	like($pout, qr/full suite/, 'it names the full gate it runs for a scoped tip') or diag($pout);
+	like($pout, qr/release gate runs the scoped suite for 1 test\(s\)/,
+		'it names the release gate it runs for a scoped tip') or diag($pout);
 	my @suite = lines("$f->{'marker'}/suite");
-	is(scalar @suite, 2, 'the release ran the suite again, in full');
-	like($suite[-1], qr/^--jobs \d+ --nice 0(?: --role land)? --nightly$/,
-		'the full run named no test and asked for the nightly gates');
+	is(scalar @suite, 2, 'the release gate ran the suite again, scoped to the delta');
+	like($suite[-1], qr/t\/01-one\.t/, 'and it named the test claiming the delta');
+	unlike($suite[-1], qr/--nightly/, 'with no nightly gates the delta does not claim');
 };
 
 subtest 'a wave runs the tests that claim its files' => sub {

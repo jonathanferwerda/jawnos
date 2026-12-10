@@ -278,6 +278,9 @@ SH
 sub land {
 	my ($f, @args) = @_;
 	local $ENV{'AGENT_LAND_TEST_DIR'} = $f->{'marker'};
+	# The lander's gate lease lives in the shared slots dir; keep the
+	# fixture's lease out of the live coordinator's.
+	local $ENV{'JAWNOS_TEST_SLOTS_DIR'} = "$f->{'marker'}/slots";
 	my $cwd = getcwd();
 	chdir $f->{'wt'} or die "chdir worktree: $!";
 	my ($code, $out) = sh($^X, 'scripts/agent_land.pl', @args);
@@ -397,6 +400,27 @@ subtest 'a change the picker cannot map still runs the suite' => sub {
 	like(read_file("$f->{'marker'}/suite"), qr/--jobs $JOBS\b/,
 		'the suite ran, because the picker only narrowed a no-op');
 	unlike($out, qr/skipping the suite/, 'the fast path did not trigger');
+};
+
+subtest 'a claimed change runs only the scoped suite' => sub {
+	my $f = fixture(picker => 1);
+	make_path("$f->{'primary'}/t");
+	write_file("$f->{'primary'}/t/01-one.t",
+		"# tests-for: note.txt\nuse Test::More;\nok(1);\ndone_testing();\n");
+	git($f->{'primary'}, 'add', 't');
+	git($f->{'primary'}, 'commit', '-m', 'test: note.txt is claimed');
+	my ($prc, $pout) = git($f->{'primary'}, 'push', '--no-verify', 'origin', 'main');
+	is($prc, 0, 'the claiming test lands on the fixture trunk') or diag($pout);
+	git($f->{'wt'}, 'fetch', 'origin');
+	git($f->{'wt'}, 'reset', '--hard', 'origin/main');
+	commit_in_worktree($f, 'note.txt', "a\n", 'v0.1.1 - add a note');
+
+	my ($rc, $out) = land($f);
+	is($rc, 0, 'the landing exits cleanly') or diag($out);
+	like($out, qr/scoped to 1 test\(s\)/, 'it names the scoped suite');
+	my @suite = grep { length } split /\n/, read_file("$f->{'marker'}/suite");
+	is(scalar @suite, 1, 'the suite ran exactly once');
+	like($suite[0], qr/t\/01-one\.t/, 'and only the claiming test ran');
 };
 
 subtest 'a clean branch lands, bumps, pushes and updates the primary' => sub {

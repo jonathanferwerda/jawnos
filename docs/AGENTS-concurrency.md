@@ -129,14 +129,17 @@ bare-repo guard. The path is only how the script is found; it still works on the
    for the push, so the pre-push hook does not run it a second time. A failure refuses the landing;
    nothing is pushed. **A change no test observes — `docs/`, a `.md`, `LICENSE` — skips the suite**:
    `tests_for.pl` answers "nothing", and the queue's `--suite-scope auto` treats a prose-only wave the
-   same way. This lone-agent lander still runs everything for a path the picker cannot map; the
-   queue's working gate instead uses the picker's `--gate` mode (next section down), because the
-   promotion to `main` runs the full suite in any case.
-   The gate's suite is the non-nightly one: tests marked `# suite: nightly` — the Rust/hardware
-   gates — are skipped here and named explicitly run anyway; the nightly `qa/run.pl --profile full`
-   passes `--nightly` (with `$HOME/.cargo/bin` on PATH) to cover them. The promotion to `main` runs
-   the suite with `--nightly` too (and puts cargo on PATH), so the release branch always gets the
-   hardware gates even when the wave that tested `working` did not.
+   same way. Otherwise this lander runs the picker's **release tier** (`--release`): the `--gate`
+   narrowing (registry pins, sibling fallback, unmapped pinned to `t/00-load.t`) but with the
+   whole-tree audits and any claimed `# suite: nightly` tests included, because it pushes `main`
+   directly and no promotion gate sits behind it. A `t/lib` change, a missing picker or an answer it
+   cannot scope still runs everything. The suite runs under the gate lease, and a red run retries
+   only the failed files once (a pass on retry is load, as at the coordinator).
+   The queue's working gate suite is the non-nightly one: tests marked `# suite: nightly` — the
+   Rust/hardware gates — are skipped there and named explicitly run anyway; the nightly
+   `qa/run.pl --profile full` passes `--nightly` (with `$HOME/.cargo/bin` on PATH) to cover them.
+   The promotion to `main` runs its release tier with cargo on PATH too, so the release branch
+   always gets the hardware gates the waves that tested `working` did not claim.
 6. Bump `VERSION`, rewrite the tip subject to `v<new> - <summary>` (an existing prefix is replaced,
    never stacked), amend. The body is preserved.
 7. `git push origin HEAD:refs/heads/main` — fast-forward only, and the lock is why it stays one. The
@@ -200,12 +203,18 @@ checkout.
 phrase such as "every third friday of the month"), and the same command promotes by hand whenever the
 owner wants. `--promote-now` on the coordinator is
 the opt-in for a box that should release as each drain lands; the shipped unit does not pass it, so
-`working` can carry changes for days without the app moving. The promoter takes the land lock and
-fast-forwards `main` to the working tip, then fast-forwards the primary checkout and restarts the app.
-It runs the **full** suite first: `land-queue/tested.json` records the tip and the scope the
-coordinator tested, and only a `full` record for the same tip is promoted without repeating it. A
-normally scoped working wave, a hand push to `working`, or a branch landed by an older coordinator all
-get the full suite here, so main is never gated by the path-scoped working gate. A red suite, a main
+`working` can carry changes for days without the app moving. The promoter takes the land lock
+(waiting up to `--lock-wait` 180 s for a wave to finish, so a busy minute does not lose a weekly
+promotion) and fast-forwards `main` to the working tip, then fast-forwards the primary checkout and
+restarts the app. It runs the **release tier** first (`tests_for.pl --release` over the files changed
+since `main`: the audits and claimed nightly tests included, under the gate lease, one targeted
+retry of the failed files): `land-queue/tested.json` records the tip and the scope the coordinator
+tested, and only a `full` or `release` record with the nightly gates for the same tip is promoted
+without repeating it — the promoter writes that record itself after a pass, so a push refused after
+a green suite does not re-run it. A normally scoped working wave, a hand push to `working`, or a
+branch landed by an older coordinator all get the release suite here (the full nightly suite when
+the picker cannot scope the delta), so main is never gated only by the path-scoped working gate. A
+red suite, a main
 that is not an ancestor of working, or a primary with uncommitted **or untracked** files changes
 nothing — ignored files such as `.shots/`, `releases/` and the live database do not count — and the
 loop event says why. The first run creates `origin/working` from `origin/main`.
@@ -241,7 +250,7 @@ checkout and the master — the authority:
   forcing 1,200 tests - while a `t/lib` change, no picker, or an older picker without `--gate` still
   means the full suite, and a wave whose files no test observes skips the suite. It leaves
   `# suite: nightly` files out of the working selection; the nightly/promotion run passes `--nightly`
-  and covers them. The release promotion always runs the full suite, so the working gate is a scoped
+  and covers them. The release promotion always runs its release tier over the delta, so the working gate is a scoped
   integration gate and never the only gate on a release. The worktrees themselves are left to
   `worktree_gc`; a landed branch is recognized by the subject a rebase preserves.
 - **One hot-file branch per wave.** The name maps (`Manager/Index.pm`, `Declarations.pm`,

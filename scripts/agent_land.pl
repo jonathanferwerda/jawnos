@@ -237,7 +237,7 @@ if ($opt{'dry'}) {
 	say_step("would fetch origin and rebase $branch onto origin/$opt{'trunk'}");
 	say_step('would refresh the generated agent index and baked protocols on the rebased tree');
 	say_step("would run: $^X scripts/run_tests.pl --jobs $opt{'jobs'}"
-		. ' (skipped when no test observes the change)');
+		. ' (scoped to the tests claiming the change; skipped when none observes it)');
 	say_step("would bump VERSION, rewrite the tip subject, and push HEAD:refs/heads/$opt{'trunk'}");
 	say_step("would bump the firmware version of every board this landing changed");
 	say_step("would fast-forward the primary checkout at $primary");
@@ -361,25 +361,25 @@ refresh_generated();
 
 # --- the suite is the gate ------------------------------------------------
 
-# A change no test observes - docs, roadmaps, prose - has nothing to run: the
-# picker says so, and the suite's couple of minutes are not a ritual. Only its
-# "nothing" is trusted. A path it cannot map, a missing picker or a reply it does
-# not understand all run the full suite, so this can spare a no-op but never a
-# code change. The rebase already happened, so the paths are the ones landing.
-sub no_test_observes_change {
+# The release-tier scoped suite (LandQueue::suite_scope_for, 'release'): the
+# tests that claim the rebased tip's files, with the whole-tree audits and
+# any claimed nightly tests included - this lander pushes main directly, so
+# unlike the queue's working gate there is no later full gate behind it. A
+# change no test observes - docs, roadmaps, prose - has nothing to run and
+# skips the suite. The picker's fail-safe is unchanged: a t/lib change, a
+# missing picker or an answer it does not understand all run the full
+# suite, so scoping spares the flood (a registry file claiming hundreds of
+# dependents, one unmapped new file forcing 1,200 tests) but never a change
+# the picker cannot scope at all. The rebase already happened, so the paths
+# below are the ones landing.
+sub landing_paths {
 	my (undef, $names) = git('diff', '--name-only', '--no-renames', "origin/$opt{'trunk'}..HEAD");
-	my @paths = grep { length } split /\n/, ($names // '');
-	return 0 unless @paths && -f 'scripts/tests_for.pl';
-
-	my ($rc, $out) = capture($^X, 'scripts/tests_for.pl', '--files', @paths, '--json');
-	my ($line) = ($out // '') =~ /(\{[^\n]*\})/;
-	my $sel = $line ? eval { JSON::PP->new->decode($line) } : undef;
-	return 0 unless $rc == 0 && ref $sel eq 'HASH';
-	return 0 if $sel->{'full'};
-	return @{ $sel->{'tests'} || [] } ? 0 : 1;
+	return grep { length } split /\n/, ($names // '');
 }
 
-my $untested = no_test_observes_change();
+my @landing_paths = landing_paths();
+my ($suite_scope, $suite_tests) = LandQueue::suite_scope_for($root, \@landing_paths, 'release');
+my $untested = ($suite_scope eq 'none');
 
 # The trunk in the primary checkout must not move while the suite runs: the gate
 # holds the lock, so no other agent can be landing, and a move is a fixture
@@ -392,13 +392,36 @@ else {
 	my (undef, $trunk_before) = git('-C', $primary, 'rev-parse', "refs/heads/$opt{'trunk'}");
 	$trunk_before = '' unless defined $trunk_before;
 
-	say_step("running the suite (--jobs $opt{'jobs'})");
+	my @suite_args = $suite_scope eq 'paths' ? @$suite_tests : ();
+	say_step("running the suite (--jobs $opt{'jobs'}"
+		. ($suite_scope eq 'paths' ? ', scoped to ' . scalar(@suite_args) . ' test(s)' : '') . ')');
 	# The lander is what the agents are waiting on: ask for the runner's reserved
-	# land role and leave the children at the caller's priority.
+	# land role and leave the children at the caller's priority, and take the
+	# gate lease so iterating suites yield new starts while the gate runs.
 	local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
 	my @role = LandQueue::suite_role_args('scripts/run_tests.pl');
+	eval { TestBudget::gate_write($opt{'jobs'}) };
 	my ($src, $sout) = capture($^X, 'scripts/run_tests.pl', '--jobs', $opt{'jobs'},
-		'--nice', '0', @role);
+		'--nice', '0', @role, @suite_args);
+	if ($src != 0) {
+		# One targeted retry, as the coordinator does: the files the first
+		# run named are the honest test of load versus a broken tree, and
+		# re-running the whole selection would only re-punish the box.
+		my @failed = LandQueue::suite_failed_tests($sout);
+		if (@failed) {
+			say_step('retrying only ' . scalar(@failed) . ' failed test(s)');
+			my ($rsrc, $rsout) = capture($^X, 'scripts/run_tests.pl', '--jobs', $opt{'jobs'},
+				'--nice', '0', @role, @failed);
+			if ($rsrc == 0) {
+				$src = 0;
+				say_step('the retry passed; the first run lost to load');
+			}
+			else {
+				$sout = $rsout;
+			}
+		}
+	}
+	TestBudget::gate_clear();
 	if ($src != 0) {
 		# Print the whole output when it is sane to do so, but name the failing
 		# test and its line either way: an agent that sees only "the suite

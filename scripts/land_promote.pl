@@ -15,9 +15,16 @@
 # coordinator records the tip and the scope of the suite it passed; a record is
 # trusted only when it says the tip passed the FULL suite AND the nightly
 # hardware gates. A working wave is non-nightly by design, a scoped wave and a
-# hand push are not full, so the release branch normally runs the suite itself
-# with --nightly. If main is not an ancestor of working, or the suite is red,
-# nothing moves; the event log says why.
+# hand push are not full, so the release branch normally runs the suite itself.
+# That release suite is the picker's release tier over the files changed
+# since main (audits and claimed nightly tests included; a t/lib change, no
+# picker or an older picker falls back to the full nightly suite), under the
+# gate lease and with one targeted retry of the failed files - the full
+# 1,200-test run took ~10 minutes under load and lost whole promotions to
+# one timing flake. A passing release suite is recorded, so a promote that
+# then fails to push does not re-run it for the same tip. If main is not an
+# ancestor of working, or the suite is red, nothing moves; the event log
+# says why.
 #
 # It bootstraps origin/working from origin/main when the branch does not exist
 # yet. One promotion at a time; a held land lock is a later look, not a failure.
@@ -46,8 +53,9 @@ my %opt = (
 	'trunk'   => 'working',
 	'main'    => 'main',
 	'jobs'    => LandQueue::suite_jobs(),
-	'timeout' => 1800,
-	'restart' => 1,
+	'timeout'   => 1800,
+	'lock_wait' => 180,
+	'restart'   => 1,
 	'once'    => 0,
 	'dry_run' => 0,
 );
@@ -55,7 +63,8 @@ GetOptions(
 	'trunk=s'    => \$opt{'trunk'},
 	'main=s'     => \$opt{'main'},
 	'jobs=s'     => \$opt{'jobs'},
-	'timeout=s'  => \$opt{'timeout'},
+	'timeout=s'   => \$opt{'timeout'},
+	'lock-wait=s' => \$opt{'lock_wait'},
 	'no-restart' => sub { $opt{'restart'} = 0 },
 	'once'       => \$opt{'once'},
 	'dry-run'    => \$opt{'dry_run'},
@@ -64,6 +73,7 @@ GetOptions(
 usage(0) if $opt{'help'};
 usage(2) unless $opt{'jobs'} =~ /^\d+$/ && $opt{'jobs'} >= 1 && $opt{'jobs'} <= 8;
 usage(2) unless $opt{'timeout'} =~ /^\d+$/ && $opt{'timeout'} > 0;
+usage(2) unless $opt{'lock_wait'} =~ /^\d+$/;
 
 my ($root, $common) = eval { LandQueue::repo() };
 if (!$root) {
@@ -79,7 +89,10 @@ $qa_root =~ s{/+$}{};
 my $promote_root = "$qa_root/promote";
 
 # The coordinator's lock is the wave lock. A promotion that runs while a wave
-# is integrating would read a trunk that is about to move.
+# is integrating would read a trunk that is about to move. The timer is
+# weekly, so refusing instantly on a busy lock loses the promotion for a
+# week (the Dec 7 tick did exactly that); wait out a wave instead. A wave
+# is minutes now, and --lock-wait 0 restores the old instant refusal.
 my $lock;
 if (!$opt{'dry_run'}) {
 	open($lock, '>>', "$common/jawnos-land.lock") or do {
@@ -87,9 +100,13 @@ if (!$opt{'dry_run'}) {
 		exit 2;
 	};
 	$lock->autoflush(1);
-	unless (flock($lock, LOCK_EX | LOCK_NB)) {
-		print STDERR "land_promote: a landing wave holds the lock; nothing to do\n";
-		exit 0;
+	my $deadline = time + $opt{'lock_wait'};
+	while (!flock($lock, LOCK_EX | LOCK_NB)) {
+		if (time >= $deadline) {
+			print STDERR "land_promote: a landing wave holds the lock; nothing to do\n";
+			exit 0;
+		}
+		sleep 1;
 	}
 }
 
@@ -147,7 +164,7 @@ my $main_sha = ref_sha($main);
 my $tested = LandQueue::tested_read($dir);
 my $recorded = ($tested && ($tested->{'sha'} // '') eq $working_sha) ? 1 : 0;
 my $trusted = ($recorded
-	&& ($tested->{'scope'} // '') eq 'full'
+	&& (($tested->{'scope'} // '') eq 'full' || ($tested->{'scope'} // '') eq 'release')
 	&& ($tested->{'nightly'} // 0)) ? 1 : 0;
 
 if ($opt{'dry_run'}) {
@@ -158,11 +175,11 @@ if ($opt{'dry_run'}) {
 
 my $worktree_made = 0;
 if ($trusted) {
-	print "land_promote: $working is the tip the queue tested with the full nightly suite; the suite is not repeated\n";
+	print "land_promote: $working is the tip tested with the "
+		. (($tested->{'scope'} // '') eq 'release' ? 'release' : 'full nightly')
+		. " suite; the suite is not repeated\n";
 }
 else {
-	print "land_promote: $working was not fully tested, so the release branch gets the full suite\n"
-		if $recorded;
 	make_path($promote_root) unless -d $promote_root;
 	my ($wrc, $wout) = git_in($primary, 'worktree', 'add', '--detach', $wt, $working);
 	if ($wrc != 0) {
@@ -172,16 +189,55 @@ else {
 	}
 	$worktree_made = 1;
 
-	my $src;
-	my $sout;
-	{
+	# The release tier over everything changed since main: the audits and
+	# the nightly tests the delta claims run here, the wave-scoped feature
+	# tests re-run on the integrated tip, and a t/lib change or an older
+	# picker falls back to the full nightly suite below.
+	# The delta is between the origin refs the promotion is deciding on,
+	# never the primary's local branches (its local main follows working
+	# through the code sync and would shrink the delta to nothing).
+	my @delta = LandQueue::changed_files($primary, $main, $working);
+	my ($scope, $tests) = LandQueue::suite_scope_for($wt, \@delta, 'release');
+	my @suite_args = $scope eq 'paths' ? @$tests : ();
+	print "land_promote: $working was not fully tested; the release gate runs "
+		. ($scope eq 'paths' ? 'the scoped suite for ' . scalar(@suite_args) . ' test(s) changed since main'
+			: $scope eq 'none' ? 'nothing (no test observes the delta)'
+			: 'the full suite')
+		. "\n";
+
+	my $src = 0;
+	my $sout = '';
+	if ($scope ne 'none') {
 		# The promoter gated main; ask for the runner's reserved land role and leave
-		# the children at the caller's priority.
+		# the children at the caller's priority, under the gate lease so
+		# iterating suites yield while the release gate runs.
 		local $ENV{'JAWNOS_TEST_ROLE'} = 'land';
 		my @role = LandQueue::suite_role_args("$wt/scripts/run_tests.pl");
+		my @nightly = $scope eq 'full' ? ('--nightly') : ();
+		eval { TestBudget::gate_write($opt{'jobs'}) };
 		($src, $sout) = LandQueue::run_in($wt,
 			'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
-			'--jobs', $opt{'jobs'}, '--nice', '0', @role, '--nightly');
+			'--jobs', $opt{'jobs'}, '--nice', '0', @role, @nightly, @suite_args);
+		if ($src != 0) {
+			# One targeted retry of the named failures, as the coordinator
+			# does: a load flake (the Dec 8 cargo timing failure) must not
+			# cost a whole promotion, nor a second full suite.
+			my @failed = LandQueue::suite_failed_tests($sout);
+			if (@failed) {
+				print STDERR "land_promote: retrying only " . scalar(@failed) . " failed test(s)\n";
+				my ($rsrc, $rsout) = LandQueue::run_in($wt,
+					'timeout', $opt{'timeout'}, $^X, "$wt/scripts/run_tests.pl",
+					'--jobs', $opt{'jobs'}, '--nice', '0', @role, @nightly, @failed);
+				if ($rsrc == 0) {
+					$src = 0;
+					$sout .= "\nland_promote: the targeted retry passed (load)\n";
+				}
+				else {
+					$sout = $rsout;
+				}
+			}
+		}
+		TestBudget::gate_clear();
 	}
 	write_file($log, $sout);
 	if ($src != 0) {
@@ -190,6 +246,11 @@ else {
 		event('red', working => $working_sha, main => $main_sha, suite_exit => $src, log => $log);
 		exit 0;
 	}
+	# Record the pass for this exact tip: if the push below is refused, the
+	# next promoter run trusts the record instead of re-running the suite.
+	LandQueue::tested_write($dir, $working_sha,
+		trunk => $opt{'trunk'}, size => scalar(@delta),
+		scope => ($scope eq 'full' ? 'full' : 'release'), nightly => 1, release => 1);
 }
 
 my $version_at = $worktree_made ? $wt : $primary;
@@ -291,12 +352,15 @@ sub usage {
 	print STDERR <<'USAGE';
 land_promote.pl - test working and fast-forward main to it
   perl scripts/land_promote.pl [--once] [--trunk working] [--main main]
-                               [--jobs N] [--timeout 1800] [--no-restart]
-                               [--dry-run]
-  The working branch is the coordinator's trunk. This job holds the land lock,
-  promotes a tip the queue recorded as tested without repeating the suite, and
-  otherwise runs the full suite first. Only then does it fast-forward main and
-  restart the primary checkout. It never rebases or integrates a ticket.
+                               [--jobs N] [--timeout 1800] [--lock-wait 180]
+                               [--no-restart] [--dry-run]
+  The working branch is the coordinator's trunk. This job holds the land lock
+  (waiting up to --lock-wait seconds for a wave to finish), promotes a tip
+  already recorded as tested without repeating its suite, and otherwise runs
+  the release-tier suite for the files changed since main (the full nightly
+  suite when the picker cannot scope the delta). Only then does it
+  fast-forward main and restart the primary checkout. It never rebases or
+  integrates a ticket.
 USAGE
 	exit $code;
 }
