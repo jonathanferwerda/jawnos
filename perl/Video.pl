@@ -56,6 +56,7 @@ use Errno qw(EPERM);
 use Fcntl qw(:flock F_GETFD F_SETFD FD_CLOEXEC);
 use File::Basename qw(dirname);
 use File::Path qw(make_path);
+use IO::Select ();
 use JSON::PP ();
 use POSIX ();
 use Time::HiRes qw(sleep time);
@@ -68,6 +69,9 @@ my $MISSING_RETRY  = 30;
 my $STOP_GRACE     = 5;
 my $POLL           = 0.25;
 my $ADOPT_POLL     = 1;
+# A build that has not answered in ten minutes is wedged, not slow: the pipe
+# read is bounded by this deadline instead of running to EOF forever.
+my $BUILD_TIMEOUT  = 600;
 # A live engine answers in microseconds; one second is long enough to tell a
 # healthy engine from a wedged one.
 my $PROBE_TIMEOUT  = 1;
@@ -364,6 +368,23 @@ sub report_missing {
 		. " the video engine is optional, checking again every ${MISSING_RETRY}s\n";
 }
 
+# Signal an engine by its process group first, then by pid alone. Our child
+# calls setsid before exec, so its group is its own pid and the group signal
+# reaches the ffmpeg grandchildren a plain pid signal would leave behind. An
+# adopted engine we did not spawn may not lead a group of its own; the group
+# kill then simply signals nobody and the plain pid kill is the fallback.
+sub signal_engine {
+	my ($sig, $pid) = @_;
+	return 0 unless defined $pid && $pid =~ /\A[0-9]+\z/ && $pid > 0;
+	my $sent = 0;
+	if ($^O ne 'MSWin32') {
+		my $group_sent = kill $sig, -$pid;
+		$sent = $group_sent if $group_sent;
+	}
+	$sent = kill $sig, $pid unless $sent;
+	return $sent;
+}
+
 # The engine is spawned with --serve and nothing else: it resolves the same
 # socket path this supervisor probes, so the two can never disagree.
 sub spawn_engine {
@@ -375,6 +396,11 @@ sub spawn_engine {
 	if ($pid == 0) {
 		# Belt and braces: FD_CLOEXEC should already have done this on exec.
 		close $lock;
+		# Own session and process group, so signal_engine can take the whole
+		# tree (the engine and its ffmpeg grandchildren) with one group kill.
+		if ($^O ne 'MSWin32') {
+			eval { POSIX::setsid() };
+		}
 		my @args = ($binary, '--serve');
 		exec { $binary } @args or do {
 			print STDERR "video supervisor: cannot run $binary: $!\n";
@@ -406,7 +432,7 @@ sub child_exited {
 
 sub stop_supervisor {
 	if (defined $child_pid) {
-		kill 'TERM', $child_pid;
+		signal_engine('TERM', $child_pid);
 		my $deadline = time + $STOP_GRACE;
 		my $reaped   = 0;
 		while (time < $deadline) {
@@ -417,7 +443,7 @@ sub stop_supervisor {
 			sleep 0.05;
 		}
 		unless ($reaped) {
-			kill 'KILL', $child_pid;
+			signal_engine('KILL', $child_pid);
 			waitpid($child_pid, 0);
 		}
 		$child_pid = undef;
@@ -446,10 +472,62 @@ sub ensure_video_fresh {
 	$engine_build_at = time;
 	my $pid = open(my $fh, '-|', $^X, $script, '--if-stale');
 	return unless $pid;
-	my $summary = '';
-	while (my $line = <$fh>) {
-		$summary = $line if $line =~ /^(?:fresh|built):/;
+	# Bounded pipe read: a wedged build must not hold the supervisor (or a
+	# stop) forever waiting for EOF. Poll with IO::Select in slices, honour
+	# $stop between polls, and give up at $BUILD_TIMEOUT. Lines are split
+	# from a sysread buffer, so a partial line can never block the deadline.
+	my $summary  = '';
+	my $buffer   = '';
+	my $deadline = time + $BUILD_TIMEOUT;
+	my $aborted;
+	my $select = IO::Select->new($fh);
+	while (1) {
+		if ($stop) {
+			$aborted = 'stopped';
+			last;
+		}
+		my $remaining = $deadline - time;
+		if ($remaining <= 0) {
+			$aborted = "timed out after ${BUILD_TIMEOUT}s";
+			last;
+		}
+		my $slice = $remaining < $POLL ? $remaining : $POLL;
+		next unless $select->can_read($slice);
+		my $chunk = '';
+		my $read  = sysread($fh, $chunk, 4096);
+		if (!defined $read) {
+			# A signal interrupted the read: loop round to honour $stop or
+			# the deadline rather than treating it as EOF.
+			next if $!{EINTR};
+			last;
+		}
+		last if $read == 0;
+		$buffer .= $chunk;
+		while ($buffer =~ s/\A([^\n]*)\n//) {
+			my $line = $1;
+			$summary = $line if $line =~ /^(?:fresh|built):/;
+		}
 	}
+	if ($aborted) {
+		kill 'TERM', $pid;
+		my $grace = time + 2;
+		my $reaped = 0;
+		while (time < $grace) {
+			if (waitpid($pid, POSIX::WNOHANG()) == $pid) {
+				$reaped = 1;
+				last;
+			}
+			sleep 0.05;
+		}
+		unless ($reaped) {
+			kill 'KILL', $pid;
+			waitpid($pid, 0);
+		}
+		close $fh;
+		print STDERR "video supervisor: the engine build $aborted; killed build $pid\n";
+		return;
+	}
+	$summary = $buffer if $buffer =~ /^(?:fresh|built):/;
 	close $fh;
 	return unless $? == 0 && length $summary;
 	chomp $summary;
@@ -527,13 +605,13 @@ sub stop_stale_engine {
 	return 0 unless defined $pid && $pid =~ /\A[0-9]+\z/ && pid_alive($pid);
 	print "video supervisor: the engine on $socket runs a replaced binary;"
 		. " stopping it and starting the staged one\n";
-	kill 'TERM', $pid;
+	signal_engine('TERM', $pid);
 	my $deadline = time + $STOP_GRACE;
 	while (time < $deadline) {
 		return 1 unless pid_alive($pid);
 		sleep 0.1;
 	}
-	kill 'KILL', $pid if pid_alive($pid);
+	signal_engine('KILL', $pid) if pid_alive($pid);
 	$deadline = time + $STOP_GRACE;
 	while (time < $deadline) {
 		return 1 unless pid_alive($pid);
@@ -548,8 +626,19 @@ sub stop_stale_engine {
 if (video_answers()) {
 	my $owner = socket_owner_pid($socket);
 	if (defined $owner && adopted_engine_is_stale($owner, $binary)) {
-		stop_stale_engine($owner);
-		# Fall through: the loop starts the staged binary.
+		if (stop_stale_engine($owner)) {
+			# Fall through: the loop starts the staged binary.
+		}
+		else {
+			# It did not stop: never start a second engine beside a live
+			# one. Adopt-poll it instead; the loop takes over only once it
+			# stops answering, exactly as for any other adopted engine.
+			$adopted       = 1;
+			$adopted_since = time;
+			$next_probe    = time + $ADOPT_POLL;
+			print "video supervisor: the engine on $socket did not stop;"
+				. " not starting a second one beside it; adopting and polling it instead\n";
+		}
 	}
 	else {
 		$adopted       = 1;
@@ -567,6 +656,28 @@ if (video_answers()) {
 # position; it never starts, stops or owns the audio engine. Every command is
 # bounded to one second, and any failure is simply "no clock", so a missing or
 # wedged engine cannot hold or end the adopt/lock/backoff loop.
+#
+# One exception: a Music (muxed) program carries a `stream` sink and Music
+# owns its clock deliberately, in wall mode, clearing any pinned master
+# itself. Forwarding a playing transport's samples into such a program would
+# fight those clears every poll, so a status naming a stream sink means
+# "send neither the sample nor a clear this poll". The sink check mirrors
+# studio_video_has_stream_sink in perl/Music/04_music_websockets.pl (that
+# helper lives in the web worker's Manager package, which a supervisor
+# cannot load). A status that cannot be read is no stream sink: the clock
+# behaves exactly as it did before this check.
+sub video_program_has_stream_sink {
+	my $reply = JawnOS::Video::Engine::video_engine_command(
+		{ cmd => 'video', action => 'status' }, $CLOCK_TIMEOUT);
+	return 0 unless ref $reply eq 'HASH' && $reply->{'ok'};
+	my $sinks = $reply->{'sinks'};
+	return 0 unless ref $sinks eq 'ARRAY';
+	for my $sink (@$sinks) {
+		return 1 if ref $sink eq 'HASH' && ($sink->{'name'} // '') eq 'stream';
+	}
+	return 0;
+}
+
 sub feed_clock {
 	$next_clock = time + $CLOCK_POLL;
 	return unless $engine_loaded && $clock_loaded;
@@ -592,10 +703,18 @@ sub feed_clock {
 		}
 	}
 
+	# Do not dial an idle worker every poll; one clear after a clock is
+	# enough, and a fresh child starts in wall mode on its own. Only a poll
+	# that would send a clock command pays for the one status query that
+	# decides whether Music owns the clock instead (the query replaces the
+	# command it suppresses), and $clock_state is left untouched on a skip,
+	# so a later non-stream program still gets its clear.
 	unless (defined $sample) {
-		# Do not dial an idle worker every poll; one clear after a clock is
-		# enough, and a fresh child starts in wall mode on its own.
 		return if $clock_state eq 'clear';
+	}
+	return if video_program_has_stream_sink();
+
+	unless (defined $sample) {
 		JawnOS::Video::Engine::video_engine_command(
 			JawnOS::Video::Clock::clock_command(), $CLOCK_TIMEOUT);
 		$clock_state = 'clear';

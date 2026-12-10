@@ -2,10 +2,13 @@
 # covers:    the video supervisor: --status and --check with no status file, the
 #            lock refusing a second supervisor, a missing binary reported once
 #            while the supervisor waits rather than spinning, a spawned child
-#            reaped on TERM with no detached engine, and a live engine found on
-#            the socket at start adopted instead of started twice. An adopted
-#            engine running a binary that was replaced on disk is stopped and the
-#            staged binary started in its place.
+#            reaped on TERM with no detached engine, a spawned engine leading
+#            its own process group so its grandchildren die with it, and a live
+#            engine found on the socket at start adopted instead of started
+#            twice. An adopted engine running a binary that was replaced on
+#            disk is stopped and the staged binary started in its place; one
+#            that does not stop is adopt-polled instead of spawning a second
+#            engine beside it.
 
 use strict;
 use warnings;
@@ -340,6 +343,71 @@ ENGINE
 	ok(!-e $status, 'the status file is removed');
 }
 
+# --- a spawned engine leads its own process group -----------------------------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	my $mark       = "$dir/child.pid";
+	my $kid_mark   = "$dir/grandchild.pid";
+	local $ENV{JAWNOS_VIDEO_BINARY} = write_script("$dir/tree-engine", <<'ENGINE');
+open(my $fh, '>', $ENV{'VIDEO_TEST_CHILD'}) or exit 9;
+print {$fh} "$$\n";
+close $fh;
+my $kid = fork();
+exit 9 unless defined $kid;
+if ($kid == 0) {
+	open(my $kf, '>', $ENV{'VIDEO_TEST_GRANDCHILD'}) or exit 9;
+	print {$kf} "$$\n";
+	close $kf;
+	sleep 600;
+	exit 0;
+}
+sleep 600;
+ENGINE
+	local $ENV{VIDEO_TEST_CHILD}      = $mark;
+	local $ENV{VIDEO_TEST_GRANDCHILD} = $kid_mark;
+	my $log = "$dir/supervisor.log";
+
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'pid'};
+		return $got;
+	}, 10);
+	ok($data, 'the supervisor spawns the engine that forks a grandchild');
+	my $child = $data->{'pid'};
+	ok(wait_for(sub { -s $kid_mark }, 5), 'the grandchild records its own pid');
+	my $grandchild = read_text($kid_mark);
+	$grandchild =~ s/\s+//g;
+	push @children, $grandchild if $grandchild =~ /\A[0-9]+\z/;
+
+	SKIP: {
+		skip 'process-group identity needs /proc', 2 unless -d '/proc';
+		my $group_of = sub {
+			my ($pid) = @_;
+			open(my $fh, '<', "/proc/$pid/stat") or return undef;
+			my $line = <$fh>;
+			close $fh;
+			return undef unless defined $line;
+			$line =~ s/\A.*\) //;
+			my @field = split ' ', $line;
+			return $field[2];
+		};
+		is($group_of->($child), $child,
+			'the engine child leads its own process group (setsid)');
+		is($group_of->($grandchild), $child,
+			'and its grandchild is in that group, not the supervisor\'s');
+	}
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'SIGTERM exits the supervisor 0');
+	ok(!kill(0, $child), 'and the engine child is stopped');
+	ok(wait_for(sub { !kill(0, $grandchild) }, 5),
+		'and the grandchild dies with it: the group kill, not a pid kill');
+	kill 'KILL', $grandchild if $grandchild =~ /\A[0-9]+\z/ && kill(0, $grandchild);
+}
+
 # --- a live engine on the socket is adopted, not started twice ---------------
 {
 	my ($dir, $home, $status) = sandbox();
@@ -446,6 +514,133 @@ ENGINE
 
 	my $stopped = stop_supervisor($sup);
 	is($stopped, 0, 'the supervisor stops cleanly after replacing the engine');
+}
+
+# --- a stale engine that does not stop is adopt-polled, never joined ----------
+{
+	my ($dir, $home, $status) = sandbox();
+	local $ENV{HOME}                = $home;
+	local $ENV{JAWNOS_VIDEO_SOCKET} = "$dir/video.sock";
+	my $engine_bin    = "$dir/jawn-video";
+	my $engine_script = "$dir/engine.pl";
+	my $kids_file     = "$dir/kids.pid";
+
+	# The stand-in engine: the parent forks two serving children that inherit
+	# the listener, then closes its own copy and sleeps. Every process ignores
+	# TERM. The supervisor stops ONE serving child (the socket owner it finds);
+	# the other keeps answering the socket, and the killed child stays a
+	# zombie — no SIGCHLD handler is installed anywhere, so nobody reaps it
+	# and kill(0) still sees it — so stop_stale_engine faithfully reports 0,
+	# "did not stop": the case the fix is for. A supervisor that spawned
+	# anyway would start the staged binary beside a socket still answered.
+	copy(abs_path($^X), $engine_bin) or die "copy perl: $!";
+	chmod 0755, $engine_bin or die "chmod $engine_bin: $!";
+	{
+		open(my $fh, '>', $engine_script) or die "$engine_script: $!";
+		print {$fh} <<'ENGINE';
+use strict;
+use warnings;
+use IO::Socket::UNIX;
+use Socket qw(SOCK_STREAM);
+use POSIX ();
+$SIG{'TERM'} = sub { };
+my $listener = IO::Socket::UNIX->new(
+    Local => $ENV{'VIDEO_TEST_SOCKET'}, Type => SOCK_STREAM, Listen => 5,
+) or POSIX::_exit(1);
+sub serve_forever {
+    while (my $client = $listener->accept) {
+        $client->autoflush(1);
+        my $line = <$client>;
+        print {$client} '{"ok":1,"running":false,"frames":0,"source":null,"sinks":[],"inserts":[],"controls":[],"last_error":null}' . "\n";
+        close $client;
+    }
+}
+my $first = fork();
+POSIX::_exit(1) unless defined $first;
+if ($first == 0) {
+    my $sibling = fork();
+    POSIX::_exit(1) unless defined $sibling;
+    if ($sibling == 0) {
+        open(my $sf, '>>', $ENV{'VIDEO_TEST_KIDS'}) or POSIX::_exit(1);
+        print {$sf} "$$\n";
+        close $sf;
+        serve_forever();
+        POSIX::_exit(0);
+    }
+    open(my $ff, '>>', $ENV{'VIDEO_TEST_KIDS'}) or POSIX::_exit(1);
+    print {$ff} "$$\n";
+    close $ff;
+    serve_forever();
+    POSIX::_exit(0);
+}
+close $listener;
+open(my $ready, '>', $ENV{'VIDEO_TEST_READY'}) or POSIX::_exit(1);
+print {$ready} "$$\n";
+close $ready;
+sleep 600;
+POSIX::_exit(0);
+ENGINE
+		close $fh;
+		chmod 0755, $engine_script or die "chmod $engine_script: $!";
+	}
+	local $ENV{VIDEO_TEST_SOCKET} = "$dir/video.sock";
+	local $ENV{VIDEO_TEST_READY}  = "$dir/engine.ready";
+	local $ENV{VIDEO_TEST_KIDS}   = $kids_file;
+	my $stale = start_engine_from($engine_bin, $engine_script);
+	ok(wait_for(sub { -s "$dir/engine.ready" }, 5), 'the unkillable stand-in engine is up');
+	ok(wait_for(sub {
+		my @kids = grep { /\A[0-9]+\z/ } split /\s+/, read_text($kids_file);
+		return @kids >= 2 ? \@kids : 0;
+	}, 5), 'and both serving children hold the socket');
+
+	# Replace the file it was launched from, so the supervisor judges it stale
+	# and tries to stop it — and fails, per stop_stale_engine above.
+	unlink $engine_bin or die "unlink $engine_bin: $!";
+	local $ENV{VIDEO_TEST_CHILD} = "$dir/child.pid";
+	write_script($engine_bin, <<'ENGINE');
+open(my $fh, '>', $ENV{'VIDEO_TEST_CHILD'}) or exit 9;
+print {$fh} "$$\n";
+close $fh;
+sleep 600;
+ENGINE
+
+	local $ENV{JAWNOS_VIDEO_BINARY} = $engine_bin;
+	my $log = "$dir/supervisor.log";
+	my $sup = start_supervisor(args => [], log => $log, status => $status);
+
+	# Stopping the owner takes the two graces (TERM, then KILL, neither of
+	# which takes the socket away), so adoption lands a little later than in
+	# the plain adopt test. The assertion that matters: adopted, with no
+	# child pid, while the socket keeps answering.
+	my $data = wait_for(sub {
+		my $got = read_status($status);
+		return 0 unless $got && $got->{'adopted'} && !defined $got->{'pid'};
+		return $got;
+	}, 25);
+	ok($data, 'a stale engine that does not stop is adopt-polled instead of joined');
+
+	sleep 2.5;
+	ok(!-e "$dir/child.pid", 'and the staged binary was never started beside it');
+	my $after = read_status($status);
+	ok($after && $after->{'adopted'} && !defined $after->{'pid'},
+		'still adopted, still no second engine, several polls on');
+	my @kids = grep { /\A[0-9]+\z/ } split /\s+/, read_text($kids_file);
+	ok((grep { kill(0, $_) } @kids) >= 1, 'and the socket is still served by the stand-in');
+
+	my $stopped = stop_supervisor($sup);
+	is($stopped, 0, 'the supervisor stops cleanly while adopt-polling it');
+	like(read_text($log), qr/did not stop; not starting a second one/,
+		'and the log says why no second engine was started');
+
+	# Cleanup: the serving children and their parent, none of which a TERM
+	# can move. Kid pids are grandchildren of this test; kill them, then the
+	# parent (this test's child), and reap the parent.
+	for my $kid (@kids) {
+		kill 'KILL', $kid if kill(0, $kid);
+	}
+	kill 'KILL', $stale if kill(0, $stale);
+	waitpid($stale, 0);
+	$children[-1] = undef if @children && defined $children[-1] && $children[-1] == $stale;
 }
 
 # --- a fresh machine builds the engine before the first spawn ----------------
