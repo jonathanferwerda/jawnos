@@ -5,6 +5,9 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5109 - ledger: bump the tool count for ripgrep
+- ledger: declare ripgrep, added deliberately in v0.1.5105
+- voice: cut BLE prompt latency (parts, framer flush, WiFi proof)
 - v0.1.5108 - office: close out Phase 4 — Writer PDF export, full-screen Present, nested groups verified
 - v0.1.5107 - thejawn slice 11: variable endpointing by provisional transcription, barge-in, Help merge
 - v0.1.5106 - guide: next-appointment countdowns, media-last, where-am-I and period summaries
