@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5076 - persona: a model tone read and a nightly audit cadence
 - v0.1.5075 - stage: namespace one-press setup remotes by brand
 - v0.1.5074 - engines: clear the flagged leftovers
 - v0.1.5073 - studio: export a selection through the audio engine

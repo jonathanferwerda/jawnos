@@ -1815,6 +1815,7 @@ sub coding_run_job {
 			ok => (length $error ? 0 : 1),
 			failed => (length $error ? 1 : 0),
 			cancelled => ($state->{'cancel'} ? 1 : 0),
+			model_read => 1,
 			now => &subs::rightNow(),
 		});
 	};

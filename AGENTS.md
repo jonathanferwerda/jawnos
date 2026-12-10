@@ -201,6 +201,12 @@ translatable in the same change:
   whose app has a remembered no-confirmation rule. Both are read-only (`--json` for the machine form).
   Configure → System runs both on the same cadence (the nightly tick is `guide_audit_tick`); the Sys
   panel shows the speed/quality report and the completion summary and newest findings.
+- **The persona's audit can be read.** `perl scripts/persona_audit.pl --days 7` reports the House
+  character's turn volume and quality by surface, its version history with who wrote and promoted
+  each, the active helper/guardian grants, and a drift line — read-only (`--json` for the machine
+  form). `lib/JawnOS/Domain/PersonaAudit.pm` schedules it: a daily cadence (weekly/monthly/off) on the
+  slow loop (`persona_audit_tick`), one run on the house dispatcher, banked in this machine's
+  `__president/persona_audit_report`. A Configure card for the cadence and the report is still open.
 - **Changing the icon set refreshes its WebP mirror.** `public/icons/sets/build.js` (and any
   `icon_set` change) rewrites PNGs under `public/icons`; in the same change run
   `perl scripts/optimize_images.pl --paths public/icons public/images --webp-cache ~/.president/asset_webp --webp-cache-only`.

@@ -165,8 +165,15 @@ keeps a bounded per-conversation history (`health/coding_friction`, seven days, 
 `failed`, `cancelled` and `retry` signals, where a retry is the same task signature after a failed or
 stopped run. **Two friction signals inside an hour** write a mild `stuck` reading (polarity 42,
 intensity 55) marked `basis: behaviour`; explicit words always win, and a single bad run is not
-enough. The history is counts and outcomes only — never the code, never the task text. Still open: a
-model tone read and the persona's brace.
+enough. The history is counts and outcomes only — never the code, never the task text.
+
+**Model tone read (built).** When the words name no tone, the coding read asks the Help model once,
+over the person's follow-up messages only (never the code, never the agent's reply), for
+`{tone, polarity, intensity, confidence}`. A non-neutral tone at confidence 50 or more writes the
+reading with `basis: model` and the confidence on the row; a failed, slow or unparseable call is no
+reading, so behaviour still covers the session. `health/coding_model_tone` turns it off. It costs one
+small model call per ambiguous session that has a follow-up. The persona's mirror is built in
+`docs/personality-roadmap.md`.
 
 **Mirror, precisely.** People pick up the affect of the people around them — that is the model, not
 "the persona is a mirror." Its own mood (`__president/the_jawn_mood`) is still its own and does not
@@ -195,10 +202,10 @@ question is now the strength of the mirror, not whether to have one.
    replicate asynchronously, so two machines whose claims cross inside the settle can both speak; a
    true distributed lock remains out of scope. The learned daily count and its day marker are the
    final per-day guard.
-3. **The person's work reading is words and pattern so far.** One `source=coding` feeling per
-   conversation per day comes from the person's follow-up words or, when those are neutral, two
-   friction signals in an hour (a failure or stop and a retry, `basis: behaviour`). A model tone read
-   and the persona's brace are still open; see "Reading the person from the work" above.
+3. **The person's work reading is words, model and pattern.** One `source=coding` feeling per
+   conversation per day comes from the person's follow-up words, or a model tone read of those words
+   when they name no tone (`basis: model`), or two friction signals in an hour (a failure or stop and
+   a retry, `basis: behaviour`). The persona's mirror is built; see `docs/personality-roadmap.md`.
 
 ## The Prolog / logic question — the resolver, first slice built
 
@@ -297,10 +304,9 @@ gates drift again despite jawncode, or a plan needs search we cannot express in 
 - **How strongly should the mirror go?** The first cut is one line each way: gentler and briefer on a
   low week, warmer and lighter on a bright one, for the principal only. Is that enough, and should the
   voice's energy mirror *arousal* too (livelier on an energetic week), or is valence the whole story?
-- **Which coding read?** The first slice uses one feeling per conversation per day and a small rule
-  set, with a mild `basis: behaviour` reading after two friction signals in an hour. Is a model tone
-  read of the person's turns worth the cost now that behaviour covers the silent sessions? The model
-  would see messages, never file contents.
+- **Which coding read?** Words first, then one model call when they name no tone, then behaviour.
+  Is a model call on every ambiguous session worth it, and is confidence 50 the right floor? The
+  model sees messages, never file contents.
 - **A coding lane or one valence line?** The first slice draws both: the words stay violet and the
   coding readings are a dashed amber Work line on the same lane. Does that read clearly enough, or
   should work get its own lane?

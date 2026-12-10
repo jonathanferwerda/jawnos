@@ -489,6 +489,59 @@ sub _coding_friction_derive {
 	};
 }
 
+# The model's read of the person's follow-up turns, for the sessions the rule
+# set cannot name. It sees only the person's messages - never the code, never
+# the agent's reply - and answers one closed JSON object. A model that is not
+# set, a failed call or an unparseable reply is no reading, so the behaviour
+# fallback still covers the session. `health/coding_model_tone` can turn it off.
+sub health_coding_model_on {
+	my $v = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_model_tone', device => 'all' }) };
+	return 1 unless defined $v && length "$v";
+	return 0 if "$v" =~ /^(?:0|off|no|false|disabled)$/i;
+	return 1;
+}
+
+sub _coding_model_tone {
+	my ($messages) = @_;
+	$messages = [] unless ref $messages eq 'ARRAY';
+	my @user = grep {
+		ref $_ eq 'HASH' && ($_->{'role'} // '') eq 'user'
+			&& defined $_->{'content'} && !ref $_->{'content'} && length "$_->{'content'}"
+	} @$messages;
+	return {} unless @user > 1;
+	my $last = $#user < 9 ? $#user : 9;
+	my @reaction = map { substr("$_->{'content'}", 0, 200) } @user[ 1 .. $last ];
+	return {} unless @reaction;
+	my $system = 'You read the person\'s follow-up messages in a coding session and rate their tone. '
+		. 'Reply with exactly one JSON object and nothing else: '
+		. '{"tone":"frustrated|relieved|neutral","polarity":0-100,"intensity":0-100,"confidence":0-100}. '
+		. 'polarity is how pleasant (0 unpleasant, 100 pleasant); intensity is how strong; confidence is how sure. '
+		. 'A factual request or a neutral correction is neutral, not frustrated. '
+		. 'Never infer from code or from the task.';
+	my $out = eval {
+		&subs::evaluation_model_call_role('help_assistant', $system, join("\n", @reaction),
+			&subs::ai_role_thinking_effective('help_assistant'), { json => 1 });
+	};
+	my $raw = eval { &subs::json_from_model($out) } || {};
+	return {} unless ref $raw eq 'HASH';
+	my $tone = (defined $raw->{'tone'} && !ref $raw->{'tone'}) ? lc "$raw->{'tone'}" : '';
+	return {} unless $tone eq 'frustrated' || $tone eq 'relieved' || $tone eq 'neutral';
+	my $clamp = sub {
+		my ($value) = @_;
+		return 50 unless defined $value && !ref $value && "$value" =~ /^-?\d+(?:\.\d+)?$/;
+		$value += 0;
+		$value = 0 if $value < 0;
+		$value = 100 if $value > 100;
+		return int($value + 0.5);
+	};
+	return {
+		tone => $tone,
+		polarity => $clamp->($raw->{'polarity'}),
+		intensity => $clamp->($raw->{'intensity'}),
+		confidence => $clamp->($raw->{'confidence'}),
+	};
+}
+
 my $coding_friction_map = sub {
 	my $raw = eval { &subs::setting_grabber({ app => 'health', setting => 'coding_friction', device => 'all' }) };
 	my $map = (defined $raw && !ref $raw && length $raw) ? eval { decode_json($raw) } : undef;
@@ -580,6 +633,19 @@ sub health_coding_feel {
 	}, $now);
 	my $read = (ref $word eq 'HASH' && length($word->{'feeling'} // '')) ? $word : undef;
 	my $basis = 'words';
+	my $model;
+	if (!defined $read && $opts->{'model_read'} && &health_coding_model_on()) {
+		my $tone = &_coding_model_tone($opts->{'messages'});
+		if (ref $tone eq 'HASH' && $tone->{'tone'} ne 'neutral' && ($tone->{'confidence'} || 0) >= 50) {
+			$read = {
+				feeling => $tone->{'tone'} eq 'frustrated' ? 'frustrated' : 'relieved',
+				intensity => $tone->{'intensity'},
+				polarity => $tone->{'polarity'},
+			};
+			$basis = 'model';
+			$model = $tone;
+		}
+	}
 	if (!defined $read && $friction->{'friction'}) {
 		$read = { feeling => 'stuck', intensity => 55, polarity => 42 };
 		$basis = 'behaviour';
@@ -588,7 +654,9 @@ sub health_coding_feel {
 	my $subject = &health_subject();
 	my $reason = $basis eq 'behaviour'
 		? 'coding: a rough session (' . $friction->{'count'} . ' signals in an hour)'
-		: 'coding: ' . $read->{'feeling'} . ' after ' . ($read->{'followups'} || 0) . ' follow-up(s)';
+		: $basis eq 'model'
+			? 'coding: ' . $read->{'feeling'} . ' (model, confidence ' . ($model->{'confidence'} || 0) . ')'
+			: 'coding: ' . $read->{'feeling'} . ' after ' . ($read->{'followups'} || 0) . ' follow-up(s)';
 	my $r = eval {
 		&health_feel_write(&subs::controller_builder(), {
 			feeling => $read->{'feeling'},
@@ -603,6 +671,7 @@ sub health_coding_feel {
 				followups => ($read->{'followups'} || 0),
 				frustration => ($read->{'frustration'} || 0),
 				praise => ($read->{'praise'} || 0),
+				($basis eq 'model' ? (tone => $model->{'tone'}, confidence => $model->{'confidence'}) : ()),
 				outcome => $opts->{'failed'} ? 'failed' : ($opts->{'cancelled'} ? 'cancelled' : 'finished'),
 				failed => $friction->{'failed'},
 				cancels => $friction->{'cancels'},

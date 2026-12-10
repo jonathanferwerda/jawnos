@@ -102,6 +102,45 @@ my $stale = subs::_coding_friction_derive(
 );
 is($stale->{'count'}, 1, 'a signal older than the hour is ignored');
 
+# ------------------------------------------------- the model tone read
+
+{
+	no warnings 'redefine';
+	local *subs::evaluation_model_call_role = sub { return 'ignored' };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	local *subs::json_from_model = sub { return { tone => 'frustrated', polarity => 35, intensity => 60, confidence => 70 } };
+	my $tone = subs::_coding_model_tone([
+		{ role => 'user', content => 'fix it' },
+		{ role => 'assistant', content => 'ok' },
+		{ role => 'user', content => 'still broken' },
+	]);
+	is($tone->{'tone'}, 'frustrated', 'the model tone is read');
+	is($tone->{'confidence'}, 70, 'the confidence is read');
+	is($tone->{'polarity'}, 35, 'the model polarity is read');
+	is_deeply(subs::_coding_model_tone([ { role => 'user', content => 'only a task' } ]), {},
+		'a task alone is not sent to the model');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::evaluation_model_call_role = sub { return 'ignored' };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	local *subs::json_from_model = sub { return { tone => 'relieved', polarity => 150, intensity => -5, confidence => 50 } };
+	my $clamped = subs::_coding_model_tone([ { role => 'user', content => 'a' }, { role => 'user', content => 'thanks' } ]);
+	is($clamped->{'polarity'}, 100, 'the model polarity is clamped high');
+	is($clamped->{'intensity'}, 0, 'the model intensity is clamped low');
+	is($clamped->{'confidence'}, 50, 'the confidence is kept');
+}
+
+{
+	no warnings 'redefine';
+	local *subs::evaluation_model_call_role = sub { return 'ignored' };
+	local *subs::ai_role_thinking_effective = sub { 0 };
+	local *subs::json_from_model = sub { return { tone => 'huh' } };
+	is_deeply(subs::_coding_model_tone([ { role => 'user', content => 'a' }, { role => 'user', content => 'b' } ]), {},
+		'an unknown tone is no reading');
+}
+
 # ---------------------------------------------------------------- the switch + write
 
 my %SETTINGS;
@@ -212,6 +251,40 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 	is($words_win->{'basis'}, 'words', 'explicit words win over behaviour');
 	is($captured->{'signals'}{'basis'}, 'words', 'the signals say words');
 
+	# A neutral transcript with a follow-up is read by the model; the confidence
+	# rides the row so a weak read can be judged later.
+	$captured = undef;
+	my $model_called = 0;
+	local *subs::_coding_model_tone = sub { $model_called++; return { tone => 'frustrated', polarity => 30, intensity => 70, confidence => 80 } };
+	my $model_read = subs::health_coding_feel({
+		conversation => 'ide_5',
+		task => $task,
+		messages => [ { role => 'user', content => $task }, { role => 'assistant', content => 'I changed it.' }, { role => 'user', content => 'it is a bit off' } ],
+		ok => 1,
+		model_read => 1,
+		now => $f_now,
+	});
+	ok($model_read->{'ok'}, 'a neutral transcript is read by the model');
+	is($model_read->{'basis'}, 'model', 'the reading is marked model');
+	is($captured->{'signals'}{'basis'}, 'model', 'the signals say model');
+	is($captured->{'signals'}{'confidence'}, 80, 'the confidence is kept');
+	is($captured->{'polarity'}, 30, 'the model polarity is used');
+	is($model_called, 1, 'the model was asked once');
+
+	# The model read can be turned off; the session then stays neutral.
+	$SETTINGS{ setting_key('health', 'coding_model_tone') } = 'off';
+	local *subs::_coding_model_tone = sub { die "the model must not be called\n" };
+	my $model_off = subs::health_coding_feel({
+		conversation => 'ide_6',
+		task => $task,
+		messages => [ { role => 'user', content => $task }, { role => 'assistant', content => 'I changed it.' }, { role => 'user', content => 'it is a bit off' } ],
+		ok => 1,
+		model_read => 1,
+		now => $f_now,
+	});
+	is($model_off->{'skipped'}, 'neutral', 'a model-off session is neutral');
+	$SETTINGS{ setting_key('health', 'coding_model_tone') } = 'on';
+
 	# Another conversation still has its own day.
 	my $other = subs::health_coding_feel({
 		conversation => 'ide_2',
@@ -256,7 +329,7 @@ sub setting_key { return join('|', $_[0] // '', $_[1] // ''); }
 # ---------------------------------------------------------------- loader
 
 unless (defined &subs::provides) { require JawnOS::Domain::Loader }
-for my $sub (qw(health_coding_feel health_coding_feel_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record)) {
+for my $sub (qw(health_coding_feel health_coding_feel_on health_coding_model_on _coding_feel_derive _coding_feel_day_taken _coding_feel_day_mark _coding_friction_signature _coding_friction_derive _coding_friction_record _coding_model_tone)) {
 	ok(subs::provides($sub), "$sub is registered in the domain loader");
 }
 
@@ -266,6 +339,7 @@ use File::Slurp qw(read_file);
 my $coding_src = read_file("$root/lib/JawnOS/Domain/Coding.pm");
 like($coding_src, qr/health_coding_feel\(\{/, 'the run reads a feeling when it ends');
 like($coding_src, qr/cancelled => \(/, 'the run reports whether it was stopped');
+like($coding_src, qr/model_read => 1/, 'the run asks for the model tone read');
 like($coding_src, qr/task => \$task/, 'the run reports the task for the retry check');
 
 my $controller_src = read_file("$root/lib/JawnOS/Controller/manager_health_app.pm");
