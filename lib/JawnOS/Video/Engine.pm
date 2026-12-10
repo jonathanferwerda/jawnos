@@ -209,8 +209,21 @@ sub video_engine_clock_clear {
 	return video_engine_command({ cmd => 'video', action => 'clock' });
 }
 
+# A stop can answer ok 0, `the video worker did not stop in time`, when the
+# engine's bounded join gave up before the worker exited: the stop flag is set
+# and the worker is still running, so a second stop retries the join. Retry
+# that one answer once, after a short pause for the worker to finish; every
+# other reply (and every other command) stays single-shot, because retrying
+# an arbitrary command is not safe. The second reply is returned either way.
 sub video_engine_stop {
-	return video_engine_command({ cmd => 'video', action => 'stop' });
+	my $reply = video_engine_command({ cmd => 'video', action => 'stop' });
+	if (ref $reply eq 'HASH' && !$reply->{'ok'}
+			&& defined $reply->{'error'}
+			&& $reply->{'error'} =~ /did not stop in time/) {
+		select undef, undef, undef, 0.25;
+		$reply = video_engine_command({ cmd => 'video', action => 'stop' });
+	}
+	return $reply;
 }
 
 sub video_engine_status {

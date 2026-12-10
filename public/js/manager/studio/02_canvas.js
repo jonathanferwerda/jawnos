@@ -660,6 +660,12 @@ function studioSeek(t) {
 	if (mixer['time']['status'] == 'play' && typeof studioClockStart === 'function') {
 		studioClockStart(t);
 	}
+	else if (typeof studioVideoTransportSeek === 'function') {
+		// Stopped (or otherwise not playing): the clock-start path above is
+		// what drives the video preview on play, so a seek here must move the
+		// preview itself or it stays on its last frame until the next play.
+		studioVideoTransportSeek(t);
+	}
 	// A seek moves the cursor, so a locked view follows it even while stopped.
 	if (typeof studioFollowCenter === 'function') { studioFollowCenter(); }
 	if (typeof studioTimeDisplay === 'function') { studioTimeDisplay(); }

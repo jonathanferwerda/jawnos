@@ -261,7 +261,7 @@ jawn-audio — the JawnOS audio engine
                   $JAWNOS_AUDIO_SESSION_KEY). A plan's `peer` source is
                   `pending` until a peer gets a clock session, then mixed
                   like a local input
-  --backend N     null (default), alsa, pipewire, jack or oboe
+  --backend N     null (default), alsa, pipewire or oboe
   --device NAME   ALSA PCM name (alsa defaults to hw:1,0; pipewire uses default)
   --period N      block/period size in frames (default 64)
   --buffer N      buffer size in frames (default 256)
@@ -3963,7 +3963,11 @@ fn record_null(
             // Never blocks; each track's queue is sized for the whole take, so
             // a drop here means that track's cap was reached and is counted in
             // its own report. One track's full queue does not touch the other.
-            disks[track].push(&pcm[..samples]);
+            // A gone writer is not a drop: abort the take (its caller finishes
+            // the writers and removes the files) rather than capture to nowhere.
+            disks[track]
+                .push(&pcm[..samples])
+                .map_err(|error| format!("track {} disk writer is gone: {error}", track + 1))?;
         }
         remaining -= frames as u64;
     }
@@ -4038,7 +4042,9 @@ impl jawn_audio::alsa_device::CaptureSink for TakeChannel<'_> {
             for (out, sample) in self.pcm[..samples].iter_mut().zip(&self.stereo[..samples]) {
                 *out = to_i16(*sample);
             }
-            self.disks[track].push(&self.pcm[..samples]);
+            self.disks[track]
+                .push(&self.pcm[..samples])
+                .map_err(|error| format!("track {} disk writer is gone: {error}", track + 1))?;
         }
         Ok(())
     }

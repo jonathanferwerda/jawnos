@@ -3,8 +3,10 @@
 #            XDG, HOME, cwd fallback), the staged binary under the tree, one
 #            compact JSON line in and one decoded object out, the exact
 #            cmd/action/target fields each wrapper sends, the record take's
-#            on/path/crf shape (and a stop without them), and a missing socket
-#            or a silent engine reported as {ok:0,...} rather than a die.
+#            on/path/crf shape (and a stop without them), a stop answered
+#            `did not stop in time` retried exactly once (and no other reply
+#            retried), and a missing socket or a silent engine reported as
+#            {ok:0,...} rather than a die.
 
 use strict;
 use warnings;
@@ -94,6 +96,8 @@ sub start_mock {
 			Listen => 5,
 		) or _exit(1);
 
+		my @stop_replies = @{ $opt{'stop_replies'} // [] };
+
 		while (1) {
 			my $client = $listener->accept or next;
 			my $line   = <$client>;
@@ -108,7 +112,11 @@ sub start_mock {
 			# The timeout fixture accepts and then says nothing at all.
 			if ($opt{'silent'}) { sleep 30; _exit(0) }
 
-			print {$client} ($opt{'reply'} // '{"ok":1}'), "\n";
+			my $out = $opt{'reply'} // '{"ok":1}';
+			if (@stop_replies && ($request->{'action'} // '') eq 'stop') {
+				$out = shift @stop_replies;
+			}
+			print {$client} $out, "\n";
 			close $client;
 		}
 		close $listener;
@@ -245,6 +253,43 @@ SKIP: {
 
 	kill 'KILL', $pid;
 	waitpid($pid, 0);
+	$server_pids[-1] = undef;
+}
+
+# --- a stop that did not stop in time is retried once, no other reply is -----
+SKIP: {
+	skip 'no UNIX control socket on Windows', 6 if $^O eq 'MSWin32';
+
+	my ($path, $log, $pid) = start_mock(stop_replies => [
+		'{"ok":0,"error":"the video worker did not stop in time"}',
+		'{"ok":1,"running":false}',
+	]);
+	{
+		local $ENV{JAWNOS_VIDEO_SOCKET} = $path;
+		my $reply = JawnOS::Video::Engine::video_engine_stop();
+		ok($reply->{'ok'}, 'a stop answered did-not-stop-in-time is retried and returns the second reply');
+		my @seen = logged_requests($log);
+		is(scalar @seen, 2, 'the retry sends exactly one further stop');
+		is_deeply([ map { $_->{'action'} } @seen ], ['stop', 'stop'],
+			'and both requests are the stop action');
+	}
+	kill 'KILL', $pid;
+	waitpid($pid, 0);
+	$server_pids[-1] = undef;
+
+	my ($path2, $log2, $pid2) = start_mock(stop_replies => [
+		'{"ok":0,"error":"the video worker is busy"}',
+		'{"ok":1,"running":false}',
+	]);
+	{
+		local $ENV{JAWNOS_VIDEO_SOCKET} = $path2;
+		my $reply = JawnOS::Video::Engine::video_engine_stop();
+		is($reply->{'ok'}, 0, 'any other stop error is returned as-is');
+		like($reply->{'error'}, qr/busy/, 'and carries its own error text');
+		is(scalar logged_requests($log2), 1, 'with no retry sent');
+	}
+	kill 'KILL', $pid2;
+	waitpid($pid2, 0);
 	$server_pids[-1] = undef;
 }
 

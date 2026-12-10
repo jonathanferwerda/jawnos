@@ -29,6 +29,39 @@ use crate::{Frame, Pipeline, PixelFormat};
 /// Refuse an ingest header larger than this instead of allocating for it.
 const MAX_INGEST_BYTES: usize = 64 * 1024 * 1024;
 
+/// The largest width or height a published frame may name: geometry's cap,
+/// the same ceiling `serve` puts on a source (`MAX_SOURCE_DIMENSION` there).
+const MAX_PUBLISH_DIMENSION: u32 = crate::geometry::MAX_DIMENSION;
+
+/// The most pixels a published frame may carry: 67,108,864 pixels is a
+/// 256 MiB RGBA frame at 4 bytes per pixel — already generous, and bounded.
+/// The same ceiling `serve` puts on a source (`MAX_SOURCE_PIXELS` there).
+const MAX_PUBLISH_PIXELS: u64 = 67_108_864;
+
+/// Reject a zero or oversized dimension before a listener or a source is
+/// built from it, so a programmatically built [`PublishConfig`] cannot make
+/// ingest allocate `width * height * 4` for a matching header. The wording
+/// matches `serve`'s source check; callers add the publish source's id.
+fn validate_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err("the source needs a non-zero width and height".to_string());
+    }
+    if width > MAX_PUBLISH_DIMENSION || height > MAX_PUBLISH_DIMENSION {
+        return Err(format!(
+            "the source width and height must each be at most {MAX_PUBLISH_DIMENSION} pixels (got {width}x{height})"
+        ));
+    }
+    let pixels = u64::from(width)
+        .checked_mul(u64::from(height))
+        .ok_or_else(|| format!("the source dimensions {width}x{height} overflow the pixel limit"))?;
+    if pixels > MAX_PUBLISH_PIXELS {
+        return Err(format!(
+            "the source is too large: {width}x{height} is {pixels} pixels, over the {MAX_PUBLISH_PIXELS} pixel limit"
+        ));
+    }
+    Ok(())
+}
+
 /// How long a connected publisher may go quiet before the reader lets the
 /// connection go, so a plan change can stop the thread.
 const READ_TIMEOUT: Duration = Duration::from_secs(2);
@@ -70,7 +103,10 @@ impl PublishCatalog {
         Self::default()
     }
 
-    /// Add or replace one camera.
+    /// Add or replace one camera. Dimensions are not checked here: [`PublishHub::install`]
+    /// validates every entry (and refuses the whole catalog) before a listener
+    /// is bound or a running slot is reconfigured, so ingest never allocates
+    /// for an unchecked shape.
     pub fn insert(&mut self, id: impl Into<String>, config: PublishConfig) {
         self.entries.insert(id.into(), config);
     }
@@ -134,6 +170,8 @@ impl Drop for Slot {
 impl Slot {
     /// Bind an ephemeral loopback port and start its reader.
     fn bind(id: &str, config: PublishConfig) -> Result<Self, String> {
+        validate_dimensions(config.width, config.height)
+            .map_err(|error| format!("publish source {id:?}: {error}"))?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .map_err(|error| format!("could not bind a publish listener for {id:?}: {error}"))?;
         let port = listener
@@ -181,6 +219,13 @@ impl PublishHub {
     /// Create or update a listener for every camera in `catalog`, dropping the
     /// ones the plan no longer names. Returns the id-to-port map for the reply.
     pub fn install(&self, catalog: &PublishCatalog) -> Result<BTreeMap<String, u16>, String> {
+        // Validate the whole catalog before anything changes: a refused
+        // catalog neither drops a running listener nor binds a new one, and
+        // no slot is reconfigured to an unchecked shape.
+        for (id, config) in catalog.iter() {
+            validate_dimensions(config.width, config.height)
+                .map_err(|error| format!("publish source {id:?}: {error}"))?;
+        }
         let mut slots = lock(&self.slots);
         slots.retain(|id, _| catalog.get(id).is_some());
         for (id, config) in catalog.iter() {
@@ -565,5 +610,61 @@ mod tests {
         let frame = source.next_frame().expect("a frame").expect("a frame");
         assert_eq!((frame.width(), frame.height()), (1, 2));
         assert_eq!(frame.pixel(0, 0), Some([15, 15, 15, 255]));
+    }
+
+    #[test]
+    fn an_oversized_publish_config_is_refused_and_binds_nothing() {
+        // (width, height, phrase the refusal must carry): the side ceiling,
+        // the pixel ceiling and zero, the same checks `serve` makes on the
+        // wire, applied here to a programmatically built config.
+        for (width, height, phrase) in [
+            (MAX_PUBLISH_DIMENSION + 1, 1, "16384"),
+            (MAX_PUBLISH_DIMENSION, 8192, "pixel limit"),
+            (0, 2, "non-zero"),
+        ] {
+            let hub = PublishHub::new();
+            let mut catalog = PublishCatalog::new();
+            catalog.insert("cam", config(width, height, VideoPlan::new()));
+            let error = hub
+                .install(&catalog)
+                .expect_err("an oversized publish config must be refused");
+            assert!(
+                error.contains(phrase),
+                "the refusal names the limit ({width}x{height}): {error}"
+            );
+            assert!(
+                error.contains("publish source"),
+                "the refusal names the source: {error}"
+            );
+            assert!(hub.ports().is_empty(), "nothing is bound for {width}x{height}");
+            assert!(hub.stats("cam").is_none(), "no listener survives for {width}x{height}");
+        }
+    }
+
+    #[test]
+    fn a_normal_publish_config_is_accepted() {
+        let hub = PublishHub::new();
+        let ports = install(&hub, &[("cam", config(2, 2, VideoPlan::new()))]);
+        assert!(ports["cam"] > 0, "a normal config binds its listener");
+        assert!(hub.stats("cam").is_some(), "and its ingest counters exist");
+    }
+
+    #[test]
+    fn a_refused_reinstall_leaves_the_running_listener_alone() {
+        let hub = PublishHub::new();
+        let ports = install(&hub, &[("cam", config(2, 2, VideoPlan::new()))]);
+
+        let mut catalog = PublishCatalog::new();
+        catalog.insert("cam", config(MAX_PUBLISH_DIMENSION + 1, 1, VideoPlan::new()));
+        assert!(
+            hub.install(&catalog).is_err(),
+            "the oversized reconfiguration is refused"
+        );
+        assert_eq!(
+            hub.ports().get("cam"),
+            Some(&ports["cam"]),
+            "the running listener is neither dropped nor rebound"
+        );
+        assert!(hub.stats("cam").is_some(), "and it is still serving ingest");
     }
 }
