@@ -462,7 +462,7 @@ codingChatPoll = function (mount, run) {
 			type: 'GET',
 			dataType: 'json',
 			cache: false,
-			data: { id: run },
+			data: { id: run, host: p.data('coding_host') || 'local' },
 			success: function (r) {
 				var again = codingChatPollApply(mount, run, r || {});
 				var now = codingChatPanel(mount);
@@ -587,7 +587,7 @@ function codingChatReviewPost(button, url, approved) {
 		url: url,
 		type: 'POST',
 		dataType: 'json',
-		data: { id: run },
+		data: { id: run, host: panel.data('coding_host') || 'local' },
 		success: function (r) {
 			// ok:1 says the worker has it; an error puts the buttons back
 			if (r && r.error) { codingChatReviewUndo(block, r.error); }
@@ -620,7 +620,7 @@ codingChatSend = function (mount) {
 					url: '/manager/coding/reject',
 					type: 'POST',
 					dataType: 'json',
-					data: { id: run }
+					data: { id: run, host: panel.data('coding_host') || 'local' }
 				});
 			}
 		}
@@ -643,7 +643,7 @@ codingChatReattach = function (panel) {
 				type: 'GET',
 				dataType: 'json',
 				cache: false,
-				data: { conversation: conv },
+				data: { conversation: conv, host: panel.data('coding_host') || 'local' },
 				success: function (r) {
 					var p = codingChatPanel(mount);
 					if (!p.length || !r || r.state !== 'awaiting_approval') { return; }

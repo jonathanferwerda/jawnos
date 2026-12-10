@@ -17,6 +17,7 @@ my $root = "$FindBin::Bin/..";
 # Loading the module defines the subs without touching a database: every helper
 # that reads one is only called by the job, not at compile time.
 require JawnOS::Domain::Coding;
+require JawnOS::Domain::Misc;
 
 sub source {
 	my ($rel) = @_;
@@ -104,6 +105,9 @@ sub run_fake_job {
 		local *subs::coding_run_push = sub { 1 };
 		local *subs::coding_review_setting = sub { 0 };
 		local *subs::jawn_version = sub { '9.9.9' };
+		# The job sets the repo override from this helper; a real worktree would
+		# touch git, so point it at the tree the test already reads.
+		local $subs::coding_conversation_repo = sub { $root };
 		local *Manager::coding_conversation_load = sub { [] };
 		local *Manager::coding_conversation_save = sub { 1 };
 		local *Manager::coding_system_prompt = sub { 'system' };
@@ -145,8 +149,13 @@ my $worker = source('perl/Coding.pl');
 like($worker, qr/\$ENV\{PURPOSE\}\s*=\s*'coding'/, 'the worker names its purpose');
 like($worker, qr/&\w+::coding_minion\(\)/, 'the worker consumes the coding queue, not the tree minion');
 like($worker, qr/status->\{queues\}\s*=\s*\['coding'\]/, 'the worker takes only the coding queue');
-like($worker, qr/status->\{jobs\}\s*=\s*1/, 'one coding run at a time');
-like($worker, qr/status->\{spare\}\s*=\s*0/, 'no spare slot, so one active run really is one');
+like($worker, qr/coding_workers/, 'the worker reads the coding_workers setting');
+like($worker, qr/\$n < 1/, 'a count below one is clamped up');
+like($worker, qr/\$n > 4/, 'a count above four is clamped down');
+like($worker, qr/status->\{jobs\}\s*=\s*coding_worker_count\(\)/,
+	'the pool size is the configured count, not a hardcoded one');
+unlike($worker, qr/status->\{jobs\}\s*=\s*1\b/, 'one run at a time is no longer hardcoded');
+like($worker, qr/status->\{spare\}\s*=\s*0/, 'no spare slot, so the count really is the capacity');
 like($worker, qr/on\(wait => sub/, 'the worker checks for new code between jobs');
 like($worker, qr/jawn_version_forget/, 'and re-reads VERSION instead of its boot cache');
 
@@ -164,6 +173,72 @@ like($domain, qr/coding-queue\.db/, 'the queue has a file the master reload does
 	like($body, qr/coding_conversation_save/, 'the finished turn joins the remembered conversation');
 	like($body, qr/agent_registry_note/, 'the agents list learns the run');
 }
+
+# --- one worktree per conversation, one writer per conversation ----------------
+{
+	# coding_repo answers the override a run sets; the primary is the fallback.
+	no warnings 'redefine';
+	local *subs::home = sub { my $p = $_[0]; $p =~ s{^~}{/home/tester}; return $p };
+	local $subs::coding_repo_override = '/home/tester/jawnos/.worktrees/coding-x';
+	is(&subs::coding_repo(), '/home/tester/jawnos/.worktrees/coding-x',
+		'coding_repo returns the per-run override');
+	$subs::coding_repo_override = undef;
+	is(&subs::coding_repo(), '/home/tester/jawnos',
+		'and falls back to the primary checkout when no run set one');
+}
+
+like($domain, qr/our \$coding_conversation_slug\s*=\s*sub\b/,
+	'the worktree name is sanitised by one private helper');
+like($domain, qr/our \$coding_conversation_repo\s*=\s*sub\b/,
+	'a conversation resolves its own worktree');
+like($domain, qr{\.worktrees/coding-}, 'the worktree lives under .worktrees/coding-<name>');
+like($domain, qr{agent/coding-\$slug}, 'on its own agent/coding-<name> branch');
+like($domain, qr{origin/working}, 'branched from origin/working');
+like($domain, qr/never falls back to the primary checkout|It never falls back/,
+	'the helper documents that it never falls back to the shared checkout');
+{
+	my ($repo) = $domain =~ /our \$coding_conversation_repo\s*=\s*sub\s*\{(.*?)\n\};/s;
+	$repo = '' unless defined $repo;
+	like($repo, qr/'fetch', 'origin', 'working'/, 'it refreshes origin/working best-effort');
+	like($repo, qr{'worktree', 'add', \$path, '-b', \$branch, 'origin/working'},
+		'and adds the worktree from origin/working');
+	like($repo, qr/die "could not create the worktree/, 'failing to create one is a clear error');
+}
+{
+	my $body = sub_body($domain, 'coding_run_enqueue');
+	like($body, qr/coding_run_current\(\$conversation\)/, 'enqueue asks whether a run is already going');
+	like($body, qr/already going in this conversation/, 'and refuses a second ask with a clear message');
+	like($body, qr/awaiting_approval/, 'an approval still waiting counts as in flight');
+	like($body, qr/finished, failed or stale/, 'while a finished run may start a new one');
+}
+{
+	# The guard itself, with the run record and the queue stubbed.
+	package FakeMinion;
+	sub enqueue { 42 }
+}
+{
+	no warnings 'redefine';
+	local *subs::coding_run_current = sub { { state => 'active' } };
+	my $queued = eval { &subs::coding_run_enqueue('t', 'guard'); 1 };
+	ok(!$queued, 'an active run refuses a second ask');
+	like($@ // '', qr/already going/, 'and the reason reaches the controller');
+}
+{
+	no warnings 'redefine';
+	local *subs::coding_run_current = sub { { state => 'finished' } };
+	local *subs::coding_minion = sub { bless {}, 'FakeMinion' };
+	local *subs::coding_run_state_save = sub { 1 };
+	local *subs::setting_setter = sub { 1 };
+	local *subs::rightNow = sub { 123 };
+	is(&subs::coding_run_enqueue('t', 'guard'), 42, 'a finished run may start a new one');
+}
+
+# --- push and restart do not leave a worktree ---------------------------------
+my $part29 = source('lib/JawnOS/Manager/Part29.pm');
+like($part29, qr/this conversation runs in its own worktree/, 'push and restart refuse a worktree');
+like($part29, qr/land_enqueue\.pl --trunk working --wait/, 'and point at the landing script');
+like($part29, qr/restart_request\('the coding agent asked for a restart'\)/,
+	'the primary checkout still restarts the house');
 
 # --- the master -------------------------------------------------------------
 my $master = source('jawn');

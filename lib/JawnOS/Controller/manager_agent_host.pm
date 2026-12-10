@@ -162,13 +162,37 @@ sub action_41208 {
 }
 
 # GET /manager/agent/host/agents
+# The host's own conversation registry, shaped like the local list's rows so a
+# gateway can merge it without translating. A coding row carries its latest run
+# state; a guide row is always 'none'. `host` is this machine's identity, left
+# '' when the identity is not established yet - the merging list fills the
+# default host. No model is required here: the peer gate is the only condition.
 sub action_41209 {
 	my $c = shift;
 	my $signatorial = $c->param('signatorial');
 	my $rm = ($signatorial && &subs::db_select('remote_machines', undef, { signatorial => $signatorial })->hashes->[0]);
 	unless ($rm && $rm->{'pubkey'} && &subs::peer_verify($c, $rm) && &subs::peer_allows($c, $rm, 'trusted')) { $c->rendered(403); return; }
 	&agent_registry_adopt();
-	$c->render(json => { agents => &agent_registry() });
+	my $me = &subs::agent_host_sig();
+	my @out;
+	foreach my $r ( @{ &agent_registry() } ) {
+		my $kind = (($r->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
+		my $name = ($r->{'name'} || '');
+		my $state = 'none';
+		$state = (&subs::coding_run_current($name)->{'state'} // 'none') if $kind eq 'coding';
+		push @out, {
+			kind => $kind,
+			name => $name,
+			title => ($r->{'title'} || $r->{'name'} || ''),
+			turns => ($r->{'turns'} || 0) + 0,
+			preview => ($r->{'preview'} || ''),
+			updated => ($r->{'updated'} || $r->{'created'} || 0),
+			state => $state,
+			host => $me,
+		};
+	}
+	@out = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @out;
+	$c->render(json => { agents => \@out });
 }
 
 1;

@@ -60,6 +60,17 @@ working tree vs HEAD; the pre-push hook still runs the full suite.
   `docs/agentic-mode-roadmap.md` is the living plan. Doubles as the **error watch** (Configure → Plat →
   Self-healing): reads `~/pty.log`, `manager.log` and browser fatals, stages a proposed fix, and only
   writes on Apply (or auto-Apply). One watch per house; the first machine with a model takes each error.
+
+**Default host and the shared rail.** A coding conversation runs on the machine it
+names, and a new one defaults to the house's nightly coding box
+(`__president/qa_nightly_device`, a device `all` setting) — `subs::agent_host_default()`
+returns that peer, or `local` when the setting is empty, `none`, this machine, or a
+name with no dialable `remote_machines` row. `/manager/agents/list` carries
+`default_host`, marks the matching `hosts[]` row, and merges the default host's own
+conversation registry (one bounded signed call) so a thread started there by another
+device appears in every device's rail. Thread, run, cancel, approve, reject and forget
+carry `host` from the panel, so a conversation picked up on the tablet reaches the host;
+sleeping the laptop does not stop a run on the host.
 - **Evaluation** — server-rendered rather than a client app: `templates/apps/evaluation*.ep` (the
   report block at an appointment's foot and in Configure → Misc), with `subs::evaluation_report_for`
   (`Domain/Budget2.pm`) and `subs::evaluation_model_call*` (`Domain/Ai2.pm`). Reads measures and

@@ -186,6 +186,8 @@ sub run_fake_job {
 	my $job = FakeJob->new;
 	{
 		no warnings 'redefine';
+		# The job sets its repo from this helper; a real worktree would touch git.
+		local $subs::coding_conversation_repo = sub { $root };
 		local *subs::rightNow = sub { $clock += 1000 };
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;
@@ -403,6 +405,7 @@ sub run_fake_job {
 	{
 		no warnings 'redefine';
 		local *subs::coding_repo = sub { $root };
+		local $subs::coding_conversation_repo = sub { $root };
 		local *subs::rightNow = sub { 1000 };
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;
@@ -495,6 +498,7 @@ sub run_fake_job {
 	{
 		no warnings 'redefine';
 		local *subs::coding_repo = sub { $root };
+		local $subs::coding_conversation_repo = sub { $root };
 		local *subs::rightNow = sub { 1000 };
 		local *subs::setting_grabber = sub {
 			my ($arg) = @_;

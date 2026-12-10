@@ -25,6 +25,7 @@ use utf8;
 use Mojo::JSON qw(decode_json encode_json);
 use Minion;
 use File::Temp ();
+use File::Path ();
 use Digest::SHA ();
 use POSIX ();
 use Cwd ();
@@ -129,6 +130,14 @@ sub coding_run_enqueue {
 	$conversation = 'coding' unless defined $conversation && length $conversation;
 	$conversation =~ s/[^A-Za-z0-9_-]//g;
 	$conversation = 'coding' unless length $conversation;
+	# One writer per conversation: a second ask while a run is in flight would
+	# race the first for the worktree, so it is refused before it is queued. A
+	# finished, failed or stale run does not block a new one.
+	my $current = &coding_run_current($conversation);
+	my $in_flight = $current->{'state'} // '';
+	die "a run is already going in this conversation\n"
+		if $in_flight eq 'queued' || $in_flight eq 'active' || $in_flight eq 'thinking'
+			|| $in_flight eq 'subagents' || $in_flight eq 'awaiting_approval';
 	my $minion = &coding_minion();
 	my $id = $minion->enqueue(
 		coding_run => [ { task => $task, conversation => $conversation } ],
@@ -1380,6 +1389,100 @@ sub coding_run_push {
 	return 1;
 }
 
+# Run one git command with an argument list - never a shell - and hand back its
+# merged output and whether it succeeded. The worktree name is sanitised below,
+# but the list form means a name can never become a command even if that changes.
+# A coderef, like Subtitle's private reader: the domain loader maps every public
+# sub and this one is only called from this file.
+our $coding_git_run = sub {
+	my @args = @_;
+	require IPC::Open3;
+	require Symbol;
+	my $fh = Symbol::gensym();
+	my $in;
+	my $pid = eval { IPC::Open3::open3($in, $fh, $fh, @args) };
+	return ('could not start git', 0) unless $pid;
+	close $in if $in;
+	my $out = do { local $/; <$fh> };
+	close $fh;
+	waitpid($pid, 0);
+	my $ok = ($? == 0) ? 1 : 0;
+	$out = '' unless defined $out;
+	$out =~ s/\s+/ /g;
+	$out =~ s/^ //;
+	$out = substr($out, 0, 300);
+	return ($out, $ok);
+};
+
+# The filesystem name for one conversation's worktree: the same sanitiser the
+# run record uses, so a title can never climb out of .worktrees. The fallback is
+# `coding`, exactly as coding_run_current does it.
+our $coding_conversation_slug = sub {
+	my ($conversation) = @_;
+	$conversation = 'coding' unless defined $conversation && length $conversation;
+	$conversation =~ s/[^A-Za-z0-9_-]//g;
+	$conversation = 'coding' unless length $conversation;
+	return $conversation;
+};
+
+# The worktree one conversation writes in: ~/jawnos/.worktrees/coding-<name> on
+# agent/coding-<name> from origin/working (the coding night's pattern). Two
+# agents cannot share a checkout, so this is the second line of defence after
+# the enqueue guard. Returns the path, or dies with a one-line reason the run
+# reports. It never falls back to the primary checkout: that is the collision
+# this exists to prevent.
+our $coding_conversation_repo = sub {
+	my ($conversation) = @_;
+	my $slug = $coding_conversation_slug->($conversation);
+	my $primary = &subs::home('~/jawnos');
+	my $base = "$primary/.worktrees";
+	my $path = "$base/coding-$slug";
+	# A worktree added earlier is reused as it is: its branch may hold work that
+	# has not landed yet, and throwing it away would lose it.
+	return $path if -e "$path/.git";
+	unless (-d $base) {
+		File::Path::make_path($base);
+	}
+	die "could not create the worktree folder $base\n" unless -d $base;
+	my $branch = "agent/coding-$slug";
+	# Two jobs may start conversations at the same moment; git's own locks make
+	# a concurrent `worktree add` fail, so creation waits on one small lock. A
+	# read-only base just proceeds without it rather than refusing the work.
+	my $lock_fh;
+	if (open($lock_fh, '>>', "$base/.coding-worktree.lock")) {
+		require Fcntl;
+		eval { flock($lock_fh, Fcntl::LOCK_EX()) };
+	}
+	# Another job may have made it while this one waited.
+	if (-e "$path/.git") {
+		if ($lock_fh) {
+			eval { flock($lock_fh, Fcntl::LOCK_UN()) };
+			close $lock_fh;
+		}
+		return $path;
+	}
+	# Best effort: a fetch that cannot reach the network must not stop the run.
+	$coding_git_run->('git', '-C', $primary, 'fetch', 'origin', 'working');
+	my (undef, $have_branch) = $coding_git_run->(
+		'git', '-C', $primary, 'show-ref', '--verify', '--quiet', "refs/heads/$branch");
+	my ($out, $ok);
+	if ($have_branch) {
+		($out, $ok) = $coding_git_run->('git', '-C', $primary, 'worktree', 'add', $path, $branch);
+	}
+	else {
+		($out, $ok) = $coding_git_run->(
+			'git', '-C', $primary, 'worktree', 'add', $path, '-b', $branch, 'origin/working');
+	}
+	if ($lock_fh) {
+		eval { flock($lock_fh, Fcntl::LOCK_UN()) };
+		close $lock_fh;
+	}
+	unless ($ok) {
+		die "could not create the worktree $path" . (length $out ? ": $out" : '') . "\n";
+	}
+	return $path;
+};
+
 # The Minion task. Runs in perl/Coding.pl; anything it writes for the panel is
 # a state snapshot, and its one observable side effect on failure is a failed
 # job plus a state row saying why.
@@ -1406,6 +1509,11 @@ sub coding_run_job {
 	my $final = '';
 	my $error = '';
 	eval {
+		# This run writes only in its own worktree. Set before the model loop and
+		# before any tool, so every coding_path, the review and the commit resolve
+		# there; a failure to create it becomes the run's error, never a silent
+		# fall back to the shared checkout.
+		$subs::coding_repo_override = $coding_conversation_repo->($conversation);
 		my $child_max = &coding_child_max_setting();
 		my $child_note = $child_max > 0
 			? "\nYou may use at most $child_max subagents in this run; use them only for self-contained work."
@@ -1674,6 +1782,9 @@ sub coding_run_job {
 		$error = $@;
 		$error =~ s/\s+$//;
 	}
+	# The worktree was this run's alone. The next job gets its own fork, but clear
+	# the override so nothing here is mistaken for a repo root afterwards.
+	$subs::coding_repo_override = undef;
 	# A finished or failed run has nothing in flight; the panel must not keep
 	# showing the last step as still acting, nor a commit still waiting.
 	delete $state->{'current'};

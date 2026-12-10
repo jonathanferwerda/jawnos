@@ -91,7 +91,7 @@ function codingChatSend(mount) {
 		url: '/manager/coding/heal',
 		type: 'POST',
 		dataType: 'json',
-		data: { task: task, conversation: panel.attr('conversation') || mount },
+		data: { task: task, conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local' },
 		success: function (r) {
 			if (!r || r.error) {
 				codingChatAdd(mount, 'guide', (r && r.error) || 'The coding agent failed.');
@@ -215,7 +215,7 @@ function codingChatReattach(panel) {
 		type: 'GET',
 		dataType: 'json',
 		cache: false,
-		data: { conversation: conv },
+		data: { conversation: conv, host: panel.data('coding_host') || 'local' },
 		success: function (r) {
 			var p = codingChatPanel(mount);
 			if (!p.length || !r) { return; }
@@ -272,7 +272,7 @@ $(document).on('click', '.coding_chat_stop', function () {
 		url: '/manager/coding/cancel',
 		type: 'POST',
 		dataType: 'json',
-		data: { run: panel.data('coding_run') || 0, conversation: panel.attr('conversation') || panel.attr('mount') },
+		data: { run: panel.data('coding_run') || 0, conversation: panel.attr('conversation') || panel.attr('mount'), host: panel.data('coding_host') || 'local' },
 		success: function () {},
 		error: function () {}
 	});
@@ -281,7 +281,7 @@ $(document).on('click', '.coding_chat_stop', function () {
 $(document).on('click', '.coding_chat_forget', function () {
 	var panel = $(this).closest('.coding_chat');
 	var mount = panel.attr('mount');
-	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || mount }, function () {
+	$.post('/manager/coding/forget', { conversation: panel.attr('conversation') || mount, host: panel.data('coding_host') || 'local' }, function () {
 		panel.find('.coding_chat_log').empty();
 		codingChatAdd(mount, 'step', 'Conversation forgotten.');
 	});

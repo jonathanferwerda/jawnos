@@ -20,6 +20,12 @@ our $device;
 our $log;
 our $logfile;
 
+# The repo root for a coding run. Normally the primary checkout, but a
+# concurrent run sets it to its own worktree in Domain::Coding so two agents
+# cannot write the same tree. The Minion worker runs one job per fork, so the
+# value never leaks between runs; the job clears it when it ends.
+our $coding_repo_override;
+
 sub leave($c) {
 	if (!$c) {
 		$c = &subs::controller_builder();
@@ -821,6 +827,9 @@ sub clothesline_device_liveness($now, %opt) {
 	return $result;
 }
 
-sub coding_repo { return &subs::home('~/jawnos'); }
+sub coding_repo {
+	return $coding_repo_override if defined $coding_repo_override && length $coding_repo_override;
+	return &subs::home('~/jawnos');
+}
 
 1;

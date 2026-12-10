@@ -40,12 +40,33 @@ sub agent_host_local {
 	};
 }
 
+# The default host a new conversation starts on: the nightly coding box when it
+# is a dialable peer, this machine otherwise. `qa_nightly_device` is a house
+# setting (device 'all'), so every device's rail agrees on the answer. Empty,
+# 'none', this machine's own signatorial, or a name with no remote_machines row
+# that carries a manager all mean local - a default must always be a host that
+# can actually take the work.
+sub agent_host_default {
+	my $me = &agent_host_sig();
+	my $nightly = eval { &subs::qa_nightly_device() };
+	$nightly = '' unless defined $nightly;
+	$nightly =~ s/^\s+|\s+$//g;
+	return 'local' if !length $nightly || lc($nightly) eq 'none';
+	return 'local' if length $me && lc($nightly) eq lc($me);
+	my $rm = eval { &subs::db_select('remote_machines', undef, { signatorial => $nightly })->hashes->[0] };
+	return 'local' unless $rm && length($rm->{'manager'} // '');
+	return $nightly;
+}
+
 # The host registry: this machine first, then every remote_machines row that
 # carries a manager url (a row with none cannot be dialled). No network probe is
 # made here - the list must render even when a peer is asleep. The local row is
-# skipped from the peers so its signatorial is not listed twice.
+# skipped from the peers so its signatorial is not listed twice. The row that
+# matches agent_host_default() is marked so the picker can preselect it.
 sub agent_host_rows {
+	my $default = &agent_host_default();
 	my @rows = ( &agent_host_local() );
+	$rows[0]->{'default'} = 1 if $default eq 'local';
 	my $me = $rows[0]->{'signatorial'};
 	my $rms = eval { &subs::db_select('remote_machines')->hashes } || [];
 	foreach my $rm ( @{$rms} ) {
@@ -53,7 +74,7 @@ sub agent_host_rows {
 		next unless length $manager;
 		my $sig = $rm->{'signatorial'} // '';
 		next if length $me && $sig eq $me;
-		push @rows, {
+		my $row = {
 			signatorial => $sig,
 			hostname    => ($rm->{'hostname'} // $rm->{'fqdn'} // $sig),
 			manager     => $manager,
@@ -61,6 +82,8 @@ sub agent_host_rows {
 			ip          => ($rm->{'ip'} // ''),
 			fqdn        => ($rm->{'fqdn'} // ''),
 		};
+		$row->{'default'} = 1 if $default ne 'local' && $sig eq $default;
+		push @rows, $row;
 	}
 	return \@rows;
 }

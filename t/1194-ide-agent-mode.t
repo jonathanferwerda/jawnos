@@ -1,4 +1,4 @@
-# tests-for: templates/ide.html.ep templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js lib/JawnOS/Manager/Part24.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
+# tests-for: templates/ide.html.ep templates/apps/ide_agent.html.ep public/js/manager/ide_agent.js public/js/manager/coding.js public/js/manager/coding/02_panels.js lib/JawnOS/Manager/Part24.pm lib/JawnOS/Controller/manager_misc9.pm lib/JawnOS/Routes/manager_misc9.pm lib/JawnOS/Manager/Core1_tables_hooks.pm perl/help/topics_apps.pl
 # covers:    the IDE's agent mode - the ide.mode setting, the mode route, the
 #           Files/Agent switch, the conversation rail and the inline coding chat
 #           that reuses the existing codingChat* run renderers.
@@ -123,6 +123,25 @@ like($js, qr/codingChatAdd/, 'the existing log renderer is reused');
 like($js, qr/e\.stopPropagation\(\)/, 'the direct handlers keep the document handlers from firing twice');
 like($js, qr/setInterval/, 'the rail refreshes on a timer');
 like($js, qr/typeof codingChatReattach === 'function'/, 'a missing renderer degrades instead of throwing');
+
+# --- the default host and the shared rail -----------------------------------
+like($js, qr/default_host/, 'the rail reads the default host');
+like($js, qr/ideAgentHostsShow\(r && r\.hosts, r && r\.default_host\)/, 'the picker is handed default_host');
+like($js, qr/ide_agent_selected && ide_agent_selected\.host/, 'a selected conversation keeps its stored host');
+like($js, qr/data\('ide_agent_host_chosen'\)/, 'a hand-picked host is kept for a new conversation');
+like($js, qr/ideAgentT\('nightly'\)/, 'the default row is marked in the picker');
+
+my $coding_js = source('public/js/manager/coding.js');
+like($coding_js, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'reattach carries the host');
+like($coding_js, qr/data: \{ task: task, conversation: [^}]*host: panel\.data\('coding_host'\)/, 'a send carries the host');
+like($coding_js, qr/data: \{ run: [^}]*host: panel\.data\('coding_host'\)/, 'stop carries the host');
+like($coding_js, qr!/manager/coding/forget', \{ conversation: [^}]*host: panel\.data\('coding_host'\)!, 'forget carries the host');
+
+my $panels = source('public/js/manager/coding/02_panels.js');
+like($panels, qr/data: \{ id: run, host: p\.data\('coding_host'\) \|\| 'local' \}/, 'the poll carries the host');
+like($panels, qr/data: \{ id: run, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'a review post carries the host');
+like($panels, qr/data: \{ conversation: conv, host: panel\.data\('coding_host'\) \|\| 'local' \}/, 'the awaiting-approval reattach carries the host');
+ok(index($panels, ':not([inline])') >= 0, 'the inline guard is kept');
 
 # --- the help topic moves with the UI ---------------------------------------
 my $help = source('perl/help/topics_apps.pl');

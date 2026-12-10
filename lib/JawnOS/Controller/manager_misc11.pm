@@ -314,19 +314,68 @@ sub action_37193 {
 			host => $host,
 		};
 	}
+	# The house's default host is the nightly coding box. Conversations started
+	# there by another device live only in the host's own registry, so this list
+	# asks it once and merges what it has. A local row wins a name clash (it may
+	# carry a stored host); otherwise the newer row is kept. A peer that is down
+	# returns an error and the local rows stand alone - one bounded call, never
+	# a hang.
+	my $default_host = &subs::agent_host_default();
+	if ($default_host ne 'local') {
+		my %index;
+		my %local_row;
+		for my $i ( 0 .. $#out ) {
+			my $key = ($out[$i]{'kind'} // '') . ':' . ($out[$i]{'name'} // '');
+			$index{$key} = $i;
+			$local_row{$key} = 1;
+		}
+		my $host_list = &subs::agent_host_forward($default_host, 'get', '/manager/agent/host/agents', {});
+		if (ref $host_list eq 'HASH' && !($host_list->{'error'} // '') && ref $host_list->{'agents'} eq 'ARRAY') {
+			foreach my $row ( @{ $host_list->{'agents'} } ) {
+				next unless ref $row eq 'HASH';
+				my $kind = (($row->{'kind'} || '') eq 'coding' ? 'coding' : 'guide');
+				my $name = ($row->{'name'} || '');
+				next unless length $name;
+				my $key = $kind . ':' . $name;
+				# a local row wins a name clash: it may carry a stored host, and
+				# this machine is where the person is looking
+				next if $local_row{$key};
+				my $fresh = {
+					kind => $kind,
+					name => $name,
+					title => ($row->{'title'} || $row->{'name'} || ''),
+					turns => ($row->{'turns'} || 0) + 0,
+					preview => ($row->{'preview'} || ''),
+					updated => ($row->{'updated'} || 0),
+					state => ($row->{'state'} || 'none'),
+					host => $default_host,
+				};
+				if (exists $index{$key}) {
+					# otherwise the newer of two rows from the host is kept
+					my $at = $index{$key};
+					$out[$at] = $fresh if ($fresh->{'updated'} || 0) > ($out[$at]{'updated'} || 0);
+					next;
+				}
+				push @out, $fresh;
+				$index{$key} = $#out;
+			}
+		}
+	}
 	@out = sort { ($b->{'updated'} || 0) <=> ($a->{'updated'} || 0) } @out;
 	# The browser cannot call the peer-gated host list, so the rail's machine
 	# picker reads the roster from here. Only the fields a picker needs: a
-	# manager url or a key never belongs in a page.
+	# manager url or a key never belongs in a page. The default row is marked.
 	my @hosts;
 	foreach my $h ( @{ &subs::agent_host_rows() } ) {
-		push @hosts, {
+		my $row = {
 			signatorial => ($h->{'signatorial'} // ''),
 			hostname    => ($h->{'hostname'} // ''),
 			local       => ($h->{'local'} ? 1 : 0),
 		};
+		$row->{'default'} = 1 if $h->{'default'};
+		push @hosts, $row;
 	}
-	$c->render(json => { agents => \@out, hosts => \@hosts });
+	$c->render(json => { agents => \@out, hosts => \@hosts, default_host => $default_host });
 }
 
 # One thread's remembered turns (what a re-opened chat shows) and its title.

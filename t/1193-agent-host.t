@@ -35,7 +35,7 @@ sub sub_body {
 require JawnOS::Domain::Loader;
 
 my @agent_host_subs = qw(
-	agent_host_sig agent_host_local agent_host_rows agent_host_for
+	agent_host_sig agent_host_local agent_host_default agent_host_rows agent_host_for
 	agent_host_set agent_host_run_set agent_host_run_get agent_host_resolve
 	agent_host_forward _agent_host_clean _agent_host_name
 );
@@ -51,9 +51,29 @@ like(
 	qr/JawnOS::Domain::AgentHost' for qw\([^)]*\bagent_host_forward\b/,
 	'the host helpers are mapped to Domain::AgentHost'
 );
+like($loader, qr/\bagent_host_default\b/, 'the default-host helper is mapped too');
 
 require JawnOS::Domain::AgentHost;
 ok(defined &subs::agent_host_forward, 'Domain::AgentHost defines agent_host_forward');
+
+# --- the default host comes from the nightly coding box --------------------
+# `qa_nightly_device` is a house setting (device 'all'); its value is a
+# signatorial, 'none', or ''. Empty, none, this machine and an unknown name all
+# mean local; a dialable remote_machines row is the default peer.
+my $agenthost = source('lib/JawnOS/Domain/AgentHost.pm');
+my $default = sub_body($agenthost, 'agent_host_default');
+ok(length $default, 'agent_host_default exists');
+like($default, qr/qa_nightly_device/, 'the default reads the nightly coding box');
+like($default, qr/lc\(\$nightly\) eq 'none'/, 'none means local');
+like($default, qr/!length \$nightly/, 'an empty setting means local');
+like($default, qr/agent_host_sig/, 'this machine is compared by its signatorial');
+like($default, qr/remote_machines/, 'a remote default must be a known row');
+like($default, qr/manager/, 'a remote default must carry a manager');
+like($default, qr/return 'local'/, 'the fallback is local');
+
+my $host_rows = sub_body($agenthost, 'agent_host_rows');
+like($host_rows, qr/agent_host_default/, 'the host rows read the default');
+like($host_rows, qr/default'\}\s*=\s*1/, 'the matching row is marked default');
 
 # --- the route group is registered ----------------------------------------
 require JawnOS::Routes;
@@ -105,6 +125,19 @@ my $peer_heal = sub_body($peer_ctrl, 'action_41202');
 like($peer_heal, qr/coding_run_enqueue/, 'the peer heal enqueues the run');
 unlike($peer_heal, qr/coding_assistant/, 'the peer heal does not demand a local model');
 
+# The host's agent list is shaped like the local list's rows: state and host,
+# the peer gate untouched, and no local model required.
+my $peer_list = sub_body($peer_ctrl, 'action_41209');
+like($peer_list, qr/coding_run_current/, 'a coding row carries its run state');
+like($peer_list, qr/agent_host_sig/, 'a row carries the host identity');
+like($peer_list, qr/\bstate\s*=>/, 'the shaped row has a state field');
+like($peer_list, qr/\bhost\s*=>/, 'the shaped row has a host field');
+like($peer_list, qr/eq 'coding' \? 'coding' : 'guide'/, 'guide rows are told from coding rows');
+like($peer_list, qr/peer_verify\s*\(/, 'the host list still verifies the peer');
+like($peer_list, qr/peer_allows\s*\([^)]*'trusted'/, 'the host list still requires Trusted');
+like($peer_list, qr/rendered\(403\)/, 'the host list still refuses an unsigned caller');
+unlike($peer_list, qr/coding_assistant/, 'the host list needs no local model');
+
 # --- the browser routes accept host and forward ----------------------------
 my $misc11 = source('lib/JawnOS/Controller/manager_misc11.pm');
 
@@ -141,5 +174,10 @@ like($list, qr/\bhost\s*=>/, 'the agents list adds a host field');
 like($list, qr/agent_host_for/, 'the list reads each conversation host');
 like($list, qr/coding_run_current/, 'a local conversation state comes from the run record');
 like($list, qr/agent_host_forward/, 'a remote conversation state comes from the host');
+like($list, qr/agent_host_default/, 'the list reads the default host');
+like($list, qr/default_host\s*=>/, 'the response carries default_host');
+like($list, qr{agent_host_forward\(\s*\$default_host[^)]*/manager/agent/host/agents}, 'the default host is asked once for its agents');
+like($list, qr/default'\}\s*=\s*1/, 'the default host row is marked');
+like($list, qr/host => \$default_host/, 'merged rows name the default host');
 
 done_testing();

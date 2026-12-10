@@ -2989,12 +2989,34 @@ sub coding_execute($c, $action, $touched) {
 	}
 	if ($a eq 'push') {
 		my $repo = coding_repo();
+		# A conversation runs in its own worktree; pushing that branch is how a
+		# second agent would land on top of another's. The primary checkout keeps
+		# the old behaviour, but a worktree is pointed at the landing script.
+		my $here = (defined $repo && length $repo) ? &subs::coding_real_path($repo) : '';
+		my $primary = &subs::coding_real_path(&subs::home('~/jawnos'));
+		my $on_primary = ( length $here && length $primary )
+			? ( $here eq $primary )
+			: ( ( defined $repo && $repo eq &subs::home('~/jawnos') ) ? 1 : 0 );
+		unless ($on_primary) {
+			return 'this conversation runs in its own worktree; commit, then run `perl scripts/land_enqueue.pl --trunk working --wait` (the run tool allows it)';
+		}
 		my $out = `cd "$repo" && git push 2>&1`;
 		$out = '' unless defined $out;
 		if (length $out > 4000) { $out = substr($out, 0, 4000); }
 		return $out =~ /\S/ ? $out : '(pushed)';
 	}
 	if ($a eq 'restart') {
+		my $repo = coding_repo();
+		# Never restart the house from a worktree: the work is a branch that has
+		# not landed, and the running tree is not what it changed.
+		my $here = (defined $repo && length $repo) ? &subs::coding_real_path($repo) : '';
+		my $primary = &subs::coding_real_path(&subs::home('~/jawnos'));
+		my $on_primary = ( length $here && length $primary )
+			? ( $here eq $primary )
+			: ( ( defined $repo && $repo eq &subs::home('~/jawnos') ) ? 1 : 0 );
+		unless ($on_primary) {
+			return 'this conversation runs in its own worktree; commit, then run `perl scripts/land_enqueue.pl --trunk working --wait` (the run tool allows it)';
+		}
 		&subs::restart_request('the coding agent asked for a restart');
 		return 'asked the tree to restart';
 	}

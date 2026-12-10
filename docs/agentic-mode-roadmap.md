@@ -98,17 +98,52 @@ The visible product, using today's run API.
   `lib/JawnOS/Routes/manager_misc11.pm`, `lib/JawnOS/Domain/Loader.pm`,
   `perl/crew.pl` (host ability), new `t/` test.
 
-### Phase 4 — concurrent conversations `[ ]`
+### Phase 4 — concurrent conversations and continuity `[x]`
 
-- `[ ]` `coding_repo($ctx)` / `coding_path($rel, $ctx)` thread a per-run root
-  through the toolset.
-- `[ ]` On conversation creation, `git worktree add
-  ~/jawnos/.worktrees/agent-<name> -b agent/<name> origin/working`.
-- `[ ]` A small worker pool (same `coding` queue, `jobs=1` each), capped by
-  config beside `coding_worker`.
-- `[ ]` Landing goes through the existing lander; no hand pushes.
-- Touch: `lib/JawnOS/Domain/Misc.pm`, `lib/JawnOS/Domain/Coding.pm`,
-  `lib/JawnOS/Manager/Part29.pm`, `perl/Coding.pl`, `jawn`.
+The always-on host is the point. The nightly coding box
+(`__president/qa_nightly_device`) is the default host; a conversation started
+there keeps running when the laptop sleeps. Every device's rail lists that
+host's conversations, so the person can move from laptop to tablet to phone and
+pick the same threads back up.
+
+Worktrees and concurrency:
+
+- `[x]` A conversation runs in its own worktree: `~/jawnos/.worktrees/coding-<name>`
+  on `agent/coding-<name>` from `origin/working` (the coding night's pattern).
+- `[x]` `coding_repo()` honours a per-run override set at job start, so
+  `coding_path`, the tools, review and commit all resolve in that worktree.
+- `[x]` A second ask for a conversation that already has a run in flight is
+  refused with a clear message (one writer per conversation).
+- `[x]` `perl/Coding.pl` consumes the `coding` queue with a small pool
+  (`coding_workers` in config, clamped 1..4, default 2); worktrees keep the
+  writers apart and a small lock serialises `git worktree add`.
+- `[x]` `commit` commits in the worktree; `push` and `restart` refuse a worktree
+  and point at `land_enqueue.pl --trunk working --wait`.
+- `[ ]` Follow-up: refresh a conversation's worktree branch when its last branch
+  already landed, instead of reusing the old branch as-is.
+- Touch: `lib/JawnOS/Domain/Coding.pm`, `lib/JawnOS/Domain/Misc.pm`,
+  `perl/Coding.pl`, `t/100`, `t/103`, `t/1195`.
+
+Host default and continuity:
+
+- `[x]` `agent_host_default()` reads `qa_nightly_device`; local when it is
+  empty, `none`, or this machine, otherwise that peer.
+- `[x]` `agent_host_rows()` marks the default; `/manager/agents/list` returns
+  `default_host`, and the rail's picker preselects it for a new conversation.
+- `[x]` The host's `/manager/agent/host/agents` returns shaped rows with state
+  and host; the local list merges the default host's conversations, deduped.
+- `[x]` Thread/run/cancel/approve/reject/forget carry `host` from the panel on
+  every device, so a conversation picked up on the tablet reaches the host.
+- `[x]` Help and the roadmap say the agents run on the chosen host; sleeping a
+  laptop does not stop them.
+- `[ ]` Follow-up: merge every host's registry (not only the default) and cache
+  the default-host merge so a slow peer cannot delay the rail.
+- Touch: `lib/JawnOS/Domain/AgentHost.pm`,
+  `lib/JawnOS/Controller/manager_misc11.pm`,
+  `lib/JawnOS/Controller/manager_agent_host.pm`,
+  `lib/JawnOS/Domain/Loader.pm`, `public/js/manager/ide_agent.js`,
+  `public/js/manager/coding.js`, `public/js/manager/coding/02_panels.js`,
+  `perl/help/topics_apps.pl`, `t/1193`, `t/1194`.
 
 ### Phase 5 — durable store and tools `[ ]`
 
@@ -139,7 +174,9 @@ These are the shapes the UI and the backend agree on. Keep them in step.
 
 `state` is the latest run's state: `queued`, `active`, `thinking`,
 `subagents`, `awaiting_approval`, `finished`, `failed`, `stale`, or `none`.
-`host` is `local` or a peer signatorial.
+`host` is `local` or a peer signatorial. The list response also carries
+`default_host` (the nightly coding box, or `local`) and each `hosts[]` row may
+carry `default => 1`.
 
 ### `host` parameter
 
@@ -159,15 +196,17 @@ snapshot from a child.
 
 ## Risks
 
-- **Shared checkout**: parallel conversations without worktrees lose writes.
+- **Worktree reuse**: a conversation's worktree branch is reused as-is; if it
+  already landed it may be behind the trunk until the lander rebases it.
 - **Multi-writer state**: children must not rewrite `coding_run_<id>`.
 - **Cross-host push**: `Websocket::send` reaches pages held by the sending
   Manager; a remote run cannot push to a local page. Polling is the reliable
   path until a relay exists.
+- **Default-host merge**: the rail makes one bounded call to the default host
+  per refresh; a slow peer can delay the list, and the in-flight guard is what
+  stops requests stacking.
 - **Security**: peer-signed agent routes execute code. Gate with
   `peer_allows('trusted')` and keep the tool allowlist.
-- **Repo coupling**: `coding_repo()` / `coding_path()` are global and tested;
-  the per-run context is its own slice.
 - **Docs/help drift**: update the `ide` help topic and `AGENTS-agents.md` with
   the UI change.
 
@@ -186,6 +225,14 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
 4. Repeat 1–3 from the phone and the tablet. A remote host must not require a
    model on the device.
 5. Stop and Forget a run; confirm the review buttons still answer on the host.
+6. Start two conversations on the nightly box; confirm both run at once, each in
+   its own worktree, and the rail shows two active states.
+7. Sleep the laptop, open the tablet or phone, and confirm the rail lists the
+   same conversations and a run continues; send a follow-up from there.
+8. Confirm a new conversation starts on the nightly box and This machine still
+   works when picked by hand.
+9. In a worktree conversation, ask it to commit and restart; confirm it points
+   at `land_enqueue.pl --trunk working --wait` instead of restarting the house.
 
 ## Log
 
@@ -201,3 +248,13 @@ been exercised. Before this is called done, in the real JawnOS WebUI:
   serially. Remaining: cross-host push relay and host-registry merge (Phase 3
   follow-up), then Phase 4 worktrees/concurrency and Phase 5 durable
   store/tools.
+- 2026-12-09 — Phase 4 implemented in `agent/agentic-phase4`: per-conversation
+  worktrees on `origin/working` with a repo override, one-writer enqueue guard,
+  a `coding_workers` pool (default 2), worktree-aware commit/push/restart, the
+  nightly box as the default host, the rail picker preselecting it, the host's
+  shaped registry merged into the local list, and `host` on reattach/poll/review
+  from every device. Added an in-flight guard to the rail refresh and a lock
+  around `git worktree add`. Gate green: t/100, t/103, t/1193, t/1194, t/1195,
+  t/11, t/63, t/58, t/91, t/99, t/54. Two parallel-run flakes (t/26-ai-balance,
+  t/279-note-reseal) passed serially. Follow-ups: merge every host's registry,
+  cache the default-host merge, refresh a landed conversation's worktree.

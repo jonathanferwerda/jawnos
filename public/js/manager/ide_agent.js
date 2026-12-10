@@ -8,6 +8,7 @@
 
 var ide_agent_timer = null;
 var ide_agent_selected = null;
+var ide_agent_refreshing = 0;
 var ide_agent_running_states = {
 	queued: 1,
 	active: 1,
@@ -80,18 +81,35 @@ function ideAgentRow(agent) {
 
 // The machine picker: This machine plus every peer the roster can dial. The
 // list comes from /manager/agents/list, because the peer-gated host route is
-// not a browser route. A value already chosen is kept even if it is not in the
-// roster right now, so a sleeping peer does not silently move the work.
-function ideAgentHostsShow(hosts) {
+// not a browser route. A selected conversation keeps the host it was stored
+// with; a new conversation starts on the house's default host (the box that
+// runs the nightly coding), and a value already chosen by hand is kept even if
+// it is not in the roster right now, so a sleeping peer does not silently move
+// the work. The default row carries a small mark so the choice is visible.
+function ideAgentHostsShow(hosts, defaultHost) {
 	var pick = $('#ide_agent .ide_agent_host_pick');
 	if (!pick.length || !hosts || !hosts.length) { return; }
-	var want = pick.val() || (ide_agent_selected && ide_agent_selected.host) || 'local';
+	var want;
+	if (ide_agent_selected && ide_agent_selected.host) {
+		// a selected conversation's stored host always wins
+		want = ide_agent_selected.host;
+	}
+	else if (pick.data('ide_agent_host_chosen') && pick.val()) {
+		want = pick.val();
+	}
+	else {
+		// a new conversation starts on the nightly coding box when there is one
+		want = defaultHost || pick.val() || 'local';
+	}
 	pick.empty();
 	hosts.forEach(function (h) {
 		var local = (h.local === 1 || h.local === '1' || h.local === true);
 		var value = local ? 'local' : (h.signatorial || '');
 		if (!value) { return; }
+		var isDefault = (h['default'] === 1 || h['default'] === '1' || h['default'] === true)
+			|| (defaultHost && value === defaultHost);
 		var label = local ? ideAgentT('This machine') : (h.hostname || h.signatorial || value);
+		if (isDefault) { label = label + ' · ' + ideAgentT('nightly'); }
 		pick.append($('<option></option>').val(value).text(label));
 	});
 	var has = pick.find('option').filter(function () { return $(this).val() === want; }).length;
@@ -101,11 +119,14 @@ function ideAgentHostsShow(hosts) {
 
 function ideAgentRefresh() {
 	var rows = $('#ide_agent .ide_agent_rows');
-	if (!rows.length) { return; }
+	// A list that is waiting on a sleeping peer must not let the 3s timer stack
+	// another request on top of it; one bounded call at a time is enough.
+	if (!rows.length || ide_agent_refreshing) { return; }
+	ide_agent_refreshing = 1;
 	$.get('/manager/agents/list', function (r) {
 		rows = $('#ide_agent .ide_agent_rows');
 		if (!rows.length) { return; }
-		ideAgentHostsShow(r && r.hosts);
+		ideAgentHostsShow(r && r.hosts, r && r.default_host);
 		var agents = (r && r.agents) || [];
 		agents = agents.filter(function (a) { return (a.kind || 'coding') === 'coding'; });
 		agents.sort(function (a, b) {
@@ -122,7 +143,7 @@ function ideAgentRefresh() {
 		agents.forEach(function (a) { rows.append(ideAgentRow(a)); });
 		var active = rows.find('.ide_agent_row.active').first();
 		if (active.length) { ideAgentTitleShow(active.find('.ide_agent_row_title').text(), (ide_agent_selected || {}).name); }
-	});
+	}).always(function () { ide_agent_refreshing = 0; });
 }
 
 function ideAgentEmptyShow() {
@@ -383,6 +404,7 @@ function ideAgentBoot() {
 		});
 		root.on('change.ide_agent', '.ide_agent_host_pick', function () {
 			var host = $(this).val() || 'local';
+			$(this).data('ide_agent_host_chosen', 1);
 			var panel = ideAgentPanel();
 			if (panel.length) { panel.data('coding_host', host); }
 			if (ide_agent_selected && ide_agent_selected.name) {
