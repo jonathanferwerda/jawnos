@@ -10,7 +10,7 @@ time-of-day feeds, the expressed-affect wording, the learned acceptance/dismissa
 initiative (`TheJawnMood`, `t/768`–`t/771`) — slice 5's helper and guardian grants, its
 read-only `scripts/persona_audit.pl`, and the handoff/dependency safeguards (`t/782`) — and slice 6's draggable desktop companion, the face on the
 desktop itself from the Guide pill's switch (`t/777`), shipped with the audit below — and slice 7's
-persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — and slice 10's edge-aware bubble input and fluid conversation (`t/781`) — and slice 11's variable endpointing and barge-in (`t/782`). Still ahead:
+persona-voiced greeting, house grounding line, daily wardrobe and Guide-pill room (`t/778`) — slice 8's utility job, speech tint, size choice and speech bubble (`t/779`) — slice 9's notices and click-means-bubble (`t/780`) — slice 10's edge-aware bubble input and fluid conversation (`t/781`) — slice 11's variable endpointing and barge-in (`t/782`) — and slice 12's interrupting notices (`t/783`). Still ahead:
 a recorded handoff capability and the remaining boundary fixtures.
 **Entry point:** `docs/roadmap.md`. This is the personable-machine track's character layer:
 `docs/affect-roadmap.md` owns feelings and prosody; this doc owns who the machine *is* when it
@@ -445,6 +445,12 @@ recorded handoff capability and the remaining boundary fixtures are still open.
     the mic now opens up to 1.8s before the estimated end of speech; real words arriving in
     that window are recognised as barge-in (noted once, echo-checked) instead of being lost,
     and the scheduled re-listen stands down because the turn is already in flight.
+12. **Notices may interrupt, like a person. — built.** While a conversation is active the
+    companion polls the bubble every five seconds instead of sixty. A notice that lands
+    mid-conversation is spoken in the next gap — at the turn boundary, before the answer —
+    never over the person's own words, and only once per notice. Initiative lines are not
+    spoken twice: the tick already speaks those house-wide, so the companion only interjects
+    notices of its own.
 
 ## Audit 2026-12-10 — how personable is it, really?
 
@@ -654,6 +660,21 @@ flight — the scheduled re-listen stands down instead of doubling. The house vo
 server-side fork the page cannot stop, so recognition replaces interruption of playback: his
 words finish, hers are already heard. The Help window already reopened its mic the moment an
 answer landed, so it needed only the merge, not the early open.
+
+### Slice 12 — a notice may interrupt, in the gap
+
+**Adaptive poll.** While either conversation surface is talking (or the bubble is already up),
+the companion polls every five seconds; idle, every sixty (`thejawnBubblePollDelay`). A notice
+therefore lands minutes sooner exactly when it matters — mid-conversation.
+
+**Spoken interjection, in the gap only.** A `notice` bubble is spoken once through the
+associate's own house-voice path when the mic is not recording; mid-utterance it is held as a
+pending notice and flushed at the turn boundary (`thejawnBubbleFlushPending` from
+`assistantConversationHeard`, before the guide step runs), so it interjects between turns like
+a person, never over the person's words and never mid-held-sentence. Acking, settling or
+click-hiding the bubble drops its pending notice. Initiative lines are deliberately not
+re-spoken by the companion: the tick already speaks those house-wide, and every screen
+re-speaking them would be a chorus, not a conversation.
 
 ## Open questions
 

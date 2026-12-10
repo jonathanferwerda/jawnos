@@ -235,6 +235,10 @@ function assistantConversationHeard(panel, text) {
 	assistantOpenPanel(panel);
 	assistantChatAdd(panel, 'user', q);
 	assistantRemember(panel, 'user', q);
+	/* A noticed thing that arrived mid-conversation interrupts here, in
+	   the gap before the answer — spoken first, like a person cutting in
+	   between turns. Held segments never reach this line. */
+	if (typeof thejawnBubbleFlushPending == 'function') { thejawnBubbleFlushPending(); }
 	assistantGuideStep(panel, 0, null);
 }
 

@@ -1,0 +1,83 @@
+# tests-for: public/js/manager/thejawn_companion.js public/js/manager/manager/01_assistant_conversation.js perl/help/topics_apps.pl
+# covers:    Slice 12 of the personality roadmap: a noticed thing may
+#             interrupt like a person — the companion poll tightens to five
+#             seconds while a conversation is active, a notice bubble is
+#             spoken once in a gap (never over the person's words, held
+#             mid-utterance and flushed at the turn boundary before the
+#             answer), and initiative lines are not re-spoken by screens.
+
+use strict;
+use warnings;
+no warnings 'once';
+use utf8;
+
+use FindBin;
+use lib "$FindBin::Bin/lib", "t/lib";
+use Test::More;
+use File::Slurp qw(read_file);
+use File::Temp qw(tempfile);
+use JawnOSTest;
+
+my $root = JawnOSTest::root();
+my $companion = read_file("$root/public/js/manager/thejawn_companion.js");
+my $converse  = read_file("$root/public/js/manager/manager/01_assistant_conversation.js");
+my $topic     = read_file("$root/perl/help/topics_apps.pl");
+
+# ------------------------------------------------------------------- shape
+like($companion, qr/^function thejawnBubblePollDelay\s*\(/m, 'the poll delay is a top-level pure helper');
+like($companion, qr/setTimeout\(thejawnBubblePollLoop/, 'the poll loops on a chained timeout, not a fixed interval');
+unlike($companion, qr/setInterval\(thejawnBubblePoll, 60000\)/, 'the fixed minute poll is gone');
+like($companion, qr/function thejawnBubbleMaybeSpeak\s*\(/, 'the notice speech gate exists');
+like($companion, qr/String\(bubble\.kind \|\| ''\) !== 'notice'/, 'only notices are spoken by the companion');
+like($companion, qr/thejawnBubbleTalkingClip/, 'speech waits while a clip records');
+like($companion, qr/thejawnPendingNotice = \{ id: id/, 'a mid-utterance notice is held pending');
+like($companion, qr/function thejawnBubbleFlushPending\s*\(/, 'the pending flush exists');
+like($companion, qr/assistantSpeak\(text\)/, 'the interjection uses the associate voice path');
+like($converse, qr/thejawnBubbleFlushPending\(\)/, 'the flush runs at the turn boundary');
+like($converse, qr/assistantGuideStep\(panel, 0, null\)/, 'and the answer still follows');
+like($topic, qr/spoken in a gap/, 'the topic explains gap-only interjection');
+
+# ------------------------------------------------------------- pure helpers
+my $node = `command -v node 2>/dev/null`;
+chomp $node if defined $node;
+if ($node && -x $node) {
+	my $check = <<'JS';
+var fs = require('fs'), vm = require('vm');
+var sandbox = {
+	document: {},
+	$: function () { return { on: function () { return this; }, attr: function () { return ''; }, length: 0, find: function () { return this; } }; }
+};
+sandbox.window = sandbox;
+vm.createContext(sandbox);
+try {
+	vm.runInContext(fs.readFileSync(process.argv[2], 'utf8'), sandbox);
+} catch (e) {
+	console.log('the module did not evaluate: ' + e.message);
+	process.exit(1);
+}
+var bad = [];
+function check(cond, msg) { if (!cond) { bad.push(msg); } }
+function eq(got, want, msg) { check(got === want, msg + ': got ' + JSON.stringify(got)); }
+eq(typeof sandbox.thejawnBubblePollDelay, 'function', 'the poll delay helper loaded');
+eq(sandbox.thejawnBubblePollDelay(false, false), 60000, 'idle polls every minute');
+eq(sandbox.thejawnBubblePollDelay(true, false), 5000, 'a live conversation polls every five seconds');
+eq(sandbox.thejawnBubblePollDelay(false, true), 5000, 'a visible bubble polls every five seconds');
+eq(sandbox.thejawnBubblePollDelay(true, true), 5000, 'both stay at five seconds');
+eq(sandbox.thejawnBubblePollDelay(undefined, undefined), 60000, 'unknown state polls lazily');
+if (bad.length) { console.log(bad.join('\n')); process.exit(1); }
+console.log('ok');
+JS
+	my ($ch, $checker) = tempfile(SUFFIX => '.js', UNLINK => 1);
+	print $ch $check;
+	close $ch;
+	my $out = `$node "$checker" "$root/public/js/manager/thejawn_companion.js" 2>&1`;
+	is($? >> 8, 0, 'the poll cadence follows the conversation') or diag($out);
+	my $syn_out = `$node --check "$root/public/js/manager/thejawn_companion.js" 2>&1`;
+	is($? >> 8, 0, 'node --check parses the companion') or diag($syn_out);
+}
+else {
+	diag('node is not installed; the JS runtime checks are skipped');
+	like($companion, qr/function thejawnBubblePollDelay\s*\(/, 'the module declares the poll delay helper');
+}
+
+done_testing();

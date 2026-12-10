@@ -402,6 +402,7 @@ function thejawnBubbleToggle() {
 	var el = thejawnBubbleEl();
 	if (el.length && !el.attr('hidden')) {
 		thejawnBubbleHiddenId = thejawnBubbleShownId;
+		if (thejawnPendingNotice && thejawnPendingNotice.id === thejawnBubbleShownId) { thejawnPendingNotice = null; }
 		thejawnBubbleHide();
 		return;
 	}
@@ -419,26 +420,89 @@ function thejawnBubbleToggle() {
 	});
 }
 
+/* Poll cadence: a conversation in progress (or a bubble already up) gets a
+   five-second ear, so a notice can land — and be spoken — in the next gap
+   like a person interjecting, instead of up to a minute late. Pure. */
+function thejawnBubblePollDelay(talking, visible) {
+	return (talking || visible) ? 5000 : 60000;
+}
+
+function thejawnBubbleTalking() {
+	if ($('.assistant_view[talking="yes"]').length) { return true; }
+	return (typeof jawnos_help_talking !== 'undefined' && jawnos_help_talking) ? true : false;
+}
+
+function thejawnBubbleTalkingClip() {
+	return (typeof jawnClipListening == 'function' && jawnClipListening()) ? true : false;
+}
+
+/* A notice may interrupt, like a person: spoken in a gap, never over the
+   person's own words. Initiative lines (rest/agenda) are not spoken here —
+   the tick already speaks those house-wide, and second-guessing it from
+   every screen would double-speak. One spoken attempt per notice id. */
+var thejawnBubbleSpokenId = '';
+var thejawnPendingNotice = null;
+
+function thejawnBubbleSpeakNotice(notice) {
+	var id = String((notice && notice.id) || '');
+	var text = String((notice && notice.text) || '');
+	if (!id || !text || id === thejawnBubbleSpokenId) { return; }
+	thejawnBubbleSpokenId = id;
+	if (thejawnPendingNotice && thejawnPendingNotice.id === id) { thejawnPendingNotice = null; }
+	if (typeof assistantSpeak == 'function') { assistantSpeak(text); }
+}
+
+function thejawnBubbleMaybeSpeak(bubble) {
+	if (!bubble || String(bubble.kind || '') !== 'notice') { return; }
+	var id = String(bubble.id || '');
+	if (!id || id === thejawnBubbleSpokenId) { return; }
+	if (thejawnBubbleTalkingClip()) {
+		/* Mid-utterance: hold it for the gap, like a polite interruption. */
+		thejawnPendingNotice = { id: id, text: String(bubble.text || '') };
+		return;
+	}
+	thejawnBubbleSpeakNotice(bubble);
+}
+
+/* Called at the turn boundary: the person's words are in, the guide has not
+   answered yet — the notice gets its beat first. Still no-op while a clip
+   is recording (a held segment is still their sentence). */
+function thejawnBubbleFlushPending() {
+	if (!thejawnPendingNotice) { return; }
+	if (thejawnBubbleTalkingClip()) { return; }
+	thejawnBubbleSpeakNotice(thejawnPendingNotice);
+}
+
 function thejawnBubblePoll() {
 	$.ajax({
 		url: '/manager/thejawn/bubble',
 		type: 'GET',
 		dataType: 'json',
 		success: function (r) {
-			if (r && r.bubble) { thejawnBubbleShow(r.bubble); }
+			if (r && r.bubble) {
+				thejawnBubbleMaybeSpeak(r.bubble);
+				thejawnBubbleShow(r.bubble);
+			}
 			else { thejawnBubbleHide(); thejawnBubbleShownId = ''; }
 		}
 	});
 }
 
+function thejawnBubblePollLoop() {
+	thejawnBubblePoll();
+	var bubble = thejawnBubbleEl();
+	var visible = !!(bubble.length && !bubble.attr('hidden'));
+	var delay = thejawnBubblePollDelay(thejawnBubbleTalking(), visible);
+	thejawnBubbleTimer = setTimeout(thejawnBubblePollLoop, delay);
+}
+
 function thejawnBubbleStart() {
 	if (thejawnBubbleTimer) { return; }
-	thejawnBubblePoll();
-	thejawnBubbleTimer = setInterval(thejawnBubblePoll, 60000);
+	thejawnBubblePollLoop();
 }
 
 function thejawnBubbleStop() {
-	if (thejawnBubbleTimer) { clearInterval(thejawnBubbleTimer); thejawnBubbleTimer = null; }
+	if (thejawnBubbleTimer) { clearTimeout(thejawnBubbleTimer); thejawnBubbleTimer = null; }
 	thejawnBubbleHide();
 }
 
@@ -452,7 +516,12 @@ function thejawnBubbleAck(op) {
 		data: { op: op, id: id }
 	});
 	req.done(function (r) {
-		if (r && r.ok) { thejawnBubbleHiddenId = id; thejawnBubbleHide(); thejawnBubbleShownId = ''; }
+		if (r && r.ok) {
+			thejawnBubbleHiddenId = id;
+			if (thejawnPendingNotice && thejawnPendingNotice.id === id) { thejawnPendingNotice = null; }
+			thejawnBubbleHide();
+			thejawnBubbleShownId = '';
+		}
 	});
 	return req;
 }
