@@ -1258,6 +1258,41 @@ sub action_45278 {
 	$c->render(json => $s);
 }
 
+# GET /manager/settings/read
+# Any app's setting through the misc_setting cascade (signatorial, then
+# device class, then 'all') as JSON - the read the class-only setting_grabber
+# route above cannot give, so signatorial writes and house-wide values were
+# invisible to a route-level reader. A credential-shaped setting is refused:
+# this answers any session, and a token is not a setting to read back.
+# Values are capped for the wire; the full value stays in the table.
+sub action_1268 {
+	my $c = shift;
+	my $app = &subs::unformat_name($c->param('app') // '');
+	my $setting = $c->param('setting') // '';
+	if (!length $app || !length $setting) {
+		$c->render(json => { ok => 0, error => 'app and setting are required' });
+		return;
+	}
+	if ($setting =~ /password|passwd|credential|secret|token|pin_hash|api_?key|private_?key/i) {
+		$c->render(json => { ok => 0, error => 'that setting is a credential and is not read back' });
+		return;
+	}
+	my $row = eval { &subs::setting_read_cascade({
+		app => $app, setting => $setting, device => $c->param('device'),
+	}) };
+	my $value = $row ? $row->{'value'} : undef;
+	my $truncated = 0;
+	if (defined $value && length($value) > 8000) {
+		$value = substr($value, 0, 8000);
+		$truncated = 1;
+	}
+	$c->render(json => {
+		ok => 1, app => $app, setting => $setting,
+		value => $value, device => ($row ? $row->{'device'} : undef),
+		($truncated ? (truncated => 1) : ()),
+	});
+}
+
 # POST /manager/setting_deleter
 sub action_45284 {
 	my $c = shift;

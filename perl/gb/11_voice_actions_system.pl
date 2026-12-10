@@ -1003,10 +1003,8 @@ push @gb::app_actions_fallback, (
 		# validates exact shapes server-side with no confirmation; this row is
 		# the model path when the Guide is scoped to Configure, so it carries
 		# the roster in its setting prose (t/780 pins that copy to the roster)
-		# and the normal write confirm. There is no read row: no JSON route
-		# exposes subs::misc_setting's signatorial/class/all cascade (the
-		# setting_grabber route reads the class row only and the list page is
-		# HTML the executor cannot speak), so reads stay with the intent.
+		# and the normal write confirm. Rostered reads stay with the intent
+		# (validated labels); the general cascade read is setting_read below.
 		app => 'configure', do => 'set_misc_setting', kind => 'write',
 		method => 'post', route => '/manager/configure/misc_setting',
 		params => {
@@ -1054,6 +1052,81 @@ push @gb::app_actions_fallback, (
 			}
 			return $label . ' could not be set.' unless length $setting;
 			return $label . ' set to ' . (length($shown // '') ? $shown : '(blank)') . '.';
+		},
+	},
+	{
+		# Any app's setting through the cascade read route (signatorial,
+		# then class, then 'all'): the read the class-only setting_grabber
+		# route cannot give. Credential-shaped settings are refused by
+		# the route itself. Rostered Misc settings have their validated
+		# intent path in help.pl; this row is the model path for any
+		# app's panel setting.
+		app => 'configure', do => 'setting_read', kind => 'read',
+		method => 'get', route => '/manager/settings/read',
+		params => {
+			app     => 'the app the setting belongs to (required)',
+			setting => 'the setting name (required)',
+			device  => 'optional: the device row to read (computer, server, mobile, all); omitted reads this machine cascade',
+		},
+		required => {
+			app     => 'the app the setting belongs to',
+			setting => 'the setting name',
+		},
+		desc => 'read any app setting with the device cascade',
+		speech => sub {
+			my ($d, $p) = @_;
+			$d = {} unless ref $d eq 'HASH';
+			$p = {} unless ref $p eq 'HASH';
+			my $setting = length($p->{'setting'} // '') ? $p->{'setting'} : ($d->{'setting'} // '');
+			my $label = $setting;
+			$label =~ s/_/ /g;
+			$label = ucfirst $label;
+			return $label . ' could not be read.' unless length $setting;
+			my $value = $d->{'value'};
+			return $label . ' is not set.' unless defined $value && length "$value";
+			$value = substr("$value", 0, 200);
+			return $label . ' is ' . $value . '.';
+		},
+	},
+	{
+		# Any app's setting through the generic setter route (peer-gated
+		# 'settings' rung). Device is required for the same reason as
+		# set_misc_setting: an omitted device lands on the class row a
+		# signatorial row shadows. The deterministic Misc intent stays
+		# the validated path for rostered settings.
+		app => 'configure', do => 'setting_write', kind => 'write',
+		method => 'post', route => '/manager/setting_setter',
+		params => {
+			app     => 'the app the setting belongs to (required)',
+			setting => 'the setting name (required)',
+			value   => 'the value to set (required)',
+			device  => 'computer, server, mobile or all (required)',
+		},
+		required => {
+			app     => 'the app the setting belongs to',
+			setting => 'the setting name',
+			value   => 'the value to set',
+			device  => 'the machine kind (computer, server, mobile) or all',
+		},
+		confirm => 'I can set that setting. Confirm it and I will.',
+		desc => 'set any app setting by name',
+		speech => sub {
+			my ($d, $p) = @_;
+			my $row = {};
+			if (ref $d eq 'ARRAY' && @{$d}) {
+				$row = $d->[-1] if ref $d->[-1] eq 'HASH';
+			}
+			elsif (ref $d eq 'HASH') {
+				$row = $d;
+			}
+			$p = {} unless ref $p eq 'HASH';
+			my $setting = length($p->{'setting'} // '') ? $p->{'setting'} : ($row->{'setting'} // '');
+			my $value = length($p->{'value'} // '') ? $p->{'value'} : ($row->{'value'} // '');
+			my $label = $setting;
+			$label =~ s/_/ /g;
+			$label = ucfirst $label;
+			return $label . ' could not be set.' unless length $setting;
+			return $label . ' set to ' . (length($value // '') ? substr("$value", 0, 200) : '(blank)') . '.';
 		},
 	},
 	{

@@ -16,9 +16,9 @@
 #           emitted to perl/gb/app_actions.jawncode): its setting slot prose
 #           enumerates the roster, pinned below in the source, the fallback
 #           row and the fixture, so a roster setting added without the
-#           capability (or vice versa) fails here. There is no read
-#           capability: no JSON route exposes the misc_setting cascade, so
-#           reads stay with the intent (TODO below).
+#           capability (or vice versa) fails here. Rostered reads stay with
+#           the intent; the general cascade read for any app's setting is
+#           configure/setting_read over /manager/settings/read (t/781).
 
 use strict;
 use warnings;
@@ -484,23 +484,17 @@ sub act_misc {
 	like($speech && $speech->([], {}) || '', qr/could not be set/,
 		'an empty answer is spoken as a refusal, not a set');
 
-	# Reads stay with the deterministic intent: no JSON route exposes the
-	# subs::misc_setting cascade the intent reads through (signatorial, then
-	# class, then 'all'). GET /manager/setting_grabber
-	# (manager_misc13.pm action_45278) never passes a device, so it reads the
-	# class row only and misses both the signatorial writes above and the
-	# house-wide language; GET /manager/configure/misc_setting_list
-	# (manager_configure.pm action_9391) renders HTML the app-action
-	# executor refuses (Part29 app_action_execute wants JSON), and POST
-	# /manager/configure/misc_setting is a write. A JSON read route over
-	# subs::misc_setting would unblock a configure/misc_setting read row.
+	# Reads for rostered settings stay with the deterministic intent; the
+	# general cascade read (any app) landed as configure/setting_read over
+	# /manager/settings/read, closing the TODO this file carried.
 	{
-		local $TODO = 'read capability blocked: no JSON route over subs::misc_setting (see manager_misc13.pm action_45278, manager_configure.pm action_9391 in this file)';
+		my $routes = read_file(root() . '/lib/JawnOS/Routes/manager_misc13.pm');
+		like($routes, qr{/manager/settings/read}, 'the cascade read route is registered');
 		ok(scalar grep { ref $_ eq 'HASH'
 				&& ($_->{'app'} // '') eq 'configure'
-				&& ($_->{'do'} // '') eq 'misc_setting' }
+				&& ($_->{'do'} // '') eq 'setting_read' }
 			@gb::app_actions_fallback,
-			'a configure/misc_setting read capability exists');
+			'a configure/setting_read capability row exists');
 	}
 }
 

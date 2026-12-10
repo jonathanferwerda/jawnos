@@ -815,7 +815,7 @@ only on the surfaces it declares.
   program with its missing-argument and unknown-capability refusals, and the
   house macro library: instantiation through `macro_source`, the unknown
   primitive without it, and the `duplicate_macro` refusal.
-- `t/628-jawncode-golden.t` — the golden compile of all 218 registry entries,
+- `t/628-jawncode-golden.t` — the golden compile of all 220 registry entries,
   including the carried contract fields, speech presence and the real voice
   group, plus the golden policy compile of the five hand-written rows.
 - `t/629-jawncode-program-execute.t` — a program is one request with ordered

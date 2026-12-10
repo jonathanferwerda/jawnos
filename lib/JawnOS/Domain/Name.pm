@@ -979,6 +979,39 @@ sub misc_setting {
 	return undef;
 }
 
+# The value a setting reads with the misc_setting cascade (this machine's
+# signatorial row, then its device class, then the house 'all' row), for any
+# app, plus the device row it came from. An explicit device narrows the
+# cascade to that row and 'all'. Unset everywhere is undef, never a guess -
+# the JSON route and the guide's reading of settings both go through here,
+# because the plain setting_grabber route reads the class row only and so
+# misses signatorial writes and house-wide values.
+sub setting_read_cascade {
+	my ($opts) = @_;
+	$opts = {} unless ref $opts eq 'HASH';
+	my $app = $opts->{'app'};
+	my $setting = $opts->{'setting'};
+	return undef unless defined $app && length $app && defined $setting && length $setting;
+	my (@order, %seen);
+	my $push = sub { push @order, $_[0] if defined $_[0] && length $_[0] && !$seen{$_[0]}++ };
+	if (defined $opts->{'device'} && length $opts->{'device'}) {
+		$push->($opts->{'device'});
+		$push->('all') if $opts->{'device'} ne 'all';
+	}
+	else {
+		my $sig = eval { &signatorial_designer() };
+		$push->($sig);
+		$push->(&device_setter());
+		$push->('all');
+	}
+	foreach my $device (@order) {
+		my $value = eval { &setting_grabber({ app => $app, setting => $setting, device => $device }) };
+		next unless defined $value;
+		return { value => $value, device => $device } if length "$value";
+	}
+	return undef;
+}
+
 # ---- wallpaper -------------------------------------------------------------
 # The desk's wallpaper is one misc setting per device:
 #   (unset) or theme      the active theme's own wallpaper (plain when it has none)

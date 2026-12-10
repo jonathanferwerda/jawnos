@@ -623,6 +623,32 @@ sub inventory {
 	push @lines, 'CURRENT UI (generated from the code - trust this over the prose if the two disagree):';
 	push @lines, '  source files: ' . (@files ? join(', ', @files) : '(none resolved)');
 	push @lines, '  on-screen controls (from the code): ' . (@h ? join(', ', @h) : '(none found)');
+	# The settings this app's panels write, named in its own templates: the
+	# roster the guide can read and set without opening the panel (the
+	# setting_read/setting_write capabilities and the Misc intent).
+	my %setting_seen;
+	my @setting_files = @files;
+	if (defined $t->{'app'} && length $t->{'app'}) {
+		# A panel app keeps its sections in its own template directory
+		# (Configure's live in templates/configure/), outside the topic's
+		# resolved page files; its settings are part of its inventory too.
+		push @setting_files, grep { -f $_ } glob('templates/' . $t->{'app'} . '/*.html.ep');
+	}
+	foreach my $file (@setting_files) {
+		next unless -e $file;
+		open my $fh, '<', $file or next;
+		local $/;
+		my $body = <$fh>;
+		close $fh;
+		next unless defined $body;
+		$setting_seen{$1} = 1 while $body =~ /setting="([^"]+)"/g;
+	}
+	my @settings = sort keys %setting_seen;
+	if (@settings) {
+		push @lines, '  settings (from the code): '
+			. join(', ', @settings[0 .. ($#settings > 39 ? 39 : $#settings)])
+			. (@settings > 40 ? ' (and ' . (@settings - 40) . ' more)' : '');
+	}
 	push @lines, '  hand-written entry last vetted: ' . ($v || 'never') . '.';
 	return join "\n", @lines;
 }

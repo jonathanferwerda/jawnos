@@ -40,6 +40,7 @@ sub routes {
 	[45150, 'get', '/manager/health/page', 'action_45150'],
 	[45199, 'post', '/manager/setting_setter', 'action_45199'],
 	[45278, 'get', '/manager/setting_grabber', 'action_45278'],
+	[1268, 'get', '/manager/settings/read', 'action_1268'],
 	[45284, 'post', '/manager/setting_deleter', 'action_45284'],
 	[45290, 'get', '/manager/settings_grabber', 'action_45290'],
 	[45301, 'get', '/manager/shell/rooms', 'action_45301'],
