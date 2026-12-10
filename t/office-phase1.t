@@ -223,6 +223,7 @@ like( $template, qr/id="office_print"/, 'the ribbon has a Print button' );
 like( $template, qr/office_context_menu/, 'the shared submenu context menu chrome is styled' );
 like( $template, qr/\@media \(max-width: 760px\)/, 'the window has a narrow/phone layout' );
 like( $template, qr/office_ribbon \{ flex-wrap: nowrap/, 'the ribbon scrolls sideways on a narrow window instead of wrapping' );
+like( $template, qr/office_slides_rail \{ flex: 0 0 auto; flex-direction: row/, 'the slide rail becomes a horizontal strip on a narrow window' );
 
 # --- the client draws locally, with no write path ---------------------------
 my $js = js_source('public/js/manager/office.js');

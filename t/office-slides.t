@@ -88,6 +88,7 @@ var varCanonical = ctx.officeVarCanonical;
 var chartSetXValue = ctx.officeSlidesChartSetXValue;
 var duplicateSlide = ctx.officeSlidesDuplicateSlide;
 var moveShape = ctx.officeSlidesMoveShape;
+var findShapeDeep = ctx.officeSlidesFindShapeDeep;
 
 var fail = 0;
 function ok(cond, label) { console.log((cond ? 'ok   ' : 'FAIL ') + label); if (!cond) fail++; }
@@ -288,6 +289,22 @@ eq(grp.type, 'group', 'a group survives sanitize');
 eq(grp.children[0].chart, 'bar', 'group children are cleaned like top-level shapes');
 eq(grp.children[0].series[0].values[0], 0, 'including chart value repair');
 eq(grp.children[1].text, 'kid', 'and plain text children');
+
+// grouped children move and delete individually (pos is group-relative)
+var gm = { schema: 1, slides: [ { id: 's1', layout: 'title-body', shapes: [
+	{ id: 'g1', type: 'group', children: [
+		{ id: 'k1', type: 'text', text: 'kid' },
+		{ id: 'k2', type: 'chart', chart: 'bar', title: '', categories: [ 'A' ], series: [ { name: 'S', values: [ 3 ] } ] } ] } ] } ] };
+var kid = findShapeDeep(gm.slides[0], 'k2');
+ok(kid && kid.type === 'chart', 'deep find reaches a grouped chart');
+var kidPos = setShapePos(gm, 0, 'k1', { x: 0.3, y: 0.4, w: 0.5, h: 0.3 });
+eq(kidPos.x, 0.3, 'a grouped child takes its own pos');
+eq(findShapeDeep(gm.slides[0], 'k1').pos.y, 0.4, 'and it sticks on the child');
+eq(chartSetValue(gm, 0, 'k2', 0, 0, 9), true, 'a grouped chart value edits through the deep find');
+eq(findShapeDeep(gm.slides[0], 'k2').series[0].values[0], 9, 'and lands in the model');
+eq(deleteShape(gm, 0, 'k1'), true, 'a grouped child deletes individually');
+eq(findShapeDeep(gm.slides[0], 'k1'), null, 'and is gone');
+eq(gm.slides[0].shapes[0].children.length, 1, 'while its sibling stays');
 
 console.log(fail ? ('FAILURES ' + fail) : 'ALL OK');
 process.exit(fail ? 1 : 0);

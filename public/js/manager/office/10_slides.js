@@ -270,6 +270,41 @@ function officeSlidesFindShape(slide, shapeId) {
 	return null;
 }
 
+// Group children live one level down: find a shape anywhere in the slide
+// (its pos fractions are relative to its container — the group for a child).
+function officeSlidesFindShapeDeep(slide, shapeId) {
+	if (!slide) { return null; }
+	var direct = officeSlidesFindShape(slide, shapeId);
+	if (direct) { return direct; }
+	var search = function(list) {
+		var shapes = Array.isArray(list) ? list : [];
+		for (var i = 0; i < shapes.length; i++) {
+			var shape = shapes[i];
+			if (!shape || typeof shape !== 'object') { continue; }
+			if (String(shape.id) === String(shapeId)) { return shape; }
+			if (shape.type === 'group') {
+				var hit = search(shape.children);
+				if (hit) { return hit; }
+			}
+		}
+		return null;
+	};
+	return search(slide.shapes);
+}
+
+function officeSlidesCollectCharts(slide) {
+	var out = [];
+	var walk = function(list) {
+		(list || []).forEach(function(shape) {
+			if (!shape || typeof shape !== 'object') { return; }
+			if (shape.type === 'chart') { out.push(shape); }
+			if (shape.type === 'group') { walk(shape.children); }
+		});
+	};
+	if (slide) { walk(slide.shapes); }
+	return out;
+}
+
 function officeSlidesSetShapeText(model, slideIndex, shapeId, text) {
 	if (!model || !Array.isArray(model.slides)) { return false; }
 	var slide = model.slides[Math.floor(Number(slideIndex))];
@@ -348,13 +383,20 @@ function officeSlidesDeleteShape(model, slideIndex, shapeId) {
 	if (!model || !Array.isArray(model.slides)) { return false; }
 	var slide = model.slides[Math.floor(Number(slideIndex))];
 	if (!slide || !Array.isArray(slide.shapes)) { return false; }
-	for (var i = 0; i < slide.shapes.length; i++) {
-		if (slide.shapes[i] && String(slide.shapes[i].id) === String(shapeId)) {
-			slide.shapes.splice(i, 1);
-			return true;
+	var removeFrom = function(list) {
+		if (!Array.isArray(list)) { return false; }
+		for (var i = 0; i < list.length; i++) {
+			if (list[i] && String(list[i].id) === String(shapeId)) {
+				list.splice(i, 1);
+				return true;
+			}
 		}
-	}
-	return false;
+		for (var j = 0; j < list.length; j++) {
+			if (list[j] && list[j].type === 'group' && removeFrom(list[j].children)) { return true; }
+		}
+		return false;
+	};
+	return removeFrom(slide.shapes);
 }
 
 function officeSlidesChartMax(shape) {
@@ -434,7 +476,7 @@ function officeSlidesShapeBox(slide, shape) {
 function officeSlidesSetShapePos(model, slideIndex, shapeId, pos) {
 	if (!model || !Array.isArray(model.slides)) { return null; }
 	var slide = model.slides[Math.floor(Number(slideIndex))];
-	var shape = slide ? officeSlidesFindShape(slide, shapeId) : null;
+	var shape = slide ? officeSlidesFindShapeDeep(slide, shapeId) : null;
 	var clamped = shape ? officeSlidesClampPos(pos) : null;
 	if (!shape || !clamped) { return null; }
 	shape.pos = clamped;
@@ -458,7 +500,7 @@ function officeSlidesApplyBox(holder, box) {
 function officeSlidesFindChart(model, slideIndex, shapeId) {
 	if (!model || !Array.isArray(model.slides)) { return null; }
 	var slide = model.slides[Math.floor(Number(slideIndex))];
-	var shape = slide ? officeSlidesFindShape(slide, shapeId) : null;
+	var shape = slide ? officeSlidesFindShapeDeep(slide, shapeId) : null;
 	return (shape && shape.type === 'chart') ? shape : null;
 }
 
@@ -936,7 +978,7 @@ function officeSlidesSvgEl(tag, attrs) {
 // Dropping a shape that had no explicit pos re-renders, because its siblings
 // regain the band space it leaves; dropping an already-positioned shape
 // just marks dirty (the live styles already show the new box).
-function officeSlidesAttachShapeHandles(holder, shape) {
+function officeSlidesAttachShapeHandles(holder, shape, slideForBox) {
 	var makeButton = function(cls, label) {
 		var btn = document.createElement('button');
 		btn.type = 'button';
@@ -956,11 +998,14 @@ function officeSlidesAttachShapeHandles(holder, shape) {
 		ev.stopPropagation();
 		var state = officeSlidesEdit;
 		if (!state) { return; }
-		var slide = state.model.slides[state.activeSlide];
+		var slide = slideForBox || state.model.slides[state.activeSlide];
 		if (!slide) { return; }
 		var canvasEl = holder.closest ? holder.closest('.office_slide_canvas') : null;
 		if (!canvasEl) { return; }
-		var rect = canvasEl.getBoundingClientRect();
+		// Deltas are fractions of the drag plane: the canvas for a top-level
+		// shape, the group holder for a grouped child (its offsetParent).
+		var planeEl = (holder.offsetParent && canvasEl.contains(holder.offsetParent)) ? holder.offsetParent : canvasEl;
+		var rect = planeEl.getBoundingClientRect();
 		if (!rect.width || !rect.height) { return; }
 		var startBox = officeSlidesShapeBox(slide, shape);
 		var hadPos = !!shape.pos;
@@ -1000,7 +1045,7 @@ function officeSlidesAttachShapeHandles(holder, shape) {
 	resizeBtn.addEventListener('pointerdown', function(e) { startDrag(e, 'resize'); });
 }
 
-function officeSlidesRenderChart(shape, editable, box) {
+function officeSlidesRenderChart(shape, editable, box, slide) {
 	var holder = document.createElement('div');
 	holder.className = 'office_slide_shape office_slide_chart_shape';
 	holder.setAttribute('data-shape-id', String(shape.id));
@@ -1133,7 +1178,7 @@ function officeSlidesRenderChart(shape, editable, box) {
 		});
 		holder.appendChild(legend);
 		holder.appendChild(officeSlidesDeleteShapeButton(shape));
-		officeSlidesAttachShapeHandles(holder, shape);
+		officeSlidesAttachShapeHandles(holder, shape, slide);
 	}
 	return holder;
 }
@@ -1144,7 +1189,7 @@ function officeSlidesRenderChart(shape, editable, box) {
 // redraw the chart; names and categories write the model as they are typed.
 function officeSlidesRenderChartEditors(stageWrap, slide) {
 	var shapes = (slide && Array.isArray(slide.shapes)) ? slide.shapes : [];
-	shapes.filter(function(s) { return s && s.type === 'chart'; }).forEach(function(shape) {
+	officeSlidesCollectCharts(slide).forEach(function(shape) {
 		var panel = document.createElement('div');
 		panel.className = 'office_slides_chart_editor';
 		panel.setAttribute('data-shape-id', String(shape.id));
@@ -1303,7 +1348,7 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 				para.textContent = officeSlidesResolve(shape.text || '');
 				holder.appendChild(para);
 			}
-			if (editable) { officeSlidesAttachShapeHandles(holder, shape); }
+			if (editable) { officeSlidesAttachShapeHandles(holder, shape, slide); }
 			parentEl.appendChild(holder);
 		}
 		else if (shape.type === 'image') {
@@ -1322,7 +1367,7 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 			}
 			if (editable) {
 				figure.appendChild(officeSlidesDeleteShapeButton(shape));
-				officeSlidesAttachShapeHandles(figure, shape);
+				officeSlidesAttachShapeHandles(figure, shape, slide);
 			}
 			parentEl.appendChild(figure);
 		}
@@ -1358,7 +1403,7 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 			tableHolder.appendChild(table);
 			if (editable) {
 				tableHolder.appendChild(officeSlidesDeleteShapeButton(shape));
-				officeSlidesAttachShapeHandles(tableHolder, shape);
+				officeSlidesAttachShapeHandles(tableHolder, shape, slide);
 			}
 			parentEl.appendChild(tableHolder);
 		}
@@ -1375,12 +1420,12 @@ function officeSlidesAppendShape(parentEl, slide, shape, editable) {
 		});
 		if (editable) {
 			groupHolder.appendChild(officeSlidesDeleteShapeButton(shape));
-			officeSlidesAttachShapeHandles(groupHolder, shape);
+			officeSlidesAttachShapeHandles(groupHolder, shape, slide);
 		}
 		parentEl.appendChild(groupHolder);
 	}
 	else if (shape.type === 'chart') {
-			parentEl.appendChild(officeSlidesRenderChart(shape, editable, officeSlidesShapeBox(slide, shape)));
+			parentEl.appendChild(officeSlidesRenderChart(shape, editable, officeSlidesShapeBox(slide, shape), slide));
 		}
 }
 

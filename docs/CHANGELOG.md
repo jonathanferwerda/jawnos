@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5100 - office: grouped shapes drag individually, and the slide rail becomes a strip on phones
 - v0.1.5099 - thejawn slice 10: edge-aware bubble input, double-click talks, breath-proof voice retrieval
 - v0.1.5098 - stage: Capture mixer snapshots the standing mix into a scene
 - v0.1.5097 - guide: a general settings read for every app, and the cascade behind it

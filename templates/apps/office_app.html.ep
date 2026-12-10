@@ -281,8 +281,10 @@
 		#office .office_ribbon button { flex: 0 0 auto; font-size: 0; padding: 7px 9px; }
 		#office .office_ribbon_icon { margin-right: 0; height: 18px; width: 18px; }
 		#office select.office_saved_open { flex: 0 0 auto; max-width: 36vw; }
-		#office .office_slides_body { padding: 6px; gap: 6px; }
-		#office .office_slides_rail { flex-basis: 104px; }
+		#office .office_slides_body { padding: 6px; gap: 6px; flex-direction: column; }
+		#office .office_slides_rail { flex: 0 0 auto; flex-direction: row; overflow-x: auto; overflow-y: hidden; width: 100%; }
+		#office .office_slides_thumb { flex: 0 0 auto; max-width: 150px; }
+		#office .office_slides_stage_wrap { width: 100%; }
 		#office .office_slides_chart_editor { overflow-x: auto; }
 		#office .office_grid_col_handle { width: 16px; }
 		#office .office_slides_delete_shape, #office .office_slides_move_handle, #office .office_slides_resize_handle { padding: 4px 8px; }

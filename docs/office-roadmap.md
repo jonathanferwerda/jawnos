@@ -781,7 +781,10 @@ shapes import/export/render/PDF recursively (children keep relative positions; o
 itself drags in v1). Print arrived on every surface: a ribbon Print button plus per-surface
 toolbar buttons, printing through a throwaway iframe (Writer page clone with inlined typography,
 slide canvas snapshots, sheet used-range table with merge spans). On phones the chart-data panel
-spans the stage width and drag handles grow touch padding under 760px.
+spans the stage width and drag handles grow touch padding under 760px. Group children now
+drag and resize individually (deltas measured against the group holder, positions stored
+group-relative; the chart-data panel and delete also reach grouped shapes), and under 760px
+the slide rail becomes a horizontal strip along the top with the canvas full-width below it.
 
 **Done when:** a `.pptx` fixture round-trips under the contract; a PDF pages offline on desktop and
 phone; a marked-up PDF saves a second copy with the marks and form values, and the original is
