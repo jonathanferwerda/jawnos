@@ -919,6 +919,29 @@ sub remote_relay_routes {
 		my $url = $scheme . '://' . $hostname . ':' . $port;
 		push @routes, $url unless $seen{$url}++;
 	}
+	# The peer listener (main port + 6) is where the house-CA leaf lives. The
+	# public manager port carries the wildcard certificate, which cannot name a
+	# literal address, so a relay agent that verifies against the house CA failed
+	# every route above and the change never reached the peer: the hub's manager
+	# is named by its public host on the working port (hub.example:45545), and a
+	# relay verifying that against the house CA answered "certificate verify
+	# failed" on every pass (the hub, 2026-12-10). The listener's own leaf names
+	# the machine's literal addresses, so dialling the first reachable literal on
+	# that port (the tailnet, which the probe picked above) verifies. A peer with
+	# no listener fails this route harmlessly and the loop moves on, so it is
+	# appended last and only when the row carries a literal address at all.
+	my $listener_host = '';
+	foreach my $candidate ( @{$candidates} ) {
+		next unless ref $candidate eq 'HASH';
+		my $h = $candidate->{'host'} // '';
+		next unless $h =~ /^\d{1,3}(?:\.\d{1,3}){3}$/ && $h !~ /^127\./;
+		$listener_host = $h;
+		last;
+	}
+	if (length $listener_host) {
+		my $listener = 'https://' . $listener_host . ':' . &peer_port_for($rm);
+		push @routes, $listener unless $seen{$listener}++;
+	}
 	return @routes;
 }
 

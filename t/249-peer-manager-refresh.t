@@ -97,6 +97,8 @@ is($live, 'https://100.64.0.3:45545',
 		'and the tailnet is a fallback when it does not answer');
 	ok(scalar(grep { $_ eq 'https://laptop:45545' } @routes),
 		'and the peer hostname is a fallback too');
+	ok(scalar(grep { $_ eq 'https://100.64.0.3:45551' } @routes),
+		'and the peer listener (working port + 6) is offered, where the house-CA leaf lives');
 });
 
 # A tunnel row's loopback is only the fallback: the tailnet is first class and

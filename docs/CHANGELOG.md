@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5186 - relay: offer the peer listener port so the house-CA leaf can verify
 - v0.1.5185 - thejawn: a clear manual drop holds until it is covered
 - v0.1.5184 - thejawn: count only a clear drop as a usual spot
 - v0.1.5183 - clothesline: a future appointment is not the step in hand
