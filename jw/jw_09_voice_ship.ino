@@ -117,10 +117,36 @@ static void say_label_show(const String &t) {
 
 static volatile bool voiceAckPlaying = false;
 
+// Lazily create the shared speaker mutex (jw_01_globals) and take it. A null
+// return means the mutex could not be made: the caller skips its sound rather
+// than risk a second opener on the I2S device.
+static bool voice_speaker_take(uint32_t wait_ticks) {
+  static portMUX_TYPE mux = portMUX_INITIALIZER_UNLOCKED;
+  if (!voice_speaker_mutex) {
+    portENTER_CRITICAL(&mux);
+    if (!voice_speaker_mutex) { voice_speaker_mutex = xSemaphoreCreateMutex(); }
+    portEXIT_CRITICAL(&mux);
+  }
+  if (!voice_speaker_mutex) { return false; }
+  return xSemaphoreTake(voice_speaker_mutex, pdMS_TO_TICKS(wait_ticks)) == pdTRUE;
+}
+static void voice_speaker_release() {
+  if (voice_speaker_mutex) { xSemaphoreGive(voice_speaker_mutex); }
+}
+
 static void voice_ack_task(void *pv) {
   bool wake = (bool)(uintptr_t)pv;
+  // Serialize with the reply playback (SayTask, jw_10): both open the same I2S
+  // speaker, and an interruption puts them head to head. A chime is short and
+  // disposable - if the speaker is busy, drop it rather than open a second time.
+  if (!voice_speaker_take(300)) {
+    voiceAckPlaying = false;
+    vTaskDelete(NULL);
+    return;
+  }
   AudioOutputIf *codec = watch.getAudioOutput();
   if (!codec || !codec->open(16, 1, VOICE_ACK_RATE)) {
+    voice_speaker_release();
     voiceAckPlaying = false;
     vTaskDelete(NULL);
     return;
@@ -157,6 +183,7 @@ static void voice_ack_task(void *pv) {
     done += n;
   }
   codec->close();
+  voice_speaker_release();
   voiceAckPlaying = false;
   vTaskDelete(NULL);
 }
@@ -267,6 +294,20 @@ static void voiceListenTask(void *pv) {
       voice_dc_block(s, n);
       // the neural model reads the frame as speech (VAD) or the wake phrase
       bool speech = voice_active_frame(s, n);
+      // The watch's own chime is on the speaker while the PDM microphone keeps
+      // reading (see the ack chime above). That loud, ~65-95 ms tone clears the
+      // onset gate as surely as a word does: left ungated it re-arms a capture, the
+      // new capture chimes again, and the loop chimes the speaker into a burst of
+      // phantom "speech" captures - the "prompt sound several times, then reboot"
+      // report. So while a chime plays, a frame from the not-yet-recording listener
+      // is neither speech nor room: drop the onset run, skip the ambient update,
+      // and carry on. An in-flight capture (recording) never reaches here - its own
+      // opening chime must not truncate the command - so this gate is only about
+      // what a listening (not recording) pass hears from its own speaker.
+      if (!recording && voiceAckPlaying) {
+        speech_run = 0;
+        continue;
+      }
       // the frame's own level, taken once: the room estimate, the [vdbg] line and
       // the end-of-speech floor all read this same figure. The sum is 64-bit: a
       // 480-sample frame of loud speech squares past what int32 holds.
@@ -277,7 +318,7 @@ static void voiceListenTask(void *pv) {
       // is what 'auto' stands on. A quieter frame is the room and is taken at once;
       // a louder one is climbed towards at a capped pace, so a voice or a running
       // tap cannot be mistaken for the room it is measured against.
-      if (!recording) {
+      if (!recording && !voiceAckPlaying) {
         if (!voice_ambient_rms || rms <= voice_ambient_rms) { voice_ambient_rms = rms; }
         else {
           uint32_t step = (rms - voice_ambient_rms) / 8;

@@ -217,6 +217,14 @@ static volatile long voice_acked_ts = -1;
 // fully out before resetting the buffer for the new reply.
 static volatile uint32_t say_stream_gen = 0;
 static volatile bool say_playback_active = false;
+// One owner of the watch's I2S speaker at a time. The ack chime (AckTask, jw_09)
+// and the reply playback (SayTask, jw_10) each open, write and close the same
+// AudioOutputIf, and nothing in that lib is known to admit a second opener: a
+// chime firing as a reply arrives (exactly the interruption path the generation
+// above handles for the stream) put two tasks in open() at once. Taking this
+// mutex around the whole open..close keeps them serial; a task that cannot get
+// it within its short try simply skips its sound rather than racing.
+static SemaphoreHandle_t voice_speaker_mutex = nullptr;
 // The one clip file the capture writes and the server's ack deletes.
 static String VOICE_WAV_PATH = "/voice.wav";
 // The same clip compacted to an IMA ADPCM WAV (~4:1) before it ships: the BLE

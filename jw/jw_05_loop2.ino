@@ -464,16 +464,24 @@ void loop2(void * pvParameters) {
                 // A new reply supersedes one already playing: bump the
                 // generation so the playback task stops at its next poll
                 // (it polls every 20-50 ms and between codec writes), then
-                // wait -- bounded -- for it to close the codec and clear
+                // wait -- briefly -- for it to close the codec and clear
                 // say_playback_active before the buffer is reset for this
                 // reply. Resetting under it (the old behaviour) starved the
                 // old task for up to 6 s and the starter then marked this
                 // stream dead, dropping the new reply entirely.
+                //
+                // The wait is a few tens of milliseconds in the common case (the
+                // task checks the generation every poll), so 500 ms is ample and,
+                // unlike the old 2000 ms, keeps core 0's BLE path moving: several
+                // phantom replies in a row used to stall loop2 for 2 s each. The
+                // WDT is fed inside the wait, so a wedged codec cannot panic the
+                // chip here -- the drop below is the escape.
                 say_stream_gen++;
                 bool say_drop_new = false;
                 if (say_playback_active) {
                   uint32_t w0 = millis();
-                  while (say_playback_active && millis() - w0 < 2000) {
+                  while (say_playback_active && millis() - w0 < 500) {
+                    esp_task_wdt_reset();
                     vTaskDelay(pdMS_TO_TICKS(10));
                   }
                   if (say_playback_active) {

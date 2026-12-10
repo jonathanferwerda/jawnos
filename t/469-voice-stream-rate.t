@@ -212,4 +212,29 @@ my $loop2 = read_file('jw/jw_05_loop2.ino');
 like($loop2, qr/static uint8_t say_dec\[768\];/, 'reply parts decode into a static buffer');
 like($loop2, qr/\[say\] part %d took %u ms/, 'a slow part is timed for the serial log');
 
+# ------------------------------------------------ the listener never hears its chime
+# The watch's own ack chime plays on the speaker while the PDM microphone keeps
+# reading. Left ungated, that loud tone re-arms a capture, which chimes again -
+# the "prompt sound several times, then reboot" report. So a listening (not
+# recording) pass drops the onset run and skips the ambient update while a
+# chime plays. The speaker is also serialized: the ack chime and the reply
+# playback each open the same I2S device, and an interruption can put them head
+# to head, so both take one mutex around open..close.
+like($ship, qr/if \(!recording && voiceAckPlaying\) \{\s*speech_run = 0;\s*continue;/,
+	'a listening pass drops the onset while its own chime plays');
+like($ship, qr/if \(!recording && !voiceAckPlaying\) \{\s*if \(!voice_ambient_rms/,
+	'and does not learn the room from the chime');
+like($ship, qr/voice_speaker_take\(300\)/, 'the ack chime takes the shared speaker mutex');
+like($ship, qr/voice_speaker_release\(\);\s*voiceAckPlaying = false;/, 'and releases it before clearing the flag');
+like($play, qr/voice_speaker_take\(1000\)/, 'the reply playback takes the same speaker mutex');
+like($play, qr/codec->close\(\);\s*voice_speaker_release\(\);/, 'and releases it right after the codec closes');
+like($globals, qr/static SemaphoreHandle_t voice_speaker_mutex/, 'one speaker mutex is shared from the globals');
+
+# The seq-0 interruption wait runs on core 0 (loop2); it stays short and feeds
+# the WDT so several superseded replies cannot stall the BLE path for seconds.
+like($loop2, qr/while \(say_playback_active && millis\(\) - w0 < 500\) \{\s*esp_task_wdt_reset\(\);/,
+	'the interruption wait is short and feeds the watchdog');
+unlike($loop2, qr/while \(say_playback_active && millis\(\) - w0 < 2000\)/,
+	'and no longer blocks core 0 for two seconds');
+
  done_testing();

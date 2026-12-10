@@ -64,8 +64,14 @@ void say_playback_task(void *pvParameters) {
   }
   AudioOutputIf *codec = watch.getAudioOutput();
   uint32_t rate = say_stream_rate;
-  if (!codec || !codec->open(16, 1, rate)) {
+  // One owner of the I2S speaker at a time: the ack chime (AckTask, jw_09) opens
+  // the same device, and an interruption can put them head to head. Wait a little
+  // longer than the chime's ~300 ms budget - a spoken reply matters more than a
+  // chime - then open. If even that fails, treat it as the open failure below.
+  bool have_speaker = voice_speaker_take(1000);
+  if (!have_speaker || !codec || !codec->open(16, 1, rate)) {
     Serial.println("[say] codec open failed");
+    if (have_speaker) { voice_speaker_release(); }
     if (say_stream_gen == my_gen) {
       if (say_stream) { xStreamBufferReset(say_stream); }
       say_stream_dead = true;
@@ -74,6 +80,7 @@ void say_playback_task(void *pvParameters) {
     isPlaying = false;
     say_playback_active = false;
     vTaskDelete(NULL);
+    return;
   }
   codec->setVolume(volumeLevel);
   Serial.printf("[say] playing at %u Hz\n", (unsigned)rate);
@@ -130,6 +137,7 @@ void say_playback_task(void *pvParameters) {
     bytes += n;
   }
   codec->close();
+  voice_speaker_release();
   uint32_t spent = millis() - started;
   Serial.printf("[say] played %u bytes in %u ms%s (preload %u, first %u ms, underruns %u, max write %u ms)\n",
                 (unsigned)bytes, (unsigned)spent, starved ? " (starved)" : (interrupted ? " (interrupted)" : ""),
