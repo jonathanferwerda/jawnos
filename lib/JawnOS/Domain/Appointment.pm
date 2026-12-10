@@ -2186,6 +2186,11 @@ sub clothesline_routine_scan {
 		my $app = $r->{'app'};
 		my $ms = $r->{'timestamp'};
 		next unless defined $app && length $app && defined $ms && $ms =~ /^\d+(?:\.\d+)?$/ && $ms > 0;
+		# An appointment still in the future has not happened. A call scheduled for
+		# later today is not the step in hand, and it must not become the latest
+		# thing the day saw - that left the routine "not under way" and the head
+		# frozen on the morning all afternoon.
+		next if $ms > $now;
 		# A step the person started or stopped themselves is the routine's own: a
 		# press on the rail or a tag, even when it is a child of a session they
 		# pressed (the banana taken with lunch). A default option, a task's

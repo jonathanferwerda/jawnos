@@ -30,7 +30,8 @@
 #            pills happen, with the habits the one learned day missed put back
 #            by their hour, a typed find box and a routine picker to add a pill,
 #            Reset to learned to put the day back, and the near two months read
-#            once for all seven.
+#            once for all seven. An appointment still in the future is not a
+#            step the day has taken.
 
 use strict;
 use warnings;
@@ -527,6 +528,22 @@ my $forgot_scan = subs::clothesline_routine_scan(
 	JawnOSTest::ts(2026, 11, 16, 20, 0), window_days => 60, session_days => 14);
 ok(!exists $forgot_scan->{'running'}{'wake_up'},
 	'a session left open past the routine pause is not the step in hand');
+
+# --- an appointment still in the future is not a step taken ------------------
+# A call scheduled for later today has not happened. Counting it as the latest
+# thing the day saw made the routine "not under way" and left the line frozen on
+# the morning routine all afternoon.
+my $call_at = JawnOSTest::ts(2026, 11, 5, 15, 0);
+my $now_after_wake = JawnOSTest::ts(2026, 11, 5, 7, 40);
+my @scheduled = @woken;
+push @scheduled, { app => 'call_brian', type => 'start', timestamp => $call_at, source_uuid => '' };
+my $sched_scan = subs::clothesline_routine_scan(\@scheduled, $now_after_wake,
+	window_days => 60, session_days => 14);
+ok($sched_scan->{'current'}{'active'}, 'a scheduled start later today does not stop the day');
+is_deeply([ sort keys %{ $sched_scan->{'done'} } ], ['step1'],
+	'and the steps already taken stay finished');
+ok(!$sched_scan->{'last'} || $sched_scan->{'last'}{'ms'} <= $now_after_wake,
+	'and the latest thing the day saw is not in the future');
 
 # --- only an own registration wears in the tail -----------------------------
 my @one_am = (0, 0, 1, 16, 'Nov', 2026, 'Mon', 319, 0);
