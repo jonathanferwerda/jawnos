@@ -2907,7 +2907,51 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 }
 .handbook_today_caption { font-size: 12px; opacity: .7; margin-bottom: 6px; }
 .handbook_today_due { font-size: 13px; margin: 6px 0; }
-.handbook_today_journal p { margin: 0 0 8px; line-height: 1.45; }
+.handbook_today_summary { margin-bottom: 12px; }
+.handbook_today_story { margin: 0; font-size: 15px; line-height: 1.55; }
+.handbook_today_chips {
+	list-style: none;
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin: 10px 0 0;
+	padding: 0;
+}
+.handbook_today_chip_stat {
+	padding: 3px 10px;
+	border: 1px solid var(--line);
+	border-radius: 999px;
+	background: var(--window, var(--panel));
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+}
+.handbook_today_detail { margin-top: 10px; }
+.handbook_today_detail > summary {
+	cursor: var(--jawnos-cursor-pointer, pointer);
+	padding: 4px 0;
+	font-size: 12px;
+	font-weight: 600;
+	letter-spacing: .04em;
+	text-transform: uppercase;
+	opacity: .85;
+}
+.handbook_today_detail > summary.handbook_today_section_summary {
+	font-size: 16px;
+	letter-spacing: 0;
+	text-transform: none;
+	opacity: 1;
+}
+.handbook_today_detail_count {
+	margin-left: 8px;
+	font-size: 12px;
+	font-weight: normal;
+	letter-spacing: 0;
+	text-transform: none;
+	opacity: .65;
+	font-variant-numeric: tabular-nums;
+}
+.handbook_today_detail .handbook_today_list,
+.handbook_today_detail .handbook_today_timeline { margin-top: 6px; }
 .handbook_today_list {
 	list-style: none;
 	margin: 0;
@@ -3084,6 +3128,8 @@ html.jawnos_webview #start_menu #admin_console_toggle {
 	.handbook_today_money { order: 1; }
 	.handbook_today_devices { order: 2; }
 	.handbook_today_life { order: 3; }
+	.handbook_today_measures_card { order: 3; }
+	.handbook_today_journal_card { order: 3; }
 	.handbook_today_projects { order: 4; }
 	.handbook_today_people { order: 5; }
 	.handbook_today_big { font-size: 28px; }

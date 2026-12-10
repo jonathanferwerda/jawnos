@@ -420,6 +420,14 @@ sub handbook_today {
 	else {
 		push @journal, $is_future ? &subs::ui('Nothing is planned for this day yet.') : &subs::ui('Nothing was recorded on this day.');
 	}
+	# what filled the day, named once: the app with the most records on the
+	# timeline (money and measures have their own lines below)
+	my %app_count;
+	foreach my $appt ( @timeline ) { $app_count{$appt->{'app'}}++ if length($appt->{'app'} || ''); }
+	my ($top_app) = sort { ($app_count{$b} || 0) <=> ($app_count{$a} || 0) || $a cmp $b } keys %app_count;
+	if ($top_app && ($app_count{$top_app} || 0) >= 2) {
+		push @journal, sprintf(&subs::ui('The busiest part of the day was %s.'), &subs::format_name($top_app));
+	}
 	if ($money->{'spent'} || $money->{'income'}) {
 		push @journal, sprintf(&subs::ui('%s went out and %s came in.'), &subs::price_formatter($money->{'spent'}), &subs::price_formatter($money->{'income'}));
 	}
@@ -441,8 +449,11 @@ sub handbook_today {
 		push @journal, sprintf(&subs::ui('Your latest %s is %s%s.'),
 			$measure->{'label'}, $measure->{'value'}, $measure->{'unit'} ? ' ' . $measure->{'unit'} : '');
 	}
-	if (scalar @{$journal}) {
-		push @journal, &subs::ui('Something was written in the journal on this day.');
+	if (scalar @{$journal} == 1) {
+		push @journal, &subs::ui('A journal entry was written on this day.');
+	}
+	elsif (scalar @{$journal} > 1) {
+		push @journal, sprintf(&subs::ui('%s journal entries were written on this day.'), scalar @{$journal});
 	}
 	if ($projects_active) {
 		my $touched = grep { ($_->{'count'} || 0) > 0 } @projects;

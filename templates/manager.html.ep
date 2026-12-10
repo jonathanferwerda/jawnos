@@ -174,7 +174,7 @@
 		background: var(--panel);
 		color: var(--ink);
 		box-shadow: 0 6px 18px rgba(0,0,0,.3);
-		cursor: default;
+		cursor: var(--jawnos-cursor-default, default);
 	}
 	#thejawn_companion .thejawn_bubble[hidden] { display: none; }
 	#thejawn_companion .thejawn_bubble::after {
