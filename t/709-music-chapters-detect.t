@@ -1,9 +1,10 @@
 # tests-for: lib/JawnOS/Domain/Chapter.pm lib/JawnOS/Domain/Intro.pm perl/Music/07_song_maker.pl perl/Music/08_music_routes.pl public/js/music.js templates/apps/music/configuration.html.ep templates/apps/music/music.html.ep scripts/intro_detect_runner.pl lib/JawnOS/Domain/Loader.pm perl/help/topics_apps.pl
 # covers:    chapters found from a video's subtitles and folded into the
 #            intro/credits scan. A quiet long enough between two subtitle lines
-#            marks a scene turn; boundaries aim for one every five minutes,
-#            never land mid-sentence, and the first real line of each chapter
-#            names it. The list is stored under the portable per-file keys as
+#            marks a candidate scene turn; a short look at the picture moves the
+#            cut to a fade to black when there is one. Boundaries aim for one
+#            every five minutes, never land mid-sentence, and the first real
+#            line of each chapter names it. The list is stored under the portable per-file keys as
 #            [start, end, title] and read back in the probe chapter's shape.
 #            Also pins: a file with its own probe chapters is left alone, the
 #            `chapter_detect` setting turns the pass off, the playing file is
@@ -80,6 +81,66 @@ for my $i (0 .. 400) {
 }
 my $dense = subs::music_chapters_from_cues(\@dense, 1205);
 cmp_ok(scalar @{$dense}, '>=', 3, 'continuous dialogue still gets chapters');
+
+# The scene-cut look: the detector can move a boundary to a fade to black, and
+# it is the caller's callback (which owns the video) that moves it.
+{
+	my $base = subs::music_chapters_from_cues(\@cues, 1250);
+	my $calls = 0;
+	my $moved = subs::music_chapters_from_cues(\@cues, 1250, sub {
+		my ($at) = @_;
+		$calls++;
+		return $at + 5;
+	});
+	cmp_ok($calls, '>=', 2, 'the detector asks the look for each boundary');
+	is(scalar @{$moved}, scalar @{$base}, 'the look keeps the chapter count');
+	my $shifted = 0;
+	for my $i (1 .. $#{$base}) {
+		$shifted++ if abs($moved->[$i]->{'start_time'} - ($base->[$i]->{'start_time'} + 5)) < 0.01;
+	}
+	is($shifted, scalar(@{$base}) - 1, 'each boundary the look moved is used');
+}
+
+# The blackframe log parser: runs are frames close together, and the nearest
+# run to a candidate is the cut.
+{
+	my $log = join "\n",
+		'[blackframe @ 0x1] frame:190 pblack:100 pts:196608 t:19.200000 type:I last_keyframe:190',
+		'[blackframe @ 0x1] frame:191 pblack:100 pts:197632 t:19.300000 type:B last_keyframe:190',
+		'[blackframe @ 0x1] frame:192 pblack:100 pts:198656 t:19.400000 type:B last_keyframe:190',
+		'[blackframe @ 0x1] frame:220 pblack:100 pts:221184 t:21.100000 type:P last_keyframe:190';
+	my $runs = subs::music_chapters_black_runs($log);
+	is(scalar @{$runs}, 2, 'two runs are told apart');
+	is($runs->[0]->{'start'}, 19.2, 'a run starts at its first dark frame');
+	is($runs->[0]->{'end'}, 19.4, 'and ends at its last');
+	my $near = subs::music_chapters_nearest_black($runs, 20.9, 5);
+	is($near->{'start'}, 21.1, 'the nearest run wins');
+	is(subs::music_chapters_nearest_black($runs, 40, 5), undef, 'a run outside the window is ignored');
+}
+
+# The real look, on a clip with two black stretches. Skips when the machine
+# cannot decode; the pass keeps the quiet-line cuts there.
+SKIP: {
+	my %tool;
+	for my $dir (split /:/, $ENV{'PATH'} // '') {
+		next unless length $dir;
+		$tool{'ffmpeg'} = 1 if -x "$dir/ffmpeg";
+		$tool{'timeout'} = 1 if -x "$dir/timeout";
+	}
+	skip 'ffmpeg and timeout are needed for the dark-frame look', 2
+		unless $tool{'ffmpeg'} && $tool{'timeout'};
+	local $subs::music_chapters_dark_window = 3;
+	my $dir = tempdir(CLEANUP => 1);
+	my $clip = "$dir/dark.mp4";
+	my $made = system('ffmpeg', '-nostdin', '-loglevel', 'error', '-y',
+		'-f', 'lavfi', '-i',
+		"color=c=gray:s=160x120:d=30,drawbox=c=black:t=fill:enable='between(t,9,11)+between(t,19,21)'",
+		'-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-r', '10', $clip);
+	skip 'could not build the clip', 2 if $made != 0 || !-s $clip;
+	my $dark = subs::music_chapters_dark_cut($clip, 20, 30);
+	ok(defined $dark && abs($dark - 19) <= 1.5, 'the fade to black near twenty seconds is the cut');
+	is(subs::music_chapters_dark_cut($clip, 5, 30), undef, 'a window with no dark frame keeps the quiet-line cut');
+}
 
 # The stored form is compact and comes back in the probe's shape.
 my $encoded = subs::music_chapters_encode($chapters);

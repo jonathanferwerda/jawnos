@@ -389,7 +389,11 @@ A file with no chapters of its own gets them from its subtitles. The chapter pas
 (`lib/JawnOS/Domain/Chapter.pm`) runs inside the intro/credits scan, reads the
 file's WebVTT sidecar (or extracts the first text subtitle stream beside the
 file), and starts a chapter wherever the dialogue falls quiet long enough to be
-a scene turn, aimed at one every five minutes and never shorter than two. Each is
+a scene turn. Near each candidate it decodes only a short window of picture (a
+few seconds either side, one thread) and moves the cut to a fade to black when
+there is one, so the chapter opens on a scene turn rather than a line; a window
+with no dark frame keeps the quiet-line cut. Boundaries aim at one every five
+minutes and are never shorter than two, and never begin inside a spoken line. Each is
 named after the first real line spoken in it, cut to a label. The result is
 stored under the same portable per-file keys as an intro window, so a copy on
 another machine or an archive finds it; a file whose probe already names chapters

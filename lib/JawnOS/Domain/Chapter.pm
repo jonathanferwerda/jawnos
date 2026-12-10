@@ -3,10 +3,12 @@ package subs;
 # Chapters for a Music video, found from its subtitles. A file may carry its
 # own chapter marks; this fills the gap for one that does not. The WebVTT
 # sidecar (or the first text subtitle stream, extracted beside the file) gives
-# the dialogue; a long quiet between two lines marks where a scene turns, and
-# each chapter is named after the first real line spoken in it. The windows are
-# stored under the same portable per-file keys as an intro, so a copy on another
-# machine or an archive finds them without scanning again.
+# the dialogue; a long quiet between two lines marks a possible scene turn, and
+# a short look at the picture around that candidate (a fade to black) picks the
+# cut when there is one. Each chapter is named after the first real line spoken
+# in it. The windows are stored under the same portable per-file keys as an
+# intro, so a copy on another machine or an archive finds them without scanning
+# again.
 #
 # The pass is folded into the intro/credits scan (Intro.pm calls it), and a
 # `chapter_detect` setting turns it off. It never transcribes: a file with no
@@ -30,6 +32,15 @@ our $music_chapters_min    = 120;
 our $music_chapters_gap    = 8;
 our $music_chapters_short  = 240;
 our $music_chapters_max    = 60;
+
+# A boundary at a fade to black is a real scene cut; a quiet line only says no
+# one spoke. The look decodes only a short window around each candidate, never
+# the file, so a season pays a few seconds per chapter rather than minutes.
+our $music_chapters_dark_window = 5;    # seconds either side of the candidate
+our $music_chapters_dark_bound  = 6;    # seconds the window's decode may take
+our $music_chapters_dark_amount = 95;   # percent of the frame that must be dark
+our $music_chapters_dark_level  = 32;   # luma below which a pixel is dark
+our $music_chapters_dark_scans  = 12;   # windows looked at per file, at most
 
 # The switch in the Detection section. The library machine reads it when the
 # scan runs; `off` is the only value that turns the pass off.
@@ -315,12 +326,100 @@ sub music_chapters_first_line($cues, $start, $stop) {
 	return defined $best ? $best : '';
 }
 
-# The pure detector: cues and a length in, chapter list out. Boundaries are the
-# middle of a quiet long enough to be a scene turn, chosen near a five-minute
-# target; a file with no such quiet snaps each boundary to the nearest line, so
-# a chapter never starts mid-sentence. The first chapter starts at zero and the
-# last ends at the file's end.
-sub music_chapters_from_cues($cues, $duration = 0) {
+# The black runs in one blackframe log, as { start, end } pairs. With -copyts
+# ffmpeg prints the file's own time; a run is frames no more than a fifth of a
+# second apart. Pure, so the parser is tested without a decoder.
+sub music_chapters_black_runs($log) {
+	my @stamps;
+	for my $line (split /\n/, (defined $log ? $log : '')) {
+		next unless $line =~ /blackframe/i;
+		next unless $line =~ /\bt:(\d+(?:\.\d+)?)/;
+		push @stamps, 0 + $1;
+	}
+	my @runs;
+	for my $t (sort { $a <=> $b } @stamps) {
+		if (@runs && $t - $runs[-1]->{'end'} <= 0.2) { $runs[-1]->{'end'} = $t; }
+		else { push @runs, { start => $t, end => $t }; }
+	}
+	return \@runs;
+}
+
+# The black run nearest a candidate boundary, or undef when none is inside the
+# window. The window is in seconds either side of the candidate.
+sub music_chapters_nearest_black($runs, $at, $window = undef) {
+	return undef unless ref $runs eq 'ARRAY' && defined $at;
+	my ($best, $dist);
+	for my $run ( @{$runs} ) {
+		next unless ref $run eq 'HASH' && defined $run->{'start'} && defined $run->{'end'};
+		my $d = ($at < $run->{'start'}) ? $run->{'start'} - $at
+			: ($at > $run->{'end'}) ? $at - $run->{'end'} : 0;
+		if (!defined $dist || $d < $dist) { $dist = $d; $best = $run; }
+	}
+	return undef unless $best;
+	return undef if defined $window && $dist > $window;
+	return $best;
+}
+
+# Can this machine look at the picture? The look needs ffmpeg and the timeout
+# wrapper the rest of the pass uses; without them the quiet-line cuts stand,
+# rather than paying a failed process per boundary.
+our $music_chapters_dark_tools;
+sub music_chapters_dark_tools() {
+	return $music_chapters_dark_tools if defined $music_chapters_dark_tools;
+	my (%found);
+	for my $dir (split /:/, $ENV{'PATH'} // '') {
+		next unless length $dir;
+		$found{'ffmpeg'} = 1 if -x "$dir/ffmpeg";
+		$found{'timeout'} = 1 if -x "$dir/timeout";
+	}
+	$music_chapters_dark_tools = ($found{'ffmpeg'} && $found{'timeout'}) ? 1 : 0;
+	return $music_chapters_dark_tools;
+}
+
+# The nearest fade to black around a candidate boundary, in the file's own
+# seconds, or undef when the short window has none. Only the window is decoded,
+# on one thread, so a season's pass stays cheap.
+sub music_chapters_dark_cut($file, $at, $duration = 0) {
+	return undef unless defined $file && length $file && -f $file;
+	return undef unless defined $at && $at =~ /^\d+(?:\.\d+)?$/;
+	$at += 0;
+	my $half = $music_chapters_dark_window;
+	my $start = $at - $half;
+	$start = 0 if $start < 0;
+	my $span = $half * 2;
+	if ($duration > 0 && $start + $span > $duration) { $span = $duration - $start; }
+	return undef if $span < 1;
+	my $err = gensym;
+	my ($in, $out, $pid);
+	my $opened = eval {
+		$pid = open3($in, $out, $err, 'timeout', $music_chapters_dark_bound,
+			'ffmpeg', '-nostdin', '-hide_banner', '-loglevel', 'info', '-copyts',
+			'-ss', sprintf('%.3f', $start), '-t', sprintf('%.3f', $span),
+			'-i', $file, '-an', '-sn', '-threads', '1',
+			'-vf', 'scale=160:-2,blackframe=amount=' . $music_chapters_dark_amount
+				. ':threshold=' . $music_chapters_dark_level,
+			'-f', 'null', '-',
+		);
+		1;
+	};
+	return undef unless $opened && $pid;
+	close($in);
+	my $log = do { local $/; <$err> // '' };
+	close($err);
+	close($out) if $out;
+	waitpid($pid, 0);
+	my $run = &music_chapters_nearest_black(&music_chapters_black_runs($log), $at, $half);
+	return $run ? $run->{'start'} : undef;
+}
+
+# The pure detector: cues, a length and an optional scene-cut look in; chapter
+# list out. Boundaries are the middle of a quiet long enough to be a scene turn,
+# chosen near a five-minute target; a file with no such quiet snaps each
+# boundary to the nearest line, so a chapter never starts mid-sentence. The
+# caller may pass a $refine callback (it owns the video) to move a boundary to a
+# fade to black; the detector itself stays file-free. The first chapter starts
+# at zero and the last ends at the file's end.
+sub music_chapters_from_cues($cues, $duration = 0, $refine = undef) {
 	return [] unless ref $cues eq 'ARRAY' && scalar @{$cues} >= 6;
 	my @cues = sort { $a->{'start'} <=> $b->{'start'} } grep {
 		ref $_ eq 'HASH'
@@ -365,6 +464,14 @@ sub music_chapters_from_cues($cues, $duration = 0) {
 			$pick = $near;
 		}
 		last unless defined $pick;
+		# A fade to black is a real scene cut; the caller's look can move this
+		# boundary to one when it finds it. It may not cross into a neighbour.
+		if (ref $refine eq 'CODE') {
+			my $dark = $refine->($pick);
+			$pick = 0 + $dark
+				if defined $dark && $dark =~ /^\d+(?:\.\d+)?$/
+					&& $dark > $bounds[-1] + $min && $dark < $end - $min;
+		}
 		push @bounds, $pick;
 		$target = $pick + $music_chapters_target;
 	}
@@ -412,7 +519,28 @@ sub music_chapters_detect_file($file, $force = 0) {
 		&music_chapters_set($f, []);
 		return 0;
 	}
-	my $list = &music_chapters_from_cues($cues, $probe->{'duration'});
+	my $refine;
+	if (&music_chapters_dark_tools()) {
+		my $dur = $probe->{'duration'} || 0;
+		my $scans = 0;
+		$refine = sub {
+			my ($at) = @_;
+			return undef if $scans++ >= $music_chapters_dark_scans;
+			my $dark = &music_chapters_dark_cut($file, $at, $dur);
+			return undef unless defined $dark;
+			# Never begin inside a spoken line: start at its nearer edge.
+			for my $cue ( @{$cues} ) {
+				next unless ref $cue eq 'HASH';
+				my $s = $cue->{'start'};
+				my $e = $cue->{'end'};
+				next unless defined $s && defined $e && $e > $s;
+				next unless $dark > $s && $dark < $e;
+				return (($dark - $s) < ($e - $dark)) ? $s : $e;
+			}
+			return $dark;
+		};
+	}
+	my $list = &music_chapters_from_cues($cues, $probe->{'duration'}, $refine);
 	unless (ref $list eq 'ARRAY' && scalar @{$list}) {
 		&music_chapters_set($f, []);
 		return 0;
