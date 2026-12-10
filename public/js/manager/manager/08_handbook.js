@@ -389,11 +389,19 @@ function handbookJournalSave(reload) {
 	return $.ajax({
 		url: '/manager/handbook/journal',
 		type: 'POST',
-		data: { text: text, day: day },
+		data: { text: text, day: day, learn: $('#handbook_today_journal_learn').is(':checked') ? 1 : 0 },
 		dataType: 'json'
 	}).done(function(response) {
 		if (response && response.ok) {
-			handbookJournalStatus(handbookTodayT('Saved.'));
+			if (response.learned && response.learned.ok && response.learned.feeling) {
+				handbookJournalStatus(handbookTodayT('Saved. Guide noted: {0}', response.learned.feeling));
+			}
+			else if (response.learned && response.learned.ok) {
+				handbookJournalStatus(handbookTodayT('Saved. Guide learned a little.'));
+			}
+			else {
+				handbookJournalStatus(handbookTodayT('Saved.'));
+			}
 			$('#handbook_today_journal_text').val('');
 			if (reload !== false) { handbookTodayGo(day); }
 		}
@@ -460,6 +468,24 @@ $(document).on('click', '#handbook_today_journal_save', function() {
 
 $(document).on('click', '#handbook_today_plant', function() {
 	handbookPlant();
+});
+
+$(document).on('click', '#handbook_today_journal_forget', function() {
+	var day = $('#handbook_today_date').val() || 'today';
+	$.ajax({
+		url: '/manager/handbook/journal/forget',
+		type: 'POST',
+		dataType: 'json'
+	}).done(function(response) {
+		if (response && response.ok) {
+			handbookTodayGo(day);
+		}
+		else {
+			handbookJournalStatus(handbookTodayT('Could not forget.'), true);
+		}
+	}).fail(function() {
+		handbookJournalStatus(handbookTodayT('Could not forget.'), true);
+	});
 });
 
 $(document).on('click', '.handbook_today_planted_jump', function(e) {

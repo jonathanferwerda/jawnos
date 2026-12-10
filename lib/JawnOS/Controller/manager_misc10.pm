@@ -596,6 +596,10 @@ sub action_34485 {
 # Write one journal entry for the day being read. It becomes a note appointment
 # on the journal app, encrypted like that app's existing entries, so it is a real
 # record across time rather than a side table the Guide has to be taught about.
+# The opt-in tick (`learn`) is remembered on the handbook settings; when it is
+# on, the entry just written is also read by the Guide model and folded into
+# the journal profile (Part26) after the write lands, so a model failure can
+# never lose the entry. A locked house learns nothing.
 # POST /manager/handbook/journal
 sub action_34525 {
 	my $c = shift;
@@ -607,13 +611,42 @@ sub action_34525 {
 		return;
 	}
 	my $now = &subs::rightNow();
+	my $learn_param = $c->param('learn');
+	my $learn;
+	if (defined $learn_param) {
+		$learn = ($learn_param eq '1' || $learn_param eq 'on') ? 1 : 0;
+		eval {
+			&subs::setting_setter({
+				app => 'handbook', setting => 'journal_guide_learn',
+				value => $learn ? 'on' : 'off',
+				source => 'panel', timestamp => $now,
+			});
+		};
+	}
+	else {
+		$learn = (&subs::setting_grabber({ app => 'handbook', setting => 'journal_guide_learn' }) || '') eq 'on' ? 1 : 0;
+	}
 	my $bounds = &handbook_day_bounds($c->param('day'), $now);
 	my $written = &handbook_journal_write($c, $text, $bounds, $now);
 	unless ($written) {
 		$c->render(json => { ok => 0, error => &subs::ui('Could not write the entry.') });
 		return;
 	}
-	$c->render(json => { ok => 1, %{$written}, text => $text });
+	my $learned;
+	if ($learn && !(eval { &padlock_global_locked($c) })) {
+		$learned = eval { &handbook_journal_learn($c, $text, $written->{'uuid'}, $written->{'timestamp'}) } || { ok => 0 };
+	}
+	$c->render(json => { ok => 1, %{$written}, text => $text, learned => $learned });
+}
+
+# Forget the journal profile the Guide learned (the derived summary only; the
+# journal entries themselves, and any Health feelings filed from them, stay
+# where they are written). The tick is left as the person set it.
+# POST /manager/handbook/journal/forget
+sub action_34561 {
+	my $c = shift;
+	my $forgot = eval { &handbook_journal_profile_forget() };
+	$c->render(json => { ok => $forgot ? 1 : 0 });
 }
 
 # The Guide reads the journal and plants what points forward: an idea, a plan or a

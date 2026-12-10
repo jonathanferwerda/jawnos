@@ -201,6 +201,11 @@ sub handbook_today {
 
 	# --- journal ----------------------------------------------------------
 	my $journal = &handbook_journal_entries($start, $end, 50);
+	# What the Guide learned from journal entries the person opted in to share:
+	# the tick's remembered state and the derived summary itself, so the
+	# Journal card can show both and forget the summary in one place.
+	my $journal_profile = eval { &handbook_journal_profile_load() } || undef;
+	my $journal_learn = (&subs::setting_grabber({ app => 'handbook', setting => 'journal_guide_learn' }) || '') eq 'on' ? 1 : 0;
 
 	# --- measures ---------------------------------------------------------
 	# The person's own readings matter more than the machine's feeds (a currency
@@ -502,6 +507,8 @@ sub handbook_today {
 		record_count => scalar @{$appts},
 		money => $money,
 		journal => $journal,
+		journal_profile => $journal_profile,
+		journal_learn => $journal_learn,
 		measures => \@measures_shown,
 		today_measures => \@today_measures,
 		running => $running,

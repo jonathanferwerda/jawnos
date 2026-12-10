@@ -193,6 +193,13 @@ sub action_34687 {
 	# line from the clock, place, ledger, next appointment and watch steps.
 	my $ground = eval { &subs::the_jawn_grounding_words($relation) };
 	$system .= $ground . "\n" if defined $ground && length $ground;
+	# The journal profile: what the Guide learned from entries the person
+	# opted in to share (Handbook, Part26). Principal only, house padlock
+	# open, and the builder itself stops it reaching unrelated questions.
+	if ($relation eq 'principal' && !(eval { &padlock_global_locked($c) })) {
+		my $journal_block = eval { &handbook_journal_profile_block($question, 1) } || '';
+		$system .= $journal_block if length $journal_block;
+	}
 	# The learning loop: earlier answers that worked for this topic or question are
 	# appended last and bounded, so they teach style and facts without crowding out
 	# the topic material above them.
@@ -408,11 +415,15 @@ sub _guide_answer_norm {
 my $GUIDE_ANSWER_VERSION = 'v2';
 
 # The key string: version + normalized question + surface + window app + device.
+# The journal profile's updated stamp rides along: a turn answered with what
+# the Guide learned from the journal must not be served from cache after that
+# summary changes or is forgotten.
 sub _guide_answer_key {
 	my ($question, $surface, $window_app, $device) = @_;
 	my $q = &_guide_answer_norm($question);
 	return '' unless length $q;
-	return join("\x1f", $GUIDE_ANSWER_VERSION, $q, $surface // '', $window_app // '', $device // '');
+	my $journal_stamp = eval { &handbook_journal_profile_load()->{'updated'} } || 0;
+	return join("\x1f", $GUIDE_ANSWER_VERSION, $q, $surface // '', $window_app // '', $device // '', $journal_stamp);
 }
 
 # The cache column is small, so the key rides as its own sha256 hex digest.
@@ -1170,6 +1181,13 @@ sub action_34818 {
 			since => &subs::rightNow() - 7 * 24 * 3600 * 1000,
 			allow => 1,
 		});
+	}
+	# The journal profile, as on the ask prompt: principal only, house padlock
+	# open, and only for a feelings or who-they-are question. The cached-answer
+	# key carries the profile stamp, so this never outlives a forget.
+	if ($relation eq 'principal' && !(eval { &padlock_global_locked($c) })) {
+		my $journal_block = eval { &handbook_journal_profile_block($question, 1) } || '';
+		$system .= $journal_block if length $journal_block;
 	}
 	# The app-action bridge: the same list a scoped voice turn carries, so a
 	# window opened from Market (or a Help topic for an app) can use its actions.

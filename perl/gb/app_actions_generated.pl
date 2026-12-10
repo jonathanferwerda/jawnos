@@ -1686,6 +1686,7 @@ our @app_actions_generated = (
 		desc => 'write a journal entry for the day',
 		params => {
 			'day' => 'the day it belongs to, optional',
+			'learn' => '1 to also let the Guide learn how the entry says they feel and durable things it states, optional; defaults to the Handbook tick',
 			'text' => 'the journal entry',
 		},
 		required => {

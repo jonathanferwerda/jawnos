@@ -409,6 +409,7 @@ push @gb::app_actions_fallback, (
 		params => {
 			text => 'the journal entry',
 			day => 'the day it belongs to, optional',
+			learn => '1 to also let the Guide learn how the entry says they feel and durable things it states, optional; defaults to the Handbook tick',
 		},
 		required => { text => 'the journal entry' },
 		confirm => 'I can write that journal entry. Confirm it and I will.',

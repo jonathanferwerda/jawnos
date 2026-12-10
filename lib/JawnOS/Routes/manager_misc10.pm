@@ -29,6 +29,7 @@ sub routes {
 	[34484, 'get', '/manager/handbook', 'action_34484'],
 	[34485, 'get', '/manager/handbook/evaluate', 'action_34485'],
 	[34525, 'post', '/manager/handbook/journal', 'action_34525'],
+	[34561, 'post', '/manager/handbook/journal/forget', 'action_34561'],
 	[34548, 'post', '/manager/handbook/plant', 'action_34548'],
 	[34560, 'post', '/manager/handbook/device', 'action_34560'],
 	[34739, 'post', '/manager/dictate', 'action_34739'],

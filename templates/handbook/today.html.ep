@@ -265,10 +265,12 @@
 			<div class="handbook_today_journal_actions">
 				<button id="handbook_today_journal_save"><%= &subs::ui('Save entry') %></button>
 				<button id="handbook_today_plant"><%= &subs::ui('Plant with the Guide') %></button>
+				<label class="handbook_today_journal_learn"><input type="checkbox" id="handbook_today_journal_learn"<% if ($t->{'journal_learn'}) { %> checked<% } %>> <%= &subs::ui('Let the Guide learn from this entry') %></label>
 				<span id="handbook_today_journal_status"></span>
 			</div>
 			<div class="handbook_today_planted_result" id="handbook_today_planted_result"></div>
 			<div class="handbook_today_hint"><%= &subs::ui('The Guide reads the journal and plants ideas, plans and dreams on the days they belong to.') %></div>
+			<div class="handbook_today_hint"><%= &subs::ui('Ticked, saving also tells the Guide how you said you feel and durable things you stated, kept below as a short summary you can forget. The entry goes to the configured Guide model; unticked, it stays only in the journal.') %></div>
 		</div>
 		<% if (scalar @{$t->{'journal'}}) { %>
 			<details class="handbook_today_detail">
@@ -284,6 +286,31 @@
 			</details>
 		<% } else { %>
 			<div class="handbook_today_empty"><%= &subs::ui('No journal entry was written on this day.') %></div>
+		<% } %>
+		<% if (ref $t->{'journal_profile'} eq 'HASH') { %>
+			<% my $profile = $t->{'journal_profile'}; %>
+			<details class="handbook_today_detail handbook_today_journal_profile">
+				<summary><%= &subs::ui('What the Guide learned from your journal') %> <span class="handbook_today_detail_count"><%= scalar @{$profile->{'facts'} || []} %></span></summary>
+				<ul class="handbook_today_list">
+					<% if (ref $profile->{'feeling'} eq 'HASH') { %>
+						<li class="handbook_today_row">
+							<span class="handbook_today_row_name"><%= $profile->{'feeling'}->{'label'} %></span>
+							<% if ($profile->{'feeling'}->{'evidence'}) { %><span class="handbook_today_row_note"><%= $profile->{'feeling'}->{'evidence'} %></span><% } %>
+							<span class="handbook_today_when time" mode="fixed" timestamp="<%= $profile->{'feeling'}->{'ts'} %>"></span>
+						</li>
+					<% } %>
+					<% foreach my $fact ( @{$profile->{'facts'} || []} ) { %>
+						<li class="handbook_today_row">
+							<span class="handbook_today_row_name"><%= $fact->{'text'} %></span>
+							<span class="handbook_today_row_note"><%= &subs::format_name($fact->{'kind'} || 'value') %></span>
+							<span class="handbook_today_when time" mode="fixed" timestamp="<%= $fact->{'ts'} %>"></span>
+						</li>
+					<% } %>
+				</ul>
+				<div class="handbook_today_actions">
+					<button id="handbook_today_journal_forget"><%= &subs::ui('Forget what the Guide learned from the journal') %></button>
+				</div>
+			</details>
 		<% } %>
 	</section>
 

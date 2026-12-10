@@ -661,7 +661,7 @@ server-side fork the page cannot stop, so recognition replaces interruption of p
 words finish, hers are already heard. The Help window already reopened its mic the moment an
 answer landed, so it needed only the merge, not the early open.
 
-### Slice 12 — a notice may interrupt, in the gap
+<### Slice 12 — a notice may interrupt, in the gap
 
 **Adaptive poll.** While either conversation surface is talking (or the bubble is already up),
 the companion polls every five seconds; idle, every sixty (`thejawnBubblePollDelay`). A notice
@@ -675,6 +675,45 @@ a person, never over the person's words and never mid-held-sentence. Acking, set
 click-hiding the bubble drops its pending notice. Initiative lines are deliberately not
 re-spoken by the companion: the tick already speaks those house-wide, and every screen
 re-speaking them would be a chorus, not a conversation.
+
+### Slice 13 — learning from what you give it (the journal first)
+
+**Built.** Handbook's Journal box gained an opt-in tick, *Let the Guide learn
+from this entry* (off until ticked, then remembered). With it ticked, saving
+also sends that one entry to the configured Guide model, which returns a
+bounded JSON summary in the person's words: how the entry says they feel, and
+at most three durable things it states about them. The house keeps only that
+derived summary — sealed in the `handbook/journal_guide_profile` setting,
+dated, linked to its entry — and files a stated feeling in Health through
+`health_feel_write`, so it charts there as well as in the profile. The Guide
+reads the profile through one builder (`handbook_journal_profile_block`,
+Manager Part26) only while the house padlock is open, only for the principal,
+and only on a feelings or who-they-are question; a feeling older than seven
+days stops reading as current, and the cached-answer key carries the profile
+stamp so forgetting a summary cannot be undone by cache. Today shows the
+summary under *What the Guide learned from your journal* with a forget button.
+The raw entry is never copied into the profile and never enters a prompt.
+
+**The long haul.** The journal is the first of a family of input adapters, one
+per kind of input the person gives the house: where they are (place fixes and
+home plates), what their appointments were and how long each ran (the
+appointment log), what they budget and buy (the ledger), what they sell (the
+store), who they communicate with and how (mail and phone cadence, people),
+and what the house's own agents did (the Guide/Coding/Evaluation turn
+ledgers). Each adapter is declared in jawncode — its source, its gate, the
+typed facts it may derive — so sorting that data stays declarative rather
+than buried in prompt prose. Derived facts land in one dated store as datalog
+facts with provenance (`datalog_read`/`datalog_eval`/`datalog_explain`,
+`lib/JawnOS/Domain/Datalog.pm`): rules then dedupe, decay and answer questions
+over them ("what does he value", "how does he spend Sundays") instead of
+stuffing raw records into prompts. These gates carry to every adapter:
+per-source opt-in, remembered; house padlock; principal only; relevance at
+the prompt; and a visible, per-source forget. The grounding line (clock,
+place, next appointment, steps) is the seed of the deterministic adapters.
+Order by privacy risk: appointment/duration and ledger/store aggregates next
+(deterministic reads of house records, no model), then communication
+metadata, then any further free-text source through the journal's
+bounded-extraction shape.
 
 ## Open questions
 

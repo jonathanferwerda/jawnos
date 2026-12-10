@@ -2087,9 +2087,10 @@
   (speech builtin)
   (slots
     (day string "the day it belongs to, optional")
+    (learn string "1 to also let the Guide learn how the entry says they feel and durable things it states, optional; defaults to the Handbook tick")
     (text string "the journal entry" required "the journal entry")
   )
-  (does (app "handbook" "journal" (day $day) (text $text)))
+  (does (app "handbook" "journal" (day $day) (learn $learn) (text $text)))
 )
 (define-capability (handbook_plant)
   (words "read the journal and plant the ideas, plans and dreams")

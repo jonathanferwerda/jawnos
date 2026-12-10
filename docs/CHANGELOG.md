@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5116 - handbook: opt-in journal learning for the Guide
 - v0.1.5115 - guide: unwire the last-watched question from play-last-episode
 - v0.1.5114 - thejawn slice 12: notices may interrupt in the gap, like a person
 - v0.1.5113 - firmware: prompt interruption, deck ship retry, preload start
