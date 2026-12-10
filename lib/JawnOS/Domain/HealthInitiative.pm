@@ -469,23 +469,48 @@ sub health_initiative_speak_tick {
 		# companion, with quick replies there. Written only after the claim
 		# is won, so two machines never bubble the same line twice. It is a
 		# delivery in its own right where a companion can see it.
+		my $bubble_row = { id => join(':', $day, $spoken_count), text => $line, kind => $kind, ts => $now + 0 };
 		my $bubble_written = eval {
-			my $json = encode_json({ id => join(':', $day, $spoken_count), text => $line, kind => $kind, ts => $now + 0 });
+			my $json = encode_json($bubble_row);
 			return 0 unless defined $json && length $json;
 			&subs::setting_setter({ app => '__president', setting => 'the_jawn_bubble', device => 'all', value => $json });
 			1;
 		} ? 1 : 0;
 
+		# A live conversation owns this line's voice: the screen the person
+		# is talking on speaks it in a gap (slice 13), so the house voice
+		# stays silent instead of talking over them from another room. The
+		# presence row is fresh for half a minute after its last heartbeat.
+		my $presence_fresh = eval {
+			my $raw = &subs::setting_grabber({ app => '__president', setting => 'the_jawn_conversation', device => 'all' });
+			return 0 unless defined $raw && !ref $raw && length $raw;
+			my $data = decode_json($raw);
+			return 0 unless ref $data eq 'HASH' && ($data->{'on'} // '') eq '1';
+			my $ts = $data->{'ts'};
+			return (defined $ts && !ref $ts && "$ts" =~ /^\d+(?:\.\d+)?$/ && $ts > $now - 30000) ? 1 : 0;
+		} ? 1 : 0;
+
 		# Mark the day only after the line was delivered — spoken by a speaker
-		# machine, or bubbled where the companion is on. A failed speak with
-		# no visible bubble clears the claim for a retry on the next slot.
-		# The count carries the learned budget; the plain day marker stays
-		# for an older reader and a mid-day upgrade.
+		# machine, bubbled where the companion is on, or taken by the live
+		# conversation's screen. A failed speak with no visible bubble clears
+		# the claim for a retry on the next slot. The count carries the
+		# learned budget; the plain day marker stays for an older reader and
+		# a mid-day upgrade.
 		my $said = 0;
-		if ($can_speak) {
+		if ($can_speak && !$presence_fresh) {
 			$said = eval { &subs::say_it($line); 1 } ? 1 : 0;
+			if ($said && $bubble_written) {
+				# Stamp the bubble row voiced, so a talking screen reading
+				# it a moment later does not speak the same line twice.
+				$bubble_row->{'voiced'} = 1;
+				eval {
+					my $json = encode_json($bubble_row);
+					&subs::setting_setter({ app => '__president', setting => 'the_jawn_bubble', device => 'all', value => $json })
+						if defined $json && length $json;
+				};
+			}
 		}
-		unless ($said || ($bubble_written && $bubble_on)) {
+		unless ($said || ($bubble_written && $bubble_on) || ($presence_fresh && $bubble_written)) {
 			eval { &subs::setting_setter({ app => 'health', setting => 'initiative_speak_claim', device => 'all', value => '' }) };
 			return 0;
 		}

@@ -28,7 +28,7 @@ like($companion, qr/^function thejawnBubblePollDelay\s*\(/m, 'the poll delay is 
 like($companion, qr/setTimeout\(thejawnBubblePollLoop/, 'the poll loops on a chained timeout, not a fixed interval');
 unlike($companion, qr/setInterval\(thejawnBubblePoll, 60000\)/, 'the fixed minute poll is gone');
 like($companion, qr/function thejawnBubbleMaybeSpeak\s*\(/, 'the notice speech gate exists');
-like($companion, qr/String\(bubble\.kind \|\| ''\) !== 'notice'/, 'only notices are spoken by the companion');
+like($companion, qr/kind === 'rest' \|\| kind === 'agenda'/, 'initiative kinds join the gap speech when the tick yields (slice 13)');
 like($companion, qr/thejawnBubbleTalkingClip/, 'speech waits while a clip records');
 like($companion, qr/thejawnPendingNotice = \{ id: id/, 'a mid-utterance notice is held pending');
 like($companion, qr/function thejawnBubbleFlushPending\s*\(/, 'the pending flush exists');

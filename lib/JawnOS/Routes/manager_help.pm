@@ -57,6 +57,7 @@ sub routes {
 	[37722, 'get', '/manager/help/abilities', 'action_37722'],
 	[37723, 'get', '/manager/thejawn/bubble', 'action_37723'],
 	[37724, 'post', '/manager/thejawn/bubble/ack', 'action_37724'],
+	[37725, 'post', '/manager/thejawn/presence', 'action_37725'],
 	);
 }
 

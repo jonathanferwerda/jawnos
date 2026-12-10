@@ -437,9 +437,10 @@ function thejawnBubbleTalkingClip() {
 }
 
 /* A notice may interrupt, like a person: spoken in a gap, never over the
-   person's own words. Initiative lines (rest/agenda) are not spoken here —
-   the tick already speaks those house-wide, and second-guessing it from
-   every screen would double-speak. One spoken attempt per notice id. */
+   person's own words. Initiative lines join them only when the tick left
+   the voice to this screen (a live conversation): its voiced stamp, or
+   eight seconds of age with no stamp, settles which mouth speaks — never
+   both, never twice for the same bubble id. */
 var thejawnBubbleSpokenId = '';
 var thejawnPendingNotice = null;
 
@@ -453,12 +454,26 @@ function thejawnBubbleSpeakNotice(notice) {
 }
 
 function thejawnBubbleMaybeSpeak(bubble) {
-	if (!bubble || String(bubble.kind || '') !== 'notice') { return; }
+	if (!bubble) { return; }
+	var kind = String(bubble.kind || '');
 	var id = String(bubble.id || '');
 	if (!id || id === thejawnBubbleSpokenId) { return; }
+	if (kind === 'rest' || kind === 'agenda') {
+		/* The tick speaks these house-wide — unless a conversation is live,
+		   in which case this screen owns the voice. Its voiced stamp says
+		   which happened; younger than the stamp can land, wait rather
+		   than risk doubling its voice. */
+		if (bubble.voiced === 1 || bubble.voiced === '1') { thejawnBubbleSpokenId = id; return; }
+		var age = Date.now() - thejawnCompanionNum(bubble.ts, 0);
+		if (!(age >= 8000)) {
+			thejawnPendingNotice = { id: id, text: String(bubble.text || ''), kind: kind, ts: Number(bubble.ts) || 0 };
+			return;
+		}
+	}
+	else if (kind !== 'notice') { return; }
 	if (thejawnBubbleTalkingClip()) {
 		/* Mid-utterance: hold it for the gap, like a polite interruption. */
-		thejawnPendingNotice = { id: id, text: String(bubble.text || '') };
+		thejawnPendingNotice = { id: id, text: String(bubble.text || ''), kind: kind, ts: Number(bubble.ts) || 0 };
 		return;
 	}
 	thejawnBubbleSpeakNotice(bubble);
@@ -470,7 +485,30 @@ function thejawnBubbleMaybeSpeak(bubble) {
 function thejawnBubbleFlushPending() {
 	if (!thejawnPendingNotice) { return; }
 	if (thejawnBubbleTalkingClip()) { return; }
-	thejawnBubbleSpeakNotice(thejawnPendingNotice);
+	/* An initiative line younger than its tick's voiced stamp can land
+	   waits for the next gap, exactly as the poll-side gate waits. */
+	var pending = thejawnPendingNotice;
+	if ((pending.kind === 'rest' || pending.kind === 'agenda') && pending.ts && Date.now() - pending.ts < 8000) { return; }
+	thejawnBubbleSpeakNotice(pending);
+}
+
+/* The conversation heartbeat: while this screen is in a live conversation
+   with the guide, the initiative tick leaves its line to this screen's
+   voice (spoken in a gap above) instead of talking over the conversation
+   from another room. Beaten with every poll while talking, off once when
+   it stops. */
+var thejawnPresenceOn = false;
+
+function thejawnPresenceBeat() {
+	var talking = thejawnBubbleTalking();
+	if (talking) {
+		thejawnPresenceOn = true;
+		$.ajax({ url: '/manager/thejawn/presence', type: 'POST', dataType: 'json', data: { on: '1' } });
+	}
+	else if (thejawnPresenceOn) {
+		thejawnPresenceOn = false;
+		$.ajax({ url: '/manager/thejawn/presence', type: 'POST', dataType: 'json', data: { on: '0' } });
+	}
 }
 
 function thejawnBubblePoll() {
@@ -489,6 +527,7 @@ function thejawnBubblePoll() {
 }
 
 function thejawnBubblePollLoop() {
+	thejawnPresenceBeat();
 	thejawnBubblePoll();
 	var bubble = thejawnBubbleEl();
 	var visible = !!(bubble.length && !bubble.attr('hidden'));
@@ -503,6 +542,10 @@ function thejawnBubbleStart() {
 
 function thejawnBubbleStop() {
 	if (thejawnBubbleTimer) { clearTimeout(thejawnBubbleTimer); thejawnBubbleTimer = null; }
+	if (thejawnPresenceOn) {
+		thejawnPresenceOn = false;
+		$.ajax({ url: '/manager/thejawn/presence', type: 'POST', dataType: 'json', data: { on: '0' } });
+	}
 	thejawnBubbleHide();
 }
 

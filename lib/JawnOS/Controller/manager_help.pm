@@ -2986,6 +2986,9 @@ sub _thejawn_bubble_current {
 	$kind = 'agenda' unless !ref $kind && ($kind eq 'rest' || $kind eq 'agenda' || $kind eq 'notice');
 	my %out = (id => $id, text => "$text", kind => $kind, ts => $ts + 0);
 	$out{'until'} = $until + 0 if defined $until;
+	# Whether the tick already spoke this line house-wide: a talking screen
+	# must not speak it again in a gap.
+	if (($bubble->{'voiced'} // '') eq '1') { $out{'voiced'} = 1; }
 	return \%out;
 }
 
@@ -3026,6 +3029,23 @@ sub action_37724 {
 		1;
 	};
 	$c->render(json => { %{$result}, ok => ($result->{'ok'} && $marked) ? 1 : 0, seen => $marked ? 1 : 0 });
+}
+
+# POST /manager/thejawn/presence
+# The companion's conversation heartbeat: on while a screen is in a live
+# conversation with the guide, off when it stops. The initiative tick reads
+# it to let that screen speak its line in a gap instead of the house voice
+# talking over the conversation from another room.
+sub action_37725 {
+	my $c = shift;
+	my $on = ($c->param('on') || '') eq '1' ? 1 : 0;
+	my $json = eval { encode_json({ on => $on ? '1' : '0', ts => (eval { &subs::rightNow() } || 0) + 0 }) };
+	my $wrote = eval {
+		return 0 unless defined $json && length $json;
+		&subs::setting_setter({ app => '__president', setting => 'the_jawn_conversation', device => 'all', value => $json });
+		1;
+	} ? 1 : 0;
+	$c->render(json => { ok => $wrote, on => $on });
 }
 
 1;

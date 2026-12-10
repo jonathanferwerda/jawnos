@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5119 - thejawn slice 13: the talking screen owns the initiative voice
 - v0.1.5118 - guide: strip 'i see' before resolving a countdown tail
 - v0.1.5117 - persona: a recorded handoff capability
 - v0.1.5116 - handbook: opt-in journal learning for the Guide
