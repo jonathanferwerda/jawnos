@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5020 - stage: the watch relay no longer skips a lazy Manager helper
 - v0.1.5019 - office: Writer block model with DOCX import, editing and export
 - v0.1.5018 - watch: end the spoken reply as the last part drains, and log underruns
 - v0.1.5017 - docs(stage): record v0.1.5011, the configured watch row and the live BLE check

@@ -227,6 +227,34 @@ sub _relay_text {
 	return $value;
 }
 
+sub _relay_machine_uuid {
+	# The machine a relay host names. The Manager resolver is preferred, so a
+	# relay, the Network panel and the voice turn agree on which machine a name
+	# means. It is a lazy Manager sub, though: `defined &Manager::...` is false
+	# until something has called it, so guarding on that silently skipped every
+	# relay in a worker that had not loaded the part yet. Call it (AUTOLOAD does
+	# the load), and match the peer list directly when this runs outside a
+	# manager, such as a test or a script.
+	my ($host) = @_;
+	my $uuid = eval { &Manager::remote_machine_by_words($host) } || '';
+	return $uuid if length $uuid;
+	my $want = lc(defined $host ? $host : '');
+	$want =~ s/^\s*(?:the|my|a|an)\s+//;
+	$want =~ s/\s+$//;
+	return '' unless length $want;
+	my $rows = &subs::remote_machine_lister();
+	my @rows = ref $rows eq q{ARRAY} ? @{$rows} : (ref $rows eq q{HASH} ? ($rows) : ());
+	foreach my $rm ( @rows ) {
+		next unless ref $rm eq 'HASH';
+		my @names = grep { defined && length } (
+			lc($rm->{'hostname'} // ''), lc($rm->{'fqdn'} // ''), lc($rm->{'ip'} // '')
+		);
+		my @labels = map { my $x = $_; $x =~ s/\s*\(mirror\)$//; $x =~ s/\..*$//; $x } @names;
+		return ($rm->{'uuid'} // '') if grep { $_ eq $want } (@names, @labels);
+	}
+	return '';
+}
+
 sub remote_relay_send {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
@@ -234,12 +262,9 @@ sub remote_relay_send {
 	my $seq = _relay_text($data->{'seq'});
 	my $hosts = _relay_text($data->{'relay_host'});
 	return 0 unless length $chip_id && length $seq && length $hosts;
-	return 0 unless defined &Manager::remote_machine_by_words
-		&& defined &subs::remote_machine_lister
-		&& defined &subs::remote_useragent_maker;
 	my $message = { type => 'ir', raw => $seq, khz => 38 };
 	for my $host ( grep { length } map { s/^\s+|\s+$//gr } split /,/, $hosts ) {
-		my $uuid = eval { &Manager::remote_machine_by_words($host) } || '';
+		my $uuid = &_relay_machine_uuid($host);
 		next unless length $uuid;
 		my $rm = eval { &subs::remote_machine_lister({ uuid => $uuid, limit => 1 }) };
 		next unless ref $rm eq 'HASH' && $rm->{'uuid'};

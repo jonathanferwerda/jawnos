@@ -139,6 +139,27 @@ require "$root/lib/JawnOS/Domain/Remotes.pm";
 	is($relay_request->{'seq'}, '9000,4500,560', 'and the stored sequence');
 }
 
+# A worker that has not yet loaded the lazy Manager part must still relay. The
+# old guard asked `defined &Manager::remote_machine_by_words`, which is false
+# until a call has autoloaded that part, so the relay was skipped silently.
+{
+	my $ua = FakeRelayUA->new;
+	local *Manager::remote_machine_by_words;
+	local *subs::remote_machine_lister = sub {
+		return { uuid => 'laptop-uuid', signatorial => 'laptop-sig', hostname => 'Laptop', ip => '100.64.0.3', port => 45545 };
+	};
+	local *subs::remote_useragent_maker = sub {
+		return { ua => $ua, manager => 'https://laptop.example' };
+	};
+	my $sent = subs::remote_relay_send({
+		chip_id => '4929592', seq => '9000,4500,560', relay_host => 'Laptop',
+	});
+	is($sent, 1, 'a relay runs before the Manager name helper has been loaded');
+	is(scalar @{ $ua->{'calls'} }, 1, 'the host is matched from the peer list');
+	is($ua->{'calls'}[0]{'url'}, 'https://laptop.example/manager/ble/relay',
+		'and the envelope goes to the BLE relay route');
+}
+
 my $remotes = read_file("$root/lib/JawnOS/Domain/Remotes.pm");
 like($remotes, qr/sub remote_relay_send/, 'the sender defines the peer relay');
 like($remotes, qr/if \(!\$sent && defined \$data->\{'relay_host'\}/,
