@@ -450,6 +450,21 @@ function thejawnCompanionFaceNow(state) {
 	return isFinite(start) ? now - start : 0;
 }
 
+/* Whether the manager window is really the one in front. A background window
+   receives no pointer or key events, so without this latch he would finish the
+   idle wait behind another app and start acting there. */
+var thejawnCompanionWindowActive = (function () {
+	if (typeof document === 'undefined') { return true; }
+	if (document.visibilityState === 'hidden') { return false; }
+	if (typeof document.hasFocus === 'function') { return document.hasFocus(); }
+	return true;
+})();
+
+function thejawnCompanionSetWindowActive(on) {
+	thejawnCompanionWindowActive = !!on;
+	thejawnCompanionNoteActivity();
+}
+
 function thejawnCompanionNoteActivity() {
 	var el = thejawnCompanionEl();
 	if (!el.length) { return; }
@@ -458,6 +473,7 @@ function thejawnCompanionNoteActivity() {
 	if (!state) { return; }
 	state.opts = state.opts || {};
 	state.opts.idleBase = thejawnCompanionFaceNow(state);
+	state.opts.idlePaused = !thejawnCompanionWindowActive;
 }
 
 /* The double-click opens the associate in conversation mode — the same
@@ -1232,6 +1248,15 @@ $(document).on('pointermove', function (e) {
 });
 $(document).on('keydown pointerdown wheel touchstart input', function () {
 	thejawnCompanionNoteActivity();
+});
+/* Idle acts belong to a window the person could actually be watching. A blur
+   pauses them at once; a focus re-anchors the clock, so there is another 30
+   quiet seconds before the first act. */
+$(window).on('blur', function () { thejawnCompanionSetWindowActive(false); });
+$(window).on('focus', function () { thejawnCompanionSetWindowActive(true); });
+$(document).on('visibilitychange', function () {
+	thejawnCompanionSetWindowActive(
+		typeof document.visibilityState === 'string' ? document.visibilityState !== 'hidden' : true);
 });
 $(window).on('resize', thejawnCompanionReflow);
 $(window).on('orientationchange', thejawnCompanionReflow);

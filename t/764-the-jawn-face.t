@@ -230,6 +230,8 @@ check(state('calm', 29, { idleBase: 0 }).act === '', 'twenty-nine quiet seconds 
 check(state('calm', 40, { idleBase: 0 }).act !== '', 'an act begins once the screen has been idle past the threshold');
 check(state('calm', 100, { idleBase: 90 }).act === '', 'a fresh input event re-anchors the idle clock');
 check(state('calm', 100, { idleBase: 90 }).mouthClose === 0, 'a fresh input also keeps the mouth from resting');
+check(state('calm', 40, { idleBase: 0, idlePaused: true }).act === '', 'a background window keeps the acts still');
+check(state('calm', 40, { idleBase: 0, idlePaused: true }).mouthClose === 0, 'a background window keeps the mouth as it was');
 
 /* the curious face opens its arms; the resting face keeps them down */
 check(state('curious', 0, { reducedMotion: true }).arms > 0.5, 'curious raises the arms');

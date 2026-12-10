@@ -234,17 +234,32 @@ sub house_utc {
 			JSON::PP::encode_json([ 'Have you had some water?', 'A short walk would do you good.' ]);
 	};
 
-	# Companion on, no speaker: the line bubbles and counts as delivered.
+	# Companion on for this device, no speaker: the line bubbles and counts as
+	# delivered.
 	$reset->();
 	$speaks = 0;
-	$settings{ $key->('health', 'thejawn_companion', 'all') } = 'on';
-	is($tick->($NOW_TEN), 1, 'a speakerless companion machine still delivers');
+	$settings{ $key->('health', 'thejawn_companion', 'server') } = 'on';
+	is($tick->($NOW_TEN), 1, 'a speakerless companion device still delivers');
 	is(scalar @said, 0, 'and says nothing aloud');
 	my $bubble = eval { JSON::PP::decode_json($settings{ $key->('__president', 'the_jawn_bubble', 'all') } // '') };
 	ok(ref $bubble eq 'HASH', 'the bubble row was written');
 	is($bubble->{'text'}, 'Have you had some water?', 'the bubble carries the agenda line');
 	is($bubble->{'kind'}, 'agenda', 'the bubble names its kind');
 	is($bubble->{'id'}, "$DAY:0", 'the bubble id is the day and slot');
+
+	# A house-wide row from before the per-device split still opens the turn.
+	$reset->();
+	$speaks = 0;
+	$settings{ $key->('health', 'thejawn_companion', 'all') } = 'on';
+	is($tick->($NOW_TEN), 1, 'a legacy house-wide companion row still delivers');
+
+	# A per-device off beats the legacy house-wide on.
+	$reset->();
+	$speaks = 0;
+	$settings{ $key->('health', 'thejawn_companion', 'all') } = 'on';
+	$settings{ $key->('health', 'thejawn_companion', 'server') } = 'off';
+	is($tick->($NOW_TEN), 0, 'this device off overrides the legacy house row');
+	ok(!exists $settings{ $key->('__president', 'the_jawn_bubble', 'all') }, 'and writes no bubble');
 
 	# Companion off and no speaker: nothing at all.
 	$reset->();

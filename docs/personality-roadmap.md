@@ -171,7 +171,8 @@ mouth aperture), `attention` (gaze target, head tilt), plus `posture` (tilt, squ
 the screen has had no pointer, key, wheel or touch input for **30 seconds**, he starts his idle
 repertoire: one short act every 20 seconds — look around, stretch, yawn, wink, dance, close his eyes
 for a while — suspended while hovered, dragged or holding a bubble, and stopped at once by any
-input. Acts last 3.5 seconds; a doze lasts six. Between acts his mouth rests shut on its own slow
+input. A background window pauses it too: blur holds the acts, and focus restarts the 30-second
+wait. Acts last 3.5 seconds; a doze lasts six. Between acts his mouth rests shut on its own slow
 cycle, and a doze shuts it with his eyes. A hover eases to curious and raises a pair of arms; a
 pointer still for 2.5 seconds glides the gaze back to centre, at the person, slower than it
 followed. The body is shaded and grounded so it reads as a rounded object. Honour
@@ -414,8 +415,9 @@ still open.
    recorded `handoff` tool and the Configure → System card (cadence, Run audit now, the banked
    report) are built. Still open: the remaining boundary fixtures.
 6. **The companion on the desktop. — built.** Health's Guide pill gains **Show Jawn on the
-   desktop** (house-wide `health/thejawn_companion`, off by default, the same opt-in shape as the
-   spoken rest hint). On, the manager shell mounts the same face rig outside Health — `persona_face.js`
+   desktop** (per-device `health/thejawn_companion`, off by default, the same opt-in shape as the
+   spoken rest hint; a house-wide row from before the split is read as the fallback). On, the
+   manager shell mounts the same face rig outside Health — `persona_face.js`
    is core now, not a Health chunk (`t/764`, `t/777`) — at the spot the person left him (the
    panels' `window_places` store). He drags by pointer, a drag never counts as a click, and a
    click or Enter opens the existing Guide associate: same thread, same Converse microphone, same
@@ -608,8 +610,11 @@ hourly. Factual lines, numbers and questions are byte-identical to before — th
 delivery, never his facts.
 
 **Size.** The Guide pill's **Jawn size on the desktop** (Small/Medium/Large/Extra large,
-house-wide `health/thejawn_companion_size`) sets the companion's drawn size on every screen;
-the shell renders the initial size and the tab that changed it resizes him live.
+per-device `health/thejawn_companion_size`) sets the companion's drawn size on this device; a
+house-wide row from before the split is the fallback. The shell renders the initial size and the
+tab that changed it resizes him live. The switch and the size travel with the device, so a phone
+and a desktop can differ; the initiative tick reads the same device row before deciding whether a
+speakerless screen needs a bubble.
 
 **The speech bubble.** When the initiative tick has a line — the rest hint or an agenda line,
 under the same padlock, waking-window, mute, claim and learned-budget gates as speech — it now
@@ -743,9 +748,11 @@ idle repertoire — look around, stretch, yawn, wink, dance, doze — one act ev
 every act). The floating companion passes `opts.idleBase`, the mount-clock time of the last pointer,
 key, wheel or touch event; nothing acts (and the mouth stays as it was) until 30 quiet seconds have
 passed, and the act clock then starts at zero so the first act lands on a quiet beat. Any input
-re-anchors that clock and stops an act at once. Between acts his mouth rests shut on a slower
-cycle, and a doze shuts it with his eyes. `opts.attentive` also suspends the repertoire while the
-person is with him.
+re-anchors that clock and stops an act at once. The companion also passes `opts.idlePaused` while
+the window is blurred or the tab is hidden, so a background screen never acts; focus re-anchors
+the clock and waits the 30 seconds again. Between acts his mouth rests shut on a slower cycle, and
+a doze shuts it with his eyes. `opts.attentive` also suspends the repertoire while the person is
+with him.
 
 **He looks back.** A still pointer for 2.5 seconds glides the gaze back to centre. Following the
 pointer and returning to the person use different easing steps, so the return is a visible glance

@@ -1,6 +1,6 @@
 # tests-for: public/js/manager/thejawn_companion.js templates/manager.html.ep lib/JawnOS/Manager/Core1_tables_hooks.pm templates/apps/health.html.ep public/js/manager/health.js lib/JawnOS/Controller/manager_health_app.pm lib/JawnOS/Domain/TheJawn.pm perl/help/topics_apps.pl
 # covers:    The draggable desktop Jawn (personality roadmap slice 6): the
-#            Health Guide pill's opt-in switch (house-wide health/
+#            Health Guide pill's opt-in switch (per-device health/
 #            thejawn_companion, off by default), the face mounted on the
 #            manager shell by the same persona rig Health uses, a pointer
 #            drag that remembers its spot in the panels store and never
@@ -89,6 +89,10 @@ like($companion, qr/state\.opts\.attentive/, 'the idle repertoire listens to att
 like($companion, qr/^function thejawnCompanionNoteActivity\s*\(/m, 'screen input re-anchors the idle clock');
 like($companion, qr/state\.opts\.idleBase/, 'the face waits for an idle screen before acting');
 like($companion, qr/keydown pointerdown wheel touchstart input/, 'keys, wheel and touch count as screen activity');
+like($companion, qr/^function thejawnCompanionSetWindowActive\s*\(/m, 'a background window pauses the idle acts');
+like($companion, qr/state\.opts\.idlePaused/, 'the face knows when the window is not in front');
+like($companion, qr/\$\(window\)\.on\('blur'/, 'window blur pauses him');
+like($companion, qr/visibilitychange/, 'a hidden tab pauses him');
 like($companion, qr/thejawnBubbleSettle\(/, 'a focused bubble settles above the keyboard');
 unlike($companion, qr/\bimport\s*\(|^\s*import\b/m, 'the companion has no module dependency');
 
@@ -189,7 +193,9 @@ else {
 # ------------------------------------------------------------ the shell page
 like($manager_ep, qr/id="thejawn_companion"/, 'the manager shell ships the companion element');
 like($manager_ep, qr/include 'persona\/face'/, 'the companion wears the persona face rig');
-like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the house companion setting');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'/, 'the shell reads the companion setting');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the shell reads the switch for this device');
+like($manager_ep, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the shell reads the size for this device');
 like($manager_ep, qr/app\s*=>\s*'health'/, 'the companion setting lives under the health app');
 like($manager_ep, qr/data-on=/, 'the shell carries the on/off state for the script');
 like($manager_ep, qr/role="button"/, 'the companion is a button to assistive tech');
@@ -210,8 +216,16 @@ like($health_ep, qr/id="health_thejawn_companion"/, 'the Guide pill carries the 
 like($health_ep, qr/Show Jawn on the desktop/, 'the switch is labelled for the person');
 like($health_ep, qr/\$thejawn_companion/, 'the switch reads its stash value');
 like($controller, qr/^sub _health_thejawn_companion_on\b/m, 'the controller reads the switch');
-like($controller, qr/setting\s*=>\s*'thejawn_companion'.*device\s*=>\s*'all'/s,
-	'the switch is house-wide (device all)');
+like($controller, qr/setting\s*=>\s*'thejawn_companion'\s*\}\)/, 'the switch is read for this device');
+like($controller, qr/setting\s*=>\s*'thejawn_companion',\s*device\s*=>\s*'all'/,
+	'a legacy house-wide switch row is still read');
+unlike($controller, qr/\$op eq 'thejawn_companion'[^}]*device\s*=>\s*'all'/s,
+	'the switch writes this device');
+like($controller, qr/setting\s*=>\s*'thejawn_companion_size'\s*\}\)/, 'the size is read for this device');
+like($controller, qr/setting\s*=>\s*'thejawn_companion_size',\s*device\s*=>\s*'all'/,
+	'a legacy house-wide size row is still read');
+unlike($controller, qr/\$op eq 'thejawn_companion_size'[^}]*device\s*=>\s*'all'/s,
+	'the size writes this device');
 like($controller, qr/thejawn_companion\s*=>\s*\(\$permissive \? _health_thejawn_companion_on\(\)/,
 	'the page hands the switch state to the template');
 like($controller, qr/\$op eq 'thejawn_companion'/, 'the wellness write route handles the switch');

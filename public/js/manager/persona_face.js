@@ -258,7 +258,8 @@ function thejawnFaceMouthRest(t, mood) {
    opts.reducedMotion keeps the mood but removes the bob, blink and gaze drift,
    so the same call at any t returns the same still face. opts.attentive stops the
    idle acts (he is being used); opts.idleBase waits for the screen to be idle
-   before any act; and opts.act/actPhase force one for a caller. */
+   before any act; opts.idlePaused keeps them still while the window is not in
+   front; and opts.act/actPhase force one for a caller. */
 function thejawnFaceState(mood, t, opts) {
 	opts = opts || {};
 	var seconds = (typeof t === 'number' && isFinite(t)) ? t : 0;
@@ -270,10 +271,10 @@ function thejawnFaceState(mood, t, opts) {
 	   been still for the delay the host asked for. */
 	var idleBase = (typeof opts.idleBase === 'number' && isFinite(opts.idleBase)) ? opts.idleBase : null;
 	var actClock = seconds;
-	var idleReady = true;
+	var idleReady = opts.idlePaused === true ? false : true;
 	if (idleBase !== null) {
 		actClock = seconds - idleBase - THEJAWN_FACE_IDLE_ACT_DELAY;
-		idleReady = actClock >= 0;
+		idleReady = idleReady && actClock >= 0;
 		if (actClock < 0) { actClock = 0; }
 	}
 

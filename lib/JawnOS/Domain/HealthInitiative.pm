@@ -398,11 +398,15 @@ sub health_initiative_speak_tick {
 			|| (defined $id && length $id && $id eq $chosen);
 	}
 
-	# Speech needs a speaker machine; the bubble needs only a screen showing
+	# Speech needs a speaker machine; the bubble needs only this device showing
 	# the companion. Either opens the turn — and the bubble below is written
-	# either way, so a speakerless desktop still sees the line.
+	# either way, so a speakerless desktop still sees the line. The companion
+	# switch is per device; a house-wide row from before the split is the
+	# fallback, so a machine that has not chosen yet keeps what it showed.
 	my $can_speak = eval { &health_initiative_speaks_here() } ? 1 : 0;
-	my $bubble_on = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) };
+	my $bubble_on = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) };
+	$bubble_on = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) }
+		unless defined $bubble_on && !ref $bubble_on && length $bubble_on;
 	$bubble_on = (defined $bubble_on && !ref $bubble_on && $bubble_on eq 'on') ? 1 : 0;
 	return 0 unless $can_speak || $bubble_on;
 	return 0 if eval { &subs::sound_muted_for('speech') };

@@ -134,20 +134,24 @@ sub _health_feel_coding {
 }
 
 # The draggable Jawn on the desktop is opt-in like the spoken hint: off until
-# the person turns it on in the Guide pill. House-wide, so every screen of the
-# house agrees; the manager shell reads it on render and the toggle updates
-# the tab it was pressed in at once.
+# the person turns it on in the Guide pill. The switch is this device's own, so a
+# desktop and a phone can differ; the manager shell reads it on render and the
+# toggle updates the tab it was pressed in at once. A house-wide row from before
+# the split is read as the fallback until this device writes its own.
 sub _health_thejawn_companion_on {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) };
-	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) }
-		unless defined $value && length $value;
-	return (defined $value && $value eq 'on') ? 1 : 0;
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
+	return (defined $value && !ref $value && $value eq 'on') ? 1 : 0;
 }
 
 # How big the desktop companion is drawn: a closed set of sizes, medium the
-# default every older screen already has. House-wide like the switch itself.
+# default every older screen already has. Per device like the switch itself;
+# a house-wide row is the fallback for a device that has not chosen yet.
 sub _health_thejawn_companion_size {
-	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) };
+	my $value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size' }) };
+	$value = eval { &subs::setting_grabber({ app => 'health', setting => 'thejawn_companion_size', device => 'all' }) }
+		unless defined $value && !ref $value && length $value;
 	$value = 'medium' unless defined $value && !ref $value
 		&& ($value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl');
 	return "$value";
@@ -887,10 +891,10 @@ sub action_92331 {
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
-	# The Guide pill's desktop companion switch: same shape, same house row.
+	# The Guide pill's desktop companion switch: same shape, this device's row.
 	if ($op eq 'thejawn_companion') {
 		my $value = ($c->param('value') || '') eq 'on' ? 'on' : 'off';
-		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => $value, device => 'all' });
+		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion', value => $value });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
@@ -898,7 +902,7 @@ sub action_92331 {
 	if ($op eq 'thejawn_companion_size') {
 		my $value = $c->param('value') || 'medium';
 		$value = 'medium' unless $value eq 'small' || $value eq 'medium' || $value eq 'large' || $value eq 'xl';
-		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value, device => 'all' });
+		&subs::setting_setter({ app => 'health', setting => 'thejawn_companion_size', value => $value });
 		$c->render(json => { ok => 1, value => $value });
 		return;
 	}
