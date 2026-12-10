@@ -96,3 +96,12 @@ GET /relay?component=ir&pin=2&code=<comma-separated us>&authorization=<token>&ti
 
 The store's websocket frame (`component:"ir"`) is not the BLE shape above; `remote_send_http()` is the
 road that reaches the watch, with the BLE `"ir"` message as its fallback.
+
+## Bench verification
+
+After a voice or OTA firmware change, run `docs/firmware-bench-checklist.md` on
+the real watch and deck. It names the serial lines (`[voice] …`, `[say] …`) and
+the `~/manager.log` lines that prove the preload cushion, the WiFi reply-fetch
+retry and its final-failure cleanup, the stream's header auth, the deck's note
+mode, and the BLE part pace. The unit tests pin the source; the bench pins the
+radios and the speakers.
