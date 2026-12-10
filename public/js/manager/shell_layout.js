@@ -194,9 +194,16 @@ function jawnosShellLayout() {
 			});
 		}
 		// What the house already holds, so a desk switch (which changes only the
-		// local active desk) does not post the whole row again.
+		// local active desk) does not post the whole row again, and the first save
+		// of a load does not repost every unchanged desk.
 		if (source) {
 			jawnosShell.house_struct = JSON.stringify({ version: 1, workspaces: jawnosShell.layout.workspaces });
+			jawnosShell.desk_sent = {};
+			$.each(jawnosShell.layout.workspaces, function (i, ws) {
+				if (!ws || !ws.id) { return; }
+				ws.order = i;
+				jawnosShell.desk_sent[ws.id] = JSON.stringify(ws);
+			});
 		}
 	}
 	jawnosShellNormalize(jawnosShell.layout);
@@ -217,10 +224,26 @@ function jawnosShellHouseRecord() {
 
 function jawnosShellHouseSave() {
 	var layout = jawnosShellLayout();
-	// Only a change to the desks or their bars is written: the desk in front is
-	// local, and a switch must not post the whole house row again. `updated` and
-	// the writer's signatorial are stamped only when a write really happens, so
-	// they cannot defeat this comparison.
+	// Write one desk at a time when the roster layer is present: the server
+	// merges that desk into the house row, so two hosts on different desks
+	// cannot overwrite each other. A desk hosted by another online machine is
+	// skipped: its windows are the host's, and this machine has only the copy it
+	// read at load.
+	if (typeof jawnosWorkspaceDeskPush == 'function') {
+		if (!jawnosShell.desk_sent) { jawnosShell.desk_sent = {}; }
+		$.each(layout.workspaces || [], function (i, ws) {
+			if (!ws || !ws.id || ws.kind == 'peer') { return; }
+			if (typeof jawnosWorkspaceDeskRemote == 'function' && jawnosWorkspaceDeskRemote(ws)) { return; }
+			ws.order = i;
+			var json = JSON.stringify(ws);
+			if (jawnosShell.desk_sent[ws.id] === json) { return; }
+			jawnosShell.desk_sent[ws.id] = json;
+			jawnosWorkspaceDeskPush(ws, false);
+		});
+		return;
+	}
+	// The whole-row fallback for a page that predates the per-desk route. Only a
+	// change to the desks or their bars is written; a desk switch is local.
 	var struct = JSON.stringify({ version: 1, workspaces: layout.workspaces });
 	if (jawnosShell.house_struct === struct) { return; }
 	jawnosShell.house_struct = struct;
@@ -547,7 +570,8 @@ function jawnosShellWorkspaceRows(context) {
 	}
 	// The first workspace owns the page's own bars and can never go; any other
 	// one can, and its windows move to the first rather than vanish.
-	if (layout.workspaces.length > 1 && active && active.id != layout.workspaces[0].id) {
+	if (layout.workspaces.length > 1 && active && active.id != layout.workspaces[0].id
+		&& (typeof jawnosWorkspaceDeskMine != 'function' || jawnosWorkspaceDeskMine(active))) {
 		context.append('<div class="taskbar_context_selection" act="shell_ws_remove">' + jawnosShellText('Remove this workspace') + '</div>');
 	}
 }
@@ -569,6 +593,9 @@ function jawnosShellWorkspaceSet(id) {
 	}
 	if (typeof jawnosWorkspaceApplyWindows == 'function') { jawnosWorkspaceApplyWindows(); }
 	jawnosShellApply();
+	// A desk whose host is another online machine is mirrored; an unclaimed or
+	// offline-hosted desk with a roster can be taken over here.
+	if (typeof jawnosWorkspaceDeskEnter == 'function') { jawnosWorkspaceDeskEnter(found); }
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	// the first dock has just rebuilt its window faces; the added ones copy it
 	if (typeof jawnosShellDockSync == 'function') { jawnosShellDockSync(); }
@@ -655,6 +682,9 @@ function jawnosShellWorkspaceRemove(id) {
 	if (at <= 0) { return; }
 	var going = layout.workspaces[at];
 	if ($.grep(going.bars || [], function (bar) { return bar && bar.primary; }).length) { return; }
+	// A desk hosted by another machine - online or merely away - is not this
+	// machine's to remove from the house.
+	if (typeof jawnosWorkspaceDeskMine == 'function' && !jawnosWorkspaceDeskMine(going)) { return; }
 	var keep = layout.workspaces[0].id;
 	$('.wind').each(function () {
 		var win = $(this);
@@ -673,6 +703,8 @@ function jawnosShellWorkspaceRemove(id) {
 	layout.workspaces.splice(at, 1);
 	if (layout.active == id) { layout.active = keep; }
 	jawnosShellSave();
+	// The desk leaves the house row too, so no other machine keeps showing it.
+	if (typeof jawnosWorkspaceDeskRemove == 'function') { jawnosWorkspaceDeskRemove(id); }
 	if (typeof jawnosWorkspaceApplyWindows == 'function') { jawnosWorkspaceApplyWindows(); }
 	jawnosShellApply();
 	if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }

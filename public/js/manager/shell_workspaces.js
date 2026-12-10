@@ -266,6 +266,339 @@ function jawnosWorkspaceWindowShow(win, id, on) {
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
 }
 
+// ---- the desk's host and its window roster -------------------------------
+// A desk belongs to one machine at a time. That machine hosts it: it owns the
+// live windows, writes the roster of what is open on it, and keeps the hidden
+// desks running. Another machine reads the roster and mirrors the desk while
+// the host is online; if the host is gone, a machine can take the desk over.
+//
+// The roster is semantic only. It names the app and its instance, never a
+// pixel, so every screen lays the same windows out for itself.
+
+var jawnosWorkspaceRosterTimer = null;
+var jawnosWorkspaceRosterSent = {};
+
+function jawnosWorkspaceSignatorial() {
+	return (typeof signatorial != 'undefined') ? String(signatorial) : '';
+}
+
+function jawnosWorkspaceMachine(host) {
+	var list = (typeof jawnosWorkspaceSources != 'undefined' && jawnosWorkspaceSources) ? jawnosWorkspaceSources.machines : null;
+	var found = null;
+	if (!list) { return null; }
+	$.each(list, function (i, m) {
+		if (!m) { return; }
+		if ((m.signatorial && m.signatorial == host) || (m.uuid && m.uuid == host)) { found = m; }
+	});
+	return found;
+}
+
+// Is that desk's host there to run it? Our own desk always is. A host missing
+// from the house roster has left, so the desk may be adopted; while the roster
+// has not loaded yet, assume the host is there rather than steal the desk.
+function jawnosWorkspaceHostOnline(host) {
+	if (!host || host == jawnosWorkspaceSignatorial()) { return true; }
+	var list = (typeof jawnosWorkspaceSources != 'undefined' && jawnosWorkspaceSources) ? jawnosWorkspaceSources.machines : null;
+	if (!list) { return true; }
+	var m = jawnosWorkspaceMachine(host);
+	if (!m) { return false; }
+	return !!(m.online == 1 || m.online === true);
+}
+
+function jawnosWorkspaceDeskRemote(ws) {
+	if (!ws || ws.kind == 'peer') { return false; }
+	var host = ws.host || '';
+	if (!host || host == jawnosWorkspaceSignatorial()) { return false; }
+	return jawnosWorkspaceHostOnline(host);
+}
+
+function jawnosWorkspaceDeskMine(ws) {
+	if (!ws || ws.kind == 'peer') { return false; }
+	var host = ws.host || '';
+	return !host || host == jawnosWorkspaceSignatorial();
+}
+
+function jawnosWorkspaceDeskHostName(ws) {
+	if (!ws) { return ''; }
+	if (ws.host_name) { return ws.host_name; }
+	var m = jawnosWorkspaceMachine(ws.host || '');
+	return (m && m.hostname) ? m.hostname : '';
+}
+
+// What is open on a desk, as the host can name it without its screen.
+function jawnosWorkspaceRoster(deskId) {
+	var list = [];
+	$('.wind').each(function () {
+		var win = $(this);
+		// The primary desk is the window's own, even when it is shown on others.
+		if ((win.attr('workspace') || '') != deskId) { return; }
+		var app = win.attr('app') || '';
+		if (!app) { return; }
+		var terminal_id = win.attr('data-terminal-id') || '';
+		var window_id = win.attr('data-window-id') || '';
+		var title = $.trim(win.find('.name_text').first().text() || '');
+		list.push({
+			key: app + '|' + (terminal_id || window_id || ''),
+			app: app,
+			terminal_id: terminal_id,
+			window_id: window_id,
+			title: title.slice(0, 80),
+			visible: win.hasClass('jawnos_ws_away') ? (win.attr('ws_visible') || 'no') : (win.is(':visible') ? 'yes' : 'no'),
+			size: (win.attr('view') == 'max' || win.find('.restore_button').is(':visible')) ? 'max' : 'normal'
+		});
+	});
+	return list;
+}
+
+function jawnosWorkspaceDeskPush(ws, remove, expected_host) {
+	if (!ws || !ws.id) { return null; }
+	var data = {
+		desk: JSON.stringify(ws),
+		remove: remove ? 1 : 0,
+		signatorial: jawnosWorkspaceSignatorial()
+	};
+	// Taking a desk over is a compare-and-set: the server refuses the claim if
+	// another machine has already taken it since this one last read the house.
+	if (expected_host !== undefined) { data.expected_host = expected_host; }
+	return $.post('/manager/shell/workspace_desk', data).fail(function () {
+		// A failed write is retried when the desk next changes.
+		try { if (jawnosShell && jawnosShell.desk_sent) { delete jawnosShell.desk_sent[ws.id]; } } catch (e) { }
+		delete jawnosWorkspaceRosterSent[ws.id];
+	});
+}
+
+function jawnosWorkspaceDeskRemove(id) {
+	if (!id) { return; }
+	$.post('/manager/shell/workspace_desk', {
+		desk: JSON.stringify({ id: id }),
+		remove: 1,
+		signatorial: jawnosWorkspaceSignatorial()
+	});
+}
+
+// A window opened, closed or moved: the desk's roster is stale. Debounced,
+// because a restore opens a whole desk in one burst.
+function jawnosWorkspaceRosterSync() {
+	if (typeof jawnosShellLayout != 'function') { return; }
+	clearTimeout(jawnosWorkspaceRosterTimer);
+	jawnosWorkspaceRosterTimer = setTimeout(jawnosWorkspaceRosterPush, 900);
+}
+
+// Only the host writes a desk's roster. An unclaimed desk is taken by the first
+// machine that has windows on it; an empty unclaimed desk is left for whoever
+// opens something there first.
+function jawnosWorkspaceRosterPush() {
+	var layout = jawnosShellLayout();
+	var sig = jawnosWorkspaceSignatorial();
+	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
+	$.each(layout.workspaces || [], function (i, ws) {
+		if (!ws || !ws.id || ws.kind == 'peer') { return; }
+		if (ws.host && ws.host != sig) { return; }
+		var roster = jawnosWorkspaceRoster(ws.id);
+		if (!ws.host && !roster.length) { return; }
+		if (!ws.host) { ws.host = sig; ws.host_name = name; }
+		ws.windows = roster;
+		ws.order = i;
+		var json = JSON.stringify(ws);
+		if (jawnosWorkspaceRosterSent[ws.id] === json) { return; }
+		jawnosWorkspaceRosterSent[ws.id] = json;
+		try { jawnosShell.desk_sent = jawnosShell.desk_sent || {}; jawnosShell.desk_sent[ws.id] = json; } catch (e) { }
+		jawnosWorkspaceDeskPush(ws, false);
+	});
+}
+
+// Does this machine hold saved windows for a desk? The stored record is the
+// test, not the painted window: a restore still arriving must not be doubled.
+function jawnosWorkspaceDeskStored(id) {
+	// A ticket restore is still fetching the tab's saved windows: that is not "no
+	// saved windows", and adopting now would open a second copy of each.
+	if (typeof jawnosWorkspaceRestorePending != 'undefined' && jawnosWorkspaceRestorePending) { return true; }
+	try {
+		var all = JSON.parse(sessionStorage.getItem('window_storage') || '{}') || {};
+		var found = false;
+		$.each(all, function (k, v) {
+			if (v && v.type == 'window' && (v.workspace || '') == id) { found = true; }
+		});
+		return found;
+	} catch (e) { return false; }
+}
+
+function jawnosWorkspaceDeskHasWindows(id) {
+	var found = false;
+	$('.wind').each(function () { if (($(this).attr('workspace') || '') == id) { found = true; } });
+	return found;
+}
+
+// Take a desk over: claim it for this machine and open the roster's windows
+// here. Used when the host has left and when this machine lost its own session
+// but still owns the desk.
+function jawnosWorkspaceDeskAdopt(ws) {
+	if (!ws || !ws.id || ws.kind == 'peer') { return; }
+	var sig = jawnosWorkspaceSignatorial();
+	var name = (typeof jawnosShellLocalHost == 'function') ? jawnosShellLocalHost().name : '';
+	var previous_host = ws.host || '';
+	var parsed = {};
+	var at = Date.now();
+	$.each(ws.windows || [], function (i, w) {
+		if (!w || !w.app) { return; }
+		var key = w.app + '|' + (w.terminal_id || w.window_id || '');
+		parsed[key] = {
+			type: 'window',
+			app: w.app,
+			visible: (w.visible == 'no') ? 'no' : 'yes',
+			workspace: ws.id,
+			ws_visible: (w.visible == 'no') ? 'no' : 'yes',
+			terminal_id: w.terminal_id || '',
+			window_id: w.window_id || '',
+			timestamp: at + i,
+			zindex: 100 + i
+		};
+	});
+	// Claim a copy, not the live desk: until the server accepts it, this machine
+	// still has no host here, so a failed claim cannot push an empty roster over
+	// the desk's real one.
+	var claim = $.extend(true, {}, ws, { host: sig, host_name: name });
+	var open = function () {
+		if (typeof windowRetriever == 'function' && Object.keys(parsed).length) {
+			windowRetriever(JSON.stringify(parsed));
+		}
+	};
+	var req = jawnosWorkspaceDeskPush(claim, false, previous_host);
+	// Open only after the server accepted the claim. A machine that loses the
+	// race mirrors the desk that won instead of running a second copy.
+	if (req && req.done) {
+		req.done(function (r) {
+			if (!r || r.conflict || r.ok === 0 || r.ok === false) {
+				ws.host = (r && r.host) ? r.host : previous_host;
+				if (typeof jawnosWorkspaceHouseRefresh == 'function') { jawnosWorkspaceHouseRefresh(); }
+				return;
+			}
+			ws.host = sig;
+			ws.host_name = name;
+			jawnosWorkspaceRosterSent[ws.id] = JSON.stringify(ws);
+			open();
+		});
+	}
+	else {
+		ws.host = sig;
+		ws.host_name = name;
+		open();
+	}
+}
+
+// A desk was switched to. Mirror a remote host; take over a desk whose host
+// has gone; leave a desk this machine already runs alone.
+function jawnosWorkspaceDeskEnter(ws) {
+	if (!ws || !ws.id) { return; }
+	if (jawnosWorkspaceDeskRemote(ws)) {
+		jawnosWorkspaceHouseRefresh();
+		return;
+	}
+	if (!(ws.windows && ws.windows.length)) { return; }
+	if (jawnosWorkspaceDeskStored(ws.id) || jawnosWorkspaceDeskHasWindows(ws.id)) { return; }
+	jawnosWorkspaceDeskAdopt(ws);
+}
+
+// Recover a desk this machine hosts but has no saved windows for: a new
+// browser, a cleared session, or a restore that never completed.
+function jawnosWorkspaceHostResume() {
+	var layout = jawnosShellLayout();
+	var sig = jawnosWorkspaceSignatorial();
+	$.each(layout.workspaces || [], function (i, ws) {
+		if (!ws || !ws.id || ws.kind == 'peer') { return; }
+		if ((ws.host || '') != sig) { return; }
+		if (!(ws.windows && ws.windows.length)) { return; }
+		if (jawnosWorkspaceDeskStored(ws.id) || jawnosWorkspaceDeskHasWindows(ws.id)) { return; }
+		jawnosWorkspaceDeskAdopt(ws);
+	});
+}
+
+// The house row again, for desks another machine hosts. Our own desks are the
+// live ones here and are never overwritten from the row; a desk added elsewhere
+// joins the local switcher, and its windows come from its host.
+function jawnosWorkspaceHouseRefresh() {
+	$.getJSON('/manager/shell/workspace_house', function (r) {
+		var house = r && r.house;
+		if (!house || !Array.isArray(house.workspaces)) { return; }
+		var layout = jawnosShellLayout();
+		var sig = jawnosWorkspaceSignatorial();
+		var known = {};
+		var changed = false;
+		// A removed desk is a tombstone in the house. Drop it here too, unless it
+		// is the page's own primary pair (which cannot be removed).
+		var removed = $.isArray(house.removed) ? house.removed : [];
+		if (removed.length) {
+			var gone = {};
+			$.each(removed, function (i, id) { gone[String(id)] = 1; });
+			var kept = [];
+			$.each(layout.workspaces || [], function (i, ws) {
+				if (!ws || !ws.id) { return; }
+				var primary = $.grep(ws.bars || [], function (b) { return b && b.primary; }).length > 0;
+				if (gone[String(ws.id)] && !primary) { changed = true; return; }
+				kept.push(ws);
+			});
+			if (kept.length) { layout.workspaces = kept; }
+			if (layout.workspaces.length && !$.grep(layout.workspaces, function (ws) { return ws.id == layout.active; }).length) {
+				layout.active = layout.workspaces[0].id;
+			}
+		}
+		$.each(layout.workspaces || [], function (i, ws) { if (ws && ws.id) { known[ws.id] = ws; } });
+		$.each(house.workspaces, function (i, fresh) {
+			if (!fresh || !fresh.id) { return; }
+			var have = known[fresh.id];
+			if (!have) {
+				// A desk another machine added while this page was open.
+				layout.workspaces.push(fresh);
+				changed = true;
+				return;
+			}
+			if ((have.host || '') && have.host == sig) {
+				// The house now names another machine. If that host is back (or took
+				// the desk elsewhere), stop running our copies and mirror it, so two
+				// machines cannot alternate ownership and both keep live windows.
+				if (fresh.host && fresh.host != sig && jawnosWorkspaceHostOnline(fresh.host)) {
+					have.host = fresh.host;
+					have.host_name = fresh.host_name || '';
+					have.windows = fresh.windows || [];
+					changed = true;
+					$('.wind').each(function () {
+						var win = $(this);
+						if ((win.attr('workspace') || '') != have.id) { return; }
+						var wid = win.attr('id') || '';
+						if (wid.indexOf('window_') === 0 && typeof closeWindow == 'function') { closeWindow(wid.slice('window_'.length)); }
+					});
+				}
+				return;
+			}
+			if (JSON.stringify(have.windows || []) !== JSON.stringify(fresh.windows || [])) {
+				have.windows = fresh.windows || [];
+				changed = true;
+			}
+			if ((fresh.host || '') != (have.host || '') || (fresh.host_name || '') != (have.host_name || '')) {
+				have.host = fresh.host || '';
+				have.host_name = fresh.host_name || '';
+				changed = true;
+			}
+		});
+		if (!changed) { return; }
+		if (typeof jawnosShellSave == 'function') { jawnosShellSave(); }
+		// A dropped desk may have been the one in front: give the new front desk
+		// its hidden windows back before the bars are laid out.
+		if (typeof jawnosWorkspaceApplyWindows == 'function') { jawnosWorkspaceApplyWindows(); }
+		if (typeof jawnosShellApply == 'function') { jawnosShellApply(); }
+		if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
+		if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+	});
+}
+
+// The active desk's roster when another machine hosts it, for the bar's remote
+// tiles. Null when the desk is ours or its host is gone.
+function jawnosWorkspaceRemoteRoster() {
+	var active = (typeof jawnosShellActiveWorkspace == 'function') ? jawnosShellActiveWorkspace() : null;
+	if (!active || !jawnosWorkspaceDeskRemote(active)) { return null; }
+	return { desk: active, host: jawnosWorkspaceMachine(active.host || ''), windows: active.windows || [] };
+}
+
 // ---- the switcher widget ---------------------------------------------------
 
 function jawnosWorkspaceWidgetSync() {
@@ -307,13 +640,21 @@ function jawnosWorkspaceSourcesLoad() {
 		// The panel may have been rebuilt while the reads were out; rebuild the
 		// one on the page rather than the detached copy this call started with.
 		jawnosWorkspaceWidgetPanelRebuild();
+		// The host's identity is now known: repaint so a remote desk's tiles carry
+		// the machine they open, and a stale liveness reading is replaced.
+		if (typeof taskbarDisplayer == 'function') { taskbarDisplayer(); }
 	};
 	$.getJSON('/manager/shell/rooms', function (response) {
 		jawnosWorkspaceSources.rooms = (response && response.rooms) || [];
 	}).fail(function () { jawnosWorkspaceSources.rooms = []; }).always(done);
 	$.getJSON('/manager/shell/machines', function (response) {
 		jawnosWorkspaceSources.machines = (response && response.machines) || [];
-	}).fail(function () { jawnosWorkspaceSources.machines = []; }).always(done);
+	}).fail(function () {
+		// Unknown liveness must not read as "every host is gone": HostOnline
+		// treats a null list as "the host is still there", so a failed read
+		// cannot make every remote desk adoptable.
+		jawnosWorkspaceSources.machines = null;
+	}).always(done);
 }
 
 // A room becomes a desk once; a press on the same room again returns to it.
@@ -415,6 +756,11 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 		row.append($('<span class="taskbar_panel_label"></span>').text(ws.name || jawnosT('Workspace')));
 		if (ws.kind == 'peer') { row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Remote'))); }
 		else if (ws.kind == 'room') { row.append($('<span class="taskbar_panel_badge"></span>').text(jawnosT('Saved'))); }
+		// A desk another machine runs is shown with the machine that hosts it.
+		else if (jawnosWorkspaceDeskRemote(ws)) {
+			var host_name = jawnosWorkspaceDeskHostName(ws);
+			if (host_name) { row.append($('<span class="taskbar_panel_badge"></span>').text(host_name)); }
+		}
 		section.append(row);
 	});
 	if (layout.workspaces.length < jawnosShellMaxWorkspaces) {
@@ -423,7 +769,8 @@ function jawnosWorkspaceWidgetPanelBuild(panel) {
 	else {
 		section.append($('<p class="taskbar_panel_note"></p>').text(jawnosT('Seven workspaces is the most')));
 	}
-	if (layout.workspaces.length > 1 && active.id != layout.workspaces[0].id) {
+	if (layout.workspaces.length > 1 && active.id != layout.workspaces[0].id
+		&& (typeof jawnosWorkspaceDeskMine != 'function' || jawnosWorkspaceDeskMine(active))) {
 		section.append($('<button type="button" class="taskbar_panel_open" data-workspace-remove="1"></button>').text(jawnosT('Remove this workspace')));
 	}
 	panel.append(section);
@@ -524,4 +871,22 @@ $(document).on('click', '#taskbar_workspaces_panel [data-machine-index]', functi
 
 $(function () {
 	if (typeof jawnosWorkspaceWidgetSync == 'function') { jawnosWorkspaceWidgetSync(); }
+	// The host's liveness is the peer roster; load it even if the switcher panel
+	// is never opened, because a desk switch asks it whether to mirror or adopt.
+	if (typeof jawnosWorkspaceSourcesLoad == 'function') { jawnosWorkspaceSourcesLoad(); }
+	// A host that lost its saved session recovers its desks' windows from the
+	// roster once the page's own restore has had its moment.
+	setTimeout(function () { if (typeof jawnosWorkspaceHostResume == 'function') { jawnosWorkspaceHostResume(); } }, 2500);
+	// A guest keeps its view of the host's desks current, and picks up a desk
+	// another machine added while this page was open.
+	setInterval(function () {
+		if (document.hidden) { return; }
+		if (typeof jawnosWorkspaceHouseRefresh == 'function') { jawnosWorkspaceHouseRefresh(); }
+	}, 15000);
+	// Host liveness goes stale as machines come and go; re-read the peer roster so
+	// a desk switch does not mirror a host that has left or adopt one still here.
+	setInterval(function () {
+		if (document.hidden) { return; }
+		if (typeof jawnosWorkspaceSourcesLoad == 'function') { jawnosWorkspaceSourcesLoad(); }
+	}, 30000);
 });

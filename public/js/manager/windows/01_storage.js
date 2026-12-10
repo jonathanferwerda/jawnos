@@ -144,12 +144,20 @@ function windowSaver(skip_act) {
 	storage['musicData'] = tree['musicData'];
 	var json_storage = JSON.stringify(storage);
 	sessionStorage.setItem('window_storage',json_storage);
+	// The desk's roster travels to the other machines: the host is the only one
+	// that writes it. Debounced, because a restore opens a whole desk at once.
+	if (typeof jawnosWorkspaceRosterSync == 'function') { jawnosWorkspaceRosterSync(); }
 	return json_storage;
 }
 
+// True while the server is still answering the tab's saved windows. A host's
+// recovery must wait for it: an empty storage at that moment is not "no saved
+// windows", and adopting the roster early would open every window twice.
+var jawnosWorkspaceRestorePending = false;
+
 function ticketWindowRetriever() {
 	if (!sessionStorage.getItem('window_storage')) {
-
+		jawnosWorkspaceRestorePending = true;
 		$.ajax({
 			url: '/manager/window_retriever',
 			type: 'GET',
@@ -160,6 +168,11 @@ function ticketWindowRetriever() {
 					sessionStorage.setItem('window_storage', windows);
 					windowRetriever();
 				}
+			},
+			complete: function () {
+				jawnosWorkspaceRestorePending = false;
+				// Now it is safe to recover a hosted desk with no saved windows.
+				if (typeof jawnosWorkspaceHostResume == 'function') { jawnosWorkspaceHostResume(); }
 			}
 		});
 

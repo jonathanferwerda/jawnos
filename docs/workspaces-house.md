@@ -1,8 +1,8 @@
 # Workspaces across the house
 
-**Status:** the first landing is landed: the house keeps the desktops and the places of their
-bars, and each machine fits them to its own screen. Per-desk window rosters and host hosting are
-the next landing.
+**Status:** the house keeps the desktops and the places of their bars, and each desk carries the
+roster of its windows and the machine that hosts it. A guest shows a hosted desk's windows as remote
+tiles that open the host's Manager; the per-window live view is the next landing.
 **Entry point:** `docs/roadmap.md`.
 
 ## The goal
@@ -12,25 +12,34 @@ keeps the desktops; each machine draws them at its own size and keeps its own ch
 is in front.
 
 The windows belong to the machine that runs them. While that machine is online it hosts the
-workspace, and the other machines see it window by window over the peer remote-desktop path. An
-offline host does not take its windows with it silently: the desk can be adopted, and the windows
-come back from the machine that holds them.
+workspace: it owns the live windows and writes their roster, and the other machines see that roster
+as the desk's windows, marked with the host's name. An offline host does not take its windows with
+it silently: the desk can be adopted, and the windows come back from the roster on the machine that
+takes it over.
 
 ## What is landed
 
 ### One house row
 
-Desks and their bar descriptors live in one `misc` setting, `workspace_house`, written with
-`device = 'all'`. Every machine reads the same row: `misc_setting` cascades the machine's own row
-(its signatorial), then the device class, then `all`
-(`lib/JawnOS/Domain/Name.pm`, `sub misc_setting`). `POST /manager/configure/misc_setting` writes
-the row it is posted, so a post naming `all` writes only the house row
-(`lib/JawnOS/Controller/manager_configure.pm`, `action_9421`).
+Each desk is one `misc` setting row of its own: `app = 'misc'`, `device = 'all'`,
+`setting = 'workspace_desk_<id>'`, `value` the desk JSON. `misc` is a protected app and the row is
+`device = 'all'`, so `setting_house_row_shared` treats it as house data and the peer merge keeps it
+as one house row (`lib/JawnOS/Manager/Part17.pm`). Because each desk is its own row, the merge's
+newest-wins is per desk: two machines writing different desks cannot erase each other. A removal is
+a tombstone row (`{id, removed: 1}`), which also syncs; the read returns those ids so an open page
+drops the desk too. The legacy single `workspace_house` row is read as a fallback on each read; a
+per-desk row for the same id wins, and a tombstoned id is never re-added from it.
 
-The local `shell_layout` setting remains. It is the machine's own offline copy of the desks and
-bars, and it is the only source of the active desk. The layout is seeded into
-`jawnos_bar_settings` at page build (`templates/layouts/manager.html.ep`) and saved through the
-same misc route by `jawnosTaskbarSave` (`public/js/manager/taskbar_edit.js:333`).
+Reads assemble the rows: `subs::workspace_house_read`
+(`lib/JawnOS/Domain/Misc.pm`) collects the `workspace_desk_*` rows for device `all`, skips
+tombstones, merges the legacy document once, and sorts by each desk's `order`. The template embeds
+its result as `house_workspace`, and `GET /manager/shell/workspace_house` returns it.
+
+The local `shell_layout` setting remains. It is the machine's own copy of the desks and bars and
+the only source of the active desk. It is a fallback when the house read fails; the house wins when
+it has desks. The layout is seeded into `jawnos_bar_settings` at page build
+(`templates/layouts/manager.html.ep`) and saved through the misc route by `jawnosTaskbarSave`
+(`public/js/manager/taskbar_edit.js`).
 
 The house copy wins for the desks and the bars. The local copy supplies `active` and is what a
 machine uses when the house row cannot be read. A machine that comes back after the house has
@@ -54,71 +63,92 @@ and each screen fits them on the way in (`public/js/manager/shell_layout.js`, `j
 
 ### Each desk names its host
 
-A desk added on a machine records `host`, that machine's signatorial, and `host_name`, the name a
-person reads. A desk seeded from an older layout or written by hand starts unclaimed (`host`
-empty). In this landing the fields are labels: they say which machine authored the desk. The next
-landing gives `host` the job described below.
-
-## Next landing: windows on the desk that owns them
+A desk carries `host`, that machine's signatorial, and `host_name`, the name a person reads. The
+machine that claims the desk writes both; a desk added on a machine starts claimed by that machine,
+and a desk seeded from an older layout or written by hand starts unclaimed (`host` empty), ready
+for the first machine to open a window on it.
 
 ### The roster
 
-Each desk gains a `windows` array in the same house row. The array is semantic. It never stores
-pixels.
+Each desk carries a `windows` array in the same house row. The array is semantic. It never stores
+pixels, and no rectangle travels: every machine lays the same windows out for itself.
 
     windows: [
       {
-        key: "gallery-3f9a",
-        app: "gallery",
-        terminal_id: "",
+        key: "terminal|term-7f2a",
+        app: "terminal",
+        terminal_id: "term-7f2a",
         window_id: "",
-        title: "Holiday photos",
-        visible: 1,
+        title: "build.log",
+        visible: "yes",
         size: "normal"
       }
     ]
 
-- `key` is a stable identity for the window within the desk, so a guest can match a window across
-  roster writes.
+- `key` is a stable identity for the window within the desk - the app and its own instance id - so a
+  guest can match a window across roster writes.
 - `app` is the app name the house already uses.
 - `terminal_id` and `window_id` are the host's own instance ids for the multi-window apps (a
   Terminal session or a Folders window), the ids `window_storage` already keys on.
-- `title` is what another machine shows in its taskbar until the live view is up.
-- `visible` says whether the window is on screen, or minimised or put away on its desk.
-- `size` is the semantic placement the window opens with - normal, maximised, or one side - not a
-  rectangle. The host turns it into pixels on its own screen.
+- `title` is what another machine shows on the tile until the live view is up.
+- `visible` is `yes` or `no` - on screen, or minimised or put away on its desk.
+- `size` is `normal` or `max` - the semantic placement, not a rectangle. The host turns it into
+  pixels on its own screen.
+
+The host builds the roster from the windows whose own desk is this one
+(`jawnosWorkspaceRoster`, `public/js/manager/shell_workspaces.js`). The desk write is
+`POST /manager/shell/workspace_desk` (`lib/JawnOS/Controller/manager_misc13.pm`, `action_45304`):
+the server validates and clips the desk's fields, writes that desk's own row, and refuses a
+removal that names a machine other than the desk's host. Taking a desk over sends `expected_host`;
+if the stored host has changed, the reply is a conflict and the caller mirrors instead of claiming.
+Reads use `GET /manager/shell/workspace_house` (`action_45303`). `GET /manager/shell/machines`
+(`action_45302`) reports each peer's `signatorial` and `online` (including a LAN-reachable peer), so
+a desk's `host` can be matched to the peer that runs it.
 
 ### Who owns the desk
 
-The desk's `host` owns and writes its roster while that machine is online. Liveness comes from
-`GET /manager/shell/machines`, which already reports each peer's `online` state from the peer
-roster (`lib/JawnOS/Controller/manager_misc13.pm`, `action_45302`). The local machine is online by
-definition; a remote host is online when its row says so.
+A desk is hosted by one machine at a time. While that machine is online it owns the live windows,
+writes the roster, and keeps the hidden desks running. The other machines do not open duplicate
+local copies of a hosted desk: they read the roster and mirror it. Ownership converges rather than
+being a strict lease: a takeover is a compare-and-set against the host the machine last read, and
+when two machines both see a host go offline, the loser of the later sync yields on the next house
+refresh (its local copies are closed and it mirrors the winner).
 
-An offline host lets a guest adopt the desk. The guest writes itself as `host` and `host_name` and
-writes the roster it can run, so the desk follows the machine that can actually show the windows.
-The house row is the election: the last writer is the host, and a returning machine that writes
-again has taken the desk back.
+While the peer list has not loaded, a host is assumed present, so a desk is not stolen from a
+machine that is simply slow to answer (`jawnosWorkspaceHostOnline`). A host no longer in the
+machine roster has left, and the desk may be adopted.
 
-A guest does not open duplicate local copies of a hosted desk's windows. It mirrors the host. A
-press on a window's tile asks the host for that window; it does not call the local app opener and
-does not create a second instance of the app beside the one the host is running.
+A guest's bar shows the host desk's windows as remote tiles; the host machine's name rides in the
+tile's title/hint, and the switcher panel's row carries it as a badge. Pressing one opens that
+machine's Manager (`jawnosRemoteManagerOpen`, the same `/manager/remote_manager` ticket a peer desk
+uses); it does not open a local copy of the app. This is the interim step - the per-window live
+view is the next landing. A remote tile's right-click
+carries no local window menu, because the window is not here to close or minimise
+(`public/js/manager/windows.js`, `public/js/manager/taskbar_edit/01_window_events.js`).
+
+Switching to a desk whose host is offline takes it over: this machine claims `host`, writes itself
+as the host, and opens the roster's windows locally (`jawnosWorkspaceDeskAdopt`, then
+`windowRetriever`). A machine that hosts a desk but lost its own browser session recovers the same
+way from the roster (`jawnosWorkspaceHostResume`). The house row is the election: the last writer
+is the host, and a returning machine that writes again has taken the desk back.
 
 ### A hidden desk keeps running
 
 On its host, a desk that no machine is looking at is still a desk. Its windows stay open and
-hidden, not destroyed, so switching to it does not rebuild them. The current switcher already
-hides the windows of the desk being left and restores their own visible/minimised state when it
-returns (`public/js/manager/shell_workspaces.js`, `jawnosWorkspaceWindowApplyOne`); the roster is
-what lets another machine see that same set.
+hidden, not destroyed, so switching to it does not rebuild them. The switcher hides the windows of
+the desk being left and restores their own visible/minimised state when it returns
+(`public/js/manager/shell_workspaces.js`, `jawnosWorkspaceWindowApplyOne`). While the host is
+online, a guest mirrors that set from the roster and the host keeps the windows themselves alive.
+
+## Next landing: the live per-window view
 
 ### One window, not the whole Manager
 
 The peer plumbing is already here. `/manager/remote_manager` resolves a peer's own address and
 mints the ticket that signs the window in, and `jawnosRemoteManagerOpen` opens it
-(`public/js/manager/manager/11_lock_session.js:127`). A peer desk already uses that path
-(`jawnosWorkspaceMachineDesk`). The per-window view reuses the same ticket and sign-in, then asks
-the host for one window instead of the whole Manager.
+(`public/js/manager/manager/11_lock_session.js:127`). A guest's remote tile already uses that path,
+which is why a press opens the host's whole Manager. The next landing asks the host for one window
+instead: the same ticket and sign-in, carrying the window's key rather than the whole Manager.
 
 For live pixels, use the house's existing remote-desktop vocabulary rather than a new codec:
 Motion JPEG frames as described in `docs/remote-desktop-protocol.md` §3, cropped to the host
@@ -126,7 +156,7 @@ window's rectangle, and the input events of §4 with their coordinates mapped in
 The host composites and sends only the window's pixels; the guest never stores the host's rect in
 the house row. The existing decoder and the `remote_input_apply` clamps stay the reference.
 
-## Before windows travel: one window per app
+## Before the live view: one window per app
 
 A desk that mirrors its host avoids a second local instance. Duplicating a window onto another
 desk, or adopting a desk on the same machine, does not: two windows of the same app then exist at
@@ -147,18 +177,18 @@ or a window may move between machines.
 
 ## Limits today
 
-- The house row carries desks and bars, not windows. A workspace's windows are still the local
-  machine's.
+- The house row carries each desk's semantic roster, not pixels. A guest's remote tile opens the
+  host's whole Manager; there is no per-window view and no cropped picture yet.
 - `active` is stripped from the house copy by design; there is no house-wide front desk.
-- `host` and `host_name` are labels. Nothing elects a host, writes a roster, or mirrors one yet.
-- Gallery, Music, the IDE and the Editor are singletons; only Marker resets per canvas.
-- `/manager/remote_manager` opens a whole Manager. There is no per-window view and no cropped
-  picture.
+- A host is elected by the last writer. A host that leaves the machine roster is treated as gone,
+  and the next machine to switch to the desk claims it.
+- Gallery, Music, the IDE and the Editor are singletons; only Marker resets per canvas, so a desk
+  cannot yet hold two of their windows.
 - The house does not peer-sync `websockets`, which carries `window_storage`
   (`docs/AGENTS-notes.md`), so a window's saved session state stays on its machine until the roster
   carries it.
-- Floating bars are clamped to the screen. Window rosters are not built, so their fit rule is the
-  next landing's work.
+- Floating bars are clamped to the screen. A roster window's size is semantic, and the host lays it
+  out on its own screen.
 - Remote desktop v1 still has live `?transport=tcp` and `turns:` validation outstanding; the
   per-window picture inherits that path (`docs/remote-desktop-protocol.md`).
 

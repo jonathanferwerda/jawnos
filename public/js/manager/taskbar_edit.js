@@ -245,7 +245,7 @@ function jawnosTaskbarWindowOrderSave() {
 	var order = [];
 	// every tile on the bar, including an app pin's parked window button, so a
 	// pinned window keeps its place when it is unpinned
-	$('#taskbar .window_toggle').each(function () {
+	$('#taskbar .window_toggle').not('.remote_window_toggle').each(function () {
 		order.push(jawnosTaskbarWindowKey(this));
 	});
 	if (typeof jawnosBars == 'undefined') { return; }

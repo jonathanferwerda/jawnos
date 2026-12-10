@@ -1359,11 +1359,200 @@ sub action_45302 {
 			device => $rm->{'device'} || '',
 			status => $rm->{'status'} || '',
 			connection => $rm->{'connection'} || '',
-			online => ((($rm->{'connection'} || '') eq 'active' || ($rm->{'status'} || '') eq 'connected') ? 1 : 0),
+			signatorial => ($rm->{'signatorial'} || ''),
+			# Online when the peer's own row says it is connected, or when the
+			# lister found it reachable on our LAN (`lan => 'yes'`): a same-wifi
+			# peer can answer here before its connection/status fields settle.
+			online => ((($rm->{'connection'} || '') eq 'active'
+				|| ($rm->{'status'} || '') eq 'connected'
+				|| ($rm->{'lan'} || '') eq 'yes') ? 1 : 0),
 		};
 	}
 	@machines = sort { lc($a->{'hostname'}) cmp lc($b->{'hostname'}) } @machines;
 	$c->render(json => { ok => 1, machines => \@machines });
+}
+
+# GET /manager/shell/workspace_house
+# The house's desks and their per-desk window rosters. Each desk is its own
+# house-wide settings row (`workspace_desk_<id>`), assembled and sorted by the
+# domain helper, so a desk written on one machine never clobbers another desk
+# written elsewhere. A desk's host names the peer that owns it, so a workspace
+# can be shown even when this machine did not build it.
+sub action_45303 {
+	my $c = shift;
+	$c->render(json => { ok => 1, house => &subs::workspace_house_read() });
+}
+
+# Keep only the desk fields the console restores. Unknown keys are dropped; a
+# string is clipped to its limit; an enumerated value falls to its default; a
+# bar or window that is not an object, and a window with no app, is dropped.
+sub _workspace_desk_clean {
+	my $desk = shift;
+	my $clip = sub {
+		my ($v, $limit) = @_;
+		return undef if !defined $v || ref $v;
+		$v = "$v";
+		$v = substr($v, 0, $limit) if length($v) > $limit;
+		return $v;
+	};
+	my $number = sub {
+		my $v = shift;
+		return (defined $v && !ref $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $v : undef;
+	};
+
+	my %clean;
+	$clean{'id'} = $clip->($desk->{'id'}, 80);
+	foreach my $field ( qw/name host host_name/ ) {
+		my $v = $clip->($desk->{$field}, 80);
+		$clean{$field} = $v if defined $v;
+	}
+	my $kind = $clip->($desk->{'kind'}, 80);
+	$clean{'kind'} = (defined $kind && $kind =~ /^(?:local|room|peer)$/) ? $kind : 'local';
+	my $order = $number->($desk->{'order'});
+	$order = 0 unless defined $order;
+	$order = 0 if $order < 0;
+	$order = 1000 if $order > 1000;
+	$clean{'order'} = int($order);
+	my $updated = $number->($desk->{'updated'});
+	$clean{'updated'} = defined $updated ? int($updated) : 0;
+
+	if (ref $desk->{'bars'} eq 'ARRAY') {
+		my @bars;
+		foreach my $bar ( @{ $desk->{'bars'} } ) {
+			last if @bars >= 20;
+			next unless ref $bar eq 'HASH';
+			my %keep;
+			my $id = $clip->($bar->{'id'}, 80);
+			$keep{'id'} = $id if defined $id;
+			my $bkind = $clip->($bar->{'kind'}, 80);
+			$keep{'kind'} = $bkind if defined $bkind && $bkind =~ /^(?:taskbar|dock)$/;
+			my $mode = $clip->($bar->{'mode'}, 80);
+			$keep{'mode'} = $mode if defined $mode && $mode =~ /^(?:edge|floating)$/;
+			my $edge = $clip->($bar->{'edge'}, 80);
+			$keep{'edge'} = $edge if defined $edge && $edge =~ /^(?:bottom|top|left|right|hidden)$/;
+			my $align = $clip->($bar->{'align'}, 80);
+			$keep{'align'} = $align if defined $align && $align =~ /^(?:left|center|right)$/;
+			$keep{'primary'} = $bar->{'primary'} ? 1 : 0;
+			foreach my $axis ( qw/x y w h/ ) {
+				my $n = $number->($bar->{$axis});
+				$keep{$axis} = $n if defined $n;
+			}
+			push @bars, \%keep;
+		}
+		$clean{'bars'} = \@bars;
+	}
+
+	if (ref $desk->{'windows'} eq 'ARRAY') {
+		my @windows;
+		foreach my $w ( @{ $desk->{'windows'} } ) {
+			last if @windows >= 100;
+			next unless ref $w eq 'HASH';
+			my $app = $clip->($w->{'app'}, 80);
+			next unless defined $app && length $app;
+			my %keep = ( app => $app );
+			foreach my $field ( qw/key terminal_id window_id title visible size/ ) {
+				my $v = $clip->($w->{$field}, 200);
+				$keep{$field} = $v if defined $v;
+			}
+			push @windows, \%keep;
+		}
+		$clean{'windows'} = \@windows;
+	}
+
+	foreach my $field ( qw/room peer/ ) {
+		my $map = $desk->{$field};
+		next unless ref $map eq 'HASH';
+		my %keep;
+		foreach my $key ( sort keys %{$map} ) {
+			last if keys(%keep) >= 20;
+			next if length($key) > 40;
+			my $v = $clip->($map->{$key}, 200);
+			next unless defined $v;
+			$keep{"$key"} = $v;
+		}
+		$clean{$field} = \%keep;
+	}
+
+	return \%clean;
+}
+
+# POST /manager/shell/workspace_desk
+# Add, replace or remove one desk in the house roster. Each desk lives in its own
+# house-wide settings row (`workspace_desk_<id>`), so the per-row newest-wins
+# peer merge keeps every desk independently: a desk written here no longer
+# rewrites the whole roster and clobbers a different desk written elsewhere. The
+# desk is clipped to the fields the console restores, stamped with the writer's
+# signatorial, and a removal leaves a tombstone row so the removal syncs too.
+sub action_45304 {
+	my $c = shift;
+
+	my $desk = eval { decode_json($c->param('desk') // '') };
+	unless (ref $desk eq 'HASH') {
+		$c->render(json => { ok => 0, error => 'A desk must be a JSON object.' }, status => 400);
+		return;
+	}
+	my $id = $desk->{'id'};
+	unless (defined $id && !ref $id && length($id) && length($id) <= 80) {
+		$c->render(json => { ok => 0, error => 'A desk needs an id of at most 80 characters.' }, status => 400);
+		return;
+	}
+	my $setting = 'workspace_desk_' . $id;
+
+	my $stored = eval { decode_json(&subs::setting_grabber({ app => 'misc', setting => $setting, device => 'all' }) // '') };
+	$stored = undef unless ref $stored eq 'HASH';
+
+	# Takeover compare-and-set: a caller that expected a particular host is
+	# refused when another machine claimed the desk first.
+	if (defined $c->param('expected_host')) {
+		my $expected = $c->param('expected_host') // '';
+		if ($stored && defined $stored->{'host'} && $stored->{'host'} ne $expected) {
+			$c->render(json => { ok => 0, conflict => 1, host => $stored->{'host'} });
+			return;
+		}
+	}
+
+	my $signatorial = $c->param('signatorial');
+	$signatorial = '' unless defined $signatorial;
+
+	if ($c->param('remove')) {
+		my $stored_host = $stored ? $stored->{'host'} : undef;
+		unless (!$stored || !defined $stored_host || $stored_host eq '' || $stored_host eq $signatorial) {
+			$c->render(json => { ok => 0, error => 'not the host' });
+			return;
+		}
+		my $tombstone = {
+			id => $id,
+			removed => 1,
+			updated => 0 + &subs::rightNow(),
+			host => $signatorial,
+		};
+		&subs::setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($tombstone) });
+		$c->render(json => { ok => 1, updated => $tombstone->{'updated'} });
+		return;
+	}
+
+	# A tombstone is final. A stale or offline client re-posting a normal desk
+	# must not resurrect one that another machine removed; a return uses a new id.
+	if ($stored && $stored->{'removed'}) {
+		$c->render(json => { ok => 0, error => 'removed' });
+		return;
+	}
+
+	my $clean = _workspace_desk_clean($desk);
+	$clean->{'id'} = $id;
+	$clean->{'version'} = 1;
+	$clean->{'updated'} = 0 + &subs::rightNow();
+
+	my $house = &subs::workspace_house_read();
+	my @current = @{ $house->{'workspaces'} || [] };
+	my $known = grep { ($_->{'id'} // '') eq $id } @current;
+	if (!$known && @current >= 40) {
+		$c->render(json => { ok => 0, error => 'too many desks' });
+		return;
+	}
+
+	&subs::setting_setter({ app => 'misc', setting => $setting, device => 'all', value => encode_json($clean) });
+	$c->render(json => { ok => 1, updated => $clean->{'updated'} });
 }
 
 # GET /manager/marker/appointments

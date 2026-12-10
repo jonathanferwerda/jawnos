@@ -199,10 +199,86 @@ like($shell, qr/x = Math\.min\(Math\.max\(0, x\), Math\.max\(0, vw - w\)\)/,
 	'a floating bar is clamped to the viewport');
 like($edit, qr/function jawnosTaskbarSave\(setting, value, device_scope\)[\s\S]*?device: device_scope \|\|/,
 	'the save takes a device scope and writes to it');
-like($layout, qr/house_workspace: <%== encode_json\(eval \{ decode_json\(&subs::misc_setting\('workspace_house'\)\) \} \|\| undef\) %>/,
-	'the page embeds the house workspaces');
+like($layout, qr/house_workspace: <%== encode_json\(&subs::workspace_house_read\(\)\) %>/,
+	'the page embeds the house workspaces from the per-desk helper');
 like($layout, qr/machine_hostname: <%== encode_json\(&subs::machine_hostname\(\)\) %>/,
 	'and this machine\'s name for a desk\'s host_name');
+
+# --- a desk's host owns its roster; a mirrored desk is another machine's ----
+like($space, qr/function jawnosWorkspaceSignatorial\(\)/,
+	'the roster layer knows this machine\'s signatorial');
+like($space, qr/function jawnosWorkspaceHostOnline\(host\)/,
+	'and whether a desk\'s host is online');
+like($space, qr/function jawnosWorkspaceDeskRemote\(ws\)/,
+	'a desk hosted by another online machine is remote');
+like($space, qr/function jawnosWorkspaceRoster\(deskId\)/,
+	'a desk\'s open windows are named as a roster');
+like($space, qr/function jawnosWorkspaceRosterSync\(\)/,
+	'a roster change is queued');
+like($space, qr/function jawnosWorkspaceRosterPush\(\)/,
+	'and only the host pushes it');
+like($space, qr/function jawnosWorkspaceDeskAdopt\(ws\)/,
+	'an unclaimed or abandoned desk can be taken over');
+like($space, qr/function jawnosWorkspaceDeskEnter\(ws\)/,
+	'entering a desk mirrors it or takes it over');
+like($space, qr/function jawnosWorkspaceHostResume\(\)/,
+	'a host with no saved windows resumes its own desk');
+like($space, qr/function jawnosWorkspaceHouseRefresh\(\)/,
+	'and reads the house row again for another machine\'s desk');
+like($space, qr/function jawnosWorkspaceRemoteRoster\(\)/,
+	'the bar asks for the active remote desk\'s roster');
+
+# --- the roster is semantic: the app and its instance, never the pixel ------
+like($space, qr/key: app \+ '\|' \+ \(terminal_id \|\| window_id \|\| ''\)/,
+	'a roster key names the app and its instance');
+like($space, qr/app: app,/,
+	'the roster names the app');
+like($space, qr/terminal_id: terminal_id,/,
+	'and the terminal instance');
+like($space, qr/window_id: window_id,/,
+	'and the window instance');
+like($space, qr/visible: win\.hasClass\('jawnos_ws_away'\)/,
+	'with the state a minimise left it in');
+like($space, qr/size: \(win\.attr\('view'\) == 'max'/,
+	'and whether it was maximised');
+like($space, qr/list\.push\(\{[^}]*?key: app[^}]*?app: app,[^}]*?terminal_id: terminal_id,[^}]*?window_id: window_id,[^}]*?title: [^}]*?visible:[^}]*?size:/,
+	'the whole roster record is key, app, instance, title, state and size');
+unlike($space, qr/list\.push\(\{[^}]*?\b(?:x|y|w|h): /,
+	'and it carries no window pixel');
+
+# --- the host writes one desk; the client reads the house row ----------------
+like($space, qr/workspace_desk/, 'a desk is written to its own route');
+like($space, qr/expected_host/, 'and a takeover names the host it is replacing');
+like($space, qr!\$\.getJSON\('/manager/shell/workspace_house'!,
+	'and the house row is read back');
+like($space, qr/function jawnosWorkspaceDeskEnter\(ws\) \{[\s\S]*?if \(jawnosWorkspaceDeskRemote\(ws\)\) \{[\s\S]*?return;[\s\S]*?\}[\s\S]*?jawnosWorkspaceDeskAdopt\(ws\);/,
+	'a remote desk is mirrored, never adopted as local copies');
+
+# --- the bar draws a remote desk as remote tiles -----------------------------
+like($windows, qr/jawnosWorkspaceRemoteRoster\(\)/,
+	'the bar builds its tiles from the active remote roster');
+like($windows, qr/'remote:' \+ \(w\.key \|\| w\.app\)/,
+	'a remote tile is keyed by its roster key');
+like($windows, qr/\.addClass\('remote_window_toggle'\)/,
+	'and wears the remote class');
+like($windows, qr/\.attr\('data-remote-host', remote\.host/,
+	'naming the host it opens on');
+like($windows, qr/jawnosRemoteManagerOpen\(remote_uuid, remote_manager\)/,
+	'a press opens that window on its host');
+
+# --- the saved windows refresh the roster; the house save pushes each desk --
+like($storage, qr/if \(typeof jawnosWorkspaceRosterSync == 'function'\) \{ jawnosWorkspaceRosterSync\(\); \}/,
+	'a window change refreshes the desk roster');
+like($shell, qr/function jawnosShellHouseSave\(\) \{[\s\S]*?jawnosWorkspaceDeskPush\(ws, false\);/,
+	'the house save writes each host-owned desk through the roster route');
+like($shell, qr/jawnosWorkspaceDeskEnter\(found\);/,
+	'switching to a desk enters it');
+like($shell, qr/jawnosWorkspaceDeskRemove\(id\);/,
+	'removing a desk drops it from the house');
+
+# --- the machine list names the signatorial a desk host is matched by --------
+like($ctrl13, qr/sub action_45302 \{[\s\S]*?signatorial => \(\$rm->\{'signatorial'\} \|\| ''\),/,
+	'the machine response carries the signatorial a desk host is matched by');
 
 # --- the switcher widget ----------------------------------------------------
 like($edit, qr/workspaces: \{ hint: 'Workspaces'/, 'Workspaces is a taskbar widget');

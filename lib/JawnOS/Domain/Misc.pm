@@ -480,6 +480,87 @@ sub misc_setting_roster {
 	return \@roster;
 }
 
+# The house's desks, one settings row per desk. Each desk is its own row
+# (`misc/workspace_desk_<id>`, device 'all') so the per-row newest-wins peer
+# merge keeps every desk independently: a desk written on one machine no longer
+# clobbers a different desk written on another. A removed desk stays behind as a
+# tombstone (`removed => 1`) so its removal syncs too. The legacy single
+# document, `misc/workspace_house`, is read once so a house from before the
+# split keeps its desks until each is written again. One malformed row is
+# skipped, never fatal: a value that does not decode to a desk object is not a
+# desk.
+sub workspace_house_read {
+	my @desks;
+	my @removed;
+	my %seen;
+
+	my $q = eval {
+		&subs::db_query(
+			q{select setting, value from settings
+			  where app = 'misc' and device = 'all'
+			    and setting like 'workspace\_desk\_%' escape '\'
+			    and value is not null}
+		);
+	};
+	foreach my $row ( @{ ($q ? $q->hashes : []) } ) {
+		my $desk = eval { decode_json($row->{'value'} // '') };
+		next unless ref $desk eq 'HASH';
+		my $id = $desk->{'id'};
+		next unless defined $id && !ref $id && length $id;
+		$id = "$id";
+		# Every valid per-desk row claims its id, tombstone or not, so the
+		# legacy document cannot bring a removed desk back.
+		next if $seen{$id}++;
+		if ($desk->{'removed'}) {
+			push @removed, $id;
+			next;
+		}
+		push @desks, $desk;
+	}
+
+	# The old whole-house document, read once for migration.
+	my $legacy = eval {
+		decode_json(&subs::setting_grabber({ app => 'misc', setting => 'workspace_house', device => 'all' }) // '')
+	};
+	if (ref $legacy eq 'HASH' && ref $legacy->{'workspaces'} eq 'ARRAY') {
+		foreach my $desk ( @{ $legacy->{'workspaces'} } ) {
+			next unless ref $desk eq 'HASH';
+			my $id = $desk->{'id'};
+			next unless defined $id && !ref $id && length $id;
+			$id = "$id";
+			next if $seen{$id}++;
+			if ($desk->{'removed'}) {
+				push @removed, $id;
+				next;
+			}
+			push @desks, $desk;
+		}
+	}
+
+	my $number = sub {
+		my $v = $_[0];
+		return (defined $v && !ref $v && $v =~ /^-?\d+(?:\.\d+)?$/) ? 0 + $v : undef;
+	};
+	my $order = sub { $number->($_[0]->{'order'}) };
+	my $updated = sub { $number->($_[0]->{'updated'}) // 0 };
+	my $cmp = sub {
+		my ($x, $y) = @_;
+		my ($xo, $yo) = ($order->($x), $order->($y));
+		if (defined $xo && defined $yo) {
+			my $c = $xo <=> $yo;
+			return $c if $c;
+		}
+		elsif (defined $xo) { return -1 }
+		elsif (defined $yo) { return 1 }
+		my $c = $updated->($x) <=> $updated->($y);
+		return $c if $c;
+		return (($x->{'id'} // '') cmp ($y->{'id'} // ''));
+	};
+	@desks = sort { $cmp->($a, $b) } @desks;
+
+	return { version => 1, workspaces => \@desks, removed => [ sort @removed ] };
+}
+
 sub ocr_reader($c,$filename) {
 	my $text_file = $filename;
 	# OCR is a convenience, never a condition of the capture. A device without

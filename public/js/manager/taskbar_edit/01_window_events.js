@@ -177,6 +177,9 @@ $(document).on('contextmenu', '.jawnos_taskbar', function (e) {
 	// for that window's menu - Close, Maximize, Minimize, Move, another desktop
 	// and Unpin - not the pin's lone add/remove row.
 	var win = $(e.target).closest('.window_toggle');
+	// A remote tile is a window on another machine; its own menu would offer
+	// local Close/Minimize against a window this desk does not hold.
+	if (win.length && win.hasClass('remote_window_toggle')) { jawnosTaskbarContextClose(); return; }
 	if (win.length) {
 		jawnosTaskbarContextOpen(e.clientX, e.clientY, win.attr('app'), null, bar, win.attr('timestamp') || '');
 		return;

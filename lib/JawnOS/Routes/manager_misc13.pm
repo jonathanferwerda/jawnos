@@ -45,6 +45,8 @@ sub routes {
 	[45290, 'get', '/manager/settings_grabber', 'action_45290'],
 	[45301, 'get', '/manager/shell/rooms', 'action_45301'],
 	[45302, 'get', '/manager/shell/machines', 'action_45302'],
+	[45303, 'get', '/manager/shell/workspace_house', 'action_45303'],
+	[45304, 'post', '/manager/shell/workspace_desk', 'action_45304'],
 	[45410, 'post', '/manager/volume', 'action_45410'],
 	);
 }

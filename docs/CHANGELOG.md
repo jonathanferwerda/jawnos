@@ -5,6 +5,7 @@ Every commit to JawnOS, newest first and grouped by day. Version-tagged subjects
 
 ## 2026-12-10
 
+- v0.1.5193 - shell: a desk remembers its windows, and the machine that runs it hosts it
 - v0.1.5192 - Guide: let Jawn's speech bubble act, and prefer a named person's app
 - v0.1.5191 - Guide: keep a create's named moment and type, and stop promote lying
 - v0.1.5190 - persona voice: forget through the house dialog, not the browser box

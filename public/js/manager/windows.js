@@ -123,7 +123,12 @@ function jawnosTaskbarWindowSeq(v) {
 // the order they were opened.
 function jawnosTaskbarWindowOrderTiles(tiles) {
 	var saved = (typeof jawnosBars != 'undefined' && jawnosBars.window_order) ? jawnosBars.window_order.slice() : [];
+	// A mirror tile is not a window of this machine; it never enters the order.
+	saved = saved.filter(function (k) { return String(k).indexOf('remote:') !== 0; });
 	var live = {};
+	// Keep the place of a window on any desk, not only the one in front: a saved
+	// key names a window that is still open elsewhere.
+	$('.wind').each(function () { live[jawnosTaskbarWindowKey(this)] = 1; });
 	tiles.forEach(function (t) { live[t.key] = 1; });
 	var pruned = saved.filter(function (k) { return live[k]; });
 	if (pruned.length != saved.length && typeof jawnosBars != 'undefined') {
@@ -171,6 +176,19 @@ function jawnosTaskbarCheapStamp() {
 			el.attr('data-dialog-icon') || '/images/decipherable/windows.png',
 			jawnosTaskbarWindowSeq(v) ].join('\u0001'));
 	});
+	// A remote desk's roster is part of the list; a new window on the host must
+	// repaint the guest's bar even though no local .wind changed. The host's own
+	// identity is part of the stamp too, so the tiles gain their target once the
+	// peer roster has loaded.
+	var remote = (typeof jawnosWorkspaceRemoteRoster == 'function') ? jawnosWorkspaceRemoteRoster() : null;
+	if (remote) {
+		parts.push('rh:' + (remote.host ? (remote.host.uuid || remote.host.manager || '') : '') + ':'
+			+ (remote.host && (remote.host.online == 1 || remote.host.online === true) ? '1' : '0'));
+		$.each(remote.windows || [], function(i,w) {
+			parts.push('r' + [ (w && w.key) || '', (w && w.app) || '', (w && w.title) || '',
+				(w && w.visible) || '' ].join('\u0001'));
+		});
+	}
 	return parts.join('\u0002');
 }
 
@@ -236,6 +254,25 @@ function taskbarDisplayer(destination) {
 			.attr('data-dialog-id', dialog_id);
 		tiles.push({ key: jawnosTaskbarWindowKey(v), seq: jawnosTaskbarWindowSeq(v), index: tiles.length, html: icon.wrap('<span/>').parent().html() });
 	});
+	// A desk another online machine hosts has no local windows: its roster is the
+	// bar's list, and a press opens that window on the host.
+	var remote = (typeof jawnosWorkspaceRemoteRoster == 'function') ? jawnosWorkspaceRemoteRoster() : null;
+	if (remote && remote.windows && remote.windows.length) {
+		var remote_host = (remote.host && remote.host.hostname) ? remote.host.hostname : '';
+		$.each(remote.windows, function (i, w) {
+			if (!w || !w.app) { return; }
+			var rtitle = w.title || ((typeof format_name == 'function') ? format_name(w.app) : w.app);
+			var rhint = rtitle + (remote_host ? (' — ' + remote_host) : '');
+			var icon = $('<img class="window_toggle_icon little_thumb">')
+				.attr('src', '/images/decipherable/windows.png')
+				.attr('app', w.app).attr('formatted_name', rtitle)
+				.attr('title', rhint).attr('hint', rhint)
+				.attr('data-remote-host', remote.host ? (remote.host.uuid || '') : '')
+				.attr('data-remote-manager', remote.host ? (remote.host.manager || '') : '')
+				.attr('data-remote-hostname', remote_host);
+			tiles.push({ key: 'remote:' + (w.key || w.app), seq: 9000000000000 + i, index: tiles.length, html: icon.wrap('<span/>').parent().html() });
+		});
+	}
 	// The dragged order when there is one, otherwise the order the windows were
 	// opened in (see jawnosTaskbarWindowOrderTiles).
 	jawnosTaskbarWindowOrderTiles(tiles);
@@ -283,6 +320,13 @@ function taskbarDisplayer(destination) {
 		if (terminal_id) { wrapper.attr('data-terminal-id', terminal_id); }
 		if (window_id) { wrapper.attr('data-window-id', window_id); }
 		if (dialog_id) { wrapper.attr('data-dialog-id', dialog_id); }
+		// A remote tile names the host it opens; the press never answers locally.
+		if ($(v).attr('data-remote-host') !== undefined || $(v).attr('data-remote-manager') !== undefined) {
+			wrapper.addClass('remote_window_toggle')
+				.attr('data-remote-host', $(v).attr('data-remote-host') || '')
+				.attr('data-remote-manager', $(v).attr('data-remote-manager') || '')
+				.attr('data-remote-hostname', $(v).attr('data-remote-hostname') || '');
+		}
 		$(v).wrap(wrapper);
 		$('#' + rand).append(' ').append($('<span class="window_toggle_name_text"></span>').text(named));
 		$('#' + rand).append(' ').append($('<span class="window_toggle_shorthand"></span>').text(shorthand_name(named, 5)));
@@ -306,6 +350,15 @@ $(document).on('click', '.window_toggle', function() {
 	// a tile that was just dragged into a new place must not also answer as a
 	// press (raise or minimise the window it holds)
 	if (typeof jawnosTaskbarWindowDragAt != 'undefined' && Date.now() - jawnosTaskbarWindowDragAt < 300) { return; }
+	// A remote tile is a window on another machine: open it there, where it lives.
+	if ($(this).hasClass('remote_window_toggle')) {
+		var remote_uuid = $(this).attr('data-remote-host') || '';
+		var remote_manager = $(this).attr('data-remote-manager') || '';
+		if ((remote_uuid || remote_manager) && typeof jawnosRemoteManagerOpen == 'function') {
+			jawnosRemoteManagerOpen(remote_uuid, remote_manager);
+		}
+		return;
+	}
 
 	var timestamp = Date.now();
 	var dialog_id = $(this).attr('data-dialog-id') || '';
