@@ -1,4 +1,4 @@
-# tests-for: lib/JawnOS/Domain/PersonaAudit.pm lib/JawnOS/Domain/Loader.pm perl/jobs.pl scripts/persona_audit.pl
+# tests-for: lib/JawnOS/Domain/PersonaAudit.pm lib/JawnOS/Domain/Loader.pm perl/jobs.pl scripts/persona_audit.pl lib/JawnOS/Controller/manager_configure4.pm lib/JawnOS/Routes/manager_configure4.pm templates/configure/system_setting_list.html.ep public/js/manager/configure/14_guide_audit.js perl/help/topics_configure.pl
 # covers:    The persona audit's schedule. The cadence defaults to daily and can
 #            be weekly, monthly or off; the due check honours the interval and a
 #            failed attempt's five-minute backoff; the report is banked per
@@ -138,5 +138,29 @@ for my $sub (qw(persona_audit_enabled persona_audit_cadence persona_audit_interv
 
 my $jobs = read_file("$root/perl/jobs.pl");
 like($jobs, qr/persona_audit_tick/, 'the slow loop calls the persona audit tick');
+
+# --- the Sys card ----------------------------------------------------------
+
+my $controller = read_file("$root/lib/JawnOS/Controller/manager_configure4.pm");
+like($controller, qr/^sub action_19402\b/m, 'the controller has the run action');
+like($controller, qr/persona_audit => &subs::persona_audit_report\(\)/, 'the Sys panel renders the banked report');
+like($controller, qr/persona_audit_enabled =>/, 'the Sys panel renders the switch');
+
+my $routes = read_file("$root/lib/JawnOS/Routes/manager_configure4.pm");
+like($routes, qr/\b19402\b[^\n]*\/manager\/configure\/persona_audit\/run/, 'the run route reaches the action');
+
+my $tpl = read_file("$root/templates/configure/system_setting_list.html.ep");
+like($tpl, qr/Persona audit/, 'the Sys panel draws the card');
+like($tpl, qr/persona_audit_enabled/, 'the card draws the switch');
+like($tpl, qr/persona_audit_cadence/, 'the card draws the cadence');
+like($tpl, qr/persona_audit_run/, 'the card draws Run audit now');
+
+my $js = read_file("$root/public/js/manager/configure/14_guide_audit.js");
+like($js, qr/\.persona_audit_run/, 'the script posts a run');
+like($js, qr/\.persona_audit_cadence/, 'the script saves the cadence');
+like($js, qr/\.persona_audit_enabled/, 'the script saves the switch');
+
+my $help = read_file("$root/perl/help/topics_configure.pl");
+like($help, qr/A Persona audit sits below it/, 'the Sys help explains the card');
 
 done_testing();

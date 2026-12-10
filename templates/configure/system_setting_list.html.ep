@@ -240,6 +240,55 @@
 		</div>
 	</details>
 
+	<%# The persona audit: the House character's turns, versions and grants,
+	   on the same Butler/cadence pattern as the Guide audit. Strictly
+	   read-only; a run banks only its own report setting. %>
+	<details class="cfg-acc" data-acc="sys-persona-audit">
+		<summary><%= &subs::ui('Persona audit') %></summary>
+		<div class="cfg-card">
+			<p class="cfg-note">
+			<%= &subs::ui('Reads the persona\'s turns, versions and helper grants and reports how the character is doing.') %>
+			<%= &subs::ui('The report is kept with the house, so every machine shows the latest run.') %>
+			</p>
+			<p class="cfg-note">
+			<label class="cfg-note" hint="<%= &subs::ui('Off pauses the scheduled audit; Run audit now still works, and the turn ledger keeps recording.') %>"><input type="checkbox" class="persona_audit_enabled" data-reading="configure.system.persona_audit_enabled"<% if ($persona_audit_enabled) { %> checked<% } %>> <%= &subs::ui('Butler on') %></label>
+			<label><%= &subs::ui('Run on its own') %>
+				<select class="persona_audit_cadence" data-reading="configure.system.persona_audit_cadence" hint="<%= &subs::ui('How often the persona audit runs on its own. Off leaves it to the button.') %>">
+				<% foreach my $c (qw/off daily weekly monthly/) { %>
+					<option value="<%= $c %>"<% if ((($persona_audit_cadence || 'daily') eq $c)) { %> selected<% } %>><%= &subs::format_name($c) %></option>
+				<% } %>
+				</select>
+			</label>
+			<button type="button" class="button persona_audit_run"><%= &subs::ui('Run audit now') %></button>
+			<% if ($persona_audit_enabled && $persona_audit_next) { %>
+				<span class="cfg-note"><%= &subs::ui('Next run') %> <span class="time" timestamp="<%= $persona_audit_next %>"></span></span>
+			<% } %>
+			</p>
+			<% my $pa = $persona_audit || {}; %>
+			<% if ($pa->{'at'}) { %>
+				<p class="cfg-note">
+				<%= &subs::ui('Last run') %> <span class="time" timestamp="<%= $pa->{'at'} %>"></span>
+				<% if ($pa->{'machine'}) { %><% my $machine_label = $machine_name{$pa->{'machine'}} || $pa->{'machine'}; %><% my $run_line = &subs::ui('Run on {0}.'); %><% $run_line =~ s/\{0\}/$machine_label/; %> &middot; <%= $run_line %><% } %>
+				<% if (!$pa->{'ok'}) { %> &middot; <%= &subs::ui('failed') %>: <%= $pa->{'error'} || '' %><% } %>
+				</p>
+				<p class="cfg-note">
+				<%= &subs::ui('turns') %> <%= $pa->{'turns'} || 0 %> &middot;
+				<%= &subs::ui('rated') %> <%= $pa->{'rated'} || 0 %> &middot;
+				<%= &subs::ui('liked') %> <%= $pa->{'liked'} || 0 %> &middot;
+				<%= &subs::ui('rate') %> <%= $pa->{'rate'} || 0 %>% &middot;
+				<%= &subs::ui('drift') %> <%= scalar @{ $pa->{'drift'} || [] } %>
+				</p>
+				<% my $pp = $pa->{'persona'} || {}; %>
+				<p class="cfg-note">
+				<%= &subs::ui('Persona') %> <%= $pp->{'name'} || '' %> v<%= $pp->{'active_version'} || 0 %> &middot;
+				<%= &subs::ui('grants') %> <%= scalar @{ $pa->{'grants'} || [] } %>
+				</p>
+			<% } else { %>
+				<p class="cfg-note"><%= &subs::ui('No audit has run yet.') %></p>
+			<% } %>
+		</div>
+	</details>
+
 	<%# The engine supervisors: what perl/Audio.pl and perl/Video.pl last wrote
 	    to ~/.president/audio.json and video.json. Read-only, from those files
 	    alone - no socket probe - so a wedged engine cannot hold the panel open,

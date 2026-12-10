@@ -510,6 +510,10 @@ sub action_19179 {
 		guide_audit_enabled => &subs::guide_audit_enabled(),
 		guide_audit_cadence => &subs::guide_audit_cadence(),
 		guide_audit_next => &subs::guide_audit_next(),
+		persona_audit => &subs::persona_audit_report(),
+		persona_audit_enabled => &subs::persona_audit_enabled(),
+		persona_audit_cadence => &subs::persona_audit_cadence(),
+		persona_audit_next => &subs::persona_audit_next(),
 		engines => &subs::engine_status_report(),
 		settings => $settings,
 		last_restart => $last_restart,
@@ -841,6 +845,21 @@ sub action_19401 {
 		completion_ok       => $completion->{'ok'} ? 1 : 0,
 		completion_findings => scalar @{$cfind},
 		completion_summary  => $completion->{'summary'} || {},
+	});
+}
+
+# POST /manager/configure/persona_audit/run
+sub action_19402 {
+	my $c = shift;
+	my $ok = &subs::persona_audit_run({ reason => 'button' });
+	my $report = &subs::persona_audit_report();
+	return $c->render(json => {
+		ok     => $ok ? 1 : 0,
+		at     => $report->{'at'} || 0,
+		turns  => $report->{'turns'} || 0,
+		rate   => $report->{'rate'} || 0,
+		grants => scalar @{ $report->{'grants'} || [] },
+		error  => $report->{'error'} || '',
 	});
 }
 
