@@ -165,4 +165,21 @@ like($jt_loop, qr/if \(!say_stream_active\) \{/, 'and skips its own audio while 
 like($jt_loop, qr/busy = isPlaying \|\| say_stream_active/, 'the light-sleep guard knows about the stream');
 like($jt_loop, qr/!isPlaying && !say_stream_active/, 'and the voice listener waits for it');
 
+# --- 8. the listener never re-arms on its own chime -------------------------
+# The deck plays its ack beep (A5/E6, ~172 ms, amp 7000) on the speaker bus while
+# the capture loop keeps reading. A capture already in flight reads through it on
+# purpose, but a not-yet-recording pass must not answer it: the tone clears the
+# onset gate as surely as a word, so left ungated it re-arms a capture that beeps
+# again - the "prompt sound several times" burst the watch hit. The gate is the
+# deck's voice_ack_playing() (voiceAckUntil, set at chime start): a listening and
+# not-recording frame is neither speech nor room while it is true.
+like($jt_say, qr/if \(!recording && voice_ack_playing\(\)\) \{\s*speech_run = 0;\s*voiceHeard = false;\s*continue;/,
+	'a listening pass drops the onset while its own beep plays');
+like($jt_say, qr/if \(!recording && !voice_ack_playing\(\)\) \{\s*if \(!voice_ambient_rms/,
+	'and does not learn the room from the beep');
+# The capture-in-flight path still reads through the beep by design (line 759's
+# abort guard excludes voice_ack_playing), so the gate above is only the outer pass.
+like($jt_say, qr/audio\.isRunning\(\) && !voice_ack_playing\(\)\)\)/, 
+	'a capture in flight still reads through the beep');
+
  done_testing();

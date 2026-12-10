@@ -772,6 +772,19 @@ static void deckVoiceListenTask(void *pv) {
       // what is left
       voice_dc_block(s, n);
       bool speech = voice_active_frame(s, n);
+      // The deck's own beep plays on the speaker bus while this loop keeps reading
+      // (see the capture guard above: the listener reads through its own beep so a
+      // command spoken over the chime's tail is heard). That is right for a capture
+      // already in flight, but a not-yet-recording pass must not answer its own
+      // beep: the ~172 ms, amp-7000 tone clears the onset gate as surely as a word,
+      // so left ungated it re-arms a capture that chimes again - the "prompt sound
+      // several times" burst. So while a chime plays, a listening (not recording)
+      // frame is neither speech nor room: drop the onset run and carry on.
+      if (!recording && voice_ack_playing()) {
+        speech_run = 0;
+        voiceHeard = false;
+        continue;
+      }
       // the frame's own level, taken once: the room estimate and the
       // end-of-speech floor both read this same figure. 64-bit: a 512 sample
       // frame of loud speech squares past what int32 holds.
@@ -781,7 +794,7 @@ static void deckVoiceListenTask(void *pv) {
       // learn the room while nothing is captured, and never during one: a quieter
       // frame is the room and is taken at once, a louder one is climbed towards at
       // a capped pace, so a voice cannot drag the room estimate up with it
-      if (!recording) {
+      if (!recording && !voice_ack_playing()) {
         if (!voice_ambient_rms || rms <= voice_ambient_rms) { voice_ambient_rms = rms; }
         else {
           uint32_t step = (rms - voice_ambient_rms) / 8;
