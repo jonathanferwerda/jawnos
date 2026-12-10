@@ -22,6 +22,7 @@ sub routes {
 		[53114, 'post', '/manager/stage/ir/codes/import', 'action_53114'],
 		[53115, 'post', '/manager/stage/ir/codes/refresh', 'action_53115'],
 		[53116, 'post', '/manager/stage/ir/codes/paste',  'action_53116'],
+		[53117, 'post', '/manager/stage/ir/codes/setup',  'action_53117'],
 	);
 }
 

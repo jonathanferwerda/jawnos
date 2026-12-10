@@ -2,8 +2,11 @@
 # covers:    The Stage online remote-code library and the Remote pill's handset:
 #            the IRDB CSV and LIRC XML parsers map a source's own button names to
 #            the handset's canonical names and to a NEC address/command, the
-#            catalogue names Toshiba and Polaroid without a network call, the
-#            chosen-button picker honours an explicit list, the two new routes and
+#            climate aliases reach the handset's Mode/Fan/Temp/Humidity/Swing
+#            keys, a source kind names a TV, stereo or heat-pump skin, one-press
+#            setup imports the probable set and saves a device's merged remotes,
+#            the catalogue names Toshiba and Polaroid without a network call, the
+#            chosen-button picker honours an explicit list, the new routes and
 #            controller actions exist, the page draws a right-hand handset with a
 #            watch behind it, the library and Pico-learn flows are wired to the
 #            routes, and the help topic describes them.
@@ -11,6 +14,7 @@
 use strict;
 use warnings;
 no warnings 'once';
+no warnings 'redefine';
 
 use FindBin;
 use lib "$FindBin::Bin/lib", "t/lib", "$FindBin::Bin/../lib";
@@ -18,6 +22,7 @@ use Test::More;
 use File::Slurp qw(read_file);
 use JawnOSTest;
 use JawnOS::Stage::Codes ();
+use JawnOS::Stage::Devices ();
 
 my $root = root();
 
@@ -27,6 +32,13 @@ sub button_by_name {
 		return $button if ($button->{'name'} // '') eq $name;
 	}
 	return undef;
+}
+
+sub canonical_of {
+	my ($raw) = @_;
+	my $csv = "functionname,protocol,device,subdevice,function\n$raw,NEC1,64,-1,1\n";
+	my $parsed = JawnOS::Stage::Codes::stage_code_parse('IRDB', $csv);
+	return $parsed->[0]{'name'};
 }
 
 # ------------------------------------------------------------------- IRDB CSV
@@ -66,6 +78,63 @@ is(button_by_name($irdb, 'Back')->{'command'}, 88, 'EXIT is Back on the handset'
 is(button_by_name($irdb, 'Up')->{'command'}, 27, 'the up cursor is the channel-up code');
 is(button_by_name($irdb, '0')->{'command'}, 0, 'a digit keeps its own command');
 is(button_by_name($irdb, '0')->{'canonical'}, 1, 'a digit is a handset key');
+
+# -------------------------------------------------------- climate aliases
+
+my @climate = (
+	[ 'Mode',              'Mode'          ],
+	[ 'KEY_MODE',          'Mode'          ],
+	[ 'Operation Mode',    'Mode'          ],
+	[ 'Operation',         'Mode'          ],
+	[ 'Fan',               'Fan'           ],
+	[ 'KEY_FAN',           'Fan'           ],
+	[ 'Fan Speed',         'Fan'           ],
+	[ 'Fan Speed +',       'Fan'           ],
+	[ 'Fan+',              'Fan'           ],
+	[ 'Temp +',            'Temp Up'       ],
+	[ 'Temp+',             'Temp Up'       ],
+	[ 'Temperature Up',    'Temp Up'       ],
+	[ 'KEY_TEMPERATUREUP', 'Temp Up'       ],
+	[ 'Temp -',            'Temp Down'     ],
+	[ 'KEY_TEMPDOWN',      'Temp Down'     ],
+	[ 'Humidity -',        'Humidity Down' ],
+	[ 'Humidity+',         'Humidity Up'   ],
+	[ 'Hum-',              'Humidity Down' ],
+	[ 'KEY_HUMIDITYUP',    'Humidity Up'   ],
+	[ 'Swing V',           'Swing'         ],
+	[ 'Swing Horizontal',  'Swing'         ],
+	[ 'KEY_LOUVER',        'Swing'         ],
+	[ 'Timer',             'Timer'         ],
+	[ 'Powerful',          'Turbo'         ],
+	[ 'Energy Saving',     'Eco'           ],
+	[ 'KEY_SLEEP',         'Sleep'         ],
+	[ 'KEY_SOURCE',        'Input'         ],
+	[ 'Band',              'Input'         ],
+	[ 'Tuner',             'Input'         ],
+);
+for my $case ( @climate ) {
+	is(canonical_of($case->[0]), $case->[1],
+		"$case->[0] canonicalizes to $case->[1]");
+}
+
+# A cycle word names a mode, not the cycle key, so it is not folded into Mode.
+for my $word (qw(Auto Heat Cool Dry)) {
+	isnt(canonical_of($word), 'Mode', "$word is not the Mode key");
+}
+
+# -------------------------------------------------------------- the skins
+
+is(JawnOS::Stage::Codes::stage_code_skin('AC'), 'heatpump', 'an AC is a heat-pump skin');
+is(JawnOS::Stage::Codes::stage_code_skin('heatpump'), 'heatpump', 'heatpump is a heat-pump skin');
+is(JawnOS::Stage::Codes::stage_code_skin('dehumidifier'), 'heatpump', 'a dehumidifier is a heat-pump skin');
+is(JawnOS::Stage::Codes::stage_code_skin('Air Conditioner'), 'heatpump', 'an air conditioner is a heat-pump skin');
+is(JawnOS::Stage::Codes::stage_code_skin('stereo'), 'stereo', 'a stereo is a stereo skin');
+is(JawnOS::Stage::Codes::stage_code_skin('amp'), 'stereo', 'an amp is a stereo skin');
+is(JawnOS::Stage::Codes::stage_code_skin('receiver'), 'stereo', 'a receiver is a stereo skin');
+is(JawnOS::Stage::Codes::stage_code_skin('TV'), 'tv', 'a TV is a tv skin');
+is(JawnOS::Stage::Codes::stage_code_skin('projector'), 'tv', 'a projector is a tv skin');
+is(JawnOS::Stage::Codes::stage_code_skin('remote'), 'tv', 'an unknown kind defaults to tv');
+is(JawnOS::Stage::Codes::stage_code_skin(''), 'tv', 'an empty kind defaults to tv');
 
 # ---------------------------------------------------------------- LIRC XML
 
@@ -134,6 +203,149 @@ is(scalar @{ $again->{'buttons'} || [] }, 5, 'without a network call');
 my ($power) = grep { $_->{'name'} eq 'Power' } @{ $again->{'buttons'} || [] };
 ok($power, 'the stored button keeps its canonical name');
 
+# ------------------------------------------------------- one-press setup
+
+subs::preload('remote_store_add');
+
+my @setup_buttons = (
+	{ name => 'Power',     label => 'Power',     canonical => 1, address => 64, command => 18, bits => 32, repeats => 1 },
+	{ name => 'Volume Up', label => 'Volume Up', canonical => 1, address => 64, command => 26, bits => 32, repeats => 1 },
+	{ name => 'Temp Up',   label => 'Temp Up',   canonical => 1, address => 64, command => 27, bits => 32, repeats => 1 },
+	{ name => 'Mode',      label => 'Mode',      canonical => 1, address => 64, command => 29, bits => 32, repeats => 1 },
+	{ name => 'HDMI 1',    label => 'HDMI 1',    canonical => 0, address => 64, command => 30, bits => 32, repeats => 1 },
+);
+
+{
+	my $endpoint = {
+		id => 'pico', kind => 'blaster', configured => 1,
+		edt => 'edt', chip_id => 'chip', pins => [17],
+	};
+	my $device;
+	local *JawnOS::Stage::Codes::stage_code_source = sub {
+		return {
+			ok => 1, uuid => 'src_acme', id => 'src_acme',
+			brand => 'Acme', kind => 'AC', buttons => \@setup_buttons,
+		};
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub { return $endpoint };
+	local *subs::remote_store_add = sub {
+		my ($data) = @_;
+		return { ok => 1, name => $data->{'name'} };
+	};
+	local *JawnOS::Stage::Devices::stage_device_get = sub {
+		return {
+			name => 'Living Room TV',
+			remotes => { power => 'Old Power', mute => 'Old Mute' },
+		};
+	};
+	local *JawnOS::Stage::Devices::stage_device_save = sub {
+		my ($data) = @_;
+		$device = $data;
+		return { ok => 1, device => $data };
+	};
+
+	my $setup = JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => 'pico', source => 'src_acme', device => 'Living Room TV',
+	});
+	ok($setup->{'ok'}, 'one press sets up the remote');
+	is($setup->{'added'}, 4, 'the four probable buttons were imported');
+	is(scalar @{ $setup->{'saved'} || [] }, 4, 'and the report names them');
+	is($setup->{'brand'}, 'Acme', 'the brand is inferred from the source');
+	is($setup->{'skin'}, 'heatpump', 'an AC source gets the heat-pump skin');
+	is($setup->{'device'}, 'Living Room TV', 'the named device is reported');
+
+	my $map = $setup->{'map'} || {};
+	is($map->{'power'}, 'Power', 'Power maps to its stored remote');
+	is($map->{'volume_up'}, 'Volume Up', 'Volume Up maps to its stored remote');
+	is($map->{'temp_up'}, 'Temp Up', 'Temp Up maps to its stored remote');
+	is($map->{'mode'}, 'Mode', 'Mode maps to its stored remote');
+	is($map->{'input_hdmi1'}, 'HDMI 1', 'an HDMI 1 source button adds the input_hdmi1 key');
+	ok(!exists $map->{'hdmi_1'}, 'the non-canonical HDMI button is not imported');
+
+	ok($device, 'the device was saved');
+	is($device->{'name'}, 'Living Room TV', 'under its own name');
+	is($device->{'brand'}, 'Acme', 'with the inferred brand');
+	is($device->{'skin'}, 'heatpump', 'and skin');
+	my $remotes = $device->{'remotes'} || {};
+	is($remotes->{'power'}, 'Power', 'the new source wins on a key it provides');
+	is($remotes->{'mute'}, 'Old Mute', 'a key the source does not provide is kept');
+	is($remotes->{'input_hdmi1'}, 'HDMI 1', 'the input key rides in the saved remotes');
+}
+
+# `names` narrows the probable set.
+{
+	local *JawnOS::Stage::Codes::stage_code_source = sub {
+		return {
+			ok => 1, uuid => 'src_acme', id => 'src_acme',
+			brand => 'Acme', kind => 'AC', buttons => \@setup_buttons,
+		};
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub {
+		return { id => 'pico', kind => 'blaster', configured => 1, edt => 'edt', chip_id => 'chip', pins => [17] };
+	};
+	local *subs::remote_store_add = sub {
+		my ($data) = @_;
+		return { ok => 1, name => $data->{'name'} };
+	};
+	my $setup = JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => 'pico', source => 'src_acme', names => [ 'Power' ],
+	});
+	ok($setup->{'ok'}, 'a names list still sets up the remote');
+	is($setup->{'added'}, 1, 'and imports only the named button');
+	is_deeply($setup->{'map'}, { power => 'Power', input_hdmi1 => 'HDMI 1' },
+		'the map is the named button plus the source input keys');
+}
+
+# A source with no handset key is refused, not half-imported.
+{
+	local *JawnOS::Stage::Codes::stage_code_source = sub {
+		return {
+			ok => 1, uuid => 'src_odd', id => 'src_odd',
+			brand => 'Acme', kind => 'AC',
+			buttons => [
+				{ name => 'Service', label => 'Service', canonical => 0, address => 64, command => 1 },
+			],
+		};
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub {
+		return { id => 'pico', kind => 'blaster', configured => 1, edt => 'edt', chip_id => 'chip', pins => [17] };
+	};
+	my $refused = JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => 'pico', source => 'src_odd', device => 'Living Room TV',
+	});
+	ok(!$refused->{'ok'}, 'a source with no handset key is refused');
+	is($refused->{'error'},
+		'that source has no buttons the handset knows; Add all imports every code',
+		'and says why');
+}
+
+# A refused device save keeps the import and reports the saved names.
+{
+	local *JawnOS::Stage::Codes::stage_code_source = sub {
+		return {
+			ok => 1, uuid => 'src_acme', id => 'src_acme',
+			brand => 'Acme', kind => 'AC', buttons => \@setup_buttons,
+		};
+	};
+	local *JawnOS::Stage::Remote::stage_ir_endpoint = sub {
+		return { id => 'pico', kind => 'blaster', configured => 1, edt => 'edt', chip_id => 'chip', pins => [17] };
+	};
+	local *subs::remote_store_add = sub {
+		my ($data) = @_;
+		return { ok => 1, name => $data->{'name'} };
+	};
+	local *JawnOS::Stage::Devices::stage_device_get = sub { return undef };
+	local *JawnOS::Stage::Devices::stage_device_save = sub {
+		return { ok => 0, error => 'a device needs a kind' };
+	};
+	my $refused = JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => 'pico', source => 'src_acme', device => 'Nowhere',
+	});
+	ok(!$refused->{'ok'}, 'a refused device save is reported');
+	is($refused->{'error'}, 'a device needs a kind', 'with the save error');
+	is(scalar @{ $refused->{'saved'} || [] }, 4, 'and the imported names still come back');
+}
+
 # --------------------------------------------------------------- wiring
 
 my $routes = read_file("$root/lib/JawnOS/Routes/manager_stage.pm");
@@ -141,6 +353,7 @@ like($routes, qr{/manager/stage/ir/codes\b.*action_53113}, 'the code catalogue r
 like($routes, qr{/manager/stage/ir/codes/import\b.*action_53114}, 'the code import route is registered');
 like($routes, qr{/manager/stage/ir/codes/refresh\b.*action_53115}, 'the brand refresh route is registered');
 like($routes, qr{/manager/stage/ir/codes/paste\b.*action_53116}, 'the paste route is registered');
+like($routes, qr{/manager/stage/ir/codes/setup\b.*action_53117}, 'the setup route is registered');
 
 my $controller = read_file("$root/lib/JawnOS/Controller/manager_stage.pm");
 like($controller, qr/sub action_53113\b/, 'the catalogue action exists');
@@ -151,6 +364,8 @@ like($controller, qr/sub action_53115\b/, 'the brand refresh action exists');
 like($controller, qr/stage_code_refresh/, 'and asks the library to read the brand');
 like($controller, qr/sub action_53116\b/, 'the paste action exists');
 like($controller, qr/stage_code_paste/, 'and asks the library to parse the file');
+like($controller, qr/sub action_53117\b/, 'the setup action exists');
+like($controller, qr/stage_code_setup/, 'and asks the library to set up the remote');
 
 my $js = read_file("$root/public/js/manager/stage_remote.js");
 like($js, qr/'stage_remote_handset_wrap'/, 'the page draws a handset');

@@ -114,6 +114,69 @@ my %CANONICAL = (
 	'key_subtitle'        => 'Subtitle',
 	'zoom'                => 'Zoom',
 	'key_zoom'            => 'Zoom',
+
+	# Climate handsets (heat pump, AC, dehumidifier). The cycle key is `Mode`;
+	# the words that name one cycle (auto, heat, cool, dry) are deliberately
+	# absent, so a source's own spelling is kept rather than pressed as Mode.
+	'mode'                  => 'Mode',
+	'key_mode'              => 'Mode',
+	'operation mode'        => 'Mode',
+	'operation'             => 'Mode',
+	'fan'                   => 'Fan',
+	'key_fan'               => 'Fan',
+	'fan speed'             => 'Fan',
+	'fan speed +'           => 'Fan',
+	'fan speed -'           => 'Fan',
+	'fan+'                  => 'Fan',
+	'fan-'                  => 'Fan',
+	'temp +'                => 'Temp Up',
+	'temp+'                 => 'Temp Up',
+	'temp up'               => 'Temp Up',
+	'temperature +'         => 'Temp Up',
+	'temperature up'        => 'Temp Up',
+	'key_temperatureup'     => 'Temp Up',
+	'key_tempup'            => 'Temp Up',
+	'temp -'                => 'Temp Down',
+	'temp-'                 => 'Temp Down',
+	'temp down'             => 'Temp Down',
+	'temperature -'         => 'Temp Down',
+	'temperature down'      => 'Temp Down',
+	'key_temperaturedown'   => 'Temp Down',
+	'key_tempdown'          => 'Temp Down',
+	'humidity +'            => 'Humidity Up',
+	'humidity+'             => 'Humidity Up',
+	'humidity up'           => 'Humidity Up',
+	'hum+'                  => 'Humidity Up',
+	'key_humidityup'        => 'Humidity Up',
+	'humidity -'            => 'Humidity Down',
+	'humidity-'             => 'Humidity Down',
+	'humidity down'         => 'Humidity Down',
+	'hum-'                  => 'Humidity Down',
+	'key_humiditydown'      => 'Humidity Down',
+	'swing'                 => 'Swing',
+	'key_swing'             => 'Swing',
+	'swing v'               => 'Swing',
+	'swing vertical'        => 'Swing',
+	'swing h'               => 'Swing',
+	'swing horizontal'      => 'Swing',
+	'louver'                => 'Swing',
+	'key_louver'            => 'Swing',
+	'timer'                 => 'Timer',
+	'key_timer'             => 'Timer',
+	'turbo'                 => 'Turbo',
+	'key_turbo'             => 'Turbo',
+	'powerful'              => 'Turbo',
+	'eco'                   => 'Eco',
+	'key_eco'               => 'Eco',
+	'energy saving'         => 'Eco',
+	'sleep'                 => 'Sleep',
+	'key_sleep'             => 'Sleep',
+
+	# A stereo/receiver names its input selector by its own words.
+	'source'                => 'Input',
+	'key_source'            => 'Input',
+	'band'                  => 'Input',
+	'tuner'                 => 'Input',
 );
 
 my %HANDSET = map { $_ => 1 } values %CANONICAL;
@@ -678,6 +741,63 @@ sub stage_code_pick {
 	return [ grep { ref $_ eq 'HASH' && $want{$_->{'name'} // ''} } @{$buttons} ];
 }
 
+# The blaster an import writes through. The three refusals are the same for
+# `stage_code_import` and `stage_code_setup`, so they live here once. Returns
+# ($endpoint, $problem); exactly one is defined.
+sub _resolve_blaster {
+	my ($endpoint_id) = @_;
+	my $endpoint = JawnOS::Stage::Remote::stage_ir_endpoint($endpoint_id);
+	unless (ref $endpoint eq 'HASH') {
+		return (undef, { 'ok' => 0, 'error' => "unknown endpoint '$endpoint_id'", 'endpoint' => $endpoint_id });
+	}
+	unless (($endpoint->{'kind'} // '') eq 'blaster') {
+		return (undef, {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'},
+			'error' => 'that endpoint only receives IR; choose a blaster',
+		});
+	}
+	unless ($endpoint->{'configured'}) {
+		return (undef, {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'},
+			'error' => 'configure that endpoint with an address or chip id first',
+		});
+	}
+	return ($endpoint, undef);
+}
+
+# Build and store one NEC sequence per picked button. The saved/error lists are
+# the import report; `stored` names the remote each button was written as, keyed
+# by the button's own name, so a caller can build a capability -> remote map.
+sub _save_buttons {
+	my ($endpoint, $picked) = @_;
+	my $pin = $endpoint->{'pins'}->[0];
+	my (@saved, @errors, %stored);
+	for my $button ( @{$picked} ) {
+		my $seq = JawnOS::Stage::Remote::stage_ir_nec_seq(
+			$button->{'address'}, $button->{'command'},
+			$button->{'bits'} // 32, $button->{'repeats'} // 1,
+		);
+		my $added = &subs::remote_store_add({
+			'edt'     => $endpoint->{'edt'},
+			'chip_id' => $endpoint->{'chip_id'},
+			'pin'     => $pin,
+			'seq'     => $seq,
+			'name'    => $button->{'name'},
+		});
+		$added = {} unless ref $added eq 'HASH';
+		if ($added->{'ok'}) {
+			my $name = _text($added->{'name'}) || $button->{'name'};
+			push @saved, $name;
+			my $key = _text($button->{'name'});
+			$stored{$key} = $name if length $key;
+		}
+		else {
+			push @errors, _text($added->{'error'}) || 'not saved';
+		}
+	}
+	return (\@saved, \@errors, \%stored);
+}
+
 # Save the chosen buttons on one endpoint as named remotes. The NEC sequence is
 # the same frame the watch's firmware sends, so a library code, a typed code
 # chart value and a learned capture all replay through the same send path.
@@ -685,22 +805,8 @@ sub stage_code_import {
 	my ($data) = @_;
 	$data = {} unless ref $data eq 'HASH';
 	my $endpoint_id = _text($data->{'endpoint'});
-	my $endpoint = JawnOS::Stage::Remote::stage_ir_endpoint($endpoint_id);
-	unless (ref $endpoint eq 'HASH') {
-		return { 'ok' => 0, 'error' => "unknown endpoint '$endpoint_id'", 'endpoint' => $endpoint_id };
-	}
-	unless (($endpoint->{'kind'} // '') eq 'blaster') {
-		return {
-			'ok' => 0, 'endpoint' => $endpoint->{'id'},
-			'error' => 'that endpoint only receives IR; choose a blaster',
-		};
-	}
-	unless ($endpoint->{'configured'}) {
-		return {
-			'ok' => 0, 'endpoint' => $endpoint->{'id'},
-			'error' => 'configure that endpoint with an address or chip id first',
-		};
-	}
+	my ($endpoint, $problem) = _resolve_blaster($endpoint_id);
+	return $problem if $problem;
 	my $source = stage_code_source(_text($data->{'source'}));
 	unless ($source->{'ok'}) {
 		return {
@@ -719,43 +825,191 @@ sub stage_code_import {
 		};
 	}
 
-	my $pin = $endpoint->{'pins'}->[0];
-	my (@saved, @errors);
-	for my $button ( @{$picked} ) {
-		my $seq = JawnOS::Stage::Remote::stage_ir_nec_seq(
-			$button->{'address'}, $button->{'command'},
-			$button->{'bits'} // 32, $button->{'repeats'} // 1,
-		);
-		my $added = &subs::remote_store_add({
-			'edt'     => $endpoint->{'edt'},
-			'chip_id' => $endpoint->{'chip_id'},
-			'pin'     => $pin,
-			'seq'     => $seq,
-			'name'    => $button->{'name'},
-		});
-		$added = {} unless ref $added eq 'HASH';
-		if ($added->{'ok'}) {
-			push @saved, _text($added->{'name'}) || $button->{'name'};
-		}
-		else {
-			push @errors, _text($added->{'error'}) || 'not saved';
-		}
-	}
+	my ($saved, $errors) = _save_buttons($endpoint, $picked);
 
-	unless (@saved) {
+	unless (scalar @{$saved}) {
 		return {
 			'ok' => 0, 'endpoint' => $endpoint->{'id'},
 			'source' => $source->{'uuid'} || $source->{'id'},
-			'error' => $errors[0] || 'none of those codes could be saved',
+			'error' => $errors->[0] || 'none of those codes could be saved',
 		};
 	}
 	return {
 		'ok'       => 1,
 		'endpoint' => $endpoint->{'id'},
 		'source'   => $source->{'uuid'} || $source->{'id'},
-		'saved'    => \@saved,
-		'errors'   => \@errors,
+		'saved'    => $saved,
+		'errors'   => $errors,
 	};
+}
+
+# The Remote pill's skin for a source's kind. A source names an IRDB directory
+# (`TV`, `AC`, `heatpump`) or a LIRC file (`remote`); the pill draws a TV, a
+# stereo or a climate handset. An unknown or generic kind stays the default TV,
+# so a source never disappears for want of a skin.
+sub stage_code_skin {
+	my ($kind) = @_;
+	my $k = lc _text($kind);
+	$k =~ s/[^a-z0-9]+/ /g;
+	$k =~ s/\s+/ /g;
+	$k =~ s/^\s+|\s+$//g;
+	return 'heatpump'
+		if $k =~ /(?:^| )(?:ac|air condition(?:er|ing)?|heat ?pump|dehumidifier|climate|fan)(?: |$)/;
+	return 'stereo'
+		if $k =~ /(?:^| )(?:stereo|audio|amp|amplifier|receiver)(?: |$)/;
+	return 'tv'
+		if $k =~ /(?:^| )(?:tv|television|projector|display)(?: |$)/;
+	return 'tv';
+}
+
+# The probable set: the buttons the handset already draws, one per name. A
+# source's extra keys (a service menu, a code the handset has no key for) stay
+# out of a one-press setup; Add all still imports every code.
+sub _probable_buttons {
+	my ($buttons) = @_;
+	my (@out, %seen);
+	for my $button ( @{ ref $buttons eq 'ARRAY' ? $buttons : [] } ) {
+		next unless ref $button eq 'HASH';
+		next unless $button->{'canonical'};
+		my $name = _text($button->{'name'});
+		next unless length $name && $HANDSET{$name};
+		next if $seen{$name}++;
+		push @out, $button;
+	}
+	return \@out;
+}
+
+# A capability spelling: `Volume Up` and `volume_up` are one key.
+sub _map_key {
+	my ($name) = @_;
+	my $key = lc _text($name);
+	$key =~ s/\s+/_/g;
+	return $key;
+}
+
+# One press sets up a whole remote: import the handset's probable buttons onto a
+# blaster, then record the capability -> remote map on a Stage device (merging a
+# named device's existing map). This is the backend behind "Set up this remote":
+# a brand, a source or a type resolves without the person picking code by code,
+# and a scene's `input => hdmi1` finds the imported HDMI 1 code.
+sub stage_code_setup {
+	my ($data) = @_;
+	$data = {} unless ref $data eq 'HASH';
+	my $endpoint_id = _text($data->{'endpoint'});
+	my $source_key  = _text($data->{'source'});
+	my $device_name = _text($data->{'device'});
+
+	my ($endpoint, $problem) = _resolve_blaster($endpoint_id);
+	return $problem if $problem;
+
+	my $source = stage_code_source($source_key);
+	unless ($source->{'ok'}) {
+		return {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source_key,
+			'error' => $source->{'error'} || 'the code source could not be read',
+		};
+	}
+	my $source_id = $source->{'uuid'} || $source->{'id'} || $source_key;
+
+	my $probable = _probable_buttons($source->{'buttons'});
+	unless (scalar @{$probable}) {
+		return {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source_id,
+			'error' => 'that source has no buttons the handset knows; Add all imports every code',
+		};
+	}
+
+	my @names;
+	if (ref $data->{'names'} eq 'ARRAY') {
+		@names = grep { length } map { _text($_) } @{ $data->{'names'} };
+	}
+	elsif (defined $data->{'names'} && !ref $data->{'names'}) {
+		@names = grep { length } map { _text($_) } split /,/, "$data->{'names'}";
+	}
+	my $chosen = stage_code_pick($probable, \@names);
+	unless (scalar @{$chosen}) {
+		return {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source_id,
+			'error' => 'that request names no codes from the source',
+		};
+	}
+
+	my ($saved, $errors, $stored) = _save_buttons($endpoint, $chosen);
+	unless (scalar @{$saved}) {
+		return {
+			'ok' => 0, 'endpoint' => $endpoint->{'id'}, 'source' => $source_id,
+			'saved' => $saved, 'errors' => $errors,
+			'error' => $errors->[0] || 'none of those codes could be saved',
+		};
+	}
+
+	my %map;
+	for my $button ( @{$chosen} ) {
+		my $name = _text($button->{'name'});
+		next unless length $name;
+		my $remote = $stored->{$name};
+		next unless defined $remote && length $remote;
+		$map{ _map_key($name) } = $remote;
+	}
+
+	# A source's input selector is often a family of non-canonical keys (`HDMI 1`,
+	# `HDMI 2`, `AV`). Give each a value-specific key, the spelling the driver
+	# reads for a scene step like `input => hdmi1`.
+	for my $button ( @{ ref $source->{'buttons'} eq 'ARRAY' ? $source->{'buttons'} : [] } ) {
+		next unless ref $button eq 'HASH';
+		my $label = _text($button->{'label'}) || _text($button->{'name'});
+		next unless length $label;
+		my ($prefix, $rest) = $label =~ /^\s*(HDMI|AV|Input|Source|TV)\s*(.+?)\s*$/i;
+		next unless defined $prefix && defined $rest;
+		(my $tail = lc $rest) =~ s/[^a-z0-9]+//g;
+		next unless length $tail;
+		my $value = _text($button->{'name'}) || $label;
+		$map{ 'input_' . lc($prefix) . $tail } = $value;
+	}
+
+	my $brand = _text($source->{'brand'});
+	my $skin  = stage_code_skin($source->{'kind'});
+	my $save_error = '';
+	if (length $device_name) {
+		require JawnOS::Stage::Devices;
+		my $existing = JawnOS::Stage::Devices::stage_device_get($device_name);
+		my %remotes = (ref $existing eq 'HASH' && ref $existing->{'remotes'} eq 'HASH')
+			? %{ $existing->{'remotes'} } : ();
+		for my $key (keys %map) { $remotes{$key} = $map{$key} }
+		my $saved_device = JawnOS::Stage::Devices::stage_device_save({
+			'name'    => $device_name,
+			'brand'   => $brand,
+			'skin'    => $skin,
+			'remotes' => \%remotes,
+		});
+		$saved_device = {} unless ref $saved_device eq 'HASH';
+		$save_error = _text($saved_device->{'error'}) || 'the device could not be saved'
+			unless $saved_device->{'ok'};
+	}
+
+	my @buttons = map {
+		{
+			'name'      => _text($_->{'name'}),
+			'label'     => _text($_->{'label'}) || _text($_->{'name'}),
+			'canonical' => $_->{'canonical'} ? 1 : 0,
+		}
+	} @{$chosen};
+
+	my %answer = (
+		'ok'       => $save_error ? 0 : 1,
+		'endpoint' => $endpoint->{'id'},
+		'source'   => $source_id,
+		'device'   => $device_name,
+		'brand'    => $brand,
+		'skin'     => $skin,
+		'added'    => scalar @{$saved},
+		'buttons'  => \@buttons,
+		'map'      => \%map,
+		'saved'    => $saved,
+		'errors'   => $errors,
+	);
+	$answer{'error'} = $save_error if $save_error;
+	return \%answer;
 }
 
 1;

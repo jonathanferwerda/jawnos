@@ -376,6 +376,37 @@ sub action_53116 {
 	}));
 }
 
+# POST /manager/stage/ir/codes/setup
+#
+# One press sets up a whole remote: import the handset's probable buttons from a
+# source onto a blaster and record the capability -> remote map on a named Stage
+# device (merging the device's existing map). `names` is a JSON array or a comma
+# list and narrows the probable set; an empty `device` imports the codes only.
+sub action_53117 {
+	my $c = shift;
+	require JawnOS::Stage::Codes;
+
+	my @names;
+	my $raw = $c->param('names');
+	if (defined $raw && !ref $raw && length $raw) {
+		if ("$raw" =~ /^\s*\[/) {
+			my $decoded = eval { decode_json("$raw") };
+			@names = grep { defined $_ && !ref $_ && length } map { s/^\s+|\s+$//gr } @{$decoded}
+				if ref $decoded eq 'ARRAY';
+		}
+		else {
+			@names = grep { length } map { s/^\s+|\s+$//gr } split /,/, "$raw";
+		}
+	}
+
+	$c->render(json => JawnOS::Stage::Codes::stage_code_setup({
+		endpoint => &stage_param($c, 'endpoint'),
+		source   => &stage_param($c, 'source'),
+		device   => &stage_param($c, 'device'),
+		names    => \@names,
+	}));
+}
+
 # The page's one sentence about the last run. A run is the stored record the
 # runner wrote; with none, the page says so instead of inventing one.
 sub stage_last_run_note {
