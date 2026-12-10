@@ -150,6 +150,51 @@
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
 				<path d="M 150 214 L 152 224 M 160 216 L 163 226" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
 			</g>
+			<%# The suit: a dark jacket with notched lapels and matching trousers. %>
+			<g data-outfit="suit" style="display:none">
+				<path d="M 56 158 C 46 176 48 200 64 208 L 136 208 C 152 200 154 176 144 158 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 78 158 L 80 232 M 122 158 L 120 232"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linecap="round"/>
+				<path d="M 92 148 L 99 130 L 108 148 Z M 108 148 L 115 130 L 92 158 Z"
+				      fill="var(--thejawn-white, #fff)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			<%# Jeans: denim trousers with a seam down each leg. %>
+			<g data-outfit="jeans" style="display:none">
+				<path d="M 76 170 C 84 190 94 196 106 190 L 116 170 C 128 180 130 200 122 206 L 124 234 C 114 228 100 224 90 218 L 88 234 C 80 228 72 220 78 214 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 86 170 L 88 200 M 112 170 L 110 200"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+			</g>
+			<%# The leather jacket: a dark jacket over the torso, no trousers. %>
+			<g data-outfit="leather_jacket" style="display:none">
+				<path d="M 44 150 C 34 172 36 196 52 204 L 148 204 C 164 196 166 172 156 150 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 76 150 L 82 132 L 124 132 L 130 150 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			<%# The top hat: a tall crown, a wide flat brim and a band. %>
+			<g data-outfit="top_hat" style="display:none">
+				<path d="M 72 52 Q 93 30 114 52 L 118 66 C 114 68 72 68 68 66 Z"
+				      fill="var(--thejawn-ink)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<ellipse cx="93" cy="66" rx="28" ry="7"
+				         fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<rect x="86" y="66" width="14" height="4" fill="var(--thejawn-yellow, #fbea00)"/>
+			</g>
+			<%# The ball cap: a rounded crown, a curved brim and a button on top. %>
+			<g data-outfit="ballcap" style="display:none">
+				<path d="M 66 56 C 86 26 122 24 142 52 L 138 66 C 110 50 76 50 68 64 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 142 52 Q 168 64 150 82" fill="none" stroke="var(--accent, #2a7fa0)" stroke-width="5" stroke-linecap="round"/>
+				<circle cx="93" cy="34" r="5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+			</g>
+			<%# The toque: a knit beanie with a folded cuff and a pom. %>
+			<g data-outfit="toque" style="display:none">
+				<path d="M 70 52 Q 93 30 116 52 L 118 66 C 114 68 72 68 68 66 Z"
+				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linejoin="round"/>
+				<path d="M 70 66 Q 93 74 116 66" fill="none" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linecap="round"/>
+				<circle cx="93" cy="30" r="5" fill="var(--thejawn-yellow, #fbea00)" stroke="var(--thejawn-ink)" stroke-width="2"/>
+			</g>
 		</g>
 
 		<%# 5. Optional accessories. persona_face.js shows a group when its name
@@ -158,6 +203,22 @@
 			<g data-accessory="bowtie" style="display:none">
 				<path d="M 96 204 L 82 196 L 82 212 Z M 96 204 L 110 196 L 110 212 Z"
 				      fill="var(--accent, #2a7fa0)" stroke="var(--thejawn-ink)" stroke-width="2" stroke-linejoin="round"/>
+			</g>
+			<%# Glasses: thin wire frames over the eyes. %>
+			<g data-accessory="glasses" style="display:none">
+				<path d="M 72 106 Q 86 100 100 106 M 72 106 L 70 112 M 100 106 L 102 112"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5" stroke-linecap="round"/>
+				<circle cx="79" cy="104" r="7" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<circle cx="111" cy="104" r="7" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+				<path d="M 86 104 L 104 104" fill="none" stroke="var(--thejawn-ink)" stroke-width="2.5"/>
+			</g>
+			<%# Sunglasses: dark lenses over the eyes. %>
+			<g data-accessory="sunglasses" style="display:none">
+				<path d="M 72 106 Q 86 100 100 106 M 72 106 L 70 112 M 100 106 L 102 112"
+				      fill="none" stroke="var(--thejawn-ink)" stroke-width="3" stroke-linecap="round"/>
+				<rect x="72" y="98" width="12" height="12" fill="var(--thejawn-ink)"/>
+				<rect x="106" y="98" width="12" height="12" fill="var(--thejawn-ink)"/>
+				<path d="M 84 104 L 106 104" fill="none" stroke="var(--thejawn-ink)" stroke-width="3"/>
 			</g>
 		</g>
 	</g>

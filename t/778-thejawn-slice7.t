@@ -82,9 +82,11 @@ like($managerep, qr/the_jawn_persona\(\{\}\)/, 'the shell resolves the persona f
 like($face_js, qr/THEJAWN_OUTFITS/, 'the wardrobe pool is declared');
 like($face_js, qr/^function thejawnOutfitForDay\s*\(/m, 'the day rotation is a top-level function');
 like($face_js, qr/^function thejawnOutfitToday\s*\(/m, 'today outfit helper exists');
-for my $outfit (qw(plain sweater doctor cap scarf)) {
+for my $outfit (qw(plain sweater doctor cap scarf suit jeans leather_jacket top_hat ballcap toque)) {
 	like($face_ep, qr/data-outfit="\Q$outfit\E"/, "the rig carries the $outfit outfit");
 }
+like($face_ep, qr/data-accessory="glasses"/, 'the rig carries the glasses accessory');
+like($face_ep, qr/data-accessory="sunglasses"/, 'the rig carries the sunglasses accessory');
 like($companion, qr/thejawnOutfitForDay\(thejawnDayIndex\(\)\)/, 'the desktop companion wears the day outfit');
 like($editorjs, qr/thejawnOutfitToday\(\)/, 'the Guide faces wear the day outfit');
 like($editorjs, qr/#health_guide_room_face svg/, 'the room face is mounted by the editor');
@@ -131,10 +133,16 @@ eq(sandbox.thejawnOutfitForDay(1), 'sweater', 'day 1 is the sweater');
 eq(sandbox.thejawnOutfitForDay(2), 'doctor', 'day 2 is the doctor');
 eq(sandbox.thejawnOutfitForDay(3), 'cap', 'day 3 is the cap');
 eq(sandbox.thejawnOutfitForDay(4), 'scarf', 'day 4 is the scarf');
-eq(sandbox.thejawnOutfitForDay(5), 'plain', 'day 5 wraps to plain');
-eq(sandbox.thejawnOutfitForDay(-1), 'scarf', 'a negative day wraps from the end');
+eq(sandbox.thejawnOutfitForDay(-1), 'toque', 'a negative day wraps from the end');
 eq(sandbox.thejawnOutfitForDay('junk'), 'plain', 'a junk day falls back to plain');
 check(sandbox.THEJAWN_OUTFITS.indexOf(sandbox.thejawnOutfitToday()) >= 0, 'today outfit is in the pool');
+eq(sandbox.thejawnOutfitForDay(5), 'suit', 'day 5 is the suit');
+eq(sandbox.thejawnOutfitForDay(6), 'jeans', 'day 6 is the jeans');
+eq(sandbox.thejawnOutfitForDay(7), 'leather_jacket', 'day 7 is the leather jacket');
+eq(sandbox.thejawnOutfitForDay(8), 'top_hat', 'day 8 is the top hat');
+eq(sandbox.thejawnOutfitForDay(9), 'ballcap', 'day 9 is the ball cap');
+eq(sandbox.thejawnOutfitForDay(10), 'toque', 'day 10 is the toque');
+eq(sandbox.thejawnOutfitForDay(11), 'plain', 'day 11 wraps to plain');
 
 /* the greeting is composed from the persona record */
 function greet(state) { return sandbox.thejawnGreetingLine(state); }

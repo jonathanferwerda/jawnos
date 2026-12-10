@@ -86,8 +86,10 @@ var THEJAWN_FACE_PRESETS = {
    day number alone, so every surface showing him on the same day agrees and
    tomorrow is a different coat without any state being stored. The doctor
    is in the pool but no longer the everyday default — Health's Now portrait
-   still asks for him by name, because there he is with the patient. */
-var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf'];
+   still asks for him by name, because there he is with the patient. Hats and
+   glasses are drawn on top of the J, while suits, jeans and jackets dress the
+   body beneath. */
+var THEJAWN_OUTFITS = ['plain', 'sweater', 'doctor', 'cap', 'scarf', 'suit', 'jeans', 'leather_jacket', 'top_hat', 'ballcap', 'toque'];
 
 function thejawnOutfitForDay(dayIndex) {
 	var n = Number(dayIndex);
